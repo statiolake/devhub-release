@@ -48,6 +48,7 @@ vi.mock("@xterm/xterm", () => {
     open(host: HTMLElement) {
       const element = document.createElement("div");
       element.className = "xterm";
+      element.append(document.createElement("textarea"));
       host.append(element);
     }
 
@@ -201,6 +202,20 @@ afterEach(() => {
 });
 
 describe("TerminalSurface lifecycle", () => {
+  it("labels xterm's hidden native input for VoiceOver", async () => {
+    const harness = clientHarness();
+    render(
+      <TerminalSurface
+        surfaceKey="global-terminal"
+        surfaceLabel="Scratch"
+        client={harness.client}
+      />,
+    );
+    expect(
+      await screen.findByRole("textbox", { name: "Scratch terminal input" }),
+    ).toHaveAttribute("aria-label", "Scratch terminal input");
+  });
+
   it("attaches with target zero, accepts Started, writes output, and ACKs after write", async () => {
     const harness = clientHarness();
     render(
@@ -236,6 +251,273 @@ describe("TerminalSurface lifecycle", () => {
         expect.objectContaining({ sequence: 1, targetGeneration: 42 }),
       ),
     );
+  });
+
+  it("proves interactive only after accepted input and a later rendered response", async () => {
+    const harness = clientHarness();
+    const onInteractive = vi.fn();
+    render(
+      <TerminalSurface
+        surfaceKey="global-terminal"
+        surfaceLabel="Scratch"
+        client={harness.client}
+        onInteractive={onInteractive}
+      />,
+    );
+    await waitFor(() => expect(harness.client.resize).toHaveBeenCalledTimes(1));
+    expect(onInteractive).not.toHaveBeenCalled();
+
+    act(() => {
+      fireEvent.keyDown(screen.getByRole("textbox"), {
+        key: "Enter",
+        code: "Enter",
+      });
+      mocks.terminals[0].emitData("\r");
+    });
+    await waitFor(() => expect(harness.client.input).toHaveBeenCalledTimes(1));
+    expect(onInteractive).not.toHaveBeenCalled();
+
+    act(() =>
+      harness.handlers[0](
+        output(
+          harness.receipts[0].attachmentId,
+          1,
+          new TextEncoder().encode("response"),
+        ),
+      ),
+    );
+    await waitFor(() => expect(onInteractive).toHaveBeenCalledTimes(1));
+  });
+
+  it("ignores pre-key Channel traffic and consumes one real key gesture", async () => {
+    const harness = clientHarness();
+    const onInteractive = vi.fn();
+    render(
+      <TerminalSurface
+        surfaceKey="global-terminal"
+        surfaceLabel="Scratch"
+        client={harness.client}
+        onInteractive={onInteractive}
+      />,
+    );
+    await waitFor(() => expect(harness.client.resize).toHaveBeenCalledTimes(1));
+
+    // Focus/DEC-report traffic is still forwarded to the real terminal, but
+    // cannot arm the performance-only interactive attribution.
+    act(() => mocks.terminals[0].emitData("\u001b[I"));
+    await waitFor(() => expect(harness.client.input).toHaveBeenCalledTimes(1));
+    act(() =>
+      harness.handlers[0](
+        output(
+          harness.receipts[0].attachmentId,
+          1,
+          new TextEncoder().encode("focus response"),
+        ),
+      ),
+    );
+    expect(onInteractive).not.toHaveBeenCalled();
+
+    act(() => {
+      fireEvent.keyDown(screen.getByRole("textbox"), {
+        key: "Enter",
+        code: "Enter",
+      });
+      mocks.terminals[0].emitData("\r");
+    });
+    await waitFor(() => expect(harness.client.input).toHaveBeenCalledTimes(2));
+    act(() =>
+      harness.handlers[0](
+        output(
+          harness.receipts[0].attachmentId,
+          2,
+          new TextEncoder().encode("sentinel response"),
+        ),
+      ),
+    );
+    await waitFor(() => expect(onInteractive).toHaveBeenCalledTimes(1));
+
+    act(() =>
+      harness.handlers[0](
+        output(
+          harness.receipts[0].attachmentId,
+          3,
+          new TextEncoder().encode("later response"),
+        ),
+      ),
+    );
+    expect(onInteractive).toHaveBeenCalledTimes(1);
+  });
+
+  it("keeps the gesture target when later control traffic is interleaved", async () => {
+    const harness = clientHarness();
+    const onInteractive = vi.fn();
+    render(
+      <TerminalSurface
+        surfaceKey="global-terminal"
+        surfaceLabel="Scratch"
+        client={harness.client}
+        onInteractive={onInteractive}
+      />,
+    );
+    await waitFor(() => expect(harness.client.resize).toHaveBeenCalledTimes(1));
+
+    act(() => {
+      fireEvent.keyDown(screen.getByRole("textbox"), {
+        key: "Enter",
+        code: "Enter",
+      });
+      mocks.terminals[0].emitData("\r");
+      mocks.terminals[0].emitData("\u001b[I");
+    });
+    await waitFor(() => expect(harness.client.input).toHaveBeenCalledTimes(2));
+    act(() =>
+      harness.handlers[0](
+        output(
+          harness.receipts[0].attachmentId,
+          1,
+          new TextEncoder().encode("target response"),
+        ),
+      ),
+    );
+    await waitFor(() => expect(onInteractive).toHaveBeenCalledTimes(1));
+  });
+
+  it("retains output-before-ack for the gesture target", async () => {
+    let releaseInput: (() => void) | undefined;
+    const harness = clientHarness(
+      () => new Promise<void>((resolve) => (releaseInput = resolve)),
+    );
+    const onInteractive = vi.fn();
+    render(
+      <TerminalSurface
+        surfaceKey="global-terminal"
+        surfaceLabel="Scratch"
+        client={harness.client}
+        onInteractive={onInteractive}
+      />,
+    );
+    await waitFor(() => expect(harness.client.resize).toHaveBeenCalledTimes(1));
+    act(() => {
+      fireEvent.keyDown(screen.getByRole("textbox"), {
+        key: "Enter",
+        code: "Enter",
+      });
+      mocks.terminals[0].emitData("\r");
+    });
+    await waitFor(() => expect(harness.client.input).toHaveBeenCalledTimes(1));
+    act(() =>
+      harness.handlers[0](
+        output(
+          harness.receipts[0].attachmentId,
+          1,
+          new TextEncoder().encode("early response"),
+        ),
+      ),
+    );
+    expect(onInteractive).not.toHaveBeenCalled();
+    act(() => releaseInput?.());
+    await waitFor(() => expect(onInteractive).toHaveBeenCalledTimes(1));
+  });
+
+  it("discards a stale gesture when the attachment is replaced", async () => {
+    const harness = clientHarness(async () => {
+      throw new Error("input rejected");
+    });
+    const onInteractive = vi.fn();
+    render(
+      <TerminalSurface
+        surfaceKey="global-terminal"
+        surfaceLabel="Scratch"
+        client={harness.client}
+        onInteractive={onInteractive}
+      />,
+    );
+    await waitFor(() => expect(harness.client.resize).toHaveBeenCalledTimes(1));
+    act(() => {
+      fireEvent.keyDown(screen.getByRole("textbox"), {
+        key: "Enter",
+        code: "Enter",
+      });
+      mocks.terminals[0].emitData("\r");
+    });
+    await waitFor(() =>
+      expect(screen.getByRole("button", { name: "Retry" })).toBeVisible(),
+    );
+    const staleHandler = harness.handlers[0];
+    fireEvent.click(screen.getByRole("button", { name: "Retry" }));
+    await waitFor(() => expect(harness.client.attach).toHaveBeenCalledTimes(2));
+    act(() =>
+      staleHandler(
+        output(
+          harness.receipts[0].attachmentId,
+          1,
+          new TextEncoder().encode("stale response"),
+        ),
+      ),
+    );
+    expect(onInteractive).not.toHaveBeenCalled();
+  });
+
+  it("reports one interactive result for one target only", async () => {
+    const harness = clientHarness();
+    const onInteractive = vi.fn();
+    render(
+      <TerminalSurface
+        surfaceKey="global-terminal"
+        surfaceLabel="Scratch"
+        client={harness.client}
+        onInteractive={onInteractive}
+      />,
+    );
+    await waitFor(() => expect(harness.client.resize).toHaveBeenCalledTimes(1));
+    act(() => {
+      fireEvent.keyDown(screen.getByRole("textbox"), {
+        key: "Enter",
+        code: "Enter",
+      });
+      mocks.terminals[0].emitData("\r");
+    });
+    await waitFor(() => expect(harness.client.input).toHaveBeenCalledTimes(1));
+    act(() =>
+      harness.handlers[0](
+        output(
+          harness.receipts[0].attachmentId,
+          1,
+          new TextEncoder().encode("response"),
+        ),
+      ),
+    );
+    await waitFor(() => expect(onInteractive).toHaveBeenCalledTimes(1));
+    act(() =>
+      harness.handlers[0](
+        output(
+          harness.receipts[0].attachmentId,
+          2,
+          new TextEncoder().encode("later response"),
+        ),
+      ),
+    );
+    expect(onInteractive).toHaveBeenCalledTimes(1);
+  });
+
+  it("reports an invoke rejection without exposing terminal payloads", async () => {
+    const harness = clientHarness();
+    harness.client.attach = vi.fn(async () => {
+      throw { code: "surface_unavailable", summary: "redacted" };
+    });
+    const onAttachInvokeRejected = vi.fn();
+    render(
+      <TerminalSurface
+        surfaceKey="global-terminal"
+        surfaceLabel="Scratch"
+        client={harness.client}
+        onAttachInvokeRejected={onAttachInvokeRejected}
+      />,
+    );
+    await waitFor(() =>
+      expect(screen.getByRole("button", { name: "Retry" })).toBeInTheDocument(),
+    );
+    expect(onAttachInvokeRejected).toHaveBeenCalledTimes(1);
   });
 
   it("accepts a Started frame delivered after the invoke receipt", async () => {

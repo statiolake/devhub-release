@@ -7,12 +7,17 @@
 use schemars::JsonSchema;
 use serde::{Deserialize, Serialize};
 use std::fmt;
+use std::time::{SystemTime, UNIX_EPOCH};
 
-use crate::application::{AppReadiness, CoordinatorEvent, CoordinatorReplay, IntentOutcome};
+use crate::application::{
+    AppReadiness, ConfirmationId, ConfirmationOutcomePurpose, CoordinatorEvent, CoordinatorReplay,
+    IntentOutcome, RequestedPath,
+};
 use crate::config::AppearanceConfig;
 use crate::{
-    Activity, AgentControlState, AgentId, AgentStatus, AppError, AppErrorCode, AppSnapshot,
-    DisabledReason, DomainErrorCode, NavigationContext, RuntimeHealth, SurfaceKey,
+    Activity, AgentControlState, AgentId, AgentProfile, AgentProfileKind, AgentStatus, AppError,
+    AppErrorCode, AppSnapshot, CloseInspectionProjection, DiagnosticCode, DisabledReason,
+    DomainErrorCode, NavigationContext, ResourceInspection, RuntimeHealth, SurfaceKey,
     SurfaceResolution, UserIntent, WorkspaceAggregateStatus, WorkspaceId, WorkspaceState,
     SIDEBAR_MAX_WIDTH, SIDEBAR_MIN_WIDTH,
 };
@@ -282,6 +287,137 @@ pub struct AgentWire {
     control_state: AgentControlStateWire,
 }
 
+/// Secret-free profile choices exposed to the Workbench Agent picker. Args and
+/// environment are intentionally omitted: the native coordinator resolves
+/// the selected profile and retains the complete launch-time snapshot.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize, JsonSchema)]
+#[serde(rename_all = "camelCase", deny_unknown_fields)]
+#[schemars(rename_all = "camelCase", deny_unknown_fields)]
+pub struct AgentProfileWire {
+    id: String,
+    display_name: String,
+    kind: AgentProfileKindWire,
+}
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize, JsonSchema)]
+#[serde(rename_all = "lowercase")]
+pub enum AgentProfileKindWire {
+    Codex,
+    Claude,
+}
+
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize, JsonSchema)]
+#[serde(rename_all = "camelCase", deny_unknown_fields)]
+#[schemars(rename_all = "camelCase", deny_unknown_fields)]
+pub struct AgentProfilesWire {
+    #[schemars(range(min = 1, max = MAX_SAFE_JS_INTEGER))]
+    sequence: u64,
+    availability: AgentProfilesAvailabilityWire,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    diagnostic: Option<AgentProfilesDiagnosticWire>,
+    profiles: Vec<AgentProfileWire>,
+}
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize, JsonSchema)]
+#[serde(rename_all = "lowercase")]
+pub enum AgentProfilesAvailabilityWire {
+    Available,
+    Degraded,
+    Unavailable,
+}
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize, JsonSchema)]
+#[serde(rename_all = "snake_case")]
+pub enum AgentProfilesDiagnosticWire {
+    ConfigurationInvalid,
+    ConfigurationConflict,
+    ProjectionUnavailable,
+}
+
+impl AgentProfilesWire {
+    pub fn from_profiles(
+        profiles: &[AgentProfile],
+        sequence: u64,
+    ) -> Result<Self, SnapshotWireError> {
+        if sequence == 0 || sequence > MAX_SAFE_JS_INTEGER {
+            return Err(SnapshotWireError::UnsafeInteger);
+        }
+        let profiles = profiles
+            .iter()
+            .map(|profile| AgentProfileWire {
+                id: profile.id().to_string(),
+                display_name: profile.display_name().to_owned(),
+                kind: match profile.kind() {
+                    AgentProfileKind::Codex => AgentProfileKindWire::Codex,
+                    AgentProfileKind::Claude => AgentProfileKindWire::Claude,
+                },
+            })
+            .collect();
+        Ok(Self {
+            sequence,
+            availability: AgentProfilesAvailabilityWire::Available,
+            diagnostic: None,
+            profiles,
+        })
+    }
+
+    pub fn degraded(mut self, diagnostic: AgentProfilesDiagnosticWire) -> Self {
+        self.availability = AgentProfilesAvailabilityWire::Degraded;
+        self.diagnostic = Some(diagnostic);
+        self
+    }
+
+    pub fn unavailable(
+        sequence: u64,
+        diagnostic: AgentProfilesDiagnosticWire,
+    ) -> Result<Self, SnapshotWireError> {
+        if sequence == 0 || sequence > MAX_SAFE_JS_INTEGER {
+            return Err(SnapshotWireError::UnsafeInteger);
+        }
+        Ok(Self {
+            sequence,
+            availability: AgentProfilesAvailabilityWire::Unavailable,
+            diagnostic: Some(diagnostic),
+            profiles: Vec::new(),
+        })
+    }
+
+    pub fn validate(&self) -> Result<(), SnapshotWireError> {
+        if self.sequence == 0 || self.sequence > MAX_SAFE_JS_INTEGER {
+            return Err(SnapshotWireError::UnsafeInteger);
+        }
+        if self.profiles.iter().any(|profile| {
+            profile.id.trim().is_empty()
+                || profile.display_name.trim().is_empty()
+                || profile.display_name.contains('\0')
+        }) {
+            return Err(SnapshotWireError::InvalidContract("invalid agent profile projection"));
+        }
+        if self.availability == AgentProfilesAvailabilityWire::Unavailable
+            && !self.profiles.is_empty()
+        {
+            return Err(SnapshotWireError::InvalidContract(
+                "unavailable agent profile projection must not contain choices",
+            ));
+        }
+        if self.availability == AgentProfilesAvailabilityWire::Available
+            && self.diagnostic.is_some()
+        {
+            return Err(SnapshotWireError::InvalidContract(
+                "available agent profile projection cannot contain a diagnostic",
+            ));
+        }
+        if self.availability != AgentProfilesAvailabilityWire::Available
+            && self.diagnostic.is_none()
+        {
+            return Err(SnapshotWireError::InvalidContract(
+                "degraded agent profile projection requires a diagnostic",
+            ));
+        }
+        Ok(())
+    }
+}
+
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize, JsonSchema)]
 #[serde(rename_all = "lowercase")]
 pub enum AgentStatusWire {
@@ -327,8 +463,50 @@ pub enum AppIntentWire {
     RequestCreateAgent {
         #[serde(rename = "workspaceId")]
         workspace_id: String,
+        #[serde(rename = "profileId")]
+        profile_id: String,
+    },
+    RenameAgent {
+        #[serde(rename = "agentId")]
+        agent_id: String,
+        #[serde(rename = "displayName")]
+        #[schemars(rename = "displayName")]
+        display_name: String,
+    },
+    StopAgent {
+        #[serde(rename = "agentId")]
+        agent_id: String,
+    },
+    ConfirmStopAgent {
+        #[serde(rename = "confirmationId")]
+        confirmation_id: String,
+    },
+    RetryStopAgent {
+        #[serde(rename = "agentId")]
+        agent_id: String,
+    },
+    ReconcileAgent {
+        #[serde(rename = "agentId")]
+        agent_id: String,
     },
     RetryWorkspace {
+        #[serde(rename = "workspaceId")]
+        workspace_id: String,
+    },
+    LocateWorkspace {
+        #[serde(rename = "workspaceId")]
+        workspace_id: String,
+        path: String,
+    },
+    RequestCloseWorkspace {
+        #[serde(rename = "workspaceId")]
+        workspace_id: String,
+    },
+    ConfirmCloseWorkspace {
+        #[serde(rename = "confirmationId")]
+        confirmation_id: String,
+    },
+    RetryCloseWorkspace {
         #[serde(rename = "workspaceId")]
         workspace_id: String,
     },
@@ -350,6 +528,7 @@ pub enum AppOutcomeWire {
         #[serde(rename = "confirmationId")]
         confirmation_id: String,
         snapshot: AppSnapshotWire,
+        purpose: ConfirmationPurposeWire,
     },
     Deferred {
         #[serde(rename = "operationId")]
@@ -362,6 +541,161 @@ pub enum AppOutcomeWire {
     PersistenceDegraded {
         snapshot: AppSnapshotWire,
     },
+}
+
+/// Streaming Workspace Picker payload. This is part of the App Shell
+/// contract so native and TypeScript consumers cannot silently diverge on
+/// event shape or progress semantics.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize, JsonSchema)]
+#[serde(
+    tag = "kind",
+    rename_all = "kebab-case",
+    rename_all_fields = "camelCase",
+    deny_unknown_fields
+)]
+#[schemars(rename_all = "kebab-case", deny_unknown_fields)]
+pub enum WorkspacePickerEventWire {
+    Candidate {
+        #[schemars(length(min = 1, max = 128))]
+        operation_id: String,
+        #[schemars(range(max = MAX_SAFE_JS_INTEGER))]
+        sequence: u64,
+        #[schemars(length(min = 1, max = 32_768))]
+        label: String,
+        #[schemars(length(min = 1, max = 32_768))]
+        search_text: String,
+        #[schemars(length(min = 1, max = 32_768))]
+        path: String,
+        score: u32,
+    },
+    Started {
+        #[schemars(length(min = 1, max = 128))]
+        operation_id: String,
+        #[schemars(range(max = MAX_SAFE_JS_INTEGER))]
+        sequence: u64,
+    },
+    SourceError {
+        #[schemars(length(min = 1, max = 128))]
+        operation_id: String,
+        #[schemars(range(max = MAX_SAFE_JS_INTEGER))]
+        sequence: u64,
+        source_id: String,
+        error_count: u32,
+        truncated: bool,
+    },
+    SourceCompleted {
+        #[schemars(length(min = 1, max = 128))]
+        operation_id: String,
+        #[schemars(range(max = MAX_SAFE_JS_INTEGER))]
+        sequence: u64,
+        source_id: String,
+        candidate_count: u32,
+        error_count: u32,
+        stderr_bytes: u32,
+    },
+    Cancelled {
+        #[schemars(length(min = 1, max = 128))]
+        operation_id: String,
+        #[schemars(range(max = MAX_SAFE_JS_INTEGER))]
+        sequence: u64,
+        #[serde(skip_serializing_if = "Option::is_none")]
+        source_id: Option<String>,
+    },
+    Completed {
+        #[schemars(length(min = 1, max = 128))]
+        operation_id: String,
+        #[schemars(range(max = MAX_SAFE_JS_INTEGER))]
+        sequence: u64,
+        #[serde(skip_serializing_if = "Option::is_none")]
+        source_id: Option<String>,
+        candidate_count: u32,
+        error_count: u32,
+        stderr_bytes: u32,
+        cancelled: bool,
+        truncated: bool,
+    },
+}
+
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize, JsonSchema)]
+#[serde(tag = "kind", rename_all = "snake_case", deny_unknown_fields)]
+#[schemars(rename_all = "snake_case", deny_unknown_fields)]
+pub enum ConfirmationPurposeWire {
+    WorkspaceClose { inspection: CloseInspectionWire },
+    AgentStop,
+}
+
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize, JsonSchema)]
+#[serde(tag = "kind", rename_all = "snake_case", deny_unknown_fields)]
+#[schemars(rename_all = "snake_case", deny_unknown_fields)]
+pub enum CloseResourceWire {
+    Clean,
+    Busy { count: u32 },
+    Unknown { diagnostic: CloseDiagnosticWire },
+}
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize, JsonSchema)]
+#[serde(rename_all = "snake_case")]
+pub enum CloseDiagnosticWire {
+    RootMissing,
+    RootInaccessible,
+    CloseAgentsUnknown,
+    CloseTerminalUnknown,
+    CloseEditorUnknown,
+    CleanupFailed,
+    RuntimeUnavailable,
+}
+
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize, JsonSchema)]
+#[serde(rename_all = "camelCase", deny_unknown_fields)]
+#[schemars(rename_all = "camelCase", deny_unknown_fields)]
+pub struct CloseInspectionWire {
+    pub workspace_id: String,
+    pub workspace_label: String,
+    pub agents: CloseResourceWire,
+    pub terminal_processes: CloseResourceWire,
+    pub terminal_panes: CloseResourceWire,
+    pub terminal_windows: CloseResourceWire,
+    pub unsaved_editors: CloseResourceWire,
+}
+
+impl CloseResourceWire {
+    fn from_domain(value: ResourceInspection) -> Self {
+        match value {
+            ResourceInspection::Clean => Self::Clean,
+            ResourceInspection::Busy { count } => Self::Busy { count },
+            ResourceInspection::Unknown { diagnostic } => {
+                Self::Unknown { diagnostic: CloseDiagnosticWire::from_domain(diagnostic) }
+            }
+        }
+    }
+}
+
+impl CloseDiagnosticWire {
+    fn from_domain(value: DiagnosticCode) -> Self {
+        match value {
+            DiagnosticCode::RootMissing => Self::RootMissing,
+            DiagnosticCode::RootInaccessible => Self::RootInaccessible,
+            DiagnosticCode::CloseAgentsUnknown => Self::CloseAgentsUnknown,
+            DiagnosticCode::CloseTerminalUnknown => Self::CloseTerminalUnknown,
+            DiagnosticCode::CloseEditorUnknown => Self::CloseEditorUnknown,
+            DiagnosticCode::CleanupFailed => Self::CleanupFailed,
+            DiagnosticCode::RuntimeUnavailable => Self::RuntimeUnavailable,
+        }
+    }
+}
+
+impl CloseInspectionWire {
+    fn from_domain(value: &CloseInspectionProjection) -> Result<Self, SnapshotWireError> {
+        Ok(Self {
+            workspace_id: value.workspace_id().to_string(),
+            workspace_label: value.workspace_label().to_owned(),
+            agents: CloseResourceWire::from_domain(value.agents()),
+            terminal_processes: CloseResourceWire::from_domain(value.terminal_processes()),
+            terminal_panes: CloseResourceWire::from_domain(value.terminal_panes()),
+            terminal_windows: CloseResourceWire::from_domain(value.terminal_windows()),
+            unsaved_editors: CloseResourceWire::from_domain(value.unsaved_editors()),
+        })
+    }
 }
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize, JsonSchema)]
@@ -378,12 +712,39 @@ pub enum AppErrorCodeWire {
     NativeUnavailable,
 }
 
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize, JsonSchema)]
+#[serde(rename_all = "snake_case")]
+pub enum AppErrorModuleWire {
+    App,
+    Config,
+    State,
+    Editor,
+    Bridge,
+    Agent,
+    Terminal,
+    Settings,
+    Diagnostics,
+}
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize, JsonSchema)]
+#[serde(rename_all = "snake_case")]
+pub enum AppErrorActionWire {
+    Retry,
+    OpenSettings,
+}
+
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize, JsonSchema)]
 #[serde(rename_all = "camelCase", deny_unknown_fields)]
 #[schemars(rename_all = "camelCase", deny_unknown_fields)]
 pub struct AppErrorWire {
     code: AppErrorCodeWire,
     summary: String,
+    module: AppErrorModuleWire,
+    #[schemars(range(max = MAX_SAFE_JS_INTEGER))]
+    timestamp_ms: u64,
+    #[schemars(length(min = 1, max = 64))]
+    runtime_version: String,
+    actions: Vec<AppErrorActionWire>,
 }
 
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize, JsonSchema)]
@@ -448,11 +809,56 @@ impl AppIntentWire {
             // The picker is a UI affordance. Until the resolver/file dialog
             // adapter is wired, treating it as a failed intent is safer than
             // returning a false success or inventing a canonical path.
-            Self::OpenWorkspacePicker | Self::RetryWorkspace { .. } => Err(InvalidIntent),
-            // A profile chooser/composer owns the profile selection. The
-            // shell must not invent a profile merely to make this button
-            // appear successful, so this MVP ingress is explicitly rejected.
-            Self::RequestCreateAgent { .. } => Err(InvalidIntent),
+            Self::OpenWorkspacePicker => Err(InvalidIntent),
+            Self::RetryWorkspace { workspace_id } => {
+                Ok(UserIntent::RetryWorkspace { workspace_id: parse_workspace_id(workspace_id)? })
+            }
+            Self::LocateWorkspace { workspace_id, path } => Ok(UserIntent::LocateWorkspace {
+                workspace_id: parse_workspace_id(workspace_id)?,
+                path: RequestedPath::new(path).map_err(|_| InvalidIntent)?,
+            }),
+            Self::RequestCloseWorkspace { workspace_id } => Ok(UserIntent::RequestCloseWorkspace {
+                workspace_id: parse_workspace_id(workspace_id)?,
+            }),
+            Self::ConfirmCloseWorkspace { confirmation_id } => {
+                Ok(UserIntent::ConfirmCloseWorkspace {
+                    confirmation_id: ConfirmationId::from_uuid(confirmation_id)
+                        .map_err(|_| InvalidIntent)?,
+                })
+            }
+            Self::RetryCloseWorkspace { workspace_id } => Ok(UserIntent::RetryCloseWorkspace {
+                workspace_id: parse_workspace_id(workspace_id)?,
+            }),
+            Self::RequestCreateAgent { workspace_id, profile_id } => Ok(UserIntent::CreateAgent {
+                workspace_id: parse_workspace_id(workspace_id)?,
+                profile_id: crate::AgentProfileId::from_slug(profile_id)
+                    .map_err(|_| InvalidIntent)?,
+            }),
+            Self::RenameAgent { agent_id, display_name } => {
+                if display_name.trim().is_empty()
+                    || display_name.contains('\0')
+                    || display_name.chars().count() > 256
+                {
+                    return Err(InvalidIntent);
+                }
+                Ok(UserIntent::RenameAgent {
+                    agent_id: AgentId::from_uuid(agent_id).map_err(|_| InvalidIntent)?,
+                    display_name,
+                })
+            }
+            Self::StopAgent { agent_id } => Ok(UserIntent::StopAgent {
+                agent_id: AgentId::from_uuid(agent_id).map_err(|_| InvalidIntent)?,
+            }),
+            Self::ConfirmStopAgent { confirmation_id } => Ok(UserIntent::ConfirmStopAgent {
+                confirmation_id: ConfirmationId::from_uuid(confirmation_id)
+                    .map_err(|_| InvalidIntent)?,
+            }),
+            Self::RetryStopAgent { agent_id } => Ok(UserIntent::RetryStopAgent {
+                agent_id: AgentId::from_uuid(agent_id).map_err(|_| InvalidIntent)?,
+            }),
+            Self::ReconcileAgent { agent_id } => Ok(UserIntent::ReconcileAgent {
+                agent_id: AgentId::from_uuid(agent_id).map_err(|_| InvalidIntent)?,
+            }),
         }
     }
 }
@@ -505,10 +911,18 @@ impl AppOutcomeWire {
         Ok(match outcome {
             IntentOutcome::Noop { .. } => Self::Noop { snapshot },
             IntentOutcome::Updated { .. } => Self::Updated { snapshot },
-            IntentOutcome::ConfirmationRequired { confirmation_id, .. } => {
+            IntentOutcome::ConfirmationRequired { confirmation_id, purpose, .. } => {
                 Self::ConfirmationRequired {
                     confirmation_id: confirmation_id.to_string(),
                     snapshot,
+                    purpose: match purpose {
+                        ConfirmationOutcomePurpose::WorkspaceClose { inspection } => {
+                            ConfirmationPurposeWire::WorkspaceClose {
+                                inspection: CloseInspectionWire::from_domain(inspection)?,
+                            }
+                        }
+                        ConfirmationOutcomePurpose::AgentStop => ConfirmationPurposeWire::AgentStop,
+                    },
                 }
             }
             IntentOutcome::Deferred { operation_id, .. } => {
@@ -522,23 +936,48 @@ impl AppOutcomeWire {
 
 impl AppErrorWire {
     pub fn native_unavailable() -> Self {
-        Self { code: AppErrorCodeWire::NativeUnavailable, summary: "native_unavailable".to_owned() }
+        Self::at(AppErrorCodeWire::NativeUnavailable, 0)
     }
 
     pub fn invalid_intent() -> Self {
-        Self { code: AppErrorCodeWire::InvalidIntent, summary: "invalid_intent".to_owned() }
+        Self::at(AppErrorCodeWire::InvalidIntent, 0)
     }
 
     pub fn persistence_degraded() -> Self {
-        Self {
-            code: AppErrorCodeWire::PersistenceDegraded,
-            summary: "persistence_degraded".to_owned(),
-        }
+        Self::at(AppErrorCodeWire::PersistenceDegraded, 0)
     }
 
-    pub fn with_summary(mut self, summary: impl Into<String>) -> Self {
-        self.summary = summary.into();
+    /// Keeps the old call-site shape while making the boundary content-free.
+    /// Native/provider error text is never allowed to become product data.
+    pub fn with_summary(mut self, _summary: impl Into<String>) -> Self {
+        self.summary = safe_error_summary(self.code).to_owned();
         self
+    }
+
+    pub fn with_module(mut self, module: AppErrorModuleWire) -> Self {
+        self.module = module;
+        self
+    }
+
+    pub fn at(code: AppErrorCodeWire, timestamp_ms: u64) -> Self {
+        let timestamp_ms = if timestamp_ms == 0 { now_ms() } else { timestamp_ms };
+        let module = default_error_module(code);
+        let actions = if matches!(
+            code,
+            AppErrorCodeWire::NativeUnavailable | AppErrorCodeWire::PersistenceDegraded
+        ) {
+            vec![AppErrorActionWire::Retry, AppErrorActionWire::OpenSettings]
+        } else {
+            vec![AppErrorActionWire::Retry]
+        };
+        Self {
+            code,
+            summary: safe_error_summary(code).to_owned(),
+            module,
+            timestamp_ms,
+            runtime_version: env!("CARGO_PKG_VERSION").to_owned(),
+            actions,
+        }
     }
 
     pub fn from_error(error: &AppError) -> Self {
@@ -569,8 +1008,38 @@ impl AppErrorWire {
             AppErrorCode::PersistenceDegraded => AppErrorCodeWire::PersistenceDegraded,
             AppErrorCode::PortUnavailable => AppErrorCodeWire::NativeUnavailable,
         };
-        let summary = format!("{code:?}");
-        Self { summary, code }
+        Self::at(code, 0)
+    }
+}
+
+fn now_ms() -> u64 {
+    SystemTime::now()
+        .duration_since(UNIX_EPOCH)
+        .map(|duration| duration.as_millis().min(MAX_SAFE_JS_INTEGER as u128) as u64)
+        .unwrap_or(0)
+}
+
+fn default_error_module(code: AppErrorCodeWire) -> AppErrorModuleWire {
+    match code {
+        AppErrorCodeWire::PersistenceDegraded => AppErrorModuleWire::State,
+        AppErrorCodeWire::NativeUnavailable => AppErrorModuleWire::App,
+        _ => AppErrorModuleWire::App,
+    }
+}
+
+fn safe_error_summary(code: AppErrorCodeWire) -> &'static str {
+    match code {
+        AppErrorCodeWire::InvalidIntent => "The requested action is not available.",
+        AppErrorCodeWire::ActivityDisabled => {
+            "This activity is unavailable in the current context."
+        }
+        AppErrorCodeWire::UnknownContext => "The selected context is no longer available.",
+        AppErrorCodeWire::WorkspaceUnavailable => "The workspace is unavailable.",
+        AppErrorCodeWire::WorkspaceClosing => "The workspace is already closing.",
+        AppErrorCodeWire::WorkspaceCloseFailed => "The workspace could not be closed cleanly.",
+        AppErrorCodeWire::OperationPending => "Another operation is still in progress.",
+        AppErrorCodeWire::PersistenceDegraded => "Changes could not be saved.",
+        AppErrorCodeWire::NativeUnavailable => "The native app shell is unavailable.",
     }
 }
 
@@ -817,6 +1286,8 @@ fn control_state_name(state: AgentControlState) -> AgentControlStateWire {
 
 #[cfg(test)]
 mod tests {
+    use std::collections::BTreeMap;
+
     use super::*;
     use crate::{AppCoordinator, AppModel, OperationId};
 
@@ -842,12 +1313,60 @@ mod tests {
 
     #[test]
     fn app_intent_wire_rejects_unsupported_profileless_creation() {
-        let intent: AppIntentWire = serde_json::from_value(serde_json::json!({
+        let result = serde_json::from_value::<AppIntentWire>(serde_json::json!({
             "type": "request_create_agent",
             "workspaceId": "00000000-0000-4000-8000-000000000001"
+        }));
+        assert!(result.is_err());
+
+        let intent: AppIntentWire = serde_json::from_value(serde_json::json!({
+            "type": "request_create_agent",
+            "workspaceId": "00000000-0000-4000-8000-000000000001",
+            "profileId": "codex"
         }))
-        .expect("request shape is strict and valid");
-        assert!(intent.into_user_intent().is_err());
+        .expect("profile selection is required");
+        assert!(intent.into_user_intent().is_ok());
+    }
+
+    #[test]
+    fn profile_projection_is_secret_free_and_sequence_bound() {
+        let profile = AgentProfile::new(
+            crate::AgentProfileId::from_slug("codex").expect("profile id"),
+            "Codex",
+            AgentProfileKind::Codex,
+            vec!["--model".to_owned(), "secret-model".to_owned()],
+            BTreeMap::from([(String::from("TOKEN"), String::from("secret-value"))]),
+        )
+        .expect("profile");
+        let wire = AgentProfilesWire::from_profiles(&[profile], 7).expect("profile projection");
+        let value = serde_json::to_value(wire).expect("profile wire serializes");
+        assert_eq!(value["sequence"], 7);
+        assert_eq!(
+            value["profiles"][0],
+            serde_json::json!({
+                "id": "codex",
+                "displayName": "Codex",
+                "kind": "codex",
+            })
+        );
+        let encoded = value.to_string();
+        assert!(!encoded.contains("secret-model"));
+        assert!(!encoded.contains("secret-value"));
+        assert!(!encoded.contains("args"));
+        assert!(!encoded.contains("env"));
+    }
+
+    #[test]
+    fn error_surface_is_stable_timestamped_and_content_free() {
+        let error = AppErrorWire::at(AppErrorCodeWire::NativeUnavailable, 7)
+            .with_summary("provider secret and raw failure text");
+        let value = serde_json::to_value(error).expect("error surface serializes");
+        assert_eq!(value["code"], "native_unavailable");
+        assert_eq!(value["module"], "app");
+        assert_eq!(value["timestampMs"], 7);
+        assert_eq!(value["actions"], serde_json::json!(["retry", "open_settings"]));
+        assert!(!value.to_string().contains("provider secret"));
+        assert!(!value.to_string().contains("raw failure"));
     }
 
     #[test]
@@ -926,6 +1445,10 @@ mod tests {
             } else if value.get("cursor").is_some() {
                 let replay: ReplayWire = serde_json::from_value(value).expect("valid replay");
                 replay.validate().expect("valid replay constraints");
+            } else if value.get("profiles").is_some() {
+                let profiles: AgentProfilesWire =
+                    serde_json::from_value(value).expect("valid profile projection");
+                profiles.validate().expect("valid profile projection constraints");
             } else if value.get("sidebarDensity").is_some() {
                 let appearance: AppAppearanceWire =
                     serde_json::from_value(value).expect("valid appearance projection");
@@ -933,6 +1456,9 @@ mod tests {
             } else if value.get("kind").is_some() {
                 let outcome: AppOutcomeWire = serde_json::from_value(value).expect("valid outcome");
                 outcome.snapshot().validate().expect("valid outcome snapshot");
+            } else if value.get("code").is_some() && value.get("actions").is_some() {
+                let error: AppErrorWire = serde_json::from_value(value).expect("valid error");
+                assert!(error.timestamp_ms <= MAX_SAFE_JS_INTEGER);
             } else {
                 let snapshot: AppSnapshotWire =
                     serde_json::from_value(value).expect("valid snapshot");

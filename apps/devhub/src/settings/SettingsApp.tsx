@@ -15,6 +15,7 @@ import {
   parseSettingsTransportError,
   type SettingsClient,
 } from "./client";
+import { isImeComposing } from "../accessibility/ime";
 import "./settings.css";
 
 const defaultSettingsClient = createTauriSettingsClient();
@@ -28,6 +29,14 @@ const SETTINGS_SECTIONS = [
 ] as const;
 
 type Section = (typeof SETTINGS_SECTIONS)[number];
+
+function modalFocusables(dialog: HTMLElement): HTMLElement[] {
+  return [
+    ...dialog.querySelectorAll<HTMLElement>(
+      "button:not([disabled]), input:not([disabled]), select:not([disabled]), textarea:not([disabled]), [href], [tabindex]:not([tabindex='-1'])",
+    ),
+  ];
+}
 
 const cloneConfig = (config: SettingsConfig): SettingsConfig =>
   JSON.parse(JSON.stringify(config)) as SettingsConfig;
@@ -48,6 +57,10 @@ function errorMessage(error: SettingsError): string {
       return "DevHub does not have permission to complete that native action.";
     case "native_unavailable":
       return "The native Settings window is unavailable.";
+    case "native_busy":
+      return "Another native diagnostics action is still in progress. Try again when it finishes.";
+    case "native_timed_out":
+      return "The native diagnostics action timed out. It may still be finishing; try again shortly.";
   }
 }
 
@@ -647,8 +660,11 @@ function RuntimesSection({
   config,
   update,
   runtime,
+  diagnostics,
   onRecheck,
   onOpenLogs,
+  onCopyDiagnostics,
+  actionStatus,
   onApplySocketChange,
   socketTriggerRef,
   busy,
@@ -656,8 +672,11 @@ function RuntimesSection({
   config: SettingsConfig;
   update: (next: SettingsConfig) => void;
   runtime: SettingsRuntimeWire;
+  diagnostics: SettingsSnapshot["diagnostics"];
   onRecheck: () => void;
   onOpenLogs: () => void;
+  onCopyDiagnostics: () => void;
+  actionStatus?: string;
   onApplySocketChange: () => void;
   socketTriggerRef: React.RefObject<HTMLButtonElement | null>;
   busy: boolean;
@@ -720,6 +739,27 @@ function RuntimesSection({
         >
           Open log folder
         </button>
+        <button
+          type="button"
+          className="settings-button quiet"
+          onClick={onCopyDiagnostics}
+          disabled={busy}
+        >
+          Copy diagnostics
+        </button>
+        <p className="settings-diagnostics-summary">
+          Session {diagnostics.sessionId}; previous exit{" "}
+          {diagnostics.previousExit}.
+        </p>
+        {actionStatus ? (
+          <p
+            className="settings-action-status"
+            role="status"
+            aria-live="polite"
+          >
+            {actionStatus}
+          </p>
+        ) : null}
       </div>
       <div className="settings-runtime-callout">
         <div className="settings-callout-heading">
@@ -973,6 +1013,7 @@ export function SettingsApp({
   const [section, setSection] = useState<Section>("General");
   const [error, setError] = useState<SettingsError>();
   const [busy, setBusy] = useState(false);
+  const [actionStatus, setActionStatus] = useState<string>();
   const [socketConfirmation, setSocketConfirmation] =
     useState<SettingsRuntimeWire["socketChange"]>();
   const [socketConfirmationSequence, setSocketConfirmationSequence] =
@@ -981,6 +1022,7 @@ export function SettingsApp({
     useState<string>();
   const socketTriggerRef = useRef<HTMLButtonElement>(null);
   const socketCancelRef = useRef<HTMLButtonElement>(null);
+  const socketDialogRef = useRef<HTMLElement>(null);
   const socketWasOpen = useRef(false);
   const [dirty, setDirty] = useState(false);
   const dirtyRef = useRef(false);
@@ -990,6 +1032,30 @@ export function SettingsApp({
     dirtyRef.current = value;
     setDirty(value);
   };
+
+  // The native Window menu intentionally has no global Cmd-W accelerator:
+  // Workbench Cmd-W belongs to the future command router. Settings keeps its
+  // conventional singleton-window shortcut locally so it remains usable
+  // without reintroducing a focus-ambiguous native Close item.
+  useEffect(() => {
+    const closeOnCommandW = (event: KeyboardEvent) => {
+      if (
+        !event.metaKey ||
+        event.ctrlKey ||
+        event.altKey ||
+        event.key.toLowerCase() !== "w" ||
+        isImeComposing(event)
+      ) {
+        return;
+      }
+      event.preventDefault();
+      void import("@tauri-apps/api/window").then(({ getCurrentWindow }) =>
+        getCurrentWindow().close(),
+      );
+    };
+    window.addEventListener("keydown", closeOnCommandW);
+    return () => window.removeEventListener("keydown", closeOnCommandW);
+  }, []);
 
   useEffect(() => {
     const generation = mountGeneration.current + 1;
@@ -1177,6 +1243,7 @@ export function SettingsApp({
         revision: snapshot.revision,
         sequence: snapshot.sequence,
         confirmed: retrying,
+        retry: retrying,
       })
       .then((next) => {
         if (mountGeneration.current !== generation) return;
@@ -1210,6 +1277,7 @@ export function SettingsApp({
         revision: socketConfirmationRevision,
         sequence: socketConfirmationSequence,
         confirmed: true,
+        retry: false,
       })
       .then((next) => {
         if (mountGeneration.current !== generation) return;
@@ -1282,20 +1350,41 @@ export function SettingsApp({
         <div className="settings-sheet-backdrop">
           <section
             className="settings-sheet"
+            ref={socketDialogRef}
             role="dialog"
             aria-modal="true"
             aria-labelledby="socket-confirmation-heading"
+            aria-describedby="socket-confirmation-description"
             onKeyDown={(event) => {
-              if (event.key === "Escape") {
+              if (
+                event.key === "Escape" &&
+                !isImeComposing(event.nativeEvent)
+              ) {
                 event.preventDefault();
                 setSocketConfirmation(undefined);
                 setSocketConfirmationSequence(undefined);
                 setSocketConfirmationRevision(undefined);
+                return;
               }
+              if (event.key !== "Tab") return;
+              const dialog = socketDialogRef.current;
+              if (!dialog) return;
+              const focusables = modalFocusables(dialog);
+              if (focusables.length === 0) return;
+              const index = focusables.indexOf(
+                document.activeElement as HTMLElement,
+              );
+              const next = event.shiftKey
+                ? index <= 0
+                  ? focusables.length - 1
+                  : index - 1
+                : (index + 1) % focusables.length;
+              event.preventDefault();
+              focusables[next]?.focus();
             }}
           >
             <h2 id="socket-confirmation-heading">Apply tmux socket change?</h2>
-            <p>
+            <p id="socket-confirmation-description">
               Target{" "}
               <code className="settings-code">
                 {socketConfirmation.requestedSocketName ?? "—"}
@@ -1364,16 +1453,39 @@ export function SettingsApp({
               config={draft}
               update={update}
               runtime={snapshot.runtime}
+              diagnostics={snapshot.diagnostics}
               onRecheck={recheck}
               onApplySocketChange={prepareSocketChange}
               socketTriggerRef={socketTriggerRef}
               onOpenLogs={() => {
+                setActionStatus("Opening the local diagnostics folder…");
                 void client
                   .openLogFolder()
+                  .then(() => setActionStatus("Diagnostics folder opened."))
                   .catch((value: unknown) =>
-                    setError(parseSettingsTransportError(value)),
+                    (() => {
+                      const parsed = parseSettingsTransportError(value);
+                      setError(parsed);
+                      setActionStatus(errorMessage(parsed));
+                    })(),
                   );
               }}
+              onCopyDiagnostics={() => {
+                setActionStatus("Copying a redacted diagnostics summary…");
+                void client
+                  .copyDiagnostics()
+                  .then(() =>
+                    setActionStatus("Redacted diagnostics summary copied."),
+                  )
+                  .catch((value: unknown) =>
+                    (() => {
+                      const parsed = parseSettingsTransportError(value);
+                      setError(parsed);
+                      setActionStatus(errorMessage(parsed));
+                    })(),
+                  );
+              }}
+              actionStatus={actionStatus}
               busy={busy}
             />
           ) : null}

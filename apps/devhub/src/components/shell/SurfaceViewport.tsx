@@ -7,8 +7,10 @@ import {
   type WorkspaceSnapshot,
   workspaceForContext,
 } from "../../generated/app-shell";
-import { StatusMark } from "../sidebar/StatusMark";
 import { TerminalSurface } from "../../terminal/TerminalSurface";
+import { defaultAgentSurfaceClient } from "../../agent/client";
+import { disabledReasonLabel } from "./activityPresentation";
+import { useAppShell } from "../../app/useAppShell";
 
 export interface SurfaceViewportProps {
   readonly snapshot: AppSnapshot;
@@ -117,9 +119,13 @@ function SurfaceClosing({
 function SurfaceAgent({
   snapshot,
   workspace,
+  surfaceKey,
+  appearance,
 }: {
   readonly snapshot: AppSnapshot;
   readonly workspace?: WorkspaceSnapshot;
+  readonly surfaceKey: string;
+  readonly appearance?: AppAppearance;
 }) {
   const agentId =
     snapshot.selection.context.kind === "agent"
@@ -135,24 +141,26 @@ function SurfaceAgent({
       />
     );
   }
+  if (agent.controlState !== "running") {
+    return (
+      <SurfaceUnavailable
+        activity="agent"
+        reason={
+          agent.controlState === "stopping"
+            ? "This Agent is stopping. Its control surface is read-only until cleanup completes."
+            : "This Agent could not be stopped cleanly. Retry stop before reconnecting its control surface."
+        }
+        workspace={workspace}
+      />
+    );
+  }
   return (
-    <div className="surface-state surface-empty-state">
-      <SurfaceMark activity="agent" />
-      <p className="surface-kicker">Agent Surface</p>
-      <h1>{agent.displayName}</h1>
-      <div className="surface-agent-status">
-        <StatusMark status={agent.status} />
-        <span>
-          {agent.runtimeHealth === "healthy"
-            ? "Connected"
-            : agent.runtimeHealth}
-        </span>
-      </div>
-      <p className="surface-copy">
-        The provider control stream will mount here when the Agent Surface is
-        available.
-      </p>
-    </div>
+    <TerminalSurface
+      surfaceKey={surfaceKey}
+      surfaceLabel={agent.displayName}
+      appearance={appearance}
+      client={defaultAgentSurfaceClient}
+    />
   );
 }
 
@@ -161,6 +169,7 @@ export function SurfaceViewport({
   intentError,
   appearance,
 }: SurfaceViewportProps) {
+  const { recordPerformanceMarker } = useAppShell();
   const activity = snapshot.selection.activity;
   const activitySnapshot = activeActivitySnapshot(snapshot);
   const workspace = workspaceForContext(snapshot, snapshot.selection.context);
@@ -216,7 +225,7 @@ export function SurfaceViewport({
         <SurfaceUnavailable
           activity={activity}
           workspace={workspace}
-          reason={activitySnapshot.resolution.reason.replaceAll("-", " ")}
+          reason={disabledReasonLabel(activitySnapshot.resolution.reason)}
         />
       </section>
     );
@@ -226,9 +235,8 @@ export function SurfaceViewport({
     <section
       className="surface"
       aria-label="Surface"
-      aria-live="polite"
       data-surface-key={activitySnapshot.resolution.surfaceKey}
-      data-surface-state={activity === "terminal" ? "terminal" : "empty"}
+      data-surface-state={activity === "terminal" ? "terminal" : activity}
     >
       {intentError && <InlineIntentError message={intentError} />}
       {activity === "terminal" ? (
@@ -240,9 +248,62 @@ export function SurfaceViewport({
               : (workspace?.label ?? "Workspace")
           }
           appearance={appearance}
+          onInteractive={
+            snapshot.selection.context.kind === "global"
+              ? () => recordPerformanceMarker("scratch_interactive")
+              : undefined
+          }
+          onAttachInvokeRejected={
+            snapshot.selection.context.kind === "global"
+              ? () => recordPerformanceMarker("terminal_attach_invoke_rejected")
+              : undefined
+          }
+          onResizeInvokeEntered={
+            snapshot.selection.context.kind === "global"
+              ? () => recordPerformanceMarker("terminal_resize_invoke_entered")
+              : undefined
+          }
+          onResizeInvokeRejected={
+            snapshot.selection.context.kind === "global"
+              ? () => recordPerformanceMarker("terminal_resize_invoke_rejected")
+              : undefined
+          }
+          onInputInvokeEntered={
+            snapshot.selection.context.kind === "global"
+              ? () => recordPerformanceMarker("terminal_input_invoke_entered")
+              : undefined
+          }
+          onInputInvokeRejected={
+            snapshot.selection.context.kind === "global"
+              ? () => recordPerformanceMarker("terminal_input_invoke_rejected")
+              : undefined
+          }
+          onOutputRendered={
+            snapshot.selection.context.kind === "global"
+              ? () => recordPerformanceMarker("terminal_output_rendered")
+              : undefined
+          }
+          onOutputAfterInputRendered={
+            snapshot.selection.context.kind === "global"
+              ? () =>
+                  recordPerformanceMarker(
+                    "terminal_output_after_input_rendered",
+                  )
+              : undefined
+          }
+          onChannelDiagnostic={
+            snapshot.selection.context.kind === "global"
+              ? (marker) => recordPerformanceMarker(marker)
+              : undefined
+          }
         />
       ) : activity === "agent" ? (
-        <SurfaceAgent snapshot={snapshot} workspace={workspace} />
+        <SurfaceAgent
+          snapshot={snapshot}
+          workspace={workspace}
+          surfaceKey={activitySnapshot.resolution.surfaceKey}
+          appearance={appearance}
+        />
       ) : (
         <SurfaceEmpty
           activity={activity}

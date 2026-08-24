@@ -14,6 +14,26 @@ export interface ActivityWire {
   readonly resolution: ResolutionWire;
 }
 export type AgentControlStateWire = "running" | "stopping" | "stop-failed";
+export type AgentProfileKindWire = "codex" | "claude";
+export interface AgentProfileWire {
+  readonly displayName: string;
+  readonly id: string;
+  readonly kind: AgentProfileKindWire;
+}
+export type AgentProfilesAvailabilityWire =
+  | "available"
+  | "degraded"
+  | "unavailable";
+export type AgentProfilesDiagnosticWire =
+  | "configuration_invalid"
+  | "configuration_conflict"
+  | "projection_unavailable";
+export interface AgentProfilesWire {
+  readonly availability: AgentProfilesAvailabilityWire;
+  readonly diagnostic?: AgentProfilesDiagnosticWire | null;
+  readonly profiles: readonly AgentProfileWire[];
+  readonly sequence: number;
+}
 export type AgentStatusWire = "working" | "waiting" | "idle" | "error";
 export interface AgentWire {
   readonly controlState: AgentControlStateWire;
@@ -34,6 +54,7 @@ export interface AppAppearanceWire {
   readonly terminalLineHeight: number;
 }
 export type AppColorSchemeWire = "light";
+export type AppErrorActionWire = "retry" | "open_settings";
 export type AppErrorCodeWire =
   | "invalid_intent"
   | "activity_disabled"
@@ -44,9 +65,23 @@ export type AppErrorCodeWire =
   | "operation_pending"
   | "persistence_degraded"
   | "native_unavailable";
+export type AppErrorModuleWire =
+  | "app"
+  | "config"
+  | "state"
+  | "editor"
+  | "bridge"
+  | "agent"
+  | "terminal"
+  | "settings"
+  | "diagnostics";
 export interface AppErrorWire {
+  readonly actions: readonly AppErrorActionWire[];
   readonly code: AppErrorCodeWire;
+  readonly module: AppErrorModuleWire;
+  readonly runtimeVersion: string;
   readonly summary: string;
+  readonly timestampMs: number;
 }
 export type AppIntentWire =
   | {
@@ -70,11 +105,50 @@ export type AppIntentWire =
       readonly type: "open_workspace_picker";
     }
   | {
+      readonly profileId: string;
       readonly type: "request_create_agent";
       readonly workspaceId: string;
     }
   | {
+      readonly agentId: string;
+      readonly displayName: string;
+      readonly type: "rename_agent";
+    }
+  | {
+      readonly agentId: string;
+      readonly type: "stop_agent";
+    }
+  | {
+      readonly confirmationId: string;
+      readonly type: "confirm_stop_agent";
+    }
+  | {
+      readonly agentId: string;
+      readonly type: "retry_stop_agent";
+    }
+  | {
+      readonly agentId: string;
+      readonly type: "reconcile_agent";
+    }
+  | {
       readonly type: "retry_workspace";
+      readonly workspaceId: string;
+    }
+  | {
+      readonly path: string;
+      readonly type: "locate_workspace";
+      readonly workspaceId: string;
+    }
+  | {
+      readonly type: "request_close_workspace";
+      readonly workspaceId: string;
+    }
+  | {
+      readonly confirmationId: string;
+      readonly type: "confirm_close_workspace";
+    }
+  | {
+      readonly type: "retry_close_workspace";
       readonly workspaceId: string;
     };
 export type AppOutcomeWire =
@@ -89,6 +163,7 @@ export type AppOutcomeWire =
   | {
       readonly confirmationId: string;
       readonly kind: "confirmation_required";
+      readonly purpose: ConfirmationPurposeWire;
       readonly snapshot: AppSnapshotWire;
     }
   | {
@@ -115,6 +190,43 @@ export interface AppSnapshotWire {
   readonly sidebar: SidebarWire;
   readonly workspaces: readonly WorkspaceWire[];
 }
+export type CloseDiagnosticWire =
+  | "root_missing"
+  | "root_inaccessible"
+  | "close_agents_unknown"
+  | "close_terminal_unknown"
+  | "close_editor_unknown"
+  | "cleanup_failed"
+  | "runtime_unavailable";
+export interface CloseInspectionWire {
+  readonly agents: CloseResourceWire;
+  readonly terminalPanes: CloseResourceWire;
+  readonly terminalProcesses: CloseResourceWire;
+  readonly terminalWindows: CloseResourceWire;
+  readonly unsavedEditors: CloseResourceWire;
+  readonly workspaceId: string;
+  readonly workspaceLabel: string;
+}
+export type CloseResourceWire =
+  | {
+      readonly kind: "clean";
+    }
+  | {
+      readonly count: number;
+      readonly kind: "busy";
+    }
+  | {
+      readonly diagnostic: CloseDiagnosticWire;
+      readonly kind: "unknown";
+    };
+export type ConfirmationPurposeWire =
+  | {
+      readonly inspection: CloseInspectionWire;
+      readonly kind: "workspace_close";
+    }
+  | {
+      readonly kind: "agent_stop";
+    };
 export type ContextWire =
   | {
       readonly kind: "global";
@@ -171,6 +283,55 @@ export interface SidebarWire {
   readonly expandedWorkspaceIds: readonly string[];
   readonly width: number;
 }
+export type WorkspacePickerEventWire =
+  | {
+      readonly kind: "candidate";
+      readonly label: string;
+      readonly operationId: string;
+      readonly path: string;
+      readonly score: number;
+      readonly searchText: string;
+      readonly sequence: number;
+    }
+  | {
+      readonly kind: "started";
+      readonly operationId: string;
+      readonly sequence: number;
+    }
+  | {
+      readonly errorCount: number;
+      readonly kind: "source-error";
+      readonly operationId: string;
+      readonly sequence: number;
+      readonly sourceId: string;
+      readonly truncated: boolean;
+    }
+  | {
+      readonly candidateCount: number;
+      readonly errorCount: number;
+      readonly kind: "source-completed";
+      readonly operationId: string;
+      readonly sequence: number;
+      readonly sourceId: string;
+      readonly stderrBytes: number;
+    }
+  | {
+      readonly kind: "cancelled";
+      readonly operationId: string;
+      readonly sequence: number;
+      readonly sourceId?: string | null;
+    }
+  | {
+      readonly cancelled: boolean;
+      readonly candidateCount: number;
+      readonly errorCount: number;
+      readonly kind: "completed";
+      readonly operationId: string;
+      readonly sequence: number;
+      readonly sourceId?: string | null;
+      readonly stderrBytes: number;
+      readonly truncated: boolean;
+    };
 export type WorkspaceStateWire =
   | "available"
   | "unavailable"
@@ -268,6 +429,9 @@ export function isWorkspaceExpanded(
   return snapshot.sidebar.expandedWorkspaceIds.includes(workspaceId);
 }
 
+export type AgentProfile = AgentProfileWire;
+export type AgentProfiles = AgentProfilesWire;
+
 const APP_SHELL_SCHEMA = {
   $defs: {
     ActivityName: { enum: ["editor", "agent", "terminal"], type: "string" },
@@ -283,6 +447,84 @@ const APP_SHELL_SCHEMA = {
     AgentControlStateWire: {
       enum: ["running", "stopping", "stop-failed"],
       type: "string",
+    },
+    AgentProfileKindWire: { enum: ["codex", "claude"], type: "string" },
+    AgentProfileWire: {
+      additionalProperties: false,
+      description:
+        "Secret-free profile choices exposed to the Workbench Agent picker. Args and\nenvironment are intentionally omitted: the native coordinator resolves\nthe selected profile and retains the complete launch-time snapshot.",
+      properties: {
+        displayName: { type: "string" },
+        id: { type: "string" },
+        kind: { $ref: "#/$defs/AgentProfileKindWire" },
+      },
+      required: ["id", "displayName", "kind"],
+      type: "object",
+    },
+    AgentProfilesAvailabilityWire: {
+      enum: ["available", "degraded", "unavailable"],
+      type: "string",
+    },
+    AgentProfilesDiagnosticWire: {
+      enum: [
+        "configuration_invalid",
+        "configuration_conflict",
+        "projection_unavailable",
+      ],
+      type: "string",
+    },
+    AgentProfilesWire: {
+      $defs: {
+        AgentProfileKindWire: { enum: ["codex", "claude"], type: "string" },
+        AgentProfileWire: {
+          additionalProperties: false,
+          description:
+            "Secret-free profile choices exposed to the Workbench Agent picker. Args and\nenvironment are intentionally omitted: the native coordinator resolves\nthe selected profile and retains the complete launch-time snapshot.",
+          properties: {
+            displayName: { type: "string" },
+            id: { type: "string" },
+            kind: { $ref: "#/$defs/AgentProfileKindWire" },
+          },
+          required: ["id", "displayName", "kind"],
+          type: "object",
+        },
+        AgentProfilesAvailabilityWire: {
+          enum: ["available", "degraded", "unavailable"],
+          type: "string",
+        },
+        AgentProfilesDiagnosticWire: {
+          enum: [
+            "configuration_invalid",
+            "configuration_conflict",
+            "projection_unavailable",
+          ],
+          type: "string",
+        },
+      },
+      $schema: "https://json-schema.org/draft/2020-12/schema",
+      additionalProperties: false,
+      properties: {
+        availability: { $ref: "#/$defs/AgentProfilesAvailabilityWire" },
+        diagnostic: {
+          anyOf: [
+            { $ref: "#/$defs/AgentProfilesDiagnosticWire" },
+            { type: "null" },
+          ],
+        },
+        profiles: {
+          items: { $ref: "#/$defs/AgentProfileWire" },
+          type: "array",
+        },
+        sequence: {
+          format: "uint64",
+          maximum: 9007199254740991,
+          minimum: 1,
+          type: "integer",
+        },
+      },
+      required: ["sequence", "availability", "profiles"],
+      title: "AgentProfilesWire",
+      type: "object",
     },
     AgentStatusWire: {
       enum: ["working", "waiting", "idle", "error"],
@@ -359,6 +601,7 @@ const APP_SHELL_SCHEMA = {
       type: "object",
     },
     AppColorSchemeWire: { enum: ["light"], type: "string" },
+    AppErrorActionWire: { enum: ["retry", "open_settings"], type: "string" },
     AppErrorCodeWire: {
       enum: [
         "invalid_intent",
@@ -373,8 +616,26 @@ const APP_SHELL_SCHEMA = {
       ],
       type: "string",
     },
+    AppErrorModuleWire: {
+      enum: [
+        "app",
+        "config",
+        "state",
+        "editor",
+        "bridge",
+        "agent",
+        "terminal",
+        "settings",
+        "diagnostics",
+      ],
+      type: "string",
+    },
     AppErrorWire: {
       $defs: {
+        AppErrorActionWire: {
+          enum: ["retry", "open_settings"],
+          type: "string",
+        },
         AppErrorCodeWire: {
           enum: [
             "invalid_intent",
@@ -389,14 +650,47 @@ const APP_SHELL_SCHEMA = {
           ],
           type: "string",
         },
+        AppErrorModuleWire: {
+          enum: [
+            "app",
+            "config",
+            "state",
+            "editor",
+            "bridge",
+            "agent",
+            "terminal",
+            "settings",
+            "diagnostics",
+          ],
+          type: "string",
+        },
       },
       $schema: "https://json-schema.org/draft/2020-12/schema",
       additionalProperties: false,
       properties: {
+        actions: {
+          items: { $ref: "#/$defs/AppErrorActionWire" },
+          type: "array",
+        },
         code: { $ref: "#/$defs/AppErrorCodeWire" },
+        module: { $ref: "#/$defs/AppErrorModuleWire" },
+        runtimeVersion: { maxLength: 64, minLength: 1, type: "string" },
         summary: { type: "string" },
+        timestampMs: {
+          format: "uint64",
+          maximum: 9007199254740991,
+          minimum: 0,
+          type: "integer",
+        },
       },
-      required: ["code", "summary"],
+      required: [
+        "code",
+        "summary",
+        "module",
+        "timestampMs",
+        "runtimeVersion",
+        "actions",
+      ],
       title: "AppErrorWire",
       type: "object",
     },
@@ -489,7 +783,63 @@ const APP_SHELL_SCHEMA = {
         {
           additionalProperties: false,
           properties: {
+            profileId: { type: "string" },
             type: { const: "request_create_agent", type: "string" },
+            workspaceId: { type: "string" },
+          },
+          required: ["type", "workspaceId", "profileId"],
+          type: "object",
+        },
+        {
+          additionalProperties: false,
+          properties: {
+            agentId: { type: "string" },
+            displayName: { type: "string" },
+            type: { const: "rename_agent", type: "string" },
+          },
+          required: ["type", "agentId", "displayName"],
+          type: "object",
+        },
+        {
+          additionalProperties: false,
+          properties: {
+            agentId: { type: "string" },
+            type: { const: "stop_agent", type: "string" },
+          },
+          required: ["type", "agentId"],
+          type: "object",
+        },
+        {
+          additionalProperties: false,
+          properties: {
+            confirmationId: { type: "string" },
+            type: { const: "confirm_stop_agent", type: "string" },
+          },
+          required: ["type", "confirmationId"],
+          type: "object",
+        },
+        {
+          additionalProperties: false,
+          properties: {
+            agentId: { type: "string" },
+            type: { const: "retry_stop_agent", type: "string" },
+          },
+          required: ["type", "agentId"],
+          type: "object",
+        },
+        {
+          additionalProperties: false,
+          properties: {
+            agentId: { type: "string" },
+            type: { const: "reconcile_agent", type: "string" },
+          },
+          required: ["type", "agentId"],
+          type: "object",
+        },
+        {
+          additionalProperties: false,
+          properties: {
+            type: { const: "retry_workspace", type: "string" },
             workspaceId: { type: "string" },
           },
           required: ["type", "workspaceId"],
@@ -498,7 +848,35 @@ const APP_SHELL_SCHEMA = {
         {
           additionalProperties: false,
           properties: {
-            type: { const: "retry_workspace", type: "string" },
+            path: { type: "string" },
+            type: { const: "locate_workspace", type: "string" },
+            workspaceId: { type: "string" },
+          },
+          required: ["type", "workspaceId", "path"],
+          type: "object",
+        },
+        {
+          additionalProperties: false,
+          properties: {
+            type: { const: "request_close_workspace", type: "string" },
+            workspaceId: { type: "string" },
+          },
+          required: ["type", "workspaceId"],
+          type: "object",
+        },
+        {
+          additionalProperties: false,
+          properties: {
+            confirmationId: { type: "string" },
+            type: { const: "confirm_close_workspace", type: "string" },
+          },
+          required: ["type", "confirmationId"],
+          type: "object",
+        },
+        {
+          additionalProperties: false,
+          properties: {
+            type: { const: "retry_close_workspace", type: "string" },
             workspaceId: { type: "string" },
           },
           required: ["type", "workspaceId"],
@@ -591,6 +969,87 @@ const APP_SHELL_SCHEMA = {
             "sidebar",
           ],
           type: "object",
+        },
+        CloseDiagnosticWire: {
+          enum: [
+            "root_missing",
+            "root_inaccessible",
+            "close_agents_unknown",
+            "close_terminal_unknown",
+            "close_editor_unknown",
+            "cleanup_failed",
+            "runtime_unavailable",
+          ],
+          type: "string",
+        },
+        CloseInspectionWire: {
+          additionalProperties: false,
+          properties: {
+            agents: { $ref: "#/$defs/CloseResourceWire" },
+            terminalPanes: { $ref: "#/$defs/CloseResourceWire" },
+            terminalProcesses: { $ref: "#/$defs/CloseResourceWire" },
+            terminalWindows: { $ref: "#/$defs/CloseResourceWire" },
+            unsavedEditors: { $ref: "#/$defs/CloseResourceWire" },
+            workspaceId: { type: "string" },
+            workspaceLabel: { type: "string" },
+          },
+          required: [
+            "workspaceId",
+            "workspaceLabel",
+            "agents",
+            "terminalProcesses",
+            "terminalPanes",
+            "terminalWindows",
+            "unsavedEditors",
+          ],
+          type: "object",
+        },
+        CloseResourceWire: {
+          oneOf: [
+            {
+              additionalProperties: false,
+              properties: { kind: { const: "clean", type: "string" } },
+              required: ["kind"],
+              type: "object",
+            },
+            {
+              additionalProperties: false,
+              properties: {
+                count: { format: "uint32", minimum: 0, type: "integer" },
+                kind: { const: "busy", type: "string" },
+              },
+              required: ["kind", "count"],
+              type: "object",
+            },
+            {
+              additionalProperties: false,
+              properties: {
+                diagnostic: { $ref: "#/$defs/CloseDiagnosticWire" },
+                kind: { const: "unknown", type: "string" },
+              },
+              required: ["kind", "diagnostic"],
+              type: "object",
+            },
+          ],
+        },
+        ConfirmationPurposeWire: {
+          oneOf: [
+            {
+              additionalProperties: false,
+              properties: {
+                inspection: { $ref: "#/$defs/CloseInspectionWire" },
+                kind: { const: "workspace_close", type: "string" },
+              },
+              required: ["kind", "inspection"],
+              type: "object",
+            },
+            {
+              additionalProperties: false,
+              properties: { kind: { const: "agent_stop", type: "string" } },
+              required: ["kind"],
+              type: "object",
+            },
+          ],
         },
         ContextWire: {
           oneOf: [
@@ -733,9 +1192,10 @@ const APP_SHELL_SCHEMA = {
           properties: {
             confirmationId: { type: "string" },
             kind: { const: "confirmation_required", type: "string" },
+            purpose: { $ref: "#/$defs/ConfirmationPurposeWire" },
             snapshot: { $ref: "#/$defs/AppSnapshotWire" },
           },
-          required: ["kind", "confirmationId", "snapshot"],
+          required: ["kind", "confirmationId", "snapshot", "purpose"],
           type: "object",
         },
         {
@@ -807,6 +1267,87 @@ const APP_SHELL_SCHEMA = {
         "sidebar",
       ],
       type: "object",
+    },
+    CloseDiagnosticWire: {
+      enum: [
+        "root_missing",
+        "root_inaccessible",
+        "close_agents_unknown",
+        "close_terminal_unknown",
+        "close_editor_unknown",
+        "cleanup_failed",
+        "runtime_unavailable",
+      ],
+      type: "string",
+    },
+    CloseInspectionWire: {
+      additionalProperties: false,
+      properties: {
+        agents: { $ref: "#/$defs/CloseResourceWire" },
+        terminalPanes: { $ref: "#/$defs/CloseResourceWire" },
+        terminalProcesses: { $ref: "#/$defs/CloseResourceWire" },
+        terminalWindows: { $ref: "#/$defs/CloseResourceWire" },
+        unsavedEditors: { $ref: "#/$defs/CloseResourceWire" },
+        workspaceId: { type: "string" },
+        workspaceLabel: { type: "string" },
+      },
+      required: [
+        "workspaceId",
+        "workspaceLabel",
+        "agents",
+        "terminalProcesses",
+        "terminalPanes",
+        "terminalWindows",
+        "unsavedEditors",
+      ],
+      type: "object",
+    },
+    CloseResourceWire: {
+      oneOf: [
+        {
+          additionalProperties: false,
+          properties: { kind: { const: "clean", type: "string" } },
+          required: ["kind"],
+          type: "object",
+        },
+        {
+          additionalProperties: false,
+          properties: {
+            count: { format: "uint32", minimum: 0, type: "integer" },
+            kind: { const: "busy", type: "string" },
+          },
+          required: ["kind", "count"],
+          type: "object",
+        },
+        {
+          additionalProperties: false,
+          properties: {
+            diagnostic: { $ref: "#/$defs/CloseDiagnosticWire" },
+            kind: { const: "unknown", type: "string" },
+          },
+          required: ["kind", "diagnostic"],
+          type: "object",
+        },
+      ],
+    },
+    ConfirmationPurposeWire: {
+      oneOf: [
+        {
+          additionalProperties: false,
+          properties: {
+            inspection: { $ref: "#/$defs/CloseInspectionWire" },
+            kind: { const: "workspace_close", type: "string" },
+          },
+          required: ["kind", "inspection"],
+          type: "object",
+        },
+        {
+          additionalProperties: false,
+          properties: { kind: { const: "agent_stop", type: "string" } },
+          required: ["kind"],
+          type: "object",
+        },
+      ],
     },
     ContextWire: {
       oneOf: [
@@ -1149,6 +1690,154 @@ const APP_SHELL_SCHEMA = {
       required: ["width", "expandedWorkspaceIds"],
       type: "object",
     },
+    WorkspacePickerEventWire: {
+      $schema: "https://json-schema.org/draft/2020-12/schema",
+      description:
+        "Streaming Workspace Picker payload. This is part of the App Shell\ncontract so native and TypeScript consumers cannot silently diverge on\nevent shape or progress semantics.",
+      oneOf: [
+        {
+          additionalProperties: false,
+          properties: {
+            kind: { const: "candidate", type: "string" },
+            label: { maxLength: 32768, minLength: 1, type: "string" },
+            operationId: { maxLength: 128, minLength: 1, type: "string" },
+            path: { maxLength: 32768, minLength: 1, type: "string" },
+            score: { format: "uint32", minimum: 0, type: "integer" },
+            searchText: { maxLength: 32768, minLength: 1, type: "string" },
+            sequence: {
+              format: "uint64",
+              maximum: 9007199254740991,
+              minimum: 0,
+              type: "integer",
+            },
+          },
+          required: [
+            "kind",
+            "operationId",
+            "sequence",
+            "label",
+            "searchText",
+            "path",
+            "score",
+          ],
+          type: "object",
+        },
+        {
+          additionalProperties: false,
+          properties: {
+            kind: { const: "started", type: "string" },
+            operationId: { maxLength: 128, minLength: 1, type: "string" },
+            sequence: {
+              format: "uint64",
+              maximum: 9007199254740991,
+              minimum: 0,
+              type: "integer",
+            },
+          },
+          required: ["kind", "operationId", "sequence"],
+          type: "object",
+        },
+        {
+          additionalProperties: false,
+          properties: {
+            errorCount: { format: "uint32", minimum: 0, type: "integer" },
+            kind: { const: "source-error", type: "string" },
+            operationId: { maxLength: 128, minLength: 1, type: "string" },
+            sequence: {
+              format: "uint64",
+              maximum: 9007199254740991,
+              minimum: 0,
+              type: "integer",
+            },
+            sourceId: { type: "string" },
+            truncated: { type: "boolean" },
+          },
+          required: [
+            "kind",
+            "operationId",
+            "sequence",
+            "sourceId",
+            "errorCount",
+            "truncated",
+          ],
+          type: "object",
+        },
+        {
+          additionalProperties: false,
+          properties: {
+            candidateCount: { format: "uint32", minimum: 0, type: "integer" },
+            errorCount: { format: "uint32", minimum: 0, type: "integer" },
+            kind: { const: "source-completed", type: "string" },
+            operationId: { maxLength: 128, minLength: 1, type: "string" },
+            sequence: {
+              format: "uint64",
+              maximum: 9007199254740991,
+              minimum: 0,
+              type: "integer",
+            },
+            sourceId: { type: "string" },
+            stderrBytes: { format: "uint32", minimum: 0, type: "integer" },
+          },
+          required: [
+            "kind",
+            "operationId",
+            "sequence",
+            "sourceId",
+            "candidateCount",
+            "errorCount",
+            "stderrBytes",
+          ],
+          type: "object",
+        },
+        {
+          additionalProperties: false,
+          properties: {
+            kind: { const: "cancelled", type: "string" },
+            operationId: { maxLength: 128, minLength: 1, type: "string" },
+            sequence: {
+              format: "uint64",
+              maximum: 9007199254740991,
+              minimum: 0,
+              type: "integer",
+            },
+            sourceId: { type: ["string", "null"] },
+          },
+          required: ["kind", "operationId", "sequence"],
+          type: "object",
+        },
+        {
+          additionalProperties: false,
+          properties: {
+            cancelled: { type: "boolean" },
+            candidateCount: { format: "uint32", minimum: 0, type: "integer" },
+            errorCount: { format: "uint32", minimum: 0, type: "integer" },
+            kind: { const: "completed", type: "string" },
+            operationId: { maxLength: 128, minLength: 1, type: "string" },
+            sequence: {
+              format: "uint64",
+              maximum: 9007199254740991,
+              minimum: 0,
+              type: "integer",
+            },
+            sourceId: { type: ["string", "null"] },
+            stderrBytes: { format: "uint32", minimum: 0, type: "integer" },
+            truncated: { type: "boolean" },
+          },
+          required: [
+            "kind",
+            "operationId",
+            "sequence",
+            "candidateCount",
+            "errorCount",
+            "stderrBytes",
+            "cancelled",
+            "truncated",
+          ],
+          type: "object",
+        },
+      ],
+      title: "WorkspacePickerEventWire",
+    },
     WorkspaceStateWire: {
       enum: ["available", "unavailable", "closing", "closing-failed"],
       type: "string",
@@ -1182,9 +1871,11 @@ const APP_SHELL_SCHEMA = {
   $schema: "https://json-schema.org/draft/2020-12/schema",
   oneOf: [
     { $ref: "#/$defs/AppSnapshotWire" },
+    { $ref: "#/$defs/AgentProfilesWire" },
     { $ref: "#/$defs/AppAppearanceWire" },
     { $ref: "#/$defs/AppIntentWire" },
     { $ref: "#/$defs/AppOutcomeWire" },
+    { $ref: "#/$defs/WorkspacePickerEventWire" },
     { $ref: "#/$defs/AppErrorWire" },
     { $ref: "#/$defs/ReplayWire" },
   ],
@@ -1224,6 +1915,18 @@ function check(schema: Schema, value: unknown): void {
   }
   if (Array.isArray(schema.allOf))
     for (const candidate of schema.allOf) check(candidate, value);
+  if (Array.isArray(schema.type)) {
+    const matched = schema.type.some((type: unknown) => {
+      try {
+        check({ ...schema, type }, value);
+        return true;
+      } catch {
+        return false;
+      }
+    });
+    if (!matched) throw new Error("type mismatch");
+    return;
+  }
   if (schema.type === "object") {
     if (typeof value !== "object" || value === null || Array.isArray(value))
       throw new Error("object expected");
@@ -1277,6 +1980,8 @@ function check(schema: Schema, value: unknown): void {
   }
   if (schema.type === "boolean" && typeof value !== "boolean")
     throw new Error("boolean expected");
+  if (schema.type === "null" && value !== null)
+    throw new Error("null expected");
 }
 
 function freeze<T>(value: T): T {
@@ -1288,9 +1993,27 @@ function freeze<T>(value: T): T {
   return value;
 }
 
+function validateAgentProfilesProjection(value: AgentProfiles): void {
+  const diagnostic = value.diagnostic ?? null;
+  if (value.availability === "available" && diagnostic !== null)
+    throw new Error("available agent profiles cannot contain a diagnostic");
+  if (value.availability !== "available" && diagnostic === null)
+    throw new Error(
+      "degraded or unavailable agent profiles require a diagnostic",
+    );
+  if (value.availability === "unavailable" && value.profiles.length > 0)
+    throw new Error("unavailable agent profiles cannot contain choices");
+}
+
 export function parseAppAppearance(value: unknown): AppAppearance {
   check({ $ref: "#/$defs/AppAppearanceWire" }, value);
   return freeze(value as AppAppearance);
+}
+export function parseAgentProfiles(value: unknown): AgentProfiles {
+  check({ $ref: "#/$defs/AgentProfilesWire" }, value);
+  const profiles = value as AgentProfiles;
+  validateAgentProfilesProjection(profiles);
+  return freeze(profiles);
 }
 export function parseAppSnapshot(value: unknown): AppSnapshot {
   check({ $ref: "#/$defs/AppSnapshotWire" }, value);
@@ -1311,6 +2034,12 @@ export function parseAppError(value: unknown): AppError {
 export function parseAppEventCursor(value: unknown): AppEventCursor {
   check({ $ref: "#/$defs/ReplayWire" }, value);
   return freeze(value as AppEventCursor);
+}
+export function parseWorkspacePickerEvent(
+  value: unknown,
+): WorkspacePickerEventWire {
+  check({ $ref: "#/$defs/WorkspacePickerEventWire" }, value);
+  return freeze(value as WorkspacePickerEventWire);
 }
 export function validateAppShell(value: unknown): void {
   const errors: unknown[] = [];

@@ -29,6 +29,7 @@ const BRIDGE_PATH: &str = "/bridge";
 const MAX_HTTP_HEADERS: usize = 16 * 1024;
 const MAX_FRAME_BYTES: usize = devhub_app_core::bridge::MAX_MESSAGE_BYTES;
 const MAX_CONNECTIONS: usize = 128;
+const OUTBOUND_QUEUE_CAPACITY: usize = 32;
 const ACCEPT_POLL: Duration = Duration::from_millis(25);
 const SOCKET_READ_POLL: Duration = Duration::from_millis(100);
 const HANDSHAKE_TIMEOUT: Duration = Duration::from_secs(5);
@@ -113,12 +114,26 @@ pub struct BridgeRequestHandle {
 }
 
 impl BridgeRequestHandle {
+    #[cfg(test)]
+    pub(crate) fn for_test(
+        surface_id: BridgeSurfaceId,
+        connection_id: Uuid,
+        connection_generation: u64,
+        request_message_id: Uuid,
+    ) -> Self {
+        Self { surface_id, connection_id, connection_generation, request_message_id }
+    }
+
     pub fn surface_id(&self) -> &BridgeSurfaceId {
         &self.surface_id
     }
 
     pub fn connection_generation(&self) -> u64 {
         self.connection_generation
+    }
+
+    pub fn request_message_id(&self) -> &Uuid {
+        &self.request_message_id
     }
 }
 
@@ -200,7 +215,8 @@ struct BridgeConnection {
     surface_id: BridgeSurfaceId,
     connection_id: Uuid,
     connection_generation: u64,
-    stream: Arc<Mutex<BridgeSocket>>,
+    outbound: std::sync::mpsc::SyncSender<String>,
+    abort: TcpStream,
     finished: AtomicBool,
 }
 
@@ -216,10 +232,7 @@ impl fmt::Debug for BridgeConnection {
 
 impl BridgeConnection {
     fn close(&self) {
-        if let Ok(mut stream) = self.stream.lock() {
-            let _ = stream.close(None);
-            let _ = stream.get_mut().shutdown();
-        }
+        let _ = self.abort.shutdown(Shutdown::Both);
     }
 
     fn finish_once(&self) -> bool {
@@ -237,6 +250,7 @@ struct BridgeTransportInner {
     endpoint: Arc<LoopbackEndpoint>,
     expected_host: String,
     stop: AtomicBool,
+    stop_claimed: AtomicBool,
     pending_connections: std::sync::atomic::AtomicUsize,
     next_worker_id: AtomicU64,
     worker_panicked: AtomicBool,
@@ -257,6 +271,28 @@ struct BridgeTransportOwner {
     count: AtomicUsize,
 }
 
+/// Serializes physical transport shutdown without making `Drop` wait for an
+/// already-running lifecycle shutdown. A second caller reports a conflict;
+/// the caller that owns the claim remains responsible for the bounded attempt.
+struct StopClaim<'a> {
+    claimed: &'a AtomicBool,
+}
+
+impl<'a> StopClaim<'a> {
+    fn try_acquire(claimed: &'a AtomicBool) -> Option<Self> {
+        claimed
+            .compare_exchange(false, true, Ordering::AcqRel, Ordering::Acquire)
+            .ok()
+            .map(|_| Self { claimed })
+    }
+}
+
+impl Drop for StopClaim<'_> {
+    fn drop(&mut self) {
+        self.claimed.store(false, Ordering::Release);
+    }
+}
+
 /// Bounds the bytes consumed by tungstenite's HTTP upgrade parser without
 /// duplicating its RFC parser. Once the header terminator is seen, normal
 /// WebSocket frame reads are delegated unchanged.
@@ -270,10 +306,6 @@ struct HeaderLimitedStream {
 impl HeaderLimitedStream {
     fn new(inner: TcpStream) -> Self {
         Self { inner, header_bytes: 0, header_complete: false, header_tail: Vec::with_capacity(3) }
-    }
-
-    fn shutdown(&mut self) -> io::Result<()> {
-        self.inner.shutdown(Shutdown::Both)
     }
 }
 
@@ -421,6 +453,7 @@ impl BridgeTransport {
             endpoint,
             expected_host: format!("{}:{port}", super::paths::LOOPBACK_HOST),
             stop: AtomicBool::new(false),
+            stop_claimed: AtomicBool::new(false),
             pending_connections: std::sync::atomic::AtomicUsize::new(0),
             next_worker_id: AtomicU64::new(1),
             worker_panicked: AtomicBool::new(false),
@@ -464,6 +497,7 @@ impl BridgeTransport {
             endpoint,
             expected_host: "127.0.0.1:1".to_owned(),
             stop: AtomicBool::new(false),
+            stop_claimed: AtomicBool::new(false),
             pending_connections: std::sync::atomic::AtomicUsize::new(0),
             next_worker_id: AtomicU64::new(1),
             worker_panicked: AtomicBool::new(false),
@@ -606,10 +640,22 @@ impl BridgeTransport {
             .map_err(|_| EditorError::new(EditorErrorCode::BridgeUnavailable))?;
             (connection, envelope)
         };
-        write_text_frame(&connection.0.stream, &connection.1)
+        queue_text_frame(&self.inner, &connection.0, &connection.1)
     }
 
+    #[cfg(test)]
     pub(crate) fn stop(&self) -> EditorResult<()> {
+        self.stop_until(Instant::now() + Duration::from_secs(2))
+    }
+
+    /// Stops the listener and all connection workers before the caller's
+    /// lifecycle deadline. Handles that cannot observe the socket shutdown
+    /// remain in the registry for a later retry; this method never performs an
+    /// unbounded join on the quit path.
+    pub(crate) fn stop_until(&self, deadline: Instant) -> EditorResult<()> {
+        let Some(_claim) = StopClaim::try_acquire(&self.inner.stop_claimed) else {
+            return Err(EditorError::new(EditorErrorCode::LifecycleConflict));
+        };
         let first_stop = !self.inner.stop.swap(true, Ordering::AcqRel);
         if first_stop {
             let connections = self
@@ -622,17 +668,35 @@ impl BridgeTransport {
                 connection.close();
             }
         }
-        if let Some(thread) = self
+        let listener_thread = self
             .inner
             .listener_thread
             .lock()
             .map_err(|_| EditorError::new(EditorErrorCode::LifecycleConflict))?
-            .take()
-        {
-            thread.join().map_err(|_| EditorError::new(EditorErrorCode::BridgeUnavailable))?;
+            .take();
+        let mut first_error = None;
+        if let Some(thread) = listener_thread {
+            let thread = thread;
+            while !thread.is_finished() && Instant::now() < deadline {
+                thread::sleep(Duration::from_millis(5));
+            }
+            if !thread.is_finished() {
+                match self.inner.listener_thread.lock() {
+                    Ok(mut slot) => *slot = Some(thread),
+                    Err(_) => {
+                        first_error = Some(EditorError::new(EditorErrorCode::LifecycleConflict))
+                    }
+                }
+                if first_error.is_none() {
+                    first_error = Some(EditorError::new(EditorErrorCode::BridgeUnavailable));
+                }
+            } else {
+                if thread.join().is_err() && first_error.is_none() {
+                    first_error = Some(EditorError::new(EditorErrorCode::BridgeUnavailable));
+                }
+            }
         }
         shutdown_workers(&self.inner);
-        let deadline = Instant::now() + Duration::from_secs(2);
         loop {
             let finished = self
                 .inner
@@ -647,10 +711,9 @@ impl BridgeTransport {
                 })
                 .map_err(|_| EditorError::new(EditorErrorCode::LifecycleConflict))?;
             for worker in finished {
-                worker
-                    .handle
-                    .join()
-                    .map_err(|_| EditorError::new(EditorErrorCode::BridgeUnavailable))?;
+                if worker.handle.join().is_err() && first_error.is_none() {
+                    first_error = Some(EditorError::new(EditorErrorCode::BridgeUnavailable));
+                }
             }
             let remaining = self
                 .inner
@@ -662,13 +725,14 @@ impl BridgeTransport {
                 if self.inner.worker_panicked.load(Ordering::Acquire) {
                     return Err(EditorError::new(EditorErrorCode::BridgeUnavailable));
                 }
-                return Ok(());
+                return first_error.map_or(Ok(()), Err);
             }
             if Instant::now() >= deadline {
                 // Keep the handles in the registry. A later shutdown attempt
                 // can repeat the raw shutdown and reap a worker that was
                 // temporarily unable to observe the first close.
-                return Err(EditorError::new(EditorErrorCode::BridgeUnavailable));
+                return Err(first_error
+                    .unwrap_or_else(|| EditorError::new(EditorErrorCode::BridgeUnavailable)));
             }
             thread::sleep(Duration::from_millis(5));
         }
@@ -678,7 +742,11 @@ impl BridgeTransport {
 impl Drop for BridgeTransport {
     fn drop(&mut self) {
         if self.owner.count.fetch_sub(1, Ordering::AcqRel) == 1 {
-            let _ = self.stop();
+            // Drop is a last-resort ownership release, not the lifecycle
+            // deadline. Request shutdown and reap only work already finished;
+            // active socket workers retain their stop flag and detached Join
+            // handles rather than extending process quit with a fresh wait.
+            let _ = self.stop_until(Instant::now());
         }
     }
 }
@@ -798,7 +866,7 @@ fn expire_requests(inner: &BridgeTransportInner) {
         return;
     };
     for (connection, response) in responses {
-        let _ = write_text_frame(&connection.stream, &response);
+        let _ = queue_text_frame(inner, &connection, &response);
     }
 }
 
@@ -809,14 +877,17 @@ fn connection_loop(stream: TcpStream, inner: Arc<BridgeTransportInner>) {
     let result = (|| -> EditorResult<()> {
         let mut socket = accept_socket(stream, &inner)?;
         let _ = socket.get_mut().inner.set_read_timeout(Some(SOCKET_READ_POLL));
-        let socket = Arc::new(Mutex::new(socket));
+        let abort = socket
+            .get_ref()
+            .inner
+            .try_clone()
+            .map_err(|_| EditorError::new(EditorErrorCode::BridgeUnavailable))?;
+        let (outbound, outbound_rx) =
+            std::sync::mpsc::sync_channel::<String>(OUTBOUND_QUEUE_CAPACITY);
         loop {
             expire_requests(&inner);
-            let frame = match socket
-                .lock()
-                .map_err(|_| EditorError::new(EditorErrorCode::LifecycleConflict))?
-                .read()
-            {
+            flush_outbound(&mut socket, &outbound_rx)?;
+            let frame = match socket.read() {
                 Ok(frame) => frame,
                 Err(tungstenite::Error::Io(error))
                     if matches!(
@@ -847,8 +918,16 @@ fn connection_loop(stream: TcpStream, inner: Arc<BridgeTransportInner>) {
                             Payload::Hello(payload) => payload.surface_id.clone(),
                             _ => return Err(EditorError::new(EditorErrorCode::BridgeUnavailable)),
                         };
-                        let accepted =
-                            handle_hello(&inner, surface_id, envelope, Arc::clone(&socket))?;
+                        let accepted = handle_hello(
+                            &inner,
+                            surface_id,
+                            envelope,
+                            outbound.clone(),
+                            abort.try_clone().map_err(|_| {
+                                EditorError::new(EditorErrorCode::BridgeUnavailable)
+                            })?,
+                            &mut socket,
+                        )?;
                         connection = Some(accepted);
                         continue;
                     }
@@ -930,7 +1009,9 @@ fn handle_hello(
     inner: &BridgeTransportInner,
     surface_uuid: Uuid,
     hello: Envelope,
-    stream: Arc<Mutex<BridgeSocket>>,
+    outbound: std::sync::mpsc::SyncSender<String>,
+    abort: TcpStream,
+    socket: &mut BridgeSocket,
 ) -> EditorResult<Arc<BridgeConnection>> {
     let (accepted, old_connection, connection, event, failures) = {
         let mut state =
@@ -966,7 +1047,8 @@ fn handle_hello(
             surface_id: surface_id.clone(),
             connection_id,
             connection_generation: generation,
-            stream,
+            outbound,
+            abort,
             finished: AtomicBool::new(false),
         });
         state.connections.insert(surface_uuid, Arc::clone(&connection));
@@ -976,7 +1058,7 @@ fn handle_hello(
     if let Some(old_connection) = old_connection {
         old_connection.close();
     }
-    write_text_frame(&connection.stream, &accepted)?;
+    send_text_frame(socket, &accepted)?;
     for failure in failures {
         inner.sink.on_event(request_failure_event(&connection.surface_id, failure));
     }
@@ -1071,7 +1153,7 @@ fn handle_message(
                 BridgeRequestDisposition::Pending => {}
             }
         }
-        TransportAction::Send(envelope) => write_text_frame(&connection.stream, &envelope)?,
+        TransportAction::Send(envelope) => queue_text_frame(inner, connection, &envelope)?,
         TransportAction::Close => return Err(EditorError::new(EditorErrorCode::BridgeUnavailable)),
     }
     Ok(())
@@ -1138,7 +1220,7 @@ fn complete_request_inner(
             .map_err(|_| EditorError::new(EditorErrorCode::BridgeUnavailable))?;
         (connection, response)
     };
-    write_text_frame(&connection.stream, &response)
+    queue_text_frame(inner, &connection, &response)
 }
 
 fn finish_connection(inner: &BridgeTransportInner, connection: &Arc<BridgeConnection>) {
@@ -1189,7 +1271,7 @@ fn request_failure_event(
     }
 }
 
-fn write_text_frame(stream: &Arc<Mutex<BridgeSocket>>, envelope: &Envelope) -> EditorResult<()> {
+fn encode_text_payload(envelope: &Envelope) -> EditorResult<String> {
     let payload =
         envelope.encode().map_err(|_| EditorError::new(EditorErrorCode::BridgeUnavailable))?;
     let payload = String::from_utf8(payload)
@@ -1197,21 +1279,57 @@ fn write_text_frame(stream: &Arc<Mutex<BridgeSocket>>, envelope: &Envelope) -> E
     if payload.len() > MAX_FRAME_BYTES {
         return Err(EditorError::new(EditorErrorCode::BridgeUnavailable));
     }
-    stream
-        .lock()
-        .map_err(|_| EditorError::new(EditorErrorCode::LifecycleConflict))?
-        .write(Message::text(payload))
+    Ok(payload)
+}
+
+fn queue_text_frame(
+    inner: &BridgeTransportInner,
+    connection: &Arc<BridgeConnection>,
+    envelope: &Envelope,
+) -> EditorResult<()> {
+    let payload = encode_text_payload(envelope)?;
+    match connection.outbound.try_send(payload) {
+        Ok(()) => Ok(()),
+        Err(_) => {
+            abort_connection(inner, connection);
+            Err(EditorError::new(EditorErrorCode::BridgeUnavailable))
+        }
+    }
+}
+
+fn send_text_frame(socket: &mut BridgeSocket, envelope: &Envelope) -> EditorResult<()> {
+    let payload = encode_text_payload(envelope)?;
+    socket
+        .send(Message::text(payload))
         .map_err(|_| EditorError::new(EditorErrorCode::BridgeUnavailable))
+}
+
+fn flush_outbound(
+    socket: &mut BridgeSocket,
+    outbound: &std::sync::mpsc::Receiver<String>,
+) -> EditorResult<()> {
+    for payload in outbound.try_iter() {
+        socket
+            .send(Message::text(payload))
+            .map_err(|_| EditorError::new(EditorErrorCode::BridgeUnavailable))?;
+    }
+    Ok(())
+}
+
+fn abort_connection(inner: &BridgeTransportInner, connection: &Arc<BridgeConnection>) {
+    connection.close();
+    finish_connection(inner, connection);
 }
 
 #[cfg(test)]
 mod tests {
     use super::*;
     use devhub_app_core::bridge::{
-        FocusPayload, FocusReason, HelloPayload, ResponseResult, SemVer, StateSnapshotPayload,
+        AbsolutePath, HelloPayload, OpenWorkspaceRequestedPayload, OpenWorkspaceSource,
+        RequestFailureReason, ResponseResult, SemVer, StateSnapshotPayload,
     };
-    use std::io::{Read, Write};
-    use std::net::TcpStream;
+    use std::io::{Cursor, Read, Write};
+    use std::net::{SocketAddr, TcpStream};
     use std::sync::atomic::AtomicUsize;
     use std::sync::Mutex;
 
@@ -1436,15 +1554,18 @@ mod tests {
         .expect("snapshot");
         write_test_client_frame(&mut client, &snapshot.encode().expect("snapshot bytes"));
         let request_id = Uuid::parse("99999999-9999-4999-8999-999999999999").expect("request");
-        let focus = Envelope::new(
+        let open_workspace = Envelope::new(
             Some(connection),
             3,
             request_id.clone(),
-            MessageKind::Focus,
-            Payload::Focus(FocusPayload { reason: FocusReason::Navigation }),
+            MessageKind::OpenWorkspaceRequested,
+            Payload::OpenWorkspaceRequested(OpenWorkspaceRequestedPayload {
+                absolute_path: AbsolutePath::parse("/tmp/workspace").expect("path"),
+                source: OpenWorkspaceSource::OpenFolder,
+            }),
         )
-        .expect("focus");
-        write_test_client_frame(&mut client, &focus.encode().expect("focus bytes"));
+        .expect("open workspace");
+        write_test_client_frame(&mut client, &open_workspace.encode().expect("request bytes"));
         let handle = loop {
             if let Some(request) = sink.requests.lock().expect("requests").pop() {
                 break request.handle().clone();
@@ -1453,11 +1574,22 @@ mod tests {
         };
         assert_eq!(handle.connection_generation(), 1);
         let stale_handle = handle.clone();
-        transport.complete_bridge_request(handle, BridgeRequestResult::Focused).expect("complete");
-        let response = Envelope::decode(&read_test_server_frame(&mut client)).expect("response");
-        assert!(
-            matches!(response.payload(), Payload::Response(payload) if payload.request_message_id == request_id && payload.result == ResponseResult::Focused)
+        let context = Context::workspace(
+            Uuid::parse("10101010-1010-4010-8010-101010101010").expect("workspace"),
+            AbsolutePath::parse("/tmp/workspace").expect("path"),
         );
+        transport
+            .complete_bridge_request(
+                handle,
+                BridgeRequestResult::WorkspaceRouted { context: context.clone() },
+            )
+            .expect("complete");
+        let response = Envelope::decode(&read_test_server_frame(&mut client)).expect("response");
+        let Payload::Response(payload) = response.payload() else {
+            panic!("expected response payload");
+        };
+        assert_eq!(payload.request_message_id, request_id);
+        assert_eq!(payload.result, ResponseResult::WorkspaceRouted { context });
         let _ = client.shutdown(Shutdown::Both);
         std::thread::sleep(Duration::from_millis(25));
         let mut reconnect =
@@ -1541,15 +1673,18 @@ mod tests {
         .expect("snapshot");
         write_test_client_frame(&mut client, &snapshot.encode().expect("snapshot bytes"));
         let request_id = Uuid::parse("eeeeeeee-eeee-4eee-8eee-eeeeeeeeeeee").expect("request");
-        let focus = Envelope::new(
+        let open_workspace = Envelope::new(
             Some(connection),
             3,
             request_id.clone(),
-            MessageKind::Focus,
-            Payload::Focus(FocusPayload { reason: FocusReason::Navigation }),
+            MessageKind::OpenWorkspaceRequested,
+            Payload::OpenWorkspaceRequested(OpenWorkspaceRequestedPayload {
+                absolute_path: AbsolutePath::parse("/tmp/workspace").expect("path"),
+                source: OpenWorkspaceSource::OpenFolder,
+            }),
         )
-        .expect("focus");
-        write_test_client_frame(&mut client, &focus.encode().expect("focus bytes"));
+        .expect("open workspace");
+        write_test_client_frame(&mut client, &open_workspace.encode().expect("request bytes"));
         let _handle = loop {
             if let Some(request) = sink.requests.lock().expect("requests").pop() {
                 break request.handle().clone();
@@ -1586,6 +1721,127 @@ mod tests {
     }
 
     #[test]
+    fn outbound_queue_overflow_disconnects_and_reconciles_pending_request_once() {
+        let surface = Uuid::parse("12121212-1212-4121-8121-121212121212").expect("surface");
+        let sink = Arc::new(RecordingSink::default());
+        let token = SecretToken::from_bytes_for_test([4; 32]);
+        let listener = match TcpListener::bind((super::super::paths::LOOPBACK_HOST, 0)) {
+            Ok(listener) => listener,
+            Err(error) if error.kind() == io::ErrorKind::PermissionDenied => return,
+            Err(error) => panic!("bind probe: {error}"),
+        };
+        let address = listener.local_addr().expect("address");
+        let abort = TcpStream::connect(address).expect("abort peer");
+        let (_abort_server, _) = listener.accept().expect("abort accept");
+
+        let mut host = BridgeHost::new([surface.clone()]);
+        let hello = Envelope::new(
+            None,
+            1,
+            Uuid::parse("13131313-1313-4131-8131-131313131313").expect("hello message"),
+            MessageKind::Hello,
+            Payload::Hello(HelloPayload {
+                extension_version: SemVer::parse("0.1.0").expect("version"),
+                surface_id: surface.clone(),
+                workbench_instance_id: Uuid::parse("14141414-1414-4141-8141-141414141414")
+                    .expect("instance"),
+            }),
+        )
+        .expect("hello");
+        let accepted = match host.receive_at(hello, SystemTime::UNIX_EPOCH) {
+            HostReceiveOutcome::HelloAccepted(accepted) => accepted,
+            other => panic!("hello was not accepted: {other:?}"),
+        };
+        let connection_id = accepted.connection_id().cloned().expect("connection");
+        let generation = match accepted.payload() {
+            Payload::HelloAccepted(payload) => payload.connection_generation,
+            _ => panic!("missing generation"),
+        };
+        let snapshot = Envelope::new(
+            Some(connection_id.clone()),
+            2,
+            Uuid::parse("15151515-1515-4151-8151-151515151515").expect("snapshot message"),
+            MessageKind::StateSnapshot,
+            Payload::StateSnapshot(StateSnapshotPayload {
+                surface_id: surface.clone(),
+                readiness: Readiness::Ready,
+                context: Context::Global,
+                dirty: false,
+            }),
+        )
+        .expect("snapshot");
+        assert_eq!(
+            host.receive_at(snapshot, SystemTime::UNIX_EPOCH),
+            HostReceiveOutcome::SnapshotApplied
+        );
+        let (outbound, _outbound_rx) =
+            std::sync::mpsc::sync_channel::<String>(OUTBOUND_QUEUE_CAPACITY);
+        let connection = Arc::new(BridgeConnection {
+            surface_id: BridgeSurfaceId::from_uuid(surface.clone()),
+            connection_id: connection_id.clone(),
+            connection_generation: generation,
+            outbound,
+            abort,
+            finished: AtomicBool::new(false),
+        });
+        let endpoint_token = bearer_token(token.hex()).expect("endpoint token");
+        let endpoint = Arc::new(
+            LoopbackEndpoint::new("ws://127.0.0.1:1/bridge".to_owned(), endpoint_token)
+                .expect("endpoint"),
+        );
+        let inner = Arc::new(BridgeTransportInner {
+            endpoint,
+            expected_host: "127.0.0.1:1".to_owned(),
+            stop: AtomicBool::new(false),
+            stop_claimed: AtomicBool::new(false),
+            pending_connections: std::sync::atomic::AtomicUsize::new(0),
+            next_worker_id: AtomicU64::new(1),
+            worker_panicked: AtomicBool::new(false),
+            workers: Mutex::new(BTreeMap::new()),
+            state: Mutex::new(TransportState {
+                expected: BTreeSet::from([surface.clone()]),
+                hosts: BTreeMap::from([(surface.clone(), host)]),
+                connections: BTreeMap::from([(surface.clone(), Arc::clone(&connection))]),
+            }),
+            sink: sink.clone(),
+            id_source: Arc::new(Mutex::new(devhub_app_core::bridge::SecureIdSource)),
+            clock: Arc::new(SystemClock),
+            listener_thread: Mutex::new(None),
+        });
+
+        for _ in 0..OUTBOUND_QUEUE_CAPACITY {
+            connection.outbound.try_send(String::new()).expect("fill outbound queue");
+        }
+        let transport = BridgeTransport {
+            inner: Arc::clone(&inner),
+            owner: Arc::new(BridgeTransportOwner { count: AtomicUsize::new(1) }),
+            token,
+            endpoint: "ws://127.0.0.1:1/bridge".to_owned(),
+        };
+        let surface_id = BridgeSurfaceId::from_uuid(surface.clone());
+        assert!(transport.request_focus(&surface_id).is_err());
+        assert!(connection.finished.load(Ordering::Acquire));
+        assert!(inner.state.lock().expect("state").connections.is_empty());
+
+        assert!(transport.request_focus(&surface_id).is_err());
+        let events = sink.events.lock().expect("events");
+        assert_eq!(
+            events
+                .iter()
+                .filter(|event| matches!(
+                    event,
+                    BridgeEvent::RequestFailed { reason: RequestFailureReason::ConnectionLost, .. }
+                ))
+                .count(),
+            1
+        );
+        assert_eq!(
+            events.iter().filter(|event| matches!(event, BridgeEvent::Disconnected { .. })).count(),
+            1
+        );
+    }
+
+    #[test]
     fn stop_terminates_silent_pre_auth_peer_within_bound() {
         let token = SecretToken::from_bytes_for_test([9; 32]);
         let transport =
@@ -1601,7 +1857,7 @@ mod tests {
             .and_then(|value| value.split('/').next())
             .and_then(|value| value.parse::<u16>().ok())
             .expect("endpoint port");
-        let peer = TcpStream::connect((super::super::paths::LOOPBACK_HOST, port));
+        let peer = connect_test_port(port);
         if peer.is_err() {
             let _ = transport.stop();
             return;
@@ -1629,13 +1885,67 @@ mod tests {
             .and_then(|value| value.split('/').next())
             .and_then(|value| value.parse::<u16>().ok())
             .expect("endpoint port");
-        let _peer = TcpStream::connect((super::super::paths::LOOPBACK_HOST, port));
+        let _peer = connect_test_port(port).expect("peer");
         let temporary = transport.clone();
         drop(temporary);
-        assert!(TcpStream::connect((super::super::paths::LOOPBACK_HOST, port)).is_ok());
+        assert!(connect_test_port(port).is_ok());
         std::thread::sleep(Duration::from_millis(50));
+        let started = Instant::now();
         drop(transport);
-        assert!(TcpStream::connect((super::super::paths::LOOPBACK_HOST, port)).is_err());
+        assert!(started.elapsed() < Duration::from_millis(250));
+        let deadline = Instant::now() + Duration::from_secs(1);
+        while Instant::now() < deadline && connect_test_port(port).is_ok() {
+            std::thread::sleep(Duration::from_millis(10));
+        }
+        assert!(connect_test_port(port).is_err());
+    }
+
+    #[test]
+    fn dropping_transport_does_not_wait_for_silent_worker() {
+        let token = SecretToken::from_bytes_for_test([7; 32]);
+        let transport =
+            match BridgeTransport::bind(token, Vec::<Uuid>::new(), Arc::new(NoopBridgeEventSink)) {
+                Ok(transport) => transport,
+                Err(error) if error.code() == EditorErrorCode::BridgeUnavailable => return,
+                Err(error) => panic!("transport bind: {error:?}"),
+            };
+        let port = transport
+            .endpoint()
+            .split(':')
+            .nth(2)
+            .and_then(|value| value.split('/').next())
+            .and_then(|value| value.parse::<u16>().ok())
+            .expect("endpoint port");
+        let _peer = connect_test_port(port).expect("peer");
+        std::thread::sleep(Duration::from_millis(50));
+        let started = Instant::now();
+        drop(transport);
+        assert!(started.elapsed() < Duration::from_millis(250));
+    }
+
+    #[test]
+    fn shutdown_claim_conflict_is_bounded_and_retryable() {
+        let token = SecretToken::from_bytes_for_test([6; 32]);
+        let transport =
+            match BridgeTransport::bind(token, Vec::<Uuid>::new(), Arc::new(NoopBridgeEventSink)) {
+                Ok(transport) => transport,
+                Err(error) if error.code() == EditorErrorCode::BridgeUnavailable => return,
+                Err(error) => panic!("transport bind: {error:?}"),
+            };
+        transport.inner.stop_claimed.store(true, Ordering::Release);
+        let started = Instant::now();
+        let error = transport
+            .stop_until(Instant::now() + Duration::from_secs(1))
+            .expect_err("claimed stop");
+        assert_eq!(error.code(), EditorErrorCode::LifecycleConflict);
+        assert!(started.elapsed() < Duration::from_millis(50));
+        transport.inner.stop_claimed.store(false, Ordering::Release);
+        transport.stop().expect("retry after claim");
+    }
+
+    fn connect_test_port(port: u16) -> io::Result<TcpStream> {
+        let address = SocketAddr::from(([127, 0, 0, 1], port));
+        TcpStream::connect_timeout(&address, Duration::from_millis(100))
     }
 
     fn read_test_headers(stream: &mut TcpStream) -> String {
@@ -1655,12 +1965,55 @@ mod tests {
     }
 
     fn write_test_client_control_frame(stream: &mut TcpStream, opcode: u8, payload: &[u8]) {
-        assert!(payload.len() < 126);
+        let frame = encode_test_client_frame(opcode, payload);
+        stream.write_all(&frame).expect("frame");
+    }
+
+    fn encode_test_client_frame(opcode: u8, payload: &[u8]) -> Vec<u8> {
+        let payload_len = u64::try_from(payload.len()).expect("payload length fits u64");
+        assert!(payload_len <= 0x7fff_ffff_ffff_ffff, "RFC6455 payload length must fit in 63 bits");
         let mask = [1_u8, 2, 3, 4];
-        let mut frame = vec![0x80 | opcode, 0x80 | payload.len() as u8];
+        let mut frame = vec![0x80 | opcode];
+        const MAX_EXTENDED_16: u64 = u16::MAX as u64;
+        match payload_len {
+            0..=125 => frame.push(0x80 | payload_len as u8),
+            126..=MAX_EXTENDED_16 => {
+                frame.push(0x80 | 126);
+                frame.extend_from_slice(&(payload_len as u16).to_be_bytes());
+            }
+            payload_len => {
+                frame.push(0x80 | 127);
+                frame.extend_from_slice(&payload_len.to_be_bytes());
+            }
+        }
         frame.extend_from_slice(&mask);
         frame.extend(payload.iter().enumerate().map(|(index, byte)| byte ^ mask[index % 4]));
-        stream.write_all(&frame).expect("frame");
+        frame
+    }
+
+    #[test]
+    fn test_client_frame_extended_lengths_round_trip_through_tungstenite_parser() {
+        for payload_len in [125, 126, usize::from(u16::MAX), usize::from(u16::MAX) + 1] {
+            let payload: Vec<u8> = (0..payload_len).map(|index| (index % 251) as u8).collect();
+            let frame = encode_test_client_frame(0x1, &payload);
+            let mut cursor = Cursor::new(frame.as_slice());
+            let (header, encoded_len) =
+                tungstenite::protocol::frame::FrameHeader::parse(&mut cursor)
+                    .expect("parse test client frame")
+                    .expect("complete test client frame header");
+            assert_eq!(encoded_len, payload_len as u64);
+            assert!(header.is_final);
+            assert_eq!(header.mask, Some([1, 2, 3, 4]));
+            let payload_start = cursor.position() as usize;
+            let masked_payload = &frame[payload_start..];
+            assert_eq!(masked_payload.len(), payload_len);
+            let unmasked: Vec<u8> = masked_payload
+                .iter()
+                .enumerate()
+                .map(|(index, byte)| byte ^ [1_u8, 2, 3, 4][index % 4])
+                .collect();
+            assert_eq!(unmasked, payload);
+        }
     }
 
     fn read_test_server_frame(stream: &mut TcpStream) -> Vec<u8> {

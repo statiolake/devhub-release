@@ -5,7 +5,9 @@ import {
   parseAppAppearance,
   parseAppEventCursor,
   parseAppIntent,
+  parseAgentProfiles,
   parseAppSnapshot,
+  parseWorkspacePickerEvent,
   type AppEventCursor,
   type AppAppearance,
   type AppIntent,
@@ -25,6 +27,9 @@ describe("generated App Shell v1 contract", () => {
     const appearance = values.find(
       (value) => isRecord(value) && "sidebarDensity" in value,
     );
+    const profiles = values.find(
+      (value) => isRecord(value) && "profiles" in value,
+    );
     const intent = values.find(
       (value) => isRecord(value) && value.type === "select_context",
     );
@@ -32,8 +37,22 @@ describe("generated App Shell v1 contract", () => {
 
     expect(() => parseAppSnapshot(snapshot)).not.toThrow();
     expect(() => parseAppAppearance(appearance)).not.toThrow();
+    expect(() => parseAgentProfiles(profiles)).not.toThrow();
     expect(() => parseAppIntent(intent)).not.toThrow();
     expect(() => parseAppEventCursor(replay)).not.toThrow();
+  });
+
+  it("rejects an unavailable profile projection without a typed diagnostic", () => {
+    const profiles = (validFixtures as unknown[]).find(
+      (value) => isRecord(value) && "profiles" in value,
+    );
+    expect(() =>
+      parseAgentProfiles({
+        ...(profiles as Record<string, unknown>),
+        availability: "unavailable",
+        diagnostic: null,
+      }),
+    ).toThrow();
   });
 
   it("rejects every shared invalid fixture", () => {
@@ -42,6 +61,8 @@ describe("generated App Shell v1 contract", () => {
         expect(() => parseAppIntent(value)).toThrow();
       } else if (isRecord(value) && "cursor" in value) {
         expect(() => parseAppEventCursor(value)).toThrow();
+      } else if (isRecord(value) && "profiles" in value) {
+        expect(() => parseAgentProfiles(value)).toThrow();
       } else if (isRecord(value) && "sidebarDensity" in value) {
         expect(() => parseAppAppearance(value)).toThrow();
       } else {
@@ -97,5 +118,23 @@ describe("generated App Shell v1 contract", () => {
     ) as AppAppearance;
     expect(appearance.colorScheme).toBe("light");
     expect(Object.isFrozen(appearance)).toBe(true);
+  });
+
+  it("parses the generated closed picker event union", () => {
+    const event = parseWorkspacePickerEvent({
+      kind: "cancelled",
+      operationId: "picker-1",
+      sequence: 1,
+      sourceId: null,
+    });
+    expect(event.kind).toBe("cancelled");
+    expect(() =>
+      parseWorkspacePickerEvent({
+        kind: "started",
+        operationId: "picker-1",
+        sequence: 1,
+        irrelevant: true,
+      }),
+    ).toThrow();
   });
 });

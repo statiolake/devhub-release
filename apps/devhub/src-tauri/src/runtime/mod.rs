@@ -22,6 +22,10 @@ use std::time::{Duration, Instant};
 use std::process::Output;
 
 #[cfg(unix)]
+use nix::sys::signal::{kill, Signal};
+#[cfg(unix)]
+use nix::unistd::Pid;
+#[cfg(unix)]
 use std::os::unix::ffi::{OsStrExt, OsStringExt};
 #[cfg(unix)]
 use std::os::unix::fs::PermissionsExt;
@@ -215,6 +219,41 @@ impl RuntimeLaunchContext {
 
     pub(crate) fn login_environment_status(&self) -> LoginEnvironmentStatus {
         self.login_environment_status
+    }
+
+    /// Performs a bounded, fresh login-shell probe for Settings recheck. The
+    /// startup status remains immutable; this method is deliberately read-only
+    /// and returns only a boolean health fact.
+    pub(crate) fn recheck_login_shell(&self, configured_shell: &str) -> bool {
+        let Ok(shell) = self.resolve(configured_shell) else { return false };
+        self.run_login_shell(&shell).is_ok()
+    }
+
+    /// Runs a bounded direct executable probe without consulting a shell or
+    /// exposing child output. This is used by Settings recheck for git and
+    /// other configured command adapters.
+    pub(crate) fn recheck_command(&self, configured: &str, argument: &str) -> bool {
+        let Ok(executable) = self.resolve(configured) else { return false };
+        let mut command = self.command(&executable);
+        command
+            .arg(argument)
+            .stdout(std::process::Stdio::null())
+            .stderr(std::process::Stdio::null());
+        let Ok(mut child) = command.spawn() else { return false };
+        let deadline = std::time::Instant::now() + Duration::from_secs(2);
+        loop {
+            match child.try_wait() {
+                Ok(Some(status)) => return status.success(),
+                Ok(None) if std::time::Instant::now() < deadline => {
+                    std::thread::sleep(Duration::from_millis(10));
+                }
+                Ok(None) | Err(_) => {
+                    let _ = child.kill();
+                    let _ = child.wait();
+                    return false;
+                }
+            }
+        }
     }
 
     /// Resolves an absolute path, a leading-`~` path, or a command name.
@@ -469,14 +508,13 @@ fn run_login_shell_with_limits(
     let stdout_result = join_reader_bounded(stdout_reader, Instant::now() + READER_JOIN_GRACE);
     let stderr_result = join_reader_bounded(stderr_reader, Instant::now() + READER_JOIN_GRACE);
 
-    if let Some(code) = terminal_error {
+    if let Some(code) = observed_terminal_error(
+        terminal_error,
+        stdout_limit_hit.load(Ordering::Acquire),
+        stderr_limit_hit.load(Ordering::Acquire),
+        reader_failed.load(Ordering::Acquire),
+    ) {
         return Err(RuntimeError::new(code));
-    }
-    if stdout_limit_hit.load(Ordering::Acquire) || stderr_limit_hit.load(Ordering::Acquire) {
-        return Err(RuntimeError::new(RuntimeErrorCode::ShellOutputLimit));
-    }
-    if reader_failed.load(Ordering::Acquire) {
-        return Err(RuntimeError::new(RuntimeErrorCode::InvalidEnvironmentCapture));
     }
     if stderr_result.is_none() {
         return Err(RuntimeError::new(RuntimeErrorCode::InvalidEnvironmentCapture));
@@ -492,6 +530,24 @@ fn run_login_shell_with_limits(
     }
 
     parse_captured_environment(&stdout.bytes)
+}
+
+fn observed_terminal_error(
+    terminal_error: Option<RuntimeErrorCode>,
+    stdout_limit_hit: bool,
+    stderr_limit_hit: bool,
+    reader_failed: bool,
+) -> Option<RuntimeErrorCode> {
+    // Reader threads can observe a limit or I/O failure while the bounded
+    // post-termination join is draining their pipes. Those observations are
+    // stronger than a wall-clock timeout selected before the join.
+    if stdout_limit_hit || stderr_limit_hit {
+        Some(RuntimeErrorCode::ShellOutputLimit)
+    } else if reader_failed {
+        Some(RuntimeErrorCode::InvalidEnvironmentCapture)
+    } else {
+        terminal_error
+    }
 }
 
 struct CaptureReaderOutput {
@@ -531,6 +587,28 @@ impl ChildCleanup {
     pub(crate) fn terminate(&mut self, child: &mut Child) {
         if self.state.begin() {
             terminate_and_reap(child, self.process_id);
+        }
+    }
+
+    /// Terminates the owned process group and polls the leader only until the
+    /// supplied lifecycle deadline. A caller that receives `false` may move
+    /// the Child to a bounded app-local reaper instead of blocking quit on
+    /// `Child::wait`.
+    pub(crate) fn terminate_until(&mut self, child: &mut Child, deadline: Instant) -> bool {
+        if self.state.begin() {
+            #[cfg(unix)]
+            terminate_process_group_until(self.process_id, deadline);
+            let _ = child.kill();
+        }
+        loop {
+            match child.try_wait() {
+                Ok(Some(_)) => return true,
+                Ok(None) if Instant::now() < deadline => {
+                    thread::sleep(POLL_INTERVAL);
+                }
+                Ok(None) => return false,
+                Err(_) => return false,
+            }
         }
     }
 
@@ -622,6 +700,31 @@ fn terminate_process_group(process_id: u32) {
             thread::sleep(Duration::from_millis(25));
         }
     }
+}
+
+#[cfg(unix)]
+fn terminate_process_group_until(process_id: u32, deadline: Instant) {
+    // Signal synchronously before checking the deadline. A quit deadline can
+    // be exhausted by an unrelated local worker, but the owned OpenVSCode
+    // process group must still receive termination before its Child is handed
+    // to the bounded reaper. If time remains, allow TERM a short grace period
+    // before escalating; with no time left, KILL is issued immediately.
+    send_process_group_signal(process_id, Signal::SIGTERM);
+    if Instant::now() < deadline {
+        thread::sleep(
+            Duration::from_millis(25).min(deadline.saturating_duration_since(Instant::now())),
+        );
+    }
+    send_process_group_signal(process_id, Signal::SIGKILL);
+}
+
+#[cfg(unix)]
+fn send_process_group_signal(process_id: u32, signal: Signal) {
+    let Ok(process_id) = i32::try_from(process_id) else { return };
+    // The adapter creates the child in its own process group, so the negative
+    // PID targets only DevHub-owned OpenVSCode descendants. ESRCH is expected
+    // when the group exited between the bounded identity check and this call.
+    let _ = kill(Pid::from_raw(-process_id), signal);
 }
 
 #[cfg(not(unix))]
@@ -1018,7 +1121,7 @@ sys.stdout.flush()
         let output_shell_path = temp.child("output-login");
         write_python_executable(
             &output_shell_path,
-            "import sys, time\nsys.stdout.buffer.write(b'x' * 4096)\nsys.stdout.flush()\ntime.sleep(5)",
+            "import sys\nsys.stdout.buffer.write(b'x' * 4096)\nsys.stdout.flush()",
         );
         let output_shell =
             ambient.resolve(output_shell_path.to_str().expect("shell path")).expect("output shell");
@@ -1028,6 +1131,22 @@ sys.stdout.flush()
                 .expect_err("output limit");
         assert_eq!(output_limit.code(), RuntimeErrorCode::ShellOutputLimit);
         assert!(started.elapsed() < Duration::from_secs(2));
+    }
+
+    #[test]
+    fn login_shell_reader_observations_win_over_timeout_race() {
+        assert_eq!(
+            observed_terminal_error(Some(RuntimeErrorCode::ShellTimedOut), true, false, false,),
+            Some(RuntimeErrorCode::ShellOutputLimit)
+        );
+        assert_eq!(
+            observed_terminal_error(Some(RuntimeErrorCode::ShellTimedOut), false, false, true,),
+            Some(RuntimeErrorCode::InvalidEnvironmentCapture)
+        );
+        assert_eq!(
+            observed_terminal_error(Some(RuntimeErrorCode::ShellTimedOut), false, false, false),
+            Some(RuntimeErrorCode::ShellTimedOut)
+        );
     }
 
     #[test]
