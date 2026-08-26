@@ -39,9 +39,19 @@ export const SELECT_WORKSPACE_PICKER_COMMAND =
 export const CHOOSE_WORKSPACE_FOLDER_COMMAND =
   "choose_workspace_folder" as const;
 export const APP_WORKSPACE_PICKER_EVENT = "app://workspace-picker" as const;
+export const APP_NATIVE_ERROR_EVENT = "app://native-error" as const;
 export const OPEN_SETTINGS_WINDOW_COMMAND = "open_settings_window" as const;
 export const RECORD_PERFORMANCE_MARKER_COMMAND =
   "record_performance_marker" as const;
+export const SET_EDITOR_LAYOUT_COMMAND = "set_editor_layout" as const;
+
+/** Logical App Shell coordinates occupied by the active native Editor child. */
+export interface EditorLayout {
+  readonly x: number;
+  readonly y: number;
+  readonly width: number;
+  readonly height: number;
+}
 
 export type AppPerformanceMarker =
   | "app_shell_interactive"
@@ -110,9 +120,14 @@ export interface AppShellClient {
   selectWorkspacePicker?(path: string): Promise<AppOutcome>;
   chooseWorkspaceFolder?(): Promise<string | undefined>;
   openSettings?(): Promise<void>;
+  setEditorLayout?(layout: EditorLayout): Promise<void>;
   recordPerformanceMarker?(marker: AppPerformanceMarker): Promise<void>;
   subscribeWorkspacePicker?(
     listener: (event: WorkspacePickerEvent) => void,
+  ): Promise<UnlistenFn>;
+  /** Native failures that happen between pulls, such as a startup mount. */
+  subscribeNativeError?(
+    listener: (error: AppError) => void,
   ): Promise<UnlistenFn>;
 }
 
@@ -164,6 +179,11 @@ export function createTauriAppShellClient(
         listener(parseAppSnapshot(event.payload)),
       );
     },
+    subscribeNativeError(listener) {
+      return transport.listen<unknown>(APP_NATIVE_ERROR_EVENT, (event) =>
+        listener(parseAppError(event.payload)),
+      );
+    },
     subscribeAppearance(listener) {
       return transport.listen<unknown>(APP_APPEARANCE_CHANGED_EVENT, (event) =>
         listener(parseAppAppearance(event.payload)),
@@ -203,6 +223,9 @@ export function createTauriAppShellClient(
     },
     openSettings() {
       return transport.invoke<void>(OPEN_SETTINGS_WINDOW_COMMAND);
+    },
+    setEditorLayout(layout) {
+      return transport.invoke<void>(SET_EDITOR_LAYOUT_COMMAND, layout);
     },
     recordPerformanceMarker(marker) {
       return transport.invoke<void>(RECORD_PERFORMANCE_MARKER_COMMAND, {

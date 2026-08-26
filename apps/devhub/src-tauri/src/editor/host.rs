@@ -12,6 +12,7 @@ use std::sync::{Arc, Mutex};
 use std::thread;
 use std::time::{Duration, Instant};
 
+use crate::runtime::ShutdownSignal;
 use devhub_app_core::ports::{
     CancellationToken, EditorHost as EditorHostPort, EditorHostResult, PortError, PortErrorCode,
     PortFuture,
@@ -31,7 +32,7 @@ use super::port::{PortAllocator, StablePort, SystemPortAllocator};
 use super::process::{
     ProcessAdapter, ProcessSpec, ProcessSupervisor, SystemProcessAdapter, MAX_RESTARTS,
 };
-use super::provider::{EditorExecutable, EditorProviderPreference};
+use super::provider::EditorExecutable;
 use super::readiness::{ReadinessProbe, SystemReadinessProbe};
 use super::registry::{SurfaceRegistry, SurfaceRegistryEntry};
 use super::token::SecretToken;
@@ -41,27 +42,17 @@ use super::url::{
 };
 use super::webview::{EditorBounds, EditorWebView, WebViewHost};
 
-const SERVER_READY_TIMEOUT: Duration = Duration::from_secs(8);
-
 pub struct EditorHostConfig {
     pub home: PathBuf,
+    /// DevHub-owned resources, including the verified Bridge VSIX.
     pub resource_dir: Option<PathBuf>,
     event_sink: Option<Arc<dyn BridgeEventSink>>,
-    provider_preference: EditorProviderPreference,
     official_vscode_cli: Option<PathBuf>,
-    official_vscode_license_accepted: bool,
 }
 
 impl EditorHostConfig {
     pub fn new(home: impl Into<PathBuf>, resource_dir: Option<PathBuf>) -> Self {
-        Self {
-            home: home.into(),
-            resource_dir,
-            event_sink: None,
-            provider_preference: EditorProviderPreference::Auto,
-            official_vscode_cli: None,
-            official_vscode_license_accepted: false,
-        }
+        Self { home: home.into(), resource_dir, event_sink: None, official_vscode_cli: None }
     }
 
     pub fn with_bridge_event_sink(mut self, sink: Arc<dyn BridgeEventSink>) -> Self {
@@ -69,20 +60,8 @@ impl EditorHostConfig {
         self
     }
 
-    pub fn with_provider_preference(mut self, preference: EditorProviderPreference) -> Self {
-        self.provider_preference = preference;
-        self
-    }
-
     pub fn with_official_vscode_cli(mut self, path: impl Into<PathBuf>) -> Self {
         self.official_vscode_cli = Some(path.into());
-        self
-    }
-
-    /// Consent is deliberately an explicit setup decision.  It is never
-    /// inferred from the existence of the CLI and is not enabled by default.
-    pub fn with_official_vscode_license_accepted(mut self, accepted: bool) -> Self {
-        self.official_vscode_license_accepted = accepted;
         self
     }
 }
@@ -238,13 +217,13 @@ impl EditorHost {
 
     /// Reports whether a live native Window host is attached. The native
     /// shell uses this to retry a startup/Dock reconstruction after a missing
-    /// WRY/OpenVSCode resource becomes available, without rebuilding an
+    /// WRY/Workbench resource becomes available, without rebuilding an
     /// already-attached host or duplicating child WebViews.
     pub fn window_attached(&self) -> bool {
         self.state.lock().map(|state| state.window_attached).unwrap_or(false)
     }
 
-    /// A read-only host health fact for the Settings recheck seam. OpenVSCode
+    /// A read-only host health fact for the Settings recheck seam. VS Code Server
     /// readiness itself is reported by the Bridge sink; this verifies that
     /// the native host is still attached without mutating editor state.
     pub fn recheck_health(&self) -> bool {
@@ -343,7 +322,11 @@ impl EditorHost {
             let runtime = prior_runtime
                 .as_ref()
                 .ok_or_else(|| EditorError::new(EditorErrorCode::ProcessUnavailable))?;
-            match self.readiness.wait_ready(runtime.origin, &runtime.token, SERVER_READY_TIMEOUT) {
+            match self.readiness.wait_ready(
+                runtime.origin,
+                &runtime.token,
+                runtime.executable.readiness_timeout(),
+            ) {
                 Ok(()) => return Ok(EditorHostResult { ready: true }),
                 Err(_) => {
                     self.process
@@ -357,15 +340,8 @@ impl EditorHost {
         let mut runtime = if let Some(runtime) = prior_runtime {
             runtime
         } else {
-            let executable = EditorExecutable::resolve(
-                self.config.provider_preference,
-                self.config.resource_dir.as_deref(),
-                self.config.official_vscode_cli.as_deref(),
-            )?;
-            if executable.is_official() && !self.config.official_vscode_license_accepted {
-                return Err(EditorError::new(EditorErrorCode::LicenseConsentRequired));
-            }
-            let paths = EditorPaths::for_provider(&self.config.home, executable.provider());
+            let executable = EditorExecutable::resolve(self.config.official_vscode_cli.as_deref())?;
+            let paths = EditorPaths::new(&self.config.home);
             paths.ensure_directories()?;
             append_lifecycle_log(&paths, LifecycleEvent::RuntimePrepared)?;
             let stable_port =
@@ -423,7 +399,11 @@ impl EditorHost {
                     LifecycleEvent::ServerStarted { pid: identity.pid() },
                 )?;
             }
-            match self.readiness.wait_ready(runtime.origin, &runtime.token, SERVER_READY_TIMEOUT) {
+            match self.readiness.wait_ready(
+                runtime.origin,
+                &runtime.token,
+                runtime.executable.readiness_timeout(),
+            ) {
                 Ok(()) => {
                     process.mark_ready();
                     append_lifecycle_log(&runtime.paths, LifecycleEvent::ServerReady)?;
@@ -622,6 +602,38 @@ impl EditorHost {
         Ok(())
     }
 
+    /// Q5.2-only visibility probe: retain every WebView and the global editor
+    /// while hiding all Workspace editors. This deliberately lives on the
+    /// EditorHost owner so the endurance driver cannot fake hidden state by
+    /// editing a report or a UI projection.
+    pub fn hide_workspace_surfaces_for_q5(&self) -> EditorResult<u16> {
+        let mut state =
+            self.state.lock().map_err(|_| EditorError::new(EditorErrorCode::LifecycleConflict))?;
+        let mut hidden = 0_u16;
+        for (key, record) in &mut state.surfaces {
+            if matches!(key, EditorSurfaceKey::Workspace(_)) {
+                if let Some(webview) = record.webview.as_ref() {
+                    webview.hide()?;
+                    hidden = hidden.saturating_add(1);
+                }
+                record.visible = false;
+            }
+        }
+        let mut global_visible = false;
+        if let Some(global) = state.surfaces.get_mut(&EditorSurfaceKey::Global) {
+            if let Some(webview) = global.webview.as_ref() {
+                webview.show()?;
+                webview.focus()?;
+                global.visible = true;
+                global_visible = true;
+            }
+        }
+        if global_visible {
+            state.active = Some(EditorSurfaceKey::Global);
+        }
+        Ok(hidden)
+    }
+
     /// Ask the Bridge extension to reconcile its full Workbench projection.
     /// The request carries only the stable native surface identity.
     pub fn request_bridge_snapshot(&self, key: &EditorSurfaceKey) -> EditorResult<()> {
@@ -731,11 +743,12 @@ impl EditorHost {
     /// attempt. A timeout is returned so the caller cannot mark clean state.
     pub fn shutdown_until(&self, deadline: Instant) -> EditorResult<()> {
         // Cleanup is best-effort as one bounded transaction: a child-WebView
-        // or Bridge worker failure must not prevent the owned OpenVSCode
+        // or Bridge worker failure must not prevent the owned VS Code Server
         // process from receiving its shutdown request. The first error is
         // returned after every independent local resource has been attempted;
         // callers then refuse to mark clean shutdown.
-        let mut first_error = self.close_window_until(deadline).err();
+        let close_result = self.close_window_until(deadline);
+        let mut first_error = close_result.err();
         if let Ok(state) = self.state.lock() {
             if let Some(runtime) = state.runtime.as_ref() {
                 if let Err(error) = runtime.bridge.stop_until(deadline) {
@@ -750,11 +763,16 @@ impl EditorHost {
         if Instant::now() >= deadline && first_error.is_none() {
             first_error = Some(EditorError::new(EditorErrorCode::BridgeUnavailable));
         }
+        let official_port = self
+            .state
+            .lock()
+            .ok()
+            .and_then(|state| state.runtime.as_ref().map(|runtime| runtime.port));
         let mut process = self
             .process
             .lock()
             .map_err(|_| EditorError::new(EditorErrorCode::LifecycleConflict))?;
-        let process_stopped = match process.stop_until(deadline) {
+        let mut process_stopped = match process.stop_until(deadline) {
             Ok(true) => true,
             Ok(false) => {
                 if first_error.is_none() {
@@ -770,6 +788,21 @@ impl EditorHost {
             }
         };
         drop(process);
+        if process_stopped {
+            if let Some(port) = official_port {
+                while Instant::now() < deadline
+                    && port.ensure_available(self.port_allocator.as_ref()).is_err()
+                {
+                    thread::sleep(Duration::from_millis(10));
+                }
+                if port.ensure_available(self.port_allocator.as_ref()).is_err() {
+                    process_stopped = false;
+                    if first_error.is_none() {
+                        first_error = Some(EditorError::new(EditorErrorCode::ProcessUnavailable));
+                    }
+                }
+            }
+        }
         let mut state =
             self.state.lock().map_err(|_| EditorError::new(EditorErrorCode::LifecycleConflict))?;
         if process_stopped {
@@ -833,16 +866,38 @@ impl EditorHost {
         self.state.lock().ok()?.surfaces.get(key).map(snapshot_for)
     }
 
+    /// Return one immutable projection of every host-owned Editor Surface.
+    ///
+    /// This observation seam deliberately does not call into WebView
+    /// implementations. Process-only continuity checks can therefore verify
+    /// mounted identity from a background thread without show/focus/hide or
+    /// main-thread dispatch.
+    pub(crate) fn surface_inventory(&self) -> EditorResult<Vec<EditorSurfaceSnapshot>> {
+        let state =
+            self.state.lock().map_err(|_| EditorError::new(EditorErrorCode::LifecycleConflict))?;
+        let mut inventory = state.surfaces.values().map(snapshot_for).collect::<Vec<_>>();
+        inventory.sort_by(|left, right| left.key.cmp(&right.key));
+        Ok(inventory)
+    }
+
     fn server_spec(&self, runtime: &Runtime) -> EditorResult<ProcessSpec> {
         let path = |value: &Path| {
             value.to_str().map(str::to_owned).ok_or_else(|| EditorError::new(EditorErrorCode::Io))
         };
-        let mut args = if runtime.executable.is_official() {
-            vec!["serve-web".to_owned()]
-        } else {
-            Vec::new()
-        };
-        args.extend([
+        // Official VS Code backgrounds `serve-web` unless `--verbose` is
+        // present; its CLI contract documents that verbose implies wait. Keep
+        // the foreground CLI as the process-group owner so a DevHub Quit
+        // cannot reap the launcher while leaving its server listening on the
+        // stable origin.
+        //
+        // `--accept-server-license-terms` is deliberately not passed. The CLI
+        // prints its own license notice and starts without prompting when it
+        // has no controlling terminal, and it forwards the flag to the server
+        // itself. DevHub therefore never records a license acceptance on the
+        // user's behalf.
+        let args = vec![
+            "serve-web".to_owned(),
+            "--verbose".to_owned(),
             "--host".to_owned(),
             super::paths::LOOPBACK_HOST.to_owned(),
             "--port".to_owned(),
@@ -852,50 +907,19 @@ impl EditorHost {
             "--server-data-dir".to_owned(),
             path(runtime.paths.server_data())?,
             "--disable-telemetry".to_owned(),
-        ]);
-        if !runtime.executable.is_official() {
-            args.extend([
-                "--user-data-dir".to_owned(),
-                path(runtime.paths.user_data())?,
-                "--extensions-dir".to_owned(),
-                path(runtime.paths.extensions())?,
-            ]);
-        }
-        if runtime.executable.is_official() {
-            if self.config.official_vscode_license_accepted {
-                args.push("--accept-server-license-terms".to_owned());
-            }
-        } else {
-            // Keep the legacy bundled provider's existing non-interactive
-            // startup contract. Official VS Code is handled above and never
-            // receives this flag without explicit user consent.
-            args.push("--accept-server-license-terms".to_owned());
-        }
-        // The scale fixture uses generated, untrusted folders. OpenVSCode's
-        // APPLICATION-scoped trust prompt is browser-profile state, so a
-        // server-side settings.json cannot provision it before a WebView
-        // exists. The pinned CLI provides the narrow, session-scoped test
-        // switch; keep it strictly behind the opt-in Q5 fixture environment
-        // and never add it to ordinary product launches.
-        #[cfg(debug_assertions)]
-        if !runtime.executable.is_official()
-            && q5_workspace_trust_flag(std::env::var_os("DEVHUB_Q5_SCALE_FIXTURE").as_deref())
-        {
-            args.push("--disable-workspace-trust".to_owned());
-        }
+        ];
         let registry = path(&runtime.paths.root().join("surface-registry.json"))?;
         let env = vec![
             ("DEVHUB_BRIDGE_SURFACE_REGISTRY".to_owned(), registry),
             ("DEVHUB_BRIDGE_ENDPOINT".to_owned(), runtime.bridge.endpoint().to_owned()),
             ("DEVHUB_BRIDGE_TOKEN".to_owned(), runtime.bridge.token_hex()),
+            ("VSCODE_CLI_DATA_DIR".to_owned(), path(runtime.paths.cli_data())?),
         ];
-        Ok(ProcessSpec::new(runtime.executable.path().to_path_buf(), args).with_env(env))
+        Ok(ProcessSpec::new(runtime.executable.path().to_path_buf(), args)
+            .with_env(env)
+            .with_termination_grace(Duration::from_secs(2))
+            .with_shutdown_signal(ShutdownSignal::Interrupt))
     }
-}
-
-#[cfg(debug_assertions)]
-fn q5_workspace_trust_flag(value: Option<&std::ffi::OsStr>) -> bool {
-    value == Some(std::ffi::OsStr::new("1"))
 }
 
 impl EditorHostPort for EditorHost {
@@ -1034,7 +1058,7 @@ mod tests {
 
     impl ManagedProcess for ExpiredDeadlineProcess {
         fn identity(&self) -> super::super::process::ProcessIdentity {
-            super::super::process::ProcessIdentity::new(101, "/pinned/openvscode-server")
+            super::super::process::ProcessIdentity::new(101, "/pinned/code")
         }
 
         fn identity_verified(&self) -> bool {
@@ -1106,34 +1130,13 @@ mod tests {
         root
     }
 
-    fn fake_resource_dir(root: &Path) -> PathBuf {
-        let resource = root.join("resources");
-        let executable_root = resource.join("openvscode-server");
-        fs::create_dir_all(executable_root.join("bin")).expect("executable dirs");
-        fs::create_dir_all(executable_root.join("out")).expect("runtime dirs");
-        fs::write(
-            executable_root.join("product.json"),
-            format!(
-                r#"{{"version":"{}","commit":"{}"}}"#,
-                super::super::paths::OPENVSCODE_VERSION,
-                super::super::paths::OPENVSCODE_COMMIT
-            ),
-        )
-        .expect("product");
-        fs::write(executable_root.join("out/server-main.js"), b"pinned").expect("server main");
-        fs::write(executable_root.join("node"), b"pinned").expect("node");
-        let executable = executable_root.join("bin/openvscode-server");
-        fs::write(&executable, b"#!/bin/sh\nexit 0\n").expect("executable");
+    fn fake_bridge_resource_dir(root: &Path) -> PathBuf {
+        let resource = root.join("bridge-resources");
+        fs::create_dir_all(&resource).expect("bridge resource dir");
         let bridge = Path::new(env!("CARGO_MANIFEST_DIR"))
             .join("../../../extensions/devhub-bridge/build/devhub-bridge-0.1.0.vsix");
         if bridge.is_file() {
             fs::copy(bridge, resource.join("devhub-bridge.vsix")).expect("bridge package");
-        }
-        #[cfg(unix)]
-        {
-            use std::os::unix::fs::PermissionsExt;
-            fs::set_permissions(&executable, fs::Permissions::from_mode(0o700))
-                .expect("executable mode");
         }
         resource
     }
@@ -1164,7 +1167,7 @@ fi
     ) -> (EditorHost, Arc<AtomicUsize>, Arc<AtomicUsize>, EditorPaths, PathBuf, Arc<AtomicBool>)
     {
         let root = test_root(if ready { "lifecycle" } else { "failure" });
-        let resource = fake_resource_dir(&root);
+        let resource = fake_bridge_resource_dir(&root);
         let home = root.join("home");
         fs::create_dir_all(&home).expect("home");
         let spawns = Arc::new(AtomicUsize::new(0));
@@ -1173,7 +1176,7 @@ fi
         let readiness_calls = Arc::new(AtomicUsize::new(0));
         let host = EditorHost::with_adapters(
             EditorHostConfig::new(&home, Some(resource))
-                .with_provider_preference(EditorProviderPreference::OpenVscode),
+                .with_official_vscode_cli(fake_official_cli(&root)),
             Arc::new(FakeProcessAdapter {
                 spawns: spawns.clone(),
                 alive: alive.clone(),
@@ -1182,25 +1185,17 @@ fi
             Arc::new(FakeReadiness { ready, calls: readiness_calls }),
             Arc::new(FakePorts),
         );
-        (
-            host,
-            spawns,
-            terminated,
-            EditorPaths::for_provider(&home, super::super::paths::EditorProviderKind::OpenVscode),
-            root,
-            alive,
-        )
+        (host, spawns, terminated, EditorPaths::new(&home), root, alive)
     }
 
     #[test]
-    fn official_provider_requires_explicit_license_consent() {
-        let root = test_root("official-license");
-        let resource = fake_resource_dir(&root);
+    fn official_provider_resolves_without_a_provider_resource_dir() {
+        let root = test_root("official-bridge-resource");
+        let bridge_resource = fake_bridge_resource_dir(&root);
         let home = root.join("home");
         fs::create_dir_all(&home).expect("home");
         let host = EditorHost::with_adapters(
-            EditorHostConfig::new(&home, Some(resource))
-                .with_provider_preference(EditorProviderPreference::OfficialVscode)
+            EditorHostConfig::new(&home, Some(bridge_resource))
                 .with_official_vscode_cli(fake_official_cli(&root)),
             Arc::new(FakeProcessAdapter {
                 spawns: Arc::new(AtomicUsize::new(0)),
@@ -1210,22 +1205,21 @@ fi
             Arc::new(FakeReadiness { ready: true, calls: Arc::new(AtomicUsize::new(0)) }),
             Arc::new(FakePorts),
         );
-        let error = host.ensure_server().expect_err("consent required");
-        assert_eq!(error.code(), EditorErrorCode::LicenseConsentRequired);
+        host.ensure_server().expect("official provider with app Bridge resource");
+        let runtime = host.state.lock().expect("state").runtime.clone().expect("runtime");
+        assert!(runtime.executable.path().ends_with("code"));
         let _ = fs::remove_dir_all(root);
     }
 
     #[test]
-    fn official_provider_uses_an_app_owned_server_profile_after_consent() {
-        let root = test_root("official-consented");
-        let resource = fake_resource_dir(&root);
+    fn official_provider_uses_an_app_owned_server_profile() {
+        let root = test_root("official-profile");
+        let resource = fake_bridge_resource_dir(&root);
         let home = root.join("home");
         fs::create_dir_all(&home).expect("home");
         let host = EditorHost::with_adapters(
             EditorHostConfig::new(&home, Some(resource))
-                .with_provider_preference(EditorProviderPreference::OfficialVscode)
-                .with_official_vscode_cli(fake_official_cli(&root))
-                .with_official_vscode_license_accepted(true),
+                .with_official_vscode_cli(fake_official_cli(&root)),
             Arc::new(FakeProcessAdapter {
                 spawns: Arc::new(AtomicUsize::new(0)),
                 alive: Arc::new(AtomicBool::new(true)),
@@ -1236,16 +1230,25 @@ fi
         );
         host.ensure_server().expect("official provider");
         let runtime = host.state.lock().expect("state").runtime.clone().expect("runtime");
-        assert!(runtime.executable.is_official());
         assert!(runtime.paths.root().ends_with("VisualStudioCode"));
         assert!(runtime.paths.server_data().starts_with(runtime.paths.root()));
         assert!(runtime.paths.extensions().starts_with(runtime.paths.server_data()));
         let spec = host.server_spec(&runtime).expect("official spec");
         assert_eq!(spec.args().first().map(String::as_str), Some("serve-web"));
+        assert!(spec.args().contains(&"--verbose".to_owned()));
+        assert_eq!(spec.termination_grace(), Duration::from_secs(2));
+        assert_eq!(spec.shutdown_signal(), ShutdownSignal::Interrupt);
         assert!(spec.args().contains(&"--server-data-dir".to_owned()));
-        assert!(spec.args().contains(&"--accept-server-license-terms".to_owned()));
+        assert!(!spec.args().contains(&"--accept-server-license-terms".to_owned()));
         assert!(!spec.args().contains(&"--extensions-dir".to_owned()));
         assert!(!spec.args().contains(&"--user-data-dir".to_owned()));
+        assert_eq!(
+            spec.env()
+                .iter()
+                .find(|(key, _)| key == "VSCODE_CLI_DATA_DIR")
+                .map(|(_, value)| value.as_str()),
+            runtime.paths.cli_data().to_str()
+        );
         let _ = fs::remove_dir_all(root);
     }
 
@@ -1271,6 +1274,18 @@ fi
         assert_eq!(created[0].data_store_identifier, created[1].data_store_identifier);
         drop(created);
 
+        let action_count = webviews.actions.lock().expect("actions").len();
+        let inventory = host.surface_inventory().expect("read-only inventory");
+        assert_eq!(inventory.len(), 2);
+        assert_eq!(inventory[0].key, "global-editor");
+        assert_eq!(inventory[1].key, format!("workspace-editor:{workspace_id}"));
+        assert!(inventory.iter().all(|surface| surface.mounted));
+        assert_eq!(
+            webviews.actions.lock().expect("actions").len(),
+            action_count,
+            "read-only inventory must not show, focus, hide, or resize a WebView"
+        );
+
         host.ensure_surface(global.clone(), None, bounds).expect("switch global");
         assert_eq!(webviews.created.lock().expect("created").len(), 2);
         assert!(webviews
@@ -1294,7 +1309,11 @@ fi
             2
         );
         assert!(!host.snapshot(&global).expect("global snapshot").mounted);
-        assert_eq!(terminated.load(Ordering::Acquire), 0, "Window Close must not stop OpenVSCode");
+        assert_eq!(
+            terminated.load(Ordering::Acquire),
+            0,
+            "Window Close must not stop VS Code Server"
+        );
         host.attach_webview_host(webviews.clone()).expect("reattach");
         host.ensure_surface(global.clone(), None, bounds).expect("reconstruct global");
         assert_eq!(webviews.created.lock().expect("created").len(), 3);
@@ -1320,8 +1339,7 @@ fi
         fs::create_dir_all(&home).expect("home");
         let terminated = Arc::new(AtomicBool::new(false));
         let host = EditorHost::with_adapters(
-            EditorHostConfig::new(&home, None)
-                .with_provider_preference(EditorProviderPreference::OpenVscode),
+            EditorHostConfig::new(&home, None),
             Arc::new(ExpiredDeadlineAdapter { terminated: terminated.clone() }),
             Arc::new(FakeReadiness { ready: true, calls: Arc::new(AtomicUsize::new(0)) }),
             Arc::new(FakePorts),
@@ -1331,7 +1349,7 @@ fi
             .expect("process")
             .spawn(
                 &ExpiredDeadlineAdapter { terminated: terminated.clone() },
-                &ProcessSpec::new("/pinned/openvscode-server", []),
+                &ProcessSpec::new("/pinned/code", []),
             )
             .expect("owned process");
 
@@ -1351,14 +1369,6 @@ fi
         let error = host.ensure_server().expect_err("readiness failure");
         assert_eq!(error.code(), EditorErrorCode::ReadinessTimeout);
         assert_eq!(spawns.load(Ordering::Acquire), usize::from(MAX_RESTARTS) + 1);
-    }
-
-    #[cfg(debug_assertions)]
-    #[test]
-    fn workspace_trust_disable_is_q5_fixture_only() {
-        assert!(!q5_workspace_trust_flag(None));
-        assert!(!q5_workspace_trust_flag(Some(std::ffi::OsStr::new("0"))));
-        assert!(q5_workspace_trust_flag(Some(std::ffi::OsStr::new("1"))));
     }
 
     #[test]

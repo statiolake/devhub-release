@@ -11,6 +11,7 @@ import {
   parseTransportError,
   type AppPerformanceMarker,
   type AppShellClient,
+  type EditorLayout,
   type WorkspacePickerCandidate,
   type WorkspacePickerEvent,
 } from "./client";
@@ -167,6 +168,7 @@ export function AppShellProvider({
     let unsubscribeAppearance: (() => void) | undefined;
     let unsubscribeProfiles: (() => void) | undefined;
     let unsubscribePicker: (() => void) | undefined;
+    let unsubscribeNativeError: (() => void) | undefined;
     lastRevision.current = -1;
     lastAppearanceSequence.current = -1;
     lastProfileSequence.current = 0;
@@ -266,6 +268,16 @@ export function AppShellProvider({
           if (!active) cleanupPicker();
           else unsubscribePicker = cleanupPicker;
         }
+        if (client.subscribeNativeError) {
+          const cleanupNativeError = await client.subscribeNativeError(
+            (error) => {
+              if (active && generation.current === currentGeneration)
+                setIntentError(error);
+            },
+          );
+          if (!active) cleanupNativeError();
+          else unsubscribeNativeError = cleanupNativeError;
+        }
         if (client.subscribeAppearance) {
           const cleanupAppearance = await client.subscribeAppearance(
             applyAppearanceIfActive,
@@ -335,6 +347,7 @@ export function AppShellProvider({
       unsubscribeAppearance?.();
       unsubscribeProfiles?.();
       unsubscribePicker?.();
+      unsubscribeNativeError?.();
     };
   }, [applySnapshot, attempt, client]);
 
@@ -385,6 +398,17 @@ export function AppShellProvider({
   const openSettings = useCallback(async () => {
     await client.openSettings?.();
   }, [client]);
+
+  const setEditorLayout = useCallback(
+    (layout: EditorLayout) => {
+      const result = client.setEditorLayout?.(layout);
+      // Layout is a native projection side effect. A stale or unavailable
+      // child must not turn a valid App Shell snapshot into an error state;
+      // the next committed geometry retries it.
+      if (result) void result.catch(() => undefined);
+    },
+    [client],
+  );
 
   const startWorkspacePicker = useCallback(
     async (query = "") => {
@@ -501,6 +525,7 @@ export function AppShellProvider({
       dispatch,
       retry,
       openSettings,
+      setEditorLayout,
       pickerCandidates,
       pickerBusy,
       startWorkspacePicker,
@@ -520,6 +545,7 @@ export function AppShellProvider({
       emitPerformanceMarker,
       intentError,
       openSettings,
+      setEditorLayout,
       pickerBusy,
       pickerCandidates,
       retry,

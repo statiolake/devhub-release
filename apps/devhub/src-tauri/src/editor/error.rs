@@ -1,4 +1,7 @@
-//! Content-free errors emitted by the native EditorHost.
+//! Errors emitted by the native EditorHost.
+//!
+//! The code is the actionable classification; `detail` carries what actually
+//! went wrong for the local user who has to fix it.
 
 use std::fmt;
 
@@ -17,7 +20,6 @@ pub enum EditorErrorCode {
     ExecutableIdentityMismatch,
     OfficialVscodeUnavailable,
     ProviderCapabilityMismatch,
-    LicenseConsentRequired,
     BridgeUnavailable,
     BridgeInstallFailed,
     ProcessUnavailable,
@@ -43,7 +45,6 @@ impl EditorErrorCode {
             Self::ExecutableIdentityMismatch => "executable_identity_mismatch",
             Self::OfficialVscodeUnavailable => "official_vscode_unavailable",
             Self::ProviderCapabilityMismatch => "provider_capability_mismatch",
-            Self::LicenseConsentRequired => "license_consent_required",
             Self::BridgeUnavailable => "bridge_unavailable",
             Self::BridgeInstallFailed => "bridge_install_failed",
             Self::ProcessUnavailable => "process_unavailable",
@@ -64,6 +65,7 @@ impl EditorErrorCode {
 pub struct EditorError {
     code: EditorErrorCode,
     summary: String,
+    detail: Option<String>,
 }
 
 impl EditorError {
@@ -72,7 +74,19 @@ impl EditorError {
     }
 
     pub fn from_code(code: EditorErrorCode) -> Self {
-        Self { code, summary: summary_for(code).to_owned() }
+        Self { code, summary: summary_for(code).to_owned(), detail: None }
+    }
+
+    /// Record the concrete cause: the provider's message, the port that was
+    /// taken, the path that could not be read.
+    pub fn with_detail(mut self, detail: impl Into<String>) -> Self {
+        let detail = detail.into();
+        self.detail = (!detail.is_empty()).then_some(detail);
+        self
+    }
+
+    pub fn detail(&self) -> Option<&str> {
+        self.detail.as_deref()
     }
 
     pub const fn code(&self) -> EditorErrorCode {
@@ -101,13 +115,10 @@ const fn summary_for(code: EditorErrorCode) -> &'static str {
             "The editor provider executable identity is not accepted."
         }
         EditorErrorCode::OfficialVscodeUnavailable => {
-            "The locally installed official VS Code CLI is unavailable."
+            "DevHub could not find the VS Code `code` command. Install Visual Studio Code, or run its Shell Command: Install 'code' command in PATH."
         }
         EditorErrorCode::ProviderCapabilityMismatch => {
             "The selected editor provider does not support DevHub's required Web Workbench contract."
-        }
-        EditorErrorCode::LicenseConsentRequired => {
-            "DevHub needs explicit consent for the official VS Code Server license before starting it."
         }
         EditorErrorCode::BridgeUnavailable => "The bundled DevHub Bridge extension is unavailable.",
         EditorErrorCode::BridgeInstallFailed => {
