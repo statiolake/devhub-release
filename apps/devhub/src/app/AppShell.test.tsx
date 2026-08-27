@@ -5,6 +5,7 @@ import {
   render,
   screen,
   waitFor,
+  within,
 } from "@testing-library/react";
 import { describe, expect, it, vi } from "vitest";
 import { AppShell } from "./AppShell";
@@ -21,6 +22,7 @@ import type { AppShellClient, WorkspacePickerEvent } from "./client";
 import {
   agentSnapshot,
   closingFailedSnapshot,
+  editorFailedSnapshot,
   globalSnapshot,
   unavailableSnapshot,
   workspaceSnapshot,
@@ -113,9 +115,14 @@ describe("App Shell navigation matrix", () => {
     "resolves %s context without adding a second navigation surface",
     async (snapshot, heading, activity, surfaceKey) => {
       render(<AppShell client={client(snapshot)} />);
+      // The Sidebar is the only place that names the context; neither the
+      // titlebar nor the Surface repeats it.
+      const navigation = await screen.findByRole("complementary", {
+        name: "Workspace navigation",
+      });
       expect(
-        await screen.findByRole("heading", { name: heading }),
-      ).toBeInTheDocument();
+        within(navigation).getByRole("button", { current: "page" }),
+      ).toHaveAccessibleName(new RegExp(heading));
       expect(screen.getByRole("button", { name: activity })).toHaveAttribute(
         "aria-pressed",
         "true",
@@ -438,17 +445,33 @@ describe("App Shell states and accessibility", () => {
       <AppShell client={client(unavailableSnapshot)} />,
     );
     expect(
-      await screen.findByRole("heading", { name: "missing" }),
+      await screen.findByText(/workspace is unavailable/i),
     ).toBeInTheDocument();
-    expect(screen.getByText("Unavailable")).toBeInTheDocument();
     expect(screen.getByRole("button", { name: "Locate…" })).toBeInTheDocument();
     unavailable.unmount();
 
     render(<AppShell client={client(closingFailedSnapshot)} />);
+    expect(await screen.findByText(/could not be closed/i)).toBeInTheDocument();
+  });
+
+  it("shows the editor host's own failure instead of a placeholder", async () => {
+    render(<AppShell client={client(editorFailedSnapshot)} />);
+    // The summary says what to do; the detail says exactly what happened.
     expect(
-      await screen.findByRole("heading", { name: "closing" }),
+      await screen.findByText(/port is already in use/i),
     ).toBeInTheDocument();
-    expect(screen.getByText(/could not be closed/i)).toBeInTheDocument();
+    expect(screen.getByText(/127\.0\.0\.1:55971/)).toBeInTheDocument();
+    // The placeholder that always claimed the editor was on its way is gone.
+    expect(screen.queryByText(/appears here once/i)).not.toBeInTheDocument();
+  });
+
+  it("shows a starting state while the editor host is coming up", async () => {
+    const starting = {
+      ...workspaceSnapshot,
+      editorHost: { status: "starting" },
+    } as typeof workspaceSnapshot;
+    render(<AppShell client={client(starting)} />);
+    expect(await screen.findByText("Starting the editor…")).toBeInTheDocument();
   });
 
   it.each(Object.keys(disabledReasonCopy) as DisabledReasonWire[])(
@@ -517,9 +540,7 @@ describe("App Shell states and accessibility", () => {
       () => new Promise((resolve) => (resolveSnapshot = resolve)),
     );
     render(<AppShell client={appClient} />);
-    expect(screen.getByRole("status")).toHaveTextContent(
-      "Waking the local workbench",
-    );
+    expect(screen.getByRole("status")).toHaveTextContent("Connecting…");
     await waitFor(() => expect(appClient.getSnapshot).toHaveBeenCalled());
     resolveSnapshot(globalSnapshot);
     await waitFor(() =>
@@ -841,7 +862,11 @@ describe("App Shell states and accessibility", () => {
       actions: ["retry"],
     });
     render(<AppShell client={appClient} />);
-    await screen.findByRole("heading", { name: "devhub" });
+    await within(
+      await screen.findByRole("complementary", {
+        name: "Workspace navigation",
+      }),
+    ).findByRole("button", { current: "page", name: /devhub/ });
     fireEvent.keyDown(
       screen.getByRole("separator", { name: "Resize sidebar" }),
       {
@@ -853,7 +878,12 @@ describe("App Shell states and accessibility", () => {
       "The requested action is not available.",
     );
     expect(screen.getByRole("region", { name: "Surface" })).toBeInTheDocument();
-    expect(screen.getByRole("heading", { name: "devhub" })).toBeInTheDocument();
+    // The rejected intent did not change context.
+    expect(
+      within(
+        screen.getByRole("complementary", { name: "Workspace navigation" }),
+      ).getByRole("button", { current: "page" }),
+    ).toHaveAccessibleName(/devhub/);
   });
 
   it("renders persistence degradation as an inline intent alert", async () => {
@@ -868,7 +898,11 @@ describe("App Shell states and accessibility", () => {
       snapshot: workspaceSnapshot,
     });
     render(<AppShell client={appClient} />);
-    await screen.findByRole("heading", { name: "devhub" });
+    await within(
+      await screen.findByRole("complementary", {
+        name: "Workspace navigation",
+      }),
+    ).findByRole("button", { current: "page", name: /devhub/ });
 
     fireEvent.keyDown(
       screen.getByRole("separator", { name: "Resize sidebar" }),

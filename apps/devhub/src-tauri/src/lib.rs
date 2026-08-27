@@ -32,15 +32,15 @@ use devhub_app_core::{
     AgentProfilesDiagnosticWire, AgentProfilesWire, AgentStopResult, AppAppearanceWire,
     AppCoordinator, AppErrorCodeWire, AppErrorWire, AppIntentWire, AppOutcomeWire, AppReadiness,
     AppSnapshot, AppSnapshotWire, CancellationToken, CleanupStep, CloseInspectionInputs,
-    ConfirmationId, CoordinatorEvent, DiagnosticCode, Effect, IdGenerator, IntentEnvelope,
-    IntentId, IntentOutcome, JsonStateStore, NavigationContext, OpaqueProviderMapping, OperationId,
-    OperationToken, PortError, PortErrorCode, ProviderEvent, ProviderEventEnvelope,
-    ProviderEventId, ReplayWire, RequestedPath, ResourceInspection, RuntimeHealth,
-    SettingsDiagnosticsWire, SettingsErrorWire, SettingsLogLevelWire, SettingsPreviousExitWire,
-    SettingsRuntimeHealthValueWire, SettingsRuntimeHealthWire, SettingsSaveRequestWire,
-    SettingsSnapshotWire, SettingsSocketChangeRequestWire, SurfaceKey, SurfaceResolution,
-    TerminalTarget, UserIntent, WorkspaceCleanupResult, WorkspaceId, WorkspacePickerEventWire,
-    SETTINGS_SEQUENCE_MAX,
+    ConfirmationId, CoordinatorEvent, DiagnosticCode, EditorHostState as CoreEditorHostState,
+    Effect, IdGenerator, IntentEnvelope, IntentId, IntentOutcome, JsonStateStore,
+    NavigationContext, OpaqueProviderMapping, OperationId, OperationToken, PortError,
+    PortErrorCode, ProviderEvent, ProviderEventEnvelope, ProviderEventId, ReplayWire,
+    RequestedPath, ResourceInspection, RuntimeHealth, SettingsDiagnosticsWire, SettingsErrorWire,
+    SettingsLogLevelWire, SettingsPreviousExitWire, SettingsRuntimeHealthValueWire,
+    SettingsRuntimeHealthWire, SettingsSaveRequestWire, SettingsSnapshotWire,
+    SettingsSocketChangeRequestWire, SurfaceKey, SurfaceResolution, TerminalTarget, UserIntent,
+    WorkspaceCleanupResult, WorkspaceId, WorkspacePickerEventWire, SETTINGS_SEQUENCE_MAX,
 };
 use raw_window_handle::HasWindowHandle;
 use tauri::menu::{Menu, MenuItem, PredefinedMenuItem, Submenu};
@@ -97,13 +97,20 @@ const MAX_EFFECT_STEPS: usize = 1_024;
 const FOLDER_CHOOSER_SCRIPT: &str =
     "POSIX path of (choose folder with prompt \"Open Workspace Folder\")";
 const MIN_PROCESS_NOFILE: u64 = 8_192;
-const APP_SHELL_TITLEBAR_HEIGHT: f64 = 56.0;
+/// Must match `--titlebar-height`.
+const APP_SHELL_TITLEBAR_HEIGHT: f64 = 38.0;
+/// AppKit places the window buttons 20pt from the leading edge; only their
+/// vertical placement has to follow DevHub's own titlebar band.
+const TRAFFIC_LIGHT_LEADING: f64 = 20.0;
 
 fn initial_editor_bounds(
     window_width: f64,
     window_height: f64,
     sidebar_width: u16,
 ) -> editor::EditorBounds {
+    // Keep the startup placement aligned with the CSS workbench before the
+    // first ResizeObserver report arrives: the Sidebar is flush to the window
+    // edge and the Surface fills everything below the titlebar beside it.
     let x = f64::from(sidebar_width);
     let y = APP_SHELL_TITLEBAR_HEIGHT;
     editor::EditorBounds::new(x, y, (window_width - x).max(1.0), (window_height - y).max(1.0))
@@ -2648,6 +2655,7 @@ impl NativeAppState {
         }
         match self.reconstruct_window_once(app) {
             Ok(()) => {
+                self.report_editor_host_state(app, CoreEditorHostState::Ready);
                 // The explicit startup barrier is consumed by the Q5 worker
                 // after settings/profile startup has completed.
                 self.set_startup_reconstruction_state(StartupReconstructionState::Ready);
@@ -2661,6 +2669,13 @@ impl NativeAppState {
                 // The shell has already pulled its first snapshot by now, so a
                 // pending error would sit unread until the next command. Push
                 // it instead.
+                self.report_editor_host_state(
+                    app,
+                    CoreEditorHostState::Failed {
+                        summary: error.summary().to_owned(),
+                        detail: error.detail().map(str::to_owned),
+                    },
+                );
                 let _ = app.emit_to(APP_SHELL_WINDOW_LABEL, APP_NATIVE_ERROR_EVENT, error.clone());
                 self.record_native_error(error);
             }
@@ -3551,6 +3566,22 @@ impl NativeAppState {
                 state.record_native_error(AppErrorWire::native_unavailable());
             }
         });
+    }
+
+    /// Project the shared editor host's state and push the new snapshot, so
+    /// the Editor Surface shows a loading state or the real failure rather
+    /// than a placeholder that always claims the editor is on its way.
+    fn report_editor_host_state(&self, app: &AppHandle, state: CoreEditorHostState) {
+        let Ok(mut coordinator) = self.coordinator.lock() else { return };
+        if !coordinator.set_editor_host_state(state) {
+            return;
+        }
+        let snapshot = coordinator.snapshot();
+        let readiness = coordinator.readiness();
+        drop(coordinator);
+        if let Ok(wire) = AppSnapshotWire::from_snapshot(&snapshot, readiness) {
+            let _ = app.emit_to(APP_SHELL_WINDOW_LABEL, APP_SNAPSHOT_CHANGED_EVENT, wire);
+        }
     }
 
     fn record_native_error(&self, error: AppErrorWire) {
@@ -7643,20 +7674,89 @@ fn ensure_app_shell_window(
     }
     let persisted = state.store.load_or_default().map_err(persistence_error)?;
     let frame = safe_restore_frame(persisted.window.frame, &[]);
-    WebviewWindowBuilder::new(app, APP_SHELL_WINDOW_LABEL, WebviewUrl::App("index.html".into()))
-        .title("DevHub")
-        .inner_size(f64::from(frame.width), f64::from(frame.height))
-        .min_inner_size(900.0, 560.0)
-        .position(f64::from(frame.x), f64::from(frame.y))
-        .resizable(true)
-        .decorations(true)
-        .title_bar_style(tauri::TitleBarStyle::Overlay)
-        .hidden_title(true)
-        .traffic_light_position(tauri::LogicalPosition::new(16.0, 16.0))
-        .visible(false)
-        .maximized(frame.maximized)
-        .build()
-        .map_err(|_| AppErrorWire::native_unavailable())
+    let window = WebviewWindowBuilder::new(
+        app,
+        APP_SHELL_WINDOW_LABEL,
+        WebviewUrl::App("index.html".into()),
+    )
+    .title("DevHub")
+    .inner_size(f64::from(frame.width), f64::from(frame.height))
+    .min_inner_size(900.0, 560.0)
+    .position(f64::from(frame.x), f64::from(frame.y))
+    .resizable(true)
+    .decorations(true)
+    .title_bar_style(tauri::TitleBarStyle::Overlay)
+    .hidden_title(true)
+    .visible(false)
+    .maximized(frame.maximized)
+    .build()
+    .map_err(|_| AppErrorWire::native_unavailable())?;
+    // Dock reconstruction runs on a worker; keep the system material on the
+    // AppKit thread and enqueue it before that worker queues child WebViews.
+    window
+        .run_on_main_thread({
+            let window = window.clone();
+            move || {
+                apply_window_material(&window);
+                if let Ok(handle) = window.ns_window() {
+                    centre_traffic_lights(handle);
+                }
+                if let Ok(handle) = window.ns_window() {
+                    centre_traffic_lights(handle);
+                }
+            }
+        })
+        .map_err(|_| AppErrorWire::native_unavailable())?;
+    Ok(window)
+}
+
+/// Put one system material behind the transparent shell. The titlebar and the
+/// Sidebar island reveal it; the workbench canvas and content Surface cover it
+/// everywhere else so the app does not stack blur layers.
+#[cfg(target_os = "macos")]
+fn apply_window_material(window: &tauri::WebviewWindow) {
+    use window_vibrancy::{apply_vibrancy, NSVisualEffectMaterial, NSVisualEffectState};
+
+    if let Err(error) = apply_vibrancy(
+        window,
+        NSVisualEffectMaterial::Sidebar,
+        Some(NSVisualEffectState::FollowsWindowActiveState),
+        None,
+    ) {
+        // Without the material the window would be transparent rather than
+        // merely opaque, so mark the shell so CSS can paint a solid chrome.
+        eprintln!("DevHub: window material unavailable: {error}");
+        let _ = window.eval("document.documentElement.setAttribute('data-window-material','none')");
+    }
+}
+
+#[cfg(not(target_os = "macos"))]
+fn apply_window_material(_window: &tauri::WebviewWindow) {}
+
+/// Sit the window buttons on the centre line of DevHub's titlebar band.
+///
+/// The AppKit call itself lives in `devhub-macos-chrome`, because this crate
+/// forbids unsafe code and there is no safe binding for window-button
+/// geometry. AppKit relays out the button container whenever the window
+/// resizes, so this runs again on every resize rather than only at startup.
+fn centre_traffic_lights(handle: *mut std::ffi::c_void) {
+    devhub_macos_chrome::centre_window_buttons(
+        handle,
+        APP_SHELL_TITLEBAR_HEIGHT,
+        TRAFFIC_LIGHT_LEADING,
+    );
+}
+
+/// Tell the shell whether its window is key, so it can dim a selection the way
+/// AppKit dims one.
+fn report_window_activation(app: &AppHandle, active: bool) {
+    let Some(webview) = app.get_webview_window(APP_SHELL_WINDOW_LABEL) else {
+        return;
+    };
+    let _ = webview.eval(format!(
+        "document.documentElement.setAttribute('data-window-active','{}')",
+        if active { "true" } else { "false" }
+    ));
 }
 
 fn build_window_menu(
@@ -7793,6 +7893,11 @@ pub fn run() {
             let state = NativeAppState::bootstrap_with_resource_dir(&home, app_resource_dir)
                 .map_err(|_| std::io::Error::other("DevHub native bootstrap failed"))?;
             app.manage(state);
+            // AppKit requires the main thread for this, and `setup` is the
+            // only place that is guaranteed to be on it.
+            if let Some(window) = app.get_webview_window(APP_SHELL_WINDOW_LABEL) {
+                apply_window_material(&window);
+            }
             let recovery_app = app.handle().clone();
             app.state::<NativeAppState>().bridge_sink.install_editor_recovery(Arc::new(
                 move || {
@@ -8056,6 +8161,16 @@ pub fn run() {
                         }
                     }
                 }
+                tauri::WindowEvent::Focused(focused) => {
+                    // A source list dims its selection when the window stops
+                    // being key, not when DOM focus moves. Those are different
+                    // facts here: the Editor is a sibling native WebView, so
+                    // clicking into it takes DOM focus out of the shell while
+                    // the window is still perfectly active.
+                    if state.is_current_native_window(window) {
+                        report_window_activation(&app, *focused);
+                    }
+                }
                 tauri::WindowEvent::Moved(_) => {
                     if state.lifecycle.phase() == Phase::Open
                         && state.is_current_native_window(window)
@@ -8066,6 +8181,11 @@ pub fn run() {
                 tauri::WindowEvent::Resized(size) if state.lifecycle.phase() == Phase::Open => {
                     if !state.is_current_native_window(window) {
                         return;
+                    }
+                    // AppKit rebuilds the window-button container on resize,
+                    // which drops them back onto the system centre line.
+                    if let Ok(handle) = window.ns_window() {
+                        centre_traffic_lights(handle);
                     }
                     let scale_factor = window.scale_factor().unwrap_or(1.0);
                     let logical_size = size.to_logical::<f64>(scale_factor);
@@ -8268,12 +8388,11 @@ mod tests {
                 .expect("serialize");
             assert_eq!(wire["code"], expected, "{editor_code:?}");
             assert_eq!(wire["module"], "editor", "{editor_code:?}");
+            // The summary is an alert's message text: short and declarative.
+            // What to do about it belongs in the informative detail.
             let summary = wire["summary"].as_str().expect("summary").to_owned();
-            // Each summary says what to do next, and never carries a path,
-            // port number, or provider output.
-            assert!(summary.contains("retry"), "{editor_code:?}: {summary}");
-            assert!(!summary.contains('/'), "{editor_code:?}: {summary}");
-            assert!(!summary.chars().any(|ch| ch.is_ascii_digit()), "{editor_code:?}: {summary}");
+            assert!(summary.ends_with('.'), "{editor_code:?}: {summary}");
+            assert!(summary.len() <= 60, "{editor_code:?}: {summary}");
             let actions = wire["actions"].as_array().expect("actions");
             assert!(actions.iter().any(|action| action == "retry"), "{editor_code:?}");
             // The concrete cause travels alongside, for the person who has to
@@ -8300,10 +8419,42 @@ mod tests {
     static TEMP_DEBUG_RESOURCE_SEQUENCE: AtomicU64 = AtomicU64::new(0);
 
     #[test]
+    fn the_shell_dims_its_selection_on_the_attribute_the_native_side_writes() {
+        // The name is a contract between `report_window_activation` and the
+        // stylesheet; nothing else links them.
+        let shell_css = include_str!("../../src/styles/shell.css");
+        assert!(shell_css.contains("[data-window-active=\"false\"]"));
+        // Absent means active, so the shell is never dimmed by default.
+        assert!(!shell_css.contains("[data-window-active=\"true\"]"));
+    }
+
+    #[test]
+    fn traffic_lights_sit_on_the_titlebar_centre_line() {
+        for button_height in [12.0, 14.0, 16.0] {
+            let (x, y) = devhub_macos_chrome::button_origin(
+                APP_SHELL_TITLEBAR_HEIGHT,
+                button_height,
+                TRAFFIC_LIGHT_LEADING,
+            );
+            assert_eq!(x, TRAFFIC_LIGHT_LEADING);
+            assert_eq!(y + button_height / 2.0, APP_SHELL_TITLEBAR_HEIGHT / 2.0);
+        }
+    }
+
+    #[test]
+    fn the_window_config_leaves_the_traffic_lights_to_the_shell() {
+        // Tao's own inset measures from a different origin, so a configured
+        // position would silently compete with `centre_traffic_lights`.
+        let config: serde_json::Value =
+            serde_json::from_str(include_str!("../tauri.conf.json")).expect("config parses");
+        assert!(config["app"]["windows"][0].get("trafficLightPosition").is_none());
+    }
+
+    #[test]
     fn initial_editor_bounds_reserve_titlebar_and_sidebar() {
         assert_eq!(
             initial_editor_bounds(1_200.0, 760.0, 288),
-            editor::EditorBounds::new(288.0, 56.0, 912.0, 704.0)
+            editor::EditorBounds::new(288.0, 38.0, 912.0, 722.0)
         );
     }
 
@@ -9508,6 +9659,10 @@ mod tests {
             app_shell["permissions"],
             serde_json::json!([
                 "core:default",
+                // `core:window:default` is read-only, so the titlebar's
+                // `data-tauri-drag-region` cannot move the window without
+                // this one extra command.
+                "core:window:allow-start-dragging",
                 "allow-get-app-snapshot",
                 "allow-record-performance-marker",
                 "allow-start-workspace-picker",

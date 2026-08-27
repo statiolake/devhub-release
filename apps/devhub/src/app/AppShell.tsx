@@ -58,7 +58,7 @@ function ErrorSurface({
 }) {
   const showSettings = error.actions.includes("open_settings");
   const primaryActionRef = useRef<HTMLButtonElement | null>(null);
-  const detailsRef = useRef<HTMLElement | null>(null);
+  const detailsRef = useRef<HTMLParagraphElement | null>(null);
 
   useEffect(() => {
     (primaryActionRef.current ?? detailsRef.current)?.focus();
@@ -66,13 +66,20 @@ function ErrorSurface({
 
   return (
     <section className="surface" aria-label="Error surface" aria-live="polite">
-      <div className="surface-state surface-error-state" role="alert">
-        <span className="surface-mark" aria-hidden="true">
-          !
-        </span>
-        <p className="surface-kicker">{error.module} error</p>
-        <h1>The workbench is unavailable</h1>
-        <p className="surface-copy">{error.summary}</p>
+      <div className="surface-state surface-failure" role="alert">
+        <p className="failure-title">
+          <svg
+            className="failure-icon"
+            viewBox="0 0 16 16"
+            aria-hidden="true"
+            focusable="false"
+          >
+            <circle cx="8" cy="8" r="7" />
+            <path d="M8 4.6v4.2M8 11.1v.6" />
+          </svg>
+          {error.summary}
+        </p>
+        {error.detail ? <p className="failure-detail">{error.detail}</p> : null}
         <div className="surface-actions">
           {error.actions.includes("retry") && (
             <button
@@ -97,25 +104,9 @@ function ErrorSurface({
             </button>
           )}
         </div>
-        <details className="surface-error-details">
-          <summary ref={detailsRef} tabIndex={0}>
-            Technical details
-          </summary>
-          <dl>
-            <div>
-              <dt>Code</dt>
-              <dd>{error.code}</dd>
-            </div>
-            <div>
-              <dt>Runtime</dt>
-              <dd>{error.runtimeVersion}</dd>
-            </div>
-            <div>
-              <dt>Timestamp</dt>
-              <dd>{error.timestampMs}</dd>
-            </div>
-          </dl>
-        </details>
+        <p className="surface-meta" ref={detailsRef} tabIndex={-1}>
+          {error.module} · {error.code} · {error.runtimeVersion}
+        </p>
       </div>
     </section>
   );
@@ -321,15 +312,9 @@ function Workbench() {
           aria-busy="true"
           aria-live="polite"
         >
-          <div className="surface-state surface-loading-state" role="status">
-            <span className="surface-mark" aria-hidden="true">
-              ⌁
-            </span>
-            <p className="surface-kicker">Connecting</p>
-            <h1>Waking the local workbench</h1>
-            <p className="surface-copy">
-              Restoring the immutable application snapshot from the native host.
-            </p>
+          <div className="surface-state" role="status">
+            <span className="surface-spinner" aria-hidden="true" />
+            <p className="surface-line">Connecting…</p>
           </div>
         </section>
       </main>
@@ -359,9 +344,12 @@ function Workbench() {
         className="app-shell-content"
         inert={pendingConfirmation ? true : undefined}
       >
-        <TitlebarActivities snapshot={state.snapshot} onDispatch={onDispatch} />
+        <Sidebar snapshot={state.snapshot} />
         <div className="workbench">
-          <Sidebar snapshot={state.snapshot} />
+          <TitlebarActivities
+            snapshot={state.snapshot}
+            onDispatch={onDispatch}
+          />
           <SurfaceViewport
             snapshot={state.snapshot}
             intentError={intentError?.summary}

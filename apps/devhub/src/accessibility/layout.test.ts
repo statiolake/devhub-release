@@ -23,6 +23,89 @@ describe("accessibility layout invariants", () => {
     expect(shellCss).toMatch(/\.workbench\s*\{[\s\S]*?min-height:\s*0;/);
   });
 
+  it("runs the navigation pane the full height of the window", () => {
+    expect(shellCss).not.toMatch(/--radius-shell/);
+    // The Sidebar is a peer of the content column, not a child of a row
+    // below the titlebar, so the window buttons sit on the navigation pane.
+    const content = /\.app-shell-content\s*\{([^}]*)\}/.exec(shellCss);
+    expect(content?.[1]).toMatch(/display:\s*flex;/);
+    expect(content?.[1]).not.toMatch(/flex-direction/);
+    expect(shellCss).toMatch(
+      /\.workbench\s*\{[\s\S]*?flex-direction:\s*column;/,
+    );
+  });
+
+  it("divides the titlebar band from the panes it sits between", () => {
+    expect(shellCss).toMatch(
+      /\.titlebar\s*\{[\s\S]*?border-bottom:\s*1px solid var\(--line-strong\);/,
+    );
+    expect(shellCss).toMatch(
+      /\.sidebar\s*\{[\s\S]*?border-right:\s*1px solid var\(--line-strong\);/,
+    );
+    // Both strips have to be the same height or the band reads as a step.
+    expect(shellCss).toMatch(
+      /\.sidebar-titlebar\s*\{[\s\S]*?height:\s*var\(--titlebar-height\);/,
+    );
+  });
+
+  it("reserves the Sidebar's leading edge for the traffic lights", () => {
+    expect(shellCss).toMatch(
+      /\.sidebar-titlebar\s*\{[\s\S]*?min-width:\s*var\(--traffic-light-inset\);/,
+    );
+    const inset = /--traffic-light-inset:\s*(\d+)px/.exec(tokensCss);
+    expect(inset).not.toBeNull();
+    // Three 14pt buttons on 20pt centres from a 20pt leading inset.
+    expect(Number(inset?.[1])).toBeGreaterThanOrEqual(20 + 20 * 2 + 14);
+  });
+
+  it("selects a source-list row the way macOS does, not a table row", () => {
+    // A saturated accent fill with inverted text is a table row. Navigation
+    // gets a tint of the accent and keeps its own label colour.
+    const selected =
+      /\.sidebar-row\.is-selected,\s*\n\.sidebar-row\.is-selected:hover\s*\{([^}]*)\}/.exec(
+        shellCss,
+      );
+    expect(selected?.[1]).toMatch(/background:\s*var\(--selection\);/);
+    expect(selected?.[1]).toMatch(/color:\s*var\(--primary\);/);
+    expect(selected?.[1]).not.toMatch(/accent-ink/);
+    expect(tokensCss).not.toMatch(/--selection-strong/);
+    // The tint has to be translucent, or it would hide the window material
+    // the Sidebar exists to show.
+    expect(tokensCss).toMatch(
+      /--selection:\s*color-mix\(in srgb, AccentColor \d+%, transparent\)/,
+    );
+  });
+
+  it("dims the selection on window key state, not on DOM focus", () => {
+    // `:focus-within` is the wrong fact: the Editor is a sibling native
+    // WebView, so working in it empties the shell's focus while the window
+    // stays active, and the selection would grey out for no reason.
+    expect(shellCss).not.toMatch(/focus-within/);
+    expect(shellCss).toMatch(
+      /:root\[data-window-active="false"\]\s*\.sidebar-row\.is-selected\s*\{[^}]*background:\s*var\(--selection-inactive\);/,
+    );
+    // Absent means active, so a shell the native side has not reported on yet
+    // is not permanently dimmed.
+    expect(shellCss).not.toMatch(/data-window-active="true"/);
+  });
+
+  it("reads as an application rather than a document", () => {
+    // An I-beam wandering over labels and a drag that selects the chrome are
+    // the two things that give a web shell away on the desktop.
+    // Declared on every element, not inherited from the root: a UA rule on a
+    // form control beats an inherited value, so the switcher's own labels
+    // would stay selectable if this were set on `:root` alone.
+    const universal = /\*,\s*\n\*::before,\s*\n\*::after\s*\{([^}]*)\}/.exec(
+      tokensCss,
+    );
+    expect(universal?.[1]).toMatch(/user-select:\s*none;/);
+    expect(tokensCss).toMatch(/:root\s*\{[^}]*cursor:\s*default;/);
+    // Errors are meant to be pasted somewhere, so they keep selection.
+    expect(tokensCss).toMatch(
+      /\.failure-detail,[\s\S]*?\{[^}]*user-select:\s*text;/,
+    );
+  });
+
   it("uses responsive fixed-size controls without a narrow grid track", () => {
     expect(shellCss).toMatch(
       /\.workspace-picker\s*\{[\s\S]*?position:\s*fixed;/,
@@ -30,7 +113,7 @@ describe("accessibility layout invariants", () => {
     // Native macOS control height, not a touch target: the shell is a desktop
     // app, and the padding keeps the hit area comfortable under text zoom.
     expect(shellCss).toMatch(
-      /\.terminal-retry-button\s*\{[\s\S]*?min-height:\s*28px;/,
+      /\.primary-button,\s*\n\.secondary-button\s*\{[\s\S]*?min-height:\s*28px;/,
     );
     expect(settingsCss).toMatch(
       /\.settings-argv-row\s*\{[\s\S]*?grid-template-columns:\s*minmax\(0, 1fr\) 40px 40px 40px;/,
