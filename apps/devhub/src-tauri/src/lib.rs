@@ -1,6 +1,6 @@
 #![forbid(unsafe_code)]
 
-use std::collections::{BTreeMap, BTreeSet, VecDeque};
+use std::collections::{BTreeMap, BTreeSet, HashSet, VecDeque};
 use std::fmt;
 use std::fs::{self, File, OpenOptions};
 use std::io::{Read, Write};
@@ -991,7 +991,11 @@ struct NativeAppState {
     _workspace_resolver: MacWorkspacePathResolver,
     agent_runtime: HerdrAgentRuntime,
     agent_surfaces: AgentSurfaceManager,
-    editor_host: EditorHost,
+    editor_host: Arc<EditorHost>,
+    /// Surfaces with a warm mount in flight. Warming runs off the request
+    /// path, so this is what keeps one dispatch after another from stacking up
+    /// threads for a Workbench that is already on its way.
+    editor_warming: Arc<Mutex<HashSet<editor::EditorSurfaceKey>>>,
     editor_bounds: Mutex<editor::EditorBounds>,
     profiles: Mutex<Vec<DomainAgentProfile>>,
     /// Opaque mappings are kept in native memory until the StateStore/core
@@ -2110,9 +2114,9 @@ impl NativeAppState {
         if performance_markers_enabled {
             bridge_sink.enable_performance_markers(diagnostics.clone());
         }
-        let editor_host = EditorHost::new(
+        let editor_host = Arc::new(EditorHost::new(
             EditorHostConfig::new(home, resource_dir).with_bridge_event_sink(bridge_sink.clone()),
-        );
+        ));
         let model = persisted.hydrate_model(&profiles).map_err(persistence_error)?;
         let mut coordinator = AppCoordinator::with_model(model);
         coordinator.mark_ready();
@@ -2150,6 +2154,7 @@ impl NativeAppState {
             agent_runtime,
             agent_surfaces: AgentSurfaceManager::new(),
             editor_host,
+            editor_warming: Arc::new(Mutex::new(HashSet::new())),
             editor_bounds: Mutex::new(editor::EditorBounds::new(0.0, 0.0, 900.0, 560.0)),
             profiles: Mutex::new(profiles),
             agent_mappings: Mutex::new(restored_agent_mappings),
@@ -2594,9 +2599,9 @@ impl NativeAppState {
     }
 
     fn sync_editor_surface_for_snapshot(&self, snapshot: &AppSnapshot) {
-        if snapshot.active_activity() != Activity::Editor {
+        let editing = snapshot.active_activity() == Activity::Editor;
+        if !editing {
             let _ = self.editor_host.hide_surfaces();
-            return;
         }
         let selected = match snapshot.selected_context() {
             devhub_app_core::NavigationContext::Global => {
@@ -2627,7 +2632,9 @@ impl NativeAppState {
                 }),
         };
         let Some((key, root)) = selected else {
-            let _ = self.editor_host.hide_surfaces();
+            if editing {
+                let _ = self.editor_host.hide_surfaces();
+            }
             return;
         };
         let bounds = self
@@ -2635,7 +2642,46 @@ impl NativeAppState {
             .lock()
             .map(|bounds| *bounds)
             .unwrap_or_else(|_| editor::EditorBounds::new(0.0, 0.0, 900.0, 560.0));
-        let _ = self.editor_host.ensure_surface(key, root, bounds);
+        if editing {
+            let _ = self.editor_host.ensure_surface(key, root, bounds);
+        } else {
+            self.warm_editor_surface_off_the_request_path(key, root, bounds);
+        }
+    }
+
+    /// Boot a selected Workspace's Workbench behind whatever Activity is on
+    /// screen, so that switching to the Editor is a reveal rather than a mount.
+    ///
+    /// The work never runs on the dispatch that triggered it. Mounting a child
+    /// WebView is a blocking round-trip to the main thread, and the first one
+    /// also boots the VS Code Server behind it; doing that inline made every
+    /// switch to the Terminal wait for the Editor it was switching away from.
+    /// The dispatch hands the mount to a thread and returns, and a surface that
+    /// is already mounted or already being warmed hands over nothing.
+    fn warm_editor_surface_off_the_request_path(
+        &self,
+        key: editor::EditorSurfaceKey,
+        root: Option<PathBuf>,
+        bounds: editor::EditorBounds,
+    ) {
+        if self.editor_host.surface_is_mounted(&key) {
+            return;
+        }
+        let Ok(mut warming) = self.editor_warming.lock() else {
+            return;
+        };
+        if !warming.insert(key.clone()) {
+            return;
+        }
+        drop(warming);
+        let host = Arc::clone(&self.editor_host);
+        let tracker = Arc::clone(&self.editor_warming);
+        std::thread::spawn(move || {
+            let _ = host.warm_surface(key.clone(), root, bounds);
+            if let Ok(mut warming) = tracker.lock() {
+                warming.remove(&key);
+            }
+        });
     }
 
     /// The existing startup Window is already constructed by Tauri's config.
@@ -8189,11 +8235,24 @@ pub fn run() {
                     }
                     let scale_factor = window.scale_factor().unwrap_or(1.0);
                     let logical_size = size.to_logical::<f64>(scale_factor);
-                    let bounds = editor::EditorBounds::new(
-                        0.0,
-                        0.0,
+                    // The child holds whatever frame it was last given, so a
+                    // resize needs one immediately — the App Shell's own report
+                    // arrives a layout pass later. It has to be the Surface
+                    // rectangle, though: the window rectangle puts the Editor
+                    // over the Sidebar and the titlebar, and it stays there,
+                    // because a correction that agrees with the shell is
+                    // indistinguishable from one that never came.
+                    let sidebar_width = state
+                        .coordinator
+                        .lock()
+                        .ok()
+                        .map_or(devhub_app_core::SIDEBAR_DEFAULT_WIDTH, |coordinator| {
+                            coordinator.snapshot().sidebar().width()
+                        });
+                    let bounds = initial_editor_bounds(
                         logical_size.width.max(1.0),
                         logical_size.height.max(1.0),
+                        sidebar_width,
                     );
                     if let Ok(mut current) = state.editor_bounds.lock() {
                         *current = bounds;
@@ -8456,6 +8515,25 @@ mod tests {
             initial_editor_bounds(1_200.0, 760.0, 288),
             editor::EditorBounds::new(288.0, 38.0, 912.0, 722.0)
         );
+    }
+
+    #[test]
+    fn editor_bounds_never_cover_the_sidebar_or_the_titlebar() {
+        // A resize has to hand the child a frame immediately, because it keeps
+        // whatever it was last given. Handing it the window rectangle put the
+        // Editor over the Sidebar and the titlebar and left it there — the App
+        // Shell's own report agrees with a correct frame, so there was nothing
+        // to distinguish a correction that never came.
+        for (width, height, sidebar) in
+            [(1_200.0, 760.0, 288_u16), (680.0, 480.0, 200), (2_560.0, 1_440.0, 400)]
+        {
+            let bounds = initial_editor_bounds(width, height, sidebar);
+            assert!(bounds.is_valid());
+            assert!(bounds.x >= f64::from(sidebar), "the Sidebar keeps its column: {bounds:?}");
+            assert!(bounds.y >= APP_SHELL_TITLEBAR_HEIGHT, "the titlebar stays: {bounds:?}");
+            assert!(bounds.x + bounds.width <= width + f64::EPSILON);
+            assert!(bounds.y + bounds.height <= height + f64::EPSILON);
+        }
     }
 
     #[cfg(debug_assertions)]

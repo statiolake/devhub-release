@@ -7,7 +7,7 @@ import {
 } from "@testing-library/react";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import fixture from "../../../../contracts/terminal/terminal-v1.fixture.json";
-import type { AppAppearance } from "../generated/app-shell";
+import { appearanceFixture } from "../test/appearance";
 import type { TerminalClient, TerminalInputRequest } from "./client";
 import { TerminalSurface } from "./TerminalSurface";
 
@@ -39,7 +39,10 @@ vi.mock("@xterm/xterm", () => {
     readonly dispose = vi.fn();
     readonly options: Record<string, unknown> = {};
 
-    constructor() {
+    constructor(options: Record<string, unknown> = {}) {
+      // The real Terminal takes its font and theme at construction, so a mock
+      // that drops them cannot tell a missing projection from a working one.
+      Object.assign(this.options, options);
       mocks.terminals.push(this as unknown as MockTerminalInstance);
     }
 
@@ -214,6 +217,48 @@ describe("TerminalSurface lifecycle", () => {
     expect(
       await screen.findByRole("textbox", { name: "Scratch terminal input" }),
     ).toHaveAttribute("aria-label", "Scratch terminal input");
+  });
+
+  it("keeps a pooled surface off the resize path until it is on screen", async () => {
+    // A pooled surface sits under `display: none`, where the fit addon has no
+    // box to measure and would fall back to 80x24. Sending that would resize
+    // the pane the user is not looking at, so nothing leaves while hidden.
+    const harness = clientHarness();
+    const view = render(
+      <TerminalSurface
+        surfaceKey="global-terminal"
+        surfaceLabel="Scratch"
+        client={harness.client}
+        hidden
+      />,
+    );
+    await waitFor(() => expect(harness.client.attach).toHaveBeenCalledTimes(1));
+    await waitFor(() => expect(harness.client.resize).toHaveBeenCalledTimes(1));
+    const attachResizes = (harness.client.resize as ReturnType<typeof vi.fn>)
+      .mock.calls.length;
+    act(() => mocks.observers[0]?.trigger());
+    // Resize is coalesced onto a frame timer, so the gate has to be observed
+    // after that timer would have fired, not merely on the next microtask.
+    await act(async () => {
+      await new Promise((resolve) => setTimeout(resolve, 50));
+    });
+    expect(harness.client.resize).toHaveBeenCalledTimes(attachResizes);
+
+    // Coming back on screen is the first moment there is a real box to report.
+    view.rerender(
+      <TerminalSurface
+        surfaceKey="global-terminal"
+        surfaceLabel="Scratch"
+        client={harness.client}
+      />,
+    );
+    await waitFor(() =>
+      expect(harness.client.resize).toHaveBeenCalledTimes(attachResizes + 1),
+    );
+    // The attachment was never torn down, so the pooled PTY is still the one
+    // on screen.
+    expect(harness.client.attach).toHaveBeenCalledTimes(1);
+    expect(harness.client.detach).not.toHaveBeenCalled();
   });
 
   it("attaches with target zero, accepts Started, writes output, and ACKs after write", async () => {
@@ -728,14 +773,7 @@ describe("TerminalSurface lifecycle", () => {
 
   it("projects terminal appearance without remounting the PTY view", async () => {
     const harness = clientHarness();
-    const firstAppearance: AppAppearance = {
-      colorScheme: "light",
-      sequence: 1,
-      sidebarDensity: "comfortable",
-      terminalFontFamily: "SF Mono",
-      terminalFontSize: 13,
-      terminalLineHeight: 1.2,
-    };
+    const firstAppearance = appearanceFixture();
     const rendered = render(
       <TerminalSurface
         surfaceKey="global-terminal"
@@ -745,8 +783,12 @@ describe("TerminalSurface lifecycle", () => {
       />,
     );
     await waitFor(() => expect(harness.client.resize).toHaveBeenCalledTimes(1));
+    // The chosen family leads a stack that ends in the monospace generic, so
+    // an unresolvable name can never fall through to a proportional face.
+    expect(mocks.terminals[0].options.fontFamily).toBe(
+      '"SF Mono", ui-monospace, SFMono-Regular, Menlo, monospace',
+    );
     expect(mocks.terminals[0].options).toMatchObject({
-      fontFamily: "SF Mono",
       fontSize: 13,
       lineHeight: 1.2,
     });
@@ -767,7 +809,7 @@ describe("TerminalSurface lifecycle", () => {
     expect(harness.client.attach).toHaveBeenCalledTimes(1);
     await waitFor(() => expect(harness.client.resize).toHaveBeenCalledTimes(2));
     expect(mocks.terminals[0].options.theme).toMatchObject({
-      background: "#101513",
+      background: "#ffffff",
     });
   });
 

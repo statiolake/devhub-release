@@ -442,12 +442,19 @@ function ScratchRow({
       }
     >
       <span className="disclosure-spacer" aria-hidden="true" />
-      <span className="row-glyph" aria-hidden="true">
-        <svg viewBox="0 0 14 14" focusable="false">
-          <path d="M3 4.5 L6 7 L3 9.5 M7.5 9.75 H11" />
-        </svg>
+      {/* Mirrors a Workspace row's context button so the glyph, the label and
+          the trailing inset land on the same columns. */}
+      <span className="sidebar-context-button">
+        <span className="row-glyph" aria-hidden="true">
+          <svg viewBox="0 0 14 14" focusable="false">
+            {/* Drawn to the Workspace folder's own ink box — 1.5 to 12.5 of
+                the 14-unit viewBox — so the two glyphs share a leading edge
+                with no optical correction between them. */}
+            <path d="M1.5 3.6 L5.7 7 L1.5 10.4 M7.6 10.4 H12.5" />
+          </svg>
+        </span>
+        <span className="row-label">Scratch</span>
       </span>
-      <span className="row-label">Scratch</span>
     </button>
   );
 }

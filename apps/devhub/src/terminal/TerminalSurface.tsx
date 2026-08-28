@@ -2,6 +2,13 @@ import { useEffect, useRef, useState } from "react";
 import { FitAddon } from "@xterm/addon-fit";
 import { Terminal } from "@xterm/xterm";
 import "@xterm/xterm/css/xterm.css";
+import {
+  activePalette,
+  prefersDark,
+  terminalFontStack,
+  terminalSurfaceStyle,
+  xtermTheme,
+} from "./theme";
 import type { TerminalChannelDiagnostic } from "../app/client";
 import type { AppAppearance } from "../generated/app-shell";
 import {
@@ -28,6 +35,13 @@ export interface TerminalSurfaceProps {
   readonly appearance?: AppAppearance;
   readonly client?: TerminalClient;
   readonly hideTitle?: boolean;
+  /**
+   * The surface is mounted but not on screen. A pooled surface keeps its PTY
+   * attachment and its scrollback while it waits its turn; it must not report
+   * geometry, because a `display: none` host measures as nothing and the
+   * fallback size would resize the pane behind the user's back.
+   */
+  readonly hidden?: boolean;
   readonly onInteractive?: () => void;
   readonly onAttachInvokeRejected?: () => void;
   readonly onResizeInvokeEntered?: () => void;
@@ -101,26 +115,6 @@ function isTerminalFrame(value: TerminalFrame): value is TerminalFrame {
   return value.type.length > 0;
 }
 
-function terminalTheme(colorScheme: AppAppearance["colorScheme"]) {
-  // App Shell v1 currently exposes the light product appearance only. Keep
-  // this as an xterm theme projection so adding a native dark scheme later
-  // does not require reconnecting the PTY surface.
-  if (colorScheme === "light") {
-    return {
-      background: "#101513",
-      foreground: "#f4f4ed",
-      cursor: "#c7e6c2",
-      selectionBackground: "#3c594a",
-    };
-  }
-  return {
-    background: "#101513",
-    foreground: "#f4f4ed",
-    cursor: "#c7e6c2",
-    selectionBackground: "#3c594a",
-  };
-}
-
 function detachRequest(
   surfaceKey: string,
   receipt: TerminalReceipt,
@@ -165,6 +159,7 @@ export function TerminalSurface({
   appearance,
   client = defaultTerminalClient,
   hideTitle = false,
+  hidden = false,
   onInteractive,
   onAttachInvokeRejected,
   onResizeInvokeEntered,
@@ -180,6 +175,7 @@ export function TerminalSurface({
   const terminalRef = useRef<Terminal | null>(null);
   const resizeRef = useRef<(() => void) | null>(null);
   const controllerRef = useRef<{ retry: () => void } | null>(null);
+  const hiddenRef = useRef(hidden);
   const interactiveRef = useRef(onInteractive);
   const attachInvokeRejectedRef = useRef(onAttachInvokeRejected);
   const resizeInvokeEnteredRef = useRef(onResizeInvokeEntered);
@@ -193,6 +189,7 @@ export function TerminalSurface({
   const [error, setError] = useState<string>();
 
   clientRef.current = client;
+  hiddenRef.current = hidden;
   interactiveRef.current = onInteractive;
   attachInvokeRejectedRef.current = onAttachInvokeRejected;
   resizeInvokeEnteredRef.current = onResizeInvokeEntered;
@@ -202,6 +199,26 @@ export function TerminalSurface({
   outputRenderedRef.current = onOutputRendered;
   outputAfterInputRenderedRef.current = onOutputAfterInputRendered;
   channelDiagnosticRef.current = onChannelDiagnostic;
+
+  // The palette follows the system appearance rather than a saved choice, so
+  // it changes without the snapshot changing. Both schemes are already here.
+  const [dark, setDark] = useState(() => prefersDark());
+  useEffect(() => {
+    const query = window.matchMedia?.("(prefers-color-scheme: dark)");
+    if (!query) return undefined;
+    const onChange = (event: MediaQueryListEvent) => setDark(event.matches);
+    query.addEventListener("change", onChange);
+    setDark(query.matches);
+    return () => query.removeEventListener("change", onChange);
+  }, []);
+
+  const palette = activePalette(appearance, dark);
+  const paletteRef = useRef(palette);
+  paletteRef.current = palette;
+  useEffect(() => {
+    const terminal = terminalRef.current;
+    if (terminal && palette) terminal.options.theme = xtermTheme(palette);
+  }, [palette]);
 
   useEffect(() => {
     const host = hostRef.current;
@@ -263,12 +280,11 @@ export function TerminalSurface({
       terminal = new Terminal({
         cursorBlink: true,
         convertEol: false,
-        fontFamily:
-          appearance?.terminalFontFamily ?? "SF Mono, Menlo, monospace",
+        fontFamily: terminalFontStack(appearance?.terminalFontFamily),
         fontSize: appearance?.terminalFontSize ?? 13,
-        lineHeight: appearance?.terminalLineHeight ?? 1.35,
+        lineHeight: appearance?.terminalLineHeight ?? 1.2,
         scrollback: 10_000,
-        theme: terminalTheme(appearance?.colorScheme ?? "light"),
+        theme: paletteRef.current ? xtermTheme(paletteRef.current) : undefined,
       });
       terminalRef.current = terminal;
       fit = new FitAddon();
@@ -366,6 +382,7 @@ export function TerminalSurface({
     };
 
     resizeRef.current = () => {
+      if (hiddenRef.current) return;
       currentSize = terminalSize(fit);
       queueResize(currentSize, attachSerial);
     };
@@ -714,6 +731,7 @@ export function TerminalSurface({
     });
 
     const resize = () => {
+      if (hiddenRef.current) return;
       currentSize = terminalSize(fit);
       queueResize(currentSize, attachSerial);
     };
@@ -725,7 +743,7 @@ export function TerminalSurface({
     host.addEventListener("click", focusTerminal);
     host.addEventListener("keydown", armInputGesture, true);
     void attach();
-    terminal.focus();
+    if (!hiddenRef.current) terminal.focus();
 
     controllerRef.current = {
       retry() {
@@ -760,20 +778,40 @@ export function TerminalSurface({
   }, [surfaceKey]);
 
   useEffect(() => {
+    // Coming back on screen is the first moment the host has a real box, so
+    // the size the pane missed while it was pooled is sent now.
+    if (hidden) return;
+    resizeRef.current?.();
+    // Selecting a Surface is a request to type into it, whether it is being
+    // attached for the first time or coming back out of the pool.
+    terminalRef.current?.focus();
+  }, [hidden]);
+
+  useEffect(() => {
     // Appearance is a projection, not a surface identity. Update the live
     // xterm options and geometry without tearing down the PTY attachment.
     const terminal = terminalRef.current;
     if (terminal && appearance) {
-      terminal.options.fontFamily = appearance.terminalFontFamily;
+      terminal.options.fontFamily = terminalFontStack(
+        appearance.terminalFontFamily,
+      );
       terminal.options.fontSize = appearance.terminalFontSize;
       terminal.options.lineHeight = appearance.terminalLineHeight;
-      terminal.options.theme = terminalTheme(appearance.colorScheme);
       resizeRef.current?.();
     }
   }, [appearance]);
 
   return (
-    <div className="terminal-surface-shell" data-connection={connection}>
+    <div
+      className="terminal-surface-shell"
+      data-connection={connection}
+      style={
+        terminalSurfaceStyle(
+          palette,
+          appearance?.terminalMargin,
+        ) as React.CSSProperties
+      }
+    >
       {!hideTitle && (
         <h1
           id={`${surfaceKey}-terminal-title`}

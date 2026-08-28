@@ -9,6 +9,7 @@ import {
 } from "@testing-library/react";
 import { describe, expect, it, vi } from "vitest";
 import { AppShell } from "./AppShell";
+import { appearanceFixture } from "../test/appearance";
 import type {
   AppAppearance,
   AppEventCursor,
@@ -917,6 +918,16 @@ describe("App Shell states and accessibility", () => {
     act(() => onSnapshot?.(workspaceSnapshot));
     expect(screen.getByRole("alert")).toHaveTextContent(/could not be saved/i);
     expect(screen.getByRole("region", { name: "Surface" })).toBeInTheDocument();
+
+    // A same-revision projection cannot retire the alert, so without a control
+    // of its own it would cover the top of the Surface for the rest of the run.
+    fireEvent.click(
+      within(screen.getByRole("alert")).getByRole("button", {
+        name: "Dismiss",
+      }),
+    );
+    expect(screen.queryByRole("alert")).not.toBeInTheDocument();
+    expect(screen.getByRole("region", { name: "Surface" })).toBeInTheDocument();
   });
 
   it("ignores a dispatch response from a previous client generation", async () => {
@@ -1033,14 +1044,7 @@ describe("App Shell states and accessibility", () => {
   it("queries appearance after subscribing and ignores an older live appearance event", async () => {
     const appClient = client(globalSnapshot);
     let appearanceListener: ((appearance: AppAppearance) => void) | undefined;
-    const initialAppearance: AppAppearance = {
-      colorScheme: "light",
-      sequence: 2,
-      sidebarDensity: "comfortable",
-      terminalFontFamily: "SF Mono",
-      terminalFontSize: 13,
-      terminalLineHeight: 1.2,
-    };
+    const initialAppearance = appearanceFixture({ sequence: 2 });
     appClient.subscribeAppearance = vi.fn(async (listener) => {
       appearanceListener = listener;
       return () => undefined;

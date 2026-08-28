@@ -27,10 +27,14 @@ use super::bridge_transport::{
     SystemBridgeTransportFactory,
 };
 use super::error::{EditorError, EditorErrorCode, EditorResult};
-use super::paths::{append_lifecycle_log, EditorPaths, LifecycleEvent};
-use super::port::{PortAllocator, StablePort, SystemPortAllocator};
+use super::paths::{
+    append_lifecycle_log, clear_server_pid, read_server_pid, record_server_pid, EditorPaths,
+    LifecycleEvent,
+};
+use super::port::{PortAllocator, SystemPortAllocator};
 use super::process::{
-    ProcessAdapter, ProcessSpec, ProcessSupervisor, SystemProcessAdapter, MAX_RESTARTS,
+    OrphanReclaimer, ProcessAdapter, ProcessSpec, ProcessSupervisor, SystemOrphanReclaimer,
+    SystemProcessAdapter, MAX_RESTARTS,
 };
 use super::provider::EditorExecutable;
 use super::readiness::{ReadinessProbe, SystemReadinessProbe};
@@ -106,8 +110,10 @@ struct Runtime {
     paths: EditorPaths,
     executable: EditorExecutable,
     token: SecretToken,
-    port: StablePort,
-    origin: EditorOrigin,
+    /// Absent until the server announces the port it bound. It stays fixed for
+    /// the rest of the run, including across a crash restart, because mounted
+    /// surfaces are addressed at it.
+    origin: Option<EditorOrigin>,
     registry: SurfaceRegistry,
     bridge: BridgeTransport,
     bridge_installed: bool,
@@ -121,6 +127,20 @@ struct SurfaceRecord {
     bounds: EditorBounds,
     visible: bool,
     webview: Option<Box<dyn EditorWebView>>,
+}
+
+/// Whether a mount is the Surface the user is switching to, or one being
+/// prepared behind the Activity that is on screen.
+#[derive(Clone, Copy, PartialEq, Eq)]
+enum Activation {
+    Select,
+    Warm,
+}
+
+impl Runtime {
+    fn origin(&self) -> EditorResult<EditorOrigin> {
+        self.origin.ok_or_else(|| EditorError::new(EditorErrorCode::ProcessUnavailable))
+    }
 }
 
 #[derive(Default)]
@@ -142,6 +162,7 @@ pub struct EditorHost {
     webviews: Mutex<Option<Arc<dyn WebViewHost>>>,
     bridge_installer: Option<Arc<dyn BridgeInstaller>>,
     bridge_factory: Arc<dyn BridgeTransportFactory>,
+    reclaimer: Arc<dyn OrphanReclaimer>,
 }
 
 impl EditorHost {
@@ -191,7 +212,14 @@ impl EditorHost {
             webviews: Mutex::new(None),
             bridge_installer: Some(bridge_installer),
             bridge_factory,
+            reclaimer: Arc::new(SystemOrphanReclaimer),
         }
+    }
+
+    #[cfg(test)]
+    pub(crate) fn with_orphan_reclaimer(mut self, reclaimer: Arc<dyn OrphanReclaimer>) -> Self {
+        self.reclaimer = reclaimer;
+        self
     }
 
     pub fn attach_webview_host(&self, host: Arc<dyn WebViewHost>) -> EditorResult<()> {
@@ -287,7 +315,10 @@ impl EditorHost {
         let Ok(state) = self.state.lock() else { return NavigationDecision::Reject };
         let Some(record) = state.surfaces.get(key) else { return NavigationDecision::Reject };
         let Some(runtime) = state.runtime.as_ref() else { return NavigationDecision::Reject };
-        navigation_decision(runtime.origin, &record.url, candidate)
+        let Ok(origin) = runtime.origin() else {
+            return NavigationDecision::Reject;
+        };
+        navigation_decision(origin, &record.url, candidate)
     }
 
     pub fn detach_webview_host(&self) -> EditorResult<()> {
@@ -323,7 +354,7 @@ impl EditorHost {
                 .as_ref()
                 .ok_or_else(|| EditorError::new(EditorErrorCode::ProcessUnavailable))?;
             match self.readiness.wait_ready(
-                runtime.origin,
+                runtime.origin()?,
                 &runtime.token,
                 runtime.executable.readiness_timeout(),
             ) {
@@ -344,10 +375,10 @@ impl EditorHost {
             let paths = EditorPaths::new(&self.config.home);
             paths.ensure_directories()?;
             append_lifecycle_log(&paths, LifecycleEvent::RuntimePrepared)?;
-            let stable_port =
-                StablePort::load_or_select(paths.port_file(), self.port_allocator.as_ref())?;
-            stable_port.ensure_available(self.port_allocator.as_ref())?;
-            let origin = EditorOrigin::new(stable_port.port())?;
+            // A run that was killed outright leaves its own server behind. It
+            // is holding nothing DevHub needs any more, but it is a whole VS
+            // Code Server per lost run, so it is stopped rather than collected.
+            self.reclaim_orphaned_server(&paths);
             let token = SecretToken::issue(paths.token_file())?;
             let bridge_token = SecretToken::issue_ephemeral()?;
             let registry = SurfaceRegistry::open(paths.root().join("surface-registry.json"))?;
@@ -359,14 +390,12 @@ impl EditorHost {
                 paths,
                 executable,
                 token,
-                port: stable_port,
-                origin,
+                origin: None,
                 registry,
                 bridge,
                 bridge_installed: false,
             }
         };
-        runtime.port.ensure_available(self.port_allocator.as_ref())?;
         if !runtime.bridge_installed {
             let bridge_installer = self
                 .bridge_installer
@@ -376,8 +405,6 @@ impl EditorHost {
             bridge_installer.install(&package, &runtime.executable, &runtime.paths)?;
             runtime.bridge_installed = true;
         }
-        let spec = self.server_spec(&runtime)?;
-
         let mut process = self
             .process
             .lock()
@@ -392,6 +419,10 @@ impl EditorHost {
                 };
                 thread::sleep(delay);
             }
+            // Rebuilt every attempt: the first start asks for any port, and a
+            // restart asks for the one already announced, so surfaces mounted
+            // against that origin survive it.
+            let spec = self.server_spec(&runtime)?;
             process.spawn(self.process_adapter.as_ref(), &spec)?;
             if let Some(identity) = process.process() {
                 append_lifecycle_log(
@@ -399,11 +430,25 @@ impl EditorHost {
                     LifecycleEvent::ServerStarted { pid: identity.pid() },
                 )?;
             }
-            match self.readiness.wait_ready(
-                runtime.origin,
-                &runtime.token,
-                runtime.executable.readiness_timeout(),
-            ) {
+            let budget = Instant::now() + runtime.executable.readiness_timeout();
+            let started = match process.observed_origin_port(budget) {
+                Some(port) => {
+                    runtime.origin = Some(EditorOrigin::new(port)?);
+                    if let Some(identity) = process.process() {
+                        record_server_pid(&runtime.paths, identity.pid(), port);
+                    }
+                    self.readiness.wait_ready(
+                        runtime.origin()?,
+                        &runtime.token,
+                        runtime.executable.readiness_timeout(),
+                    )
+                }
+                // A server that never says where it is listening is a server
+                // that cannot be reached, which is the same dead end as one
+                // that never becomes ready.
+                None => Err(EditorError::new(EditorErrorCode::ReadinessTimeout)),
+            };
+            match started {
                 Ok(()) => {
                     process.mark_ready();
                     append_lifecycle_log(&runtime.paths, LifecycleEvent::ServerReady)?;
@@ -450,6 +495,33 @@ impl EditorHost {
         root: Option<PathBuf>,
         bounds: EditorBounds,
     ) -> EditorResult<EditorSurfaceSnapshot> {
+        self.mount_surface(key, root, bounds, Activation::Select)
+    }
+
+    /// Mount a surface without selecting it.
+    ///
+    /// A Workbench takes visibly longer to boot than it takes to reveal, so
+    /// the wait belongs where the user is not watching: selecting a Workspace
+    /// warms its Editor even while another Activity is on screen. Nothing is
+    /// shown, nothing takes focus, and no other surface's visibility moves —
+    /// switching to the Editor afterwards is the same `show` a second visit
+    /// already was.
+    pub fn warm_surface(
+        &self,
+        key: EditorSurfaceKey,
+        root: Option<PathBuf>,
+        bounds: EditorBounds,
+    ) -> EditorResult<EditorSurfaceSnapshot> {
+        self.mount_surface(key, root, bounds, Activation::Warm)
+    }
+
+    fn mount_surface(
+        &self,
+        key: EditorSurfaceKey,
+        root: Option<PathBuf>,
+        bounds: EditorBounds,
+        activation: Activation,
+    ) -> EditorResult<EditorSurfaceSnapshot> {
         if !bounds.is_valid() {
             return Err(EditorError::new(EditorErrorCode::WebViewUnavailable));
         }
@@ -470,7 +542,7 @@ impl EditorHost {
             let value = match &key {
                 EditorSurfaceKey::Global => {
                     let entry = runtime.registry.global()?;
-                    let url = folderless_url(runtime.origin, &runtime.token);
+                    let url = folderless_url(runtime.origin()?, &runtime.token);
                     (entry, url, None)
                 }
                 EditorSurfaceKey::Workspace(workspace_id) => {
@@ -479,12 +551,12 @@ impl EditorHost {
                     let root = std::fs::canonicalize(root)
                         .map_err(|_| EditorError::new(EditorErrorCode::InvalidWorkspaceRoot))?;
                     let entry = runtime.registry.workspace(workspace_id.clone(), &root)?;
-                    let url = folder_url(runtime.origin, &runtime.token, &root)?;
+                    let url = folder_url(runtime.origin()?, &runtime.token, &root)?;
                     (entry, url, Some(root))
                 }
             };
             runtime.bridge.set_expected(runtime.registry.core_surface_ids()?);
-            (value.0, value.1, value.2, runtime.paths.clone(), runtime.origin)
+            (value.0, value.1, value.2, runtime.paths.clone(), runtime.origin()?)
         };
         let label = surface_label(&key);
         let needs_mount = match state.surfaces.get(&key) {
@@ -504,7 +576,9 @@ impl EditorHost {
                 bounds,
                 data_directory: paths.webkit_data().to_path_buf(),
                 data_store_identifier: super::paths::WEBKIT_DATA_STORE_ID,
-                focused: true,
+                // A warmed child must not take the keyboard: the user is
+                // typing into whatever Activity is actually on screen.
+                focused: activation == Activation::Select,
             };
             let webview = webview_host.create(&spec)?;
             if let Some(record) = state.surfaces.get_mut(&key) {
@@ -530,21 +604,38 @@ impl EditorHost {
                 LifecycleEvent::WebViewsCreated { count: state.surfaces.len() as u16 },
             )?;
         }
-        for (candidate, record) in &mut state.surfaces {
-            let selected = candidate == &key;
-            if let Some(webview) = record.webview.as_ref() {
-                webview.set_bounds(bounds)?;
-                if selected {
-                    webview.show()?;
-                    webview.focus()?;
-                } else {
-                    webview.hide()?;
+        match activation {
+            Activation::Select => {
+                for (candidate, record) in &mut state.surfaces {
+                    let selected = candidate == &key;
+                    if let Some(webview) = record.webview.as_ref() {
+                        webview.set_bounds(bounds)?;
+                        if selected {
+                            webview.show()?;
+                            webview.focus()?;
+                        } else {
+                            webview.hide()?;
+                        }
+                    }
+                    record.visible = selected;
+                    record.bounds = bounds;
+                }
+                state.active = Some(key.clone());
+            }
+            Activation::Warm => {
+                // Only the warmed record moves. Touching the others would let
+                // a background mount steal the visible surface out from under
+                // whatever Activity the user is actually looking at.
+                if let Some(record) = state.surfaces.get_mut(&key) {
+                    if let Some(webview) = record.webview.as_ref() {
+                        webview.set_bounds(bounds)?;
+                        webview.hide()?;
+                    }
+                    record.visible = false;
+                    record.bounds = bounds;
                 }
             }
-            record.visible = selected;
-            record.bounds = bounds;
         }
-        state.active = Some(key.clone());
         Ok(snapshot_for(&state.surfaces[&key]))
     }
 
@@ -593,6 +684,14 @@ impl EditorHost {
         let mut state =
             self.state.lock().map_err(|_| EditorError::new(EditorErrorCode::LifecycleConflict))?;
         for record in state.surfaces.values_mut() {
+            // Every visibility call is a blocking round-trip to the main
+            // thread, and warming keeps one record per visited Workspace. This
+            // runs on every dispatch that is not about the Editor, so hiding
+            // what is already hidden would charge each of those dispatches for
+            // the Workspaces the user has collected.
+            if !record.visible {
+                continue;
+            }
             if let Some(webview) = record.webview.as_ref() {
                 webview.hide()?;
             }
@@ -600,6 +699,18 @@ impl EditorHost {
         }
         state.active = None;
         Ok(())
+    }
+
+    /// Whether this surface already holds a child WebView.
+    ///
+    /// Answered without waiting for the host lock: the only caller is the
+    /// decision to warm, warming is an optimization, and a host that is busy
+    /// mounting something is a host that should not be handed more work.
+    pub fn surface_is_mounted(&self, key: &EditorSurfaceKey) -> bool {
+        self.state
+            .try_lock()
+            .map(|state| state.surfaces.get(key).is_some_and(|record| record.webview.is_some()))
+            .unwrap_or(true)
     }
 
     /// Q5.2-only visibility probe: retain every WebView and the global editor
@@ -767,7 +878,7 @@ impl EditorHost {
             .state
             .lock()
             .ok()
-            .and_then(|state| state.runtime.as_ref().map(|runtime| runtime.port));
+            .and_then(|state| state.runtime.as_ref().and_then(|runtime| runtime.origin));
         let mut process = self
             .process
             .lock()
@@ -789,13 +900,12 @@ impl EditorHost {
         };
         drop(process);
         if process_stopped {
-            if let Some(port) = official_port {
-                while Instant::now() < deadline
-                    && port.ensure_available(self.port_allocator.as_ref()).is_err()
+            if let Some(origin) = official_port {
+                while Instant::now() < deadline && !self.port_allocator.is_available(origin.port())
                 {
                     thread::sleep(Duration::from_millis(10));
                 }
-                if port.ensure_available(self.port_allocator.as_ref()).is_err() {
+                if !self.port_allocator.is_available(origin.port()) {
                     process_stopped = false;
                     if first_error.is_none() {
                         first_error = Some(EditorError::new(EditorErrorCode::ProcessUnavailable));
@@ -812,6 +922,7 @@ impl EditorHost {
                         first_error = Some(error);
                     }
                 }
+                clear_server_pid(&runtime.paths);
                 if let Err(error) =
                     append_lifecycle_log(&runtime.paths, LifecycleEvent::ServerStopped)
                 {
@@ -880,6 +991,25 @@ impl EditorHost {
         Ok(inventory)
     }
 
+    /// Stop a VS Code Server this app started and never got to stop.
+    ///
+    /// A run that is force-quit or crashes leaves its server holding the
+    /// origin with no `Child` handle left to stop it by, which is the usual
+    /// reason the port is occupied at all. The recorded process group is only
+    /// signalled once it still claims to be running `serve-web` against
+    /// DevHub's own provider directory: a process id outlives its owner, and a
+    /// stale record must not be allowed to reach whatever inherited it.
+    fn reclaim_orphaned_server(&self, paths: &EditorPaths) -> bool {
+        let Some(record) = read_server_pid(paths) else {
+            return false;
+        };
+        let reclaimed = self.reclaimer.reclaim(record.pid, paths.server_data());
+        if reclaimed {
+            clear_server_pid(paths);
+        }
+        reclaimed
+    }
+
     fn server_spec(&self, runtime: &Runtime) -> EditorResult<ProcessSpec> {
         let path = |value: &Path| {
             value.to_str().map(str::to_owned).ok_or_else(|| EditorError::new(EditorErrorCode::Io))
@@ -901,7 +1031,10 @@ impl EditorHost {
             "--host".to_owned(),
             super::paths::LOOPBACK_HOST.to_owned(),
             "--port".to_owned(),
-            runtime.port.port().to_string(),
+            // Zero asks the server to find a free port and bind it itself,
+            // which is why nothing can take the origin between choosing it and
+            // holding it. The announced port is read back off its stdout.
+            runtime.origin.map_or(0, EditorOrigin::port).to_string(),
             "--connection-token-file".to_owned(),
             path(runtime.paths.token_file())?,
             "--server-data-dir".to_owned(),
@@ -1005,6 +1138,7 @@ mod tests {
         identity: super::super::process::ProcessIdentity,
         alive: Arc<AtomicBool>,
         terminated: Arc<AtomicUsize>,
+        announced: Option<u16>,
     }
 
     impl ManagedProcess for FakeProcess {
@@ -1024,6 +1158,10 @@ mod tests {
             }
         }
 
+        fn observed_origin_port(&self, _deadline: Instant) -> Option<u16> {
+            self.announced
+        }
+
         fn terminate_until(&mut self, _deadline: Instant) -> EditorResult<bool> {
             self.alive.store(false, Ordering::Release);
             self.terminated.fetch_add(1, Ordering::AcqRel);
@@ -1031,16 +1169,54 @@ mod tests {
         }
     }
 
+    /// Stands in for `code serve-web`: honours a requested port, and picks its
+    /// own when asked for zero. Every requested port is recorded, because what
+    /// DevHub asks for is the whole contract on this side.
     struct FakeProcessAdapter {
         spawns: Arc<AtomicUsize>,
         alive: Arc<AtomicBool>,
         terminated: Arc<AtomicUsize>,
+        requested: Arc<Mutex<Vec<u16>>>,
+        picks: Arc<Mutex<Vec<u16>>>,
+    }
+
+    impl FakeProcessAdapter {
+        fn new(
+            spawns: Arc<AtomicUsize>,
+            alive: Arc<AtomicBool>,
+            terminated: Arc<AtomicUsize>,
+        ) -> Self {
+            Self {
+                spawns,
+                alive,
+                terminated,
+                requested: Arc::new(Mutex::new(Vec::new())),
+                picks: Arc::new(Mutex::new(vec![54945])),
+            }
+        }
+    }
+
+    fn requested_port(spec: &ProcessSpec) -> u16 {
+        let args = spec.args();
+        args.iter()
+            .position(|argument| argument == "--port")
+            .and_then(|index| args.get(index + 1))
+            .and_then(|value| value.parse().ok())
+            .expect("a --port argument")
     }
 
     impl ProcessAdapter for FakeProcessAdapter {
         fn spawn(&self, spec: &ProcessSpec) -> EditorResult<Box<dyn ManagedProcess>> {
             self.spawns.fetch_add(1, Ordering::AcqRel);
             self.alive.store(true, Ordering::Release);
+            let asked = requested_port(spec);
+            self.requested.lock().expect("requested").push(asked);
+            let announced = if asked == 0 {
+                let mut picks = self.picks.lock().expect("picks");
+                Some(if picks.len() > 1 { picks.remove(0) } else { picks[0] })
+            } else {
+                Some(asked)
+            };
             Ok(Box::new(FakeProcess {
                 identity: super::super::process::ProcessIdentity::new(
                     100,
@@ -1048,6 +1224,7 @@ mod tests {
                 ),
                 alive: self.alive.clone(),
                 terminated: self.terminated.clone(),
+                announced,
             }))
         }
     }
@@ -1059,6 +1236,10 @@ mod tests {
     impl ManagedProcess for ExpiredDeadlineProcess {
         fn identity(&self) -> super::super::process::ProcessIdentity {
             super::super::process::ProcessIdentity::new(101, "/pinned/code")
+        }
+
+        fn observed_origin_port(&self, _deadline: Instant) -> Option<u16> {
+            Some(54945)
         }
 
         fn identity_verified(&self) -> bool {
@@ -1109,10 +1290,6 @@ mod tests {
     struct FakePorts;
 
     impl PortAllocator for FakePorts {
-        fn choose(&self) -> EditorResult<u16> {
-            Ok(54945)
-        }
-
         fn is_available(&self, _port: u16) -> bool {
             true
         }
@@ -1177,11 +1354,7 @@ fi
         let host = EditorHost::with_adapters(
             EditorHostConfig::new(&home, Some(resource))
                 .with_official_vscode_cli(fake_official_cli(&root)),
-            Arc::new(FakeProcessAdapter {
-                spawns: spawns.clone(),
-                alive: alive.clone(),
-                terminated: terminated.clone(),
-            }),
+            Arc::new(FakeProcessAdapter::new(spawns.clone(), alive.clone(), terminated.clone())),
             Arc::new(FakeReadiness { ready, calls: readiness_calls }),
             Arc::new(FakePorts),
         );
@@ -1197,11 +1370,11 @@ fi
         let host = EditorHost::with_adapters(
             EditorHostConfig::new(&home, Some(bridge_resource))
                 .with_official_vscode_cli(fake_official_cli(&root)),
-            Arc::new(FakeProcessAdapter {
-                spawns: Arc::new(AtomicUsize::new(0)),
-                alive: Arc::new(AtomicBool::new(true)),
-                terminated: Arc::new(AtomicUsize::new(0)),
-            }),
+            Arc::new(FakeProcessAdapter::new(
+                Arc::new(AtomicUsize::new(0)),
+                Arc::new(AtomicBool::new(true)),
+                Arc::new(AtomicUsize::new(0)),
+            )),
             Arc::new(FakeReadiness { ready: true, calls: Arc::new(AtomicUsize::new(0)) }),
             Arc::new(FakePorts),
         );
@@ -1220,11 +1393,11 @@ fi
         let host = EditorHost::with_adapters(
             EditorHostConfig::new(&home, Some(resource))
                 .with_official_vscode_cli(fake_official_cli(&root)),
-            Arc::new(FakeProcessAdapter {
-                spawns: Arc::new(AtomicUsize::new(0)),
-                alive: Arc::new(AtomicBool::new(true)),
-                terminated: Arc::new(AtomicUsize::new(0)),
-            }),
+            Arc::new(FakeProcessAdapter::new(
+                Arc::new(AtomicUsize::new(0)),
+                Arc::new(AtomicBool::new(true)),
+                Arc::new(AtomicUsize::new(0)),
+            )),
             Arc::new(FakeReadiness { ready: true, calls: Arc::new(AtomicUsize::new(0)) }),
             Arc::new(FakePorts),
         );
@@ -1333,6 +1506,112 @@ fi
     }
 
     #[test]
+    fn warming_a_surface_mounts_it_without_taking_the_visible_one() {
+        let (host, _spawns, _terminated, _paths, root, _alive) = test_host(true);
+        let webviews = Arc::new(FakeWebViewHost::default());
+        host.attach_webview_host(webviews.clone()).expect("attach");
+        let global = EditorSurfaceKey::Global;
+        let workspace_id = "bbbbbbbb-bbbb-4bbb-8bbb-bbbbbbbbbbbb";
+        let workspace_root = root.join("workspace");
+        fs::create_dir_all(&workspace_root).expect("workspace");
+        let workspace = EditorSurfaceKey::Workspace(workspace_id.to_owned());
+        let bounds = EditorBounds::new(24.0, 72.0, 800.0, 600.0);
+
+        host.ensure_surface(global.clone(), None, bounds).expect("global");
+        webviews.actions.lock().expect("actions").clear();
+
+        // A Workbench boots visibly slower than it reveals, so the wait is
+        // taken while another Activity is on screen.
+        host.warm_surface(workspace.clone(), Some(workspace_root.clone()), bounds).expect("warm");
+        assert_eq!(webviews.created.lock().expect("created").len(), 2);
+        assert!(host.snapshot(&workspace).expect("warmed snapshot").mounted);
+
+        let actions = webviews.actions.lock().expect("actions").clone();
+        assert!(
+            actions.iter().any(|action| action == &format!("hide:devhub-editor-{workspace_id}")),
+            "a warmed child must be hidden, not shown: {actions:?}"
+        );
+        assert!(
+            !actions.iter().any(|action| action.starts_with("show:")),
+            "warming must not reveal anything: {actions:?}"
+        );
+        assert!(
+            !actions.iter().any(|action| action.starts_with("focus:")),
+            "warming must not take the keyboard from the Activity on screen: {actions:?}"
+        );
+        assert!(
+            !actions.iter().any(|action| action == "hide:devhub-editor-global"),
+            "warming must leave every other surface's visibility alone: {actions:?}"
+        );
+        assert!(host.snapshot(&global).expect("global snapshot").mounted);
+
+        // Selecting it afterwards is the reveal the warm mount paid for.
+        webviews.actions.lock().expect("actions").clear();
+        host.ensure_surface(workspace.clone(), Some(workspace_root), bounds)
+            .expect("select warmed");
+        assert_eq!(webviews.created.lock().expect("created").len(), 2);
+
+        host.shutdown().expect("shutdown");
+    }
+
+    #[test]
+    fn hiding_surfaces_touches_only_the_one_that_was_visible() {
+        // Every visibility call is a blocking round-trip to the main thread and
+        // this runs on each dispatch that is not about the Editor. Warming
+        // keeps one record per visited Workspace, so re-hiding what is already
+        // hidden would charge those dispatches for the whole collection.
+        let (host, _spawns, _terminated, _paths, root, _alive) = test_host(true);
+        let webviews = Arc::new(FakeWebViewHost::default());
+        host.attach_webview_host(webviews.clone()).expect("attach");
+        let workspace_id = "cccccccc-cccc-4ccc-8ccc-cccccccccccc";
+        let workspace_root = root.join("workspace");
+        fs::create_dir_all(&workspace_root).expect("workspace");
+        let workspace = EditorSurfaceKey::Workspace(workspace_id.to_owned());
+        let bounds = EditorBounds::new(24.0, 72.0, 800.0, 600.0);
+
+        host.warm_surface(workspace, Some(workspace_root), bounds).expect("warm");
+        host.ensure_surface(EditorSurfaceKey::Global, None, bounds).expect("global");
+        webviews.actions.lock().expect("actions").clear();
+
+        host.hide_surfaces().expect("hide");
+        let actions = webviews.actions.lock().expect("actions").clone();
+        assert_eq!(
+            actions,
+            vec!["hide:devhub-editor-global".to_owned()],
+            "only the visible surface had anything to hide: {actions:?}"
+        );
+
+        // Nothing is visible now, so a second pass has no work at all.
+        webviews.actions.lock().expect("actions").clear();
+        host.hide_surfaces().expect("hide again");
+        assert!(
+            webviews.actions.lock().expect("actions").is_empty(),
+            "hiding an already hidden set must cost nothing"
+        );
+
+        host.shutdown().expect("shutdown");
+    }
+
+    #[test]
+    fn a_mounted_surface_reports_itself_so_warming_is_not_repeated() {
+        let (host, _spawns, _terminated, _paths, root, _alive) = test_host(true);
+        let webviews = Arc::new(FakeWebViewHost::default());
+        host.attach_webview_host(webviews.clone()).expect("attach");
+        let workspace_id = "dddddddd-dddd-4ddd-8ddd-dddddddddddd";
+        let workspace_root = root.join("workspace");
+        fs::create_dir_all(&workspace_root).expect("workspace");
+        let workspace = EditorSurfaceKey::Workspace(workspace_id.to_owned());
+        let bounds = EditorBounds::new(24.0, 72.0, 800.0, 600.0);
+
+        assert!(!host.surface_is_mounted(&workspace));
+        host.warm_surface(workspace.clone(), Some(workspace_root), bounds).expect("warm");
+        assert!(host.surface_is_mounted(&workspace));
+        assert!(!host.surface_is_mounted(&EditorSurfaceKey::Global));
+
+        host.shutdown().expect("shutdown");
+    }
+
+    #[test]
     fn shutdown_attempts_owned_server_after_deadline_expired() {
         let root = test_root("expired-deadline");
         let home = root.join("home");
@@ -1369,6 +1648,106 @@ fi
         let error = host.ensure_server().expect_err("readiness failure");
         assert_eq!(error.code(), EditorErrorCode::ReadinessTimeout);
         assert_eq!(spawns.load(Ordering::Acquire), usize::from(MAX_RESTARTS) + 1);
+    }
+
+    fn observing_host() -> (EditorHost, Arc<FakeProcessAdapter>, EditorPaths, PathBuf) {
+        let root = test_root("observed-origin");
+        let resource = fake_bridge_resource_dir(&root);
+        let home = root.join("home");
+        fs::create_dir_all(&home).expect("home");
+        let adapter = Arc::new(FakeProcessAdapter::new(
+            Arc::new(AtomicUsize::new(0)),
+            Arc::new(AtomicBool::new(true)),
+            Arc::new(AtomicUsize::new(0)),
+        ));
+        let host = EditorHost::with_adapters(
+            EditorHostConfig::new(&home, Some(resource))
+                .with_official_vscode_cli(fake_official_cli(&root)),
+            adapter.clone(),
+            Arc::new(FakeReadiness { ready: true, calls: Arc::new(AtomicUsize::new(0)) }),
+            Arc::new(FakePorts),
+        );
+        (host, adapter, EditorPaths::new(&home), root)
+    }
+
+    #[test]
+    fn the_origin_is_the_port_the_server_says_it_bound() {
+        // Asking for zero is what closes the window a chosen-then-requested
+        // port leaves open: the server binds the port it picked, and DevHub
+        // never holds a number that something else could still take.
+        let (host, adapter, paths, _root) = observing_host();
+        host.ensure_server().expect("server");
+
+        assert_eq!(*adapter.requested.lock().expect("requested"), vec![0]);
+        assert_eq!(
+            host.state.lock().expect("state").runtime.as_ref().expect("runtime").origin,
+            Some(EditorOrigin::new(54945).expect("origin"))
+        );
+        // The record follows the announced port, not a number DevHub picked.
+        assert_eq!(read_server_pid(&paths).expect("record").port, 54945);
+
+        host.shutdown().expect("shutdown");
+    }
+
+    #[test]
+    fn a_restart_asks_the_server_for_the_origin_it_already_has() {
+        // Within a run the origin is an identity after all: mounted surfaces
+        // are addressed at it. Only across runs is it free to change.
+        let (host, adapter, _paths, _root) = observing_host();
+        host.ensure_server().expect("first server");
+        adapter.alive.store(false, Ordering::Release);
+        host.ensure_server().expect("restarted server");
+
+        assert_eq!(
+            *adapter.requested.lock().expect("requested"),
+            vec![0, 54945],
+            "a restart must ask for the port the surfaces already point at"
+        );
+    }
+
+    #[test]
+    fn a_server_left_behind_by_a_lost_run_is_stopped_before_a_new_one_starts() {
+        // The orphan holds nothing DevHub needs now that the origin is
+        // whatever the next server picks — but it is a whole VS Code Server
+        // per lost run, and they would otherwise accumulate forever.
+        let asked = Arc::new(Mutex::new(Vec::new()));
+        let root = test_root("orphan-reclaim");
+        let resource = fake_bridge_resource_dir(&root);
+        let home = root.join("home");
+        fs::create_dir_all(&home).expect("home");
+        let host = EditorHost::with_adapters(
+            EditorHostConfig::new(&home, Some(resource))
+                .with_official_vscode_cli(fake_official_cli(&root)),
+            Arc::new(FakeProcessAdapter::new(
+                Arc::new(AtomicUsize::new(0)),
+                Arc::new(AtomicBool::new(true)),
+                Arc::new(AtomicUsize::new(0)),
+            )),
+            Arc::new(FakeReadiness { ready: true, calls: Arc::new(AtomicUsize::new(0)) }),
+            Arc::new(FakePorts),
+        )
+        .with_orphan_reclaimer(Arc::new(RecordingReclaimer { asked: asked.clone() }));
+        let paths = EditorPaths::new(&home);
+        paths.ensure_directories().expect("directories");
+        record_server_pid(&paths, 4321, 54945);
+
+        host.ensure_server().expect("server");
+        assert_eq!(*asked.lock().expect("asked"), vec![4321]);
+        // Consumed, so the next launch judges its own leftovers, not this one.
+        assert_eq!(read_server_pid(&paths).expect("record").pid, 100);
+
+        host.shutdown().expect("shutdown");
+    }
+
+    struct RecordingReclaimer {
+        asked: Arc<Mutex<Vec<u32>>>,
+    }
+
+    impl OrphanReclaimer for RecordingReclaimer {
+        fn reclaim(&self, process_id: u32, _server_data: &Path) -> bool {
+            self.asked.lock().expect("asked").push(process_id);
+            true
+        }
     }
 
     #[test]
