@@ -11,6 +11,7 @@ import type {
 import type {
   AppPerformanceMarker,
   EditorLayout,
+  EditorRemote,
   WorkspacePickerCandidate,
 } from "./client";
 
@@ -19,6 +20,10 @@ export interface AppShellContextValue {
   readonly appearance: AppAppearance | undefined;
   readonly intentError: AppError | null;
   readonly dismissIntentError: () => void;
+  readonly editorRemote: EditorRemote | null;
+  readonly ensureEditorRemote: () => void;
+  /** Hand a failure to the shell rather than explaining it locally. */
+  readonly reportFailure: (error: unknown) => void;
   readonly recordPerformanceMarker: (marker: AppPerformanceMarker) => void;
   readonly dispatch: (intent: AppIntent) => Promise<AppOutcome | undefined>;
   readonly retry: () => void;

@@ -12,6 +12,7 @@ mod paths;
 mod port;
 mod process;
 mod provider;
+mod proxy;
 mod readiness;
 mod registry;
 mod token;
@@ -23,8 +24,9 @@ pub use bridge_transport::{
     BridgeRequestResult, BridgeSurfaceId,
 };
 pub use error::{EditorError, EditorErrorCode, EditorResult};
+pub use host::EditorRemote;
 pub use host::{EditorHost, EditorHostConfig, EditorSurfaceKey, EditorSurfaceSnapshot};
-pub use provider::{EditorExecutable, OfficialVscodeCapabilities, OfficialVscodeExecutable};
+pub use provider::{BundledServerExecutable, EditorExecutable};
 pub use url::{ExternalUrl, NavigationDecision, NavigationRequest};
 pub use webview::{EditorBounds, NativeFocusIdentity};
 pub use webview::{NavigationRouter, WryWebViewHost};

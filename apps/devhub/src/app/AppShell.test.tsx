@@ -7,6 +7,7 @@ import {
   waitFor,
   within,
 } from "@testing-library/react";
+import { StrictMode } from "react";
 import { describe, expect, it, vi } from "vitest";
 import { AppShell } from "./AppShell";
 import { appearanceFixture } from "../test/appearance";
@@ -23,9 +24,10 @@ import type { AppShellClient, WorkspacePickerEvent } from "./client";
 import {
   agentSnapshot,
   closingFailedSnapshot,
-  editorFailedSnapshot,
   globalSnapshot,
   unavailableSnapshot,
+  workspace,
+  workspaceActivities,
   workspaceSnapshot,
 } from "../visual-fixtures/app-shell";
 import { disabledReasonCopy } from "../components/shell/activityPresentation";
@@ -455,24 +457,37 @@ describe("App Shell states and accessibility", () => {
     expect(await screen.findByText(/could not be closed/i)).toBeInTheDocument();
   });
 
-  it("shows the editor host's own failure instead of a placeholder", async () => {
-    render(<AppShell client={client(editorFailedSnapshot)} />);
-    // The summary says what to do; the detail says exactly what happened.
-    expect(
-      await screen.findByText(/port is already in use/i),
-    ).toBeInTheDocument();
-    expect(screen.getByText(/127\.0\.0\.1:55971/)).toBeInTheDocument();
+  it("shows why the editor could not start, from the attempt that failed", async () => {
+    // The failure is the server refusing to come up, which is known only to
+    // the call that asked it to — not to a projection assembled beforehand.
+    const appClient = client(workspaceSnapshot);
+    // A rejected invoke arrives as the native error wire, never as an `Error`.
+    appClient.ensureEditorRemote = vi.fn().mockRejectedValue({
+      code: "editor_port_unavailable",
+      summary: "The editor could not start.",
+      detail: "127.0.0.1:55971 is already in use",
+      module: "editor",
+      timestampMs: 0,
+      runtimeVersion: "test",
+      actions: ["retry"],
+    });
+    render(<AppShell client={appClient} />);
+    expect(await screen.findByText(/already in use/i)).toBeInTheDocument();
     // The placeholder that always claimed the editor was on its way is gone.
     expect(screen.queryByText(/appears here once/i)).not.toBeInTheDocument();
   });
 
-  it("shows a starting state while the editor host is coming up", async () => {
-    const starting = {
-      ...workspaceSnapshot,
-      editorHost: { status: "starting" },
-    } as typeof workspaceSnapshot;
-    render(<AppShell client={client(starting)} />);
-    expect(await screen.findByText("Starting the editor…")).toBeInTheDocument();
+  it("shows a starting state while the editor is coming up", async () => {
+    // Nothing resolves until the server is running, and the Workbench cannot
+    // be drawn before it does.
+    const appClient = client(workspaceSnapshot);
+    appClient.ensureEditorRemote = vi
+      .fn()
+      .mockReturnValue(new Promise(() => {}));
+    render(<AppShell client={appClient} />);
+    expect(
+      await screen.findByText("Starting the editor server…"),
+    ).toBeInTheDocument();
   });
 
   it.each(Object.keys(disabledReasonCopy) as DisabledReasonWire[])(
@@ -1074,5 +1089,93 @@ describe("App Shell states and accessibility", () => {
     );
     expect(appClient.subscribeAppearance).toHaveBeenCalled();
     expect(appClient.getAppearance).toHaveBeenCalled();
+  });
+});
+
+describe("Editor across Workspaces", () => {
+  it("keeps a reported failure on screen when the next projection arrives", async () => {
+    // The failure that made this necessary: the Editor's command was refused,
+    // the refusal was reported, and the alert was wiped by the next snapshot
+    // before anyone could read it. A dispatch failure is a statement about a
+    // projection that has since been replaced; a provider that would not start
+    // is not answered by a snapshot arriving.
+    const appClient = client(workspaceSnapshot);
+    let onSnapshot: ((snapshot: AppSnapshot) => void) | undefined;
+    vi.mocked(appClient.subscribe).mockImplementation(async (listener) => {
+      onSnapshot = listener;
+      return () => undefined;
+    });
+    appClient.ensureEditorRemote = vi
+      .fn()
+      .mockRejectedValue(new Error("ensure_editor_remote not allowed"));
+
+    render(<AppShell client={appClient} />);
+    const alert = await screen.findByRole("alert");
+    expect(alert).toBeInTheDocument();
+
+    act(() =>
+      onSnapshot?.({
+        ...workspaceSnapshot,
+        revision: workspaceSnapshot.revision + 1,
+      }),
+    );
+    expect(screen.getByRole("alert")).toBeInTheDocument();
+  });
+
+  it("keeps the editor server once it is running when the Workspace changes", async () => {
+    // Reported: the first Workspace opens its editor, and switching to another
+    // leaves every Surface saying it is still starting the server — including
+    // the one that had just been working. A server that is already running is
+    // not something a Workspace switch can un-start.
+    const second = {
+      ...workspaceSnapshot,
+      revision: workspaceSnapshot.revision + 1,
+      selection: {
+        context: { kind: "workspace", workspaceId: "workspace-2" },
+        activity: "editor",
+      },
+      activities: workspaceActivities("workspace-2"),
+      workspaces: [
+        ...workspaceSnapshot.workspaces,
+        workspace("workspace-2", "other"),
+      ],
+    } as unknown as AppSnapshot;
+
+    const appClient = client(workspaceSnapshot);
+    let onSnapshot: ((snapshot: AppSnapshot) => void) | undefined;
+    vi.mocked(appClient.subscribe).mockImplementation(async (listener) => {
+      onSnapshot = listener;
+      return () => undefined;
+    });
+    const ensure = vi.fn().mockResolvedValue({
+      authority: "127.0.0.1:1",
+      connectionToken: "t",
+      commit: "c",
+    });
+    appClient.ensureEditorRemote = ensure;
+
+    // StrictMode is how the real app runs, and it is the one difference
+    // between this and the window the report came from.
+    render(
+      <StrictMode>
+        <AppShell client={appClient} />
+      </StrictMode>,
+    );
+    await waitFor(() => expect(ensure).toHaveBeenCalled());
+    await waitFor(() =>
+      expect(
+        screen.queryByText("Starting the editor server…"),
+      ).not.toBeInTheDocument(),
+    );
+
+    act(() => onSnapshot?.(second));
+
+    // The server is still running; nothing here has to wait for it again.
+    await waitFor(() =>
+      expect(
+        screen.queryByText("Starting the editor server…"),
+      ).not.toBeInTheDocument(),
+    );
+    expect(ensure).toHaveBeenCalledTimes(1);
   });
 });

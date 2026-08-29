@@ -51,12 +51,14 @@ pub struct EditorHostConfig {
     /// DevHub-owned resources, including the verified Bridge VSIX.
     pub resource_dir: Option<PathBuf>,
     event_sink: Option<Arc<dyn BridgeEventSink>>,
-    official_vscode_cli: Option<PathBuf>,
+    /// Overrides the staged server. Tests point this at a fixture; production
+    /// resolves from the app's resources.
+    server_executable: Option<PathBuf>,
 }
 
 impl EditorHostConfig {
     pub fn new(home: impl Into<PathBuf>, resource_dir: Option<PathBuf>) -> Self {
-        Self { home: home.into(), resource_dir, event_sink: None, official_vscode_cli: None }
+        Self { home: home.into(), resource_dir, event_sink: None, server_executable: None }
     }
 
     pub fn with_bridge_event_sink(mut self, sink: Arc<dyn BridgeEventSink>) -> Self {
@@ -64,8 +66,8 @@ impl EditorHostConfig {
         self
     }
 
-    pub fn with_official_vscode_cli(mut self, path: impl Into<PathBuf>) -> Self {
-        self.official_vscode_cli = Some(path.into());
+    pub fn with_server_executable(mut self, path: impl Into<PathBuf>) -> Self {
+        self.server_executable = Some(path.into());
         self
     }
 }
@@ -93,6 +95,29 @@ impl EditorSurfaceKey {
             Self::Global => "global-editor".to_owned(),
             Self::Workspace(id) => format!("workspace-editor:{id}"),
         }
+    }
+}
+
+/// How the App Shell reaches the running server.
+#[derive(Clone, PartialEq, serde::Serialize)]
+#[serde(rename_all = "camelCase")]
+pub struct EditorRemote {
+    pub authority: String,
+    /// Authenticates the Workbench's socket. Redacted from `Debug` for the
+    /// same reason every other provider secret is.
+    pub connection_token: String,
+    /// The VS Code release identity the Workbench must agree with.
+    pub commit: String,
+}
+
+impl std::fmt::Debug for EditorRemote {
+    fn fmt(&self, formatter: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        formatter
+            .debug_struct("EditorRemote")
+            .field("authority", &self.authority)
+            .field("connection_token", &"<redacted>")
+            .field("commit", &self.commit)
+            .finish()
     }
 }
 
@@ -163,6 +188,9 @@ pub struct EditorHost {
     bridge_installer: Option<Arc<dyn BridgeInstaller>>,
     bridge_factory: Arc<dyn BridgeTransportFactory>,
     reclaimer: Arc<dyn OrphanReclaimer>,
+    /// Serves the fixed Editor origin. Every surface shares it, because they
+    /// are one origin and therefore one browser session.
+    proxy: Arc<super::proxy::EditorProxy>,
 }
 
 impl EditorHost {
@@ -213,6 +241,7 @@ impl EditorHost {
             bridge_installer: Some(bridge_installer),
             bridge_factory,
             reclaimer: Arc::new(SystemOrphanReclaimer),
+            proxy: Arc::new(super::proxy::EditorProxy::new()),
         }
     }
 
@@ -314,11 +343,7 @@ impl EditorHost {
     ) -> NavigationDecision {
         let Ok(state) = self.state.lock() else { return NavigationDecision::Reject };
         let Some(record) = state.surfaces.get(key) else { return NavigationDecision::Reject };
-        let Some(runtime) = state.runtime.as_ref() else { return NavigationDecision::Reject };
-        let Ok(origin) = runtime.origin() else {
-            return NavigationDecision::Reject;
-        };
-        navigation_decision(origin, &record.url, candidate)
+        navigation_decision(&record.url, candidate)
     }
 
     pub fn detach_webview_host(&self) -> EditorResult<()> {
@@ -328,6 +353,26 @@ impl EditorHost {
             .lock()
             .map_err(|_| EditorError::new(EditorErrorCode::LifecycleConflict))? = None;
         Ok(())
+    }
+
+    /// Start the server if it is not running, and say how to reach it.
+    ///
+    /// The Workbench runs in the App Shell's own document and speaks to the
+    /// server directly, so this is the whole seam: an authority to open a
+    /// socket to, and the token that authenticates it.
+    pub fn ensure_remote(&self) -> EditorResult<EditorRemote> {
+        self.ensure_server()?;
+        let state =
+            self.state.lock().map_err(|_| EditorError::new(EditorErrorCode::LifecycleConflict))?;
+        let runtime = state
+            .runtime
+            .as_ref()
+            .ok_or_else(|| EditorError::new(EditorErrorCode::ProcessUnavailable))?;
+        Ok(EditorRemote {
+            authority: runtime.origin()?.authority(),
+            connection_token: runtime.token.hex(),
+            commit: runtime.executable.commit.clone(),
+        })
     }
 
     pub fn ensure_server(&self) -> EditorResult<EditorHostResult> {
@@ -353,6 +398,9 @@ impl EditorHost {
             let runtime = prior_runtime
                 .as_ref()
                 .ok_or_else(|| EditorError::new(EditorErrorCode::ProcessUnavailable))?;
+            if let Ok(origin) = runtime.origin() {
+                self.proxy.set_upstream(origin.port(), &runtime.token.hex());
+            }
             match self.readiness.wait_ready(
                 runtime.origin()?,
                 &runtime.token,
@@ -371,7 +419,10 @@ impl EditorHost {
         let mut runtime = if let Some(runtime) = prior_runtime {
             runtime
         } else {
-            let executable = EditorExecutable::resolve(self.config.official_vscode_cli.as_deref())?;
+            let executable = EditorExecutable::resolve(
+                self.config.server_executable.as_deref(),
+                self.config.resource_dir.as_deref(),
+            )?;
             let paths = EditorPaths::new(&self.config.home);
             paths.ensure_directories()?;
             append_lifecycle_log(&paths, LifecycleEvent::RuntimePrepared)?;
@@ -379,6 +430,9 @@ impl EditorHost {
             // is holding nothing DevHub needs any more, but it is a whole VS
             // Code Server per lost run, so it is stopped rather than collected.
             self.reclaim_orphaned_server(&paths);
+            // The Editor origin outlives every server, and so does what the
+            // Workbench stored against it.
+            self.proxy.restore(paths.web_session_file());
             let token = SecretToken::issue(paths.token_file())?;
             let bridge_token = SecretToken::issue_ephemeral()?;
             let registry = SurfaceRegistry::open(paths.root().join("surface-registry.json"))?;
@@ -434,6 +488,9 @@ impl EditorHost {
             let started = match process.observed_origin_port(budget) {
                 Some(port) => {
                     runtime.origin = Some(EditorOrigin::new(port)?);
+                    // The surfaces keep their origin; only what stands behind
+                    // it moves.
+                    self.proxy.set_upstream(port, &runtime.token.hex());
                     if let Some(identity) = process.process() {
                         record_server_pid(&runtime.paths, identity.pid(), port);
                     }
@@ -525,16 +582,21 @@ impl EditorHost {
         if !bounds.is_valid() {
             return Err(EditorError::new(EditorErrorCode::WebViewUnavailable));
         }
-        self.ensure_server()?;
+        // Asked for before the server, because without somewhere to mount a
+        // surface there is nothing worth starting one for. Booting first meant
+        // a mount that could never succeed still prepared the provider
+        // directory and spawned a server — which, now that warming happens on
+        // a thread of its own, could outlive whatever asked for it.
         let webview_host = self
             .webviews
             .lock()
             .map_err(|_| EditorError::new(EditorErrorCode::LifecycleConflict))?
             .clone()
             .ok_or_else(|| EditorError::new(EditorErrorCode::WebViewUnavailable))?;
+        self.ensure_server()?;
         let mut state =
             self.state.lock().map_err(|_| EditorError::new(EditorErrorCode::LifecycleConflict))?;
-        let (registry_entry, url, root, paths, origin) = {
+        let (registry_entry, url, root, paths) = {
             let runtime = state
                 .runtime
                 .as_mut()
@@ -542,7 +604,7 @@ impl EditorHost {
             let value = match &key {
                 EditorSurfaceKey::Global => {
                     let entry = runtime.registry.global()?;
-                    let url = folderless_url(runtime.origin()?, &runtime.token);
+                    let url = folderless_url(&runtime.token);
                     (entry, url, None)
                 }
                 EditorSurfaceKey::Workspace(workspace_id) => {
@@ -551,12 +613,12 @@ impl EditorHost {
                     let root = std::fs::canonicalize(root)
                         .map_err(|_| EditorError::new(EditorErrorCode::InvalidWorkspaceRoot))?;
                     let entry = runtime.registry.workspace(workspace_id.clone(), &root)?;
-                    let url = folder_url(runtime.origin()?, &runtime.token, &root)?;
+                    let url = folder_url(&runtime.token, &root)?;
                     (entry, url, Some(root))
                 }
             };
             runtime.bridge.set_expected(runtime.registry.core_surface_ids()?);
-            (value.0, value.1, value.2, runtime.paths.clone(), runtime.origin()?)
+            (value.0, value.1, value.2, runtime.paths.clone())
         };
         let label = surface_label(&key);
         let needs_mount = match state.surfaces.get(&key) {
@@ -572,7 +634,7 @@ impl EditorHost {
             let spec = super::webview::WebViewSpec {
                 label: label.clone(),
                 url: url.clone(),
-                origin,
+                proxy: Arc::clone(&self.proxy),
                 bounds,
                 data_directory: paths.webkit_data().to_path_buf(),
                 data_store_identifier: super::paths::WEBKIT_DATA_STORE_ID,
@@ -1014,31 +1076,29 @@ impl EditorHost {
         let path = |value: &Path| {
             value.to_str().map(str::to_owned).ok_or_else(|| EditorError::new(EditorErrorCode::Io))
         };
-        // Official VS Code backgrounds `serve-web` unless `--verbose` is
-        // present; its CLI contract documents that verbose implies wait. Keep
-        // the foreground CLI as the process-group owner so a DevHub Quit
-        // cannot reap the launcher while leaving its server listening on the
-        // stable origin.
-        //
-        // `--accept-server-license-terms` is deliberately not passed. The CLI
-        // prints its own license notice and starts without prompting when it
-        // has no controlling terminal, and it forwards the flag to the server
-        // itself. DevHub therefore never records a license acceptance on the
-        // user's behalf.
+        // The staged server is run directly. There is no CLI in front of it to
+        // ask which build is current, download one, and only then start —
+        // which is what made a launch without a network stall rather than fail.
         let args = vec![
-            "serve-web".to_owned(),
-            "--verbose".to_owned(),
             "--host".to_owned(),
             super::paths::LOOPBACK_HOST.to_owned(),
             "--port".to_owned(),
-            // Zero asks the server to find a free port and bind it itself,
-            // which is why nothing can take the origin between choosing it and
-            // holding it. The announced port is read back off its stdout.
+            // Zero asks the server to find a free port and bind it itself, so
+            // nothing can take it between choosing and holding. The port it
+            // announces on stdout is read back.
             runtime.origin.map_or(0, EditorOrigin::port).to_string(),
             "--connection-token-file".to_owned(),
             path(runtime.paths.token_file())?,
             "--server-data-dir".to_owned(),
             path(runtime.paths.server_data())?,
+            "--extensions-dir".to_owned(),
+            // Scoped by the server's release. An extension is built against a
+            // VS Code version, so a directory shared across versions is a
+            // directory the server rejects most of on every scan — which is
+            // what a staged tree inherited from a differently versioned
+            // provider actually looks like.
+            path(&runtime.paths.extensions().join(&runtime.executable.version))?,
+            "--accept-server-license-terms".to_owned(),
             "--disable-telemetry".to_owned(),
         ];
         let registry = path(&runtime.paths.root().join("surface-registry.json"))?;
@@ -1051,7 +1111,7 @@ impl EditorHost {
         Ok(ProcessSpec::new(runtime.executable.path().to_path_buf(), args)
             .with_env(env)
             .with_termination_grace(Duration::from_secs(2))
-            .with_shutdown_signal(ShutdownSignal::Interrupt))
+            .with_shutdown_signal(ShutdownSignal::Terminate))
     }
 }
 
@@ -1318,25 +1378,11 @@ mod tests {
         resource
     }
 
+    /// The staged server, as a shape rather than a server: the provider only
+    /// reads the product configuration beside the binary, and the process
+    /// adapter under test never runs it.
     fn fake_official_cli(root: &Path) -> PathBuf {
-        let path = root.join("code");
-        fs::write(
-            &path,
-            b"#!/bin/sh
-if [ \"$1\" = \"--version\" ]; then
-  printf '1.134.0\\n110a328ea54b42367b803ec53ee0bf52ef26b419\\narm64\\n'
-else
-  printf '%s\\n' 'serve-web --connection-token-file --server-data-dir --disable-telemetry --default-folder'
-fi
-",
-        )
-        .expect("official cli");
-        #[cfg(unix)]
-        {
-            use std::os::unix::fs::PermissionsExt;
-            fs::set_permissions(&path, fs::Permissions::from_mode(0o700)).expect("cli mode");
-        }
-        path
+        super::super::provider::tests::fake_server(root, "987c9597516278c9fcf10d963a0592ce1384ab93")
     }
 
     fn test_host(
@@ -1353,7 +1399,7 @@ fi
         let readiness_calls = Arc::new(AtomicUsize::new(0));
         let host = EditorHost::with_adapters(
             EditorHostConfig::new(&home, Some(resource))
-                .with_official_vscode_cli(fake_official_cli(&root)),
+                .with_server_executable(fake_official_cli(&root)),
             Arc::new(FakeProcessAdapter::new(spawns.clone(), alive.clone(), terminated.clone())),
             Arc::new(FakeReadiness { ready, calls: readiness_calls }),
             Arc::new(FakePorts),
@@ -1369,7 +1415,7 @@ fi
         fs::create_dir_all(&home).expect("home");
         let host = EditorHost::with_adapters(
             EditorHostConfig::new(&home, Some(bridge_resource))
-                .with_official_vscode_cli(fake_official_cli(&root)),
+                .with_server_executable(fake_official_cli(&root)),
             Arc::new(FakeProcessAdapter::new(
                 Arc::new(AtomicUsize::new(0)),
                 Arc::new(AtomicBool::new(true)),
@@ -1380,7 +1426,7 @@ fi
         );
         host.ensure_server().expect("official provider with app Bridge resource");
         let runtime = host.state.lock().expect("state").runtime.clone().expect("runtime");
-        assert!(runtime.executable.path().ends_with("code"));
+        assert!(runtime.executable.path().ends_with("bin/codium-server"));
         let _ = fs::remove_dir_all(root);
     }
 
@@ -1392,7 +1438,7 @@ fi
         fs::create_dir_all(&home).expect("home");
         let host = EditorHost::with_adapters(
             EditorHostConfig::new(&home, Some(resource))
-                .with_official_vscode_cli(fake_official_cli(&root)),
+                .with_server_executable(fake_official_cli(&root)),
             Arc::new(FakeProcessAdapter::new(
                 Arc::new(AtomicUsize::new(0)),
                 Arc::new(AtomicBool::new(true)),
@@ -1407,13 +1453,25 @@ fi
         assert!(runtime.paths.server_data().starts_with(runtime.paths.root()));
         assert!(runtime.paths.extensions().starts_with(runtime.paths.server_data()));
         let spec = host.server_spec(&runtime).expect("official spec");
-        assert_eq!(spec.args().first().map(String::as_str), Some("serve-web"));
-        assert!(spec.args().contains(&"--verbose".to_owned()));
         assert_eq!(spec.termination_grace(), Duration::from_secs(2));
-        assert_eq!(spec.shutdown_signal(), ShutdownSignal::Interrupt);
+        assert_eq!(spec.shutdown_signal(), ShutdownSignal::Terminate);
         assert!(spec.args().contains(&"--server-data-dir".to_owned()));
-        assert!(!spec.args().contains(&"--accept-server-license-terms".to_owned()));
-        assert!(!spec.args().contains(&"--extensions-dir".to_owned()));
+        assert!(spec.args().contains(&"--extensions-dir".to_owned()));
+        // Extensions are kept per server release; one built for another
+        // version is not an extension this server can load, and a shared
+        // directory is one the server rejects most of on every scan.
+        assert!(spec
+            .args()
+            .iter()
+            .any(|argument| argument
+                .ends_with(&format!("extensions/{}", runtime.executable.version))));
+        assert!(spec.args().contains(&"--disable-telemetry".to_owned()));
+        // The server is DevHub's to run, so the licence it ships under is
+        // accepted by the app that bundled it rather than left to a prompt
+        // nobody is there to answer.
+        assert!(spec.args().contains(&"--accept-server-license-terms".to_owned()));
+        // Every provider path is app-owned: nothing writes into the user's
+        // own VS Code profile.
         assert!(!spec.args().contains(&"--user-data-dir".to_owned()));
         assert_eq!(
             spec.env()
@@ -1503,6 +1561,27 @@ fi
         host.shutdown().expect("shutdown");
         assert_eq!(terminated.load(Ordering::Acquire), 1);
         assert!(!paths.token_file().exists());
+    }
+
+    #[test]
+    fn a_surface_with_nowhere_to_mount_starts_no_server() {
+        // Warming runs on a thread of its own, so work it does after whatever
+        // asked for it has gone is work nobody is waiting on — and preparing
+        // the provider directory is work that touches the filesystem. A mount
+        // that cannot succeed should not reach that far.
+        let (host, spawns, _terminated, paths, _root, _alive) = test_host(true);
+        assert_eq!(
+            host.warm_surface(
+                EditorSurfaceKey::Global,
+                None,
+                EditorBounds::new(0.0, 0.0, 8.0, 8.0)
+            )
+            .expect_err("no webview host")
+            .code(),
+            EditorErrorCode::WebViewUnavailable
+        );
+        assert_eq!(spawns.load(Ordering::Acquire), 0, "no server for a surface with no window");
+        assert!(!paths.root().exists(), "no provider directory either");
     }
 
     #[test]
@@ -1662,7 +1741,7 @@ fi
         ));
         let host = EditorHost::with_adapters(
             EditorHostConfig::new(&home, Some(resource))
-                .with_official_vscode_cli(fake_official_cli(&root)),
+                .with_server_executable(fake_official_cli(&root)),
             adapter.clone(),
             Arc::new(FakeReadiness { ready: true, calls: Arc::new(AtomicUsize::new(0)) }),
             Arc::new(FakePorts),
@@ -1717,7 +1796,7 @@ fi
         fs::create_dir_all(&home).expect("home");
         let host = EditorHost::with_adapters(
             EditorHostConfig::new(&home, Some(resource))
-                .with_official_vscode_cli(fake_official_cli(&root)),
+                .with_server_executable(fake_official_cli(&root)),
             Arc::new(FakeProcessAdapter::new(
                 Arc::new(AtomicUsize::new(0)),
                 Arc::new(AtomicBool::new(true)),

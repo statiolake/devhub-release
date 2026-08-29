@@ -1,11 +1,13 @@
 import {
   activeActivitySnapshot,
   type AppAppearance,
+  type AppError,
   type AppSnapshot,
   type WorkspaceSnapshot,
   workspaceForContext,
 } from "../../generated/app-shell";
-import { type ReactNode, type Ref, useMemo, useRef } from "react";
+import { type ReactNode, type Ref, useEffect, useMemo, useRef } from "react";
+import { EditorSurface } from "../../editor/EditorSurface";
 import { TerminalSurface } from "../../terminal/TerminalSurface";
 import { attachableSurfaces, warmSurfaces } from "./surfacePool";
 import { disabledReasonLabel } from "./activityPresentation";
@@ -13,16 +15,18 @@ import { useAppShell } from "../../app/useAppShell";
 
 export interface SurfaceViewportProps {
   readonly snapshot: AppSnapshot;
-  readonly intentError?: string;
+  readonly intentError?: AppError;
   readonly appearance?: AppAppearance;
   readonly surfaceRef?: Ref<HTMLElement>;
 }
 
 function InlineIntentError({
   message,
+  detail,
   onDismiss,
 }: {
   readonly message: string;
+  readonly detail?: string;
   readonly onDismiss: () => void;
 }) {
   return (
@@ -30,7 +34,13 @@ function InlineIntentError({
       <span className="surface-inline-alert-mark" aria-hidden="true">
         !
       </span>
-      <span className="surface-inline-alert-message">{message}</span>
+      <span className="surface-inline-alert-message">
+        {message}
+        {/* The summary says what to do; the detail says what happened. */}
+        {detail ? (
+          <span className="surface-inline-alert-detail">{detail}</span>
+        ) : null}
+      </span>
       {/* The alert covers the top of the Surface and nothing else retires it,
           so the user needs a way to put it away once they have read it. */}
       <button
@@ -108,15 +118,28 @@ function Failure({
   );
 }
 
-/** The Editor's content is a native child WebView; the shell draws only the
- * states around it. A ready host has a Workbench of its own covering this
- * Surface, so drawing anything under it would be a spinner nobody can see. */
-function SurfaceEditor({ host }: { readonly host: AppSnapshot["editorHost"] }) {
-  if (host.status === "failed") {
-    return <Failure summary={host.summary} detail={host.detail ?? undefined} />;
-  }
-  return host.status === "ready" ? null : (
-    <Waiting label="Starting the editor…" />
+/**
+ * The Editor Activity's content.
+ *
+ * The Workbench lives in this document now, so the shell draws it rather than
+ * drawing the states around a native child that covered them anyway. The
+ * server is asked for the first time the Editor is visited: nothing starts a
+ * VS Code Server for a user who never opens one.
+ */
+function SurfaceEditor({
+  workspace,
+}: {
+  readonly workspace?: WorkspaceSnapshot;
+}) {
+  const { editorRemote, ensureEditorRemote } = useAppShell();
+  useEffect(() => {
+    ensureEditorRemote();
+  }, [ensureEditorRemote]);
+  return (
+    <EditorSurface
+      remote={editorRemote ?? undefined}
+      folder={workspace?.root}
+    />
   );
 }
 
@@ -245,7 +268,7 @@ export function SurfaceViewport({
       body = <SurfaceAgent snapshot={snapshot} workspace={workspace} />;
       activeKey = attachable.has(surfaceKey) ? surfaceKey : undefined;
     } else {
-      body = <SurfaceEditor host={snapshot.editorHost} />;
+      body = <SurfaceEditor workspace={workspace} />;
     }
   }
 
@@ -281,7 +304,8 @@ export function SurfaceViewport({
     >
       {intentError && (
         <InlineIntentError
-          message={intentError}
+          message={intentError.summary}
+          detail={intentError.detail ?? undefined}
           onDismiss={dismissIntentError}
         />
       )}

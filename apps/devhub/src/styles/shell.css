@@ -644,6 +644,14 @@ body.is-resizing-sidebar {
   flex: 1;
 }
 
+/* The detail is the concrete cause under the summary's instruction. It is
+   secondary in weight because it is secondary in what the reader needs. */
+.surface-inline-alert-detail {
+  display: block;
+  margin-top: 2px;
+  color: var(--secondary);
+}
+
 /* The alert has no owner but the reader, so the dismiss control sits at its
    trailing edge, quiet until the pointer or the keyboard finds it. */
 .surface-inline-alert-close {
@@ -689,6 +697,26 @@ body.is-resizing-sidebar {
   color: var(--raised);
   font-size: 11px;
   font-weight: 700;
+}
+
+/* The Editor Activity's Surface. The Workbench draws its own chrome — activity
+   bar, sidebar, panel, status bar — so the shell gives it the whole pane and
+   nothing else. */
+.editor-surface {
+  display: flex;
+  min-width: 0;
+  min-height: 0;
+  flex: 1;
+  flex-direction: column;
+}
+
+/* The element the Workbench is raised into. It is moved between Surfaces
+   rather than recreated, because VS Code's services are raised once per
+   document and a second start is not available. */
+.workbench-host {
+  min-width: 0;
+  min-height: 0;
+  flex: 1;
 }
 
 /* A Surface the user has already visited stays mounted while another one is on

@@ -8,10 +8,10 @@ import {
 } from "react";
 import {
   createTauriAppShellClient,
-  parseTransportError,
   type AppPerformanceMarker,
   type AppShellClient,
   type EditorLayout,
+  type EditorRemote,
   type WorkspacePickerCandidate,
   type WorkspacePickerEvent,
 } from "./client";
@@ -25,46 +25,15 @@ import type {
   AgentProfiles,
   ConfirmationPurposeWire,
 } from "../generated/app-shell";
-import { parseAppError } from "../generated/app-shell";
+import {
+  PERSISTENCE_DEGRADED_ERROR,
+  toAppError,
+  UserFacingFailure,
+} from "./failure";
 import { AppShellContext, type AppShellContextValue } from "./useAppShell";
+import { trace } from "../editor/trace";
 
 const defaultClient = createTauriAppShellClient();
-const FALLBACK_ERROR: AppError = {
-  code: "native_unavailable",
-  summary: "The native app shell is unavailable.",
-  module: "app",
-  timestampMs: 0,
-  runtimeVersion: "unknown",
-  actions: ["retry", "open_settings"],
-};
-const PERSISTENCE_DEGRADED_ERROR: AppError = {
-  code: "persistence_degraded",
-  summary: "Changes could not be saved.",
-  module: "state",
-  timestampMs: 0,
-  runtimeVersion: "unknown",
-  actions: ["retry", "open_settings"],
-};
-
-function toAppError(error: unknown): AppError {
-  try {
-    return parseAppError(error);
-  } catch {
-    // Tauri may reject with the structured DTO itself or wrap it in Error.
-  }
-  if (error instanceof Error && error.message.length > 0) {
-    try {
-      const decoded = JSON.parse(error.message) as unknown;
-      return parseTransportError(decoded);
-    } catch {
-      // Tauri may wrap a structured command error in a plain message. Keep
-      // the transport failure visible when it is not our strict error DTO.
-    }
-    return FALLBACK_ERROR;
-  }
-  return FALLBACK_ERROR;
-}
-
 export interface AppShellProviderProps {
   readonly client?: AppShellClient;
   readonly children: ReactNode;
@@ -88,7 +57,25 @@ export function AppShellProvider({
     diagnostic: "projection_unavailable",
     profiles: [],
   });
-  const [intentError, setIntentError] = useState<AppError | null>(null);
+  /**
+   * The failure on screen, and whether a new projection invalidates it.
+   *
+   * A dispatch failure is a statement about a projection that has since been
+   * replaced, so the next one retires it. A failure that had nothing to do
+   * with the projection — a provider that would not start, a query that was
+   * refused — is not answered by a snapshot arriving, and clearing it on one
+   * is how a reported failure reaches the screen and vanishes before it can
+   * be read. Which of the two it is belongs to whoever raised it.
+   */
+  const [intentError, setIntentErrorState] = useState<{
+    readonly error: AppError;
+    readonly retiredByProjection: boolean;
+  } | null>(null);
+  const setIntentError = useCallback((error: AppError | null) => {
+    setIntentErrorState(
+      error === null ? null : { error, retiredByProjection: true },
+    );
+  }, []);
   const [pickerCandidates, setPickerCandidates] = useState<
     WorkspacePickerCandidate[]
   >([]);
@@ -114,6 +101,19 @@ export function AppShellProvider({
     ((event: WorkspacePickerEvent) => void) | null
   >(null);
 
+  /**
+   * Route a failure to the one place the shell shows them.
+   *
+   * Callers that cannot recover do not catch to explain themselves; they hand
+   * the failure here, and it appears where every other failure appears.
+   */
+  const reportFailure = useCallback((error: unknown) => {
+    setIntentErrorState({
+      error: toAppError(error),
+      retiredByProjection: false,
+    });
+  }, []);
+
   const applySnapshot = useCallback((snapshot: AppSnapshot) => {
     if (snapshot.revision < lastRevision.current) return;
     const revisionAdvanced = snapshot.revision > lastRevision.current;
@@ -122,7 +122,11 @@ export function AppShellProvider({
     // A same-revision notification can be the native acknowledgement for a
     // persistence-degraded dispatch. Keep that diagnostic visible until a
     // newer projection or a new user dispatch replaces it.
-    if (revisionAdvanced) setIntentError(null);
+    if (revisionAdvanced) {
+      setIntentErrorState((current) =>
+        current?.retiredByProjection === true ? null : current,
+      );
+    }
   }, []);
 
   const emitPerformanceMarker = useCallback(
@@ -305,12 +309,14 @@ export function AppShellProvider({
           }
         }
         if (client.getAppearance) {
+          // Appearance is a non-blocking projection — the shell is usable with
+          // its native defaults — but "usable with defaults" is a different
+          // thing from "the settings you chose are being ignored", and only
+          // one of those is worth not saying.
           try {
             applyAppearanceIfActive(await client.getAppearance());
-          } catch {
-            // Appearance is a non-blocking projection. The Workbench remains
-            // usable with its compact native default if the optional query is
-            // unavailable during startup.
+          } catch (error: unknown) {
+            reportFailure(error);
           }
         }
         if (client.getAgentProfiles) {
@@ -349,7 +355,7 @@ export function AppShellProvider({
       unsubscribePicker?.();
       unsubscribeNativeError?.();
     };
-  }, [applySnapshot, attempt, client]);
+  }, [applySnapshot, attempt, client, reportFailure, setIntentError]);
 
   const dispatch = useCallback(
     async (intent: AppIntent): Promise<AppOutcome | undefined> => {
@@ -385,7 +391,7 @@ export function AppShellProvider({
         return undefined;
       }
     },
-    [applySnapshot, client, pendingConfirmation],
+    [applySnapshot, client, pendingConfirmation, setIntentError],
   );
 
   const retry = useCallback(() => {
@@ -393,7 +399,7 @@ export function AppShellProvider({
     setIntentError(null);
     setState({ status: "loading" });
     setAttempt((current) => current + 1);
-  }, []);
+  }, [setIntentError]);
 
   const openSettings = useCallback(async () => {
     await client.openSettings?.();
@@ -423,10 +429,12 @@ export function AppShellProvider({
       let operationId: string;
       try {
         operationId = await client.startWorkspacePicker(query);
-      } catch (error) {
+      } catch (error: unknown) {
+        // Recovers in place: the picker stops claiming to be searching. The
+        // failure itself is not explained here.
         if (requestGeneration === pickerStartGeneration.current) {
           setPickerBusy(false);
-          setIntentError(toAppError(error));
+          reportFailure(error);
         }
         return;
       }
@@ -441,7 +449,7 @@ export function AppShellProvider({
         }
       }
     },
-    [client],
+    [client, reportFailure],
   );
 
   const cancelWorkspacePicker = useCallback(async () => {
@@ -453,10 +461,10 @@ export function AppShellProvider({
     setPickerBusy(false);
     try {
       await client.cancelWorkspacePicker?.();
-    } catch (error) {
-      setIntentError(toAppError(error));
+    } catch (error: unknown) {
+      reportFailure(error);
     }
-  }, [client]);
+  }, [client, reportFailure]);
 
   const selectWorkspacePicker = useCallback(
     async (path: string) => {
@@ -517,19 +525,74 @@ export function AppShellProvider({
   // user gets to put it away; the next dispatch or projection re-raises it if
   // the problem is still there.
   const dismissIntentError = useCallback(() => {
-    setIntentError(null);
+    setIntentErrorState(null);
   }, []);
+
+  // The Editor's server is started on demand and outlives every Surface, so
+  // the connection to it is asked for once and shared.
+  const [editorRemote, setEditorRemote] = useState<EditorRemote | null>(null);
+  const editorRequested = useRef(false);
+  const ensureEditorRemote = useCallback(() => {
+    if (editorRequested.current) {
+      trace("ensureEditorRemote: already asked, not asking again");
+      return;
+    }
+    editorRequested.current = true;
+    trace("ensureEditorRemote: invoking");
+    const result = client.ensureEditorRemote?.();
+    if (!result) {
+      // A transport that cannot start the Editor is a failure, not a wait.
+      // Returning quietly here is how a Surface ends up on a spinner that
+      // nothing will ever replace.
+      editorRequested.current = false;
+      reportFailure(
+        new UserFacingFailure(
+          "The editor is unavailable in this build.",
+          "The app shell has no way to start an editor server.",
+        ),
+      );
+      return;
+    }
+    void result.then(
+      (remote) => {
+        trace("ensureEditorRemote: resolved", remote.authority);
+        setEditorRemote(remote);
+      },
+      (error: unknown) => {
+        trace("ensureEditorRemote: rejected", error);
+        // Allow another attempt: a server that would not start can be fixed
+        // without restarting the app.
+        editorRequested.current = false;
+        reportFailure(error);
+      },
+    );
+  }, [client, reportFailure]);
 
   const dismissCloseConfirmation = useCallback(() => {
     setPendingConfirmation(null);
   }, []);
 
+  // A source build gets one place to look when the Editor will not start.
+  // The two states that produce the same waiting notice — no server yet, and
+  // a request that never came back — are indistinguishable from the outside,
+  // and this is the only thing that tells them apart.
+  if (import.meta.env.DEV) {
+    (window as unknown as Record<string, unknown>).__devhubEditor = {
+      remote: editorRemote,
+      requestInFlight: editorRequested.current && editorRemote == null,
+      canRequest: client.ensureEditorRemote != null,
+    };
+  }
+
   const value = useMemo<AppShellContextValue>(
     () => ({
       state,
       appearance,
-      intentError,
+      intentError: intentError?.error ?? null,
       dismissIntentError,
+      editorRemote,
+      ensureEditorRemote,
+      reportFailure,
       recordPerformanceMarker: emitPerformanceMarker,
       dispatch,
       retry,
@@ -554,6 +617,9 @@ export function AppShellProvider({
       emitPerformanceMarker,
       intentError,
       dismissIntentError,
+      editorRemote,
+      ensureEditorRemote,
+      reportFailure,
       openSettings,
       setEditorLayout,
       pickerBusy,
