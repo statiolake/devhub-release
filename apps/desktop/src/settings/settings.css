@@ -1,0 +1,243 @@
+/*
+ * The Settings window's own layout.
+ *
+ * Everything that has an AppKit shape — buttons, fields, switches, form rows,
+ * groups — comes from `macos.css`. What is left here is this window's frame:
+ * the toolbar of sections, the scrolling body, and the few things only a
+ * preferences window has.
+ */
+
+html,
+body,
+#root {
+  height: 100%;
+}
+
+body {
+  margin: 0;
+  background: var(--canvas);
+  color: var(--primary);
+  font-family:
+    -apple-system, BlinkMacSystemFont, "SF Pro Text", "Helvetica Neue",
+    system-ui, sans-serif;
+  font-size: 13px;
+  -webkit-font-smoothing: antialiased;
+}
+
+.settings-window {
+  display: flex;
+  flex-direction: column;
+  height: 100%;
+  /* The window has one label column, so every control in every section lines
+     up down the page — which is what makes it read as one window rather than
+     five panels that happen to share a frame. */
+  /* Wide enough for the longest label this window has — a wrapped label in a
+     right-aligned column reads as two rows rather than one. */
+  --mac-label-width: 216px;
+}
+
+.settings-loading {
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  height: 100%;
+  padding: var(--space-8);
+  text-align: center;
+}
+
+/* ------------------------------------------------------------- toolbar */
+
+/*
+ * The section switcher lives in the title bar, as a Mac preferences window's
+ * does. The window is `hiddenInset`, so the leading padding clears the traffic
+ * lights and the strip itself is the drag region.
+ */
+.settings-toolbar {
+  display: flex;
+  align-items: flex-end;
+  justify-content: center;
+  padding: 30px var(--space-4) var(--space-2);
+  border-bottom: 1px solid var(--line);
+  background: var(--chrome);
+  -webkit-app-region: drag;
+}
+
+.settings-tabs {
+  display: flex;
+  gap: var(--space-1);
+  -webkit-app-region: no-drag;
+}
+
+.settings-tab {
+  display: flex;
+  flex-direction: column;
+  align-items: center;
+  gap: 3px;
+  min-width: 74px;
+  padding: var(--space-1) var(--space-2) 5px;
+  border: 0;
+  border-radius: var(--radius-control);
+  background: none;
+  color: var(--secondary);
+  font-size: 11px;
+  font-family: inherit;
+  cursor: default;
+}
+
+.settings-tab:hover:not(.is-selected) {
+  background: var(--wash);
+}
+
+.settings-tab.is-selected {
+  background: var(--selection);
+  color: var(--primary);
+}
+
+.settings-tab:focus-visible {
+  outline: 2px solid var(--focus-ring);
+  outline-offset: 1px;
+}
+
+.settings-tab-glyph svg {
+  width: 19px;
+  height: 19px;
+  fill: none;
+  stroke: currentColor;
+  stroke-width: 1.3;
+  stroke-linecap: round;
+  stroke-linejoin: round;
+}
+
+.settings-tab.is-selected .settings-tab-glyph {
+  color: var(--accent);
+}
+
+/* ---------------------------------------------------------------- body */
+
+/*
+ * One centred column, not the whole window.
+ *
+ * A form row is a label and a control, and a control stretched across a wide
+ * window puts them so far apart that the pair stops reading as one thing. The
+ * window can be as wide as the person likes; the form stays where the eye is.
+ */
+.settings-body {
+  flex: 1;
+  overflow-y: auto;
+  padding: var(--space-6) var(--space-6) var(--space-8);
+}
+
+.settings-content {
+  width: 100%;
+  max-width: 720px;
+  margin: 0 auto;
+}
+
+.settings-intro {
+  margin: 0 0 var(--space-4);
+  max-width: 62ch;
+}
+
+.settings-card + .settings-card {
+  margin-top: var(--space-4);
+}
+
+.settings-add {
+  margin-top: var(--space-4);
+}
+
+/*
+ * A problem with the file itself, said once at the top of the window.
+ *
+ * It is not an alert: nothing is waiting on an answer, and the person can keep
+ * working. It stays until the condition it describes is gone.
+ */
+.settings-notice {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: var(--space-4);
+  margin: 0;
+  padding: var(--space-2) var(--space-4);
+  border-bottom: 1px solid var(--line);
+  background: light-dark(#fff4e5, #3a2a12);
+  color: var(--primary);
+  font-size: 12px;
+}
+
+/* --------------------------------------------------------------- pieces */
+
+.settings-grow {
+  flex: 1;
+  min-width: 0;
+}
+
+.settings-resolved {
+  overflow: hidden;
+  max-width: 26ch;
+  white-space: nowrap;
+  text-overflow: ellipsis;
+  color: var(--secondary);
+}
+
+.settings-badge {
+  padding: 1px 7px;
+  border-radius: 9px;
+  background: var(--wash-strong);
+  font-size: 11px;
+  color: var(--secondary);
+}
+
+.settings-badge.warning {
+  background: light-dark(#ffe6d5, #4a2a12);
+  color: var(--waiting);
+}
+
+.settings-checks {
+  display: flex;
+  flex-wrap: wrap;
+  gap: var(--space-3);
+}
+
+.settings-check {
+  display: flex;
+  align-items: center;
+  gap: 5px;
+  color: var(--primary);
+}
+
+.settings-check input {
+  accent-color: var(--accent);
+}
+
+/* A list of strings: one row each, with the add button under them. */
+.settings-tokens {
+  display: flex;
+  flex: 1;
+  flex-direction: column;
+  gap: var(--space-1);
+  min-width: 0;
+}
+
+.settings-token {
+  display: flex;
+  align-items: center;
+  gap: var(--space-1);
+}
+
+.settings-token .mac-field {
+  flex: 1;
+  min-width: 0;
+}
+
+.settings-token-add {
+  align-self: flex-start;
+  padding-left: 0;
+}
+
+.settings-actions {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: var(--space-2);
+}
