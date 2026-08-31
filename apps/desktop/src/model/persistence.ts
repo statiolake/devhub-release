@@ -49,9 +49,31 @@ import {
   type AgentStatus,
   type RuntimeHealth,
 } from "./domain.js";
-import { AppModel, SIDEBAR_DEFAULT_WIDTH } from "./appModel.js";
+import {
+  AppModel,
+  SIDEBAR_DEFAULT_WIDTH,
+  SPLIT_DEFAULT_RATIO,
+  SPLIT_MAX_RATIO,
+  SPLIT_MIN_RATIO,
+} from "./appModel.js";
 
-export const STATE_SCHEMA_VERSION = 1;
+/**
+ * Version 2 retired `navigation.activity` and added `split`.
+ *
+ * A version-1 file still loads: the activity is a field this build has no use
+ * for and drops on the next save, and a missing `split` is the default ratio.
+ * The bump is for the other direction — an older DevHub reading a file written
+ * here would find no activity to restore and would have to invent one, and
+ * refusing is the guarantee this number exists to make.
+ *
+ * `sidebar.expanded` was retired *without* a bump, for the same reason the
+ * activity needed one and this does not. It is read like the activity — a
+ * field this build has no use for, ignored on load and dropped on the next
+ * save — and in the other direction a build that still collapses the sidebar
+ * finds the field missing, which it already reads as "expanded", the only
+ * state there is now. Nothing has to be invented, so nothing has to refuse.
+ */
+export const STATE_SCHEMA_VERSION = 2;
 export { SIDEBAR_DEFAULT_WIDTH };
 
 const MIN_SIDEBAR_WIDTH = 200;
@@ -112,8 +134,6 @@ export type NavigationContextRecord =
   | { kind: "workspace"; workspace_id: string }
   | { kind: "agent"; agent_id: string };
 
-export type ActivityRecord = "editor" | "agent" | "terminal";
-
 export interface WindowFrame {
   x: number;
   y: number;
@@ -124,12 +144,6 @@ export interface WindowFrame {
 
 export interface SidebarState {
   width: number;
-  /**
-   * Whether the sidebar is on screen. A state file written before this was a
-   * setting says nothing about it, and a sidebar nobody hid is a visible one.
-   */
-  visible?: boolean;
-  expanded_workspace_ids: string[];
 }
 
 export interface ShutdownMetadata {
@@ -148,6 +162,7 @@ export type PersistedDiagnosticCode =
   | "close_agents_unknown"
   | "close_terminal_unknown"
   | "close_editor_unknown"
+  | "close_editor_vetoed"
   | "cleanup_failed"
   | "runtime_unavailable";
 
@@ -174,11 +189,14 @@ export interface AgentStateRecord {
   profile_id: string;
   profile_kind?: AgentProfileKind;
   profile_display_name?: string;
+  /** The program the Agent was launched with, as it was at launch. */
+  profile_command?: string;
   profile_args?: string[];
   profile_env?: Record<string, string>;
   ordinal: number;
   temporary_name?: string;
   status: AgentStatus;
+  unread?: boolean;
   runtime_health: RuntimeHealth;
   control_state: PersistedAgentControlState;
   /** An adapter's own identity for this Agent. Opaque and never interpreted. */
@@ -196,7 +214,11 @@ export interface WorkspaceStateRecord {
 
 export interface NavigationState {
   context: NavigationContextRecord;
-  activity: ActivityRecord;
+}
+
+/** Where the divider sits when an Agent is selected. */
+export interface SplitState {
+  ratio: number;
 }
 
 export interface WindowState {
@@ -281,6 +303,7 @@ export interface PersistedAppState {
   workspaces: WorkspaceStateRecord[];
   navigation: NavigationState;
   sidebar: SidebarState;
+  split: SplitState;
   window: WindowState;
   tmux: TmuxState;
   shutdown: ShutdownMetadata;
@@ -290,12 +313,9 @@ export function freshState(): PersistedAppState {
   return {
     schema_version: STATE_SCHEMA_VERSION,
     workspaces: [],
-    navigation: { context: { kind: "global" }, activity: "terminal" },
-    sidebar: {
-      width: SIDEBAR_DEFAULT_WIDTH,
-      visible: true,
-      expanded_workspace_ids: [],
-    },
+    navigation: { context: { kind: "global" } },
+    sidebar: { width: SIDEBAR_DEFAULT_WIDTH },
+    split: { ratio: SPLIT_DEFAULT_RATIO },
     window: {
       frame: {
         x: 0,
@@ -347,6 +367,15 @@ function validateAgentRecord(record: AgentStateRecord): void {
     fail("STATE_INVALID");
   }
   if (!Number.isInteger(record.ordinal) || record.ordinal === 0) {
+    fail("STATE_INVALID");
+  }
+  if (
+    record.profile_command !== undefined &&
+    (record.profile_command.trim().length === 0 ||
+      record.profile_command.includes("\0") ||
+      Buffer.byteLength(record.profile_command, "utf8") >
+        MAX_AGENT_PROFILE_ARG_BYTES)
+  ) {
     fail("STATE_INVALID");
   }
   for (const name of [record.temporary_name, record.profile_display_name]) {
@@ -637,17 +666,11 @@ export function validateState(state: PersistedAppState): void {
   }
   if (
     state.sidebar.width < MIN_SIDEBAR_WIDTH ||
-    state.sidebar.width > MAX_SIDEBAR_WIDTH
+    state.sidebar.width > MAX_SIDEBAR_WIDTH ||
+    state.split.ratio < SPLIT_MIN_RATIO ||
+    state.split.ratio > SPLIT_MAX_RATIO
   ) {
     fail("STATE_INVALID");
-  }
-  const seenExpanded = new Set<string>();
-  for (const id of state.sidebar.expanded_workspace_ids) {
-    validateUuid(id);
-    if (seenExpanded.has(id) || !workspaceIds.has(id)) {
-      fail("STATE_INVALID");
-    }
-    seenExpanded.add(id);
   }
   const frame = state.window.frame;
   if (
@@ -707,6 +730,9 @@ function launchProfile(
 ): AgentProfile {
   const kind = record.profile_kind ?? fallback?.kind;
   const displayName = record.profile_display_name ?? fallback?.displayName;
+  // A record written before profiles carried a command names its kind, which
+  // is exactly what that kind's command defaulted to.
+  const command = record.profile_command ?? fallback?.command ?? kind;
   const args = record.profile_args ?? fallback?.args;
   const env =
     record.profile_env !== undefined
@@ -715,6 +741,7 @@ function launchProfile(
   if (
     kind === undefined ||
     displayName === undefined ||
+    command === undefined ||
     args === undefined ||
     env === undefined
   ) {
@@ -725,6 +752,7 @@ function launchProfile(
       parseAgentProfileId(record.profile_id),
       displayName,
       kind,
+      command,
       args,
       env,
     );
@@ -809,6 +837,7 @@ export function hydrateModel(
           ordinal: agentRecord.ordinal,
           temporaryName: agentRecord.temporary_name,
           status,
+          unread: agentRecord.unread === true,
           runtimeHealth,
           controlState: controlStateFrom(agentRecord.control_state),
         });
@@ -819,11 +848,8 @@ export function hydrateModel(
   }
 
   try {
-    model.restoreSidebar(
-      state.sidebar.width,
-      state.sidebar.expanded_workspace_ids.map((raw) => parseWorkspaceId(raw)),
-      state.sidebar.visible ?? true,
-    );
+    model.restoreSidebar(state.sidebar.width);
+    model.restoreSplitRatio(state.split.ratio);
   } catch {
     return fail("STATE_INVALID");
   }
@@ -850,18 +876,11 @@ export function hydrateModel(
   } catch {
     return fail("STATE_INVALID");
   }
-  if (
-    model.resolveSurface(model.selection.context, navigation.activity).kind ===
-    "enabled"
-  ) {
-    model.selectActivity(navigation.activity);
-  }
   return model;
 }
 
 export interface NavigationRestore {
   readonly context: NavigationContextRecord;
-  readonly activity: ActivityRecord;
   readonly changed: boolean;
 }
 
@@ -890,20 +909,19 @@ export function restoreNavigation(
     );
   const global: NavigationRestore = {
     context: { kind: "global" },
-    activity: "terminal",
     changed: true,
   };
   const context = state.navigation.context;
   switch (context.kind) {
     case "global":
-      return { ...global, changed: false, activity: state.navigation.activity };
+      return { ...global, changed: false };
     case "workspace":
       return workspaces.has(context.workspace_id)
-        ? { context, activity: state.navigation.activity, changed: false }
+        ? { context, changed: false }
         : global;
     case "agent": {
       if (agents.has(context.agent_id)) {
-        return { context, activity: state.navigation.activity, changed: false };
+        return { context, changed: false };
       }
       const owner = state.workspaces.find((workspace) =>
         workspace.agents.some((agent) => agent.agent_id === context.agent_id),
@@ -918,14 +936,9 @@ export function restoreNavigation(
         .slice(index + 1)
         .find((agent) => agents.has(agent.agent_id));
       return next
-        ? {
-            context: { kind: "agent", agent_id: next.agent_id },
-            activity: "agent",
-            changed: true,
-          }
+        ? { context: { kind: "agent", agent_id: next.agent_id }, changed: true }
         : {
             context: { kind: "workspace", workspace_id: owner.workspace_id },
-            activity: "editor",
             changed: true,
           };
     }
@@ -950,24 +963,20 @@ export function stateFromSnapshot(
         profile_id: agent.profileId,
         profile_kind: agent.profileKind,
         profile_display_name: agent.profileDisplayName,
+        profile_command: agent.profile.command,
         profile_args: [...agent.profile.args],
         profile_env: Object.fromEntries(agent.profile.env),
         ordinal: agent.ordinal,
         temporary_name: agent.displayName,
         status: agent.status,
+        unread: agent.unread,
         runtime_health: agent.runtimeHealth,
         control_state: controlStateTo(agent.controlState),
       })),
     })),
-    navigation: {
-      context: contextRecord(snapshot.selection.context),
-      activity: snapshot.selection.activity,
-    },
-    sidebar: {
-      width: snapshot.sidebar.width,
-      visible: snapshot.sidebar.visible,
-      expanded_workspace_ids: [...snapshot.sidebar.expandedWorkspaceIds],
-    },
+    navigation: { context: contextRecord(snapshot.selection.context) },
+    sidebar: { width: snapshot.sidebar.width },
+    split: { ratio: snapshot.splitRatio },
   };
   validateState(state);
   return state;
@@ -1000,6 +1009,7 @@ export function applySnapshot(
     workspaces: projected.workspaces,
     navigation: projected.navigation,
     sidebar: projected.sidebar,
+    split: projected.split,
   };
   validateState(next);
   return next;
@@ -1149,6 +1159,7 @@ function decodeState(
     navigation:
       (object["navigation"] as NavigationState | undefined) ?? fresh.navigation,
     sidebar: (object["sidebar"] as SidebarState | undefined) ?? fresh.sidebar,
+    split: (object["split"] as SplitState | undefined) ?? fresh.split,
     window: (object["window"] as WindowState | undefined) ?? fresh.window,
     tmux: (object["tmux"] as TmuxState | undefined) ?? fresh.tmux,
     shutdown:

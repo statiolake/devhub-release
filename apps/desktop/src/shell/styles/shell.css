@@ -1,9 +1,11 @@
 /*
  * DevHub App Shell.
  *
- * The shell is native chrome around provider-owned Surfaces: a unified
- * titlebar, a source-list Sidebar, and one Surface viewport. Everything here
- * follows the viewer's system appearance through the tokens in tokens.css.
+ * The shell is native chrome around provider-owned Surfaces: a source-list
+ * Sidebar and, beside it, the content area. There is no titlebar — the
+ * workbench spans the content area's full height and the Sidebar is what the
+ * window is dragged by. Everything here follows the active colour theme
+ * through the tokens in tokens.css.
  */
 
 /* ---------------------------------------------------------------- layout */
@@ -17,9 +19,8 @@
   background: transparent;
 }
 
-/* The Sidebar spans the full height of the window and the titlebar belongs to
-   the content column beside it, the way Finder and Mail are laid out: the
-   window buttons sit on the navigation pane, not above it. */
+/* The Sidebar spans the full height of the window, and the content area beside
+   it spans it too: there is no band above either of them. */
 .app-shell-content {
   display: flex;
   overflow: hidden;
@@ -27,89 +28,17 @@
   min-height: 0;
 }
 
-.workbench {
+/* --------------------------------------------------- the sidebar's header */
+
+/* The strip the window is dragged by. Exactly the traffic lights' band height
+   and inset past the lights, so the row the lights sit in stays theirs alone.
+   It carries no control: the Sidebar is always the pane. */
+.sidebar-header {
   display: flex;
-  overflow: hidden;
-  flex: 1;
-  flex-direction: column;
-  min-width: 0;
-  min-height: 0;
-}
-
-/* -------------------------------------------------------------- titlebar */
-
-.titlebar {
-  display: grid;
   flex: 0 0 var(--titlebar-height);
   align-items: center;
+  padding: 0 var(--space-2) 0 var(--traffic-light-inset);
   height: var(--titlebar-height);
-  padding: 0 var(--space-3);
-  border-bottom: 1px solid var(--line-strong);
-  background: transparent;
-  grid-template-columns: 1fr auto 1fr;
-}
-
-/* The window buttons are over the Sidebar now, so the content titlebar has
-   nothing to reserve; the leading cell only balances the centred control. */
-.titlebar-leading {
-  min-width: 0;
-  height: 100%;
-}
-
-/* The Sidebar's own titlebar strip: same height as the content titlebar so
-   the two read as one band, and wide enough to clear the window buttons. */
-.sidebar-titlebar {
-  flex: 0 0 var(--titlebar-height);
-  min-width: var(--traffic-light-inset);
-  height: var(--titlebar-height);
-}
-
-.titlebar-trailing {
-  display: flex;
-  overflow: hidden;
-  height: 100%;
-  align-items: center;
-  justify-content: flex-end;
-}
-
-/* A segmented control, not a row of pills: one track, one selected segment. */
-.activity-segments {
-  display: flex;
-  padding: 2px;
-  border: 1px solid var(--line);
-  border-radius: 7px;
-  background: var(--sunken);
-  gap: 2px;
-}
-
-.activity-segment {
-  min-width: 84px;
-  height: 24px;
-  padding: 0 var(--space-3);
-  border: 0;
-  border-radius: 5px;
-  background: transparent;
-  color: var(--secondary);
-  font-size: 12px;
-  transition: background-color 120ms ease;
-}
-
-.activity-segment:hover:not(:disabled):not([aria-pressed="true"]) {
-  background: var(--wash);
-  color: var(--primary);
-}
-
-.activity-segment[aria-pressed="true"] {
-  background: var(--raised);
-  box-shadow: var(--shadow-raised);
-  color: var(--primary);
-  font-weight: 590;
-}
-
-.activity-segment:disabled {
-  background: transparent;
-  box-shadow: none;
-  color: var(--disabled-ink);
 }
 
 /* --------------------------------------------------------------- sidebar */
@@ -126,18 +55,16 @@
   background: transparent;
 }
 
-/* The Sidebar and titlebar are the only panes that reveal the window's
+/* The Sidebar is the only pane that reveals the window's
    material; the Surface paints itself opaquely over it. When there is no
    material to reveal — Reduce Transparency, or a window that could not take
    one — the same chrome has to be painted by CSS instead. */
 @media (prefers-reduced-transparency: reduce) {
-  .titlebar,
   .sidebar {
     background: var(--chrome);
   }
 }
 
-:root[data-window-material="none"] .titlebar,
 :root[data-window-material="none"] .sidebar {
   background: var(--chrome);
 }
@@ -146,7 +73,8 @@
   overflow-x: hidden;
   overflow-y: auto;
   flex: 1;
-  padding: var(--space-2) var(--space-2) var(--space-4);
+  padding: var(--sidebar-scroll-inset) var(--sidebar-scroll-inset)
+    var(--space-4);
 }
 
 /* The heading is a band of the same height as a row, so the run of text down
@@ -159,10 +87,10 @@
   justify-content: space-between;
   padding: 0 2px 0
     calc(
-      var(--sidebar-disclosure-width) +
+      var(--sidebar-rail-width) +
         (var(--sidebar-glyph-width) - var(--sidebar-glyph-ink)) / 2
     );
-  margin-top: var(--space-3);
+  margin-top: var(--sidebar-section-gap);
   color: var(--tertiary);
 }
 
@@ -187,10 +115,10 @@
 /* Rows are a single line with fixed leading columns, so no row can push the
    Sidebar into horizontal overflow regardless of label or path length.
  *
- * A row is a `div` when it has children to disclose and a `button` when it
- * does not, and the user agent pads a button by `1px 6px` while leaving a div
- * alone. Left unstated, that inset shifts a whole row — glyph and label
- * together — off the rail the other rows sit on. */
+ * A Workspace row is a `div` and the Scratch row is a `button`, and the user
+ * agent pads a button by `1px 6px` while leaving a div alone. Left unstated,
+ * that inset shifts a whole row — glyph and label together — off the rail the
+ * other rows sit on. */
 .sidebar-row {
   position: relative;
   display: flex;
@@ -247,36 +175,14 @@
   text-align: left;
 }
 
-.disclosure-button,
-.disclosure-spacer {
+/* The leading rail every row reserves before its glyph. It carries nothing:
+   a Workspace is always open, so there is no disclosure to put in it, and the
+   rail is what keeps the glyph column off the Sidebar's edge. */
+.row-rail {
   display: flex;
-  width: var(--sidebar-disclosure-width);
+  width: var(--sidebar-rail-width);
   height: 100%;
-  flex: 0 0 var(--sidebar-disclosure-width);
-  align-items: center;
-  justify-content: center;
-  padding: 0;
-  border: 0;
-  background: transparent;
-}
-
-.disclosure-button svg {
-  width: 10px;
-  height: 10px;
-  fill: none;
-  stroke: var(--tertiary);
-  stroke-linecap: round;
-  stroke-linejoin: round;
-  stroke-width: 1.6;
-  transition: transform 120ms ease;
-}
-
-.disclosure-button[aria-expanded="true"] svg {
-  transform: rotate(90deg);
-}
-
-.disclosure-button:hover svg {
-  stroke: var(--primary);
+  flex: 0 0 var(--sidebar-rail-width);
 }
 
 .row-glyph {
@@ -285,6 +191,8 @@
   flex: 0 0 var(--sidebar-glyph-width);
   align-items: center;
   justify-content: center;
+  /* Level with the label, not with the label's box — see the token. */
+  transform: translateY(var(--sidebar-glyph-optical-shift));
 }
 
 .row-glyph svg {
@@ -302,10 +210,6 @@
 
 .workspace-row .row-glyph svg {
   fill: color-mix(in srgb, var(--accent) 18%, transparent);
-}
-
-.agent-row .row-glyph svg {
-  fill: none;
 }
 
 .row-label {
@@ -341,14 +245,14 @@
   flex: 1 1 auto;
 }
 
-/* Keep the status dot clear of the label and of the trailing actions. */
-.sidebar-context-button .status-mark {
-  margin-left: var(--space-1);
-}
-
-/* Agents sit one indent level in from their Workspace row. */
+/* Agents sit one indent level in from their Workspace row: the rail and the
+   glyph column their Workspace's folder occupies, so the Agent's own mark
+   starts where its parent's label does. Derived rather than measured, so it
+   follows the glyph column at either density. */
 .agent-row .sidebar-context-button {
-  padding-left: 34px;
+  padding-left: calc(
+    var(--sidebar-rail-width) + var(--sidebar-glyph-width) + var(--space-1)
+  );
 }
 
 .workspace-row[data-state="unavailable"] .row-label,
@@ -480,41 +384,78 @@ body.is-resizing-sidebar {
 
 /* ---------------------------------------------------------- status marks */
 
+/* The mark occupies the row's leading glyph column, so an Agent's status and a
+   Workspace's folder sit on one left edge and the rows still line up. */
 .status-mark {
-  display: inline-flex;
-  flex: 0 0 auto;
+  display: flex;
+  width: var(--sidebar-glyph-width);
+  flex: 0 0 var(--sidebar-glyph-width);
   align-items: center;
-  gap: var(--space-1);
+  justify-content: center;
+  color: var(--status-idle);
+  /* The same drop the folder glyph takes: an Agent's status mark is a row's
+     leading glyph, and it sits level with the Agent's name for the same
+     reason. Carried here rather than on `.status-glyph`, which is the element
+     the working status spins — a transform there would be overwritten by the
+     animation on every frame. */
+  transform: translateY(var(--sidebar-glyph-optical-shift));
+}
+
+/* Codicon outlines are filled shapes on a 16-unit box; they carry their whole
+   silhouette in the path, so shape survives greyscale, Increase Contrast and a
+   colour-blind reader and the colour is the second telling, never the only
+   one. */
+.status-glyph {
+  display: block;
+  width: var(--sidebar-glyph-ink);
+  height: var(--sidebar-glyph-ink);
+  fill: currentcolor;
+  stroke: none;
+  transform-origin: 50% 50%;
+}
+
+.status-mark-working {
+  color: var(--status-working);
+}
+
+.status-mark-waiting {
+  color: var(--status-waiting);
+}
+
+.status-mark-idle {
+  color: var(--status-idle);
+}
+
+.status-mark-error {
+  color: var(--status-error);
+}
+
+/*
+ * No detector for this Agent's kind. It is a permanent answer, not a pending
+ * one, so it takes the row's secondary ink rather than a status colour: the
+ * mark is legible, and it is visibly not one of the four verdicts.
+ */
+.status-mark-unknown {
   color: var(--secondary);
-  font-size: 11px;
 }
 
-.status-mark > span:first-child {
-  width: 7px;
-  height: 7px;
-  border-radius: 50%;
-  background: var(--tertiary);
+/* Working is the one status that is going somewhere, so it is the one that
+   moves — the codicon `loading` arc turning, the way VS Code turns it, and
+   not at all for a reader who asked for less motion. */
+.status-mark-working .status-glyph {
+  animation: status-spin 1.5s linear infinite;
 }
 
-.status-mark-working > span:first-child {
-  background: var(--working);
+@keyframes status-spin {
+  100% {
+    transform: rotate(360deg);
+  }
 }
 
-.status-mark-waiting > span:first-child {
-  background: var(--waiting);
-}
-
-.status-mark-error > span:first-child {
-  background: var(--danger);
-}
-
-.status-mark-compact .status-mark-label {
-  position: absolute;
-  overflow: hidden;
-  width: 1px;
-  height: 1px;
-  clip-path: inset(50%);
-  white-space: nowrap;
+@media (prefers-reduced-motion: reduce) {
+  .status-mark-working .status-glyph {
+    animation: none;
+  }
 }
 
 /* --------------------------------------------------------------- surface */
@@ -527,7 +468,84 @@ body.is-resizing-sidebar {
   min-height: 0;
   flex: 1;
   flex-direction: column;
+  /* The content area is the workbench's ground. It used to be whichever of
+     three surfaces was selected, set per activity from the page; there is one
+     surface here now and `--surface` already carries the editor background out
+     of the theme's window splash. An Agent's pane paints its own terminal
+     ground inside itself, which is why it needs nothing from here. */
   background: var(--surface);
+}
+
+/* ----------------------------------------------------------------- panes */
+
+.surface-panes {
+  display: flex;
+  overflow: hidden;
+  flex: 1;
+  min-width: 0;
+  min-height: 0;
+}
+
+/* The hole. It draws nothing at all when a workbench is in it — main lays the
+   native view over exactly this rectangle — and its states when there is not.
+   `min-width: 0` because a flex item's automatic minimum would otherwise stop
+   the divider short of the ratio the person dragged to. */
+.workbench-hole {
+  position: relative;
+  display: flex;
+  overflow: hidden;
+  flex: 1;
+  flex-direction: column;
+  min-width: 0;
+  min-height: 0;
+}
+
+/* The seam. Its own element between the two panes, never on top of either: the
+   workbench is a native view and paints over anything in the page that
+   overlaps it. Wider to the pointer than to the eye, the way a Mac's split
+   handles are — a hairline you have to hit exactly is a hairline you miss. */
+.split-divider {
+  position: relative;
+  width: 1px;
+  flex: 0 0 1px;
+  background: var(--line-strong);
+  cursor: col-resize;
+}
+
+.split-divider::after {
+  position: absolute;
+  content: "";
+  inset: 0 -3px;
+}
+
+.split-divider:hover,
+.split-divider.is-dragging,
+.split-divider:focus-visible {
+  background: var(--accent);
+  outline: none;
+}
+
+/* The Agent's pane. It carries the terminal's own ground, set from the same
+   palette the emulator inside it is drawn with, so the pane and its cells are
+   one colour by construction. */
+.agent-pane[hidden] {
+  display: none;
+}
+
+.agent-pane {
+  position: relative;
+  display: flex;
+  overflow: hidden;
+  flex: 1;
+  flex-direction: column;
+  min-width: 0;
+  min-height: 0;
+  background: var(--terminal-background, var(--surface));
+}
+
+body.is-resizing-split {
+  cursor: col-resize;
+  user-select: none;
 }
 
 /* Surface states follow the shape of a macOS alert: a short declarative
@@ -758,12 +776,6 @@ body.is-resizing-sidebar {
   flex: 1;
 }
 
-/* The terminal owns its own background; give it the whole viewport. */
-.surface[data-surface-state="terminal"],
-.surface[data-surface-state="agent"] {
-  background: var(--sunken);
-}
-
 /* --------------------------------------------------------------- buttons */
 
 /* Native control height, with enough padding that the hit target stays
@@ -953,81 +965,141 @@ body.is-resizing-sidebar {
 
 /* -------------------------------------------------------------- terminal */
 
-/* The margin lives here, on the parent of the box the fit addon measures, so
-   the grid is computed against an already-inset area rather than relying on
-   the addon to notice padding. An absolutely positioned state still covers the
-   whole pane, because its containing block is this element's padding box. */
-.terminal-surface-shell {
-  position: relative;
-  display: flex;
-  overflow: hidden;
-  width: 100%;
-  height: 100%;
-  flex: 1;
-  flex-direction: column;
-  min-height: 0;
-  padding: var(--terminal-margin, 4px);
-  background: var(--terminal-background, var(--surface));
-}
-
-/* The emulator can only draw whole cells, so the grid almost never divides the
-   pane exactly. `.xterm` has no size of its own — its one in-flow child is the
-   cell grid — so as a flex item it shrinks to exactly what was drawn and
-   centres, leaving the remainder split evenly around it. The addon still
-   measures this host, which keeps its full size, so nothing feeds back. */
-.terminal-surface {
-  position: relative;
-  display: flex;
-  overflow: hidden;
-  width: 100%;
-  height: 100%;
-  flex: 1;
-  align-items: center;
-  justify-content: center;
-  min-height: 0;
-  background: var(--terminal-background, var(--surface));
-}
-
-/* That remainder has to read as part of the terminal, so the emulator's own
-   layers stay transparent and the host carries the background. */
-.terminal-surface .xterm,
-.terminal-surface .xterm-viewport {
-  background: transparent;
-}
-
-.terminal-surface-title {
-  position: absolute;
-  overflow: hidden;
-  width: 1px;
-  height: 1px;
-  clip-path: inset(50%);
-}
-
-/* The provider owns the canvas, so a state has to sit over it rather than
-   beside it, and cover the dead terminal instead of floating on top of it. */
-.terminal-surface-shell > .surface-state {
-  position: absolute;
-  z-index: 3;
-  background: var(--surface);
-  inset: 0;
-}
+/* A terminal surface's own rules live with the terminal surface, in
+   `terminal/terminal.css`. A second copy lived here and drifted: it still
+   centred the cell grid after the surface had stopped, and its state overlay
+   named a class (`.surface-state`) that no element has carried for some time.
+   Two answers to "how is the grid placed" is one answer too many. */
 
 /* --------------------------------------------------------- window dragging */
 
-/* The Tauri build marked the draggable chrome with `data-tauri-drag-region`.
-   Electron's equivalent is a CSS property, so the same three strips say it
-   here instead — and every control inside them has to opt back out, because a
-   draggable region swallows the clicks that land on it. */
-.titlebar,
-.titlebar-leading,
-.titlebar-trailing,
-.sidebar-titlebar {
+/* With the titlebar gone the Sidebar is the handle: the whole pane is a drag
+   region, and every part of it that does something opts back out.
+
+   The opt-out list is written as "anything interactive" rather than as a list
+   of the classes that exist today, because a draggable region swallows the
+   clicks that land on it — so a control added later that is not on the list
+   would be a control nobody can press, and it would look like a bug in the
+   control rather than in this rule. What is left draggable is what is left
+   over: the header strip, the padding, the section heading's dead space, and
+   the empty room below the rows. */
+.sidebar {
   -webkit-app-region: drag;
 }
 
-.titlebar button,
-.titlebar input,
-.titlebar a,
-.sidebar-titlebar button {
+.sidebar button,
+.sidebar a,
+.sidebar input,
+.sidebar [role="separator"],
+.sidebar [role="menu"],
+.sidebar [tabindex]:not([tabindex="-1"]),
+/* The whole row, not only the buttons in it: a row answers a right-click with
+   its context menu, and that gesture starts on the row's own background. */
+.sidebar-row {
   -webkit-app-region: no-drag;
+}
+
+/* ------------------------------------------------- unread, and the attention */
+
+/*
+ * An Agent asked for you and you have not been.
+ *
+ * A small filled disc trailing the label, in the same blue as the `waiting`
+ * status mark, because it is the same fact one step later: the status says the
+ * Agent is asking now, the dot says it asked and is still owed an answer. Two
+ * marks rather than one, because an Agent can be idle and unread — it asked,
+ * you never came, and it moved on — and that is exactly the case a single mark
+ * would lose.
+ */
+.row-unread {
+  flex: none;
+  width: 6px;
+  height: 6px;
+  margin-inline-start: auto;
+  border-radius: 50%;
+  background: var(--status-waiting);
+}
+
+.agent-row.is-unread .row-label {
+  font-weight: 600;
+}
+
+/*
+ * The window says "over here" with its own edge, not with a banner.
+ *
+ * A one-pixel inset ring that breathes: at rest it is invisible, at its peak it
+ * is a faint tint of the same blue. It is drawn over everything, including a
+ * workbench view, because a native view paints outside the DOM and an overlay
+ * that sat under it would be hidden exactly when there is something to say.
+ */
+.attention-glow {
+  position: fixed;
+  inset: 0;
+  z-index: 40;
+  pointer-events: none;
+  border-radius: inherit;
+  opacity: 0;
+  box-shadow: inset 0 0 0 1.5px var(--status-waiting);
+}
+
+.app-shell[data-attention="true"] .attention-glow {
+  animation: attention-breathe 2.4s ease-in-out infinite;
+}
+
+@keyframes attention-breathe {
+  0%,
+  100% {
+    opacity: 0.15;
+  }
+  50% {
+    opacity: 0.55;
+  }
+}
+
+/*
+ * Reduce Motion turns the pulse into a steady edge rather than into nothing.
+ * The point of the affordance is that something is waiting; removing the
+ * animation must not remove the message.
+ */
+@media (prefers-reduced-motion: reduce) {
+  .app-shell[data-attention="true"] .attention-glow {
+    animation: none;
+    opacity: 0.4;
+  }
+}
+
+/* ------------------------------------------------------------- row menu */
+
+.row-menu {
+  position: fixed;
+  z-index: 60;
+  min-width: 180px;
+  padding: 4px;
+  border: 1px solid var(--line);
+  border-radius: 6px;
+  background: var(--surface);
+  box-shadow: 0 8px 24px rgb(0 0 0 / 24%);
+  display: flex;
+  flex-direction: column;
+}
+
+.row-menu:focus {
+  outline: none;
+}
+
+.row-menu-item {
+  appearance: none;
+  border: 0;
+  background: transparent;
+  color: inherit;
+  font: inherit;
+  text-align: start;
+  padding: 4px 10px;
+  border-radius: 4px;
+  cursor: default;
+}
+
+.row-menu-item:hover,
+.row-menu-item:focus-visible {
+  background: var(--selection);
 }

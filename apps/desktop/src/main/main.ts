@@ -2,10 +2,10 @@
  *  DevHub's copy of VS Code's outer bootstrap.
  *
  *  Upstream: vscode/src/main.ts
- *  Pinned at: microsoft/vscode 987c9597516278c9fcf10d963a0592ce1384ab93 (tag 1.121.0)
+ *  Pinned at: microsoft/vscode 8a7abeba6e03ea3af87bfbce9a1b7e48fed567b8 (tag 1.129.1)
  *
  *  This is the file Electron runs (apps/desktop/package.json "main"). It exists
- *  to substitute three things and nothing else. Keep it as close to upstream as
+ *  to substitute the things below and nothing else. Keep it as close to upstream as
  *  possible; a VS Code bump re-applies exactly this list:
  *
  *    1. `./shimEntry.js` is imported first, before anything else — including
@@ -18,6 +18,10 @@
  *       DevHub's own resource, on a scheme DevHub owns and serves.
  *    4. The final dynamic import of VS Code's `CodeMain` loads DevHub's copy
  *       (./codeMain.js) instead.
+ *    5. `app.setName('DevHub')`. In development Electron guesses an app's name
+ *       from package.json, so without this it calls DevHub "@devhub/desktop".
+ *    6. `migrateUserDataDirectory` runs the moment the user-data path is
+ *       resolved, before anything derives a path from it. See its own file.
  *
  *  Everything else is upstream, including the copyright below.
  *--------------------------------------------------------------------------------------------*/
@@ -47,6 +51,7 @@ import { getUNCHost, addUNCHostToAllowlist } from 'code-oss-dev/out/vs/base/node
 import { INLSConfiguration } from 'code-oss-dev/out/vs/nls.js';
 import { NativeParsedArgs } from 'code-oss-dev/out/vs/platform/environment/common/argv.js';
 import { createRequire } from 'node:module';
+import { migrateUserDataDirectory } from './userDataMigration.js';
 
 /**
  * VS Code resolves its NLS bundles relative to the file that asks for them.
@@ -90,12 +95,24 @@ if (args['sandbox'] &&
 
 // Set userData path before app 'ready' event
 const userDataPath = getUserDataPath(args, product.nameShort ?? 'code-oss-dev');
+migrateUserDataDirectory(userDataPath);
 if (process.platform === 'win32') {
 	const userDataUNCHost = getUNCHost(userDataPath);
 	if (userDataUNCHost) {
 		addUNCHostToAllowlist(userDataUNCHost); // enables to use UNC paths in userDataPath
 	}
 }
+// DevHub is not "@devhub/desktop", which is what Electron calls an app whose
+// name it has to guess from package.json. Set before `setPath` below so nothing
+// derived from the name can be computed from the wrong one.
+//
+// This does *not* rename the application on macOS. The menu bar, the Dock tile,
+// Mission Control and the window switcher all read the running bundle's
+// Info.plist, and in development the bundle is VS Code's own Electron — so they
+// say "Code - OSS" no matter what this call does. Only shipping DevHub in a
+// bundle of its own changes that.
+app.setName('DevHub');
+
 app.setPath('userData', userDataPath);
 
 // Resolve code cache path
@@ -136,6 +153,14 @@ protocol.registerSchemesAsPrivileged([
 	{
 		scheme: 'vscode-file',
 		privileges: { secure: true, standard: true, supportFetchAPI: true, corsEnabled: true, codeCache: true }
+	},
+	{
+		scheme: 'vscode-remote-resource',
+		privileges: { secure: true, supportFetchAPI: true, corsEnabled: true }
+	},
+	{
+		scheme: 'vscode-managed-remote-resource',
+		privileges: { secure: true, supportFetchAPI: true, corsEnabled: true }
 	},
 	// DevHub: the App Shell page's own scheme. It is not VS Code's, and it is
 	// served from one directory only (shell/shellPageProtocol.ts).
@@ -365,8 +390,9 @@ function configureCommandlineSwitchesSync(cliArgs: NativeParsedArgs) {
 	// `DocumentPolicyIncludeJSCallStacksInCrashReports` - https://www.electronjs.org/docs/latest/api/web-frame-main#framecollectjavascriptcallstack-experimental
 	// `EarlyEstablishGpuChannel` - Refs https://issues.chromium.org/issues/40208065
 	// `EstablishGpuChannelAsync` - Refs https://issues.chromium.org/issues/40208065
+	// `GlobalShortcutsPortal` - Enables Electron's `globalShortcut` (system-wide keybindings) on Linux Wayland via the XDG global shortcuts portal (no-op elsewhere)
 	const featuresToEnable =
-		`NetAdapterMaxBufSizeFeature:NetAdapterMaxBufSize/8192,DocumentPolicyIncludeJSCallStacksInCrashReports,EarlyEstablishGpuChannel,EstablishGpuChannelAsync,${app.commandLine.getSwitchValue('enable-features')}`;
+		`NetAdapterMaxBufSizeFeature:NetAdapterMaxBufSize/8192,DocumentPolicyIncludeJSCallStacksInCrashReports,EarlyEstablishGpuChannel,EstablishGpuChannelAsync${process.platform === 'linux' ? ',GlobalShortcutsPortal' : ''},${app.commandLine.getSwitchValue('enable-features')}`;
 	app.commandLine.appendSwitch('enable-features', featuresToEnable);
 
 	// Following features are disabled from the runtime:
@@ -590,18 +616,6 @@ function getJSFlags(cliArgs: NativeParsedArgs, argvConfig: IArgvConfig): string 
 	// Add JS flags from runtime arguments (argv.json)
 	if (typeof argvConfig['js-flags'] === 'string' && argvConfig['js-flags']) {
 		jsFlags.push(argvConfig['js-flags']);
-	}
-
-	if (process.platform === 'linux') {
-		// Fix cppgc crash on Linux with 16KB page size.
-		// Refs https://issues.chromium.org/issues/378017037
-		// The fix from https://github.com/electron/electron/commit/6c5b2ef55e08dc0bede02384747549c1eadac0eb
-		// only affects non-renderer process.
-		// The following will ensure that the flag will be
-		// applied to the renderer process as well.
-		// TODO(deepak1556): Remove this once we update to
-		// Chromium >= 134.
-		jsFlags.push('--nodecommit_pooled_pages');
 	}
 
 	return jsFlags.length > 0 ? jsFlags.join(' ') : null;

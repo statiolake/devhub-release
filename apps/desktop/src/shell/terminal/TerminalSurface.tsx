@@ -1,10 +1,10 @@
 import { useEffect, useMemo, useRef, useState } from "react";
 import "./terminal.css";
+import { useColorScheme } from "../appearance";
 import { Failure, Waiting } from "../components/shell/SurfaceState";
 import { openXtermSession, type XtermSession } from "../surfaces/xtermSession";
 import {
   activePalette,
-  prefersDark,
   terminalSurfaceStyle,
   type TerminalAppearance,
 } from "./theme";
@@ -21,6 +21,7 @@ import {
 import {
   MAX_TARGET_GENERATION,
   TERMINAL_PROTOCOL_VERSION,
+  TerminalFailure,
   TerminalFrameDecoder,
   type StartedFrame,
   type TerminalFrame,
@@ -130,19 +131,13 @@ export function TerminalSurface({
   clientRef.current = boundClient;
   hiddenRef.current = hidden;
 
-  // The palette follows the system appearance rather than a saved choice, so
-  // it changes without the snapshot changing. Both schemes are already here.
-  const [dark, setDark] = useState(() => prefersDark());
-  useEffect(() => {
-    const query = window.matchMedia?.("(prefers-color-scheme: dark)");
-    if (!query) return undefined;
-    const onChange = (event: MediaQueryListEvent) => setDark(event.matches);
-    query.addEventListener("change", onChange);
-    setDark(query.matches);
-    return () => query.removeEventListener("change", onChange);
-  }, []);
+  // The palette follows the page's scheme rather than a saved choice, so it
+  // changes without the snapshot changing. Both schemes are already here, and
+  // the scheme is the document's one answer — the viewport picks the ground
+  // around this pane from the same palette, and the two have to match.
+  const scheme = useColorScheme();
 
-  const palette = activePalette(appearance, dark);
+  const palette = activePalette(appearance, scheme === "dark");
   const paletteRef = useRef(palette);
   paletteRef.current = palette;
   useEffect(() => {
@@ -290,7 +285,9 @@ export function TerminalSurface({
               .catch((ackError: unknown) => fail(serial, ackError));
           });
         } else if (frame.type === "error") {
-          throw new Error(frame.error.summary);
+          throw new TerminalFailure(frame.error.code, {
+            summary: frame.error.summary,
+          });
         } else if (frame.type === "exited") {
           setConnection("disconnected");
           setError("The terminal session disconnected. Retry to reconnect.");
@@ -320,7 +317,9 @@ export function TerminalSurface({
           }
           if (!returnedReceipt) {
             if (frame.type === "error") {
-              throw new Error(frame.error.summary);
+              throw new TerminalFailure(frame.error.code, {
+                summary: frame.error.summary,
+              });
             }
             if (
               bufferedFrames.length >= MAX_HANDSHAKE_BUFFER_FRAMES ||

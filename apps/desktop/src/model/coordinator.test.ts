@@ -27,7 +27,12 @@ import {
 const WS_A = workspaceId("550e8400-e29b-41d4-a716-446655440000");
 const AG_A = agentId("550e8400-e29b-41d4-a716-4466554400a0");
 const CONFIRM = confirmationId("550e8400-e29b-41d4-a716-4466554400c0");
-const codex = AgentProfile.create(agentProfileId("codex"), "Codex", "codex");
+const codex = AgentProfile.create(
+  agentProfileId("codex"),
+  "Codex",
+  "codex",
+  "codex",
+);
 
 /**
  * A test driver that plays the adapter's part: it collects the effects the
@@ -420,7 +425,6 @@ describe("launching an agent", () => {
     ]);
     expect(snapshot.selection).toEqual({
       context: { kind: "agent", agentId: AG_A },
-      activity: "agent",
     });
   });
 
@@ -592,5 +596,81 @@ describe("retrying a failed close", () => {
     driver.dispatch({ type: "retry_close_workspace", workspaceId: WS_A });
     driver.settle();
     expect(driver.coordinator.snapshot().workspaces).toHaveLength(0);
+  });
+});
+
+describe("reconciling agents", () => {
+  function withAgent(): Driver {
+    const driver = new Driver();
+    driver.openFolder("/dev/project");
+    driver.dispatch({
+      type: "create_agent",
+      workspaceId: WS_A,
+      profileId: agentProfileId("codex"),
+    });
+    driver.settle();
+    return driver;
+  }
+
+  it("asks the provider about every agent at once", () => {
+    const driver = withAgent();
+    driver.dispatch({ type: "reconcile_agents" });
+    expect(driver.drainEffects().map((effect) => effect.kind)).toEqual([
+      "reconcile_agents",
+    ]);
+  });
+
+  function reconcileToken(driver: Driver): OperationToken {
+    driver.dispatch({ type: "reconcile_agents" });
+    const effect = driver.drainEffects()[0];
+    if (effect.kind !== "reconcile_agents") {
+      throw new Error("the coordinator did not ask for a reconcile");
+    }
+    return effect.token;
+  }
+
+  it("projects what the provider reported onto the rows", () => {
+    const driver = withAgent();
+    const token = reconcileToken(driver);
+    driver.accept({
+      type: "agents_reconciled",
+      token,
+      reconciliation: {
+        observations: [
+          { agentId: AG_A, status: "working", runtimeHealth: "healthy" },
+        ],
+        exited: [],
+      },
+    });
+    const agent = driver.coordinator.snapshot().workspaces[0].agents[0];
+    expect(agent.status).toBe("working");
+    expect(agent.runtimeHealth).toBe("healthy");
+  });
+
+  it("takes the row away when the provider says the agent is gone", () => {
+    const driver = withAgent();
+    const token = reconcileToken(driver);
+    driver.accept({
+      type: "agents_reconciled",
+      token,
+      reconciliation: { observations: [], exited: [AG_A] },
+    });
+    expect(driver.coordinator.snapshot().workspaces[0].agents).toHaveLength(0);
+  });
+
+  it("announces a round it superseded, so nothing waits on the answer", () => {
+    const driver = withAgent();
+    const superseded = reconcileToken(driver);
+    driver.dispatch({ type: "reconcile_agents" });
+    const events = driver.coordinator
+      .subscribeFrom(0)
+      .events.map(({ event }) => event);
+    expect(
+      events.some(
+        (event) =>
+          event.kind === "operation_completed" &&
+          event.token.operationId === superseded.operationId,
+      ),
+    ).toBe(true);
   });
 });

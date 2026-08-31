@@ -12,6 +12,7 @@ import { join } from "node:path";
 import { afterEach, describe, expect, it } from "vitest";
 import {
 	OperationDeadline,
+	isNoServerError,
 	parseLines,
 	parseOptionValue,
 	resolveExecutable,
@@ -55,6 +56,7 @@ afterEach(() => {
 function runtime(overrides: {
 	home?: string;
 	tmux?: { path: string; basename: string };
+
 	shell?: { path: string; basename: string };
 	tmuxArgs?: readonly string[];
 	socket?: string;
@@ -67,7 +69,13 @@ function runtime(overrides: {
 			home: root,
 			environment: overrides.environment ?? { PATH: "/usr/bin:/bin" },
 		},
-		tmux: overrides.tmux,
+		tmux:
+			overrides.tmux === undefined
+				? {
+						kind: "unavailable",
+						reason: "DevHub could not find 'tmux' on PATH (looked in: /usr/bin, /bin).",
+					}
+				: { kind: "resolved", value: overrides.tmux },
 		shell: overrides.shell,
 		tmuxArgs: overrides.tmuxArgs ?? [],
 		effectiveSocketName: overrides.socket ?? "devhub",
@@ -103,10 +111,15 @@ describe("session naming", () => {
 					context: "global",
 					workspaceId: "global",
 					root: first,
+					agentId: "none",
 				},
-				"global",
-				"global",
-				first,
+				{
+					sessionName: "workspace",
+					context: "global",
+					workspaceId: "global",
+					root: first,
+					agentId: "none",
+				},
 			),
 		).toBe(true);
 		expect(isRootMetadata("hex:2f746d70")).toBe(false);
@@ -116,17 +129,62 @@ describe("session naming", () => {
 });
 
 describe("ownership", () => {
+	it("owns an Agent session only when the whole marker tuple is its own", () => {
+		const agentId = "aaaaaaaa-aaaa-4aaa-8aaa-aaaaaaaaaaaa";
+		const workspaceId = "bbbbbbbb-bbbb-4bbb-8bbb-bbbbbbbbbbbb";
+		const root = "/workspaces/project";
+		const session = {
+			name: `ag-${agentId}`,
+			context: "agent",
+			workspaceId,
+			root,
+			agentId,
+		};
+		expect(isMarked(session, "/workspaces")).toBe(true);
+		// The name is the id. A session claiming to be this Agent under another
+		// name is a session DevHub did not create.
+		expect(isMarked({ ...session, name: "ag-other" }, "/workspaces")).toBe(
+			false,
+		);
+		// An Agent context with no Agent id is a half-written marker, not an
+		// Agent whose id happens to be missing.
+		expect(isMarked({ ...session, agentId: "none" }, "/workspaces")).toBe(
+			false,
+		);
+		// A workspace terminal that has picked up an Agent id is not a terminal
+		// DevHub wrote, so it is nobody's to touch.
+		expect(
+			isMarked(
+				{
+					name: `ws-${workspaceDigest(root).slice(0, 20)}`,
+					context: "workspace",
+					workspaceId,
+					root,
+					agentId,
+				},
+				"/workspaces",
+			),
+		).toBe(false);
+	});
+
 	it("never treats unknown metadata as owned", () => {
 		const session = {
 			name: "scratch",
 			context: "other",
 			workspaceId: "secret",
 			root: "/elsewhere/secret",
+			agentId: "none",
 		};
 		expect(isMarked(session, "/workspaces")).toBe(false);
-		expect(sessionMatches(session, "global", "global", "/workspaces")).toBe(
-			false,
-		);
+		expect(
+			sessionMatches(session, {
+				sessionName: "scratch",
+				context: "global",
+				workspaceId: "global",
+				root: "/workspaces",
+				agentId: "none",
+			}),
+		).toBe(false);
 	});
 
 	it("requires the whole marker triple, not just a matching name", () => {
@@ -139,6 +197,7 @@ describe("ownership", () => {
 					context: "workspace",
 					workspaceId: "aaaaaaaa-aaaa-4aaa-8aaa-aaaaaaaaaaaa",
 					root,
+					agentId: "none",
 				},
 				"/workspaces",
 			),
@@ -146,7 +205,13 @@ describe("ownership", () => {
 		// The right name with a workspace id that is not an id is not ownership.
 		expect(
 			isMarked(
-				{ name, context: "workspace", workspaceId: "not-a-uuid", root },
+				{
+					name,
+					context: "workspace",
+					workspaceId: "not-a-uuid",
+					root,
+					agentId: "none",
+				},
 				"/workspaces",
 			),
 		).toBe(false);
@@ -159,6 +224,7 @@ describe("ownership", () => {
 					context: "global",
 					workspaceId: "global",
 					root: "/elsewhere",
+					agentId: "none",
 				},
 				"/workspaces",
 			),
@@ -423,5 +489,36 @@ describe("scratch directories", () => {
 		const directory = mkdtempSync(join(SCRATCH_ROOT, "probe-"));
 		created.push(directory);
 		expect(directory.startsWith(SCRATCH_ROOT)).toBe(true);
+	});
+});
+
+describe("the absent-server classification", () => {
+	/**
+	 * Everything this does not match is read as a foreign server and refuses
+	 * the socket, so each of these sentences is one way DevHub could declare
+	 * its own tmux somebody else's.
+	 */
+	it("covers every way tmux says the server is gone", () => {
+		for (const stderr of [
+			"no server running on /tmp/tmux-501/devhub",
+			"error connecting to /tmp/tmux-501/devhub (No such file or directory)",
+			// Killing the last session ends the server; a command that overlaps
+			// that exit connects and is then told the server went away. tmux
+			// prints exactly this, and it means the same thing as the two above.
+			"server exited unexpectedly",
+		]) {
+			expect(isNoServerError(Buffer.from(`${stderr}\n`, "utf8"))).toBe(true);
+		}
+	});
+
+	it("still reads a server that answered as a server", () => {
+		for (const stderr of [
+			"",
+			"can't find session: scratch",
+			"lost server",
+			"unknown command: show-options",
+		]) {
+			expect(isNoServerError(Buffer.from(stderr, "utf8"))).toBe(false);
+		}
 	});
 });

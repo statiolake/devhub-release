@@ -1,5 +1,5 @@
 import { describe, expect, it } from "vitest";
-import { AppModel } from "./appModel.js";
+import { AppModel, SPLIT_DEFAULT_RATIO } from "./appModel.js";
 import {
   AgentProfile,
   agentId,
@@ -19,7 +19,12 @@ const WS_B = workspaceId("550e8400-e29b-41d4-a716-446655440001");
 const AG_A = agentId("550e8400-e29b-41d4-a716-4466554400a0");
 const AG_B = agentId("550e8400-e29b-41d4-a716-4466554400a1");
 
-const codex = AgentProfile.create(agentProfileId("codex"), "Codex", "codex");
+const codex = AgentProfile.create(
+  agentProfileId("codex"),
+  "Codex",
+  "codex",
+  "codex",
+);
 
 function codeOf(run: () => unknown): DomainErrorCode | undefined {
   try {
@@ -41,107 +46,102 @@ function modelWith(...roots: [ReturnType<typeof workspaceId>, string][]) {
 }
 
 describe("startup", () => {
-  it("starts on the Global context's terminal with no workspaces", () => {
+  it("starts on the Global context with no workspaces", () => {
     const snapshot = new AppModel().snapshot();
     expect(snapshot.workspaces).toHaveLength(0);
-    expect(snapshot.selection).toEqual({
-      context: { kind: "global" },
-      activity: "terminal",
-    });
+    expect(snapshot.selection).toEqual({ context: { kind: "global" } });
     expect(snapshot.revision).toBe(0);
   });
 });
 
-describe("activity resolution", () => {
-  it("offers Editor and Terminal in the Global context and never Agent", () => {
+describe("layout resolution", () => {
+  it("gives the Global context the folderless workbench, alone", () => {
     const model = new AppModel();
-    expect(model.resolveSurface({ kind: "global" }, "editor")).toEqual({
-      kind: "enabled",
-      surfaceKey: { kind: "global-editor" },
-    });
-    expect(model.resolveSurface({ kind: "global" }, "terminal")).toEqual({
-      kind: "enabled",
-      surfaceKey: { kind: "global-terminal" },
-    });
-    expect(model.resolveSurface({ kind: "global" }, "agent")).toEqual({
-      kind: "disabled",
-      reason: "global-agent-not-applicable",
+    expect(model.resolveLayout({ kind: "global" })).toEqual({
+      kind: "workbench",
+      editor: { kind: "global-editor" },
     });
   });
 
-  it("asks for an Agent selection in a Workspace, whatever its state", () => {
+  it("gives a Workspace its own workbench, alone", () => {
+    const model = modelWith([WS_A, "/dev/a"]);
+    expect(
+      model.resolveLayout({ kind: "workspace", workspaceId: WS_A }),
+    ).toEqual({
+      kind: "workbench",
+      editor: { kind: "workspace-editor", workspaceId: WS_A },
+    });
+  });
+
+  it("has nothing to show for a Workspace that is not available", () => {
     const model = modelWith([WS_A, "/dev/a"]);
     const context = { kind: "workspace", workspaceId: WS_A } as const;
-    expect(model.resolveSurface(context, "agent")).toEqual({
-      kind: "disabled",
-      reason: "workspace-agent-requires-agent-selection",
-    });
     model.markWorkspaceUnavailable(WS_A, "root_missing");
-    expect(model.resolveSurface(context, "agent")).toEqual({
-      kind: "disabled",
-      reason: "workspace-agent-requires-agent-selection",
-    });
-    expect(model.resolveSurface(context, "editor")).toEqual({
-      kind: "disabled",
-      reason: "workspace-unavailable",
-    });
-  });
-
-  it("distinguishes closing from closing-failed", () => {
-    const model = modelWith([WS_A, "/dev/a"]);
-    const context = { kind: "workspace", workspaceId: WS_A } as const;
+    expect(model.resolveLayout(context)).toEqual({ kind: "unavailable" });
+    model.markWorkspaceAvailable(WS_A);
     model.markWorkspaceClosing(WS_A, cleanupProgress(0, false, false));
-    expect(model.resolveSurface(context, "editor")).toEqual({
-      kind: "disabled",
-      reason: "workspace-closing",
-    });
+    expect(model.resolveLayout(context)).toEqual({ kind: "unavailable" });
     model.markWorkspaceClosingFailed(
       WS_A,
       "cleanup_failed",
       cleanupProgress(0, false, false),
     );
-    expect(model.resolveSurface(context, "terminal")).toEqual({
-      kind: "disabled",
-      reason: "workspace-closing-failed",
-    });
+    expect(model.resolveLayout(context)).toEqual({ kind: "unavailable" });
   });
 
-  it("keeps an Agent context's own surface enabled and borrows its workspace", () => {
+  it("splits an Agent beside its own Workspace's workbench", () => {
     const model = modelWith([WS_A, "/dev/a"]);
     model.addAgent(WS_A, AG_A, codex);
-    const context = { kind: "agent", agentId: AG_A } as const;
-    expect(model.resolveSurface(context, "agent")).toEqual({
-      kind: "enabled",
-      surfaceKey: { kind: "agent", agentId: AG_A },
-    });
-    expect(model.resolveSurface(context, "terminal")).toEqual({
-      kind: "enabled",
-      surfaceKey: { kind: "workspace-terminal", workspaceId: WS_A },
+    expect(model.resolveLayout({ kind: "agent", agentId: AG_A })).toEqual({
+      kind: "split",
+      editor: { kind: "workspace-editor", workspaceId: WS_A },
+      agent: { kind: "agent", agentId: AG_A },
     });
   });
 
-  it("refuses to select a disabled activity", () => {
+  it("shows nothing for an Agent whose Workspace went away", () => {
+    const model = modelWith([WS_A, "/dev/a"]);
+    model.addAgent(WS_A, AG_A, codex);
+    model.markWorkspaceUnavailable(WS_A, "root_missing");
+    expect(model.resolveLayout({ kind: "agent", agentId: AG_A })).toEqual({
+      kind: "unavailable",
+    });
+  });
+});
+
+describe("the split", () => {
+  it("starts where a person would put it and remembers where they moved it", () => {
     const model = new AppModel();
-    expect(
-      codeOf(() => {
-        model.selectActivity("agent");
-      }),
-    ).toBe(DomainErrorCode.ActivityDisabled);
+    expect(model.snapshot().splitRatio).toBe(SPLIT_DEFAULT_RATIO);
+    expect(model.setSplitRatio(0.7)).toBe(true);
+    expect(model.snapshot().splitRatio).toBe(0.7);
+    expect(model.setSplitRatio(0.7)).toBe(false);
+  });
+
+  it("refuses a ratio that would leave a pane with nothing in it", () => {
+    const model = new AppModel();
+    expect(codeOf(() => model.setSplitRatio(0.1))).toBe(
+      DomainErrorCode.InvalidSplitRatio,
+    );
+    expect(codeOf(() => model.setSplitRatio(0.99))).toBe(
+      DomainErrorCode.InvalidSplitRatio,
+    );
   });
 });
 
 describe("selection", () => {
-  it("lands each context on its own default activity", () => {
+  it("is the context and nothing else, and a new Agent takes it", () => {
     const model = modelWith([WS_A, "/dev/a"]);
     model.selectContext({ kind: "workspace", workspaceId: WS_A });
-    expect(model.selection.activity).toBe("editor");
+    expect(model.selection).toEqual({
+      context: { kind: "workspace", workspaceId: WS_A },
+    });
     model.addAgent(WS_A, AG_A, codex);
     expect(model.selection).toEqual({
       context: { kind: "agent", agentId: AG_A },
-      activity: "agent",
     });
     model.selectContext({ kind: "global" });
-    expect(model.selection.activity).toBe("terminal");
+    expect(model.selection).toEqual({ context: { kind: "global" } });
   });
 
   it("falls to the next agent, then the workspace, when one exits", () => {
@@ -152,12 +152,10 @@ describe("selection", () => {
     model.agentExited(AG_A);
     expect(model.selection).toEqual({
       context: { kind: "agent", agentId: AG_B },
-      activity: "agent",
     });
     model.agentExited(AG_B);
     expect(model.selection).toEqual({
       context: { kind: "workspace", workspaceId: WS_A },
-      activity: "editor",
     });
   });
 });
@@ -190,21 +188,6 @@ describe("labels", () => {
   });
 });
 
-describe("aggregate status", () => {
-  it("reports the most urgent agent status", () => {
-    const model = modelWith([WS_A, "/dev/a"]);
-    model.addAgent(WS_A, AG_A, codex);
-    model.addAgent(WS_A, AG_B, codex);
-    expect(model.snapshot().workspaces[0].aggregateStatus).toBe("idle");
-    model.setAgentStatus(AG_A, "working");
-    expect(model.snapshot().workspaces[0].aggregateStatus).toBe("working");
-    model.setAgentStatus(AG_B, "waiting");
-    expect(model.snapshot().workspaces[0].aggregateStatus).toBe("waiting");
-    model.setAgentStatus(AG_A, "error");
-    expect(model.snapshot().workspaces[0].aggregateStatus).toBe("error");
-  });
-});
-
 describe("revisions", () => {
   it("bumps only when something actually changed", () => {
     const model = modelWith([WS_A, "/dev/a"]);
@@ -227,14 +210,14 @@ describe("sidebar", () => {
     expect(model.snapshot().sidebar.width).toBe(300);
   });
 
-  it("only expands a workspace that has agents", () => {
+  it("keeps a workspace's agents in the projection, always", () => {
     const model = modelWith([WS_A, "/dev/a"]);
-    expect(model.setWorkspaceDisclosure(WS_A, true)).toBe(false);
     model.addAgent(WS_A, AG_A, codex);
-    expect(model.setWorkspaceDisclosure(WS_A, true)).toBe(true);
-    expect(model.snapshot().sidebar.expandedWorkspaceIds).toEqual([WS_A]);
+    expect(model.snapshot().workspaces[0].agents.map((a) => a.id)).toEqual([
+      AG_A,
+    ]);
     model.agentExited(AG_A);
-    expect(model.snapshot().sidebar.expandedWorkspaceIds).toEqual([]);
+    expect(model.snapshot().workspaces[0].agents).toEqual([]);
   });
 });
 
@@ -258,10 +241,7 @@ describe("closing", () => {
       workspaceId: WS_B,
     });
     model.closeWorkspace(WS_B, CLEAN_CLOSE_INSPECTION);
-    expect(model.selection).toEqual({
-      context: { kind: "global" },
-      activity: "terminal",
-    });
+    expect(model.selection).toEqual({ context: { kind: "global" } });
   });
 
   it("puts a rolled-back close back where it was", () => {
@@ -317,5 +297,62 @@ describe("duplicates", () => {
         );
       }),
     ).toBe(DomainErrorCode.DuplicateWorkspaceRoot);
+  });
+});
+
+describe("unread agents", () => {
+  /**
+   * A launched Agent, with the person looking somewhere else.
+   *
+   * Launching one selects it — you asked for it, you are looking at it — so
+   * every case below has to navigate away first to be about an Agent nobody is
+   * watching, which is the only case unread is about.
+   */
+  function withAgent() {
+    const model = modelWith([WS_A, "/dev/a"]);
+    model.addAgent(WS_A, AG_A, codex);
+    model.selectContext({ kind: "workspace", workspaceId: WS_A });
+    return model;
+  }
+
+  it("becomes unread on entering waiting, but not while it is on screen", () => {
+    const model = withAgent();
+    // Nobody is looking: the question is one to come back to.
+    model.setAgentStatus(AG_A, "waiting");
+    expect(model.agent(AG_A)?.unread).toBe(true);
+
+    // Opening it is reading it.
+    model.selectContext({ kind: "agent", agentId: AG_A });
+    expect(model.agent(AG_A)?.unread).toBe(false);
+
+    // Asking again while you are looking at it is not something to come back
+    // to — you are already there.
+    model.setAgentStatus(AG_A, "working");
+    model.setAgentStatus(AG_A, "waiting");
+    expect(model.agent(AG_A)?.unread).toBe(false);
+  });
+
+  it("survives the Agent moving on, and is only cleared by opening it", () => {
+    const model = withAgent();
+    model.setAgentStatus(AG_A, "waiting");
+    // It asked, nobody came, it timed out and went idle. The row still owes an
+    // answer, which is the case a single status mark would lose.
+    model.setAgentStatus(AG_A, "idle");
+    expect(model.agent(AG_A)?.unread).toBe(true);
+    model.selectContext({ kind: "agent", agentId: AG_A });
+    expect(model.agent(AG_A)?.unread).toBe(false);
+  });
+
+  it("can be put back by hand, and re-read by clicking the same row", () => {
+    const model = withAgent();
+    model.selectContext({ kind: "agent", agentId: AG_A });
+    model.markAgentUnread(AG_A);
+    expect(model.agent(AG_A)?.unread).toBe(true);
+    const before = model.snapshot().revision;
+    // Already selected: re-selecting still reads it, and still counts as a
+    // change, or the sidebar would keep drawing the dot.
+    model.selectContext({ kind: "agent", agentId: AG_A });
+    expect(model.agent(AG_A)?.unread).toBe(false);
+    expect(model.snapshot().revision).toBeGreaterThan(before);
   });
 });

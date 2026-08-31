@@ -1,7 +1,7 @@
 import { chmod, readFile, writeFile } from "node:fs/promises";
 import { join } from "node:path";
 import { afterEach, beforeEach, describe, expect, it } from "vitest";
-import { AppModel } from "./appModel.js";
+import { AppModel, SPLIT_DEFAULT_RATIO } from "./appModel.js";
 import {
   AgentProfile,
   agentId,
@@ -21,6 +21,7 @@ import {
   restoreNavigation,
   StateError,
   stateFromSnapshot,
+  STATE_SCHEMA_VERSION,
   validateState,
   type PersistedAppState,
 } from "./persistence.js";
@@ -30,15 +31,20 @@ const WS_A = workspaceId("550e8400-e29b-41d4-a716-446655440000");
 const WS_B = workspaceId("550e8400-e29b-41d4-a716-446655440001");
 const AG_A = agentId("550e8400-e29b-41d4-a716-4466554400a0");
 const AG_B = agentId("550e8400-e29b-41d4-a716-4466554400a1");
-const codex = AgentProfile.create(agentProfileId("codex"), "Codex", "codex");
+const codex = AgentProfile.create(
+  agentProfileId("codex"),
+  "Codex",
+  "codex",
+  "codex",
+);
 
 /** The same state with nothing left in it, which is still a valid state. */
 function emptied(state: PersistedAppState): PersistedAppState {
   return {
     ...state,
     workspaces: [],
-    navigation: { context: { kind: "global" }, activity: "terminal" },
-    sidebar: { ...state.sidebar, expanded_workspace_ids: [] },
+    navigation: { context: { kind: "global" } },
+    sidebar: { ...state.sidebar },
   };
 }
 
@@ -51,7 +57,6 @@ function populatedModel(): AppModel {
     new Workspace(WS_B, workspaceRoot("/dev/b"), displayPath("/dev/b")),
   );
   model.addAgent(WS_A, AG_A, codex);
-  model.setWorkspaceDisclosure(WS_A, true);
   return model;
 }
 
@@ -68,7 +73,6 @@ describe("projection", () => {
       AG_A,
     ]);
     expect(restored.snapshot().selection).toEqual(model.snapshot().selection);
-    expect(restored.snapshot().sidebar.expandedWorkspaceIds).toEqual([WS_A]);
   });
 
   it("keeps an agent whose profile is gone, marked unavailable", () => {
@@ -105,7 +109,6 @@ describe("navigation restore", () => {
     );
     expect(nextAgent).toEqual({
       context: { kind: "agent", agent_id: AG_B },
-      activity: "agent",
       changed: true,
     });
 
@@ -116,14 +119,12 @@ describe("navigation restore", () => {
     );
     expect(workspace).toEqual({
       context: { kind: "workspace", workspace_id: WS_A },
-      activity: "editor",
       changed: true,
     });
 
     const global = restoreNavigation(state, new Set(), new Set());
     expect(global).toEqual({
       context: { kind: "global" },
-      activity: "terminal",
       changed: true,
     });
   });
@@ -140,14 +141,6 @@ describe("validation", () => {
       agents: [],
     };
     state.workspaces = [record, { ...record, workspace_id: WS_B }];
-    expect(() => {
-      validateState(state);
-    }).toThrow(StateError);
-  });
-
-  it("rejects an expanded id that names no workspace", () => {
-    const state = freshState();
-    state.sidebar.expanded_workspace_ids = [WS_A];
     expect(() => {
       validateState(state);
     }).toThrow(StateError);
@@ -259,16 +252,60 @@ describe("store", () => {
   });
 
   it("migrates a legacy file that still spells the schema as `version`", async () => {
-    await writeFile(path, JSON.stringify({ ...freshState(), version: 1 }), {
-      mode: 0o600,
-    });
+    await writeFile(
+      path,
+      JSON.stringify({ ...freshState(), schema_version: 1, version: 1 }),
+      { mode: 0o600 },
+    );
     const load = await new JsonStateStore(path).loadState();
     expect(load.metadata.migrated).toBe(true);
     const written: Record<string, unknown> = JSON.parse(
       await readFile(path, "utf8"),
     ) as Record<string, unknown>;
     expect(written["version"]).toBeUndefined();
-    expect(written["schema_version"]).toBe(1);
+    expect(written["schema_version"]).toBe(STATE_SCHEMA_VERSION);
+  });
+
+  it("takes a version-1 file, activity and all, and drops what it retired", async () => {
+    const legacy = {
+      ...freshState(),
+      schema_version: 1,
+      navigation: { context: { kind: "global" }, activity: "terminal" },
+    };
+    delete (legacy as Record<string, unknown>)["split"];
+    await writeFile(path, JSON.stringify(legacy), { mode: 0o600 });
+    const load = await new JsonStateStore(path).loadState();
+    expect(load.metadata.migrated).toBe(true);
+    // The retired field is not read, and the new one defaults rather than
+    // making an old file unloadable.
+    expect(load.state.navigation).toEqual({
+      context: { kind: "global" },
+      activity: "terminal",
+    });
+    expect(load.state.split.ratio).toBe(SPLIT_DEFAULT_RATIO);
+  });
+
+  it("loads a file that still says the sidebar is collapsed", async () => {
+    // `sidebar.expanded` is retired: there is one sidebar form now. A file that
+    // says it was collapsed still loads, and the field it says it with is
+    // ignored on load and gone from the next save.
+    const collapsed = {
+      ...freshState(),
+      sidebar: { width: 321, expanded: false },
+    };
+    await writeFile(path, JSON.stringify(collapsed), { mode: 0o600 });
+    const store = new JsonStateStore(path);
+    const load = await store.loadState();
+    expect(load.state.sidebar.width).toBe(321);
+
+    const model = hydrateModel(load.state, []);
+    expect(model.snapshot().sidebar.width).toBe(321);
+
+    await store.saveState(stateFromSnapshot(model.snapshot()));
+    const written: Record<string, unknown> = JSON.parse(
+      await readFile(path, "utf8"),
+    ) as Record<string, unknown>;
+    expect(written["sidebar"]).toEqual({ width: 321 });
   });
 
   it("round-trips an interrupted socket transition", async () => {
@@ -304,5 +341,17 @@ describe("store", () => {
     const store = new JsonStateStore(path);
     await store.saveState(state);
     expect((await store.loadState()).state.tmux).toEqual(state.tmux);
+  });
+
+  it("carries every field the model owns, not only the ones it used to", () => {
+    // `applySnapshot` merges the live model over the stored document, and a
+    // field it forgets is a setting that changes on screen and is gone at the
+    // next launch — which is what happened to the split's ratio.
+    const model = populatedModel();
+    model.setSidebarWidth(321);
+    model.setSplitRatio(0.7);
+    const merged = applySnapshot(freshState(), model.snapshot());
+    expect(merged.sidebar.width).toBe(321);
+    expect(merged.split.ratio).toBe(0.7);
   });
 });

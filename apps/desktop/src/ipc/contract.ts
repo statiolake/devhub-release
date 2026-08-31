@@ -11,7 +11,7 @@
  * are unchanged, so the App Shell components are the same components.
  */
 
-import type { AgentApi } from "./agent.js";
+import type { ShellPalette } from "./palette.js";
 import type { DevhubTerminalApi } from "./terminal.js";
 import type {
 	AgentProfiles,
@@ -20,6 +20,7 @@ import type {
 	AppIntent,
 	AppOutcome,
 	AppSnapshot,
+	ConfirmationPurposeWire,
 	ReplayWire,
 } from "./appShell.js";
 
@@ -92,16 +93,50 @@ export type WorkspacePickerEvent =
 export interface DevhubApi {
 	getSnapshot(): Promise<AppSnapshot>;
 	getAppearance(): Promise<AppAppearance>;
+	/**
+	 * The colours of the Workbench's theme, which DevHub's chrome wears too.
+	 *
+	 * Separate from `getAppearance`, and not folded into it, because it has a
+	 * different source: appearance is what the person wrote in `config.toml`,
+	 * and this is what the Workbench is wearing. A config that will not parse
+	 * must not take the window's colours down with it.
+	 *
+	 * `null` means this profile has never run a workbench, so there is no theme
+	 * to follow and the tokens keep their own light/dark defaults.
+	 */
+	getTheme(): Promise<ShellPalette | null>;
 	getAgentProfiles(): Promise<AgentProfiles>;
 	dispatch(intent: AppIntent): Promise<AppOutcome>;
 	replay(cursor: number): Promise<ReplayWire>;
 
 	onSnapshot(listener: (snapshot: AppSnapshot) => void): () => void;
 	onAppearance(listener: (appearance: AppAppearance) => void): () => void;
+	onTheme(listener: (palette: ShellPalette) => void): () => void;
 	onAgentProfiles(listener: (profiles: AgentProfiles) => void): () => void;
 	/** Failures that happen between requests, such as a startup mount. */
 	onNativeError(listener: (error: AppError) => void): () => void;
 	onMenuCommand(listener: (command: MenuCommand) => void): () => void;
+	onEditorRestarting(
+		listener: (event: EditorRestartingWire) => void,
+	): () => void;
+
+	/**
+	 * Put a modal on screen. Resolves to the id that closes it again.
+	 *
+	 * The page never draws a modal itself: main owns the set that is open, and
+	 * the overlay view draws it. That is what makes stacking a fact about the
+	 * window rather than something each page has to reconstruct.
+	 */
+	openModal(request: ModalRequest): Promise<string>;
+	/**
+	 * Take one modal off screen.
+	 *
+	 * `response` is the button a workbench's own question was answered with;
+	 * every other modal has nothing to answer and passes nothing.
+	 */
+	closeModal(id: string, response?: number): Promise<void>;
+	/** The modals that are open, newest last. The overlay page draws these. */
+	onModals(listener: (modals: readonly OpenModal[]) => void): () => void;
 
 	/** Opens the native folder picker; resolves to the pick, or nothing. */
 	chooseWorkspaceFolder(): Promise<string | undefined>;
@@ -121,16 +156,16 @@ export interface DevhubApi {
 	setSurfaceVisible(visible: boolean): Promise<void>;
 
 	/**
-	 * The two Surface runtimes, each on its own slice.
+	 * The Surface runtime.
 	 *
-	 * They are separate namespaces rather than more members here because they
-	 * are separate subsystems with their own framing and their own surface-key
-	 * grammars — `global-terminal` / `workspace-terminal:<uuid>` for one,
-	 * `agent:<uuid>` for the other. Flattening them would invite a caller to
-	 * pass one's key to the other.
+	 * There is one, and there used to be two. An Agent had its own namespace
+	 * because it had its own provider, its own framing and its own idea of a
+	 * screen; now an Agent is a tmux session like any other, so `agent:<uuid>`
+	 * is simply another surface key this API answers about, alongside
+	 * `global-terminal` and `workspace-terminal:<uuid>`. What the key names is
+	 * the resolver's business, not the page's.
 	 */
 	readonly terminal: DevhubTerminalApi;
-	readonly agent: AgentApi;
 }
 
 /**
@@ -140,6 +175,7 @@ export interface DevhubApi {
 export const CHANNELS = {
 	getSnapshot: "devhub:get-snapshot",
 	getAppearance: "devhub:get-appearance",
+	getTheme: "devhub:get-theme",
 	getAgentProfiles: "devhub:get-agent-profiles",
 	dispatch: "devhub:dispatch",
 	replay: "devhub:replay",
@@ -154,12 +190,101 @@ export const CHANNELS = {
 
 	snapshotChanged: "devhub:snapshot-changed",
 	appearanceChanged: "devhub:appearance-changed",
+	/** The Workbench changed colour theme, so DevHub's chrome changes with it. */
+	themeChanged: "devhub:theme-changed",
 	agentProfilesChanged: "devhub:agent-profiles-changed",
 	nativeError: "devhub:native-error",
 	workspacePicker: "devhub:workspace-picker",
 	/** A menu command the page has to carry out itself, e.g. open the picker. */
 	menuCommand: "devhub:menu-command",
+	/** Put a modal on screen; answers with the id that closes it. */
+	openModal: "devhub:open-modal",
+	/** Take a modal off screen, with the answer if it asked for one. */
+	closeModal: "devhub:close-modal",
+	/** The set of open modals, pushed to the overlay page whenever it moves. */
+	modalsChanged: "devhub:modals-changed",
+	/** A workbench died unasked and is being built again in the same slot. */
+	editorRestarting: "devhub:editor-restarting",
 } as const;
+
+/**
+ * A modal DevHub is showing.
+ *
+ * Every one of them is drawn by the overlay view — a transparent
+ * `WebContentsView` that main puts on top of the window for exactly as long as
+ * this list is non-empty. Native views always paint above the App Shell page's
+ * DOM, so a modal drawn *by that page* can only be seen if the workbench is
+ * taken off screen first; drawing them one layer up instead makes the stacking
+ * true rather than reconstructed, and the workbench stays visible underneath.
+ *
+ * The set lives in main because two different things open modals — the App
+ * Shell page, and a workbench asking its own question through Electron — and
+ * the answer has to come back to whichever asked.
+ */
+export type ModalRequest =
+	| { readonly kind: "workspace-picker" }
+	| { readonly kind: "agent-picker"; readonly workspaceId: string }
+	| { readonly kind: "agent-rename"; readonly agentId: string }
+	| {
+			readonly kind: "close-confirmation";
+			readonly confirmationId: string;
+			readonly purpose: ConfirmationPurposeWire;
+			/**
+			 * Which Agent is being stopped.
+			 *
+			 * A replacement confirmation carries only its token, so the identity
+			 * travels with the request rather than being read back out of it.
+			 */
+			readonly agentId?: string;
+	  }
+	| WorkbenchDialogRequest;
+
+export interface OpenModal {
+	readonly id: string;
+	readonly request: ModalRequest;
+}
+
+/**
+ * A workbench that is coming back.
+ *
+ * The selection does not move when a workbench dies — the Editor activity
+ * stays selected and the workbench is rebuilt in its own slot — so the page
+ * has to be able to say *that*, rather than showing an empty pane or claiming
+ * a view is on screen that no longer exists.
+ */
+export interface EditorRestartingWire {
+	readonly surfaceKey: string;
+	readonly restarting: boolean;
+}
+
+/**
+ * A question a workbench asked, for the page to draw.
+ *
+ * VS Code raises these through Electron, which would make them a sheet across
+ * DevHub's whole window — a workbench's question presented as if the
+ * application were asking it, with everything else frozen behind it. It is one
+ * workbench's business, so DevHub draws it over that workbench instead and the
+ * rest of the app stays usable while it stands.
+ */
+export interface WorkbenchDialogRequest {
+	readonly kind: "workbench-dialog";
+	/**
+	 * The editor surface this question belongs to.
+	 *
+	 * It is drawn inside that workbench's own rectangle and nowhere else: the
+	 * question is about one editor, so it is modal to one editor. Everything
+	 * outside — the sidebar, the other workspaces, the terminal — stays live,
+	 * because main sizes the overlay view to that workbench's rectangle and the
+	 * rest of the window is not covered at all.
+	 */
+	readonly surfaceKey: string;
+	readonly message: string;
+	readonly detail?: string;
+	readonly buttons: readonly string[];
+	readonly defaultId: number;
+	readonly cancelId: number;
+	readonly tone: "none" | "info" | "warning" | "error" | "question";
+}
 
 /**
  * What the menu bar asks the page to do.

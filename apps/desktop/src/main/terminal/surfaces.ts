@@ -43,23 +43,27 @@ export function terminalFailureFromPort(failure: unknown): TerminalFailure {
 	if (!(failure instanceof PortFailure)) {
 		return new TerminalFailure("internal", { cause: failure });
 	}
+	// The port's detail, where it has one, is the sentence: it names the
+	// executable and the search, which is what the code alone cannot say.
+	const options = { cause: failure, summary: failure.detail };
 	switch (failure.code) {
 		case "unavailable":
 		case "timed_out":
 		case "incompatible":
-			return new TerminalFailure("runtime_unavailable", { cause: failure });
+			return new TerminalFailure("runtime_unavailable", options);
 		case "conflict":
-			return new TerminalFailure("session_unavailable", { cause: failure });
+			return new TerminalFailure("session_unavailable", options);
 		case "cancelled":
-			return new TerminalFailure("stale_target", { cause: failure });
+			return new TerminalFailure("stale_target", options);
 		default:
-			return new TerminalFailure("internal", { cause: failure });
+			return new TerminalFailure("internal", options);
 	}
 }
 
 export interface AttachSurfaceRequest {
 	readonly target: TerminalTarget;
 	readonly surfaceKey: string;
+	/** The page the surface is mounted in; with the key, it names the owner. */
 	readonly viewLabel: string;
 	readonly size: TerminalSize;
 	readonly sink: FrameSink;
@@ -96,6 +100,7 @@ export class TerminalSurfaces {
 	): Promise<TerminalAttachReceipt> {
 		const permit = this.attachments.beginAttach(
 			request.target,
+			request.surfaceKey,
 			request.viewLabel,
 			cancel,
 		);
@@ -113,12 +118,7 @@ export class TerminalSurfaces {
 				const exact = sessions.find(
 					(session) =>
 						session.name === identity.sessionName &&
-						sessionMatches(
-							session,
-							identity.context,
-							identity.workspaceId,
-							identity.root,
-						),
+						sessionMatches(session, identity),
 				);
 				// `ensure` only guarantees the session existed a moment ago. The
 				// client is never pointed at a name; it is pointed at a session
@@ -144,6 +144,50 @@ export class TerminalSurfaces {
 			throw terminalFailureFromPort(failure);
 		} finally {
 			permit.release();
+		}
+	}
+
+	/**
+	 * The argv that attaches a client to a target's session — for a client
+	 * DevHub does not run itself.
+	 *
+	 * A workbench's integrated terminal is that client. It is spawned by VS
+	 * Code's pty host from a terminal profile, so DevHub cannot hand it a PTY;
+	 * it can only hand it the command line. Everything that makes attaching
+	 * safe still happens here and only here: the session is ensured, the list
+	 * is read back, and the full marker triple is compared, so the profile that
+	 * comes out names a session DevHub has just proven it owns. A profile that
+	 * merely said `new -A -s <name>` would create an unmarked session on
+	 * DevHub's own socket the first time it missed — a session close inspection
+	 * could only count, never name.
+	 */
+	async profile(
+		target: TerminalTarget,
+		cancel = new CancellationToken(),
+	): Promise<{ readonly file: string; readonly args: readonly string[] }> {
+		const release = await this.runtime.acquireOperation(cancel);
+		try {
+			const deadline = OperationDeadline.in(this.runtime.timeoutMs);
+			await this.runtime.ensureUnlocked(target, cancel);
+			const sessions = await this.runtime.listSessionsUnlocked(
+				cancel,
+				deadline,
+			);
+			const identity = this.runtime.targetIdentity(target, sessions);
+			const exact = sessions.find(
+				(session) =>
+					session.name === identity.sessionName &&
+					sessionMatches(session, identity),
+			);
+			if (!exact) throw new TerminalFailure("session_unavailable");
+			return {
+				file: this.runtime.tmuxPath(),
+				args: this.runtime.attachArgv(exact.name),
+			};
+		} catch (failure: unknown) {
+			throw terminalFailureFromPort(failure);
+		} finally {
+			release();
 		}
 	}
 

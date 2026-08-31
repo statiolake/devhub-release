@@ -26,6 +26,7 @@ import {
   writeFile,
 } from "node:fs/promises";
 import { dirname, join } from "node:path";
+import { isValidFontFamily } from "./fontFamily.js";
 import {
   parseTomlValue,
   renderTomlDocument,
@@ -68,7 +69,6 @@ export const DEFAULT_EXCLUDE_NAMES: readonly string[] = [
 const DEFAULT_SHELL = "/bin/zsh";
 const DEFAULT_GIT = "git";
 const DEFAULT_TMUX = "tmux";
-const DEFAULT_HERDR = "herdr";
 const DEFAULT_TMUX_SOCKET = "devhub";
 const DEFAULT_FONT_FAMILY = "ui-monospace";
 const MAX_TERMINAL_MARGIN = 64;
@@ -95,12 +95,22 @@ export interface CommandSource {
 
 export type WorkspaceSource = FilesystemSource | CommandSource;
 
-export type AgentProfileKind = "codex" | "claude";
+export type AgentProfileKind = "codex" | "claude" | "custom";
 
 export interface ConfiguredAgentProfile {
   readonly id: string;
   readonly display_name: string;
   readonly kind: AgentProfileKind;
+  /**
+   * The program tmux runs as the Agent's session command.
+   *
+   * Absent in the file means the kind's own name, which is what the two
+   * shipped profiles want and why nobody has to write it. It is separate from
+   * `kind` because the two answer different questions: this one is what to
+   * start, and `kind` is whose screen it is — which is the only thing status
+   * detection can be keyed on.
+   */
+  readonly command: string;
   readonly args: readonly string[];
   readonly env: Readonly<Record<string, string>>;
 }
@@ -113,7 +123,6 @@ export interface RuntimeConfig {
   readonly shell: string;
   readonly git: string;
   readonly tmux: string;
-  readonly herdr: string;
   readonly tmux_socket_name: string;
   readonly tmux_args: readonly string[];
 }
@@ -134,7 +143,6 @@ export interface TerminalThemeConfig {
 }
 
 export interface AppearanceConfig {
-  readonly colorScheme: string;
   readonly terminalFontFamily: string;
   readonly terminalFontSize: number;
   readonly terminalLineHeight: number;
@@ -212,7 +220,6 @@ export function defaultTerminalDark(): TerminalPalette {
 
 export function defaultAppearance(): AppearanceConfig {
   return {
-    colorScheme: "light",
     terminalFontFamily: DEFAULT_FONT_FAMILY,
     terminalFontSize: 13,
     terminalLineHeight: 1.2,
@@ -230,7 +237,6 @@ export function defaultRuntimes(): RuntimeConfig {
     shell: DEFAULT_SHELL,
     git: DEFAULT_GIT,
     tmux: DEFAULT_TMUX,
-    herdr: DEFAULT_HERDR,
     tmux_socket_name: DEFAULT_TMUX_SOCKET,
     tmux_args: [],
   };
@@ -283,6 +289,7 @@ export function defaultAgentProfiles(): ConfiguredAgentProfile[] {
       id: "codex",
       display_name: "Codex",
       kind: "codex",
+      command: "codex",
       args: [],
       env: {},
     },
@@ -290,6 +297,7 @@ export function defaultAgentProfiles(): ConfiguredAgentProfile[] {
       id: "claude",
       display_name: "Claude",
       kind: "claude",
+      command: "claude",
       args: [],
       env: {},
     },
@@ -323,6 +331,7 @@ export type ValidationCode =
   | "invalid_socket_name"
   | "forbidden_tmux_argument"
   | "invalid_appearance"
+  | "invalid_font_family"
   | "invalid_workspace_path"
   | "invalid_workspace_depth"
   | "invalid_workspace_kind"
@@ -399,15 +408,40 @@ function isPlainObject(value: unknown): value is Record<string, unknown> {
   return typeof value === "object" && value !== null && !Array.isArray(value);
 }
 
+/**
+ * Keys a past DevHub read and this one does not, with why they went.
+ *
+ * An unknown key is an error on purpose: a typo must not be quietly ignored.
+ * But a key DevHub itself told people to write is not their typo, and refusing
+ * to start over one would make DevHub's own change of mind their problem. So a
+ * retired key loads, is ignored, and says so once at info level — loud enough
+ * that "I set that and nothing happened" has an answer, quiet enough that it
+ * is not a failure. The next save drops it from the document, because a save
+ * states the whole config and this is no longer part of it.
+ */
+const RETIRED_KEYS: Readonly<Record<string, string>> = {
+  "appearance.color_scheme":
+    "the shell follows the active VS Code theme, so DevHub has no colour scheme of its own",
+  "runtimes.herdr":
+    "an Agent is now a tmux session on DevHub's own socket, so there is no separate Agent runtime to point at; the program to run is each profile's own `command`",
+};
+
 function checkKeys(
   table: Record<string, unknown>,
   allowed: readonly string[],
   prefix: string,
 ): void {
   for (const key of Object.keys(table)) {
-    if (!allowed.includes(key)) {
-      fail("unknown_key", prefix.length > 0 ? `${prefix}.${key}` : key);
+    if (allowed.includes(key)) continue;
+    const path = prefix.length > 0 ? `${prefix}.${key}` : key;
+    const retired = RETIRED_KEYS[path];
+    if (retired !== undefined) {
+      console.info(
+        `[devhub] config: ${path} is no longer used and is ignored — ${retired}. The next save drops it from the file.`,
+      );
+      continue;
     }
+    fail("unknown_key", path);
   }
 }
 
@@ -426,6 +460,21 @@ function optionalString(
 ): string {
   const value = table[key];
   if (value === undefined) return fallback;
+  if (typeof value !== "string") fail("invalid_type", `${path}.${key}`);
+  return value;
+}
+
+/**
+ * A string the document must carry. Absence is a missing field, not a default:
+ * there is no value DevHub could supply that would be the author's intent.
+ */
+function requiredString(
+  table: Record<string, unknown>,
+  key: string,
+  path: string,
+): string {
+  const value = table[key];
+  if (value === undefined) fail("missing_required_field", `${path}.${key}`);
   if (typeof value !== "string") fail("invalid_type", `${path}.${key}`);
   return value;
 }
@@ -561,7 +610,6 @@ function validateRuntimes(runtimes: RuntimeConfig): void {
     ["shell", runtimes.shell],
     ["git", runtimes.git],
     ["tmux", runtimes.tmux],
-    ["herdr", runtimes.herdr],
   ] as const) {
     if (value.includes("\0")) {
       fail("invalid_string", `runtimes.${key}`);
@@ -589,10 +637,13 @@ function validateRuntimes(runtimes: RuntimeConfig): void {
 }
 
 function validateAppearance(appearance: AppearanceConfig): void {
+  // Named on its own, and by the key it came from: a font family is the one
+  // value in this table a person types freely, so a refusal that says only
+  // "appearance" is a refusal they cannot act on.
+  if (!isValidFontFamily(appearance.terminalFontFamily)) {
+    fail("invalid_font_family", "appearance.terminal_font_family");
+  }
   if (
-    appearance.colorScheme !== "light" ||
-    appearance.terminalFontFamily.trim().length === 0 ||
-    appearance.terminalFontFamily.includes("\0") ||
     appearance.terminalFontSize < 9 ||
     appearance.terminalFontSize > 24 ||
     !Number.isFinite(appearance.terminalLineHeight) ||
@@ -679,6 +730,9 @@ function validateAgentProfiles(
       profile.display_name.includes("\0")
     ) {
       fail("invalid_profile", `${prefix}.display_name`);
+    }
+    if (profile.command.trim().length === 0 || profile.command.includes("\0")) {
+      fail("invalid_profile", `${prefix}.command`);
     }
     if (profile.args.some((argument) => argument.includes("\0"))) {
       fail("invalid_profile", `${prefix}.args`);
@@ -785,9 +839,13 @@ function agentProfileFromTable(
 ): ConfiguredAgentProfile {
   const prefix = `agent_profiles[${String(index)}]`;
   const table = requireTable(value, prefix);
-  checkKeys(table, ["id", "display_name", "kind", "args", "env"], prefix);
+  checkKeys(
+    table,
+    ["id", "display_name", "kind", "command", "args", "env"],
+    prefix,
+  );
   const kind = table["kind"];
-  if (kind !== "codex" && kind !== "claude") {
+  if (kind !== "codex" && kind !== "claude" && kind !== "custom") {
     fail("invalid_profile_kind", `${prefix}.kind`);
   }
   const rawEnv = table["env"];
@@ -805,6 +863,13 @@ function agentProfileFromTable(
     id: optionalString(table, "id", prefix, ""),
     display_name: optionalString(table, "display_name", prefix, ""),
     kind,
+    // A known kind's command defaults to its own name, which is what the two
+    // shipped profiles want and why nobody has to write it. `custom` has no
+    // such name: the whole of what it says is "run this", so it has to say it.
+    command:
+      kind === "custom"
+        ? requiredString(table, "command", prefix)
+        : optionalString(table, "command", prefix, kind),
     args: optionalStringArray(table, "args", prefix, []),
     env,
   };
@@ -838,7 +903,7 @@ export function parseConfig(input: string): Config {
   const runtimesTable = requireTable(table["runtimes"] ?? {}, "runtimes");
   checkKeys(
     runtimesTable,
-    ["shell", "git", "tmux", "herdr", "tmux_socket_name", "tmux_args"],
+    ["shell", "git", "tmux", "tmux_socket_name", "tmux_args"],
     "runtimes",
   );
 
@@ -846,7 +911,6 @@ export function parseConfig(input: string): Config {
   checkKeys(
     appearanceTable,
     [
-      "color_scheme",
       "terminal_font_family",
       "terminal_font_size",
       "terminal_line_height",
@@ -885,7 +949,6 @@ export function parseConfig(input: string): Config {
       shell: optionalString(runtimesTable, "shell", "runtimes", DEFAULT_SHELL),
       git: optionalString(runtimesTable, "git", "runtimes", DEFAULT_GIT),
       tmux: optionalString(runtimesTable, "tmux", "runtimes", DEFAULT_TMUX),
-      herdr: optionalString(runtimesTable, "herdr", "runtimes", DEFAULT_HERDR),
       tmux_socket_name: optionalString(
         runtimesTable,
         "tmux_socket_name",
@@ -900,12 +963,6 @@ export function parseConfig(input: string): Config {
       ),
     },
     appearance: {
-      colorScheme: optionalString(
-        appearanceTable,
-        "color_scheme",
-        "appearance",
-        "light",
-      ),
       terminalFontFamily: optionalString(
         appearanceTable,
         "terminal_font_family",
@@ -974,12 +1031,10 @@ export function configDocument(config: Config): Record<string, TomlValue> {
       shell: config.runtimes.shell,
       git: config.runtimes.git,
       tmux: config.runtimes.tmux,
-      herdr: config.runtimes.herdr,
       tmux_socket_name: config.runtimes.tmux_socket_name,
       tmux_args: [...config.runtimes.tmux_args],
     },
     appearance: {
-      color_scheme: config.appearance.colorScheme,
       terminal_font_family: config.appearance.terminalFontFamily,
       terminal_font_size: config.appearance.terminalFontSize,
       terminal_line_height: config.appearance.terminalLineHeight,
@@ -1015,6 +1070,7 @@ export function configDocument(config: Config): Record<string, TomlValue> {
       id: profile.id,
       display_name: profile.display_name,
       kind: profile.kind,
+      command: profile.command,
       args: [...profile.args],
       env: { ...profile.env },
     })),

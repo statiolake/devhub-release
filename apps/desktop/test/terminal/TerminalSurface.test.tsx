@@ -25,6 +25,7 @@ import type {
   TerminalClient,
   TerminalInputRequest,
 } from "../../src/shell/terminal/client";
+import { TerminalFailure } from "../../src/ipc/terminal";
 import type { TerminalAppearance } from "../../src/shell/terminal/theme";
 import { TerminalSurface } from "../../src/shell/terminal/TerminalSurface";
 
@@ -170,7 +171,10 @@ function appearanceFixture(): TerminalAppearance {
     terminalFontSize: 13,
     terminalLineHeight: 1.2,
     terminalMargin: 4,
-    terminalTheme: { light: PALETTE, dark: { ...PALETTE, background: "#121314" } },
+    terminalTheme: {
+      light: PALETTE,
+      dark: { ...PALETTE, background: "#121314" },
+    },
   };
 }
 
@@ -285,7 +289,12 @@ describe("TerminalSurface lifecycle", () => {
     });
     expect(harness.client.resize).toHaveBeenCalledTimes(attachResizes);
 
-    // Coming back on screen is the first moment there is a real box to report.
+    // Coming back on screen is the first moment there is a real box to
+    // report, and a real box is a different size from the 80x24 a surface with
+    // no layout falls back to — that difference is the whole reason there is
+    // something to send.
+    mocks.fits[0].dimensions.cols = 132;
+    mocks.fits[0].dimensions.rows = 43;
     view.rerender(
       <TerminalSurface
         surfaceKey="global-terminal"
@@ -364,6 +373,30 @@ describe("TerminalSurface lifecycle", () => {
     expect(harness.client.detach).not.toHaveBeenCalled();
   });
 
+  it("names the missing executable the main process could not find", async () => {
+    // The whole point of the wire's summary: what reaches the pane is what the
+    // main process said, not a second sentence re-derived from the code here.
+    // "Terminal unavailable (runtime unavailable)" named neither the program
+    // nor the search, and was what a packaged DevHub showed for a tmux that
+    // was simply not on launchd's PATH.
+    const summary =
+      "DevHub could not find 'tmux' on PATH (looked in: /usr/bin, /bin, /usr/sbin, /sbin).";
+    const harness = clientHarness();
+    harness.client.attach = vi.fn(async () => {
+      throw new TerminalFailure("runtime_unavailable", { summary });
+    });
+    render(
+      <TerminalSurface
+        surfaceKey="global-terminal"
+        surfaceLabel="Scratch"
+        client={harness.client}
+      />,
+    );
+    const alert = await screen.findByRole("alert");
+    expect(alert).toHaveTextContent(/terminal session is not connected/i);
+    expect(alert).toHaveTextContent(summary);
+  });
+
   it("keeps the handshake timeout until a pre-receipt Started has a receipt", async () => {
     vi.useFakeTimers();
     const harness = clientHarness();
@@ -431,7 +464,9 @@ describe("TerminalSurface lifecycle", () => {
         client={harness.client}
       />,
     );
-    await waitFor(() => expect(mocks.terminals[0].writes).toEqual(["buffered"]));
+    await waitFor(() =>
+      expect(mocks.terminals[0].writes).toEqual(["buffered"]),
+    );
     await waitFor(() =>
       expect(harness.client.acknowledge).toHaveBeenCalledWith(
         expect.objectContaining({
@@ -568,6 +603,10 @@ describe("TerminalSurface lifecycle", () => {
       fontSize: 13,
       lineHeight: 1.2,
     });
+    // A bigger face is fewer cells in the same pane; the addon would measure
+    // that, so the mock says it, and the refit has something to report.
+    mocks.fits[0].dimensions.cols = 69;
+    mocks.fits[0].dimensions.rows = 20;
     rendered.rerender(
       <TerminalSurface
         surfaceKey="global-terminal"

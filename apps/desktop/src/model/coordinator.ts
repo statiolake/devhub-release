@@ -48,6 +48,7 @@ import {
 import {
   AppError,
   AppErrorCode,
+  type PortName,
   operationToken,
   requestedPath,
   sameToken,
@@ -99,6 +100,8 @@ export type Effect =
       readonly token: OperationToken;
       readonly workspaceId: WorkspaceId;
       readonly profileId: AgentProfileId;
+      /** Appended to the resolved profile's arguments, for this Agent only. */
+      readonly extraArgs: readonly string[];
     }
   | {
       readonly kind: "generate_confirmation_id";
@@ -181,6 +184,25 @@ type OperationKind =
   | "terminate_agent"
   | "persist_state"
   | `cleanup:${CleanupStep}`;
+
+/**
+ * What an operation was talking to. A port failure means "that side could not
+ * do it", and which side it was is exactly what the operation's kind says.
+ */
+function portFor(kind: OperationKind): PortName {
+  switch (kind) {
+    case "launch_agent":
+    case "stop_agent":
+    case "terminate_agent":
+    case "reconcile_agent":
+    case "reconcile_agents":
+      return "agent";
+    case "persist_state":
+      return "state";
+    default:
+      return "app";
+  }
+}
 
 type OperationTarget =
   | { readonly kind: "path"; readonly path: RequestedPath }
@@ -525,17 +547,11 @@ export class AppCoordinator {
       case "select_context":
         this.model.selectContext(intent.context);
         return this.transitionOutcome(beforeRevision, id);
-      case "select_activity":
-        this.model.selectActivity(intent.activity);
-        return this.transitionOutcome(beforeRevision, id);
-      case "toggle_workspace_disclosure":
-        this.model.setWorkspaceDisclosure(intent.workspaceId, intent.expanded);
+      case "resize_split":
+        this.model.setSplitRatio(intent.ratio);
         return this.transitionOutcome(beforeRevision, id);
       case "resize_sidebar":
         this.model.setSidebarWidth(intent.width);
-        return this.transitionOutcome(beforeRevision, id);
-      case "set_sidebar_visible":
-        this.model.setSidebarVisible(intent.visible);
         return this.transitionOutcome(beforeRevision, id);
       case "open_folder":
         return this.beginWorkspaceResolution(intent.path, id);
@@ -546,7 +562,6 @@ export class AppCoordinator {
         if (this.model.selection.context.kind !== "global") {
           this.model.selectContext(GLOBAL_CONTEXT);
         }
-        this.model.selectActivity("editor");
         return this.transitionOutcome(beforeRevision, id);
       }
       case "retry_workspace":
@@ -561,6 +576,7 @@ export class AppCoordinator {
         return this.beginProfileResolution(
           intent.workspaceId,
           intent.profileId,
+          intent.extraArgs ?? [],
           id,
         );
       case "rename_agent":
@@ -572,8 +588,13 @@ export class AppCoordinator {
         return this.confirmStop(intent.confirmationId, id);
       case "retry_stop_agent":
         return this.retryStop(intent.agentId, id);
+      case "mark_agent_unread":
+        this.model.markAgentUnread(intent.agentId);
+        return this.transitionOutcome(beforeRevision, id);
       case "reconcile_agent":
         return this.requestAgentReconcile(id, intent.agentId);
+      case "reconcile_agents":
+        return this.requestAgentsReconcile(id);
       case "request_close_workspace":
         return this.beginWorkspaceInspection(intent.workspaceId, id, {
           kind: "begin",
@@ -718,6 +739,7 @@ export class AppCoordinator {
   private beginProfileResolution(
     workspaceId: WorkspaceId,
     profileId: AgentProfileId,
+    extraArgs: readonly string[],
     id: OperationId,
   ): IntentOutcome {
     const workspace = this.model.workspace(workspaceId);
@@ -741,6 +763,7 @@ export class AppCoordinator {
       token,
       workspaceId,
       profileId,
+      extraArgs,
     });
     return { kind: "deferred", operationId: id, snapshot: this.snapshot() };
   }
@@ -1001,9 +1024,9 @@ export class AppCoordinator {
     this.pending.delete(token.operationId);
     this.clearOperationAuxiliaryState(token);
     this.rememberCompleted(token);
-    throw new AppError(AppErrorCode.PortUnavailable).withOperation(
-      token.operationId,
-    );
+    throw new AppError(AppErrorCode.PortUnavailable)
+      .withPort(portFor(pending.kind))
+      .withOperation(token.operationId);
   }
 
   private clearOperationAuxiliaryState(token: OperationToken): void {
@@ -1252,9 +1275,9 @@ export class AppCoordinator {
     this.launchProfiles.delete(token.operationId);
 
     if (result.kind === "failed") {
-      throw new AppError(AppErrorCode.PortUnavailable).withOperation(
-        token.operationId,
-      );
+      throw new AppError(AppErrorCode.PortUnavailable)
+        .withPort("agent")
+        .withOperation(token.operationId);
     }
 
     try {
@@ -1294,9 +1317,9 @@ export class AppCoordinator {
     const snapshot = this.snapshot();
     this.emit({ kind: "operation_completed", token });
     if (result.kind === "failed") {
-      const error = new AppError(AppErrorCode.PortUnavailable).withOperation(
-        token.operationId,
-      );
+      const error = new AppError(AppErrorCode.PortUnavailable)
+        .withPort("agent")
+        .withOperation(token.operationId);
       this.emit({ kind: "error", error });
       throw error;
     }
@@ -2061,12 +2084,27 @@ export class AppCoordinator {
     return token;
   }
 
+  /**
+   * Drop a reconcile whose answer no longer describes the model.
+   *
+   * The superseded operation is announced as completed, and that is not a
+   * formality: something asked for it and is waiting on the answer. An
+   * operation that is removed in silence leaves that caller waiting for as
+   * long as its own deadline, and what it is finally told is that time ran
+   * out — which is true, and says nothing about what actually happened.
+   */
+  /** Whether an operation with this identity is still in flight. */
+  hasPending(id: OperationId): boolean {
+    return this.pending.has(id);
+  }
+
   private invalidateReconciliation(): void {
     const active = this.activeReconcile;
     if (!active) return;
     this.activeReconcile = undefined;
     if (this.pending.delete(active.token.operationId)) {
       this.rememberCompleted(active.token);
+      this.emit({ kind: "operation_completed", token: active.token });
     }
   }
 

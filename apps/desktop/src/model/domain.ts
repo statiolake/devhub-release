@@ -28,7 +28,6 @@ export enum DomainErrorCode {
   UnknownWorkspace = "UNKNOWN_WORKSPACE",
   UnknownAgent = "UNKNOWN_AGENT",
   WorkspaceUnavailable = "WORKSPACE_UNAVAILABLE",
-  ActivityDisabled = "ACTIVITY_DISABLED",
   WorkspaceNotClean = "WORKSPACE_NOT_CLEAN",
   GlobalContextCannotClose = "GLOBAL_CONTEXT_CANNOT_CLOSE",
   InvalidProfile = "INVALID_PROFILE",
@@ -39,6 +38,7 @@ export enum DomainErrorCode {
   WorkspaceClosing = "WORKSPACE_CLOSING",
   WorkspaceClosingFailed = "WORKSPACE_CLOSING_FAILED",
   InvalidSidebarWidth = "INVALID_SIDEBAR_WIDTH",
+  InvalidSplitRatio = "INVALID_SPLIT_RATIO",
 }
 
 /**
@@ -280,7 +280,17 @@ export class Repository {
   }
 }
 
-export type AgentProfileKind = "codex" | "claude";
+/**
+ * Whose screen an Agent's program draws.
+ *
+ * It is not "which program to run" — that is the profile's `command`. It is the
+ * only thing status detection can be keyed on, so `custom` is a real member
+ * rather than an absence: it says, permanently, that DevHub has no manifest for
+ * this screen and will not guess at one. An Agent on a `custom` profile is a
+ * live pane with a `?` for a status, which is exactly what attaching an editor
+ * or a plain command should get you.
+ */
+export type AgentProfileKind = "codex" | "claude" | "custom";
 
 export function validDisplayName(value: string): boolean {
   return value.trim().length > 0 && !value.includes("\0");
@@ -302,6 +312,11 @@ export class AgentProfile {
     readonly id: AgentProfileId,
     readonly displayName: string,
     readonly kind: AgentProfileKind,
+    /**
+     * The program to run. It is what makes the Agent an Agent; `kind` only
+     * says whose screen it is, so that a detector knows how to read it.
+     */
+    readonly command: string,
     readonly args: readonly string[],
     readonly env: ReadonlyMap<string, string>,
   ) {}
@@ -310,11 +325,15 @@ export class AgentProfile {
     id: AgentProfileId,
     displayName: string,
     kind: AgentProfileKind,
+    command: string,
     args: readonly string[] = [],
     env: ReadonlyMap<string, string> = new Map(),
   ): AgentProfile {
     if (!validDisplayName(displayName)) {
       throw invalid(DomainErrorCode.InvalidDisplayName);
+    }
+    if (command.trim().length === 0 || command.includes("\0")) {
+      throw invalid(DomainErrorCode.InvalidProfile);
     }
     if (
       args.some((argument) => argument.includes("\0")) ||
@@ -329,6 +348,7 @@ export class AgentProfile {
       id,
       displayName,
       kind,
+      command,
       [...args],
       new Map([...env].sort(([left], [right]) => (left < right ? -1 : 1))),
     );
@@ -339,6 +359,7 @@ export class AgentProfile {
       this.id !== other.id ||
       this.displayName !== other.displayName ||
       this.kind !== other.kind ||
+      this.command !== other.command ||
       this.args.length !== other.args.length ||
       this.env.size !== other.env.size
     ) {
@@ -351,7 +372,17 @@ export class AgentProfile {
   }
 }
 
-export type AgentStatus = "working" | "waiting" | "idle" | "error";
+/**
+ * What an Agent is doing.
+ *
+ * `unknown` is not a failure and not a transient. It is the permanent answer
+ * for an Agent whose screen DevHub has no detector for — a profile with a
+ * command and no manifest — and it is what every Agent reports until a
+ * detector for its kind says otherwise. Folding it into `error` would tell
+ * somebody who deliberately attached a plain command that something is wrong;
+ * folding it into `idle` would claim a reading nobody took.
+ */
+export type AgentStatus = "working" | "waiting" | "idle" | "error" | "unknown";
 export type RuntimeHealth =
   | "starting"
   | "healthy"
@@ -369,6 +400,7 @@ export type DiagnosticCode =
   | "close_agents_unknown"
   | "close_terminal_unknown"
   | "close_editor_unknown"
+  | "close_editor_vetoed"
   | "cleanup_failed"
   | "runtime_unavailable";
 
@@ -414,6 +446,8 @@ export interface AgentRestoreRecord {
   readonly status: AgentStatus;
   readonly runtimeHealth: RuntimeHealth;
   readonly controlState: AgentControlState;
+  /** Whether this Agent has asked for attention that nobody has looked at. */
+  readonly unread?: boolean;
 }
 
 export function agentRestoreRecord(
@@ -444,6 +478,16 @@ export class Agent {
     private statusValue: AgentStatus,
     private runtimeHealthValue: RuntimeHealth,
     private controlStateValue: AgentControlState,
+    /**
+     * The Agent asked for something and nobody has looked yet.
+     *
+     * It is a fact about the *person*, not about the Agent, which is why it is
+     * a flag of its own rather than a fifth status: an Agent can be waiting and
+     * read (you are looking at it now), or idle and unread (it asked, you never
+     * came, and it timed out). Collapsing the two would lose the second, which
+     * is the one worth a glow.
+     */
+    private unreadValue: boolean,
   ) {
     this.nameOverride = nameOverride;
   }
@@ -460,7 +504,9 @@ export class Agent {
         workspaceId: owner,
         profile,
         ordinal,
-        status: "idle",
+        // Nothing has read this Agent's screen yet, and "idle" would be a
+        // reading. The first reconcile replaces it.
+        status: "unknown",
         runtimeHealth: "starting",
         controlState: RUNNING,
       }),
@@ -478,6 +524,7 @@ export class Agent {
       validated.status,
       validated.runtimeHealth,
       validated.controlState,
+      validated.unread === true,
     );
   }
 
@@ -491,6 +538,7 @@ export class Agent {
       this.statusValue,
       this.runtimeHealthValue,
       this.controlStateValue,
+      this.unreadValue,
     );
   }
 
@@ -514,6 +562,16 @@ export class Agent {
 
   get controlState(): AgentControlState {
     return this.controlStateValue;
+  }
+
+  get unread(): boolean {
+    return this.unreadValue;
+  }
+
+  setUnread(unread: boolean): boolean {
+    if (this.unreadValue === unread) return false;
+    this.unreadValue = unread;
+    return true;
   }
 
   get isInteractive(): boolean {
@@ -858,7 +916,7 @@ export class Workspace {
   }
 }
 
-/** The left-pane Navigation Context, distinct from Activity and SurfaceKey. */
+/** The left-pane Navigation Context, and the whole of the selection. */
 export type NavigationContext =
   | { readonly kind: "global" }
   | { readonly kind: "workspace"; readonly workspaceId: WorkspaceId }
@@ -882,52 +940,54 @@ export function sameContext(
   return true;
 }
 
-/** Fixed top-level choices. Activities are never created or destroyed. */
-export type Activity = "editor" | "agent" | "terminal";
-export const ALL_ACTIVITIES: readonly Activity[] = [
-  "editor",
-  "agent",
-  "terminal",
-];
-
-/** Why an Activity is disabled for a context. */
-export type DisabledReason =
-  | "global-agent-not-applicable"
-  | "workspace-agent-requires-agent-selection"
-  | "workspace-unavailable"
-  | "workspace-closing"
-  | "workspace-closing-failed";
-
 /**
  * Semantic DevHub surface identity. Provider and editor identifiers do not
  * cross this seam.
+ *
+ * There are three kinds, and there used to be five. A terminal is no longer a
+ * DevHub Surface — it is the workbench's integrated terminal, on the same tmux
+ * session it always was — so `global-terminal` and `workspace-terminal` name
+ * nothing the shell page can put on screen. The tmux runtime still owns those
+ * sessions and still spells their keys that way on the wire it shares with the
+ * Agents; what is gone is the idea that a person could *select* one.
  */
 export type SurfaceKey =
   | { readonly kind: "global-editor" }
-  | { readonly kind: "global-terminal" }
   | { readonly kind: "workspace-editor"; readonly workspaceId: WorkspaceId }
-  | { readonly kind: "workspace-terminal"; readonly workspaceId: WorkspaceId }
   | { readonly kind: "agent"; readonly agentId: AgentId };
 
 export function surfaceKeyName(key: SurfaceKey): string {
   switch (key.kind) {
     case "global-editor":
       return "global-editor";
-    case "global-terminal":
-      return "global-terminal";
     case "workspace-editor":
       return `workspace-editor:${key.workspaceId}`;
-    case "workspace-terminal":
-      return `workspace-terminal:${key.workspaceId}`;
     case "agent":
       return `agent:${key.agentId}`;
   }
 }
 
-/** An Activity's availability and semantic target. */
-export type SurfaceResolution =
-  | { readonly kind: "enabled"; readonly surfaceKey: SurfaceKey }
-  | { readonly kind: "disabled"; readonly reason: DisabledReason };
+/**
+ * What the content area holds for the selected context.
+ *
+ * This is what the Activity ring became, and it is smaller than one on
+ * purpose. A context no longer offers a choice of things to look at: a
+ * Workspace *is* its workbench, full width, and an Agent is that same workbench
+ * with the Agent's pane beside it. Nothing chooses, so nothing can be disabled,
+ * and there is no state in which the selection and what is on screen disagree.
+ *
+ * `unavailable` carries no reason. The Workspace's own state is the reason and
+ * is already in the snapshot beside this; a second copy would be a second
+ * answer to "why can I not see it".
+ */
+export type SurfaceLayout =
+  | { readonly kind: "workbench"; readonly editor: SurfaceKey }
+  | {
+      readonly kind: "split";
+      readonly editor: SurfaceKey;
+      readonly agent: SurfaceKey;
+    }
+  | { readonly kind: "unavailable" };
 
 /** One input to the consolidated Workspace close inspection. */
 export type ResourceInspection =

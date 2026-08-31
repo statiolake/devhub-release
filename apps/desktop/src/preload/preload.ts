@@ -19,10 +19,14 @@ import { contextBridge, ipcRenderer } from "electron";
 import {
 	CHANNELS,
 	type MenuCommand,
+	type EditorRestartingWire,
+	type ModalRequest,
+	type OpenModal,
 	type ContentRect,
 	type DevhubApi,
 	type WorkspacePickerEvent,
 } from "../ipc/contract.js";
+import type { ShellPalette } from "../ipc/palette.js";
 import type {
 	AgentProfiles,
 	AppAppearance,
@@ -32,7 +36,6 @@ import type {
 	AppSnapshot,
 	ReplayWire,
 } from "../ipc/appShell.js";
-import { agentApi } from "./agent.js";
 import { terminalApi } from "./terminal.js";
 import {
 	SETTINGS_CHANNELS,
@@ -58,6 +61,8 @@ const devhub: DevhubApi = {
 		ipcRenderer.invoke(CHANNELS.getSnapshot) as Promise<AppSnapshot>,
 	getAppearance: () =>
 		ipcRenderer.invoke(CHANNELS.getAppearance) as Promise<AppAppearance>,
+	getTheme: () =>
+		ipcRenderer.invoke(CHANNELS.getTheme) as Promise<ShellPalette | null>,
 	getAgentProfiles: () =>
 		ipcRenderer.invoke(CHANNELS.getAgentProfiles) as Promise<AgentProfiles>,
 	dispatch: (intent: AppIntent) =>
@@ -68,10 +73,20 @@ const devhub: DevhubApi = {
 	onSnapshot: (listener) => on<AppSnapshot>(CHANNELS.snapshotChanged, listener),
 	onAppearance: (listener) =>
 		on<AppAppearance>(CHANNELS.appearanceChanged, listener),
+	onTheme: (listener) => on<ShellPalette>(CHANNELS.themeChanged, listener),
 	onAgentProfiles: (listener) =>
 		on<AgentProfiles>(CHANNELS.agentProfilesChanged, listener),
 	onNativeError: (listener) => on<AppError>(CHANNELS.nativeError, listener),
 	onMenuCommand: (listener) => on<MenuCommand>(CHANNELS.menuCommand, listener),
+	onEditorRestarting: (listener) =>
+		on<EditorRestartingWire>(CHANNELS.editorRestarting, listener),
+
+	openModal: (request: ModalRequest) =>
+		ipcRenderer.invoke(CHANNELS.openModal, request) as Promise<string>,
+	closeModal: (id: string, response?: number) =>
+		ipcRenderer.invoke(CHANNELS.closeModal, id, response) as Promise<void>,
+	onModals: (listener) =>
+		on<readonly OpenModal[]>(CHANNELS.modalsChanged, listener),
 	onWorkspacePicker: (listener) =>
 		on<WorkspacePickerEvent>(CHANNELS.workspacePicker, listener),
 
@@ -100,7 +115,6 @@ const devhub: DevhubApi = {
 		ipcRenderer.invoke(CHANNELS.setSurfaceVisible, visible) as Promise<void>,
 
 	terminal: terminalApi,
-	agent: agentApi,
 };
 
 const devhubSettings: SettingsApi = {

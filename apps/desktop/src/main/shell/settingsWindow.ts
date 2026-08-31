@@ -14,6 +14,7 @@
 import { randomUUID } from "node:crypto";
 import { join } from "node:path";
 import { electron } from "../electron.js";
+import { WINDOW_TITLES } from "../../ipc/windowTitles.js";
 import {
 	SETTINGS_CHANNELS,
 	SETTINGS_SCHEMA_VERSION,
@@ -30,6 +31,10 @@ import {
 	type WorkspaceSource,
 } from "../../model/config.js";
 import { resolveRuntimes, runtimeHealth } from "./runtimes.js";
+import {
+	loginEnvironmentSummary,
+	type LoginEnvironment,
+} from "./loginEnvironment.js";
 import { SHELL_ORIGIN } from "./shellPageProtocol.js";
 
 interface SettingsHost {
@@ -37,6 +42,14 @@ interface SettingsHost {
 	readonly logDirectory: string;
 	readonly preloadPath: string;
 	previousExit(): "clean" | "unclean" | "unknown";
+	/**
+	 * The one environment DevHub resolves its runtimes and launches its children
+	 * in, and what became of the login-shell import that built it. Settings looks
+	 * runtimes up in exactly this, so what it shows as resolved is what the app
+	 * actually uses — not what a shell would find for the person reading it.
+	 */
+	launchEnvironment(): Readonly<Record<string, string | undefined>>;
+	loginEnvironment(): LoginEnvironment;
 	/** Told when a save changed the config, so the shell re-projects it. */
 	adopt(config: Config): void;
 	/** What the socket a person wants to move to looks like right now. */
@@ -70,13 +83,16 @@ export function openSettingsWindow(): void {
 		return;
 	}
 	window = new electron.BrowserWindow({
-		// Wide enough that the header's four actions sit on one row: they wrap
-		// otherwise, and a wrapped Save is a Save nobody finds.
-		width: 980,
-		height: 680,
-		minWidth: 860,
-		minHeight: 520,
-		title: "DevHub Settings",
+		// Sized by what the widest screen needs, which is a collection: the
+		// source list, plus an inspector wide enough that a label, its control
+		// and what the control resolved to sit on one line. Below the minimum
+		// the inspector starts wrapping resolved paths, which is the point at
+		// which the two columns stop being worth having.
+		width: 880,
+		height: 640,
+		minWidth: 740,
+		minHeight: 540,
+		title: WINDOW_TITLES.settings,
 		titleBarStyle: "hiddenInset",
 		show: false,
 		webPreferences: {
@@ -124,12 +140,10 @@ function toWireConfig(config: Config): SettingsConfigWire {
 			shell: config.runtimes.shell,
 			git: config.runtimes.git,
 			tmux: config.runtimes.tmux,
-			herdr: config.runtimes.herdr,
 			tmuxSocketName: config.runtimes.tmux_socket_name,
 			tmuxArgs: [...config.runtimes.tmux_args],
 		},
 		appearance: {
-			colorScheme: config.appearance.colorScheme,
 			sidebarDensity: config.appearance.sidebarDensity,
 			terminalFontFamily: config.appearance.terminalFontFamily,
 			terminalFontSize: config.appearance.terminalFontSize,
@@ -160,12 +174,20 @@ function toWireConfig(config: Config): SettingsConfigWire {
 			id: profile.id,
 			displayName: profile.display_name,
 			kind: profile.kind,
+			command: profile.command,
 			args: [...profile.args],
 			env: { ...profile.env },
 		})),
 	};
 }
 
+/**
+ * Back to the config.
+ *
+ * The wire now carries every field the config has, so nothing here is taken
+ * from anywhere else: `appearance.color_scheme` was the one exception, and it
+ * is retired (see `SettingsAppearanceWire`).
+ */
 function fromWireConfig(wire: SettingsConfigWire): Config {
 	return {
 		version: wire.version,
@@ -174,12 +196,10 @@ function fromWireConfig(wire: SettingsConfigWire): Config {
 			shell: wire.runtimes.shell,
 			git: wire.runtimes.git,
 			tmux: wire.runtimes.tmux,
-			herdr: wire.runtimes.herdr,
 			tmux_socket_name: wire.runtimes.tmuxSocketName,
 			tmux_args: [...wire.runtimes.tmuxArgs],
 		},
 		appearance: {
-			colorScheme: wire.appearance.colorScheme,
 			sidebarDensity: wire.appearance.sidebarDensity,
 			terminalFontFamily: wire.appearance.terminalFontFamily,
 			terminalFontSize: wire.appearance.terminalFontSize,
@@ -211,6 +231,7 @@ function fromWireConfig(wire: SettingsConfigWire): Config {
 			id: profile.id,
 			display_name: profile.displayName,
 			kind: profile.kind,
+			command: profile.command,
 			args: [...profile.args],
 			env: { ...profile.env },
 		})),
@@ -220,7 +241,10 @@ function fromWireConfig(wire: SettingsConfigWire): Config {
 async function buildSnapshot(): Promise<SettingsSnapshotWire> {
 	const settings = requireHost();
 	const loaded = settings.store.current() ?? (await settings.store.load());
-	const resolved = await resolveRuntimes(loaded.config.runtimes);
+	const resolved = await resolveRuntimes(
+		loaded.config.runtimes,
+		settings.launchEnvironment()["PATH"] ?? "",
+	);
 	sequence += 1;
 	const diagnostic = settings.store.lastDiagnostic();
 	return {
@@ -237,6 +261,7 @@ async function buildSnapshot(): Promise<SettingsSnapshotWire> {
 			effective: toWireConfig(loaded.config).runtimes,
 			health: runtimeHealth(resolved),
 			restartRequired: false,
+			loginEnvironment: loginEnvironmentSummary(settings.loginEnvironment()),
 		},
 		diagnostics: {
 			sessionId,

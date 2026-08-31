@@ -12,7 +12,6 @@
  */
 
 import type {
-  Activity,
   AgentId,
   AgentProfile,
   AgentProfileId,
@@ -114,8 +113,21 @@ export enum AppErrorCode {
  * Application failure. User content, provider identifiers, paths and command
  * output never enter this type.
  */
+/**
+ * Which side of DevHub could not do the thing.
+ *
+ * A port failure is the same failure everywhere in the model, and it has to
+ * become a different sentence on screen depending on what was unreachable —
+ * "the agent runtime is unavailable" is something a person can act on, and
+ * "the app shell is unavailable" is not, when it was the Agent's own runtime
+ * that did not answer. The model carries which port, and the projection picks
+ * the words.
+ */
+export type PortName = "app" | "agent" | "terminal" | "editor" | "state";
+
 export class AppError extends Error {
   domainCode: DomainErrorCode | undefined;
+  port: PortName | undefined;
   intentId: IntentId | undefined;
   operationId: OperationId | undefined;
   providerEventId: ProviderEventId | undefined;
@@ -133,6 +145,11 @@ export class AppError extends Error {
       return new AppError(AppErrorCode.Domain).withDomain(error.code);
     }
     throw error;
+  }
+
+  withPort(port: PortName): AppError {
+    this.port = port;
+    return this;
   }
 
   withDomain(code: DomainErrorCode): AppError {
@@ -171,14 +188,8 @@ export function requestedPath(raw: string): RequestedPath {
 
 export type UserIntent =
   | { readonly type: "select_context"; readonly context: NavigationContext }
-  | { readonly type: "select_activity"; readonly activity: Activity }
-  | {
-      readonly type: "toggle_workspace_disclosure";
-      readonly workspaceId: WorkspaceId;
-      readonly expanded: boolean;
-    }
   | { readonly type: "resize_sidebar"; readonly width: number }
-  | { readonly type: "set_sidebar_visible"; readonly visible: boolean }
+  | { readonly type: "resize_split"; readonly ratio: number }
   | { readonly type: "open_folder"; readonly path: RequestedPath }
   | { readonly type: "new_window"; readonly path?: RequestedPath }
   | { readonly type: "retry_workspace"; readonly workspaceId: WorkspaceId }
@@ -191,6 +202,16 @@ export type UserIntent =
       readonly type: "create_agent";
       readonly workspaceId: WorkspaceId;
       readonly profileId: AgentProfileId;
+      /**
+       * Arguments to append to the profile's own, for this Agent only.
+       *
+       * They are what a person typed after `--` on the `devhub` command line,
+       * so they are a user intent like everything else here. The page has
+       * nowhere to type them and therefore never sets this; the one read site
+       * treats absent and empty as the same thing, so there is still exactly
+       * one rule about how a launch's arguments are composed.
+       */
+      readonly extraArgs?: readonly string[];
     }
   | {
       readonly type: "rename_agent";
@@ -203,7 +224,20 @@ export type UserIntent =
       readonly confirmationId: ConfirmationId;
     }
   | { readonly type: "retry_stop_agent"; readonly agentId: AgentId }
+  /**
+   * Put an Agent back in the unread pile.
+   *
+   * Opening one reads it, which is right almost always and wrong exactly when
+   * you looked, could not deal with it, and want the app to keep telling you.
+   */
+  | { readonly type: "mark_agent_unread"; readonly agentId: AgentId }
   | { readonly type: "reconcile_agent"; readonly agentId: AgentId }
+  /**
+   * Ask the provider about every Agent at once. DevHub raises this on its own
+   * cadence; the page has no way to send it, because nothing about it is a
+   * thing a person asks for.
+   */
+  | { readonly type: "reconcile_agents" }
   | {
       readonly type: "request_close_workspace";
       readonly workspaceId: WorkspaceId;

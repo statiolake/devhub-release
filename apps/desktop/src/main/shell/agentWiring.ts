@@ -1,88 +1,44 @@
 /**
- * Where DevHub's Agents get built, and how the model's vocabulary meets the
- * Herdr adapter's.
+ * Where DevHub's Agents get built.
  *
- * The two sides agree about almost everything — status, health and profile kind
- * are literally the same values — but a `Workspace` identity is a branded string
- * in the model and a validated plain string in the adapter, and a profile's
- * environment is a `Map` in one and a record in the other. Those are the only
- * two differences, and they are converted here, once, rather than in every
- * effect that crosses.
+ * An Agent is a tmux session on the same socket, with the same markers and the
+ * same client, as a workspace terminal (`main/agent/sessions.ts`). So this file
+ * has shrunk to what it always should have been: turning a launch effect into a
+ * session command, and turning the list of live sessions into the model's
+ * vocabulary.
+ *
+ * The two vocabularies now differ in exactly one place — a profile's
+ * environment is a `Map` in the model and a record on the wire to tmux — and
+ * that is converted here, once.
  */
 
-import { randomUUID } from "node:crypto";
-import { AgentService } from "../agent/index.js";
-import type { AgentProfile as AdapterProfile } from "../agent/ports.js";
-import { CancellationToken } from "../agent/ports.js";
+import { AgentStatusDetector } from "../agent/detect/detector.js";
+import { AgentSessions } from "../agent/sessions.js";
 import type { AppModel } from "../../model/appModel.js";
-import {
-	agentId as parseAgentId,
-	type AgentId,
-	type AgentProfile,
-	type AgentReconciliation,
-	type WorkspaceId,
+import type {
+	AgentId,
+	AgentProfile,
+	AgentReconciliation,
+	AgentStatus,
+	RuntimeHealth,
+	WorkspaceId,
 } from "../../model/domain.js";
 import type {
 	AgentLaunchResult,
 	AgentStopResult,
 } from "../../model/intents.js";
+import type { TmuxTerminalRuntime } from "../terminal/tmux.js";
 import { registerAgentAdapter } from "./adapters.js";
 
-/**
- * A fresh cancellation token.
- *
- * The adapter identifies a cancellable operation by a UUID. The coordinator
- * already gave every effect an operation identity, but the effect runner does
- * not hand it down here, so each call gets its own — nothing in the shell
- * cancels an Agent operation from outside yet, and inventing a shared token
- * would suggest something can.
- */
-function token(): CancellationToken {
-	return new CancellationToken(randomUUID());
-}
-
-/** The adapter's spelling of a profile: the same values, a plain record. */
-function toAdapterProfile(profile: AgentProfile): AdapterProfile {
-	return {
-		id: profile.id,
-		displayName: profile.displayName,
-		kind: profile.kind,
-		args: [...profile.args],
-		env: Object.fromEntries(
-			[...profile.env].sort(([a], [b]) => (a < b ? -1 : 1)),
-		),
-	};
-}
-
 export interface AgentWiringOptions {
-	readonly journalPath: string;
-	readonly configuredHerdr: string;
-	readonly home: string;
+	readonly runtime: TmuxTerminalRuntime;
+	/** The live model: the authority on which Agents exist and where they run. */
 	readonly model: () => AppModel;
-	/**
-	 * An observation the adapter made on its own — an attach that saw a status,
-	 * or a control stream that failed. It reaches the model the same way every
-	 * other observation does, through a reconcile.
-	 */
-	readonly onObserved: (agentId: AgentId) => void;
 }
 
-export function wireAgents(options: AgentWiringOptions): AgentService {
-	const service = new AgentService({
-		journalPath: options.journalPath,
-		configuredHerdr: options.configuredHerdr,
-		home: options.home,
-		onObservation: (observation) => {
-			options.onObserved(parseAgentId(observation.agentId));
-		},
-		onSurfaceFailure: (agentId) => {
-			// A dead control stream is a health fact, not a row change: the model
-			// learns it by reconciling, which is the one path that can also decide
-			// the Agent is gone.
-			options.onObserved(parseAgentId(agentId));
-		},
-	});
-	service.register();
+export function wireAgents(options: AgentWiringOptions): AgentSessions {
+	const sessions = new AgentSessions(options.runtime);
+	const detector = new AgentStatusDetector();
 
 	registerAgentAdapter({
 		async launch(
@@ -91,74 +47,138 @@ export function wireAgents(options: AgentWiringOptions): AgentService {
 			profile: AgentProfile,
 			workspaceRoot: string,
 		): Promise<AgentLaunchResult> {
-			service.runtime.registerAgentWorkspace(
-				agentId,
-				workspaceId,
-				workspaceRoot,
-			);
 			try {
-				await service.runtime.launchForWorkspace(
-					workspaceId,
-					workspaceRoot,
+				await sessions.launch({
 					agentId,
-					toAdapterProfile(profile),
-					token(),
-				);
+					workspaceId,
+					root: workspaceRoot,
+					command: {
+						file: profile.command,
+						args: [...profile.args],
+						env: Object.fromEntries(profile.env),
+					},
+				});
 				return { kind: "started" };
 			} catch {
-				// Why it failed is the adapter's business and is already recorded
-				// there; what the model needs is that it did not start.
+				// Why it failed belongs to the runtime, which has already refused
+				// in its own vocabulary; what the model needs is that no Agent is
+				// running, so the row stays retryable rather than pretending.
 				return { kind: "failed", diagnostic: "runtime_unavailable" };
 			}
 		},
 
-		stop(agentId: AgentId): Promise<AgentStopResult> {
-			return terminate(service, agentId);
-		},
+		stop: (agentId) => terminate(sessions, agentId),
+		terminate: (agentId) => terminate(sessions, agentId),
 
-		terminate(agentId: AgentId): Promise<AgentStopResult> {
-			return terminate(service, agentId);
-		},
-
+		/**
+		 * One round: the socket's Agent sessions, matched against the model's.
+		 *
+		 * There is a single source of truth and it is `list-sessions`. An id it
+		 * carries is an Agent whose command is still running, because tmux
+		 * destroys the session when that command exits; an id the model has and
+		 * the list does not is an Agent that ended. The only exception is an
+		 * Agent whose launch has not returned yet, which is a snapshot taken
+		 * early rather than a process that is gone.
+		 */
 		async reconcile(agentId?: AgentId): Promise<AgentReconciliation> {
-			const reconciliation = await service.runtime.reconcile(token());
-			const observations = reconciliation.observations.map((observation) => ({
-				agentId: parseAgentId(observation.agentId),
-				status: observation.status,
-				runtimeHealth: observation.runtimeHealth,
-			}));
-			const exited = reconciliation.exited.map((id) => parseAgentId(id));
-			if (agentId === undefined) {
-				return { observations, exited };
+			const health: RuntimeHealth = sessions.available
+				? "healthy"
+				: "unavailable";
+			// The Agents this round is *about*, read before the socket is asked.
+			//
+			// This order is the whole of the exit rule's correctness. A round
+			// that listed sessions first and then read the model would judge an
+			// Agent launched in between against a list taken before it existed,
+			// and report a running Agent as ended — which is exactly what it did
+			// until this line moved. An Agent that appears after the list is
+			// simply not this round's business.
+			const asked = new Map<
+				AgentId,
+				{ workspaceId: WorkspaceId; kind: string }
+			>();
+			for (const workspace of options.model().workspaces) {
+				for (const agent of workspace.agents) {
+					if (agentId !== undefined && agent.id !== agentId) continue;
+					asked.set(agent.id, {
+						workspaceId: workspace.id,
+						kind: agent.profile.kind,
+					});
+				}
 			}
-			// A single-Agent reconcile answers about that Agent only; the rest of
-			// the provider's view belongs to the next full reconcile.
-			return {
-				observations: observations.filter(
-					(observation) => observation.agentId === agentId,
-				),
-				exited: exited.filter((id) => id === agentId),
-			};
+			const live = new Set((await sessions.list()).map((one) => one.agentId));
+			const observations: {
+				agentId: AgentId;
+				status: AgentStatus;
+				runtimeHealth: RuntimeHealth;
+			}[] = [];
+			const exited: AgentId[] = [];
+			for (const [id, about] of asked) {
+				// And read the model again at the end: an Agent that went away
+				// while the screens were being captured is news the model already
+				// has, and reporting it back would name an Agent it cannot find.
+				if (options.model().workspaceForAgent(id) === undefined) continue;
+				if (!live.has(id)) {
+					if (sessions.isLaunching(id)) continue;
+					detector.forget(id);
+					exited.push(id);
+					continue;
+				}
+				observations.push({
+					agentId: id,
+					status: await status(
+						sessions,
+						detector,
+						id,
+						about.workspaceId,
+						about.kind,
+					),
+					runtimeHealth: health,
+				});
+			}
+			return { observations, exited };
 		},
 
 		async closeWorkspaceAgents(workspaceId: WorkspaceId): Promise<void> {
 			const workspace = options.model().workspace(workspaceId);
 			if (!workspace) return;
 			for (const agent of workspace.agents) {
-				await terminate(service, agent.id);
+				await terminate(sessions, agent.id);
 			}
 		},
 	});
 
-	return service;
+	return sessions;
+}
+
+/**
+ * One Agent's status this round.
+ *
+ * A capture that fails is not a status: the Agent's session is there — it was
+ * in the list a moment ago — and DevHub could not read its screen. Claiming
+ * `error` would report the Agent as broken for a failure of DevHub's own, so
+ * the reading is simply not taken and the row keeps what it had until the next
+ * round, which is the same thing a screen the manifest does not describe does.
+ */
+async function status(
+	sessions: AgentSessions,
+	detector: AgentStatusDetector,
+	agentId: AgentId,
+	workspaceId: WorkspaceId,
+	kind: string,
+): Promise<AgentStatus> {
+	const screen = await sessions
+		.screen(agentId, workspaceId)
+		.catch(() => undefined);
+	if (screen === undefined) return detector.showing(agentId);
+	return detector.status(kind, screen);
 }
 
 async function terminate(
-	service: AgentService,
+	sessions: AgentSessions,
 	agentId: AgentId,
 ): Promise<AgentStopResult> {
 	try {
-		await service.runtime.terminate(agentId, token());
+		await sessions.terminate(agentId);
 		return { kind: "stopped" };
 	} catch {
 		// A stop that did not stop leaves the Agent retryable rather than

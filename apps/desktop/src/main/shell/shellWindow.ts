@@ -8,7 +8,12 @@
  */
 
 import { electron } from "../electron.js";
+import { sendLinksToTheBrowser } from "./externalLinks.js";
 import type { ContentRect } from "../../ipc/contract.js";
+import { WINDOW_TITLES } from "../../ipc/windowTitles.js";
+import { ModalOverlay } from "./modalOverlay.js";
+import { shellTheme } from "./shellTheme.js";
+import type { ShellPalette } from "../../ipc/palette.js";
 import type { WorkbenchView } from "./workbenchView.js";
 
 export class ShellWindow {
@@ -26,20 +31,56 @@ export class ShellWindow {
 	 * this is that answer.
 	 */
 	private nativeSurfaceVisible = true;
+	/**
+	 * The layer every DevHub modal is drawn on.
+	 *
+	 * It belongs to the window rather than to any page because it is a fact
+	 * about the window's child list: the last child paints on top, and that is
+	 * the whole of what makes a modal a modal here.
+	 */
+	readonly modals: ModalOverlay;
+	/** How the surface key of the workbench on screen is looked up. */
+	private surfaceKeyOfView: (view: WorkbenchView) => string | undefined = () =>
+		undefined;
 
-	constructor(preloadPath: string, pageUrl: string) {
+	/**
+	 * The App Shell page's URL, held until `openPage` runs it.
+	 *
+	 * Creating the window and running its page are two facts, not one. The
+	 * window has to exist early — the controller is built around it, and it
+	 * paints in the restored palette while the rest of startup happens — but the
+	 * page starts asking for its terminal the moment it mounts, and a request
+	 * that arrives before the handler that answers it is a pane reporting a
+	 * failure that never happened. So the page is opened by whoever finished the
+	 * things it will ask for; see `bootstrapShell`.
+	 */
+	private readonly pageUrl: string;
+	private pageOpened = false;
+
+	constructor(
+		preloadPath: string,
+		pageUrl: string,
+		palette: ShellPalette | undefined,
+	) {
 		this.window = new electron.BrowserWindow({
 			width: 1440,
 			height: 900,
 			minWidth: 720,
 			minHeight: 480,
-			title: "DevHub",
+			title: WINDOW_TITLES.shell,
 			// The Tauri app's chrome: the page paints the titlebar band itself
 			// over the window's own material, and the traffic lights sit on the
 			// sidebar rather than above it.
 			titleBarStyle: "hiddenInset",
-			vibrancy: "sidebar",
-			backgroundColor: "#00000000",
+			// The window's material and its background are the same decision as
+			// the page's `data-window-material`, made in the same breath: a shell
+			// that follows the Workbench's colour theme cannot also show a system
+			// material through its chrome, because the material follows the
+			// *system* appearance and the theme does not. With a palette the
+			// window is opaque and painted; without one it is the macOS sidebar
+			// material, as it was before any workbench ever ran.
+			vibrancy: palette ? undefined : "sidebar",
+			backgroundColor: palette ? palette.canvas : "#00000000",
 			show: false,
 			webPreferences: {
 				preload: preloadPath,
@@ -49,23 +90,93 @@ export class ShellWindow {
 			},
 		});
 
-		this.window.loadURL(pageUrl);
+		sendLinksToTheBrowser(this.window.webContents);
+
+		this.modals = new ModalOverlay(
+			{
+				window: this.window,
+				workbenchRect: () => this.currentRect(),
+				focusTarget: () => this.focusTarget(),
+				modalsChanged: () => {
+					this.layout();
+				},
+			},
+			preloadPath,
+			`${pageUrl}?window=overlay`,
+		);
+
+		this.pageUrl = pageUrl;
 		this.window.once("ready-to-show", () => this.window.show());
 		this.window.on("resize", () => this.layout());
-		// macOS convention: closing the shell window does not end the app. The
-		// dock icon reopens it, and Quit is what quits — which is also what lets
-		// DevHub exist with no window at all.
+
+		// macOS convention: closing the window does not end the app, and here it
+		// must not even end the window. Every workbench, terminal and agent lives
+		// inside this one window; destroying it to rebuild it on the next dock
+		// click would throw all of that away and start it again. So the window
+		// hides, keeping its views, and comes back exactly as it was.
+		//
+		// Quitting is the Quit item or the Command-Q chord, and that is the only
+		// path that ends anything.
+		this.window.on("close", (event) => {
+			if (quitting) return;
+			event.preventDefault();
+			this.window.hide();
+		});
 		this.window.on("closed", () => {
 			current = undefined;
 		});
 	}
 
+	/** Runs the page. Calling it twice is a bug, not a reload. */
+	openPage(): void {
+		if (this.pageOpened) {
+			throw new Error("the App Shell page has already been opened");
+		}
+		this.pageOpened = true;
+		void this.window.loadURL(this.pageUrl);
+	}
+
+	/**
+	 * Wear a palette the Workbench reported after the window was created.
+	 *
+	 * Only the window itself: the pages are told over IPC and set the same
+	 * variables the page was served with. This is the frame around them — the
+	 * colour behind a resize, and the material that must be gone once there is
+	 * a theme to follow.
+	 */
+	applyPalette(palette: ShellPalette): void {
+		if (this.window.isDestroyed()) return;
+		this.window.setVibrancy(null);
+		this.window.setBackgroundColor(palette.canvas);
+	}
+
 	//#region the views
 
+	/**
+	 * Take ownership of a new workbench view — without putting it on screen.
+	 *
+	 * A view used to reveal itself here, which made *creation* decide what is
+	 * shown. Once workbenches are started at launch that is plainly wrong: three
+	 * of them finish opening in whatever order they finish in, and the last one
+	 * wins the screen no matter which workspace the person selected. Worse, it
+	 * wins it before it has painted, which is the white content area.
+	 *
+	 * What is on screen is a function of the selection and nothing else, so it
+	 * is `reveal` — called by whoever knows the selection — that decides.
+	 */
 	attach(view: WorkbenchView): void {
 		this.views.push(view);
 		this.window.contentView.addChildView(view.view);
-		this.reveal(view);
+		view.view.setBounds(this.currentRect());
+		view.view.setVisible(false);
+		// A view whose contents are gone is not a view. It leaves the table the
+		// instant that happens, before anything can be asked to lay it out or
+		// raise it — Electron answers that with "can't add a destroyed child
+		// view to a parent view", which is a true statement about a table that
+		// should never have still contained it.
+		view.webContents.once("destroyed", () => {
+			this.detach(view);
+		});
 	}
 
 	detach(view: WorkbenchView): void {
@@ -75,8 +186,11 @@ export class ShellWindow {
 		}
 		this.views.splice(index, 1);
 		this.window.contentView.removeChildView(view.view);
+		shellTheme().forgetWindow(view.id);
 		if (this.revealed === view) {
-			this.revealed = this.views.at(-1);
+			// Not "some other view": nothing is on screen until the selection
+			// says what is, exactly as at startup.
+			this.revealed = undefined;
 		}
 		this.layout();
 	}
@@ -89,10 +203,72 @@ export class ShellWindow {
 		return this.views.find((view) => view.id === id);
 	}
 
-	/** Exactly one view is on screen at a time; this says which. */
+	/**
+	 * Put one workbench on screen, and no other.
+	 *
+	 * The whole of it happens here, in this order, synchronously: the view is
+	 * sized to the current content rectangle *before* it is shown, so it never
+	 * appears at stale bounds; it is brought to the top of the child list,
+	 * because sibling views paint in order and a shown view under another one
+	 * is invisible for no visible reason; and every other view is hidden. Doing
+	 * any of that in a later tick is what leaves a frame — or a session — of
+	 * the wrong thing on screen.
+	 */
 	reveal(view: WorkbenchView): void {
+		if (!this.views.includes(view) || view.isDestroyed()) return;
 		this.revealed = view;
 		this.layout();
+		// Which workbench is on screen is which theme the shell wears.
+		shellTheme().selectionChanged();
+		this.focusSurface();
+	}
+
+	/**
+	 * Where the keyboard goes: to whatever is on screen.
+	 *
+	 * This window holds several web contents over one rectangle — the App Shell
+	 * page, one `WebContentsView` per workbench — and hiding a view does not
+	 * take the keyboard away from it. So a switch away from the Editor used to
+	 * leave focus inside a workbench nobody could see: typing went into an
+	 * invisible editor, the terminal underneath never received a key, and the
+	 * chord layer's `before-input-event` was listening on contents the window
+	 * was no longer delivering to. That is why a chord could not be used twice
+	 * in a row — the first one moved the surface and left focus nowhere usable,
+	 * and the second had nothing to arrive at.
+	 *
+	 * It is deliberately not the caller's decision. `focusTarget` already
+	 * answers "what is on screen" for the modal layer, and every caller asking
+	 * that question separately is how the two got to disagree. So focus is a
+	 * function of the same state the layout is a function of, moved by the two
+	 * calls that change it (`reveal`, `setNativeSurfaceVisible`) and by nothing
+	 * else.
+	 *
+	 * Window-level focus is not touched here. Whether DevHub should come to the
+	 * front is a different question with different answers — a chord is typed
+	 * into an app that is already frontmost; a `devhub` command from a terminal
+	 * is not — and the paths that mean it say so themselves.
+	 */
+	focusSurface(): void {
+		if (this.window.isDestroyed()) return;
+		// A modal owns the keyboard for as long as it stands; it is on top of
+		// everything this method can see, and taking focus out of it would leave
+		// a dialog on screen that no key reaches.
+		if (this.modals.isPresent()) return;
+		this.focusTarget().focus();
+	}
+
+	/**
+	 * The contents the keyboard belongs to: the workbench that is on screen, or
+	 * the App Shell page — which is where a terminal and an Agent surface live,
+	 * so "no workbench on screen" and "the page has it" are the same fact.
+	 */
+	focusTarget(): Electron.WebContents {
+		return this.onScreenView()?.webContents ?? this.window.webContents;
+	}
+
+	/** The view on screen, if there is one and it still exists. */
+	revealedView(): WorkbenchView | undefined {
+		return this.revealed?.isDestroyed() === false ? this.revealed : undefined;
 	}
 
 	isRevealed(view: WorkbenchView): boolean {
@@ -116,6 +292,24 @@ export class ShellWindow {
 		}
 		this.nativeSurfaceVisible = visible;
 		this.layout();
+		// Revealing a surface is a request to type into it. The page focuses
+		// the xterm inside itself; only main can take the keyboard off the
+		// workbench view that had it.
+		this.focusSurface();
+	}
+
+	/**
+	 * How to name the workbench a view is showing.
+	 *
+	 * The model owns surface keys and this class owns views; the overlay needs
+	 * to ask "is the workbench this question belongs to the one on screen?",
+	 * and this is the one place the two are joined.
+	 */
+	setSurfaceKeyResolver(
+		resolve: (view: WorkbenchView) => string | undefined,
+	): void {
+		this.surfaceKeyOfView = resolve;
+		this.modals.reposition();
 	}
 
 	boundsOf(_view: WorkbenchView): Electron.Rectangle {
@@ -139,15 +333,85 @@ export class ShellWindow {
 		return { x: 0, y: 0, width, height };
 	}
 
+	/** The workbench the selection resolves to, whether or not it is shown. */
+	private liveRevealed(): WorkbenchView | undefined {
+		const revealed = this.revealed;
+		if (!revealed || revealed.isDestroyed()) return undefined;
+		return this.views.includes(revealed) ? revealed : undefined;
+	}
+
+	/**
+	 * The workbench that is actually on screen.
+	 *
+	 * A workbench waiting for an answer outranks the selection: the question is
+	 * about *that* workbench, and answering "do you want to save?" against a
+	 * blank pane — or against another workspace — is not an arrangement anybody
+	 * can act on. Everything outside its rectangle stays live, so the sidebar
+	 * and the rest of the app are still usable while it stands.
+	 *
+	 * Otherwise it is whatever the selection resolves to, unless the page is
+	 * showing a Surface of its own over the same rectangle.
+	 */
+	private onScreenView(): WorkbenchView | undefined {
+		const asking = this.modals.askingSurfaceKey();
+		if (asking !== undefined) {
+			const view = this.views.find(
+				(candidate) =>
+					!candidate.isDestroyed() &&
+					this.surfaceKeyOfView(candidate) === asking,
+			);
+			if (view) return view;
+		}
+		if (!this.nativeSurfaceVisible) return undefined;
+		return this.liveRevealed();
+	}
+
 	layout(): void {
 		if (this.window.isDestroyed()) {
 			return;
 		}
 		const bounds = this.currentRect();
-		for (const view of this.views) {
+		// A destroyed view is skipped rather than special-cased at each call:
+		// there is no arrangement in which touching one is right.
+		const live = this.views.filter((view) => !view.isDestroyed());
+		const onScreen = this.onScreenView();
+		// Bounds first, then visibility, and the shown one last of all: a view
+		// made visible before it is sized shows its previous size for a frame.
+		for (const view of live) {
 			view.view.setBounds(bounds);
-			view.view.setVisible(view === this.revealed && this.nativeSurfaceVisible);
+			if (view !== onScreen) view.view.setVisible(false);
 		}
+		if (onScreen) {
+			// Re-adding an existing child moves it to the end of the list, which
+			// is the top of the stack. Nothing else establishes that order.
+			this.window.contentView.addChildView(onScreen.view);
+			onScreen.view.setVisible(true);
+		}
+		// The modal layer is last, always: whatever this just decided about the
+		// workbench, a question about it is above it.
+		this.modals.reposition();
+	}
+
+	/**
+	 * The invariant this class exists to keep: at most one workbench view is
+	 * on screen, and if there is one it is the topmost child.
+	 *
+	 * Exposed so a test can assert it rather than assert the calls that
+	 * happen to establish it today.
+	 */
+	visibleViews(): readonly WorkbenchView[] {
+		return this.views.filter(
+			(view) => !view.isDestroyed() && view.view.getVisible(),
+		);
+	}
+
+	topmostView(): WorkbenchView | undefined {
+		const children = this.window.contentView.children;
+		for (let index = children.length - 1; index >= 0; index -= 1) {
+			const match = this.views.find((view) => view.view === children[index]);
+			if (match) return match;
+		}
+		return undefined;
 	}
 
 	//#endregion
@@ -155,15 +419,34 @@ export class ShellWindow {
 
 let current: ShellWindow | undefined;
 
+/**
+ * Whether the application is on its way out.
+ *
+ * The shell window refuses to close right up until this is true, which is what
+ * makes the red button a hide and Quit a quit.
+ */
+let quitting = false;
+
+/** Called once, when the app has decided to quit. */
+export function beginQuit(): void {
+	quitting = true;
+}
+
 export function createShellWindow(
 	preloadPath: string,
 	pageUrl: string,
+	palette: ShellPalette | undefined,
 ): ShellWindow {
 	if (current) {
 		throw new Error("the App Shell window already exists");
 	}
-	current = new ShellWindow(preloadPath, pageUrl);
+	current = new ShellWindow(preloadPath, pageUrl, palette);
 	return current;
+}
+
+/** Runs the App Shell page, once everything it will ask for exists. */
+export function openShellPage(): void {
+	shellWindow().openPage();
 }
 
 /** The shell must exist before any workbench does; not having one is a bug. */

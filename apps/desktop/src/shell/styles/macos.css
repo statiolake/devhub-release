@@ -244,82 +244,6 @@
   }
 }
 
-/* ------------------------------------------------------------------ forms */
-
-/*
- * A settings group: rows of label and control on a grouped background, with
- * hairline separators between them. The label column is right-aligned and
- * shared by every row in the window, which is what makes the controls line up
- * down the page the way a Mac's do.
- */
-.mac-group {
-  border: 1px solid var(--line);
-  border-radius: 8px;
-  background: var(--surface);
-  overflow: hidden;
-}
-
-.mac-group + .mac-group-heading {
-  margin-top: var(--space-6);
-}
-
-.mac-group-heading {
-  margin: 0 0 var(--space-2);
-  padding: 0 var(--space-2);
-  font-size: 11px;
-  font-weight: 600;
-  text-transform: uppercase;
-  letter-spacing: 0.04em;
-  color: var(--secondary);
-}
-
-.mac-row {
-  display: grid;
-  grid-template-columns: var(--mac-label-width, 168px) 1fr;
-  align-items: center;
-  gap: var(--space-3);
-  min-height: 34px;
-  padding: var(--space-2) var(--space-3);
-}
-
-.mac-row + .mac-row {
-  border-top: 1px solid var(--line-soft);
-}
-
-.mac-row > .mac-label {
-  justify-self: end;
-  text-align: right;
-  color: var(--primary);
-  /* The column is sized for the longest label; a label that would still wrap
-     is a label that is too long, not a row that is two lines tall. */
-  white-space: nowrap;
-}
-
-/* A row whose control is a switch puts the switch first, label after: that is
-   how a checkbox row reads, and a switch row reads the same way. */
-.mac-row.leading > .mac-label {
-  justify-self: start;
-  text-align: left;
-}
-
-.mac-row-value {
-  display: flex;
-  align-items: center;
-  gap: var(--space-2);
-  min-width: 0;
-}
-
-.mac-row-help {
-  grid-column: 2;
-  margin: 2px 0 0;
-}
-
-/* A row that spans both columns: an editor, a list, anything wider than a
-   control. It keeps the group's padding and loses the label column. */
-.mac-row.full {
-  grid-template-columns: 1fr;
-}
-
 /* ------------------------------------------------------------------ lists */
 
 .mac-list {
@@ -399,9 +323,37 @@
   text-overflow: ellipsis;
 }
 
-.mac-list-subtitle {
-  direction: rtl;
-  text-align: left;
+/*
+ * A path truncated in the middle, laid out left to right.
+ *
+ * The rule this replaces set `direction: rtl` on the line to move the ellipsis
+ * to the leading edge. That is bidi reordering, not truncation: the separators
+ * in a path are neutral characters, so a path that fitted perfectly well came
+ * out backwards — `~/dev` was drawn as `dev/~`. Here the path is two elements
+ * and only the head gives way, so nothing is ever reordered and the last
+ * segment, which is what names the folder, is the last thing to go.
+ */
+.mac-path {
+  display: flex;
+  min-width: 0;
+}
+
+.mac-path-head,
+.mac-path-tail {
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+/* Everything the line has to lose comes off the head, and only a folder whose
+   own name is wider than the row takes anything off the tail. */
+.mac-path-head {
+  flex: 0 1 auto;
+}
+
+.mac-path-tail {
+  max-width: 100%;
+  flex: 0 0 auto;
 }
 
 /* ------------------------------------------------------- alerts and sheets */
@@ -449,6 +401,12 @@
   display: grid;
   grid-template-columns: 40px 1fr;
   gap: var(--space-4);
+}
+
+/* A message that carries no glyph gets the whole width; without this the text
+   lands in the icon's column and wraps a word to a line. */
+.mac-alert-body.plain {
+  grid-template-columns: 1fr;
 }
 
 .mac-alert-icon {
@@ -557,6 +515,54 @@
   justify-content: flex-end;
   gap: var(--space-2);
   padding: var(--space-3) var(--space-4);
+}
+
+/*
+ * An alert that belongs to one workbench.
+ *
+ * Inside the viewport, not over the window: it is clipped to the editor area
+ * by being positioned within it, so the sidebar and the rest of the app stay
+ * both visible and usable while it stands.
+ */
+.view-scoped-alert {
+  position: absolute;
+  z-index: 4;
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  inset: 0;
+  overflow: hidden;
+}
+
+/*
+ * A workbench's last frame, standing in for the workbench.
+ *
+ * It fills the rectangle the view had, so the still image lands exactly where
+ * the live one was and the swap is invisible. It is inert by construction —
+ * an image cannot be typed into — which is what makes "dimmed and not
+ * accepting input" true rather than merely looking true.
+ */
+.surface-backdrop {
+  position: absolute;
+  z-index: 2;
+  width: 100%;
+  height: 100%;
+  inset: 0;
+  object-fit: fill;
+  pointer-events: none;
+}
+
+.view-scoped-alert-scrim {
+  position: absolute;
+  inset: 0;
+  background: light-dark(rgba(0, 0, 0, 0.16), rgba(0, 0, 0, 0.36));
+}
+
+.view-scoped-alert .mac-alert {
+  position: relative;
+  /* Centred in the editor area, not measured from the top of the window. */
+  margin-top: 0;
+  max-width: calc(100% - var(--space-6) * 2);
 }
 
 /* ----------------------------------------------------------- empty states */

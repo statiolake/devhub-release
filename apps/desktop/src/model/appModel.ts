@@ -20,7 +20,6 @@ import {
   rootParentComponents,
   sameContext,
   Workspace,
-  type Activity,
   type AgentControlState,
   type AgentId,
   type AgentProfileId,
@@ -35,7 +34,7 @@ import {
   type RepositoryId,
   type Repository,
   type RuntimeHealth,
-  type SurfaceResolution,
+  type SurfaceLayout,
   type WorkspaceId,
   type WorkspaceRoot,
   type WorkspaceState,
@@ -45,40 +44,44 @@ export const APP_SNAPSHOT_SCHEMA_VERSION = 1;
 export const SIDEBAR_MIN_WIDTH = 200;
 export const SIDEBAR_MAX_WIDTH = 400;
 export const SIDEBAR_DEFAULT_WIDTH = 248;
+/**
+ * How much of the content area the workbench takes when an Agent is selected.
+ *
+ * A ratio rather than a width: the split is between two panes of one area, and
+ * the area changes size with the window while the person's sense of "a bit more
+ * than half for the editor" does not. The bounds are what leaves both panes
+ * usable — a workbench narrower than a quarter has no editor left in it, and an
+ * Agent pane narrower than that cannot hold a terminal's eighty columns.
+ */
+export const SPLIT_MIN_RATIO = 0.25;
+export const SPLIT_MAX_RATIO = 0.85;
+export const SPLIT_DEFAULT_RATIO = 0.55;
 
 function fail(code: DomainErrorCode): never {
   throw new DomainError(code);
 }
 
+/**
+ * The selection, which is the context and nothing else.
+ *
+ * It carried an Activity beside the context until the Activity ring was
+ * retired. The wrapper stays because the persisted record and the wire both
+ * name a `selection`, and because a selection is a thing the model has one of
+ * — but there is now exactly one field, and `sameSelection` is `sameContext`.
+ */
 export interface NavigationSelection {
   readonly context: NavigationContext;
-  readonly activity: Activity;
 }
 
 export function sameSelection(
   left: NavigationSelection,
   right: NavigationSelection,
 ): boolean {
-  return (
-    left.activity === right.activity && sameContext(left.context, right.context)
-  );
-}
-
-export interface ActivitySnapshot {
-  readonly activity: Activity;
-  readonly resolution: SurfaceResolution;
+  return sameContext(left.context, right.context);
 }
 
 export interface SidebarSnapshot {
   readonly width: number;
-  /**
-   * Whether the sidebar is on screen.
-   *
-   * Separate from the width on purpose: hiding the sidebar must not forget how
-   * wide the person made it, and a width of zero is not a legal width.
-   */
-  readonly visible: boolean;
-  readonly expandedWorkspaceIds: readonly WorkspaceId[];
 }
 
 export interface AgentSnapshot {
@@ -93,9 +96,9 @@ export interface AgentSnapshot {
   readonly status: AgentStatus;
   readonly runtimeHealth: RuntimeHealth;
   readonly controlState: AgentControlState;
+  /** The Agent asked for attention and nobody has opened it since. */
+  readonly unread: boolean;
 }
-
-export type WorkspaceAggregateStatus = AgentStatus;
 
 export interface WorkspaceSnapshot {
   readonly id: WorkspaceId;
@@ -104,7 +107,6 @@ export interface WorkspaceSnapshot {
   readonly selectedPath: DisplayPath;
   readonly repositoryId: RepositoryId | undefined;
   readonly state: WorkspaceState;
-  readonly aggregateStatus: WorkspaceAggregateStatus;
   readonly agents: readonly AgentSnapshot[];
   readonly canCreateAgent: boolean;
 }
@@ -130,9 +132,12 @@ export interface AppSnapshot {
   readonly schemaVersion: number;
   readonly revision: number;
   readonly selection: NavigationSelection;
-  readonly activities: readonly ActivitySnapshot[];
+  /** What the content area holds for that selection. */
+  readonly layout: SurfaceLayout;
   readonly workspaces: readonly WorkspaceSnapshot[];
   readonly sidebar: SidebarSnapshot;
+  /** Where the divider sits when the layout is a split. */
+  readonly splitRatio: number;
   readonly editorHost: EditorHostState;
 }
 
@@ -140,7 +145,6 @@ export interface AppSnapshot {
 export interface WorkspaceCloseRollback {
   readonly workspace: Workspace;
   readonly index: number;
-  readonly expanded: boolean;
   readonly selectionBefore: NavigationSelection;
   readonly selectionAfter: NavigationSelection;
 }
@@ -158,25 +162,13 @@ function sameEditorHost(
   return true;
 }
 
-function aggregateStatus(workspace: Workspace): WorkspaceAggregateStatus {
-  const agents = workspace.agents;
-  if (agents.some((agent) => agent.status === "error")) return "error";
-  if (agents.some((agent) => agent.status === "waiting")) return "waiting";
-  if (agents.some((agent) => agent.status === "working")) return "working";
-  return "idle";
-}
-
 export class AppModel {
   private readonly workspaceList: Workspace[] = [];
   private readonly repositoryMap = new Map<RepositoryId, Repository>();
   private readonly nextAgentOrdinals = new Map<string, number>();
-  private readonly expandedWorkspaces = new Set<WorkspaceId>();
-  private selectionValue: NavigationSelection = {
-    context: GLOBAL_CONTEXT,
-    activity: "terminal",
-  };
+  private selectionValue: NavigationSelection = { context: GLOBAL_CONTEXT };
   private sidebarWidthValue = SIDEBAR_DEFAULT_WIDTH;
-  private sidebarVisibleValue = true;
+  private splitRatioValue = SPLIT_DEFAULT_RATIO;
   private editorHost: EditorHostState = { kind: "starting" };
   private revision = 0;
 
@@ -185,21 +177,10 @@ export class AppModel {
       schemaVersion: APP_SNAPSHOT_SCHEMA_VERSION,
       revision: this.revision,
       selection: this.selectionValue,
-      activities: [...(["editor", "agent", "terminal"] as const)].map(
-        (activity) => ({
-          activity,
-          resolution: this.resolveSurface(
-            this.selectionValue.context,
-            activity,
-          ),
-        }),
-      ),
+      layout: this.resolveLayout(this.selectionValue.context),
       workspaces: this.workspaceSnapshots(),
-      sidebar: {
-        width: this.sidebarWidthValue,
-        visible: this.sidebarVisibleValue,
-        expandedWorkspaceIds: [...this.expandedWorkspaces].sort(),
-      },
+      sidebar: { width: this.sidebarWidthValue },
+      splitRatio: this.splitRatioValue,
       editorHost: this.editorHost,
     };
   }
@@ -228,43 +209,16 @@ export class AppModel {
     return this.workspaceList;
   }
 
-  get expandedWorkspaceIds(): readonly WorkspaceId[] {
-    return [...this.expandedWorkspaces].sort();
-  }
-
-  restoreSidebar(
-    width: number,
-    expandedWorkspaceIds: Iterable<WorkspaceId>,
-    visible = true,
-  ): boolean {
+  restoreSidebar(width: number): boolean {
     if (width < SIDEBAR_MIN_WIDTH || width > SIDEBAR_MAX_WIDTH) {
       fail(DomainErrorCode.InvalidSidebarWidth);
     }
-    const restored = new Set<WorkspaceId>();
-    for (const id of expandedWorkspaceIds) {
-      const workspace = this.workspace(id);
-      if (!workspace) {
-        fail(DomainErrorCode.UnknownWorkspace);
-      }
-      if (workspace.agents.length > 0) {
-        restored.add(id);
-      }
+    if (this.sidebarWidthValue === width) {
+      return false;
     }
-    const changed =
-      this.sidebarWidthValue !== width ||
-      this.sidebarVisibleValue !== visible ||
-      restored.size !== this.expandedWorkspaces.size ||
-      [...restored].some((id) => !this.expandedWorkspaces.has(id));
-    if (changed) {
-      this.sidebarWidthValue = width;
-      this.sidebarVisibleValue = visible;
-      this.expandedWorkspaces.clear();
-      for (const id of restored) {
-        this.expandedWorkspaces.add(id);
-      }
-      this.bumpRevision();
-    }
-    return changed;
+    this.sidebarWidthValue = width;
+    this.bumpRevision();
+    return true;
   }
 
   setSidebarWidth(width: number): boolean {
@@ -279,35 +233,30 @@ export class AppModel {
     return true;
   }
 
-  get sidebarVisible(): boolean {
-    return this.sidebarVisibleValue;
+  get splitRatio(): number {
+    return this.splitRatioValue;
   }
 
-  setSidebarVisible(visible: boolean): boolean {
-    if (this.sidebarVisibleValue === visible) {
+  /**
+   * Move the divider. Out-of-range is a bug in the caller, not a value to
+   * clamp quietly: the page clamps a pointer before it crosses the seam, the
+   * same way it does for the sidebar's width.
+   */
+  setSplitRatio(ratio: number): boolean {
+    if (ratio < SPLIT_MIN_RATIO || ratio > SPLIT_MAX_RATIO) {
+      fail(DomainErrorCode.InvalidSplitRatio);
+    }
+    if (this.splitRatioValue === ratio) {
       return false;
     }
-    this.sidebarVisibleValue = visible;
+    this.splitRatioValue = ratio;
     this.bumpRevision();
     return true;
   }
 
-  setWorkspaceDisclosure(id: WorkspaceId, expanded: boolean): boolean {
-    const workspace = this.workspace(id);
-    if (!workspace) {
-      fail(DomainErrorCode.UnknownWorkspace);
-    }
-    if (workspace.agents.length === 0) {
-      return false;
-    }
-    const changed = expanded
-      ? !this.expandedWorkspaces.has(id) &&
-        Boolean(this.expandedWorkspaces.add(id))
-      : this.expandedWorkspaces.delete(id);
-    if (changed) {
-      this.bumpRevision();
-    }
-    return changed;
+  /** Restoring is setting, minus the revision bump on an unchanged value. */
+  restoreSplitRatio(ratio: number): boolean {
+    return this.setSplitRatio(ratio);
   }
 
   registerRepository(repository: Repository): void {
@@ -390,10 +339,7 @@ export class AppModel {
     }
     workspace.addAgent(Agent.create(id, owner, profile, ordinal));
     this.nextAgentOrdinals.set(key, ordinal + 1);
-    this.selectionValue = {
-      context: { kind: "agent", agentId: id },
-      activity: "agent",
-    };
+    this.selectionValue = { context: { kind: "agent", agentId: id } };
     this.bumpRevision();
   }
 
@@ -435,10 +381,43 @@ export class AppModel {
     }
   }
 
+  /**
+   * Set an Agent's status, and raise its unread flag if it just asked for you.
+   *
+   * The rule is one rule, stated once, here — where both the status and the
+   * selection live. An Agent becomes unread when it *enters* `waiting` and it
+   * is not the thing on screen; if it is on screen, you are already looking at
+   * the question, so there is nothing to come back to. Nothing else in the app
+   * decides this, so a new caller of `setAgentStatus` cannot get it wrong.
+   */
   setAgentStatus(id: AgentId, status: AgentStatus): void {
-    if (this.requireAgent(id).setStatus(status)) {
+    const agent = this.requireAgent(id);
+    const entered = agent.status !== "waiting" && status === "waiting";
+    let changed = agent.setStatus(status);
+    if (entered && !this.isSelectedAgent(id) && agent.setUnread(true)) {
+      changed = true;
+    }
+    if (changed) {
       this.bumpRevision();
     }
+  }
+
+  /**
+   * Put an Agent back in the unread pile by hand.
+   *
+   * The counterpart to opening one, and the reason unread is not simply
+   * "waiting and not selected": having looked at something is a decision, and
+   * so is deciding you have not finished with it.
+   */
+  markAgentUnread(id: AgentId): void {
+    if (this.requireAgent(id).setUnread(true)) {
+      this.bumpRevision();
+    }
+  }
+
+  private isSelectedAgent(id: AgentId): boolean {
+    const context = this.selectionValue.context;
+    return context.kind === "agent" && context.agentId === id;
   }
 
   setAgentRuntimeHealth(id: AgentId, health: RuntimeHealth): void {
@@ -507,112 +486,56 @@ export class AppModel {
 
   selectContext(context: NavigationContext): void {
     this.ensureContextExists(context);
-    const activity: Activity =
-      context.kind === "global"
-        ? "terminal"
-        : context.kind === "workspace"
-          ? "editor"
-          : "agent";
-    const next: NavigationSelection = { context, activity };
+    // Opening an Agent is reading it. This is the only place that clears the
+    // flag automatically, so "it went away and I do not know why" has one
+    // answer.
+    const read =
+      context.kind === "agent" &&
+      this.agent(context.agentId)?.setUnread(false) === true;
+    const next: NavigationSelection = { context };
     if (!sameSelection(this.selectionValue, next)) {
       this.selectionValue = next;
       this.bumpRevision();
-    }
-  }
-
-  selectActivity(activity: Activity): void {
-    if (
-      this.resolveSurface(this.selectionValue.context, activity).kind !==
-      "enabled"
-    ) {
-      fail(DomainErrorCode.ActivityDisabled);
-    }
-    if (this.selectionValue.activity !== activity) {
-      this.selectionValue = { ...this.selectionValue, activity };
+    } else if (read) {
+      // Re-selecting what is already selected still reads it: an Agent marked
+      // unread by hand while it was on screen is read again by clicking it.
       this.bumpRevision();
     }
   }
 
   /**
-   * The one place that decides whether an Activity is reachable, and what it
-   * points at when it is. Every enable/disable in the UI comes from here.
+   * The one place that decides what the content area holds, and what it points
+   * at. Everything the page draws in it comes from here.
    */
-  resolveSurface(
-    context: NavigationContext,
-    activity: Activity,
-  ): SurfaceResolution {
+  resolveLayout(context: NavigationContext): SurfaceLayout {
     if (context.kind === "global") {
-      if (activity === "editor") {
-        return { kind: "enabled", surfaceKey: { kind: "global-editor" } };
-      }
-      if (activity === "terminal") {
-        return { kind: "enabled", surfaceKey: { kind: "global-terminal" } };
-      }
-      return { kind: "disabled", reason: "global-agent-not-applicable" };
+      return { kind: "workbench", editor: { kind: "global-editor" } };
     }
 
     if (context.kind === "workspace") {
       const workspace = this.workspace(context.workspaceId);
-      if (!workspace) {
-        return { kind: "disabled", reason: "workspace-unavailable" };
+      if (!workspace || !isWorkspaceAvailable(workspace.state)) {
+        return { kind: "unavailable" };
       }
-      if (activity === "agent") {
-        return {
-          kind: "disabled",
-          reason: "workspace-agent-requires-agent-selection",
-        };
-      }
-      switch (workspace.state.kind) {
-        case "available":
-          return {
-            kind: "enabled",
-            surfaceKey:
-              activity === "editor"
-                ? { kind: "workspace-editor", workspaceId: context.workspaceId }
-                : {
-                    kind: "workspace-terminal",
-                    workspaceId: context.workspaceId,
-                  },
-          };
-        case "unavailable":
-          return { kind: "disabled", reason: "workspace-unavailable" };
-        case "closing":
-          return { kind: "disabled", reason: "workspace-closing" };
-        case "closing-failed":
-          return { kind: "disabled", reason: "workspace-closing-failed" };
-      }
+      return {
+        kind: "workbench",
+        editor: { kind: "workspace-editor", workspaceId: workspace.id },
+      };
     }
 
     const agent = this.agent(context.agentId);
-    if (!agent) {
-      return { kind: "disabled", reason: "workspace-unavailable" };
+    const workspace = agent ? this.workspace(agent.workspaceId) : undefined;
+    if (!agent || !workspace || !isWorkspaceAvailable(workspace.state)) {
+      return { kind: "unavailable" };
     }
-    const workspace = this.workspace(agent.workspaceId);
-    if (!workspace) {
-      return { kind: "disabled", reason: "workspace-unavailable" };
-    }
-    if (activity === "agent") {
-      return {
-        kind: "enabled",
-        surfaceKey: { kind: "agent", agentId: context.agentId },
-      };
-    }
-    switch (workspace.state.kind) {
-      case "available":
-        return {
-          kind: "enabled",
-          surfaceKey:
-            activity === "editor"
-              ? { kind: "workspace-editor", workspaceId: agent.workspaceId }
-              : { kind: "workspace-terminal", workspaceId: agent.workspaceId },
-        };
-      case "closing":
-        return { kind: "disabled", reason: "workspace-closing" };
-      case "unavailable":
-        return { kind: "disabled", reason: "workspace-unavailable" };
-      case "closing-failed":
-        return { kind: "disabled", reason: "workspace-closing-failed" };
-    }
+    // An Agent is not a place of its own: it is a pane beside the workbench of
+    // the Workspace it runs in, and selecting it must not take that workbench
+    // away. That is the whole of what the split is for.
+    return {
+      kind: "split",
+      editor: { kind: "workspace-editor", workspaceId: workspace.id },
+      agent: { kind: "agent", agentId: agent.id },
+    };
   }
 
   agentExited(id: AgentId): void {
@@ -620,19 +543,13 @@ export class AppModel {
     const workspace = this.workspaceList[position.workspaceIndex];
     const nextAgent = workspace.agents[position.agentIndex + 1]?.id;
     workspace.removeAgent(id);
-    if (workspace.agents.length === 0) {
-      this.expandedWorkspaces.delete(workspace.id);
-    }
     if (
       this.selectionValue.context.kind === "agent" &&
       this.selectionValue.context.agentId === id
     ) {
       this.selectionValue = nextAgent
-        ? { context: { kind: "agent", agentId: nextAgent }, activity: "agent" }
-        : {
-            context: { kind: "workspace", workspaceId: workspace.id },
-            activity: "editor",
-          };
+        ? { context: { kind: "agent", agentId: nextAgent } }
+        : { context: { kind: "workspace", workspaceId: workspace.id } };
     }
     this.bumpRevision();
   }
@@ -660,15 +577,11 @@ export class AppModel {
           ? this.agent(context.agentId)?.workspaceId === id
           : false;
     this.workspaceList.splice(index, 1);
-    this.expandedWorkspaces.delete(id);
     if (ownsSelection) {
       const successor = next ?? previous;
       this.selectionValue = successor
-        ? {
-            context: { kind: "workspace", workspaceId: successor },
-            activity: "editor",
-          }
-        : { context: GLOBAL_CONTEXT, activity: "terminal" };
+        ? { context: { kind: "workspace", workspaceId: successor } }
+        : { context: GLOBAL_CONTEXT };
     }
     this.bumpRevision();
   }
@@ -686,12 +599,10 @@ export class AppModel {
     }
     const workspace = this.workspaceList[index].clone();
     const selectionBefore = this.selectionValue;
-    const expanded = this.expandedWorkspaces.has(id);
     this.closeWorkspace(id, inspection);
     return {
       workspace,
       index,
-      expanded,
       selectionBefore,
       selectionAfter: this.selectionValue,
     };
@@ -710,9 +621,6 @@ export class AppModel {
     }
     const index = Math.min(rollback.index, this.workspaceList.length);
     this.workspaceList.splice(index, 0, rollback.workspace);
-    if (rollback.expanded) {
-      this.expandedWorkspaces.add(this.workspaceList[index].id);
-    }
     if (sameSelection(this.selectionValue, rollback.selectionAfter)) {
       this.selectionValue = rollback.selectionBefore;
     }
@@ -849,7 +757,6 @@ export class AppModel {
       selectedPath: workspace.selectedPath,
       repositoryId: workspace.repositoryId,
       state: workspace.state,
-      aggregateStatus: aggregateStatus(workspace),
       canCreateAgent: isWorkspaceAvailable(workspace.state),
       agents: workspace.agents.map((agent) => ({
         id: agent.id,
@@ -863,6 +770,7 @@ export class AppModel {
         status: agent.status,
         runtimeHealth: agent.runtimeHealth,
         controlState: agent.controlState,
+        unread: agent.unread,
       })),
     }));
   }
@@ -898,7 +806,7 @@ export class AppModel {
 }
 
 function ordinalKey(owner: WorkspaceId, profile: AgentProfileId): string {
-  return `${owner} ${profile}`;
+  return `${owner}\u0000${profile}`;
 }
 
 export { AVAILABLE };

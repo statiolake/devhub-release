@@ -18,9 +18,8 @@ import { clampSidebarWidth } from "../../../ipc/appShell";
 import { useAppShell } from "../../useAppShell";
 import { devhub } from "../../client";
 import { isImeComposing } from "../../accessibility/ime";
-import { Alert } from "../shell/Alert";
-import { ChooseSheet } from "../shell/ChooseSheet";
-import { WorkspacePicker } from "../shell/WorkspacePicker";
+import { RowMenu, type RowMenuItem } from "./RowMenu";
+import { SidebarHeader } from "./SidebarHeader";
 import { StatusMark } from "./StatusMark";
 import { statusLabel } from "./status";
 
@@ -41,6 +40,7 @@ function runtimeHealthLabel(health: AgentSnapshot["runtimeHealth"]): string {
 
 export interface SidebarProps {
   readonly snapshot: AppSnapshot;
+  readonly onDispatch: (intent: AppIntent) => void;
 }
 
 function treeContextButtons(tree: HTMLElement): HTMLButtonElement[] {
@@ -64,20 +64,23 @@ function WorkspaceRow({
   workspace,
   snapshot,
   onDispatch,
-  chooseWorkspaceFolder,
   agentProfiles,
   agentProfilesAvailability,
   onCreateAgent,
   onRenameAgent,
+  onAgentMenu,
 }: {
   readonly workspace: WorkspaceSnapshot;
   readonly snapshot: AppSnapshot;
   readonly onDispatch: (intent: AppIntent) => void;
-  readonly chooseWorkspaceFolder: () => Promise<string | undefined>;
   readonly agentProfiles: readonly AgentProfile[];
   readonly agentProfilesAvailability: AgentProfilesAvailabilityWire;
   readonly onCreateAgent: (workspaceId: string) => void;
   readonly onRenameAgent: (agent: AgentSnapshot) => void;
+  readonly onAgentMenu: (
+    agent: AgentSnapshot,
+    at: { x: number; y: number },
+  ) => void;
 }) {
   const selected =
     snapshot.selection.context.kind === "workspace" &&
@@ -86,7 +89,6 @@ function WorkspaceRow({
     snapshot.selection.context.kind === "agent"
       ? snapshot.selection.context.agentId
       : undefined;
-  const expanded = snapshot.sidebar.expandedWorkspaceIds.includes(workspace.id);
 
   const dispatch = useCallback(
     (intent: AppIntent) => onDispatch(intent),
@@ -99,33 +101,15 @@ function WorkspaceRow({
       role="treeitem"
       aria-level={1}
       aria-selected={selected}
-      aria-expanded={workspace.agents.length > 0 ? expanded : undefined}
+      // A Workspace is always open. The attribute states that, and there is
+      // nothing that can change it.
+      aria-expanded={workspace.agents.length > 0 ? true : undefined}
     >
       <div
         className={`sidebar-row workspace-row${selected ? " is-selected" : ""}`}
         data-state={workspace.state}
       >
-        {workspace.agents.length > 0 ? (
-          <button
-            className="disclosure-button"
-            type="button"
-            aria-label={`${expanded ? "Collapse" : "Expand"} ${workspace.label} agents`}
-            aria-expanded={expanded}
-            onClick={() =>
-              dispatch({
-                type: "toggle_workspace_disclosure",
-                workspaceId: workspace.id,
-                expanded: !expanded,
-              })
-            }
-          >
-            <svg viewBox="0 0 10 10" aria-hidden="true" focusable="false">
-              <path d="M3.5 1.5 L7 5 L3.5 8.5" />
-            </svg>
-          </button>
-        ) : (
-          <span className="disclosure-spacer" aria-hidden="true" />
-        )}
+        <span className="row-rail" aria-hidden="true" />
         <button
           className="sidebar-context-button"
           type="button"
@@ -133,7 +117,10 @@ function WorkspaceRow({
           data-tree-item-id={`workspace:${workspace.id}`}
           tabIndex={selected ? 0 : -1}
           aria-current={selected ? "page" : undefined}
-          aria-label={`${workspace.label} workspace, path ${workspace.root}, ${statusLabel(workspace.aggregateStatus)} aggregate status`}
+          // A Workspace has no status of its own. Its Agents each carry
+          // theirs on their own row, and rolling four of them into one mark
+          // only produced a fifth thing to read that named none of them.
+          aria-label={`${workspace.label} workspace, path ${workspace.root}`}
           title={workspace.root}
           onClick={() =>
             dispatch({
@@ -148,9 +135,6 @@ function WorkspaceRow({
             </svg>
           </span>
           <span className="row-label">{workspace.label}</span>
-          {workspace.agents.length > 0 && (
-            <StatusMark status={workspace.aggregateStatus} compact />
-          )}
         </button>
         {workspace.canCreateAgent && (
           <button
@@ -175,73 +159,31 @@ function WorkspaceRow({
             </svg>
           </button>
         )}
-        {workspace.state === "unavailable" && (
-          <>
-            <button
-              className="row-action-button"
-              type="button"
-              aria-label={`Retry ${workspace.label}`}
-              title="Retry workspace"
-              onClick={() =>
-                dispatch({ type: "retry_workspace", workspaceId: workspace.id })
-              }
-            >
-              <svg viewBox="0 0 14 14" aria-hidden="true" focusable="false">
-                <path d="M11 7a4 4 0 1 1-1.2-2.85M11 2.5V5H8.5" />
-              </svg>
-            </button>
-            <button
-              className="row-action-button"
-              type="button"
-              aria-label={`Locate ${workspace.label}`}
-              title="Locate workspace"
-              onClick={() => {
-                void chooseWorkspaceFolder().then((path) => {
-                  if (path)
-                    dispatch({
-                      type: "locate_workspace",
-                      workspaceId: workspace.id,
-                      path,
-                    });
-                });
-              }}
-            >
-              <svg viewBox="0 0 14 14" aria-hidden="true" focusable="false">
-                <circle cx="6.4" cy="6.4" r="3.4" />
-                <path d="M9 9l2.4 2.4" />
-              </svg>
-            </button>
-          </>
-        )}
-        {workspace.state === "closing-failed" && (
-          <button
-            className="row-action-button"
-            type="button"
-            aria-label={`Retry closing ${workspace.label}`}
-            title="Retry close"
-            onClick={() =>
-              dispatch({
-                type: "retry_close_workspace",
-                workspaceId: workspace.id,
-              })
-            }
-          >
-            <svg viewBox="0 0 14 14" aria-hidden="true" focusable="false">
-              <path d="M11 7a4 4 0 1 1-1.2-2.85M11 2.5V5H8.5" />
-            </svg>
-          </button>
-        )}
+        {/* One close, whatever state the Workspace is in: a close that failed
+            is retried by asking for the same thing again, not by a second
+            icon that means the same thing. */}
         {workspace.state !== "closing" && (
           <button
             className="row-action-button"
             type="button"
             aria-label={`Close ${workspace.label}`}
-            title="Close workspace"
+            title={
+              workspace.state === "closing-failed"
+                ? "Retry close"
+                : "Close workspace"
+            }
             onClick={() =>
-              dispatch({
-                type: "request_close_workspace",
-                workspaceId: workspace.id,
-              })
+              dispatch(
+                workspace.state === "closing-failed"
+                  ? {
+                      type: "retry_close_workspace",
+                      workspaceId: workspace.id,
+                    }
+                  : {
+                      type: "request_close_workspace",
+                      workspaceId: workspace.id,
+                    },
+              )
             }
           >
             <svg viewBox="0 0 14 14" aria-hidden="true" focusable="false">
@@ -250,7 +192,7 @@ function WorkspaceRow({
           </button>
         )}
       </div>
-      {workspace.agents.length > 0 && expanded && (
+      {workspace.agents.length > 0 && (
         <ul
           className="agent-tree"
           role="group"
@@ -258,6 +200,7 @@ function WorkspaceRow({
         >
           {workspace.agents.map((agent) => {
             const agentSelected = selectedAgentId === agent.id;
+            const stopFailed = agent.controlState === "stop-failed";
             return (
               <li
                 key={agent.id}
@@ -266,8 +209,15 @@ function WorkspaceRow({
                 aria-selected={agentSelected}
               >
                 <div
-                  className={`sidebar-row agent-row${agentSelected ? " is-selected" : ""}`}
+                  className={`sidebar-row agent-row${agentSelected ? " is-selected" : ""}${agent.unread ? " is-unread" : ""}`}
                   data-control-state={agent.controlState}
+                  onContextMenu={(event) => {
+                    event.preventDefault();
+                    onAgentMenu(agent, {
+                      x: event.clientX,
+                      y: event.clientY,
+                    });
+                  }}
                 >
                   <button
                     className="sidebar-context-button"
@@ -275,7 +225,7 @@ function WorkspaceRow({
                     data-tree-item-id={`agent:${agent.id}`}
                     tabIndex={agentSelected ? 0 : -1}
                     aria-current={agentSelected ? "page" : undefined}
-                    aria-label={`${agent.displayName}, ${statusLabel(agent.status)} agent, ${agent.controlState === "stopping" ? "Stopping" : agent.controlState === "stop-failed" ? "Stop failed" : runtimeHealthLabel(agent.runtimeHealth)}`}
+                    aria-label={`${agent.displayName}, ${statusLabel(agent.status)} agent, ${agent.controlState === "stopping" ? "Stopping" : stopFailed ? "Stop failed" : runtimeHealthLabel(agent.runtimeHealth)}${agent.unread ? ", unread" : ""}`}
                     disabled={agent.controlState === "stopping"}
                     onClick={() =>
                       dispatch({
@@ -283,93 +233,46 @@ function WorkspaceRow({
                         context: { kind: "agent", agentId: agent.id },
                       })
                     }
+                    // Renaming is what a source list does on a second click at
+                    // rest, and it stays off the row: an icon whose meaning has
+                    // to be guessed is worse than one that is not there.
+                    onDoubleClick={() => onRenameAgent(agent)}
                   >
-                    <span className="row-glyph" aria-hidden="true">
-                      <svg viewBox="0 0 14 14" focusable="false">
-                        <circle cx="7" cy="7" r="4.25" />
-                      </svg>
-                    </span>
+                    {/* The leading glyph *is* the status. There is no second
+                        mark trailing the row saying the same thing in a
+                        smaller size. */}
+                    <StatusMark status={agent.status} />
                     <span className="row-label">{agent.displayName}</span>
+                    {/* The unread mark is not a second status. It says the
+                        Agent asked for you and you have not been, which is a
+                        fact about the person and outlives whatever the Agent
+                        is doing now. */}
+                    {agent.unread ? (
+                      <span className="row-unread" aria-hidden="true" />
+                    ) : null}
                     {agent.controlState !== "running" ||
                     agent.runtimeHealth !== "healthy" ? (
                       <span className="row-note">
                         {agent.controlState === "stopping"
                           ? "Stopping"
-                          : agent.controlState === "stop-failed"
+                          : stopFailed
                             ? "Stop failed"
                             : runtimeHealthLabel(agent.runtimeHealth)}
                       </span>
                     ) : null}
-                    <StatusMark status={agent.status} compact />
                   </button>
-                  <button
-                    className="row-action-button agent-row-action"
-                    type="button"
-                    aria-label="Rename agent"
-                    title="Rename agent"
-                    disabled={agent.controlState === "stopping"}
-                    onClick={() => onRenameAgent(agent)}
-                  >
-                    <svg
-                      viewBox="0 0 14 14"
-                      aria-hidden="true"
-                      focusable="false"
-                    >
-                      <path d="M9.4 2.9 11.1 4.6 5 10.7 2.9 11.1 3.3 9z" />
-                    </svg>
-                  </button>
-                  {agent.runtimeHealth !== "healthy" &&
-                  agent.controlState !== "stopping" ? (
+                  {agent.controlState === "stopping" ? null : (
                     <button
                       className="row-action-button agent-row-action"
                       type="button"
-                      aria-label="Reconcile agent"
-                      title="Retry Agent runtime reconciliation"
+                      aria-label={`Stop ${agent.displayName}`}
+                      title={stopFailed ? "Retry stop" : "Stop agent"}
                       onClick={() =>
-                        dispatch({
-                          type: "reconcile_agent",
-                          agentId: agent.id,
-                        })
-                      }
-                    >
-                      <svg
-                        viewBox="0 0 14 14"
-                        aria-hidden="true"
-                        focusable="false"
-                      >
-                        <path d="M11 7a4 4 0 1 1-1.2-2.85M11 2.5V5H8.5" />
-                      </svg>
-                    </button>
-                  ) : null}
-                  {agent.controlState === "stop-failed" ? (
-                    <button
-                      className="row-action-button agent-row-action"
-                      type="button"
-                      aria-label="Retry stopping agent"
-                      title="Retry stop"
-                      onClick={() =>
-                        dispatch({
-                          type: "retry_stop_agent",
-                          agentId: agent.id,
-                        })
-                      }
-                    >
-                      <svg
-                        viewBox="0 0 14 14"
-                        aria-hidden="true"
-                        focusable="false"
-                      >
-                        <path d="M11 7a4 4 0 1 1-1.2-2.85M11 2.5V5H8.5" />
-                      </svg>
-                    </button>
-                  ) : agent.controlState === "stopping" ? null : (
-                    <button
-                      className="row-action-button agent-row-action"
-                      type="button"
-                      aria-label="Stop agent"
-                      title="Stop agent"
-                      onClick={() =>
-                        dispatch({ type: "stop_agent", agentId: agent.id })
+                        dispatch(
+                          stopFailed
+                            ? { type: "retry_stop_agent", agentId: agent.id }
+                            : { type: "stop_agent", agentId: agent.id },
+                        )
                       }
                     >
                       <svg
@@ -409,7 +312,7 @@ function ScratchRow({
         onDispatch({ type: "select_context", context: { kind: "global" } })
       }
     >
-      <span className="disclosure-spacer" aria-hidden="true" />
+      <span className="row-rail" aria-hidden="true" />
       {/* Mirrors a Workspace row's context button so the glyph, the label and
           the trailing inset land on the same columns. */}
       <span className="sidebar-context-button">
@@ -508,56 +411,31 @@ function SidebarResizeHandle({
   );
 }
 
-export function Sidebar({ snapshot }: SidebarProps) {
-  const { dispatch, agentProfiles, chooseWorkspaceFolder } = useAppShell();
-  const [pickerOpen, setPickerOpen] = useState(false);
+export function Sidebar({ snapshot, onDispatch }: SidebarProps) {
+  const { dispatch, agentProfiles } = useAppShell();
+  // The sidebar draws no modals. Every one of them lives on the overlay layer
+  // above the workbench views, so opening one is a request to main and nothing
+  // more — there is no local "is it open" to keep in step with anything.
+  const openPicker = useCallback(() => {
+    void devhub().openModal({ kind: "workspace-picker" });
+  }, []);
   // File ▸ Add Workspace… is the same command as the sidebar's +, so it opens
   // the same picker rather than a second way of adding a workspace.
   useEffect(
     () =>
       devhub().onMenuCommand((command) => {
-        if (command === "open_workspace_picker") setPickerOpen(true);
+        if (command === "open_workspace_picker") openPicker();
       }),
-    [],
+    [openPicker],
   );
-  const [agentPickerWorkspaceId, setAgentPickerWorkspaceId] = useState<
-    string | undefined
-  >();
-  const [renameTarget, setRenameTarget] = useState<AgentSnapshot>();
-  const [renameValue, setRenameValue] = useState("");
-  const [renameBusy, setRenameBusy] = useState(false);
-  const [renameError, setRenameError] = useState(false);
-  const pickerCompositionActive = useRef(false);
-  const renameCompositionActive = useRef(false);
   const pickerTriggerRef = useRef<HTMLButtonElement>(null);
-  const renameInputRef = useRef<HTMLInputElement>(null);
   const workspaceTreeRef = useRef<HTMLUListElement>(null);
   const treeFocusId = useRef<string | undefined>(undefined);
-  const pendingTreeChildFocus = useRef<string | undefined>(undefined);
-  const focusRestoreGeneration = useRef(0);
-  const pendingFocusRestore = useRef<HTMLElement | null>(null);
 
   useLayoutEffect(() => {
     const tree = workspaceTreeRef.current;
     if (!tree) return;
     const items = treeContextButtons(tree);
-    if (pendingTreeChildFocus.current) {
-      const workspaceButton = items.find(
-        (item) => item.dataset.treeItemId === pendingTreeChildFocus.current,
-      );
-      const child = workspaceButton
-        ?.closest<HTMLElement>("[role=treeitem]")
-        ?.querySelector<HTMLButtonElement>(
-          ".agent-tree [data-tree-item-id]:not([disabled])",
-        );
-      if (child) {
-        pendingTreeChildFocus.current = undefined;
-        treeFocusId.current = child.dataset.treeItemId;
-        setTreeTabStop(tree, child);
-        child.focus();
-        return;
-      }
-    }
     const previousId = treeFocusId.current;
     const requested = previousId
       ? items.find((item) => item.dataset.treeItemId === previousId)
@@ -581,142 +459,42 @@ export function Sidebar({ snapshot }: SidebarProps) {
       (active === document.body || active === tree || tree.contains(active));
     treeFocusId.current = target.dataset.treeItemId;
     if (activeWasRemoved) target.focus();
-  }, [
-    snapshot.selection.context,
-    snapshot.sidebar.expandedWorkspaceIds,
-    snapshot.workspaces,
-  ]);
-
-  const modalOpen =
-    pickerOpen || Boolean(agentPickerWorkspaceId) || Boolean(renameTarget);
-
-  useEffect(() => {
-    const content = document.querySelector<HTMLElement>(".app-shell-content");
-    if (!content) return undefined;
-    content.inert = modalOpen;
-    return () => {
-      content.inert = false;
-    };
-  }, [modalOpen]);
-
-  useEffect(() => {
-    if (modalOpen || !pendingFocusRestore.current) return;
-    const generation = focusRestoreGeneration.current;
-    const target = pendingFocusRestore.current;
-    pendingFocusRestore.current = null;
-    const restore = () => {
-      if (generation !== focusRestoreGeneration.current) return;
-      const active = document.activeElement as HTMLElement | null;
-      if (
-        active &&
-        active !== document.body &&
-        !active.closest("[role='dialog']")
-      ) {
-        return;
-      }
-      const inertContent =
-        target?.closest<HTMLElement>(".app-shell-content") ??
-        document.querySelector<HTMLElement>(".app-shell-content");
-      // This effect only runs after modalOpen became false. Clear a stale
-      // property left by browsers that do not reflect inert removal promptly.
-      if (inertContent?.inert) inertContent.inert = false;
-      const candidate =
-        target &&
-        target.isConnected &&
-        !target.hasAttribute("disabled") &&
-        !(target.closest<HTMLElement>("[inert]")?.inert ?? false)
-          ? target
-          : document.querySelector<HTMLElement>(
-              '[aria-label="Workspace navigation"] .section-action-button:not([disabled]), [aria-label="Workspace navigation"] [data-tree-item-id]:not([disabled])[tabindex="0"], [aria-label="Workspace navigation"] button:not([disabled]), .activity-segments button:not([disabled])',
-            );
-      candidate?.focus();
-    };
-    queueMicrotask(restore);
-  }, [modalOpen]);
-
-  const scheduleFocusRestore = useCallback(
-    (target: HTMLElement | null | undefined) => {
-      focusRestoreGeneration.current += 1;
-      pendingFocusRestore.current = target ?? null;
-    },
-    [],
-  );
+  }, [snapshot.selection.context, snapshot.workspaces]);
 
   const [inProgressWidth, setInProgressWidth] = useState<number | null>(null);
   const renderedWidth = inProgressWidth ?? snapshot.sidebar.width;
 
-  const closePicker = useCallback(() => {
-    setPickerOpen(false);
-    pickerCompositionActive.current = false;
-    scheduleFocusRestore(pickerTriggerRef.current);
-  }, [scheduleFocusRestore]);
-
-  const closeAgentPicker = useCallback(() => {
-    setAgentPickerWorkspaceId(undefined);
-    pickerCompositionActive.current = false;
-  }, []);
-
-  const closeRename = useCallback(() => {
-    setRenameBusy(false);
-    setRenameError(false);
-    renameCompositionActive.current = false;
-    setRenameTarget(undefined);
-  }, []);
-
-  useEffect(() => {
-    if (!renameTarget) return;
-    const current = snapshot.workspaces
-      .flatMap((workspace) => workspace.agents)
-      .find((agent) => agent.id === renameTarget.id);
-    if (!current || current.controlState !== "running") closeRename();
-  }, [closeRename, renameTarget, snapshot.workspaces]);
-
-  // The field, not the default button: a rename starts by typing over what is
-  // there. The sheet itself owns the trap and the restore.
-  useEffect(() => {
-    if (!renameTarget) return;
-    renameInputRef.current?.focus();
-    renameInputRef.current?.select();
-  }, [renameTarget]);
-
   const openAgentPicker = useCallback((workspaceId: string) => {
-    setAgentPickerWorkspaceId(workspaceId);
+    void devhub().openModal({ kind: "agent-picker", workspaceId });
   }, []);
 
   const openRename = useCallback((agent: AgentSnapshot) => {
-    setRenameValue(agent.displayName);
-    setRenameError(false);
-    setRenameTarget(agent);
+    void devhub().openModal({ kind: "agent-rename", agentId: agent.id });
   }, []);
 
-  const submitRename = useCallback(async () => {
-    const agent = renameTarget;
-    const displayName = renameValue.trim();
-    if (
-      !agent ||
-      displayName.length === 0 ||
-      agent.controlState !== "running" ||
-      renameBusy
-    )
-      return;
-    setRenameBusy(true);
-    setRenameError(false);
-    const outcome = await dispatch({
-      type: "rename_agent",
-      agentId: agent.id,
-      displayName,
-    });
-    setRenameBusy(false);
-    if (outcome) closeRename();
-    else setRenameError(true);
-  }, [closeRename, dispatch, renameBusy, renameTarget, renameValue]);
-
-  const onDispatch = useCallback(
-    (intent: AppIntent) => {
-      void dispatch(intent);
+  /**
+   * The row's context menu.
+   *
+   * One piece of state for the whole tree rather than one per row: only one
+   * menu can be open, and saying so here is what makes that true instead of
+   * hoping every row closes itself when another opens.
+   */
+  const [agentMenu, setAgentMenu] = useState<
+    | {
+        readonly agent: AgentSnapshot;
+        readonly at: { x: number; y: number };
+      }
+    | undefined
+  >(undefined);
+  const openAgentMenu = useCallback(
+    (agent: AgentSnapshot, at: { x: number; y: number }) => {
+      setAgentMenu({ agent, at });
     },
-    [dispatch],
+    [],
   );
+  const closeAgentMenu = useCallback(() => {
+    setAgentMenu(undefined);
+  }, []);
 
   const resize = useCallback(
     (width: number) => {
@@ -740,7 +518,7 @@ export function Sidebar({ snapshot }: SidebarProps) {
     >
       {/* The Sidebar runs the full height of the window, so its own top strip
           is where the window buttons live and where the window is dragged. */}
-      <div className="sidebar-titlebar" />
+      <SidebarHeader />
       <div className="sidebar-scroll-region">
         <ScratchRow snapshot={snapshot} onDispatch={onDispatch} />
         <div className="sidebar-section-heading">
@@ -751,9 +529,7 @@ export function Sidebar({ snapshot }: SidebarProps) {
             type="button"
             aria-label="Open workspace picker"
             title="Open workspace picker"
-            onClick={() => {
-              setPickerOpen(true);
-            }}
+            onClick={openPicker}
           >
             <svg viewBox="0 0 14 14" aria-hidden="true" focusable="false">
               <path d="M7 3.25v7.5M3.25 7h7.5" />
@@ -820,46 +596,27 @@ export function Sidebar({ snapshot }: SidebarProps) {
               }
               const item = activeItem.closest<HTMLElement>("[role=treeitem]");
               if (!item) return;
+              // Nothing here collapses: a Workspace is always open, so the
+              // horizontal keys only walk between a Workspace and its Agents.
               if (event.key === "ArrowRight") {
-                const disclosure =
-                  item.querySelector<HTMLButtonElement>(".disclosure-button");
                 const child = item.querySelector<HTMLButtonElement>(
-                  ".agent-tree [data-tree-item-id]",
+                  ".agent-tree [data-tree-item-id]:not([disabled])",
                 );
-                if (!disclosure) return;
+                if (!child) return;
                 event.preventDefault();
-                if (disclosure.getAttribute("aria-expanded") !== "true") {
-                  pendingTreeChildFocus.current = activeItem.dataset.treeItemId;
-                  disclosure.click();
-                  window.requestAnimationFrame(() => {
-                    const next = item.querySelector<HTMLButtonElement>(
-                      ".agent-tree [data-tree-item-id]",
-                    );
-                    focusItem(next);
-                  });
-                } else if (child) {
-                  focusItem(child);
-                }
+                focusItem(child);
                 return;
               }
               if (event.key === "ArrowLeft") {
                 const parent =
                   item.parentElement?.closest<HTMLElement>("[role=treeitem]");
-                if (parent) {
-                  event.preventDefault();
-                  focusItem(
-                    parent.querySelector<HTMLButtonElement>(
-                      ":scope > .sidebar-row [data-tree-item-id]",
-                    ),
-                  );
-                  return;
-                }
-                const disclosure =
-                  item.querySelector<HTMLButtonElement>(".disclosure-button");
-                if (disclosure?.getAttribute("aria-expanded") === "true") {
-                  event.preventDefault();
-                  disclosure.click();
-                }
+                if (!parent) return;
+                event.preventDefault();
+                focusItem(
+                  parent.querySelector<HTMLButtonElement>(
+                    ":scope > .sidebar-row [data-tree-item-id]",
+                  ),
+                );
               }
             }}
           >
@@ -869,11 +626,11 @@ export function Sidebar({ snapshot }: SidebarProps) {
                 workspace={workspace}
                 snapshot={snapshot}
                 onDispatch={onDispatch}
-                chooseWorkspaceFolder={chooseWorkspaceFolder}
                 agentProfiles={agentProfiles.profiles}
                 agentProfilesAvailability={agentProfiles.availability}
                 onCreateAgent={openAgentPicker}
                 onRenameAgent={openRename}
+                onAgentMenu={openAgentMenu}
               />
             ))}
           </ul>
@@ -881,87 +638,65 @@ export function Sidebar({ snapshot }: SidebarProps) {
           <p className="sidebar-empty">No workspaces open</p>
         )}
       </div>
-      {agentPickerWorkspaceId ? (
-        <ChooseSheet
-          title="New Agent"
-          message="The agent starts at the workspace root."
-          options={agentProfiles.profiles.map((profile) => ({
-            id: profile.id,
-            label: profile.displayName,
-            detail: profile.kind === "codex" ? "Codex" : "Claude",
-          }))}
-          empty={
-            agentProfiles.availability === "unavailable"
-              ? "Agent profiles are unavailable until the configuration is readable again."
-              : "No agent profiles are enabled."
-          }
-          note={
-            agentProfiles.availability === "degraded"
-              ? "The configuration needs attention; these are the last profiles DevHub could confirm."
-              : undefined
-          }
-          onChoose={(profileId) => {
-            onDispatch({
-              type: "request_create_agent",
-              workspaceId: agentPickerWorkspaceId,
-              profileId,
-            });
-            closeAgentPicker();
-          }}
-          onCancel={closeAgentPicker}
-        />
-      ) : null}
-      {renameTarget ? (
-        <Alert
-          title="Rename Agent"
-          message="The name is how this agent appears in the sidebar."
-          onCancel={closeRename}
-          actions={[
-            { label: "Cancel", run: closeRename, disabled: renameBusy },
-            {
-              label: renameBusy ? "Renaming…" : "Rename",
-              isDefault: true,
-              disabled:
-                renameBusy ||
-                renameValue.trim().length === 0 ||
-                renameTarget.controlState !== "running",
-              run: () => {
-                void submitRename();
-              },
-            },
-          ]}
-        >
-          <input
-            ref={renameInputRef}
-            className="mac-field mac-alert-field"
-            aria-label="Display name"
-            value={renameValue}
-            maxLength={256}
-            aria-invalid={renameError}
-            disabled={renameBusy}
-            onCompositionStart={() => {
-              renameCompositionActive.current = true;
-            }}
-            onCompositionEnd={() => {
-              renameCompositionActive.current = false;
-            }}
-            onChange={(event) => {
-              setRenameValue(event.target.value);
-            }}
-          />
-          {renameError ? (
-            <p className="mac-message" role="alert">
-              The agent could not be renamed. Try again.
-            </p>
-          ) : null}
-        </Alert>
-      ) : null}
       <SidebarResizeHandle
         width={renderedWidth}
         onPreview={previewResize}
         onCommit={resize}
       />
-      {pickerOpen ? <WorkspacePicker onDismiss={closePicker} /> : null}
+      {agentMenu ? (
+        <RowMenu
+          at={agentMenu.at}
+          label={`${agentMenu.agent.displayName} actions`}
+          items={agentMenuItems(agentMenu.agent, onDispatch, openRename)}
+          onDismiss={closeAgentMenu}
+        />
+      ) : null}
     </aside>
   );
+}
+
+/**
+ * What a right-click on an Agent offers.
+ *
+ * Mark as Unread is the only one that is not already a control on the row, and
+ * it is here because it is the counterpart to opening one: reading is
+ * automatic, and un-reading has to be something you can say.
+ */
+function agentMenuItems(
+  agent: AgentSnapshot,
+  dispatch: (intent: AppIntent) => void,
+  onRename: (agent: AgentSnapshot) => void,
+): RowMenuItem[] {
+  const items: RowMenuItem[] = [
+    {
+      id: "rename",
+      label: "Rename…",
+      run: () => {
+        onRename(agent);
+      },
+    },
+  ];
+  if (!agent.unread) {
+    items.push({
+      id: "unread",
+      label: "Mark as Unread",
+      run: () => {
+        dispatch({ type: "mark_agent_unread", agentId: agent.id });
+      },
+    });
+  }
+  if (agent.controlState !== "stopping") {
+    items.push({
+      id: "stop",
+      label: agent.controlState === "stop-failed" ? "Retry Stop" : "Stop Agent",
+      run: () => {
+        dispatch(
+          agent.controlState === "stop-failed"
+            ? { type: "retry_stop_agent", agentId: agent.id }
+            : { type: "stop_agent", agentId: agent.id },
+        );
+      },
+    });
+  }
+  return items;
 }

@@ -7,18 +7,30 @@
  */
 
 import { readFileSync, mkdirSync, writeFileSync } from "node:fs";
+import { homedir } from "node:os";
 import { dirname, join } from "node:path";
 import { fileURLToPath } from "node:url";
 import type { NativeParsedArgs } from "code-oss-dev/out/vs/platform/environment/common/argv.js";
+import type { IThemeMainService } from "code-oss-dev/out/vs/platform/theme/electron-main/themeMainService.js";
 import { createAppController } from "./appController.js";
+import { shellTheme } from "./shellTheme.js";
 import {
 	registerShellPageProtocol,
 	SHELL_ORIGIN,
 } from "./shellPageProtocol.js";
 import { electron } from "../electron.js";
-import { createShellWindow, shellWindowIfCreated } from "./shellWindow.js";
+import {
+	beginQuit,
+	createShellWindow,
+	openShellPage,
+	shellWindowIfCreated,
+} from "./shellWindow.js";
 import { installSettingsWindow, logDirectoryFor } from "./settingsWindow.js";
 import { refreshMenu } from "./menu.js";
+import { startControlServer } from "../cli/controlServer.js";
+import { controlSocketPath } from "../cli/protocol.js";
+import { installLauncher } from "../cli/install.js";
+import { missingWorkbenchDefaults } from "../workbenchDefaults.js";
 
 /** How long a quit waits for the runtimes to let go before leaving anyway. */
 const SHUTDOWN_DEADLINE_MS = 3_000;
@@ -31,21 +43,7 @@ const APP_ROOT = join(
 	"..",
 );
 
-/**
- * A workbench view is chrome inside DevHub's own window, so it must not draw a
- * title bar of its own. These are written once, and only where the person has
- * not already said otherwise.
- */
-const WORKBENCH_DEFAULTS: Readonly<Record<string, string | boolean>> = {
-	"window.titleBarStyle": "custom",
-	"window.customTitleBarVisibility": "never",
-	// The workbench forces the title bar back to 'auto' whenever something that
-	// lives in it is enabled — the command centre and the layout controls both
-	// count — so asking for 'never' means turning those off as well.
-	"window.commandCenter": false,
-	"workbench.layoutControl.enabled": false,
-};
-
+/** Write the settings DevHub cannot contribute as defaults; see the module. */
 function ensureWorkbenchDefaults(userDataPath: string): void {
 	const file = join(userDataPath, "User", "settings.json");
 
@@ -62,9 +60,7 @@ function ensureWorkbenchDefaults(userDataPath: string): void {
 		settings = {};
 	}
 
-	const missing = Object.entries(WORKBENCH_DEFAULTS).filter(
-		([key]) => !(key in settings),
-	);
+	const missing = missingWorkbenchDefaults(settings);
 	if (missing.length === 0) {
 		return;
 	}
@@ -82,23 +78,94 @@ function ensureWorkbenchDefaults(userDataPath: string): void {
 export async function bootstrapShell(
 	userDataPath: string,
 	cliArgs: NativeParsedArgs,
+	themeMainService: IThemeMainService,
 ): Promise<void> {
 	ensureWorkbenchDefaults(userDataPath);
 
-	const preloadPath = join(APP_ROOT, "out", "preload", "preload.js");
-	registerShellPageProtocol(join(APP_ROOT, "dist", "shell"));
-	createShellWindow(preloadPath, `${SHELL_ORIGIN}/index.html`);
-	const controller = await createAppController(userDataPath, cliArgs);
-	await controller.startRuntimes(userDataPath);
+	// The colour theme comes first, before the page is servable and before the
+	// window exists, because both are created wearing it. VS Code stores the
+	// last workbench's window splash for exactly this purpose — it paints its
+	// own windows from it while they load — so the shell around them starts in
+	// the same colours and never changes colour as the first workbench comes up.
+	const palette = shellTheme().restore(
+		themeMainService.getWindowSplash(undefined),
+		() => shellWindowIfCreated()?.revealedView()?.id,
+	);
 
-	// macOS: the dock icon brings the shell back after its window was closed.
-	// DevHub is the app, not the window, so closing the window is not quitting.
+	const preloadPath = join(APP_ROOT, "out", "preload", "preload.js");
+	registerShellPageProtocol(join(APP_ROOT, "dist", "shell"), () =>
+		shellTheme().palette(),
+	);
+	// The window is created first — the controller is built around it, and it
+	// paints in the restored palette while the rest of startup happens — but its
+	// *page* is not run until the runtimes it will ask for exist. The page asks
+	// for its terminal the moment it mounts, and a request that arrives before
+	// the handler that answers it produced "No handler registered for
+	// 'devhub:terminal:attach'" in the log and a pane saying the connection was
+	// unavailable, on a machine where everything was installed and reachable.
+	// The race was always there; asking the login shell for its environment
+	// (which is part of starting the runtimes) turned it from unlucky into
+	// normal. Ordering is the fix, not speed.
+	createShellWindow(preloadPath, `${SHELL_ORIGIN}/index.html`, palette);
+	const controller = await createAppController(userDataPath, cliArgs);
+	shellTheme().onDidChange((next) => {
+		shellWindowIfCreated()?.applyPalette(next);
+		controller.publishTheme(next);
+	});
+	await controller.startRuntimes(userDataPath);
+	openShellPage();
+
+	// DevHub's own front door. It is opened here, once the model and the
+	// runtimes behind it exist, because every request it accepts is answered by
+	// them — and it is a startup failure rather than a warning if the socket
+	// cannot be taken, since a `devhub` command that silently does nothing is
+	// worse than one that says DevHub is not running.
+	const socketPath = controlSocketPath(userDataPath);
+	const control = await startControlServer(socketPath, {
+		open: (path, cwd, position) => controller.openFromCli(path, cwd, position),
+		addAgent: (profileId, args, cwd) =>
+			controller.addAgentFromCli(profileId, args, cwd),
+		installExtensions: (targets, force, cwd) =>
+			controller.installExtensionsFromCli(targets, force, cwd),
+		uninstallExtensions: (ids, force) =>
+			controller.uninstallExtensionsFromCli(ids, force),
+		listExtensions: (showVersions) =>
+			controller.listExtensionsFromCli(showVersions),
+		version: () => controller.versionFromCli(),
+		terminalProfile: (root) => controller.terminalProfileFor(root),
+		installCli: () =>
+			Promise.resolve(
+				installLauncher({
+					// The binary running this process is the app's own Electron,
+					// in a checkout and in a bundle alike, and it is what the
+					// launcher runs the CLI with as Node.
+					execPath: process.execPath,
+					cliScript: join(APP_ROOT, "out", "main", "cli", "devhubCli.js"),
+					socketPath,
+					home: homedir(),
+					pathValue: process.env["PATH"] ?? "",
+				}).message,
+			),
+	});
+
+	// macOS: the dock icon brings the shell back after its window was hidden.
+	// DevHub is the app, not the window, and the window it comes back to is the
+	// same one, with every workbench, terminal and agent still in it.
 	electron.app.on("activate", () => {
-		if (shellWindowIfCreated()) {
-			shellWindowIfCreated()?.window.show();
+		const shell = shellWindowIfCreated();
+		if (shell) {
+			shell.window.show();
+			shell.window.focus();
 			return;
 		}
-		createShellWindow(preloadPath, `${SHELL_ORIGIN}/index.html`);
+		// A window rebuilt after its own was closed has the whole app behind it
+		// already, so its page runs at once.
+		createShellWindow(
+			preloadPath,
+			`${SHELL_ORIGIN}/index.html`,
+			shellTheme().palette(),
+		);
+		openShellPage();
 	});
 
 	// The state file records that this run ended on purpose, which is what the
@@ -118,7 +185,13 @@ export async function bootstrapShell(
 	electron.app.on("before-quit", (event) => {
 		if (quitting) return;
 		quitting = true;
+		// From here the shell window is allowed to close: until now it answered
+		// a close by hiding.
+		beginQuit();
 		event.preventDefault();
+		// Nothing new may be accepted from here: the model behind every request
+		// is about to be torn down.
+		void control.close();
 		const deadline = new Promise<void>((resolve) => {
 			setTimeout(() => {
 				console.warn("[devhub] quit: shutdown did not finish in time");
@@ -135,6 +208,8 @@ export async function bootstrapShell(
 		logDirectory: logDirectoryFor(userDataPath),
 		preloadPath,
 		previousExit: () => controller.previousExit(),
+		launchEnvironment: () => controller.launchEnvironmentValue(),
+		loginEnvironment: () => controller.loginEnvironmentValue(),
 		adopt: (config) => {
 			controller.adoptConfig(config);
 		},
@@ -150,6 +225,7 @@ export async function bootstrapShell(
 		changeSocket: (name) => controller.changeTerminalSocket(name),
 	});
 
+	controller.installChords();
 	controller.installMenuBar();
 	// A Mac menu bar describes the key window, so it is rebuilt when the key
 	// window changes as well as when the model does.

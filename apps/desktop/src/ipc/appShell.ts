@@ -17,14 +17,12 @@ export const MAX_SAFE_JS_INTEGER = 9007199254740991 as const;
 export const MIN_SIDEBAR_WIDTH = 200 as const;
 export const MAX_SIDEBAR_WIDTH = 400 as const;
 export const DEFAULT_SIDEBAR_WIDTH = 248 as const;
+export const MIN_SPLIT_RATIO = 0.25 as const;
+export const MAX_SPLIT_RATIO = 0.85 as const;
+export const DEFAULT_SPLIT_RATIO = 0.55 as const;
 
-export type ActivityName = "editor" | "agent" | "terminal";
-export interface ActivityWire {
-	readonly activity: ActivityName;
-	readonly resolution: ResolutionWire;
-}
 export type AgentControlStateWire = "running" | "stopping" | "stop-failed";
-export type AgentProfileKindWire = "codex" | "claude";
+export type AgentProfileKindWire = "codex" | "claude" | "custom";
 export interface AgentProfileWire {
 	readonly displayName: string;
 	readonly id: string;
@@ -44,7 +42,13 @@ export interface AgentProfilesWire {
 	readonly profiles: readonly AgentProfileWire[];
 	readonly sequence: number;
 }
-export type AgentStatusWire = "working" | "waiting" | "idle" | "error";
+export type AgentStatusWire =
+	| "working"
+	| "waiting"
+	| "idle"
+	| "error"
+	/** No detector for this Agent's kind; nobody has read its screen. */
+	| "unknown";
 export interface AgentWire {
 	readonly controlState: AgentControlStateWire;
 	readonly displayName: string;
@@ -53,10 +57,18 @@ export interface AgentWire {
 	readonly profileId: string;
 	readonly runtimeHealth: RuntimeHealthWire;
 	readonly status: AgentStatusWire;
+	/** The Agent asked for attention and nobody has opened it since. */
+	readonly unread: boolean;
 	readonly workspaceId: string;
 }
+/**
+ * No colour scheme here: the shell chrome takes its colours from the active
+ * VS Code theme, so "light or dark" is already answered by the theme the
+ * person chose. This carried a `colorScheme` that was the constant `"light"`
+ * however the app was actually painted — a field the page could read, believe
+ * and be wrong about.
+ */
 export interface AppAppearanceWire {
-	readonly colorScheme: AppColorSchemeWire;
 	readonly sequence: number;
 	readonly sidebarDensity: AppSidebarDensityWire;
 	readonly terminalFontFamily: string;
@@ -65,11 +77,9 @@ export interface AppAppearanceWire {
 	readonly terminalMargin: number;
 	readonly terminalTheme: TerminalThemeWire;
 }
-export type AppColorSchemeWire = "light";
 export type AppErrorActionWire = "retry" | "open_settings";
 export type AppErrorCodeWire =
 	| "invalid_intent"
-	| "activity_disabled"
 	| "unknown_context"
 	| "workspace_unavailable"
 	| "workspace_closing"
@@ -79,7 +89,51 @@ export type AppErrorCodeWire =
 	| "native_unavailable"
 	| "editor_provider_missing"
 	| "editor_port_unavailable"
-	| "editor_unavailable";
+	| "editor_unavailable"
+	/** A workbench died unasked and DevHub is building it again. */
+	| "editor_restarting"
+	/** It kept dying, so DevHub stopped building it again. */
+	| "editor_restart_exhausted"
+	/** The Agent Surface has no live channel to its Agent. */
+	| "agent_not_connected"
+	/** The Agent is gone: it ended, or something ended it. */
+	| "agent_exited"
+	/** The Agent runtime is not answering, so no Agent can be started. */
+	| "agent_runtime_unavailable"
+	/** The Agent Surface asked to attach and got no answer in time. */
+	| "agent_attach_timed_out"
+	/** A request DevHub accepted never reached an answer. */
+	| "operation_timed_out";
+
+/**
+ * The sentence each failure is shown as.
+ *
+ * It lives with the code rather than with whoever raises one, because the
+ * same failure has to read the same way wherever it is drawn — the page's
+ * error area, a Surface that failed, a log line. A raising site that writes
+ * its own words is how one condition ends up with two names.
+ */
+export const APP_ERROR_SUMMARY: Readonly<Record<AppErrorCodeWire, string>> = {
+	invalid_intent: "The requested action is not available.",
+	unknown_context: "The selected context is no longer available.",
+	workspace_unavailable: "The workspace is unavailable.",
+	workspace_closing: "The workspace is already closing.",
+	workspace_close_failed: "The workspace could not be closed cleanly.",
+	operation_pending: "Another operation is still in progress.",
+	operation_timed_out: "The requested action did not finish.",
+	persistence_degraded: "Changes could not be saved.",
+	native_unavailable: "The native app shell is unavailable.",
+	editor_provider_missing: "Visual Studio Code was not found.",
+	editor_port_unavailable: "The editor's port is already in use.",
+	editor_unavailable: "The editor could not start.",
+	editor_restarting: "The workbench stopped unexpectedly and is restarting.",
+	editor_restart_exhausted:
+		"The workbench kept stopping and will not be restarted again.",
+	agent_not_connected: "The agent surface is not connected.",
+	agent_exited: "The agent has exited.",
+	agent_runtime_unavailable: "The agent runtime is unavailable.",
+	agent_attach_timed_out: "The agent surface did not connect in time.",
+};
 export type AppErrorModuleWire =
 	| "app"
 	| "config"
@@ -101,14 +155,8 @@ export interface AppErrorWire {
 }
 export type AppIntentWire =
 	| { readonly context: ContextWire; readonly type: "select_context" }
-	| { readonly activity: ActivityName; readonly type: "select_activity" }
-	| {
-			readonly expanded: boolean;
-			readonly type: "toggle_workspace_disclosure";
-			readonly workspaceId: string;
-	  }
 	| { readonly type: "resize_sidebar"; readonly width: number }
-	| { readonly type: "set_sidebar_visible"; readonly visible: boolean }
+	| { readonly ratio: number; readonly type: "resize_split" }
 	| { readonly type: "open_workspace_picker" }
 	| {
 			readonly profileId: string;
@@ -123,6 +171,7 @@ export type AppIntentWire =
 	| { readonly agentId: string; readonly type: "stop_agent" }
 	| { readonly confirmationId: string; readonly type: "confirm_stop_agent" }
 	| { readonly agentId: string; readonly type: "retry_stop_agent" }
+	| { readonly agentId: string; readonly type: "mark_agent_unread" }
 	| { readonly agentId: string; readonly type: "reconcile_agent" }
 	| { readonly type: "retry_workspace"; readonly workspaceId: string }
 	| {
@@ -158,21 +207,42 @@ export type AppOutcomeWire =
 export type AppReadiness = "starting" | "ready" | "unavailable";
 export type AppSidebarDensityWire = "compact" | "comfortable";
 export interface AppSnapshotWire {
-	readonly activities: readonly ActivityWire[];
 	readonly editorHost: EditorHostWire;
+	/** What the content area holds for the selected context. */
+	readonly layout: LayoutWire;
 	readonly readiness: AppReadiness;
 	readonly revision: number;
 	readonly schemaVersion: 1;
 	readonly selection: SelectionWire;
 	readonly sidebar: SidebarWire;
+	/** Where the divider sits when the layout is a split, as a fraction. */
+	readonly splitRatio: number;
 	readonly workspaces: readonly WorkspaceWire[];
 }
+
+/**
+ * The content area, for this selection.
+ *
+ * A workbench alone for a Workspace or for Scratch; that workbench with an
+ * Agent's pane beside it when an Agent is selected; nothing at all when the
+ * Workspace cannot be shown, in which case the workspace's own `state` and
+ * `stateDiagnostic` are what say why.
+ */
+export type LayoutWire =
+	| { readonly kind: "workbench"; readonly editorKey: string }
+	| {
+			readonly kind: "split";
+			readonly editorKey: string;
+			readonly agentKey: string;
+	  }
+	| { readonly kind: "unavailable" };
 export type CloseDiagnosticWire =
 	| "root_missing"
 	| "root_inaccessible"
 	| "close_agents_unknown"
 	| "close_terminal_unknown"
 	| "close_editor_unknown"
+	| "close_editor_vetoed"
 	| "cleanup_failed"
 	| "runtime_unavailable";
 export interface CloseInspectionWire {
@@ -198,12 +268,6 @@ export type ContextWire =
 	| { readonly kind: "global" }
 	| { readonly kind: "workspace"; readonly workspaceId: string }
 	| { readonly agentId: string; readonly kind: "agent" };
-export type DisabledReasonWire =
-	| "global-agent-not-applicable"
-	| "workspace-agent-requires-agent-selection"
-	| "workspace-unavailable"
-	| "workspace-closing"
-	| "workspace-closing-failed";
 export type EditorHostWire =
 	| { readonly status: "starting" }
 	| { readonly status: "ready" }
@@ -227,9 +291,6 @@ export interface ReplayWire {
 	readonly historyGap: boolean;
 	readonly snapshot: AppSnapshotWire;
 }
-export type ResolutionWire =
-	| { readonly kind: "enabled"; readonly surfaceKey: string }
-	| { readonly kind: "disabled"; readonly reason: DisabledReasonWire };
 export type RuntimeHealthWire =
 	| "starting"
 	| "healthy"
@@ -237,13 +298,10 @@ export type RuntimeHealthWire =
 	| "unavailable"
 	| "failed";
 export interface SelectionWire {
-	readonly activity: ActivityName;
 	readonly context: ContextWire;
 }
 export interface SidebarWire {
-	readonly expandedWorkspaceIds: readonly string[];
 	readonly width: number;
-	readonly visible: boolean;
 }
 export interface TerminalPaletteWire {
 	readonly ansi: readonly string[];
@@ -265,26 +323,26 @@ export type WorkspaceStateWire =
 	| "closing-failed";
 export interface WorkspaceWire {
 	readonly agents: readonly AgentWire[];
-	readonly aggregateStatus: AgentStatusWire;
 	readonly canCreateAgent: boolean;
 	readonly id: string;
 	readonly label: string;
 	readonly root: string;
 	readonly selectedPath: string;
 	readonly state: WorkspaceStateWire;
+	/**
+	 * Why the workspace is not available, when it is not.
+	 *
+	 * The state alone says something went wrong; this says what, which is the
+	 * difference between "could not be closed" and "the editor has unsaved
+	 * changes".
+	 */
+	readonly stateDiagnostic?: CloseDiagnosticWire;
 }
 
-export type Activity = ActivityName;
-export const ACTIVITIES: readonly Activity[] = [
-	"editor",
-	"agent",
-	"terminal",
-] as const;
 export type SnapshotReadiness = AppReadiness;
 export type NavigationContext = ContextWire;
 export type SelectionSnapshot = SelectionWire;
-export type ActivityResolution = ResolutionWire;
-export type ActivitySnapshot = ActivityWire;
+export type SurfaceLayout = LayoutWire;
 export type AgentStatus = AgentStatusWire;
 export type RuntimeHealth = RuntimeHealthWire;
 export type AgentControlState = AgentControlStateWire;
@@ -322,9 +380,6 @@ export function isContextSelected(
 ): boolean {
 	return contextKey(selected) === contextKey(candidate);
 }
-export function activityLabel(activity: Activity): string {
-	return activity[0].toUpperCase() + activity.slice(1);
-}
 export function workspaceById(
 	snapshot: AppSnapshot,
 	workspaceId: string,
@@ -345,26 +400,24 @@ export function workspaceForContext(
 	}
 	return undefined;
 }
-export function activeActivitySnapshot(
-	snapshot: AppSnapshot,
-): ActivitySnapshot {
-	return (
-		snapshot.activities.find(
-			({ activity }) => activity === snapshot.selection.activity,
-		) ?? snapshot.activities[0]
-	);
-}
-export function isWorkspaceExpanded(
-	snapshot: AppSnapshot,
-	workspaceId: string,
-): boolean {
-	return snapshot.sidebar.expandedWorkspaceIds.includes(workspaceId);
-}
-
 /** Keep pointer updates bounded before they cross the intent seam. */
 export function clampSidebarWidth(width: number): number {
 	return Math.max(
 		MIN_SIDEBAR_WIDTH,
 		Math.min(MAX_SIDEBAR_WIDTH, Math.round(width)),
+	);
+}
+
+/**
+ * The same, for the split.
+ *
+ * Rounded to whole percent: a divider dragged by hand produces a new float on
+ * every pointer move, and a ratio that is stored, sent and compared is better
+ * off with a hundred values than with a thousand indistinguishable ones.
+ */
+export function clampSplitRatio(ratio: number): number {
+	return Math.max(
+		MIN_SPLIT_RATIO,
+		Math.min(MAX_SPLIT_RATIO, Math.round(ratio * 100) / 100),
 	);
 }

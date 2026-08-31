@@ -17,7 +17,7 @@ import {
   type AgentProfile,
   type CloseInspectionProjection,
   type ResourceInspection,
-  type SurfaceResolution,
+  type SurfaceLayout,
 } from "./domain.js";
 import type {
   AgentSnapshot,
@@ -25,7 +25,13 @@ import type {
   EditorHostState,
   WorkspaceSnapshot,
 } from "./appModel.js";
-import { SIDEBAR_MAX_WIDTH, SIDEBAR_MIN_WIDTH } from "./appModel.js";
+import {
+  SIDEBAR_MAX_WIDTH,
+  SIDEBAR_MIN_WIDTH,
+  SPLIT_MAX_RATIO,
+  SPLIT_MIN_RATIO,
+} from "./appModel.js";
+import { isValidFontFamily } from "./fontFamily.js";
 import {
   AppError,
   AppErrorCode,
@@ -36,9 +42,9 @@ import {
   type UserIntent,
 } from "./intents.js";
 import {
+  APP_ERROR_SUMMARY,
   APP_SHELL_SCHEMA_VERSION,
   MAX_SAFE_JS_INTEGER,
-  type ActivityWire,
   type AgentProfilesWire,
   type AgentProfileWire,
   type AgentWire,
@@ -51,6 +57,7 @@ import {
   type AppOutcomeWire,
   type AppReadiness,
   type AppSnapshotWire,
+  type CloseDiagnosticWire,
   type CloseInspectionWire,
   type CloseResourceWire,
   type ConfirmationPurposeWire,
@@ -58,7 +65,7 @@ import {
   type EditorHostWire,
   type ReplayEventKindWire,
   type ReplayWire,
-  type ResolutionWire,
+  type LayoutWire,
   type WorkspaceStateWire,
   type WorkspaceWire,
 } from "../ipc/appShell.js";
@@ -108,7 +115,6 @@ export function appearanceWire(
 ): AppAppearanceWire {
   const wire: AppAppearanceWire = {
     sequence,
-    colorScheme: "light",
     sidebarDensity:
       config.sidebarDensity === "comfortable" ? "comfortable" : "compact",
     terminalFontFamily: config.terminalFontFamily,
@@ -134,8 +140,7 @@ function validateAppearanceWire(
     );
   }
   if (
-    wire.terminalFontFamily.trim().length === 0 ||
-    [...wire.terminalFontFamily].length > 128 ||
+    !isValidFontFamily(wire.terminalFontFamily) ||
     wire.terminalFontSize < 9 ||
     wire.terminalFontSize > 24 ||
     !Number.isFinite(wire.terminalLineHeight) ||
@@ -182,10 +187,19 @@ export function unavailableAgentProfiles(
   };
 }
 
-function resolutionWire(resolution: SurfaceResolution): ResolutionWire {
-  return resolution.kind === "enabled"
-    ? { kind: "enabled", surfaceKey: surfaceKeyName(resolution.surfaceKey) }
-    : { kind: "disabled", reason: resolution.reason };
+function layoutWire(layout: SurfaceLayout): LayoutWire {
+  switch (layout.kind) {
+    case "workbench":
+      return { kind: "workbench", editorKey: surfaceKeyName(layout.editor) };
+    case "split":
+      return {
+        kind: "split",
+        editorKey: surfaceKeyName(layout.editor),
+        agentKey: surfaceKeyName(layout.agent),
+      };
+    case "unavailable":
+      return { kind: "unavailable" };
+  }
 }
 
 function contextWire(
@@ -207,6 +221,20 @@ function workspaceStateName(
   return state.kind;
 }
 
+/** The reason behind a state that has one; nothing for the states that do not. */
+function workspaceStateDiagnostic(
+  state: WorkspaceSnapshot["state"],
+): CloseDiagnosticWire | undefined {
+  switch (state.kind) {
+    case "unavailable":
+      return state.reason;
+    case "closing-failed":
+      return state.diagnostic;
+    default:
+      return undefined;
+  }
+}
+
 function agentWire(agent: AgentSnapshot): AgentWire {
   return {
     id: agent.id,
@@ -217,6 +245,7 @@ function agentWire(agent: AgentSnapshot): AgentWire {
     status: agent.status,
     runtimeHealth: agent.runtimeHealth,
     controlState: agent.controlState.kind,
+    unread: agent.unread,
   };
 }
 
@@ -238,17 +267,13 @@ export function snapshotWire(
   if (snapshot.revision > MAX_SAFE_JS_INTEGER) {
     throw new SnapshotWireError("snapshot revision is outside the safe range");
   }
-  const activities: ActivityWire[] = snapshot.activities.map((activity) => ({
-    activity: activity.activity,
-    resolution: resolutionWire(activity.resolution),
-  }));
   const workspaces: WorkspaceWire[] = snapshot.workspaces.map((workspace) => ({
     id: workspace.id,
     label: workspace.label,
     root: workspace.root,
     selectedPath: workspace.selectedPath,
     state: workspaceStateName(workspace.state),
-    aggregateStatus: workspace.aggregateStatus,
+    stateDiagnostic: workspaceStateDiagnostic(workspace.state),
     agents: workspace.agents.map(agentWire),
     canCreateAgent: workspace.canCreateAgent,
   }));
@@ -257,17 +282,11 @@ export function snapshotWire(
     revision: snapshot.revision,
     readiness,
     editorHost: editorHostWire(snapshot.editorHost),
-    selection: {
-      context: contextWire(snapshot.selection.context),
-      activity: snapshot.selection.activity,
-    },
-    activities,
+    selection: { context: contextWire(snapshot.selection.context) },
+    layout: layoutWire(snapshot.layout),
     workspaces,
-    sidebar: {
-      width: snapshot.sidebar.width,
-      visible: snapshot.sidebar.visible,
-      expandedWorkspaceIds: [...snapshot.sidebar.expandedWorkspaceIds],
-    },
+    sidebar: { width: snapshot.sidebar.width },
+    splitRatio: snapshot.splitRatio,
   };
   if (
     wire.sidebar.width < SIDEBAR_MIN_WIDTH ||
@@ -369,20 +388,7 @@ export function replayWire(
   };
 }
 
-const SAFE_ERROR_SUMMARY: Readonly<Record<AppErrorCodeWire, string>> = {
-  invalid_intent: "The requested action is not available.",
-  activity_disabled: "This activity is unavailable in the current context.",
-  unknown_context: "The selected context is no longer available.",
-  workspace_unavailable: "The workspace is unavailable.",
-  workspace_closing: "The workspace is already closing.",
-  workspace_close_failed: "The workspace could not be closed cleanly.",
-  operation_pending: "Another operation is still in progress.",
-  persistence_degraded: "Changes could not be saved.",
-  native_unavailable: "The native app shell is unavailable.",
-  editor_provider_missing: "Visual Studio Code was not found.",
-  editor_port_unavailable: "The editor's port is already in use.",
-  editor_unavailable: "The editor could not start.",
-};
+const SAFE_ERROR_SUMMARY = APP_ERROR_SUMMARY;
 
 function defaultErrorModule(code: AppErrorCodeWire): AppErrorModuleWire {
   switch (code) {
@@ -391,7 +397,14 @@ function defaultErrorModule(code: AppErrorCodeWire): AppErrorModuleWire {
     case "editor_provider_missing":
     case "editor_port_unavailable":
     case "editor_unavailable":
+    case "editor_restarting":
+    case "editor_restart_exhausted":
       return "editor";
+    case "agent_not_connected":
+    case "agent_exited":
+    case "agent_runtime_unavailable":
+    case "agent_attach_timed_out":
+      return "agent";
     default:
       return "app";
   }
@@ -419,7 +432,8 @@ export function errorWireAt(
     code === "persistence_degraded" ||
     code === "editor_provider_missing" ||
     code === "editor_port_unavailable" ||
-    code === "editor_unavailable"
+    code === "editor_unavailable" ||
+    code === "editor_restart_exhausted"
       ? ["retry", "open_settings"]
       : ["retry"];
   return {
@@ -448,6 +462,22 @@ export function withSummary(
   };
 }
 
+/**
+ * A failure this app raises deliberately, already in the words it should be
+ * shown in.
+ *
+ * Everything else that reaches `errorWire` is something unexpected, and the
+ * one thing that can honestly be said about an unexpected failure is that the
+ * app shell could not do what it was asked. A condition DevHub knows by name
+ * says so here instead of being flattened into that.
+ */
+export class TypedFailure extends Error {
+  constructor(readonly wire: AppErrorWire) {
+    super(wire.summary);
+    this.name = "TypedFailure";
+  }
+}
+
 export function nativeUnavailable(): AppErrorWire {
   return errorWireAt("native_unavailable");
 }
@@ -461,19 +491,26 @@ export function nativeUnavailable(): AppErrorWire {
  * reader can act on.
  */
 export function errorWire(error: unknown): AppErrorWire {
+  if (error instanceof TypedFailure) {
+    return error.wire;
+  }
   if (!(error instanceof AppError)) {
+    // The stack is for whoever is reading the log, and only there. On screen
+    // it is noise that displaces the sentence a reader could act on — and the
+    // frames name this app's own files, which is not something a person using
+    // it can do anything with.
+    if (error instanceof Error && error.stack !== undefined) {
+      console.error(error.stack);
+    }
     return withDetail(
       errorWireAt("native_unavailable"),
-      error instanceof Error ? (error.stack ?? error.message) : String(error),
+      error instanceof Error ? error.message : String(error),
     );
   }
   let code: AppErrorCodeWire;
   switch (error.code) {
     case AppErrorCode.Domain:
       switch (error.domainCode) {
-        case DomainErrorCode.ActivityDisabled:
-          code = "activity_disabled";
-          break;
         case DomainErrorCode.UnknownWorkspace:
         case DomainErrorCode.UnknownAgent:
           code = "unknown_context";
@@ -500,7 +537,12 @@ export function errorWire(error: unknown): AppErrorWire {
       code = "persistence_degraded";
       break;
     case AppErrorCode.PortUnavailable:
-      code = "native_unavailable";
+      // Which port could not answer is the whole difference between a
+      // sentence a person can act on and the app shell's catch-all.
+      code =
+        error.port === "agent"
+          ? "agent_runtime_unavailable"
+          : "native_unavailable";
       break;
     default:
       code = "invalid_intent";
@@ -567,14 +609,16 @@ export function intentFromWire(wire: AppIntentWire): UserIntent {
       }
       break;
     }
-    case "select_activity":
-      return { type: "select_activity", activity: wire.activity };
-    case "toggle_workspace_disclosure":
-      return {
-        type: "toggle_workspace_disclosure",
-        workspaceId: tryParse(() => parseWorkspaceId(wire.workspaceId)),
-        expanded: wire.expanded,
-      };
+    case "resize_split":
+      if (
+        typeof wire.ratio !== "number" ||
+        !Number.isFinite(wire.ratio) ||
+        wire.ratio < SPLIT_MIN_RATIO ||
+        wire.ratio > SPLIT_MAX_RATIO
+      ) {
+        invalid();
+      }
+      return { type: "resize_split", ratio: wire.ratio };
     case "resize_sidebar":
       if (
         !Number.isInteger(wire.width) ||
@@ -584,11 +628,6 @@ export function intentFromWire(wire: AppIntentWire): UserIntent {
         invalid();
       }
       return { type: "resize_sidebar", width: wire.width };
-    case "set_sidebar_visible":
-      if (typeof wire.visible !== "boolean") {
-        invalid();
-      }
-      return { type: "set_sidebar_visible", visible: wire.visible };
     case "open_workspace_picker":
       // The picker is a shell-side dialog; it never reaches the model.
       return invalid();
@@ -656,6 +695,11 @@ export function intentFromWire(wire: AppIntentWire): UserIntent {
     case "retry_stop_agent":
       return {
         type: "retry_stop_agent",
+        agentId: tryParse(() => parseAgentId(wire.agentId)),
+      };
+    case "mark_agent_unread":
+      return {
+        type: "mark_agent_unread",
         agentId: tryParse(() => parseAgentId(wire.agentId)),
       };
     case "reconcile_agent":

@@ -4,7 +4,7 @@
 # The main process runs inside VS Code's own Electron: the native modules in
 # vscode/node_modules are built for exactly that binary, and nothing else will
 # load them. The environment below is the same one vscode/scripts/code.sh sets
-# for a source build, plus DevHub's own user-data and extensions directories.
+# for a source build, plus DevHub's own editor and extensions directories.
 #
 # Any argument is passed through to the app, so a second invocation such as
 #   apps/desktop/scripts/dev.sh --new-window <folder>
@@ -31,9 +31,25 @@ if [ ! -f "$APP_DIR/out/main/main.js" ] || [ ! -f "$APP_DIR/dist/shell/index.htm
 	exit 1
 fi
 
+# The built-in set is staged on every run: it is only symlinks, and a stale one
+# would silently run yesterday's bridge — including yesterday's workbench
+# defaults.
+"$REPO_ROOT/scripts/stage-builtin-extensions.sh" >/dev/null
+
+# DevHub's product identity and its extension gallery, from the one file that
+# holds them (scripts/package-nightly.py writes the packaged product.json from
+# the same file). A source run reads vscode/product.json, so the overrides have
+# to reach it another way: vscode/src/bootstrap-meta.ts merges
+# vscode/product.overrides.json over it whenever VSCODE_DEV is set, in every
+# process that boots VS Code's ESM loader — main, renderer, shared process,
+# extension host — which is exactly the reach the gallery needs. The file is
+# gitignored inside the submodule and rewritten here on every run, so the
+# submodule stays unedited and can never hold a stale copy.
+cp "$APP_DIR/product-overrides.json" "$VSCODE_DIR/product.overrides.json"
+
 # DevHub's own state, beside the user's real VS Code state and never inside it.
 DEVHUB_DATA="$HOME/Library/Application Support/DevHub"
-USER_DATA_DIR="$DEVHUB_DATA/user-data"
+USER_DATA_DIR="$DEVHUB_DATA/editor"
 EXTENSIONS_DIR="$DEVHUB_DATA/extensions"
 mkdir -p "$USER_DATA_DIR" "$EXTENSIONS_DIR"
 
@@ -46,5 +62,6 @@ export ELECTRON_ENABLE_STACK_DUMPING=1
 exec "$ELECTRON" "$APP_DIR" \
 	--user-data-dir "$USER_DATA_DIR" \
 	--extensions-dir "$EXTENSIONS_DIR" \
+	--builtin-extensions-dir "$REPO_ROOT/vscode/.build/devhub-builtin-extensions" \
 	--disable-extension=vscode.vscode-api-tests \
 	"$@"

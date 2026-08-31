@@ -13,6 +13,7 @@
  * name, at warn level, because a silent no-op is how a real breakage hides.
  */
 
+import { EventEmitter } from "node:events";
 import { electron } from "../electron.js";
 import type { ShellWindow } from "./shellWindow.js";
 
@@ -26,9 +27,26 @@ export function unimplementedMembers(): readonly string[] {
 
 /**
  * Events that describe the view itself rather than the window around it. The
- * rest — maximize, full screen, move, resize — are facts about the shell.
+ * rest — maximize, full screen, move, resize — are facts about the shell, and
+ * a workbench is entitled to hear them because they are true of it too.
  */
 const VIEW_EVENTS = new Set(["focus", "blur", "responsive", "unresponsive"]);
+
+/**
+ * Events about this window's *lifetime*, which are nobody else's.
+ *
+ * This is the important half of the table. Sharing a fact — the window was
+ * maximized, the window moved — is harmless: the listener updates something.
+ * Sharing an *ending* is not, because the listener acts on it, and VS Code's
+ * lifecycle acts on `close` by unloading the workbench and destroying its
+ * contents. Routed to the shell window, that meant the shell's own close
+ * button ran VS Code's close for every workbench: the person clicked the red
+ * button and watched their editors disappear out of a window that stayed.
+ *
+ * A workbench view therefore emits these for itself and only for itself —
+ * when DevHub destroys it with its workspace, or when VS Code closes it.
+ */
+const LIFETIME_EVENTS = new Set(["close", "closed", "session-end"]);
 
 /** `BrowserWindow`'s 'closed' is `WebContents`' 'destroyed'. */
 const EVENT_ALIAS: Readonly<Record<string, string>> = { closed: "destroyed" };
@@ -47,6 +65,17 @@ export class WorkbenchView {
 	 * for a `BrowserWindow` is being occluded, not being hidden.
 	 */
 	private hidden = false;
+	/**
+	 * What this workbench last said about its unsaved work. False until it says
+	 * otherwise, which is what a workbench with nothing open means: the
+	 * renderer pushes this only when a working copy changes dirty.
+	 */
+	private documentEdited = false;
+	/**
+	 * This window's own lifetime events. Not the shell's, and not another
+	 * view's: an ending is about exactly one window.
+	 */
+	private readonly lifetime = new EventEmitter();
 
 	constructor(
 		private readonly shell: ShellWindow,
@@ -74,9 +103,10 @@ export class WorkbenchView {
 	//#region events
 
 	private emitterFor(event: string): NodeJS.EventEmitter {
-		return VIEW_EVENTS.has(event) || event === "closed"
-			? this.view.webContents
-			: this.shell.window;
+		if (event === "closed") return this.view.webContents;
+		if (VIEW_EVENTS.has(event)) return this.view.webContents;
+		if (LIFETIME_EVENTS.has(event)) return this.lifetime;
+		return this.shell.window;
 	}
 
 	on(event: string, listener: (...args: unknown[]) => void): this {
@@ -137,17 +167,32 @@ export class WorkbenchView {
 		this.view.setVisible(false);
 	}
 
-	focus(): void {
-		this.shell.window.focus();
-		this.view.webContents.focus();
-	}
-
 	blur(): void {
 		this.shell.window.blur();
 	}
 
+	/**
+	 * VS Code asking to close its window. DevHub declines.
+	 *
+	 * The window is not VS Code's. `workbench.action.closeWindow` — what
+	 * Command-W falls through to once the last editor tab is gone — reaches
+	 * `nativeHostMainService.closeWindow`, which is `window.win?.close()` and
+	 * nothing more: it does not wait for the window to go and has no
+	 * expectation that it did. So declining is a complete answer, and it costs
+	 * nothing upstream, because the lifecycle's own close bookkeeping hangs off
+	 * a `close` event that is simply never emitted.
+	 *
+	 * Restarting the workbench instead would be the wrong shape of correct:
+	 * seconds of rebuilding, for a keypress that meant "close a tab" in a
+	 * window that had no tabs left to close. Nothing happening is what happens
+	 * in VS Code itself when a window has nothing left to close.
+	 *
+	 * DevHub's own teardown does not come through here — it destroys the view
+	 * when its workspace goes — so declining takes nothing away from it.
+	 */
 	close(): void {
-		this.destroy();
+		// Deliberately empty, and deliberately not an error: a request that is
+		// refused by policy is not a failure to report.
 	}
 
 	destroy(): void {
@@ -243,8 +288,24 @@ export class WorkbenchView {
 		return false;
 	}
 
+	/**
+	 * Whether this workbench holds unsaved work.
+	 *
+	 * VS Code's renderer pushes this whenever its working copies change dirty
+	 * (`workbench/electron-browser/window.ts` → `nativeHostService
+	 * .setDocumentEdited` → `CodeWindow.setDocumentEdited` → here), which makes
+	 * it the one answer about unsaved editors that main can read without asking
+	 * the page anything. A `BrowserWindow` keeps it because macOS draws it as
+	 * the dot in the close button; a view has no close button, so it keeps it
+	 * for DevHub's close inspection instead.
+	 *
+	 * This pair used to be a no-op setter and a `return false` getter. That is
+	 * why "Unsaved editors: Could not verify editor state" was the only thing
+	 * a close could ever say: nothing recorded the answer, so nothing could
+	 * report it, and the inspection fell back to not knowing.
+	 */
 	isDocumentEdited(): boolean {
-		return false;
+		return this.documentEdited;
 	}
 
 	restore(): void {}
@@ -261,7 +322,9 @@ export class WorkbenchView {
 	setClosable(): void {}
 	setMinimumSize(): void {}
 	setAspectRatio(): void {}
-	setDocumentEdited(): void {}
+	setDocumentEdited(edited: boolean): void {
+		this.documentEdited = edited;
+	}
 	setRepresentedFilename(): void {}
 	setTouchBar(): void {}
 	setMenuBarVisibility(): void {}

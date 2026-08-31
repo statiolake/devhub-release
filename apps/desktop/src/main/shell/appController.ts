@@ -20,13 +20,15 @@ import { homedir } from "node:os";
 import { join } from "node:path";
 import { electron } from "../electron.js";
 import { URI } from "code-oss-dev/out/vs/base/common/uri.js";
+import { CancellationToken as VSCancellationToken } from "code-oss-dev/out/vs/base/common/cancellation.js";
 import type { NativeParsedArgs } from "code-oss-dev/out/vs/platform/environment/common/argv.js";
-import type { IWindowsMainService } from "code-oss-dev/out/vs/platform/windows/electron-main/windows.js";
+import type { ICodeWindow } from "code-oss-dev/out/vs/platform/window/electron-main/window.js";
 import { OpenContext } from "code-oss-dev/out/vs/platform/windows/electron-main/windows.js";
-import type { IDialogMainService } from "code-oss-dev/out/vs/platform/dialogs/electron-main/dialogMainService.js";
+import { UnloadReason } from "code-oss-dev/out/vs/platform/window/electron-main/window.js";
 import {
 	CHANNELS,
 	type ContentRect,
+	type ModalRequest,
 	type WorkspacePickerEvent,
 } from "../../ipc/contract.js";
 import type {
@@ -39,17 +41,27 @@ import type {
 	ReplayWire,
 } from "../../ipc/appShell.js";
 import { AppCoordinator, type Effect } from "../../model/coordinator.js";
+import { editorReveal } from "./editorReveal.js";
+import { canonicalise } from "../cli/canonical.js";
+import {
+	installExtensions,
+	listExtensions,
+	uninstallExtensions,
+} from "../cli/extensionCommands.js";
+import { openFileInWorkbench } from "../cli/openFiles.js";
+import type { ControlPosition } from "../cli/protocol.js";
+import { workspaceRootFor } from "../cli/resolve.js";
 import {
 	AgentProfile,
 	agentProfileId,
 	displayPath,
-	isWorkspaceAvailable,
 	agentId as parseAgentId,
-	type AgentId,
 	surfaceKeyName,
 	workspaceId as parseWorkspaceId,
 	workspaceRoot,
 	type AgentProfileKind,
+	type AgentReconciliation,
+	type ResourceInspection,
 	type WorkspaceId,
 } from "../../model/domain.js";
 import {
@@ -89,12 +101,18 @@ import {
 	replayWire,
 	setRuntimeVersion,
 	snapshotWire,
+	TypedFailure,
+	withDetail,
+	withSummary,
 	unavailableAgentProfiles,
 	InvalidIntent,
 } from "../../model/wire.js";
 import { shellWindow } from "./shellWindow.js";
+import { shellTheme } from "./shellTheme.js";
+import type { ShellPalette } from "../../ipc/palette.js";
 import type { WorkbenchView } from "./workbenchView.js";
 import { agents, inspectWorkspaceResources, terminals } from "./adapters.js";
+import { editorInspection } from "./editorInspection.js";
 import { wireTerminals, type TerminalWiring } from "./terminalWiring.js";
 import {
 	CancellationToken,
@@ -104,24 +122,23 @@ import {
 	type TerminalPreflight,
 } from "../terminal/ports.js";
 import { wireAgents } from "./agentWiring.js";
+import { AgentReconciler } from "./agentReconciler.js";
+import { MainServicesGate, type MainServices } from "./mainServices.js";
 import { resolveRuntimes } from "./runtimes.js";
-import type { AgentService } from "../agent/index.js";
+import {
+	launchEnvironment,
+	resolveLoginEnvironment,
+	type LoginEnvironment,
+} from "./loginEnvironment.js";
+import type { AgentSessions } from "../agent/sessions.js";
 import { startWorkspacePicker } from "./workspacePicker.js";
 import { installMenu, refreshMenu } from "./menu.js";
+import { installKeyboard } from "./keyboard.js";
 import {
 	openSettingsWindow,
 	publishSettingsSnapshot,
 	settingsWindowIsFocused,
 } from "./settingsWindow.js";
-
-/**
- * The two main-process services the shell drives. They are resolved on demand:
- * VS Code's DI container builds them lazily, and the shell exists before it.
- */
-export interface MainServices {
-	windows(): IWindowsMainService;
-	dialogs(): IDialogMainService;
-}
 
 /** The folder key a scratch (folderless) workbench view is filed under. */
 const SCRATCH_EDITOR = "";
@@ -131,6 +148,10 @@ const OPERATION_TIMEOUT_MS = 60_000;
 
 /** More rounds than any real chain needs, and fewer than a cycle survives. */
 const MAX_DRAIN_ROUNDS = 512;
+
+/** A crash loop is a bug to report, not a thing to keep feeding. */
+const MAX_EDITOR_RESTARTS = 5;
+const RESTART_BACKOFF_MS = 250;
 
 interface PendingRequest {
 	readonly promise: Promise<IntentOutcome>;
@@ -146,13 +167,24 @@ export class AppController {
 
 	/** Folder path (or the scratch key) -> the `ICodeWindow` id of its view. */
 	private readonly viewsByFolder = new Map<string, number>();
+	/** How many unasked-for deaths a folder's workbench gets before DevHub stops. */
+	private readonly editorRestarts = new Map<string, number>();
 	/** One in-flight workbench open per folder, shared by concurrent callers. */
 	private readonly editorOpens = new Map<
 		string,
 		Promise<WorkbenchView | undefined>
 	>();
 
-	private resolveServices: MainServices | undefined;
+	/**
+	 * The one place anything waits for VS Code's main process to be usable.
+	 *
+	 * Everything that needs a workbench goes through `services()`, and
+	 * `services()` goes through here — so a request that arrives during startup
+	 * is answered late rather than dropped or thrown. See `mainServices.ts`.
+	 */
+	private readonly mainServices = new MainServicesGate();
+	/** Handed over by `setServices`; released to the gate by `markReady`. */
+	private handedOverServices: MainServices | undefined;
 	private config: Config | undefined;
 	private state: PersistedAppState;
 	private appearanceSequence = 0;
@@ -161,19 +193,39 @@ export class AppController {
 	/** Page requests still waiting on a deferred chain, by operation identity. */
 	private readonly pendingRequests = new Map<OperationId, PendingRequest>();
 	private terminalsWiring: TerminalWiring | undefined;
-	private agentService: AgentService | undefined;
+	private agentSessions: AgentSessions | undefined;
 	/**
-	 * Agents the adapter has said something about, waiting for one reconcile.
-	 *
-	 * An observation arrives *because* a reconcile is running, so dispatching a
-	 * reconcile from one is a loop that never ends — and it runs on the main
-	 * thread, so the app simply stops. What an observation means is "the model's
-	 * idea of this Agent may be stale"; the answer is one reconcile after the
-	 * current one finishes, not another one inside it.
+	 * What became of the login-shell environment import, and the environment it
+	 * produced. Both are answered once, at `startRuntimes`, and every executable
+	 * lookup and every child DevHub starts uses that one answer — see
+	 * `loginEnvironment.ts`. The Settings window shows the first so a failed
+	 * import is a sentence somebody can read rather than a PATH that is
+	 * mysteriously short.
 	 */
-	private readonly staleAgents = new Set<AgentId>();
-	private reconcileScheduled = false;
-	private reconciling = false;
+	private loginEnvironment: LoginEnvironment = { kind: "disabled" };
+	private launchEnvironment: Readonly<Record<string, string | undefined>> =
+		process.env;
+	/**
+	 * The one thing that keeps every Agent's status and existence true.
+	 *
+	 * Nothing else asks the provider on its own: a status that only moved when
+	 * a view happened to attach is a status that stays on "Starting runtime"
+	 * for an Agent that started, and an exit nobody asked about is a row for a
+	 * process that is gone.
+	 */
+	private readonly agentReconciler = new AgentReconciler({
+		hasAgents: () =>
+			this.coordinator.model.workspaces.some(
+				(workspace) => workspace.agents.length > 0,
+			),
+		reconcile: () => this.reconcileAllAgents(),
+		onFailure: (error) => {
+			// The round already reported itself: an Agent operation that failed is
+			// published where every operation failure is published. What is left
+			// here is the round's own bookkeeping, and it belongs in the log.
+			console.error(error instanceof Error ? error.stack : error);
+		},
+	});
 	private stopWatchingConfig: (() => void) | undefined;
 
 	constructor(
@@ -194,6 +246,12 @@ export class AppController {
 		this.state = state;
 		this.config = config;
 		this.coordinator = new AppCoordinator(model);
+		// The overlay has to know whether the workbench a question belongs to is
+		// the one on screen. Views are the window's; surface keys are the
+		// model's; this is the one place the two are joined.
+		shellWindow().setSurfaceKeyResolver((view) =>
+			this.editorSurfaceKeyForView(view.id),
+		);
 		this.registerIpc();
 		this.watchConfig();
 	}
@@ -201,21 +259,28 @@ export class AppController {
 	//#region lifecycle
 
 	/**
-	 * The main-process services are built by VS Code's DI container, which is
-	 * only assembled once the application starts up; the shell exists before that
-	 * so the first workbench has somewhere to go.
+	 * Take the main-process services from VS Code's DI container.
+	 *
+	 * They are only *held* here. The container is built several steps before
+	 * `CodeApplication.startup()` has finished, and a workbench opened in that
+	 * window would be opened into an application still assembling itself. The
+	 * moment they may be used is `markReady`, and that is the moment the gate
+	 * opens — one gate, opened once, at the one point where using them is
+	 * correct.
 	 */
 	setServices(services: MainServices): void {
-		this.resolveServices = services;
+		this.handedOverServices = services;
 	}
 
-	private services(): MainServices {
-		if (!this.resolveServices) {
-			throw new Error(
-				"the App Shell was used before the main services were registered",
-			);
-		}
-		return this.resolveServices;
+	/**
+	 * The main-process services, waiting for them if startup has not got there.
+	 *
+	 * This is a promise rather than a value because the alternative is asking
+	 * every caller to know how far into startup it is. It never rejects and it
+	 * never resolves to nothing: "not yet" is a duration, not an outcome.
+	 */
+	private services(): Promise<MainServices> {
+		return this.mainServices.wait();
 	}
 
 	/** Whether the previous run ended cleanly, for the Settings diagnostics. */
@@ -223,12 +288,24 @@ export class AppController {
 		return this.previousExitValue;
 	}
 
+	/** The environment every executable lookup and every child DevHub starts uses. */
+	launchEnvironmentValue(): Readonly<Record<string, string | undefined>> {
+		return this.launchEnvironment;
+	}
+
+	/** What became of the login-shell import that built it. */
+	loginEnvironmentValue(): LoginEnvironment {
+		return this.loginEnvironment;
+	}
+
 	/**
 	 * Bring up the terminal and Agent runtimes.
 	 *
 	 * They are built after the config and the state are loaded, because both
-	 * are inputs: which tmux and shell to use, which socket is in effect, and
-	 * which Herdr command to launch all come from those two files.
+	 * are inputs: which tmux and shell to use, and which socket is in effect,
+	 * come from those two files. Agents are built on the terminal runtime,
+	 * because an Agent *is* a tmux session — there is one socket, one marker
+	 * protocol and one client for both.
 	 */
 	async startRuntimes(userDataPath: string): Promise<void> {
 		const config = this.config;
@@ -247,44 +324,60 @@ export class AppController {
 			this.state.tmux.effective_socket_name = configuredSocket;
 			await this.stateStore.saveState(this.state);
 		}
+		// The environment is resolved before anything is looked up in it, and
+		// once. A DevHub launched from Finder inherits launchd's four-entry PATH,
+		// so without this the lookup below would not find the user's tmux, and
+		// the terminals and agents launched with it would not find their tools
+		// either. One environment, one resolution: what
+		// DevHub can find and what a shell inside it can find cannot disagree.
+		this.loginEnvironment = await resolveLoginEnvironment({
+			enabled: config?.general.import_login_environment ?? true,
+		});
+		this.launchEnvironment = launchEnvironment(
+			process.env,
+			this.loginEnvironment,
+		);
 		const resolved = await resolveRuntimes(
 			config?.runtimes ?? {
 				shell: "/bin/zsh",
 				git: "git",
 				tmux: "tmux",
-				herdr: "herdr",
 				tmux_socket_name: "devhub",
 				tmux_args: [],
 			},
+			this.launchEnvironment["PATH"] ?? "",
 		);
 		this.terminalsWiring = wireTerminals({
 			config,
 			resolved: { tmux: resolved.tmux, shell: resolved.shell },
+			environment: this.launchEnvironment,
 			effectiveSocketName: this.state.tmux.effective_socket_name,
 			userDataPath,
 			model: () => this.coordinator.model,
 		});
-		// Everything restored from the state file describes the previous run: an
-		// Agent's status and its runtime health are what they were when DevHub
-		// last wrote them down. Nothing will contradict them on its own — an
-		// idle agent produces no events — so a restored Agent that is never
-		// reconciled sits there claiming to be starting a runtime that started
-		// long ago. Ask about each of them once, as soon as there is something
-		// to ask.
+		this.agentSessions = wireAgents({
+			runtime: this.terminalsWiring.runtime,
+			model: () => this.coordinator.model,
+		});
+		// Everything restored from the state file describes the previous run,
+		// and the sessions on the socket are what is left of it. Nothing has to
+		// be told which Agent belongs where: the session carries its own
+		// workspace and Agent id in its markers, so restoring a row is finding
+		// its session again. What is left over is swept once, here, because a
+		// session no row can show is a process nobody can reach.
+		const known = new Set<string>();
 		for (const workspace of this.coordinator.model.workspaces) {
-			for (const agent of workspace.agents) {
-				this.noteStaleAgent(agent.id);
+			for (const agent of workspace.agents) known.add(agent.id);
+		}
+		if (this.agentSessions.available) {
+			const reaped = await this.agentSessions.reapUnknown(known);
+			if (reaped > 0) {
+				console.info(
+					`[devhub] agents: closed ${String(reaped)} Agent session(s) no longer known to this DevHub`,
+				);
 			}
 		}
-		this.agentService = wireAgents({
-			journalPath: join(userDataPath, "devhub", "agents.journal"),
-			configuredHerdr: config?.runtimes.herdr ?? "herdr",
-			home: homedir(),
-			model: () => this.coordinator.model,
-			onObserved: (agentId) => {
-				this.noteStaleAgent(agentId);
-			},
-		});
+		this.agentReconciler.start();
 	}
 
 	/**
@@ -298,17 +391,43 @@ export class AppController {
 		installMenu({
 			snapshot: () => this.snapshot(),
 			focusedWindow: () => (settingsWindowIsFocused() ? "settings" : "shell"),
-			selectActivity: (activity) => {
-				this.dispatchOwn({ type: "select_activity", activity });
-			},
-			setSidebarVisible: (visible) => {
-				this.dispatchOwn({ type: "set_sidebar_visible", visible });
+			toggleIntegratedTerminal: () => {
+				this.toggleIntegratedTerminal();
 			},
 			closeWorkspace: (workspaceId) => {
+				// A menu command has no caller waiting on its answer, so its
+				// failure goes to the error surface like every other one.
 				void this.dispatchFromPage({
 					type: "request_close_workspace",
 					workspaceId,
+				}).catch((error: unknown) => {
+					this.publishError(errorWire(error));
 				});
+			},
+			openWorkspacePicker: () => {
+				this.send(CHANNELS.menuCommand, "open_workspace_picker");
+			},
+			openSettings: () => {
+				openSettingsWindow();
+			},
+		});
+	}
+
+	/**
+	 * Wire the Command-Q chords to the same commands the menu bar raises.
+	 *
+	 * Every one of these is a line the menu already has, on purpose: a chord is
+	 * a second way to reach a command, never a second implementation of it.
+	 * See `chords.ts` for the table and `keyboard.ts` for where it is caught.
+	 */
+	installChords(): void {
+		installKeyboard({
+			snapshot: () => this.snapshot(),
+			selectContext: (context) => {
+				this.dispatchOwn(intentFromWire({ type: "select_context", context }));
+			},
+			toggleIntegratedTerminal: () => {
+				this.toggleIntegratedTerminal();
 			},
 			openWorkspacePicker: () => {
 				this.send(CHANNELS.menuCommand, "open_workspace_picker");
@@ -321,6 +440,64 @@ export class AppController {
 
 	get terminalRuntime(): TerminalWiring | undefined {
 		return this.terminalsWiring;
+	}
+
+	/**
+	 * Show or hide the terminal in the workbench on screen.
+	 *
+	 * `Cmd+Q T` and View ▸ Toggle Integrated Terminal are the same command and
+	 * this is it. The command itself is the workbench's — DevHub has no panel to
+	 * toggle — so it is *forwarded*, not reimplemented, over `vscode:runAction`,
+	 * which is upstream's own way for main to raise a workbench command (it is
+	 * how the touch bar and the dock menu do it). Forwarding the keystroke
+	 * instead was the alternative and is worse: it would have to arrive as
+	 * whatever key the person has bound the toggle to in *their* keybindings,
+	 * which DevHub does not know and must not guess.
+	 *
+	 * No workbench on screen is a no-op, like every other chord with nothing to
+	 * act on.
+	 */
+	toggleIntegratedTerminal(): void {
+		shellWindow().revealedView()?.webContents.send("vscode:runAction", {
+			id: "workbench.action.terminal.toggleTerminal",
+			from: "menu",
+		});
+	}
+
+	/**
+	 * How a workbench's integrated terminal attaches to DevHub's session.
+	 *
+	 * A terminal in DevHub is a tmux session on DevHub's socket, and it always
+	 * was; what changed is who runs the client. It used to be a surface of
+	 * DevHub's own with an xterm and a PTY beside the workbench; it is now the
+	 * workbench's integrated terminal, which is a better terminal than DevHub
+	 * will ever write and is where a person looks for one. So DevHub keeps the
+	 * half only it can do — owning the socket, the names and the markers — and
+	 * hands out the command line for the half VS Code does.
+	 *
+	 * The root identifies the workbench, not the workspace: a folderless
+	 * workbench is the Scratch context, and its session is the same `scratch`
+	 * one it has been since before this existed, so an integrated terminal
+	 * opened after this change lands in the shell that was already running
+	 * there.
+	 */
+	async terminalProfileFor(
+		root: string | null,
+	): Promise<{ readonly file: string; readonly args: readonly string[] }> {
+		const wiring = this.terminalsWiring;
+		if (!wiring) throw new Error("the terminal runtime is not running");
+		if (root === null) {
+			return wiring.service.surfaces.profile(SCRATCH_TARGET);
+		}
+		const workspace = this.coordinator.model.workspaces.find(
+			(candidate) => candidate.root === root,
+		);
+		if (!workspace) {
+			throw new Error(`no DevHub workspace is rooted at ${root}`);
+		}
+		return wiring.service.surfaces.profile(
+			workspaceTarget(workspace.id, workspace.root),
+		);
 	}
 
 	/**
@@ -387,41 +564,23 @@ export class AppController {
 	}
 
 	/**
-	 * Remember that an Agent may be stale, and reconcile once, later.
-	 *
-	 * Coalescing is the point: a burst of observations about several Agents is
-	 * still one round of catching up, and none of it may happen while a
-	 * reconcile is already in flight.
+	 * One round of the reconciler: ask the provider about every Agent and let
+	 * the model settle before the next round is scheduled.
 	 */
-	private noteStaleAgent(agentId: AgentId): void {
-		this.staleAgents.add(agentId);
-		if (this.reconcileScheduled || this.reconciling) return;
-		this.reconcileScheduled = true;
-		const timer = setTimeout(() => {
-			this.reconcileScheduled = false;
-			this.reconcileStaleAgents();
-		}, 250);
-		// Catching up on Agents must never be the reason the process stays alive.
-		(timer as unknown as { unref?: () => void }).unref?.();
-	}
-
-	private reconcileStaleAgents(): void {
-		const pending = [...this.staleAgents].filter((agentId) =>
-			this.coordinator.model.agent(agentId),
-		);
-		this.staleAgents.clear();
-		if (pending.length === 0) return;
-		this.reconciling = true;
-		try {
-			for (const agentId of pending) {
-				this.dispatchOwn({ type: "reconcile_agent", agentId });
-			}
-		} finally {
-			this.reconciling = false;
-		}
+	private async reconcileAllAgents(): Promise<void> {
+		await this.dispatchAwaiting({ type: "reconcile_agents" });
 	}
 
 	markReady(): void {
+		const services = this.handedOverServices;
+		if (!services) {
+			// Bootstrap order, not a race: nothing waits this out, because the
+			// only way here is a startup that skipped `setServices` entirely.
+			throw new Error(
+				"the App Shell was marked ready before the main services were handed over",
+			);
+		}
+		this.mainServices.register(services);
 		this.coordinator.markReady();
 		this.coordinator.setEditorHostState({ kind: "ready" });
 		this.publishSnapshot();
@@ -442,8 +601,11 @@ export class AppController {
 		// runtime was slow to let go.
 		markCleanShutdown(this.state);
 		await this.stateStore.saveState(this.state);
+		this.agentReconciler.stop();
+		// Quitting detaches clients and leaves every session — an Agent's as
+		// much as a terminal's. That is the point of putting them on the same
+		// runtime: coming back finds the same work still running.
 		this.terminalsWiring?.service.dispose();
-		await this.agentService?.dispose();
 	}
 
 	//#endregion
@@ -491,11 +653,19 @@ export class AppController {
 		return this.config;
 	}
 
+	/**
+	 * Push one projection to every page that draws from it.
+	 *
+	 * The App Shell page and the modal overlay are two views of the same model
+	 * — an alert about a workspace is the same workspace the sidebar lists —
+	 * so they are told the same things at the same moment rather than the
+	 * overlay fetching its own copy on a second path.
+	 */
 	private send(channel: string, payload: unknown): void {
 		const shell = shellWindow();
-		if (!shell.window.isDestroyed()) {
-			shell.window.webContents.send(channel, payload);
-		}
+		if (shell.window.isDestroyed()) return;
+		shell.window.webContents.send(channel, payload);
+		shell.modals.contents()?.send(channel, payload);
 	}
 
 	private publishSnapshot(): void {
@@ -515,12 +685,27 @@ export class AppController {
 	 */
 	private projectionChanged(): void {
 		refreshMenu();
-		this.startEditorViews();
+		this.syncEditorViews();
+		// What is on screen follows the selection, wherever the selection
+		// changed — a menu command, a restored session, or the page.
+		this.syncEditorViewInBackground();
 	}
 
 	private publishAppearance(): void {
 		if (!this.config) return;
 		this.send(CHANNELS.appearanceChanged, this.appearance());
+	}
+
+	/**
+	 * Tell every page DevHub draws chrome on what the Workbench now looks like.
+	 *
+	 * The App Shell page and the modal overlay are the same two views of the
+	 * same window as everywhere else in this region, so the palette goes out
+	 * the same way — a modal must never be a different colour from the window
+	 * it is standing on.
+	 */
+	publishTheme(palette: ShellPalette): void {
+		this.send(CHANNELS.themeChanged, palette);
 	}
 
 	private publishProfiles(): void {
@@ -565,10 +750,19 @@ export class AppController {
 			});
 			this.settle(id, outcome);
 		} catch (error) {
-			// A completion the coordinator refused is a real failure — a stale
-			// token, an operation that no longer exists — and it belongs on screen
-			// rather than in a log nobody reads.
-			this.publishError(errorWire(error));
+			// A completion the coordinator refused is a real failure — an operation
+			// that no longer exists, a token that does not match — and it belongs on
+			// screen rather than in a log nobody reads.
+			//
+			// A *stale* completion is the one exception, and it is not an
+			// exception to the rule so much as a different fact: the operation it
+			// answers was already settled by something newer, on purpose. The
+			// reconciler supersedes its own rounds by design, and a person told
+			// "an operation went stale" every time DevHub asked the provider a
+			// fresher question learns nothing and stops reading the error area.
+			if (!isStaleCompletion(error)) {
+				this.publishError(errorWire(error));
+			}
 			this.reject(id, error);
 		}
 		this.drain();
@@ -603,7 +797,7 @@ export class AppController {
 		const timer = setTimeout(() => {
 			this.reject(
 				outcome.operationId,
-				new Error("the operation did not complete"),
+				new TypedFailure(errorWireAt("operation_timed_out")),
 			);
 		}, OPERATION_TIMEOUT_MS);
 		// A pending page request must never be the reason the process stays alive.
@@ -680,8 +874,20 @@ export class AppController {
 						case "effect":
 							effects.push(event.effect);
 							break;
-						case "noop":
 						case "operation_completed":
+							// A chain that ends without a provider event of its own —
+							// a reconcile superseded by a newer one — still ends. The
+							// request that started it is answered here rather than left
+							// to time out. A chain that carries on under the same
+							// identity is not over, and is left alone.
+							if (!this.coordinator.hasPending(event.token.operationId)) {
+								this.settle(event.token.operationId, {
+									kind: "noop",
+									snapshot: this.coordinator.snapshot(),
+								});
+							}
+							break;
+						case "noop":
 							break;
 					}
 				}
@@ -690,7 +896,12 @@ export class AppController {
 					this.projectionChanged();
 				}
 				for (const effect of effects) {
-					void this.perform(effect);
+					// Effects are performed with nobody waiting on them, so the
+					// same rule applies: a failure goes to the error surface, never
+					// to `unhandledRejection`.
+					void this.perform(effect).catch((error: unknown) => {
+						this.publishError(errorWire(error));
+					});
 				}
 			}
 		} finally {
@@ -738,7 +949,12 @@ export class AppController {
 				});
 				return;
 			case "resolve_agent_profile":
-				this.resolveProfile(effect.token, effect.workspaceId, effect.profileId);
+				this.resolveProfile(
+					effect.token,
+					effect.workspaceId,
+					effect.profileId,
+					effect.extraArgs,
+				);
 				return;
 			case "inspect_workspace":
 				await this.inspect(effect.token, effect.workspaceId);
@@ -772,9 +988,12 @@ export class AppController {
 		try {
 			this.state = applySnapshot(this.state, this.coordinator.snapshot());
 			await this.stateStore.saveState(this.state);
-		} catch {
+		} catch (error) {
 			// A save that did not happen is reported as degraded, so the model can
-			// roll back a close that depended on it rather than believing it landed.
+			// roll back a close that depended on it rather than believing it landed
+			// — and the reason it did not happen goes to the page, because a
+			// silent one turns every later symptom into a mystery.
+			this.publishError(errorWire(error));
 			this.accept({ type: "state_persistence_failed", token });
 			return;
 		}
@@ -808,10 +1027,25 @@ export class AppController {
 		}
 	}
 
+	/**
+	 * The profile an Agent is launched with.
+	 *
+	 * The combination rule, in one place: **the profile's own arguments first,
+	 * then the caller's, appended in the order they were given.** Nothing is
+	 * deduplicated and nothing is reordered, because the profile is the base
+	 * command and the extra arguments are what a person added to this one run
+	 * — and an agent command reads its last flag as the winning one.
+	 *
+	 * They go into the profile *snapshot* rather than being carried alongside
+	 * it, because that snapshot is what the Agent keeps for its whole life: an
+	 * Agent's record then says what it was actually started with, and a later
+	 * edit to the configured profile still cannot rewrite a running Agent.
+	 */
 	private resolveProfile(
 		token: OperationToken,
 		workspaceId: WorkspaceId,
 		profileId: string,
+		extraArgs: readonly string[],
 	): void {
 		const configured = this.config?.agentProfiles.find(
 			(profile) => profile.id === profileId,
@@ -824,7 +1058,10 @@ export class AppController {
 			type: "profile_resolved",
 			token,
 			workspaceId,
-			profile: toDomainProfile(configured),
+			profile: toDomainProfile({
+				...configured,
+				args: [...configured.args, ...extraArgs],
+			}),
 		});
 	}
 
@@ -833,24 +1070,59 @@ export class AppController {
 		workspaceId: WorkspaceId,
 	): Promise<void> {
 		const workspace = this.coordinator.model.workspace(workspaceId);
-		// What the shell itself knows about this Workspace's editors: a view it
-		// never opened, or already closed, holds nothing. A live view might hold
-		// unsaved work and nothing here can ask it, so that is `unknown` — and
-		// the close confirmation says exactly that rather than guessing "clean".
-		const hasView =
-			workspace !== undefined && this.viewsByFolder.has(workspace.root);
 		const inspection = await inspectWorkspaceResources(
 			workspaceId,
 			workspace?.agents.length ?? 0,
-			hasView
-				? { kind: "unknown", diagnostic: "close_editor_unknown" }
-				: { kind: "clean" },
+			await this.inspectEditors(workspaceId),
 		);
 		this.accept({
 			type: "workspace_inspection_completed",
 			token,
 			workspaceId,
 			inspection,
+		});
+	}
+
+	/**
+	 * Gather what `editorInspection` decides from. The rule itself lives there;
+	 * this only reads the three places the facts come from.
+	 */
+	private async inspectEditors(
+		workspaceId: WorkspaceId,
+	): Promise<ResourceInspection> {
+		const workspace = this.coordinator.model.workspace(workspaceId);
+		const state = workspace?.state;
+		const facts = {
+			editorAgreedToClose:
+				state !== undefined &&
+				(state.kind === "closing" || state.kind === "closing-failed") &&
+				state.progress.editorClosed,
+			hasView:
+				workspace !== undefined && this.viewsByFolder.has(workspace.root),
+			workbenchIsRunning: false,
+			documentEdited: false,
+		};
+		if (!facts.hasView || facts.editorAgreedToClose) {
+			return editorInspection(facts);
+		}
+		const viewId = this.viewsByFolder.get(workspace?.root ?? "");
+		const codeWindow = (await this.services())
+			.windows()
+			.getWindows()
+			.find((candidate) => candidate.id === viewId);
+		const contents = codeWindow?.win?.webContents;
+		return editorInspection({
+			...facts,
+			// `isReady` is the workbench's own handshake: it is true from the
+			// moment the workbench signalled it had come up, and false again
+			// while it navigates. Crashed or destroyed contents cannot answer
+			// either, whatever the handshake last said.
+			workbenchIsRunning:
+				codeWindow?.isReady === true &&
+				contents !== undefined &&
+				!contents.isDestroyed() &&
+				!contents.isCrashed(),
+			documentEdited: codeWindow?.isDocumentEdited() === true,
 		});
 	}
 
@@ -912,7 +1184,20 @@ export class AppController {
 			this.accept({ type: "operation_failed", token });
 			return;
 		}
-		const reconciliation = await adapter.reconcile(agentId);
+		let reconciliation: AgentReconciliation;
+		try {
+			reconciliation = await adapter.reconcile(agentId);
+		} catch (error) {
+			// A provider that would not answer is a failure of the Agent port, and
+			// the model has to be told so: an effect nobody completes leaves the
+			// operation open until its deadline and reports the deadline instead of
+			// the outage. The reason goes to the log; the page is told which port
+			// failed, in that port's own words, by the one path that reports
+			// operation failures.
+			console.error(error instanceof Error ? error.stack : error);
+			this.accept({ type: "operation_failed", token });
+			return;
+		}
 		if (agentId === undefined) {
 			this.accept({ type: "agents_reconciled", token, reconciliation });
 			return;
@@ -960,9 +1245,26 @@ export class AppController {
 					}
 					break;
 				}
-				case "editor":
-					this.destroyEditorView(workspaceId);
+				case "editor": {
+					const closed = await this.askEditorToClose(workspaceId);
+					if (!closed) {
+						// The workbench refused — unsaved work, most likely, and the
+						// person has just been asked about it. That is a reason, not
+						// an error, and it belongs on the failure surface.
+						this.accept({
+							type: "workspace_cleanup_completed",
+							token,
+							workspaceId,
+							result: {
+								kind: "failed",
+								step,
+								diagnostic: "close_editor_vetoed",
+							},
+						});
+						return;
+					}
 					break;
+				}
 				case "state_committed":
 					break;
 			}
@@ -1001,8 +1303,11 @@ export class AppController {
 		if (folder === undefined) return;
 		const view = await this.ensureEditorView(folder);
 		if (!view) return;
+		// `reveal` is the whole of it: what is on screen and where the keyboard
+		// is are one decision, made in one place (`ShellWindow.focusSurface`).
+		// Focusing the view from here as well would take the keyboard into a
+		// workbench even when the page's own Surface is the thing on screen.
 		shellWindow().reveal(view);
-		view.focus();
 	}
 
 	/**
@@ -1017,44 +1322,175 @@ export class AppController {
 	 * already in flight rather than start a second workbench for the same
 	 * folder.
 	 */
-	private async ensureEditorView(
-		folder: string,
-	): Promise<WorkbenchView | undefined> {
+	private ensureEditorView(folder: string): Promise<WorkbenchView | undefined> {
 		const existingId = this.viewsByFolder.get(folder);
 		const existing =
 			existingId === undefined
 				? undefined
 				: shellWindow().getViewById(existingId);
-		if (existing) return existing;
+		if (existing) return Promise.resolve(existing);
 
 		const inFlight = this.editorOpens.get(folder);
 		if (inFlight) return inFlight;
 
-		// No view yet: go through VS Code's own open path, which is what creates a
-		// `CodeWindow` — and therefore, through the shim, a view in the shell.
-		const attempt = this.services()
-			.windows()
-			.open({
-				context: OpenContext.API,
-				cli: this.cliArgs,
-				urisToOpen:
-					folder === SCRATCH_EDITOR ? [] : [{ folderUri: URI.file(folder) }],
-				forceEmpty: folder === SCRATCH_EDITOR,
-				forceNewWindow: true,
-				noRecentEntry: true,
-			})
-			.then((windows) => {
-				const opened = windows.at(0);
-				if (opened) this.viewsByFolder.set(folder, opened.id);
-				return opened === undefined
-					? undefined
-					: shellWindow().getViewById(opened.id);
-			})
-			.finally(() => {
-				this.editorOpens.delete(folder);
-			});
+		// Registered before the first `await` inside, so an open asked for twice
+		// in the same tick is still one open. An open that has to wait for VS
+		// Code's services is in flight from the moment it is asked for, which is
+		// what stops startup from queuing one attempt per projection change.
+		const attempt = this.openEditorView(folder).finally(() => {
+			this.editorOpens.delete(folder);
+		});
 		this.editorOpens.set(folder, attempt);
 		return attempt;
+	}
+
+	/**
+	 * The open itself, from the wait for VS Code to the view on the window.
+	 *
+	 * The first thing it does is wait: the shell is up long before the DI
+	 * container is, and a workbench asked for in that window is early, not
+	 * impossible. Everything after the wait is the same whenever it was asked.
+	 */
+	private async openEditorView(
+		folder: string,
+	): Promise<WorkbenchView | undefined> {
+		const services = await this.services();
+		// Go through VS Code's own open path, which is what creates a
+		// `CodeWindow` — and therefore, through the shim, a view in the shell.
+		const windows = await services.windows().open({
+			context: OpenContext.API,
+			cli: this.cliArgs,
+			urisToOpen:
+				folder === SCRATCH_EDITOR ? [] : [{ folderUri: URI.file(folder) }],
+			forceEmpty: folder === SCRATCH_EDITOR,
+			forceNewWindow: true,
+			noRecentEntry: true,
+		});
+		const opened = windows.at(0);
+		if (opened) this.viewsByFolder.set(folder, opened.id);
+		const view =
+			opened === undefined ? undefined : shellWindow().getViewById(opened.id);
+		if (view) {
+			this.superviseEditorView(folder, view);
+			// A workbench that is up again is no longer restarting. Waiting for
+			// `did-finish-load` is not enough on its own: a fast workbench can
+			// have finished loading before this promise resolved, and a `once` on
+			// an event that already happened never fires — which would leave the
+			// page saying "restarting" for ever about a workbench that is right
+			// there.
+			const settled = () => {
+				this.editorRestarts.delete(folder);
+				this.announceRestarting(folder, false);
+			};
+			if (view.webContents.isLoading()) {
+				view.webContents.once("did-finish-load", settled);
+			} else {
+				settled();
+			}
+		}
+		// A view no longer puts itself on screen when it is created, so the
+		// arrival of one is a moment to ask the selection again what belongs
+		// there — otherwise the workbench being waited for opens and nothing
+		// reveals it.
+		this.syncEditorViewInBackground();
+		return view;
+	}
+
+	/**
+	 * Watch a workbench, and stand it back up if it falls over.
+	 *
+	 * DevHub owns the editor's lifecycle. VS Code is one element inside
+	 * DevHub's page, and an element that vanishes because its renderer was
+	 * killed — or because VS Code decided to close itself — is not a decision
+	 * DevHub made and must not be one the person has to notice. So a death
+	 * DevHub did not ask for is answered by building the workbench again, in
+	 * the same slot, for the same folder.
+	 *
+	 * With a delay that grows, because the interesting failure is the one that
+	 * repeats: a workbench that cannot start would otherwise be rebuilt as fast
+	 * as it dies, and a spinning main process is worse than a missing editor.
+	 * After enough tries it stops and says so, with the count, rather than
+	 * pretending nothing happened.
+	 */
+	/**
+	 * Say that a folder's workbench is away, or back.
+	 *
+	 * The page needs this for two reasons that are really one: it must show
+	 * *what is true* in the editor area while the workbench is being rebuilt,
+	 * and it must stop telling main the native surface is on screen — because
+	 * it is not, and main now refuses to be told otherwise.
+	 */
+	private announceRestarting(folder: string, restarting: boolean): void {
+		const surfaceKey =
+			folder === SCRATCH_EDITOR
+				? "global-editor"
+				: this.coordinator.model.workspaces
+						.filter((workspace) => workspace.root === folder)
+						.map((workspace) => `workspace-editor:${workspace.id}`)
+						.at(0);
+		if (surfaceKey === undefined) return;
+		this.send(CHANNELS.editorRestarting, { surfaceKey, restarting });
+	}
+
+	private superviseEditorView(folder: string, view: WorkbenchView): void {
+		const died = (reason: string) => {
+			// A view DevHub destroyed on purpose is not a casualty: its folder is
+			// no longer in the table, because that is what destroying it means.
+			if (this.viewsByFolder.get(folder) !== view.id) return;
+			this.viewsByFolder.delete(folder);
+			this.announceRestarting(folder, true);
+			const failures = (this.editorRestarts.get(folder) ?? 0) + 1;
+			this.editorRestarts.set(folder, failures);
+
+			// The summary is what happened and how far along the recovery is; the
+			// detail is why. A summary that named something else — "the native
+			// app shell is unavailable", say — would be a false statement on the
+			// one surface errors are read from, which is worse than no message.
+			if (failures > MAX_EDITOR_RESTARTS) {
+				this.publishError(
+					withDetail(
+						withSummary(
+							errorWireAt("editor_restart_exhausted"),
+							`The workbench stopped ${String(failures)} times and will not be restarted again.`,
+						),
+						reason,
+					),
+				);
+				return;
+			}
+			this.publishError(
+				withDetail(
+					withSummary(
+						errorWireAt("editor_restarting"),
+						`The workbench stopped unexpectedly and is restarting (attempt ${String(failures)} of ${String(MAX_EDITOR_RESTARTS)}).`,
+					),
+					reason,
+				),
+			);
+			const delay = RESTART_BACKOFF_MS * 2 ** (failures - 1);
+			const timer = setTimeout(() => {
+				void this.ensureEditorView(folder).catch((error: unknown) => {
+					this.publishError(errorWire(error));
+				});
+			}, delay);
+			(timer as unknown as { unref?: () => void }).unref?.();
+		};
+		view.webContents.once("destroyed", () => {
+			died("The workbench process ended.");
+		});
+		view.webContents.on("render-process-gone", (_event, details) => {
+			died(
+				`The workbench renderer stopped: ${details.reason}${
+					details.exitCode === undefined
+						? ""
+						: ` (exit code ${String(details.exitCode)})`
+				}.`,
+			);
+		});
+		view.webContents.once("did-finish-load", () => {
+			this.editorRestarts.delete(folder);
+			this.announceRestarting(folder, false);
+		});
 	}
 
 	/**
@@ -1071,36 +1507,103 @@ export class AppController {
 	 * start says so on the page's one error surface, and the failure is shown
 	 * again in place when that surface is selected.
 	 */
-	startEditorViews(): void {
-		// Before VS Code's services exist there is no path that opens a
-		// workbench. `markReady` publishes a projection as soon as there is, and
-		// that is the call that starts them.
-		if (!this.resolveServices) return;
-		const snapshot = this.coordinator.snapshot();
-		const editor = snapshot.activities.find(
-			(entry) => entry.activity === "editor",
-		);
+	/**
+	 * Make the set of workbench views match the set of workspaces.
+	 *
+	 * One rule, in one place: every workspace DevHub knows about has a
+	 * workbench, plus the scratch one, and nothing else does. Creating them at
+	 * launch rather than on first selection is why nobody waits for a workbench
+	 * at the moment they ask to see it; destroying one only when its workspace
+	 * leaves the model is why a close that fails or is refused still has its
+	 * workbench standing afterwards.
+	 *
+	 * A workspace that is closing keeps its view for the same reason. It leaves
+	 * the model only once the close has actually finished, and that is the
+	 * moment — the last one — at which the view goes.
+	 *
+	 * Nothing here is awaited by the caller: a workbench that is slow to start
+	 * must not hold up the window. Nothing is swallowed either — a workbench
+	 * that cannot start says so on the page's one error surface.
+	 */
+	/**
+	 * The workbench the selection wants on screen, as a folder key.
+	 *
+	 * One reading of the layout, used by everything that has to put a workbench
+	 * somewhere. A Workspace and an Agent in it resolve to the same workbench,
+	 * which is what makes selecting an Agent a split rather than a jump.
+	 */
+	private selectedEditorSurfaceKey(): string | undefined {
+		const layout = this.coordinator.snapshot().layout;
+		return layout.kind === "unavailable"
+			? undefined
+			: surfaceKeyName(layout.editor);
+	}
+
+	syncEditorViews(): void {
+		// No readiness check here, and none anywhere else either: an open that
+		// starts before VS Code's services exist waits inside `ensureEditorView`
+		// for exactly as long as it has to. See `mainServices.ts`.
+		const selectedKey = this.selectedEditorSurfaceKey();
 		const selected =
-			editor?.resolution.kind === "enabled"
-				? this.folderForSurfaceKey(surfaceKeyName(editor.resolution.surfaceKey))
-				: undefined;
-		const folders = [
+			selectedKey === undefined
+				? undefined
+				: this.folderForSurfaceKey(selectedKey);
+
+		const wanted = new Set<string>([
 			SCRATCH_EDITOR,
-			// Only workspaces that are actually open: one that is closing is
-			// having its view torn down, and must not have it built again.
-			...this.coordinator.model.workspaces
-				.filter((workspace) => isWorkspaceAvailable(workspace.state))
-				.map((workspace) => workspace.root),
-		];
+			...this.coordinator.model.workspaces.map((workspace) => workspace.root),
+		]);
+		for (const folder of [...this.viewsByFolder.keys()]) {
+			if (wanted.has(folder)) continue;
+			const viewId = this.viewsByFolder.get(folder);
+			this.viewsByFolder.delete(folder);
+			if (viewId !== undefined) {
+				shellWindow().getViewById(viewId)?.destroy();
+			}
+		}
+
+		// The selected workbench first: it is the one being waited for.
 		const ordered =
 			selected === undefined
-				? folders
-				: [selected, ...folders.filter((folder) => folder !== selected)];
+				? [...wanted]
+				: [selected, ...[...wanted].filter((folder) => folder !== selected)];
 		for (const folder of ordered) {
 			void this.ensureEditorView(folder).catch((error: unknown) => {
 				this.publishError(errorWire(error));
 			});
 		}
+	}
+
+	/**
+	 * Put the selected workbench on screen, waiting for it if it is coming.
+	 *
+	 * Called when the page says the native surface is the one to show. A view
+	 * that is already revealed is the whole answer; one whose open is in flight
+	 * is waited for and then revealed; a folder with neither is the invariant
+	 * violation the page's request is checked against, and it is thrown at the
+	 * page rather than absorbed.
+	 */
+	private async revealSelectedEditor(): Promise<void> {
+		const surfaceKey = this.selectedEditorSurfaceKey();
+		const folder =
+			surfaceKey === undefined
+				? undefined
+				: this.folderForSurfaceKey(surfaceKey);
+		const reveal = editorReveal({
+			revealed: shellWindow().revealedView() !== undefined,
+			opening: folder !== undefined && this.editorOpens.has(folder),
+		});
+		if (reveal === "on-screen") return;
+		if (reveal === "coming" && surfaceKey !== undefined) {
+			await this.revealEditorFor(surfaceKey);
+			if (shellWindow().revealedView()) return;
+		}
+		throw asIpcError(
+			withDetail(
+				errorWireAt("editor_unavailable"),
+				`the page asked to show ${surfaceKey ?? "the editor surface"}, which has no live workbench view`,
+			),
+		);
 	}
 
 	private folderForSurfaceKey(surfaceKey: string): string | undefined {
@@ -1111,14 +1614,52 @@ export class AppController {
 		return this.coordinator.model.workspace(id)?.root;
 	}
 
-	private destroyEditorView(workspaceId: WorkspaceId): void {
+	/**
+	 * Ask a workspace's workbench whether it may close.
+	 *
+	 * Closing a window in VS Code is an *unload*, and an unload is what runs
+	 * the workbench's "do you want to save?" and what lets it refuse. Killing
+	 * the `WebContents` instead — which is what this used to do — skipped all
+	 * of that and threw away unsaved work without asking.
+	 *
+	 * It also does not destroy the view. Nothing here does: a view belongs to
+	 * a workspace, and it goes when the workspace does (`syncEditorViews`). A
+	 * step that destroyed it early is how a close that failed later left a
+	 * workspace in the sidebar with a white pane beside it.
+	 */
+	private async askEditorToClose(workspaceId: WorkspaceId): Promise<boolean> {
 		const root = this.coordinator.model.workspace(workspaceId)?.root;
-		if (root === undefined) return;
+		if (root === undefined) return true;
 		const viewId = this.viewsByFolder.get(root);
-		this.viewsByFolder.delete(root);
-		if (viewId !== undefined) {
-			shellWindow().getViewById(viewId)?.destroy();
+		if (viewId === undefined) return true;
+		const services = await this.services();
+		const codeWindow = services
+			.windows()
+			.getWindows()
+			.find((candidate) => candidate.id === viewId);
+		if (!codeWindow) return true;
+		const vetoed = await services
+			.lifecycle()
+			.unload(codeWindow, UnloadReason.CLOSE);
+		return !vetoed;
+	}
+
+	/**
+	 * Which editor surface a workbench view is, in the page's own vocabulary.
+	 *
+	 * A dialog raised by a workbench has to be drawn over *that* workbench, and
+	 * the page knows its surfaces by key, not by view id.
+	 */
+	editorSurfaceKeyForView(viewId: number): string | undefined {
+		for (const [folder, id] of this.viewsByFolder) {
+			if (id !== viewId) continue;
+			if (folder === SCRATCH_EDITOR) return "global-editor";
+			const workspace = this.coordinator.model.workspaces.find(
+				(candidate) => candidate.root === folder,
+			);
+			return workspace ? `workspace-editor:${workspace.id}` : undefined;
 		}
+		return undefined;
 	}
 
 	/** The `openInBrowserWindow` override's half of the folder binding. */
@@ -1141,40 +1682,305 @@ export class AppController {
 
 	/** Open a folder on the page's behalf, and answer with the outcome. */
 	private async openFolder(path: string): Promise<AppOutcomeWire> {
+		const settled = await this.dispatchAwaiting({
+			type: "open_folder",
+			path: requestedPath(path),
+		});
+		await this.syncEditorView();
+		return outcomeWire(settled, this.coordinator.readiness);
+	}
+
+	/**
+	 * Dispatch, and take hold of the answer before the chain is allowed to run.
+	 *
+	 * The order is the whole point. Some effects complete synchronously inside
+	 * the drain — generating a confirmation id is one — so a chain can be over
+	 * before `drain()` returns. Registering the waiter afterwards means
+	 * registering it for an operation that already ended: nothing will ever
+	 * settle it, and the caller waits out its own deadline and is told the
+	 * request did not finish. That is how asking to stop an Agent produced a
+	 * timeout instead of a confirmation.
+	 */
+	private dispatchAwaiting(intent: UserIntent): Promise<IntentOutcome> {
 		let outcome: IntentOutcome;
 		try {
 			outcome = this.coordinator.dispatchUser({
 				intentId: parseIntentId(randomUUID()),
 				operationId: this.freshOperationId(),
-				intent: { type: "open_folder", path: requestedPath(path) },
+				intent,
 			});
 		} catch (error) {
 			this.drain();
 			throw asIpcError(errorWire(error));
 		}
+		const answer = this.awaitOutcome(outcome);
 		this.drain();
-		const settled = await this.settled(outcome);
-		await this.syncEditorView();
-		return outcomeWire(settled, this.coordinator.readiness);
+		return answer.catch((error: unknown) => {
+			throw asIpcError(errorWire(error));
+		});
 	}
 
-	/** The page's answer: whatever the chain this intent started produced. */
-	private async settled(outcome: IntentOutcome): Promise<IntentOutcome> {
-		try {
-			return await this.awaitOutcome(outcome);
-		} catch (error) {
-			throw asIpcError(errorWire(error));
-		}
+	/**
+	 * Whether the scratch workbench is being built right now.
+	 *
+	 * `openInBrowserWindow` asks this to tell its two no-folder callers apart:
+	 * DevHub building the scratch workbench (which must go through to upstream,
+	 * or it would ask itself for the workbench it is creating) and everything
+	 * else asking for an empty window (which is a request for scratch).
+	 */
+	isOpeningScratch(): boolean {
+		return this.editorOpens.has(SCRATCH_EDITOR);
 	}
+
+	/**
+	 * The scratch workbench, built if it is not there, revealed, and selected.
+	 *
+	 * This is where every "new window with no folder" ends up: DevHub has one
+	 * window, and the empty workbench in it is the Scratch editor. Selecting
+	 * Global → Editor is the same intent the menu's New Window raises, so the
+	 * sidebar, the activity and the view agree afterwards however it was asked.
+	 */
+	async scratchWorkbench(): Promise<ICodeWindow> {
+		await this.ensureEditorView(SCRATCH_EDITOR);
+		await this.dispatchAwaiting({ type: "new_window" });
+		await this.syncEditorView();
+		return await this.workbenchWindow(SCRATCH_EDITOR);
+	}
+
+	/** The `ICodeWindow` behind a folder's view; a missing one is a bug. */
+	private async workbenchWindow(folder: string): Promise<ICodeWindow> {
+		const viewId = this.viewsByFolder.get(folder);
+		const window =
+			viewId === undefined
+				? undefined
+				: (await this.services())
+						.windows()
+						.getWindows()
+						.find((candidate) => candidate.id === viewId);
+		if (!window) {
+			throw new Error(
+				`the workbench for ${folder === SCRATCH_EDITOR ? "the Scratch editor" : folder} is not running`,
+			);
+		}
+		return window;
+	}
+
+	//#endregion
+
+	//#region the devhub command line
+
+	/**
+	 * `devhub <path>`.
+	 *
+	 * A folder is a Workspace: opening one that DevHub already knows selects
+	 * the entry it has rather than making a second, because `open_folder` keys
+	 * on the canonical root and that is the one rule for it.
+	 *
+	 * A file belongs to the open Workspace whose root is its nearest ancestor,
+	 * and to the Scratch editor when no open Workspace contains it. It is
+	 * deliberately never "the window you last looked at": the same command has
+	 * to mean the same thing from the same directory, whatever has the focus.
+	 *
+	 * Either way the thing that was opened is then *activated* — selected in
+	 * the sidebar, with the Editor activity showing and the window in front —
+	 * because a command that opens something you cannot see has not opened it.
+	 */
+	async openFromCli(
+		path: string,
+		_cwd: string,
+		position: ControlPosition | undefined,
+	): Promise<string> {
+		return asSentence(() => this.doOpenFromCli(path, position));
+	}
+
+	private async doOpenFromCli(
+		path: string,
+		position: ControlPosition | undefined,
+	): Promise<string> {
+		const target = await canonicalise(path);
+		if (target.isDirectory) {
+			if (position) {
+				throw new Error(
+					`${target.path} is a folder, and a line and column belong to a file.`,
+				);
+			}
+			await this.openFolder(target.path);
+			await this.syncEditorView();
+			this.bringToFront();
+			return `${target.path} is open in DevHub.`;
+		}
+
+		const root = workspaceRootFor(target.path, this.workspaceRoots());
+		if (root === undefined) {
+			await this.dispatchAwaiting({ type: "new_window" });
+			await this.syncEditorView();
+			openFileInWorkbench(
+				await this.workbenchWindow(SCRATCH_EDITOR),
+				target,
+				position,
+			);
+			this.bringToFront();
+			return `${target.path}${at(position)} is open in the Scratch editor: no open workspace contains it.`;
+		}
+
+		const workspace = this.coordinator.model.workspaces.find(
+			(candidate) => candidate.root === root,
+		);
+		if (!workspace) {
+			throw new Error(`no workspace is rooted at ${root}`);
+		}
+		await this.dispatchAwaiting({
+			type: "select_context",
+			context: { kind: "workspace", workspaceId: workspace.id },
+		});
+		await this.syncEditorView();
+		openFileInWorkbench(await this.workbenchWindow(root), target, position);
+		this.bringToFront();
+		return `${target.path}${at(position)} is open in the workspace at ${root}.`;
+	}
+
+	/**
+	 * `devhub --install-extension`, `--uninstall-extension`, `--list-extensions`.
+	 *
+	 * Nothing about extensions is decided here. The three go straight to VS
+	 * Code's own extension CLI, driven against the running app's extension
+	 * management service — see `extensionCommands.ts` for why that is the
+	 * running app and not a process of its own.
+	 */
+	async installExtensionsFromCli(
+		targets: readonly string[],
+		force: boolean,
+		cwd: string,
+	): Promise<string> {
+		const extensions = (await this.services()).extensions();
+		return installExtensions(extensions, targets, force, cwd, homedir());
+	}
+
+	async uninstallExtensionsFromCli(
+		ids: readonly string[],
+		force: boolean,
+	): Promise<string> {
+		const extensions = (await this.services()).extensions();
+		return uninstallExtensions(extensions, ids, force);
+	}
+
+	async listExtensionsFromCli(showVersions: boolean): Promise<string> {
+		const extensions = (await this.services()).extensions();
+		return listExtensions(extensions, showVersions);
+	}
+
+	/**
+	 * `devhub --version`.
+	 *
+	 * Three facts, one per line, the way `code --version` prints three. They
+	 * come from the running app rather than from the launcher, because a
+	 * version read anywhere else is the version of something else. A source
+	 * checkout has no commit and says so instead of printing a blank line.
+	 */
+	async versionFromCli(): Promise<string> {
+		const { vscodeVersion, commit } = (await this.services())
+			.extensions()
+			.version();
+		return [
+			`DevHub ${electron.app.getVersion()}`,
+			`VS Code ${vscodeVersion}`,
+			commit ?? "no commit: this DevHub was built from a source checkout",
+		].join("\n");
+	}
+
+	/**
+	 * `devhub --agent <profile> -- <args>`.
+	 *
+	 * The Workspace comes from the *current directory*, by the same ancestor
+	 * walk a file uses. An Agent runs in a Workspace — it has a root, a
+	 * terminal and a lifetime that belong to one — so a directory that is in no
+	 * open Workspace is refused rather than quietly attached to something else.
+	 */
+	async addAgentFromCli(
+		profileId: string,
+		args: readonly string[],
+		cwd: string,
+	): Promise<string> {
+		return asSentence(() => this.doAddAgentFromCli(profileId, args, cwd));
+	}
+
+	private async doAddAgentFromCli(
+		profileId: string,
+		args: readonly string[],
+		cwd: string,
+	): Promise<string> {
+		// The profile is checked here rather than left to the resolver, because
+		// a name that is not in the config is a typo on a command line, not an
+		// operation that failed — and the person needs to be told which names
+		// there are, not that an operation could not be completed.
+		const configured = this.config?.agentProfiles ?? [];
+		if (!configured.some((profile) => profile.id === profileId)) {
+			const known = configured.map((profile) => profile.id).join(", ");
+			throw new Error(
+				`there is no agent profile called '${profileId}'. Configured profiles: ${known.length > 0 ? known : "none"}.`,
+			);
+		}
+		const here = await canonicalise(cwd);
+		const root = workspaceRootFor(here.path, this.workspaceRoots());
+		if (root === undefined) {
+			throw new Error(
+				`${here.path} is not inside any open DevHub workspace, and an agent needs one — open the folder first with 'devhub <folder>'.`,
+			);
+		}
+		const workspace = this.coordinator.model.workspaces.find(
+			(candidate) => candidate.root === root,
+		);
+		if (!workspace) {
+			throw new Error(`no workspace is rooted at ${root}`);
+		}
+		await this.dispatchAwaiting({
+			type: "create_agent",
+			workspaceId: workspace.id,
+			profileId: agentProfileId(profileId),
+			extraArgs: args,
+		});
+		// Creating an Agent selects it, and selecting an Agent is a split with
+		// its pane in it — so there is nothing left for this to choose.
+		this.bringToFront();
+		const context = this.coordinator.model.selection.context;
+		const agent =
+			context.kind === "agent"
+				? workspace.agents.find((candidate) => candidate.id === context.agentId)
+				: undefined;
+		return `${agent?.displayName ?? "The agent"} is running in the workspace at ${root}.`;
+	}
+
+	private workspaceRoots(): readonly string[] {
+		return this.coordinator.model.workspaces.map((workspace) => workspace.root);
+	}
+
+	/**
+	 * Put DevHub in front of whatever the person was looking at.
+	 *
+	 * They typed a command asking to see something; the app answering from
+	 * behind a terminal window has not answered.
+	 */
+	private bringToFront(): void {
+		const shell = shellWindow();
+		shell.window.show();
+		shell.window.focus();
+		electron.app.focus({ steal: true });
+	}
+
+	/** Hand a request's files to a workbench, exactly as upstream would. */
+	sendFilesToWorkbench(window: ICodeWindow, files: unknown): void {
+		window.sendWhenReady("vscode:openFiles", VSCancellationToken.None, files);
+	}
+
+	//#endregion
+
+	//#region workbench views
 
 	revealFolderView(folder: string): void {
 		const viewId = this.viewsByFolder.get(folder);
 		const view =
 			viewId === undefined ? undefined : shellWindow().getViewById(viewId);
-		if (view) {
-			shellWindow().reveal(view);
-			view.focus();
-		}
+		if (view) shellWindow().reveal(view);
 	}
 
 	//#endregion
@@ -1225,19 +2031,7 @@ export class AppController {
 					: errorWire(error),
 			);
 		}
-		let outcome: IntentOutcome;
-		try {
-			outcome = this.coordinator.dispatchUser({
-				intentId: parseIntentId(randomUUID()),
-				operationId: this.freshOperationId(),
-				intent,
-			});
-		} catch (error) {
-			this.drain();
-			throw asIpcError(errorWire(error));
-		}
-		this.drain();
-		const settled = await this.settled(outcome);
+		const settled = await this.dispatchAwaiting(intent);
 
 		// Selecting the Editor activity is the moment its view has to exist. It is
 		// done here rather than in the model because a view is an effect on the
@@ -1246,18 +2040,32 @@ export class AppController {
 		return outcomeWire(settled, this.coordinator.readiness);
 	}
 
+	/**
+	 * `syncEditorView` where there is nobody to hand a failure back to.
+	 *
+	 * A projection changes for reasons with no caller — a reconciler round, a
+	 * workbench finishing its open — so the promise has no `await` above it. A
+	 * bare `void` on one of those routes its failure to the process's
+	 * `unhandledRejection`, which is where the crash this replaced went; it
+	 * belongs on the page's one error surface, the same as every failure with a
+	 * caller.
+	 */
+	private syncEditorViewInBackground(): void {
+		void this.syncEditorView().catch((error: unknown) => {
+			this.publishError(errorWire(error));
+		});
+	}
+
 	private async syncEditorView(): Promise<void> {
-		const snapshot = this.coordinator.snapshot();
-		if (snapshot.selection.activity !== "editor") return;
-		const active = snapshot.activities.find(
-			(activity) => activity.activity === "editor",
-		);
-		if (active?.resolution.kind !== "enabled") return;
-		await this.revealEditorFor(surfaceKeyName(active.resolution.surfaceKey));
+		const surfaceKey = this.selectedEditorSurfaceKey();
+		// A Workspace that cannot be shown has no workbench to reveal; the page
+		// draws the reason from the Workspace's own state.
+		if (surfaceKey === undefined) return;
+		await this.revealEditorFor(surfaceKey);
 	}
 
 	private async pickFolder(): Promise<string | undefined> {
-		const picked = await this.services().dialogs().pickFolder({});
+		const picked = await (await this.services()).dialogs().pickFolder({});
 		return picked?.[0];
 	}
 
@@ -1266,6 +2074,7 @@ export class AppController {
 
 		handle(CHANNELS.getSnapshot, () => this.snapshot());
 		handle(CHANNELS.getAppearance, () => this.appearance());
+		handle(CHANNELS.getTheme, () => shellTheme().palette() ?? null);
 		handle(CHANNELS.getAgentProfiles, () => this.agentProfiles());
 		handle(CHANNELS.dispatch, (_event, intent: AppIntentWire) =>
 			this.dispatchFromPage(intent),
@@ -1319,12 +2128,89 @@ export class AppController {
 		handle(CHANNELS.setContentRect, (_event, rect: ContentRect) => {
 			shellWindow().setContentRect(rect);
 		});
-		handle(CHANNELS.setSurfaceVisible, (_event, visible: boolean) => {
+		handle(CHANNELS.setSurfaceVisible, async (_event, visible: boolean) => {
+			// Being asked to show a workbench that no longer exists is a broken
+			// invariant, not a state to accommodate: the page only says this when
+			// the Editor activity resolved to a surface, and every surface it can
+			// resolve to has a view. Answering it by quietly showing nothing —
+			// or by handing a destroyed view to Electron — turns a bug here into
+			// a blank pane over there.
+			//
+			// A workbench that has not been built *yet* is a different fact, and
+			// at launch it is the normal one: the restored selection is asked for
+			// before the eager open for that folder has finished. So the reveal
+			// joins the open already in flight and answers when the view is on
+			// screen.
+			if (visible) await this.revealSelectedEditor();
 			shellWindow().setNativeSurfaceVisible(visible);
 		});
+		// One way in and one way out for every modal DevHub shows. Main owns the
+		// set that is open because the overlay view is a fact about the window,
+		// not about whichever page happened to ask.
+		handle(CHANNELS.openModal, (_event, request: ModalRequest) =>
+			shellWindow().modals.openModal(request),
+		);
+		handle(
+			CHANNELS.closeModal,
+			(_event, id: string, response: number | undefined) => {
+				shellWindow().modals.closeModal(id, response);
+			},
+		);
 	}
 
 	//#endregion
+}
+
+/** An answer to an operation something newer already replaced. */
+function isStaleCompletion(error: unknown): boolean {
+	return (
+		error instanceof AppError && error.code === AppErrorCode.StaleCompletion
+	);
+}
+
+/** How a `--goto` position reads back in the sentence the command prints. */
+function at(position: ControlPosition | undefined): string {
+	return position === undefined
+		? ""
+		: ` at line ${position.line}, column ${position.column},`;
+}
+
+/**
+ * The command line's half of the one error conversion.
+ *
+ * A failure inside main travels to the page as a JSON payload that the page
+ * unwraps and draws on its error surface; a terminal has no such reader, and
+ * printing the payload at somebody is not reporting a failure. So the same
+ * values are unwrapped here and printed instead of drawn. Nothing new is
+ * invented: the summary and the detail the model already produced are exactly
+ * what is shown, and anything that is not one of those payloads is passed on
+ * with its own message.
+ */
+async function asSentence(run: () => Promise<string>): Promise<string> {
+	try {
+		return await run();
+	} catch (error) {
+		if (!(error instanceof Error)) throw error;
+		let parsed: unknown;
+		try {
+			parsed = JSON.parse(error.message);
+		} catch {
+			// Not one of main's structured failures. Its own message is the
+			// report, and it is already a sentence.
+			throw error;
+		}
+		if (
+			typeof parsed !== "object" ||
+			parsed === null ||
+			typeof (parsed as AppErrorWire).summary !== "string"
+		) {
+			throw error;
+		}
+		const wire = parsed as AppErrorWire;
+		throw new Error(
+			wire.detail ? `${wire.summary} ${wire.detail}` : wire.summary,
+		);
+	}
 }
 
 function asIpcError(error: AppErrorWire): Error {
@@ -1337,6 +2223,7 @@ function toDomainProfile(profile: {
 	id: string;
 	display_name: string;
 	kind: AgentProfileKind;
+	command: string;
 	args: readonly string[];
 	env: Readonly<Record<string, string>>;
 }): AgentProfile {
@@ -1344,6 +2231,7 @@ function toDomainProfile(profile: {
 		agentProfileId(profile.id),
 		profile.display_name,
 		profile.kind,
+		profile.command,
 		profile.args,
 		new Map(Object.entries(profile.env)),
 	);

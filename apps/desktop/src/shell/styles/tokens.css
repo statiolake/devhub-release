@@ -1,10 +1,28 @@
 /*
  * DevHub design tokens.
  *
- * The palette is the Zenbones-derived product palette from ADR 0019, expressed
- * once per role and resolved for the viewer's system appearance. Provider
- * surfaces (the VS Code Workbench, xterm) keep their own themes; nothing here
- * reaches into them.
+ * Every token is declared once per role and resolved for the viewer's system
+ * appearance. What is written here is the *fallback*: the colours a profile
+ * that has never run a workbench comes up in.
+ *
+ * Once one has, DevHub's chrome takes its colours from the Workbench's own
+ * colour theme instead. The Workbench is not a provider surface DevHub sits
+ * beside — it is the thing DevHub is a frame around — so a shell in macOS grey
+ * around a Solarized editor is two applications in one window. xterm keeps its
+ * own theme.
+ *
+ * A theme replaces exactly four values — `--canvas`, `--chrome`, `--surface`,
+ * `--primary` — and resolves `color-scheme`. Everything else below is written
+ * as a relation to one of those (a lift off the surface, an ink at a strength)
+ * rather than as a literal, which is what lets a theme reach every token, and
+ * what lets Increase Contrast keep working on top of one: it moves the
+ * strengths, and the strengths are named. No component knows any of it
+ * happened.
+ *
+ * The four arrive from `src/ipc/palette.ts` by two routes that write the same
+ * thing: main puts them in the page's `<head>` as it serves it, so the first
+ * frame is already right, and the page sets them inline when a workbench
+ * changes theme afterwards.
  */
 
 :root {
@@ -17,24 +35,50 @@
   text-rendering: optimizeLegibility;
   -webkit-font-smoothing: antialiased;
 
-  /* Materials, back to front.
+  /* Materials, back to front — and the three anchors a colour theme replaces.
    *
-   * These track the macOS system colours rather than a brand palette: window
-   * chrome sits behind bright content, and content is white in Light. A warm
-   * tint here reads as a web app dropped onto the desktop.
+   * The fallbacks track the macOS system colours rather than a brand palette:
+   * window chrome sits behind bright content, and content is white in Light. A
+   * warm tint here reads as a web app dropped onto the desktop.
    */
   --canvas: light-dark(#ececec, #1e1e1e);
   --chrome: light-dark(#ececec, #262626);
   --surface: light-dark(#ffffff, #1e1e1e);
-  --raised: light-dark(#ffffff, #2d2d2d);
-  --sunken: light-dark(#e3e3e3, #161616);
+
+  /* Raised and sunken are not colours, they are a lift and a recess off the
+     surface — one step towards white, one towards black. Written as a relation
+     rather than as two more literals so that any surface, this file's or a
+     theme's, gets a card that reads as above it and a well that reads as
+     below it.
+   *
+   * One step, not one per appearance: a light surface is already at white and
+   * cannot be lifted past it, which is why the same 7% reads as "no change" on
+   * white and as a card on #1e1e1e. Every strength below is a single number for
+   * the same reason — and because `light-dark()` is defined for colours only,
+   * so a percentage written that way silently voids the whole declaration. */
+  --lift: 7%;
+  --recess: 11%;
+  --raised: color-mix(in srgb, #ffffff var(--lift), var(--surface));
+  --sunken: color-mix(in srgb, #000000 var(--recess), var(--surface));
 
   /* Ink. macOS label colours are alpha over the surface, not fixed greys, so
-     they stay legible on any material. */
+     they stay legible on any material — and every one of them below is the
+     same ink at a different strength, so a theme with warm or cool text stays
+     warm or cool all the way down to its hairlines. */
   --primary: light-dark(rgba(0, 0, 0, 0.85), rgba(255, 255, 255, 0.85));
-  --secondary: light-dark(rgba(0, 0, 0, 0.5), rgba(255, 255, 255, 0.55));
-  --tertiary: light-dark(rgba(0, 0, 0, 0.26), rgba(255, 255, 255, 0.25));
-  --disabled-ink: light-dark(rgba(0, 0, 0, 0.25), rgba(255, 255, 255, 0.25));
+  --ink-secondary: 62%;
+  --ink-tertiary: 30%;
+  --secondary: color-mix(
+    in srgb,
+    var(--primary) var(--ink-secondary),
+    transparent
+  );
+  --tertiary: color-mix(
+    in srgb,
+    var(--primary) var(--ink-tertiary),
+    transparent
+  );
+  --disabled-ink: var(--tertiary);
 
   /* Accent and state.
    *
@@ -48,25 +92,60 @@
   /* A source list selection is a neutral fill, not a tinted one: the accent
      appears on the row's glyph and the label goes semibold, which is what
      carries "this one" — the fill only marks the extent of the row. */
-  --selection: light-dark(rgba(0, 0, 0, 0.11), rgba(255, 255, 255, 0.14));
-  --selection-inactive: light-dark(
-    rgba(0, 0, 0, 0.06),
-    rgba(255, 255, 255, 0.07)
+  --ink-selection: 14%;
+  --ink-selection-inactive: 7%;
+  --selection: color-mix(
+    in srgb,
+    var(--primary) var(--ink-selection),
+    transparent
   );
-  /* System-adjacent semantics: green, orange, red as macOS renders them. */
-  --working: light-dark(#1d7f36, #30d158);
+  --selection-inactive: color-mix(
+    in srgb,
+    var(--primary) var(--ink-selection-inactive),
+    transparent
+  );
+  /* System-adjacent semantics: orange and red as macOS renders them. */
   --waiting: light-dark(#b25000, #ff9f0a);
   --danger: light-dark(#c0392f, #ff6961);
 
+  /* Agent status ink.
+   *
+   * The four statuses take VS Code's own colours for them, mirrored from the
+   * sibling extension `vscode-herdr-switcher` (`src/agentPresentation.ts`) so
+   * that one Agent reads the same in both places. This block is the whole of
+   * the translation from a VS Code theme colour key to DevHub ink; the shapes
+   * that go with them are in `StatusMark.tsx`. */
+  --status-working: light-dark(#b25000, #ff9f0a); /* charts.yellow */
+  --status-waiting: light-dark(#0a66d0, #0a84ff); /* charts.blue */
+  --status-idle: light-dark(#1d7f36, #30d158); /* testing.iconPassed */
+  --status-error: var(--danger); /* testing.iconFailed */
+
   /* Separators. */
-  --line: light-dark(rgba(0, 0, 0, 0.12), rgba(255, 255, 255, 0.12));
-  --line-soft: light-dark(rgba(0, 0, 0, 0.07), rgba(255, 255, 255, 0.07));
-  --line-strong: light-dark(rgba(0, 0, 0, 0.24), rgba(255, 255, 255, 0.2));
+  --ink-line: 14%;
+  --ink-line-soft: 8%;
+  --ink-line-strong: 26%;
+  --line: color-mix(in srgb, var(--primary) var(--ink-line), transparent);
+  --line-soft: color-mix(
+    in srgb,
+    var(--primary) var(--ink-line-soft),
+    transparent
+  );
+  --line-strong: color-mix(
+    in srgb,
+    var(--primary) var(--ink-line-strong),
+    transparent
+  );
   --focus-ring: var(--accent);
 
   /* Hover/pressed washes that work on any material. */
-  --wash: light-dark(rgba(0, 0, 0, 0.05), rgba(255, 255, 255, 0.06));
-  --wash-strong: light-dark(rgba(0, 0, 0, 0.09), rgba(255, 255, 255, 0.11));
+  --ink-wash: 6%;
+  --ink-wash-strong: 12%;
+  --wash: color-mix(in srgb, var(--primary) var(--ink-wash), transparent);
+  --wash-strong: color-mix(
+    in srgb,
+    var(--primary) var(--ink-wash-strong),
+    transparent
+  );
 
   --shadow-raised: 0 1px 2px light-dark(rgba(0, 0, 0, 0.12), rgba(0, 0, 0, 0.5));
   --shadow-dialog: 0 12px 38px
@@ -91,14 +170,73 @@
      title to carry, so the row is only as tall as the Activity control needs. */
   --titlebar-height: 38px;
   --traffic-light-inset: 88px;
-  --row-height: 28px;
   --sidebar-width: 248px;
-  /* The Sidebar's leading rail. Every row reserves the disclosure column
-     first, then the glyph column; a section heading aligns to the glyph so
-     the headings and the icons beneath them share one left edge. */
-  --sidebar-disclosure-width: 14px;
+  /* The Sidebar's leading rail. Every row reserves the rail first, then the
+     glyph column; a section heading aligns to the glyph so the headings and
+     the icons beneath them share one left edge. The rail is the one part of a
+     row that does not follow the density: it is the inset the glyph column
+     hangs off, and it reads as the pane's edge, not as space around a row. */
+  --sidebar-rail-width: 14px;
+  /* How far a row's leading glyph drops to sit level with its label.
+   *
+   * A row centres its glyph and its label on the same box, and that is the
+   * problem: the label's line box is symmetric and the text inside it is not.
+   * The macOS system font at 13px reports an ascent of 13 and a descent of 3
+   * over a 16px line box, so the baseline sits 13px down a box whose centre is
+   * at 8px, and the band the eye reads as "the text" — cap height down to the
+   * baseline, with the x-height mass inside it — has its optical centre a full
+   * pixel *below* the centre of the box. A glyph centred on the box therefore
+   * sits a pixel high, on every row, which is what made the Sidebar's icons
+   * look like they had floated off their labels.
+   *
+   * It is not a line-height, an `align-items` or an SVG baseline: no
+   * line-height fixes it, because half-leading is distributed evenly and the
+   * ascent/descent asymmetry survives every value of it. The only correct
+   * answer is to align the glyph to the text's optical centre rather than to
+   * its box, which is this shift.
+   *
+   * Measured rather than guessed, over Scratch, workspace and agent rows —
+   * `.spike/agentfix2/measure3.mjs` reports the label's optical centre 0.87px
+   * to 1.0px below its box centre in all of them. It follows the font, not the
+   * row, so it is the same at any row height; only a change of type size or
+   * family would move it. */
+  --sidebar-glyph-optical-shift: 1px;
+}
+
+/*
+ * The Sidebar's two densities.
+ *
+ * `sidebar_density` is the one appearance setting that is about space rather
+ * than colour, and this is the whole of what it means. Both densities are
+ * written out, neither is "the other one with a rule missing", so the geometry
+ * of a density can be read off in one place; the App Shell always stamps the
+ * attribute, defaulting to compact, so exactly one of these always applies.
+ *
+ * What changes is the room a row takes and the size of the mark that leads it
+ * — the two things Finder's own sidebar-icon-size control changes. What does
+ * *not* change is the type: a Sidebar label is the 13px macOS control size in
+ * both, because it sits in the same window as titlebar and dialog text that is
+ * also 13px, and a navigation pane whose type size drifted from the rest of
+ * the chrome would read as a different app rather than as a denser one. That
+ * is also why `--sidebar-glyph-optical-shift` is not here: it is derived from
+ * the font, not from the row, and 1px stays correct at every row height.
+ */
+.app-shell[data-sidebar-density="compact"] {
+  --row-height: 28px;
   --sidebar-glyph-width: 16px;
   --sidebar-glyph-ink: 14px;
+  --sidebar-row-gap: var(--space-1);
+  --sidebar-section-gap: var(--space-3);
+  --sidebar-scroll-inset: var(--space-2);
+}
+
+.app-shell[data-sidebar-density="comfortable"] {
+  --row-height: 34px;
+  --sidebar-glyph-width: 18px;
+  --sidebar-glyph-ink: 16px;
+  --sidebar-row-gap: var(--space-2);
+  --sidebar-section-gap: var(--space-5);
+  --sidebar-scroll-inset: var(--space-3);
 }
 
 @supports (color: AccentColor) {
@@ -108,21 +246,22 @@
   }
 }
 
-/* Increase Contrast asks for firmer edges and darker secondary ink. */
+/* Increase Contrast asks for firmer edges and darker secondary ink.
+ *
+ * It moves the strengths, not the colours, which is why the strengths are
+ * named: a colour theme replaces `--primary` and this block still applies to
+ * it, in the one place these relationships are written. */
 @media (prefers-contrast: more) {
   :root {
-    --secondary: light-dark(rgba(0, 0, 0, 0.72), rgba(255, 255, 255, 0.78));
-    --tertiary: light-dark(rgba(0, 0, 0, 0.55), rgba(255, 255, 255, 0.6));
-    --line: light-dark(rgba(0, 0, 0, 0.34), rgba(255, 255, 255, 0.3));
-    --line-soft: light-dark(rgba(0, 0, 0, 0.22), rgba(255, 255, 255, 0.2));
-    --line-strong: light-dark(rgba(0, 0, 0, 0.55), rgba(255, 255, 255, 0.48));
+    --ink-secondary: 88%;
+    --ink-tertiary: 68%;
+    --ink-line: 38%;
+    --ink-line-soft: 25%;
+    --ink-line-strong: 60%;
     /* Increase Contrast wants the selected row to be unmistakable, so the
        fill firms up rather than staying a whisper. */
-    --selection: light-dark(rgba(0, 0, 0, 0.24), rgba(255, 255, 255, 0.28));
-    --selection-inactive: light-dark(
-      rgba(0, 0, 0, 0.14),
-      rgba(255, 255, 255, 0.16)
-    );
+    --ink-selection: 30%;
+    --ink-selection-inactive: 17%;
   }
 }
 

@@ -97,6 +97,33 @@ const ERROR_SUMMARIES: Readonly<Record<TerminalErrorCode, string>> = {
 };
 
 const ERROR_CODES = new Set<string>(Object.keys(ERROR_SUMMARIES));
+
+/**
+ * Fit a summary inside the frame budget the decoder enforces.
+ *
+ * A search list is as long as the user's PATH, and a sentence the wire refuses
+ * would turn a legible failure into an unrelated framing error — the failure
+ * about the failure, which is the worst outcome of the three.
+ */
+function boundedSummary(summary: string): string {
+	const encoder = new TextEncoder();
+	if (encoder.encode(summary).byteLength <= MAX_ERROR_SUMMARY_BYTES) {
+		return summary;
+	}
+	const ellipsis = "…";
+	const budget = MAX_ERROR_SUMMARY_BYTES - encoder.encode(ellipsis).byteLength;
+	let kept = "";
+	let bytes = 0;
+	// Whole code points, so the truncation can never split one and produce a
+	// string whose byte length the decoder measures differently.
+	for (const character of summary) {
+		const width = encoder.encode(character).byteLength;
+		if (bytes + width > budget) break;
+		kept += character;
+		bytes += width;
+	}
+	return kept + ellipsis;
+}
 const EXIT_REASONS = new Set<string>(["eof", "detached", "childExited"]);
 
 /**
@@ -106,17 +133,30 @@ const EXIT_REASONS = new Set<string>(["eof", "detached", "childExited"]);
  * handler, and it carries the wire code so the page can render exactly what the
  * main process decided instead of re-deriving a reason from a message.
  */
+export interface TerminalFailureOptions extends ErrorOptions {
+	/**
+	 * A sentence that replaces the code's stock summary on the wire.
+	 *
+	 * Only for a failure whose stock words leave out the whole diagnostic — a
+	 * runtime that is unavailable because a *named* executable was not found in
+	 * *named* directories. It is composed from DevHub's own configuration, never
+	 * from provider output; see `PortFailure.detail`.
+	 */
+	readonly summary?: string;
+}
+
 export class TerminalFailure extends Error {
 	readonly code: TerminalErrorCode;
 	readonly summary: string;
 
-	constructor(code: TerminalErrorCode, options?: ErrorOptions) {
+	constructor(code: TerminalErrorCode, options?: TerminalFailureOptions) {
 		// The wire carries only the code and its summary. The cause stays on
 		// this side, where the log and the root handler can still read why.
-		super(ERROR_SUMMARIES[code], options);
+		const summary = boundedSummary(options?.summary ?? ERROR_SUMMARIES[code]);
+		super(summary, { cause: options?.cause });
 		this.name = "TerminalFailure";
 		this.code = code;
-		this.summary = ERROR_SUMMARIES[code];
+		this.summary = summary;
 	}
 
 	/** The wire projection: exactly the two fields an Error frame carries. */
@@ -321,10 +361,25 @@ const UUID_PATTERN =
 
 export const GLOBAL_TERMINAL_SURFACE_KEY = "global-terminal";
 export const WORKSPACE_TERMINAL_SURFACE_PREFIX = "workspace-terminal:";
+/**
+ * An Agent's surface.
+ *
+ * An Agent is a tmux session like the other two, so it is a key this channel
+ * answers about rather than a channel of its own. It is listed here because
+ * the grammar is checked at the wire, before anything resolves it: a key this
+ * function does not know is refused, so a new kind of surface has to be
+ * admitted here on purpose and cannot arrive by accident.
+ */
+export const AGENT_SURFACE_PREFIX = "agent:";
 
 /** The surface key for a workspace's terminal, from its workspace id. */
 export function workspaceTerminalSurfaceKey(workspaceId: string): string {
 	return `${WORKSPACE_TERMINAL_SURFACE_PREFIX}${workspaceId}`;
+}
+
+/** The surface key for an Agent, from its Agent id. */
+export function agentSurfaceKey(agentId: string): string {
+	return `${AGENT_SURFACE_PREFIX}${agentId}`;
 }
 
 export function validateSurfaceKey(value: unknown): string {
@@ -339,7 +394,11 @@ export function validateSurfaceKey(value: unknown): string {
 	const valid =
 		value === GLOBAL_TERMINAL_SURFACE_KEY ||
 		(value.startsWith(WORKSPACE_TERMINAL_SURFACE_PREFIX) &&
-			UUID_PATTERN.test(value.slice(WORKSPACE_TERMINAL_SURFACE_PREFIX.length)));
+			UUID_PATTERN.test(
+				value.slice(WORKSPACE_TERMINAL_SURFACE_PREFIX.length),
+			)) ||
+		(value.startsWith(AGENT_SURFACE_PREFIX) &&
+			UUID_PATTERN.test(value.slice(AGENT_SURFACE_PREFIX.length)));
 	if (!valid) throw new TerminalFailure("invalid_surface");
 	return value;
 }

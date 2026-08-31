@@ -15,8 +15,11 @@
  */
 
 import { FitAddon } from "@xterm/addon-fit";
+import { WebglAddon } from "@xterm/addon-webgl";
 import { Terminal } from "@xterm/xterm";
 import "@xterm/xterm/css/xterm.css";
+import "./xtermSession.css";
+import { devhub } from "../client";
 import {
   terminalFontStack,
   xtermTheme,
@@ -48,6 +51,106 @@ export const FALLBACK_GEOMETRY: SurfaceGeometry = {
 /** The largest grid main will accept, and the largest one worth drawing. */
 const MAX_AXIS = 500;
 
+/** Two measurements of the same host that mean the same thing. */
+function sameGeometry(a: SurfaceGeometry, b: SurfaceGeometry): boolean {
+  return (
+    a.cols === b.cols &&
+    a.rows === b.rows &&
+    a.pixelWidth === b.pixelWidth &&
+    a.pixelHeight === b.pixelHeight
+  );
+}
+
+/**
+ * Which of xterm's renderers is drawing.
+ *
+ * `"dom"` is not a configuration — it is what is left when the GPU one cannot
+ * run, and it draws visibly worse (see `attachRenderer`), so a surface running
+ * on it is running degraded and says so rather than looking merely blurry.
+ */
+export type SurfaceRenderer = "webgl" | "dom";
+
+/**
+ * Draw through the GPU renderer, and say whether that succeeded.
+ *
+ * xterm without a renderer addon falls back to its DOM renderer, which lays a
+ * row out as runs of text in `<span>`s and stretches each run onto the cell
+ * grid with a single `letter-spacing`. One spacing value can only fit a run
+ * whose glyphs all have the same natural advance, and a Japanese line does
+ * not: the punctuation comes from the chosen monospace face and the kana from
+ * the CJK fallback behind it. Measured in Chromium at 13px, dpr 2, on
+ * `、。「あ漢」ABCdef`, `。` and `」` drew 2.83 cells wide instead of 2 and
+ * pushed everything after them 1.6 cells to the right — while the buffer had
+ * every one of those cells at the correct width 2. The emulator's model was
+ * right the whole time; only the drawing was wrong.
+ *
+ * That is impossible for the GPU renderer, which positions and clips every
+ * cell on its own, and it also puts the grid on whole device pixels (a 7.5 css
+ * px cell rather than the DOM renderer's measured 7.6136). So the DOM renderer
+ * is the fallback, never the choice.
+ *
+ * What this does *not* change is how heavy the text looks: measured ink mass
+ * moves by 0.6% between the two. That weight is decided by
+ * `-webkit-font-smoothing`, which reaches the GPU atlas as surely as it reaches
+ * the DOM renderer — the atlas rasterises its glyphs onto a scratch canvas it
+ * appends into this very element. `xtermSession.css` is where that is settled,
+ * once, for both renderers.
+ */
+function attachRenderer(
+  terminal: Terminal,
+  degraded: () => void,
+): SurfaceRenderer {
+  let addon: WebglAddon;
+  try {
+    addon = new WebglAddon();
+    terminal.loadAddon(addon);
+  } catch {
+    // Not a swallow: a machine with no WebGL context to give has no GPU
+    // renderer to attach, and the answer to "which renderer is drawing" is
+    // the DOM one. The caller is told, and that is the whole recovery.
+    return "dom";
+  }
+  // A context can be taken away later — a browser hands out a bounded number of
+  // them, and a page with enough surfaces loses the oldest. A lost context
+  // leaves the addon drawing nothing at all, so disposing it puts xterm back on
+  // the DOM renderer: worse, but a picture. The surface is told, because a
+  // `renderer` that still said "webgl" would be the same silent lie as having
+  // never reported it.
+  addon.onContextLoss(() => {
+    addon.dispose();
+    degraded();
+  });
+  return "webgl";
+}
+
+/**
+ * What a hyperlink in a terminal does: it opens in the browser.
+ *
+ * xterm ships a default for OSC 8 links and it is wrong for a desktop app in
+ * two ways at once. It asks "Do you want to navigate to {uri}? WARNING: This
+ * link could potentially be dangerous" — a browser's question, in a browser's
+ * `confirm()`, about a link the person just deliberately clicked — and then it
+ * answers "yes" with `window.open()`. In a page inside Electron that mints a
+ * window: DevHub's preload, DevHub's title, somebody else's document, and no
+ * address bar, back button or reload to work it with. That is the small broken
+ * DevHub window the click produced.
+ *
+ * Neither half is a decision a surface should be making, so neither half is
+ * configurable: every terminal DevHub draws — a shell, an Agent — sends a link
+ * to the system browser on a plain left click, with nothing in between. The
+ * refusal path is the same as every other request to main: the rejection is
+ * left unhandled on purpose so the page's root failure handler draws it, in
+ * the one place the shell draws every other failure.
+ *
+ * `sendLinksToTheBrowser` in main is the backstop under this, for anything
+ * that reaches `window.open` without coming through here.
+ */
+const linkHandler = {
+  activate(_event: MouseEvent, uri: string): void {
+    void devhub().openExternalUrl(uri);
+  },
+};
+
 export interface XtermSessionOptions {
   readonly appearance?: TerminalAppearance;
   readonly palette?: TerminalPalette;
@@ -63,6 +166,8 @@ export interface XtermSessionOptions {
 
 export interface XtermSession {
   readonly terminal: Terminal;
+  /** Which renderer this surface got. `"dom"` means it is drawing degraded. */
+  readonly renderer: SurfaceRenderer;
   /** The last measurement. Legal even before the host has ever had layout. */
   readonly geometry: SurfaceGeometry;
   /** Fit to the host now, and report the result unless the surface is hidden. */
@@ -92,6 +197,7 @@ export function openXtermSession(
     convertEol: false,
     fontFamily: terminalFontStack(options.appearance?.terminalFontFamily),
     fontSize: options.appearance?.terminalFontSize ?? 13,
+    linkHandler,
     lineHeight: options.appearance?.terminalLineHeight ?? 1.2,
     scrollback: options.scrollback ?? 10_000,
     theme: options.palette ? xtermTheme(options.palette) : undefined,
@@ -99,6 +205,10 @@ export function openXtermSession(
   const fit = new FitAddon();
   terminal.loadAddon(fit);
   terminal.open(host);
+  // After `open`: the GPU renderer needs the element it will draw into.
+  let renderer = attachRenderer(terminal, () => {
+    renderer = "dom";
+  });
 
   // xterm owns a hidden native textarea for keyboard and IME input. Keep that
   // responder discoverable to VoiceOver without adding a second visible
@@ -116,6 +226,21 @@ export function openXtermSession(
   let pending: SurfaceGeometry | undefined;
   let timer: ReturnType<typeof setTimeout> | undefined;
   let disposed = false;
+  /**
+   * The last geometry this session actually told the surface about.
+   *
+   * `onGeometry` means "the host changed size", so it has to be said only when
+   * the host has. Several things ask for a measurement that turns out to be the
+   * same one — mounting takes it once for the attach request and the surface
+   * asks again the moment it is on screen; a ResizeObserver fires for a layout
+   * pass that moved nothing; an appearance change refits to the identical grid.
+   * Each of those used to become a resize request for a size the other end
+   * already had. Redundant traffic is the mild half of that. The sharp half is
+   * that it arrives on a timer, so whether a surface has sent one resize or two
+   * depends on when the clock lands, which is a test that fails once in three
+   * runs and a bug you cannot reproduce.
+   */
+  let reported: SurfaceGeometry | undefined;
 
   const measure = (): SurfaceGeometry => {
     try {
@@ -148,6 +273,11 @@ export function openXtermSession(
       const next = pending;
       pending = undefined;
       if (disposed || next === undefined) return;
+      // Decided here rather than at each `remeasure`, so a burst that ends
+      // where it started — A to B and back to A within one frame — says
+      // nothing, instead of announcing the B nobody ever saw.
+      if (reported && sameGeometry(next, reported)) return;
+      reported = next;
       options.onGeometry(next);
     }, 16);
   };
@@ -160,11 +290,17 @@ export function openXtermSession(
         });
   observer?.observe(host);
   // The first measurement is taken without reporting: the surface has not
-  // attached to anything yet, and it is the attach request that carries it.
+  // attached to anything yet, and it is the attach request that carries it. It
+  // still counts as said — the other end has it — so it is what a later
+  // measurement is compared against.
   geometry = options.isHidden() ? FALLBACK_GEOMETRY : measure();
+  reported = geometry;
 
   return {
     terminal,
+    get renderer() {
+      return renderer;
+    },
     get geometry() {
       return geometry;
     },

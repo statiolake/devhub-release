@@ -52,6 +52,7 @@ import {
 	isNoServerError,
 	parseLines,
 	parseOptionValue,
+	parseCapture,
 	runBounded,
 	type CommandOutput,
 	type ResolvedExecutable,
@@ -62,8 +63,11 @@ import {
 	isValidSocketName,
 	portFailure,
 	socketName,
+	SCRATCH_TARGET,
 	terminalOwnedSessions,
 	terminalPreflight,
+	type AgentSessionCommand,
+	type AgentTerminalTarget,
 	type OwnedSessionRecord,
 	type RequiredTerminalSet,
 	type RuntimeLaunchContext,
@@ -81,9 +85,13 @@ const PROTOCOL_VALUE = "1";
 const CONTEXT_OPTION = "@devhub-context";
 const WORKSPACE_ID_OPTION = "@devhub-workspace-id";
 const ROOT_OPTION = "@devhub-root";
+const AGENT_ID_OPTION = "@devhub-agent-id";
 const GLOBAL_CONTEXT = "global";
 const WORKSPACE_CONTEXT = "workspace";
+const AGENT_CONTEXT = "agent";
 const GLOBAL_ID = "global";
+/** The marker value a session that is not an Agent carries. */
+const NO_AGENT = "none";
 export const SCRATCH_SESSION = "scratch";
 const MIN_TMUX_MAJOR = 3;
 const MIN_TMUX_MINOR = 3;
@@ -107,11 +115,43 @@ const BOOTSTRAP_ENV_USER_CONFIG = "DEVHUB_USER_TMUX_CONFIG";
  */
 const BOOTSTRAP_CONFIG = [
 	'source-file -q "$DEVHUB_USER_TMUX_CONFIG"',
+	// Every client this server will ever have is an xterm.js in DevHub's own
+	// window, and xterm.js renders 24-bit colour. Saying so once, on the server,
+	// is what makes a pane's programs emit 24-bit sequences instead of asking
+	// terminfo and quantising to 256 — the visible symptom being a colour ramp
+	// that comes out in bands.
+	//
+	// `-a` appends to whatever the user's config just set, so a user who
+	// declares features for their own outside terminal keeps them; `-s` because
+	// `terminal-features` is a server option. The leading comma is the empty
+	// first entry of the list tmux parses, which is how a pattern:feature pair
+	// is spelled.
+	//
+	// No `terminal-overrides Tc` fallback: `terminal-features` arrived in tmux
+	// 3.2 and DevHub already refuses anything below 3.3 (`MIN_TMUX_MINOR`), so
+	// the older spelling is unreachable and would only be a second way to say
+	// the same thing.
+	"set -as terminal-features ',*:RGB'",
+	// The two variables above are DevHub's, not the user's, and a tmux server
+	// hands its whole environment to every shell it ever starts — so left in
+	// place they would show up in `env` in every pane, for the life of the
+	// server, long after the one command that needed them.
+	//
+	// Unsetting them here, *before* the session is created, is what keeps that
+	// out of the very first pane as well. It costs nothing: tmux expands `$VAR`
+	// in a config file from the environment the server was started with, not
+	// from the global environment this edits, so the `new-session` below still
+	// sees the root.
+	[
+		`set-environment -gu ${BOOTSTRAP_ENV_ROOT}`,
+		`set-environment -gu ${BOOTSTRAP_ENV_USER_CONFIG}`,
+	].join(" ; "),
 	[
 		`new-session -d -s ${SCRATCH_SESSION} -c "$${BOOTSTRAP_ENV_ROOT}"`,
 		`set-option -t ${SCRATCH_SESSION} ${CONTEXT_OPTION} ${GLOBAL_CONTEXT}`,
 		`set-option -t ${SCRATCH_SESSION} ${WORKSPACE_ID_OPTION} ${GLOBAL_ID}`,
 		`set-option -t ${SCRATCH_SESSION} ${ROOT_OPTION} "$${BOOTSTRAP_ENV_ROOT}"`,
+		`set-option -t ${SCRATCH_SESSION} ${AGENT_ID_OPTION} ${NO_AGENT}`,
 		`set-option -g ${PROTOCOL_OPTION} ${PROTOCOL_VALUE}`,
 	].join(" ; "),
 	"",
@@ -125,6 +165,7 @@ export interface SessionInfo {
 	readonly context: string | undefined;
 	readonly workspaceId: string | undefined;
 	readonly root: string | undefined;
+	readonly agentId: string | undefined;
 }
 
 interface SessionSpec {
@@ -132,14 +173,30 @@ interface SessionSpec {
 	readonly root: string;
 	readonly context: string;
 	readonly workspaceId: string;
+	readonly agentId: string;
+	/**
+	 * The session's own command, when the session *is* a command.
+	 *
+	 * Absent means tmux starts the login shell, which is what a workspace or
+	 * scratch terminal is. Present means the pane dies when the command exits
+	 * and takes the session with it, which is what an Agent is.
+	 */
+	readonly command?: AgentSessionCommand;
 }
 
 /** The identity a target resolves to on a given server. */
-interface TargetIdentity {
+export interface TargetIdentity {
 	readonly sessionName: string;
 	readonly root: string;
 	readonly workspaceId: string;
 	readonly context: string;
+	/** `none` for everything that is not an Agent. */
+	readonly agentId: string;
+}
+
+/** An Agent session's name is its id, so it is findable after a restart. */
+export function agentSessionName(agentId: string): string {
+	return `ag-${agentId}`;
 }
 
 export function workspaceDigest(root: string): string {
@@ -171,16 +228,18 @@ export function isMarked(
 	session: SessionInfo,
 	expectedGlobalRoot: string,
 ): boolean {
-	const { context, workspaceId, root } = session;
+	const { context, workspaceId, root, agentId } = session;
 	if (
 		context === undefined ||
 		workspaceId === undefined ||
-		root === undefined
+		root === undefined ||
+		agentId === undefined
 	) {
 		return false;
 	}
 	if (context === GLOBAL_CONTEXT && workspaceId === GLOBAL_ID) {
 		return (
+			agentId === NO_AGENT &&
 			session.name === SCRATCH_SESSION &&
 			expectedGlobalRoot === root &&
 			isRootMetadata(root)
@@ -188,24 +247,39 @@ export function isMarked(
 	}
 	if (context === WORKSPACE_CONTEXT) {
 		return (
+			agentId === NO_AGENT &&
 			isUuid(workspaceId) &&
 			isRootMetadata(root) &&
 			isWorkspaceSessionName(session.name, root)
 		);
 	}
+	if (context === AGENT_CONTEXT) {
+		return (
+			isUuid(agentId) &&
+			isUuid(workspaceId) &&
+			isRootMetadata(root) &&
+			session.name === agentSessionName(agentId)
+		);
+	}
 	return false;
 }
 
+/**
+ * Whether a session is the exact one an identity names.
+ *
+ * The whole marker tuple is compared, never a prefix of it: a session that
+ * agrees about three of the four is a different session that happens to share
+ * a name, and it must stay intact.
+ */
 export function sessionMatches(
 	session: SessionInfo,
-	context: string,
-	workspaceId: string,
-	root: string,
+	identity: TargetIdentity,
 ): boolean {
 	return (
-		session.context === context &&
-		session.workspaceId === workspaceId &&
-		session.root === root
+		session.context === identity.context &&
+		session.workspaceId === identity.workspaceId &&
+		session.root === identity.root &&
+		session.agentId === identity.agentId
 	);
 }
 
@@ -221,6 +295,27 @@ function resourceCount(count: number): ResourceInspection {
 
 function cleanInspection(): TerminalInspection {
 	return { process: CLEAN, extraPanes: CLEAN, extraWindows: CLEAN };
+}
+
+/**
+ * `new-session -e KEY=VALUE` for each of a command's own variables.
+ *
+ * Sorted, so the argv a launch produces depends on the profile and nothing
+ * else. The server's environment — the app's frozen launch environment — is
+ * already what every pane inherits; these are the profile's additions to it.
+ */
+function envArguments(
+	env: Readonly<Record<string, string>> | undefined,
+): string[] {
+	if (!env) return [];
+	const args: string[] = [];
+	for (const key of Object.keys(env).sort()) {
+		if (!/^[A-Za-z_][A-Za-z0-9_]*$/u.test(key)) throw portFailure("failed");
+		const value = env[key] ?? "";
+		if (value.includes("\0")) throw portFailure("failed");
+		args.push("-e", `${key}=${value}`);
+	}
+	return args;
 }
 
 function unknownInspection(): TerminalInspection {
@@ -356,10 +451,22 @@ class BootstrapConfig {
 	}
 }
 
+/**
+ * A configured executable, or the sentence saying why there is none.
+ *
+ * The reason travels with the absence rather than being re-derived at the
+ * point of failure: by the time a pane refuses to attach, the search that
+ * failed is many frames away, and a refusal that cannot name it is a refusal
+ * nobody can act on.
+ */
+export type RuntimeExecutable =
+	| { readonly kind: "resolved"; readonly value: ResolvedExecutable }
+	| { readonly kind: "unavailable"; readonly reason: string };
+
 export interface TmuxTerminalRuntimeOptions {
 	readonly context: RuntimeLaunchContext;
-	/** The configured `runtimes.tmux`, already resolved; absent disables the runtime. */
-	readonly tmux: ResolvedExecutable | undefined;
+	/** The configured `runtimes.tmux`, already resolved; unavailable disables the runtime. */
+	readonly tmux: RuntimeExecutable;
 	/** The configured `runtimes.shell`; only its basename is used, for inspection. */
 	readonly shell: ResolvedExecutable | undefined;
 	/** The configured `runtimes.tmux_args`. Anything unsafe disables the runtime. */
@@ -373,7 +480,7 @@ export interface TmuxTerminalRuntimeOptions {
 
 export class TmuxTerminalRuntime {
 	private readonly context: RuntimeLaunchContext;
-	private readonly tmux: ResolvedExecutable | undefined;
+	private readonly tmux: RuntimeExecutable;
 	private readonly shellName: string | undefined;
 	private readonly tmuxArgs: readonly string[];
 	private effectiveSocket: SocketName | undefined;
@@ -389,7 +496,13 @@ export class TmuxTerminalRuntime {
 		// out of it: a config that asked for something DevHub will not do must
 		// not be silently reinterpreted as one that did not ask.
 		const argumentsSafe = options.tmuxArgs.every(isSafeTmuxArgument);
-		this.tmux = argumentsSafe ? options.tmux : undefined;
+		this.tmux = argumentsSafe
+			? options.tmux
+			: {
+					kind: "unavailable",
+					reason:
+						"DevHub will not run tmux with the configured tmux_args: one of them is not an argument DevHub passes on.",
+				};
 		this.tmuxArgs = argumentsSafe ? [...options.tmuxArgs] : [];
 		this.shellName = options.shell?.basename;
 		this.effectiveSocket = isValidSocketName(options.effectiveSocketName)
@@ -401,7 +514,7 @@ export class TmuxTerminalRuntime {
 
 	/** True when a tmux executable and a usable socket name are both present. */
 	get adapterAvailable(): boolean {
-		return this.tmux !== undefined && this.effectiveSocket !== undefined;
+		return this.tmux.kind === "resolved" && this.effectiveSocket !== undefined;
 	}
 
 	get contextHome(): string {
@@ -413,8 +526,10 @@ export class TmuxTerminalRuntime {
 	}
 
 	private executable(): ResolvedExecutable {
-		if (!this.tmux) throw portFailure("unavailable");
-		return this.tmux;
+		if (this.tmux.kind === "unavailable") {
+			throw portFailure("unavailable", { detail: this.tmux.reason });
+		}
+		return this.tmux.value;
 	}
 
 	private socket(): SocketName {
@@ -663,6 +778,15 @@ export class TmuxTerminalRuntime {
 		);
 	}
 
+	/**
+	 * After this returns, the target's exact marked session exists.
+	 *
+	 * A terminal is a *place*: if it is not there it is created, because that
+	 * is what asking for a workspace's terminal means. An Agent is a *process*:
+	 * its session is created once, by `launchAgent`, with the command that is
+	 * the Agent — so a missing Agent session means the Agent ended, and
+	 * recreating it here would resurrect it as an empty shell wearing its name.
+	 */
 	private async ensureSyncOnSocket(
 		socket: SocketName,
 		target: TerminalTarget,
@@ -677,18 +801,10 @@ export class TmuxTerminalRuntime {
 			(session) => session.name === identity.sessionName,
 		);
 		if (existing) {
-			if (
-				sessionMatches(
-					existing,
-					identity.context,
-					identity.workspaceId,
-					identity.root,
-				)
-			) {
-				return;
-			}
+			if (sessionMatches(existing, identity)) return;
 			throw portFailure("conflict");
 		}
+		if (target.kind === "agent") throw portFailure("conflict");
 		await this.createSession(
 			socket,
 			{
@@ -696,10 +812,176 @@ export class TmuxTerminalRuntime {
 				root: identity.root,
 				context: identity.context,
 				workspaceId: identity.workspaceId,
+				agentId: identity.agentId,
 			},
 			cancel,
 			deadline,
 		);
+	}
+
+	// --- Agents ------------------------------------------------------------
+
+	/**
+	 * Start one Agent: a marked session whose session command is the Agent.
+	 *
+	 * There is no separate "is it already running" branch. The create is the
+	 * claim: if a session with this Agent's name already exists, tmux refuses
+	 * and the launch is a conflict, which is the truth — two DevHubs, or a
+	 * relaunch of an id that never died.
+	 */
+	async launchAgent(
+		target: AgentTerminalTarget,
+		command: AgentSessionCommand,
+		cancel = new CancellationToken(),
+	): Promise<void> {
+		const release = await this.gate.acquireOperation(cancel);
+		try {
+			const socket = this.socket();
+			const deadline = OperationDeadline.in(this.timeoutMs);
+			await this.ensureVersion(socket, cancel, deadline);
+			await this.ensureServer(socket, cancel, deadline);
+			const identity = this.targetIdentity({ kind: "agent", ...target }, []);
+			await this.createSession(
+				socket,
+				{
+					name: identity.sessionName,
+					root: identity.root,
+					context: identity.context,
+					workspaceId: identity.workspaceId,
+					agentId: identity.agentId,
+					command,
+				},
+				cancel,
+				deadline,
+			);
+			// Read the whole marker tuple back before calling the Agent started.
+			// A session that exists but is not this Agent's is somebody else's
+			// resource, and the row must not claim it.
+			const readBack = await this.listSessions(socket, cancel, deadline);
+			const created = readBack.find(
+				(session) => session.name === identity.sessionName,
+			);
+			if (!created || !sessionMatches(created, identity)) {
+				throw portFailure("conflict");
+			}
+		} finally {
+			release();
+		}
+	}
+
+	/**
+	 * Every Agent session on the effective socket, by Agent id.
+	 *
+	 * This is the whole of "which Agents are alive". tmux destroys a session
+	 * when its command exits, so an id that is not in this list is an Agent
+	 * that has ended — there is no second signal to reconcile against.
+	 */
+	async listAgents(
+		cancel = new CancellationToken(),
+	): Promise<readonly OwnedSessionRecord[]> {
+		const release = await this.gate.acquireOperation(cancel);
+		try {
+			const socket = this.socket();
+			const deadline = OperationDeadline.in(this.timeoutMs);
+			await this.ensureVersion(socket, cancel, deadline);
+			const marker = await this.markerState(socket, cancel, deadline);
+			if (marker === "absent") return [];
+			if (marker === "wrong") throw portFailure("conflict");
+			const sessions = await this.listSessions(socket, cancel, deadline);
+			return sessions
+				.filter(
+					(session) =>
+						session.context === AGENT_CONTEXT &&
+						isMarked(session, this.contextHome),
+				)
+				.map((session) => this.ownedSessionRecord(session));
+		} finally {
+			release();
+		}
+	}
+
+	/**
+	 * One Agent's visible screen, and the title its program set.
+	 *
+	 * `capture-pane` reads the pane whether or not a client is attached, which
+	 * is why status detection uses it rather than the attached surface's
+	 * stream: the sidebar must be able to say what every Agent is doing with no
+	 * surface open at all.
+	 *
+	 * The ownership check is the first command in the *same* client queue as
+	 * the read, rather than a separate `list-sessions` before it. That is both
+	 * cheaper — one tmux invocation per Agent per round instead of a full
+	 * marker inventory — and stricter: a session that was replaced between a
+	 * separate check and the capture could still have been read, and here it
+	 * cannot, because the id and the screen come out of one command run.
+	 *
+	 * There is no OSC-progress equivalent. tmux exposes the pane title (OSC 0
+	 * and 2) as `#{pane_title}` and does not expose OSC 9;4 progress at all, so
+	 * a rule keyed on progress can never match here. That is stated rather than
+	 * worked around: reading it would mean DevHub parsing the pane's byte
+	 * stream itself, which is the rendered-screen indirection this transport
+	 * exists to remove.
+	 */
+	async captureAgent(
+		record: OwnedSessionRecord,
+		cancel = new CancellationToken(),
+	): Promise<{ readonly screen: string; readonly oscTitle: string }> {
+		if (record.kind !== "agent") throw portFailure("failed");
+		const release = await this.gate.acquireOperation(cancel);
+		try {
+			const socket = this.socket();
+			const deadline = OperationDeadline.in(this.timeoutMs);
+			const output = await this.runTmux(
+				socket,
+				[
+					"display-message",
+					"-p",
+					"-t",
+					record.sessionName,
+					`#{${AGENT_ID_OPTION}}`,
+					";",
+					"display-message",
+					"-p",
+					"-t",
+					record.sessionName,
+					"#{pane_title}",
+					";",
+					"capture-pane",
+					"-p",
+					"-J",
+					"-t",
+					record.sessionName,
+				],
+				this.contextHome,
+				cancel,
+				deadline,
+			);
+			if (!output.success) throw portFailure("conflict");
+			// The first two lines are the two `display-message` answers; a pane
+			// title cannot contain a newline, because tmux takes it from an OSC
+			// string and control characters do not survive that.
+			const lines = parseCapture(output.stdout).split("\n");
+			if (lines[0] !== record.agentId) throw portFailure("conflict");
+			return {
+				oscTitle: lines[1] ?? "",
+				screen: lines.slice(2).join("\n"),
+			};
+		} finally {
+			release();
+		}
+	}
+
+	/** Kill one Agent's session, by the same exact-record rule as any other. */
+	async closeAgent(
+		record: OwnedSessionRecord,
+		cancel = new CancellationToken(),
+	): Promise<void> {
+		const release = await this.gate.acquireOperation(cancel);
+		try {
+			await this.closeOwnedSessionSync(this.socket(), record, cancel);
+		} finally {
+			release();
+		}
 	}
 
 	/**
@@ -745,6 +1027,20 @@ export class TmuxTerminalRuntime {
 		) {
 			return {
 				kind: "workspace",
+				workspaceId: session.workspaceId,
+				sessionName: session.name,
+			};
+		}
+		if (
+			session.context === AGENT_CONTEXT &&
+			session.agentId !== undefined &&
+			session.workspaceId !== undefined &&
+			isUuid(session.agentId) &&
+			isUuid(session.workspaceId)
+		) {
+			return {
+				kind: "agent",
+				agentId: session.agentId,
 				workspaceId: session.workspaceId,
 				sessionName: session.name,
 			};
@@ -826,19 +1122,24 @@ export class TmuxTerminalRuntime {
 		session: SessionInfo,
 		expected: OwnedSessionRecord,
 	): boolean {
+		if (session.name !== expected.sessionName) return false;
 		if (expected.kind === "scratch") {
-			return (
-				session.name === expected.sessionName &&
-				sessionMatches(session, GLOBAL_CONTEXT, GLOBAL_ID, this.contextHome)
-			);
+			return sessionMatches(session, this.targetIdentity(SCRATCH_TARGET, []));
 		}
 		const root = session.root;
-		if (root === undefined) return false;
+		if (root === undefined || !isRootMetadata(root)) return false;
+		if (expected.kind === "agent") {
+			return (
+				session.context === AGENT_CONTEXT &&
+				session.workspaceId === expected.workspaceId &&
+				session.agentId === expected.agentId &&
+				expected.sessionName === agentSessionName(expected.agentId)
+			);
+		}
 		return (
-			session.name === expected.sessionName &&
 			session.context === WORKSPACE_CONTEXT &&
 			session.workspaceId === expected.workspaceId &&
-			isRootMetadata(root) &&
+			session.agentId === NO_AGENT &&
 			isWorkspaceSessionName(expected.sessionName, root)
 		);
 	}
@@ -860,14 +1161,7 @@ export class TmuxTerminalRuntime {
 				(candidate) => candidate.name === identity.sessionName,
 			);
 			if (!session) return cleanInspection();
-			if (
-				!sessionMatches(
-					session,
-					identity.context,
-					identity.workspaceId,
-					identity.root,
-				)
-			) {
+			if (!sessionMatches(session, identity)) {
 				return unknownInspection();
 			}
 			// Without the configured shell's name there is no way to tell a
@@ -915,14 +1209,7 @@ export class TmuxTerminalRuntime {
 			(session) => session.name === identity.sessionName,
 		);
 		if (!existing) return;
-		if (
-			!sessionMatches(
-				existing,
-				WORKSPACE_CONTEXT,
-				identity.workspaceId,
-				identity.root,
-			)
-		) {
+		if (!sessionMatches(existing, identity)) {
 			throw portFailure("conflict");
 		}
 		// Re-inspect immediately before the destructive command. A session may
@@ -936,14 +1223,7 @@ export class TmuxTerminalRuntime {
 			(session) => session.name === identity.sessionName,
 		);
 		if (!current) return;
-		if (
-			!sessionMatches(
-				current,
-				WORKSPACE_CONTEXT,
-				identity.workspaceId,
-				identity.root,
-			)
-		) {
+		if (!sessionMatches(current, identity)) {
 			throw portFailure("conflict");
 		}
 		const output = await this.runTmux(
@@ -978,12 +1258,7 @@ export class TmuxTerminalRuntime {
 		const exact = sessions.find(
 			(session) =>
 				session.name === identity.sessionName &&
-				sessionMatches(
-					session,
-					identity.context,
-					identity.workspaceId,
-					identity.root,
-				),
+				sessionMatches(session, identity),
 		);
 		if (!exact) throw portFailure("conflict");
 		const output = await this.runTmux(
@@ -1061,12 +1336,13 @@ export class TmuxTerminalRuntime {
 		deadline: OperationDeadline,
 	): Promise<void> {
 		const home = this.contextHome;
+		const identity = this.targetIdentity(SCRATCH_TARGET, []);
 		const sessions = await this.listSessions(socket, cancel, deadline);
 		const scratch = sessions.find(
 			(session) => session.name === SCRATCH_SESSION,
 		);
 		if (scratch) {
-			if (!sessionMatches(scratch, GLOBAL_CONTEXT, GLOBAL_ID, home)) {
+			if (!sessionMatches(scratch, identity)) {
 				throw portFailure("conflict");
 			}
 			if ((await this.markerState(socket, cancel, deadline)) !== "owned") {
@@ -1081,6 +1357,7 @@ export class TmuxTerminalRuntime {
 				root: home,
 				context: GLOBAL_CONTEXT,
 				workspaceId: GLOBAL_ID,
+				agentId: NO_AGENT,
 			},
 			cancel,
 			deadline,
@@ -1092,7 +1369,7 @@ export class TmuxTerminalRuntime {
 		const created = readBack.find(
 			(session) => session.name === SCRATCH_SESSION,
 		);
-		if (!created || !sessionMatches(created, GLOBAL_CONTEXT, GLOBAL_ID, home)) {
+		if (!created || !sessionMatches(created, identity)) {
 			throw portFailure("conflict");
 		}
 	}
@@ -1160,6 +1437,23 @@ export class TmuxTerminalRuntime {
 				root: this.contextHome,
 				workspaceId: GLOBAL_ID,
 				context: GLOBAL_CONTEXT,
+				agentId: NO_AGENT,
+			};
+		}
+		if (target.kind === "agent") {
+			// No fallback name. An Agent id is unique by construction, so a
+			// collision is not a name that is taken — it is a second session
+			// claiming to be the same Agent, and renaming around it would hide
+			// exactly the thing worth stopping for.
+			if (!isUuid(target.agentId) || !isAbsolute(target.root)) {
+				throw portFailure("failed");
+			}
+			return {
+				sessionName: agentSessionName(target.agentId),
+				root: target.root,
+				workspaceId: target.workspaceId,
+				context: AGENT_CONTEXT,
+				agentId: target.agentId,
 			};
 		}
 		return this.workspaceIdentity(target, sessions);
@@ -1180,30 +1474,21 @@ export class TmuxTerminalRuntime {
 		const digest = workspaceDigest(root);
 		const short = `ws-${digest.slice(0, 20)}`;
 		const long = `ws-${digest.slice(0, 32)}`;
+		const identityFor = (name: string): TargetIdentity => ({
+			sessionName: name,
+			root,
+			workspaceId,
+			context: WORKSPACE_CONTEXT,
+			agentId: NO_AGENT,
+		});
 		const expected = (name: string): boolean | undefined => {
 			const session = sessions.find((candidate) => candidate.name === name);
-			return session
-				? sessionMatches(session, WORKSPACE_CONTEXT, workspaceId, root)
-				: undefined;
+			return session ? sessionMatches(session, identityFor(name)) : undefined;
 		};
 		const shortState = expected(short);
-		if (shortState === undefined || shortState) {
-			return {
-				sessionName: short,
-				root,
-				workspaceId,
-				context: WORKSPACE_CONTEXT,
-			};
-		}
+		if (shortState === undefined || shortState) return identityFor(short);
 		const longState = expected(long);
-		if (longState === undefined || longState) {
-			return {
-				sessionName: long,
-				root,
-				workspaceId,
-				context: WORKSPACE_CONTEXT,
-			};
-		}
+		if (longState === undefined || longState) return identityFor(long);
 		throw portFailure("conflict");
 	}
 
@@ -1228,6 +1513,11 @@ export class TmuxTerminalRuntime {
 		// The root is identity. A path that canonicalises to somewhere else is
 		// a different directory, and the session must not claim to be its.
 		if (canonical !== spec.root) throw portFailure("conflict");
+		// One client queue creates the session and writes its whole marker
+		// tuple, so a session can never be observed half-owned. The command,
+		// where there is one, is the session's own: tmux runs it in the pane
+		// and destroys the session when it exits, which is what makes an Agent
+		// row disappear the moment its process does.
 		const args = [
 			"new-session",
 			"-d",
@@ -1235,6 +1525,8 @@ export class TmuxTerminalRuntime {
 			spec.name,
 			"-c",
 			spec.root,
+			...envArguments(spec.command?.env),
+			...(spec.command ? ["--", spec.command.file, ...spec.command.args] : []),
 			";",
 			"set-option",
 			"-t",
@@ -1253,6 +1545,12 @@ export class TmuxTerminalRuntime {
 			spec.name,
 			ROOT_OPTION,
 			spec.root,
+			";",
+			"set-option",
+			"-t",
+			spec.name,
+			AGENT_ID_OPTION,
+			spec.agentId,
 		];
 		// The last read before creating a session. The earlier check protects
 		// path validation; this one keeps a server that changed marker state
@@ -1314,6 +1612,13 @@ export class TmuxTerminalRuntime {
 					socket,
 					name,
 					ROOT_OPTION,
+					cancel,
+					deadline,
+				),
+				agentId: await this.showOption(
+					socket,
+					name,
+					AGENT_ID_OPTION,
 					cancel,
 					deadline,
 				),
