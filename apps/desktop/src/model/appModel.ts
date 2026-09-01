@@ -35,10 +35,12 @@ import {
   type Repository,
   type RuntimeHealth,
   type SurfaceLayout,
+  type SurfacePresentation,
   type WorkspaceId,
   type WorkspaceRoot,
   type WorkspaceState,
 } from "./domain.js";
+import type { IssueReference } from "./github.js";
 
 export const APP_SNAPSHOT_SCHEMA_VERSION = 1;
 export const SIDEBAR_MIN_WIDTH = 200;
@@ -62,22 +64,29 @@ function fail(code: DomainErrorCode): never {
 }
 
 /**
- * The selection, which is the context and nothing else.
+ * The selection: what is selected, and how it is being shown.
  *
- * It carried an Activity beside the context until the Activity ring was
- * retired. The wrapper stays because the persisted record and the wire both
- * name a `selection`, and because a selection is a thing the model has one of
- * — but there is now exactly one field, and `sameSelection` is `sameContext`.
+ * The presentation is here rather than on the context because it is not part
+ * of what was selected — the same Agent selected two ways is the same Agent,
+ * and the Sidebar highlights the same row either way. It is part of *this*
+ * selection, which is why re-selecting what is already selected can still be a
+ * change: opening an Agent that is already open, but on its own this time, has
+ * to move the layout, and `sameSelection` is what decides whether anything
+ * moved.
  */
 export interface NavigationSelection {
   readonly context: NavigationContext;
+  readonly presentation: SurfacePresentation;
 }
 
 export function sameSelection(
   left: NavigationSelection,
   right: NavigationSelection,
 ): boolean {
-  return sameContext(left.context, right.context);
+  return (
+    sameContext(left.context, right.context) &&
+    left.presentation === right.presentation
+  );
 }
 
 export interface SidebarSnapshot {
@@ -98,6 +107,8 @@ export interface AgentSnapshot {
   readonly controlState: AgentControlState;
   /** The Agent asked for attention and nobody has opened it since. */
   readonly unread: boolean;
+  /** What the Agent says it is doing, or nothing if it has not said. */
+  readonly activity: string | undefined;
 }
 
 export interface WorkspaceSnapshot {
@@ -106,6 +117,8 @@ export interface WorkspaceSnapshot {
   readonly root: WorkspaceRoot;
   readonly selectedPath: DisplayPath;
   readonly repositoryId: RepositoryId | undefined;
+  /** The Issue this workspace was started for, when DevHub started it for one. */
+  readonly issue: IssueReference | undefined;
   readonly state: WorkspaceState;
   readonly agents: readonly AgentSnapshot[];
   readonly canCreateAgent: boolean;
@@ -166,7 +179,10 @@ export class AppModel {
   private readonly workspaceList: Workspace[] = [];
   private readonly repositoryMap = new Map<RepositoryId, Repository>();
   private readonly nextAgentOrdinals = new Map<string, number>();
-  private selectionValue: NavigationSelection = { context: GLOBAL_CONTEXT };
+  private selectionValue: NavigationSelection = {
+    context: GLOBAL_CONTEXT,
+    presentation: "full",
+  };
   private sidebarWidthValue = SIDEBAR_DEFAULT_WIDTH;
   private splitRatioValue = SPLIT_DEFAULT_RATIO;
   private editorHost: EditorHostState = { kind: "starting" };
@@ -177,7 +193,7 @@ export class AppModel {
       schemaVersion: APP_SNAPSHOT_SCHEMA_VERSION,
       revision: this.revision,
       selection: this.selectionValue,
-      layout: this.resolveLayout(this.selectionValue.context),
+      layout: this.resolveLayout(this.selectionValue),
       workspaces: this.workspaceSnapshots(),
       sidebar: { width: this.sidebarWidthValue },
       splitRatio: this.splitRatioValue,
@@ -324,7 +340,36 @@ export class AppModel {
     }
   }
 
-  addAgent(owner: WorkspaceId, id: AgentId, profile: AgentProfile): void {
+  /**
+   * Write down which Issue a workspace was started for.
+   *
+   * Said once, when the person assigns the Issue, and true from then on. It is
+   * not derived from the branch name, because a branch can be renamed and a
+   * derivation would then quietly change what the workspace is about.
+   */
+  associateIssue(id: WorkspaceId, issue: IssueReference | undefined): void {
+    const workspace = this.workspace(id);
+    if (!workspace) {
+      fail(DomainErrorCode.UnknownWorkspace);
+    }
+    if (workspace.setIssue(issue)) {
+      this.bumpRevision();
+    }
+  }
+
+  /**
+   * Add an Agent and select it, shown the way the person asked for.
+   *
+   * Creating an Agent is a way of selecting it, so it takes the presentation
+   * for the same reason `selectContext` does — and defaults it the same way,
+   * to `full`.
+   */
+  addAgent(
+    owner: WorkspaceId,
+    id: AgentId,
+    profile: AgentProfile,
+    presentation: SurfacePresentation = "full",
+  ): void {
     if (this.agent(id)) {
       fail(DomainErrorCode.DuplicateAgent);
     }
@@ -339,7 +384,10 @@ export class AppModel {
     }
     workspace.addAgent(Agent.create(id, owner, profile, ordinal));
     this.nextAgentOrdinals.set(key, ordinal + 1);
-    this.selectionValue = { context: { kind: "agent", agentId: id } };
+    this.selectionValue = {
+      context: { kind: "agent", agentId: id },
+      presentation,
+    };
     this.bumpRevision();
   }
 
@@ -420,6 +468,13 @@ export class AppModel {
     return context.kind === "agent" && context.agentId === id;
   }
 
+  /** What the Agent says it is doing, as of the round that read its pane. */
+  setAgentActivity(id: AgentId, activity: string | undefined): void {
+    if (this.requireAgent(id).setActivity(activity)) {
+      this.bumpRevision();
+    }
+  }
+
   setAgentRuntimeHealth(id: AgentId, health: RuntimeHealth): void {
     if (this.requireAgent(id).setRuntimeHealth(health)) {
       this.bumpRevision();
@@ -443,6 +498,7 @@ export class AppModel {
         continue;
       }
       this.setAgentStatus(observation.agentId, observation.status);
+      this.setAgentActivity(observation.agentId, observation.activity);
       this.setAgentRuntimeHealth(
         observation.agentId,
         observation.runtimeHealth,
@@ -484,7 +540,23 @@ export class AppModel {
     }
   }
 
-  selectContext(context: NavigationContext): void {
+  /**
+   * Select something, and say how it should be shown.
+   *
+   * The presentation defaults to `full`, which is the plain click and the
+   * plain Return. A caller that means "beside the workbench" has to say so,
+   * because that is the modified gesture — and a caller that forgets cannot
+   * accidentally produce the arrangement nobody asked for.
+   *
+   * Only an Agent has two presentations, so anything else is recorded as
+   * `full` whatever the caller passed. That keeps the invariant a fact about
+   * the stored value rather than a rule every reader has to remember: there is
+   * no non-Agent selection carrying a `beside` nothing would honour.
+   */
+  selectContext(
+    context: NavigationContext,
+    presentation: SurfacePresentation = "full",
+  ): void {
     this.ensureContextExists(context);
     // Opening an Agent is reading it. This is the only place that clears the
     // flag automatically, so "it went away and I do not know why" has one
@@ -492,7 +564,10 @@ export class AppModel {
     const read =
       context.kind === "agent" &&
       this.agent(context.agentId)?.setUnread(false) === true;
-    const next: NavigationSelection = { context };
+    const next: NavigationSelection = {
+      context,
+      presentation: context.kind === "agent" ? presentation : "full",
+    };
     if (!sameSelection(this.selectionValue, next)) {
       this.selectionValue = next;
       this.bumpRevision();
@@ -507,7 +582,8 @@ export class AppModel {
    * The one place that decides what the content area holds, and what it points
    * at. Everything the page draws in it comes from here.
    */
-  resolveLayout(context: NavigationContext): SurfaceLayout {
+  resolveLayout(selection: NavigationSelection): SurfaceLayout {
+    const context = selection.context;
     if (context.kind === "global") {
       return { kind: "workbench", editor: { kind: "global-editor" } };
     }
@@ -528,9 +604,13 @@ export class AppModel {
     if (!agent || !workspace || !isWorkspaceAvailable(workspace.state)) {
       return { kind: "unavailable" };
     }
-    // An Agent is not a place of its own: it is a pane beside the workbench of
-    // the Workspace it runs in, and selecting it must not take that workbench
-    // away. That is the whole of what the split is for.
+    // An Agent is the whole content area, unless the person asked for it
+    // beside the workbench. Both arrangements keep the Workspace's workbench
+    // running — a full-screen Agent covers it, it is not closed — so moving
+    // between them costs nothing and loses nothing.
+    if (selection.presentation === "full") {
+      return { kind: "agent", agent: { kind: "agent", agentId: agent.id } };
+    }
     return {
       kind: "split",
       editor: { kind: "workspace-editor", workspaceId: workspace.id },
@@ -547,9 +627,14 @@ export class AppModel {
       this.selectionValue.context.kind === "agent" &&
       this.selectionValue.context.agentId === id
     ) {
-      this.selectionValue = nextAgent
-        ? { context: { kind: "agent", agentId: nextAgent } }
-        : { context: { kind: "workspace", workspaceId: workspace.id } };
+      // Whatever the departing Agent was shown as, the successor is shown on
+      // its own: `beside` was asked for about an Agent that is gone.
+      this.selectionValue = {
+        context: nextAgent
+          ? { kind: "agent", agentId: nextAgent }
+          : { kind: "workspace", workspaceId: workspace.id },
+        presentation: "full",
+      };
     }
     this.bumpRevision();
   }
@@ -579,9 +664,12 @@ export class AppModel {
     this.workspaceList.splice(index, 1);
     if (ownsSelection) {
       const successor = next ?? previous;
-      this.selectionValue = successor
-        ? { context: { kind: "workspace", workspaceId: successor } }
-        : { context: GLOBAL_CONTEXT };
+      this.selectionValue = {
+        context: successor
+          ? { kind: "workspace", workspaceId: successor }
+          : GLOBAL_CONTEXT,
+        presentation: "full",
+      };
     }
     this.bumpRevision();
   }
@@ -756,6 +844,7 @@ export class AppModel {
       root: workspace.root,
       selectedPath: workspace.selectedPath,
       repositoryId: workspace.repositoryId,
+      issue: workspace.issue,
       state: workspace.state,
       canCreateAgent: isWorkspaceAvailable(workspace.state),
       agents: workspace.agents.map((agent) => ({
@@ -765,12 +854,13 @@ export class AppModel {
         profileId: agent.profile.id,
         profileKind: agent.profile.kind,
         profileDisplayName: agent.profile.displayName,
-        displayName: agent.displayName,
+        displayName: agentLabelFor(agent, workspace.agents),
         ordinal: agent.ordinal,
         status: agent.status,
         runtimeHealth: agent.runtimeHealth,
         controlState: agent.controlState,
         unread: agent.unread,
+        activity: agent.activity,
       })),
     }));
   }
@@ -803,6 +893,38 @@ export class AppModel {
     }
     return `${basename} — ${workspace.root}`;
   }
+}
+
+/**
+ * The shortest name that tells two Agents in one Workspace apart.
+ *
+ * The same rule as `labelFor` one level down, and for the same reason: a name
+ * is as long as the collision makes it and no longer. The ordinal exists to
+ * separate siblings — "Codex 1" from "Codex 2" — so a Workspace holding one
+ * Codex has nothing to separate, and the number is a character every row of
+ * the Sidebar carries to say nothing.
+ *
+ * A name the person typed is theirs, and is neither shortened nor counted: an
+ * Agent renamed "Investigator" is not a second Codex the remaining one has to
+ * be numbered against.
+ *
+ * This is the name the whole application shows — the Sidebar row, the window
+ * title, the rename sheet — because it is computed where the snapshot is, and
+ * the snapshot is what every one of those reads. The Agent's own `displayName`
+ * is untouched; it is what gets written down, and a name that shortened itself
+ * on disk would come back different when a sibling arrived.
+ */
+function agentLabelFor(agent: Agent, siblings: readonly Agent[]): string {
+  const chosen = agent.temporaryName;
+  if (chosen !== undefined) return chosen;
+  const collisions = siblings.filter(
+    (candidate) =>
+      candidate.temporaryName === undefined &&
+      candidate.profile.id === agent.profile.id,
+  );
+  return collisions.length === 1
+    ? agent.profile.displayName
+    : agent.displayName;
 }
 
 function ordinalKey(owner: WorkspaceId, profile: AgentProfileId): string {

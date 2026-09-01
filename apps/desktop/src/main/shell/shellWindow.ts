@@ -9,7 +9,7 @@
 
 import { electron } from "../electron.js";
 import { sendLinksToTheBrowser } from "./externalLinks.js";
-import type { ContentRect } from "../../ipc/contract.js";
+import type { ContentRect, ContentSurfaceWire } from "../../ipc/contract.js";
 import { WINDOW_TITLES } from "../../ipc/windowTitles.js";
 import { ModalOverlay } from "./modalOverlay.js";
 import { shellTheme } from "./shellTheme.js";
@@ -23,14 +23,16 @@ export class ShellWindow {
 	private revealed: WorkbenchView | undefined;
 	private contentRect: ContentRect | undefined;
 	/**
-	 * Whether the native view is the thing on screen.
+	 * What the page has put in the content area, as the page last said.
 	 *
-	 * The viewport hosts two kinds of Surface and only one mechanism can be on
-	 * top: a terminal or an Agent is DOM inside the page, and a native view over
-	 * the same rectangle would cover it. The page says which it is showing, and
-	 * this is that answer.
+	 * The viewport hosts two kinds of Surface, and a native view over the same
+	 * rectangle would cover DOM: this is what says whether the workbench view is
+	 * drawn at all, and — separately — whether it is the thing being typed into.
+	 * See `ContentSurfaceWire`: they are two questions, and answering both with
+	 * "is a workbench visible" is what took the keyboard away from an Agent
+	 * opened beside its editor.
 	 */
-	private nativeSurfaceVisible = true;
+	private contentSurface: ContentSurfaceWire = "workbench";
 	/**
 	 * The layer every DevHub modal is drawn on.
 	 *
@@ -42,6 +44,13 @@ export class ShellWindow {
 	/** How the surface key of the workbench on screen is looked up. */
 	private surfaceKeyOfView: (view: WorkbenchView) => string | undefined = () =>
 		undefined;
+	/**
+	 * Told when anything this class knows that the window's name depends on has
+	 * moved: which workbench is on screen, and what a workbench calls itself.
+	 * The rest of the name comes from the model, so the name itself is composed
+	 * by whoever has both (`shellTitle.ts`).
+	 */
+	private titleChanged: () => void = () => undefined;
 
 	/**
 	 * The App Shell page's URL, held until `openPage` runs it.
@@ -92,6 +101,15 @@ export class ShellWindow {
 
 		sendLinksToTheBrowser(this.window.webContents);
 
+		// DevHub names this window, and only DevHub. Electron hands a page's
+		// `document.title` to its window by default, which would let the App
+		// Shell page — served from the same `index.html` as the Settings
+		// window, and with no idea what is on screen — overwrite a name that
+		// says which Workspace and which file are being worked on.
+		this.window.on("page-title-updated", (event) => {
+			event.preventDefault();
+		});
+
 		this.modals = new ModalOverlay(
 			{
 				window: this.window,
@@ -108,6 +126,16 @@ export class ShellWindow {
 		this.pageUrl = pageUrl;
 		this.window.once("ready-to-show", () => this.window.show());
 		this.window.on("resize", () => this.layout());
+
+		// Coming back to DevHub puts the keyboard where it belongs.
+		//
+		// macOS restores focus to whatever held it when the app was last in
+		// front, which is not the same question as "what is on screen now" — a
+		// workbench that was revealed while the app was in the background would
+		// be looked at while the keys went somewhere else. `focusSurface` is
+		// already the one answer to that question, so it is asked again here
+		// rather than a second rule being written for this case.
+		this.window.on("focus", () => this.focusSurface());
 
 		// macOS convention: closing the window does not end the app, and here it
 		// must not even end the window. Every workbench, terminal and agent lives
@@ -177,6 +205,11 @@ export class ShellWindow {
 		view.webContents.once("destroyed", () => {
 			this.detach(view);
 		});
+		// A workbench renames itself whenever its active editor changes; that
+		// is the Editor's half of the window's name arriving.
+		view.webContents.on("page-title-updated", () => {
+			this.titleChanged();
+		});
 	}
 
 	detach(view: WorkbenchView): void {
@@ -191,6 +224,7 @@ export class ShellWindow {
 			// Not "some other view": nothing is on screen until the selection
 			// says what is, exactly as at startup.
 			this.revealed = undefined;
+			this.titleChanged();
 		}
 		this.layout();
 	}
@@ -218,6 +252,8 @@ export class ShellWindow {
 		if (!this.views.includes(view) || view.isDestroyed()) return;
 		this.revealed = view;
 		this.layout();
+		// A different workbench on screen is a different file in the name.
+		this.titleChanged();
 		// Which workbench is on screen is which theme the shell wears.
 		shellTheme().selectionChanged();
 		this.focusSurface();
@@ -250,6 +286,16 @@ export class ShellWindow {
 	 */
 	focusSurface(): void {
 		if (this.window.isDestroyed()) return;
+		// An open Web Inspector keeps the keyboard. It is a window onto these
+		// same contents, so unlike the Settings window it is not protected by
+		// simply belonging to somebody else — and a rule that quietly pulled
+		// focus back out of it every time a surface was revealed is how a
+		// debugging session becomes impossible to hold.
+		//
+		// Deliberately not a check on whether this window is focused: a reveal
+		// raised by the `devhub` command line happens *before* the window is
+		// brought to the front, and would then never place the keyboard at all.
+		if (this.window.webContents.isDevToolsFocused()) return;
 		// A modal owns the keyboard for as long as it stands; it is on top of
 		// everything this method can see, and taking focus out of it would leave
 		// a dialog on screen that no key reaches.
@@ -258,12 +304,25 @@ export class ShellWindow {
 	}
 
 	/**
-	 * The contents the keyboard belongs to: the workbench that is on screen, or
-	 * the App Shell page — which is where a terminal and an Agent surface live,
-	 * so "no workbench on screen" and "the page has it" are the same fact.
+	 * The contents the keyboard belongs to: the workbench the person is working
+	 * in, or the App Shell page — which is where a terminal and an Agent surface
+	 * live, so "the workbench is not what was selected" and "the page has it" are
+	 * the same fact.
+	 *
+	 * This is *not* "the workbench that is drawn", which is what it used to ask.
+	 * In a split both are drawn — that is what a split is — and the one the
+	 * person selected is the Agent, because a split is only ever entered by
+	 * asking for an Agent beside its editor. Reading visibility gave the
+	 * keyboard to the workbench on every reveal and on every window focus, so
+	 * coming back to DevHub with an Agent open beside its editor put the keys in
+	 * the editor. `ContentSurfaceWire` is the page's answer to which of the two
+	 * it is, and this is the only place that reads that half of it.
 	 */
 	focusTarget(): Electron.WebContents {
-		return this.onScreenView()?.webContents ?? this.window.webContents;
+		const asking = this.askingView();
+		if (asking) return asking.webContents;
+		if (this.contentSurface !== "workbench") return this.window.webContents;
+		return this.liveRevealed()?.webContents ?? this.window.webContents;
 	}
 
 	/** The view on screen, if there is one and it still exists. */
@@ -285,17 +344,27 @@ export class ShellWindow {
 		this.layout();
 	}
 
-	/** The page says whether the workbench view is the Surface on screen. */
-	setNativeSurfaceVisible(visible: boolean): void {
-		if (this.nativeSurfaceVisible === visible) {
+	/** The page says what it has put in the content area. */
+	setContentSurface(surface: ContentSurfaceWire): void {
+		if (this.contentSurface === surface) {
 			return;
 		}
-		this.nativeSurfaceVisible = visible;
+		this.contentSurface = surface;
 		this.layout();
 		// Revealing a surface is a request to type into it. The page focuses
 		// the xterm inside itself; only main can take the keyboard off the
 		// workbench view that had it.
 		this.focusSurface();
+	}
+
+	/** Register the one reader of "the window may need a new name". */
+	onTitleChanged(changed: () => void): void {
+		this.titleChanged = changed;
+	}
+
+	/** What the workbench on screen calls itself, if there is one. */
+	revealedTitle(): string | undefined {
+		return this.revealedView()?.webContents.getTitle();
 	}
 
 	/**
@@ -353,17 +422,27 @@ export class ShellWindow {
 	 * showing a Surface of its own over the same rectangle.
 	 */
 	private onScreenView(): WorkbenchView | undefined {
-		const asking = this.modals.askingSurfaceKey();
-		if (asking !== undefined) {
-			const view = this.views.find(
-				(candidate) =>
-					!candidate.isDestroyed() &&
-					this.surfaceKeyOfView(candidate) === asking,
-			);
-			if (view) return view;
-		}
-		if (!this.nativeSurfaceVisible) return undefined;
+		const asking = this.askingView();
+		if (asking) return asking;
+		if (this.contentSurface === "page") return undefined;
 		return this.liveRevealed();
+	}
+
+	/**
+	 * The workbench that has stopped to ask the person something, if one has.
+	 *
+	 * It outranks both the layout and the selection, and it does so for the same
+	 * reason in both: a question about *that* workbench has to be shown against
+	 * it and answered into it. Every other rule about what is on screen and
+	 * where the keyboard is starts by asking this.
+	 */
+	private askingView(): WorkbenchView | undefined {
+		const asking = this.modals.askingSurfaceKey();
+		if (asking === undefined) return undefined;
+		return this.views.find(
+			(candidate) =>
+				!candidate.isDestroyed() && this.surfaceKeyOfView(candidate) === asking,
+		);
 	}
 
 	layout(): void {

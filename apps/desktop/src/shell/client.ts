@@ -17,13 +17,23 @@ import type {
   ReplayWire,
 } from "../ipc/appShell";
 import type {
+  ContentSurfaceWire,
   DevhubApi,
+  IssueAssignment,
+  IssueClone,
   ModalRequest,
+  RepositoryStatusWire,
   WorkspacePickerCandidate,
   WorkspacePickerEvent,
 } from "../ipc/contract";
 
-export type { WorkspacePickerCandidate, WorkspacePickerEvent };
+export type {
+  IssueAssignment,
+  IssueClone,
+  RepositoryStatusWire,
+  WorkspacePickerCandidate,
+  WorkspacePickerEvent,
+};
 
 export interface AppShellClient {
   getSnapshot(): Promise<AppSnapshot>;
@@ -42,9 +52,20 @@ export interface AppShellClient {
   subscribeWorkspacePicker(
     listener: (event: WorkspacePickerEvent) => void,
   ): () => void;
+  getRepositoryStatus(): Promise<RepositoryStatusWire>;
+  subscribeRepositoryStatus(
+    listener: (status: RepositoryStatusWire) => void,
+  ): () => void;
   startWorkspacePicker(query: string): Promise<string>;
   cancelWorkspacePicker(): Promise<void>;
-  selectWorkspacePicker(path: string): Promise<AppOutcome>;
+  selectWorkspacePicker(path: string, create: boolean): Promise<AppOutcome>;
+  createProject(path: string): Promise<AppOutcome>;
+  cloneProject(url: string, parentDirectory: string): Promise<AppOutcome>;
+  projectDefaultDirectory(): Promise<string>;
+  findIssueClones(issueUrl: string): Promise<readonly IssueClone[]>;
+  cloneRepository(url: string, parentDirectory: string): Promise<string>;
+  listBranches(directory: string): Promise<readonly string[]>;
+  assignIssue(request: IssueAssignment): Promise<AppOutcome>;
   chooseWorkspaceFolder(): Promise<string | undefined>;
   openSettings(): Promise<void>;
   openExternalUrl(url: string): Promise<void>;
@@ -54,7 +75,7 @@ export interface AppShellClient {
     width: number;
     height: number;
   }): Promise<void>;
-  setSurfaceVisible(visible: boolean): Promise<void>;
+  setContentSurface(surface: ContentSurfaceWire): Promise<void>;
   /** Put a modal on the overlay layer; the id is what takes it off again. */
   openModal(request: ModalRequest): Promise<string>;
   closeModal(id: string, response?: number): Promise<void>;
@@ -94,14 +115,26 @@ export function createShellClient(api: DevhubApi = devhub()): AppShellClient {
     subscribeAgentProfiles: (listener) => api.onAgentProfiles(listener),
     subscribeNativeError: (listener) => api.onNativeError(listener),
     subscribeWorkspacePicker: (listener) => api.onWorkspacePicker(listener),
+    getRepositoryStatus: () => api.getRepositoryStatus(),
+    subscribeRepositoryStatus: (listener) => api.onRepositoryStatus(listener),
     startWorkspacePicker: (query) => api.startWorkspacePicker(query),
     cancelWorkspacePicker: () => api.cancelWorkspacePicker(),
-    selectWorkspacePicker: (path) => api.selectWorkspacePicker(path),
+    selectWorkspacePicker: (path, create) =>
+      api.selectWorkspacePicker(path, create),
+    createProject: (path) => api.createProject(path),
+    cloneProject: (url, parentDirectory) =>
+      api.cloneProject(url, parentDirectory),
+    projectDefaultDirectory: () => api.projectDefaultDirectory(),
+    findIssueClones: (issueUrl) => api.findIssueClones(issueUrl),
+    cloneRepository: (url, parentDirectory) =>
+      api.cloneRepository(url, parentDirectory),
+    listBranches: (directory) => api.listBranches(directory),
+    assignIssue: (request) => api.assignIssue(request),
     chooseWorkspaceFolder: () => api.chooseWorkspaceFolder(),
     openSettings: () => api.openSettings(),
     openExternalUrl: (url) => api.openExternalUrl(url),
     setContentRect: (rect) => api.setContentRect(rect),
-    setSurfaceVisible: (visible) => api.setSurfaceVisible(visible),
+    setContentSurface: (surface) => api.setContentSurface(surface),
     openModal: (request) => api.openModal(request),
     closeModal: (id, response) => api.closeModal(id, response),
   };

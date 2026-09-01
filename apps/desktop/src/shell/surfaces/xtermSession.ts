@@ -16,7 +16,7 @@
 
 import { FitAddon } from "@xterm/addon-fit";
 import { WebglAddon } from "@xterm/addon-webgl";
-import { Terminal } from "@xterm/xterm";
+import { Terminal, type ITheme } from "@xterm/xterm";
 import "@xterm/xterm/css/xterm.css";
 import "./xtermSession.css";
 import { devhub } from "../client";
@@ -172,13 +172,51 @@ export interface XtermSession {
   readonly geometry: SurfaceGeometry;
   /** Fit to the host now, and report the result unless the surface is hidden. */
   remeasure(): void;
-  /** Adopt a changed configuration or system appearance, then refit. */
-  applyAppearance(
-    appearance: TerminalAppearance | undefined,
-    palette: TerminalPalette | undefined,
-  ): void;
+  /** Adopt a changed configuration — fonts and metrics — then refit. */
+  applyAppearance(appearance: TerminalAppearance | undefined): void;
+  /**
+   * Adopt the colours in force now: a configured palette, or the ground the
+   * pane is painted when there is none.
+   *
+   * Called for a changed palette *and* for a changed scheme, because with no
+   * configured theme the palette stays undefined while the colours move.
+   */
+  applyTheme(palette: TerminalPalette | undefined): void;
   focus(): void;
   dispose(): void;
+}
+
+/**
+ * The colours to hand xterm, from whichever source is actually in force.
+ *
+ * A configured palette is the answer when there is one. When there is not,
+ * the pane is still painted — `--terminal-background` falls back to the app's
+ * own `--surface`, which follows the scheme — and xterm has to be told what
+ * that colour is rather than left on its built-in black.
+ *
+ * This is not only about how it looks. A program in the pane asks what it is
+ * drawing on with OSC 11, and xterm answers from this theme; tmux forwards the
+ * question out to DevHub and relays the answer back in, so the reply is what a
+ * TUI uses to decide whether it is on a light or a dark terminal. Left
+ * untold, xterm reported black on a light pane and Claude Code chose its dark
+ * colours for a white background. The colour it names has to be the colour it
+ * paints, so both are read from the one place that decides it.
+ */
+function themeInForce(
+  host: HTMLElement,
+  palette: TerminalPalette | undefined,
+): ITheme {
+  if (palette) return xtermTheme(palette);
+  const painted = getComputedStyle(host);
+  // A window that has never had layout can answer with the empty string;
+  // xterm keeps its own default for a colour it is not given, which is the
+  // same place it would have been without this.
+  const background = painted.backgroundColor;
+  const foreground = painted.color;
+  return {
+    ...(background ? { background } : {}),
+    ...(foreground ? { foreground } : {}),
+  };
 }
 
 /**
@@ -200,7 +238,7 @@ export function openXtermSession(
     linkHandler,
     lineHeight: options.appearance?.terminalLineHeight ?? 1.2,
     scrollback: options.scrollback ?? 10_000,
-    theme: options.palette ? xtermTheme(options.palette) : undefined,
+    theme: themeInForce(host, options.palette),
   });
   const fit = new FitAddon();
   terminal.loadAddon(fit);
@@ -220,6 +258,57 @@ export function openXtermSession(
       input.setAttribute("aria-describedby", options.describedBy);
     }
   }
+
+  /**
+   * Leave nothing in the IME's scratch pad once it has been read.
+   *
+   * That textarea is where the IME assembles a composition, and xterm decides
+   * what to send from *where the caret is in it*: at `compositionstart` it
+   * records the length of the value, and when the composition finishes it
+   * sends everything from that offset on. The assumption is that a composition
+   * is appended to the end — true only while nothing else moves the caret.
+   *
+   * Nothing stopped that. xterm sends what a composition produced but does not
+   * empty the textarea, so the text of the last Japanese input stayed in it,
+   * and Cmd+Left is a key xterm has no binding for: it is not turned into
+   * terminal input and its default action is not prevented, so the browser
+   * did what it does to a focused textarea and moved the caret to the front.
+   * The next composition was then inserted at the front, and the offset — the
+   * length of what was left behind — sliced from the wrong place. Typing あ
+   * after 日本語 sent 語: the tail of the previous input, one character for one
+   * character, which is exactly what the pane appeared to garble.
+   *
+   * Clearing it is the general repair rather than a rule about one key. The
+   * scratch pad holds nothing between compositions, so no caret position in it
+   * is meaningful and no later gesture — Cmd+Left, Cmd+A, any of their
+   * siblings — has stale text to make xterm slice from. The clear is deferred
+   * so it lands after xterm's own deferred read of the value, and it is
+   * skipped while a composition is in flight, which is the one time the
+   * content is still being used.
+   */
+  let composing = false;
+  const clearWhenIdle = (): void => {
+    setTimeout(() => {
+      if (composing || disposed || !input) return;
+      input.value = "";
+      input.selectionStart = 0;
+      input.selectionEnd = 0;
+    }, 0);
+  };
+  const onCompositionStart = (): void => {
+    composing = true;
+  };
+  const onCompositionEnd = (): void => {
+    composing = false;
+    clearWhenIdle();
+  };
+  const onInput = (): void => {
+    if (composing) return;
+    clearWhenIdle();
+  };
+  input?.addEventListener("compositionstart", onCompositionStart);
+  input?.addEventListener("compositionend", onCompositionEnd);
+  input?.addEventListener("input", onInput);
   terminal.attachCustomKeyEventHandler(() => true);
 
   let geometry = FALLBACK_GEOMETRY;
@@ -305,7 +394,7 @@ export function openXtermSession(
       return geometry;
     },
     remeasure,
-    applyAppearance(appearance, palette) {
+    applyAppearance(appearance) {
       if (appearance) {
         terminal.options.fontFamily = terminalFontStack(
           appearance.terminalFontFamily,
@@ -313,7 +402,10 @@ export function openXtermSession(
         terminal.options.fontSize = appearance.terminalFontSize;
         terminal.options.lineHeight = appearance.terminalLineHeight;
       }
-      if (palette) terminal.options.theme = xtermTheme(palette);
+      remeasure();
+    },
+    applyTheme(palette) {
+      terminal.options.theme = themeInForce(host, palette);
       remeasure();
     },
     focus() {
@@ -321,6 +413,9 @@ export function openXtermSession(
     },
     dispose() {
       disposed = true;
+      input?.removeEventListener("compositionstart", onCompositionStart);
+      input?.removeEventListener("compositionend", onCompositionEnd);
+      input?.removeEventListener("input", onInput);
       observer?.disconnect();
       if (timer !== undefined) clearTimeout(timer);
       timer = undefined;

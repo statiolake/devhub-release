@@ -1,25 +1,77 @@
 /**
  * Open Quickly, for workspaces.
  *
- * A sheet from the top of the window: a search field, a result list, and
- * nothing else. Typing filters, the arrows move, Return opens, Escape cancels —
- * the same four keys as every other picker on the Mac, so nobody has to reach
- * for the mouse and nobody has to be told.
+ * The control is `Picker`; this is the source behind it. The candidates come
+ * from the sources in `config.toml`, streamed as each one answers, and "Other…"
+ * is the native folder chooser for a folder no source knows about.
  *
- * The results come from the sources in `config.toml`, streamed as each source
- * answers, so a slow one never holds up a fast one. "Other…" is the native
- * folder chooser, for a folder no source knows about.
+ * **What arrives is kept.** A query cannot be answered locally — a source can
+ * only be asked, and a narrower query may reach rows the last one never
+ * returned — so typing re-runs the search. But the rows already on screen are
+ * still true, and clearing them for the length of a round trip is what made the
+ * list blink out on every keystroke. So the pool here only ever grows for as
+ * long as the sheet stands, the sheet filters it locally in the same frame as
+ * the keystroke, and a search that comes back late can only add to it.
  */
 
-import { useCallback, useEffect, useMemo, useRef, useState } from "react";
-import { createPortal } from "react-dom";
-import { isImeComposing } from "../../accessibility/ime";
+import { useCallback, useEffect, useState } from "react";
 import { useAppShell } from "../../useAppShell";
+import { Picker, type PickerItem } from "./Picker";
 import { PathLabel } from "./PathLabel";
+import { CloneProjectSheet, NewProjectSheet } from "./ProjectSheets";
 
 export interface WorkspacePickerProps {
   readonly onDismiss: () => void;
 }
+
+/** A candidate row, and which source in Settings it came from. */
+interface PoolItem extends PickerItem {
+  readonly sourceRank: number;
+  /** The folder is not there yet, and choosing this row makes it. */
+  readonly missing: boolean;
+}
+
+/**
+ * The two rows that are not workspaces.
+ *
+ * A path can never be one of these ids — a candidate's id is its absolute path
+ * — so the answer the picker gives back says which of the three things
+ * happened without anything having to be tagged.
+ */
+const NEW_PROJECT = "devhub:new-project";
+const CLONE_PROJECT = "devhub:clone-project";
+
+function PlusGlyph() {
+  return (
+    <svg viewBox="0 0 16 16" aria-hidden="true" focusable="false">
+      <path d="M8 3.6v8.8M3.6 8h8.8" />
+    </svg>
+  );
+}
+
+function CloneGlyph() {
+  return (
+    <svg viewBox="0 0 16 16" aria-hidden="true" focusable="false">
+      <path d="M5.6 2.6h5.2a1 1 0 0 1 1 1v6.2a1 1 0 0 1-1 1H5.6a1 1 0 0 1-1-1V3.6a1 1 0 0 1 1-1z" />
+      <path d="M3 5.2v7.2a1 1 0 0 0 1 1h5.4" />
+    </svg>
+  );
+}
+
+const ACTIONS: readonly PickerItem[] = [
+  {
+    id: NEW_PROJECT,
+    label: "New Project…",
+    detail: "Create a folder and open it",
+    glyph: <PlusGlyph />,
+  },
+  {
+    id: CLONE_PROJECT,
+    label: "Clone Project…",
+    detail: "Clone a Git repository and open it",
+    glyph: <CloneGlyph />,
+  },
+];
 
 function FolderGlyph() {
   return (
@@ -30,6 +82,10 @@ function FolderGlyph() {
 }
 
 export function WorkspacePicker({ onDismiss }: WorkspacePickerProps) {
+  // What this sheet is at the moment: the list, or one of the two things the
+  // list can start. One state, because they are one modal — the picker is not
+  // still standing behind a form it opened.
+  const [asking, setAsking] = useState<"pick" | "new" | "clone">("pick");
   const {
     pickerCandidates,
     pickerBusy,
@@ -39,47 +95,78 @@ export function WorkspacePicker({ onDismiss }: WorkspacePickerProps) {
     chooseWorkspaceFolder,
     reportFailure,
   } = useAppShell();
-  const [query, setQuery] = useState("");
-  const [active, setActive] = useState(0);
-  const composing = useRef(false);
-  const input = useRef<HTMLInputElement | null>(null);
-  const listRef = useRef<HTMLUListElement | null>(null);
-  const restoreTo = useRef<HTMLElement | null>(null);
 
-  const ranked = useMemo(
-    () => [...pickerCandidates].sort((left, right) => right.score - left.score),
-    [pickerCandidates],
-  );
-
+  /**
+   * Everything any round of this sheet has found, in the order Settings put
+   * its sources in.
+   *
+   * Not derived from `pickerCandidates`, which is one round's answer and is
+   * emptied when the next round starts — the pool only ever grows for as long
+   * as the sheet stands.
+   *
+   * The order is the source's rank and nothing else. Sources run concurrently
+   * in main, so what arrives first is a race between a command that answers in
+   * a millisecond and a directory walk that takes a second, and a list in
+   * arrival order is a list whose top row changes between two identical runs.
+   * Sorting by rank alone — and letting the sort's own stability keep each
+   * source's rows in the order that source produced them — is the whole rule:
+   * the list reads down `workspace_sources` from the top, exactly as it is
+   * written in Settings, and `Picker` then re-ranks it by the query without
+   * disturbing rows the query scores the same.
+   *
+   * A path two sources both name belongs to the earlier one, which is why the
+   * rank is lowered rather than a second row being added.
+   */
+  const [pool, setPool] = useState<readonly PoolItem[]>([]);
   useEffect(() => {
-    restoreTo.current = document.activeElement as HTMLElement | null;
-    input.current?.focus();
-    return () => {
-      const target = restoreTo.current;
-      if (target?.isConnected) target.focus();
-    };
-  }, []);
+    if (pickerCandidates.length === 0) return;
+    setPool((current) => {
+      const byPath = new Map(current.map((item) => [item.id, item]));
+      let changed = false;
+      for (const candidate of pickerCandidates) {
+        const known = byPath.get(candidate.path);
+        if (known === undefined) {
+          byPath.set(candidate.path, {
+            id: candidate.path,
+            label: candidate.label,
+            searchText: candidate.path,
+            detail: candidate.missing ? (
+              // The row is an offer to make it, so it says so where every
+              // other row says where it is. A path that is not there yet,
+              // shown as though it were, is a row that fails when chosen.
+              <>
+                <PathLabel path={candidate.path} /> — not created yet
+              </>
+            ) : (
+              <PathLabel path={candidate.path} />
+            ),
+            glyph: <FolderGlyph />,
+            sourceRank: candidate.sourceRank,
+            missing: candidate.missing,
+          });
+          changed = true;
+        } else if (candidate.sourceRank < known.sourceRank) {
+          byPath.set(candidate.path, {
+            ...known,
+            sourceRank: candidate.sourceRank,
+          });
+          changed = true;
+        }
+      }
+      return changed
+        ? [...byPath.values()].sort(
+            (left, right) => left.sourceRank - right.sourceRank,
+          )
+        : current;
+    });
+  }, [pickerCandidates]);
 
-  // The query is re-run rather than filtered locally: a source can only be
-  // asked, and a narrower query may reach rows the last one never returned.
-  useEffect(() => {
-    const timer = window.setTimeout(() => {
+  const search = useCallback(
+    (query: string) => {
       void cancelWorkspacePicker().then(() => startWorkspacePicker(query));
-    }, 200);
-    return () => {
-      window.clearTimeout(timer);
-    };
-  }, [cancelWorkspacePicker, query, startWorkspacePicker]);
-
-  useEffect(() => {
-    setActive(0);
-  }, [ranked.length]);
-
-  useEffect(() => {
-    listRef.current
-      ?.querySelector('[aria-selected="true"]')
-      ?.scrollIntoView({ block: "nearest" });
-  }, [active]);
+    },
+    [cancelWorkspacePicker, startWorkspacePicker],
+  );
 
   const finish = useCallback(
     (action?: () => Promise<unknown>) => {
@@ -91,160 +178,62 @@ export function WorkspacePicker({ onDismiss }: WorkspacePickerProps) {
     [cancelWorkspacePicker, onDismiss, reportFailure],
   );
 
-  const open = useCallback(
-    (path: string) => {
-      finish(() => selectWorkspacePicker(path));
+  // Leaving the list for a form ends the search behind it: nothing is going to
+  // read its results, and a source left running would answer into nowhere.
+  const ask = useCallback(
+    (next: "new" | "clone") => {
+      void cancelWorkspacePicker().catch(reportFailure);
+      setAsking(next);
     },
-    [finish, selectWorkspacePicker],
+    [cancelWorkspacePicker, reportFailure],
   );
 
-  const onKeyDown = (event: React.KeyboardEvent) => {
-    if (isImeComposing(event.nativeEvent, composing.current)) {
-      if (event.key === "Enter" || event.key === "Escape") {
-        event.preventDefault();
-        event.stopPropagation();
-      }
-      return;
-    }
-    if (event.key === "Escape") {
-      event.preventDefault();
-      finish();
-      return;
-    }
-    if (event.key === "ArrowDown" || event.key === "ArrowUp") {
-      event.preventDefault();
-      if (ranked.length === 0) return;
-      const delta = event.key === "ArrowDown" ? 1 : -1;
-      setActive((current) => (current + delta + ranked.length) % ranked.length);
-      return;
-    }
-    if (event.key === "Enter") {
-      event.preventDefault();
-      const candidate = ranked[active];
-      if (candidate) open(candidate.path);
-    }
-  };
+  if (asking === "new") return <NewProjectSheet onDismiss={onDismiss} />;
+  if (asking === "clone") return <CloneProjectSheet onDismiss={onDismiss} />;
 
-  return createPortal(
-    <div
-      className="mac-scrim mac"
-      role="presentation"
-      onMouseDown={(event) => {
-        if (event.target === event.currentTarget) finish();
+  return (
+    <Picker
+      title="Open Workspace"
+      placeholder="Open Workspace"
+      items={pool}
+      pinned={ACTIONS}
+      busy={pickerBusy}
+      emptyNoMatch="No workspaces match."
+      emptyNoItems="No workspaces found in the configured sources."
+      onQueryChange={search}
+      // A workspace is a workbench and nothing else, so there is nothing for
+      // the split modifier to mean here: both ways of choosing open it.
+      onChoose={(choice) => {
+        if (choice.id === NEW_PROJECT) {
+          ask("new");
+          return;
+        }
+        if (choice.id === CLONE_PROJECT) {
+          ask("clone");
+          return;
+        }
+        // Only a row that said it is missing may make a folder, and the row
+        // said it because the source it came from said so. Nothing here
+        // decides it, and nothing here looks at the disk to second-guess it.
+        const chosen = pool.find((item) => item.id === choice.id);
+        finish(() =>
+          selectWorkspacePicker(choice.id, chosen?.missing ?? false),
+        );
       }}
-    >
-      <section
-        className="mac-sheet picker"
-        role="dialog"
-        aria-modal="true"
-        aria-label="Open workspace"
-        onKeyDown={onKeyDown}
-      >
-        <div className="picker-search">
-          <svg
-            className="picker-search-glyph"
-            viewBox="0 0 16 16"
-            aria-hidden="true"
-            focusable="false"
-          >
-            <circle cx="7" cy="7" r="4.2" />
-            <path d="M10.2 10.2 13.4 13.4" />
-          </svg>
-          <input
-            ref={input}
-            className="picker-input"
-            type="text"
-            aria-label="Search workspaces"
-            placeholder="Open Workspace"
-            value={query}
-            onCompositionStart={() => {
-              composing.current = true;
-            }}
-            onCompositionEnd={() => {
-              composing.current = false;
-            }}
-            onChange={(event) => {
-              setQuery(event.target.value);
-            }}
-          />
-          {pickerBusy ? (
-            <span
-              className="mac-spinner"
-              aria-label="Searching"
-              role="status"
-            />
-          ) : null}
-        </div>
-
-        {ranked.length > 0 ? (
-          <ul
-            className="mac-list picker-results"
-            role="listbox"
-            aria-label="Workspaces"
-            ref={listRef}
-          >
-            {ranked.map((candidate, index) => (
-              <li key={`${candidate.operationId}:${candidate.path}`}>
-                <button
-                  type="button"
-                  role="option"
-                  aria-selected={index === active}
-                  className="mac-list-row"
-                  onMouseEnter={() => {
-                    setActive(index);
-                  }}
-                  onClick={() => {
-                    open(candidate.path);
-                  }}
-                >
-                  <span className="mac-list-glyph">
-                    <FolderGlyph />
-                  </span>
-                  <span className="mac-list-text">
-                    <span className="mac-list-title">{candidate.label}</span>
-                    <span className="mac-list-subtitle mac-caption">
-                      <PathLabel path={candidate.path} />
-                    </span>
-                  </span>
-                </button>
-              </li>
-            ))}
-          </ul>
-        ) : (
-          <p className="picker-empty mac-caption" role="status">
-            {pickerBusy
-              ? "Searching the folders in your configuration…"
-              : query.length > 0
-                ? "No workspaces match."
-                : "No workspaces found in the configured sources."}
-          </p>
-        )}
-
-        <footer className="picker-footer">
-          <button
-            type="button"
-            className="mac-button plain"
-            onClick={() => {
-              finish(async () => {
-                const path = await chooseWorkspaceFolder();
-                if (path) await selectWorkspacePicker(path);
-              });
-            }}
-          >
-            Other…
-          </button>
-          <button
-            type="button"
-            className="mac-button"
-            onClick={() => {
-              finish();
-            }}
-          >
-            Cancel
-          </button>
-        </footer>
-      </section>
-    </div>,
-    document.body,
+      onCancel={() => {
+        finish();
+      }}
+      extraAction={{
+        label: "Other…",
+        run: () => {
+          finish(async () => {
+            const path = await chooseWorkspaceFolder();
+            // A folder the person picked in the native chooser is one that
+            // exists; there is nothing to make.
+            if (path) await selectWorkspacePicker(path, false);
+          });
+        },
+      }}
+    />
   );
 }

@@ -11,6 +11,8 @@
  * wire without a conversion step.
  */
 
+import type { IssueReference } from "./github.js";
+
 export enum DomainErrorCode {
   InvalidId = "INVALID_ID",
   InvalidPath = "INVALID_PATH",
@@ -425,6 +427,15 @@ export interface AgentObservation {
   readonly agentId: AgentId;
   readonly status: AgentStatus;
   readonly runtimeHealth: RuntimeHealth;
+  /**
+   * What the Agent says it is doing, or nothing if it has not said.
+   *
+   * A reading, exactly like `status`: the round that took it carries it, and a
+   * round that could not read the Agent's pane repeats the last one rather
+   * than clearing it. `main/agent/activity.ts` decides what counts as having
+   * said something.
+   */
+  readonly activity: string | undefined;
 }
 
 /**
@@ -468,6 +479,16 @@ export function agentRestoreRecord(
 /** Agent resource owned by exactly one Workspace. */
 export class Agent {
   private nameOverride: string | undefined;
+  /**
+   * What this Agent last said it was doing.
+   *
+   * Deliberately not part of `AgentRestoreRecord`. It is a reading of a pane
+   * that is being taken again 300ms from now, so a value restored from disk
+   * would be a sentence the Agent said before DevHub last closed, shown as
+   * though it had just said it. The row is wordless until the reconciler reads
+   * one, which is the same thing `status` does with `unknown`.
+   */
+  private activityValue: string | undefined;
 
   private constructor(
     readonly id: AgentId,
@@ -529,7 +550,7 @@ export class Agent {
   }
 
   clone(): Agent {
-    return new Agent(
+    const copy = new Agent(
       this.id,
       this.workspaceId,
       this.profile,
@@ -540,6 +561,8 @@ export class Agent {
       this.controlStateValue,
       this.unreadValue,
     );
+    copy.activityValue = this.activityValue;
+    return copy;
   }
 
   get displayName(): string {
@@ -554,6 +577,11 @@ export class Agent {
 
   get status(): AgentStatus {
     return this.statusValue;
+  }
+
+  /** What the Agent says it is doing, in its own words, or nothing. */
+  get activity(): string | undefined {
+    return this.activityValue;
   }
 
   get runtimeHealth(): RuntimeHealth {
@@ -606,6 +634,14 @@ export class Agent {
       return false;
     }
     this.statusValue = status;
+    return true;
+  }
+
+  setActivity(activity: string | undefined): boolean {
+    if (this.activityValue === activity) {
+      return false;
+    }
+    this.activityValue = activity;
     return true;
   }
 
@@ -755,6 +791,18 @@ function sameWorkspaceState(
  * A Workspace is an open context rooted at one canonical folder. Repository
  * identity is optional and never replaces Workspace identity.
  */
+function sameIssue(
+  left: IssueReference | undefined,
+  right: IssueReference | undefined,
+): boolean {
+  if (!left || !right) return left === right;
+  return (
+    left.owner === right.owner &&
+    left.repository === right.repository &&
+    left.number === right.number
+  );
+}
+
 export class Workspace {
   private readonly agentList: Agent[] = [];
 
@@ -764,6 +812,16 @@ export class Workspace {
     private selectedPathValue: DisplayPath,
     private repositoryIdValue: RepositoryId | undefined = undefined,
     private stateValue: WorkspaceState = AVAILABLE,
+    /**
+     * The Issue this workspace was started for, when DevHub started it.
+     *
+     * Written down at the moment the person assigned the Issue, because a
+     * record is the only thing that stays true: the branch name convention
+     * that would let it be guessed can be renamed, and a worktree can outlive
+     * whatever it was originally about. The convention is still read, but only
+     * where there is no record — for a branch made outside DevHub.
+     */
+    private issueValue: IssueReference | undefined = undefined,
   ) {}
 
   clone(): Workspace {
@@ -773,6 +831,7 @@ export class Workspace {
       this.selectedPathValue,
       this.repositoryIdValue,
       this.stateValue,
+      this.issueValue,
     );
     for (const agent of this.agentList) {
       copy.agentList.push(agent.clone());
@@ -802,6 +861,16 @@ export class Workspace {
 
   get canCreateAgent(): boolean {
     return isWorkspaceAvailable(this.stateValue);
+  }
+
+  get issue(): IssueReference | undefined {
+    return this.issueValue;
+  }
+
+  setIssue(next: IssueReference | undefined): boolean {
+    if (sameIssue(this.issueValue, next)) return false;
+    this.issueValue = next;
+    return true;
   }
 
   setRepositoryId(next: RepositoryId | undefined): boolean {
@@ -982,12 +1051,34 @@ export function surfaceKeyName(key: SurfaceKey): string {
  */
 export type SurfaceLayout =
   | { readonly kind: "workbench"; readonly editor: SurfaceKey }
+  | { readonly kind: "agent"; readonly agent: SurfaceKey }
   | {
       readonly kind: "split";
       readonly editor: SurfaceKey;
       readonly agent: SurfaceKey;
     }
   | { readonly kind: "unavailable" };
+
+/**
+ * How much of the content area the thing you selected takes.
+ *
+ * Selecting an Agent used to mean one arrangement — the workbench, with the
+ * Agent's pane beside it — so the layout could be read off the context alone.
+ * It cannot any more: the same Agent is either the whole content area or half
+ * of it, and which one is what the person asked for when they selected it.
+ * Plain click, Return: `full`. Command-click, Command-Return: `beside`.
+ *
+ * It is a property of the *selection*, not of the Agent. Opening an Agent
+ * beside the workbench and later opening the same Agent on its own are two
+ * selections of one Agent, so nothing about the Agent itself changes and
+ * nothing has to be stored on it or remembered between launches.
+ *
+ * Only an Agent has two answers. A Workspace *is* its workbench, full width,
+ * and Scratch is the same — so `full` is the only presentation a non-Agent
+ * selection is ever recorded with, which `AppModel.selectContext` enforces
+ * rather than leaving a second value lying around that nothing reads.
+ */
+export type SurfacePresentation = "full" | "beside";
 
 /** One input to the consolidated Workspace close inspection. */
 export type ResourceInspection =

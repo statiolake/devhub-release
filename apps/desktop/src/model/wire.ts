@@ -7,6 +7,7 @@
  * contract has exactly one place to be wrong.
  */
 
+import { issueUrl } from "./github.js";
 import {
   agentId as parseAgentId,
   agentProfileId as parseAgentProfileId,
@@ -18,6 +19,7 @@ import {
   type CloseInspectionProjection,
   type ResourceInspection,
   type SurfaceLayout,
+  type SurfacePresentation,
 } from "./domain.js";
 import type {
   AgentSnapshot,
@@ -187,10 +189,24 @@ export function unavailableAgentProfiles(
   };
 }
 
+/**
+ * The gesture, as the model's presentation.
+ *
+ * The page speaks of a modifier — did they hold Command? — and the model
+ * speaks of how much of the content area the thing takes. Absent is the plain
+ * gesture, so a page that says nothing gets the arrangement a plain click
+ * means, and this is the only place the two vocabularies touch.
+ */
+function presentationFrom(split: boolean | undefined): SurfacePresentation {
+  return split === true ? "beside" : "full";
+}
+
 function layoutWire(layout: SurfaceLayout): LayoutWire {
   switch (layout.kind) {
     case "workbench":
       return { kind: "workbench", editorKey: surfaceKeyName(layout.editor) };
+    case "agent":
+      return { kind: "agent", agentKey: surfaceKeyName(layout.agent) };
     case "split":
       return {
         kind: "split",
@@ -246,6 +262,7 @@ function agentWire(agent: AgentSnapshot): AgentWire {
     runtimeHealth: agent.runtimeHealth,
     controlState: agent.controlState.kind,
     unread: agent.unread,
+    activity: agent.activity,
   };
 }
 
@@ -272,6 +289,7 @@ export function snapshotWire(
     label: workspace.label,
     root: workspace.root,
     selectedPath: workspace.selectedPath,
+    issueUrl: workspace.issue ? issueUrl(workspace.issue) : undefined,
     state: workspaceStateName(workspace.state),
     stateDiagnostic: workspaceStateDiagnostic(workspace.state),
     agents: workspace.agents.map(agentWire),
@@ -282,7 +300,10 @@ export function snapshotWire(
     revision: snapshot.revision,
     readiness,
     editorHost: editorHostWire(snapshot.editorHost),
-    selection: { context: contextWire(snapshot.selection.context) },
+    selection: {
+      context: contextWire(snapshot.selection.context),
+      presentation: snapshot.selection.presentation,
+    },
     layout: layoutWire(snapshot.layout),
     workspaces,
     sidebar: { width: snapshot.sidebar.width },
@@ -547,7 +568,12 @@ export function errorWire(error: unknown): AppErrorWire {
     default:
       code = "invalid_intent";
   }
-  return errorWireAt(code);
+  // The failing side's own words, when it had any. The summary stays the
+  // sentence chosen for the code, so the same failure reads the same way
+  // wherever it is drawn; the detail is what makes *this* one actionable.
+  return error.detail === undefined
+    ? errorWireAt(code)
+    : withDetail(errorWireAt(code), error.detail);
 }
 
 /** A wire intent that carries no valid domain command. */
@@ -585,9 +611,17 @@ export function intentFromWire(wire: AppIntentWire): UserIntent {
   switch (wire.type) {
     case "select_context": {
       const context = wire.context;
+      // The wire says which gesture was used; the model says what the layout
+      // is. The two words meet here, once, and `split` is absent for every
+      // plain click and every plain Return.
+      const presentation = presentationFrom(wire.split);
       switch (context.kind) {
         case "global":
-          return { type: "select_context", context: { kind: "global" } };
+          return {
+            type: "select_context",
+            context: { kind: "global" },
+            presentation,
+          };
         case "workspace":
           return {
             type: "select_context",
@@ -597,6 +631,7 @@ export function intentFromWire(wire: AppIntentWire): UserIntent {
                 parseWorkspaceId(context.workspaceId),
               ),
             },
+            presentation,
           };
         case "agent":
           return {
@@ -605,6 +640,7 @@ export function intentFromWire(wire: AppIntentWire): UserIntent {
               kind: "agent",
               agentId: tryParse(() => parseAgentId(context.agentId)),
             },
+            presentation,
           };
       }
       break;
@@ -664,6 +700,7 @@ export function intentFromWire(wire: AppIntentWire): UserIntent {
         type: "create_agent",
         workspaceId: tryParse(() => parseWorkspaceId(wire.workspaceId)),
         profileId: tryParse(() => parseAgentProfileId(wire.profileId)),
+        presentation: presentationFrom(wire.split),
       };
     case "rename_agent": {
       const displayName = wire.displayName;

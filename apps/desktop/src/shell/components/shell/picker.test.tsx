@@ -1,0 +1,245 @@
+// @vitest-environment jsdom
+
+/**
+ * The one picker, at the three points it used to go wrong.
+ *
+ * 1. **Return and Command-Return are different answers.** The modifier is what
+ *    a caller reads to know whether the person asked for the thing beside its
+ *    editor or on its own, so a picker that dropped it would silently make one
+ *    of the two impossible.
+ * 2. **The list does not blank.** Filtering is local, so a keystroke narrows
+ *    what is already there in the same frame; a source still answering can only
+ *    add. The old picker cleared its rows and re-asked, and the list vanished
+ *    for a round trip on every key.
+ * 3. **The field keeps the keyboard.** Clicking a row must not move focus onto
+ *    it, or the sheet stops answering Return with no way back but the mouse.
+ */
+
+import "@testing-library/jest-dom/vitest";
+import { cleanup, fireEvent, render, screen } from "@testing-library/react";
+import { afterEach, describe, expect, it, vi } from "vitest";
+import { Picker, type PickerItem } from "./Picker";
+
+const ITEMS: readonly PickerItem[] = [
+  { id: "claude", label: "Claude", searchText: "Claude claude" },
+  { id: "codex", label: "Codex", searchText: "Codex codex" },
+];
+
+function renderPicker(overrides: Partial<React.ComponentProps<typeof Picker>>) {
+  const onChoose = vi.fn();
+  const onCancel = vi.fn();
+  render(
+    <Picker
+      title="New Agent"
+      placeholder="New Agent"
+      items={ITEMS}
+      emptyNoMatch="No agent profiles match."
+      emptyNoItems="No agent profiles are enabled."
+      onChoose={onChoose}
+      onCancel={onCancel}
+      {...overrides}
+    />,
+  );
+  return { onChoose, onCancel };
+}
+
+// jsdom implements no layout, so it has no `scrollIntoView`. Keeping the row
+// in view is real behaviour of the picker and stays in the component; here it
+// is the environment that is missing, and it is filled in rather than guarded
+// against in the code that ships.
+Element.prototype.scrollIntoView = vi.fn();
+
+afterEach(cleanup);
+
+describe("the picker", () => {
+  it("reports a plain Return as a plain choice", () => {
+    const { onChoose } = renderPicker({});
+    fireEvent.keyDown(screen.getByRole("dialog"), { key: "Enter" });
+    expect(onChoose).toHaveBeenCalledWith({
+      id: "claude",
+      split: false,
+      query: "",
+    });
+  });
+
+  it("reports Command-Return as the split choice", () => {
+    const { onChoose } = renderPicker({});
+    fireEvent.keyDown(screen.getByRole("dialog"), {
+      key: "Enter",
+      metaKey: true,
+    });
+    expect(onChoose).toHaveBeenCalledWith({
+      id: "claude",
+      split: true,
+      query: "",
+    });
+  });
+
+  it("carries the modifier from a click too", () => {
+    const { onChoose } = renderPicker({});
+    fireEvent.click(screen.getByRole("option", { name: /Codex/ }), {
+      metaKey: true,
+    });
+    expect(onChoose).toHaveBeenCalledWith({
+      id: "codex",
+      split: true,
+      query: "",
+    });
+  });
+
+  it("filters what it was given without asking anyone", () => {
+    renderPicker({});
+    fireEvent.change(screen.getByRole("textbox"), {
+      target: { value: "cod" },
+    });
+    expect(screen.getAllByRole("option")).toHaveLength(1);
+    expect(screen.getByRole("option")).toHaveTextContent("Codex");
+  });
+
+  it("keeps the rows it has while the source is asked again", () => {
+    const onQueryChange = vi.fn();
+    renderPicker({ onQueryChange });
+    // The first query goes out at once — the sheet is empty until it answers.
+    expect(onQueryChange).toHaveBeenCalledWith("");
+    fireEvent.change(screen.getByRole("textbox"), { target: { value: "c" } });
+    // Both still match "c", and neither waited for the source to answer.
+    expect(screen.getAllByRole("option")).toHaveLength(2);
+  });
+
+  it("says nothing matches rather than showing an empty list", () => {
+    renderPicker({});
+    fireEvent.change(screen.getByRole("textbox"), { target: { value: "zzz" } });
+    expect(screen.queryAllByRole("option")).toHaveLength(0);
+    expect(screen.getByRole("status")).toHaveTextContent(
+      "No agent profiles match.",
+    );
+  });
+
+  it("leaves the keyboard in the field when a row is clicked", () => {
+    renderPicker({});
+    const field = screen.getByRole("textbox");
+    expect(document.activeElement).toBe(field);
+    fireEvent.mouseDown(screen.getByRole("option", { name: /Codex/ }));
+    expect(document.activeElement).toBe(field);
+  });
+
+  it("takes the keyboard back when it is typed into", () => {
+    renderPicker({});
+    const field = screen.getByRole("textbox");
+    const thief = document.createElement("input");
+    document.body.append(thief);
+    thief.focus();
+    expect(document.activeElement).toBe(thief);
+    fireEvent.keyDown(screen.getByRole("dialog"), { key: "a" });
+    expect(document.activeElement).toBe(field);
+    thief.remove();
+  });
+
+  it("does not fight another window for the keyboard", () => {
+    renderPicker({});
+    // Focus that left the page is somewhere the person put it — DevTools, the
+    // Settings window. The sheet must not snatch it back when the page is
+    // focused again, or those windows cannot be used at all while it is up.
+    const elsewhere = document.createElement("input");
+    document.body.append(elsewhere);
+    elsewhere.focus();
+    fireEvent.focus(window);
+    expect(document.activeElement).toBe(elsewhere);
+    elsewhere.remove();
+  });
+
+  it("puts pinned entries first while nothing is typed", () => {
+    renderPicker({ pinned: [{ id: "new", label: "New Project…" }] });
+    expect(screen.getAllByRole("option").map((row) => row.textContent)).toEqual(
+      ["New Project…", "Claude", "Codex"],
+    );
+  });
+
+  it("puts them last once something is, and keeps them there", () => {
+    renderPicker({ pinned: [{ id: "new", label: "New Project…" }] });
+    fireEvent.change(screen.getByRole("textbox"), { target: { value: "cod" } });
+    expect(screen.getAllByRole("option").map((row) => row.textContent)).toEqual(
+      ["Codex", "New Project…"],
+    );
+  });
+
+  it("keeps a pinned entry when nothing matches at all", () => {
+    // The person who typed the name of a project that does not exist yet is
+    // exactly the person who wants to create it, so this is the state the
+    // entry matters most in.
+    renderPicker({ pinned: [{ id: "new", label: "New Project…" }] });
+    fireEvent.change(screen.getByRole("textbox"), { target: { value: "zzz" } });
+    expect(screen.getAllByRole("option").map((row) => row.textContent)).toEqual(
+      ["New Project…"],
+    );
+    expect(screen.getByText("No agent profiles match.")).toBeInTheDocument();
+  });
+
+  it("reports a pinned entry by its own id", () => {
+    const { onChoose } = renderPicker({
+      pinned: [{ id: "new", label: "New Project…" }],
+    });
+    fireEvent.keyDown(screen.getByRole("dialog"), { key: "Enter" });
+    expect(onChoose).toHaveBeenCalledWith({
+      id: "new",
+      split: false,
+      query: "",
+    });
+  });
+
+  it("starts on a value the caller supplied, with the caret after it", () => {
+    // A branch name that is going to begin `feature/128-` however it ends: the
+    // person types the rest, and a caret at the start would have them typing
+    // the prefix again in the middle of their own words.
+    renderPicker({ initialQuery: "feature/128-" });
+    const field = screen.getByRole("textbox") as HTMLInputElement;
+    expect(field.value).toBe("feature/128-");
+    expect(field.selectionStart).toBe("feature/128-".length);
+  });
+
+  it("reports what was typed along with the row", () => {
+    // The whole point of a "New Branch…" row: the answer is the typing, and
+    // the caller reads it from the choice rather than from a second copy of
+    // the field it does not own.
+    const { onChoose } = renderPicker({
+      pinned: [{ id: "new", label: "New Branch…" }],
+    });
+    fireEvent.change(screen.getByRole("textbox"), {
+      target: { value: "feature/128-tidy" },
+    });
+    fireEvent.click(screen.getByRole("option", { name: /New Branch/ }));
+    expect(onChoose).toHaveBeenCalledWith({
+      id: "new",
+      split: false,
+      query: "feature/128-tidy",
+    });
+  });
+
+  it("keeps the caller's order among rows the query cannot tell apart", () => {
+    // The caller's order is an arrangement — for workspaces it is
+    // `workspace_sources` read from the top — so rows the scorer gives the same
+    // value to must come out in the order they went in, whatever that order was
+    // and however many keystrokes have been typed over them.
+    const ordered: readonly PickerItem[] = [
+      { id: "daily", label: "0901", searchText: "/daily/2026/0901" },
+      { id: "devhub", label: "devhub", searchText: "/code/devhub" },
+      { id: "widget", label: "widget", searchText: "/code/widget" },
+    ];
+    renderPicker({ items: ordered });
+    const shown = () =>
+      screen.getAllByRole("option").map((row) => row.textContent);
+
+    expect(shown()).toEqual(["0901", "devhub", "widget"]);
+
+    // "d" is a subsequence of all three and in the last component of two, so
+    // the scorer separates those two from the first and orders neither pair.
+    fireEvent.change(screen.getByRole("textbox"), { target: { value: "d" } });
+    expect(shown()).toEqual(["devhub", "widget", "0901"]);
+  });
+
+  it("cancels on Escape", () => {
+    const { onCancel } = renderPicker({});
+    fireEvent.keyDown(screen.getByRole("dialog"), { key: "Escape" });
+    expect(onCancel).toHaveBeenCalled();
+  });
+});

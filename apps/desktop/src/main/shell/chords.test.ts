@@ -9,6 +9,7 @@ import type {
 
 function agent(id: string, workspaceId: string, ordinal: number): AgentWire {
 	return {
+		activity: undefined,
 		controlState: "running",
 		displayName: id,
 		id,
@@ -46,7 +47,7 @@ function snapshotOf({
 		readiness: "ready",
 		revision: 1,
 		schemaVersion: 1,
-		selection: { context },
+		selection: { context, presentation: "full" },
 		sidebar: { width: 248 },
 		splitRatio: 0.55,
 		workspaces,

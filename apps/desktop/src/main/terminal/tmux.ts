@@ -194,6 +194,27 @@ export interface TargetIdentity {
 	readonly agentId: string;
 }
 
+/**
+ * The tmux options a session carries because of what it is.
+ *
+ * An Agent session is not a tmux the user drives. Nothing in it switches
+ * windows, and its single pane is the Agent's own process, so tmux's status
+ * bar is a row of chrome for controls that do not apply — and a row the pane
+ * does not get to draw in. It is turned off, and DevHub says so both when it
+ * creates the session and every time it proves it still owns it, so a session
+ * created by an older build is corrected the next time it is opened.
+ *
+ * Every other session — a workspace's integrated terminal, Scratch — *is* the
+ * user's tmux: they may split it, switch windows, and want the bar that says
+ * where they are. DevHub declares nothing about those, so whatever the user's
+ * own config asked for is what they get.
+ */
+function sessionOptions(
+	context: string,
+): readonly (readonly [string, string])[] {
+	return context === AGENT_CONTEXT ? [["status", "off"]] : [];
+}
+
 /** An Agent session's name is its id, so it is findable after a restart. */
 export function agentSessionName(agentId: string): string {
 	return `ag-${agentId}`;
@@ -208,6 +229,32 @@ export function isWorkspaceSessionName(name: string, root: string): boolean {
 	return (
 		name === `ws-${digest.slice(0, 20)}` || name === `ws-${digest.slice(0, 32)}`
 	);
+}
+
+/**
+ * The agent-id marker, as the rest of this file compares it.
+ *
+ * `@devhub-agent-id` joined the marker tuple after the other three, and tmux
+ * has no way to say "this option was written as empty" — an unset option and
+ * an empty one read back the same. So a session DevHub itself created before
+ * the marker existed carries `@devhub-context`, `@devhub-workspace-id` and
+ * `@devhub-root` exactly, and nothing here. That session is DevHub's own, on
+ * DevHub's own socket, under DevHub's own server protocol marker; it is not a
+ * foreign resource, and the fact it states about agents is the one `none`
+ * states.
+ *
+ * Reading it that way *here* is deliberate. This is the boundary where a
+ * session's markers become the tuple every comparison above uses, so the
+ * older spelling is decoded once and `isMarked` and `sessionMatches` stay
+ * exact matches on a canonical tuple — rather than each of them growing an
+ * "unless it is missing" branch that the next comparison would forget.
+ *
+ * The absence is not read as permission for anything: an Agent session still
+ * has to carry a real id, and `none` is not one, so an agent-context session
+ * with no marker stays unowned exactly as before.
+ */
+function agentIdMarker(raw: string | undefined): string {
+	return raw === undefined ? NO_AGENT : raw;
 }
 
 export function isRootMetadata(value: string): boolean {
@@ -801,8 +848,12 @@ export class TmuxTerminalRuntime {
 			(session) => session.name === identity.sessionName,
 		);
 		if (existing) {
-			if (sessionMatches(existing, identity)) return;
-			throw portFailure("conflict");
+			if (!sessionMatches(existing, identity)) throw portFailure("conflict");
+			// The session is proven DevHub's, so its options are DevHub's to
+			// state. Re-stating them here is what migrates a session created by
+			// an older build, and it runs on the same path every open takes.
+			await this.applySessionOptions(socket, identity, cancel, deadline);
+			return;
 		}
 		if (target.kind === "agent") throw portFailure("conflict");
 		await this.createSession(
@@ -1237,49 +1288,6 @@ export class TmuxTerminalRuntime {
 	}
 
 	/**
-	 * tmux keeps a detached session's window at its previous dimensions even
-	 * after an attached client reports a new size. Resize the exact marked
-	 * target too, so the interactive pane — not only the client PTY — observes
-	 * the request.
-	 */
-	async resizeOwnedWindow(
-		target: TerminalTarget,
-		size: { readonly cols: number; readonly rows: number },
-		cancel: CancellationToken,
-	): Promise<void> {
-		const socket = this.socket();
-		const deadline = OperationDeadline.in(this.timeoutMs);
-		await this.ensureVersion(socket, cancel, deadline);
-		if ((await this.markerState(socket, cancel, deadline)) !== "owned") {
-			throw portFailure("conflict");
-		}
-		const sessions = await this.listSessions(socket, cancel, deadline);
-		const identity = this.targetIdentity(target, sessions);
-		const exact = sessions.find(
-			(session) =>
-				session.name === identity.sessionName &&
-				sessionMatches(session, identity),
-		);
-		if (!exact) throw portFailure("conflict");
-		const output = await this.runTmux(
-			socket,
-			[
-				"resize-window",
-				"-t",
-				exact.name,
-				"-x",
-				String(size.cols),
-				"-y",
-				String(size.rows),
-			],
-			identity.root,
-			cancel,
-			deadline,
-		);
-		if (!output.success) throw portFailure("failed");
-	}
-
-	/**
 	 * Bring the socket up, and do it once at a time.
 	 *
 	 * Attaching takes a *shared* permit, because two surfaces attaching at once
@@ -1492,6 +1500,33 @@ export class TmuxTerminalRuntime {
 		throw portFailure("conflict");
 	}
 
+	/** State a marked session's own options on a session already proven owned. */
+	private async applySessionOptions(
+		socket: SocketName,
+		identity: TargetIdentity,
+		cancel: CancellationToken,
+		deadline: OperationDeadline,
+	): Promise<void> {
+		const options = sessionOptions(identity.context);
+		if (options.length === 0) return;
+		const args = options.flatMap(([option, value], index) => [
+			...(index === 0 ? [] : [";"]),
+			"set-option",
+			"-t",
+			identity.sessionName,
+			option,
+			value,
+		]);
+		const output = await this.runTmux(
+			socket,
+			args,
+			this.contextHome,
+			cancel,
+			deadline,
+		);
+		if (!output.success) throw portFailure("failed");
+	}
+
 	private async createSession(
 		socket: SocketName,
 		spec: SessionSpec,
@@ -1551,6 +1586,16 @@ export class TmuxTerminalRuntime {
 			spec.name,
 			AGENT_ID_OPTION,
 			spec.agentId,
+			// The session's own options join the same sequence, so a session is
+			// never observed owned but not yet configured.
+			...sessionOptions(spec.context).flatMap(([option, value]) => [
+				";",
+				"set-option",
+				"-t",
+				spec.name,
+				option,
+				value,
+			]),
 		];
 		// The last read before creating a session. The earlier check protects
 		// path validation; this one keeps a server that changed marker state
@@ -1615,12 +1660,14 @@ export class TmuxTerminalRuntime {
 					cancel,
 					deadline,
 				),
-				agentId: await this.showOption(
-					socket,
-					name,
-					AGENT_ID_OPTION,
-					cancel,
-					deadline,
+				agentId: agentIdMarker(
+					await this.showOption(
+						socket,
+						name,
+						AGENT_ID_OPTION,
+						cancel,
+						deadline,
+					),
 				),
 			});
 		}

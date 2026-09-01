@@ -24,6 +24,101 @@ import type {
 	ReplayWire,
 } from "./appShell.js";
 
+/** One clone of the repository an Issue lives in. */
+export interface IssueClone {
+	readonly path: string;
+	/** What is checked out there, so two worktrees can be told apart. */
+	readonly branch?: string;
+	/** The repository itself, rather than one of its worktrees. */
+	readonly isMainWorktree: boolean;
+}
+
+/** Everything the Issue flow asked, once it has all the answers. */
+export interface IssueAssignment {
+	readonly issueUrl: string;
+	/** The clone to work in. */
+	readonly directory: string;
+	/**
+	 * The branch to make a worktree for. Absent means the person chose to work
+	 * in the clone itself, which is a workspace they may already have open.
+	 */
+	readonly branch?: string;
+	readonly profileId: string;
+	/** The agent beside the editor rather than over it — ⌘Return, as ever. */
+	readonly split: boolean;
+	/**
+	 * Start the branch from the `origin` already on disk, the fetch having
+	 * failed and the person having been asked and said to go on.
+	 *
+	 * Absent means no, which is what every first attempt sends: a stale base is
+	 * only ever used deliberately.
+	 */
+	readonly allowStaleBase?: boolean;
+}
+
+/**
+ * What one workspace is working on: the branch, and the Issue it is about.
+ *
+ * A separate projection from the snapshot, on its own clock, because it is the
+ * only thing in the window that is *observed* rather than decided — a branch
+ * changes because somebody ran git, and an Issue closes because somebody
+ * clicked a button on another continent. Folding it into the snapshot would
+ * make every poll a revision of the whole application state.
+ */
+export interface WorkspaceRepositoryWire {
+	readonly workspaceId: string;
+	/** What is checked out, or nothing when the workspace is not a repository. */
+	readonly branch?: string;
+	readonly issue?: {
+		readonly url: string;
+		readonly number: number;
+		readonly title: string;
+		readonly state: "open" | "closed";
+	};
+	/** The open pull request whose body says it closes that Issue. */
+	readonly pullRequest?: {
+		readonly number: number;
+		readonly url: string;
+		readonly state: "open" | "draft";
+	};
+}
+
+export interface RepositoryStatusWire {
+	readonly sequence: number;
+	readonly workspaces: readonly WorkspaceRepositoryWire[];
+	/**
+	 * Why the last look was incomplete, if it was.
+	 *
+	 * It travels *beside* what is still known rather than replacing it: a
+	 * network that dropped must not read as an Issue that closed. It is gone
+	 * when a later round succeeds, and by no other rule.
+	 */
+	readonly diagnostic?: string;
+}
+
+/**
+ * What the page has put in the content area.
+ *
+ * Two things depend on this and they are not the same question, which is why
+ * it is one word rather than a flag. *Is the native workbench view drawn?* —
+ * yes for `workbench` and for `split`, where the workbench has part of the
+ * area and an Agent has the rest. *Does the workbench hold the keyboard?* —
+ * only for `workbench`: in a split the person selected an Agent and asked for
+ * it beside its editor, so the Agent is what they are typing into.
+ *
+ * It used to be a boolean meaning "is a workbench visible", and main answered
+ * both questions with it. So opening an Agent beside its workbench and then
+ * clicking back onto DevHub put the keyboard in the editor, every time, on
+ * every window focus — the Agent was on screen and selected, and the keys went
+ * somewhere else.
+ *
+ * `page` covers everything the page draws for itself: an Agent with the whole
+ * area, a message while a workspace is unavailable or an editor is restarting,
+ * the wait before the model is ready. Main does not distinguish them, because
+ * the answer to both questions is the same for all of them.
+ */
+export type ContentSurfaceWire = "workbench" | "split" | "page";
+
 /** The rectangle, in page CSS pixels, that workbench views must cover. */
 export interface ContentRect {
 	readonly x: number;
@@ -36,6 +131,13 @@ export interface ContentRect {
  * One candidate the workspace picker found. `searchText` is what the filter
  * matches against and `score` is the rank main assigned, so two sources that
  * disagree about ordering still merge into one list.
+ *
+ * `sourceRank` is where the source that named it sits in `workspace_sources`,
+ * and it is what puts the merged list back in the order the person wrote in
+ * Settings. Sources are run concurrently and answer at whatever speed they
+ * answer, so arrival order is a race between a command and a directory walk —
+ * which is why the rank travels with the candidate rather than the list being
+ * assumed to arrive in it.
  */
 export interface WorkspacePickerCandidate {
 	readonly operationId: string;
@@ -44,6 +146,17 @@ export interface WorkspacePickerCandidate {
 	readonly searchText: string;
 	readonly path: string;
 	readonly score: number;
+	readonly sourceId: string;
+	/** The source's index in `config.workspace_sources`, from the top. */
+	readonly sourceRank: number;
+	/**
+	 * The folder is not there yet, and choosing this row makes it.
+	 *
+	 * Only a date source that says `create_if_missing` produces one. Everything
+	 * else offers folders it found, so this is false for them and there is no
+	 * arrangement in which a row about a folder that exists is marked missing.
+	 */
+	readonly missing: boolean;
 }
 
 /** Streamed progress for one picker run. */
@@ -119,6 +232,11 @@ export interface DevhubApi {
 	onEditorRestarting(
 		listener: (event: EditorRestartingWire) => void,
 	): () => void;
+	/** What each workspace is working on, re-read on its own clock. */
+	getRepositoryStatus(): Promise<RepositoryStatusWire>;
+	onRepositoryStatus(
+		listener: (status: RepositoryStatusWire) => void,
+	): () => void;
 
 	/**
 	 * Put a modal on screen. Resolves to the id that closes it again.
@@ -142,18 +260,51 @@ export interface DevhubApi {
 	chooseWorkspaceFolder(): Promise<string | undefined>;
 	startWorkspacePicker(query: string): Promise<string>;
 	cancelWorkspacePicker(): Promise<void>;
-	selectWorkspacePicker(path: string): Promise<AppOutcome>;
+	selectWorkspacePicker(path: string, create: boolean): Promise<AppOutcome>;
 	onWorkspacePicker(
 		listener: (event: WorkspacePickerEvent) => void,
 	): () => void;
+
+	/**
+	 * The two ways a workspace can start that are not "find one that exists".
+	 *
+	 * Both make a directory and then open it, in one call, because they are one
+	 * act: a folder created and not opened is litter, and a page that had to ask
+	 * for the second half could fail between them. A failure — the folder is
+	 * there already, git could not reach the URL — is thrown with what to do
+	 * about it, and the sheet that asked shows it and stays open.
+	 */
+	createProject(path: string): Promise<AppOutcome>;
+	cloneProject(url: string, parentDirectory: string): Promise<AppOutcome>;
+	/** Where a new project goes unless the person says otherwise. */
+	projectDefaultDirectory(): Promise<string>;
+
+	/**
+	 * Assigning an Issue, one question at a time.
+	 *
+	 * Four calls rather than one, and the seams are where the flow's questions
+	 * are: each can fail, and each failure is answered by re-asking the question
+	 * that led to it — a URL git could not reach is corrected in the field that
+	 * asked for the parent folder, not in the branch picker three steps later.
+	 * A single call would have one failure for five questions.
+	 */
+	findIssueClones(issueUrl: string): Promise<readonly IssueClone[]>;
+	/** Clone, and answer with the directory git made. Opens nothing. */
+	cloneRepository(url: string, parentDirectory: string): Promise<string>;
+	listBranches(directory: string): Promise<readonly string[]>;
+	/**
+	 * Do what the answers add up to: make the worktree if one was asked for,
+	 * open it, write the Issue down against it, and start the agent.
+	 */
+	assignIssue(request: IssueAssignment): Promise<AppOutcome>;
 
 	openSettings(): Promise<void>;
 	openExternalUrl(url: string): Promise<void>;
 
 	/** Where main must lay the selected workspace's workbench view. */
 	setContentRect(rect: ContentRect): Promise<void>;
-	/** Whether a DOM surface is on screen, so the native view can hide. */
-	setSurfaceVisible(visible: boolean): Promise<void>;
+	/** What the page has put in the content area. */
+	setContentSurface(surface: ContentSurfaceWire): Promise<void>;
 
 	/**
 	 * The Surface runtime.
@@ -183,10 +334,18 @@ export const CHANNELS = {
 	startWorkspacePicker: "devhub:start-workspace-picker",
 	cancelWorkspacePicker: "devhub:cancel-workspace-picker",
 	selectWorkspacePicker: "devhub:select-workspace-picker",
+	createProject: "devhub:create-project",
+	findIssueClones: "devhub:find-issue-clones",
+	cloneRepository: "devhub:clone-repository",
+	listBranches: "devhub:list-branches",
+	assignIssue: "devhub:assign-issue",
+	getRepositoryStatus: "devhub:get-repository-status",
+	cloneProject: "devhub:clone-project",
+	projectDefaultDirectory: "devhub:project-default-directory",
 	openSettings: "devhub:open-settings",
 	openExternalUrl: "devhub:open-external-url",
 	setContentRect: "devhub:set-content-rect",
-	setSurfaceVisible: "devhub:set-surface-visible",
+	setContentSurface: "devhub:set-content-surface",
 
 	snapshotChanged: "devhub:snapshot-changed",
 	appearanceChanged: "devhub:appearance-changed",
@@ -205,6 +364,8 @@ export const CHANNELS = {
 	modalsChanged: "devhub:modals-changed",
 	/** A workbench died unasked and is being built again in the same slot. */
 	editorRestarting: "devhub:editor-restarting",
+	/** The branch, Issue and pull request each workspace is working on. */
+	repositoryStatusChanged: "devhub:repository-status-changed",
 } as const;
 
 /**
@@ -224,6 +385,7 @@ export const CHANNELS = {
 export type ModalRequest =
 	| { readonly kind: "workspace-picker" }
 	| { readonly kind: "agent-picker"; readonly workspaceId: string }
+	| { readonly kind: "issue-assignment" }
 	| { readonly kind: "agent-rename"; readonly agentId: string }
 	| {
 			readonly kind: "close-confirmation";

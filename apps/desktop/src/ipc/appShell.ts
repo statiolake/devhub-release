@@ -59,6 +59,14 @@ export interface AgentWire {
 	readonly status: AgentStatusWire;
 	/** The Agent asked for attention and nobody has opened it since. */
 	readonly unread: boolean;
+	/**
+	 * What the Agent says it is doing, in its own words.
+	 *
+	 * The pane title its program set, read on the reconcile cadence beside its
+	 * status. Absent until it has said something — see `main/agent/activity.ts`
+	 * for what counts as saying something.
+	 */
+	readonly activity: string | undefined;
 	readonly workspaceId: string;
 }
 /**
@@ -103,7 +111,16 @@ export type AppErrorCodeWire =
 	/** The Agent Surface asked to attach and got no answer in time. */
 	| "agent_attach_timed_out"
 	/** A request DevHub accepted never reached an answer. */
-	| "operation_timed_out";
+	| "operation_timed_out"
+	/**
+	 * A branch was going to start from the remote's default branch, and the
+	 * fetch that makes that current did not work.
+	 *
+	 * Its own code because it is the one failure here with a second answer: the
+	 * copy of `origin` already on disk is usable, and whether to start from
+	 * something that may be days old is the person's decision, not DevHub's.
+	 */
+	| "git_fetch_failed";
 
 /**
  * The sentence each failure is shown as.
@@ -133,6 +150,7 @@ export const APP_ERROR_SUMMARY: Readonly<Record<AppErrorCodeWire, string>> = {
 	agent_exited: "The agent has exited.",
 	agent_runtime_unavailable: "The agent runtime is unavailable.",
 	agent_attach_timed_out: "The agent surface did not connect in time.",
+	git_fetch_failed: "The latest changes could not be fetched from the remote.",
 };
 export type AppErrorModuleWire =
 	| "app"
@@ -154,12 +172,34 @@ export interface AppErrorWire {
 	readonly timestampMs: number;
 }
 export type AppIntentWire =
-	| { readonly context: ContextWire; readonly type: "select_context" }
+	| {
+			readonly context: ContextWire;
+			/**
+			 * Show it beside the workbench rather than on its own.
+			 *
+			 * The same modifier as on `request_create_agent`, and absent means the
+			 * same thing: the plain gesture, which fills the content area. Only an
+			 * Agent has two answers; on any other context the model records `full`
+			 * whatever this says.
+			 */
+			readonly split?: boolean;
+			readonly type: "select_context";
+	  }
 	| { readonly type: "resize_sidebar"; readonly width: number }
 	| { readonly ratio: number; readonly type: "resize_split" }
 	| { readonly type: "open_workspace_picker" }
 	| {
 			readonly profileId: string;
+			/**
+			 * The person asked for the Agent *beside* its workbench — Command-Return
+			 * in the picker, Command-click on a row — rather than on its own.
+			 *
+			 * Absent means the plain choice, which is the Agent alone. It is carried
+			 * on the intent rather than set afterwards because it is part of what
+			 * was asked for: "open this" and "open this beside the editor" are one
+			 * decision, made once, at the moment the row is taken.
+			 */
+			readonly split?: boolean;
 			readonly type: "request_create_agent";
 			readonly workspaceId: string;
 	  }
@@ -230,12 +270,17 @@ export interface AppSnapshotWire {
  */
 export type LayoutWire =
 	| { readonly kind: "workbench"; readonly editorKey: string }
+	/** An Agent on its own, over the whole content area. */
+	| { readonly kind: "agent"; readonly agentKey: string }
 	| {
 			readonly kind: "split";
 			readonly editorKey: string;
 			readonly agentKey: string;
 	  }
 	| { readonly kind: "unavailable" };
+
+/** See `SurfacePresentation` in the domain: how much of the area it takes. */
+export type SurfacePresentationWire = "full" | "beside";
 export type CloseDiagnosticWire =
 	| "root_missing"
 	| "root_inaccessible"
@@ -299,6 +344,7 @@ export type RuntimeHealthWire =
 	| "failed";
 export interface SelectionWire {
 	readonly context: ContextWire;
+	readonly presentation: SurfacePresentationWire;
 }
 export interface SidebarWire {
 	readonly width: number;
@@ -328,6 +374,15 @@ export interface WorkspaceWire {
 	readonly label: string;
 	readonly root: string;
 	readonly selectedPath: string;
+	/**
+	 * The Issue this workspace was started for, when DevHub started it for one.
+	 *
+	 * The record, not a guess: the page reads it to know which Issue to name on
+	 * an Agent's row. A workspace whose branch merely *looks* like an Issue
+	 * branch has nothing here, and is recognised by the naming convention
+	 * instead — one fallback, in one place.
+	 */
+	readonly issueUrl?: string;
 	readonly state: WorkspaceStateWire;
 	/**
 	 * Why the workspace is not available, when it is not.

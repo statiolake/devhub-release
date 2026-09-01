@@ -23,7 +23,11 @@ import {
 	type ModalRequest,
 	type OpenModal,
 	type ContentRect,
+	type ContentSurfaceWire,
 	type DevhubApi,
+	type IssueAssignment,
+	type IssueClone,
+	type RepositoryStatusWire,
 	type WorkspacePickerEvent,
 } from "../ipc/contract.js";
 import type { ShellPalette } from "../ipc/palette.js";
@@ -80,6 +84,12 @@ const devhub: DevhubApi = {
 	onMenuCommand: (listener) => on<MenuCommand>(CHANNELS.menuCommand, listener),
 	onEditorRestarting: (listener) =>
 		on<EditorRestartingWire>(CHANNELS.editorRestarting, listener),
+	getRepositoryStatus: () =>
+		ipcRenderer.invoke(
+			CHANNELS.getRepositoryStatus,
+		) as Promise<RepositoryStatusWire>,
+	onRepositoryStatus: (listener) =>
+		on<RepositoryStatusWire>(CHANNELS.repositoryStatusChanged, listener),
 
 	openModal: (request: ModalRequest) =>
 		ipcRenderer.invoke(CHANNELS.openModal, request) as Promise<string>,
@@ -98,11 +108,39 @@ const devhub: DevhubApi = {
 		ipcRenderer.invoke(CHANNELS.startWorkspacePicker, query) as Promise<string>,
 	cancelWorkspacePicker: () =>
 		ipcRenderer.invoke(CHANNELS.cancelWorkspacePicker) as Promise<void>,
-	selectWorkspacePicker: (path: string) =>
+	selectWorkspacePicker: (path: string, create: boolean) =>
 		ipcRenderer.invoke(
 			CHANNELS.selectWorkspacePicker,
 			path,
+			create,
 		) as Promise<AppOutcome>,
+	createProject: (path: string) =>
+		ipcRenderer.invoke(CHANNELS.createProject, path) as Promise<AppOutcome>,
+	cloneProject: (url: string, parentDirectory: string) =>
+		ipcRenderer.invoke(
+			CHANNELS.cloneProject,
+			url,
+			parentDirectory,
+		) as Promise<AppOutcome>,
+	projectDefaultDirectory: () =>
+		ipcRenderer.invoke(CHANNELS.projectDefaultDirectory) as Promise<string>,
+
+	findIssueClones: (issueUrl: string) =>
+		ipcRenderer.invoke(CHANNELS.findIssueClones, issueUrl) as Promise<
+			readonly IssueClone[]
+		>,
+	cloneRepository: (url: string, parentDirectory: string) =>
+		ipcRenderer.invoke(
+			CHANNELS.cloneRepository,
+			url,
+			parentDirectory,
+		) as Promise<string>,
+	listBranches: (directory: string) =>
+		ipcRenderer.invoke(CHANNELS.listBranches, directory) as Promise<
+			readonly string[]
+		>,
+	assignIssue: (request: IssueAssignment) =>
+		ipcRenderer.invoke(CHANNELS.assignIssue, request) as Promise<AppOutcome>,
 
 	openSettings: () =>
 		ipcRenderer.invoke(CHANNELS.openSettings) as Promise<void>,
@@ -111,8 +149,8 @@ const devhub: DevhubApi = {
 
 	setContentRect: (rect: ContentRect) =>
 		ipcRenderer.invoke(CHANNELS.setContentRect, rect) as Promise<void>,
-	setSurfaceVisible: (visible: boolean) =>
-		ipcRenderer.invoke(CHANNELS.setSurfaceVisible, visible) as Promise<void>,
+	setContentSurface: (surface: ContentSurfaceWire) =>
+		ipcRenderer.invoke(CHANNELS.setContentSurface, surface) as Promise<void>,
 
 	terminal: terminalApi,
 };

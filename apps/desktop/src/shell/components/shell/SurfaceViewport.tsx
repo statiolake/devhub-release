@@ -16,6 +16,7 @@ import {
   type AppSnapshot,
   type WorkspaceSnapshot,
 } from "../../../ipc/appShell";
+import type { ContentSurfaceWire } from "../../../ipc/contract";
 import { useAppShell } from "../../useAppShell";
 import { devhub } from "../../client";
 import { runningAgentSurfaces } from "./surfacePool";
@@ -164,14 +165,20 @@ function AgentPane({
   snapshot,
   appearance,
   activeKey,
+  presentation,
 }: {
   readonly snapshot: AppSnapshot;
   readonly appearance: AppAppearance | undefined;
   readonly activeKey: string | undefined;
+  readonly presentation: "full" | "beside";
 }) {
   const pool = useMemo(() => runningAgentSurfaces(snapshot), [snapshot]);
   return (
-    <div className="agent-pane" hidden={activeKey === undefined}>
+    <div
+      className="agent-pane"
+      hidden={activeKey === undefined}
+      data-presentation={presentation}
+    >
       {[...pool.values()].map((surface) => (
         <div
           className="surface-pool-entry"
@@ -305,9 +312,26 @@ export function SurfaceViewport({
   let surfaceState: string;
   let body: ReactNode = null;
   let split = false;
+  /**
+   * Whether the Agent's pane covers the content area or sits beside it.
+   *
+   * Read straight off the layout rather than from the selection: the layout is
+   * already the one answer to "what is in the content area", and asking the
+   * selection separately would be a second reading of the same fact that could
+   * disagree with the first.
+   */
+  let agentPresentation: "full" | "beside" = "beside";
   let agentKey: string | undefined;
   let editorKey: string | undefined;
-  let workbenchOnScreen = false;
+  /**
+   * What this page has put in the content area, as main needs to know it.
+   *
+   * One word rather than a visibility flag, because main asks two things of it
+   * — whether to draw the native workbench view, and whether that view is what
+   * the person is typing into — and in a split those have different answers.
+   * See `ContentSurfaceWire`.
+   */
+  let contentSurface: ContentSurfaceWire = "page";
   // Only the transient states announce themselves; a workbench speaks for
   // itself, and `aria-live` on it would narrate every frame of output.
   let announce = true;
@@ -318,6 +342,13 @@ export function SurfaceViewport({
   } else if (layout.kind === "unavailable") {
     surfaceState = workspace?.state ?? "unavailable";
     body = <Unavailable workspace={workspace} actions={unavailableActions} />;
+  } else if (layout.kind === "agent") {
+    // No workbench in this arrangement, so none is asked for and none is
+    // revealed. The views stay built and running behind it: this is the Agent
+    // covering the workbench, not the workbench going away.
+    surfaceState = "agent";
+    agentPresentation = "full";
+    agentKey = layout.agentKey;
   } else if (restartingEditors.has(layout.editorKey)) {
     // The workbench is being rebuilt in this same slot. The selection has not
     // moved and must not: what changed is that there is nothing to show yet,
@@ -328,11 +359,15 @@ export function SurfaceViewport({
   } else {
     surfaceState = layout.kind;
     editorKey = layout.editorKey;
-    workbenchOnScreen = true;
+    contentSurface = "workbench";
     announce = false;
     if (layout.kind === "split") {
       split = true;
+      agentPresentation = "beside";
       agentKey = layout.agentKey;
+      // Both are drawn, and the Agent is the one that was selected — a split is
+      // only ever entered by asking for an Agent beside its editor.
+      contentSurface = "split";
     }
   }
 
@@ -362,10 +397,10 @@ export function SurfaceViewport({
     };
   }, [reportFailure]);
 
-  // One flag, sent whenever it changes: does a workbench belong on screen?
+  // One word, sent whenever it changes: what is in the content area.
   useEffect(() => {
-    void devhub().setSurfaceVisible(workbenchOnScreen).catch(reportFailure);
-  }, [workbenchOnScreen, reportFailure]);
+    void devhub().setContentSurface(contentSurface).catch(reportFailure);
+  }, [contentSurface, reportFailure]);
 
   return (
     <section
@@ -408,6 +443,7 @@ export function SurfaceViewport({
           snapshot={snapshot}
           appearance={appearance}
           activeKey={agentKey}
+          presentation={agentPresentation}
         />
       </div>
     </section>

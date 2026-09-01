@@ -19,6 +19,8 @@ import type {
 import {
   createShellClient,
   type AppShellClient,
+  type IssueAssignment,
+  type RepositoryStatusWire,
   type WorkspacePickerCandidate,
   type WorkspacePickerEvent,
 } from "./client";
@@ -87,6 +89,8 @@ export function AppShellProvider({
   const [pickerCandidates, setPickerCandidates] = useState<
     WorkspacePickerCandidate[]
   >([]);
+  const [repositoryStatus, setRepositoryStatus] =
+    useState<RepositoryStatusWire>({ sequence: 0, workspaces: [] });
   const [pickerBusy, setPickerBusy] = useState(false);
   const [pendingConfirmation, setPendingConfirmation] =
     useState<PendingConfirmation | null>(null);
@@ -207,6 +211,16 @@ export function AppShellProvider({
           }),
         );
         disposers.push(transport.subscribeAppearance(applyAppearanceIfActive));
+        disposers.push(
+          transport.subscribeRepositoryStatus((status) => {
+            // Ordered by the watcher's own sequence, not by arrival: a round
+            // that answered late must not replace a newer one.
+            if (!live()) return;
+            setRepositoryStatus((current) =>
+              status.sequence < current.sequence ? current : status,
+            );
+          }),
+        );
         disposers.push(transport.subscribeAgentProfiles(applyProfilesIfActive));
 
         // Appearance is a non-blocking projection — the shell is usable with
@@ -224,6 +238,19 @@ export function AppShellProvider({
           // Profile discovery failing is not the same as a config with no
           // profiles in it, and the picker must be able to tell them apart.
           markProfilesUnavailable();
+        }
+
+        // What the last round found, so a window that opened between two of
+        // them draws a branch name now rather than in a minute.
+        try {
+          const status = await transport.getRepositoryStatus();
+          if (live()) {
+            setRepositoryStatus((current) =>
+              status.sequence < current.sequence ? current : status,
+            );
+          }
+        } catch (error: unknown) {
+          reportFailure(error);
         }
 
         const replay = await transport.replay(lastEventCursor.current);
@@ -354,8 +381,8 @@ export function AppShellProvider({
   }, [transport, reportFailure]);
 
   const selectWorkspacePicker = useCallback(
-    async (path: string) => {
-      const outcome = await transport.selectWorkspacePicker(path);
+    async (path: string, create: boolean) => {
+      const outcome = await transport.selectWorkspacePicker(path, create);
       applySnapshot(outcome.snapshot);
       setPickerBusy(false);
       return outcome;
@@ -366,6 +393,71 @@ export function AppShellProvider({
   const chooseWorkspaceFolder = useCallback(
     () => transport.chooseWorkspaceFolder(),
     [transport],
+  );
+
+  /**
+   * Start a workspace that does not exist yet.
+   *
+   * Neither of these reports its failure here. They are the act of one sheet,
+   * which is still on screen when they fail and is where the person is going
+   * to correct the URL or the path — so the sheet awaits the answer and shows
+   * it. What they do share with every other opening is the snapshot that comes
+   * back, which is applied the way the picker's own selection is.
+   */
+  const applyOpening = useCallback(
+    (outcome: AppOutcome) => {
+      applySnapshot(outcome.snapshot);
+      setPickerBusy(false);
+      return outcome;
+    },
+    [applySnapshot],
+  );
+
+  const createProject = useCallback(
+    async (path: string) => applyOpening(await transport.createProject(path)),
+    [applyOpening, transport],
+  );
+
+  const cloneProject = useCallback(
+    async (url: string, parentDirectory: string) =>
+      applyOpening(await transport.cloneProject(url, parentDirectory)),
+    [applyOpening, transport],
+  );
+
+  const projectDefaultDirectory = useCallback(
+    () => transport.projectDefaultDirectory(),
+    [transport],
+  );
+
+  /**
+   * The Issue flow's four steps.
+   *
+   * None of them reports its own failure, for the same reason the two project
+   * sheets do not: the wizard is still on screen, and a failure there is
+   * answered by re-asking the question that caused it. The one that changes the
+   * app — `assignIssue` — hands its snapshot on the way every other opening
+   * does.
+   */
+  const findIssueClones = useCallback(
+    (issueUrl: string) => transport.findIssueClones(issueUrl),
+    [transport],
+  );
+
+  const cloneRepository = useCallback(
+    (url: string, parentDirectory: string) =>
+      transport.cloneRepository(url, parentDirectory),
+    [transport],
+  );
+
+  const listBranches = useCallback(
+    (directory: string) => transport.listBranches(directory),
+    [transport],
+  );
+
+  const assignIssue = useCallback(
+    async (request: IssueAssignment) =>
+      applyOpening(await transport.assignIssue(request)),
+    [applyOpening, transport],
   );
 
   const confirmPending = useCallback(async () => {
@@ -447,7 +539,15 @@ export function AppShellProvider({
       cancelWorkspacePicker,
       selectWorkspacePicker,
       chooseWorkspaceFolder,
+      createProject,
+      cloneProject,
+      projectDefaultDirectory,
+      findIssueClones,
+      cloneRepository,
+      listBranches,
+      assignIssue,
       agentProfiles,
+      repositoryStatus,
       pendingConfirmation,
       confirmationBusy,
       confirmPending,
@@ -460,6 +560,13 @@ export function AppShellProvider({
       appearance,
       cancelWorkspacePicker,
       chooseWorkspaceFolder,
+      cloneProject,
+      createProject,
+      projectDefaultDirectory,
+      findIssueClones,
+      cloneRepository,
+      listBranches,
+      assignIssue,
       confirmPending,
       confirmationBusy,
       dismissCloseConfirmation,
@@ -472,6 +579,7 @@ export function AppShellProvider({
       pickerBusy,
       pickerCandidates,
       reportFailure,
+      repositoryStatus,
       retry,
       selectWorkspacePicker,
       startWorkspacePicker,

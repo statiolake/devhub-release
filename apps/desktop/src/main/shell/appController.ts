@@ -18,6 +18,7 @@ import { randomUUID } from "node:crypto";
 import { access, realpath, stat } from "node:fs/promises";
 import { homedir } from "node:os";
 import { join } from "node:path";
+import vscodeProduct from "code-oss-dev/out/vs/platform/product/common/product.js";
 import { electron } from "../electron.js";
 import { URI } from "code-oss-dev/out/vs/base/common/uri.js";
 import { CancellationToken as VSCancellationToken } from "code-oss-dev/out/vs/base/common/cancellation.js";
@@ -28,7 +29,10 @@ import { UnloadReason } from "code-oss-dev/out/vs/platform/window/electron-main/
 import {
 	CHANNELS,
 	type ContentRect,
+	type ContentSurfaceWire,
+	type IssueAssignment,
 	type ModalRequest,
+	type RepositoryStatusWire,
 	type WorkspacePickerEvent,
 } from "../../ipc/contract.js";
 import type {
@@ -109,6 +113,7 @@ import {
 } from "../../model/wire.js";
 import { shellWindow } from "./shellWindow.js";
 import { shellTheme } from "./shellTheme.js";
+import { editorElement, shellTitleFor } from "./shellTitle.js";
 import type { ShellPalette } from "../../ipc/palette.js";
 import type { WorkbenchView } from "./workbenchView.js";
 import { agents, inspectWorkspaceResources, terminals } from "./adapters.js";
@@ -124,19 +129,41 @@ import {
 import { wireAgents } from "./agentWiring.js";
 import { AgentReconciler } from "./agentReconciler.js";
 import { MainServicesGate, type MainServices } from "./mainServices.js";
-import { resolveRuntimes } from "./runtimes.js";
+import { resolveExecutable, resolveRuntimes } from "./runtimes.js";
 import {
+	executableMissingMessage,
+	type SettingsUnavailableRuntimeWire,
+} from "../../ipc/settings.js";
+import {
+	adoptLoginEnvironment,
 	launchEnvironment,
+	loginEnvironmentSummary,
 	resolveLoginEnvironment,
 	type LoginEnvironment,
 } from "./loginEnvironment.js";
 import type { AgentSessions } from "../agent/sessions.js";
 import { startWorkspacePicker } from "./workspacePicker.js";
+import {
+	cloneProject,
+	createProject,
+	defaultProjectDirectory,
+	ensureWorkspaceFolder,
+} from "./projects.js";
+import {
+	ensureWorktree,
+	listBranches,
+	workspaceFailure,
+	type GitCommand,
+} from "./git.js";
+import { findClones } from "./issues.js";
+import { issueUrl, parseIssueUrl } from "../../model/github.js";
+import { RepositoryStatusWatcher } from "./repositoryStatus.js";
 import { installMenu, refreshMenu } from "./menu.js";
 import { installKeyboard } from "./keyboard.js";
 import {
 	openSettingsWindow,
 	publishSettingsSnapshot,
+	settingsWindowContents,
 	settingsWindowIsFocused,
 } from "./settingsWindow.js";
 
@@ -252,6 +279,12 @@ export class AppController {
 		shellWindow().setSurfaceKeyResolver((view) =>
 			this.editorSurfaceKeyForView(view.id),
 		);
+		// The window's name is a function of the model and of what the
+		// workbench on screen calls itself. The model half is pushed from
+		// `projectionChanged`; this is the other half arriving on its own.
+		shellWindow().onTitleChanged(() => {
+			this.refreshWindowTitle();
+		});
 		this.registerIpc();
 		this.watchConfig();
 	}
@@ -299,6 +332,32 @@ export class AppController {
 	}
 
 	/**
+	 * Why an executable could not be found, in terms that name the cause.
+	 *
+	 * Two facts decide this, and they are learned in different places. One is
+	 * that the lookup failed. The other is that the PATH it searched is the
+	 * short one DevHub was started with, because the login shell did not answer
+	 * in time — a profile slower than `LOGIN_ENVIRONMENT_TIMEOUT_MS` is slow
+	 * rather than broken, so this happens on some launches and not others.
+	 *
+	 * Kept apart they are two small mysteries: an Agent that is "unavailable"
+	 * today and fine tomorrow, and a sentence about the environment in a
+	 * Settings window nobody had a reason to open. The second fact is the cause
+	 * of the first, so it is said in the same breath — and said here, once,
+	 * rather than at each place that reports a lookup.
+	 */
+	private executableMissingMessage(
+		resolved: SettingsUnavailableRuntimeWire,
+	): string {
+		return executableMissingMessage(
+			resolved,
+			this.loginEnvironment.kind === "failed"
+				? loginEnvironmentSummary(this.loginEnvironment)
+				: undefined,
+		);
+	}
+
+	/**
 	 * Bring up the terminal and Agent runtimes.
 	 *
 	 * They are built after the config and the state are loaded, because both
@@ -333,10 +392,14 @@ export class AppController {
 		this.loginEnvironment = await resolveLoginEnvironment({
 			enabled: config?.general.import_login_environment ?? true,
 		});
-		this.launchEnvironment = launchEnvironment(
-			process.env,
-			this.loginEnvironment,
-		);
+		// It lands in DevHub's own process, which is what makes "one
+		// environment" true of VS Code's side as well: the workbench windows,
+		// the extension host and the `git` an extension runs are children of
+		// this process and of nothing DevHub hands out. `startRuntimes` is
+		// awaited from `bootstrapShell`, which the entry point awaits before
+		// `CodeApplication.startup()`, so none of them exists yet.
+		adoptLoginEnvironment(process.env, this.loginEnvironment);
+		this.launchEnvironment = launchEnvironment(process.env);
 		const resolved = await resolveRuntimes(
 			config?.runtimes ?? {
 				shell: "/bin/zsh",
@@ -378,6 +441,7 @@ export class AppController {
 			}
 		}
 		this.agentReconciler.start();
+		this.repositoryStatus.start();
 	}
 
 	/**
@@ -410,7 +474,33 @@ export class AppController {
 			openSettings: () => {
 				openSettingsWindow();
 			},
+			openDeveloperTools: () => {
+				this.openDeveloperTools();
+			},
 		});
+	}
+
+	/**
+	 * Open the Web Inspector on whatever the keyboard is in.
+	 *
+	 * One DevHub window holds several web contents over one rectangle — the App
+	 * Shell page, a `WebContentsView` per workbench — and Settings is a window
+	 * of its own. "The page" therefore names nothing on its own, so this asks
+	 * the same question the focus rule asks and gets the same answer: Settings
+	 * when Settings has the keyboard, and otherwise whatever `focusTarget` says
+	 * is on screen. Two rules would drift; there is one, and the Inspector opens
+	 * on the thing the person is looking at.
+	 *
+	 * Detached, because a panel docked inside a workbench view would be laid out
+	 * inside the rectangle DevHub positions, and the surface would appear to
+	 * shrink for reasons nothing on screen explains.
+	 */
+	private openDeveloperTools(): void {
+		const contents = settingsWindowIsFocused()
+			? settingsWindowContents()
+			: shellWindow().focusTarget();
+		if (!contents || contents.isDestroyed()) return;
+		contents.openDevTools({ mode: "detach" });
 	}
 
 	/**
@@ -602,6 +692,7 @@ export class AppController {
 		markCleanShutdown(this.state);
 		await this.stateStore.saveState(this.state);
 		this.agentReconciler.stop();
+		this.repositoryStatus.stop();
 		// Quitting detaches clients and leaves every session — an Agent's as
 		// much as a terminal's. That is the point of putting them on the same
 		// runtime: coming back finds the same work still running.
@@ -685,10 +776,42 @@ export class AppController {
 	 */
 	private projectionChanged(): void {
 		refreshMenu();
+		// The window's name says which Workspace, and what in it, so it moves
+		// whenever the projection does — here rather than at each place that
+		// changes a selection, for the same reason the menu is rebuilt here.
+		this.refreshWindowTitle();
+		// A workspace that has just appeared, closed, or been given an Issue is
+		// the only thing here the watcher cares about; it compares before it
+		// looks, so this is a nudge and not a poll.
+		this.repositoryStatus.observe();
 		this.syncEditorViews();
 		// What is on screen follows the selection, wherever the selection
 		// changed — a menu command, a restored session, or the page.
 		this.syncEditorViewInBackground();
+	}
+
+	/**
+	 * Say what this window is, now.
+	 *
+	 * Every part of the answer is read at the moment it is asked for: the model
+	 * for the Workspace and the Agent's word, the window for what the workbench
+	 * on screen calls itself. Nothing is cached, so there is no second copy to
+	 * go stale, and calling this more often than necessary costs a string.
+	 */
+	private refreshWindowTitle(): void {
+		const shell = shellWindow();
+		if (shell.window.isDestroyed()) return;
+		const snapshot = this.coordinator.snapshot();
+		shell.window.setTitle(
+			shellTitleFor({
+				selection: snapshot.selection,
+				workspaces: snapshot.workspaces,
+				editorElement: editorElement(
+					shell.revealedTitle(),
+					vscodeProduct.nameLong,
+				),
+			}),
+		);
 	}
 
 	private publishAppearance(): void {
@@ -708,12 +831,60 @@ export class AppController {
 		this.send(CHANNELS.themeChanged, palette);
 	}
 
+	/**
+	 * The branch and Issue projection, and the watcher that keeps it true.
+	 *
+	 * Held here because the last one sent is the answer a page gets when it
+	 * asks — a window opened between two rounds must not have to wait a minute
+	 * to draw a branch name.
+	 */
+	private lastRepositoryStatus: RepositoryStatusWire = {
+		sequence: 0,
+		workspaces: [],
+	};
+
+	private readonly repositoryStatus = new RepositoryStatusWatcher({
+		gitCommand: () => this.gitCommand(),
+		environment: this.launchEnvironment,
+		workspaces: () =>
+			this.coordinator.model.workspaces.map((workspace) => ({
+				id: workspace.id,
+				root: workspace.root,
+				issueUrl: workspace.issue ? issueUrl(workspace.issue) : undefined,
+			})),
+		publish: (status) => {
+			this.lastRepositoryStatus = status;
+			this.send(CHANNELS.repositoryStatusChanged, status);
+		},
+	});
+
 	private publishProfiles(): void {
 		this.send(CHANNELS.agentProfilesChanged, this.agentProfiles());
 	}
 
 	private publishError(error: AppErrorWire): void {
 		this.send(CHANNELS.nativeError, error);
+	}
+
+	/**
+	 * Refuse an operation, and say why where a person can read it.
+	 *
+	 * `operation_failed` is the coordinator's whole vocabulary for "this did
+	 * not happen": it consumes the token so nothing is left pending, and it
+	 * carries no reason, because the reason is not the model's to know. Sent on
+	 * its own it produces a row that quietly never appears — which is how
+	 * "I picked Codex and nothing happened" became unanswerable.
+	 *
+	 * So the two go together, always, through this one call: the reason to the
+	 * error surface, the token back to the coordinator. A caller that accepts
+	 * `operation_failed` directly is a caller that has decided the person does
+	 * not need to know, and none of them has.
+	 */
+	private failOperation(token: OperationToken, reason: string): void {
+		this.publishError(
+			withDetail(errorWireAt("agent_runtime_unavailable"), reason),
+		);
+		this.accept({ type: "operation_failed", token });
 	}
 
 	//#endregion
@@ -949,7 +1120,7 @@ export class AppController {
 				});
 				return;
 			case "resolve_agent_profile":
-				this.resolveProfile(
+				await this.resolveProfile(
 					effect.token,
 					effect.workspaceId,
 					effect.profileId,
@@ -1040,18 +1211,38 @@ export class AppController {
 	 * it, because that snapshot is what the Agent keeps for its whole life: an
 	 * Agent's record then says what it was actually started with, and a later
 	 * edit to the configured profile still cannot rewrite a running Agent.
+	 *
+	 * The command is looked up here too, in the launch environment's PATH, and
+	 * the Agent is started from the absolute path that lookup returns. Passing
+	 * the bare name to tmux instead would hand the search to a *different* PATH
+	 * than the one DevHub resolved its own runtimes in — which is how a profile
+	 * whose program is plainly on the person's PATH failed to start while tmux,
+	 * found by the same kind of name, worked. And a name that resolves to
+	 * nothing is said out loud rather than becoming a session that dies on
+	 * `exec` a moment later, with nothing left to read.
 	 */
-	private resolveProfile(
+	private async resolveProfile(
 		token: OperationToken,
 		workspaceId: WorkspaceId,
 		profileId: string,
 		extraArgs: readonly string[],
-	): void {
+	): Promise<void> {
 		const configured = this.config?.agentProfiles.find(
 			(profile) => profile.id === profileId,
 		);
 		if (!configured) {
-			this.accept({ type: "operation_failed", token });
+			this.failOperation(
+				token,
+				`There is no agent profile called “${profileId}”.`,
+			);
+			return;
+		}
+		const resolved = await resolveExecutable(
+			configured.command,
+			this.launchEnvironment["PATH"] ?? "",
+		);
+		if (resolved.kind === "unavailable") {
+			this.failOperation(token, this.executableMissingMessage(resolved));
 			return;
 		}
 		this.accept({
@@ -1060,6 +1251,7 @@ export class AppController {
 			workspaceId,
 			profile: toDomainProfile({
 				...configured,
+				command: resolved.value,
 				args: [...configured.args, ...extraArgs],
 			}),
 		});
@@ -1529,12 +1721,19 @@ export class AppController {
 	 * The workbench the selection wants on screen, as a folder key.
 	 *
 	 * One reading of the layout, used by everything that has to put a workbench
-	 * somewhere. A Workspace and an Agent in it resolve to the same workbench,
-	 * which is what makes selecting an Agent a split rather than a jump.
+	 * somewhere. A Workspace and an Agent *beside* it resolve to the same
+	 * workbench, which is what makes that arrangement a split rather than a
+	 * jump.
+	 *
+	 * Nothing, for the two layouts with no workbench in them: a Workspace that
+	 * cannot be shown, and an Agent filling the content area on its own. In
+	 * neither case is a workbench closed or forgotten — the view stays built and
+	 * running, and `syncEditorViews` still keeps one per workspace — it is only
+	 * that no workbench is the thing on screen, so there is none to reveal.
 	 */
 	private selectedEditorSurfaceKey(): string | undefined {
 		const layout = this.coordinator.snapshot().layout;
-		return layout.kind === "unavailable"
+		return layout.kind === "unavailable" || layout.kind === "agent"
 			? undefined
 			: surfaceKeyName(layout.editor);
 	}
@@ -1832,6 +2031,7 @@ export class AppController {
 		await this.dispatchAwaiting({
 			type: "select_context",
 			context: { kind: "workspace", workspaceId: workspace.id },
+			presentation: "full",
 		});
 		await this.syncEditorView();
 		openFileInWorkbench(await this.workbenchWindow(root), target, position);
@@ -1938,9 +2138,13 @@ export class AppController {
 			workspaceId: workspace.id,
 			profileId: agentProfileId(profileId),
 			extraArgs: args,
+			// `devhub agent` has no modifier to hold, so it gets the plain
+			// arrangement: the Agent, on its own, which is what the person who
+			// typed the command asked to see.
+			presentation: "full",
 		});
-		// Creating an Agent selects it, and selecting an Agent is a split with
-		// its pane in it — so there is nothing left for this to choose.
+		// Creating an Agent selects it, and the request above already said how it
+		// should be shown — so there is nothing left for this to choose.
 		this.bringToFront();
 		const context = this.coordinator.model.selection.context;
 		const agent =
@@ -2069,6 +2273,104 @@ export class AppController {
 		return picked?.[0];
 	}
 
+	/**
+	 * Clone with the `git` this DevHub resolved, not whatever a `git` on some
+	 * PATH turns out to be.
+	 *
+	 * The same lookup every runtime goes through, in the same environment the
+	 * terminals and Agents get, so a clone can only fail for reasons the person
+	 * can see — and "there is no git here" is one of them, said plainly.
+	 */
+	private async gitCommand(): Promise<GitCommand> {
+		const configured = this.config?.runtimes.git ?? "git";
+		const git = await resolveExecutable(
+			configured,
+			this.launchEnvironment["PATH"] ?? "",
+		);
+		if (git.kind === "unavailable") {
+			throw new TypedFailure(
+				withSummary(
+					errorWireAt("workspace_unavailable"),
+					this.executableMissingMessage(git),
+				),
+			);
+		}
+		return { git: git.value, environment: this.launchEnvironment };
+	}
+
+	/**
+	 * Carry out everything the Issue flow asked for, in one act.
+	 *
+	 * The worktree, if one was asked for; the folder opened; the Issue written
+	 * down against the workspace that opening produced; the agent started in it.
+	 * They are one act because a half-done one is worse than none: a worktree
+	 * nothing opened is litter, and a workspace opened for an Issue it does not
+	 * know about is the exact confusion the record exists to prevent.
+	 *
+	 * Which workspace it is comes from the selection rather than from matching
+	 * the path back, because opening a folder *is* selecting it — for a folder
+	 * already open as much as for a new one — and re-deriving it from a path
+	 * would be a second answer to a question the model has already answered.
+	 */
+	private async assignIssue(request: IssueAssignment): Promise<AppOutcomeWire> {
+		const issue = parseIssueUrl(request.issueUrl);
+		if (!issue) {
+			throw workspaceFailure("That is not a GitHub Issue URL.");
+		}
+		const target = request.branch
+			? await ensureWorktree(
+					await this.gitCommand(),
+					request.directory,
+					request.branch,
+					{ allowStaleBase: request.allowStaleBase },
+				)
+			: request.directory;
+
+		// Which workspace the opening produced is a fact the model states, and it
+		// states it in one of two ways: a folder that was not open is *added*,
+		// and a folder that was becomes the *selection*. Deriving it from the
+		// path instead would be a third answer — the root is canonicalised on the
+		// way in, so it is not the string this call was given.
+		const before = new Set(this.coordinator.model.workspaces.map((w) => w.id));
+		await this.openFolder(target);
+		const added = this.coordinator.model.workspaces.find(
+			(workspace) => !before.has(workspace.id),
+		);
+		const context = this.coordinator.model.selection.context;
+		const workspaceId =
+			added?.id ??
+			(context.kind === "workspace" ? context.workspaceId : undefined);
+		if (workspaceId === undefined) {
+			// Neither happened, so the model and this call disagree about what just
+			// took place; going on would attach the Issue and the agent to whatever
+			// else was selected.
+			throw new Error(
+				`opening ${target} neither added a workspace nor selected one`,
+			);
+		}
+		await this.dispatchAwaiting({
+			type: "associate_issue",
+			workspaceId,
+			issue,
+		});
+		const settled = await this.dispatchAwaiting({
+			type: "create_agent",
+			workspaceId,
+			profileId: agentProfileId(request.profileId),
+			presentation: request.split ? "beside" : "full",
+		});
+		await this.syncEditorView();
+		return outcomeWire(settled, this.coordinator.readiness);
+	}
+
+	private async clone(url: string, parentDirectory: string): Promise<string> {
+		return cloneProject({
+			url,
+			parentDirectory,
+			command: await this.gitCommand(),
+		});
+	}
+
 	private registerIpc(): void {
 		const handle = electron.ipcMain.handle.bind(electron.ipcMain);
 
@@ -2113,11 +2415,101 @@ export class AppController {
 		});
 		// Picking a candidate is the same act as opening a folder, so it takes the
 		// same path through the model: one way to add a Workspace, not two.
-		handle(CHANNELS.selectWorkspacePicker, async (_event, path: string) => {
+		handle(
+			CHANNELS.selectWorkspacePicker,
+			async (_event, path: string, create: boolean) => {
+				this.cancelPicker?.();
+				this.cancelPicker = undefined;
+				// A date source offers today's folder before anything has made it —
+				// see `ensureWorkspaceFolder`, which is the making, and is separate
+				// from `createProject` because the two want opposite answers to "it
+				// is already there".
+				try {
+					return this.openFolder(
+						create ? await ensureWorkspaceFolder(path) : path,
+					);
+				} catch (error: unknown) {
+					throw asIpcError(errorWire(error));
+				}
+			},
+		);
+		// Creating and cloning end where picking does — `openFolder` — because
+		// they differ only in how the directory came to exist.
+		handle(CHANNELS.projectDefaultDirectory, () =>
+			defaultProjectDirectory(this.config),
+		);
+		// A refusal travels the way every other one does — as the structured
+		// error inside the message — so the sheet that asked shows the sentence
+		// and not "the native app shell is unavailable".
+		handle(CHANNELS.createProject, async (_event, path: string) => {
 			this.cancelPicker?.();
 			this.cancelPicker = undefined;
-			return this.openFolder(path);
+			try {
+				return this.openFolder(await createProject(path));
+			} catch (error: unknown) {
+				throw asIpcError(errorWire(error));
+			}
 		});
+		handle(
+			CHANNELS.cloneProject,
+			async (_event, url: string, parentDirectory: string) => {
+				this.cancelPicker?.();
+				this.cancelPicker = undefined;
+				try {
+					return this.openFolder(await this.clone(url, parentDirectory));
+				} catch (error: unknown) {
+					throw asIpcError(errorWire(error));
+				}
+			},
+		);
+
+		// Assigning an Issue is four calls because it is four questions, and a
+		// failure has to be answerable by re-asking the one that led to it.
+		handle(CHANNELS.findIssueClones, async (_event, issueUrl: string) => {
+			const config = this.config;
+			const issue = parseIssueUrl(issueUrl);
+			if (!config || !issue) {
+				throw asIpcError(
+					errorWire(workspaceFailure("That is not a GitHub Issue URL.")),
+				);
+			}
+			try {
+				return await findClones(
+					config,
+					await this.gitCommand(),
+					issue,
+					this.coordinator.snapshot().workspaces.map((w) => w.root),
+				);
+			} catch (error: unknown) {
+				throw asIpcError(errorWire(error));
+			}
+		});
+		handle(
+			CHANNELS.cloneRepository,
+			async (_event, url: string, parentDirectory: string) => {
+				try {
+					return await this.clone(url, parentDirectory);
+				} catch (error: unknown) {
+					throw asIpcError(errorWire(error));
+				}
+			},
+		);
+		handle(CHANNELS.listBranches, async (_event, directory: string) => {
+			try {
+				return await listBranches(await this.gitCommand(), directory);
+			} catch (error: unknown) {
+				throw asIpcError(errorWire(error));
+			}
+		});
+		handle(CHANNELS.assignIssue, async (_event, request: IssueAssignment) => {
+			try {
+				return await this.assignIssue(request);
+			} catch (error: unknown) {
+				throw asIpcError(errorWire(error));
+			}
+		});
+
+		handle(CHANNELS.getRepositoryStatus, () => this.lastRepositoryStatus);
 
 		handle(CHANNELS.openSettings, () => {
 			openSettingsWindow();
@@ -2128,22 +2520,25 @@ export class AppController {
 		handle(CHANNELS.setContentRect, (_event, rect: ContentRect) => {
 			shellWindow().setContentRect(rect);
 		});
-		handle(CHANNELS.setSurfaceVisible, async (_event, visible: boolean) => {
-			// Being asked to show a workbench that no longer exists is a broken
-			// invariant, not a state to accommodate: the page only says this when
-			// the Editor activity resolved to a surface, and every surface it can
-			// resolve to has a view. Answering it by quietly showing nothing —
-			// or by handing a destroyed view to Electron — turns a bug here into
-			// a blank pane over there.
-			//
-			// A workbench that has not been built *yet* is a different fact, and
-			// at launch it is the normal one: the restored selection is asked for
-			// before the eager open for that folder has finished. So the reveal
-			// joins the open already in flight and answers when the view is on
-			// screen.
-			if (visible) await this.revealSelectedEditor();
-			shellWindow().setNativeSurfaceVisible(visible);
-		});
+		handle(
+			CHANNELS.setContentSurface,
+			async (_event, surface: ContentSurfaceWire) => {
+				// Being asked to show a workbench that no longer exists is a broken
+				// invariant, not a state to accommodate: the page only says this when
+				// the Editor activity resolved to a surface, and every surface it can
+				// resolve to has a view. Answering it by quietly showing nothing —
+				// or by handing a destroyed view to Electron — turns a bug here into
+				// a blank pane over there.
+				//
+				// A workbench that has not been built *yet* is a different fact, and
+				// at launch it is the normal one: the restored selection is asked for
+				// before the eager open for that folder has finished. So the reveal
+				// joins the open already in flight and answers when the view is on
+				// screen.
+				if (surface !== "page") await this.revealSelectedEditor();
+				shellWindow().setContentSurface(surface);
+			},
+		);
 		// One way in and one way out for every modal DevHub shows. Main owns the
 		// set that is open because the overlay view is a fact about the window,
 		// not about whichever page happened to ask.

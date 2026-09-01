@@ -155,15 +155,35 @@ for patch in "$REPO_ROOT"/patches/vscode/*.patch; do
 done
 
 # --- 4. compile ------------------------------------------------------------
+# Two trees come out of this step, and the stamp covers both.
+#
+#   out/              the module-by-module compile. `pnpm dev` runs on it:
+#                     VSCODE_DEV is set, VS Code loads its source graph file by
+#                     file, and a change is one `npm run compile` away.
+#   out-vscode-min/   the bundled tree, one file per process. The packaged app
+#                     runs on it, with VSCODE_DEV unset, because that is what
+#                     makes it a built product rather than a checkout that
+#                     happens to be zipped. See scripts/package-nightly.py.
+#
+# One stamp for both: a tree that agrees with the source and a tree beside it
+# that does not is the state the stamp exists to make impossible, and "which of
+# the two is stale" is not a question anybody should have to ask.
 step "compile vscode/"
 if [ "$FORCE" = 1 ] \
 	|| [ ! -f "$VSCODE_DIR/out/vs/code/electron-main/main.js" ] \
+	|| [ ! -f "$VSCODE_DIR/out-vscode-min/main.js" ] \
 	|| [ "$(cat "$SOURCE_STAMP" 2>/dev/null)" != "$SOURCE_STATE" ]; then
 	(cd "$VSCODE_DIR" && npm run compile)
+	# Upstream's own CI path. It transpiles with esbuild rather than tsc, which
+	# is both faster and the only one that completes here: the tsc path stops on
+	# a declaration-portability error in upstream's own Copilot agent-host
+	# source, which the dev compile never emits declarations for and so never
+	# sees.
+	(cd "$VSCODE_DIR" && npm run core-ci)
 	mkdir -p "$(dirname "$SOURCE_STAMP")"
 	printf '%s' "$SOURCE_STATE" > "$SOURCE_STAMP"
 else
-	echo "vscode/out already compiled from this commit and these patches"
+	echo "vscode/out and vscode/out-vscode-min already built from this commit and these patches"
 fi
 
 # --- 5. the Electron our main process runs in ------------------------------
@@ -180,6 +200,31 @@ if [ ! -d "$ELECTRON_APP" ]; then
 	exit 1
 fi
 echo "Electron $(cat "$VSCODE_DIR/.build/electron/version" 2>/dev/null || echo '(version file missing)')"
+
+# --- 5b. the same Electron, in a bundle that says DevHub -------------------
+# macOS names an application from the bundle it is running in, not from
+# anything the process says about itself: the application menu, the Dock tile,
+# Mission Control and the window switcher all read the bundle's CFBundleName.
+# The bundle above is VS Code's own, so a source run booted straight from it
+# calls itself "Code - OSS" in every one of those places — `app.setName()` in
+# apps/desktop/src/main/main.ts cannot reach any of them.
+#
+# So a source run boots a branded clone of it instead, the way the packaged app
+# boots a branded copy. It is the same Electron either way, which is what the
+# native modules in vscode/node_modules require; only the names differ, and
+# they come from apps/desktop/product-overrides.json like every other name
+# DevHub goes by. On APFS the clone is copy-on-write, so it costs no disk.
+step "DevHub-branded Electron"
+DEVHUB_ELECTRON_DIR="$VSCODE_DIR/.build/devhub-electron"
+if [ "$(uname -s)" = "Darwin" ]; then
+	if [ "$FORCE" = 1 ]; then
+		rm -rf "$DEVHUB_ELECTRON_DIR"
+	fi
+	python3 "$REPO_ROOT/scripts/darwin_bundle.py" "$DEVHUB_ELECTRON_DIR"
+else
+	# Only macOS reads a name out of a bundle; elsewhere the binary is the app.
+	echo "not macOS — a source run boots VS Code's Electron directly"
+fi
 
 # --- 6. the built-in extension set DevHub starts with ---------------------
 # DevHub's own integration ships as a built-in so that its workbench defaults

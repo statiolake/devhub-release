@@ -20,10 +20,13 @@ import { basename, join } from "node:path";
 import type {
 	CommandSource,
 	Config,
+	DateSource,
 	FilesystemSource,
 	WorkspaceSource,
 } from "../../model/config.js";
+import { expandDateTemplate } from "../../model/dateTemplate.js";
 import type { WorkspacePickerEvent } from "../../ipc/contract.js";
+import { score } from "../../model/fuzzy.js";
 
 const MAX_CANDIDATES = 1000;
 const MAX_STDERR_BYTES = 16 * 1024;
@@ -32,25 +35,6 @@ export function expandHome(path: string): string {
 	if (path === "~") return homedir();
 	if (path.startsWith("~/")) return join(homedir(), path.slice(2));
 	return path;
-}
-
-/**
- * How well a candidate matches. Subsequence matching, with a bonus for a hit in
- * the last path component — a person filtering "hub" means the folder, not a
- * parent directory that happens to contain the letters.
- */
-export function score(searchText: string, query: string): number {
-	if (query.length === 0) return 1;
-	const haystack = searchText.toLowerCase();
-	const needle = query.toLowerCase();
-	let index = 0;
-	for (const character of needle) {
-		index = haystack.indexOf(character, index);
-		if (index < 0) return 0;
-		index += 1;
-	}
-	const name = basename(haystack);
-	return name.includes(needle) ? 100 : 10;
 }
 
 interface RunState {
@@ -71,6 +55,14 @@ export function startWorkspacePicker(
 	query: string,
 	operationId: string,
 	emit: PickerEmit,
+	/**
+	 * What day it is, for the sources that name one.
+	 *
+	 * A parameter so a test can say. It is read once per run rather than once
+	 * per source, so a search that starts a second before midnight offers one
+	 * day's folder and not two.
+	 */
+	now: () => Date = () => new Date(),
 ): () => void {
 	const state: RunState = {
 		operationId,
@@ -86,32 +78,55 @@ export function startWorkspacePicker(
 
 	emit({ kind: "started", operationId, sequence: next() });
 
-	const seen = new Set<string>();
-	const offer = (path: string, label: string) => {
-		if (state.cancelled || seen.has(path)) return;
-		if (state.candidateCount >= MAX_CANDIDATES) {
-			state.truncated = true;
-			return;
-		}
-		const value = score(path, query);
-		if (value === 0) return;
-		seen.add(path);
-		state.candidateCount += 1;
-		emit({
-			kind: "candidate",
-			operationId,
-			sequence: next(),
-			label,
-			searchText: path,
-			path,
-			score: value,
-		});
+	/**
+	 * What one source offers, tagged with which source it was.
+	 *
+	 * The `seen` set is per source rather than shared across all of them, and
+	 * that is the whole of what makes the merged list reproducible. A path two
+	 * sources both name used to be attributed to whichever source happened to
+	 * reach it first, which is a race between a command and a directory walk —
+	 * so the same path landed in a different place in the list on different
+	 * runs. Now both sources offer it, both say who they are, and the rule for
+	 * which one it belongs to is applied where the list is assembled: the first
+	 * source in Settings that names a path is the source it came from.
+	 */
+	const offerFrom = (source: WorkspaceSource, sourceRank: number) => {
+		const seen = new Set<string>();
+		return (path: string, label: string, missing = false) => {
+			if (state.cancelled || seen.has(path)) return;
+			if (state.candidateCount >= MAX_CANDIDATES) {
+				state.truncated = true;
+				return;
+			}
+			const value = score(path, query);
+			if (value === 0) return;
+			seen.add(path);
+			state.candidateCount += 1;
+			emit({
+				kind: "candidate",
+				operationId,
+				sequence: next(),
+				label,
+				searchText: path,
+				path,
+				score: value,
+				sourceId: source.id,
+				sourceRank,
+				missing,
+			});
+		};
 	};
 
-	const runSource = async (source: WorkspaceSource): Promise<void> => {
+	const runSource = async (
+		source: WorkspaceSource,
+		sourceRank: number,
+	): Promise<void> => {
+		const offer = offerFrom(source, sourceRank);
 		try {
 			if (source.type === "filesystem") {
 				await walkFilesystemSource(source, state, offer);
+			} else if (source.type === "date") {
+				await runDateSource(source, now(), offer);
 			} else {
 				await runCommandSource(source, state, offer);
 			}
@@ -140,7 +155,11 @@ export function startWorkspacePicker(
 		});
 	};
 
-	void Promise.all(config.workspaceSources.map(runSource)).then(() => {
+	// `map` hands `runSource` each source's index, which *is* its rank: the
+	// order of `workspace_sources` is the order the person wrote in Settings.
+	void Promise.all(
+		config.workspaceSources.map((source, rank) => runSource(source, rank)),
+	).then(() => {
 		if (state.cancelled) {
 			emit({ kind: "cancelled", operationId, sequence: next() });
 			return;
@@ -187,6 +206,35 @@ async function matchesKind(
 	} catch {
 		return false;
 	}
+}
+
+/**
+ * The one folder a date source names, today.
+ *
+ * There is no walk and no program: the template says which folder, and the
+ * clock says which day. That is the whole reason this kind of source exists —
+ * "today's workspace" used to be an external command, which meant the default
+ * configuration only worked on a machine that already had that command
+ * installed, and a default has to mean something on a computer that has just
+ * run DevHub for the first time.
+ *
+ * A folder that is not there yet is offered anyway when the source says so,
+ * marked as missing. That is not an oversight to be tidied: the moment a person
+ * wants today's folder is the moment before anything has made it, and a source
+ * that went quiet exactly then would be quiet on every day that matters.
+ */
+async function runDateSource(
+	source: DateSource,
+	now: Date,
+	offer: (path: string, label: string, missing?: boolean) => void,
+): Promise<void> {
+	const path = expandHome(expandDateTemplate(source.path, now));
+	const label = basename(path) || path;
+	if (await isDirectory(path)) {
+		offer(path, label);
+		return;
+	}
+	if (source.create_if_missing) offer(path, label, true);
 }
 
 async function walkFilesystemSource(

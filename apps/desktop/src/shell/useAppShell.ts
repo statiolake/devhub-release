@@ -8,7 +8,12 @@ import type {
   AppOutcome,
   ConfirmationPurposeWire,
 } from "../ipc/appShell";
-import type { WorkspacePickerCandidate } from "./client";
+import type {
+  IssueAssignment,
+  IssueClone,
+  RepositoryStatusWire,
+  WorkspacePickerCandidate,
+} from "./client";
 
 export interface AppShellContextValue {
   readonly state: AppLoadState;
@@ -26,11 +31,45 @@ export interface AppShellContextValue {
   readonly pickerBusy: boolean;
   readonly startWorkspacePicker: (query?: string) => Promise<void>;
   readonly cancelWorkspacePicker: () => Promise<void>;
+  /**
+   * Open the folder a picker row named — making it first when the row said it
+   * is not there yet, which only a date source's row ever does.
+   */
   readonly selectWorkspacePicker: (
     path: string,
+    create: boolean,
   ) => Promise<AppOutcome | undefined>;
   readonly chooseWorkspaceFolder: () => Promise<string | undefined>;
+  /** Make a folder and open it. Throws what to do about it when it cannot. */
+  readonly createProject: (path: string) => Promise<AppOutcome>;
+  /** Clone into `parentDirectory` and open what git made. Throws git's reason. */
+  readonly cloneProject: (
+    url: string,
+    parentDirectory: string,
+  ) => Promise<AppOutcome>;
+  readonly projectDefaultDirectory: () => Promise<string>;
+  /**
+   * The four steps of assigning an Issue. Each throws what to do about it when
+   * it fails, because each is answered by re-asking the question that led to
+   * it — which is the wizard's rule, not a special case for these.
+   */
+  readonly findIssueClones: (
+    issueUrl: string,
+  ) => Promise<readonly IssueClone[]>;
+  readonly cloneRepository: (
+    url: string,
+    parentDirectory: string,
+  ) => Promise<string>;
+  readonly listBranches: (directory: string) => Promise<readonly string[]>;
+  readonly assignIssue: (request: IssueAssignment) => Promise<AppOutcome>;
   readonly agentProfiles: AgentProfiles;
+  /**
+   * What each workspace is working on, as of the last look.
+   *
+   * A projection of its own, on its own clock: it is observed rather than
+   * decided, so it does not move with the snapshot's revision.
+   */
+  readonly repositoryStatus: RepositoryStatusWire;
   readonly pendingConfirmation: {
     readonly confirmationId: string;
     readonly purpose: ConfirmationPurposeWire;

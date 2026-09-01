@@ -259,7 +259,11 @@ describe("opening a folder", () => {
   it("selects the existing workspace when the same folder is opened again", () => {
     const driver = new Driver();
     driver.openFolder("/dev/project");
-    driver.dispatch({ type: "select_context", context: { kind: "global" } });
+    driver.dispatch({
+      type: "select_context",
+      context: { kind: "global" },
+      presentation: "full",
+    });
     driver.settle();
     driver.openFolder("/dev/project");
     expect(driver.coordinator.snapshot().workspaces).toHaveLength(1);
@@ -417,6 +421,7 @@ describe("launching an agent", () => {
       type: "create_agent",
       workspaceId: WS_A,
       profileId: agentProfileId("codex"),
+      presentation: "full",
     });
     driver.settle();
     const snapshot = driver.coordinator.snapshot();
@@ -425,6 +430,7 @@ describe("launching an agent", () => {
     ]);
     expect(snapshot.selection).toEqual({
       context: { kind: "agent", agentId: AG_A },
+      presentation: "full",
     });
   });
 
@@ -435,6 +441,7 @@ describe("launching an agent", () => {
       type: "create_agent",
       workspaceId: WS_A,
       profileId: agentProfileId("codex"),
+      presentation: "full",
     });
     driver.answer(driver.drainEffects()[0]);
     driver.answer(driver.drainEffects()[0]);
@@ -463,6 +470,7 @@ describe("stopping an agent", () => {
       type: "create_agent",
       workspaceId: WS_A,
       profileId: agentProfileId("codex"),
+      presentation: "full",
     });
     driver.settle();
 
@@ -490,6 +498,7 @@ describe("stopping an agent", () => {
       type: "create_agent",
       workspaceId: WS_A,
       profileId: agentProfileId("codex"),
+      presentation: "full",
     });
     driver.settle();
     driver.dispatch({ type: "stop_agent", agentId: AG_A });
@@ -607,6 +616,7 @@ describe("reconciling agents", () => {
       type: "create_agent",
       workspaceId: WS_A,
       profileId: agentProfileId("codex"),
+      presentation: "full",
     });
     driver.settle();
     return driver;
@@ -637,7 +647,12 @@ describe("reconciling agents", () => {
       token,
       reconciliation: {
         observations: [
-          { agentId: AG_A, status: "working", runtimeHealth: "healthy" },
+          {
+            agentId: AG_A,
+            status: "working",
+            runtimeHealth: "healthy",
+            activity: undefined,
+          },
         ],
         exited: [],
       },
@@ -645,6 +660,42 @@ describe("reconciling agents", () => {
     const agent = driver.coordinator.snapshot().workspaces[0].agents[0];
     expect(agent.status).toBe("working");
     expect(agent.runtimeHealth).toBe("healthy");
+  });
+
+  it("carries what the Agent says it is doing onto its row", () => {
+    const driver = withAgent();
+    const said = (activity: string | undefined): string | undefined => {
+      driver.dispatch({ type: "reconcile_agents" });
+      const effect = driver
+        .drainEffects()
+        .find((candidate) => candidate.kind === "reconcile_agents");
+      if (effect?.kind !== "reconcile_agents") {
+        throw new Error("the coordinator did not ask for a reconcile");
+      }
+      const token = effect.token;
+      driver.accept({
+        type: "agents_reconciled",
+        token,
+        reconciliation: {
+          observations: [
+            {
+              agentId: AG_A,
+              status: "working",
+              runtimeHealth: "healthy",
+              activity,
+            },
+          ],
+          exited: [],
+        },
+      });
+      return driver.coordinator.snapshot().workspaces[0].agents[0].activity;
+    };
+    expect(said("Reading agentReconciler.ts")).toBe(
+      "Reading agentReconciler.ts",
+    );
+    // And a round that reports nothing takes the word away rather than
+    // leaving the row saying something the Agent has stopped saying.
+    expect(said(undefined)).toBeUndefined();
   });
 
   it("takes the row away when the provider says the agent is gone", () => {
