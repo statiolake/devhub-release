@@ -17,10 +17,11 @@ import type {
   ReplayWire,
 } from "../ipc/appShell";
 import type {
+  AgentActionWire,
   ContentSurfaceWire,
   DevhubApi,
   IssueAssignment,
-  IssueClone,
+  IssueRepository,
   ModalRequest,
   RepositoryStatusWire,
   WorkspacePickerCandidate,
@@ -28,8 +29,9 @@ import type {
 } from "../ipc/contract";
 
 export type {
+  AgentActionWire,
   IssueAssignment,
-  IssueClone,
+  IssueRepository,
   RepositoryStatusWire,
   WorkspacePickerCandidate,
   WorkspacePickerEvent,
@@ -62,7 +64,10 @@ export interface AppShellClient {
   createProject(path: string): Promise<AppOutcome>;
   cloneProject(url: string, parentDirectory: string): Promise<AppOutcome>;
   projectDefaultDirectory(): Promise<string>;
-  findIssueClones(issueUrl: string): Promise<readonly IssueClone[]>;
+  cloneParentDirectories(): Promise<readonly string[]>;
+  agentActions(): Promise<readonly AgentActionWire[]>;
+  removeWorktree(workspaceId: string): Promise<AppOutcome>;
+  findIssueRepositories(issueUrl: string): Promise<readonly IssueRepository[]>;
   cloneRepository(url: string, parentDirectory: string): Promise<string>;
   listBranches(directory: string): Promise<readonly string[]>;
   assignIssue(request: IssueAssignment): Promise<AppOutcome>;
@@ -125,7 +130,10 @@ export function createShellClient(api: DevhubApi = devhub()): AppShellClient {
     cloneProject: (url, parentDirectory) =>
       api.cloneProject(url, parentDirectory),
     projectDefaultDirectory: () => api.projectDefaultDirectory(),
-    findIssueClones: (issueUrl) => api.findIssueClones(issueUrl),
+    cloneParentDirectories: () => api.cloneParentDirectories(),
+    agentActions: () => api.agentActions(),
+    removeWorktree: (workspaceId) => api.removeWorktree(workspaceId),
+    findIssueRepositories: (issueUrl) => api.findIssueRepositories(issueUrl),
     cloneRepository: (url, parentDirectory) =>
       api.cloneRepository(url, parentDirectory),
     listBranches: (directory) => api.listBranches(directory),

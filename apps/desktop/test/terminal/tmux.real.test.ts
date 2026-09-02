@@ -38,6 +38,12 @@ import {
   workspaceDigest,
 } from "../../src/main/terminal/tmux";
 import { AgentSessions } from "../../src/main/agent/sessions";
+import { AgentStatusDetector } from "../../src/main/agent/detect/detector";
+import {
+  AgentInjectionQueue,
+  IDLE_SETTLE_MS,
+} from "../../src/main/agent/injection";
+import { CLAUDE_IDLE } from "../../src/main/agent/detect/claudeScreens.fixture";
 import { scratchDirectory } from "./scratch";
 
 const TMUX_CANDIDATES = [
@@ -689,6 +695,225 @@ describe.skipIf(TMUX === undefined)(
     });
 
     /**
+     * Queued text reaches a real pane, and only once its prompt has settled.
+     *
+     * The Agent here is a script rather than Claude Code: it prints the very
+     * screen the fixtures captured from a real one — so the detector reads it
+     * as idle for the same reason it reads the real thing as idle — and then
+     * waits on a line of input and writes down exactly what arrived. That
+     * makes the whole path testable without a paid CLI: real tmux, real
+     * `send-keys`, real bracketed paste, the real detector and the real queue.
+     *
+     * The one thing a fake cannot prove is how Claude Code itself renders a
+     * paste, and that was measured by hand against 2.1.257: three lines went
+     * into the prompt box as one message and nothing was submitted until the
+     * Enter that follows.
+     */
+    it("types queued text into an Agent once its prompt has settled", async () => {
+      const test = fixture("inject");
+      const sessions = new AgentSessions(test.runtime);
+      const detector = new AgentStatusDetector();
+      const queue = new AgentInjectionQueue();
+      const agentId = "aaaaaaaa-aaaa-4aaa-8aaa-aaaaaaaaaaa5";
+      const workspaceId = "bbbbbbbb-bbbb-4bbb-8bbb-bbbbbbbbbbb5";
+      const landed = join(test.home, "received.txt");
+      const screenFile = join(test.home, "screen.txt");
+      const script = join(test.home, "fake-agent.py");
+      writeFileSync(screenFile, CLAUDE_IDLE.screen);
+      // Raw bytes, verbatim: a shell's `read` would eat the carriage returns
+      // that are the whole point, and the markers have to be seen as sent.
+      writeFileSync(
+        script,
+        [
+          "import os, select, sys, termios, time, tty",
+          // A TUI puts its terminal in raw mode; a cooked one would have the
+          // line discipline turn the carriage returns into newlines before
+          // the program ever saw them.
+          "tty.setraw(sys.stdin.fileno())",
+          "sys.stdout.write(open(sys.argv[1]).read())",
+          "sys.stdout.flush()",
+          "buf = b''",
+          "end = time.time() + 25",
+          "closed_at = None",
+          "enter_at = None",
+          "while time.time() < end:",
+          "    r, _, _ = select.select([sys.stdin], [], [], 0.05)",
+          "    if r:",
+          "        chunk = os.read(sys.stdin.fileno(), 65536)",
+          "        if not chunk: break",
+          "        buf += chunk",
+          "        if closed_at is None and b'\\x1b[201~' in buf:",
+          "            closed_at = time.time()",
+          "        elif closed_at is not None and b'\\r' in chunk:",
+          "            enter_at = time.time()",
+          "            break",
+          "gap = -1 if (closed_at is None or enter_at is None) else int((enter_at - closed_at) * 1000)",
+          "open(sys.argv[2], 'wb').write(buf + b'\\n--GAP--' + str(gap).encode())",
+          "time.sleep(30)",
+          "",
+        ].join("\n"),
+      );
+      await test.runtime.ensure(SCRATCH_TARGET);
+
+      await sessions.launch({
+        agentId,
+        workspaceId,
+        root: test.home,
+        command: {
+          file: "/usr/bin/python3",
+          args: [script, screenFile, landed],
+          env: {},
+        },
+      });
+
+      const text =
+        "First line.\nSecond line, which must not submit on its own.";
+      queue.queue(agentId, text);
+
+      let sends = 0;
+      const firstIdleAt = { at: 0 };
+      let sentAt = 0;
+      for (let round = 0; round < 80; round += 1) {
+        const screen = await sessions
+          .screen(agentId, workspaceId)
+          .catch(() => undefined);
+        if (screen) {
+          const status = detector.status("claude", screen);
+          if (status === "idle" && firstIdleAt.at === 0) {
+            firstIdleAt.at = Date.now();
+          }
+          const due = queue.due(agentId, status);
+          if (due !== undefined) {
+            await sessions.inject(agentId, workspaceId, due);
+            queue.sent(agentId);
+            sends += 1;
+            sentAt = Date.now();
+          }
+        }
+        if (existsSync(landed)) break;
+        await new Promise((resolve) => setTimeout(resolve, 100));
+      }
+
+      // The prompt had to look free for a whole second before anything went
+      // into it — the real clock, not a count of rounds.
+      expect(sentAt - firstIdleAt.at).toBeGreaterThanOrEqual(IDLE_SETTLE_MS);
+
+      expect(existsSync(landed)).toBe(true);
+      const received = readFileSync(landed, "utf8");
+      // Wrapped as a paste, so the program on the other end knows the lines
+      // arrived together rather than as two submissions.
+      expect(received).toContain("\u001b[200~");
+      expect(received).toContain("\u001b[201~");
+      expect(received).toContain("First line.");
+      expect(received).toContain(
+        "Second line, which must not submit on its own.",
+      );
+      // A line break inside a paste travels as a carriage return; a bare
+      // newline is dropped, which is two lines arriving as one sentence.
+      expect(received).toContain("First line.\rSecond line");
+      // Once. The queue empties on the send, so a later idle round is not a
+      // second delivery.
+      expect(sends).toBe(1);
+
+      /*
+       * And the Return came well after the paste finished.
+       *
+       * A TUI that never saw the bracketed-paste markers decides for itself
+       * whether a fast run of characters was typed or pasted, and while it
+       * thinks a paste is in progress a Return inserts a newline instead of
+       * submitting. Codex's window for that is 120ms
+       * (`PASTE_ENTER_SUPPRESS_WINDOW`), so the gap has to clear it — which is
+       * the difference between the instruction being sent and it sitting in
+       * the box with a blank line under it.
+       */
+      const gap = Number(received.split("--GAP--").at(-1));
+      expect(gap).toBeGreaterThan(120);
+    });
+
+    /** The gate itself, against the states a real Agent actually passes through. */
+    it("holds text back while an Agent is busy or asking", async () => {
+      const queue = new AgentInjectionQueue();
+      const agentId = "aaaaaaaa-aaaa-4aaa-8aaa-aaaaaaaaaaa6";
+      queue.queue(agentId, "do the thing");
+      for (let round = 0; round < 30; round += 1) {
+        expect(queue.due(agentId, "working")).toBeUndefined();
+        expect(queue.due(agentId, "waiting")).toBeUndefined();
+        expect(queue.due(agentId, "unknown")).toBeUndefined();
+      }
+      expect(queue.state(agentId, "waiting").waitingFor).toBe("agent_asking");
+    });
+
+    /**
+     * The size latch an earlier build left behind, cleared on the next open.
+     *
+     * That build resized the session's window explicitly whenever its client
+     * resized, and an explicit `resize-window` pins the window to
+     * `window-size manual` permanently. Removing the call does not undo the
+     * pin: it is held in the tmux server, and the server outlives the app — so
+     * a person who closed DevHub and reopened it at a different size kept
+     * getting the old one. The repair has to happen on a session that already
+     * exists, which is every session a person actually has.
+     */
+    it("frees a window an older build pinned to a fixed size", async () => {
+      const test = fixture("windowsize");
+      const workspaceId = "bbbbbbbb-bbbb-4bbb-8bbb-bbbbbbbbbbb4";
+      const target = workspaceTarget(workspaceId, test.home);
+      await test.runtime.ensure(SCRATCH_TARGET);
+      await test.runtime.ensure(target);
+      const session = `ws-${workspaceDigest(test.home).slice(0, 20)}`;
+
+      // Exactly what the old build did on every client resize.
+      tmuxOutside(test.socket, [
+        "resize-window",
+        "-t",
+        session,
+        "-x",
+        "80",
+        "-y",
+        "24",
+      ]);
+      expect(windowSize(test.socket, session)).toBe("manual");
+
+      // The path every open takes.
+      await test.runtime.ensure(target);
+
+      expect(windowSize(test.socket, session)).toBe("latest");
+    });
+
+    /**
+     * An Agent's pane starts with nothing in its title.
+     *
+     * The whole of "has this Agent said anything?" rests on this: tmux gives a
+     * new pane the host name, and if that were left there DevHub would have to
+     * guess which titles were the Agent's own. It is blanked at creation, so
+     * an empty title means silence and anything else is the Agent speaking.
+     *
+     * A workspace session is left alone, because tmux names the person's own
+     * windows after the pane title and those names are theirs.
+     */
+    it("gives an Agent a blank pane title, and leaves a workspace's alone", async () => {
+      const test = fixture("panetitle");
+      const sessions = new AgentSessions(test.runtime);
+      const agentId = "aaaaaaaa-aaaa-4aaa-8aaa-aaaaaaaaaaa3";
+      const workspaceId = "bbbbbbbb-bbbb-4bbb-8bbb-bbbbbbbbbbb3";
+      await test.runtime.ensure(SCRATCH_TARGET);
+      await test.runtime.ensure(workspaceTarget(workspaceId, test.home));
+
+      await sessions.launch({
+        agentId,
+        workspaceId,
+        root: test.home,
+        command: { file: "/bin/sh", args: ["-c", "sleep 30"], env: {} },
+      });
+
+      expect(paneTitle(test.socket, agentSessionName(agentId))).toBe("");
+      // tmux's own default, untouched: the host name it gives every new pane.
+      expect(
+        paneTitle(test.socket, `ws-${workspaceDigest(test.home).slice(0, 20)}`),
+      ).not.toBe("");
+    });
+
+    /**
      * An Agent session is not a tmux the user drives, so it carries no status
      * bar; the sessions the user *does* drive are left as their own config
      * made them.
@@ -823,4 +1048,28 @@ async function untilFile(path: string): Promise<void> {
     await new Promise((resolve) => setTimeout(resolve, 50));
   }
   throw new Error("the Agent never wrote its marker file");
+}
+
+/** One pane's title, read from outside the runtime under test. */
+function paneTitle(socket: string, session: string): string {
+  return execFileSync(
+    TMUX as string,
+    ["-L", socket, "display-message", "-p", "-t", session, "#{pane_title}"],
+    {
+      encoding: "utf8",
+      env: { ...process.env, TMUX: undefined, TMUX_PANE: undefined } as never,
+    },
+  ).trim();
+}
+
+/** Whether a window still follows its client, read from outside. */
+function windowSize(socket: string, session: string): string {
+  return execFileSync(
+    TMUX as string,
+    ["-L", socket, "display-message", "-p", "-t", session, "#{window-size}"],
+    {
+      encoding: "utf8",
+      env: { ...process.env, TMUX: undefined, TMUX_PANE: undefined } as never,
+    },
+  ).trim();
 }

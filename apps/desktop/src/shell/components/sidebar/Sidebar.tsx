@@ -21,10 +21,12 @@ import type { WorkspaceRepositoryWire } from "../../../ipc/contract";
 import { useAppShell } from "../../useAppShell";
 import { devhub } from "../../client";
 import { isImeComposing } from "../../accessibility/ime";
+import { Glyph } from "./icons";
 import { RowMenu, type RowMenuItem } from "./RowMenu";
 import { SidebarHeader } from "./SidebarHeader";
 import { StatusMark } from "./StatusMark";
 import { statusLabel } from "./status";
+import { orderWorkspaces } from "./workspaceOrder";
 
 function runtimeHealthLabel(health: AgentSnapshot["runtimeHealth"]): string {
   switch (health) {
@@ -71,6 +73,7 @@ function WorkspaceRow({
   agentProfiles,
   agentProfilesAvailability,
   onCreateAgent,
+  onRemoveWorktree,
   onRenameAgent,
   onAgentMenu,
 }: {
@@ -82,6 +85,7 @@ function WorkspaceRow({
   readonly agentProfiles: readonly AgentProfile[];
   readonly agentProfilesAvailability: AgentProfilesAvailabilityWire;
   readonly onCreateAgent: (workspaceId: string) => void;
+  readonly onRemoveWorktree: (workspace: WorkspaceSnapshot) => void;
   readonly onRenameAgent: (agent: AgentSnapshot) => void;
   readonly onAgentMenu: (
     agent: AgentSnapshot,
@@ -137,9 +141,7 @@ function WorkspaceRow({
             }
           >
             <span className="row-glyph" aria-hidden="true">
-              <svg viewBox="0 0 14 14" focusable="false">
-                <path d="M1.5 3.5a1 1 0 0 1 1-1h3l1.4 1.6h4.6a1 1 0 0 1 1 1v5.4a1 1 0 0 1-1 1h-9a1 1 0 0 1-1-1z" />
-              </svg>
+              <Glyph name="folder" />
             </span>
             <span className="row-label">{workspace.label}</span>
           </button>
@@ -147,7 +149,6 @@ function WorkspaceRow({
             place this differs from the sketch: they are buttons, a button
             cannot go inside the row's own button, and putting them before it
             would move the glyph column that every other row lines up with. */}
-          {repository?.issue ? <IssueLinks repository={repository} /> : null}
           {workspace.canCreateAgent && (
             <button
               className="row-action-button"
@@ -166,9 +167,7 @@ function WorkspaceRow({
               }
               onClick={() => onCreateAgent(workspace.id)}
             >
-              <svg viewBox="0 0 14 14" aria-hidden="true" focusable="false">
-                <path d="M7 3.25v7.5M3.25 7h7.5" />
-              </svg>
+              <Glyph name="plus" />
             </button>
           )}
           {/* One close, whatever state the Workspace is in: a close that failed
@@ -198,29 +197,106 @@ function WorkspaceRow({
                 )
               }
             >
-              <svg viewBox="0 0 14 14" aria-hidden="true" focusable="false">
-                <path d="M4 4l6 6M10 4l-6 6" />
-              </svg>
+              <Glyph name="close" />
             </button>
           )}
+          {/* Only a worktree, and only when there is nothing in it to lose.
+            A worktree is a place the repository is also checked out; the
+            repository itself is not something this row deletes. "Nothing to
+            lose" is a poll up to a minute old, so it decides whether to offer
+            the button and never whether the removal is safe — git is asked
+            again when it runs, and its refusal is the authority. DevHub not
+            knowing is not the same as clean, so the button is not offered. */}
+          {repository?.mainWorktree !== undefined &&
+          repository.mainWorktree !== workspace.root &&
+          repository.dirty === false ? (
+            <button
+              className="row-action-button"
+              type="button"
+              aria-label={`Remove the worktree ${workspace.label}`}
+              title="Remove worktree"
+              onClick={() => onRemoveWorktree(workspace)}
+            >
+              <Glyph name="trash" />
+            </button>
+          ) : null}
         </div>
-        {/* What it is working on, in the order a person reads it: which branch,
-            then what that branch is for. Its own line, running the full width
-            of the row *under* the marks and the controls, which is the whole
-            reason it is a line and not a suffix: sharing the name's line it got
-            whatever the name and four trailing buttons left over, and a branch
-            name is long and ends in the part that identifies it, so what
-            survived was `feature/128-tidy-the…` — the half that says nothing. */}
-        {(repository?.branch ?? repository?.issue) ? (
+        {/* Line two: the branch, and nothing else on it.
+            
+            It is alone because it is long, it ends in the part that identifies
+            it, and it is the fact that changes under you — sharing a line it
+            got whatever the neighbours left over, and what survived was
+            `feature/128-tidy-the…`, the half that says nothing. */}
+        {repository?.branch ? (
           <div className="row-line row-line-secondary">
-            {repository?.branch ? (
-              <span className="row-branch" title={repository.branch}>
-                {repository.branch}
-              </span>
-            ) : null}
+            <span className="row-branch" title={repository.branch}>
+              {repository.branch}
+            </span>
+          </div>
+        ) : null}
+        {/* Line three: what GitHub says about it — the repository, the pull
+            request, the Issue, and what that Issue is called.
+
+            The marks lead the line rather than trailing the name, which is the
+            one place this differs from the row above: they are about the same
+            subject as the words beside them, so they read as a sentence
+            starting with its icons. Nothing here is on the name's line any
+            more, which is what stopped four buttons from deciding how much of
+            a branch name a person got to see. */}
+        {(repository?.repositoryUrl ??
+        repository?.issue ??
+        repository?.pending ??
+        repository?.unavailable) ? (
+          <div className="row-line row-line-links">
+            <RepositoryLinks repository={repository} />
             {repository?.issue ? (
-              <span className="row-issue" title={repository.issue.title}>
-                {repository.issue.title}
+              <>
+                <span className="row-issue-number">
+                  {`#${String(repository.issue.number)}`}
+                </span>
+                <span className="row-issue" title={repository.issue.title}>
+                  {repository.issue.title}
+                </span>
+              </>
+            ) : null}
+            {/* Asking. The branch is read every couple of seconds and GitHub
+                once a minute, so a branch just switched to is on screen well
+                before what it is about — and without this the gap looks
+                exactly like a branch that is about no Issue. */}
+            {repository?.pending ? (
+              <>
+                <span className="row-issue-number">
+                  {`#${String(repository.pending.number)}`}
+                </span>
+                <span
+                  className="mac-spinner row-issue-spinner"
+                  role="status"
+                  aria-label={`Reading Issue #${String(repository.pending.number)}`}
+                />
+              </>
+            ) : null}
+            {/* The row cannot say what it is working on, and this is why.
+                Without it the row looked exactly like a branch that is about
+                no Issue, while the reason sat at the foot of the Sidebar
+                attached to nothing — so "it just does not link" had no answer
+                on screen. The number says which Issue when the branch got far
+                enough to name one; the failures upstream of that — git that
+                would not run, a remote that is not a GitHub repository — have
+                no number to show and lead with the reason instead. The whole
+                of it is in the tooltip either way, because a Sidebar this
+                narrow will always cut a sentence. */}
+            {repository?.unavailable ? (
+              <span
+                className="row-issue-unavailable"
+                title={
+                  repository.unavailable.number === undefined
+                    ? repository.unavailable.reason
+                    : `Issue #${String(repository.unavailable.number)}: ${repository.unavailable.reason}`
+                }
+              >
+                {repository.unavailable.number === undefined
+                  ? repository.unavailable.reason
+                  : `#${String(repository.unavailable.number)} · ${repository.unavailable.reason}`}
               </span>
             ) : null}
           </div>
@@ -338,13 +414,7 @@ function WorkspaceRow({
                           )
                         }
                       >
-                        <svg
-                          viewBox="0 0 14 14"
-                          aria-hidden="true"
-                          focusable="false"
-                        >
-                          <path d="M4 4l6 6M10 4l-6 6" />
-                        </svg>
+                        <Glyph name="close" />
                       </button>
                     )}
                   </div>
@@ -370,83 +440,55 @@ function WorkspaceRow({
 }
 
 /**
- * GitHub's own marks, as GitHub draws them.
- *
- * The path data is Octicons 19.33.0 (`issue-opened-16`, `issue-closed-16`,
- * `git-pull-request-16`, `git-pull-request-draft-16`), MIT, © GitHub Inc. —
- * taken verbatim on its own 16-unit box, the same way `StatusMark` carries
- * codicon outlines, and credited in `distribution/THIRD-PARTY-NOTICES.txt`.
- *
- * Verbatim rather than approximated, because the whole job of these marks is
- * recognition. What was here before was a pair of concentric circles and three
- * dots joined by a line: shapes that mean "issue" and "pull request" only to
- * somebody who already knew which one they were looking at. These are the
- * silhouettes the person has been reading on github.com all day, so the row
- * says which state it is in before it is read at all.
- *
- * They are filled, not stroked. An Octicon is a solid shape and stroking its
- * outline draws the outline of the outline.
- */
-function IssueOpenedGlyph() {
-  return (
-    <svg viewBox="0 0 16 16" aria-hidden="true" focusable="false">
-      <path d="M8 9.5a1.5 1.5 0 1 0 0-3 1.5 1.5 0 0 0 0 3Z" />
-      <path d="M8 0a8 8 0 1 1 0 16A8 8 0 0 1 8 0ZM1.5 8a6.5 6.5 0 1 0 13 0 6.5 6.5 0 0 0-13 0Z" />
-    </svg>
-  );
-}
-
-function IssueClosedGlyph() {
-  return (
-    <svg viewBox="0 0 16 16" aria-hidden="true" focusable="false">
-      <path d="M11.28 6.78a.75.75 0 0 0-1.06-1.06L7.25 8.69 5.78 7.22a.75.75 0 0 0-1.06 1.06l2 2a.75.75 0 0 0 1.06 0l3.5-3.5Z" />
-      <path d="M16 8A8 8 0 1 1 0 8a8 8 0 0 1 16 0Zm-1.5 0a6.5 6.5 0 1 0-13 0 6.5 6.5 0 0 0 13 0Z" />
-    </svg>
-  );
-}
-
-function PullRequestGlyph() {
-  return (
-    <svg viewBox="0 0 16 16" aria-hidden="true" focusable="false">
-      <path d="M1.5 3.25a2.25 2.25 0 1 1 3 2.122v5.256a2.251 2.251 0 1 1-1.5 0V5.372A2.25 2.25 0 0 1 1.5 3.25Zm5.677-.177L9.573.677A.25.25 0 0 1 10 .854V2.5h1A2.5 2.5 0 0 1 13.5 5v5.628a2.251 2.251 0 1 1-1.5 0V5a1 1 0 0 0-1-1h-1v1.646a.25.25 0 0 1-.427.177L7.177 3.427a.25.25 0 0 1 0-.354ZM3.75 2.5a.75.75 0 1 0 0 1.5.75.75 0 0 0 0-1.5Zm0 9.5a.75.75 0 1 0 0 1.5.75.75 0 0 0 0-1.5Zm8.25.75a.75.75 0 1 0 1.5 0 .75.75 0 0 0-1.5 0Z" />
-    </svg>
-  );
-}
-
-function PullRequestDraftGlyph() {
-  return (
-    <svg viewBox="0 0 16 16" aria-hidden="true" focusable="false">
-      <path d="M3.25 1A2.25 2.25 0 0 1 4 5.372v5.256a2.251 2.251 0 1 1-1.5 0V5.372A2.251 2.251 0 0 1 3.25 1Zm9.5 14a2.25 2.25 0 1 1 0-4.5 2.25 2.25 0 0 1 0 4.5ZM2.5 3.25a.75.75 0 1 0 1.5 0 .75.75 0 0 0-1.5 0ZM3.25 12a.75.75 0 1 0 0 1.5.75.75 0 0 0 0-1.5Zm9.5 0a.75.75 0 1 0 0 1.5.75.75 0 0 0 0-1.5ZM14 7.5a1.25 1.25 0 1 1-2.5 0 1.25 1.25 0 0 1 2.5 0Zm0-4.25a1.25 1.25 0 1 1-2.5 0 1.25 1.25 0 0 1 2.5 0Z" />
-    </svg>
-  );
-}
-
-/**
  * The Issue this workspace is for, and the pull request that says it closes
- * it, as two marks that open GitHub.
+ * it, as marks that open GitHub.
  *
  * They are marks rather than words because the row already has words. What
- * each one says is its colour and its shape — GitHub's own: an open issue is
- * green and a closed one purple, an open pull request is green and a draft is
- * grey — and what it says in full is in its label, for anyone who cannot use
- * either.
+ * each one says is its shape and then its colour — GitHub's own: an open issue
+ * is green and a closed one purple, an open pull request is green and a draft
+ * is grey — and what it says in full is in its label, for anyone who cannot
+ * use either.
  *
  * There is no mark for a closed or merged pull request, because there is no
  * such fact to draw: `WorkspaceRepositoryWire.pullRequest` is *the open pull
  * request* that says it closes the Issue, so `open` and `draft` are the whole
  * of what can arrive here. A third state would be a mark that never appears.
+ *
+ * And there is one pull-request drawing rather than two. `open` and `draft`
+ * differ by colour and by their label; a second silhouette that differs from
+ * the first by one node is a difference nobody can see at thirteen pixels, and
+ * the pair of them was two more things for this column to fail to agree with.
  */
-function IssueLinks({
+function RepositoryLinks({
   repository,
 }: {
-  readonly repository: WorkspaceRepositoryWire;
+  readonly repository: WorkspaceRepositoryWire | undefined;
 }) {
   const { openExternalUrl } = useAppShell();
+  if (!repository) return null;
   const issue = repository.issue;
-  if (!issue) return null;
   const pullRequest = repository.pullRequest;
+  const url = repository.repositoryUrl;
   return (
     <>
+      {url ? (
+        // The repository itself. It leads the line because it is the thing the
+        // other two are inside, and it is here whether or not there is an
+        // Issue: "take me to this on GitHub" is a question a workspace can
+        // always answer, and it was previously answerable only by finding the
+        // remote by hand.
+        <button
+          className="row-link-button is-repository"
+          type="button"
+          aria-label={`Open ${url.replace("https://github.com/", "")} on GitHub`}
+          title={`Open ${url.replace("https://github.com/", "")} on GitHub`}
+          onClick={() => {
+            openExternalUrl(url);
+          }}
+        >
+          <Glyph name="repository" />
+        </button>
+      ) : null}
       {pullRequest ? (
         <button
           className={`row-link-button is-${pullRequest.state}`}
@@ -457,24 +499,24 @@ function IssueLinks({
             openExternalUrl(pullRequest.url);
           }}
         >
-          {pullRequest.state === "draft" ? (
-            <PullRequestDraftGlyph />
-          ) : (
-            <PullRequestGlyph />
-          )}
+          <Glyph name="pullRequest" />
         </button>
       ) : null}
-      <button
-        className={`row-link-button is-${issue.state}`}
-        type="button"
-        aria-label={`Issue #${String(issue.number)}, ${issue.state}: ${issue.title}`}
-        title={`Issue #${String(issue.number)} (${issue.state})`}
-        onClick={() => {
-          openExternalUrl(issue.url);
-        }}
-      >
-        {issue.state === "closed" ? <IssueClosedGlyph /> : <IssueOpenedGlyph />}
-      </button>
+      {issue ? (
+        <button
+          className={`row-link-button is-${issue.state}`}
+          type="button"
+          aria-label={`Issue #${String(issue.number)}, ${issue.state}: ${issue.title}`}
+          title={`Issue #${String(issue.number)} (${issue.state})`}
+          onClick={() => {
+            openExternalUrl(issue.url);
+          }}
+        >
+          <Glyph
+            name={issue.state === "closed" ? "issueClosed" : "issueOpen"}
+          />
+        </button>
+      ) : null}
     </>
   );
 }
@@ -504,12 +546,7 @@ function ScratchRow({
         <span className="row-rail" aria-hidden="true" />
         <span className="sidebar-context-button">
           <span className="row-glyph" aria-hidden="true">
-            <svg viewBox="0 0 14 14" focusable="false">
-              {/* Drawn to the Workspace folder's own ink box — 1.5 to 12.5 of
-                the 14-unit viewBox — so the two glyphs share a leading edge
-                with no optical correction between them. */}
-              <path d="M1.5 3.6 L5.7 7 L1.5 10.4 M7.6 10.4 H12.5" />
-            </svg>
+            <Glyph name="terminal" />
           </span>
           <span className="row-label">{SCRATCH_NAME}</span>
         </span>
@@ -608,9 +645,35 @@ export function Sidebar({ snapshot, onDispatch }: SidebarProps) {
       ),
     [repositoryStatus],
   );
+  // Worktrees under the repository they came from, everything else by name.
+  // The identity is git's — see `orderWorkspaces` — and it arrives with the
+  // rest of what each row knows, so the order settles as the first poll lands
+  // rather than being guessed from folder names.
+  const workspaces = useMemo(
+    () =>
+      orderWorkspaces(
+        snapshot.workspaces,
+        (workspace) => repositories.get(workspace.id)?.mainWorktree,
+      ),
+    [repositories, snapshot.workspaces],
+  );
   // The sidebar draws no modals. Every one of them lives on the overlay layer
   // above the workbench views, so opening one is a request to main and nothing
   // more — there is no local "is it open" to keep in step with anything.
+  // The question is raised on the modal layer, like every other destructive
+  // one: the row asks, the alert confirms, main carries it out.
+  const askRemoveWorktree = useCallback(
+    (workspace: WorkspaceSnapshot) => {
+      void devhub().openModal({
+        kind: "worktree-removal",
+        workspaceId: workspace.id,
+        label: workspace.label,
+        branch: repositories.get(workspace.id)?.branch,
+      });
+    },
+    [repositories],
+  );
+
   const openPicker = useCallback(() => {
     void devhub().openModal({ kind: "workspace-picker" });
   }, []);
@@ -735,12 +798,9 @@ export function Sidebar({ snapshot, onDispatch }: SidebarProps) {
               title="Assign issue"
               onClick={openIssueAssignment}
             >
-              {/* An issue: a circle with a bar and a dot, the way GitHub draws
-                one, so the row and this button say the same thing. */}
-              <svg viewBox="0 0 14 14" aria-hidden="true" focusable="false">
-                <circle cx="7" cy="7" r="4.6" />
-                <path d="M7 4.6v2.6M7 9.2v.3" />
-              </svg>
+              {/* The same mark an open Issue wears on a Workspace row, so the
+                button and the thing it produces say one thing. */}
+              <Glyph name="issueOpen" />
             </button>
             <button
               ref={pickerTriggerRef}
@@ -750,9 +810,7 @@ export function Sidebar({ snapshot, onDispatch }: SidebarProps) {
               title="Open workspace picker"
               onClick={openPicker}
             >
-              <svg viewBox="0 0 14 14" aria-hidden="true" focusable="false">
-                <path d="M7 3.25v7.5M3.25 7h7.5" />
-              </svg>
+              <Glyph name="plus" />
             </button>
           </span>
         </div>
@@ -840,7 +898,7 @@ export function Sidebar({ snapshot, onDispatch }: SidebarProps) {
               }
             }}
           >
-            {snapshot.workspaces.map((workspace) => (
+            {workspaces.map((workspace) => (
               <WorkspaceRow
                 key={workspace.id}
                 workspace={workspace}
@@ -850,6 +908,7 @@ export function Sidebar({ snapshot, onDispatch }: SidebarProps) {
                 agentProfiles={agentProfiles.profiles}
                 agentProfilesAvailability={agentProfiles.availability}
                 onCreateAgent={openAgentPicker}
+                onRemoveWorktree={askRemoveWorktree}
                 onRenameAgent={openRename}
                 onAgentMenu={openAgentMenu}
               />

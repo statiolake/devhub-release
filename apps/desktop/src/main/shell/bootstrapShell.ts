@@ -122,7 +122,9 @@ export async function bootstrapShell(
 	// worse than one that says DevHub is not running.
 	const socketPath = controlSocketPath(userDataPath);
 	const control = await startControlServer(socketPath, {
-		open: (path, cwd, position) => controller.openFromCli(path, cwd, position),
+		activate: () => controller.activateFromCli(),
+		open: (path, cwd, position, waitMarkerPath) =>
+			controller.openFromCli(path, cwd, position, waitMarkerPath),
 		addAgent: (profileId, args, cwd) =>
 			controller.addAgentFromCli(profileId, args, cwd),
 		installExtensions: (targets, force, cwd) =>

@@ -23,11 +23,15 @@ const ISSUE = "https://github.com/example/widget/issues/128";
 
 function mount(overrides: Partial<AppShellContextValue> = {}) {
   const assignIssue = vi.fn().mockResolvedValue(undefined);
-  const findIssueClones = vi
-    .fn()
-    .mockResolvedValue([
-      { path: "/projects/widget", branch: "main", isMainWorktree: true },
-    ]);
+  // One repository, checked out in one place: the shape most of these walk.
+  const findIssueRepositories = vi.fn().mockResolvedValue([
+    {
+      mainWorktree: "/projects/widget",
+      worktrees: [
+        { path: "/projects/widget", branch: "main", isMainWorktree: true },
+      ],
+    },
+  ]);
   const listBranches = vi.fn().mockResolvedValue(["main", "release"]);
   const cloneRepository = vi.fn().mockResolvedValue("/projects/widget");
   const onDismiss = vi.fn();
@@ -37,11 +41,18 @@ function mount(overrides: Partial<AppShellContextValue> = {}) {
       availability: "available",
       profiles: [{ id: "claude", displayName: "Claude", kind: "claude" }],
     },
-    findIssueClones,
+    findIssueRepositories,
     listBranches,
     cloneRepository,
     assignIssue,
     projectDefaultDirectory: vi.fn().mockResolvedValue("/projects"),
+    cloneParentDirectories: vi
+      .fn()
+      .mockResolvedValue(["/projects", "/code/github"]),
+    // The URL step's rows are the person's own actions.
+    agentActions: vi
+      .fn()
+      .mockResolvedValue([{ id: "implement", displayName: "Work on it" }]),
     ...overrides,
   } as unknown as AppShellContextValue;
   render(
@@ -51,7 +62,7 @@ function mount(overrides: Partial<AppShellContextValue> = {}) {
   );
   return {
     assignIssue,
-    findIssueClones,
+    findIssueRepositories,
     listBranches,
     cloneRepository,
     onDismiss,
@@ -62,11 +73,15 @@ function mount(overrides: Partial<AppShellContextValue> = {}) {
 function mountFor(agentProfiles: AppShellContextValue["agentProfiles"]) {
   const value = {
     agentProfiles,
-    findIssueClones: vi.fn().mockResolvedValue([]),
+    findIssueRepositories: vi.fn().mockResolvedValue([]),
     listBranches: vi.fn().mockResolvedValue([]),
     cloneRepository: vi.fn().mockResolvedValue("/projects/widget"),
     assignIssue: vi.fn().mockResolvedValue(undefined),
     projectDefaultDirectory: vi.fn().mockResolvedValue("/projects"),
+    cloneParentDirectories: vi.fn().mockResolvedValue([]),
+    agentActions: vi
+      .fn()
+      .mockResolvedValue([{ id: "implement", displayName: "Work on it" }]),
   } as unknown as AppShellContextValue;
   const view = render(
     <AppShellContext.Provider value={value}>
@@ -106,35 +121,108 @@ async function answer(name: string | RegExp, text?: string) {
 }
 
 describe("assigning an Issue", () => {
-  it("asks its five questions and sends what they add up to", async () => {
-    const { assignIssue, listBranches } = mount();
+  it("asks three questions and sends what they add up to", async () => {
+    // The Issue, the agent, and how to work on it. The repository is not asked
+    // because there is exactly one clone, and the branch is not asked at all:
+    // DevHub makes `feature/128-wip` and the agent is told to rename it.
+    const { assignIssue } = mount();
 
     await answer("Assign Issue", ISSUE);
     await answer(/Agent for example\/widget#128/u);
-    await choose(/Where to work on/u, /\/projects\/widget/u);
-    await choose(/Work on example\/widget#128/u, /In a new worktree/u);
-    await answer(/Branch for/u, "feature/128-tidy");
+    await choose(/Where to work on example\/widget#128/u, /New worktree/u);
 
     await vi.waitFor(() => {
       expect(assignIssue).toHaveBeenCalledWith({
         issueUrl: ISSUE,
         directory: "/projects/widget",
-        branch: "feature/128-tidy",
+        branch: "feature/128-wip",
         profileId: "claude",
+        actionId: "implement",
         split: false,
         allowStaleBase: false,
       });
     });
-    expect(listBranches).toHaveBeenCalledWith("/projects/widget");
   });
 
-  it("does not ask for a branch when the work stays in the workspace", async () => {
-    const { assignIssue, listBranches } = mount();
+  it("asks which repository only when there are two of them", async () => {
+    const { assignIssue } = mount({
+      findIssueRepositories: vi.fn().mockResolvedValue([
+        {
+          mainWorktree: "/projects/widget",
+          worktrees: [
+            { path: "/projects/widget", branch: "main", isMainWorktree: true },
+          ],
+        },
+        {
+          mainWorktree: "/other/widget",
+          worktrees: [
+            { path: "/other/widget", branch: "main", isMainWorktree: true },
+          ],
+        },
+      ]),
+    } as unknown as Partial<AppShellContextValue>);
 
     await answer("Assign Issue", ISSUE);
     await answer(/Agent for/u);
-    await choose(/Where to work on/u, /\/projects\/widget/u);
-    await choose(/Work on example\/widget#128/u, /In this workspace/u);
+    await choose(/Which example\/widget/u, /\/other\/widget/u);
+    await choose(/Where to work on/u, /The repository/u);
+
+    await vi.waitFor(() => {
+      expect(assignIssue).toHaveBeenCalledWith(
+        expect.objectContaining({
+          directory: "/other/widget",
+          branch: undefined,
+        }),
+      );
+    });
+  });
+
+  it("offers every worktree of one repository as one question", async () => {
+    // Worktrees of a repository are not different repositories, so there is no
+    // "which of these?" followed by "did you want a different one?" — the
+    // repository, its worktrees and a new one are the same question.
+    const { assignIssue } = mount({
+      findIssueRepositories: vi.fn().mockResolvedValue([
+        {
+          mainWorktree: "/projects/widget",
+          worktrees: [
+            { path: "/projects/widget", branch: "main", isMainWorktree: true },
+            {
+              path: "/projects/widget_feature_9-old",
+              branch: "feature/9-old",
+              isMainWorktree: false,
+            },
+          ],
+        },
+      ]),
+    } as unknown as Partial<AppShellContextValue>);
+
+    await answer("Assign Issue", ISSUE);
+    await answer(/Agent for/u);
+    // One repository, so it is not asked about at all.
+    expect(
+      screen.queryByRole("dialog", { name: /Which example/u }),
+    ).not.toBeInTheDocument();
+    await choose(/Where to work on/u, /feature\/9-old/u);
+
+    await vi.waitFor(() => {
+      expect(assignIssue).toHaveBeenCalledWith(
+        expect.objectContaining({
+          directory: "/projects/widget_feature_9-old",
+          branch: undefined,
+        }),
+      );
+    });
+  });
+
+  it("makes no branch when the work stays in the workspace", async () => {
+    // Which also means it is linked to no Issue unless the branch already
+    // happens to name one — see the branch-only linking rule.
+    const { assignIssue } = mount();
+
+    await answer("Assign Issue", ISSUE);
+    await answer(/Agent for/u);
+    await choose(/Where to work on/u, /The repository/u);
 
     await vi.waitFor(() => {
       expect(assignIssue).toHaveBeenCalledWith({
@@ -142,11 +230,11 @@ describe("assigning an Issue", () => {
         directory: "/projects/widget",
         branch: undefined,
         profileId: "claude",
+        actionId: "implement",
         split: false,
         allowStaleBase: false,
       });
     });
-    expect(listBranches).not.toHaveBeenCalled();
   });
 
   it("offers the profiles that arrived after the flow started", async () => {
@@ -195,6 +283,9 @@ describe("assigning an Issue", () => {
 
     await answer("Assign Issue", ISSUE);
     await answer(/Agent for/u);
+    // Escape from the question *after* the repository step, which decided for
+    // itself and asked nothing. It must reach the agent question rather than
+    // the step that would only decide the same way again.
     fireEvent.keyDown(
       await screen.findByRole("dialog", { name: /Where to work on/u }),
       {
@@ -227,9 +318,7 @@ describe("assigning an Issue", () => {
 
     await answer("Assign Issue", ISSUE);
     await answer(/Agent for/u);
-    await choose(/Where to work on/u, /\/projects\/widget/u);
-    await choose(/Work on example\/widget#128/u, /In a new worktree/u);
-    await answer(/Branch for/u, "feature/128-tidy");
+    await choose(/Where to work on example\/widget#128/u, /New worktree/u);
 
     expect(
       await screen.findByText(
@@ -247,24 +336,51 @@ describe("assigning an Issue", () => {
 
   it("clones when there is no clone to work in", async () => {
     const { cloneRepository, assignIssue } = mount({
-      findIssueClones: vi.fn().mockResolvedValue([]),
+      findIssueRepositories: vi.fn().mockResolvedValue([]),
     } as unknown as Partial<AppShellContextValue>);
 
     await answer("Assign Issue", ISSUE);
     await answer(/Agent for/u);
-    // The only row is "Clone…", because nothing was found.
-    await answer(/Where to work on/u);
-    await answer(/Clone example\/widget/u, "/projects");
-    await choose(/Work on example\/widget#128/u, /In this workspace/u);
+    // Nothing was found, so the repository question has no answers to put and
+    // is skipped: cloning is where the flow goes. The folders offered are the
+    // parents of everything the workspace sources find.
+    await choose(/Clone example\/widget/u, /\/code\/github/u);
+    // A fresh clone is checked out in one place, and that place plus a new
+    // worktree is the same location question everybody else gets.
+    await choose(/Where to work on/u, /The repository/u);
 
     await vi.waitFor(() => {
       expect(cloneRepository).toHaveBeenCalledWith(
         "https://github.com/example/widget.git",
-        "/projects",
+        "/code/github",
       );
     });
     await vi.waitFor(() => {
       expect(assignIssue).toHaveBeenCalled();
+    });
+  });
+
+  it("clones into a folder no source knows about, when one is typed", async () => {
+    // The escape hatch, and the whole of what is left of the field this
+    // replaced: a path nobody offered, typed, and taken by the pinned row.
+    const { cloneRepository } = mount({
+      findIssueRepositories: vi.fn().mockResolvedValue([]),
+    } as unknown as Partial<AppShellContextValue>);
+
+    await answer("Assign Issue", ISSUE);
+    await answer(/Agent for/u);
+    await screen.findByRole("dialog", { name: /Clone example\/widget/u });
+    fireEvent.change(screen.getByRole("textbox"), {
+      target: { value: "/elsewhere/scratch" },
+    });
+    fireEvent.click(screen.getByRole("option", { name: /typed above/u }));
+    await choose(/Where to work on/u, /The repository/u);
+
+    await vi.waitFor(() => {
+      expect(cloneRepository).toHaveBeenCalledWith(
+        "https://github.com/example/widget.git",
+        "/elsewhere/scratch",
+      );
     });
   });
 });

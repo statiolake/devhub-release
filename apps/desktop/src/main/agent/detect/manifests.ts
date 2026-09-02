@@ -43,6 +43,38 @@ export const CLAUDE: Manifest = {
 			regex: [/^[⠀-⣿◐-◓] /u],
 		},
 		{
+			/**
+			 * The footer that offers to interrupt — the durable "it is busy".
+			 *
+			 * Added by DevHub, not carried from herdr. Up to v2.1.227 Claude
+			 * Code spun a braille wheel in its title and `osc_title_working`
+			 * above was the whole of how working was told from idle. Current
+			 * versions put a static marker and the branch in the title in every
+			 * state, so that rule cannot fire and nothing else said "working" —
+			 * the row read idle for the entire length of a turn.
+			 *
+			 * The screen still says it, in the one place that has stayed put
+			 * across the redesigns: while a turn is running the footer offers
+			 * `esc to interrupt`, and when it is over it offers shortcuts
+			 * instead. That is chrome about the live turn rather than text that
+			 * scrolled by, which is what makes it safe to read.
+			 *
+			 * It outranks `live_prompt_box` because the prompt box is now drawn
+			 * and typeable *while* the Agent works — a person can queue their
+			 * next message — so "there is a prompt box" stopped meaning idle.
+			 * It stays below the blocked rules, and refuses outright on a
+			 * screen that is asking a question, because a turn that has paused
+			 * for a person is not a turn that is running.
+			 */
+			id: "screen_working_footer",
+			state: "working",
+			priority: 960,
+			region: bottomNonEmptyLines(5),
+			visibleWorking: true,
+			contains: ["esc to interrupt"],
+			not: [{ contains: ["do you want to"] }],
+		},
+		{
 			id: "btw_overlay_working",
 			state: "working",
 			priority: 975,
@@ -102,6 +134,9 @@ export const CLAUDE: Manifest = {
 			visibleIdle: true,
 			lineRegex: [/^\s*❯/u],
 			not: [
+				// The box is drawn and typeable while the Agent works, so its
+				// presence is no longer evidence of anything on its own.
+				{ contains: ["esc to interrupt"] },
 				{ contains: ["enter to select"] },
 				{ contains: ["esc to cancel"] },
 				{ contains: ["tab/arrow keys"] },
@@ -164,6 +199,44 @@ export const CLAUDE: Manifest = {
 			],
 		},
 		{
+			/**
+			 * A numbered question, whatever it is asking about.
+			 *
+			 * Added by DevHub. The two rules above were written for the one
+			 * wording they knew — "Do you want to proceed?" with "esc to
+			 * cancel" — and a current Claude Code asks in that shape for a
+			 * command but in others elsewhere: a network request asks "Do you
+			 * want to allow this connection?" over a numbered list and offers
+			 * no "esc to cancel" line at all. Those screens fell through to
+			 * `legacy_no_prompt_blocker`, which does say blocked, but carries
+			 * no `visibleBlocker` — so the row waited out the full debounce
+			 * before admitting that an Agent had stopped for a person, and
+			 * nothing downstream could tell a live question from a sentence in
+			 * the scrollback that happened to read like one.
+			 *
+			 * What is actually common to all of them is the shape rather than
+			 * the wording: a question, and directly under it a numbered list
+			 * whose first option is yes. That is live chrome — it is below the
+			 * last rule the screen drew — so it is declared visible, and it
+			 * outranks the working footer because a turn that has paused for an
+			 * answer is not a turn that is running.
+			 */
+			id: "numbered_permission_prompt",
+			state: "blocked",
+			priority: 990,
+			region: "after_last_horizontal_rule",
+			visibleBlocker: true,
+			contains: ["do you want to"],
+			all: [
+				{
+					any: [
+						{ lineRegex: [/^\s*❯?\s*1\.\s*yes\b/iu] },
+						{ lineRegex: [/^\s*❯?\s*\d\.\s*no\b/iu] },
+					],
+				},
+			],
+		},
+		{
 			id: "legacy_no_prompt_blocker",
 			state: "blocked",
 			priority: 300,
@@ -187,14 +260,26 @@ export const CLAUDE: Manifest = {
 			],
 			not: [{ lineRegex: [/^\s*❯\s*$/u] }],
 		},
-		{
-			id: "osc_title_idle",
-			state: "idle",
-			priority: 250,
-			region: "osc_title",
-			visibleIdle: true,
-			regex: [/^✳ /u],
-		},
+		/*
+		 * herdr's `osc_title_idle` — an idle claim on a title beginning `✳ ` —
+		 * is deliberately not here.
+		 *
+		 * That marker used to mean idle because the title carried a spinner
+		 * while working. It now sits in the title in *every* state, so the rule
+		 * matched always and, being the lowest-priority thing in the manifest,
+		 * it decided every screen no other rule recognised. A stale manifest
+		 * therefore did not degrade to "I cannot tell" — it reported, with no
+		 * hedge, that the Agent was done and waiting for you.
+		 *
+		 * That is the worst direction to fail in. Idle is the actionable state:
+		 * it is what the row invites you to act on and what the injection queue
+		 * waits for before it sends an Agent its next instruction. A wrong
+		 * `working` costs a moment of patience; a wrong `idle` types into a
+		 * running turn. So idle is claimed only from the live prompt box, which
+		 * is positive evidence on the screen, and a screen the rules do not
+		 * describe now reads `unknown` — which the sidebar draws as `?` and the
+		 * queue refuses to send on.
+		 */
 		{
 			id: "osc_progress_idle",
 			state: "idle",
@@ -299,15 +384,65 @@ export const CODEX: Manifest = {
 			not: [{ contains: ["■ conversation interrupted"] }],
 		},
 		{
-			id: "osc_title_idle",
+			/**
+			 * A numbered menu waiting for a choice, whatever it is asking.
+			 *
+			 * Added by DevHub. Codex asks more than one question this way
+			 * before it is ready — whether to install an update, whether the
+			 * directory is trusted — and the answer is a keypress. The update
+			 * one's first option runs `curl … | sh`, so a screen like this is
+			 * the last place anything should be typed.
+			 *
+			 * Recognised by its shape rather than its words, because the words
+			 * differ per question and the shape does not: a numbered list, and
+			 * a line telling the person to press Return.
+			 */
+			id: "numbered_choice_prompt",
+			state: "blocked",
+			priority: 700,
+			region: "whole_recent",
+			visibleBlocker: true,
+			contains: ["press enter to continue"],
+			all: [
+				{
+					any: [
+						{ lineRegex: [/^\s*›\s*\d+\.\s/u] },
+						{ lineRegex: [/^\s*\d+\.\s/u] },
+					],
+				},
+			],
+		},
+		{
+			/**
+			 * Idle, read off the screen — and only when Codex is really ready.
+			 *
+			 * This replaces herdr's `osc_title_idle`, which claimed idle for
+			 * *any* non-empty title that was not a spinner. Codex takes its
+			 * title over only once it has started, so before that the title is
+			 * whatever the person's shell last set — a hostname, a path — and
+			 * that rule read every startup screen, and both of the questions
+			 * above, as an Agent sitting at a free prompt. For a sidebar that
+			 * is a wrong word; for the injection queue, which sends on idle,
+			 * it is an instruction typed into a menu.
+			 *
+			 * So idle is claimed from the composer, and only with the three
+			 * things that mean it is not ready ruled out. Each of them is a
+			 * screen that was captured: a turn still running, a model still
+			 * loading, a question still waiting. When a person has typed
+			 * something themselves the placeholder is gone and this does not
+			 * match, which is the right answer twice over — DevHub does not
+			 * know that screen, and it must not type over their draft.
+			 */
+			id: "live_composer_idle",
 			state: "idle",
-			priority: 100,
-			region: "osc_title",
+			priority: 400,
+			region: "whole_recent",
 			visibleIdle: true,
-			regex: [/\S/u],
+			lineRegex: [/^\s*›\s+Ask Codex to do anything\s*$/u],
 			not: [
-				{ regex: [/(?:^| )[⠋⠙⠹⠸⠼⠴⠦⠧⠇⠏](?: |$)/u] },
-				{ contains: ["action required"] },
+				{ contains: ["esc to interrupt"] },
+				{ regex: [/\bmodel:\s+loading\b/u] },
+				{ contains: ["press enter to continue"] },
 			],
 		},
 	],

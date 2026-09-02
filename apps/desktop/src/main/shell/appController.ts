@@ -113,6 +113,7 @@ import {
 } from "../../model/wire.js";
 import { shellWindow } from "./shellWindow.js";
 import { shellTheme } from "./shellTheme.js";
+import { appearanceMode } from "./appearanceMode.js";
 import { editorElement, shellTitleFor } from "./shellTitle.js";
 import type { ShellPalette } from "../../ipc/palette.js";
 import type { WorkbenchView } from "./workbenchView.js";
@@ -142,7 +143,10 @@ import {
 	type LoginEnvironment,
 } from "./loginEnvironment.js";
 import type { AgentSessions } from "../agent/sessions.js";
-import { startWorkspacePicker } from "./workspacePicker.js";
+import {
+	collectParentDirectories,
+	startWorkspacePicker,
+} from "./workspacePicker.js";
 import {
 	cloneProject,
 	createProject,
@@ -151,12 +155,15 @@ import {
 } from "./projects.js";
 import {
 	ensureWorktree,
+	removeWorktree,
 	listBranches,
 	workspaceFailure,
 	type GitCommand,
 } from "./git.js";
 import { findClones } from "./issues.js";
 import { issueUrl, parseIssueUrl } from "../../model/github.js";
+import type { IssueReference } from "../../model/github.js";
+import { renderAgentAction } from "../../model/agentActions.js";
 import { RepositoryStatusWatcher } from "./repositoryStatus.js";
 import { installMenu, refreshMenu } from "./menu.js";
 import { installKeyboard } from "./keyboard.js";
@@ -272,6 +279,11 @@ export class AppController {
 	) {
 		this.state = state;
 		this.config = config;
+		if (config) {
+			// The same call `adoptConfig` makes, for the config this run started
+			// with. Without it DevHub would run in `auto` until the first save.
+			appearanceMode().apply(config.appearance.mode);
+		}
 		this.coordinator = new AppCoordinator(model);
 		// The overlay has to know whether the workbench a question belongs to is
 		// the one on screen. Views are the window's; surface keys are the
@@ -850,7 +862,6 @@ export class AppController {
 			this.coordinator.model.workspaces.map((workspace) => ({
 				id: workspace.id,
 				root: workspace.root,
-				issueUrl: workspace.issue ? issueUrl(workspace.issue) : undefined,
 			})),
 		publish: (status) => {
 			this.lastRepositoryStatus = status;
@@ -1196,6 +1207,98 @@ export class AppController {
 		} catch {
 			this.accept({ type: "operation_failed", token });
 		}
+	}
+
+	/**
+	 * Remove a worktree's folder, then close the workspace that was in it.
+	 *
+	 * **The branch is not touched.** A worktree is a *place*; a branch is
+	 * *work*. Removing the place must not destroy the work — the branch may be
+	 * pushed, may have a pull request open against it, and is the whole of what
+	 * links a workspace to its Issue. It is one rule with no option beside it,
+	 * because an option here is a checkbox whose wrong setting loses commits;
+	 * somebody who wants the branch gone runs `git branch -d`, where git refuses
+	 * if it is unmerged. A second, weaker copy of that check does not belong
+	 * here.
+	 *
+	 * git first, then the close. If git refuses — changes in the worktree, a
+	 * lock — nothing has happened and the refusal is git's own words, shown
+	 * where the question was asked. Only once the folder is gone is the
+	 * workspace closed, and that is best-effort: the destructive half has
+	 * already succeeded, and a workspace left pointing at a missing folder is a
+	 * state DevHub already draws.
+	 */
+	private async removeWorktree(workspaceId: string): Promise<AppOutcomeWire> {
+		const workspace = this.coordinator.model.workspaces.find(
+			(candidate) => candidate.id === workspaceId,
+		);
+		if (!workspace) throw workspaceFailure("That workspace is not open.");
+		const repository = this.lastRepositoryStatus.workspaces.find(
+			(entry) => entry.workspaceId === workspaceId,
+		);
+		const mainWorktree = repository?.mainWorktree;
+		if (mainWorktree === undefined || mainWorktree === workspace.root) {
+			// The repository itself, or a folder DevHub has not read yet. Removing
+			// a repository is not what this is for, and guessing is not either.
+			throw workspaceFailure(
+				"This workspace is not a worktree of a repository DevHub can see.",
+			);
+		}
+		await removeWorktree(await this.gitCommand(), mainWorktree, workspace.root);
+		const settled = await this.dispatchAwaiting({
+			type: "request_close_workspace",
+			workspaceId: workspace.id,
+		});
+		return outcomeWire(settled, this.coordinator.readiness);
+	}
+
+	/**
+	 * Tell the Agent that was just started what it is for.
+	 *
+	 * The wording is a setting — `agent_actions`, see `model/agentActions.ts` —
+	 * so this fills in the Issue and translates the skill notation for whichever
+	 * agent it is being said to, and leaves the text where the idle detector
+	 * will find it. It is queued rather than sent because the Agent's program is
+	 * still starting: keys typed into a terminal that has not drawn its prompt
+	 * land in nothing.
+	 *
+	 * A message that cannot be composed is not an error worth stopping for. The
+	 * workspace is open and the Agent is running, which is the whole of what the
+	 * flow was for; the person types the URL themselves and nothing is lost.
+	 *
+	 * Queued, not sent: the Agent's program has not drawn its prompt yet, and
+	 * keys typed into a terminal that is still starting land in nothing. When it
+	 * goes is `agent/injection.ts`'s decision — it waits for a settled idle
+	 * screen — and this side only ever says what.
+	 */
+	private queueIssuePrompt(
+		before: ReadonlySet<string>,
+		issue: IssueReference,
+		actionId: string | undefined,
+	): void {
+		const started = this.coordinator.model.workspaces
+			.flatMap((workspace) => workspace.agents)
+			.find((agent) => !before.has(agent.id));
+		if (!started) return;
+		// The action the person chose in the flow, and nothing else. No action
+		// means they have none configured, which is a decision — the agent starts
+		// and DevHub says nothing — rather than a gap to fill with a default.
+		if (actionId === undefined) return;
+		const template = this.config?.agentActions.find(
+			(action) => action.id === actionId,
+		)?.template;
+		if (template === undefined) return;
+		agents()?.queueInjection(
+			started.id,
+			renderAgentAction(
+				template,
+				{
+					ISSUE_URL: issueUrl(issue),
+					ISSUE_NO: String(issue.number),
+				},
+				started.profile.kind,
+			),
+		);
 	}
 
 	/**
@@ -1946,6 +2049,19 @@ export class AppController {
 		return await this.workbenchWindow(SCRATCH_EDITOR);
 	}
 
+	/**
+	 * Every workbench VS Code currently has open.
+	 *
+	 * The lifecycle fence (`services/devhubLifecycleMainService.ts`) needs the
+	 * whole set rather than one folder's: a restart that a workbench asks for
+	 * is about the application's settings, so it reaches all of them or none.
+	 * Like everything else here it waits for VS Code rather than reporting an
+	 * empty world during startup.
+	 */
+	async workbenchWindows(): Promise<readonly ICodeWindow[]> {
+		return (await this.services()).windows().getWindows();
+	}
+
 	/** The `ICodeWindow` behind a folder's view; a missing one is a bug. */
 	private async workbenchWindow(folder: string): Promise<ICodeWindow> {
 		const viewId = this.viewsByFolder.get(folder);
@@ -1969,6 +2085,22 @@ export class AppController {
 	//#region the devhub command line
 
 	/**
+	 * `devhub`, with nothing after it.
+	 *
+	 * There is nothing to open and nothing to choose, so nothing is chosen: the
+	 * context the person left is the context they come back to. Every other
+	 * command on this socket finishes by bringing DevHub forward, because a
+	 * command that acts somewhere you cannot see has not acted; this one is
+	 * that finish with nothing in front of it.
+	 */
+	activateFromCli(): Promise<string> {
+		return asSentence(() => {
+			this.bringToFront();
+			return Promise.resolve("DevHub is in front.");
+		});
+	}
+
+	/**
 	 * `devhub <path>`.
 	 *
 	 * A folder is a Workspace: opening one that DevHub already knows selects
@@ -1988,19 +2120,30 @@ export class AppController {
 		path: string,
 		_cwd: string,
 		position: ControlPosition | undefined,
+		waitMarkerPath: string | undefined,
 	): Promise<string> {
-		return asSentence(() => this.doOpenFromCli(path, position));
+		return asSentence(() => this.doOpenFromCli(path, position, waitMarkerPath));
 	}
 
 	private async doOpenFromCli(
 		path: string,
 		position: ControlPosition | undefined,
+		waitMarkerPath: string | undefined,
 	): Promise<string> {
 		const target = await canonicalise(path);
 		if (target.isDirectory) {
 			if (position) {
 				throw new Error(
 					`${target.path} is a folder, and a line and column belong to a file.`,
+				);
+			}
+			// A folder has no editor to close, and DevHub has one window rather
+			// than one per folder, so there is nothing here that `--wait` could
+			// wait for. Saying so beats waiting forever on a tab that will
+			// never exist.
+			if (waitMarkerPath) {
+				throw new Error(
+					`${target.path} is a folder, and --wait waits for an editor to be closed.`,
 				);
 			}
 			await this.openFolder(target.path);
@@ -2017,6 +2160,7 @@ export class AppController {
 				await this.workbenchWindow(SCRATCH_EDITOR),
 				target,
 				position,
+				waitMarkerPath,
 			);
 			this.bringToFront();
 			return `${target.path}${at(position)} is open in the Scratch editor: no open workspace contains it.`;
@@ -2034,7 +2178,12 @@ export class AppController {
 			presentation: "full",
 		});
 		await this.syncEditorView();
-		openFileInWorkbench(await this.workbenchWindow(root), target, position);
+		openFileInWorkbench(
+			await this.workbenchWindow(root),
+			target,
+			position,
+			waitMarkerPath,
+		);
 		this.bringToFront();
 		return `${target.path}${at(position)} is open in the workspace at ${root}.`;
 	}
@@ -2216,6 +2365,10 @@ export class AppController {
 
 	adoptConfig(config: Config): void {
 		this.config = config;
+		// Before the pages are told, because this one is not a message to a page:
+		// it changes what the OS appearance is for the whole process, and every
+		// workbench and the shell's own chrome follow from that.
+		appearanceMode().apply(config.appearance.mode);
 		this.publishAppearance();
 		this.publishProfiles();
 	}
@@ -2348,17 +2501,24 @@ export class AppController {
 				`opening ${target} neither added a workspace nor selected one`,
 			);
 		}
-		await this.dispatchAwaiting({
-			type: "associate_issue",
-			workspaceId,
-			issue,
-		});
+		// Nothing is written down about which Issue this workspace is for. The
+		// branch the flow just made carries the number (`feature/128-…`), and the
+		// branch is the whole of the link — so a worktree made for the Issue shows
+		// it, and "in this workspace" on a branch that says nothing about an Issue
+		// shows nothing, which is the point: a record would have claimed the Issue
+		// while `master` was checked out.
+		const agentsBefore = new Set(
+			this.coordinator.model.workspaces.flatMap((workspace) =>
+				workspace.agents.map((agent) => agent.id),
+			),
+		);
 		const settled = await this.dispatchAwaiting({
 			type: "create_agent",
 			workspaceId,
 			profileId: agentProfileId(request.profileId),
 			presentation: request.split ? "beside" : "full",
 		});
+		this.queueIssuePrompt(agentsBefore, issue, request.actionId);
 		await this.syncEditorView();
 		return outcomeWire(settled, this.coordinator.readiness);
 	}
@@ -2438,6 +2598,17 @@ export class AppController {
 		handle(CHANNELS.projectDefaultDirectory, () =>
 			defaultProjectDirectory(this.config),
 		);
+		// The folders a clone can go into: the parents the sources imply, or —
+		// when they imply none, which is what a configuration with no sources
+		// means — the one folder DevHub would otherwise have guessed. The list is
+		// never empty, so the sheet always has something to take with Return
+		// rather than a blank field to compose a path in.
+		handle(CHANNELS.cloneParentDirectories, async () => {
+			const config = this.config;
+			const parents =
+				config === undefined ? [] : await collectParentDirectories(config);
+			return parents.length > 0 ? parents : [defaultProjectDirectory(config)];
+		});
 		// A refusal travels the way every other one does — as the structured
 		// error inside the message — so the sheet that asked shows the sentence
 		// and not "the native app shell is unavailable".
@@ -2465,7 +2636,7 @@ export class AppController {
 
 		// Assigning an Issue is four calls because it is four questions, and a
 		// failure has to be answerable by re-asking the one that led to it.
-		handle(CHANNELS.findIssueClones, async (_event, issueUrl: string) => {
+		handle(CHANNELS.findIssueRepositories, async (_event, issueUrl: string) => {
 			const config = this.config;
 			const issue = parseIssueUrl(issueUrl);
 			if (!config || !issue) {
@@ -2511,6 +2682,21 @@ export class AppController {
 
 		handle(CHANNELS.getRepositoryStatus, () => this.lastRepositoryStatus);
 
+		// Destructive, and asked about before it gets here: the page raises the
+		// question, this carries out the answer.
+		handle(CHANNELS.removeWorktree, async (_event, workspaceId: string) => {
+			try {
+				return await this.removeWorktree(workspaceId);
+			} catch (error: unknown) {
+				throw asIpcError(errorWire(error));
+			}
+		});
+		handle(CHANNELS.agentActions, () =>
+			(this.config?.agentActions ?? []).map((action) => ({
+				id: action.id,
+				displayName: action.display_name,
+			})),
+		);
 		handle(CHANNELS.openSettings, () => {
 			openSettingsWindow();
 		});

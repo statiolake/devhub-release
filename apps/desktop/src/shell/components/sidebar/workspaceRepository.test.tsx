@@ -94,14 +94,22 @@ describe("a workspace row", () => {
     expect(screen.getByText("Tidy the picker")).toBeInTheDocument();
   });
 
-  it("puts the branch and the Issue on a line of their own, under the name", () => {
-    // The whole point of the second line: the branch is not competing with the
-    // workspace's name for the width of one row, so neither is ellipsised.
+  it("gives the name, the branch and GitHub a line each", () => {
+    // Three lines because they are three subjects. The branch is long and ends
+    // in the part that identifies it, so it shares with nothing; what GitHub
+    // says — the marks, the number, the title — is one sentence and sits
+    // together on the last line.
     mount(WORKING_ON);
     const row = document.querySelector(".workspace-row");
     expect(row?.querySelector(".row-label")?.textContent).toBe("widget");
     expect(row?.querySelector(".row-line-secondary")?.textContent).toBe(
-      "feature/128-tidyTidy the picker",
+      "feature/128-tidy",
+    );
+    expect(row?.querySelector(".row-line-links")?.textContent).toContain(
+      "#128",
+    );
+    expect(row?.querySelector(".row-line-links")?.textContent).toContain(
+      "Tidy the picker",
     );
   });
 
@@ -110,6 +118,84 @@ describe("a workspace row", () => {
     const row = document.querySelector(".workspace-row");
     expect(row?.querySelector(".row-label")?.textContent).toBe("widget");
     expect(row?.querySelector(".row-line-secondary")).toBeNull();
+  });
+
+  it("opens the repository on GitHub, Issue or no Issue", () => {
+    // "Take me to this on GitHub" is a question a workspace can always answer,
+    // and it was previously answerable only by finding the remote by hand.
+    const { openExternalUrl } = mount({
+      sequence: 1,
+      workspaces: [
+        {
+          workspaceId: "w-1",
+          branch: "main",
+          repositoryUrl: "https://github.com/example/widget",
+        },
+      ],
+    });
+    fireEvent.click(
+      screen.getByRole("button", { name: /Open example\/widget on GitHub/u }),
+    );
+    expect(openExternalUrl).toHaveBeenCalledWith(
+      "https://github.com/example/widget",
+    );
+  });
+
+  it("offers no repository button for a remote it cannot name a page for", () => {
+    mount({
+      sequence: 1,
+      workspaces: [{ workspaceId: "w-1", branch: "main" }],
+    });
+    expect(screen.queryByRole("button", { name: /on GitHub/u })).toBeNull();
+  });
+
+  describe("removing a worktree", () => {
+    const worktree = (dirty: boolean | undefined) => ({
+      sequence: 1,
+      workspaces: [
+        {
+          workspaceId: "w-1",
+          branch: "feature/128-tidy",
+          // The row is /projects/widget; the repository is somewhere else, so
+          // this workspace is a worktree of it.
+          mainWorktree: "/projects/other",
+          ...(dirty === undefined ? {} : { dirty }),
+        },
+      ],
+    });
+    const button = () =>
+      screen.queryByRole("button", { name: /Remove the worktree/u });
+
+    it("is offered for a clean worktree", () => {
+      mount(worktree(false));
+      expect(button()).toBeInTheDocument();
+    });
+
+    it("is not offered while there is work in it to lose", () => {
+      mount(worktree(true));
+      expect(button()).toBeNull();
+    });
+
+    it("is not offered when DevHub cannot tell", () => {
+      // Not knowing is not the same as clean. Nothing destructive on a maybe.
+      mount(worktree(undefined));
+      expect(button()).toBeNull();
+    });
+
+    it("is not offered for the repository itself", () => {
+      mount({
+        sequence: 1,
+        workspaces: [
+          {
+            workspaceId: "w-1",
+            branch: "main",
+            mainWorktree: "/projects/widget",
+            dirty: false,
+          },
+        ],
+      });
+      expect(button()).toBeNull();
+    });
   });
 
   it("opens the Issue and the pull request on GitHub", () => {
@@ -135,6 +221,57 @@ describe("a workspace row", () => {
     });
     expect(screen.getByText("main")).toBeInTheDocument();
     expect(screen.queryByRole("button", { name: /Issue #/u })).toBeNull();
+  });
+
+  it("says which Issue it is about, and why, when the look failed", () => {
+    // A branch called feature/128-… is about Issue 128 whether or not GitHub
+    // answered. Before this the row was indistinguishable from one about no
+    // Issue at all, and the reason sat at the foot of the Sidebar naming none
+    // of the rows it belonged to.
+    mount({
+      sequence: 1,
+      workspaces: [
+        {
+          workspaceId: "w-1",
+          branch: "feature/128-tidy",
+          unavailable: {
+            number: 128,
+            reason: "GitHub has no issue example/widget#128.",
+          },
+        },
+      ],
+    });
+    const row = document.querySelector(".workspace-row");
+    expect(row?.querySelector(".row-issue-unavailable")).toHaveTextContent(
+      "#128 · GitHub has no issue example/widget#128.",
+    );
+    // The branch is still said; it is the fact this row is named by.
+    expect(screen.getByText("feature/128-tidy")).toBeInTheDocument();
+    // And no Issue mark, because DevHub does not know the state to draw.
+    expect(screen.queryByRole("button", { name: /Issue #/u })).toBeNull();
+  });
+
+  it("gives the reason alone when the failure never reached an Issue number", () => {
+    // git that would not run, or a remote that is not a GitHub repository:
+    // there is a question and no number to put on it, so leading with `#undefined`
+    // would be worse than leading with the sentence.
+    mount({
+      sequence: 1,
+      workspaces: [
+        {
+          workspaceId: "w-1",
+          unavailable: {
+            reason:
+              "DevHub could not read this repository: fatal: detected dubious ownership",
+          },
+        },
+      ],
+    });
+    const note = document
+      .querySelector(".workspace-row")
+      ?.querySelector(".row-issue-unavailable");
+    expect(note).toHaveTextContent("detected dubious ownership");
+    expect(note?.textContent).not.toMatch(/undefined|^#/u);
   });
 
   it("keeps what it knows when a look fails, and says why beside it", () => {

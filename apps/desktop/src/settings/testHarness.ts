@@ -17,6 +17,11 @@ import type {
   SettingsTerminalPaletteWire,
 } from "../ipc/settings";
 import { SETTINGS_SCHEMA_VERSION } from "../ipc/settings";
+import {
+  DEFAULT_ACTION_ID,
+  DEFAULT_ACTION_NAME,
+  DEFAULT_ACTION_TEMPLATE,
+} from "../model/agentActions";
 import type { SettingsClient } from "./client";
 
 const PALETTE: SettingsTerminalPaletteWire = {
@@ -43,6 +48,7 @@ export function testConfig(
       tmuxArgs: [],
     },
     appearance: {
+      mode: "auto",
       sidebarDensity: "compact",
       terminalFontFamily: "SF Mono",
       terminalFontSize: 13,
@@ -52,6 +58,14 @@ export function testConfig(
     },
     workspaceSources: [],
     agentProfiles: [],
+    // The one action DevHub ships, as a fresh config carries it.
+    agentActions: [
+      {
+        id: DEFAULT_ACTION_ID,
+        displayName: DEFAULT_ACTION_NAME,
+        template: DEFAULT_ACTION_TEMPLATE,
+      },
+    ],
     ...patch,
   };
 }

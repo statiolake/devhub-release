@@ -11,8 +11,6 @@
  * wire without a conversion step.
  */
 
-import type { IssueReference } from "./github.js";
-
 export enum DomainErrorCode {
   InvalidId = "INVALID_ID",
   InvalidPath = "INVALID_PATH",
@@ -436,7 +434,39 @@ export interface AgentObservation {
    * said something.
    */
   readonly activity: string | undefined;
+  /** What DevHub is holding for this Agent, and why it has not gone yet. */
+  readonly injection: AgentInjection;
 }
+
+/**
+ * Why text DevHub means to send an Agent has not been sent.
+ *
+ * Held here so a row can say it. A queue that waits without saying what it is
+ * waiting for is indistinguishable from a queue that has forgotten, and the
+ * reason is always known — see `main/agent/injection.ts` for the rule.
+ */
+export type AgentInjectionWait =
+  | "nothing_queued"
+  /** The prompt is free; the queue is making sure it stays that way. */
+  | "settling"
+  | "agent_busy"
+  /** Stopped on a question. That screen wants a keypress, never a sentence. */
+  | "agent_asking"
+  /** A screen no manifest describes, so no keystroke has a known meaning. */
+  | "agent_unreadable";
+
+export interface AgentInjection {
+  readonly queued: number;
+  readonly waitingFor: AgentInjectionWait;
+  /** The last send that failed, kept until one succeeds. */
+  readonly lastFailure: string | undefined;
+}
+
+export const NO_INJECTION: AgentInjection = {
+  queued: 0,
+  waitingFor: "nothing_queued",
+  lastFailure: undefined,
+};
 
 /**
  * A complete provider reconciliation. Missing provider Agents are represented
@@ -489,6 +519,7 @@ export class Agent {
    * one, which is the same thing `status` does with `unknown`.
    */
   private activityValue: string | undefined;
+  private injectionValue: AgentInjection = NO_INJECTION;
 
   private constructor(
     readonly id: AgentId,
@@ -562,6 +593,7 @@ export class Agent {
       this.unreadValue,
     );
     copy.activityValue = this.activityValue;
+    copy.injectionValue = this.injectionValue;
     return copy;
   }
 
@@ -582,6 +614,11 @@ export class Agent {
   /** What the Agent says it is doing, in its own words, or nothing. */
   get activity(): string | undefined {
     return this.activityValue;
+  }
+
+  /** What DevHub is holding for this Agent, and why. */
+  get injection(): AgentInjection {
+    return this.injectionValue;
   }
 
   get runtimeHealth(): RuntimeHealth {
@@ -634,6 +671,19 @@ export class Agent {
       return false;
     }
     this.statusValue = status;
+    return true;
+  }
+
+  setInjection(injection: AgentInjection): boolean {
+    const current = this.injectionValue;
+    if (
+      current.queued === injection.queued &&
+      current.waitingFor === injection.waitingFor &&
+      current.lastFailure === injection.lastFailure
+    ) {
+      return false;
+    }
+    this.injectionValue = injection;
     return true;
   }
 
@@ -790,19 +840,17 @@ function sameWorkspaceState(
 /**
  * A Workspace is an open context rooted at one canonical folder. Repository
  * identity is optional and never replaces Workspace identity.
+ *
+ * It does not know which Issue it is about, and deliberately no longer does.
+ * DevHub used to write that down when the person assigned an Issue, on the
+ * reasoning that a record is the only thing that stays true — but the thing it
+ * has to stay true *about* is what is checked out right now, and a record
+ * cannot follow a checkout. A workspace assigned Issue 128 and then switched to
+ * `master` went on claiming 128, which is the wrong answer at the moment
+ * somebody most needs the right one. The branch is the fact; see
+ * `issueNumberFromBranch`, which is now the only way a workspace is linked to
+ * an Issue.
  */
-function sameIssue(
-  left: IssueReference | undefined,
-  right: IssueReference | undefined,
-): boolean {
-  if (!left || !right) return left === right;
-  return (
-    left.owner === right.owner &&
-    left.repository === right.repository &&
-    left.number === right.number
-  );
-}
-
 export class Workspace {
   private readonly agentList: Agent[] = [];
 
@@ -812,16 +860,6 @@ export class Workspace {
     private selectedPathValue: DisplayPath,
     private repositoryIdValue: RepositoryId | undefined = undefined,
     private stateValue: WorkspaceState = AVAILABLE,
-    /**
-     * The Issue this workspace was started for, when DevHub started it.
-     *
-     * Written down at the moment the person assigned the Issue, because a
-     * record is the only thing that stays true: the branch name convention
-     * that would let it be guessed can be renamed, and a worktree can outlive
-     * whatever it was originally about. The convention is still read, but only
-     * where there is no record — for a branch made outside DevHub.
-     */
-    private issueValue: IssueReference | undefined = undefined,
   ) {}
 
   clone(): Workspace {
@@ -831,7 +869,6 @@ export class Workspace {
       this.selectedPathValue,
       this.repositoryIdValue,
       this.stateValue,
-      this.issueValue,
     );
     for (const agent of this.agentList) {
       copy.agentList.push(agent.clone());
@@ -861,16 +898,6 @@ export class Workspace {
 
   get canCreateAgent(): boolean {
     return isWorkspaceAvailable(this.stateValue);
-  }
-
-  get issue(): IssueReference | undefined {
-    return this.issueValue;
-  }
-
-  setIssue(next: IssueReference | undefined): boolean {
-    if (sameIssue(this.issueValue, next)) return false;
-    this.issueValue = next;
-    return true;
   }
 
   setRepositoryId(next: RepositoryId | undefined): boolean {

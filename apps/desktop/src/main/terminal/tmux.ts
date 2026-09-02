@@ -100,6 +100,27 @@ const MAX_WINDOWS = 256;
 const MAX_PANES = 1024;
 const POLL_INTERVAL_MS = 5;
 const DEFAULT_TIMEOUT_MS = 3_000;
+/**
+ * How long to wait between finishing a paste and pressing Return.
+ *
+ * Not a guess, and not the "about a second" it feels like it should be. A TUI
+ * that does not receive the bracketed-paste markers — some terminals never
+ * send them — has to work out for itself whether a fast run of characters was
+ * typed or pasted, and it does that on a timer. Codex's is in the open:
+ * `PASTE_ENTER_SUPPRESS_WINDOW` in `tui/src/bottom_pane/paste_burst.rs` is
+ * 120ms, and while that window is open a Return *inserts a newline instead of
+ * submitting*. Worse for a multi-line instruction, each newline that lands
+ * during the burst re-arms the window, so it runs from the last line rather
+ * than the first — which is exactly the report: the text arrived, the Return
+ * only added a blank line, and nothing was sent.
+ *
+ * So the wait has to clear that window with room for scheduling jitter, and
+ * nothing is gained by making it longer: this is a race against a heuristic,
+ * not against the Agent. Twice the documented window is the value, and when
+ * the markers *do* arrive it costs a quarter second and changes nothing —
+ * Codex clears its burst state outright on an explicit paste.
+ */
+const PASTE_SUBMIT_DELAY_MS = 250;
 const BOOTSTRAP_ENV_ROOT = "DEVHUB_BOOTSTRAP_ROOT";
 const BOOTSTRAP_ENV_USER_CONFIG = "DEVHUB_USER_TMUX_CONFIG";
 
@@ -197,22 +218,43 @@ export interface TargetIdentity {
 /**
  * The tmux options a session carries because of what it is.
  *
- * An Agent session is not a tmux the user drives. Nothing in it switches
- * windows, and its single pane is the Agent's own process, so tmux's status
- * bar is a row of chrome for controls that do not apply — and a row the pane
- * does not get to draw in. It is turned off, and DevHub says so both when it
- * creates the session and every time it proves it still owns it, so a session
- * created by an older build is corrected the next time it is opened.
+ * **The window follows its client.** `window-size latest` is tmux's own
+ * default, and DevHub says it out loud because DevHub is the reason a window
+ * might not have it. An earlier build resized the session's window explicitly
+ * on every client resize, and an explicit `resize-window` latches that window
+ * to `window-size manual` for good. The call is gone, but the latch it left
+ * is not: it lives in the tmux server, and the server outlives the app. So a
+ * window that was ever resized by that build stayed frozen at the size the
+ * last DevHub happened to be — a person closed the app, reopened it larger,
+ * and got the old geometry with the shell drawing into part of the pane.
+ *
+ * That is not a preference of the user's being overridden. It is DevHub
+ * clearing a value DevHub itself wrote, which is why it is stated for every
+ * session rather than only the ones DevHub owns outright, and why it is
+ * re-stated on every open rather than only at creation.
+ *
+ * **An Agent has no status bar.** An Agent session is not a tmux the user
+ * drives. Nothing in it switches windows, and its single pane is the Agent's
+ * own process, so tmux's status bar is a row of chrome for controls that do
+ * not apply — and a row the pane does not get to draw in.
  *
  * Every other session — a workspace's integrated terminal, Scratch — *is* the
  * user's tmux: they may split it, switch windows, and want the bar that says
- * where they are. DevHub declares nothing about those, so whatever the user's
- * own config asked for is what they get.
+ * where they are. DevHub declares nothing about *those*, so whatever the
+ * user's own config asked for is what they get.
+ *
+ * tmux resolves an option's scope from its name, so a window option and a
+ * session option are set the same way here.
  */
 function sessionOptions(
 	context: string,
 ): readonly (readonly [string, string])[] {
-	return context === AGENT_CONTEXT ? [["status", "off"]] : [];
+	return [
+		["window-size", "latest"],
+		...(context === AGENT_CONTEXT
+			? ([["status", "off"]] as const)
+			: ([] as const)),
+	];
 }
 
 /** An Agent session's name is its id, so it is findable after a restart. */
@@ -1022,6 +1064,90 @@ export class TmuxTerminalRuntime {
 		}
 	}
 
+	/**
+	 * Type text into one Agent's prompt, as a paste, and submit it.
+	 *
+	 * The bytes are wrapped in the bracketed-paste markers a terminal sends
+	 * when a person pastes, because that is what tells the program on the other
+	 * end that a block of text arrived together. Without them a CLI reads the
+	 * line breaks as Enter and submits every line as its own message; with
+	 * them, a multi-line instruction lands in the prompt box as one message and
+	 * waits there. Verified against a real Claude Code: three lines went in as
+	 * one, and nothing was sent until the Enter that follows.
+	 *
+	 * The line breaks are carriage returns, not newlines. That is what a
+	 * terminal puts on the wire for the Return key, and it is what the program
+	 * inside a paste turns back into a line break — a bare newline is dropped,
+	 * which was three lines arriving as one run-on sentence until this was
+	 * measured.
+	 *
+	 * The Return goes separately, a beat later — see `PASTE_SUBMIT_DELAY_MS`
+	 * for the measured reason it cannot ride along in the same command.
+	 *
+	 * **Why the identity is read again first.** `captureAgent` reads and then
+	 * checks, which is safe for a read: a screen that turned out to be somebody
+	 * else's is discarded. This writes, and there is no discarding a keystroke
+	 * that has already been typed into the wrong pane. So the check comes
+	 * first, in the same held permit, in the same shape `closeOwnedSession`
+	 * uses before it destroys anything.
+	 */
+	async injectAgentText(
+		record: OwnedSessionRecord,
+		text: string,
+		cancel = new CancellationToken(),
+	): Promise<void> {
+		if (record.kind !== "agent") throw portFailure("failed");
+		if (text.trim().length === 0) throw portFailure("failed");
+		const release = await this.gate.acquireOperation(cancel);
+		try {
+			const socket = this.socket();
+			const deadline = OperationDeadline.in(this.timeoutMs);
+			const identity = await this.runTmux(
+				socket,
+				[
+					"display-message",
+					"-p",
+					"-t",
+					record.sessionName,
+					`#{${AGENT_ID_OPTION}}`,
+				],
+				this.contextHome,
+				cancel,
+				deadline,
+			);
+			if (!identity.success) throw portFailure("conflict");
+			if (parseCapture(identity.stdout).split("\n")[0] !== record.agentId) {
+				throw portFailure("conflict");
+			}
+			const body = text.replaceAll(/\r\n|\n/gu, "\r");
+			const paste = `\u001b[200~${body}\u001b[201~`;
+			const typed = await this.runTmux(
+				socket,
+				["send-keys", "-t", record.sessionName, "-l", "--", paste],
+				this.contextHome,
+				cancel,
+				deadline,
+			);
+			if (!typed.success) throw portFailure("failed");
+			// The Return is a separate command a moment later, not the second
+			// half of this one. See `PASTE_SUBMIT_DELAY_MS`.
+			await new Promise((resolve) =>
+				setTimeout(resolve, PASTE_SUBMIT_DELAY_MS),
+			);
+			cancel.check();
+			const submitted = await this.runTmux(
+				socket,
+				["send-keys", "-t", record.sessionName, "Enter"],
+				this.contextHome,
+				cancel,
+				deadline,
+			);
+			if (!submitted.success) throw portFailure("failed");
+		} finally {
+			release();
+		}
+	}
+
 	/** Kill one Agent's session, by the same exact-record rule as any other. */
 	async closeAgent(
 		record: OwnedSessionRecord,
@@ -1586,6 +1712,27 @@ export class TmuxTerminalRuntime {
 			spec.name,
 			AGENT_ID_OPTION,
 			spec.agentId,
+			// An Agent's pane starts with no title at all.
+			//
+			// tmux gives a new pane a default title — the host name — and the
+			// Agent's own words arrive later, as the OSC its program prints. So
+			// "has this Agent said anything?" used to be answered by comparing
+			// against whatever the title happened to be the first time DevHub
+			// looked, which is a race with the Agent's startup: read a moment
+			// early and the host name is the baseline, so everything the Agent
+			// ever sets counts as a word; read a moment late and the Agent's
+			// own first title becomes the baseline, so it is silent for the
+			// rest of its life. Same Agent, opposite behaviour, decided by
+			// timing — and re-decided on every restart.
+			//
+			// Blanking it here states the baseline instead of guessing it: an
+			// empty title is an Agent that has not spoken, and anything else is
+			// the Agent speaking. Only Agents, because a workspace's window
+			// name is `#{pane_title}` under tmux's `automatic-rename`, and the
+			// person's own terminals should keep the names tmux gives them.
+			...(spec.context === AGENT_CONTEXT
+				? [";", "select-pane", "-t", spec.name, "-T", ""]
+				: []),
 			// The session's own options join the same sequence, so a session is
 			// never observed owned but not yet configured.
 			...sessionOptions(spec.context).flatMap(([option, value]) => [

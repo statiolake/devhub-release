@@ -38,7 +38,10 @@ The layout inside the bundle, and why:
       Frameworks/DevHub Helper*.app renamed with it — Electron finds its child
                                     processes by the main bundle's name, so the
                                     two names cannot drift apart
-      Resources/DevHub.icns         rasterised from assets/icon-master.svg
+      Resources/DevHub.icns         rendered from assets/icon-master.svg, and
+                                    installed by the same rename that gives the
+                                    bundle its name — a source run's bundle gets
+                                    it from there too
       Resources/app/                what Electron loads
         package.json                "main" -> devhub-main.js
         devhub-main.js              generated entry: the environment and the
@@ -59,30 +62,46 @@ The layout inside the bundle, and why:
                                     where VS Code looks for built-ins, so the
                                     packaged app needs no `--builtin-
                                     extensions-dir` the way dev.sh does
-            node_modules/           VS Code's *production* dependency closure,
+            node_modules.asar       VS Code's *production* dependency closure,
                                     copied from the tree npm already built for
-                                    this Electron (native modules included)
+                                    this Electron, then collapsed into one
+                                    archive
+            node_modules.asar.unpacked
+                                    the part of that closure that has to stay
+                                    real files: native addons, spawned
+                                    executables, `.wasm`
+            node_modules/           what is left out of the archive entirely —
+                                    see pack_node_modules_asar.mjs
 
 Nothing here is a symlink: a link into the developer's checkout would leave the
 zip working only on the machine that made it.
 
-Nothing here is an `app.asar` either, and that is not an oversight. Collapsing
-`Resources/app` into one archive takes the bundle from 20,081 files to 1,985
-and the app does start from it — Electron's fs, its ESM loader and VS Code's
-own fork of `out/bootstrap-fork.js` all read straight out of the archive. What
-does not work is `spawn`: Electron's asar layer is in its file system, not in
-its process spawner, so an executable inside the archive fails with ENOTDIR
-even when `--unpack` has written a real copy to `app.asar.unpacked`. VS Code
-spawns several — ripgrep for search and for the dev-mode CSS scan, node-pty's
-`spawn-helper` for terminals — and it reaches them by paths it computes itself
-from `__dirname`. Upstream's answer is a convention its source hard-codes at
-every such place: rewrite the segment `node_modules.asar` in the computed path
-to `node_modules.asar.unpacked`. That fires only for an archive with that exact
-name, and Electron 39 no longer resolves modules out of one at all — neither
-`import` nor `require` finds a package inside a sibling `node_modules.asar`
-(measured). So the two halves do not meet: the archive shape VS Code knows how
-to spawn out of is the one this Electron cannot import from. The bundle stays a
-directory tree until that changes.
+`code-oss-dev/node_modules` is an archive, the same one upstream ships and by
+the same rules: `node_modules.asar` for what can be read out of an archive, and
+`node_modules.asar.unpacked` for what cannot. See
+scripts/pack_node_modules_asar.mjs for the three sets and why each exists.
+
+The line that has to hold for this to work is `spawn`. Electron's asar layer is
+in its file system, not in its process spawner, so an executable inside the
+archive fails with ENOTDIR. VS Code spawns several — ripgrep for search,
+node-pty's `spawn-helper` for terminals — and reaches them by paths it computes
+itself from `__dirname`; upstream's answer is a convention its source hard-codes
+at every such place, rewriting the segment `node_modules.asar` in the computed
+path to `node_modules.asar.unpacked`. That is why the archive has to be named
+exactly that, and why the unpack list is not a tuning knob: a spawned file
+missing from it is a feature that fails at runtime, not a bigger archive.
+
+An earlier round of this work recorded the opposite conclusion — that Electron
+"no longer resolves modules out of a sibling `node_modules.asar`", making the
+archive unusable. That is not the case on Electron 42, and probably never was
+the whole story: Node's own resolver indeed cannot see into the archive, but
+resolving out of it was never Node's job. Upstream installs an ESM resolution
+hook (`enableASARSupport` in `src/bootstrap-esm.ts`) that locates the package
+inside the archive and re-runs resolution rooted there. Measured on 42.7.0 with
+the hook wired: `fs` reads, `require`, and bare `import` all resolve out of the
+archive; `spawn` works from `.unpacked` and fails from inside, exactly as the
+design assumes. The earlier measurement was almost certainly taken with that
+hook disabled, which was the state DevHub's own patch had left it in.
 
 Usage:
     scripts/package-nightly.py [--out-dir DIR] [--zip] [--zip-name NAME]
@@ -110,10 +129,11 @@ DESKTOP_DIR = REPO_ROOT / "apps" / "desktop"
 BRIDGE_DIR = REPO_ROOT / "extensions" / "devhub-bridge"
 
 # Everything DevHub says about itself that VS Code reads out of product.json —
-# its name, its data folders, its extension gallery — lives in this one file.
-# The packaged app gets it merged into product.json below; a source run gets it
-# through vscode/product.overrides.json, which apps/desktop/scripts/dev.sh
-# writes from the same file. Neither path restates a value the other one owns.
+# its name, its data folders, its extension gallery, and which build this is —
+# comes from product_metadata.py. The packaged app gets it merged into
+# product.json below; a source run gets it through vscode/product.overrides.json,
+# which apps/desktop/scripts/dev.sh writes by running that same module. Neither
+# path restates a value the other one owns.
 #
 # Renaming the Electron bundle after those same names is a source run's problem
 # too — macOS names an application from the bundle it runs in — so that rename
@@ -121,10 +141,11 @@ BRIDGE_DIR = REPO_ROOT / "extensions" / "devhub-bridge"
 from darwin_bundle import (  # noqa: E402
 	APP_NAME,
 	BASE_APP,
-	PRODUCT_OVERRIDES,
 	rebrand,
 	sign,
 )
+from product_metadata import devhub_commit, product_metadata  # noqa: E402
+from smoke_packaged_app import smoke  # noqa: E402
 
 # The inline `//# sourceMappingURL=data:...` tail every file of the dev compile
 # carries. It is about half the weight of `out/` and means nothing without the
@@ -160,6 +181,46 @@ def toolchain_node_bin() -> Path:
 	return home
 
 
+def _newest_mtime(root: Path) -> float:
+	"""The most recently written file anywhere under `root`, or 0 if there is none."""
+	newest = 0.0
+	for path in root.rglob("*"):
+		if path.is_file():
+			newest = max(newest, path.stat().st_mtime)
+	return newest
+
+
+def check_compiled_output_is_current() -> None:
+	"""Refuse to ship a compile older than the source it was made from.
+
+	`out/` and `dist/` are build output that packaging copies verbatim; nothing
+	here rebuilds them. So an edit that was never compiled ships as the
+	*previous* compile, and nothing about the result says so — the app starts,
+	the smoke test passes, and only whatever the change was supposed to do is
+	quietly missing. That is how a packaged build once shipped without the
+	workbench default that turns off extension signature verification, and
+	answered every gallery install with "Signature verification was not
+	executed".
+
+	Comparing timestamps is coarse, and it will occasionally ask for a rebuild
+	that changes nothing. That is the cheap side of the trade: a rebuild costs
+	seconds, and shipping yesterday's compile costs however long it takes
+	someone to stop believing the source in front of them.
+	"""
+	for source, built, command in (
+		(DESKTOP_DIR / "src", DESKTOP_DIR / "out", "pnpm --filter @devhub/desktop build"),
+		(DESKTOP_DIR / "src", DESKTOP_DIR / "dist", "pnpm --filter @devhub/desktop build"),
+		(BRIDGE_DIR / "src", BRIDGE_DIR / "dist", "pnpm --filter @devhub/bridge build"),
+	):
+		if not source.is_dir() or not built.is_dir():
+			continue
+		if _newest_mtime(source) > _newest_mtime(built):
+			fail(
+				f"{built} is older than {source}\n"
+				f"       it would ship the previous compile — rebuild with: {command}"
+			)
+
+
 def check_inputs() -> None:
 	required = [
 		(BASE_APP, "scripts/provision-vscode.sh"),
@@ -172,6 +233,8 @@ def check_inputs() -> None:
 	for path, command in required:
 		if not path.exists():
 			fail(f"missing {path}\n       produce it with: {command}")
+
+	check_compiled_output_is_current()
 
 	# The same state provision-vscode.sh stamps: the submodule HEAD plus the
 	# patch contents, so a bumped submodule with unchanged patches is stale too.
@@ -237,8 +300,6 @@ def production_dependencies() -> list[Path]:
 	return modules
 
 
-BARE_IMPORT = re.compile(r"""(?:from|import)\s*\(?\s*["']([^."'][^"']*)["']""")
-
 # Everything the packaged app gets from somewhere other than node_modules:
 # Node's own builtins, Electron's, and the submodule, which is materialised by
 # hand a few steps further down.
@@ -250,9 +311,41 @@ NOT_A_DEPENDENCY = {"electron", "original-fs", "fs", "code-oss-dev"}
 # Any *other* unresolvable import is a packaging bug and stops the build.
 WINDOWS_ONLY = {"@vscode/windows-mutex", "windows-foreground-love"}
 
-# What npm accepts as a package name; the import scan sees the odd fragment of
-# a template literal, and this is what tells a name from one.
-PACKAGE_NAME = re.compile(r"^(?:@[a-z0-9][\w.-]*/)?[a-z0-9][\w.-]*$")
+# What the compiled main process imports, according to a parser rather than a
+# pattern. `preProcessFile` is TypeScript's own module scanner: it reads static
+# imports, dynamic `import()`, re-exports and `require`, and it knows the
+# difference between code and the comments and string literals around it.
+#
+# A regex could not. It read the words `from "clean"` out of a sentence in a doc
+# comment and spent the rest of the build looking for a package by that name.
+# The scan decides what gets copied into the app, so anything it gets wrong is
+# either a missing dependency at runtime or a build that stops — and it cannot
+# tell prose from code without parsing it.
+SCAN_HELPER = """
+const fs = require('node:fs');
+const path = require('node:path');
+const { createRequire } = require('node:module');
+
+const [base, root] = process.argv.slice(1);
+const ts = createRequire(path.join(base, 'resolve.js'))('typescript');
+
+const specifiers = new Set();
+(function walk(directory) {
+	for (const entry of fs.readdirSync(directory, { withFileTypes: true })) {
+		const full = path.join(directory, entry.name);
+		if (entry.isDirectory()) {
+			walk(full);
+		} else if (entry.name.endsWith('.js')) {
+			const source = fs.readFileSync(full, 'utf8');
+			for (const { fileName } of ts.preProcessFile(source, true, true).importedFiles) {
+				specifiers.add(fileName);
+			}
+		}
+	}
+})(root);
+console.log(JSON.stringify([...specifiers].sort()));
+"""
+
 
 # The helper below is Node's own resolver, which is the only thing that
 # understands pnpm's store layout. `<pkg>/package.json` is not always exported,
@@ -307,19 +400,23 @@ def main_process_dependencies(out_dir: Path) -> dict[str, Path]:
 	here), and a package built from the manifest would launch and then fail on
 	the first configuration read.
 	"""
+	scan = subprocess.run(
+		["node", "-e", SCAN_HELPER, str(DESKTOP_DIR), str(out_dir)],
+		cwd=DESKTOP_DIR, capture_output=True, text=True,
+	)
+	if scan.returncode != 0:
+		fail(f"could not read the main process's imports:\n{scan.stderr}")
+
 	specifiers: set[str] = set()
-	for path in out_dir.rglob("*.js"):
-		for specifier in BARE_IMPORT.findall(path.read_text(errors="ignore")):
-			if specifier.startswith("node:"):
-				continue
-			# A deep import (`pkg/sub.js`) still means the package.
-			parts = specifier.split("/")
-			name = "/".join(parts[:2]) if specifier.startswith("@") else parts[0]
-			if name in NOT_A_DEPENDENCY or name in WINDOWS_ONLY:
-				continue
-			if not PACKAGE_NAME.match(name):
-				continue
-			specifiers.add(name)
+	for specifier in json.loads(scan.stdout):
+		if specifier.startswith(".") or specifier.startswith("node:"):
+			continue
+		# A deep import (`pkg/sub.js`) still means the package.
+		parts = specifier.split("/")
+		name = "/".join(parts[:2]) if specifier.startswith("@") else parts[0]
+		if name in NOT_A_DEPENDENCY or name in WINDOWS_ONLY:
+			continue
+		specifiers.add(name)
 
 	result = subprocess.run(
 		["node", "-e", RESOLVE_HELPER, str(DESKTOP_DIR), *sorted(specifiers)],
@@ -369,30 +466,23 @@ def rename_bundle(app: Path, version: str) -> None:
 	"""Make the Electron bundle DevHub's, and say which DevHub it is.
 
 	The rename itself is `darwin_bundle.rebrand`, shared with the source run's
-	bundle so that the two cannot come to disagree about what DevHub is called.
-	What only a release knows is added here: the icon and the version.
+	bundle so that the two cannot come to disagree about what DevHub is called
+	or what it looks like — the icon travels with the rename, in there. What
+	only a release knows is added here: which build this is.
+
+	"About DevHub" is the macOS About panel — `{ role: "about" }` in the App
+	Shell's menu — and it reads these two keys, not anything the workbench
+	knows. So the build's commit goes here as well as into product.json: a
+	nightly that cannot be told from the one before it is a bug report nobody
+	can act on. The panel renders them as `Version <short> (<version>)`.
 	"""
 	rebrand(
 		app,
 		{
-			"CFBundleIconFile": f"{APP_NAME}.icns",
 			"CFBundleShortVersionString": version,
-			"CFBundleVersion": f"{version}.{date.today():%Y%m%d}",
+			"CFBundleVersion": f"{version}.{date.today():%Y%m%d}+{devhub_commit()[:10]}",
 		},
 	)
-
-
-def write_icon(app: Path) -> None:
-	"""Put DevHub's icon in the bundle.
-
-	The .icns is committed rather than rendered here; scripts/package-icon.sh
-	says why. Missing it is a hard error: an app whose icon quietly stayed VS
-	Code's would ship looking like VS Code.
-	"""
-	icon = REPO_ROOT / "distribution" / f"{APP_NAME}.icns"
-	if not icon.exists():
-		fail(f"missing {icon}\n       produce it with: scripts/package-icon.sh")
-	shutil.copyfile(icon, app / "Contents" / "Resources" / f"{APP_NAME}.icns")
 
 
 def write_licenses(app: Path) -> None:
@@ -456,9 +546,15 @@ def bundle_main_process(target: Path) -> None:
 
 
 def write_product_json(target: Path) -> None:
-	"""VS Code's product metadata, saying DevHub where it says Code - OSS."""
+	"""VS Code's product metadata, saying DevHub where it says Code - OSS.
+
+	`product_metadata` carries the build's commit as well as DevHub's names, so
+	the packaged app can say which DevHub it is — in About, in the issue
+	reporter, and to `devhub --version`. A source run gets the same two values
+	through `vscode/product.overrides.json`, from the same function.
+	"""
 	product = json.loads((VSCODE_DIR / "product.json").read_text())
-	product.update(PRODUCT_OVERRIDES)
+	product.update(product_metadata())
 	target.write_text(json.dumps(product, indent="\t") + "\n")
 
 
@@ -593,6 +689,16 @@ def assemble_app_directory(app: Path, version: str, staged_extensions: Path) -> 
 		copy_tree(module, code_oss / relative, ignore=lambda d, names: {"node_modules"})
 	print(f"    copied the production closure, minus {skipped} Copilot packages")
 
+	step("node_modules.asar")
+	run(
+		[
+			str(toolchain_node_bin() / "node"),
+			str(REPO_ROOT / "scripts" / "pack_node_modules_asar.mjs"),
+			str(code_oss / "node_modules"),
+			str(VSCODE_DIR),
+		]
+	)
+
 
 # --- entry point -----------------------------------------------------------
 
@@ -602,6 +708,17 @@ def main() -> int:
 	parser.add_argument("--out-dir", default=str(REPO_ROOT / "dist"), help="where DevHub.app is written")
 	parser.add_argument("--zip", action="store_true", help="also produce a zip with ditto")
 	parser.add_argument("--zip-name", default=None, help="the zip's file name")
+	parser.add_argument(
+		"--skip-smoke",
+		action="store_true",
+		help="do not start the packaged app to check that it answers",
+	)
+	parser.add_argument(
+		"--smoke-timeout",
+		type=float,
+		default=90.0,
+		help="how long the smoke test waits for a reply before calling it stalled",
+	)
 	parser.add_argument(
 		"--skip-extension-build",
 		action="store_true",
@@ -637,7 +754,6 @@ def main() -> int:
 
 	step("bundle identity")
 	rename_bundle(app, version)
-	write_icon(app)
 	write_licenses(app)
 
 	assemble_app_directory(app, version, staged)
@@ -649,6 +765,17 @@ def main() -> int:
 	sign(app)
 
 	print(f"\n    {app}  {directory_size(app) / 1e6:.0f} MB")
+
+	if args.skip_smoke:
+		step("start-up smoke test: skipped")
+	else:
+		# A bundle that assembles and verifies can still be inert: the app comes
+		# up, shows its window, and answers nothing, because its main thread is
+		# parked in a synchronous macOS call and Electron has stopped pumping
+		# libuv behind it. Only asking the running app something catches that.
+		step("start-up smoke test")
+		if smoke(app, timeout=args.smoke_timeout) != 0:
+			fail("the packaged app never answered on its control socket")
 
 	if args.zip:
 		name = args.zip_name or f"{APP_NAME}-darwin-arm64-{date.today():%Y%m%d}.zip"

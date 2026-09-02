@@ -26,11 +26,14 @@ import {
 const MAX_REQUEST_BYTES = 64 * 1024;
 
 export interface ControlHandlers {
+	/** Bring DevHub to the front, and change nothing else. */
+	activate(): Promise<string>;
 	/** A folder or a file. Answers with the text the CLI prints. */
 	open(
 		path: string,
 		cwd: string,
 		position: ControlPosition | undefined,
+		waitMarkerPath: string | undefined,
 	): Promise<string>;
 	addAgent(
 		profileId: string,
@@ -165,6 +168,8 @@ async function handle(
 	}
 	try {
 		switch (request.kind) {
+			case "activate":
+				return { ok: true, message: await handlers.activate() };
 			case "open":
 				return {
 					ok: true,
@@ -172,6 +177,7 @@ async function handle(
 						request.path,
 						request.cwd,
 						request.position,
+						request.waitMarkerPath,
 					),
 				};
 			case "add-agent":

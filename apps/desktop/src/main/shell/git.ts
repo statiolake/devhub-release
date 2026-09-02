@@ -176,6 +176,73 @@ export interface RepositoryFacts {
  * Read the repository a directory belongs to, or nothing when it is a plain
  * folder.
  */
+/**
+ * Just the branch, in one command.
+ *
+ * The cheap half of `readRepository`, split out because it is the half that
+ * *changes*: somebody runs `git switch` and the Sidebar should say so at once,
+ * while the remote and the main worktree are the same as they were an hour ago.
+ * Asking every couple of seconds is affordable exactly because it is one
+ * command and not three.
+ *
+ * `undefined` means the same thing it means there: no branch to report, either
+ * because this is not a repository or because the head is detached.
+ */
+export async function readBranch(
+	command: GitCommand,
+	directory: string,
+): Promise<string | undefined> {
+	const branch = await ask(
+		command,
+		["rev-parse", "--abbrev-ref", "HEAD"],
+		directory,
+	);
+	return branch === undefined || branch.length === 0 || branch === "HEAD"
+		? undefined
+		: branch;
+}
+
+/**
+ * Is there work here that removing this folder would destroy?
+ *
+ * `git status --porcelain` with untracked files included, because an untracked
+ * file is work too: it is the thing somebody has written and not yet added, and
+ * a folder deleted out from under it is the one way to lose it with no reflog
+ * to go back to.
+ *
+ * `undefined` means DevHub could not tell — git would not answer — which is
+ * deliberately different from "clean". Nothing destructive is offered on a
+ * maybe.
+ */
+export async function readDirty(
+	command: GitCommand,
+	directory: string,
+): Promise<boolean | undefined> {
+	const status = await ask(command, ["status", "--porcelain"], directory).catch(
+		() => undefined,
+	);
+	return status === undefined ? undefined : status.length > 0;
+}
+
+/**
+ * Remove a worktree, and let git refuse.
+ *
+ * No `--force`. git already declines to remove a worktree with changes in it,
+ * and that refusal is the last check standing between somebody and work they
+ * cannot get back — DevHub's own idea of "clean" is a poll up to a minute old,
+ * so it is a hint for the button and never the authority. The branch is not
+ * touched: see `removeWorktree` in the controller for why.
+ */
+export async function removeWorktree(
+	command: GitCommand,
+	mainWorktree: string,
+	worktree: string,
+): Promise<void> {
+	await runGit(command, ["worktree", "remove", worktree], {
+		cwd: mainWorktree,
+	});
+}
+
 export async function readRepository(
 	command: GitCommand,
 	directory: string,

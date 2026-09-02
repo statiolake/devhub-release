@@ -22,11 +22,12 @@ import {
 	type EditorRestartingWire,
 	type ModalRequest,
 	type OpenModal,
+	type AgentActionWire,
 	type ContentRect,
 	type ContentSurfaceWire,
 	type DevhubApi,
 	type IssueAssignment,
-	type IssueClone,
+	type IssueRepository,
 	type RepositoryStatusWire,
 	type WorkspacePickerEvent,
 } from "../ipc/contract.js";
@@ -114,6 +115,19 @@ const devhub: DevhubApi = {
 			path,
 			create,
 		) as Promise<AppOutcome>,
+	cloneParentDirectories: () =>
+		ipcRenderer.invoke(CHANNELS.cloneParentDirectories) as Promise<
+			readonly string[]
+		>,
+	removeWorktree: (workspaceId: string) =>
+		ipcRenderer.invoke(
+			CHANNELS.removeWorktree,
+			workspaceId,
+		) as Promise<AppOutcome>,
+	agentActions: () =>
+		ipcRenderer.invoke(CHANNELS.agentActions) as Promise<
+			readonly AgentActionWire[]
+		>,
 	createProject: (path: string) =>
 		ipcRenderer.invoke(CHANNELS.createProject, path) as Promise<AppOutcome>,
 	cloneProject: (url: string, parentDirectory: string) =>
@@ -125,9 +139,9 @@ const devhub: DevhubApi = {
 	projectDefaultDirectory: () =>
 		ipcRenderer.invoke(CHANNELS.projectDefaultDirectory) as Promise<string>,
 
-	findIssueClones: (issueUrl: string) =>
-		ipcRenderer.invoke(CHANNELS.findIssueClones, issueUrl) as Promise<
-			readonly IssueClone[]
+	findIssueRepositories: (issueUrl: string) =>
+		ipcRenderer.invoke(CHANNELS.findIssueRepositories, issueUrl) as Promise<
+			readonly IssueRepository[]
 		>,
 	cloneRepository: (url: string, parentDirectory: string) =>
 		ipcRenderer.invoke(

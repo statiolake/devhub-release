@@ -22,6 +22,7 @@ import {
   Workspace,
   type AgentControlState,
   type AgentId,
+  type AgentInjection,
   type AgentProfileId,
   type AgentReconciliation,
   type AgentRestoreRecord,
@@ -40,7 +41,6 @@ import {
   type WorkspaceRoot,
   type WorkspaceState,
 } from "./domain.js";
-import type { IssueReference } from "./github.js";
 
 export const APP_SNAPSHOT_SCHEMA_VERSION = 1;
 export const SIDEBAR_MIN_WIDTH = 200;
@@ -109,6 +109,7 @@ export interface AgentSnapshot {
   readonly unread: boolean;
   /** What the Agent says it is doing, or nothing if it has not said. */
   readonly activity: string | undefined;
+  readonly injection: AgentInjection;
 }
 
 export interface WorkspaceSnapshot {
@@ -117,8 +118,6 @@ export interface WorkspaceSnapshot {
   readonly root: WorkspaceRoot;
   readonly selectedPath: DisplayPath;
   readonly repositoryId: RepositoryId | undefined;
-  /** The Issue this workspace was started for, when DevHub started it for one. */
-  readonly issue: IssueReference | undefined;
   readonly state: WorkspaceState;
   readonly agents: readonly AgentSnapshot[];
   readonly canCreateAgent: boolean;
@@ -341,23 +340,6 @@ export class AppModel {
   }
 
   /**
-   * Write down which Issue a workspace was started for.
-   *
-   * Said once, when the person assigns the Issue, and true from then on. It is
-   * not derived from the branch name, because a branch can be renamed and a
-   * derivation would then quietly change what the workspace is about.
-   */
-  associateIssue(id: WorkspaceId, issue: IssueReference | undefined): void {
-    const workspace = this.workspace(id);
-    if (!workspace) {
-      fail(DomainErrorCode.UnknownWorkspace);
-    }
-    if (workspace.setIssue(issue)) {
-      this.bumpRevision();
-    }
-  }
-
-  /**
    * Add an Agent and select it, shown the way the person asked for.
    *
    * Creating an Agent is a way of selecting it, so it takes the presentation
@@ -469,6 +451,12 @@ export class AppModel {
   }
 
   /** What the Agent says it is doing, as of the round that read its pane. */
+  setAgentInjection(id: AgentId, injection: AgentInjection): void {
+    if (this.requireAgent(id).setInjection(injection)) {
+      this.bumpRevision();
+    }
+  }
+
   setAgentActivity(id: AgentId, activity: string | undefined): void {
     if (this.requireAgent(id).setActivity(activity)) {
       this.bumpRevision();
@@ -499,6 +487,7 @@ export class AppModel {
       }
       this.setAgentStatus(observation.agentId, observation.status);
       this.setAgentActivity(observation.agentId, observation.activity);
+      this.setAgentInjection(observation.agentId, observation.injection);
       this.setAgentRuntimeHealth(
         observation.agentId,
         observation.runtimeHealth,
@@ -844,7 +833,6 @@ export class AppModel {
       root: workspace.root,
       selectedPath: workspace.selectedPath,
       repositoryId: workspace.repositoryId,
-      issue: workspace.issue,
       state: workspace.state,
       canCreateAgent: isWorkspaceAvailable(workspace.state),
       agents: workspace.agents.map((agent) => ({
@@ -861,6 +849,7 @@ export class AppModel {
         controlState: agent.controlState,
         unread: agent.unread,
         activity: agent.activity,
+        injection: agent.injection,
       })),
     }));
   }

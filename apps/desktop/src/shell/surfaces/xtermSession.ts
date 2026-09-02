@@ -20,6 +20,7 @@ import { Terminal, type ITheme } from "@xterm/xterm";
 import "@xterm/xterm/css/xterm.css";
 import "./xtermSession.css";
 import { devhub } from "../client";
+import { editingSequence } from "./keys";
 import {
   terminalFontStack,
   xtermTheme,
@@ -251,6 +252,29 @@ export function openXtermSession(
   // xterm owns a hidden native textarea for keyboard and IME input. Keep that
   // responder discoverable to VoiceOver without adding a second visible
   // control or intercepting composition events in React.
+  /**
+   * Give xterm a theme only when the colours have actually changed.
+   *
+   * `options.theme` takes an object, and xterm cannot tell two equal ones
+   * apart: assigning it rebuilds the colour set and repaints the screen, cursor
+   * included, every single time. Measured against a real emulator, an
+   * assignment of an identical theme costs a repaint while assigning an
+   * unchanged `fontSize`, an unchanged `fontFamily`, a `fit()` that does not
+   * change the grid, and a `focus()` all cost nothing — xterm compares those by
+   * value and does nothing.
+   *
+   * A repaint under a cursor that has been told not to blink looks exactly like
+   * a cursor that blinked, which is why an idempotent call has to actually be
+   * idempotent here rather than merely harmless.
+   */
+  let appliedTheme = JSON.stringify(themeInForce(host, options.palette));
+  const setTheme = (next: ITheme): void => {
+    const serialised = JSON.stringify(next);
+    if (serialised === appliedTheme) return;
+    appliedTheme = serialised;
+    terminal.options.theme = next;
+  };
+
   const input = host.querySelector<HTMLTextAreaElement>("textarea");
   if (input) {
     input.setAttribute("aria-label", options.inputLabel);
@@ -309,7 +333,27 @@ export function openXtermSession(
   input?.addEventListener("compositionstart", onCompositionStart);
   input?.addEventListener("compositionend", onCompositionEnd);
   input?.addEventListener("input", onInput);
-  terminal.attachCustomKeyEventHandler(() => true);
+  /**
+   * Answer the Mac's own editing chords; leave everything else alone.
+   *
+   * The handler used to say yes to every key, which meant Cmd+Left and its
+   * relatives were neither turned into terminal input nor stopped — so the
+   * browser did what it does to a focused textarea and moved a caret in xterm's
+   * hidden IME scratch pad. Now each chord DevHub answers is written to the
+   * pane as the bytes a program expects, and the browser never sees it.
+   *
+   * Returning false is what tells xterm to keep its hands off a key this has
+   * already dealt with. Everything else still returns true, so Cmd+C, Cmd+V and
+   * the rest reach the browser and DevHub's menus exactly as before.
+   */
+  terminal.attachCustomKeyEventHandler((event) => {
+    if (event.type !== "keydown") return true;
+    const sequence = editingSequence(event);
+    if (sequence === undefined) return true;
+    event.preventDefault();
+    terminal.input(sequence, true);
+    return false;
+  });
 
   let geometry = FALLBACK_GEOMETRY;
   let pending: SurfaceGeometry | undefined;
@@ -405,7 +449,7 @@ export function openXtermSession(
       remeasure();
     },
     applyTheme(palette) {
-      terminal.options.theme = themeInForce(host, palette);
+      setTheme(themeInForce(host, palette));
       remeasure();
     },
     focus() {

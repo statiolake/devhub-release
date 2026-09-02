@@ -95,6 +95,69 @@ describe("parsing", () => {
     expect(codeOf(() => parseConfig(source))).toBe("invalid_date_template");
   });
 
+  it("ships one action, and it is a default rather than a fixed set", () => {
+    const actions = parseConfig(MINIMAL).agentActions;
+    expect(actions).toHaveLength(1);
+    expect(actions[0]?.id).toBe("issue_assignment");
+    expect(actions[0]?.display_name.length).toBeGreaterThan(0);
+  });
+
+  it("takes the actions the file lists, in the file's own order", () => {
+    const source = [
+      "version = 1",
+      "",
+      "[[agent_actions]]",
+      'id = "implement"',
+      'display_name = "Work on it"',
+      'template = "read {{ISSUE_URL}}"',
+      "",
+      "[[agent_actions]]",
+      'id = "review"',
+      'display_name = "Review it"',
+      'template = "review {{ISSUE_URL}}"',
+      "",
+    ].join("\n");
+    expect(
+      parseConfig(source).agentActions.map((action) => action.display_name),
+    ).toEqual(["Work on it", "Review it"]);
+    expect(parseConfig(configToToml(parseConfig(source)))).toEqual(
+      parseConfig(source),
+    );
+  });
+
+  it("refuses two actions with one identifier", () => {
+    // The flow's answer names an action by its id; two of them would make the
+    // answer ambiguous.
+    const source = [
+      "version = 1",
+      "",
+      "[[agent_actions]]",
+      'id = "same"',
+      'display_name = "One"',
+      'template = "a"',
+      "",
+      "[[agent_actions]]",
+      'id = "same"',
+      'display_name = "Two"',
+      'template = "b"',
+      "",
+    ].join("\n");
+    expect(codeOf(() => parseConfig(source))).toBe("duplicate_identity");
+  });
+
+  it("refuses an action with no name to show", () => {
+    const source = [
+      "version = 1",
+      "",
+      "[[agent_actions]]",
+      'id = "nameless"',
+      'display_name = "  "',
+      'template = "a"',
+      "",
+    ].join("\n");
+    expect(codeOf(() => parseConfig(source))).toBe("invalid_profile");
+  });
+
   it("refuses an unknown key rather than ignoring a typo", () => {
     expect(codeOf(() => parseConfig("version = 1\nnonsense = true\n"))).toBe(
       "unknown_key",
@@ -174,6 +237,42 @@ describe("parsing", () => {
         parseConfig('version = 1\n[appearance]\nsidebar_density = "roomy"\n'),
       ),
     ).toBe("invalid_appearance");
+    expect(
+      codeOf(() =>
+        parseConfig('version = 1\n[appearance]\nmode = "midnight"\n'),
+      ),
+    ).toBe("invalid_appearance");
+  });
+
+  it("carries the three appearances, and defaults to following the OS", () => {
+    expect(defaultConfig().appearance.mode).toBe("auto");
+    for (const mode of ["auto", "light", "dark"]) {
+      const parsed = parseConfig(
+        `version = 1\n[appearance]\nmode = "${mode}"\n`,
+      );
+      expect(parsed.appearance.mode).toBe(mode);
+      // A save has to state it, or choosing Light would last until the next one.
+      expect(configOntoDocument("version = 1\n", parsed)).toContain(
+        `mode = "${mode}"`,
+      );
+    }
+  });
+
+  it("keeps the retired colour scheme retired, now that a mode exists", () => {
+    // The two are not the same setting: `color_scheme` asked what colour DevHub
+    // should paint itself, which the workbench theme answers, and `mode` asks
+    // which appearance the process runs in. An old file must not have its dead
+    // key quietly revived as the new one.
+    const info = vi.spyOn(console, "info").mockImplementation(() => {});
+    try {
+      const parsed = parseConfig(
+        'version = 1\n[appearance]\ncolor_scheme = "dark"\n',
+      );
+      expect(parsed.appearance.mode).toBe("auto");
+      expect(info.mock.calls[0][0]).toContain("appearance.mode");
+    } finally {
+      info.mockRestore();
+    }
   });
 
   it("takes any font family CSS would take", () => {
@@ -261,7 +360,30 @@ describe("round trip", () => {
   });
 
   it("empties a collection and fills it again, re-parsing each time", () => {
-    const full = configToToml(defaultConfig());
+    // Sources of its own rather than the defaults': the subject is the round
+    // trip through an emptied collection, and the default list is empty on
+    // purpose, so borrowing it would leave nothing to empty.
+    const full = configToToml({
+      ...defaultConfig(),
+      workspaceSources: [
+        {
+          type: "filesystem",
+          id: "dev",
+          path: "~/dev",
+          min_depth: 1,
+          max_depth: 2,
+          kinds: ["git_repository"],
+          include_hidden: false,
+          exclude_names: [],
+        },
+        {
+          type: "date",
+          id: "daily",
+          path: "~/daily/YYYY/MMDD",
+          create_if_missing: true,
+        },
+      ],
+    });
     const config = parseConfig(full);
     expect(config.workspaceSources.length).toBeGreaterThan(0);
 

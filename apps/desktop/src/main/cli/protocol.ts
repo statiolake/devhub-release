@@ -50,6 +50,18 @@ export interface ControlPosition {
 export type ControlRequest =
 	| {
 			/**
+			 * `devhub`, with nothing after it: bring DevHub to the front.
+			 *
+			 * It is a request of its own rather than an `open` with no path
+			 * because it is not an open — nothing is chosen, nothing is
+			 * revealed, and the selection the person left is the selection
+			 * they come back to. Every other request here ends by bringing
+			 * DevHub forward; this one is that ending on its own.
+			 */
+			readonly kind: "activate";
+	  }
+	| {
+			/**
 			 * A folder or a file the person asked DevHub to open, and — for
 			 * `--goto` — where in it. A position is part of an open rather than
 			 * a request of its own because it *is* one: the same ancestor walk
@@ -60,6 +72,16 @@ export type ControlRequest =
 			readonly path: string;
 			readonly cwd: string;
 			readonly position?: ControlPosition;
+			/**
+			 * `--wait`: the file the CLI is holding a terminal open for.
+			 *
+			 * The workbench deletes this file once the editor is closed, and
+			 * the CLI returns when it goes. It rides along with the open for
+			 * the same reason a position does — it is a fact about *this*
+			 * open, and there is no waiting to be done for a file nobody
+			 * opened.
+			 */
+			readonly waitMarkerPath?: string;
 	  }
 	| {
 			/**
@@ -142,6 +164,8 @@ export function parseControlRequest(line: string): ControlRequest {
 	}
 	const record = value as Record<string, unknown>;
 	switch (record["kind"]) {
+		case "activate":
+			return { kind: "activate" };
 		case "open":
 			return {
 				kind: "open",
@@ -150,6 +174,14 @@ export function parseControlRequest(line: string): ControlRequest {
 				...(record["position"] === undefined
 					? {}
 					: { position: requirePosition(record["position"]) }),
+				...(record["waitMarkerPath"] === undefined
+					? {}
+					: {
+							waitMarkerPath: requireAbsolute(
+								record["waitMarkerPath"],
+								"waitMarkerPath",
+							),
+						}),
 			};
 		case "install-extensions":
 			return {

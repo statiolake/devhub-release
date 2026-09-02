@@ -26,6 +26,11 @@ import {
   writeFile,
 } from "node:fs/promises";
 import { dirname, join } from "node:path";
+import {
+  DEFAULT_ACTION_ID,
+  DEFAULT_ACTION_NAME,
+  DEFAULT_ACTION_TEMPLATE,
+} from "./agentActions.js";
 import { dateTemplateBracketsBalance } from "./dateTemplate.js";
 import { isValidFontFamily } from "./fontFamily.js";
 import {
@@ -118,6 +123,20 @@ export type WorkspaceSource = FilesystemSource | CommandSource | DateSource;
 
 export type AgentProfileKind = "codex" | "claude" | "custom";
 
+/**
+ * What DevHub says to an Agent when it takes an action on the person's behalf.
+ *
+ * The `id` names one of DevHub's own actions — it is not a name somebody
+ * invents, because an invented action would have nothing to trigger it — and
+ * the template is the wording. See `model/agentActions.ts` for the actions
+ * themselves, the variables each one offers and the skill notation.
+ */
+export interface ConfiguredAgentAction {
+  readonly id: string;
+  readonly display_name: string;
+  readonly template: string;
+}
+
 export interface ConfiguredAgentProfile {
   readonly id: string;
   readonly display_name: string;
@@ -163,7 +182,28 @@ export interface TerminalThemeConfig {
   readonly dark: TerminalPalette;
 }
 
+/**
+ * The three appearances DevHub can run in, and the only values `appearance.mode`
+ * takes.
+ *
+ * One list, exported, because three places have to agree on it: the config
+ * validator, the Settings popup that offers the choice, and the main-process
+ * mapping onto Electron's `themeSource`. A fourth spelling of the same three
+ * words is how a value becomes selectable in the UI and rejected by the loader.
+ */
+export const APPEARANCE_MODES: readonly string[] = ["auto", "light", "dark"];
+
 export interface AppearanceConfig {
+  /**
+   * Which appearance DevHub runs in: `auto`, `light` or `dark`.
+   *
+   * Not a palette. This is the answer DevHub gives the OS — it decides what
+   * Electron reports the system appearance to be, for every native surface in
+   * the process and for `window.autoDetectColorScheme` in each workbench. The
+   * colours themselves still come from the workbench's own theme, which is why
+   * `appearance.color_scheme` stayed retired. See `shell/appearanceMode.ts`.
+   */
+  readonly mode: string;
   readonly terminalFontFamily: string;
   readonly terminalFontSize: number;
   readonly terminalLineHeight: number;
@@ -179,6 +219,7 @@ export interface Config {
   readonly appearance: AppearanceConfig;
   readonly workspaceSources: readonly WorkspaceSource[];
   readonly agentProfiles: readonly ConfiguredAgentProfile[];
+  readonly agentActions: readonly ConfiguredAgentAction[];
 }
 
 export function defaultTerminalLight(): TerminalPalette {
@@ -241,6 +282,7 @@ export function defaultTerminalDark(): TerminalPalette {
 
 export function defaultAppearance(): AppearanceConfig {
   return {
+    mode: "auto",
     terminalFontFamily: DEFAULT_FONT_FAMILY,
     terminalFontSize: 13,
     terminalLineHeight: 1.2,
@@ -264,48 +306,28 @@ export function defaultRuntimes(): RuntimeConfig {
 }
 
 /**
- * Where DevHub looks for a workspace when nobody has said.
+ * Where DevHub looks for a workspace when nobody has said: nowhere.
  *
- * A default has to mean something on a computer that has only just run DevHub
- * for the first time, and that is the whole of what shapes this list. What was
- * here before did not: it ran `workspace_path -d`, a program that exists on one
- * developer's machine, and it walked `~/dev` and `~/workspace/work`, two
- * folders that exist on the same one — a source whose root is missing is a
- * source that fails, so a new installation opened its picker onto errors.
+ * Empty, and deliberately. Every default this ever had was one person's
+ * layout — a program that prints today's folder, `~/dev`, `~/workspace/work` —
+ * and none of them is true of the next machine. A source whose root is not
+ * there is a source that *fails*, so a shipped guess does not degrade into
+ * silence; it opens a new installation's first picker onto errors about folders
+ * the person has never heard of.
  *
- * Two sources, and nothing about either is specific to a machine:
+ * There is no guess that is better than no guess here, because where somebody
+ * keeps their projects is not something DevHub can work out. So the picker
+ * starts with the two things that do not need to be configured — New Project
+ * and Clone Project — and says, where the list would be, that no sources have
+ * been added yet. That sentence is the default: it asks the one question DevHub
+ * cannot answer, at the moment the answer would be useful.
  *
- * - **Today's workspace**, named by the date rather than found by a program.
- *   `create_if_missing` is what makes it work anywhere: the folder does not
- *   have to be there, and choosing the row is what makes it.
- * - **Git checkouts under the home directory**, which is the one folder every
- *   machine has. Three levels down, because a repository is usually kept two
- *   or three folders in (`~/dev/github/thing`) rather than loose in `~`.
- *
- * `~/dev` used to be walked separately and is not any more: it is inside the
- * home directory, so the two sources found the same repositories twice, and
- * which of them a repository was attributed to came down to which finished
- * first.
+ * A person who wants today's dated folder or a walk of their home directory has
+ * both available (`type = "date"`, `type = "filesystem"`); what changed is that
+ * DevHub no longer assumes it.
  */
 export function defaultWorkspaceSources(): WorkspaceSource[] {
-  return [
-    {
-      type: "date",
-      id: "daily",
-      path: "~/workspace/daily/YYYY/MMDD",
-      create_if_missing: true,
-    },
-    {
-      type: "filesystem",
-      id: "home-git",
-      path: "~",
-      min_depth: 1,
-      max_depth: 3,
-      kinds: ["git_repository", "git_worktree"],
-      include_hidden: false,
-      exclude_names: [...DEFAULT_EXCLUDE_NAMES],
-    },
-  ];
+  return [];
 }
 
 export function defaultAgentProfiles(): ConfiguredAgentProfile[] {
@@ -349,6 +371,25 @@ export function defaultAgentProfiles(): ConfiguredAgentProfile[] {
   ];
 }
 
+/**
+ * The one action DevHub ships.
+ *
+ * A default, not a fixed set. Actions are how a person starts an agent on an
+ * Issue — implement it, review it, whatever else they do — so the list is
+ * theirs to write, and this is a first entry to edit rather than a rule. Every
+ * action has the same trigger (the Issue flow asks which one), which is what
+ * gives an action somebody invented somewhere to be chosen from.
+ */
+export function defaultAgentActions(): ConfiguredAgentAction[] {
+  return [
+    {
+      id: DEFAULT_ACTION_ID,
+      display_name: DEFAULT_ACTION_NAME,
+      template: DEFAULT_ACTION_TEMPLATE,
+    },
+  ];
+}
+
 export function defaultConfig(): Config {
   return {
     version: CONFIG_SCHEMA_VERSION,
@@ -357,6 +398,7 @@ export function defaultConfig(): Config {
     appearance: defaultAppearance(),
     workspaceSources: defaultWorkspaceSources(),
     agentProfiles: defaultAgentProfiles(),
+    agentActions: defaultAgentActions(),
   };
 }
 
@@ -467,7 +509,7 @@ function isPlainObject(value: unknown): value is Record<string, unknown> {
  */
 const RETIRED_KEYS: Readonly<Record<string, string>> = {
   "appearance.color_scheme":
-    "the shell follows the active VS Code theme, so DevHub has no colour scheme of its own",
+    "the shell follows the active VS Code theme, so DevHub has no colour scheme of its own; to choose light or dark for DevHub itself, use `appearance.mode`",
   "runtimes.herdr":
     "an Agent is now a tmux session on DevHub's own socket, so there is no separate Agent runtime to point at; the program to run is each profile's own `command`",
 };
@@ -695,6 +737,7 @@ function validateAppearance(appearance: AppearanceConfig): void {
     !Number.isFinite(appearance.terminalLineHeight) ||
     appearance.terminalLineHeight < 1 ||
     appearance.terminalLineHeight > 2 ||
+    !APPEARANCE_MODES.includes(appearance.mode) ||
     (appearance.sidebarDensity !== "compact" &&
       appearance.sidebarDensity !== "comfortable") ||
     appearance.terminalMargin > MAX_TERMINAL_MARGIN ||
@@ -767,6 +810,31 @@ function validateWorkspaceSources(sources: readonly WorkspaceSource[]): void {
   });
 }
 
+/**
+ * The actions, as a set rather than one at a time.
+ *
+ * Ids follow the same rule every other identifier in this file follows, because
+ * they are the same kind of thing: what the config calls an entry, and what the
+ * flow's answer names. Two actions with one id would make the flow's answer
+ * ambiguous, so the second is refused the way a duplicate source is.
+ */
+function validateAgentActions(actions: readonly ConfiguredAgentAction[]): void {
+  const seen = new Map<string, number>();
+  actions.forEach((action, index) => {
+    const prefix = `agent_actions[${String(index)}]`;
+    const previous = seen.get(action.id);
+    if (previous !== undefined) {
+      fail("duplicate_identity", `${prefix}.id (also ${String(previous)})`);
+    }
+    seen.set(action.id, index);
+    validateId(action.id, `${prefix}.id`);
+    // A nameless action is a row in the flow with nothing written on it.
+    if (action.display_name.trim().length === 0) {
+      fail("invalid_profile", `${prefix}.display_name`);
+    }
+  });
+}
+
 function validateAgentProfiles(
   profiles: readonly ConfiguredAgentProfile[],
 ): void {
@@ -810,6 +878,7 @@ export function validateConfig(config: Config): void {
   validateAppearance(config.appearance);
   validateWorkspaceSources(config.workspaceSources);
   validateAgentProfiles(config.agentProfiles);
+  validateAgentActions(config.agentActions);
 }
 
 // ------------------------------------------------------------------ parsing
@@ -821,6 +890,7 @@ const TOP_LEVEL_KEYS = [
   "appearance",
   "workspace_sources",
   "agent_profiles",
+  "agent_actions",
 ] as const;
 
 function workspaceSourceFromTable(
@@ -901,6 +971,20 @@ function workspaceSourceFromTable(
   return fail("invalid_type", `${prefix}.type`);
 }
 
+function agentActionFromTable(
+  value: unknown,
+  index: number,
+): ConfiguredAgentAction {
+  const prefix = `agent_actions[${String(index)}]`;
+  const table = requireTable(value, prefix);
+  checkKeys(table, ["id", "display_name", "template"], prefix);
+  return {
+    id: optionalString(table, "id", prefix, ""),
+    display_name: optionalString(table, "display_name", prefix, ""),
+    template: optionalString(table, "template", prefix, ""),
+  };
+}
+
 function agentProfileFromTable(
   value: unknown,
   index: number,
@@ -979,6 +1063,7 @@ export function parseConfig(input: string): Config {
   checkKeys(
     appearanceTable,
     [
+      "mode",
       "terminal_font_family",
       "terminal_font_size",
       "terminal_line_height",
@@ -997,6 +1082,10 @@ export function parseConfig(input: string): Config {
   const rawSources = table["workspace_sources"];
   if (rawSources !== undefined && !Array.isArray(rawSources)) {
     fail("invalid_type", "workspace_sources");
+  }
+  const rawActions = table["agent_actions"];
+  if (rawActions !== undefined && !Array.isArray(rawActions)) {
+    fail("invalid_type", "agent_actions");
   }
   const rawProfiles = table["agent_profiles"];
   if (rawProfiles !== undefined && !Array.isArray(rawProfiles)) {
@@ -1049,6 +1138,7 @@ export function parseConfig(input: string): Config {
         "appearance",
         1.2,
       ),
+      mode: optionalString(appearanceTable, "mode", "appearance", "auto"),
       sidebarDensity: optionalString(
         appearanceTable,
         "sidebar_density",
@@ -1082,6 +1172,14 @@ export function parseConfig(input: string): Config {
       rawProfiles === undefined
         ? defaults.agentProfiles
         : rawProfiles.map(agentProfileFromTable),
+    // The file's list is the list. A file that mentions none has none, which
+    // is a person who has decided not to have DevHub say anything — and is
+    // different from a file that has not been written yet, which gets the
+    // default from `defaults`.
+    agentActions:
+      rawActions === undefined
+        ? defaults.agentActions
+        : rawActions.map(agentActionFromTable),
   };
 
   validateConfig(config);
@@ -1142,6 +1240,7 @@ export function configDocument(config: Config): Record<string, TomlValue> {
       tmux_args: [...config.runtimes.tmux_args],
     },
     appearance: {
+      mode: config.appearance.mode,
       terminal_font_family: config.appearance.terminalFontFamily,
       terminal_font_size: config.appearance.terminalFontSize,
       terminal_line_height: config.appearance.terminalLineHeight,
@@ -1153,6 +1252,11 @@ export function configDocument(config: Config): Record<string, TomlValue> {
       },
     },
     workspace_sources: config.workspaceSources.map(sourceToTable),
+    agent_actions: config.agentActions.map((action) => ({
+      id: action.id,
+      display_name: action.display_name,
+      template: action.template,
+    })),
     agent_profiles: config.agentProfiles.map((profile) => ({
       id: profile.id,
       display_name: profile.display_name,

@@ -1,7 +1,7 @@
 import { describe, expect, it } from "vitest";
 import {
   bodyClosesIssue,
-  branchNameForIssue,
+  wipBranchForIssue,
   issueNumberFromBranch,
   issueUrl,
   parseIssueUrl,
@@ -45,8 +45,11 @@ describe("an Issue URL", () => {
 });
 
 describe("the branch naming convention", () => {
-  it("offers the Issue number and lets the person finish the name", () => {
-    expect(branchNameForIssue(128)).toBe("feature/128-");
+  it("starts an Issue on a branch that says the work is not named yet", () => {
+    // And that DevHub's own branch is recognised by DevHub's own convention,
+    // so the workspace is linked to the Issue from the first second.
+    expect(wipBranchForIssue(128)).toBe("feature/128-wip");
+    expect(issueNumberFromBranch(wipBranchForIssue(128))).toBe(128);
   });
 
   it("recognises an Issue in a branch made outside DevHub", () => {
@@ -59,6 +62,13 @@ describe("the branch naming convention", () => {
     expect(issueNumberFromBranch("team/alice/feature/9-thing")).toBe(9);
   });
 
+  it("reads a prefix that is several segments deep with the number written as an Issue", () => {
+    // Reported as not linking, and it does: every part of this name is read
+    // here. What was wrong was somewhere else — see the note on
+    // `RepositoryStatusWatcher`.
+    expect(issueNumberFromBranch("step/feature/#1234-issue-body")).toBe(1234);
+  });
+
   it("reads the number whether or not it is written as an Issue", () => {
     expect(issueNumberFromBranch("feature/#128-tidy-the-picker")).toBe(128);
     expect(issueNumberFromBranch("alice/fix/#9-crash")).toBe(9);
@@ -69,12 +79,26 @@ describe("the branch naming convention", () => {
     expect(issueNumberFromBranch("/#128-tidy")).toBe(128);
   });
 
-  it("does not read a number that is not the convention", () => {
+  it("reads `#` wherever a person put it", () => {
+    // `#` means an Issue in a branch name and means nothing else, so the sigil
+    // is the whole of the evidence. These are the names the report was about:
+    // a branch that names its Issue as plainly as a branch can, which the old
+    // pattern read as naming none because the sigil was optional decoration on
+    // a shape the *ambiguous* form needs.
+    expect(issueNumberFromBranch("feature/#1234")).toBe(1234);
+    expect(issueNumberFromBranch("step/feature/#1234")).toBe(1234);
+    expect(issueNumberFromBranch("feature/fix-#1234-crash")).toBe(1234);
+    expect(issueNumberFromBranch("#1234")).toBe(1234);
+  });
+
+  it("does not read a bare number that is not the convention", () => {
+    // A bare number is usually not an Issue, so it still has to look like the
+    // name DevHub would have made: first in its segment, and a dash after it.
     expect(issueNumberFromBranch("feature/tidy-128")).toBeUndefined();
     expect(issueNumberFromBranch("128-tidy")).toBeUndefined();
     expect(issueNumberFromBranch("feature/128")).toBeUndefined();
     expect(issueNumberFromBranch("v2-rewrite")).toBeUndefined();
-    expect(issueNumberFromBranch("feature/#128")).toBeUndefined();
+    expect(issueNumberFromBranch("release/2024")).toBeUndefined();
   });
 });
 

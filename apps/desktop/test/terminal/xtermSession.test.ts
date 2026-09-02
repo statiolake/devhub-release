@@ -44,7 +44,14 @@ vi.mock("@xterm/xterm", () => {
       element.append(document.createElement("textarea"));
       host.append(element);
     }
-    attachCustomKeyEventHandler() {}
+    readonly sent: string[] = [];
+    keyHandler: ((event: KeyboardEvent) => boolean) | undefined;
+    attachCustomKeyEventHandler(handler: (event: KeyboardEvent) => boolean) {
+      this.keyHandler = handler;
+    }
+    input(data: string) {
+      this.sent.push(data);
+    }
     focus() {}
     dispose() {}
   }
@@ -74,9 +81,8 @@ vi.mock("@xterm/addon-webgl", () => ({
   },
 }));
 
-const { openXtermSession } = await import(
-  "../../src/shell/surfaces/xtermSession"
-);
+const { openXtermSession } =
+  await import("../../src/shell/surfaces/xtermSession");
 
 function open(terminalFontFamily?: string) {
   const host = document.createElement("div");
@@ -187,6 +193,44 @@ describe("the shared xterm session", () => {
     session.dispose();
   });
 
+  /**
+   * Re-applying the same colours must not repaint the screen.
+   *
+   * `options.theme` takes an object and xterm cannot compare two equal ones, so
+   * every assignment rebuilds the colour set and repaints — cursor included.
+   * Under a cursor an application has asked to keep steady, a repaint is
+   * indistinguishable from a blink, so "the colours did not change" has to mean
+   * "nothing happened".
+   */
+  it("does not hand xterm a theme it is already using", () => {
+    const host = document.createElement("div");
+    host.style.backgroundColor = "rgb(255, 255, 255)";
+    document.body.append(host);
+    const session = openXtermSession(host, {
+      inputLabel: "Example terminal input",
+      isHidden: () => false,
+      onGeometry: () => undefined,
+    });
+    const palette = {
+      background: "#123456",
+      foreground: "#abcdef",
+      cursor: "#ffffff",
+      cursorText: "#000000",
+      selectionBackground: "#333333",
+      selectionForeground: "#ffffff",
+      ansi: Array.from({ length: 16 }, () => "#010101"),
+    };
+    session.applyTheme(palette);
+    const applied = session.terminal.options.theme;
+    // An equal palette, built separately: the same colours, a different object.
+    session.applyTheme({ ...palette, ansi: [...palette.ansi] });
+    expect(session.terminal.options.theme).toBe(applied);
+    // A real change still gets through.
+    session.applyTheme({ ...palette, background: "#654321" });
+    expect(session.terminal.options.theme).not.toBe(applied);
+    session.dispose();
+  });
+
   it("prefers a configured palette over the painted ground", () => {
     const host = document.createElement("div");
     host.style.backgroundColor = "rgb(255, 255, 255)";
@@ -275,6 +319,64 @@ describe("the shared xterm session", () => {
 
     // Still being composed: emptying it here would destroy the input.
     expect(area.value).toBe("\u306b\u307b");
+    session.dispose();
+  });
+
+  /**
+   * The rule is tested on its own in `keys.test.ts`; what is pinned here is
+   * that the session actually hands it to xterm, and what it does with the
+   * answer.
+   *
+   * Three things have to hold together for Cmd+Left to reach the program in
+   * the pane and nothing else: the bytes go in as terminal input, the browser's
+   * own default — the caret move in the hidden textarea — is prevented, and
+   * xterm is told to stop, so it does not also spell the key its own way.
+   */
+  it("answers a Mac editing chord as terminal input and stops there", () => {
+    const session = open();
+    const terminal = session.terminal as unknown as {
+      keyHandler: (event: KeyboardEvent) => boolean;
+      sent: string[];
+    };
+    const event = new KeyboardEvent("keydown", {
+      key: "ArrowLeft",
+      metaKey: true,
+      cancelable: true,
+    });
+
+    expect(terminal.keyHandler(event)).toBe(false);
+    expect(terminal.sent).toEqual(["\u0001"]);
+    expect(event.defaultPrevented).toBe(true);
+    session.dispose();
+  });
+
+  /**
+   * Cmd+C has to keep reaching the browser and DevHub's menus. Returning true
+   * without touching the event is what leaves it alone; a keyup is left alone
+   * for the same reason, since the chord was already answered on the way down.
+   */
+  it("leaves a key that is not ours to xterm and to the browser", () => {
+    const session = open();
+    const terminal = session.terminal as unknown as {
+      keyHandler: (event: KeyboardEvent) => boolean;
+      sent: string[];
+    };
+    const copy = new KeyboardEvent("keydown", {
+      key: "c",
+      metaKey: true,
+      cancelable: true,
+    });
+    const release = new KeyboardEvent("keyup", {
+      key: "ArrowLeft",
+      metaKey: true,
+      cancelable: true,
+    });
+
+    expect(terminal.keyHandler(copy)).toBe(true);
+    expect(terminal.keyHandler(release)).toBe(true);
+    expect(terminal.sent).toEqual([]);
+    expect(copy.defaultPrevented).toBe(false);
+    expect(release.defaultPrevented).toBe(false);
     session.dispose();
   });
 

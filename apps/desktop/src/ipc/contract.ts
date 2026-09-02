@@ -24,13 +24,41 @@ import type {
 	ReplayWire,
 } from "./appShell.js";
 
-/** One clone of the repository an Issue lives in. */
-export interface IssueClone {
+/** One place work can happen: a repository itself, or one of its worktrees. */
+export interface IssueWorktree {
 	readonly path: string;
 	/** What is checked out there, so two worktrees can be told apart. */
 	readonly branch?: string;
 	/** The repository itself, rather than one of its worktrees. */
 	readonly isMainWorktree: boolean;
+}
+
+/**
+ * One clone of the repository an Issue lives in, with everywhere it is checked
+ * out.
+ *
+ * A repository and its worktrees used to arrive as a flat list of equals, and
+ * the flow asked about them in two goes: which of these, then worktree or not.
+ * That reads as two questions and is really one — worktrees of one repository
+ * are not *different repositories*, they are the same repository in several
+ * places, and asking somebody to pick one and then asking whether they wanted a
+ * different one is asking twice.
+ *
+ * So the grouping happens where the facts are. The identity is the main
+ * worktree's path, which is what git itself answers with, so two directories
+ * are the same repository exactly when git says they are.
+ */
+export interface IssueRepository {
+	/** The repository's own directory, and its identity. */
+	readonly mainWorktree: string;
+	/** Everywhere it is checked out, the repository itself first. */
+	readonly worktrees: readonly IssueWorktree[];
+}
+
+/** One way of starting an agent on an Issue, as the flow offers it. */
+export interface AgentActionWire {
+	readonly id: string;
+	readonly displayName: string;
 }
 
 /** Everything the Issue flow asked, once it has all the answers. */
@@ -44,6 +72,13 @@ export interface IssueAssignment {
 	 */
 	readonly branch?: string;
 	readonly profileId: string;
+	/**
+	 * Which action to start the agent with, from `agent_actions`.
+	 *
+	 * Absent when there are none configured, which is a person who has decided
+	 * DevHub should start the agent and say nothing.
+	 */
+	readonly actionId?: string;
 	/** The agent beside the editor rather than over it — ⌘Return, as ever. */
 	readonly split: boolean;
 	/**
@@ -69,6 +104,34 @@ export interface WorkspaceRepositoryWire {
 	readonly workspaceId: string;
 	/** What is checked out, or nothing when the workspace is not a repository. */
 	readonly branch?: string;
+	/**
+	 * The repository this workspace belongs to: its main worktree's path.
+	 *
+	 * The identity git itself answers with, and the only honest way to tell that
+	 * two open workspaces are the same repository in two places. The Sidebar
+	 * sorts by it — worktrees under the repository they came from — because a
+	 * flat list in the order folders happened to be opened puts a worktree three
+	 * rows from the repository it is a worktree of.
+	 */
+	readonly mainWorktree?: string;
+	/**
+	 * The repository's page, for a workspace whose `origin` is on GitHub.
+	 *
+	 * Only GitHub: a URL is built from a remote, and github.com is the only host
+	 * DevHub knows the shape of. A remote it cannot build a page for has nothing
+	 * here rather than a guess that leads somewhere wrong.
+	 */
+	readonly repositoryUrl?: string;
+	/**
+	 * Work here that removing the folder would destroy, as of the last look.
+	 *
+	 * Tracked changes and untracked files alike. Absent when DevHub could not
+	 * tell, which is not the same as clean: nothing destructive is offered on a
+	 * maybe. It is a poll up to a minute old, so it decides whether the button
+	 * is offered and never whether the removal is safe — git is asked again at
+	 * the moment it matters, and its refusal is the authority.
+	 */
+	readonly dirty?: boolean;
 	readonly issue?: {
 		readonly url: string;
 		readonly number: number;
@@ -80,6 +143,56 @@ export interface WorkspaceRepositoryWire {
 		readonly number: number;
 		readonly url: string;
 		readonly state: "open" | "draft";
+	};
+	/**
+	 * Why this row cannot say what the workspace is working on.
+	 *
+	 * A branch called `feature/128-…` is a workspace that *is* about Issue 128
+	 * whether or not GitHub answered. Without this the row looked exactly like a
+	 * branch that names no Issue at all, and the reason — a number that is
+	 * really a pull request, a private repository, a token without the scope,
+	 * a rate limit — was one line at the foot of the whole Sidebar, attached to
+	 * nothing. Two different facts drawn identically, with the explanation kept
+	 * somewhere else, is how "it just does not link" becomes unanswerable.
+	 *
+	 * One field rather than one per failing step, because the row is asking a
+	 * single question — *what is this working on?* — and every way of failing to
+	 * answer it produces the same blank. A second channel for the failures that
+	 * happen before an Issue number is known would be a second way of saying the
+	 * one thing, and the two would drift: git refusing to run, an `origin` that
+	 * is not a GitHub repository, and GitHub declining to answer all leave the
+	 * person looking at the same empty line, and all of them belong here.
+	 *
+	 * `number` is present only when the branch actually named an Issue — the
+	 * failures upstream of that (no git, no repository, a remote DevHub cannot
+	 * resolve) know there is a question but not which one.
+	 *
+	 * It is never present alongside `issue`: what was last known outranks a look
+	 * that failed, which is the same rule `diagnostic` follows. So this appears
+	 * only when there is nothing known to show instead, and it is replaced the
+	 * moment a later look succeeds.
+	 */
+	/**
+	 * DevHub knows which Issue this is and has not heard back yet.
+	 *
+	 * The third answer to "what is this working on?", and it needs to exist
+	 * because the branch is now read on a much faster clock than GitHub is
+	 * asked. A branch you have just switched to appears at once; for the second
+	 * or two before GitHub answers, the row would otherwise look like a branch
+	 * that is about no Issue — the same blank that used to hide every failure,
+	 * arriving now on every successful switch.
+	 *
+	 * Never present alongside `issue` or `unavailable`: those are answers, and
+	 * this is the state of having none yet.
+	 */
+	readonly pending?: {
+		readonly number: number;
+	};
+	readonly unavailable?: {
+		/** The Issue the branch named, when the branch got far enough to name one. */
+		readonly number?: number;
+		/** GitHub's own words, git's own words, or DevHub's about not having asked. */
+		readonly reason: string;
 	};
 }
 
@@ -165,6 +278,16 @@ export type WorkspacePickerEvent =
 			readonly kind: "started";
 			readonly operationId: string;
 			readonly sequence: number;
+			/**
+			 * How many sources this run has to ask.
+			 *
+			 * Zero is a different sentence from "found nothing": a person with no
+			 * `workspace_sources` has not searched an empty machine, they have not
+			 * said where to look yet, and the sheet has to say which of the two it
+			 * is. It travels on `started` so the sheet knows before any source has
+			 * answered, rather than inferring it from a run that produced nothing.
+			 */
+			readonly sourceCount: number;
 	  }
 	| ({ readonly kind: "candidate" } & WorkspacePickerCandidate)
 	| {
@@ -288,15 +411,30 @@ export interface DevhubApi {
 	 * asked for the parent folder, not in the branch picker three steps later.
 	 * A single call would have one failure for five questions.
 	 */
-	findIssueClones(issueUrl: string): Promise<readonly IssueClone[]>;
+	findIssueRepositories(issueUrl: string): Promise<readonly IssueRepository[]>;
+	/**
+	 * Remove a worktree's folder and close its workspace.
+	 *
+	 * Destructive, and asked about first: the page raises the question, this
+	 * carries out the answer.
+	 */
+	removeWorktree(workspaceId: string): Promise<AppOutcome>;
 	/** Clone, and answer with the directory git made. Opens nothing. */
 	cloneRepository(url: string, parentDirectory: string): Promise<string>;
+	/**
+	 * The folders a clone could go into: the parents of everything the workspace
+	 * sources find, in the sources' own order. Answers once, with all of them.
+	 */
+	cloneParentDirectories(): Promise<readonly string[]>;
 	listBranches(directory: string): Promise<readonly string[]>;
 	/**
 	 * Do what the answers add up to: make the worktree if one was asked for,
 	 * open it, write the Issue down against it, and start the agent.
 	 */
 	assignIssue(request: IssueAssignment): Promise<AppOutcome>;
+
+	/** The ways of starting an agent on an Issue, in the order Settings lists. */
+	agentActions(): Promise<readonly AgentActionWire[]>;
 
 	openSettings(): Promise<void>;
 	openExternalUrl(url: string): Promise<void>;
@@ -335,13 +473,16 @@ export const CHANNELS = {
 	cancelWorkspacePicker: "devhub:cancel-workspace-picker",
 	selectWorkspacePicker: "devhub:select-workspace-picker",
 	createProject: "devhub:create-project",
-	findIssueClones: "devhub:find-issue-clones",
+	findIssueRepositories: "devhub:find-issue-repositories",
 	cloneRepository: "devhub:clone-repository",
 	listBranches: "devhub:list-branches",
 	assignIssue: "devhub:assign-issue",
 	getRepositoryStatus: "devhub:get-repository-status",
 	cloneProject: "devhub:clone-project",
 	projectDefaultDirectory: "devhub:project-default-directory",
+	cloneParentDirectories: "devhub:clone-parent-directories",
+	removeWorktree: "devhub:remove-worktree",
+	agentActions: "devhub:agent-actions",
 	openSettings: "devhub:open-settings",
 	openExternalUrl: "devhub:open-external-url",
 	setContentRect: "devhub:set-content-rect",
@@ -387,6 +528,13 @@ export type ModalRequest =
 	| { readonly kind: "agent-picker"; readonly workspaceId: string }
 	| { readonly kind: "issue-assignment" }
 	| { readonly kind: "agent-rename"; readonly agentId: string }
+	| {
+			readonly kind: "worktree-removal";
+			readonly workspaceId: string;
+			/** What the row calls it, so the question names what it is about. */
+			readonly label: string;
+			readonly branch?: string;
+	  }
 	| {
 			readonly kind: "close-confirmation";
 			readonly confirmationId: string;

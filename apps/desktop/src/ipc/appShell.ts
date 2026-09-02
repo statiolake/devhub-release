@@ -49,6 +49,19 @@ export type AgentStatusWire =
 	| "error"
 	/** No detector for this Agent's kind; nobody has read its screen. */
 	| "unknown";
+export type AgentInjectionWaitWire =
+	| "nothing_queued"
+	| "settling"
+	| "agent_busy"
+	| "agent_asking"
+	| "agent_unreadable";
+
+export interface AgentInjectionWire {
+	readonly queued: number;
+	readonly waitingFor: AgentInjectionWaitWire;
+	readonly lastFailure: string | undefined;
+}
+
 export interface AgentWire {
 	readonly controlState: AgentControlStateWire;
 	readonly displayName: string;
@@ -67,6 +80,15 @@ export interface AgentWire {
 	 * for what counts as saying something.
 	 */
 	readonly activity: string | undefined;
+	/**
+	 * Text DevHub is holding for this Agent, and why it has not gone yet.
+	 *
+	 * `queued` is how many instructions are waiting; `waitingFor` is the reason
+	 * the first of them has not been typed into the pane — the Agent is busy,
+	 * or stopped on a question, or showing a screen nothing can read. See
+	 * `main/agent/injection.ts`.
+	 */
+	readonly injection: AgentInjectionWire;
 	readonly workspaceId: string;
 }
 /**
@@ -374,15 +396,6 @@ export interface WorkspaceWire {
 	readonly label: string;
 	readonly root: string;
 	readonly selectedPath: string;
-	/**
-	 * The Issue this workspace was started for, when DevHub started it for one.
-	 *
-	 * The record, not a guess: the page reads it to know which Issue to name on
-	 * an Agent's row. A workspace whose branch merely *looks* like an Issue
-	 * branch has nothing here, and is recognised by the naming convention
-	 * instead — one fallback, in one place.
-	 */
-	readonly issueUrl?: string;
 	readonly state: WorkspaceStateWire;
 	/**
 	 * Why the workspace is not available, when it is not.

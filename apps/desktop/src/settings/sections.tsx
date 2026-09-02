@@ -35,9 +35,14 @@ import type {
   SettingsConfig,
   SettingsRuntimeWire,
   SettingsSnapshot,
+  SettingsAgentActionWire,
   SettingsWorkspaceSourceWire,
 } from "../ipc/settings";
 import { FONT_FAMILY_RULE, isValidFontFamily } from "../model/fontFamily";
+import {
+  ACTION_VARIABLES,
+  DEFAULT_ACTION_TEMPLATE,
+} from "../model/agentActions";
 import { Collection } from "./Collection";
 import {
   Group,
@@ -45,6 +50,7 @@ import {
   Popup,
   Row,
   SwitchRow,
+  TextArea,
   TextField,
   TokenList,
   WideRow,
@@ -88,12 +94,35 @@ export function GeneralSection({
       <Group heading="Environment" note={runtime.loginEnvironment}>
         <SwitchRow
           label="Login shell"
-          help="Use your login shell's environment when DevHub launches terminals and agents."
+          help="Use your login shell's environment for everything DevHub runs — the editor and its extensions as well as terminals and agents. Takes effect the next time DevHub starts."
           checked={config.general.importLoginEnvironment}
           onChange={(importLoginEnvironment) => {
             update({ ...config, general: { importLoginEnvironment } });
           }}
         />
+      </Group>
+
+      <Group
+        heading="Appearance"
+        note="Light and Dark tell the system DevHub is in that appearance, rather than painting it: an editor follows with the theme it has chosen for light or dark, and DevHub's own chrome follows that editor. An editor that has turned off `window.autoDetectColorScheme` keeps the theme it was told to use, and only the window frames and dialogs change."
+      >
+        <Row label="Mode" help="Auto follows the system appearance.">
+          <Popup
+            label="Appearance mode"
+            value={config.appearance.mode}
+            options={[
+              ["auto", "Auto"],
+              ["light", "Light"],
+              ["dark", "Dark"],
+            ]}
+            onChange={(mode) => {
+              update({
+                ...config,
+                appearance: { ...config.appearance, mode },
+              });
+            }}
+          />
+        </Row>
       </Group>
 
       <Group heading="Sidebar">
@@ -1072,5 +1101,146 @@ function Form({ children }: { readonly children: React.ReactNode }) {
     <div className="sf-form">
       <div className="sf-column">{children}</div>
     </div>
+  );
+}
+
+function ActionGlyph() {
+  return (
+    <svg viewBox="0 0 16 16" aria-hidden="true" focusable="false">
+      <path d="M8.6 1.8 3.2 9.2h3.4l-1 5 5.4-7.4H7.6z" />
+    </svg>
+  );
+}
+
+/**
+ * What DevHub says to an agent when it starts work on the person's behalf.
+ *
+ * A list of actions, one to a row, with the wording on the right. They are the
+ * person's own — "work on it", "review it" — and they are a list rather than a
+ * fixed pair because how somebody starts work is not something DevHub knows.
+ *
+ * What makes a list possible is that they all have one trigger: the Issue flow
+ * asks which action to start with, so an action somebody adds here has
+ * somewhere to be chosen from. That is the whole of why this screen has a plus
+ * and the earlier version of it did not.
+ */
+export function ActionsSection({
+  config,
+  update,
+}: {
+  readonly config: SettingsConfig;
+  readonly update: Update;
+}) {
+  const actions = config.agentActions;
+  const [wanted, setWanted] = useState(0);
+  const selected =
+    actions.length === 0 ? undefined : Math.min(wanted, actions.length - 1);
+  const action = selected === undefined ? undefined : actions[selected];
+
+  const replace = (next: SettingsAgentActionWire) => {
+    update({
+      ...config,
+      agentActions: actions.map((item, position) =>
+        position === selected ? next : item,
+      ),
+    });
+  };
+
+  const otherIds = actions
+    .filter((_, position) => position !== selected)
+    .map((item) => item.id);
+
+  return (
+    <Collection
+      label="Agent actions"
+      entries={actions.map((item) => ({
+        key: item.id,
+        title: item.displayName,
+        // The first line of the wording, which tells two actions apart at a
+        // glance far better than their names do.
+        note: item.template.split("\n")[0],
+        glyph: <ActionGlyph />,
+      }))}
+      selected={selected}
+      onSelect={setWanted}
+      addLabel="Add Action"
+      onAdd={() => {
+        setWanted(actions.length);
+        const id = freeId(
+          "action",
+          actions.map((item) => item.id),
+        );
+        update({
+          ...config,
+          agentActions: [
+            ...actions,
+            { id, displayName: "New action", template: "{{ISSUE_URL}}\n" },
+          ],
+        });
+      }}
+      removeLabel="Remove Action"
+      onRemove={() => {
+        update({
+          ...config,
+          agentActions: actions.filter((_, position) => position !== selected),
+        });
+      }}
+      empty={{
+        title: "No agent actions",
+        message:
+          "An action is what DevHub says to an agent when it starts it on an Issue. With none, the Issue flow starts the agent and says nothing.",
+      }}
+    >
+      {action ? (
+        <>
+          <Group heading="Action">
+            <Row label="Name">
+              <TextField
+                label="Agent action name"
+                value={action.displayName}
+                placeholder="Work on the Issue"
+                validate={displayNameProblem}
+                onCommit={(displayName) => {
+                  replace({ ...action, displayName });
+                }}
+              />
+            </Row>
+            <Row label="Identifier" help="What config.toml calls it.">
+              <TextField
+                label="Agent action identifier"
+                value={action.id}
+                mono
+                validate={(next) =>
+                  otherIds.includes(next)
+                    ? "Another action already has that identifier."
+                    : idProblem(next)
+                }
+                onCommit={(id) => {
+                  replace({ ...action, id });
+                }}
+              />
+            </Row>
+          </Group>
+
+          <Group
+            heading="Message"
+            note={`${ACTION_VARIABLES.map((name) => `{{${name}}}`).join(
+              " and ",
+            )} are replaced when it is sent. A line starting $name runs a skill: Claude Code is sent /name, Codex is sent $name, and an agent DevHub has no manifest for is sent the line as written.`}
+          >
+            <WideRow>
+              <TextArea
+                label="Agent action message"
+                value={action.template}
+                placeholder={DEFAULT_ACTION_TEMPLATE}
+                onCommit={(template) => {
+                  replace({ ...action, template });
+                }}
+              />
+            </WideRow>
+          </Group>
+        </>
+      ) : null}
+    </Collection>
   );
 }

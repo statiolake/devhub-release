@@ -2,7 +2,7 @@
  *  DevHub's copy of VS Code's main-process entry point.
  *
  *  Upstream: vscode/src/vs/code/electron-main/main.ts
- *  Pinned at: microsoft/vscode 8a7abeba6e03ea3af87bfbce9a1b7e48fed567b8 (tag 1.129.1)
+ *  Pinned at: microsoft/vscode 3a03d6f72d628a7741c29f456b4ddbb5ae68502c (tag 1.131.0)
  *
  *  This file exists to substitute two things and nothing else. Keep it as close
  *  to upstream as possible; a VS Code bump re-applies exactly this list:
@@ -19,7 +19,23 @@
  *    4. `IThemeMainService` is `DevHubThemeMainService`
  *       (./services/devhubThemeMainService.ts), which is upstream's service
  *       plus an announcement when a workbench saves its window splash.
- *    5. `--force-disable-user-env` is on, because DevHub resolves the login
+ *    5. `ILifecycleMainService` is `DevHubLifecycleMainService`
+ *       (./services/devhubLifecycleMainService.ts), which translates a
+ *       workbench's "restart" into DevHub's terms instead of taking the whole
+ *       application down with it. The substitution is here, at the
+ *       registration, and not in `DevHubApplication.initServices`: `startup()`
+ *       resolves `ILifecycleMainService` before `initServices` runs, so a
+ *       later substitution would leave two lifecycle services side by side.
+ *       For the same reason the startup-failure path below calls `app.exit`
+ *       itself rather than `lifecycleMainService.kill`.
+ *    6. `installAppFence()` runs before `startup()`, so the process settings
+ *       VS Code writes straight onto `electron.app` — the proxy, the OS recent
+ *       items, the Dock badge and menu, the protocol registration, the update
+ *       path — stop at DevHub instead. See `shell/appFence.ts`. The order
+ *       matters most for `nativeTheme.themeSource`, which `ThemeMainService`
+ *       writes from its constructor during `initServices`: that is inside
+ *       `startup()`, so the fence is already standing when it runs.
+ *    7. `--force-disable-user-env` is on, because DevHub resolves the login
  *       shell's environment itself and upstream's copy would be a second
  *       answer to the same question. See `resolveArgs`.
  *
@@ -55,6 +71,7 @@ import { Client as NodeIPCClient } from 'code-oss-dev/out/vs/base/parts/ipc/comm
 import { connect as nodeIPCConnect, serve as nodeIPCServe, Server as NodeIPCServer, XDG_RUNTIME_DIR } from 'code-oss-dev/out/vs/base/parts/ipc/node/ipc.net.js';
 import { DevHubApplication } from './devhubApplication.js';
 import { bootstrapShell } from './shell/bootstrapShell.js';
+import { installAppFence } from './shell/appFence.js';
 import { appController } from './shell/appController.js';
 import { localize } from 'code-oss-dev/out/vs/nls.js';
 import { IConfigurationService } from 'code-oss-dev/out/vs/platform/configuration/common/configuration.js';
@@ -73,7 +90,7 @@ import { IInstantiationService, ServicesAccessor } from 'code-oss-dev/out/vs/pla
 import { InstantiationService } from 'code-oss-dev/out/vs/platform/instantiation/common/instantiationService.js';
 import { ServiceCollection } from 'code-oss-dev/out/vs/platform/instantiation/common/serviceCollection.js';
 import { ILaunchMainService } from 'code-oss-dev/out/vs/platform/launch/electron-main/launchMainService.js';
-import { ILifecycleMainService, LifecycleMainService } from 'code-oss-dev/out/vs/platform/lifecycle/electron-main/lifecycleMainService.js';
+import { ILifecycleMainService } from 'code-oss-dev/out/vs/platform/lifecycle/electron-main/lifecycleMainService.js';
 import { BufferLogger } from 'code-oss-dev/out/vs/platform/log/common/bufferLog.js';
 import { ConsoleMainLogger, getLogLevel, ILoggerService, ILogService, isDevConsoleLogForwardingEnabled, registerDevConsoleLogForwarder } from 'code-oss-dev/out/vs/platform/log/common/log.js';
 import product from 'code-oss-dev/out/vs/platform/product/common/product.js';
@@ -90,6 +107,7 @@ import { IStateReadService, IStateService } from 'code-oss-dev/out/vs/platform/s
 import { NullTelemetryService } from 'code-oss-dev/out/vs/platform/telemetry/common/telemetryUtils.js';
 import { IThemeMainService } from 'code-oss-dev/out/vs/platform/theme/electron-main/themeMainService.js';
 import { IUserDataProfilesMainService, UserDataProfilesMainService } from 'code-oss-dev/out/vs/platform/userDataProfile/electron-main/userDataProfile.js';
+import { isInnoSetupInstall } from 'code-oss-dev/out/vs/platform/update/electron-main/win32UpdateType.js';
 import { IPolicyService, NullPolicyService } from 'code-oss-dev/out/vs/platform/policy/common/policy.js';
 import { NativePolicyService } from 'code-oss-dev/out/vs/platform/policy/node/nativePolicyService.js';
 import { FilePolicyService } from 'code-oss-dev/out/vs/platform/policy/common/filePolicyService.js';
@@ -102,11 +120,12 @@ import { IUriIdentityService } from 'code-oss-dev/out/vs/platform/uriIdentity/co
 import { UriIdentityService } from 'code-oss-dev/out/vs/platform/uriIdentity/common/uriIdentityService.js';
 import { ILoggerMainService, LoggerMainService } from 'code-oss-dev/out/vs/platform/log/electron-main/loggerService.js';
 import { LogService } from 'code-oss-dev/out/vs/platform/log/common/logService.js';
-import { massageMessageBoxOptions } from 'code-oss-dev/out/vs/platform/dialogs/common/dialogs.js';
+import { massageMessageBoxOptions } from 'code-oss-dev/out/vs/platform/dialogs/electron-main/dialogMainUtils.js';
 import { SaveStrategy, StateService } from 'code-oss-dev/out/vs/platform/state/node/stateService.js';
 import { FileUserDataProvider } from 'code-oss-dev/out/vs/platform/userData/common/fileUserDataProvider.js';
 import { addUNCHostToAllowlist, getUNCHost } from 'code-oss-dev/out/vs/base/node/unc.js';
 import { DevHubThemeMainService } from './services/devhubThemeMainService.js';
+import { DevHubLifecycleMainService } from './services/devhubLifecycleMainService.js';
 import { LINUX_SYSTEM_POLICY_FILE_PATH } from 'code-oss-dev/out/vs/base/common/policy.js';
 
 /**
@@ -121,6 +140,11 @@ class CodeMain {
 
 	main(): void {
 		try {
+			// DevHub: from here on the process belongs to the workbench world,
+			// and the workbench world does not get to write DevHub's process
+			// settings. DevHub's own `app.setPath` calls are in `main.ts`,
+			// which has finished by the time this module is imported.
+			installAppFence();
 			this.startup();
 		} catch (error) {
 			console.error(error.message);
@@ -319,7 +343,7 @@ class CodeMain {
 		services.set(IConfigurationService, configurationService);
 
 		// Lifecycle
-		services.set(ILifecycleMainService, new SyncDescriptor(LifecycleMainService, undefined, false));
+		services.set(ILifecycleMainService, new SyncDescriptor(DevHubLifecycleMainService, undefined, false));
 
 		// Request
 		services.set(IRequestService, new SyncDescriptor(RequestService, undefined, true));
@@ -564,7 +588,6 @@ class CodeMain {
 
 	private quit(accessor: ServicesAccessor, reason?: ExpectedError | Error): void {
 		const logService = accessor.get(ILogService);
-		const lifecycleMainService = accessor.get(ILifecycleMainService);
 
 		let exitCode = 0;
 
@@ -584,11 +607,16 @@ class CodeMain {
 			}
 		}
 
-		lifecycleMainService.kill(exitCode);
+		// DevHub calls `app.exit` here rather than `lifecycleMainService.kill`.
+		// `kill` is the answer to "a workbench died", and DevHub's answer to
+		// that is to keep running and rebuild the workbench. This is the other
+		// case: DevHub itself never came up, so there is nothing to keep
+		// alive, and exiting is the whole of what has to happen.
+		app.exit(exitCode);
 	}
 
 	private async checkInnoSetupMutex(productService: IProductService, logService: ILogService): Promise<boolean> {
-		if (!(isWindows && productService.win32MutexName && productService.win32VersionedUpdate)) {
+		if (!(isWindows && productService.win32MutexName && productService.win32VersionedUpdate && isInnoSetupInstall())) {
 			return false;
 		}
 

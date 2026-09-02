@@ -9,8 +9,9 @@ import type {
   ConfirmationPurposeWire,
 } from "../ipc/appShell";
 import type {
+  AgentActionWire,
   IssueAssignment,
-  IssueClone,
+  IssueRepository,
   RepositoryStatusWire,
   WorkspacePickerCandidate,
 } from "./client";
@@ -29,6 +30,8 @@ export interface AppShellContextValue {
   readonly openSettings: () => Promise<void>;
   readonly pickerCandidates: readonly WorkspacePickerCandidate[];
   readonly pickerBusy: boolean;
+  /** How many sources the last picker run asked; undefined before the first. */
+  readonly pickerSourceCount: number | undefined;
   readonly startWorkspacePicker: (query?: string) => Promise<void>;
   readonly cancelWorkspacePicker: () => Promise<void>;
   /**
@@ -48,14 +51,20 @@ export interface AppShellContextValue {
     parentDirectory: string,
   ) => Promise<AppOutcome>;
   readonly projectDefaultDirectory: () => Promise<string>;
+  /** Where a clone could go: the parents of everything the sources find. */
+  readonly cloneParentDirectories: () => Promise<readonly string[]>;
+  /** The ways of starting an agent on an Issue, as Settings lists them. */
+  readonly agentActions: () => Promise<readonly AgentActionWire[]>;
+  /** Remove a worktree's folder and close its workspace. Throws git's reason. */
+  readonly removeWorktree: (workspaceId: string) => Promise<AppOutcome>;
   /**
    * The four steps of assigning an Issue. Each throws what to do about it when
    * it fails, because each is answered by re-asking the question that led to
    * it — which is the wizard's rule, not a special case for these.
    */
-  readonly findIssueClones: (
+  readonly findIssueRepositories: (
     issueUrl: string,
-  ) => Promise<readonly IssueClone[]>;
+  ) => Promise<readonly IssueRepository[]>;
   readonly cloneRepository: (
     url: string,
     parentDirectory: string,
