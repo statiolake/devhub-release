@@ -1,11 +1,53 @@
 import { describe, expect, it } from "vitest";
 import {
-  bodyClosesIssue,
   wipBranchForIssue,
+  gitHubItemUrl,
   issueNumberFromBranch,
   issueUrl,
+  parseGitHubItemUrl,
   parseIssueUrl,
 } from "./github.js";
+
+describe("an Issue or pull request URL", () => {
+  it("reads which of the two a URL names", () => {
+    expect(
+      parseGitHubItemUrl("https://github.com/example/widget/issues/128"),
+    ).toEqual({
+      owner: "example",
+      repository: "widget",
+      number: 128,
+      kind: "issue",
+    });
+    // The same number, a different thing. GitHub numbers them together, so the
+    // path is the only evidence there is.
+    expect(
+      parseGitHubItemUrl("https://github.com/example/widget/pull/128"),
+    ).toEqual({
+      owner: "example",
+      repository: "widget",
+      number: 128,
+      kind: "pull",
+    });
+  });
+
+  it("is not read as an Issue when it is a pull request", () => {
+    // What the poller and the sidebar read: both ask Issue questions of what
+    // they get, and a pull request would be the wrong answer to all of them.
+    expect(
+      parseIssueUrl("https://github.com/example/widget/pull/128"),
+    ).toBeUndefined();
+  });
+
+  it("writes back the URL it came from", () => {
+    for (const url of [
+      "https://github.com/example/widget/issues/128",
+      "https://github.com/example/widget/pull/128",
+    ]) {
+      const item = parseGitHubItemUrl(url);
+      expect(item && gitHubItemUrl(item)).toBe(url);
+    }
+  });
+});
 
 describe("an Issue URL", () => {
   it("is read as owner, repository and number", () => {
@@ -99,36 +141,5 @@ describe("the branch naming convention", () => {
     expect(issueNumberFromBranch("feature/128")).toBeUndefined();
     expect(issueNumberFromBranch("v2-rewrite")).toBeUndefined();
     expect(issueNumberFromBranch("release/2024")).toBeUndefined();
-  });
-});
-
-describe("a pull request body", () => {
-  it("closes an Issue by any of GitHub's keywords", () => {
-    for (const keyword of [
-      "Closes",
-      "closed",
-      "close",
-      "Fixes",
-      "fixed",
-      "fix",
-      "Resolves",
-      "resolved",
-      "resolve",
-    ]) {
-      expect(bodyClosesIssue(`${keyword} #128`, 128)).toBe(true);
-    }
-  });
-
-  it("reads the colon form too", () => {
-    expect(bodyClosesIssue("Closes: #128", 128)).toBe(true);
-  });
-
-  it("does not read a bare mention as a closing reference", () => {
-    expect(bodyClosesIssue("Related to #128", 128)).toBe(false);
-    expect(bodyClosesIssue("See #128 for context", 128)).toBe(false);
-  });
-
-  it("does not confuse one number for another that starts the same", () => {
-    expect(bodyClosesIssue("Closes #1280", 128)).toBe(false);
   });
 });

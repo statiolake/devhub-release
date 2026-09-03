@@ -144,7 +144,7 @@ from darwin_bundle import (  # noqa: E402
 	rebrand,
 	sign,
 )
-from product_metadata import devhub_commit, product_metadata  # noqa: E402
+from product_metadata import devhub_commit, devhub_version, packaged_metadata  # noqa: E402
 from smoke_packaged_app import smoke  # noqa: E402
 
 # The inline `//# sourceMappingURL=data:...` tail every file of the dev compile
@@ -442,6 +442,28 @@ def ignore_tests(directory: str, names: list[str]) -> set[str]:
 	return drop
 
 
+# node-gyp's own generated build files, as opposed to what it built. They are
+# named the same way in every native module: one `<target>.target.mk` per
+# target, the makefiles that drive them, and a `deps/` of more of the same.
+NODE_GYP_LEFTOVERS = ("Makefile", "binding.Makefile", "config.gypi", "gyp-mac-tool", "deps")
+
+
+def ignore_native_build_intermediates(directory: str, names: list[str]) -> set[str]:
+	"""node-gyp's leftovers, which spell out the machine that compiled them.
+
+	A native module's `build/` holds the linked addon in `Release/` and, beside
+	it, the makefiles node-gyp generated on the way there — and every one of
+	those repeats the compiling machine's home directory in its include flags
+	(`-I/Users/<someone>/Library/Caches/node-gyp/...`). Nothing at runtime opens
+	them, so shipping them only means a zip built on a laptop carries that
+	laptop's user name to whoever it is handed to. Drop them; keep `Release`,
+	which is the part that is actually loaded.
+	"""
+	if Path(directory).name != "build":
+		return set()
+	return {n for n in names if n.endswith((".target.mk", ".o")) or n in NODE_GYP_LEFTOVERS}
+
+
 def strip_inline_source_maps(root: Path) -> tuple[int, int]:
 	saved = 0
 	touched = 0
@@ -462,13 +484,14 @@ def directory_size(root: Path) -> int:
 # --- the bundle ------------------------------------------------------------
 
 
-def rename_bundle(app: Path, version: str) -> None:
+def rename_bundle(app: Path) -> None:
 	"""Make the Electron bundle DevHub's, and say which DevHub it is.
 
 	The rename itself is `darwin_bundle.rebrand`, shared with the source run's
-	bundle so that the two cannot come to disagree about what DevHub is called
-	or what it looks like — the icon travels with the rename, in there. What
-	only a release knows is added here: which build this is.
+	bundle so that the two cannot come to disagree about what DevHub is called,
+	what it looks like or what version it is — the icon and
+	`CFBundleShortVersionString` travel with the rename, in there. What only a
+	release knows is added here: which build this is.
 
 	"About DevHub" is the macOS About panel — `{ role: "about" }` in the App
 	Shell's menu — and it reads these two keys, not anything the workbench
@@ -479,8 +502,7 @@ def rename_bundle(app: Path, version: str) -> None:
 	rebrand(
 		app,
 		{
-			"CFBundleShortVersionString": version,
-			"CFBundleVersion": f"{version}.{date.today():%Y%m%d}+{devhub_commit()[:10]}",
+			"CFBundleVersion": f"{devhub_version()}.{date.today():%Y%m%d}+{devhub_commit()[:10]}",
 		},
 	)
 
@@ -548,13 +570,14 @@ def bundle_main_process(target: Path) -> None:
 def write_product_json(target: Path) -> None:
 	"""VS Code's product metadata, saying DevHub where it says Code - OSS.
 
-	`product_metadata` carries the build's commit as well as DevHub's names, so
-	the packaged app can say which DevHub it is — in About, in the issue
-	reporter, and to `devhub --version`. A source run gets the same two values
-	through `vscode/product.overrides.json`, from the same function.
+	`packaged_metadata` carries DevHub's names, the build it was made from, and
+	`commit` — which VS Code reads as "this is a built layout", and which only
+	a packaged app may state. A source run gets everything but that field,
+	through `vscode/product.overrides.json`, from the same module. See the
+	docstring of scripts/product_metadata.py.
 	"""
 	product = json.loads((VSCODE_DIR / "product.json").read_text())
-	product.update(product_metadata())
+	product.update(packaged_metadata())
 	target.write_text(json.dumps(product, indent="\t") + "\n")
 
 
@@ -686,7 +709,11 @@ def assemble_app_directory(app: Path, version: str, staged_extensions: Path) -> 
 			skipped += 1
 			continue
 		relative = module.relative_to(VSCODE_DIR)
-		copy_tree(module, code_oss / relative, ignore=lambda d, names: {"node_modules"})
+		copy_tree(
+			module,
+			code_oss / relative,
+			ignore=lambda d, names: {"node_modules"} | ignore_native_build_intermediates(d, names),
+		)
 	print(f"    copied the production closure, minus {skipped} Copilot packages")
 
 	step("node_modules.asar")
@@ -731,7 +758,7 @@ def main() -> int:
 
 	step("inputs")
 	check_inputs()
-	version = json.loads((DESKTOP_DIR / "package.json").read_text())["version"]
+	version = devhub_version()
 	print(f"    DevHub {version}")
 
 	step("built-in extension set")
@@ -753,7 +780,7 @@ def main() -> int:
 	run(["ditto", str(BASE_APP), str(app)])
 
 	step("bundle identity")
-	rename_bundle(app, version)
+	rename_bundle(app)
 	write_licenses(app)
 
 	assemble_app_directory(app, version, staged)

@@ -84,7 +84,7 @@ import {
 import { AppModel } from "../../model/appModel.js";
 import {
 	ConfigStore,
-	defaultConfigPath,
+	defaultConfigPaths,
 	type Config,
 } from "../../model/config.js";
 import {
@@ -161,9 +161,14 @@ import {
 	type GitCommand,
 } from "./git.js";
 import { findClones } from "./issues.js";
-import { issueUrl, parseIssueUrl } from "../../model/github.js";
-import type { IssueReference } from "../../model/github.js";
-import { renderAgentAction } from "../../model/agentActions.js";
+import {
+	readGitHubLogin,
+	readGitHubToken,
+	readPullRequestHead,
+} from "./github.js";
+import { gitHubItemUrl, parseGitHubItemUrl } from "../../model/github.js";
+import type { GitHubItem } from "../../model/github.js";
+import { renderAgentAction, triggerOf } from "../../model/agentActions.js";
 import { RepositoryStatusWatcher } from "./repositoryStatus.js";
 import { installMenu, refreshMenu } from "./menu.js";
 import { installKeyboard } from "./keyboard.js";
@@ -471,14 +476,7 @@ export class AppController {
 				this.toggleIntegratedTerminal();
 			},
 			closeWorkspace: (workspaceId) => {
-				// A menu command has no caller waiting on its answer, so its
-				// failure goes to the error surface like every other one.
-				void this.dispatchFromPage({
-					type: "request_close_workspace",
-					workspaceId,
-				}).catch((error: unknown) => {
-					this.publishError(errorWire(error));
-				});
+				this.requestCloseWorkspace(workspaceId);
 			},
 			openWorkspacePicker: () => {
 				this.send(CHANNELS.menuCommand, "open_workspace_picker");
@@ -534,9 +532,36 @@ export class AppController {
 			openWorkspacePicker: () => {
 				this.send(CHANNELS.menuCommand, "open_workspace_picker");
 			},
+			openAgentPicker: (workspaceId) => {
+				// The same door the sidebar's `+` goes through: it asks main to
+				// open this modal, and this *is* main.
+				shellWindow().modals.openModal({ kind: "agent-picker", workspaceId });
+			},
+			renameAgent: (agentId) => {
+				shellWindow().modals.openModal({ kind: "agent-rename", agentId });
+			},
+			closeWorkspace: (workspaceId) => {
+				this.requestCloseWorkspace(workspaceId);
+			},
 			openSettings: () => {
 				openSettingsWindow();
 			},
+		});
+	}
+
+	/**
+	 * Ask to close a workspace, from a command with nobody waiting on it.
+	 *
+	 * The menu item and the `Cmd+Q Shift+W` chord are the same command, so they
+	 * are the same line: one intent, and a failure that goes to the error
+	 * surface the way every other unwatched failure does.
+	 */
+	private requestCloseWorkspace(workspaceId: string): void {
+		void this.dispatchFromPage({
+			type: "request_close_workspace",
+			workspaceId,
+		}).catch((error: unknown) => {
+			this.publishError(errorWire(error));
 		});
 	}
 
@@ -1228,7 +1253,10 @@ export class AppController {
 	 * already succeeded, and a workspace left pointing at a missing folder is a
 	 * state DevHub already draws.
 	 */
-	private async removeWorktree(workspaceId: string): Promise<AppOutcomeWire> {
+	private async removeWorktree(
+		workspaceId: string,
+		force: boolean,
+	): Promise<AppOutcomeWire> {
 		const workspace = this.coordinator.model.workspaces.find(
 			(candidate) => candidate.id === workspaceId,
 		);
@@ -1237,19 +1265,85 @@ export class AppController {
 			(entry) => entry.workspaceId === workspaceId,
 		);
 		const mainWorktree = repository?.mainWorktree;
-		if (mainWorktree === undefined || mainWorktree === workspace.root) {
-			// The repository itself, or a folder DevHub has not read yet. Removing
-			// a repository is not what this is for, and guessing is not either.
+		if (
+			mainWorktree === undefined ||
+			repository?.worktree === undefined ||
+			repository.worktree === mainWorktree ||
+			repository.worktree !== workspace.root
+		) {
+			// The repository itself, a folder DevHub has not read yet, or a
+			// subdirectory of a checkout rather than the checkout. Removing a
+			// repository is not what this is for, removing the checkout somebody's
+			// row happens to sit inside is not either, and guessing is not either.
 			throw workspaceFailure(
 				"This workspace is not a worktree of a repository DevHub can see.",
 			);
 		}
-		await removeWorktree(await this.gitCommand(), mainWorktree, workspace.root);
+		await removeWorktree(
+			await this.gitCommand(),
+			mainWorktree,
+			workspace.root,
+			force,
+		);
 		const settled = await this.dispatchAwaiting({
 			type: "request_close_workspace",
 			workspaceId: workspace.id,
 		});
 		return outcomeWire(settled, this.coordinator.readiness);
+	}
+
+	/**
+	 * Say one of the configured actions to an Agent that is already running.
+	 *
+	 * The same machinery as the Issue flow's first message and deliberately so:
+	 * the wording is the person's, the variables are filled in here, the skill
+	 * notation is translated for whichever agent is being spoken to, and the
+	 * text is queued for the idle detector rather than typed at a terminal that
+	 * may be mid-output. What differs is only what fired it.
+	 *
+	 * Every way this can fail is a refusal with words, because the alternative
+	 * is a button that does nothing and says nothing. An agent that has gone, an
+	 * id the config does not mention — a person editing `agent_actions` by hand
+	 * can produce that — and a workspace whose branch cannot be read all say so
+	 * where the button was pressed.
+	 */
+	private async runAgentAction(
+		agentId: string,
+		actionId: string,
+	): Promise<AppOutcomeWire> {
+		const agent = this.coordinator.model.workspaces
+			.flatMap((workspace) => workspace.agents)
+			.find((candidate) => candidate.id === agentId);
+		if (!agent) throw workspaceFailure("That agent is not running.");
+		const action = this.config?.agentActions.find(
+			(candidate) => candidate.id === actionId,
+		);
+		if (!action) {
+			throw workspaceFailure(
+				`There is no agent action called \`${actionId}\` in the configuration.`,
+			);
+		}
+		// The branch is the one variable a shortcut knows, and it comes from the
+		// same projection the buttons were drawn from — so the message names the
+		// branch the person was looking at when they pressed it.
+		const branch = this.lastRepositoryStatus.workspaces.find(
+			(entry) => entry.workspaceId === agent.workspaceId,
+		)?.branch;
+		agents()?.queueInjection(
+			agent.id,
+			renderAgentAction(
+				action.template,
+				branch === undefined ? {} : { BRANCH: branch },
+				agent.profile.kind,
+			),
+		);
+		// Queueing changed the Agent's `injection`, which is what the buttons read
+		// to say a message is waiting — so the page is handed the snapshot that
+		// says so, rather than finding out on the next poll.
+		return outcomeWire(
+			{ kind: "updated", snapshot: this.coordinator.model.snapshot() },
+			this.coordinator.readiness,
+		);
 	}
 
 	/**
@@ -1273,7 +1367,7 @@ export class AppController {
 	 */
 	private queueIssuePrompt(
 		before: ReadonlySet<string>,
-		issue: IssueReference,
+		item: GitHubItem,
 		actionId: string | undefined,
 	): void {
 		const started = this.coordinator.model.workspaces
@@ -1292,9 +1386,14 @@ export class AppController {
 			started.id,
 			renderAgentAction(
 				template,
+				// One pair of names for either kind. A person's actions are their own
+				// wording, written before pull requests were accepted at all, and a
+				// second pair meaning the same thing would make every template that
+				// wanted to work for both say everything twice. `{{ISSUE_URL}}` is
+				// the URL of the thing that was assigned, whichever it was.
 				{
-					ISSUE_URL: issueUrl(issue),
-					ISSUE_NO: String(issue.number),
+					ISSUE_URL: gitHubItemUrl(item),
+					ISSUE_NO: String(item.number),
 				},
 				started.profile.kind,
 			),
@@ -2466,16 +2565,23 @@ export class AppController {
 	 * would be a second answer to a question the model has already answered.
 	 */
 	private async assignIssue(request: IssueAssignment): Promise<AppOutcomeWire> {
-		const issue = parseIssueUrl(request.issueUrl);
-		if (!issue) {
-			throw workspaceFailure("That is not a GitHub Issue URL.");
+		const item = parseGitHubItemUrl(request.issueUrl);
+		if (!item) {
+			throw workspaceFailure("That is not a GitHub Issue or pull request URL.");
 		}
 		const target = request.branch
 			? await ensureWorktree(
 					await this.gitCommand(),
 					request.directory,
 					request.branch,
-					{ allowStaleBase: request.allowStaleBase },
+					{
+						allowStaleBase: request.allowStaleBase,
+						// A pull request's branch is work that exists already; an
+						// Issue's is one being started now. Which it is follows from
+						// the URL rather than from a second field beside it, because
+						// two facts saying the same thing can disagree.
+						branchExistsAlready: item.kind === "pull",
+					},
 				)
 			: request.directory;
 
@@ -2518,7 +2624,7 @@ export class AppController {
 			profileId: agentProfileId(request.profileId),
 			presentation: request.split ? "beside" : "full",
 		});
-		this.queueIssuePrompt(agentsBefore, issue, request.actionId);
+		this.queueIssuePrompt(agentsBefore, item, request.actionId);
 		await this.syncEditorView();
 		return outcomeWire(settled, this.coordinator.readiness);
 	}
@@ -2609,6 +2715,32 @@ export class AppController {
 				config === undefined ? [] : await collectParentDirectories(config);
 			return parents.length > 0 ? parents : [defaultProjectDirectory(config)];
 		});
+		// Who `gh` says this person is, asked when a sheet needs it rather than
+		// kept: a login that was switched or logged out of should stop being
+		// DevHub's answer the moment it stops being true.
+		handle(CHANNELS.githubLogin, () => readGitHubLogin(this.launchEnvironment));
+		// The branch a pull request is asking to merge. A refusal travels as the
+		// structured error inside the message, so the step that asked shows
+		// GitHub's own sentence and not "the native app shell is unavailable".
+		handle(CHANNELS.pullRequestHeadBranch, async (_event, url: string) => {
+			try {
+				const item = parseGitHubItemUrl(url);
+				if (item?.kind !== "pull") {
+					throw workspaceFailure("That is not a pull request URL.");
+				}
+				const credentials = await readGitHubToken(this.launchEnvironment);
+				if (credentials.kind !== "token") {
+					throw workspaceFailure(
+						credentials.kind === "unauthenticated"
+							? "DevHub is not signed in to GitHub. Run `gh auth login` and try again."
+							: `DevHub could not ask GitHub about the pull request: ${credentials.reason}.`,
+					);
+				}
+				return await readPullRequestHead(item, credentials.token);
+			} catch (error: unknown) {
+				throw asIpcError(errorWire(error));
+			}
+		});
 		// A refusal travels the way every other one does — as the structured
 		// error inside the message — so the sheet that asked shows the sentence
 		// and not "the native app shell is unavailable".
@@ -2638,10 +2770,14 @@ export class AppController {
 		// failure has to be answerable by re-asking the one that led to it.
 		handle(CHANNELS.findIssueRepositories, async (_event, issueUrl: string) => {
 			const config = this.config;
-			const issue = parseIssueUrl(issueUrl);
+			// Either kind: which clones a repository has is a question about the
+			// repository, and an Issue and a pull request name theirs the same way.
+			const issue = parseGitHubItemUrl(issueUrl);
 			if (!config || !issue) {
 				throw asIpcError(
-					errorWire(workspaceFailure("That is not a GitHub Issue URL.")),
+					errorWire(
+						workspaceFailure("That is not a GitHub Issue or pull request URL."),
+					),
 				);
 			}
 			try {
@@ -2682,17 +2818,34 @@ export class AppController {
 
 		handle(CHANNELS.getRepositoryStatus, () => this.lastRepositoryStatus);
 
-		// Destructive, and asked about before it gets here: the page raises the
-		// question, this carries out the answer.
-		handle(CHANNELS.removeWorktree, async (_event, workspaceId: string) => {
-			try {
-				return await this.removeWorktree(workspaceId);
-			} catch (error: unknown) {
-				throw asIpcError(errorWire(error));
-			}
-		});
+		// Destructive. `force` says the page already asked and was told to go
+		// ahead; without it git is left to refuse, which is what happens for the
+		// removals that were never worth asking about.
+		// The shortcut buttons. A refusal reaches the page as words, because a
+		// button that quietly does nothing is the one outcome nobody can act on.
+		handle(
+			CHANNELS.runAgentAction,
+			async (_event, agentId: string, actionId: string) => {
+				try {
+					return await this.runAgentAction(agentId, actionId);
+				} catch (error: unknown) {
+					throw asIpcError(errorWire(error));
+				}
+			},
+		);
+		handle(
+			CHANNELS.removeWorktree,
+			async (_event, workspaceId: string, force: boolean) => {
+				try {
+					return await this.removeWorktree(workspaceId, force);
+				} catch (error: unknown) {
+					throw asIpcError(errorWire(error));
+				}
+			},
+		);
 		handle(CHANNELS.agentActions, () =>
 			(this.config?.agentActions ?? []).map((action) => ({
+				trigger: triggerOf(action.id),
 				id: action.id,
 				displayName: action.display_name,
 			})),
@@ -2829,7 +2982,7 @@ export async function createAppController(
 	}
 	setRuntimeVersion(electron.app.getVersion());
 
-	const configStore = new ConfigStore(defaultConfigPath(homedir()));
+	const configStore = new ConfigStore(defaultConfigPaths(homedir()));
 	let config: Config | undefined;
 	try {
 		config = (await configStore.load()).config;

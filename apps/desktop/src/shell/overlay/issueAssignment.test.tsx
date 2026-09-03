@@ -20,6 +20,7 @@ Element.prototype.scrollIntoView = vi.fn();
 afterEach(cleanup);
 
 const ISSUE = "https://github.com/example/widget/issues/128";
+const PULL_REQUEST = "https://github.com/example/widget/pull/128";
 
 function mount(overrides: Partial<AppShellContextValue> = {}) {
   const assignIssue = vi.fn().mockResolvedValue(undefined);
@@ -34,6 +35,9 @@ function mount(overrides: Partial<AppShellContextValue> = {}) {
   ]);
   const listBranches = vi.fn().mockResolvedValue(["main", "release"]);
   const cloneRepository = vi.fn().mockResolvedValue("/projects/widget");
+  const pullRequestHeadBranch = vi
+    .fn()
+    .mockResolvedValue("alice/fix-the-crash");
   const onDismiss = vi.fn();
   const value = {
     agentProfiles: {
@@ -49,6 +53,7 @@ function mount(overrides: Partial<AppShellContextValue> = {}) {
     cloneParentDirectories: vi
       .fn()
       .mockResolvedValue(["/projects", "/code/github"]),
+    pullRequestHeadBranch,
     // The URL step's rows are the person's own actions.
     agentActions: vi
       .fn()
@@ -65,6 +70,7 @@ function mount(overrides: Partial<AppShellContextValue> = {}) {
     findIssueRepositories,
     listBranches,
     cloneRepository,
+    pullRequestHeadBranch,
     onDismiss,
   };
 }
@@ -165,7 +171,7 @@ describe("assigning an Issue", () => {
     await answer("Assign Issue", ISSUE);
     await answer(/Agent for/u);
     await choose(/Which example\/widget/u, /\/other\/widget/u);
-    await choose(/Where to work on/u, /The repository/u);
+    await choose(/Where to work on/u, /Repository Root/u);
 
     await vi.waitFor(() => {
       expect(assignIssue).toHaveBeenCalledWith(
@@ -222,7 +228,7 @@ describe("assigning an Issue", () => {
 
     await answer("Assign Issue", ISSUE);
     await answer(/Agent for/u);
-    await choose(/Where to work on/u, /The repository/u);
+    await choose(/Where to work on/u, /Repository Root/u);
 
     await vi.waitFor(() => {
       expect(assignIssue).toHaveBeenCalledWith({
@@ -271,11 +277,144 @@ describe("assigning an Issue", () => {
     await answer("Assign Issue", "https://example.com/nope");
 
     expect(
-      await screen.findByText("That is not a GitHub Issue URL."),
+      await screen.findByText(
+        "That is not a GitHub Issue or pull request URL.",
+      ),
     ).toBeInTheDocument();
     // The typing survives, because retyping a URL is the one thing a person
     // who mistyped a URL should not have to do.
     expect(screen.getByRole("textbox")).toHaveValue("https://example.com/nope");
+  });
+
+  it("asks for the Issue once, and shows the shape of one", async () => {
+    // The heading asks the question. The placeholder is the only thing on the
+    // sheet that is not the question — an example, showing where the number
+    // goes — and the caption that used to say "Paste an Issue URL" under a
+    // heading already saying so is gone.
+    mount();
+
+    const field = await screen.findByRole("textbox");
+    expect(field).toHaveAttribute(
+      "placeholder",
+      "https://github.com/owner/repo/issues/128 or /pull/128",
+    );
+    expect(screen.queryByText(/Paste an Issue URL/u)).toBeNull();
+    expect(document.querySelector(".picker-empty")).toBeNull();
+  });
+
+  it("makes a pull request's worktree on the branch it is asking to merge", async () => {
+    // An Issue has no branch yet, so DevHub makes one. A pull request *is* a
+    // branch, and it is the one being reviewed — a new `feature/128-wip` beside
+    // it would be an empty worktree under a name promising somebody's work.
+    const { assignIssue, pullRequestHeadBranch } = mount();
+
+    await answer("Assign Issue", PULL_REQUEST);
+    await answer(/Agent for example\/widget#128/u);
+    await choose(/Where to work on example\/widget#128/u, /New worktree/u);
+
+    await vi.waitFor(() => {
+      expect(assignIssue).toHaveBeenCalledWith(
+        expect.objectContaining({
+          issueUrl: PULL_REQUEST,
+          directory: "/projects/widget",
+          branch: "alice/fix-the-crash",
+        }),
+      );
+    });
+    expect(pullRequestHeadBranch).toHaveBeenCalledWith(PULL_REQUEST);
+  });
+
+  it("checks nothing out when the work stays in the repository itself", async () => {
+    // The agent is handed the repository as it stands. Which branch to look at
+    // is then the agent's business, and DevHub moving somebody's checkout out
+    // from under them would be the wrong kind of helpful.
+    const { assignIssue, pullRequestHeadBranch } = mount();
+
+    await answer("Assign Issue", PULL_REQUEST);
+    await answer(/Agent for/u);
+    await choose(/Where to work on/u, /Repository Root/u);
+
+    await vi.waitFor(() => {
+      expect(assignIssue).toHaveBeenCalledWith(
+        expect.objectContaining({
+          issueUrl: PULL_REQUEST,
+          directory: "/projects/widget",
+          branch: undefined,
+        }),
+      );
+    });
+    expect(pullRequestHeadBranch).not.toHaveBeenCalled();
+  });
+
+  it("offers the repository, then a new worktree, then the ones there are", async () => {
+    // Read top to bottom that is the order the decision is considered in, and
+    // the repository leads because it is the answer that needs nothing
+    // arranged — so it is also what Return takes on a sheet nobody has typed
+    // into. Each row is named by its folder — what a person recognises — with
+    // the path underneath to tell two of them apart, except the repository,
+    // which is named for what it is rather than where.
+    mount({
+      findIssueRepositories: vi.fn().mockResolvedValue([
+        {
+          mainWorktree: "/projects/widget",
+          worktrees: [
+            { path: "/projects/widget", branch: "main", isMainWorktree: true },
+            {
+              path: "/projects/widget_128-wip",
+              branch: "feature/128-wip",
+              isMainWorktree: false,
+            },
+          ],
+        },
+      ]),
+    } as unknown as Partial<AppShellContextValue>);
+
+    await answer("Assign Issue", ISSUE);
+    await answer(/Agent for/u);
+    await screen.findByRole("dialog", { name: /Where to work on/u });
+
+    expect(
+      screen
+        .getAllByRole("option")
+        .map((row) => row.querySelector(".mac-list-title")?.textContent),
+    ).toEqual(["Repository Root", "New worktree", "widget_128-wip"]);
+    // The path is demoted, not lost: it is what tells two folders of the same
+    // name apart, and it is still what the field searches.
+    expect(
+      screen.getByRole("option", { name: /Repository Root/u }),
+    ).toHaveTextContent("/projects/widget");
+    // The two standing answers survive a query that matches no worktree: they
+    // are pinned, so "nothing matches" is still a screen with answers on it.
+    fireEvent.change(screen.getByRole("textbox"), {
+      target: { value: "nothing-like-this" },
+    });
+    expect(
+      screen.getAllByRole("option").map((row) => row.textContent),
+    ).toHaveLength(2);
+  });
+
+  it("says why a clone is being asked about when nobody asked for one", async () => {
+    // The sheet the complaint was about. A flow that started at "assign this
+    // Issue" puts up a list of folders, and without this the person has to
+    // work out from the rows alone that the repository was not found and that
+    // they are being asked where a clone should go.
+    mount({
+      findIssueRepositories: vi.fn().mockResolvedValue([]),
+    } as unknown as Partial<AppShellContextValue>);
+
+    await answer("Assign Issue", ISSUE);
+    await answer(/Agent for/u);
+
+    expect(
+      await screen.findByRole("dialog", { name: "Clone example/widget" }),
+    ).toBeVisible();
+    expect(
+      screen.getByText(
+        /No clone of example\/widget was found on this machine, so it has to be cloned before the agent can start\. Choose the folder to clone it into\./u,
+      ),
+    ).toBeVisible();
+    // And it is the third question, not the first: Escape has somewhere to go.
+    expect(screen.getByText("Step 3")).toBeVisible();
   });
 
   it("takes Escape back to the question before, with its answers still true", async () => {
@@ -347,7 +486,7 @@ describe("assigning an Issue", () => {
     await choose(/Clone example\/widget/u, /\/code\/github/u);
     // A fresh clone is checked out in one place, and that place plus a new
     // worktree is the same location question everybody else gets.
-    await choose(/Where to work on/u, /The repository/u);
+    await choose(/Where to work on/u, /Repository Root/u);
 
     await vi.waitFor(() => {
       expect(cloneRepository).toHaveBeenCalledWith(
@@ -374,7 +513,7 @@ describe("assigning an Issue", () => {
       target: { value: "/elsewhere/scratch" },
     });
     fireEvent.click(screen.getByRole("option", { name: /typed above/u }));
-    await choose(/Where to work on/u, /The repository/u);
+    await choose(/Where to work on/u, /Repository Root/u);
 
     await vi.waitFor(() => {
       expect(cloneRepository).toHaveBeenCalledWith(

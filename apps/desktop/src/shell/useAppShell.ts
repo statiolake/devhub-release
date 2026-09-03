@@ -10,6 +10,7 @@ import type {
 } from "../ipc/appShell";
 import type {
   AgentActionWire,
+  GitHubLoginWire,
   IssueAssignment,
   IssueRepository,
   RepositoryStatusWire,
@@ -53,10 +54,33 @@ export interface AppShellContextValue {
   readonly projectDefaultDirectory: () => Promise<string>;
   /** Where a clone could go: the parents of everything the sources find. */
   readonly cloneParentDirectories: () => Promise<readonly string[]>;
+  /**
+   * Which GitHub account this machine is signed in as, so a bare repository
+   * name means what `gh repo clone` would mean by it. Answers with the reason
+   * rather than throwing when it cannot say.
+   */
+  readonly githubLogin: () => Promise<GitHubLoginWire>;
+  /** The branch a pull request is asking to merge. Throws GitHub's reason. */
+  readonly pullRequestHeadBranch: (url: string) => Promise<string>;
   /** The ways of starting an agent on an Issue, as Settings lists them. */
   readonly agentActions: () => Promise<readonly AgentActionWire[]>;
-  /** Remove a worktree's folder and close its workspace. Throws git's reason. */
-  readonly removeWorktree: (workspaceId: string) => Promise<AppOutcome>;
+  /**
+   * Remove a worktree's folder and close its workspace. Throws git's reason.
+   *
+   * `force` is only ever true after the person has been asked and has said to
+   * go ahead: it is what lets a worktree with uncommitted changes be removed at
+   * all. Without it git refuses such a removal, which is the check that makes
+   * the unasked removals safe.
+   */
+  readonly removeWorktree: (
+    workspaceId: string,
+    force: boolean,
+  ) => Promise<AppOutcome>;
+  /** Say one of the configured actions to a running agent. Queued, not sent. */
+  readonly runAgentAction: (
+    agentId: string,
+    actionId: string,
+  ) => Promise<AppOutcome>;
   /**
    * The four steps of assigning an Issue. Each throws what to do about it when
    * it fails, because each is answered by re-asking the question that led to

@@ -371,7 +371,6 @@ describe("the shared xterm session", () => {
       metaKey: true,
       cancelable: true,
     });
-
     expect(terminal.keyHandler(copy)).toBe(true);
     expect(terminal.keyHandler(release)).toBe(true);
     expect(terminal.sent).toEqual([]);

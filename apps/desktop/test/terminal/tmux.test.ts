@@ -15,6 +15,7 @@ import {
 	isNoServerError,
 	parseLines,
 	parseOptionValue,
+	parseRecords,
 	resolveExecutable,
 	runBounded,
 } from "../../src/main/terminal/command";
@@ -24,10 +25,12 @@ import {
 	isSafeTmuxArgument,
 	isValidSocketName,
 	requiredTerminalSet,
+	portFailure,
 	socketName,
 	terminalPreflight,
 	workspaceTarget,
 } from "../../src/main/terminal/ports";
+import { terminalFailureFromPort } from "../../src/main/terminal/surfaces";
 import {
 	TmuxTerminalRuntime,
 	isMarked,
@@ -352,7 +355,7 @@ describe("inspection", () => {
 
 describe("the bounded runner", () => {
 	it("checks cancellation and the deadline before spawning anything", async () => {
-		const expired = OperationDeadline.at(Date.now() - 1);
+		const expired = OperationDeadline.in(0);
 		expect(() =>
 			runBounded(
 				{ file: "not-spawned", args: [], cwd: ".", env: {} },
@@ -393,6 +396,46 @@ describe("the bounded runner", () => {
 		);
 	});
 
+	it("gives the next command a full budget once one has answered", async () => {
+		// The budget is a watchdog on silence, not a ration of commands. An
+		// attach runs a sequence of these; a cold start with several Agents
+		// ran hundreds, every one of them answering in milliseconds, and the
+		// operation still failed as "the terminal runtime did not answer in
+		// time".
+		const deadline = OperationDeadline.in(300);
+		for (let round = 0; round < 6; round += 1) {
+			await new Promise((resolve) => setTimeout(resolve, 60));
+			const output = await runBounded(
+				{
+					file: "/bin/echo",
+					args: [String(round)],
+					cwd: SCRATCH_ROOT,
+					env: { PATH: "/usr/bin:/bin" },
+				},
+				deadline,
+				new CancellationToken(),
+			);
+			expect(output.success).toBe(true);
+		}
+	});
+
+	it("still times out a command that goes quiet for the whole budget", async () => {
+		await expect(
+			runBounded(
+				{
+					file: "/bin/sleep",
+					args: ["5"],
+					cwd: SCRATCH_ROOT,
+					env: { PATH: "/usr/bin:/bin" },
+				},
+				OperationDeadline.in(200),
+				new CancellationToken(),
+			),
+		).rejects.toThrowError(
+			expect.objectContaining({ code: "timed_out" }) as unknown as Error,
+		);
+	});
+
 	it("collects a real child's output within the budget", async () => {
 		const output = await runBounded(
 			{
@@ -423,6 +466,25 @@ describe("provider output parsing", () => {
 		// tmux always terminates the value; output without it is truncated.
 		expect(() => parseOptionValue(Buffer.from("/workspaces"))).toThrow();
 		expect(() => parseOptionValue(Buffer.from("/works\0paces\n"))).toThrow();
+	});
+
+	it("reads a listing by its record separator, not by tmux's newline", () => {
+		const field = "\u001f";
+		const record = "\u001e";
+		const listing =
+			`scratch${field}global${field}/a${record}\n` +
+			`ws${field}${field}/x\ny${record}\n`;
+		expect(parseRecords(Buffer.from(listing), 3)).toEqual([
+			["scratch", "global", "/a"],
+			// A value containing a newline stays one field of one record, and
+			// an unset marker is the empty string rather than a missing field.
+			["ws", "", "/x\ny"],
+		]);
+		// A record of the wrong width, and a listing that stops mid-record, are
+		// malformed answers rather than partial ones.
+		expect(() => parseRecords(Buffer.from(`a${field}b${record}\n`), 3)).toThrow();
+		expect(() => parseRecords(Buffer.from(`a${field}b${field}c\n`), 3)).toThrow();
+		expect(parseRecords(Buffer.from(""), 3)).toEqual([]);
 	});
 });
 
@@ -520,5 +582,64 @@ describe("the absent-server classification", () => {
 		]) {
 			expect(isNoServerError(Buffer.from(stderr, "utf8"))).toBe(false);
 		}
+	});
+});
+
+/**
+ * What a failure is *called* when it reaches a person.
+ *
+ * This is the one place a provider-level reason becomes the wire's vocabulary,
+ * so it is the one place a condition can be given the wrong name — and a wrong
+ * name here is expensive in a way a wrong message usually is not. Somebody told
+ * "the terminal runtime is unavailable" goes and looks at tmux. If what
+ * actually happened is that their worktree folder was removed, or that a
+ * command ran out of its three seconds while the runtime answered every other
+ * one, they are looking in a place where nothing is wrong.
+ */
+describe("naming a runtime failure for the person who reads it", () => {
+	it("blames the folder, not the runtime, when the root is gone", () => {
+		expect(terminalFailureFromPort(portFailure("root_missing")).code).toBe(
+			"workspace_root_missing",
+		);
+		expect(terminalFailureFromPort(portFailure("root_inaccessible")).code).toBe(
+			"workspace_root_inaccessible",
+		);
+	});
+
+	/**
+	 * Removing a worktree deletes the folder before the workspace it held is
+	 * closed, so for a moment the workspace is open and its root is not there.
+	 * A terminal operation landing in that window is what produced the report:
+	 * an error, on a close that worked, naming the runtime.
+	 */
+	it("does not call a missing folder an unavailable runtime", () => {
+		expect(terminalFailureFromPort(portFailure("root_missing")).code).not.toBe(
+			"runtime_unavailable",
+		);
+	});
+
+	it("keeps a timeout apart from a runtime that is not there", () => {
+		expect(terminalFailureFromPort(portFailure("timed_out")).code).toBe(
+			"runtime_timed_out",
+		);
+		expect(terminalFailureFromPort(portFailure("unavailable")).code).toBe(
+			"runtime_unavailable",
+		);
+	});
+
+	it("says a version it cannot work with is a version, not an absence", () => {
+		expect(terminalFailureFromPort(portFailure("incompatible")).code).toBe(
+			"runtime_incompatible",
+		);
+	});
+
+	/** Unchanged, and the reason lifecycle code can still tell an abort apart. */
+	it("still reports a cancelled operation as a stale target", () => {
+		expect(terminalFailureFromPort(portFailure("cancelled")).code).toBe(
+			"stale_target",
+		);
+		expect(terminalFailureFromPort(portFailure("conflict")).code).toBe(
+			"session_unavailable",
+		);
 	});
 });

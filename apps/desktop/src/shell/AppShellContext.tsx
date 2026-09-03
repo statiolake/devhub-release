@@ -438,11 +438,35 @@ export function AppShellProvider({
     [transport],
   );
 
+  const githubLogin = useCallback(() => transport.githubLogin(), [transport]);
+
+  const pullRequestHeadBranch = useCallback(
+    (url: string) => transport.pullRequestHeadBranch(url),
+    [transport],
+  );
+
   const agentActions = useCallback(() => transport.agentActions(), [transport]);
 
   const removeWorktree = useCallback(
-    async (workspaceId: string) => {
-      const outcome = await transport.removeWorktree(workspaceId);
+    async (workspaceId: string, force: boolean) => {
+      const outcome = await transport.removeWorktree(workspaceId, force);
+      applySnapshot(outcome.snapshot);
+      return outcome;
+    },
+    [applySnapshot, transport],
+  );
+
+  /**
+   * Say a configured action to an agent.
+   *
+   * The snapshot comes back because queueing changes the agent's `injection`,
+   * which is what the shortcut buttons read to say a message is waiting. The
+   * failure is reported rather than swallowed: a button that silently does
+   * nothing is the worst of the three things it could do.
+   */
+  const runAgentAction = useCallback(
+    async (agentId: string, actionId: string) => {
+      const outcome = await transport.runAgentAction(agentId, actionId);
       applySnapshot(outcome.snapshot);
       return outcome;
     },
@@ -569,8 +593,11 @@ export function AppShellProvider({
       cloneProject,
       projectDefaultDirectory,
       cloneParentDirectories,
+      githubLogin,
+      pullRequestHeadBranch,
       agentActions,
       removeWorktree,
+      runAgentAction,
       findIssueRepositories,
       cloneRepository,
       listBranches,
@@ -593,8 +620,11 @@ export function AppShellProvider({
       createProject,
       projectDefaultDirectory,
       cloneParentDirectories,
+      githubLogin,
+      pullRequestHeadBranch,
       agentActions,
       removeWorktree,
+      runAgentAction,
       findIssueRepositories,
       cloneRepository,
       listBranches,

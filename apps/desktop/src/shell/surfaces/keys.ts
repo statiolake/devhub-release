@@ -1,48 +1,50 @@
 /**
- * The macOS text-editing chords a terminal is expected to understand.
+ * The Mac editing chords, sent as the bytes Ghostty sends for them.
  *
  * A Mac terminal is not just a grid: people arrive with the system's editing
- * keys in their fingers, and iTerm and Ghostty both answer them. Cmd+Left and
- * Cmd+Right go to the beginning and end of the line, Cmd+Backspace deletes back
- * to the beginning, and Option with an arrow moves by a word. None of these
- * exist in a terminal's own vocabulary — there is no "Cmd" on the wire — so
- * each one has to be translated into bytes the program on the other end
- * already knows.
+ * keys in their fingers. Cmd+Left and Cmd+Right go to the beginning and end of
+ * the line, Cmd+Backspace deletes back to the beginning, and Option with an
+ * arrow moves by a word. None of these exist in a terminal's own vocabulary —
+ * there is no "Cmd" on the wire — so each has to become bytes.
  *
- * Translating them settles something else too. A chord DevHub does not answer
- * is a chord the browser answers instead, on the hidden textarea xterm keeps
- * for IME input, by moving a caret nothing else can see. That is what turned
- * Japanese input into the tail of the previous Japanese input; that is fixed at
- * its own root now, but a chord claimed here can never reach the textarea at
- * all.
+ * Which bytes is not a judgement call, and it is not the encoding table either.
+ * Ghostty ships these five as default keybinds on macOS, in `Config.zig`, under
+ * a comment that says exactly why:
  *
- * What is deliberately *not* claimed: Cmd+C, Cmd+V, Cmd+A and every other
- * system shortcut, which belong to the browser and to DevHub's own menus; and
- * anything with Shift, because a terminal has no way to express a selection and
- * guessing at one would be worse than leaving the key alone.
+ *     // "Natural text editing" keybinds. This forces these keys to go back
+ *     // to legacy encoding (not fixterms). It seems macOS users more than
+ *     // others are used to these keys so we set them as defaults.
+ *     arrow_right + super  -> text "\x05"
+ *     arrow_left  + super  -> text "\x01"
+ *     backspace   + super  -> text "\x15"
+ *     arrow_left  + alt    -> esc "b"
+ *     arrow_right + alt    -> esc "f"
  *
- * ## Why these bytes and not the Home and End keys
+ * So a Cmd+Left in Ghostty never reaches its key encoder at all: the binding
+ * wins first and one byte goes out. That is what this reproduces, byte for
+ * byte, and it is why a viewer sees Cmd+Left jump to the start of the line in
+ * Ghostty with tmux in the way. These carry no modifier for tmux to lose.
  *
- * The obvious translation of Cmd+Left is whatever a Home key sends, and it does
- * not work. Measured against a real zsh under a real pty: `ESC [ H`, `ESC O H`
- * and `ESC [ 1 ~` all leave the cursor where it was, because a stock zsh binds
- * none of them — the escape is swallowed and so is the next character typed.
- * Claude Code's prompt accepts all of them and also accepts `C-a`, so `C-a` and
- * `C-e` are the only spelling that works in both places, and they work in bash,
- * readline and every other line editor besides. Choosing them also removes a
- * question that would otherwise have to be answered on every press: the two
- * escape spellings of Home differ by the terminal's cursor-key mode, and
- * `C-a` does not have two spellings.
+ * The faithful-looking alternative — reporting a left arrow with the Super
+ * modifier, `CSI 1;9D`, which is what Ghostty's encoder *would* produce for an
+ * unbound Cmd+Left — was tried here and is wrong twice over. Ghostty does not
+ * send it for this chord, and it cannot survive the trip: tmux has no Super
+ * modifier at all. Its key type carries Meta, Ctrl and Shift (`tmux.h`) and its
+ * parser folds Super in beside Alt (`tty-keys.c`):
  *
- * The price is honest and worth stating. `C-a` is a popular tmux prefix, and a
- * pane running under a tmux configured that way will take Cmd+Left as the
- * prefix. That is the same price iTerm and Ghostty charge for the same chord.
+ *     if (modifiers & 2) nkey |= (KEYC_META|KEYC_IMPLIED_META); // Alt
+ *     if (modifiers & 8) nkey |= (KEYC_META|KEYC_IMPLIED_META); // Meta
  *
- * `C-u` is the same kind of compromise. On a Mac, Cmd+Backspace deletes what is
- * behind the cursor and keeps the rest; Claude Code's prompt does exactly that,
- * while zsh reads `C-u` as "kill the whole line" and drops what was ahead of
- * the cursor too. No byte means delete-to-start everywhere, `C-u` is what a Mac
- * terminal sends, and a shell that wants the Mac behaviour can bind it.
+ * Cmd+Left and Option+Left arrive as the same key, so the program reads a word
+ * motion. Measured, and no `extended-keys` or `terminal-features` setting
+ * changes it. Ghostty's own bindings are what step around this, which is why
+ * matching Ghostty means matching its bindings and not its encoder.
+ *
+ * What is deliberately not claimed: Cmd+C, Cmd+V, Cmd+A and every other system
+ * shortcut, which belong to the browser and to DevHub's own menus; and any of
+ * these chords held with an extra modifier, because Ghostty's bindings match a
+ * modifier set exactly and anything else falls through to the encoder, which
+ * xterm already does on its own.
  */
 
 /** Just enough of a keyboard event to decide, so the rule can be tested. */
@@ -56,20 +58,16 @@ export interface EditingChord {
 
 /** The bytes for one chord, or nothing when the chord is not ours. */
 export function editingSequence(chord: EditingChord): string | undefined {
-  // Shift means a selection, which a terminal cannot express; Control is the
-  // terminal's own modifier and xterm already spells those.
+  // Ghostty's bindings match a modifier set exactly. Shift or Control held as
+  // well makes this a different chord, and xterm encodes those itself.
   if (chord.shiftKey || chord.ctrlKey) return undefined;
   if (chord.metaKey && !chord.altKey) {
-    // SOH and ENQ: beginning-of-line and end-of-line to every line editor.
     if (chord.key === "ArrowLeft") return "\u0001";
     if (chord.key === "ArrowRight") return "\u0005";
-    // NAK: what a Mac terminal sends for Cmd+Backspace.
     if (chord.key === "Backspace") return "\u0015";
     return undefined;
   }
   if (chord.altKey && !chord.metaKey) {
-    // The Emacs-style word motions a Mac terminal sends, and the ones
-    // readline and zsh bind by default.
     if (chord.key === "ArrowLeft") return "\u001bb";
     if (chord.key === "ArrowRight") return "\u001bf";
     return undefined;

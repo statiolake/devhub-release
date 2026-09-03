@@ -166,10 +166,74 @@ async function ask(
 export interface RepositoryFacts {
 	/** The main worktree, whichever worktree was asked. */
 	readonly mainWorktree: string;
+	/**
+	 * The root of the checkout the directory is *in*.
+	 *
+	 * The same as `mainWorktree` for the repository itself, and a different path
+	 * for one of its worktrees — so the two together are what says which of the
+	 * two a directory belongs to.
+	 *
+	 * Read separately from the asked-for directory, because that directory is
+	 * often neither: a workspace opened at `repo/packages/app` is a subdirectory,
+	 * and comparing *it* to `mainWorktree` says "not the main worktree", which is
+	 * true and is not the question. That comparison is what made a plain
+	 * subdirectory read as a worktree, and offered to remove it as one.
+	 */
+	readonly worktree: string;
 	/** The branch checked out here, or nothing when the head is detached. */
 	readonly branch: string | undefined;
+	/**
+	 * What this branch is called on the remote it is pushed to.
+	 *
+	 * Not always the local name. `git push origin HEAD:release-2` and a
+	 * `branch.<name>.merge` written by hand both leave a branch whose local and
+	 * remote names differ, and a pull request's head is the *remote* one — so
+	 * searching for pull requests by the local name finds nothing at all for
+	 * exactly the people who set this up deliberately.
+	 *
+	 * `%(push)` is git's own answer to "where does this branch push to", so it
+	 * follows `push.default`, `remote.pushDefault` and
+	 * `branch.<name>.pushRemote` without any of them being read here — but it is
+	 * empty under the default `push.default=simple` for exactly the branches
+	 * this field exists for, because `simple` refuses to push a branch whose
+	 * remote name differs from its local one. So `%(upstream)` answers when
+	 * `%(push)` does not: the branch is tracking `origin/release-2`, and
+	 * `release-2` is what a pull request from it is headed by.
+	 *
+	 * Push first and upstream second, never the other way round: in the fork
+	 * layout `gh repo fork` sets up, the upstream is `upstream/main` and the
+	 * push destination is `origin/feature`. Reading upstream first would answer
+	 * `main` — the trunk of somebody else's repository — for every branch in
+	 * every fork.
+	 *
+	 * Absent when the branch has neither — nobody has pushed it and it tracks
+	 * nothing — and the caller falls back to the local name, which is what the
+	 * branch will be called the first time somebody pushes it.
+	 */
+	readonly pushBranch: string | undefined;
 	/** `origin`, normalised so an HTTPS and an SSH clone compare equal. */
 	readonly remote: RemoteIdentity | undefined;
+	/**
+	 * What `origin` says its default branch is, when the clone knows.
+	 *
+	 * `refs/remotes/origin/HEAD`, which a normal clone sets and a repository
+	 * somebody built up by hand may not have. Absent is *not knowing*, and the
+	 * one thing that reads it treats not knowing as a reason to stay quiet: it
+	 * decides whether this branch is the trunk, and offering to open a pull
+	 * request from the trunk is a button that cannot do anything useful.
+	 */
+	readonly defaultBranch: string | undefined;
+	/**
+	 * `upstream`, when the clone has one — the repository this one was forked
+	 * from, by the name `gh repo fork` gives it.
+	 *
+	 * Read because Issues and pull requests do not live where the branch does in
+	 * a fork. `origin` is the person's own fork: its Issues are either turned off
+	 * or independently numbered, so `#128` in a branch name means an Issue in
+	 * `upstream` and asking `origin` about it answers about the wrong repository
+	 * or about nothing at all.
+	 */
+	readonly upstream: RemoteIdentity | undefined;
 }
 
 /**
@@ -225,22 +289,63 @@ export async function readDirty(
 }
 
 /**
- * Remove a worktree, and let git refuse.
+ * How many commits are here that the branch's upstream does not have.
  *
- * No `--force`. git already declines to remove a worktree with changes in it,
- * and that refusal is the last check standing between somebody and work they
- * cannot get back — DevHub's own idea of "clean" is a poll up to a minute old,
- * so it is a hint for the button and never the authority. The branch is not
- * touched: see `removeWorktree` in the controller for why.
+ * `0` for a branch that is level with what it tracks, and `undefined` for a
+ * branch with nothing to compare against — one nobody has pushed yet, or a
+ * repository with no remotes. Those two are one answer here because they are
+ * one answer to the question being asked: *is there anything to push?* is
+ * unanswerable without an upstream, and a number invented for that case would
+ * be a button offered for work that has nowhere to go.
+ *
+ * `@{u}` is git's own name for "whatever this branch tracks", so the comparison
+ * follows a branch that was pushed somewhere other than `origin` and a fork
+ * whose upstream is the fork. Reading it fails loudly for a repository git
+ * cannot run in and quietly for a branch with no upstream, which is the same
+ * split `ask` makes everywhere else.
+ */
+export async function readAhead(
+	command: GitCommand,
+	directory: string,
+): Promise<number | undefined> {
+	const count = await ask(
+		command,
+		["rev-list", "--count", "@{u}..HEAD"],
+		directory,
+	).catch(() => undefined);
+	if (count === undefined) return undefined;
+	const ahead = Number.parseInt(count, 10);
+	return Number.isNaN(ahead) ? undefined : ahead;
+}
+
+/**
+ * Remove a worktree. Let git refuse, unless the person has already been asked.
+ *
+ * Without `force`, git declines to remove a worktree with changes in it, and
+ * that refusal is the last check standing between somebody and work they cannot
+ * get back — DevHub's own idea of "clean" is a poll up to a minute old, so it is
+ * never the authority. This is the path a removal takes when DevHub believes the
+ * worktree is clean: nothing is confirmed, because there is nothing to lose, and
+ * if the poll was stale git says so and nothing has happened.
+ *
+ * `force` is the other path, and it is only ever reached through the question
+ * that names what will be destroyed. It exists because git's refusal is a dead
+ * end otherwise: a worktree with uncommitted changes could not be removed from
+ * DevHub at all, however sure the person was.
+ *
+ * The branch is not touched either way: see `removeWorktree` in the controller.
  */
 export async function removeWorktree(
 	command: GitCommand,
 	mainWorktree: string,
 	worktree: string,
+	force: boolean,
 ): Promise<void> {
-	await runGit(command, ["worktree", "remove", worktree], {
-		cwd: mainWorktree,
-	});
+	await runGit(
+		command,
+		["worktree", "remove", ...(force ? ["--force"] : []), worktree],
+		{ cwd: mainWorktree },
+	);
 }
 
 export async function readRepository(
@@ -258,28 +363,110 @@ export async function readRepository(
 	const mainWorktree = parseWorktrees(worktrees)[0]?.path;
 	if (mainWorktree === undefined) return undefined;
 
+	// Where this checkout starts, which is not where DevHub was asked to look:
+	// the workspace may be any directory inside it.
+	const worktree = await ask(
+		command,
+		["rev-parse", "--show-toplevel"],
+		directory,
+	);
+	if (worktree === undefined) return undefined;
+
 	const branch = await ask(
 		command,
 		["rev-parse", "--abbrev-ref", "HEAD"],
 		directory,
 	);
-	const remote = await originIdentity(command, directory);
+	const pushBranch =
+		branch === undefined || branch === "HEAD"
+			? undefined
+			: await remoteBranchOf(command, directory, branch);
+	const remote = await remoteNamed(command, directory, "origin");
+	const upstream = await remoteNamed(command, directory, "upstream");
+	// `origin/main`, trimmed to `main`. A clone that has never been told what
+	// `origin`'s HEAD is answers nothing, which is not the same as `main`.
+	const head = await ask(
+		command,
+		["symbolic-ref", "--short", "refs/remotes/origin/HEAD"],
+		directory,
+	).catch(() => undefined);
+	const defaultBranch = head?.startsWith("origin/")
+		? head.slice("origin/".length)
+		: undefined;
 	return {
+		defaultBranch,
 		mainWorktree,
+		worktree,
+		pushBranch,
+		upstream,
 		branch: branch === undefined || branch === "HEAD" ? undefined : branch,
 		remote,
 	};
 }
 
-async function originIdentity(
+/**
+ * What a branch is called on the remote, or nothing when it has no remote at
+ * all.
+ *
+ * Asks git for both destinations at once and takes the push destination when
+ * there is one — see `pushBranch` for why that order and not the reverse.
+ *
+ * The remote's own name comes back alongside the ref so the prefix can be taken
+ * off as a string. A remote may be called `my/fork`, and then
+ * `refs/remotes/my/fork/release-2` has four leading components rather than
+ * three: any fixed `strip` count answers `fork/release-2` for it, which is not
+ * a branch anybody has.
+ */
+async function remoteBranchOf(
 	command: GitCommand,
 	directory: string,
-): Promise<RemoteIdentity | undefined> {
-	const url = await ask(
+	branch: string,
+): Promise<string | undefined> {
+	const line = await ask(
 		command,
-		["remote", "get-url", "origin"],
+		[
+			"for-each-ref",
+			"--format=%(push:remotename)%09%(push)%09%(upstream:remotename)%09%(upstream)",
+			`refs/heads/${branch}`,
+		],
 		directory,
 	).catch(() => undefined);
+	if (line === undefined) return undefined;
+	const [pushRemote, push, upstreamRemote, upstream] = line.split("\t");
+	return trimRemote(pushRemote, push) ?? trimRemote(upstreamRemote, upstream);
+}
+
+/** `refs/remotes/origin/release-2` under `origin`, as `release-2`. */
+function trimRemote(
+	remote: string | undefined,
+	ref: string | undefined,
+): string | undefined {
+	if (!remote || !ref) return undefined;
+	const prefix = `refs/remotes/${remote}/`;
+	// A ref that does not start with its own remote is git telling us something
+	// we do not understand, and answering the tail of it anyway would put a name
+	// nobody has into a pull request search.
+	if (!ref.startsWith(prefix)) return undefined;
+	const name = ref.slice(prefix.length);
+	return name.length > 0 ? name : undefined;
+}
+
+/**
+ * One named remote, normalised, or nothing when the clone has no such remote.
+ *
+ * By name rather than by position, because the two names DevHub reads mean
+ * different things: `origin` is where the branch is pushed and `upstream` is
+ * where the work is discussed. A clone with neither is answered `undefined`
+ * twice, which is what a repository with no remotes is.
+ */
+async function remoteNamed(
+	command: GitCommand,
+	directory: string,
+	name: string,
+): Promise<RemoteIdentity | undefined> {
+	const url = await ask(command, ["remote", "get-url", name], directory).catch(
+		() => undefined,
+	);
 	if (url === undefined || url.length === 0) return undefined;
 	try {
 		return remoteIdentity(url);
@@ -364,6 +551,17 @@ export interface WorktreeOptions {
 	 * to carry on anyway.
 	 */
 	readonly allowStaleBase?: boolean;
+	/**
+	 * The branch is work that already exists somewhere else — a pull request's
+	 * head — rather than a new one to start.
+	 *
+	 * It changes two things. The remote is fetched *before* the branch is looked
+	 * for, because a pull request opened since the last fetch is a branch this
+	 * clone has never heard of; and a name that is still nowhere afterwards is a
+	 * failure rather than a branch to create, because creating it would hand
+	 * somebody an empty branch under the name of the work they asked to review.
+	 */
+	readonly branchExistsAlready?: boolean;
 }
 
 export async function ensureWorktree(
@@ -388,6 +586,13 @@ export async function ensureWorktree(
 	).find((record) => record.branch === name);
 	if (existing) return existing.path;
 
+	// Somebody else's branch: bring it here before asking whether it is here.
+	// `branchExists` reads `refs/remotes/origin/…`, which is only as current as
+	// the last fetch, so without this a pull request opened five minutes ago
+	// looks like a branch that does not exist and would be created empty.
+	if (options.branchExistsAlready)
+		await fetchOrigin(command, directory, options);
+
 	const target = worktreeDirectory(repository.mainWorktree, name);
 	if (await exists(target)) {
 		throw workspaceFailure(
@@ -395,7 +600,13 @@ export async function ensureWorktree(
 		);
 	}
 
-	const args = (await branchExists(command, directory, name))
+	const here = await branchExists(command, directory, name);
+	if (options.branchExistsAlready && !here) {
+		throw workspaceFailure(
+			`${name} is on neither this machine nor origin. A pull request from a fork has its branch on the fork, which this clone cannot see.`,
+		);
+	}
+	const args = here
 		? ["worktree", "add", target, name]
 		: [
 				"worktree",
@@ -445,22 +656,7 @@ async function baseRef(
 			() => undefined,
 		)) !== undefined;
 	if (hasOrigin) {
-		const fetched = await runGit(command, ["fetch", "origin"], {
-			cwd: directory,
-			timeoutMs: NETWORK_TIMEOUT_MS,
-		}).then(
-			() => true,
-			(error: unknown) => {
-				// Not swallowed: without leave to go on, this is the answer, and the
-				// person is told what git said and asked what to do about it.
-				if (!options.allowStaleBase) {
-					throw fetchFailure(
-						error instanceof Error ? error.message : String(error),
-					);
-				}
-				return false;
-			},
-		);
+		const fetched = await fetchOrigin(command, directory, options);
 		const head = await runGit(
 			command,
 			["symbolic-ref", "--short", "refs/remotes/origin/HEAD"],
@@ -487,6 +683,45 @@ async function baseRef(
 	if (local?.branch) return local.branch;
 	throw workspaceFailure(
 		"DevHub could not tell which branch a new branch should start from: this repository has no origin and no branch checked out.",
+	);
+}
+
+/**
+ * Bring `origin` up to date, or say why not.
+ *
+ * One implementation for the two reasons DevHub fetches — to start a branch
+ * from what everyone else is starting from, and to find a branch somebody else
+ * pushed — because they want the same thing from a failure: without leave to go
+ * on it stops the worktree and is reported in git's own words, and with leave
+ * it answers that the copy on disk is what there is.
+ *
+ * A repository with no `origin` has nothing to fetch and nothing to report.
+ */
+async function fetchOrigin(
+	command: GitCommand,
+	directory: string,
+	options: WorktreeOptions,
+): Promise<boolean> {
+	const hasOrigin =
+		(await ask(command, ["remote", "get-url", "origin"], directory).catch(
+			() => undefined,
+		)) !== undefined;
+	if (!hasOrigin) return false;
+	return runGit(command, ["fetch", "origin"], {
+		cwd: directory,
+		timeoutMs: NETWORK_TIMEOUT_MS,
+	}).then(
+		() => true,
+		(error: unknown) => {
+			// Not swallowed: without leave to go on, this is the answer, and the
+			// person is told what git said and asked what to do about it.
+			if (!options.allowStaleBase) {
+				throw fetchFailure(
+					error instanceof Error ? error.message : String(error),
+				);
+			}
+			return false;
+		},
 	);
 }
 

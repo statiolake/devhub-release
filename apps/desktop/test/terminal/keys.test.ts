@@ -1,11 +1,17 @@
 /**
  * The Mac editing chords, and the bytes they become.
  *
- * The point of pinning the exact sequences is that they are not ours to choose:
- * they are what readline, zsh and Claude Code's prompt already listen for, and
- * a chord that sends something almost right does nothing at all. Each of these
- * was measured against a real zsh and a real Claude Code under a pty before it
- * was written down — see the note in `keys.ts` for what was tried and rejected.
+ * These are not ours to choose and they are not derived from anything: they are
+ * the five default keybinds Ghostty installs on macOS, copied from `Config.zig`
+ * — `super+left` sends `\x01`, `super+right` `\x05`, `super+backspace` `\x15`,
+ * and `alt` with an arrow sends `ESC b` or `ESC f`. Ghostty's own comment calls
+ * them the "natural text editing" keybinds and notes that they deliberately
+ * bypass its key encoder.
+ *
+ * That bypass is the whole point. The encoded form of Cmd+Left, `CSI 1;9D`,
+ * cannot reach a program through tmux: tmux has no Super modifier and folds it
+ * into Meta, so it arrives as Option+Left and moves by a word. A single byte
+ * has no modifier to lose.
  */
 
 import { describe, expect, it } from "vitest";
@@ -26,34 +32,23 @@ function chord(key: string, held: Partial<EditingChord> = {}): EditingChord {
 }
 
 describe("the Mac editing chords a terminal answers", () => {
+  it("sends Cmd+Left and Cmd+Right the bytes Ghostty binds them to", () => {
+    expect(editingSequence(chord("ArrowLeft", { metaKey: true }))).toBe("\u0001");
+    expect(editingSequence(chord("ArrowRight", { metaKey: true }))).toBe("\u0005");
+  });
+
+  it("sends Cmd+Backspace the byte Ghostty binds it to", () => {
+    expect(editingSequence(chord("Backspace", { metaKey: true }))).toBe("\u0015");
+  });
+
   /**
-   * Not the bytes a Home key sends. A stock zsh binds none of the escape
-   * spellings of Home — it swallows the escape and the next character with
-   * it — while every line editor there is, Claude Code's prompt included,
-   * moves to the ends of the line on these two.
+   * Ghostty binds these too, as `esc b` and `esc f`, rather than leaving them
+   * to the encoder — which would send `CSI 1;3D`. Matching Ghostty means
+   * claiming them here even though xterm would encode something workable.
    */
-  it("sends Cmd+Left and Cmd+Right as beginning- and end-of-line", () => {
-    expect(editingSequence(chord("ArrowLeft", { metaKey: true }))).toBe(
-      "\u0001",
-    );
-    expect(editingSequence(chord("ArrowRight", { metaKey: true }))).toBe(
-      "\u0005",
-    );
-  });
-
-  it("sends Cmd+Backspace as the delete a Mac terminal sends", () => {
-    expect(editingSequence(chord("Backspace", { metaKey: true }))).toBe(
-      "\u0015",
-    );
-  });
-
-  it("sends Option with an arrow as a word motion", () => {
-    expect(editingSequence(chord("ArrowLeft", { altKey: true }))).toBe(
-      "\u001bb",
-    );
-    expect(editingSequence(chord("ArrowRight", { altKey: true }))).toBe(
-      "\u001bf",
-    );
+  it("sends Option with an arrow as the word motion Ghostty binds", () => {
+    expect(editingSequence(chord("ArrowLeft", { altKey: true }))).toBe("\u001bb");
+    expect(editingSequence(chord("ArrowRight", { altKey: true }))).toBe("\u001bf");
   });
 
   /**
@@ -66,34 +61,38 @@ describe("the Mac editing chords a terminal answers", () => {
     }
   });
 
-  it("leaves a bare arrow to xterm", () => {
+  it("leaves a bare arrow and a bare Backspace to xterm", () => {
     expect(editingSequence(chord("ArrowLeft"))).toBeUndefined();
     expect(editingSequence(chord("ArrowRight"))).toBeUndefined();
     expect(editingSequence(chord("Backspace"))).toBeUndefined();
   });
 
-  /** A terminal has no way to say "select to here", so the key is not taken. */
-  it("does not claim a chord that is asking for a selection", () => {
+  /**
+   * Ghostty's bindings match a modifier set exactly, so a chord holding
+   * anything extra falls through to its encoder — which is what xterm does
+   * here on its own.
+   */
+  it("does not claim a chord holding an extra modifier", () => {
     expect(
       editingSequence(chord("ArrowLeft", { metaKey: true, shiftKey: true })),
     ).toBeUndefined();
     expect(
       editingSequence(chord("ArrowLeft", { altKey: true, shiftKey: true })),
     ).toBeUndefined();
-  });
-
-  /** Control is the terminal's own modifier; xterm already spells those. */
-  it("leaves anything held with Control to xterm", () => {
     expect(
       editingSequence(chord("ArrowLeft", { metaKey: true, ctrlKey: true })),
     ).toBeUndefined();
-    expect(editingSequence(chord("ArrowLeft", { ctrlKey: true }))).toBeUndefined();
-  });
-
-  /** Both modifiers at once is not a chord anyone means; leave it. */
-  it("does not guess at Cmd and Option together", () => {
     expect(
       editingSequence(chord("ArrowLeft", { metaKey: true, altKey: true })),
     ).toBeUndefined();
+  });
+
+  /** Ghostty binds no vertical arrow, so neither does this. */
+  it("claims no vertical arrow", () => {
+    expect(editingSequence(chord("ArrowUp", { metaKey: true }))).toBeUndefined();
+    expect(
+      editingSequence(chord("ArrowDown", { metaKey: true })),
+    ).toBeUndefined();
+    expect(editingSequence(chord("ArrowUp", { altKey: true }))).toBeUndefined();
   });
 });

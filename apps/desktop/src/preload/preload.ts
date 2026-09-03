@@ -26,6 +26,7 @@ import {
 	type ContentRect,
 	type ContentSurfaceWire,
 	type DevhubApi,
+	type GitHubLoginWire,
 	type IssueAssignment,
 	type IssueRepository,
 	type RepositoryStatusWire,
@@ -119,10 +120,21 @@ const devhub: DevhubApi = {
 		ipcRenderer.invoke(CHANNELS.cloneParentDirectories) as Promise<
 			readonly string[]
 		>,
-	removeWorktree: (workspaceId: string) =>
+	githubLogin: () =>
+		ipcRenderer.invoke(CHANNELS.githubLogin) as Promise<GitHubLoginWire>,
+	pullRequestHeadBranch: (url: string) =>
+		ipcRenderer.invoke(CHANNELS.pullRequestHeadBranch, url) as Promise<string>,
+	removeWorktree: (workspaceId: string, force: boolean) =>
 		ipcRenderer.invoke(
 			CHANNELS.removeWorktree,
 			workspaceId,
+			force,
+		) as Promise<AppOutcome>,
+	runAgentAction: (agentId: string, actionId: string) =>
+		ipcRenderer.invoke(
+			CHANNELS.runAgentAction,
+			agentId,
+			actionId,
 		) as Promise<AppOutcome>,
 	agentActions: () =>
 		ipcRenderer.invoke(CHANNELS.agentActions) as Promise<

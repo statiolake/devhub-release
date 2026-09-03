@@ -20,6 +20,7 @@ import type {
   AgentActionWire,
   ContentSurfaceWire,
   DevhubApi,
+  GitHubLoginWire,
   IssueAssignment,
   IssueRepository,
   ModalRequest,
@@ -30,6 +31,7 @@ import type {
 
 export type {
   AgentActionWire,
+  GitHubLoginWire,
   IssueAssignment,
   IssueRepository,
   RepositoryStatusWire,
@@ -65,8 +67,11 @@ export interface AppShellClient {
   cloneProject(url: string, parentDirectory: string): Promise<AppOutcome>;
   projectDefaultDirectory(): Promise<string>;
   cloneParentDirectories(): Promise<readonly string[]>;
+  githubLogin(): Promise<GitHubLoginWire>;
+  pullRequestHeadBranch(url: string): Promise<string>;
   agentActions(): Promise<readonly AgentActionWire[]>;
-  removeWorktree(workspaceId: string): Promise<AppOutcome>;
+  removeWorktree(workspaceId: string, force: boolean): Promise<AppOutcome>;
+  runAgentAction(agentId: string, actionId: string): Promise<AppOutcome>;
   findIssueRepositories(issueUrl: string): Promise<readonly IssueRepository[]>;
   cloneRepository(url: string, parentDirectory: string): Promise<string>;
   listBranches(directory: string): Promise<readonly string[]>;
@@ -131,8 +136,13 @@ export function createShellClient(api: DevhubApi = devhub()): AppShellClient {
       api.cloneProject(url, parentDirectory),
     projectDefaultDirectory: () => api.projectDefaultDirectory(),
     cloneParentDirectories: () => api.cloneParentDirectories(),
+    githubLogin: () => api.githubLogin(),
+    pullRequestHeadBranch: (url) => api.pullRequestHeadBranch(url),
     agentActions: () => api.agentActions(),
-    removeWorktree: (workspaceId) => api.removeWorktree(workspaceId),
+    removeWorktree: (workspaceId, force) =>
+      api.removeWorktree(workspaceId, force),
+    runAgentAction: (agentId, actionId) =>
+      api.runAgentAction(agentId, actionId),
     findIssueRepositories: (issueUrl) => api.findIssueRepositories(issueUrl),
     cloneRepository: (url, parentDirectory) =>
       api.cloneRepository(url, parentDirectory),

@@ -19,10 +19,11 @@ import { useMemo, useRef } from "react";
 import type { AgentProfilesWire } from "../../ipc/appShell";
 import {
   wipBranchForIssue,
-  issueUrl,
-  parseIssueUrl,
-  type IssueReference,
+  gitHubItemUrl,
+  parseGitHubItemUrl,
+  type GitHubItem,
 } from "../../model/github";
+import type { PickerItem } from "../components/shell/Picker";
 import { Wizard } from "../components/shell/Wizard";
 import type {
   WizardInput,
@@ -35,6 +36,7 @@ import {
   cloneTypedItem,
 } from "../components/shell/cloneDestination";
 import type { AgentActionWire, IssueRepository } from "../client";
+import { folderName, githubCloneTarget } from "../../model/projects";
 import { toAppError } from "../failure";
 import { useAppShell } from "../useAppShell";
 
@@ -60,8 +62,15 @@ const SHEET: Pick<WizardPrompt, "emptyNoMatch" | "emptyNoItems"> = {
   emptyNoItems: "Nothing to choose from.",
 };
 
-function issueLabel(issue: IssueReference): string {
-  return `${issue.owner}/${issue.repository}#${String(issue.number)}`;
+/**
+ * `owner/repo#128` — how an Issue or a pull request is named on screen.
+ *
+ * The same shape for both, because GitHub numbers them together and a person
+ * reading `example/widget#128` in a heading knows which one they just pasted.
+ * Where the difference matters the sentence says so in words.
+ */
+function itemLabel(item: GitHubItem): string {
+  return `${item.owner}/${item.repository}#${String(item.number)}`;
 }
 
 export function IssueAssignmentSheet({ onDismiss }: IssueAssignmentSheetProps) {
@@ -71,6 +80,7 @@ export function IssueAssignmentSheet({ onDismiss }: IssueAssignmentSheetProps) {
     cloneRepository,
     assignIssue,
     cloneParentDirectories,
+    pullRequestHeadBranch,
     agentActions,
   } = useAppShell();
 
@@ -95,6 +105,7 @@ export function IssueAssignmentSheet({ onDismiss }: IssueAssignmentSheetProps) {
         cloneRepository,
         assignIssue,
         cloneParentDirectories,
+        pullRequestHeadBranch,
         agentActions,
       }),
     [
@@ -103,6 +114,7 @@ export function IssueAssignmentSheet({ onDismiss }: IssueAssignmentSheetProps) {
       cloneParentDirectories,
       cloneRepository,
       findIssueRepositories,
+      pullRequestHeadBranch,
     ],
   );
 
@@ -125,6 +137,7 @@ interface FlowServices {
     readonly allowStaleBase?: boolean;
   }) => Promise<unknown>;
   readonly cloneParentDirectories: () => Promise<readonly string[]>;
+  readonly pullRequestHeadBranch: (url: string) => Promise<string>;
   readonly agentActions: () => Promise<readonly AgentActionWire[]>;
 }
 
@@ -150,40 +163,44 @@ function issueUrlStep(services: FlowServices): WizardStep {
       services.agentActions(),
     );
     const answer = await input.ask({
-      ...SHEET,
       title: "Assign Issue",
-      placeholder: "Issue URL",
+      question:
+        "Paste the GitHub Issue or pull request to work on, then choose what the agent should do with it.",
+      // The one field here worth an example: it shows where the number goes,
+      // which the heading cannot. There are deliberately no empty-list
+      // messages — the Issue is typed rather than chosen, so the list is empty
+      // every time and a caption about it would only repeat the heading.
+      placeholder: "https://github.com/owner/repo/issues/128 or /pull/128",
       initialQuery: typed,
       items: [],
       pinned:
         actions.length > 0
-          ? actions.map((action) => ({
+          ? // No second line: "paste the URL, then take this row" was the
+            // heading again, once per row. What is left is the person's own
+            // names for the things they start agents to do, which is what the
+            // question is asking them to choose between.
+            actions.map((action) => ({
               id: `${ACTION_PREFIX}${action.id}`,
               label: action.displayName,
-              detail: "Paste the URL of the GitHub Issue, then take this row",
             }))
           : [
               {
                 id: ACCEPT_TYPED,
-                label: "Use this Issue",
+                label: "Use this URL",
                 detail:
                   "No actions are configured, so the agent starts and is told nothing",
               },
             ],
       note: wrong ? (
-        <Wrong what="That is not a GitHub Issue URL." />
-      ) : (
-        "For example https://github.com/owner/repo/issues/128"
-      ),
-      emptyNoItems: "Paste an Issue URL.",
-      emptyNoMatch: "Paste an Issue URL.",
+        <Wrong what="That is not a GitHub Issue or pull request URL." />
+      ) : undefined,
     });
-    const issue = parseIssueUrl(answer.query);
-    if (!issue) return ask(input, answer.query, true);
+    const item = parseGitHubItemUrl(answer.query);
+    if (!item) return ask(input, answer.query, true);
     const actionId = answer.id.startsWith(ACTION_PREFIX)
       ? answer.id.slice(ACTION_PREFIX.length)
       : undefined;
-    return agentStep(services, issue, actionId);
+    return agentStep(services, item, actionId);
   };
   return (input) => ask(input, "", false);
 }
@@ -191,14 +208,14 @@ function issueUrlStep(services: FlowServices): WizardStep {
 /** Which agent starts on it. */
 function agentStep(
   services: FlowServices,
-  issue: IssueReference,
+  item: GitHubItem,
   actionId: string | undefined,
 ): WizardStep {
   return async (input) => {
     const answer = await input.ask({
       ...SHEET,
-      title: `Agent for ${issueLabel(issue)}`,
-      placeholder: "Agent",
+      title: `Agent for ${itemLabel(item)}`,
+      question: `Which agent should start on ${itemLabel(item)}?`,
       items: services.agentProfiles().profiles.map((profile) => ({
         id: profile.id,
         label: profile.displayName,
@@ -211,7 +228,7 @@ function agentStep(
           : "No agent profiles are enabled.",
       emptyNoMatch: "No agent profiles match.",
     });
-    return repositoryStep(services, issue, {
+    return repositoryStep(services, item, {
       profileId: answer.id,
       split: answer.split,
       actionId,
@@ -245,23 +262,23 @@ interface AgentChoice {
  */
 function repositoryStep(
   services: FlowServices,
-  issue: IssueReference,
+  item: GitHubItem,
   agent: AgentChoice,
 ): WizardStep {
   return async (input) => {
     const repositories = await input.working(
-      `Looking for ${issue.owner}/${issue.repository}…`,
-      () => services.findIssueRepositories(issueUrl(issue)),
+      `Looking for ${item.owner}/${item.repository}…`,
+      () => services.findIssueRepositories(gitHubItemUrl(item)),
     );
     if (repositories.length === 0) {
-      return cloneDestinationStep(services, issue, agent);
+      return cloneDestinationStep(services, item, agent, nothingCloned(item));
     }
     const only = repositories.length === 1 ? repositories[0] : undefined;
-    if (only) return locationStep(services, issue, agent, only);
+    if (only) return locationStep(services, item, agent, only);
     const answer = await input.ask({
       ...SHEET,
-      title: `Which ${issue.owner}/${issue.repository}`,
-      placeholder: "Repository",
+      title: `Which ${item.owner}/${item.repository}`,
+      question: `This machine has more than one clone of ${item.owner}/${item.repository}. Choose the one to work in, or clone it again somewhere else.`,
       items: repositories.map((repository) => ({
         id: repository.mainWorktree,
         label: repository.mainWorktree,
@@ -272,25 +289,78 @@ function repositoryStep(
         {
           id: CLONE_ELSEWHERE,
           label: "Clone…",
-          detail: `Clone ${issue.owner}/${issue.repository} again, somewhere else`,
+          detail: `Clone ${item.owner}/${item.repository} again, somewhere else`,
         },
       ],
-      emptyNoItems: `No clone of ${issue.owner}/${issue.repository} was found.`,
+      emptyNoItems: `No clone of ${item.owner}/${item.repository} was found.`,
       emptyNoMatch: "No repository matches.",
     });
     if (answer.id === CLONE_ELSEWHERE) {
-      return cloneDestinationStep(services, issue, agent);
+      return cloneDestinationStep(
+        services,
+        item,
+        agent,
+        `${item.owner}/${item.repository} is being cloned again rather than worked on where it already is.`,
+      );
     }
     const chosen = repositories.find(
       (repository) => repository.mainWorktree === answer.id,
     );
     return chosen
-      ? locationStep(services, issue, agent, chosen)
-      : cloneDestinationStep(services, issue, agent);
+      ? locationStep(services, item, agent, chosen)
+      : cloneDestinationStep(services, item, agent, nothingCloned(item));
   };
 }
 
+/**
+ * Where the work goes, as rows: the two standing answers, then the worktrees.
+ *
+ * Read top to bottom the list is the order the decision is considered in.
+ * **Repository Root** leads, because it is the answer that needs nothing
+ * arranged — the clone is already there, and it is what Return takes when
+ * somebody opens the sheet and presses it. Then **New worktree**, for work that
+ * wants a folder of its own. Then the worktrees there already are.
+ *
+ * The first two are `pinned` and the worktrees are not, which is the picker's
+ * own distinction and not a layout trick: pinned rows are never filtered out.
+ * Typing narrows the worktrees you have, and the two answers that do not depend
+ * on having any survive whatever is typed — which is what makes "nothing
+ * matches" still a screen with answers on it.
+ *
+ * A row is named by its folder rather than its path. The path is what tells
+ * two checkouts apart and the name is what a person recognises, and there is
+ * only one of those a list can lead with; the path goes underneath, where it
+ * settles the question when two folders share a name. The repository itself is
+ * named for what it is rather than where it is: "Repository Root" is the thing
+ * a person is choosing, and its path was the longest and least distinguishing
+ * string on the sheet.
+ */
+function checkoutRow(place: IssueRepository["worktrees"][number]): PickerItem {
+  return {
+    id: place.path,
+    label: place.isMainWorktree ? "Repository Root" : folderName(place.path),
+    // The path is still searched even where it is no longer the label: a
+    // person who knows where a checkout lives should be able to type that.
+    searchText: `${place.path} ${place.branch ?? ""} ${
+      place.isMainWorktree ? "repository root" : ""
+    }`,
+    detail: `${place.branch ?? "detached"} · ${place.path}`,
+  };
+}
+
+/** The worktrees the repository already has, which is what the field filters. */
+function worktreeRows(repository: IssueRepository): readonly PickerItem[] {
+  return repository.worktrees
+    .filter((place) => !place.isMainWorktree)
+    .map(checkoutRow);
+}
+
 /** "the repository itself", "and 2 worktrees" — what a repository row says. */
+/** Why a clone is being asked about when nobody asked for one. */
+function nothingCloned(item: GitHubItem): string {
+  return `No clone of ${item.owner}/${item.repository} was found on this machine, so it has to be cloned before the agent can start.`;
+}
+
 function worktreeCount(places: number): string {
   const others = places - 1;
   if (others <= 0) return "No worktrees";
@@ -311,36 +381,47 @@ function worktreeCount(places: number): string {
  */
 function locationStep(
   services: FlowServices,
-  issue: IssueReference,
+  item: GitHubItem,
   agent: AgentChoice,
   repository: IssueRepository,
 ): WizardStep {
   return async (input) => {
     const answer = await input.ask({
       ...SHEET,
-      title: `Where to work on ${issueLabel(issue)}`,
-      placeholder: "Where to work",
-      items: repository.worktrees.map((worktree) => ({
-        id: worktree.path,
-        label: worktree.path,
-        searchText: `${worktree.path} ${worktree.branch ?? ""}`,
-        detail: worktree.isMainWorktree
-          ? `The repository · ${worktree.branch ?? "detached"}`
-          : `Worktree · ${worktree.branch ?? "detached"}`,
-      })),
+      title: `Where to work on ${itemLabel(item)}`,
+      // The repository by its folder name, as the rows below name theirs. Its
+      // path is on the row that is the repository, which is where somebody who
+      // wants to know exactly which clone this is will look.
+      question: `Choose the checkout of ${folderName(repository.mainWorktree)} the agent works in — the repository itself, a new worktree, or one it already has.`,
+      items: worktreeRows(repository),
       pinned: [
+        // The repository itself leads, and so is what Return takes on a sheet
+        // nobody has typed into: it is the answer that needs nothing arranged.
+        ...repository.worktrees
+          .filter((place) => place.isMainWorktree)
+          .map(checkoutRow),
         {
           id: NEW_WORKTREE,
           label: "New worktree",
-          detail: `A branch of its own, in a folder beside ${repository.mainWorktree}`,
+          // A new worktree is the only answer that decides a branch, so it is
+          // the only row that reads differently for the two kinds: an Issue's
+          // branch is made here, a pull request's is fetched and checked out.
+          // Every other answer opens a checkout as it stands and says nothing
+          // about branches, which is why nothing else here mentions one.
+          detail:
+            item.kind === "pull"
+              ? `The pull request's own branch, checked out beside ${folderName(repository.mainWorktree)}`
+              : `A branch of its own, in a folder beside ${folderName(repository.mainWorktree)}`,
         },
       ],
-      emptyNoItems: "This repository is checked out nowhere.",
-      emptyNoMatch: "Nowhere matches. A new worktree is still an answer.",
+      // About the worktrees, which are the only rows the field filters. The
+      // repository itself and a new worktree are above whatever it says.
+      emptyNoItems: "No worktrees yet.",
+      emptyNoMatch: "No worktree matches.",
     });
     return finishStep(
       services,
-      issue,
+      item,
       agent,
       // A new worktree is measured from the repository; an existing one is
       // simply opened where it is.
@@ -351,16 +432,53 @@ function locationStep(
       // setting (see `model/agentActions.ts`). A picker of branch names here
       // was a question nobody could answer yet: the good name is the one you
       // have after reading the Issue, not before.
-      answer.id === NEW_WORKTREE ? wipBranchForIssue(issue.number) : undefined,
+      answer.id === NEW_WORKTREE
+        ? await newWorktreeBranch(services, input, item)
+        : undefined,
     );
   };
 }
 
-/** Where a clone goes, and then the clone itself. */
+/**
+ * The branch a new worktree is made on, which is where the two kinds differ.
+ *
+ * An Issue has no branch yet, so DevHub makes one — `feature/128-wip`, named so
+ * work can start before anybody knows what to call it, and renamed by the agent
+ * once it does. A pull request *is* a branch, and it is the one being reviewed:
+ * making a second one beside it would produce an empty worktree under a name
+ * that promised somebody else's work.
+ *
+ * This is the only place the flow asks which kind it is holding. Everywhere
+ * else the two are the same three fields answering the same questions, which is
+ * why they travel as one reference rather than as two flows.
+ */
+async function newWorktreeBranch(
+  services: FlowServices,
+  input: WizardInput,
+  item: GitHubItem,
+): Promise<string> {
+  if (item.kind === "issue") return wipBranchForIssue(item.number);
+  return input.working(`Reading ${itemLabel(item)}…`, () =>
+    services.pullRequestHeadBranch(gitHubItemUrl(item)),
+  );
+}
+
+/**
+ * Where a clone goes, and then the clone itself.
+ *
+ * `reason` is the sentence that says how the person got here, and it is a
+ * parameter because there are two ways and they are not the same news. One is
+ * a step they took — "Clone…" from the list of clones. The other is a question
+ * they never asked for: the repository is nowhere on this machine, so a flow
+ * about assigning an Issue has put up a list of folders. That was the whole of
+ * the confusion this step used to cause, and a step that told both people the
+ * same thing would still be causing half of it.
+ */
 function cloneDestinationStep(
   services: FlowServices,
-  issue: IssueReference,
+  item: GitHubItem,
   agent: AgentChoice,
+  reason: string,
 ): WizardStep {
   return async (input) => {
     // The folders this person already keeps projects in, and where they were
@@ -371,14 +489,14 @@ function cloneDestinationStep(
     );
     const answer = await input.ask({
       ...SHEET,
-      title: `Clone ${issue.owner}/${issue.repository}`,
-      placeholder: "Parent folder",
+      title: `Clone ${item.owner}/${item.repository}`,
+      question: `${reason} Choose the folder to clone it into.`,
       // No starting value: the field is a filter over the rows now, and a path
       // typed into it before anything is chosen would hide the list it is
       // meant to search. Where projects go is a *row* — main puts it there when
       // the sources imply no folders of their own.
-      items: cloneParentItems(parents, issue.repository),
-      pinned: [cloneTypedItem(issue.repository)],
+      items: cloneParentItems(parents, item.repository),
+      pinned: [cloneTypedItem(item.repository)],
       emptyNoItems: "Type the folder the clone should go into.",
       emptyNoMatch: "No folder matches. Type one instead.",
     });
@@ -386,21 +504,28 @@ function cloneDestinationStep(
     // other, decided here, so `cloneRepository` is only ever handed a path.
     const destination =
       answer.id === CLONE_INTO_TYPED ? answer.query : answer.id;
-    // A URL rather than the SSH form: it is the one that works without the
-    // person's keys being set up, and git rewrites it if their config says to.
+    // Built by the same rule as a repository somebody types into the Clone
+    // Project sheet, rather than composed here: a URL rather than the SSH form,
+    // because it is the one that works without the person's keys being set up
+    // and git rewrites it if their config says to.
+    const target = githubCloneTarget(item.owner, item.repository);
+    // The owner and name came out of an Issue URL that parsed, so a name GitHub
+    // could not have is DevHub having got its own parsing wrong. It goes to the
+    // root handler rather than being turned into something to retype.
+    if (target.kind !== "clone") {
+      throw new Error(
+        `the Issue's repository is not a name GitHub could have: ${target.reason}`,
+      );
+    }
     const directory = await input.working(
-      `Cloning ${issue.owner}/${issue.repository}…`,
-      () =>
-        services.cloneRepository(
-          `https://github.com/${issue.owner}/${issue.repository}.git`,
-          destination,
-        ),
+      `Cloning ${item.owner}/${item.repository}…`,
+      () => services.cloneRepository(target.url, destination),
     );
     // A repository that has just been cloned is checked out in exactly one
     // place, so the location question is asked over that one place and a new
     // worktree — which is the same question everybody else gets, from the same
     // step, rather than a second arrangement of it.
-    return locationStep(services, issue, agent, {
+    return locationStep(services, item, agent, {
       mainWorktree: directory,
       worktrees: [{ path: directory, isMainWorktree: true }],
     });
@@ -419,7 +544,7 @@ function cloneDestinationStep(
  */
 function finishStep(
   services: FlowServices,
-  issue: IssueReference,
+  item: GitHubItem,
   agent: AgentChoice,
   directory: string,
   branch: string | undefined,
@@ -427,9 +552,9 @@ function finishStep(
 ): WizardStep {
   return async (input) => {
     try {
-      await input.working(`Setting up ${issueLabel(issue)}…`, () =>
+      await input.working(`Setting up ${itemLabel(item)}…`, () =>
         services.assignIssue({
-          issueUrl: issueUrl(issue),
+          issueUrl: gitHubItemUrl(item),
           directory,
           branch,
           profileId: agent.profileId,
@@ -440,7 +565,7 @@ function finishStep(
       );
     } catch (error: unknown) {
       if (toAppError(error).code !== "git_fetch_failed") throw error;
-      return staleBaseStep(services, issue, agent, directory, branch, error);
+      return staleBaseStep(services, item, agent, directory, branch, error);
     }
     return undefined;
   };
@@ -449,7 +574,7 @@ function finishStep(
 /** The fetch failed: start from the copy on disk, or not at all. */
 function staleBaseStep(
   services: FlowServices,
-  issue: IssueReference,
+  item: GitHubItem,
   agent: AgentChoice,
   directory: string,
   branch: string | undefined,
@@ -459,7 +584,7 @@ function staleBaseStep(
     const answer = await input.ask({
       ...SHEET,
       title: "The remote could not be reached",
-      placeholder: "Start the branch anyway?",
+      question: `${branch ?? "The branch"} cannot be started from the latest origin, because the fetch failed. Start it from the copy on this machine, or press Escape to go back.`,
       items: [
         {
           id: USE_STALE_BASE,
@@ -473,7 +598,7 @@ function staleBaseStep(
     // Escape is the other answer, and it is the runner's: back to the branch,
     // where a branch that already exists needs no fetch at all.
     return answer.id === USE_STALE_BASE
-      ? finishStep(services, issue, agent, directory, branch, true)
+      ? finishStep(services, item, agent, directory, branch, true)
       : undefined;
   };
 }

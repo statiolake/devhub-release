@@ -55,11 +55,34 @@ export interface IssueRepository {
 	readonly worktrees: readonly IssueWorktree[];
 }
 
-/** One way of starting an agent on an Issue, as the flow offers it. */
+/**
+ * Who GitHub says this machine is, or why DevHub cannot say.
+ *
+ * Two answers and no default. A page that guessed an owner would clone
+ * somebody else's repository under a name the person recognised, which is the
+ * worst way to be wrong, so not knowing is carried as a reason to show.
+ */
+export type GitHubLoginWire =
+	| { readonly kind: "login"; readonly login: string }
+	| { readonly kind: "unknown"; readonly reason: string };
+
+/** One thing DevHub can say to an agent, and what makes it say it. */
 export interface AgentActionWire {
 	readonly id: string;
 	readonly displayName: string;
+	/**
+	 * What fires it. The Issue flow offers every `issue` action as a choice; the
+	 * three shortcuts each fire the one action with their own trigger, so the
+	 * page reads this to know whether a button has any wording behind it.
+	 */
+	readonly trigger: AgentActionTriggerWire;
 }
+
+export type AgentActionTriggerWire =
+	| "issue"
+	| "commit"
+	| "push"
+	| "pull_request";
 
 /** Everything the Issue flow asked, once it has all the answers. */
 export interface IssueAssignment {
@@ -115,6 +138,17 @@ export interface WorkspaceRepositoryWire {
 	 */
 	readonly mainWorktree?: string;
 	/**
+	 * The root of the checkout this workspace sits in.
+	 *
+	 * Equal to `mainWorktree` for the repository itself, different for one of its
+	 * worktrees — the pair is what says which of the two a row is. The workspace's
+	 * own path is neither when somebody opens a subdirectory, which is why this is
+	 * a field rather than a comparison against the row's root: doing that made
+	 * `repo/packages/app` read as a worktree of `repo`, drawn with a worktree's
+	 * mark and offered a button that would have deleted the checkout around it.
+	 */
+	readonly worktree?: string;
+	/**
 	 * The repository's page, for a workspace whose `origin` is on GitHub.
 	 *
 	 * Only GitHub: a URL is built from a remote, and github.com is the only host
@@ -126,23 +160,53 @@ export interface WorkspaceRepositoryWire {
 	 * Work here that removing the folder would destroy, as of the last look.
 	 *
 	 * Tracked changes and untracked files alike. Absent when DevHub could not
-	 * tell, which is not the same as clean: nothing destructive is offered on a
-	 * maybe. It is a poll up to a minute old, so it decides whether the button
-	 * is offered and never whether the removal is safe — git is asked again at
-	 * the moment it matters, and its refusal is the authority.
+	 * tell, which is not the same as clean.
+	 *
+	 * It decides whether removing the worktree is *asked about*, and never
+	 * whether the removal is safe: it is a poll up to a minute old, so a removal
+	 * DevHub believes is safe still goes to git without `--force` and git's
+	 * refusal is the authority. Absent is treated as dirty — the question is the
+	 * safe branch, and DevHub not knowing is not a reason to skip it.
 	 */
 	readonly dirty?: boolean;
+	/**
+	 * Commits here that the branch's upstream does not have.
+	 *
+	 * `0` when the branch is level with what it tracks, and absent when there is
+	 * nothing to compare against — a branch nobody has pushed, or a repository
+	 * with no remotes. Absent is not zero: "there is nothing to push" and "there
+	 * is nowhere to push it" are different answers, and only one of them means a
+	 * push would help.
+	 */
+	readonly ahead?: number;
+	/**
+	 * What `origin` calls its default branch, when the clone knows.
+	 *
+	 * Absent means not knowing, and the shortcut that reads it stays quiet then:
+	 * it is how "this branch is the trunk" is decided, and offering to open a
+	 * pull request from the trunk is a button with nothing to do.
+	 */
+	readonly defaultBranch?: string;
 	readonly issue?: {
 		readonly url: string;
 		readonly number: number;
 		readonly title: string;
 		readonly state: "open" | "closed";
 	};
-	/** The open pull request whose body says it closes that Issue. */
+	/**
+	 * The pull request out from the checked-out branch.
+	 *
+	 * Found by asking the branch what is out from it, not by reading closing
+	 * keywords out of open pull request bodies — so it is here for a branch that
+	 * names no Issue at all, and it is here after the pull request is merged or
+	 * closed. Where a branch has more than one, it is the live one, and the most
+	 * recently updated of those.
+	 */
 	readonly pullRequest?: {
 		readonly number: number;
 		readonly url: string;
-		readonly state: "open" | "draft";
+		readonly title: string;
+		readonly state: "open" | "draft" | "closed" | "merged";
 	};
 	/**
 	 * Why this row cannot say what the workspace is working on.
@@ -418,7 +482,16 @@ export interface DevhubApi {
 	 * Destructive, and asked about first: the page raises the question, this
 	 * carries out the answer.
 	 */
-	removeWorktree(workspaceId: string): Promise<AppOutcome>;
+	removeWorktree(workspaceId: string, force: boolean): Promise<AppOutcome>;
+	/**
+	 * Say one of the configured actions to a running agent.
+	 *
+	 * Queued rather than sent, on the same terms as the Issue flow's first
+	 * message: the injection waits for a settled idle screen, so a shortcut
+	 * pressed while the agent is working lands when the agent is next listening
+	 * rather than into the middle of its output.
+	 */
+	runAgentAction(agentId: string, actionId: string): Promise<AppOutcome>;
 	/** Clone, and answer with the directory git made. Opens nothing. */
 	cloneRepository(url: string, parentDirectory: string): Promise<string>;
 	/**
@@ -426,6 +499,25 @@ export interface DevhubApi {
 	 * sources find, in the sources' own order. Answers once, with all of them.
 	 */
 	cloneParentDirectories(): Promise<readonly string[]>;
+	/**
+	 * Which GitHub account this machine is signed in as, so a repository typed
+	 * as a bare name means the same thing to DevHub as to `gh repo clone`.
+	 *
+	 * Answers with the reason rather than throwing when it cannot say. Not
+	 * knowing is an ordinary state of the world — no `gh`, or a `gh` that is
+	 * logged out — and it is answered by typing the owner, which is something
+	 * the sheet can say while it stands there.
+	 */
+	githubLogin(): Promise<GitHubLoginWire>;
+	/**
+	 * The branch a pull request is asking to merge.
+	 *
+	 * Asked when somebody assigns a pull request and a worktree is being made
+	 * for it: the worktree is that branch, checked out, rather than a new one.
+	 * Throws what to do about it — no token, no such pull request — because the
+	 * step that asked is the step that shows the reason.
+	 */
+	pullRequestHeadBranch(url: string): Promise<string>;
 	listBranches(directory: string): Promise<readonly string[]>;
 	/**
 	 * Do what the answers add up to: make the worktree if one was asked for,
@@ -481,7 +573,10 @@ export const CHANNELS = {
 	cloneProject: "devhub:clone-project",
 	projectDefaultDirectory: "devhub:project-default-directory",
 	cloneParentDirectories: "devhub:clone-parent-directories",
+	githubLogin: "devhub:github-login",
+	pullRequestHeadBranch: "devhub:pull-request-head-branch",
 	removeWorktree: "devhub:remove-worktree",
+	runAgentAction: "devhub:run-agent-action",
 	agentActions: "devhub:agent-actions",
 	openSettings: "devhub:open-settings",
 	openExternalUrl: "devhub:open-external-url",
@@ -533,6 +628,16 @@ export type ModalRequest =
 			readonly workspaceId: string;
 			/** What the row calls it, so the question names what it is about. */
 			readonly label: string;
+			/**
+			 * The folder that is about to be deleted.
+			 *
+			 * The question is only ever asked when there is uncommitted work in it,
+			 * or when DevHub cannot say there is not — so it has to name the folder
+			 * and not only the label. Two worktrees of one repository are two rows
+			 * with different labels and the same everything else, and "widget_fix"
+			 * is not enough to check you are about to destroy the right one.
+			 */
+			readonly root: string;
 			readonly branch?: string;
 	  }
 	| {
