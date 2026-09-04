@@ -42,14 +42,19 @@ export interface AppShellContextValue {
   readonly selectWorkspacePicker: (
     path: string,
     create: boolean,
+    withAgent?: string,
   ) => Promise<AppOutcome | undefined>;
   readonly chooseWorkspaceFolder: () => Promise<string | undefined>;
   /** Make a folder and open it. Throws what to do about it when it cannot. */
-  readonly createProject: (path: string) => Promise<AppOutcome>;
+  readonly createProject: (
+    path: string,
+    withAgent?: string,
+  ) => Promise<AppOutcome>;
   /** Clone into `parentDirectory` and open what git made. Throws git's reason. */
   readonly cloneProject: (
     url: string,
     parentDirectory: string,
+    withAgent?: string,
   ) => Promise<AppOutcome>;
   readonly projectDefaultDirectory: () => Promise<string>;
   /** Where a clone could go: the parents of everything the sources find. */
@@ -64,6 +69,15 @@ export interface AppShellContextValue {
   readonly pullRequestHeadBranch: (url: string) => Promise<string>;
   /** The ways of starting an agent on an Issue, as Settings lists them. */
   readonly agentActions: () => Promise<readonly AgentActionWire[]>;
+  /**
+   * The same list again whenever the configuration changes.
+   *
+   * Reading once was enough while the actions were only read as a flow opened.
+   * A row of buttons stands for as long as its pane does, so it has to be told.
+   */
+  readonly subscribeAgentActions: (
+    listener: (actions: readonly AgentActionWire[]) => void,
+  ) => () => void;
   /**
    * Remove a worktree's folder and close its workspace. Throws git's reason.
    *
@@ -80,6 +94,22 @@ export interface AppShellContextValue {
   readonly runAgentAction: (
     agentId: string,
     actionId: string,
+  ) => Promise<AppOutcome>;
+  /**
+   * The wording, as the person settled on it. Confirming does not send it.
+   *
+   * What it removes is the queue's reason for refusing; when the text actually
+   * goes is still the idle gate's decision, and may already have been reached.
+   */
+  readonly confirmInjection: (
+    agentId: string,
+    injectionId: string,
+    text: string,
+  ) => Promise<AppOutcome>;
+  /** Drop a queued message without sending it. The agent keeps running. */
+  readonly cancelInjection: (
+    agentId: string,
+    injectionId: string,
   ) => Promise<AppOutcome>;
   /**
    * The four steps of assigning an Issue. Each throws what to do about it when

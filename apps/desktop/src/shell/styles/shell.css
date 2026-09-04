@@ -578,9 +578,22 @@
    rather than used, and none of these are that — they are ordinary rows in a
    less-than-ordinary state, which the colour already says. */
 .workspace-row[data-state="unavailable"] .row-label,
-.workspace-row[data-state="closing"] .row-label,
-.workspace-row[data-state="closing-failed"] .row-label {
+.workspace-row[data-state="closing"] .row-label {
   color: var(--secondary);
+}
+
+/*
+ * A close that failed is not a close that is still going.
+ *
+ * They used to look the same — dimmed — and the only difference was a pulse
+ * the eye had to sit and watch for. "Working on it" and "this stopped and
+ * needs you" are the two things a person most needs to tell apart, so the
+ * failed row states it: the label takes the danger ink every other failure in
+ * this app uses, and it holds perfectly still. Motion means in progress here,
+ * and nothing else does.
+ */
+.workspace-row[data-state="closing-failed"] .row-label {
+  color: var(--danger);
 }
 
 /* ------------------------------------------------------- closing a row */
@@ -983,6 +996,14 @@ body.is-resizing-sidebar {
  * wide as the widest, so a column of one, two or three of them has a ragged
  * left edge and a straight right one — against the corner it is pinned to.
  */
+/*
+ * A column, and now one that can be long: the buttons are whatever actions a
+ * person has written under an offered trigger, not the three DevHub ships. It
+ * is capped at half the pane and scrolls past that rather than climbing over
+ * the terminal — a stack tall enough to hide the work it is about is worse than
+ * one that has to be scrolled, and eliding buttons would hide the very one
+ * somebody added.
+ */
 .agent-shortcuts {
   position: absolute;
   z-index: 2;
@@ -990,6 +1011,8 @@ body.is-resizing-sidebar {
   bottom: var(--space-3);
   display: flex;
   max-width: calc(100% - var(--space-6));
+  max-height: 50%;
+  overflow-y: auto;
   flex-direction: column;
   align-items: end;
   gap: var(--space-1);

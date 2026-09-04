@@ -413,6 +413,9 @@ export interface DevhubApi {
 	onAppearance(listener: (appearance: AppAppearance) => void): () => void;
 	onTheme(listener: (palette: ShellPalette) => void): () => void;
 	onAgentProfiles(listener: (profiles: AgentProfiles) => void): () => void;
+	onAgentActions(
+		listener: (actions: readonly AgentActionWire[]) => void,
+	): () => void;
 	/** Failures that happen between requests, such as a startup mount. */
 	onNativeError(listener: (error: AppError) => void): () => void;
 	onMenuCommand(listener: (command: MenuCommand) => void): () => void;
@@ -447,7 +450,11 @@ export interface DevhubApi {
 	chooseWorkspaceFolder(): Promise<string | undefined>;
 	startWorkspacePicker(query: string): Promise<string>;
 	cancelWorkspacePicker(): Promise<void>;
-	selectWorkspacePicker(path: string, create: boolean): Promise<AppOutcome>;
+	selectWorkspacePicker(
+		path: string,
+		create: boolean,
+		withAgent?: string,
+	): Promise<AppOutcome>;
 	onWorkspacePicker(
 		listener: (event: WorkspacePickerEvent) => void,
 	): () => void;
@@ -461,8 +468,12 @@ export interface DevhubApi {
 	 * there already, git could not reach the URL — is thrown with what to do
 	 * about it, and the sheet that asked shows it and stays open.
 	 */
-	createProject(path: string): Promise<AppOutcome>;
-	cloneProject(url: string, parentDirectory: string): Promise<AppOutcome>;
+	createProject(path: string, withAgent?: string): Promise<AppOutcome>;
+	cloneProject(
+		url: string,
+		parentDirectory: string,
+		withAgent?: string,
+	): Promise<AppOutcome>;
 	/** Where a new project goes unless the person says otherwise. */
 	projectDefaultDirectory(): Promise<string>;
 
@@ -492,6 +503,20 @@ export interface DevhubApi {
 	 * rather than into the middle of its output.
 	 */
 	runAgentAction(agentId: string, actionId: string): Promise<AppOutcome>;
+	/**
+	 * The wording, as the person settled on it. Nothing is sent by this call.
+	 *
+	 * Confirming only removes the reason the queue was refusing to send; the
+	 * idle gate is untouched and still decides the instant. See
+	 * `main/agent/injection.ts`.
+	 */
+	confirmInjection(
+		agentId: string,
+		injectionId: string,
+		text: string,
+	): Promise<AppOutcome>;
+	/** Drop the intent without sending it. The agent keeps running. */
+	cancelInjection(agentId: string, injectionId: string): Promise<AppOutcome>;
 	/** Clone, and answer with the directory git made. Opens nothing. */
 	cloneRepository(url: string, parentDirectory: string): Promise<string>;
 	/**
@@ -577,6 +602,8 @@ export const CHANNELS = {
 	pullRequestHeadBranch: "devhub:pull-request-head-branch",
 	removeWorktree: "devhub:remove-worktree",
 	runAgentAction: "devhub:run-agent-action",
+	confirmInjection: "devhub:confirm-injection",
+	cancelInjection: "devhub:cancel-injection",
 	agentActions: "devhub:agent-actions",
 	openSettings: "devhub:open-settings",
 	openExternalUrl: "devhub:open-external-url",
@@ -588,6 +615,14 @@ export const CHANNELS = {
 	/** The Workbench changed colour theme, so DevHub's chrome changes with it. */
 	themeChanged: "devhub:theme-changed",
 	agentProfilesChanged: "devhub:agent-profiles-changed",
+	/**
+	 * The actions changed, because the configuration they live in did.
+	 *
+	 * Pushed for the same reason the profiles are: a page that read them once
+	 * would go on offering yesterday's buttons after somebody edited their
+	 * wording in Settings, with nothing on screen to say the row was stale.
+	 */
+	agentActionsChanged: "devhub:agent-actions-changed",
 	nativeError: "devhub:native-error",
 	workspacePicker: "devhub:workspace-picker",
 	/** A menu command the page has to carry out itself, e.g. open the picker. */
@@ -623,6 +658,24 @@ export type ModalRequest =
 	| { readonly kind: "agent-picker"; readonly workspaceId: string }
 	| { readonly kind: "issue-assignment" }
 	| { readonly kind: "agent-rename"; readonly agentId: string }
+	| {
+			/**
+			 * The wording DevHub is about to say, before it says it.
+			 *
+			 * The agent is already starting behind this sheet — that is the point
+			 * of it being a modal and not a step in the flow's picker chain: the
+			 * two waits run at once, and whichever finishes second is the one that
+			 * decides when the text goes.
+			 */
+			readonly kind: "injection-review";
+			readonly agentId: string;
+			/** The intent this sheet is reviewing, in `main/agent/injection.ts`. */
+			readonly injectionId: string;
+			/** What the action's name is, so the sheet says what is being sent. */
+			readonly actionName: string;
+			/** The template, rendered. The starting contents of the field. */
+			readonly text: string;
+	  }
 	| {
 			readonly kind: "worktree-removal";
 			readonly workspaceId: string;

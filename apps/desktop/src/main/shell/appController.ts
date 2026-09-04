@@ -28,6 +28,7 @@ import { OpenContext } from "code-oss-dev/out/vs/platform/windows/electron-main/
 import { UnloadReason } from "code-oss-dev/out/vs/platform/window/electron-main/window.js";
 import {
 	CHANNELS,
+	type AgentActionWire,
 	type ContentRect,
 	type ContentSurfaceWire,
 	type IssueAssignment,
@@ -46,6 +47,7 @@ import type {
 } from "../../ipc/appShell.js";
 import { AppCoordinator, type Effect } from "../../model/coordinator.js";
 import { editorReveal } from "./editorReveal.js";
+import { CleanupTimeout, withCleanupDeadline } from "./cleanupDeadline.js";
 import { canonicalise } from "../cli/canonical.js";
 import {
 	installExtensions,
@@ -83,8 +85,15 @@ import {
 } from "../../model/intents.js";
 import { AppModel } from "../../model/appModel.js";
 import {
+	activeProfile,
+	DEFAULT_PROFILE,
+	profileLocations,
+} from "../../model/profile.js";
+import { seedProfileSettings } from "../profileSeed.js";
+import {
 	ConfigStore,
 	defaultConfigPaths,
+	withProfileRuntimes,
 	type Config,
 } from "../../model/config.js";
 import {
@@ -93,6 +102,7 @@ import {
 	JsonStateStore,
 	markCleanShutdown,
 	markStarting,
+	StateError,
 	type PersistedAppState,
 } from "../../model/persistence.js";
 import {
@@ -168,7 +178,8 @@ import {
 } from "./github.js";
 import { gitHubItemUrl, parseGitHubItemUrl } from "../../model/github.js";
 import type { GitHubItem } from "../../model/github.js";
-import { renderAgentAction, triggerOf } from "../../model/agentActions.js";
+import { renderAgentAction } from "../../model/agentActions.js";
+import type { ConfiguredAgentAction } from "../../model/config.js";
 import { RepositoryStatusWatcher } from "./repositoryStatus.js";
 import { installMenu, refreshMenu } from "./menu.js";
 import { installKeyboard } from "./keyboard.js";
@@ -390,9 +401,17 @@ export class AppController {
 		// whole of the change. Once a run has owned sessions on a socket, the
 		// configured name becomes a request Settings has to apply, because
 		// switching silently would abandon them.
-		const configuredSocket = config?.runtimes.tmux_socket_name;
+		//
+		// A non-default profile is the exception, and for the same reason its
+		// settings cannot name a socket: its whole purpose is to be a DevHub
+		// that shares no tmux server with the other one, so its socket is
+		// adopted whether or not this is a first run.
+		const profile = activeProfile();
+		const configuredSocket = profile.isDefault
+			? config?.runtimes.tmux_socket_name
+			: profile.tmuxSocketName;
 		if (
-			this.freshState &&
+			(this.freshState || !profile.isDefault) &&
 			configuredSocket !== undefined &&
 			this.state.tmux.transition.kind === "stable" &&
 			this.state.tmux.effective_socket_name !== configuredSocket
@@ -422,7 +441,7 @@ export class AppController {
 				shell: "/bin/zsh",
 				git: "git",
 				tmux: "tmux",
-				tmux_socket_name: "devhub",
+				tmux_socket_name: activeProfile().tmuxSocketName,
 				tmux_args: [],
 			},
 			this.launchEnvironment["PATH"] ?? "",
@@ -898,6 +917,27 @@ export class AppController {
 		this.send(CHANNELS.agentProfilesChanged, this.agentProfiles());
 	}
 
+	/**
+	 * The actions that exist, in the order they are arranged.
+	 *
+	 * The trigger travels with each one rather than being worked out from its
+	 * id: a person may have three commit buttons and none of them is called
+	 * `commit_changes`.
+	 */
+	private agentActionsWire(): readonly AgentActionWire[] {
+		return (this.config?.agentActions ?? [])
+			.filter((action) => action.enabled)
+			.map((action) => ({
+				trigger: action.trigger,
+				id: action.id,
+				displayName: action.display_name,
+			}));
+	}
+
+	private publishActions(): void {
+		this.send(CHANNELS.agentActionsChanged, this.agentActionsWire());
+	}
+
 	private publishError(error: AppErrorWire): void {
 		this.send(CHANNELS.nativeError, error);
 	}
@@ -1191,6 +1231,24 @@ export class AppController {
 		}
 	}
 
+	/**
+	 * What to tell the person about a save that did not happen.
+	 *
+	 * The store's own failures already name the file and the reason; anything
+	 * else is a bug in the projection, and saying which file it was going to
+	 * and what threw is still more than the reader had before.
+	 */
+	private persistenceReason(error: unknown): string {
+		if (error instanceof StateError) {
+			return error.describe(this.stateStore.path);
+		}
+		return `${this.stateStore.path}: ${
+			error instanceof Error && error.message.length > 0
+				? error.message
+				: String(error)
+		}`;
+	}
+
 	private async persist(token: OperationToken): Promise<void> {
 		try {
 			this.state = applySnapshot(this.state, this.coordinator.snapshot());
@@ -1198,10 +1256,19 @@ export class AppController {
 		} catch (error) {
 			// A save that did not happen is reported as degraded, so the model can
 			// roll back a close that depended on it rather than believing it landed
-			// — and the reason it did not happen goes to the page, because a
-			// silent one turns every later symptom into a mystery.
-			this.publishError(errorWire(error));
-			this.accept({ type: "state_persistence_failed", token });
+			// — and the reason it did not happen goes with it, because a save that
+			// says only "changes could not be saved" tells the reader neither
+			// which file nor what went wrong with it.
+			//
+			// It is *not* also published here. Reporting it twice put two
+			// different sentences for one failure on the page — this one, and the
+			// coordinator's — and the page then had to pick, which it did by
+			// showing whichever arrived last.
+			this.accept({
+				type: "state_persistence_failed",
+				token,
+				reason: this.persistenceReason(error),
+			});
 			return;
 		}
 		this.accept({ type: "state_persisted", token });
@@ -1316,7 +1383,7 @@ export class AppController {
 			.find((candidate) => candidate.id === agentId);
 		if (!agent) throw workspaceFailure("That agent is not running.");
 		const action = this.config?.agentActions.find(
-			(candidate) => candidate.id === actionId,
+			(candidate) => candidate.id === actionId && candidate.enabled,
 		);
 		if (!action) {
 			throw workspaceFailure(
@@ -1329,13 +1396,11 @@ export class AppController {
 		const branch = this.lastRepositoryStatus.workspaces.find(
 			(entry) => entry.workspaceId === agent.workspaceId,
 		)?.branch;
-		agents()?.queueInjection(
+		this.sayToAgent(
 			agent.id,
-			renderAgentAction(
-				action.template,
-				branch === undefined ? {} : { BRANCH: branch },
-				agent.profile.kind,
-			),
+			agent.profile.kind,
+			action,
+			branch === undefined ? {} : { BRANCH: branch },
 		);
 		// Queueing changed the Agent's `injection`, which is what the buttons read
 		// to say a message is waiting — so the page is handed the snapshot that
@@ -1344,6 +1409,45 @@ export class AppController {
 			{ kind: "updated", snapshot: this.coordinator.model.snapshot() },
 			this.coordinator.readiness,
 		);
+	}
+
+	/**
+	 * Compose one action for one Agent and put it where it will be sent.
+	 *
+	 * Every template DevHub says goes through here — the Issue flow's first
+	 * message and the three shortcut buttons alike — because they are one act
+	 * with one difference: what fired it. Rendering, the review decision, and
+	 * the sheet are therefore written once. A second caller that queued its own
+	 * text directly would be a second answer to "does this get looked at first",
+	 * and one of the two answers would eventually be the wrong one.
+	 *
+	 * `confirm_before_send` is the action's, not the caller's. A short, standing
+	 * instruction like "commit what is here" is right every time and can be
+	 * turned off; anything a person wants to glance at first stays on, which is
+	 * the default because a sheet nobody wanted costs a keystroke and a sentence
+	 * nobody read costs a turn of somebody's agent.
+	 */
+	private sayToAgent(
+		agentId: ReturnType<typeof parseAgentId>,
+		kind: AgentProfileKind,
+		action: ConfiguredAgentAction,
+		values: Readonly<Record<string, string>>,
+	): void {
+		const text = renderAgentAction(action.template, values, kind);
+		const review = action.confirm_before_send;
+		const injectionId = agents()?.queueInjection(agentId, text, review);
+		if (injectionId === undefined || !review) return;
+		// The sheet goes up *now*, over an Agent that is still starting behind
+		// it. That simultaneity is the point: the person reads and edits while
+		// the program boots, and whichever of the two finishes last is what the
+		// send waits on.
+		shellWindow().modals.openModal({
+			kind: "injection-review",
+			agentId,
+			injectionId,
+			actionName: action.display_name,
+			text,
+		});
 	}
 
 	/**
@@ -1378,26 +1482,19 @@ export class AppController {
 		// means they have none configured, which is a decision — the agent starts
 		// and DevHub says nothing — rather than a gap to fill with a default.
 		if (actionId === undefined) return;
-		const template = this.config?.agentActions.find(
-			(action) => action.id === actionId,
-		)?.template;
-		if (template === undefined) return;
-		agents()?.queueInjection(
-			started.id,
-			renderAgentAction(
-				template,
-				// One pair of names for either kind. A person's actions are their own
-				// wording, written before pull requests were accepted at all, and a
-				// second pair meaning the same thing would make every template that
-				// wanted to work for both say everything twice. `{{ISSUE_URL}}` is
-				// the URL of the thing that was assigned, whichever it was.
-				{
-					ISSUE_URL: gitHubItemUrl(item),
-					ISSUE_NO: String(item.number),
-				},
-				started.profile.kind,
-			),
+		const action = this.config?.agentActions.find(
+			(candidate) => candidate.id === actionId && candidate.enabled,
 		);
+		if (action === undefined) return;
+		this.sayToAgent(started.id, started.profile.kind, action, {
+			// One pair of names for either kind. A person's actions are their own
+			// wording, written before pull requests were accepted at all, and a
+			// second pair meaning the same thing would make every template that
+			// wanted to work for both say everything twice. `{{ISSUE_URL}}` is
+			// the URL of the thing that was assigned, whichever it was.
+			ISSUE_URL: gitHubItemUrl(item),
+			ISSUE_NO: String(item.number),
+		});
 	}
 
 	/**
@@ -1626,7 +1723,10 @@ export class AppController {
 				case "agents": {
 					const adapter = agents();
 					if (adapter) {
-						await adapter.closeWorkspaceAgents(workspaceId);
+						await withCleanupDeadline(
+							step,
+							adapter.closeWorkspaceAgents(workspaceId),
+						);
 					}
 					// With no Agent runtime there are no Agents, so this step is already
 					// true — the model's own Agent list is emptied by the transition.
@@ -1635,12 +1735,18 @@ export class AppController {
 				case "terminal": {
 					const adapter = terminals();
 					if (adapter) {
-						await adapter.closeWorkspaceTerminals(workspaceId);
+						await withCleanupDeadline(
+							step,
+							adapter.closeWorkspaceTerminals(workspaceId),
+						);
 					}
 					break;
 				}
 				case "editor": {
-					const closed = await this.askEditorToClose(workspaceId);
+					const closed = await withCleanupDeadline(
+						step,
+						this.askEditorToClose(workspaceId),
+					);
 					if (!closed) {
 						// The workbench refused — unsaved work, most likely, and the
 						// person has just been asked about it. That is a reason, not
@@ -1662,12 +1768,24 @@ export class AppController {
 				case "state_committed":
 					break;
 			}
-		} catch {
+		} catch (error) {
+			// Every way a step can end is a completion. A step that threw and a
+			// step that never answered both land here as a *failed* close with a
+			// reason, because the alternative — leaving the workspace in
+			// `closing` — is a row that greys out, breathes, refuses every
+			// operation and never stops, with nothing on screen saying why.
 			this.accept({
 				type: "workspace_cleanup_completed",
 				token,
 				workspaceId,
-				result: { kind: "failed", step, diagnostic: "cleanup_failed" },
+				result: {
+					kind: "failed",
+					step,
+					diagnostic:
+						error instanceof CleanupTimeout
+							? error.diagnostic
+							: "cleanup_failed",
+				},
 			});
 			return;
 		}
@@ -2081,14 +2199,73 @@ export class AppController {
 		this.dispatchOwn({ type: "open_folder", path: requestedPath(folder) });
 	}
 
-	/** Open a folder on the page's behalf, and answer with the outcome. */
-	private async openFolder(path: string): Promise<AppOutcomeWire> {
-		const settled = await this.dispatchAwaiting({
+	/**
+	 * Open a folder on the page's behalf, and answer with the outcome.
+	 *
+	 * `withAgent` is the profile the person asked to start in it — the picker's
+	 * Command gesture — and it is carried here rather than made a second call
+	 * because it is one act: a folder opened for an agent that then failed to
+	 * start would leave them looking at a workspace they did not ask for on its
+	 * own. Every way of opening ends up here, so the gesture means the same
+	 * thing on a folder that already existed, one a source offered to make, one
+	 * just created and one just cloned.
+	 */
+	private async openFolder(
+		path: string,
+		withAgent?: string,
+	): Promise<AppOutcomeWire> {
+		const before = new Set(
+			this.coordinator.model.workspaces.map((workspace) => workspace.id),
+		);
+		const opened = await this.dispatchAwaiting({
 			type: "open_folder",
 			path: requestedPath(path),
 		});
+		if (withAgent === undefined) {
+			await this.syncEditorView();
+			return outcomeWire(opened, this.coordinator.readiness);
+		}
+		const settled = await this.dispatchAwaiting({
+			type: "create_agent",
+			workspaceId: this.openedWorkspaceId(before, path),
+			profileId: agentProfileId(withAgent),
+			// The person answered "which profile", not "where to put it". The
+			// Agent gets the plain arrangement, the same one `devhub --agent`
+			// gets, and the modifier they used to get here has already been spent
+			// saying they wanted an agent at all.
+			presentation: "full",
+		});
 		await this.syncEditorView();
 		return outcomeWire(settled, this.coordinator.readiness);
+	}
+
+	/**
+	 * Which Workspace an `openFolder` just produced.
+	 *
+	 * The model states it in one of two ways and this reads both: a folder that
+	 * was not open is *added*, and a folder that was becomes the *selection*.
+	 * Matching the path back would be a third answer to a question already
+	 * answered — the root is canonicalised on the way in, so it is not the
+	 * string the call was given — and a third answer is one that can disagree.
+	 *
+	 * `before` is the set of Workspace ids from before the opening.
+	 */
+	private openedWorkspaceId(
+		before: ReadonlySet<WorkspaceId>,
+		target: string,
+	): WorkspaceId {
+		const added = this.coordinator.model.workspaces.find(
+			(workspace) => !before.has(workspace.id),
+		);
+		if (added) return added.id;
+		const context = this.coordinator.model.selection.context;
+		if (context.kind === "workspace") return context.workspaceId;
+		// Neither happened, so the model and this call disagree about what just
+		// took place; going on would attach whatever comes next to whatever else
+		// was selected.
+		throw new Error(
+			`opening ${target} neither added a workspace nor selected one`,
+		);
 	}
 
 	/**
@@ -2445,6 +2622,7 @@ export class AppController {
 				this.config = outcome.loaded.config;
 				this.publishAppearance();
 				this.publishProfiles();
+				this.publishActions();
 				publishSettingsSnapshot();
 				return;
 			}
@@ -2592,21 +2770,12 @@ export class AppController {
 		// way in, so it is not the string this call was given.
 		const before = new Set(this.coordinator.model.workspaces.map((w) => w.id));
 		await this.openFolder(target);
-		const added = this.coordinator.model.workspaces.find(
-			(workspace) => !before.has(workspace.id),
-		);
-		const context = this.coordinator.model.selection.context;
-		const workspaceId =
-			added?.id ??
-			(context.kind === "workspace" ? context.workspaceId : undefined);
-		if (workspaceId === undefined) {
-			// Neither happened, so the model and this call disagree about what just
-			// took place; going on would attach the Issue and the agent to whatever
-			// else was selected.
-			throw new Error(
-				`opening ${target} neither added a workspace nor selected one`,
-			);
-		}
+		// Not `openFolder(target, profileId)`: this flow has more to do around the
+		// creation than that shortcut can express — the Agent goes beside the
+		// editor when the person asked for that, and the Issue's prompt is queued
+		// against whichever Agent it produced — but *which workspace opening
+		// produced* is the same fact, read the same way.
+		const workspaceId = this.openedWorkspaceId(before, target);
 		// Nothing is written down about which Issue this workspace is for. The
 		// branch the flow just made carries the number (`feature/128-…`), and the
 		// branch is the whole of the link — so a worktree made for the Issue shows
@@ -2683,7 +2852,12 @@ export class AppController {
 		// same path through the model: one way to add a Workspace, not two.
 		handle(
 			CHANNELS.selectWorkspacePicker,
-			async (_event, path: string, create: boolean) => {
+			async (
+				_event,
+				path: string,
+				create: boolean,
+				withAgent: string | undefined,
+			) => {
 				this.cancelPicker?.();
 				this.cancelPicker = undefined;
 				// A date source offers today's folder before anything has made it —
@@ -2693,6 +2867,7 @@ export class AppController {
 				try {
 					return this.openFolder(
 						create ? await ensureWorkspaceFolder(path) : path,
+						withAgent,
 					);
 				} catch (error: unknown) {
 					throw asIpcError(errorWire(error));
@@ -2744,22 +2919,33 @@ export class AppController {
 		// A refusal travels the way every other one does — as the structured
 		// error inside the message — so the sheet that asked shows the sentence
 		// and not "the native app shell is unavailable".
-		handle(CHANNELS.createProject, async (_event, path: string) => {
-			this.cancelPicker?.();
-			this.cancelPicker = undefined;
-			try {
-				return this.openFolder(await createProject(path));
-			} catch (error: unknown) {
-				throw asIpcError(errorWire(error));
-			}
-		});
 		handle(
-			CHANNELS.cloneProject,
-			async (_event, url: string, parentDirectory: string) => {
+			CHANNELS.createProject,
+			async (_event, path: string, withAgent: string | undefined) => {
 				this.cancelPicker?.();
 				this.cancelPicker = undefined;
 				try {
-					return this.openFolder(await this.clone(url, parentDirectory));
+					return this.openFolder(await createProject(path), withAgent);
+				} catch (error: unknown) {
+					throw asIpcError(errorWire(error));
+				}
+			},
+		);
+		handle(
+			CHANNELS.cloneProject,
+			async (
+				_event,
+				url: string,
+				parentDirectory: string,
+				withAgent: string | undefined,
+			) => {
+				this.cancelPicker?.();
+				this.cancelPicker = undefined;
+				try {
+					return this.openFolder(
+						await this.clone(url, parentDirectory),
+						withAgent,
+					);
 				} catch (error: unknown) {
 					throw asIpcError(errorWire(error));
 				}
@@ -2843,13 +3029,46 @@ export class AppController {
 				}
 			},
 		);
-		handle(CHANNELS.agentActions, () =>
-			(this.config?.agentActions ?? []).map((action) => ({
-				trigger: triggerOf(action.id),
-				id: action.id,
-				displayName: action.display_name,
-			})),
+		// The two ends of a reviewed message. Both hand the snapshot back, because
+		// both change what the Agent's row says about its queue, and both refuse
+		// with words when the intent is no longer there — an Agent that ended
+		// while its sheet stood is exactly the case a silent success would hide.
+		handle(
+			CHANNELS.confirmInjection,
+			(_event, agentId: string, injectionId: string, text: string) => {
+				try {
+					const id = parseAgentId(agentId);
+					if (!agents()?.confirmInjection(id, injectionId, text)) {
+						throw workspaceFailure(
+							"That message is no longer queued — the agent it was for has ended.",
+						);
+					}
+					return outcomeWire(
+						{ kind: "updated", snapshot: this.coordinator.model.snapshot() },
+						this.coordinator.readiness,
+					);
+				} catch (error: unknown) {
+					throw asIpcError(errorWire(error));
+				}
+			},
 		);
+		handle(
+			CHANNELS.cancelInjection,
+			(_event, agentId: string, injectionId: string) => {
+				try {
+					agents()?.cancelInjection(parseAgentId(agentId), injectionId);
+					// Cancelling something already gone is not a failure: the sheet is
+					// being closed and closing it is what the person asked for.
+					return outcomeWire(
+						{ kind: "updated", snapshot: this.coordinator.model.snapshot() },
+						this.coordinator.readiness,
+					);
+				} catch (error: unknown) {
+					throw asIpcError(errorWire(error));
+				}
+			},
+		);
+		handle(CHANNELS.agentActions, () => this.agentActionsWire());
 		handle(CHANNELS.openSettings, () => {
 			openSettingsWindow();
 		});
@@ -2982,10 +3201,29 @@ export async function createAppController(
 	}
 	setRuntimeVersion(electron.app.getVersion());
 
+	// One switch, resolved once: which DevHub this is, and therefore where its
+	// settings, its state and its tmux server are. See model/profile.ts.
+	const profile = activeProfile();
+	const seeded = seedProfileSettings(
+		profile,
+		profileLocations(DEFAULT_PROFILE, homedir()),
+	);
+	if (seeded.kind === "copied") {
+		console.log(
+			`[devhub] profile ${profile.profile}: seeded ${seeded.to} from ${seeded.from}`,
+		);
+	}
 	const configStore = new ConfigStore(defaultConfigPaths(homedir()));
 	let config: Config | undefined;
 	try {
-		config = (await configStore.load()).config;
+		const loaded = (await configStore.load()).config;
+		const applied = withProfileRuntimes(loaded, profile);
+		if (applied.overriddenSocketName !== undefined) {
+			console.log(
+				`[devhub] profile ${profile.profile}: runtimes.tmux_socket_name = "${applied.overriddenSocketName}" is ignored here; this profile uses "${profile.tmuxSocketName}"`,
+			);
+		}
+		config = applied.config;
 	} catch {
 		// A config that will not parse is not a reason not to start: the shell
 		// comes up, and the failure is reported to the page and the Settings

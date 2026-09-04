@@ -52,6 +52,9 @@ export interface AppShellClient {
   subscribeAgentProfiles(
     listener: (profiles: AgentProfiles) => void,
   ): () => void;
+  subscribeAgentActions(
+    listener: (actions: readonly AgentActionWire[]) => void,
+  ): () => void;
   subscribeNativeError(listener: (error: AppError) => void): () => void;
   subscribeWorkspacePicker(
     listener: (event: WorkspacePickerEvent) => void,
@@ -62,9 +65,17 @@ export interface AppShellClient {
   ): () => void;
   startWorkspacePicker(query: string): Promise<string>;
   cancelWorkspacePicker(): Promise<void>;
-  selectWorkspacePicker(path: string, create: boolean): Promise<AppOutcome>;
-  createProject(path: string): Promise<AppOutcome>;
-  cloneProject(url: string, parentDirectory: string): Promise<AppOutcome>;
+  selectWorkspacePicker(
+    path: string,
+    create: boolean,
+    withAgent?: string,
+  ): Promise<AppOutcome>;
+  createProject(path: string, withAgent?: string): Promise<AppOutcome>;
+  cloneProject(
+    url: string,
+    parentDirectory: string,
+    withAgent?: string,
+  ): Promise<AppOutcome>;
   projectDefaultDirectory(): Promise<string>;
   cloneParentDirectories(): Promise<readonly string[]>;
   githubLogin(): Promise<GitHubLoginWire>;
@@ -72,6 +83,12 @@ export interface AppShellClient {
   agentActions(): Promise<readonly AgentActionWire[]>;
   removeWorktree(workspaceId: string, force: boolean): Promise<AppOutcome>;
   runAgentAction(agentId: string, actionId: string): Promise<AppOutcome>;
+  confirmInjection(
+    agentId: string,
+    injectionId: string,
+    text: string,
+  ): Promise<AppOutcome>;
+  cancelInjection(agentId: string, injectionId: string): Promise<AppOutcome>;
   findIssueRepositories(issueUrl: string): Promise<readonly IssueRepository[]>;
   cloneRepository(url: string, parentDirectory: string): Promise<string>;
   listBranches(directory: string): Promise<readonly string[]>;
@@ -123,17 +140,18 @@ export function createShellClient(api: DevhubApi = devhub()): AppShellClient {
     subscribe: (listener) => api.onSnapshot(listener),
     subscribeAppearance: (listener) => api.onAppearance(listener),
     subscribeAgentProfiles: (listener) => api.onAgentProfiles(listener),
+    subscribeAgentActions: (listener) => api.onAgentActions(listener),
     subscribeNativeError: (listener) => api.onNativeError(listener),
     subscribeWorkspacePicker: (listener) => api.onWorkspacePicker(listener),
     getRepositoryStatus: () => api.getRepositoryStatus(),
     subscribeRepositoryStatus: (listener) => api.onRepositoryStatus(listener),
     startWorkspacePicker: (query) => api.startWorkspacePicker(query),
     cancelWorkspacePicker: () => api.cancelWorkspacePicker(),
-    selectWorkspacePicker: (path, create) =>
-      api.selectWorkspacePicker(path, create),
-    createProject: (path) => api.createProject(path),
-    cloneProject: (url, parentDirectory) =>
-      api.cloneProject(url, parentDirectory),
+    selectWorkspacePicker: (path, create, withAgent) =>
+      api.selectWorkspacePicker(path, create, withAgent),
+    createProject: (path, withAgent) => api.createProject(path, withAgent),
+    cloneProject: (url, parentDirectory, withAgent) =>
+      api.cloneProject(url, parentDirectory, withAgent),
     projectDefaultDirectory: () => api.projectDefaultDirectory(),
     cloneParentDirectories: () => api.cloneParentDirectories(),
     githubLogin: () => api.githubLogin(),
@@ -143,6 +161,10 @@ export function createShellClient(api: DevhubApi = devhub()): AppShellClient {
       api.removeWorktree(workspaceId, force),
     runAgentAction: (agentId, actionId) =>
       api.runAgentAction(agentId, actionId),
+    confirmInjection: (agentId, injectionId, text) =>
+      api.confirmInjection(agentId, injectionId, text),
+    cancelInjection: (agentId, injectionId) =>
+      api.cancelInjection(agentId, injectionId),
     findIssueRepositories: (issueUrl) => api.findIssueRepositories(issueUrl),
     cloneRepository: (url, parentDirectory) =>
       api.cloneRepository(url, parentDirectory),

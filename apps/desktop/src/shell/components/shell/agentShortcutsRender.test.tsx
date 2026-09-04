@@ -55,7 +55,7 @@ function agent(over: Partial<AgentSnapshot> = {}): AgentSnapshot {
     injection: {
       queued: 0,
       waitingFor: "nothing_queued",
-      lastFailure: undefined,
+      lastResult: undefined,
     },
     ...over,
   } as unknown as AgentSnapshot;
@@ -69,6 +69,7 @@ function mount(
   const reportFailure = vi.fn();
   const value = {
     agentActions: () => Promise.resolve(ACTIONS),
+    subscribeAgentActions: () => () => undefined,
     runAgentAction,
     reportFailure,
   } as unknown as AppShellContextValue;
@@ -159,12 +160,53 @@ describe("the shortcut buttons", () => {
       injection: {
         queued: 1,
         waitingFor: "agent_busy",
-        lastFailure: undefined,
+        lastResult: undefined,
       },
     } as Partial<AgentSnapshot>);
     expect(await screen.findByRole("status")).toHaveTextContent(
-      /Waiting for a prompt/u,
+      /Waiting for the agent to finish/u,
     );
+  });
+
+  /**
+   * The four endings are four different sentences, and the one that is not a
+   * failure is the one most easily lost: a message nobody agreed to looks
+   * exactly like a message waiting for a busy agent if the row only knows the
+   * queue is not empty.
+   */
+  it("distinguishes waiting for the person from waiting for the agent", async () => {
+    mount(DIRTY, {
+      injection: {
+        queued: 1,
+        waitingFor: "awaiting_review",
+        lastResult: undefined,
+      },
+    } as Partial<AgentSnapshot>);
+    expect(await screen.findByRole("status")).toHaveTextContent(
+      /confirm the wording/u,
+    );
+  });
+
+  it("says a message was cancelled rather than dropping it in silence", async () => {
+    mount(DIRTY, {
+      injection: {
+        queued: 0,
+        waitingFor: "nothing_queued",
+        lastResult: { kind: "cancelled" as const },
+      },
+    } as Partial<AgentSnapshot>);
+    expect(await screen.findByRole("status")).toHaveTextContent(/Cancelled/u);
+  });
+
+  it("says a message went, which an empty queue alone does not", async () => {
+    mount(DIRTY, {
+      injection: {
+        queued: 0,
+        waitingFor: "nothing_queued",
+        lastResult: { kind: "sent" as const },
+      },
+    } as Partial<AgentSnapshot>);
+    expect(await screen.findByRole("status")).toHaveTextContent(/Sent/u);
   });
 
   it("keeps a failed send on screen", async () => {
@@ -172,10 +214,46 @@ describe("the shortcut buttons", () => {
       injection: {
         queued: 0,
         waitingFor: "nothing_queued",
-        lastFailure: "The pane closed before the text could be typed.",
+        lastResult: {
+          kind: "failed" as const,
+          reason: "The pane closed before the text could be typed.",
+        },
       },
     } as Partial<AgentSnapshot>);
     expect(await screen.findByRole("alert")).toHaveTextContent(/pane closed/u);
+  });
+
+  /**
+   * A row of buttons stands for as long as its pane does, so it cannot read the
+   * actions once. Renaming one in Settings used to leave the old name on the
+   * button until the window was reloaded, with nothing on screen to say so.
+   */
+  it("follows a change to the actions while the pane stands", async () => {
+    let publish: ((actions: typeof ACTIONS) => void) | undefined;
+    const value = {
+      agentActions: () => Promise.resolve(ACTIONS),
+      subscribeAgentActions: (listener: (actions: typeof ACTIONS) => void) => {
+        publish = listener;
+        return () => undefined;
+      },
+      runAgentAction: vi.fn(),
+      reportFailure: vi.fn(),
+    } as unknown as AppShellContextValue;
+    render(
+      <AppShellContext.Provider value={value}>
+        <AgentShortcuts agent={agent()} repository={DIRTY} />
+      </AppShellContext.Provider>,
+    );
+    expect(await screen.findByText("Commit the changes")).toBeInTheDocument();
+    publish?.([
+      {
+        id: "commit_changes",
+        displayName: "Commit in pieces",
+        trigger: "commit",
+      },
+    ] as unknown as typeof ACTIONS);
+    expect(await screen.findByText("Commit in pieces")).toBeInTheDocument();
+    expect(screen.queryByText("Commit the changes")).toBeNull();
   });
 
   it("offers no shortcut the configuration has no wording for", async () => {
@@ -184,6 +262,7 @@ describe("the shortcut buttons", () => {
     const value = {
       agentActions: () =>
         Promise.resolve(ACTIONS.filter((a) => a.trigger !== "commit")),
+      subscribeAgentActions: () => () => undefined,
       runAgentAction: vi.fn(),
       reportFailure: vi.fn(),
     } as unknown as AppShellContextValue;

@@ -46,6 +46,7 @@ import { terminalApi } from "./terminal.js";
 import {
 	SETTINGS_CHANNELS,
 	type SettingsApi,
+	type SettingsResetRequestWire,
 	type SettingsSaveRequestWire,
 	type SettingsSnapshot,
 	type SettingsSocketPreflightWire,
@@ -82,6 +83,8 @@ const devhub: DevhubApi = {
 	onTheme: (listener) => on<ShellPalette>(CHANNELS.themeChanged, listener),
 	onAgentProfiles: (listener) =>
 		on<AgentProfiles>(CHANNELS.agentProfilesChanged, listener),
+	onAgentActions: (listener) =>
+		on<readonly AgentActionWire[]>(CHANNELS.agentActionsChanged, listener),
 	onNativeError: (listener) => on<AppError>(CHANNELS.nativeError, listener),
 	onMenuCommand: (listener) => on<MenuCommand>(CHANNELS.menuCommand, listener),
 	onEditorRestarting: (listener) =>
@@ -110,11 +113,12 @@ const devhub: DevhubApi = {
 		ipcRenderer.invoke(CHANNELS.startWorkspacePicker, query) as Promise<string>,
 	cancelWorkspacePicker: () =>
 		ipcRenderer.invoke(CHANNELS.cancelWorkspacePicker) as Promise<void>,
-	selectWorkspacePicker: (path: string, create: boolean) =>
+	selectWorkspacePicker: (path: string, create: boolean, withAgent?: string) =>
 		ipcRenderer.invoke(
 			CHANNELS.selectWorkspacePicker,
 			path,
 			create,
+			withAgent,
 		) as Promise<AppOutcome>,
 	cloneParentDirectories: () =>
 		ipcRenderer.invoke(CHANNELS.cloneParentDirectories) as Promise<
@@ -136,17 +140,35 @@ const devhub: DevhubApi = {
 			agentId,
 			actionId,
 		) as Promise<AppOutcome>,
+	confirmInjection: (agentId: string, injectionId: string, text: string) =>
+		ipcRenderer.invoke(
+			CHANNELS.confirmInjection,
+			agentId,
+			injectionId,
+			text,
+		) as Promise<AppOutcome>,
+	cancelInjection: (agentId: string, injectionId: string) =>
+		ipcRenderer.invoke(
+			CHANNELS.cancelInjection,
+			agentId,
+			injectionId,
+		) as Promise<AppOutcome>,
 	agentActions: () =>
 		ipcRenderer.invoke(CHANNELS.agentActions) as Promise<
 			readonly AgentActionWire[]
 		>,
-	createProject: (path: string) =>
-		ipcRenderer.invoke(CHANNELS.createProject, path) as Promise<AppOutcome>,
-	cloneProject: (url: string, parentDirectory: string) =>
+	createProject: (path: string, withAgent?: string) =>
+		ipcRenderer.invoke(
+			CHANNELS.createProject,
+			path,
+			withAgent,
+		) as Promise<AppOutcome>,
+	cloneProject: (url: string, parentDirectory: string, withAgent?: string) =>
 		ipcRenderer.invoke(
 			CHANNELS.cloneProject,
 			url,
 			parentDirectory,
+			withAgent,
 		) as Promise<AppOutcome>,
 	projectDefaultDirectory: () =>
 		ipcRenderer.invoke(CHANNELS.projectDefaultDirectory) as Promise<string>,
@@ -189,6 +211,11 @@ const devhubSettings: SettingsApi = {
 	save: (request: SettingsSaveRequestWire) =>
 		ipcRenderer.invoke(
 			SETTINGS_CHANNELS.save,
+			request,
+		) as Promise<SettingsSnapshot>,
+	resetScope: (request: SettingsResetRequestWire) =>
+		ipcRenderer.invoke(
+			SETTINGS_CHANNELS.resetScope,
 			request,
 		) as Promise<SettingsSnapshot>,
 	reload: () =>
