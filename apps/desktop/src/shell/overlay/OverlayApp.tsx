@@ -19,10 +19,14 @@ import { WorkspacePicker } from "../components/shell/WorkspacePicker";
 import { ViewScopedAlert } from "../components/shell/ViewScopedAlert";
 import { AgentPickerSheet } from "./AgentPickerSheet";
 import { IssueAssignmentSheet } from "./IssueAssignmentSheet";
-import { AgentRenameAlert } from "./AgentRenameAlert";
+import { AgentRenameSheet } from "./AgentRenameSheet";
 import { InjectionReviewSheet } from "./InjectionReviewSheet";
-import { CloseConfirmationAlert } from "./CloseConfirmationAlert";
-import { WorktreeRemovalAlert } from "./WorktreeRemovalAlert";
+import { CloseConfirmationSheet } from "./CloseConfirmationSheet";
+import { WorktreeCloseSheet } from "./WorktreeCloseSheet";
+import { TabPickerSheet } from "./TabPickerSheet";
+import { AgentActionsSheet } from "./AgentActionsSheet";
+import { OpenExternallySheet } from "./OpenExternallySheet";
+import { ChordHelpSheet } from "./ChordHelpSheet";
 
 /** Take one modal off screen, with the answer if it asked for one. */
 function close(id: string, response?: number): void {
@@ -89,7 +93,7 @@ function Modal({ modal }: { readonly modal: OpenModal }) {
       );
     case "agent-rename":
       return (
-        <AgentRenameAlert
+        <AgentRenameSheet
           agentId={request.agentId}
           onDismiss={() => {
             close(id);
@@ -108,10 +112,49 @@ function Modal({ modal }: { readonly modal: OpenModal }) {
           }}
         />
       );
-    case "worktree-removal":
+    case "tab-picker":
       return (
-        <WorktreeRemovalAlert
-          request={request}
+        <TabPickerSheet
+          onDismiss={() => {
+            close(id);
+          }}
+        />
+      );
+    case "agent-actions":
+      return (
+        <AgentActionsSheet
+          agentId={request.agentId}
+          onDismiss={() => {
+            close(id);
+          }}
+        />
+      );
+    case "open-externally":
+      return (
+        <OpenExternallySheet
+          root={request.root}
+          onDismiss={() => {
+            close(id);
+          }}
+        />
+      );
+    case "worktree-close":
+      return (
+        <WorktreeCloseSheet
+          workspaceId={request.workspaceId}
+          label={request.label}
+          root={request.root}
+          branch={request.branch}
+          dirty={request.dirty}
+          onDismiss={() => {
+            close(id);
+          }}
+        />
+      );
+    case "chord-help":
+      return (
+        <ChordHelpSheet
+          rows={request.rows}
           onDismiss={() => {
             close(id);
           }}
@@ -119,7 +162,7 @@ function Modal({ modal }: { readonly modal: OpenModal }) {
       );
     case "close-confirmation":
       return (
-        <CloseConfirmationAlert
+        <CloseConfirmationSheet
           request={request}
           onDismiss={() => {
             close(id);

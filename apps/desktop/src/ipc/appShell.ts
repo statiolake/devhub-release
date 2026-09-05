@@ -322,6 +322,8 @@ export type CloseDiagnosticWire =
 	| "close_agents_unknown"
 	| "close_terminal_unknown"
 	| "close_editor_unknown"
+	| "close_editor_starting"
+	| "close_editor_unresponsive"
 	| "close_editor_vetoed"
 	| "cleanup_failed"
 	| "runtime_unavailable";
@@ -410,6 +412,12 @@ export interface WorkspaceWire {
 	readonly root: string;
 	readonly selectedPath: string;
 	readonly state: WorkspaceStateWire;
+	/**
+	 * The Agent last selected in this workspace, if it is still running.
+	 *
+	 * What `Cmd+Q Cmd+J` comes back to. See `AppModel.lastAgentIn`.
+	 */
+	readonly lastAgentId?: string;
 	/**
 	 * Why the workspace is not available, when it is not.
 	 *

@@ -139,11 +139,26 @@ export interface SettingsAgentActionWire {
 	readonly enabled: boolean;
 }
 
+/**
+ * The keyboard, as the Settings window reads and writes it.
+ *
+ * `chords` is the override table exactly as `settings.toml` holds it: a key
+ * string to a command id, with the empty string meaning "this key does
+ * nothing". Overrides and not the whole table, so the window never has to
+ * restate a chord DevHub ships — and a DevHub that adds a command does not find
+ * it deleted by a file this window saved before it existed.
+ */
+export interface SettingsKeybindingsWire {
+	readonly prefix: string;
+	readonly chords: Readonly<Record<string, string>>;
+}
+
 export interface SettingsConfigWire {
 	readonly version: number;
 	readonly general: SettingsGeneralWire;
 	readonly runtimes: SettingsRuntimeConfigWire;
 	readonly appearance: SettingsAppearanceWire;
+	readonly keybindings: SettingsKeybindingsWire;
 	readonly workspaceSources: readonly SettingsWorkspaceSourceWire[];
 	readonly agentProfiles: readonly SettingsAgentProfileWire[];
 	readonly agentActions: readonly SettingsAgentActionWire[];
@@ -291,6 +306,8 @@ export type SettingsDiagnosticCodeWire =
 	| "invalid_socket_name"
 	| "forbidden_tmux_argument"
 	| "invalid_appearance"
+	| "invalid_keybinding"
+	| "unknown_command"
 	| "invalid_font_family"
 	| "invalid_workspace_path"
 	| "invalid_workspace_depth"
@@ -306,23 +323,11 @@ export type SettingsDiagnosticCodeWire =
 	| "conflict"
 	| "serialization";
 
-/**
- * Which of the two settings files a problem is in.
- *
- * The fix differs by file: a broken `settings.local.toml` is fixed on this
- * machine, while a broken `settings.toml` is fixed in the dotfiles repository
- * it is usually a symlink into. A message that says only "the settings are
- * broken" sends a person to open the wrong one first.
- */
-export type SettingsScopeWire = "global" | "local";
-
-export const GLOBAL_SETTINGS_FILE_NAME = "settings.toml";
-export const LOCAL_SETTINGS_FILE_NAME = "settings.local.toml";
+/** The one file DevHub's settings live in, named for the messages about it. */
+export const SETTINGS_FILE_NAME = "settings.toml";
 
 export interface SettingsDiagnosticWire {
 	readonly code: SettingsDiagnosticCodeWire;
-	/** Absent when the problem is not about one file — a save is always local. */
-	readonly scope?: SettingsScopeWire;
 	readonly path?: string;
 	readonly line?: number;
 	readonly column?: number;
@@ -370,6 +375,7 @@ export type SettingsScopeKeyWire =
 	| "general"
 	| "runtimes"
 	| "appearance"
+	| "keybindings"
 	| "workspaceSources"
 	| "agentProfiles"
 	| "agentActions";
@@ -407,13 +413,11 @@ export interface SettingsApi {
 	getSnapshot(): Promise<SettingsSnapshot>;
 	save(request: SettingsSaveRequestWire): Promise<SettingsSnapshot>;
 	/**
-	 * Take this machine's word out for some part of the configuration.
+	 * Put some part of the configuration back to DevHub's defaults.
 	 *
 	 * The keys name properties of the configuration, and every screen says which
-	 * of them it owns. What comes back is what the shared file and DevHub's own
-	 * defaults have to say about them, which is not always the defaults — a
-	 * shared `settings.toml` is somebody's considered answer and resetting a
-	 * screen does not overrule it.
+	 * of them it owns. The defaults for those keys are written into
+	 * `settings.toml`; everything else the file says is kept.
 	 */
 	resetScope(request: SettingsResetRequestWire): Promise<SettingsSnapshot>;
 	reload(): Promise<SettingsSnapshot>;

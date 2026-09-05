@@ -86,6 +86,14 @@ export interface AppShellContextValue {
    * all. Without it git refuses such a removal, which is the check that makes
    * the unasked removals safe.
    */
+  /**
+   * Get rid of a workspace, whatever kind of workspace it is.
+   *
+   * The one path: a folder is closed, a worktree is deleted — silently when
+   * there is nothing in it to lose, and after the three-way question when there
+   * is. See `main/shell/appController.ts`.
+   */
+  readonly closeWorkspace: (workspaceId: string) => void;
   readonly removeWorktree: (
     workspaceId: string,
     force: boolean,
@@ -138,8 +146,16 @@ export interface AppShellContextValue {
     readonly purpose: ConfirmationPurposeWire;
     readonly agentId?: string;
   } | null;
-  readonly confirmationBusy: boolean;
-  readonly confirmPending: () => Promise<void>;
+  /**
+   * Answer the pending confirmation, and say whether it was carried out.
+   *
+   * `false` is a request main refused: the confirmation is still there, still
+   * retryable — main's one-shot operation was not consumed — and the caller is
+   * the only thing in a position to say so where the question was asked. A
+   * `void` here is how a close that quietly did not happen looked exactly like
+   * one that did.
+   */
+  readonly confirmPending: () => Promise<boolean>;
   readonly dismissCloseConfirmation: () => void;
   /** Take on a confirmation raised on another page, as if raised here. */
   readonly adoptConfirmation: (confirmation: {

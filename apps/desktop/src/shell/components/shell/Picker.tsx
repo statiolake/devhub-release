@@ -24,6 +24,39 @@
  * it — they refuse it on mousedown — and anything that manages to steal it is
  * taken back, because a picker that has stopped answering the keyboard and
  * cannot be clicked back into is a dead end with no way out but the mouse.
+ *
+ * # The rule
+ *
+ * **Every question that takes a choice among options, or one line of typing,
+ * is this control.** Not a control like this one — this one. A choice is a list
+ * of rows; a line of text is a list with the pinned row that means "what I
+ * typed"; and a confirmation is a list with as many rows as there are answers,
+ * with the safe one first, because Return takes the first row and the safe
+ * answer is the one Return should take. `WorktreeCloseSheet` is what that looks
+ * like with three of them: cancel, keep the folder, delete it;
+ * `CloseConfirmationSheet` and the socket change in Settings are what it looks
+ * like with two. There is no `Alert` any more — DevHub's own alert was deleted
+ * once the last three confirmations came here, because a rule with a spare
+ * control sitting beside it is a rule waiting to be broken by the next person
+ * in a hurry.
+ *
+ * The reason is not tidiness. Keys are muscle memory, and muscle memory does
+ * not know which sheet it is looking at — so a second control answering the
+ * same kind of question is a place where Return, Escape and Command-Return
+ * quietly mean something else, and the person finds out by losing something.
+ *
+ * **Multi-line text is the exception, and the only one.** A message to an agent
+ * is a paragraph, so Return has to insert a newline and Command-Return has to
+ * be what sends it — which is the opposite of what Return means here. That is a
+ * modal of its own — `InjectionReviewSheet`, the only one there is — and it says
+ * so by looking like an editor rather than a list.
+ *
+ * The other two things not drawn by this control are not questions at all, and
+ * so are not exceptions to a rule about questions: `ChordHelpSheet` is a
+ * reference one reads and closes, and `ViewScopedAlert` is a workbench's own
+ * dialog — VS Code's question about VS Code's unsaved editors, drawn inside
+ * that workbench's rectangle because it is about one editor rather than about
+ * DevHub, with the buttons and the default the workbench itself asked for.
  */
 
 import {
@@ -531,10 +564,14 @@ export function Picker({
             between a caption and the thing it captions, and would make the
             sheet's seams depend on whether a caller passed one. */}
         <footer className="picker-footer">
+          {/* A `div` and not a `p`: a note is whatever the caller has to say
+              about the question — a line of guidance, a refusal, the list of
+              what a close is about to take with it — and a paragraph cannot
+              legally contain a list. */}
           {note ? (
-            <p className="picker-note mac-caption" role="status">
+            <div className="picker-note mac-caption" role="status">
               {note}
-            </p>
+            </div>
           ) : null}
           <div className="picker-actions">
             {extraAction ? (

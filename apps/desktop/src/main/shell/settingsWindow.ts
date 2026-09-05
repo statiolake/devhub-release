@@ -161,6 +161,10 @@ function toWireConfig(config: Config): SettingsConfigWire {
 			terminalMargin: config.appearance.terminalMargin,
 			terminalTheme: config.appearance.terminalTheme,
 		},
+		keybindings: {
+			prefix: config.keybindings.prefix,
+			chords: { ...config.keybindings.chords },
+		},
 		workspaceSources: config.workspaceSources.map(toWireSource),
 		agentActions: config.agentActions.map((action) => ({
 			trigger: action.trigger,
@@ -275,6 +279,10 @@ function fromWireConfig(wire: SettingsConfigWire): Config {
 			terminalMargin: wire.appearance.terminalMargin,
 			terminalTheme: wire.appearance.terminalTheme,
 		},
+		keybindings: {
+			prefix: wire.keybindings.prefix,
+			chords: { ...wire.keybindings.chords },
+		},
 		workspaceSources: wire.workspaceSources.map(fromWireSource),
 		// The order is the order the window shows them in — the tree is where a
 		// person arranges these — so the position in this list is the `order`
@@ -338,7 +346,6 @@ async function buildSnapshot(): Promise<SettingsSnapshotWire> {
 			? {
 					code: diagnostic.code,
 					path: diagnostic.path,
-					scope: diagnostic.scope,
 					line: diagnostic.location?.line,
 					column: diagnostic.location?.column,
 				}
@@ -368,7 +375,6 @@ function settingsError(error: unknown): Error {
 			diagnostic: {
 				code: error.diagnostic.code,
 				path: error.diagnostic.path,
-				scope: error.diagnostic.scope,
 				line: error.diagnostic.location?.line,
 				column: error.diagnostic.location?.column,
 			},

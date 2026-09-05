@@ -29,6 +29,7 @@ import { UnloadReason } from "code-oss-dev/out/vs/platform/window/electron-main/
 import {
 	CHANNELS,
 	type AgentActionWire,
+	type ChordHelpRowWire,
 	type ContentRect,
 	type ContentSurfaceWire,
 	type IssueAssignment,
@@ -55,6 +56,7 @@ import {
 	uninstallExtensions,
 } from "../cli/extensionCommands.js";
 import { openFileInWorkbench } from "../cli/openFiles.js";
+import { WaitSelectionReturns } from "../cli/waitReturn.js";
 import type { ControlPosition } from "../cli/protocol.js";
 import { workspaceRootFor } from "../cli/resolve.js";
 import {
@@ -83,7 +85,8 @@ import {
 	type ProviderEvent,
 	type UserIntent,
 } from "../../model/intents.js";
-import { AppModel } from "../../model/appModel.js";
+import { closingDeletesWorktree } from "../../model/worktrees.js";
+import { AppModel, type NavigationSelection } from "../../model/appModel.js";
 import {
 	activeProfile,
 	DEFAULT_PROFILE,
@@ -128,7 +131,7 @@ import { editorElement, shellTitleFor } from "./shellTitle.js";
 import type { ShellPalette } from "../../ipc/palette.js";
 import type { WorkbenchView } from "./workbenchView.js";
 import { agents, inspectWorkspaceResources, terminals } from "./adapters.js";
-import { editorInspection } from "./editorInspection.js";
+import { editorInspection, editorRuntimeState } from "./editorInspection.js";
 import { wireTerminals, type TerminalWiring } from "./terminalWiring.js";
 import {
 	CancellationToken,
@@ -182,7 +185,14 @@ import { renderAgentAction } from "../../model/agentActions.js";
 import type { ConfiguredAgentAction } from "../../model/config.js";
 import { RepositoryStatusWatcher } from "./repositoryStatus.js";
 import { installMenu, refreshMenu } from "./menu.js";
-import { installKeyboard } from "./keyboard.js";
+import { installKeyboard, setChordLayout } from "./keyboard.js";
+import { describeChordKey } from "../../model/chordKeys.js";
+import {
+	COMMANDS,
+	defaultKeybindings,
+	keysForCommand,
+	resolveBindings,
+} from "../../model/commands.js";
 import {
 	openSettingsWindow,
 	publishSettingsSnapshot,
@@ -215,8 +225,23 @@ export class AppController {
 	private cursor = 0;
 	private draining = false;
 
+	/**
+	 * Where each `--wait` open came from, so closing it can go back there.
+	 * Empty except while a `devhub --wait` is in flight; see `waitReturn.ts`.
+	 */
+	private readonly waitReturns = new WaitSelectionReturns();
+
 	/** Folder path (or the scratch key) -> the `ICodeWindow` id of its view. */
 	private readonly viewsByFolder = new Map<string, number>();
+
+	/**
+	 * Workspaces whose workbench was asked to close and did not answer.
+	 *
+	 * The one piece of memory that makes a close terminate. See
+	 * `askEditorToClose`: the second time a person asks, an editor that never
+	 * answered the first time is closed rather than asked again.
+	 */
+	private readonly editorsThatDidNotAnswer = new Set<WorkspaceId>();
 	/** How many unasked-for deaths a folder's workbench gets before DevHub stops. */
 	private readonly editorRestarts = new Map<string, number>();
 	/** One in-flight workbench open per folder, shared by concurrent callers. */
@@ -542,29 +567,223 @@ export class AppController {
 	installChords(): void {
 		installKeyboard({
 			snapshot: () => this.snapshot(),
-			selectContext: (context) => {
-				this.dispatchOwn(intentFromWire({ type: "select_context", context }));
+			selectContext: (context, presentation) => {
+				this.dispatchOwn(
+					intentFromWire({
+						type: "select_context",
+						context,
+						...(presentation === "beside" ? { split: true } : {}),
+					}),
+				);
 			},
-			toggleIntegratedTerminal: () => {
-				this.toggleIntegratedTerminal();
+			swapSplitFocus: () => {
+				this.swapSplitFocus();
 			},
 			openWorkspacePicker: () => {
 				this.send(CHANNELS.menuCommand, "open_workspace_picker");
+			},
+			openTabPicker: () => {
+				shellWindow().modals.openModal({ kind: "tab-picker" });
 			},
 			openAgentPicker: (workspaceId) => {
 				// The same door the sidebar's `+` goes through: it asks main to
 				// open this modal, and this *is* main.
 				shellWindow().modals.openModal({ kind: "agent-picker", workspaceId });
 			},
+			openIssuePicker: () => {
+				shellWindow().modals.openModal({ kind: "issue-assignment" });
+			},
+			openAgentActions: (agentId) => {
+				shellWindow().modals.openModal({ kind: "agent-actions", agentId });
+			},
 			renameAgent: (agentId) => {
 				shellWindow().modals.openModal({ kind: "agent-rename", agentId });
 			},
+			closeAgent: (agentId) => {
+				this.requestCloseAgent(agentId);
+			},
 			closeWorkspace: (workspaceId) => {
-				this.requestCloseWorkspace(workspaceId);
+				this.closeWorkspaceOrWorktree(workspaceId);
+			},
+			openWorkspaceExternally: (workspaceId) => {
+				const workspace = this.coordinator.model.workspaces.find(
+					(candidate) => candidate.id === workspaceId,
+				);
+				if (!workspace) return;
+				shellWindow().modals.openModal({
+					kind: "open-externally",
+					workspaceId,
+					root: workspace.root,
+				});
+			},
+			refreshRepositories: () => {
+				this.repositoryStatus.look();
+			},
+			openChordHelp: () => {
+				shellWindow().modals.openModal({
+					kind: "chord-help",
+					rows: this.chordHelpRows(),
+				});
 			},
 			openSettings: () => {
 				openSettingsWindow();
 			},
+		});
+		this.applyChordLayout();
+	}
+
+	/**
+	 * Hand the chord layer the table the configuration says it should have.
+	 *
+	 * Called once at start and again on every configuration change, because the
+	 * file is already re-read when it changes and a keyboard that needed a
+	 * restart would be the one setting in DevHub that did.
+	 *
+	 * A `[keybindings]` table that would not validate never gets here: the store
+	 * refuses the whole file and keeps the last one that parsed, which is why
+	 * `resolveBindings` can skip a bad entry rather than having an opinion about
+	 * it.
+	 */
+	private applyChordLayout(): void {
+		const spec = this.config?.keybindings ?? defaultKeybindings();
+		const resolved = resolveBindings(spec);
+		setChordLayout({ prefix: resolved.prefix, table: resolved.bindings });
+	}
+
+	/**
+	 * Every chord there is, for the help overlay.
+	 *
+	 * Built from the registry and from the table actually in effect, so a person
+	 * who rebound a key reads their own keyboard rather than DevHub's shipped
+	 * one — and a command added later appears here without anybody remembering
+	 * to add it.
+	 */
+	private chordHelpRows(): readonly ChordHelpRowWire[] {
+		const spec = this.config?.keybindings ?? defaultKeybindings();
+		const { prefix, bindings } = resolveBindings(spec);
+		const armed = describeChordKey(prefix);
+		return COMMANDS.map((command) => ({
+			commandId: command.id,
+			label: command.label,
+			chords: keysForCommand(bindings, command.id).map(
+				(key) => `${armed} ${describeChordKey(key)}`,
+			),
+			...(command.needs === "nothing"
+				? {}
+				: {
+						needs:
+							command.needs === "agent"
+								? "with an Agent selected"
+								: "with a workspace selected",
+					}),
+		})).filter((row) => row.chords.length > 0);
+	}
+
+	/**
+	 * Side by side: move the keyboard between the editor and the Agent's pane.
+	 *
+	 * The one place in DevHub where "focused" is a question the selection does
+	 * not already answer, because in this arrangement both halves are selected
+	 * at once. It is kept here, in the window layer, rather than in the model:
+	 * which of two visible panes has the keyboard is not a fact about the
+	 * application's state, it is a fact about this window, and the model does
+	 * not have windows.
+	 *
+	 * The Agent's pane is drawn by the App Shell page and the workbench is a
+	 * native view, so the two halves are moved to differently: one is the
+	 * window's own focus rule, and the other is a message to the page (see
+	 * `shell/focusHome.ts`, which is the page's half of that rule).
+	 */
+	private splitFocusOnAgent = false;
+
+	private swapSplitFocus(): void {
+		this.splitFocusOnAgent = !this.splitFocusOnAgent;
+		if (this.splitFocusOnAgent) {
+			this.send(CHANNELS.menuCommand, "focus_agent_pane");
+			return;
+		}
+		shellWindow().focusSurface();
+	}
+
+	/**
+	 * Stop an Agent, asking first, exactly as its own row does.
+	 *
+	 * The row dispatches `stop_agent` and draws the confirmation the model asks
+	 * for; a chord cannot draw anything, so it opens the same confirmation on
+	 * the modal layer with the same token. One question, one wording, one
+	 * `confirm_stop_agent` — the chord is another way to press the row's button
+	 * and not a second way to stop an Agent.
+	 */
+	private requestCloseAgent(agentId: string): void {
+		void this.dispatchFromPage({ type: "stop_agent", agentId })
+			.then((outcome) => {
+				if (outcome.kind !== "confirmation_required") return;
+				shellWindow().modals.openModal({
+					kind: "close-confirmation",
+					confirmationId: outcome.confirmationId,
+					purpose: outcome.purpose,
+					agentId,
+				});
+			})
+			.catch((error: unknown) => {
+				this.publishError(errorWire(error));
+			});
+	}
+
+	/**
+	 * Getting rid of a workspace, whatever kind of workspace it is.
+	 *
+	 * **One path**, and this is it: the `Cmd+Q Shift+W` chord, `Cmd+Q X` on a
+	 * workspace row, and the sidebar's own close button all arrive here, because
+	 * "close this" has to mean one thing. It used to mean two — the sidebar had
+	 * a close button and a separate trash button, and the chord only knew about
+	 * the first — so whether a worktree survived depended on which control you
+	 * happened to press.
+	 *
+	 * A worktree is a folder git made so that work could happen somewhere.
+	 * Closing the workspace and leaving the folder behind is how a machine fills
+	 * up with checkouts nobody can account for, so closing a worktree deletes
+	 * it. What is *asked* is decided by whether there is anything in it to lose:
+	 *
+	 * - Not a worktree: the ordinary close, unchanged.
+	 * - A clean worktree: removed without a question. git can rebuild it in a
+	 *   second, and a question whose answer is always yes is what teaches people
+	 *   to dismiss the ones that matter. Not `--force`, so if DevHub's "clean"
+	 *   was a stale poll git refuses and nothing has happened.
+	 * - A dirty worktree, or one DevHub could not read: the three-way question.
+	 *   Not knowing is not clean, and the question is the safe branch.
+	 */
+	private closeWorkspaceOrWorktree(workspaceId: string): void {
+		const workspace = this.coordinator.model.workspaces.find(
+			(candidate) => candidate.id === workspaceId,
+		);
+		if (!workspace) return;
+		const repository = this.lastRepositoryStatus.workspaces.find(
+			(entry) => entry.workspaceId === workspaceId,
+		);
+		// The same predicate the sidebar's button reads to decide what to call
+		// itself, so the label and the act cannot disagree.
+		if (!closingDeletesWorktree(repository, workspace.root)) {
+			this.requestCloseWorkspace(workspaceId);
+			return;
+		}
+		if (repository?.dirty === false) {
+			void this.removeWorktree(workspaceId, false).catch((error: unknown) => {
+				this.publishError(errorWire(error));
+			});
+			return;
+		}
+		shellWindow().modals.openModal({
+			kind: "worktree-close",
+			workspaceId,
+			label:
+				this.snapshot()?.workspaces.find((one) => one.id === workspaceId)
+					?.label ?? workspace.root,
+			root: workspace.root,
+			...(repository?.branch === undefined
+				? {}
+				: { branch: repository.branch }),
+			...(repository?.dirty === undefined ? {} : { dirty: repository.dirty }),
 		});
 	}
 
@@ -576,10 +795,20 @@ export class AppController {
 	 * surface the way every other unwatched failure does.
 	 */
 	private requestCloseWorkspace(workspaceId: string): void {
-		void this.dispatchFromPage({
-			type: "request_close_workspace",
-			workspaceId,
-		}).catch((error: unknown) => {
+		// A close that failed is retried by asking for the same thing again —
+		// the same rule the Sidebar's one close button follows. Sending a fresh
+		// `request_close_workspace` for a workspace in `closing-failed` is
+		// refused by the model, so the menu item and the chord used to be the
+		// two ways of closing a workspace that stopped working the moment a
+		// close went wrong.
+		const failed =
+			this.coordinator.model.workspace(parseWorkspaceId(workspaceId))?.state
+				.kind === "closing-failed";
+		void this.dispatchFromPage(
+			failed
+				? { type: "retry_close_workspace", workspaceId }
+				: { type: "request_close_workspace", workspaceId },
+		).catch((error: unknown) => {
 			this.publishError(errorWire(error));
 		});
 	}
@@ -1583,38 +1812,45 @@ export class AppController {
 	): Promise<ResourceInspection> {
 		const workspace = this.coordinator.model.workspace(workspaceId);
 		const state = workspace?.state;
-		const facts = {
-			editorAgreedToClose:
-				state !== undefined &&
-				(state.kind === "closing" || state.kind === "closing-failed") &&
-				state.progress.editorClosed,
-			hasView:
-				workspace !== undefined && this.viewsByFolder.has(workspace.root),
-			workbenchIsRunning: false,
-			documentEdited: false,
-		};
-		if (!facts.hasView || facts.editorAgreedToClose) {
-			return editorInspection(facts);
+		const editorAgreedToClose =
+			state !== undefined &&
+			(state.kind === "closing" || state.kind === "closing-failed") &&
+			state.progress.editorClosed;
+		if (editorAgreedToClose || workspace === undefined) {
+			return editorInspection({
+				editorAgreedToClose,
+				runtime: "absent",
+				documentEdited: false,
+			});
 		}
-		const viewId = this.viewsByFolder.get(workspace?.root ?? "");
-		const codeWindow = (await this.services())
+		const codeWindow = await this.editorWindowFor(workspace.root);
+		return editorInspection({
+			editorAgreedToClose,
+			runtime: editorRuntimeState(codeWindow),
+			documentEdited: codeWindow?.isDocumentEdited() === true,
+		});
+	}
+
+	/**
+	 * The `CodeWindow` bound to a folder, or nothing when there is no workbench
+	 * for it any more.
+	 *
+	 * The binding in `viewsByFolder` outlives the view it names: a workbench
+	 * that VS Code closed, or whose view DevHub destroyed, leaves its id
+	 * behind. So "there is an entry in the map" is not "there is a workbench",
+	 * and asking the window service is the only answer worth having. Reading
+	 * the map alone is what used to make a workspace with no editor at all
+	 * report that its editor was not running.
+	 */
+	private async editorWindowFor(
+		folder: string,
+	): Promise<ICodeWindow | undefined> {
+		const viewId = this.viewsByFolder.get(folder);
+		if (viewId === undefined) return undefined;
+		return (await this.services())
 			.windows()
 			.getWindows()
 			.find((candidate) => candidate.id === viewId);
-		const contents = codeWindow?.win?.webContents;
-		return editorInspection({
-			...facts,
-			// `isReady` is the workbench's own handshake: it is true from the
-			// moment the workbench signalled it had come up, and false again
-			// while it navigates. Crashed or destroyed contents cannot answer
-			// either, whatever the handshake last said.
-			workbenchIsRunning:
-				codeWindow?.isReady === true &&
-				contents !== undefined &&
-				!contents.isDestroyed() &&
-				!contents.isCrashed(),
-			documentEdited: codeWindow?.isDocumentEdited() === true,
-		});
 	}
 
 	private async launchAgent(
@@ -2145,21 +2381,38 @@ export class AppController {
 	 * a workspace, and it goes when the workspace does (`syncEditorViews`). A
 	 * step that destroyed it early is how a close that failed later left a
 	 * workspace in the sidebar with a white pane beside it.
+	 *
+	 * Asking is not always possible, and a close that cannot ask still has to
+	 * end. A workbench that is `absent` or `gone` holds nothing anybody could
+	 * save, so the step is already true. A workbench that has not answered
+	 * before — it never came up, or the unload ran out of time — is closed
+	 * without asking the *second* time the person asks for the close, because
+	 * a workbench that does not process IPC cannot save anything either and a
+	 * close that repeats the same unanswered question forever is a workspace
+	 * nobody can get rid of. A *veto* is an answer, so it never lands here:
+	 * asking again re-runs VS Code's own save prompt, which is the right thing
+	 * for work that can still be saved.
 	 */
 	private async askEditorToClose(workspaceId: WorkspaceId): Promise<boolean> {
 		const root = this.coordinator.model.workspace(workspaceId)?.root;
 		if (root === undefined) return true;
-		const viewId = this.viewsByFolder.get(root);
-		if (viewId === undefined) return true;
 		const services = await this.services();
-		const codeWindow = services
-			.windows()
-			.getWindows()
-			.find((candidate) => candidate.id === viewId);
-		if (!codeWindow) return true;
+		const codeWindow = await this.editorWindowFor(root);
+		const runtime = editorRuntimeState(codeWindow);
+		if (!codeWindow || runtime === "absent" || runtime === "gone") return true;
+		if (this.editorsThatDidNotAnswer.has(workspaceId)) {
+			this.editorsThatDidNotAnswer.delete(workspaceId);
+			return true;
+		}
+		// Marked *before* the ask, and cleared by the answer. An unload that
+		// never resolves leaves the mark behind, which is exactly the state the
+		// next close reads to stop asking.
+		this.editorsThatDidNotAnswer.add(workspaceId);
+		if (runtime === "starting") return false;
 		const vetoed = await services
 			.lifecycle()
 			.unload(codeWindow, UnloadReason.CLOSE);
+		this.editorsThatDidNotAnswer.delete(workspaceId);
 		return !vetoed;
 	}
 
@@ -2406,6 +2659,9 @@ export class AppController {
 		position: ControlPosition | undefined,
 		waitMarkerPath: string | undefined,
 	): Promise<string> {
+		// Taken before anything is selected: this is the "before" a `--wait`
+		// goes back to when its editor is closed.
+		const before = this.coordinator.model.selection;
 		const target = await canonicalise(path);
 		if (target.isDirectory) {
 			if (position) {
@@ -2438,6 +2694,7 @@ export class AppController {
 				position,
 				waitMarkerPath,
 			);
+			this.rememberWaitReturn(waitMarkerPath, before);
 			this.bringToFront();
 			return `${target.path}${at(position)} is open in the Scratch editor: no open workspace contains it.`;
 		}
@@ -2460,8 +2717,81 @@ export class AppController {
 			position,
 			waitMarkerPath,
 		);
+		this.rememberWaitReturn(waitMarkerPath, before);
 		this.bringToFront();
 		return `${target.path}${at(position)} is open in the workspace at ${root}.`;
+	}
+
+	/**
+	 * Record where a `--wait` open came from, and where it landed.
+	 *
+	 * Only for `--wait`: an open without one is not a modal session, and a
+	 * person who ran plain `devhub <file>` asked to be where the file is and to
+	 * stay there. The landing selection is read here, after the open, because
+	 * it is what the pop is checked against — see `waitReturn.ts`.
+	 */
+	private rememberWaitReturn(
+		waitMarkerPath: string | undefined,
+		before: NavigationSelection,
+	): void {
+		if (waitMarkerPath === undefined) return;
+		this.waitReturns.push(
+			waitMarkerPath,
+			before,
+			this.coordinator.model.selection,
+		);
+	}
+
+	/**
+	 * The CLI says a `--wait` is over: go back to where its open came from.
+	 *
+	 * The rules are in `waitReturn.ts`; what is left here is the one thing the
+	 * model has to answer — whether the workspace or Agent being returned to
+	 * still exists. When it does not, nothing is restored, because the model
+	 * already moved the selection by its own rule when the thing went away.
+	 *
+	 * Restoring is the same select-and-reveal an open does, so the keyboard
+	 * lands where it lands for every other selection change (`reveal` ->
+	 * `focusSurface`). DevHub is deliberately *not* brought to the front: the
+	 * editor was closed by somebody already looking at it.
+	 */
+	waitEndedFromCli(waitMarkerPath: string): Promise<string> {
+		return asSentence(() => this.doWaitEnded(waitMarkerPath));
+	}
+
+	private async doWaitEnded(waitMarkerPath: string): Promise<string> {
+		const back = this.waitReturns.take(
+			waitMarkerPath,
+			this.coordinator.model.selection,
+		);
+		if (back === undefined) {
+			return "The wait is over; DevHub stayed where it was.";
+		}
+		if (!this.contextStillExists(back)) {
+			return "The wait is over; what was selected before it is gone.";
+		}
+		await this.dispatchAwaiting({
+			type: "select_context",
+			context: back.context,
+			presentation: back.presentation,
+		});
+		await this.syncEditorView();
+		return "The wait is over; DevHub is back where it was.";
+	}
+
+	private contextStillExists(selection: NavigationSelection): boolean {
+		const context = selection.context;
+		if (context.kind === "workspace") {
+			return (
+				this.coordinator.model.workspaces.some(
+					(workspace) => workspace.id === context.workspaceId,
+				) === true
+			);
+		}
+		if (context.kind === "agent") {
+			return this.coordinator.model.agent(context.agentId) !== undefined;
+		}
+		return true;
 	}
 
 	/**
@@ -2620,6 +2950,7 @@ export class AppController {
 		this.stopWatchingConfig = this.configStore.watch(2000, (outcome) => {
 			if ("kind" in outcome && outcome.kind === "applied") {
 				this.config = outcome.loaded.config;
+				this.applyChordLayout();
 				this.publishAppearance();
 				this.publishProfiles();
 				this.publishActions();
@@ -2642,6 +2973,7 @@ export class AppController {
 
 	adoptConfig(config: Config): void {
 		this.config = config;
+		this.applyChordLayout();
 		// Before the pages are told, because this one is not a message to a page:
 		// it changes what the OS appearance is for the whole process, and every
 		// workbench and the shell's own chrome follow from that.
@@ -3019,6 +3351,12 @@ export class AppController {
 				}
 			},
 		);
+		handle(CHANNELS.closeWorkspace, (_event, workspaceId: string) => {
+			// The one path — see `closeWorkspaceOrWorktree`. It answers nothing
+			// because what happens next may be a question on the modal layer, and
+			// the projection is what says how it ended.
+			this.closeWorkspaceOrWorktree(workspaceId);
+		});
 		handle(
 			CHANNELS.removeWorktree,
 			async (_event, workspaceId: string, force: boolean) => {
@@ -3224,10 +3562,19 @@ export async function createAppController(
 			);
 		}
 		config = applied.config;
-	} catch {
+		const migration = configStore.lastMigration();
+		if (migration.kind === "migrated") {
+			console.log(
+				`[devhub] settings: folded ${migration.from} into settings.toml and kept the old file as ${migration.to}`,
+			);
+		}
+	} catch (error) {
 		// A config that will not parse is not a reason not to start: the shell
 		// comes up, and the failure is reported to the page and the Settings
-		// window rather than taking the app down.
+		// window (`configStore.lastDiagnostic()`) rather than taking the app
+		// down. Said here too, because a person who cannot open Settings still
+		// has the log.
+		console.error("[devhub] settings could not be read:", error);
 		config = undefined;
 	}
 
