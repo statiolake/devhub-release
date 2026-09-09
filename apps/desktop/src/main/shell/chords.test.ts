@@ -7,6 +7,17 @@ import {
 	resolveChord,
 	type KeyStroke,
 } from "./chords.js";
+import { AppModel } from "../../model/appModel.js";
+import {
+	AgentProfile,
+	agentId,
+	agentProfileId,
+	displayPath,
+	Workspace,
+	workspaceId,
+	workspaceRoot,
+} from "../../model/domain.js";
+import { snapshotWire } from "../../model/wire.js";
 import type {
 	AgentWire,
 	AppSnapshotWire,
@@ -15,7 +26,12 @@ import type {
 	WorkspaceWire,
 } from "../../ipc/appShell.js";
 
-function agent(id: string, workspaceId: string, ordinal: number): AgentWire {
+function agent(
+	id: string,
+	workspaceId: string,
+	ordinal: number,
+	extra: Partial<AgentWire> = {},
+): AgentWire {
 	return {
 		activity: undefined,
 		injection: {
@@ -30,18 +46,30 @@ function agent(id: string, workspaceId: string, ordinal: number): AgentWire {
 		profileId: "profile",
 		runtimeHealth: "healthy",
 		status: "idle",
-		unread: false,
+		unread: undefined,
 		workspaceId,
+		...extra,
 	};
 }
 
+/**
+ * `"a1"` for an Agent that has been read, `"a1!"` for one that is unread.
+ *
+ * The mark is in the name so that a test's expectation reads as the ring it is
+ * walking — `["a1!", "b1", "b2!"]` is the whole fixture — rather than as a
+ * second list of ids somewhere else that has to be kept in step with it.
+ */
 function workspace(
 	id: string,
 	agentIds: readonly string[],
 	extra: Partial<WorkspaceWire> = {},
 ): WorkspaceWire {
 	return {
-		agents: agentIds.map((agentId, index) => agent(agentId, id, index)),
+		agents: agentIds.map((written, index) =>
+			written.endsWith("!")
+				? agent(written.slice(0, -1), id, index, { unread: "idle" })
+				: agent(written, id, index),
+		),
 		canCreateAgent: true,
 		id,
 		label: id,
@@ -191,6 +219,91 @@ describe("the Agent cycle", () => {
 	});
 });
 
+/**
+ * `}` is `]` with the list narrowed, and that is the whole of it.
+ *
+ * The same ring in the same order from the same place — so these expectations
+ * are written against the ring the all-Agents cycle walks, and only the stops
+ * differ.
+ */
+describe("the unread Agent cycle", () => {
+	// The ring, in order: a1, a2 (unread), b1 (unread), b2.
+	const mixedOne = workspace("one", ["a1", "a2!"]);
+	const mixedTwo = workspace("two", ["b1!", "b2"]);
+	const mixed = [mixedOne, mixedTwo];
+
+	function from(agentId: string, commandId: CommandId) {
+		return run(
+			commandId,
+			snapshotOf({ workspaces: mixed, context: { kind: "agent", agentId } }),
+		);
+	}
+
+	it("skips the Agents that have been read, in sidebar order", () => {
+		expect(from("a1", "next_unread_agent")).toEqual(
+			selects({ kind: "agent", agentId: "a2" }),
+		);
+		expect(from("a2", "next_unread_agent")).toEqual(
+			selects({ kind: "agent", agentId: "b1" }),
+		);
+		expect(from("b2", "previous_unread_agent")).toEqual(
+			selects({ kind: "agent", agentId: "b1" }),
+		);
+	});
+
+	it("wraps around the whole ring, crossing workspaces", () => {
+		expect(from("b1", "next_unread_agent")).toEqual(
+			selects({ kind: "agent", agentId: "a2" }),
+		);
+		expect(from("a1", "previous_unread_agent")).toEqual(
+			selects({ kind: "agent", agentId: "b1" }),
+		);
+	});
+
+	it("starts at the top from a row that is not an Agent", () => {
+		const snapshot = snapshotOf({ workspaces: mixed });
+		expect(run("next_unread_agent", snapshot)).toEqual(
+			selects({ kind: "agent", agentId: "a2" }),
+		);
+		expect(run("previous_unread_agent", snapshot)).toEqual(
+			selects({ kind: "agent", agentId: "b1" }),
+		);
+		expect(
+			run(
+				"next_unread_agent",
+				snapshotOf({
+					workspaces: mixed,
+					context: { kind: "workspace", workspaceId: "two" },
+				}),
+			),
+		).toEqual(selects({ kind: "agent", agentId: "a2" }));
+	});
+
+	it("is a no-op with nothing unread, and with no Agents at all", () => {
+		const read = snapshotOf({
+			workspaces: [one, two],
+			context: { kind: "agent", agentId: "a1" },
+		});
+		expect(run("next_unread_agent", read)).toBeUndefined();
+		expect(run("previous_unread_agent", read)).toBeUndefined();
+		expect(
+			run("next_unread_agent", snapshotOf({ workspaces: [empty] })),
+		).toBeUndefined();
+	});
+
+	it("leaves the unnarrowed cycle alone", () => {
+		expect(from("a1", "next_agent")).toEqual(
+			selects({ kind: "agent", agentId: "a2" }),
+		);
+		expect(from("a2", "next_agent")).toEqual(
+			selects({ kind: "agent", agentId: "b1" }),
+		);
+		expect(from("b1", "previous_agent")).toEqual(
+			selects({ kind: "agent", agentId: "a2" }),
+		);
+	});
+});
+
 describe("the tab cycle", () => {
 	const snapshot = snapshotOf({ workspaces: [one, two] });
 
@@ -268,14 +381,29 @@ describe("the two halves of a workspace", () => {
 		});
 	});
 
-	it("does nothing from a workspace that has never had one open", () => {
-		// Falling back to the first Agent would make one chord mean two things.
+	it("goes to the first Agent from a workspace that has never had one open", () => {
 		expect(
 			run(
 				"toggle_workspace_agent",
 				snapshotOf({
 					workspaces: [two],
 					context: { kind: "workspace", workspaceId: "two" },
+				}),
+			),
+		).toEqual({
+			kind: "select-context",
+			context: { kind: "agent", agentId: "b1" },
+			presentation: "full",
+		});
+	});
+
+	it("does nothing from a workspace with no Agents at all", () => {
+		expect(
+			run(
+				"toggle_workspace_agent",
+				snapshotOf({
+					workspaces: [workspace("empty", [])],
+					context: { kind: "workspace", workspaceId: "empty" },
 				}),
 			),
 		).toBeUndefined();
@@ -509,16 +637,165 @@ describe("the default table", () => {
 
 	it("gives the three cycles three different keys", () => {
 		expect(press("N", "KeyN", { shift: true })).toBe("next_workspace");
-		expect(press("}", "BracketRight", { shift: true })).toBe("next_agent");
+		expect(press("]", "BracketRight")).toBe("next_agent");
 		expect(press("n", "KeyN", { command: true })).toBe("next_tab");
+	});
+
+	it("puts the unread narrowing on Shift, over the same brackets", () => {
+		expect(press("}", "BracketRight", { shift: true })).toBe(
+			"next_unread_agent",
+		);
+		expect(press("{", "BracketLeft", { shift: true })).toBe(
+			"previous_unread_agent",
+		);
+	});
+
+	it("reaches the Agent cycle with Command held as well", () => {
+		// A second key onto one command, not a second command: `Cmd+]` is its own
+		// stroke, and the bare `]` still means the same thing.
+		expect(press("]", "BracketRight", { command: true })).toBe("next_agent");
+		expect(press("[", "BracketLeft", { command: true })).toBe("previous_agent");
+		expect(press("[", "BracketLeft")).toBe("previous_agent");
 	});
 
 	it("matches the character, so a JIS keyboard reaches the same commands", () => {
 		// The same two characters, from the keys a JIS keyboard makes them with.
-		expect(press("{", "BracketRight", { shift: true })).toBe("previous_agent");
-		expect(press("}", "Backslash", { shift: true })).toBe("next_agent");
+		expect(press("{", "BracketRight", { shift: true })).toBe(
+			"previous_unread_agent",
+		);
+		expect(press("}", "Backslash", { shift: true })).toBe("next_unread_agent");
+		expect(press("[", "BracketRight")).toBe("previous_agent");
+		expect(press("]", "Backslash")).toBe("next_agent");
 		// And the key a US keyboard would have read as `{` is `@` there, which
 		// is no chord at all rather than the wrong one.
 		expect(press("@", "BracketLeft", { shift: true })).toBeUndefined();
+	});
+});
+
+/**
+ * The list on screen and the list the chords walk are the same list.
+ *
+ * The bug this covers: the sidebar grouped worktrees under their repository
+ * and sorted the groups by name, while every cycle walked the order folders
+ * happened to be opened in. Three presses of `Cmd+Q Cmd+N` landed nowhere near
+ * the third row. The order lives in the projection now, so this builds a real
+ * model, projects it the way main does, and checks that stepping the ring
+ * visits exactly the rows the sidebar draws, in that order.
+ */
+describe("the order every cycle walks", () => {
+	const codex = AgentProfile.create(
+		agentProfileId("codex"),
+		"Codex",
+		"codex",
+		"codex",
+	);
+	const id = (last: string) =>
+		workspaceId(`550e8400-e29b-41d4-a716-446655${last}`);
+	const agentOf = (last: string) =>
+		agentId(`550e8400-e29b-41d4-a716-446655${last}`);
+
+	// Opened in an order nobody would choose to read them in: a worktree before
+	// its repository, an unrelated repository in between, and a workspace with
+	// no Agents in it at all.
+	const ZEBRA_WT = id("4000a1");
+	const ALPHA = id("4000a2");
+	const ZEBRA = id("4000a3");
+	const MIDDLE = id("4000a4");
+
+	function projected() {
+		const model = new AppModel();
+		for (const [workspace, path] of [
+			[ZEBRA_WT, "/src/zebra_topic"],
+			[ALPHA, "/src/alpha"],
+			[ZEBRA, "/src/zebra"],
+			[MIDDLE, "/src/middle"],
+		] as const) {
+			model.addWorkspace(
+				new Workspace(workspace, workspaceRoot(path), displayPath(path)),
+			);
+		}
+		model.addAgent(ZEBRA, agentOf("4000b1"), codex);
+		model.addAgent(ZEBRA_WT, agentOf("4000b2"), codex);
+		model.addAgent(ALPHA, agentOf("4000b3"), codex);
+		// MIDDLE deliberately has none: a workspace with no Agents is still a row.
+		const repositories = new Map<string, string>([
+			[ZEBRA, "/src/zebra"],
+			[ZEBRA_WT, "/src/zebra"],
+			[ALPHA, "/src/alpha"],
+		]);
+		return snapshotWire(model.snapshot(), "ready", (workspace) =>
+			repositories.get(workspaceId(workspace)),
+		);
+	}
+
+	/** The rows the sidebar draws, top to bottom: it renders this array. */
+	function sidebarRows(
+		snapshot: AppSnapshotWire,
+	): readonly NavigationContext[] {
+		return [
+			{ kind: "global" },
+			...snapshot.workspaces.flatMap((workspace): NavigationContext[] => [
+				{ kind: "workspace", workspaceId: workspace.id },
+				...workspace.agents.map(
+					(one): NavigationContext => ({ kind: "agent", agentId: one.id }),
+				),
+			]),
+		];
+	}
+
+	it("groups worktrees under their repository, by name", () => {
+		expect(projected().workspaces.map((workspace) => workspace.label)).toEqual([
+			"alpha",
+			"middle",
+			"zebra",
+			"zebra_topic",
+		]);
+	});
+
+	it("steps `next_tab` through the rows the sidebar draws", () => {
+		const snapshot = projected();
+		const rows = sidebarRows(snapshot);
+		const visited: NavigationContext[] = [];
+		let context: NavigationContext = { kind: "global" };
+		for (let step = 0; step < rows.length; step += 1) {
+			const effect = run("next_tab", {
+				...snapshot,
+				selection: { context, presentation: "full" },
+			});
+			expect(effect?.kind).toBe("select-context");
+			context =
+				effect?.kind === "select-context" ? effect.context : { kind: "global" };
+			visited.push(context);
+		}
+		// Round the ring once, ending back where it started.
+		expect(visited).toEqual([...rows.slice(1), rows[0]]);
+	});
+
+	it("steps `next_agent` through the Agents in the same order", () => {
+		const snapshot = projected();
+		const agents = sidebarRows(snapshot).filter((row) => row.kind === "agent");
+		const visited: NavigationContext[] = [];
+		let context: NavigationContext = { kind: "global" };
+		for (let step = 0; step < agents.length; step += 1) {
+			const effect = run("next_agent", {
+				...snapshot,
+				selection: { context, presentation: "full" },
+			});
+			context =
+				effect?.kind === "select-context" ? effect.context : { kind: "global" };
+			visited.push(context);
+		}
+		expect(visited).toEqual(agents);
+	});
+
+	it("names the rows a digit selects in the same order", () => {
+		const snapshot = projected();
+		expect(run("select_entry_2", snapshot)).toEqual(
+			selects({ kind: "workspace", workspaceId: ALPHA }),
+		);
+		// The workspace with no Agents is still an entry, and still visited.
+		expect(run("select_entry_3", snapshot)).toEqual(
+			selects({ kind: "workspace", workspaceId: MIDDLE }),
+		);
 	});
 });

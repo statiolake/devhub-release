@@ -47,6 +47,7 @@ import {
   type AgentControlState,
   type AgentProfileKind,
   type AgentStatus,
+  type UnreadReason,
   type RuntimeHealth,
 } from "./domain.js";
 import {
@@ -242,7 +243,15 @@ export interface AgentStateRecord {
   ordinal: number;
   temporary_name?: string;
   status: AgentStatus;
-  unread?: boolean;
+  /**
+   * Why this Agent is owed a look, or absent if it has been read.
+   *
+   * DevHub used to write `true` here, when entering `waiting` was the only way
+   * to become unread. A file from that DevHub loads as `"waiting"` — the
+   * reason it would have had — so an old state file comes back saying what it
+   * meant, rather than losing the mark or inventing a reason for it.
+   */
+  unread?: UnreadReason | boolean;
   runtime_health: RuntimeHealth;
   control_state: PersistedAgentControlState;
   /** An adapter's own identity for this Agent. Opaque and never interpreted. */
@@ -267,6 +276,17 @@ export interface WorkspaceStateRecord {
    * read and not validated, so it is ignored on load and simply absent from
    * the next file written — no migration, because there is nothing to carry.
    */
+  /**
+   * The Agent this workspace was last selected in, if any.
+   *
+   * What `Cmd+Q Cmd+J` comes back to. It is written down because "the Agent I
+   * was in here" is a fact about the person, and a restart is exactly when
+   * they most want it back. An id whose Agent did not come back is dropped on
+   * the first read (`AppModel.lastAgentIn`), and a file from an older DevHub
+   * has no key here and loads as "none remembered" — the chord then opens the
+   * workspace's first Agent, which is its rule with nothing remembered.
+   */
+  last_agent_id?: string;
   lifecycle: WorkspaceLifecycleRecord;
   agents: AgentStateRecord[];
 }
@@ -419,6 +439,16 @@ function normalizePathString(value: string): string {
   return `/${parts.join("/")}`;
 }
 
+/** See `AgentStateRecord.unread`: `true` is the old spelling of "waiting". */
+function unreadFrom(
+  value: UnreadReason | boolean | undefined,
+): UnreadReason | undefined {
+  if (value === undefined || value === false) {
+    return undefined;
+  }
+  return value === true ? "waiting" : value;
+}
+
 function validateAgentRecord(record: AgentStateRecord): void {
   validateUuid(record.agent_id);
   validateUuid(record.workspace_id);
@@ -517,6 +547,9 @@ function validateWorkspaceRecord(record: WorkspaceStateRecord): void {
   validateAbsolutePath(record.canonical_path);
   if (record.repository_id !== undefined) {
     validateUuid(record.repository_id);
+  }
+  if (record.last_agent_id !== undefined) {
+    validateUuid(record.last_agent_id);
   }
   const ids = new Set<string>();
   for (const agent of record.agents) {
@@ -904,10 +937,18 @@ export function hydrateModel(
           ordinal: agentRecord.ordinal,
           temporaryName: agentRecord.temporary_name,
           status,
-          unread: agentRecord.unread === true,
+          unread: unreadFrom(agentRecord.unread),
           runtimeHealth,
           controlState: controlStateFrom(agentRecord.control_state),
         });
+      } catch {
+        return fail("STATE_INVALID");
+      }
+    }
+
+    if (record.last_agent_id !== undefined) {
+      try {
+        model.restoreLastAgent(id, parseAgentId(record.last_agent_id));
       } catch {
         return fail("STATE_INVALID");
       }
@@ -1023,6 +1064,7 @@ export function stateFromSnapshot(
       selected_path: workspace.selectedPath,
       canonical_path: workspace.root,
       repository_id: workspace.repositoryId,
+      last_agent_id: workspace.lastAgentId,
       lifecycle: lifecycleFrom(workspace.state),
       agents: workspace.agents.map((agent) => ({
         agent_id: agent.id,
