@@ -19,6 +19,8 @@ import { access, realpath, stat } from "node:fs/promises";
 import { homedir } from "node:os";
 import { join } from "node:path";
 import vscodeProduct from "code-oss-dev/out/vs/platform/product/common/product.js";
+import { activityCounters } from "../diagnostics/counters.js";
+import { metricsReport } from "../diagnostics/metrics.js";
 import { electron } from "../electron.js";
 import { URI } from "code-oss-dev/out/vs/base/common/uri.js";
 import { CancellationToken as VSCancellationToken } from "code-oss-dev/out/vs/base/common/cancellation.js";
@@ -32,6 +34,7 @@ import {
 	type ChordHelpRowWire,
 	type ContentRect,
 	type ContentSurfaceWire,
+	type AssignmentBranchWire,
 	type IssueAssignment,
 	type ModalRequest,
 	type RepositoryStatusWire,
@@ -169,18 +172,28 @@ import {
 } from "./projects.js";
 import {
 	ensureWorktree,
+	fetchBranchFrom,
+	findBranch,
+	refreshOrigin,
+	remoteForRepository,
 	removeWorktree,
 	listBranches,
 	workspaceFailure,
+	worktreeForBranch,
 	type GitCommand,
 } from "./git.js";
 import { findClones } from "./issues.js";
 import {
 	readGitHubLogin,
 	readGitHubToken,
+	readIssueLinkedBranch,
 	readPullRequestHead,
 } from "./github.js";
-import { gitHubItemUrl, parseGitHubItemUrl } from "../../model/github.js";
+import {
+	gitHubItemUrl,
+	issueNumberFromBranch,
+	parseGitHubItemUrl,
+} from "../../model/github.js";
 import type { GitHubItem } from "../../model/github.js";
 import { renderAgentAction } from "../../model/agentActions.js";
 import type { ConfiguredAgentAction } from "../../model/config.js";
@@ -193,6 +206,7 @@ import {
 	defaultKeybindings,
 	keysForCommand,
 	resolveBindings,
+	type CommandNeeds,
 } from "../../model/commands.js";
 import {
 	openSettingsWindow,
@@ -207,6 +221,20 @@ const SCRATCH_EDITOR = "";
 /** How long the page waits for a deferred operation before it is a failure. */
 const OPERATION_TIMEOUT_MS = 60_000;
 
+/**
+ * What the help overlay says a command wants, one phrase per `CommandNeeds`.
+ *
+ * A total table rather than a chain of conditionals, so a need added to the
+ * registry is a compile error here instead of a row that quietly says the
+ * wrong thing.
+ */
+const NEEDS_PHRASE: Readonly<Record<Exclude<CommandNeeds, "nothing">, string>> =
+	{
+		workspace: "with a workspace selected",
+		agent: "with an Agent selected",
+		split: "with the editor and an Agent side by side",
+	};
+
 /** More rounds than any real chain needs, and fewer than a cycle survives. */
 const MAX_DRAIN_ROUNDS = 512;
 
@@ -219,6 +247,15 @@ interface PendingRequest {
 	readonly settle: (outcome: IntentOutcome) => void;
 	readonly fail: (error: unknown) => void;
 	readonly timer: ReturnType<typeof setTimeout>;
+}
+
+/** Whether a workbench could be opened in `folder`: it exists, and is a folder. */
+async function folderIsDirectory(folder: string): Promise<boolean> {
+	try {
+		return (await stat(folder)).isDirectory();
+	} catch {
+		return false;
+	}
 }
 
 export class AppController {
@@ -606,17 +643,6 @@ export class AppController {
 			closeWorkspace: (workspaceId) => {
 				this.closeWorkspaceOrWorktree(workspaceId);
 			},
-			openWorkspaceExternally: (workspaceId) => {
-				const workspace = this.coordinator.model.workspaces.find(
-					(candidate) => candidate.id === workspaceId,
-				);
-				if (!workspace) return;
-				shellWindow().modals.openModal({
-					kind: "open-externally",
-					workspaceId,
-					root: workspace.root,
-				});
-			},
 			refreshRepositories: () => {
 				this.repositoryStatus.look();
 			},
@@ -672,10 +698,7 @@ export class AppController {
 			...(command.needs === "nothing"
 				? {}
 				: {
-						needs:
-							command.needs === "agent"
-								? "with an Agent selected"
-								: "with a workspace selected",
+						needs: NEEDS_PHRASE[command.needs],
 					}),
 		})).filter((row) => row.chords.length > 0);
 	}
@@ -683,23 +706,22 @@ export class AppController {
 	/**
 	 * Side by side: move the keyboard between the editor and the Agent's pane.
 	 *
-	 * The one place in DevHub where "focused" is a question the selection does
-	 * not already answer, because in this arrangement both halves are selected
-	 * at once. It is kept here, in the window layer, rather than in the model:
-	 * which of two visible panes has the keyboard is not a fact about the
-	 * application's state, it is a fact about this window, and the model does
-	 * not have windows.
+	 * The half in front is *what is selected* — a split with the Agent selected
+	 * and a split with its workspace selected are the same two panes with the
+	 * keyboard in a different one — so the swap is a change to the model and
+	 * not a boolean kept out here. It used to be that boolean, which meant two
+	 * answers to "which half am I in": this one, which started on the editor
+	 * whatever had been selected, and the selection, which `Cmd+Q Shift+J` has
+	 * to read to know which half to leave the split to.
 	 *
 	 * The Agent's pane is drawn by the App Shell page and the workbench is a
 	 * native view, so the two halves are moved to differently: one is the
 	 * window's own focus rule, and the other is a message to the page (see
 	 * `shell/focusHome.ts`, which is the page's half of that rule).
 	 */
-	private splitFocusOnAgent = false;
-
 	private swapSplitFocus(): void {
-		this.splitFocusOnAgent = !this.splitFocusOnAgent;
-		if (this.splitFocusOnAgent) {
+		this.dispatchOwn({ type: "swap_split_focus" });
+		if (this.coordinator.model.selection.context.kind === "agent") {
 			this.send(CHANNELS.menuCommand, "focus_agent_pane");
 			return;
 		}
@@ -992,6 +1014,33 @@ export class AppController {
 	 * model does with it — reading whatever is on screen when DevHub comes back
 	 * — is the model's rule and is stated there.
 	 */
+	/**
+	 * The folder a workbench was asked for is not on disk.
+	 *
+	 * Told to the model as an intent, the way a focus change is: the model
+	 * decides what an absent folder means for the workspace (`unavailable`,
+	 * with `root_missing` as the reason), and the projection change that
+	 * follows is what takes the workspace out of `syncEditorViews`'s list.
+	 * A folder no workspace owns is nobody's to mark.
+	 */
+	private noteFolderMissing(folder: string): void {
+		const workspace = this.coordinator.model.workspaces.find(
+			(candidate) => candidate.root === folder,
+		);
+		if (!workspace) return;
+		try {
+			this.coordinator.dispatchUser({
+				intentId: parseIntentId(randomUUID()),
+				operationId: this.freshOperationId(),
+				intent: { type: "workspace_root_missing", workspaceId: workspace.id },
+			});
+		} catch (error: unknown) {
+			this.publishError(errorWire(error));
+			return;
+		}
+		this.drain();
+	}
+
 	windowFocusChanged(focused: boolean): void {
 		// Dispatched rather than awaited: nothing about a focus change has an
 		// effect to wait for, and this is called from a window event that has
@@ -1232,7 +1281,7 @@ export class AppController {
 			this.lastRepositoryStatus = status;
 			this.send(CHANNELS.repositoryStatusChanged, status);
 			const after = this.orderedWorkspaceIds();
-			if (before.join(" ") !== after.join(" ")) {
+			if (before.join("\0") !== after.join("\0")) {
 				this.send(CHANNELS.snapshotChanged, this.snapshot());
 			}
 		},
@@ -1266,6 +1315,23 @@ export class AppController {
 	private publishError(error: AppErrorWire): void {
 		this.send(CHANNELS.nativeError, error);
 	}
+
+	/**
+	 * A failure from before there was a page, kept until there is one.
+	 *
+	 * Startup does things a person needs to be told about — reading the
+	 * workbench's settings file is one — and it does them before the App Shell
+	 * page exists. Published there and then, the message goes to a window with
+	 * nothing loaded in it and is gone. So it waits, and the page's first
+	 * request for the snapshot delivers it: that request is what "there is
+	 * somebody to tell" means. It is delivered once, because an alert that
+	 * comes back every time the page reloads cannot be dismissed.
+	 */
+	noteStartupFailure(error: AppErrorWire): void {
+		this.startupFailure = error;
+	}
+
+	private startupFailure: AppErrorWire | undefined;
 
 	/**
 	 * Refuse an operation, and say why where a person can read it.
@@ -2212,6 +2278,19 @@ export class AppController {
 	private async openEditorView(
 		folder: string,
 	): Promise<WorkbenchView | undefined> {
+		// Look before asking. VS Code answers an open for a folder that is not
+		// there with a modal box — "The path '…' does not exist on this
+		// computer." — and it answered it on every launch and on every
+		// selection of a workspace whose folder had gone, because nothing here
+		// had looked first. The folder's absence is a fact about the workspace,
+		// so it goes into the model as one: the workspace becomes unavailable,
+		// which the content area draws with Retry, Locate… and Close, and
+		// `syncEditorViews` stops asking for a workbench in it.
+		if (folder !== SCRATCH_EDITOR && !(await folderIsDirectory(folder))) {
+			console.log(`[devhub] open: '${folder}' is not there — no workbench`);
+			this.noteFolderMissing(folder);
+			return undefined;
+		}
 		const services = await this.services();
 		// Go through VS Code's own open path, which is what creates a
 		// `CodeWindow` — and therefore, through the shim, a view in the shell.
@@ -2414,9 +2493,16 @@ export class AppController {
 				? undefined
 				: this.folderForSurfaceKey(selectedKey);
 
+		// Not every workspace wants a workbench: one whose folder is gone
+		// (`unavailable`) has nothing to open a workbench *in*, and asking is
+		// what used to put VS Code's "path does not exist" box on screen. It is
+		// asked for again the moment it is relocated or retried back to
+		// available, because that is a projection change and this runs on it.
 		const wanted = new Set<string>([
 			SCRATCH_EDITOR,
-			...this.coordinator.model.workspaces.map((workspace) => workspace.root),
+			...this.coordinator.model.workspaces
+				.filter((workspace) => workspace.state.kind !== "unavailable")
+				.map((workspace) => workspace.root),
 		]);
 		for (const folder of [...this.viewsByFolder.keys()]) {
 			if (wanted.has(folder)) continue;
@@ -2954,6 +3040,48 @@ export class AppController {
 	}
 
 	/**
+	 * `devhub --metrics`.
+	 *
+	 * The reading is taken here because this is the only object that has both
+	 * halves of it: Electron's per-process CPU, which names a workbench
+	 * renderer nothing but "renderer", and the model's idea of which workspace
+	 * each view is showing. A reading assembled anywhere else would have to
+	 * guess at one of the two.
+	 *
+	 * It reports; it changes nothing and it resets nothing. Two readings a
+	 * known time apart are a rate, and that stays true however many people
+	 * take one.
+	 */
+	async metricsFromCli(): Promise<string> {
+		const onScreen = shellWindow().onScreenViewId();
+		const views = shellWindow()
+			.getViews()
+			.filter((view) => !view.isDestroyed())
+			.map((view) => ({
+				pid: view.webContents.getOSProcessId(),
+				id: view.id,
+				surfaceKey: this.editorSurfaceKeyForView(view.id),
+				onScreen: view.id === onScreen,
+			}));
+		const cpu = process.cpuUsage();
+		return JSON.stringify(
+			metricsReport({
+				takenAt: Date.now(),
+				uptimeMs: Math.round(process.uptime() * 1000),
+				mainProcessCpu: {
+					userMs: Math.round(cpu.user / 1000),
+					systemMs: Math.round(cpu.system / 1000),
+				},
+				processMetrics: electron.app.getAppMetrics(),
+				views,
+				counters: activityCounters.read(),
+			}),
+			null,
+			2,
+		);
+	}
+
+	/**
 	 * `devhub --agent <profile> -- <args>`.
 	 *
 	 * The Workspace comes from the *current directory*, by the same ancestor
@@ -3028,12 +3156,15 @@ export class AppController {
 	 *
 	 * They typed a command asking to see something; the app answering from
 	 * behind a terminal window has not answered.
+	 *
+	 * The raising itself is `ShellWindow.raise`, which is the one place DevHub
+	 * comes forward, so that a command line is distinguishable from the many
+	 * things that merely want the keyboard moved. It runs after the reveal the
+	 * command asked for, and the window's own `focus` event places the
+	 * keyboard once macOS has made the window key.
 	 */
 	private bringToFront(): void {
-		const shell = shellWindow();
-		shell.window.show();
-		shell.window.focus();
-		electron.app.focus({ steal: true });
+		shellWindow().raise();
 	}
 
 	/** Hand a request's files to a workbench, exactly as upstream would. */
@@ -3240,6 +3371,112 @@ export class AppController {
 		return outcomeWire(settled, this.coordinator.readiness, this.repositoryOf);
 	}
 
+	/**
+	 * The branch this Issue or pull request already has, and what this clone can
+	 * do with it.
+	 *
+	 * Two questions with one answer. GitHub is asked what the branch *is* — a
+	 * pull request's head, an Issue's linked branch — and git is asked whether
+	 * this checkout can have it: is there a remote it can be fetched from, is it
+	 * here already, and is it already checked out somewhere.
+	 *
+	 * Everything is best effort except the asking. A fetch that fails narrows
+	 * what can be offered and is not reported here, because this runs while
+	 * somebody is being asked a question and a network that is down is not an
+	 * answer to it; the fetch that has to succeed happens when the worktree is
+	 * made, where its failure is shown and answered. What is *not* softened is
+	 * GitHub refusing to talk at all — no token, no such pull request — because
+	 * then the flow is offering choices about something it never read.
+	 */
+	private async assignmentBranch(
+		url: string,
+		directory: string,
+	): Promise<AssignmentBranchWire> {
+		const item = parseGitHubItemUrl(url);
+		if (!item) {
+			throw workspaceFailure("That is not a GitHub Issue or pull request URL.");
+		}
+		const credentials = await readGitHubToken(this.launchEnvironment);
+		if (credentials.kind !== "token") {
+			throw workspaceFailure(
+				credentials.kind === "unauthenticated"
+					? "DevHub is not signed in to GitHub. Run `gh auth login` and try again."
+					: `DevHub could not ask GitHub about ${item.owner}/${item.repository}#${String(item.number)}: ${credentials.reason}.`,
+			);
+		}
+		const git = await this.gitCommand();
+		if (item.kind === "pull") {
+			const head = await readPullRequestHead(item, credentials.token);
+			// A branch in somebody else's copy is reachable only through a remote
+			// that is already there. DevHub does not add one: a flow that assigns
+			// work is not the place to change the person's remotes, and the row it
+			// would enable is one they can decline for a reason it can state.
+			const sameRepository =
+				head.owner.toLowerCase() === item.owner.toLowerCase() &&
+				head.repository.toLowerCase() === item.repository.toLowerCase();
+			const remote = sameRepository
+				? "origin"
+				: await remoteForRepository(
+						git,
+						directory,
+						head.owner,
+						head.repository,
+					);
+			if (remote) await fetchBranchFrom(git, directory, remote, head.branch);
+			return this.branchWhereabouts(
+				git,
+				directory,
+				head.branch,
+				sameRepository ? undefined : `${head.owner}/${head.repository}`,
+			);
+		}
+		// GitHub's own record first — the branch its Create a branch button made
+		// — and only then the convention, which is a guess about a name and is
+		// consulted exactly because most Issues have no record to read.
+		const linked = await readIssueLinkedBranch(item, credentials.token);
+		const branch = linked ?? (await this.branchNamedFor(git, directory, item));
+		if (branch === undefined) return { reachable: false };
+		return this.branchWhereabouts(git, directory, branch, undefined);
+	}
+
+	/**
+	 * A branch on this machine or on `origin` that names the Issue.
+	 *
+	 * The fallback for an Issue GitHub has no linked branch for, and the same
+	 * rule the Sidebar reads a branch by — so a worktree somebody made by hand,
+	 * or on another machine, or in a DevHub session last week, is found by the
+	 * name it already has rather than being made a second time under
+	 * `feature/128-wip`.
+	 */
+	private async branchNamedFor(
+		git: GitCommand,
+		directory: string,
+		item: GitHubItem,
+	): Promise<string | undefined> {
+		await refreshOrigin(git, directory);
+		const branches = await listBranches(git, directory);
+		return branches.find(
+			(branch) => issueNumberFromBranch(branch) === item.number,
+		);
+	}
+
+	/** The same three git questions, whichever kind the branch came from. */
+	private async branchWhereabouts(
+		git: GitCommand,
+		directory: string,
+		branch: string,
+		fork: string | undefined,
+	): Promise<AssignmentBranchWire> {
+		const found = await findBranch(git, directory, branch);
+		const checkedOutAt = await worktreeForBranch(git, directory, branch);
+		return {
+			branch,
+			fork,
+			reachable: found !== undefined,
+			checkedOutAt,
+		};
+	}
+
 	private async clone(url: string, parentDirectory: string): Promise<string> {
 		return cloneProject({
 			url,
@@ -3251,7 +3488,16 @@ export class AppController {
 	private registerIpc(): void {
 		const handle = electron.ipcMain.handle.bind(electron.ipcMain);
 
-		handle(CHANNELS.getSnapshot, () => this.snapshot());
+		handle(CHANNELS.getSnapshot, () => {
+			// A page asking for the world is the first moment there is anywhere
+			// to say what went wrong before it existed. See `noteStartupFailure`.
+			const pending = this.startupFailure;
+			if (pending) {
+				this.startupFailure = undefined;
+				this.publishError(pending);
+			}
+			return this.snapshot();
+		});
 		handle(CHANNELS.getAppearance, () => this.appearance());
 		handle(CHANNELS.getTheme, () => shellTheme().palette() ?? null);
 		handle(CHANNELS.getAgentProfiles, () => this.agentProfiles());
@@ -3337,28 +3583,20 @@ export class AppController {
 		// kept: a login that was switched or logged out of should stop being
 		// DevHub's answer the moment it stops being true.
 		handle(CHANNELS.githubLogin, () => readGitHubLogin(this.launchEnvironment));
-		// The branch a pull request is asking to merge. A refusal travels as the
-		// structured error inside the message, so the step that asked shows
-		// GitHub's own sentence and not "the native app shell is unavailable".
-		handle(CHANNELS.pullRequestHeadBranch, async (_event, url: string) => {
-			try {
-				const item = parseGitHubItemUrl(url);
-				if (item?.kind !== "pull") {
-					throw workspaceFailure("That is not a pull request URL.");
+		// The branch this Issue or pull request already has, in this clone's
+		// terms. A refusal travels as the structured error inside the message, so
+		// the step that asked shows GitHub's own sentence and not "the native app
+		// shell is unavailable".
+		handle(
+			CHANNELS.assignmentBranch,
+			async (_event, url: string, directory: string) => {
+				try {
+					return await this.assignmentBranch(url, directory);
+				} catch (error: unknown) {
+					throw asIpcError(errorWire(error));
 				}
-				const credentials = await readGitHubToken(this.launchEnvironment);
-				if (credentials.kind !== "token") {
-					throw workspaceFailure(
-						credentials.kind === "unauthenticated"
-							? "DevHub is not signed in to GitHub. Run `gh auth login` and try again."
-							: `DevHub could not ask GitHub about the pull request: ${credentials.reason}.`,
-					);
-				}
-				return await readPullRequestHead(item, credentials.token);
-			} catch (error: unknown) {
-				throw asIpcError(errorWire(error));
-			}
-		});
+			},
+		);
 		// A refusal travels the way every other one does — as the structured
 		// error inside the message — so the sheet that asked shows the sentence
 		// and not "the native app shell is unavailable".

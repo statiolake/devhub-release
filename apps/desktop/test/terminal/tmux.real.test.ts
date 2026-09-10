@@ -465,7 +465,9 @@ describe.skipIf(TMUX === undefined)(
         ].sort(),
       );
       expect(await new AgentSessions(adopted).list()).toEqual([
-        { agentId, workspaceId },
+        // The activity marker is tmux's clock, so it is asserted by shape:
+        // what matters here is that the listing carries one at all.
+        { agentId, workspaceId, activity: expect.stringMatching(/^\d+$/) },
       ]);
     });
 
@@ -501,22 +503,29 @@ describe.skipIf(TMUX === undefined)(
       for (const target of targets) await test.runtime.ensure(target);
 
       // Nine marked sessions exist. Attaching to one that is already there
-      // takes a fixed five commands whatever the count is, because each of the
-      // two inventories it reads is a single `list-sessions`. Reading the
-      // markers a field at a time cost `4N` per inventory instead: the same
-      // attach measured 78 processes here, and grew by eight with every
-      // workspace the viewer had open.
+      // takes a fixed four commands whatever the count is, because each of the
+      // inventories it reads is a single client. Reading the markers a field
+      // at a time cost `4N` per inventory instead: the same attach measured 78
+      // processes here, and grew by eight with every workspace the viewer had
+      // open.
       const attachStart = test.tmuxRuns();
       await test.runtime.ensure(targets[0]);
-      expect(test.tmuxRuns() - attachStart).toBe(5);
+      expect(test.tmuxRuns() - attachStart).toBe(4);
 
-      // An inspection reads the marker, the inventory, and both of its
-      // listings — the windows and the panes share one command. It measured
-      // 41 before.
+      // An inspection reads the inventory — marker and listing in one client —
+      // and then both of its listings, the windows and the panes sharing one
+      // command. It measured 41 before, and 3 while the marker was a client of
+      // its own.
       const inspectStart = test.tmuxRuns();
       const inspection = await test.runtime.inspect(targets[0]);
       expect(inspection.extraPanes).toEqual({ kind: "clean" });
-      expect(test.tmuxRuns() - inspectStart).toBe(3);
+      expect(test.tmuxRuns() - inspectStart).toBe(2);
+
+      // And a reconcile round is one client: the whole of what an idle DevHub
+      // spends on tmux once no Agent's screen needs reading. It was two.
+      const listStart = test.tmuxRuns();
+      await test.runtime.listAgents();
+      expect(test.tmuxRuns() - listStart).toBe(1);
     });
 
     it("keeps a root that contains a newline whole in the inventory", async () => {
@@ -709,7 +718,9 @@ describe.skipIf(TMUX === undefined)(
         command: { file: "/bin/sh", args: ["-c", "sleep 30"], env: {} },
       });
 
-      expect(await sessions.list()).toEqual([{ agentId, workspaceId }]);
+      expect(await sessions.list()).toEqual([
+        { agentId, workspaceId, activity: expect.stringMatching(/^\d+$/) },
+      ]);
       const listed = await test.runtime.listSessions(
         test.socket,
         test.cancel,
@@ -904,7 +915,7 @@ describe.skipIf(TMUX === undefined)(
       );
 
       const live = await test.runtime.listAgents(test.cancel);
-      expect(live.map((one) => one.sessionName)).toContain(
+      expect(live.map((one) => one.record.sessionName)).toContain(
         agentSessionName(agentId),
       );
 

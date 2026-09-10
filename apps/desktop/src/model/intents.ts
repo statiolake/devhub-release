@@ -201,11 +201,29 @@ export type UserIntent =
       /** How much of the content area it should take. Only Agents have two. */
       readonly presentation: SurfacePresentation;
     }
+  /**
+   * Side by side: put the keyboard in the other half.
+   *
+   * Raised by the shell, never by the page — `Cmd+Q O` and `Cmd+Q Cmd+J` in a
+   * split — and it carries nothing, because which two halves are on screen is
+   * something the model already knows. Outside a split it does nothing.
+   */
+  | { readonly type: "swap_split_focus" }
   | { readonly type: "resize_sidebar"; readonly width: number }
   | { readonly type: "resize_split"; readonly ratio: number }
   | { readonly type: "open_folder"; readonly path: RequestedPath }
   | { readonly type: "new_window"; readonly path?: RequestedPath }
   | { readonly type: "retry_workspace"; readonly workspaceId: WorkspaceId }
+  /**
+   * Main found the Workspace's folder gone when it went to open a workbench
+   * in it. Raised by the shell, never by the page: it is a fact about the
+   * disk, and the model's answer is the `unavailable` state the content area
+   * already knows how to draw, with `root_missing` as the reason.
+   */
+  | {
+      readonly type: "workspace_root_missing";
+      readonly workspaceId: WorkspaceId;
+    }
   | {
       readonly type: "locate_workspace";
       readonly workspaceId: WorkspaceId;

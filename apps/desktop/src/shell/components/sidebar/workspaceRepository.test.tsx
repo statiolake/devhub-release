@@ -9,6 +9,7 @@
  * still known rather than instead of it.
  */
 
+import { readFileSync } from "node:fs";
 import "@testing-library/jest-dom/vitest";
 import { cleanup, fireEvent, render, screen } from "@testing-library/react";
 import { afterEach, describe, expect, it, vi } from "vitest";
@@ -602,5 +603,144 @@ describe("a workspace row, continued", () => {
     mount({ ...WORKING_ON, diagnostic: "GitHub answered 502." });
     expect(screen.getByText("Tidy the picker")).toBeInTheDocument();
     expect(screen.getByText("GitHub answered 502.")).toBeInTheDocument();
+  });
+});
+
+/**
+ * How bright a row's marks are when nobody is pointing at them.
+ *
+ * A row has marks at both ends — the folder, repository or worktree glyph on
+ * the left, GitHub's Issue and pull-request marks on the right — and they are
+ * read in one glance, down a column, as one thing. So they rest at one ink.
+ * They did not: the leading glyph sat at `--secondary` and the trailing marks
+ * at `--tertiary`, which is twice the ink on the left of every row, and the
+ * eye read the difference as the folder being the point.
+ *
+ * The assertion is on the stylesheet because that is where the fact lives; the
+ * marks are `currentcolor` all the way down, and jsdom resolves no custom
+ * property, so there is nothing to measure on a rendered node.
+ */
+describe("the ink every mark in a row rests at", () => {
+  // Vitest runs from the package root, and these are files rather than modules
+  // a jsdom test can import.
+  const shell = readFileSync("src/shell/styles/shell.css", "utf8");
+  const tokens = readFileSync("src/shell/styles/tokens.css", "utf8");
+
+  it("is one token, named once", () => {
+    expect(tokens).toContain("--row-glyph-ink: var(--tertiary);");
+  });
+
+  it("is what the leading glyph and GitHub's marks both take at rest", () => {
+    // Both sites, by the token and not by a value that happens to match it: a
+    // later change to the ink has to move both or neither.
+    expect(shell).toContain(
+      ".row-glyph {\n  display: flex;\n  width: var(--sidebar-glyph-width);\n  flex: 0 0 var(--sidebar-glyph-width);\n  align-items: center;\n  justify-content: center;\n  color: var(--row-glyph-ink);",
+    );
+    expect(shell).toContain(
+      "  color: var(--row-glyph-ink);\n}\n\n/* The same size a row's own controls take",
+    );
+  });
+
+  it("is what an unlit state falls back to, so no state is brighter at rest", () => {
+    // A pull request with no colour of its own — a draft — must rest exactly
+    // where a folder rests, not one step up.
+    expect(shell).toContain("color: var(--state-ink, var(--row-glyph-ink));");
+    expect(shell).not.toContain("var(--state-ink, var(--tertiary))");
+  });
+});
+
+/**
+ * The depth an Agent row sits at.
+ *
+ * The same reason as above: the indent is a custom property in a stylesheet,
+ * and jsdom resolves neither `calc` nor a custom property, so what can be
+ * asserted is that there is one term and that both places that need it read
+ * that term rather than a number of their own.
+ */
+describe("how far an Agent row is indented under its Workspace", () => {
+  const shell = readFileSync("src/shell/styles/shell.css", "utf8");
+
+  it("is one term, zero for every row that is not an Agent", () => {
+    expect(shell).toContain("  --row-agent-inset: 0px;");
+    expect(shell).toContain(
+      ".agent-row {\n  --row-agent-inset: calc(var(--sidebar-glyph-width) + var(--space-2));\n}",
+    );
+  });
+
+  it("is one glyph column, so the status mark lands under the Workspace's name", () => {
+    // Not a chosen number: the glyph column plus the gap after it is exactly
+    // the distance from a Workspace's glyph to a Workspace's label, which is
+    // the same distance `--row-text-inset` is built from.
+    expect(shell).toContain(
+      "  --row-text-inset: calc(\n    var(--sidebar-rail-width) + var(--row-agent-inset) +\n      var(--sidebar-glyph-width) + var(--space-2)\n  );",
+    );
+  });
+
+  it("draws the stem down the Workspace's own glyph column", () => {
+    // The indent says an Agent is inside something; the stem says what, and how
+    // many rows are. It is a `::before` on the row rather than an element, so
+    // the tree the keyboard and the accessibility tree walk is unchanged — and
+    // its x is the same two terms the indent is measured from, so the line and
+    // the depth cannot come to disagree.
+    expect(shell).toContain(
+      "  --row-stem-x: calc(\n    var(--sidebar-rail-width) + var(--sidebar-glyph-width) / 2\n  );",
+    );
+    expect(shell).toContain(
+      '.agent-row::before {\n  position: absolute;\n  top: 0;\n  bottom: 0;\n  left: var(--row-stem-x);\n  width: 1px;\n  background: var(--row-glyph-ink);\n  content: "";\n}',
+    );
+    // At rest, on hover and on the selected row alike: the hierarchy is not
+    // something to point at, and a guide that lit up would be the brightest
+    // thing in a Sidebar whose whole design is that only a status has colour.
+    expect(shell).not.toContain(".agent-row:hover::before");
+    expect(shell).not.toContain(".agent-row:hover::after");
+    expect(shell).not.toContain(".agent-row.is-selected::before");
+    expect(shell).not.toContain(".agent-row.is-selected::after");
+  });
+
+  it("turns the stem into each Agent's status mark", () => {
+    // `├─`. Two edges rather than an offset and a width: the near edge is the
+    // stem's own x, so the corner cannot come apart, and the far edge is the
+    // mark's, so the gap before the mark is `--space-1` and not a subtraction
+    // that has to come out right.
+    expect(shell).toContain(
+      "  --row-mark-x: calc(var(--sidebar-rail-width) + var(--row-agent-inset));",
+    );
+    expect(shell).toContain(
+      '.agent-row::after {\n  position: absolute;\n  top: var(--row-branch-y);\n  right: calc(100% - var(--row-mark-x) + var(--space-1));\n  left: var(--row-stem-x);\n  height: 1px;\n  background: var(--row-glyph-ink);\n  content: "";\n}',
+    );
+  });
+
+  it("meets the mark where the mark is, whatever else the row has to say", () => {
+    // A row's first line carries the floor, so its mark centres at
+    // `--row-height / 2` whether the Agent has a second line under it or not;
+    // the mark then takes the optical drop every leading glyph takes, so the
+    // branch takes it too. One term, read by the branch and by the stem the
+    // last Agent stops.
+    expect(shell).toContain(
+      "  min-height: calc(var(--row-height) - 2 * var(--row-pad-block));",
+    );
+    expect(shell).toContain(
+      "  --row-branch-y: calc(\n    var(--row-height) / 2 + var(--sidebar-glyph-optical-shift)\n  );",
+    );
+  });
+
+  it("closes the stem under the last Agent of a Workspace", () => {
+    // `└─`, and nothing running on below it. Which Agent is last is a fact
+    // about the list, and the list is in the markup: a Workspace's Agents are
+    // the whole of its own `.agent-tree`, so `li:last-child` is exactly "the
+    // last Agent of this Workspace" — whether another Workspace follows, or
+    // the section ends. No `:has()`, and no class to keep in step with it.
+    expect(shell).toContain(
+      ".agent-tree > li:last-child .agent-row::before {\n  bottom: calc(100% - var(--row-branch-y));\n}",
+    );
+  });
+
+  it("moves the row's two lines together", () => {
+    // The first line by the button's padding, the second by the inset it is
+    // already part of. One term in both places, so they cannot drift apart.
+    expect(shell).toContain(
+      ".agent-row .sidebar-context-button {\n  padding-left: var(--row-agent-inset);\n}",
+    );
+    expect(shell).toContain("padding-inline: var(--row-text-inset)");
   });
 });

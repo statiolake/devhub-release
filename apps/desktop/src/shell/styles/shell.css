@@ -136,7 +136,6 @@
   display: flex;
   overflow: hidden;
   width: 100%;
-  min-height: var(--row-height);
   flex-direction: column;
   /* One value above the content and the same value below it, whatever the row
      has to say. The row used to have no padding at all: a one-line row got its
@@ -147,22 +146,26 @@
      differently, and the difference was an accident of how many lines each
      happened to have.
 
-     `justify-content` is what keeps it true at the floor: when a short row is
-     stretched to `--row-height`, the slack is split between the two ends
-     rather than falling to the bottom. */
-  justify-content: center;
+     The floor is on the first line rather than here — see `.row-head`. */
   padding-block: var(--row-pad-block);
   border: 0;
   border-radius: var(--radius-row);
   background: transparent;
   color: var(--primary);
   text-align: left;
+  /* How far a row's content sits in from the rail. Zero for every row that is
+     not an Agent, and stated here rather than only on `.agent-row` so that the
+     inset below is one expression with one term for depth, instead of two
+     calcs that have to be kept agreeing. */
+  --row-agent-inset: 0px;
   /* Where a row's text starts, measured from the row's leading edge: past the
-     rail, past the glyph column, past the gap between the glyph and the label.
-     The second line is indented to it so both lines share a left margin, and
-     it is derived rather than measured so it follows the density. */
+     rail, past whatever depth the row is at, past the glyph column, past the
+     gap between the glyph and the label. The second line is indented to it so
+     both lines share a left margin, and it is derived rather than measured so
+     it follows the density. */
   --row-text-inset: calc(
-    var(--sidebar-rail-width) + var(--sidebar-glyph-width) + var(--space-2)
+    var(--sidebar-rail-width) + var(--row-agent-inset) +
+      var(--sidebar-glyph-width) + var(--space-2)
   );
 }
 
@@ -176,12 +179,28 @@
  * row's trailing edge, under the marks and the buttons rather than beside
  * them.
  */
-/* No height of its own. The row carries the floor and the padding now; a
-   min-height here as well would be a second source of vertical space, and it
-   was the one that made a row's top and bottom disagree. */
+/* The floor is here, on the first line, and not on the row.
+ *
+ * It was on the row, as `min-height: var(--row-height)` with the slack split
+ * between the two ends. That is the same amount of space in the end — a
+ * one-line row is still exactly `--row-height` tall — but it put the first
+ * line at a different offset depending on how many lines the row had: 6px down
+ * in a two-line row, 7px in a one-line row, because a one-line row was 2px
+ * short of the floor and half of the difference went above it.
+ *
+ * A row's first line is what the density's rhythm is about — it is the line
+ * with the mark and the name on it — so it is the line that carries the floor,
+ * and the row's height is then padding plus lines and nothing else. Every row
+ * now centres its first line's mark at exactly `--row-height / 2` from its own
+ * top, whatever else the row has to say, which is what lets the tree lines
+ * below meet an Agent's status mark off one term instead of two.
+ *
+ * Still one source of vertical space, just moved: the row states padding, this
+ * states the floor, and neither restates the other. */
 .row-head {
   display: flex;
   width: 100%;
+  min-height: calc(var(--row-height) - 2 * var(--row-pad-block));
   align-items: center;
 }
 
@@ -329,8 +348,10 @@
  */
 
 /* The row's leading mark: which kind of Workspace this is, or which Agent
-   status. Grey at rest with everything else; the accent — Finder's own
-   treatment for a source-list icon — is what hover restores.
+   status. Grey at rest with everything else — at `--row-glyph-ink`, the one
+   ink every mark in a row rests at, so the folder on the left and GitHub's
+   mark on the right weigh the same; the accent — Finder's own treatment for a
+   source-list icon — is what hover restores.
 
    The folder used to carry an 18% accent wash as well, which made it the one
    solid block in a column of lines — the single loudest thing in the Sidebar,
@@ -341,7 +362,7 @@
   flex: 0 0 var(--sidebar-glyph-width);
   align-items: center;
   justify-content: center;
-  color: var(--secondary);
+  color: var(--row-glyph-ink);
   /* Level with the label, not with the label's box — see the token. */
   transform: translateY(var(--sidebar-glyph-optical-shift));
 }
@@ -536,10 +557,11 @@
   background: transparent;
   /* The state is carried as `color` on the button rather than as a fill on the
      paths, so one rule per state colours a mark whatever shape it turned out to
-     be. At rest that colour is the row's dim ink, whatever the state is; each
-     state names the colour it *would* wear in `--state-ink`, and the rule under
-     them is the only thing that ever puts it on. */
-  color: var(--tertiary);
+     be. At rest that colour is `--row-glyph-ink`, the same ink the row's
+     leading glyph takes, whatever the state is; each state names the colour it
+     *would* wear in `--state-ink`, and the rule under them is the only thing
+     that ever puts it on. */
+  color: var(--row-glyph-ink);
 }
 
 /* The same size a row's own controls take, so the trailing edge of a row is
@@ -589,7 +611,7 @@
 .sidebar-row:hover .row-link-button,
 .sidebar-row:focus-visible .row-link-button,
 .sidebar-row:has(:focus-visible) .row-link-button {
-  color: var(--state-ink, var(--tertiary));
+  color: var(--state-ink, var(--row-glyph-ink));
 }
 
 /* Why the marks above may be out of date. It is not an error the person did
@@ -603,31 +625,121 @@
 }
 
 /*
- * An Agent row starts exactly where its Workspace row starts.
+ * An Agent row is indented by exactly one glyph column, and no further.
  *
- * Agents used to be indented a glyph column in, the way a file tree indents a
- * child, and the indent cost more than it said. A Sidebar 248px wide has about
- * twenty characters to spend on a name; an Agent row is the row whose second
- * line carries the name *and* the runtime note, and it was the row paying for
- * the indent. What the indent bought was a fact the row already states twice —
- * an Agent's mark is a status and a Workspace's is a folder, and they are never
- * confusable — and a tree that no longer has anything to collapse.
+ * Agents used to be indented a whole level, the way a file tree indents a
+ * child, and then they were not indented at all. Both were answers to the same
+ * measurement: a Sidebar 248px wide has about twenty characters to spend on a
+ * name, and the Agent row — the one whose second line carries the name *and*
+ * the runtime note — is the row that pays for depth. A full level cost more
+ * than the hierarchy was worth; no indent at all left the two kinds of row on
+ * one flush edge, and the mark at the head of each was doing all of the work.
  *
- * So the levels are still in the markup, where they mean something to a screen
- * reader (`aria-level`, the arrow-key walk between a Workspace and its Agents),
- * and they are not in the geometry. What tells an Agent row from a Workspace
- * row is its leading mark, in the one colour left in this Sidebar.
+ * So the step is one glyph column plus the gap after it, which is not an
+ * amount picked to look right: it is exactly the distance from a Workspace's
+ * glyph to a Workspace's label. An Agent's status mark lands under the name of
+ * the Workspace it belongs to, so the indent is readable against something
+ * already on screen rather than against itself, and the name beside it gives
+ * up one column instead of a level's worth.
  *
- * The zero is stated rather than inherited: the button's own `padding: 0
- * var(--space-2)` would otherwise push an Agent's status mark eight pixels off
- * the glyph column its Workspace's folder sits on, and the gap to the label
- * would be counted twice. The label still lands on `--row-text-inset` — the
- * mark is one glyph column wide and the button's `gap` is the same `--space-2`
- * the inset is derived from — so the row's two lines share one left margin the
- * way every other row's do.
+ * One term, `--row-agent-inset`, does the whole of it: the button's padding
+ * puts the mark there, and `--row-text-inset` — which every row derives its
+ * second line from — has the same term in it, so the Agent's two lines keep
+ * the one left margin every other row's two lines have. The levels are in the
+ * markup too, where `aria-level` and the arrow-key walk mean something.
+ *
+ * The padding is stated rather than inherited: the button's own `padding: 0
+ * var(--space-2)` would otherwise be counted alongside the gap the inset is
+ * already derived from, and the mark would miss the column by eight pixels.
  */
+.agent-row {
+  --row-agent-inset: calc(var(--sidebar-glyph-width) + var(--space-2));
+}
+
 .agent-row .sidebar-context-button {
-  padding-left: 0;
+  padding-left: var(--row-agent-inset);
+}
+
+/*
+ * The lines that say which Workspace these rows belong to — `tree`(1)'s.
+ *
+ * The indent alone says an Agent is *inside* something; it does not say what,
+ * and it does not say how many rows are. A plain vertical rule down the
+ * Workspace's glyph column said how many, and still left each row to be joined
+ * to the rule by eye. So the rows are joined: a stem down the Workspace's own
+ * glyph column, and out of it into each Agent a branch stopping just short of
+ * that Agent's status mark. The last Agent's stem ends at its own branch and
+ * draws nothing below it, which is the whole of what `└─` says — and the only
+ * mark in the Sidebar that says a group is over without anything being counted.
+ *
+ * They are pseudo-elements on the row rather than elements. There is nothing to
+ * read here — the tree is already in the markup, where `aria-level` and the
+ * arrow-key walk are — so a `span` for either would be a node the keyboard and
+ * the accessibility tree would have to be taught to ignore.
+ *
+ * The ink is `--row-glyph-ink`, the same rest colour every mark in a row takes,
+ * and it does not change on hover or on selection: the hierarchy is not a thing
+ * you can point at, and a guide that lit up would be the brightest thing in a
+ * Sidebar whose whole design is that only a status has colour.
+ */
+.agent-row {
+  /* Where the stem runs: the middle of the Workspace's glyph column, past the
+     rail and half a glyph in. The same two terms `--row-agent-inset` is
+     measured from, so a change to either moves the lines and the rows they
+     belong to together. */
+  --row-stem-x: calc(
+    var(--sidebar-rail-width) + var(--sidebar-glyph-width) / 2
+  );
+  /* Where the Agent's status mark starts: past the rail, past the depth. The
+     same expression the button's padding puts it at. */
+  --row-mark-x: calc(var(--sidebar-rail-width) + var(--row-agent-inset));
+  /* Where the branch meets the mark. Every row centres its first line at
+     `--row-height / 2` — see `.row-head` — and every leading mark then takes
+     the same optical drop the folder glyph does, so the branch takes it too:
+     it is aimed at the mark, and this is where the mark is. */
+  --row-branch-y: calc(
+    var(--row-height) / 2 + var(--sidebar-glyph-optical-shift)
+  );
+}
+
+/* The stem. Rows sit flush against each other with no gap, so consecutive
+   Agents draw one unbroken line. */
+.agent-row::before {
+  position: absolute;
+  top: 0;
+  bottom: 0;
+  left: var(--row-stem-x);
+  width: 1px;
+  background: var(--row-glyph-ink);
+  content: "";
+}
+
+/* The branch, from the stem to `--space-1` short of the status mark. Stated as
+   two edges rather than an offset and a width: the near edge is the stem's own
+   x, so the corner cannot come apart, and the far edge is the mark's, so the
+   gap before it is the gap and not a subtraction that has to come out right. */
+.agent-row::after {
+  position: absolute;
+  top: var(--row-branch-y);
+  right: calc(100% - var(--row-mark-x) + var(--space-1));
+  left: var(--row-stem-x);
+  height: 1px;
+  background: var(--row-glyph-ink);
+  content: "";
+}
+
+/* `└─`: the last Agent's stem stops at its own branch, and nothing runs on
+ * below it.
+ *
+ * Which Agent is last is a fact about the list and not about the row, and the
+ * list is in the markup: a Workspace's Agents are the whole of its own
+ * `.agent-tree`, so `li:last-child` is exactly "the last Agent of this
+ * Workspace" — for a Workspace followed by another, for the last Workspace in
+ * the section, and for a Workspace whose Agents are followed by nothing at all.
+ * No `:has()` and no class for the markup to keep in step with the list.
+ */
+.agent-tree > li:last-child .agent-row::before {
+  bottom: calc(100% - var(--row-branch-y));
 }
 
 /* A workspace that is not simply open reads as secondary ink, and nothing
@@ -1657,7 +1769,7 @@ body.is-resizing-split {
 
 /* --------------------------------------------------------- window dragging */
 
-/* With the titlebar gone the Sidebar is the handle: the whole pane is a drag
+/* With the titlebar gone the Sidebar is the handle: the pane is a drag
    region, and every part of it that does something opts back out.
 
    The opt-out list is written as "anything interactive" rather than as a list
@@ -1665,10 +1777,26 @@ body.is-resizing-split {
    clicks that land on it — so a control added later that is not on the list
    would be a control nobody can press, and it would look like a bug in the
    control rather than in this rule. What is left draggable is what is left
-   over: the header strip, the padding, the section heading's dead space, and
-   the empty room below the rows. */
+   over: the header strip and the pane's own edges. */
 .sidebar {
   -webkit-app-region: drag;
+}
+
+/* The list is not a handle, and neither is its scrollbar.
+
+   A drag region is not a CSS hit-test: Electron collects the region's
+   rectangles from layout and hands them to the window system, which takes
+   the mouse before the page ever sees it. A scrollbar inside one of those
+   rectangles is therefore a scrollbar that moves the window when dragged —
+   which is what the Sidebar's did. The whole scroll region opts out, and not
+   only its scrollbar, for two reasons: the scrollbar has no element of its
+   own to opt out with, and the rectangles are collected on layout rather
+   than on scroll, so a drag region inside a scroller is a region that stays
+   where the content was before it scrolled. The empty room below the rows
+   stops being a handle; the header strip, which never scrolls, is the one
+   that was always meant. */
+.sidebar-scroll-region {
+  -webkit-app-region: no-drag;
 }
 
 .sidebar button,
