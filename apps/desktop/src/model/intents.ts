@@ -17,7 +17,7 @@ import type {
   AgentProfileId,
   AgentReconciliation,
   AgentStatus,
-  CleanupProgress,
+  CloseStep,
   CloseInspectionInputs,
   CloseInspectionProjection,
   DiagnosticCode,
@@ -209,20 +209,34 @@ export type UserIntent =
    * something the model already knows. Outside a split it does nothing.
    */
   | { readonly type: "swap_split_focus" }
+  /**
+   * Scratch, and back again.
+   *
+   * Raised by the shell, never by the page — `Cmd+Q Shift+J` — and it carries
+   * nothing: where to come back to is the one selection the model wrote down
+   * the last time this intent jumped out of one.
+   */
+  | { readonly type: "toggle_scratch" }
   | { readonly type: "resize_sidebar"; readonly width: number }
   | { readonly type: "resize_split"; readonly ratio: number }
   | { readonly type: "open_folder"; readonly path: RequestedPath }
   | { readonly type: "new_window"; readonly path?: RequestedPath }
   | { readonly type: "retry_workspace"; readonly workspaceId: WorkspaceId }
   /**
-   * Main found the Workspace's folder gone when it went to open a workbench
-   * in it. Raised by the shell, never by the page: it is a fact about the
-   * disk, and the model's answer is the `unavailable` state the content area
-   * already knows how to draw, with `root_missing` as the reason.
+   * Main could not read the Workspace's folder when it went to open a
+   * workbench in it. Raised by the shell, never by the page: it is a fact
+   * about the disk, and the model's answer is the `unavailable` state the
+   * content area already knows how to draw.
+   *
+   * The reason travels with it because there are two of them and they are not
+   * the same news. A folder that is gone is offered Locate…; a folder DevHub
+   * was not allowed to look at has not moved, and offering to find it again
+   * is an answer to a question nobody asked.
    */
   | {
-      readonly type: "workspace_root_missing";
+      readonly type: "workspace_root_unreadable";
       readonly workspaceId: WorkspaceId;
+      readonly reason: "root_missing" | "root_inaccessible";
     }
   | {
       readonly type: "locate_workspace";
@@ -278,17 +292,29 @@ export type UserIntent =
    * thing a person asks for.
    */
   | { readonly type: "reconcile_agents" }
+  /**
+   * Close this Workspace — first attempt or fifth, it is the same request.
+   *
+   * There used to be a `retry_close_workspace` beside it, and every caller had
+   * to read the workspace's state to pick between the two. The branch lived in
+   * the callers, so a caller that had not been told sent the wrong one and the
+   * close stopped working the moment one went wrong. A close that failed is
+   * not a different act: it is this one, asked for again.
+   *
+   * `worktree` is the *answer* to the folder question, not a request to ask
+   * it. The three-way question is raised before the close is asked for at all
+   * (`closeWorkspaceOrWorktree`), because every question a close has is
+   * resolved before its first destructive step; what arrives here is what the
+   * person decided. A workspace that is not a worktree answers `keep`.
+   */
   | {
       readonly type: "request_close_workspace";
       readonly workspaceId: WorkspaceId;
+      readonly worktree: WorktreeDisposition;
     }
   | {
       readonly type: "confirm_close_workspace";
       readonly confirmationId: ConfirmationId;
-    }
-  | {
-      readonly type: "retry_close_workspace";
-      readonly workspaceId: WorkspaceId;
     }
   /**
    * DevHub became, or stopped being, the window in front.
@@ -329,14 +355,38 @@ export type AgentLaunchResult =
       readonly detail?: string;
     };
 
-export type CleanupStep = "agents" | "terminal" | "editor" | "state_committed";
+/**
+ * What is to become of the folder a worktree Workspace sits in.
+ *
+ * The answer, not the question: it is decided before the close is asked for
+ * (`closeWorkspaceOrWorktree`), because a close resolves every question it has
+ * before its first destructive step.
+ *
+ * - `keep` — not a worktree, or the person chose to close and leave it.
+ * - `remove` — DevHub believes it is clean, so nothing was asked. git is still
+ *   the authority: if the poll was stale it refuses, and that refusal is the
+ *   step's failure, with nothing destroyed.
+ * - `remove-anyway` — the person was shown what would be lost and said yes.
+ *   This is the only thing that means `--force`.
+ */
+export type WorktreeDisposition = "keep" | "remove" | "remove-anyway";
 
-export type WorkspaceCleanupResult =
-  | { readonly kind: "step_completed"; readonly step: CleanupStep }
+/**
+ * How a close ended. There is no third answer, and no partial one.
+ *
+ * Every step is idempotent, so a close that stopped leaves nothing to resume:
+ * the next attempt repeats the steps and finds the finished ones done. What
+ * travels back is therefore either "it is closed" or the one step that
+ * stopped and why.
+ */
+export type WorkspaceCloseResult =
+  | { readonly kind: "closed" }
   | {
       readonly kind: "failed";
-      readonly step: CleanupStep;
+      readonly step: CloseStep;
       readonly diagnostic: DiagnosticCode;
+      /** What the tool that refused said, in its own words. See `WorkspaceClose`. */
+      readonly detail?: string;
     };
 
 export type ProviderEvent =
@@ -370,10 +420,10 @@ export type ProviderEvent =
       readonly result: AgentStopResult;
     }
   | {
-      readonly type: "workspace_cleanup_completed";
+      readonly type: "workspace_close_completed";
       readonly token: OperationToken;
       readonly workspaceId: WorkspaceId;
-      readonly result: WorkspaceCleanupResult;
+      readonly result: WorkspaceCloseResult;
     }
   | {
       readonly type: "confirmation_id_generated";
@@ -440,12 +490,22 @@ export interface ProviderEventEnvelope {
   readonly event: ProviderEvent;
 }
 
+/**
+ * What a confirmation is about, subject included.
+ *
+ * The subject is *inside* the purpose and not a sibling of it. `agent_stop`
+ * used to carry nothing, so the identity of the Agent being stopped travelled
+ * beside the answer instead of in it — and the page recovered it by sniffing
+ * the request it had sent, which cannot work for a confirmation main raised on
+ * its own. A question that cannot say what it is about is a question that can
+ * be answered about the wrong thing.
+ */
 export type ConfirmationOutcomePurpose =
   | {
       readonly kind: "workspace_close";
       readonly inspection: CloseInspectionProjection;
     }
-  | { readonly kind: "agent_stop" };
+  | { readonly kind: "agent_stop"; readonly agentId: AgentId };
 
 export type IntentOutcome =
   | { readonly kind: "noop"; readonly snapshot: AppSnapshot }
@@ -469,7 +529,6 @@ export type ConfirmationPurpose =
   | {
       readonly kind: "workspace_close";
       readonly workspaceId: WorkspaceId;
-      readonly progress: CleanupProgress;
     };
 
 export type DetachReason = "window_closed" | "quit";

@@ -99,6 +99,8 @@ const devhub: DevhubApi = {
 
 	openModal: (request: ModalRequest) =>
 		ipcRenderer.invoke(CHANNELS.openModal, request) as Promise<string>,
+	raiseFailure: (error: AppError) =>
+		ipcRenderer.invoke(CHANNELS.raiseFailure, error) as Promise<void>,
 	closeModal: (id: string, response?: number) =>
 		ipcRenderer.invoke(CHANNELS.closeModal, id, response) as Promise<void>,
 	onModals: (listener) =>
@@ -135,11 +137,11 @@ const devhub: DevhubApi = {
 		) as Promise<AssignmentBranchWire>,
 	closeWorkspace: (workspaceId: string) =>
 		ipcRenderer.invoke(CHANNELS.closeWorkspace, workspaceId) as Promise<void>,
-	removeWorktree: (workspaceId: string, force: boolean) =>
+	answerWorktreeClose: (workspaceId: string, answer: "close" | "delete") =>
 		ipcRenderer.invoke(
-			CHANNELS.removeWorktree,
+			CHANNELS.answerWorktreeClose,
 			workspaceId,
-			force,
+			answer,
 		) as Promise<AppOutcome>,
 	runAgentAction: (agentId: string, actionId: string) =>
 		ipcRenderer.invoke(

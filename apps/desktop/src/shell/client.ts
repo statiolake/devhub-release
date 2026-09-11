@@ -87,7 +87,10 @@ export interface AppShellClient {
   ): Promise<AssignmentBranchWire>;
   agentActions(): Promise<readonly AgentActionWire[]>;
   closeWorkspace(workspaceId: string): Promise<void>;
-  removeWorktree(workspaceId: string, force: boolean): Promise<AppOutcome>;
+  answerWorktreeClose(
+    workspaceId: string,
+    answer: "close" | "delete",
+  ): Promise<AppOutcome>;
   runAgentAction(agentId: string, actionId: string): Promise<AppOutcome>;
   confirmInjection(
     agentId: string,
@@ -111,6 +114,8 @@ export interface AppShellClient {
   setContentSurface(surface: ContentSurfaceWire): Promise<void>;
   /** Put a modal on the overlay layer; the id is what takes it off again. */
   openModal(request: ModalRequest): Promise<string>;
+  /** Hand main a failure this page has no place to draw. */
+  raiseFailure(error: AppError): Promise<void>;
   closeModal(id: string, response?: number): Promise<void>;
 }
 
@@ -164,8 +169,8 @@ export function createShellClient(api: DevhubApi = devhub()): AppShellClient {
     assignmentBranch: (url, directory) => api.assignmentBranch(url, directory),
     agentActions: () => api.agentActions(),
     closeWorkspace: (workspaceId) => api.closeWorkspace(workspaceId),
-    removeWorktree: (workspaceId, force) =>
-      api.removeWorktree(workspaceId, force),
+    answerWorktreeClose: (workspaceId, answer) =>
+      api.answerWorktreeClose(workspaceId, answer),
     runAgentAction: (agentId, actionId) =>
       api.runAgentAction(agentId, actionId),
     confirmInjection: (agentId, injectionId, text) =>
@@ -183,6 +188,7 @@ export function createShellClient(api: DevhubApi = devhub()): AppShellClient {
     setContentRect: (rect) => api.setContentRect(rect),
     setContentSurface: (surface) => api.setContentSurface(surface),
     openModal: (request) => api.openModal(request),
+    raiseFailure: (error) => api.raiseFailure(error),
     closeModal: (id, response) => api.closeModal(id, response),
   };
 }

@@ -21,7 +21,22 @@ export const MIN_SPLIT_RATIO = 0.25 as const;
 export const MAX_SPLIT_RATIO = 0.85 as const;
 export const DEFAULT_SPLIT_RATIO = 0.55 as const;
 
-export type AgentControlStateWire = "running" | "stopping" | "stop-failed";
+/**
+ * An Agent's control lifecycle, as the model states it.
+ *
+ * The tag alone used to cross, and `stop-failed` arrived on the page with its
+ * reason removed — DevHub knew why the Agent would not stop and the row could
+ * only say that it would not. A boundary that drops a variant's payload is the
+ * boundary deciding what the model meant, so the union crosses whole and the
+ * row renders `closeDiagnosticLabel(diagnostic)`.
+ */
+export type AgentControlStateWire =
+	| { readonly kind: "running" }
+	| { readonly kind: "stopping" }
+	| {
+			readonly kind: "stop-failed";
+			readonly diagnostic: CloseDiagnosticWire;
+	  };
 export type AgentProfileKindWire = "codex" | "claude" | "cursor" | "custom";
 export interface AgentProfileWire {
 	readonly displayName: string;
@@ -70,8 +85,36 @@ export interface AgentInjectionWire {
 	readonly lastResult: AgentInjectionResultWire | undefined;
 }
 
+/**
+ * Why an operation on one Agent was refused. Mirrors `AgentFailureCode`.
+ *
+ * Drawn in that Agent's own pane and on its own row, never as an app-wide
+ * alert: a failure is shown at its subject. See `AGENT_FAILURE_CODES`.
+ */
+export type AgentFailureWire =
+	| "agent_runtime_unavailable"
+	| "tmux_command_failed"
+	| "tmux_command_timed_out"
+	| "tmux_session_conflict"
+	| "agent_profile_unavailable"
+	| "workspace_unavailable";
+
+export interface AgentFailureStateWire {
+	readonly code: AgentFailureWire;
+	/** A sentence about DevHub's own configuration. Never provider output. */
+	readonly detail?: string;
+}
+
 export interface AgentWire {
 	readonly controlState: AgentControlStateWire;
+	/**
+	 * The refusal this Agent's pane is still showing, or nothing.
+	 *
+	 * It is retired by the next reconcile that reads this Agent and by nothing
+	 * else — no dismiss, no timer. The pane simply stops drawing it when the
+	 * condition it describes stops being true.
+	 */
+	readonly failure?: AgentFailureStateWire;
 	readonly displayName: string;
 	readonly id: string;
 	readonly ordinal: number;
@@ -168,7 +211,13 @@ export type AppErrorCodeWire =
 	 * except the things that settings file was carrying, and the reader needs
 	 * to be told which ones and where to go and fix it.
 	 */
-	| "workbench_settings_unreadable";
+	| "workbench_settings_unreadable"
+	/** tmux ran DevHub's command and refused it. */
+	| "tmux_command_failed"
+	/** tmux did not answer DevHub's command inside its bound. */
+	| "tmux_command_timed_out"
+	/** The session DevHub needs is not the session that is there. */
+	| "tmux_session_conflict";
 
 /**
  * The sentence each failure is shown as.
@@ -205,6 +254,13 @@ export const APP_ERROR_SUMMARY: Readonly<Record<AppErrorCodeWire, string>> = {
 	git_fetch_failed: "The latest changes could not be fetched from the remote.",
 	workbench_settings_unreadable:
 		"The editor's settings file is not valid JSON.",
+	// Three sentences rather than one, because they are three different things
+	// to do next. "The agent runtime is unavailable" was said for all of them,
+	// which sent the reader to look at a tmux that was answering perfectly.
+	tmux_command_failed: "The terminal runtime refused the request.",
+	tmux_command_timed_out: "The terminal runtime did not answer in time.",
+	tmux_session_conflict:
+		"The terminal session DevHub needs is not the one that is there.",
 };
 export type AppErrorModuleWire =
 	| "app"
@@ -273,12 +329,18 @@ export type AppIntentWire =
 			readonly type: "locate_workspace";
 			readonly workspaceId: string;
 	  }
-	| { readonly type: "request_close_workspace"; readonly workspaceId: string }
+	/**
+	 * Answer the question a close asked before it did anything.
+	 *
+	 * The page cannot *start* a close. A close has a question about the folder
+	 * that only main can ask (`closeWorkspaceOrWorktree`), and every question a
+	 * close has is answered before its first destructive step — so main owns
+	 * the way in, and the page's half is answering.
+	 */
 	| {
 			readonly confirmationId: string;
 			readonly type: "confirm_close_workspace";
-	  }
-	| { readonly type: "retry_close_workspace"; readonly workspaceId: string };
+	  };
 export type AppOutcomeWire =
 	| { readonly kind: "noop"; readonly snapshot: AppSnapshotWire }
 	| { readonly kind: "updated"; readonly snapshot: AppSnapshotWire }
@@ -319,8 +381,8 @@ export interface AppSnapshotWire {
  *
  * A workbench alone for a Workspace or for Scratch; that workbench with an
  * Agent's pane beside it when an Agent is selected; nothing at all when the
- * Workspace cannot be shown, in which case the workspace's own `state` and
- * `stateDiagnostic` are what say why.
+ * Workspace cannot be shown, in which case the workspace's own `state` is
+ * what says why.
  */
 export type LayoutWire =
 	| { readonly kind: "workbench"; readonly editorKey: string }
@@ -364,7 +426,12 @@ export type ConfirmationPurposeWire =
 			readonly inspection: CloseInspectionWire;
 			readonly kind: "workspace_close";
 	  }
-	| { readonly kind: "agent_stop" };
+	/**
+	 * Stopping this Agent. The subject is *in* the purpose, not beside it: a
+	 * question that cannot say what it is about is a question that can be
+	 * answered about the wrong thing.
+	 */
+	| { readonly kind: "agent_stop"; readonly agentId: string };
 export type ContextWire =
 	| { readonly kind: "global" }
 	| { readonly kind: "workspace"; readonly workspaceId: string }
@@ -418,11 +485,55 @@ export interface TerminalThemeWire {
 	readonly dark: TerminalPaletteWire;
 	readonly light: TerminalPaletteWire;
 }
+/**
+ * A Workspace's availability, as the model states it.
+ *
+ * The union crosses whole. It used to be a tag with an optional
+ * `stateDiagnostic` beside it, which made `{ available, cleanup_failed }` and
+ * a `closing-failed` with no reason both writable — invalid states the model
+ * had made unrepresentable, representable again one function call later.
+ *
+ * It says nothing about a close. That is `WorkspaceCloseWire`, beside it,
+ * because a folder that has gone missing and a close that stopped are two
+ * facts and either used to overwrite the other.
+ */
 export type WorkspaceStateWire =
-	| "available"
-	| "unavailable"
-	| "closing"
-	| "closing-failed";
+	| { readonly kind: "available" }
+	| { readonly kind: "unavailable"; readonly reason: CloseDiagnosticWire };
+
+/** The steps a close is made of, in order. Mirrors `CloseStep`. */
+export type CloseStepWire =
+	| "editor"
+	| "agents"
+	| "terminal"
+	| "view"
+	| "worktree"
+	| "state";
+
+/**
+ * What a Workspace's close has to say, so the row can say it.
+ *
+ * There is no progress in it, because there is no resumable midpoint: a close
+ * is a fixed sequence of idempotent steps, and one that stopped is repeated
+ * from the start next time. What a failure leaves behind is which step stopped
+ * and why — the sentence a person reads.
+ */
+export type WorkspaceCloseWire =
+	| { readonly kind: "idle" }
+	| { readonly kind: "running" }
+	| {
+			readonly kind: "failed";
+			readonly step: CloseStepWire;
+			readonly diagnostic: CloseDiagnosticWire;
+			/**
+			 * What the tool that refused actually said — git's last line, an
+			 * errno. The diagnostic names the kind of failure and this names
+			 * *this* failure; without it every `git worktree remove` refusal
+			 * read "A cleanup step did not finish" and the one sentence that
+			 * said what to do about it never left main.
+			 */
+			readonly detail?: string;
+	  };
 export interface WorkspaceWire {
 	readonly agents: readonly AgentWire[];
 	readonly canCreateAgent: boolean;
@@ -431,20 +542,13 @@ export interface WorkspaceWire {
 	readonly root: string;
 	readonly selectedPath: string;
 	readonly state: WorkspaceStateWire;
+	readonly close: WorkspaceCloseWire;
 	/**
 	 * The Agent last selected in this workspace, if it is still running.
 	 *
 	 * What `Cmd+Q Cmd+J` comes back to. See `AppModel.lastAgentIn`.
 	 */
 	readonly lastAgentId?: string;
-	/**
-	 * Why the workspace is not available, when it is not.
-	 *
-	 * The state alone says something went wrong; this says what, which is the
-	 * difference between "could not be closed" and "the editor has unsaved
-	 * changes".
-	 */
-	readonly stateDiagnostic?: CloseDiagnosticWire;
 }
 
 export type SnapshotReadiness = AppReadiness;

@@ -8,7 +8,6 @@ import {
   DomainErrorCode,
   displayPath,
   CLEAN_CLOSE_INSPECTION,
-  cleanupProgress,
   Workspace,
   workspaceId,
   workspaceRoot,
@@ -87,14 +86,15 @@ describe("layout resolution", () => {
     model.markWorkspaceUnavailable(WS_A, "root_missing");
     expect(full(model, context)).toEqual({ kind: "unavailable" });
     model.markWorkspaceAvailable(WS_A);
-    model.markWorkspaceClosing(WS_A, cleanupProgress(0, false, false));
+    model.beginWorkspaceClose(WS_A);
     expect(full(model, context)).toEqual({ kind: "unavailable" });
-    model.markWorkspaceClosingFailed(
-      WS_A,
-      "cleanup_failed",
-      cleanupProgress(0, false, false),
-    );
-    expect(full(model, context)).toEqual({ kind: "unavailable" });
+    // A close that failed leaves the Workspace open, and a workspace that is
+    // open shows its workbench. There is no third state to draw.
+    model.markWorkspaceCloseFailed(WS_A, "terminal", "close_terminal_unknown");
+    expect(full(model, context)).toEqual({
+      kind: "workbench",
+      editor: { kind: "workspace-editor", workspaceId: WS_A },
+    });
   });
 
   it("gives a plainly selected Agent the whole content area", () => {
@@ -182,6 +182,76 @@ describe("layout resolution", () => {
     expect(model.snapshot().selection).toEqual({
       context: { kind: "agent", agentId: AG_A },
       presentation: "full",
+    });
+  });
+
+  it("jumps to Scratch and comes back to the whole selection it left", () => {
+    const model = modelWith([WS_A, "/dev/a"]);
+    model.addAgent(WS_A, AG_A, codex);
+    model.selectContext({ kind: "workspace", workspaceId: WS_A });
+    model.toggleScratch();
+    expect(model.snapshot().selection).toEqual({
+      context: { kind: "global" },
+      presentation: "full",
+    });
+    model.toggleScratch();
+    expect(model.snapshot().selection).toEqual({
+      context: { kind: "workspace", workspaceId: WS_A },
+      presentation: "full",
+    });
+  });
+
+  it("comes back to an Agent, and to one that was side by side, as it was", () => {
+    const model = modelWith([WS_A, "/dev/a"]);
+    model.addAgent(WS_A, AG_A, codex);
+    model.selectContext({ kind: "agent", agentId: AG_A });
+    model.toggleScratch();
+    model.toggleScratch();
+    expect(model.snapshot().selection).toEqual({
+      context: { kind: "agent", agentId: AG_A },
+      presentation: "full",
+    });
+    // The presentation is half of "where you were": an Agent left beside its
+    // editor comes back beside it, not alone on top of it.
+    model.selectContext({ kind: "agent", agentId: AG_A }, "beside");
+    model.toggleScratch();
+    model.toggleScratch();
+    expect(model.snapshot().selection).toEqual({
+      context: { kind: "agent", agentId: AG_A },
+      presentation: "beside",
+    });
+  });
+
+  it("stays on Scratch when the way back has been closed, or was never there", () => {
+    const model = modelWith([WS_A, "/dev/a"]);
+    model.selectContext({ kind: "workspace", workspaceId: WS_A });
+    model.toggleScratch();
+    model.closeWorkspace(WS_A, CLEAN_CLOSE_INSPECTION);
+    model.toggleScratch();
+    expect(model.snapshot().selection.context).toEqual({ kind: "global" });
+    // And nothing remembered at all — a fresh model, which is also what a
+    // restart is.
+    const fresh = new AppModel();
+    fresh.toggleScratch();
+    expect(fresh.snapshot().selection).toEqual({
+      context: { kind: "global" },
+      presentation: "full",
+    });
+  });
+
+  it("remembers where the jump out started, not the last thing selected", () => {
+    const model = modelWith([WS_A, "/dev/a"], [WS_B, "/dev/b"]);
+    model.selectContext({ kind: "workspace", workspaceId: WS_A });
+    model.toggleScratch();
+    // Wandering by ordinary selections and ending up back on Scratch does not
+    // move the way out: it is written by the jump and by nothing else, so the
+    // chord still comes back to where the jump started.
+    model.selectContext({ kind: "workspace", workspaceId: WS_B });
+    model.selectContext({ kind: "global" });
+    model.toggleScratch();
+    expect(model.snapshot().selection.context).toEqual({
+      kind: "workspace",
+      workspaceId: WS_A,
     });
   });
 
@@ -598,5 +668,70 @@ describe("looking at an Agent, and the window that is not in front", () => {
     expect(model.agent(AG_A)?.unread).toBe("idle");
     model.setWindowFocused(true);
     expect(model.agent(AG_A)?.unread).toBeUndefined();
+  });
+});
+
+/**
+ * A failure about one Agent, and how long it is shown for.
+ *
+ * The rule is the App Shell's one lifetime rule applied to a failure that has
+ * a subject: it is retired by the event that makes it untrue, and by nothing
+ * else. For an Agent that event is the next reconcile that actually read it.
+ * There is no dismiss and no timer, because a failure a person could put away
+ * while the condition held would be a failure they could hide from themselves.
+ */
+describe("a refusal about one Agent", () => {
+  function withFailingAgent() {
+    const model = modelWith([WS_A, "/dev/a"]);
+    model.addAgent(WS_A, AG_A, codex);
+    return model;
+  }
+
+  function failureOf(model: AppModel) {
+    return model
+      .snapshot()
+      .workspaces.flatMap((workspace) => workspace.agents)
+      .find((agent) => agent.id === AG_A)?.failure;
+  }
+
+  it("is carried by the Agent it is about", () => {
+    const model = withFailingAgent();
+    model.markAgentFailed(AG_A, {
+      code: "tmux_session_conflict",
+      detail: "A session of that name is already there.",
+    });
+    expect(failureOf(model)).toEqual({
+      code: "tmux_session_conflict",
+      detail: "A session of that name is already there.",
+    });
+  });
+
+  it("goes when the next reconcile reads the Agent, with nothing to dismiss", () => {
+    const model = withFailingAgent();
+    model.markAgentFailed(AG_A, { code: "agent_runtime_unavailable" });
+    expect(failureOf(model)).toBeDefined();
+    model.setAgentStatus(AG_A, "working");
+    expect(failureOf(model)).toBeUndefined();
+  });
+
+  it("stays until then, however many times it is raised again", () => {
+    // The hard case the App Shell's own lifetime test pins: a condition that
+    // keeps failing must not flicker, and must not stop being shown.
+    const model = withFailingAgent();
+    model.markAgentFailed(AG_A, { code: "agent_runtime_unavailable" });
+    const before = model.snapshot().revision;
+    model.markAgentFailed(AG_A, { code: "agent_runtime_unavailable" });
+    // The same refusal raised again is not news, so nothing is republished —
+    // which is what stops a condition failing every few seconds from
+    // redrawing the pane over and over.
+    expect(model.snapshot().revision).toBe(before);
+    expect(failureOf(model)).toEqual({ code: "agent_runtime_unavailable" });
+  });
+
+  it("is replaced by a different refusal about the same Agent", () => {
+    const model = withFailingAgent();
+    model.markAgentFailed(AG_A, { code: "agent_runtime_unavailable" });
+    model.markAgentFailed(AG_A, { code: "tmux_command_timed_out" });
+    expect(failureOf(model)).toEqual({ code: "tmux_command_timed_out" });
   });
 });

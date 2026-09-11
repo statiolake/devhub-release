@@ -26,6 +26,7 @@ import {
   type WorkspacePickerEvent,
 } from "./client";
 import { subscribeToUnhandled, toAppError } from "./failure";
+import { useAlertLifetime } from "./alertLifetime";
 import { AppShellContext, type AppShellContextValue } from "./useAppShell";
 
 /**
@@ -39,11 +40,19 @@ function errorIdentity(error: AppError): string {
   return `${error.code}\u0000${error.detail ?? ""}`;
 }
 
-/** What a dispatch came back asking to have confirmed. */
+/**
+ * What a dispatch came back asking to have confirmed.
+ *
+ * The token, and what the question is about. There used to be an `agentId`
+ * beside the purpose, filled in by sniffing the request that had been sent —
+ * which said nothing for a confirmation main raised on its own, and left
+ * `confirmPending` guarding against a state it could not do anything about.
+ * The purpose carries its own subject now (`ConfirmationPurposeWire`), so
+ * there is nothing here to disagree with it.
+ */
 export interface PendingConfirmation {
   readonly confirmationId: string;
   readonly purpose: ConfirmationPurposeWire;
-  readonly agentId?: string;
 }
 
 export interface AppShellProviderProps {
@@ -58,6 +67,19 @@ export interface AppShellProviderProps {
    * the alert *is* the thing on screen.
    */
   readonly raiseConfirmation?: (confirmation: PendingConfirmation) => void;
+  /**
+   * Where a failure goes when this page has no place to draw one.
+   *
+   * The exact counterpart of `raiseConfirmation`, and for the same reason. The
+   * overlay page is a sheet of glass that main takes off screen the moment the
+   * last modal closes — which is precisely when a sheet's action fails, since
+   * every sheet dismisses itself as it acts. So the overlay hands its failures
+   * to main, main publishes them, and the App Shell — the page that is always
+   * on screen — draws them under the one lifetime rule there is. The App Shell
+   * keeps the default, which is to hold the failure right here, because there
+   * the alert *is* the thing on screen.
+   */
+  readonly raiseFailure?: (error: AppError) => void;
   readonly children: ReactNode;
 }
 
@@ -71,6 +93,7 @@ export interface AppShellProviderProps {
 export function AppShellProvider({
   client,
   raiseConfirmation,
+  raiseFailure,
   children,
 }: AppShellProviderProps) {
   const transport = useMemo(() => client ?? createShellClient(), [client]);
@@ -84,43 +107,33 @@ export function AppShellProvider({
     profiles: [],
   });
   /**
-   * The failure on screen.
+   * The failure on screen, and the one rule that decides when it goes.
    *
-   * One rule decides when it goes, and it does not depend on what raised it:
-   * the user dismisses it, the user starts another action, or a *different*
-   * failure replaces it. Nothing that merely arrives can retire it — a
-   * projection showing up is not evidence that anything was fixed, and letting
-   * one clear the alert is how a reported failure reaches the screen and
-   * vanishes before it can be read. Nor can anything that merely arrives bring
-   * a dismissed failure back: re-raising the same failure is not news, and an
-   * alert that returns as fast as it is closed is one the person cannot get
-   * out of the way of.
+   * The rule itself is `useAlertLifetime` and is shared with every other
+   * window DevHub has, so there is no second implementation to drift from.
+   * All this page supplies is what makes two failures "the same" one.
    */
-  const [intentError, setIntentErrorState] = useState<AppError | null>(null);
-  /**
-   * The failure the user has already read and put away.
-   *
-   * Kept because a failure can be raised again without anything new having
-   * happened: a background save that keeps failing re-raises the same one
-   * every few seconds, and an alert that comes back the moment it is
-   * dismissed cannot be dismissed at all. So the same failure — same code,
-   * same detail — stays away until either something *different* fails or the
-   * user starts another action, which are the other two halves of the one
-   * rule. It is deliberately not a per-source decision: no raising site gets
-   * to choose whether its failure is the sticky kind.
-   */
-  const dismissed = useRef<string | null>(null);
+  const {
+    alert: intentError,
+    raise: raiseHere,
+    clear: clearIntentError,
+    dismiss: dismissIntentError,
+  } = useAlertLifetime<AppError>(errorIdentity);
 
-  const setIntentError = useCallback((error: AppError) => {
-    if (dismissed.current === errorIdentity(error)) return;
-    dismissed.current = null;
-    setIntentErrorState(error);
-  }, []);
-
-  const clearIntentError = useCallback(() => {
-    dismissed.current = null;
-    setIntentErrorState(null);
-  }, []);
+  const setIntentError = useCallback(
+    (error: AppError) => {
+      if (raiseFailure) {
+        // Not held here and not drawn here: this page has no display site, and
+        // a failure kept where nobody draws it is the failure that does not
+        // exist. The identity and lifetime rules belong to the page that draws
+        // it, so they are applied there and only there.
+        raiseFailure(error);
+        return;
+      }
+      raiseHere(error);
+    },
+    [raiseFailure, raiseHere],
+  );
   const [pickerCandidates, setPickerCandidates] = useState<
     WorkspacePickerCandidate[]
   >([]);
@@ -347,15 +360,6 @@ export function AppShellProvider({
           (raiseConfirmation ?? setPendingConfirmation)({
             confirmationId: outcome.confirmationId,
             purpose: outcome.purpose,
-            // A confirmation can be replaced by main while this one is being
-            // submitted. Keep the original Agent identity, because the
-            // replacement carries only its token.
-            agentId:
-              intent.type === "stop_agent"
-                ? intent.agentId
-                : outcome.purpose.kind === "agent_stop"
-                  ? pendingConfirmation?.agentId
-                  : undefined,
           });
         }
         return outcome;
@@ -368,7 +372,6 @@ export function AppShellProvider({
     [
       applySnapshot,
       transport,
-      pendingConfirmation,
       raiseConfirmation,
       clearIntentError,
       setIntentError,
@@ -529,9 +532,9 @@ export function AppShellProvider({
     [setIntentError, transport],
   );
 
-  const removeWorktree = useCallback(
-    async (workspaceId: string, force: boolean) => {
-      const outcome = await transport.removeWorktree(workspaceId, force);
+  const answerWorktreeClose = useCallback(
+    async (workspaceId: string, answer: "close" | "delete") => {
+      const outcome = await transport.answerWorktreeClose(workspaceId, answer);
       applySnapshot(outcome.snapshot);
       return outcome;
     },
@@ -626,22 +629,17 @@ export function AppShellProvider({
     confirmationBusyRef.current = true;
     const confirmationId = pendingConfirmation.confirmationId;
     try {
-      let outcome: AppOutcome | undefined;
-      if (pendingConfirmation.purpose.kind === "agent_stop") {
-        if (!pendingConfirmation.agentId) {
-          setPendingConfirmation(null);
-          return true;
-        }
-        outcome = await dispatch({
-          type: "confirm_stop_agent",
-          confirmationId,
-        });
-      } else {
-        outcome = await dispatch({
-          type: "confirm_close_workspace",
-          confirmationId,
-        });
-      }
+      // One answer per purpose, and every purpose has one. There used to be a
+      // guard above this that cleared the confirmation and reported *success*
+      // when an `agent_stop` had no Agent id — so main's one-shot confirmation
+      // was stranded, the Agent was not stopped, and the sheet closed as
+      // though it had been. The purpose carries its subject now, and there is
+      // no such state left to guard.
+      const outcome: AppOutcome | undefined = await dispatch(
+        pendingConfirmation.purpose.kind === "agent_stop"
+          ? { type: "confirm_stop_agent", confirmationId }
+          : { type: "confirm_close_workspace", confirmationId },
+      );
       // Keep the confirmation available when the request itself failed. A
       // successful confirmation consumes the one-shot operation in main; a
       // failure has to stay retryable without inventing a second local state.
@@ -655,16 +653,6 @@ export function AppShellProvider({
       confirmationBusyRef.current = false;
     }
   }, [dispatch, pendingConfirmation]);
-
-  // Putting it away records *which* failure was put away, so the source that
-  // keeps raising it cannot put it straight back. The next action the user
-  // takes clears that memory: at that point a failure that is still happening
-  // is worth showing again.
-  const dismissIntentError = useCallback(() => {
-    dismissed.current =
-      intentError === null ? null : errorIdentity(intentError);
-    setIntentErrorState(null);
-  }, [intentError]);
 
   const dismissCloseConfirmation = useCallback(() => {
     setPendingConfirmation(null);
@@ -712,7 +700,7 @@ export function AppShellProvider({
       agentActions,
       subscribeAgentActions,
       closeWorkspace,
-      removeWorktree,
+      answerWorktreeClose,
       runAgentAction,
       confirmInjection,
       cancelInjection,
@@ -742,7 +730,7 @@ export function AppShellProvider({
       agentActions,
       subscribeAgentActions,
       closeWorkspace,
-      removeWorktree,
+      answerWorktreeClose,
       runAgentAction,
       confirmInjection,
       cancelInjection,

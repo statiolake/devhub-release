@@ -15,6 +15,8 @@ import {
   DomainErrorCode,
   surfaceKeyName,
   type AgentProfile,
+  type AgentControlState,
+  type WorkspaceClose,
   type CloseInspectionProjection,
   type ResourceInspection,
   type SurfaceLayout,
@@ -59,7 +61,8 @@ import {
   type AppOutcomeWire,
   type AppReadiness,
   type AppSnapshotWire,
-  type CloseDiagnosticWire,
+  type AgentControlStateWire,
+  type WorkspaceCloseWire,
   type CloseInspectionWire,
   type CloseResourceWire,
   type ConfirmationPurposeWire,
@@ -235,23 +238,54 @@ function contextWire(
   }
 }
 
-function workspaceStateName(
+/**
+ * The Workspace's state, variant for variant.
+ *
+ * One arm per constructor and no `default`, so a fifth state cannot be added
+ * to the model without this switch refusing to compile. The projection carries
+ * the payload the model computed — the reason, and how far a close got — for
+ * the same reason the model carries it: whoever draws the state has to be able
+ * to say why it is that state.
+ */
+function workspaceStateWire(
   state: WorkspaceSnapshot["state"],
 ): WorkspaceStateWire {
-  return state.kind;
+  switch (state.kind) {
+    case "available":
+      return { kind: "available" };
+    case "unavailable":
+      return { kind: "unavailable", reason: state.reason };
+  }
 }
 
-/** The reason behind a state that has one; nothing for the states that do not. */
-function workspaceStateDiagnostic(
-  state: WorkspaceSnapshot["state"],
-): CloseDiagnosticWire | undefined {
+/** What the Workspace's close has to say, variant for variant. */
+function workspaceCloseWire(close: WorkspaceClose): WorkspaceCloseWire {
+  switch (close.kind) {
+    case "idle":
+      return { kind: "idle" };
+    case "running":
+      return { kind: "running" };
+    case "failed":
+      return {
+        kind: "failed",
+        step: close.step,
+        diagnostic: close.diagnostic,
+        ...(close.detail === undefined ? {} : { detail: close.detail }),
+      };
+  }
+}
+
+/** The Agent's control state, variant for variant. See `workspaceStateWire`. */
+function agentControlStateWire(
+  state: AgentControlState,
+): AgentControlStateWire {
   switch (state.kind) {
-    case "unavailable":
-      return state.reason;
-    case "closing-failed":
-      return state.diagnostic;
-    default:
-      return undefined;
+    case "running":
+      return { kind: "running" };
+    case "stopping":
+      return { kind: "stopping" };
+    case "stop-failed":
+      return { kind: "stop-failed", diagnostic: state.diagnostic };
   }
 }
 
@@ -264,10 +298,11 @@ function agentWire(agent: AgentSnapshot): AgentWire {
     ordinal: agent.ordinal,
     status: agent.status,
     runtimeHealth: agent.runtimeHealth,
-    controlState: agent.controlState.kind,
+    controlState: agentControlStateWire(agent.controlState),
     unread: agent.unread,
     activity: agent.activity,
     injection: agent.injection,
+    ...(agent.failure === undefined ? {} : { failure: agent.failure }),
   };
 }
 
@@ -306,8 +341,8 @@ export function snapshotWire(
     label: workspace.label,
     root: workspace.root,
     selectedPath: workspace.selectedPath,
-    state: workspaceStateName(workspace.state),
-    stateDiagnostic: workspaceStateDiagnostic(workspace.state),
+    state: workspaceStateWire(workspace.state),
+    close: workspaceCloseWire(workspace.close),
     agents: workspace.agents.map(agentWire),
     canCreateAgent: workspace.canCreateAgent,
     ...(workspace.lastAgentId === undefined
@@ -368,12 +403,15 @@ function closeInspectionWire(
 function confirmationPurposeWire(
   purpose: ConfirmationOutcomePurpose,
 ): ConfirmationPurposeWire {
-  return purpose.kind === "workspace_close"
-    ? {
+  switch (purpose.kind) {
+    case "workspace_close":
+      return {
         kind: "workspace_close",
         inspection: closeInspectionWire(purpose.inspection),
-      }
-    : { kind: "agent_stop" };
+      };
+    case "agent_stop":
+      return { kind: "agent_stop", agentId: purpose.agentId };
+  }
 }
 
 export function outcomeWire(
@@ -702,22 +740,12 @@ export function intentFromWire(wire: AppIntentWire): UserIntent {
         workspaceId: tryParse(() => parseWorkspaceId(wire.workspaceId)),
         path: tryParse(() => requestedPath(wire.path)),
       };
-    case "request_close_workspace":
-      return {
-        type: "request_close_workspace",
-        workspaceId: tryParse(() => parseWorkspaceId(wire.workspaceId)),
-      };
     case "confirm_close_workspace":
       return {
         type: "confirm_close_workspace",
         confirmationId: tryParse(() =>
           parseConfirmationId(wire.confirmationId),
         ),
-      };
-    case "retry_close_workspace":
-      return {
-        type: "retry_close_workspace",
-        workspaceId: tryParse(() => parseWorkspaceId(wire.workspaceId)),
       };
     case "request_create_agent":
       return {

@@ -290,7 +290,13 @@ export class Repository {
  * live pane with a `?` for a status, which is exactly what attaching an editor
  * or a plain command should get you.
  */
-export type AgentProfileKind = "codex" | "claude" | "cursor" | "custom";
+export const AGENT_PROFILE_KINDS = [
+  "codex",
+  "claude",
+  "cursor",
+  "custom",
+] as const;
+export type AgentProfileKind = (typeof AGENT_PROFILE_KINDS)[number];
 
 export function validDisplayName(value: string): boolean {
   return value.trim().length > 0 && !value.includes("\0");
@@ -382,7 +388,14 @@ export class AgentProfile {
  * somebody who deliberately attached a plain command that something is wrong;
  * folding it into `idle` would claim a reading nobody took.
  */
-export type AgentStatus = "working" | "waiting" | "idle" | "error" | "unknown";
+export const AGENT_STATUSES = [
+  "working",
+  "waiting",
+  "idle",
+  "error",
+  "unknown",
+] as const;
+export type AgentStatus = (typeof AGENT_STATUSES)[number];
 
 /**
  * Why an Agent is owed a look, expressed as the status that earned it.
@@ -419,28 +432,96 @@ export type UnreadReason = AgentStatus;
 export function agentIsIdle(status: AgentStatus): boolean {
   return status === "idle";
 }
-export type RuntimeHealth =
-  | "starting"
-  | "healthy"
-  | "degraded"
-  | "unavailable"
-  | "failed";
+/**
+ * Why an operation on one Agent was refused.
+ *
+ * A closed set, mirrored by `AgentFailureWire`, and deliberately separate from
+ * the app-wide alert vocabulary: these are failures with a *subject*. They are
+ * drawn where that subject is drawn — in the Agent's own pane and on its own
+ * row — so the sentence sits next to the thing it is about, and the person is
+ * not shown an application-wide banner about one pane.
+ *
+ * The tmux codes are distinct because reading them as one was the bug. Every
+ * refusal of the Agent port used to arrive as "the agent runtime is
+ * unavailable", which sent the reader to look at a tmux that was working
+ * perfectly: a command that failed, a command that ran out of time and a
+ * session somebody else already holds are three different things to do next.
+ */
+export const AGENT_FAILURE_CODES = [
+  /** tmux itself cannot be reached — the binary, or the socket. */
+  "agent_runtime_unavailable",
+  /** tmux ran DevHub's command and refused it. */
+  "tmux_command_failed",
+  /** tmux did not answer DevHub's command inside its bound. */
+  "tmux_command_timed_out",
+  /** The session this Agent needs is not the session that is there. */
+  "tmux_session_conflict",
+  /** The profile this Agent would start from is not usable. */
+  "agent_profile_unavailable",
+  /** The Workspace this Agent belongs to is not open any more. */
+  "workspace_unavailable",
+] as const;
+export type AgentFailureCode = (typeof AGENT_FAILURE_CODES)[number];
+
+/**
+ * The last refusal this Agent is still showing, and the tool's own words.
+ *
+ * `detail` is only ever something DevHub composed about its **own**
+ * configuration, never provider output — the rule `PortFailure.detail` states
+ * and the reason nothing here can leak a foreign tmux server's inventory.
+ */
+export interface AgentFailure {
+  readonly code: AgentFailureCode;
+  readonly detail?: string;
+}
+
+export const RUNTIME_HEALTHS = [
+  "starting",
+  "healthy",
+  "degraded",
+  "unavailable",
+  "failed",
+] as const;
+export type RuntimeHealth = (typeof RUNTIME_HEALTHS)[number];
 
 /**
  * Why a Workspace is unavailable, or cannot finish cleanup. These are the only
  * diagnostics the UI ever renders.
  */
-export type DiagnosticCode =
-  | "root_missing"
-  | "root_inaccessible"
-  | "close_agents_unknown"
-  | "close_terminal_unknown"
-  | "close_editor_unknown"
-  | "close_editor_starting"
-  | "close_editor_unresponsive"
-  | "close_editor_vetoed"
-  | "cleanup_failed"
-  | "runtime_unavailable";
+export const DIAGNOSTIC_CODES = [
+  "root_missing",
+  "root_inaccessible",
+  "close_agents_unknown",
+  "close_terminal_unknown",
+  "close_editor_unknown",
+  "close_editor_starting",
+  "close_editor_unresponsive",
+  "close_editor_vetoed",
+  "cleanup_failed",
+  "runtime_unavailable",
+] as const;
+export type DiagnosticCode = (typeof DIAGNOSTIC_CODES)[number];
+
+/**
+ * The steps a close is made of, in the order they run.
+ *
+ * `editor` is the question — VS Code's own unsaved-work dialog, through its
+ * `unload` — and it comes first because every question is resolved before the
+ * first destructive step. The rest are destructive and idempotent: each treats
+ * "already gone" as success, so the next attempt simply repeats them.
+ *
+ * A step names a failure: which one stopped, and that is all a failed close
+ * has to remember, because there is nothing to resume.
+ */
+export const CLOSE_STEPS = [
+  "editor",
+  "agents",
+  "terminal",
+  "view",
+  "worktree",
+  "state",
+] as const;
+export type CloseStep = (typeof CLOSE_STEPS)[number];
 
 /** Product-level control lifecycle, independent of status and health. */
 export type AgentControlState =
@@ -590,6 +671,18 @@ export class Agent {
   private activityValue: string | undefined;
   private injectionValue: AgentInjection = NO_INJECTION;
 
+  /**
+   * The refusal this Agent's pane is still showing, or nothing.
+   *
+   * There is no dismiss, and there is deliberately no timer. It is retired by
+   * the one event that makes it untrue — the next reconcile that actually read
+   * this Agent — so a pane that says the runtime would not answer stops saying
+   * it the moment the runtime answers, and goes on saying it until then. A
+   * failure a person could dismiss while the condition held would be a failure
+   * they could hide from themselves.
+   */
+  private failureValue: AgentFailure | undefined;
+
   private constructor(
     readonly id: AgentId,
     readonly workspaceId: WorkspaceId,
@@ -664,6 +757,7 @@ export class Agent {
     );
     copy.activityValue = this.activityValue;
     copy.injectionValue = this.injectionValue;
+    copy.failureValue = this.failureValue;
     return copy;
   }
 
@@ -693,6 +787,36 @@ export class Agent {
 
   get runtimeHealth(): RuntimeHealth {
     return this.runtimeHealthValue;
+  }
+
+  /** The refusal this Agent is still showing, or nothing. */
+  get failure(): AgentFailure | undefined {
+    return this.failureValue;
+  }
+
+  /** An operation on this Agent was refused. Shown until a reconcile succeeds. */
+  fail(failure: AgentFailure): boolean {
+    if (
+      this.failureValue?.code === failure.code &&
+      this.failureValue.detail === failure.detail
+    ) {
+      return false;
+    }
+    this.failureValue = failure;
+    return true;
+  }
+
+  /**
+   * A reconcile read this Agent, so whatever it last refused is no longer news.
+   *
+   * The whole lifetime rule, in one place. Nothing else clears a failure,
+   * because a rule applied at each raising site is a rule the next raising
+   * site forgets.
+   */
+  clearFailure(): boolean {
+    if (this.failureValue === undefined) return false;
+    this.failureValue = undefined;
+    return true;
   }
 
   get controlState(): AgentControlState {
@@ -804,85 +928,67 @@ export class Agent {
   }
 }
 
-/** Progress retained when a Workspace close partially fails. */
-export interface CleanupProgress {
-  readonly agentsClosed: number;
-  readonly agentsStepCompleted: boolean;
-  readonly terminalClosed: boolean;
-  readonly editorClosed: boolean;
+/**
+ * What this Workspace's close has to say — the one it is running, or the last
+ * one that stopped.
+ *
+ * Never persisted, and deliberately not a progress record. A close is a fixed
+ * sequence of idempotent steps run in one go (`Coordinator.closeWorkspace`);
+ * there is no midpoint worth writing down, because repeating a step that
+ * already ran finds it already done. What survives a failure is *what to say*:
+ * which step stopped, and why.
+ */
+export type WorkspaceClose =
+  | { readonly kind: "idle" }
+  | { readonly kind: "running" }
+  | {
+      readonly kind: "failed";
+      readonly step: CloseStep;
+      readonly diagnostic: DiagnosticCode;
+      /**
+       * What the tool that refused actually said — git's last line, an errno.
+       *
+       * The diagnostic is a closed set, so it can only ever say which *kind*
+       * of thing went wrong; "A cleanup step did not finish" is true of every
+       * `git worktree remove` failure there is. The one sentence that tells a
+       * person what to do next is the one git wrote, so it travels instead of
+       * being replaced by a category. Nothing is invented here: this is only
+       * ever the tool's own words, never a sentence DevHub composed at the
+       * raising site.
+       */
+      readonly detail?: string;
+    };
+
+export const CLOSE_IDLE: WorkspaceClose = { kind: "idle" };
+
+function sameClose(left: WorkspaceClose, right: WorkspaceClose): boolean {
+  if (left.kind !== right.kind) return false;
+  if (left.kind === "failed" && right.kind === "failed") {
+    return (
+      left.step === right.step &&
+      left.diagnostic === right.diagnostic &&
+      left.detail === right.detail
+    );
+  }
+  return true;
 }
 
-export function cleanupProgress(
-  agentsClosed: number,
-  terminalClosed: boolean,
-  editorClosed: boolean,
-): CleanupProgress {
-  return {
-    agentsClosed,
-    agentsStepCompleted: agentsClosed > 0,
-    terminalClosed,
-    editorClosed,
-  };
-}
-
-export function cleanupProgressAfterAgents(
-  agentsClosed: number,
-  terminalClosed: boolean,
-  editorClosed: boolean,
-): CleanupProgress {
-  return {
-    agentsClosed,
-    agentsStepCompleted: true,
-    terminalClosed,
-    editorClosed,
-  };
-}
-
-export const NO_CLEANUP_PROGRESS: CleanupProgress = cleanupProgress(
-  0,
-  false,
-  false,
-);
-
-export function sameProgress(
-  left: CleanupProgress,
-  right: CleanupProgress,
-): boolean {
-  return (
-    left.agentsClosed === right.agentsClosed &&
-    left.agentsStepCompleted === right.agentsStepCompleted &&
-    left.terminalClosed === right.terminalClosed &&
-    left.editorClosed === right.editorClosed
-  );
-}
-
-/** Workspace availability/lifecycle state. */
+/**
+ * Workspace availability: whether its folder is there.
+ *
+ * It does not say anything about a close. It used to carry `closing` and
+ * `closing-failed` too, so a workspace whose root vanished mid-close had one
+ * fact overwrite the other, and a state file could name a close no launch was
+ * running any more. The close lives beside this, in `Workspace.close`.
+ */
 export type WorkspaceState =
   | { readonly kind: "available" }
-  | { readonly kind: "unavailable"; readonly reason: DiagnosticCode }
-  | { readonly kind: "closing"; readonly progress: CleanupProgress }
-  | {
-      readonly kind: "closing-failed";
-      readonly diagnostic: DiagnosticCode;
-      readonly progress: CleanupProgress;
-    };
+  | { readonly kind: "unavailable"; readonly reason: DiagnosticCode };
 
 export const AVAILABLE: WorkspaceState = { kind: "available" };
 
 export function isWorkspaceAvailable(state: WorkspaceState): boolean {
   return state.kind === "available";
-}
-
-export function isWorkspaceClosing(state: WorkspaceState): boolean {
-  return state.kind === "closing";
-}
-
-export function workspaceCleanupProgress(
-  state: WorkspaceState,
-): CleanupProgress | undefined {
-  return state.kind === "closing" || state.kind === "closing-failed"
-    ? state.progress
-    : undefined;
 }
 
 function sameWorkspaceState(
@@ -894,15 +1000,6 @@ function sameWorkspaceState(
   }
   if (left.kind === "unavailable" && right.kind === "unavailable") {
     return left.reason === right.reason;
-  }
-  if (left.kind === "closing" && right.kind === "closing") {
-    return sameProgress(left.progress, right.progress);
-  }
-  if (left.kind === "closing-failed" && right.kind === "closing-failed") {
-    return (
-      left.diagnostic === right.diagnostic &&
-      sameProgress(left.progress, right.progress)
-    );
   }
   return true;
 }
@@ -932,6 +1029,9 @@ export class Workspace {
     private stateValue: WorkspaceState = AVAILABLE,
   ) {}
 
+  /** See `WorkspaceClose`. In memory only; a launch starts every close idle. */
+  private closeValue: WorkspaceClose = CLOSE_IDLE;
+
   clone(): Workspace {
     const copy = new Workspace(
       this.id,
@@ -940,6 +1040,7 @@ export class Workspace {
       this.repositoryIdValue,
       this.stateValue,
     );
+    copy.closeValue = this.closeValue;
     for (const agent of this.agentList) {
       copy.agentList.push(agent.clone());
     }
@@ -962,12 +1063,19 @@ export class Workspace {
     return this.stateValue;
   }
 
+  get close(): WorkspaceClose {
+    return this.closeValue;
+  }
+
   get agents(): readonly Agent[] {
     return this.agentList;
   }
 
   get canCreateAgent(): boolean {
-    return isWorkspaceAvailable(this.stateValue);
+    return (
+      isWorkspaceAvailable(this.stateValue) &&
+      this.closeValue.kind !== "running"
+    );
   }
 
   setRepositoryId(next: RepositoryId | undefined): boolean {
@@ -1005,60 +1113,38 @@ export class Workspace {
     return true;
   }
 
-  markClosingFailed(
-    diagnostic: DiagnosticCode,
-    progress: CleanupProgress,
-  ): boolean {
-    const next: WorkspaceState = {
-      kind: "closing-failed",
-      diagnostic,
-      progress,
-    };
-    if (sameWorkspaceState(this.stateValue, next)) {
-      return false;
-    }
-    this.stateValue = next;
-    return true;
-  }
-
   /**
-   * A Workspace whose folder is gone can still be closed. `unavailable` used
-   * to refuse this, which left the row with a Close button that could only
-   * fail: closing is exactly what a person does with a workspace whose folder
-   * is not coming back, and every step of the cleanup already copes with a
-   * root that is missing (the same path a removed worktree takes).
+   * A close is starting. Whatever the last one said is no longer the news.
+   *
+   * A Workspace whose folder is gone can still be closed — closing is exactly
+   * what a person does with a folder that is not coming back, and every step
+   * of the close treats "already gone" as success.
    */
-  markClosing(progress: CleanupProgress): boolean {
-    switch (this.stateValue.kind) {
-      case "available":
-      case "unavailable":
-      case "closing-failed": {
-        const next: WorkspaceState = { kind: "closing", progress };
-        if (sameWorkspaceState(this.stateValue, next)) {
-          return false;
-        }
-        this.stateValue = next;
-        return true;
-      }
-      case "closing":
-        throw invalid(DomainErrorCode.WorkspaceClosing);
+  beginClose(): boolean {
+    if (this.closeValue.kind === "running") {
+      throw invalid(DomainErrorCode.WorkspaceClosing);
     }
+    return this.setClose({ kind: "running" });
   }
 
-  updateClosingProgress(progress: CleanupProgress): boolean {
-    switch (this.stateValue.kind) {
-      case "closing": {
-        if (sameProgress(this.stateValue.progress, progress)) {
-          return false;
-        }
-        this.stateValue = { kind: "closing", progress };
-        return true;
-      }
-      case "closing-failed":
-        throw invalid(DomainErrorCode.WorkspaceClosingFailed);
-      default:
-        throw invalid(DomainErrorCode.WorkspaceUnavailable);
-    }
+  /** A close stopped at this step, for this reason. Final for that attempt. */
+  closeFailed(
+    step: CloseStep,
+    diagnostic: DiagnosticCode,
+    detail?: string,
+  ): boolean {
+    return this.setClose({
+      kind: "failed",
+      step,
+      diagnostic,
+      ...(detail === undefined ? {} : { detail }),
+    });
+  }
+
+  private setClose(next: WorkspaceClose): boolean {
+    if (sameClose(this.closeValue, next)) return false;
+    this.closeValue = next;
+    return true;
   }
 
   agent(id: AgentId): Agent | undefined {

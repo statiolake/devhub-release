@@ -1,6 +1,6 @@
 import { chmod, readFile, writeFile } from "node:fs/promises";
 import { join } from "node:path";
-import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
+import { afterEach, beforeEach, describe, expect, it } from "vitest";
 import {
   CONFIG_SCHEMA_VERSION,
   ConfigError,
@@ -12,6 +12,8 @@ import {
   isSafeTmuxArgument,
   isValidSocketName,
   parseConfig,
+  parseConfigText,
+  retiredKeysIn,
   type ValidationCode,
 } from "./config.js";
 import { chordKeyId } from "./chordKeys.js";
@@ -44,6 +46,16 @@ describe("parsing", () => {
   it("fills every section from defaults when only the version is present", () => {
     const config = parseConfig(MINIMAL);
     expect(config).toEqual(defaultConfig());
+  });
+
+  it("leaves a row at the font's own line box, because the multiplier lands above the text and not around it", () => {
+    // Measured in Electron at 12px, dpr 2, SauceCodePro Nerd Font Mono: at 1.2
+    // the cell was 36 device px with 13 of clearance above the capitals and 1
+    // below the descenders. xterm spends the multiplier as half-leading around
+    // the font's bounding box, and that box already holds all of its slack
+    // above the ink.
+    expect(parseConfig(MINIMAL).appearance.terminalLineHeight).toBe(1);
+    expect(defaultConfig().appearance.terminalLineHeight).toBe(1);
   });
 
   it("offers the three agents DevHub knows how to start", () => {
@@ -97,6 +109,51 @@ describe("parsing", () => {
       "",
     ].join("\n");
     expect(codeOf(() => parseConfig(source))).toBe("invalid_date_template");
+  });
+
+  it("refuses a dated source whose folder name would expand", () => {
+    // The mistake that has no symptom: `summaries` contains `mm`, so the
+    // picker would offer `~/Documents/su25aries/2026` and report it missing.
+    const source = [
+      "version = 1",
+      "",
+      "[[workspace_sources]]",
+      'type = "date"',
+      'id = "daily"',
+      'path = "~/Documents/summaries/YYYY"',
+      "",
+    ].join("\n");
+    expect(codeOf(() => parseConfig(source))).toBe("ambiguous_date_token");
+    // The diagnostic has to be actionable on its own: which source, which
+    // segment, which token, and what to write instead.
+    const where = pathOf(() => parseConfig(source)) ?? "";
+    expect(where).toContain('source "daily"');
+    expect(where).toContain('the segment "summaries"');
+    expect(where).toContain("date token mm");
+    expect(where).toContain("[summaries]");
+  });
+
+  it("takes a dated source that says which parts are text", () => {
+    const dated = (path: string) =>
+      [
+        "version = 1",
+        "",
+        "[[workspace_sources]]",
+        'type = "date"',
+        'id = "daily"',
+        `path = "${path}"`,
+        "",
+      ].join("\n");
+    for (const path of [
+      "~/Documents/[summaries]/YYYY",
+      "~/YYYY-MM-DD",
+      "~/workspace/daily/YYYY/MMDD",
+    ]) {
+      expect(() => parseConfig(dated(path))).not.toThrow();
+    }
+    expect(codeOf(() => parseConfig(dated("~/logsYYYY")))).toBe(
+      "ambiguous_date_token",
+    );
   });
 
   it("ships one action per thing that can fire one", () => {
@@ -405,16 +462,17 @@ describe("parsing", () => {
     ).toBe("unknown_key");
   });
 
-  it("still loads a file with a retired key, and says so once", () => {
-    const info = vi.spyOn(console, "info").mockImplementation(() => {});
+  it("still loads a file with a retired key, and names it where somebody reads", () => {
     const retired = 'version = 1\n[appearance]\ncolor_scheme = "dark"\n';
-    try {
-      expect(parseConfig(retired)).toEqual(defaultConfig());
-      expect(info).toHaveBeenCalledTimes(1);
-      expect(info.mock.calls[0][0]).toContain("appearance.color_scheme");
-    } finally {
-      info.mockRestore();
-    }
+    expect(parseConfig(retired)).toEqual(defaultConfig());
+    // The notice used to be a `console.info`, which is invisible to exactly
+    // the person who wrote the key. It is a value now, and the Settings window
+    // is what draws it.
+    expect(retiredKeysIn(parseConfigText(retired))).toEqual([
+      { key: "appearance.color_scheme", replacement: expect.any(String) },
+    ]);
+    // A file that names none of them says nothing.
+    expect(retiredKeysIn(parseConfigText("version = 1\n"))).toEqual([]);
     // And the next save drops it, rather than keeping a key nothing reads.
     const saved = configOntoDocument(retired, parseConfig(retired));
     expect(saved).not.toContain("color_scheme");
@@ -516,16 +574,13 @@ describe("parsing", () => {
     // should paint itself, which the workbench theme answers, and `mode` asks
     // which appearance the process runs in. An old file must not have its dead
     // key quietly revived as the new one.
-    const info = vi.spyOn(console, "info").mockImplementation(() => {});
-    try {
-      const parsed = parseConfig(
-        'version = 1\n[appearance]\ncolor_scheme = "dark"\n',
-      );
-      expect(parsed.appearance.mode).toBe("auto");
-      expect(info.mock.calls[0][0]).toContain("appearance.mode");
-    } finally {
-      info.mockRestore();
-    }
+    const text = 'version = 1\n[appearance]\ncolor_scheme = "dark"\n';
+    expect(parseConfig(text).appearance.mode).toBe("auto");
+    // The notice points at the setting that replaced it, so the person is not
+    // left to guess which of the two DevHub meant.
+    expect(retiredKeysIn(parseConfigText(text))[0].replacement).toContain(
+      "appearance.mode",
+    );
   });
 
   it("takes any font family CSS would take", () => {

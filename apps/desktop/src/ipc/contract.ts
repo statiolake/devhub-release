@@ -466,6 +466,17 @@ export interface DevhubApi {
 	 */
 	openModal(request: ModalRequest): Promise<string>;
 	/**
+	 * Hand a failure to main, so it is drawn where failures are drawn.
+	 *
+	 * The counterpart of `openModal`, and for the same reason. A page that
+	 * cannot show a thing does not show it badly: the overlay layer is taken
+	 * off screen the moment the last modal closes, which is exactly when a
+	 * sheet's action fails, so a failure held there is a failure nobody sees.
+	 * Main publishes it on `nativeError`, and the App Shell — the page that is
+	 * always on screen — draws it under the one lifetime rule there is.
+	 */
+	raiseFailure(error: AppError): Promise<void>;
+	/**
 	 * Take one modal off screen.
 	 *
 	 * `response` is the button a workbench's own question was answered with;
@@ -517,12 +528,20 @@ export interface DevhubApi {
 	 */
 	findIssueRepositories(issueUrl: string): Promise<readonly IssueRepository[]>;
 	/**
-	 * Remove a worktree's folder and close its workspace.
+	 * Answer the three-way question about a worktree main is closing.
 	 *
-	 * Destructive, and asked about first: the page raises the question, this
-	 * carries out the answer.
+	 * The page answers a question main asked; it does not decide `--force`.
+	 * This used to be `removeWorktree(workspaceId, force)` — a destructive verb
+	 * of its own, with the renderer choosing the flag — beside a raw
+	 * `request_close_workspace` for the other answer, so one question was
+	 * carried out down two paths and only one of them went through the close
+	 * rule. `cancel` is the third answer and is the sheet's own dismissal, so
+	 * it is not sent.
 	 */
-	removeWorktree(workspaceId: string, force: boolean): Promise<AppOutcome>;
+	answerWorktreeClose(
+		workspaceId: string,
+		answer: "close" | "delete",
+	): Promise<AppOutcome>;
 	/**
 	 * Get rid of a workspace, whatever kind of workspace it is.
 	 *
@@ -644,7 +663,7 @@ export const CHANNELS = {
 	cloneParentDirectories: "devhub:clone-parent-directories",
 	githubLogin: "devhub:github-login",
 	assignmentBranch: "devhub:assignment-branch",
-	removeWorktree: "devhub:remove-worktree",
+	answerWorktreeClose: "devhub:answer-worktree-close",
 	closeWorkspace: "devhub:close-workspace",
 	runAgentAction: "devhub:run-agent-action",
 	confirmInjection: "devhub:confirm-injection",
@@ -669,6 +688,8 @@ export const CHANNELS = {
 	 */
 	agentActionsChanged: "devhub:agent-actions-changed",
 	nativeError: "devhub:native-error",
+	/** A page handing main a failure it has no place to draw. */
+	raiseFailure: "devhub:raise-failure",
 	workspacePicker: "devhub:workspace-picker",
 	/** A menu command the page has to carry out itself, e.g. open the picker. */
 	menuCommand: "devhub:menu-command",
@@ -786,14 +807,15 @@ export type ModalRequest =
 	| {
 			readonly kind: "close-confirmation";
 			readonly confirmationId: string;
-			readonly purpose: ConfirmationPurposeWire;
 			/**
-			 * Which Agent is being stopped.
+			 * What is being asked, subject included.
 			 *
-			 * A replacement confirmation carries only its token, so the identity
-			 * travels with the request rather than being read back out of it.
+			 * There used to be an `agentId` beside it, and the page recovered the
+			 * identity by sniffing the request it had sent — which cannot work
+			 * for a confirmation main raised on its own. The purpose says what it
+			 * is about. See `ConfirmationPurposeWire`.
 			 */
-			readonly agentId?: string;
+			readonly purpose: ConfirmationPurposeWire;
 	  }
 	| WorkbenchDialogRequest;
 

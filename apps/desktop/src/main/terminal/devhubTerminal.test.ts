@@ -3,6 +3,7 @@ import { join } from "node:path";
 import { afterEach, beforeEach, describe, expect, it } from "vitest";
 import { makeScratchDir, removeScratchDir } from "../../model/testScratch.js";
 import { resolveTerminalCommand } from "./devhubTerminal.js";
+import { terminalCommandLine } from "./launcher.js";
 
 /** A DevHub that answers one `terminal-profile` request, however it likes. */
 function answering(
@@ -39,7 +40,7 @@ describe("what a DevHub terminal runs", () => {
 		removeScratchDir(scratch);
 	});
 
-	it("runs the argv DevHub answers with, for the window's own root", async () => {
+	it("runs the argv DevHub answers with, for the directory it is in", async () => {
 		let asked: unknown;
 		server = await answering(socketPath, (root) => {
 			asked = root;
@@ -57,7 +58,7 @@ describe("what a DevHub terminal runs", () => {
 		});
 	});
 
-	it("asks for the Scratch session when the profile's variable did not resolve", async () => {
+	it("asks for the Scratch session when there is no directory to name", async () => {
 		let asked: unknown = "unset";
 		server = await answering(socketPath, (root) => {
 			asked = root;
@@ -67,7 +68,7 @@ describe("what a DevHub terminal runs", () => {
 				profile: { file: "/opt/tmux", args: [] },
 			};
 		});
-		await resolveTerminalCommand(socketPath, "${workspaceFolder}");
+		await resolveTerminalCommand(socketPath, undefined);
 		expect(asked).toBeNull();
 	});
 
@@ -81,6 +82,23 @@ describe("what a DevHub terminal runs", () => {
 		await expect(
 			resolveTerminalCommand(socketPath, "/work/gone"),
 		).rejects.toThrow("That workspace is not open in DevHub.");
+	});
+
+	// stdout is the launcher's command substitution: what it prints is what
+	// gets `exec`ed, so it has to be shell words and nothing else.
+	it("prints the argv as shell words for the launcher to exec", async () => {
+		server = await answering(socketPath, () => ({
+			ok: true,
+			message: "tmux attach",
+			profile: {
+				file: "/opt/tmux",
+				args: ["-L", "devhub", "attach-session", "-t", "ws one"],
+			},
+		}));
+		const command = await resolveTerminalCommand(socketPath, "/work/project");
+		expect(terminalCommandLine(command)).toBe(
+			"'/opt/tmux' '-L' 'devhub' 'attach-session' '-t' 'ws one'",
+		);
 	});
 
 	it("says which socket did not answer when DevHub is not running", async () => {

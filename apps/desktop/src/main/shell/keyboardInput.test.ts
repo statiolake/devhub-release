@@ -64,7 +64,7 @@ const SNAPSHOT = {
 			label: "widget",
 			root: "/workspaces/widget",
 			selectedPath: "/workspaces/widget",
-			state: "available",
+			state: { kind: "available" },
 			canCreateAgent: true,
 			agents: [
 				{
@@ -75,7 +75,7 @@ const SNAPSHOT = {
 					profileId: "claude",
 					status: "idle",
 					runtimeHealth: "healthy",
-					controlState: "running",
+					controlState: { kind: "running" },
 					unread: "idle",
 					activity: undefined,
 					injection: {
@@ -100,6 +100,7 @@ function host() {
 		snapshot: () => SNAPSHOT,
 		selectContext: record("selectContext"),
 		swapSplitFocus: record("swapSplitFocus"),
+		toggleScratch: record("toggleScratch"),
 		openWorkspacePicker: record("openWorkspacePicker"),
 		openTabPicker: record("openTabPicker"),
 		openAgentPicker: record("openAgentPicker"),

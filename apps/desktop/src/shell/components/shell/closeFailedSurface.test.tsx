@@ -13,18 +13,25 @@
 import "@testing-library/jest-dom/vitest";
 import { cleanup, render, screen } from "@testing-library/react";
 import { afterEach, describe, expect, it, vi } from "vitest";
-import type { WorkspaceSnapshot } from "../../../ipc/appShell";
+import type {
+  CloseDiagnosticWire,
+  CloseStepWire,
+  WorkspaceSnapshot,
+} from "../../../ipc/appShell";
 import { Unavailable } from "./SurfaceViewport";
 
 function closeFailed(
-  diagnostic: WorkspaceSnapshot["stateDiagnostic"],
+  diagnostic: CloseDiagnosticWire,
+  step: CloseStepWire = "editor",
 ): WorkspaceSnapshot {
   return {
     id: "workspace-1",
     label: "example",
     root: "/example",
-    state: "closing-failed",
-    stateDiagnostic: diagnostic,
+    // Open, with a last-failure note. There is no third state: a Workspace is
+    // either in the list or gone.
+    state: { kind: "available" },
+    close: { kind: "failed", step, diagnostic },
     agents: [],
   } as unknown as WorkspaceSnapshot;
 }
@@ -33,16 +40,16 @@ describe("a workspace whose close failed", () => {
   afterEach(cleanup);
 
   it("offers the close itself rather than naming a control elsewhere", async () => {
-    const retry = vi.fn();
+    const close = vi.fn();
     render(
       <Unavailable
         workspace={closeFailed("close_editor_unresponsive")}
         actions={undefined}
-        onRetryClose={retry}
+        onClose={close}
       />,
     );
     screen.getByRole("button", { name: "Close Workspace" }).click();
-    expect(retry).toHaveBeenCalledTimes(1);
+    expect(close).toHaveBeenCalledTimes(1);
     expect(screen.queryByText(/from the Sidebar/)).toBeNull();
   });
 
@@ -51,7 +58,7 @@ describe("a workspace whose close failed", () => {
       <Unavailable
         workspace={closeFailed("close_editor_unresponsive")}
         actions={undefined}
-        onRetryClose={() => undefined}
+        onClose={() => undefined}
       />,
     );
     expect(screen.queryByText(/is not running/)).toBeNull();
@@ -65,9 +72,25 @@ describe("a workspace whose close failed", () => {
       <Unavailable
         workspace={closeFailed("close_editor_starting")}
         actions={undefined}
-        onRetryClose={() => undefined}
+        onClose={() => undefined}
       />,
     );
     expect(screen.getByText(/had not finished starting/)).toBeInTheDocument();
+  });
+
+  it("names the step that stopped, not only the reason", () => {
+    // Every step reports the same handful of diagnostics, so "a cleanup step
+    // did not finish" on its own never said which one — and that is the half
+    // a person needs to know what to do next.
+    render(
+      <Unavailable
+        workspace={closeFailed("cleanup_failed", "worktree")}
+        actions={undefined}
+        onClose={() => undefined}
+      />,
+    );
+    expect(
+      screen.getByText(/removing the worktree folder/),
+    ).toBeInTheDocument();
   });
 });

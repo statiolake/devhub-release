@@ -20,7 +20,11 @@ import type { ContentSurfaceWire } from "../../../ipc/contract";
 import { useAppShell } from "../../useAppShell";
 import { devhub } from "../../client";
 import { runningAgentSurfaces } from "./surfacePool";
-import { closeDiagnosticLabel } from "./diagnosticLabel";
+import {
+  agentFailureSummary,
+  closeDiagnosticLabel,
+  closeFailureLabel,
+} from "./diagnosticLabel";
 import { Failure, Waiting } from "./SurfaceState";
 import { useRestartingEditors } from "./workbenchDialogs";
 import { TerminalSurface } from "../../terminal/TerminalSurface";
@@ -162,7 +166,7 @@ function SplitDivider({
  * back to it is unhiding it. There is no cheaper set to keep — these are the
  * Agents the person started.
  */
-function AgentPane({
+export function AgentPane({
   snapshot,
   appearance,
   activeKey,
@@ -210,6 +214,30 @@ function AgentPane({
           />
         </div>
       ))}
+      {/* A failure about this Agent is drawn over this Agent's pane, because
+          that is where its subject is. It covers nothing else: the sidebar,
+          the workbench and every other Agent stay usable, which is the whole
+          difference between this and the app-wide alert it used to be.
+
+          There is no dismiss and no timer. It is retired by the next
+          reconcile that reads this Agent, so the pane simply stops drawing it
+          when the condition stops being true — and goes on saying it for as
+          long as it is true, which a dismissible banner could not. */}
+      {active?.failure ? (
+        <div className="agent-pane-failure">
+          {/* The code's own sentence leads, and the detail is whatever the
+              raising site was allowed to carry. A fixed summary over the top
+              of it would put "could not be reached" above a runtime that
+              answered and refused — the very conflation this split exists to
+              undo. */}
+          <Failure
+            summary={agentFailureSummary(active.failure.code)}
+            {...(active.failure.detail === undefined
+              ? {}
+              : { detail: active.failure.detail })}
+          />
+        </div>
+      ) : null}
       {active ? (
         <AgentShortcuts agent={active} repository={repository} />
       ) : null}
@@ -221,19 +249,31 @@ function AgentPane({
 export function Unavailable({
   workspace,
   actions,
-  onRetryClose,
+  onClose,
 }: {
   readonly workspace: WorkspaceSnapshot | undefined;
   readonly actions: React.ComponentProps<typeof Failure>["actions"];
-  readonly onRetryClose: () => void;
+  /** Main's one close. Not an intent: see `closeWorkspace` in the client. */
+  readonly onClose: () => void;
 }) {
   if (!workspace) {
     return <Failure summary="The selected context is no longer available." />;
   }
-  if (workspace.state === "closing") {
+  const state = workspace.state;
+  const close = workspace.close;
+  if (close.kind === "running") {
     return <Waiting label="Closing the workspace…" />;
   }
-  const closeFailed = workspace.state === "closing-failed";
+  // Two facts, not one: a folder that has gone missing and a close that
+  // stopped are independent, and either used to overwrite the other. The
+  // close is the newer news, so it is what the pane leads with.
+  const closeFailed = close.kind === "failed";
+  const detail =
+    close.kind === "failed"
+      ? closeFailureLabel(close.step, close.diagnostic, close.detail)
+      : state.kind === "unavailable"
+        ? closeDiagnosticLabel(state.reason)
+        : workspace.root;
   return (
     <Failure
       summary={
@@ -241,11 +281,7 @@ export function Unavailable({
           ? "This Workspace could not be closed."
           : "This workspace is unavailable."
       }
-      detail={
-        workspace.stateDiagnostic
-          ? closeDiagnosticLabel(workspace.stateDiagnostic)
-          : workspace.root
-      }
+      detail={detail}
       /**
        * A failed close is answered where it is read. It used to say "retry
        * close from the Sidebar" and offer nothing: the pane a person was
@@ -255,8 +291,8 @@ export function Unavailable({
        */
       actions={
         closeFailed
-          ? [{ label: "Close Workspace", primary: true, run: onRetryClose }]
-          : workspace.state === "unavailable"
+          ? [{ label: "Close Workspace", primary: true, run: onClose }]
+          : state.kind === "unavailable"
             ? actions
             : undefined
       }
@@ -284,8 +320,13 @@ export function SurfaceViewport({
   intentError,
   appearance,
 }: SurfaceViewportProps) {
-  const { dispatch, chooseWorkspaceFolder, dismissIntentError, reportFailure } =
-    useAppShell();
+  const {
+    dispatch,
+    closeWorkspace,
+    chooseWorkspaceFolder,
+    dismissIntentError,
+    reportFailure,
+  } = useAppShell();
   const layout = snapshot.layout;
   const workspace = workspaceForContext(snapshot, snapshot.selection.context);
   const restartingEditors = useRestartingEditors();
@@ -308,7 +349,7 @@ export function SurfaceViewport({
   );
 
   const unavailableActions =
-    workspace?.state === "unavailable"
+    workspace?.state.kind === "unavailable"
       ? ([
           {
             label: "Retry",
@@ -332,12 +373,15 @@ export function SurfaceViewport({
               }),
           },
           {
+            // Main's one close, the same one the Sidebar's button asks for.
+            // This used to dispatch the raw lifecycle intent, which went around
+            // the worktree rule entirely — so closing an unavailable worktree
+            // from the Sidebar deleted the folder and closing the same
+            // workspace from this pane did not.
             label: "Close",
-            run: () =>
-              void dispatch({
-                type: "request_close_workspace",
-                workspaceId: workspace.id,
-              }),
+            run: () => {
+              closeWorkspace(workspace.id);
+            },
           },
         ] as const)
       : undefined;
@@ -373,17 +417,13 @@ export function SurfaceViewport({
     surfaceState = "loading";
     body = <Waiting label="Connecting…" />;
   } else if (layout.kind === "unavailable") {
-    surfaceState = workspace?.state ?? "unavailable";
+    surfaceState = workspace?.state.kind ?? "unavailable";
     body = (
       <Unavailable
         workspace={workspace}
         actions={unavailableActions}
-        onRetryClose={() => {
-          if (workspace)
-            void dispatch({
-              type: "retry_close_workspace",
-              workspaceId: workspace.id,
-            });
+        onClose={() => {
+          if (workspace) closeWorkspace(workspace.id);
         }}
       />
     );

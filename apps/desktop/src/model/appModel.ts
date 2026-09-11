@@ -21,13 +21,15 @@ import {
   sameContext,
   Workspace,
   type AgentControlState,
+  type AgentFailure,
   type AgentId,
   type AgentInjection,
   type AgentProfileId,
   type AgentReconciliation,
   type AgentRestoreRecord,
   type AgentStatus,
-  type CleanupProgress,
+  type CloseStep,
+  type WorkspaceClose,
   type CloseInspection,
   type DiagnosticCode,
   type DisplayPath,
@@ -112,7 +114,7 @@ export interface AgentPairSource<Id extends string> {
  * The Agent a workspace is paired with: the one it was last in, else its first.
  *
  * The one answer to "this workspace's other half", shared by everything that
- * asks it — `Cmd+Q Cmd+J`, which switches to it, `Cmd+Q Shift+J`, which puts it
+ * asks it — `Cmd+Q Cmd+J`, which switches to it, `Cmd+Q Z`, which puts it
  * beside the editor, and the layout, which has to know what the split's second
  * pane holds. A workspace with no Agents has no other half, and every one of
  * those callers is a no-op there.
@@ -145,6 +147,8 @@ export interface AgentSnapshot {
   /** What the Agent says it is doing, or nothing if it has not said. */
   readonly activity: string | undefined;
   readonly injection: AgentInjection;
+  /** The refusal this Agent's pane is still showing, or nothing. */
+  readonly failure: AgentFailure | undefined;
 }
 
 export interface WorkspaceSnapshot {
@@ -154,6 +158,8 @@ export interface WorkspaceSnapshot {
   readonly selectedPath: DisplayPath;
   readonly repositoryId: RepositoryId | undefined;
   readonly state: WorkspaceState;
+  /** What its close has to say. See `WorkspaceClose`. */
+  readonly close: WorkspaceClose;
   readonly agents: readonly AgentSnapshot[];
   readonly canCreateAgent: boolean;
   /** The Agent last selected here, if it is still running. */
@@ -273,6 +279,23 @@ export class AppModel {
    * there?" — perfectly well.
    */
   private readonly lastAgentByWorkspace = new Map<WorkspaceId, AgentId>();
+  /**
+   * Where `toggle_scratch` (`Cmd+Q Shift+J`) jumped out of, whole.
+   *
+   * The selection, not the context: an Agent left side by side with its editor
+   * has to come back side by side, and the presentation is the half of that
+   * fact the context does not carry.
+   *
+   * Written by `toggleScratch` and by nothing else. "Where you were" means
+   * where you were *when you jumped* — a memory kept in step with every
+   * selection change would come back to whatever was clicked on the way to
+   * Scratch, which is not somewhere anybody left.
+   *
+   * In memory only, and deliberately: it is one gesture's undo, not a fact
+   * about the workspace, so after a restart there is nothing to come back to
+   * and the chord is a no-op until the next jump out.
+   */
+  private scratchReturn: NavigationSelection | undefined;
   private splitRatioValue = SPLIT_DEFAULT_RATIO;
   private editorHost: EditorHostState = { kind: "starting" };
   private revision = 0;
@@ -539,7 +562,10 @@ export class AppModel {
   setAgentStatus(id: AgentId, status: AgentStatus): void {
     const agent = this.requireAgent(id);
     const attention = wantsAttention(agent.status, status);
-    let changed = agent.setStatus(status);
+    // Reading the Agent is what retires its last refusal, and the only thing
+    // that does. See `Agent.clearFailure`.
+    let changed = agent.clearFailure();
+    if (agent.setStatus(status)) changed = true;
     if (attention && !this.isAgentVisible(id) && agent.setUnread(status)) {
       changed = true;
     }
@@ -715,7 +741,7 @@ export class AppModel {
    * `beside` names a split, and a split has two halves that can each be the
    * one in front: the Agent, and the workspace's editor. So a workspace
    * selection carries it too — that is how "the editor half of the split is
-   * what I am in" is written down, and it is the same fact `Cmd+Q Shift+J`
+   * what I am in" is written down, and it is the same fact `Cmd+Q Z`
    * reads to know which half to leave the split to.
    *
    * Anything with no other half to be beside is recorded as `full` whatever
@@ -754,6 +780,32 @@ export class AppModel {
     if (moved || read) {
       this.bumpRevision();
     }
+  }
+
+  /**
+   * Scratch, and back again.
+   *
+   * Off Scratch it writes down the whole selection and goes there; on Scratch
+   * it goes back to what it wrote down. The way back is used once and then
+   * forgotten, so a second jump out is what decides where the next jump back
+   * lands.
+   *
+   * A remembered workspace or Agent that has been closed in the meantime is
+   * not replaced by a guess: the way out has gone, the selection stays on
+   * Scratch, and the chord is a no-op — which is what it is with nothing
+   * remembered at all, and what it is after a restart.
+   */
+  toggleScratch(): void {
+    if (this.selectionValue.context.kind !== "global") {
+      this.scratchReturn = this.selectionValue;
+      this.selectContext(GLOBAL_CONTEXT);
+      return;
+    }
+    const back = this.scratchReturn;
+    if (back === undefined) return;
+    this.scratchReturn = undefined;
+    if (!this.contextExists(back.context)) return;
+    this.selectContext(back.context, back.presentation);
   }
 
   /**
@@ -819,7 +871,7 @@ export class AppModel {
 
     if (context.kind === "workspace") {
       const workspace = this.workspace(context.workspaceId);
-      if (!workspace || !isWorkspaceAvailable(workspace.state)) {
+      if (!workspace || !showable(workspace)) {
         return { kind: "unavailable" };
       }
       const editor = {
@@ -844,7 +896,7 @@ export class AppModel {
 
     const agent = this.agent(context.agentId);
     const workspace = agent ? this.workspace(agent.workspaceId) : undefined;
-    if (!agent || !workspace || !isWorkspaceAvailable(workspace.state)) {
+    if (!agent || !workspace || !showable(workspace)) {
       return { kind: "unavailable" };
     }
     // An Agent is the whole content area, unless the person asked for it
@@ -1003,27 +1055,26 @@ export class AppModel {
     }
   }
 
-  markWorkspaceClosingFailed(
+  beginWorkspaceClose(id: WorkspaceId): void {
+    if (this.requireWorkspace(id).beginClose()) {
+      this.bumpRevision();
+    }
+  }
+
+  /** An operation on this Agent was refused. It shows in the Agent's own pane. */
+  markAgentFailed(id: AgentId, failure: AgentFailure): void {
+    if (this.requireAgent(id).fail(failure)) {
+      this.bumpRevision();
+    }
+  }
+
+  markWorkspaceCloseFailed(
     id: WorkspaceId,
+    step: CloseStep,
     diagnostic: DiagnosticCode,
-    progress: CleanupProgress,
+    detail?: string,
   ): void {
-    if (this.requireWorkspace(id).markClosingFailed(diagnostic, progress)) {
-      this.bumpRevision();
-    }
-  }
-
-  markWorkspaceClosing(id: WorkspaceId, progress: CleanupProgress): void {
-    if (this.requireWorkspace(id).markClosing(progress)) {
-      this.bumpRevision();
-    }
-  }
-
-  updateWorkspaceClosingProgress(
-    id: WorkspaceId,
-    progress: CleanupProgress,
-  ): void {
-    if (this.requireWorkspace(id).updateClosingProgress(progress)) {
+    if (this.requireWorkspace(id).closeFailed(step, diagnostic, detail)) {
       this.bumpRevision();
     }
   }
@@ -1054,13 +1105,24 @@ export class AppModel {
     return workspace;
   }
 
+  /** Whether this context still names something. `selectContext`'s gate, asked. */
+  private contextExists(context: NavigationContext): boolean {
+    if (context.kind === "workspace") {
+      return this.workspace(context.workspaceId) !== undefined;
+    }
+    if (context.kind === "agent") {
+      return this.agent(context.agentId) !== undefined;
+    }
+    return true;
+  }
+
   private ensureContextExists(context: NavigationContext): void {
-    if (context.kind === "workspace" && !this.workspace(context.workspaceId)) {
-      fail(DomainErrorCode.UnknownWorkspace);
-    }
-    if (context.kind === "agent" && !this.agent(context.agentId)) {
-      fail(DomainErrorCode.UnknownAgent);
-    }
+    if (this.contextExists(context)) return;
+    fail(
+      context.kind === "workspace"
+        ? DomainErrorCode.UnknownWorkspace
+        : DomainErrorCode.UnknownAgent,
+    );
   }
 
   private findAgentPosition(id: AgentId): {
@@ -1088,7 +1150,8 @@ export class AppModel {
       selectedPath: workspace.selectedPath,
       repositoryId: workspace.repositoryId,
       state: workspace.state,
-      canCreateAgent: isWorkspaceAvailable(workspace.state),
+      close: workspace.close,
+      canCreateAgent: workspace.canCreateAgent,
       lastAgentId: this.lastAgentIn(workspace.id),
       agents: workspace.agents.map((agent) => ({
         id: agent.id,
@@ -1105,6 +1168,7 @@ export class AppModel {
         unread: agent.unread,
         activity: agent.activity,
         injection: agent.injection,
+        failure: agent.failure,
       })),
     }));
   }
@@ -1158,6 +1222,20 @@ export class AppModel {
  * is untouched; it is what gets written down, and a name that shortened itself
  * on disk would come back different when a sibling arrived.
  */
+/**
+ * Whether there is anything worth drawing in this Workspace's content area.
+ *
+ * A folder that is not there has nothing to show, and neither has a Workspace
+ * whose close is running: its workbench view is being taken down as part of
+ * that close, so the pane says the close is happening rather than drawing a
+ * workbench that is about to vanish under it.
+ */
+function showable(workspace: Workspace): boolean {
+  return (
+    isWorkspaceAvailable(workspace.state) && workspace.close.kind !== "running"
+  );
+}
+
 function agentLabelFor(agent: Agent, siblings: readonly Agent[]): string {
   const chosen = agent.temporaryName;
   if (chosen !== undefined) return chosen;

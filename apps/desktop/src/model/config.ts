@@ -44,7 +44,10 @@ import {
   defaultKeybindings,
   type KeybindingsSpec,
 } from "./commands.js";
-import { dateTemplateBracketsBalance } from "./dateTemplate.js";
+import {
+  dateTemplateAmbiguity,
+  dateTemplateBracketsBalance,
+} from "./dateTemplate.js";
 import { isValidFontFamily } from "./fontFamily.js";
 import { currentProfile, type ProfileLocations } from "./profile.js";
 import {
@@ -319,6 +322,28 @@ export interface AppearanceConfig {
   readonly mode: string;
   readonly terminalFontFamily: string;
   readonly terminalFontSize: number;
+  /**
+   * The row height, as a multiple of the font's own line box.
+   *
+   * `1` is the font's own line box and it is the default, because the
+   * multiplier does not do what it reads like it does. xterm sizes a cell from
+   * the font's *bounding box* — `fontBoundingBoxAscent + fontBoundingBoxDescent`
+   * — and then spends anything above 1 as half-leading around that box, half
+   * above and half below. A terminal font's bounding box is not symmetric
+   * around its ink: measured in Electron at 12px, dpr 2, SauceCodePro Nerd Font
+   * Mono reports an ascent of 12 css px against a cap height of 7.9, so 4 px of
+   * the box is already empty above the capitals, while the 3 px of descent
+   * below the baseline is fully spent by `g`, `y` and `_`.
+   *
+   * So the leading is not shared evenly by the *text*: at 1.2 the same font
+   * measured 13 device px of clearance above the capitals and 1 below the
+   * descenders in a 36 px cell — a row of glyphs sitting on its own bottom edge,
+   * which is exactly the "the Agent pane draws its text too low" report. At 1
+   * the cell is the line box the font itself asks for, the same row VS Code's
+   * integrated terminal draws, and the whitespace is the font's rather than
+   * ours to misplace. Raising it is still a viewer's choice; it just is not a
+   * choice DevHub makes for them.
+   */
   readonly terminalLineHeight: number;
   /**
    * How far one notch of the wheel, or one flick of the trackpad, scrolls an
@@ -460,7 +485,7 @@ export function defaultAppearance(): AppearanceConfig {
     mode: "auto",
     terminalFontFamily: DEFAULT_FONT_FAMILY,
     terminalFontSize: 13,
-    terminalLineHeight: 1.2,
+    terminalLineHeight: 1,
     terminalScrollSensitivity: 3,
     sidebarDensity: "compact",
     terminalMargin: 4,
@@ -618,6 +643,7 @@ export type ValidationCode =
   | "invalid_workspace_depth"
   | "invalid_workspace_kind"
   | "invalid_date_template"
+  | "ambiguous_date_token"
   | "invalid_exclusion"
   | "invalid_command"
   | "invalid_timeout"
@@ -676,9 +702,24 @@ export function contentRevision(bytes: Buffer | string): ContentRevision {
   return createHash("sha256").update(bytes).digest("hex");
 }
 
+/**
+ * A key a past DevHub read and this one ignores, and what to use instead.
+ *
+ * A notice, not a diagnostic: the file loaded, nothing was refused, and there
+ * is nothing to retry. It exists because the person who wrote the key is owed
+ * an answer to "I set that and nothing happened", and the answer used to be a
+ * `console.info` line — invisible to exactly the person it was written for.
+ */
+export interface RetiredKeyNotice {
+  readonly key: string;
+  readonly replacement: string;
+}
+
 export interface LoadedConfig {
   readonly config: Config;
   readonly revision: ContentRevision;
+  /** Retired keys the document still names. Empty for almost every file. */
+  readonly notices: readonly RetiredKeyNotice[];
 }
 
 export type ReloadOutcome =
@@ -709,6 +750,30 @@ const RETIRED_KEYS: Readonly<Record<string, string>> = {
     "an Agent is now a tmux session on DevHub's own socket, so there is no separate Agent runtime to point at; the program to run is each profile's own `command`",
 };
 
+/**
+ * Which retired keys a parsed document still names.
+ *
+ * Read off `RETIRED_KEYS` directly rather than collected during validation:
+ * the paths are dotted and few, and threading an accumulator through fifteen
+ * `checkKeys` call sites would put a notice channel inside a function whose
+ * whole job is to refuse or not refuse.
+ */
+export function retiredKeysIn(document: unknown): RetiredKeyNotice[] {
+  const notices: RetiredKeyNotice[] = [];
+  for (const [key, replacement] of Object.entries(RETIRED_KEYS)) {
+    let cursor: unknown = document;
+    for (const segment of key.split(".")) {
+      if (!isPlainObject(cursor)) {
+        cursor = undefined;
+        break;
+      }
+      cursor = cursor[segment];
+    }
+    if (cursor !== undefined) notices.push({ key, replacement });
+  }
+  return notices;
+}
+
 function checkKeys(
   table: Record<string, unknown>,
   allowed: readonly string[],
@@ -717,13 +782,11 @@ function checkKeys(
   for (const key of Object.keys(table)) {
     if (allowed.includes(key)) continue;
     const path = prefix.length > 0 ? `${prefix}.${key}` : key;
-    const retired = RETIRED_KEYS[path];
-    if (retired !== undefined) {
-      console.info(
-        `[devhub] config: ${path} is no longer used and is ignored — ${retired}. The next save drops it from the file.`,
-      );
-      continue;
-    }
+    // Ignored on purpose. *Saying* it is ignored is `retiredKeysIn`'s job,
+    // because a notice belongs where somebody will read it and this validator
+    // has nowhere to put one. Both read `RETIRED_KEYS`, so there is still one
+    // answer to "is this key retired".
+    if (RETIRED_KEYS[path] !== undefined) continue;
     fail("unknown_key", path);
   }
 }
@@ -1015,6 +1078,17 @@ function validateWorkspaceSources(sources: readonly WorkspaceSource[]): void {
       // folder nobody named, on a path nobody would recognise as the mistake.
       if (!dateTemplateBracketsBalance(source.path)) {
         fail("invalid_date_template", `${prefix}.path`);
+      }
+      // The other thing that can be wrong without knowing what day it is, and
+      // the one nobody would ever see: a segment that is a word with a token
+      // hiding in it expands into something else entirely, and all the picker
+      // can say afterwards is that a folder is not there.
+      const ambiguity = dateTemplateAmbiguity(source.path);
+      if (ambiguity) {
+        fail(
+          "ambiguous_date_token",
+          `${prefix}.path (source "${source.id}": the segment "${ambiguity.segment}" contains the date token ${ambiguity.token}; write it as ${ambiguity.escaped} to keep it as text)`,
+        );
       }
     } else {
       if (
@@ -1655,7 +1729,7 @@ export function interpretConfig(document: unknown): Config {
         appearanceTable,
         "terminal_line_height",
         "appearance",
-        1.2,
+        1,
       ),
       terminalScrollSensitivity: optionalNumber(
         appearanceTable,
@@ -2067,9 +2141,11 @@ export class ConfigStore {
   }
 
   private decode(text: string): LoadedConfig {
+    const document = parseConfigText(text);
     return {
-      config: interpretConfig(parseConfigText(text)),
+      config: interpretConfig(document),
       revision: contentRevision(text),
+      notices: retiredKeysIn(document),
     };
   }
 

@@ -13,7 +13,7 @@ import { readFileSync } from "node:fs";
 import "@testing-library/jest-dom/vitest";
 import { cleanup, fireEvent, render, screen } from "@testing-library/react";
 import { afterEach, describe, expect, it, vi } from "vitest";
-import type { AppSnapshot } from "../../../ipc/appShell";
+import type { AppSnapshot, WorkspaceCloseWire } from "../../../ipc/appShell";
 import type { RepositoryStatusWire } from "../../client";
 import type { AppShellContextValue } from "../../useAppShell";
 import { AppShellContext } from "../../useAppShell";
@@ -49,7 +49,8 @@ const SNAPSHOT = {
       label: "widget",
       root: "/projects/widget",
       selectedPath: "/projects/widget",
-      state: "available",
+      state: { kind: "available" },
+      close: { kind: "idle" },
       canCreateAgent: true,
       agents: [],
     },
@@ -59,10 +60,10 @@ const SNAPSHOT = {
 function mount(
   repositoryStatus: RepositoryStatusWire,
   /** The workspace's own state, for the one test that is about a failed close. */
-  workspaceState = "available",
+  workspaceClose: WorkspaceCloseWire = { kind: "idle" },
 ) {
   const openExternalUrl = vi.fn();
-  const removeWorktree = vi.fn(() => Promise.resolve({}));
+  const answerWorktreeClose = vi.fn(() => Promise.resolve({}));
   const closeWorkspace = vi.fn();
   const dispatch = vi.fn();
   const onDispatch = vi.fn();
@@ -70,7 +71,7 @@ function mount(
   const value = {
     dispatch,
     openExternalUrl,
-    removeWorktree,
+    answerWorktreeClose,
     closeWorkspace,
     reportFailure,
     agentProfiles: { sequence: 1, availability: "available", profiles: [] },
@@ -80,7 +81,7 @@ function mount(
     ...SNAPSHOT,
     workspaces: SNAPSHOT.workspaces.map((workspace) => ({
       ...workspace,
-      state: workspaceState,
+      close: workspaceClose,
     })),
   } as unknown as AppSnapshot;
   render(
@@ -90,7 +91,7 @@ function mount(
   );
   return {
     openExternalUrl,
-    removeWorktree,
+    answerWorktreeClose,
     closeWorkspace,
     onDispatch,
     reportFailure,
@@ -505,20 +506,21 @@ describe("a workspace row, continued", () => {
       }
     });
 
-    it("still retries a failed close through the model, not through main", () => {
-      // A close that failed is retried by asking for the same thing again, and
-      // that retry is the model's own command: nothing about the folder has
-      // changed, so there is nothing for the close rule to decide again.
-      const { closeWorkspace, onDispatch } = mount(
-        worktree(false),
-        "closing-failed",
-      );
-      fireEvent.click(close() as HTMLElement);
-      expect(closeWorkspace).not.toHaveBeenCalled();
-      expect(onDispatch).toHaveBeenCalledWith({
-        type: "retry_close_workspace",
-        workspaceId: "w-1",
+    it("retries a failed close through the same one close, not a second one", () => {
+      // A close that failed is retried by asking for the same thing again —
+      // and "the same thing" is main's one close, exactly as on the first
+      // attempt. The page used to read `closing-failed` here and dispatch a
+      // different intent, which is a rule the sidebar knew and the surface
+      // pane did not: whether a retry went past the worktree rule depended on
+      // which control you happened to press.
+      const { closeWorkspace, onDispatch } = mount(worktree(false), {
+        kind: "failed",
+        step: "terminal",
+        diagnostic: "cleanup_failed",
       });
+      fireEvent.click(close() as HTMLElement);
+      expect(closeWorkspace).toHaveBeenCalledWith("w-1");
+      expect(onDispatch).not.toHaveBeenCalled();
     });
   });
 

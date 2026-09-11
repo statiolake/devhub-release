@@ -23,6 +23,7 @@ import {
   stateFromSnapshot,
   STATE_SCHEMA_VERSION,
   validateState,
+  type LoadMetadata,
   type PersistedAppState,
 } from "./persistence.js";
 import { makeScratchDir, removeScratchDir } from "./testScratch.js";
@@ -237,117 +238,87 @@ describe("validation", () => {
       validateState(state);
     }).toThrow(StateError);
   });
-
-  it("rejects cleanup progress that closed the editor before the terminal", () => {
-    const state = freshState();
-    state.workspaces = [
-      {
-        workspace_id: WS_A,
-        selected_path: "/dev/a",
-        canonical_path: "/dev/a",
-        lifecycle: {
-          kind: "closing",
-          progress: {
-            agents_closed: 0,
-            agents_step_completed: true,
-            terminal_closed: false,
-            editor_closed: true,
-          },
-        },
-        agents: [],
-      },
-    ];
-    expect(() => {
-      validateState(state);
-    }).toThrow(StateError);
-  });
 });
 
-describe("cleanup progress after the agents step", () => {
-  it("accepts more Agents closed than are left in the record", () => {
-    // The agents step stops every Agent and takes it out of the workspace, and
-    // then writes down how many it stopped. So the record a close saves has
-    // `agents_closed: 2` and no Agents — which is the normal shape of a close
-    // that is going well, not a corrupt one. Refusing it is what made closing
-    // a workspace with an Agent in it fail on every attempt.
+/**
+ * A close is never resumed, so a close is never in the file.
+ *
+ * The two variants below are what version 3 wrote. They still decode, because
+ * refusing them would quarantine a session over a record this build simply has
+ * no use for — and they load as a Workspace that is open, which is what it is:
+ * whatever close that file named, nothing was running it by the time the file
+ * was read, and the steps are idempotent, so closing again repeats them.
+ */
+describe("a version-3 file with a close in it", () => {
+  function fileWithLifecycle(lifecycle: unknown): PersistedAppState {
     const state = freshState();
+    state.schema_version = 3;
     state.workspaces = [
       {
         workspace_id: WS_A,
         selected_path: "/dev/a",
         canonical_path: "/dev/a",
-        lifecycle: {
-          kind: "closing",
-          progress: {
-            agents_closed: 2,
-            agents_step_completed: true,
-            terminal_closed: false,
-            editor_closed: false,
-          },
-        },
+        lifecycle:
+          lifecycle as PersistedAppState["workspaces"][number]["lifecycle"],
         agents: [],
       },
     ];
-    expect(() => {
-      validateState(state);
-    }).not.toThrow();
-  });
+    return state;
+  }
 
-  it("still refuses a count that is not one", () => {
-    const state = freshState();
-    state.workspaces = [
-      {
-        workspace_id: WS_A,
-        selected_path: "/dev/a",
-        canonical_path: "/dev/a",
-        lifecycle: {
-          kind: "closing_failed",
-          diagnostic: "cleanup_failed",
-          progress: {
-            agents_closed: -1,
-            agents_step_completed: true,
-            terminal_closed: false,
-            editor_closed: false,
-          },
-        },
-        agents: [],
-      },
-    ];
-    expect(() => {
-      validateState(state);
-    }).toThrow(StateError);
-  });
-});
+  const CLOSING = {
+    kind: "closing",
+    progress: {
+      agents_step: { kind: "done", closed: 2 },
+      terminal_closed: true,
+      editor_closed: false,
+    },
+  };
+  const CLOSING_FAILED = {
+    kind: "closing_failed",
+    diagnostic: "cleanup_failed",
+    progress: {
+      agents_step: { kind: "pending" },
+      terminal_closed: false,
+      editor_closed: false,
+    },
+  };
 
-describe("a close that was in progress when DevHub stopped", () => {
-  it("comes back as a close that failed, never as one still running", () => {
-    const state = freshState();
-    state.workspaces = [
-      {
-        workspace_id: WS_A,
-        selected_path: "/dev/a",
-        canonical_path: "/dev/a",
-        lifecycle: {
-          kind: "closing",
-          progress: {
-            agents_closed: 0,
-            agents_step_completed: true,
-            terminal_closed: true,
-            editor_closed: false,
-          },
-        },
-        agents: [],
-      },
-    ];
-    const model = hydrateModel(state, []);
-    const workspace = model.snapshot().workspaces[0];
-    // Nothing is left to drive the remaining steps, so "closing" would be a
-    // row that never stops closing. It is a failure with the progress kept,
-    // which the Sidebar offers a retry for.
-    expect(workspace.state.kind).toBe("closing-failed");
-    expect(workspace.state).toMatchObject({
-      progress: { terminalClosed: true, editorClosed: false },
+  async function loadedFrom(lifecycle: unknown): Promise<PersistedAppState> {
+    const directory = makeScratchDir("state");
+    const path = join(directory, "state.json");
+    await writeFile(path, JSON.stringify(fileWithLifecycle(lifecycle)), {
+      mode: 0o600,
     });
+    return (await new JsonStateStore(path).loadState()).state;
+  }
+
+  it("decodes both of them rather than refusing the file", async () => {
+    for (const lifecycle of [CLOSING, CLOSING_FAILED]) {
+      const state = await loadedFrom(lifecycle);
+      expect(state.schema_version).toBe(STATE_SCHEMA_VERSION);
+      expect(state.workspaces[0]!.lifecycle).toEqual({ kind: "available" });
+    }
+  });
+
+  it("loads the Workspace as open, because it was never closed", async () => {
+    for (const lifecycle of [CLOSING, CLOSING_FAILED]) {
+      const workspace = hydrateModel(await loadedFrom(lifecycle), []).snapshot()
+        .workspaces[0]!;
+      expect(workspace.state).toEqual({ kind: "available" });
+      expect(workspace.close).toEqual({ kind: "idle" });
+    }
+  });
+
+  it("writes the file back with no close in it at all", async () => {
+    const written = stateFromSnapshot(
+      hydrateModel(await loadedFrom(CLOSING), []).snapshot(),
+    );
+    expect(written.workspaces[0]!.lifecycle).toEqual({ kind: "available" });
+    // Not "the progress fields are empty": there are no such fields. A close
+    // that can be resumed from a file is the thing this version removed.
+    expect(JSON.stringify(written)).not.toContain("agents_step");
+    expect(JSON.stringify(written)).not.toContain("progress");
   });
 });
 
@@ -475,12 +446,10 @@ describe("store", () => {
     await writeFile(path, JSON.stringify(legacy), { mode: 0o600 });
     const load = await new JsonStateStore(path).loadState();
     expect(load.metadata.migrated).toBe(true);
-    // The retired field is not read, and the new one defaults rather than
-    // making an old file unloadable.
-    expect(load.state.navigation).toEqual({
-      context: { kind: "global" },
-      activity: "terminal",
-    });
+    // The retired field is not read — the decoder keeps what this build reads
+    // and nothing else — and the new one defaults rather than making an old
+    // file unloadable.
+    expect(load.state.navigation).toEqual({ context: { kind: "global" } });
     expect(load.state.split.ratio).toBe(SPLIT_DEFAULT_RATIO);
   });
 
@@ -552,5 +521,194 @@ describe("store", () => {
     const merged = applySnapshot(freshState(), model.snapshot());
     expect(merged.sidebar.width).toBe(321);
     expect(merged.split.ratio).toBe(0.7);
+  });
+});
+
+/**
+ * The state file is bytes, and this is where they become typed values.
+ *
+ * Every case here used to be accepted: `object["sidebar"] as SidebarState` is
+ * an assertion, not a check, so `"width": "300"` passed the range test that
+ * follows it — `"300" < 200` and `"300" > 400` are both false — and reached
+ * the model and the wire as a string. `"status": "banana"` hydrated into an
+ * Agent whose row drew nothing, arbitrarily far from the file that caused it.
+ */
+describe("decoding the state file", () => {
+  let directory: string;
+  let path: string;
+
+  beforeEach(() => {
+    directory = makeScratchDir("decode");
+    path = join(directory, "state.json");
+  });
+
+  afterEach(() => {
+    removeScratchDir(directory);
+  });
+
+  /** A good file with one thing changed, loaded, and what the load said. */
+  async function loadWith(
+    mutate: (document: Record<string, unknown>) => void,
+  ): Promise<LoadMetadata & { readonly state: PersistedAppState }> {
+    const good = stateFromSnapshot(populatedModel().snapshot());
+    const document = JSON.parse(JSON.stringify(good)) as Record<
+      string,
+      unknown
+    >;
+    mutate(document);
+    await writeFile(path, JSON.stringify(document), { mode: 0o600 });
+    const load = await new JsonStateStore(path).loadState();
+    return { ...load.metadata, state: load.state };
+  }
+
+  function firstAgent(
+    document: Record<string, unknown>,
+  ): Record<string, unknown> {
+    const workspaces = document["workspaces"] as Record<string, unknown>[];
+    return (workspaces[0]["agents"] as Record<string, unknown>[])[0];
+  }
+
+  it("refuses a value that is not a member of its enum, and says which", async () => {
+    const load = await loadWith((document) => {
+      firstAgent(document)["status"] = "banana";
+    });
+    expect(load.recoveryReason).toBe("corrupt_primary");
+    expect(load.corruptionDetail).toContain("workspaces[0].agents[0].status");
+    expect(load.corruptionDetail).toContain('"banana"');
+    expect(load.corruptionDetail).toContain("working");
+  });
+
+  it("refuses a number written as a string, before anything compares it", async () => {
+    // The whole bug: `"300"` is inside the sidebar's range because neither
+    // comparison against a string is true.
+    const load = await loadWith((document) => {
+      document["sidebar"] = { width: "300" };
+    });
+    expect(load.recoveryReason).toBe("corrupt_primary");
+    expect(load.corruptionDetail).toContain("sidebar.width");
+    expect(load.corruptionDetail).toContain("a number");
+    expect(load.corruptionDetail).toContain('"300"');
+  });
+
+  it("takes a lifecycle that names a close and gives back an open one", async () => {
+    // Version 3's two close variants, whatever they carried. They decode so
+    // an older file is not quarantined, and they decode to `available`: a
+    // close named in a file is a close nothing is running.
+    for (const lifecycle of [
+      {
+        kind: "closing",
+        progress: {
+          agents_step: { kind: "done", closed: 3 },
+          terminal_closed: true,
+          editor_closed: false,
+        },
+      },
+      { kind: "closing_failed", diagnostic: "cleanup_failed", progress: {} },
+      // Even a progress record this build could not have made sense of: it is
+      // not read at all, so there is nothing in it to refuse.
+      { kind: "closing", progress: { agents_step: "banana" } },
+    ]) {
+      const load = await loadWith((document) => {
+        const workspaces = document["workspaces"] as Record<string, unknown>[];
+        workspaces[0]["lifecycle"] = lifecycle;
+      });
+      expect(load.recoveryReason).toBeUndefined();
+      expect(load.state.workspaces[0]!.lifecycle).toEqual({
+        kind: "available",
+      });
+    }
+  });
+
+  it("refuses a required field that is not there", async () => {
+    const load = await loadWith((document) => {
+      const workspaces = document["workspaces"] as Record<string, unknown>[];
+      delete workspaces[0]["lifecycle"];
+    });
+    expect(load.recoveryReason).toBe("corrupt_primary");
+    expect(load.corruptionDetail).toContain("workspaces[0].lifecycle");
+    expect(load.corruptionDetail).toContain("nothing");
+  });
+
+  it("refuses an unknown tag on a union the model owns", async () => {
+    const load = await loadWith((document) => {
+      firstAgent(document)["control_state"] = { kind: "exploded" };
+    });
+    expect(load.corruptionDetail).toContain(
+      "workspaces[0].agents[0].control_state.kind",
+    );
+    expect(load.corruptionDetail).toContain("stop_failed");
+  });
+
+  it("decodes an optional field once, into the type the model uses", async () => {
+    // `unread: true` is the old spelling of "waiting", and it is translated
+    // here rather than travelling as a boolean and being translated later.
+    const load = await loadWith((document) => {
+      firstAgent(document)["unread"] = true;
+      // Looking at an Agent is what clears its mark, so look elsewhere.
+      document["navigation"] = { context: { kind: "global" } };
+    });
+    expect(load.recoveryReason).toBeUndefined();
+    const agent = hydrateModel(load.state, []).snapshot().workspaces[0]
+      .agents[0];
+    expect(agent.unread).toBe("waiting");
+
+    const bad = await loadWith((document) => {
+      firstAgent(document)["unread"] = "banana";
+    });
+    expect(bad.corruptionDetail).toContain("workspaces[0].agents[0].unread");
+  });
+
+  it("ignores keys this build has no use for, and drops them", async () => {
+    // The policy, and it is deliberate: `navigation.activity`, `issue_url` and
+    // `sidebar.expanded` are all fields a past DevHub wrote. Refusing them
+    // would make every key ever retired a file this build cannot open.
+    const load = await loadWith((document) => {
+      document["nonsense"] = 1;
+      document["sidebar"] = { width: 321, expanded: false };
+      const workspaces = document["workspaces"] as Record<string, unknown>[];
+      workspaces[0]["issue_url"] = "https://example.invalid/1";
+    });
+    expect(load.recoveryReason).toBeUndefined();
+    expect(load.state.sidebar).toEqual({ width: 321 });
+    expect(load.state.workspaces[0]).not.toHaveProperty("issue_url");
+  });
+});
+
+/**
+ * What a refusal to project a state file blames.
+ *
+ * Projection used to be six `try { ... } catch { return fail("STATE_INVALID") }`
+ * blocks with the cause thrown away, so a record the domain refused, a value
+ * that slipped past the decoder and a programming error inside `AppModel` all
+ * came out identically — as "your file is corrupt", which quarantines the
+ * person's session and blames the file for a bug in the code.
+ */
+describe("projecting a state file that will not project", () => {
+  it("names the record and the reason when the document is at fault", () => {
+    const state = stateFromSnapshot(populatedModel().snapshot());
+    // Valid as a document — absolute, no NUL — and not a path the domain will
+    // accept, because it climbs out above the root.
+    state.workspaces[0].selected_path = "/dev/../..";
+    try {
+      hydrateModel(state, []);
+      throw new Error("the projection should have refused");
+    } catch (error) {
+      expect(error).toBeInstanceOf(StateError);
+      const described = (error as StateError).describe("state.json");
+      expect(described).toContain(state.workspaces[0].workspace_id);
+      expect(described).toContain("INVALID_PATH");
+    }
+  });
+
+  it("lets a bug in the projection itself through, uncaught", () => {
+    const state = stateFromSnapshot(populatedModel().snapshot());
+    // Not a profile. A caller that hands this over has a bug, and a bug is a
+    // crash with the cause attached — not a state file declared corrupt and
+    // moved out of the way.
+    const notProfiles = [
+      { id: "codex" },
+      { id: "codex" },
+    ] as unknown as AgentProfile[];
+    expect(() => hydrateModel(state, notProfiles)).toThrow(TypeError);
   });
 });
