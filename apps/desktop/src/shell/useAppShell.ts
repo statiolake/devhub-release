@@ -13,8 +13,10 @@ import type {
   AssignmentBranchWire,
   GitHubLoginWire,
   IssueAssignment,
+  WorkspacePlaceWire,
   IssueRepository,
   RepositoryStatusWire,
+  SshHostWire,
   WorkspacePickerCandidate,
 } from "./client";
 
@@ -46,6 +48,14 @@ export interface AppShellContextValue {
     withAgent?: string,
   ) => Promise<AppOutcome | undefined>;
   readonly chooseWorkspaceFolder: () => Promise<string | undefined>;
+  /** The machines `~/.ssh/config` names, read fresh when the picker opens. */
+  readonly listSshHosts: () => Promise<readonly SshHostWire[]>;
+  /** Open a folder on another machine as a Workspace. */
+  readonly openSshWorkspace: (
+    host: string,
+    path: string,
+    withAgent?: string,
+  ) => Promise<AppOutcome | undefined>;
   /** Make a folder and open it. Throws what to do about it when it cannot. */
   readonly createProject: (
     path: string,
@@ -72,7 +82,7 @@ export interface AppShellContextValue {
    */
   readonly assignmentBranch: (
     url: string,
-    directory: string,
+    place: WorkspacePlaceWire,
   ) => Promise<AssignmentBranchWire>;
   /** The ways of starting an agent on an Issue, as Settings lists them. */
   readonly agentActions: () => Promise<readonly AgentActionWire[]>;
@@ -141,7 +151,9 @@ export interface AppShellContextValue {
     url: string,
     parentDirectory: string,
   ) => Promise<string>;
-  readonly listBranches: (directory: string) => Promise<readonly string[]>;
+  readonly listBranches: (
+    place: WorkspacePlaceWire,
+  ) => Promise<readonly string[]>;
   readonly assignIssue: (request: IssueAssignment) => Promise<AppOutcome>;
   readonly agentProfiles: AgentProfiles;
   /**

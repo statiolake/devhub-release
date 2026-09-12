@@ -15,7 +15,7 @@ import {
 	displayPath,
 	Workspace,
 	workspaceId,
-	workspaceRoot,
+	workspaceLocation,
 } from "../../model/domain.js";
 import { snapshotWire } from "../../model/wire.js";
 import type {
@@ -73,7 +73,9 @@ function workspace(
 		canCreateAgent: true,
 		id,
 		label: id,
+		location: { kind: "local" },
 		root: `/workspaces/${id}`,
+		key: `/workspaces/${id}`,
 		selectedPath: `/workspaces/${id}`,
 		state: { kind: "available" },
 		close: { kind: "idle" },
@@ -97,7 +99,7 @@ function snapshotOf({
 		revision: 1,
 		schemaVersion: 1,
 		selection: { context, presentation },
-		sidebar: { width: 248 },
+		sidebar: { width: 248, collapsed: false },
 		splitRatio: 0.55,
 		workspaces,
 	};
@@ -632,6 +634,17 @@ describe("the commands that act on what is selected", () => {
 		expect(run("rename_agent", inTwo)).toBeUndefined();
 	});
 
+	it("marks the selected Agent unread, and nothing on a row", () => {
+		// The row menu's own item, under a key. It is the same intent, so a
+		// workspace row — which has no Agent to owe a look to — is a no-op like
+		// every other chord with nothing to act on.
+		expect(run("mark_agent_unread", onAgent)).toEqual({
+			kind: "mark-agent-unread",
+			agentId: "b2",
+		});
+		expect(run("mark_agent_unread", inTwo)).toBeUndefined();
+	});
+
 	it("sends an action to the selected Agent, and nothing on a row", () => {
 		expect(run("send_agent_action", onAgent)).toEqual({
 			kind: "open-agent-actions",
@@ -682,8 +695,22 @@ describe("the commands that need nothing at all", () => {
 			kind: "refresh-repositories",
 		});
 		expect(run("open_settings", nothing)).toEqual({ kind: "open-settings" });
+		expect(run("focus_sidebar", nothing)).toEqual({ kind: "focus-sidebar" });
+		// Both directions, unconditionally: the model holds which way round it
+		// is, so there is nothing here to decide and nothing to gate on.
+		expect(run("toggle_sidebar", nothing)).toEqual({ kind: "toggle-sidebar" });
 		expect(run("show_chord_help", nothing)).toEqual({
 			kind: "open-chord-help",
+		});
+	});
+
+	it("asks for the alert to go whether or not one is showing", () => {
+		// Whether anything is on screen is a fact about a page. This layer says
+		// "put it away" unconditionally and the page answers with nothing when
+		// it has nothing to put away, which is what keeps one chord right in
+		// every state rather than a gate here that cannot see the screen.
+		expect(run("dismiss_alert", snapshotOf())).toEqual({
+			kind: "dismiss-alert",
 		});
 	});
 
@@ -715,6 +742,13 @@ describe("the default table", () => {
 
 	it("reaches the picker by the finder key", () => {
 		expect(press("f", "KeyF")).toBe("add_workspace");
+	});
+
+	it("gives the three new commands the free unshifted letters", () => {
+		expect(press("s", "KeyS")).toBe("focus_sidebar");
+		expect(press("b", "KeyB")).toBe("toggle_sidebar");
+		expect(press("u", "KeyU")).toBe("mark_agent_unread");
+		expect(press("d", "KeyD")).toBe("dismiss_alert");
 	});
 
 	it("keeps the case rule: lower acts inside, upper reaches further", () => {
@@ -811,7 +845,11 @@ describe("the order every cycle walks", () => {
 			[MIDDLE, "/src/middle"],
 		] as const) {
 			model.addWorkspace(
-				new Workspace(workspace, workspaceRoot(path), displayPath(path)),
+				new Workspace(
+					workspace,
+					workspaceLocation({ kind: "local", path }),
+					displayPath(path),
+				),
 			);
 		}
 		model.addAgent(ZEBRA, agentOf("4000b1"), codex);

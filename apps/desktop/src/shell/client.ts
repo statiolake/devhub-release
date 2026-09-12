@@ -26,8 +26,10 @@ import type {
   IssueRepository,
   ModalRequest,
   RepositoryStatusWire,
+  SshHostWire,
   WorkspacePickerCandidate,
   WorkspacePickerEvent,
+  WorkspacePlaceWire,
 } from "../ipc/contract";
 
 export type {
@@ -37,8 +39,10 @@ export type {
   IssueAssignment,
   IssueRepository,
   RepositoryStatusWire,
+  SshHostWire,
   WorkspacePickerCandidate,
   WorkspacePickerEvent,
+  WorkspacePlaceWire,
 };
 
 export interface AppShellClient {
@@ -79,11 +83,17 @@ export interface AppShellClient {
     withAgent?: string,
   ): Promise<AppOutcome>;
   projectDefaultDirectory(): Promise<string>;
+  listSshHosts(): Promise<readonly SshHostWire[]>;
+  openSshWorkspace(
+    host: string,
+    path: string,
+    withAgent?: string,
+  ): Promise<AppOutcome>;
   cloneParentDirectories(): Promise<readonly string[]>;
   githubLogin(): Promise<GitHubLoginWire>;
   assignmentBranch(
     url: string,
-    directory: string,
+    place: WorkspacePlaceWire,
   ): Promise<AssignmentBranchWire>;
   agentActions(): Promise<readonly AgentActionWire[]>;
   closeWorkspace(workspaceId: string): Promise<void>;
@@ -100,7 +110,7 @@ export interface AppShellClient {
   cancelInjection(agentId: string, injectionId: string): Promise<AppOutcome>;
   findIssueRepositories(issueUrl: string): Promise<readonly IssueRepository[]>;
   cloneRepository(url: string, parentDirectory: string): Promise<string>;
-  listBranches(directory: string): Promise<readonly string[]>;
+  listBranches(place: WorkspacePlaceWire): Promise<readonly string[]>;
   assignIssue(request: IssueAssignment): Promise<AppOutcome>;
   chooseWorkspaceFolder(): Promise<string | undefined>;
   openSettings(): Promise<void>;
@@ -112,6 +122,8 @@ export interface AppShellClient {
     height: number;
   }): Promise<void>;
   setContentSurface(surface: ContentSurfaceWire): Promise<void>;
+  /** Hand the keyboard back to whatever is on screen — Escape in the chrome. */
+  focusSurface(): Promise<void>;
   /** Put a modal on the overlay layer; the id is what takes it off again. */
   openModal(request: ModalRequest): Promise<string>;
   /** Hand main a failure this page has no place to draw. */
@@ -164,9 +176,12 @@ export function createShellClient(api: DevhubApi = devhub()): AppShellClient {
     cloneProject: (url, parentDirectory, withAgent) =>
       api.cloneProject(url, parentDirectory, withAgent),
     projectDefaultDirectory: () => api.projectDefaultDirectory(),
+    listSshHosts: () => api.listSshHosts(),
+    openSshWorkspace: (host, path, withAgent) =>
+      api.openSshWorkspace(host, path, withAgent),
     cloneParentDirectories: () => api.cloneParentDirectories(),
     githubLogin: () => api.githubLogin(),
-    assignmentBranch: (url, directory) => api.assignmentBranch(url, directory),
+    assignmentBranch: (url, place) => api.assignmentBranch(url, place),
     agentActions: () => api.agentActions(),
     closeWorkspace: (workspaceId) => api.closeWorkspace(workspaceId),
     answerWorktreeClose: (workspaceId, answer) =>
@@ -180,13 +195,14 @@ export function createShellClient(api: DevhubApi = devhub()): AppShellClient {
     findIssueRepositories: (issueUrl) => api.findIssueRepositories(issueUrl),
     cloneRepository: (url, parentDirectory) =>
       api.cloneRepository(url, parentDirectory),
-    listBranches: (directory) => api.listBranches(directory),
+    listBranches: (place) => api.listBranches(place),
     assignIssue: (request) => api.assignIssue(request),
     chooseWorkspaceFolder: () => api.chooseWorkspaceFolder(),
     openSettings: () => api.openSettings(),
     openExternalUrl: (url) => api.openExternalUrl(url),
     setContentRect: (rect) => api.setContentRect(rect),
     setContentSurface: (surface) => api.setContentSurface(surface),
+    focusSurface: () => api.focusSurface(),
     openModal: (request) => api.openModal(request),
     raiseFailure: (error) => api.raiseFailure(error),
     closeModal: (id, response) => api.closeModal(id, response),

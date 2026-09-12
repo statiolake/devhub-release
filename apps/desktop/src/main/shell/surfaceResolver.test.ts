@@ -17,7 +17,7 @@ import {
 	displayPath,
 	Workspace,
 	workspaceId,
-	workspaceRoot,
+	workspaceLocation,
 } from "../../model/domain.js";
 import { TerminalFailure } from "../../ipc/terminal.js";
 import { createSurfaceResolver } from "./terminalWiring.js";
@@ -35,7 +35,13 @@ const codex = AgentProfile.create(
 
 function modelWithWorkspace(): AppModel {
 	const model = new AppModel();
-	model.addWorkspace(new Workspace(WS, workspaceRoot(ROOT), displayPath(ROOT)));
+	model.addWorkspace(
+		new Workspace(
+			WS,
+			workspaceLocation({ kind: "local", path: ROOT }),
+			displayPath(ROOT),
+		),
+	);
 	model.addAgent(WS, AG, codex);
 	return model;
 }
@@ -109,5 +115,54 @@ describe("keys that name nothing", () => {
 		expect(resolverFor(model)("global-terminal")).toMatchObject({
 			kind: "scratch",
 		});
+	});
+});
+
+describe("a workspace whose folder is on another machine", () => {
+	function remoteModel(): AppModel {
+		const model = new AppModel();
+		model.addWorkspace(
+			new Workspace(
+				WS,
+				workspaceLocation({
+					kind: "ssh",
+					host: "build.example.com",
+					path: "/srv/api",
+				}),
+				displayPath("/srv/api"),
+			),
+		);
+		model.addAgent(WS, AG, codex);
+		return model;
+	}
+
+	it("names that machine on its terminal target", () => {
+		// The whole of what "the terminal runs where the folder is" now means:
+		// the target says which machine, and the adapter that answers it is
+		// that machine's tmux. Two hosts' `/srv/api` are two sessions, and a
+		// target without the machine could not tell them apart.
+		expect(
+			resolverFor(remoteModel())(`workspace-terminal:${WS}`),
+		).toMatchObject({
+			kind: "workspace",
+			machine: "ssh:build.example.com",
+			root: "/srv/api",
+		});
+	});
+
+	it("names it on the Agent's target too", () => {
+		expect(resolverFor(remoteModel())(`agent:${AG}`)).toMatchObject({
+			kind: "agent",
+			machine: "ssh:build.example.com",
+			agentId: AG,
+		});
+	});
+
+	it("still refuses one that is closing, in the same words as a local one", () => {
+		const model = remoteModel();
+		model.beginWorkspaceClose(WS);
+		expect(
+			refusalOf(() => resolverFor(model)(`workspace-terminal:${WS}`)),
+		).toBe("workspace_closing");
 	});
 });

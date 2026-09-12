@@ -17,6 +17,7 @@ import {
   type AgentProfile,
   type AgentControlState,
   type WorkspaceClose,
+  type WorkspaceLocation,
   type CloseInspectionProjection,
   type ResourceInspection,
   type SurfaceLayout,
@@ -71,6 +72,7 @@ import {
   type ReplayEventKindWire,
   type ReplayWire,
   type LayoutWire,
+  type WorkspaceLocationWire,
   type WorkspaceStateWire,
   type WorkspaceWire,
 } from "../ipc/appShell.js";
@@ -247,6 +249,18 @@ function contextWire(
  * the same reason the model carries it: whoever draws the state has to be able
  * to say why it is that state.
  */
+/** Where the folder is, variant for variant. */
+function workspaceLocationWire(
+  location: WorkspaceLocation,
+): WorkspaceLocationWire {
+  switch (location.kind) {
+    case "local":
+      return { kind: "local" };
+    case "ssh":
+      return { kind: "ssh", host: location.host };
+  }
+}
+
 function workspaceStateWire(
   state: WorkspaceSnapshot["state"],
 ): WorkspaceStateWire {
@@ -339,7 +353,9 @@ export function snapshotWire(
   const projected: WorkspaceWire[] = snapshot.workspaces.map((workspace) => ({
     id: workspace.id,
     label: workspace.label,
+    location: workspaceLocationWire(workspace.location),
     root: workspace.root,
+    key: workspace.key,
     selectedPath: workspace.selectedPath,
     state: workspaceStateWire(workspace.state),
     close: workspaceCloseWire(workspace.close),
@@ -363,7 +379,10 @@ export function snapshotWire(
     },
     layout: layoutWire(snapshot.layout),
     workspaces,
-    sidebar: { width: snapshot.sidebar.width },
+    sidebar: {
+      width: snapshot.sidebar.width,
+      collapsed: snapshot.sidebar.collapsed,
+    },
     splitRatio: snapshot.splitRatio,
   };
   if (
@@ -726,6 +745,8 @@ export function intentFromWire(wire: AppIntentWire): UserIntent {
         invalid();
       }
       return { type: "resize_sidebar", width: wire.width };
+    case "toggle_sidebar":
+      return { type: "toggle_sidebar" };
     case "open_workspace_picker":
       // The picker is a shell-side dialog; it never reaches the model.
       return invalid();

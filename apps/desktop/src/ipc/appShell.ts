@@ -296,6 +296,8 @@ export type AppIntentWire =
 			readonly type: "select_context";
 	  }
 	| { readonly type: "resize_sidebar"; readonly width: number }
+	/** Show the Sidebar as its icon rail, or give it its width back. */
+	| { readonly type: "toggle_sidebar" }
 	| { readonly ratio: number; readonly type: "resize_split" }
 	| { readonly type: "open_workspace_picker" }
 	| {
@@ -471,6 +473,19 @@ export interface SelectionWire {
 }
 export interface SidebarWire {
 	readonly width: number;
+	/**
+	 * Whether the Sidebar is shown as its icon rail.
+	 *
+	 * Not "hidden": a Sidebar with nothing in its place would take away the one
+	 * thing that says what is open and which Agent wants you, and would leave
+	 * the window's traffic lights sitting on a workbench. Collapsed, it keeps
+	 * the same rows in the same order reduced to their glyph column, and the
+	 * width it keeps is the one the lights need anyway.
+	 *
+	 * It is beside `width` because it is the same kind of fact — where the
+	 * Sidebar's trailing edge is — and the two are restored together.
+	 */
+	readonly collapsed: boolean;
 }
 export interface TerminalPaletteWire {
 	readonly ansi: readonly string[];
@@ -534,12 +549,32 @@ export type WorkspaceCloseWire =
 			 */
 			readonly detail?: string;
 	  };
+/**
+ * Where a Workspace's folder is, as the page is told it.
+ *
+ * The page needs it to say which host a row is on. Nothing else branches on
+ * it any more: git, worktrees, terminals and Agents all run on the Workspace's
+ * own machine, so a surface either shows what it has or shows the failure that
+ * names the host — there is no third thing for the page to decide.
+ */
+export type WorkspaceLocationWire =
+	| { readonly kind: "local" }
+	| { readonly kind: "ssh"; readonly host: string };
+
 export interface WorkspaceWire {
 	readonly agents: readonly AgentWire[];
 	readonly canCreateAgent: boolean;
 	readonly id: string;
 	readonly label: string;
+	readonly location: WorkspaceLocationWire;
+	/** The folder's path, whichever machine it is on. */
 	readonly root: string;
+	/**
+	 * What makes this Workspace this one: the path for a local folder, and the
+	 * host and path together for a remote one. Two hosts' `/src/api` are two
+	 * rows, and only this tells them apart.
+	 */
+	readonly key: string;
 	readonly selectedPath: string;
 	readonly state: WorkspaceStateWire;
 	readonly close: WorkspaceCloseWire;

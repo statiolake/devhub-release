@@ -34,6 +34,24 @@ export interface IssueWorktree {
 }
 
 /**
+ * A folder, and the machine it is on.
+ *
+ * The shape `requestedLocation` already takes, so a place that crossed the wire
+ * becomes a `WorkspaceLocation` — and therefore a `Runtime` — without anything
+ * in between having to ask which machine it was. A bare path would be the same
+ * question asked again at every step, with a different answer each time
+ * somebody forgot.
+ */
+export type WorkspacePlaceWire =
+	| { readonly kind: "local"; readonly path: string }
+	| { readonly kind: "ssh"; readonly host: string; readonly path: string };
+
+/** A place as a person reads it: `host:path` when the machine is not this one. */
+export function placeLabel(place: WorkspacePlaceWire): string {
+	return place.kind === "ssh" ? `${place.host}:${place.path}` : place.path;
+}
+
+/**
  * One clone of the repository an Issue lives in, with everywhere it is checked
  * out.
  *
@@ -49,8 +67,17 @@ export interface IssueWorktree {
  * are the same repository exactly when git says they are.
  */
 export interface IssueRepository {
-	/** The repository's own directory, and its identity. */
-	readonly mainWorktree: string;
+	/**
+	 * The repository's own directory, and its identity — with the machine it is
+	 * on, because a path alone is not one.
+	 *
+	 * Two hosts can both have `/srv/app`, and a flow that carried only the path
+	 * would run git on this Mac against a directory on somebody's server and be
+	 * told it is not a repository. So every step after this one carries the
+	 * place, and the worktree it makes is a place on the same machine by
+	 * construction.
+	 */
+	readonly place: WorkspacePlaceWire;
 	/** Everywhere it is checked out, the repository itself first. */
 	readonly worktrees: readonly IssueWorktree[];
 }
@@ -116,8 +143,8 @@ export interface AssignmentBranchWire {
 /** Everything the Issue flow asked, once it has all the answers. */
 export interface IssueAssignment {
 	readonly issueUrl: string;
-	/** The clone to work in. */
-	readonly directory: string;
+	/** The clone to work in, and the machine it is on. */
+	readonly place: WorkspacePlaceWire;
 	/**
 	 * The branch to make a worktree for. Absent means the person chose to work
 	 * in the clone itself, which is a workspace they may already have open.
@@ -345,6 +372,20 @@ export interface ContentRect {
  * which is why the rank travels with the candidate rather than the list being
  * assumed to arrive in it.
  */
+/**
+ * A machine `~/.ssh/config` names, as the picker is told it.
+ *
+ * The alias is what travels back when the row is chosen: `ssh` resolves it,
+ * and DevHub resolving it too would be a second answer that can disagree the
+ * first time somebody edits a `HostName`. The rest is shown, so a person with
+ * six aliases can tell which is which without opening the file.
+ */
+export interface SshHostWire {
+	readonly alias: string;
+	readonly hostName?: string;
+	readonly user?: string;
+}
+
 export interface WorkspacePickerCandidate {
 	readonly operationId: string;
 	readonly sequence: number;
@@ -518,6 +559,32 @@ export interface DevhubApi {
 	projectDefaultDirectory(): Promise<string>;
 
 	/**
+	 * The machines `~/.ssh/config` already names.
+	 *
+	 * Read on demand rather than pushed with the snapshot, because it is not
+	 * part of what DevHub *is* — it is what the picker offers, and it is asked
+	 * for at the moment the picker opens so a host added five minutes ago is
+	 * there. A machine with no SSH config answers with an empty list, which the
+	 * picker draws as "no rows", not as a failure.
+	 */
+	listSshHosts(): Promise<readonly SshHostWire[]>;
+
+	/**
+	 * Open a folder on another machine as a Workspace.
+	 *
+	 * Beside `selectWorkspacePicker` rather than folded into it, because the
+	 * two questions differ: a local row can be a folder a source is offering to
+	 * *make*, and there is no making a directory on a machine DevHub has not
+	 * connected to. They meet one call later, at `openFolder`, which is where
+	 * "this is a Workspace now" is decided for every way of opening one.
+	 */
+	openSshWorkspace(
+		host: string,
+		path: string,
+		withAgent?: string,
+	): Promise<AppOutcome>;
+
+	/**
 	 * Assigning an Issue, one question at a time.
 	 *
 	 * Four calls rather than one, and the seams are where the flow's questions
@@ -604,9 +671,9 @@ export interface DevhubApi {
 	 */
 	assignmentBranch(
 		url: string,
-		directory: string,
+		place: WorkspacePlaceWire,
 	): Promise<AssignmentBranchWire>;
-	listBranches(directory: string): Promise<readonly string[]>;
+	listBranches(place: WorkspacePlaceWire): Promise<readonly string[]>;
 	/**
 	 * Do what the answers add up to: make the worktree if one was asked for,
 	 * open it, write the Issue down against it, and start the agent.
@@ -623,6 +690,16 @@ export interface DevhubApi {
 	setContentRect(rect: ContentRect): Promise<void>;
 	/** What the page has put in the content area. */
 	setContentSurface(surface: ContentSurfaceWire): Promise<void>;
+	/**
+	 * Hand the keyboard back to whatever is on screen.
+	 *
+	 * Escape in the Sidebar. It is a request to main rather than a `blur()`
+	 * here, because the surface is usually a native `WebContentsView` that this
+	 * document cannot focus — where the keyboard goes is `ShellWindow
+	 * .focusSurface`'s single answer, and asking it is the only way not to
+	 * write a second one.
+	 */
+	focusSurface(): Promise<void>;
 
 	/**
 	 * The Surface runtime.
@@ -660,6 +737,8 @@ export const CHANNELS = {
 	getRepositoryStatus: "devhub:get-repository-status",
 	cloneProject: "devhub:clone-project",
 	projectDefaultDirectory: "devhub:project-default-directory",
+	listSshHosts: "devhub:list-ssh-hosts",
+	openSshWorkspace: "devhub:open-ssh-workspace",
 	cloneParentDirectories: "devhub:clone-parent-directories",
 	githubLogin: "devhub:github-login",
 	assignmentBranch: "devhub:assignment-branch",
@@ -673,6 +752,7 @@ export const CHANNELS = {
 	openExternalUrl: "devhub:open-external-url",
 	setContentRect: "devhub:set-content-rect",
 	setContentSurface: "devhub:set-content-surface",
+	focusSurface: "devhub:focus-surface",
 
 	snapshotChanged: "devhub:snapshot-changed",
 	appearanceChanged: "devhub:appearance-changed",
@@ -886,4 +966,20 @@ export type MenuCommand =
 	 * only this half can be a message. See `shell/focusHome.ts`, which is the
 	 * page's half of the focus rule and already knows how to find the pane.
 	 */
-	| "focus_agent_pane";
+	| "focus_agent_pane"
+	/**
+	 * Put the keyboard on the Sidebar's selected row.
+	 *
+	 * The reverse of `focus_agent_pane`, and a message for the same reason: the
+	 * Sidebar is drawn by this page, so only this page can say which row is the
+	 * roving tab stop and focus it.
+	 */
+	| "focus_sidebar"
+	/**
+	 * Put away whichever failure this page is showing.
+	 *
+	 * The page owns the alert's lifetime (`shell/alertLifetime.ts`), so main can
+	 * only ask; a page with nothing on screen answers with nothing, which is
+	 * what makes one chord right in every window.
+	 */
+	| "dismiss_alert";

@@ -13,6 +13,7 @@ import {
   type AgentSnapshot,
   type AppIntent,
   type AppSnapshot,
+  type WorkspaceLocationWire,
   type WorkspaceSnapshot,
 } from "../../../ipc/appShell";
 import { clampSidebarWidth } from "../../../ipc/appShell";
@@ -156,7 +157,10 @@ function WorkspaceRow({
               for this workspace the mark is the link to it, and a button
               cannot go inside a button. It keeps the glyph column either way:
               a folder and a repository start at the same pixel. */}
-          <WorkspaceGlyph repository={repository} />
+          <WorkspaceGlyph
+            location={workspace.location}
+            repository={repository}
+          />
           <button
             className="sidebar-context-button"
             type="button"
@@ -194,7 +198,13 @@ function WorkspaceRow({
             place this differs from the sketch: they are buttons, a button
             cannot go inside the row's own button, and putting them before it
             would move the glyph column that every other row lines up with. */}
-          {workspace.canCreateAgent && (
+          {/* Which machine the folder is on is not one of the conditions.
+              An Agent runs where its Workspace is, on this Mac or on a host,
+              so the row offers it either way; a host DevHub cannot reach says
+              so as a failure that names it, which is a different sentence from
+              a button that was never there. A closing row still hides it: that
+              one is about to stop existing. */}
+          {workspace.canCreateAgent && !closing && (
             <button
               className="row-action-button"
               type="button"
@@ -259,11 +269,33 @@ function WorkspaceRow({
             it, and it is the fact that changes under you — sharing a line it
             got whatever the neighbours left over, and what survived was
             `feature/128-tidy-the…`, the half that says nothing. */}
-        {repository?.branch ? (
+        {workspace.location.kind === "ssh" || repository?.branch ? (
           <div className="row-line row-line-secondary">
-            <span className="row-branch" title={repository.branch}>
-              {repository.branch}
-            </span>
+            {/* The machine first, and only when it is not this one: it is the
+                one long fact that identifies the row and is not its name, and
+                somebody with the same folder checked out on three machines is
+                reading the row for exactly this. It used to be *instead* of
+                the branch, because git was never asked about a remote folder;
+                git runs on the folder's own machine now, so the branch is
+                there too and the row says both. */}
+            {workspace.location.kind === "ssh" && (
+              <span
+                className="row-branch"
+                title={`${workspace.location.host}:${workspace.root}`}
+              >
+                {workspace.location.host}
+              </span>
+            )}
+            {workspace.location.kind === "ssh" && repository?.branch && (
+              <span aria-hidden="true" className="row-secondary-separator">
+                ·
+              </span>
+            )}
+            {repository?.branch && (
+              <span className="row-branch" title={repository.branch}>
+                {repository.branch}
+              </span>
+            )}
           </div>
         ) : null}
         {/* Line three: what this branch is working on — the Issue, the pull
@@ -281,6 +313,13 @@ function WorkspaceRow({
             starting with its icons. Nothing here is on the name's line any
             more, which is what stopped four buttons from deciding how much of
             a branch name a person got to see. */}
+        {/* One line for every row, wherever the folder is. This used to be
+            replaced on a remote row by the sentence saying DevHub could not
+            read anything over there; it can now — git, the HEAD watcher and
+            the Issue lookup all go through the folder's own machine — so the
+            row draws what it found. What is still missing on a remote row is
+            Agents and terminals, and that sentence stays where it is about
+            something: on the New Agent button that is disabled by it. */}
         {(repository?.issue ??
         repository?.pullRequest ??
         repository?.pending ??
@@ -438,6 +477,11 @@ function WorkspaceRow({
                       tabIndex={agentSelected ? 0 : -1}
                       aria-current={agentSelected ? "page" : undefined}
                       aria-label={`${agent.displayName}, ${statusLabel(agent.status)} agent, ${note ?? runtimeHealthLabel(agent.runtimeHealth)}${agent.unread ? ", unread" : ""}${agent.activity ? `, ${agent.activity}` : ""}`}
+                      // The row's own name, for the rail — where the words are
+                      // off and the pointer is the only way to ask which Agent
+                      // this is. A Workspace row already carries its path here
+                      // for the same reason.
+                      title={agent.displayName}
                       disabled={agent.controlState.kind === "stopping"}
                       // Command-click opens the Agent beside its workbench; a
                       // plain click gives it the whole content area. The same
@@ -521,8 +565,10 @@ function WorkspaceRow({
  * GitHub, and a mark that led somewhere else would be inventing one.
  */
 function WorkspaceGlyph({
+  location,
   repository,
 }: {
+  readonly location: WorkspaceLocationWire;
   readonly repository: WorkspaceRepositoryWire | undefined;
 }) {
   const { openExternalUrl } = useAppShell();
@@ -534,12 +580,20 @@ function WorkspaceGlyph({
   // in the main worktree and is neither of them, and comparing it to
   // `mainWorktree` answered "not the main worktree" — which is true, and is not
   // the question. That is what drew a plain subdirectory as a worktree.
+  // A fourth silhouette, and it comes first: whether the folder is on this
+  // machine is the thing a person needs to know before anything else about
+  // the row, and it outranks whether git calls the checkout a repository or a
+  // worktree — a fact the row's branch line now carries for a remote folder
+  // too.
   const name: GlyphName =
-    repository?.mainWorktree === undefined || repository.worktree === undefined
-      ? "folder"
-      : repository.worktree === repository.mainWorktree
-        ? "repository"
-        : "worktree";
+    location.kind === "ssh"
+      ? "remote"
+      : repository?.mainWorktree === undefined ||
+          repository.worktree === undefined
+        ? "folder"
+        : repository.worktree === repository.mainWorktree
+          ? "repository"
+          : "worktree";
   const url = repository?.repositoryUrl;
   if (url === undefined) {
     return (
@@ -648,17 +702,22 @@ function RepositoryLinks({
 function ScratchRow({
   snapshot,
   onDispatch,
+  rowRef,
 }: {
   readonly snapshot: AppSnapshot;
   readonly onDispatch: (intent: AppIntent) => void;
+  /** Where `Cmd+Q S` lands when Scratch is what is selected. */
+  readonly rowRef: React.Ref<HTMLButtonElement>;
 }) {
   const selected = snapshot.selection.context.kind === "global";
   return (
     <button
+      ref={rowRef}
       className={`sidebar-row scratch-row${selected ? " is-selected" : ""}`}
       type="button"
       aria-current={selected ? "page" : undefined}
       aria-label="Scratch terminal"
+      title={SCRATCH_NAME}
       onClick={() =>
         onDispatch({ type: "select_context", context: { kind: "global" } })
       }
@@ -785,8 +844,13 @@ function ClosingGhostRow({ label }: { label: string }) {
 }
 
 export function Sidebar({ snapshot, onDispatch }: SidebarProps) {
-  const { dispatch, agentProfiles, repositoryStatus, closeWorkspace } =
-    useAppShell();
+  const {
+    dispatch,
+    agentProfiles,
+    repositoryStatus,
+    closeWorkspace,
+    dismissIntentError,
+  } = useAppShell();
   const repositories = useMemo(
     () =>
       new Map(
@@ -836,23 +900,45 @@ export function Sidebar({ snapshot, onDispatch }: SidebarProps) {
   const openIssueAssignment = useCallback(() => {
     void devhub().openModal({ kind: "issue-assignment" });
   }, []);
-  // File ▸ Add Workspace… is the same command as the sidebar's +, so it opens
-  // the same picker rather than a second way of adding a workspace.
-  useEffect(
-    () =>
-      devhub().onMenuCommand((command) => {
-        if (command === "open_workspace_picker") openPicker();
-        // The page's half of `Cmd+Q Cmd+J` in the side-by-side layout: main
-        // decides *that* the keyboard should move and this finds the pane,
-        // through the one function that already answers "where does the
-        // keyboard belong in this document".
-        if (command === "focus_agent_pane") focusMainSurface();
-      }),
-    [openPicker],
-  );
   const pickerTriggerRef = useRef<HTMLButtonElement>(null);
   const workspaceTreeRef = useRef<HTMLUListElement>(null);
+  const scratchRowRef = useRef<HTMLButtonElement>(null);
   const treeFocusId = useRef<string | undefined>(undefined);
+  // Which row the keyboard would land on, kept in a ref so that the one
+  // subscription to main's commands does not have to be torn down and remade
+  // every time the selection moves.
+  const onScratch = useRef(false);
+  onScratch.current = snapshot.selection.context.kind === "global";
+
+  /**
+   * `Cmd+Q S`: put the keyboard on the row that is selected.
+   *
+   * The tree's roving tab stop is already the selected row — the layout effect
+   * above keeps it there — so this focuses whatever that is and the tree's own
+   * arrows, Home/End and Return take over from there. Scratch is a button of
+   * its own outside the tree, so a global selection lands on it; a Sidebar with
+   * no workspaces has nothing else to land on either way.
+   */
+  const focusSidebar = useCallback(() => {
+    const tree = workspaceTreeRef.current;
+    const items = tree ? treeContextButtons(tree) : [];
+    const stop = items.find((item) => item.tabIndex === 0) ?? items[0];
+    const target = onScratch.current ? scratchRowRef.current : stop;
+    (target ?? scratchRowRef.current)?.focus();
+  }, []);
+
+  /**
+   * Escape: give the keyboard back.
+   *
+   * The way out of the chrome, and the counterpart of `Cmd+Q S`. It is a
+   * request to main and not a `blur()` here, because the thing that should get
+   * the keyboard is usually a native workbench view this document cannot
+   * focus — `ShellWindow.focusSurface` is the one answer to where it goes, and
+   * writing a second one here is how the two would come to disagree.
+   */
+  const leaveSidebar = useCallback(() => {
+    void devhub().focusSurface();
+  }, []);
 
   useLayoutEffect(() => {
     const tree = workspaceTreeRef.current;
@@ -883,8 +969,40 @@ export function Sidebar({ snapshot, onDispatch }: SidebarProps) {
     if (activeWasRemoved) target.focus();
   }, [snapshot.selection.context, snapshot.workspaces]);
 
+  /**
+   * Everything main asks this page to do, in one subscription.
+   *
+   * Every one of these is a command main cannot carry out itself because what
+   * it acts on is drawn here: the picker's trigger, the Agent's pane, the
+   * Sidebar's roving tab stop, the alert's lifetime. They arrive on one channel
+   * and are answered in one place, so a command added later is a line here
+   * rather than a second listener somewhere with its own idea of when it is
+   * mounted.
+   */
+  useEffect(
+    () =>
+      devhub().onMenuCommand((command) => {
+        // File ▸ Add Workspace… is the same command as the sidebar's +, so it
+        // opens the same picker rather than a second way of adding a workspace.
+        if (command === "open_workspace_picker") openPicker();
+        // The page's half of `Cmd+Q Cmd+J` in the side-by-side layout: main
+        // decides *that* the keyboard should move and this finds the pane,
+        // through the one function that already answers "where does the
+        // keyboard belong in this document".
+        if (command === "focus_agent_pane") focusMainSurface();
+        if (command === "focus_sidebar") focusSidebar();
+        // The keyboard's version of the alert's `×`, and the same gesture: the
+        // third of the three things that retire a failure. With nothing on
+        // screen it records nothing and changes nothing, which is what makes
+        // the chord a no-op rather than a case anybody has to check for.
+        if (command === "dismiss_alert") dismissIntentError();
+      }),
+    [dismissIntentError, focusSidebar, openPicker],
+  );
+
   const [inProgressWidth, setInProgressWidth] = useState<number | null>(null);
   const renderedWidth = inProgressWidth ?? snapshot.sidebar.width;
+  const collapsed = snapshot.sidebar.collapsed;
 
   const openAgentPicker = useCallback((workspaceId: string) => {
     void devhub().openModal({ kind: "agent-picker", workspaceId });
@@ -936,13 +1054,34 @@ export function Sidebar({ snapshot, onDispatch }: SidebarProps) {
     <aside
       className="sidebar"
       aria-label="Workspace navigation"
+      // Collapsed is drawn and never rendered differently: the same rows in the
+      // same order, with the words taken off. So the tree the arrows walk, the
+      // labels a screen reader reads and the roving tab stop are one set of
+      // markup in both states, and there is no second render path to keep in
+      // step with the first.
+      data-collapsed={collapsed ? "true" : undefined}
       style={{ "--sidebar-width": `${renderedWidth}px` } as React.CSSProperties}
+      // Escape leaves the Sidebar, from anywhere in it: a row, the tree, the
+      // resize handle. One handler on the pane rather than one per control,
+      // because "the way out" is a fact about the pane. Anything inside that
+      // has its own Escape — the row menu — stops the event, so the key means
+      // one thing at a time.
+      onKeyDown={(event) => {
+        if (isImeComposing(event.nativeEvent)) return;
+        if (event.key !== "Escape") return;
+        event.preventDefault();
+        leaveSidebar();
+      }}
     >
       {/* The Sidebar runs the full height of the window, so its own top strip
           is where the window buttons live and where the window is dragged. */}
       <SidebarHeader />
       <div className="sidebar-scroll-region">
-        <ScratchRow snapshot={snapshot} onDispatch={onDispatch} />
+        <ScratchRow
+          snapshot={snapshot}
+          onDispatch={onDispatch}
+          rowRef={scratchRowRef}
+        />
         <div className="sidebar-section-heading">
           <h2>Workspaces</h2>
           {/* The two ways to start work, kept together at the trailing edge:
@@ -1095,11 +1234,18 @@ export function Sidebar({ snapshot, onDispatch }: SidebarProps) {
           </p>
         ) : null}
       </div>
-      <SidebarResizeHandle
-        width={renderedWidth}
-        onPreview={previewResize}
-        onCommit={resize}
-      />
+      {/* A rail has no width to set: it is exactly what the window's traffic
+          lights need. The handle is absent rather than disabled, because a
+          disabled separator is a keyboard stop that answers nothing — and the
+          width it would set is still there, waiting, for when the Sidebar
+          comes back. */}
+      {collapsed ? null : (
+        <SidebarResizeHandle
+          width={renderedWidth}
+          onPreview={previewResize}
+          onCommit={resize}
+        />
+      )}
       {agentMenu ? (
         <RowMenu
           at={agentMenu.at}

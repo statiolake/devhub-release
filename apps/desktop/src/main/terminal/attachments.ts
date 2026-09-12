@@ -65,12 +65,7 @@ import {
 	type TerminalFrame,
 	type TerminalSize,
 } from "../../ipc/terminal.js";
-import {
-	openPty,
-	terminalEnvironment,
-	type Pty,
-	type PtyFactory,
-} from "./pty.js";
+import { terminalEnvironment, type Pty, type PtyFactory } from "./pty.js";
 import { CancellationToken, sameTarget, type TerminalTarget } from "./ports.js";
 
 const MAX_IN_FLIGHT_FRAMES = 8;
@@ -117,11 +112,31 @@ export interface AttachContext {
 	readonly viewLabel: string;
 	/** The semantic terminal this attachment is a client of. */
 	readonly target: TerminalTarget;
+	/**
+	 * Where the tmux client is opened: on the machine its session is on.
+	 *
+	 * A `tmux attach` runs where the server is, so the PTY belongs to the
+	 * target's machine and not to whichever machine the ledger happens to be
+	 * running on. The ledger itself is one — a page's surfaces are released
+	 * together whichever machines they reach — so the machine travels with the
+	 * attachment rather than with the manager.
+	 */
+	readonly spawn: PtyFactory;
 	/** The tmux client to run, resolved against an exact marked session. */
 	readonly file: string;
 	readonly args: readonly string[];
 	/** The client's working directory: the launch home, never a workspace. */
 	readonly cwd: string;
+	/**
+	 * What this particular tmux needs in its environment, over the shared one.
+	 *
+	 * A tmux DevHub shipped to a host reads the terminfo database that travelled
+	 * with it, and a client that did not know that would come up on a machine
+	 * with no database at all and refuse to draw. It belongs to the executable
+	 * and so it arrives with the executable — `TmuxTerminalRuntime.tmuxEnv()` —
+	 * rather than in the one environment every DevHub child shares.
+	 */
+	readonly environment?: Readonly<Record<string, string>>;
 	readonly size: TerminalSize;
 	readonly sink: FrameSink;
 }
@@ -535,6 +550,7 @@ class Attachment {
 }
 
 export interface AttachmentManagerOptions {
+	/** Overridden only by tests; production opens the target machine's PTY. */
 	readonly spawn?: PtyFactory;
 	readonly randomBytes: (count: number) => Uint8Array;
 	readonly environment?: () => Record<string, string | undefined>;
@@ -551,13 +567,16 @@ export class AttachmentManager {
 	private readonly attachments = new Map<string, Attachment>();
 	private readonly inFlight = new Map<number, InFlightAttach>();
 	private nextAttachKey = 1;
-	private readonly spawn: PtyFactory;
+	private readonly spawn: PtyFactory | undefined;
 	private readonly randomBytes: (count: number) => Uint8Array;
 	private readonly environment: () => Record<string, string | undefined>;
 	private generation: number;
 
 	constructor(options: AttachmentManagerOptions) {
-		this.spawn = options.spawn ?? openPty;
+		// The Agent pane's PTY is opened on the Workspace's machine, which the
+		// attach context names. The injected one is the tests' fake, and it
+		// stands in for every machine at once — which is what a test wants.
+		this.spawn = options.spawn;
 		this.randomBytes = options.randomBytes;
 		this.environment = options.environment ?? (() => terminalEnvironment());
 		// The ledger starts somewhere unguessable, so a generation from one run
@@ -645,7 +664,7 @@ export class AttachmentManager {
 		const targetGeneration = this.nextGeneration();
 		let pty: Pty;
 		try {
-			pty = this.spawn({
+			pty = (this.spawn ?? context.spawn)({
 				file: context.file,
 				args: context.args,
 				cwd: context.cwd,
@@ -653,7 +672,7 @@ export class AttachmentManager {
 				rows: context.size.rows,
 				pixelWidth: context.size.pixelWidth,
 				pixelHeight: context.size.pixelHeight,
-				env: this.environment(),
+				env: { ...this.environment(), ...context.environment },
 			});
 		} catch (failure: unknown) {
 			// The view asked for a terminal and there is none. Tell it in the

@@ -13,12 +13,15 @@ import { afterEach, describe, expect, it } from "vitest";
 import {
 	OperationDeadline,
 	isNoServerError,
+	MAX_OUTPUT_BYTES,
+	MAX_STDERR_BYTES,
 	parseLines,
 	parseOptionValue,
 	parseRecords,
 	resolveExecutable,
 	runBounded,
 } from "../../src/main/terminal/command";
+import type { ExecLimits } from "../../src/main/runtime/runtime";
 import {
 	CancellationToken,
 	SCRATCH_TARGET,
@@ -276,7 +279,7 @@ describe("configuration", () => {
 		expect(parseNumericPrefix("next")).toBe(0);
 	});
 
-	it("selects one trusted user config by precedence", () => {
+	it("selects one trusted user config by precedence", async () => {
 		const root = home();
 		const xdg = join(root, "xdg");
 		mkdirSync(join(xdg, "tmux"), { recursive: true });
@@ -285,15 +288,17 @@ describe("configuration", () => {
 			home: root,
 			environment: { PATH: "/usr/bin", XDG_CONFIG_HOME: xdg },
 		});
-		expect(configured.userTmuxConfigPath()).toBe(join(xdg, "tmux", "tmux.conf"));
+		expect(await configured.userTmuxConfigPath()).toBe(
+			join(xdg, "tmux", "tmux.conf"),
+		);
 
 		writeFileSync(join(root, ".tmux.conf"), "# home\n");
-		expect(configured.userTmuxConfigPath()).toBe(join(root, ".tmux.conf"));
+		expect(await configured.userTmuxConfigPath()).toBe(join(root, ".tmux.conf"));
 
 		rmSync(join(root, ".tmux.conf"));
 		rmSync(xdg, { recursive: true, force: true });
 		// Never an absent path: the bootstrap `source-file` always names one.
-		expect(configured.userTmuxConfigPath()).toBe("/dev/null");
+		expect(await configured.userTmuxConfigPath()).toBe("/dev/null");
 	});
 });
 
@@ -347,7 +352,7 @@ describe("inspection", () => {
 		const cancel = new CancellationToken();
 		cancel.cancel();
 		await expect(
-			runtime({}).inspect(workspaceTarget("a", "/ws"), cancel),
+			runtime({}).inspect(workspaceTarget("local", "a", "/ws"), cancel),
 		).rejects.toThrowError(
 			expect.objectContaining({ code: "cancelled" }) as unknown as Error,
 		);
@@ -355,6 +360,14 @@ describe("inspection", () => {
 });
 
 describe("the bounded runner", () => {
+	// The caps and the over-long rule are the caller's, not the runner's, so
+	// every case here states the ones tmux states.
+	const limits: ExecLimits = {
+		stdoutBytes: MAX_OUTPUT_BYTES,
+		stderrBytes: MAX_STDERR_BYTES,
+		overflow: { kind: "fail", failure: () => new Error("too much") },
+	};
+
 	it("checks cancellation and the deadline before spawning anything", async () => {
 		const expired = OperationDeadline.in(0);
 		expect(() =>
@@ -362,6 +375,7 @@ describe("the bounded runner", () => {
 				{ file: "not-spawned", args: [], cwd: ".", env: {} },
 				expired,
 				new CancellationToken(),
+				limits,
 			),
 		).toThrowError(
 			expect.objectContaining({ code: "timed_out" }) as unknown as Error,
@@ -374,6 +388,7 @@ describe("the bounded runner", () => {
 				{ file: "not-spawned", args: [], cwd: ".", env: {} },
 				OperationDeadline.in(1_000),
 				cancelled,
+				limits,
 			),
 		).toThrowError(
 			expect.objectContaining({ code: "cancelled" }) as unknown as Error,
@@ -391,6 +406,7 @@ describe("the bounded runner", () => {
 				},
 				OperationDeadline.in(2_000),
 				new CancellationToken(),
+				limits,
 			),
 		).rejects.toThrowError(
 			expect.objectContaining({ code: "unavailable" }) as unknown as Error,
@@ -415,6 +431,7 @@ describe("the bounded runner", () => {
 				},
 				deadline,
 				new CancellationToken(),
+				limits,
 			);
 			expect(output.success).toBe(true);
 		}
@@ -431,6 +448,7 @@ describe("the bounded runner", () => {
 				},
 				OperationDeadline.in(200),
 				new CancellationToken(),
+				limits,
 			),
 		).rejects.toThrowError(
 			expect.objectContaining({ code: "timed_out" }) as unknown as Error,
@@ -447,6 +465,7 @@ describe("the bounded runner", () => {
 			},
 			OperationDeadline.in(5_000),
 			new CancellationToken(),
+			limits,
 		);
 		expect(output.success).toBe(true);
 		expect(output.stdout.toString("utf8")).toBe("devhub\n");

@@ -9,7 +9,8 @@ import {
   displayPath,
   Workspace,
   workspaceId,
-  workspaceRoot,
+  workspaceId as parseWorkspaceId,
+  workspaceLocation,
 } from "./domain.js";
 import {
   applySnapshot,
@@ -52,10 +53,18 @@ function emptied(state: PersistedAppState): PersistedAppState {
 function populatedModel(): AppModel {
   const model = new AppModel();
   model.addWorkspace(
-    new Workspace(WS_A, workspaceRoot("/dev/a"), displayPath("/dev/a")),
+    new Workspace(
+      WS_A,
+      workspaceLocation({ kind: "local", path: "/dev/a" }),
+      displayPath("/dev/a"),
+    ),
   );
   model.addWorkspace(
-    new Workspace(WS_B, workspaceRoot("/dev/b"), displayPath("/dev/b")),
+    new Workspace(
+      WS_B,
+      workspaceLocation({ kind: "local", path: "/dev/b" }),
+      displayPath("/dev/b"),
+    ),
   );
   model.addAgent(WS_A, AG_A, codex);
   return model;
@@ -453,10 +462,11 @@ describe("store", () => {
     expect(load.state.split.ratio).toBe(SPLIT_DEFAULT_RATIO);
   });
 
-  it("loads a file that still says the sidebar is collapsed", async () => {
-    // `sidebar.expanded` is retired: there is one sidebar form now. A file that
-    // says it was collapsed still loads, and the field it says it with is
-    // ignored on load and gone from the next save.
+  it("reads the retired `expanded` as nothing, and writes the field there is", async () => {
+    // `sidebar.expanded` is retired and `sidebar.collapsed` is what says the
+    // same thing now — they are not the same field under two names, and the
+    // old one is not translated. A file that carries it loads, the key is
+    // ignored, and the next save writes the one this build has.
     const collapsed = {
       ...freshState(),
       sidebar: { width: 321, expanded: false },
@@ -468,12 +478,27 @@ describe("store", () => {
 
     const model = hydrateModel(load.state, []);
     expect(model.snapshot().sidebar.width).toBe(321);
+    expect(model.snapshot().sidebar.collapsed).toBe(false);
 
     await store.saveState(stateFromSnapshot(model.snapshot()));
     const written: Record<string, unknown> = JSON.parse(
       await readFile(path, "utf8"),
     ) as Record<string, unknown>;
-    expect(written["sidebar"]).toEqual({ width: 321 });
+    expect(written["sidebar"]).toEqual({ width: 321, collapsed: false });
+  });
+
+  it("brings the rail back exactly as it was left", async () => {
+    const store = new JsonStateStore(path);
+    await store.saveState({
+      ...freshState(),
+      sidebar: { width: 321, collapsed: true },
+    });
+
+    const load = await store.loadState();
+    const model = hydrateModel(load.state, []);
+    // Both facts, because there are two: the rail is what is on screen, and
+    // the width is what it goes back to.
+    expect(model.snapshot().sidebar).toEqual({ width: 321, collapsed: true });
   });
 
   it("round-trips an interrupted socket transition", async () => {
@@ -669,7 +694,7 @@ describe("decoding the state file", () => {
       workspaces[0]["issue_url"] = "https://example.invalid/1";
     });
     expect(load.recoveryReason).toBeUndefined();
-    expect(load.state.sidebar).toEqual({ width: 321 });
+    expect(load.state.sidebar).toEqual({ width: 321, collapsed: false });
     expect(load.state.workspaces[0]).not.toHaveProperty("issue_url");
   });
 });
@@ -710,5 +735,131 @@ describe("projecting a state file that will not project", () => {
       { id: "codex" },
     ] as unknown as AgentProfile[];
     expect(() => hydrateModel(state, notProfiles)).toThrow(TypeError);
+  });
+});
+
+/**
+ * Version 5's whole story is one absent key.
+ *
+ * A version-4 record has no `location`, and every Workspace a version-4 DevHub
+ * could hold was a folder on this machine — so absence is the answer, not a
+ * missing value, and there is no migration step to get wrong. The bump is for
+ * the other direction: a version-4 build reading a version-5 file would find a
+ * `canonical_path` naming a directory on a machine it has never heard of.
+ */
+describe("a Workspace's place across a restart", () => {
+  const WS_C = "33333333-3333-4333-8333-333333333333";
+
+  function remoteModel(): AppModel {
+    const model = new AppModel();
+    model.addWorkspace(
+      new Workspace(
+        WS_A,
+        workspaceLocation({ kind: "local", path: "/dev/a" }),
+        displayPath("/dev/a"),
+      ),
+    );
+    model.addWorkspace(
+      new Workspace(
+        WS_B,
+        workspaceLocation({
+          kind: "ssh",
+          host: "build.example.com",
+          path: "/srv/api",
+        }),
+        displayPath("/srv/api"),
+      ),
+    );
+    // The same path on a second machine: two Workspaces, and the file has to
+    // keep them apart or one of them does not come back.
+    model.addWorkspace(
+      new Workspace(
+        parseWorkspaceId(WS_C),
+        workspaceLocation({
+          kind: "ssh",
+          host: "staging.example.com",
+          path: "/srv/api",
+        }),
+        displayPath("/srv/api"),
+      ),
+    );
+    return model;
+  }
+
+  it("round-trips the machine, not just the path", () => {
+    const state = stateFromSnapshot(remoteModel().snapshot());
+    expect(state.workspaces.map((record) => record.location)).toEqual([
+      { kind: "local" },
+      { kind: "ssh", host: "build.example.com" },
+      { kind: "ssh", host: "staging.example.com" },
+    ]);
+    validateState(state);
+    const restored = hydrateModel(state, []).snapshot();
+    expect(restored.workspaces.map((workspace) => workspace.key)).toEqual([
+      "/dev/a",
+      "ssh://build.example.com/srv/api",
+      "ssh://staging.example.com/srv/api",
+    ]);
+  });
+
+  it("loads a version-4 record as a folder on this machine", async () => {
+    const state = freshState();
+    state.schema_version = 4;
+    state.workspaces = [
+      {
+        workspace_id: WS_A,
+        selected_path: "/dev/a",
+        canonical_path: "/dev/a",
+        lifecycle: { kind: "available" },
+        agents: [],
+      },
+    ];
+    // Written without `location` at all — the shape a version-4 DevHub wrote —
+    // and read back through the store, which is the only path a real file
+    // takes.
+    const directory = makeScratchDir("state");
+    const path = join(directory, "state.json");
+    const document = JSON.parse(JSON.stringify(state)) as {
+      workspaces: Record<string, unknown>[];
+    };
+    delete document.workspaces[0]!["location"];
+    await writeFile(path, JSON.stringify(document), { mode: 0o600 });
+    const loaded = (await new JsonStateStore(path).loadState()).state;
+    expect(loaded.schema_version).toBe(STATE_SCHEMA_VERSION);
+    expect(loaded.workspaces[0]!.location).toEqual({ kind: "local" });
+    expect(hydrateModel(loaded, []).snapshot().workspaces[0]!.location).toEqual(
+      {
+        kind: "local",
+        path: "/dev/a",
+      },
+    );
+    removeScratchDir(directory);
+  });
+
+  it("refuses a host that could not survive being a URI authority", () => {
+    const state = freshState();
+    state.workspaces = [
+      {
+        workspace_id: WS_A,
+        selected_path: "/srv/api",
+        canonical_path: "/srv/api",
+        location: { kind: "ssh", host: "build/etc" },
+        lifecycle: { kind: "available" },
+        agents: [],
+      },
+    ];
+    expect(() => {
+      validateState(state);
+    }).toThrow();
+  });
+
+  it("keeps two machines' identical paths as two records", () => {
+    const state = stateFromSnapshot(remoteModel().snapshot());
+    // The uniqueness rule is about the place, not the path: this used to be a
+    // set of canonical paths, and the second remote Workspace would have been
+    // refused as a duplicate of the first.
+    expect(() => {
+      validateState(state);
+    }).not.toThrow();
   });
 });

@@ -10,6 +10,7 @@
  */
 
 import type { CountersReading } from "./counters.js";
+import type { RuntimeId, RuntimeReading } from "../runtime/runtime.js";
 
 /** What DevHub knows about one of its own workbench renderers. */
 export interface ViewIdentity {
@@ -82,6 +83,40 @@ export interface MetricsReport {
 	 * a count that climbs across window reloads is clients being left behind.
 	 */
 	readonly terminalClients: readonly TerminalClientReading[];
+	/**
+	 * The machines DevHub is running things on, one entry each.
+	 *
+	 * There is one today and it is this Mac, which is why it reads as no
+	 * latency and no failures. It is a list from the start because the whole
+	 * point of the runtime seam is that there will be more of them, and a
+	 * remote machine's cost is invisible in every other number here: its
+	 * processes are not in `getAppMetrics`, its round trips are not in any
+	 * counter, and "why is this slow" would otherwise need a packet capture.
+	 */
+	readonly runtimes: readonly RuntimeCostReading[];
+}
+
+/**
+ * One machine's reading, with what a round of it costs worked out.
+ *
+ * The runtime knows how many commands it ran and how fast they came back; the
+ * reconciler knows how many rounds it ran. Neither half answers "why is this
+ * slow" on its own — a hundred execs a minute is a different fact at two
+ * rounds a minute than at two hundred — so the division happens here, once,
+ * rather than in the head of whoever is reading the JSON.
+ */
+export interface RuntimeCostReading extends RuntimeReading {
+	/** Reconcile rounds this machine completed in the last minute. */
+	readonly roundsPerMin: number;
+	/**
+	 * Commands per round, which is the number the batching is about.
+	 *
+	 * One means a round is one invocation. It was the Agent count plus one, and
+	 * over a network it is the number of round trips a person waits for. Zero
+	 * rounds in the last minute means no Agents on this machine, and the cost
+	 * of a round nobody ran is reported as zero rather than as infinity.
+	 */
+	readonly execPerRound: number;
 }
 
 /** One attached tmux client, as a reading names it. */
@@ -98,6 +133,9 @@ export interface MetricsInput {
 	readonly views: readonly ViewIdentity[];
 	readonly counters: CountersReading;
 	readonly terminalClients: readonly TerminalClientReading[];
+	readonly runtimes: readonly RuntimeReading[];
+	/** Reconcile rounds in the last minute, by machine. See `rounds.ts`. */
+	readonly roundsLastMinute: (id: RuntimeId) => number;
 }
 
 /**
@@ -139,5 +177,14 @@ export function metricsReport(input: MetricsInput): MetricsReport {
 		),
 		counters: input.counters,
 		terminalClients: input.terminalClients,
+		runtimes: input.runtimes.map((runtime) => {
+			const roundsPerMin = input.roundsLastMinute(runtime.id);
+			return {
+				...runtime,
+				roundsPerMin,
+				execPerRound:
+					roundsPerMin === 0 ? 0 : runtime.execsLastMinute / roundsPerMin,
+			};
+		}),
 	};
 }

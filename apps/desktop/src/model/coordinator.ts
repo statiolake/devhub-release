@@ -21,17 +21,22 @@ import {
   CLEAN_CLOSE_INSPECTION,
   closeInspectionProjection,
   consolidateCloseInspection,
+  displayPath,
   DomainErrorCode,
   GLOBAL_CONTEXT,
+  locationKey,
   Workspace,
+  workspaceLocation,
   type AgentId,
   type AgentProfile,
   type AgentProfileId,
   type CloseInspectionInputs,
   type CloseInspectionProjection,
   type DisplayPath,
+  type RuntimeId,
   type SurfacePresentation,
   type WorkspaceId,
+  type WorkspaceLocation,
   type WorkspaceRoot,
 } from "./domain.js";
 import {
@@ -64,6 +69,7 @@ import {
   type ProviderEventEnvelope,
   type ProviderEventId,
   type RequestedPath,
+  type RequestedWorkspaceLocation,
   type UserIntent,
   type WorkspaceCloseResult,
   type WorktreeDisposition,
@@ -87,7 +93,7 @@ export type Effect =
   | {
       readonly kind: "generate_workspace_id";
       readonly token: OperationToken;
-      readonly root: WorkspaceRoot;
+      readonly location: WorkspaceLocation;
       readonly selectedPath: DisplayPath;
     }
   | {
@@ -130,7 +136,12 @@ export type Effect =
       readonly token: OperationToken;
       readonly agentId: AgentId;
     }
-  | { readonly kind: "reconcile_agents"; readonly token: OperationToken }
+  | {
+      readonly kind: "reconcile_agents";
+      readonly token: OperationToken;
+      /** The machine this round is about. One round, one tmux server. */
+      readonly machine: RuntimeId;
+    }
   | {
       readonly kind: "reconcile_agent";
       readonly token: OperationToken;
@@ -200,11 +211,14 @@ function portFor(kind: OperationKind): PortName {
 }
 
 type OperationTarget =
-  | { readonly kind: "path"; readonly path: RequestedPath }
+  | {
+      readonly kind: "location";
+      readonly location: RequestedWorkspaceLocation;
+    }
   | { readonly kind: "workspace_path"; readonly workspaceId: WorkspaceId }
   | {
-      readonly kind: "resolved_path";
-      readonly root: WorkspaceRoot;
+      readonly kind: "resolved_location";
+      readonly location: WorkspaceLocation;
       readonly selectedPath: DisplayPath;
     }
   | { readonly kind: "workspace"; readonly workspaceId: WorkspaceId }
@@ -256,18 +270,33 @@ type PendingConfirmationRequest =
       readonly inspection: CloseInspectionProjection;
     };
 
+/**
+ * One reconcile that has been asked for and has not answered yet.
+ *
+ * There is one per *scope* rather than one altogether, and a scope is either
+ * one machine's Agents or one Agent. Two machines reconcile on two cadences
+ * over two tmux servers, so their rounds overlap by design; a single slot
+ * would make each machine's round invalidate the other's, and the answer that
+ * came back would be thrown away as stale for ever.
+ */
 type ActiveReconcile =
   | {
       readonly kind: "agents";
       readonly token: OperationToken;
-      readonly epoch: number;
+      readonly machine: RuntimeId;
     }
   | {
       readonly kind: "agent";
       readonly token: OperationToken;
       readonly agentId: AgentId;
-      readonly epoch: number;
     };
+
+/** What a reconcile is about, as the key its slot is filed under. */
+function reconcileScope(active: ActiveReconcile): string {
+  return active.kind === "agents"
+    ? `agents:${active.machine}`
+    : `agent:${active.agentId}`;
+}
 
 /**
  * A close that has been asked for and is still asking its questions.
@@ -328,9 +357,9 @@ export class AppCoordinator {
   private readonly pending = new Map<OperationId, PendingOperation>();
   private readonly completedTokens = new Map<OperationId, OperationToken>();
   private readonly completedTokenOrder: [OperationId, OperationToken][] = [];
-  private readonly resolvedPaths = new Map<
+  private readonly resolvedLocations = new Map<
     OperationId,
-    { root: WorkspaceRoot; selectedPath: DisplayPath }
+    { location: WorkspaceLocation; selectedPath: DisplayPath }
   >();
   // The presentation rides along with the profile from the moment the request
   // is made until the Agent is in the model, because "open it beside the
@@ -367,7 +396,9 @@ export class AppCoordinator {
   private confirmations: PendingConfirmationState[] = [];
   private readonly finalizationPending = new Set<OperationId>();
   private readonly finalizationWorkspaces = new Map<OperationId, WorkspaceId>();
-  private readonly finalizationRoots = new Map<WorkspaceRoot, OperationId>();
+  // Keyed by `locationKey`, not by the path: a close in flight holds *that
+  // place* against a second opening, and two hosts' `/src/api` are two places.
+  private readonly finalizationRoots = new Map<string, OperationId>();
   private readonly finalizationBackups = new Map<
     OperationId,
     WorkspaceCloseRollback
@@ -375,8 +406,7 @@ export class AppCoordinator {
   private nextGeneration = 0;
   private readonly naturalExitStopTokens = new Map<string, AgentId>();
   private readonly naturalExitStopOrder: string[] = [];
-  private activeReconcile: ActiveReconcile | undefined;
-  private reconcileEpoch = 0;
+  private readonly activeReconciles = new Map<string, ActiveReconcile>();
   private readinessValue: AppReadiness = "starting";
   private detached: DetachReason | undefined;
 
@@ -531,11 +561,17 @@ export class AppCoordinator {
       case "resize_sidebar":
         this.model.setSidebarWidth(intent.width);
         return this.transitionOutcome(beforeRevision, id);
+      case "toggle_sidebar":
+        this.model.toggleSidebar();
+        return this.transitionOutcome(beforeRevision, id);
       case "open_folder":
-        return this.beginWorkspaceResolution(intent.path, id);
+        return this.beginWorkspaceResolution(intent.location, id);
       case "new_window": {
         if (intent.path !== undefined) {
-          return this.beginWorkspaceResolution(intent.path, id);
+          return this.beginWorkspaceResolution(
+            { kind: "local", path: intent.path },
+            id,
+          );
         }
         if (this.model.selection.context.kind !== "global") {
           this.model.selectContext(GLOBAL_CONTEXT);
@@ -580,7 +616,7 @@ export class AppCoordinator {
       case "reconcile_agent":
         return this.requestAgentReconcile(id, intent.agentId);
       case "reconcile_agents":
-        return this.requestAgentsReconcile(id);
+        return this.requestAgentsReconcile(id, intent.machine);
       case "request_close_workspace":
         return this.closeWorkspace(intent.workspaceId, intent.worktree, id);
       case "confirm_close_workspace":
@@ -620,58 +656,105 @@ export class AppCoordinator {
         DomainErrorCode.UnknownAgent,
       );
     }
-    const nextEpoch = this.reconcileEpoch + 1;
-    this.invalidateReconciliation();
+    this.invalidateReconcileScope(`agent:${agent}`);
     const token = this.startOperation(
       "reconcile_agent",
       { kind: "agent", agentId: agent },
       id,
     );
-    this.reconcileEpoch = nextEpoch;
-    this.activeReconcile = {
-      kind: "agent",
-      token,
-      agentId: agent,
-      epoch: this.reconcileEpoch,
-    };
+    this.setActiveReconcile({ kind: "agent", token, agentId: agent });
     this.emitEffect({ kind: "reconcile_agent", token, agentId: agent });
     return { kind: "deferred", operationId: id, snapshot: this.snapshot() };
   }
 
-  requestAgentsReconcile(id: OperationId): IntentOutcome {
+  requestAgentsReconcile(id: OperationId, machine: RuntimeId): IntentOutcome {
     if (this.pending.has(id)) {
       throw new AppError(AppErrorCode.OperationInProgress).withOperation(id);
     }
-    const nextEpoch = this.reconcileEpoch + 1;
-    this.invalidateReconciliation();
+    this.invalidateReconcileScope(`agents:${machine}`);
     const token = this.startOperation(
       "reconcile_agents",
       { kind: "application" },
       id,
     );
-    this.reconcileEpoch = nextEpoch;
-    this.activeReconcile = {
-      kind: "agents",
-      token,
-      epoch: this.reconcileEpoch,
-    };
-    this.emitEffect({ kind: "reconcile_agents", token });
+    this.setActiveReconcile({ kind: "agents", token, machine });
+    this.emitEffect({ kind: "reconcile_agents", token, machine });
     return { kind: "deferred", operationId: id, snapshot: this.snapshot() };
   }
 
   // ------------------------------------------------------------- beginnings
 
+  /**
+   * Open a place, whichever machine it is on.
+   *
+   * There is one door because there is one act. What differs between the two
+   * kinds is only whether anything on *this* machine has to be asked first: a
+   * local folder has to be `realpath`ed and stat'ed, which is a question for an
+   * adapter, so it goes out as an effect and comes back through
+   * `completeWorkspacePath`. An ssh folder has nothing here to ask — the
+   * machine that could answer is the one DevHub has not connected to yet, and
+   * connecting is the workbench's job, not a precondition of having a row —
+   * so it is already resolved and joins the same path one step further along.
+   *
+   * Both ends meet at `beginWorkspaceIdentity`, so everything after the place
+   * is known — duplicate detection, selection, persistence — is written once.
+   */
   private beginWorkspaceResolution(
-    path: RequestedPath,
+    location: RequestedWorkspaceLocation,
+    id: OperationId,
+  ): IntentOutcome {
+    switch (location.kind) {
+      case "local": {
+        const token = this.startOperation(
+          "resolve_workspace_path",
+          { kind: "location", location },
+          id,
+        );
+        this.emitEffect({
+          kind: "resolve_workspace_path",
+          token,
+          path: location.path,
+        });
+        return { kind: "deferred", operationId: id, snapshot: this.snapshot() };
+      }
+      case "ssh":
+        return this.beginWorkspaceIdentity(
+          workspaceLocation({
+            kind: "ssh",
+            host: location.host,
+            path: location.path,
+          }),
+          displayPath(location.path),
+          id,
+        );
+    }
+  }
+
+  /**
+   * The place is known; a Workspace needs an id before it can be one.
+   */
+  private beginWorkspaceIdentity(
+    location: WorkspaceLocation,
+    selectedPath: DisplayPath,
     id: OperationId,
   ): IntentOutcome {
     const token = this.startOperation(
-      "resolve_workspace_path",
-      { kind: "path", path },
+      "generate_workspace_id",
+      { kind: "resolved_location", location, selectedPath },
       id,
     );
-    this.emitEffect({ kind: "resolve_workspace_path", token, path });
-    return { kind: "deferred", operationId: id, snapshot: this.snapshot() };
+    this.resolvedLocations.set(token.operationId, { location, selectedPath });
+    this.emitEffect({
+      kind: "generate_workspace_id",
+      token,
+      location,
+      selectedPath,
+    });
+    return {
+      kind: "deferred",
+      operationId: token.operationId,
+      snapshot: this.snapshot(),
+    };
   }
 
   /**
@@ -1065,7 +1148,7 @@ export class AppCoordinator {
 
   private clearOperationAuxiliaryState(token: OperationToken): void {
     const id = token.operationId;
-    this.resolvedPaths.delete(id);
+    this.resolvedLocations.delete(id);
     this.requestedPresentations.delete(id);
     this.resolvedProfiles.delete(id);
     this.launchProfiles.delete(id);
@@ -1082,8 +1165,8 @@ export class AppCoordinator {
         }
       }
     }
-    if (this.activeReconcile && sameToken(this.activeReconcile.token, token)) {
-      this.activeReconcile = undefined;
+    for (const [scope, active] of [...this.activeReconciles]) {
+      if (sameToken(active.token, token)) this.activeReconciles.delete(scope);
     }
   }
 
@@ -1095,11 +1178,15 @@ export class AppCoordinator {
     const pending = this.takePending(
       token,
       "resolve_workspace_path",
-      (target) => target.kind === "path" || target.kind === "workspace_path",
+      (target) =>
+        target.kind === "location" || target.kind === "workspace_path",
     );
+    // Only a local folder is ever resolved here — an ssh place has nothing on
+    // this machine to resolve — so what came back is a local place.
+    const location: WorkspaceLocation = { kind: "local", path: root };
     if (pending.target.kind === "workspace_path") {
       const workspaceId = pending.target.workspaceId;
-      this.model.relocateWorkspace(workspaceId, root, selectedPath);
+      this.model.relocateWorkspace(workspaceId, location, selectedPath);
       this.model.selectContext({ kind: "workspace", workspaceId });
       const snapshot = this.snapshot();
       this.emit({ kind: "snapshot", snapshot });
@@ -1108,24 +1195,11 @@ export class AppCoordinator {
       return { kind: "updated", snapshot };
     }
 
-    const previousId = pending.token.operationId;
-    const nextToken = this.startOperation(
-      "generate_workspace_id",
-      { kind: "resolved_path", root, selectedPath },
-      previousId,
-    );
-    this.resolvedPaths.set(nextToken.operationId, { root, selectedPath });
-    this.emitEffect({
-      kind: "generate_workspace_id",
-      token: nextToken,
-      root,
+    return this.beginWorkspaceIdentity(
+      location,
       selectedPath,
-    });
-    return {
-      kind: "deferred",
-      operationId: nextToken.operationId,
-      snapshot: this.snapshot(),
-    };
+      pending.token.operationId,
+    );
   }
 
   private completeWorkspaceId(
@@ -1135,24 +1209,24 @@ export class AppCoordinator {
     this.takePending(
       token,
       "generate_workspace_id",
-      (target) => target.kind === "resolved_path",
+      (target) => target.kind === "resolved_location",
     );
-    const resolved = this.resolvedPaths.get(token.operationId);
-    this.resolvedPaths.delete(token.operationId);
+    const resolved = this.resolvedLocations.get(token.operationId);
+    this.resolvedLocations.delete(token.operationId);
     if (!resolved) {
       throw new AppError(AppErrorCode.UnknownOperation).withOperation(
         token.operationId,
       );
     }
-    if (this.finalizationRoots.has(resolved.root)) {
+    const key = locationKey(resolved.location);
+    if (this.finalizationRoots.has(key)) {
       throw new AppError(AppErrorCode.Domain)
         .withDomain(DomainErrorCode.DuplicateWorkspaceRoot)
         .withOperation(token.operationId);
     }
     const existing = this.model.workspaces.find(
       (workspace) =>
-        workspace.state.kind === "available" &&
-        workspace.root === resolved.root,
+        workspace.state.kind === "available" && workspace.key === key,
     );
     if (existing) {
       const beforeRevision = this.model.snapshot().revision;
@@ -1172,7 +1246,7 @@ export class AppCoordinator {
       return { kind: "noop", snapshot };
     }
     this.model.addWorkspace(
-      new Workspace(workspaceId, resolved.root, resolved.selectedPath),
+      new Workspace(workspaceId, resolved.location, resolved.selectedPath),
     );
     const snapshot = this.snapshot();
     this.emit({ kind: "snapshot", snapshot });
@@ -1367,11 +1441,8 @@ export class AppCoordinator {
     token: OperationToken,
     reconciliation: import("./domain.js").AgentReconciliation,
   ): IntentOutcome {
-    const current =
-      this.activeReconcile?.kind === "agents" &&
-      sameToken(this.activeReconcile.token, token) &&
-      this.activeReconcile.epoch === this.reconcileEpoch;
-    if (!current) {
+    const scope = this.scopeOfToken(token, "agents");
+    if (scope === undefined) {
       throw new AppError(AppErrorCode.StaleCompletion).withOperation(
         token.operationId,
       );
@@ -1381,7 +1452,7 @@ export class AppCoordinator {
       "reconcile_agents",
       (target) => target.kind === "application",
     );
-    this.activeReconcile = undefined;
+    this.activeReconciles.delete(scope);
     for (const observation of reconciliation.observations) {
       if (!this.model.workspaceForAgent(observation.agentId)) {
         throw new AppError(AppErrorCode.Domain)
@@ -1708,7 +1779,7 @@ export class AppCoordinator {
       workspaceId,
       CLEAN_CLOSE_INSPECTION,
     );
-    this.finalizationRoots.set(backup.workspace.root, token.operationId);
+    this.finalizationRoots.set(backup.workspace.key, token.operationId);
     this.finalizationPending.add(token.operationId);
     this.finalizationWorkspaces.set(token.operationId, workspaceId);
     this.finalizationBackups.set(token.operationId, backup);
@@ -1731,7 +1802,7 @@ export class AppCoordinator {
       const backup = this.finalizationBackups.get(token.operationId);
       if (backup) {
         this.finalizationBackups.delete(token.operationId);
-        this.finalizationRoots.delete(backup.workspace.root);
+        this.finalizationRoots.delete(backup.workspace.key);
       }
     }
     return { kind: "noop", snapshot: this.snapshot() };
@@ -1760,9 +1831,9 @@ export class AppCoordinator {
       const backup = this.finalizationBackups.get(token.operationId);
       if (backup) {
         this.finalizationBackups.delete(token.operationId);
-        const root = backup.workspace.root;
+        const key = backup.workspace.key;
         this.model.rollbackWorkspaceClose(backup);
-        this.finalizationRoots.delete(root);
+        this.finalizationRoots.delete(key);
         if (workspaceId !== undefined) {
           this.model.markWorkspaceCloseFailed(
             workspaceId,
@@ -1789,12 +1860,8 @@ export class AppCoordinator {
     status: import("./domain.js").AgentStatus,
     runtimeHealth: import("./domain.js").RuntimeHealth,
   ): IntentOutcome {
-    const current =
-      this.activeReconcile?.kind === "agent" &&
-      sameToken(this.activeReconcile.token, token) &&
-      this.activeReconcile.agentId === agentId &&
-      this.activeReconcile.epoch === this.reconcileEpoch;
-    if (!current) {
+    const active = this.activeReconciles.get(`agent:${agentId}`);
+    if (!active || !sameToken(active.token, token)) {
       throw new AppError(AppErrorCode.StaleCompletion).withOperation(
         token.operationId,
       );
@@ -1804,7 +1871,7 @@ export class AppCoordinator {
       "reconcile_agent",
       (target) => target.kind === "agent" && target.agentId === agentId,
     );
-    this.activeReconcile = undefined;
+    this.activeReconciles.delete(`agent:${agentId}`);
     const beforeRevision = this.model.snapshot().revision;
     this.model.setAgentStatus(agentId, status);
     this.model.setAgentRuntimeHealth(agentId, runtimeHealth);
@@ -1824,12 +1891,8 @@ export class AppCoordinator {
     token: OperationToken,
     agentId: AgentId,
   ): IntentOutcome {
-    const current =
-      this.activeReconcile?.kind === "agent" &&
-      sameToken(this.activeReconcile.token, token) &&
-      this.activeReconcile.agentId === agentId &&
-      this.activeReconcile.epoch === this.reconcileEpoch;
-    if (!current) {
+    const active = this.activeReconciles.get(`agent:${agentId}`);
+    if (!active || !sameToken(active.token, token)) {
       throw new AppError(AppErrorCode.StaleCompletion).withOperation(
         token.operationId,
       );
@@ -1839,7 +1902,7 @@ export class AppCoordinator {
       "reconcile_agent",
       (target) => target.kind === "agent" && target.agentId === agentId,
     );
-    this.activeReconcile = undefined;
+    this.activeReconciles.delete(`agent:${agentId}`);
     const stopTokens = this.cancelAgentStopStateAfterExit(agentId);
     const removed = this.model.workspaceForAgent(agentId) !== undefined;
     if (removed) {
@@ -1907,15 +1970,35 @@ export class AppCoordinator {
     }
   }
 
+  /**
+   * An Agent that has gone invalidates whatever was asking about it.
+   *
+   * Every machine's round, and not just the one the Agent was on: a round in
+   * flight was composed against a model that still had this Agent, so its
+   * answer would name one the model can no longer find, whichever machine it
+   * came from.
+   */
   private invalidateReconciliationAfterAgentRemoval(agentId: AgentId): void {
-    const active = this.activeReconcile;
-    if (!active) return;
-    const shouldInvalidate =
-      active.kind === "agents" ||
-      (active.kind === "agent" && active.agentId === agentId);
-    if (shouldInvalidate) {
-      this.invalidateReconciliation();
+    for (const scope of [...this.activeReconciles.keys()]) {
+      if (scope === `agent:${agentId}` || scope.startsWith("agents:")) {
+        this.invalidateReconcileScope(scope);
+      }
     }
+  }
+
+  private setActiveReconcile(active: ActiveReconcile): void {
+    this.activeReconciles.set(reconcileScope(active), active);
+  }
+
+  /** The scope this token is the live reconcile of, if it still is one. */
+  private scopeOfToken(
+    token: OperationToken,
+    kind: ActiveReconcile["kind"],
+  ): string | undefined {
+    for (const [scope, active] of this.activeReconciles) {
+      if (active.kind === kind && sameToken(active.token, token)) return scope;
+    }
+    return undefined;
   }
 
   private takePending(
@@ -1978,10 +2061,17 @@ export class AppCoordinator {
     return this.pending.has(id);
   }
 
+  /** Every scope at once: the model underneath all of them has moved. */
   private invalidateReconciliation(): void {
-    const active = this.activeReconcile;
+    for (const scope of [...this.activeReconciles.keys()]) {
+      this.invalidateReconcileScope(scope);
+    }
+  }
+
+  private invalidateReconcileScope(scope: string): void {
+    const active = this.activeReconciles.get(scope);
     if (!active) return;
-    this.activeReconcile = undefined;
+    this.activeReconciles.delete(scope);
     if (this.pending.delete(active.token.operationId)) {
       this.rememberCompleted(active.token);
       this.emit({ kind: "operation_completed", token: active.token });

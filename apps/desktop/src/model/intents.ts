@@ -26,6 +26,8 @@ import type {
   NavigationContext,
   SurfacePresentation,
   RuntimeHealth,
+  RuntimeId,
+  SshHost,
   WorkspaceId,
   WorkspaceRoot,
 } from "./domain.js";
@@ -33,6 +35,7 @@ import {
   DomainError,
   DomainErrorCode as Code,
   isCanonicalUuid,
+  sshHost,
 } from "./domain.js";
 import type { AppSnapshot } from "./appModel.js";
 
@@ -194,6 +197,39 @@ export function requestedPath(raw: string): RequestedPath {
   return raw as RequestedPath;
 }
 
+/**
+ * Where a caller asked DevHub to open, before anything has resolved it.
+ *
+ * The same two kinds as `WorkspaceLocation` and deliberately not that type: a
+ * request is what somebody typed, and a location is what survived being
+ * checked. Only a resolver completion may make the second out of the first.
+ */
+export type RequestedWorkspaceLocation =
+  | { readonly kind: "local"; readonly path: RequestedPath }
+  | {
+      readonly kind: "ssh";
+      readonly host: SshHost;
+      readonly path: RequestedPath;
+    };
+
+/** The one way a `RequestedWorkspaceLocation` is made. See `workspaceLocation`. */
+export function requestedLocation(
+  requested:
+    | { readonly kind: "local"; readonly path: string }
+    | { readonly kind: "ssh"; readonly host: string; readonly path: string },
+): RequestedWorkspaceLocation {
+  switch (requested.kind) {
+    case "local":
+      return { kind: "local", path: requestedPath(requested.path) };
+    case "ssh":
+      return {
+        kind: "ssh",
+        host: sshHost(requested.host),
+        path: requestedPath(requested.path),
+      };
+  }
+}
+
 export type UserIntent =
   | {
       readonly type: "select_context";
@@ -218,8 +254,20 @@ export type UserIntent =
    */
   | { readonly type: "toggle_scratch" }
   | { readonly type: "resize_sidebar"; readonly width: number }
+  /**
+   * Show the Sidebar as its icon rail, or give it its width back.
+   *
+   * A toggle and not a `set`, because there is one gesture and it is "the
+   * other one of the two": a chord that had to be told which state to go to
+   * would need the page to read the state first, and a second reader of a
+   * fact the model owns is a second answer waiting to disagree.
+   */
+  | { readonly type: "toggle_sidebar" }
   | { readonly type: "resize_split"; readonly ratio: number }
-  | { readonly type: "open_folder"; readonly path: RequestedPath }
+  | {
+      readonly type: "open_folder";
+      readonly location: RequestedWorkspaceLocation;
+    }
   | { readonly type: "new_window"; readonly path?: RequestedPath }
   | { readonly type: "retry_workspace"; readonly workspaceId: WorkspaceId }
   /**
@@ -291,7 +339,7 @@ export type UserIntent =
    * cadence; the page has no way to send it, because nothing about it is a
    * thing a person asks for.
    */
-  | { readonly type: "reconcile_agents" }
+  | { readonly type: "reconcile_agents"; readonly machine: RuntimeId }
   /**
    * Close this Workspace — first attempt or fifth, it is the same request.
    *

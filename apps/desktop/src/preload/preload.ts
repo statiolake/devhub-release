@@ -28,9 +28,11 @@ import {
 	type DevhubApi,
 	type GitHubLoginWire,
 	type AssignmentBranchWire,
+	type WorkspacePlaceWire,
 	type IssueAssignment,
 	type IssueRepository,
 	type RepositoryStatusWire,
+	type SshHostWire,
 	type WorkspacePickerEvent,
 } from "../ipc/contract.js";
 import type { ShellPalette } from "../ipc/palette.js";
@@ -129,11 +131,11 @@ const devhub: DevhubApi = {
 		>,
 	githubLogin: () =>
 		ipcRenderer.invoke(CHANNELS.githubLogin) as Promise<GitHubLoginWire>,
-	assignmentBranch: (url: string, directory: string) =>
+	assignmentBranch: (url: string, place: WorkspacePlaceWire) =>
 		ipcRenderer.invoke(
 			CHANNELS.assignmentBranch,
 			url,
-			directory,
+			place,
 		) as Promise<AssignmentBranchWire>,
 	closeWorkspace: (workspaceId: string) =>
 		ipcRenderer.invoke(CHANNELS.closeWorkspace, workspaceId) as Promise<void>,
@@ -181,6 +183,17 @@ const devhub: DevhubApi = {
 		) as Promise<AppOutcome>,
 	projectDefaultDirectory: () =>
 		ipcRenderer.invoke(CHANNELS.projectDefaultDirectory) as Promise<string>,
+	listSshHosts: () =>
+		ipcRenderer.invoke(CHANNELS.listSshHosts) as Promise<
+			readonly SshHostWire[]
+		>,
+	openSshWorkspace: (host: string, path: string, withAgent?: string) =>
+		ipcRenderer.invoke(
+			CHANNELS.openSshWorkspace,
+			host,
+			path,
+			withAgent,
+		) as Promise<AppOutcome>,
 
 	findIssueRepositories: (issueUrl: string) =>
 		ipcRenderer.invoke(CHANNELS.findIssueRepositories, issueUrl) as Promise<
@@ -192,8 +205,8 @@ const devhub: DevhubApi = {
 			url,
 			parentDirectory,
 		) as Promise<string>,
-	listBranches: (directory: string) =>
-		ipcRenderer.invoke(CHANNELS.listBranches, directory) as Promise<
+	listBranches: (place: WorkspacePlaceWire) =>
+		ipcRenderer.invoke(CHANNELS.listBranches, place) as Promise<
 			readonly string[]
 		>,
 	assignIssue: (request: IssueAssignment) =>
@@ -208,6 +221,8 @@ const devhub: DevhubApi = {
 		ipcRenderer.invoke(CHANNELS.setContentRect, rect) as Promise<void>,
 	setContentSurface: (surface: ContentSurfaceWire) =>
 		ipcRenderer.invoke(CHANNELS.setContentSurface, surface) as Promise<void>,
+	focusSurface: () =>
+		ipcRenderer.invoke(CHANNELS.focusSurface) as Promise<void>,
 
 	terminal: terminalApi,
 };
