@@ -621,16 +621,6 @@
   color: var(--state-ink, var(--row-glyph-ink));
 }
 
-/* Why the marks above may be out of date. It is not an error the person did
-   anything to cause, so it is a caption and not an alert — but it stays until
-   a later look succeeds, which is the whole point of drawing it. */
-.sidebar-status-note {
-  padding: var(--space-1) var(--space-3);
-  margin: 0;
-  color: var(--secondary);
-  font-size: 11px;
-}
-
 /*
  * An Agent row is indented by exactly one glyph column, and no further.
  *
@@ -1475,82 +1465,6 @@ body.is-resizing-split {
   font-size: 11px;
 }
 
-.surface-inline-alert {
-  position: absolute;
-  z-index: 2;
-  top: var(--space-3);
-  right: var(--space-3);
-  left: var(--space-3);
-  display: flex;
-  align-items: center;
-  padding: var(--space-2) var(--space-3);
-  border: 1px solid color-mix(in srgb, var(--danger) 38%, transparent);
-  border-radius: var(--radius-control);
-  background: var(--raised);
-  box-shadow: var(--shadow-raised);
-  font-size: 12px;
-  gap: var(--space-2);
-}
-
-.surface-inline-alert-message {
-  flex: 1;
-}
-
-/* The detail is the concrete cause under the summary's instruction. It is
-   secondary in weight because it is secondary in what the reader needs. */
-.surface-inline-alert-detail {
-  display: block;
-  margin-top: 2px;
-  color: var(--secondary);
-}
-
-/* The alert has no owner but the reader, so the dismiss control sits at its
-   trailing edge, quiet until the pointer or the keyboard finds it. */
-.surface-inline-alert-close {
-  display: flex;
-  width: 18px;
-  height: 18px;
-  flex: 0 0 18px;
-  align-items: center;
-  justify-content: center;
-  padding: 0;
-  border: 0;
-  border-radius: 4px;
-  margin-right: -2px;
-  background: transparent;
-}
-
-.surface-inline-alert-close svg {
-  width: 12px;
-  height: 12px;
-  fill: none;
-  stroke: var(--secondary);
-  stroke-linecap: round;
-  stroke-width: 1.5;
-}
-
-.surface-inline-alert-close:hover {
-  background: var(--wash-strong);
-}
-
-.surface-inline-alert-close:hover svg {
-  stroke: var(--primary);
-}
-
-.surface-inline-alert-mark {
-  display: flex;
-  width: 16px;
-  height: 16px;
-  flex: 0 0 16px;
-  align-items: center;
-  justify-content: center;
-  border-radius: 50%;
-  background: var(--danger);
-  color: var(--raised);
-  font-size: 11px;
-  font-weight: 700;
-}
-
 /* One Editor, in a document of its own. The frame is what keeps VS Code's
    assumptions about owning a window — fixed-position modals, document-level
    keys, page focus — inside the Editor and out of the Sidebar and the tabs. */
@@ -1898,10 +1812,14 @@ body.is-resizing-split {
 /*
  * The window says "over here" with its own edge, not with a banner.
  *
- * A one-pixel inset ring that breathes: at rest it is invisible, at its peak it
- * is a faint tint of the same blue. It is drawn over everything, including a
- * workbench view, because a native view paints outside the DOM and an overlay
- * that sat under it would be hidden exactly when there is something to say.
+ * An inset ring that breathes, with the same blue spilling inward behind it:
+ * at rest it is nearly out, at its peak the whole window is visibly rimmed. A
+ * hairline was not enough — on a large display the frame merely tinted, which
+ * is exactly the failure the affordance exists to avoid, so the edge is thick
+ * enough to read from across a desk and the halo gives it somewhere to fade
+ * into. It is drawn over everything, including a workbench view, because a
+ * native view paints outside the DOM and an overlay that sat under it would be
+ * hidden exactly when there is something to say.
  */
 .attention-glow {
   position: fixed;
@@ -1910,7 +1828,9 @@ body.is-resizing-split {
   pointer-events: none;
   border-radius: inherit;
   opacity: 0;
-  box-shadow: inset 0 0 0 1.5px var(--status-waiting);
+  box-shadow:
+    inset 0 0 0 3.5px var(--status-waiting),
+    inset 0 0 24px var(--attention-halo);
 }
 
 .app-shell[data-attention="true"] .attention-glow {
@@ -1923,7 +1843,7 @@ body.is-resizing-split {
     opacity: 0.15;
   }
   50% {
-    opacity: 0.55;
+    opacity: var(--attention-peak);
   }
 }
 
@@ -1935,7 +1855,9 @@ body.is-resizing-split {
 @media (prefers-reduced-motion: reduce) {
   .app-shell[data-attention="true"] .attention-glow {
     animation: none;
-    opacity: 0.4;
+    /* Just under the breath's peak: still unmistakable, but a shade quieter
+       than the brightest instant of something that was moving. */
+    opacity: calc(var(--attention-peak) - 0.2);
   }
 }
 
@@ -2042,14 +1964,13 @@ body.is-resizing-split {
 }
 
 /* Words, and everything that is only words: the label, the branch, the machine
-   name, the Issue and its title, the Sidebar's own notes. Not `visibility` and
+   name, the Issue and its title. Not `visibility` and
    not a clip — the row's height is the first line's height here, and a hidden
    second line that still took space would make the rail taller than the marks
    in it. */
 .sidebar[data-collapsed="true"] .row-label,
 .sidebar[data-collapsed="true"] .row-line,
-.sidebar[data-collapsed="true"] .sidebar-empty,
-.sidebar[data-collapsed="true"] .sidebar-status-note {
+.sidebar[data-collapsed="true"] .sidebar-empty {
   display: none;
 }
 

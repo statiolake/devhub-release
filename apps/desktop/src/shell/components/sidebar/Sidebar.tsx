@@ -849,7 +849,7 @@ export function Sidebar({ snapshot, onDispatch }: SidebarProps) {
     agentProfiles,
     repositoryStatus,
     closeWorkspace,
-    dismissIntentError,
+    dismissNewestNotice,
   } = useAppShell();
   const repositories = useMemo(
     () =>
@@ -995,9 +995,9 @@ export function Sidebar({ snapshot, onDispatch }: SidebarProps) {
         // third of the three things that retire a failure. With nothing on
         // screen it records nothing and changes nothing, which is what makes
         // the chord a no-op rather than a case anybody has to check for.
-        if (command === "dismiss_alert") dismissIntentError();
+        if (command === "dismiss_alert") dismissNewestNotice();
       }),
-    [dismissIntentError, focusSidebar, openPicker],
+    [dismissNewestNotice, focusSidebar, openPicker],
   );
 
   const [inProgressWidth, setInProgressWidth] = useState<number | null>(null);
@@ -1224,15 +1224,6 @@ export function Sidebar({ snapshot, onDispatch }: SidebarProps) {
         ) : (
           <p className="sidebar-empty">No workspaces open</p>
         )}
-        {/* Why what is on the rows may be out of date. It stands beside what
-            is still known rather than replacing it, and it goes when a later
-            look succeeds — a network that dropped must not read as an issue
-            that closed. */}
-        {repositoryStatus.diagnostic ? (
-          <p className="sidebar-status-note" role="status">
-            {repositoryStatus.diagnostic}
-          </p>
-        ) : null}
       </div>
       {/* A rail has no width to set: it is exactly what the window's traffic
           lights need. The handle is absent rather than disabled, because a

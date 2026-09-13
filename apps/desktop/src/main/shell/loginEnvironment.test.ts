@@ -4,7 +4,7 @@ import { join } from "node:path";
 import { describe, expect, it } from "vitest";
 import {
 	adoptLoginEnvironment,
-	exportTerminalLauncher,
+	windowTerminalLauncher,
 	launchEnvironment,
 	loginEnvironmentSummary,
 	resolveLoginEnvironment,
@@ -277,25 +277,36 @@ describe("launchEnvironment", () => {
 	});
 });
 
-describe("exportTerminalLauncher", () => {
-	// The one DEVHUB_* variable that goes the other way: into DevHub's own
-	// process, so the workbench windows, the extension host and the pty host —
-	// none of which DevHub hands an environment to — read the launcher its
-	// terminal must run. It is an environment variable rather than a setting
-	// because a setting is a suggestion, and this is not one.
-	it("puts the launcher where every process DevHub starts will see it", () => {
-		const environment: Record<string, string | undefined> = {};
-		exportTerminalLauncher(environment, "/data/devhub/devhub-terminal");
-		expect(environment["DEVHUB_TERMINAL"]).toBe("/data/devhub/devhub-terminal");
+describe("what one window is told its DevHub terminal is", () => {
+	// One answer per window, and it travels as a field of the window
+	// configuration. It used to travel as a `DEVHUB_TERMINAL` entry in
+	// `userEnv` and never arrived — VS Code's preload assigns `userEnv` onto a
+	// copy of the sandboxed renderer's environment snapshot, so every window
+	// read null while its own configuration held the right path.
+	it("names the launcher of the machine that window is on", () => {
+		expect(
+			windowTerminalLauncher({
+				path: "/home/there/.devhub/terminal/devhub-terminal",
+				unreachable: undefined,
+			}),
+		).toBe("/home/there/.devhub/terminal/devhub-terminal");
 	});
 
-	// And it is still DEVHUB_*, so no shell a person types into inherits it.
-	it("is taken back out of every child DevHub spawns itself", () => {
-		const environment: Record<string, string | undefined> = {
-			PATH: LAUNCHD_PATH,
-		};
-		exportTerminalLauncher(environment, "/data/devhub/devhub-terminal");
-		expect(launchEnvironment(environment)["DEVHUB_TERMINAL"]).toBeUndefined();
+	it("says 'none' when the launcher cannot reach DevHub", () => {
+		// Undefined, and undefined is safe here in a way it was not in an
+		// environment: a field the window is not given is a field nothing else
+		// can have already answered, so there is no inherited path to fall
+		// back onto.
+		expect(
+			windowTerminalLauncher({
+				path: "/home/there/.devhub/terminal/devhub-terminal",
+				unreachable: "the control socket could not be forwarded",
+			}),
+		).toBeUndefined();
+	});
+
+	it("says 'none' when there is no launcher at all", () => {
+		expect(windowTerminalLauncher(undefined)).toBeUndefined();
 	});
 });
 

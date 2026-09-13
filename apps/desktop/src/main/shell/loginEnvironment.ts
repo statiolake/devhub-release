@@ -212,60 +212,33 @@ export function launchEnvironment(
 }
 
 /**
- * The name a DevHub-hosted workbench reads its terminal launcher from.
- *
- * `DEVHUB_*` is a family a terminal must never inherit, and `withoutDevHubRuntime`
- * already takes the whole family out of every child DevHub spawns itself. This
- * one goes the other way: it is written into DevHub's *own* process, before any
- * window exists, so that the workbench windows, the extension host and the pty
- * host — all of which descend from `process.env` and none of which DevHub hands
- * an environment to — read it. The patched `TerminalProfileService` reads it
- * synchronously in its constructor and makes it the terminal, which is why it is
- * an environment variable rather than a setting: a setting is a suggestion the
- * person's dotfiles tool can rewrite, and this is not one. See
- * `patches/vscode/0003-devhub-terminal-is-the-terminal.patch`.
- *
- * It is also the answer *per window*, which is what a window on another machine
- * needs. A renderer's environment is not this process's: `preload.ts` assigns
- * the window configuration's `userEnv` over `process.env` before the workbench
- * modules are imported, and that `userEnv` is whatever the `open` call passed.
- * So a window on a host is opened with this name set to the launcher written
- * *there* (`Runtime.terminalLauncher`), and the patch reads one variable and
- * still gets one answer per window.
- */
-export const DEVHUB_TERMINAL = "DEVHUB_TERMINAL";
-
-/**
- * Tell every process this one starts which launcher a DevHub terminal runs.
- *
- * Nothing is caught and nothing is optional: a workbench that cannot read this
- * has no DevHub terminal, and the patch it feeds refuses to invent one.
- */
-/**
  * What one window is told its DevHub terminal is.
  *
  * Per window, because a workbench's integrated terminal runs where its pty
- * host runs: a window on a host must name the launcher written *there*. The
- * renderer's environment is the window configuration's `userEnv`, so one entry
- * here is one answer per window and the patch still reads one variable.
+ * host runs: a window on a host must name the launcher written *there*, and
+ * naming this Mac's would be a path that machine has never heard of.
  *
- * A launcher that cannot reach DevHub contributes nothing rather than a path
- * that would not work. That is not a silence: the variable being absent is
- * exactly what makes the patched profile service refuse to invent a terminal,
- * and the reason is logged where the launcher was installed.
+ * It travels as a field of the window configuration
+ * (`INativeWindowConfiguration.devhubTerminalLauncher`), which the patched
+ * `platform.ts` reads. It used to travel as a `DEVHUB_TERMINAL` entry in
+ * `userEnv`, and it never arrived: VS Code's preload does
+ * `Object.assign(process.env, userEnv)`, but the `process` a sandboxed
+ * renderer's preload sees materialises `env` from a snapshot, so the
+ * assignment landed on a copy and every window read null while its own
+ * configuration held the right path. One channel now, and it is the one that
+ * carries per-window facts already.
+ *
+ * `undefined` is how "this machine has no DevHub terminal" is said: the patch
+ * refuses to invent a launcher for it, and the person is told separately —
+ * see `AppController.windowTerminalLauncher`.
  */
-export function windowTerminalEnvironment(
-	launcher: TerminalLauncher,
-): Record<string, string> {
-	if (launcher.unreachable !== undefined) return {};
-	return { [DEVHUB_TERMINAL]: launcher.path };
-}
-
-export function exportTerminalLauncher(
-	target: Record<string, string | undefined>,
-	launcherPath: string,
-): void {
-	target[DEVHUB_TERMINAL] = launcherPath;
+export function windowTerminalLauncher(
+	launcher: TerminalLauncher | undefined,
+): string | undefined {
+	if (launcher === undefined || launcher.unreachable !== undefined) {
+		return undefined;
+	}
+	return launcher.path;
 }
 
 /**

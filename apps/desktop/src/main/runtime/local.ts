@@ -150,6 +150,17 @@ export class LocalRuntime implements Runtime {
 		return { kind: "resolved", path: resolved.value, environment: {} };
 	}
 
+	/**
+	 * The config file itself, because this is the machine it is on.
+	 *
+	 * The whole of the local arm: DevHub's config directory is here, so the path
+	 * a person edits is the path tmux sources. The remote arm answers the same
+	 * question with a copy, which is the only difference between them.
+	 */
+	async userTmuxConfig(localPath: string): Promise<string> {
+		return (await this.stat(localPath)) === "file" ? localPath : "/dev/null";
+	}
+
 	async exec(request: ExecRequest): Promise<ExecResult> {
 		const file = request.argv[0];
 		if (file === undefined) {
@@ -371,6 +382,10 @@ export class LocalRuntime implements Runtime {
 			medianRoundTripMs: sorted[Math.floor(sorted.length / 2)] ?? 0,
 			reconcileIntervalMs: this.cadence.reconcileIntervalMs,
 			execsLastMinute: this.#recentExecs.length,
+			// Nothing to multiplex: main is already on this machine.
+			muxSessionsHeld: 0,
+			muxSessionsWaiting: 0,
+			muxFallbacks: 0,
 			// Nothing, and that is the answer rather than a gap: a child of this
 			// process already inherits the environment DevHub imported from the
 			// login shell at startup (`loginEnvironment.ts`), so this machine adds

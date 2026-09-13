@@ -39,6 +39,8 @@ import {
   workspaceDigest,
 } from "../../src/main/terminal/tmux";
 import { AgentSessions } from "../../src/main/agent/sessions";
+import { localRuntime } from "../../src/main/runtime/registry";
+import type { Runtime } from "../../src/main/runtime/runtime";
 import { AgentStatusDetector } from "../../src/main/agent/detect/detector";
 import {
   AgentInjectionQueue,
@@ -46,13 +48,12 @@ import {
 } from "../../src/main/agent/injection";
 import { CLAUDE_IDLE } from "../../src/main/agent/detect/claudeScreens.fixture";
 import { scratchDirectory } from "./scratch";
-
-const TMUX_CANDIDATES = [
-  "/opt/homebrew/bin/tmux",
-  "/usr/local/bin/tmux",
-  "/usr/bin/tmux",
-];
-const TMUX = TMUX_CANDIDATES.find((path) => existsSync(path));
+import {
+  TMUX,
+  killTmuxServer,
+  tmuxSocketDirectory,
+  tmuxSocketFiles,
+} from "../tmuxSockets";
 
 let sequence = 0;
 
@@ -90,10 +91,30 @@ function countingTmux(home: string): { path: string; runs: () => number } {
   };
 }
 
+/**
+ * This machine, wearing another machine's name.
+ *
+ * Everything a `Runtime` does still happens here — the tmux is the real one on
+ * this Mac — but its `id` says `ssh:`, which is the one thing the adapter
+ * branches on. That is exactly the seam under test: what DevHub does
+ * *differently* on a machine that is not the one it runs on.
+ */
+function machineNamed(id: string): Runtime {
+  const here = localRuntime();
+  return new Proxy(here, {
+    get(target, property) {
+      if (property === "id") return id;
+      if (property === "where") return " on build.example.com";
+      const value = Reflect.get(target, property, target) as unknown;
+      return typeof value === "function" ? value.bind(target) : value;
+    },
+  }) as Runtime;
+}
+
 function fixture(
   label: string,
   environment?: Record<string, string>,
-  options?: { readonly counting?: boolean },
+  options?: { readonly counting?: boolean; readonly host?: Runtime },
 ): Fixture {
   sequence += 1;
   const home = realpathSync(scratchDirectory(`tmux-${label}`));
@@ -116,6 +137,11 @@ function fixture(
     timeoutMs: 10_000,
     // Scratch stays inside the repository, never in the OS temp directory.
     bootstrapDirectory: home,
+    // The one user tmux config, where DevHub's config directory would put it.
+    // A path and never a search: DevHub owns the location, and `source-file
+    // -q` is what makes "there is no such file" the ordinary case.
+    userTmuxConfigPath: join(home, "config", "tmux.conf"),
+    ...(options?.host === undefined ? {} : { host: options.host }),
   });
   const created = {
     home,
@@ -128,16 +154,6 @@ function fixture(
   return created;
 }
 
-function killServer(socket: string): void {
-  try {
-    execFileSync(TMUX as string, ["-L", socket, "kill-server"], {
-      stdio: "ignore",
-    });
-  } catch {
-    // Not a swallow: no server on that socket is the state this wants.
-  }
-}
-
 function tmuxOutside(socket: string, args: readonly string[]): void {
   execFileSync(TMUX as string, ["-f", "/dev/null", "-L", socket, ...args], {
     stdio: "ignore",
@@ -145,12 +161,26 @@ function tmuxOutside(socket: string, args: readonly string[]): void {
   });
 }
 
+/**
+ * Every server this case started is stopped, and the socket file is gone.
+ *
+ * Both halves matter, because tmux leaves the socket file behind however the
+ * server ends — `kill-server` included. `killTmuxServer` does the removal, so
+ * a file still here means a server this case started is still running, and the
+ * assertion says which case. Without it the global teardown would report the
+ * same socket much later, with nothing to point at.
+ */
 afterEach(() => {
+  const started: string[] = [];
   while (fixtures.length > 0) {
     const current = fixtures.pop() as Fixture;
-    killServer(current.socket);
+    killTmuxServer(current.socket);
     rmSync(current.home, { recursive: true, force: true });
+    started.push(current.socket);
   }
+  if (started.length === 0) return;
+  const left = tmuxSocketFiles().filter((name) => started.includes(name));
+  expect(left, `sockets left in ${tmuxSocketDirectory()}`).toEqual([]);
 });
 
 /**
@@ -174,10 +204,29 @@ describe.skipIf(TMUX === undefined)(
   "the tmux runtime, for real",
   { timeout: 30_000 },
   () => {
+    /**
+     * The isolation itself, asserted once rather than assumed everywhere.
+     *
+     * Every other case here proves something about tmux; this one proves the
+     * ground they all stand on. If `TMUX_TMPDIR` stopped reaching the child
+     * processes, nothing would fail — the servers would come up fine, in the
+     * developer's own socket directory, and quietly litter it again.
+     */
+    it("puts its sockets in the run's own directory, not the shared one", async () => {
+      const test = fixture("isolated");
+      await test.runtime.ensure(SCRATCH_TARGET);
+
+      const directory = tmuxSocketDirectory();
+      expect(directory.startsWith("/tmp/")).toBe(false);
+      expect(directory.startsWith("/private/tmp/")).toBe(false);
+      expect(tmuxSocketFiles()).toContain(test.socket);
+    });
+
     it("adopts an absent socket by creating exactly one marked Scratch", async () => {
       const test = fixture("absent");
+      mkdirSync(join(test.home, "config"), { recursive: true });
       writeFileSync(
-        join(test.home, ".tmux.conf"),
+        join(test.home, "config", "tmux.conf"),
         "set-option -g @devhub-test-user-config home\n",
       );
 
@@ -347,7 +396,11 @@ describe.skipIf(TMUX === undefined)(
         ),
       ).toHaveLength(2);
 
-      await test.runtime.closeWorkspace({ machine: "local", workspaceId, root });
+      await test.runtime.closeWorkspace({
+        machine: "local",
+        workspaceId,
+        root,
+      });
       const afterClose = await test.runtime.listSessions(
         test.socket,
         test.cancel,
@@ -402,7 +455,11 @@ describe.skipIf(TMUX === undefined)(
       // What an explicit close does, in the order the app does it: the Agents
       // first, then the workspace's own terminal.
       await sessions.terminate("local", agentId);
-      await test.runtime.closeWorkspace({ machine: "local", workspaceId, root });
+      await test.runtime.closeWorkspace({
+        machine: "local",
+        workspaceId,
+        root,
+      });
 
       const after = await test.runtime.listSessions(
         test.socket,
@@ -479,7 +536,9 @@ describe.skipIf(TMUX === undefined)(
           `ws-${workspaceDigest(root).slice(0, 20)}`,
         ].sort(),
       );
-      expect(await new AgentSessions(localAdapter(adopted)).list("local")).toEqual([
+      expect(
+        await new AgentSessions(localAdapter(adopted)).list("local"),
+      ).toEqual([
         // The activity marker is tmux's clock, so it is asserted by shape:
         // what matters here is that the listing carries one at all.
         { agentId, workspaceId, activity: expect.stringMatching(/^\d+$/) },
@@ -510,8 +569,8 @@ describe.skipIf(TMUX === undefined)(
         mkdirSync(root, { recursive: true });
         targets.push(
           workspaceTarget(
-        "local",
-        `00000000-0000-4000-8000-00000000005${index}`,
+            "local",
+            `00000000-0000-4000-8000-00000000005${index}`,
             realpathSync(root),
           ),
         );
@@ -658,8 +717,9 @@ describe.skipIf(TMUX === undefined)(
 
     it("never claims a Scratch a trusted user config created first", async () => {
       const test = fixture("foreign-scratch");
+      mkdirSync(join(test.home, "config"), { recursive: true });
       writeFileSync(
-        join(test.home, ".tmux.conf"),
+        join(test.home, "config", "tmux.conf"),
         [
           `new-session -d -s ${SCRATCH_SESSION} -c "$DEVHUB_BOOTSTRAP_ROOT"`,
           `set-option -t ${SCRATCH_SESSION} @devhub-context foreign`,
@@ -857,7 +917,9 @@ describe.skipIf(TMUX === undefined)(
         },
       });
       await untilTitle(sessions, agentId);
-      const screen = (await sessions.round("local", [agentId])).screens.get(agentId);
+      const screen = (await sessions.round("local", [agentId])).screens.get(
+        agentId,
+      );
       expect(screen?.oscTitle).toBe("a title");
       expect(screen?.screen).toContain("on the screen");
 
@@ -969,8 +1031,9 @@ describe.skipIf(TMUX === undefined)(
       // launching at all. Both go through `ensureServer`, which is what the
       // mismatch was taking down.
       await test.runtime.ensure(SCRATCH_TARGET);
-      await test.runtime.ensure(workspaceTarget(
-"local", workspaceId, test.home));
+      await test.runtime.ensure(
+        workspaceTarget("local", workspaceId, test.home),
+      );
       await test.runtime.launchAgent(
         { machine: "local", agentId, workspaceId, root: test.home },
         { file: "/bin/sh", args: ["-c", "sleep 30"], env: {} },
@@ -1073,7 +1136,9 @@ describe.skipIf(TMUX === undefined)(
       const firstIdleAt = { at: 0 };
       let sentAt = 0;
       for (let round = 0; round < 80; round += 1) {
-        const screen = (await sessions.round("local", [agentId])).screens.get(agentId);
+        const screen = (await sessions.round("local", [agentId])).screens.get(
+          agentId,
+        );
         if (screen) {
           const status = detector.status("claude", screen);
           if (status === "idle" && firstIdleAt.at === 0) {
@@ -1158,9 +1223,7 @@ describe.skipIf(TMUX === undefined)(
     it("frees a window an older build pinned to a fixed size", async () => {
       const test = fixture("windowsize");
       const workspaceId = "bbbbbbbb-bbbb-4bbb-8bbb-bbbbbbbbbbb4";
-      const target = workspaceTarget(
-        "local",
-        workspaceId, test.home);
+      const target = workspaceTarget("local", workspaceId, test.home);
       await test.runtime.ensure(SCRATCH_TARGET);
       await test.runtime.ensure(target);
       const session = `ws-${workspaceDigest(test.home).slice(0, 20)}`;
@@ -1200,8 +1263,9 @@ describe.skipIf(TMUX === undefined)(
       const agentId = "aaaaaaaa-aaaa-4aaa-8aaa-aaaaaaaaaaa3";
       const workspaceId = "bbbbbbbb-bbbb-4bbb-8bbb-bbbbbbbbbbb3";
       await test.runtime.ensure(SCRATCH_TARGET);
-      await test.runtime.ensure(workspaceTarget(
-"local", workspaceId, test.home));
+      await test.runtime.ensure(
+        workspaceTarget("local", workspaceId, test.home),
+      );
 
       await sessions.launch({
         machine: "local",
@@ -1229,8 +1293,9 @@ describe.skipIf(TMUX === undefined)(
       const agentId = "aaaaaaaa-aaaa-4aaa-8aaa-aaaaaaaaaaa7";
       const workspaceId = "bbbbbbbb-bbbb-4bbb-8bbb-bbbbbbbbbbb7";
       await test.runtime.ensure(SCRATCH_TARGET);
-      await test.runtime.ensure(workspaceTarget(
-"local", workspaceId, test.home));
+      await test.runtime.ensure(
+        workspaceTarget("local", workspaceId, test.home),
+      );
 
       await sessions.launch({
         machine: "local",
@@ -1343,7 +1408,9 @@ async function untilTitle(
   agentId: string,
 ): Promise<void> {
   for (let attempt = 0; attempt < 200; attempt += 1) {
-    const screen = (await sessions.round("local", [agentId])).screens.get(agentId);
+    const screen = (await sessions.round("local", [agentId])).screens.get(
+      agentId,
+    );
     if (screen !== undefined && screen.oscTitle.length > 0) return;
     await new Promise((resolve) => setTimeout(resolve, 50));
   }
@@ -1381,3 +1448,101 @@ function windowSize(socket: string, session: string): string {
     },
   ).trim();
 }
+
+/**
+ * What DevHub puts on a machine that is not the one it runs on.
+ *
+ * Live against the NAS, a `New Agent` on an ssh Workspace failed every time
+ * with "terminal runtime conflict", and the host's tmux held exactly one
+ * session: `scratch`. Two facts in one screenshot — the Agent's session was
+ * never created there, and a session that belongs to the app was.
+ *
+ * The machine here is this one wearing an `ssh:` id, because that id is the
+ * whole of what the adapter branches on. A real host would prove the same
+ * thing over a slower wire.
+ */
+describe.skipIf(TMUX === undefined)(
+  "a machine that is not this one",
+  { timeout: 30_000 },
+  () => {
+    const REMOTE = "ssh:build.example.com";
+
+    function remoteFixture(label: string): Fixture {
+      return fixture(label, undefined, { host: machineNamed(REMOTE) });
+    }
+
+    function sessionNames(socket: string): readonly string[] {
+      return execFileSync(
+        TMUX as string,
+        ["-L", socket, "list-sessions", "-F", "#{session_name}"],
+        {
+          encoding: "utf8",
+          env: { ...process.env, TMUX: undefined, TMUX_PANE: undefined } as never,
+        },
+      )
+        .split("\n")
+        .filter((line) => line.length > 0);
+    }
+
+    // Scratch is the app's own terminal and the app runs on one machine. On a
+    // host it is a session nothing will ever attach to, in a directory chosen
+    // here, held for the life of that server.
+    it("brings a server up with no Scratch session on it", async () => {
+      const test = remoteFixture("remote-scratch");
+      mkdirSync(join(test.home, "api"), { recursive: true });
+      const root = realpathSync(join(test.home, "api"));
+      const workspaceId = "00000000-0000-4000-8000-0000000000c1";
+
+      await test.runtime.ensure(workspaceTarget(REMOTE, workspaceId, root));
+
+      expect(sessionNames(test.socket)).not.toContain(SCRATCH_SESSION);
+      expect(sessionNames(test.socket)).toHaveLength(1);
+    });
+
+    it("still keeps one on the machine DevHub is running on", async () => {
+      const test = fixture("local-scratch");
+      await test.runtime.ensure(SCRATCH_TARGET);
+      expect(sessionNames(test.socket)).toEqual([SCRATCH_SESSION]);
+    });
+
+    // The launch creates the session and the attach finds it. When the launch
+    // did not happen, the attach is what reported the trouble —
+    // `ensureSyncOnSocket` refuses to create an Agent's session, because a
+    // missing one means the Agent ended — so a create that never ran arrived
+    // as a conflict on a host where nothing was in conflict.
+    it("creates an Agent's session there, and then attaches to it", async () => {
+      const test = remoteFixture("remote-agent");
+      mkdirSync(join(test.home, "api"), { recursive: true });
+      const root = realpathSync(join(test.home, "api"));
+      const workspaceId = "00000000-0000-4000-8000-0000000000c2";
+      const agentId = "aaaaaaaa-aaaa-4aaa-8aaa-aaaaaaaaaac2";
+      const sessions = new AgentSessions((machine) => {
+        expect(machine).toBe(REMOTE);
+        return Promise.resolve(test.runtime);
+      });
+
+      await sessions.launch({
+        machine: REMOTE,
+        agentId,
+        workspaceId,
+        root,
+        command: { file: "/bin/sh", args: ["-c", "sleep 30"], env: {} },
+      });
+
+      expect(sessionNames(test.socket)).toEqual([agentSessionName(agentId)]);
+      expect((await sessions.list(REMOTE)).map((one) => one.agentId)).toEqual([
+        agentId,
+      ]);
+      // The attach, which is what failed live: it must find the session the
+      // launch made rather than refuse the target.
+      await test.runtime.ensure({
+        kind: "agent",
+        machine: REMOTE,
+        agentId,
+        workspaceId,
+        root,
+      });
+      expect(sessionNames(test.socket)).toEqual([agentSessionName(agentId)]);
+    });
+  },
+);

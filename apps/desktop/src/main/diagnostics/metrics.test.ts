@@ -43,6 +43,8 @@ describe("metricsReport", () => {
 			processMetrics: [metric(1, "Browser", 2), metric(7, "Tab", 5)],
 			views: [view(7, 42, "workspace:one", true)],
 			counters: noCounters,
+			terminalLauncher: [],
+			pendingSweeps: [],
 			terminalClients: [],
 			roundsLastMinute: noRounds,
 			runtimes: [],
@@ -67,6 +69,8 @@ describe("metricsReport", () => {
 			],
 			views: [],
 			counters: noCounters,
+			terminalLauncher: [],
+			pendingSweeps: [],
 			terminalClients: [],
 			roundsLastMinute: noRounds,
 			runtimes: [],
@@ -86,6 +90,8 @@ describe("metricsReport", () => {
 				view(7, 2, "workspace:shown", true),
 			],
 			counters: noCounters,
+			terminalLauncher: [],
+			pendingSweeps: [],
 			terminalClients: [],
 			roundsLastMinute: noRounds,
 			runtimes: [],
@@ -107,6 +113,8 @@ describe("metricsReport", () => {
 			processMetrics: [],
 			views: [],
 			counters,
+			terminalLauncher: [],
+			pendingSweeps: [],
 			terminalClients: [],
 			roundsLastMinute: noRounds,
 			runtimes: [],
@@ -129,6 +137,8 @@ describe("the tmux clients a reading carries", () => {
 			processMetrics: [],
 			views: [],
 			counters: noCounters,
+			terminalLauncher: [],
+			pendingSweeps: [],
 			runtimes: [],
 			roundsLastMinute: noRounds,
 			terminalClients: [
@@ -153,6 +163,9 @@ describe("what a round costs on each machine", () => {
 		medianRoundTripMs: 2,
 		reconcileIntervalMs: 300,
 		execsLastMinute: 200,
+		muxSessionsHeld: 0,
+		muxSessionsWaiting: 0,
+		muxFallbacks: 0,
 		loginEnvironmentNames: [],
 		lastFailure: undefined,
 	};
@@ -165,6 +178,8 @@ describe("what a round costs on each machine", () => {
 			processMetrics: [],
 			views: [],
 			counters: noCounters,
+			terminalLauncher: [],
+			pendingSweeps: [],
 			terminalClients: [],
 			runtimes: [local],
 			roundsLastMinute: () => 200,
@@ -185,6 +200,8 @@ describe("what a round costs on each machine", () => {
 			processMetrics: [],
 			views: [],
 			counters: noCounters,
+			terminalLauncher: [],
+			pendingSweeps: [],
 			terminalClients: [],
 			runtimes: [local],
 			roundsLastMinute: noRounds,
@@ -192,5 +209,83 @@ describe("what a round costs on each machine", () => {
 
 		expect(report.runtimes[0]?.roundsPerMin).toBe(0);
 		expect(report.runtimes[0]?.execPerRound).toBe(0);
+	});
+});
+
+// The docs said `--metrics` reported this before it did. A launcher that
+// could not be installed showed in one log line and in the terminal tab of
+// each window that wanted it, which is exactly where nobody was looking when
+// the packaged app opened every window without one.
+describe("whether each machine has a terminal launcher", () => {
+	it("says where it is, per machine, installed or not", () => {
+		const report = metricsReport({
+			takenAt: 0,
+			uptimeMs: 0,
+			mainProcessCpu: noCpu,
+			processMetrics: [],
+			views: [],
+			counters: noCounters,
+			terminalClients: [],
+			runtimes: [],
+			roundsLastMinute: noRounds,
+			pendingSweeps: [],
+			terminalLauncher: [
+				{
+					machine: "local",
+					installed: true,
+					path: "/data/devhub/devhub/devhub-terminal",
+					reason: undefined,
+				},
+				{
+					machine: "ssh:build-box.example.com",
+					installed: false,
+					path: undefined,
+					reason: "the bundle is not there",
+				},
+			],
+		});
+
+		expect(report.terminalLauncher).toEqual([
+			{
+				machine: "local",
+				installed: true,
+				path: "/data/devhub/devhub/devhub-terminal",
+				reason: undefined,
+			},
+			{
+				machine: "ssh:build-box.example.com",
+				installed: false,
+				path: undefined,
+				reason: "the bundle is not there",
+			},
+		]);
+	});
+});
+
+// A machine DevHub still owes a session sweep is otherwise invisible: the
+// sessions are running on a host nothing here can reach, and the only record
+// of that is a line in a log nobody has open.
+describe("the machines a sweep could not finish with", () => {
+	it("names them, and reads empty when there are none", () => {
+		const input = {
+			takenAt: 0,
+			uptimeMs: 0,
+			mainProcessCpu: noCpu,
+			processMetrics: [],
+			views: [],
+			counters: noCounters,
+			terminalClients: [],
+			runtimes: [],
+			terminalLauncher: [],
+			roundsLastMinute: noRounds,
+		} as const;
+
+		expect(
+			metricsReport({ ...input, pendingSweeps: [] }).pendingSweeps,
+		).toEqual([]);
+		expect(
+			metricsReport({ ...input, pendingSweeps: ["ssh:build-box.example.com"] })
+				.pendingSweeps,
+		).toEqual(["ssh:build-box.example.com"]);
 	});
 });

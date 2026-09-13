@@ -7,7 +7,7 @@
  * are in `tmux.real.test.ts`.
  */
 
-import { chmodSync, mkdirSync, mkdtempSync, rmSync, writeFileSync } from "node:fs";
+import { chmodSync, mkdtempSync, rmSync, writeFileSync } from "node:fs";
 import { join } from "node:path";
 import { afterEach, describe, expect, it } from "vitest";
 import {
@@ -279,27 +279,6 @@ describe("configuration", () => {
 		expect(parseNumericPrefix("next")).toBe(0);
 	});
 
-	it("selects one trusted user config by precedence", async () => {
-		const root = home();
-		const xdg = join(root, "xdg");
-		mkdirSync(join(xdg, "tmux"), { recursive: true });
-		writeFileSync(join(xdg, "tmux", "tmux.conf"), "# xdg\n");
-		const configured = runtime({
-			home: root,
-			environment: { PATH: "/usr/bin", XDG_CONFIG_HOME: xdg },
-		});
-		expect(await configured.userTmuxConfigPath()).toBe(
-			join(xdg, "tmux", "tmux.conf"),
-		);
-
-		writeFileSync(join(root, ".tmux.conf"), "# home\n");
-		expect(await configured.userTmuxConfigPath()).toBe(join(root, ".tmux.conf"));
-
-		rmSync(join(root, ".tmux.conf"));
-		rmSync(xdg, { recursive: true, force: true });
-		// Never an absent path: the bootstrap `source-file` always names one.
-		expect(await configured.userTmuxConfigPath()).toBe("/dev/null");
-	});
 });
 
 describe("the required terminal set", () => {
@@ -340,10 +319,21 @@ describe("inspection", () => {
 		// Fail-closed: an unverified terminal must never look empty to a close
 		// confirmation, or the viewer loses work to a dialog that said "clean".
 		const inspection = await runtime({}).inspect(SCRATCH_TARGET);
-		expect(inspection.process).toEqual({
-			kind: "unknown",
-			diagnostic: "close_terminal_unknown",
-		});
+		expect(inspection.process.kind).toBe("unknown");
+		expect(
+			inspection.process.kind === "unknown"
+				? inspection.process.diagnostic
+				: undefined,
+		).toBe("close_terminal_unknown");
+		// And the provider's own words come with it. The category alone was all
+		// a close confirmation could draw, which for a Workspace on another
+		// machine was three rows of "Could not verify terminal state" and no
+		// way to tell a refusing tmux from an unreachable host.
+		expect(
+			inspection.process.kind === "unknown"
+				? inspection.process.reason
+				: undefined,
+		).toContain("tmux");
 		expect(inspection.extraPanes.kind).toBe("unknown");
 		expect(inspection.extraWindows.kind).toBe("unknown");
 	});

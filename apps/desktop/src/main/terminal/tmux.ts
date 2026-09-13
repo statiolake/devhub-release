@@ -615,8 +615,8 @@ function envArguments(
 	return args;
 }
 
-function unknownInspection(): TerminalInspection {
-	const unknown = unknownResource("close_terminal_unknown");
+function unknownInspection(reason: string): TerminalInspection {
+	const unknown = unknownResource("close_terminal_unknown", reason);
 	return { process: unknown, extraPanes: unknown, extraWindows: unknown };
 }
 
@@ -627,7 +627,10 @@ function unknownInspection(): TerminalInspection {
  * clean. Cancellation stays an error, so lifecycle code can still tell an
  * explicit abort from an unavailable inspection.
  */
-function inspectionFailure(failure: unknown): TerminalInspection {
+function inspectionFailure(
+	failure: unknown,
+	where: string,
+): TerminalInspection {
 	if (
 		failure instanceof Error &&
 		"code" in failure &&
@@ -635,7 +638,14 @@ function inspectionFailure(failure: unknown): TerminalInspection {
 	) {
 		throw failure;
 	}
-	return unknownInspection();
+	// The provider's own words, kept. "Could not verify terminal state" is the
+	// category; which tmux, on which machine, refused what is the part the
+	// person reading a close confirmation can act on.
+	return unknownInspection(
+		`DevHub could not read the tmux${where}: ${
+			failure instanceof Error ? failure.message : String(failure)
+		}`,
+	);
 }
 
 /**
@@ -789,6 +799,17 @@ export interface TmuxTerminalRuntimeOptions {
 	/** Where the one-shot bootstrap config is written. */
 	readonly bootstrapDirectory?: string;
 	/**
+	 * The one user tmux config this server will source, as a path on its machine.
+	 *
+	 * Resolved by the machine (`Runtime.userTmuxConfig`) when the adapter is
+	 * built, rather than looked for here, because "where the config is" is a
+	 * fact about a machine and this class talks to two kinds of them. It is a
+	 * path and never a search: DevHub owns the location, so there is nothing to
+	 * search for. `/dev/null` when there is none, so the bootstrap's
+	 * `source-file` always names a real path.
+	 */
+	readonly userTmuxConfigPath?: string;
+	/**
 	 * The machine tmux runs on.
 	 *
 	 * One tmux server per machine, and this adapter speaks to one of them. It
@@ -914,6 +935,7 @@ export class TmuxTerminalRuntime {
 	private effectiveSocket: SocketName | undefined;
 	private readonly gate = new RuntimeOperationGate();
 	private readonly bootstrapDirectory: string;
+	private readonly userTmuxConfigPath: string;
 	private readonly host: Runtime;
 	/** One in-flight bring-up per socket, shared by concurrent callers. */
 	private readonly serverBootstraps = new Map<SocketName, Promise<void>>();
@@ -950,6 +972,7 @@ export class TmuxTerminalRuntime {
 			: undefined;
 		this.timeoutMs = options.timeoutMs ?? DEFAULT_TIMEOUT_MS;
 		this.bootstrapDirectory = options.bootstrapDirectory ?? tmpdir();
+		this.userTmuxConfigPath = options.userTmuxConfigPath ?? "/dev/null";
 		this.host = options.host ?? localRuntime();
 	}
 
@@ -976,9 +999,27 @@ export class TmuxTerminalRuntime {
 		return this.host.spawnPty(launch);
 	}
 
+	/**
+	 * Why this machine has no usable tmux, or nothing when it has one.
+	 *
+	 * `adapterAvailable` is this same question with the answer thrown away, and
+	 * throwing it away is what let "DevHub cannot talk to this host at all" be
+	 * drawn as three rows saying "Could not verify terminal state" — a sentence
+	 * that names neither the host nor the reason. One accessor, two readers: a
+	 * caller that only needs the boolean asks for the boolean, and a caller
+	 * that has to *tell somebody* asks for the sentence.
+	 */
+	get unavailableReason(): string | undefined {
+		if (this.tmux.kind === "unavailable") return this.tmux.reason;
+		if (this.effectiveSocket === undefined) {
+			return `DevHub has no usable tmux socket name for the terminals${this.where}.`;
+		}
+		return undefined;
+	}
+
 	/** True when a tmux executable and a usable socket name are both present. */
 	get adapterAvailable(): boolean {
-		return this.tmux.kind === "resolved" && this.effectiveSocket !== undefined;
+		return this.unavailableReason === undefined;
 	}
 
 	get contextHome(): string {
@@ -1597,6 +1638,29 @@ export class TmuxTerminalRuntime {
 		record: OwnedSessionRecord,
 		cancel = new CancellationToken(),
 	): Promise<void> {
+		await this.closeMarkedSession(record, cancel);
+	}
+
+	/**
+	 * Every DevHub-marked session on this machine's effective socket.
+	 *
+	 * The socket-taking `inspectOwnedSessions` is for the one caller that has a
+	 * socket other than this adapter's — a migration, which is about the socket
+	 * being left. Everything else means *this* machine's server, and having to
+	 * name the socket to ask about it is a second place the effective name
+	 * could be got wrong.
+	 */
+	async markedSessions(
+		cancel = new CancellationToken(),
+	): Promise<readonly OwnedSessionRecord[]> {
+		return (await this.inspectOwnedSessions(this.socket(), cancel)).sessions;
+	}
+
+	/** Kill one marked session on this machine's effective socket. */
+	async closeMarkedSession(
+		record: OwnedSessionRecord,
+		cancel = new CancellationToken(),
+	): Promise<void> {
 		const release = await this.gate.acquireOperation(cancel);
 		try {
 			await this.closeOwnedSessionSync(this.socket(), record, cancel);
@@ -1778,18 +1842,28 @@ export class TmuxTerminalRuntime {
 				deadline,
 			);
 			if (marker === "absent") return cleanInspection();
-			if (marker === "wrong") return unknownInspection();
+			if (marker === "wrong") {
+				return unknownInspection(
+					`The tmux server${this.where} is not the one DevHub started, so DevHub will not speak for what is in it.`,
+				);
+			}
 			const identity = this.targetIdentity(target, sessions);
 			const session = sessions.find(
 				(candidate) => candidate.name === identity.sessionName,
 			);
 			if (!session) return cleanInspection();
 			if (!sessionMatches(session, identity)) {
-				return unknownInspection();
+				return unknownInspection(
+					`A tmux session${this.where} already has the name DevHub uses for this workspace, and it is not DevHub's.`,
+				);
 			}
 			// Without the configured shell's name there is no way to tell a
 			// pane that is only a shell from one running the viewer's work.
-			if (this.shellName === undefined) return unknownInspection();
+			if (this.shellName === undefined) {
+				return unknownInspection(
+					`DevHub does not know which shell${this.where} is the configured one, so it cannot tell an idle pane from a working one.`,
+				);
+			}
 			const { windows, panes } = await this.listWindowsAndPanes(
 				socket,
 				session.name,
@@ -1804,7 +1878,7 @@ export class TmuxTerminalRuntime {
 				extraWindows: resourceCount(Math.max(0, windows - 1)),
 			};
 		} catch (failure: unknown) {
-			return inspectionFailure(failure);
+			return inspectionFailure(failure, this.where);
 		}
 	}
 
@@ -1893,7 +1967,14 @@ export class TmuxTerminalRuntime {
 		if (marker === "absent") {
 			await this.bootstrapAbsentServer(socket, cancel, deadline);
 		}
-		await this.ensureScratch(socket, cancel, deadline);
+		// Scratch is the *app's* terminal, not a folder's, and the app runs on
+		// one machine. A host's tmux got one too, because this ran on every
+		// machine's adapter — a session nothing on that host will ever attach
+		// to, in a directory chosen here, left behind for the life of the
+		// server. Only workspace and Agent sessions belong on a host.
+		if (this.machine === "local") {
+			await this.ensureScratch(socket, cancel, deadline);
+		}
 	}
 
 	/**
@@ -2203,6 +2284,50 @@ export class TmuxTerminalRuntime {
 			// kill could destroy a concurrent or unknown resource.
 			throw portFailure("conflict");
 		}
+		if (this.machine !== "local" && spec.name !== SCRATCH_SESSION) {
+			await this.retireRemoteAnchor(socket, cancel, deadline);
+		}
+	}
+
+	/**
+	 * Take the bootstrap's anchor session off a machine that is not this one.
+	 *
+	 * A tmux server with no sessions exits, so the config that starts one has
+	 * to create a session in the same breath, and the one it creates is
+	 * `scratch`. On this Mac that session is a surface somebody uses. On a host
+	 * it is nothing: Scratch is the *app's* terminal and the app runs here, so
+	 * a workbench over there never asks for one — and it was still sitting in
+	 * the host's `list-sessions`, in a directory chosen by this Mac, for the
+	 * life of the server.
+	 *
+	 * It is retired only once the session that replaces it as the server's
+	 * anchor has been created, and only when it is DevHub's own Scratch,
+	 * marker tuple and all. A session that is not that is somebody else's and
+	 * is left exactly where it is.
+	 */
+	private async retireRemoteAnchor(
+		socket: SocketName,
+		cancel: CancellationToken,
+		deadline: OperationDeadline,
+	): Promise<void> {
+		const sessions = await this.listSessions(socket, cancel, deadline);
+		const anchor = sessions.find((session) => session.name === SCRATCH_SESSION);
+		if (
+			anchor === undefined ||
+			!sessionMatches(anchor, this.targetIdentity(SCRATCH_TARGET, []))
+		) {
+			return;
+		}
+		// Only with something else left to hold the server up. Killing the last
+		// session ends the server, and with it the session just created.
+		if (sessions.length < 2) return;
+		await this.runTmux(
+			socket,
+			["kill-session", "-t", SCRATCH_SESSION],
+			this.contextHome,
+			cancel,
+			deadline,
+		);
 	}
 
 	/**
@@ -2396,31 +2521,6 @@ export class TmuxTerminalRuntime {
 		return { windows, panes };
 	}
 
-	/**
-	 * The one user tmux config DevHub will source, by the precedence tmux
-	 * itself documents. `/dev/null` when there is none, so the bootstrap
-	 * `source-file` always names a real path.
-	 */
-	async userTmuxConfigPath(): Promise<string> {
-		const home = this.contextHome;
-		const candidates = [join(home, ".tmux.conf")];
-		const xdg = this.context.environment.XDG_CONFIG_HOME;
-		candidates.push(
-			xdg && isAbsolute(xdg)
-				? join(xdg, "tmux", "tmux.conf")
-				: join(home, ".config", "tmux", "tmux.conf"),
-		);
-		for (const candidate of candidates) {
-			try {
-				if ((await this.host.stat(candidate)) === "file") return candidate;
-			} catch {
-				// Not a swallow: a candidate that is not there is not the answer,
-				// and the next one is tried.
-			}
-		}
-		return "/dev/null";
-	}
-
 	private isConfiguredShellCommand(command: string): boolean {
 		if (this.shellName === undefined) return false;
 		const trimmed = command.replace(/^-+/u, "");
@@ -2507,7 +2607,7 @@ export class TmuxTerminalRuntime {
 				env: {
 					...this.tmuxEnvironment(),
 					[BOOTSTRAP_ENV_ROOT]: root,
-					[BOOTSTRAP_ENV_USER_CONFIG]: await this.userTmuxConfigPath(),
+					[BOOTSTRAP_ENV_USER_CONFIG]: this.userTmuxConfigPath,
 				},
 			},
 			"start-server",

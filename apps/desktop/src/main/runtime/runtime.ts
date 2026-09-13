@@ -169,6 +169,23 @@ export interface RuntimeReading {
 	readonly reconcileIntervalMs: number;
 	readonly execsLastMinute: number;
 	/**
+	 * Sessions in flight through this machine's ssh ControlMaster, and the
+	 * commands queued for one.
+	 *
+	 * Here because the failure they prevent is unreadable without them: sshd
+	 * allows ten sessions per connection and refuses the eleventh with
+	 * `mux_client_request_session: send fds failed`, which OpenSSH reports as
+	 * exit 255 with nothing on stdout — the same shape as a host that is down.
+	 * A reading that shows six held and forty waiting says "DevHub is asking
+	 * this host too much"; without it the only visible fact was a workspace
+	 * whose machine had apparently gone. Zero on this machine, which has no
+	 * connection to multiplex.
+	 */
+	readonly muxSessionsHeld: number;
+	readonly muxSessionsWaiting: number;
+	/** How many commands the master refused and a one-off connection ran. */
+	readonly muxFallbacks: number;
+	/**
 	 * Which variables this machine puts on every command DevHub runs on it.
 	 *
 	 * Names, never values: a reading is pasted into issues and a login
@@ -201,16 +218,15 @@ export interface TerminalLauncherSpec {
 	/** DevHub's control socket, on the machine DevHub is running on. */
 	readonly controlSocketPath: string;
 	/**
-	 * The compiled `devhubTerminal.js`, and every compiled file it imports.
+	 * The asking program: one self-contained file, as text.
 	 *
-	 * A path relative to the module root, against the file's text. It is a
-	 * closure and not one bundled file because there is no bundler in this
-	 * build, and it is computed rather than listed because a list is a thing
-	 * that rots the first time somebody adds an `import` — see
-	 * `terminalEntryClosure`.
+	 * One file rather than a graph of compiled modules, because a graph has to
+	 * be discovered and the discovery is what broke — see
+	 * `readTerminalEntryBundle`. The build bundles it, so a machine that is to
+	 * run it needs this and a Node and nothing else.
 	 */
-	readonly entryFiles: ReadonlyMap<string, string>;
-	/** Which of those is the one to run. */
+	readonly entryText: string;
+	/** What to call it over there. */
 	readonly entryName: string;
 	/** `product.json`'s `serverDataFolderName`: where the REH lives over there. */
 	readonly serverDataFolderName: string;
@@ -302,6 +318,29 @@ export interface Runtime {
 	 * this machine needs. Idempotent: one install per machine per DevHub start.
 	 */
 	tmuxProgram(configured: string, searchPath: string): Promise<TmuxProgram>;
+
+	/**
+	 * The user tmux config this machine's tmux will source, as a path on it.
+	 *
+	 * There is one such config and DevHub owns where it lives:
+	 * `<configDirectory>/tmux.conf`, beside `settings.toml` and profile-aware
+	 * with it. `~/.tmux.conf` and `~/.config/tmux/tmux.conf` are *not* read —
+	 * they are the config of the tmux a person runs themselves, and DevHub's
+	 * server is not that tmux: it has DevHub's own key table, DevHub's own
+	 * session names and a status line DevHub decided about. A person who wants
+	 * theirs in it moves it or symlinks it, and then one file means one thing.
+	 *
+	 * `localPath` is that path *on this Mac*, which is where the file a person
+	 * edits actually is. Answering it is what differs: this machine names it,
+	 * and a host is given a copy of it — the same rule on both machines, with
+	 * one transport step in the middle that only one of them needs.
+	 *
+	 * `/dev/null` when there is no such file, because the bootstrap's
+	 * `source-file` always names a real path. Not an error: most people have no
+	 * tmux config, and starting without one is the normal case rather than a
+	 * degraded one.
+	 */
+	userTmuxConfig(localPath: string): Promise<string>;
 
 	/**
 	 * A directory on this machine DevHub may put its own short-lived files in,

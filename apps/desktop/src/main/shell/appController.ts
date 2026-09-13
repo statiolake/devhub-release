@@ -16,7 +16,7 @@
 
 import { randomUUID } from "node:crypto";
 import { homedir } from "node:os";
-import { dirname, join, relative, sep } from "node:path";
+import { dirname, join, posix } from "node:path";
 import { fileURLToPath } from "node:url";
 import vscodeProduct from "code-oss-dev/out/vs/platform/product/common/product.js";
 /**
@@ -32,7 +32,10 @@ const tmuxProduct = vscodeProduct as unknown as {
 	readonly tmuxDownloadSha256?: Readonly<Record<string, string>>;
 };
 import { activityCounters } from "../diagnostics/counters.js";
-import { metricsReport } from "../diagnostics/metrics.js";
+import {
+	metricsReport,
+	type TerminalLauncherStatus,
+} from "../diagnostics/metrics.js";
 import { reconcileRounds } from "../diagnostics/rounds.js";
 import { electron } from "../electron.js";
 import { URI } from "code-oss-dev/out/vs/base/common/uri.js";
@@ -69,6 +72,8 @@ import { editorReveal } from "./editorReveal.js";
 import {
 	CLOSE_BUDGET_MS,
 	CloseTimeout,
+	sessionsLeftRunning,
+	sessionsLeftRunningDetail,
 	withCloseDeadline,
 } from "./cleanupDeadline.js";
 import { canonicalise } from "../cli/canonical.js";
@@ -91,7 +96,6 @@ import {
 	surfaceKeyName,
 	workspaceId as parseWorkspaceId,
 	workspaceLocation,
-	workspaceRoot,
 	type AgentProfileKind,
 	type AgentReconciliation,
 	type CloseStep,
@@ -178,11 +182,12 @@ import {
 } from "../terminal/ports.js";
 import {
 	enclosingRoot,
-	terminalEntryClosure,
+	readTerminalEntryBundle,
 	terminalLauncherPath,
+	TERMINAL_ENTRY_BUNDLE,
 } from "../terminal/launcher.js";
 import { controlSocketPath } from "../cli/protocol.js";
-import { windowTerminalEnvironment } from "./loginEnvironment.js";
+import { windowTerminalLauncher } from "./loginEnvironment.js";
 import { OperationDeadline } from "../terminal/command.js";
 import { wireAgents } from "./agentWiring.js";
 import { AgentReconcilers, type ReconcileHost } from "./agentReconciler.js";
@@ -197,7 +202,10 @@ import {
 	runtimeMachine,
 	setRuntimeProfile,
 } from "../runtime/registry.js";
-import { ReleaseTmuxDelivery } from "../runtime/tmuxDelivery.js";
+import {
+	ReleaseTmuxDelivery,
+	tmuxInstallDirectory,
+} from "../runtime/tmuxDelivery.js";
 import type {
 	Runtime,
 	RuntimeId,
@@ -216,6 +224,8 @@ import {
 	type LoginEnvironment,
 } from "./loginEnvironment.js";
 import type { AgentSessions } from "../agent/sessions.js";
+import { onRuntimeConnected } from "../runtime/connectivity.js";
+import { SessionSweeper } from "./sessionSweep.js";
 import {
 	collectParentDirectories,
 	startWorkspacePicker,
@@ -408,7 +418,15 @@ export class AppController {
 	private userDataPath: string | undefined;
 	/** The launcher installation, asked for once per machine. */
 	private readonly launchers = new Map<RuntimeId, Promise<TerminalLauncher>>();
+	/** What became of each of those, for `devhub --metrics`. */
+	private readonly launcherStatus = new Map<
+		RuntimeId,
+		TerminalLauncherStatus
+	>();
 	private agentSessions: AgentSessions | undefined;
+	/** The sweep of DevHub's own stray sessions, and the machines it owes. */
+	private sessionSweeper: SessionSweeper | undefined;
+	private stopHearingReconnections: (() => void) | undefined;
 	/**
 	 * What became of the login-shell environment import, and the environment it
 	 * produced. Both are answered once, at `startRuntimes`, and every executable
@@ -579,7 +597,7 @@ export class AppController {
 			this.state.tmux.effective_socket_name !== configuredSocket
 		) {
 			this.state.tmux.effective_socket_name = configuredSocket;
-			await this.stateStore.saveState(this.state);
+			await this.saveState();
 		}
 		// The environment is resolved before anything is looked up in it, and
 		// once. A DevHub launched from Finder inherits launchd's four-entry PATH,
@@ -607,6 +625,11 @@ export class AppController {
 			config,
 			environment: this.launchEnvironment,
 			effectiveSocketName: this.state.tmux.effective_socket_name,
+			// One tmux config, in DevHub's own config directory, beside
+			// `settings.toml` and profile-aware with it. Not `~/.tmux.conf`:
+			// that is the config of the tmux a person runs themselves, and
+			// DevHub's server is not that tmux.
+			userTmuxConfigPath: join(activeProfile().configDirectory, "tmux.conf"),
 			model: () => this.coordinator.model,
 		});
 		const terminalRuntimes = this.terminalsWiring.runtimes;
@@ -617,36 +640,40 @@ export class AppController {
 		});
 		// Everything restored from the state file describes the previous run,
 		// and the sessions on the socket are what is left of it. Nothing has to
-		// be told which Agent belongs where: the session carries its own
-		// workspace and Agent id in its markers, so restoring a row is finding
-		// its session again. What is left over is swept once, here, because a
-		// session no row can show is a process nobody can reach.
-		const known = new Set<string>();
-		for (const workspace of this.coordinator.model.workspaces) {
-			for (const agent of workspace.agents) known.add(agent.id);
-		}
-		// One sweep per machine that has a Workspace on it, because the sessions
-		// to sweep are one tmux server's and a machine DevHub never asks is a
-		// machine whose stray Agents nothing will ever reach. A host that is
-		// unreachable at startup is not swept and not fatal: the Workspaces on
-		// it come up in the state every other runtime failure puts them in, and
-		// the next successful round is when they recover.
-		for (const machine of this.workspaceMachines()) {
-			try {
-				if (!(await this.agentSessions.availableOn(machine))) continue;
-				const reaped = await this.agentSessions.reapUnknown(machine, known);
-				if (reaped > 0) {
-					console.info(
-						`[devhub] agents: closed ${String(reaped)} Agent session(s) no longer known to this DevHub on ${machine}`,
-					);
+		// be told which session belongs where: each carries its own workspace
+		// and Agent id in its markers, so restoring a row is finding its
+		// session again. What is left over is swept once, here, because a
+		// session no row can show is a process nobody can reach — on every
+		// machine DevHub has ever owned sessions on, which is more than the
+		// machines it still has Workspaces on. See `sessionSweep.ts`.
+		this.sessionSweeper = new SessionSweeper({
+			adapterFor: (machine) => terminalRuntimes.for(runtimeById(machine)),
+			accounted: () => {
+				const workspaces = new Set<string>();
+				const agents = new Set<string>();
+				for (const workspace of this.coordinator.model.workspaces) {
+					workspaces.add(workspace.id);
+					for (const agent of workspace.agents) agents.add(agent.id);
 				}
-			} catch (error: unknown) {
-				console.error(
-					`[devhub] agents: ${machine} could not be swept at startup`,
-					error instanceof Error ? error.stack : error,
+				return { workspaces, agents };
+			},
+			workspaceMachines: () => this.workspaceMachines(),
+			remembered: () => this.state.session_machines,
+			forget: (machine) => {
+				this.state.session_machines = this.state.session_machines.filter(
+					(remembered) => remembered !== machine,
 				);
-			}
-		}
+				void this.saveState();
+			},
+		});
+		// Before the sweep, not after: a machine that answers is one this run
+		// owns sessions on, and a crash between the sweep and the first save
+		// must not be what makes DevHub forget where they are.
+		await this.saveState();
+		this.stopHearingReconnections = onRuntimeConnected((machine) => {
+			this.sessionSweeper?.machineCameBack(machine);
+		});
+		await this.sessionSweeper.sweepAll();
 		this.agentReconcilers.follow(this.agentHosts());
 		this.repositoryStatus.start();
 	}
@@ -1118,6 +1145,16 @@ export class AppController {
 		// that answers is that machine's and not whichever one is at hand.
 		const asking = runtimeMachine(machine);
 		if (!workspace) {
+			// Scratch is the app's own terminal and the app runs here, so there
+			// is no Scratch on a host to fall back to: a terminal over there in
+			// a directory no Workspace contains has no session, and saying so is
+			// the honest end of it. Creating one would put a `scratch` session on
+			// somebody's host that nothing will ever attach to.
+			if (asking !== "local") {
+				throw new Error(
+					`${root ?? "this directory"}${runtimeById(asking).where} is not inside any Workspace DevHub has open there, so there is no terminal session for it.`,
+				);
+			}
 			return wiring.service.surfaces.profile(scratchTarget(asking));
 		}
 		return wiring.service.surfaces.profile(
@@ -1192,7 +1229,7 @@ export class AppController {
 		}
 		await wiring.runtimes.setEffectiveSocket(next);
 		this.state.tmux.effective_socket_name = next;
-		await this.stateStore.saveState(this.state);
+		await this.saveState();
 	}
 
 	/**
@@ -1280,6 +1317,7 @@ export class AppController {
 			if (runtime.id === "local" || live.has(runtime.id)) continue;
 			this.terminalsWiring?.runtimes.forget(runtime.id);
 			this.launchers.delete(runtime.id);
+			this.launcherStatus.delete(runtime.id);
 			void disposeRuntime(runtime.id).catch((error: unknown) => {
 				console.error(
 					`[devhub] ${runtime.id} could not be let go of`,
@@ -1287,6 +1325,23 @@ export class AppController {
 				);
 			});
 		}
+	}
+
+	/**
+	 * Write the state file, with the machines DevHub owns sessions on brought
+	 * up to date.
+	 *
+	 * Every save goes through here, because "this DevHub has owned sessions on
+	 * that machine" becomes true the moment a Workspace is open on it and there
+	 * is no later moment at which anything else would notice. The list only
+	 * grows here; the sweep is the one thing that shortens it, and only for a
+	 * machine it found clean and unused.
+	 */
+	private async saveState(): Promise<void> {
+		const remembered = new Set(this.state.session_machines);
+		for (const machine of this.workspaceMachines()) remembered.add(machine);
+		this.state.session_machines = [...remembered];
+		await this.stateStore.saveState(this.state);
 	}
 
 	/** The machine one Agent runs on: its Workspace's. */
@@ -1361,12 +1416,13 @@ export class AppController {
 	 */
 	async shutdown(): Promise<void> {
 		this.stopWatchingConfig?.();
+		this.stopHearingReconnections?.();
 		// The flag is written first, and on purpose: it records that the person
 		// asked to quit, which is true whether or not the teardown below manages
 		// to finish. Writing it afterwards would report a crash every time a
 		// runtime was slow to let go.
 		markCleanShutdown(this.state);
-		await this.stateStore.saveState(this.state);
+		await this.saveState();
 		this.agentReconcilers.stop();
 		this.repositoryStatus.stop();
 		// Quitting detaches clients and leaves every session — an Agent's as
@@ -1902,7 +1958,7 @@ export class AppController {
 				await this.persist(effect.token);
 				return;
 			case "resolve_workspace_path":
-				await this.resolvePath(effect.token, effect.path);
+				await this.resolvePath(effect.token, effect.location);
 				return;
 			case "generate_workspace_id":
 				this.accept({
@@ -1988,7 +2044,7 @@ export class AppController {
 	private async persist(token: OperationToken): Promise<void> {
 		try {
 			this.state = applySnapshot(this.state, this.coordinator.snapshot());
-			await this.stateStore.saveState(this.state);
+			await this.saveState();
 		} catch (error) {
 			// A save that did not happen is reported as degraded, so the model can
 			// roll back a close that depended on it rather than believing it landed
@@ -2012,21 +2068,34 @@ export class AppController {
 
 	private async resolvePath(
 		token: OperationToken,
-		path: string,
+		requested: RequestedWorkspaceLocation,
 	): Promise<void> {
+		const path = requested.path;
+		// The machine the folder is on, which is the only machine that can say
+		// anything true about it. An ssh place used to skip resolution
+		// altogether and become a Workspace with the path as typed; on a host
+		// whose `$HOME` is a symlink that root is not the folder's canonical
+		// name, and `createSession`'s rule — a root that canonicalises
+		// elsewhere is a different directory — refused every session DevHub
+		// tried to create over there.
+		// By machine and not by place, and inside the `try`. `runtimeFor` wants a
+		// `WorkspaceLocation`, and the whole point of this step is that there is
+		// not one yet: the path is still whatever somebody typed, `~` and all,
+		// and building a location out of it threw `INVALID_PATH` where nothing
+		// was catching — an open that ended in silence.
 		try {
+			const runtime =
+				requested.kind === "local"
+					? localRuntime()
+					: runtimeById(`ssh:${requested.host}`);
+			// `~` is the *far* machine's home for a far place. Expanding it here
+			// would name a folder on this Mac and then ask a host about it.
 			const expanded =
 				path === "~"
-					? homedir()
+					? await runtime.home()
 					: path.startsWith("~/")
-						? join(homedir(), path.slice(2))
+						? posix.join(await runtime.home(), path.slice(2))
 						: path;
-			// A path somebody has just typed belongs to no Workspace yet, so
-			// there is no location to ask about: it is a folder on this machine
-			// or it is nothing. The `access` that used to follow the `stat` is
-			// gone with it — with no mode it asked only whether the path
-			// existed, which the `stat` above had already answered.
-			const runtime = localRuntime();
 			const canonical = await runtime.realpath(expanded);
 			if ((await runtime.stat(canonical)) !== "directory") {
 				throw new Error(`not a directory: ${canonical}`);
@@ -2034,7 +2103,11 @@ export class AppController {
 			this.accept({
 				type: "workspace_path_resolved",
 				token,
-				root: workspaceRoot(canonical),
+				location: workspaceLocation(
+					requested.kind === "local"
+						? { kind: "local", path: canonical }
+						: { kind: "ssh", host: requested.host, path: canonical },
+				),
 				selectedPath: displayPath(canonical),
 			});
 		} catch (error) {
@@ -2045,7 +2118,7 @@ export class AppController {
 			this.failOperation(token, {
 				subject: "app",
 				code: "workspace_unavailable",
-				detail: `${path} could not be opened as a workspace: ${error instanceof Error ? error.message : String(error)}`,
+				detail: `${path}${requested.kind === "local" ? "" : ` on ${requested.host}`} could not be opened as a workspace: ${error instanceof Error ? error.message : String(error)}`,
 			});
 		}
 	}
@@ -2527,6 +2600,9 @@ export class AppController {
 		worktree: WorktreeDisposition,
 	): Promise<void> {
 		let step: CloseStep = "editor";
+		// What the close could not stop, because the machine it is on did not
+		// answer. Collected rather than thrown; see `closeSessionsOnMachine`.
+		const leftRunning: string[] = [];
 		try {
 			const vetoed = await withCloseDeadline(
 				step,
@@ -2543,9 +2619,11 @@ export class AppController {
 			step = "agents";
 			const agentAdapter = agents();
 			if (agentAdapter) {
-				await withCloseDeadline(
+				await this.closeSessionsOnMachine(
 					step,
-					agentAdapter.closeWorkspaceAgents(workspaceId),
+					workspaceId,
+					() => agentAdapter.closeWorkspaceAgents(workspaceId),
+					leftRunning,
 				);
 			}
 			// With no Agent runtime there are no Agents, so this step is already
@@ -2554,9 +2632,11 @@ export class AppController {
 			step = "terminal";
 			const terminalAdapter = terminals();
 			if (terminalAdapter) {
-				await withCloseDeadline(
+				await this.closeSessionsOnMachine(
 					step,
-					terminalAdapter.closeWorkspaceTerminals(workspaceId),
+					workspaceId,
+					() => terminalAdapter.closeWorkspaceTerminals(workspaceId),
+					leftRunning,
 				);
 			}
 
@@ -2589,12 +2669,73 @@ export class AppController {
 			);
 			return;
 		}
+		// Once, and after the close rather than during it, because it is a note
+		// about a close that finished — not a step that failed. It goes down the
+		// same path every other failure the person sees goes down, so there is
+		// one alert to read and one to dismiss.
+		if (leftRunning.length > 0) {
+			this.publishError(
+				withDetail(
+					errorWireAt("workspace_sessions_left_running"),
+					sessionsLeftRunningDetail(leftRunning),
+				),
+			);
+		}
 		this.accept({
 			type: "workspace_close_completed",
 			token,
 			workspaceId,
 			result: { kind: "closed" },
 		});
+	}
+
+	/**
+	 * A close step that stops sessions on the workspace's machine.
+	 *
+	 * The two of them — Agents and terminals — are the steps whose subject is
+	 * on another computer, and they are the two that used to strand a row. A
+	 * close would stop at `terminal` with `DevHub cannot reach <host>`, and the
+	 * workspace stayed in the list, greyed out, refusing every operation,
+	 * for ever: repeating the close asked the same unreachable machine the same
+	 * question.
+	 *
+	 * The rule is the owner's — *as few resources as possible left behind, but
+	 * the close always completes*. A machine that does not answer cannot have
+	 * anything stopped on it, and waiting does not change that; so the close
+	 * goes on, DevHub forgets the workspace, and the sessions are named out
+	 * loud instead of being lost silently — see `sessionsLeftRunning` for what
+	 * is and is not promised about them afterwards.
+	 *
+	 * Only "the machine did not answer" is continued past. A tmux that answered
+	 * and refused, or a step that ran out of its deadline while the host was
+	 * up, is a failure about DevHub's own work and still stops the close —
+	 * those are the ones a person can act on by trying again.
+	 */
+	private async closeSessionsOnMachine(
+		step: CloseStep,
+		workspaceId: WorkspaceId,
+		work: () => Promise<unknown>,
+		leftRunning: string[],
+	): Promise<void> {
+		try {
+			await withCloseDeadline(step, work());
+		} catch (error: unknown) {
+			// A workspace the model no longer has is one nothing can be reported
+			// about — there is no machine to name — so that failure stays a
+			// failure rather than becoming a note with a hole in it.
+			const machine = this.machineOf(workspaceId);
+			const left =
+				machine === undefined
+					? undefined
+					: sessionsLeftRunning(step, machine, error);
+			if (left === undefined) throw error;
+			console.error(
+				`[devhub] close: ${left} could not be stopped — ${
+					error instanceof Error ? error.message : String(error)
+				}`,
+			);
+			leftRunning.push(left);
+		}
 	}
 
 	private failClose(
@@ -2798,40 +2939,68 @@ export class AppController {
 	 * host must not redo either. It is not remembered *across* a failure: a host
 	 * that was unreachable when the first window opened is asked again by the
 	 * second, which is how it recovers without a restart.
+	 *
+	 * However it ends, it ends in `launcherStatus`, which is what `devhub
+	 * --metrics` prints. A launcher that could not be installed is otherwise a
+	 * line in a log nobody has open and a terminal tab that says it a window at
+	 * a time; the whole of "does this DevHub have terminals, and where" belongs
+	 * in one reading.
 	 */
 	private terminalLauncherFor(runtime: Runtime): Promise<TerminalLauncher> {
 		const existing = this.launchers.get(runtime.id);
 		if (existing) return existing;
+		const installed = this.installTerminalLauncher(runtime);
+		this.launchers.set(runtime.id, installed);
+		void installed.then(
+			(launcher) => {
+				this.launcherStatus.set(runtime.id, {
+					machine: runtime.id,
+					installed: true,
+					path: launcher.path,
+					reason: launcher.unreachable,
+				});
+			},
+			(error: unknown) => {
+				this.launcherStatus.set(runtime.id, {
+					machine: runtime.id,
+					installed: false,
+					path: undefined,
+					reason: error instanceof Error ? error.message : String(error),
+				});
+				if (this.launchers.get(runtime.id) === installed) {
+					this.launchers.delete(runtime.id);
+				}
+			},
+		);
+		return installed;
+	}
+
+	/**
+	 * Ask one machine for its launcher.
+	 *
+	 * `async` so that everything here — a user-data directory that is not there
+	 * yet, a bundle the build did not produce — fails the returned promise
+	 * rather than the caller's stack. One failure path is what lets
+	 * `terminalLauncherFor` record every outcome in one place.
+	 */
+	private async installTerminalLauncher(
+		runtime: Runtime,
+	): Promise<TerminalLauncher> {
 		const userDataPath = this.userDataPath;
 		if (userDataPath === undefined) {
 			throw new Error(
 				"a terminal launcher was asked for before the runtimes were started",
 			);
 		}
-		const entryScript = join(
-			APP_ROOT,
-			"out",
-			"main",
-			"terminal",
-			"devhubTerminal.js",
-		);
-		const entryRoot = join(APP_ROOT, "out", "main");
-		const installed = runtime.terminalLauncher({
+		return runtime.terminalLauncher({
 			localLauncherPath: terminalLauncherPath(userDataPath),
 			controlSocketPath: controlSocketPath(userDataPath),
-			entryFiles: terminalEntryClosure(entryRoot, entryScript),
-			entryName: relative(entryRoot, entryScript).split(sep).join("/"),
+			entryText: readTerminalEntryBundle(APP_ROOT),
+			entryName: TERMINAL_ENTRY_BUNDLE,
 			serverDataFolderName:
 				vscodeProduct.serverDataFolderName ?? ".vscode-server",
 			serverCommit: vscodeProduct.commit,
 		});
-		this.launchers.set(runtime.id, installed);
-		installed.catch(() => {
-			if (this.launchers.get(runtime.id) === installed) {
-				this.launchers.delete(runtime.id);
-			}
-		});
-		return installed;
 	}
 
 	/**
@@ -2839,21 +3008,29 @@ export class AppController {
 	 *
 	 * Per window, because the workbench's integrated terminal runs where its pty
 	 * host runs: a window on a host must name the launcher written *there*, and
-	 * naming this Mac's would be a path that machine has never heard of. The
-	 * patched `platform.ts` reads one variable and the renderer's environment is
-	 * the window configuration's `userEnv`, so one value here is one answer per
-	 * window without a second protocol.
+	 * naming this Mac's would be a path that machine has never heard of. It
+	 * travels as a field of the window configuration, which is the channel that
+	 * carries per-window facts — see `loginEnvironment.windowTerminalLauncher`
+	 * for why it is not an environment variable any more.
 	 *
 	 * A machine whose launcher could not be installed is not a reason to refuse
 	 * the window: the person asked for a folder, and a folder they can edit
-	 * without a DevHub terminal is worth more than no folder at all. It is said
-	 * out loud rather than swallowed — in the log here, and in the terminal tab
-	 * over there, because the variable is simply absent and the patch refuses to
-	 * invent a launcher.
+	 * without a DevHub terminal is worth more than no folder at all. But it is
+	 * never silent, and never guessed. Three things happen instead, and they
+	 * are three because they are three different readers: the log gets the
+	 * stack, `devhub --metrics` gets the machine and the reason (through
+	 * `terminalLauncherFor`), and the person gets the app's own alert — because
+	 * a window that opened and quietly has no terminal is exactly the failure
+	 * nobody goes looking for.
+	 *
+	 * What is *not* done is falling back to this Mac's launcher. That was the
+	 * bug: a window told nothing inherited whatever was already around, and an
+	 * ssh window opened `/bin/sh` in silence. Undefined is the answer for a
+	 * machine with none, and the patch refuses to invent one.
 	 */
-	private async windowTerminalEnvironment(
+	private async windowTerminalLauncher(
 		location: WorkspaceLocation | undefined,
-	): Promise<Record<string, string>> {
+	): Promise<string | undefined> {
 		const runtime =
 			location === undefined ? localRuntime() : runtimeFor(location);
 		try {
@@ -2862,14 +3039,26 @@ export class AppController {
 				console.error(
 					`[devhub] terminal launcher on ${runtime.id}: ${launcher.unreachable}`,
 				);
+				this.publishError(
+					withDetail(
+						errorWireAt("terminal_launcher_unavailable"),
+						`${runtime.id}: ${launcher.unreachable}`,
+					),
+				);
 			}
-			return windowTerminalEnvironment(launcher);
+			return windowTerminalLauncher(launcher);
 		} catch (error: unknown) {
 			console.error(
 				`[devhub] terminal launcher on ${runtime.id} could not be installed`,
 				error instanceof Error ? error.stack : error,
 			);
-			return {};
+			this.publishError(
+				withDetail(
+					errorWireAt("terminal_launcher_unavailable"),
+					`${runtime.id}: ${error instanceof Error ? error.message : String(error)}`,
+				),
+			);
+			return windowTerminalLauncher(undefined);
 		}
 	}
 
@@ -2909,11 +3098,19 @@ export class AppController {
 		}
 		const services = await this.services();
 		// Which `devhub-terminal` this window names, decided here because this
-		// is where the window's machine is already known. A local window gets
-		// the launcher `bootstrapShell` wrote before any window existed, which
-		// is the same path `process.env` already carries — so nothing about a
-		// local window changes.
-		const terminalEnvironment = await this.windowTerminalEnvironment(location);
+		// is where the window's machine is already known. This is the *only*
+		// place that decides it: nothing else names one, so a window that is
+		// not told here has none, which is what the patched workbench is
+		// written to say out loud.
+		const launcher = await this.windowTerminalLauncher(location);
+		// Said in the log, every time, because this is the value whose being
+		// wrong is invisible from the outside: a window with another machine's
+		// launcher opens perfectly and only fails when somebody presses Ctrl+`.
+		console.log(
+			`[devhub] open: '${editorKey}' terminal launcher — ${
+				launcher ?? "none on this machine"
+			}`,
+		);
 		// Go through VS Code's own open path, which is what creates a
 		// `CodeWindow` — and therefore, through the shim, a view in the shell.
 		// The same call for both kinds of place: an ssh folder differs only in
@@ -2921,7 +3118,7 @@ export class AppController {
 		const windows = await services.windows().open({
 			context: OpenContext.API,
 			cli: this.cliArgs,
-			userEnv: terminalEnvironment,
+			devhubTerminalLauncher: launcher,
 			urisToOpen:
 				location === undefined ? [] : [{ folderUri: folderUriFor(location) }],
 			forceEmpty: location === undefined,
@@ -3762,6 +3959,8 @@ export class AppController {
 				counters: activityCounters.read(),
 				terminalClients,
 				runtimes: liveRuntimes().map((runtime) => runtime.reading()),
+				terminalLauncher: [...this.launcherStatus.values()],
+				pendingSweeps: this.sessionSweeper?.pending ?? [],
 				roundsLastMinute: (id) => reconcileRounds.lastMinute(id),
 			}),
 			null,
@@ -4212,12 +4411,14 @@ export class AppController {
 		handle(CHANNELS.dispatch, (_event, intent: AppIntentWire) =>
 			this.dispatchFromPage(intent),
 		);
-		handle(CHANNELS.replay, (_event, cursor: number): ReplayWire =>
-			replayWire(
-				this.coordinator.replayFrom(cursor),
-				this.coordinator.readiness,
-				this.repositoryOf,
-			),
+		handle(
+			CHANNELS.replay,
+			(_event, cursor: number): ReplayWire =>
+				replayWire(
+					this.coordinator.replayFrom(cursor),
+					this.coordinator.readiness,
+					this.repositoryOf,
+				),
 		);
 
 		handle(CHANNELS.chooseWorkspaceFolder, () => this.pickFolder());
@@ -4689,7 +4890,9 @@ export async function createAppController(
 		// profile is passed in at all.
 		tmux: new ReleaseTmuxDelivery({
 			version: tmuxProduct.tmuxVersion ?? "",
-			directory: `${vscodeProduct.serverDataFolderName ?? ".vscode-server"}/tmux`,
+			directory: tmuxInstallDirectory(
+				vscodeProduct.serverDataFolderName ?? ".vscode-server",
+			),
 			urlTemplate: tmuxProduct.tmuxDownloadUrlTemplate ?? "",
 			sha256: tmuxProduct.tmuxDownloadSha256 ?? {},
 			cacheDirectory: join(userDataPath, "tmux"),

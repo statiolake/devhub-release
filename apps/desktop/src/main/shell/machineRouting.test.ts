@@ -30,9 +30,9 @@ import { agents } from "./adapters.js";
 import { wireAgents } from "./agentWiring.js";
 import { LOCAL_CADENCE } from "../runtime/local.js";
 import { TerminalRuntimes } from "./terminalRuntimes.js";
-import { windowTerminalEnvironment } from "./loginEnvironment.js";
+import { windowTerminalLauncher } from "./loginEnvironment.js";
 import { TerminalSurfaces } from "../terminal/surfaces.js";
-import { workspaceTarget } from "../terminal/ports.js";
+import { portFailure, workspaceTarget } from "../terminal/ports.js";
 import type { AttachmentManager } from "../terminal/attachments.js";
 import type { TmuxTerminalRuntime } from "../terminal/tmux.js";
 import type { Pty, PtyLaunch } from "../terminal/pty.js";
@@ -98,6 +98,10 @@ class FakeMachine implements Runtime {
 	 * asked to run starts with the word `tmux`, so "which machine was asked" is
 	 * a question the recorded requests answer on their own.
 	 */
+	userTmuxConfig(): Promise<string> {
+		return Promise.resolve("/dev/null");
+	}
+
 	tmuxProgram(): Promise<TmuxProgram> {
 		return Promise.resolve({
 			kind: "resolved" as const,
@@ -154,6 +158,9 @@ class FakeMachine implements Runtime {
 			medianRoundTripMs: 0,
 			reconcileIntervalMs: this.cadence.reconcileIntervalMs,
 			execsLastMinute: this.execs.length,
+			muxSessionsHeld: 0,
+			muxSessionsWaiting: 0,
+			muxFallbacks: 0,
 			loginEnvironmentNames: [],
 			lastFailure: undefined,
 		};
@@ -178,6 +185,7 @@ function machines(): {
 			config: undefined,
 			environment: { PATH: "/usr/bin:/bin" },
 			effectiveSocketName: "devhub",
+			userTmuxConfigPath: "/home/here/.config/devhub/tmux.conf",
 		}),
 	};
 }
@@ -310,37 +318,50 @@ describe("the Agent pane's PTY", () => {
 });
 
 describe("what a window is told its terminal is", () => {
+	const spec: TerminalLauncherSpec = {
+		localLauncherPath: "/here/devhub-terminal",
+		controlSocketPath: "/here/control.sock",
+		entryText: "export const nothing = 1;\n",
+		entryName: "devhub-terminal.bundle.js",
+		serverDataFolderName: ".devhub-server",
+		serverCommit: "abc123",
+	};
+
 	it("names the launcher of the machine that window is on", async () => {
 		const { a, b } = machines();
-		const spec: TerminalLauncherSpec = {
-			localLauncherPath: "/here/devhub-terminal",
-			controlSocketPath: "/here/control.sock",
-			entryFiles: new Map(),
-			entryName: "terminal/devhubTerminal.js",
-			serverDataFolderName: ".devhub-server",
-			serverCommit: "abc123",
-		};
-		expect(windowTerminalEnvironment(await a.terminalLauncher(spec))).toEqual({
-			DEVHUB_TERMINAL: "/home/here/.devhub/devhub-terminal",
-		});
+		expect(windowTerminalLauncher(await a.terminalLauncher(spec))).toBe(
+			"/home/here/.devhub/devhub-terminal",
+		);
 		// A window on a host names a path on that host. This Mac's launcher is
 		// a file that machine has never heard of, and naming it would give the
 		// workbench there a terminal profile that cannot start.
-		expect(windowTerminalEnvironment(await b.terminalLauncher(spec))).toEqual({
-			DEVHUB_TERMINAL: "/home/there/.devhub/devhub-terminal",
-		});
+		expect(windowTerminalLauncher(await b.terminalLauncher(spec))).toBe(
+			"/home/there/.devhub/devhub-terminal",
+		);
 	});
 
-	it("says nothing at all when the launcher cannot reach DevHub", () => {
-		// Absent rather than wrong: the patched workbench refuses to invent a
-		// launcher, so the terminal tab over there says why, which is the same
-		// sentence in the place the person is looking.
+	it("says 'none' when the launcher cannot reach DevHub", () => {
 		expect(
-			windowTerminalEnvironment({
+			windowTerminalLauncher({
 				path: "/home/there/.devhub/devhub-terminal",
 				unreachable: "the control socket could not be forwarded",
 			}),
-		).toEqual({});
+		).toBeUndefined();
+	});
+
+	it("never lets one machine's launcher be the answer for another", async () => {
+		// The whole point, as one assertion: two machines, two launchers, and
+		// no way for the second window to end up holding the first's path —
+		// including when the second machine has none.
+		const { a, b } = machines();
+		const [here, there] = await Promise.all([
+			a.terminalLauncher(spec),
+			b.terminalLauncher(spec),
+		]);
+		expect(windowTerminalLauncher(here)).toBe(here.path);
+		expect(
+			windowTerminalLauncher({ ...there, unreachable: "no route to host" }),
+		).toBeUndefined();
 	});
 });
 
@@ -376,13 +397,51 @@ describe("an adapter for a machine with no tmux", () => {
 			config: undefined,
 			environment: { PATH: "/usr/bin" },
 			effectiveSocketName: "devhub",
+			userTmuxConfigPath: "/home/here/.config/devhub/tmux.conf",
 		});
 		const adapter = await runtimes.for(b);
 		// Not a new predicate: the sentence `RuntimeExecutable.unavailable`
 		// already carried, with the host in it. Only terminals and Agents
 		// refuse — git and worktrees on that host are unaffected.
 		expect(adapter.adapterAvailable).toBe(false);
+		// And the sentence is *kept*, not reduced to the boolean. A close
+		// confirmation for a Workspace on this host used to draw three rows
+		// saying "Could not verify terminal state", which names neither the
+		// host nor what went wrong; the reason is what turns that back into a
+		// fact somebody can act on.
+		expect(adapter.unavailableReason).toBe(
+			"DevHub could not put a tmux on build.example.com: no route to host",
+		);
 		missing.mockRestore();
+	});
+});
+
+describe("what a close confirmation is told about a Workspace's terminals", () => {
+	it("is asked of that Workspace's machine, and says which machine when it cannot answer", async () => {
+		const { a, b, runtimes } = machines();
+		const here = await runtimes.for(a);
+		const there = await runtimes.for(b);
+		const inspection = await there.inspect(
+			workspaceTarget(
+				"ssh:build.example.com",
+				"00000000-0000-4000-8000-0000000000w1",
+				"/srv/api",
+			),
+		);
+		// The fake refuses every tmux command, so this is the fail-closed path:
+		// unknown, never clean. What is asserted is the part that was missing —
+		// that the sentence names the machine that did not answer.
+		expect(inspection.process.kind).toBe("unknown");
+		const reason =
+			inspection.process.kind === "unknown"
+				? inspection.process.reason
+				: undefined;
+		expect(reason).toContain("build.example.com");
+		// Only that machine was asked. A Workspace on the host must not be
+		// answered for by the tmux on this Mac.
+		expect(b.execs.length).toBeGreaterThan(0);
+		expect(a.execs).toHaveLength(0);
+		expect(here.machine).toBe("local");
 	});
 });
 
@@ -474,5 +533,55 @@ describe("a reconcile round is about one machine's Agents", () => {
 		const there = await adapter.reconcile("ssh:build.example.com");
 		expect(there.observations.map((one) => one.agentId)).toEqual([THERE]);
 		expect(there.exited).toEqual([]);
+	});
+});
+
+/**
+ * What a refused launch is called on the way out.
+ *
+ * The row a New Agent failed on read "the agent runtime is unavailable" for
+ * every launch that ever failed — the adapter flattened whatever the port had
+ * said into one diagnostic nothing read, and the wire had nothing left to work
+ * from. The port's own word has to reach the caller.
+ */
+describe("a launch the Agent port refuses", () => {
+	it("says what the port called it, not that the runtime is missing", async () => {
+		// The Workspace on the host: the launch that failed live was one of
+		// these, and the machine is what made it different.
+		const WORKSPACE = workspaceId("00000000-0000-4000-8000-0000000000c2");
+		const model = twoMachineModel(
+			"00000000-0000-4000-8000-00000000000a",
+			"00000000-0000-4000-8000-00000000000b",
+		);
+		wireAgents({
+			runtimeFor: () =>
+				Promise.resolve({
+					launchAgent: () => Promise.reject(portFailure("conflict")),
+				} as unknown as TmuxTerminalRuntime),
+			model: () => model.model,
+			machineOf: (workspaceId) => model.machineOf(workspaceId),
+		});
+		const adapter = agents();
+		if (!adapter) throw new Error("the Agent adapter was not registered");
+
+		const result = await adapter.launch(
+			WORKSPACE,
+			agentId("550e8400-e29b-41d4-a716-4466554400a0"),
+			{
+				id: agentProfileId("shell"),
+				kind: "shell",
+				label: "Shell",
+				command: "/bin/sh",
+				args: [],
+				env: new Map(),
+			} as unknown as AgentProfile,
+			"/srv/api",
+		);
+
+		expect(result).toEqual({
+			kind: "failed",
+			code: "tmux_session_conflict",
+			detail: "terminal runtime conflict",
+		});
 	});
 });

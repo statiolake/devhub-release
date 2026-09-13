@@ -7,10 +7,10 @@ system, extensions, language servers — runs over there.
 DevHub does this the way VSCodium does, with two pieces that have never met
 before they are asked to talk to each other.
 
-* **Open Remote - SSH**, `jeanp413.open-remote-ssh`, vendored as a built-in
+- **Open Remote - SSH**, `jeanp413.open-remote-ssh`, vendored as a built-in
   from Open VSX. It is what resolves `ssh-remote://<host>` authorities. See
   `extensions/vendor/README.md`.
-* **The remote extension host**, or REH — VS Code's own server, built from the
+- **The remote extension host**, or REH — VS Code's own server, built from the
   same VS Code commit DevHub's client is built from and published on this
   repository's releases. That is `scripts/build_reh.py` and the `reh-*` jobs in
   `.github/workflows/nightly.yml`.
@@ -18,18 +18,18 @@ before they are asked to talk to each other.
 ## What happens when you open a host
 
 1. The extension SSHes in and runs a shell script it generates from
-   `src/scripts/server-setup.sh` in its own source.
+   `src/scripts/server-setup.sh` in its own source, piped into `sh -l`.
 2. That script reads five things out of DevHub's `product.json` — the client's,
    over the SSH connection's near end — and uses them to work out what to
    fetch and where to put it:
 
-   | key | value | what the remote does with it |
-   | --- | --- | --- |
-   | `serverDownloadUrlTemplate` | see below | the URL, after substitution |
-   | `commit` | the VS Code submodule's HEAD | names the install directory, and is checked against the server's own |
-   | `version` | `1.136.1` | substituted as `${version}`, if the template asks |
-   | `serverApplicationName` | `devhub-server` | the script it runs: `bin/devhub-server` |
-   | `serverDataFolderName` | `.devhub-server` | `$HOME/.devhub-server` on the remote |
+   | key                         | value                        | what the remote does with it                                         |
+   | --------------------------- | ---------------------------- | -------------------------------------------------------------------- |
+   | `serverDownloadUrlTemplate` | see below                    | the URL, after substitution                                          |
+   | `commit`                    | the VS Code submodule's HEAD | names the install directory, and is checked against the server's own |
+   | `version`                   | `1.136.1`                    | substituted as `${version}`, if the template asks                    |
+   | `serverApplicationName`     | `devhub-server`              | the script it runs: `bin/devhub-server`                              |
+   | `serverDataFolderName`      | `.devhub-server`             | `$HOME/.devhub-server` on the remote                                 |
 
 3. It downloads the tarball, unpacks it with `tar --strip-components 1` into
    `$HOME/.devhub-server/bin/<commit>/`, and starts
@@ -41,6 +41,34 @@ The server then checks the connecting client's commit against its own and
 refuses if they differ. That is the extension's default,
 `remote.SSH.serverValidation: strict`, and it is the reason everything below is
 keyed on a commit rather than on a version or a date.
+
+## Everything DevHub sends a host is POSIX `sh`
+
+Upstream's extension writes that install script in bash and pipes it into
+`bash -l`. A host without bash — a NAS whose `/bin/sh` is BusyBox, with no bash
+anywhere on it — answered `sh: bash: not found`, and because the
+script never ran, not one of the result markers it prints was in the output:
+all the extension could say was `Failed parsing install script output`.
+
+So DevHub's copy of the script is POSIX `sh`, and DevHub's copy of the
+extension pipes it into `sh -l`. The port is
+`extensions/vendor/patches/open-remote-ssh/0001-posix-server-setup.patch`, and
+what it changes is only how things are said, never what is said: the lines
+`parseServerInstallOutput` greps for and the `%%…%%` placeholders
+`compileTemplate` fills are byte-identical, and
+`scripts/patch_vendored_extensions_test.py` asserts each of them.
+
+The login shell is deliberate. The script itself only needs the ordinary
+`/bin`, but the extension host it starts inherits that environment, so a remote
+terminal's `PATH` is whatever the login shell set — on the NAS above, that is
+what puts `/usr/local/bin/git` within reach. `-l` is accepted by bash, dash, ksh and
+BusyBox ash alike.
+
+Two portability fixes travel with it, for the same reason: `ps -p` is not a
+BusyBox option, so the "is the server already running" check now scans the
+whole table the way upstream's own fallback did — before, every resolve started
+another extension host — and `sleep 0.5` is asked for once and dropped to a
+whole second where the shell refuses it.
 
 ## The URL
 
@@ -91,7 +119,15 @@ an entry in `product.json`'s `builtInExtensions`, so the product edit the script
 already makes cannot reach it; there is no flag or environment variable for it;
 and leaving it uncompiled does not work either, because the last step of every
 REH package task walks into the output looking for its SDK and throws when it
-is not there. Two small packages stay — `@github/copilot` (12 KB) and
+is not there. That step is also the reason the script stages the SDK into
+`.build` itself before packaging: the compile that is supposed to put it there
+did on linux-x64 and did not on linux-arm64, and the only symptom was a missing
+directory in the output tree twenty-five minutes in. What it stages is _files_,
+not a directory — `gulp.dest` recreates the directory entries its source glob
+yielded, so an SDK subtree whose files were all filtered out (or that npm left
+as a symlink into `@github/copilot-<os>-<arch>`, which a glob that does not
+follow symlinks walks past) reaches `.build` as an empty shell that satisfies
+every existence check and carries nothing into the server tree. Two small packages stay — `@github/copilot` (12 KB) and
 `@github/copilot-sdk` (736 KB) — because `server-main.js` reads their versions
 at startup. The build runs `bin/devhub-server --version` afterwards whenever the
 target is one the building machine can execute, so a deletion that broke
@@ -103,6 +139,18 @@ addons — node-pty, `@parcel/watcher`, kerberos, `@vscode/spdlog` — and the
 package task ships them as npm installed them, for the machine that did the
 installing. Cross-building produces a tarball that unpacks, starts, and then
 fails to open a terminal.
+
+**One architecture at a time.** Each target is a job of its own and the release
+is cut from whichever of them succeeded: a leg that fails stays red in the run,
+and the other leg's tarball is still published. So a release can exist with
+`linux-x64` in it and no `linux-arm64`. That is deliberate — the alternative
+withholds a server that built fine from everyone on the architecture that was
+never broken. What a host on the missing architecture sees is a 404 on the URL
+above, with the `<os>-<arch>` in the filename: `server-setup.sh` reports
+`Error downloading server from <url>`, so the name of the missing asset is in
+the message rather than left to be guessed at. The fix is to
+make the red leg green and rerun the workflow with `force_reh`; the release is
+named after the VS Code commit and is added to, not replaced.
 
 `darwin-arm64` is not published yet, for the same reason and one more: it would
 have to be built on the macOS job, which already runs for two hours against a
@@ -248,7 +296,7 @@ binary `file` does not call statically linked.
 
 ### Terminfo travels with it
 
-A static ncurses has the terminfo code compiled in and no terminfo *database* —
+A static ncurses has the terminfo code compiled in and no terminfo _database_ —
 that is a directory read at runtime, and a bare host may have none. So the
 tarball carries one: eleven names (`xterm-256color`, `screen-256color`,
 `tmux-256color`, `linux`, `vt100` and friends, plus the aliases `tic` writes
@@ -310,9 +358,15 @@ gets it installed by hand, above.
 
 ## Where to look when it does not connect
 
-The extension logs the whole install script and its output to **Output → Remote
-- SSH**. Everything the remote decided is in there: the URL it built, whether
-the download succeeded, and the server's own log path
+The alert over the workspace says why, not only which host: DevHub's copy of
+the extension carries the last line the remote wrote to stderr into the
+dialog's detail, so `sh: bash: not found` is on screen rather than three clicks
+away. That alert belongs to the workspace, and closing the workspace takes it
+with it.
+
+For everything else, the extension logs the whole install script and its output
+to **Output → Remote - SSH**. Everything the remote decided is in there: the
+URL it built, whether the download succeeded, and the server's own log path
 (`~/.devhub-server/.<commit>.log`) if it started and then failed.
 
 ## The integrated terminal of a remote window
@@ -327,18 +381,18 @@ process it starts can reach neither DevHub's launcher nor DevHub's socket.
 
 Nothing about the protocol changes. What changes is where its two ends are.
 
-* **The launcher is written on the host**, by DevHub, over the connection that
+- **The launcher is written on the host**, by DevHub, over the connection that
   is already open: `Runtime.terminalLauncher` puts the compiled asking program
   under `~/.devhub/terminal/js/` and the generated script at
   `~/.devhub/terminal/devhub-terminal-<tag>`. The script is the same text as
   the local one, with the host's own paths in it. The `<tag>` is a digest of
   DevHub's control-socket path, so two DevHub profiles on one Mac reaching one
   host do not adopt each other's files.
-* **It runs on the REH's own Node**, `~/.devhub-server/bin/<commit>/node` — the
+- **It runs on the REH's own Node**, `~/.devhub-server/bin/<commit>/node` — the
   Node the connection installed, at the commit the client states. A
   `command -v node` would find whatever the login shell's PATH happened to
   have, which is a different Node on every host and none at all on some.
-* **DevHub's control socket is reverse-forwarded onto the host**:
+- **DevHub's control socket is reverse-forwarded onto the host**:
   `ssh -O forward -R ~/.devhub/terminal/control-<tag>.sock:<local socket>`,
   added to the ControlMaster that is already up. This is the primary mechanism
   and not a fallback, because it is what lets the launcher, the request and the
@@ -347,7 +401,7 @@ Nothing about the protocol changes. What changes is where its two ends are.
   `StreamLocalBindUnlink yes`, which is the host's business — and then checks
   with one `test -S` that something is actually bound, because `-O forward` can
   report success and leave nothing there.
-* **The request says which machine it came from.** `terminal-profile` carries a
+- **The request says which machine it came from.** `terminal-profile` carries a
   `machine` field, the `RuntimeId` (`local`, or `ssh:<host>`), baked into the
   launcher as `DEVHUB_TERMINAL_MACHINE`. Without it two hosts with the same
   `/srv/app` are one root to the matcher, and the session it answers with is on
@@ -364,23 +418,49 @@ of the window and wrong for the rest.
 
 ### How the window learns its launcher
 
-The patched `TerminalProfileService` reads `DEVHUB_TERMINAL` from the
-renderer's environment, and a renderer's environment is per window:
-`preload.ts` does `Object.assign(process.env, configuration.userEnv)` before
-the workbench modules are imported, and `userEnv` is
-`{ ...initialUserEnv, ...options.userEnv }` from the `IWindowsMainService.open`
-call. So DevHub passes `userEnv: { DEVHUB_TERMINAL: <that machine's launcher> }`
-when it opens the window (`appController.openEditorView`), and
-`patches/vscode/0003-…` needs no change at all — which is why it has none. A
-local window is passed the launcher `bootstrapShell` wrote before any window
-existed, which is the same value `process.env` already carried, so nothing
-about a local window changed.
+The launcher is a **field of the window configuration**:
+`INativeWindowConfiguration.devhubTerminalLauncher`, set per window by
+`appController.openEditorView` through `IWindowsMainService.open`, threaded
+through `windowsMainService` exactly where `userEnv` is threaded, and read by
+the patched `platform.ts` from `window.vscode.context.configuration()`. The
+renderer awaits `resolveConfiguration()` before it imports the workbench
+(`workbench.ts`, `load`), so the value exists before `platform.ts` is
+evaluated, which is what lets `TerminalProfileService` answer it synchronously
+in its constructor.
 
-A machine whose launcher could not be installed contributes no variable rather
-than a path that would not work. That is not a silence: the absent variable is
-exactly what makes the patched profile service refuse to invent a terminal, the
-reason is on DevHub's log, and the launcher run over there says the same thing
-in the terminal tab.
+**It used to be an environment variable, and it never arrived.** `preload.ts`
+does `Object.assign(process.env, configuration.userEnv)`, which reads like the
+window's environment getting `userEnv` merged into it — but the `process` a
+sandboxed renderer's preload sees materialises `env` from a snapshot, so that
+assignment lands on a copy nothing reads back. Measured on a packaged run:
+`configuration.userEnv.DEVHUB_TERMINAL` held the right per-machine path in both
+windows and `vscode.process.env.DEVHUB_TERMINAL` was `null` in both, so every
+integrated terminal fell back to a bare shell. Nothing upstream notices,
+because nothing upstream reads `userEnv` back out of the renderer's
+environment.
+
+There is therefore **one channel**, and `DEVHUB_TERMINAL` no longer exists:
+`bootstrapShell` does not export it, `loginEnvironment` does not compose it,
+and a window that was not told has no launcher. Undefined is safe as the "this
+machine has none" answer in a way an absent environment variable was not — a
+configuration field nobody set cannot have been answered by something the
+process inherited, so there is no path for one machine's launcher to become
+another's. The patched profile service refuses to invent one, the reason is on
+DevHub's log and in `devhub --metrics`, and the person gets the app's own
+alert.
+
+**A task is not a terminal.** The launcher is what a *person* opens — one tmux
+session, kept, with its history. A task, a debug console and anything else the
+automation path resolves is throwaway: it is created to run one command, it is
+read once, and it is thrown away, so joining a tmux session a person is working
+in is the wrong answer to every part of that. `terminalProfileResolverService`
+therefore skips the DevHub default when `allowAutomationShell` is set and falls
+through to the OS default shell — the plain `/bin/zsh -l -c …` VS Code would
+have run before DevHub. A `terminal.integrated.automationProfile.<os>` the
+person configured still wins; it is answered before this ever comes up. The
+interactive default is untouched, which is the whole of the rule: one pty host
+in one window runs `tmux attach-session` for the terminal you opened and a bare
+login shell for the task that just started.
 
 ### Agents and terminals on the host
 
@@ -393,32 +473,32 @@ machine (`RuntimeId`), so two hosts with the same `/srv/api` are two sessions
 and every consumer takes its adapter from the target rather than from whichever
 one it is holding.
 
-* **`$HOME`, `tmux` and the shell are resolved on the machine**, by
+- **`$HOME`, `tmux` and the shell are resolved on the machine**, by
   `Runtime.home` and `Runtime.resolveProgram`. A host with no `tmux` makes that
   machine's adapter unavailable, with the sentence naming what was looked for
   and where — git, worktrees and the Issue and pull-request rows on that host
   are unaffected, because none of them needs tmux.
-* **The bootstrap config is written on the machine**, exclusively-created
+- **The bootstrap config is written on the machine**, exclusively-created
   through `Runtime.writeNewTextFile` (`open(…, "wx")` here, `set -C` there) in
   that machine's `~/.devhub/tmp`. A `-f` path is only meaningful on the machine
   tmux is starting on.
-* **One reconcile loop per machine**, at that machine's cadence, and
+- **One reconcile loop per machine**, at that machine's cadence, and
   `reconcile_agents` carries the machine it is about. A round is one question
   to one tmux server: its session list is complete for that server and says
   nothing about any other, so a round scoped to two machines would report the
   other machine's Agents as ended. The coordinator keeps one in-flight
-  reconcile *per scope* — one machine's Agents, or one Agent — so two machines'
+  reconcile _per scope_ — one machine's Agents, or one Agent — so two machines'
   overlapping rounds do not invalidate each other.
-* **An Agent launches, is typed into and is read on its Workspace's machine.**
+- **An Agent launches, is typed into and is read on its Workspace's machine.**
   Its command is resolved there (`Runtime.resolveProgram`), its session is
   created on that machine's tmux, and `send-keys` and `capture-pane` go the
   same way. A failure is the Agent's, reported on its row.
-* **At startup**, the Agents restored from the state file reconcile on their own
+- **At startup**, the Agents restored from the state file reconcile on their own
   machines, and the stray-session sweep runs once per machine that has a
   Workspace on it. A host that is unreachable then is not fatal and adds no
   state: its Workspaces come up with the runtime failure that names the host,
   and the next successful round is when they recover.
-* **A machine no Workspace is on any more is let go of** — its tmux adapter, its
+- **A machine no Workspace is on any more is let go of** — its tmux adapter, its
   launcher installation and its ssh connection together. The sessions over
   there are untouched; reopening a Workspace on that host finds them again by
   their markers, which is what a restart does too.
@@ -441,13 +521,13 @@ been. In order, against a host with a DevHub server already installed:
    `devhub --version` prints.
 3. `ls -l ~/.devhub/terminal/control-*.sock` is a socket, and
    `printf '{"kind":"terminal-profile","machine":"ssh:<host>","root":null}\n' |
-   nc -U ~/.devhub/terminal/control-<tag>.sock` answers a line of JSON. If it
+nc -U ~/.devhub/terminal/control-<tag>.sock` answers a line of JSON. If it
    answers nothing, the forward is the thing that failed; check whether the
    host's sshd left a stale socket, and whether `AllowStreamLocalForwarding` is
    on (some hardened sshd configurations turn it off, and that is a refusal
    DevHub cannot work around).
 4. Opening a terminal in the remote window attaches to a tmux session on the
-   *host* (`tmux -L devhub list-sessions` there shows it, and `ps` on the Mac
+   _host_ (`tmux -L devhub list-sessions` there shows it, and `ps` on the Mac
    shows no new tmux).
 5. Closing the terminal tab leaves the session running and closes the client;
    reopening reattaches to the same session with its scrollback.
@@ -461,7 +541,7 @@ been. In order, against a host with a DevHub server already installed:
    to it arrives in its pane.
 9. `devhub --metrics` names the host with a connected runtime, a median round
    trip and the reconcile interval derived from it. A LAN host should settle at
-   the 500 ms floor; a slow one should be visibly slower and should *not* make
+   the 500 ms floor; a slow one should be visibly slower and should _not_ make
    the local Agents slower.
 10. Stopping the host mid-session: the Workspaces on it show the runtime
     failure naming the host, the local Workspaces are unaffected, and bringing
@@ -469,3 +549,200 @@ been. In order, against a host with a DevHub server already installed:
 11. A host with no `tmux`: git, the branch and the Issue row still work, and
     only the terminal and the Agent refuse, with the sentence naming `tmux` and
     the host.
+
+## Clipboard
+
+Copying in tmux's copy-mode — on the host as much as on the Mac — reaches the
+Mac's clipboard through **OSC 52**, `ESC ] 52 ; c ; <base64> BEL`. It is the
+only route there is over SSH: the host has no `pbcopy`, and DevHub's pane is
+reading a byte stream, not a shared selection. DevHub's terminal answers the
+sequence the way VS Code's integrated terminal and Ghostty do — it puts the
+text on the clipboard. It answers a _query_ (`ESC ] 52 ; c ; ? BEL`) with
+nothing at all: that one asks the terminal to send the clipboard's contents
+back down the stream, to a program that over SSH is running on somebody else's
+machine.
+
+Two things have to be true on the tmux side, and both already are:
+
+- `set-clipboard` must be `on`. It is a server option, and tmux's own default
+  is `external`, which only forwards a sequence a program inside a pane wrote —
+  copy-mode's own copy is not forwarded. So this line is needed:
+
+  ```tmux
+  set -s set-clipboard on
+  ```
+
+- the terminfo entry for the _outer_ terminal's `TERM` must carry the extended
+  capability `Ms`, or tmux will not emit OSC 52 whatever `set-clipboard` says.
+  DevHub attaches with `TERM=xterm-256color` (`main/terminal/pty.ts`, and the
+  `export TERM` in the ssh launcher). macOS's own `xterm-256color` has
+  `Ms=\E]52;%p1%s;%p2%s\007`, and so does the copy in the tmux tarball: the
+  entries are taken out of ncurses 6.6 with `infocmp -x` and compiled with
+  `tic -x`, and both flags are what keeps a user-defined capability like `Ms`
+  from being dropped on the way (`scripts/build_tmux.py`). Checked in ncurses
+  6.6, `Ms` is present on `xterm`, `xterm-256color`, `tmux` and
+  `tmux-256color`, and absent from `screen` and `screen-256color`. Only the
+  outer `TERM` — the one the tmux _client_ was started with — decides this, so
+  that absence matters only to a tmux nested inside another one, whose outer
+  terminal is a tmux pane; give such a pane `set -g default-terminal
+"tmux-256color"` and the inner one can copy too.
+
+What a copy-mode binding should then be depends on the host. `pbcopy` exists
+only on a Mac, so a binding that pipes to it copies nothing on a Linux host and
+says nothing about it. Piping to tmux itself works everywhere, because tmux
+≥ 3.2 writes a buffer loaded with `-w` out to the clipboard as OSC 52:
+
+```tmux
+bind -T copy-mode-vi y send -X copy-pipe-and-cancel "tmux load-buffer -w -"
+```
+
+These three lines belong in the `tmux.conf` DevHub's own tmux server reads —
+the one in DevHub's config directory, beside `settings.toml`, not
+`~/.tmux.conf`, which belongs to the tmux you run yourself. DevHub does not
+write it, and sets no `set-clipboard` of its own, so until that line is there
+tmux stays on its default of `external` and copy-mode copies nothing.
+
+## What DevHub does on a host, from the app's side
+
+Three things the app itself decides, all of them the same on every host and
+none of them configurable per machine.
+
+### One tmux config, and DevHub owns where it is
+
+```
+~/.config/devhub/tmux.conf          the default profile
+~/.config/devhub-dev/tmux.conf      DEVHUB_PROFILE=dev
+```
+
+Beside `settings.toml`, profile-aware with it, and the only user config DevHub
+sources. `~/.tmux.conf` and `~/.config/tmux/tmux.conf` are **not** read. They
+are the config of the tmux a person runs themselves, and DevHub's server is not
+that tmux: it has DevHub's own session names, DevHub's own markers and a status
+line DevHub decided about. Sourcing a config written for one server into the
+other is how a `new-session` in somebody's config ends up creating a session
+DevHub then refuses to adopt.
+
+Move yours there, or symlink it:
+
+```sh
+ln -s ~/.tmux.conf ~/.config/devhub/tmux.conf
+```
+
+There need not be one. A profile with no `tmux.conf` starts tmux with DevHub's
+settings alone, which is the ordinary case; the log says so once per machine so
+that a file put in the wrong place is findable.
+
+For a host, the same file is **copied to the host on every connection** —
+`~/.devhub-server/tmux/tmux.conf`, beside the tmux it configures — and sourced
+from there. On every connection rather than when it changes, because a rule for
+when a copy has gone stale is a rule that is wrong the first time somebody edits
+their config and reconnects to find nothing changed. Delete the file here and
+the copy over there goes with it.
+
+### Commands run in the environment you log in to
+
+`ssh host -- cmd` does not give a command the environment a login gives. sshd
+runs a non-login, non-interactive shell: `~/.profile` has not run, and `PATH` is
+sshd's default with nothing a person added to theirs. On a Synology that is the
+difference between
+
+```
+/sbin:/usr/sbin:/bin:/usr/bin:/usr/builtin/sbin:/usr/builtin/bin:/usr/local/sbin:/usr/local/bin
+```
+
+and the same list with `~/go/bin`, `~/.local/bin` and `/opt/bin` in front of it,
+which is where anything installed without root ends up.
+
+So DevHub reads the login environment once per host and puts it on every command
+it runs there. Three attempts, in the order that trusts your own setup first:
+
+1. `$SHELL -lc 'env -0'`
+2. `/bin/sh -lc 'env -0'`
+3. `/bin/sh -lc 'env'` — for an `env` with no `-0`, busybox's among them. A
+   value with a newline in it cannot be told from two variables in this listing,
+   so a line that is not `NAME=…` is read as the rest of the value before it.
+
+The first that answers with a `PATH` wins. A host where none of them does is
+refused by name: DevHub will not run commands on a machine it could not find out
+where the programs are on.
+
+What is _not_ carried across is the part of a login that described the login —
+`SSH_TTY`, `SSH_CONNECTION`, `SSH_AUTH_SOCK`, `PWD`, `SHLVL`, `TERM`, `TMUX` —
+because each is set correctly by whatever opens the next channel, and a stale one
+tells a program it is attached to a terminal that closed. `devhub --metrics`
+lists the variable **names** DevHub carries and never their values.
+
+`runtimes.git` and `runtimes.shell` are resolved with `command -v` under that
+environment, so what the Settings window shows for a host is an absolute path on
+the host. A name that is not found names the host's own search directories, in
+the host's own order.
+
+### Everything DevHub composes for a host is POSIX `sh`
+
+There is no bash on a Synology, and no guarantee of one anywhere. Every script
+`main/runtime/ssh.ts` composes is `sh`: `case`, `[ ]`, `printf`, `command -v`,
+`set -C` for an exclusive create, `cd -P && pwd -P` for a realpath. The tmux
+unpack is the same rule — a staging directory and a `mv`, not
+`tar --strip-components`, which GNU tar and bsdtar have and POSIX does not
+require.
+
+## What a machine gets, and what stays here
+
+Three things a host is given, one thing it is not, and one thing it must be
+told about itself. Each of these was a live failure before it was a rule.
+
+### The asking program is one file
+
+`devhub-terminal` runs a compiled program that asks DevHub for an argv, and
+that program is **one self-contained file**:
+`out/main/terminal/devhub-terminal.bundle.js`, produced by the `build:terminal`
+step of `pnpm --filter @devhub/desktop build` (esbuild, `platform: node`,
+nothing external but `node:*`). `Runtime.terminalLauncher` is given its text
+and writes exactly that file, plus a `package.json` saying `{"type":"module"}`
+so Node reads it as an ES module, plus the launcher script.
+
+It used to be a *closure*: the compiled entry and every compiled file it
+imported, discovered by reading each `.js` as text and following the relative
+specifiers. A text scan cannot tell an `import` from the word in a doc comment,
+and `launcher.ts` documents its own matcher — so the packaged app refused to
+ship the program at all, on this Mac and on every host, and said so once per
+window in a log. One file has no graph to walk.
+
+### Whether it got there is in `devhub --metrics`
+
+    "terminalLauncher": [
+      { "machine": "local", "installed": true,
+        "path": "…/devhub/devhub-terminal", "reason": null },
+      { "machine": "ssh:build.example.com", "installed": false,
+        "path": null, "reason": "…" }
+    ]
+
+One entry per machine a window has been opened on; absent means nothing has
+asked for that machine yet, which is a different answer from failed. With
+`installed: true` a `reason` is the launcher being there but unable to reach
+DevHub's control socket. A window is never refused for this — a folder somebody
+can edit is worth more than no folder — so this reading, and not the window, is
+where "does this DevHub have terminals, and where" is answered.
+
+### A Workspace's root is canonical on its own machine
+
+`resolve_workspace_path` carries the whole requested location and is answered
+on the machine it names: `~` is that machine's home, `realpath` is its
+`realpath`, and the folder is stat'ed there. An ssh place used to skip
+resolution altogether and become a Workspace with the path as typed. On a NAS
+whose `$HOME` is `/home/<user>` and canonically `/volume1/home/<user>`, that
+root is not the folder's own name over there, and DevHub's rule that a root
+which canonicalises elsewhere is a different directory refused **every** tmux
+session it tried to create on the host — every Agent and every workspace
+terminal — as a conflict, on a host where nothing was in conflict.
+
+### Scratch stays here
+
+Scratch is the *app's* terminal, not a folder's, and the app runs on this Mac.
+A host's tmux gets workspace sessions and Agent sessions and nothing else. The
+bootstrap config still has to create some session — a tmux server with none
+exits — so on a machine that is not this one that anchor is retired as soon as
+the session replacing it exists, and only when its whole marker tuple proves it
+is DevHub's own. A workbench terminal on a host, started in a directory no
+Workspace there contains, is refused in words rather than given a Scratch that
+does not belong to that machine.

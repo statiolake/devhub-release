@@ -94,6 +94,43 @@ export interface MetricsReport {
 	 * counter, and "why is this slow" would otherwise need a packet capture.
 	 */
 	readonly runtimes: readonly RuntimeCostReading[];
+	/**
+	 * Whether each machine has a DevHub terminal launcher on it, and where.
+	 *
+	 * A machine whose launcher could not be installed still gets its windows —
+	 * a folder somebody can edit is worth more than no folder — so the only
+	 * places that failure showed were one line in a log and one sentence in a
+	 * terminal tab, per window. "This DevHub has no terminals, and here is the
+	 * sentence saying why" is a fact about DevHub, and this is where facts
+	 * about DevHub are read.
+	 *
+	 * One entry per machine a window has been opened on; a machine nothing has
+	 * asked for is simply absent, which is a different answer from failed.
+	 */
+	readonly terminalLauncher: readonly TerminalLauncherStatus[];
+	/**
+	 * Machines DevHub still owes a session sweep.
+	 *
+	 * A machine that did not answer when its stray sessions were to be closed
+	 * stays here until one does — DevHub asks it again the moment a runtime for
+	 * it connects. Empty is the normal reading. A name that stays in it across
+	 * readings is a host DevHub cannot reach with sessions of its own still
+	 * running over there, which is otherwise a fact with nowhere to be seen.
+	 */
+	readonly pendingSweeps: readonly RuntimeId[];
+}
+
+/** One machine's answer to "is there a `devhub-terminal` on it". */
+export interface TerminalLauncherStatus {
+	readonly machine: RuntimeId;
+	readonly installed: boolean;
+	/** Where it is, when it is. */
+	readonly path: string | undefined;
+	/**
+	 * Why it is not there, or — with `installed` — why it cannot reach DevHub's
+	 * control socket, which is a launcher that will run and then say so.
+	 */
+	readonly reason: string | undefined;
 }
 
 /**
@@ -134,6 +171,8 @@ export interface MetricsInput {
 	readonly counters: CountersReading;
 	readonly terminalClients: readonly TerminalClientReading[];
 	readonly runtimes: readonly RuntimeReading[];
+	readonly terminalLauncher: readonly TerminalLauncherStatus[];
+	readonly pendingSweeps: readonly RuntimeId[];
 	/** Reconcile rounds in the last minute, by machine. See `rounds.ts`. */
 	readonly roundsLastMinute: (id: RuntimeId) => number;
 }
@@ -177,6 +216,8 @@ export function metricsReport(input: MetricsInput): MetricsReport {
 		),
 		counters: input.counters,
 		terminalClients: input.terminalClients,
+		terminalLauncher: input.terminalLauncher,
+		pendingSweeps: input.pendingSweeps,
 		runtimes: input.runtimes.map((runtime) => {
 			const roundsPerMin = input.roundsLastMinute(runtime.id);
 			return {
