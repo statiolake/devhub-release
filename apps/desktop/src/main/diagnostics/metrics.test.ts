@@ -10,6 +10,8 @@ const noCounters: CountersReading = { elapsedMs: 0, counters: [] };
 /** No loop has run a round, which is what a report with no runtimes means. */
 const noRounds = (): number => 0;
 const noCpu = { userMs: 0, systemMs: 0 };
+/** Nothing has been said for the application, which is the normal reading. */
+const noNotices = { lastMinute: {}, flickering: [] };
 
 function metric(
 	pid: number,
@@ -39,13 +41,16 @@ describe("metricsReport", () => {
 		const report = metricsReport({
 			takenAt: 0,
 			uptimeMs: 1_000,
+			titleBar: "shown",
 			mainProcessCpu: noCpu,
 			processMetrics: [metric(1, "Browser", 2), metric(7, "Tab", 5)],
 			views: [view(7, 42, "workspace:one", true)],
 			counters: noCounters,
 			terminalLauncher: [],
 			pendingSweeps: [],
+			notices: noNotices,
 			terminalClients: [],
+			repositoryRounds: [],
 			roundsLastMinute: noRounds,
 			runtimes: [],
 		});
@@ -61,6 +66,7 @@ describe("metricsReport", () => {
 		const report = metricsReport({
 			takenAt: 0,
 			uptimeMs: 0,
+			titleBar: "shown",
 			mainProcessCpu: noCpu,
 			processMetrics: [
 				metric(1, "Tab", 0.5),
@@ -71,7 +77,9 @@ describe("metricsReport", () => {
 			counters: noCounters,
 			terminalLauncher: [],
 			pendingSweeps: [],
+			notices: noNotices,
 			terminalClients: [],
+			repositoryRounds: [],
 			roundsLastMinute: noRounds,
 			runtimes: [],
 		});
@@ -83,6 +91,7 @@ describe("metricsReport", () => {
 		const report = metricsReport({
 			takenAt: 0,
 			uptimeMs: 0,
+			titleBar: "shown",
 			mainProcessCpu: noCpu,
 			processMetrics: [metric(7, "Tab", 1)],
 			views: [
@@ -92,7 +101,9 @@ describe("metricsReport", () => {
 			counters: noCounters,
 			terminalLauncher: [],
 			pendingSweeps: [],
+			notices: noNotices,
 			terminalClients: [],
+			repositoryRounds: [],
 			roundsLastMinute: noRounds,
 			runtimes: [],
 		});
@@ -109,13 +120,16 @@ describe("metricsReport", () => {
 		const report = metricsReport({
 			takenAt: Date.UTC(2026, 0, 2, 3, 4, 5),
 			uptimeMs: 60_000,
+			titleBar: "shown",
 			mainProcessCpu: { userMs: 12_000, systemMs: 8_000 },
 			processMetrics: [],
 			views: [],
 			counters,
 			terminalLauncher: [],
 			pendingSweeps: [],
+			notices: noNotices,
 			terminalClients: [],
+			repositoryRounds: [],
 			roundsLastMinute: noRounds,
 			runtimes: [],
 		});
@@ -133,13 +147,16 @@ describe("the tmux clients a reading carries", () => {
 		const report = metricsReport({
 			takenAt: 0,
 			uptimeMs: 0,
+			titleBar: "shown",
 			mainProcessCpu: noCpu,
 			processMetrics: [],
 			views: [],
 			counters: noCounters,
 			terminalLauncher: [],
 			pendingSweeps: [],
+			notices: noNotices,
 			runtimes: [],
+			repositoryRounds: [],
 			roundsLastMinute: noRounds,
 			terminalClients: [
 				{ tty: "/dev/ttys001", session: "scratch" },
@@ -174,14 +191,17 @@ describe("what a round costs on each machine", () => {
 		const report = metricsReport({
 			takenAt: 0,
 			uptimeMs: 0,
+			titleBar: "shown",
 			mainProcessCpu: noCpu,
 			processMetrics: [],
 			views: [],
 			counters: noCounters,
 			terminalLauncher: [],
 			pendingSweeps: [],
+			notices: noNotices,
 			terminalClients: [],
 			runtimes: [local],
+			repositoryRounds: [],
 			roundsLastMinute: () => 200,
 		});
 
@@ -196,14 +216,17 @@ describe("what a round costs on each machine", () => {
 		const report = metricsReport({
 			takenAt: 0,
 			uptimeMs: 0,
+			titleBar: "shown",
 			mainProcessCpu: noCpu,
 			processMetrics: [],
 			views: [],
 			counters: noCounters,
 			terminalLauncher: [],
 			pendingSweeps: [],
+			notices: noNotices,
 			terminalClients: [],
 			runtimes: [local],
+			repositoryRounds: [],
 			roundsLastMinute: noRounds,
 		});
 
@@ -221,14 +244,17 @@ describe("whether each machine has a terminal launcher", () => {
 		const report = metricsReport({
 			takenAt: 0,
 			uptimeMs: 0,
+			titleBar: "shown",
 			mainProcessCpu: noCpu,
 			processMetrics: [],
 			views: [],
 			counters: noCounters,
 			terminalClients: [],
 			runtimes: [],
+			repositoryRounds: [],
 			roundsLastMinute: noRounds,
 			pendingSweeps: [],
+			notices: noNotices,
 			terminalLauncher: [
 				{
 					machine: "local",
@@ -270,6 +296,7 @@ describe("the machines a sweep could not finish with", () => {
 		const input = {
 			takenAt: 0,
 			uptimeMs: 0,
+			titleBar: "shown",
 			mainProcessCpu: noCpu,
 			processMetrics: [],
 			views: [],
@@ -277,6 +304,8 @@ describe("the machines a sweep could not finish with", () => {
 			terminalClients: [],
 			runtimes: [],
 			terminalLauncher: [],
+			repositoryRounds: [],
+			notices: noNotices,
 			roundsLastMinute: noRounds,
 		} as const;
 

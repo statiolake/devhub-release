@@ -21,6 +21,7 @@ import type {
 	AppOutcome,
 	AppSnapshot,
 	ConfirmationPurposeWire,
+	NoticeRetiredWire,
 	ReplayWire,
 } from "./appShell.js";
 
@@ -316,6 +317,25 @@ export interface WorkspaceRepositoryWire {
 	};
 }
 
+/**
+ * A standing fact about DevHub, and whether it still holds.
+ *
+ * The counterpart of `nativeError` for the things that are not events. A
+ * failure is about something the person just asked for and is retired by their
+ * next action; a condition — a machine that is not answering — is about
+ * nothing they did, so only its own source can say it is over. That is what
+ * `summary` being absent means, and it is the *only* thing that takes one off
+ * screen besides the person putting it away.
+ *
+ * `source` is the slot: one source holds at most one condition, so a source
+ * that keeps saying the same thing replaces itself in place and never blinks.
+ */
+export interface AppConditionWire {
+	readonly source: string;
+	/** Absent: the source retracts it. */
+	readonly summary?: string;
+}
+
 export interface RepositoryStatusWire {
 	readonly sequence: number;
 	readonly workspaces: readonly WorkspaceRepositoryWire[];
@@ -475,6 +495,20 @@ export interface DevhubApi {
 	 * to follow and the tokens keep their own light/dark defaults.
 	 */
 	getTheme(): Promise<ShellPalette | null>;
+	/**
+	 * What this window is called, right now.
+	 *
+	 * The name is composed in main (`shellTitle.ts`) out of the model and what
+	 * the workbench on screen calls itself, and it is *the* name — the one the
+	 * OS shows in Mission Control and the window menu. When DevHub draws its
+	 * own title bar the page has to letter that same string, and asking for it
+	 * is the only way to do that without a second composition that could say
+	 * something different from the window it is written on.
+	 *
+	 * Pushed by `onWindowTitle` whenever it moves; read here once on mount,
+	 * for the moments between two pushes.
+	 */
+	getWindowTitle(): Promise<string>;
 	getAgentProfiles(): Promise<AgentProfiles>;
 	dispatch(intent: AppIntent): Promise<AppOutcome>;
 	replay(cursor: number): Promise<ReplayWire>;
@@ -482,12 +516,15 @@ export interface DevhubApi {
 	onSnapshot(listener: (snapshot: AppSnapshot) => void): () => void;
 	onAppearance(listener: (appearance: AppAppearance) => void): () => void;
 	onTheme(listener: (palette: ShellPalette) => void): () => void;
+	onWindowTitle(listener: (title: string) => void): () => void;
 	onAgentProfiles(listener: (profiles: AgentProfiles) => void): () => void;
 	onAgentActions(
 		listener: (actions: readonly AgentActionWire[]) => void,
 	): () => void;
 	/** Failures that happen between requests, such as a startup mount. */
 	onNativeError(listener: (error: AppError) => void): () => void;
+	/** Standing facts, raised and retracted by the source that watches them. */
+	onAppCondition(listener: (condition: AppConditionWire) => void): () => void;
 	onMenuCommand(listener: (command: MenuCommand) => void): () => void;
 	onEditorRestarting(
 		listener: (event: EditorRestartingWire) => void,
@@ -517,6 +554,20 @@ export interface DevhubApi {
 	 * always on screen — draws it under the one lifetime rule there is.
 	 */
 	raiseFailure(error: AppError): Promise<void>;
+	/**
+	 * Tell main a notice has left the screen, and by which rule.
+	 *
+	 * Main publishes every app-scoped notice and would otherwise never learn
+	 * that one came down: two of the three rules that retire a notice are
+	 * gestures in the page — the person dismissing it, and the person starting
+	 * another action — and the third is main's own retraction. A log that saw
+	 * only the raises could not tell a notice that stood for a minute from one
+	 * that blinked, which is the whole question a flicker report asks.
+	 *
+	 * It reports and nothing more: nothing in main acts on it, and a page that
+	 * cannot reach main loses a log line rather than a notice.
+	 */
+	reportNoticeRetired(retired: NoticeRetiredWire): Promise<void>;
 	/**
 	 * Take one modal off screen.
 	 *
@@ -731,6 +782,7 @@ export const CHANNELS = {
 	getSnapshot: "devhub:get-snapshot",
 	getAppearance: "devhub:get-appearance",
 	getTheme: "devhub:get-theme",
+	getWindowTitle: "devhub:get-window-title",
 	getAgentProfiles: "devhub:get-agent-profiles",
 	dispatch: "devhub:dispatch",
 	replay: "devhub:replay",
@@ -768,6 +820,8 @@ export const CHANNELS = {
 	appearanceChanged: "devhub:appearance-changed",
 	/** The Workbench changed colour theme, so DevHub's chrome changes with it. */
 	themeChanged: "devhub:theme-changed",
+	/** The window's name moved, and DevHub's own title bar letters it. */
+	windowTitleChanged: "devhub:window-title-changed",
 	agentProfilesChanged: "devhub:agent-profiles-changed",
 	/**
 	 * The actions changed, because the configuration they live in did.
@@ -778,8 +832,12 @@ export const CHANNELS = {
 	 */
 	agentActionsChanged: "devhub:agent-actions-changed",
 	nativeError: "devhub:native-error",
+	/** A standing condition going up, or the source taking it down again. */
+	appCondition: "devhub:app-condition",
 	/** A page handing main a failure it has no place to draw. */
 	raiseFailure: "devhub:raise-failure",
+	/** A page telling main that a notice has left the screen, and why. */
+	noticeRetired: "devhub:notice-retired",
 	workspacePicker: "devhub:workspace-picker",
 	/** A menu command the page has to carry out itself, e.g. open the picker. */
 	menuCommand: "devhub:menu-command",

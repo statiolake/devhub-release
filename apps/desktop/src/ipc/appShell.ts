@@ -158,6 +158,19 @@ export interface AgentWire {
 export interface AppAppearanceWire {
 	readonly sequence: number;
 	readonly sidebarDensity: AppSidebarDensityWire;
+	/**
+	 * Which chrome this window was built with.
+	 *
+	 * The window itself is the same either way — a transparent native bar with
+	 * the traffic lights inset — so this is not something the page could work
+	 * out by looking: it is the whole instruction. With `shown` the page draws
+	 * the bar and the Sidebar starts below it; with `hidden` there is no bar
+	 * and the Sidebar keeps the lights' band clear itself. It is fixed for the
+	 * life of the window (changing it takes a relaunch), and it rides here
+	 * because the page already has one channel for "what does the chrome look
+	 * like".
+	 */
+	readonly titleBar: AppTitleBarWire;
 	readonly terminalFontFamily: string;
 	readonly terminalFontSize: number;
 	readonly terminalLineHeight: number;
@@ -300,6 +313,58 @@ export type AppErrorModuleWire =
 	| "terminal"
 	| "settings"
 	| "diagnostics";
+/**
+ * What makes two app-scoped notices the same notice — the one definition.
+ *
+ * It is **the code and the subject, and never the sentence**. A notice's words
+ * move while the condition behind them stands still: a tmux that will not
+ * answer names a different subcommand and a different budget every round
+ * (`main/terminal/tmux.ts`), an editor that keeps restarting counts its
+ * attempts, and a detail that carries any of that makes every publish a
+ * *different* notice. The page keys its stack by identity, so a different
+ * identity is a DOM node removed and another added — which, at the rate a
+ * reconcile round publishes, is the flicker the owner saw.
+ *
+ * So identity is the stable part. The sentence still changes on screen when
+ * the source has better words; what does not change is which notice it is, and
+ * therefore which slot it occupies, whether it was dismissed, and which node
+ * draws it.
+ *
+ * Main and the page both compute it, and they compute it here, because two
+ * implementations of "the same notice" are two things that will disagree the
+ * first time one of them learns about a new field.
+ */
+export function appFailureIdentity(code: AppErrorCodeWire): string {
+	return `app\u0000${code}`;
+}
+
+/**
+ * A condition's identity is its source, because its source *is* its slot.
+ *
+ * One source holds one condition — that is what a channel means — so a source
+ * that goes on saying the same thing replaces itself in place, and one that
+ * changes its words is the same standing fact described better rather than a
+ * new fact.
+ */
+export function appConditionIdentity(source: string): string {
+	return `condition\u0000${source}`;
+}
+
+/**
+ * How the page took a notice off screen.
+ *
+ * Main publishes notices and never sees them go: a dismissal and the person's
+ * next action are gestures that happen in the page. Without this, a log
+ * showing a raise with nothing after it cannot say whether the notice is still
+ * up — which is the difference between "it flickered" and "it is standing".
+ */
+export type NoticeRetirementWire = "person" | "next_action" | "source";
+
+export interface NoticeRetiredWire {
+	readonly identity: string;
+	readonly reason: NoticeRetirementWire;
+}
+
 export interface AppErrorWire {
 	readonly actions: readonly AppErrorActionWire[];
 	readonly code: AppErrorCodeWire;
@@ -326,6 +391,21 @@ export type AppIntentWire =
 	| { readonly type: "resize_sidebar"; readonly width: number }
 	/** Show the Sidebar as its icon rail, or give it its width back. */
 	| { readonly type: "toggle_sidebar" }
+	/**
+	 * Where the top-level rows go, whole, as the person just arranged them.
+	 *
+	 * See `model/workspaceOrder.ts` for what may move where. It is the whole
+	 * list and not "this one moved there" so that the model has nothing to work
+	 * out, and cannot come to a different answer from the sidebar the person was
+	 * looking at.
+	 */
+	| { readonly type: "reorder_workspaces"; readonly order: readonly string[] }
+	/** The same, one level down: every Agent of this workspace, in order. */
+	| {
+			readonly type: "reorder_agents";
+			readonly workspaceId: string;
+			readonly order: readonly string[];
+	  }
 	| { readonly ratio: number; readonly type: "resize_split" }
 	| { readonly type: "open_workspace_picker" }
 	| {
@@ -392,6 +472,7 @@ export type AppOutcomeWire =
 	  };
 export type AppReadiness = "starting" | "ready" | "unavailable";
 export type AppSidebarDensityWire = "compact" | "comfortable";
+export type AppTitleBarWire = "shown" | "hidden";
 export interface AppSnapshotWire {
 	readonly editorHost: EditorHostWire;
 	/** What the content area holds for the selected context. */
@@ -608,6 +689,18 @@ export interface WorkspaceWire {
 	 * rows, and only this tells them apart.
 	 */
 	readonly key: string;
+	/**
+	 * The rows this one is grouped with: a repository and its worktrees share
+	 * one, and everything else is a group of one.
+	 *
+	 * It is git's answer (the main worktree's path) where git had one, and the
+	 * workspace's own key where it did not. It travels on the row because two
+	 * readers need it — the sidebar, to know which drops are legal, and the
+	 * chords, to know what a row moves among — and the projection is the one
+	 * place that has git's answer. A second reader working it out for itself is
+	 * a second answer waiting to disagree with the order on screen.
+	 */
+	readonly groupKey: string;
 	readonly selectedPath: string;
 	readonly state: WorkspaceStateWire;
 	readonly close: WorkspaceCloseWire;

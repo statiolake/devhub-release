@@ -59,6 +59,7 @@ function snapshotWith(agent: "running" | "stopped" | "gone"): AppSnapshot {
         location: { kind: "local" },
         root: "/tmp/folderA",
         key: "/tmp/folderA",
+        groupKey: "/tmp/folderA",
         selectedPath: "/tmp/folderA",
         state: { kind: "available" } as never,
         close: { kind: "idle" } as never,
@@ -123,7 +124,10 @@ function client(
     ),
     subscribe: () => () => undefined,
     subscribeAppearance: () => () => undefined,
+    getWindowTitle: async () => "DevHub",
+    subscribeWindowTitle: () => () => undefined,
     subscribeAgentProfiles: () => () => undefined,
+    subscribeAppCondition: () => () => undefined,
     subscribeNativeError: () => () => undefined,
     subscribeWorkspacePicker: () => () => undefined,
     getRepositoryStatus: () => later({ sequence: 0, workspaces: [] }),
@@ -174,6 +178,39 @@ describe("reviewing what DevHub is about to say", () => {
     expect(
       screen.getByText("Review the prompt before it is sent"),
     ).toBeVisible();
+  });
+
+  /**
+   * The keyboard is in the field, not in the field's general direction.
+   *
+   * Reported as "I have to click into the textarea first". Half of it was main
+   * handing the modal layer the keyboard only on the pass where it arrived
+   * (`modalKeyboard.test.ts`); the other half is here — the sheet's own field
+   * has to be what holds it, including on the render where the field first
+   * exists rather than only on the mount, and again if the page is handed the
+   * keyboard back with nothing in it focused.
+   */
+  it("puts the caret in the message, at the end of the template", () => {
+    mount(snapshotWith("running"));
+    const field = screen.getByLabelText(
+      "Message to send",
+    ) as HTMLTextAreaElement;
+    expect(document.activeElement).toBe(field);
+    expect(field.selectionStart).toBe(TEMPLATE.length);
+    expect(field.selectionEnd).toBe(TEMPLATE.length);
+  });
+
+  it("takes the field back when the page is given the keyboard with nothing in it", () => {
+    mount(snapshotWith("running"));
+    const field = screen.getByLabelText("Message to send");
+
+    // What switching away from DevHub and back leaves behind: the page has the
+    // keyboard again and nothing inside it is focused.
+    (document.activeElement as HTMLElement | null)?.blur();
+    expect(document.activeElement).toBe(document.body);
+    fireEvent.focus(window);
+
+    expect(document.activeElement).toBe(field);
   });
 
   it("sends what the person left in the field, not what was rendered", async () => {

@@ -28,28 +28,19 @@ import { RowMenu, type RowMenuItem } from "./RowMenu";
 import { focusMainSurface } from "../../focusHome";
 import { SidebarHeader } from "./SidebarHeader";
 import { StatusMark } from "./StatusMark";
-import { statusLabel } from "./status";
 import { mergeExitingRows, useClosingExit } from "./closingExit";
+import { moveIntent, sourceOfTreeItem } from "./reorder";
+import { useReorder, type Reorder } from "./useReorder";
 import {
-  closeDiagnosticLabel,
-  agentFailureLabel,
-  closeFailureLabel,
-} from "../shell/diagnosticLabel";
-
-function runtimeHealthLabel(health: AgentSnapshot["runtimeHealth"]): string {
-  switch (health) {
-    case "starting":
-      return "Starting runtime";
-    case "degraded":
-      return "Runtime needs attention";
-    case "unavailable":
-      return "Runtime unavailable";
-    case "failed":
-      return "Runtime unavailable";
-    case "healthy":
-      return "Connected";
-  }
-}
+  agentNote,
+  agentRowDescription,
+  issueLabel,
+  issueMark,
+  pullRequestLabel,
+  pullRequestMark,
+  unavailableText,
+  workspaceRowDescription,
+} from "./rowDescription";
 
 export interface SidebarProps {
   readonly snapshot: AppSnapshot;
@@ -84,6 +75,7 @@ function WorkspaceRow({
   onCloseWorkspace,
   onRenameAgent,
   onAgentMenu,
+  reorder,
 }: {
   readonly workspace: WorkspaceSnapshot;
   /** What it is working on, as of the last look. Absent until the first one. */
@@ -107,6 +99,8 @@ function WorkspaceRow({
     agent: AgentSnapshot,
     at: { x: number; y: number },
   ) => void;
+  /** What this row and its Agents need while something is being dragged. */
+  readonly reorder: Reorder;
 }) {
   const selected =
     snapshot.selection.context.kind === "workspace" &&
@@ -136,10 +130,20 @@ function WorkspaceRow({
   // a button ends up promising a close and performing a deletion.
   const deletesWorktree = closingDeletesWorktree(repository, workspace.root);
 
+  // What this row says, for whoever is not reading the row: the screen reader
+  // and, in the rail, the pointer. One composition (`rowDescription`), so the
+  // two cannot come to say different things.
+  const description = workspaceRowDescription(workspace, repository);
+  const collapsed = snapshot.sidebar.collapsed;
+
   return (
     <li
       className={`sidebar-tree-item${closing ? " is-closing" : ""}`}
       role="treeitem"
+      {...reorder.rowProps({ kind: "workspace", id: workspace.id })}
+      // A Workspace on its way out is not somewhere to put anything, and is
+      // not something to pick up: it is leaving.
+      draggable={!closing}
       aria-level={1}
       aria-selected={selected}
       aria-busy={closing || undefined}
@@ -156,11 +160,21 @@ function WorkspaceRow({
           {/* Outside the row's own button, because when there is a GitHub page
               for this workspace the mark is the link to it, and a button
               cannot go inside a button. It keeps the glyph column either way:
-              a folder and a repository start at the same pixel. */}
-          <WorkspaceGlyph
-            location={workspace.location}
-            repository={repository}
-          />
+              a folder and a repository start at the same pixel.
+
+              In the rail it is inside the button instead, because in the rail
+              the glyph *is* the entry: the label it sits beside is off, so a
+              mark that opened GitHub would be the only thing left to click and
+              the row could not be selected with a pointer at all. The rule is
+              one sentence — in the rail, the whole entry is the select control
+              — and it is said by rendering the glyph as part of that control
+              rather than by catching the link's click and refusing it. */}
+          {collapsed ? null : (
+            <WorkspaceGlyph
+              location={workspace.location}
+              repository={repository}
+            />
+          )}
           <button
             className="sidebar-context-button"
             type="button"
@@ -179,12 +193,12 @@ function WorkspaceRow({
             // A close that stopped is said, not only drawn: the row's colour
             // is what a sighted reader sees and this is the same statement
             // for everyone else.
-            aria-label={`${workspace.label} workspace, path ${workspace.root}${
-              closeFailed
-                ? `, close failed: ${closeFailureLabel(closeFailed.step, closeFailed.diagnostic, closeFailed.detail)}`
-                : ""
-            }`}
-            title={workspace.root}
+            aria-label={description}
+            // The same sentence, for the rail. It used to be the path alone,
+            // which named the row and said nothing about the branch it is on
+            // or the Issue it is for — the two facts the expanded row spends
+            // its other two lines on, and the two a rail is hiding.
+            title={description}
             onClick={() =>
               dispatch({
                 type: "select_context",
@@ -192,6 +206,13 @@ function WorkspaceRow({
               })
             }
           >
+            {collapsed ? (
+              <span className="row-glyph" aria-hidden="true">
+                <Glyph
+                  name={workspaceGlyphName(workspace.location, repository)}
+                />
+              </span>
+            ) : null}
             <span className="row-label">{workspace.label}</span>
           </button>
           {/* The links trail the label rather than leading it, which is the one
@@ -374,9 +395,7 @@ function WorkspaceRow({
                     : `Issue #${String(repository.unavailable.number)}: ${repository.unavailable.reason}`
                 }
               >
-                {repository.unavailable.number === undefined
-                  ? repository.unavailable.reason
-                  : `#${String(repository.unavailable.number)} · ${repository.unavailable.reason}`}
+                {unavailableText(repository.unavailable)}
               </span>
             ) : null}
           </div>
@@ -401,16 +420,10 @@ function WorkspaceRow({
             // news about it and it is news nothing else on screen carries: it
             // is delivered to this Agent rather than to an app-wide banner,
             // and it is retired by the next reconcile that reads the Agent.
-            const note =
-              control.kind === "stopping"
-                ? "Stopping"
-                : control.kind === "stop-failed"
-                  ? closeDiagnosticLabel(control.diagnostic)
-                  : agent.failure
-                    ? agentFailureLabel(agent.failure)
-                    : agent.runtimeHealth === "healthy"
-                      ? undefined
-                      : runtimeHealthLabel(agent.runtimeHealth);
+            // It is computed beside the sentence that says it
+            // (`rowDescription`), so the line the row draws and the name a
+            // screen reader hears cannot disagree about what stopped.
+            const note = agentNote(agent);
             /**
              * A row leads with whatever tells it from the rows beside it.
              *
@@ -426,11 +439,18 @@ function WorkspaceRow({
              * was 11px dimmed would be a row you cannot read the name of.
              */
             const leading = agent.activity ?? agent.displayName;
+            const agentDescription = agentRowDescription(agent);
             const naming = agent.activity ? agent.displayName : undefined;
             return (
               <li
                 key={agent.id}
                 role="treeitem"
+                {...reorder.rowProps({
+                  kind: "agent",
+                  id: agent.id,
+                  workspaceId: workspace.id,
+                })}
+                draggable={!closing}
                 aria-level={2}
                 aria-selected={agentSelected}
               >
@@ -476,12 +496,13 @@ function WorkspaceRow({
                       data-tree-item-id={`agent:${agent.id}`}
                       tabIndex={agentSelected ? 0 : -1}
                       aria-current={agentSelected ? "page" : undefined}
-                      aria-label={`${agent.displayName}, ${statusLabel(agent.status)} agent, ${note ?? runtimeHealthLabel(agent.runtimeHealth)}${agent.unread ? ", unread" : ""}${agent.activity ? `, ${agent.activity}` : ""}`}
-                      // The row's own name, for the rail — where the words are
+                      aria-label={agentDescription}
+                      // The same sentence, for the rail — where the words are
                       // off and the pointer is the only way to ask which Agent
-                      // this is. A Workspace row already carries its path here
-                      // for the same reason.
-                      title={agent.displayName}
+                      // this is. It is the accessible name and not a shorter
+                      // version of it: a rail is the sighted reader's turn at
+                      // being told rather than shown.
+                      title={agentDescription}
                       disabled={agent.controlState.kind === "stopping"}
                       // Command-click opens the Agent beside its workbench; a
                       // plain click gives it the whole content area. The same
@@ -572,28 +593,7 @@ function WorkspaceGlyph({
   readonly repository: WorkspaceRepositoryWire | undefined;
 }) {
   const { openExternalUrl } = useAppShell();
-  // `mainWorktree` is git's own answer to "which repository is this a checkout
-  // of", so its absence is the whole of what "not a repository" means here.
-  //
-  // Which *kind* of checkout is the two roots compared with each other, and
-  // never with the row's own path: a workspace opened at `repo/packages/app` is
-  // in the main worktree and is neither of them, and comparing it to
-  // `mainWorktree` answered "not the main worktree" — which is true, and is not
-  // the question. That is what drew a plain subdirectory as a worktree.
-  // A fourth silhouette, and it comes first: whether the folder is on this
-  // machine is the thing a person needs to know before anything else about
-  // the row, and it outranks whether git calls the checkout a repository or a
-  // worktree — a fact the row's branch line now carries for a remote folder
-  // too.
-  const name: GlyphName =
-    location.kind === "ssh"
-      ? "remote"
-      : repository?.mainWorktree === undefined ||
-          repository.worktree === undefined
-        ? "folder"
-        : repository.worktree === repository.mainWorktree
-          ? "repository"
-          : "worktree";
+  const name = workspaceGlyphName(location, repository);
   const url = repository?.repositoryUrl;
   if (url === undefined) {
     return (
@@ -616,6 +616,39 @@ function WorkspaceGlyph({
       <Glyph name={name} />
     </button>
   );
+}
+
+/**
+ * Which of the four silhouettes a Workspace wears.
+ *
+ * Its own function because the rail draws the same mark inside the row's
+ * select button, where there is no link to hang it on.
+ */
+function workspaceGlyphName(
+  location: WorkspaceLocationWire,
+  repository: WorkspaceRepositoryWire | undefined,
+): GlyphName {
+  // `mainWorktree` is git's own answer to "which repository is this a checkout
+  // of", so its absence is the whole of what "not a repository" means here.
+  //
+  // Which *kind* of checkout is the two roots compared with each other, and
+  // never with the row's own path: a workspace opened at `repo/packages/app` is
+  // in the main worktree and is neither of them, and comparing it to
+  // `mainWorktree` answered "not the main worktree" — which is true, and is not
+  // the question. That is what drew a plain subdirectory as a worktree.
+  // A fourth silhouette, and it comes first: whether the folder is on this
+  // machine is the thing a person needs to know before anything else about
+  // the row, and it outranks whether git calls the checkout a repository or a
+  // worktree — a fact the row's branch line now carries for a remote folder
+  // too.
+  return location.kind === "ssh"
+    ? "remote"
+    : repository?.mainWorktree === undefined ||
+        repository.worktree === undefined
+      ? "folder"
+      : repository.worktree === repository.mainWorktree
+        ? "repository"
+        : "worktree";
 }
 
 /**
@@ -671,8 +704,8 @@ function RepositoryLinks({
         <button
           className={`row-link-button is-issue-${issue.state}`}
           type="button"
-          aria-label={`Issue #${String(issue.number)}, ${issue.state}: ${issue.title}`}
-          title={`Issue #${String(issue.number)} (${issue.state})`}
+          aria-label={issueLabel(issue)}
+          title={issueMark(issue)}
           onClick={() => {
             openExternalUrl(issue.url);
           }}
@@ -686,8 +719,8 @@ function RepositoryLinks({
         <button
           className={`row-link-button is-pr-${pullRequest.state}`}
           type="button"
-          aria-label={`Pull request #${String(pullRequest.number)}, ${pullRequest.state}: ${pullRequest.title}`}
-          title={`Pull request #${String(pullRequest.number)} (${pullRequest.state})`}
+          aria-label={pullRequestLabel(pullRequest)}
+          title={pullRequestMark(pullRequest)}
           onClick={() => {
             openExternalUrl(pullRequest.url);
           }}
@@ -1050,6 +1083,15 @@ export function Sidebar({ snapshot, onDispatch }: SidebarProps) {
     setInProgressWidth(width);
   }, []);
 
+  /**
+   * Rearranging the list by hand.
+   *
+   * One piece of state for the whole tree, like the row menu above it: only one
+   * row can be in the air. Where it may land is `model/workspaceOrder.ts`'s
+   * answer and not this component's — the same answer `Alt+↑` gets.
+   */
+  const reorder = useReorder(snapshot, onDispatch);
+
   return (
     <aside
       className="sidebar"
@@ -1060,6 +1102,9 @@ export function Sidebar({ snapshot, onDispatch }: SidebarProps) {
       // markup in both states, and there is no second render path to keep in
       // step with the first.
       data-collapsed={collapsed ? "true" : undefined}
+      // A row is in the air, so the rows it may not land among are dimmed:
+      // the lit part of the list is the range. See `styles/reorder.css`.
+      data-reordering={reorder.active ? "true" : undefined}
       style={{ "--sidebar-width": `${renderedWidth}px` } as React.CSSProperties}
       // Escape leaves the Sidebar, from anywhere in it: a row, the tree, the
       // resize handle. One handler on the pane rather than one per control,
@@ -1167,6 +1212,25 @@ export function Sidebar({ snapshot, onDispatch }: SidebarProps) {
               if (event.key === "ArrowDown" || event.key === "ArrowUp") {
                 event.preventDefault();
                 const delta = event.key === "ArrowDown" ? 1 : -1;
+                // Option moves the row instead of moving to it — the drag,
+                // under a key, so that a list nobody can drag is still a list
+                // that can be arranged. The chord `Cmd+Q Alt+↑` raises the
+                // same intent through the same rule; this is the version that
+                // needs no prefix once the keyboard is already in the tree.
+                if (event.altKey) {
+                  const treeItemId = activeItem.dataset.treeItemId;
+                  const source = treeItemId
+                    ? sourceOfTreeItem(snapshot, treeItemId)
+                    : undefined;
+                  const intent = source
+                    ? moveIntent(snapshot, source, delta)
+                    : undefined;
+                  // The roving tab stop is keyed to the row's id, and the row
+                  // keeps its id wherever it lands, so the keyboard follows it
+                  // without anything here having to put it back.
+                  if (intent) onDispatch(intent);
+                  return;
+                }
                 focusItem(items[(index + delta + items.length) % items.length]);
                 return;
               }
@@ -1217,6 +1281,7 @@ export function Sidebar({ snapshot, onDispatch }: SidebarProps) {
                   onCloseWorkspace={closeWorkspaceRow}
                   onRenameAgent={openRename}
                   onAgentMenu={openAgentMenu}
+                  reorder={reorder}
                 />
               ),
             )}
@@ -1225,8 +1290,9 @@ export function Sidebar({ snapshot, onDispatch }: SidebarProps) {
           <p className="sidebar-empty">No workspaces open</p>
         )}
       </div>
-      {/* A rail has no width to set: it is exactly what the window's traffic
-          lights need. The handle is absent rather than disabled, because a
+      {/* A rail has no width to set: it is exactly its glyph column, or — on a
+          window with no title bar — exactly what the traffic lights need. The
+          handle is absent rather than disabled, because a
           disabled separator is a keyboard stop that answers nothing — and the
           width it would set is still there, waiting, for when the Sidebar
           comes back. */}

@@ -36,6 +36,7 @@ import {
 	metricsReport,
 	type TerminalLauncherStatus,
 } from "../diagnostics/metrics.js";
+import { NoticeJournal } from "../diagnostics/notices.js";
 import { reconcileRounds } from "../diagnostics/rounds.js";
 import { electron } from "../electron.js";
 import { URI } from "code-oss-dev/out/vs/base/common/uri.js";
@@ -47,6 +48,7 @@ import { UnloadReason } from "code-oss-dev/out/vs/platform/window/electron-main/
 import {
 	CHANNELS,
 	type AgentActionWire,
+	type AppConditionWire,
 	type ChordHelpRowWire,
 	type ContentRect,
 	type ContentSurfaceWire,
@@ -57,15 +59,18 @@ import {
 	type RepositoryStatusWire,
 	type WorkspacePickerEvent,
 } from "../../ipc/contract.js";
-import type {
-	AgentProfiles,
-	AppAppearance,
-	AppErrorWire,
-	AppIntentWire,
-	AppOutcomeWire,
-	AppSnapshotWire,
-	CloseDiagnosticWire,
-	ReplayWire,
+import {
+	appConditionIdentity,
+	appFailureIdentity,
+	type AgentProfiles,
+	type AppAppearance,
+	type AppErrorWire,
+	type AppIntentWire,
+	type AppOutcomeWire,
+	type AppSnapshotWire,
+	type CloseDiagnosticWire,
+	type NoticeRetiredWire,
+	type ReplayWire,
 } from "../../ipc/appShell.js";
 import { AppCoordinator, type Effect } from "../../model/coordinator.js";
 import { editorReveal } from "./editorReveal.js";
@@ -191,6 +196,7 @@ import { windowTerminalLauncher } from "./loginEnvironment.js";
 import { OperationDeadline } from "../terminal/command.js";
 import { wireAgents } from "./agentWiring.js";
 import { AgentReconcilers, type ReconcileHost } from "./agentReconciler.js";
+import { MachineConditions } from "./machineConditions.js";
 import { MainServicesGate, type MainServices } from "./mainServices.js";
 import {
 	disposeRuntime,
@@ -446,6 +452,43 @@ export class AppController {
 	 * for an Agent that started, and an exit nobody asked about is a row for a
 	 * process that is gone.
 	 */
+	/**
+	 * Which machines are not answering, as a condition rather than an event.
+	 *
+	 * A machine-wide round runs once a cadence tick for as long as that machine
+	 * has Agents, so its failure is not something that *happened* — it is
+	 * something that is *true*, and it is published once per episode with the
+	 * hysteresis in `machineConditions.ts`. It used to be an app-wide failure
+	 * raised every round: the person's next click retired it (that is what a
+	 * failure's lifetime is), the next round put it back, and the notice took
+	 * layout room, so an unreachable host made the whole workbench shake.
+	 */
+	/**
+	 * Every notice this process publishes, written down once.
+	 *
+	 * Here rather than inside each raising site because the question it answers
+	 * — "did this go up and down a hundred times, and who kept raising it" —
+	 * is about the *sequence* of notices and no single site can see one. See
+	 * `diagnostics/notices.ts`.
+	 */
+	private readonly notices = new NoticeJournal();
+	private readonly machineConditions = new MachineConditions({
+		publish: (source, summary, reason) => {
+			const event = {
+				code: summary === undefined ? "" : "machine_not_answering",
+				subject: source,
+				source: "reconcile",
+				identity: appConditionIdentity(source),
+				reason,
+			};
+			if (summary === undefined) this.notices.retracted(event);
+			else this.notices.raised(event);
+			this.send(CHANNELS.appCondition, {
+				source,
+				...(summary === undefined ? {} : { summary }),
+			} satisfies AppConditionWire);
+		},
+	});
 	private readonly agentReconcilers = new AgentReconcilers({
 		reconcile: (host) => this.reconcileAgentsOn(host.id),
 		onFailure: (error) => {
@@ -676,7 +719,32 @@ export class AppController {
 		await this.sessionSweeper.sweepAll();
 		this.agentReconcilers.follow(this.agentHosts());
 		this.repositoryStatus.start();
+		this.watchForWake();
 	}
+
+	/**
+	 * What a sleep does to every connection, answered in one place.
+	 *
+	 * A suspended Mac leaves an ssh ControlMaster holding a socket whose other
+	 * end is long gone, and OpenSSH keeps it for `ControlPersist` — so without
+	 * this, waking up buys minutes of rounds that cannot work, against a host
+	 * that is in fact reachable. Told to every runtime rather than to the ones
+	 * this file thinks are remote (`Runtime.resumed`), because which of them
+	 * have a connection to rebuild is theirs to know; and followed by one wake,
+	 * so the answer arrives at the next round instead of at the next tick.
+	 */
+	private watchForWake(): void {
+		const wake = (): void => {
+			for (const runtime of liveRuntimes()) runtime.resumed();
+			this.agentReconcilers.wake();
+		};
+		electron.powerMonitor.on("resume", wake);
+		this.stopWatchingWake = (): void => {
+			electron.powerMonitor.off("resume", wake);
+		};
+	}
+
+	private stopWatchingWake: (() => void) | undefined;
 
 	/**
 	 * Wire the menu bar to the same model everything else uses.
@@ -813,6 +881,17 @@ export class AppController {
 			},
 			closeWorkspace: (workspaceId) => {
 				this.closeWorkspaceOrWorktree(workspaceId);
+			},
+			reorderEntries: (order, workspaceId) => {
+				// The same intents the Sidebar's own drag raises, through the same
+				// door: a chord is another way to raise a command DevHub has.
+				this.dispatchOwn(
+					intentFromWire(
+						workspaceId === undefined
+							? { type: "reorder_workspaces", order }
+							: { type: "reorder_agents", workspaceId, order },
+					),
+				);
 			},
 			refreshRepositories: () => {
 				this.repositoryStatus.look();
@@ -1275,6 +1354,15 @@ export class AppController {
 	}
 
 	windowFocusChanged(focused: boolean): void {
+		// Coming back to the window is a reason to look at the repositories
+		// again, and the trigger DevHub was missing: a person leaves for a
+		// terminal, commits, switches a branch, comes back — and until the poll's
+		// minute was up the Sidebar showed them what it looked like before they
+		// left. This is what VS Code's git extension does on
+		// `window.onDidChangeWindowState`, and what the GitHub Pull Requests
+		// extension does with its own queries. The watcher decides whether it is
+		// worth a round; blur is not a trigger for anything.
+		if (focused) this.repositoryStatus.focused();
 		// Dispatched rather than awaited: nothing about a focus change has an
 		// effect to wait for, and this is called from a window event that has
 		// nowhere to put a rejected promise. A throw here is a bug in the model
@@ -1316,6 +1404,9 @@ export class AppController {
 		for (const runtime of liveRuntimes()) {
 			if (runtime.id === "local" || live.has(runtime.id)) continue;
 			this.terminalsWiring?.runtimes.forget(runtime.id);
+			// Nothing will ask this machine again, so nothing could ever retract
+			// a condition about it: it goes now, with the machine.
+			this.machineConditions.forget(runtime.id);
 			this.launchers.delete(runtime.id);
 			this.launcherStatus.delete(runtime.id);
 			void disposeRuntime(runtime.id).catch((error: unknown) => {
@@ -1424,6 +1515,7 @@ export class AppController {
 		markCleanShutdown(this.state);
 		await this.saveState();
 		this.agentReconcilers.stop();
+		this.stopWatchingWake?.();
 		this.repositoryStatus.stop();
 		// Quitting detaches clients and leaves every session — an Agent's as
 		// much as a terminal's. That is the point of putting them on the same
@@ -1557,16 +1649,20 @@ export class AppController {
 		const shell = shellWindow();
 		if (shell.window.isDestroyed()) return;
 		const snapshot = this.coordinator.snapshot();
-		shell.window.setTitle(
-			shellTitleFor({
-				selection: snapshot.selection,
-				workspaces: snapshot.workspaces,
-				editorElement: editorElement(
-					shell.revealedTitle(),
-					vscodeProduct.nameLong,
-				),
-			}),
-		);
+		const title = shellTitleFor({
+			selection: snapshot.selection,
+			workspaces: snapshot.workspaces,
+			editorElement: editorElement(
+				shell.revealedTitle(),
+				vscodeProduct.nameLong,
+			),
+		});
+		shell.window.setTitle(title);
+		// The same string, once, to both places that show it. DevHub's own
+		// title bar is drawn by the page, and a page that composed the name a
+		// second time would be a window whose bar and whose Mission Control
+		// entry could disagree — about the very thing a title is for.
+		this.send(CHANNELS.windowTitleChanged, title);
 	}
 
 	private publishAppearance(): void {
@@ -1653,7 +1749,30 @@ export class AppController {
 		this.send(CHANNELS.agentActionsChanged, this.agentActionsWire());
 	}
 
+	/**
+	 * Publish an app-scoped failure, and write down that it happened.
+	 *
+	 * Deliberately *not* throttled. The rule that stops a notice flapping is
+	 * `model/noticeEpisodes.ts`, and it is applied at the one seam every
+	 * app-scoped notice passes through — `shell/notices.ts`, in the page that
+	 * draws them — because main is not the only publisher: the App Shell page
+	 * raises its own failures without coming through here at all. Throttling
+	 * here as well would be a second implementation of the rule, and the log
+	 * would then record the rate main *allowed* rather than the rate something
+	 * published at. The second number is the whole point of the journal.
+	 */
 	private publishError(error: AppErrorWire): void {
+		// A failure published before there is a page — or into a window that has
+		// gone — is in the log too. `module` is the source: it is already the
+		// wire's own answer to "which part of DevHub said this", so no raising
+		// site has to be told about the journal to appear in it.
+		this.notices.raised({
+			code: error.code,
+			subject: "app",
+			source: error.module,
+			identity: appFailureIdentity(error.code),
+			reason: error.detail ?? error.summary,
+		});
 		this.send(CHANNELS.nativeError, error);
 	}
 
@@ -1735,6 +1854,22 @@ export class AppController {
 					failure.code,
 				);
 				this.publishSnapshot();
+				return;
+			case "machine":
+				// Not a toast per round. The condition goes up once for the
+				// episode and comes down when the machine has been answering
+				// again for long enough to believe — one place, one rule.
+				this.machineConditions.failed(
+					failure.id,
+					// The machine is named, because that is the whole of what the
+					// person can act on: "the agent runtime is unavailable" sent
+					// them to look at a tmux, and the tmux was fine — the host was
+					// not answering. The detail is DevHub's own words about its own
+					// configuration and never the provider's (see `PortFailure`).
+					failure.detail === undefined
+						? `DevHub is not getting an answer from ${failure.id}.`
+						: `DevHub is not getting an answer from ${failure.id}. ${failure.detail}`,
+				);
 				return;
 			case "app":
 				this.publishError(
@@ -2501,10 +2636,14 @@ export class AppController {
 		if (!adapter) {
 			this.failOperation(
 				token,
-				agentSubject(agentId, {
-					code: "agent_runtime_unavailable",
-					detail: "The Agent runtime is not running.",
-				}),
+				agentSubject(
+					agentId,
+					{
+						code: "agent_runtime_unavailable",
+						detail: "The Agent runtime is not running.",
+					},
+					machine,
+				),
 			);
 			return;
 		}
@@ -2537,9 +2676,17 @@ export class AppController {
 			// failed, in that port's own words, by the one path that reports
 			// operation failures.
 			console.error(error instanceof Error ? error.stack : error);
-			this.failOperation(token, agentSubject(agentId, portRefusal(error)));
+			this.failOperation(
+				token,
+				agentSubject(agentId, portRefusal(error), asked),
+			);
 			return;
 		}
+		// The machine answered. Which round asked does not matter: an answer is
+		// an answer, and the condition is about the machine, not about the
+		// round. Whether it is enough of an answer to take a notice down is
+		// `machineConditions`' decision and nobody else's.
+		this.machineConditions.succeeded(asked);
 		if (agentId === undefined) {
 			this.accept({ type: "agents_reconciled", token, reconciliation });
 			return;
@@ -3950,6 +4097,7 @@ export class AppController {
 			metricsReport({
 				takenAt: Date.now(),
 				uptimeMs: Math.round(process.uptime() * 1000),
+				titleBar: shellWindow().titleBar,
 				mainProcessCpu: {
 					userMs: Math.round(cpu.user / 1000),
 					systemMs: Math.round(cpu.system / 1000),
@@ -3961,6 +4109,8 @@ export class AppController {
 				runtimes: liveRuntimes().map((runtime) => runtime.reading()),
 				terminalLauncher: [...this.launcherStatus.values()],
 				pendingSweeps: this.sessionSweeper?.pending ?? [],
+				repositoryRounds: this.repositoryStatus.rounds(),
+				notices: this.notices.reading(),
 				roundsLastMinute: (id) => reconcileRounds.lastMinute(id),
 			}),
 			null,
@@ -4407,6 +4557,9 @@ export class AppController {
 		});
 		handle(CHANNELS.getAppearance, () => this.appearance());
 		handle(CHANNELS.getTheme, () => shellTheme().palette() ?? null);
+		// Read back off the window rather than composed again: this is the
+		// name the OS is showing, which is the only thing the bar may letter.
+		handle(CHANNELS.getWindowTitle, () => shellWindow().window.getTitle());
 		handle(CHANNELS.getAgentProfiles, () => this.agentProfiles());
 		handle(CHANNELS.dispatch, (_event, intent: AppIntentWire) =>
 			this.dispatchFromPage(intent),
@@ -4778,6 +4931,12 @@ export class AppController {
 		// display site, one lifetime rule, whichever page the failure began on.
 		handle(CHANNELS.raiseFailure, (_event, error: AppErrorWire) => {
 			this.publishError(error);
+		});
+		// The other half of the journal: main sees every raise and none of the
+		// ways a notice leaves the screen, two of which are gestures in the
+		// page. See `diagnostics/notices.ts`.
+		handle(CHANNELS.noticeRetired, (_event, retired: NoticeRetiredWire) => {
+			this.notices.retiredByPage(retired.identity, retired.reason);
 		});
 		handle(
 			CHANNELS.closeModal,

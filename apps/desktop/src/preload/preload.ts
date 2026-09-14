@@ -27,6 +27,7 @@ import {
 	type ContentSurfaceWire,
 	type DevhubApi,
 	type GitHubLoginWire,
+	type AppConditionWire,
 	type AssignmentBranchWire,
 	type WorkspacePlaceWire,
 	type IssueAssignment,
@@ -43,6 +44,7 @@ import type {
 	AppIntent,
 	AppOutcome,
 	AppSnapshot,
+	NoticeRetiredWire,
 	ReplayWire,
 } from "../ipc/appShell.js";
 import { terminalApi } from "./terminal.js";
@@ -73,6 +75,8 @@ const devhub: DevhubApi = {
 		ipcRenderer.invoke(CHANNELS.getAppearance) as Promise<AppAppearance>,
 	getTheme: () =>
 		ipcRenderer.invoke(CHANNELS.getTheme) as Promise<ShellPalette | null>,
+	getWindowTitle: () =>
+		ipcRenderer.invoke(CHANNELS.getWindowTitle) as Promise<string>,
 	getAgentProfiles: () =>
 		ipcRenderer.invoke(CHANNELS.getAgentProfiles) as Promise<AgentProfiles>,
 	dispatch: (intent: AppIntent) =>
@@ -84,11 +88,15 @@ const devhub: DevhubApi = {
 	onAppearance: (listener) =>
 		on<AppAppearance>(CHANNELS.appearanceChanged, listener),
 	onTheme: (listener) => on<ShellPalette>(CHANNELS.themeChanged, listener),
+	onWindowTitle: (listener) =>
+		on<string>(CHANNELS.windowTitleChanged, listener),
 	onAgentProfiles: (listener) =>
 		on<AgentProfiles>(CHANNELS.agentProfilesChanged, listener),
 	onAgentActions: (listener) =>
 		on<readonly AgentActionWire[]>(CHANNELS.agentActionsChanged, listener),
 	onNativeError: (listener) => on<AppError>(CHANNELS.nativeError, listener),
+	onAppCondition: (listener) =>
+		on<AppConditionWire>(CHANNELS.appCondition, listener),
 	onMenuCommand: (listener) => on<MenuCommand>(CHANNELS.menuCommand, listener),
 	onEditorRestarting: (listener) =>
 		on<EditorRestartingWire>(CHANNELS.editorRestarting, listener),
@@ -103,6 +111,8 @@ const devhub: DevhubApi = {
 		ipcRenderer.invoke(CHANNELS.openModal, request) as Promise<string>,
 	raiseFailure: (error: AppError) =>
 		ipcRenderer.invoke(CHANNELS.raiseFailure, error) as Promise<void>,
+	reportNoticeRetired: (retired: NoticeRetiredWire) =>
+		ipcRenderer.invoke(CHANNELS.noticeRetired, retired) as Promise<void>,
 	closeModal: (id: string, response?: number) =>
 		ipcRenderer.invoke(CHANNELS.closeModal, id, response) as Promise<void>,
 	onModals: (listener) =>

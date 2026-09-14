@@ -49,6 +49,7 @@ export function testConfig(
     },
     appearance: {
       mode: "auto",
+      titleBar: "shown",
       sidebarDensity: "compact",
       terminalFontFamily: "SF Mono",
       terminalFontSize: 13,

@@ -99,6 +99,15 @@ export function AppShellProvider({
   const [attempt, setAttempt] = useState(0);
   const [state, setState] = useState<AppLoadState>({ status: "loading" });
   const [appearance, setAppearance] = useState<AppAppearance>();
+  /**
+   * What the window is called, as main last said.
+   *
+   * Empty until the first answer arrives. The bar draws nothing rather than a
+   * placeholder for the frame or two before it: a title bar that says
+   * "Loading…" and then something else reads as a window that changed, and it
+   * did not.
+   */
+  const [windowTitle, setWindowTitle] = useState("");
   const [agentProfiles, setAgentProfiles] = useState<AgentProfiles>({
     sequence: 1,
     availability: "unavailable",
@@ -123,7 +132,17 @@ export function AppShellProvider({
     clearFailure: clearIntentError,
     dismiss: dismissNotice,
     dismissNewest: dismissNewestNotice,
-  } = useAppNotices();
+  } = useAppNotices(
+    // Straight to main, where the log is. `void` and not awaited: a retirement
+    // is a thing to write down, and a page that waited on the write would make
+    // closing a toast depend on main answering.
+    useCallback(
+      (retired) => {
+        void transport.reportNoticeRetired(retired);
+      },
+      [transport],
+    ),
+  );
 
   const setIntentError = useCallback(
     (error: AppError) => {
@@ -298,7 +317,22 @@ export function AppShellProvider({
             if (live()) setIntentError(error);
           }),
         );
+        // A condition, not a failure: it is drawn until its own source
+        // retracts it (`summary` absent) or the person puts it away, and the
+        // same source saying the same thing again replaces itself in its one
+        // slot rather than blinking. See `notices.ts` and, for what main does
+        // before it says anything at all, `main/shell/machineConditions.ts`.
+        disposers.push(
+          transport.subscribeAppCondition((condition) => {
+            if (live()) observeCondition(condition.source, condition.summary);
+          }),
+        );
         disposers.push(transport.subscribeAppearance(applyAppearanceIfActive));
+        disposers.push(
+          transport.subscribeWindowTitle((title) => {
+            if (live()) setWindowTitle(title);
+          }),
+        );
         disposers.push(
           transport.subscribeRepositoryStatus((status) => {
             // Ordered by the watcher's own sequence, not by arrival: a round
@@ -317,6 +351,14 @@ export function AppShellProvider({
         // worth not saying.
         try {
           applyAppearanceIfActive(await transport.getAppearance());
+        } catch (error: unknown) {
+          reportFailure(error);
+        }
+        // The name between two pushes. Main pushes it whenever it moves, and
+        // it moved for the last time before this page existed.
+        try {
+          const title = await transport.getWindowTitle();
+          if (live()) setWindowTitle(title);
         } catch (error: unknown) {
           reportFailure(error);
         }
@@ -364,7 +406,14 @@ export function AppShellProvider({
         dispose();
       }
     };
-  }, [applySnapshot, attempt, transport, reportFailure, setIntentError]);
+  }, [
+    applySnapshot,
+    attempt,
+    transport,
+    reportFailure,
+    setIntentError,
+    observeCondition,
+  ]);
 
   const dispatch = useCallback(
     async (intent: AppIntent): Promise<AppOutcome | undefined> => {
@@ -720,6 +769,7 @@ export function AppShellProvider({
     () => ({
       state,
       appearance,
+      windowTitle,
       notices,
       dismissNotice,
       dismissNewestNotice,
@@ -765,6 +815,7 @@ export function AppShellProvider({
       adoptConfirmation,
       agentProfiles,
       appearance,
+      windowTitle,
       cancelWorkspacePicker,
       chooseWorkspaceFolder,
       cloneProject,
