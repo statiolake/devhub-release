@@ -114,7 +114,11 @@ function machineNamed(id: string): Runtime {
 function fixture(
   label: string,
   environment?: Record<string, string>,
-  options?: { readonly counting?: boolean; readonly host?: Runtime },
+  options?: {
+    readonly counting?: boolean;
+    readonly host?: Runtime;
+    readonly paneBinDirectory?: string;
+  },
 ): Fixture {
   sequence += 1;
   const home = realpathSync(scratchDirectory(`tmux-${label}`));
@@ -142,6 +146,9 @@ function fixture(
     // -q` is what makes "there is no such file" the ordinary case.
     userTmuxConfigPath: join(home, "config", "tmux.conf"),
     ...(options?.host === undefined ? {} : { host: options.host }),
+    ...(options?.paneBinDirectory === undefined
+      ? {}
+      : { paneBinDirectory: options.paneBinDirectory }),
   });
   const created = {
     home,
@@ -152,6 +159,64 @@ function fixture(
   };
   fixtures.push(created);
   return created;
+}
+
+/** One variable of a session's environment, as tmux will hand it to a pane. */
+function sessionEnvironment(
+  socket: string,
+  session: string,
+  name: string,
+): string | undefined {
+  let output: string;
+  try {
+    output = execFileSync(
+      TMUX as string,
+      [
+        "-f",
+        "/dev/null",
+        "-L",
+        socket,
+        "show-environment",
+        "-t",
+        session,
+        name,
+      ],
+      {
+        encoding: "utf8",
+        stdio: ["ignore", "pipe", "ignore"],
+        env: { ...process.env, TMUX: undefined } as never,
+      },
+    ).trim();
+  } catch {
+    // Not a swallow: `unknown variable` is tmux's answer to "this session sets
+    // no such variable", and that is the answer being asked for.
+    return undefined;
+  }
+  return output.startsWith(`${name}=`)
+    ? output.slice(name.length + 1)
+    : undefined;
+}
+
+function sessionOrigin(socket: string, session: string): string | undefined {
+  return sessionEnvironment(socket, session, "DEVHUB_ORIGIN");
+}
+
+/**
+ * What a pane wrote, once it has written it.
+ *
+ * The pane is a process tmux started, so there is a moment between the session
+ * existing and its command having run. Polling for the file rather than
+ * sleeping: the question is whether the pane got there, not how long it took.
+ */
+async function paneWrote(path: string): Promise<string> {
+  for (let attempt = 0; attempt < 100; attempt += 1) {
+    if (existsSync(path)) {
+      const text = readFileSync(path, "utf8");
+      if (text.length > 0) return text;
+    }
+    await new Promise((resolve) => setTimeout(resolve, 50));
+  }
+  throw new Error(`the pane never wrote ${path}`);
 }
 
 function tmuxOutside(socket: string, args: readonly string[]): void {
@@ -641,6 +706,56 @@ describe.skipIf(TMUX === undefined)(
       expect(test.tmuxRuns() - idleStart).toBe(1);
     });
 
+    it("reads the Agents behind one whose session was killed from outside", async () => {
+      const test = fixture("deadsession", undefined, { counting: true });
+      const sessions = new AgentSessions(localAdapter(test.runtime));
+      const agentIds = [
+        "aaaaaaaa-aaaa-4aaa-8aaa-aaaaaaaaaa71",
+        "aaaaaaaa-aaaa-4aaa-8aaa-aaaaaaaaaa72",
+        "aaaaaaaa-aaaa-4aaa-8aaa-aaaaaaaaaa73",
+      ];
+      const workspaceId = "bbbbbbbb-bbbb-4bbb-8bbb-bbbbbbbbbb71";
+      await test.runtime.ensure(SCRATCH_TARGET);
+      for (const agentId of agentIds) {
+        await sessions.launch({
+          machine: "local",
+          agentId,
+          workspaceId,
+          root: test.home,
+          command: { file: "/bin/sh", args: ["-c", "sleep 30"], env: {} },
+        });
+      }
+      // The failure the owner reported: an Agent DevHub still knows about
+      // whose session is gone — cleanup that did not happen, a kill from
+      // another terminal, a server restarted underneath it. It is asked about
+      // in the middle of the batch, so everything queued behind it is what
+      // used to be lost.
+      tmuxOutside(test.socket, [
+        "kill-session",
+        "-t",
+        agentSessionName(agentIds[1] as string),
+      ]);
+
+      const roundStart = test.tmuxRuns();
+      const round = await sessions.round("local", agentIds);
+      // Still one client: the guard that skips a session that is not there is
+      // a format test, not a shell, so isolating the failure costs nothing.
+      expect(test.tmuxRuns() - roundStart).toBe(1);
+      // The listing is the truth about which sessions exist, and it is the
+      // only thing that says this Agent has ended.
+      expect(round.live.map((one) => one.agentId).sort()).toEqual(
+        [agentIds[0], agentIds[2]].sort(),
+      );
+      // And the Agents on either side of it were both read. Before the guard,
+      // the `capture-pane` naming the dead session ended the queue and the
+      // third Agent's screen was never reached — every round, for as long as
+      // the model still asked about the second.
+      expect([...round.screens.keys()].sort()).toEqual(
+        [agentIds[0], agentIds[2]].sort(),
+      );
+      expect(round.screens.has(agentIds[1] as string)).toBe(false);
+    });
+
     it("keeps a root that contains a newline whole in the inventory", async () => {
       const test = fixture("newline-root");
       // The listing is delimited by DevHub's own record separator rather than
@@ -665,6 +780,174 @@ describe.skipIf(TMUX === undefined)(
       expect(created?.context).toBe("workspace");
       // And the identity it read back is the one an attach accepts.
       await test.runtime.ensure(target);
+    });
+
+    /**
+     * The fact a pane needs in order for `devhub <file>` to mean "here".
+     *
+     * Read out of a real tmux rather than out of the argv DevHub composed,
+     * because what matters is not that `-e` was passed — it is that a process
+     * started in that pane sees it. `show-environment -t` reads exactly what
+     * tmux will hand the next one.
+     */
+    it("gives every session it creates its own DEVHUB_ORIGIN", async () => {
+      const test = fixture("origin");
+      const workspaceId = "00000000-0000-4000-8000-0000000000a1";
+      const root = realpathSync(test.home);
+      await test.runtime.ensure(workspaceTarget("local", workspaceId, root));
+
+      // Scratch is created by the bootstrap config and a Workspace session by
+      // `createSession` — two different code paths, and the pane cannot tell
+      // which one made it, so neither may leave the variable out.
+      expect(sessionOrigin(test.socket, SCRATCH_SESSION)).toBe(
+        "local\tscratch",
+      );
+      const workspaceSession = `ws-${workspaceDigest(root).slice(0, 20)}`;
+      expect(sessionOrigin(test.socket, workspaceSession)).toBe(
+        `local\t${workspaceId}`,
+      );
+    });
+
+    /**
+     * An Agent belongs to a Workspace, so an Agent's pane is that Workspace's
+     * window. That is what the owner asked for, and it is why the Agent's
+     * origin is its Workspace's id and not its own.
+     */
+    it("gives an Agent's session its Workspace's origin, not one of its own", async () => {
+      const test = fixture("origin-agent");
+      const workspaceId = "00000000-0000-4000-8000-0000000000a2";
+      const agentId = "00000000-0000-4000-8000-0000000000b2";
+      await test.runtime.ensure(SCRATCH_TARGET);
+      await test.runtime.launchAgent(
+        {
+          machine: "local",
+          agentId,
+          workspaceId,
+          root: realpathSync(test.home),
+        },
+        { file: "/bin/sh", args: ["-c", "sleep 30"], env: {} },
+      );
+
+      expect(sessionOrigin(test.socket, agentSessionName(agentId))).toBe(
+        `local\t${workspaceId}`,
+      );
+    });
+
+    /** An Agent profile's own variables sit beside the origin, never over it. */
+    it("does not let an Agent profile's environment take the origin's name", async () => {
+      const test = fixture("origin-agent-env");
+      const workspaceId = "00000000-0000-4000-8000-0000000000a3";
+      const agentId = "00000000-0000-4000-8000-0000000000b3";
+      await test.runtime.ensure(SCRATCH_TARGET);
+      await test.runtime.launchAgent(
+        {
+          machine: "local",
+          agentId,
+          workspaceId,
+          root: realpathSync(test.home),
+        },
+        {
+          file: "/bin/sh",
+          args: ["-c", "sleep 30"],
+          env: { AGENT_OWN_VARIABLE: "yes" },
+        },
+      );
+
+      const session = agentSessionName(agentId);
+      expect(sessionOrigin(test.socket, session)).toBe(`local\t${workspaceId}`);
+      expect(
+        sessionEnvironment(test.socket, session, "AGENT_OWN_VARIABLE"),
+      ).toBe("yes");
+    });
+
+    /**
+     * The machine is half of the origin, and it is the half that keeps two
+     * hosts' identical roots apart once a `devhub` on one of them can ask.
+     */
+    it("names the machine the session is on, not the machine DevHub is on", async () => {
+      const test = fixture("origin-remote", undefined, {
+        host: machineNamed("ssh:build.example.com"),
+      });
+      await test.runtime.ensure(SCRATCH_TARGET);
+
+      expect(sessionOrigin(test.socket, SCRATCH_SESSION)).toBe(
+        "ssh:build.example.com\tscratch",
+      );
+    });
+
+    /**
+     * The `devhub` command on a host, reachable from its panes.
+     *
+     * Read out of a **pane**, and that is the whole point. This used to be
+     * asserted with `show-environment -t`, which agreed with DevHub and with
+     * nothing else: tmux takes a new pane's PATH from the client that created
+     * the session, over the server's environment and over `new-session -e`
+     * alike, so on the host the session environment named the tagged directory
+     * and `command -v devhub` in the pane was empty. The only honest question
+     * is what the process in the pane actually got, so the pane's own command
+     * writes it down.
+     */
+    it("puts DevHub's own bin directory in front of a pane's PATH, on a machine that is not this one", async () => {
+      const test = fixture("pane-path", undefined, {
+        host: machineNamed("ssh:build.example.com"),
+        paneBinDirectory: "/home/dev/.devhub/terminal/bin-abcdef",
+      });
+      const written = join(test.home, "pane-path");
+      await test.runtime.ensure(SCRATCH_TARGET);
+      await test.runtime.launchAgent(
+        {
+          machine: "ssh:build.example.com",
+          agentId: "00000000-0000-4000-8000-0000000000c1",
+          workspaceId: "00000000-0000-4000-8000-0000000000a4",
+          root: realpathSync(test.home),
+        },
+        {
+          file: "/bin/sh",
+          args: ["-c", `printf '%s' "$PATH" > ${written}; sleep 30`],
+          env: {},
+        },
+      );
+
+      const path = await paneWrote(written);
+      expect(path.startsWith("/home/dev/.devhub/terminal/bin-abcdef:")).toBe(
+        true,
+      );
+      // In *front* of, and not instead of: a pane that can run `devhub` and
+      // not `ls` would be worse than a pane with no `devhub`, and it would be
+      // DevHub that broke it.
+      expect(path).toContain(process.env.PATH as string);
+    });
+
+    /**
+     * On this machine `devhub` is whatever the person installed on their own
+     * PATH, and DevHub does not get to put a second one in front of it.
+     */
+    it("leaves this machine's panes' PATH exactly as the server's", async () => {
+      const test = fixture("pane-path-local");
+      const written = join(test.home, "pane-path");
+      await test.runtime.ensure(SCRATCH_TARGET);
+      await test.runtime.launchAgent(
+        {
+          machine: "local",
+          agentId: "00000000-0000-4000-8000-0000000000c2",
+          workspaceId: "00000000-0000-4000-8000-0000000000a5",
+          root: realpathSync(test.home),
+        },
+        {
+          file: "/bin/sh",
+          args: ["-c", `printf '%s' "$PATH" > ${written}; sleep 30`],
+          env: {},
+        },
+      );
+
+      // Not "PATH is right" but "PATH was never touched": the pane gets this
+      // machine's own, with nothing of DevHub's in front of it.
+      expect(await paneWrote(written)).toBe(process.env.PATH as string);
+      // And the session states no PATH of its own, on either machine: stating
+      // it there is what did not work.
+      expect(
+        sessionEnvironment(test.socket, SCRATCH_SESSION, "PATH"),
+      ).toBeUndefined();
     });
 
     it("refuses a server whose marker is not DevHub's, and leaves it alone", async () => {
@@ -1477,7 +1760,11 @@ describe.skipIf(TMUX === undefined)(
         ["-L", socket, "list-sessions", "-F", "#{session_name}"],
         {
           encoding: "utf8",
-          env: { ...process.env, TMUX: undefined, TMUX_PANE: undefined } as never,
+          env: {
+            ...process.env,
+            TMUX: undefined,
+            TMUX_PANE: undefined,
+          } as never,
         },
       )
         .split("\n")

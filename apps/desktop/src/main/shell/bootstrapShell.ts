@@ -43,6 +43,7 @@ import { defaultConfigPaths, titleBarModeIn } from "../../model/config.js";
 import type { AppErrorWire } from "../../ipc/appShell.js";
 import { errorWireAt, withDetail } from "../../model/wire.js";
 import { answerFinderOpens, finderOpen } from "./openFromFinder.js";
+import { launchCommandFor } from "../cli/launch.js";
 
 /** How long a quit waits for the runtimes to let go before leaving anyway. */
 const SHUTDOWN_DEADLINE_MS = 3_000;
@@ -139,7 +140,13 @@ export async function bootstrapShell(
 		// checkout and in a bundle alike — the same fact the `devhub` CLI's
 		// launcher is written with.
 		execPath: process.execPath,
-		entryScript: join(APP_ROOT, "out", "main", "terminal", "devhubTerminal.js"),
+		entryScript: join(
+			APP_ROOT,
+			"out",
+			"main",
+			"terminal",
+			"devhubTerminalEntry.js",
+		),
 		socketPath: controlSocketPath(userDataPath),
 		// This launcher is the one for the machine DevHub is running on. A
 		// window on another machine gets another launcher, written there,
@@ -191,14 +198,26 @@ export async function bootstrapShell(
 			unreadableSettingsError(userDataPath, settingsProblem),
 		);
 	}
-	shellWindowIfCreated()?.onWindowFocusChanged((focused) => {
-		controller.windowFocusChanged(focused);
-	});
 	shellTheme().onDidChange((next) => {
 		shellWindowIfCreated()?.applyPalette(next);
 		controller.publishTheme(next);
 	});
 	await controller.startRuntimes(userDataPath);
+	// After the runtimes, and this order is load-bearing.
+	//
+	// Registering this listener *publishes the current answer* — that is what
+	// makes a reader start in step with the window rather than with whatever it
+	// assumed — so it dispatches an intent, which drains, which runs the
+	// reconcile round the model asks for when the window comes into focus.
+	// Before `startRuntimes` there is no Agent adapter yet, because
+	// `wireAgents` runs inside it: the round found `agents()` undefined and
+	// reported it as the *machine* not answering, app-wide, for a tmux that was
+	// answering perfectly. The round is now unreachable before its adapter
+	// exists, and `AppController.reconcile` stops the process if it is ever
+	// reached that way again rather than blaming a host for DevHub's wiring.
+	shellWindowIfCreated()?.onWindowFocusChanged((focused) => {
+		controller.windowFocusChanged(focused);
+	});
 	openShellPage();
 
 	// The desktop's door, opened at the same moment and onto the same room.
@@ -219,8 +238,7 @@ export async function bootstrapShell(
 
 	const control = await startControlServer(socketPath, {
 		activate: () => controller.activateFromCli(),
-		open: (path, cwd, position, waitMarkerPath) =>
-			controller.openFromCli(path, cwd, position, waitMarkerPath),
+		open: (request) => controller.openFromCli(request),
 		waitEnded: (waitMarkerPath) => controller.waitEndedFromCli(waitMarkerPath),
 		addAgent: (profileId, args, cwd) =>
 			controller.addAgentFromCli(profileId, args, cwd),
@@ -241,10 +259,14 @@ export async function bootstrapShell(
 					// in a checkout and in a bundle alike, and it is what the
 					// launcher runs the CLI with as Node.
 					execPath: process.execPath,
-					cliScript: join(APP_ROOT, "out", "main", "cli", "devhubCli.js"),
+					cliScript: join(APP_ROOT, "out", "main", "cli", "devhubCliEntry.js"),
 					socketPath,
 					commandName: activeProfile().cliCommandName,
 					profile: activeProfile().profile,
+					// How this DevHub is started, written down by the DevHub
+					// that is running: a bundle the Finder can open, or the
+					// checkout's own dev.sh. See `launch.ts`.
+					launchCommand: launchCommandFor(APP_ROOT),
 					home: homedir(),
 					pathValue: process.env["PATH"] ?? "",
 				}).message,

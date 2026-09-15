@@ -31,7 +31,7 @@
 import { activityCounters, COUNTER } from "../diagnostics/counters.js";
 import { localRuntime } from "../runtime/registry.js";
 import type { ExecLimits, Runtime, RuntimeId } from "../runtime/runtime.js";
-import type { Pty, PtyLaunch } from "./pty.js";
+import { terminalEnvironment, type Pty, type PtyLaunch } from "./pty.js";
 import { createHash, randomBytes } from "node:crypto";
 import { tmpdir } from "node:os";
 import { isAbsolute, join } from "node:path";
@@ -183,6 +183,15 @@ const CAPTURE_FORMAT = CAPTURE_FIELDS.join(FIELD_SEPARATOR) + RECORD_SEPARATOR;
  */
 const CAPTURE_END_FORMAT = RECORD_SEPARATOR;
 /**
+ * The guard that makes one Agent's dead session that Agent's business alone.
+ *
+ * `if-shell -F` evaluates a *format*, not a shell command, so this costs no
+ * process and no round trip. A target tmux cannot resolve expands to the empty
+ * string — which is false — rather than failing, so the guard itself can never
+ * be the command that ends the queue. See `agentRound` for the measurement.
+ */
+const SESSION_EXISTS_FORMAT = "#{session_name}";
+/**
  * How many screens one round will read.
  *
  * The whole round shares one answer and therefore one `MAX_OUTPUT_BYTES`, so
@@ -227,6 +236,62 @@ const DEFAULT_TIMEOUT_MS = 3_000;
 const PASTE_SUBMIT_DELAY_MS = 250;
 const BOOTSTRAP_ENV_ROOT = "DEVHUB_BOOTSTRAP_ROOT";
 const BOOTSTRAP_ENV_USER_CONFIG = "DEVHUB_USER_TMUX_CONFIG";
+/**
+ * The prefix a session-environment entry is handed to the bootstrap under.
+ *
+ * Scratch is created by the config below rather than by `createSession`, and a
+ * pane cannot tell which of the two made it — so both have to state the same
+ * session environment. Rather than write it twice, the config is generated from
+ * the same map: one `-e KEY="$DEVHUB_BOOTSTRAP_E_KEY"` per entry, and the
+ * values arrive in the environment the server is started with, which is where
+ * tmux expands `$VAR` in a config file from.
+ */
+const BOOTSTRAP_ENV_PREFIX = "DEVHUB_BOOTSTRAP_E_";
+
+/**
+ * The variable a pane says which workbench it belongs to with.
+ *
+ * It is set once, on the session, at the moment DevHub creates it — because
+ * that is the moment DevHub already knows the answer, and because a tmux
+ * pane's environment is the one thing a shell, an editor spawned by `git
+ * commit` and an Agent's child process all inherit identically.
+ *
+ * Deliberately *per session*, not per terminal. Two terminals of one Workspace
+ * are one origin because they are one window, which is the whole claim.
+ *
+ * Absent is the honest "unknown", not a default: a `devhub` run from a login
+ * shell or from a script has no origin, and the containing-Workspace rule is
+ * what answers for it. See `routeOpen` in `../cli/route.ts`.
+ */
+export const DEVHUB_ORIGIN = "DEVHUB_ORIGIN";
+
+/**
+ * `<machine>\t<workspaceId | "scratch">`.
+ *
+ * A tab, because the two halves must stay unambiguous and neither can contain
+ * one: a `RuntimeId` is `local` or `ssh:<host>`, and a workspace id is a UUID.
+ * Not a general-purpose bag — one variable saying one thing, and a second fact
+ * about a pane gets a second variable rather than another field in here.
+ */
+export function originValue(
+	machine: RuntimeId,
+	context: string,
+	workspaceId: string,
+): string {
+	return `${machine}\t${context === GLOBAL_CONTEXT ? "scratch" : workspaceId}`;
+}
+
+/** The session environment, as the variables the bootstrap config reads it from. */
+function bootstrapEnvironment(
+	sessionEnvironment: Readonly<Record<string, string>>,
+): Record<string, string> {
+	return Object.fromEntries(
+		Object.entries(sessionEnvironment).map(([name, value]) => [
+			`${BOOTSTRAP_ENV_PREFIX}${name}`,
+			value,
+		]),
+	);
+}
 
 /**
  * The startup config an absent server is created with.
@@ -238,49 +303,64 @@ const BOOTSTRAP_ENV_USER_CONFIG = "DEVHUB_USER_TMUX_CONFIG";
  * made a foreign session with that name, say — stops every following metadata
  * and marker command, so a half-owned server cannot exist.
  */
-const BOOTSTRAP_CONFIG = [
-	'source-file -q "$DEVHUB_USER_TMUX_CONFIG"',
-	// Every client this server will ever have is an xterm.js in DevHub's own
-	// window, and xterm.js renders 24-bit colour. Saying so once, on the server,
-	// is what makes a pane's programs emit 24-bit sequences instead of asking
-	// terminfo and quantising to 256 — the visible symptom being a colour ramp
-	// that comes out in bands.
-	//
-	// `-a` appends to whatever the user's config just set, so a user who
-	// declares features for their own outside terminal keeps them; `-s` because
-	// `terminal-features` is a server option. The leading comma is the empty
-	// first entry of the list tmux parses, which is how a pattern:feature pair
-	// is spelled.
-	//
-	// No `terminal-overrides Tc` fallback: `terminal-features` arrived in tmux
-	// 3.2 and DevHub already refuses anything below 3.3 (`MIN_TMUX_MINOR`), so
-	// the older spelling is unreachable and would only be a second way to say
-	// the same thing.
-	"set -as terminal-features ',*:RGB'",
-	// The two variables above are DevHub's, not the user's, and a tmux server
-	// hands its whole environment to every shell it ever starts — so left in
-	// place they would show up in `env` in every pane, for the life of the
-	// server, long after the one command that needed them.
-	//
-	// Unsetting them here, *before* the session is created, is what keeps that
-	// out of the very first pane as well. It costs nothing: tmux expands `$VAR`
-	// in a config file from the environment the server was started with, not
-	// from the global environment this edits, so the `new-session` below still
-	// sees the root.
-	[
-		`set-environment -gu ${BOOTSTRAP_ENV_ROOT}`,
-		`set-environment -gu ${BOOTSTRAP_ENV_USER_CONFIG}`,
-	].join(" ; "),
-	[
-		`new-session -d -s ${SCRATCH_SESSION} -c "$${BOOTSTRAP_ENV_ROOT}"`,
-		`set-option -t ${SCRATCH_SESSION} ${CONTEXT_OPTION} ${GLOBAL_CONTEXT}`,
-		`set-option -t ${SCRATCH_SESSION} ${WORKSPACE_ID_OPTION} ${GLOBAL_ID}`,
-		`set-option -t ${SCRATCH_SESSION} ${ROOT_OPTION} "$${BOOTSTRAP_ENV_ROOT}"`,
-		`set-option -t ${SCRATCH_SESSION} ${AGENT_ID_OPTION} ${NO_AGENT}`,
-		`set-option -g ${PROTOCOL_OPTION} ${PROTOCOL_VALUE}`,
-	].join(" ; "),
-	"",
-].join("\n");
+function bootstrapConfig(
+	sessionEnvironment: Readonly<Record<string, string>>,
+): string {
+	const names = Object.keys(sessionEnvironment).sort();
+	return [
+		'source-file -q "$DEVHUB_USER_TMUX_CONFIG"',
+		// Every client this server will ever have is an xterm.js in DevHub's own
+		// window, and xterm.js renders 24-bit colour. Saying so once, on the server,
+		// is what makes a pane's programs emit 24-bit sequences instead of asking
+		// terminfo and quantising to 256 — the visible symptom being a colour ramp
+		// that comes out in bands.
+		//
+		// `-a` appends to whatever the user's config just set, so a user who
+		// declares features for their own outside terminal keeps them; `-s` because
+		// `terminal-features` is a server option. The leading comma is the empty
+		// first entry of the list tmux parses, which is how a pattern:feature pair
+		// is spelled.
+		//
+		// No `terminal-overrides Tc` fallback: `terminal-features` arrived in tmux
+		// 3.2 and DevHub already refuses anything below 3.3 (`MIN_TMUX_MINOR`), so
+		// the older spelling is unreachable and would only be a second way to say
+		// the same thing.
+		"set -as terminal-features ',*:RGB'",
+		// The two variables above are DevHub's, not the user's, and a tmux server
+		// hands its whole environment to every shell it ever starts — so left in
+		// place they would show up in `env` in every pane, for the life of the
+		// server, long after the one command that needed them.
+		//
+		// Unsetting them here, *before* the session is created, is what keeps that
+		// out of the very first pane as well. It costs nothing: tmux expands `$VAR`
+		// in a config file from the environment the server was started with, not
+		// from the global environment this edits, so the `new-session` below still
+		// sees the root.
+		[
+			`set-environment -gu ${BOOTSTRAP_ENV_ROOT}`,
+			`set-environment -gu ${BOOTSTRAP_ENV_USER_CONFIG}`,
+			...names.map(
+				(name) => `set-environment -gu ${BOOTSTRAP_ENV_PREFIX}${name}`,
+			),
+		].join(" ; "),
+		[
+			// Scratch is created here and not by `createSession`, so its session
+			// environment has to be stated here too — the same `new-session -e`
+			// channel and the same values, from the same map. A Scratch pane
+			// without them would be a pane whose `devhub` is missing or falls back
+			// to the containing-Workspace rule, for no reason anybody could see.
+			`new-session -d -s ${SCRATCH_SESSION} -c "$${BOOTSTRAP_ENV_ROOT}"${names
+				.map((name) => ` -e ${name}="$${BOOTSTRAP_ENV_PREFIX}${name}"`)
+				.join("")}`,
+			`set-option -t ${SCRATCH_SESSION} ${CONTEXT_OPTION} ${GLOBAL_CONTEXT}`,
+			`set-option -t ${SCRATCH_SESSION} ${WORKSPACE_ID_OPTION} ${GLOBAL_ID}`,
+			`set-option -t ${SCRATCH_SESSION} ${ROOT_OPTION} "$${BOOTSTRAP_ENV_ROOT}"`,
+			`set-option -t ${SCRATCH_SESSION} ${AGENT_ID_OPTION} ${NO_AGENT}`,
+			`set-option -g ${PROTOCOL_OPTION} ${PROTOCOL_VALUE}`,
+		].join(" ; "),
+		"",
+	].join("\n");
+}
 
 /** What the server's global marker says about who owns it. */
 export type MarkerState = "absent" | "wrong" | "owned";
@@ -580,6 +660,23 @@ export function sessionMatches(
 	);
 }
 
+/**
+ * The variables that have a value, which is all an environment ever is.
+ *
+ * `process.env` and everything derived from it can hold `undefined`, and a PTY
+ * is handed a map of strings. Dropping rather than stringifying: a variable
+ * whose value is the word "undefined" is a variable a shell will act on.
+ */
+function definedEnvironment(
+	environment: Readonly<Record<string, string | undefined>>,
+): Record<string, string> {
+	const defined: Record<string, string> = {};
+	for (const [name, value] of Object.entries(environment)) {
+		if (value !== undefined) defined[name] = value;
+	}
+	return defined;
+}
+
 function isUuid(value: string): boolean {
 	return /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/u.test(
 		value,
@@ -595,11 +692,12 @@ function cleanInspection(): TerminalInspection {
 }
 
 /**
- * `new-session -e KEY=VALUE` for each of a command's own variables.
+ * `new-session -e KEY=VALUE` for each of a session's own variables.
  *
- * Sorted, so the argv a launch produces depends on the profile and nothing
- * else. The server's environment — the app's frozen launch environment — is
- * already what every pane inherits; these are the profile's additions to it.
+ * Sorted, so the argv a launch produces depends on what is being launched and
+ * nothing else. The server's environment — the app's frozen launch environment
+ * — is already what every pane inherits; these are the additions to it: the
+ * session's origin, always, and an Agent profile's own variables on top.
  */
 function envArguments(
 	env: Readonly<Record<string, string>> | undefined,
@@ -733,6 +831,7 @@ class BootstrapConfig {
 	static async create(
 		host: Runtime,
 		directory: string,
+		text: string,
 	): Promise<BootstrapConfig> {
 		for (let attempt = 0; attempt < 8; attempt += 1) {
 			const path = join(
@@ -742,7 +841,7 @@ class BootstrapConfig {
 			let created: boolean;
 			try {
 				// Exclusive create: never write through an existing path.
-				created = await host.writeNewTextFile(path, BOOTSTRAP_CONFIG, 0o600);
+				created = await host.writeNewTextFile(path, text, 0o600);
 			} catch (failure: unknown) {
 				throw portFailure("failed", { cause: failure });
 			}
@@ -795,6 +894,17 @@ export interface TmuxTerminalRuntimeOptions {
 	readonly tmuxArgs: readonly string[];
 	/** The configured `runtimes.tmux_socket_name`. */
 	readonly effectiveSocketName: string;
+	/**
+	 * The directory holding this machine's own `devhub` command, put in front
+	 * of every pane's PATH.
+	 *
+	 * Absent on the machine DevHub runs on, where `devhub` is already on the
+	 * person's PATH and is theirs. Present on every other one, where nothing
+	 * on the PATH can reach DevHub at all — see `remoteCliBinDirectory`, which
+	 * derives it from the machine's `$HOME` and this DevHub's socket, so it can
+	 * be stated before the file it names has been written.
+	 */
+	readonly paneBinDirectory?: string;
 	readonly timeoutMs?: number;
 	/** Where the one-shot bootstrap config is written. */
 	readonly bootstrapDirectory?: string;
@@ -937,6 +1047,7 @@ export class TmuxTerminalRuntime {
 	private readonly bootstrapDirectory: string;
 	private readonly userTmuxConfigPath: string;
 	private readonly host: Runtime;
+	private readonly paneBinDirectory: string | undefined;
 	/** One in-flight bring-up per socket, shared by concurrent callers. */
 	private readonly serverBootstraps = new Map<SocketName, Promise<void>>();
 	/**
@@ -974,6 +1085,7 @@ export class TmuxTerminalRuntime {
 		this.bootstrapDirectory = options.bootstrapDirectory ?? tmpdir();
 		this.userTmuxConfigPath = options.userTmuxConfigPath ?? "/dev/null";
 		this.host = options.host ?? localRuntime();
+		this.paneBinDirectory = options.paneBinDirectory;
 	}
 
 	/** Which machine this adapter's tmux server is on. */
@@ -1409,12 +1521,33 @@ export class TmuxTerminalRuntime {
 	 * that decides the set is unchanged (`agent/screenFreshness.ts`) — it was
 	 * always about `#{window_activity}` and never about wall-clock.
 	 *
-	 * **Where a failure is attributed.** tmux ends the queue at the first
-	 * command that fails, so how far the answer got says which command it was:
-	 * nothing at all is the marker probe's (there is no server), the marker
-	 * alone is the listing's, and anything after the end-of-listing record is a
-	 * capture's — which is not fatal, because a screen DevHub could not read
-	 * leaves the Agent's status where it was and the next round asks again.
+	 * **A session's absence is a fact about that session, never about the
+	 * machine.** tmux ends a client's queue at the first command that fails, so
+	 * one `capture-pane` naming a session that has gone used to take the whole
+	 * rest of the batch down with it: the Agents queued behind it were never
+	 * read that round, and the round's non-zero exit was the machine's answer
+	 * rather than that one session's. Measured against a real tmux 3.5:
+	 * `capture-pane -t <gone>` exits 1 and everything after it is dropped,
+	 * while `display-message -p -t <gone>` exits 0 and expands every field to
+	 * empty.
+	 *
+	 * So the only command in the batch that can fail on a target is guarded by
+	 * `if-shell -F -t <session> '#{session_name}'`, which is a format test
+	 * rather than a shell (no fork, no process, no round trip): it runs the
+	 * capture when the session is there and does nothing when it is not. The
+	 * guard and the capture are the same server-side queue run, so there is no
+	 * window between them for the session to die in. A session that is gone
+	 * therefore contributes an empty screen record and nothing else, the Agents
+	 * behind it are read exactly as if it had never been asked for, and the
+	 * *listing* — which ran first and is the only truth about which sessions
+	 * exist — is what marks that Agent as having exited.
+	 *
+	 * **Where a failure is attributed.** How far the answer got says which
+	 * command it was: nothing at all is the marker probe's (there is no
+	 * server), and the marker alone is the listing's. Those two are the
+	 * machine not answering, and they are the only things that are. Once the
+	 * end-of-listing record is in hand the round has the machine's answer, and
+	 * no later exit code may take it back.
 	 */
 	async agentRound(
 		captureIds: readonly string[],
@@ -1451,11 +1584,14 @@ export class TmuxTerminalRuntime {
 							session,
 							CAPTURE_FORMAT,
 							";",
-							"capture-pane",
-							"-p",
-							"-J",
+							// The one command here that can fail on its target, and
+							// the reason the whole batch used to fail with it.
+							"if-shell",
+							"-F",
 							"-t",
 							session,
+							SESSION_EXISTS_FORMAT,
+							`capture-pane -p -J -t ${session}`,
 							";",
 							"display-message",
 							"-p",
@@ -1525,8 +1661,16 @@ export class TmuxTerminalRuntime {
 				activity: session.activity,
 			}));
 		const screens = new Map<string, AgentScreenReading>();
-		let answered = 0;
-		while (index + 1 < records.length) {
+		// Every Agent the batch named answers with exactly two records — the
+		// header and the screen — whether its session was there or not, because
+		// nothing in the capture part of the queue is allowed to fail. So the
+		// answer is read *by position against what was asked for*, and a count
+		// that does not match is tmux disagreeing with the batch DevHub wrote:
+		// malformed output, not a partial reading to be used anyway.
+		if (records.length - index !== wanted.length * 2) {
+			throw shapeFailure("a screen for every Agent the round asked about");
+		}
+		for (const asked of wanted) {
 			const header = (records[index] ?? "").split(FIELD_SEPARATOR);
 			const screen = records[index + 1] ?? "";
 			index += 2;
@@ -1536,13 +1680,13 @@ export class TmuxTerminalRuntime {
 			) {
 				throw shapeFailure("a record of the wrong width");
 			}
-			const asked = wanted[answered];
-			answered += 1;
 			// The pane answered with an Agent id, and it has to be the one the
-			// queue named. A session that was replaced between the model reading
-			// it and tmux running the queue is not a slower answer, it is a
-			// different Agent's screen.
-			if (asked === undefined || header[1] !== asked) continue;
+			// queue named. A session that has gone answers with an empty one and
+			// a session that was replaced between the model reading it and tmux
+			// running the queue answers with somebody else's: neither is a
+			// slower answer to the question asked, so neither is taken. What
+			// became of that Agent is the listing's to say, not this record's.
+			if (header[1] !== asked) continue;
 			activityCounters.record(COUNTER.agentScreenCapture);
 			screens.set(asked, { oscTitle: header[2] ?? "", screen });
 		}
@@ -2175,6 +2319,62 @@ export class TmuxTerminalRuntime {
 		if (!output.success) throw output.refusal();
 	}
 
+	/**
+	 * What every pane of a session DevHub creates is given, beyond the server's.
+	 *
+	 * One place, because a pane's environment is the one thing about a terminal
+	 * that is DevHub's to set, and two places setting it would be two answers
+	 * about what a pane knows.
+	 */
+	private sessionEnvironment(spec: SessionSpec): Record<string, string> {
+		return {
+			[DEVHUB_ORIGIN]: originValue(
+				this.machine,
+				spec.context,
+				spec.workspaceId,
+			),
+		};
+	}
+
+	/**
+	 * The PATH a pane DevHub creates gets, with DevHub's own `devhub` in front.
+	 *
+	 * `undefined` on the machine DevHub runs on: here `devhub` is whatever the
+	 * person installed on their own PATH, and putting a second one ahead of it
+	 * would be DevHub overruling a choice they made. On a host nothing on the
+	 * PATH can reach DevHub at all, so this is the difference between having
+	 * the command and not having it.
+	 *
+	 * `undefined` too when the machine has no PATH of its own: a pane that can
+	 * run `devhub` and not `ls` is worse than a pane with no `devhub`, and it
+	 * would be DevHub that broke it.
+	 *
+	 * **Where this is applied is the whole of defect (C).** It used to be a
+	 * `new-session -e PATH=…` entry, on the belief — written down in
+	 * `docs/remote-ssh.md` — that a pane inherits the tmux server's environment
+	 * plus the session's explicit entries. For PATH that is false, and tmux
+	 * means it to be: a new pane's PATH comes from **the client that created
+	 * the session**, and it beats both the server's environment and the
+	 * session's own `-e`. Measured against tmux 3.7c, the version DevHub ships:
+	 * a server started with `/serverpath`, a session created with
+	 * `-e PATH=/epath` by a client holding `/clientpath`, gives
+	 * `show-environment -t` of `/epath` and a pane of `/clientpath`. On the
+	 * host that read as `DEVHUB_ORIGIN` arriving, the session environment
+	 * naming the tagged directory, and `command -v devhub` in the pane being
+	 * empty.
+	 *
+	 * So it is stated on the client, which DevHub runs and therefore controls —
+	 * every tmux client DevHub starts, the exec'd ones and the attaching PTY
+	 * alike, through the one `tmuxEnvironment`. One rule for both machines: on
+	 * this one there is nothing to put in front, so nothing is.
+	 */
+	private panePath(base: string | undefined): string | undefined {
+		const directory = this.paneBinDirectory;
+		if (directory === undefined) return undefined;
+		if (base === undefined || base.length === 0) return undefined;
+		return `${directory}:${base}`;
+	}
+
 	private async createSession(
 		socket: SocketName,
 		spec: SessionSpec,
@@ -2208,7 +2408,15 @@ export class TmuxTerminalRuntime {
 			spec.name,
 			"-c",
 			spec.root,
-			...envArguments(spec.command?.env),
+			...envArguments({
+				// The session environment is applied whether or not there is a
+				// command, because it is about the *session* — what a pane in it
+				// belongs to — and a Workspace terminal is as much a pane as an
+				// Agent is. A profile's own variables go on top of it, so a
+				// profile can never quietly take the origin's name.
+				...this.sessionEnvironment(spec),
+				...spec.command?.env,
+			}),
 			...(spec.command ? ["--", spec.command.file, ...spec.command.args] : []),
 			";",
 			"set-option",
@@ -2541,9 +2749,19 @@ export class TmuxTerminalRuntime {
 		cancel: CancellationToken,
 		deadline: OperationDeadline,
 	): Promise<void> {
+		// The same session environment `createSession` states, from the same
+		// method, because Scratch is a session DevHub made like any other.
+		const scratchEnvironment = this.sessionEnvironment({
+			name: SCRATCH_SESSION,
+			root: this.contextHome,
+			context: GLOBAL_CONTEXT,
+			workspaceId: GLOBAL_ID,
+			agentId: NO_AGENT,
+		});
 		const config = await BootstrapConfig.create(
 			this.host,
 			this.bootstrapDirectory,
+			bootstrapConfig(scratchEnvironment),
 		);
 		let output: TmuxOutput;
 		try {
@@ -2551,6 +2769,7 @@ export class TmuxTerminalRuntime {
 				config,
 				socket,
 				this.contextHome,
+				scratchEnvironment,
 				cancel,
 				deadline,
 			);
@@ -2580,6 +2799,7 @@ export class TmuxTerminalRuntime {
 		config: BootstrapConfig,
 		socket: SocketName,
 		root: string,
+		sessionEnvironment: Readonly<Record<string, string>>,
 		cancel: CancellationToken,
 		deadline: OperationDeadline,
 	): Promise<TmuxOutput> {
@@ -2608,6 +2828,7 @@ export class TmuxTerminalRuntime {
 					...this.tmuxEnvironment(),
 					[BOOTSTRAP_ENV_ROOT]: root,
 					[BOOTSTRAP_ENV_USER_CONFIG]: this.userTmuxConfigPath,
+					...bootstrapEnvironment(sessionEnvironment),
 				},
 			},
 			"start-server",
@@ -2617,16 +2838,27 @@ export class TmuxTerminalRuntime {
 	}
 
 	/**
-	 * The client's environment.
+	 * The client's environment: this machine's, and what a pane here must get.
+	 *
+	 * Two things are true of every tmux client DevHub starts, so both are said
+	 * here and nowhere else.
 	 *
 	 * A DevHub launched from inside a tmux pane must still create and inspect
 	 * its own dedicated server rather than inheriting the parent client's
-	 * nested-session hints.
+	 * nested-session hints, so `TMUX` and `TMUX_PANE` go.
+	 *
+	 * And the PATH a pane DevHub creates will have is the *client's* PATH —
+	 * tmux takes it from the client that created the session, over the server's
+	 * environment and over `new-session -e` alike — so the pane's PATH is
+	 * stated here, on the client, and not as a session variable that a pane
+	 * will never read. See `panePath`.
 	 */
 	private tmuxEnvironment(): Record<string, string | undefined> {
 		const env = { ...this.context.environment, ...this.tmuxOwnEnvironment };
 		delete env.TMUX;
 		delete env.TMUX_PANE;
+		const pane = this.panePath(env["PATH"]);
+		if (pane !== undefined) env["PATH"] = pane;
 		return env;
 	}
 
@@ -2704,10 +2936,36 @@ export class TmuxTerminalRuntime {
 	}
 
 	/**
-	 * What that tmux needs in its environment, for a client DevHub does not run
-	 * through `runTmuxSpec` — the attaching PTY, and nothing else.
+	 * The environment a tmux client DevHub opens a PTY on runs in, whole.
+	 *
+	 * The same environment `runTmuxSpec` gives every other tmux client DevHub
+	 * runs — this machine's own, plus what the executable needs to be itself —
+	 * with the terminal's own `TERM` and `COLORTERM` on it. It used to be only
+	 * the executable's own two variables, merged at the ledger over *this Mac's*
+	 * environment, which is a Mac `PATH` and a Mac `TMPDIR` handed to a client
+	 * on somebody's NAS. One machine's environment is composed in one place, and
+	 * this is the same place.
 	 */
 	tmuxEnv(): Readonly<Record<string, string>> {
+		return definedEnvironment(terminalEnvironment(this.tmuxEnvironment()));
+	}
+
+	/**
+	 * What this tmux needs added to whatever environment it is started in.
+	 *
+	 * For a client DevHub does **not** start: the workbench's integrated
+	 * terminal, which VS Code's pty host spawns from the launcher script. That
+	 * client already has the machine's environment — it is a child of the REH
+	 * over there — so what it is missing is only what belongs to the executable,
+	 * and a tmux DevHub shipped to a host carries its own compiled terminfo
+	 * database that nothing else on the machine knows about. Without `TERMINFO`
+	 * it refuses with `missing or unsuitable terminal: xterm-256color` and the
+	 * tab closes as fast as it opened.
+	 *
+	 * Empty here, where tmux is the person's own and reads the machine's own
+	 * database.
+	 */
+	tmuxRequires(): Readonly<Record<string, string>> {
 		return this.tmuxOwnEnvironment;
 	}
 }

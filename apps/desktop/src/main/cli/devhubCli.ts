@@ -15,21 +15,28 @@
  * printed from somewhere other than the running app is a version of something
  * else. One front door, and it is the socket.
  *
- * When DevHub is not running the command says so and stops. The one exception
- * is a bare `devhub`, which starts it — see `launch.ts` for why that command
- * and not the others. Nothing here ever starts a second instance against a
- * user-data directory the first one owns, which is the failure mode the whole
- * single-instance design exists to avoid: macOS is asked to open the installed
- * bundle, and macOS raises the running one if there is one.
+ * When DevHub is not running the command starts it, waits for its socket, and
+ * then sends the request it was given — see `launch.ts`. Every command does
+ * this, so nothing downstream of the send is written twice, once for a warm
+ * DevHub and once for a cold one. Nothing here ever starts a second instance
+ * against a user-data directory the first one owns, which is the failure mode
+ * the whole single-instance design exists to avoid: the app's own
+ * single-instance lock makes a second start a no-op, and the CLI only ever
+ * waits for the one socket.
  */
 
 import { connect } from "node:net";
 import { homedir, tmpdir } from "node:os";
-import { resolve as resolvePath } from "node:path";
-import { fileURLToPath } from "node:url";
 import { parseFileAndPosition, type FilePosition } from "./goto.js";
-import { bundleLauncher, NotRunning, sendOrLaunch } from "./launch.js";
-import { activeProfile } from "../../model/profile.js";
+import {
+	commandLauncher,
+	forwardedSocketLauncher,
+	LAUNCH_COMMAND_ENVIRONMENT_VARIABLE,
+	NotRunning,
+	parseLaunchCommand,
+	sendOrLaunch,
+	type Launcher,
+} from "./launch.js";
 import { expandPath } from "./resolve.js";
 import { spoolStdin, stdinSpoolPath } from "./stdin.js";
 import {
@@ -43,8 +50,7 @@ import type { ControlRequest, ControlResponse } from "./protocol.js";
 export const USAGE = `devhub — drive the running DevHub from a terminal.
 
 usage:
-  devhub                           bring DevHub to the front, starting it if
-                                   it is not running
+  devhub                           bring DevHub to the front
   devhub <folder>                  make the folder a workspace, show it, and
                                    bring DevHub to the front
   devhub <file>                    open the file in the workspace whose root
@@ -88,8 +94,8 @@ extensions:
                                    readings a known time apart to get a rate.
   devhub -h|--help                 show this text
 
-The command talks to a running DevHub over its control socket. If DevHub is
-not running, start it and try again.`;
+The command talks to DevHub over its control socket. If DevHub is not running
+it is started first, and the command then does what it was asked.`;
 
 /** What to say after a refusal, so nobody has to guess where the list is. */
 const HINT = "Run 'devhub --help' to see what devhub takes.";
@@ -342,11 +348,39 @@ function needsValue(option: string, what: string): Command {
 	return { kind: "invalid", message: `${option} needs ${what}.` };
 }
 
+/**
+ * What a `devhub` run knows about where it is running.
+ *
+ * Read from the environment because that is where DevHub put it — on the tmux
+ * session, at the moment DevHub created it (`terminal/tmux.ts`). A run from a
+ * login shell, a script or a cron job has neither, and says so by leaving them
+ * out rather than by guessing at this end.
+ */
+export interface CallerContext {
+	/** The pane's `DEVHUB_ORIGIN`: which workbench this terminal belongs to. */
+	readonly origin?: string;
+	/** Which computer this `devhub` is running on, and so which the paths are on. */
+	readonly machine?: string;
+}
+
+/** The environment read once, so that nothing downstream reaches for it again. */
+export function callerContext(
+	env: Readonly<Record<string, string | undefined>>,
+): CallerContext {
+	const origin = env["DEVHUB_ORIGIN"];
+	const machine = env["DEVHUB_MACHINE"];
+	return {
+		...(origin === undefined || origin.length === 0 ? {} : { origin }),
+		...(machine === undefined || machine.length === 0 ? {} : { machine }),
+	};
+}
+
 export function requestFor(
 	command: Command,
 	cwd: string,
 	home: string,
 	waitMarkerPath?: string,
+	caller: CallerContext = {},
 ): ControlRequest | undefined {
 	switch (command.kind) {
 		case "usage":
@@ -366,6 +400,11 @@ export function requestFor(
 				kind: "open",
 				path: expandPath(command.path, cwd, home),
 				cwd,
+				// Passed through exactly as it arrived, including not at all.
+				// Which window this is and which computer it is on are facts
+				// DevHub stated on the session; this command's job is to carry
+				// them, not to have an opinion about them.
+				...caller,
 				...(command.position === undefined
 					? {}
 					: { position: command.position }),
@@ -482,6 +521,31 @@ export async function main(argv: readonly string[]): Promise<number> {
 		);
 		return 1;
 	}
+	const caller = callerContext(process.env);
+	// What to do when nothing is listening — and the two machines answer it
+	// differently in kind, not in degree. On DevHub's own machine there is an
+	// app to start; on a host there is not, because DevHub runs where the
+	// window is and this socket is forwarded from there.
+	//
+	// Read before anything is sent, not at the moment DevHub turns out to be
+	// missing: a launcher that cannot say how to start DevHub is broken whether
+	// or not this particular run needed it, and finding that out only on the
+	// cold start is finding it out in front of the person least able to act.
+	let launcher: Launcher;
+	try {
+		launcher =
+			caller.machine === undefined || caller.machine === "local"
+				? commandLauncher(
+						socketPath,
+						parseLaunchCommand(
+							process.env[LAUNCH_COMMAND_ENVIRONMENT_VARIABLE],
+						),
+					)
+				: forwardedSocketLauncher(socketPath, caller.machine);
+	} catch (error) {
+		console.error(messageOf(error));
+		return 1;
+	}
 	// The marker exists before the request that names it, because the workbench
 	// deletes it to say the editor was closed — and a file that is not there
 	// yet cannot be deleted, which would read as "closed already".
@@ -490,7 +554,7 @@ export async function main(argv: readonly string[]): Promise<number> {
 			? await createMarker(tmpdir())
 			: undefined;
 	try {
-		return await run(command, socketPath, marker);
+		return await run(command, socketPath, launcher, caller, marker);
 	} finally {
 		if (marker !== undefined) await removeMarker(marker);
 	}
@@ -506,24 +570,15 @@ export async function main(argv: readonly string[]): Promise<number> {
 async function run(
 	command: Command,
 	socketPath: string,
+	launcher: Launcher,
+	caller: CallerContext,
 	marker: string | undefined,
 ): Promise<number> {
-	const request = requestFor(command, process.cwd(), homedir(), marker);
+	const request = requestFor(command, process.cwd(), homedir(), marker, caller);
 	if (!request) return 2;
-	// Only a bare `devhub` starts DevHub. A command that carries something to
-	// do is answered by the DevHub that exists, or not at all; see `launch.ts`.
-	const response = await sendOrLaunch(
-		() => ask(socketPath, request),
-		command.kind === "activate"
-			? bundleLauncher(socketPath, activeProfile().bundleIdentifier)
-			: undefined,
-	);
-	if (response === undefined) {
-		// `open -b` brings the app forward on its way, so there is nothing left
-		// to ask for — and nothing was answered, so nothing is quoted.
-		console.log("DevHub was not running, so it was started.");
-		return 0;
-	}
+	// A DevHub that is not running is started and then asked, so what comes
+	// back is always an answer to the request above; see `launch.ts`.
+	const response = await sendOrLaunch(() => ask(socketPath, request), launcher);
 	if (!response.ok) {
 		console.error(response.message);
 		return 1;
@@ -554,22 +609,4 @@ async function run(
 		console.error(messageOf(error));
 	}
 	return 0;
-}
-
-// `import.meta.url` is the module's own path; `process.argv[1]` is the script
-// the runtime was given. They are the same file exactly when this module is
-// the entry point, which is how an ESM module knows it is being run rather
-// than imported by its own tests.
-if (
-	process.argv[1] !== undefined &&
-	fileURLToPath(import.meta.url) === resolvePath(process.argv[1])
-) {
-	main(process.argv.slice(2))
-		.then((code) => {
-			process.exitCode = code;
-		})
-		.catch((error: unknown) => {
-			console.error(messageOf(error));
-			process.exitCode = 1;
-		});
 }

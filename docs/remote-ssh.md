@@ -99,8 +99,9 @@ single directory:
 ```
 devhub-reh-linux-x64/
   bin/devhub-server        the launcher; runs ./node ./out/server-main.js
-  bin/remote-cli/devhub    the `code` equivalent, for opening files from the
-                           remote's own shell
+  bin/remote-cli/devhub    upstream's remote CLI. It is in the tarball because
+                           the REH build puts it there, and DevHub does not use
+                           it — see "The `devhub` command on a host"
   node                     the prebuilt Node the server runs on
   out/                     the bundled server
   product.json             DevHub's, with the same `commit` the client states
@@ -416,6 +417,134 @@ on the directory VS Code starts it in, which is not known until the terminal is
 created, so a command line composed in advance would be right for one terminal
 of the window and wrong for the rest.
 
+### The `devhub` command on a host
+
+A pane on a host has a `devhub` on its PATH, and it is **DevHub's, not
+upstream's**.
+
+Upstream's `bin/remote-cli/devhub` ships in the tarball — `gulpfile.reh.ts`
+writes it from `resources/server/bin/remote-cli/code-linux.sh` under
+`product.applicationName`, which for DevHub is `devhub` — and it can never work
+in a DevHub terminal. It is a client for one environment variable,
+`VSCODE_IPC_HOOK_CLI`, and without it it prints *"Command is only available in
+WSL or inside a Visual Studio Code terminal."* and exits.
+
+That variable never arrives, for three independent reasons, any one of which
+is enough:
+
+1. **A tmux pane does not inherit the pty's environment.** The REH's terminal
+   channel creates `VSCODE_IPC_HOOK_CLI` per terminal and hands it to the
+   process it spawns — which here is the launcher, not the pane's shell. What a
+   pane does inherit is the tmux **server's** environment, the session's own
+   `new-session -e` entries — and, for `PATH` specifically, the environment of
+   the **client that created the session**, which beats both of the others.
+   See "The PATH a pane gets", below.
+2. **That server environment is DevHub's**, resolved for the machine and used
+   to start the server over SSH — never composed by the REH's pty host.
+3. **DevHub strips the whole `VSCODE_*` family** from terminal environments on
+   purpose (`main/shell/loginEnvironment.ts`), and `bin/remote-cli` is not on a
+   pane's PATH for the same reason.
+
+This is worth stating rather than rediscovering: it is the same fact that makes
+the control socket be written *into* the launcher script instead of exported,
+and it is why delivering `VSCODE_IPC_HOOK_CLI` into a pane was never the fix.
+The check, inside a DevHub terminal on a host, is:
+
+```
+printenv VSCODE_IPC_HOOK_CLI; command -v devhub
+```
+
+The first is empty. The second is DevHub's shim.
+
+So DevHub ships its own, speaking DevHub's own control protocol over the socket
+that is **already** reverse-forwarded onto the host. Nothing new is opened:
+
+- the CLI is bundled the way the asking program is —
+  `out/main/cli/devhub-cli.bundle.js`, from the `build:cli` step of
+  `pnpm --filter @devhub/desktop build` — and written to
+  `~/.devhub/terminal/js/` beside it
+- the shim is generated like the launcher, with the host's own three absolute
+  facts in it: the REH's `node`, that bundle, and
+  `~/.devhub/terminal/control-<tag>.sock`
+- it goes at `~/.devhub/terminal/bin-<tag>/devhub`, and that **directory** is
+  what is put in front of every pane's PATH. A tagged directory rather than a
+  tagged file, because two DevHub profiles reaching one host would otherwise
+  put two `devhub` scripts at one name
+- the PATH is the machine's own with one entry in front. A machine with no PATH
+  at all gets no PATH set: a pane that can run `devhub` and not `ls` would be
+  worse than a pane with no `devhub`
+
+#### The PATH a pane gets
+
+Not through `new-session -e`, and that is not a detail. tmux takes a new pane's
+`PATH` from **the client that created the session**, and it beats both the
+server's environment and the session's own `-e` entry. Measured against tmux
+3.7c, the version DevHub ships:
+
+```sh
+# server started by a client holding PATH=/serverpath
+tmux -L x new-session -d -s base 'sleep 300'
+# session created by a client holding PATH=/clientpath, with -e PATH=/epath
+PATH=/clientpath tmux -L x new-session -d -s probe -e PATH=/epath -- sh -c 'echo $PATH'
+```
+
+`show-environment -t probe` answers `/epath`; the pane answers `/clientpath`.
+
+On the host that read as everything being in place and nothing working:
+`DEVHUB_ORIGIN` arrived, `tmux show-environment` named the tagged directory,
+and `command -v devhub` in the pane was empty.
+
+So DevHub states the pane's PATH on **every tmux client it runs** — the
+`new-session` and the attaching PTY alike, from the one place that composes a
+client's environment (`TmuxTerminalRuntime.tmuxEnvironment`). One rule for both
+machines: on this Mac there is nothing to put in front, so nothing is. A pane a
+person splits from inside another pane inherits that pane's PATH and needs no
+rule of its own.
+
+`DEVHUB_ORIGIN` stays on `new-session -e`, where it works: the client-beats-all
+behaviour is `PATH`'s alone.
+
+#### The answer says what to run, and what it needs to run
+
+`terminal-profile` answers with a program, its arguments **and the environment
+that program needs**. The third is not decoration. A tmux DevHub shipped to a
+host carries its own compiled terminfo database and is told where it is with
+`TERMINFO`; nothing else on that machine knows. Every tmux client DevHub starts
+itself is given it — but the workbench's integrated terminal is started by VS
+Code's pty host from the launcher script, so the answer is the only channel
+there is. Without it the client on a bare host refuses with
+
+```
+missing or unsuitable terminal: xterm-256color
+```
+
+and the tab closes as fast as it opened, which is what a host with no terminfo
+database at all did.
+
+It rides in the command line through `env`, because the launcher `exec`s the
+answer and a shell takes no assignments in front of an `exec`. `env` execs too,
+so the pty still holds the tmux client itself. A machine whose tmux needs
+nothing added — this Mac — gets no `env` and the line it always had.
+
+`-`, `--wait` and `--goto` are the same `stdin.ts`, `wait.ts` and `goto.ts` the
+local command uses — that is the point of there being one protocol. Two things
+the shim says that the local launcher does not have to:
+
+- `DEVHUB_MACHINE=ssh:<host>`, which is which computer the paths typed into
+  that pane are paths on. Without it a host's `/srv/app` is matched against a
+  Workspace of the same name on this Mac, and the file opens off the wrong disk
+- nothing about how to start DevHub, because there is no way to. DevHub runs on
+  the machine the window is on, and this socket is forwarded from it. A
+  `devhub` there that finds nothing listening says
+  `DevHub is not listening on <socket>` — the same sentence the launcher prints
+  from the same situation, rather than a second explanation of one fact
+
+A remote `--wait` marker is a path **on the host**, and the workbench is told so
+with a `vscode-remote://` URI. Sent as `file:` it would be deleted on this Mac
+while the CLI over there polled a file nothing would ever remove, and
+`git commit` on the host would hang forever after the tab was closed with no
+error anywhere.
+
 ### How the window learns its launcher
 
 The launcher is a **field of the window configuration**:
@@ -550,6 +679,21 @@ nc -U ~/.devhub/terminal/control-<tag>.sock` answers a line of JSON. If it
     only the terminal and the Agent refuse, with the sentence naming `tmux` and
     the host.
 
+## Two facts about running one by hand
+
+**A profile's shared-data directory is the profile's.** VS Code derives
+`~/.devhub-shared` from `product.json`'s `sharedDataFolderName`, which is one
+string for the whole build — so every profile wrote its `sharedStorage` into
+one directory until `resolveArgs` began passing `--shared-data-dir`. A
+non-default profile gets `~/.devhub-shared-<profile>`; the default one has not
+moved.
+
+**Keep `--user-data-dir` short.** VS Code's IPC socket is a unix socket under
+the user-data directory, and a unix socket path has a hard limit of around 104
+bytes on macOS. A user-data directory much past 100 characters — a scratch run
+under a long temporary path, say — fails at startup with `listen EINVAL` and
+nothing that names the length. Point isolated runs at something like `~/.dhX`.
+
 ## Clipboard
 
 Copying in tmux's copy-mode — on the host as much as on the Mac — reaches the
@@ -676,6 +820,22 @@ lists the variable **names** DevHub carries and never their values.
 environment, so what the Settings window shows for a host is an absolute path on
 the host. A name that is not found names the host's own search directories, in
 the host's own order.
+
+**And nothing of this Mac's goes with them.** `Runtime.environment()` is what a
+command on a machine runs in — the frozen launch environment here, the login
+environment above there — and it is asked of the machine rather than handed to
+it. The tmux server on a host, the PATH its tmux and shell are looked up under,
+and the environment its attaching client runs in all come from that one answer.
+
+That is a rule and not a filter, because the filter was the bug. The adapter
+used to be given `launchEnvironment(process.env)` — this Mac's — and `ssh.ts`
+merges what it is given *over* the login environment, so a host's tmux server
+came up with a Mac `PATH` naming directories that are not there, a Mac `TMPDIR`
+naming a `/var/folders/…` no host has ever had (so `os.tmpdir()` in a pane
+answered with it and `devhub -` and `devhub --wait` both failed with ENOENT),
+and `__CFBundleIdentifier` telling programs on a NAS they were inside a macOS
+application bundle. A list of variables to strip would be a record of what has
+broken so far; the caller simply has no environment to offer now.
 
 ### Everything DevHub composes for a host is POSIX `sh`
 

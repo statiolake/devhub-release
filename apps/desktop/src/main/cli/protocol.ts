@@ -50,6 +50,26 @@ export interface ControlPosition {
 export type ControlRequest =
 	| {
 			/**
+			 * Is there a DevHub behind this socket?
+			 *
+			 * Not a command: the answer is the *fact that an answer came back*,
+			 * which is the one thing a connection does not establish. A unix
+			 * socket reverse-forwarded onto a host with `ssh -R` belongs to the
+			 * host's sshd, so `connect()` there succeeds long after the DevHub at
+			 * the far end has quit — and `devhub --wait` on the host, whose whole
+			 * job is to stop waiting when there is nobody left to close the file,
+			 * waited forever. `git commit` over there never came back.
+			 *
+			 * So it is answered here, by the server loop itself, without going
+			 * through a handler. "DevHub is running" must not be a claim about
+			 * what DevHub can currently *do*: an app too busy to open a window is
+			 * still an app that will close the editor, and an app that is gone
+			 * answers nothing at all, which is the whole distinction.
+			 */
+			readonly kind: "ping";
+	  }
+	| {
+			/**
 			 * `devhub`, with nothing after it: bring DevHub to the front.
 			 *
 			 * It is a request of its own rather than an `open` with no path
@@ -71,6 +91,36 @@ export type ControlRequest =
 			readonly kind: "open";
 			readonly path: string;
 			readonly cwd: string;
+			/**
+			 * Which computer `path` is a path on: `local`, or `ssh:<host>` — a
+			 * `RuntimeId`, the same key `terminal-profile` carries and the same
+			 * key everything else about a machine is filed under.
+			 *
+			 * Absent means `local`, because that is what every caller that
+			 * cannot say is: the launcher in this Mac's PATH, and a Finder
+			 * open. A `devhub` run on a host says so, and it must — a path is
+			 * a path on one computer, and `/srv/app` on two of them is one
+			 * root to a matcher that was not told which is asking. The answer
+			 * it gives then is not a slower open, it is a file opened from the
+			 * wrong disk into a window that is not showing it.
+			 */
+			readonly machine?: string;
+			/**
+			 * Which workbench the request came from: `<machine>\t<workspaceId |
+			 * "scratch">`, as the pane's `DEVHUB_ORIGIN` spells it.
+			 *
+			 * Separate from `machine` because they answer separate questions.
+			 * `machine` is which computer the *path* is on; `origin` is which
+			 * window is *asking*. A local terminal inside an SSH Workspace's
+			 * window does not exist, but a local terminal opening a path while
+			 * an SSH Workspace shares the root does — so one cannot be read off
+			 * the other.
+			 *
+			 * Absent whenever the caller was not started from a DevHub pane: a
+			 * login shell, a script, a Finder drop. That is the honest unknown
+			 * and the containing-Workspace rule answers for it.
+			 */
+			readonly origin?: string;
 			readonly position?: ControlPosition;
 			/**
 			 * `--wait`: the file the CLI is holding a terminal open for.
@@ -167,10 +217,38 @@ export type ControlRequest =
 			readonly root: string | null;
 	  };
 
+/**
+ * An `open`, whole.
+ *
+ * The handler takes the request rather than its fields spread out, because the
+ * fields are what an open *is* — a path, the machine it is on, where in it,
+ * and what is waiting for it — and a positional list of them is a list every
+ * caller has to keep in the same order as every other one. Extracted from the
+ * union rather than declared beside it so there is one statement of the shape.
+ */
+export type ControlOpenRequest = Extract<ControlRequest, { kind: "open" }>;
+
 /** The command line a workbench's integrated terminal is started with. */
 export interface TerminalProfileAnswer {
 	readonly file: string;
 	readonly args: readonly string[];
+	/**
+	 * What that command needs in its environment in order to be itself.
+	 *
+	 * Part of the answer and not of the launcher, because it belongs to the
+	 * executable and the executable is chosen here: a tmux DevHub shipped to a
+	 * host carries its own compiled terminfo database, and `TERMINFO` is how it
+	 * is told to read that rather than the host's — which on a bare appliance is
+	 * not there at all. A launcher written before any of that was known could
+	 * only have guessed.
+	 *
+	 * It was missing, and the whole of the symptom was a terminal tab that
+	 * opened and closed: `missing or unsuitable terminal: xterm-256color`, from
+	 * a tmux that could not find a single terminal description on the machine.
+	 *
+	 * Empty on a machine whose tmux needs nothing added, which is this one.
+	 */
+	readonly env: Readonly<Record<string, string>>;
 }
 
 export interface ControlResponse {
@@ -200,6 +278,8 @@ export function parseControlRequest(line: string): ControlRequest {
 	}
 	const record = value as Record<string, unknown>;
 	switch (record["kind"]) {
+		case "ping":
+			return { kind: "ping" };
 		case "activate":
 			return { kind: "activate" };
 		case "open":
@@ -207,6 +287,12 @@ export function parseControlRequest(line: string): ControlRequest {
 				kind: "open",
 				path: requireAbsolute(record["path"], "path"),
 				cwd: requireAbsolute(record["cwd"], "cwd"),
+				...(record["machine"] === undefined
+					? {}
+					: { machine: requireString(record["machine"], "machine") }),
+				...(record["origin"] === undefined
+					? {}
+					: { origin: requireString(record["origin"], "origin") }),
 				...(record["position"] === undefined
 					? {}
 					: { position: requirePosition(record["position"]) }),
