@@ -159,26 +159,8 @@
  * Sidebar carries on its trailing edge, and the same colour — and it runs
  * only across the width the content actually has.
  */
-.app-shell[data-title-bar="shown"] .app-shell-content > .surface {
+.app-shell[data-title-bar="shown"] .app-shell-content .surface {
   border-top: 1px solid var(--line-strong);
-}
-
-/* --------------------------------------------------- the sidebar's header */
-
-/* The strip the window is dragged by, when the window has no bar of its own.
-   Exactly the traffic lights' band height and inset past the lights, so the
-   row the lights sit in stays theirs alone. It carries no control: the Sidebar
-   is always the pane.
-
-   With a system title bar `--titlebar-reserve` is zero and the strip collapses
-   to nothing — there is a real bar above the content area doing this job, and
-   a second empty band under it would only push the Sidebar down. */
-.sidebar-header {
-  display: flex;
-  flex: 0 0 var(--titlebar-reserve);
-  align-items: center;
-  padding: 0 var(--space-2) 0 var(--traffic-light-inset);
-  height: var(--titlebar-reserve);
 }
 
 /* --------------------------------------------------------------- sidebar */
@@ -939,8 +921,7 @@
 
 /*
  * Reduce Motion keeps the statement and drops the motion — the row is still
- * plainly dimmed, which is the half that carries the meaning. Same rule as
- * the attention glow below.
+ * plainly dimmed, which is the half that carries the meaning.
  */
 @media (prefers-reduced-motion: reduce) {
   .sidebar-tree-item.is-closing {
@@ -1219,13 +1200,26 @@ body.is-resizing-sidebar {
 
 /* --------------------------------------------------------------- surface */
 
+/*
+ * The rectangle a workbench would be in, when there is no workbench to put
+ * there.
+ *
+ * Laid at the owner's rectangle rather than flexed into a row: the row is
+ * gone. `fixed` and not `absolute`, because the owner's numbers are the
+ * window's own and the bar above this is in the flow — measured, an absolute
+ * rectangle inside the content box arrived 38 pixels too low, which is the bar
+ * counted twice. The Sidebar, the workbenches and the Agents are sibling views over
+ * this page now, and what this element draws is the three states in which none
+ * of them has anything to show — so it is positioned exactly where the missing
+ * child would have been, and the page's own document is simply the ground
+ * under all of them.
+ */
 .surface {
-  position: relative;
+  position: fixed;
   display: flex;
   overflow: hidden;
   min-width: 0;
   min-height: 0;
-  flex: 1;
   flex-direction: column;
   /* The content area is the workbench's ground. It used to be whichever of
      three surfaces was selected, set per activity from the page; there is one
@@ -1237,51 +1231,46 @@ body.is-resizing-sidebar {
 
 /* ----------------------------------------------------------------- panes */
 
-.surface-panes {
-  position: relative;
+/* The seam, laid in the one strip of the content area no child view covers.
+   The owner reserves it — `SPLIT_DIVIDER` in `main/shell/windowLayout.ts` —
+   and reserves it wide enough to be grabbed, because an element here cannot
+   reach over its neighbours any more: outside this strip the pointer belongs
+   to the workbench or to the Agent. It paints a hairline down its middle and
+   the window's chrome either side of it, so what the eye sees is still a seam
+   and what the hand finds is the whole strip. */
+.split-seam {
+  position: fixed;
   display: flex;
-  overflow: hidden;
-  flex: 1;
-  min-width: 0;
-  min-height: 0;
+  width: 6px;
+  justify-content: center;
+  background: var(--chrome);
 }
 
-/* The hole. It draws nothing at all when a workbench is in it — main lays the
-   native view over exactly this rectangle — and its states when there is not.
-   `min-width: 0` because a flex item's automatic minimum would otherwise stop
-   the divider short of the ratio the person dragged to. */
-.workbench-hole {
-  position: relative;
-  display: flex;
-  overflow: hidden;
-  flex: 1;
-  flex-direction: column;
-  min-width: 0;
-  min-height: 0;
-}
-
-/* The seam. Its own element between the two panes, never on top of either: the
-   workbench is a native view and paints over anything in the page that
-   overlaps it. Wider to the pointer than to the eye, the way a Mac's split
-   handles are — a hairline you have to hit exactly is a hairline you miss. */
 .split-divider {
   position: relative;
-  width: 1px;
-  flex: 0 0 1px;
-  background: var(--line-strong);
+  width: 100%;
+  height: 100%;
+  background: transparent;
   cursor: col-resize;
 }
 
 .split-divider::after {
-  position: absolute;
+  display: block;
+  width: 1px;
+  height: 100%;
+  margin-inline: auto;
+  background: var(--line-strong);
   content: "";
-  inset: 0 -3px;
+  transition: background-color 120ms ease;
 }
 
-.split-divider:hover,
-.split-divider.is-dragging,
-.split-divider:focus-visible {
+.split-divider:hover::after,
+.split-divider.is-dragging::after,
+.split-divider:focus-visible::after {
   background: var(--accent);
+}
+
+.split-divider:focus-visible {
   outline: none;
 }
 
@@ -1386,10 +1375,16 @@ body.is-resizing-sidebar {
  * should not be making.
  *
  * They come to full strength on the whole group rather than on the button
- * under the pointer, and on keyboard focus anywhere in the pane. Reaching for
- * one is a decision about the group — "what can I do here" — and a stack in
- * which one button is bright and the two beside it are ghosts is a stack whose
+ * under the pointer, and on keyboard focus inside the group. Reaching for one
+ * is a decision about the group — "what can I do here" — and a stack in which
+ * one button is bright and the two beside it are ghosts is a stack whose
  * other two look disabled.
+ *
+ * Not on focus anywhere in the pane. The Agents page *is* the pane now, and
+ * the terminal holds the keyboard whenever an Agent is selected in a focused
+ * window — so "lit while the pane has focus" meant lit the whole time the
+ * person was working, and faint only when they left the window: the resting
+ * state, backwards, keyed on something unrelated to the buttons.
  *
  * The transition is short enough to feel like the group answering the pointer
  * rather than fading up: 120ms, and only `opacity`, which composites.
@@ -1413,8 +1408,7 @@ body.is-resizing-sidebar {
 /* Lit, they sit above the terminal and say so with a shadow. At rest they make
    no such claim. */
 .agent-shortcuts:hover .agent-shortcut,
-.agent-shortcuts:focus-within .agent-shortcut,
-.agent-pane:focus-within .agent-shortcut {
+.agent-shortcuts:focus-within .agent-shortcut {
   box-shadow: 0 1px 3px rgb(0 0 0 / 22%);
   opacity: 1;
 }
@@ -1443,8 +1437,7 @@ body.is-resizing-sidebar {
    should — neither is asking for anything. The difference appears when the
    group is reached for and one of them does not come up with the others. */
 .agent-shortcuts:hover .agent-shortcut:disabled,
-.agent-shortcuts:focus-within .agent-shortcut:disabled,
-.agent-pane:focus-within .agent-shortcut:disabled {
+.agent-shortcuts:focus-within .agent-shortcut:disabled {
   opacity: 0.45;
 }
 
@@ -1481,19 +1474,6 @@ body.is-resizing-sidebar {
 
 .agent-shortcuts-failure {
   color: var(--danger);
-}
-
-/* An Agent on its own covers the whole content area, hole included.
- *
- * Laid over the hole rather than replacing it, because the hole is what the
- * page measures and reports as the workbench's rectangle. Collapsing it to
- * nothing would tell main the workbench is zero-sized, and a workbench laid
- * out against nothing does not recover when it comes back — so the hole keeps
- * its full size, the native view is simply not the thing on screen, and the
- * Agent is painted on top of where it would have been. */
-.agent-pane[data-presentation="full"] {
-  position: absolute;
-  inset: 0;
 }
 
 body.is-resizing-split {
@@ -1546,17 +1526,6 @@ body.is-resizing-split {
   text-wrap: balance;
 }
 
-.failure-icon {
-  width: 14px;
-  height: 14px;
-  flex: 0 0 14px;
-  align-self: center;
-  fill: none;
-  stroke: var(--danger);
-  stroke-linecap: round;
-  stroke-width: 1.5;
-}
-
 /* Informative text: prose, so it is set as prose. Monospace here would say
    "this is code" about an ordinary sentence. */
 .failure-detail {
@@ -1574,29 +1543,6 @@ body.is-resizing-split {
   text-align: center;
 }
 
-.surface-spinner {
-  width: 14px;
-  height: 14px;
-  margin-bottom: var(--space-3);
-  border: 2px solid var(--line-strong);
-  border-radius: 50%;
-  animation: surface-spin 700ms linear infinite;
-  border-top-color: var(--accent);
-}
-
-@keyframes surface-spin {
-  to {
-    transform: rotate(360deg);
-  }
-}
-
-.surface-actions {
-  display: flex;
-  flex-wrap: wrap;
-  margin-top: var(--space-5);
-  gap: var(--space-2);
-}
-
 /* Identifiers for a bug report. Monospace belongs here and only here. */
 .surface-meta {
   margin: var(--space-4) 0 0;
@@ -1608,26 +1554,6 @@ body.is-resizing-split {
 /* One Editor, in a document of its own. The frame is what keeps VS Code's
    assumptions about owning a window — fixed-position modals, document-level
    keys, page focus — inside the Editor and out of the Sidebar and the tabs. */
-.editor-frame {
-  position: relative;
-  display: flex;
-  min-width: 0;
-  min-height: 0;
-  flex: 1;
-  flex-direction: column;
-}
-
-.editor-frame-document {
-  min-width: 0;
-  min-height: 0;
-  flex: 1;
-  border: 0;
-}
-
-.editor-frame-document[hidden] {
-  display: none;
-}
-
 /* Every Surface is mounted, and the selection decides which is on screen.
    Only the active entry is in flow; the rest are `display: none`, which also
    takes them out of the accessibility tree. Coming back to one costs no
@@ -1657,39 +1583,6 @@ body.is-resizing-split {
 
 /* Native control height, with enough padding that the hit target stays
    comfortable at every supported text zoom. */
-.primary-button,
-.secondary-button {
-  min-height: 28px;
-  padding: var(--space-1) var(--space-4);
-  border: 1px solid var(--line-strong);
-  border-radius: var(--radius-control);
-  background: var(--raised);
-  box-shadow: var(--shadow-raised);
-  font-size: 12px;
-}
-
-.primary-button {
-  border-color: transparent;
-  background: var(--accent);
-  color: var(--accent-ink);
-  font-weight: 590;
-}
-
-.primary-button:hover:not(:disabled) {
-  background: color-mix(in srgb, var(--accent) 88%, black);
-}
-
-.secondary-button:hover:not(:disabled) {
-  background: var(--wash);
-}
-
-.primary-button:disabled,
-.secondary-button:disabled {
-  box-shadow: none;
-  color: var(--disabled-ink);
-  opacity: 0.6;
-}
-
 /* --------------------------------------------------- pickers and dialogs */
 
 .workspace-picker {
@@ -1711,133 +1604,10 @@ body.is-resizing-split {
   inset: 0;
 }
 
-.confirmation-dialog,
-.workspace-picker-panel,
-.agent-profile-picker-panel {
-  width: min(460px, 100%);
-  padding: var(--space-5);
-  border: 1px solid var(--line);
-  border-radius: var(--radius-panel);
-  background: var(--raised);
-  box-shadow: var(--shadow-dialog);
-}
-
-.confirmation-dialog h2 {
-  margin: 0 0 var(--space-2);
-  font-size: 15px;
-  font-weight: 620;
-}
-
-.confirmation-dialog p {
-  margin: 0;
-  color: var(--secondary);
-  line-height: 1.5;
-}
-
-.confirmation-resources {
-  padding: var(--space-2) 0 0;
-  margin: var(--space-3) 0 0;
-  border-top: 1px solid var(--line-soft);
-  list-style: none;
-}
-
-.confirmation-resources li {
-  display: flex;
-  justify-content: space-between;
-  padding: var(--space-1) 0;
-  color: var(--secondary);
-  font-size: 12px;
-}
-
-.confirmation-actions,
-.workspace-picker-header {
-  display: flex;
-  align-items: center;
-  margin-top: var(--space-5);
-  gap: var(--space-2);
-}
-
-.confirmation-actions {
-  justify-content: flex-end;
-}
-
 .workspace-picker,
 .agent-profile-picker {
   align-items: flex-start;
   padding-top: 12vh;
-}
-
-.workspace-picker-header {
-  margin: 0 0 var(--space-3);
-}
-
-.workspace-picker-header input {
-  width: 100%;
-  height: 28px;
-  padding: 0 var(--space-3);
-  border: 1px solid var(--line-strong);
-  border-radius: var(--radius-control);
-  background: var(--surface);
-}
-
-.workspace-picker-results {
-  overflow-y: auto;
-  max-height: 46vh;
-  padding: 0;
-  margin: 0;
-  list-style: none;
-}
-
-.workspace-picker-result {
-  display: flex;
-  width: 100%;
-  flex-direction: column;
-  align-items: flex-start;
-  padding: var(--space-2) var(--space-3);
-  border: 0;
-  border-radius: var(--radius-row);
-  background: transparent;
-  gap: 2px;
-  text-align: left;
-}
-
-.workspace-picker-result:hover,
-.workspace-picker-result[aria-selected="true"] {
-  background: var(--selection);
-}
-
-.workspace-picker-result span:last-child {
-  overflow: hidden;
-  max-width: 100%;
-  color: var(--secondary);
-  font-size: 11px;
-  text-overflow: ellipsis;
-  white-space: nowrap;
-}
-
-.agent-profile-picker-card {
-  display: flex;
-  width: 100%;
-  flex-direction: column;
-  align-items: flex-start;
-  padding: var(--space-3);
-  border: 1px solid var(--line);
-  border-radius: var(--radius-row);
-  margin-bottom: var(--space-2);
-  background: var(--surface);
-  gap: 2px;
-  text-align: left;
-}
-
-.agent-profile-card:hover,
-.agent-profile-picker-card:hover {
-  border-color: var(--accent);
-}
-
-.agent-profile-options {
-  display: grid;
-  margin: var(--space-3) 0 0;
-  gap: var(--space-2);
 }
 
 /* -------------------------------------------------------------- terminal */
@@ -1850,53 +1620,37 @@ body.is-resizing-split {
 
 /* --------------------------------------------------------- window dragging */
 
-/* With the titlebar gone the Sidebar is the handle: the pane is a drag
-   region, and every part of it that does something opts back out.
-
-   The opt-out list is written as "anything interactive" rather than as a list
-   of the classes that exist today, because a draggable region swallows the
-   clicks that land on it — so a control added later that is not on the list
-   would be a control nobody can press, and it would look like a bug in the
-   control rather than in this rule. What is left draggable is what is left
-   over: the header strip and the pane's own edges.
-
-   Only when there is no title bar. With a system bar the window already has a
-   handle, and a draggable Sidebar would be a pane whose empty room swallows
-   clicks for no reason anybody could see. */
-.app-shell[data-title-bar="hidden"] .sidebar {
+/*
+ * The band the window is dragged by, in the chrome that has no bar.
+ *
+ * It is on the window's own page and nowhere else, in both chromes: with
+ * `shown` it is `.title-bar` above, and with `hidden` it is this strip. A drag
+ * region is not a CSS hit test — Electron collects its rectangles from layout
+ * and hands them to macOS, which takes the mouse before any page sees it — and
+ * it collects them from the *window's own* web contents. This document is that
+ * contents; the Sidebar is a `WebContentsView`, and whether a region declared
+ * in one composes into the same handle is not something this codebase can
+ * check. So it does not depend on it.
+ *
+ * It spans the window, and the owner leaves it uncovered exactly where it is
+ * meant to be reachable: over the Sidebar's column, which starts below this
+ * band (`windowLayout.ts`, `sidebarRect`). Everywhere else a child view is
+ * drawn over it, which is what a strip under every child means.
+ *
+ * It carries nothing and can carry nothing: a control inside a drag rectangle
+ * is a control nobody can press, because the region takes the mouse first. The
+ * traffic lights are the window's own and are drawn by macOS into this band.
+ */
+.app-shell[data-title-bar="hidden"] .window-drag-strip {
+  position: absolute;
+  top: 0;
+  left: 0;
+  right: 0;
+  height: var(--titlebar-height);
   -webkit-app-region: drag;
 }
 
-/* The list is not a handle, and neither is its scrollbar.
-
-   A drag region is not a CSS hit-test: Electron collects the region's
-   rectangles from layout and hands them to the window system, which takes
-   the mouse before the page ever sees it. A scrollbar inside one of those
-   rectangles is therefore a scrollbar that moves the window when dragged —
-   which is what the Sidebar's did. The whole scroll region opts out, and not
-   only its scrollbar, for two reasons: the scrollbar has no element of its
-   own to opt out with, and the rectangles are collected on layout rather
-   than on scroll, so a drag region inside a scroller is a region that stays
-   where the content was before it scrolled. The empty room below the rows
-   stops being a handle; the header strip, which never scrolls, is the one
-   that was always meant. */
-.sidebar-scroll-region {
-  -webkit-app-region: no-drag;
-}
-
-.sidebar button,
-.sidebar a,
-.sidebar input,
-.sidebar [role="separator"],
-.sidebar [role="menu"],
-.sidebar [tabindex]:not([tabindex="-1"]),
-/* The whole row, not only the buttons in it: a row answers a right-click with
-   its context menu, and that gesture starts on the row's own background. */
-.sidebar-row {
-  -webkit-app-region: no-drag;
-}
-
-/* ------------------------------------------------- unread, and the attention */
+/* ------------------------------------------------------------- unread */
 
 /*
  * An Agent wanted you and you have not been.
@@ -1954,56 +1708,14 @@ body.is-resizing-split {
 }
 
 /*
- * The window says "over here" with its own edge, not with a banner.
+ * The window's "over here" is not drawn here any more.
  *
- * An inset ring that breathes, with the same blue spilling inward behind it:
- * at rest it is nearly out, at its peak the whole window is visibly rimmed. A
- * hairline was not enough — on a large display the frame merely tinted, which
- * is exactly the failure the affordance exists to avoid, so the edge is thick
- * enough to read from across a desk and the halo gives it somewhere to fade
- * into. It is drawn over everything, including a workbench view, because a
- * native view paints outside the DOM and an overlay that sat under it would be
- * hidden exactly when there is something to say.
+ * It was: a fixed ring over the whole page, breathing. The page is one child
+ * of this window among several now, and a native view paints above it, so the
+ * ring was hidden exactly when there was something to say. It is a Dock badge
+ * and a critical Dock bounce instead — the window speaking for itself, from
+ * main. See `main/shell/windowAttention.ts`.
  */
-.attention-glow {
-  position: fixed;
-  inset: 0;
-  z-index: 40;
-  pointer-events: none;
-  border-radius: inherit;
-  opacity: 0;
-  box-shadow:
-    inset 0 0 0 3.5px var(--status-waiting),
-    inset 0 0 24px var(--attention-halo);
-}
-
-.app-shell[data-attention="true"] .attention-glow {
-  animation: attention-breathe 2.4s ease-in-out infinite;
-}
-
-@keyframes attention-breathe {
-  0%,
-  100% {
-    opacity: 0.15;
-  }
-  50% {
-    opacity: var(--attention-peak);
-  }
-}
-
-/*
- * Reduce Motion turns the pulse into a steady edge rather than into nothing.
- * The point of the affordance is that something is waiting; removing the
- * animation must not remove the message.
- */
-@media (prefers-reduced-motion: reduce) {
-  .app-shell[data-attention="true"] .attention-glow {
-    animation: none;
-    /* Just under the breath's peak: still unmistakable, but a shade quieter
-       than the brightest instant of something that was moving. */
-    opacity: calc(var(--attention-peak) - 0.2);
-  }
-}
 
 /* ------------------------------------------------------------- row menu */
 

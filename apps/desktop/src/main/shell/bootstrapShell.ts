@@ -13,6 +13,7 @@ import { fileURLToPath } from "node:url";
 import type { NativeParsedArgs } from "code-oss-dev/out/vs/platform/environment/common/argv.js";
 import type { IThemeMainService } from "code-oss-dev/out/vs/platform/theme/electron-main/themeMainService.js";
 import { createAppController } from "./appController.js";
+import { installMainFailureRoot } from "./mainFailureRoot.js";
 import { shellTheme } from "./shellTheme.js";
 import {
 	registerShellPageProtocol,
@@ -172,7 +173,11 @@ export async function bootstrapShell(
 		() => shellWindowIfCreated()?.revealedView()?.id,
 	);
 
-	const preloadPath = join(APP_ROOT, "out", "preload", "preload.js");
+	// One preload per page, in one directory, named after the page. Which
+	// preload a page is loaded with is what decides what that page can spell:
+	// see `ipc/contract.ts` for the bridges and `scripts/build-preloads.mjs`
+	// for why they are six bundles rather than one.
+	const preloadDirectory = join(APP_ROOT, "out", "preload");
 	registerShellPageProtocol(join(APP_ROOT, "dist", "shell"), () =>
 		shellTheme().palette(),
 	);
@@ -187,12 +192,16 @@ export async function bootstrapShell(
 	// (which is part of starting the runtimes) turned it from unlucky into
 	// normal. Ordering is the fix, not speed.
 	createShellWindow(
-		preloadPath,
+		preloadDirectory,
 		`${SHELL_ORIGIN}/index.html`,
 		palette,
 		titleBar,
 	);
 	const controller = await createAppController(userDataPath, cliArgs);
+	// From here main has somewhere to put a failure nobody caught. Installed as
+	// early as there is a controller to publish through, because everything
+	// after this line is a thing that can fail.
+	installMainFailureRoot(controller);
 	if (settingsProblem) {
 		controller.noteStartupFailure(
 			unreadableSettingsError(userDataPath, settingsProblem),
@@ -289,7 +298,7 @@ export async function bootstrapShell(
 		// A window rebuilt after its own was closed has the whole app behind it
 		// already, so its page runs at once.
 		createShellWindow(
-			preloadPath,
+			preloadDirectory,
 			`${SHELL_ORIGIN}/index.html`,
 			shellTheme().palette(),
 			titleBar,
@@ -335,7 +344,7 @@ export async function bootstrapShell(
 	installSettingsWindow({
 		store: controller.configStore,
 		logDirectory: logDirectoryFor(userDataPath),
-		preloadPath,
+		preloadPath: join(preloadDirectory, "settings.js"),
 		previousExit: () => controller.previousExit(),
 		launchEnvironment: () => controller.launchEnvironmentValue(),
 		loginEnvironment: () => controller.loginEnvironmentValue(),

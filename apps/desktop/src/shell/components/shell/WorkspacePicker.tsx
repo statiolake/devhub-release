@@ -25,7 +25,7 @@
  */
 
 import { useCallback, useEffect, useState } from "react";
-import { useAppShell } from "../../useAppShell";
+import { usePicker } from "../../picker/PickerContext";
 import { AgentProfilePicker } from "./AgentProfilePicker";
 import { Picker, type PickerItem } from "./Picker";
 import { PathLabel } from "./PathLabel";
@@ -189,13 +189,12 @@ export function WorkspacePicker({ onDismiss }: WorkspacePickerProps) {
     selectWorkspacePicker,
     chooseWorkspaceFolder,
     openSshWorkspace,
-    reportFailure,
-  } = useAppShell();
+  } = usePicker();
 
   // The machines `~/.ssh/config` names, as rows in the same list as the
   // folders the local sources found — because to the person opening one they
   // are the same question, and two lists would be two places to look.
-  const sshHosts = useSshHosts();
+  const { hosts: sshHosts } = useSshHosts();
 
   /**
    * Everything any round of this sheet has found, in the order Settings put
@@ -273,10 +272,9 @@ export function WorkspacePicker({ onDismiss }: WorkspacePickerProps) {
     (action?: () => Promise<unknown>) => {
       void cancelWorkspacePicker()
         .then(() => action?.())
-        .catch(reportFailure)
         .finally(onDismiss);
     },
-    [cancelWorkspacePicker, onDismiss, reportFailure],
+    [cancelWorkspacePicker, onDismiss],
   );
 
   // Leaving the list for a form ends the search behind it: nothing is going to
@@ -288,11 +286,11 @@ export function WorkspacePicker({ onDismiss }: WorkspacePickerProps) {
   // it twice.
   const ask = useCallback(
     (next: "new" | "clone", query: string) => {
-      void cancelWorkspacePicker().catch(reportFailure);
+      void cancelWorkspacePicker();
       setTypedQuery(query);
       setAsking(next);
     },
-    [cancelWorkspacePicker, reportFailure],
+    [cancelWorkspacePicker],
   );
 
   /**
@@ -310,7 +308,7 @@ export function WorkspacePicker({ onDismiss }: WorkspacePickerProps) {
           finish(() => selectWorkspacePicker(row.path, row.create, profileId));
           return;
         case "ssh-connect":
-          void cancelWorkspacePicker().catch(reportFailure);
+          void cancelWorkspacePicker();
           setAsking("ssh-destination");
           return;
         case "ssh": {
@@ -319,7 +317,7 @@ export function WorkspacePicker({ onDismiss }: WorkspacePickerProps) {
           // it is asked rather than finished.
           const { host, path } = row;
           if (path === undefined) {
-            void cancelWorkspacePicker().catch(reportFailure);
+            void cancelWorkspacePicker();
             setSshHost(host);
             setAsking("ssh-folder");
             return;
@@ -337,7 +335,6 @@ export function WorkspacePicker({ onDismiss }: WorkspacePickerProps) {
       cancelWorkspacePicker,
       finish,
       openSshWorkspace,
-      reportFailure,
       selectWorkspacePicker,
     ],
   );
@@ -478,7 +475,7 @@ export function WorkspacePicker({ onDismiss }: WorkspacePickerProps) {
                         false,
                     };
         if (choice.split) {
-          void cancelWorkspacePicker().catch(reportFailure);
+          void cancelWorkspacePicker();
           setChosen(row);
           setAsking("agent");
           return;

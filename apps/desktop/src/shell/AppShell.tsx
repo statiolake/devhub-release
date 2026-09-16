@@ -1,46 +1,51 @@
 /**
- * DevHub's App Shell: the thing outside VS Code.
+ * The window's own page: what is left of the window when every other part of
+ * it is a view of its own.
  *
- * A Sidebar of Workspaces and their Agents, and the content area beside it,
- * with a title bar over both of them when `appearance.title_bar` says so.
- * There is no activity switcher: a Workspace *is* its workbench, and an Agent
- * is that workbench with the Agent's pane beside it. The content area is
- * deliberately a hole — main lays a workbench `WebContentsView` over it — and
- * everything else on this page is DOM, the window's drag handle included,
- * which is the bar when there is one and the Sidebar when there is not.
+ * # What this page is
+ *
+ * The title bar over both columns when `appearance.title_bar` says `shown`,
+ * the three states in which there is no child view to draw — starting, stopped
+ * before it started, and nothing selected — and the seam between the two
+ * halves of a split. The Sidebar, the Agents, the notices and the questions
+ * are children of the window in their own right and are drawn over this page,
+ * not in it.
+ *
+ * # Its contract with main
+ *
+ * - **reads**: the snapshot, the appearance, the window's name, and the
+ *   palette it was served wearing.
+ * - **is pushed**: `snapshotChanged`, `appearanceChanged`, `themeChanged`,
+ *   `windowTitleChanged`, `workbenchAreaChanged` (where main laid the
+ *   workbench, so this page leaves that hole), `editorRestarting`.
+ * - **asks**: `dispatch`, `openModal` (a confirmation, which is drawn on the
+ *   `picker` view), `closeWorkspace`, `chooseWorkspaceFolder`, `openSettings`,
+ *   `previewLayout` (the split ratio under the pointer, while a drag lasts).
+ * - **draws no failure it raised.** What goes wrong here is handed to main and
+ *   drawn on the `toasts` view. The one exception is the failure that stopped
+ *   this page from starting at all, which fills the content area, because
+ *   there is nothing behind it to draw instead.
+ *
+ * # `window.innerWidth` is not the window
+ *
+ * This document is a `BrowserWindow`'s own page and the others are views, but
+ * the same rule holds for all of them: what a page measures is stale for a
+ * frame after main moves it, and nothing here reads it. Where anything is, is
+ * `main/shell/windowLayout.ts`.
  */
 
 import { useCallback } from "react";
-import { AppShellProvider } from "./AppShellContext";
-import { devhub, type AppShellClient } from "./client";
-import { useAppShell } from "./useAppShell";
-import { Toasts } from "./components/shell/Toasts";
-import { Sidebar } from "./components/sidebar/Sidebar";
+import { ShellPageProvider, useShellPage } from "./ShellPageContext";
 import { TitleBar } from "./components/shell/TitleBar";
 import { SurfaceViewport } from "./components/shell/SurfaceViewport";
 import type { AppError } from "../ipc/appShell";
 import { Failure, Waiting } from "./components/shell/SurfaceState";
 
-export interface AppShellProps {
-  readonly client?: AppShellClient;
-}
-
-export function AppShell({ client }: AppShellProps) {
+export function AppShell() {
   return (
-    <AppShellProvider
-      client={client}
-      // This page draws no modals. A confirmation goes to main, which shows it
-      // on the overlay layer above every workbench — the one place in DevHub
-      // where a modal can be both seen and answered.
-      raiseConfirmation={(confirmation) => {
-        void devhub().openModal({
-          kind: "close-confirmation",
-          ...confirmation,
-        });
-      }}
-    >
+    <ShellPageProvider>
       <Workbench />
-    </AppShellProvider>
+    </ShellPageProvider>
   );
 }
 
@@ -91,7 +96,7 @@ function ErrorSurface({
 }
 
 function Workbench() {
-  const { state, appearance, dispatch, retry, openSettings } = useAppShell();
+  const { state, appearance, dispatch, retry, openSettings } = useShellPage();
   const onDispatch = useCallback(
     (intent: Parameters<typeof dispatch>[0]) => {
       void dispatch(intent);
@@ -126,37 +131,18 @@ function Workbench() {
     );
   }
 
-  /**
-   * Whether anything is waiting for the person, and is not the thing they are
-   * looking at.
-   *
-   * One rule, computed in one place: glow while some Agent is unread and the
-   * selection is not that Agent. Opening it reads it, which clears the flag,
-   * which stops the glow — so there is no second condition to keep in step and
-   * no way for the glow to outlive its reason.
-   */
-  const selectedAgentId =
-    state.snapshot.selection.context.kind === "agent"
-      ? state.snapshot.selection.context.agentId
-      : undefined;
-  const attention = state.snapshot.workspaces.some((workspace) =>
-    workspace.agents.some(
-      (agent) => agent.unread && agent.id !== selectedAgentId,
-    ),
-  );
-
   return (
     <main
       className="app-shell"
       data-readiness={state.snapshot.readiness}
       data-sidebar-density={appearance?.sidebarDensity ?? "compact"}
       data-title-bar={appearance?.titleBar ?? "shown"}
-      data-attention={attention ? "true" : undefined}
     >
-      {/* A thin edge that breathes, drawn over the window's own inset — the
-          macOS way of saying "over here" without a banner. It is inert to the
-          pointer, so nothing under it stops working while it is up. */}
-      <div className="attention-glow" aria-hidden="true" />
+      {/* Nothing here says "over here". An unread Agent is announced by the
+          window itself — a Dock badge, and a critical bounce while DevHub is
+          not in front — because a ring drawn in this document is behind every
+          workbench view, which is to say hidden whenever there is an editor on
+          screen. See `main/shell/windowAttention.ts`. */}
       {/* Written once, for both chromes, the way `SidebarHeader` is: which of
           the two windows this page is in is answered in the stylesheet and
           nowhere else, so nothing here has to ask. With `hidden` the bar is
@@ -165,14 +151,25 @@ function Workbench() {
         sidebarCollapsed={state.snapshot.sidebar.collapsed}
         onDispatch={onDispatch}
       />
+      {/* And the same band in the other chrome, where there is no bar to be
+          it. Drawn here and not in the Sidebar for the reason the bar is: a
+          drag region is collected from the *window's own* web contents, and
+          this document is that contents while every other page is a
+          `WebContentsView`. The owner leaves it uncovered over the Sidebar's
+          column, which starts below it. See `styles/shell.css`. */}
+      <div className="window-drag-strip" aria-hidden="true" />
+      {/* No Sidebar here either, and no Agent's pane. Both are children of
+          the window in their own right — `shell/sidebar` and `shell/agents` —
+          which is what lets the owner put an Agent beside an editor, or an
+          editor over a rail, without either page knowing the other exists.
+          What is left of the content area is the three states in which there
+          is no child view to show, and the seam of a split. */}
       <div className="app-shell-content">
-        <Sidebar snapshot={state.snapshot} onDispatch={onDispatch} />
-        <SurfaceViewport snapshot={state.snapshot} appearance={appearance} />
-        {/* Laid over the Sidebar's column, last so it is above it, and outside
-            the Surface so that a notice arriving or leaving moves nothing: the
-            Sidebar is the one column no native view is ever put over. See
-            `styles/toast.css` for the trade-off this settles. */}
-        <Toasts />
+        <SurfaceViewport snapshot={state.snapshot} />
+        {/* No notices here. What the application has to say is drawn on the
+            `toasts` view, above every workbench — which is the one placement
+            with neither of the limits this page could offer it. See
+            `toasts/ToastStack.tsx`. */}
       </div>
     </main>
   );

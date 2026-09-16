@@ -16,14 +16,19 @@ import { cleanup, render, screen } from "@testing-library/react";
 import { afterEach, describe, expect, it, vi } from "vitest";
 import type { AppSnapshot } from "../../../ipc/appShell";
 import { AppModel } from "../../../model/appModel";
-import type { AppShellContextValue } from "../../useAppShell";
-import { AppShellContext } from "../../useAppShell";
+import type { SidebarValue } from "../../sidebar/SidebarContext";
+import { SidebarContext } from "../../sidebar/SidebarContext";
 import { Sidebar } from "./Sidebar";
 
 window.devhub = {
   openModal: vi.fn(() => Promise.resolve("")),
   focusSurface: vi.fn(() => Promise.resolve()),
   onMenuCommand: () => () => undefined,
+  // The Sidebar asks main for its tooltips now rather than drawing them
+  // (`RowTooltip.tsx`), so every render of it reaches these three.
+  onSidebarArea: () => () => undefined,
+  showTooltip: () => undefined,
+  hideTooltip: () => undefined,
 } as unknown as typeof window.devhub;
 
 afterEach(() => {
@@ -118,11 +123,11 @@ function mount(
       sequence: 1,
       workspaces: repository ? [repository] : [],
     },
-  } as unknown as AppShellContextValue;
+  } as unknown as SidebarValue;
   render(
-    <AppShellContext.Provider value={value}>
+    <SidebarContext.Provider value={value}>
       <Sidebar snapshot={snapshot(collapsed)} onDispatch={dispatch} />
-    </AppShellContext.Provider>,
+    </SidebarContext.Provider>,
   );
   return Object.assign(
     screen.getByRole("complementary", { name: "Workspace navigation" }),
@@ -167,7 +172,7 @@ describe("the collapsed rail", () => {
     mount(true);
     expect(
       screen.getByRole("button", { name: "Scratch terminal" }),
-    ).toHaveAttribute("title", "Scratch");
+    ).toHaveAttribute("data-tooltip", "Scratch");
   });
 
   it("takes away the resize handle, because a rail has no width to set", () => {
@@ -236,9 +241,9 @@ describe("what a rail entry does under the pointer", () => {
     mount(true, REPOSITORY);
     expect(
       screen.getByRole("button", { name: /widget workspace/ }),
-    ).toHaveAttribute("title", expandedWorkspace);
+    ).toHaveAttribute("data-tooltip", expandedWorkspace);
     expect(screen.getByRole("button", { name: /^Codex,/ })).toHaveAttribute(
-      "title",
+      "data-tooltip",
       expandedAgent,
     );
   });
@@ -247,7 +252,7 @@ describe("what a rail entry does under the pointer", () => {
     mount(true, REPOSITORY);
     const title = screen
       .getByRole("button", { name: /widget workspace/ })
-      .getAttribute("title");
+      .getAttribute("data-tooltip");
     expect(title).toBe(
       [
         "widget workspace, path /projects/widget",

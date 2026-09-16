@@ -1,19 +1,43 @@
 /**
- * The one real window DevHub has.
+ * The one real window DevHub has, and the one owner of what is in it.
  *
- * It shows the App Shell page — sidebar, titlebar, error area — and hosts every
- * workbench as a `WebContentsView` laid into the content rectangle the page
- * reports. There is one way to put a workbench on screen (`reveal`) and one
- * way to size it (`layout`); the page never positions anything itself.
+ * It shows the App Shell page — sidebar, titlebar, agents — and hosts every
+ * other part of DevHub as a `WebContentsView` child: one workbench per
+ * Workspace, the notices, the questions. All of them are equal children. Where
+ * each one goes is not decided here: it is `windowLayout()`'s answer, a pure
+ * function of the projection, the window's size and the two appearance
+ * settings that move the chrome, and this class is what applies that answer to
+ * Electron and what keeps the one piece of state it needs (`LayoutState`).
+ *
+ * The page reports nothing about geometry. It used to measure the hole it
+ * leaves for a workbench and send the rectangle back, which made main's idea
+ * of the layout a page's idea of the layout, one frame late, and made a window
+ * resize a round trip through a renderer. The page is now *given* the hole.
  */
 
+import { join } from "node:path";
 import { electron } from "../electron.js";
 import { allowListenersFor } from "./appListenerCeiling.js";
 import { sendLinksToTheBrowser } from "./externalLinks.js";
-import type { ContentRect, ContentSurfaceWire } from "../../ipc/contract.js";
+import {
+	keyboardChild,
+	onScreenEditor,
+	sidebarRect,
+	surfaceRect,
+	windowLayout,
+	workbenchRect,
+	type ChildIdentity,
+	type LayoutInput,
+	type LayoutRect,
+	type LayoutState,
+} from "./windowLayout.js";
 import type { TitleBarMode } from "../../model/config.js";
-import { WINDOW_TITLES } from "../../ipc/windowTitles.js";
-import { ModalOverlay } from "./modalOverlay.js";
+import type { SidebarAreaWire, WorkbenchAreaWire } from "../../ipc/contract.js";
+import { WINDOW_TITLES, type ShellWindowKind } from "../../ipc/windowTitles.js";
+import { ChromeView } from "./chromeView.js";
+import { PickerView } from "./pickerView.js";
+import { ToastsView } from "./toastsView.js";
+import { TooltipView } from "./tooltipView.js";
 import { shellTheme } from "./shellTheme.js";
 import type { ShellPalette } from "../../ipc/palette.js";
 import type { WorkbenchView } from "./workbenchView.js";
@@ -77,19 +101,40 @@ export class ShellWindow {
 	readonly titleBar: TitleBarMode;
 
 	private readonly views: WorkbenchView[] = [];
-	private revealed: WorkbenchView | undefined;
-	private contentRect: ContentRect | undefined;
 	/**
-	 * What the page has put in the content area, as the page last said.
+	 * Which folder each workbench is showing — the one table there is.
 	 *
-	 * The viewport hosts two kinds of Surface, and a native view over the same
-	 * rectangle would cover DOM: this is what says whether the workbench view is
-	 * drawn at all, and — separately — whether it is the thing being typed into.
-	 * See `ContentSurfaceWire`: they are two questions, and answering both with
-	 * "is a workbench visible" is what took the keyboard away from an Agent
-	 * opened beside its editor.
+	 * It used to be two: this list of views, and a map of folder to view id in
+	 * the controller. Two registries of the same set is two things that can
+	 * disagree about it, and the layout is a function of both — so the binding
+	 * lives beside the views, next to everything else that is a fact about the
+	 * window's children.
+	 *
+	 * Bound after the view exists rather than at `attach`: a workbench is
+	 * created by VS Code's own open path, through the shim, and only the caller
+	 * that asked for the open knows what it asked for.
 	 */
-	private contentSurface: ContentSurfaceWire = "workbench";
+	private readonly editorKeyByViewId = new Map<number, string>();
+	/**
+	 * What the arrangement is, as the model says.
+	 *
+	 * The only mutable input to the layout that is not the window's own size.
+	 * It is pushed in whole by whoever holds the projection
+	 * (`AppController.publishLayoutState`), so there is no half of it that can
+	 * be updated without the other.
+	 */
+	private state: LayoutState = {
+		titleBar: "shown",
+		density: "compact",
+		sidebar: { width: 248, collapsed: false },
+		surface: { kind: "none" },
+		// Nothing is on screen yet, so this is the answer that resolves to the
+		// window's own page: there is no workbench for it to name.
+		keyboard: "editor",
+	};
+	/** The workbench on screen as of the last pass, to notice it changing. */
+	private onScreen: string | undefined;
+
 	/**
 	 * The layer every DevHub modal is drawn on.
 	 *
@@ -97,7 +142,24 @@ export class ShellWindow {
 	 * about the window's child list: the last child paints on top, and that is
 	 * the whole of what makes a modal a modal here.
 	 */
-	readonly modals: ModalOverlay;
+	/**
+	 * The chrome children this window has beside its workbenches.
+	 *
+	 * All four are built here, at startup, and never destroyed. Ordering is
+	 * what `layout()` establishes and it is fixed: the Sidebar, every
+	 * workbench, the Agents, then `toasts`, then `picker` — a question about
+	 * something is above a notice about something, and both are above the
+	 * thing.
+	 *
+	 * `sidebar` and `agents` are `ChromeView`s rather than layers: they are
+	 * always in the window and the only thing that moves is their rectangle
+	 * and whether they are drawn. See `chromeView.ts`.
+	 */
+	readonly sidebar: ChromeView;
+	readonly agents: ChromeView;
+	readonly toasts: ToastsView;
+	readonly picker: PickerView;
+	readonly tooltip: TooltipView;
 	/** How the surface key of the workbench on screen is looked up. */
 	private surfaceKeyOfView: (view: WorkbenchView) => string | undefined = () =>
 		undefined;
@@ -133,44 +195,107 @@ export class ShellWindow {
 	private pageOpened = false;
 
 	constructor(
-		preloadPath: string,
+		preloadDirectory: string,
 		pageUrl: string,
 		palette: ShellPalette | undefined,
 		titleBar: TitleBarMode,
 	) {
 		this.titleBar = titleBar;
+		this.state = { ...this.state, titleBar };
+		// One preload per page, named after the page. What a page can spell is
+		// what its own preload exposes and nothing else — see
+		// `ipc/contract.ts`, where each page's bridge is an interface of its
+		// own, and `preload/bridge.ts`, which is shared as source rather than
+		// as a file because a sandboxed preload cannot `require` a chunk.
+		const preloadFor = (page: ShellWindowKind) =>
+			join(preloadDirectory, `${page}.js`);
 		this.window = new electron.BrowserWindow(
-			shellWindowOptions(preloadPath, palette),
+			shellWindowOptions(preloadFor("shell"), palette),
 		);
 
 		sendLinksToTheBrowser(this.window.webContents);
 
+		// Every child page is a file beside the App Shell page's own, served by
+		// the same scheme out of the same directory. One entry each, and no
+		// `?window=` role for either: which page a view is showing is decided
+		// by which page main loads into it.
+		const pageBase = pageUrl.slice(0, pageUrl.lastIndexOf("/"));
+
 		// DevHub names this window, and only DevHub. Electron hands a page's
-		// `document.title` to its window by default, which would let the App
-		// Shell page — served from the same `index.html` as the Settings
-		// window, and with no idea what is on screen — overwrite a name that
-		// says which Workspace and which file are being worked on.
+		// `document.title` to its window by default, which would let the
+		// window's own page — which has no idea what is on screen — overwrite
+		// a name that says which Workspace and which file are being worked on.
 		this.window.on("page-title-updated", (event) => {
 			event.preventDefault();
 		});
 
-		this.modals = new ModalOverlay(
-			{
-				window: this.window,
-				workbenchRect: () => this.currentRect(),
-				focusSurface: () => this.focusSurface(),
-				focusModal: (contents) => this.focusModal(contents),
-				modalsChanged: () => {
-					this.layout();
-					// A modal owns the keyboard while it stands, so every
-					// workbench loses focus when one opens and the one on
-					// screen gets it back when the last one goes.
-					this.publishFocus();
-				},
-			},
-			preloadPath,
-			`${pageUrl}?window=overlay`,
+		// Built before anything can ask for them, and with their pages already
+		// loading. Creation used to be the first modal's job, and the first
+		// modal of a session was drawn on a page that had not run yet.
+		this.sidebar = new ChromeView(
+			preloadFor("sidebar"),
+			`${pageBase}/sidebar.html`,
 		);
+		this.sidebar.adopt(this.window);
+		this.agents = new ChromeView(
+			preloadFor("agents"),
+			`${pageBase}/agents.html`,
+		);
+		this.agents.adopt(this.window);
+		this.toasts = new ToastsView(
+			preloadFor("toasts"),
+			`${pageBase}/toasts.html`,
+		);
+		this.toasts.adopt({
+			window: this.window,
+			sizeChanged: () => {
+				this.layout();
+			},
+			focusSurface: () => this.focusSurface(),
+		});
+		// Built at startup like every other child, and never lazily. A tooltip
+		// is asked for at the moment a pointer stops moving; a view created
+		// then would have a page still loading when the sentence arrived, and
+		// the first tooltip of a session would be the one that did not appear.
+		this.tooltip = new TooltipView(
+			preloadFor("tooltip"),
+			`${pageBase}/tooltip.html`,
+		);
+		this.tooltip.adopt({
+			window: this.window,
+			tooltipChanged: () => {
+				this.layout();
+			},
+		});
+		this.picker = new PickerView(
+			preloadFor("picker"),
+			`${pageBase}/picker.html`,
+		);
+		this.picker.adopt({
+			window: this.window,
+			focusSurface: () => this.focusSurface(),
+			focusModal: (contents) => this.focusModal(contents),
+			modalsChanged: () => {
+				// A question coming up takes the tooltip down, and it has to be
+				// said here rather than left to the pointer. The Sidebar hides
+				// its tooltip when the pointer leaves the row, which covers a
+				// question opened by clicking something — but a question opened
+				// from the keyboard, with the pointer still resting on a row,
+				// leaves the pointer exactly where it was. Measured: the
+				// tooltip stayed up and stood over the sheet.
+				//
+				// So it is the window's rule, decided where the modal set is
+				// known, and it is one direction only: a tooltip is about a row
+				// behind a modal the person has to answer first, which makes it
+				// a sentence about something they cannot act on.
+				this.tooltip.hide();
+				this.layout();
+				// A modal owns the keyboard while it stands, so every workbench
+				// loses focus when one opens and the one on screen gets it back
+				// when the last one goes.
+				this.publishFocus();
+			},
+		});
 
 		this.pageUrl = pageUrl;
 		this.window.once("ready-to-show", () => this.window.show());
@@ -264,7 +389,7 @@ export class ShellWindow {
 		// those puts a listener on `electron.app`. See `appListenerCeiling`.
 		allowListenersFor(this.views.length);
 		this.window.contentView.addChildView(view.view);
-		view.view.setBounds(this.currentRect());
+		view.view.setBounds(this.workbenchRect());
 		view.view.setVisible(false);
 		// A view whose contents are gone is not a view. It leaves this table the
 		// instant that happens, before anything can be asked to lay it out or
@@ -301,6 +426,12 @@ export class ShellWindow {
 			return;
 		}
 		this.views.splice(index, 1);
+		// The binding is deliberately *not* dropped here. "There is no view for
+		// this folder any more" and "DevHub let this folder's workbench go" are
+		// two different facts, and the supervisor tells a crash from a close by
+		// asking whether the binding still names the view that died. It is
+		// unbound by whoever decided to let it go, which is the whole of what
+		// deciding to let it go means.
 		allowListenersFor(this.views.length);
 		shellTheme().forgetWindow(view.id);
 		// Every view goes when the window goes, and by then there is no window
@@ -313,12 +444,6 @@ export class ShellWindow {
 			return;
 		}
 		this.window.contentView.removeChildView(view.view);
-		if (this.revealed === view) {
-			// Not "some other view": nothing is on screen until the selection
-			// says what is, exactly as at startup.
-			this.revealed = undefined;
-			this.titleChanged();
-		}
 		this.layout();
 		// The view that left is told too, and told first: it is off the table
 		// now, so nothing else would ever ask it again, and a workbench that
@@ -329,6 +454,67 @@ export class ShellWindow {
 
 	getViews(): readonly WorkbenchView[] {
 		return this.views;
+	}
+
+	/**
+	 * Say which folder a workbench is showing.
+	 *
+	 * The one table, written by the one caller that knows: a view is made by VS
+	 * Code's own open path and arrives here through the shim with nothing said
+	 * about what was asked for.
+	 */
+	bindEditorKey(viewId: number, editorKey: string): void {
+		this.editorKeyByViewId.set(viewId, editorKey);
+		this.layout();
+	}
+
+	/** Forget a binding without ending the view — a view that died, replaced. */
+	unbindEditorKey(editorKey: string): void {
+		for (const [viewId, key] of [...this.editorKeyByViewId]) {
+			if (key === editorKey) this.editorKeyByViewId.delete(viewId);
+		}
+	}
+
+	editorKeyOf(view: WorkbenchView): string | undefined {
+		return this.editorKeyByViewId.get(view.id);
+	}
+
+	/**
+	 * The id bound to a folder, whether or not that view is still alive.
+	 *
+	 * Separate from `viewForEditorKey` because they answer different
+	 * questions: this one is "what did DevHub open for this folder", which a
+	 * supervisor watching a view die has to be able to ask about the view that
+	 * just died.
+	 */
+	editorViewId(editorKey: string): number | undefined {
+		for (const [viewId, key] of this.editorKeyByViewId) {
+			if (key === editorKey) return viewId;
+		}
+		return undefined;
+	}
+
+	/** Every folder bound to a view, alive or not, with that view's id. */
+	editorBindings(): readonly (readonly [string, number])[] {
+		return [...this.editorKeyByViewId].map(([viewId, key]) => [key, viewId]);
+	}
+
+	/** The workbench showing a folder, if one is built and still alive. */
+	viewForEditorKey(editorKey: string): WorkbenchView | undefined {
+		for (const [viewId, key] of this.editorKeyByViewId) {
+			if (key !== editorKey) continue;
+			const view = this.getViewById(viewId);
+			if (view && !view.isDestroyed()) return view;
+		}
+		return undefined;
+	}
+
+	/** Every folder that has a workbench, in the order they were built. */
+	editorKeys(): readonly string[] {
+		return this.views
+			.filter((view) => !view.isDestroyed())
+			.map((view) => this.editorKeyByViewId.get(view.id))
+			.filter((key): key is string => key !== undefined);
 	}
 
 	getViewById(id: number): WorkbenchView | undefined {
@@ -347,25 +533,18 @@ export class ShellWindow {
 	}
 
 	/**
-	 * Put one workbench on screen, and no other.
+	 * Ask the arrangement again — VS Code's `show`, `moveTop` and `focus`.
 	 *
-	 * The whole of it happens here, in this order, synchronously: the view is
-	 * sized to the current content rectangle *before* it is shown, so it never
-	 * appears at stale bounds; it is brought to the top of the child list,
-	 * because sibling views paint in order and a shown view under another one
-	 * is invisible for no visible reason; and every other view is hidden. Doing
-	 * any of that in a later tick is what leaves a frame — or a session — of
-	 * the wrong thing on screen.
+	 * It used to *put that workbench on screen*, which made whichever of them
+	 * VS Code happened to touch the one being looked at. What is on screen is a
+	 * function of the selection and nothing else, so this is a request to run
+	 * the same decision again rather than a request to win it: a deselected
+	 * workspace's extension calling `window.focus()` must not change what the
+	 * person is looking at, and a workbench that has just finished loading must
+	 * not take the screen from the one that was asked for.
 	 */
-	reveal(view: WorkbenchView): void {
-		if (!this.views.includes(view) || view.isDestroyed()) return;
-		this.revealed = view;
+	assertArrangement(): void {
 		this.layout();
-		// A different workbench on screen is a different file in the name.
-		this.titleChanged();
-		// Which workbench is on screen is which theme the shell wears.
-		shellTheme().selectionChanged();
-		this.focusSurface();
 	}
 
 	/**
@@ -424,8 +603,8 @@ export class ShellWindow {
 		// window's `focus` event, macOS having restored the keyboard to
 		// whatever held it before — measured, the App Shell page — and standing
 		// aside left the sheet on screen with the keys going behind it.
-		if (this.modals.isPresent()) {
-			const modal = this.modals.contents();
+		if (this.picker.isPresent()) {
+			const modal = this.picker.contents();
 			if (modal) this.placeKeyboardIn(modal);
 			return;
 		}
@@ -443,14 +622,12 @@ export class ShellWindow {
 	 * window is asked to put the keyboard back a great deal more often than
 	 * anybody would want to be interrupted:
 	 *
-	 * - `reveal`, which follows every projection change — an Agent ticking, a
-	 *   HEAD moving, a workspace finishing its open (`AppController
-	 *   .syncEditorView` → `revealEditorFor`). Measured on an idle instance:
-	 *   the window went to the background and DevHub called `focus()` on the
-	 *   workbench 5ms later.
-	 * - `setContentSurface`, when the page swaps a terminal in for an editor.
+	 * - `setLayoutState`, which follows every projection change — an Agent
+	 *   ticking, a HEAD moving, a workspace finishing its open. Measured on an
+	 *   idle instance: the window went to the background and DevHub called
+	 *   `focus()` on the workbench 5ms later.
 	 * - the window's own `focus` event, coming back from another app.
-	 * - `ModalOverlay.withdraw`, when the last sheet goes.
+	 * - `PickerView.withdraw`, when the last sheet goes.
 	 * - `WorkbenchView.focus`, which is VS Code's `hostService.focus()` →
 	 *   `nativeHostMainService.focusWindow` → `CodeWindow.focus()` arriving
 	 *   through the proxy. VS Code calls it on hover and on drag
@@ -557,14 +734,40 @@ export class ShellWindow {
 	 * asking for an Agent beside its editor. Reading visibility gave the
 	 * keyboard to the workbench on every reveal and on every window focus, so
 	 * coming back to DevHub with an Agent open beside its editor put the keys in
-	 * the editor. `ContentSurfaceWire` is the page's answer to which of the two
-	 * it is, and this is the only place that reads that half of it.
+	 * the editor. `LayoutState.keyboard` is the other half of the arrangement
+	 * for exactly that reason, and `keyboardChild` is where the two are read
+	 * together — one answer, in the same place the layout is decided.
 	 */
 	focusTarget(): Electron.WebContents {
-		const asking = this.askingView();
-		if (asking) return asking.webContents;
-		if (this.contentSurface !== "workbench") return this.window.webContents;
-		return this.liveRevealed()?.webContents ?? this.window.webContents;
+		return this.contentsOf(keyboardChild(this.layoutInput()));
+	}
+
+	/** A child of the layout, as the contents the keyboard can be put in. */
+	private contentsOf(identity: ChildIdentity): Electron.WebContents {
+		switch (identity.kind) {
+			case "shell":
+				return this.window.webContents;
+			case "sidebar":
+				return this.sidebar.contents() ?? this.window.webContents;
+			case "agents":
+				return this.agents.contents() ?? this.window.webContents;
+			case "toasts":
+				return this.toasts.contents() ?? this.window.webContents;
+			case "picker":
+				return this.picker.contents() ?? this.window.webContents;
+			case "editor":
+				return (
+					this.viewForEditorKey(identity.editorKey)?.webContents ??
+					this.window.webContents
+				);
+			case "tooltip":
+				// There is nothing in a tooltip to type into, and
+				// `keyboardChild` never names it. Reaching here means the one
+				// answer to "where do the keys go" has started giving an
+				// answer that is not a place keys can go, which is a broken
+				// invariant rather than a case to handle.
+				throw new Error("the keyboard cannot be put in the tooltip view");
+		}
 	}
 
 	/**
@@ -591,7 +794,7 @@ export class ShellWindow {
 	isSurfaceFocused(view: WorkbenchView): boolean {
 		if (this.window.isDestroyed() || view.isDestroyed()) return false;
 		if (!this.window.isFocused()) return false;
-		if (this.modals.isPresent()) return false;
+		if (this.picker.isPresent()) return false;
 		return this.focusTarget() === view.webContents;
 	}
 
@@ -612,34 +815,43 @@ export class ShellWindow {
 
 	/** The view on screen, if there is one and it still exists. */
 	revealedView(): WorkbenchView | undefined {
-		return this.revealed?.isDestroyed() === false ? this.revealed : undefined;
+		const editorKey = onScreenEditor(this.layoutInput());
+		return editorKey === undefined
+			? undefined
+			: this.viewForEditorKey(editorKey);
 	}
 
 	isRevealed(view: WorkbenchView): boolean {
-		return this.revealed === view;
+		return this.revealedView() === view;
 	}
 
 	//#endregion
 
 	//#region layout
 
-	/** The page measures its own content area and tells main where it is. */
-	setContentRect(rect: ContentRect): void {
-		this.contentRect = rect;
+	/**
+	 * What the arrangement is, said by whoever holds the projection.
+	 *
+	 * The whole state at once, and the only way it moves. Two channels used to
+	 * carry halves of it up from the page — a measured rectangle and a word for
+	 * what was in the content area — and the second of those was answering two
+	 * questions with one word: whether to draw a workbench, and whether that
+	 * workbench is what is being typed into. In a split those have different
+	 * answers, and they are two fields here.
+	 */
+	setLayoutState(state: LayoutState): void {
+		const before = JSON.stringify(this.state);
+		this.state = state;
+		if (JSON.stringify(state) === before) return;
 		this.layout();
+		// Revealing a surface is a request to type into it, and only main can
+		// take the keyboard off the workbench view that had it.
+		this.focusSurface();
 	}
 
-	/** The page says what it has put in the content area. */
-	setContentSurface(surface: ContentSurfaceWire): void {
-		if (this.contentSurface === surface) {
-			return;
-		}
-		this.contentSurface = surface;
-		this.layout();
-		// Revealing a surface is a request to type into it. The page focuses
-		// the xterm inside itself; only main can take the keyboard off the
-		// workbench view that had it.
-		this.focusSurface();
+	/** What the arrangement is now — read back by whoever composes the page's. */
+	layoutState(): LayoutState {
+		return this.state;
 	}
 
 	/**
@@ -674,49 +886,76 @@ export class ShellWindow {
 		resolve: (view: WorkbenchView) => string | undefined,
 	): void {
 		this.surfaceKeyOfView = resolve;
-		this.modals.reposition();
-	}
-
-	boundsOf(_view: WorkbenchView): Electron.Rectangle {
-		return this.currentRect();
-	}
-
-	private currentRect(): Electron.Rectangle {
-		if (this.contentRect) {
-			return {
-				x: Math.round(this.contentRect.x),
-				y: Math.round(this.contentRect.y),
-				width: Math.round(this.contentRect.width),
-				height: Math.round(this.contentRect.height),
-			};
-		}
-
-		// Until the page has measured itself, the whole content area is the
-		// honest answer: a zero-sized view would make the workbench lay itself
-		// out against nothing and never recover.
-		const [width, height] = this.window.getContentSize();
-		return { x: 0, y: 0, width, height };
-	}
-
-	/** The workbench the selection resolves to, whether or not it is shown. */
-	private liveRevealed(): WorkbenchView | undefined {
-		const revealed = this.revealed;
-		if (!revealed || revealed.isDestroyed()) return undefined;
-		return this.views.includes(revealed) ? revealed : undefined;
+		this.layout();
 	}
 
 	/**
-	 * The workbench that is actually on screen.
+	 * The rectangle a workbench is laid into, for a caller outside this class.
 	 *
-	 * A workbench waiting for an answer outranks the selection: the question is
-	 * about *that* workbench, and answering "do you want to save?" against a
-	 * blank pane — or against another workspace — is not an arrangement anybody
-	 * can act on. Everything outside its rectangle stays live, so the sidebar
-	 * and the rest of the app are still usable while it stands.
-	 *
-	 * Otherwise it is whatever the selection resolves to, unless the page is
-	 * showing a Surface of its own over the same rectangle.
+	 * VS Code asks a window for its bounds, and this is the honest answer for a
+	 * workbench: the hole the App Shell page leaves for it. It is computed, not
+	 * measured — see `windowLayout.ts`.
 	 */
+	workbenchRect(): LayoutRect {
+		return workbenchRect(this.windowSize(), this.state);
+	}
+
+	/**
+	 * The workbench's rectangle, and how wide the content area around it is.
+	 *
+	 * What the window's own page is told, and the whole of what it knows about
+	 * where anything is. The second number is there so the page never has to
+	 * ask its own document how wide the window is: a view's `innerWidth` is
+	 * stale for a frame after main moves it, and the split ratio is a ratio of
+	 * this width.
+	 */
+	/**
+	 * The Sidebar's own rectangle, for the Sidebar.
+	 *
+	 * A page cannot work this out and must not try. `window.screenX` is the
+	 * screen's and needs the window's origin subtracted back off;
+	 * `documentElement`'s box is the view's own and is stale for a while after
+	 * main moves it — measured, the collapsed Sidebar went on answering 249
+	 * for seconds after being narrowed to 76. The Sidebar needs it for exactly
+	 * one thing: saying where one of its rows is *in the window*, so that a
+	 * tooltip can be placed against the window rather than against the column.
+	 *
+	 * Told rather than asked, like the workbench area and for the same reason.
+	 */
+	sidebarArea(): SidebarAreaWire {
+		return sidebarRect(this.windowSize(), this.state);
+	}
+
+	workbenchArea(): WorkbenchAreaWire {
+		return {
+			...this.workbenchRect(),
+			contentWidth: surfaceRect(this.windowSize(), this.state).width,
+		};
+	}
+
+	boundsOf(_view: WorkbenchView): Electron.Rectangle {
+		return this.workbenchRect();
+	}
+
+	private windowSize(): { width: number; height: number } {
+		if (this.window.isDestroyed()) return { width: 0, height: 0 };
+		const [width, height] = this.window.getContentSize();
+		return { width, height };
+	}
+
+	/** Everything the layout is a function of, gathered in one place. */
+	private layoutInput(): LayoutInput {
+		return {
+			windowSize: this.windowSize(),
+			state: this.state,
+			editors: this.editorKeys(),
+			asking: this.askingEditorKey(),
+			toasts: this.toasts.contentSize(),
+			picker: this.picker.scope(),
+			tooltip: this.tooltip.placement(),
+		};
+	}
+
 	/**
 	 * Which workbench is on screen, for a reader outside this class.
 	 *
@@ -724,60 +963,134 @@ export class ShellWindow {
 	 * *window* being shown and deliberately stays true for a workbench nobody
 	 * has selected (see its comment — VS Code opens DevTools by itself if a
 	 * loaded window says it is neither visible nor minimized). Which one is
-	 * selected is this class's invariant, so this is where it is read.
+	 * on screen is the layout's answer, so this is where it is read.
 	 */
 	onScreenViewId(): number | undefined {
-		return this.onScreenView()?.id;
-	}
-
-	private onScreenView(): WorkbenchView | undefined {
-		const asking = this.askingView();
-		if (asking) return asking;
-		if (this.contentSurface === "page") return undefined;
-		return this.liveRevealed();
+		return this.revealedView()?.id;
 	}
 
 	/**
-	 * The workbench that has stopped to ask the person something, if one has.
+	 * The folder whose workbench has stopped to ask the person something.
 	 *
-	 * It outranks both the layout and the selection, and it does so for the same
-	 * reason in both: a question about *that* workbench has to be shown against
-	 * it and answered into it. Every other rule about what is on screen and
-	 * where the keyboard is starts by asking this.
+	 * The question names a surface key, which is the model's name for the
+	 * workbench; the layout speaks in folders, which is the window's. This is
+	 * the one place the two are joined.
 	 */
-	private askingView(): WorkbenchView | undefined {
-		const asking = this.modals.askingSurfaceKey();
+	private askingEditorKey(): string | undefined {
+		const asking = this.picker.askingSurfaceKey();
 		if (asking === undefined) return undefined;
-		return this.views.find(
+		const view = this.views.find(
 			(candidate) =>
 				!candidate.isDestroyed() && this.surfaceKeyOfView(candidate) === asking,
 		);
+		return view === undefined ? undefined : this.editorKeyOf(view);
 	}
 
+	/**
+	 * Put every child where the owner says it goes.
+	 *
+	 * The order of the list *is* the z-order, and it is established the one way
+	 * Electron offers: re-adding an existing child moves it to the end of the
+	 * child list, which is the top of the stack. So the visible children are
+	 * re-added in order, lowest first, on every pass. Bounds are set before
+	 * visibility and the shown children last of all — a view made visible
+	 * before it is sized shows its previous size for a frame.
+	 *
+	 * The App Shell page is the first child in the list and the only one that
+	 * is not a `WebContentsView`: it is the window's own page, which is always
+	 * under every child view and always the whole window. Nothing to apply, and
+	 * it is in the list because the layout has to be able to say the keyboard
+	 * belongs to it.
+	 */
 	layout(): void {
 		if (this.window.isDestroyed()) {
 			return;
 		}
-		const bounds = this.currentRect();
-		// A destroyed view is skipped rather than special-cased at each call:
-		// there is no arrangement in which touching one is right.
-		const live = this.views.filter((view) => !view.isDestroyed());
-		const onScreen = this.onScreenView();
-		// Bounds first, then visibility, and the shown one last of all: a view
-		// made visible before it is sized shows its previous size for a frame.
-		for (const view of live) {
-			view.view.setBounds(bounds);
-			if (view !== onScreen) view.view.setVisible(false);
+		const children = windowLayout(this.layoutInput());
+		// Bounds first, and every child that is not drawn hidden, before
+		// anything is shown: a view made visible before it is sized shows its
+		// previous size for a frame.
+		for (const child of children) {
+			if (child.identity.kind === "agents" && !child.visible) {
+				// Sized while hidden, for the reason a workbench is: a view
+				// shown at the size it had when it was last hidden lays itself
+				// out against that size first, and an xterm reflows visibly
+				// when it catches up.
+				this.agents.place(this.window, child.rect, false);
+				continue;
+			}
+			if (child.identity.kind !== "editor") continue;
+			const view = this.viewForEditorKey(child.identity.editorKey);
+			if (!view) continue;
+			view.view.setBounds(child.rect);
+			if (!child.visible) view.view.setVisible(false);
 		}
-		if (onScreen) {
-			// Re-adding an existing child moves it to the end of the list, which
-			// is the top of the stack. Nothing else establishes that order.
-			this.window.contentView.addChildView(onScreen.view);
-			onScreen.view.setVisible(true);
+		// A workbench that exists but has not been told what folder it is
+		// showing yet is still a child of this window, and still has to be
+		// sized: it would otherwise sit at its creation bounds until the open
+		// that made it came back, which is a whole workbench start's worth of
+		// wrong size. It is never the one on screen.
+		const rect = this.workbenchRect();
+		for (const view of this.views) {
+			if (view.isDestroyed() || this.editorKeyOf(view) !== undefined) continue;
+			view.view.setBounds(rect);
+			view.view.setVisible(false);
 		}
-		// The modal layer is last, always: whatever this just decided about the
-		// workbench, a question about it is above it.
-		this.modals.reposition();
+		// A chrome layer that is not in the list at all is a layer with nothing
+		// to draw, and it has to be told so: absence from the list is how the
+		// owner says "take yourself out of the window", which is the whole of
+		// what keeps a transparent layer from eating a click.
+		const drawn = new Set(children.map((child) => child.identity.kind));
+		if (!drawn.has("toasts")) this.toasts.place(undefined);
+		if (!drawn.has("picker")) this.picker.place(undefined);
+		if (!drawn.has("tooltip")) this.tooltip.place(undefined);
+		// Then the drawn children, in the list's own order, lowest first. That
+		// order *is* the z-order and this is the one way Electron offers to
+		// establish it: re-adding an existing child moves it to the end of the
+		// child list, which is the top of the stack.
+		for (const child of children) {
+			switch (child.identity.kind) {
+				case "shell":
+					// The window's own page: always under every child view and
+					// always the whole window. It is in the list because the
+					// layout has to be able to say the keyboard belongs to it.
+					break;
+				case "sidebar":
+					this.sidebar.place(this.window, child.rect, child.visible);
+					break;
+				case "agents":
+					this.agents.place(this.window, child.rect, child.visible);
+					break;
+				case "toasts":
+					this.toasts.place(child.visible ? child.rect : undefined);
+					break;
+				case "picker":
+					this.picker.place(child.visible ? child.rect : undefined);
+					break;
+				case "tooltip":
+					this.tooltip.place(child.visible ? child.rect : undefined);
+					break;
+				case "editor": {
+					if (!child.visible) break;
+					const view = this.viewForEditorKey(child.identity.editorKey);
+					if (!view) break;
+					this.window.contentView.addChildView(view.view);
+					view.view.setVisible(true);
+					break;
+				}
+			}
+		}
+
+		// A different workbench on screen is a different file in the window's
+		// name and a different colour theme for the shell. Said here, once,
+		// because this is the one place that decides it — it used to be said by
+		// `reveal`, which was one of several ways it could change.
+		const onScreen = onScreenEditor(this.layoutInput());
+		if (onScreen !== this.onScreen) {
+			this.onScreen = onScreen;
+			this.titleChanged();
+			shellTheme().selectionChanged();
+		}
 	}
 
 	/**
@@ -834,7 +1147,7 @@ export function isQuitting(): boolean {
 }
 
 export function createShellWindow(
-	preloadPath: string,
+	preloadDirectory: string,
 	pageUrl: string,
 	palette: ShellPalette | undefined,
 	titleBar: TitleBarMode,
@@ -842,7 +1155,7 @@ export function createShellWindow(
 	if (current) {
 		throw new Error("the App Shell window already exists");
 	}
-	current = new ShellWindow(preloadPath, pageUrl, palette, titleBar);
+	current = new ShellWindow(preloadDirectory, pageUrl, palette, titleBar);
 	return current;
 }
 

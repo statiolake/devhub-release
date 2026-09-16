@@ -32,6 +32,21 @@ import type { PickerItem } from "./Picker";
 export const WIZARD_BACK = Symbol("wizard:back");
 /** The flow is over and nothing is going to be asked. */
 export const WIZARD_CANCELLED = Symbol("wizard:cancelled");
+/**
+ * Escape while something slow was running: stop waiting, ask this step again.
+ *
+ * Not `WIZARD_BACK`, and the difference is the whole reason it exists. Back
+ * means "I have answered this and want the question before it"; this means "I
+ * am still inside this step and it is not coming back". The step is where the
+ * person was, so the step is what is re-run — they see the question they last
+ * answered, with what they typed still the thing to change, which is the only
+ * screen from which the slow thing can be asked for differently.
+ *
+ * Popping the step instead, which is what back does, ended the flow outright
+ * for a first step: the person who escaped a wedged lookup lost the wizard
+ * rather than getting their question back.
+ */
+export const WIZARD_ABANDONED = Symbol("wizard:abandoned");
 
 /** One question, in the terms the picker draws it. */
 export interface WizardPrompt {
@@ -73,8 +88,16 @@ export interface WizardInput {
   /**
    * Do something slow with the person watching — a clone, a worktree, a
    * search. The message is what is being done, in the present tense.
+   *
+   * The task is handed the signal that fires when the person stops waiting, so
+   * that abandoning the wait and abandoning the *work* are the same event
+   * rather than two that have to be kept in step. A task with nothing to stop
+   * ignores it and reads exactly as it did.
    */
-  working<T>(message: string, task: () => Promise<T>): Promise<T>;
+  working<T>(
+    message: string,
+    task: (signal: AbortSignal) => Promise<T>,
+  ): Promise<T>;
 }
 
 /**
@@ -105,7 +128,10 @@ export interface WizardAsking {
 /** What the runner needs from whoever is drawing. */
 export interface WizardPresenter {
   prompt(prompt: WizardPrompt, asking: WizardAsking): Promise<WizardAnswer>;
-  working<T>(message: string, task: () => Promise<T>): Promise<T>;
+  working<T>(
+    message: string,
+    task: (signal: AbortSignal) => Promise<T>,
+  ): Promise<T>;
 }
 
 /**
@@ -155,6 +181,24 @@ export async function runWizard(
       step = next;
     } catch (error: unknown) {
       if (error === WIZARD_CANCELLED) return;
+      if (error === WIZARD_ABANDONED) {
+        // Escape goes back to the last question that was really asked — the
+        // rule this runner already keeps for steps that decide for themselves,
+        // applied to the step that was interrupted.
+        //
+        // Which step that is depends on whether this one had asked anything
+        // before it started waiting. A step that asked and *then* did something
+        // slow is re-run, so the person lands on the question they just
+        // answered and can answer it differently. A step that begins with the
+        // slow thing has no question of its own to come back to, and re-running
+        // it would start the very work they escaped: a second lookup, a third,
+        // and a spinner that never reports anything however long they wait.
+        // That one unwinds to the step before it instead.
+        failure = undefined;
+        if (!asked) walked.pop();
+        step = walked.pop();
+        continue;
+      }
       if (error === WIZARD_BACK) {
         failure = undefined;
         walked.pop();

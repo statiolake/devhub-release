@@ -20,13 +20,12 @@ import { clampSidebarWidth } from "../../../ipc/appShell";
 import { SCRATCH_NAME } from "../../../ipc/windowTitles";
 import type { WorkspaceRepositoryWire } from "../../../ipc/contract";
 import { closingDeletesWorktree } from "../../../model/worktrees";
-import { useAppShell } from "../../useAppShell";
-import { devhub } from "../../client";
+import { useSidebar } from "../../sidebar/SidebarContext";
+import { devhub } from "../../sidebar/client";
 import { isImeComposing } from "../../accessibility/ime";
 import { Glyph, type GlyphName } from "./icons";
+import { RowTooltip } from "./RowTooltip";
 import { RowMenu, type RowMenuItem } from "./RowMenu";
-import { focusMainSurface } from "../../focusHome";
-import { SidebarHeader } from "./SidebarHeader";
 import { StatusMark } from "./StatusMark";
 import { mergeExitingRows, useClosingExit } from "./closingExit";
 import { moveIntent, sourceOfTreeItem } from "./reorder";
@@ -198,7 +197,7 @@ function WorkspaceRow({
             // which named the row and said nothing about the branch it is on
             // or the Issue it is for — the two facts the expanded row spends
             // its other two lines on, and the two a rail is hiding.
-            title={description}
+            data-tooltip={description}
             onClick={() =>
               dispatch({
                 type: "select_context",
@@ -230,7 +229,7 @@ function WorkspaceRow({
               className="row-action-button"
               type="button"
               aria-label={`Create agent in ${workspace.label}${agentProfilesAvailability === "unavailable" || agentProfiles.length === 0 ? ", unavailable" : ""}`}
-              title={
+              data-tooltip={
                 agentProfilesAvailability === "degraded"
                   ? "Agent profiles need attention"
                   : agentProfiles.length > 0
@@ -263,7 +262,7 @@ function WorkspaceRow({
                   ? `Close the worktree ${workspace.label}`
                   : `Close ${workspace.label}`
               }
-              title={
+              data-tooltip={
                 closeFailed
                   ? "Retry close"
                   : deletesWorktree
@@ -302,7 +301,7 @@ function WorkspaceRow({
             {workspace.location.kind === "ssh" && (
               <span
                 className="row-branch"
-                title={`${workspace.location.host}:${workspace.root}`}
+                data-tooltip={`${workspace.location.host}:${workspace.root}`}
               >
                 {workspace.location.host}
               </span>
@@ -313,8 +312,20 @@ function WorkspaceRow({
               </span>
             )}
             {repository?.branch && (
-              <span className="row-branch" title={repository.branch}>
+              <span
+                className="row-branch"
+                // A branch with no commit under it is not the same fact as a
+                // branch, and drawn as one it reads as an ordinary checkout
+                // somebody can cut a worktree from. The name is still what the
+                // tooltip says, because the name is still true.
+                data-tooltip={
+                  repository.unborn
+                    ? `${repository.branch} — no commits yet`
+                    : repository.branch
+                }
+              >
                 {repository.branch}
+                {repository.unborn ? " · empty" : ""}
               </span>
             )}
           </div>
@@ -355,7 +366,9 @@ function WorkspaceRow({
             {(repository?.issue?.title ?? repository?.pullRequest?.title) ? (
               <span
                 className="row-issue"
-                title={repository.issue?.title ?? repository.pullRequest?.title}
+                data-tooltip={
+                  repository.issue?.title ?? repository.pullRequest?.title
+                }
               >
                 {repository.issue?.title ?? repository.pullRequest?.title}
               </span>
@@ -389,7 +402,7 @@ function WorkspaceRow({
             {repository?.unavailable ? (
               <span
                 className="row-issue-unavailable"
-                title={
+                data-tooltip={
                   repository.unavailable.number === undefined
                     ? repository.unavailable.reason
                     : `Issue #${String(repository.unavailable.number)}: ${repository.unavailable.reason}`
@@ -502,7 +515,7 @@ function WorkspaceRow({
                       // this is. It is the accessible name and not a shorter
                       // version of it: a rail is the sighted reader's turn at
                       // being told rather than shown.
-                      title={agentDescription}
+                      data-tooltip={agentDescription}
                       disabled={agent.controlState.kind === "stopping"}
                       // Command-click opens the Agent beside its workbench; a
                       // plain click gives it the whole content area. The same
@@ -532,7 +545,7 @@ function WorkspaceRow({
                         className="row-action-button agent-row-action"
                         type="button"
                         aria-label={`Stop ${agent.displayName}`}
-                        title={stopFailed ? "Retry stop" : "Stop agent"}
+                        data-tooltip={stopFailed ? "Retry stop" : "Stop agent"}
                         onClick={() =>
                           dispatch(
                             stopFailed
@@ -592,7 +605,7 @@ function WorkspaceGlyph({
   readonly location: WorkspaceLocationWire;
   readonly repository: WorkspaceRepositoryWire | undefined;
 }) {
-  const { openExternalUrl } = useAppShell();
+  const { openExternalUrl } = useSidebar();
   const name = workspaceGlyphName(location, repository);
   const url = repository?.repositoryUrl;
   if (url === undefined) {
@@ -608,7 +621,7 @@ function WorkspaceGlyph({
       className="row-glyph row-glyph-button"
       type="button"
       aria-label={`Open ${page} on GitHub`}
-      title={`Open ${page} on GitHub`}
+      data-tooltip={`Open ${page} on GitHub`}
       onClick={() => {
         openExternalUrl(url);
       }}
@@ -694,7 +707,7 @@ function RepositoryLinks({
 }: {
   readonly repository: WorkspaceRepositoryWire | undefined;
 }) {
-  const { openExternalUrl } = useAppShell();
+  const { openExternalUrl } = useSidebar();
   if (!repository) return null;
   const issue = repository.issue;
   const pullRequest = repository.pullRequest;
@@ -705,7 +718,7 @@ function RepositoryLinks({
           className={`row-link-button is-issue-${issue.state}`}
           type="button"
           aria-label={issueLabel(issue)}
-          title={issueMark(issue)}
+          data-tooltip={issueMark(issue)}
           onClick={() => {
             openExternalUrl(issue.url);
           }}
@@ -720,7 +733,7 @@ function RepositoryLinks({
           className={`row-link-button is-pr-${pullRequest.state}`}
           type="button"
           aria-label={pullRequestLabel(pullRequest)}
-          title={pullRequestMark(pullRequest)}
+          data-tooltip={pullRequestMark(pullRequest)}
           onClick={() => {
             openExternalUrl(pullRequest.url);
           }}
@@ -750,7 +763,7 @@ function ScratchRow({
       type="button"
       aria-current={selected ? "page" : undefined}
       aria-label="Scratch terminal"
-      title={SCRATCH_NAME}
+      data-tooltip={SCRATCH_NAME}
       onClick={() =>
         onDispatch({ type: "select_context", context: { kind: "global" } })
       }
@@ -877,13 +890,8 @@ function ClosingGhostRow({ label }: { label: string }) {
 }
 
 export function Sidebar({ snapshot, onDispatch }: SidebarProps) {
-  const {
-    dispatch,
-    agentProfiles,
-    repositoryStatus,
-    closeWorkspace,
-    dismissNewestNotice,
-  } = useAppShell();
+  const { dispatch, agentProfiles, repositoryStatus, closeWorkspace, retry } =
+    useSidebar();
   const repositories = useMemo(
     () =>
       new Map(
@@ -1006,11 +1014,15 @@ export function Sidebar({ snapshot, onDispatch }: SidebarProps) {
    * Everything main asks this page to do, in one subscription.
    *
    * Every one of these is a command main cannot carry out itself because what
-   * it acts on is drawn here: the picker's trigger, the Agent's pane, the
-   * Sidebar's roving tab stop, the alert's lifetime. They arrive on one channel
-   * and are answered in one place, so a command added later is a line here
-   * rather than a second listener somewhere with its own idea of when it is
-   * mounted.
+   * it acts on is drawn here: the picker's trigger, the Sidebar's roving tab
+   * stop, the projection this page is retrying. They arrive on one channel and
+   * are answered in one place, so a command added later is a line here rather
+   * than a second listener somewhere with its own idea of when it is mounted.
+   *
+   * It is a shorter list than it was, and it goes on shrinking as the pages
+   * split: a command whose subject is drawn on another page is delivered to
+   * that page instead of being routed through whichever page happened to be
+   * listening.
    */
   useEffect(
     () =>
@@ -1018,19 +1030,21 @@ export function Sidebar({ snapshot, onDispatch }: SidebarProps) {
         // File ▸ Add Workspace… is the same command as the sidebar's +, so it
         // opens the same picker rather than a second way of adding a workspace.
         if (command === "open_workspace_picker") openPicker();
-        // The page's half of `Cmd+Q Cmd+J` in the side-by-side layout: main
-        // decides *that* the keyboard should move and this finds the pane,
-        // through the one function that already answers "where does the
-        // keyboard belong in this document".
-        if (command === "focus_agent_pane") focusMainSurface();
+        // Main's half of `Cmd+Q S` has already put the keyboard in this view;
+        // this is the half only this page can do, which is saying which row it
+        // lands on. The other end of that chord — the Agent's pane — needs no
+        // message at all any more: the Agents are a view of their own, so main
+        // focuses them the way it focuses a workbench.
         if (command === "focus_sidebar") focusSidebar();
-        // The keyboard's version of the alert's `×`, and the same gesture: the
-        // third of the three things that retire a failure. With nothing on
-        // screen it records nothing and changes nothing, which is what makes
-        // the chord a no-op rather than a case anybody has to check for.
-        if (command === "dismiss_alert") dismissNewestNotice();
+        // "Try Again" on an app-scoped notice. The notice is drawn on the
+        // `toasts` view and what it restarts is this page's projection, so the
+        // button's two ends are in two pages and main is what joins them. The
+        // chord that puts a notice *away* is not here any more, for the same
+        // reason in the other direction: the page that has the notice is the
+        // page that can retire it.
+        if (command === "retry_app") retry();
       }),
-    [dismissNewestNotice, focusSidebar, openPicker],
+    [focusSidebar, openPicker, retry],
   );
 
   const [inProgressWidth, setInProgressWidth] = useState<number | null>(null);
@@ -1074,13 +1088,21 @@ export function Sidebar({ snapshot, onDispatch }: SidebarProps) {
       setInProgressWidth(width);
       void dispatch({ type: "resize_sidebar", width }).finally(() => {
         setInProgressWidth(null);
+        // The model has the number now, so the preview is over: main goes back
+        // to reading the sidebar's width off the projection.
+        void devhub().previewLayout({ sidebarWidth: null });
       });
     },
     [dispatch],
   );
 
+  // The handle moves under the pointer and the workbench beside it is a native
+  // view main has to move with it — and main computes where that view goes.
+  // What is reported is the *pointer*, which this page owns while the drag
+  // lasts, and never a rectangle, which it does not. See `windowLayout.ts`.
   const previewResize = useCallback((width: number) => {
     setInProgressWidth(width);
+    void devhub().previewLayout({ sidebarWidth: width });
   }, []);
 
   /**
@@ -1120,7 +1142,6 @@ export function Sidebar({ snapshot, onDispatch }: SidebarProps) {
     >
       {/* The Sidebar runs the full height of the window, so its own top strip
           is where the window buttons live and where the window is dragged. */}
-      <SidebarHeader />
       <div className="sidebar-scroll-region">
         <ScratchRow
           snapshot={snapshot}
@@ -1137,7 +1158,7 @@ export function Sidebar({ snapshot, onDispatch }: SidebarProps) {
               className="section-action-button"
               type="button"
               aria-label="Assign issue"
-              title="Assign issue"
+              data-tooltip="Assign issue"
               onClick={openIssueAssignment}
             >
               {/* An act, not a state: DevHub's own mark, the same one the
@@ -1151,7 +1172,7 @@ export function Sidebar({ snapshot, onDispatch }: SidebarProps) {
               className="section-action-button"
               type="button"
               aria-label="Open workspace picker"
-              title="Open workspace picker"
+              data-tooltip="Open workspace picker"
               onClick={openPicker}
             >
               <Glyph name="plus" />
@@ -1303,6 +1324,13 @@ export function Sidebar({ snapshot, onDispatch }: SidebarProps) {
           onCommit={resize}
         />
       )}
+      {/* One tooltip for the whole tree, decided here and drawn on a child of
+          the window. See `RowTooltip.tsx` — this view is 44px wide on a
+          collapsed rail, so a tooltip drawn in it is clipped by it, which is
+          the exact failure `title` was replaced to avoid. The side is a fact
+          about the row: a rail is a glyph with its sentence beside it, and an
+          expanded row is a line of text with its sentence underneath. */}
+      <RowTooltip prefer={collapsed ? "right" : "below"} />
       {agentMenu ? (
         <RowMenu
           at={agentMenu.at}

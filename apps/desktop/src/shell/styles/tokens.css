@@ -129,18 +129,6 @@
   --status-idle: light-dark(#1d7f36, #30d158); /* testing.iconPassed */
   --status-error: var(--danger); /* testing.iconFailed */
 
-  /* The window's own "over here".
-   *
-   * Both halves of the glow are the waiting blue, so the edge that asks for a
-   * person says the same thing the row's mark says, and neither theme needs a
-   * second value: `--status-waiting` already carries both. The halo is the
-   * blue thinned to a wash so the edge reads as light spilling inward rather
-   * than as a second, softer border; the peak is how bright the breath gets at
-   * its top, named once because both the animation and the Reduce Motion
-   * steady state are measured from it. */
-  --attention-halo: color-mix(in srgb, var(--status-waiting) 35%, transparent);
-  --attention-peak: 0.9;
-
   /* GitHub's own: green for what is open, purple for what is finished, red for
      what was abandoned. The green is the same one an idle Agent wears, because
      both mean "nothing is wrong here", and a second green would only invite the
@@ -321,16 +309,17 @@
  * the App Shell always stamps the attribute — so exactly one of these always
  * applies and no rule below has to ask which window it is in.
  *
- * `--titlebar-bar` is how tall the bar DevHub draws is, `--titlebar-reserve`
- * is the band the *Sidebar* keeps clear at its top, and `--traffic-light-inset`
- * is how far into whichever of the two holds the lights its own content
- * starts. Exactly one of the first two is ever more than zero: the lights sit
- * in one band, and a second empty one under it would be a strip of nothing.
+ * `--titlebar-bar` is how tall the bar DevHub draws is, and
+ * `--traffic-light-inset` is how far past the lights whichever band holds them
+ * starts its own content. The band itself is the *window's own page's* in both
+ * chromes — with `shown` it is the title bar, with `hidden` it is the drag
+ * strip — because a drag region is only collected from the window's own web
+ * contents. The Sidebar's view begins under it either way; see
+ * `windowLayout.ts`, `sidebarRect`.
  */
 .app-shell[data-title-bar="shown"] {
   /* The bar is drawn, and it is where the lights are. */
   --titlebar-bar: var(--titlebar-height);
-  --titlebar-reserve: 0px;
   --traffic-light-inset: 0px;
   /*
    * How much of each end of the bar is not the name.
@@ -364,9 +353,6 @@
   /* No bar of DevHub's own above the content area. */
   --titlebar-bar: 0px;
   --titlebar-controls-inset: 0px;
-  /* The band the traffic lights sit in, which is the Sidebar's to keep clear:
-     with no title bar there is nothing else above the content area. */
-  --titlebar-reserve: var(--titlebar-height);
   /* Where the drag strip may start — past the lights, with a gap. Deliberately
      not the same token as the rail width below: "as wide as the lights" and
      "clear of the lights" are two answers that only happen to be close. */
@@ -429,7 +415,13 @@ body,
 }
 
 /* The window carries an NSVisualEffectView; the shell lets it through in the
-   chrome and paints content surfaces opaquely on top of it. */
+   chrome and paints content surfaces opaquely on top of it.
+ *
+ * Transparent is the base for every page, with no exception written here. What
+ * to do when there is no material to let through belongs to the pages that
+ * paint a window — `styles/windowBackground.css`, imported by those three and
+ * by nothing else — because the questions and the notices are drawn over a
+ * live workbench and must never have a ground of their own. */
 body {
   overflow: hidden;
   background: transparent;
@@ -466,17 +458,6 @@ input,
 textarea {
   cursor: auto;
   user-select: text;
-}
-
-/* Reduce Transparency asks for a solid window instead of the material. */
-@media (prefers-reduced-transparency: reduce) {
-  body {
-    background: var(--canvas);
-  }
-}
-
-:root[data-window-material="none"] body {
-  background: var(--canvas);
 }
 
 button,

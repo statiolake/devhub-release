@@ -185,6 +185,17 @@ export interface WorkspaceRepositoryWire {
 	/** What is checked out, or nothing when the workspace is not a repository. */
 	readonly branch?: string;
 	/**
+	 * The branch is checked out but nothing has been committed to it yet.
+	 *
+	 * A repository made on GitHub a minute ago and cloned. `branch` is set — git
+	 * has a branch in mind and says so — but there is no commit under it, and
+	 * every question about what is *in* the repository has no answer rather than
+	 * a boring one. The row says so instead of showing a branch that looks like
+	 * every other branch, because the two are not the same thing to a person
+	 * deciding whether to cut a worktree from it.
+	 */
+	readonly unborn?: boolean;
+	/**
 	 * The repository this workspace belongs to: its main worktree's path.
 	 *
 	 * The identity git itself answers with, and the only honest way to tell that
@@ -370,14 +381,97 @@ export interface RepositoryStatusWire {
  * the wait before the model is ready. Main does not distinguish them, because
  * the answer to both questions is the same for all of them.
  */
-export type ContentSurfaceWire = "workbench" | "split" | "page";
+/**
+ * A drag in progress, as the page's own hand reports it.
+ *
+ * The sidebar's handle and the split's seam move under the pointer, and the
+ * model only learns where they stopped: an intent per pointer move would put a
+ * round trip in the middle of the one interaction that has to feel direct. So
+ * while a drag lasts, the number being dragged to is told to main, which is
+ * where the layout is computed.
+ *
+ * What is reported is a *pointer*, which the page owns. It is deliberately not
+ * a rectangle: the page used to measure the hole it leaves for a workbench and
+ * report that, and main's idea of the layout was then a page's idea of the
+ * layout, one frame late. `null` ends a drag — the model has the number now.
+ */
+export interface LayoutPreviewWire {
+	readonly sidebarWidth?: number | null;
+	readonly splitRatio?: number | null;
+}
 
-/** The rectangle, in page CSS pixels, that workbench views must cover. */
-export interface ContentRect {
+/**
+ * The rectangle a workbench is laid into, as main computed it.
+ *
+ * Pushed to the page so it can leave exactly that hole. This is the direction
+ * the old `setContentRect` ran in, reversed: whoever owns the layout says
+ * where the seam is, and the page draws to it.
+ */
+export interface WorkbenchAreaWire {
 	readonly x: number;
 	readonly y: number;
 	readonly width: number;
 	readonly height: number;
+	/**
+	 * How wide the whole content area is — the workbench, the seam and the
+	 * Agent beside it — from `x` to the window's trailing edge.
+	 *
+	 * Said by main rather than measured, and `width` is not enough to work it
+	 * out: in a split `width` is the leading share only. The page needs the
+	 * whole of it because the split ratio is a ratio *of* it, and the
+	 * alternative was `window.innerWidth - x`. A view's `innerWidth` is its
+	 * own, and is one frame stale after main moves it either way, so a pointer
+	 * landing in the first frame after a resize computed a ratio against the
+	 * width the window used to be.
+	 */
+	readonly contentWidth: number;
+}
+
+/**
+ * The rectangle the Sidebar's view is laid into, as main computed it.
+ *
+ * Pushed for one reason: the Sidebar has to be able to say where one of its
+ * rows is *in the window*, and a page cannot work that out. `window.screenX`
+ * is the screen's and needs the window's own origin subtracted back off;
+ * `documentElement`'s box is the view's own and is one frame stale after main
+ * moves it — measured, the collapsed Sidebar went on answering 249 for seconds
+ * after being narrowed to 76. So the origin is the owner's number, told to the
+ * page, exactly as the workbench area is.
+ *
+ * It is the whole rectangle rather than just the origin because the page has
+ * to clip its anchor to it: a row scrolled half out of the column has half a
+ * rectangle, and a tooltip pointing at the invisible half points at nothing.
+ */
+export interface SidebarAreaWire {
+	readonly x: number;
+	readonly y: number;
+	readonly width: number;
+	readonly height: number;
+}
+
+/**
+ * A tooltip the Sidebar is asking for, in the window's own coordinates.
+ *
+ * The Sidebar composes the sentence and knows which row the pointer is
+ * resting on; main owns where anything in the window goes. So the page sends
+ * the three facts only it has — what to say, which rectangle it is about, and
+ * which side of that rectangle the row would rather have it on — and never
+ * learns where it ended up.
+ *
+ * `anchor` is in **window** coordinates, converted by the page from its own
+ * box plus the rectangle main told it it occupies (`SidebarAreaWire`). That
+ * conversion is the one thing the page must get right, and it is one addition.
+ */
+export interface TooltipRequestWire {
+	readonly text: string;
+	readonly anchor: SidebarAreaWire;
+	/** Beside a glyph on the rail, or under a row in the expanded column. */
+	readonly prefer: "right" | "below";
+}
+
+/** What the tooltip page is given to draw: the sentence, and nothing else. */
+export interface TooltipTextWire {
+	readonly text: string;
 }
 
 /**
@@ -479,105 +573,126 @@ export type WorkspacePickerEvent =
 			readonly truncated: boolean;
 	  };
 
-/** The surface the preload puts on `window.devhub`. */
-export interface DevhubApi {
-	getSnapshot(): Promise<AppSnapshot>;
-	getAppearance(): Promise<AppAppearance>;
+/**
+ * What a preload puts on `window.devhub` — one interface per page.
+ *
+ * There used to be one, `DevhubApi`, and every page got all of it. That was
+ * not a convenience; it was the reason a page could take a subscription that
+ * could never fire. `devhub:modals-changed` is sent to the `picker` view
+ * directly rather than through `send()`, so `onModals` on any other page was a
+ * listener on a channel nobody was ever going to write to — spellable, silent,
+ * and indistinguishable from a bug in the modal layer. The same shape of trap
+ * was available for every other member a page had no business with.
+ *
+ * So the contract is the preload. Each page is loaded with a preload of its
+ * own (`preload/<page>.ts`) that exposes exactly the members that page's
+ * header declares, and a member a page does not own is not *refused* there —
+ * it is absent, which is a thing TypeScript can say and a running page cannot
+ * work around. A page cannot subscribe to what it does not own because there
+ * is nothing on the bridge to subscribe with.
+ *
+ * The fragments below are the parts several pages genuinely share, written
+ * once so that "the projection" means the same four calls everywhere it
+ * appears. A page interface is what it extends plus what only it has.
+ */
+
+/** What every page can do, whatever else it can. */
+export interface PageBridge {
+	/**
+	 * Say that a failure *began on this page*, so main can journal it and
+	 * publish it to the page that draws failures.
+	 *
+	 * This is one half of a rule with exactly two halves. A page raises only
+	 * what originated in it — its root handler's `error` and
+	 * `unhandledrejection`, and the intents it started — and it draws only what
+	 * arrived on `nativeError`. A failure that arrived is never raised again;
+	 * that is what keeps a failure from going round main and the page forever.
+	 *
+	 * It answers nothing, and it cannot: a call that could reject would raise
+	 * its own rejection through the very root handler that calls this, which is
+	 * the same loop by another route. Telling main is not asking it.
+	 */
+	raiseFailure(error: AppError): void;
 	/**
 	 * The colours of the Workbench's theme, which DevHub's chrome wears too.
 	 *
-	 * Separate from `getAppearance`, and not folded into it, because it has a
-	 * different source: appearance is what the person wrote in `config.toml`,
-	 * and this is what the Workbench is wearing. A config that will not parse
-	 * must not take the window's colours down with it.
-	 *
-	 * `null` means this profile has never run a workbench, so there is no theme
-	 * to follow and the tokens keep their own light/dark defaults.
+	 * Every page is served wearing the last palette main persisted, and this is
+	 * what keeps it current. Separate from the appearance, and not folded into
+	 * it, because it has a different source: appearance is what the person
+	 * wrote in `config.toml`, and this is what the Workbench is wearing. A
+	 * config that will not parse must not take the window's colours down with
+	 * it.
 	 */
-	getTheme(): Promise<ShellPalette | null>;
-	/**
-	 * What this window is called, right now.
-	 *
-	 * The name is composed in main (`shellTitle.ts`) out of the model and what
-	 * the workbench on screen calls itself, and it is *the* name — the one the
-	 * OS shows in Mission Control and the window menu. When DevHub draws its
-	 * own title bar the page has to letter that same string, and asking for it
-	 * is the only way to do that without a second composition that could say
-	 * something different from the window it is written on.
-	 *
-	 * Pushed by `onWindowTitle` whenever it moves; read here once on mount,
-	 * for the moments between two pushes.
-	 */
-	getWindowTitle(): Promise<string>;
-	getAgentProfiles(): Promise<AgentProfiles>;
-	dispatch(intent: AppIntent): Promise<AppOutcome>;
-	replay(cursor: number): Promise<ReplayWire>;
-
-	onSnapshot(listener: (snapshot: AppSnapshot) => void): () => void;
-	onAppearance(listener: (appearance: AppAppearance) => void): () => void;
 	onTheme(listener: (palette: ShellPalette) => void): () => void;
-	onWindowTitle(listener: (title: string) => void): () => void;
-	onAgentProfiles(listener: (profiles: AgentProfiles) => void): () => void;
-	onAgentActions(
-		listener: (actions: readonly AgentActionWire[]) => void,
-	): () => void;
-	/** Failures that happen between requests, such as a startup mount. */
-	onNativeError(listener: (error: AppError) => void): () => void;
-	/** Standing facts, raised and retracted by the source that watches them. */
-	onAppCondition(listener: (condition: AppConditionWire) => void): () => void;
-	onMenuCommand(listener: (command: MenuCommand) => void): () => void;
-	onEditorRestarting(
-		listener: (event: EditorRestartingWire) => void,
-	): () => void;
-	/** What each workspace is working on, re-read on its own clock. */
+}
+
+/**
+ * The model as main projects it, and the one way to ask for a change.
+ *
+ * Four members and not three: a page reads the snapshot once, replays whatever
+ * it missed, is told about every move, and dispatches. Every page that draws
+ * from the model takes all four, because a page that took fewer would be a
+ * page whose picture of the model could be older than main's without anything
+ * saying so.
+ */
+export interface ProjectionBridge {
+	getSnapshot(): Promise<AppSnapshot>;
+	replay(cursor: number): Promise<ReplayWire>;
+	onSnapshot(listener: (snapshot: AppSnapshot) => void): () => void;
+	dispatch(intent: AppIntent): Promise<AppOutcome>;
+}
+
+/** What the person wrote in `config.toml` about how DevHub should look. */
+export interface AppearanceBridge {
+	getAppearance(): Promise<AppAppearance>;
+	onAppearance(listener: (appearance: AppAppearance) => void): () => void;
+}
+
+/** What each workspace is working on, re-read on its own clock. */
+export interface RepositoryStatusBridge {
 	getRepositoryStatus(): Promise<RepositoryStatusWire>;
 	onRepositoryStatus(
 		listener: (status: RepositoryStatusWire) => void,
 	): () => void;
+}
 
-	/**
-	 * Put a modal on screen. Resolves to the id that closes it again.
-	 *
-	 * The page never draws a modal itself: main owns the set that is open, and
-	 * the overlay view draws it. That is what makes stacking a fact about the
-	 * window rather than something each page has to reconstruct.
-	 */
-	openModal(request: ModalRequest): Promise<string>;
-	/**
-	 * Hand a failure to main, so it is drawn where failures are drawn.
-	 *
-	 * The counterpart of `openModal`, and for the same reason. A page that
-	 * cannot show a thing does not show it badly: the overlay layer is taken
-	 * off screen the moment the last modal closes, which is exactly when a
-	 * sheet's action fails, so a failure held there is a failure nobody sees.
-	 * Main publishes it on `nativeError`, and the App Shell — the page that is
-	 * always on screen — draws it under the one lifetime rule there is.
-	 */
-	raiseFailure(error: AppError): Promise<void>;
-	/**
-	 * Tell main a notice has left the screen, and by which rule.
-	 *
-	 * Main publishes every app-scoped notice and would otherwise never learn
-	 * that one came down: two of the three rules that retire a notice are
-	 * gestures in the page — the person dismissing it, and the person starting
-	 * another action — and the third is main's own retraction. A log that saw
-	 * only the raises could not tell a notice that stood for a minute from one
-	 * that blinked, which is the whole question a flicker report asks.
-	 *
-	 * It reports and nothing more: nothing in main acts on it, and a page that
-	 * cannot reach main loses a log line rather than a notice.
-	 */
-	reportNoticeRetired(retired: NoticeRetiredWire): Promise<void>;
-	/**
-	 * Take one modal off screen.
-	 *
-	 * `response` is the button a workbench's own question was answered with;
-	 * every other modal has nothing to answer and passes nothing.
-	 */
-	closeModal(id: string, response?: number): Promise<void>;
-	/** The modals that are open, newest last. The overlay page draws these. */
-	onModals(listener: (modals: readonly OpenModal[]) => void): () => void;
+/** The agents Settings knows how to start, and whether discovery could say. */
+export interface AgentProfilesBridge {
+	getAgentProfiles(): Promise<AgentProfiles>;
+	onAgentProfiles(listener: (profiles: AgentProfiles) => void): () => void;
+}
 
+/** The configured things one can say to a running agent. */
+export interface AgentActionsBridge {
+	/** The ways of starting an agent on an Issue, in the order Settings lists. */
+	agentActions(): Promise<readonly AgentActionWire[]>;
+	/**
+	 * The same list again whenever the configuration changes. Reading once was
+	 * enough while the actions were only read as a flow opened; a row of
+	 * buttons stands for as long as its pane does, so it has to be told.
+	 */
+	onAgentActions(
+		listener: (actions: readonly AgentActionWire[]) => void,
+	): () => void;
+	/**
+	 * Say one of the configured actions to a running agent.
+	 *
+	 * Queued rather than sent, on the same terms as the Issue flow's first
+	 * message: the injection waits for a settled idle screen, so a shortcut
+	 * pressed while the agent is working lands when the agent is next listening
+	 * rather than into the middle of its output.
+	 */
+	runAgentAction(agentId: string, actionId: string): Promise<AppOutcome>;
+}
+
+/**
+ * Every way a Workspace can be started, and the questions each one asks.
+ *
+ * One fragment because they are one page's job: the sheets that ask where a
+ * Workspace is coming from all stand on the `picker` view, and nothing else in
+ * DevHub opens one.
+ */
+export interface WorkspaceOpeningBridge {
 	/** Opens the native folder picker; resolves to the pick, or nothing. */
 	chooseWorkspaceFolder(): Promise<string | undefined>;
 	startWorkspacePicker(query: string): Promise<string>;
@@ -608,6 +723,13 @@ export interface DevhubApi {
 	): Promise<AppOutcome>;
 	/** Where a new project goes unless the person says otherwise. */
 	projectDefaultDirectory(): Promise<string>;
+	/**
+	 * The folders a clone could go into: the parents of everything the workspace
+	 * sources find, in the sources' own order. Answers once, with all of them.
+	 */
+	cloneParentDirectories(): Promise<readonly string[]>;
+	/** Clone, and answer with the directory git made. Opens nothing. */
+	cloneRepository(url: string, parentDirectory: string): Promise<string>;
 
 	/**
 	 * The machines `~/.ssh/config` already names.
@@ -619,7 +741,6 @@ export interface DevhubApi {
 	 * picker draws as "no rows", not as a failure.
 	 */
 	listSshHosts(): Promise<readonly SshHostWire[]>;
-
 	/**
 	 * Open a folder on another machine as a Workspace.
 	 *
@@ -645,62 +766,6 @@ export interface DevhubApi {
 	 * A single call would have one failure for five questions.
 	 */
 	findIssueRepositories(issueUrl: string): Promise<readonly IssueRepository[]>;
-	/**
-	 * Answer the three-way question about a worktree main is closing.
-	 *
-	 * The page answers a question main asked; it does not decide `--force`.
-	 * This used to be `removeWorktree(workspaceId, force)` — a destructive verb
-	 * of its own, with the renderer choosing the flag — beside a raw
-	 * `request_close_workspace` for the other answer, so one question was
-	 * carried out down two paths and only one of them went through the close
-	 * rule. `cancel` is the third answer and is the sheet's own dismissal, so
-	 * it is not sent.
-	 */
-	answerWorktreeClose(
-		workspaceId: string,
-		answer: "close" | "delete",
-	): Promise<AppOutcome>;
-	/**
-	 * Get rid of a workspace, whatever kind of workspace it is.
-	 *
-	 * **The one path.** The sidebar's close button, `Cmd+Q Shift+W` and
-	 * `Cmd+Q X` on a workspace row all come here, because "close this" has to
-	 * mean one thing: an ordinary workspace is closed, and a worktree is
-	 * deleted — without a question when there is nothing in it to lose, and with
-	 * the three-way one when there is. It answers nothing, because what happens
-	 * next may be a question; the projection says how it ended.
-	 */
-	closeWorkspace(workspaceId: string): Promise<void>;
-	/**
-	 * Say one of the configured actions to a running agent.
-	 *
-	 * Queued rather than sent, on the same terms as the Issue flow's first
-	 * message: the injection waits for a settled idle screen, so a shortcut
-	 * pressed while the agent is working lands when the agent is next listening
-	 * rather than into the middle of its output.
-	 */
-	runAgentAction(agentId: string, actionId: string): Promise<AppOutcome>;
-	/**
-	 * The wording, as the person settled on it. Nothing is sent by this call.
-	 *
-	 * Confirming only removes the reason the queue was refusing to send; the
-	 * idle gate is untouched and still decides the instant. See
-	 * `main/agent/injection.ts`.
-	 */
-	confirmInjection(
-		agentId: string,
-		injectionId: string,
-		text: string,
-	): Promise<AppOutcome>;
-	/** Drop the intent without sending it. The agent keeps running. */
-	cancelInjection(agentId: string, injectionId: string): Promise<AppOutcome>;
-	/** Clone, and answer with the directory git made. Opens nothing. */
-	cloneRepository(url: string, parentDirectory: string): Promise<string>;
-	/**
-	 * The folders a clone could go into: the parents of everything the workspace
-	 * sources find, in the sources' own order. Answers once, with all of them.
-	 */
-	cloneParentDirectories(): Promise<readonly string[]>;
 	/**
 	 * Which GitHub account this machine is signed in as, so a repository typed
 	 * as a bare name means the same thing to DevHub as to `gh repo clone`.
@@ -730,11 +795,132 @@ export interface DevhubApi {
 	 * open it, write the Issue down against it, and start the agent.
 	 */
 	assignIssue(request: IssueAssignment): Promise<AppOutcome>;
+}
 
-	/** The ways of starting an agent on an Issue, in the order Settings lists. */
-	agentActions(): Promise<readonly AgentActionWire[]>;
-
+/**
+ * The window's own page — `index.html`.
+ *
+ * What is left of the window when the Sidebar, the Agents, the notices and the
+ * questions are views of their own: the title bar, the states in which there
+ * is no child view to show, and the seam of a split.
+ */
+export interface ShellPageBridge
+	extends PageBridge,
+		ProjectionBridge,
+		AppearanceBridge {
+	/**
+	 * What this window is called, right now.
+	 *
+	 * The name is composed in main (`shellTitle.ts`) out of the model and what
+	 * the workbench on screen calls itself, and it is *the* name — the one the
+	 * OS shows in Mission Control and the window menu. When DevHub draws its
+	 * own title bar the page has to letter that same string, and asking for it
+	 * is the only way to do that without a second composition that could say
+	 * something different from the window it is written on.
+	 *
+	 * Pushed by `onWindowTitle` whenever it moves; read once on mount, for the
+	 * moments between two pushes.
+	 */
+	getWindowTitle(): Promise<string>;
+	onWindowTitle(listener: (title: string) => void): () => void;
+	/** Where main has laid the workbench, so the page leaves that hole. */
+	onWorkbenchArea(listener: (area: WorkbenchAreaWire) => void): () => void;
+	onEditorRestarting(
+		listener: (event: EditorRestartingWire) => void,
+	): () => void;
+	/**
+	 * Put a modal on screen. Resolves to the id that closes it again.
+	 *
+	 * A page never draws a modal itself: main owns the set that is open, and
+	 * the `picker` view draws it. That is what makes stacking a fact about the
+	 * window rather than something each page has to reconstruct.
+	 */
+	openModal(request: ModalRequest): Promise<string>;
+	/**
+	 * Get rid of a workspace, whatever kind of workspace it is.
+	 *
+	 * **The one path.** The sidebar's close button, `Cmd+Q Shift+W` and
+	 * `Cmd+Q X` on a workspace row all come here, because "close this" has to
+	 * mean one thing: an ordinary workspace is closed, and a worktree is
+	 * deleted — without a question when there is nothing in it to lose, and with
+	 * the three-way one when there is. It answers nothing, because what happens
+	 * next may be a question; the projection says how it ended.
+	 */
+	closeWorkspace(workspaceId: string): Promise<void>;
+	/** Opens the native folder picker; resolves to the pick, or nothing. */
+	chooseWorkspaceFolder(): Promise<string | undefined>;
+	/** A split drag in progress; `null` ends it. */
+	previewLayout(preview: LayoutPreviewWire): Promise<void>;
 	openSettings(): Promise<void>;
+}
+
+/** The Sidebar — `sidebar.html`. Its header states the whole of this. */
+export interface SidebarBridge
+	extends PageBridge,
+		ProjectionBridge,
+		AppearanceBridge,
+		RepositoryStatusBridge,
+		AgentProfilesBridge {
+	/**
+	 * The menu commands whose subject is drawn here, and no others.
+	 *
+	 * `open_workspace_picker`, `focus_sidebar` and `retry_app`. A command about
+	 * something drawn on another page is delivered to that page: main addresses
+	 * the view, so there is no longer a "whichever page happened to be
+	 * listening".
+	 */
+	onMenuCommand(listener: (command: MenuCommand) => void): () => void;
+	/** Put a modal on screen. Resolves to the id that closes it again. */
+	openModal(request: ModalRequest): Promise<string>;
+	/** Get rid of a workspace, whatever kind. **The one path**; see above. */
+	closeWorkspace(workspaceId: string): Promise<void>;
+	openExternalUrl(url: string): Promise<void>;
+	/** The sidebar's width under the pointer while a drag lasts; `null` ends it. */
+	previewLayout(preview: LayoutPreviewWire): Promise<void>;
+	/**
+	 * Hand the keyboard back to whatever is on screen.
+	 *
+	 * Escape in the Sidebar. It is a request to main rather than a `blur()`
+	 * here, because the surface is usually a native `WebContentsView` that this
+	 * document cannot focus — where the keyboard goes is the window's single
+	 * answer, and asking it is the only way not to write a second one.
+	 */
+	focusSurface(): Promise<void>;
+	/**
+	 * Where main has laid this view, so a row can say where it is in the
+	 * window. See `SidebarAreaWire` — the origin is the owner's number.
+	 */
+	onSidebarArea(listener: (area: SidebarAreaWire) => void): () => void;
+	/**
+	 * Raise a tooltip over the window, about a row in this column.
+	 *
+	 * The Sidebar used to draw its own, which is why the rail had none: a box
+	 * in this document is clipped by this view, and this view is 44px wide on
+	 * a collapsed rail. It asks now, and the tooltip is a child of the window
+	 * (`main/shell/tooltipView.ts`), so the sentence may run out over the
+	 * editor.
+	 *
+	 * One way, like `raiseFailure` and for the same reason: what is being sent
+	 * is a fact about the pointer, not a request waiting on an answer, and a
+	 * tooltip that had to await a round trip would arrive after the pointer
+	 * had moved on. The page still owns *when* — the rest delay, the one
+	 * tooltip for the whole tree, and hiding on leave — because only it can
+	 * see the pointer.
+	 */
+	showTooltip(request: TooltipRequestWire): void;
+	/** Take the tooltip down. The pointer left, or something moved under it. */
+	hideTooltip(): void;
+}
+
+/** Every Agent, in one view — `agents.html`. */
+export interface AgentsBridge
+	extends PageBridge,
+		ProjectionBridge,
+		AppearanceBridge,
+		RepositoryStatusBridge,
+		AgentActionsBridge {
+	/** Put a modal on screen — an injection to review. */
+	openModal(request: ModalRequest): Promise<string>;
 	openExternalUrl(url: string): Promise<void>;
 	/**
 	 * Put text on the Mac's clipboard.
@@ -745,22 +931,6 @@ export interface DevhubApi {
 	 * `clipboardProvider` in `shell/surfaces/xtermSession.ts`.
 	 */
 	writeClipboard(text: string): Promise<void>;
-
-	/** Where main must lay the selected workspace's workbench view. */
-	setContentRect(rect: ContentRect): Promise<void>;
-	/** What the page has put in the content area. */
-	setContentSurface(surface: ContentSurfaceWire): Promise<void>;
-	/**
-	 * Hand the keyboard back to whatever is on screen.
-	 *
-	 * Escape in the Sidebar. It is a request to main rather than a `blur()`
-	 * here, because the surface is usually a native `WebContentsView` that this
-	 * document cannot focus — where the keyboard goes is `ShellWindow
-	 * .focusSurface`'s single answer, and asking it is the only way not to
-	 * write a second one.
-	 */
-	focusSurface(): Promise<void>;
-
 	/**
 	 * The Surface runtime.
 	 *
@@ -774,14 +944,205 @@ export interface DevhubApi {
 	readonly terminal: DevhubTerminalApi;
 }
 
+/** The page DevHub speaks from — `toasts.html`. No model, by design. */
+export interface ToastsBridge extends PageBridge {
+	/** Failures that happen between requests, such as a startup mount. */
+	onNativeError(listener: (error: AppError) => void): () => void;
+	/** Standing facts, raised and retracted by the source that watches them. */
+	onAppCondition(listener: (condition: AppConditionWire) => void): () => void;
+	/** The person started another action; see `actionStarted` in `CHANNELS`. */
+	onActionStarted(listener: () => void): () => void;
+	/** Only `dismiss_alert`: the notice is here, so the chord is delivered here. */
+	onMenuCommand(listener: (command: MenuCommand) => void): () => void;
+	/**
+	 * Tell main a notice has left the screen, and by which rule.
+	 *
+	 * Main publishes every app-scoped notice and would otherwise never learn
+	 * that one came down: two of the three rules that retire a notice are
+	 * gestures in the page — the person dismissing it, and the person starting
+	 * another action — and the third is main's own retraction. A log that saw
+	 * only the raises could not tell a notice that stood for a minute from one
+	 * that blinked, which is the whole question a flicker report asks.
+	 *
+	 * It reports and nothing more: nothing in main acts on it, and a page that
+	 * cannot reach main loses a log line rather than a notice.
+	 */
+	reportNoticeRetired(retired: NoticeRetiredWire): Promise<void>;
+	/**
+	 * How much room the notices this page is drawing take up.
+	 *
+	 * This page's whole geometry protocol with the window, and it exists
+	 * because a `WebContentsView` is a native view whose hit testing is by
+	 * rectangle: every click inside its bounds is its own, whether or not
+	 * anything is painted there, and Electron has no per-view way to stand
+	 * aside. So the view is exactly as big as the notices, and this is the page
+	 * saying how big that is. Nothing to say is a size of zero, which takes the
+	 * view out of the window entirely.
+	 *
+	 * One way, like `raiseFailure` and for a weaker version of the same reason:
+	 * a measurement is a fact the page has, not a request it is waiting on.
+	 */
+	reportToastsSize(size: {
+		readonly width: number;
+		readonly height: number;
+	}): void;
+	/**
+	 * "Try Again", pressed on a notice.
+	 *
+	 * The notices are drawn on a page of their own, and what an app-scoped
+	 * failure's retry means — start the App Shell page's projection over — is
+	 * something only another page can do. So it is routed: this reaches main,
+	 * and main asks the page that owns the projection. Every other way of
+	 * doing it would be a second page reaching into the first.
+	 */
+	retryApp(): void;
+	openSettings(): Promise<void>;
+}
+
 /**
- * Channel names. Requests are `invoke`/`handle`; the pushes are the four
- * projections the page mirrors. Main→page traffic carries nothing else.
+ * The one box a tooltip is drawn in — `tooltip.html`.
+ *
+ * The smallest bridge DevHub has, smaller than the notices': a tooltip is a
+ * sentence somebody else composed, and this page only draws it and says how
+ * big it came out.
+ *
+ * **What is deliberately not here is the anchor and the preferred side.** The
+ * Sidebar sends both (`TooltipRequestWire`) and main keeps both: they are
+ * inputs to `windowLayout.ts`, which turns them into a rectangle this page
+ * never sees. Putting them on this bridge would be two members whose page has
+ * no use for them — the shape `onModals` had on four bridges that could never
+ * receive it, and the exact thing the per-page contract exists to make
+ * unspellable.
+ */
+export interface TooltipBridge extends PageBridge {
+	/** The sentence to draw, or nothing at all to draw none. */
+	onTooltip(
+		listener: (tooltip: TooltipTextWire | undefined) => void,
+	): () => void;
+	/**
+	 * How big the box came out.
+	 *
+	 * This page's whole geometry protocol with the window, and it exists
+	 * because a `WebContentsView` is a native view whose hit testing is by
+	 * rectangle: every click inside its bounds is its own, whether or not
+	 * anything is painted there. So the view is exactly as big as the tooltip,
+	 * and this is the page saying how big that is. Nothing to say is a size of
+	 * zero, which takes the view out of the window entirely.
+	 *
+	 * One way, like `reportToastsSize`: a measurement is a fact the page has,
+	 * not a request it is waiting on.
+	 */
+	reportTooltipSize(size: {
+		readonly width: number;
+		readonly height: number;
+	}): void;
+}
+
+/** Everything DevHub stops to ask — `picker.html`. */
+export interface PickerBridge
+	extends PageBridge,
+		ProjectionBridge,
+		AgentProfilesBridge,
+		AgentActionsBridge,
+		WorkspaceOpeningBridge {
+	/**
+	 * The modals that are open, newest last.
+	 *
+	 * On this bridge and on no other. Main sends `devhub:modals-changed` to
+	 * this view directly rather than through `send()`, so the member's absence
+	 * elsewhere is not a restriction — it is the truth about which page can
+	 * ever hear it.
+	 */
+	onModals(listener: (modals: readonly OpenModal[]) => void): () => void;
+	/**
+	 * Take one modal off screen.
+	 *
+	 * `response` is the button a workbench's own question was answered with;
+	 * every other modal has nothing to answer and passes nothing.
+	 */
+	closeModal(id: string, response?: number): Promise<void>;
+	/**
+	 * The wording, as the person settled on it. Nothing is sent by this call.
+	 *
+	 * Confirming only removes the reason the queue was refusing to send; the
+	 * idle gate is untouched and still decides the instant. See
+	 * `main/agent/injection.ts`.
+	 */
+	confirmInjection(
+		agentId: string,
+		injectionId: string,
+		text: string,
+	): Promise<AppOutcome>;
+	/** Drop the intent without sending it. The agent keeps running. */
+	cancelInjection(agentId: string, injectionId: string): Promise<AppOutcome>;
+	/**
+	 * Answer the three-way question about a worktree main is closing.
+	 *
+	 * The page answers a question main asked; it does not decide `--force`.
+	 * This used to be `removeWorktree(workspaceId, force)` — a destructive verb
+	 * of its own, with the renderer choosing the flag — beside a raw
+	 * `request_close_workspace` for the other answer, so one question was
+	 * carried out down two paths and only one of them went through the close
+	 * rule. `cancel` is the third answer and is the sheet's own dismissal, so
+	 * it is not sent.
+	 */
+	answerWorktreeClose(
+		workspaceId: string,
+		answer: "close" | "delete",
+	): Promise<AppOutcome>;
+	/**
+	 * Stop the lookup a question is waiting for, and kill what it started.
+	 *
+	 * Any of them — which clones a repository has, which folders a clone could
+	 * go into — because they are the same kind of thing and main bounds them all
+	 * the same way. It is named for the picker rather than for any one of them
+	 * so that the next question with something slow behind it does not arrive
+	 * with a second way to say stop.
+	 *
+	 * On this bridge and on no other, because the picker is the only page that
+	 * can start one: a lookup begins when a question is asked and there is never
+	 * a second one in flight, so it needs no identifier — "the one that is
+	 * running" is the whole of what there is to name.
+	 *
+	 * This exists because a deadline alone is not an answer to Escape. Main
+	 * already bounds the lookup, so nothing runs forever either way; what this
+	 * adds is that the `gh` or `git` child dies *when the person stops waiting*
+	 * rather than up to twenty seconds later, which is the difference between a
+	 * sheet that has let go and one that is still quietly holding on.
+	 *
+	 * Asking again is how "typing a new query" cancels the old lookup — main
+	 * cancels whatever is in flight when a new lookup arrives — so the page only
+	 * has to say this for the case where no new question follows.
+	 */
+	cancelPickerLookup(): Promise<void>;
+}
+
+/**
+ * The Settings window's failure contract — `settings.html`.
+ *
+ * Everything Settings *does* is on `window.devhubSettings` (`ipc/settings.ts`).
+ * This is the other half every page has: what began here is told to main, and
+ * what main tells back is drawn here rather than on the shell window's
+ * notices, because a report about the window the person is looking at, drawn
+ * on a window they are not, is a report nobody reads. See
+ * `main/shell/publishAudience.ts`.
+ */
+export interface SettingsPageBridge extends PageBridge {
+	onNativeError(listener: (error: AppError) => void): () => void;
+}
+
+/**
+ * Channel names, for every page there is.
+ *
+ * Requests are `invoke`/`handle`, except the six that answer nothing and
+ * cannot (`raiseFailure`, `toastsSize`, `retryApp`, `showTooltip`,
+ * `hideTooltip`, `tooltipSize`); the rest are pushes. No
+ * page reaches all of them — which page may spell which is decided by the
+ * preload it was loaded with, and stated by the bridge interfaces above.
  */
 export const CHANNELS = {
 	getSnapshot: "devhub:get-snapshot",
 	getAppearance: "devhub:get-appearance",
-	getTheme: "devhub:get-theme",
 	getWindowTitle: "devhub:get-window-title",
 	getAgentProfiles: "devhub:get-agent-profiles",
 	dispatch: "devhub:dispatch",
@@ -792,6 +1153,7 @@ export const CHANNELS = {
 	selectWorkspacePicker: "devhub:select-workspace-picker",
 	createProject: "devhub:create-project",
 	findIssueRepositories: "devhub:find-issue-repositories",
+	cancelPickerLookup: "devhub:cancel-picker-lookup",
 	cloneRepository: "devhub:clone-repository",
 	listBranches: "devhub:list-branches",
 	assignIssue: "devhub:assign-issue",
@@ -812,11 +1174,12 @@ export const CHANNELS = {
 	openSettings: "devhub:open-settings",
 	openExternalUrl: "devhub:open-external-url",
 	writeClipboard: "devhub:write-clipboard",
-	setContentRect: "devhub:set-content-rect",
-	setContentSurface: "devhub:set-content-surface",
+	previewLayout: "devhub:preview-layout",
 	focusSurface: "devhub:focus-surface",
 
 	snapshotChanged: "devhub:snapshot-changed",
+	/** Where main has put the workbench, so the page leaves that hole. */
+	workbenchAreaChanged: "devhub:workbench-area-changed",
 	appearanceChanged: "devhub:appearance-changed",
 	/** The Workbench changed colour theme, so DevHub's chrome changes with it. */
 	themeChanged: "devhub:theme-changed",
@@ -834,8 +1197,31 @@ export const CHANNELS = {
 	nativeError: "devhub:native-error",
 	/** A standing condition going up, or the source taking it down again. */
 	appCondition: "devhub:app-condition",
+	/**
+	 * The person asked DevHub for something.
+	 *
+	 * One of the three things that retire a failure: they have moved on, and a
+	 * report about the last thing is in the way of the next. The page that
+	 * draws notices cannot see a dispatch — it has no model and does not want
+	 * one — so main, which sees every dispatch a page makes, says so.
+	 */
+	actionStarted: "devhub:action-started",
 	/** A page handing main a failure it has no place to draw. */
 	raiseFailure: "devhub:raise-failure",
+	/** The `toasts` page saying how much room its notices take up. */
+	toastsSize: "devhub:toasts-size",
+	/** Where main laid the Sidebar, so a row can say where it is in the window. */
+	sidebarAreaChanged: "devhub:sidebar-area-changed",
+	/** The Sidebar asking for a tooltip over the window, about one of its rows. */
+	showTooltip: "devhub:show-tooltip",
+	/** The Sidebar taking it down again. */
+	hideTooltip: "devhub:hide-tooltip",
+	/** The sentence the `tooltip` page is to draw, or nothing to draw none. */
+	tooltipText: "devhub:tooltip-text",
+	/** The `tooltip` page saying how big the box it drew came out. */
+	tooltipSize: "devhub:tooltip-size",
+	/** "Try Again" on a notice, on its way to the page that owns the boot. */
+	retryApp: "devhub:retry-app",
 	/** A page telling main that a notice has left the screen, and why. */
 	noticeRetired: "devhub:notice-retired",
 	workspacePicker: "devhub:workspace-picker",
@@ -845,7 +1231,7 @@ export const CHANNELS = {
 	openModal: "devhub:open-modal",
 	/** Take a modal off screen, with the answer if it asked for one. */
 	closeModal: "devhub:close-modal",
-	/** The set of open modals, pushed to the overlay page whenever it moves. */
+	/** The set of open modals, pushed to the `picker` page whenever it moves. */
 	modalsChanged: "devhub:modals-changed",
 	/** A workbench died unasked and is being built again in the same slot. */
 	editorRestarting: "devhub:editor-restarting",
@@ -1025,22 +1411,17 @@ export interface WorkbenchDialogRequest {
 export type MenuCommand =
 	| "open_workspace_picker"
 	/**
-	 * Put the keyboard in the Agent's pane.
-	 *
-	 * The one thing the selection does not already answer. Side by side, both
-	 * halves of a workspace are on screen at once, so `Cmd+Q Cmd+J` moves the
-	 * keyboard rather than the selection — and the editor is a native view the
-	 * window focuses directly while the Agent's pane is drawn by this page, so
-	 * only this half can be a message. See `shell/focusHome.ts`, which is the
-	 * page's half of the focus rule and already knows how to find the pane.
-	 */
-	| "focus_agent_pane"
-	/**
 	 * Put the keyboard on the Sidebar's selected row.
 	 *
-	 * The reverse of `focus_agent_pane`, and a message for the same reason: the
-	 * Sidebar is drawn by this page, so only this page can say which row is the
-	 * roving tab stop and focus it.
+	 * Half of one act, and the half main cannot do: main moves the keyboard
+	 * into the Sidebar's view, because no page can focus another page, and the
+	 * Sidebar's page puts it on the selected row, because no one but that page
+	 * knows which row that is.
+	 *
+	 * There used to be a `focus_agent_pane` beside this, for the other end of
+	 * `Cmd+Q Cmd+J`. It is gone: the Agents are a view of their own now, so
+	 * "put the keyboard in the Agent's pane" is a focus call in main like every
+	 * other one, and there is nothing left for a page to be asked.
 	 */
 	| "focus_sidebar"
 	/**
@@ -1050,4 +1431,13 @@ export type MenuCommand =
 	 * only ask; a page with nothing on screen answers with nothing, which is
 	 * what makes one chord right in every window.
 	 */
-	| "dismiss_alert";
+	| "dismiss_alert"
+	/**
+	 * Start the projection over — "Try Again" on an app-scoped notice.
+	 *
+	 * The notices are drawn on a page of their own and the projection is this
+	 * page's, so the two ends of one button are in two pages and main is what
+	 * joins them. It is a message for the same reason the two focus commands
+	 * are: what it acts on is here.
+	 */
+	| "retry_app";

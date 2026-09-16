@@ -14,9 +14,9 @@ import "@testing-library/jest-dom/vitest";
 import { cleanup, fireEvent, render, screen } from "@testing-library/react";
 import { afterEach, describe, expect, it, vi } from "vitest";
 import type { AppSnapshot, WorkspaceCloseWire } from "../../../ipc/appShell";
-import type { RepositoryStatusWire } from "../../client";
-import type { AppShellContextValue } from "../../useAppShell";
-import { AppShellContext } from "../../useAppShell";
+import type { RepositoryStatusWire } from "../../../ipc/contract";
+import type { SidebarValue } from "../../sidebar/SidebarContext";
+import { SidebarContext } from "../../sidebar/SidebarContext";
 import { Sidebar } from "./Sidebar";
 
 // The Sidebar asks main to put modals on screen and listens for menu
@@ -27,6 +27,11 @@ const openModal = vi.fn(() => Promise.resolve(""));
 window.devhub = {
   openModal,
   onMenuCommand: () => () => undefined,
+  // The Sidebar asks main for its tooltips now rather than drawing them
+  // (`RowTooltip.tsx`), so every render of it reaches these three.
+  onSidebarArea: () => () => undefined,
+  showTooltip: () => undefined,
+  hideTooltip: () => undefined,
 } as unknown as typeof window.devhub;
 
 afterEach(() => {
@@ -78,7 +83,7 @@ function mount(
     reportFailure,
     agentProfiles: { sequence: 1, availability: "available", profiles: [] },
     repositoryStatus,
-  } as unknown as AppShellContextValue;
+  } as unknown as SidebarValue;
   const snapshot = {
     ...SNAPSHOT,
     workspaces: SNAPSHOT.workspaces.map((workspace) => ({
@@ -87,9 +92,9 @@ function mount(
     })),
   } as unknown as AppSnapshot;
   render(
-    <AppShellContext.Provider value={value}>
+    <SidebarContext.Provider value={value}>
       <Sidebar snapshot={snapshot} onDispatch={onDispatch} />
-    </AppShellContext.Provider>,
+    </SidebarContext.Provider>,
   );
   return {
     openExternalUrl,
@@ -484,7 +489,7 @@ describe("a workspace row, continued", () => {
       const button = screen.getByRole("button", {
         name: "Close the worktree widget",
       });
-      expect(button).toHaveAttribute("title", "Close worktree…");
+      expect(button).toHaveAttribute("data-tooltip", "Close worktree…");
     });
 
     it("says only 'close' where nothing is going to be deleted", () => {
@@ -503,7 +508,7 @@ describe("a workspace row, continued", () => {
       ]) {
         mount({ sequence: 1, workspaces });
         const button = screen.getByRole("button", { name: "Close widget" });
-        expect(button).toHaveAttribute("title", "Close workspace");
+        expect(button).toHaveAttribute("data-tooltip", "Close workspace");
         cleanup();
       }
     });

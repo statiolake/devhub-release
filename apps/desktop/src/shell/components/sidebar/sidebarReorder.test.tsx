@@ -16,14 +16,19 @@ import "@testing-library/jest-dom/vitest";
 import { cleanup, fireEvent, render, screen } from "@testing-library/react";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import type { AppIntent, AppSnapshot } from "../../../ipc/appShell";
-import type { AppShellContextValue } from "../../useAppShell";
-import { AppShellContext } from "../../useAppShell";
+import type { SidebarValue } from "../../sidebar/SidebarContext";
+import { SidebarContext } from "../../sidebar/SidebarContext";
 import { Sidebar } from "./Sidebar";
 
 window.devhub = {
   openModal: vi.fn(() => Promise.resolve("")),
   focusSurface: vi.fn(() => Promise.resolve()),
   onMenuCommand: () => () => undefined,
+  // The Sidebar asks main for its tooltips now rather than drawing them
+  // (`RowTooltip.tsx`), so every render of it reaches these three.
+  onSidebarArea: () => () => undefined,
+  showTooltip: () => undefined,
+  hideTooltip: () => undefined,
 } as unknown as typeof window.devhub;
 
 /** Every row is twenty pixels tall, so 5 is its top half and 15 its bottom. */
@@ -130,11 +135,11 @@ function mount(onDispatch: (intent: AppIntent) => void) {
     dismissNewestNotice: vi.fn(),
     agentProfiles: { sequence: 1, availability: "available", profiles: [] },
     repositoryStatus: { sequence: 1, workspaces: [] },
-  } as unknown as AppShellContextValue;
+  } as unknown as SidebarValue;
   render(
-    <AppShellContext.Provider value={value}>
+    <SidebarContext.Provider value={value}>
       <Sidebar snapshot={snapshot()} onDispatch={onDispatch} />
-    </AppShellContext.Provider>,
+    </SidebarContext.Provider>,
   );
 }
 

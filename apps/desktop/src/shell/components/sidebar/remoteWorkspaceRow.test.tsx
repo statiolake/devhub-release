@@ -21,14 +21,19 @@ import "@testing-library/jest-dom/vitest";
 import { cleanup, render, screen } from "@testing-library/react";
 import { afterEach, describe, expect, it, vi } from "vitest";
 import type { AppSnapshot } from "../../../ipc/appShell";
-import type { RepositoryStatusWire } from "../../client";
-import type { AppShellContextValue } from "../../useAppShell";
-import { AppShellContext } from "../../useAppShell";
+import type { RepositoryStatusWire } from "../../../ipc/contract";
+import type { SidebarValue } from "../../sidebar/SidebarContext";
+import { SidebarContext } from "../../sidebar/SidebarContext";
 import { Sidebar } from "./Sidebar";
 
 window.devhub = {
   openModal: vi.fn(() => Promise.resolve("")),
   onMenuCommand: () => () => undefined,
+  // The Sidebar asks main for its tooltips now rather than drawing them
+  // (`RowTooltip.tsx`), so every render of it reaches these three.
+  onSidebarArea: () => () => undefined,
+  showTooltip: () => undefined,
+  hideTooltip: () => undefined,
 } as unknown as typeof window.devhub;
 
 afterEach(() => {
@@ -55,7 +60,7 @@ function mount(
       sequence: 1,
       workspaces: repository ? [repository] : [],
     } as unknown as RepositoryStatusWire,
-  } as unknown as AppShellContextValue;
+  } as unknown as SidebarValue;
   const snapshot = {
     schemaVersion: 1,
     revision: 1,
@@ -68,9 +73,9 @@ function mount(
     workspaces: [workspace],
   } as unknown as AppSnapshot;
   render(
-    <AppShellContext.Provider value={value}>
+    <SidebarContext.Provider value={value}>
       <Sidebar snapshot={snapshot} onDispatch={vi.fn()} />
-    </AppShellContext.Provider>,
+    </SidebarContext.Provider>,
   );
 }
 
@@ -153,12 +158,14 @@ describe("a Workspace row whose folder is on another machine", () => {
       name: /Create agent in api/u,
     });
     expect(button).not.toBeDisabled();
-    expect(button).toHaveAttribute("title", "Create agent");
+    expect(button).toHaveAttribute("data-tooltip", "Create agent");
   });
 
   it("says the path is over there, in the tooltip that carries the whole of it", () => {
     mount(REMOTE);
-    expect(screen.getByTitle("build.example.com:/srv/api")).toBeInTheDocument();
+    expect(
+      document.querySelector('[data-tooltip="build.example.com:/srv/api"]'),
+    ).not.toBeNull();
   });
 
   it("changes nothing about a row whose folder is on this machine", () => {

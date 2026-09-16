@@ -50,13 +50,13 @@ import {
 	type AgentActionWire,
 	type AppConditionWire,
 	type ChordHelpRowWire,
-	type ContentRect,
-	type ContentSurfaceWire,
+	type LayoutPreviewWire,
 	type AssignmentBranchWire,
 	type IssueAssignment,
 	type WorkspacePlaceWire,
 	type ModalRequest,
 	type RepositoryStatusWire,
+	type TooltipRequestWire,
 	type WorkspacePickerEvent,
 } from "../../ipc/contract.js";
 import {
@@ -73,7 +73,6 @@ import {
 	type ReplayWire,
 } from "../../ipc/appShell.js";
 import { AppCoordinator, type Effect } from "../../model/coordinator.js";
-import { editorReveal } from "./editorReveal.js";
 import {
 	CLOSE_BUDGET_MS,
 	CloseTimeout,
@@ -185,6 +184,26 @@ import {
 	shellWindowIfCreated,
 } from "./shellWindow.js";
 import {
+	reconcileEditors,
+	type KeyboardHalf,
+	type SurfaceArrangement,
+} from "./windowLayout.js";
+import {
+	chromeAudience,
+	displayAudience,
+	projectionAudience,
+} from "./publishAudience.js";
+import { WindowAttention, platformDock } from "./windowAttention.js";
+
+/**
+ * Which app-wide condition the repository watcher's diagnostic is.
+ *
+ * One source, so one name: every look publishes either a reason the last round
+ * was incomplete or nothing at all, so a notice raised under this name is
+ * replaced or retracted by the next look and by nothing else.
+ */
+const REPOSITORY_STATUS_CONDITION = "repository_status";
+import {
 	crash,
 	InvariantViolation,
 	isInvariantViolation,
@@ -194,7 +213,6 @@ import {
 	editorGaveUpFailure,
 	EditorSupervisor,
 } from "./editorSupervisor.js";
-import { shellTheme } from "./shellTheme.js";
 import { appearanceMode } from "./appearanceMode.js";
 import { editorElement, shellTitleFor } from "./shellTitle.js";
 import type { ShellPalette } from "../../ipc/palette.js";
@@ -202,6 +220,7 @@ import type { WorkbenchView } from "./workbenchView.js";
 import { agents, inspectWorkspaceResources, terminals } from "./adapters.js";
 import { editorInspection, editorRuntimeState } from "./editorInspection.js";
 import { wireTerminals, type TerminalWiring } from "./terminalWiring.js";
+import { REPOSITORY_LOOKUP_DEADLINE_MS } from "../runtime/cadence.js";
 import {
 	CancellationToken,
 	scratchTarget,
@@ -480,7 +499,9 @@ export class AppController {
 	 * Workspaces, two windows and two rows, and one map entry would have made
 	 * them share a workbench.
 	 */
-	private readonly viewsByEditorKey = new Map<string, number>();
+	private editorViewId(folder: string): number | undefined {
+		return shellWindowIfCreated()?.editorViewId(folder);
+	}
 
 	/**
 	 * The one budget for "this folder has no workbench and the last try failed".
@@ -507,6 +528,16 @@ export class AppController {
 	/** Handed over by `setServices`; released to the gate by `markReady`. */
 	private handedOverServices: MainServices | undefined;
 	private config: Config | undefined;
+	/**
+	 * The lookup a question on screen is waiting for, if there is one.
+	 *
+	 * One, not a map, and that is a fact about the picker rather than a
+	 * simplification: a lookup is started by a question on screen, and there is
+	 * one question on screen. So "the lookup" always names exactly one thing,
+	 * a second one beginning means the first is not wanted, and there is no
+	 * identifier for the page to keep and get wrong.
+	 */
+	private pickerLookup: CancellationToken | undefined;
 	private state: PersistedAppState;
 	private appearanceSequence = 0;
 	private profileSequence = 0;
@@ -566,6 +597,14 @@ export class AppController {
 	 * `diagnostics/notices.ts`.
 	 */
 	private readonly notices = new NoticeJournal();
+	/**
+	 * The window's own way of saying "over here".
+	 *
+	 * A state, told everything that can change it — the projection moving and
+	 * the window coming forward — and idempotent, so no site has to know
+	 * whether it is the one that turns it on. See `windowAttention.ts`.
+	 */
+	private readonly attention = new WindowAttention(platformDock());
 	private readonly machineConditions = new MachineConditions({
 		publish: (source, summary, reason) => {
 			const event = {
@@ -577,10 +616,7 @@ export class AppController {
 			};
 			if (summary === undefined) this.notices.retracted(event);
 			else this.notices.raised(event);
-			this.send(CHANNELS.appCondition, {
-				source,
-				...(summary === undefined ? {} : { summary }),
-			} satisfies AppConditionWire);
+			this.publishCondition(source, summary);
 		},
 	});
 	private readonly agentReconcilers = new AgentReconcilers({
@@ -932,21 +968,21 @@ export class AppController {
 				this.send(CHANNELS.menuCommand, "open_workspace_picker");
 			},
 			openTabPicker: () => {
-				shellWindow().modals.openModal({ kind: "tab-picker" });
+				shellWindow().picker.openModal({ kind: "tab-picker" });
 			},
 			openAgentPicker: (workspaceId) => {
 				// The same door the sidebar's `+` goes through: it asks main to
 				// open this modal, and this *is* main.
-				shellWindow().modals.openModal({ kind: "agent-picker", workspaceId });
+				shellWindow().picker.openModal({ kind: "agent-picker", workspaceId });
 			},
 			openIssuePicker: () => {
-				shellWindow().modals.openModal({ kind: "issue-assignment" });
+				shellWindow().picker.openModal({ kind: "issue-assignment" });
 			},
 			openAgentActions: (agentId) => {
-				shellWindow().modals.openModal({ kind: "agent-actions", agentId });
+				shellWindow().picker.openModal({ kind: "agent-actions", agentId });
 			},
 			renameAgent: (agentId) => {
-				shellWindow().modals.openModal({ kind: "agent-rename", agentId });
+				shellWindow().picker.openModal({ kind: "agent-rename", agentId });
 			},
 			markAgentUnread: (agentId) => {
 				// The same intent the row menu dispatches, through the same
@@ -956,6 +992,13 @@ export class AppController {
 				);
 			},
 			focusSidebar: () => {
+				// Two halves, and both are needed: main moves the keyboard into
+				// the Sidebar's view, because no page can focus another page,
+				// and the Sidebar's page puts it on the row that is selected,
+				// because no one but that page knows which row that is.
+				this.keyboardInSidebar = true;
+				this.publishLayoutState();
+				shellWindow().focusSurface();
 				this.send(CHANNELS.menuCommand, "focus_sidebar");
 			},
 			toggleSidebar: () => {
@@ -965,14 +1008,14 @@ export class AppController {
 				this.dispatchOwn({ type: "toggle_sidebar" });
 			},
 			dismissAlert: () => {
-				// The App Shell page and nowhere else. Every failure main raises
-				// is published to this one page and drawn in one place
-				// (`publishError` → `SurfaceViewport`'s inline alert), so there is
-				// one alert to put away however it got there. The Settings
-				// window's own refusal is not this: its Dismiss button is
-				// ordinary DOM in a window where Tab works, so it was never out
-				// of the keyboard's reach.
-				this.send(CHANNELS.menuCommand, "dismiss_alert");
+				// The page that draws app-scoped notices, and nowhere else.
+				// Every failure main raises goes to that one page, so there is
+				// one alert to put away however it got there — and the chord has
+				// to reach the page that has it rather than every page that
+				// might. The Settings window's own refusal is not this: its
+				// Dismiss button is ordinary DOM in a window where Tab works, so
+				// it was never out of the keyboard's reach.
+				this.sendToDisplay(CHANNELS.menuCommand, "dismiss_alert");
 			},
 			closeAgent: (agentId) => {
 				this.requestCloseAgent(agentId);
@@ -995,7 +1038,7 @@ export class AppController {
 				this.repositoryStatus.look();
 			},
 			openChordHelp: () => {
-				shellWindow().modals.openModal({
+				shellWindow().picker.openModal({
 					kind: "chord-help",
 					rows: this.chordHelpRows(),
 				});
@@ -1075,10 +1118,13 @@ export class AppController {
 	/**
 	 * Put the keyboard on whatever the selection has on screen.
 	 *
-	 * The two halves of one rule, and the only place either is spoken: an
-	 * Agent's pane is drawn by the App Shell page, so the page is asked to find
-	 * it; everything else is a native view the window focuses directly, which is
-	 * `ShellWindow.focusSurface`'s single answer.
+	 * One sentence now, where it used to be two. An Agent's pane was drawn by
+	 * the App Shell page, so "focus the Agent" could not be a focus call at
+	 * all — it was a message asking that page to go and find the pane in its
+	 * own DOM, which is the whole of what `shell/focusHome.ts` was. The Agents
+	 * are a child of the window like a workbench now, so both halves are the
+	 * window's one answer: the arrangement already says which child the keys
+	 * belong to (`keyboardChild`), and this is asking it again.
 	 *
 	 * Both callers are "the keyboard should go back to the surface now" —
 	 * swapping the halves of a split, and Escape out of the Sidebar — and they
@@ -1086,12 +1132,27 @@ export class AppController {
 	 * is how the split ended up focusing the wrong pane once already.
 	 */
 	private placeKeyboardOnSurface(): void {
-		if (this.coordinator.model.selection.context.kind === "agent") {
-			this.send(CHANNELS.menuCommand, "focus_agent_pane");
-			return;
-		}
+		this.keyboardInSidebar = false;
+		// The arrangement said "the Sidebar" a moment ago and says something
+		// else now, so the window is told the new one before it is asked to
+		// act on it.
+		this.publishLayoutState();
 		shellWindow().focusSurface();
 	}
+
+	/**
+	 * Whether the person asked for the Sidebar, rather than for what is on
+	 * screen.
+	 *
+	 * The one fact about the keyboard that is not a function of the model.
+	 * Everything else — the workbench, the Agent beside it, which half of a
+	 * split — is read off the selection, and this is not: selecting a
+	 * Workspace while standing in the Sidebar is a perfectly ordinary thing to
+	 * do and does not mean "and now leave". So it is a fact of its own, set by
+	 * the one command that means it and cleared by the two that mean the
+	 * opposite, and `publishLayoutState` is where it joins the rest.
+	 */
+	private keyboardInSidebar = false;
 
 	/**
 	 * Stop an Agent, asking first, exactly as its own row does.
@@ -1103,16 +1164,14 @@ export class AppController {
 	 * and not a second way to stop an Agent.
 	 */
 	private requestCloseAgent(agentId: string): void {
-		void this.dispatchFromPage({ type: "stop_agent", agentId })
-			.then((outcome) => {
+		void this.dispatchFromPage({ type: "stop_agent", agentId }).then(
+			(outcome) => {
 				// An idle Agent is stopped without a question — the model decides
 				// that, from `agentIsIdle` — and then there is no confirmation in
 				// the outcome and nothing to open.
 				this.raiseCloseConfirmation(outcome, agentId);
-			})
-			.catch((error: unknown) => {
-				this.publishError(errorWire(error));
-			});
+			},
+		);
 	}
 
 	/**
@@ -1177,7 +1236,7 @@ export class AppController {
 			this.requestCloseWorkspace(workspaceId, "remove");
 			return;
 		}
-		shellWindow().modals.openModal({
+		shellWindow().picker.openModal({
 			kind: "worktree-close",
 			workspaceId,
 			label:
@@ -1205,7 +1264,7 @@ export class AppController {
 		agentId?: string,
 	): AppOutcomeWire {
 		if (outcome.kind === "confirmation_required") {
-			shellWindow().modals.openModal({
+			shellWindow().picker.openModal({
 				kind: "close-confirmation",
 				confirmationId: outcome.confirmationId,
 				purpose: outcome.purpose,
@@ -1240,15 +1299,11 @@ export class AppController {
 			type: "request_close_workspace",
 			workspaceId: parseWorkspaceId(workspaceId),
 			worktree,
-		})
-			.then((settled) => {
-				this.raiseCloseConfirmation(
-					outcomeWire(settled, this.coordinator.readiness, this.repositoryOf),
-				);
-			})
-			.catch((error: unknown) => {
-				this.publishError(errorWire(error));
-			});
+		}).then((settled) => {
+			this.raiseCloseConfirmation(
+				outcomeWire(settled, this.coordinator.readiness, this.repositoryOf),
+			);
+		});
 	}
 
 	get terminalRuntime(): TerminalWiring | undefined {
@@ -1366,6 +1421,71 @@ export class AppController {
 	 * failure with the effective socket unchanged, not as an app that quietly
 	 * believes it moved.
 	 */
+	/**
+	 * Run something a question is waiting for, bounded and abandonable.
+	 *
+	 * Every lookup the picker starts goes through here, and that is the point:
+	 * the rule is one deadline, one token, one sentence when it expires, and a
+	 * rule stated once cannot be applied differently by the next handler that
+	 * needs it. Each of these has parts with timeouts of their own — a source
+	 * walk, a `git`, a `gh` — and none of those say anything about the sum,
+	 * which is the number the person is actually waiting out.
+	 *
+	 * Starting one ends the one before it. There is one question on screen, so a
+	 * second lookup means the answer to the first is not wanted: that is what
+	 * makes typing a new query cancel the old search without the page having to
+	 * say so.
+	 *
+	 * `what` is the subject of the sentence a person reads when it expires, so
+	 * it is written as a noun phrase — "example/widget", "the folders a clone
+	 * could go into" — and never as a verb or a channel name.
+	 */
+	private async boundedLookup<T>(
+		what: string,
+		run: (cancel: CancellationToken) => Promise<T>,
+	): Promise<T> {
+		this.pickerLookup?.cancel();
+		const cancel = new CancellationToken();
+		this.pickerLookup = cancel;
+		// Which of the two ways this could end, because they are not the same
+		// thing to say. A deadline is DevHub giving up and owes the person a
+		// sentence; a person pressing Escape is not a failure and owes them
+		// nothing, least of all a refusal for a question they withdrew.
+		let expired = false;
+		const timer = setTimeout(() => {
+			expired = true;
+			cancel.cancel();
+		}, REPOSITORY_LOOKUP_DEADLINE_MS);
+		try {
+			return await run(cancel);
+		} catch (error: unknown) {
+			if (expired) {
+				throw asIpcError(
+					errorWire(
+						workspaceFailure(
+							`${what} could not be found within ${String(
+								REPOSITORY_LOOKUP_DEADLINE_MS / 1000,
+							)}s. Something DevHub asked — a workspace source, or git — did not answer.`,
+						),
+					),
+				);
+			}
+			if (cancel.isCancelled) {
+				// Nobody is reading this: the page stopped waiting, which is why
+				// the lookup stopped. It is thrown rather than answered with an
+				// empty list so that a caller who somehow is still listening
+				// cannot mistake "withdrawn" for "there is nothing".
+				throw asIpcError(
+					errorWire(workspaceFailure("The lookup was cancelled.")),
+				);
+			}
+			throw asIpcError(errorWire(error));
+		} finally {
+			clearTimeout(timer);
+			if (this.pickerLookup === cancel) this.pickerLookup = undefined;
+		}
+	}
+
 	async changeTerminalSocket(name: string): Promise<void> {
 		const wiring = this.terminalsWiring;
 		if (!wiring) throw new Error("the terminal runtime is not running");
@@ -1434,24 +1554,23 @@ export class AppController {
 			(candidate) => candidate.root === folder,
 		);
 		if (!workspace) return;
-		try {
-			this.coordinator.dispatchUser({
-				intentId: parseIntentId(randomUUID()),
-				operationId: this.freshOperationId(),
-				intent: {
-					type: "workspace_root_unreadable",
-					workspaceId: workspace.id,
-					reason,
-				},
-			});
-		} catch (error: unknown) {
-			this.publishError(errorWire(error));
-			return;
-		}
-		this.drain();
+		// Through `dispatchOwn`, which is what "DevHub raised this intent
+		// itself" means everywhere else: it drains, and a refusal goes to the
+		// root. This used to have its own copy of both, with the drain skipped
+		// on failure — the second way of saying one thing, and the one that was
+		// slightly different.
+		this.dispatchOwn({
+			type: "workspace_root_unreadable",
+			workspaceId: workspace.id,
+			reason,
+		});
 	}
 
 	windowFocusChanged(focused: boolean): void {
+		// Whether the window is in front decides how loudly an unread Agent is
+		// announced — a badge either way, a Dock bounce only while the person
+		// is somewhere else. See `windowAttention.ts`.
+		this.attention.windowFocusChanged(focused);
 		// Coming back to the window is a reason to look at the repositories
 		// again, and the trigger DevHub was missing: a person leaves for a
 		// terminal, commits, switches a branch, comes back — and until the poll's
@@ -1507,12 +1626,9 @@ export class AppController {
 			this.machineConditions.forget(runtime.id);
 			this.launchers.delete(runtime.id);
 			this.launcherStatus.delete(runtime.id);
-			void disposeRuntime(runtime.id).catch((error: unknown) => {
-				console.error(
-					`[devhub] ${runtime.id} could not be let go of`,
-					error instanceof Error ? error.stack : error,
-				);
-			});
+			// A machine DevHub could not let go of is a machine it may still have
+			// a connection and sessions on, which is worth more than a log line.
+			void disposeRuntime(runtime.id);
 		}
 	}
 
@@ -1684,19 +1800,42 @@ export class AppController {
 		return this.config;
 	}
 
-	/**
-	 * Push one projection to every page that draws from it.
-	 *
-	 * The App Shell page and the modal overlay are two views of the same model
-	 * — an alert about a workspace is the same workspace the sidebar lists —
-	 * so they are told the same things at the same moment rather than the
-	 * overlay fetching its own copy on a second path.
-	 */
+	/** Push one projection to every page that draws from the model. */
 	private send(channel: string, payload: unknown): void {
-		const shell = shellWindow();
-		if (shell.window.isDestroyed()) return;
-		shell.window.webContents.send(channel, payload);
-		shell.modals.contents()?.send(channel, payload);
+		for (const contents of projectionAudience(shellWindow())) {
+			contents.send(channel, payload);
+		}
+	}
+
+	/**
+	 * Push to the one page that draws this, and to no other. See
+	 * `publishAudience.ts` for why a failure has a smaller audience than a
+	 * projection does.
+	 */
+	private sendToDisplay(
+		channel: string,
+		payload: unknown,
+		origin?: Electron.WebContents,
+	): void {
+		for (const contents of displayAudience(shellWindow(), origin)) {
+			contents.send(channel, payload);
+		}
+	}
+
+	/**
+	 * A standing condition going up, or its own source taking it down.
+	 *
+	 * To the page that draws notices and to no other — the same audience a
+	 * failure has, for the same reason. A condition used to go out on the
+	 * projection audience, which was every page that draws from the model; a
+	 * condition is not the model, and the page that draws it is the one page
+	 * that has no model at all.
+	 */
+	private publishCondition(source: string, summary: string | undefined): void {
+		this.sendToDisplay(CHANNELS.appCondition, {
+			source,
+			...(summary === undefined ? {} : { summary }),
+		} satisfies AppConditionWire);
 	}
 
 	private publishSnapshot(): void {
@@ -1716,6 +1855,15 @@ export class AppController {
 	 */
 	private projectionChanged(): void {
 		refreshMenu();
+		// An Agent nobody has read yet is the window asking to be looked at,
+		// and it is a fact about the projection like the menu and the title —
+		// so it is answered here, where everything that follows the projection
+		// is answered, rather than by a page that can only be seen when there
+		// is no workbench over it. See `windowAttention.ts`.
+		this.attention.observe(this.snapshot());
+		// The arrangement is a function of the projection like everything else
+		// here, so it is said here rather than at each place a selection moves.
+		this.publishLayoutState();
 		// The window's name says which Workspace, and what in it, so it moves
 		// whenever the projection does — here rather than at each place that
 		// changes a selection, for the same reason the menu is rebuilt here.
@@ -1763,21 +1911,140 @@ export class AppController {
 		this.send(CHANNELS.windowTitleChanged, title);
 	}
 
+	/**
+	 * Tell the window what the arrangement is.
+	 *
+	 * Everything the layout is a function of that is not the window's own size,
+	 * read off the model in one breath so no half of it can be newer than the
+	 * other. It replaces two channels that carried the same facts *up* from the
+	 * page — a measured rectangle, and one word for what was in the content
+	 * area — and it is better than both for the same reason: the page was
+	 * reporting what it had drawn from the projection, and the projection is
+	 * right here.
+	 *
+	 * A drag preview is the one number the page does own while it lasts: the
+	 * pointer is in the page, and the model learns where the person stopped
+	 * rather than where they are. See `CHANNELS.previewLayout`.
+	 */
+	publishLayoutState(): void {
+		const shell = shellWindowIfCreated();
+		if (!shell || shell.window.isDestroyed()) return;
+		const snapshot = this.snapshot();
+		const appearance = this.config?.appearance;
+		const layout = snapshot.layout;
+		// The projection names a workbench by its *surface key*, which is the
+		// model's name for it; the window's children are folders, which is the
+		// window's. This is where the two are joined, and joining them anywhere
+		// else is how "the editor is on screen" and "no editor is on screen"
+		// came to be two true answers to one question.
+		const editorKey =
+			layout.kind === "workbench" || layout.kind === "split"
+				? this.editorKeyForSurfaceKey(layout.editorKey)
+				: undefined;
+		const restarting =
+			editorKey !== undefined && this.restartingEditors.has(editorKey);
+		// Nothing is drawn in the content area until the model is ready, and a
+		// workbench being rebuilt is a state of the area rather than a reason
+		// to leave it — in both cases the page has the rectangle and no
+		// workbench is over it.
+		const surface: SurfaceArrangement =
+			snapshot.readiness !== "ready" || restarting
+				? { kind: "none" }
+				: layout.kind === "agent"
+					? { kind: "agent" }
+					: editorKey === undefined
+						? { kind: "none" }
+						: layout.kind === "split"
+							? { kind: "split", editorKey, ratio: snapshot.splitRatio }
+							: { kind: "editor", editorKey };
+		// Both panes of a split are drawn; which of them holds the keyboard is
+		// which half is selected. An Agent selected `beside` is the Agent half
+		// in front, and the workspace selected `beside` is the editor half.
+		const keyboard: KeyboardHalf = this.keyboardInSidebar
+			? "sidebar"
+			: surface.kind === "editor" ||
+				  (surface.kind === "split" &&
+						snapshot.selection.context.kind !== "agent")
+				? "editor"
+				: "agents";
+		shell.setLayoutState({
+			// The window was built with one of the two chromes and the setting
+			// can have moved since; the setting wins, because it is what the
+			// page is drawing. Anything the config does not recognise is the
+			// chrome the window has, which is the one on screen.
+			titleBar: appearance?.titleBar === "hidden" ? "hidden" : "shown",
+			density:
+				appearance?.sidebarDensity === "comfortable"
+					? "comfortable"
+					: "compact",
+			sidebar: {
+				width: this.sidebarWidthPreview ?? snapshot.sidebar.width,
+				collapsed: snapshot.sidebar.collapsed,
+			},
+			surface:
+				surface.kind === "split" && this.splitRatioPreview !== undefined
+					? { ...surface, ratio: this.splitRatioPreview }
+					: surface,
+			keyboard,
+		});
+		// The page draws its own states in the same rectangle the workbench is
+		// laid into, and the split's seam is where that rectangle ends. It is
+		// given the number rather than asked for it, so there is no
+		// arrangement in which the two can disagree about where the seam is.
+		this.send(CHANNELS.workbenchAreaChanged, shell.workbenchArea());
+		// And the Sidebar is told its own, for one reason: a row has to be
+		// able to say where it is *in the window*, so that its tooltip is
+		// placed against the window rather than against the column it is in.
+		// Nothing about the Sidebar's own drawing depends on this — the
+		// column's width is the model's — which is why it is the rectangle and
+		// not just the origin: a row scrolled half out of the column has half
+		// an anchor, and a tooltip pointing at the invisible half points at
+		// nothing.
+		this.send(CHANNELS.sidebarAreaChanged, shell.sidebarArea());
+	}
+
+	/**
+	 * A drag in progress, in the page's own hand.
+	 *
+	 * The sidebar's handle and the split's seam move under the pointer, and the
+	 * model only learns where they stopped — sending an intent per pointer move
+	 * would put a round trip in the middle of the one thing that has to feel
+	 * direct. So the number the person is dragging to is told to main as it
+	 * moves and forgotten when the model has it: what is being reported is a
+	 * pointer, which the page owns, and not a rectangle, which it does not.
+	 */
+	private sidebarWidthPreview: number | undefined;
+	private splitRatioPreview: number | undefined;
+
+	/** Folders whose workbench is being rebuilt, as the page is told. */
+	private readonly restartingEditors = new Set<string>();
+
 	private publishAppearance(): void {
 		if (!this.config) return;
 		this.send(CHANNELS.appearanceChanged, this.appearance());
+		// The title bar and the sidebar's density are two of the numbers the
+		// layout is made of: changing either moves every child in the window.
+		this.publishLayoutState();
 	}
 
 	/**
 	 * Tell every page DevHub draws chrome on what the Workbench now looks like.
 	 *
-	 * The App Shell page and the modal overlay are the same two views of the
-	 * same window as everywhere else in this region, so the palette goes out
-	 * the same way — a modal must never be a different colour from the window
-	 * it is standing on.
+	 * All seven of them, and that is the point: a modal must never be a
+	 * different colour from the window it is standing on, and neither must a
+	 * notice or a tooltip. This used to go out on the *projection* audience,
+	 * which was every page that draws from the model — a set that happened to
+	 * coincide until `toasts` arrived with `onTheme` on its bridge and no
+	 * model behind it, and then silently did not.
 	 */
 	publishTheme(palette: ShellPalette): void {
-		this.send(CHANNELS.themeChanged, palette);
+		// Every page DevHub draws chrome on, which is not the same set as
+		// every page that draws from the model — `toasts` and `tooltip` have
+		// no model at all and are painted in the Workbench's colours like
+		// everything else. See `chromeAudience` in `publishAudience.ts`.
+		for (const contents of chromeAudience(shellWindow())) {
+			contents.send(CHANNELS.themeChanged, palette);
+		}
 	}
 
 	/**
@@ -1815,6 +2082,22 @@ export class AppController {
 			const before = this.orderedWorkspaceIds();
 			this.lastRepositoryStatus = status;
 			this.send(CHANNELS.repositoryStatusChanged, status);
+			// Why what the rows say may be out of date, said where the
+			// application says everything else it has to say. It is a
+			// *condition*, not a failed action: nobody asked for the look that
+			// did not finish, and the reason it did not — `gh` missing, a
+			// network that dropped — is still true after the person's next
+			// click. The watcher has always documented exactly this ("it is
+			// gone when a later round succeeds, and by no other rule"), and a
+			// condition is the shape that rule already has: a round that
+			// succeeds publishes no diagnostic, and the source retracting it is
+			// the only thing besides the person that takes it away.
+			//
+			// It used to be raised in the App Shell page, from the projection
+			// it had just received. The page that draws notices has no
+			// projection now — it does not need one — so the source says it
+			// itself, which is where every other condition is already said.
+			this.publishCondition(REPOSITORY_STATUS_CONDITION, status.diagnostic);
 			const after = this.orderedWorkspaceIds();
 			if (before.join("\0") !== after.join("\0")) {
 				this.send(CHANNELS.snapshotChanged, this.snapshot());
@@ -1859,7 +2142,16 @@ export class AppController {
 	 * would then record the rate main *allowed* rather than the rate something
 	 * published at. The second number is the whole point of the journal.
 	 */
-	private publishError(error: AppErrorWire): void {
+	private publishError(
+		error: AppErrorWire,
+		/**
+		 * The page a failure began on, when main knows it.
+		 *
+		 * Consulted for one thing only — a failure raised in the Settings
+		 * window is drawn in the Settings window. See `publishAudience.ts`.
+		 */
+		origin?: Electron.WebContents,
+	): void {
 		// A failure published before there is a page — or into a window that has
 		// gone — is in the log too. `module` is the source: it is already the
 		// wire's own answer to "which part of DevHub said this", so no raising
@@ -1871,7 +2163,20 @@ export class AppController {
 			identity: appFailureIdentity(error.code),
 			reason: error.detail ?? error.summary,
 		});
-		this.send(CHANNELS.nativeError, error);
+		this.sendToDisplay(CHANNELS.nativeError, error, origin);
+	}
+
+	/**
+	 * The main process's root boundary: a failure nothing caught.
+	 *
+	 * Published like any other app-scoped failure, because to the person there
+	 * is no difference — something DevHub was doing did not happen. What makes
+	 * it worth a door of its own is that until there was one, main's unhandled
+	 * rejections went to a stderr warning and nowhere else. See
+	 * `mainFailureRoot.ts`.
+	 */
+	raiseUnhandled(reason: unknown): void {
+		this.publishError(errorWire(reason));
 	}
 
 	/**
@@ -2488,7 +2793,7 @@ export class AppController {
 		// it. That simultaneity is the point: the person reads and edits while
 		// the program boots, and whichever of the two finishes last is what the
 		// send waits on.
-		shellWindow().modals.openModal({
+		shellWindow().picker.openModal({
 			kind: "injection-review",
 			agentId,
 			injectionId,
@@ -2654,7 +2959,7 @@ export class AppController {
 	 * The `CodeWindow` bound to a folder, or nothing when there is no workbench
 	 * for it any more.
 	 *
-	 * The binding in `viewsByEditorKey` outlives the view it names: a workbench
+	 * The binding outlives the view it names: a workbench
 	 * that VS Code closed, or whose view DevHub destroyed, leaves its id
 	 * behind. So "there is an entry in the map" is not "there is a workbench",
 	 * and asking the window service is the only answer worth having. Reading
@@ -2664,7 +2969,7 @@ export class AppController {
 	private async editorWindowFor(
 		folder: string,
 	): Promise<ICodeWindow | undefined> {
-		const viewId = this.viewsByEditorKey.get(folder);
+		const viewId = this.editorViewId(folder);
 		if (viewId === undefined) return undefined;
 		return (await this.services())
 			.windows()
@@ -3034,8 +3339,8 @@ export class AppController {
 	private disposeEditorView(workspaceId: WorkspaceId): void {
 		const key = this.coordinator.model.workspace(workspaceId)?.key;
 		if (key === undefined) return;
-		const viewId = this.viewsByEditorKey.get(key);
-		this.viewsByEditorKey.delete(key);
+		const viewId = this.editorViewId(key);
+		shellWindow().unbindEditorKey(key);
 		if (viewId === undefined) return;
 		shellWindow().getViewById(viewId)?.destroy();
 	}
@@ -3127,11 +3432,12 @@ export class AppController {
 		if (folder === undefined) return;
 		const view = await this.ensureEditorView(folder);
 		if (!view) return;
-		// `reveal` is the whole of it: what is on screen and where the keyboard
-		// is are one decision, made in one place (`ShellWindow.focusSurface`).
-		// Focusing the view from here as well would take the keyboard into a
-		// workbench even when the page's own Surface is the thing on screen.
-		shellWindow().reveal(view);
+		// Nothing is revealed here, because nothing reveals anything any more:
+		// what is on screen is the layout owner's answer to the selection, and
+		// the only thing this open changed is that the child it names now
+		// exists. So the arrangement is asked again — see
+		// `ShellWindow.assertArrangement`.
+		shellWindow().assertArrangement();
 	}
 
 	/**
@@ -3147,7 +3453,7 @@ export class AppController {
 	 * folder.
 	 */
 	private ensureEditorView(folder: string): Promise<WorkbenchView | undefined> {
-		const existingId = this.viewsByEditorKey.get(folder);
+		const existingId = this.editorViewId(folder);
 		const existing =
 			existingId === undefined
 				? undefined
@@ -3159,7 +3465,7 @@ export class AppController {
 		// here rather than anywhere else, because this is the one place that
 		// reads it and can act on the answer.
 		if (existing && isLiveWorkbench(existing)) return Promise.resolve(existing);
-		if (existing) this.viewsByEditorKey.delete(folder);
+		if (existing) shellWindow().unbindEditorKey(folder);
 
 		const inFlight = this.editorOpens.get(folder);
 		if (inFlight) return inFlight;
@@ -3413,7 +3719,7 @@ export class AppController {
 		// screen said so. A dead view is not an answer, so the open failed.
 		const view =
 			candidate && isLiveWorkbench(candidate) ? candidate : undefined;
-		if (opened && view) this.viewsByEditorKey.set(editorKey, opened.id);
+		if (opened && view) shellWindow().bindEditorKey(opened.id, editorKey);
 		if (view) {
 			this.superviseEditorView(editorKey, view);
 			// A workbench that is up again is no longer restarting. Waiting for
@@ -3472,8 +3778,13 @@ export class AppController {
 						.filter((workspace) => workspace.root === folder)
 						.map((workspace) => `workspace-editor:${workspace.id}`)
 						.at(0);
+		if (restarting) this.restartingEditors.add(folder);
+		else this.restartingEditors.delete(folder);
 		if (surfaceKey === undefined) return;
 		this.send(CHANNELS.editorRestarting, { surfaceKey, restarting });
+		// A workbench that is away is not the thing in the content area, and
+		// the one that is back is; both move the arrangement.
+		this.publishLayoutState();
 	}
 
 	private superviseEditorView(folder: string, view: WorkbenchView): void {
@@ -3486,8 +3797,8 @@ export class AppController {
 			if (isQuitting()) return;
 			// A view DevHub destroyed on purpose is not a casualty: its folder is
 			// no longer in the table, because that is what destroying it means.
-			if (this.viewsByEditorKey.get(folder) !== view.id) return;
-			this.viewsByEditorKey.delete(folder);
+			if (this.editorViewId(folder) !== view.id) return;
+			shellWindow().unbindEditorKey(folder);
 			this.editorFailed(folder, reason);
 		};
 		view.webContents.once("destroyed", () => {
@@ -3580,13 +3891,13 @@ export class AppController {
 		const shell = shellWindowIfCreated();
 		if (!shell) return;
 		const dead = deadEditorKeys(
-			[...this.viewsByEditorKey].map(([key, viewId]) => {
+			shell.editorBindings().map(([key, viewId]) => {
 				const view = shell.getViewById(viewId);
 				return { key, alive: view !== undefined && isLiveWorkbench(view) };
 			}),
 		);
 		for (const folder of dead) {
-			this.viewsByEditorKey.delete(folder);
+			shell.unbindEditorKey(folder);
 			this.editorFailed(
 				folder,
 				"The workbench did not survive the computer going to sleep.",
@@ -3725,21 +4036,36 @@ export class AppController {
 		// what used to put VS Code's "path does not exist" box on screen. It is
 		// asked for again the moment it is relocated or retried back to
 		// available, because that is a projection change and this runs on it.
-		const wanted = new Set<string>([
+		//
+		// The decision itself is `reconcileEditors`, which is pure: what comes
+		// in is the projection and the answers the supervisor and the restart
+		// timers already hold, and what comes out is what to do. What is left
+		// here is the doing.
+		const wanted = [
 			SCRATCH_EDITOR,
 			...this.coordinator.model.workspaces
 				.filter((workspace) => workspace.state.kind !== "unavailable")
 				.map((workspace) => workspace.key),
-		]);
-		for (const folder of [...this.viewsByEditorKey.keys()]) {
-			if (wanted.has(folder)) continue;
-			const viewId = this.viewsByEditorKey.get(folder);
-			this.viewsByEditorKey.delete(folder);
+		];
+		const gaveUp = this.editorSupervisor.gaveUpKeys();
+		const plan = reconcileEditors({
+			wanted,
+			existing: shellWindow()
+				.editorBindings()
+				.map(([folder]) => folder),
+			selected,
+			gaveUp,
+			parked: gaveUp.filter((folder) => this.editorSupervisor.parked(folder)),
+			waiting: [...this.editorRestartTimers.keys()],
+		});
+
+		for (const folder of plan.dispose) {
+			const viewId = this.editorViewId(folder);
+			shellWindow().unbindEditorKey(folder);
 			if (viewId !== undefined) {
 				shellWindow().getViewById(viewId)?.destroy();
 			}
 		}
-
 		// The one way out of the supervisor's verdict, and it is a person's.
 		//
 		// Giving up on a Workspace's workbench makes that Workspace
@@ -3751,27 +4077,10 @@ export class AppController {
 		// it. Scratch never leaves `wanted`, so it never parks and never
 		// forgets itself: its giving up is terminal for the run, which is what
 		// an app-wide notice that cannot be retried should mean.
-		for (const folder of this.editorSupervisor.gaveUpKeys()) {
-			if (!wanted.has(folder)) {
-				this.editorSupervisor.park(folder);
-			} else if (this.editorSupervisor.parked(folder)) {
-				this.editorSupervisor.forget(folder);
-			}
-		}
+		for (const folder of plan.park) this.editorSupervisor.park(folder);
+		for (const folder of plan.forget) this.editorSupervisor.forget(folder);
 
-		// The selected workbench first: it is the one being waited for.
-		const ordered =
-			selected === undefined
-				? [...wanted]
-				: [selected, ...[...wanted].filter((folder) => folder !== selected)];
-		for (const folder of ordered) {
-			// A folder the supervisor has given up on, and one whose restart is
-			// waiting out its backoff, are both already answered. Asking again
-			// here is what turned a bounded supervisor into a retry per
-			// projection tick — which after a wake is the reconcile cadence, and
-			// which is what the person saw flickering.
-			if (this.editorSupervisor.gaveUp(folder)) continue;
-			if (this.editorRestartTimers.has(folder)) continue;
+		for (const folder of plan.create) {
 			void this.ensureEditorView(folder).then(
 				(view) => {
 					// No view and still wanted is a failure that said nothing:
@@ -3784,57 +4093,26 @@ export class AppController {
 					}
 				},
 				(error: unknown) => {
+					// A child reconciled away before its open finished is not an
+					// app failure. Startup asks for every folder at once and the
+					// projection moves underneath those opens — a workspace is
+					// relocated, a folder turns out to be unreadable, a close
+					// lands — and VS Code answers an open it no longer has a
+					// window for by cancelling it. Ten of those arrived at
+					// launch as ten "the native app shell is unavailable"
+					// notices about nothing (measured, stage 0). The folder
+					// being out of `wanted` *is* the answer; it is said in the
+					// log, where somebody looking for it can find it.
+					if (!this.wantsWorkbench(folder)) {
+						console.log(
+							`[devhub] open: '${folder}' was reconciled away while it was opening — ${describeFailure(error)}`,
+						);
+						return;
+					}
 					this.editorFailed(folder, describeFailure(error));
 				},
 			);
 		}
-	}
-
-	/**
-	 * Put the selected workbench on screen, waiting for it if it is coming.
-	 *
-	 * Called when the page says the native surface is the one to show. A view
-	 * that is already revealed is the whole answer; one whose open is in flight
-	 * is waited for and then revealed; a folder with neither is the invariant
-	 * violation the page's request is checked against, and it is thrown at the
-	 * page rather than absorbed.
-	 */
-	private async revealSelectedEditor(): Promise<void> {
-		const surfaceKey = this.selectedEditorSurfaceKey();
-		const folder =
-			surfaceKey === undefined
-				? undefined
-				: this.editorKeyForSurfaceKey(surfaceKey);
-		// *This* folder's view, not "some workbench is revealed". Reading the
-		// second as the first meant that selecting a workspace whose view was
-		// not yet built, while another workbench was on screen, returned
-		// "on-screen" with the wrong editor showing — rescued only by whichever
-		// of `syncEditorViewInBackground` and this ran first.
-		const viewId =
-			folder === undefined ? undefined : this.viewsByEditorKey.get(folder);
-		const revealed = shellWindow().revealedView();
-		const reveal = editorReveal({
-			revealed: viewId !== undefined && revealed?.id === viewId,
-			opening: folder !== undefined && this.editorOpens.has(folder),
-		});
-		if (reveal === "on-screen") return;
-		if (reveal === "coming" && surfaceKey !== undefined) {
-			await this.revealEditorFor(surfaceKey);
-			const now = shellWindow().revealedView();
-			if (
-				now !== undefined &&
-				folder !== undefined &&
-				this.viewsByEditorKey.get(folder) === now.id
-			) {
-				return;
-			}
-		}
-		throw asIpcError(
-			withDetail(
-				errorWireAt("editor_unavailable"),
-				`the page asked to show ${surfaceKey ?? "the editor surface"}, which has no live workbench view`,
-			),
-		);
 	}
 
 	private editorKeyForSurfaceKey(surfaceKey: string): string | undefined {
@@ -3897,7 +4175,7 @@ export class AppController {
 	 * the page knows its surfaces by key, not by view id.
 	 */
 	editorSurfaceKeyForView(viewId: number): string | undefined {
-		for (const [key, id] of this.viewsByEditorKey) {
+		for (const [key, id] of shellWindow().editorBindings()) {
 			if (id !== viewId) continue;
 			if (key === SCRATCH_EDITOR) return "global-editor";
 			const workspace = this.coordinator.model.workspaces.find(
@@ -3910,11 +4188,11 @@ export class AppController {
 
 	/** The `openInBrowserWindow` override's half of the folder binding. */
 	viewIdForEditorKey(folder: string): number | undefined {
-		return this.viewsByEditorKey.get(folder);
+		return this.editorViewId(folder);
 	}
 
 	bindEditorKeyView(folder: string, viewId: number): void {
-		this.viewsByEditorKey.set(folder, viewId);
+		shellWindow().bindEditorKey(viewId, folder);
 	}
 
 	/**
@@ -4077,7 +4355,7 @@ export class AppController {
 
 	/** The `ICodeWindow` behind a folder's view; a missing one is a bug. */
 	private async workbenchWindow(folder: string): Promise<ICodeWindow> {
-		const viewId = this.viewsByEditorKey.get(folder);
+		const viewId = this.editorViewId(folder);
 		const window =
 			viewId === undefined
 				? undefined
@@ -4227,10 +4505,27 @@ export class AppController {
 			root,
 			runtimeMachine(destination.workspace.machine),
 		);
+		// An Agent's pane gets the split, and the split is made the way a person
+		// makes one: the Agent is selected `beside`, which is what pairs it with
+		// the Workspace, and then the editor half is what is in front — because
+		// the editor is what this open is handing the person to type in. Two
+		// ordinary selections, and no second notion of "arrangement" for the
+		// layout to be reconciled with; see `model/appModel.ts`.
+		const besideAgent =
+			destination.reason === "origin-agent"
+				? this.runningAgent(destination.agentId)
+				: undefined;
+		if (besideAgent) {
+			await this.dispatchAwaiting({
+				type: "select_context",
+				context: { kind: "agent", agentId: besideAgent.id },
+				presentation: "beside",
+			});
+		}
 		await this.dispatchAwaiting({
 			type: "select_context",
 			context: { kind: "workspace", workspaceId: workspace.id },
-			presentation: "full",
+			presentation: besideAgent ? "beside" : "full",
 		});
 		await this.syncEditorView();
 		openFileInWorkbench(
@@ -4247,7 +4542,13 @@ export class AppController {
 		);
 		this.rememberWaitReturn(waitMarkerPath, before);
 		this.bringToFront();
-		return `${target.path}${at(position)} is open in the workspace at ${root}: ${because(destination.reason)}`;
+		// Named rather than left implicit: a split the person did not ask for by
+		// hand is a rearrangement of their window, and the terminal that caused
+		// it is the one place they will see why it happened.
+		const beside = besideAgent
+			? `, beside the Agent ${besideAgent.displayName}`
+			: "";
+		return `${target.path}${at(position)} is open in the workspace at ${root}${beside}: ${because(destination.reason)}`;
 	}
 
 	/**
@@ -4385,8 +4686,9 @@ export class AppController {
 	 * take one.
 	 */
 	async metricsFromCli(): Promise<string> {
-		const onScreen = shellWindow().onScreenViewId();
-		const views = shellWindow()
+		const shell = shellWindow();
+		const onScreen = shell.onScreenViewId();
+		const workbenches = shell
 			.getViews()
 			.filter((view) => !view.isDestroyed())
 			.map((view) => ({
@@ -4395,6 +4697,58 @@ export class AppController {
 				surfaceKey: this.editorSurfaceKeyForView(view.id),
 				onScreen: view.id === onScreen,
 			}));
+		// DevHub's own pages, named the same way, because a reading that can
+		// only name workbenches cannot answer what splitting the pages cost.
+		// `onScreen` for these is "drawn": for the two layers that come and go
+		// it is presence in the window's child list, because a notice layer
+		// standing with nothing on it is a rectangle taking clicks for
+		// nothing; for the Sidebar and the Agents it is visibility, because
+		// both are always in the list and only one of them is always drawn.
+		// Reading it back is how `--metrics` answers "exactly one of the
+		// Agents and a workbench is on the content area" without a screenshot.
+		const chrome = [
+			{
+				contents: shell.window.webContents,
+				name: "shell",
+				present: true,
+			},
+			{
+				contents: shell.sidebar.contents(),
+				name: "sidebar",
+				present: shell.sidebar.isVisible(),
+			},
+			{
+				contents: shell.agents.contents(),
+				name: "agents",
+				present: shell.agents.isVisible(),
+			},
+			{
+				contents: shell.toasts.contents(),
+				name: "toasts",
+				present: shell.toasts.isPresent(),
+			},
+			{
+				contents: shell.picker.contents(),
+				name: "picker",
+				present: shell.picker.isPresent(),
+			},
+		]
+			.filter(
+				(
+					page,
+				): page is {
+					contents: Electron.WebContents;
+					name: string;
+					present: boolean;
+				} => page.contents !== undefined,
+			)
+			.map((page) => ({
+				pid: page.contents.getOSProcessId(),
+				id: page.contents.id,
+				surfaceKey: `chrome:${page.name}`,
+				onScreen: page.present,
+			}));
+		const views = [...workbenches, ...chrome];
 		const cpu = process.cpuUsage();
 		// A terminal DevHub cannot reach has no clients to report, which is a
 		// different sentence from "none are attached" only to a reader who has
@@ -4514,7 +4868,25 @@ export class AppController {
 			workspaceId: workspace.id,
 			root: workspace.root,
 			machine: runtimeIdFor(workspace.location),
+			agents: workspace.agents.map((agent) => agent.id),
 		}));
+	}
+
+	/**
+	 * The Agent `routeOpen` answered with, as the model holds it.
+	 *
+	 * It cannot miss: the rule answers with an id out of the very list this
+	 * class handed it a moment ago, and nothing runs in between. If it ever did
+	 * miss, the list asked and the list answered from would have to be two
+	 * lists — and going on from there would be splitting somebody's window for
+	 * an Agent that is not there.
+	 */
+	private runningAgent(id: string) {
+		const agent = this.coordinator.model.agent(parseAgentId(id));
+		if (!agent) {
+			throw new Error(`no Agent ${id} is running`);
+		}
+		return agent;
 	}
 
 	/** The one Workspace rooted at a path on a machine — `workspaceRoots`' inverse. */
@@ -4560,11 +4932,16 @@ export class AppController {
 
 	//#region workbench views
 
-	revealEditorKeyView(folder: string): void {
-		const viewId = this.viewsByEditorKey.get(folder);
-		const view =
-			viewId === undefined ? undefined : shellWindow().getViewById(viewId);
-		if (view) shellWindow().reveal(view);
+	/**
+	 * VS Code routed an open into a workbench that already exists.
+	 *
+	 * Which changes nothing about what is on screen: the selection decides
+	 * that, and an open arriving for a folder nobody selected must not take the
+	 * screen from the folder they did. The arrangement is asked again because
+	 * the child list may have moved, and for no other reason.
+	 */
+	assertArrangement(): void {
+		shellWindow().assertArrangement();
 	}
 
 	//#endregion
@@ -4637,14 +5014,12 @@ export class AppController {
 	 * A projection changes for reasons with no caller — a reconciler round, a
 	 * workbench finishing its open — so the promise has no `await` above it. A
 	 * bare `void` on one of those routes its failure to the process's
-	 * `unhandledRejection`, which is where the crash this replaced went; it
-	 * belongs on the page's one error surface, the same as every failure with a
-	 * caller.
+	 * `unhandledRejection`, which is now main's root boundary and publishes it
+	 * to the page's one error surface, the same as every failure with a caller.
+	 * See `mainFailureRoot.ts`; this used to carry its own copy of that rule.
 	 */
 	private syncEditorViewInBackground(): void {
-		void this.syncEditorView().catch((error: unknown) => {
-			this.publishError(errorWire(error));
-		});
+		void this.syncEditorView();
 	}
 
 	private async syncEditorView(): Promise<void> {
@@ -4792,6 +5167,7 @@ export class AppController {
 	private async assignmentBranch(
 		url: string,
 		place: WorkspacePlaceWire,
+		cancel?: CancellationToken,
 	): Promise<AssignmentBranchWire> {
 		// Every git question below runs where the repository is; only GitHub is
 		// asked from here, because the token and the network are here.
@@ -4826,7 +5202,8 @@ export class AppController {
 						head.owner,
 						head.repository,
 					);
-			if (remote) await fetchBranchFrom(git, directory, remote, head.branch);
+			if (remote)
+				await fetchBranchFrom(git, directory, remote, head.branch, cancel);
 			return this.branchWhereabouts(
 				git,
 				directory,
@@ -4838,7 +5215,8 @@ export class AppController {
 		// — and only then the convention, which is a guess about a name and is
 		// consulted exactly because most Issues have no record to read.
 		const linked = await readIssueLinkedBranch(item, credentials.token);
-		const branch = linked ?? (await this.branchNamedFor(git, directory, item));
+		const branch =
+			linked ?? (await this.branchNamedFor(git, directory, item, cancel));
 		if (branch === undefined) return { reachable: false };
 		return this.branchWhereabouts(git, directory, branch, undefined);
 	}
@@ -4856,9 +5234,10 @@ export class AppController {
 		git: GitCommand,
 		directory: string,
 		item: GitHubItem,
+		cancel?: CancellationToken,
 	): Promise<string | undefined> {
-		await refreshOrigin(git, directory);
-		const branches = await listBranches(git, directory);
+		await refreshOrigin(git, directory, cancel);
+		const branches = await listBranches(git, directory, cancel);
 		return branches.find(
 			(branch) => issueNumberFromBranch(branch) === item.number,
 		);
@@ -4891,6 +5270,7 @@ export class AppController {
 
 	private registerIpc(): void {
 		const handle = electron.ipcMain.handle.bind(electron.ipcMain);
+		const receive = electron.ipcMain.on.bind(electron.ipcMain);
 
 		handle(CHANNELS.getSnapshot, () => {
 			// A page asking for the world is the first moment there is anywhere
@@ -4900,17 +5280,32 @@ export class AppController {
 				this.startupFailure = undefined;
 				this.publishError(pending);
 			}
+			// A page asking for the world is also a page that has just started
+			// and has none of the pushes yet. The rectangle the owner leaves
+			// for a workbench is one of those, and the window's own page draws
+			// nothing at all until it has one — deliberately, because a guessed
+			// rectangle is the page having an opinion about the layout. So it
+			// is said again here, where "a page has just started" is a fact
+			// main can see.
+			this.publishLayoutState();
 			return this.snapshot();
 		});
 		handle(CHANNELS.getAppearance, () => this.appearance());
-		handle(CHANNELS.getTheme, () => shellTheme().palette() ?? null);
 		// Read back off the window rather than composed again: this is the
 		// name the OS is showing, which is the only thing the bar may letter.
 		handle(CHANNELS.getWindowTitle, () => shellWindow().window.getTitle());
 		handle(CHANNELS.getAgentProfiles, () => this.agentProfiles());
-		handle(CHANNELS.dispatch, (_event, intent: AppIntentWire) =>
-			this.dispatchFromPage(intent),
-		);
+		handle(CHANNELS.dispatch, (_event, intent: AppIntentWire) => {
+			// The person asked for something, which is one of the three things
+			// that retire a failure — they have moved on, and a report about the
+			// last thing is in the way of the next. The page that draws notices
+			// cannot see this for itself and does not want to: main sees every
+			// dispatch a page makes, so main says so. `dispatchOwn` deliberately
+			// does not, because DevHub raising its own intent is not the person
+			// starting an action.
+			this.sendToDisplay(CHANNELS.actionStarted, undefined);
+			return this.dispatchFromPage(intent);
+		});
 		handle(
 			CHANNELS.replay,
 			(_event, cursor: number): ReplayWire =>
@@ -5015,8 +5410,17 @@ export class AppController {
 		// rather than a blank field to compose a path in.
 		handle(CHANNELS.cloneParentDirectories, async () => {
 			const config = this.config;
+			// The same walk the workspace picker runs, so the same way of going
+			// wrong: a source that is a command can hang, and the person is
+			// looking at "Searching…" while it does. It is a lookup like the
+			// others and is bounded like the others.
 			const parents =
-				config === undefined ? [] : await collectParentDirectories(config);
+				config === undefined
+					? []
+					: await this.boundedLookup(
+							"the folders a clone could go into",
+							(cancel) => collectParentDirectories(config, cancel),
+						);
 			return parents.length > 0 ? parents : [defaultProjectDirectory(config)];
 		});
 		// Who `gh` says this person is, asked when a sheet needs it rather than
@@ -5029,13 +5433,16 @@ export class AppController {
 		// shell is unavailable".
 		handle(
 			CHANNELS.assignmentBranch,
-			async (_event, url: string, place: WorkspacePlaceWire) => {
-				try {
-					return await this.assignmentBranch(url, place);
-				} catch (error: unknown) {
-					throw asIpcError(errorWire(error));
-				}
-			},
+			(_event, url: string, place: WorkspacePlaceWire) =>
+				// The longest wait in the flow before this was bounded: a `gh`
+				// call, two GraphQL queries and up to two `git fetch`es, each of
+				// which may take the network timeout — ten minutes — while a
+				// person looks at a spinner. Bounded like every other lookup, and
+				// for the same reason: the parts' own timeouts say nothing about
+				// the sum, which is the number actually being waited out.
+				this.boundedLookup(`the branch for ${url}`, (cancel) =>
+					this.assignmentBranch(url, place, cancel),
+				),
 		);
 		// A refusal travels the way every other one does — as the structured
 		// error inside the message — so the sheet that asked shows the sentence
@@ -5096,28 +5503,38 @@ export class AppController {
 					),
 				);
 			}
-			try {
-				return await findClones(
-					config,
-					(place) => this.gitCommand(runtimeFor(workspaceLocation(place))),
-					issue,
-					// Every open Workspace, with the machine it is on. A remote
-					// one used to arrive as a bare path and be read by this Mac's
-					// git, which answered about a directory of the same name here
-					// or about nothing at all.
-					this.coordinator.model.workspaces.map((workspace) =>
-						workspace.location.kind === "local"
-							? { kind: "local" as const, path: workspace.location.path }
-							: {
-									kind: "ssh" as const,
-									host: workspace.location.host,
-									path: workspace.location.path,
-								},
+			return this.boundedLookup(
+				`${issue.owner}/${issue.repository}`,
+				(cancel) =>
+					findClones(
+						config,
+						(place) => this.gitCommand(runtimeFor(workspaceLocation(place))),
+						issue,
+						// Every open Workspace, with the machine it is on. A remote
+						// one used to arrive as a bare path and be read by this Mac's
+						// git, which answered about a directory of the same name here
+						// or about nothing at all.
+						this.coordinator.model.workspaces.map((workspace) =>
+							workspace.location.kind === "local"
+								? { kind: "local" as const, path: workspace.location.path }
+								: {
+										kind: "ssh" as const,
+										host: workspace.location.host,
+										path: workspace.location.path,
+									},
+						),
+						cancel,
 					),
-				);
-			} catch (error: unknown) {
-				throw asIpcError(errorWire(error));
-			}
+			);
+		});
+
+		// Escape, or the sheet going away. There is one lookup at a time, so
+		// there is nothing to identify: this ends the one that is running, and
+		// the `git` child dies with it rather than at the deadline.
+		handle(CHANNELS.cancelPickerLookup, () => {
+			this.pickerLookup?.cancel();
+			this.pickerLookup = undefined;
+			return Promise.resolve();
 		});
 		handle(
 			CHANNELS.cloneRepository,
@@ -5239,15 +5656,18 @@ export class AppController {
 		handle(CHANNELS.writeClipboard, (_event, text: string) => {
 			electron.clipboard.writeText(text);
 		});
-		// Reported from a `ResizeObserver`, so it arrives at whatever rate the
-		// layout is churning at — which after a wake is frame rate — and it
-		// keeps arriving through teardown, when the window it is about is
-		// already gone. A window that is not there is not a failure: it is the
-		// answer to "where should the workbench be" being "nowhere", and
-		// throwing it made the page republish an app-wide alert per frame. A
-		// real failure still throws, and still reaches the page.
-		handle(CHANNELS.setContentRect, (_event, rect: ContentRect) => {
-			shellWindowIfCreated()?.setContentRect(rect);
+		// A drag in progress, which is the one geometric fact the page owns
+		// while it lasts: the pointer is in the page, and the model only learns
+		// where the person stopped. Everything else about the layout is
+		// computed here — see `publishLayoutState`.
+		handle(CHANNELS.previewLayout, (_event, preview: LayoutPreviewWire) => {
+			if (preview.sidebarWidth !== undefined) {
+				this.sidebarWidthPreview = preview.sidebarWidth ?? undefined;
+			}
+			if (preview.splitRatio !== undefined) {
+				this.splitRatioPreview = preview.splitRatio ?? undefined;
+			}
+			this.publishLayoutState();
 		});
 		// Escape in the Sidebar. The page can blur its own row but it cannot
 		// focus a native workbench view, so where the keyboard goes stays main's
@@ -5255,36 +5675,60 @@ export class AppController {
 		handle(CHANNELS.focusSurface, () => {
 			this.placeKeyboardOnSurface();
 		});
-		handle(
-			CHANNELS.setContentSurface,
-			async (_event, surface: ContentSurfaceWire) => {
-				// Being asked to show a workbench that no longer exists is a broken
-				// invariant, not a state to accommodate: the page only says this when
-				// the Editor activity resolved to a surface, and every surface it can
-				// resolve to has a view. Answering it by quietly showing nothing —
-				// or by handing a destroyed view to Electron — turns a bug here into
-				// a blank pane over there.
-				//
-				// A workbench that has not been built *yet* is a different fact, and
-				// at launch it is the normal one: the restored selection is asked for
-				// before the eager open for that folder has finished. So the reveal
-				// joins the open already in flight and answers when the view is on
-				// screen.
-				if (surface !== "page") await this.revealSelectedEditor();
-				shellWindow().setContentSurface(surface);
-			},
-		);
 		// One way in and one way out for every modal DevHub shows. Main owns the
 		// set that is open because the overlay view is a fact about the window,
 		// not about whichever page happened to ask.
 		handle(CHANNELS.openModal, (_event, request: ModalRequest) =>
-			shellWindow().modals.openModal(request),
+			shellWindow().picker.openModal(request),
 		);
-		// A page that has nowhere to draw a failure hands it here, and it goes
-		// out on the same channel every failure main raises goes out on. One
-		// display site, one lifetime rule, whichever page the failure began on.
-		handle(CHANNELS.raiseFailure, (_event, error: AppErrorWire) => {
-			this.publishError(error);
+		// A failure that *began* on a page arrives here, and goes out on the
+		// same channel every failure main raises goes out on. One display site,
+		// one lifetime rule, whichever page the failure began on. One way, and
+		// received-is-never-raised on the page side, is what keeps this from
+		// being a loop — see `raiseFailure` in `ipc/contract.ts`.
+		receive(CHANNELS.raiseFailure, (event, error: AppErrorWire) => {
+			// The sender is passed on so that a failure raised in the Settings
+			// window is drawn there. Every page in the shell window is answered
+			// the same way whatever it was; see `publishAudience.ts`.
+			this.publishError(error, event.sender);
+		});
+		// The `toasts` view is exactly as big as the notices it is drawing,
+		// because a native view takes every click inside its bounds whether or
+		// not anything is painted there. This is the page saying how big that
+		// is; see `toastsView.ts`.
+		receive(
+			CHANNELS.toastsSize,
+			(_event, size: { readonly width: number; readonly height: number }) => {
+				shellWindow().toasts.setSize(size);
+			},
+		);
+		// The `tooltip` view is exactly as big as the box the page drew, for
+		// the same reason the notices are: a native view takes every click
+		// inside its bounds whether or not anything is painted there. See
+		// `tooltipView.ts`.
+		receive(
+			CHANNELS.tooltipSize,
+			(_event, size: { readonly width: number; readonly height: number }) => {
+				shellWindow().tooltip.setSize(size);
+			},
+		);
+		// The Sidebar asking for a tooltip over the window, about one of its
+		// own rows. It composes the sentence and knows where the pointer is
+		// resting; main owns where anything in the window goes. The anchor
+		// arrives in window coordinates — see `SidebarAreaWire` for how the
+		// page knows its own origin, which is main's number and not a
+		// measurement.
+		receive(CHANNELS.showTooltip, (_event, request: TooltipRequestWire) => {
+			shellWindow().tooltip.show(request);
+		});
+		receive(CHANNELS.hideTooltip, () => {
+			shellWindow().tooltip.hide();
+		});
+		// "Try Again" on a notice. The button is on the toasts page and what it
+		// restarts is the App Shell page's projection, so main is what joins
+		// them — the same shape as every other command a page carries out.
+		receive(CHANNELS.retryApp, () => {
+			this.send(CHANNELS.menuCommand, "retry_app");
 		});
 		// The other half of the journal: main sees every raise and none of the
 		// ways a notice leaves the screen, two of which are gestures in the
@@ -5295,7 +5739,7 @@ export class AppController {
 		handle(
 			CHANNELS.closeModal,
 			(_event, id: string, response: number | undefined) => {
-				shellWindow().modals.closeModal(id, response);
+				shellWindow().picker.closeModal(id, response);
 			},
 		);
 	}
@@ -5337,6 +5781,8 @@ function because(reason: OpenReason): string {
 	switch (reason) {
 		case "origin":
 			return "it is the window this terminal belongs to.";
+		case "origin-agent":
+			return "it is the Agent this terminal belongs to.";
 		case "containing":
 			return "it is the open workspace that contains it.";
 		case "no-containing-workspace":
