@@ -17,11 +17,24 @@ position in the list. **The list's order is the z-order**, lowest first:
     last among them) → the Agents → the notices → the questions → the tooltip
 
 The tooltip is on top of everything, the questions included. Not because it
-may stand over a modal — it may not, and in practice cannot: a question covers
-the window, which takes the pointer off the row that raised the tooltip, and
-the Sidebar hides it before the sheet is drawn. It is last because it is the
-one child that takes no click and hides nothing, so there is nothing for it to
-be underneath.
+may stand over a modal — it may not: a question coming up takes the tooltip
+down, and that is the window's own rule rather than the pointer's, because a
+question opened from the keyboard leaves the pointer exactly where it was. It
+is last because it hides nothing — the view is the size of the box it draws
+and is out of the child list altogether when there is no tooltip up, so there
+is nothing for it to be underneath.
+
+It does take a click, which it used not to. The box draws a row's facts, three
+of which name pages on GitHub, and it draws those as the same links the row
+draws; so it has to be something the pointer can enter. That the box stays up
+while the pointer is in it is arbitrated in **main** (`tooltipView.ts`), not in
+either page: the row and the box are different views, the Sidebar's leave is
+identical whether the pointer went into the tooltip or off to the editor, and
+the tooltip page never hears of the row. The Sidebar sends a *request*
+(`releaseTooltip`), main holds the box for a short grace, and the tooltip
+page's own report of where its pointer is decides. Everything that is not
+about the pointer — a scroll, a resize, the window losing focus, a modal
+opening — still takes it down at once.
 
 `ShellWindow.layout()` is the only thing that reads it, and it is the only
 thing that calls `setBounds` or `setVisible` on anything. Nothing else in
@@ -50,10 +63,10 @@ file main loaded.**
 | Page | Entry | What it draws | What it may ask for |
 |---|---|---|---|
 | the window's own page | `index.html` | the title bar, the drag strip, the three states in which there is no child view to show, the seam of a split | the projection, the appearance, the window's name, the workbench area, `openModal`, `closeWorkspace`, `chooseWorkspaceFolder`, `openSettings`, `previewLayout` |
-| the Sidebar | `sidebar.html` | the leading column: workspaces and their agents, the rail, the row menu, the drag-reorder, the resize handle | the projection, the appearance, the agent profiles, the repository status, its own rectangle, `menuCommand`, `openModal`, `closeWorkspace`, `openExternalUrl`, `previewLayout`, `focusSurface`, `showTooltip`, `hideTooltip` |
+| the Sidebar | `sidebar.html` | the leading column: workspaces and their agents, the rail, the row menu, the drag-reorder, the resize handle | the projection, the appearance, the agent profiles, the repository status, its own rectangle, `menuCommand`, `openModal`, `closeWorkspace`, `openExternalUrl`, `previewLayout`, `focusSurface`, `showTooltip`, `hideTooltip`, `releaseTooltip` |
 | the Agents | `agents.html` | every running Agent's pane, all mounted, the selected one not hidden | the projection, the appearance, the repository status, the agent actions, the terminal transport, `openModal`, `openExternalUrl`, `writeClipboard` |
 | the notices | `toasts.html` | what the application has to say, over whatever is on screen | `nativeError`, `appCondition`, `actionStarted`, `menuCommand`, `reportNoticeRetired`, `reportToastsSize`, `retryApp`, `openSettings` |
-| the tooltip | `tooltip.html` | one box with one sentence in it, over whatever is on screen | `tooltipText` in, `tooltipSize` out. **Nothing else.** |
+| the tooltip | `tooltip.html` | one box with a row's facts in it, over whatever is on screen; the facts that name a page are links | `tooltipText` in; `tooltipSize`, `tooltipPointer` and `openExternalUrl` out. **Nothing else** — in particular not the anchor or the side, which are the owner's. |
 | the questions | `picker.html` | every sheet DevHub stops on, over every workbench | `modalsChanged` **(only here)**, the projection, the agent profiles and actions, every way of opening a Workspace, the two ends of a reviewed message, the worktree close, `closeModal` |
 | Settings | `settings.html` | its own window | `SETTINGS_CHANNELS` in full, plus the failure contract every page has |
 
@@ -148,6 +161,40 @@ Measured in a split, with the Agent selected and the window key: the workbench
 answers `document.hasFocus()` with `false` and the Agents view with `true` —
 exactly one view at a time, in both directions. No view-level blur is needed.
 
+Selecting a row in the Sidebar is the one thing that means two different things,
+and which it means is on the event. **A pointer selection hands the keyboard
+over**: somebody clicked a row — expanded or on the rail — and what they want
+next is the thing they clicked, so the Sidebar asks for the surface and
+`keyboardChild` answers with the editor or with the Agent's terminal. **A
+keyboard selection stays**: somebody is standing in the Sidebar after
+`Cmd+Q S`, and Return there chooses a row without leaving the list, because the
+next ↓ has to still be a ↓. It is read off the activation — a click raised by a
+pointer carries a `detail` of at least one, and a focused button activated from
+the keyboard carries zero — rather than kept as a flag one handler sets and
+another clears. Both go through `focusSurface`, the same door Escape uses, and
+the ask is sent after the selection has been applied, because which child the
+keys belong to is a function of the selection.
+
+Where the keys go *inside* a workbench is the workbench's own business, with
+one exception. `Cmd+Q J` landing on the editor — the toggle that went Agent →
+editor — focuses that workbench's integrated terminal
+(`workbench.action.terminal.focus`, which creates one when there is none),
+because somebody leaving an Agent *for* the editor is going to the editor's
+shell. Every other way of choosing the same workbench — a sidebar click,
+`Cmd+Q N/P`, a digit, the pickers — leaves it wherever it was last typed into.
+
+The intent rides on the selection (`focus: "terminal"` on the `select-context`
+effect in `chords.ts`) and is run at the other end: `ShellWindow` arms
+`focusTerminalOnArrival` and spends it inside `focusSurface`, once the keyboard
+has actually been placed. It cannot be run where it is asked for — the
+selection changes the model, the arrangement comes back up from the page, and
+the keyboard is placed after that, so a command sent at the asking would focus
+a terminal in a view the keys are not going to. It is not a timer either: it is
+the one keyboard-placed moment, spent once. A workbench that is starting,
+restarting or gone has no view to arm against and the intent is dropped — the
+selection still happens — because a terminal in a window that is not there is
+nothing to focus.
+
 ## Chords are answered in main
 
 `keyboard.ts` installs `before-input-event` on every WebContents DevHub owns,
@@ -192,7 +239,7 @@ The same reasoning retires `title=` in the Sidebar: a native tooltip raised
 inside a view may be clipped by it, and the row that most needs one is on the
 collapsed rail. `RowTooltip.tsx` drew it in-page next — which made the clipping
 decidable, and the answer was that it is clipped, because the rail's view is
-44px wide with a title bar and 76px without. That version refused to draw one
+40px wide with a title bar and 76px without. That version refused to draw one
 below a readable width at all, so the rail had no hover and an expanded row's
 sentence wrapped into a ribbon: one cause, two complaints.
 

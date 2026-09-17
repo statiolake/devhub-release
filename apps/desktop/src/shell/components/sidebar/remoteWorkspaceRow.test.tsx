@@ -34,6 +34,7 @@ window.devhub = {
   onSidebarArea: () => () => undefined,
   showTooltip: () => undefined,
   hideTooltip: () => undefined,
+  releaseTooltip: () => undefined,
 } as unknown as typeof window.devhub;
 
 afterEach(() => {
@@ -46,7 +47,7 @@ function mount(
   repository?: Record<string, unknown>,
 ) {
   const value = {
-    dispatch: vi.fn(),
+    dispatch: vi.fn().mockResolvedValue(undefined),
     openExternalUrl: vi.fn(),
     answerWorktreeClose: vi.fn(() => Promise.resolve({})),
     closeWorkspace: vi.fn(),
@@ -74,7 +75,7 @@ function mount(
   } as unknown as AppSnapshot;
   render(
     <SidebarContext.Provider value={value}>
-      <Sidebar snapshot={snapshot} onDispatch={vi.fn()} />
+      <Sidebar snapshot={snapshot} />
     </SidebarContext.Provider>,
   );
 }
@@ -84,6 +85,7 @@ const REMOTE = {
   label: "api",
   location: { kind: "ssh", host: "build.example.com" },
   root: "/srv/api",
+  displayRoot: "/srv/api",
   key: "ssh://build.example.com/srv/api",
   selectedPath: "/srv/api",
   state: { kind: "available" },
@@ -92,34 +94,53 @@ const REMOTE = {
   agents: [],
 };
 
+const CONTAINER = {
+  ...REMOTE,
+  location: { kind: "container", workspaceFolder: "/projects/api" },
+  root: "/workspaces/api",
+  displayRoot: "/workspaces/api",
+  key: "dev-container:///projects/api",
+  selectedPath: "/workspaces/api",
+};
+
 const LOCAL = {
   ...REMOTE,
   label: "widget",
   location: { kind: "local" },
   root: "/projects/widget",
+  displayRoot: "/projects/widget",
   key: "/projects/widget",
   selectedPath: "/projects/widget",
   canCreateAgent: true,
 };
 
 describe("a Workspace row whose folder is on another machine", () => {
-  it("names the machine where a local row has its branch", () => {
-    // The one long fact that identifies the row and is not its name. Somebody
-    // with the same folder checked out on three machines is reading the row
-    // for exactly this.
+  it("says it is on another machine with the row's own leading mark", () => {
+    // The fact that decides whether what you are about to do happens here or
+    // over there, and it is the first thing on the row rather than words on the
+    // line: this column is scanned, and a fact you have to read for is a fact
+    // you do not have while scanning. Which machine is the tooltip's business —
+    // there is one silhouette for "not here", and the host is a name.
     mount(REMOTE);
-    expect(screen.getByText("build.example.com")).toBeInTheDocument();
+    expect(
+      document.querySelector(".workspace-row .row-glyph svg"),
+    ).toHaveAttribute("data-glyph", "remote");
+    // And not a second copy of the same drawing in the trailing group.
+    expect(document.querySelectorAll('[data-glyph="remote"]')).toHaveLength(1);
   });
 
-  it("draws the branch its own machine's git reported, beside the machine", () => {
+  it("draws the branch its own machine's git reported, beside the name", () => {
     // The whole of what changed. git runs where the folder is, so there is a
-    // branch to draw for a remote checkout — and the machine stays, because a
-    // row with a branch and no machine cannot be told from a local one.
+    // branch to draw for a remote checkout — and the machine mark stays,
+    // because a row with a branch and no machine cannot be told from a local
+    // one.
     mount(REMOTE, {
       workspaceId: "w-1",
       branch: "feature/128-tidy",
     });
-    expect(screen.getByText("build.example.com")).toBeInTheDocument();
+    expect(
+      document.querySelector(".workspace-row .row-glyph svg"),
+    ).toHaveAttribute("data-glyph", "remote");
     expect(screen.getByText("feature/128-tidy")).toBeInTheDocument();
   });
 
@@ -140,13 +161,15 @@ describe("a Workspace row whose folder is on another machine", () => {
         url: "https://github.com/example/widget/pull/131",
       },
     });
-    expect(screen.getByText("Tidy the widget")).toBeInTheDocument();
+    // The marks, and only the marks: the number and the title are what the
+    // Issue's own hover says, and the row's words are its name and its branch.
+    expect(screen.queryByText("Tidy the widget")).toBeNull();
     expect(
-      screen.getByLabelText(/Issue #128, open: Tidy the widget/u),
-    ).toBeInTheDocument();
+      document.querySelector(".row-link-button.is-issue-open"),
+    ).toHaveAttribute("aria-label", "Issue #128, open: Tidy the widget");
     expect(
-      screen.getByLabelText(/Pull request #131, open: Tidy the widget/u),
-    ).toBeInTheDocument();
+      document.querySelector(".row-link-button.is-pr-open"),
+    ).toHaveAttribute("aria-label", "Pull request #131, open: Tidy the widget");
   });
 
   it("offers New Agent on the row, exactly as a local one does", () => {
@@ -161,11 +184,56 @@ describe("a Workspace row whose folder is on another machine", () => {
     expect(button).toHaveAttribute("data-tooltip", "Create agent");
   });
 
-  it("says the path is over there, in the tooltip that carries the whole of it", () => {
+  it("says the path and the machine in the row's own facts", () => {
     mount(REMOTE);
+    const lines = JSON.parse(
+      document
+        .querySelector("[data-tree-item-id='workspace:w-1']")
+        ?.getAttribute("data-tooltip-lines") ?? "[]",
+    ) as { icon?: string; text: string }[];
+    expect(lines).toContainEqual({ text: "/srv/api", style: "muted" });
+    expect(lines).toContainEqual({
+      icon: "remote",
+      text: "ssh:build.example.com",
+      style: "muted",
+    });
+  });
+
+  it("wears a mark of its own when the folder is in a dev container", () => {
+    // Same slot on the rail, different silhouette. It answers the same
+    // question the racks answer — the work happens somewhere that is not here
+    // — but what you do when either stops answering is not the same, so the
+    // two have to be tellable apart at thirteen pixels.
+    mount(CONTAINER);
     expect(
-      document.querySelector('[data-tooltip="build.example.com:/srv/api"]'),
-    ).not.toBeNull();
+      document.querySelector(".workspace-row .row-glyph svg"),
+    ).toHaveAttribute("data-glyph", "container");
+    expect(document.querySelectorAll('[data-glyph="container"]')).toHaveLength(
+      1,
+    );
+    // And it is not wearing the ssh machine's mark.
+    expect(document.querySelectorAll('[data-glyph="remote"]')).toHaveLength(0);
+  });
+
+  it("names which dev container in the facts, by folder and never by id", () => {
+    mount(CONTAINER);
+    const lines = JSON.parse(
+      document
+        .querySelector("[data-tree-item-id='workspace:w-1']")
+        ?.getAttribute("data-tooltip-lines") ?? "[]",
+    ) as { icon?: string; text: string }[];
+    // The path fact is the path *inside* the container, which is not a folder
+    // the person has...
+    expect(lines).toContainEqual({ text: "/workspaces/api", style: "muted" });
+    // ...so the machine fact answers the other question: which folder of mine.
+    // The name and not the id: an id is a hash that changes on every rebuild,
+    // and a fact that moved when somebody rebuilt would say something new
+    // about a Workspace that did not.
+    expect(lines).toContainEqual({
+      icon: "container",
+      text: "dev container: api",
+      style: "muted",
+    });
   });
 
   it("changes nothing about a row whose folder is on this machine", () => {

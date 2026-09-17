@@ -46,11 +46,8 @@
  * region declared inside a child view composes into one handle.
  */
 
-import { SidebarProvider } from "./SidebarContext";
-import { devhub } from "./client";
-import { useSidebar } from "./SidebarContext";
+import { SidebarProvider, useSidebar } from "./SidebarContext";
 import { Sidebar } from "../components/sidebar/Sidebar";
-import type { AppIntent } from "../../ipc/appShell";
 
 export function SidebarApp() {
   return (
@@ -72,9 +69,6 @@ export function SidebarApp() {
 function Column() {
   const { state, appearance } = useSidebar();
   if (state.status !== "ready") return null;
-  const onDispatch = (intent: AppIntent) => {
-    void devhub().dispatch(intent);
-  };
   return (
     // `app-shell` because that is the selector `tokens.css` hangs the two
     // chromes' numbers off; `sidebar-page` because this column is the whole of
@@ -92,7 +86,7 @@ function Column() {
       data-sidebar-density={appearance?.sidebarDensity ?? "compact"}
       data-title-bar={appearance?.titleBar ?? "shown"}
     >
-      <Sidebar snapshot={state.snapshot} onDispatch={onDispatch} />
+      <Sidebar snapshot={state.snapshot} />
     </div>
   );
 }

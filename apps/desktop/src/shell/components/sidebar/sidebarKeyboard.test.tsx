@@ -44,6 +44,7 @@ window.devhub = {
   onSidebarArea: () => () => undefined,
   showTooltip: () => undefined,
   hideTooltip: () => undefined,
+  releaseTooltip: () => undefined,
 } as unknown as typeof window.devhub;
 
 function send(command: MenuCommand): void {
@@ -94,6 +95,7 @@ function snapshotOn(context: AppSnapshot["selection"]["context"]): AppSnapshot {
         label: "widget",
         location: { kind: "local" },
         root: "/projects/widget",
+        displayRoot: "/projects/widget",
         key: "/projects/widget",
         selectedPath: "/projects/widget",
         state: { kind: "available" },
@@ -109,7 +111,7 @@ const retry = vi.fn();
 
 function mount(snapshot: AppSnapshot) {
   const value = {
-    dispatch: vi.fn(),
+    dispatch: vi.fn().mockResolvedValue(undefined),
     openExternalUrl: vi.fn(),
     answerWorktreeClose: vi.fn(() => Promise.resolve({})),
     closeWorkspace: vi.fn(),
@@ -120,7 +122,7 @@ function mount(snapshot: AppSnapshot) {
   } as unknown as SidebarValue;
   render(
     <SidebarContext.Provider value={value}>
-      <Sidebar snapshot={snapshot} onDispatch={vi.fn()} />
+      <Sidebar snapshot={snapshot} />
     </SidebarContext.Provider>,
   );
 }
@@ -138,7 +140,7 @@ describe("focus_sidebar", () => {
     mount(snapshotOn({ kind: "agent", agentId: "a-1" }));
     send("focus_sidebar");
     expect(document.activeElement).toBe(
-      screen.getByRole("button", { name: /^a-1,/ }),
+      screen.getByRole("button", { name: /^a-1/ }),
     );
   });
 
@@ -157,7 +159,7 @@ describe("focus_sidebar", () => {
       key: "ArrowDown",
     });
     expect(document.activeElement).toBe(
-      screen.getByRole("button", { name: /^a-1,/ }),
+      screen.getByRole("button", { name: /^a-1/ }),
     );
   });
 });

@@ -16,14 +16,24 @@
  */
 
 import {
+	containerMachine,
+	gitPlaceOf,
 	remoteAuthorityOf,
+	workspaceLocation,
 	sshHost,
 	workspaceRoot,
+	type RequestedLocation,
 	type WorkspaceLocation,
 	type WorkspaceRoot,
 } from "../../model/domain.js";
+import {
+	ContainerRuntime,
+	type DevContainerCli,
+	type DockerCli,
+} from "./container.js";
 import { LocalRuntime } from "./local.js";
 import type { Runtime, RuntimeId } from "./runtime.js";
+import type { RehDelivery, RemoteServerHost } from "./remoteServer.js";
 import { chooseControlDirectory, SshRuntime } from "./ssh.js";
 import type { TmuxDelivery } from "./tmuxDelivery.js";
 
@@ -44,6 +54,20 @@ const LOCAL = new LocalRuntime();
  * that reported half the truth twice.
  */
 const SSH = new Map<string, SshRuntime>();
+
+/**
+ * One runtime per dev container Workspace, keyed on the folder on this Mac.
+ *
+ * Keyed on the host folder and not on the container id for the reason
+ * `containerMachine` gives: a rebuild hands back a new container and must not
+ * hand back a new machine. The runtime behind the key is what notices the
+ * container underneath it changed, and `disposeRuntime` is how it is replaced
+ * when it has — every "installed once per machine" cache inside a runtime
+ * (tmux, the launcher, the server) is keyed on the instance, so a rebuilt
+ * container needs a new instance or it will go on believing it installed
+ * things into a filesystem that no longer exists.
+ */
+const CONTAINERS = new Map<string, ContainerRuntime>();
 
 /**
  * Where this DevHub keeps its own files, told rather than discovered.
@@ -75,6 +99,26 @@ export interface RuntimeProfile {
 	 * a thing each host could be given a different answer to.
 	 */
 	readonly tmux: TmuxDelivery;
+	/**
+	 * Where the remote extension host DevHub installs on a machine comes from.
+	 *
+	 * Beside `tmux` and for the same reasons: it is one statement of one product
+	 * fact — the release this build was made against — cached under this
+	 * profile's own data directory, and read here rather than in
+	 * `main/runtime/` so that nothing under it needs Electron at import time.
+	 */
+	readonly reh: RehDelivery;
+	/**
+	 * How this DevHub runs `docker`, and how it runs `devcontainer`.
+	 *
+	 * On the profile beside `tmux` and `reh` and for the same reason: both are
+	 * one statement of one product fact — which binary this build drives — made
+	 * once, where a test can state a different one. They are separate because
+	 * they are separately absent: a Mac can have Docker and no `devcontainer`
+	 * CLI, and the two refusals name different things to install.
+	 */
+	readonly docker: DockerCli;
+	readonly devcontainer: DevContainerCli;
 }
 
 let profile: RuntimeProfile | undefined;
@@ -102,6 +146,7 @@ export function setRuntimeProfile(next: RuntimeProfile): void {
 export function forgetRuntimeProfile(): void {
 	profile = undefined;
 	SSH.clear();
+	CONTAINERS.clear();
 }
 
 /**
@@ -140,7 +185,86 @@ export function runtimeFor(location: WorkspaceLocation): Runtime {
 			SSH.set(location.host, runtime);
 			return runtime;
 		}
+		case "container": {
+			const key = location.workspaceFolder;
+			const existing = CONTAINERS.get(key);
+			// A runtime that has seen its container replaced refuses everything
+			// from that moment on, because its caches describe a filesystem that
+			// has been deleted. Replacing it is this function's job and nothing
+			// else's: the Workspace is still the same Workspace — that is what
+			// keying the machine on the host folder means — so a rebuild costs a
+			// runtime instance and never a row. Without this the refusal would be
+			// permanent and a rebuilt container would never come back.
+			if (existing !== undefined && !existing.replaced) return existing;
+			if (existing !== undefined) {
+				CONTAINERS.delete(key);
+				void existing.dispose();
+			}
+			if (profile === undefined) {
+				throw new Error(
+					"a runtime was asked for before the runtime profile was set",
+				);
+			}
+			const runtime = new ContainerRuntime({
+				workspaceFolder: key,
+				configPath: location.configPath,
+				docker: profile.docker,
+				devcontainer: profile.devcontainer,
+				tmux: profile.tmux,
+				reh: profile.reh,
+			});
+			CONTAINERS.set(key, runtime);
+			return runtime;
+		}
 	}
+}
+
+/**
+ * The runtime a path a person just typed would resolve on.
+ *
+ * The same switch as `runtimeFor`, read on a *request* rather than a location
+ * — because the step that resolves a typed path is the one step where there is
+ * no location yet, and building one out of `~/src` throws before anything can
+ * catch it. It is here rather than at that call site because this file is the
+ * only one that knows how a machine id is spelled.
+ */
+export function runtimeForRequested(requested: {
+	readonly kind: RequestedLocation["kind"];
+	readonly host?: string;
+	readonly workspaceFolder?: string;
+}): Runtime {
+	switch (requested.kind) {
+		case "local":
+			return LOCAL;
+		case "ssh":
+			return runtimeById(`ssh:${requested.host ?? ""}`);
+		case "container":
+			return runtimeById(
+				containerMachine(workspaceRoot(requested.workspaceFolder ?? "")),
+			);
+	}
+}
+
+/**
+ * The machine this Workspace's git runs on, and the folder it runs in.
+ *
+ * Both halves, from one call, because they are one decision and a caller that
+ * took the machine from here and the path from the Workspace would be right
+ * for two location kinds and wrong for the third. A dev container's Workspace
+ * carries two paths — the folder on this Mac and where it is mounted inside —
+ * and git wants the first while everything else wants the second.
+ *
+ * `gitPlaceOf` in `model/domain.ts` is the decision and its reasons; this is
+ * where it becomes a runtime. Terminals, Agents and the folder probe keep
+ * using `runtimeFor`, which is the *other* answer and the right one for them:
+ * they run where the work runs.
+ */
+export function gitRuntimeFor(location: WorkspaceLocation): {
+	readonly runtime: Runtime;
+	readonly root: WorkspaceRoot;
+} {
+	const place = workspaceLocation(gitPlaceOf(location));
+	return { runtime: runtimeFor(place), root: place.path };
 }
 
 /**
@@ -157,6 +281,8 @@ export function runtimeIdFor(location: WorkspaceLocation): RuntimeId {
 			return "local";
 		case "ssh":
 			return `ssh:${location.host}`;
+		case "container":
+			return containerMachine(location.workspaceFolder);
 	}
 }
 
@@ -179,7 +305,13 @@ export function runtimeIdFor(location: WorkspaceLocation): RuntimeId {
  * adapter for it is found from that name.
  */
 export function runtimeMachine(raw: string): RuntimeId {
-	if (raw === "local" || raw.startsWith("ssh:")) return raw as RuntimeId;
+	if (
+		raw === "local" ||
+		raw.startsWith("ssh:") ||
+		raw.startsWith("container:")
+	) {
+		return raw as RuntimeId;
+	}
 	throw new Error(`${raw} does not name a machine DevHub knows`);
 }
 
@@ -208,9 +340,59 @@ export function locationOnMachine(
 	id: RuntimeId,
 	path: WorkspaceRoot,
 ): WorkspaceLocation {
-	return id === "local"
-		? { kind: "local", path }
-		: { kind: "ssh", host: sshHost(id.slice("ssh:".length)), path };
+	if (id === "local") return { kind: "local", path };
+	if (id.startsWith("container:")) {
+		// The machine id *is* the host folder, so the location comes back whole
+		// apart from `configPath` — which is not on the id because it is not part
+		// of the identity, and a caller that needs it has the Workspace.
+		return {
+			kind: "container",
+			workspaceFolder: workspaceRoot(id.slice("container:".length)),
+			path,
+		};
+	}
+	return { kind: "ssh", host: sshHost(id.slice("ssh:".length)), path };
+}
+
+/**
+ * The machine a remote workbench's endpoint is produced on, and the delivery
+ * that stocks it.
+ *
+ * A fourth reading of the same switch, and it is here for the third time for
+ * the same reason: this module is the only one that knows how a machine id is
+ * spelled. It is separate from `runtimeById` because what it answers is not on
+ * `Runtime` and must not be — `Runtime`'s own rule is that every method on it
+ * is answerable on every machine, and "give me a local port that reaches your
+ * remote extension host" is a question this Mac has no answer to. A window on
+ * this Mac has no authority to resolve at all, so the refusal is a fact about
+ * the design rather than a gap in it, and it says so in those words.
+ */
+export function remoteServerFor(id: RuntimeId): {
+	readonly host: RemoteServerHost;
+	readonly delivery: RehDelivery;
+} {
+	if (profile === undefined) {
+		throw new Error(
+			"a remote endpoint was asked for before the runtime profile was set",
+		);
+	}
+	if (id === "local") {
+		throw new Error(
+			"this machine is the one DevHub is running on, so a workbench on it " +
+				"has no remote authority to resolve and no remote extension host to " +
+				"reach",
+		);
+	}
+	const runtime = runtimeById(id);
+	if (runtime instanceof ContainerRuntime) {
+		return { host: runtime, delivery: profile.reh };
+	}
+	if (!(runtime instanceof SshRuntime)) {
+		throw new Error(
+			`${id} does not name a machine DevHub can reach a server on`,
+		);
+	}
+	return { host: runtime, delivery: profile.reh };
 }
 
 export function runtimeById(id: RuntimeId): Runtime {
@@ -233,6 +415,12 @@ export async function disposeRuntime(id: RuntimeId): Promise<void> {
 	for (const [host, runtime] of SSH) {
 		if (runtime.id !== id) continue;
 		SSH.delete(host);
+		await runtime.dispose();
+		return;
+	}
+	for (const [folder, runtime] of CONTAINERS) {
+		if (runtime.id !== id) continue;
+		CONTAINERS.delete(folder);
 		await runtime.dispose();
 		return;
 	}
@@ -259,5 +447,5 @@ export function localRuntime(): Runtime {
  * order twice running, which is what makes two readings comparable.
  */
 export function liveRuntimes(): readonly Runtime[] {
-	return [LOCAL, ...SSH.values()];
+	return [LOCAL, ...SSH.values(), ...CONTAINERS.values()];
 }

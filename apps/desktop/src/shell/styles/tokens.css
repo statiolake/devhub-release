@@ -214,12 +214,6 @@
      mark, and short enough to leave air above and below it in the band. */
   --titlebar-control-size: 22px;
   --sidebar-width: 248px;
-  /* The Sidebar's leading rail. Every row reserves the rail first, then the
-     glyph column; a section heading aligns to the glyph so the headings and
-     the icons beneath them share one left edge. The rail is the one part of a
-     row that does not follow the density: it is the inset the glyph column
-     hangs off, and it reads as the pane's edge, not as space around a row. */
-  --sidebar-rail-width: 14px;
   /* How far a row's leading glyph drops to sit level with its label.
    *
    * A row centres its glyph and its label on the same box, and that is the
@@ -247,6 +241,67 @@
 }
 
 /*
+ * The Sidebar's row geometry, in one place: one icon column, then the tree
+ * connector, then the words.
+ *
+ * Every row — Scratch, a Workspace, an Agent — leads with the *same* column,
+ * at the same x, holding the one mark that says what the row is: the terminal
+ * glyph, the folder glyph, the Agent's status mark. There is no second leading
+ * column and no depth before it, so the statuses are a column a person can run
+ * an eye down and the collapse to the rail is a pure subtraction — the
+ * connector and the words come off and the icon does not move.
+ *
+ * What says which Workspace an Agent belongs to is the connector between the
+ * icon and the words: the classic bent guide, a vertical dropping from the
+ * rows above and an elbow turning right into the text, `├` for every Agent but
+ * the last and `└` for the last. It is one column wide, drawn in `--line` at
+ * one pixel, and it is the only thing between the icon column and the text.
+ *
+ * Measured from the row's own leading edge, which is where the icon column
+ * starts in both densities and in both widths:
+ *
+ *     compact       icon 0→16   connector 16→32   vertical 20   elbow 20→28   text 32
+ *     comfortable   icon 0→18   connector 18→36   vertical 22   elbow 22→32   text 36
+ *
+ * The vertical stands one `--space-1` past the icon column rather than down
+ * its centre. Down the centre is where a file tree puts it, and it is where
+ * this one used to be — but the centre of that column now has an Agent's
+ * status mark in it, which is the one thing in this pane the design exists to
+ * show, and a hairline through it is a hairline through the answer. So the
+ * line starts where the icon ends: the ink of a mark runs 1→15 compact and
+ * 1→17 comfortable, and the vertical is the pixel at 20 and at 22, clear of
+ * both. The elbow then runs to one `--sidebar-tree-gap` short of the words.
+ *
+ * Four stylesheets start a line on these columns: the row's own text inset,
+ * the connector beside it, the section heading above it, and the drop line in
+ * `reorder.css`. They all read these terms, because a second copy of a number
+ * is how they come apart.
+ *
+ * It is on `.app-shell` and not at the root because it is written in terms of
+ * the glyph column, which is the density's to say and is declared on this same
+ * element. A custom property resolves its own `var()`s where it is *declared*,
+ * not where it is used, so the same expression at `:root` — where no density has
+ * been chosen — is invalid and inherits down as nothing at all.
+ */
+.app-shell {
+  /* The connector's own column: as wide as the icon column beside it, so the
+     two leading columns keep one rhythm at either density. */
+  --sidebar-tree-width: var(--sidebar-glyph-width);
+  /* Where the vertical stands, from the row's leading edge. */
+  --sidebar-tree-line: calc(var(--sidebar-glyph-width) + var(--space-1));
+  /* The air between the end of the elbow and the first letter. */
+  --sidebar-tree-gap: var(--space-1);
+  /* Where a row's words start: after the icon column, with one gap. */
+  --sidebar-text-inset: calc(var(--sidebar-glyph-width) + var(--space-2));
+  /* Where an Agent's words start: after the connector column as well. The gap
+     before the first letter is inside that column — it is the air the elbow
+     stops short by — so there is no second one to add here. */
+  --sidebar-agent-text-inset: calc(
+    var(--sidebar-glyph-width) + var(--sidebar-tree-width)
+  );
+}
+
+/*
  * The Sidebar's two densities.
  *
  * `sidebar_density` is the one appearance setting that is about space rather
@@ -265,14 +320,20 @@
  * the font, not from the row, and 1px stays correct at every row height.
  */
 .app-shell[data-sidebar-density="compact"] {
-  --row-height: 28px;
+  /* Every row is one line now — see `.row-head` in `shell.css` — so the row's
+     height is no longer a floor a two-line row stood well clear of: it is what
+     a row measures. What sets it is the tallest thing on the line, which is a
+     20px control, and the padding is the slack around it. 26 is 20 plus three
+     either side, which is the least a row can take without the controls
+     touching the row above. */
+  --row-height: 26px;
   /* The space above a row's content and below it, and it is the same value in
      both places whatever the row has to say. It used to be whatever fell out
      of a one-line row being centred in `--row-height`, which meant a row with
      a branch under its name had a real gap above its text and none at all
      below it. `--row-height` is still the floor, so a short row keeps the
      density's rhythm — it only ever adds space, and adds it to both ends. */
-  --row-pad-block: 5px;
+  --row-pad-block: 3px;
   --sidebar-glyph-width: 16px;
   --sidebar-glyph-ink: 14px;
   /* On the 16-unit box every Sidebar mark is drawn on, scaled to this
@@ -281,19 +342,23 @@
      grows, which is what the Finder control this setting imitates does. */
   --sidebar-glyph-stroke: 1.71;
   --sidebar-row-gap: var(--space-1);
-  --sidebar-section-gap: var(--space-3);
-  --sidebar-scroll-inset: var(--space-2);
+  /* The step between the Scratch row and the workspaces under it. It was a
+     whole `--space-3`, which is a paragraph break in a list whose rows are
+     26px tall; at one section boundary in the whole Sidebar it is a rule and
+     the air around it, and the air is the smaller half. */
+  --sidebar-section-gap: var(--space-2);
+  --sidebar-scroll-inset: var(--space-1);
 }
 
 .app-shell[data-sidebar-density="comfortable"] {
-  --row-height: 34px;
-  --row-pad-block: 6px;
+  --row-height: 30px;
+  --row-pad-block: 5px;
   --sidebar-glyph-width: 18px;
   --sidebar-glyph-ink: 16px;
   --sidebar-glyph-stroke: 1.5;
   --sidebar-row-gap: var(--space-2);
-  --sidebar-section-gap: var(--space-5);
-  --sidebar-scroll-inset: var(--space-3);
+  --sidebar-section-gap: var(--space-3);
+  --sidebar-scroll-inset: var(--space-2);
 }
 
 /*
@@ -340,12 +405,17 @@
    *
    * With a native title bar the collapsed Sidebar owes the window nothing:
    * what is left is the glyph column and the room around it, so that is what
-   * it is — the density's glyph, with the leading rail's width on each side of
-   * it. 44px compact and 46px comfortable, and it moves with the density
-   * rather than being a number that happens to suit one of them.
+   * it is — the density's glyph, with a step of space on each side of it. 40px
+   * compact and 42px comfortable, and it moves with the density rather than
+   * being a number that happens to suit one of them.
+   *
+   * The margin is `--space-3` and not the leading gutter, which is what it used
+   * to be. The gutter is the glyph column's own width now (it holds an Agent's
+   * status mark), so "glyph plus a gutter either side" would be three glyph
+   * columns of rail to centre one mark in.
    */
   --sidebar-rail-collapsed-width: calc(
-    var(--sidebar-glyph-width) + 2 * var(--sidebar-rail-width)
+    var(--sidebar-glyph-width) + 2 * var(--space-3)
   );
 }
 

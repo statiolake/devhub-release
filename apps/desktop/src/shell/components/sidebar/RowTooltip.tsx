@@ -67,6 +67,7 @@ import { useCallback, useEffect, useRef } from "react";
 import { devhub } from "../../sidebar/client";
 import type {
   SidebarAreaWire,
+  TooltipLineWire,
   TooltipRequestWire,
 } from "../../../ipc/contract";
 
@@ -80,6 +81,42 @@ import type {
  * arrows was chosen, not crossed.
  */
 const HOVER_DELAY_MS = 300;
+
+/**
+ * What this element has to say, as the lines a tooltip draws.
+ *
+ * Two attributes, because there are two kinds of thing with a tooltip in the
+ * Sidebar and they are genuinely different. A control says one thing — *Create
+ * agent*, *Retry close* — and carries it as `data-tooltip`, a plain string,
+ * which is all such a thing has ever needed. A row is a list of facts about
+ * something, composed by `rowDescription.ts`, and carries it as
+ * `data-tooltip-lines`: the same list the row's accessible name is made of,
+ * serialised onto the element that raises it.
+ *
+ * It is on the element rather than in a lookup because *which* element the
+ * pointer came to rest on is the whole question, and the answer is found by
+ * `closest()` on the DOM. A map from row id to lines would be the same facts
+ * kept in a second place, keyed by something the pointer does not carry.
+ *
+ * Bad JSON draws nothing rather than throwing: this runs on every pointer move
+ * over the column, and the one thing a tooltip must never do is take the
+ * Sidebar down with it. It cannot be bad in practice — the only writer is
+ * `JSON.stringify` three files away — which is exactly why an exception here
+ * would be unactionable noise.
+ */
+function tooltipFor(
+  element: HTMLElement,
+): readonly TooltipLineWire[] | undefined {
+  const rich = element.dataset["tooltipLines"];
+  if (rich !== undefined && rich !== "") {
+    const parsed: unknown = JSON.parse(rich);
+    return Array.isArray(parsed) && parsed.length > 0
+      ? (parsed as TooltipLineWire[])
+      : undefined;
+  }
+  const text = element.dataset["tooltip"];
+  return text === undefined || text === "" ? undefined : [{ text }];
+}
 
 /**
  * Which side of the row its sentence goes on.
@@ -112,9 +149,26 @@ export function RowTooltip({ prefer }: { readonly prefer: TooltipSide }) {
     devhub().hideTooltip();
   }, []);
 
+  /**
+   * The pointer left the row, which is not the same as the tooltip being over.
+   *
+   * The box is a different view and may be what the pointer left *for* — it
+   * holds the links to the pages the row's facts name — and a `pointerout` in
+   * this document looks exactly the same either way. So this is a request:
+   * main holds the tooltip for a grace and the tooltip page says whether the
+   * pointer arrived there. See `TooltipView.release`.
+   *
+   * Everything else here still hides at once, through `hide`. A scroll, a
+   * resize and the window losing focus are not questions about the pointer,
+   * and neither is the keyboard leaving a row.
+   */
+  const release = useCallback(() => {
+    devhub().releaseTooltip();
+  }, []);
+
   const show = useCallback((element: HTMLElement) => {
-    const text = element.dataset["tooltip"];
-    if (text === undefined || text === "") return;
+    const lines = tooltipFor(element);
+    if (lines === undefined) return;
     const sidebar = area.current;
     if (!sidebar) return;
     const box = element.getBoundingClientRect();
@@ -133,7 +187,7 @@ export function RowTooltip({ prefer }: { readonly prefer: TooltipSide }) {
     );
     if (bottom <= top) return;
     devhub().showTooltip({
-      text,
+      lines,
       anchor: {
         x,
         y: top,
@@ -156,7 +210,9 @@ export function RowTooltip({ prefer }: { readonly prefer: TooltipSide }) {
     const anchorFor = (event: Event): HTMLElement | undefined => {
       const target = event.target;
       if (!(target instanceof Element)) return undefined;
-      const element = target.closest<HTMLElement>("[data-tooltip]");
+      const element = target.closest<HTMLElement>(
+        "[data-tooltip], [data-tooltip-lines]",
+      );
       if (!element || element === anchor.current) return undefined;
       return element;
     };
@@ -179,20 +235,29 @@ export function RowTooltip({ prefer }: { readonly prefer: TooltipSide }) {
       anchor.current = element;
       show(element);
     };
-    const leave = (event: Event) => {
+    const left = (event: Event): boolean => {
       const target = event.target;
-      if (!(target instanceof Element)) return;
-      if (!anchor.current || !anchor.current.contains(target)) return;
+      if (!(target instanceof Element)) return false;
+      if (!anchor.current || !anchor.current.contains(target)) return false;
       cancelRest();
       anchor.current = null;
-      hide();
+      return true;
+    };
+    // The pointer may have left for the tooltip. Main decides; see `release`.
+    const pointerLeave = (event: Event) => {
+      if (left(event)) release();
+    };
+    // The keyboard cannot be in two views at once, so there is nothing to
+    // arbitrate: a row that lost focus is a row nobody is on.
+    const keyboardLeave = (event: Event) => {
+      if (left(event)) hide();
     };
     // Pointer and keyboard alike: a row reached with the arrows has the
     // same question to answer as a row under the pointer.
     document.addEventListener("pointerover", pointerEnter);
-    document.addEventListener("pointerout", leave);
+    document.addEventListener("pointerout", pointerLeave);
     document.addEventListener("focusin", keyboardEnter);
-    document.addEventListener("focusout", leave);
+    document.addEventListener("focusout", keyboardLeave);
     // Anything that can move the row out from under the tooltip takes it
     // down rather than leaving it pointing at nothing. It matters more now
     // than it did: the tooltip is a separate view and cannot be scrolled
@@ -208,14 +273,14 @@ export function RowTooltip({ prefer }: { readonly prefer: TooltipSide }) {
       // over the editor with nothing under it.
       hide();
       document.removeEventListener("pointerover", pointerEnter);
-      document.removeEventListener("pointerout", leave);
+      document.removeEventListener("pointerout", pointerLeave);
       document.removeEventListener("focusin", keyboardEnter);
-      document.removeEventListener("focusout", leave);
+      document.removeEventListener("focusout", keyboardLeave);
       window.removeEventListener("scroll", hide, true);
       window.removeEventListener("resize", hide);
       window.removeEventListener("blur", hide);
     };
-  }, [hide, show]);
+  }, [hide, release, show]);
 
   // Nothing is drawn here. That is the point of the file.
   return null;

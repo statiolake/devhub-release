@@ -20,16 +20,26 @@ import { dirname, join, posix } from "node:path";
 import { fileURLToPath } from "node:url";
 import vscodeProduct from "code-oss-dev/out/vs/platform/product/common/product.js";
 /**
- * The three tmux facts, which are DevHub's own and not VS Code's.
+ * The product facts that are DevHub's own and not VS Code's.
  *
  * `product.json` is one file and VS Code's type for it names only VS Code's
  * fields, so the fields `apps/desktop/product-overrides.json` adds are read
  * through this rather than by widening a type that is not DevHub's to widen.
+ *
+ * `serverDownloadUrlTemplate` is in here for a different reason than the tmux
+ * three: VS Code *has* the field, its type simply does not name it, because
+ * upstream's own builds read it only inside the server bundle. DevHub reads it
+ * on the client now — it is the client that fetches the tarball — so it is
+ * named here rather than left as a cast at the one call site.
  */
-const tmuxProduct = vscodeProduct as unknown as {
+const devhubProduct = vscodeProduct as unknown as {
 	readonly tmuxVersion?: string;
 	readonly tmuxDownloadUrlTemplate?: string;
 	readonly tmuxDownloadSha256?: Readonly<Record<string, string>>;
+	readonly serverDownloadUrlTemplate?: string;
+	/** Where `docker` and `devcontainer` are, when they are not on `PATH`. */
+	readonly dockerPath?: string;
+	readonly devcontainerPath?: string;
 };
 import { activityCounters } from "../diagnostics/counters.js";
 import {
@@ -116,6 +126,8 @@ import {
 	type Workspace,
 	type WorkspaceId,
 	type WorkspaceLocation,
+	gitPlaceOf,
+	relocatedOnSameMachine,
 } from "../../model/domain.js";
 import { SCRATCH_EDITOR_KEY } from "./editorPlace.js";
 import { readSshHosts } from "./sshHosts.js";
@@ -124,7 +136,9 @@ import {
 	type OperationId,
 	confirmationId as parseConfirmationId,
 	intentId as parseIntentId,
+	requestedAtPath,
 	requestedLocation,
+	whereRequested,
 	type RequestedWorkspaceLocation,
 	AppError,
 	AppErrorCode,
@@ -241,18 +255,25 @@ import { windowTerminalLauncher } from "./loginEnvironment.js";
 import { OperationDeadline } from "../terminal/command.js";
 import { wireAgents } from "./agentWiring.js";
 import { AgentReconcilers, type ReconcileHost } from "./agentReconciler.js";
+import {
+	ContainerRuntime,
+	devContainerConfigIn,
+} from "../runtime/container.js";
 import { MachineConditions } from "./machineConditions.js";
 import { MainServicesGate, type MainServices } from "./mainServices.js";
 import {
 	disposeRuntime,
 	liveRuntimes,
+	gitRuntimeFor,
 	localRuntime,
 	runtimeById,
+	runtimeForRequested,
 	runtimeFor,
 	runtimeIdFor,
 	runtimeMachine,
 	setRuntimeProfile,
 } from "../runtime/registry.js";
+import { ReleaseRehDelivery } from "../runtime/remoteServer.js";
 import {
 	ReleaseTmuxDelivery,
 	tmuxInstallDirectory,
@@ -947,7 +968,22 @@ export class AppController {
 	installChords(): void {
 		installKeyboard({
 			snapshot: () => this.snapshot(),
-			selectContext: (context, presentation) => {
+			selectContext: (context, presentation, focus) => {
+				// Armed before the selection, consumed after the keyboard lands
+				// (`ShellWindow.focusTerminalOnArrival`). Both halves are needed
+				// and neither can be the other's: the selection is what puts the
+				// workbench on screen, and only main knows when the keys got
+				// there. A workbench that is not up has no view to arm against
+				// and the intent is dropped there, which is the honest end of
+				// asking for the shell of an editor that is not running.
+				if (focus === "terminal" && context.kind === "workspace") {
+					const editorKey = this.coordinator.model.workspace(
+						parseWorkspaceId(context.workspaceId),
+					)?.key;
+					if (editorKey !== undefined) {
+						shellWindow().focusTerminalOnArrival(editorKey);
+					}
+				}
 				this.dispatchOwn(
 					intentFromWire({
 						type: "select_context",
@@ -1301,7 +1337,12 @@ export class AppController {
 			worktree,
 		}).then((settled) => {
 			this.raiseCloseConfirmation(
-				outcomeWire(settled, this.coordinator.readiness, this.repositoryOf),
+				outcomeWire(
+					settled,
+					this.coordinator.readiness,
+					this.repositoryOf,
+					this.homeOf,
+				),
 			);
 		});
 	}
@@ -1746,6 +1787,7 @@ export class AppController {
 			this.coordinator.snapshot(),
 			this.coordinator.readiness,
 			this.repositoryOf,
+			this.homeOf,
 		);
 	}
 
@@ -1765,6 +1807,60 @@ export class AppController {
 		this.lastRepositoryStatus.workspaces.find(
 			(entry) => entry.workspaceId === workspaceId,
 		)?.mainWorktree;
+
+	/**
+	 * Each machine's home directory, as that machine has answered it.
+	 *
+	 * The projection needs it to write a row's path the way a person writes it
+	 * (`WorkspaceWire.displayRoot`), and only main can ask: a home is a fact
+	 * about a machine, and a Workspace on a NAS is under *its* `$HOME`, which
+	 * this Mac's has no prefix in common with.
+	 *
+	 * It is a cache and not a lookup because `Runtime.home()` is a round trip on
+	 * a host and the projection is synchronous and runs on every change. This
+	 * machine is in it from the start — `homedir()` costs nothing and is never
+	 * wrong — and a host is filled in the first time a row on it is projected,
+	 * with a republish when the answer lands. Until then the row shows its true
+	 * path, which is never a lie, only longer.
+	 */
+	private readonly homes = new Map<RuntimeId, string>([["local", homedir()]]);
+
+	/** Hosts already being asked, so one slow answer is not asked for twice. */
+	private readonly homesAsked = new Set<RuntimeId>();
+
+	private readonly homeOf = (
+		location: WorkspaceLocation,
+	): string | undefined => {
+		const machine = runtimeIdFor(location);
+		const known = this.homes.get(machine);
+		if (known !== undefined) return known;
+		this.learnHome(machine, location);
+		return undefined;
+	};
+
+	/**
+	 * Ask a machine where its home is, once, and republish when it says.
+	 *
+	 * A failure is not raised. Nothing is broken if this never answers — the row
+	 * shows the path it already had — and a host that is unreachable is being
+	 * reported by everything that actually needs it: the Agents on it, the git
+	 * poll, the terminal. A second toast about the shape of a path would be
+	 * noise about the one thing here that does not matter.
+	 */
+	private learnHome(machine: RuntimeId, location: WorkspaceLocation): void {
+		if (this.homesAsked.has(machine)) return;
+		this.homesAsked.add(machine);
+		void runtimeFor(location)
+			.home()
+			.then((home) => {
+				this.homes.set(machine, home);
+				this.publishSnapshot();
+			})
+			.catch(() => {
+				// Ask again next time this machine is reachable.
+				this.homesAsked.delete(machine);
+			});
+	}
 
 	appearance(): AppAppearance {
 		const config = this.requireConfig();
@@ -2067,11 +2163,15 @@ export class AppController {
 		// so a checkout on another machine is read the same way as one here —
 		// the same row, with the same branch, Issue and pull request on it.
 		workspaces: () =>
-			this.coordinator.model.workspaces.map((workspace) => ({
-				id: workspace.id,
-				root: workspace.root,
-				runtime: runtimeFor(workspace.location),
-			})),
+			this.coordinator.model.workspaces.map((workspace) => {
+				// Where this Workspace's *git* runs, which is not always where its
+				// terminals do. For a dev container it is this Mac, against the
+				// bind-mounted folder — so a stopped container costs a row its
+				// terminals and not its branch, and the watcher here is a real
+				// `fs.watch` rather than polling `refs` through a `docker exec`.
+				const { runtime, root } = gitRuntimeFor(workspace.location);
+				return { id: workspace.id, root, runtime };
+			}),
 		publish: (status) => {
 			// The order the rows are in is git's answer to "which repository is
 			// this a checkout of", so a round that changes that answer changes the
@@ -2447,6 +2547,7 @@ export class AppController {
 								event.snapshot,
 								this.coordinator.readiness,
 								this.repositoryOf,
+								this.homeOf,
 							);
 							break;
 						case "error":
@@ -2640,10 +2741,7 @@ export class AppController {
 		// and building a location out of it threw `INVALID_PATH` where nothing
 		// was catching — an open that ended in silence.
 		try {
-			const runtime =
-				requested.kind === "local"
-					? localRuntime()
-					: runtimeById(`ssh:${requested.host}`);
+			const runtime = runtimeForRequested(requested);
 			// `~` is the *far* machine's home for a far place. Expanding it here
 			// would name a folder on this Mac and then ask a host about it.
 			const expanded =
@@ -2659,11 +2757,11 @@ export class AppController {
 			this.accept({
 				type: "workspace_path_resolved",
 				token,
-				location: workspaceLocation(
-					requested.kind === "local"
-						? { kind: "local", path: canonical }
-						: { kind: "ssh", host: requested.host, path: canonical },
-				),
+				// The machine is what `requested` already said; only the path has
+				// changed, from what somebody typed into what it resolved to. A
+				// container keeps its host folder untouched that way, and takes the
+				// canonical path as the one inside.
+				location: workspaceLocation(requestedAtPath(requested, canonical)),
 				selectedPath: displayPath(canonical),
 			});
 		} catch (error) {
@@ -2674,7 +2772,7 @@ export class AppController {
 			this.failOperation(token, {
 				subject: "app",
 				code: "workspace_unavailable",
-				detail: `${path}${requested.kind === "local" ? "" : ` on ${requested.host}`} could not be opened as a workspace: ${error instanceof Error ? error.message : String(error)}`,
+				detail: `${path}${whereRequested(requested)} could not be opened as a workspace: ${error instanceof Error ? error.message : String(error)}`,
 			});
 		}
 	}
@@ -2706,7 +2804,12 @@ export class AppController {
 			worktree: answer === "delete" ? "remove-anyway" : "keep",
 		});
 		return this.raiseCloseConfirmation(
-			outcomeWire(settled, this.coordinator.readiness, this.repositoryOf),
+			outcomeWire(
+				settled,
+				this.coordinator.readiness,
+				this.repositoryOf,
+				this.homeOf,
+			),
 		);
 	}
 
@@ -2760,6 +2863,7 @@ export class AppController {
 			{ kind: "updated", snapshot: this.coordinator.model.snapshot() },
 			this.coordinator.readiness,
 			this.repositoryOf,
+			this.homeOf,
 		);
 	}
 
@@ -3381,13 +3485,14 @@ export class AppController {
 		// fallback below is allowed to delete, and a folder that stopped being
 		// readable throws from here rather than being mistaken for one that is
 		// already gone.
-		const folder = await readWorktreeFolder(
-			runtimeFor(workspace.location),
-			workspace.root,
-		);
+		// The worktree is a git fact, so it is read where this Workspace's git
+		// runs — for a dev container, the folder on this Mac and not the path
+		// inside it, which has no `.git` of its own to find.
+		const git = gitRuntimeFor(workspace.location);
+		const folder = await readWorktreeFolder(git.runtime, git.root);
 		const gitSaysWorktree =
 			repository?.mainWorktree !== undefined &&
-			repository.worktree === workspace.root &&
+			repository.worktree === git.root &&
 			repository.worktree !== repository.mainWorktree;
 		const mainWorktree = gitSaysWorktree
 			? repository.mainWorktree
@@ -3407,9 +3512,9 @@ export class AppController {
 			// probe, `git worktree remove`, the prune, the folder removal — goes
 			// through the runtime on this command, so a worktree of a repository
 			// on a host is removed there and not looked for here.
-			await this.gitCommand(runtimeFor(workspace.location)),
+			await this.gitCommand(git.runtime),
 			mainWorktree,
-			workspace.root,
+			git.root,
 			disposition === "remove-anyway",
 		);
 	}
@@ -4203,14 +4308,9 @@ export class AppController {
 	noteLocation(location: WorkspaceLocation): void {
 		this.dispatchOwn({
 			type: "open_folder",
-			location:
-				location.kind === "local"
-					? requestedLocation({ kind: "local", path: location.path })
-					: requestedLocation({
-							kind: "ssh",
-							host: location.host,
-							path: location.path,
-						}),
+			location: requestedLocation(
+				relocatedOnSameMachine(location, location.path),
+			),
 		});
 	}
 
@@ -4238,7 +4338,12 @@ export class AppController {
 		});
 		if (withAgent === undefined) {
 			await this.syncEditorView();
-			return outcomeWire(opened, this.coordinator.readiness, this.repositoryOf);
+			return outcomeWire(
+				opened,
+				this.coordinator.readiness,
+				this.repositoryOf,
+				this.homeOf,
+			);
 		}
 		const settled = await this.dispatchAwaiting({
 			type: "create_agent",
@@ -4251,7 +4356,12 @@ export class AppController {
 			presentation: "full",
 		});
 		await this.syncEditorView();
-		return outcomeWire(settled, this.coordinator.readiness, this.repositoryOf);
+		return outcomeWire(
+			settled,
+			this.coordinator.readiness,
+			this.repositoryOf,
+			this.homeOf,
+		);
 	}
 
 	/**
@@ -5005,7 +5115,12 @@ export class AppController {
 		// done here rather than in the model because a view is an effect on the
 		// window, and the model does not have windows.
 		await this.syncEditorView();
-		return outcomeWire(settled, this.coordinator.readiness, this.repositoryOf);
+		return outcomeWire(
+			settled,
+			this.coordinator.readiness,
+			this.repositoryOf,
+			this.homeOf,
+		);
 	}
 
 	/**
@@ -5144,7 +5259,12 @@ export class AppController {
 		});
 		this.queueIssuePrompt(agentsBefore, item, request.actionId);
 		await this.syncEditorView();
-		return outcomeWire(settled, this.coordinator.readiness, this.repositoryOf);
+		return outcomeWire(
+			settled,
+			this.coordinator.readiness,
+			this.repositoryOf,
+			this.homeOf,
+		);
 	}
 
 	/**
@@ -5313,6 +5433,7 @@ export class AppController {
 					this.coordinator.replayFrom(cursor),
 					this.coordinator.readiness,
 					this.repositoryOf,
+					this.homeOf,
 				),
 		);
 
@@ -5393,6 +5514,66 @@ export class AppController {
 				try {
 					return await this.openFolder(
 						requestedLocation({ kind: "ssh", host, path }),
+						withAgent,
+					);
+				} catch (error: unknown) {
+					throw asIpcError(errorWire(error));
+				}
+			},
+		);
+		// The two dev container doors, the same shape as the two SSH ones: a
+		// question that costs nothing and is asked every time, and an open that
+		// goes through `openFolder` like everything else.
+		handle(CHANNELS.devContainerConfig, async (_event, path: string) => {
+			try {
+				return await devContainerConfigIn(localRuntime(), path);
+			} catch (error: unknown) {
+				throw asIpcError(errorWire(error));
+			}
+		});
+		handle(
+			CHANNELS.openContainerWorkspace,
+			async (
+				_event,
+				workspaceFolder: string,
+				withAgent: string | undefined,
+			) => {
+				this.cancelPicker?.();
+				this.cancelPicker = undefined;
+				try {
+					const configPath = await devContainerConfigIn(
+						localRuntime(),
+						workspaceFolder,
+					);
+					// The container has to exist before there is a Workspace to
+					// open, because the path the Workspace is *at* is a path inside
+					// it and nothing knows that path until it does. This is the
+					// explicit act `ensureUp` exists for — a person chose this.
+					const runtime = runtimeFor(
+						workspaceLocation({
+							kind: "container",
+							workspaceFolder,
+							...(configPath === undefined ? {} : { configPath }),
+							// A placeholder only for reaching the runtime: the
+							// machine is keyed on the host folder, so the path plays
+							// no part in which runtime this is.
+							path: "/",
+						}),
+					);
+					if (!(runtime instanceof ContainerRuntime)) {
+						throw new Error(
+							`${workspaceFolder} did not resolve to a dev container runtime`,
+						);
+					}
+					await runtime.ensureUp();
+					const path = await runtime.workspacePath(workspaceFolder);
+					return await this.openFolder(
+						requestedLocation({
+							kind: "container",
+							workspaceFolder,
+							...(configPath === undefined ? {} : { configPath }),
+							path,
+						}),
 						withAgent,
 					);
 				} catch (error: unknown) {
@@ -5514,14 +5695,10 @@ export class AppController {
 						// one used to arrive as a bare path and be read by this Mac's
 						// git, which answered about a directory of the same name here
 						// or about nothing at all.
+						// Where each one's git actually runs — which for a dev
+						// container is the folder on this Mac, not the path inside it.
 						this.coordinator.model.workspaces.map((workspace) =>
-							workspace.location.kind === "local"
-								? { kind: "local" as const, path: workspace.location.path }
-								: {
-										kind: "ssh" as const,
-										host: workspace.location.host,
-										path: workspace.location.path,
-									},
+							gitPlaceOf(workspace.location),
 						),
 						cancel,
 					),
@@ -5619,6 +5796,7 @@ export class AppController {
 						{ kind: "updated", snapshot: this.coordinator.model.snapshot() },
 						this.coordinator.readiness,
 						this.repositoryOf,
+						this.homeOf,
 					);
 				} catch (error: unknown) {
 					throw asIpcError(errorWire(error));
@@ -5636,6 +5814,7 @@ export class AppController {
 						{ kind: "updated", snapshot: this.coordinator.model.snapshot() },
 						this.coordinator.readiness,
 						this.repositoryOf,
+						this.homeOf,
 					);
 				} catch (error: unknown) {
 					throw asIpcError(errorWire(error));
@@ -5723,6 +5902,18 @@ export class AppController {
 		});
 		receive(CHANNELS.hideTooltip, () => {
 			shellWindow().tooltip.hide();
+		});
+		// The pointer left the row — which the Sidebar cannot tell from the
+		// pointer arriving in the tooltip, two pixels away in another view. It
+		// is a request; main holds the box for a grace and the tooltip page's
+		// own report of where the pointer is decides. See `tooltipView.ts`.
+		receive(CHANNELS.releaseTooltip, () => {
+			shellWindow().tooltip.release();
+		});
+		// The other half of that: the `tooltip` page saying whether the pointer
+		// is in the box it drew.
+		receive(CHANNELS.tooltipPointer, (_event, inside: boolean) => {
+			shellWindow().tooltip.pointerIs(inside);
 		});
 		// "Try Again" on a notice. The button is on the toasts page and what it
 		// restarts is the App Shell page's projection, so main is what joins
@@ -5881,14 +6072,33 @@ export async function createAppController(
 		// thing a person configures — and read here for the same reason the
 		// profile is passed in at all.
 		tmux: new ReleaseTmuxDelivery({
-			version: tmuxProduct.tmuxVersion ?? "",
+			version: devhubProduct.tmuxVersion ?? "",
 			directory: tmuxInstallDirectory(
 				vscodeProduct.serverDataFolderName ?? ".vscode-server",
 			),
-			urlTemplate: tmuxProduct.tmuxDownloadUrlTemplate ?? "",
-			sha256: tmuxProduct.tmuxDownloadSha256 ?? {},
+			urlTemplate: devhubProduct.tmuxDownloadUrlTemplate ?? "",
+			sha256: devhubProduct.tmuxDownloadSha256 ?? {},
 			cacheDirectory: join(userDataPath, "tmux"),
 		}),
+		// And where the remote extension host comes from. The same three
+		// product facts the connection used to hand a vendored extension —
+		// the URL template, the application name and the data folder — read
+		// once, here, now that DevHub is the thing that installs it.
+		reh: new ReleaseRehDelivery({
+			commit: vscodeProduct.commit,
+			version: vscodeProduct.version,
+			dataFolderName: vscodeProduct.serverDataFolderName ?? ".vscode-server",
+			applicationName: vscodeProduct.serverApplicationName ?? "code-server",
+			urlTemplate: devhubProduct.serverDownloadUrlTemplate ?? "",
+			cacheDirectory: join(userDataPath, "reh"),
+		}),
+		// And which binaries drive a dev container. Named rather than
+		// discovered, and separately, because they are separately absent: a Mac
+		// can have Docker and no `devcontainer` CLI, and the two refusals name
+		// different things to install. A bare name is resolved against `PATH`
+		// by the OS, which is the person's own answer to where they put it.
+		docker: { path: devhubProduct.dockerPath ?? "docker" },
+		devcontainer: { path: devhubProduct.devcontainerPath ?? "devcontainer" },
 	});
 
 	// One switch, resolved once: which DevHub this is, and therefore where its

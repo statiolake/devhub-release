@@ -29,6 +29,7 @@ window.devhub = {
   onSidebarArea: () => () => undefined,
   showTooltip: () => undefined,
   hideTooltip: () => undefined,
+  releaseTooltip: () => undefined,
 } as unknown as typeof window.devhub;
 
 afterEach(() => {
@@ -55,6 +56,7 @@ function snapshot(collapsed: boolean): AppSnapshot {
         label: "widget",
         location: { kind: "local" },
         root: "/projects/widget",
+        displayRoot: "/projects/widget",
         key: "/projects/widget",
         selectedPath: "/projects/widget",
         state: { kind: "available" },
@@ -110,9 +112,9 @@ function mount(
   repository?: typeof REPOSITORY,
   openExternalUrl = vi.fn(),
 ) {
-  const dispatch = vi.fn();
+  const dispatch = vi.fn().mockResolvedValue(undefined);
   const value = {
-    dispatch: vi.fn(),
+    dispatch,
     openExternalUrl,
     answerWorktreeClose: vi.fn(() => Promise.resolve({})),
     closeWorkspace: vi.fn(),
@@ -126,7 +128,7 @@ function mount(
   } as unknown as SidebarValue;
   render(
     <SidebarContext.Provider value={value}>
-      <Sidebar snapshot={snapshot(collapsed)} onDispatch={dispatch} />
+      <Sidebar snapshot={snapshot(collapsed)} />
     </SidebarContext.Provider>,
   );
   return Object.assign(
@@ -150,7 +152,7 @@ describe("the collapsed rail", () => {
     expect(
       screen.getByRole("button", { name: /widget workspace/ }),
     ).toBeInTheDocument();
-    expect(screen.getByRole("button", { name: /^Codex,/ })).toBeInTheDocument();
+    expect(screen.getByRole("button", { name: /^Codex/ })).toBeInTheDocument();
   });
 
   it("keeps the tree, so the keyboard is unchanged", () => {
@@ -163,9 +165,17 @@ describe("the collapsed rail", () => {
     ).toHaveAttribute("tabindex", "0");
   });
 
-  it("keeps the unread dot, which is the mark a rail can least afford to lose", () => {
+  /**
+   * "This one asked for you and you have not been" is the fact a rail is least
+   * able to afford to lose, and there is no separate dot to keep any more: the
+   * status mark draws it — see `unreadShows` — so the rail keeps it by keeping
+   * the one mark it was always going to keep.
+   */
+  it("keeps the unread mark, which is the status mark itself", () => {
     mount(true);
-    expect(document.querySelector(".row-unread")).not.toBeNull();
+    expect(
+      document.querySelector(".agent-row .status-mark.is-unread svg"),
+    ).toHaveAttribute("data-glyph", "statusUnread");
   });
 
   it("names each row in a tooltip, since the words are off", () => {
@@ -207,10 +217,26 @@ describe("what the model remembers about the rail", () => {
  * rail the entry is the whole of what there is to click.
  */
 describe("what a rail entry does under the pointer", () => {
+  /**
+   * The row's own select control, named by the tree item it is.
+   *
+   * By the attribute and not by its accessible name: the folder glyph is the
+   * link to the repository's page and says the same sentence with "open on
+   * GitHub" after it, so a name match would find two buttons in the expanded
+   * row and one in the rail, which is the difference this file is about.
+   */
+  function selectButton(item: string): HTMLButtonElement {
+    const button = document.querySelector<HTMLButtonElement>(
+      `[data-tree-item-id="${item}"]`,
+    );
+    if (!button) throw new Error(`no tree item ${item}`);
+    return button;
+  }
+
   it("selects the row, and does not open the repository", () => {
     const rail = mount(true, REPOSITORY);
-    expect(screen.queryByRole("button", { name: /on GitHub$/ })).toBeNull();
-    screen.getByRole("button", { name: /widget workspace/ }).click();
+    expect(screen.queryByRole("button", { name: /on GitHub$/u })).toBeNull();
+    selectButton("workspace:w-1").click();
     expect(rail.openExternalUrl).not.toHaveBeenCalled();
     expect(rail.dispatch).toHaveBeenCalledWith({
       type: "select_context",
@@ -218,46 +244,94 @@ describe("what a rail entry does under the pointer", () => {
     });
   });
 
-  it("leaves the expanded row's mark as the link it is", () => {
+  it("leaves the expanded row's folder glyph the link it is", () => {
+    // The same rule from the other side: with the words on, the glyph is a
+    // sibling of the select button and is the way to the repository's page.
+    // Only the rail folds it in, and only because there the entry is all there
+    // is to click.
     const expanded = mount(false, REPOSITORY);
-    screen
-      .getByRole("button", { name: "Open example/widget on GitHub" })
-      .click();
+    const glyph = document.querySelector<HTMLButtonElement>(
+      ".workspace-row .row-glyph-button",
+    );
+    expect(glyph).not.toBeNull();
+    glyph?.click();
     expect(expanded.openExternalUrl).toHaveBeenCalledWith(
       "https://github.com/example/widget",
     );
     expect(expanded.dispatch).not.toHaveBeenCalled();
   });
 
-  it("says in the tooltip exactly what the expanded row is named", () => {
+  it("puts no link of any kind in the rail", () => {
+    // Not hidden — absent. A link that is merely invisible is still a link the
+    // pointer can find.
+    mount(true, REPOSITORY);
+    expect(document.querySelector(".row-glyph-button")).toBeNull();
+    expect(document.querySelector(".row-marks")).toBeNull();
+  });
+
+  it("says in the tooltip exactly what the expanded row says", () => {
     mount(false, REPOSITORY);
-    const expandedWorkspace = screen
-      .getByRole("button", { name: /widget workspace/ })
-      .getAttribute("aria-label");
+    const expandedWorkspace =
+      selectButton("workspace:w-1").getAttribute("data-tooltip-lines");
     const expandedAgent = screen
-      .getByRole("button", { name: /^Codex,/ })
-      .getAttribute("aria-label");
+      .getByRole("button", { name: /^Codex/u })
+      .getAttribute("data-tooltip-lines");
     cleanup();
     mount(true, REPOSITORY);
-    expect(
-      screen.getByRole("button", { name: /widget workspace/ }),
-    ).toHaveAttribute("data-tooltip", expandedWorkspace);
-    expect(screen.getByRole("button", { name: /^Codex,/ })).toHaveAttribute(
-      "data-tooltip",
+    expect(selectButton("workspace:w-1")).toHaveAttribute(
+      "data-tooltip-lines",
+      expandedWorkspace,
+    );
+    expect(screen.getByRole("button", { name: /^Codex/ })).toHaveAttribute(
+      "data-tooltip-lines",
       expandedAgent,
     );
   });
 
-  it("carries the branch and the work into the name, not only the path", () => {
+  /**
+   * The facts, and no label words: the mark in front of each line is what the
+   * word "branch" used to be. The words survive in `aria-label`, which is the
+   * one reader that has no mark to look at.
+   *
+   * Three of the facts carry a `href` as well, and it is the row's own URL
+   * rather than a second one composed here: the tooltip draws those facts as
+   * the same links the row draws, so the box and the row cannot lead anywhere
+   * different.
+   */
+  it("carries the branch and the work as facts, each behind its own mark", () => {
     mount(true, REPOSITORY);
-    const title = screen
-      .getByRole("button", { name: /widget workspace/ })
-      .getAttribute("data-tooltip");
-    expect(title).toBe(
+    const row = selectButton("workspace:w-1");
+    expect(JSON.parse(row.getAttribute("data-tooltip-lines") ?? "[]")).toEqual([
+      { text: "widget", style: "name" },
+      { text: "/projects/widget", style: "muted" },
+      {
+        icon: "repository",
+        text: "github.com/example/widget",
+        style: "muted",
+        href: "https://github.com/example/widget",
+      },
+      { icon: "branch", text: "feature/128-tidy", style: "muted" },
+      {
+        icon: "issueOpen",
+        text: "#128 Tidy the rail",
+        style: "muted",
+        href: "https://github.com/example/widget/issues/128",
+      },
+      {
+        icon: "pullRequestDraft",
+        text: "#131 Tidy the rail",
+        style: "muted",
+        href: "https://github.com/example/widget/pull/131",
+      },
+    ]);
+    expect(row.getAttribute("aria-label")).toBe(
       [
-        "widget workspace, path /projects/widget",
+        "widget workspace",
+        "path /projects/widget",
+        "repository github.com/example/widget",
         "branch feature/128-tidy",
-        "Issue #128 (open), Pull request #131 (draft), Tidy the rail",
+        "Issue #128, open: Tidy the rail",
+        "Pull request #131, draft: Tidy the rail",
       ].join("\n"),
     );
   });

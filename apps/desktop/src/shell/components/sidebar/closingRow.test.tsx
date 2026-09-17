@@ -26,6 +26,7 @@ window.devhub = {
   onSidebarArea: () => () => undefined,
   showTooltip: () => undefined,
   hideTooltip: () => undefined,
+  releaseTooltip: () => undefined,
 } as unknown as typeof window.devhub;
 
 afterEach(() => {
@@ -42,6 +43,7 @@ function workspace(close: WorkspaceCloseWire) {
     label: "widget",
     location: { kind: "local" },
     root: "/projects/widget",
+    displayRoot: "/projects/widget",
     key: "/projects/widget",
     selectedPath: "/projects/widget",
     state: { kind: "available" },
@@ -95,7 +97,7 @@ const WORKTREE: RepositoryStatusWire = {
 
 function mount(snapshot: AppSnapshot) {
   const value = {
-    dispatch: vi.fn(),
+    dispatch: vi.fn().mockResolvedValue(undefined),
     openExternalUrl: vi.fn(),
     answerWorktreeClose: vi.fn(() => Promise.resolve({})),
     closeWorkspace: vi.fn(),
@@ -105,13 +107,13 @@ function mount(snapshot: AppSnapshot) {
   } as unknown as SidebarValue;
   const view = render(
     <SidebarContext.Provider value={value}>
-      <Sidebar snapshot={snapshot} onDispatch={vi.fn()} />
+      <Sidebar snapshot={snapshot} />
     </SidebarContext.Provider>,
   );
   const rerender = (next: AppSnapshot) => {
     view.rerender(
       <SidebarContext.Provider value={value}>
-        <Sidebar snapshot={next} onDispatch={vi.fn()} />
+        <Sidebar snapshot={next} />
       </SidebarContext.Provider>,
     );
   };

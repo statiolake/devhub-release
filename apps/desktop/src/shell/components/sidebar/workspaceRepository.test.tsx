@@ -32,6 +32,7 @@ window.devhub = {
   onSidebarArea: () => () => undefined,
   showTooltip: () => undefined,
   hideTooltip: () => undefined,
+  releaseTooltip: () => undefined,
 } as unknown as typeof window.devhub;
 
 afterEach(() => {
@@ -54,6 +55,7 @@ const SNAPSHOT = {
       label: "widget",
       location: { kind: "local" },
       root: "/projects/widget",
+      displayRoot: "/projects/widget",
       key: "/projects/widget",
       selectedPath: "/projects/widget",
       state: { kind: "available" },
@@ -73,7 +75,6 @@ function mount(
   const answerWorktreeClose = vi.fn(() => Promise.resolve({}));
   const closeWorkspace = vi.fn();
   const dispatch = vi.fn();
-  const onDispatch = vi.fn();
   const reportFailure = vi.fn();
   const value = {
     dispatch,
@@ -93,14 +94,14 @@ function mount(
   } as unknown as AppSnapshot;
   render(
     <SidebarContext.Provider value={value}>
-      <Sidebar snapshot={snapshot} onDispatch={onDispatch} />
+      <Sidebar snapshot={snapshot} />
     </SidebarContext.Provider>,
   );
   return {
+    dispatch,
     openExternalUrl,
     answerWorktreeClose,
     closeWorkspace,
-    onDispatch,
     reportFailure,
   };
 }
@@ -128,49 +129,45 @@ const WORKING_ON: RepositoryStatusWire = {
 };
 
 describe("a workspace row", () => {
-  it("says which branch it is on and what that branch is for", () => {
-    mount(WORKING_ON);
-    expect(screen.getByText("feature/128-tidy")).toBeInTheDocument();
-    expect(screen.getByText("Tidy the picker")).toBeInTheDocument();
-  });
-
-  it("gives the name, the branch and the work a line each", () => {
-    // Three lines because they are three subjects. The branch is long and ends
-    // in the part that identifies it, so it shares with nothing; what the work
-    // is — the marks and the title — is one sentence and sits together on the
-    // last line.
+  it("says its name and the branch it is on, and nothing else in words", () => {
+    // One line, and the words on it are the two facts that tell this row from
+    // the next. Everything else the row knows is a mark at its trailing edge
+    // and a line in its tooltip.
     mount(WORKING_ON);
     const row = document.querySelector(".workspace-row");
+    expect(row?.querySelector(".row-text")?.textContent).toBe(
+      "widgetfeature/128-tidy",
+    );
     expect(row?.querySelector(".row-label")?.textContent).toBe("widget");
-    expect(row?.querySelector(".row-line-secondary")?.textContent).toBe(
+    expect(row?.querySelector(".row-branch")?.textContent).toBe(
       "feature/128-tidy",
     );
-    expect(row?.querySelector(".row-line-links")?.textContent).toContain(
+  });
+
+  it("spends no words on the Issue's number or its title", () => {
+    // Both used to be on a line of their own. A Sidebar column is about twenty
+    // characters wide and those twenty belong to the name and the branch: the
+    // number is the part a person already knows, and the title is what the
+    // Issue's own mark says the moment it is hovered.
+    mount(WORKING_ON);
+    const row = document.querySelector(".workspace-row");
+    expect(row?.querySelector(".row-text")?.textContent).not.toContain("#128");
+    expect(row?.querySelector(".row-text")?.textContent).not.toContain(
       "Tidy the picker",
     );
-  });
-
-  it("spends no line on the number the marks already link to", () => {
-    // `#128` used to lead the title on the third line. It is the part a person
-    // already knows — they are looking at the row because of it — and it was
-    // four characters that never shrank, taken off the front of the only text
-    // on the line that says what the work actually is.
-    mount(WORKING_ON);
-    const line = document.querySelector(".row-line-links");
-    expect(line?.textContent).not.toContain("#128");
-    // Still one click away, and still named for anyone who cannot see it.
+    // Still one click away, still named for anyone who cannot see it, and the
+    // whole of it under the pointer.
+    const mark = document.querySelector(".row-link-button.is-issue-open");
+    expect(mark).toHaveAttribute(
+      "aria-label",
+      "Issue #128, open: Tidy the picker",
+    );
     expect(
-      screen.getByRole("button", {
-        name: /Issue #128, open: Tidy the picker/u,
-      }),
-    ).toBeInTheDocument();
+      JSON.parse(mark?.getAttribute("data-tooltip-lines") ?? "[]"),
+    ).toEqual([{ icon: "issueOpen", text: "#128 Tidy the picker" }]);
   });
 
-  it("has no third line for a workspace that is only a repository", () => {
-    // The line used to appear for the repository link alone, so every
-    // workspace in a GitHub repository spent a third of its height on one icon
-    // that said the same thing for all of them. That link is the row's first
-    // mark now.
+  it("is the same one line for a workspace that is only a repository", () => {
     mount({
       sequence: 1,
       workspaces: [
@@ -182,13 +179,18 @@ describe("a workspace row", () => {
         },
       ],
     });
-    expect(document.querySelector(".row-line-links")).toBeNull();
+    expect(document.querySelectorAll(".workspace-row .row-text")).toHaveLength(
+      1,
+    );
+    expect(document.querySelector(".workspace-row")?.textContent).toBe(
+      "widgetmain",
+    );
   });
 
-  it("says what the pull request is called when there is no Issue", () => {
+  it("says what the pull request is called in the mark's own hover", () => {
     // A branch that names no Issue can still have a pull request out from it,
-    // and then the pull request's title is what the work is called. The old
-    // lookup could not even ask about such a branch.
+    // and then the pull request is what the work is called. It is the mark's
+    // sentence rather than the row's words, like every other mark here.
     mount({
       sequence: 1,
       workspaces: [
@@ -204,9 +206,13 @@ describe("a workspace row", () => {
         },
       ],
     });
-    expect(document.querySelector(".row-line-links")?.textContent).toContain(
-      "Rework the picker",
-    );
+    expect(
+      JSON.parse(
+        document
+          .querySelector(".row-link-button.is-pr-open")
+          ?.getAttribute("data-tooltip-lines") ?? "[]",
+      ),
+    ).toEqual([{ icon: "pullRequest", text: "#7 Rework the picker" }]);
   });
 
   /**
@@ -240,11 +246,12 @@ describe("a workspace row", () => {
         },
       ],
     });
-    const mark = screen.getByRole("button", {
-      name: new RegExp(`Pull request #9, ${state}`, "u"),
-    });
-    expect(mark).toHaveClass(`is-pr-${state}`);
-    expect(mark.querySelector("svg")?.dataset.glyph).toBe(glyph);
+    const mark = document.querySelector(`.row-link-button.is-pr-${state}`);
+    expect(mark).toHaveAttribute(
+      "aria-label",
+      expect.stringContaining(`Pull request #9, ${state}`),
+    );
+    expect(mark?.querySelector("svg")?.getAttribute("data-glyph")).toBe(glyph);
   });
 
   it.each([
@@ -261,11 +268,12 @@ describe("a workspace row", () => {
         },
       ],
     });
-    const mark = screen.getByRole("button", {
-      name: new RegExp(`Issue #128, ${state}`, "u"),
-    });
-    expect(mark).toHaveClass(`is-issue-${state}`);
-    expect(mark.querySelector("svg")?.dataset.glyph).toBe(glyph);
+    const mark = document.querySelector(`.row-link-button.is-issue-${state}`);
+    expect(mark).toHaveAttribute(
+      "aria-label",
+      expect.stringContaining(`Issue #128, ${state}`),
+    );
+    expect(mark?.querySelector("svg")?.getAttribute("data-glyph")).toBe(glyph);
   });
 
   it("gives every pull-request state a drawing of its own", () => {
@@ -284,7 +292,8 @@ describe("a workspace row", () => {
         ],
       });
       drawn.add(
-        document.querySelector(".row-link-button svg")?.innerHTML ?? "",
+        document.querySelector(".row-marks .row-link-button svg")?.innerHTML ??
+          "",
       );
     }
     expect(drawn.size).toBe(4);
@@ -292,11 +301,14 @@ describe("a workspace row", () => {
 });
 
 /**
- * Which of the three marks a row starts with.
+ * Which mark a row starts with.
  *
- * A plain folder, a repository, and a worktree of one are three kinds of
- * Workspace, and the leading mark is how a person tells them apart down a
- * column without reading a word of any of them.
+ * Two, where there were four. A repository and a worktree of one had marks of
+ * their own and the column paid twice: three silhouettes to tell apart at
+ * thirteen pixels, bought with a distinction that changes nothing about what
+ * the row is or what can be done to it. Every Workspace is a folder you have
+ * open. The one distinction left is *where* — a folder on another machine is a
+ * different thing to open, to close and to run an Agent in.
  */
 describe("the mark a workspace row starts with", () => {
   function leadingGlyph(): string | undefined {
@@ -307,15 +319,10 @@ describe("the mark a workspace row starts with", () => {
     );
   }
 
-  it("is a folder when the workspace is not a repository", () => {
-    mount({ sequence: 1, workspaces: [{ workspaceId: "w-1" }] });
-    expect(leadingGlyph()).toBe("folder");
-  });
-
-  it("is the repository when the checkout is the repository itself", () => {
-    mount({
-      sequence: 1,
-      workspaces: [
+  it("is a folder, whatever kind of checkout the folder is", () => {
+    for (const workspaces of [
+      [{ workspaceId: "w-1" }],
+      [
         {
           workspaceId: "w-1",
           branch: "main",
@@ -323,11 +330,24 @@ describe("the mark a workspace row starts with", () => {
           worktree: "/projects/widget",
         },
       ],
-    });
-    expect(leadingGlyph()).toBe("repository");
+      [
+        {
+          workspaceId: "w-1",
+          branch: "feature/128-tidy",
+          mainWorktree: "/projects/other",
+          worktree: "/projects/widget",
+        },
+      ],
+    ]) {
+      mount({ sequence: 1, workspaces });
+      expect(leadingGlyph()).toBe("folder");
+      cleanup();
+    }
   });
 
-  it("is a worktree when the checkout is not the repository itself", () => {
+  /** Being a worktree is still said — in words, where it is a fact and not a
+      shape a person has to learn. */
+  it("says a worktree is one in the row's facts, not in its mark", () => {
     mount({
       sequence: 1,
       workspaces: [
@@ -339,15 +359,23 @@ describe("the mark a workspace row starts with", () => {
         },
       ],
     });
-    expect(leadingGlyph()).toBe("worktree");
+    const row = document.querySelector("[data-tree-item-id='workspace:w-1']");
+    expect(
+      JSON.parse(row?.getAttribute("data-tooltip-lines") ?? "[]"),
+    ).toContainEqual({
+      icon: "worktree",
+      text: "/projects/other",
+      style: "muted",
+    });
+    expect(row?.getAttribute("aria-label")).toContain(
+      "worktree of /projects/other",
+    );
   });
 
-  it("is the repository for a subdirectory of one, not a worktree", () => {
+  it("offers no worktree removal for a folder inside one", () => {
     // The row is /projects/widget and the checkout it is in starts at
-    // /projects, which is also the repository. Comparing the *row's* path to
-    // `mainWorktree` said "not the main worktree" — true, and not the question
-    // — so every folder opened inside a repository drew a worktree's mark and
-    // was offered a button that would have deleted the checkout around it.
+    // /projects, which is also the repository, so nothing here is a worktree
+    // root and nothing is going to be deleted.
     mount({
       sequence: 1,
       workspaces: [
@@ -359,15 +387,16 @@ describe("the mark a workspace row starts with", () => {
         },
       ],
     });
-    expect(leadingGlyph()).toBe("repository");
     expect(
       screen.queryByRole("button", { name: /Remove the worktree/u }),
     ).toBeNull();
   });
 
-  it("is the way to the repository's page when there is one", () => {
-    // The mark *is* the link. It used to be a fourth button on the third line,
-    // which meant a row with no Issue spent a whole line on a single icon.
+  it("is the link, when there is a repository behind it", () => {
+    // One mark, one question. The folder *is* the checkout, so the folder is
+    // what leads to the page it is a checkout of; the `repository` mark that
+    // used to sit in the trailing group was that same question asked twice, in
+    // a second silhouette a person had to learn in order to press it.
     const { openExternalUrl } = mount({
       sequence: 1,
       workspaces: [
@@ -380,19 +409,67 @@ describe("the mark a workspace row starts with", () => {
         },
       ],
     });
-    const mark = screen.getByRole("button", {
-      name: /Open example\/widget on GitHub/u,
-    });
-    expect(mark).toHaveClass("row-glyph");
-    fireEvent.click(mark);
+    expect(leadingGlyph()).toBe("folder");
+    const glyph = document.querySelector(".workspace-row .row-glyph");
+    expect(glyph?.tagName).toBe("BUTTON");
+    expect(glyph).toHaveClass("row-glyph-button");
+    // The row's own sentence, and then what pressing it does — not a second,
+    // shorter account of which Workspace this is.
+    expect(glyph?.getAttribute("aria-label")).toBe(
+      [
+        "widget workspace",
+        "path /projects/widget",
+        "repository github.com/example/widget",
+        "branch main",
+      ].join("\n") + ", open on GitHub",
+    );
+    fireEvent.click(glyph!);
     expect(openExternalUrl).toHaveBeenCalledWith(
       "https://github.com/example/widget",
     );
   });
 
-  it("takes a worktree to the repository's page too", () => {
-    // A worktree is not a separate thing on GitHub. It keeps its own mark, and
-    // the mark leads to the page the repository has.
+  it("is inert, and not a control at all, when there is no repository", () => {
+    // Not a disabled button: a control that can never be pressed is one that
+    // has to explain itself, and there is nothing here to explain. The row is
+    // still selected by clicking it, because the select button's hit area runs
+    // under the whole row.
+    mount({
+      sequence: 1,
+      workspaces: [{ workspaceId: "w-1", branch: "main" }],
+    });
+    const glyph = document.querySelector(".workspace-row .row-glyph");
+    expect(glyph?.tagName).toBe("SPAN");
+    expect(glyph).toHaveAttribute("aria-hidden", "true");
+    expect(screen.queryByRole("button", { name: /on GitHub/u })).toBeNull();
+  });
+
+  it("leaves the trailing group to what the row is for, not what it is", () => {
+    // What this is a checkout of is the folder glyph. Nothing in the mark group
+    // says it a second time.
+    mount({
+      sequence: 1,
+      workspaces: [
+        {
+          workspaceId: "w-1",
+          branch: "main",
+          repositoryUrl: "https://github.com/example/widget",
+        },
+      ],
+    });
+    expect(document.querySelector(".row-mark-repository")).toBeNull();
+    expect(
+      document.querySelector(".row-marks [data-glyph='repository']"),
+    ).toBeNull();
+    expect(
+      document.querySelector(".row-marks [data-glyph='worktree']"),
+    ).toBeNull();
+  });
+
+  it("takes a worktree to the repository's page, under the same one mark", () => {
+    // A worktree is not a separate thing on GitHub, so the folder that is a
+    // worktree leads to the same page as the folder that is not. Which of the
+    // two this is, is a line in the tooltip.
     const { openExternalUrl } = mount({
       sequence: 1,
       workspaces: [
@@ -405,11 +482,9 @@ describe("the mark a workspace row starts with", () => {
         },
       ],
     });
-    const mark = screen.getByRole("button", {
-      name: /Open example\/widget on GitHub/u,
-    });
-    expect(mark.querySelector("svg")?.dataset.glyph).toBe("worktree");
-    fireEvent.click(mark);
+    const glyph = document.querySelector(".workspace-row .row-glyph-button");
+    expect(glyph?.querySelector("svg")?.dataset.glyph).toBe("folder");
+    fireEvent.click(glyph!);
     expect(openExternalUrl).toHaveBeenCalledWith(
       "https://github.com/example/widget",
     );
@@ -417,11 +492,11 @@ describe("the mark a workspace row starts with", () => {
 });
 
 describe("a workspace row, continued", () => {
-  it("has no second line when there is nothing to put on it", () => {
+  it("says only its name when there is nothing else to say", () => {
     mount({ sequence: 1, workspaces: [] });
     const row = document.querySelector(".workspace-row");
     expect(row?.querySelector(".row-label")?.textContent).toBe("widget");
-    expect(row?.querySelector(".row-line-secondary")).toBeNull();
+    expect(row?.querySelector(".row-branch")).toBeNull();
   });
 
   it("offers no repository button for a remote it cannot name a page for", () => {
@@ -520,27 +595,29 @@ describe("a workspace row, continued", () => {
       // different intent, which is a rule the sidebar knew and the surface
       // pane did not: whether a retry went past the worktree rule depended on
       // which control you happened to press.
-      const { closeWorkspace, onDispatch } = mount(worktree(false), {
+      const { closeWorkspace, dispatch } = mount(worktree(false), {
         kind: "failed",
         step: "terminal",
         diagnostic: "cleanup_failed",
       });
       fireEvent.click(close() as HTMLElement);
       expect(closeWorkspace).toHaveBeenCalledWith("w-1");
-      expect(onDispatch).not.toHaveBeenCalled();
+      expect(dispatch).not.toHaveBeenCalled();
     });
   });
 
   it("opens the Issue and the pull request on GitHub", () => {
     const { openExternalUrl } = mount(WORKING_ON);
 
-    fireEvent.click(screen.getByRole("button", { name: /Issue #128, open/u }));
+    fireEvent.click(
+      document.querySelector(".row-link-button.is-issue-open") as HTMLElement,
+    );
     expect(openExternalUrl).toHaveBeenCalledWith(
       "https://github.com/example/widget/issues/128",
     );
 
     fireEvent.click(
-      screen.getByRole("button", { name: /Pull request #210, draft/u }),
+      document.querySelector(".row-link-button.is-pr-draft") as HTMLElement,
     );
     expect(openExternalUrl).toHaveBeenCalledWith(
       "https://github.com/example/widget/pull/210",
@@ -553,7 +630,9 @@ describe("a workspace row, continued", () => {
       workspaces: [{ workspaceId: "w-1", branch: "main" }],
     });
     expect(screen.getByText("main")).toBeInTheDocument();
-    expect(screen.queryByRole("button", { name: /Issue #/u })).toBeNull();
+    expect(
+      document.querySelector(".row-link-button[class*='is-issue']"),
+    ).toBeNull();
   });
 
   it("says which Issue it is about, and why, when the look failed", () => {
@@ -574,14 +653,24 @@ describe("a workspace row, continued", () => {
         },
       ],
     });
-    const row = document.querySelector(".workspace-row");
-    expect(row?.querySelector(".row-issue-unavailable")).toHaveTextContent(
+    // A mark rather than a sentence, and still on the row rather than only in
+    // the tooltip: a failure nobody can see without hovering is a failure
+    // nobody sees.
+    const mark = document.querySelector(".row-mark-unavailable");
+    expect(mark).toHaveAttribute(
+      "aria-label",
+      "#128 · GitHub has no issue example/widget#128.",
+    );
+    expect(mark).toHaveAttribute(
+      "data-tooltip",
       "#128 · GitHub has no issue example/widget#128.",
     );
     // The branch is still said; it is the fact this row is named by.
     expect(screen.getByText("feature/128-tidy")).toBeInTheDocument();
     // And no Issue mark, because DevHub does not know the state to draw.
-    expect(screen.queryByRole("button", { name: /Issue #/u })).toBeNull();
+    expect(
+      document.querySelector(".row-link-button[class*='is-issue']"),
+    ).toBeNull();
   });
 
   it("gives the reason alone when the failure never reached an Issue number", () => {
@@ -602,9 +691,10 @@ describe("a workspace row, continued", () => {
     });
     const note = document
       .querySelector(".workspace-row")
-      ?.querySelector(".row-issue-unavailable");
-    expect(note).toHaveTextContent("detected dubious ownership");
-    expect(note?.textContent).not.toMatch(/undefined|^#/u);
+      ?.querySelector(".row-mark-unavailable")
+      ?.getAttribute("aria-label");
+    expect(note).toContain("detected dubious ownership");
+    expect(note).not.toMatch(/undefined|^#/u);
   });
 
   it("keeps what it knows when a look fails, and leaves the why to the toast", () => {
@@ -612,7 +702,9 @@ describe("a workspace row, continued", () => {
     // reason it dropped is about the whole application, not about this list,
     // so the Sidebar's foot is not where it is said. See `shell/notices.ts`.
     mount({ ...WORKING_ON, diagnostic: "GitHub answered 502." });
-    expect(screen.getByText("Tidy the picker")).toBeInTheDocument();
+    expect(
+      document.querySelector(".row-link-button.is-issue-open"),
+    ).toBeInTheDocument();
     expect(screen.queryByText("GitHub answered 502.")).not.toBeInTheDocument();
     expect(document.querySelector(".sidebar-status-note")).toBeNull();
   });
@@ -662,97 +754,202 @@ describe("the ink every mark in a row rests at", () => {
 });
 
 /**
- * The depth an Agent row sits at.
+ * A row's leading geometry, and the connector that says whose Agent a row is.
  *
- * The same reason as above: the indent is a custom property in a stylesheet,
- * and jsdom resolves neither `calc` nor a custom property, so what can be
- * asserted is that there is one term and that both places that need it read
- * that term rather than a number of their own.
+ * The arrangement is one thing and it is stated once, in `tokens.css`:
+ *
+ *     [ icon ][ the Workspace's words … ]
+ *     [ icon ][ connector ][ the Agent's words … ]
+ *        |      |
+ *        |     vertical, then the elbow turning right
+ *       one column, at one x, on every row
+ *
+ * Every row leads with the same column and the same x — the folder on a
+ * Workspace, the status mark on an Agent, the terminal on Scratch — so the
+ * statuses are a column to run an eye down and the rail is these rows with the
+ * connector and the words taken off. What is left to say which Workspace an
+ * Agent belongs to is the connector, and that is the whole of what it is for.
+ *
+ * jsdom resolves neither `calc` nor a custom property, so the numbers are
+ * resolved from the tokens themselves and the expressions are checked to be
+ * written in those terms — which is what keeps the two halves of this from
+ * drifting: a stylesheet that stopped reading the token would fail the second
+ * half, and a token whose value moved would fail the first.
  */
-describe("how far an Agent row is indented under its Workspace", () => {
+describe("a row's leading columns, and the connector between them", () => {
   const shell = readFileSync("src/shell/styles/shell.css", "utf8");
+  const tokens = readFileSync("src/shell/styles/tokens.css", "utf8");
+  const reorder = readFileSync("src/shell/styles/reorder.css", "utf8");
 
-  it("is one term, zero for every row that is not an Agent", () => {
-    expect(shell).toContain("  --row-agent-inset: 0px;");
+  /** One `--name: 12px;` out of the stylesheet, as a number. */
+  function pixels(source: string, name: string): number {
+    const match = new RegExp(`${name}: (\\d+)px;`, "u").exec(source);
+    if (!match?.[1]) throw new Error(`${name} is not a plain px value`);
+    return Number(match[1]);
+  }
+
+  const gap = pixels(tokens, "--space-2");
+  /** `--sidebar-tree-gap`, and the step the vertical stands past the icon. */
+  const step = pixels(tokens, "--space-1");
+
+  /**
+   * Where everything on a row lands, at one density — from the density's own
+   * numbers, through the arrangement the stylesheets are written in.
+   */
+  function geometry(density: "compact" | "comfortable") {
+    const block = tokens.slice(
+      tokens.indexOf(`[data-sidebar-density="${density}"]`),
+    );
+    const glyph = pixels(block, "--sidebar-glyph-width");
+    const ink = pixels(block, "--sidebar-glyph-ink");
+    // `--sidebar-tree-width: var(--sidebar-glyph-width)` — the connector's
+    // column is as wide as the icon column beside it.
+    const tree = glyph;
+    return {
+      /** The one icon column, on every row, and the mark centred in it. */
+      icon: { from: 0, to: glyph, centre: glyph / 2 },
+      mark: { from: (glyph - ink) / 2, to: (glyph + ink) / 2 },
+      /** The Workspace's own words: after the icon column, one gap. */
+      workspaceText: glyph + gap,
+      /** `--sidebar-tree-line`: where the vertical stands. */
+      vertical: glyph + step,
+      /** Where the elbow's horizontal run stops, one gap short of the words. */
+      elbowEnd: glyph + tree - step,
+      /** `--sidebar-agent-text-inset`: after the connector column. */
+      agentText: glyph + tree,
+    };
+  }
+
+  it("puts every row's mark in one column, at one x", () => {
+    // The fact the whole arrangement rests on. There is no leading gutter in
+    // front of it any more — that was two columns saying one thing — so an
+    // Agent's status and its Workspace's folder are at the same x, and the
+    // collapse to the rail moves neither.
+    for (const density of ["compact", "comfortable"] as const) {
+      expect(geometry(density).icon.from).toBe(0);
+    }
+    expect(geometry("compact").icon.to).toBe(16);
+    expect(geometry("comfortable").icon.to).toBe(18);
+  });
+
+  it("stands the vertical clear of the mark in that column", () => {
+    // The one collision at this end of the row, and the reason the vertical is
+    // not down the icon column's centre the way a file tree draws it: that
+    // centre now has an Agent's status mark in it, which is the one thing this
+    // pane exists to show. So the line starts where the ink stops.
+    for (const density of ["compact", "comfortable"] as const) {
+      const at = geometry(density);
+      expect(at.vertical).toBeGreaterThan(at.mark.to);
+      expect(at.vertical).toBeGreaterThan(at.icon.centre);
+    }
+    expect(geometry("compact").vertical).toBe(20);
+    expect(geometry("comfortable").vertical).toBe(22);
+  });
+
+  it("turns the elbow into the words, stopping a gap short of them", () => {
+    for (const density of ["compact", "comfortable"] as const) {
+      const at = geometry(density);
+      expect(at.elbowEnd).toBeGreaterThan(at.vertical);
+      expect(at.agentText - at.elbowEnd).toBe(step);
+    }
+    expect(geometry("compact").elbowEnd).toBe(28);
+    expect(geometry("comfortable").elbowEnd).toBe(32);
+  });
+
+  it("starts an Agent's words one connector column in from its Workspace's", () => {
+    for (const density of ["compact", "comfortable"] as const) {
+      const at = geometry(density);
+      expect(at.agentText).toBeGreaterThan(at.workspaceText);
+    }
+    expect(geometry("compact").workspaceText).toBe(24);
+    expect(geometry("compact").agentText).toBe(32);
+    expect(geometry("comfortable").workspaceText).toBe(26);
+    expect(geometry("comfortable").agentText).toBe(36);
+  });
+
+  it("is one arrangement, declared once", () => {
+    expect(tokens).toContain(
+      "--sidebar-tree-width: var(--sidebar-glyph-width);",
+    );
+    expect(tokens).toContain(
+      "--sidebar-tree-line: calc(var(--sidebar-glyph-width) + var(--space-1));",
+    );
+    expect(tokens).toContain("--sidebar-tree-gap: var(--space-1);");
+    // On `.app-shell`, where the glyph column they are written in terms of is
+    // also declared — and measured in a real browser to be sure of it. A custom
+    // property resolves its own `var()`s where it is *declared*, so the same
+    // expression at `:root`, above every density, is invalid and inherits down
+    // as nothing at all: the connector silently stood at zero and an Agent's
+    // words started against the icon. There is no way to catch that here, in an
+    // engine that resolves neither — only to keep the declarations where the
+    // terms are.
+    const at = tokens.indexOf("--sidebar-tree-width");
+    expect(tokens.lastIndexOf(".app-shell {", at)).toBeGreaterThan(
+      tokens.lastIndexOf(":root {", at),
+    );
+    // The gutter that used to lead every row is gone, along with the term that
+    // sized it and the depth that was written against it.
+    expect(tokens).not.toContain("--sidebar-rail-width");
+    expect(tokens).not.toContain("--sidebar-agent-indent");
+    expect(shell).not.toContain(".row-rail");
+    expect(shell).not.toContain("--row-agent-inset");
+  });
+
+  /**
+   * The bent guide: a vertical through the run, and an elbow into each row —
+   * `├` for every Agent but the last, `└` for the last, which is the one thing
+   * that says where a Workspace's Agents stop.
+   */
+  it("draws the vertical, the elbow, and a stem that closes on the last row", () => {
     expect(shell).toContain(
-      ".agent-row {\n  --row-agent-inset: calc(var(--sidebar-glyph-width) + var(--space-2));\n}",
+      '.agent-row::before {\n  position: absolute;\n  top: 0;\n  bottom: 0;\n  left: var(--sidebar-tree-line);\n  width: 1px;\n  background: var(--line);\n  content: "";\n}',
+    );
+    // The elbow meets the mark it points at off one term — every row centres
+    // its first line at `--row-height / 2`, whatever else it has to say — so
+    // the stem that closes and the run that turns cannot disagree about where
+    // the row's middle is.
+    expect(shell).toContain(
+      ".agent-tree > li:last-child .agent-row::before {\n  bottom: auto;",
+    );
+    expect(shell).toContain("  height: calc(var(--row-height) / 2);");
+    expect(shell).toContain(
+      ".agent-row::after {\n  position: absolute;\n  top: calc(var(--row-height) / 2);\n  left: var(--sidebar-tree-line);",
     );
   });
 
-  it("is one glyph column, so the status mark lands under the Workspace's name", () => {
-    // Not a chosen number: the glyph column plus the gap after it is exactly
-    // the distance from a Workspace's glyph to a Workspace's label, which is
-    // the same distance `--row-text-inset` is built from.
-    expect(shell).toContain(
-      "  --row-text-inset: calc(\n    var(--sidebar-rail-width) + var(--row-agent-inset) +\n      var(--sidebar-glyph-width) + var(--space-2)\n  );",
-    );
-  });
-
-  it("draws the stem down the Workspace's own glyph column", () => {
-    // The indent says an Agent is inside something; the stem says what, and how
-    // many rows are. It is a `::before` on the row rather than an element, so
-    // the tree the keyboard and the accessibility tree walk is unchanged — and
-    // its x is the same two terms the indent is measured from, so the line and
-    // the depth cannot come to disagree.
-    expect(shell).toContain(
-      "  --row-stem-x: calc(\n    var(--sidebar-rail-width) + var(--sidebar-glyph-width) / 2\n  );",
-    );
-    expect(shell).toContain(
-      '.agent-row::before {\n  position: absolute;\n  top: 0;\n  bottom: 0;\n  left: var(--row-stem-x);\n  width: 1px;\n  background: var(--row-glyph-ink);\n  content: "";\n}',
-    );
-    // At rest, on hover and on the selected row alike: the hierarchy is not
-    // something to point at, and a guide that lit up would be the brightest
-    // thing in a Sidebar whose whole design is that only a status has colour.
+  it("is the Sidebar's hairline, and never lights up", () => {
+    // `--line`, the same ink as the rule under the section heading, because
+    // that is what it is. The hierarchy is not a thing you can point at.
     expect(shell).not.toContain(".agent-row:hover::before");
-    expect(shell).not.toContain(".agent-row:hover::after");
     expect(shell).not.toContain(".agent-row.is-selected::before");
-    expect(shell).not.toContain(".agent-row.is-selected::after");
   });
 
-  it("turns the stem into each Agent's status mark", () => {
-    // `├─`. Two edges rather than an offset and a width: the near edge is the
-    // stem's own x, so the corner cannot come apart, and the far edge is the
-    // mark's, so the gap before the mark is `--space-1` and not a subtraction
-    // that has to come out right.
+  it("moves the row, its connector and its drop line together", () => {
+    // The row's own inset, the connector beside it, and the drop line the
+    // reorder draws all start from the same terms, so none of them can drift.
     expect(shell).toContain(
-      "  --row-mark-x: calc(var(--sidebar-rail-width) + var(--row-agent-inset));",
+      ".agent-row .sidebar-context-button {\n  /* The button starts where the icon column ends, so what it clears is the\n     connector column and nothing else — `--sidebar-agent-text-inset` is the\n     same distance counted from the row's leading edge instead. */\n  padding-left: var(--sidebar-tree-width);\n}",
     );
-    expect(shell).toContain(
-      '.agent-row::after {\n  position: absolute;\n  top: var(--row-branch-y);\n  right: calc(100% - var(--row-mark-x) + var(--space-1));\n  left: var(--row-stem-x);\n  height: 1px;\n  background: var(--row-glyph-ink);\n  content: "";\n}',
-    );
+    expect(reorder).toContain("  left: var(--sidebar-text-inset);");
+    expect(reorder).toContain("  left: var(--sidebar-agent-text-inset);");
   });
 
-  it("meets the mark where the mark is, whatever else the row has to say", () => {
-    // A row's first line carries the floor, so its mark centres at
-    // `--row-height / 2` whether the Agent has a second line under it or not;
-    // the mark then takes the optical drop every leading glyph takes, so the
-    // branch takes it too. One term, read by the branch and by the stem the
-    // last Agent stops.
+  /**
+   * The collapse is a subtraction and nothing else: the connector and the words
+   * come off, and the icon column does not move within its row. The rail is
+   * then centred by the pane rather than by each row, which is what stopped the
+   * marks stepping from side to side down the column.
+   */
+  it("takes the connector and the words off, and moves nothing", () => {
     expect(shell).toContain(
-      "  min-height: calc(var(--row-height) - 2 * var(--row-pad-block));",
+      '.sidebar[data-collapsed="true"] .agent-row::before,\n.sidebar[data-collapsed="true"] .agent-row::after {\n  content: none;\n}',
     );
     expect(shell).toContain(
-      "  --row-branch-y: calc(\n    var(--row-height) / 2 + var(--sidebar-glyph-optical-shift)\n  );",
+      '.sidebar[data-collapsed="true"] .sidebar-scroll-region {\n  padding-inline: calc(\n    (var(--sidebar-rail-collapsed-width) - var(--sidebar-glyph-width)) / 2\n  );\n}',
     );
-  });
-
-  it("closes the stem under the last Agent of a Workspace", () => {
-    // `└─`, and nothing running on below it. Which Agent is last is a fact
-    // about the list, and the list is in the markup: a Workspace's Agents are
-    // the whole of its own `.agent-tree`, so `li:last-child` is exactly "the
-    // last Agent of this Workspace" — whether another Workspace follows, or
-    // the section ends. No `:has()`, and no class to keep in step with it.
-    expect(shell).toContain(
-      ".agent-tree > li:last-child .agent-row::before {\n  bottom: calc(100% - var(--row-branch-y));\n}",
+    // Nothing re-centres a row, which is what used to move the icon.
+    expect(shell).not.toContain(
+      '.sidebar[data-collapsed="true"] .row-head {\n  justify-content: center;\n}',
     );
-  });
-
-  it("moves the row's two lines together", () => {
-    // The first line by the button's padding, the second by the inset it is
-    // already part of. One term in both places, so they cannot drift apart.
-    expect(shell).toContain(
-      ".agent-row .sidebar-context-button {\n  padding-left: var(--row-agent-inset);\n}",
-    );
-    expect(shell).toContain("padding-inline: var(--row-text-inset)");
   });
 });

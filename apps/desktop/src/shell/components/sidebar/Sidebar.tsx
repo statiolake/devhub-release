@@ -13,37 +13,40 @@ import {
   type AgentSnapshot,
   type AppIntent,
   type AppSnapshot,
-  type WorkspaceLocationWire,
   type WorkspaceSnapshot,
 } from "../../../ipc/appShell";
 import { clampSidebarWidth } from "../../../ipc/appShell";
 import { SCRATCH_NAME } from "../../../ipc/windowTitles";
 import type { WorkspaceRepositoryWire } from "../../../ipc/contract";
 import { closingDeletesWorktree } from "../../../model/worktrees";
-import { useSidebar } from "../../sidebar/SidebarContext";
+import { useSidebar, useSidebarDispatch } from "../../sidebar/SidebarContext";
 import { devhub } from "../../sidebar/client";
 import { isImeComposing } from "../../accessibility/ime";
-import { Glyph, type GlyphName } from "./icons";
+import { Glyph } from "./icons";
 import { RowTooltip } from "./RowTooltip";
 import { RowMenu, type RowMenuItem } from "./RowMenu";
-import { StatusMark } from "./StatusMark";
+import { StatusMark, unreadShows } from "./StatusMark";
 import { mergeExitingRows, useClosingExit } from "./closingExit";
 import { moveIntent, sourceOfTreeItem } from "./reorder";
 import { useReorder, type Reorder } from "./useReorder";
 import {
   agentNote,
-  agentRowDescription,
+  agentRowFacts,
+  agentTooltipFacts,
   issueLabel,
   issueMark,
   pullRequestLabel,
   pullRequestMark,
+  tooltipLines,
+  describe,
+  pullRequestGlyphName,
   unavailableText,
-  workspaceRowDescription,
+  workspaceGlyphName,
+  workspaceRowFacts,
 } from "./rowDescription";
 
 export interface SidebarProps {
   readonly snapshot: AppSnapshot;
-  readonly onDispatch: (intent: AppIntent) => void;
 }
 
 function treeContextButtons(tree: HTMLElement): HTMLButtonElement[] {
@@ -63,11 +66,59 @@ function setTreeTabStop(
   }
 }
 
+/**
+ * Selecting a row, and where the keyboard goes once it is selected.
+ *
+ * The selection is the same intent whoever raised it. What differs is what was
+ * *meant* by it, and there are only two meanings:
+ *
+ * **A pointer selection means "take me there."** Somebody clicked a row —
+ * expanded or on the rail — and what they want next is the thing they clicked:
+ * the editor with its last-typed-into view, or the Agent's terminal. Leaving
+ * the keys in a column they reached with the mouse means the next thing they
+ * type goes to the arrow-key walk.
+ *
+ * **A keyboard selection means "and stay here."** Somebody is standing in the
+ * Sidebar after `Cmd+Q S` and walking it with the arrows; Return there chooses
+ * a row without leaving the list, and the next ↓ has to still be a ↓. Escape
+ * is the way out, and it is the same request this makes.
+ *
+ * Which one it was is on the event and nowhere else: a click raised by a
+ * pointer carries a `detail` of at least one, and a click raised by activating
+ * a focused button from the keyboard carries zero. So this is read off the
+ * activation rather than kept as a flag some other handler has to set and some
+ * other handler has to clear — there is no second path to the same selection,
+ * and nothing to time out.
+ *
+ * Where the keyboard actually lands is not decided here and cannot be: the
+ * surface is usually a native `WebContentsView` this document cannot focus.
+ * `focusSurface` is a request to main, which clears the one fact that says
+ * "the person asked for the Sidebar" and then asks `keyboardChild` again — the
+ * same door Escape uses, so the two can never come to disagree. It is sent
+ * *after* the selection has been applied, because the child the keys belong to
+ * is a function of the selection: asked any earlier it would answer with the
+ * row that was selected a moment ago.
+ */
+function useSelectRow(): (
+  event: { readonly detail: number },
+  intent: AppIntent,
+) => void {
+  const { dispatch } = useSidebar();
+  return useCallback(
+    (event: { readonly detail: number }, intent: AppIntent) => {
+      const byPointer = event.detail > 0;
+      void dispatch(intent).then(() => {
+        if (byPointer) void devhub().focusSurface();
+      });
+    },
+    [dispatch],
+  );
+}
+
 function WorkspaceRow({
   workspace,
   repository,
   snapshot,
-  onDispatch,
   agentProfiles,
   agentProfilesAvailability,
   onCreateAgent,
@@ -80,7 +131,6 @@ function WorkspaceRow({
   /** What it is working on, as of the last look. Absent until the first one. */
   readonly repository: WorkspaceRepositoryWire | undefined;
   readonly snapshot: AppSnapshot;
-  readonly onDispatch: (intent: AppIntent) => void;
   readonly agentProfiles: readonly AgentProfile[];
   readonly agentProfilesAvailability: AgentProfilesAvailabilityWire;
   readonly onCreateAgent: (workspaceId: string) => void;
@@ -109,10 +159,8 @@ function WorkspaceRow({
       ? snapshot.selection.context.agentId
       : undefined;
 
-  const dispatch = useCallback(
-    (intent: AppIntent) => onDispatch(intent),
-    [onDispatch],
-  );
+  const dispatch = useSidebarDispatch();
+  const selectRow = useSelectRow();
 
   // A Workspace on its way out takes no instructions. This is the view half
   // of a fact the model already enforces — a close that is running refuses the
@@ -132,7 +180,13 @@ function WorkspaceRow({
   // What this row says, for whoever is not reading the row: the screen reader
   // and, in the rail, the pointer. One composition (`rowDescription`), so the
   // two cannot come to say different things.
-  const description = workspaceRowDescription(workspace, repository);
+  // What this row says, for whoever is not reading the row. One list of facts
+  // (`rowDescription`) rendered twice: as the sentence a screen reader hears,
+  // and as the lines the tooltip page draws behind the row's own marks. Two
+  // compositions of the same facts is how a row comes to name its Issue to one
+  // reader and not the other, with neither able to tell.
+  const facts = workspaceRowFacts(workspace, repository);
+  const description = describe(facts);
   const collapsed = snapshot.sidebar.collapsed;
 
   return (
@@ -155,23 +209,19 @@ function WorkspaceRow({
         data-state={workspace.state.kind}
       >
         <div className="row-head">
-          <span className="row-rail" aria-hidden="true" />
-          {/* Outside the row's own button, because when there is a GitHub page
-              for this workspace the mark is the link to it, and a button
-              cannot go inside a button. It keeps the glyph column either way:
-              a folder and a repository start at the same pixel.
-
-              In the rail it is inside the button instead, because in the rail
-              the glyph *is* the entry: the label it sits beside is off, so a
-              mark that opened GitHub would be the only thing left to click and
-              the row could not be selected with a pointer at all. The rule is
-              one sentence — in the rail, the whole entry is the select control
-              — and it is said by rendering the glyph as part of that control
-              rather than by catching the link's click and refusing it. */}
+          {/* Which kind of Workspace this is, in the one column every row's
+              mark is in — and, when there is a repository behind it, the way
+              to that repository's page. The row's link used to be a second
+              `repository` mark in the trailing group, which was a drawing of
+              the thing this drawing already is. The rail draws the same mark
+              from the same function, inside the select button and never as a
+              link, which is what makes the rail the row with its words taken
+              off. */}
           {collapsed ? null : (
             <WorkspaceGlyph
-              location={workspace.location}
+              workspace={workspace}
               repository={repository}
+              description={description}
             />
           )}
           <button
@@ -193,27 +243,51 @@ function WorkspaceRow({
             // is what a sighted reader sees and this is the same statement
             // for everyone else.
             aria-label={description}
-            // The same sentence, for the rail. It used to be the path alone,
-            // which named the row and said nothing about the branch it is on
-            // or the Issue it is for — the two facts the expanded row spends
-            // its other two lines on, and the two a rail is hiding.
-            data-tooltip={description}
-            onClick={() =>
-              dispatch({
+            // The same facts, drawn. The expanded row shows two of them and
+            // the rail shows none, and this is where all of them are — which
+            // is why it is the same list and not a shorter version of it.
+            data-tooltip-lines={JSON.stringify(tooltipLines(facts))}
+            onClick={(event) =>
+              selectRow(event, {
                 type: "select_context",
                 context: { kind: "workspace", workspaceId: workspace.id },
               })
             }
           >
+            {/* The rail's one mark, and the expanded row's none.
+
+                In the rail the glyph *is* the entry: the label beside it is
+                off, so a mark that opened GitHub would be the only thing left
+                to click and the row could not be selected with a pointer at
+                all. So the rail draws it here, inside the select button, where
+                it cannot be a link. In the expanded row it is a sibling — see
+                `WorkspaceGlyph` — because there it is the link and a button
+                cannot go inside a button. */}
             {collapsed ? (
               <span className="row-glyph" aria-hidden="true">
-                <Glyph
-                  name={workspaceGlyphName(workspace.location, repository)}
-                />
+                <Glyph name={workspaceGlyphName(workspace.location)} />
               </span>
             ) : null}
-            <span className="row-label">{workspace.label}</span>
+            {/* The name, then the branch, on one line that fades out under the
+                marks rather than ellipsising into them — see `.row-text`. */}
+            <span className="row-text">
+              <span className="row-label">{workspace.label}</span>
+              {repository?.branch === undefined ? null : (
+                <span className="row-branch">
+                  {repository.branch}
+                  {repository.unborn ? " · empty" : ""}
+                </span>
+              )}
+            </span>
           </button>
+          {/* The trailing group: what this row is, as marks, each one its own
+              hover. Nothing here is words — the numbers and the titles are in
+              the tooltip, where there is room for all of them at once. */}
+          {/* Not drawn in the rail at all, rather than drawn and hidden: the
+              rail's rule is that the whole entry is the select control, and a
+              link that is merely invisible is still a link the pointer can
+              find. */}
+          {collapsed ? null : <WorkspaceMarks repository={repository} />}
           {/* The links trail the label rather than leading it, which is the one
             place this differs from the sketch: they are buttons, a button
             cannot go inside the row's own button, and putting them before it
@@ -283,136 +357,6 @@ function WorkspaceRow({
             </button>
           )}
         </div>
-        {/* Line two: the branch, and nothing else on it.
-            
-            It is alone because it is long, it ends in the part that identifies
-            it, and it is the fact that changes under you — sharing a line it
-            got whatever the neighbours left over, and what survived was
-            `feature/128-tidy-the…`, the half that says nothing. */}
-        {workspace.location.kind === "ssh" || repository?.branch ? (
-          <div className="row-line row-line-secondary">
-            {/* The machine first, and only when it is not this one: it is the
-                one long fact that identifies the row and is not its name, and
-                somebody with the same folder checked out on three machines is
-                reading the row for exactly this. It used to be *instead* of
-                the branch, because git was never asked about a remote folder;
-                git runs on the folder's own machine now, so the branch is
-                there too and the row says both. */}
-            {workspace.location.kind === "ssh" && (
-              <span
-                className="row-branch"
-                data-tooltip={`${workspace.location.host}:${workspace.root}`}
-              >
-                {workspace.location.host}
-              </span>
-            )}
-            {workspace.location.kind === "ssh" && repository?.branch && (
-              <span aria-hidden="true" className="row-secondary-separator">
-                ·
-              </span>
-            )}
-            {repository?.branch && (
-              <span
-                className="row-branch"
-                // A branch with no commit under it is not the same fact as a
-                // branch, and drawn as one it reads as an ordinary checkout
-                // somebody can cut a worktree from. The name is still what the
-                // tooltip says, because the name is still true.
-                data-tooltip={
-                  repository.unborn
-                    ? `${repository.branch} — no commits yet`
-                    : repository.branch
-                }
-              >
-                {repository.branch}
-                {repository.unborn ? " · empty" : ""}
-              </span>
-            )}
-          </div>
-        ) : null}
-        {/* Line three: what this branch is working on — the Issue, the pull
-            request out from it, and what the work is called.
-
-            It is drawn only when there is one of those to draw. It used to
-            appear for the repository link alone, which meant every workspace
-            in a GitHub repository spent a third of its height on a single icon
-            that said the same thing for all of them; that link is the row's
-            first mark now, and this line is back to being about the work.
-
-            The marks lead the line rather than trailing the name, which is the
-            one place this differs from the row above: they are about the same
-            subject as the words beside them, so they read as a sentence
-            starting with its icons. Nothing here is on the name's line any
-            more, which is what stopped four buttons from deciding how much of
-            a branch name a person got to see. */}
-        {/* One line for every row, wherever the folder is. This used to be
-            replaced on a remote row by the sentence saying DevHub could not
-            read anything over there; it can now — git, the HEAD watcher and
-            the Issue lookup all go through the folder's own machine — so the
-            row draws what it found. What is still missing on a remote row is
-            Agents and terminals, and that sentence stays where it is about
-            something: on the New Agent button that is disabled by it. */}
-        {(repository?.issue ??
-        repository?.pullRequest ??
-        repository?.pending ??
-        repository?.unavailable) ? (
-          <div className="row-line row-line-links">
-            <RepositoryLinks repository={repository} />
-            {/* The Issue's title if there is an Issue, and the pull request's
-                if there is not. One line of words, whichever of the two is
-                carrying the meaning: a workspace with both is working on the
-                Issue and delivering it through the pull request, and the
-                Issue is the half that says what the work is. */}
-            {(repository?.issue?.title ?? repository?.pullRequest?.title) ? (
-              <span
-                className="row-issue"
-                data-tooltip={
-                  repository.issue?.title ?? repository.pullRequest?.title
-                }
-              >
-                {repository.issue?.title ?? repository.pullRequest?.title}
-              </span>
-            ) : null}
-            {/* Asking. The branch is read every couple of seconds and GitHub
-                once a minute, so a branch just switched to is on screen well
-                before what it is about — and without this the gap looks
-                exactly like a branch that is about no Issue. */}
-            {repository?.pending ? (
-              <>
-                <span className="row-issue-number">
-                  {`#${String(repository.pending.number)}`}
-                </span>
-                <span
-                  className="mac-spinner row-issue-spinner"
-                  role="status"
-                  aria-label={`Reading Issue #${String(repository.pending.number)}`}
-                />
-              </>
-            ) : null}
-            {/* The row cannot say what it is working on, and this is why.
-                Without it the row looked exactly like a branch that is about
-                no Issue, while the reason sat at the foot of the Sidebar
-                attached to nothing — so "it just does not link" had no answer
-                on screen. The number says which Issue when the branch got far
-                enough to name one; the failures upstream of that — git that
-                would not run, a remote that is not a GitHub repository — have
-                no number to show and lead with the reason instead. The whole
-                of it is in the tooltip either way, because a Sidebar this
-                narrow will always cut a sentence. */}
-            {repository?.unavailable ? (
-              <span
-                className="row-issue-unavailable"
-                data-tooltip={
-                  repository.unavailable.number === undefined
-                    ? repository.unavailable.reason
-                    : `Issue #${String(repository.unavailable.number)}: ${repository.unavailable.reason}`
-                }
-              >
-                {unavailableText(repository.unavailable)}
-              </span>
-            ) : null}
-          </div>
-        ) : null}
       </div>
       {workspace.agents.length > 0 && (
         <ul
@@ -445,15 +389,37 @@ function WorkspaceRow({
              * a column of those tells you nothing you did not already know
              * from having started them. What tells them apart is what each one
              * is doing, so that is what leads, at the size a row's own name is
-             * set in, and the name follows underneath it small and dimmed.
+             * set in.
              *
              * An Agent that has not said anything yet leads with its name
-             * instead. The leading line is never empty: a row whose only text
-             * was 11px dimmed would be a row you cannot read the name of.
+             * instead. The leading text is never empty: a row whose only words
+             * were 11px dimmed would be a row you cannot read the name of.
              */
             const leading = agent.activity ?? agent.displayName;
-            const agentDescription = agentRowDescription(agent);
-            const naming = agent.activity ? agent.displayName : undefined;
+            const agentFacts = agentRowFacts(agent, {
+              label: workspace.label,
+              icon: workspaceGlyphName(workspace.location),
+            });
+            const agentDescription = describe(agentFacts);
+            /**
+             * The Agent's own name, when the name is a name.
+             *
+             * `agentLabelFor` gives the only Claude under a Workspace the bare
+             * word "Claude", and two of them "Claude 1" and "Claude 2". The
+             * bare word is the *kind* of Agent and nothing else — it is on the
+             * row's status mark, it is what you chose when you started it, and
+             * a row that spent its remaining width repeating it was spending it
+             * on the one fact nobody was going to read. What is worth keeping
+             * is what tells two Agents apart: the ordinal, or the name somebody
+             * gave it. So the kind word is dropped and anything else is kept.
+             */
+            const profileName = agentProfiles.find(
+              (profile) => profile.id === agent.profileId,
+            )?.displayName;
+            const naming =
+              agent.activity && agent.displayName !== profileName
+                ? agent.displayName
+                : undefined;
             return (
               <li
                 key={agent.id}
@@ -468,7 +434,7 @@ function WorkspaceRow({
                 aria-selected={agentSelected}
               >
                 <div
-                  className={`sidebar-row agent-row${agentSelected ? " is-selected" : ""}${agent.unread ? " is-unread" : ""}`}
+                  className={`sidebar-row agent-row${agentSelected ? " is-selected" : ""}${unreadShows(agent.status, agent.unread) ? " is-unread" : ""}`}
                   data-control-state={agent.controlState.kind}
                   onContextMenu={(event) => {
                     event.preventDefault();
@@ -478,30 +444,23 @@ function WorkspaceRow({
                     });
                   }}
                 >
-                  {/* The unread mark, in the same leading rail every row
-                      reserves — one column, at the leading edge, where Mail
-                      puts the same fact. It used to trail the row while the
-                      status glyph led it, which put two marks about one Agent
-                      at opposite ends of a row narrow enough that the two
-                      could not be read together.
-
-                      It is not a second status. It says the Agent asked for
-                      you and you have not been, which is a fact about the
-                      person and outlives whatever the Agent is doing now — an
-                      Agent can be idle and unread, and that is exactly the
-                      case one mark would lose.
-
-                      Its colour is the reason it is there: the status the
-                      Agent went into while nobody was watching. A finish and a
-                      question are not the same errand, and a dot that is
-                      always blue would say they were. */}
                   <div className="row-head">
-                    <span className="row-rail" aria-hidden="true">
-                      {agent.unread ? (
-                        <span
-                          className={`row-unread row-unread-${agent.unread}`}
-                        />
-                      ) : null}
+                    {/* The icon column, and what an Agent puts in it: its one
+                        status mark — the unread dot included, see
+                        `unreadShows` in `StatusMark.tsx`.
+
+                        It is the same column, at the same x, that a Workspace
+                        draws its folder in and Scratch draws its terminal in.
+                        Nothing is in front of it and the depth is behind it,
+                        in the connector, so every status in the list is at one
+                        x whatever row it is on — which is what makes them a
+                        column a person can run an eye down, and what lets the
+                        rail be these rows with the connector and the words
+                        taken off. The button's hit area covers the whole row
+                        (`.sidebar-context-button::after`), so the mark is
+                        still part of what selects the row. */}
+                    <span className="row-glyph">
+                      <StatusMark status={agent.status} unread={agent.unread} />
                     </span>
                     <button
                       className="sidebar-context-button"
@@ -510,12 +469,15 @@ function WorkspaceRow({
                       tabIndex={agentSelected ? 0 : -1}
                       aria-current={agentSelected ? "page" : undefined}
                       aria-label={agentDescription}
-                      // The same sentence, for the rail — where the words are
-                      // off and the pointer is the only way to ask which Agent
-                      // this is. It is the accessible name and not a shorter
-                      // version of it: a rail is the sighted reader's turn at
-                      // being told rather than shown.
-                      data-tooltip={agentDescription}
+                      // The one fact, for the rail — where the words are off
+                      // and the pointer is the only way to ask which Agent
+                      // this is. Not the accessible name: a reader has no mark
+                      // to look at and is told the status in words, and a
+                      // person looking at the box can see the mark and the row
+                      // it belongs to. See `agentTooltipFacts`.
+                      data-tooltip-lines={JSON.stringify(
+                        tooltipLines(agentTooltipFacts(agent)),
+                      )}
                       disabled={agent.controlState.kind === "stopping"}
                       // Command-click opens the Agent beside its workbench; a
                       // plain click gives it the whole content area. The same
@@ -523,7 +485,7 @@ function WorkspaceRow({
                       // it is the same choice, and it is stated in the intent
                       // rather than applied afterwards.
                       onClick={(event) =>
-                        dispatch({
+                        selectRow(event, {
                           type: "select_context",
                           context: { kind: "agent", agentId: agent.id },
                           split: event.metaKey,
@@ -534,11 +496,16 @@ function WorkspaceRow({
                       // to be guessed is worse than one that is not there.
                       onDoubleClick={() => onRenameAgent(agent)}
                     >
-                      {/* The leading glyph *is* the status. There is no second
-                        mark trailing the row saying the same thing in a
-                        smaller size. */}
-                      <StatusMark status={agent.status} />
-                      <span className="row-label">{leading}</span>
+                      {/* What it is doing, then which Agent it is, then why it
+                          may not be doing it — one line, fading out under the
+                          row's own controls. */}
+                      <span className="row-text">
+                        <span className="row-label">{leading}</span>
+                        {naming ? (
+                          <span className="row-name">{naming}</span>
+                        ) : null}
+                        {note ? <span className="row-note">{note}</span> : null}
+                      </span>
                     </button>
                     {agent.controlState.kind === "stopping" ? null : (
                       <button
@@ -558,17 +525,6 @@ function WorkspaceRow({
                       </button>
                     )}
                   </div>
-                  {/* The Agent's own name, and why it may not be doing what its
-                      status says. The same second line a Workspace row has, and
-                      it runs the full width for the same reason. */}
-                  {(naming ?? note) ? (
-                    <div className="row-line row-line-secondary">
-                      {naming ? (
-                        <span className="row-name">{naming}</span>
-                      ) : null}
-                      {note ? <span className="row-note">{note}</span> : null}
-                    </div>
-                  ) : null}
                 </div>
               </li>
             );
@@ -580,145 +536,109 @@ function WorkspaceRow({
 }
 
 /**
- * What a Workspace row begins with, and where clicking it goes.
+ * A Workspace's folder glyph, and — when there is a repository behind it — the
+ * row's one way out to GitHub.
  *
- * Three marks, and which one a row starts with is how a person tells the three
- * kinds of Workspace apart at a glance: a plain folder, a repository, and a
- * worktree of one. They are three silhouettes rather than one silhouette with
- * a badge, because this column is scanned rather than read — see `icons.tsx`,
- * where they are drawn together for exactly that reason.
+ * There were two marks saying this. The folder said *this is a checkout*, in
+ * the leading column; a `repository` mark in the trailing group said *and here
+ * is its page*, in a second silhouette a person had to learn in order to press
+ * it. They are one question — show me this on GitHub — asked about the one
+ * thing the folder already stands for, so the folder answers it.
  *
- * When there is a GitHub page for it, the mark *is* the link to it. It used to
- * be a fourth button down on the third line, which meant a row with no Issue
- * spent a whole line on a single icon — and it is the same question either
- * way: *show me this on GitHub*. So the row's first mark answers it, and the
- * third line is left for what the row is working on.
+ * A worktree leads to the same page, because that is the page it has: a
+ * worktree is not a separate thing on GitHub. Which checkout it is is a line in
+ * the tooltip, behind the `worktree` mark, where it is a fact rather than a
+ * shape to tell apart at thirteen pixels.
  *
- * A worktree keeps its own silhouette here and still links to the repository's
- * page, because that is the page it has: a worktree is not a separate thing on
- * GitHub, and a mark that led somewhere else would be inventing one.
+ * With no repository it is a `span`: inert, unfocusable, and with no hover of
+ * its own. Not a disabled button — a button that is never pressable is a
+ * control that has to explain itself, and there is nothing here to explain. The
+ * row is still selected by clicking it, because the select button's hit area
+ * covers the whole row underneath.
+ *
+ * It says the row and then what it does. The accessible name is the row's own
+ * description — the same sentence the select button carries, so the link is not
+ * a second, shorter account of which Workspace this is — with the action after
+ * it.
  */
 function WorkspaceGlyph({
-  location,
+  workspace,
   repository,
+  description,
 }: {
-  readonly location: WorkspaceLocationWire;
+  readonly workspace: WorkspaceSnapshot;
   readonly repository: WorkspaceRepositoryWire | undefined;
+  /** What this row is, in the words its select button uses. */
+  readonly description: string;
 }) {
   const { openExternalUrl } = useSidebar();
-  const name = workspaceGlyphName(location, repository);
+  const glyph = <Glyph name={workspaceGlyphName(workspace.location)} />;
   const url = repository?.repositoryUrl;
   if (url === undefined) {
     return (
       <span className="row-glyph" aria-hidden="true">
-        <Glyph name={name} />
+        {glyph}
       </span>
     );
   }
-  const page = url.replace("https://github.com/", "");
   return (
     <button
       className="row-glyph row-glyph-button"
       type="button"
-      aria-label={`Open ${page} on GitHub`}
-      data-tooltip={`Open ${page} on GitHub`}
+      aria-label={`${description}, open on GitHub`}
+      data-tooltip={`Open ${url.replace(/^https:\/\//, "")} on GitHub`}
       onClick={() => {
         openExternalUrl(url);
       }}
     >
-      <Glyph name={name} />
+      {glyph}
     </button>
   );
 }
 
 /**
- * Which of the four silhouettes a Workspace wears.
+ * What a Workspace row ends with: marks, and only marks.
  *
- * Its own function because the rail draws the same mark inside the row's
- * select button, where there is no link to hang it on.
+ * The row's words are its name and its branch, and they are the whole of what
+ * it says in words. What is left is what the row is *for* and how it is going
+ * out — the Issue and the pull request — in the order a person asks about them.
+ *
+ * What this is a checkout of is not here. It is the folder glyph at the row's
+ * leading edge, which is the same drawing of the same thing and is the link to
+ * the repository's page (`WorkspaceGlyph`); a `repository` mark in this group
+ * was that question asked a second time, in a second silhouette. The machine is
+ * not here for the same reason — a Workspace on another machine wears the
+ * `remote` silhouette in that one column — and which machine it is, like which
+ * worktree this is, is a line in the tooltip behind its own mark.
+ *
+ * They are marks and not words because there is one line now and a line is
+ * about twenty characters wide. A number and a title beside them would be
+ * spending that line on what the tooltip says in full a moment later — and it
+ * is the tooltip that says it: each mark carries its own sentence, so hovering
+ * the Issue gives the Issue and hovering the row gives the row.
+ *
  */
-function workspaceGlyphName(
-  location: WorkspaceLocationWire,
-  repository: WorkspaceRepositoryWire | undefined,
-): GlyphName {
-  // `mainWorktree` is git's own answer to "which repository is this a checkout
-  // of", so its absence is the whole of what "not a repository" means here.
-  //
-  // Which *kind* of checkout is the two roots compared with each other, and
-  // never with the row's own path: a workspace opened at `repo/packages/app` is
-  // in the main worktree and is neither of them, and comparing it to
-  // `mainWorktree` answered "not the main worktree" — which is true, and is not
-  // the question. That is what drew a plain subdirectory as a worktree.
-  // A fourth silhouette, and it comes first: whether the folder is on this
-  // machine is the thing a person needs to know before anything else about
-  // the row, and it outranks whether git calls the checkout a repository or a
-  // worktree — a fact the row's branch line now carries for a remote folder
-  // too.
-  return location.kind === "ssh"
-    ? "remote"
-    : repository?.mainWorktree === undefined ||
-        repository.worktree === undefined
-      ? "folder"
-      : repository.worktree === repository.mainWorktree
-        ? "repository"
-        : "worktree";
-}
-
-/**
- * Which mark a pull request wears, by what became of it.
- *
- * Four states, four of GitHub's own drawings — there is no state here that has
- * to be told from another by colour, which is what lets the whole column go
- * grey at rest. See `icons.tsx`.
- */
-const PULL_REQUEST_GLYPH: Record<
-  NonNullable<WorkspaceRepositoryWire["pullRequest"]>["state"],
-  GlyphName
-> = {
-  open: "pullRequest",
-  draft: "pullRequestDraft",
-  closed: "pullRequestClosed",
-  merged: "pullRequestMerged",
-};
-
-/**
- * The Issue this workspace is for and the pull request out from its branch, as
- * marks that open GitHub.
- *
- * They are marks rather than words because the row already has words, and they
- * are GitHub's marks rather than DevHub's because what they say is GitHub's:
- * somebody who reads pull requests all day recognises these silhouettes
- * without being told. What each one says in full is in its label, for anyone
- * who cannot use a picture.
- *
- * The Issue leads, because the Issue is what the work is *for* and the pull
- * request is how it is being delivered. The number is in the label rather than
- * beside the mark: the line's words are the title, and a row that spent four
- * characters on `#128` before every title was spending them on the part a
- * person already knows.
- *
- * They are grey at rest and take GitHub's state colours under the pointer. The
- * state is never lost by that, because it is carried by the shape; what the
- * grey buys is a Sidebar in which the one coloured thing is an Agent that
- * wants something. `shell.css` carries the rule.
- */
-function RepositoryLinks({
+function WorkspaceMarks({
   repository,
 }: {
   readonly repository: WorkspaceRepositoryWire | undefined;
 }) {
   const { openExternalUrl } = useSidebar();
-  if (!repository) return null;
-  const issue = repository.issue;
-  const pullRequest = repository.pullRequest;
+  const issue = repository?.issue;
+  const pullRequest = repository?.pullRequest;
   return (
-    <>
+    <span className="row-marks">
       {issue ? (
         <button
           className={`row-link-button is-issue-${issue.state}`}
           type="button"
           aria-label={issueLabel(issue)}
-          data-tooltip={issueMark(issue)}
+          data-tooltip-lines={JSON.stringify([
+            {
+              icon: issue.state === "closed" ? "issueClosed" : "issueOpen",
+              text: issueMark(issue),
+            },
+          ])}
           onClick={() => {
             openExternalUrl(issue.url);
           }}
@@ -733,28 +653,60 @@ function RepositoryLinks({
           className={`row-link-button is-pr-${pullRequest.state}`}
           type="button"
           aria-label={pullRequestLabel(pullRequest)}
-          data-tooltip={pullRequestMark(pullRequest)}
+          data-tooltip-lines={JSON.stringify([
+            {
+              icon: pullRequestGlyphName(pullRequest.state),
+              text: pullRequestMark(pullRequest),
+            },
+          ])}
           onClick={() => {
             openExternalUrl(pullRequest.url);
           }}
         >
-          <Glyph name={PULL_REQUEST_GLYPH[pullRequest.state]} />
+          <Glyph name={pullRequestGlyphName(pullRequest.state)} />
         </button>
       ) : null}
-    </>
+      {/* Asking. The branch is read every couple of seconds and GitHub once a
+          minute, so a branch just switched to is on screen well before what it
+          is about — and without this the gap looks exactly like a branch that
+          is about no Issue. */}
+      {repository?.pending ? (
+        <span
+          className="mac-spinner row-issue-spinner"
+          role="status"
+          aria-label={`Reading Issue #${String(repository.pending.number)}`}
+          data-tooltip={`Reading #${String(repository.pending.number)}`}
+        />
+      ) : null}
+      {/* The row cannot say what it is working on, and this is why. It is a
+          mark rather than a sentence now, and it is still on the row rather
+          than only in the tooltip: a failure nobody can see without hovering
+          is a failure nobody sees. It wears the danger ink at rest — the one
+          thing in this group that is coloured before it is asked — because it
+          is the one thing here that is not simply context. */}
+      {repository?.unavailable ? (
+        <span
+          className="row-link-button row-mark-unavailable"
+          role="img"
+          aria-label={unavailableText(repository.unavailable)}
+          data-tooltip={unavailableText(repository.unavailable)}
+        >
+          <Glyph name="statusError" />
+        </span>
+      ) : null}
+    </span>
   );
 }
 
 function ScratchRow({
   snapshot,
-  onDispatch,
   rowRef,
 }: {
   readonly snapshot: AppSnapshot;
-  readonly onDispatch: (intent: AppIntent) => void;
   /** Where `Cmd+Q S` lands when Scratch is what is selected. */
   readonly rowRef: React.Ref<HTMLButtonElement>;
 }) {
+  const selectRow = useSelectRow();
   const selected = snapshot.selection.context.kind === "global";
   return (
     <button
@@ -764,20 +716,27 @@ function ScratchRow({
       aria-current={selected ? "page" : undefined}
       aria-label="Scratch terminal"
       data-tooltip={SCRATCH_NAME}
-      onClick={() =>
-        onDispatch({ type: "select_context", context: { kind: "global" } })
+      onClick={(event) =>
+        selectRow(event, {
+          type: "select_context",
+          context: { kind: "global" },
+        })
       }
     >
-      {/* Mirrors a Workspace row's first line so the rail, the glyph and the
-          label land on the same columns. It has no second line: there is
+      {/* Mirrors a Workspace row's first line so the glyph and the label land
+          on the same columns. It has no second line: there is
           nothing a Scratch terminal is working on. */}
       <span className="row-head">
-        <span className="row-rail" aria-hidden="true" />
         <span className="row-glyph" aria-hidden="true">
           <Glyph name="terminal" />
         </span>
         <span className="sidebar-context-button">
-          <span className="row-label">{SCRATCH_NAME}</span>
+          {/* In `.row-text` like every other row's words, because that is what
+              the rail takes off. A label outside it would be the one row whose
+              name survived the collapse. */}
+          <span className="row-text">
+            <span className="row-label">{SCRATCH_NAME}</span>
+          </span>
         </span>
       </span>
     </button>
@@ -879,9 +838,14 @@ function ClosingGhostRow({ label }: { label: string }) {
     <li className="sidebar-tree-item is-exiting" aria-hidden="true">
       <div className="sidebar-row workspace-row" data-state="closing">
         <div className="row-head">
-          <span className="row-rail" />
+          {/* Empty, and still here: the row is the picture of one that has just
+              stopped existing, so its name has to stay on the column the names
+              above and below it are on. */}
+          <span className="row-glyph" />
           <span className="sidebar-context-button">
-            <span className="row-label">{label}</span>
+            <span className="row-text">
+              <span className="row-label">{label}</span>
+            </span>
           </span>
         </div>
       </div>
@@ -889,7 +853,8 @@ function ClosingGhostRow({ label }: { label: string }) {
   );
 }
 
-export function Sidebar({ snapshot, onDispatch }: SidebarProps) {
+export function Sidebar({ snapshot }: SidebarProps) {
+  const dispatchIntent = useSidebarDispatch();
   const { dispatch, agentProfiles, repositoryStatus, closeWorkspace, retry } =
     useSidebar();
   const repositories = useMemo(
@@ -1112,7 +1077,7 @@ export function Sidebar({ snapshot, onDispatch }: SidebarProps) {
    * row can be in the air. Where it may land is `model/workspaceOrder.ts`'s
    * answer and not this component's — the same answer `Alt+↑` gets.
    */
-  const reorder = useReorder(snapshot, onDispatch);
+  const reorder = useReorder(snapshot);
 
   return (
     <aside
@@ -1143,11 +1108,7 @@ export function Sidebar({ snapshot, onDispatch }: SidebarProps) {
       {/* The Sidebar runs the full height of the window, so its own top strip
           is where the window buttons live and where the window is dragged. */}
       <div className="sidebar-scroll-region">
-        <ScratchRow
-          snapshot={snapshot}
-          onDispatch={onDispatch}
-          rowRef={scratchRowRef}
-        />
+        <ScratchRow snapshot={snapshot} rowRef={scratchRowRef} />
         <div className="sidebar-section-heading">
           <h2>Workspaces</h2>
           {/* The two ways to start work, kept together at the trailing edge:
@@ -1249,7 +1210,7 @@ export function Sidebar({ snapshot, onDispatch }: SidebarProps) {
                   // The roving tab stop is keyed to the row's id, and the row
                   // keeps its id wherever it lands, so the keyboard follows it
                   // without anything here having to put it back.
-                  if (intent) onDispatch(intent);
+                  if (intent) dispatchIntent(intent);
                   return;
                 }
                 focusItem(items[(index + delta + items.length) % items.length]);
@@ -1295,7 +1256,6 @@ export function Sidebar({ snapshot, onDispatch }: SidebarProps) {
                   workspace={entry.workspace}
                   repository={repositories.get(entry.workspace.id)}
                   snapshot={snapshot}
-                  onDispatch={onDispatch}
                   agentProfiles={agentProfiles.profiles}
                   agentProfilesAvailability={agentProfiles.availability}
                   onCreateAgent={openAgentPicker}
@@ -1335,7 +1295,7 @@ export function Sidebar({ snapshot, onDispatch }: SidebarProps) {
         <RowMenu
           at={agentMenu.at}
           label={`${agentMenu.agent.displayName} actions`}
-          items={agentMenuItems(agentMenu.agent, onDispatch, openRename)}
+          items={agentMenuItems(agentMenu.agent, dispatchIntent, openRename)}
           onDismiss={closeAgentMenu}
         />
       ) : null}
