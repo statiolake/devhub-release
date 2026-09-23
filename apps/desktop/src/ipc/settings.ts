@@ -163,6 +163,8 @@ export interface SettingsConfigWire {
 	readonly appearance: SettingsAppearanceWire;
 	readonly keybindings: SettingsKeybindingsWire;
 	readonly workspaceSources: readonly SettingsWorkspaceSourceWire[];
+	/** `[scratch]`: where Scratch is, `daily = "~/junk/YYYYMMDD"`. */
+	readonly scratch: { readonly daily: string };
 	readonly agentProfiles: readonly SettingsAgentProfileWire[];
 	readonly agentActions: readonly SettingsAgentActionWire[];
 }
@@ -316,6 +318,7 @@ export type SettingsDiagnosticCodeWire =
 	| "invalid_workspace_depth"
 	| "invalid_workspace_kind"
 	| "invalid_date_template"
+	| "invalid_scratch_daily"
 	| "ambiguous_date_token"
 	| "invalid_exclusion"
 	| "invalid_command"
@@ -401,6 +404,7 @@ export type SettingsScopeKeyWire =
 	| "appearance"
 	| "keybindings"
 	| "workspaceSources"
+	| "scratch"
 	| "agentProfiles"
 	| "agentActions";
 
