@@ -38,10 +38,33 @@ export type AgentControlStateWire =
 			readonly diagnostic: CloseDiagnosticWire;
 	  };
 export type AgentProfileKindWire = "codex" | "claude" | "cursor" | "custom";
+/**
+ * How an Agent is shown: its CLI's own screen in a terminal, or DevHub's
+ * conversation view. Mirrors `AgentPresentation`.
+ */
+export type AgentPresentationWire = "tui" | "gui";
+/**
+ * An Agent a Workspace opening should start once it is open: which profile,
+ * and how the person asked for it to be shown — the Option gesture in the
+ * profile question already spent, so this is the answer and not the default.
+ */
+export interface AgentLaunchWire {
+	readonly profileId: string;
+	readonly presentation: AgentPresentationWire;
+}
 export interface AgentProfileWire {
 	readonly displayName: string;
 	readonly id: string;
 	readonly kind: AgentProfileKindWire;
+	/** What a launch from this profile is, unless the launch says otherwise. */
+	readonly presentation: AgentPresentationWire;
+	/**
+	 * Every presentation this profile's kind can have, its default among them.
+	 *
+	 * Main's answer, so the picker offers the other one only where there is
+	 * another one, without a second copy of the rule about which kinds have it.
+	 */
+	readonly presentations: readonly AgentPresentationWire[];
 }
 export type AgentProfilesAvailabilityWire =
 	| "available"
@@ -97,7 +120,12 @@ export type AgentFailureWire =
 	| "tmux_command_timed_out"
 	| "tmux_session_conflict"
 	| "agent_profile_unavailable"
-	| "workspace_unavailable";
+	| "workspace_unavailable"
+	| "conversation_host_lost"
+	| "conversation_protocol_mismatch"
+	| "conversation_not_signed_in"
+	| "conversation_refused"
+	| "conversation_failed";
 
 export interface AgentFailureStateWire {
 	readonly code: AgentFailureWire;
@@ -119,6 +147,10 @@ export interface AgentWire {
 	readonly id: string;
 	readonly ordinal: number;
 	readonly profileId: string;
+	/** The kind of CLI the Agent runs: which of Continue in GUI / in terminal it has. */
+	readonly profileKind: AgentProfileKindWire;
+	/** Fixed when the Agent was launched. See `AgentPresentationWire`. */
+	readonly presentation: AgentPresentationWire;
 	readonly runtimeHealth: RuntimeHealthWire;
 	readonly status: AgentStatusWire;
 	/**
@@ -189,6 +221,16 @@ export type AppErrorCodeWire =
 	| "operation_pending"
 	| "persistence_degraded"
 	| "native_unavailable"
+	/**
+	 * `settings.toml` could not be used: it would not read, would not parse,
+	 * or said something DevHub refuses.
+	 *
+	 * Its own code because it is the cause of everything that needs settings
+	 * failing after it, and a person told only that "the native app shell is
+	 * unavailable" is told the consequence and not the file, the key or the
+	 * reason. The detail says all three.
+	 */
+	| "settings_refused"
 	| "editor_provider_missing"
 	| "editor_port_unavailable"
 	| "editor_unavailable"
@@ -202,8 +244,15 @@ export type AppErrorCodeWire =
 	| "agent_exited"
 	/** The Agent runtime is not answering, so no Agent can be started. */
 	| "agent_runtime_unavailable"
+	/** The profile cannot start this Agent the way it was asked to. */
+	| "agent_profile_unavailable"
 	/** The Agent Surface asked to attach and got no answer in time. */
 	| "agent_attach_timed_out"
+	/**
+	 * A GUI Agent's conversation cannot be carried on in a terminal yet: its CLI
+	 * has not named a session to resume.
+	 */
+	| "conversation_not_resumable"
 	/** A request DevHub accepted never reached an answer. */
 	| "operation_timed_out"
 	/**
@@ -275,6 +324,7 @@ export const APP_ERROR_SUMMARY: Readonly<Record<AppErrorCodeWire, string>> = {
 	// operating system's own words; this says what kind of thing broke.
 	persistence_degraded: "DevHub could not save its state file.",
 	native_unavailable: "The native app shell is unavailable.",
+	settings_refused: "DevHub could not use its settings file.",
 	editor_provider_missing: "Visual Studio Code was not found.",
 	editor_port_unavailable: "The editor's port is already in use.",
 	editor_unavailable: "The editor could not start.",
@@ -284,7 +334,10 @@ export const APP_ERROR_SUMMARY: Readonly<Record<AppErrorCodeWire, string>> = {
 	agent_not_connected: "The agent surface is not connected.",
 	agent_exited: "The agent has exited.",
 	agent_runtime_unavailable: "The agent runtime is unavailable.",
+	agent_profile_unavailable: "The agent could not start from this profile.",
 	agent_attach_timed_out: "The agent surface did not connect in time.",
+	conversation_not_resumable:
+		"This conversation cannot be continued in a terminal yet.",
 	git_fetch_failed: "The latest changes could not be fetched from the remote.",
 	workbench_settings_unreadable:
 		"The editor's settings file is not valid JSON.",
@@ -373,6 +426,14 @@ export interface AppErrorWire {
 	readonly runtimeVersion: string;
 	readonly summary: string;
 	readonly timestampMs: number;
+	/**
+	 * Main has already drawn this failure where its subject is — the Agent's
+	 * pane, the Workspace's row, the machine's condition, or the app notice —
+	 * and hands it to the request that was waiting only so that it is answered
+	 * in the same words. Whoever receives it reads it and does not raise it
+	 * again: that would be a second notice for one failure.
+	 */
+	readonly reported?: true;
 }
 export type AppIntentWire =
 	| {
@@ -420,6 +481,19 @@ export type AppIntentWire =
 			 * decision, made once, at the moment the row is taken.
 			 */
 			readonly split?: boolean;
+			/**
+			 * The presentation this one Agent should have — Option-Return in the
+			 * picker turns the profile's default the other way.
+			 *
+			 * Absent means the profile's own default, the way an absent `split`
+			 * means the plain arrangement.
+			 */
+			readonly presentation?: AgentPresentationWire;
+			/**
+			 * An earlier session of the profile's CLI to go on with, by the id
+			 * `listPastSessions` gave it. Absent starts afresh.
+			 */
+			readonly resume?: string;
 			readonly type: "request_create_agent";
 			readonly workspaceId: string;
 	  }
@@ -833,6 +907,59 @@ export function sidebarWorkspaces<W extends { readonly id: string }>(snapshot: {
 		scratch,
 		rows: snapshot.workspaces.filter((workspace) => workspace !== scratch),
 	};
+}
+/**
+ * One row of the Sidebar's tree: a Workspace's own row, or one of its Agents.
+ * Generic over the id types so the model, whose ids are branded, and the
+ * pages and chords, whose ids are plain strings, read the same list.
+ */
+export type TabOf<W extends string, A extends string> =
+	| { readonly kind: "workspace"; readonly workspaceId: W }
+	| { readonly kind: "agent"; readonly agentId: A };
+
+/**
+ * The tab order: every row of the tree, of both kinds, each Workspace
+ * followed by its Agents, over Workspaces already in the order the Sidebar
+ * draws them (Scratch first — see `sidebarWorkspaces`).
+ *
+ * The one list `Cmd+Q N`/`P` and `]`/`[` walk and a close lands by
+ * (`AppModel.repairSelection`), so where you go next and where a close puts
+ * you cannot come to disagree.
+ */
+export function tabOrder<W extends string, A extends string>(
+	workspaces: readonly {
+		readonly id: W;
+		readonly agents: readonly { readonly id: A }[];
+	}[],
+): readonly TabOf<W, A>[] {
+	return workspaces.flatMap((workspace): TabOf<W, A>[] => [
+		{ kind: "workspace", workspaceId: workspace.id },
+		...workspace.agents.map(
+			(agent): TabOf<W, A> => ({ kind: "agent", agentId: agent.id }),
+		),
+	]);
+}
+
+/**
+ * Where a tab stands in the tab order.
+ *
+ * Every tab stands on its own row — an editor on its Workspace's, an Agent on
+ * its own — and nowhere else. A tab that is not in the list is a caller
+ * reading a list that no longer exists, and it throws.
+ */
+export function tabPosition<W extends string, A extends string>(
+	tabs: readonly TabOf<W, A>[],
+	tab: TabOf<W, A>,
+): number {
+	const at = tabs.findIndex((candidate) =>
+		candidate.kind === "workspace"
+			? tab.kind === "workspace" && tab.workspaceId === candidate.workspaceId
+			: tab.kind === "agent" && tab.agentId === candidate.agentId,
+	);
+	if (at < 0) {
+		throw new Error(`${JSON.stringify(tab)} is not a row of the tab order`);
+	}
+	return at;
 }
 export function workspaceForContext(
 	snapshot: AppSnapshot,

@@ -23,9 +23,12 @@ import {
   consolidateCloseInspection,
   DomainErrorCode,
   locationKey,
+  presentationsFor,
   relocatedOnSameMachine,
   Workspace,
+  type AgentFailureCode,
   type AgentId,
+  type AgentPresentation,
   type AgentProfile,
   type AgentProfileId,
   type CloseInspectionInputs,
@@ -36,6 +39,8 @@ import {
   type WorkspaceId,
   type WorkspaceLocation,
 } from "./domain.js";
+import type { AppErrorWire } from "../ipc/appShell.js";
+import { TypedFailure } from "./wire.js";
 import {
   AppModel,
   type AppSnapshot,
@@ -45,7 +50,6 @@ import {
 import {
   AppError,
   AppErrorCode,
-  type PortName,
   operationToken,
   requestedLocation,
   requestedPath,
@@ -112,6 +116,11 @@ export type Effect =
       readonly profileId: AgentProfileId;
       /** Appended to the resolved profile's arguments, for this Agent only. */
       readonly extraArgs: readonly string[];
+      /**
+       * The session this Agent resumes, if it resumes one. Main spells it the
+       * way the profile's CLI is told, after `extraArgs`.
+       */
+      readonly resume: string | undefined;
     }
   | {
       readonly kind: "generate_confirmation_id";
@@ -129,6 +138,8 @@ export type Effect =
       readonly workspaceId: WorkspaceId;
       readonly agentId: AgentId;
       readonly profile: AgentProfile;
+      /** Already resolved against the profile. See `launchPresentation`. */
+      readonly agentPresentation: AgentPresentation;
     }
   | {
       readonly kind: "inspect_workspace";
@@ -200,23 +211,16 @@ type OperationKind =
   | "persist_state"
   | "close_workspace";
 
-/**
- * What an operation was talking to. A port failure means "that side could not
- * do it", and which side it was is exactly what the operation's kind says.
- */
-function portFor(kind: OperationKind): PortName {
-  switch (kind) {
-    case "launch_agent":
-    case "stop_agent":
-    case "terminate_agent":
-    case "reconcile_agent":
-    case "reconcile_agents":
-      return "agent";
-    case "persist_state":
-      return "state";
-    default:
-      return "app";
-  }
+/** A stop or termination the Agent port refused, as the request reads it. */
+function stopRefusal(
+  token: OperationToken,
+  result: Extract<AgentStopResult, { kind: "failed" }>,
+): AppError {
+  return new AppError(AppErrorCode.PortUnavailable)
+    .withPort("agent")
+    .withAgentFailure(result.code)
+    .withDetail(result.detail)
+    .withOperation(token.operationId);
 }
 
 type OperationTarget =
@@ -350,6 +354,18 @@ function closeFailedError(operationId: OperationId): AppError {
     .withOperation(operationId);
 }
 
+/**
+ * The Workspaces in the order the Sidebar draws them, Scratch first.
+ *
+ * Read by the model whenever something is removed, because where the
+ * selection lands after a close is the row that followed it on screen
+ * (`AppModel.repairSelection`). The order is git's grouping laid under the
+ * person's arrangement, which the model does not know, so the projection
+ * hands it in: `drawnWorkspaceOrder` in `wire.ts`, read with main's
+ * repository status — the same order every page and every chord reads.
+ */
+export type DrawnOrder = (snapshot: AppSnapshot) => readonly WorkspaceId[];
+
 export class AppCoordinator {
   private readonly events: SequencedCoordinatorEvent[] = [];
   private nextSequence = 0;
@@ -373,15 +389,26 @@ export class AppCoordinator {
   // The presentation rides along with the profile from the moment the request
   // is made until the Agent is in the model, because "open it beside the
   // workbench" is part of that one request — not a second command that could
-  // arrive after the row already appeared somewhere else.
+  // arrive after the row already appeared somewhere else. The Agent's own
+  // presentation rides the same way, for the same reason, resolved against
+  // the profile as soon as there is one.
   private readonly resolvedProfiles = new Map<
     OperationId,
     {
       workspaceId: WorkspaceId;
       profile: AgentProfile;
       presentation: SurfacePresentation;
+      agentPresentation: AgentPresentation;
     }
   >();
+  /**
+   * The Agent each continue launch replaces, by operation: it is stopped when
+   * that launch has an Agent running, and not before — a launch that fails
+   * leaves the session where it was.
+   */
+  private readonly replacedByLaunch = new Map<OperationId, AgentId>();
+  /** The same, once its launch is running: stopped when that launch's save is over. */
+  private readonly stopAfterPersist = new Map<OperationId, AgentId>();
   private readonly launchProfiles = new Map<
     OperationId,
     {
@@ -389,12 +416,16 @@ export class AppCoordinator {
       agentId: AgentId;
       profile: AgentProfile;
       presentation: SurfacePresentation;
+      agentPresentation: AgentPresentation;
     }
   >();
-  /** The presentation an agent-creation request asked for, until it lands. */
+  /** The presentations an agent-creation request asked for, until it lands. */
   private readonly requestedPresentations = new Map<
     OperationId,
-    SurfacePresentation
+    {
+      presentation: SurfacePresentation;
+      agentPresentation: AgentPresentation | undefined;
+    }
   >();
   /** Closes that are still asking their questions. See `CloseRequest`. */
   private readonly closeRequests = new Map<OperationId, CloseRequest>();
@@ -419,8 +450,16 @@ export class AppCoordinator {
   private readinessValue: AppReadiness = "starting";
   private detached: DetachReason | undefined;
 
-  constructor(readonly model: AppModel) {
+  constructor(
+    readonly model: AppModel,
+    private readonly drawnOrder: DrawnOrder,
+  ) {
     this.emit({ kind: "snapshot", snapshot: model.snapshot() });
+  }
+
+  /** The Workspaces as the Sidebar draws them now. See `DrawnOrder`. */
+  private drawn(): readonly WorkspaceId[] {
+    return this.drawnOrder(this.model.snapshot());
   }
 
   snapshot(): AppSnapshot {
@@ -478,9 +517,7 @@ export class AppCoordinator {
         this.emit({ kind: "noop" });
         return this.replayCached(cached);
       }
-      const error = new AppError(AppErrorCode.DuplicateIntent).withIntent(id);
-      this.emit({ kind: "error", error });
-      throw error;
+      throw new AppError(AppErrorCode.DuplicateIntent).withIntent(id);
     }
 
     if (this.detached !== undefined) {
@@ -496,7 +533,6 @@ export class AppCoordinator {
     if (trustedOperationId === undefined) {
       const error = new AppError(AppErrorCode.InvalidIntent).withIntent(id);
       this.cacheIntent(id, print, undefined, error);
-      this.emit({ kind: "error", error });
       throw error;
     }
 
@@ -505,8 +541,11 @@ export class AppCoordinator {
       this.cacheIntent(id, print, outcome, undefined);
       return outcome;
     } catch (raw) {
+      // Thrown and not also emitted: whoever catches it decides where it is
+      // drawn, and an `error` event as well was a second route to the screen.
+      // The event is for failures nobody is waiting on (a close that failed
+      // a step, a save that degraded).
       const error = AppError.from(raw);
-      this.emit({ kind: "error", error });
       this.cacheIntent(id, print, undefined, error);
       throw error;
     }
@@ -521,19 +560,17 @@ export class AppCoordinator {
         this.emit({ kind: "noop" });
         return this.replayCached(cached);
       }
-      const error = new AppError(
-        AppErrorCode.DuplicateIntent,
-      ).withProviderEvent(eventId);
-      this.emit({ kind: "error", error });
-      throw error;
+      throw new AppError(AppErrorCode.DuplicateIntent).withProviderEvent(
+        eventId,
+      );
     }
     try {
       const outcome = this.applyProviderEvent(event);
       this.cacheProviderEvent(eventId, print, outcome, undefined);
       return outcome;
     } catch (raw) {
+      // Thrown and not also emitted, as in `dispatchUser`.
       const error = AppError.from(raw);
-      this.emit({ kind: "error", error });
       this.cacheProviderEvent(eventId, print, undefined, error);
       throw error;
     }
@@ -627,6 +664,15 @@ export class AppCoordinator {
           intent.profileId,
           intent.extraArgs ?? [],
           intent.presentation,
+          intent.agentPresentation,
+          intent.resume,
+          id,
+        );
+      case "continue_agent":
+        return this.beginContinue(
+          intent.agentId,
+          intent.presentation,
+          intent.session,
           id,
         );
       case "rename_agent":
@@ -861,6 +907,8 @@ export class AppCoordinator {
     profileId: AgentProfileId,
     extraArgs: readonly string[],
     presentation: SurfacePresentation,
+    agentPresentation: AgentPresentation | undefined,
+    resume: string | undefined,
     id: OperationId,
   ): IntentOutcome {
     const workspace = this.model.workspace(workspaceId);
@@ -879,15 +927,65 @@ export class AppCoordinator {
       { kind: "profile", workspaceId, profileId },
       id,
     );
-    this.requestedPresentations.set(token.operationId, presentation);
+    this.requestedPresentations.set(token.operationId, {
+      presentation,
+      agentPresentation,
+    });
     this.emitEffect({
       kind: "resolve_agent_profile",
       token,
       workspaceId,
       profileId,
       extraArgs,
+      resume,
     });
     return { kind: "deferred", operationId: id, snapshot: this.snapshot() };
+  }
+
+  /**
+   * Stop the Agent a continue launch replaced, if this operation had one —
+   * without asking, because nothing is lost: the session goes on in the new
+   * Agent. One that went already is left alone.
+   */
+  private stopReplaced(id: OperationId): IntentOutcome | undefined {
+    const replaced = this.stopAfterPersist.get(id);
+    if (replaced === undefined) return undefined;
+    this.stopAfterPersist.delete(id);
+    if (!this.model.agent(replaced)) return undefined;
+    return this.startAgentStop(replaced, id);
+  }
+
+  private beginContinue(
+    agentId: AgentId,
+    presentation: AgentPresentation,
+    session: string,
+    id: OperationId,
+  ): IntentOutcome {
+    const agent = this.model.agent(agentId);
+    const workspace = this.model.workspaceForAgent(agentId);
+    if (!agent || !workspace) {
+      throw new AppError(AppErrorCode.Domain).withDomain(
+        DomainErrorCode.UnknownAgent,
+      );
+    }
+    if (agent.presentation === presentation) {
+      throw new AppError(AppErrorCode.Domain)
+        .withDomain(DomainErrorCode.InvalidAgentControlTransition)
+        .withDetail(
+          `“${agent.displayName}” is already ${presentation === "tui" ? "a terminal" : "a GUI"} Agent.`,
+        );
+    }
+    const outcome = this.beginProfileResolution(
+      workspace.id,
+      agent.profile.id,
+      [],
+      "full",
+      presentation,
+      session,
+      id,
+    );
+    this.replacedByLaunch.set(id, agentId);
+    return outcome;
   }
 
   /**
@@ -1112,12 +1210,19 @@ export class AppCoordinator {
         );
       case "confirmation_id_generated":
         return this.completeConfirmationId(event.token, event.confirmationId);
-      case "profile_resolved":
-        return this.completeProfileResolved(
-          event.token,
-          event.workspaceId,
-          event.profile,
-        );
+      case "profile_resolution_completed":
+        return event.result.kind === "resolved"
+          ? this.completeProfileResolved(
+              event.token,
+              event.workspaceId,
+              event.result.profile,
+            )
+          : this.completeProfileUnresolved(
+              event.token,
+              event.workspaceId,
+              event.result.code,
+              event.result.detail,
+            );
       case "agent_id_generated":
         return this.completeAgentId(
           event.token,
@@ -1147,11 +1252,14 @@ export class AppCoordinator {
       case "state_persistence_failed":
         return this.completePersistFailed(event.token, event.reason);
       case "operation_failed":
-        return this.completeOperationFailed(event.token);
+        return this.completeOperationFailed(event.token, event.failure);
     }
   }
 
-  private completeOperationFailed(token: OperationToken): IntentOutcome {
+  private completeOperationFailed(
+    token: OperationToken,
+    failure: AppErrorWire,
+  ): IntentOutcome {
     const pending = this.pending.get(token.operationId);
     if (!pending) {
       throw new AppError(
@@ -1168,9 +1276,7 @@ export class AppCoordinator {
     this.pending.delete(token.operationId);
     this.clearOperationAuxiliaryState(token);
     this.rememberCompleted(token);
-    throw new AppError(AppErrorCode.PortUnavailable)
-      .withPort(portFor(pending.kind))
-      .withOperation(token.operationId);
+    throw new TypedFailure(failure);
   }
 
   private clearOperationAuxiliaryState(token: OperationToken): void {
@@ -1179,6 +1285,8 @@ export class AppCoordinator {
     this.requestedPresentations.delete(id);
     this.resolvedProfiles.delete(id);
     this.launchProfiles.delete(id);
+    this.replacedByLaunch.delete(id);
+    this.stopAfterPersist.delete(id);
     this.closeRequests.delete(id);
     this.confirmationRequests.delete(id);
     this.finalizationPending.delete(id);
@@ -1299,19 +1407,26 @@ export class AppCoordinator {
     const id = token.operationId;
     if (!this.workspaceAllowsAgentCreation(workspaceId)) {
       this.resolvedProfiles.delete(id);
+      this.replacedByLaunch.delete(id);
       throw new AppError(AppErrorCode.StaleCompletion).withOperation(id);
     }
+    const requested = this.requestedPresentations.get(id);
+    this.requestedPresentations.delete(id);
+    const agentPresentation = this.resolveAgentPresentation(
+      id,
+      profile,
+      requested?.agentPresentation,
+    );
     const nextToken = this.startOperation(
       "generate_agent_id",
       { kind: "profile", workspaceId, profileId: profile.id },
       id,
     );
-    const presentation = this.requestedPresentations.get(id) ?? "full";
-    this.requestedPresentations.delete(id);
     this.resolvedProfiles.set(nextToken.operationId, {
       workspaceId,
       profile,
-      presentation,
+      presentation: requested?.presentation ?? "full",
+      agentPresentation,
     });
     this.emitEffect({
       kind: "generate_agent_id",
@@ -1323,6 +1438,58 @@ export class AppCoordinator {
       operationId: nextToken.operationId,
       snapshot: this.snapshot(),
     };
+  }
+
+  /**
+   * A launch whose profile could not be resolved, refused as the Agent port's
+   * `agent_profile_unavailable` with the lookup's own sentence — and nothing
+   * else: the Workspace is as available as it was, so the next launch there
+   * starts as if this one had never been asked for.
+   */
+  private completeProfileUnresolved(
+    token: OperationToken,
+    workspaceId: WorkspaceId,
+    code: AgentFailureCode,
+    detail: string,
+  ): never {
+    this.takePending(
+      token,
+      "resolve_agent_profile",
+      (target) =>
+        target.kind === "profile" && target.workspaceId === workspaceId,
+    );
+    this.clearOperationAuxiliaryState(token);
+    throw new AppError(AppErrorCode.PortUnavailable)
+      .withPort("agent")
+      .withAgentFailure(code)
+      .withDetail(detail)
+      .withOperation(token.operationId);
+  }
+
+  /**
+   * How the Agent this launch makes is shown: what the request asked for, or
+   * — when it asked for nothing — the profile's default.
+   *
+   * A presentation the profile's kind cannot have is refused here, before
+   * anything is started, with the words the domain's own refusal deliberately
+   * does not carry: which profile, and what it can do instead. `Agent.create`
+   * holds the same rule, and reaching it there would be a bug in this check.
+   */
+  private resolveAgentPresentation(
+    id: OperationId,
+    profile: AgentProfile,
+    requested: AgentPresentation | undefined,
+  ): AgentPresentation {
+    const presentation = requested ?? profile.presentation;
+    if (!presentationsFor(profile.kind).includes(presentation)) {
+      throw new AppError(AppErrorCode.Domain)
+        .withDomain(DomainErrorCode.InvalidProfile)
+        .withDetail(
+          `“${profile.displayName}” cannot open as GUI: only Claude and Codex profiles can. It can open as a terminal.`,
+        )
+        .withOperation(id);
+    }
+    return presentation;
   }
 
   private completeAgentId(
@@ -1338,6 +1505,7 @@ export class AppCoordinator {
     );
     if (!this.workspaceAllowsAgentCreation(workspaceId)) {
       this.resolvedProfiles.delete(token.operationId);
+      this.replacedByLaunch.delete(token.operationId);
       throw new AppError(AppErrorCode.StaleCompletion).withOperation(
         token.operationId,
       );
@@ -1354,6 +1522,7 @@ export class AppCoordinator {
       agentId,
       profile: resolved.profile,
       presentation: resolved.presentation,
+      agentPresentation: resolved.agentPresentation,
     });
     const launchToken = this.startOperation(
       "launch_agent",
@@ -1366,6 +1535,7 @@ export class AppCoordinator {
       workspaceId,
       agentId,
       profile: resolved.profile,
+      agentPresentation: resolved.agentPresentation,
     });
     return {
       kind: "deferred",
@@ -1411,6 +1581,8 @@ export class AppCoordinator {
     const profile = expected.profile;
     const presentation = expected.presentation;
     this.launchProfiles.delete(token.operationId);
+    const replaced = this.replacedByLaunch.get(token.operationId);
+    this.replacedByLaunch.delete(token.operationId);
 
     if (result.kind === "failed") {
       throw new AppError(AppErrorCode.PortUnavailable)
@@ -1421,7 +1593,13 @@ export class AppCoordinator {
     }
 
     try {
-      this.model.addAgent(workspaceId, agentId, profile, presentation);
+      this.model.addAgent(
+        workspaceId,
+        agentId,
+        profile,
+        expected.agentPresentation,
+        presentation,
+      );
     } catch (raw) {
       const error = AppError.from(raw);
       const terminateToken = this.startOperation(
@@ -1441,6 +1619,12 @@ export class AppCoordinator {
     this.emit({ kind: "snapshot", snapshot });
     this.emit({ kind: "operation_completed", token });
     this.queuePersist(token.operationId);
+    // The terminal that carries the conversation on is running, so the GUI
+    // Agent it replaces goes once the new one is written down — the save just
+    // queued holds this operation until then.
+    if (replaced !== undefined) {
+      this.stopAfterPersist.set(token.operationId, replaced);
+    }
     return { kind: "updated", snapshot };
   }
 
@@ -1457,11 +1641,7 @@ export class AppCoordinator {
     const snapshot = this.snapshot();
     this.emit({ kind: "operation_completed", token });
     if (result.kind === "failed") {
-      const error = new AppError(AppErrorCode.PortUnavailable)
-        .withPort("agent")
-        .withOperation(token.operationId);
-      this.emit({ kind: "error", error });
-      throw error;
+      throw stopRefusal(token, result);
     }
     return { kind: "noop", snapshot };
   }
@@ -1500,7 +1680,7 @@ export class AppCoordinator {
       this.cancelAgentStopStateAfterExit(agentId),
     );
     const beforeRevision = this.model.snapshot().revision;
-    this.model.reconcileAgents(reconciliation);
+    this.model.reconcileAgents(reconciliation, this.drawn());
     const snapshot = this.snapshot();
     if (snapshot.revision === beforeRevision) {
       for (const stopToken of canceledStopTokens) {
@@ -1749,15 +1929,20 @@ export class AppCoordinator {
         this.emit({ kind: "operation_completed", token });
         return { kind: "noop", snapshot: this.snapshot() };
       }
-      this.model.agentExited(agentId);
+      this.model.agentExited(agentId, this.drawn());
       this.invalidateReconciliationAfterAgentRemoval(agentId);
     } else {
-      this.model.markAgentStopFailed(agentId, result.diagnostic);
+      // Still there and still stoppable: the row says so, and the request
+      // is refused with what the port said.
+      this.model.markAgentStopFailed(agentId, "cleanup_failed");
     }
     const snapshot = this.snapshot();
     this.emit({ kind: "snapshot", snapshot });
     this.emit({ kind: "operation_completed", token });
     this.queuePersist(token.operationId);
+    if (result.kind === "failed") {
+      throw stopRefusal(token, result);
+    }
     return { kind: "updated", snapshot };
   }
 
@@ -1805,12 +1990,16 @@ export class AppCoordinator {
         token.operationId,
       );
     }
+    // Removing an Agent moves no Workspace, so one reading of the order
+    // serves the whole close.
+    const drawn = this.drawn();
     for (const agent of [...workspace.agents]) {
-      this.model.agentExited(agent.id);
+      this.model.agentExited(agent.id, drawn);
     }
     const backup = this.model.closeWorkspaceForPersistence(
       workspaceId,
       CLEAN_CLOSE_INSPECTION,
+      drawn,
     );
     this.finalizationRoots.set(backup.workspace.key, token.operationId);
     this.finalizationPending.add(token.operationId);
@@ -1830,6 +2019,8 @@ export class AppCoordinator {
       (target) => target.kind === "application",
     );
     this.emit({ kind: "operation_completed", token });
+    const stopped = this.stopReplaced(token.operationId);
+    if (stopped !== undefined) return stopped;
     if (this.finalizationPending.delete(token.operationId)) {
       this.finalizationWorkspaces.delete(token.operationId);
       const backup = this.finalizationBackups.get(token.operationId);
@@ -1858,6 +2049,9 @@ export class AppCoordinator {
       "persist_state",
       (target) => target.kind === "application",
     );
+    // The terminal is running whether or not the save was: the GUI Agent goes
+    // all the same, and the save's failure is reported as it always is.
+    this.stopReplaced(token.operationId);
     if (this.finalizationPending.delete(token.operationId)) {
       const workspaceId = this.finalizationWorkspaces.get(token.operationId);
       this.finalizationWorkspaces.delete(token.operationId);
@@ -1939,7 +2133,7 @@ export class AppCoordinator {
     const stopTokens = this.cancelAgentStopStateAfterExit(agentId);
     const removed = this.model.workspaceForAgent(agentId) !== undefined;
     if (removed) {
-      this.model.agentExited(agentId);
+      this.model.agentExited(agentId, this.drawn());
     }
     const snapshot = this.snapshot();
     if (removed) {
@@ -2094,6 +2288,21 @@ export class AppCoordinator {
     return this.pending.has(id);
   }
 
+  /**
+   * The Agents a launch is under way for: from the launch effect until the
+   * completion puts the Agent in the model, the one window in which its
+   * session and host files exist and no row accounts for them. A sweep counts
+   * them as accounted for — by this, and not by how old anything is.
+   */
+  launchingAgents(): readonly AgentId[] {
+    return [...this.pending.values()].flatMap((operation) =>
+      operation.kind === "launch_agent" &&
+      operation.target.kind === "agent_launch"
+        ? [operation.target.agentId]
+        : [],
+    );
+  }
+
   /** Every scope at once: the model underneath all of them has moved. */
   private invalidateReconciliation(): void {
     for (const scope of [...this.activeReconciles.keys()]) {
@@ -2141,6 +2350,7 @@ export class AppCoordinator {
       }
       this.resolvedProfiles.delete(id);
       this.launchProfiles.delete(id);
+      this.replacedByLaunch.delete(id);
       this.confirmationRequests.delete(id);
     }
     this.confirmations = this.confirmations.filter((pending) =>

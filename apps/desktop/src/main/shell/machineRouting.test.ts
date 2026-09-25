@@ -145,6 +145,9 @@ class FakeMachine implements Runtime {
 			resume: () => {},
 		};
 	}
+	spawnStream(): never {
+		throw new Error("not asked for in these cases");
+	}
 	stat(): Promise<FileKind> {
 		return Promise.resolve("directory");
 	}
@@ -566,8 +569,8 @@ function twoMachineModel(
 		"codex",
 		"codex",
 	);
-	model.addAgent(localWorkspace, agentId(here), profile);
-	model.addAgent(remoteWorkspace, agentId(there), profile);
+	model.addAgent(localWorkspace, agentId(here), profile, "tui");
+	model.addAgent(remoteWorkspace, agentId(there), profile, "tui");
 	return {
 		model,
 		machineOf: (id) =>
@@ -608,6 +611,10 @@ describe("a reconcile round is about one machine's Agents", () => {
 				Promise.resolve(adapterListing(machine === "local" ? [HERE] : [THERE])),
 			model: () => model.model,
 			machineOf: (workspaceId) => model.machineOf(workspaceId),
+			machineRuntime: noGuiAgentHere,
+			report: noGuiAgentHere,
+			clientVersion: "0.0.0-test",
+			profileTag: "0123456789ab",
 		});
 		const adapter = agents();
 		if (!adapter) throw new Error("the Agent adapter was not registered");
@@ -649,6 +656,10 @@ describe("a launch the Agent port refuses", () => {
 				} as unknown as TmuxTerminalRuntime),
 			model: () => model.model,
 			machineOf: (workspaceId) => model.machineOf(workspaceId),
+			machineRuntime: noGuiAgentHere,
+			report: noGuiAgentHere,
+			clientVersion: "0.0.0-test",
+			profileTag: "0123456789ab",
 		});
 		const adapter = agents();
 		if (!adapter) throw new Error("the Agent adapter was not registered");
@@ -664,6 +675,7 @@ describe("a launch the Agent port refuses", () => {
 				args: [],
 				env: new Map(),
 			} as unknown as AgentProfile,
+			"tui",
 			"/srv/api",
 		);
 
@@ -674,3 +686,8 @@ describe("a launch the Agent port refuses", () => {
 		});
 	});
 });
+
+/** Every Agent in these tests is a terminal, so nothing reaches for a host. */
+function noGuiAgentHere(): never {
+	throw new Error("a terminal Agent's round asked for a GUI Agent's host");
+}

@@ -25,6 +25,7 @@ import { cleanup, render, screen, waitFor } from "@testing-library/react";
 import { afterEach, describe, expect, it, vi } from "vitest";
 import type { ReactNode } from "react";
 import type { AppIntent, AppOutcome, AppSnapshot } from "../../ipc/appShell";
+import { reportUnhandled } from "../failure";
 import { ShellPageProvider, useShellPage } from "../ShellPageContext";
 import { SidebarProvider, useSidebar } from "../sidebar/SidebarContext";
 import { AgentsProvider, useAgents } from "../agents/AgentsContext";
@@ -71,6 +72,8 @@ function bridge(dispatch: () => Promise<AppOutcome>) {
     onWindowTitle: () => () => undefined,
     getRepositoryStatus: async () => ({ sequence: 0, workspaces: [] }),
     onRepositoryStatus: () => () => undefined,
+    getUsageLimits: async () => ({ clis: [] }),
+    onUsageLimits: () => () => undefined,
     getAgentProfiles: async () => ({
       sequence: 1,
       availability: "available",
@@ -215,6 +218,87 @@ describe("a dispatch that failed", () => {
       await waitFor(() => {
         expect(raiseFailure).toHaveBeenCalled();
       });
+    });
+  }
+});
+
+describe("a dispatch refused with a failure main already drew", () => {
+  for (const page of PAGES) {
+    it(`is not raised again by ${page.name}`, async () => {
+      const raiseFailure = vi.fn();
+      const dispatch = vi.fn(() =>
+        Promise.reject(
+          new Error(
+            JSON.stringify({
+              code: "workspace_unavailable",
+              summary: "The workspace is unavailable.",
+              detail: "/src/api could not be opened as a workspace",
+              module: "workspace",
+              runtimeVersion: "0.0.0",
+              timestampMs: 1,
+              actions: ["retry"],
+              reported: true,
+            }),
+          ),
+        ),
+      );
+      window.devhub = {
+        ...bridge(dispatch),
+        openModal: async () => "modal-1",
+        raiseFailure,
+      } as never;
+      const { Provider, Raise: Trigger } = page;
+      render(
+        <Provider>
+          <Trigger />
+        </Provider>,
+      );
+
+      // It was drawn where its subject is when it happened; a second raise
+      // is a second notice for one failure.
+      await waitFor(() => {
+        expect(dispatch).toHaveBeenCalled();
+      });
+      await new Promise((resolve) => setTimeout(resolve, 0));
+      expect(raiseFailure).not.toHaveBeenCalled();
+    });
+  }
+});
+
+describe("an unawaited request refused with a failure main already drew", () => {
+  const drawn = (reported: boolean) =>
+    new Error(
+      JSON.stringify({
+        code: "workspace_unavailable",
+        summary: "The workspace is unavailable.",
+        module: "workspace",
+        runtimeVersion: "0.0.0",
+        timestampMs: 1,
+        actions: ["retry"],
+        ...(reported ? { reported: true } : {}),
+      }),
+    );
+
+  for (const page of PAGES) {
+    it(`is not raised again by ${page.name}`, async () => {
+      const raiseFailure = vi.fn();
+      window.devhub = {
+        ...bridge(async () => CONFIRMATION_REQUIRED),
+        openModal: async () => "modal-1",
+        raiseFailure,
+      } as never;
+      const { Provider } = page;
+      render(<Provider>{null}</Provider>);
+      // The page's root handler is listening once an undrawn one gets through.
+      // The picker's own calls to main are not dispatches, and a rejection of
+      // one nobody awaited arrives here instead.
+      await waitFor(() => {
+        reportUnhandled(drawn(false));
+        expect(raiseFailure).toHaveBeenCalled();
+      });
+      raiseFailure.mockClear();
+      reportUnhandled(drawn(true));
+      expect(raiseFailure).not.toHaveBeenCalled();
     });
   }
 });

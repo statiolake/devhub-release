@@ -15,6 +15,8 @@ import {
   DomainErrorCode,
   surfaceKeyName,
   abbreviateHome,
+  agentPresentation as parseAgentPresentation,
+  presentationsFor,
   type AgentFailureCode,
   type AgentProfile,
   type AgentControlState,
@@ -25,6 +27,7 @@ import {
   type UnsavedEditorsInspection,
   type SurfaceLayout,
   type SurfacePresentation,
+  type WorkspaceId,
 } from "./domain.js";
 import type {
   AgentSnapshot,
@@ -83,8 +86,13 @@ import {
   type WorkspaceLocationWire,
   type WorkspaceStateWire,
   type WorkspaceWire,
+  sidebarWorkspaces,
 } from "../ipc/appShell.js";
-import type { AppearanceConfig, TerminalPalette } from "./config.js";
+import type {
+  AppearanceConfig,
+  ConfigDiagnostic,
+  TerminalPalette,
+} from "./config.js";
 import type { CoordinatorReplay } from "./coordinator.js";
 
 /** A projection that cannot be represented on the wire is a bug, not a state. */
@@ -187,6 +195,8 @@ export function agentProfilesWire(
     id: profile.id,
     displayName: profile.displayName,
     kind: profile.kind,
+    presentation: profile.presentation,
+    presentations: presentationsFor(profile.kind),
   }));
   return {
     sequence,
@@ -317,6 +327,8 @@ function agentWire(agent: AgentSnapshot): AgentWire {
     id: agent.id,
     workspaceId: agent.workspaceId,
     profileId: agent.profileId,
+    profileKind: agent.profileKind,
+    presentation: agent.presentation,
     displayName: agent.displayName,
     ordinal: agent.ordinal,
     status: agent.status,
@@ -363,6 +375,45 @@ export type RepositoryOf = (workspaceId: string) => string | undefined;
  */
 export type HomeOf = (location: WorkspaceLocation) => string | undefined;
 
+/**
+ * The Workspaces in the order the Sidebar draws them.
+ *
+ * The person's arrangement over the automatic rule (`model/workspaceOrder.ts`),
+ * read with git's answer about which folders are checkouts of one repository.
+ * The model carries the arrangement and does not know git, so the order is
+ * worked out here, where the two meet, and nowhere else: the projection is put
+ * in it, and so is what a close lands on (`drawnWorkspaceOrder`).
+ */
+function drawnWorkspaces(
+  snapshot: AppSnapshot,
+  repositoryOf: RepositoryOf,
+): readonly WorkspaceSnapshot[] {
+  return orderWorkspaces(
+    snapshot.workspaces,
+    (workspace) => repositoryOf(workspace.id),
+    snapshot.workspaceOrder,
+  );
+}
+
+/**
+ * Every Workspace as the Sidebar lists it: Scratch, then the rows as drawn.
+ *
+ * What the model is told when it has to repair the selection after a removal
+ * (`DrawnOrder` in `coordinator.ts`), so that the row a close lands on is the
+ * row `Cmd+Q N` would have stepped to — the chords walk the projection, and
+ * the projection is in this order.
+ */
+export function drawnWorkspaceOrder(
+  snapshot: AppSnapshot,
+  repositoryOf: RepositoryOf,
+): readonly WorkspaceId[] {
+  const { scratch, rows } = sidebarWorkspaces({
+    workspaces: drawnWorkspaces(snapshot, repositoryOf),
+    scratchWorkspaceId: snapshot.scratchWorkspaceId,
+  });
+  return [scratch, ...rows].map((workspace) => workspace.id);
+}
+
 export function snapshotWire(
   snapshot: AppSnapshot,
   readiness: AppReadiness,
@@ -372,7 +423,10 @@ export function snapshotWire(
   if (snapshot.revision > MAX_SAFE_JS_INTEGER) {
     throw new SnapshotWireError("snapshot revision is outside the safe range");
   }
-  const projected: WorkspaceWire[] = snapshot.workspaces.map((workspace) => ({
+  const workspaces: WorkspaceWire[] = drawnWorkspaces(
+    snapshot,
+    repositoryOf,
+  ).map((workspace) => ({
     id: workspace.id,
     label: workspace.label,
     location: workspaceLocationWire(workspace.location),
@@ -389,13 +443,6 @@ export function snapshotWire(
       ? {}
       : { lastAgentId: workspace.lastAgentId }),
   }));
-  // The person's arrangement over the automatic rule, in the one place the
-  // list is put in order. See `model/workspaceOrder.ts`.
-  const workspaces = orderWorkspaces(
-    projected,
-    (workspace) => workspace.groupKey,
-    snapshot.workspaceOrder,
-  );
   const wire: AppSnapshotWire = {
     schemaVersion: APP_SHELL_SCHEMA_VERSION,
     revision: snapshot.revision,
@@ -559,10 +606,11 @@ const SAFE_ERROR_SUMMARY = APP_ERROR_SUMMARY;
  *
  * Total, so a new `AgentFailureCode` is a compile error here rather than a
  * failure that quietly reads as "the agent runtime is unavailable" again.
- * `agent_profile_unavailable` is the one that has no app-wide sentence of its
- * own — it is drawn on the Agent's row, where the profile is — so it keeps the
- * runtime's, and `undefined` is a port failure that never went through
- * `portRefusal` at all.
+ * `agent_profile_unavailable` has a sentence of its own because a launch can
+ * be refused for it before there is any row to draw it on — a profile asking
+ * for a presentation it cannot have yet — and "the agent runtime is
+ * unavailable" would send the reader to a runtime that was fine. `undefined`
+ * is a port failure that never went through `portRefusal` at all.
  */
 function agentFailureAsAppError(
   failure: AgentFailureCode | undefined,
@@ -577,9 +625,20 @@ function agentFailureAsAppError(
     case "workspace_unavailable":
       return "workspace_unavailable";
     case "agent_profile_unavailable":
+      return "agent_profile_unavailable";
     case "agent_runtime_unavailable":
     case undefined:
       return "agent_runtime_unavailable";
+    case "conversation_host_lost":
+    case "conversation_protocol_mismatch":
+    case "conversation_not_signed_in":
+    case "conversation_refused":
+    case "conversation_failed":
+      // A conversation's failure is a reading a round carries onto its
+      // Agent's row, never the refusal of a port call.
+      throw new Error(
+        `${failure} is a reading of a GUI Agent's conversation, not a port refusal`,
+      );
   }
 }
 
@@ -587,6 +646,8 @@ function defaultErrorModule(code: AppErrorCodeWire): AppErrorModuleWire {
   switch (code) {
     case "persistence_degraded":
       return "state";
+    case "settings_refused":
+      return "config";
     case "editor_provider_missing":
     case "editor_port_unavailable":
     case "editor_unavailable":
@@ -597,6 +658,7 @@ function defaultErrorModule(code: AppErrorCodeWire): AppErrorModuleWire {
     case "agent_exited":
     case "agent_runtime_unavailable":
     case "agent_attach_timed_out":
+    case "conversation_not_resumable":
       return "agent";
     case "terminal_launcher_unavailable":
     case "workspace_sessions_left_running":
@@ -627,14 +689,17 @@ export function errorWireAt(
   timestampMs = 0,
 ): AppErrorWire {
   const actions: AppErrorActionWire[] =
-    code === "native_unavailable" ||
-    code === "persistence_degraded" ||
-    code === "editor_provider_missing" ||
-    code === "editor_port_unavailable" ||
-    code === "editor_unavailable" ||
-    code === "editor_restart_exhausted"
-      ? ["retry", "open_settings"]
-      : ["retry"];
+    // Trying again reads the same file; what answers it is fixing the file.
+    code === "settings_refused"
+      ? ["open_settings"]
+      : code === "native_unavailable" ||
+          code === "persistence_degraded" ||
+          code === "editor_provider_missing" ||
+          code === "editor_port_unavailable" ||
+          code === "editor_unavailable" ||
+          code === "editor_restart_exhausted"
+        ? ["retry", "open_settings"]
+        : ["retry"];
   return {
     code,
     summary: SAFE_ERROR_SUMMARY[code],
@@ -643,6 +708,36 @@ export function errorWireAt(
     runtimeVersion,
     actions,
   };
+}
+
+/**
+ * `settings.toml` could not be used, said as itself: which file, which key,
+ * and the refusal's code — the one thing a person can go and fix, where the
+ * failures that follow from it (anything that needs settings) would only say
+ * that something is unavailable. The Settings window says the rule in words.
+ *
+ * `runningOn` is what DevHub is doing instead, because the same refusal means
+ * two different things: at launch there is nothing but the defaults, and
+ * later the last settings accepted stay in effect.
+ */
+export function settingsRefused(
+  file: string,
+  diagnostic: ConfigDiagnostic,
+  runningOn: "the defaults" | "the last accepted settings",
+): AppErrorWire {
+  const key = diagnostic.path === undefined ? "the file" : diagnostic.path;
+  const at =
+    diagnostic.location === undefined
+      ? ""
+      : ` (line ${String(diagnostic.location.line)}, column ${String(diagnostic.location.column)})`;
+  const instead =
+    runningOn === "the defaults"
+      ? "DevHub is running on its defaults until the file is fixed."
+      : "DevHub is still running on the last settings it accepted.";
+  return withDetail(
+    errorWireAt("settings_refused"),
+    `${file}: ${key} was refused${at}: ${diagnostic.code}. ${instead}`,
+  );
 }
 
 export function withDetail(error: AppErrorWire, detail: string): AppErrorWire {
@@ -672,7 +767,13 @@ export function withSummary(
  */
 export class TypedFailure extends Error {
   constructor(readonly wire: AppErrorWire) {
-    super(wire.summary);
+    // The detail too: a failure that ends as text — the `devhub` command
+    // prints `message` — would otherwise lose the part that says what to fix.
+    super(
+      wire.detail === undefined
+        ? wire.summary
+        : `${wire.summary} ${wire.detail}`,
+    );
     this.name = "TypedFailure";
   }
 }
@@ -722,6 +823,11 @@ export function errorWire(error: unknown): AppErrorWire {
           break;
         case DomainErrorCode.WorkspaceClosingFailed:
           code = "workspace_close_failed";
+          break;
+        // The one domain refusal about a profile is a launch asking for what
+        // the profile cannot be, and it reads as the launch-time one does.
+        case DomainErrorCode.InvalidProfile:
+          code = "agent_profile_unavailable";
           break;
         default:
           code = "invalid_intent";
@@ -875,13 +981,35 @@ export function intentFromWire(wire: AppIntentWire): UserIntent {
           parseConfirmationId(wire.confirmationId),
         ),
       };
-    case "request_create_agent":
+    case "request_create_agent": {
+      // Absent is the profile's own default, the way an absent `split` is
+      // the plain arrangement.
+      const requested = wire.presentation;
+      const resume = wire.resume;
+      // A session id goes onto a command line as one argument of its own, so
+      // one that could read as an option or carry a NUL is refused here.
+      if (
+        resume !== undefined &&
+        (typeof resume !== "string" ||
+          !/^[A-Za-z0-9][A-Za-z0-9._-]{0,127}$/.test(resume))
+      ) {
+        invalid();
+      }
       return {
         type: "create_agent",
         workspaceId: tryParse(() => parseWorkspaceId(wire.workspaceId)),
         profileId: tryParse(() => parseAgentProfileId(wire.profileId)),
         presentation: presentationFrom(wire.split),
+        ...(resume === undefined ? {} : { resume }),
+        ...(requested === undefined
+          ? {}
+          : {
+              agentPresentation: tryParse(() =>
+                parseAgentPresentation(requested),
+              ),
+            }),
       };
+    }
     case "rename_agent": {
       const displayName = wire.displayName;
       if (

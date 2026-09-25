@@ -34,6 +34,7 @@ import {
 	type PageBridge,
 	type ProjectionBridge,
 	type RepositoryStatusBridge,
+	type UsageLimitsBridge,
 	type SshHostWire,
 	type WorkspaceOpeningBridge,
 	type WorkspacePickerEvent,
@@ -41,6 +42,7 @@ import {
 } from "../ipc/contract.js";
 import type { ShellPalette } from "../ipc/palette.js";
 import type {
+	AgentLaunchWire,
 	AgentProfiles,
 	AppAppearance,
 	AppError,
@@ -49,7 +51,7 @@ import type {
 	AppSnapshot,
 	ReplayWire,
 } from "../ipc/appShell.js";
-import type { RepositoryStatusWire } from "../ipc/contract.js";
+import type { RepositoryStatusWire, UsageLimitsWire } from "../ipc/contract.js";
 
 /** One push channel, one listener, one way to stop listening. */
 export function on<T>(
@@ -94,6 +96,15 @@ export function appearanceBridge(): AppearanceBridge {
 			ipcRenderer.invoke(CHANNELS.getAppearance) as Promise<AppAppearance>,
 		onAppearance: (listener) =>
 			on<AppAppearance>(CHANNELS.appearanceChanged, listener),
+	};
+}
+
+export function usageLimitsBridge(): UsageLimitsBridge {
+	return {
+		getUsageLimits: () =>
+			ipcRenderer.invoke(CHANNELS.getUsageLimits) as Promise<UsageLimitsWire>,
+		onUsageLimits: (listener) =>
+			on<UsageLimitsWire>(CHANNELS.usageLimitsChanged, listener),
 	};
 }
 
@@ -150,7 +161,7 @@ export function workspaceOpeningBridge(): WorkspaceOpeningBridge {
 		selectWorkspacePicker: (
 			path: string,
 			create: boolean,
-			withAgent?: string,
+			withAgent?: AgentLaunchWire,
 		) =>
 			ipcRenderer.invoke(
 				CHANNELS.selectWorkspacePicker,
@@ -160,13 +171,17 @@ export function workspaceOpeningBridge(): WorkspaceOpeningBridge {
 			) as Promise<AppOutcome>,
 		onWorkspacePicker: (listener) =>
 			on<WorkspacePickerEvent>(CHANNELS.workspacePicker, listener),
-		createProject: (path: string, withAgent?: string) =>
+		createProject: (path: string, withAgent?: AgentLaunchWire) =>
 			ipcRenderer.invoke(
 				CHANNELS.createProject,
 				path,
 				withAgent,
 			) as Promise<AppOutcome>,
-		cloneProject: (url: string, parentDirectory: string, withAgent?: string) =>
+		cloneProject: (
+			url: string,
+			parentDirectory: string,
+			withAgent?: AgentLaunchWire,
+		) =>
 			ipcRenderer.invoke(
 				CHANNELS.cloneProject,
 				url,
@@ -189,7 +204,11 @@ export function workspaceOpeningBridge(): WorkspaceOpeningBridge {
 			ipcRenderer.invoke(CHANNELS.listSshHosts) as Promise<
 				readonly SshHostWire[]
 			>,
-		openSshWorkspace: (host: string, path: string, withAgent?: string) =>
+		openSshWorkspace: (
+			host: string,
+			path: string,
+			withAgent?: AgentLaunchWire,
+		) =>
 			ipcRenderer.invoke(
 				CHANNELS.openSshWorkspace,
 				host,
@@ -200,7 +219,10 @@ export function workspaceOpeningBridge(): WorkspaceOpeningBridge {
 			ipcRenderer.invoke(CHANNELS.devContainerConfig, path) as Promise<
 				string | undefined
 			>,
-		openContainerWorkspace: (workspaceFolder: string, withAgent?: string) =>
+		openContainerWorkspace: (
+			workspaceFolder: string,
+			withAgent?: AgentLaunchWire,
+		) =>
 			ipcRenderer.invoke(
 				CHANNELS.openContainerWorkspace,
 				workspaceFolder,

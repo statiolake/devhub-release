@@ -13,7 +13,9 @@
 
 import type { ShellPalette } from "./palette.js";
 import type { DevhubTerminalApi } from "./terminal.js";
+import type { ConversationApi } from "./conversation.js";
 import type {
+	AgentLaunchWire,
 	AgentProfiles,
 	AgentStatusWire,
 	AppAppearance,
@@ -162,6 +164,8 @@ export interface IssueAssignment {
 	readonly actionId?: string;
 	/** The agent beside the editor rather than over it — ⌘Return, as ever. */
 	readonly split: boolean;
+	/** TUI or GUI, as the agent row said when it was taken (⌥ flips it). */
+	readonly presentation: "tui" | "gui";
 	/**
 	 * Start the branch from the `origin` already on disk, the fetch having
 	 * failed and the person having been asked and said to go on.
@@ -346,6 +350,27 @@ export interface AppConditionWire {
 	readonly source: string;
 	/** Absent: the source retracts it. */
 	readonly summary?: string;
+}
+
+/**
+ * How much of each CLI's rate limits is used, as its GUI Agents last reported
+ * them. One entry per CLI with a GUI, always; `windows` absent means no Agent
+ * of that CLI has reported one yet — not that nothing is used. One window per
+ * limit the CLI keeps (`5-hour`, `7-day`, …), in the order first reported.
+ * See `main/shell/usageLimits.ts`.
+ */
+export interface UsageLimitsWire {
+	readonly clis: readonly {
+		readonly cli: "claude" | "codex";
+		readonly windows?: readonly {
+			/** Which window, in words. */
+			readonly window: string;
+			/** 0–100. */
+			readonly usedPercent?: number;
+			/** Epoch milliseconds. */
+			readonly resetsAt?: number;
+		}[];
+	}[];
 }
 
 export interface RepositoryStatusWire {
@@ -720,6 +745,12 @@ export interface RepositoryStatusBridge {
 	): () => void;
 }
 
+/** Claude's and Codex's rate limits, as the GUI Agents report them. */
+export interface UsageLimitsBridge {
+	getUsageLimits(): Promise<UsageLimitsWire>;
+	onUsageLimits(listener: (limits: UsageLimitsWire) => void): () => void;
+}
+
 /** The agents Settings knows how to start, and whether discovery could say. */
 export interface AgentProfilesBridge {
 	getAgentProfiles(): Promise<AgentProfiles>;
@@ -764,7 +795,7 @@ export interface WorkspaceOpeningBridge {
 	selectWorkspacePicker(
 		path: string,
 		create: boolean,
-		withAgent?: string,
+		withAgent?: AgentLaunchWire,
 	): Promise<AppOutcome>;
 	onWorkspacePicker(
 		listener: (event: WorkspacePickerEvent) => void,
@@ -779,11 +810,11 @@ export interface WorkspaceOpeningBridge {
 	 * there already, git could not reach the URL — is thrown with what to do
 	 * about it, and the sheet that asked shows it and stays open.
 	 */
-	createProject(path: string, withAgent?: string): Promise<AppOutcome>;
+	createProject(path: string, withAgent?: AgentLaunchWire): Promise<AppOutcome>;
 	cloneProject(
 		url: string,
 		parentDirectory: string,
-		withAgent?: string,
+		withAgent?: AgentLaunchWire,
 	): Promise<AppOutcome>;
 	/** Where a new project goes unless the person says otherwise. */
 	projectDefaultDirectory(): Promise<string>;
@@ -817,7 +848,7 @@ export interface WorkspaceOpeningBridge {
 	openSshWorkspace(
 		host: string,
 		path: string,
-		withAgent?: string,
+		withAgent?: AgentLaunchWire,
 	): Promise<AppOutcome>;
 
 	/**
@@ -850,7 +881,7 @@ export interface WorkspaceOpeningBridge {
 	 */
 	openContainerWorkspace(
 		workspaceFolder: string,
-		withAgent?: string,
+		withAgent?: AgentLaunchWire,
 	): Promise<AppOutcome>;
 
 	/**
@@ -957,6 +988,7 @@ export interface SidebarBridge
 		ProjectionBridge,
 		AppearanceBridge,
 		RepositoryStatusBridge,
+		UsageLimitsBridge,
 		AgentProfilesBridge {
 	/**
 	 * The menu commands whose subject is drawn here, and no others.
@@ -1056,6 +1088,12 @@ export interface AgentsBridge
 	 * the resolver's business, not the page's.
 	 */
 	readonly terminal: DevhubTerminalApi;
+	/**
+	 * The GUI Agents' conversations. On this page only: it is the page that
+	 * draws them, and a second page able to attach would be a second reader
+	 * main sends every event to. See `ipc/conversation.ts`.
+	 */
+	readonly conversation: ConversationApi;
 }
 
 /** The page DevHub speaks from — `toasts.html`. No model, by design. */
@@ -1264,6 +1302,50 @@ export interface PickerBridge
 	 * has to say this for the case where no new question follows.
 	 */
 	cancelPickerLookup(): Promise<void>;
+	/**
+	 * The earlier sessions of a profile's CLI in a Workspace, newest first, read
+	 * on the Workspace's machine: what "Resume a session…" offers. Throws the
+	 * reason when the CLI's sessions cannot be listed. `everywhere` lists
+	 * every directory's, each saying whether the Workspace can go on with it.
+	 */
+	listPastSessions(
+		workspaceId: string,
+		profileId: string,
+		scope: SessionScopeWire,
+	): Promise<readonly PastSessionWire[]>;
+	/** The last exchanges of one listed session, read on demand. */
+	previewPastSession(
+		workspaceId: string,
+		profileId: string,
+		session: string,
+		cwd: string,
+	): Promise<readonly SessionPreviewLineWire[]>;
+}
+
+/** Which earlier sessions a picker lists: the Workspace's directory's, or every directory's. */
+export type SessionScopeWire = "here" | "everywhere";
+
+/** One earlier session of an Agent's CLI, as the resume picker lists it. */
+export interface PastSessionWire {
+	/** What `request_create_agent`'s `resume` names. */
+	readonly id: string;
+	readonly title: string;
+	/** When it last changed, in ms since the epoch, when the CLI says. */
+	readonly updatedAt?: number;
+	/** The directory it ran in, when the CLI says. */
+	readonly cwd?: string;
+	/**
+	 * Whether an Agent in the Workspace can go on with it. Claude resumes a
+	 * session only in the directory it ran in; the picker shows another
+	 * directory's and says so rather than offering it.
+	 */
+	readonly resumableHere: boolean;
+}
+
+/** One message of a session's last exchanges, as the resume picker previews it. */
+export interface SessionPreviewLineWire {
+	readonly role: "person" | "agent";
+	readonly text: string;
 }
 
 /**
@@ -1304,10 +1386,13 @@ export const CHANNELS = {
 	createProject: "devhub:create-project",
 	findIssueRepositories: "devhub:find-issue-repositories",
 	cancelPickerLookup: "devhub:cancel-picker-lookup",
+	listPastSessions: "devhub:list-past-sessions",
+	previewPastSession: "devhub:preview-past-session",
 	cloneRepository: "devhub:clone-repository",
 	listBranches: "devhub:list-branches",
 	assignIssue: "devhub:assign-issue",
 	getRepositoryStatus: "devhub:get-repository-status",
+	getUsageLimits: "devhub:get-usage-limits",
 	cloneProject: "devhub:clone-project",
 	projectDefaultDirectory: "devhub:project-default-directory",
 	listSshHosts: "devhub:list-ssh-hosts",
@@ -1395,6 +1480,8 @@ export const CHANNELS = {
 	editorRestarting: "devhub:editor-restarting",
 	/** The branch, Issue and pull request each workspace is working on. */
 	repositoryStatusChanged: "devhub:repository-status-changed",
+	/** Claude's and Codex's rate limits, when a GUI Agent reports a change. */
+	usageLimitsChanged: "devhub:usage-limits-changed",
 } as const;
 
 /**

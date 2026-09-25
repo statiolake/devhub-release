@@ -1,9 +1,14 @@
-import { statSync, writeFileSync, mkdirSync } from "node:fs";
-import { realpathSync } from "node:fs";
+import {
+	existsSync,
+	mkdirSync,
+	realpathSync,
+	statSync,
+	writeFileSync,
+} from "node:fs";
 import { join } from "node:path";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import { makeScratchDir, removeScratchDir } from "../../model/testScratch.js";
-import { MidnightTimer, scratchDay } from "./scratchDay.js";
+import { type ScratchDay, ScratchFollower, scratchDay } from "./scratchDay.js";
 
 describe("today's Scratch folder", () => {
 	let home: string;
@@ -52,47 +57,107 @@ describe("today's Scratch folder", () => {
 	});
 });
 
-describe("MidnightTimer", () => {
+describe("ScratchFollower", () => {
+	let home: string;
+	let adopted: ScratchDay[];
+	let waiting: { count: number; resolve: () => void }[];
+	beforeEach(() => {
+		home = makeScratchDir("scratch-follower");
+		adopted = [];
+		waiting = [];
+	});
 	afterEach(() => {
 		vi.useRealTimers();
+		removeScratchDir(home);
 	});
 
-	it("fires at the next local midnight, and at the one after", () => {
-		vi.useFakeTimers();
+	function follower(template: string): ScratchFollower {
+		return new ScratchFollower(template, {
+			home,
+			adopt: (day) => {
+				adopted.push(day);
+				for (const waiter of waiting.filter((w) => w.count <= adopted.length)) {
+					waiter.resolve();
+				}
+				return Promise.resolve();
+			},
+		});
+	}
+
+	/**
+	 * A midnight's adoption makes a folder, which is real I/O a fake timer
+	 * does not wait for; this does.
+	 */
+	function adoptions(count: number): Promise<void> {
+		if (adopted.length >= count) return Promise.resolve();
+		return new Promise((resolve) => waiting.push({ count, resolve }));
+	}
+
+	const roots = (): string[] => adopted.map((day) => day.workspace.root);
+
+	it("moves Scratch to the folder a new daily names for today, the moment it is accepted", async () => {
+		vi.useFakeTimers({ toFake: ["setTimeout", "clearTimeout", "Date"] });
+		vi.setSystemTime(new Date(2026, 8, 23, 9, 0));
+		const scratch = follower("~/a/YYYYMMDD");
+		scratch.start();
+		await scratch.settingsAccepted("~/b/YYYY/MMDD");
+		expect(roots()).toEqual([join(realpathSync(home), "b", "2026", "0923")]);
+		// The same daily again is not a change.
+		await scratch.settingsAccepted("~/b/YYYY/MMDD");
+		expect(adopted).toHaveLength(1);
+		scratch.stop();
+	});
+
+	it("follows the daily it was last given at midnight, not the one it started with", async () => {
+		vi.useFakeTimers({ toFake: ["setTimeout", "clearTimeout", "Date"] });
+		vi.setSystemTime(new Date(2026, 8, 23, 23, 0));
+		const scratch = follower("~/a/YYYYMMDD");
+		scratch.start();
+		await scratch.settingsAccepted("~/b/YYYYMMDD");
+		await vi.advanceTimersByTimeAsync(60 * 60 * 1000);
+		await adoptions(2);
+		expect(roots()).toEqual([
+			join(realpathSync(home), "b", "20260923"),
+			join(realpathSync(home), "b", "20260924"),
+		]);
+		expect(existsSync(join(home, "a"))).toBe(false);
+		scratch.stop();
+	});
+
+	it("fires at the next local midnight, and at the one after", async () => {
+		vi.useFakeTimers({ toFake: ["setTimeout", "clearTimeout", "Date"] });
 		vi.setSystemTime(new Date(2026, 8, 22, 23, 59, 0));
-		const fired: string[] = [];
-		const timer = new MidnightTimer(() => {
-			const now = new Date();
-			fired.push(`${String(now.getDate())} ${String(now.getHours())}`);
-		});
-		timer.arm();
-		vi.advanceTimersByTime(59_000);
-		expect(fired).toEqual([]);
-		vi.advanceTimersByTime(1_000);
-		expect(fired).toEqual(["23 0"]);
-		vi.advanceTimersByTime(24 * 60 * 60 * 1000);
-		expect(fired).toEqual(["23 0", "24 0"]);
-		timer.stop();
+		const scratch = follower("~/d/YYYYMMDD");
+		scratch.start();
+		await vi.advanceTimersByTimeAsync(59_000);
+		expect(roots()).toEqual([]);
+		await vi.advanceTimersByTimeAsync(1_000);
+		await adoptions(1);
+		expect(roots().map((root) => root.slice(-8))).toEqual(["20260923"]);
+		await vi.advanceTimersByTimeAsync(24 * 60 * 60 * 1000);
+		await adoptions(2);
+		expect(roots().map((root) => root.slice(-8))).toEqual([
+			"20260923",
+			"20260924",
+		]);
+		scratch.stop();
 	});
 
-	it("catches up on a re-arm after a sleep across midnight", () => {
-		vi.useFakeTimers();
+	it("catches up on a wake after a sleep across midnight, and aims from the new now", async () => {
+		vi.useFakeTimers({ toFake: ["setTimeout", "clearTimeout", "Date"] });
 		vi.setSystemTime(new Date(2026, 8, 22, 22, 0));
-		let fired = 0;
-		const timer = new MidnightTimer(() => {
-			fired += 1;
-		});
-		timer.arm();
+		const scratch = follower("~/d/YYYYMMDD");
+		scratch.start();
 		// The clock jumps past midnight without the timer running, as a sleep does.
 		vi.setSystemTime(new Date(2026, 8, 23, 7, 0));
-		timer.rearm();
-		expect(fired).toBe(1);
-		// And it is aimed at the next midnight from the new now, not the old one.
+		await scratch.resumed();
+		expect(adopted).toHaveLength(1);
 		// The stale timer, aimed two hours on from 22:00, is gone.
-		vi.advanceTimersByTime(17 * 60 * 60 * 1000 - 1);
-		expect(fired).toBe(1);
-		vi.advanceTimersByTime(1);
-		expect(fired).toBe(2);
-		timer.stop();
+		await vi.advanceTimersByTimeAsync(17 * 60 * 60 * 1000 - 1);
+		expect(adopted).toHaveLength(1);
+		await vi.advanceTimersByTimeAsync(1);
+		await adoptions(2);
+		expect(adopted).toHaveLength(2);
+		scratch.stop();
 	});
 });

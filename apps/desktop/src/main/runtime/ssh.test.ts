@@ -42,6 +42,7 @@ import { OperationDeadline } from "../terminal/command.js";
 import { CancellationToken } from "../terminal/ports.js";
 import type { Pty, PtyLaunch } from "../terminal/pty.js";
 import { describeRuntimeContract } from "./runtime.contract.test.js";
+import { describeHostLink } from "../agent/conversation/hostLink.test.js";
 import type { TerminalLauncherSpec } from "./runtime.js";
 import {
 	chooseControlDirectory,
@@ -63,6 +64,7 @@ import {
 	rehTopLevelDirectory,
 	type RehDelivery,
 } from "./remoteServer.js";
+import { resolveAgentProfile } from "../shell/agentProfileCommand.js";
 
 /**
  * An `ssh` that never leaves this machine.
@@ -230,6 +232,11 @@ function fakeRuntime(): SshRuntime {
 }
 
 describeRuntimeContract("ssh", fakeRuntime);
+// A GUI Agent's host, followed and written to through the same fake ssh: the
+// host process and its files are on this machine either way, so what this
+// adds over the local suite is exactly the transport — `ssh -T`, the stdin
+// that tells the far side DevHub let go, and the composed remote script.
+describeHostLink("ssh", fakeRuntime);
 
 async function refusing(stderr: string): Promise<SshRuntime> {
 	const name = `ssh-refuse-${String(Math.random()).slice(2)}`;
@@ -865,6 +872,31 @@ describe("the login environment on the host", () => {
 		});
 	});
 
+	// An Agent profile goes through the same lookup: the host's login PATH
+	// decides, and the launch PATH handed in from this Mac names nothing there.
+	it("resolves an Agent profile's command under the host's PATH, not this Mac's", async () => {
+		const agent = join(shells, "host-agent");
+		await writeFile(agent, "#!/bin/sh\nexit 0\n", { mode: 0o700 });
+		await chmod(agent, 0o700);
+		const runtime = runtimeWithShell(
+			await loginShell(
+				"agent",
+				`case "$2" in 'env -0') printf 'PATH=%s\\0' ${JSON.stringify(shells)}; exit 0;; esac\nexit 1`,
+			),
+		);
+		expect(
+			await resolveAgentProfile(
+				runtime,
+				{ command: "host-agent", args: ["--profile"] },
+				["--extra"],
+				"/nonexistent/mac-only/bin",
+			),
+		).toEqual({
+			kind: "resolved",
+			profile: { command: agent, args: ["--profile", "--extra"] },
+		});
+	});
+
 	// The directories are the *host's*, in the host's own order, which is the
 	// fact a person is missing when the answer on their Mac looked fine.
 	it("names the host's own search path when the program is not there", async () => {
@@ -872,6 +904,7 @@ describe("the login environment on the host", () => {
 		expect(await runtime.resolveProgram("widget", "")).toEqual({
 			kind: "unavailable",
 			configured: "widget",
+			where: " on build-box.example.com",
 			lookup: { kind: "path", directories: ["/opt/devhub/bin", "/usr/bin"] },
 		});
 	});

@@ -22,6 +22,7 @@ import {
   writeFileSync,
 } from "node:fs";
 import { join } from "node:path";
+import { fileURLToPath } from "node:url";
 import { afterEach, describe, expect, it } from "vitest";
 import { OperationDeadline } from "../../src/main/terminal/command";
 import {
@@ -39,7 +40,27 @@ import {
   workspaceDigest,
 } from "../../src/main/terminal/tmux";
 import { AgentSessions } from "../../src/main/agent/sessions";
+import {
+  agentStateDirectory,
+  hostSessionCommand,
+} from "../../src/main/agent/conversation/hostCommand";
+import {
+  HostLink,
+  type JournalLine,
+} from "../../src/main/agent/conversation/hostLink";
 import { localRuntime } from "../../src/main/runtime/registry";
+import { AppModel } from "../../src/model/appModel";
+import {
+  AgentProfile,
+  agentId,
+  agentProfileId,
+  displayPath,
+  Workspace,
+  workspaceId,
+  workspaceLocation,
+} from "../../src/model/domain";
+import { agents } from "../../src/main/shell/adapters";
+import { wireAgents } from "../../src/main/shell/agentWiring";
 import type { Runtime } from "../../src/main/runtime/runtime";
 import { AgentStatusDetector } from "../../src/main/agent/detect/detector";
 import {
@@ -1948,6 +1969,260 @@ describe.skipIf(TMUX === undefined)(
         root,
       });
       expect(sessionNames(test.socket)).toEqual([agentSessionName(agentId)]);
+    });
+  },
+);
+
+/**
+ * A GUI Agent's host, as the Agent session it is.
+ *
+ * `hostLink.test.ts` runs the host as a bare process group; this is the part
+ * only tmux can show. The session *is* the host, so DevHub's Stop — the same
+ * `terminate` a TUI Agent gets — has to end it without an `exit` written,
+ * which is how "stopped" stays distinguishable from "ended"; and an agent that
+ * exits on its own has to take the session with it and leave its status
+ * behind.
+ */
+describe.skipIf(TMUX === undefined)(
+  "a GUI Agent's host in its tmux session",
+  { timeout: 30_000 },
+  () => {
+    const FAKE_AGENT = fileURLToPath(
+      new URL("../fixtures/agent-conversation/fake-agent.sh", import.meta.url),
+    );
+
+    async function launched(label: string, agentId: string) {
+      const test = fixture(label);
+      const root = realpathSync(test.home);
+      const directory = agentStateDirectory(root, "0123456789ab", agentId);
+      mkdirSync(directory, { recursive: true });
+      const sessions = new AgentSessions(localAdapter(test.runtime));
+      await test.runtime.ensure(SCRATCH_TARGET);
+      await sessions.launch({
+        machine: "local",
+        agentId,
+        workspaceId: "00000000-0000-4000-8000-0000000000f0",
+        root,
+        command: hostSessionCommand(directory, {
+          file: "/bin/sh",
+          args: [FAKE_AGENT],
+          env: {},
+        }),
+      });
+      return {
+        test,
+        sessions,
+        link: new HostLink(localRuntime(), directory),
+        directory,
+      };
+    }
+
+    async function next(
+      lines: AsyncGenerator<JournalLine>,
+    ): Promise<JournalLine> {
+      const got = await lines.next();
+      if (got.done === true) throw new Error("the journal ended");
+      return got.value;
+    }
+
+    it("talks to the agent in the session, and a Stop leaves no ending written", async () => {
+      const agentId = "00000000-0000-4000-8000-0000000000f1";
+      const { test, sessions, link, directory } = await launched(
+        "host-stop",
+        agentId,
+      );
+      const lines = link.lines(0, new CancellationToken());
+      expect((await next(lines)).line).toBe('{"type":"hello","argc":0}');
+      await link.write('{"through":"tmux"}', 0);
+      expect((await next(lines)).line).toBe('{"echo":{"through":"tmux"}}');
+
+      await sessions.terminate("local", agentId);
+
+      const rest: JournalLine[] = [];
+      for await (const line of lines) rest.push(line);
+      expect(rest).toEqual([]);
+      expect(await test.runtime.listAgents()).toEqual([]);
+      expect(await link.ending()).toMatchObject({ kind: "vanished" });
+      expect(existsSync(join(directory, "exit"))).toBe(false);
+    });
+
+    it("ends the session when the agent exits, and keeps the status and the reason", async () => {
+      const agentId = "00000000-0000-4000-8000-0000000000f2";
+      const { test, link } = await launched("host-exit", agentId);
+      const lines = link.lines(0, new CancellationToken());
+      await next(lines);
+      await link.write('{"fake":"exit","code":3}', 0);
+
+      for await (const line of lines) {
+        throw new Error(`nothing more was written, and yet: ${line.line}`);
+      }
+      // The session goes when its command does, which is the host writing
+      // its ending and returning: the reconcile round's one signal.
+      for (let attempt = 0; attempt < 100; attempt += 1) {
+        if ((await test.runtime.listAgents()).length === 0) break;
+        await new Promise((resolve) => setTimeout(resolve, 50));
+      }
+      expect(await test.runtime.listAgents()).toEqual([]);
+      const ending = await link.ending();
+      expect(ending).toMatchObject({ kind: "exited", code: 3 });
+      expect(ending.stderrTail).toContain("fake-agent: exiting with 3");
+    });
+  },
+);
+
+/**
+ * A GUI Agent across a restart of DevHub, as the wiring lives it: launched,
+ * read by the round, then DevHub gone and a new one wired up on the same
+ * tmux and the same host files — which must find the conversation again from
+ * the journal, by itself, with nobody attaching.
+ */
+describe.skipIf(TMUX === undefined)(
+  "a GUI Agent across a restart of DevHub",
+  { timeout: 60_000 },
+  () => {
+    const FAKE_AGENT = fileURLToPath(
+      new URL("../fixtures/agent-conversation/fake-agent.sh", import.meta.url),
+    );
+    const FIXTURE = fileURLToPath(
+      new URL(
+        "../../src/main/agent/conversation/fixtures/claude-permission-turn.ndjson",
+        import.meta.url,
+      ),
+    );
+    const WORKSPACE = workspaceId("00000000-0000-4000-8000-0000000000f5");
+    const AGENT = agentId("00000000-0000-4000-8000-0000000000f6");
+
+    /** This machine, with its home where the fixture's is. */
+    function machineAt(home: string, broken = false): Runtime {
+      const local = localRuntime();
+      return new Proxy(local, {
+        get(target, key) {
+          if (key === "home") {
+            return () =>
+              broken
+                ? Promise.reject(
+                    new Error("this machine did not say where home is"),
+                  )
+                : Promise.resolve(home);
+          }
+          const value = Reflect.get(target, key, target) as unknown;
+          return typeof value === "function" ? value.bind(target) : value;
+        },
+      });
+    }
+
+    /** One DevHub's wiring of the Agents, over the same model, tmux and home. */
+    function devhub(
+      model: AppModel,
+      tmux: TmuxTerminalRuntime,
+      machine: Runtime,
+    ) {
+      const reports: string[] = [];
+      const wiring = wireAgents({
+        runtimeFor: localAdapter(tmux),
+        model: () => model,
+        machineOf: () => "local",
+        machineRuntime: () => machine,
+        report: (message) => reports.push(message),
+        clientVersion: "0.0.0-test",
+        profileTag: "0123456789ab",
+      });
+      const adapter = agents();
+      if (!adapter) throw new Error("the Agent adapter was not registered");
+      return { wiring, adapter, reports };
+    }
+
+    /** Rounds until the Agent reads as `status`, or the reason it never did. */
+    async function roundsUntil(
+      adapter: NonNullable<ReturnType<typeof agents>>,
+      status: string,
+    ) {
+      let last: unknown;
+      for (let round = 0; round < 60; round += 1) {
+        const reconciliation = await adapter.reconcile("local");
+        last = reconciliation.observations.find((one) => one.agentId === AGENT);
+        if ((last as { status?: string } | undefined)?.status === status) {
+          return last;
+        }
+        await new Promise((resolve) => setTimeout(resolve, 100));
+      }
+      throw new Error(
+        `the Agent never read as ${status}: ${JSON.stringify(last)}`,
+      );
+    }
+
+    async function launchedGui(label: string) {
+      const test = fixture(label);
+      const home = realpathSync(test.home);
+      await test.runtime.ensure(SCRATCH_TARGET);
+      const model = new AppModel(
+        new Workspace(
+          WORKSPACE,
+          workspaceLocation({ kind: "local", path: home }),
+          displayPath(home),
+        ),
+      );
+      const profile = AgentProfile.create(
+        agentProfileId("fake-claude"),
+        "Fake Claude",
+        "claude",
+        FAKE_AGENT,
+        [],
+        new Map([["FAKE_AGENT_SCRIPT", FIXTURE]]),
+        "gui",
+      );
+      const first = devhub(model, test.runtime, machineAt(home));
+      expect(
+        await first.adapter.launch(WORKSPACE, AGENT, profile, "gui", home),
+      ).toEqual({ kind: "started" });
+      model.addAgent(WORKSPACE, AGENT, profile, "gui");
+      return { test, home, model, first };
+    }
+
+    it("finds its conversation again from the journal, and reads as it did", async () => {
+      const { test, home, model, first } = await launchedGui("gui-restart");
+      await roundsUntil(first.adapter, "idle");
+      const before = (await first.wiring.conversations.of(AGENT)).snapshot();
+      expect(before.transcript.session.sessionId).toBe(
+        "00000000-0000-4000-8000-000000000001",
+      );
+
+      // DevHub goes: its conversation stops following, the host keeps running.
+      await first.wiring.conversations.registry.close(AGENT);
+
+      const second = devhub(model, test.runtime, machineAt(home));
+      const reading = await roundsUntil(second.adapter, "idle");
+      expect(reading).toMatchObject({ status: "idle", failure: undefined });
+      const after = (await second.wiring.conversations.of(AGENT)).snapshot();
+      expect(after.transcript).toEqual(before.transcript);
+      // It was not greeted a second time.
+      const sent = await new HostLink(
+        localRuntime(),
+        agentStateDirectory(home, "0123456789ab", AGENT),
+      ).sentLog();
+      expect(sent).toHaveLength(1);
+
+      await second.wiring.conversations.registry.close(AGENT);
+      await second.wiring.sessions.terminate("local", AGENT);
+    });
+
+    it("says on the Agent, not in a failed round, when the conversation cannot be opened", async () => {
+      const { test, home, model, first } = await launchedGui("gui-unopenable");
+      await roundsUntil(first.adapter, "idle");
+      await first.wiring.conversations.registry.close(AGENT);
+
+      const second = devhub(model, test.runtime, machineAt(home, true));
+      const reading = await roundsUntil(second.adapter, "error");
+      expect(reading).toMatchObject({
+        status: "error",
+        failure: {
+          code: "conversation_failed",
+          detail: "this machine did not say where home is",
+        },
+      });
+
+      await second.wiring.conversations.registry.close(AGENT);
+      await second.wiring.sessions.terminate("local", AGENT);
     });
   },
 );

@@ -99,7 +99,7 @@ file main loaded.**
 |---|---|---|---|
 | the window's own page | `index.html` | the title bar, the drag strip, the three states in which there is no child view to show, the seam of a split | the projection, the appearance, the window's name, the workbench area, `openModal`, `closeWorkspace`, `chooseWorkspaceFolder`, `openSettings`, `previewLayout` |
 | the Sidebar | `sidebar.html` | the leading column: workspaces and their agents, the rail, the row menu, the drag-reorder, the resize handle | the projection, the appearance, the agent profiles, the repository status, its own rectangle, `menuCommand`, `openModal`, `closeWorkspace`, `openExternalUrl`, `previewLayout`, `focusSurface`, `showTooltip`, `hideTooltip`, `releaseTooltip` |
-| the Agents | `agents.html` | every running Agent's pane, all mounted, the selected one not hidden | the projection, the appearance, the repository status, the agent actions, the terminal transport, `openModal`, `openExternalUrl`, `writeClipboard` |
+| the Agents | `agents.html` | every running Agent's pane, all mounted, the selected one not hidden: a terminal, or a GUI Agent's conversation | the projection, the appearance, the repository status, the agent actions, the terminal transport, the conversation transport (`conversation`), `openModal`, `openExternalUrl`, `writeClipboard` |
 | the notices | `toasts.html` | what the application has to say, over whatever is on screen | `nativeError`, `appCondition`, `actionStarted`, `menuCommand`, `reportListening`, `reportNoticeRetired`, `reportToastsSize`, `retryApp`, `openSettings` |
 | the tooltip | `tooltip.html` | one box with a row's facts in it, over whatever is on screen; the facts that name a page are links | `tooltipText` in; `tooltipSize`, `tooltipPointer` and `openExternalUrl` out. **Nothing else** — in particular not the anchor or the side, which are the owner's. |
 | the questions | `picker.html` | every sheet DevHub stops on, over every workbench | `modalsChanged` **(only here)**, the projection, the agent profiles and actions, every way of opening a Workspace, the two ends of a reviewed message, the worktree close, `closeModal` |
@@ -107,6 +107,13 @@ file main loaded.**
 
 Every one of them also has `raiseFailure` and `onTheme`, which is what "a
 DevHub page" means.
+
+The conversation transport is the GUI Agent's counterpart of the terminal
+transport. A GUI pane attaches once, gets the transcript main holds, and then
+folds every numbered event after it with the same `applyEvent` main uses.
+Everything it sends (messages, answers, interrupts, settings, "continue in
+terminal") goes back through the same bridge member. See
+[`agent-gui.md`](agent-gui.md).
 
 **The preload is the enforcement.** `ipc/contract.ts` states each page's bridge
 as an interface; `preload/<page>.ts` builds exactly that object and exposes it;
@@ -175,6 +182,27 @@ want to save?" as a second question in the middle of an answered close, and the
 close sat at "closing" until its deadline with that dialog stranded over it.
 Every request a close makes to a workbench has a deadline, and a step that
 fails reaches the person down the one failure path below.
+
+**A close lands on the next row, and on the previous one only when what
+closed was the last.** "Next" is the row that followed it in the Sidebar as
+drawn — Scratch first, each Workspace followed by its Agents, the same list
+`Cmd+Q N` and `]` walk — so closing an Agent lands on the Agent under it, or
+on the next Workspace's row when it was its Workspace's last, and closing a
+Workspace lands past all of its Agents. The rule is one method,
+`AppModel.repairSelection`, run by every removal: an Agent stopped from its
+row, from `Cmd+Q X` or from the confirmation sheet, an Agent that exited on
+its own, a Workspace closed any way it can be. A close that asks moves
+nothing until it is answered; Cancel leaves the selection where it was.
+
+The order is not the model's to work out: the Sidebar groups worktrees under
+their repository, which is git's answer, and the model does not know git
+(`AppSnapshot.workspaceOrder`). So the coordinator is handed the drawn order
+(`DrawnOrder`), read by the projection's own function (`drawnWorkspaceOrder`
+in `model/wire.ts`) with main's repository status — the same order every
+page and chord reads. The model used to choose on its own, from the order
+folders happened to be opened in: an Agent's successor was the Agent under
+it or else its own Workspace's editor, a step backwards, and a Workspace's
+was its neighbour in opening order, which could be anywhere on screen.
 
 ## Failures go one way
 
@@ -276,6 +304,14 @@ in Scratch). An answer to a question is the same kind of move: a row chosen in
 Go to, and every way of opening a folder (`openFolder`), land in what was
 chosen rather than back in the Sidebar the question was asked from.
 
+A close typed from the keyboard (`X`, `Shift+W`) is a move too, and it lands
+where the close repairs the selection to. The keyboard leaves the Sidebar
+when the chord is typed rather than when the close lands, because a close is
+not over in one call: one that asks is answered on the sheet, which already
+put the keys on the surface, and one that does not ask used to leave them on
+a row that had gone, so the same close ended in two places depending on
+whether it had asked.
+
 Opening a folder is choosing it, new or not — the model's `open_folder`
 selects the Workspace it adds exactly as it selects one that was already open.
 It did not use to: a new folder was added and left unselected, and what put
@@ -306,12 +342,16 @@ an Agent is a terminal already — and one on a workbench that is starting,
 restarting or gone, behind a question, or while DevHub is not in front is
 simply not had: the move still happens.
 
-**Where you stand, for `]` and `[`, is your `Cmd+J` partner.** An editor and
-the Agent `Cmd+Q Cmd+J` toggles it with (`pairedAgentId`) are one place, so
-stepping to the next or previous Agent from an editor steps from that Agent,
-and a workspace with no Agents steps from its own row. It used to step from
-nowhere, which is the first Agent of the whole list — Scratch's — and the
-`Cmd+J` after that went to Scratch's editor, far from where the person was.
+**`]` and `[` step from the tab you are on.** Every tab stands on its own row
+of the tab order — the list `N`/`P` walk and a close lands by, built by one
+function (`tabOrder` in `ipc/appShell.ts`, found in by `tabPosition`) — and
+`]` (`[`) walks forward (back) from there to the first Agent, wrapping. From
+an Agent that is the next Agent; from an editor, Scratch or a Workspace with
+no Agents it is the first Agent under that row, so alpha's editor `]` is
+alpha's first Agent and `[` the last Agent above alpha. An editor used to
+step from its `Cmd+J` partner (`pairedAgentId`) instead, which skipped the
+Workspace's own first Agents whenever the partner was further down; before
+that it stepped from nowhere, which is Scratch's first Agent.
 
 ## Chords are answered in main
 
@@ -423,6 +463,31 @@ Where it then goes is `windowLayout.ts`'s `tooltipRect`: the side the row
 prefers, flipped to the other side of the anchor when that one has no room, and
 clamped to the window last. It flips rather than narrows — one rectangle with
 one width, because narrowing to fit is how the ribbon happened.
+
+## The title bar is one number, and it is main's
+
+The bar is as tall as a plain titled macOS window's: **32pt** on macOS 26,
+measured off an `NSWindow` with `.titled` (it was 28pt before Tahoe; the lights
+there are 14pt frames, 9pt from the top and 9pt from the leading edge). It is
+`TITLE_BAR_HEIGHT` in `windowLayout.ts`, and it is said there only.
+
+Two things follow from it, and neither is a number of its own:
+
+- **The traffic lights.** The window is `hiddenInset`, which on its own leaves
+  them at Electron's fixed (12, 11) — centred in a 36pt band that the page's
+  bar did not match. `shellWindowOptions` passes `trafficLightPosition()`
+  instead, which is the inset that puts a light's middle on the bar's middle
+  line, used for `x` as well because that is where a plain window keeps them.
+  Change the height and the lights follow.
+- **The pages.** `tokens.css` reads `--titlebar-height` and
+  `--traffic-light-span` and declares neither. `shellPageProtocol.ts` writes
+  them into every page's `<head>` as the page is served (`chromeVariables`),
+  palette or not, and refuses a page it cannot write into — a page without
+  them would draw a bar of no height.
+
+The band is the same in both chromes: with `shown` it is the bar, with `hidden`
+the Sidebar's view starts under it and `.window-drag-strip` fills it. Full
+screen changes nothing here; macOS hides the lights and the bar stays drawn.
 
 ## What it costs
 

@@ -6,6 +6,11 @@ import { agentFailureSummary } from "../components/shell/diagnosticLabel";
 import { Failure } from "../components/shell/SurfaceState";
 import { TerminalSurface } from "../terminal/TerminalSurface";
 import { AgentShortcuts } from "../components/shell/AgentShortcuts";
+import { ConversationPane } from "./ConversationPane";
+import { ContinueElsewhere, continuesElsewhere } from "./ContinueElsewhere";
+import { devhub } from "./client";
+import type { SurfaceAction } from "../components/shell/SurfaceState";
+import type { AgentWire } from "../../ipc/appShell";
 
 /**
  * Every running Agent, mounted; the selected one shown.
@@ -33,7 +38,7 @@ export function AgentPane({
    */
   readonly activeKey: string | undefined;
 }) {
-  const { repositoryStatus } = useAgents();
+  const { repositoryStatus, dispatch, reportFailure } = useAgents();
   const pool = useMemo(() => runningAgentSurfaces(snapshot), [snapshot]);
   // The shortcuts belong to the Agent on screen and to no other. The pool
   // keeps every running Agent mounted so that coming back to one is unhiding a
@@ -53,17 +58,31 @@ export function AgentPane({
         <div
           className="surface-pool-entry"
           key={surface.key}
+          data-surface-key={surface.key}
           hidden={surface.key !== activeKey}
         >
-          <TerminalSurface
-            surfaceKey={surface.key}
-            surfaceLabel={surface.label}
-            appearance={appearance}
-            hidden={surface.key !== activeKey}
-            // The Sidebar already names the Agent on screen; a title inside
-            // the pane would say it twice.
-            hideTitle
-          />
+          {/* The one place the two presentations differ on this page: which
+              surface the pane is. Everything around it — the pool, the
+              failure drawn over it, the shortcuts — is the same pane. */}
+          {surface.presentation === "gui" ? (
+            <ConversationPane
+              agentId={surface.agentId}
+              label={surface.label}
+              cli={cliName(snapshot, surface.agentId)}
+              appearance={appearance}
+              hidden={surface.key !== activeKey}
+            />
+          ) : (
+            <TerminalSurface
+              surfaceKey={surface.key}
+              surfaceLabel={surface.label}
+              appearance={appearance}
+              hidden={surface.key !== activeKey}
+              // The Sidebar already names the Agent on screen; a title inside
+              // the pane would say it twice.
+              hideTitle
+            />
+          )}
         </div>
       ))}
       {/* A failure about this Agent is drawn over this Agent's pane, because
@@ -87,12 +106,92 @@ export function AgentPane({
             {...(active.failure.detail === undefined
               ? {}
               : { detail: active.failure.detail })}
+            actions={conversationWayOut(active, {
+              openTerminal: () =>
+                dispatch({
+                  type: "request_create_agent",
+                  workspaceId: active.workspaceId,
+                  profileId: active.profileId,
+                  presentation: "tui",
+                }).catch(reportFailure),
+              continueInTerminal: () =>
+                devhub()
+                  .conversation.continueInTerminal(active.id)
+                  .catch(reportFailure),
+            })}
           />
         </div>
       ) : null}
       {active ? (
         <AgentShortcuts agent={active} repository={repository} />
       ) : null}
+      {/* The way to the other presentation, while the pane is the Agent's
+          own: over a failure, the failure's actions are the way out. */}
+      {active &&
+      active.failure === undefined &&
+      active.controlState.kind === "running" &&
+      continuesElsewhere(active) ? (
+        <ContinueElsewhere key={active.id} agent={active} />
+      ) : null}
     </div>
   );
+}
+
+/** The name of the CLI an Agent runs, as `/resume`'s picker says it. */
+function cliName(snapshot: AppSnapshot, agentId: string): string {
+  const agent = snapshot.workspaces
+    .flatMap((workspace) => workspace.agents)
+    .find((candidate) => candidate.id === agentId);
+  if (agent === undefined) {
+    throw new Error(
+      `the pool has a surface for Agent ${agentId}, which the snapshot does not`,
+    );
+  }
+  switch (agent.profileKind) {
+    case "claude":
+      return "Claude";
+    case "codex":
+      return "Codex";
+    default:
+      return agent.profileKind;
+  }
+}
+
+/**
+ * The way out of a conversation that has stopped (design §6.1): the Agent's
+ * own CLI in a terminal. Not signed in is a terminal Agent from the same
+ * profile, where the CLI's own sign-in runs; anything else carries the
+ * conversation on there, resuming its session. A terminal Agent's failures
+ * have none: a terminal is already where it is.
+ */
+function conversationWayOut(
+  agent: AgentWire,
+  ways: {
+    readonly openTerminal: () => void;
+    readonly continueInTerminal: () => void;
+  },
+): readonly SurfaceAction[] | undefined {
+  switch (agent.failure?.code) {
+    case "conversation_not_signed_in":
+      return [
+        {
+          label: "Open a terminal to sign in",
+          primary: true,
+          run: ways.openTerminal,
+        },
+      ];
+    case "conversation_host_lost":
+    case "conversation_protocol_mismatch":
+    case "conversation_refused":
+    case "conversation_failed":
+      return [
+        {
+          label: "Continue in terminal",
+          primary: true,
+          run: ways.continueInTerminal,
+        },
+      ];
+    default:
+      return undefined;
+  }
 }

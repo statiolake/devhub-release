@@ -58,6 +58,7 @@ import {
 } from "../model/commands";
 import { FONT_FAMILY_RULE, isValidFontFamily } from "../model/fontFamily";
 import { scratchDailyProblem } from "../model/scratchDay";
+import { presentationsFor } from "../model/domain";
 import {
   ACTION_VARIABLES,
   BUILT_IN_ACTIONS,
@@ -184,6 +185,25 @@ export function GeneralSection({
                 ...config,
                 appearance: { ...config.appearance, titleBar },
               });
+            }}
+          />
+        </Row>
+      </Group>
+
+      <Group heading="Agents">
+        <Row
+          label="Show agents as"
+          help="How a new agent is shown when its profile does not say. Only Claude and Codex have a GUI; other agents open in a terminal either way. Option-Return in New Agent opens one the other way."
+        >
+          <Popup
+            label="Default agent presentation"
+            value={config.agents.defaultPresentation}
+            options={[
+              ["tui", PRESENTATION_NAMES.tui],
+              ["gui", PRESENTATION_NAMES.gui],
+            ]}
+            onChange={(defaultPresentation) => {
+              update({ ...config, agents: { defaultPresentation } });
             }}
           />
         </Row>
@@ -789,6 +809,7 @@ export function AgentsSection({
               command: "codex",
               args: [],
               env: {},
+              presentation: "default",
             },
           ],
         });
@@ -869,7 +890,40 @@ export function AgentsSection({
                   ["custom", "Other (no status)"],
                 ]}
                 onChange={(kind) => {
-                  replace({ ...profile, kind });
+                  // A kind with no GUI takes the profile back to the terminal,
+                  // on screen in the row below, rather than keeping a default
+                  // the file would refuse.
+                  replace({
+                    ...profile,
+                    kind,
+                    presentation:
+                      profile.presentation === "default" ||
+                      presentationsFor(kind).includes(profile.presentation)
+                        ? profile.presentation
+                        : "tui",
+                  });
+                }}
+              />
+            </Row>
+            <Row
+              label="Show as"
+              help="How a new agent from this profile is shown. Default follows “Show agents as” in General. Option-Return in New Agent opens one the other way. Only Claude and Codex have a GUI."
+            >
+              <Popup
+                label="Agent presentation"
+                value={profile.presentation}
+                options={[
+                  [
+                    "default",
+                    `Default (${PRESENTATION_NAMES[defaultPresentationOf(profile.kind, config.agents.defaultPresentation)]})`,
+                  ] as const,
+                  ...presentationsFor(profile.kind).map(
+                    (presentation) =>
+                      [presentation, PRESENTATION_NAMES[presentation]] as const,
+                  ),
+                ]}
+                onChange={(presentation) => {
+                  replace({ ...profile, presentation });
                 }}
               />
             </Row>
@@ -907,6 +961,19 @@ export function AgentsSection({
       ) : null}
     </Collection>
   );
+}
+
+const PRESENTATION_NAMES = {
+  tui: "Terminal (TUI)",
+  gui: "GUI",
+} as const;
+
+/** What `Default` comes to for a kind — `profilePresentation` in `model/config.ts`. */
+function defaultPresentationOf(
+  kind: SettingsAgentProfileWire["kind"],
+  wanted: "tui" | "gui",
+): "tui" | "gui" {
+  return presentationsFor(kind).includes(wanted) ? wanted : "tui";
 }
 
 /**

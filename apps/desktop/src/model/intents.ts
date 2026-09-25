@@ -16,6 +16,7 @@ import type {
   AgentProfile,
   AgentFailureCode,
   AgentProfileId,
+  AgentPresentation,
   AgentReconciliation,
   AgentStatus,
   CloseStep,
@@ -39,6 +40,7 @@ import {
   isCanonicalUuid,
   sshHost,
 } from "./domain.js";
+import type { AppErrorWire } from "../ipc/appShell.js";
 import type { AppSnapshot } from "./appModel.js";
 import type { TerminalZoomDirection } from "./terminalZoom.js";
 
@@ -439,6 +441,36 @@ export type UserIntent =
        * seen as a jump.
        */
       readonly presentation: SurfacePresentation;
+      /**
+       * Whether the Agent is a terminal or DevHub's conversation view.
+       *
+       * Absent means the profile's own default, which is every way of asking
+       * for an Agent except the picker's Option gesture. Not to be confused
+       * with `presentation` above, which is where the pane sits.
+       */
+      readonly agentPresentation?: AgentPresentation;
+      /**
+       * An earlier session of the profile's CLI in this Workspace, to go on
+       * with instead of starting afresh: Claude's session id, Codex's thread
+       * id. Only main knows how the CLI is told, so this is the id alone.
+       */
+      readonly resume?: string;
+    }
+  /**
+   * Carry an Agent's session on in the other presentation: a GUI Agent's in a
+   * terminal ("Continue in terminal"), a terminal Agent's in DevHub's
+   * conversation view ("Continue in GUI"). A new Agent in the same Workspace,
+   * from the same profile, resuming the session — and the first Agent stopped
+   * once that one is running. An Agent keeps the presentation it was launched
+   * with, so this is a second Agent, not the first one changing its mind.
+   */
+  | {
+      readonly type: "continue_agent";
+      readonly agentId: AgentId;
+      /** The presentation the new Agent has: the other one than `agentId`'s. */
+      readonly presentation: AgentPresentation;
+      /** The session the Agent's CLI is in, which the new Agent resumes. */
+      readonly session: string;
     }
   | {
       readonly type: "rename_agent";
@@ -507,9 +539,40 @@ export interface IntentEnvelope {
   readonly intent: UserIntent;
 }
 
+/**
+ * A stop or a termination, as the Agent port answered it.
+ *
+ * A failure is the same shape as `AgentLaunchResult`'s — `portRefusal`'s code
+ * and the port's own sentence — because it is the same port refusing the same
+ * kind of call. It used to be `cleanup_failed` alone, and the person read
+ * "the agent runtime is unavailable" about a tmux that had answered.
+ */
 export type AgentStopResult =
   | { readonly kind: "stopped" }
-  | { readonly kind: "failed"; readonly diagnostic: DiagnosticCode };
+  | {
+      readonly kind: "failed";
+      readonly code: AgentFailureCode;
+      readonly detail?: string;
+    };
+
+/**
+ * A profile looked up for one launch, on the machine its Agent would run on.
+ *
+ * A failure is that launch's and the profile's, never the Workspace's: the
+ * next launch there, from another profile or after the program is installed,
+ * has nothing to wait out. So it is a result the completion carries, the same
+ * shape as `AgentLaunchResult`'s, and not an `operation_failed` whose subject
+ * something would have to pick.
+ */
+export type AgentProfileResolution =
+  | { readonly kind: "resolved"; readonly profile: AgentProfile }
+  | {
+      readonly kind: "failed";
+      /** `agent_profile_unavailable`, or `workspace_unavailable` for one that closed meanwhile. */
+      readonly code: AgentFailureCode;
+      /** Which profile, and what the lookup found — DevHub's own words. */
+      readonly detail: string;
+    };
 
 export type AgentLaunchResult =
   | { readonly kind: "started" }
@@ -621,10 +684,10 @@ export type ProviderEvent =
       readonly confirmationId: ConfirmationId;
     }
   | {
-      readonly type: "profile_resolved";
+      readonly type: "profile_resolution_completed";
       readonly token: OperationToken;
       readonly workspaceId: WorkspaceId;
-      readonly profile: AgentProfile;
+      readonly result: AgentProfileResolution;
     }
   | {
       readonly type: "agent_id_generated";
@@ -673,7 +736,16 @@ export type ProviderEvent =
    * The adapter could not complete an operation. This consumes the token, so a
    * failed call cannot strand the coordinator in an indefinitely pending state.
    */
-  | { readonly type: "operation_failed"; readonly token: OperationToken };
+  | {
+      readonly type: "operation_failed";
+      readonly token: OperationToken;
+      /**
+       * The failure as it was already drawn at its subject — code, sentence
+       * and detail — for whoever asked for the operation. The request is
+       * answered in exactly these words, never in a port's catch-all.
+       */
+      readonly failure: AppErrorWire;
+    };
 
 export interface ProviderEventEnvelope {
   readonly eventId: ProviderEventId;

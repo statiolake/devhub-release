@@ -11,6 +11,7 @@
 import {
   Agent,
   AgentProfile,
+  type AgentPresentation,
   AVAILABLE,
   DomainError,
   DomainErrorCode,
@@ -52,6 +53,7 @@ import {
   type TerminalZoomDirection,
 } from "./terminalZoom.js";
 import { SCRATCH_NAME } from "../ipc/windowTitles.js";
+import { tabOrder, tabPosition } from "../ipc/appShell.js";
 
 export const APP_SNAPSHOT_SCHEMA_VERSION = 1;
 export const SIDEBAR_MIN_WIDTH = 200;
@@ -139,6 +141,8 @@ export interface AgentSnapshot {
   readonly id: AgentId;
   readonly workspaceId: WorkspaceId;
   readonly profile: AgentProfile;
+  /** How it was launched to be shown. See `AgentPresentation`. */
+  readonly presentation: AgentPresentation;
   readonly profileId: AgentProfileId;
   readonly profileKind: AgentProfile["kind"];
   readonly profileDisplayName: string;
@@ -715,12 +719,15 @@ export class AppModel {
    *
    * Creating an Agent is a way of selecting it, so it takes the presentation
    * for the same reason `selectContext` does — and defaults it the same way,
-   * to `full`.
+   * to `full`. That presentation is where the Agent's pane sits; how the
+   * Agent itself is shown, `agentPresentation`, is the launch's and has no
+   * default here — the launch has already decided it.
    */
   addAgent(
     owner: WorkspaceId,
     id: AgentId,
     profile: AgentProfile,
+    agentPresentation: AgentPresentation,
     presentation: SurfacePresentation = "full",
   ): void {
     if (this.agent(id)) {
@@ -735,7 +742,9 @@ export class AppModel {
     if (!workspace) {
       fail(DomainErrorCode.UnknownWorkspace);
     }
-    workspace.addAgent(Agent.create(id, owner, profile, ordinal));
+    workspace.addAgent(
+      Agent.create(id, owner, profile, ordinal, agentPresentation),
+    );
     this.nextAgentOrdinals.set(key, ordinal + 1);
     this.selectionValue = {
       context: { kind: "agent", agentId: id },
@@ -792,12 +801,18 @@ export class AppModel {
    * cannot get it wrong. The reason recorded is the status it moved into, so
    * the Sidebar can say *why* without a second vocabulary.
    */
-  setAgentStatus(id: AgentId, status: AgentStatus): void {
+  setAgentStatus(
+    id: AgentId,
+    status: AgentStatus,
+    failure: AgentFailure | undefined = undefined,
+  ): void {
     const agent = this.requireAgent(id);
     const attention = wantsAttention(agent.status, status);
     // Reading the Agent is what retires its last refusal, and the only thing
-    // that does. See `Agent.clearFailure`.
-    let changed = agent.clearFailure();
+    // that does. See `Agent.clearFailure`. A reading that itself says the
+    // Agent is failing puts that failure in its place instead.
+    let changed =
+      failure === undefined ? agent.clearFailure() : agent.fail(failure);
     if (agent.setStatus(status)) changed = true;
     if (attention && !this.isAgentVisible(id) && agent.setUnread(status)) {
       changed = true;
@@ -903,7 +918,10 @@ export class AppModel {
     }
   }
 
-  reconcileAgents(reconciliation: AgentReconciliation): void {
+  reconcileAgents(
+    reconciliation: AgentReconciliation,
+    drawn: readonly WorkspaceId[],
+  ): void {
     for (const observation of reconciliation.observations) {
       if (!this.agent(observation.agentId)) {
         fail(DomainErrorCode.UnknownAgent);
@@ -919,7 +937,11 @@ export class AppModel {
       if (exited.has(observation.agentId)) {
         continue;
       }
-      this.setAgentStatus(observation.agentId, observation.status);
+      this.setAgentStatus(
+        observation.agentId,
+        observation.status,
+        observation.failure,
+      );
       this.setAgentActivity(observation.agentId, observation.activity);
       this.setAgentInjection(observation.agentId, observation.injection);
       this.setAgentRuntimeHealth(
@@ -928,7 +950,7 @@ export class AppModel {
       );
     }
     for (const id of [...exited].sort()) {
-      this.agentExited(id);
+      this.agentExited(id, drawn);
     }
   }
 
@@ -1145,28 +1167,78 @@ export class AppModel {
     };
   }
 
-  agentExited(id: AgentId): void {
+  agentExited(id: AgentId, drawn: readonly WorkspaceId[]): void {
     const position = this.findAgentPosition(id);
-    const workspace = this.workspaceList[position.workspaceIndex];
-    const nextAgent = workspace.agents[position.agentIndex + 1]?.id;
-    workspace.removeAgent(id);
-    if (
-      this.selectionValue.context.kind === "agent" &&
-      this.selectionValue.context.agentId === id
-    ) {
-      // Whatever the departing Agent was shown as, the successor is shown on
-      // its own: `beside` was asked for about an Agent that is gone.
-      this.selectionValue = {
-        context: nextAgent
-          ? { kind: "agent", agentId: nextAgent }
-          : { kind: "workspace", workspaceId: workspace.id },
-        presentation: "full",
-      };
-    }
+    const before = this.tabs(drawn);
+    this.workspaceList[position.workspaceIndex].removeAgent(id);
+    this.repairSelection(before);
     this.bumpRevision();
   }
 
-  closeWorkspace(id: WorkspaceId, inspection: CloseInspection): void {
+  /**
+   * Every row of the Sidebar, of both kinds, in the order it is drawn: each
+   * Workspace followed by its Agents. The same list `Cmd+Q N` and `]` walk,
+   * built by the same function (`tabOrder`).
+   *
+   * `drawn` is the Workspaces in the order the Sidebar draws them, Scratch
+   * first. The model cannot work that out — the grouping is git's answer (see
+   * `AppSnapshot.workspaceOrder`) — so it is told, and an order that does not
+   * name exactly the Workspaces there are is a caller reading a list that no
+   * longer exists.
+   */
+  private tabs(drawn: readonly WorkspaceId[]): readonly NavigationContext[] {
+    if (
+      drawn.length !== this.workspaceList.length ||
+      new Set(drawn).size !== drawn.length ||
+      drawn.some((id) => !this.workspace(id))
+    ) {
+      throw new Error(
+        `the drawn order [${drawn.join(", ")}] does not name the open workspaces`,
+      );
+    }
+    return tabOrder(drawn.map((id) => this.requireWorkspace(id)));
+  }
+
+  /**
+   * The selection, after something was removed from under it.
+   *
+   * **A close lands on the next row, and on the previous one only when what
+   * closed was the last.** "Next" is the row that followed it as the Sidebar
+   * drew it before the removal (`before`), so closing an Agent lands on the
+   * Agent under it, or on the next Workspace's row when it was its
+   * Workspace's last, and closing a Workspace lands past all of its Agents.
+   * A removal of several rows at once — a Workspace, and the Agents that go
+   * with it — arrives here once per row, and landing on the first survivor
+   * after each is the same as landing past the whole block.
+   *
+   * One rule for every removal: an Agent stopped from its row, from the chord
+   * or from the confirmation sheet, an Agent that exited on its own, a
+   * Workspace closed any way it can be. Whatever the departed row was shown
+   * as, the successor is shown on its own: `beside` was asked for about a row
+   * that is gone. A selection that did not go is left where it is.
+   */
+  private repairSelection(before: readonly NavigationContext[]): void {
+    const selected = this.selectionValue.context;
+    if (this.contextExists(selected)) return;
+    const at = tabPosition(before, selected);
+    const successor =
+      before.slice(at + 1).find((tab) => this.contextExists(tab)) ??
+      before
+        .slice(0, at)
+        .reverse()
+        .find((tab) => this.contextExists(tab));
+    // Scratch cannot close, so there is always a row left.
+    if (successor === undefined) {
+      throw new Error("a removal left no row to select");
+    }
+    this.selectionValue = { context: successor, presentation: "full" };
+  }
+
+  closeWorkspace(
+    id: WorkspaceId,
+    inspection: CloseInspection,
+    drawn: readonly WorkspaceId[],
+  ): void {
     if (inspection.kind !== "clean") {
       fail(DomainErrorCode.WorkspaceNotClean);
     }
@@ -1185,26 +1257,9 @@ export class AppModel {
     if (this.workspaceList[index].agents.length > 0) {
       fail(DomainErrorCode.WorkspaceHasLiveAgents);
     }
-    const next = this.workspaceList[index + 1]?.id;
-    const previous = index > 0 ? this.workspaceList[index - 1]?.id : undefined;
-    const context = this.selectionValue.context;
-    const ownsSelection =
-      context.kind === "workspace"
-        ? context.workspaceId === id
-        : context.kind === "agent"
-          ? this.agent(context.agentId)?.workspaceId === id
-          : false;
+    const before = this.tabs(drawn);
     this.workspaceList.splice(index, 1);
-    if (ownsSelection) {
-      const successor = next ?? previous;
-      this.selectionValue = {
-        context: {
-          kind: "workspace",
-          workspaceId: successor ?? this.scratchId,
-        },
-        presentation: "full",
-      };
-    }
+    this.repairSelection(before);
     this.bumpRevision();
   }
 
@@ -1212,6 +1267,7 @@ export class AppModel {
   closeWorkspaceForPersistence(
     id: WorkspaceId,
     inspection: CloseInspection,
+    drawn: readonly WorkspaceId[],
   ): WorkspaceCloseRollback {
     const index = this.workspaceList.findIndex(
       (workspace) => workspace.id === id,
@@ -1221,7 +1277,7 @@ export class AppModel {
     }
     const workspace = this.workspaceList[index].clone();
     const selectionBefore = this.selectionValue;
-    this.closeWorkspace(id, inspection);
+    this.closeWorkspace(id, inspection, drawn);
     return {
       workspace,
       index,
@@ -1398,6 +1454,7 @@ export class AppModel {
         id: agent.id,
         workspaceId: agent.workspaceId,
         profile: agent.profile,
+        presentation: agent.presentation,
         profileId: agent.profile.id,
         profileKind: agent.profile.kind,
         profileDisplayName: agent.profile.displayName,

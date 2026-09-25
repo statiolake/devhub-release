@@ -38,6 +38,8 @@ import type {
   ProjectionBridge,
   RepositoryStatusBridge,
   RepositoryStatusWire,
+  UsageLimitsBridge,
+  UsageLimitsWire,
 } from "../../ipc/contract";
 import { subscribeToUnhandled, toAppError } from "../failure";
 
@@ -71,6 +73,10 @@ export interface PendingConfirmation {
 export function useRaiseFailure(bridge: PageBridge): (error: unknown) => void {
   const raise = useCallback(
     (error: AppError) => {
+      // A failure main already drew — a refused request, handed back marked
+      // `reported` so that it is answered in the same words — did not begin
+      // on this page, and raising it would draw it a second time.
+      if (error.reported === true) return;
       bridge.raiseFailure(error);
     },
     [bridge],
@@ -280,6 +286,32 @@ export function useRepositoryStatus(
   }, [attempt, bridge, raiseFailure]);
 
   return status;
+}
+
+/**
+ * Claude's and Codex's rate limits, as main last aggregated them from the GUI
+ * Agents' reports. Nothing is known until main says, which is what the empty
+ * reading below is: every CLI unreported.
+ */
+export function useUsageLimits(
+  bridge: UsageLimitsBridge,
+  raiseFailure: (error: unknown) => void,
+  attempt: number,
+): UsageLimitsWire {
+  const [limits, setLimits] = useState<UsageLimitsWire>({ clis: [] });
+  useEffect(() => {
+    let active = true;
+    const apply = (next: UsageLimitsWire) => {
+      if (active) setLimits(next);
+    };
+    const dispose = bridge.onUsageLimits(apply);
+    void bridge.getUsageLimits().then(apply, raiseFailure);
+    return () => {
+      active = false;
+      dispose();
+    };
+  }, [attempt, bridge, raiseFailure]);
+  return limits;
 }
 
 const PROFILES_UNAVAILABLE: AgentProfiles = {

@@ -37,7 +37,12 @@ import {
   sshHostItems,
   useSshHosts,
 } from "./SshSheets";
-import { DevContainerSheet } from "./DevContainerSheet";
+import {
+  DevContainerSheet,
+  type DevContainerDefinition,
+} from "./DevContainerSheet";
+import { toAppError } from "../../failure";
+import type { AgentLaunchWire } from "../../../ipc/appShell";
 
 export interface WorkspacePickerProps {
   readonly onDismiss: () => void;
@@ -185,7 +190,7 @@ export function WorkspacePicker({ onDismiss }: WorkspacePickerProps) {
    */
   const [container, setContainer] = useState<{
     folder: string;
-    configPath: string;
+    definition: DevContainerDefinition;
   }>();
   /** The machine an SSH row named, while its folder is being asked for. */
   const [sshHost, setSshHost] = useState<string>();
@@ -193,8 +198,8 @@ export function WorkspacePicker({ onDismiss }: WorkspacePickerProps) {
   const [typedQuery, setTypedQuery] = useState("");
   /** The row Command took, waiting on the agent question. */
   const [chosen, setChosen] = useState<Chosen>();
-  /** The profile the answer to that question named, once there is one. */
-  const [withAgent, setWithAgent] = useState<string>();
+  /** The Agent the answer to that question named, once there is one. */
+  const [withAgent, setWithAgent] = useState<AgentLaunchWire>();
   const {
     pickerCandidates,
     pickerBusy,
@@ -319,13 +324,13 @@ export function WorkspacePicker({ onDismiss }: WorkspacePickerProps) {
    * one that cannot half-happen.
    */
   const run = useCallback(
-    (row: Chosen, profileId: string | undefined) => {
+    (row: Chosen, agent: AgentLaunchWire | undefined) => {
       switch (row.kind) {
         case "open": {
           // A folder being *made* cannot have a definition in it yet, so there
           // is nothing to ask about and nothing to probe for.
           if (row.create) {
-            finish(() => selectWorkspacePicker(row.path, true, profileId));
+            finish(() => selectWorkspacePicker(row.path, true, agent));
             return;
           }
           // Two `stat`s before the act, because a folder that defines a Dev
@@ -334,15 +339,29 @@ export function WorkspacePicker({ onDismiss }: WorkspacePickerProps) {
           // — goes straight through and never sees the question.
           const path = row.path;
           void (async () => {
-            const configPath = await devContainerConfig(path).catch(
-              () => undefined,
-            );
-            if (configPath === undefined) {
-              finish(() => selectWorkspacePicker(path, false, profileId));
-              return;
+            // A probe that fails is not "no definition": nobody knows. It is
+            // put to the person with its reason, rather than read as the
+            // answer that opens the folder without a word.
+            let definition: DevContainerDefinition;
+            try {
+              const configPath = await devContainerConfig(path);
+              if (configPath === undefined) {
+                finish(() => selectWorkspacePicker(path, false, agent));
+                return;
+              }
+              definition = { kind: "found", configPath };
+            } catch (error: unknown) {
+              const failure = toAppError(error);
+              definition = {
+                kind: "unchecked",
+                reason:
+                  failure.detail === undefined || failure.detail === null
+                    ? failure.summary
+                    : `${failure.summary} ${failure.detail}`,
+              };
             }
             void cancelWorkspacePicker();
-            setContainer({ folder: path, configPath });
+            setContainer({ folder: path, definition });
             setAsking("dev-container");
           })();
           return;
@@ -362,7 +381,7 @@ export function WorkspacePicker({ onDismiss }: WorkspacePickerProps) {
             setAsking("ssh-folder");
             return;
           }
-          finish(() => openSshWorkspace(host, path, profileId));
+          finish(() => openSshWorkspace(host, path, agent));
           return;
         }
         case "new":
@@ -438,7 +457,7 @@ export function WorkspacePicker({ onDismiss }: WorkspacePickerProps) {
     return (
       <DevContainerSheet
         folder={container.folder}
-        configPath={container.configPath}
+        definition={container.definition}
         step={projectStep}
         onChoose={(inContainer) => {
           const { folder } = container;
@@ -459,16 +478,17 @@ export function WorkspacePicker({ onDismiss }: WorkspacePickerProps) {
       <AgentProfilePicker
         question="Which agent profile should start in the workspace being opened?"
         step={2}
-        hint="The agent starts at the workspace root, once it is open."
-        onChoose={(profileId) => {
+        hint="The agent starts at the workspace root, once it is open. ⌥Return opens it as the other of TUI and GUI."
+        onChoose={(profileId, _split, presentation) => {
           if (chosen === undefined) {
             // This question is only ever asked with a row behind it. Standing
             // here without one means the two states disagree, and going on
             // would start an agent in a workspace nobody named.
             throw new Error("the agent question was asked with no row taken");
           }
-          setWithAgent(profileId);
-          run(chosen, profileId);
+          const launch = { profileId, presentation };
+          setWithAgent(launch);
+          run(chosen, launch);
         }}
         // One question back, which is the list — and the same list, because
         // the pool it is drawn from outlives the sheet that draws it.

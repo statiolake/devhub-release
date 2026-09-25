@@ -25,6 +25,7 @@ import {
   type ReactNode,
 } from "react";
 import type {
+  AgentLaunchWire,
   AgentProfiles,
   AppIntent,
   AppLoadState,
@@ -36,6 +37,9 @@ import type {
   GitHubLoginWire,
   IssueAssignment,
   IssueRepository,
+  PastSessionWire,
+  SessionPreviewLineWire,
+  SessionScopeWire,
   SshHostWire,
   WorkspacePickerCandidate,
   WorkspacePickerEvent,
@@ -68,7 +72,7 @@ export interface PickerValue {
   readonly selectWorkspacePicker: (
     path: string,
     create: boolean,
-    withAgent?: string,
+    withAgent?: AgentLaunchWire,
   ) => Promise<AppOutcome | undefined>;
   readonly chooseWorkspaceFolder: () => Promise<string | undefined>;
   /** The machines `~/.ssh/config` names, read fresh when the picker opens. */
@@ -77,25 +81,25 @@ export interface PickerValue {
   readonly openSshWorkspace: (
     host: string,
     path: string,
-    withAgent?: string,
+    withAgent?: AgentLaunchWire,
   ) => Promise<AppOutcome | undefined>;
   /** Which file makes this folder a Dev Container, if any does. */
   readonly devContainerConfig: (path: string) => Promise<string | undefined>;
   /** Build or start this folder's container, then open it as a Workspace. */
   readonly openContainerWorkspace: (
     workspaceFolder: string,
-    withAgent?: string,
+    withAgent?: AgentLaunchWire,
   ) => Promise<AppOutcome | undefined>;
   /** Make a folder and open it. Throws what to do about it when it cannot. */
   readonly createProject: (
     path: string,
-    withAgent?: string,
+    withAgent?: AgentLaunchWire,
   ) => Promise<AppOutcome>;
   /** Clone into `parentDirectory` and open what git made. Throws git's reason. */
   readonly cloneProject: (
     url: string,
     parentDirectory: string,
-    withAgent?: string,
+    withAgent?: AgentLaunchWire,
   ) => Promise<AppOutcome>;
   readonly projectDefaultDirectory: () => Promise<string>;
   /** Where a clone could go: the parents of everything the sources find. */
@@ -108,6 +112,19 @@ export interface PickerValue {
    * rather than throwing when it cannot say.
    */
   readonly githubLogin: () => Promise<GitHubLoginWire>;
+  /** A profile's earlier sessions in a Workspace. Throws the reason it cannot list them. */
+  readonly listPastSessions: (
+    workspaceId: string,
+    profileId: string,
+    scope: SessionScopeWire,
+  ) => Promise<readonly PastSessionWire[]>;
+  /** The last exchanges of one of them. Throws the reason it cannot read them. */
+  readonly previewPastSession: (
+    workspaceId: string,
+    profileId: string,
+    session: string,
+    cwd: string,
+  ) => Promise<readonly SessionPreviewLineWire[]>;
   /**
    * The four steps of assigning an Issue. Each throws what to do about it when
    * it fails, because each is answered by re-asking the question that led to
@@ -318,6 +335,10 @@ export function PickerProvider({ children }: { children: ReactNode }) {
         return bridge.cloneParentDirectories();
       },
       githubLogin: () => bridge.githubLogin(),
+      listPastSessions: (workspaceId, profileId, scope) =>
+        bridge.listPastSessions(workspaceId, profileId, scope),
+      previewPastSession: (workspaceId, profileId, session, cwd) =>
+        bridge.previewPastSession(workspaceId, profileId, session, cwd),
       findIssueRepositories: (issueUrl, signal) => {
         // Main keeps one lookup and cancels it by name of being the one that is
         // running, so there is nothing to pass and nothing to match up.

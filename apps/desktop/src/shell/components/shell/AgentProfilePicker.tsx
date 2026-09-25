@@ -14,9 +14,22 @@
  * genuinely knows and this cannot: what it is asking for, where the question
  * sits in its flow, what the Command modifier means to it, and what to do with
  * the answer.
+ *
+ * The Option modifier means the same thing to every caller, so it is answered
+ * here: the profile's presentation turned the other way for this one launch.
+ * Each row says at its right end which one Return will launch — `TUI` or
+ * `GUI` — and says the other while Option is held, so the sheet always shows
+ * what the key about to be pressed will do. A profile with only one
+ * presentation says the same thing either way, because Option has nowhere to
+ * turn it. What reaches the caller is the presentation the row was showing,
+ * not the gesture, so there is one reading of it and it is this one.
  */
 
-import type { AgentProfileKindWire } from "../../../ipc/appShell";
+import type {
+  AgentPresentationWire,
+  AgentProfileKindWire,
+  AgentProfileWire,
+} from "../../../ipc/appShell";
 import { usePicker } from "../../picker/PickerContext";
 import { Picker } from "./Picker";
 import type { ReactNode } from "react";
@@ -33,37 +46,72 @@ export interface AgentProfilePickerProps {
    * about the list itself, and it outranks anything about the keys.
    */
   readonly hint: ReactNode;
-  readonly onChoose: (profileId: string, split: boolean) => void;
+  readonly onChoose: (
+    profileId: string,
+    split: boolean,
+    presentation: AgentPresentationWire,
+  ) => void;
+  /**
+   * Offer "Resume a session…" for each profile whose CLI keeps sessions, and
+   * what to do when one is taken. Only a caller whose Workspace is already
+   * open can list its sessions, so only such a caller passes it.
+   */
+  readonly onResume?: (
+    profileId: string,
+    presentation: AgentPresentationWire,
+  ) => void;
   readonly onCancel: () => void;
 }
+
+/** The kinds whose CLI keeps sessions DevHub can list and resume. */
+const RESUMABLE: readonly AgentProfileKindWire[] = ["claude", "codex"];
+const RESUME_ROW = "resume:";
 
 export function AgentProfilePicker({
   question,
   step,
   hint,
   onChoose,
+  onResume,
   onCancel,
 }: AgentProfilePickerProps) {
   const { agentProfiles } = usePicker();
+  const resumable =
+    onResume === undefined
+      ? []
+      : agentProfiles.profiles.filter((profile) =>
+          RESUMABLE.includes(profile.kind),
+        );
 
   return (
     <Picker
       title="New Agent"
       question={question}
       step={step}
-      items={agentProfiles.profiles.map((profile) => {
-        const kind = kindLabel(profile.kind);
-        return {
-          id: profile.id,
-          label: profile.displayName,
-          // A profile usually *is* its kind, and "Codex" under "Codex" says
-          // nothing twice. The line is for the profiles that differ — a second
-          // Claude with its own arguments, or a custom one whose status will
-          // never be known.
-          detail: kind === profile.displayName ? undefined : kind,
-          searchText: `${profile.displayName} ${profile.kind}`,
-        };
-      })}
+      items={agentProfiles.profiles
+        .map((profile) => {
+          const kind = kindLabel(profile.kind);
+          return {
+            id: profile.id,
+            label: profile.displayName,
+            // A profile usually *is* its kind, and "Codex" under "Codex" says
+            // nothing twice. The line is for the profiles that differ — a second
+            // Claude with its own arguments, or a custom one whose status will
+            // never be known.
+            detail: kind === profile.displayName ? undefined : kind,
+            searchText: `${profile.displayName} ${profile.kind}`,
+            accessory: presentationAccessory(profile),
+          };
+        })
+        .concat(
+          resumable.map((profile) => ({
+            id: `${RESUME_ROW}${profile.id}`,
+            label: `Resume a ${profile.displayName} session…`,
+            detail: "Go on with one of this workspace's earlier sessions",
+            searchText: `resume ${profile.displayName} ${profile.kind}`,
+            accessory: presentationAccessory(profile),
+          })),
+        )}
       emptyNoMatch="No agent profiles match."
       emptyNoItems={
         agentProfiles.availability === "unavailable"
@@ -76,10 +124,60 @@ export function AgentProfilePicker({
           : hint
       }
       onChoose={(choice) => {
-        onChoose(choice.id, choice.split);
+        const resuming = choice.id.startsWith(RESUME_ROW);
+        const profileId = resuming
+          ? choice.id.slice(RESUME_ROW.length)
+          : choice.id;
+        const profile = agentProfiles.profiles.find(
+          (candidate) => candidate.id === profileId,
+        );
+        if (profile === undefined) {
+          // The row taken is one this list drew, from these profiles. Not
+          // finding it means the two disagree, and launching anything would
+          // launch something nobody picked.
+          throw new Error(
+            `the picker offered a profile it does not have: ${choice.id}`,
+          );
+        }
+        const presentation = launchPresentation(profile, choice.alternate);
+        if (resuming) onResume!(profileId, presentation);
+        else onChoose(profileId, choice.split, presentation);
       }}
       onCancel={onCancel}
     />
+  );
+}
+
+const PRESENTATION_LABEL: Record<AgentPresentationWire, string> = {
+  tui: "TUI",
+  gui: "GUI",
+};
+
+/**
+ * A profile row's right end: `TUI` or `GUI`, whichever Return launches — the
+ * other while Option is held. Every sheet that starts an Agent draws it, so a
+ * row means the same thing wherever it is.
+ */
+export function presentationAccessory(
+  profile: AgentProfileWire,
+): (alternate: boolean) => string {
+  return (alternate) =>
+    PRESENTATION_LABEL[launchPresentation(profile, alternate)];
+}
+
+/**
+ * What a launch of this profile is: its default, or with Option held, the
+ * other presentation it has — and still its default when it has no other.
+ */
+export function launchPresentation(
+  profile: AgentProfileWire,
+  alternate: boolean,
+): AgentPresentationWire {
+  if (!alternate) return profile.presentation;
+  return (
+    profile.presentations.find(
+      (presentation) => presentation !== profile.presentation,
+    ) ?? profile.presentation
   );
 }
 

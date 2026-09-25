@@ -93,9 +93,15 @@ called "Scratch", with the real folder in its tooltip; `Cmd+Q Shift+J` and
   immediately. Yesterday's stays open as an ordinary row named by its folder
   (`20260922`), with its Agents and its workbench untouched, and closes like
   any row. Nothing running is affected. The timer aims at the next local
-  midnight and is re-aimed on wake and when `[scratch] daily` changes; a launch
-  works Scratch out from the clock, so a state file from yesterday opens with
-  yesterday's row and today's Scratch.
+  midnight and is re-aimed on wake; a launch works Scratch out from the clock
+  and the setting, so a state file from yesterday opens with yesterday's row
+  and today's Scratch.
+- **The setting it follows.** Scratch is always the folder today's date gives
+  under the `[scratch] daily` DevHub is running on, like every other setting:
+  a change to `settings.toml`, from the Settings window or from an edit to the
+  file, moves Scratch to that folder at once. A settings file refused at launch
+  leaves DevHub on the defaults, `~/junk/YYYYMMDD` included; one refused later
+  leaves the last accepted settings in effect.
 - **Closing.** Today's Scratch cannot be closed; it stops being Scratch at
   midnight instead.
 - **Opens.** `devhub <file>` for a file no open Workspace contains,
@@ -121,6 +127,9 @@ the same `tmux attach-session` over the same PTY as every Workspace terminal,
 so scrollback, copy mode, resize and byte-for-byte input are the terminal's
 rather than an imitation of one. See
 [`src/main/agent/sessions.ts`](apps/desktop/src/main/agent/sessions.ts).
+A Claude Code or Codex Agent can instead be a **GUI Agent**: the same tmux
+session runs the CLI in its structured mode, and DevHub draws the
+conversation itself. See [`docs/agent-gui.md`](docs/agent-gui.md).
 
 **Terminal** — tmux. One persistent session per Workspace — Scratch is one.
 The workbench's own integrated terminal is attached to that same session, so
@@ -209,7 +218,7 @@ them at read time — and then renamed to `settings.local.toml.migrated`. An
 older `config.toml` is renamed into place the same way.
 
 ```toml
-version = 2
+version = 3
 
 [scratch]
 daily = "~/junk/YYYYMMDD"   # today's Scratch folder, in the date-source tokens
@@ -219,6 +228,25 @@ directory = "~/dev/new"     # where New Project starts and the first folder Clon
                             # absolute or ~/, no date tokens. Unset, it is the first
                             # folder source's path (or ~), and Clone offers the parents
                             # of what the sources find
+
+[agents]
+default_presentation = "tui" # how an Agent is shown when its profile does not say:
+                            # "tui", the CLI in a terminal, or "gui", DevHub's
+                            # conversation view. A kind without a GUI (cursor, custom)
+                            # is a terminal either way. Settings > General.
+
+[[agent_profiles]]
+id = "claude"
+display_name = "Claude"
+kind = "claude"             # codex | claude | cursor | custom
+presentation = "gui"        # optional override of [agents] default_presentation
+                            # (gui for claude and codex only). Unset, the default.
+                            # ⌥Return in New Agent, or in Assign Issue, opens one the
+                            # other way.
+                            # A GUI Agent runs its CLI in structured mode (`claude -p`
+                            # stream-json, `codex app-server`) under a small host in its
+                            # tmux session, so it outlives a DevHub restart like a TUI one.
+                            # See docs/agent-gui.md.
 ```
 
 The workbench's own settings are VS Code's, on disk under the app's user-data

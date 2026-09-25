@@ -68,10 +68,12 @@ import {
 	type RepositoryStatusWire,
 	type TooltipRequestWire,
 	type WorkspacePickerEvent,
+	type PastSessionWire,
 } from "../../ipc/contract.js";
 import {
 	appConditionIdentity,
 	appFailureIdentity,
+	type AgentLaunchWire,
 	type AgentProfiles,
 	type AppAppearance,
 	type AppErrorWire,
@@ -112,6 +114,8 @@ import {
 } from "../cli/route.js";
 import {
 	AgentProfile,
+	type AgentPresentation,
+	agentPresentation,
 	agentsInspection,
 	agentProfileId,
 	displayPath,
@@ -143,6 +147,7 @@ import {
 	type RequestedWorkspaceLocation,
 	AppError,
 	AppErrorCode,
+	type AgentProfileResolution,
 	type IntentOutcome,
 	type OperationToken,
 	type ProviderEvent,
@@ -154,6 +159,8 @@ import { zoomedTerminalFontSize } from "../../model/terminalZoom.js";
 import {
 	agentSubject,
 	portRefusal,
+	refusalWire,
+	type OperationRefusal,
 	type RefusedOperation,
 } from "./agentFailure.js";
 import { AppModel, type NavigationSelection } from "../../model/appModel.js";
@@ -166,8 +173,11 @@ import { seedProfileSettings } from "../profileSeed.js";
 import {
 	ConfigStore,
 	defaultConfigPaths,
+	profilePresentation,
 	withProfileRuntimes,
+	type AgentsConfig,
 	type Config,
+	type ConfiguredAgentProfile,
 } from "../../model/config.js";
 import {
 	applySnapshot,
@@ -188,6 +198,7 @@ import {
 	replayWire,
 	setRuntimeVersion,
 	snapshotWire,
+	drawnWorkspaceOrder,
 	TypedFailure,
 	withDetail,
 	withSummary,
@@ -257,6 +268,7 @@ import {
 	enclosingRoot,
 	readCliEntryBundle,
 	readTerminalEntryBundle,
+	remoteProfileTag,
 	CLI_ENTRY_BUNDLE,
 	terminalLauncherPath,
 	TERMINAL_ENTRY_BUNDLE,
@@ -264,7 +276,10 @@ import {
 import { controlSocketPath } from "../cli/protocol.js";
 import { windowTerminalLauncher } from "./loginEnvironment.js";
 import { OperationDeadline } from "../terminal/command.js";
-import { wireAgents } from "./agentWiring.js";
+import { wireAgents, type AgentWiring } from "./agentWiring.js";
+import { registerConversationIpc } from "./conversationIpc.js";
+import { UsageLimits, usageLimitsListener } from "./usageLimits.js";
+import { agentHostFiles } from "../agent/conversation/hostCommand.js";
 import { AgentReconcilers, type ReconcileHost } from "./agentReconciler.js";
 import {
 	ContainerRuntime,
@@ -294,7 +309,16 @@ import type {
 	RuntimeId,
 	TerminalLauncher,
 } from "../runtime/runtime.js";
-import { resolveExecutable } from "./runtimes.js";
+import { resolveAgentProfile } from "./agentProfileCommand.js";
+import {
+	listPastSessions,
+	previewPastSession,
+	resumeArgs,
+	withSession,
+	sessionScope,
+	type SessionScope,
+} from "../agent/conversation/resume.js";
+import { completionRefusal, refusalOf } from "./completionRefusal.js";
 import {
 	executableMissingMessage,
 	type SettingsUnavailableRuntimeWire,
@@ -306,7 +330,6 @@ import {
 	resolveLoginEnvironment,
 	type LoginEnvironment,
 } from "./loginEnvironment.js";
-import type { AgentSessions } from "../agent/sessions.js";
 import { onRuntimeConnected } from "../runtime/connectivity.js";
 import { SessionSweeper } from "./sessionSweep.js";
 import {
@@ -352,7 +375,8 @@ import type { GitHubItem } from "../../model/github.js";
 import { renderAgentAction } from "../../model/agentActions.js";
 import type { ConfiguredAgentAction } from "../../model/config.js";
 import { DEFAULT_SCRATCH_DAILY } from "../../model/scratchDay.js";
-import { MidnightTimer, scratchDay } from "./scratchDay.js";
+import { SettingsRefusal } from "./settingsRefusal.js";
+import { type ScratchDay, ScratchFollower, scratchDay } from "./scratchDay.js";
 import { RepositoryStatusWatcher } from "./repositoryStatus.js";
 import { installMenu, refreshMenu } from "./menu.js";
 import { installKeyboard, setChordLayout } from "./keyboard.js";
@@ -609,7 +633,7 @@ export class AppController {
 		RuntimeId,
 		TerminalLauncherStatus
 	>();
-	private agentSessions: AgentSessions | undefined;
+	private agentWiring: AgentWiring | undefined;
 	/** The sweep of DevHub's own stray sessions, and the machines it owes. */
 	private sessionSweeper: SessionSweeper | undefined;
 	private stopHearingReconnections: (() => void) | undefined;
@@ -699,15 +723,26 @@ export class AppController {
 		private readonly previousExitValue: "clean" | "unclean" | "unknown",
 		/** Whether this run started from a state file that did not exist. */
 		private readonly freshState: boolean,
+		/** Why this run is on the defaults, when it is. See `settingsRefusal.ts`. */
+		private readonly settingsRefusal: SettingsRefusal,
 	) {
 		this.state = state;
 		this.config = config;
+		this.scratch = new ScratchFollower(scratchDaily(config), {
+			home: homedir(),
+			adopt: (day) => this.adoptScratchDay(day),
+		});
 		if (config) {
 			// The same call `adoptConfig` makes, for the config this run started
 			// with. Without it DevHub would run in `auto` until the first save.
 			appearanceMode().apply(config.appearance.mode);
 		}
-		this.coordinator = new AppCoordinator(model);
+		// Where a close lands is the row after it as the Sidebar draws it, and
+		// the Sidebar's order is read with the repository status only main
+		// has — so the model is handed the same order the projection is in.
+		this.coordinator = new AppCoordinator(model, (snapshot) =>
+			drawnWorkspaceOrder(snapshot, this.repositoryOf),
+		);
 		// The overlay has to know whether the workbench a question belongs to is
 		// the one on screen. Views are the window's; surface keys are the
 		// model's; this is the one place the two are joined.
@@ -864,11 +899,39 @@ export class AppController {
 			model: () => this.coordinator.model,
 		});
 		const terminalRuntimes = this.terminalsWiring.runtimes;
-		this.agentSessions = wireAgents({
+		this.agentWiring = wireAgents({
 			runtimeFor: (machine) => terminalRuntimes.for(runtimeById(machine)),
 			model: () => this.coordinator.model,
 			machineOf: (workspaceId) => this.machineOf(workspaceId),
+			machineRuntime: (machine) => runtimeById(machine),
+			report: (message) =>
+				this.publishError(withDetail(errorWireAt("agent_exited"), message)),
+			clientVersion: electron.app.getVersion(),
+			profileTag: remoteProfileTag(controlSocketPath(userDataPath)),
 		});
+		const agentWiring = this.agentWiring;
+		registerConversationIpc({
+			ipcMain: electron.ipcMain,
+			conversations: agentWiring.conversations,
+			agentsPage: () => shellWindow().agents.contents(),
+			continueIn: (agentId, presentation, session) =>
+				this.dispatchSettled({
+					type: "continue_agent",
+					agentId,
+					presentation,
+					session,
+				}),
+			terminalSession: (agentId) => agentWiring.terminalSession(agentId),
+			fail: (error) => asIpcError(errorWire(error)),
+		});
+		// The Sidebar's usage-limits readout, from what the GUI Agents report.
+		this.agentWiring.conversations.registry.onEvent(
+			usageLimitsListener(
+				this.usageLimits,
+				(agentId) => this.coordinator.model.agent(agentId)?.profile.kind,
+				(limits) => this.send(CHANNELS.usageLimitsChanged, limits),
+			),
+		);
 		// Everything restored from the state file describes the previous run,
 		// and the sessions on the socket are what is left of it. Nothing has to
 		// be told which session belongs where: each carries its own workspace
@@ -879,12 +942,22 @@ export class AppController {
 		// machines it still has Workspaces on. See `sessionSweep.ts`.
 		this.sessionSweeper = new SessionSweeper({
 			adapterFor: (machine) => terminalRuntimes.for(runtimeById(machine)),
+			hostFilesFor: (machine) =>
+				agentHostFiles(
+					runtimeById(machine),
+					remoteProfileTag(controlSocketPath(userDataPath)),
+				),
 			accounted: () => {
 				const workspaces = new Set<string>();
 				const agents = new Set<string>();
 				for (const workspace of this.coordinator.model.workspaces) {
 					workspaces.add(workspace.id);
 					for (const agent of workspace.agents) agents.add(agent.id);
+				}
+				// An Agent being launched has its session, and a GUI Agent its
+				// host files, before it has a row: its launch accounts for them.
+				for (const agent of this.coordinator.launchingAgents()) {
+					agents.add(agent);
 				}
 				return { workspaces, agents };
 			},
@@ -908,30 +981,21 @@ export class AppController {
 		this.agentReconcilers.follow(this.agentHosts());
 		this.repositoryStatus.start();
 		this.watchForWake();
-		this.midnight.arm();
+		this.scratch.start();
 	}
 
 	/**
-	 * Scratch moves to the new day's folder at each local midnight.
-	 *
-	 * Only the identity moves: yesterday's folder stays open as an ordinary
-	 * row with its Agents and its workbench exactly as they were. A wake and a
-	 * settings change re-aim the timer (see `MidnightTimer`); the launch itself
-	 * was reconciled before the model existed (`createAppController`).
+	 * Keeps Scratch on today's folder under the `[scratch] daily` this run is
+	 * on: at each local midnight, on a wake, and when settings with a
+	 * different `daily` are accepted (`adoptConfig`). Only the identity moves:
+	 * yesterday's folder stays open as an ordinary row with its Agents and its
+	 * workbench exactly as they were. The launch itself was reconciled before
+	 * the model existed (`createAppController`).
 	 */
-	private readonly midnight = new MidnightTimer(() => {
-		// Not caught here: a failure nothing can recover from goes to the main
-		// process's root (`mainFailureRoot.ts`) like any other.
-		void this.adoptToday();
-	});
+	private readonly scratch: ScratchFollower;
 
-	/** Make today's folder and make it Scratch. See `AppModel.adoptScratchDay`. */
-	private async adoptToday(): Promise<void> {
-		const today = await scratchDay(
-			scratchTemplate(this.config),
-			new Date(),
-			homedir(),
-		);
+	/** Make `today` Scratch. See `AppModel.adoptScratchDay`. */
+	private async adoptScratchDay(today: ScratchDay): Promise<void> {
 		await this.dispatchAwaiting({
 			type: "adopt_scratch_day",
 			workspaceId: today.workspace.id,
@@ -967,8 +1031,9 @@ export class AppController {
 			this.agentReconcilers.wake();
 			this.checkEditorHealth();
 			// A Mac asleep across midnight wakes to a timer aimed at a moment
-			// that has passed, or at one in a timezone it has left.
-			this.midnight.rearm();
+			// that has passed, or at one in a timezone it has left. Not caught
+			// here: a failure goes to the main process's root like any other.
+			void this.scratch.resumed();
 		};
 		electron.powerMonitor.on("resume", wake);
 		this.stopWatchingWake = (): void => {
@@ -1140,10 +1205,20 @@ export class AppController {
 				// it was never out of the keyboard's reach.
 				this.sendToDisplay(CHANNELS.menuCommand, "dismiss_alert");
 			},
+			// A close typed from the keyboard is a move like every other chord
+			// that goes somewhere: it ends on the row the model repairs the
+			// selection to (`AppModel.repairSelection`), and the keyboard ends
+			// there with it — out of the Sidebar too. It is taken out now, not
+			// when the close lands: a close that asks first is answered on the
+			// sheet, which puts the keys on the surface whatever it is asked
+			// from, and one that does not ask would otherwise leave them on a
+			// row that has gone.
 			closeAgent: (agentId) => {
+				this.placeKeyboardOnSurface();
 				this.requestCloseAgent(agentId);
 			},
 			closeWorkspace: (workspaceId) => {
+				this.placeKeyboardOnSurface();
 				this.closeWorkspaceOrWorktree(workspaceId);
 			},
 			reorderEntries: (order, workspaceId) => {
@@ -1878,7 +1953,7 @@ export class AppController {
 		await this.saveState();
 		this.agentReconcilers.stop();
 		this.stopWatchingWake?.();
-		this.midnight.stop();
+		this.scratch.stop();
 		this.repositoryStatus.stop();
 		// Quitting detaches clients and leaves every session — an Agent's as
 		// much as a terminal's. That is the point of putting them on the same
@@ -2008,7 +2083,9 @@ export class AppController {
 			);
 		}
 		return agentProfilesWire(
-			config.agentProfiles.map(toDomainProfile),
+			config.agentProfiles.map((profile) =>
+				toDomainProfile(profile, config.agents),
+			),
 			this.profileSequence,
 		);
 	}
@@ -2018,9 +2095,7 @@ export class AppController {
 	 * would not parse is reported rather than answered with silent defaults.
 	 */
 	private requireConfig(): Config {
-		if (!this.config) {
-			throw asIpcError(errorWire(new AppError(AppErrorCode.PortUnavailable)));
-		}
+		if (!this.config) throw asIpcError(this.settingsRefusal.required());
 		return this.config;
 	}
 
@@ -2271,6 +2346,9 @@ export class AppController {
 		}
 	}
 
+	/** The Sidebar's usage-limits readout. See `usageLimits.ts`. */
+	private readonly usageLimits = new UsageLimits();
+
 	/**
 	 * The branch and Issue projection, and the watcher that keeps it true.
 	 *
@@ -2456,10 +2534,14 @@ export class AppController {
 	 */
 	private failOperation(
 		token: OperationToken,
-		failure: RefusedOperation,
+		failure: OperationRefusal,
 	): void {
 		this.reportFailure(failure);
-		this.accept({ type: "operation_failed", token });
+		this.accept({
+			type: "operation_failed",
+			token,
+			failure: refusalWire(failure),
+		});
 	}
 
 	/**
@@ -2506,11 +2588,7 @@ export class AppController {
 				);
 				return;
 			case "app":
-				this.publishError(
-					failure.detail === undefined
-						? errorWireAt(failure.code)
-						: withDetail(errorWireAt(failure.code), failure.detail),
-				);
+				this.publishError(refusalWire(failure));
 				return;
 		}
 	}
@@ -2549,29 +2627,17 @@ export class AppController {
 			});
 			this.settle(id, outcome);
 		} catch (error) {
-			// A completion the coordinator refused is a real failure — an operation
-			// that no longer exists, a token that does not match — and it belongs on
-			// screen rather than in a log nobody reads.
-			//
-			// A *stale* completion is the one exception, and it is not an
-			// exception to the rule so much as a different fact: the operation it
-			// answers was already settled by something newer, on purpose. The
-			// reconciler supersedes its own rounds by design, and a person told
-			// "an operation went stale" every time DevHub asked the provider a
-			// fresher question learns nothing and stops reading the error area.
-			if (isUnknownOperation(error)) {
-				// A completion for an operation that was never started cannot be
-				// answered by anybody: there is no request waiting, no surface it
-				// belongs to, and no action to offer. It used to be published as an
-				// app-wide notice — through `errorWire`, so under whatever code that
-				// mapping happened to pick — from inside a loop, which is how one
-				// wiring bug became a sentence that flickered. It is a bug in
-				// DevHub's own flow and it stops the process.
+			// Where the refusal is drawn, and what the request waiting on it is
+			// refused with, is `completionRefusal`'s decision for every
+			// completion alike.
+			const refusal = completionRefusal(event, error);
+			if (refusal.kind === "crash") {
 				crash(error);
-			} else if (!isStaleCompletion(error)) {
-				this.publishError(errorWire(error));
+				this.reject(id, error);
+			} else {
+				if (refusal.publish) this.publishError(refusal.publish);
+				this.reject(id, refusal.rejection);
 			}
-			this.reject(id, error);
 		}
 		this.drain();
 	}
@@ -2776,6 +2842,7 @@ export class AppController {
 					effect.workspaceId,
 					effect.profileId,
 					effect.extraArgs,
+					effect.resume,
 				);
 				return;
 			case "inspect_workspace":
@@ -2787,6 +2854,7 @@ export class AppController {
 					effect.workspaceId,
 					effect.agentId,
 					effect.profile,
+					effect.agentPresentation,
 				);
 				return;
 			case "stop_agent":
@@ -3085,69 +3153,161 @@ export class AppController {
 	}
 
 	/**
-	 * The profile an Agent is launched with.
+	 * The profile an Agent is launched with: `resolveAgentProfile` on the
+	 * Workspace's machine, which is where its Agent will run.
 	 *
-	 * The combination rule, in one place: **the profile's own arguments first,
-	 * then the caller's, appended in the order they were given.** Nothing is
-	 * deduplicated and nothing is reordered, because the profile is the base
-	 * command and the extra arguments are what a person added to this one run
-	 * — and an agent command reads its last flag as the winning one.
+	 * The command is looked up before the launch, and the Agent is started from
+	 * the absolute path that lookup returns. Passing the bare name to tmux
+	 * instead would hand the search to a *different* PATH than the one DevHub
+	 * resolved its own runtimes in — which is how a profile whose program is
+	 * plainly on the person's PATH failed to start while tmux, found by the
+	 * same kind of name, worked. And a name that resolves to nothing is said
+	 * out loud rather than becoming a session that dies on `exec` a moment
+	 * later, with nothing left to read.
 	 *
-	 * They go into the profile *snapshot* rather than being carried alongside
-	 * it, because that snapshot is what the Agent keeps for its whole life: an
-	 * Agent's record then says what it was actually started with, and a later
-	 * edit to the configured profile still cannot rewrite a running Agent.
-	 *
-	 * The command is looked up here too, in the launch environment's PATH, and
-	 * the Agent is started from the absolute path that lookup returns. Passing
-	 * the bare name to tmux instead would hand the search to a *different* PATH
-	 * than the one DevHub resolved its own runtimes in — which is how a profile
-	 * whose program is plainly on the person's PATH failed to start while tmux,
-	 * found by the same kind of name, worked. And a name that resolves to
-	 * nothing is said out loud rather than becoming a session that dies on
-	 * `exec` a moment later, with nothing left to read.
+	 * Every refusal here is this launch's, carried by the completion as a
+	 * result like a launch's own: the Workspace is not marked, so a profile
+	 * whose program is missing does not take the Workspace's other launches
+	 * down with it, and the request reads it as the profile's failure.
 	 */
 	private async resolveProfile(
 		token: OperationToken,
 		workspaceId: WorkspaceId,
 		profileId: string,
 		extraArgs: readonly string[],
+		resume: string | undefined,
 	): Promise<void> {
+		this.accept({
+			type: "profile_resolution_completed",
+			token,
+			workspaceId,
+			result: await this.profileResolution(
+				workspaceId,
+				profileId,
+				extraArgs,
+				resume,
+			),
+		});
+	}
+
+	private async profileResolution(
+		workspaceId: WorkspaceId,
+		profileId: string,
+		extraArgs: readonly string[],
+		resume: string | undefined,
+	): Promise<AgentProfileResolution> {
 		const configured = this.config?.agentProfiles.find(
 			(profile) => profile.id === profileId,
 		);
 		if (!configured) {
-			this.failOperation(token, {
-				subject: "workspace",
-				id: workspaceId,
-				code: "runtime_unavailable",
+			return {
+				kind: "failed",
+				code: "agent_profile_unavailable",
 				detail: `There is no agent profile called “${profileId}”.`,
-			});
-			return;
+			};
 		}
-		const resolved = await resolveExecutable(
-			configured.command,
+		const workspace = this.coordinator.model.workspace(workspaceId);
+		if (!workspace) {
+			return {
+				kind: "failed",
+				code: "workspace_unavailable",
+				detail: "The workspace this Agent belongs to is no longer open.",
+			};
+		}
+		if (
+			resume !== undefined &&
+			configured.kind !== "claude" &&
+			configured.kind !== "codex"
+		) {
+			return {
+				kind: "failed",
+				code: "agent_profile_unavailable",
+				detail: `“${configured.display_name}” is a ${configured.kind} profile, which has no sessions to resume.`,
+			};
+		}
+		// A resumed launch picks its session in place of any the profile's own
+		// arguments pick (`withSession`), so its record says exactly one.
+		const args = [...configured.args, ...extraArgs];
+		const resolved = await resolveAgentProfile(
+			runtimeFor(workspace.location),
+			{
+				...configured,
+				args:
+					resume === undefined
+						? args
+						: withSession(
+								configured.kind,
+								args,
+								resumeArgs(configured.kind, resume),
+							),
+			},
+			[],
 			this.launchEnvironment["PATH"] ?? "",
 		);
 		if (resolved.kind === "unavailable") {
-			this.failOperation(token, {
-				subject: "workspace",
-				id: workspaceId,
-				code: "runtime_unavailable",
+			return {
+				kind: "failed",
+				code: "agent_profile_unavailable",
 				detail: this.executableMissingMessage(resolved),
-			});
-			return;
+			};
 		}
-		this.accept({
-			type: "profile_resolved",
-			token,
+		return {
+			kind: "resolved",
+			profile: toDomainProfile(resolved.profile, this.config!.agents),
+		};
+	}
+
+	/**
+	 * A profile's earlier sessions in a Workspace, read on its machine with the
+	 * command a launch from that profile would run there.
+	 */
+	private async pastSessions(
+		workspaceId: string,
+		profileId: string,
+		scope: SessionScope,
+	): Promise<readonly PastSessionWire[]> {
+		const { workspace, profile } = await this.sessionsProfile(
 			workspaceId,
-			profile: toDomainProfile({
-				...configured,
-				command: resolved.value,
-				args: [...configured.args, ...extraArgs],
-			}),
-		});
+			profileId,
+		);
+		const sessions = await listPastSessions(
+			runtimeFor(workspace.location),
+			profile,
+			workspace.root,
+			scope,
+		);
+		return sessions.map((session) => ({
+			id: session.id,
+			title: session.title,
+			...(session.updatedAt === undefined
+				? {}
+				: { updatedAt: session.updatedAt }),
+			...(session.cwd === undefined ? {} : { cwd: session.cwd }),
+			resumableHere: session.resumableHere,
+		}));
+	}
+
+	/** The command a launch from `profileId` would run in the Workspace, for reading its sessions. */
+	private async sessionsProfile(workspaceId: string, profileId: string) {
+		const id = parseWorkspaceId(workspaceId);
+		const resolution = await this.profileResolution(
+			id,
+			profileId,
+			[],
+			undefined,
+		);
+		// Refused the way a launch from the profile is, because it is the same
+		// refusal: the profile cannot be run there.
+		if (resolution.kind === "failed") {
+			throw new AppError(AppErrorCode.PortUnavailable)
+				.withPort("agent")
+				.withAgentFailure(resolution.code)
+				.withDetail(resolution.detail);
+		}
+		return {
+			workspace: this.coordinator.model.workspace(id)!,
+			profile: resolution.profile,
+		};
 	}
 
 	private async inspect(
@@ -3214,6 +3374,7 @@ export class AppController {
 		workspaceId: WorkspaceId,
 		agentId: ReturnType<typeof parseAgentId>,
 		profile: AgentProfile,
+		presentation: AgentPresentation,
 	): Promise<void> {
 		const adapter = agents();
 		const workspace = this.coordinator.model.workspace(workspaceId);
@@ -3243,6 +3404,7 @@ export class AppController {
 			workspaceId,
 			agentId,
 			profile,
+			presentation,
 			workspace.root,
 		);
 		this.accept({
@@ -4455,7 +4617,7 @@ export class AppController {
 	 * Open a folder on the page's behalf, and answer with the outcome.
 	 *
 	 * `withAgent` is the profile the person asked to start in it — the picker's
-	 * Command gesture — and it is carried here rather than made a second call
+	 * Command gesture — and how they asked for it to be shown, and it is carried here rather than made a second call
 	 * because it is one act: a folder opened for an agent that then failed to
 	 * start would leave them looking at a workspace they did not ask for on its
 	 * own. Every way of opening ends up here, so the gesture means the same
@@ -4464,7 +4626,7 @@ export class AppController {
 	 */
 	private async openFolder(
 		location: RequestedWorkspaceLocation,
-		withAgent?: string,
+		withAgent?: AgentLaunchWire,
 	): Promise<AppOutcomeWire> {
 		// Opening a folder is going there, keyboard and all: the selection it
 		// makes is where the keys land, the Sidebar it may have been asked
@@ -4486,7 +4648,8 @@ export class AppController {
 		const settled = await this.dispatchAwaiting({
 			type: "create_agent",
 			workspaceId: this.openedWorkspaceId(location),
-			profileId: agentProfileId(withAgent),
+			profileId: agentProfileId(withAgent.profileId),
+			agentPresentation: agentPresentation(withAgent.presentation),
 			// The person answered "which profile", not "where to put it". The
 			// Agent gets the plain arrangement, the same one `devhub --agent`
 			// gets, and the modifier they used to get here has already been spent
@@ -4531,6 +4694,13 @@ export class AppController {
 	 * timeout instead of a confirmation.
 	 */
 	private dispatchAwaiting(intent: UserIntent): Promise<IntentOutcome> {
+		return this.dispatchSettled(intent).catch((error: unknown) => {
+			throw asIpcError(errorWire(error));
+		});
+	}
+
+	/** `dispatchAwaiting`, with the failure unconverted, for a caller that converts it itself. */
+	private async dispatchSettled(intent: UserIntent): Promise<IntentOutcome> {
 		let outcome: IntentOutcome;
 		try {
 			outcome = this.coordinator.dispatchUser({
@@ -4540,13 +4710,16 @@ export class AppController {
 			});
 		} catch (error) {
 			this.drain();
-			throw asIpcError(errorWire(error));
+			// Refused on the spot: drawn once, here, and handed to the caller
+			// marked as drawn — the same rule a refused completion follows.
+			const refusal = refusalOf(error, false);
+			if (refusal.kind === "crash") throw error;
+			if (refusal.publish) this.publishError(refusal.publish);
+			throw refusal.rejection;
 		}
 		const answer = this.awaitOutcome(outcome);
 		this.drain();
-		return answer.catch((error: unknown) => {
-			throw asIpcError(errorWire(error));
-		});
+		return answer;
 	}
 
 	/** Scratch: today's daily-folder Workspace. See `AppModel.scratchWorkspaceId`. */
@@ -5183,11 +5356,7 @@ export class AppController {
 	private watchConfig(): void {
 		this.stopWatchingConfig = this.configStore.watch(2000, (outcome) => {
 			if ("kind" in outcome && outcome.kind === "applied") {
-				this.config = outcome.loaded.config;
-				this.applyChordLayout();
-				this.publishAppearance();
-				this.publishProfiles();
-				this.publishActions();
+				this.adoptConfig(outcome.loaded.config);
 				publishSettingsSnapshot();
 				return;
 			}
@@ -5195,7 +5364,9 @@ export class AppController {
 				// The file on disk no longer parses. The last good config stays in
 				// effect, and the person is told rather than left guessing why an edit
 				// did nothing.
-				this.publishError(errorWire(new Error(`config: ${outcome.code}`)));
+				this.publishError(
+					this.settingsRefusal.onReload(outcome, this.config !== undefined),
+				);
 				publishSettingsSnapshot();
 			}
 		});
@@ -5205,12 +5376,22 @@ export class AppController {
 		return this.config;
 	}
 
-	adoptConfig(config: Config): void {
-		const dailyBefore = scratchTemplate(this.config);
+	/**
+	 * Settings were accepted, and this run is on them from now on.
+	 *
+	 * The one way in, whether they came from the Settings window or from an
+	 * edit to the file: two paths used to say this, each doing part of it, so
+	 * an edit to the file left Scratch and the OS appearance where they were
+	 * and a Settings save left the Agent actions and the profile's socket.
+	 */
+	adoptConfig(accepted: Config): void {
+		const config = withProfileRuntimes(accepted, activeProfile()).config;
 		this.config = config;
+		this.settingsRefusal.accepted();
 		// A new `[scratch] daily` names a different folder for today, and that
 		// folder is Scratch from now on; the old one stays as an ordinary row.
-		if (scratchTemplate(config) !== dailyBefore) this.midnight.rearm();
+		// Not caught here: a failure goes to the main process's root.
+		void this.scratch.settingsAccepted(config.scratch.daily);
 		this.applyChordLayout();
 		// Before the pages are told, because this one is not a message to a page:
 		// it changes what the OS appearance is for the whole process, and every
@@ -5218,11 +5399,27 @@ export class AppController {
 		appearanceMode().apply(config.appearance.mode);
 		this.publishAppearance();
 		this.publishProfiles();
+		this.publishActions();
 	}
 
 	//#endregion
 
 	//#region the page
+
+	/**
+	 * The person started an operation — from the window, or with a `devhub`
+	 * command they typed; where it came from does not matter.
+	 *
+	 * Starting one is one of the three things that retire a failure: they have
+	 * moved on, and a report about the last thing is in the way of the next.
+	 * The page that draws notices cannot see this for itself and does not want
+	 * to: main sees every dispatch a page makes and every command typed, so
+	 * main says so. `dispatchOwn` deliberately does not, because DevHub raising
+	 * its own intent is not the person starting an action.
+	 */
+	personStartedAction(): void {
+		this.sendToDisplay(CHANNELS.actionStarted, undefined);
+	}
 
 	private async dispatchFromPage(wire: AppIntentWire): Promise<AppOutcomeWire> {
 		let intent: UserIntent;
@@ -5380,6 +5577,7 @@ export class AppController {
 			workspaceId,
 			profileId: agentProfileId(request.profileId),
 			presentation: request.split ? "beside" : "full",
+			agentPresentation: agentPresentation(request.presentation),
 		});
 		this.queueIssuePrompt(agentsBefore, item, request.actionId);
 		await this.syncEditorView();
@@ -5533,14 +5731,7 @@ export class AppController {
 		handle(CHANNELS.getWindowTitle, () => shellWindow().window.getTitle());
 		handle(CHANNELS.getAgentProfiles, () => this.agentProfiles());
 		handle(CHANNELS.dispatch, (event, intent: AppIntentWire) => {
-			// The person asked for something, which is one of the three things
-			// that retire a failure — they have moved on, and a report about the
-			// last thing is in the way of the next. The page that draws notices
-			// cannot see this for itself and does not want to: main sees every
-			// dispatch a page makes, so main says so. `dispatchOwn` deliberately
-			// does not, because DevHub raising its own intent is not the person
-			// starting an action.
-			this.sendToDisplay(CHANNELS.actionStarted, undefined);
+			this.personStartedAction();
 			// An answer to a question — Go to's row, above all — is a move the
 			// person made from the keyboard, and it lands where a chord's does:
 			// in what it chose, not back in the Sidebar the question was asked
@@ -5592,7 +5783,7 @@ export class AppController {
 				_event,
 				path: string,
 				create: boolean,
-				withAgent: string | undefined,
+				withAgent: AgentLaunchWire | undefined,
 			) => {
 				this.cancelPicker?.();
 				this.cancelPicker = undefined;
@@ -5631,7 +5822,7 @@ export class AppController {
 				_event,
 				host: string,
 				path: string,
-				withAgent: string | undefined,
+				withAgent: AgentLaunchWire | undefined,
 			) => {
 				this.cancelPicker?.();
 				this.cancelPicker = undefined;
@@ -5660,7 +5851,7 @@ export class AppController {
 			async (
 				_event,
 				workspaceFolder: string,
-				withAgent: string | undefined,
+				withAgent: AgentLaunchWire | undefined,
 			) => {
 				this.cancelPicker?.();
 				this.cancelPicker = undefined;
@@ -5750,7 +5941,7 @@ export class AppController {
 		// and not "the native app shell is unavailable".
 		handle(
 			CHANNELS.createProject,
-			async (_event, path: string, withAgent: string | undefined) => {
+			async (_event, path: string, withAgent: AgentLaunchWire | undefined) => {
 				this.cancelPicker?.();
 				this.cancelPicker = undefined;
 				try {
@@ -5772,7 +5963,7 @@ export class AppController {
 				_event,
 				url: string,
 				parentDirectory: string,
-				withAgent: string | undefined,
+				withAgent: AgentLaunchWire | undefined,
 			) => {
 				this.cancelPicker?.();
 				this.cancelPicker = undefined;
@@ -5834,6 +6025,52 @@ export class AppController {
 			return Promise.resolve();
 		});
 		handle(
+			CHANNELS.listPastSessions,
+			async (
+				_event,
+				workspaceId: string,
+				profileId: string,
+				scope: unknown,
+			) => {
+				try {
+					return await this.pastSessions(
+						workspaceId,
+						profileId,
+						sessionScope(scope),
+					);
+				} catch (error: unknown) {
+					throw asIpcError(errorWire(error));
+				}
+			},
+		);
+		handle(
+			CHANNELS.previewPastSession,
+			async (
+				_event,
+				workspaceId: string,
+				profileId: string,
+				session: unknown,
+				cwd: unknown,
+			) => {
+				try {
+					if (typeof session !== "string" || typeof cwd !== "string")
+						throw new Error("a preview names no session and directory");
+					const { workspace, profile } = await this.sessionsProfile(
+						workspaceId,
+						profileId,
+					);
+					return await previewPastSession(
+						runtimeFor(workspace.location),
+						profile,
+						session,
+						cwd,
+					);
+				} catch (error: unknown) {
+					throw asIpcError(errorWire(error));
+				}
+			},
+		);
+		handle(
 			CHANNELS.cloneRepository,
 			async (_event, url: string, parentDirectory: string) => {
 				try {
@@ -5862,6 +6099,7 @@ export class AppController {
 		});
 
 		handle(CHANNELS.getRepositoryStatus, () => this.lastRepositoryStatus);
+		handle(CHANNELS.getUsageLimits, () => this.usageLimits.wire());
 
 		// Destructive. `force` says the page already asked and was told to go
 		// ahead; without it git is left to refuse, which is what happens for the
@@ -6066,27 +6304,6 @@ export class AppController {
 	//#endregion
 }
 
-/** An answer to an operation something newer already replaced. */
-function isStaleCompletion(error: unknown): boolean {
-	return (
-		error instanceof AppError && error.code === AppErrorCode.StaleCompletion
-	);
-}
-
-/**
- * A completion for an operation the coordinator never started.
- *
- * Told apart from a *stale* one, which is ordinary: a stale completion answers
- * an operation something newer already settled, on purpose. An unknown one has
- * no such story — it means main invented a token, or completed one twice, and
- * both are bugs in main.
- */
-function isUnknownOperation(error: unknown): boolean {
-	return (
-		error instanceof AppError && error.code === AppErrorCode.UnknownOperation
-	);
-}
-
 /** How a `--goto` position reads back in the sentence the command prints. */
 /**
  * Why an open landed where it did, as the end of the sentence the CLI prints.
@@ -6159,14 +6376,10 @@ function asIpcError(error: AppErrorWire): Error {
 	return new Error(JSON.stringify(error));
 }
 
-function toDomainProfile(profile: {
-	id: string;
-	display_name: string;
-	kind: AgentProfileKind;
-	command: string;
-	args: readonly string[];
-	env: Readonly<Record<string, string>>;
-}): AgentProfile {
+function toDomainProfile(
+	profile: ConfiguredAgentProfile,
+	agents: AgentsConfig,
+): AgentProfile {
 	return AgentProfile.create(
 		agentProfileId(profile.id),
 		profile.display_name,
@@ -6174,6 +6387,7 @@ function toDomainProfile(profile: {
 		profile.command,
 		profile.args,
 		new Map(Object.entries(profile.env)),
+		profilePresentation(profile, agents),
 	);
 }
 
@@ -6242,7 +6456,9 @@ export async function createAppController(
 		);
 	}
 	const configStore = new ConfigStore(defaultConfigPaths(homedir()));
+	const settingsRefusal = new SettingsRefusal(configStore.paths.file);
 	let config: Config | undefined;
+	let launchRefusal: AppErrorWire | undefined;
 	try {
 		const loaded = (await configStore.load()).config;
 		const applied = withProfileRuntimes(loaded, profile);
@@ -6266,6 +6482,7 @@ export async function createAppController(
 		// has the log.
 		console.error("[devhub] settings could not be read:", error);
 		config = undefined;
+		launchRefusal = settingsRefusal.atLaunch(error);
 	}
 
 	const stateStore = new JsonStateStore(
@@ -6282,16 +6499,15 @@ export async function createAppController(
 	markStarting(state);
 	await stateStore.saveState(state);
 
-	const profiles = (config?.agentProfiles ?? []).map(toDomainProfile);
+	const profiles = (config?.agentProfiles ?? []).map((profile) =>
+		toDomainProfile(profile, config!.agents),
+	);
 	// Scratch is today's folder, worked out now rather than read from the file:
 	// a file from yesterday names yesterday's folder as an ordinary Workspace,
-	// and today's becomes Scratch. With no readable settings it is the default
-	// template — the settings failure is already on its way to the person.
-	const today = await scratchDay(
-		scratchTemplate(config),
-		new Date(),
-		homedir(),
-	);
+	// and today's becomes Scratch. With no readable settings it is the
+	// default, like every other setting — the settings failure is already on
+	// its way to the person.
+	const today = await scratchDay(scratchDaily(config), new Date(), homedir());
 	let model: AppModel;
 	let projectionFailure: string | undefined;
 	try {
@@ -6326,7 +6542,11 @@ export async function createAppController(
 		config,
 		previousExit,
 		load.metadata.origin === "fresh",
+		settingsRefusal,
 	);
+	// Before the pages ask for anything: what they are told when they need
+	// settings is this same notice (`requireConfig`).
+	if (launchRefusal !== undefined) current.noteStartupFailure(launchRefusal);
 	// A file DevHub refused is a session that vanished, and there is exactly one
 	// place to say so before there is a page to say it to. Both halves report
 	// the same way: the file would not load, or it loaded and would not project.
@@ -6345,7 +6565,7 @@ export async function createAppController(
 }
 
 /** `[scratch] daily`, or its default when there are no readable settings. */
-function scratchTemplate(config: Config | undefined): string {
+function scratchDaily(config: Config | undefined): string {
 	return config?.scratch.daily ?? DEFAULT_SCRATCH_DAILY;
 }
 

@@ -5,6 +5,7 @@ import {
   CONFIG_SCHEMA_VERSION,
   ConfigError,
   type ConfigPaths,
+  type ConfiguredAgentProfile,
   ConfigStore,
   configOntoDocument,
   configToToml,
@@ -16,6 +17,7 @@ import {
   retiredKeysIn,
   titleBarModeIn,
   type ValidationCode,
+  profilePresentation,
 } from "./config.js";
 import { chordKeyId } from "./chordKeys.js";
 import { resolveBindings } from "./commands.js";
@@ -480,7 +482,7 @@ describe("parsing", () => {
   });
 
   it("refuses a version it does not implement", () => {
-    expect(codeOf(() => parseConfig("version = 3\n"))).toBe(
+    expect(codeOf(() => parseConfig("version = 4\n"))).toBe(
       "unsupported_version",
     );
   });
@@ -824,6 +826,174 @@ describe("round trip", () => {
     expect(parsed.agentProfiles[0]?.command).toBe("cursor-agent");
   });
 
+  describe("a profile's presentation", () => {
+    const profile = (kind: string, presentation?: string) =>
+      [
+        "version = 1",
+        "",
+        "[[agent_profiles]]",
+        'id = "agent"',
+        'display_name = "Agent"',
+        `kind = "${kind}"`,
+        ...(presentation === undefined
+          ? []
+          : [`presentation = "${presentation}"`]),
+        "",
+        "[agent_profiles.env]",
+        "",
+      ].join("\n");
+
+    const current = (source: string) =>
+      source.replace("version = 1", "version = 3");
+    const effective = (source: string) => {
+      const config = parseConfig(source);
+      return profilePresentation(config.agentProfiles[0]!, config.agents);
+    };
+
+    it("follows the app-wide default when the file does not say", () => {
+      expect(
+        parseConfig(current(profile("claude"))).agentProfiles[0]?.presentation,
+      ).toBeUndefined();
+      expect(effective(current(profile("claude")))).toBe("tui");
+      const gui = current(profile("claude")).replace(
+        "version = 3",
+        'version = 3\n[agents]\ndefault_presentation = "gui"',
+      );
+      expect(effective(gui)).toBe("gui");
+    });
+
+    it("is a terminal for a kind without a GUI even when the default is GUI", () => {
+      const source = current(profile("cursor")).replace(
+        "version = 3",
+        'version = 3\n[agents]\ndefault_presentation = "gui"',
+      );
+      expect(effective(source)).toBe("tui");
+    });
+
+    it("overrides the app-wide default when the profile says", () => {
+      const source = current(profile("codex", "tui")).replace(
+        "version = 3",
+        'version = 3\n[agents]\ndefault_presentation = "gui"',
+      );
+      expect(effective(source)).toBe("tui");
+    });
+
+    it("refuses an app-wide default that is neither, naming the key", () => {
+      const source =
+        'version = 3\n[agents]\ndefault_presentation = "sideways"\n';
+      expect(codeOf(() => parseConfig(source))).toBe("invalid_profile");
+      expect(pathOf(() => parseConfig(source))).toBe(
+        "agents.default_presentation",
+      );
+    });
+
+    it("takes the `tui` every older file wrote for the default it was, once", () => {
+      // Before version 3 every save wrote `presentation = "tui"` on every
+      // profile; read as an override it would pin them all to a terminal.
+      const old = profile("claude", "tui").replace(
+        "version = 1",
+        'version = 2\n[agents]\ndefault_presentation = "gui"',
+      );
+      expect(parseConfig(old).agentProfiles[0]?.presentation).toBeUndefined();
+      expect(effective(old)).toBe("gui");
+      // A GUI somebody chose is theirs.
+      expect(
+        parseConfig(profile("claude", "gui")).agentProfiles[0]?.presentation,
+      ).toBe("gui");
+      // And the written file is the current version, so it happens once.
+      const saved = configOntoDocument(old, parseConfig(old));
+      expect(saved).toContain("version = 3");
+      expect(saved).not.toContain('presentation = "tui"');
+    });
+
+    it("writes the app-wide default, and no presentation for a profile that follows it", () => {
+      const source = current(profile("codex"));
+      const config = parseConfig(source);
+      const saved = configOntoDocument(source, {
+        ...config,
+        agents: { default_presentation: "gui" },
+      });
+      expect(saved).toContain('default_presentation = "gui"');
+      expect(saved).not.toMatch(/^presentation = /m);
+      expect(effective(saved)).toBe("gui");
+    });
+
+    it("is GUI when a Claude or Codex profile asks for it", () => {
+      expect(
+        parseConfig(profile("claude", "gui")).agentProfiles[0]?.presentation,
+      ).toBe("gui");
+      expect(
+        parseConfig(profile("codex", "gui")).agentProfiles[0]?.presentation,
+      ).toBe("gui");
+    });
+
+    it.each(["cursor", "custom"])(
+      "refuses GUI on a %s profile, naming the key",
+      (kind) => {
+        const source =
+          kind === "custom"
+            ? profile(kind, "gui").replace(
+                'presentation = "gui"',
+                'command = "my-agent"\npresentation = "gui"',
+              )
+            : profile(kind, "gui");
+        expect(codeOf(() => parseConfig(source))).toBe("invalid_profile");
+        expect(pathOf(() => parseConfig(source))).toBe(
+          "agent_profiles[0].presentation",
+        );
+      },
+    );
+
+    it("refuses a presentation that is neither", () => {
+      const source = profile("claude", "sideways");
+      expect(codeOf(() => parseConfig(source))).toBe("invalid_profile");
+      expect(pathOf(() => parseConfig(source))).toBe(
+        "agent_profiles[0].presentation",
+      );
+    });
+
+    it("refuses one that is not a string", () => {
+      const source = profile("claude").replace(
+        'kind = "claude"',
+        'kind = "claude"\npresentation = true',
+      );
+      expect(codeOf(() => parseConfig(source))).toBe("invalid_type");
+      expect(pathOf(() => parseConfig(source))).toBe(
+        "agent_profiles[0].presentation",
+      );
+    });
+
+    it("is written back, and read back the same", () => {
+      const source = profile("codex");
+      const config = parseConfig(source);
+      const saved = configOntoDocument(source, {
+        ...config,
+        agentProfiles: config.agentProfiles.map((one) => ({
+          ...one,
+          presentation: "gui" as const,
+        })),
+      });
+      expect(saved).toContain('presentation = "gui"');
+      expect(parseConfig(saved).agentProfiles[0]?.presentation).toBe("gui");
+    });
+
+    it("is not written as GUI for a kind that has none", () => {
+      const source = profile("cursor");
+      const config = parseConfig(source);
+      expect(
+        codeOf(() =>
+          configOntoDocument(source, {
+            ...config,
+            agentProfiles: config.agentProfiles.map((one) => ({
+              ...one,
+              presentation: "gui" as const,
+            })),
+          }),
+        ),
+      ).toBe("invalid_profile");
+    });
+  });
+
   it("switches a profile to a custom runtime and still re-parses", () => {
     // A profile block written with its `env` as a sub-table heading, which is
     // how the shipped defaults are saved.
@@ -862,6 +1032,68 @@ describe("round trip", () => {
       "custom",
     ]);
     expect(reparsed.agentProfiles[1].command).toBe("my-agent");
+  });
+
+  /**
+   * A hand-written file spells a profile without `[agent_profiles.env]` — it
+   * has no variables, so why write the heading? A save gives every profile an
+   * `env` table, and that table has to land inside the block it belongs to,
+   * spelled the way TOML spells "this element's": `[agent_profiles.env]`
+   * directly under its own `[[agent_profiles]]`. It used to be written at the
+   * end of the file as `[agent_profiles.0.env]`, which is a key named `0`, and
+   * the next read refused the whole file.
+   */
+  it("saves every field of hand-written profiles that have no env table", () => {
+    const source = [
+      "version = 1",
+      "",
+      "# mine",
+      "[[agent_profiles]]",
+      'id = "codex"',
+      'display_name = "Codex"',
+      'kind = "codex"',
+      "",
+      "[[agent_profiles]]",
+      'id = "claude"',
+      'display_name = "Claude"',
+      'kind = "claude"',
+      "",
+      "[scratch]",
+      'daily = "~/work/YYYYMMDD"',
+      "",
+    ].join("\n");
+    const config = parseConfig(source);
+    const edited: ConfiguredAgentProfile[] = [
+      {
+        id: "codex",
+        display_name: "Codex, edited",
+        kind: "claude" as const,
+        command: "/opt/example/claude",
+        args: ["--verbose", "--model", "example"],
+        env: { EXAMPLE_TOKEN: "dummy", OTHER: "2" },
+        presentation: "gui" as const,
+      },
+      {
+        id: "claude",
+        display_name: "Claude",
+        kind: "custom" as const,
+        command: "my-agent",
+        args: [],
+        env: { ONLY_THE_SECOND: "yes" },
+        presentation: "tui" as const,
+      },
+    ];
+    const saved = configOntoDocument(source, {
+      ...config,
+      agentProfiles: edited,
+    });
+    expect(saved).not.toMatch(/agent_profiles\.\d/u);
+    const reparsed = parseConfig(saved);
+    expect(reparsed.agentProfiles).toEqual(edited);
+    expect(reparsed.scratch.daily).toBe("~/work/YYYYMMDD");
+    expect(saved).toContain("# mine");
+    // Saving what was just read changes nothing.
+    expect(configOntoDocument(saved, reparsed)).toBe(saved);
   });
 
   it("saves a document it did not change back byte for byte", () => {
