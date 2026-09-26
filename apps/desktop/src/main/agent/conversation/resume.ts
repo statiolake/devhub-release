@@ -40,6 +40,7 @@ import type { AgentProfile } from "../../../model/domain.js";
 import { OperationDeadline } from "../../terminal/command.js";
 import { CancellationToken } from "../../terminal/ports.js";
 import { RuntimeFileError, type Runtime } from "../../runtime/runtime.js";
+import { isTaskNotificationText } from "./claude/decode.js";
 import { appServerArgs } from "./codex/argv.js";
 import { decodeLine, Reader, threadListResponse } from "./codex/decode.js";
 import type { ThreadListParams } from "./codex/protocol/v2/ThreadListParams.js";
@@ -413,56 +414,297 @@ function shellQuote(word: string): string {
 }
 
 /**
- * The session a terminal Agent's CLI is in, for a GUI Agent to go on with.
+ * The processes of a terminal Agent's pane — the pane's own (`$1`) and every
+ * one under it, outermost first — and what each holds of its CLI's session:
  *
- * Claude: what its SessionStart hook wrote down (`claudeSessionRecorder`) in
- * the Agent's directory `directory`. Codex, which has no such hook: the
- * newest thread its terminal mode (`cli`) keeps for `root` — the one the
- * Agent's TUI writes to, provided it is the only Codex TUI in that directory,
- * which the caller checks.
+ * - `claude`: the record Claude keeps of each running process,
+ *   `$3/<pid>.json` (`$3` is `<config>/sessions`), which names the session
+ *   the process is in and follows `/clear` and `/resume` inside it;
+ * - `codex`: each Codex rollout (`rollout-*.jsonl`) the process holds open —
+ *   the threads it is writing — with its modification time and first line
+ *   (`session_meta`: the thread's id and what started it).
+ *
+ * Each record is a header line — kind, pid, modification time, path, by tabs
+ * — and the file's first line. The process tree is `ps` where there is one
+ * and `/proc` where not (a slim container); open files are `/proc/<pid>/fd`
+ * or else `lsof`.
+ */
+const PANE_PROCESSES_SCRIPT = `pane=$1 kind=$2 dir=$3
+if command -v ps >/dev/null 2>&1; then
+	table=$(ps -A -o pid= -o ppid=) || exit 70
+elif [ -d /proc/self ]; then
+	table=$(for s in /proc/[0-9]*/stat; do sed -n 's/^\\([0-9]*\\) (.*) [A-Za-z] \\([0-9]*\\) .*/\\1 \\2/p' "$s" 2>/dev/null; done)
+else
+	echo "there is neither ps nor /proc to find the processes under pane $pane" >&2
+	exit 69
+fi
+if [ "$kind" = codex ] && [ ! -d /proc/self/fd ] && ! command -v lsof >/dev/null 2>&1; then
+	echo "there is neither /proc nor lsof to find the files Codex holds open" >&2
+	exit 69
+fi
+mtime() { stat -c %Y "$1" 2>/dev/null || stat -f %m "$1"; }
+printf '%s\\n' "$table" | awk -v root="$pane" '
+{ kids[$2] = kids[$2] " " $1 }
+END { q[1] = root; n = 1; for (i = 1; i <= n; i++) { print q[i]; m = split(kids[q[i]], c, " "); for (j = 1; j <= m; j++) q[++n] = c[j] } }
+' | while read -r pid; do
+	if [ "$kind" = claude ]; then
+		f="$dir/$pid.json"
+		[ -f "$f" ] || continue
+		printf 'claude\\t%s\\t\\t%s\\n' "$pid" "$f"
+		tr -d '\\n' <"$f"
+		echo
+	else
+		# A descriptor or a process that goes away while it is read is gone,
+		# not a failure; lsof failing on a process that is still there is.
+		if [ -d "/proc/$pid/fd" ]; then
+			open=$(for fd in /proc/"$pid"/fd/*; do readlink "$fd" 2>/dev/null; done)
+		elif listed=$(lsof -n -P -Fn -p "$pid"); then
+			open=$(printf '%s\\n' "$listed" | sed -n 's/^n//p')
+		else
+			kill -0 "$pid" 2>/dev/null || continue
+			echo "lsof could not list the files process $pid holds open" >&2
+			exit 71
+		fi
+		printf '%s\\n' "$open" | sort -u | while IFS= read -r f; do
+			case $f in
+			*/rollout-*.jsonl) ;;
+			*) continue ;;
+			esac
+			[ -f "$f" ] || continue
+			printf 'codex\\t%s\\t%s\\t%s\\n' "$pid" "$(mtime "$f")" "$f"
+			head -n 1 "$f" | head -c 1048576 | tr -d '\\n'
+			echo
+		done
+	fi
+done
+`;
+
+/** One record `PANE_PROCESSES_SCRIPT` printed. */
+interface PaneRecord {
+	readonly kind: "claude" | "codex";
+	readonly pid: number;
+	/** Seconds since the epoch; a Codex rollout's only. */
+	readonly mtime: number | undefined;
+	readonly path: string;
+	readonly line: string;
+}
+
+/** What `PANE_PROCESSES_SCRIPT` printed, as records. Exported for its tests. */
+export function parsePaneRecords(text: string): readonly PaneRecord[] {
+	const lines = text.split("\n");
+	if (lines.at(-1) === "") lines.pop();
+	if (lines.length % 2 !== 0) {
+		throw new Error(
+			"the listing of a pane's processes ended between a record's two lines",
+		);
+	}
+	const records: PaneRecord[] = [];
+	for (let i = 0; i < lines.length; i += 2) {
+		const [kind, pid, mtime, ...path] = lines[i]!.split("\t");
+		if ((kind !== "claude" && kind !== "codex") || !/^\d+$/.test(pid ?? "")) {
+			throw new Error(
+				`the listing of a pane's processes has a record DevHub did not ask for: ${JSON.stringify(lines[i])}`,
+			);
+		}
+		records.push({
+			kind,
+			pid: Number(pid),
+			mtime: mtime === undefined || mtime === "" ? undefined : Number(mtime),
+			path: path.join("\t"),
+			line: lines[i + 1]!,
+		});
+	}
+	return records;
+}
+
+/** Where Claude keeps its state: `CLAUDE_CONFIG_DIR`, the profile's before the machine's. */
+async function claudeConfigDirectory(
+	runtime: Runtime,
+	profile: SessionProfile,
+): Promise<string> {
+	return (
+		profile.env.get("CLAUDE_CONFIG_DIR") ??
+		(await runtime.environment())["CLAUDE_CONFIG_DIR"] ??
+		`${await runtime.home()}/.claude`
+	);
+}
+
+/** Ask the machine what the processes of pane `panePid` hold of `kind`'s sessions. */
+async function paneRecords(
+	runtime: Runtime,
+	kind: ResumableKind,
+	panePid: number,
+	directory: string,
+): Promise<readonly PaneRecord[]> {
+	const answer = await askMachine(
+		runtime,
+		`DevHub could not read the processes of the terminal Agent's pane (pid ${String(panePid)})`,
+	)({
+		argv: [
+			"sh",
+			"-c",
+			PANE_PROCESSES_SCRIPT,
+			"sh",
+			String(panePid),
+			kind,
+			directory,
+		],
+		env: await runtime.environment(),
+		deadline: OperationDeadline.in(15_000),
+		cancel: new CancellationToken(),
+		limits: {
+			stdoutBytes: 16 * 1024 * 1024,
+			stderrBytes: 16 * 1024,
+			overflow: {
+				kind: "fail",
+				failure: () =>
+					new Error(
+						`the processes of pane ${String(panePid)} held more than DevHub will read`,
+					),
+			},
+		},
+	});
+	if (answer.code !== 0) {
+		throw new Error(
+			`DevHub could not read the processes of the terminal Agent's pane (pid ${String(panePid)})${runtime.where}: ${answer.stderr.toString("utf8").trim() || `exit ${String(answer.code ?? answer.signal)}`}`,
+		);
+	}
+	return parsePaneRecords(answer.stdout.toString("utf8"));
+}
+
+/**
+ * The session a terminal Agent's CLI is in, for a GUI Agent to go on with,
+ * found from the Agent's own processes — the pane's (`panePid`) and those
+ * under it — so another terminal of the same CLI in the same directory is
+ * never taken for it.
+ *
+ * Claude: the record Claude keeps of its running process,
+ * `<config>/sessions/<pid>.json`, whose `sessionId` follows `/clear` and
+ * `/resume` inside the TUI; the outermost Claude under the pane is the
+ * Agent's (one it runs is under it). Where no process has that record, what
+ * the Agent's SessionStart hook wrote down (`claudeSessionRecorder`) in its
+ * directory `directory`. Both there and different is refused: DevHub does
+ * not guess between two of Claude's own answers.
+ *
+ * Codex: the thread whose rollout the Agent's Codex holds open and which its
+ * terminal mode started (`session_meta.source` is `cli`; a subagent's is
+ * not) — the one written last when the TUI holds several (a thread switched
+ * to with `/new` or `/resume` counts from its first turn).
  */
 export async function terminalSession(
 	runtime: Runtime,
 	profile: SessionProfile,
-	root: string,
 	directory: string,
+	panePid: number,
 ): Promise<string> {
 	if (resumableKind(profile.kind) === "claude") {
-		let text: string;
-		try {
-			text = await runtime.readTextFile(
-				claudeSessionRecord(directory),
-				64 * 1024,
+		const sessions = `${await claudeConfigDirectory(runtime, profile)}/sessions`;
+		const [outermost] = await paneRecords(runtime, "claude", panePid, sessions);
+		const live =
+			outermost === undefined
+				? undefined
+				: {
+						path: outermost.path,
+						session: claudeProcessSession(outermost, runtime),
+					};
+		const hooked = await claudeHookedSession(runtime, directory);
+		if (live !== undefined && hooked !== undefined && live.session !== hooked) {
+			throw new SessionNotResumable(
+				`DevHub cannot tell which Claude session this terminal Agent is in: Claude's record of its process (${live.path}${runtime.where}) says ${live.session}, and its SessionStart hook last wrote ${hooked} (${claudeSessionRecord(directory)}).`,
 			);
-		} catch (failure: unknown) {
-			if (failure instanceof RuntimeFileError && failure.code === "ENOENT") {
-				throw new SessionNotResumable(
-					"This terminal Agent has not said which Claude session it is in: Claude tells DevHub when a session starts, and this one started before DevHub asked it to (or its hooks are turned off). Use New Agent › Resume a Claude session… instead.",
-				);
-			}
-			throw failure;
 		}
-		const record = parsedLine("(the terminal Agent's)", text.trim());
-		const session = record["session_id"];
-		if (typeof session !== "string" || session.length === 0) {
-			throw new Error(
-				`the session Claude wrote down in ${claudeSessionRecord(directory)}${runtime.where} names no session_id`,
+		const session = live?.session ?? hooked;
+		if (session === undefined) {
+			throw new SessionNotResumable(
+				`DevHub cannot tell which Claude session this terminal Agent is in: no process of its pane (pid ${String(panePid)}) has Claude's record in ${sessions}${runtime.where}, and its SessionStart hook wrote nothing to ${claudeSessionRecord(directory)} (hooks turned off, or the Agent started before DevHub gave it the hook).`,
 			);
 		}
 		return session;
 	}
-	const [newest] = await listCodexSessions(runtime, profile, {
-		cwd: await runtime.realpath(root),
-		scope: "here",
-		sourceKinds: ["cli"],
-		limit: 1,
-	});
+	const threads = (await paneRecords(runtime, "codex", panePid, "")).flatMap(
+		(record) => {
+			const meta = jsonObject(record, runtime);
+			const payload = meta["payload"] as Record<string, unknown> | undefined;
+			if (
+				meta["type"] !== "session_meta" ||
+				typeof payload?.["id"] !== "string"
+			) {
+				throw new Error(
+					`${record.path}${runtime.where} does not begin with a session_meta naming its thread`,
+				);
+			}
+			return payload["source"] === "cli"
+				? [{ id: payload["id"], mtime: record.mtime ?? 0 }]
+				: [];
+		},
+	);
+	const newest = threads.reduce<(typeof threads)[number] | undefined>(
+		(best, thread) =>
+			best === undefined || thread.mtime > best.mtime ? thread : best,
+		undefined,
+	);
 	if (newest === undefined) {
 		throw new SessionNotResumable(
-			`Codex keeps no terminal thread for ${root}${runtime.where} yet: the terminal Agent names one with its first turn.`,
+			`The Codex of this terminal Agent (pane pid ${String(panePid)}${runtime.where}) has no thread open yet: Codex writes a thread from its first turn.`,
 		);
 	}
 	return newest.id;
+}
+
+/** The `sessionId` of Claude's record of one of its processes. */
+function claudeProcessSession(record: PaneRecord, runtime: Runtime): string {
+	const session = jsonObject(record, runtime)["sessionId"];
+	if (typeof session !== "string" || session.length === 0) {
+		throw new Error(
+			`Claude's record ${record.path}${runtime.where} names no sessionId`,
+		);
+	}
+	return session;
+}
+
+/** A record's first line, which the CLI writes as one JSON object. */
+function jsonObject(
+	record: PaneRecord,
+	runtime: Runtime,
+): Record<string, unknown> {
+	try {
+		const value: unknown = JSON.parse(record.line);
+		if (typeof value === "object" && value !== null && !Array.isArray(value))
+			return value as Record<string, unknown>;
+	} catch {
+		// Said below, with the file it is in.
+	}
+	throw new Error(
+		`${record.path}${runtime.where} does not begin with a JSON object`,
+	);
+}
+
+/** What the Agent's SessionStart hook last wrote down, if it ever did. */
+async function claudeHookedSession(
+	runtime: Runtime,
+	directory: string,
+): Promise<string | undefined> {
+	let text: string;
+	try {
+		text = await runtime.readTextFile(
+			claudeSessionRecord(directory),
+			64 * 1024,
+		);
+	} catch (failure: unknown) {
+		if (failure instanceof RuntimeFileError && failure.code === "ENOENT") {
+			return undefined;
+		}
+		throw failure;
+	}
+	const session = parsedLine("(the terminal Agent's)", text.trim())[
+		"session_id"
+	];
+	if (typeof session !== "string" || session.length === 0) {
+		throw new Error(
+			`the session Claude wrote down in ${claudeSessionRecord(directory)}${runtime.where} names no session_id`,
+		);
+	}
+	return session;
 }
 
 function resumableKind(kind: AgentProfile["kind"]): ResumableKind {
@@ -508,10 +750,7 @@ async function claudeProjectDirectory(
 	profile: SessionProfile,
 	cwd: string,
 ): Promise<string> {
-	const config =
-		profile.env.get("CLAUDE_CONFIG_DIR") ??
-		(await runtime.environment())["CLAUDE_CONFIG_DIR"] ??
-		`${await runtime.home()}/.claude`;
+	const config = await claudeConfigDirectory(runtime, profile);
 	return `${config}/projects/${cwd.replace(/[^a-zA-Z0-9]/g, "-")}`;
 }
 
@@ -724,10 +963,14 @@ export async function claudeHistory(
 		}
 		throw failure;
 	}
+	// The CLI resumes it whatever its size: the conversation goes on, and
+	// says that its past is not drawn.
 	if (Buffer.byteLength(text) > MAX_HISTORY_BYTES) {
-		throw new SessionNotResumable(
-			`Claude's session ${session} is larger than DevHub reads back (${MAX_HISTORY_BYTES / 1024 / 1024} MiB): ${path}${runtime.where}`,
-		);
+		return [
+			historyWarning(
+				`This session's file is larger than DevHub reads back (${MAX_HISTORY_BYTES / 1024 / 1024} MiB), so its earlier conversation is not drawn here. The CLI has all of it.`,
+			),
+		];
 	}
 	return claudeHistoryLines(session, text);
 }
@@ -739,9 +982,14 @@ export async function claudeHistory(
  * abandoned branch in the file. What Claude resumes is the chain from the
  * last message back to the first, so that is what is drawn — across a
  * compaction too, whose boundary names the message before it as its logical
- * parent. Of the chain, only the messages are kept: the person's and the
- * assistant's, not a subagent's (sidechain), not a meta message Claude adds,
- * not the summary a compaction wrote.
+ * parent. Of the chain, what a live conversation would have shown is kept:
+ * the person's and the assistant's messages (not a subagent's, not a meta
+ * message Claude adds, not the summary a compaction wrote), the system
+ * events (the compaction itself, a command the CLI ran, an away summary —
+ * the adapter decides which it draws, as it does live), a message the person
+ * queued mid-turn, and a file the person attached or that changed outside
+ * the conversation. The other attachments are the CLI's notes to the model
+ * (reminders, listings, the environment), which nothing live shows either.
  */
 export function claudeHistoryLines(
 	session: string,
@@ -751,46 +999,190 @@ export function claudeHistoryLines(
 		.split("\n")
 		.filter((line) => line.trim().length > 0)
 		.map((line) => parsedLine(session, line));
-	const byUuid = new Map<string, Record<string, unknown>>();
-	for (const record of records) {
-		if (typeof record["uuid"] === "string") byUuid.set(record["uuid"], record);
-	}
+	// Where each uuid is written. Claude writes some records again under the
+	// same uuid (an attachment carried across a compaction), so a uuid can
+	// name more than one line.
+	const byUuid = new Map<string, number[]>();
+	records.forEach((record, position) => {
+		const uuid = record["uuid"];
+		if (typeof uuid !== "string") return;
+		const at = byUuid.get(uuid);
+		if (at === undefined) byUuid.set(uuid, [position]);
+		else at.push(position);
+	});
 	const isMessage = (record: Record<string, unknown>) =>
 		(record["type"] === "user" || record["type"] === "assistant") &&
 		record["isSidechain"] !== true;
-	const leaf = [...records].reverse().find(isMessage);
+	let leaf = records.length - 1;
+	while (leaf >= 0 && !isMessage(records[leaf]!)) leaf -= 1;
+	// A record's parent is written before it: of the lines a parent uuid
+	// names, the chain goes on at the last one above the record. A parent
+	// written only after its child is still its parent — the CLI finds a
+	// record by its uuid, wherever it is — so the walk takes the last line
+	// with that uuid then. It never visits a line twice: a chain that loops
+	// back is drawn as far as the loop, and says so, rather than refusing a
+	// session the CLI resumes.
 	const chain: Record<string, unknown>[] = [];
-	const seen = new Set<string>();
-	for (let at = leaf; at !== undefined; ) {
-		const uuid = at["uuid"] as string;
-		if (seen.has(uuid)) {
-			throw new SessionNotResumable(
-				`Claude's session ${session} has a cycle at ${uuid}`,
-			);
+	const visited = new Set<number>();
+	let loop: string | undefined;
+	for (let at = leaf; at >= 0; ) {
+		const record = records[at]!;
+		visited.add(at);
+		chain.push(record);
+		const parent = record["parentUuid"] ?? record["logicalParentUuid"];
+		if (typeof parent !== "string") break;
+		const written = byUuid.get(parent);
+		if (written === undefined) break;
+		const next =
+			[...written].reverse().find((position) => position < at) ??
+			written.at(-1)!;
+		if (visited.has(next)) {
+			loop = String(record["uuid"]);
+			break;
 		}
-		seen.add(uuid);
-		chain.push(at);
-		const parent = at["parentUuid"] ?? at["logicalParentUuid"];
-		at = typeof parent === "string" ? byUuid.get(parent) : undefined;
+		at = next;
 	}
-	return chain
-		.reverse()
-		.filter(
-			(record) =>
-				isMessage(record) &&
-				record["isMeta"] !== true &&
-				record["isCompactSummary"] !== true,
-		)
-		.map((record) =>
-			JSON.stringify({
-				type: "devhub_history",
-				record: {
-					type: record["type"],
-					uuid: record["uuid"],
-					message: record["message"],
-				},
-			}),
-		);
+	const history = (fields: Record<string, unknown>) =>
+		JSON.stringify({ type: "devhub_history", record: fields });
+	const head =
+		loop === undefined
+			? []
+			: [
+					historyWarning(
+						`DevHub drew this session's history only back to ${loop}: its records loop there, so what came before is not shown.`,
+					),
+				];
+	return [
+		...head,
+		...chain.reverse().flatMap((record) => {
+			if (record["isSidechain"] === true) return [];
+			if (record["type"] === "system") return [history(systemEvent(record))];
+			const attachment = record["attachment"] as
+				| Record<string, unknown>
+				| undefined;
+			if (
+				record["type"] === "attachment" &&
+				(attachment?.["type"] === "file" ||
+					attachment?.["type"] === "edited_text_file")
+			)
+				return [history({ type: "attachment", attachment })];
+			// A message the person wrote while a turn ran, which the CLI took in
+			// as it went: the person's words, like any other message of theirs.
+			if (
+				record["type"] === "attachment" &&
+				attachment?.["type"] === "queued_command" &&
+				taskNotification(record) === undefined
+			) {
+				return [
+					history({
+						type: "user",
+						uuid: record["uuid"],
+						message: { role: "user", content: attachment["prompt"] },
+					}),
+				];
+			}
+			// A background task's end, which Claude records as a user message it
+			// adds, or as a queued command it took in mid-turn.
+			const notification = taskNotification(record);
+			if (notification !== undefined) {
+				return [
+					JSON.stringify({
+						type: "devhub_history",
+						record: {
+							type: "user",
+							uuid: record["uuid"],
+							message: { role: "user", content: notification },
+						},
+					}),
+				];
+			}
+			if (
+				!isMessage(record) ||
+				record["isMeta"] === true ||
+				record["isCompactSummary"] === true
+			)
+				return [];
+			return [
+				JSON.stringify({
+					type: "devhub_history",
+					record: {
+						type: record["type"],
+						uuid: record["uuid"],
+						message: record["message"],
+						// Whether a call only started its task in the background, in the
+						// field stream-json prints it in.
+						...(record["toolUseResult"] === undefined
+							? {}
+							: { tool_use_result: record["toolUseResult"] }),
+					},
+				}),
+			];
+		}),
+	];
+}
+
+/**
+ * DevHub's own word at the head of a history it could not read whole, as a
+ * warning the adapter draws (an `informational` system event).
+ */
+function historyWarning(content: string): string {
+	return JSON.stringify({
+		type: "devhub_history",
+		record: {
+			type: "system",
+			subtype: "informational",
+			level: "warning",
+			content,
+		},
+	});
+}
+
+/**
+ * A session file's system record, in the shape stream-json prints the same
+ * event: the compaction's metadata under the name and keys the wire uses.
+ */
+function systemEvent(record: Record<string, unknown>): Record<string, unknown> {
+	const { compactMetadata, ...rest } = record;
+	if (compactMetadata === undefined || compactMetadata === null) return rest;
+	const metadata = compactMetadata as Record<string, unknown>;
+	return {
+		...rest,
+		compact_metadata: {
+			trigger: metadata["trigger"],
+			pre_tokens: metadata["preTokens"],
+		},
+	};
+}
+
+/** The `<task-notification>` a top-level record of a session file carries, if it carries one. */
+function taskNotification(record: Record<string, unknown>): string | undefined {
+	if (record["isSidechain"] === true) return undefined;
+	const content =
+		record["type"] === "user"
+			? (record["message"] as Record<string, unknown> | undefined)?.["content"]
+			: record["type"] === "attachment"
+				? (record["attachment"] as Record<string, unknown> | undefined)?.[
+						"type"
+					] === "queued_command"
+					? (record["attachment"] as Record<string, unknown>)["prompt"]
+					: undefined
+				: undefined;
+	const text =
+		typeof content === "string"
+			? content
+			: Array.isArray(content)
+				? content
+						.flatMap((block: unknown) =>
+							typeof block === "object" &&
+							block !== null &&
+							(block as Record<string, unknown>)["type"] === "text" &&
+							typeof (block as Record<string, unknown>)["text"] === "string"
+								? [(block as Record<string, unknown>)["text"] as string]
+								: [],
+						)
+						.join("\n")
+				: undefined;
+	return text !== undefined && isTaskNotificationText(text) ? text : undefined;
 }
 
 // ---------------------------------------------------------------------------

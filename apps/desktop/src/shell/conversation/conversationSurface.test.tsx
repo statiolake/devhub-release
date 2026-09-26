@@ -21,6 +21,7 @@ import {
   within,
 } from "@testing-library/react";
 import { afterEach, beforeAll, describe, expect, it, vi } from "vitest";
+import { entryId, type UserEntry } from "../../model/conversation";
 import { COPIED_MS } from "./CopyButton";
 import {
   draw,
@@ -150,7 +151,7 @@ describe("every entry kind", () => {
     const thinking = entry("a1").querySelector("details.conversation-thinking");
     expect(thinking).not.toHaveAttribute("open");
     expect(thinking).toHaveTextContent("weighing it up");
-    const steps = entry("a1").querySelectorAll(".conversation-plan > li");
+    const steps = entry("a1").querySelectorAll(".conversation-checklist > li");
     expect([...steps].map((step) => step.getAttribute("data-status"))).toEqual([
       "completed",
       "in_progress",
@@ -188,26 +189,36 @@ describe("every entry kind", () => {
         put(
           tool("t1", "Bash: npm test", {
             input: { command: "npm test" },
-            output: { kind: "command", exitCode: 1, output: "1 failed" },
+            output: [
+              {
+                kind: "command",
+                exitCode: 1,
+                output: "1 failed",
+                stderr: undefined,
+                interrupted: false,
+              },
+            ],
             status: "failed",
           }),
         ),
         put(
           tool("t2", "Read: README.md", {
-            output: { kind: "text", text: "# Title", truncated: true },
+            output: [{ kind: "text", text: "# Title" }],
           }),
         ),
         put(
           tool("t3", "Edit: src/x.ts", {
-            output: {
-              kind: "diff",
-              files: [
-                {
-                  path: "src/x.ts",
-                  unifiedDiff: "@@ -1 +1 @@\n-const a = 1;\n+const a = 2;",
-                },
-              ],
-            },
+            output: [
+              {
+                kind: "diff",
+                files: [
+                  {
+                    path: "src/x.ts",
+                    unifiedDiff: "@@ -1 +1 @@\n-const a = 1;\n+const a = 2;",
+                  },
+                ],
+              },
+            ],
           }),
         ),
         put(tool("t4", "Bash: sleep 100", { status: "running" })),
@@ -221,7 +232,6 @@ describe("every entry kind", () => {
     expect(bash).toHaveTextContent("1 failed");
     expect(bash).toHaveTextContent("Exit code 1");
     expect(entry("t2")).toHaveTextContent("# Title");
-    expect(entry("t2")).toHaveTextContent("The Agent shortened this output.");
     const lines = entry("t3").querySelectorAll(".conversation-diff-line");
     expect([...lines].map((line) => line.getAttribute("data-line"))).toEqual([
       "hunk",
@@ -230,6 +240,306 @@ describe("every entry kind", () => {
     ]);
     expect(entry("t3")).toHaveTextContent("src/x.ts");
     expect(entry("t4").querySelector("summary")).toHaveTextContent("Running");
+  });
+
+  it("draws what a call gave back part by part: stderr apart, an interruption, output saved to a file, a tool it loaded", () => {
+    draw(
+      transcriptOf([
+        put(
+          tool("t1", "Bash: make", {
+            output: [
+              {
+                kind: "command",
+                exitCode: undefined,
+                output: "built",
+                stderr: "warning: old",
+                interrupted: true,
+              },
+            ],
+          }),
+        ),
+        put(
+          tool("t2", "Bash: cat big.log", {
+            output: [
+              {
+                kind: "persisted",
+                note: "Output too large (60KB). Full output saved to: /tmp/x.txt",
+                path: "/tmp/x.txt",
+                preview: "line 1",
+              },
+            ],
+          }),
+        ),
+        put(
+          tool("t3", "ToolSearch: browser", {
+            output: [{ kind: "reference", name: "mcp__browser__click" }],
+          }),
+        ),
+      ]),
+    );
+    const stderr = entry("t1").querySelector('[data-stream="stderr"]');
+    expect(stderr).toHaveTextContent("warning: old");
+    expect(entry("t1")).toHaveTextContent("Stderr");
+    expect(entry("t1")).toHaveTextContent("Interrupted");
+    expect(entry("t1")).not.toHaveTextContent("Exit code");
+    expect(entry("t2").querySelector("[data-persisted]")).toHaveTextContent(
+      "Full output saved to: /tmp/x.txt",
+    );
+    expect(entry("t2")).toHaveTextContent("line 1");
+    expect(entry("t3")).toHaveTextContent(
+      "Loaded the tool mcp__browser__click",
+    );
+  });
+
+  it("draws the images a call gave back on the call, unfolded, and one it cannot open by name", () => {
+    draw(
+      transcriptOf([
+        put(
+          tool("t1", "mcp__browser__screenshot", {
+            output: [
+              { kind: "text", text: "Captured." },
+              {
+                kind: "image",
+                image: {
+                  mediaType: "image/png",
+                  source: { kind: "data", base64: "AAAA" },
+                  label: "image",
+                },
+              },
+              {
+                kind: "image",
+                image: {
+                  mediaType: "image/*",
+                  source: { kind: "file", path: "/work/shot.png" },
+                  label: "/work/shot.png",
+                },
+              },
+            ],
+          }),
+        ),
+      ]),
+    );
+    const strip = entry("t1").querySelector(
+      ":scope .conversation-tool-entry > .conversation-images",
+    )!;
+    expect(strip).not.toBeNull();
+    expect(strip.closest("details.conversation-tool")).toBeNull();
+    expect(strip.querySelector("img")).toHaveAttribute(
+      "src",
+      "data:image/png;base64,AAAA",
+    );
+    expect(strip).toHaveTextContent("Image not shown here: /work/shot.png");
+    // Drawn once: not again inside the folded output.
+    expect(
+      entry("t1").querySelectorAll("details.conversation-tool img"),
+    ).toHaveLength(0);
+  });
+
+  it("marks a call that ran outside the sandbox quietly, with a word on hover, and no other call", () => {
+    draw(
+      transcriptOf([
+        put(
+          tool("t1", "Bash: brew install jq", {
+            input: {
+              command: "brew install jq",
+              dangerouslyDisableSandbox: true,
+            },
+            outsideSandbox: true,
+          }),
+        ),
+        put(tool("t2", "Bash: ls")),
+      ]),
+    );
+    const off = entry("t1").querySelector(".conversation-tool-entry")!;
+    expect(off).toHaveAttribute("data-sandbox", "off");
+    expect(
+      off.querySelector('[title="Ran outside the sandbox"]'),
+    ).not.toBeNull();
+    expect(
+      entry("t2").querySelector(".conversation-tool-entry"),
+    ).not.toHaveAttribute("data-sandbox");
+  });
+
+  it("draws a slash command as one compact line with what it printed, not as a message", () => {
+    draw(
+      transcriptOf([
+        put({
+          kind: "command",
+          id: entryId("c1"),
+          parent: null,
+          line: "/model sonnet",
+          output: "Set model to sonnet",
+          failed: false,
+        }),
+        put({
+          kind: "command",
+          id: entryId("c2"),
+          parent: null,
+          line: "/nope",
+          output: "Unknown command: /nope",
+          failed: true,
+        }),
+      ]),
+    );
+    expect(entry("c1").querySelector(".conversation-user")).toBeNull();
+    expect(
+      entry("c1").querySelector(".conversation-command-line"),
+    ).toHaveTextContent("/model sonnet");
+    expect(entry("c1")).toHaveTextContent("Set model to sonnet");
+    expect(entry("c2").querySelector(".conversation-command")).toHaveAttribute(
+      "data-failed",
+    );
+  });
+
+  it("draws a plan as a checklist, the latest one unfolded and the earlier ones only in their calls", () => {
+    const steps = (done: number) =>
+      ["Read", "Fix", "Test"].map((text, index) => ({
+        text,
+        status:
+          index < done
+            ? ("completed" as const)
+            : index === done
+              ? ("in_progress" as const)
+              : ("pending" as const),
+      }));
+    draw(
+      transcriptOf([
+        put(assistant("a1", [{ kind: "plan", steps: steps(2) }])),
+        put(tool("t1", "TodoWrite: 0 of 3 done", { plan: steps(0) })),
+        put(tool("t2", "TodoWrite: 1 of 3 done", { plan: steps(1) })),
+      ]),
+    );
+    const outside = (id: string) =>
+      entry(id).querySelector(
+        ":scope .conversation-tool-entry > .conversation-checklist",
+      );
+    expect(outside("t1")).toBeNull();
+    const latest = outside("t2")!;
+    expect(
+      [...latest.querySelectorAll("li")].map((item) => [
+        item.textContent,
+        item.getAttribute("data-status"),
+      ]),
+    ).toEqual([
+      ["Read", "completed"],
+      ["Fix", "in_progress"],
+      ["Test", "pending"],
+    ]);
+    expect(
+      entry("a1").querySelector(
+        ".conversation-checklist li[data-status='in_progress']",
+      ),
+    ).toHaveTextContent("Test");
+  });
+
+  it("draws a compaction as a divider saying how it came about", () => {
+    draw(
+      transcriptOf([
+        put({
+          kind: "compaction",
+          id: entryId("c1"),
+          parent: null,
+          trigger: "auto",
+          preTokens: 150000,
+        }),
+      ]),
+    );
+    const divider = entry("c1").querySelector(".conversation-compaction");
+    expect(divider).toHaveAttribute("role", "separator");
+    expect(divider).toHaveTextContent(
+      "Conversation compacted · auto · from 150,000 tokens",
+    );
+  });
+
+  it("says a teammate waiting between tasks is idle", () => {
+    draw(
+      transcriptOf([
+        put(
+          tool("t1", "Agent: research", {
+            spawns: {
+              label: "researcher",
+              prompt: "look into it",
+              model: undefined,
+              state: "idle",
+              takesMessages: false,
+            },
+          }),
+        ),
+      ]),
+    );
+    expect(
+      entry("t1").querySelector(".conversation-subagent-state"),
+    ).toHaveTextContent("Idle");
+  });
+
+  it("draws the images a person's message carried under its words", () => {
+    draw(
+      transcriptOf([
+        put({
+          ...(user("u1", "what is this?") as UserEntry),
+          images: [
+            {
+              mediaType: "image/jpeg",
+              source: { kind: "data", base64: "BBBB" },
+              label: "photo.jpg",
+            },
+          ],
+        }),
+      ]),
+    );
+    expect(entry("u1")).toHaveTextContent("what is this?");
+    expect(entry("u1").querySelector("img")).toHaveAttribute(
+      "src",
+      "data:image/jpeg;base64,BBBB",
+    );
+  });
+
+  it("draws a message being sent at once, at the end, quietly, and its echo in the same place without a second bubble", () => {
+    const said = put(user("u1", "fix the build"));
+    const { redraw } = draw({
+      ...transcriptOf([said]),
+      sending: [
+        { id: "sent:2", text: "and the tests", images: [], origin: "person" },
+      ],
+    });
+    const bubbles = () => [
+      ...document.querySelectorAll(
+        '.conversation-transcript > [data-kind="user"]',
+      ),
+    ];
+    expect(bubbles().map((each) => each.textContent)).toEqual([
+      expect.stringContaining("fix the build"),
+      "and the tests",
+    ]);
+    expect(bubbles()[1]).toHaveAttribute("data-sending");
+    expect(bubbles()[0]).not.toHaveAttribute("data-sending");
+    redraw(transcriptOf([said, put(user("u2", "and the tests"))]));
+    expect(bubbles()).toHaveLength(2);
+    expect(bubbles()[1]).toHaveTextContent("and the tests");
+    expect(bubbles()[1]).not.toHaveAttribute("data-sending");
+  });
+
+  it("draws a background task's end as one quiet line on the call that started it", () => {
+    draw(
+      transcriptOf([
+        put(
+          tool("t1", "Bash: npm test", {
+            background: { state: "completed", summary: "npm test finished" },
+          }),
+        ),
+        put(tool("t2", "Bash: ls")),
+      ]),
+    );
+    const line = entry("t1").querySelector(".conversation-tool-background")!;
+    expect(line).toHaveAttribute("data-state", "completed");
+    expect(line).toHaveTextContent("In the background: Done");
+    expect(line).toHaveTextContent("npm test finished");
+    // Outside the call's fold, so it shows without opening the call.
+    expect(line.closest("details")).toBeNull();
+    expect(
+      entry("t2").querySelector(".conversation-tool-background"),
+    ).toBeNull();
+    expect(document.querySelector(".conversation-notice")).toBeNull();
   });
 
   it("nests a subagent's entries under its call: open while it runs, closed once it is done", () => {
@@ -366,7 +676,7 @@ describe("every entry kind", () => {
     );
   });
 
-  it("marks where each turn ended, how, how long it took and what it cost", () => {
+  it("draws nothing for a completed turn, and how and why a turn that did not complete ended", () => {
     draw(
       transcriptOf([
         put(turnEnd("e1")),
@@ -378,15 +688,14 @@ describe("every entry kind", () => {
         ),
       ]),
     );
-    expect(entry("e1")).toHaveTextContent(
-      "Turn completed · 4.2s · 12.4k in · 830 out · $0.04",
-    );
+    expect(document.querySelector('[data-entry-id="e1"]')).toBeNull();
     expect(within(entry("e2")).getByRole("separator")).toHaveAttribute(
       "data-outcome",
       "failed",
     );
-    expect(entry("e2")).toHaveTextContent("Turn failed · 1m 5s");
-    expect(entry("e2")).toHaveTextContent("The API refused the request.");
+    expect(entry("e2")).toHaveTextContent(
+      /^Turn failedThe API refused the request\.$/u,
+    );
   });
 });
 
@@ -531,14 +840,24 @@ describe("copy", () => {
     "Run this:\n\n```ts\nconst answer = 42;\n```\n\nThen **commit**.";
 
   it("copies an answer's Markdown source, and says Copied for a moment once it has", async () => {
-    vi.useFakeTimers({ shouldAdvanceTime: true });
+    // The clock moves only when told to, and the write lands inside `act`,
+    // so "Copied" and the timer that takes it back are both in place before
+    // the clock moves — whatever the scheduler of a busy machine does.
+    vi.useFakeTimers();
     const { actions } = draw(transcriptOf([put(assistant("a1", ANSWER))]));
     const button = screen.getByRole("button", { name: "Copy answer" });
-    fireEvent.click(button);
+    await act(async () => {
+      fireEvent.click(button);
+      await Promise.resolve();
+    });
     expect(actions.writeClipboard).toHaveBeenCalledWith(ANSWER);
-    await waitFor(() => expect(button).toHaveTextContent("Copied"));
+    expect(button).toHaveTextContent("Copied");
     act(() => {
-      vi.advanceTimersByTime(COPIED_MS);
+      vi.advanceTimersByTime(COPIED_MS - 1);
+    });
+    expect(button).toHaveTextContent("Copied");
+    act(() => {
+      vi.advanceTimersByTime(1);
     });
     expect(button).toHaveTextContent("Copy");
   });

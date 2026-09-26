@@ -68,7 +68,7 @@ import {
 	type RepositoryStatusWire,
 	type TooltipRequestWire,
 	type WorkspacePickerEvent,
-	type PastSessionWire,
+	type DevContainerConfigWire,
 } from "../../ipc/contract.js";
 import {
 	appConditionIdentity,
@@ -104,6 +104,7 @@ import { WaitSelectionReturns } from "../cli/waitReturn.js";
 import type {
 	ControlOpenRequest,
 	ControlPosition,
+	DevContainerConfigsAnswer,
 	TerminalProfileAnswer,
 } from "../cli/protocol.js";
 import { workspaceRootFor } from "../cli/resolve.js";
@@ -121,18 +122,27 @@ import {
 	displayPath,
 	locationKey,
 	agentId as parseAgentId,
-	remoteAuthorityOf,
+	containerHostId,
+	containerTargetFromHostId,
+	containerTargetOf,
+	devContainerConfigLabel,
+	devContainerConfigPath,
+	EDITOR_ON_HOST,
+	editorAuthorityOf,
+	sameEditorAttachment,
 	surfaceKeyName,
 	workspaceId as parseWorkspaceId,
 	workspaceLocation,
 	type AgentProfileKind,
 	type AgentReconciliation,
 	type CloseStep,
+	type ContainerHostId,
+	type ContainerTarget,
+	type EditorAttachment,
 	type UnsavedEditorsInspection,
 	type Workspace,
 	type WorkspaceId,
 	type WorkspaceLocation,
-	gitPlaceOf,
 	relocatedOnSameMachine,
 } from "../../model/domain.js";
 import { readSshHosts } from "./sshHosts.js";
@@ -145,8 +155,6 @@ import {
 	requestedLocation,
 	whereRequested,
 	type RequestedWorkspaceLocation,
-	AppError,
-	AppErrorCode,
 	type AgentProfileResolution,
 	type IntentOutcome,
 	type OperationToken,
@@ -282,16 +290,23 @@ import { UsageLimits, usageLimitsListener } from "./usageLimits.js";
 import { agentHostFiles } from "../agent/conversation/hostCommand.js";
 import { AgentReconcilers, type ReconcileHost } from "./agentReconciler.js";
 import {
-	ContainerRuntime,
-	devContainerConfigIn,
+	devContainerConfigsIn,
+	type ContainerHost,
 } from "../runtime/container.js";
+import {
+	editorPlaceFromWorkspaceUri,
+	type WorkspaceUriParts,
+} from "./editorPlace.js";
 import { MachineConditions } from "./machineConditions.js";
 import { MainServicesGate, type MainServices } from "./mainServices.js";
 import {
+	containerHostFor,
+	disposeContainerHost,
 	disposeRuntime,
+	liveContainerHosts,
 	liveRuntimes,
-	gitRuntimeFor,
 	localRuntime,
+	onContainerStarted,
 	runtimeById,
 	runtimeForRequested,
 	runtimeFor,
@@ -310,14 +325,7 @@ import type {
 	TerminalLauncher,
 } from "../runtime/runtime.js";
 import { resolveAgentProfile } from "./agentProfileCommand.js";
-import {
-	listPastSessions,
-	previewPastSession,
-	resumeArgs,
-	withSession,
-	sessionScope,
-	type SessionScope,
-} from "../agent/conversation/resume.js";
+import { resumeArgs, withSession } from "../agent/conversation/resume.js";
 import { completionRefusal, refusalOf } from "./completionRefusal.js";
 import {
 	executableMissingMessage,
@@ -360,6 +368,7 @@ import {
 	readWorktreeFolder,
 } from "./worktreeFolder.js";
 import { findClones } from "./issues.js";
+import { prepareContainerMigration } from "./containerMigration.js";
 import {
 	readGitHubLogin,
 	readGitHubToken,
@@ -473,17 +482,25 @@ function withDeadline<T>(
 /**
  * The folder URI a workbench is opened on.
  *
- * One function for both kinds, because the difference between them *is* this
+ * One function for every place, because the difference between them *is* this
  * URI and nothing else: everything on either side of the open — the view, the
- * supervision, the surface key — is the same code. `remoteAuthorityOf` composes
- * the authority, so the string this hands VS Code and the string Open Remote -
- * SSH is asked to resolve come from one place.
+ * supervision, the surface key — is the same code. `editorAuthorityOf`
+ * composes the authority, so the string this hands VS Code and the string the
+ * resolver is asked to resolve come from one place.
+ *
+ * `path` is where the workbench opens the folder: the folder itself on the
+ * Workspace's own machine, and where it is mounted when the editor is in a dev
+ * container — which only the container can say (`ContainerHost.workspacePath`).
  */
-function folderUriFor(location: WorkspaceLocation): URI {
-	const authority = remoteAuthorityOf(location);
+function folderUriFor(
+	location: WorkspaceLocation,
+	editor: EditorAttachment,
+	path: string,
+): URI {
+	const authority = editorAuthorityOf(location, editor);
 	return authority === undefined
-		? URI.file(location.path)
-		: URI.from({ scheme: "vscode-remote", authority, path: location.path });
+		? URI.file(path)
+		: URI.from({ scheme: "vscode-remote", authority, path });
 }
 
 /**
@@ -1028,6 +1045,7 @@ export class AppController {
 	private watchForWake(): void {
 		const wake = (): void => {
 			for (const runtime of liveRuntimes()) runtime.resumed();
+			for (const host of liveContainerHosts()) host.resumed();
 			this.agentReconcilers.wake();
 			this.checkEditorHealth();
 			// A Mac asleep across midnight wakes to a timer aimed at a moment
@@ -1574,9 +1592,38 @@ export class AppController {
 	async terminalProfileFor(
 		machine: string,
 		root: string | null,
+		workspaceKey?: string,
 	): Promise<TerminalProfileAnswer> {
 		const wiring = this.terminalsWiring;
 		if (!wiring) throw new Error("the terminal runtime is not running");
+		// A window that named its Workspace: one attached to a dev container,
+		// whose DevHub terminal runs on this Mac in a directory that need not be
+		// inside the Workspace. The key is the answer, not the directory.
+		if (workspaceKey !== undefined) {
+			const named = this.workspaceForEditorKey(workspaceKey);
+			if (named === undefined) {
+				throw new Error(
+					`No Workspace ${workspaceKey} is open, so there is no terminal session for this window.`,
+				);
+			}
+			// Only this Mac's launcher names a Workspace: it is what an attached
+			// window's DevHub terminal runs (`devhubTerminalLocal`).
+			const asking = runtimeMachine(machine);
+			if (asking !== "local") {
+				throw new Error(
+					`A terminal on ${asking} named Workspace ${workspaceKey}, and only a terminal on this Mac does that.`,
+				);
+			}
+			const on = runtimeIdFor(named.location);
+			// The session is where the Workspace is; the terminal is here. On
+			// this Mac that is the session's own command, and on a host it is
+			// that command over ssh — see `Runtime.commandFromHere`.
+			return runtimeById(on).commandFromHere(
+				await wiring.service.surfaces.profile(
+					workspaceTarget(on, named.id, named.root),
+				),
+			);
+		}
 		// Only the Workspaces on the machine that is asking. A path is a path on
 		// one computer: `/srv/app` on two hosts is two folders, and a matcher
 		// given both roots would answer one of them with the other's session —
@@ -1853,6 +1900,23 @@ export class AppController {
 			// a connection and sessions on, which is worth more than a log line.
 			void disposeRuntime(runtime.id);
 		}
+		// And every dev container no Workspace's editor is attached to any
+		// more: its forward and its relay go, the container itself stays.
+		const attached = new Set(this.attachedContainers());
+		for (const host of liveContainerHosts()) {
+			if (attached.has(host.id)) continue;
+			void disposeContainerHost(host.id);
+		}
+	}
+
+	/** The dev containers Workspaces' editors are attached to right now. */
+	private attachedContainers(): readonly ContainerHostId[] {
+		const attached: ContainerHostId[] = [];
+		for (const workspace of this.coordinator.model.workspaces) {
+			const target = containerTargetOf(workspace.location, workspace.editor);
+			if (target !== undefined) attached.push(containerHostId(target));
+		}
+		return attached;
 	}
 
 	/**
@@ -2369,15 +2433,11 @@ export class AppController {
 		// so a checkout on another machine is read the same way as one here —
 		// the same row, with the same branch, Issue and pull request on it.
 		workspaces: () =>
-			this.coordinator.model.workspaces.map((workspace) => {
-				// Where this Workspace's *git* runs, which is not always where its
-				// terminals do. For a dev container it is this Mac, against the
-				// bind-mounted folder — so a stopped container costs a row its
-				// terminals and not its branch, and the watcher here is a real
-				// `fs.watch` rather than polling `refs` through a `docker exec`.
-				const { runtime, root } = gitRuntimeFor(workspace.location);
-				return { id: workspace.id, root, runtime };
-			}),
+			this.coordinator.model.workspaces.map((workspace) => ({
+				id: workspace.id,
+				root: workspace.root,
+				runtime: runtimeFor(workspace.location),
+			})),
 		publish: (status) => {
 			// The order the rows are in is git's answer to "which repository is
 			// this a checkout of", so a round that changes that answer changes the
@@ -3257,59 +3317,6 @@ export class AppController {
 		};
 	}
 
-	/**
-	 * A profile's earlier sessions in a Workspace, read on its machine with the
-	 * command a launch from that profile would run there.
-	 */
-	private async pastSessions(
-		workspaceId: string,
-		profileId: string,
-		scope: SessionScope,
-	): Promise<readonly PastSessionWire[]> {
-		const { workspace, profile } = await this.sessionsProfile(
-			workspaceId,
-			profileId,
-		);
-		const sessions = await listPastSessions(
-			runtimeFor(workspace.location),
-			profile,
-			workspace.root,
-			scope,
-		);
-		return sessions.map((session) => ({
-			id: session.id,
-			title: session.title,
-			...(session.updatedAt === undefined
-				? {}
-				: { updatedAt: session.updatedAt }),
-			...(session.cwd === undefined ? {} : { cwd: session.cwd }),
-			resumableHere: session.resumableHere,
-		}));
-	}
-
-	/** The command a launch from `profileId` would run in the Workspace, for reading its sessions. */
-	private async sessionsProfile(workspaceId: string, profileId: string) {
-		const id = parseWorkspaceId(workspaceId);
-		const resolution = await this.profileResolution(
-			id,
-			profileId,
-			[],
-			undefined,
-		);
-		// Refused the way a launch from the profile is, because it is the same
-		// refusal: the profile cannot be run there.
-		if (resolution.kind === "failed") {
-			throw new AppError(AppErrorCode.PortUnavailable)
-				.withPort("agent")
-				.withAgentFailure(resolution.code)
-				.withDetail(resolution.detail);
-		}
-		return {
-			workspace: this.coordinator.model.workspace(id)!,
-			profile: resolution.profile,
-		};
-	}
-
 	private async inspect(
 		token: OperationToken,
 		workspaceId: WorkspaceId,
@@ -3567,6 +3574,9 @@ export class AppController {
 		// What the close could not stop, because the machine it is on did not
 		// answer. Collected rather than thrown; see `closeSessionsOnMachine`.
 		const leftRunning: string[] = [];
+		// Where the editor was, read before anything is closed: closing the
+		// Workspace is its editor leaving any container it was in.
+		const closing = this.coordinator.model.workspace(workspaceId);
 		try {
 			let vetoed: CloseDiagnosticWire | undefined;
 			try {
@@ -3617,6 +3627,13 @@ export class AppController {
 
 			step = "view";
 			this.disposeEditorView(workspaceId);
+			if (closing !== undefined) {
+				this.releaseContainer(
+					closing.location,
+					closing.editor,
+					closing.startedContainer,
+				);
+			}
 
 			step = "worktree";
 			await withCloseDeadline(
@@ -3790,10 +3807,10 @@ export class AppController {
 		// fallback below is allowed to delete, and a folder that stopped being
 		// readable throws from here rather than being mistaken for one that is
 		// already gone.
-		// The worktree is a git fact, so it is read where this Workspace's git
-		// runs — for a dev container, the folder on this Mac and not the path
-		// inside it, which has no `.git` of its own to find.
-		const git = gitRuntimeFor(workspace.location);
+		const git = {
+			runtime: runtimeFor(workspace.location),
+			root: workspace.root,
+		};
 		const folder = await readWorktreeFolder(git.runtime, git.root);
 		const gitSaysWorktree =
 			repository?.mainWorktree !== undefined &&
@@ -3911,12 +3928,10 @@ export class AppController {
 	 * model is where a Workspace's place lives and a second copy is a second
 	 * thing that can be stale.
 	 */
-	private locationForEditorKey(
-		editorKey: string,
-	): WorkspaceLocation | undefined {
+	private workspaceForEditorKey(editorKey: string): Workspace | undefined {
 		return this.coordinator.model.workspaces.find(
 			(workspace) => workspace.key === editorKey,
-		)?.location;
+		);
 	}
 
 	/**
@@ -3972,7 +3987,7 @@ export class AppController {
 	 * `terminalLauncherFor` record every outcome in one place.
 	 */
 	private async installTerminalLauncher(
-		runtime: Runtime,
+		runtime: Pick<Runtime, "terminalLauncher">,
 	): Promise<TerminalLauncher> {
 		const userDataPath = this.userDataPath;
 		if (userDataPath === undefined) {
@@ -4055,7 +4070,9 @@ export class AppController {
 	private async openEditorView(
 		editorKey: string,
 	): Promise<WorkbenchView | undefined> {
-		const location = this.locationForEditorKey(editorKey);
+		const workspace = this.workspaceForEditorKey(editorKey);
+		const location = workspace?.location;
+		const editor = workspace?.editor ?? EDITOR_ON_HOST;
 		// Look before asking, for a folder DevHub can look at. VS Code answers an
 		// open for a folder that is not there with a modal box — "The path '…'
 		// does not exist on this computer." — and it answered it on every launch
@@ -4086,13 +4103,50 @@ export class AppController {
 				return undefined;
 			}
 		}
+		// Where the workbench opens the folder. On the Workspace's own machine
+		// that is the folder; in a dev container it is wherever the folder is
+		// mounted, which only the container can say — so it is started first,
+		// and only started: opening a window is the person's standing choice to
+		// have this editor in its container, which is enough to start one that
+		// exists and not enough to spend minutes building an image.
+		const target =
+			location === undefined ? undefined : containerTargetOf(location, editor);
+		const openPath =
+			target === undefined
+				? location?.path
+				: await (async () => {
+						const host = containerHostFor(target);
+						await host.prepare();
+						const inside = await host.workspacePath();
+						await this.installContainerCommand(host);
+						return inside;
+					})();
 		const services = await this.services();
 		// Which `devhub-terminal` this window names, decided here because this
 		// is where the window's machine is already known. This is the *only*
 		// place that decides it: nothing else names one, so a window that is
 		// not told here has none, which is what the patched workbench is
 		// written to say out loud.
-		const launcher = await this.windowTerminalLauncher(location);
+		//
+		// A window attached to a dev container still has a DevHub terminal, and
+		// it is the Workspace's own session on the Workspace's own machine —
+		// run by this Mac's launcher on this Mac's pty host
+		// (`devhubTerminalLocal`), never in the container. Tasks and the
+		// debugger stay in the container: the patch only moves the DevHub
+		// profile.
+		const launcher = await this.windowTerminalLauncher(
+			target === undefined ? location : undefined,
+		);
+		const terminalLocal =
+			target === undefined || workspace === undefined
+				? undefined
+				: {
+						cwd:
+							workspace.location.kind === "local"
+								? workspace.location.path
+								: homedir(),
+						args: ["--workspace", workspace.key],
+					};
 		// Said in the log, every time, because this is the value whose being
 		// wrong is invisible from the outside: a window with another machine's
 		// launcher opens perfectly and only fails when somebody presses Ctrl+`.
@@ -4109,8 +4163,13 @@ export class AppController {
 			context: OpenContext.API,
 			cli: this.cliArgs,
 			devhubTerminalLauncher: launcher,
+			...(terminalLocal === undefined
+				? {}
+				: { devhubTerminalLocal: terminalLocal }),
 			urisToOpen:
-				location === undefined ? [] : [{ folderUri: folderUriFor(location) }],
+				location === undefined || openPath === undefined
+					? []
+					: [{ folderUri: folderUriFor(location, editor, openPath) }],
 			forceEmpty: location === undefined,
 			forceNewWindow: true,
 			noRecentEntry: true,
@@ -4627,6 +4686,7 @@ export class AppController {
 	private async openFolder(
 		location: RequestedWorkspaceLocation,
 		withAgent?: AgentLaunchWire,
+		editor?: EditorAttachment,
 	): Promise<AppOutcomeWire> {
 		// Opening a folder is going there, keyboard and all: the selection it
 		// makes is where the keys land, the Sidebar it may have been asked
@@ -4635,6 +4695,7 @@ export class AppController {
 		const opened = await this.dispatchAwaiting({
 			type: "open_folder",
 			location,
+			...(editor === undefined ? {} : { editor }),
 		});
 		if (withAgent === undefined) {
 			await this.syncEditorView();
@@ -4663,6 +4724,298 @@ export class AppController {
 			this.repositoryOf,
 			this.homeOf,
 		);
+	}
+
+	/**
+	 * The `devhub` command inside a dev container, reaching DevHub through the
+	 * container's relay, installed before the window that needs it opens.
+	 *
+	 * A container whose command could not be installed is still a container
+	 * the person asked to edit in, so the window opens anyway — but never in
+	 * silence: the reason is said the way a machine without a terminal
+	 * launcher says it.
+	 */
+	private async installContainerCommand(host: ContainerHost): Promise<void> {
+		let unreachable: string | undefined;
+		try {
+			unreachable = (await this.installTerminalLauncher(host)).unreachable;
+		} catch (error: unknown) {
+			unreachable = error instanceof Error ? error.message : String(error);
+		}
+		if (unreachable === undefined) return;
+		console.error(`[devhub] devhub command in ${host.id}: ${unreachable}`);
+		this.publishError(
+			withDetail(
+				errorWireAt("terminal_launcher_unavailable"),
+				`${host.where.trim()}: ${unreachable}`,
+			),
+		);
+	}
+
+	/**
+	 * `devhub <file>` from inside a dev container: the file opens in the window
+	 * attached to that container, which is the one Workspace whose editor is
+	 * there. The path is the container's, resolved in the container.
+	 */
+	private async openFromContainer(
+		request: ControlOpenRequest,
+		target: ContainerTarget,
+	): Promise<string> {
+		const { path, position, waitMarkerPath } = request;
+		const id = containerHostId(target);
+		const workspace = this.coordinator.model.workspaces.find((candidate) => {
+			const attached = containerTargetOf(candidate.location, candidate.editor);
+			return attached !== undefined && containerHostId(attached) === id;
+		});
+		const host = containerHostFor(target);
+		if (workspace === undefined) {
+			throw new Error(
+				`No Workspace's editor is attached to ${host.where.trim()}, so there is no window to open ${path} in.`,
+			);
+		}
+		const before = this.coordinator.model.selection;
+		const resolved = await canonicalise(host, path);
+		if (resolved.isDirectory) {
+			throw new Error(
+				`${resolved.path} is a folder. From inside a dev container devhub opens files; the folder's Workspace is ${workspace.root}.`,
+			);
+		}
+		await this.dispatchAwaiting({
+			type: "select_context",
+			context: { kind: "workspace", workspaceId: workspace.id },
+			presentation: "full",
+		});
+		await this.syncEditorView();
+		openFileInWorkbench(
+			await this.workbenchWindow(workspace.key),
+			id,
+			resolved,
+			position,
+			waitMarkerPath,
+		);
+		this.rememberWaitReturn(waitMarkerPath, before);
+		this.bringToFront();
+		return `${resolved.path}${at(position)} is open in DevHub.`;
+	}
+
+	/**
+	 * Attach a Workspace's editor somewhere else, and give it a workbench there.
+	 *
+	 * The Workspace does not move: its location, its key, its Agents and its
+	 * terminals are untouched, and so is the slot its editor is shown in. What
+	 * changes is where the workbench's far end is. So the order is: bring the
+	 * container up — building it if need be, because a person asked for this —
+	 * before the editor they are in is touched, so a definition that does not
+	 * build leaves them where they were; then close the old workbench the way a
+	 * Workspace close does, VS Code's own unsaved-work question included; then
+	 * record the new attachment and open the workbench it names.
+	 *
+	 * A person answering Cancel to the unsaved-work question is an answer, not
+	 * a failure: nothing changes and nothing is reported.
+	 */
+	private async attachEditor(
+		workspaceId: WorkspaceId,
+		next: EditorAttachment,
+	): Promise<void> {
+		const workspace = this.coordinator.model.workspace(workspaceId);
+		if (!workspace) {
+			throw new Error(
+				`no workspace ${workspaceId} is open to attach an editor to`,
+			);
+		}
+		if (sameEditorAttachment(workspace.editor, next)) {
+			await this.ensureEditorView(workspace.key);
+			return;
+		}
+		if (workspaceId === this.coordinator.model.scratchWorkspaceId) {
+			throw workspaceFailure(
+				"Scratch's editor stays on this Mac: it is today's folder, and there is no dev container to open it in.",
+			);
+		}
+		const leaving = {
+			location: workspace.location,
+			editor: workspace.editor,
+			started: workspace.startedContainer,
+		};
+		const target = containerTargetOf(workspace.location, next);
+		const up =
+			target === undefined
+				? undefined
+				: await containerHostFor(target).ensureUp({ build: true });
+		const vetoed = await this.askEditorToClose(workspaceId);
+		if (vetoed === "close_editor_vetoed") return;
+		if (vetoed !== undefined) {
+			throw workspaceFailure(
+				`The editor for ${workspace.root} could not be closed to reopen it (${vetoed}).`,
+			);
+		}
+		this.disposeEditorView(workspaceId);
+		await this.dispatchAwaiting({
+			type: "attach_editor",
+			workspaceId,
+			editor: next,
+		});
+		// The bring-up above ran before the attachment moved, so the start it
+		// reported had no Workspace attached to hear it; it is recorded now.
+		if (up?.started === true) {
+			this.dispatchOwn({
+				type: "editor_container_started",
+				workspaceId,
+				containerId: up.containerId,
+			});
+		}
+		const view = await this.ensureEditorView(workspace.key);
+		if (view) shellWindow().assertArrangement();
+		// The editor has left the container it was in: that container goes the
+		// way its definition says, if DevHub was the one that started it.
+		this.releaseContainer(leaving.location, leaving.editor, leaving.started);
+	}
+
+	/**
+	 * Let go of a dev container an editor has left — reopened on its own
+	 * machine, switched to another definition, or its Workspace closed.
+	 *
+	 * The spec's `shutdownAction` is for "when the related tool window is
+	 * closed", and these are the three moments DevHub has that are. Only a
+	 * container DevHub itself started is stopped (`stopIfStarted`); one DevHub
+	 * found running, or one somebody has rebuilt since, is left as it was.
+	 *
+	 * In the background, after the editor has already moved: the person asked
+	 * to leave the container, and that has happened. A stop that fails is a
+	 * separate fact, and it is said as one.
+	 */
+	private releaseContainer(
+		location: WorkspaceLocation,
+		editor: EditorAttachment,
+		started: string | undefined,
+	): void {
+		const target = containerTargetOf(location, editor);
+		if (target === undefined || started === undefined) return;
+		const host = containerHostFor(target);
+		void host.stopIfStarted(started).then(
+			(done) => {
+				if (done !== undefined) console.log(`[devhub] ${done}`);
+			},
+			(failure: unknown) => {
+				this.publishError(
+					withDetail(
+						errorWireAt("dev_container_not_stopped"),
+						failure instanceof Error ? failure.message : String(failure),
+					),
+				);
+			},
+		);
+	}
+
+	/**
+	 * A bring-up started a dev container: whichever Workspaces' editors are
+	 * attached to it remember that DevHub started it. See `releaseContainer`.
+	 */
+	noteContainerStarted(host: ContainerHostId, containerId: string): void {
+		for (const workspace of this.coordinator.model.workspaces) {
+			const target = containerTargetOf(workspace.location, workspace.editor);
+			if (target === undefined || containerHostId(target) !== host) continue;
+			this.dispatchOwn({
+				type: "editor_container_started",
+				workspaceId: workspace.id,
+				containerId,
+			});
+		}
+	}
+
+	/**
+	 * Every definition a Workspace's folder has, for the editor's own
+	 * commands and for the picker: the path, and the name that tells it from
+	 * the folder's others.
+	 */
+	private async devContainerConfigsOf(
+		location: WorkspaceLocation,
+	): Promise<readonly DevContainerConfigWire[]> {
+		const paths = await devContainerConfigsIn(
+			runtimeFor(location),
+			location.path,
+		);
+		return paths.map((path) => {
+			const label = devContainerConfigLabel(
+				location.path,
+				devContainerConfigPath(path),
+			);
+			return label === undefined ? { path } : { path, label };
+		});
+	}
+
+	/**
+	 * The Workspace a workbench window is showing, named by its folder URI —
+	 * the one thing a window knows about itself, and the one translation
+	 * DevHub has for it (`editorPlaceFromWorkspaceUri`).
+	 */
+	private workspaceOfWindow(uri: WorkspaceUriParts): Workspace {
+		const place = editorPlaceFromWorkspaceUri(uri);
+		const workspace =
+			place === undefined
+				? undefined
+				: this.workspaceForEditorKey(locationKey(place.location));
+		if (workspace === undefined) {
+			throw workspaceFailure(
+				"This window is not showing a Workspace DevHub has open.",
+			);
+		}
+		return workspace;
+	}
+
+	/** `dev-container-configs`: see `ControlHandlers.devContainerConfigs`. */
+	async devContainerConfigsForWindow(
+		uri: WorkspaceUriParts,
+	): Promise<DevContainerConfigsAnswer> {
+		const workspace = this.workspaceOfWindow(uri);
+		// Scratch is today's folder and its editor stays on this Mac: nothing
+		// to offer, so nothing is.
+		if (workspace.id === this.coordinator.model.scratchWorkspaceId) {
+			return { configs: [], current: undefined };
+		}
+		return {
+			configs: await this.devContainerConfigsOf(workspace.location),
+			current:
+				workspace.editor.kind === "devContainer"
+					? workspace.editor.configPath
+					: undefined,
+		};
+	}
+
+	/** `reattach-editor`: see `ControlHandlers.reattachEditor`. */
+	async reattachEditorFromWindow(
+		uri: WorkspaceUriParts,
+		to: { readonly kind: "host" } | { readonly configPath: string },
+	): Promise<void> {
+		const workspace = this.workspaceOfWindow(uri);
+		await this.attachEditor(workspace.id, await this.editorFor(workspace, to));
+	}
+
+	/** Reopen a Workspace's editor on its own machine: the row's way out. */
+	async reopenEditorLocally(workspaceId: WorkspaceId): Promise<void> {
+		await this.attachEditor(workspaceId, EDITOR_ON_HOST);
+	}
+
+	/**
+	 * The attachment a request names, checked against the folder: a
+	 * definition the folder does not have is refused, not attached.
+	 */
+	private async editorFor(
+		workspace: Workspace,
+		to: { readonly kind: "host" } | { readonly configPath: string },
+	): Promise<EditorAttachment> {
+		if ("kind" in to) return EDITOR_ON_HOST;
+		const configs = await this.devContainerConfigsOf(workspace.location);
+		const chosen = configs.find((config) => config.path === to.configPath);
+		if (chosen === undefined) {
+			throw workspaceFailure(
+				`${to.configPath} is not one of the dev container definitions in ${workspace.root}.`,
+			);
+		}
+		return {
+			kind: "devContainer",
+			configPath: devContainerConfigPath(chosen.path),
+		};
 	}
 
 	/**
@@ -4835,6 +5188,12 @@ export class AppController {
 
 	private async doOpenFromCli(request: ControlOpenRequest): Promise<string> {
 		const { path, position, waitMarkerPath } = request;
+		// The `devhub` command inside a dev container: the file is in that
+		// container, and the window to open it in is the one attached to it.
+		const container = containerTargetFromHostId(request.machine ?? "");
+		if (container !== undefined) {
+			return this.openFromContainer(request, container);
+		}
 		// A path is a path on one computer, and which one is a fact the
 		// request carries rather than a default this reaches for: an absent
 		// `machine` is every caller that runs on this Mac, and a `devhub` on a
@@ -5182,7 +5541,9 @@ export class AppController {
 				views,
 				counters: activityCounters.read(),
 				terminalClients,
-				runtimes: liveRuntimes().map((runtime) => runtime.reading()),
+				runtimes: [...liveRuntimes(), ...liveContainerHosts()].map((runtime) =>
+					runtime.reading(),
+				),
 				terminalLauncher: [...this.launcherStatus.values()],
 				pendingSweeps: this.sessionSweeper?.pending ?? [],
 				repositoryRounds: this.repositoryStatus.rounds(),
@@ -5839,9 +6200,12 @@ export class AppController {
 		// The two dev container doors, the same shape as the two SSH ones: a
 		// question that costs nothing and is asked every time, and an open that
 		// goes through `openFolder` like everything else.
-		handle(CHANNELS.devContainerConfig, async (_event, path: string) => {
+		handle(CHANNELS.devContainerConfigs, async (_event, path: string) => {
 			try {
-				return await devContainerConfigIn(localRuntime(), path);
+				const folder = await localRuntime().realpath(path);
+				return await this.devContainerConfigsOf(
+					workspaceLocation({ kind: "local", path: folder }),
+				);
 			} catch (error: unknown) {
 				throw asIpcError(errorWire(error));
 			}
@@ -5851,46 +6215,70 @@ export class AppController {
 			async (
 				_event,
 				workspaceFolder: string,
+				configPath: string | undefined,
 				withAgent: AgentLaunchWire | undefined,
 			) => {
 				this.cancelPicker?.();
 				this.cancelPicker = undefined;
 				try {
-					const configPath = await devContainerConfigIn(
-						localRuntime(),
-						workspaceFolder,
-					);
-					// The container has to exist before there is a Workspace to
-					// open, because the path the Workspace is *at* is a path inside
-					// it and nothing knows that path until it does. This is the
-					// explicit act `ensureUp` exists for — a person chose this.
-					const runtime = runtimeFor(
-						workspaceLocation({
-							kind: "container",
-							workspaceFolder,
-							...(configPath === undefined ? {} : { configPath }),
-							// A placeholder only for reaching the runtime: the
-							// machine is keyed on the host folder, so the path plays
-							// no part in which runtime this is.
-							path: "/",
-						}),
-					);
-					if (!(runtime instanceof ContainerRuntime)) {
-						throw new Error(
-							`${workspaceFolder} did not resolve to a dev container runtime`,
+					// The folder is the Workspace, opened like any folder; the
+					// container is where its editor goes. The container is brought
+					// up before either happens, so a definition that does not
+					// build leaves nothing half-open behind it.
+					const folder = await localRuntime().realpath(workspaceFolder);
+					const location = workspaceLocation({ kind: "local", path: folder });
+					const configs = await this.devContainerConfigsOf(location);
+					// No choice made — the sheet could not list the definitions —
+					// is the CLI's own default order, the first of them.
+					const chosen =
+						configPath === undefined
+							? configs[0]
+							: configs.find((config) => config.path === configPath);
+					if (chosen === undefined) {
+						throw workspaceFailure(
+							configPath === undefined
+								? `${folder} has no dev container definition, so there is no container to open it in.`
+								: `${configPath} is not one of the dev container definitions in ${folder}.`,
 						);
 					}
-					await runtime.ensureUp();
-					const path = await runtime.workspacePath(workspaceFolder);
-					return await this.openFolder(
-						requestedLocation({
-							kind: "container",
-							workspaceFolder,
-							...(configPath === undefined ? {} : { configPath }),
-							path,
-						}),
+					const editor: EditorAttachment = {
+						kind: "devContainer",
+						configPath: devContainerConfigPath(chosen.path),
+					};
+					const target = containerTargetOf(location, editor);
+					if (target === undefined) {
+						throw new Error("a dev container attachment named no container");
+					}
+					const up = await containerHostFor(target).ensureUp({ build: true });
+					// A Workspace this opens is made with its editor attached; one
+					// that was open already has its editor moved.
+					const opened = await this.openFolder(
+						requestedLocation({ kind: "local", path: folder }),
 						withAgent,
+						editor,
 					);
+					const workspaceId = this.openedWorkspaceId(
+						requestedLocation(location),
+					);
+					await this.attachEditor(workspaceId, editor);
+					if (up.started) {
+						this.dispatchOwn({
+							type: "editor_container_started",
+							workspaceId,
+							containerId: up.containerId,
+						});
+					}
+					return opened;
+				} catch (error: unknown) {
+					throw asIpcError(errorWire(error));
+				}
+			},
+		);
+		handle(
+			CHANNELS.reopenEditorLocally,
+			async (_event, workspaceId: string) => {
+				try {
+					await this.reopenEditorLocally(parseWorkspaceId(workspaceId));
 				} catch (error: unknown) {
 					throw asIpcError(errorWire(error));
 				}
@@ -6006,10 +6394,8 @@ export class AppController {
 						// one used to arrive as a bare path and be read by this Mac's
 						// git, which answered about a directory of the same name here
 						// or about nothing at all.
-						// Where each one's git actually runs — which for a dev
-						// container is the folder on this Mac, not the path inside it.
-						this.coordinator.model.workspaces.map((workspace) =>
-							gitPlaceOf(workspace.location),
+						this.coordinator.model.workspaces.map(
+							(workspace) => workspace.location,
 						),
 						cancel,
 					),
@@ -6024,52 +6410,6 @@ export class AppController {
 			this.pickerLookup = undefined;
 			return Promise.resolve();
 		});
-		handle(
-			CHANNELS.listPastSessions,
-			async (
-				_event,
-				workspaceId: string,
-				profileId: string,
-				scope: unknown,
-			) => {
-				try {
-					return await this.pastSessions(
-						workspaceId,
-						profileId,
-						sessionScope(scope),
-					);
-				} catch (error: unknown) {
-					throw asIpcError(errorWire(error));
-				}
-			},
-		);
-		handle(
-			CHANNELS.previewPastSession,
-			async (
-				_event,
-				workspaceId: string,
-				profileId: string,
-				session: unknown,
-				cwd: unknown,
-			) => {
-				try {
-					if (typeof session !== "string" || typeof cwd !== "string")
-						throw new Error("a preview names no session and directory");
-					const { workspace, profile } = await this.sessionsProfile(
-						workspaceId,
-						profileId,
-					);
-					return await previewPastSession(
-						runtimeFor(workspace.location),
-						profile,
-						session,
-						cwd,
-					);
-				} catch (error: unknown) {
-					throw asIpcError(errorWire(error));
-				}
-			},
-		);
 		handle(
 			CHANNELS.cloneRepository,
 			async (_event, url: string, parentDirectory: string) => {
@@ -6487,6 +6827,12 @@ export async function createAppController(
 
 	const stateStore = new JsonStateStore(
 		join(userDataPath, "devhub", "state.json"),
+		// What an older file never wrote down about a dev container, looked up
+		// before it is migrated. See `containerMigration.ts`.
+		prepareContainerMigration({
+			docker: { path: devhubProduct.dockerPath ?? "docker" },
+			stat: (path) => localRuntime().stat(path),
+		}),
 	);
 	const load = await stateStore.loadState();
 	const state = load.state;
@@ -6533,7 +6879,7 @@ export async function createAppController(
 		);
 	}
 
-	current = new AppController(
+	const created = new AppController(
 		configStore,
 		stateStore,
 		cliArgs,
@@ -6544,6 +6890,12 @@ export async function createAppController(
 		load.metadata.origin === "fresh",
 		settingsRefusal,
 	);
+	current = created;
+	// Every bring-up, whoever asked for it, tells the Workspaces attached to
+	// that container that DevHub started it. See `releaseContainer`.
+	onContainerStarted((host, containerId) => {
+		created.noteContainerStarted(host, containerId);
+	});
 	// Before the pages ask for anything: what they are told when they need
 	// settings is this same notice (`requireConfig`).
 	if (launchRefusal !== undefined) current.noteStartupFailure(launchRefusal);
@@ -6559,6 +6911,16 @@ export async function createAppController(
 	if (today.failure !== undefined) {
 		current.noteStartupFailure(
 			withDetail(errorWireAt("workspace_unavailable"), today.failure),
+		);
+	}
+	// What moving an older file forward changed without the person: one
+	// notice, every sentence in it.
+	if (load.metadata.migrationNotes.length > 0) {
+		current.noteStartupFailure(
+			withDetail(
+				errorWireAt("state_migrated"),
+				load.metadata.migrationNotes.join(" "),
+			),
 		);
 	}
 	return current;

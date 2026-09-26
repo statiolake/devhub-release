@@ -133,11 +133,11 @@ argv was given whole has no `version`; either refuses the rewind, and the
 Agent has to be stopped and started again.
 
 Every argv that picks a session is composed by one function, `withSession`
-(`resume.ts`): a resumed launch, Continue in GUI or in terminal, `/resume` and
-a rewind take out every argument already picking one (`--resume`, `-r`,
+(`resume.ts`): Continue in GUI or in terminal, `/resume` and a rewind take
+out every argument already picking one (`--resume`, `-r`,
 `--continue`, `-c`, `--resume-session-at`, `--resume-drops-turn`, Codex's
 `resume <id>` or `resume --last`) and put their own at the end. After a
-resumed launch the CLI is never started on two sessions at once, and a rewind
+continue the CLI is never started on two sessions at once, and a rewind
 to the first message really starts a new session.
 
 Everything DevHub writes goes through the FIFO and is also appended to
@@ -187,6 +187,7 @@ The GUI draws the transcript and lets you:
 
 - write messages at any time: while the Agent is busy they wait, and can be
   changed, removed or sent into the running turn (below);
+- attach images to a message by pasting or dropping them (below);
 - answer permission and question requests;
 - interrupt a turn;
 - rewind the conversation to before any of your messages (below);
@@ -197,11 +198,71 @@ The GUI draws the transcript and lets you:
 It covers what a turn does, not everything a CLI's own terminal UI has.
 
 **Everything that is drawn**: Markdown with tables and code (coloured once
-each block is complete), thinking folded, plans,
-tool calls with their input and output or diff, subagents nested under the
-call that started them, notices, turn ends with duration and cost, usage and
-rate limits in the header, and pending requests as cards with the CLI's own
-choices.
+each block is complete), thinking folded, plans, a compaction as a divider
+across the transcript (*Conversation compacted · auto · from 150,000
+tokens*; Codex's too),
+tool calls with their input and output, subagents nested under the
+call that started them, images, notices, a turn that was interrupted or failed (with
+the CLI's reason), how full the context is under the composer, and pending
+requests as cards with the CLI's own choices. A turn that completed draws no
+divider, and no durations, token counts or cost are drawn anywhere: the rate
+limits are the Sidebar's (below).
+
+**A tool call's title** is the tool and what the call does: the argument
+that says it for a tool DevHub knows (`Bash: npm test`, `SendMessage:
+researcher — status`, `TaskUpdate: 3 → completed`, `ToolSearch: …`), an MCP
+tool by its server and tool (`claude-in-chrome · computer: screenshot`), and
+any other tool by its most telling argument (a description, command, path,
+URL, query, action or name; else its first argument in words), so calls to
+tools DevHub has never heard of still read as what they did.
+
+**A plan** is a checklist, each step with a box that is empty, half filled
+while the step is under way, or ticked once done: Codex's plan updates, and
+the list a Claude TodoWrite call sets (whose title says how far it has come,
+*TodoWrite: 2 of 5 done*). The latest plan is drawn unfolded under its call;
+an earlier TodoWrite keeps its checklist folded in its call. The step under
+way is also what the Agent's row says it is doing when no call runs.
+
+**What a tool call gave back** is drawn part by part, in the order the tool
+gave it:
+
+- An edit (Claude's Edit, MultiEdit and Write; Codex's file changes) is a
+  diff: the CLI's own patch with its line numbers when it gives one, else the
+  text the call's input says it replaced. An edit that failed shows the
+  CLI's words instead.
+- A command shows its output, and apart from it what it printed on stderr
+  (Claude keeps the two apart), *Interrupted* when it was stopped, and its
+  exit code when the CLI says it (a failed Claude command's *Exit code N*;
+  a command that succeeded shows none, since Claude does not report 0).
+- Output too large for the conversation, which Claude saved to a file and
+  gave the model only the start of, says so with the file's path and shows
+  the start it kept.
+- A tool the result made available (a tool search's find) is named.
+- An image a tool gave back (a screenshot, a picture it read, an MCP tool's
+  image) is a thumbnail under the call, not folded into it, since the picture
+  is often the result; clicking one shows it whole. An image the page cannot
+  open (a file on the Agent's machine, as Codex's image view names it) is
+  named where it would be.
+- A Claude command run outside the sandbox (its Bash call's
+  `dangerouslyDisableSandbox`) has a faint warm line at the left of its row
+  and a small *unsandboxed* beside its title, which says *Ran outside the
+  sandbox* on hover. It is an everyday thing, so it is only a hint, in the
+  waiting colour of either theme. Codex sandboxes a turn by its permission
+  mode, not a call, so its calls carry no mark.
+- A block of a tool result DevHub does not know is a warning notice, like any
+  unknown event, never dropped in silence.
+
+An image in a message of yours is drawn under its words the same way.
+
+**Commands the CLI ran itself** — a slash command such as `/model sonnet`,
+or a shell-mode `! ls` — are one quiet line each, the command as typed with
+what it printed under it (in red when it printed an error), not a message
+bubble. Claude records them as tagged text (`<command-name>`,
+`<command-args>`, `<local-command-stdout>` and `-stderr`, `<bash-input>`,
+`<bash-stdout>` and `-stderr`); the caveat it writes before them
+(`<local-command-caveat>`) is for the model and is not drawn. Output that no
+recorded command names is drawn as *Command output*. A slash command sent
+from the composer that the CLI echoes in this form is taken as sent then.
 
 **Reading and copying.** The transcript is text: you can drag-select any of
 it — answers, code, tool output, a subagent's work — and copy it with Cmd+C.
@@ -217,8 +278,9 @@ known yet*; an effort nothing has chosen reads *Default*, the CLI's own
 effort when the thread opens, and a model you pick here shows that model's
 default effort until you choose one.
 
-**Context.** The header's usage line starts with how full the context window
-is, *Context 45% (90k of 200k)*, with a thin meter. Claude's figure is the
+**Context.** Under the message box, a quiet line says how full the context
+window is, *Context 45% · 90k of 200k*, with a thin meter that turns orange
+from 80% and red from 95% (the rule every usage meter keeps). Claude's figure is the
 latest top-level message's tokens (input, cache and output), known as soon as
 that message arrives, against the context window the turn's `result` reports
 for the model; before the first turn ends it reads only the tokens. Codex's is
@@ -227,7 +289,30 @@ for the model; before the first turn ends it reads only the tokens. Codex's is
 **Subagents.** A subagent is a card under the call that started it, with its
 work inside. A Codex subagent is running while its thread has a turn running
 and finished when that turn ends, whether or not app-server also sends a
-`subAgentActivity` item about it. Its work is drawn in one place at a time:
+`subAgentActivity` item about it. A Claude subagent is running from its call
+until its end is told: its call's result, for one run in the foreground; a
+task notification, for one started in the background (whose call's result
+only says it launched) — a `task_notification` event in stream-json, or a
+`<task-notification>` message in the session file, matched by the call's id
+or else the task's. A subagent runs only inside the CLI process that started
+it: one read back from a session file, or left running when the CLI is
+started again (rewind, `/resume`), is *Unknown* unless its end was recorded.
+A Claude teammate (an agent team's member, whose Agent call's result says
+`teammate_spawned`) runs beside the conversation rather than inside the call:
+it is *Running* from its spawn, *Idle* when it says it is waiting between
+tasks, *Failed* when its idle notice names a failure, and *Done* once its
+shutdown is approved. Its protocol messages set that and are not drawn; what
+it says in words is a quiet line, *From researcher: …*. Read back from a
+session file, or once the CLI is started again, a teammate nothing more was
+recorded about is *Unknown*.
+A notification that names only its task is matched through the call that
+task belongs to: the one `task_started` tied it to, or, read back from a
+session file, the call whose result named that task (a background agent's
+id, a background command's `backgroundTaskId`).
+Any other background task a call started (a command run in the background)
+follows the same news, told as one quiet line on that call (*In the
+background: Done — its summary*); only a notification no drawn call started
+is a notice. Its work is drawn in one place at a time:
 
 - When the pane is wide (1040 px or more), a running subagent moves to a
   column on the right, subagents stacked one above another, and goes back to
@@ -252,8 +337,17 @@ and finished when that turn ends, whether or not app-server also sends a
 - Hook events. `--include-hook-events` is not passed, and hook events that
   arrive anyway are known and not shown.
 - `tool_progress` and `prompt_suggestion`.
+- Of the CLI's other system events, each is drawn as what it says or left
+  out by a rule, never as an event DevHub does not know: `away_summary` is an
+  information notice (*While you were away: …*); `informational` a notice at
+  its own level; `model_refusal_no_fallback` an error notice with the API's
+  reason; `local_command` the command it ran and what it printed, as a
+  command line (above); `stop_hook_summary` a warning only when a hook
+  failed. `turn_duration` (the transcript draws no durations),
+  `bridge_status` (a remote control of the session, not the conversation),
+  `thinking_tokens` and `background_tasks_changed` are not drawn.
 - Thinking the API withholds (it sends the block without its text), redacted
-  thinking, citation deltas, and images inside messages.
+  thinking, and citation deltas.
 
 **Codex: what does not come across**
 
@@ -275,7 +369,15 @@ and finished when that turn ends, whether or not app-server also sends a
 
 **Both CLIs**
 
-- No images can be sent yet.
+- **Images** go with a message: paste one (a screenshot) into the message
+  box or drop image files on it. Each is a thumbnail over the field with its
+  own remove button, and a message can be images alone. PNG, JPEG, GIF and
+  WebP are taken; any other file is refused with a message naming it, not
+  dropped. Claude is sent them as image blocks before the words of its
+  stream-json user message; Codex as `image` inputs holding data URLs (the
+  file is on this Mac, which need not be the Agent's machine). A message that
+  waits keeps its images through an edit of its words, and a rewind puts a
+  message's images back with its words.
 - An event DevHub has never heard of is not dropped. It appears in the
   transcript as a warning notice with the event folded under it, and the
   conversation goes on.
@@ -286,14 +388,21 @@ and finished when that turn ends, whether or not app-server also sends a
 
 ## Messages that wait, and sending one into a turn
 
-A message you send while the Agent is idle is written to the CLI at once. One
-you send while it is busy (a turn running, a request waiting, the CLI still
+A message you send while the Agent is idle is written to the CLI at once, and
+its bubble is at the end of the conversation at once too, quieter (*sending*)
+until the CLI takes it: Claude's echo of the message (`--replay-user-messages`)
+or Codex's `userMessage` item puts the message itself in the same place. A
+message the CLI refused (Codex's `turn/start` or `turn/steer` failing) stops
+sending, and the refusal is a notice. Which messages are sending is read from
+what was written (`in.log`), so after a restart a message written and not yet
+taken is sending again. One you send while it is busy (a turn running, a request waiting, the CLI still
 connecting or being started again by a rewind) waits instead. Waiting messages
 are listed over the composer, oldest first. The Agent has not seen them yet,
 so each one can be:
 
 - **edited** in place (Enter saves, Esc gives up), the caret at the end of
-  its words. While the editor is open the message is not sent, and neither is
+  its words, in a field that grows with its text from three lines up to the
+  composer's own limit. While the editor is open the message is not sent, and neither is
   anything behind it: when a turn ends meanwhile, the next turn waits. Saving
   sends the new words in their turn; giving up sends the old ones. Closing
   the pane or the page with the editor open gives the edit up;
@@ -382,6 +491,11 @@ has none.
 
 ## Not signed in, and Continue in terminal
 
+A usage limit does not stop the conversation: the CLI says so in the turn
+(its message, and a notice), and the next message is written as the CLI's own
+prompt would take it. A `rate_limit_event` that names no limiting window
+(its `rateLimitType` is optional) changes no window's readout.
+
 When the CLI is not signed in, the conversation stops and the Agent's pane
 says so:
 
@@ -396,8 +510,7 @@ then start a new GUI Agent. DevHub never signs in on your behalf.
 
 - It is a small floating button at the right of the conversation's column,
   just above the composer (left of the subagent column when one is open),
-  translucent until it is pointed at or focused (the same rule as
-  the Agent shortcuts). It is also on the failure over the pane when the
+  translucent until it is pointed at or focused. It is also on the failure over the pane when the
   conversation broke (the host was lost, a protocol mismatch, or the CLI
   refused to start).
 - It starts a terminal Agent from the same profile, resuming the same
@@ -407,39 +520,101 @@ then start a new GUI Agent. DevHub never signs in on your behalf.
   the new Agent fails to launch, the GUI Agent keeps running.
 
 **Continue in GUI** is the mirror, for a terminal Claude or Codex Agent: a
-floating button in the top right corner of its pane (the bottom right is the
-shortcuts'). It starts a GUI Agent from the same profile resuming the
+floating button in the top right corner of its pane (the bottom right is
+where the pane says what became of a message DevHub queued for the Agent,
+from an Issue assignment or the Agent actions sheet). It starts a GUI Agent from the same profile resuming the
 terminal's session, selects it, and stops the terminal Agent once the GUI one
 is running and written down; a launch that fails leaves the terminal running.
-Which session the terminal is in is found this way:
+Which session the terminal is in is found from the Agent's own processes:
+the one tmux runs in its pane (`#{pane_pid}`, read with the Agent id the
+session carries) and every one under it, read on the Workspace's machine with
+`ps` (or `/proc` where there is no `ps`). Another terminal of the same CLI in
+the same Workspace is never taken for it.
 
-- **Claude**: a terminal Claude Agent is started with a `SessionStart` hook,
-  given through `--settings` (added to your settings, not in place of them),
-  which copies what Claude hands the hook into the Agent's own directory
-  (`~/.devhub/agents-<tag>/<agent id>/claude-session`). It fires on start,
-  on `--resume`, on `/clear` and on `/resume` inside the terminal, so it names
-  the session on screen, and it prints nothing. A terminal Agent started
-  before this existed, or one whose hooks are turned off (`disableAllHooks`,
-  a managed policy), has no record and is refused with the reason; New Agent
-  › Resume a Claude session… still works.
-- **Codex** has no such hook, so it is the newest thread of Codex's terminal
-  mode (`thread/list`, source `cli`) in the Workspace's directory. That is the
-  Agent's only while it is the one Codex terminal there: with another Codex
-  terminal Agent in the same Workspace it is refused, naming the other.
-  Codex run by hand in a terminal of its own in the same directory is not
-  something DevHub can see, and would be taken for it.
+- **Claude** keeps a record of each process it runs as,
+  `<config>/sessions/<pid>.json` (`~/.claude`, or `$CLAUDE_CONFIG_DIR`),
+  whose `sessionId` is the session on screen: Claude 2.1.282 writes it at
+  start, rewrites it whenever the session changes inside the terminal
+  (`/clear`, `/resume`), and removes it on exit. The outermost Claude under the pane is the Agent's (a
+  Claude it runs is under it). As a second source, a terminal Claude Agent is
+  started with a `SessionStart` hook, given through `--settings` (added to
+  your settings, not in place of them), which copies what Claude hands the
+  hook into the Agent's own directory
+  (`~/.devhub/agents-<tag>/<agent id>/claude-session`); it fires on start,
+  on `--resume`, on `/clear` and on `/resume`, and prints nothing. The
+  process's record is used when there is one, the hook's when there is not.
+  Both there and naming different sessions is refused, naming both; neither
+  there (a Claude that keeps no such record, and hooks turned off or an Agent
+  started before DevHub gave it the hook) is refused, saying where DevHub
+  looked.
+- **Codex** has neither, so it is the rollout the Agent's Codex holds open
+  (`/proc/<pid>/fd`, or `lsof`): the file of the thread it is writing,
+  `rollout-<time>-<thread id>.jsonl`, whose first line says what started the
+  thread. Only its terminal mode's (`source` `cli`) counts, not a subagent's.
+  Codex keeps a thread it has left open too, so when it holds several, the
+  one written last is taken: a thread switched to with `/new` or `/resume`
+  counts from its first turn. A Codex that holds none (no turn yet) is
+  refused.
+
+Not adopted, and why: `claude --session-id <uuid>` names the session at
+start only and not after `/clear` or `/resume`, which the process's record
+follows anyway; no variable in the TUI's own environment names it (Codex
+sets `CODEX_THREAD_ID` for the commands it runs, and the environment another
+process can read, as `ps -E` shows it, is the one the TUI started with, which
+cannot follow `/clear`); the newest session file of the directory, or
+Codex's newest `cli` thread in it, belongs to whichever terminal wrote last,
+not to this Agent.
 
 ## Resuming an earlier session
 
-New Agent offers **Resume a Claude session…** and **Resume a Codex
-session…** under the profiles, one row per Claude or Codex profile. Taking one
-asks a second question: which of this Workspace's earlier sessions of that
-profile, newest first, with its title (or its first message) and when it last
-changed. The row launches as the profile's presentation says, and ⌥ turns it
-the other way, as on a profile's own row — so the same list resumes a session
-in a GUI Agent or in a terminal Agent.
+An earlier session is taken up in two ways: **Continue in terminal** and
+**Continue in GUI** (above) start a new Agent on the session the first one is
+in, and **`/resume`** inside a GUI Agent (below) has that Agent go on with
+another session. New Agent starts afresh only.
 
-The list is the CLI's own, read on the Workspace's machine:
+A launch that resumes is an ordinary launch whose arguments end with the
+terminal mode's resume: `--resume <session id>` or `resume <thread id>`. They
+are part of the Agent's recorded profile, so a restart of DevHub knows what
+it resumed.
+
+- **Claude GUI** runs `claude --resume <id> -p …` in stream-json. stream-json
+  prints nothing of the past, so DevHub reads the session's file at launch
+  and writes its conversation at the head of the journal, before the CLI
+  starts, as `devhub_history` lines: the chain of messages from the last one
+  back to the first (a rewound branch and a subagent's lines are not part of
+  it; across a compaction the earlier messages are). A record's parent is the
+  last line above it with that uuid: Claude writes some records twice under
+  one uuid, and a parent always comes before its child. The adapter draws them as
+  the entries a live turn makes, without a turn running. The task
+  notifications Claude recorded (as user messages or queued commands) come
+  along, and end the tasks they name; they are nobody's words and draw no
+  message. So does the rest of what a live conversation would have shown:
+  the system events on the chain (the compaction, a command the CLI ran, an
+  away summary; the adapter draws or leaves out each by the same rule as
+  live), a message you queued while a turn ran, and a file you attached or
+  that changed outside the conversation, as a notice. The other attachments
+  are the CLI's notes to the model (reminders, listings, the environment),
+  which nothing live shows either.
+- **Codex GUI** has no argument for it: DevHub takes `resume <id>` off the
+  argv and sends `thread/resume` instead of `thread/start`. Its answer carries
+  the thread's turns, which are drawn as the conversation.
+
+A session that is not there (Claude's file is missing) refuses the launch
+with the path. Otherwise DevHub never refuses a Claude session the CLI can
+resume on account of reading its history: the CLI resumes it and has all of
+it, whatever DevHub makes of the file. A parent record written only after
+its child is followed all the same (the CLI finds records by uuid); a chain
+that loops back is drawn as far as the loop, with a warning at its head;
+a file over 32 MiB is resumed with a warning that its past is not drawn.
+Nothing public asks the CLI for a session's past messages over stream-json:
+`claude --help` has no such option (`--replay-user-messages` echoes only what
+is written to stdin), and the Agent SDK's `getSessionMessages()` /
+`get_session_messages()` are the SDK's own functions reading the session
+files on disk, not a control request. So DevHub reads the file too, on the
+Workspace's machine, where the CLI runs.
+
+`/resume`'s sheet lists the CLI's own sessions, read on the Workspace's
+machine:
 
 - **Codex**: `thread/list` on a short-lived `codex app-server`, filtered to
   the Workspace's directory (`cwd`), sorted by `updated_at`.
@@ -449,26 +624,7 @@ The list is the CLI's own, read on the Workspace's machine:
   machine's). DevHub reads the newest 50 files there and never writes to
   them. A title is Claude's own `ai-title` when there is one.
 
-A resumed Agent is an ordinary launch whose arguments end with the terminal
-mode's resume: `--resume <session id>` or `resume <thread id>`, the same ones
-Continue in terminal uses. They are part of the Agent's recorded profile, so
-a restart of DevHub knows what it resumed.
-
-- **Claude GUI** runs `claude --resume <id> -p …` in stream-json. stream-json
-  prints nothing of the past, so DevHub reads the session's file at launch
-  and writes its conversation at the head of the journal, before the CLI
-  starts, as `devhub_history` lines: the chain of messages from the last one
-  back to the first (a rewound branch and a subagent's lines are not part of
-  it; across a compaction the earlier messages are). The adapter draws them as
-  the entries a live turn makes, without a turn running.
-- **Codex GUI** has no argument for it: DevHub takes `resume <id>` off the
-  argv and sends `thread/resume` instead of `thread/start`. Its answer carries
-  the thread's turns, which are drawn as the conversation.
-
-A session that is not there (Claude's file is missing) refuses the launch
-with the path, and a listing that fails says why in the sheet instead of
-showing an empty list.
-
+A listing that fails says why in the sheet instead of showing an empty list.
 The sheet lists **This project** first; **All projects** lists every
 directory's sessions, as the CLIs' own pickers do: every
 `<config>/projects/*` directory for Claude (newest 50 files across them, by
@@ -482,7 +638,7 @@ or Codex's rollout, found by its thread id under `$CODEX_HOME/sessions`),
 read when the pointer or the arrows rest on the row, and kept while the sheet
 stands. Only the person's words and the answers are shown, not tools.
 
-**`/resume` inside a GUI Agent** opens the same sheet for the Agent's
+**`/resume` inside a GUI Agent** opens that sheet for the Agent's
 Workspace, and the chosen session is carried on by this Agent, in place of
 the one it is in (which is left as it is, and can be resumed again). Typed out
 whole and sent, or picked from the completions, it is DevHub's command and
@@ -547,47 +703,35 @@ and changes it for this session.
   - Turns, approvals, subagents and everything else are tested only against
     fixtures written by hand from the vendored 0.156.1 protocol types. Expect a
     protocol-mismatch notice where the real CLI differs.
-- **Dev Container Agents** have been checked with a packaged DevHub
-  (the 037e351 nightly), a `mcr.microsoft.com/devcontainers/base:ubuntu`
-  container and the fake agent. Checked for a Claude and a Codex fixture:
-  - the host runs in the container under DevHub's own tmux, and main follows
-    its journal through `docker exec -i`;
-  - the handshake reaches ready;
-  - a turn with its permission cards is answered;
-  - the conversation comes back unchanged after a DevHub restart, with nothing
-    sent again;
-  - Stop removes the host directory in the container.
-
-  The profile's command is looked up on the Workspace's own machine
-  (`Runtime.resolveProgram`, `command -v` there). This was checked with the
-  2fbeb2c nightly and a command that exists only in the container
-  (`/workspaces/ws/fake-agent.sh`). A command that is missing in the container
-  fails only that launch, with "The agent could not start from this profile."
-  and where it looked; the Workspace and its other Agents stay usable. (The
-  first check, on 037e351, predated this and needed a path that existed on
-  both sides.)
-
-  A source run cannot start an Agent in a container at all. It has no commit,
-  so it can install nothing there, tmux included.
+- **Dev Containers** do not run Agents. A Workspace whose editor is attached
+  to a dev container runs its Agents, TUI and GUI, on its own machine — this
+  Mac, or the SSH host its folder is on — exactly as it would with the editor
+  on that machine. See [Dev Container development](remote-containers.md).
 - **SSH Agents** have not been checked on a real remote host.
 
 ## Usage limits in the Sidebar
 
 The foot of the Sidebar says how much of Claude's and Codex's rate limits is
-used (`Claude 42% · Codex 17%`): for each CLI, its window nearest the limit,
-the one that stops it first. The tooltip lists every window each CLI reports —
-Claude's five-hour and seven-day (`unifiedWindows` of its `rate_limit_event`),
-Codex's `primary` and `secondary`, named by their length (`5-hour`, `7-day`) —
-with how much is used and when it resets. DevHub does not ask the accounts:
+used: one slim row per CLI — its name, a bar, the percentage — for its window
+nearest the limit, the one that stops it first. The bar is quiet grey until
+80%, orange to 95%, red beyond. On the collapsed rail the words go and the
+bars stay. The tooltip draws every window each CLI reports — Claude's
+five-hour and seven-day (`unifiedWindows` of its `rate_limit_event`), Codex's
+`primary` and `secondary`, named by their length (`5-hour`, `7-day`) — as a
+labelled bar with the percentage and its reset (*Resets in 2h 10m · 16:40*,
+the weekday when not today), worked out by the tooltip as it opens. A reading
+whose reset has passed is history: faded, and said to be (*nothing reported
+since*); the Sidebar's row shows the window nearest its limit among readings
+still current, and a CLI whose readings are all history faded. DevHub does not ask the accounts:
 the numbers are what running GUI Agents last reported — Claude's
 `rate_limit_event`, Codex's `account/rateLimits/updated` — kept per window of
 each CLI in main, the newer of two readings of a window being the one with the
 later reset (or, for the same reset, more used), since journals replay in no
 particular order at startup. A report that leaves a window out (Codex's sparse
 updates) keeps that window as last seen. A CLI no GUI Agent has reported for
-says so in the tooltip rather than showing zero, and while neither has
-reported nothing is drawn. The conversation header reads the same way: the
-session's window nearest its limit on the line, every window on hover.
+says so in the tooltip (*Not reported yet*) rather than showing zero, and
+while neither has reported nothing is drawn. The conversation itself shows no
+rate limits.
 
 ## Known limits
 
@@ -618,9 +762,11 @@ session's window nearest its limit on the line, every window on hover.
 - **Resuming a Claude session reads its file's format**, which Claude does not
   document: the directory naming, the record fields, `parentUuid` chains.
   A very long directory name, which Claude shortens with a hash, is not
-  found; a session file over 32 MiB is refused rather than read in part.
-  Past turns show no usage (neither CLI hands it back), and a Claude history
-  has no turn endings between its messages.
+  found; a session file over 32 MiB is resumed without its past drawn rather
+  than read in part.
+  Past turns show no context figure until the next turn reports one (neither
+  CLI hands it back), and a Claude history has no turn endings between its
+  messages.
 
 ## Troubleshooting
 
@@ -663,6 +809,12 @@ read on 2026-09-25:
 - Claude Code 2.1.282's own `--help` text for `--resume-session-at` and
   `--resume-drops-turn`, and its stream-json input schema (`priority`:
   `now`, `next`, `later`; `next` when absent), read from the installed CLI
+- A terminal session's own record, observed on 2026-09-26 with a scratch
+  config directory and no prompt sent: Claude Code 2.1.282 run in tmux wrote
+  `<config>/sessions/<pid>.json` (`pid`, `sessionId`, `cwd`, …) at start,
+  rewrote its `sessionId` on `/clear`, and removed it on exit; `--session-id`
+  was reflected in it. Codex 0.154.0's TUI, run as `codex resume <id>`, held
+  the thread's rollout open (`lsof`) and still held it after `/new`
 - Codex's terminal UI, `codex-rs/tui/src/app_server_session.rs`
   (`thread_blocks_direct_input`, `canAcceptDirectInput`) at `rust-v0.156.1`
 - Claude Agent SDK TypeScript reference, `resumeSessionAt`,

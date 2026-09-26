@@ -20,6 +20,7 @@
  */
 
 import {
+	type ImageRef,
 	type JsonValue,
 	type Question,
 	type RateLimit,
@@ -93,6 +94,8 @@ export type ClaudeLine =
 			readonly parent: string | null;
 			readonly uuid: string | undefined;
 			readonly content: readonly UserBlock[];
+			/** The tool's own account of the result a tool_result block carries. */
+			readonly toolResult: ToolUseResult;
 	  }
 	| {
 			readonly type: "result";
@@ -120,10 +123,19 @@ export type ClaudeLine =
 			readonly preTokens: number | undefined;
 	  }
 	| { readonly type: "status"; readonly permissionMode: string | undefined }
+	/** Something the CLI says to the person in so many words: a recap, a warning, a refusal. */
+	| {
+			readonly type: "said";
+			readonly level: "info" | "warning" | "error";
+			readonly text: string;
+	  }
+	/** A command the CLI ran itself, or what it printed, as a system event. */
+	| { readonly type: "local_command"; readonly blocks: readonly UserBlock[] }
 	| { readonly type: "permission_denied"; readonly raw: JsonObject }
 	| {
 			readonly type: "task";
 			readonly subtype: string;
+			readonly taskId: string | undefined;
 			readonly toolUseId: string | undefined;
 			readonly status: string | undefined;
 			readonly text: string | undefined;
@@ -209,13 +221,100 @@ export type ContentBlock =
 			readonly raw: JsonObject;
 	  };
 
+/**
+ * What a tool says of its own result (`tool_use_result`), beside the blocks
+ * the model reads: an object for most tools, the error's words for a call
+ * that failed, the content blocks again for an MCP tool. Only an object says
+ * more than the blocks do, so the others read as `NO_TOOL_RESULT`.
+ */
+export interface ToolUseResult {
+	/**
+	 * The task the call started in the background (`status`
+	 * "async_launched"): its result says only that it began, and its end
+	 * arrives later as a task notification.
+	 */
+	readonly launchedTask: string | undefined;
+	/**
+	 * The teammate the call spawned (`status` "teammate_spawned"), by the
+	 * name its messages come from. It runs on beside the conversation.
+	 */
+	readonly teammate: string | undefined;
+	/** A command's streams, apart (Bash). */
+	readonly stdout: string | undefined;
+	readonly stderr: string | undefined;
+	readonly interrupted: boolean;
+	/**
+	 * The task a command run in the background is (`backgroundTaskId`), whose
+	 * end a task notification tells by that id.
+	 */
+	readonly backgroundTask: string | undefined;
+	/** The edit a file tool made (Edit, MultiEdit, Write), as unified-diff hunks. */
+	readonly patch: { readonly path: string; readonly hunks: string } | undefined;
+	/** Where the CLI saved output too large for the conversation. */
+	readonly persistedPath: string | undefined;
+}
+
+export const NO_TOOL_RESULT: ToolUseResult = {
+	launchedTask: undefined,
+	teammate: undefined,
+	stdout: undefined,
+	stderr: undefined,
+	interrupted: false,
+	backgroundTask: undefined,
+	patch: undefined,
+	persistedPath: undefined,
+};
+
+/** A block of a tool result's content. */
+export type ResultPart =
+	| { readonly kind: "text"; readonly text: string }
+	| { readonly kind: "image"; readonly image: ImageRef }
+	/** A tool the result made available to the model (a tool search's find). */
+	| { readonly kind: "reference"; readonly name: string }
+	| {
+			readonly kind: "unknown";
+			readonly key: string;
+			readonly raw: JsonObject;
+	  };
+
 export type UserBlock =
 	| { readonly kind: "text"; readonly text: string }
+	/** A command the CLI ran itself: `/model sonnet`, `! ls`. */
+	| { readonly kind: "command"; readonly line: string }
+	/**
+	 * A teammate's message to the conversation, by its name. `signal` is its
+	 * team protocol's word (`idle_notification`, `shutdown_approved`, …) when
+	 * the message is one, with the failure an idle notification names.
+	 */
+	| {
+			readonly kind: "teammate_message";
+			readonly from: string;
+			readonly text: string;
+			readonly signal:
+				| { readonly type: string; readonly failure: string | undefined }
+				| undefined;
+	  }
+	/** What such a command printed. */
+	| {
+			readonly kind: "command_output";
+			readonly output: string;
+			readonly failed: boolean;
+	  }
+	/** An image the person put in the message. */
+	| { readonly kind: "image"; readonly image: ImageRef }
+	| {
+			readonly kind: "task_notification";
+			readonly taskId: string | undefined;
+			readonly toolUseId: string | undefined;
+			readonly status: string | undefined;
+			readonly summary: string | undefined;
+			readonly raw: JsonObject;
+	  }
 	| {
 			readonly kind: "tool_result";
 			readonly toolUseId: string;
 			readonly isError: boolean;
-			readonly text: string;
+			readonly parts: readonly ResultPart[];
 	  }
 	| { readonly kind: "unused" }
 	| {
@@ -229,6 +328,7 @@ export type SentLine =
 	| {
 			readonly type: "user";
 			readonly text: string;
+			readonly images: readonly ImageRef[];
 			readonly origin: "person" | "injection";
 	  }
 	| {
@@ -394,8 +494,48 @@ function decodeHistory(raw: JsonObject, f: Fields): ClaudeLine {
 			return { type: "history", message: decodeAssistant(record, f) };
 		case "user":
 			return { type: "history", message: decodeUser(record, f) };
+		// A system event the session file kept, in the shape stream-json prints it.
+		case "system":
+			return decodeSystem(record, f);
+		case "attachment":
+			return decodeAttachment(
+				f.object(record.attachment, "devhub_history.record.attachment"),
+				f,
+			);
 		default:
-			return f.fail("devhub_history.record.type", "assistant or user");
+			return f.fail(
+				"devhub_history.record.type",
+				"assistant, user, system or attachment",
+			);
+	}
+}
+
+/**
+ * Something the CLI attached to the conversation that a session file keeps
+ * and stream-json does not print: a file the person attached, and a file
+ * changed outside the conversation. `resume.ts` passes only these.
+ */
+function decodeAttachment(attachment: JsonObject, f: Fields): ClaudeLine {
+	const at = "devhub_history.record.attachment";
+	const type = f.string(attachment.type, `${at}.type`);
+	switch (type) {
+		case "file":
+			return {
+				type: "said",
+				level: "info",
+				text: `Attached ${
+					f.optionalString(attachment.displayPath, `${at}.displayPath`) ??
+					f.string(attachment.filename, `${at}.filename`)
+				}`,
+			};
+		case "edited_text_file":
+			return {
+				type: "said",
+				level: "info",
+				text: `Changed outside the conversation: ${f.string(attachment.filename, `${at}.filename`)}`,
+			};
+		default:
+			return f.fail(`${at}.type`, "file or edited_text_file");
 	}
 }
 
@@ -654,6 +794,49 @@ function decodeSystem(raw: JsonObject, f: Fields): ClaudeLine {
 			};
 		case "permission_denied":
 			return { type: "permission_denied", raw };
+		case "away_summary":
+			return {
+				type: "said",
+				level: "info",
+				text: `While you were away: ${f.string(raw.content, `${at}.content`)}`,
+			};
+		case "informational":
+			return {
+				type: "said",
+				level: noticeLevel(raw.level, `${at}.level`, f),
+				text: f.string(raw.content, `${at}.content`),
+			};
+		case "model_refusal_no_fallback": {
+			const why = f.optionalString(
+				raw.apiRefusalExplanation,
+				`${at}.apiRefusalExplanation`,
+			);
+			return {
+				type: "said",
+				level: "error",
+				text: `${f.string(raw.content, `${at}.content`)}${why === undefined ? "" : ` (${why})`}`,
+			};
+		}
+		case "local_command": {
+			const content = f.string(raw.content, `${at}.content`);
+			return { type: "local_command", blocks: textBlock(content) };
+		}
+		// A stop hook's round, drawn only when a hook failed: hooks are the
+		// owner's configuration (below), and one that ran well says nothing.
+		case "stop_hook_summary": {
+			const errors = (
+				raw.hookErrors === undefined
+					? []
+					: f.array(raw.hookErrors, `${at}.hookErrors`)
+			).map((each, index) => f.string(each, `${at}.hookErrors[${index}]`));
+			return errors.length === 0
+				? { type: "unused" }
+				: {
+						type: "said",
+						level: "warning",
+						text: `A stop hook failed: ${errors.join("; ")}`,
+					};
+		}
 		case "task_started":
 		case "task_progress":
 		case "task_updated":
@@ -661,6 +844,7 @@ function decodeSystem(raw: JsonObject, f: Fields): ClaudeLine {
 			return {
 				type: "task",
 				subtype,
+				taskId: f.optionalString(raw.task_id, `${at}.task_id`),
 				toolUseId: f.optionalString(raw.tool_use_id, `${at}.tool_use_id`),
 				status: f.optionalString(raw.status, `${at}.status`),
 				text:
@@ -675,9 +859,15 @@ function decodeSystem(raw: JsonObject, f: Fields): ClaudeLine {
 		//   configuration, not the conversation;
 		// - thinking_tokens: an estimate of the thinking while it streams;
 		// - background_tasks_changed: the set of background tasks as a whole,
-		//   whose each task's lifecycle arrives as task_*.
+		//   whose each task's lifecycle arrives as task_*;
+		// - turn_duration: how long a turn took, which the transcript does not
+		//   draw (a turn that completed draws nothing);
+		// - bridge_status: the CLI's link to a remote control of the session,
+		//   which is not the conversation and which DevHub does not offer.
 		case "thinking_tokens":
 		case "background_tasks_changed":
+		case "turn_duration":
+		case "bridge_status":
 		case "hook_started":
 		case "hook_progress":
 		case "hook_response":
@@ -685,6 +875,16 @@ function decodeSystem(raw: JsonObject, f: Fields): ClaudeLine {
 		default:
 			return { type: "unknown", key: `system/${subtype}`, raw };
 	}
+}
+
+/** A system event's `level`, as a notice's: anything but a warning or an error is information. */
+function noticeLevel(
+	value: JsonValue | undefined,
+	at: string,
+	f: Fields,
+): "info" | "warning" | "error" {
+	const level = f.optionalString(value, at);
+	return level === "warning" || level === "error" ? level : "info";
 }
 
 function decodeStreamEvent(event: JsonObject, f: Fields): StreamEvent {
@@ -853,26 +1053,243 @@ function decodeUser(
 		type: "user",
 		parent: f.parent(raw, "user"),
 		uuid: f.optionalString(raw.uuid, "user.uuid"),
-		content:
-			typeof content === "string"
-				? [{ kind: "text", text: content }]
-				: f
-						.array(content, "user.message.content")
-						.map((block, index) =>
-							decodeUserBlock(
-								f.object(block, `user.message.content[${index}]`),
-								`user.message.content[${index}]`,
-								f,
-							),
+		content: (typeof content === "string"
+			? [textBlock(content)]
+			: f
+					.array(content, "user.message.content")
+					.map((block, index) =>
+						decodeUserBlock(
+							f.object(block, `user.message.content[${index}]`),
+							`user.message.content[${index}]`,
+							f,
 						),
+					)
+		).flat(),
+		toolResult: decodeToolUseResult(raw.tool_use_result, f),
 	};
 }
 
-function decodeUserBlock(block: JsonObject, at: string, f: Fields): UserBlock {
+function decodeToolUseResult(
+	value: JsonValue | undefined,
+	f: Fields,
+): ToolUseResult {
+	// A string is the words of a call that failed, and an array an MCP
+	// tool's content blocks again: both are what the tool_result block
+	// already carries, and neither starts a task.
+	if (
+		value === undefined ||
+		value === null ||
+		typeof value === "string" ||
+		Array.isArray(value)
+	)
+		return NO_TOOL_RESULT;
+	const at = "user.tool_use_result";
+	const result = f.object(value, at);
+	const text = (key: string) => f.optionalString(result[key], `${at}.${key}`);
+	const path = text("filePath");
+	const hunks =
+		result.structuredPatch === undefined || result.structuredPatch === null
+			? []
+			: f
+					.array(result.structuredPatch, `${at}.structuredPatch`)
+					.map((each, index) =>
+						unifiedHunk(
+							f.object(each, `${at}.structuredPatch[${index}]`),
+							`${at}.structuredPatch[${index}]`,
+							f,
+						),
+					);
+	return {
+		launchedTask:
+			result.status === "async_launched"
+				? f.string(result.agentId, `${at}.agentId`)
+				: undefined,
+		teammate:
+			result.status === "teammate_spawned"
+				? f.string(result.name, `${at}.name`)
+				: undefined,
+		stdout: text("stdout"),
+		stderr: text("stderr"),
+		interrupted:
+			result.interrupted === undefined
+				? false
+				: f.boolean(result.interrupted, `${at}.interrupted`),
+		backgroundTask: text("backgroundTaskId"),
+		patch:
+			path === undefined || hunks.length === 0
+				? undefined
+				: { path, hunks: hunks.join("\n") },
+		persistedPath: text("persistedOutputPath"),
+	};
+}
+
+/** One hunk of a `structuredPatch`, as a unified diff writes it. */
+function unifiedHunk(hunk: JsonObject, at: string, f: Fields): string {
+	const n = (key: string) => f.number(hunk[key], `${at}.${key}`);
+	const lines = f
+		.array(hunk.lines, `${at}.lines`)
+		.map((line, index) => f.string(line, `${at}.lines[${index}]`));
+	return [
+		`@@ -${n("oldStart")},${n("oldLines")} +${n("newStart")},${n("newLines")} @@`,
+		...lines,
+	].join("\n");
+}
+
+/** Whether a text is task notifications: it opens with one, bare or in a system reminder. */
+export function isTaskNotificationText(text: string): boolean {
+	return /^\s*(?:<system-reminder>[\s\S]*?)?<task-notification>/u.test(text);
+}
+
+const TASK_NOTIFICATION =
+	/<task-notification>([\s\S]*?)<\/task-notification>/gu;
+
+/**
+ * A text the CLI put in the conversation. One made of `<task-notification>`
+ * elements is not anybody's words: it is how the CLI tells the model that a
+ * background task ended (a session file records it so), and each element is
+ * that task's end. Whatever wraps them (a system reminder) is the model's
+ * reading aid, not something to draw.
+ */
+function textBlock(text: string): UserBlock[] {
+	const command = commandBlock(text);
+	if (command !== undefined) return command;
+	if (/^\s*<teammate-message[\s>]/u.test(text)) return teammateMessages(text);
+	if (!isTaskNotificationText(text)) return [{ kind: "text", text }];
+	const notifications = [...text.matchAll(TASK_NOTIFICATION)].map(
+		([, body]): UserBlock => ({
+			kind: "task_notification",
+			taskId: notificationField(body!, "task-id"),
+			toolUseId: notificationField(body!, "tool-use-id"),
+			status: notificationField(body!, "status"),
+			summary: notificationField(body!, "summary"),
+			raw: { text },
+		}),
+	);
+	return notifications;
+}
+
+/**
+ * A text the CLI wrote of a command it ran itself, as the session file
+ * records it: the command (`<command-name>` and `<command-args>`, or a
+ * shell-mode `<bash-input>`), what it printed (`<local-command-stdout>` /
+ * `-stderr`, `<bash-stdout>` / `-stderr`), or the caveat it puts before
+ * them, which is for the model and is not drawn.
+ */
+function commandBlock(text: string): UserBlock[] | undefined {
+	const opening = /^\s*<([a-z-]+)>/u.exec(text)?.[1];
+	switch (opening) {
+		case "local-command-caveat":
+			return [];
+		case "command-name":
+		case "command-message": {
+			const name = notificationField(text, "command-name") ?? "";
+			const args = (notificationField(text, "command-args") ?? "").trim();
+			const line = name.startsWith("/") ? name : `/${name}`;
+			return [
+				{ kind: "command", line: args === "" ? line : `${line} ${args}` },
+			];
+		}
+		case "bash-input":
+			return [
+				{
+					kind: "command",
+					line: `! ${notificationField(text, "bash-input") ?? ""}`,
+				},
+			];
+		case "local-command-stdout":
+		case "local-command-stderr":
+		case "bash-stdout":
+		case "bash-stderr": {
+			const family = opening.startsWith("bash") ? "bash" : "local-command";
+			const stdout = plain(notificationField(text, `${family}-stdout`));
+			const stderr = plain(notificationField(text, `${family}-stderr`));
+			return [
+				{
+					kind: "command_output",
+					output: [stdout, stderr].filter((each) => each !== "").join("\n"),
+					failed: stderr !== "",
+				},
+			];
+		}
+		default:
+			return undefined;
+	}
+}
+
+const TEAMMATE_MESSAGE =
+	/<teammate-message([^>]*)>([\s\S]*?)<\/teammate-message>/gu;
+
+/**
+ * Messages from teammates, as the CLI hands them to the model: each in a
+ * `<teammate-message teammate_id="…">` element, its body words or one of the
+ * team protocol's JSON messages (which may have words after it).
+ */
+function teammateMessages(text: string): UserBlock[] {
+	return [...text.matchAll(TEAMMATE_MESSAGE)].map(([, attributes, body]) => {
+		const from = /teammate_id="([^"]*)"/u.exec(attributes!)?.[1] ?? "";
+		const words = body!.trim();
+		return {
+			kind: "teammate_message",
+			from,
+			text: words,
+			signal: teamSignal(words),
+		};
+	});
+}
+
+function teamSignal(
+	words: string,
+): { readonly type: string; readonly failure: string | undefined } | undefined {
+	if (!words.startsWith("{")) return undefined;
+	const firstLine = words.split("\n", 1)[0]!;
+	let value: unknown;
+	try {
+		value = JSON.parse(words);
+	} catch {
+		try {
+			value = JSON.parse(firstLine);
+		} catch {
+			// Words that open with a brace and are not the protocol's JSON:
+			// they are words, drawn as such.
+			return undefined;
+		}
+	}
+	if (typeof value !== "object" || value === null) return undefined;
+	const { type, failureReason } = value as Record<string, unknown>;
+	if (typeof type !== "string") return undefined;
+	return {
+		type,
+		failure:
+			typeof failureReason === "string" && failureReason !== ""
+				? failureReason
+				: undefined,
+	};
+}
+
+/** A command's printout without the terminal's colours. */
+function plain(text: string | undefined): string {
+	// eslint-disable-next-line no-control-regex
+	return (text ?? "").replace(/\u001b\[[0-9;]*m/gu, "").trim();
+}
+
+/** The first `<name>` of a notification, as written (the CLI escapes nothing it would need undone here). */
+function notificationField(body: string, name: string): string | undefined {
+	const start = body.indexOf(`<${name}>`);
+	if (start < 0) return undefined;
+	const from = start + name.length + 2;
+	const end = body.indexOf(`</${name}>`, from);
+	return end < 0 ? undefined : body.slice(from, end);
+}
+
+function decodeUserBlock(
+	block: JsonObject,
+	at: string,
+	f: Fields,
+): UserBlock | UserBlock[] {
 	const type = f.string(block.type, `${at}.type`);
 	switch (type) {
 		case "text":
-			return { kind: "text", text: f.string(block.text, `${at}.text`) };
+			return textBlock(f.string(block.text, `${at}.text`));
 		case "tool_result":
 			return {
 				kind: "tool_result",
@@ -881,33 +1298,80 @@ function decodeUserBlock(block: JsonObject, at: string, f: Fields): UserBlock {
 					block.is_error === undefined
 						? false
 						: f.boolean(block.is_error, `${at}.is_error`),
-				text: toolResultText(block.content, `${at}.content`, f),
+				parts: toolResultParts(block.content, `${at}.content`, f),
 			};
-		// Images are not drawn in v1 (design §3.5).
 		case "image":
-			return { kind: "unused" };
+			return { kind: "image", image: decodeImage(block, at, f) };
 		default:
 			return { kind: "unknown", key: `content/${type}`, raw: block };
 	}
 }
 
-/** A tool result is a string, or blocks of which the text ones are drawn. */
-function toolResultText(
+/** A tool result's content: a string, or blocks, each read as a message's blocks are. */
+function toolResultParts(
 	content: JsonValue | undefined,
 	at: string,
 	f: Fields,
-): string {
-	if (content === undefined || content === null) return "";
-	if (typeof content === "string") return content;
-	return f
-		.array(content, at)
-		.flatMap((block, index) => {
-			const each = f.object(block, `${at}[${index}]`);
-			return f.string(each.type, `${at}[${index}].type`) === "text"
-				? [f.string(each.text, `${at}[${index}].text`)]
-				: [];
-		})
-		.join("\n");
+): readonly ResultPart[] {
+	if (content === undefined || content === null) return [];
+	if (typeof content === "string") return [{ kind: "text", text: content }];
+	return f.array(content, at).map((each, index): ResultPart => {
+		const path = `${at}[${index}]`;
+		const block = f.object(each, path);
+		const type = f.string(block.type, `${path}.type`);
+		switch (type) {
+			case "text":
+				return { kind: "text", text: f.string(block.text, `${path}.text`) };
+			case "image":
+				return { kind: "image", image: decodeImage(block, path, f) };
+			case "tool_reference":
+				return {
+					kind: "reference",
+					name: f.string(block.tool_name, `${path}.tool_name`),
+				};
+			default:
+				return { kind: "unknown", key: `tool_result/${type}`, raw: block };
+		}
+	});
+}
+
+/** An image block: its pixels inline (base64), or where they are (url). */
+function decodeImage(block: JsonObject, at: string, f: Fields): ImageRef {
+	const source = f.object(block.source, `${at}.source`);
+	const type = f.string(source.type, `${at}.source.type`);
+	switch (type) {
+		case "base64":
+			return {
+				mediaType: f.string(source.media_type, `${at}.source.media_type`),
+				source: {
+					kind: "data",
+					base64: f.string(source.data, `${at}.source.data`),
+				},
+				label: "image",
+			};
+		case "url": {
+			const url = f.string(source.url, `${at}.source.url`);
+			return {
+				mediaType: "image/*",
+				source: { kind: "url", url },
+				label: url,
+			};
+		}
+		// An image the API's file store holds: named by its id, not drawable here.
+		case "file": {
+			const id = f.string(source.file_id, `${at}.source.file_id`);
+			return {
+				mediaType: "image/*",
+				source: { kind: "file", path: id },
+				label: id,
+			};
+		}
+		default:
+			return f.fail(
+				`${at}.source.type`,
+				`"base64", "url" or "file", not ${JSON.stringify(type)}`,
+			);
+	}
 }
 
 function decodeResult(raw: JsonObject, f: Fields): ClaudeLine {
@@ -956,15 +1420,15 @@ function decodeResult(raw: JsonObject, f: Fields): ClaudeLine {
 function decodeRateLimit(raw: JsonObject, f: Fields): ClaudeLine {
 	const at = "rate_limit_event.rate_limit_info";
 	const info = f.object(raw.rate_limit_info, at);
+	// The limiting window is named only when the CLI knows it
+	// (`rateLimitType` is optional): an event that names none says nothing
+	// about any one window.
+	const limiting = f.optionalString(info.rateLimitType, `${at}.rateLimitType`);
 	const windows =
 		info.unifiedWindows === undefined
-			? [
-					[
-						f.string(info.rateLimitType, `${at}.rateLimitType`),
-						info,
-						at,
-					] as const,
-				]
+			? limiting === undefined
+				? []
+				: [[limiting, info, at] as const]
 			: Object.entries(
 					f.object(info.unifiedWindows, `${at}.unifiedWindows`),
 				).map(([key, value]) => {
@@ -1019,9 +1483,29 @@ export function decodeSent(line: string): SentLine {
 			if (origin !== "person" && origin !== "injection") {
 				return f.fail(`sent user.${ORIGIN_KEY}`, `"person" or "injection"`);
 			}
+			const content = message.content;
+			if (typeof content === "string")
+				return { type: "user", text: content, images: [], origin };
+			const blocks = f
+				.array(content, "sent user.message.content")
+				.map((each, index): { text: string } | { image: ImageRef } => {
+					const at = `sent user.message.content[${index}]`;
+					const block = f.object(each, at);
+					switch (f.string(block.type, `${at}.type`)) {
+						case "text":
+							return { text: f.string(block.text, `${at}.text`) };
+						case "image":
+							return { image: decodeImage(block, at, f) };
+						default:
+							return f.fail(`${at}.type`, `"text" or "image"`);
+					}
+				});
 			return {
 				type: "user",
-				text: f.string(message.content, "sent user.message.content"),
+				text: blocks
+					.flatMap((each) => ("text" in each ? [each.text] : []))
+					.join("\n"),
+				images: blocks.flatMap((each) => ("image" in each ? [each.image] : [])),
 				origin,
 			};
 		}

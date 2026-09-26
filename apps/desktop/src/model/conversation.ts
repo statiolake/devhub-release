@@ -59,19 +59,70 @@ export type JsonValue =
   | { readonly [key: string]: JsonValue };
 
 /**
- * An image a user message carried. v1 sends no images; the type exists so the
- * user entry has the same shape once it does.
+ * An image in the conversation: one the person attached to a message, or one
+ * a tool gave back (a screenshot, a picture it read).
  */
 export interface ImageRef {
+  /** `image/png` and the like; `image/*` when the CLI did not say. */
   readonly mediaType: string;
+  readonly source: ImageSource;
+  /** What the image is called, for a reader who cannot see it: a file name, or `image`. */
   readonly label: string;
+}
+
+/**
+ * Where an image's pixels are. `data` and `url` the page can draw; `file` is
+ * a path on the Agent's machine, which the page cannot open, so it is named
+ * and not drawn.
+ */
+export type ImageSource =
+  | { readonly kind: "data"; readonly base64: string }
+  | { readonly kind: "url"; readonly url: string }
+  | { readonly kind: "file"; readonly path: string };
+
+/** The kinds of image a person can send: the ones both CLIs' models take. */
+export const SENDABLE_IMAGE_TYPES = [
+  "image/png",
+  "image/jpeg",
+  "image/gif",
+  "image/webp",
+] as const;
+
+/**
+ * Images a page says the person attached, checked: each its own bytes, of a
+ * kind a model takes. Anything else is refused, with what was wrong.
+ */
+export function attachedImages(value: unknown): readonly ImageRef[] {
+  if (!Array.isArray(value)) throw new Error("attached images are not a list");
+  return value.map((each: unknown, index) => {
+    const image = each as Partial<ImageRef> | null;
+    const source = image?.source as Partial<ImageSource> | undefined;
+    if (
+      typeof image?.mediaType !== "string" ||
+      !(SENDABLE_IMAGE_TYPES as readonly string[]).includes(image.mediaType) ||
+      typeof image.label !== "string" ||
+      source?.kind !== "data" ||
+      typeof (source as { base64?: unknown }).base64 !== "string"
+    ) {
+      throw new Error(
+        `attached image ${index} is not a PNG, JPEG, GIF or WebP image's own bytes`,
+      );
+    }
+    return {
+      mediaType: image.mediaType,
+      source: { kind: "data", base64: (source as { base64: string }).base64 },
+      label: image.label,
+    };
+  });
 }
 
 export type TranscriptEntry =
   | UserEntry
+  | CommandEntry
   | AssistantEntry
   | ToolEntry
   | NoticeEntry
+  | CompactionEntry
   | TurnEndEntry;
 
 export interface UserEntry {
@@ -90,6 +141,22 @@ export interface UserEntry {
    * message it holds.
    */
   readonly rewindable: boolean;
+}
+
+/**
+ * A command the CLI ran itself rather than the model — a slash command
+ * (`/model sonnet`), a shell-mode line (`! ls`) — and what it printed.
+ */
+export interface CommandEntry {
+  readonly kind: "command";
+  readonly id: EntryId;
+  readonly parent: null;
+  /** As typed: `/model sonnet`, `! ls`. Absent when only its output was recorded. */
+  readonly line: string | undefined;
+  /** What it printed, once it has. */
+  readonly output: string | undefined;
+  /** It printed an error. */
+  readonly failed: boolean;
 }
 
 export interface AssistantEntry {
@@ -122,6 +189,25 @@ export interface ToolEntry {
   readonly output: ToolOutput | undefined;
   /** Set on a call that starts a subagent; that subagent's entries name this one as their parent. */
   readonly spawns: SubagentInfo | undefined;
+  /**
+   * Set on a call that started a background task other than a subagent (a
+   * command run in the background): how that task stands. A subagent's
+   * stands in `spawns.state`; the same news ends either.
+   */
+  readonly background: BackgroundTask | undefined;
+  /**
+   * The call asked to run outside the CLI's sandbox (Claude's Bash with
+   * `dangerouslyDisableSandbox`). Drawn quietly: it is an everyday thing.
+   */
+  readonly outsideSandbox: boolean;
+  /** The plan the call set (Claude's TodoWrite), whole, as it stands after it. */
+  readonly plan: readonly PlanStep[] | undefined;
+}
+
+export interface BackgroundTask {
+  readonly state: SubagentInfo["state"];
+  /** The CLI's one line about how it ended, once it has. */
+  readonly summary: string | undefined;
 }
 
 export interface NoticeEntry {
@@ -132,6 +218,21 @@ export interface NoticeEntry {
   readonly text: string;
   /** The event as the CLI printed it, when the notice is about an event. */
   readonly raw: JsonValue | undefined;
+}
+
+/**
+ * The CLI compacted the conversation here: what came before is, to the
+ * model, a summary of it from now on.
+ */
+export interface CompactionEntry {
+  readonly kind: "compaction";
+  readonly id: EntryId;
+  /** A subagent's own context can be compacted too (Codex). */
+  readonly parent: EntryId | null;
+  /** `manual` (the person asked) or `auto`, as the CLI says. */
+  readonly trigger: string | undefined;
+  /** How many tokens the conversation held before. */
+  readonly preTokens: number | undefined;
 }
 
 export interface TurnEndEntry {
@@ -155,17 +256,41 @@ export interface PlanStep {
   readonly status: "pending" | "in_progress" | "completed";
 }
 
-export type ToolOutput =
-  | {
-      readonly kind: "text";
-      readonly text: string;
-      readonly truncated: boolean;
-    }
+/**
+ * What a tool call gave back: its parts in the order the tool gave them — a
+ * screenshot tool's words and its picture, a command's output and how it
+ * ended, an edit's diff.
+ */
+export type ToolOutput = readonly ToolOutputPart[];
+
+export type ToolOutputPart =
+  | { readonly kind: "text"; readonly text: string }
+  | { readonly kind: "image"; readonly image: ImageRef }
+  /** A tool the call made available (a tool search's find), by name. */
+  | { readonly kind: "reference"; readonly name: string }
   | { readonly kind: "diff"; readonly files: readonly FileDiff[] }
   | {
       readonly kind: "command";
+      /** Absent when the CLI did not say; never assumed to be 0. */
       readonly exitCode: number | undefined;
+      /** What the command printed: stdout alone when `stderr` is apart, else both. */
       readonly output: string;
+      /** What it printed on stderr, when the CLI keeps it apart. */
+      readonly stderr: string | undefined;
+      /** The command was stopped before it ended on its own. */
+      readonly interrupted: boolean;
+    }
+  /**
+   * Output too large for the conversation, which the CLI saved to a file and
+   * gave the model only the start of.
+   */
+  | {
+      readonly kind: "persisted";
+      /** The CLI's own sentence about it: how large, and where. */
+      readonly note: string;
+      readonly path: string | undefined;
+      /** The start of the output that the conversation holds. */
+      readonly preview: string;
     };
 
 export interface FileDiff {
@@ -177,7 +302,12 @@ export interface SubagentInfo {
   readonly label: string;
   readonly prompt: string;
   readonly model: string | undefined;
-  readonly state: "running" | "completed" | "failed" | "unknown";
+  /**
+   * `idle`: alive and waiting to be told something (a Claude teammate
+   * between tasks). `unknown`: nothing says how it stands, which is what a
+   * subagent whose CLI has ended is unless its end was recorded.
+   */
+  readonly state: "running" | "idle" | "completed" | "failed" | "unknown";
   /**
    * Whether the person can say something to this subagent directly. The
    * adapter says, from what its CLI offers: a message then goes to the
@@ -398,6 +528,21 @@ export interface Transcript {
    * They are not part of the conversation yet: the CLI has not seen them.
    */
   readonly pending: readonly PendingMessage[];
+  /**
+   * The messages written to the CLI that it has not taken yet (not echoed
+   * back), oldest first. They are drawn where they will land, at the end of
+   * the conversation, as sending; the CLI's echo makes each an entry. The
+   * adapter's, from what was written (`in.log`), so a replay says the same.
+   */
+  readonly sending: readonly SendingMessage[];
+}
+
+export interface SendingMessage {
+  /** Unique among the messages sending; not the entry id the echo will have. */
+  readonly id: string;
+  readonly text: string;
+  readonly images: readonly ImageRef[];
+  readonly origin: "person" | "injection";
 }
 
 export type PendingId = Brand<string, "PendingId">;
@@ -415,6 +560,8 @@ export function pendingId(raw: string): PendingId {
 export interface PendingMessage {
   readonly id: PendingId;
   readonly text: string;
+  /** The images attached to it, sent with its words. */
+  readonly images: readonly ImageRef[];
   /** Why the last try to write it failed, if it did. It is held until the person tries again. */
   readonly failure: string | undefined;
   /**
@@ -444,6 +591,8 @@ export type ConversationEvent =
   | { readonly type: "usage"; readonly usage: Usage }
   /** Replaces the messages DevHub holds whole. DevHub's own, not an adapter's. */
   | { readonly type: "pending"; readonly pending: readonly PendingMessage[] }
+  /** Replaces the messages written and not yet taken whole. The adapter's. */
+  | { readonly type: "sending"; readonly sending: readonly SendingMessage[] }
   /**
    * The CLI took back the turns from a message of the person's on: that
    * message and every entry after it are no longer part of the conversation.
@@ -489,6 +638,7 @@ export const EMPTY_TRANSCRIPT: Transcript = {
   state: { phase: "connecting" },
   usage: undefined,
   pending: [],
+  sending: [],
 };
 
 /** The one fold. Returns a new Transcript; the one passed in is not touched. */
@@ -530,6 +680,8 @@ export function applyEvent(
       return { ...transcript, usage: event.usage };
     case "pending":
       return { ...transcript, pending: event.pending };
+    case "sending":
+      return { ...transcript, sending: event.sending };
     case "rewound":
       return { ...transcript, entries: rewind(transcript, event.from) };
     case "session-switched": {
@@ -794,14 +946,29 @@ export function conversationActivity(
     const entry = entries[index]!;
     if (entry.kind === "tool" && entry.status === "running") return entry.title;
   }
+  const plan = latestPlan(transcript)?.steps;
+  return plan?.find((step) => step.status === "in_progress")?.text;
+}
+
+/**
+ * The Agent's plan as it last stood: the latest plan block of an answer
+ * (Codex) or plan a call set (Claude's TodoWrite), and the entry it is on.
+ */
+export function latestPlan(
+  transcript: Transcript,
+):
+  | { readonly entry: EntryId; readonly steps: readonly PlanStep[] }
+  | undefined {
+  const { entries } = transcript;
   for (let index = entries.length - 1; index >= 0; index -= 1) {
     const entry = entries[index]!;
+    if (entry.kind === "tool" && entry.plan !== undefined)
+      return { entry: entry.id, steps: entry.plan };
     if (entry.kind !== "assistant") continue;
     for (let block = entry.blocks.length - 1; block >= 0; block -= 1) {
       const candidate = entry.blocks[block]!;
-      if (candidate.kind !== "plan") continue;
-      return candidate.steps.find((step) => step.status === "in_progress")
-        ?.text;
+      if (candidate.kind === "plan")
+        return { entry: entry.id, steps: candidate.steps };
     }
   }
   return undefined;

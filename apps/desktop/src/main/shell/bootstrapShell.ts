@@ -262,13 +262,21 @@ export async function bootstrapShell(
 			controller.listExtensionsFromCli(showVersions),
 		version: () => controller.versionFromCli(),
 		metrics: () => controller.metricsFromCli(),
-		terminalProfile: (machine, root) =>
-			controller.terminalProfileFor(machine, root),
+		terminalProfile: (machine, root, workspace) =>
+			controller.terminalProfileFor(machine, root, workspace),
 		// Not on the controller: resolving an authority needs the runtime
 		// registry and the REH delivery and nothing about windows, workspaces or
 		// the model. See `resolveRemote.ts`.
 		resolveRemote: (machine, attempt) =>
 			resolveRemoteEndpoint(machine, attempt),
+		// A workbench's own dev container commands: see `extensions/devhub-remote`.
+		devContainerConfigs: (window) =>
+			controller.devContainerConfigsForWindow(window),
+		reattachEditor: (window, to) =>
+			controller.reattachEditorFromWindow(
+				window,
+				"kind" in to ? { kind: "host" } : { configPath: to.configPath },
+			),
 		installCli: () =>
 			Promise.resolve(
 				installLauncher({

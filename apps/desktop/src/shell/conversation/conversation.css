@@ -485,24 +485,71 @@
   margin-top: var(--space-2);
 }
 
-.conversation-plan {
-  padding: var(--space-2) var(--space-3) var(--space-2) 2.2em;
+/* A plan is a checklist: a box per step that is empty, half filled while
+   the step is under way, and ticked once done. */
+.conversation-checklist {
+  padding: var(--space-2) var(--space-3);
   border: 1px solid var(--line-soft);
   border-radius: var(--radius-panel);
   margin: var(--space-2) 0;
+  list-style: none;
 }
 
-.conversation-plan > li + li {
+.conversation-tool-entry > .conversation-checklist {
+  margin-left: 1.45em;
+}
+
+.conversation-tool-body > .conversation-checklist {
+  border: none;
+  margin: 0;
+}
+
+.conversation-checklist > li {
+  display: flex;
+  align-items: baseline;
+  gap: var(--space-2);
+}
+
+.conversation-checklist > li + li {
   margin-top: 0.15em;
 }
 
-.conversation-plan > li[data-status="completed"] {
+.conversation-checklist-mark {
+  position: relative;
+  top: 0.1em;
+  width: 0.8em;
+  height: 0.8em;
+  box-sizing: border-box;
+  flex: none;
+  border: 1.5px solid var(--tertiary);
+  border-radius: 3px;
+}
+
+.conversation-checklist > li[data-status="in_progress"] {
+  font-weight: 600;
+}
+
+.conversation-checklist
+  > li[data-status="in_progress"]
+  > .conversation-checklist-mark {
+  border-color: var(--status-working);
+  background: linear-gradient(
+    to right,
+    var(--status-working) 50%,
+    transparent 50%
+  );
+}
+
+.conversation-checklist > li[data-status="completed"] {
   color: var(--tertiary);
   text-decoration: line-through;
 }
 
-.conversation-plan > li[data-status="in_progress"] {
-  font-weight: 600;
+.conversation-checklist
+  > li[data-status="completed"]
+  > .conversation-checklist-mark {
+  border-color: var(--status-idle);
+  background: var(--status-idle);
 }
 
 /* ------------------------------------------------------------ Markdown */
@@ -841,6 +888,26 @@
   color: var(--status-error);
 }
 
+/* A call that ran outside the sandbox: an everyday thing, so only a warm
+   hairline at its left edge and a small word beside its title, which says
+   what it means on hover. */
+.conversation-tool-entry[data-sandbox="off"]
+  > .conversation-tool
+  > .conversation-tool-summary {
+  box-shadow: inset 2px 0 0 color-mix(in srgb, var(--waiting) 55%, transparent);
+}
+
+.conversation-tool-sandbox {
+  flex: none;
+  order: 3;
+  padding: 0 0.4em;
+  border: 1px solid color-mix(in srgb, var(--waiting) 35%, transparent);
+  border-radius: var(--radius-control);
+  color: color-mix(in srgb, var(--waiting) 80%, var(--secondary));
+  font-size: 0.72em;
+  line-height: 1.5;
+}
+
 .conversation-tool-body {
   overflow: hidden;
   border: 1px solid var(--line-soft);
@@ -875,6 +942,175 @@
 
 .conversation-output-note[data-failed] {
   color: var(--danger);
+}
+
+.conversation-output[data-stream="stderr"] {
+  color: var(--danger);
+}
+
+.conversation-output-note[data-persisted] {
+  padding-top: var(--space-2);
+}
+
+.conversation-output-reference {
+  padding: var(--space-1) var(--space-3);
+  color: var(--secondary);
+  font-size: 0.85em;
+}
+
+/* ------------------------------------------------------------- Commands */
+
+/* A command the CLI ran itself: the line as typed, in the mono face and the
+   quiet colour, with what it printed under it. */
+.conversation-command {
+  color: var(--secondary);
+  font-size: 0.92em;
+}
+
+.conversation-command-line {
+  font-family: var(--font-mono);
+}
+
+.conversation-command-output {
+  padding-left: var(--space-3);
+  border-left: 2px solid var(--line-soft);
+  margin: var(--space-1) 0 0;
+  font-family: var(--font-mono);
+  font-size: 0.9em;
+  overflow-wrap: anywhere;
+  white-space: pre-wrap;
+}
+
+.conversation-command[data-failed] .conversation-command-output {
+  border-left-color: color-mix(in srgb, var(--danger) 50%, transparent);
+  color: var(--danger);
+}
+
+/* A compaction: a hairline across the transcript with the words in it. */
+.conversation-compaction {
+  display: flex;
+  align-items: center;
+  color: var(--tertiary);
+  font-size: 0.8em;
+  gap: var(--space-2);
+}
+
+.conversation-compaction::before,
+.conversation-compaction::after {
+  height: 1px;
+  flex: 1;
+  background: var(--line-soft);
+  content: "";
+}
+
+/* ---------------------------------------------------------------- Images */
+
+/* Thumbnails in a row: on the person's message, and on the call of a tool
+   that gave images back (a screenshot), unfolded, since the picture is often
+   the result. Each opens to itself at full width. */
+.conversation-images {
+  display: flex;
+  flex-wrap: wrap;
+  margin: var(--space-1) 0 var(--space-2);
+  gap: var(--space-2);
+}
+
+.conversation-tool-entry > .conversation-images {
+  margin-left: 1.45em;
+}
+
+.conversation-image > summary {
+  display: block;
+  cursor: zoom-in;
+  list-style: none;
+}
+
+.conversation-image > summary::-webkit-details-marker {
+  display: none;
+}
+
+.conversation-image > summary > img {
+  display: block;
+  max-width: 12em;
+  max-height: 8em;
+  border: 1px solid var(--line-soft);
+  border-radius: var(--radius-control);
+  background: var(--sunken);
+  object-fit: contain;
+}
+
+.conversation-image[open] > summary {
+  cursor: zoom-out;
+}
+
+.conversation-image[open] > summary > img {
+  display: none;
+}
+
+.conversation-image-whole {
+  display: block;
+  max-width: 100%;
+  border: 1px solid var(--line-soft);
+  border-radius: var(--radius-control);
+}
+
+.conversation-image[open] {
+  flex-basis: 100%;
+}
+
+/* Images attached to the next message, over the field, each with a Remove
+   in its corner. */
+.conversation-attachments {
+  display: flex;
+  flex-wrap: wrap;
+  padding: 0;
+  margin: 0 0 var(--space-2);
+  gap: var(--space-2);
+  list-style: none;
+}
+
+.conversation-attachment {
+  position: relative;
+}
+
+.conversation-attachment .conversation-image > summary > img {
+  max-width: 6em;
+  max-height: 4em;
+}
+
+.conversation-attachment-remove {
+  position: absolute;
+  top: -0.5em;
+  right: -0.5em;
+  display: inline-flex;
+  width: 1.4em;
+  height: 1.4em;
+  align-items: center;
+  justify-content: center;
+  padding: 0;
+  border: 1px solid var(--line);
+  border-radius: 50%;
+  background: var(--raised);
+  color: var(--secondary);
+  cursor: pointer;
+  font-size: 0.85em;
+  line-height: 1;
+}
+
+.conversation-attachment-remove:hover {
+  color: var(--primary);
+}
+
+.conversation-attachment-remove:focus-visible {
+  outline: 2px solid var(--focus-ring);
+}
+
+.conversation-image-missing {
+  padding: var(--space-1) var(--space-2);
+  border: 1px dashed var(--line);
+  border-radius: var(--radius-control);
+  color: var(--tertiary);
+  font-size: 0.85em;
 }
 
 .conversation-diff-path {
@@ -953,6 +1189,37 @@
   color: var(--danger);
 }
 
+/* The person's message on its way to the CLI: the same bubble, quieter,
+   until the CLI's echo puts the message itself in its place. */
+.conversation-entry[data-sending] .conversation-user {
+  opacity: 0.6;
+}
+
+/* A background task on its call: one quiet line, its summary cut to fit. */
+.conversation-tool-background {
+  display: flex;
+  gap: var(--space-2);
+  min-width: 0;
+  padding-left: var(--space-3);
+  color: var(--tertiary);
+  font-size: 0.8em;
+}
+
+.conversation-tool-background-state {
+  flex: none;
+}
+
+.conversation-tool-background[data-state="failed"]
+  .conversation-tool-background-state {
+  color: var(--danger);
+}
+
+.conversation-tool-background-summary {
+  overflow: hidden;
+  white-space: nowrap;
+  text-overflow: ellipsis;
+}
+
 .conversation-subagent-entries {
   padding: var(--space-2) var(--space-3) var(--space-3);
   border-top: 1px solid var(--line-soft);
@@ -1002,13 +1269,13 @@
   white-space: pre-wrap;
 }
 
+/* A turn that did not complete: its outcome on a rule, and why under it. A
+   completed turn draws nothing (`EntryView.tsx`). */
 .conversation-turn-end {
   display: flex;
   flex-direction: column;
   align-items: center;
-  color: var(--tertiary);
   font-size: 0.75em;
-  font-variant-numeric: tabular-nums;
 }
 
 .conversation-turn-end-facts {
@@ -1218,54 +1485,6 @@
   outline-offset: 1px;
 }
 
-/* --------------------------------------------------------------- Header */
-
-.conversation-header {
-  display: flex;
-  flex: none;
-  align-items: center;
-  justify-content: flex-end;
-  padding: var(--space-1) var(--space-3);
-  border-bottom: 1px solid var(--line-soft);
-  column-gap: var(--space-3);
-  font-size: 0.8em;
-}
-
-.conversation-usage {
-  overflow: hidden;
-  min-width: 0;
-  color: var(--tertiary);
-  font-variant-numeric: tabular-nums;
-  text-overflow: ellipsis;
-  white-space: nowrap;
-}
-
-/* The context, first and one step stronger than the rest of the line. */
-.conversation-context {
-  display: inline-flex;
-  align-items: center;
-  color: var(--secondary);
-  gap: 0.5em;
-}
-
-.conversation-context-meter {
-  position: relative;
-  overflow: hidden;
-  width: 3em;
-  height: 4px;
-  flex: none;
-  border-radius: 2px;
-  background: var(--wash-strong);
-}
-
-.conversation-context-meter::after {
-  position: absolute;
-  inset: 0 auto 0 0;
-  width: var(--context-fill);
-  background: var(--secondary);
-  content: "";
-}
-
 /* ------------------------------------------------------------- Composer */
 
 .conversation-waiting {
@@ -1378,15 +1597,22 @@
   white-space: pre-wrap;
 }
 
+/* Room to change a message in place: it grows with its text as the
+   composer's field does, from three lines up to the composer's own limit. */
 .conversation-pending-input {
+  field-sizing: content;
   width: 100%;
+  min-height: calc(3lh + 2 * var(--space-2));
+  max-height: 40vh;
   box-sizing: border-box;
-  resize: vertical;
+  padding: var(--space-2);
+  resize: none;
   border: 1px solid var(--line);
   border-radius: var(--radius-control);
   background: var(--raised);
   color: var(--primary);
   font: inherit;
+  line-height: 1.55;
 }
 
 .conversation-pending-footer {
@@ -1486,6 +1712,53 @@
   box-shadow: var(--shadow-raised);
   cursor: text;
   transition: border-color 120ms ease;
+}
+
+/* How full the context is, under the box: quiet type and a thin meter, lined
+   up with the box's inner edge, coloured only near the end (`usageLevel.ts`). */
+.conversation-context {
+  display: flex;
+  align-items: center;
+  justify-content: flex-end;
+  padding: 0 var(--space-3);
+  margin-top: var(--space-1);
+  color: var(--tertiary);
+  font-size: 0.75em;
+  font-variant-numeric: tabular-nums;
+  gap: 0.5em;
+  user-select: none;
+}
+
+.conversation-context-meter {
+  position: relative;
+  overflow: hidden;
+  width: 3em;
+  height: 3px;
+  flex: none;
+  border-radius: 2px;
+  background: var(--wash-strong);
+}
+
+.conversation-context-meter::after {
+  position: absolute;
+  inset: 0 auto 0 0;
+  width: var(--context-fill);
+  border-radius: inherit;
+  background: var(--secondary);
+  content: "";
+}
+
+.conversation-context[data-level="near"] {
+  color: var(--waiting);
+}
+
+.conversation-context[data-level="at"] {
+  color: var(--danger);
+}
+
+.conversation-context:not([data-level="calm"])
+  .conversation-context-meter::after {
+  background: currentcolor;
 }
 
 .conversation-composer-box:focus-within {

@@ -13,6 +13,7 @@ import {
   type AgentSnapshot,
   type AppIntent,
   type AppSnapshot,
+  type EditorAttachmentWire,
   type WorkspaceSnapshot,
 } from "../../../ipc/appShell";
 import { clampSidebarWidth, sidebarWorkspaces } from "../../../ipc/appShell";
@@ -33,6 +34,7 @@ import {
   agentNote,
   agentRowFacts,
   agentTooltipFacts,
+  editorAttachmentFact,
   issueLabel,
   issueMark,
   pullRequestLabel,
@@ -127,6 +129,7 @@ function WorkspaceRow({
   onCloseWorkspace,
   onRenameAgent,
   onAgentMenu,
+  onWorkspaceMenu,
   reorder,
 }: {
   readonly workspace: WorkspaceSnapshot;
@@ -150,6 +153,15 @@ function WorkspaceRow({
   readonly onRenameAgent: (agent: AgentSnapshot) => void;
   readonly onAgentMenu: (
     agent: AgentSnapshot,
+    at: { x: number; y: number },
+  ) => void;
+  /**
+   * A right-click on the row, for the one Workspace action that is not a
+   * control on it: reopening an editor that is in a dev container on the
+   * Workspace's own machine. Only such a row has a menu at all.
+   */
+  readonly onWorkspaceMenu: (
+    workspace: WorkspaceSnapshot,
     at: { x: number; y: number },
   ) => void;
   /** What this row and its Agents need while something is being dragged. */
@@ -225,6 +237,17 @@ function WorkspaceRow({
         // nearer the pointer than this and still wins, which is `closest()`
         // doing exactly what it is for. Scratch has always stated it here.
         data-tooltip-lines={JSON.stringify(tooltipLines(facts))}
+        onContextMenu={
+          workspace.editor.kind === "devContainer" && !closing
+            ? (event) => {
+                event.preventDefault();
+                onWorkspaceMenu(workspace, {
+                  x: event.clientX,
+                  y: event.clientY,
+                });
+              }
+            : undefined
+        }
       >
         <div className="row-head">
           {/* Which kind of Workspace this is, in the one column every row's
@@ -301,7 +324,9 @@ function WorkspaceRow({
               rail's rule is that the whole entry is the select control, and a
               link that is merely invisible is still a link the pointer can
               find. */}
-          {collapsed ? null : <WorkspaceMarks repository={repository} />}
+          {collapsed ? null : (
+            <WorkspaceMarks repository={repository} editor={workspace.editor} />
+          )}
           {/* The links trail the label rather than leading it, which is the one
             place this differs from the sketch: they are buttons, a button
             cannot go inside the row's own button, and putting them before it
@@ -646,9 +671,12 @@ function WorkspaceGlyph({
  */
 function WorkspaceMarks({
   repository,
+  editor,
 }: {
   readonly repository: WorkspaceRepositoryWire | undefined;
+  readonly editor: EditorAttachmentWire;
 }) {
+  const editorFact = editorAttachmentFact(editor);
   const { openExternalUrl } = useSidebar();
   const issue = repository?.issue;
   const pullRequest = repository?.pullRequest;
@@ -720,6 +748,21 @@ function WorkspaceMarks({
           <Glyph name="statusError" />
         </span>
       ) : null}
+      {/* Where the editor is, when it is in a dev container. Quiet — the ink
+          every mark here has at rest, and nothing to press — because it is
+          context and not news: the person put it there, and everything else
+          about the row (its Agents, its terminal, its branch) is where the
+          folder is either way. */}
+      {editorFact === undefined ? null : (
+        <span
+          className="row-link-button row-mark-editor"
+          role="img"
+          aria-label={editorFact.spoken}
+          data-tooltip={editorFact.text}
+        >
+          <Glyph name="container" />
+        </span>
+      )}
     </span>
   );
 }
@@ -1031,6 +1074,23 @@ export function Sidebar({ snapshot }: SidebarProps) {
   const closeAgentMenu = useCallback(() => {
     setAgentMenu(undefined);
   }, []);
+  const [workspaceMenu, setWorkspaceMenu] = useState<
+    | {
+        readonly workspace: WorkspaceSnapshot;
+        readonly at: { x: number; y: number };
+      }
+    | undefined
+  >(undefined);
+  const openWorkspaceMenu = useCallback(
+    (workspace: WorkspaceSnapshot, at: { x: number; y: number }) => {
+      setWorkspaceMenu({ workspace, at });
+    },
+    [],
+  );
+  const closeWorkspaceMenu = useCallback(() => {
+    setWorkspaceMenu(undefined);
+  }, []);
+  const { reopenEditorLocally } = useSidebar();
 
   const resize = useCallback(
     (width: number) => {
@@ -1206,6 +1266,7 @@ export function Sidebar({ snapshot }: SidebarProps) {
             onCloseWorkspace={closeWorkspaceRow}
             onRenameAgent={openRename}
             onAgentMenu={openAgentMenu}
+            onWorkspaceMenu={openWorkspaceMenu}
             reorder={reorder}
           />
           {/* Between Scratch and the rest, as a row of the tree that is not
@@ -1269,6 +1330,7 @@ export function Sidebar({ snapshot }: SidebarProps) {
                   onCloseWorkspace={closeWorkspaceRow}
                   onRenameAgent={openRename}
                   onAgentMenu={openAgentMenu}
+                  onWorkspaceMenu={openWorkspaceMenu}
                   reorder={reorder}
                 />
               ),
@@ -1306,6 +1368,25 @@ export function Sidebar({ snapshot }: SidebarProps) {
           label={`${agentMenu.agent.displayName} actions`}
           items={agentMenuItems(agentMenu.agent, dispatchIntent, openRename)}
           onDismiss={closeAgentMenu}
+        />
+      ) : null}
+      {workspaceMenu ? (
+        <RowMenu
+          at={workspaceMenu.at}
+          label={`${workspaceMenu.workspace.label} actions`}
+          items={[
+            {
+              // The way out when an editor in a dev container cannot open —
+              // a container never built, a Docker that is not running — and
+              // the same act as the editor's own Reopen Folder Locally.
+              id: "reopen-locally",
+              label: "Reopen Editor Locally",
+              run: () => {
+                reopenEditorLocally(workspaceMenu.workspace.id);
+              },
+            },
+          ]}
+          onDismiss={closeWorkspaceMenu}
         />
       ) : null}
     </aside>

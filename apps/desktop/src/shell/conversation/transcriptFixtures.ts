@@ -17,7 +17,9 @@ import {
   type EntryId,
   type JsonValue,
   type PendingRequest,
+  type PlanStep,
   type RequestChoice,
+  type BackgroundTask,
   type SubagentInfo,
   type ToolEntry,
   type ToolOutput,
@@ -85,14 +87,20 @@ export function tool(
     status = "succeeded",
     output,
     spawns,
+    background,
     parent = null,
+    outsideSandbox = false,
+    plan,
   }: {
     name?: string;
     input?: JsonValue;
     status?: ToolEntry["status"];
     output?: ToolOutput;
     spawns?: SubagentInfo;
+    background?: BackgroundTask;
     parent?: string | null;
+    outsideSandbox?: boolean;
+    plan?: readonly PlanStep[];
   } = {},
 ): TranscriptEntry {
   return {
@@ -105,6 +113,9 @@ export function tool(
     status,
     output,
     spawns,
+    background,
+    outsideSandbox,
+    plan,
   };
 }
 
@@ -271,11 +282,15 @@ export function longTranscript(count = 2_000): Transcript {
       put(
         tool(`t${turn}`, `Bash: npm test -- step${turn}`, {
           input: { command: `npm test -- step${turn}` },
-          output: {
-            kind: "command",
-            exitCode: 0,
-            output: `PASS step${turn}\nTests: 12 passed, 12 total`,
-          },
+          output: [
+            {
+              kind: "command",
+              exitCode: 0,
+              output: `PASS step${turn}\nTests: 12 passed, 12 total`,
+              stderr: undefined,
+              interrupted: false,
+            },
+          ],
         }),
       ),
     );

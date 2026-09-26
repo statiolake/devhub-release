@@ -515,8 +515,16 @@ export interface TooltipRequestWire {
  * `aria-label`, which is the one place a label word still belongs. See
  * `shell/components/sidebar/rowDescription.ts`, where both come from one list
  * of facts, so the tooltip and the accessible name cannot come to disagree.
+ *
+ * A line is a fact in words (`TooltipFactLineWire`) or a measure drawn as a
+ * bar (`TooltipMeterLineWire`), told apart by `kind`.
  */
-export interface TooltipLineWire {
+export type TooltipLineWire = TooltipFactLineWire | TooltipMeterLineWire;
+
+/** A fact in words, behind the mark the row would have drawn for it. */
+export interface TooltipFactLineWire {
+	/** Absent: a line is a fact unless it says it is something else. */
+	readonly kind?: undefined;
 	readonly icon?: GlyphNameWire;
 	readonly text: string;
 	/**
@@ -547,6 +555,26 @@ export interface TooltipLineWire {
 	 * different. Absent on every fact that is not a place.
 	 */
 	readonly href?: string;
+}
+
+/**
+ * How much of something is used, drawn as a labelled bar: a CLI's rate-limit
+ * window, today the only one.
+ *
+ * The line carries the numbers and not the words, because the words depend on
+ * when the tooltip is read: "resets in 2h 10m" and whether the reading is
+ * already history (its reset has passed, and nothing newer came in) are worked
+ * out by the tooltip page as it draws, from its own clock. Composed at the
+ * row, they would be as old as the Sidebar's last render.
+ */
+export interface TooltipMeterLineWire {
+	readonly kind: "meter";
+	/** What is measured, in words: "5-hour", "7-day", "primary". */
+	readonly label: string;
+	/** 0–100; absent when the CLI did not say. */
+	readonly usedPercent?: number;
+	/** When the measure starts again from zero, epoch milliseconds; absent when not said. */
+	readonly resetsAt?: number;
 }
 
 /**
@@ -852,35 +880,32 @@ export interface WorkspaceOpeningBridge {
 	): Promise<AppOutcome>;
 
 	/**
-	 * Whether a folder defines a Dev Container, and which file says so.
+	 * Every Dev Container definition a folder has, in the spec's order.
 	 *
 	 * Asked about a folder the person has just chosen, because that is the one
-	 * moment the answer changes what they are offered. It is a `stat` of two
-	 * names and costs nothing, so it is asked every time rather than cached —
-	 * a `.devcontainer.json` added since DevHub started is a folder that can be
-	 * opened in a container now, and a person who just wrote one would not
-	 * think to restart.
+	 * moment the answer changes what they are offered. It is a few `stat`s and
+	 * costs nothing, so it is asked every time rather than cached — a
+	 * definition added since DevHub started is one that can be opened now, and
+	 * a person who just wrote one would not think to restart.
 	 *
-	 * `undefined` means "no definition here", which is not a failure: it is the
+	 * Empty means "no definition here", which is not a failure: it is the
 	 * ordinary answer for most folders, and the picker simply does not offer
 	 * the second way to open it.
 	 */
-	devContainerConfig(path: string): Promise<string | undefined>;
+	devContainerConfigs(path: string): Promise<readonly DevContainerConfigWire[]>;
 
 	/**
-	 * Open a folder as a Dev Container Workspace.
+	 * Open a folder with its editor in one of its Dev Containers.
 	 *
-	 * Beside `openSshWorkspace` and for the same reason it is beside
-	 * `selectWorkspacePicker`: the questions differ. This one has to build or
-	 * start the container before there is a Workspace to open, because the path
-	 * the Workspace is *at* is a path inside it and nothing knows that path
-	 * until the container exists.
-	 *
-	 * They meet one call later at `openFolder`, which is where "this is a
-	 * Workspace now" is decided for every way of opening one.
+	 * The folder is the Workspace, opened like any other; the container is
+	 * where its editor is attached. The container is built or started first,
+	 * so a definition that does not build leaves nothing half-open. A folder
+	 * that is open already keeps its Workspace and has its editor moved.
+	 * `configPath` is one of `devContainerConfigs`; absent, the first of them.
 	 */
 	openContainerWorkspace(
 		workspaceFolder: string,
+		configPath?: string,
 		withAgent?: AgentLaunchWire,
 	): Promise<AppOutcome>;
 
@@ -982,6 +1007,16 @@ export interface ShellPageBridge
 	openSettings(): Promise<void>;
 }
 
+/**
+ * One Dev Container definition of a folder: its path on the folder's machine,
+ * and the name that tells it from the folder's others (`.devcontainer/<label>/`),
+ * absent for the folder's default one.
+ */
+export interface DevContainerConfigWire {
+	readonly path: string;
+	readonly label?: string;
+}
+
 /** The Sidebar — `sidebar.html`. Its header states the whole of this. */
 export interface SidebarBridge
 	extends PageBridge,
@@ -1003,6 +1038,11 @@ export interface SidebarBridge
 	openModal(request: ModalRequest): Promise<string>;
 	/** Get rid of a workspace, whatever kind. **The one path**; see above. */
 	closeWorkspace(workspaceId: string): Promise<void>;
+	/**
+	 * Reopen a Workspace's editor on its own machine, out of the dev container
+	 * it is attached to: the row's way out when that editor cannot open.
+	 */
+	reopenEditorLocally(workspaceId: string): Promise<void>;
 	openExternalUrl(url: string): Promise<void>;
 	/** The sidebar's width under the pointer while a drag lasts; `null` ends it. */
 	previewLayout(preview: LayoutPreviewWire): Promise<void>;
@@ -1062,9 +1102,7 @@ export interface SidebarBridge
 export interface AgentsBridge
 	extends PageBridge,
 		ProjectionBridge,
-		AppearanceBridge,
-		RepositoryStatusBridge,
-		AgentActionsBridge {
+		AppearanceBridge {
 	/** Put a modal on screen — an injection to review. */
 	openModal(request: ModalRequest): Promise<string>;
 	openExternalUrl(url: string): Promise<void>;
@@ -1302,24 +1340,6 @@ export interface PickerBridge
 	 * has to say this for the case where no new question follows.
 	 */
 	cancelPickerLookup(): Promise<void>;
-	/**
-	 * The earlier sessions of a profile's CLI in a Workspace, newest first, read
-	 * on the Workspace's machine: what "Resume a session…" offers. Throws the
-	 * reason when the CLI's sessions cannot be listed. `everywhere` lists
-	 * every directory's, each saying whether the Workspace can go on with it.
-	 */
-	listPastSessions(
-		workspaceId: string,
-		profileId: string,
-		scope: SessionScopeWire,
-	): Promise<readonly PastSessionWire[]>;
-	/** The last exchanges of one listed session, read on demand. */
-	previewPastSession(
-		workspaceId: string,
-		profileId: string,
-		session: string,
-		cwd: string,
-	): Promise<readonly SessionPreviewLineWire[]>;
 }
 
 /** Which earlier sessions a picker lists: the Workspace's directory's, or every directory's. */
@@ -1327,7 +1347,7 @@ export type SessionScopeWire = "here" | "everywhere";
 
 /** One earlier session of an Agent's CLI, as the resume picker lists it. */
 export interface PastSessionWire {
-	/** What `request_create_agent`'s `resume` names. */
+	/** What `/resume` hands the Agent's CLI: Claude's session id, Codex's thread id. */
 	readonly id: string;
 	readonly title: string;
 	/** When it last changed, in ms since the epoch, when the CLI says. */
@@ -1386,8 +1406,6 @@ export const CHANNELS = {
 	createProject: "devhub:create-project",
 	findIssueRepositories: "devhub:find-issue-repositories",
 	cancelPickerLookup: "devhub:cancel-picker-lookup",
-	listPastSessions: "devhub:list-past-sessions",
-	previewPastSession: "devhub:preview-past-session",
 	cloneRepository: "devhub:clone-repository",
 	listBranches: "devhub:list-branches",
 	assignIssue: "devhub:assign-issue",
@@ -1397,8 +1415,9 @@ export const CHANNELS = {
 	projectDefaultDirectory: "devhub:project-default-directory",
 	listSshHosts: "devhub:list-ssh-hosts",
 	openSshWorkspace: "devhub:open-ssh-workspace",
-	devContainerConfig: "devhub:dev-container-config",
+	devContainerConfigs: "devhub:dev-container-configs",
 	openContainerWorkspace: "devhub:open-container-workspace",
+	reopenEditorLocally: "devhub:reopen-editor-locally",
 	cloneParentDirectories: "devhub:clone-parent-directories",
 	githubLogin: "devhub:github-login",
 	assignmentBranch: "devhub:assignment-branch",
@@ -1516,10 +1535,7 @@ export type ModalRequest =
 	/**
 	 * Which of an Agent's configured actions to send it.
 	 *
-	 * `Cmd+Q Shift+A`'s chooser. The buttons a workspace draws
-	 * (`AgentShortcuts`) show only the actions whose condition holds right now;
-	 * a person who has armed a chord for this is asking for the whole list, so
-	 * this one is every enabled action under every trigger. What happens after
+	 * `Cmd+Q Shift+A`'s chooser: every enabled action under every trigger. What happens after
 	 * the choice is not this sheet's business: it runs the same
 	 * `runAgentAction`, so the wording still goes through the review the action
 	 * asks for.

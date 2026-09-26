@@ -29,9 +29,19 @@ import type { OperationDeadline } from "../terminal/command.js";
 import type { CancellationToken } from "../terminal/ports.js";
 import type { Pty, PtyLaunch } from "../terminal/pty.js";
 import type { SettingsResolvedRuntimeWire } from "../../ipc/settings.js";
-import type { RuntimeId } from "../../model/domain.js";
+import type { ContainerHostId, RuntimeId } from "../../model/domain.js";
 
 export type { RuntimeId } from "../../model/domain.js";
+
+/**
+ * Anything DevHub shells into: a machine a Workspace is on, or a dev container
+ * a Workspace's editor is attached to.
+ *
+ * Wider than `RuntimeId` on purpose, and used only where both really are the
+ * same thing — a `devhub --metrics` reading, the machine a generated launcher
+ * says it is asking from. A `Runtime` is always a `RuntimeId`.
+ */
+export type ShellMachineId = RuntimeId | ContainerHostId;
 
 /**
  * What an answer bigger than its cap means.
@@ -224,7 +234,7 @@ export interface RuntimeCadence {
  * runtime too, and reads as it should — one machine, connected, no latency.
  */
 export interface RuntimeReading {
-	readonly id: RuntimeId;
+	readonly id: ShellMachineId;
 	readonly connected: boolean;
 	/** The ssh ControlMaster's pid, when there is one. */
 	readonly masterPid: number | undefined;
@@ -388,6 +398,13 @@ export interface TerminalLauncher {
 	readonly binDirectory: string | undefined;
 }
 
+/** A program, its arguments, and what it needs in its environment. */
+export interface MachineCommand {
+	readonly file: string;
+	readonly args: readonly string[];
+	readonly env: Readonly<Record<string, string>>;
+}
+
 export interface Runtime {
 	/** `local`, or `ssh:<host>`. The key a per-host cache is filed under. */
 	readonly id: RuntimeId;
@@ -534,6 +551,18 @@ export interface Runtime {
 	 * be. Idempotent: one install per machine per DevHub start.
 	 */
 	terminalLauncher(spec: TerminalLauncherSpec): Promise<TerminalLauncher>;
+
+	/**
+	 * A command meant for this machine, as one a pseudo-terminal on the Mac
+	 * DevHub runs on can run.
+	 *
+	 * Itself on this Mac. On a host, `ssh -tt <host> -- <the command>` over
+	 * this host's own master, under the host's login environment — the same
+	 * composition a pane's pty has. It is what lets a window attached to a dev
+	 * container on a host have its DevHub terminal on this Mac and its session
+	 * on the host.
+	 */
+	commandFromHere(command: MachineCommand): Promise<MachineCommand>;
 
 	readonly cadence: RuntimeCadence;
 	/**

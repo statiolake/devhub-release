@@ -57,8 +57,12 @@ import {
 	type RequestChoice,
 	type RequestId,
 	type SessionFacts,
+	type SendingMessage,
 	type SubagentInfo,
 	type ToolEntry,
+	type ImageRef,
+	type ToolOutput,
+	type ToolOutputPart,
 	type ToolStatus,
 	type Transcript,
 	type TranscriptEntry,
@@ -73,6 +77,7 @@ import {
 	type RewindPlan,
 	type SettingName,
 } from "../protocolAdapter.js";
+import { toolTitle } from "../toolTitle.js";
 import {
 	Reader,
 	accountResponse,
@@ -295,6 +300,11 @@ export class CodexAdapter implements ProtocolAdapter {
 	private nextRpcId = 0;
 	private nextUserMessage = 0;
 	private readonly calls = new Map<string, ClientMethod>();
+	/** The messages written and not yet taken, by the call that wrote each, with the thread it went to. */
+	private readonly sending = new Map<
+		string,
+		{ readonly thread: string; readonly message: SendingMessage }
+	>();
 	private readonly sentMethods = new Set<string>();
 	private readonly responded = new Set<string>();
 	/** `thread/revert` requests DevHub made, by id: the turn each takes back from. */
@@ -372,7 +382,7 @@ export class CodexAdapter implements ProtocolAdapter {
 			}
 			switch (command.kind) {
 				case "send":
-					return this.send(command.text, command.origin);
+					return this.send(command.text, command.images, command.origin);
 				case "instruct":
 					return this.instruct(command.subagent, command.text);
 				case "interrupt":
@@ -565,6 +575,19 @@ export class CodexAdapter implements ProtocolAdapter {
 		this.writes.push(JSON.stringify({ id, result }));
 	}
 
+	/**
+	 * The conversation's messages written and not yet taken, as the transcript
+	 * shows them sending: those to its own thread, not to a subagent's.
+	 */
+	private emitSending(): void {
+		this.emit({
+			type: "sending",
+			sending: [...this.sending.values()].flatMap((each) =>
+				each.thread === this.mainThread ? [each.message] : [],
+			),
+		});
+	}
+
 	private noteSent(line: string): void {
 		const message = JSON.parse(line) as {
 			readonly id?: RpcId;
@@ -604,6 +627,23 @@ export class CodexAdapter implements ProtocolAdapter {
 					this.nextUserMessage,
 					Number(match[2]) + 1,
 				);
+				// Sending until its item comes back.
+				this.sending.set(rpcKey(message.id), {
+					thread: params.threadId,
+					message: {
+						id: params.clientUserMessageId!,
+						text: params.input
+							.flatMap((input) => (input.type === "text" ? [input.text] : []))
+							.join("\n"),
+						images: params.input.flatMap((input) =>
+							input.type === "image" && "url" in input
+								? [dataImage(input.url)]
+								: [],
+						),
+						origin: match[1] === "injection" ? "injection" : "person",
+					},
+				});
+				this.emitSending();
 			}
 		}
 		if (method === "thread/revert") {
@@ -781,12 +821,16 @@ export class CodexAdapter implements ProtocolAdapter {
 				);
 				return this.setState({ phase: "ready", turn: "none" });
 			case "turn/start":
+				this.sending.delete(rpcKey(id!));
+				this.emitSending();
 				return this.notice(
 					"error",
 					`${this.codexName} did not start the turn: ${message}`,
 					raw,
 				);
 			case "turn/steer":
+				this.sending.delete(rpcKey(id!));
+				this.emitSending();
 				return this.notice(
 					"error",
 					`${this.codexName} did not take the message: ${message}`,
@@ -830,6 +874,7 @@ export class CodexAdapter implements ProtocolAdapter {
 		};
 		this.publishSession();
 		for (const turn of thread.turns) this.replayTurn(thread.id, turn);
+		this.emitSending();
 		this.setState({
 			phase: "ready",
 			turn: this.runningTurn === undefined ? "none" : "running",
@@ -845,6 +890,8 @@ export class CodexAdapter implements ProtocolAdapter {
 	 */
 	private leaveThread(opened: ThreadOpened): void {
 		this.emit({ type: "session-switched", session: opened.thread.id });
+		this.sending.clear();
+		this.emitSending();
 		this.turnMessages.clear();
 		this.runningTurn = undefined;
 		this.threadParents.clear();
@@ -1132,7 +1179,7 @@ export class CodexAdapter implements ProtocolAdapter {
 				const match = USER_MESSAGE_ID.exec(item.clientId ?? "");
 				if (threadId === this.mainThread && !this.turnMessages.has(turnId))
 					this.turnMessages.set(turnId, id);
-				return this.put(
+				this.put(
 					{
 						kind: "user",
 						id,
@@ -1141,9 +1188,7 @@ export class CodexAdapter implements ProtocolAdapter {
 							.flatMap((input) => (input.type === "text" ? [input.text] : []))
 							.join("\n"),
 						images: item.content.flatMap((input) =>
-							input.type === "image"
-								? [{ mediaType: "image/*", label: input.label }]
-								: [],
+							input.type === "image" ? [input.image] : [],
 						),
 						origin: match?.[1] === "injection" ? "injection" : "person",
 						rewindable:
@@ -1152,6 +1197,11 @@ export class CodexAdapter implements ProtocolAdapter {
 					},
 					threadId,
 				);
+				// In the conversation now, no longer sending: in the same step.
+				for (const [call, each] of this.sending) {
+					if (each.message.id === item.clientId) this.sending.delete(call);
+				}
+				return this.emitSending();
 			}
 			case "agentMessage":
 			case "plan":
@@ -1197,11 +1247,12 @@ export class CodexAdapter implements ProtocolAdapter {
 					item.aggregatedOutput !== null ||
 					item.exitCode !== null ||
 					streamed !== undefined
-						? {
-								kind: "command" as const,
-								exitCode: item.exitCode ?? undefined,
-								output: item.aggregatedOutput ?? streamed ?? "",
-							}
+						? [
+								commandPart(
+									item.exitCode ?? undefined,
+									item.aggregatedOutput ?? streamed ?? "",
+								),
+							]
 						: undefined;
 				if (phase === "completed") this.commandOutput.delete(id);
 				return this.put(
@@ -1230,20 +1281,24 @@ export class CodexAdapter implements ProtocolAdapter {
 				);
 			}
 			case "mcpToolCall": {
-				const text =
-					item.error ??
-					(item.result === null ? undefined : mcpText(item.result));
+				const output: ToolOutput | undefined =
+					item.error !== null
+						? [{ kind: "text", text: item.error }]
+						: item.result === null
+							? undefined
+							: mcpParts(item.result);
 				return this.put(
 					this.tool(
 						id,
 						parent,
 						`mcp:${item.server}/${item.tool}`,
-						`${item.server}: ${item.tool}`,
+						toolTitle(
+							`mcp__${item.server}__${item.tool}`,
+							argumentsOf(item.arguments),
+						),
 						item.arguments,
 						toolCallStatus(item.status),
-						text === undefined
-							? undefined
-							: { kind: "text", text, truncated: false },
+						output,
 					),
 					threadId,
 				);
@@ -1256,16 +1311,12 @@ export class CodexAdapter implements ProtocolAdapter {
 						item.namespace === null
 							? item.tool
 							: `${item.namespace}/${item.tool}`,
-						item.tool,
+						toolTitle(item.tool, argumentsOf(item.arguments)),
 						item.arguments,
 						toolCallStatus(item.status),
 						item.output.length === 0
 							? undefined
-							: {
-									kind: "text",
-									text: item.output.join("\n"),
-									truncated: false,
-								},
+							: [{ kind: "text", text: item.output.join("\n") }],
 					),
 					threadId,
 				);
@@ -1293,11 +1344,12 @@ export class CodexAdapter implements ProtocolAdapter {
 						streaming ? "running" : "succeeded",
 						item.results === null
 							? undefined
-							: {
-									kind: "text",
-									text: JSON.stringify(item.results, null, 2),
-									truncated: false,
-								},
+							: [
+									{
+										kind: "text",
+										text: JSON.stringify(item.results, null, 2),
+									},
+								],
 					),
 					threadId,
 				);
@@ -1310,7 +1362,18 @@ export class CodexAdapter implements ProtocolAdapter {
 						`View image: ${item.path}`,
 						{ path: item.path },
 						streaming ? "running" : "succeeded",
-						undefined,
+						// A file on the Agent's machine, which the page names
+						// rather than opens.
+						[
+							{
+								kind: "image",
+								image: {
+									mediaType: "image/*",
+									source: { kind: "file", path: item.path },
+									label: item.path,
+								},
+							},
+						],
 					),
 					threadId,
 				);
@@ -1331,7 +1394,16 @@ export class CodexAdapter implements ProtocolAdapter {
 					id,
 				);
 			case "contextCompaction":
-				return this.notice("info", "Context compacted", undefined, parent, id);
+				return this.put(
+					{
+						kind: "compaction",
+						id,
+						parent,
+						trigger: undefined,
+						preTokens: undefined,
+					},
+					threadId,
+				);
 			case "other":
 				return this.notice(
 					"info",
@@ -1371,6 +1443,12 @@ export class CodexAdapter implements ProtocolAdapter {
 			status,
 			output,
 			spawns,
+			// Codex tells of no background task but a subagent's.
+			background: undefined,
+			// Codex sandboxes a turn, by its policy, not a call.
+			outsideSandbox: false,
+			// Codex's plan is an item of its own (`turn/plan/updated`).
+			plan: undefined,
 		};
 	}
 
@@ -1396,13 +1474,15 @@ export class CodexAdapter implements ProtocolAdapter {
 				})),
 			},
 			status,
-			{
-				kind: "diff",
-				files: changes.map((change) => ({
-					path: change.path,
-					unifiedDiff: change.diff,
-				})),
-			},
+			[
+				{
+					kind: "diff",
+					files: changes.map((change) => ({
+						path: change.path,
+						unifiedDiff: change.diff,
+					})),
+				},
+			],
 		);
 	}
 
@@ -1599,7 +1679,7 @@ export class CodexAdapter implements ProtocolAdapter {
 			type: "entry",
 			entry: {
 				...entry,
-				output: { kind: "command", exitCode: undefined, output },
+				output: [commandPart(undefined, output)],
 			},
 		});
 	}
@@ -2028,14 +2108,35 @@ export class CodexAdapter implements ProtocolAdapter {
 	// -------------------------------------------------------------------------
 	// Commands.
 
-	private send(text: string, origin: "person" | "injection"): void {
+	private send(
+		text: string,
+		images: readonly ImageRef[],
+		origin: "person" | "injection",
+	): void {
 		const { state } = this.current;
 		if (state.phase !== "ready" || this.mainThread === undefined) {
 			throw new Error(
 				`cannot send to a Codex conversation that is ${state.phase}`,
 			);
 		}
-		const input: UserInput[] = [{ type: "text", text, text_elements: [] }];
+		// Images as data URLs, which app-server takes as it takes any image
+		// URL: the file is on the page's machine, not necessarily the Agent's.
+		const input: UserInput[] = [
+			...(text === ""
+				? []
+				: [{ type: "text" as const, text, text_elements: [] }]),
+			...images.map((image): UserInput => {
+				if (image.source.kind !== "data") {
+					throw new Error(
+						`Codex is sent only an image's own bytes, not ${image.source.kind} ${JSON.stringify(image.label)}`,
+					);
+				}
+				return {
+					type: "image",
+					url: `data:${image.mediaType};base64,${image.source.base64}`,
+				};
+			}),
+		];
 		const clientUserMessageId = `devhub-${origin}-${this.nextUserMessage}`;
 		this.nextUserMessage += 1;
 		if (this.runningTurn !== undefined) {
@@ -2429,22 +2530,77 @@ function subagentState(status: CollabAgentStatus): SubagentInfo["state"] {
 }
 
 /** An MCP result's text parts, or the result whole when it has none. */
-function mcpText(result: JsonValue): string {
+/** A call's arguments, as a title reads them: an object, or nothing to read. */
+function argumentsOf(value: JsonValue): { readonly [key: string]: JsonValue } {
+	return typeof value === "object" && value !== null && !Array.isArray(value)
+		? (value as { readonly [key: string]: JsonValue })
+		: {};
+}
+
+/** An image sent as a data URL, read back as the page draws it. */
+function dataImage(url: string): ImageRef {
+	return {
+		mediaType: /^data:([^;,]+)/u.exec(url)?.[1] ?? "image/*",
+		source: { kind: "url", url },
+		label: "image",
+	};
+}
+
+/** A command's output as Codex gives it: stdout and stderr as one. */
+function commandPart(
+	exitCode: number | undefined,
+	output: string,
+): ToolOutputPart {
+	return {
+		kind: "command",
+		exitCode,
+		output,
+		stderr: undefined,
+		interrupted: false,
+	};
+}
+
+/**
+ * An MCP tool's result, as MCP content: its text and its images (which carry
+ * their pixels inline), in order. A result with neither is shown as the JSON
+ * it is.
+ */
+function mcpParts(result: JsonValue): ToolOutput {
 	const content =
 		typeof result === "object" && result !== null && !Array.isArray(result)
 			? (result as { readonly content?: JsonValue }).content
 			: undefined;
-	const texts = Array.isArray(content)
-		? content.flatMap((part) =>
-				typeof part === "object" &&
-				part !== null &&
-				!Array.isArray(part) &&
-				typeof (part as { text?: unknown }).text === "string"
-					? [(part as { text: string }).text]
-					: [],
-			)
-		: [];
-	return texts.length > 0 ? texts.join("\n") : JSON.stringify(result, null, 2);
+	const parts = (Array.isArray(content) ? content : []).flatMap(
+		(part): ToolOutputPart[] => {
+			if (typeof part !== "object" || part === null || Array.isArray(part))
+				return [];
+			const { type, text, data, mimeType } = part as {
+				readonly [key: string]: JsonValue;
+			};
+			if (type === "text" && typeof text === "string")
+				return [{ kind: "text", text }];
+			if (
+				type === "image" &&
+				typeof data === "string" &&
+				typeof mimeType === "string"
+			) {
+				return [
+					{
+						kind: "image",
+						image: {
+							mediaType: mimeType,
+							source: { kind: "data", base64: data },
+							label: "image",
+						},
+					},
+				];
+			}
+			return [];
+		},
+	);
+	return parts.length > 0
+		? parts
+		: [{ kind: "text", text: JSON.stringify(result, null, 2) }];
 }
 
 /**

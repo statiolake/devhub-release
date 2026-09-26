@@ -217,7 +217,7 @@ function result(fields: Record<string, unknown> = {}): string {
 function inTurn(): ClaudeAdapter {
 	const adapter = new ClaudeAdapter("boot");
 	adapter.received(init());
-	perform(adapter, { kind: "send", text: "go", origin: "person" });
+	perform(adapter, { kind: "send", text: "go", images: [], origin: "person" });
 	adapter.received(echo("go", "u-go"));
 	return adapter;
 }
@@ -379,12 +379,9 @@ describe("the permission fixture", () => {
 				title: "Bash: pwd",
 				input: { command: "pwd", description: "Print the working directory" },
 				status: "succeeded",
-				output: {
-					kind: "text",
-					text: "/home/testuser/project",
-					truncated: false,
-				},
+				output: [{ kind: "text", text: "/home/testuser/project" }],
 				spawns: undefined,
+				outsideSandbox: false,
 			},
 			{
 				kind: "assistant",
@@ -568,6 +565,7 @@ describe("the permission fixture", () => {
 		expect(
 			adapter.encode({
 				kind: "send",
+				images: [],
 				text: "Run pwd with Bash",
 				origin: "person",
 			}),
@@ -625,11 +623,7 @@ describe("the subagent fixture", () => {
 			parent: "tool:toolu_task",
 			title: "Grep: applyEvent",
 			status: "succeeded",
-			output: {
-				kind: "text",
-				text: "src/model/conversation.ts",
-				truncated: false,
-			},
+			output: [{ kind: "text", text: "src/model/conversation.ts" }],
 		});
 	});
 
@@ -723,6 +717,7 @@ describe("user messages", () => {
 		const adapter = new ClaudeAdapter("boot");
 		const [line] = adapter.encode({
 			kind: "send",
+			images: [],
 			text: "/review 12",
 			origin: "injection",
 		});
@@ -738,7 +733,12 @@ describe("user messages", () => {
 	it("appear when the CLI takes them, and the turn starts then", () => {
 		const adapter = new ClaudeAdapter("boot");
 		adapter.received(init());
-		perform(adapter, { kind: "send", text: "hello", origin: "person" });
+		perform(adapter, {
+			kind: "send",
+			text: "hello",
+			images: [],
+			origin: "person",
+		});
 		expect(adapter.transcript.entries).toEqual([]);
 		expect(adapter.transcript.state).toEqual({ phase: "ready", turn: "none" });
 		adapter.received(echo("hello", "u1"));
@@ -755,8 +755,18 @@ describe("user messages", () => {
 	it("are matched to what DevHub sent in order, so each keeps its own origin", () => {
 		const adapter = new ClaudeAdapter("boot");
 		adapter.received(init());
-		perform(adapter, { kind: "send", text: "same", origin: "injection" });
-		perform(adapter, { kind: "send", text: "same", origin: "person" });
+		perform(adapter, {
+			kind: "send",
+			text: "same",
+			images: [],
+			origin: "injection",
+		});
+		perform(adapter, {
+			kind: "send",
+			text: "same",
+			images: [],
+			origin: "person",
+		});
 		adapter.received(echo("same", "u1"));
 		adapter.received(echo("same", "u2"));
 		expect((entry(adapter, "user:u1") as UserEntry).origin).toBe("injection");
@@ -787,7 +797,7 @@ describe("tool calls", () => {
 		expect(entry(adapter, "tool:toolu_1")).toMatchObject({
 			title: "Read: src/x.ts",
 			status: "failed",
-			output: { kind: "text", text: "File does not exist.", truncated: false },
+			output: [{ kind: "text", text: "File does not exist." }],
 		});
 	});
 
@@ -1063,7 +1073,12 @@ describe("interrupting", () => {
 		adapter.received(
 			result({ subtype: "error_during_execution", is_error: true }),
 		);
-		perform(adapter, { kind: "send", text: "again", origin: "person" });
+		perform(adapter, {
+			kind: "send",
+			text: "again",
+			images: [],
+			origin: "person",
+		});
 		adapter.received(echo("again", "u2"));
 		adapter.received(
 			result({
@@ -1300,23 +1315,7 @@ describe("system events", () => {
 		});
 	});
 
-	it("show a compaction as information", () => {
-		const adapter = inTurn();
-		adapter.received(
-			json({
-				type: "system",
-				subtype: "compact_boundary",
-				compact_metadata: { trigger: "auto", pre_tokens: 150000 },
-			}),
-		);
-		expect(adapter.transcript.entries.at(-1)).toMatchObject({
-			kind: "notice",
-			level: "info",
-			text: "The conversation was compacted (auto, from 150000 tokens)",
-		});
-	});
-
-	it("show a background task finishing that no subagent owns", () => {
+	it("show a background task's end on the call that started it, not as a notice", () => {
 		const adapter = inTurn();
 		adapter.received(
 			assistantLine("m", [
@@ -1335,11 +1334,12 @@ describe("system events", () => {
 				summary: "npm test finished",
 			}),
 		);
-		expect(adapter.transcript.entries.at(-1)).toMatchObject({
-			kind: "notice",
-			level: "info",
-			text: "Background task completed: npm test finished",
+		expect(entry(adapter, "tool:toolu_bg")).toMatchObject({
+			background: { state: "completed", summary: "npm test finished" },
 		});
+		expect(
+			adapter.transcript.entries.filter((each) => each.kind === "notice"),
+		).toEqual([]);
 	});
 
 	it("mark a failed subagent failed", () => {
@@ -1715,7 +1715,16 @@ describe("the captured session", () => {
 			tool: "Bash",
 			title: "Bash: pwd",
 			status: "succeeded",
-			output: { kind: "text", text: "/home/testuser/project" },
+			// The captured result carries Bash's own account (stdout apart).
+			output: [
+				{
+					kind: "command",
+					exitCode: undefined,
+					output: "/home/testuser/project",
+					stderr: undefined,
+					interrupted: false,
+				},
+			],
 		});
 	});
 
@@ -1752,6 +1761,218 @@ describe("the captured session", () => {
 	});
 });
 
+describe("a message being sent", () => {
+	it("is sending from its write until the CLI's echo makes it an entry, in one step", () => {
+		const adapter = new ClaudeAdapter("boot");
+		adapter.received(init());
+		perform(adapter, {
+			kind: "send",
+			text: "go",
+			images: [],
+			origin: "person",
+		});
+		expect(adapter.transcript.sending).toEqual([
+			{ id: "sent:1", text: "go", images: [], origin: "person" },
+		]);
+		expect(adapter.transcript.entries).toEqual([]);
+		const step = adapter.received(echo("go", "u-go"));
+		expect(adapter.transcript.sending).toEqual([]);
+		expect(entry(adapter, "user:u-go")).toMatchObject({ text: "go" });
+		// The entry comes before the sending list lets go of it.
+		expect(step.events.map((event) => event.type).slice(0, 2)).toEqual([
+			"entry",
+			"sending",
+		]);
+	});
+
+	it("is sending again on a replay that has its write and no echo yet", () => {
+		const live = new ClaudeAdapter("boot");
+		const greeting = init();
+		live.received(greeting);
+		const written = perform(live, {
+			kind: "send",
+			images: [],
+			text: "go",
+			origin: "person",
+		});
+		const replayed = new ClaudeAdapter("replay");
+		replayed.received(greeting);
+		for (const line of written) replayed.sent(line);
+		expect(replayed.transcript.sending).toEqual(live.transcript.sending);
+		expect(replayed.transcript.sending).toHaveLength(1);
+	});
+
+	it("is dropped with everything else the old CLI had when it is started again", () => {
+		const adapter = new ClaudeAdapter("boot");
+		adapter.received(init());
+		perform(adapter, {
+			kind: "send",
+			text: "go",
+			images: [],
+			origin: "person",
+		});
+		adapter.received(json({ type: "devhub_resume", session: "other" }));
+		expect(adapter.transcript.sending).toEqual([]);
+	});
+});
+
+describe("a usage limit", () => {
+	it("is said, and the conversation still takes the person's next message", () => {
+		const adapter = inTurn();
+		// The limit's event names no window when the CLI cannot tell which
+		// one limits (`rateLimitType` is optional in its schema).
+		adapter.received(
+			json({
+				type: "rate_limit_event",
+				rate_limit_info: {
+					status: "rejected",
+					resetsAt: 1_800_000_000,
+					isUsingOverage: false,
+				},
+				session_id: SESSION,
+			}),
+		);
+		adapter.received(
+			assistantLine(
+				"m",
+				[{ type: "text", text: "You've hit your limit · resets 3am" }],
+				null,
+				{ error: "rate_limit" },
+			),
+		);
+		adapter.received(
+			result({ is_error: true, result: "You've hit your limit" }),
+		);
+		expect(adapter.transcript.state).toEqual({ phase: "ready", turn: "none" });
+		expect(
+			adapter.transcript.entries.some(
+				(each) => each.kind === "notice" && each.text.includes("rate_limit"),
+			),
+		).toBe(true);
+		expect(
+			perform(adapter, {
+				kind: "send",
+				text: "again",
+				images: [],
+				origin: "person",
+			}),
+		).toHaveLength(1);
+	});
+});
+
+describe("a subagent's end", () => {
+	// `claude-session-background-agents.handwritten.jsonl` is HAND-WRITTEN,
+	// shaped from what claude 2.1.x writes (read from its binary): background
+	// Agent calls whose results only say they launched (`toolUseResult.status`
+	// "async_launched"), a foreground one whose result is its end, and the
+	// ends of two background ones as `<task-notification>`s — one a meta user
+	// message naming the call, one a queued command naming only the task.
+	// One background subagent's end is recorded nowhere.
+	function resumed(): ClaudeAdapter {
+		const adapter = new ClaudeAdapter("boot");
+		const file = readFileSync(
+			join(FIXTURES, "claude-session-background-agents.handwritten.jsonl"),
+			"utf8",
+		);
+		for (const line of claudeHistoryLines(SESSION, file))
+			adapter.received(line);
+		return adapter;
+	}
+	const states = (adapter: ClaudeAdapter) =>
+		adapter.transcript.entries.flatMap((each) =>
+			each.kind === "tool" && each.spawns !== undefined
+				? [`${each.id} ${each.spawns.state}`]
+				: [],
+		);
+
+	it("is read back from a session file: as recorded, or unknown when nothing recorded it, never running", () => {
+		const adapter = resumed();
+		expect(states(adapter)).toEqual([
+			"tool:toolu_a completed",
+			"tool:toolu_b unknown",
+			"tool:toolu_c completed",
+			"tool:toolu_d failed",
+		]);
+		// A notification is nobody's words: no bubble, no notice.
+		expect(
+			adapter.transcript.entries.flatMap((each) =>
+				each.kind === "user" ? [each.text] : [],
+			),
+		).toEqual(["Survey A to D", "And D?"]);
+		expect(
+			adapter.transcript.entries.filter((each) => each.kind === "notice"),
+		).toEqual([]);
+	});
+
+	it("is taken from a notification that names only the task a background call launched", () => {
+		const adapter = inTurn();
+		adapter.received(
+			assistantLine("m", [
+				toolUse("toolu_bg", "Agent", {
+					description: "d",
+					prompt: "p",
+					subagent_type: "general",
+				}),
+			]),
+		);
+		adapter.received(
+			json({
+				...JSON.parse(toolResult("toolu_bg", "Async agent launched")),
+				tool_use_result: {
+					isAsync: true,
+					status: "async_launched",
+					agentId: "agent-1",
+				},
+			}),
+		);
+		expect(states(adapter)).toEqual(["tool:toolu_bg running"]);
+		adapter.received(
+			json({
+				type: "system",
+				subtype: "task_notification",
+				task_id: "agent-1",
+				status: "completed",
+				summary: "done",
+			}),
+		);
+		expect(states(adapter)).toEqual(["tool:toolu_bg completed"]);
+	});
+
+	it("is unknown once the CLI running it is replaced, when nothing told it", () => {
+		const adapter = inTurn();
+		adapter.received(
+			assistantLine("m", [
+				toolUse("toolu_bg", "Agent", {
+					description: "d",
+					prompt: "p",
+					subagent_type: "general",
+				}),
+			]),
+		);
+		adapter.received(
+			json({
+				...JSON.parse(toolResult("toolu_bg", "Async agent launched")),
+				tool_use_result: {
+					isAsync: true,
+					status: "async_launched",
+					agentId: "agent-1",
+				},
+			}),
+		);
+		adapter.received(result());
+		perform(adapter, {
+			kind: "send",
+			text: "next",
+			images: [],
+			origin: "person",
+		});
+		adapter.received(echo("next", "u-next"));
+		adapter.received(result());
+		adapter.received(json({ type: "devhub_rewind", message: "user:u-next" }));
+		expect(states(adapter)).toEqual(["tool:toolu_bg unknown"]);
+	});
+});
+
 describe("a resumed session's history", () => {
 	// The lines `resume.ts` makes of the hand-written session file
 	// (`claude-session-file.handwritten.jsonl`), put before the CLI's own.
@@ -1782,7 +2003,7 @@ describe("a resumed session's history", () => {
 		expect(tools).toHaveLength(1);
 		expect(tools[0]).toMatchObject({
 			status: "succeeded",
-			output: { kind: "text", text: "main.ts" },
+			output: [{ kind: "command", output: "main.ts" }],
 		});
 		expect(
 			adapter.transcript.entries.flatMap((each) =>
@@ -1818,13 +2039,23 @@ describe("taking back the last turn", () => {
 	function twoTurns(version = "2.1.282"): ClaudeAdapter {
 		const adapter = new ClaudeAdapter("boot");
 		adapter.received(init({ claude_code_version: version }));
-		perform(adapter, { kind: "send", text: "first", origin: "person" });
+		perform(adapter, {
+			kind: "send",
+			text: "first",
+			images: [],
+			origin: "person",
+		});
 		adapter.received(echo("first", "u1"));
 		adapter.received(
 			assistantLine("msg_1", [TEXT("one")], null, { uuid: "a1" }),
 		);
 		adapter.received(result());
-		perform(adapter, { kind: "send", text: "second", origin: "person" });
+		perform(adapter, {
+			kind: "send",
+			text: "second",
+			images: [],
+			origin: "person",
+		});
 		adapter.received(echo("second", "u2"));
 		adapter.received(
 			assistantLine("msg_2", [TEXT("two")], null, { uuid: "a2" }),
@@ -1885,7 +2116,12 @@ describe("taking back the last turn", () => {
 		adapter.received(initialized("boot:1"));
 		expect(adapter.transcript.state).toEqual({ phase: "ready", turn: "none" });
 
-		perform(adapter, { kind: "send", text: "second, again", origin: "person" });
+		perform(adapter, {
+			kind: "send",
+			text: "second, again",
+			images: [],
+			origin: "person",
+		});
 		adapter.received(echo("second, again", "u3"));
 		expect(entry(adapter, "user:u3")).toMatchObject({ text: "second, again" });
 		// And that message is the one to take back next, from the same anchor.
@@ -1899,7 +2135,12 @@ describe("taking back the last turn", () => {
 	it("starts a fresh session when the message was the first", () => {
 		const adapter = new ClaudeAdapter("boot");
 		adapter.received(init({ claude_code_version: "2.1.282" }));
-		perform(adapter, { kind: "send", text: "first", origin: "person" });
+		perform(adapter, {
+			kind: "send",
+			text: "first",
+			images: [],
+			origin: "person",
+		});
 		adapter.received(echo("first", "u1"));
 		adapter.received(result());
 		expect(adapter.rewind(entryId("user:u1"))).toMatchObject({
@@ -1919,7 +2160,12 @@ describe("taking back the last turn", () => {
 		);
 		for (const line of history) adapter.received(line);
 		adapter.received(init({ claude_code_version: "2.1.282" }));
-		perform(adapter, { kind: "send", text: "next", origin: "person" });
+		perform(adapter, {
+			kind: "send",
+			text: "next",
+			images: [],
+			origin: "person",
+		});
 		adapter.received(echo("next", "u9"));
 		adapter.received(result());
 		const last = (JSON.parse(history.at(-1)!) as { record: { uuid: string } })
@@ -1951,7 +2197,12 @@ describe("taking back the last turn", () => {
 		expect(adapter.transcript.entries).toEqual([]);
 
 		const three = twoTurns();
-		perform(three, { kind: "send", text: "third", origin: "person" });
+		perform(three, {
+			kind: "send",
+			text: "third",
+			images: [],
+			origin: "person",
+		});
 		three.received(echo("third", "u3"));
 		three.received(result());
 		const cut = three.rewind(entryId("user:u2"));
@@ -1969,7 +2220,12 @@ describe("taking back the last turn", () => {
 
 	it("refuses a message that is not a rewind target now", () => {
 		const adapter = twoTurns();
-		perform(adapter, { kind: "send", text: "third", origin: "person" });
+		perform(adapter, {
+			kind: "send",
+			text: "third",
+			images: [],
+			origin: "person",
+		});
 		adapter.received(echo("third", "u3"));
 		expect(() => adapter.rewind(entryId("user:u1"))).toThrow(
 			/user:u1 is not a message the conversation can be rewound to now/,
@@ -1988,12 +2244,23 @@ describe("a message written while a turn runs", () => {
 	it("is queued for the turn's next step, and one written between turns starts one", () => {
 		const adapter = new ClaudeAdapter("boot");
 		adapter.received(init());
-		const idle = adapter.encode({ kind: "send", text: "go", origin: "person" });
+		const idle = adapter.encode({
+			kind: "send",
+			text: "go",
+			images: [],
+			origin: "person",
+		});
 		expect(JSON.parse(idle[0]!)).not.toHaveProperty("priority");
-		perform(adapter, { kind: "send", text: "go", origin: "person" });
+		perform(adapter, {
+			kind: "send",
+			text: "go",
+			images: [],
+			origin: "person",
+		});
 		adapter.received(echo("go", "u1"));
 		const midTurn = adapter.encode({
 			kind: "send",
+			images: [],
 			text: "and also this",
 			origin: "person",
 		});
@@ -2003,7 +2270,12 @@ describe("a message written while a turn runs", () => {
 			message: { content: "and also this" },
 		});
 		// It is the person's like any other once the CLI takes it.
-		perform(adapter, { kind: "send", text: "and also this", origin: "person" });
+		perform(adapter, {
+			kind: "send",
+			text: "and also this",
+			images: [],
+			origin: "person",
+		});
 		adapter.received(echo("and also this", "u2"));
 		expect(entry(adapter, "user:u2")).toMatchObject({
 			origin: "person",
@@ -2031,7 +2303,12 @@ describe("going on with another session (/resume)", () => {
 	function oneTurn(): ClaudeAdapter {
 		const adapter = new ClaudeAdapter("boot");
 		adapter.received(init());
-		perform(adapter, { kind: "send", text: "first", origin: "person" });
+		perform(adapter, {
+			kind: "send",
+			text: "first",
+			images: [],
+			origin: "person",
+		});
 		adapter.received(echo("first", "u1"));
 		adapter.received(
 			assistantLine("msg_1", [{ type: "text", text: "one" }], null, {
@@ -2113,8 +2390,1002 @@ describe("going on with another session (/resume)", () => {
 	it("is refused while a turn runs", () => {
 		const adapter = new ClaudeAdapter("boot");
 		adapter.received(init());
-		perform(adapter, { kind: "send", text: "first", origin: "person" });
+		perform(adapter, {
+			kind: "send",
+			text: "first",
+			images: [],
+			origin: "person",
+		});
 		adapter.received(echo("first", "u1"));
 		expect(() => adapter.resumeSession(OTHER, [])).toThrow(/not idle/);
+	});
+});
+
+describe("what a tool gave back", () => {
+	/** A tool_result for `toolUseId`, with its content as the CLI gives it and the tool's own account. */
+	function resultOf(
+		toolUseId: string,
+		content: unknown,
+		{
+			isError = false,
+			toolUseResult,
+		}: { isError?: boolean; toolUseResult?: unknown } = {},
+	): string {
+		return json({
+			type: "user",
+			message: {
+				role: "user",
+				content: [
+					{
+						type: "tool_result",
+						tool_use_id: toolUseId,
+						content,
+						is_error: isError,
+					},
+				],
+			},
+			parent_tool_use_id: null,
+			session_id: SESSION,
+			...(toolUseResult === undefined
+				? {}
+				: { tool_use_result: toolUseResult }),
+		});
+	}
+
+	function called(name: string, input: Record<string, unknown>): ClaudeAdapter {
+		const adapter = inTurn();
+		adapter.received(assistantLine("msg_t", [toolUse("toolu_t", name, input)]));
+		return adapter;
+	}
+
+	function output(adapter: ClaudeAdapter): ToolEntry["output"] {
+		return (entry(adapter, "tool:toolu_t") as ToolEntry).output;
+	}
+
+	const PNG = "iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAYAAAAfFcSJAAAADUlEQVR42mNk";
+
+	it("is an Edit's diff from the CLI's patch, with its line numbers", () => {
+		const adapter = called("Edit", {
+			file_path: "/home/testuser/project/src/x.ts",
+			old_string: "const a = 1;",
+			new_string: "const a = 2;",
+		});
+		adapter.received(
+			resultOf("toolu_t", "The file has been updated.", {
+				toolUseResult: {
+					filePath: "/home/testuser/project/src/x.ts",
+					oldString: "const a = 1;",
+					newString: "const a = 2;",
+					structuredPatch: [
+						{
+							oldStart: 3,
+							oldLines: 1,
+							newStart: 3,
+							newLines: 1,
+							lines: ["-const a = 1;", "+const a = 2;"],
+						},
+					],
+				},
+			}),
+		);
+		expect(output(adapter)).toEqual([
+			{
+				kind: "diff",
+				files: [
+					{
+						path: "/home/testuser/project/src/x.ts",
+						unifiedDiff: "@@ -3,1 +3,1 @@\n-const a = 1;\n+const a = 2;",
+					},
+				],
+			},
+		]);
+	});
+
+	it("is an edit's diff from its input when the CLI gave no patch: Edit, MultiEdit, and a Write of a new file", () => {
+		const edit = called("Edit", {
+			file_path: "src/x.ts",
+			old_string: "a\nb",
+			new_string: "c",
+		});
+		edit.received(resultOf("toolu_t", "The file has been updated."));
+		expect(output(edit)).toEqual([
+			{
+				kind: "diff",
+				files: [{ path: "src/x.ts", unifiedDiff: "@@\n-a\n-b\n+c" }],
+			},
+		]);
+		const multi = called("MultiEdit", {
+			file_path: "src/y.ts",
+			edits: [
+				{ old_string: "one", new_string: "1" },
+				{ old_string: "two", new_string: "2" },
+			],
+		});
+		multi.received(resultOf("toolu_t", "Applied 2 edits."));
+		expect(output(multi)).toEqual([
+			{
+				kind: "diff",
+				files: [
+					{ path: "src/y.ts", unifiedDiff: "@@\n-one\n+1\n@@\n-two\n+2" },
+				],
+			},
+		]);
+		const write = called("Write", {
+			file_path: "notes.md",
+			content: "# Notes\nhi",
+		});
+		write.received(
+			resultOf("toolu_t", "File created.", {
+				toolUseResult: {
+					type: "create",
+					filePath: "notes.md",
+					content: "# Notes\nhi",
+					structuredPatch: [],
+				},
+			}),
+		);
+		expect(output(write)).toEqual([
+			{
+				kind: "diff",
+				files: [{ path: "notes.md", unifiedDiff: "@@\n+# Notes\n+hi" }],
+			},
+		]);
+	});
+
+	it("is a failed edit's own words, not a diff that did not happen", () => {
+		const adapter = called("Edit", {
+			file_path: "src/x.ts",
+			old_string: "a",
+			new_string: "b",
+		});
+		adapter.received(
+			resultOf("toolu_t", "String to replace not found in file.", {
+				isError: true,
+				toolUseResult: "Error: String to replace not found in file.",
+			}),
+		);
+		expect(output(adapter)).toEqual([
+			{ kind: "text", text: "String to replace not found in file." },
+		]);
+	});
+
+	it("is a command's output with stderr apart, and whether it was interrupted", () => {
+		const adapter = called("Bash", { command: "make" });
+		adapter.received(
+			resultOf("toolu_t", "built\nwarning: old", {
+				toolUseResult: {
+					stdout: "built",
+					stderr: "warning: old",
+					interrupted: true,
+					isImage: false,
+				},
+			}),
+		);
+		expect(output(adapter)).toEqual([
+			{
+				kind: "command",
+				exitCode: undefined,
+				output: "built",
+				stderr: "warning: old",
+				interrupted: true,
+			},
+		]);
+	});
+
+	it("is a failed command's exit code and output, read from the words the CLI gives the model", () => {
+		const adapter = called("Bash", { command: "npm test" });
+		adapter.received(
+			resultOf("toolu_t", "Exit code 2\n1 test failed", {
+				isError: true,
+				toolUseResult: "Error: Exit code 2\n1 test failed",
+			}),
+		);
+		expect(output(adapter)).toEqual([
+			{
+				kind: "command",
+				exitCode: 2,
+				output: "1 test failed",
+				stderr: undefined,
+				interrupted: false,
+			},
+		]);
+		expect((entry(adapter, "tool:toolu_t") as ToolEntry).status).toBe("failed");
+	});
+
+	it("is output too large for the conversation, as the CLI's note of where it saved it and the start it kept", () => {
+		const adapter = called("Bash", { command: "cat big.log" });
+		adapter.received(
+			resultOf(
+				"toolu_t",
+				"<persisted-output>\nOutput too large (60KB). Full output saved to: /home/testuser/.claude/out/abc.txt\n\nPreview (first 2KB):\nline 1\nline 2\n</persisted-output>",
+				{
+					toolUseResult: {
+						stdout: "line 1\nline 2\n…",
+						stderr: "",
+						interrupted: false,
+						persistedOutputPath: "/home/testuser/.claude/out/abc.txt",
+						persistedOutputSize: 61440,
+					},
+				},
+			),
+		);
+		expect(output(adapter)).toEqual([
+			{
+				kind: "persisted",
+				note: "Output too large (60KB). Full output saved to: /home/testuser/.claude/out/abc.txt",
+				path: "/home/testuser/.claude/out/abc.txt",
+				preview: "line 1\nline 2",
+			},
+		]);
+	});
+
+	it("keeps an image and a tool reference in the order the tool gave them, beside its words", () => {
+		const adapter = called("mcp__browser__screenshot", { tabId: 1 });
+		adapter.received(
+			resultOf(
+				"toolu_t",
+				[
+					{ type: "text", text: "Captured the page." },
+					{
+						type: "image",
+						source: { type: "base64", media_type: "image/png", data: PNG },
+					},
+					{ type: "tool_reference", tool_name: "mcp__browser__click" },
+				],
+				{ toolUseResult: [{ type: "text", text: "Captured the page." }] },
+			),
+		);
+		expect(output(adapter)).toEqual([
+			{ kind: "text", text: "Captured the page." },
+			{
+				kind: "image",
+				image: {
+					mediaType: "image/png",
+					source: { kind: "data", base64: PNG },
+					label: "image",
+				},
+			},
+			{ kind: "reference", name: "mcp__browser__click" },
+		]);
+		expect(
+			adapter.transcript.entries.filter((each) => each.kind === "notice"),
+		).toEqual([]);
+	});
+
+	it("says once that a tool result held a block DevHub does not know, never dropping it in silence", () => {
+		const adapter = called("Read", { file_path: "a.bin" });
+		adapter.received(
+			resultOf("toolu_t", [
+				{ type: "text", text: "read" },
+				{ type: "hologram", data: "…" },
+			]),
+		);
+		const notices = adapter.transcript.entries.filter(
+			(each): each is NoticeEntry => each.kind === "notice",
+		);
+		expect(notices.map((each) => [each.level, each.text])).toEqual([
+			[
+				"warning",
+				'claude 2.1.0 printed a "tool_result/hologram" event DevHub does not know',
+			],
+		]);
+		expect(output(adapter)).toEqual([{ kind: "text", text: "read" }]);
+	});
+
+	it("reads a result whose own account is the error's words as no launch, not as a mismatch", () => {
+		const adapter = called("Agent", { description: "look", prompt: "look" });
+		adapter.received(
+			resultOf("toolu_t", "User rejected the call.", {
+				isError: true,
+				toolUseResult: "User rejected the call.",
+			}),
+		);
+		expect(entry(adapter, "tool:toolu_t")).toMatchObject({
+			status: "failed",
+			spawns: { state: "failed" },
+		});
+	});
+});
+
+describe("images the person put in a message", () => {
+	const PNG = "iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAYAAAAfFcSJAAAADUlEQVR42mNk";
+
+	it("are on the message's entry, with its words, when the CLI echoes it", () => {
+		const adapter = new ClaudeAdapter("boot");
+		adapter.received(init());
+		perform(adapter, {
+			kind: "send",
+			text: "what is this?",
+			images: [],
+			origin: "person",
+		});
+		adapter.received(
+			json({
+				type: "user",
+				message: {
+					role: "user",
+					content: [
+						{
+							type: "image",
+							source: { type: "base64", media_type: "image/png", data: PNG },
+						},
+						{ type: "text", text: "what is this?" },
+					],
+				},
+				parent_tool_use_id: null,
+				session_id: SESSION,
+				uuid: "u-img",
+			}),
+		);
+		expect(entry(adapter, "user:u-img")).toMatchObject({
+			text: "what is this?",
+			images: [
+				{
+					mediaType: "image/png",
+					source: { kind: "data", base64: PNG },
+				},
+			],
+		});
+		expect(adapter.transcript.sending).toEqual([]);
+	});
+});
+
+describe("images the person sends", () => {
+	const PNG = "iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAYAAAAfFcSJAAAADUlEQVR42mNk";
+	const IMAGE = {
+		mediaType: "image/png",
+		source: { kind: "data", base64: PNG },
+		label: "shot.png",
+	} as const;
+
+	it("are written as image blocks before the words, and the message is sending with them until its echo", () => {
+		const adapter = new ClaudeAdapter("boot");
+		adapter.received(init());
+		const [line] = perform(adapter, {
+			kind: "send",
+			text: "what is this?",
+			origin: "person",
+			images: [IMAGE],
+		});
+		expect(JSON.parse(line!)).toMatchObject({
+			type: "user",
+			message: {
+				role: "user",
+				content: [
+					{
+						type: "image",
+						source: { type: "base64", media_type: "image/png", data: PNG },
+					},
+					{ type: "text", text: "what is this?" },
+				],
+			},
+		});
+		// What was written is what it is known by: the API's block names no file.
+		expect(adapter.transcript.sending).toEqual([
+			{
+				id: "sent:1",
+				text: "what is this?",
+				images: [{ ...IMAGE, label: "image" }],
+				origin: "person",
+			},
+		]);
+		adapter.received(
+			json({
+				type: "user",
+				message: JSON.parse(line!).message,
+				parent_tool_use_id: null,
+				session_id: SESSION,
+				uuid: "u-img",
+			}),
+		);
+		expect(adapter.transcript.sending).toEqual([]);
+		expect(entry(adapter, "user:u-img")).toMatchObject({
+			text: "what is this?",
+			images: [
+				{ mediaType: "image/png", source: { kind: "data", base64: PNG } },
+			],
+		});
+	});
+
+	it("can be sent without words", () => {
+		const adapter = new ClaudeAdapter("boot");
+		adapter.received(init());
+		const [line] = perform(adapter, {
+			kind: "send",
+			text: "",
+			origin: "person",
+			images: [IMAGE],
+		});
+		expect(JSON.parse(line!).message.content).toEqual([
+			{
+				type: "image",
+				source: { type: "base64", media_type: "image/png", data: PNG },
+			},
+		]);
+	});
+
+	it("are refused when the image is not the page's own bytes", () => {
+		const adapter = new ClaudeAdapter("boot");
+		adapter.received(init());
+		expect(() =>
+			adapter.encode({
+				kind: "send",
+				text: "x",
+				origin: "person",
+				images: [
+					{
+						mediaType: "image/png",
+						source: { kind: "file", path: "/a.png" },
+						label: "/a.png",
+					},
+				],
+			}),
+		).toThrow(/only an image's own bytes/);
+	});
+});
+
+describe("a command run outside the sandbox", () => {
+	it("is marked on its call, from the call's own input, and no other call is", () => {
+		const adapter = inTurn();
+		adapter.received(
+			assistantLine("msg_s", [
+				toolUse("toolu_off", "Bash", {
+					command: "brew install jq",
+					dangerouslyDisableSandbox: true,
+				}),
+				toolUse("toolu_on", "Bash", { command: "ls" }),
+			]),
+		);
+		expect(entry(adapter, "tool:toolu_off")).toMatchObject({
+			outsideSandbox: true,
+		});
+		expect(entry(adapter, "tool:toolu_on")).toMatchObject({
+			outsideSandbox: false,
+		});
+	});
+});
+
+describe("a slash command and its output", () => {
+	/** A user record of a session file, as `devhub_history` carries it. */
+	function past(uuid: string, content: string): string {
+		return json({
+			type: "devhub_history",
+			record: { type: "user", uuid, message: { role: "user", content } },
+		});
+	}
+
+	function commands(adapter: ClaudeAdapter) {
+		return adapter.transcript.entries.filter((each) => each.kind === "command");
+	}
+
+	it("is one compact entry, the command with its arguments and what it printed, with the caveat left out", () => {
+		const adapter = new ClaudeAdapter("boot");
+		adapter.received(
+			past(
+				"u1",
+				"<local-command-caveat>Caveat: the messages below were generated by the user while running local commands.</local-command-caveat>",
+			),
+		);
+		adapter.received(
+			past(
+				"u2",
+				"<command-name>/model</command-name>\n<command-message>model</command-message>\n<command-args>sonnet</command-args>",
+			),
+		);
+		adapter.received(
+			past(
+				"u3",
+				"<local-command-stdout>Set model to \u001b[1msonnet\u001b[22m</local-command-stdout>",
+			),
+		);
+		expect(adapter.transcript.entries).toEqual([
+			{
+				kind: "command",
+				id: "command:u2",
+				parent: null,
+				line: "/model sonnet",
+				output: "Set model to sonnet",
+				failed: false,
+			},
+		]);
+	});
+
+	it("says a command's error as failed, and a shell-mode command the same way", () => {
+		const adapter = new ClaudeAdapter("boot");
+		adapter.received(
+			past(
+				"u1",
+				"<command-name>/nope</command-name>\n<command-args></command-args>",
+			),
+		);
+		adapter.received(
+			past(
+				"u2",
+				"<local-command-stderr>Unknown command: /nope</local-command-stderr>",
+			),
+		);
+		adapter.received(past("u3", "<bash-input>ls src</bash-input>"));
+		adapter.received(
+			past(
+				"u4",
+				"<bash-stdout>main.ts</bash-stdout><bash-stderr></bash-stderr>",
+			),
+		);
+		expect(commands(adapter)).toEqual([
+			{
+				kind: "command",
+				id: "command:u1",
+				parent: null,
+				line: "/nope",
+				output: "Unknown command: /nope",
+				failed: true,
+			},
+			{
+				kind: "command",
+				id: "command:u3",
+				parent: null,
+				line: "! ls src",
+				output: "main.ts",
+				failed: false,
+			},
+		]);
+	});
+
+	it("is output alone when nothing said which command printed it", () => {
+		const adapter = new ClaudeAdapter("boot");
+		adapter.received(
+			past("u1", "<local-command-stdout>Compacted.</local-command-stdout>"),
+		);
+		expect(commands(adapter)).toEqual([
+			{
+				kind: "command",
+				id: "command:u1",
+				parent: null,
+				line: undefined,
+				output: "Compacted.",
+				failed: false,
+			},
+		]);
+	});
+
+	it("takes the echo of a command DevHub sent as that command, no longer sending", () => {
+		const adapter = new ClaudeAdapter("boot");
+		adapter.received(init());
+		perform(adapter, {
+			kind: "send",
+			text: "/review 12",
+			images: [],
+			origin: "injection",
+		});
+		adapter.received(
+			echo(
+				"<command-name>/review</command-name>\n<command-message>review</command-message>\n<command-args>12</command-args>",
+				"u-cmd",
+			),
+		);
+		expect(adapter.transcript.sending).toEqual([]);
+		expect(commands(adapter)).toEqual([
+			{
+				kind: "command",
+				id: "command:u-cmd",
+				parent: null,
+				line: "/review 12",
+				output: undefined,
+				failed: false,
+			},
+		]);
+		expect(
+			adapter.transcript.entries.filter((each) => each.kind === "notice"),
+		).toEqual([]);
+	});
+});
+
+describe("the CLI's other system events", () => {
+	function system(
+		subtype: string,
+		fields: Record<string, unknown> = {},
+	): string {
+		return json({ type: "system", subtype, session_id: SESSION, ...fields });
+	}
+
+	function notices(adapter: ClaudeAdapter): [string, string][] {
+		return adapter.transcript.entries.flatMap((each) =>
+			each.kind === "notice" ? [[each.level, each.text]] : [],
+		);
+	}
+
+	it("are drawn as what each says, or left out by a rule, never as an event DevHub does not know", () => {
+		const adapter = inTurn();
+		for (const line of [
+			system("turn_duration", { durationMs: 1200, messageCount: 4 }),
+			system("thinking_tokens", { tokens: 10 }),
+			system("background_tasks_changed", { tasks: [] }),
+			system("bridge_status", {
+				content: "Remote Control on",
+				url: "https://example.com/x",
+			}),
+			system("stop_hook_summary", {
+				hookCount: 1,
+				hookInfos: [{ command: "true", durationMs: 3 }],
+				hookErrors: [],
+				preventedContinuation: false,
+				hasOutput: false,
+				level: "info",
+			}),
+			system("away_summary", {
+				content: "You were away; the tests were fixed.",
+			}),
+			system("informational", {
+				content: "Auto-update installed.",
+				level: "info",
+			}),
+			system("informational", { content: "Low disk space.", level: "warning" }),
+			system("model_refusal_no_fallback", {
+				content: "The model declined to answer.",
+				level: "error",
+				apiRefusalExplanation: "policy",
+			}),
+			system("stop_hook_summary", {
+				hookCount: 1,
+				hookInfos: [],
+				hookErrors: ["lint failed"],
+				preventedContinuation: true,
+				stopReason: "fix lint",
+				hasOutput: true,
+				level: "warning",
+			}),
+		])
+			adapter.received(line);
+		expect(notices(adapter)).toEqual([
+			["info", "While you were away: You were away; the tests were fixed."],
+			["info", "Auto-update installed."],
+			["warning", "Low disk space."],
+			["error", "The model declined to answer. (policy)"],
+			["warning", "A stop hook failed: lint failed"],
+		]);
+	});
+
+	it("draw a local command the CLI ran as that command and its output", () => {
+		const adapter = inTurn();
+		adapter.received(
+			system("local_command", {
+				content:
+					"<command-name>/cost</command-name>\n<command-args></command-args>",
+				level: "info",
+			}),
+		);
+		adapter.received(
+			system("local_command", {
+				content:
+					"<local-command-stdout>Total cost: $0.10</local-command-stdout>",
+				level: "info",
+			}),
+		);
+		expect(
+			adapter.transcript.entries.filter((each) => each.kind === "command"),
+		).toMatchObject([{ line: "/cost", output: "Total cost: $0.10" }]);
+		expect(notices(adapter)).toEqual([]);
+	});
+
+	it("end a task named only by its id, by the call task_started tied it to", () => {
+		const adapter = inTurn();
+		adapter.received(
+			assistantLine("m", [
+				toolUse("toolu_bg", "Bash", {
+					command: "npm run watch",
+					run_in_background: true,
+				}),
+			]),
+		);
+		adapter.received(
+			system("task_started", {
+				task_id: "b7",
+				tool_use_id: "toolu_bg",
+				description: "watch",
+			}),
+		);
+		adapter.received(
+			system("task_notification", {
+				task_id: "b7",
+				status: "stopped",
+				summary: "stopped",
+			}),
+		);
+		expect((entry(adapter, "tool:toolu_bg") as ToolEntry).background).toEqual({
+			state: "failed",
+			summary: "stopped",
+		});
+	});
+
+	it("end a background command read back from a session file, named only by its task id", () => {
+		const adapter = new ClaudeAdapter("boot");
+		const past = (record: Record<string, unknown>) =>
+			adapter.received(json({ type: "devhub_history", record }));
+		past({
+			type: "assistant",
+			uuid: "a1",
+			message: {
+				id: "m1",
+				role: "assistant",
+				content: [
+					toolUse("toolu_bg", "Bash", {
+						command: "sleep 9",
+						run_in_background: true,
+					}),
+				],
+			},
+		});
+		past({
+			type: "user",
+			uuid: "u1",
+			message: {
+				role: "user",
+				content: [
+					{
+						type: "tool_result",
+						tool_use_id: "toolu_bg",
+						content: "Running in the background with ID: b9",
+					},
+				],
+			},
+			tool_use_result: {
+				stdout: "",
+				stderr: "",
+				interrupted: false,
+				backgroundTaskId: "b9",
+			},
+		});
+		past({
+			type: "user",
+			uuid: "u2",
+			message: {
+				role: "user",
+				content:
+					"<task-notification>\n<task-id>b9</task-id>\n<status>completed</status>\n<summary>sleep ended</summary>\n</task-notification>",
+			},
+		});
+		expect((entry(adapter, "tool:toolu_bg") as ToolEntry).background).toEqual({
+			state: "completed",
+			summary: "sleep ended",
+		});
+	});
+});
+
+describe("a teammate", () => {
+	function spawned(): ClaudeAdapter {
+		const adapter = inTurn();
+		adapter.received(
+			assistantLine("m", [
+				toolUse("toolu_tm", "Agent", {
+					description: "research",
+					prompt: "look into it",
+					subagent_type: "general",
+				}),
+			]),
+		);
+		adapter.received(
+			json({
+				...JSON.parse(toolResult("toolu_tm", "Spawned successfully.")),
+				tool_use_result: {
+					status: "teammate_spawned",
+					prompt: "look into it",
+					teammate_id: "researcher@team",
+					agent_id: "researcher@team",
+					name: "researcher",
+					team_name: "team",
+				},
+			}),
+		);
+		return adapter;
+	}
+
+	function says(
+		adapter: ClaudeAdapter,
+		body: string,
+		from = "researcher",
+	): void {
+		adapter.received(
+			echo(
+				`<teammate-message teammate_id="${from}" color="blue" summary="a note">\n${body}\n</teammate-message>`,
+				`u-${Math.random()}`,
+			),
+		);
+	}
+
+	const state = (adapter: ClaudeAdapter) =>
+		(entry(adapter, "tool:toolu_tm") as ToolEntry).spawns?.state;
+
+	it("runs once spawned, not completed by its spawn call's result", () => {
+		expect(state(spawned())).toBe("running");
+	});
+
+	it("is idle when it says so, failed when its idleness names a failure, and done when its shutdown is approved", () => {
+		const adapter = spawned();
+		says(
+			adapter,
+			JSON.stringify({
+				type: "idle_notification",
+				from: "researcher",
+				idleReason: "available",
+				timestamp: "t",
+			}),
+		);
+		expect(state(adapter)).toBe("idle");
+		says(
+			adapter,
+			JSON.stringify({
+				type: "shutdown_approved",
+				from: "researcher",
+				requestId: "r",
+				timestamp: "t",
+			}),
+		);
+		expect(state(adapter)).toBe("completed");
+		const failing = spawned();
+		says(
+			failing,
+			JSON.stringify({
+				type: "idle_notification",
+				from: "researcher",
+				idleReason: "failed",
+				failureReason: "crashed",
+				timestamp: "t",
+			}),
+		);
+		expect(state(failing)).toBe("failed");
+	});
+
+	it("draws what it says as a quiet line from it, not as the person's message, and its protocol messages not at all", () => {
+		const adapter = spawned();
+		says(adapter, "Found the cause in parser.ts.");
+		says(
+			adapter,
+			JSON.stringify({
+				type: "idle_notification",
+				from: "researcher",
+				idleReason: "available",
+				timestamp: "t",
+			}),
+		);
+		const drawn = adapter.transcript.entries.filter(
+			(each) => each.kind === "notice" || each.kind === "user",
+		);
+		expect(
+			drawn.map((each) => [each.kind, "text" in each ? each.text : ""]),
+		).toEqual([
+			["user", "go"],
+			["notice", "From researcher: Found the cause in parser.ts."],
+		]);
+	});
+
+	it("is unknown, never running or done, when read back from a session file with nothing after its spawn", () => {
+		const adapter = new ClaudeAdapter("boot");
+		const past = (record: Record<string, unknown>) =>
+			adapter.received(json({ type: "devhub_history", record }));
+		past({
+			type: "assistant",
+			uuid: "a1",
+			message: {
+				id: "m1",
+				role: "assistant",
+				content: [
+					toolUse("toolu_tm", "Agent", {
+						description: "research",
+						prompt: "p",
+					}),
+				],
+			},
+		});
+		past({
+			type: "user",
+			uuid: "u1",
+			message: {
+				role: "user",
+				content: [
+					{ type: "tool_result", tool_use_id: "toolu_tm", content: "Spawned." },
+				],
+			},
+			tool_use_result: {
+				status: "teammate_spawned",
+				name: "researcher",
+				teammate_id: "researcher@team",
+			},
+		});
+		expect(state(adapter)).toBe("unknown");
+	});
+});
+
+describe("a TodoWrite call", () => {
+	it("carries the plan it sets, each step with its status, the one under way in its present form", () => {
+		const adapter = inTurn();
+		adapter.received(
+			assistantLine("m", [
+				toolUse("toolu_todo", "TodoWrite", {
+					todos: [
+						{
+							content: "Read the code",
+							status: "completed",
+							activeForm: "Reading the code",
+						},
+						{
+							content: "Fix the bug",
+							status: "in_progress",
+							activeForm: "Fixing the bug",
+						},
+						{
+							content: "Run the tests",
+							status: "pending",
+							activeForm: "Running the tests",
+						},
+					],
+				}),
+			]),
+		);
+		expect(entry(adapter, "tool:toolu_todo")).toMatchObject({
+			title: "TodoWrite: 1 of 3 done",
+			plan: [
+				{ text: "Read the code", status: "completed" },
+				{ text: "Fixing the bug", status: "in_progress" },
+				{ text: "Run the tests", status: "pending" },
+			],
+		});
+	});
+});
+
+describe("a resumed session's past, whole", () => {
+	it("draws what was live beside the messages: a queued message, an attached and an edited file, an away summary, a command, and the compaction as a divider", () => {
+		const adapter = new ClaudeAdapter("boot");
+		const file = readFileSync(
+			join(FIXTURES, "claude-session-resume-complete.handwritten.jsonl"),
+			"utf8",
+		);
+		for (const line of claudeHistoryLines(SESSION, file))
+			adapter.received(line);
+		expect(
+			adapter.transcript.entries.map((each) => {
+				switch (each.kind) {
+					case "user":
+						return `user: ${each.text}`;
+					case "assistant":
+						return `assistant: ${each.blocks.map((block) => (block.kind === "text" ? block.markdown : "")).join("")}`;
+					case "notice":
+						return `notice(${each.level}): ${each.text}`;
+					case "command":
+						return `command: ${each.line} -> ${each.output}`;
+					case "compaction":
+						return `compaction: ${each.trigger} ${each.preTokens}`;
+					default:
+						return each.kind;
+				}
+			}),
+		).toEqual([
+			"user: Start on the docs",
+			"assistant: Working on it.",
+			"user: also check the changelog",
+			"notice(info): Attached notes.md",
+			"notice(info): Changed outside the conversation: /home/testuser/project/src/x.ts",
+			"notice(info): While you were away: The docs were checked.",
+			"command: /cost -> Total cost: $0.01",
+			"compaction: manual 1200",
+			"user: Go on",
+			"assistant: Done.",
+		]);
+	});
+
+	it("draws a compaction live as the same divider", () => {
+		const adapter = inTurn();
+		adapter.received(
+			json({
+				type: "system",
+				subtype: "compact_boundary",
+				session_id: SESSION,
+				compact_metadata: { trigger: "auto", pre_tokens: 150000 },
+			}),
+		);
+		expect(adapter.transcript.entries.at(-1)).toMatchObject({
+			kind: "compaction",
+			trigger: "auto",
+			preTokens: 150000,
+		});
 	});
 });

@@ -21,7 +21,10 @@ class FakeView {
 	getVisible(): boolean {
 		return this.visible;
 	}
-	setBackgroundColor(): void {}
+	background: string | undefined;
+	setBackgroundColor(color: string): void {
+		this.background = color;
+	}
 	getBounds(): Electron.Rectangle | undefined {
 		return this.bounds;
 	}
@@ -244,6 +247,13 @@ vi.mock("../electron.js", () => ({
 				raised.push("app.focus");
 			},
 		},
+		// What the questions' dim is read from. See `ShellWindow.scrim`.
+		nativeTheme: {
+			shouldUseDarkColors: false,
+			prefersReducedTransparency: false,
+			on: () => undefined,
+			off: () => undefined,
+		},
 		shell: {
 			openExternal: (url: string) => {
 				openedExternally.push(url);
@@ -256,6 +266,7 @@ vi.mock("../electron.js", () => ({
 const { ShellWindow, shellWindowOptions } = await import("./shellWindow.js");
 const { WINDOW_TITLES } = await import("../../ipc/windowTitles.js");
 type ShellPalette = import("../../ipc/palette.js").ShellPalette;
+const { scrimColor } = await import("../../ipc/palette.js");
 const { WorkbenchView, asBrowserWindow } = await import("./workbenchView.js");
 const { sidebarRect, trafficLightPosition } = await import("./windowLayout.js");
 
@@ -810,6 +821,18 @@ describe("the shell window's modal layer", () => {
 				);
 	}
 
+	/**
+	 * The highest child that is over the window. A parked layer — the notices
+	 * or the tooltip with nothing to show — is in the list and above
+	 * everything, but it is all but one pixel outside the window.
+	 */
+	function topmostOverWindow(): FakeView | undefined {
+		const children = shell.window.contentView.children as unknown as FakeView[];
+		return children.findLast(
+			(child) => JSON.stringify(child.getBounds()) !== JSON.stringify(PARKED),
+		);
+	}
+
 	beforeEach(() => {
 		focused = undefined;
 		shell = new ShellWindow(
@@ -829,24 +852,42 @@ describe("the shell window's modal layer", () => {
 		);
 	});
 
-	it("is not in the window at all while nothing is being asked", () => {
+	/** One pixel inside the window's bottom-right corner, at its size. */
+	const PARKED = { x: 1439, y: 899, width: 1440, height: 900 };
+
+	it("waits in the window's corner while nothing is being asked", () => {
+		// Never taken out of the window: a view that is not in it is a hidden
+		// page, which paints nothing — so the first question after launch
+		// waited for a first layout and every later one opened on a frame of
+		// the previous sheet. All but one pixel is outside, and takes no
+		// click, and it is clear there.
 		show(shell, editor);
-		expect(overlayChild()).toBeUndefined();
+		expect(overlayChild()?.getBounds()).toEqual(PARKED);
+		expect(overlayChild()?.background).toBe("#00000000");
 		expect(shell.picker.isPresent()).toBe(false);
+	});
+
+	it("dims with its own background, in the half of the palette on screen", () => {
+		// The page lays out a frame or two after its view is resized, and what
+		// it has not painted yet is the view's background. A dim drawn by the
+		// page left an undimmed strip along the edges as the window grew.
+		show(shell, editor);
+		shell.picker.openModal({ kind: "workspace-picker" });
+		expect(overlayChild()?.background).toBe(scrimColor("light", false));
 	});
 
 	it("is the topmost child for as long as a modal is open", () => {
 		show(shell, editor);
 		const id = shell.picker.openModal({ kind: "workspace-picker" });
 
-		const children = shell.window.contentView.children as unknown as FakeView[];
 		expect(overlayChild()).toBeDefined();
-		expect(children[children.length - 1]).toBe(overlayChild());
+		expect(topmostOverWindow()).toBe(overlayChild());
 		// And the workbench is still on screen underneath, not stood down.
 		expect(shell.visibleViews()).toEqual([editor]);
 
 		shell.picker.closeModal(id);
-		expect(overlayChild()).toBeUndefined();
+		expect(overlayChild()?.getBounds()).toEqual(PARKED);
+		expect(shell.picker.isPresent()).toBe(false);
 	});
 
 	it("stays the topmost child through every later layout", () => {
@@ -860,22 +901,21 @@ describe("the shell window's modal layer", () => {
 		// clicks, which reads exactly as an editor that activates itself.
 		show(shell, editor);
 		shell.picker.openModal({ kind: "workspace-picker" });
-		const children = shell.window.contentView.children as unknown as FakeView[];
 
 		shell.setLayoutState({
 			...shell.layoutState(),
 			sidebar: { width: 400, collapsed: false },
 		});
-		expect(children[children.length - 1]).toBe(overlayChild());
+		expect(topmostOverWindow()).toBe(overlayChild());
 
 		shell.picker.openModal({ kind: "issue-assignment" });
-		expect(children[children.length - 1]).toBe(overlayChild());
+		expect(topmostOverWindow()).toBe(overlayChild());
 
 		show(shell, other);
-		expect(children[children.length - 1]).toBe(overlayChild());
+		expect(topmostOverWindow()).toBe(overlayChild());
 
 		showPage(shell);
-		expect(children[children.length - 1]).toBe(overlayChild());
+		expect(topmostOverWindow()).toBe(overlayChild());
 	});
 
 	it("stays above a view the workbench opened beside itself", () => {
@@ -910,7 +950,7 @@ describe("the shell window's modal layer", () => {
 		expect(browser.visible).toBe(true);
 
 		shell.picker.openModal({ kind: "workspace-picker" });
-		expect(children[children.length - 1]).toBe(overlayChild());
+		expect(topmostOverWindow()).toBe(overlayChild());
 
 		// And a later layout moves it with the workbench, with no page asked.
 		shell.setLayoutState({
@@ -918,7 +958,7 @@ describe("the shell window's modal layer", () => {
 			sidebar: { width: 400, collapsed: false },
 		});
 		expect(browser.bounds?.x).toBe(400 + 10);
-		expect(children[children.length - 1]).toBe(overlayChild());
+		expect(topmostOverWindow()).toBe(overlayChild());
 	});
 
 	it("takes a view the workbench opened away with the workbench", () => {

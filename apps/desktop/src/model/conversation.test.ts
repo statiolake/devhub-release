@@ -13,6 +13,7 @@ import {
   EMPTY_TRANSCRIPT,
   TranscriptInvariantError,
   applyEvent,
+  attachedImages,
   applyEvents,
   childrenOf,
   conversationActivity,
@@ -98,6 +99,9 @@ function tool(
       status: "running",
       output: undefined,
       spawns: undefined,
+      background: undefined,
+      outsideSandbox: false,
+      plan: undefined,
       ...fields,
     },
   };
@@ -195,7 +199,7 @@ describe("entries", () => {
       assistant("a1", [], false),
       tool("t1", {
         status: "succeeded",
-        output: { kind: "text", text: "/", truncated: false },
+        output: [{ kind: "text", text: "/" }],
       }),
     );
     expect(transcript.entries.map((each) => each.id)).toEqual([
@@ -205,7 +209,7 @@ describe("entries", () => {
     ]);
     expect(entry(transcript, "t1")).toMatchObject({
       status: "succeeded",
-      output: { kind: "text", text: "/" },
+      output: [{ kind: "text", text: "/" }],
     });
   });
 
@@ -387,12 +391,28 @@ describe("a tool call", () => {
       running,
       tool("t1", {
         status: "succeeded",
-        output: { kind: "command", exitCode: 0, output: "/w\n" },
+        output: [
+          {
+            kind: "command",
+            exitCode: 0,
+            output: "/w\n",
+            stderr: undefined,
+            interrupted: false,
+          },
+        ],
       }),
     );
     expect(entry(done, "t1")).toMatchObject({
       status: "succeeded",
-      output: { kind: "command", exitCode: 0, output: "/w\n" },
+      output: [
+        {
+          kind: "command",
+          exitCode: 0,
+          output: "/w\n",
+          stderr: undefined,
+          interrupted: false,
+        },
+      ],
     });
   });
 
@@ -402,7 +422,7 @@ describe("a tool call", () => {
         tool("t1"),
         tool("t1", {
           status,
-          output: { kind: "text", text: "no", truncated: false },
+          output: [{ kind: "text", text: "no" }],
         }),
       );
       expect((entry(ended, "t1") as ToolEntry).status).toBe(status);
@@ -415,16 +435,20 @@ describe("a tool call", () => {
         tool: "Edit",
         title: "Edit: src/x.ts",
         status: "succeeded",
-        output: {
-          kind: "diff",
-          files: [{ path: "src/x.ts", unifiedDiff: "@@ -1 +1 @@\n-a\n+b\n" }],
-        },
+        output: [
+          {
+            kind: "diff",
+            files: [{ path: "src/x.ts", unifiedDiff: "@@ -1 +1 @@\n-a\n+b\n" }],
+          },
+        ],
       }),
     );
-    expect((entry(edited, "t1") as ToolEntry).output).toEqual({
-      kind: "diff",
-      files: [{ path: "src/x.ts", unifiedDiff: "@@ -1 +1 @@\n-a\n+b\n" }],
-    });
+    expect((entry(edited, "t1") as ToolEntry).output).toEqual([
+      {
+        kind: "diff",
+        files: [{ path: "src/x.ts", unifiedDiff: "@@ -1 +1 @@\n-a\n+b\n" }],
+      },
+    ]);
   });
 });
 
@@ -970,6 +994,7 @@ describe("a rewind", () => {
             {
               id: pendingId("held:1"),
               text: "later",
+              images: [],
               failure: undefined,
               editing: false,
             },
@@ -1017,12 +1042,14 @@ describe("the messages DevHub holds", () => {
       {
         id: pendingId("held:1"),
         text: "one",
+        images: [],
         failure: undefined,
         editing: false,
       },
       {
         id: pendingId("held:2"),
         text: "two",
+        images: [],
         failure: "the host is gone",
         editing: false,
       },
@@ -1067,7 +1094,7 @@ describe("a replayed journal", () => {
       { type: "request-closed", request: requestId("p1") },
       tool("t1", {
         status: "succeeded",
-        output: { kind: "text", text: "/w", truncated: false },
+        output: [{ kind: "text", text: "/w" }],
       }),
       turnEnd("e1", "completed"),
       READY,
@@ -1077,5 +1104,58 @@ describe("a replayed journal", () => {
     expect(applyEvents(EMPTY_TRANSCRIPT, events)).toEqual(live);
     expect(conversationStatus(live)).toBe("idle");
     expect(live.requests).toEqual([]);
+  });
+});
+
+describe("attached images", () => {
+  it("are taken as the page's own bytes of a kind a model takes", () => {
+    const image = {
+      mediaType: "image/webp",
+      source: { kind: "data", base64: "AAAA" },
+      label: "a.webp",
+    };
+    expect(attachedImages([image])).toEqual([image]);
+  });
+
+  it("are refused, naming which, when one is anything else", () => {
+    expect(() =>
+      attachedImages([
+        {
+          mediaType: "image/png",
+          source: { kind: "file", path: "/etc/passwd" },
+          label: "x",
+        },
+      ]),
+    ).toThrow(
+      "attached image 0 is not a PNG, JPEG, GIF or WebP image's own bytes",
+    );
+    expect(() =>
+      attachedImages([
+        {
+          mediaType: "image/svg+xml",
+          source: { kind: "data", base64: "A" },
+          label: "x",
+        },
+      ]),
+    ).toThrow(/attached image 0/);
+    expect(() => attachedImages(undefined)).toThrow(
+      "attached images are not a list",
+    );
+  });
+});
+
+describe("what the Agent is doing, from a plan a call set", () => {
+  it("is the step under way of the latest plan when no call runs", () => {
+    const transcript = applyEvents(EMPTY_TRANSCRIPT, [
+      { type: "state", state: { phase: "ready", turn: "running" } },
+      tool("t1", {
+        status: "succeeded",
+        plan: [
+          { text: "Read", status: "completed" },
+          { text: "Fixing the bug", status: "in_progress" },
+        ],
+      }),
+    ]);
+    expect(conversationActivity(transcript)).toBe("Fixing the bug");
   });
 });

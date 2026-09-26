@@ -18,11 +18,22 @@
 
 import * as vscode from "vscode";
 import {
+  refreshAvailability,
+  reopenInContainer,
+  reopenLocally,
+  switchContainer,
+  type CommandsApi,
+  type DevHubConnection,
+} from "./commands";
+import {
   controlSocketFromGlobalStorage,
+  requestDevContainerConfigs,
+  requestReattachEditor,
   requestResolveRemote,
 } from "./control";
 import {
-  machineFromAuthority,
+  CONTAINER_PREFIX,
+  containerFromPayload,
   resolveRemote,
   type ResolverApi,
 } from "./resolveRemote";
@@ -80,25 +91,92 @@ function nameTheHost(
  * What the status bar and the window title say this window is on.
  *
  * A host is named by its alias, which is what the person typed and what tells
- * two of them apart. A dev container is named by the folder on this Mac, for
- * the same reason and by the same rule: it is the name the person chose, and
- * it is what `locationKey` keys the Workspace on. The container id would be
+ * two of them apart. A dev container is named by its folder, for the same
+ * reason and by the same rule — and by its definition too when the folder has
+ * several (`.devcontainer/<name>/devcontainer.json`), because then the folder
+ * alone does not say which container this is. The container id would be
  * neither — it is a hash that changes on every rebuild.
  */
 function workspaceSuffixFor(authority: string): string {
-  const machine = machineFromAuthority(authority);
-  if (machine?.startsWith("container:")) {
-    const folder = machine.slice("container:".length);
-    const name = folder.slice(folder.lastIndexOf("/") + 1);
-    return `Dev Container: ${name.length === 0 ? folder : name}`;
+  if (authority.startsWith(CONTAINER_PREFIX)) {
+    const container = containerFromPayload(
+      authority.slice(CONTAINER_PREFIX.length),
+    );
+    if (container !== null) {
+      const folder = container.hostPath;
+      const name = folder.slice(folder.lastIndexOf("/") + 1) || folder;
+      const named = /\/\.devcontainer\/([^/]+)\/devcontainer\.json$/u.exec(
+        container.configPath,
+      );
+      const where =
+        container.sshHost === undefined ? "" : ` on ${container.sshHost}`;
+      return `Dev Container: ${name}${named === null ? "" : ` (${named[1]})`}${where}`;
+    }
   }
   return `SSH: ${authority.slice(authority.indexOf("+") + 1)}`;
 }
+
+/** The commands' view of the window, through the real `vscode`. */
+const commandsApi: CommandsApi = {
+  windowFolder: () => {
+    const uri = vscode.workspace.workspaceFolders?.[0]?.uri;
+    return uri === undefined
+      ? undefined
+      : {
+          scheme: uri.scheme,
+          authority: uri.authority,
+          path: uri.path,
+          fsPath: uri.fsPath,
+        };
+  },
+  remoteName: () => vscode.env.remoteName,
+  pick: async (items, placeholder) =>
+    vscode.window.showQuickPick([...items], { placeHolder: placeholder }),
+  showError: (message) => {
+    void vscode.window.showErrorMessage(message);
+  },
+  withProgress: (title, work) =>
+    Promise.resolve(
+      vscode.window.withProgress(
+        { location: vscode.ProgressLocation.Notification, title },
+        work,
+      ),
+    ),
+  setContext: (key, value) => {
+    void vscode.commands.executeCommand("setContext", key, value);
+  },
+};
 
 export function activate(context: vscode.ExtensionContext): void {
   const socketPath = controlSocketFromGlobalStorage(
     context.globalStorageUri.fsPath,
   );
+  // Reopen in Container, Reopen Folder Locally, Switch Container: see
+  // `commands.ts`. Registered in every window, the local ones included, which
+  // is why this extension also starts on `onStartupFinished`.
+  if (socketPath !== null) {
+    const devhub: DevHubConnection = {
+      configs: (window) => requestDevContainerConfigs(socketPath, window),
+      reattach: (window, to) => requestReattachEditor(socketPath, window, to),
+    };
+    const report = (failure: unknown): void => {
+      commandsApi.showError(
+        failure instanceof Error ? failure.message : String(failure),
+      );
+    };
+    for (const [id, run] of [
+      ["devhub.reopenInContainer", reopenInContainer],
+      ["devhub.reopenLocally", reopenLocally],
+      ["devhub.switchContainer", switchContainer],
+    ] as const) {
+      context.subscriptions.push(
+        vscode.commands.registerCommand(id, () =>
+          run(commandsApi, devhub).catch(report),
+        ),
+      );
+    }
+    void refreshAvailability(commandsApi, devhub).catch(report);
+  }
   const named = new Set<string>();
   // One resolver, registered for each authority DevHub owns. The same function
   // answers both: which machine an authority names is `machineFromAuthority`'s

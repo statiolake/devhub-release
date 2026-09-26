@@ -47,14 +47,20 @@ import {
 	type AssistantEntry,
 	type ConversationEvent,
 	type EntryId,
+	type FileDiff,
+	type ImageRef,
 	type JsonValue,
+	type PlanStep,
 	type RequestChoice,
 	type RequestId,
 	type SessionFacts,
 	type Setting,
 	type SlashCommand,
+	type SendingMessage,
 	type SubagentInfo,
 	type ToolEntry,
+	type ToolOutput,
+	type ToolOutputPart,
 	type Transcript,
 	type TranscriptEntry,
 	type Usage,
@@ -68,7 +74,9 @@ import {
 	type RewindPlan,
 	type SettingName,
 } from "../protocolAdapter.js";
+import { todoPlan, toolTitle } from "../toolTitle.js";
 import {
+	NO_TOOL_RESULT,
 	ORIGIN_KEY,
 	decodeInitialize,
 	decodeReceived,
@@ -76,6 +84,7 @@ import {
 	type ClaudeLine,
 	type ContentBlock,
 	type InitializeFacts,
+	type ToolUseResult,
 	type StreamEvent,
 	type UserBlock,
 } from "./decode.js";
@@ -116,23 +125,6 @@ const MODES: Setting["choices"] = [
 ];
 
 const EFFORT_COMMAND = /^\/effort\s+(\S+)\s*$/u;
-
-/** The input field that says, in a word, what a call of each well-known tool does. */
-const TITLE_FIELDS: Readonly<Record<string, string>> = {
-	Bash: "command",
-	Read: "file_path",
-	Edit: "file_path",
-	MultiEdit: "file_path",
-	Write: "file_path",
-	NotebookEdit: "notebook_path",
-	Glob: "pattern",
-	Grep: "pattern",
-	WebFetch: "url",
-	WebSearch: "query",
-	Task: "description",
-	Agent: "description",
-	Skill: "skill",
-};
 
 /** The tools that start a subagent. */
 const SUBAGENT_TOOLS = new Set(["Task", "Agent"]);
@@ -224,10 +216,9 @@ export class ClaudeAdapter implements ProtocolAdapter {
 	/** Control requests DevHub wrote that the CLI has not answered, by id. */
 	private readonly ours = new Map<string, JsonObject>();
 	/** User messages DevHub wrote that the CLI has not echoed yet, oldest first. */
-	private readonly untaken: {
-		readonly text: string;
-		readonly origin: "person" | "injection";
-	}[] = [];
+	private readonly untaken: SendingMessage[] = [];
+	/** How many user messages DevHub has written: what names each while it is sending. */
+	private written = 0;
 	private readonly permissions = new Map<string, Permission>();
 	private readonly denied = new Set<EntryId>();
 	/**
@@ -238,6 +229,13 @@ export class ClaudeAdapter implements ProtocolAdapter {
 	private readonly answered = new Set<string>();
 	/** DevHub asked the running turn to stop. */
 	private interrupting = false;
+	/**
+	 * The subagent call each background task belongs to, by task id: what a
+	 * notification that names only the task (not its call) is matched by.
+	 */
+	private readonly tasks = new Map<string, EntryId>();
+	/** The call that spawned each teammate, by the name its messages come from. */
+	private readonly teammates = new Map<string, EntryId>();
 
 	private readonly messages = new Map<string, MessageState>();
 	/** The message streaming now, per parent (null for the top level). */
@@ -250,6 +248,8 @@ export class ClaudeAdapter implements ProtocolAdapter {
 	private announced: readonly string[] = [];
 	private readonly unknownSeen = new Set<string>();
 	private notices = 0;
+	private commandCount = 0;
+	private compactions = 0;
 	private turns = 0;
 	private users = 0;
 
@@ -280,7 +280,14 @@ export class ClaudeAdapter implements ProtocolAdapter {
 		this.refuseIfSpent();
 		switch (command.kind) {
 			case "send":
-				return [userLine(command.text, command.origin, this.running())];
+				return [
+					userLine(
+						command.text,
+						command.images,
+						command.origin,
+						this.running(),
+					),
+				];
 			case "instruct":
 				throw new Error(
 					"Claude Code's stream-json has no way to say something to a subagent, so no subagent takes the person's messages",
@@ -306,7 +313,7 @@ export class ClaudeAdapter implements ProtocolAdapter {
 					);
 					return;
 				case "effort":
-					this.replies.push(userLine(`/effort ${id}`, "person"));
+					this.replies.push(userLine(`/effort ${id}`, [], "person"));
 					return;
 			}
 		});
@@ -363,7 +370,14 @@ export class ClaudeAdapter implements ProtocolAdapter {
 			const sent = decodeSent(line);
 			switch (sent.type) {
 				case "user": {
-					this.untaken.push({ text: sent.text, origin: sent.origin });
+					this.written += 1;
+					this.untaken.push({
+						id: `sent:${this.written}`,
+						text: sent.text,
+						images: sent.images,
+						origin: sent.origin,
+					});
+					this.emitSending();
 					const effort = EFFORT_COMMAND.exec(sent.text);
 					if (effort !== null) {
 						this.setSession({
@@ -581,9 +595,11 @@ export class ClaudeAdapter implements ProtocolAdapter {
 		}
 		this.ours.clear();
 		this.untaken.length = 0;
+		this.emitSending();
 		this.answered.clear();
 		this.streaming.clear();
 		this.interrupting = false;
+		this.processEnded(this.current.entries);
 		this.turn("rewinding");
 		this.replies.push(this.controlRequest({ subtype: "initialize" }));
 	}
@@ -599,11 +615,14 @@ export class ClaudeAdapter implements ProtocolAdapter {
 		this.cutBefore.clear();
 		this.ours.clear();
 		this.untaken.length = 0;
+		this.emitSending();
 		this.permissions.clear();
 		this.denied.clear();
 		this.answered.clear();
 		this.messages.clear();
 		this.streaming.clear();
+		this.tasks.clear();
+		this.teammates.clear();
 		this.interrupting = false;
 		this.turn("rewinding");
 		this.replies.push(this.controlRequest({ subtype: "initialize" }));
@@ -629,6 +648,11 @@ export class ClaudeAdapter implements ProtocolAdapter {
 		if (state.phase === "broken") return;
 		if (state.phase === "ready" && state.turn === turn) return;
 		this.emit({ type: "state", state: { phase: "ready", turn } });
+	}
+
+	/** The messages written and not yet taken, as the transcript shows them sending. */
+	private emitSending(): void {
+		this.emit({ type: "sending", sending: [...this.untaken] });
 	}
 
 	private notice(
@@ -730,16 +754,17 @@ export class ClaudeAdapter implements ProtocolAdapter {
 			case "api_retry":
 				return this.notice("warning", retrySentence(line), line.raw);
 			case "compact_boundary":
-				return this.notice(
-					"info",
-					`The conversation was compacted${parenthesized([
-						line.trigger,
-						line.preTokens === undefined
-							? undefined
-							: `from ${line.preTokens} tokens`,
-					])}`,
-					undefined,
-				);
+				this.compactions += 1;
+				return this.emit({
+					type: "entry",
+					entry: {
+						kind: "compaction",
+						id: entryId(`compaction:${this.compactions}`),
+						parent: null,
+						trigger: line.trigger,
+						preTokens: line.preTokens,
+					},
+				});
 			case "status":
 				if (line.permissionMode === undefined) return;
 				return this.setSession({
@@ -750,6 +775,19 @@ export class ClaudeAdapter implements ProtocolAdapter {
 					"info",
 					"A tool call was denied by the permission rules",
 					line.raw,
+				);
+			case "said":
+				return this.notice(line.level, line.text, undefined);
+			case "local_command":
+				return this.takeUser(
+					{
+						type: "user",
+						parent: null,
+						uuid: undefined,
+						content: line.blocks,
+						toolResult: NO_TOOL_RESULT,
+					},
+					"history",
 				);
 			case "task":
 				return this.takeTask(line);
@@ -1008,6 +1046,15 @@ export class ClaudeAdapter implements ProtocolAdapter {
 				`assistant.message.content[${position}]`,
 			);
 		});
+		// The CLI that made the calls of a message read back from a session
+		// file has ended: none of its subagents runs now.
+		if (when === "history") {
+			this.processEnded(
+				[...message.slots.values()].flatMap((slot) =>
+					slot.kind === "tool" ? [this.tool(slot.entry)!] : [],
+				),
+			);
+		}
 		if (line.error === SIGNED_OUT) {
 			// The one API error no turn can get past: the CLI has no sign-in to
 			// use. What it said stays in the transcript above, in its words.
@@ -1107,6 +1154,9 @@ export class ClaudeAdapter implements ProtocolAdapter {
 						status: "running",
 						output: undefined,
 						spawns: spawnsOf(block.name, block.input, undefined),
+						background: undefined,
+						outsideSandbox: block.input.dangerouslyDisableSandbox === true,
+						plan: planOf(block.name, block.input),
 					},
 				});
 			}
@@ -1175,6 +1225,8 @@ export class ClaudeAdapter implements ProtocolAdapter {
 						title: toolTitle(block.name, block.input),
 						input: block.input,
 						spawns: spawnsOf(block.name, block.input, tool.spawns),
+						outsideSandbox: block.input.dangerouslyDisableSandbox === true,
+						plan: planOf(block.name, block.input),
 					},
 				});
 			}
@@ -1201,16 +1253,40 @@ export class ClaudeAdapter implements ProtocolAdapter {
 	): void {
 		const parent = this.parentOf(line.parent, "user");
 		const before = this.lastUuid;
-		this.placed(line.uuid, parent);
+		// A message that only tells of tasks ending is the CLI's, not a
+		// message of the conversation's own: no place for a resume to cut.
+		if (line.content.some((block) => block.kind !== "task_notification"))
+			this.placed(line.uuid, parent);
 		const texts: string[] = [];
+		const images: ImageRef[] = [];
 		line.content.forEach((block, position) => {
 			switch (block.kind) {
 				case "text":
 					texts.push(block.text);
 					return;
+				case "image":
+					images.push(block.image);
+					return;
+				case "command":
+					return this.takeCommand(line.uuid, block.line, when, parent);
+				case "command_output":
+					return this.takeCommandOutput(line.uuid, block, parent);
+				case "teammate_message":
+					return this.takeTeammateMessage(block);
+				case "task_notification":
+					return this.takeTask({
+						type: "task",
+						subtype: "task_notification",
+						taskId: block.taskId,
+						toolUseId: block.toolUseId,
+						status: block.status,
+						text: block.summary,
+						raw: block.raw,
+					});
 				case "tool_result":
 					return this.takeToolResult(
 						block,
+						line.toolResult,
 						`user.message.content[${position}]`,
 					);
 				case "unused":
@@ -1221,7 +1297,7 @@ export class ClaudeAdapter implements ProtocolAdapter {
 		});
 		// A subagent's first user message is the prompt it was given, which the
 		// Task call that started it already carries (`spawns.prompt`).
-		if (texts.length === 0 || parent !== null) return;
+		if ((texts.length === 0 && images.length === 0) || parent !== null) return;
 		const text = texts.join("\n");
 		// A message of the past is the person's: nothing DevHub wrote this time
 		// is waiting to be matched with it.
@@ -1229,9 +1305,7 @@ export class ClaudeAdapter implements ProtocolAdapter {
 		if (when === "live") {
 			const taken = this.untaken.findIndex((each) => each.text === text);
 			if (taken < 0) return this.notice("info", text, undefined);
-			[{ origin }] = this.untaken.splice(taken, 1) as [
-				(typeof this.untaken)[number],
-			];
+			[{ origin }] = this.untaken.splice(taken, 1) as [SendingMessage];
 		}
 		this.users += 1;
 		const id = entryId(`user:${line.uuid ?? `#${this.users}`}`);
@@ -1243,36 +1317,189 @@ export class ClaudeAdapter implements ProtocolAdapter {
 				id,
 				parent: null,
 				text,
-				images: [],
+				images,
 				origin,
 				rewindable: line.uuid !== undefined,
 			},
 		});
-		if (when === "live") this.turn("running");
+		// The message is in the conversation now, no longer sending: in the
+		// same step, so it is never drawn twice or not at all.
+		if (when === "live") {
+			this.emitSending();
+			this.turn("running");
+		}
 	}
 
+	/**
+	 * A command the CLI ran itself. One DevHub sent (a slash command typed in
+	 * the composer) is echoed in this form, and is taken as sent then.
+	 */
+	private takeCommand(
+		uuid: string | undefined,
+		line: string,
+		when: "live" | "history",
+		parent: EntryId | null,
+	): void {
+		if (parent !== null) return;
+		if (when === "live") {
+			const taken = this.untaken.findIndex((each) => each.text === line);
+			if (taken >= 0) {
+				this.untaken.splice(taken, 1);
+				this.emitSending();
+				this.turn("running");
+			}
+		}
+		this.commandCount += 1;
+		this.emit({
+			type: "entry",
+			entry: {
+				kind: "command",
+				id: entryId(`command:${uuid ?? `#${this.commandCount}`}`),
+				parent: null,
+				line,
+				output: undefined,
+				failed: false,
+			},
+		});
+	}
+
+	/** What a command printed: on the command it follows, or alone when none said what ran. */
+	private takeCommandOutput(
+		uuid: string | undefined,
+		block: Extract<UserBlock, { kind: "command_output" }>,
+		parent: EntryId | null,
+	): void {
+		if (parent !== null) return;
+		const last = this.current.entries.at(-1);
+		if (last?.kind === "command" && last.output === undefined) {
+			return this.emit({
+				type: "entry",
+				entry: { ...last, output: block.output, failed: block.failed },
+			});
+		}
+		this.commandCount += 1;
+		this.emit({
+			type: "entry",
+			entry: {
+				kind: "command",
+				id: entryId(`command:${uuid ?? `#${this.commandCount}`}`),
+				parent: null,
+				line: undefined,
+				output: block.output,
+				failed: block.failed,
+			},
+		});
+	}
+
+	/**
+	 * A teammate's message. The team protocol's messages say how it stands —
+	 * idle between tasks, failed, or shut down — and are not drawn; its words
+	 * are a quiet line from it, never the person's.
+	 */
+	private takeTeammateMessage(
+		block: Extract<UserBlock, { kind: "teammate_message" }>,
+	): void {
+		if (block.signal === undefined) {
+			return this.notice(
+				"info",
+				`From ${block.from}: ${block.text}`,
+				undefined,
+			);
+		}
+		const call = this.teammates.get(block.from);
+		const tool = call === undefined ? undefined : this.tool(call);
+		if (tool?.spawns === undefined) return;
+		const state: SubagentInfo["state"] | undefined =
+			block.signal.type === "idle_notification"
+				? block.signal.failure === undefined
+					? "idle"
+					: "failed"
+				: block.signal.type === "shutdown_approved" ||
+					  block.signal.type === "teammate_terminated"
+					? "completed"
+					: undefined;
+		if (state === undefined || state === tool.spawns.state) return;
+		this.emit({
+			type: "entry",
+			entry: { ...tool, spawns: { ...tool.spawns, state } },
+		});
+	}
+
+	/**
+	 * A tool call's result. A subagent call's result is also the subagent's
+	 * end — unless the call only started it in the background
+	 * (`launchedTask`), whose end a task notification tells later.
+	 */
 	private takeToolResult(
 		block: Extract<UserBlock, { kind: "tool_result" }>,
+		result: ToolUseResult,
 		path: string,
 	): void {
 		const id = toolEntryId(block.toolUseId);
 		const tool = this.tool(id);
 		if (tool === undefined)
 			return this.mismatch(`${path}.tool_use_id`, "a tool call that was made");
+		for (const part of block.parts) {
+			if (part.kind === "unknown") this.unknown(part.key, part.raw);
+		}
+		const { launchedTask } = result;
+		const status = this.denied.has(id)
+			? "denied"
+			: block.isError && this.interrupting
+				? "interrupted"
+				: block.isError
+					? "failed"
+					: "succeeded";
+		if (tool.spawns !== undefined && launchedTask !== undefined)
+			this.tasks.set(launchedTask, id);
+		if (result.backgroundTask !== undefined)
+			this.tasks.set(result.backgroundTask, id);
+		if (tool.spawns !== undefined && result.teammate !== undefined)
+			this.teammates.set(result.teammate, id);
+		// A call that only started its subagent — in the background, or as
+		// a teammate — does not end it.
+		const started = launchedTask !== undefined || result.teammate !== undefined;
 		this.emit({
 			type: "entry",
 			entry: {
 				...tool,
-				status: this.denied.has(id)
-					? "denied"
-					: block.isError && this.interrupting
-						? "interrupted"
-						: block.isError
-							? "failed"
-							: "succeeded",
-				output: { kind: "text", text: block.text, truncated: false },
+				status,
+				output: toolOutput(tool, block, result),
+				spawns:
+					tool.spawns === undefined || started
+						? tool.spawns
+						: {
+								...tool.spawns,
+								state: status === "succeeded" ? "completed" : "failed",
+							},
 			},
 		});
+	}
+
+	/**
+	 * The CLI process that ran these calls has ended (it was replaced, or the
+	 * calls are read back from a session file): a subagent or background task
+	 * it was running cannot run now, and how it ended nobody recorded — unless a
+	 * notification or its call's result says so later.
+	 */
+	private processEnded(entries: readonly TranscriptEntry[]): void {
+		for (const each of entries) {
+			if (each.kind !== "tool") continue;
+			if (each.spawns?.state === "running" || each.spawns?.state === "idle") {
+				this.emit({
+					type: "entry",
+					entry: { ...each, spawns: { ...each.spawns, state: "unknown" } },
+				});
+			} else if (each.background?.state === "running") {
+				this.emit({
+					type: "entry",
+					entry: {
+						...each,
+						background: { state: "unknown", summary: undefined },
+					},
+				});
+			}
+		}
 	}
 
 	private takeResult(line: Extract<ClaudeLine, { type: "result" }>): void {
@@ -1317,35 +1544,57 @@ export class ClaudeAdapter implements ProtocolAdapter {
 		this.interrupting = false;
 	}
 
+	/**
+	 * A background task's news, from the CLI's `task_*` events or from a
+	 * notification in the conversation (all a session file keeps). A
+	 * subagent's is matched to its call by the call's id, or else by the
+	 * task's.
+	 */
 	private takeTask(line: Extract<ClaudeLine, { type: "task" }>): void {
-		const tool =
-			line.toolUseId === undefined
-				? undefined
-				: this.tool(toolEntryId(line.toolUseId));
-		if (tool?.spawns !== undefined) {
-			const state: SubagentInfo["state"] =
-				line.subtype !== "task_notification"
-					? "running"
-					: line.status === "completed"
-						? "completed"
-						: line.status === "failed" || line.status === "stopped"
-							? "failed"
-							: "unknown";
+		const call =
+			line.toolUseId !== undefined
+				? toolEntryId(line.toolUseId)
+				: line.taskId === undefined
+					? undefined
+					: this.tasks.get(line.taskId);
+		const tool = call === undefined ? undefined : this.tool(call);
+		const state: SubagentInfo["state"] =
+			line.subtype !== "task_notification"
+				? "running"
+				: line.status === "completed"
+					? "completed"
+					: line.status === "failed" ||
+						  line.status === "stopped" ||
+						  line.status === "killed"
+						? "failed"
+						: "unknown";
+		// A task no call DevHub drew started (a session file that never named
+		// it, a check-in about all of them): only its end is news.
+		if (tool === undefined) {
+			if (line.subtype !== "task_notification") return;
+			return this.notice(
+				"info",
+				`Background task ${line.status ?? "ended"}: ${line.text ?? ""}`,
+				line.raw,
+			);
+		}
+		if (line.taskId !== undefined) this.tasks.set(line.taskId, tool.id);
+		if (tool.spawns !== undefined) {
 			if (state === tool.spawns.state) return;
 			return this.emit({
 				type: "entry",
 				entry: { ...tool, spawns: { ...tool.spawns, state } },
 			});
 		}
-		// A background task no subagent owns (a `run_in_background` command):
-		// its call already shows it running, and only its end is news.
-		if (line.subtype === "task_notification") {
-			this.notice(
-				"info",
-				`Background task ${line.status ?? "ended"}: ${line.text ?? ""}`,
-				line.raw,
-			);
-		}
+		// Any other task a call started (a command run in the background)
+		// stands on that call, quietly.
+		const summary = state === "running" ? undefined : line.text;
+		if (tool.background?.state === state && tool.background.summary === summary)
+			return;
+		this.emit({
+			type: "entry",
+			entry: { ...tool, background: { state, summary } },
+		});
 	}
 }
 
@@ -1373,17 +1622,46 @@ function toolEntryId(toolUseId: string): EntryId {
  */
 function userLine(
 	text: string,
+	images: readonly ImageRef[],
 	origin: "person" | "injection",
 	midTurn = false,
 ): string {
 	return JSON.stringify({
 		type: "user",
-		message: { role: "user", content: text },
+		message: {
+			role: "user",
+			// Plain words stay a string, as the CLI's own messages are; with
+			// images, the images come first, as the API advises.
+			content:
+				images.length === 0
+					? text
+					: [
+							...images.map(imageBlock),
+							...(text === "" ? [] : [{ type: "text", text }]),
+						],
+		},
 		parent_tool_use_id: null,
 		session_id: "",
 		...(midTurn ? { priority: "next" } : {}),
 		[ORIGIN_KEY]: origin,
 	});
+}
+
+/** An image the person attached, as the API's image block. */
+function imageBlock(image: ImageRef): JsonObject {
+	if (image.source.kind !== "data") {
+		throw new Error(
+			`Claude is sent only an image's own bytes, not ${image.source.kind} ${JSON.stringify(image.label)}`,
+		);
+	}
+	return {
+		type: "image",
+		source: {
+			type: "base64",
+			media_type: image.mediaType,
+			data: image.source.base64,
+		},
+	};
 }
 
 function answerResponse(
@@ -1432,12 +1710,127 @@ function answerResponse(
 	};
 }
 
-/** `Bash: npm test` — the tool, and the one field that says what this call does. */
-function toolTitle(name: string, input: JsonObject): string {
-	const field = TITLE_FIELDS[name];
-	const value = field === undefined ? undefined : input[field];
-	if (typeof value !== "string" || value === "") return name;
-	return `${name}: ${value.split("\n", 1)[0]}`;
+/** The plan a call sets: TodoWrite's. */
+function planOf(
+	name: string,
+	input: JsonObject,
+): readonly PlanStep[] | undefined {
+	return name === "TodoWrite" ? todoPlan(input) : undefined;
+}
+
+/** The tools whose result is a file they changed. */
+const FILE_TOOLS = new Set(["Edit", "MultiEdit", "Write"]);
+
+const EXIT_CODE = /^Exit code (\d+)\n?/u;
+
+const PERSISTED = /<persisted-output>\n?([\s\S]*?)\n?<\/persisted-output>/u;
+
+/**
+ * A tool call's result, drawn as what it gave back: the blocks the model
+ * read (text, images, tools it made available), with what the tool says of
+ * its own result standing in where it says more — a command's streams and
+ * exit code, a file tool's diff, output too large for the conversation.
+ */
+function toolOutput(
+	tool: ToolEntry,
+	block: Extract<UserBlock, { kind: "tool_result" }>,
+	result: ToolUseResult,
+): ToolOutput {
+	const parts = block.parts.flatMap((part): ToolOutputPart[] =>
+		part.kind === "unknown"
+			? []
+			: part.kind === "text"
+				? [persistedPart(part.text, result)]
+				: [part],
+	);
+	if (parts.some((part) => part.kind === "persisted")) return parts;
+	const text = parts
+		.flatMap((part) => (part.kind === "text" ? [part.text] : []))
+		.join("\n");
+	const others = parts.filter((part) => part.kind !== "text");
+	if (tool.tool === "Bash") {
+		const exit = block.isError ? EXIT_CODE.exec(text) : null;
+		if (exit !== null) {
+			return [
+				{
+					kind: "command",
+					exitCode: Number(exit[1]),
+					output: text.slice(exit[0].length),
+					stderr: undefined,
+					interrupted: false,
+				},
+				...others,
+			];
+		}
+		if (result.stdout !== undefined) {
+			return [
+				{
+					kind: "command",
+					exitCode: undefined,
+					output: result.stdout,
+					stderr: result.stderr === "" ? undefined : result.stderr,
+					interrupted: result.interrupted,
+				},
+				...others,
+			];
+		}
+	}
+	if (FILE_TOOLS.has(tool.tool) && !block.isError) {
+		const diff = fileDiff(tool, result);
+		if (diff !== undefined) return [{ kind: "diff", files: [diff] }];
+	}
+	return parts;
+}
+
+/** A text that is the CLI's note of output it saved to a file, as that note; any other, as itself. */
+function persistedPart(text: string, result: ToolUseResult): ToolOutputPart {
+	const found = PERSISTED.exec(text);
+	if (found === null) return { kind: "text", text };
+	const inner = found[1]!;
+	const preview = /\n\s*Preview[^\n]*:\n/u.exec(inner);
+	return {
+		kind: "persisted",
+		note: (preview === null ? inner : inner.slice(0, preview.index)).trim(),
+		path:
+			result.persistedPath ??
+			/saved to:\s*(\S+)/u.exec(inner)?.[1] ??
+			undefined,
+		preview:
+			preview === null ? "" : inner.slice(preview.index + preview[0].length),
+	};
+}
+
+/**
+ * The change a file tool made: the CLI's own patch when it gives one (with
+ * line numbers), else what the call's input says it replaced.
+ */
+function fileDiff(
+	tool: ToolEntry,
+	result: ToolUseResult,
+): FileDiff | undefined {
+	if (result.patch !== undefined)
+		return { path: result.patch.path, unifiedDiff: result.patch.hunks };
+	const input = tool.input as JsonObject;
+	const path = input.file_path;
+	if (typeof path !== "string") return undefined;
+	const lines = (mark: string, text: JsonValue | undefined) =>
+		typeof text === "string" ? text.split("\n").map((line) => mark + line) : [];
+	const replaced = (edit: JsonValue) => {
+		const { old_string: before, new_string: after } = edit as JsonObject;
+		return [...lines("-", before), ...lines("+", after)];
+	};
+	const hunks =
+		tool.tool === "Write"
+			? [lines("+", input.content)]
+			: tool.tool === "MultiEdit"
+				? (Array.isArray(input.edits) ? input.edits : []).map(replaced)
+				: [replaced(input)];
+	const written = hunks.filter((hunk) => hunk.length > 0);
+	if (written.length === 0) return undefined;
+	return {
+		path,
+		unifiedDiff: written.map((hunk) => ["@@", ...hunk].join("\n")).join("\n"),
+	};
 }
 
 function spawnsOf(
@@ -1499,9 +1892,4 @@ function retrySentence(
 			? ""
 			: ` (attempt ${line.attempt}${line.maxRetries === undefined ? "" : ` of ${line.maxRetries}`})`;
 	return `The API request failed${status}; retrying${delay}${attempt}`;
-}
-
-function parenthesized(parts: readonly (string | undefined)[]): string {
-	const present = parts.filter((part): part is string => part !== undefined);
-	return present.length === 0 ? "" : ` (${present.join(", ")})`;
 }

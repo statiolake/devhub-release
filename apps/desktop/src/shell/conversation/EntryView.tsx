@@ -22,12 +22,16 @@ import {
 import type {
   AssistantBlock,
   AssistantEntry,
+  CommandEntry,
+  CompactionEntry,
+  ImageRef,
   NoticeEntry,
   PendingRequest,
+  PlanStep,
+  SendingMessage,
   ToolEntry,
   TranscriptEntry,
   TurnEndEntry,
-  Usage,
   UserEntry,
 } from "../../model/conversation";
 import { CopyButton } from "./CopyButton";
@@ -36,7 +40,7 @@ import {
   useConversationActions,
   useRewindMessage,
 } from "./ConversationContext";
-import { JsonView, OutputView } from "./EntryParts";
+import { ImageView, JsonView, OutputView } from "./EntryParts";
 import { NO_ENTRIES, NO_REQUESTS, type EntryTree } from "./entryTree";
 import { RewindIcon } from "./icons";
 import { Markdown } from "./Markdown";
@@ -85,7 +89,10 @@ function UserView({ entry }: { readonly entry: UserEntry }) {
       {entry.origin === "injection" ? (
         <div className="conversation-user-origin">Sent by a template</div>
       ) : null}
-      <div className="conversation-user-text">{entry.text}</div>
+      {entry.text !== "" ? (
+        <div className="conversation-user-text">{entry.text}</div>
+      ) : null}
+      <ImageStrip images={entry.images} />
       <div className="conversation-message-actions">
         <CopyButton text={entry.text} label="Copy message" />
         {rewindable ? (
@@ -163,16 +170,32 @@ function BlockView({
         </details>
       );
     case "plan":
-      return (
-        <ol className="conversation-plan">
-          {block.steps.map((step, index) => (
-            <li key={index} data-status={step.status}>
-              {step.text}
-            </li>
-          ))}
-        </ol>
-      );
+      return <PlanChecklist steps={block.steps} />;
   }
+}
+
+const STEP_LABELS: Readonly<Record<PlanStep["status"], string>> = {
+  pending: "To do",
+  in_progress: "Under way",
+  completed: "Done",
+};
+
+/** A plan as a checklist: each step with a box that says how it stands. */
+function PlanChecklist({ steps }: { readonly steps: readonly PlanStep[] }) {
+  return (
+    <ul className="conversation-checklist">
+      {steps.map((step, index) => (
+        <li key={index} data-status={step.status}>
+          <span
+            className="conversation-checklist-mark"
+            role="img"
+            aria-label={STEP_LABELS[step.status]}
+          />
+          {step.text}
+        </li>
+      ))}
+    </ul>
+  );
 }
 
 function AssistantView({ entry }: { readonly entry: AssistantEntry }) {
@@ -227,19 +250,45 @@ function useDisclosure(openByDefault: boolean) {
   };
 }
 
+/** Images in a row of thumbnails, each opening to itself whole. */
+function ImageStrip({ images }: { readonly images: readonly ImageRef[] }) {
+  if (images.length === 0) return null;
+  return (
+    <div className="conversation-images">
+      {images.map((image, index) => (
+        <ImageView key={index} image={image} />
+      ))}
+    </div>
+  );
+}
+
+/** The images a call gave back, which are drawn on the call rather than folded into its output. */
+function outputImages(entry: ToolEntry): readonly ImageRef[] {
+  return (entry.output ?? []).flatMap((part) =>
+    part.kind === "image" ? [part.image] : [],
+  );
+}
+
 const ToolBody = memo(function ToolBody({
   entry,
 }: {
   readonly entry: ToolEntry;
 }) {
+  const output = entry.output?.filter((part) => part.kind !== "image");
   return (
     <div className="conversation-tool-body">
+      {entry.plan !== undefined ? (
+        <>
+          <div className="conversation-tool-section">Plan</div>
+          <PlanChecklist steps={entry.plan} />
+        </>
+      ) : null}
       <div className="conversation-tool-section">Input</div>
       <JsonView value={entry.input} />
-      {entry.output ? (
+      {output !== undefined && output.length > 0 ? (
         <>
           <div className="conversation-tool-section">Output</div>
-          <OutputView output={entry.output} />
+          <OutputView output={output} />
         </>
       ) : null}
     </div>
@@ -276,6 +325,15 @@ function ToolSummary({ entry }: { readonly entry: ToolEntry }) {
         aria-hidden="true"
       />
       <ToolTitle title={entry.title} />
+      {entry.outsideSandbox ? (
+        <span
+          className="conversation-tool-sandbox"
+          title="Ran outside the sandbox"
+          aria-label="Ran outside the sandbox"
+        >
+          unsandboxed
+        </span>
+      ) : null}
       <span className="conversation-tool-status">
         {TOOL_STATUS_LABELS[entry.status]}
       </span>
@@ -288,18 +346,25 @@ const ToolView = memo(function ToolView({
   childEntries,
   requests,
   depth,
+  planShown,
 }: {
   readonly entry: ToolEntry;
   readonly childEntries: readonly TranscriptEntry[];
   readonly requests: readonly PendingRequest[];
   readonly depth: number;
+  /** Its plan is the Agent's latest, drawn unfolded. */
+  readonly planShown: boolean;
 }) {
   const spawns = entry.spawns;
   const subagent = useDisclosure(spawns?.state === "running");
   const { placeOf } = useSubagentPlacement();
   const place = placeOf(entry.id);
   return (
-    <div className="conversation-tool-entry" data-status={entry.status}>
+    <div
+      className="conversation-tool-entry"
+      data-status={entry.status}
+      data-sandbox={entry.outsideSandbox ? "off" : undefined}
+    >
       {/* Folded until asked for: output is most of a transcript's bulk, and
           a closed `<details>` keeps it out of layout. It is still in the
           document, so Cmd+F finds it and opens the entry it is in. */}
@@ -307,6 +372,27 @@ const ToolView = memo(function ToolView({
         <ToolSummary entry={entry} />
         <ToolBody entry={entry} />
       </details>
+      <ImageStrip images={outputImages(entry)} />
+      {planShown && entry.plan !== undefined ? (
+        // The plan as it stands now, unfolded; earlier ones stay in their calls.
+        <PlanChecklist steps={entry.plan} />
+      ) : null}
+      {entry.background ? (
+        // A background task the call started, in one quiet line on the call.
+        <div
+          className="conversation-tool-background"
+          data-state={entry.background.state}
+        >
+          <span className="conversation-tool-background-state">
+            In the background: {SUBAGENT_STATE_LABELS[entry.background.state]}
+          </span>
+          {entry.background.summary ? (
+            <span className="conversation-tool-background-summary">
+              {` — ${entry.background.summary}`}
+            </span>
+          ) : null}
+        </div>
+      ) : null}
       {requests.map((request) => (
         <RequestCard key={request.id} request={request} />
       ))}
@@ -377,7 +463,54 @@ function ToolEntryView({
       childEntries={tree.children.get(entry.id) ?? NO_ENTRIES}
       requests={tree.requests.get(entry.id) ?? NO_REQUESTS}
       depth={depth}
+      planShown={tree.latestPlan === entry.id}
     />
+  );
+}
+
+// ---------------------------------------------------------------------------
+// Commands the CLI ran itself
+
+/**
+ * A slash command or shell-mode line, as one quiet line: what was typed,
+ * and under it what it printed. It is the CLI's, not a message to the model.
+ */
+function CommandView({ entry }: { readonly entry: CommandEntry }) {
+  return (
+    <div
+      className="conversation-command"
+      data-failed={entry.failed || undefined}
+    >
+      <code className="conversation-command-line">
+        {entry.line ?? "Command output"}
+      </code>
+      {entry.output !== undefined && entry.output !== "" ? (
+        <pre className="conversation-command-output">
+          <code>{entry.output}</code>
+        </pre>
+      ) : null}
+    </div>
+  );
+}
+
+/**
+ * Where the CLI compacted the conversation: a divider across the transcript,
+ * since everything above it is a summary to the model from here on.
+ */
+function CompactionView({ entry }: { readonly entry: CompactionEntry }) {
+  const facts = [
+    entry.trigger,
+    entry.preTokens === undefined
+      ? undefined
+      : `from ${entry.preTokens.toLocaleString("en-US")} tokens`,
+  ].filter((fact): fact is string => fact !== undefined);
+  return (
+    <div className="conversation-compaction" role="separator">
+      <span className="conversation-compaction-text">
+        Conversation compacted
+        {facts.length > 0 ? ` · ${facts.join(" · ")}` : ""}
+      </span>
+    </div>
   );
 }
 
@@ -402,53 +535,71 @@ function NoticeView({ entry }: { readonly entry: NoticeEntry }) {
   );
 }
 
-const OUTCOME_LABELS: Readonly<Record<TurnEndEntry["outcome"], string>> = {
-  completed: "Turn completed",
+/**
+ * A turn that did not complete, and why: the one turn end the transcript draws.
+ *
+ * A turn that completed says nothing. The Agent's last words already end it,
+ * and a divider of durations, tokens and cost under every answer was ink about
+ * the meter rather than the work; what a session has used is the context
+ * readout under the composer and the Sidebar's rate-limit readout.
+ */
+const OUTCOME_LABELS: Readonly<
+  Record<Exclude<TurnEndEntry["outcome"], "completed">, string>
+> = {
   interrupted: "Turn interrupted",
   failed: "Turn failed",
 };
 
-export function formatDuration(ms: number): string {
-  if (ms < 1000) return `${Math.round(ms)}ms`;
-  const seconds = ms / 1000;
-  if (seconds < 60) return `${seconds.toFixed(1)}s`;
-  const minutes = Math.floor(seconds / 60);
-  return `${minutes}m ${Math.round(seconds - minutes * 60)}s`;
-}
-
-function formatTokens(count: number): string {
-  return count < 1000 ? `${count}` : `${(count / 1000).toFixed(1)}k`;
-}
-
-/** What a turn cost, in the terms the CLI reported. Nothing not reported. */
-export function usageFacts(usage: Usage): readonly string[] {
-  const facts: string[] = [];
-  if (usage.inputTokens !== undefined)
-    facts.push(`${formatTokens(usage.inputTokens)} in`);
-  if (usage.outputTokens !== undefined)
-    facts.push(`${formatTokens(usage.outputTokens)} out`);
-  if (usage.costUsd !== undefined) facts.push(`$${usage.costUsd.toFixed(2)}`);
-  return facts;
-}
-
-function TurnEndView({ entry }: { readonly entry: TurnEndEntry }) {
-  const facts = [
-    OUTCOME_LABELS[entry.outcome],
-    ...(entry.durationMs === undefined
-      ? []
-      : [formatDuration(entry.durationMs)]),
-    ...(entry.usage ? usageFacts(entry.usage) : []),
-  ];
+function TurnEndView({
+  entry,
+  outcome,
+}: {
+  readonly entry: TurnEndEntry;
+  readonly outcome: keyof typeof OUTCOME_LABELS;
+}) {
   return (
     <div
       className="conversation-turn-end"
-      data-outcome={entry.outcome}
+      data-outcome={outcome}
       role="separator"
     >
-      <div className="conversation-turn-end-facts">{facts.join(" · ")}</div>
+      <div className="conversation-turn-end-facts">
+        {OUTCOME_LABELS[outcome]}
+      </div>
       {entry.detail ? (
         <div className="conversation-turn-end-detail">{entry.detail}</div>
       ) : null}
+    </div>
+  );
+}
+
+/**
+ * A message written to the Agent that its CLI has not taken yet: the
+ * person's bubble, drawn at once where the message will land, and quieter
+ * until the CLI's echo puts the message itself there.
+ */
+export function SendingView({ message }: { readonly message: SendingMessage }) {
+  return (
+    <div
+      className="conversation-entry"
+      data-kind="user"
+      data-sending=""
+      data-entry-id={`sending:${message.id}`}
+    >
+      <div
+        className="conversation-user"
+        data-origin={message.origin}
+        title="Sending…"
+        aria-busy="true"
+      >
+        {message.origin === "injection" ? (
+          <div className="conversation-user-origin">Sent by a template</div>
+        ) : null}
+        {message.text !== "" ? (
+          <div className="conversation-user-text">{message.text}</div>
+        ) : null}
+        <ImageStrip images={message.images} />
+      </div>
     </div>
   );
 }
@@ -462,6 +613,9 @@ export const EntryView = memo(function EntryView({
   readonly entry: TranscriptEntry;
   readonly depth: number;
 }) {
+  // A completed turn's end is not drawn at all — not even as an empty entry,
+  // which would still take the gap between entries (see `TurnEndView`).
+  if (entry.kind === "turn-end" && entry.outcome === "completed") return null;
   return (
     <div
       className="conversation-entry"
@@ -481,9 +635,15 @@ function entryBody(entry: TranscriptEntry, depth: number) {
       return <AssistantView entry={entry} />;
     case "tool":
       return <ToolEntryView entry={entry} depth={depth} />;
+    case "command":
+      return <CommandView entry={entry} />;
+    case "compaction":
+      return <CompactionView entry={entry} />;
     case "notice":
       return <NoticeView entry={entry} />;
     case "turn-end":
-      return <TurnEndView entry={entry} />;
+      return entry.outcome === "completed" ? null : (
+        <TurnEndView entry={entry} outcome={entry.outcome} />
+      );
   }
 }

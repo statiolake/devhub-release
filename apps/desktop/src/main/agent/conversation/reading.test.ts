@@ -27,6 +27,9 @@ const running: ConversationEvent[] = [
 			status: "running",
 			output: undefined,
 			spawns: undefined,
+			background: undefined,
+			outsideSandbox: false,
+			plan: undefined,
 		},
 	},
 ];

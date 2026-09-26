@@ -12,6 +12,7 @@
  */
 
 import "@testing-library/jest-dom/vitest";
+import { readFileSync } from "node:fs";
 import {
   cleanup,
   fireEvent,
@@ -125,7 +126,7 @@ describe("sending", () => {
     const { actions } = draw(withSession());
     type("fix the build");
     press("Enter");
-    expect(actions.send).toHaveBeenCalledWith("fix the build");
+    expect(actions.send).toHaveBeenCalledWith("fix the build", []);
     await waitFor(() => expect(composer()).toHaveValue(""));
   });
 
@@ -195,7 +196,7 @@ describe("sending", () => {
     const { actions } = draw(withSession([RUNNING]));
     type("also check the tests");
     press("Enter");
-    expect(actions.send).toHaveBeenCalledWith("also check the tests");
+    expect(actions.send).toHaveBeenCalledWith("also check the tests", []);
   });
 });
 
@@ -250,7 +251,7 @@ describe("when the conversation takes no input", () => {
       expect(screen.getByRole("combobox", { name: "Model" })).toBeDisabled();
       type("later");
       press("Enter");
-      expect(actions.send).toHaveBeenCalledWith("later");
+      expect(actions.send).toHaveBeenCalledWith("later", []);
     }
   });
 });
@@ -318,7 +319,7 @@ describe("slash commands", () => {
     type("/zzz");
     expect(screen.queryByRole("listbox")).toBeNull();
     press("Enter");
-    expect(actions.send).toHaveBeenCalledWith("/zzz");
+    expect(actions.send).toHaveBeenCalledWith("/zzz", []);
   });
 });
 
@@ -484,62 +485,43 @@ describe("the header", () => {
     );
   });
 
-  it("reads out what the session has used, as far as it was reported", () => {
+  it("says under the composer how full the context is, and nothing else the session used", () => {
     draw(
       withSession([
         {
           type: "usage",
           usage: {
-            inputTokens: undefined,
-            outputTokens: undefined,
+            inputTokens: 10,
+            outputTokens: 930,
             cachedInputTokens: undefined,
-            contextTokens: 90_000,
+            contextTokens: 170_000,
             contextWindow: 200_000,
             costUsd: 1.234,
             rateLimits: [
               { window: "5-hour", usedPercent: 20, resetsAt: undefined },
-              { window: "7-day", usedPercent: 80.4, resetsAt: undefined },
             ],
           },
         },
       ]),
     );
-    // The window nearest its limit on the line; every window on hover.
-    expect(screen.getByLabelText("Usage")).toHaveTextContent(
-      "Context 45% (90k of 200k) · $1.23 · 7-day limit 80%",
+    const context = screen.getByRole("status", {
+      name: "Context 85% · 170k of 200k",
+    });
+    expect(context).toHaveTextContent("Context 85% · 170k of 200k");
+    // Near the end of the window: coloured, by the rule every meter uses.
+    expect(context).toHaveAttribute("data-level", "near");
+    expect(context.closest(".conversation-composer")?.contains(context)).toBe(
+      true,
     );
-    expect(
-      screen
-        .getByLabelText("Usage")
-        .querySelector("[title]")
-        ?.getAttribute("title"),
-    ).toBe("5-hour limit 20%\n7-day limit 80%");
+    // Money and the rate limits are not the conversation's to draw.
+    expect(document.body).not.toHaveTextContent("$1.23");
+    expect(document.body).not.toHaveTextContent("5-hour");
+    expect(document.querySelector(".conversation-header")).toBeNull();
   });
 
-  it("says the day of a reset that is not today, as the Sidebar's usage tooltip does", () => {
-    const later = Date.now() + 3 * 24 * 60 * 60 * 1000;
-    draw(
-      withSession([
-        {
-          type: "usage",
-          usage: {
-            inputTokens: undefined,
-            outputTokens: undefined,
-            cachedInputTokens: undefined,
-            contextTokens: undefined,
-            contextWindow: undefined,
-            costUsd: undefined,
-            rateLimits: [{ window: "7-day", usedPercent: 71, resetsAt: later }],
-          },
-        },
-      ]),
-    );
-    const day = new Date(later).toLocaleDateString(undefined, {
-      weekday: "short",
-    });
-    expect(screen.getByLabelText("Usage")).toHaveTextContent(
-      `7-day limit 71%, resets ${day} `,
-    );
+  it("draws no context readout until the CLI has said how full it is", () => {
+    draw(withSession());
+    expect(document.querySelector(".conversation-context")).toBeNull();
   });
 
   it("has no Continue in terminal of its own: that is the pane's floating button", () => {
@@ -750,12 +732,14 @@ describe("messages waiting to be sent", () => {
       {
         id: pendingId("held:1"),
         text: "look at the tests",
+        images: [],
         failure: undefined,
         editing: false,
       },
       {
         id: pendingId("held:2"),
         text: "and the docs",
+        images: [],
         failure: "the host is gone",
         editing: false,
       },
@@ -834,6 +818,29 @@ describe("messages waiting to be sent", () => {
       expect(screen.queryByLabelText("Waiting message")).toBeNull(),
     );
     expect(actions.stopEditingPending).toHaveBeenCalledTimes(1);
+  });
+
+  it("is changed in a field that grows with its text from three lines, as the composer's does", async () => {
+    draw(withSession([RUNNING, HELD]));
+    fireEvent.click(
+      within(item("look at the tests")).getByRole("button", { name: "Edit" }),
+    );
+    const field = await screen.findByLabelText("Waiting message");
+    expect(field).toHaveAttribute("rows", "3");
+    // jsdom applies no stylesheet, so the rule is read where it is written.
+    const css = readFileSync("src/shell/conversation/conversation.css", "utf8");
+    const rule = (selector: string) =>
+      new RegExp(`\\n${selector.replaceAll(".", "\\.")} \\{([^}]*)\\}`).exec(
+        css,
+      )?.[1] ?? "";
+    const pending = rule(".conversation-pending-input");
+    expect(pending).toMatch(/field-sizing:\s*content/);
+    expect(pending).toMatch(/min-height:\s*calc\(3lh/);
+    expect(pending).toMatch(/resize:\s*none/);
+    // No taller than the composer's field may grow.
+    const composer = rule(".conversation-composer-input");
+    expect(pending).toMatch(/max-height:\s*40vh/);
+    expect(composer).toMatch(/max-height:\s*40vh/);
   });
 
   it("lets main go of an edit left open when the composer goes away", async () => {
@@ -938,5 +945,83 @@ describe("a message to a subagent", () => {
       expect(actions.reportFailure).toHaveBeenCalledWith(failure),
     );
     expect(field).toHaveValue("hello");
+  });
+});
+
+describe("images", () => {
+  const png = (name: string) =>
+    new File([new Uint8Array([137, 80, 78, 71])], name, { type: "image/png" });
+  const box = () =>
+    document.querySelector<HTMLElement>(".conversation-composer-box")!;
+
+  it("pasted are attached as thumbnails, each removable, and go with the words", async () => {
+    const { actions } = draw(withSession());
+    fireEvent.paste(composer(), {
+      clipboardData: { files: [png("one.png"), png("two.png")] },
+    });
+    await waitFor(() =>
+      expect(
+        screen
+          .getByRole("list", { name: "Attached images" })
+          .querySelectorAll("img").length,
+      ).toBeGreaterThan(0),
+    );
+    fireEvent.click(screen.getByRole("button", { name: "Remove one.png" }));
+    expect(screen.queryByRole("button", { name: "Remove one.png" })).toBeNull();
+    type("what is this?");
+    press("Enter");
+    expect(actions.send).toHaveBeenCalledWith("what is this?", [
+      {
+        mediaType: "image/png",
+        source: { kind: "data", base64: "iVBORw==" },
+        label: "two.png",
+      },
+    ]);
+    await waitFor(() =>
+      expect(
+        screen.queryByRole("list", { name: "Attached images" }),
+      ).toBeNull(),
+    );
+  });
+
+  it("dropped on the box are attached, and can be sent without words", async () => {
+    const { actions } = draw(withSession());
+    fireEvent.drop(box(), {
+      dataTransfer: { files: [png("drop.png")], types: ["Files"] },
+    });
+    await waitFor(() =>
+      expect(
+        screen.getByRole("button", { name: "Remove drop.png" }),
+      ).toBeInTheDocument(),
+    );
+    expect(screen.getByRole("button", { name: "Send" })).toBeEnabled();
+    press("Enter");
+    expect(actions.send).toHaveBeenCalledWith("", [
+      expect.objectContaining({ label: "drop.png" }),
+    ]);
+  });
+
+  it("refuses a file that is not an image a model takes, at the page's root, naming it", async () => {
+    const { actions } = draw(withSession());
+    fireEvent.paste(composer(), {
+      clipboardData: {
+        files: [new File(["x"], "notes.pdf", { type: "application/pdf" })],
+      },
+    });
+    await waitFor(() => expect(actions.reportFailure).toHaveBeenCalledOnce());
+    expect(
+      (vi.mocked(actions.reportFailure).mock.calls[0]![0] as Error).message,
+    ).toBe(
+      "notes.pdf cannot be attached: the Agent takes PNG, JPEG, GIF or WebP images.",
+    );
+    expect(screen.queryByRole("list", { name: "Attached images" })).toBeNull();
+  });
+
+  it("leaves text pasted as text", () => {
+    draw(withSession());
+    const event = fireEvent.paste(composer(), {
+      clipboardData: { files: [], getData: () => "hello" },
+    });
+    expect(event).toBe(true);
   });
 });

@@ -69,9 +69,8 @@ import {
 	type ExecResult,
 	type FileKind,
 	type PtyRequest,
-	type Runtime,
 	type RuntimeCadence,
-	type RuntimeId,
+	type ShellMachineId,
 	type RuntimeReading,
 	type StreamEnd,
 	type StreamRequest,
@@ -342,8 +341,8 @@ export function unsupportedPlatformFailure(
  * What a subclass owes is below, and nothing else: four members, of which two
  * are one line each. What it gets is the other twenty-odd, written once.
  */
-export abstract class RemoteShellRuntime implements Runtime {
-	abstract readonly id: RuntimeId;
+export abstract class RemoteShellRuntime {
+	abstract readonly id: ShellMachineId;
 	abstract readonly where: string;
 	abstract readonly cadence: RuntimeCadence;
 	abstract reading(): RuntimeReading;
@@ -562,6 +561,17 @@ export abstract class RemoteShellRuntime implements Runtime {
 	 * environment is waited for inside the stream, which is why this can be
 	 * synchronous where `spawnPty` has to find it already read.
 	 */
+	/**
+	 * A long-lived command on this machine as a process on this Mac whose
+	 * stdin and stdout are the command's: the launch, not the process. Under
+	 * the login environment, like `spawnStream`, for a caller that spawns and
+	 * owns the process itself — a relay into a dev container on a host.
+	 */
+	async commandLaunch(argv: readonly string[]): Promise<StreamLaunch> {
+		const { login } = await this.describeRemote();
+		return this.streamLaunch(remoteScript({ argv, env: login }));
+	}
+
 	spawnStream(request: StreamRequest): ByteStream {
 		return openByteStream(async () => {
 			const { login } = await this.describeRemote();
