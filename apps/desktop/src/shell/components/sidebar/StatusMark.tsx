@@ -7,6 +7,9 @@
  *
  *   DevHub status    means                       theme colour   extension case
  *   working          it is going somewhere       charts.yellow  working
+ *   background       its turn is over, and       (quiet yellow) working
+ *                    something it started is
+ *                    still going
  *   waiting          it has stopped to ask you   charts.blue    done
  *   idle             nothing is wrong here       iconPassed     idle
  *   error            it was read and came back   iconFailed     blocked
@@ -43,6 +46,7 @@ import { statusLabel } from "./status";
 
 const GLYPH_FOR: Record<AgentStatus, GlyphName> = {
   working: "statusWorking",
+  background: "statusBackground",
   waiting: "statusWaiting",
   idle: "statusIdle",
   error: "statusError",
@@ -74,6 +78,11 @@ export interface StatusMarkProps {
  * the unread mark, everything else is drawn as its status. Nothing else in the
  * Sidebar draws `unread` — the model's rule for when an Agent *becomes* unread
  * is untouched, this is only what it looks like.
+ *
+ * `background` is not idle in this respect: unread says nothing will move
+ * until you act, and something in it still moves. An Agent already unread
+ * that goes back to work in the background wears the background mark, and the
+ * unread mark again when it comes to rest.
  */
 export function unreadShows(
   status: AgentStatus,

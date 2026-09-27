@@ -118,6 +118,7 @@ export function attachedImages(value: unknown): readonly ImageRef[] {
 
 export type TranscriptEntry =
   | UserEntry
+  | AnswerEntry
   | CommandEntry
   | AssistantEntry
   | ToolEntry
@@ -125,14 +126,23 @@ export type TranscriptEntry =
   | CompactionEntry
   | TurnEndEntry;
 
+export type UserOrigin = "person" | "injection" | "other";
+
 export interface UserEntry {
   readonly kind: "user";
   readonly id: EntryId;
   readonly parent: EntryId | null;
   readonly text: string;
   readonly images: readonly ImageRef[];
-  /** Who made the Agent say it: a person at the composer, or a template injection. */
-  readonly origin: "person" | "injection";
+  /**
+   * Who made the Agent say it: the person (at the composer, or at the CLI's
+   * terminal in a session read back), a template injection, or `other` —
+   * something that reached the Agent as a user message DevHub did not send
+   * (the CLI or its harness passing on another session's message, a
+   * subagent's report, a plugin's prompt). The adapter says, from what DevHub
+   * knows it sent.
+   */
+  readonly origin: UserOrigin;
   /**
    * Whether the CLI can cut the conversation right before this message, when
    * its session can take turns back at all (`SessionFacts.canRewind`). The
@@ -141,6 +151,61 @@ export interface UserEntry {
    * message it holds.
    */
   readonly rewindable: boolean;
+}
+
+/**
+ * The person's answer to questions the Agent asked (Claude's AskUserQuestion,
+ * Codex's requestUserInput), drawn as their message. The adapter derives it
+ * from what its CLI records of the answer, so a replay and a resumed session
+ * draw it from the same record the live answer came from.
+ */
+export interface AnswerEntry {
+  readonly kind: "answer";
+  readonly id: EntryId;
+  readonly parent: EntryId | null;
+  /** One per question, in the order they were asked. */
+  readonly answers: readonly QuestionAnswer[];
+}
+
+/** A question a call asked, as it was asked, and how the person answered it. */
+export interface AskedQuestion {
+  readonly question: Question;
+  readonly answer: QuestionAnswer;
+}
+
+export interface QuestionAnswer {
+  readonly header: string;
+  readonly question: string;
+  /** The options chosen, by label, in the order the answer gave them. */
+  readonly chosen: readonly string[];
+  /** What the person wrote instead of (or beside) an option, as written. */
+  readonly written: string | undefined;
+  /** The person's note on their choice, when they added one. */
+  readonly notes: string | undefined;
+  /** The question asked for a secret, whose answer is not drawn. */
+  readonly secret: boolean;
+}
+
+/**
+ * An answer as a question's options read it: what names an option is chosen,
+ * and anything else is what the person wrote.
+ */
+export function answerTo(
+  question: Question,
+  given: readonly string[],
+  notes: string | undefined,
+  secret: boolean,
+): QuestionAnswer {
+  const labels = new Set(question.options.map((option) => option.label));
+  const written = given.filter((each) => !labels.has(each) && each !== "");
+  return {
+    header: question.header,
+    question: question.text,
+    chosen: secret ? [] : given.filter((each) => labels.has(each)),
+    written: secret || written.length === 0 ? undefined : written.join("\n"),
+    notes: secret ? undefined : notes,
+    secret,
+  };
 }
 
 /**
@@ -202,12 +267,99 @@ export interface ToolEntry {
   readonly outsideSandbox: boolean;
   /** The plan the call set (Claude's TodoWrite), whole, as it stands after it. */
   readonly plan: readonly PlanStep[] | undefined;
+  /**
+   * The change the call makes to files (Claude's Edit, MultiEdit and Write;
+   * Codex's file changes), as unified diffs: what its input asks for from
+   * the moment it is made, and the CLI's own patch once its result gives
+   * one. Drawn as the call's readable view, whatever its status.
+   */
+  readonly change: readonly FileDiff[] | undefined;
+  /**
+   * The questions the call asked the person (Claude's AskUserQuestion), each
+   * with the answer it was given, once it has one: drawn as the call's
+   * readable view, the chosen option's preview with it.
+   */
+  readonly asked: readonly AskedQuestion[] | undefined;
+  /**
+   * The call was refused by the CLI's own permission check (a rule, auto
+   * mode's classifier), not by the person: who refused it and why.
+   */
+  readonly denial: Denial | undefined;
+}
+
+export interface Denial {
+  /** In a line: `Denied by auto mode: Modify Shared Resources`. */
+  readonly summary: string;
+  /** The CLI's whole account of it, when it gave one. */
+  readonly detail: string | undefined;
+}
+
+/**
+ * How the work a call stands for is going. A call that returned once it had
+ * set something going apart from the turn — a command in the background, a
+ * subagent in the background or as a teammate — stands for that work, so it
+ * is running while the work runs and ends as the work ends; any other call
+ * is its own status. A call that failed, was denied or was interrupted is
+ * that, whatever it started.
+ */
+export type WorkState = ToolStatus | "idle" | "unknown";
+
+const STARTED_WORK: Readonly<Record<SubagentInfo["state"], WorkState>> = {
+  running: "running",
+  idle: "idle",
+  completed: "succeeded",
+  failed: "failed",
+  unknown: "unknown",
+};
+
+export function workState(entry: ToolEntry): WorkState {
+  const started = entry.background?.state ?? entry.spawns?.state;
+  // A call that failed, was denied or was stopped says so itself, whatever
+  // it had started; otherwise the work it started is the news.
+  if (
+    started === undefined ||
+    (entry.status !== "running" && entry.status !== "succeeded")
+  )
+    return entry.status;
+  return STARTED_WORK[started];
 }
 
 export interface BackgroundTask {
   readonly state: SubagentInfo["state"];
   /** The CLI's one line about how it ended, once it has. */
   readonly summary: string | undefined;
+}
+
+/**
+ * Something the Agent set going that runs on its own, apart from its turn: a
+ * command run in the background, a subagent started in the background, a
+ * teammate at work, a watcher. It stays in `Transcript.backgroundTasks` while
+ * it works and leaves when it ends (or, for a subagent that can be told
+ * something again, when it goes idle).
+ */
+export interface RunningTask {
+  /** The CLI's own name for the task; unique among those running. */
+  readonly id: string;
+  /**
+   * What kind of task it is, in a word: `shell`, `subagent`, or the CLI's own
+   * name for a kind DevHub has no word for.
+   */
+  readonly kind: string;
+  /** The CLI's words for it: the command's description, the subagent's errand. */
+  readonly title: string;
+  /** The call that started it, once the CLI has said which. */
+  readonly call: EntryId | undefined;
+  /**
+   * When it started, in ms since the epoch, by the CLI's own clock: the time
+   * the CLI wrote on the call that started it. Undefined until that call is
+   * known, or when the CLI wrote none.
+   */
+  readonly startedAt: number | undefined;
+  /**
+   * Whether DevHub can ask the CLI to stop it (the `stop-task` command), or,
+   * when it cannot, why not, in words for the person.
+   */
+  readonly stoppable: true | { readonly reason: string };
 }
 
 export interface NoticeEntry {
@@ -268,7 +420,6 @@ export type ToolOutputPart =
   | { readonly kind: "image"; readonly image: ImageRef }
   /** A tool the call made available (a tool search's find), by name. */
   | { readonly kind: "reference"; readonly name: string }
-  | { readonly kind: "diff"; readonly files: readonly FileDiff[] }
   | {
       readonly kind: "command";
       /** Absent when the CLI did not say; never assumed to be 0. */
@@ -354,13 +505,21 @@ export interface Question {
   readonly id: string;
   readonly header: string;
   readonly text: string;
-  readonly options: readonly {
-    readonly label: string;
-    readonly description: string;
-  }[];
+  readonly options: readonly QuestionOption[];
   readonly multiSelect: boolean;
   /** Whether a free-text "Other" answer is accepted. */
   readonly allowsOther: boolean;
+}
+
+export interface QuestionOption {
+  readonly label: string;
+  readonly description: string;
+  /**
+   * What choosing it would look like — a mockup, a snippet — as Markdown the
+   * card draws in a monospace box beside the options. Only a single-select
+   * question's options are shown with theirs, as the CLI does.
+   */
+  readonly preview: string | undefined;
 }
 
 export interface RequestChoice {
@@ -403,7 +562,22 @@ export interface SessionFacts {
 
 export interface Setting {
   readonly current: string | undefined;
-  readonly choices: readonly { readonly id: string; readonly label: string }[];
+  /**
+   * What can be chosen: `label` is how a choice reads, in the list and as the
+   * current value alike; `detail` is the Agent's own words for it, if any.
+   */
+  readonly choices: readonly {
+    readonly id: string;
+    readonly label: string;
+    readonly detail?: string;
+  }[];
+  /**
+   * Why the setting can't be changed here, when the Agent listed nothing to
+   * choose from for it (its models could not be listed, or its list does not
+   * name the session's model). Shown beside the value, so a setting with no
+   * choices is never a control that silently does nothing.
+   */
+  readonly unchangeable?: string;
 }
 
 export interface SlashCommand {
@@ -535,6 +709,12 @@ export interface Transcript {
    * adapter's, from what was written (`in.log`), so a replay says the same.
    */
   readonly sending: readonly SendingMessage[];
+  /**
+   * What the Agent set going that is still working apart from its turn,
+   * oldest first. The adapter's, from what its CLI says runs in the
+   * background: the conversation's one account of it.
+   */
+  readonly backgroundTasks: readonly RunningTask[];
 }
 
 export interface SendingMessage {
@@ -593,6 +773,11 @@ export type ConversationEvent =
   | { readonly type: "pending"; readonly pending: readonly PendingMessage[] }
   /** Replaces the messages written and not yet taken whole. The adapter's. */
   | { readonly type: "sending"; readonly sending: readonly SendingMessage[] }
+  /** Replaces the tasks working in the background whole. The adapter's. */
+  | {
+      readonly type: "background-tasks";
+      readonly tasks: readonly RunningTask[];
+    }
   /**
    * The CLI took back the turns from a message of the person's on: that
    * message and every entry after it are no longer part of the conversation.
@@ -639,6 +824,7 @@ export const EMPTY_TRANSCRIPT: Transcript = {
   usage: undefined,
   pending: [],
   sending: [],
+  backgroundTasks: [],
 };
 
 /** The one fold. Returns a new Transcript; the one passed in is not touched. */
@@ -682,6 +868,11 @@ export function applyEvent(
       return { ...transcript, pending: event.pending };
     case "sending":
       return { ...transcript, sending: event.sending };
+    case "background-tasks":
+      return {
+        ...transcript,
+        backgroundTasks: backgroundTasks(transcript, event.tasks),
+      };
     case "rewound":
       return { ...transcript, entries: rewind(transcript, event.from) };
     case "session-switched": {
@@ -689,6 +880,12 @@ export function applyEvent(
       if (open !== undefined) {
         throw new TranscriptInvariantError(
           `a switch to session ${event.session} while request ${open.id} is open`,
+        );
+      }
+      const running = transcript.backgroundTasks[0];
+      if (running !== undefined) {
+        throw new TranscriptInvariantError(
+          `a switch to session ${event.session} while background task ${running.id} is running`,
         );
       }
       return {
@@ -867,6 +1064,28 @@ function closeRequest(
   return remaining;
 }
 
+function backgroundTasks(
+  transcript: Transcript,
+  tasks: readonly RunningTask[],
+): readonly RunningTask[] {
+  const seen = new Set<string>();
+  for (const task of tasks) {
+    if (seen.has(task.id)) {
+      throw new TranscriptInvariantError(
+        `background task ${task.id} is listed twice`,
+      );
+    }
+    seen.add(task.id);
+    if (task.call !== undefined)
+      requireToolEntry(
+        transcript.entries,
+        task.call,
+        `call of background task ${task.id}`,
+      );
+  }
+  return tasks;
+}
+
 function rewind(
   transcript: Transcript,
   from: EntryId,
@@ -889,12 +1108,49 @@ function rewind(
       `a rewind to ${from}: ${from} is a ${entry.kind} entry, not a message the person sent`,
     );
   }
-  return transcript.entries.slice(0, index);
+  const kept = transcript.entries.slice(0, index);
+  const orphan = transcript.backgroundTasks.find(
+    (task) => task.call !== undefined && indexOfEntry(kept, task.call) < 0,
+  );
+  if (orphan !== undefined) {
+    throw new TranscriptInvariantError(
+      `a rewind to ${from} takes back ${orphan.call}, which started background task ${orphan.id}, still running`,
+    );
+  }
+  return kept;
 }
 
 // ---------------------------------------------------------------------------
 // Readings. Pure derivations the reconcile round and the page both take from
 // a Transcript, so neither works them out a second time.
+
+/** Whether two lists of background tasks say the same, task for task. */
+export function sameRunningTasks(
+  one: readonly RunningTask[],
+  other: readonly RunningTask[],
+): boolean {
+  return (
+    one.length === other.length &&
+    one.every(
+      (task, index) =>
+        task.id === other[index]!.id &&
+        task.kind === other[index]!.kind &&
+        task.title === other[index]!.title &&
+        task.call === other[index]!.call &&
+        task.startedAt === other[index]!.startedAt &&
+        sameStoppable(task.stoppable, other[index]!.stoppable),
+    )
+  );
+}
+
+function sameStoppable(
+  one: RunningTask["stoppable"],
+  other: RunningTask["stoppable"],
+): boolean {
+  return one === true || other === true
+    ? one === other
+    : one.reason === other.reason;
+}
 
 /** The entries directly under `parent` (`null` for the top level), in display order. */
 export function childrenOf(
@@ -917,6 +1173,17 @@ export function lastTurnFailed(transcript: Transcript): boolean {
  * The Agent's status, read off its conversation. A failed turn stays `error`
  * until the next turn starts; a pending request is `waiting` even mid-turn,
  * because somebody has to answer it before the turn goes anywhere.
+ *
+ * DevHub's hold on the person's words counts too, because stopping the CLI
+ * (a stop, a continue) loses them: a message written and not taken yet is
+ * the turn it starts (`working`), and one DevHub holds at the prompt — open
+ * to change, or its write failed — waits on the person (`waiting`).
+ *
+ * With no turn running, what the Agent set going apart from its turn — a
+ * command, a subagent, a teammate still at work — is `background`: it is not
+ * idle, because stopping it stops them, and it is not working, because it
+ * takes the person's next message as an idle Agent does. A failed last turn
+ * still says `error` first: that is the one the person has to read.
  */
 export function conversationStatus(transcript: Transcript): AgentStatus {
   const { state } = transcript;
@@ -927,21 +1194,30 @@ export function conversationStatus(transcript: Transcript): AgentStatus {
       return "error";
     case "ready":
       if (transcript.requests.length > 0) return "waiting";
-      if (state.turn !== "none") return "working";
-      return lastTurnFailed(transcript) ? "error" : "idle";
+      if (state.turn !== "none" || transcript.sending.length > 0)
+        return "working";
+      if (transcript.pending.length > 0) return "waiting";
+      if (lastTurnFailed(transcript)) return "error";
+      return transcript.backgroundTasks.length > 0 ? "background" : "idle";
   }
 }
 
 /**
  * What the Agent is doing, in its own words: the title of the latest running
- * tool call, else the in-progress step of the latest plan. Nothing outside a
- * turn.
+ * tool call, else the in-progress step of the latest plan. Outside a turn,
+ * what works in the background: the one task's title, or how many there are.
  */
 export function conversationActivity(
   transcript: Transcript,
 ): string | undefined {
-  const { state, entries } = transcript;
-  if (state.phase !== "ready" || state.turn !== "running") return undefined;
+  const { state, entries, backgroundTasks } = transcript;
+  if (state.phase !== "ready") return undefined;
+  if (state.turn !== "running") {
+    if (state.turn !== "none" || backgroundTasks.length === 0) return undefined;
+    return backgroundTasks.length === 1
+      ? backgroundTasks[0]!.title
+      : `${String(backgroundTasks.length)} background tasks`;
+  }
   for (let index = entries.length - 1; index >= 0; index -= 1) {
     const entry = entries[index]!;
     if (entry.kind === "tool" && entry.status === "running") return entry.title;

@@ -1,18 +1,28 @@
+/** How near a reset is still said by the clock rather than by the date. */
+const CLOCK_HORIZON_MS = 12 * 60 * 60_000;
+
 /**
- * When a rate-limit window resets, as every readout of it says so: `14:30`
- * today, `Mon 14:30` another day. The Sidebar's usage tooltip and the
- * conversation header both use this, so a seven-day window's reset reads the
- * same in both and never as a bare time days away.
+ * When a rate-limit window resets, as every readout of it says so: the time,
+ * `16:50`, when the reset is within twelve hours of now, even past midnight;
+ * the date alone, `10/3` in the reader's locale, when it is further off. A
+ * reset hours away is planned around by the clock, one days away by the day,
+ * and a weekly or monthly window reads the same way as a five-hour one does
+ * once it is that close. A reset already past reads by the same distance, so
+ * the one that just went by is still a time. The Sidebar's usage row and its
+ * tooltip both use this, so one reset never reads two ways.
+ *
+ * The time is on the 24-hour clock, so the Sidebar's one-line row never
+ * carries an AM/PM it has no room for.
  */
 export function resetTime(epochMs: number, now: number): string {
   const date = new Date(epochMs);
-  const time = date.toLocaleTimeString(undefined, {
-    hour: "2-digit",
-    minute: "2-digit",
-  });
-  return new Date(now).toDateString() === date.toDateString()
-    ? time
-    : `${date.toLocaleDateString(undefined, { weekday: "short" })} ${time}`;
+  return Math.abs(epochMs - now) <= CLOCK_HORIZON_MS
+    ? date.toLocaleTimeString(undefined, {
+        hour: "2-digit",
+        minute: "2-digit",
+        hourCycle: "h23",
+      })
+    : date.toLocaleDateString(undefined, { month: "numeric", day: "numeric" });
 }
 
 /**

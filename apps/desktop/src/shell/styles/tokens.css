@@ -125,6 +125,13 @@
    * the translation from a VS Code theme colour key to DevHub ink; the shapes
    * that go with them are in `icons.tsx`, with every other Sidebar mark. */
   --status-working: light-dark(#b25000, #ff9f0a); /* charts.yellow */
+  /* The working ink, set back: an Agent whose turn is over while something it
+     started still runs is on its way somewhere, and asks nothing of you. */
+  --status-background: color-mix(
+    in srgb,
+    var(--status-working) 55%,
+    var(--secondary)
+  );
   --status-waiting: light-dark(#0a66d0, #0a84ff); /* charts.blue */
   --status-idle: light-dark(#1d7f36, #30d158); /* testing.iconPassed */
   --status-error: var(--danger); /* testing.iconFailed */
@@ -157,6 +164,10 @@
   );
   --focus-ring: var(--accent);
 
+  /* A scrollbar's thumb: a line, and firmer under the pointer. */
+  --ink-scrollbar: 22%;
+  --ink-scrollbar-hover: 38%;
+
   /* Hover/pressed washes that work on any material. */
   --ink-wash: 6%;
   --ink-wash-strong: 12%;
@@ -183,7 +194,18 @@
   --radius-control: 6px;
   --radius-panel: 10px;
 
-  --font-mono: ui-monospace, SFMono-Regular, Menlo, Monaco, Consolas, monospace;
+  /* The one monospace family on every page: the terminal's
+     (`terminal_font_family`). This is `terminalFontStack` at the default, and
+     `applyMonoFont` replaces it with the configured stack once the page is
+     told the appearance, and again whenever it changes. No stylesheet names a
+     monospace family of its own.
+
+     Every rule that sets it also sets `text-autospace: no-autospace` and
+     `text-spacing-trim: space-all`: a fixed-width line keeps every character
+     on its cell, so a GUI Agent's Japanese typesetting (the autospace between
+     CJK and Latin, the trimmed full-width punctuation — `conversation.css`)
+     never shifts a column of code, a diff, or command output. */
+  --font-mono: ui-monospace, SFMono-Regular, "SF Mono", Menlo, monospace;
 
   /* Native chrome geometry. */
   /*
@@ -490,6 +512,8 @@
        fill firms up rather than staying a whisper. */
     --ink-selection: 30%;
     --ink-selection-inactive: 17%;
+    --ink-scrollbar: 45%;
+    --ink-scrollbar-hover: 65%;
   }
 }
 
@@ -554,12 +578,29 @@ textarea {
   user-select: text;
 }
 
+/* A control is set in its surroundings' type, which the browser would not
+   give it: `font` for the face, and the text-spacing properties, which are not
+   part of `font`, for the typesetting around it. */
 button,
 input,
 textarea,
 select {
   font: inherit;
   color: inherit;
+  text-autospace: inherit;
+  text-spacing-trim: inherit;
+}
+
+/* The browser sets these in its own `monospace`, which is not the terminal's
+   face, and a `<code>` inside a styled `<pre>` would take that rather than
+   inherit the `<pre>`'s. */
+code,
+kbd,
+pre,
+samp {
+  font-family: var(--font-mono);
+  text-autospace: no-autospace;
+  text-spacing-trim: space-all;
 }
 
 button {
@@ -580,6 +621,45 @@ a {
 :focus-visible {
   outline: 2px solid var(--focus-ring);
   outline-offset: 2px;
+}
+
+/* Every scrollbar on DevHub's own pages is one thin thumb with no track,
+   in the page's ink, a little wider under the pointer: the native bar with
+   its gutter reads as a document's, not a panel's. The thumb is drawn inside
+   a transparent border, which is what widens on hover.
+
+   A terminal's is xterm's own, drawn by xterm (it keeps its theme), so its
+   subtree is left alone. The workbench is a page of its own and never sees
+   this sheet. */
+:not(.xterm, .xterm *)::-webkit-scrollbar {
+  width: 10px;
+  height: 10px;
+  background: transparent;
+}
+
+:not(.xterm, .xterm *)::-webkit-scrollbar-track,
+:not(.xterm, .xterm *)::-webkit-scrollbar-corner {
+  background: transparent;
+}
+
+:not(.xterm, .xterm *)::-webkit-scrollbar-thumb {
+  border: 3px solid transparent;
+  border-radius: 999px;
+  background: color-mix(
+      in srgb,
+      var(--primary) var(--ink-scrollbar),
+      transparent
+    )
+    padding-box;
+}
+
+:not(.xterm, .xterm *)::-webkit-scrollbar-thumb:hover {
+  border-width: 2px;
+  background-color: color-mix(
+    in srgb,
+    var(--primary) var(--ink-scrollbar-hover),
+    transparent
+  );
 }
 
 @media (prefers-reduced-motion: reduce) {

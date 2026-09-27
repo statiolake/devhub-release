@@ -16,23 +16,30 @@ import {
   createContext,
   memo,
   useContext,
+  useEffect,
+  useRef,
   useState,
+  type ReactNode,
   type SyntheticEvent,
 } from "react";
-import type {
-  AssistantBlock,
-  AssistantEntry,
-  CommandEntry,
-  CompactionEntry,
-  ImageRef,
-  NoticeEntry,
-  PendingRequest,
-  PlanStep,
-  SendingMessage,
-  ToolEntry,
-  TranscriptEntry,
-  TurnEndEntry,
-  UserEntry,
+import {
+  workState,
+  type AnswerEntry,
+  type AskedQuestion,
+  type AssistantBlock,
+  type AssistantEntry,
+  type CommandEntry,
+  type CompactionEntry,
+  type Denial,
+  type ImageRef,
+  type NoticeEntry,
+  type PendingRequest,
+  type PlanStep,
+  type SendingMessage,
+  type ToolEntry,
+  type TranscriptEntry,
+  type TurnEndEntry,
+  type UserEntry,
 } from "../../model/conversation";
 import { CopyButton } from "./CopyButton";
 import { REWIND_NOTE } from "./Composer";
@@ -40,15 +47,17 @@ import {
   useConversationActions,
   useRewindMessage,
 } from "./ConversationContext";
-import { ImageView, JsonView, OutputView } from "./EntryParts";
+import { Clip } from "./Clip";
+import { REVEAL_EVENT } from "./findInTranscript";
+import { DiffView, ImageView, JsonView, OutputView } from "./EntryParts";
 import { NO_ENTRIES, NO_REQUESTS, type EntryTree } from "./entryTree";
 import { RewindIcon } from "./icons";
 import { Markdown } from "./Markdown";
-import { RequestCard } from "./RequestCard";
+import { OptionPreview, RequestCard } from "./RequestCard";
+import { StatusMark, workNote } from "./StatusMark";
 import { SubagentMessage } from "./SubagentMessage";
 import {
-  SUBAGENT_STATE_LABELS,
-  SubagentActions,
+  SubagentCardActions,
   SubagentElsewhere,
   useSubagentPlacement,
 } from "./SubagentPanes";
@@ -70,12 +79,178 @@ const MAX_INDENT = 3;
 // User
 
 /**
+ * The person's bubble, on the right: their messages, those on their way, and
+ * their answers to the Agent's questions are all this one bubble. A message a
+ * template sent says so above it.
+ */
+function PersonBubble({
+  origin,
+  children,
+}: {
+  readonly origin: "person" | "injection";
+  /** What the bubble holds; none draws no bubble. */
+  readonly children: ReactNode;
+}) {
+  return (
+    <>
+      {origin === "injection" ? (
+        <div className="conversation-user-origin">Sent by a template</div>
+      ) : null}
+      {children === null ? null : (
+        <div className="conversation-user-text">{children}</div>
+      )}
+    </>
+  );
+}
+
+/** What "Copy" on an answer to the Agent's questions copies: each question, then its answer. */
+export function answerText(entry: AnswerEntry): string {
+  return entry.answers
+    .map((answer) =>
+      [
+        answer.header === ""
+          ? answer.question
+          : `${answer.header}: ${answer.question}`,
+        ...answerLines(answer),
+      ].join("\n"),
+    )
+    .join("\n\n");
+}
+
+function answerLines(answer: AnswerEntry["answers"][number]): string[] {
+  if (answer.secret) return ["(hidden)"];
+  const lines = [
+    ...answer.chosen,
+    ...(answer.written === undefined ? [] : [answer.written]),
+  ];
+  return [
+    ...(lines.length === 0 ? ["(no answer)"] : lines),
+    ...(answer.notes === undefined ? [] : [`Note: ${answer.notes}`]),
+  ];
+}
+
+/**
+ * The person's answer to questions the Agent asked, as their message: each
+ * question, quietly, over what was chosen or written — every option of a
+ * multi-select one, and a note when there is one.
+ */
+function AnswerView({ entry }: { readonly entry: AnswerEntry }) {
+  return (
+    <div className="conversation-user" data-origin="person">
+      <PersonBubble origin="person">
+        {entry.answers.map((answer, index) => (
+          <div key={index} className="conversation-answer">
+            <div className="conversation-answer-question">
+              {answer.header === "" ? null : (
+                <span className="conversation-answer-header">
+                  {answer.header}
+                </span>
+              )}
+              {answer.question}
+            </div>
+            {answer.secret ? (
+              <div className="conversation-answer-empty">Hidden</div>
+            ) : answer.chosen.length === 0 && answer.written === undefined ? (
+              <div className="conversation-answer-empty">No answer</div>
+            ) : (
+              <ul className="conversation-answer-given">
+                {answer.chosen.map((label) => (
+                  <li key={label}>{label}</li>
+                ))}
+                {answer.written === undefined ? null : (
+                  <li data-written="">{answer.written}</li>
+                )}
+              </ul>
+            )}
+            {answer.notes === undefined || answer.secret ? null : (
+              <div className="conversation-answer-notes">
+                Note: {answer.notes}
+              </div>
+            )}
+          </div>
+        ))}
+      </PersonBubble>
+      <div className="conversation-message-actions">
+        <CopyButton text={answerText(entry)} label="Copy reply" />
+      </div>
+    </div>
+  );
+}
+
+/**
  * A message from the person: a bubble on the right, as it reads in any chat,
  * with its actions under it on hover — Copy, and Rewind on each message the
  * conversation can be taken back to before (`rewindTargets`), which asks
  * once more before it drops anything.
  */
 function UserView({ entry }: { readonly entry: UserEntry }) {
+  if (entry.origin === "other") return <NotFromYouView entry={entry} />;
+  return <PersonMessageView entry={entry} origin={entry.origin} />;
+}
+
+/** Past this many lines, a message not from the person is folded. */
+export const NOT_FROM_YOU_LINES = 8;
+
+/**
+ * A message that reached the Agent as a user message DevHub did not send:
+ * not the person's bubble but a muted card on the left that says so, its
+ * words as they came, folded when they run long.
+ */
+function NotFromYouView({ entry }: { readonly entry: UserEntry }) {
+  const [unfolded, setUnfolded] = useState(false);
+  const lines = entry.text.split("\n");
+  const long = lines.length > NOT_FROM_YOU_LINES;
+  const folded = long && !unfolded;
+  // Folded, its lines past the fold are hidden, not left out: the find bar
+  // reaches them, and a match there unfolds it.
+  const text = useRef<HTMLDivElement>(null);
+  useEffect(() => {
+    const element = text.current;
+    if (!element) return;
+    const reveal = () => setUnfolded(true);
+    element.addEventListener(REVEAL_EVENT, reveal);
+    return () => element.removeEventListener(REVEAL_EVENT, reveal);
+  }, []);
+  return (
+    <div className="conversation-other" data-folded={folded || undefined}>
+      <div className="conversation-other-label">
+        Message to the Agent (not from you)
+      </div>
+      {entry.text !== "" ? (
+        <div ref={text} className="conversation-other-text" data-find-fold="">
+          {lines.slice(0, NOT_FROM_YOU_LINES).join("\n")}
+          {long ? (
+            <span className="conversation-other-rest" hidden={folded}>
+              {"\n" + lines.slice(NOT_FROM_YOU_LINES).join("\n")}
+            </span>
+          ) : null}
+        </div>
+      ) : null}
+      <ImageStrip images={entry.images} />
+      <div className="conversation-message-actions">
+        {long ? (
+          <button
+            type="button"
+            className="conversation-other-fold"
+            aria-expanded={!folded}
+            onClick={() => setUnfolded(folded)}
+          >
+            {folded ? "Show all" : "Show less"}
+          </button>
+        ) : null}
+        <CopyButton text={entry.text} label="Copy message" />
+      </div>
+    </div>
+  );
+}
+
+function PersonMessageView({
+  entry,
+  origin,
+}: {
+  readonly entry: UserEntry;
+  readonly origin: "person" | "injection";
+}) {
   const { targets, rewind } = useRewindMessage();
   const { reportFailure } = useConversationActions();
   const [confirming, setConfirming] = useState(false);
@@ -83,15 +258,12 @@ function UserView({ entry }: { readonly entry: UserEntry }) {
   return (
     <div
       className="conversation-user"
-      data-origin={entry.origin}
+      data-origin={origin}
       data-confirming={(confirming && rewindable) || undefined}
     >
-      {entry.origin === "injection" ? (
-        <div className="conversation-user-origin">Sent by a template</div>
-      ) : null}
-      {entry.text !== "" ? (
-        <div className="conversation-user-text">{entry.text}</div>
-      ) : null}
+      <PersonBubble origin={origin}>
+        {entry.text !== "" ? entry.text : null}
+      </PersonBubble>
       <ImageStrip images={entry.images} />
       <div className="conversation-message-actions">
         <CopyButton text={entry.text} label="Copy message" />
@@ -110,14 +282,14 @@ function UserView({ entry }: { readonly entry: UserEntry }) {
       </div>
       {confirming && rewindable ? (
         <div
-          className="conversation-rewind-confirm"
+          className="conversation-confirm"
           role="group"
           aria-label="Rewind to here"
         >
-          <span className="conversation-rewind-note">{REWIND_NOTE}</span>
+          <span className="conversation-confirm-note">{REWIND_NOTE}</span>
           <button
             type="button"
-            className="conversation-rewind-go"
+            className="conversation-confirm-go"
             onClick={() => {
               setConfirming(false);
               void rewind(entry).catch(reportFailure);
@@ -127,7 +299,7 @@ function UserView({ entry }: { readonly entry: UserEntry }) {
           </button>
           <button
             type="button"
-            className="conversation-rewind-cancel"
+            className="conversation-confirm-cancel"
             onClick={() => setConfirming(false)}
           >
             Cancel
@@ -225,14 +397,6 @@ function AssistantView({ entry }: { readonly entry: AssistantEntry }) {
 // ---------------------------------------------------------------------------
 // Tool calls and subagents
 
-const TOOL_STATUS_LABELS: Readonly<Record<ToolEntry["status"], string>> = {
-  running: "Running",
-  succeeded: "Done",
-  failed: "Failed",
-  denied: "Denied",
-  interrupted: "Interrupted",
-};
-
 /**
  * A `<details>` whose default follows a condition until the person toggles
  * it. A subagent is open while it runs and closes when it finishes; once the
@@ -317,13 +481,10 @@ function ToolTitle({ title }: { readonly title: string }) {
 }
 
 function ToolSummary({ entry }: { readonly entry: ToolEntry }) {
+  const note = workNote(entry);
   return (
     <summary className="conversation-tool-summary">
-      <span
-        className="conversation-tool-mark"
-        data-status={entry.status}
-        aria-hidden="true"
-      />
+      <StatusMark state={workState(entry)} />
       <ToolTitle title={entry.title} />
       {entry.outsideSandbox ? (
         <span
@@ -334,10 +495,89 @@ function ToolSummary({ entry }: { readonly entry: ToolEntry }) {
           unsandboxed
         </span>
       ) : null}
-      <span className="conversation-tool-status">
-        {TOOL_STATUS_LABELS[entry.status]}
-      </span>
+      {note === undefined ? null : (
+        <span className="conversation-tool-status">{note}</span>
+      )}
     </summary>
+  );
+}
+
+/**
+ * A call's readable view: what it did, drawn for reading rather than as its
+ * raw input and output, under its row and outside its fold — the change it
+ * makes to files, the plan it set (the latest one; earlier ones stay in
+ * their calls), the images it gave back. One slot for every tool, cut to a
+ * height by the one `Clip`. A call with none of these has no readable view.
+ */
+function ReadableView({
+  entry,
+  planShown,
+}: {
+  readonly entry: ToolEntry;
+  readonly planShown: boolean;
+}) {
+  const images = outputImages(entry);
+  const plan = planShown ? entry.plan : undefined;
+  if (
+    entry.change === undefined &&
+    plan === undefined &&
+    entry.asked === undefined &&
+    images.length === 0
+  )
+    return null;
+  return (
+    <div className="conversation-readable">
+      <Clip>
+        {entry.change !== undefined ? <DiffView files={entry.change} /> : null}
+        {plan !== undefined ? <PlanChecklist steps={plan} /> : null}
+        {entry.asked !== undefined ? <AskedView asked={entry.asked} /> : null}
+        <ImageStrip images={images} />
+      </Clip>
+    </div>
+  );
+}
+
+/**
+ * What a call asked the person, answered: each question over what was
+ * chosen (or written), and — for a single-select question, as the card had
+ * it — the chosen option's preview in the same monospace box.
+ */
+function AskedView({ asked }: { readonly asked: readonly AskedQuestion[] }) {
+  return (
+    <div className="conversation-asked">
+      {asked.map(({ question, answer }) => {
+        const previewed = question.multiSelect
+          ? []
+          : question.options.filter(
+              (option) =>
+                option.preview !== undefined &&
+                answer.chosen.includes(option.label),
+            );
+        return (
+          <div key={question.id} className="conversation-asked-question">
+            <div className="conversation-answer-question">
+              {question.header === "" ? null : (
+                <span className="conversation-answer-header">
+                  {question.header}
+                </span>
+              )}
+              {question.text}
+            </div>
+            <ul className="conversation-asked-chosen">
+              {answer.chosen.map((label) => (
+                <li key={label}>{label}</li>
+              ))}
+              {answer.written === undefined ? null : (
+                <li data-written="">{answer.written}</li>
+              )}
+            </ul>
+            {previewed.map((option) => (
+              <OptionPreview key={option.label} option={option} />
+            ))}
+          </div>
+        );
+      })}
+    </div>
   );
 }
 
@@ -362,7 +602,7 @@ const ToolView = memo(function ToolView({
   return (
     <div
       className="conversation-tool-entry"
-      data-status={entry.status}
+      data-status={workState(entry)}
       data-sandbox={entry.outsideSandbox ? "off" : undefined}
     >
       {/* Folded until asked for: output is most of a transcript's bulk, and
@@ -372,27 +612,18 @@ const ToolView = memo(function ToolView({
         <ToolSummary entry={entry} />
         <ToolBody entry={entry} />
       </details>
-      <ImageStrip images={outputImages(entry)} />
-      {planShown && entry.plan !== undefined ? (
-        // The plan as it stands now, unfolded; earlier ones stay in their calls.
-        <PlanChecklist steps={entry.plan} />
-      ) : null}
-      {entry.background ? (
-        // A background task the call started, in one quiet line on the call.
+      <ReadableView entry={entry} planShown={planShown} />
+      {entry.background?.summary ? (
+        // How a background task the call started ended, in the CLI's one
+        // line; how it stands is the call's own mark.
         <div
           className="conversation-tool-background"
           data-state={entry.background.state}
         >
-          <span className="conversation-tool-background-state">
-            In the background: {SUBAGENT_STATE_LABELS[entry.background.state]}
-          </span>
-          {entry.background.summary ? (
-            <span className="conversation-tool-background-summary">
-              {` — ${entry.background.summary}`}
-            </span>
-          ) : null}
+          {entry.background.summary}
         </div>
       ) : null}
+      <DenialLine denial={entry.denial} />
       {requests.map((request) => (
         <RequestCard key={request.id} request={request} />
       ))}
@@ -411,9 +642,6 @@ const ToolView = memo(function ToolView({
                 {spawns.model}
               </span>
             ) : null}
-            <span className="conversation-subagent-state">
-              {SUBAGENT_STATE_LABELS[spawns.state]}
-            </span>
           </summary>
           {/* Its work is drawn in one place at a time (`SubagentPanes`):
               here, unless it is in the column or filling the pane. */}
@@ -437,12 +665,27 @@ const ToolView = memo(function ToolView({
           )}
         </details>
       ) : null}
-      {spawns && place === "inline" ? (
-        <SubagentActions entry={{ ...entry, spawns }} place={place} />
-      ) : null}
+      {spawns ? <SubagentCardActions entry={{ ...entry, spawns }} /> : null}
     </div>
   );
 });
+
+/**
+ * A call the CLI's own permission check refused, said on the call in one
+ * quiet line — who refused it and why — with the CLI's whole account folded
+ * under it.
+ */
+function DenialLine({ denial }: { readonly denial: Denial | undefined }) {
+  if (denial === undefined) return null;
+  if (denial.detail === undefined)
+    return <div className="conversation-tool-denial">{denial.summary}</div>;
+  return (
+    <details className="conversation-tool-denial">
+      <summary>{denial.summary}</summary>
+      <div className="conversation-tool-denial-detail">{denial.detail}</div>
+    </details>
+  );
+}
 
 /**
  * Looks up the tool call's own children and requests, and hands them down as
@@ -592,12 +835,9 @@ export function SendingView({ message }: { readonly message: SendingMessage }) {
         title="Sending…"
         aria-busy="true"
       >
-        {message.origin === "injection" ? (
-          <div className="conversation-user-origin">Sent by a template</div>
-        ) : null}
-        {message.text !== "" ? (
-          <div className="conversation-user-text">{message.text}</div>
-        ) : null}
+        <PersonBubble origin={message.origin}>
+          {message.text !== "" ? message.text : null}
+        </PersonBubble>
         <ImageStrip images={message.images} />
       </div>
     </div>
@@ -631,6 +871,8 @@ function entryBody(entry: TranscriptEntry, depth: number) {
   switch (entry.kind) {
     case "user":
       return <UserView entry={entry} />;
+    case "answer":
+      return <AnswerView entry={entry} />;
     case "assistant":
       return <AssistantView entry={entry} />;
     case "tool":

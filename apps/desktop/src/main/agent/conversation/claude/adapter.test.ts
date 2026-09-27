@@ -11,7 +11,7 @@
 import { readFileSync } from "node:fs";
 import { dirname, join } from "node:path";
 import { fileURLToPath } from "node:url";
-import { describe, expect, it } from "vitest";
+import { describe, expect, it, vi } from "vitest";
 import {
 	childrenOf,
 	conversationStatus,
@@ -20,6 +20,7 @@ import {
 	rewindTargets,
 	type ConversationEvent,
 	type NoticeEntry,
+	type Question,
 	type ToolEntry,
 	type TranscriptEntry,
 	type UserEntry,
@@ -450,11 +451,14 @@ describe("the permission fixture", () => {
 				route: "resume",
 			},
 		]);
+		// This handshake names no `resolvedModel`, so no choice is known to be
+		// the session's model: it is a choice of its own.
 		expect(session.model).toEqual({
 			current: "claude-sonnet-5",
 			choices: [
-				{ id: "default", label: "Default" },
-				{ id: "sonnet", label: "Sonnet" },
+				{ id: "claude-sonnet-5", label: "claude-sonnet-5" },
+				{ id: "default", label: "default", detail: "Default" },
+				{ id: "sonnet", label: "sonnet", detail: "Sonnet" },
 			],
 		});
 	});
@@ -773,15 +777,48 @@ describe("user messages", () => {
 		expect((entry(adapter, "user:u2") as UserEntry).origin).toBe("person");
 	});
 
-	it("that DevHub did not send are shown as what the CLI said, not as the person's words", () => {
-		const adapter = inTurn();
-		adapter.received(echo("[Request interrupted by user]", "u9"));
-		const notice = adapter.transcript.entries.at(-1) as NoticeEntry;
-		expect(notice).toMatchObject({
-			kind: "notice",
-			level: "info",
-			text: "[Request interrupted by user]",
-		});
+	it("that DevHub did not send are not the person's: live, and the same in a replay", () => {
+		/** What DevHub wrote and what the CLI printed, in the order they happened. */
+		const play = (adapter: ClaudeAdapter) => {
+			adapter.received(init());
+			perform(adapter, {
+				kind: "send",
+				text: "go",
+				images: [],
+				origin: "person",
+			});
+			adapter.received(echo("go", "u-go"));
+			adapter.received(
+				echo("A message another session sent to this one.", "u9"),
+			);
+			return adapter.transcript.entries.map((each) =>
+				each.kind === "user" ? [each.text, each.origin] : [each.kind],
+			);
+		};
+		const drawn = [
+			["go", "person"],
+			["A message another session sent to this one.", "other"],
+		];
+		expect(play(new ClaudeAdapter("boot"))).toEqual(drawn);
+		// A replay feeds the journal and `in.log` back through the same path.
+		expect(play(new ClaudeAdapter("boot"))).toEqual(drawn);
+	});
+
+	it("read back from a session file are the person's: the file does not say who sent them", () => {
+		const adapter = new ClaudeAdapter("boot");
+		adapter.received(
+			json({
+				type: "devhub_history",
+				record: {
+					type: "user",
+					uuid: "u1",
+					message: { role: "user", content: "an earlier message" },
+				},
+			}),
+		);
+		expect(adapter.transcript.entries).toMatchObject([
+			{ kind: "user", text: "an earlier message", origin: "person" },
+		]);
 	});
 });
 
@@ -1013,6 +1050,51 @@ describe("permission requests", () => {
 					"Which features?": "Auth, Search",
 				},
 			},
+		});
+	});
+
+	it("keep each option's preview", () => {
+		const adapter = inTurn();
+		const input = {
+			questions: [
+				{
+					question: "Which layout?",
+					header: "Layout",
+					options: [
+						{
+							label: "Sidebar",
+							description: "",
+							preview: "+------+----+\n| menu | .. |\n+------+----+",
+						},
+						{ label: "Tabs", description: "" },
+					],
+					multiSelect: false,
+				},
+			],
+		};
+		adapter.received(
+			assistantLine("m", [toolUse("toolu_q", "AskUserQuestion", input)]),
+		);
+		adapter.received(
+			canUseTool("q", {
+				tool_name: "AskUserQuestion",
+				input,
+				tool_use_id: "toolu_q",
+			}),
+		);
+		expect(adapter.transcript.requests[0]!.subject).toMatchObject({
+			kind: "question",
+			questions: [
+				{
+					options: [
+						{
+							label: "Sidebar",
+							preview: "+------+----+\n| menu | .. |\n+------+----+",
+						},
+						{ label: "Tabs", preview: undefined },
+					],
+				},
+			],
 		});
 	});
 
@@ -1390,9 +1472,8 @@ describe("what DevHub does not know", () => {
 		expect(conversationStatus(adapter.transcript)).toBe("working");
 	});
 
-	it("covers system subtypes, stream events, deltas and content blocks", () => {
+	it("covers stream events, deltas and content blocks", () => {
 		const adapter = inTurn();
-		adapter.received(json({ type: "system", subtype: "weather" }));
 		adapter.received(stream({ type: "message_start", message: { id: "m" } }));
 		adapter.received(
 			stream({
@@ -1419,11 +1500,42 @@ describe("what DevHub does not know", () => {
 			.filter((each): each is NoticeEntry => each.kind === "notice")
 			.map((each) => each.text);
 		expect(texts).toEqual([
-			'claude 2.1.0 printed a "system/weather" event DevHub does not know',
 			'claude 2.1.0 printed a "delta/sparkle_delta" event DevHub does not know',
 			'claude 2.1.0 printed a "stream_event/novel_event" event DevHub does not know',
 			'claude 2.1.0 printed a "content/hologram_block" event DevHub does not know',
 		]);
+	});
+
+	it("is, for a system event, a quiet report of the event, once per subtype, with the event under it", () => {
+		const adapter = inTurn();
+		const raw = {
+			type: "system",
+			subtype: "weather",
+			forecast: "sunny",
+			session_id: "s",
+		};
+		adapter.received(json(raw));
+		adapter.received(json({ ...raw, forecast: "rain" }));
+		const notices = adapter.transcript.entries.filter(
+			(each) => each.kind === "notice",
+		);
+		expect(notices).toEqual([
+			{
+				kind: "notice",
+				id: expect.any(String),
+				parent: null,
+				level: "info",
+				text: 'claude 2.1.0 reported "weather"',
+				raw,
+			},
+		]);
+	});
+
+	it("still breaks the conversation for a system event without a subtype", () => {
+		const adapter = inTurn();
+		expect(() =>
+			adapter.received(json({ type: "system", session_id: "s" })),
+		).toThrow(ProtocolMismatch);
 	});
 
 	it("is not raised for the events DevHub knows and does not use", () => {
@@ -1758,6 +1870,203 @@ describe("the captured session", () => {
 			"xhigh",
 			"max",
 		]);
+	});
+});
+
+describe("the model a session reports, against the models the handshake listed", () => {
+	const EFFORTS = ["low", "medium", "high", "xhigh", "max"];
+	function listed(
+		value: string,
+		resolvedModel: string,
+		efforts?: readonly string[],
+	) {
+		return {
+			value,
+			displayName: `${value} (label)`,
+			description: "",
+			resolvedModel,
+			...(efforts === undefined ? {} : { supportedEffortLevels: efforts }),
+		};
+	}
+	/** A CLI whose `model` setting is `opus[1m]` lists the 1M variant. */
+	const WITH_1M = [
+		listed("default", "claude-opus-5-5[1m]", EFFORTS),
+		listed("opus[1m]", "claude-opus-5-5[1m]", EFFORTS),
+		listed("sonnet", "claude-sonnet-5", EFFORTS),
+		listed("haiku", "claude-haiku-4-5-20251001"),
+	];
+	/** One whose setting is plain `opus` lists no 1M variant. */
+	const WITHOUT_1M = [
+		listed("default", "claude-opus-5-5", EFFORTS),
+		listed("opus", "claude-opus-5-5", EFFORTS),
+		listed("sonnet", "claude-sonnet-5", EFFORTS),
+		listed("haiku", "claude-haiku-4-5-20251001"),
+	];
+
+	/** Answer the `initialize` DevHub wrote with this list. */
+	function answer(
+		adapter: ClaudeAdapter,
+		written: readonly string[],
+		models: readonly unknown[],
+	): void {
+		for (const line of written) adapter.sent(line);
+		const request = written
+			.map((line) => JSON.parse(line))
+			.find((line) => line.request?.subtype === "initialize");
+		adapter.received(
+			json({
+				type: "control_response",
+				response: {
+					subtype: "success",
+					request_id: request.request_id,
+					response: { commands: [], models },
+				},
+			}),
+		);
+	}
+
+	function started(models: readonly unknown[], model: string): ClaudeAdapter {
+		const adapter = new ClaudeAdapter("boot");
+		answer(adapter, adapter.opening(), models);
+		adapter.received(init({ model }));
+		return adapter;
+	}
+
+	it("is the listed choice that resolves to it, [1m] included, on a fresh start", () => {
+		const { session } = started(WITH_1M, "claude-opus-5-5[1m]").transcript;
+		expect(session.model.current).toBe("opus[1m]");
+		expect(session.model.choices.map((choice) => choice.id)).toEqual([
+			"default",
+			"opus[1m]",
+			"sonnet",
+			"haiku",
+		]);
+		expect(session.effort).toEqual({
+			current: undefined,
+			choices: EFFORTS.map((level) => ({ id: level, label: level })),
+		});
+	});
+
+	it("is a choice of its own when a resumed session keeps a [1m] model the list does not offer, with that model's effort levels", () => {
+		// Started on a resumed session (Continue in GUI, `--resume`): the
+		// session keeps its transcript's model, whatever the setting is.
+		const { session } = started(WITHOUT_1M, "claude-opus-5-5[1m]").transcript;
+		expect(session.model.current).toBe("claude-opus-5-5[1m]");
+		expect(session.model.choices[0]).toEqual({
+			id: "claude-opus-5-5[1m]",
+			label: "claude-opus-5-5[1m]",
+		});
+		expect(session.model.choices.slice(1).map((choice) => choice.id)).toEqual([
+			"default",
+			"opus",
+			"sonnet",
+			"haiku",
+		]);
+		expect(session.effort).toEqual({
+			current: undefined,
+			choices: EFFORTS.map((level) => ({ id: level, label: level })),
+		});
+	});
+
+	it("reads the same after /resume switches the CLI to a session on a model the list does not offer", () => {
+		const adapter = started(WITHOUT_1M, "claude-opus-5-5");
+		expect(adapter.transcript.session.model.current).toBe("opus");
+		const step = adapter.received(
+			json({ type: "devhub_resume", session: "other" }),
+		);
+		answer(adapter, step.replies, WITHOUT_1M);
+		adapter.received(
+			init({ model: "claude-opus-5-5[1m]", session_id: "other" }),
+		);
+		const { session } = adapter.transcript;
+		expect(session.model.current).toBe("claude-opus-5-5[1m]");
+		expect(session.effort.choices.map((choice) => choice.id)).toEqual(EFFORTS);
+		expect(session.effort.unchangeable).toBeUndefined();
+	});
+
+	it("takes the session's own model back with set_model, and reads it as the resume did", () => {
+		const adapter = started(WITHOUT_1M, "claude-opus-5-5[1m]");
+		const request = (line: string) => JSON.parse(line).request_id as string;
+		const agreed = (line: string) =>
+			adapter.received(
+				json({
+					type: "control_response",
+					response: { subtype: "success", request_id: request(line) },
+				}),
+			);
+		agreed(configure(adapter, "model", "opus")[0]!);
+		expect(adapter.transcript.session.model.current).toBe("opus");
+		expect(adapter.transcript.session.model.choices[0]?.id).toBe("default");
+		const [back] = configure(adapter, "model", "claude-opus-5-5[1m]");
+		expect(JSON.parse(back!).request).toEqual({
+			subtype: "set_model",
+			model: "claude-opus-5-5[1m]",
+		});
+		agreed(back!);
+		const { session } = adapter.transcript;
+		expect(session.model.current).toBe("claude-opus-5-5[1m]");
+		expect(session.effort.choices.map((choice) => choice.id)).toEqual(EFFORTS);
+	});
+
+	it("says why the effort can't be changed for a model the list names in no form", () => {
+		const { session } = started(WITHOUT_1M, "claude-opus-4-1").transcript;
+		expect(session.model.current).toBe("claude-opus-4-1");
+		expect(session.model.choices[0]).toEqual({
+			id: "claude-opus-4-1",
+			label: "claude-opus-4-1",
+		});
+		expect(session.effort.choices).toEqual([]);
+		expect(session.effort.unchangeable).toContain("claude-opus-4-1");
+	});
+
+	it("reads every choice, and so the current one, by the full model name it resolves to, the value /model takes beside it when that differs", () => {
+		const { session } = started(WITH_1M, "claude-opus-5-5[1m]").transcript;
+		expect(session.model.choices).toEqual([
+			{
+				id: "default",
+				label: "claude-opus-5-5[1m] (default)",
+				detail: "default (label)",
+			},
+			{
+				id: "opus[1m]",
+				label: "claude-opus-5-5[1m] (opus[1m])",
+				detail: "opus[1m] (label)",
+			},
+			{
+				id: "sonnet",
+				label: "claude-sonnet-5 (sonnet)",
+				detail: "sonnet (label)",
+			},
+			{
+				id: "haiku",
+				label: "claude-haiku-4-5-20251001 (haiku)",
+				detail: "haiku (label)",
+			},
+		]);
+		expect(
+			session.model.choices.find(
+				(choice) => choice.id === session.model.current,
+			)?.label,
+		).toBe("claude-opus-5-5[1m] (opus[1m])");
+	});
+
+	it("is the effort system/init says the session runs at, when the CLI says it", () => {
+		const adapter = started(WITH_1M, "claude-opus-5-5[1m]");
+		expect(adapter.transcript.session.effort.current).toBeUndefined();
+		adapter.received(init({ model: "claude-opus-5-5[1m]", effort: "xhigh" }));
+		expect(adapter.transcript.session.effort.current).toBe("xhigh");
+		// A later init that does not say keeps what is known.
+		adapter.received(init({ model: "claude-opus-5-5[1m]" }));
+		expect(adapter.transcript.session.effort.current).toBe("xhigh");
+	});
+
+	it("offers no effort, and says nothing, for a listed model that takes none", () => {
+		const { session } = started(
+			WITH_1M,
+			"claude-haiku-4-5-20251001",
+		).transcript;
+		expect(session.model.current).toBe("haiku");
+		expect(session.effort).toEqual({ current: undefined, choices: [] });
 	});
 });
 
@@ -2444,12 +2753,21 @@ describe("what a tool gave back", () => {
 
 	const PNG = "iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAYAAAAfFcSJAAAADUlEQVR42mNk";
 
-	it("is an Edit's diff from the CLI's patch, with its line numbers", () => {
+	const change = (adapter: ClaudeAdapter) =>
+		(entry(adapter, "tool:toolu_t") as ToolEntry).change;
+
+	it("is an Edit's change from its input while it runs, and the CLI's patch, with its line numbers, once done", () => {
 		const adapter = called("Edit", {
 			file_path: "/home/testuser/project/src/x.ts",
 			old_string: "const a = 1;",
 			new_string: "const a = 2;",
 		});
+		expect(change(adapter)).toEqual([
+			{
+				path: "/home/testuser/project/src/x.ts",
+				unifiedDiff: "@@\n-const a = 1;\n+const a = 2;",
+			},
+		]);
 		adapter.received(
 			resultOf("toolu_t", "The file has been updated.", {
 				toolUseResult: {
@@ -2468,31 +2786,27 @@ describe("what a tool gave back", () => {
 				},
 			}),
 		);
-		expect(output(adapter)).toEqual([
+		expect(change(adapter)).toEqual([
 			{
-				kind: "diff",
-				files: [
-					{
-						path: "/home/testuser/project/src/x.ts",
-						unifiedDiff: "@@ -3,1 +3,1 @@\n-const a = 1;\n+const a = 2;",
-					},
-				],
+				path: "/home/testuser/project/src/x.ts",
+				unifiedDiff: "@@ -3,1 +3,1 @@\n-const a = 1;\n+const a = 2;",
 			},
+		]);
+		// The result's words stay its output; the change is not repeated there.
+		expect(output(adapter)).toEqual([
+			{ kind: "text", text: "The file has been updated." },
 		]);
 	});
 
-	it("is an edit's diff from its input when the CLI gave no patch: Edit, MultiEdit, and a Write of a new file", () => {
+	it("is an edit's change from its input when the CLI gave no patch: Edit, MultiEdit, and a Write of a new file", () => {
 		const edit = called("Edit", {
 			file_path: "src/x.ts",
 			old_string: "a\nb",
 			new_string: "c",
 		});
 		edit.received(resultOf("toolu_t", "The file has been updated."));
-		expect(output(edit)).toEqual([
-			{
-				kind: "diff",
-				files: [{ path: "src/x.ts", unifiedDiff: "@@\n-a\n-b\n+c" }],
-			},
+		expect(change(edit)).toEqual([
+			{ path: "src/x.ts", unifiedDiff: "@@\n-a\n-b\n+c" },
 		]);
 		const multi = called("MultiEdit", {
 			file_path: "src/y.ts",
@@ -2502,13 +2816,8 @@ describe("what a tool gave back", () => {
 			],
 		});
 		multi.received(resultOf("toolu_t", "Applied 2 edits."));
-		expect(output(multi)).toEqual([
-			{
-				kind: "diff",
-				files: [
-					{ path: "src/y.ts", unifiedDiff: "@@\n-one\n+1\n@@\n-two\n+2" },
-				],
-			},
+		expect(change(multi)).toEqual([
+			{ path: "src/y.ts", unifiedDiff: "@@\n-one\n+1\n@@\n-two\n+2" },
 		]);
 		const write = called("Write", {
 			file_path: "notes.md",
@@ -2524,15 +2833,12 @@ describe("what a tool gave back", () => {
 				},
 			}),
 		);
-		expect(output(write)).toEqual([
-			{
-				kind: "diff",
-				files: [{ path: "notes.md", unifiedDiff: "@@\n+# Notes\n+hi" }],
-			},
+		expect(change(write)).toEqual([
+			{ path: "notes.md", unifiedDiff: "@@\n+# Notes\n+hi" },
 		]);
 	});
 
-	it("is a failed edit's own words, not a diff that did not happen", () => {
+	it("is a failed edit's own words, beside the change it meant to make", () => {
 		const adapter = called("Edit", {
 			file_path: "src/x.ts",
 			old_string: "a",
@@ -2546,6 +2852,10 @@ describe("what a tool gave back", () => {
 		);
 		expect(output(adapter)).toEqual([
 			{ kind: "text", text: "String to replace not found in file." },
+		]);
+		// What it meant to change is still what the call was.
+		expect(change(adapter)).toEqual([
+			{ path: "src/x.ts", unifiedDiff: "@@\n-a\n+b" },
 		]);
 	});
 
@@ -2999,7 +3309,6 @@ describe("the CLI's other system events", () => {
 		for (const line of [
 			system("turn_duration", { durationMs: 1200, messageCount: 4 }),
 			system("thinking_tokens", { tokens: 10 }),
-			system("background_tasks_changed", { tasks: [] }),
 			system("bridge_status", {
 				content: "Remote Control on",
 				url: "https://example.com/x",
@@ -3043,6 +3352,59 @@ describe("the CLI's other system events", () => {
 			["error", "The model declined to answer. (policy)"],
 			["warning", "A stop hook failed: lint failed"],
 		]);
+	});
+
+	it("draw a change the CLI made to the repository as a quiet line saying what it did, on which branch", () => {
+		const adapter = inTurn();
+		const vcs = (fields: Record<string, unknown>) =>
+			system("vcs_state_changed", {
+				cwd: "/home/testuser/project",
+				uuid: "u-vcs",
+				...fields,
+			});
+		for (const line of [
+			vcs({ kind: "push", branch: "main" }),
+			vcs({ kind: "commit", branch: "feature" }),
+			vcs({ kind: "merge", branch: "main" }),
+			vcs({ kind: "rebase", branch: "topic" }),
+			vcs({ kind: "commit" }),
+			vcs({ kind: "stash", branch: "main" }),
+			vcs({ kind: "tag" }),
+		])
+			adapter.received(line);
+		expect(notices(adapter)).toEqual([
+			["info", "Pushed main"],
+			["info", "Committed on feature"],
+			["info", "Merged into main"],
+			["info", "Rebased topic"],
+			["info", "Committed"],
+			["info", "Changed the repository (stash) on main"],
+			["info", "Changed the repository (tag)"],
+		]);
+	});
+
+	it("draw a repository change read back from a session file the same way", () => {
+		const adapter = new ClaudeAdapter("boot");
+		adapter.received(
+			json({
+				type: "devhub_history",
+				record: {
+					type: "system",
+					subtype: "vcs_state_changed",
+					kind: "push",
+					branch: "main",
+					cwd: "/home/testuser/project",
+				},
+			}),
+		);
+		expect(notices(adapter)).toEqual([["info", "Pushed main"]]);
+	});
+
+	it("break the conversation for a repository change that does not say its kind", () => {
+		const adapter = inTurn();
+		expect(() =>
+			adapter.received(system("vcs_state_changed", { branch: "main" })),
+		).toThrow(ProtocolMismatch);
 	});
 
 	it("draw a local command the CLI ran as that command and its output", () => {
@@ -3095,6 +3457,57 @@ describe("the CLI's other system events", () => {
 			state: "failed",
 			summary: "stopped",
 		});
+	});
+
+	it("run on from a command's result that names its background task, until news of the task ends it", () => {
+		for (const input of [
+			{ command: "npm run watch", run_in_background: true },
+			// One that outran its timeout and was moved to the background.
+			{ command: "npm run build" },
+		]) {
+			const adapter = inTurn();
+			adapter.received(
+				assistantLine("msg_bg", [toolUse("toolu_bg", "Bash", input)]),
+			);
+			adapter.received(
+				json({
+					type: "user",
+					message: {
+						role: "user",
+						content: [
+							{
+								type: "tool_result",
+								tool_use_id: "toolu_bg",
+								content: "Moved to the background with ID: b5",
+								is_error: false,
+							},
+						],
+					},
+					parent_tool_use_id: null,
+					session_id: SESSION,
+					tool_use_result: {
+						stdout: "",
+						stderr: "",
+						interrupted: false,
+						backgroundTaskId: "b5",
+					},
+				}),
+			);
+			expect(entry(adapter, "tool:toolu_bg")).toMatchObject({
+				status: "succeeded",
+				background: { state: "running", summary: undefined },
+			});
+			adapter.received(
+				system("task_notification", {
+					task_id: "b5",
+					status: "completed",
+					summary: "build finished",
+				}),
+			);
+			expect((entry(adapter, "tool:toolu_bg") as ToolEntry).background).toEqual(
+				{ state: "completed", summary: "build finished" },
+			);
+		}
 	});
 
 	it("end a background command read back from a session file, named only by its task id", () => {
@@ -3387,5 +3800,861 @@ describe("a resumed session's past, whole", () => {
 			trigger: "auto",
 			preTokens: 150000,
 		});
+	});
+});
+
+describe("what works in the background", () => {
+	function system(
+		subtype: string,
+		fields: Record<string, unknown> = {},
+	): string {
+		return json({ type: "system", subtype, session_id: SESSION, ...fields });
+	}
+
+	/** The CLI's whole list of background tasks, as `background_tasks_changed` prints it. */
+	function listed(
+		...tasks: [id: string, type: string, description: string][]
+	): string {
+		return system("background_tasks_changed", {
+			uuid: `u-${tasks.length}`,
+			tasks: tasks.map(([task_id, task_type, description]) => ({
+				task_id,
+				task_type,
+				description,
+			})),
+		});
+	}
+
+	/** A turn that ran `npm run dev` in the background (task b1) and ended. */
+	function serverLeftRunning(): ClaudeAdapter {
+		const adapter = inTurn();
+		adapter.received(
+			assistantLine("m", [
+				toolUse("toolu_bg", "Bash", {
+					command: "npm run dev",
+					description: "Start the dev server",
+					run_in_background: true,
+				}),
+			]),
+		);
+		// The CLI prints the list before the task's own start, which names the call.
+		adapter.received(listed(["b1", "local_bash", "Start the dev server"]));
+		adapter.received(
+			system("task_started", {
+				task_id: "b1",
+				tool_use_id: "toolu_bg",
+				task_type: "local_bash",
+				description: "Start the dev server",
+				is_backgrounded: true,
+			}),
+		);
+		adapter.received(result());
+		return adapter;
+	}
+
+	it("is the CLI's own list, each task tied to its call once a task event names it, and started when the CLI wrote that call", () => {
+		const adapter = inTurn();
+		adapter.received(
+			assistantLine(
+				"m",
+				[
+					toolUse("toolu_bg", "Bash", {
+						command: "npm run dev",
+						run_in_background: true,
+					}),
+				],
+				null,
+				{ timestamp: "2026-09-20T10:00:00.500Z" },
+			),
+		);
+		adapter.received(listed(["b1", "local_bash", "Start the dev server"]));
+		expect(adapter.transcript.backgroundTasks).toEqual([
+			{
+				id: "b1",
+				kind: "shell",
+				title: "Start the dev server",
+				call: undefined,
+				stoppable: true,
+			},
+		]);
+		adapter.received(
+			system("task_started", {
+				task_id: "b1",
+				tool_use_id: "toolu_bg",
+				task_type: "local_bash",
+				description: "Start the dev server",
+			}),
+		);
+		expect(adapter.transcript.backgroundTasks).toEqual([
+			{
+				id: "b1",
+				kind: "shell",
+				title: "Start the dev server",
+				call: entryId("tool:toolu_bg"),
+				startedAt: Date.parse("2026-09-20T10:00:00.500Z"),
+				stoppable: true,
+			},
+		]);
+	});
+
+	it("starts at the same time in a replay, whenever the replay runs: the time is the journal's", () => {
+		const play = () => {
+			const adapter = inTurn();
+			adapter.received(
+				assistantLine(
+					"m",
+					[toolUse("toolu_bg", "Bash", { command: "sleep 99" })],
+					null,
+					{ timestamp: "2026-09-20T10:00:00.000Z" },
+				),
+			);
+			adapter.received(listed(["b1", "local_bash", "sleep"]));
+			adapter.received(
+				system("task_started", { task_id: "b1", tool_use_id: "toolu_bg" }),
+			);
+			return adapter.transcript.backgroundTasks;
+		};
+		const live = play();
+		vi.useFakeTimers();
+		try {
+			vi.setSystemTime(new Date("2026-09-21T00:00:00Z"));
+			expect(play()).toEqual(live);
+		} finally {
+			vi.useRealTimers();
+		}
+		expect(live[0]!.startedAt).toBe(Date.parse("2026-09-20T10:00:00.000Z"));
+	});
+
+	it("has no start when the CLI wrote no time on the call, and refuses a time that is not one", () => {
+		const adapter = inTurn();
+		adapter.received(
+			assistantLine("m", [
+				toolUse("toolu_bg", "Bash", {
+					command: "npm run dev",
+					run_in_background: true,
+				}),
+			]),
+		);
+		adapter.received(listed(["b1", "local_bash", "Start the dev server"]));
+		adapter.received(
+			system("task_started", { task_id: "b1", tool_use_id: "toolu_bg" }),
+		);
+		expect(adapter.transcript.backgroundTasks[0]!.startedAt).toBeUndefined();
+		expect(() =>
+			adapter.received(
+				assistantLine("m2", [], null, { timestamp: "yesterday-ish" }),
+			),
+		).toThrow(/assistant.timestamp/);
+	});
+
+	it("keeps an Agent whose turn ended with a task still working out of idle, and lets it go when the list does", () => {
+		const adapter = serverLeftRunning();
+		expect(conversationStatus(adapter.transcript)).toBe("background");
+		adapter.received(listed());
+		expect(adapter.transcript.backgroundTasks).toEqual([]);
+		expect(conversationStatus(adapter.transcript)).toBe("idle");
+	});
+
+	it("names a subagent's task as a subagent and any other kind by the CLI's own name", () => {
+		const adapter = inTurn();
+		adapter.received(
+			listed(
+				["a1", "local_agent", "Research the parser"],
+				["w1", "local_workflow", "Nightly checks"],
+			),
+		);
+		expect(
+			adapter.transcript.backgroundTasks.map((task) => [task.id, task.kind]),
+		).toEqual([
+			["a1", "subagent"],
+			["w1", "local_workflow"],
+		]);
+	});
+
+	it("counts a teammate at work, and not one that sits idle", () => {
+		const adapter = inTurn();
+		adapter.received(
+			assistantLine("m", [
+				toolUse("toolu_tm", "Agent", {
+					description: "research",
+					prompt: "look into it",
+				}),
+			]),
+		);
+		adapter.received(
+			json({
+				...JSON.parse(toolResult("toolu_tm", "Spawned successfully.")),
+				tool_use_result: {
+					status: "teammate_spawned",
+					name: "researcher",
+					teammate_id: "researcher@team",
+				},
+			}),
+		);
+		adapter.received(result());
+		expect(adapter.transcript.backgroundTasks).toEqual([
+			{
+				id: "teammate:researcher",
+				kind: "teammate",
+				title: "research",
+				call: entryId("tool:toolu_tm"),
+				// `stop_task` is documented for the CLI's own tasks, not teammates.
+				stoppable: { reason: "A teammate can't be stopped from here." },
+			},
+		]);
+		expect(() =>
+			adapter.encode({ kind: "stop-task", task: "teammate:researcher" }),
+		).toThrow(/cannot be stopped from DevHub/);
+		expect(conversationStatus(adapter.transcript)).toBe("background");
+		adapter.received(
+			echo(
+				`<teammate-message teammate_id="researcher" color="blue" summary="idle">\n${JSON.stringify({ type: "idle_notification", from: "researcher", idleReason: "available", timestamp: "t" })}\n</teammate-message>`,
+				"u-idle",
+			),
+		);
+		expect(adapter.transcript.backgroundTasks).toEqual([]);
+		expect(conversationStatus(adapter.transcript)).toBe("idle");
+	});
+
+	it("ends with the CLI that ran it, when the conversation is taken back past its call", () => {
+		const adapter = new ClaudeAdapter("boot");
+		adapter.received(init({ claude_code_version: "2.1.282" }));
+		perform(adapter, {
+			kind: "send",
+			text: "go",
+			images: [],
+			origin: "person",
+		});
+		adapter.received(echo("go", "u-go"));
+		adapter.received(
+			assistantLine(
+				"m",
+				[
+					toolUse("toolu_bg", "Bash", {
+						command: "npm run dev",
+						run_in_background: true,
+					}),
+				],
+				null,
+				{ uuid: "a1" },
+			),
+		);
+		adapter.received(listed(["b1", "local_bash", "dev server"]));
+		adapter.received(
+			system("task_started", { task_id: "b1", tool_use_id: "toolu_bg" }),
+		);
+		adapter.received(result());
+		const plan = adapter.rewind(entryId("user:u-go"));
+		if (plan.kind !== "restart") throw new Error("not a restart");
+		adapter.received(plan.mark[0]!);
+		expect(adapter.transcript.backgroundTasks).toEqual([]);
+		expect(adapter.transcript.entries).toEqual([]);
+	});
+
+	it("stops a task the CLI lists with its `stop_task` request, and lets it go only when the CLI says it stopped", () => {
+		const adapter = serverLeftRunning();
+		const [line] = perform(adapter, { kind: "stop-task", task: "b1" });
+		const written = JSON.parse(line!) as {
+			type: string;
+			request_id: string;
+			request: unknown;
+		};
+		expect(written.type).toBe("control_request");
+		expect(written.request).toEqual({ subtype: "stop_task", task_id: "b1" });
+		adapter.received(
+			json({
+				type: "control_response",
+				response: {
+					subtype: "success",
+					request_id: written.request_id,
+					response: {},
+				},
+			}),
+		);
+		// Asked, not done: the task is listed until the CLI says otherwise.
+		expect(adapter.transcript.backgroundTasks.map((task) => task.id)).toEqual([
+			"b1",
+		]);
+		adapter.received(
+			system("task_notification", {
+				task_id: "b1",
+				status: "stopped",
+				summary: "Start the dev server",
+			}),
+		);
+		adapter.received(listed());
+		expect(adapter.transcript.backgroundTasks).toEqual([]);
+		expect(
+			(entry(adapter, "tool:toolu_bg") as ToolEntry).background?.state,
+		).toBe("failed");
+	});
+
+	it("says so when the CLI refuses to stop a task, and keeps it listed", () => {
+		const adapter = serverLeftRunning();
+		const [line] = perform(adapter, { kind: "stop-task", task: "b1" });
+		adapter.received(
+			json({
+				type: "control_response",
+				response: {
+					subtype: "error",
+					request_id: (JSON.parse(line!) as { request_id: string }).request_id,
+					error: "No task found with ID: b1",
+				},
+			}),
+		);
+		expect(adapter.transcript.entries.at(-1)).toMatchObject({
+			kind: "notice",
+			level: "error",
+			text: "stop_task was refused: No task found with ID: b1",
+		});
+		expect(adapter.transcript.backgroundTasks.map((task) => task.id)).toEqual([
+			"b1",
+		]);
+	});
+
+	it("refuses to stop a task that is not running", () => {
+		const adapter = serverLeftRunning();
+		expect(() => adapter.encode({ kind: "stop-task", task: "b9" })).toThrow(
+			/b9 is not a background task running now/,
+		);
+	});
+
+	it("breaks the conversation for a list whose task does not say its kind", () => {
+		const adapter = inTurn();
+		expect(() =>
+			adapter.received(
+				system("background_tasks_changed", {
+					tasks: [{ task_id: "b1", description: "x" }],
+				}),
+			),
+		).toThrow(ProtocolMismatch);
+	});
+});
+
+describe("the person's answer to AskUserQuestion", () => {
+	const QUESTIONS = [
+		{
+			question: "Which database?",
+			header: "Database",
+			options: [
+				{ label: "SQLite", description: "a file" },
+				{ label: "Postgres", description: "a server" },
+			],
+			multiSelect: false,
+		},
+		{
+			question: "Which features?",
+			header: "Features",
+			options: [
+				{ label: "Auth, SSO", description: "" },
+				{ label: "Search", description: "" },
+				{ label: "Export", description: "" },
+			],
+			multiSelect: true,
+		},
+		{
+			question: "Which name?",
+			header: "Name",
+			options: [
+				{ label: "devhub", description: "" },
+				{ label: "hub", description: "" },
+			],
+			multiSelect: false,
+		},
+	];
+
+	/** What the CLI records of the answer: the questions, each answer by its text, and a note. */
+	const RECORDED = {
+		questions: QUESTIONS,
+		answers: {
+			"Which database?": "Postgres",
+			"Which features?": "Auth, SSO, Search, and CSV, too",
+			"Which name?": "workbench",
+		},
+		annotations: { "Which database?": { notes: "the one we run already" } },
+	};
+
+	const ANSWER = {
+		kind: "answer",
+		id: "answer:toolu_q",
+		parent: null,
+		answers: [
+			{
+				header: "Database",
+				question: "Which database?",
+				chosen: ["Postgres"],
+				written: undefined,
+				notes: "the one we run already",
+				secret: false,
+			},
+			{
+				header: "Features",
+				question: "Which features?",
+				chosen: ["Auth, SSO", "Search"],
+				written: "and CSV, too",
+				notes: undefined,
+				secret: false,
+			},
+			{
+				header: "Name",
+				question: "Which name?",
+				chosen: [],
+				written: "workbench",
+				notes: undefined,
+				secret: false,
+			},
+		],
+	};
+
+	function answered(toolUseResult: unknown): string {
+		return json({
+			type: "user",
+			message: {
+				role: "user",
+				content: [
+					{
+						type: "tool_result",
+						tool_use_id: "toolu_q",
+						content: "User has answered your questions.",
+						is_error: false,
+					},
+				],
+			},
+			parent_tool_use_id: null,
+			session_id: SESSION,
+			tool_use_result: toolUseResult,
+		});
+	}
+
+	it("is the person's message after the call, read from what the CLI recorded of it", () => {
+		const adapter = inTurn();
+		adapter.received(
+			assistantLine("m", [
+				toolUse("toolu_q", "AskUserQuestion", { questions: QUESTIONS }),
+			]),
+		);
+		adapter.received(
+			canUseTool("q", {
+				tool_name: "AskUserQuestion",
+				input: { questions: QUESTIONS },
+				tool_use_id: "toolu_q",
+			}),
+		);
+		perform(adapter, {
+			kind: "answer",
+			request: requestId("q"),
+			answer: {
+				kind: "answers",
+				values: {
+					"Which database?": "Postgres",
+					"Which features?": ["Auth, SSO", "Search", "and CSV, too"],
+					"Which name?": "workbench",
+				},
+			},
+		});
+		adapter.received(answered(RECORDED));
+		const entries = adapter.transcript.entries;
+		expect(entries.at(-1)).toEqual(ANSWER);
+		expect(entries.at(-2)).toMatchObject({ id: "tool:toolu_q" });
+	});
+
+	it("is drawn the same by a replay, which reads only what the CLI printed", () => {
+		const adapter = inTurn();
+		adapter.received(
+			assistantLine("m", [
+				toolUse("toolu_q", "AskUserQuestion", { questions: QUESTIONS }),
+			]),
+		);
+		adapter.received(answered(RECORDED));
+		expect(entry(adapter, "answer:toolu_q")).toEqual(ANSWER);
+	});
+
+	it("is drawn the same from a resumed session's file", () => {
+		const adapter = new ClaudeAdapter("boot");
+		const past = (record: Record<string, unknown>) =>
+			adapter.received(json({ type: "devhub_history", record }));
+		past({
+			type: "assistant",
+			uuid: "a1",
+			message: {
+				id: "m1",
+				role: "assistant",
+				content: [
+					toolUse("toolu_q", "AskUserQuestion", { questions: QUESTIONS }),
+				],
+			},
+		});
+		past({
+			type: "user",
+			uuid: "u1",
+			message: {
+				role: "user",
+				content: [
+					{
+						type: "tool_result",
+						tool_use_id: "toolu_q",
+						content: "User has answered your questions.",
+					},
+				],
+			},
+			tool_use_result: RECORDED,
+		});
+		expect(entry(adapter, "answer:toolu_q")).toEqual(ANSWER);
+	});
+
+	it("takes a multi-select answer the CLI recorded as a list", () => {
+		const adapter = inTurn();
+		adapter.received(
+			assistantLine("m", [
+				toolUse("toolu_q", "AskUserQuestion", { questions: QUESTIONS }),
+			]),
+		);
+		adapter.received(
+			answered({
+				questions: [QUESTIONS[1]],
+				answers: { "Which features?": ["Search", "Export"] },
+			}),
+		);
+		expect(entry(adapter, "answer:toolu_q")).toMatchObject({
+			answers: [{ chosen: ["Search", "Export"], written: undefined }],
+		});
+	});
+
+	it("is not drawn for questions the person declined", () => {
+		const adapter = inTurn();
+		adapter.received(
+			assistantLine("m", [
+				toolUse("toolu_q", "AskUserQuestion", { questions: QUESTIONS }),
+			]),
+		);
+		adapter.received(toolResult("toolu_q", "The user declined.", true));
+		expect(adapter.transcript.entries.map((each) => each.kind)).toEqual([
+			"user",
+			"tool",
+		]);
+	});
+
+	it("breaks the conversation when an answered call's record carries no answers", () => {
+		const adapter = inTurn();
+		adapter.received(
+			assistantLine("m", [
+				toolUse("toolu_q", "AskUserQuestion", { questions: QUESTIONS }),
+			]),
+		);
+		expect(() => adapter.received(answered({ questions: QUESTIONS }))).toThrow(
+			/user.tool_use_result.answers/,
+		);
+	});
+});
+
+describe("an AskUserQuestion whose options carry previews", () => {
+	const LINES = fixture("claude-question-previews.handwritten.ndjson");
+	const ASKING = LINES.findIndex(({ line }) => line.includes("can_use_tool"));
+	const CALL = LINES.find(
+		({ line }) =>
+			line.startsWith('{"type":"assistant"') && line.includes("toolu_q1"),
+	)!;
+	const RESULT = LINES.find(({ line }) => line.includes("tool_use_result"))!;
+	const ASKED = (
+		JSON.parse(CALL.line) as {
+			message: { content: [{ input: { questions: unknown[] } }] };
+		}
+	).message.content[0].input.questions as {
+		question: string;
+		options: { label: string; preview?: string }[];
+	}[];
+	const previews = ASKED[0]!.options.map((option) => option.preview);
+
+	function previewsOf(questions: readonly Question[]) {
+		return questions.map((question) =>
+			question.options.map((option) => option.preview),
+		);
+	}
+
+	function askedOfCall(adapter: ClaudeAdapter) {
+		const call = entry(adapter, "tool:toolu_q1") as ToolEntry;
+		return call.asked!.map(({ question, answer }) => ({
+			previews: question.options.map((option) => option.preview),
+			chosen: answer.chosen,
+		}));
+	}
+
+	const RECORD = [
+		{ previews, chosen: ["タブ"] },
+		{ previews: [undefined, undefined], chosen: ["自動"] },
+	];
+
+	it("hands the card every option's preview as written, lines and box-drawing and all, for each question", () => {
+		expect(previews.every((each) => each!.includes("\n│"))).toBe(true);
+		const adapter = new ClaudeAdapter("boot");
+		play(adapter, LINES.slice(0, ASKING + 1));
+		const [request] = adapter.transcript.requests;
+		expect(request!.subject.kind).toBe("question");
+		if (request!.subject.kind !== "question") return;
+		expect(previewsOf(request!.subject.questions)).toEqual([
+			previews,
+			[undefined, undefined],
+		]);
+		// Before the answer, the call keeps no record of it.
+		expect(
+			(entry(adapter, "tool:toolu_q1") as ToolEntry).asked,
+		).toBeUndefined();
+	});
+
+	it("keeps what was asked and chosen on the call once answered, the previews with it, and the answer as the person's message", () => {
+		const adapter = new ClaudeAdapter("boot");
+		play(adapter, LINES);
+		expect(askedOfCall(adapter)).toEqual(RECORD);
+		expect(entry(adapter, "answer:toolu_q1")).toMatchObject({
+			answers: [{ chosen: ["タブ"] }, { chosen: ["自動"] }],
+		});
+	});
+
+	it("keeps the same record in a resumed session's file", () => {
+		const adapter = new ClaudeAdapter("boot");
+		const past = (line: string) => {
+			const record = JSON.parse(line) as Record<string, unknown>;
+			adapter.received(json({ type: "devhub_history", record }));
+		};
+		past(CALL.line);
+		past(RESULT.line);
+		expect(askedOfCall(adapter)).toEqual(RECORD);
+	});
+});
+
+describe("a call the CLI's own permission check refused", () => {
+	function denied(fields: Record<string, unknown>): string {
+		return json({
+			type: "system",
+			subtype: "permission_denied",
+			session_id: SESSION,
+			tool_name: "Bash",
+			decision_reason_type: "classifier",
+			decision_reason: "[Modify Shared Resources]",
+			message:
+				"The classifier judged that this command changes a shared resource.",
+			...fields,
+		});
+	}
+
+	/** `inTurn`, with an Agent call launched in the background as agent-x. */
+	function withBackgroundAgent(): ClaudeAdapter {
+		const adapter = inTurn();
+		adapter.received(
+			assistantLine("m", [
+				toolUse("toolu_agent", "Agent", {
+					description: "Survey",
+					prompt: "survey it",
+					subagent_type: "general",
+				}),
+			]),
+		);
+		adapter.received(
+			json({
+				...JSON.parse(toolResult("toolu_agent", "Async agent launched")),
+				tool_use_result: {
+					isAsync: true,
+					status: "async_launched",
+					agentId: "agent-x",
+				},
+			}),
+		);
+		return adapter;
+	}
+
+	it("is said on the call, by who refused it and why, with the CLI's words folded under it", () => {
+		const adapter = inTurn();
+		adapter.received(
+			assistantLine("m", [toolUse("toolu_1", "Bash", { command: "git push" })]),
+		);
+		adapter.received(denied({ tool_use_id: "toolu_1" }));
+		adapter.received(toolResult("toolu_1", "Permission denied.", true));
+		expect(entry(adapter, "tool:toolu_1")).toMatchObject({
+			status: "denied",
+			denial: {
+				summary: "Denied by auto mode: Modify Shared Resources",
+				detail:
+					"The classifier judged that this command changes a shared resource.",
+			},
+		});
+		expect(adapter.transcript.entries.map((each) => each.kind)).toEqual([
+			"user",
+			"tool",
+		]);
+	});
+
+	it("is said on a subagent's own call, where that call is drawn", () => {
+		const adapter = withBackgroundAgent();
+		adapter.received(
+			assistantLine(
+				"m2",
+				[toolUse("toolu_inner", "Bash", { command: "rm -rf shared" })],
+				"toolu_agent",
+			),
+		);
+		adapter.received(
+			denied({ tool_use_id: "toolu_inner", agent_id: "agent-x" }),
+		);
+		expect(entry(adapter, "tool:toolu_inner")).toMatchObject({
+			parent: "tool:toolu_agent",
+			denial: { summary: "Denied by auto mode: Modify Shared Resources" },
+		});
+		expect(
+			adapter.transcript.entries.filter((each) => each.kind === "notice"),
+		).toEqual([]);
+	});
+
+	it("is a line in the subagent's transcript when its call is not drawn", () => {
+		const adapter = withBackgroundAgent();
+		adapter.received(
+			denied({ tool_use_id: "toolu_unseen", agent_id: "agent-x" }),
+		);
+		expect(
+			adapter.transcript.entries.filter((each) => each.kind === "notice"),
+		).toMatchObject([
+			{
+				parent: "tool:toolu_agent",
+				level: "info",
+				text: "Bash: Denied by auto mode: Modify Shared Resources",
+			},
+		]);
+	});
+
+	it("is a line in the conversation only when it names neither a call nor a subagent DevHub knows", () => {
+		const adapter = inTurn();
+		adapter.received(
+			denied({
+				tool_use_id: "toolu_unseen",
+				agent_id: "agent-unknown",
+				decision_reason_type: "rule",
+				decision_reason: "Bash(git push:*)",
+			}),
+		);
+		expect(
+			adapter.transcript.entries.filter((each) => each.kind === "notice"),
+		).toMatchObject([
+			{
+				parent: null,
+				level: "info",
+				text: "Bash: Denied by a permission rule: Bash(git push:*)",
+			},
+		]);
+	});
+});
+
+describe("a subagent woken again by SendMessage", () => {
+	function task(subtype: string, fields: Record<string, unknown>): string {
+		return json({ type: "system", subtype, session_id: SESSION, ...fields });
+	}
+
+	/** Launch in the background, fail, wake it with SendMessage, work, finish. */
+	function play(adapter: ClaudeAdapter): string[] {
+		const seen: string[] = [];
+		const look = () => {
+			const agent = entry(adapter, "tool:toolu_agent") as ToolEntry;
+			const send = adapter.transcript.entries.find(
+				(each) => each.id === "tool:toolu_send",
+			) as ToolEntry | undefined;
+			seen.push(
+				[
+					`agent ${agent.spawns!.state}`,
+					`send ${send?.status ?? "-"}/${send?.background?.state ?? "-"}`,
+					`bar ${adapter.transcript.backgroundTasks.map((each) => each.call ?? "-").join(",")}`,
+				].join(" "),
+			);
+		};
+		adapter.received(
+			assistantLine("m1", [
+				toolUse("toolu_agent", "Agent", {
+					description: "Survey",
+					prompt: "survey it",
+					subagent_type: "general",
+					run_in_background: true,
+				}),
+			]),
+		);
+		adapter.received(
+			json({
+				...JSON.parse(toolResult("toolu_agent", "Async agent launched")),
+				tool_use_result: {
+					isAsync: true,
+					status: "async_launched",
+					agentId: "agent-x",
+				},
+			}),
+		);
+		adapter.received(
+			task("task_notification", {
+				task_id: "agent-x",
+				tool_use_id: "toolu_agent",
+				status: "failed",
+				summary: "It stopped.",
+			}),
+		);
+		look();
+		adapter.received(
+			assistantLine("m2", [
+				toolUse("toolu_send", "SendMessage", {
+					to: "agent-x",
+					message: "try again",
+				}),
+			]),
+		);
+		adapter.received(
+			task("task_started", {
+				task_id: "agent-x",
+				tool_use_id: "toolu_send",
+				task_type: "local_agent",
+				description: "Survey",
+			}),
+		);
+		adapter.received(
+			task("background_tasks_changed", {
+				tasks: [
+					{
+						task_id: "agent-x",
+						task_type: "local_agent",
+						description: "Survey",
+					},
+				],
+			}),
+		);
+		adapter.received(toolResult("toolu_send", "Message sent."));
+		look();
+		adapter.received(
+			task("task_progress", {
+				task_id: "agent-x",
+				tool_use_id: "toolu_send",
+				description: "Survey",
+			}),
+		);
+		look();
+		adapter.received(
+			task("task_notification", {
+				task_id: "agent-x",
+				tool_use_id: "toolu_send",
+				status: "completed",
+				summary: "Done this time.",
+			}),
+		);
+		adapter.received(task("background_tasks_changed", { tasks: [] }));
+		look();
+		return seen;
+	}
+
+	const STATES = [
+		"agent failed send -/- bar ",
+		"agent running send succeeded/- bar tool:toolu_agent",
+		"agent running send succeeded/- bar tool:toolu_agent",
+		"agent completed send succeeded/- bar ",
+	];
+
+	it("is the subagent the Agent call started, running again and then done, and the SendMessage call only a message", () => {
+		expect(play(inTurn())).toEqual(STATES);
+	});
+
+	it("reads the same in a replay", () => {
+		play(inTurn());
+		expect(play(inTurn())).toEqual(STATES);
 	});
 });

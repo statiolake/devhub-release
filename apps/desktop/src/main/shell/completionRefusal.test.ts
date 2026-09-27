@@ -1,16 +1,17 @@
 import { describe, expect, it } from "vitest";
 import { agentId, workspaceId } from "../../model/domain.js";
+import { InvariantViolation } from "../../model/invariant.js";
 import {
-	AppError,
-	AppErrorCode,
 	operationId,
+	StaleCompletion,
 	operationToken,
 	type ProviderEvent,
 } from "../../model/intents.js";
 import {
+	agentRefusal,
 	errorWire,
 	errorWireAt,
-	TypedFailure,
+	NamedFailure,
 	withDetail,
 } from "../../model/wire.js";
 import { completionRefusal } from "./completionRefusal.js";
@@ -39,10 +40,7 @@ const launched: ProviderEvent = {
 	result: { kind: "failed", code: "tmux_command_failed", detail: "no tmux" },
 };
 
-const launchRefusal = new AppError(AppErrorCode.PortUnavailable)
-	.withPort("agent")
-	.withAgentFailure("tmux_command_failed")
-	.withDetail("no tmux");
+const launchRefusal = agentRefusal("tmux_command_failed", "no tmux");
 
 function rejectionWire(refusal: ReturnType<typeof completionRefusal>) {
 	if (refusal.kind !== "answer") throw new Error("expected an answer");
@@ -51,7 +49,7 @@ function rejectionWire(refusal: ReturnType<typeof completionRefusal>) {
 
 describe("a completion the coordinator refused", () => {
 	it("is not drawn again when failOperation already drew it at its subject", () => {
-		const refusal = completionRefusal(failed, new TypedFailure(words));
+		const refusal = completionRefusal(failed, new NamedFailure(words));
 		expect(refusal).toMatchObject({ kind: "answer" });
 		expect(refusal).not.toHaveProperty("publish");
 		// The request reads the words that were drawn, marked as drawn.
@@ -66,7 +64,7 @@ describe("a completion the coordinator refused", () => {
 	});
 
 	it("is only refused, undrawn, when it answers an operation something newer settled", () => {
-		const stale = new AppError(AppErrorCode.StaleCompletion);
+		const stale = new StaleCompletion(token.operationId);
 		expect(completionRefusal(launched, stale)).toEqual({
 			kind: "answer",
 			rejection: stale,
@@ -75,7 +73,10 @@ describe("a completion the coordinator refused", () => {
 
 	it("stops the process when it answers an operation never started", () => {
 		expect(
-			completionRefusal(failed, new AppError(AppErrorCode.UnknownOperation)),
+			completionRefusal(
+				failed,
+				new InvariantViolation("an operation never started was completed"),
+			),
 		).toEqual({ kind: "crash" });
 	});
 });

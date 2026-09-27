@@ -1,19 +1,22 @@
 /**
  * Where the person talks to a GUI Agent.
  *
- * The keys mean what they mean in both CLIs' own terminals: Enter sends,
- * Shift+Enter is a new line, and a key pressed while an input method is still
- * composing is the input method's — Enter then confirms the conversion and
- * sends nothing. Esc and Ctrl+C stop a running turn; they are handled by the
- * surface, so they work from anywhere in the pane, and the composer only
- * keeps Esc for itself while it has a completion list open.
+ * Return is a new line and ⌘Return sends, as in every field of a GUI Agent
+ * where something is written to send (`messageKeys.ts`, which also keeps a
+ * key an input method is still composing away from all of them). Esc and
+ * Ctrl+C stop a running turn; they are handled by the surface, so they work
+ * from anywhere in the pane, and the composer only keeps Esc for itself while
+ * it has a completion list open.
  *
- * A line that starts with `/` offers the Agent's own commands. One the Agent
- * takes as a message is completed into the text; one DevHub handles itself
- * opens the toolbar's picker for the setting it changes.
+ * A line that starts with `/` offers the Agent's own commands. While the list
+ * is open Return (or Tab) takes the highlighted one, as it does in any list;
+ * ⌘Return still sends what is typed. One the Agent takes as a message is
+ * completed into the text; one DevHub handles itself opens the toolbar's
+ * picker for the setting it changes.
  *
  * The box holds the field and, under it, a toolbar: the session's settings on
- * the left, Stop (while a turn runs) and Send on the right. Under the box, how
+ * the left, Stop (while a turn runs) and Send on the right. Under the box, what
+ * the Agent has working in the background (`BackgroundTasks.tsx`) and how
  * full the context is (`ContextUsage.tsx`).
  *
  * On an empty composer ↑ and ↓ walk what the person has already said to this
@@ -53,14 +56,15 @@ import {
 import {
   SENDABLE_IMAGE_TYPES,
   type ConversationState,
+  type EntryId,
   type ImageRef,
   type PendingMessage,
   type SlashCommand,
   type Transcript,
   type UserEntry,
 } from "../../model/conversation";
-import { isImeComposing } from "../accessibility/ime";
 import { commandQuery, completions, inputHistory } from "./commandCompletion";
+import { ComposerFooter } from "./BackgroundTasks";
 import { ContextUsage } from "./ContextUsage";
 import {
   useConversationActions,
@@ -68,6 +72,7 @@ import {
 } from "./ConversationContext";
 import { ImageView } from "./EntryParts";
 import { EditIcon, SendIcon, StopIcon } from "./icons";
+import { SEND_KEY, useMessageKeys } from "./messageKeys";
 import { SettingPickers } from "./SettingPickers";
 
 /**
@@ -188,7 +193,7 @@ function Attachments({
 
 /**
  * One message DevHub holds, with what can be done to it: Send now, Edit (in
- * place: Enter saves, Esc gives it up) and Remove.
+ * place: ⌘Return saves, Esc gives it up) and Remove.
  */
 function PendingItem({
   message,
@@ -206,7 +211,6 @@ function PendingItem({
     reportFailure,
   } = useConversationActions();
   const [draft, setDraft] = useState<string | undefined>(undefined);
-  const composing = useRef(false);
   // Main holds the message while the editor is open; the composer going
   // away with it open lets go, so it is not held for an edit nobody finishes.
   const editing = useRef(false);
@@ -242,6 +246,14 @@ function PendingItem({
       reportFailure,
     );
   };
+  const keys = useMessageKeys(save, (event) => {
+    if (event.key === "Escape") {
+      // Gives the edit up; the turn is not interrupted by the same key.
+      event.preventDefault();
+      event.stopPropagation();
+      cancel();
+    }
+  });
   return (
     <li
       className="conversation-pending-item"
@@ -268,29 +280,7 @@ function PendingItem({
             event.currentTarget.setSelectionRange(end, end);
           }}
           onChange={(event) => setDraft(event.target.value)}
-          onCompositionStart={() => {
-            composing.current = true;
-          }}
-          onCompositionEnd={() => {
-            composing.current = false;
-          }}
-          onKeyDown={(event) => {
-            if (isImeComposing(event.nativeEvent, composing.current)) return;
-            const plain =
-              !event.shiftKey &&
-              !event.altKey &&
-              !event.metaKey &&
-              !event.ctrlKey;
-            if (event.key === "Enter" && plain) {
-              event.preventDefault();
-              save();
-            } else if (event.key === "Escape") {
-              // Gives the edit up; the turn is not interrupted by the same key.
-              event.preventDefault();
-              event.stopPropagation();
-              cancel();
-            }
-          }}
+          {...keys}
         />
       )}
       <div className="conversation-pending-footer">
@@ -334,6 +324,7 @@ function PendingItem({
             <button
               type="button"
               className="conversation-pending-save"
+              title={`Save (${SEND_KEY})`}
               onClick={save}
             >
               Save
@@ -352,9 +343,19 @@ function PendingItem({
   );
 }
 
-export const COMPOSER_PLACEHOLDER =
-  "Message the Agent — / for commands, Shift+Enter for a new line";
+export const COMPOSER_PLACEHOLDER = `Message the Agent — / for commands, ${SEND_KEY} to send`;
 
+/**
+ * The commands a `/` offers, drawn as DevHub's other lists are (`mac-list`,
+ * the Open Quickly rows): one line a row, the highlighted one in the accent.
+ *
+ * A row is always one line — the name whole, the argument hint, then as much
+ * of the description as fits, cut with an ellipsis — so the list is a column
+ * of equal rows the arrows walk evenly. What a cut description goes on to
+ * say is under the list, for the highlighted row only, as the Open Quickly
+ * sheet says more about the row one is on beside its list (`aside`) rather
+ * than in the row.
+ */
 function CompletionList({
   commands,
   selected,
@@ -364,37 +365,60 @@ function CompletionList({
   readonly selected: number;
   readonly choose: (command: SlashCommand) => void;
 }) {
+  const listRef = useRef<HTMLUListElement>(null);
+  useEffect(() => {
+    listRef.current
+      ?.querySelector('[aria-selected="true"]')
+      ?.scrollIntoView({ block: "nearest" });
+  }, [selected, commands]);
+  const current = commands[selected];
   return (
-    <ul
-      className="conversation-completions"
-      role="listbox"
-      aria-label="Commands"
-      id="conversation-completions"
-    >
-      {commands.map((command, index) => (
-        <li
-          key={command.name}
-          role="option"
-          aria-selected={index === selected}
-          className="conversation-completion"
-          // Pressed before the textarea loses focus to the click.
-          onMouseDown={(event) => {
-            event.preventDefault();
-            choose(command);
-          }}
-        >
-          <span className="conversation-completion-name">/{command.name}</span>
-          {command.argumentHint ? (
-            <span className="conversation-completion-hint">
-              {command.argumentHint}
+    <div className="conversation-completions mac">
+      <ul
+        ref={listRef}
+        className="mac-list conversation-completion-list"
+        role="listbox"
+        aria-label="Commands"
+        id="conversation-completions"
+      >
+        {commands.map((command, index) => (
+          <li
+            key={command.name}
+            role="option"
+            aria-selected={index === selected}
+            aria-describedby={
+              index === selected ? "conversation-completion-detail" : undefined
+            }
+            className="mac-list-row conversation-completion"
+            // Pressed before the textarea loses focus to the click.
+            onMouseDown={(event) => {
+              event.preventDefault();
+              choose(command);
+            }}
+          >
+            <span className="conversation-completion-name">
+              /{command.name}
             </span>
-          ) : null}
-          <span className="conversation-completion-description">
-            {command.description}
-          </span>
-        </li>
-      ))}
-    </ul>
+            {command.argumentHint ? (
+              <span className="conversation-completion-hint mac-caption">
+                {command.argumentHint}
+              </span>
+            ) : null}
+            <span className="conversation-completion-description mac-caption">
+              {command.description}
+            </span>
+          </li>
+        ))}
+      </ul>
+      {current?.description ? (
+        <p
+          className="conversation-completion-detail mac-caption"
+          id="conversation-completion-detail"
+        >
+          {current.description}
+        </p>
+      ) : null}
+    </div>
   );
 }
 
@@ -404,6 +428,7 @@ export function Composer({
   pickers,
   openSetting,
   restored,
+  openTask,
 }: {
   readonly transcript: Transcript;
   readonly inputRef: RefObject<HTMLTextAreaElement | null>;
@@ -414,6 +439,8 @@ export function Composer({
   readonly openSetting: (setting: SettingName) => void;
   /** The message a rewind took out of the conversation, whose words come back here. */
   readonly restored: UserEntry | undefined;
+  /** Open the call a background task was started by (`ComposerFooter`). */
+  readonly openTask: (call: EntryId) => void;
 }) {
   const { send, interrupt, reportFailure, openResume } =
     useConversationActions();
@@ -424,7 +451,6 @@ export function Composer({
   const [selected, setSelected] = useState(0);
   /** The text whose completion list Esc closed; typing again reopens it. */
   const [dismissed, setDismissed] = useState<string | undefined>(undefined);
-  const composing = useRef(false);
 
   const refusal = inputRefusal(transcript.state);
   const running =
@@ -528,8 +554,7 @@ export function Composer({
     return true;
   };
 
-  const onKeyDown = (event: KeyboardEvent<HTMLTextAreaElement>) => {
-    if (isImeComposing(event.nativeEvent, composing.current)) return;
+  const ownKeys = (event: KeyboardEvent<HTMLTextAreaElement>) => {
     const plain =
       !event.shiftKey && !event.altKey && !event.metaKey && !event.ctrlKey;
     if (offered.length > 0) {
@@ -552,15 +577,11 @@ export function Composer({
         return;
       }
     }
-    if (event.key === "Enter" && plain) {
-      event.preventDefault();
-      submit();
-      return;
-    }
     if ((event.key === "ArrowUp" || event.key === "ArrowDown") && plain) {
       if (recall(event.key === "ArrowUp" ? 1 : -1)) event.preventDefault();
     }
   };
+  const keys = useMessageKeys(submit, ownKeys);
 
   return (
     <div className="conversation-composer">
@@ -622,19 +643,13 @@ export function Composer({
           }
           aria-expanded={offered.length > 0}
           onChange={(event) => edit(event.target.value)}
-          onKeyDown={onKeyDown}
+          {...keys}
           onPaste={(event) => {
             // Files pasted (a screenshot) are attached; text pastes as text.
             const files = [...event.clipboardData.files];
             if (files.length === 0) return;
             event.preventDefault();
             attach(files);
-          }}
-          onCompositionStart={() => {
-            composing.current = true;
-          }}
-          onCompositionEnd={() => {
-            composing.current = false;
           }}
         />
         <div className="conversation-composer-toolbar">
@@ -661,7 +676,7 @@ export function Composer({
               type="button"
               className="conversation-send"
               aria-label="Send"
-              title="Send (Enter)"
+              title={`Send (${SEND_KEY})`}
               disabled={
                 refusal !== undefined ||
                 (text.trim() === "" && attachments.length === 0)
@@ -673,7 +688,11 @@ export function Composer({
           </div>
         </div>
       </div>
-      <ContextUsage usage={transcript.usage} />
+      <ComposerFooter
+        tasks={transcript.backgroundTasks}
+        openTask={openTask}
+        readout={<ContextUsage usage={transcript.usage} />}
+      />
     </div>
   );
 }

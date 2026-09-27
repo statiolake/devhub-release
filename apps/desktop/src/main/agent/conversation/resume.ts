@@ -41,10 +41,12 @@ import { OperationDeadline } from "../../terminal/command.js";
 import { CancellationToken } from "../../terminal/ports.js";
 import { RuntimeFileError, type Runtime } from "../../runtime/runtime.js";
 import { isTaskNotificationText } from "./claude/decode.js";
+import { SessionNotResumable, SessionsUnreadable } from "./failures.js";
 import { appServerArgs } from "./codex/argv.js";
 import { decodeLine, Reader, threadListResponse } from "./codex/decode.js";
 import type { ThreadListParams } from "./codex/protocol/v2/ThreadListParams.js";
 import type { ThreadSourceKind } from "./codex/protocol/v2/ThreadSourceKind.js";
+import { failureText } from "../../../model/wire.js";
 
 /** One earlier session, as the resume picker lists it. */
 export interface PastSession {
@@ -81,18 +83,6 @@ export function sessionScope(scope: unknown): SessionScope {
 export interface PreviewLine {
 	readonly role: "person" | "agent";
 	readonly text: string;
-}
-
-/**
- * The session a launch was asked to resume cannot be read back: it is not
- * there, or not whole. The profile cannot start the Agent the way it was
- * asked to — a refusal of the launch, not of the machine it runs on.
- */
-export class SessionNotResumable extends Error {
-	constructor(message: string, options?: ErrorOptions) {
-		super(message, options);
-		this.name = "SessionNotResumable";
-	}
 }
 
 type ResumableKind = Extract<AgentProfile["kind"], "claude" | "codex">;
@@ -266,7 +256,7 @@ export async function previewPastSession(
 		},
 	});
 	if (answer.code !== 0) {
-		throw new Error(
+		throw new SessionsUnreadable(
 			`DevHub could not read the end of session ${id}${runtime.where}: ${answer.stderr.toString("utf8").trim() || `exit ${String(answer.code ?? answer.signal)}`}`,
 		);
 	}
@@ -381,37 +371,6 @@ async function codexHome(
 
 // ---------------------------------------------------------------------------
 // The session of a terminal Agent.
-
-/** Where a terminal Claude Agent's SessionStart hook writes what Claude told it. */
-function claudeSessionRecord(directory: string): string {
-	return `${directory}/claude-session`;
-}
-
-/**
- * The arguments that have a terminal Claude Agent write down the session it
- * is in, each time one starts: a SessionStart hook, given through
- * `--settings` (added to the person's settings, not in place of them), that
- * copies what Claude hands it — `session_id` among it — into the Agent's own
- * directory `directory`. It fires on startup, on `--resume`, on `/clear` and
- * on `/resume` inside the TUI, so the record is the session on screen, and
- * it prints nothing (a SessionStart hook's output would be read as context).
- */
-export function claudeSessionRecorder(directory: string): readonly string[] {
-	const record = claudeSessionRecord(directory);
-	const command = `cat >${shellQuote(`${record}.new`)} && mv -f ${shellQuote(`${record}.new`)} ${shellQuote(record)}`;
-	return [
-		"--settings",
-		JSON.stringify({
-			hooks: {
-				SessionStart: [{ hooks: [{ type: "command", command }] }],
-			},
-		}),
-	];
-}
-
-function shellQuote(word: string): string {
-	return `'${word.replace(/'/g, "'\\''")}'`;
-}
 
 /**
  * The processes of a terminal Agent's pane — the pane's own (`$1`) and every
@@ -565,7 +524,7 @@ async function paneRecords(
 		},
 	});
 	if (answer.code !== 0) {
-		throw new Error(
+		throw new SessionsUnreadable(
 			`DevHub could not read the processes of the terminal Agent's pane (pid ${String(panePid)})${runtime.where}: ${answer.stderr.toString("utf8").trim() || `exit ${String(answer.code ?? answer.signal)}`}`,
 		);
 	}
@@ -579,12 +538,13 @@ async function paneRecords(
  * never taken for it.
  *
  * Claude: the record Claude keeps of its running process,
- * `<config>/sessions/<pid>.json`, whose `sessionId` follows `/clear` and
- * `/resume` inside the TUI; the outermost Claude under the pane is the
- * Agent's (one it runs is under it). Where no process has that record, what
- * the Agent's SessionStart hook wrote down (`claudeSessionRecorder`) in its
- * directory `directory`. Both there and different is refused: DevHub does
- * not guess between two of Claude's own answers.
+ * `<config>/sessions/<pid>.json`, whose `sessionId` follows the session the
+ * TUI is in — `/clear`, `/resume`, and a session it goes on in after a
+ * compaction; the outermost Claude under the pane is the Agent's (one it runs
+ * is under it). It is the one source: Claude's own word, read where Claude
+ * keeps it. A pane none of whose processes has one — no Claude running in it,
+ * or a Claude too old to keep the record — is refused, saying where DevHub
+ * looked.
  *
  * Codex: the thread whose rollout the Agent's Codex holds open and which its
  * terminal mode started (`session_meta.source` is `cli`; a subagent's is
@@ -594,32 +554,17 @@ async function paneRecords(
 export async function terminalSession(
 	runtime: Runtime,
 	profile: SessionProfile,
-	directory: string,
 	panePid: number,
 ): Promise<string> {
 	if (resumableKind(profile.kind) === "claude") {
 		const sessions = `${await claudeConfigDirectory(runtime, profile)}/sessions`;
 		const [outermost] = await paneRecords(runtime, "claude", panePid, sessions);
-		const live =
-			outermost === undefined
-				? undefined
-				: {
-						path: outermost.path,
-						session: claudeProcessSession(outermost, runtime),
-					};
-		const hooked = await claudeHookedSession(runtime, directory);
-		if (live !== undefined && hooked !== undefined && live.session !== hooked) {
+		if (outermost === undefined) {
 			throw new SessionNotResumable(
-				`DevHub cannot tell which Claude session this terminal Agent is in: Claude's record of its process (${live.path}${runtime.where}) says ${live.session}, and its SessionStart hook last wrote ${hooked} (${claudeSessionRecord(directory)}).`,
+				`DevHub cannot tell which Claude session this terminal Agent is in: no process of its pane (pid ${String(panePid)}${runtime.where}) has Claude's record of it in ${sessions}. Claude keeps one (<pid>.json) for as long as it runs in a terminal; there is none when Claude is no longer running in the pane, or when it is a version too old to keep one.`,
 			);
 		}
-		const session = live?.session ?? hooked;
-		if (session === undefined) {
-			throw new SessionNotResumable(
-				`DevHub cannot tell which Claude session this terminal Agent is in: no process of its pane (pid ${String(panePid)}) has Claude's record in ${sessions}${runtime.where}, and its SessionStart hook wrote nothing to ${claudeSessionRecord(directory)} (hooks turned off, or the Agent started before DevHub gave it the hook).`,
-			);
-		}
-		return session;
+		return claudeProcessSession(outermost, runtime);
 	}
 	const threads = (await paneRecords(runtime, "codex", panePid, "")).flatMap(
 		(record) => {
@@ -629,7 +574,7 @@ export async function terminalSession(
 				meta["type"] !== "session_meta" ||
 				typeof payload?.["id"] !== "string"
 			) {
-				throw new Error(
+				throw new SessionsUnreadable(
 					`${record.path}${runtime.where} does not begin with a session_meta naming its thread`,
 				);
 			}
@@ -655,7 +600,7 @@ export async function terminalSession(
 function claudeProcessSession(record: PaneRecord, runtime: Runtime): string {
 	const session = jsonObject(record, runtime)["sessionId"];
 	if (typeof session !== "string" || session.length === 0) {
-		throw new Error(
+		throw new SessionsUnreadable(
 			`Claude's record ${record.path}${runtime.where} names no sessionId`,
 		);
 	}
@@ -674,37 +619,9 @@ function jsonObject(
 	} catch {
 		// Said below, with the file it is in.
 	}
-	throw new Error(
+	throw new SessionsUnreadable(
 		`${record.path}${runtime.where} does not begin with a JSON object`,
 	);
-}
-
-/** What the Agent's SessionStart hook last wrote down, if it ever did. */
-async function claudeHookedSession(
-	runtime: Runtime,
-	directory: string,
-): Promise<string | undefined> {
-	let text: string;
-	try {
-		text = await runtime.readTextFile(
-			claudeSessionRecord(directory),
-			64 * 1024,
-		);
-	} catch (failure: unknown) {
-		if (failure instanceof RuntimeFileError && failure.code === "ENOENT") {
-			return undefined;
-		}
-		throw failure;
-	}
-	const session = parsedLine("(the terminal Agent's)", text.trim())[
-		"session_id"
-	];
-	if (typeof session !== "string" || session.length === 0) {
-		throw new Error(
-			`the session Claude wrote down in ${claudeSessionRecord(directory)}${runtime.where} names no session_id`,
-		);
-	}
-	return session;
 }
 
 function resumableKind(kind: AgentProfile["kind"]): ResumableKind {
@@ -725,8 +642,8 @@ function askMachine(
 		try {
 			return await runtime.exec(request);
 		} catch (failure: unknown) {
-			throw new Error(
-				`${what}${runtime.where}: ${failure instanceof Error ? failure.message : String(failure)}`,
+			throw new SessionsUnreadable(
+				`${what}${runtime.where}: ${failureText(failure)}`,
 				{ cause: failure },
 			);
 		}
@@ -758,8 +675,9 @@ async function claudeProjectDirectory(
  * The newest session files in `$1` — down to depth `$2`: 1 for one project's
  * directory, 2 for every project's under `projects/` — each as a record
  * separator and its id, the directory its file is in (`.` at depth 1), then
- * its last timestamp, the directory it ran in, its
- * last `ai-title` line, and how many candidate first messages follow (the
+ * its last timestamp, the directory it ran in, its last `custom-title` line
+ * (the name a person gave it with `/rename` or `--name`), its last `ai-title`
+ * line, and how many candidate first messages follow (the
  * first few `user` lines that are not a tool result or a meta message, each
  * whole). A directory that is not there is one Claude never ran in: no
  * sessions.
@@ -781,11 +699,12 @@ find . -mindepth "$2" -maxdepth "$2" -name '*.jsonl' -type f -exec sh -c 'stat -
 		b=\${f##*/}
 		printf '\\036%s\\n%s\\n' "\${b%.jsonl}" "\${f%/*}"
 		awk '
+/"type":"custom-title"/ && length($0) < 4096 { named = $0 }
 /"type":"ai-title"/ && length($0) < 4096 { title = $0 }
 c < 5 && /"type":"user"/ && !/"tool_use_id"/ && !/"isMeta":true/ && !/"isSidechain":true/ && length($0) < 16384 { first[c++] = $0 }
 match($0, /"timestamp":"[^"]*"/) { stamp = substr($0, RSTART + 13, RLENGTH - 14) }
 cwd == "" && match($0, /"cwd":"([^"\\\\]|\\\\.)*"/) { cwd = substr($0, RSTART, RLENGTH) }
-END { print stamp; print cwd; print title; print c + 0; for (i = 0; i < c; i++) print first[i] }
+END { print stamp; print cwd; print named; print title; print c + 0; for (i = 0; i < c; i++) print first[i] }
 ' "$f" || exit 72
 	done
 }
@@ -826,7 +745,7 @@ async function listClaudeSessions(
 		},
 	});
 	if (answer.code !== 0) {
-		throw new Error(
+		throw new SessionsUnreadable(
 			`DevHub could not list Claude's sessions in ${directory}${runtime.where}: ${answer.stderr.toString("utf8").trim() || `exit ${String(answer.code ?? answer.signal)}`}`,
 		);
 	}
@@ -850,8 +769,16 @@ export function parseClaudeListing(
 ): readonly PastSession[] {
 	const sessions: PastSession[] = [];
 	for (const chunk of output.split("\u001e").slice(1)) {
-		const [id, folder, stamp, cwdField, titleLine, count, ...candidates] =
-			chunk.split("\n");
+		const [
+			id,
+			folder,
+			stamp,
+			cwdField,
+			namedLine,
+			generatedLine,
+			count,
+			...candidates
+		] = chunk.split("\n");
 		if (id === undefined || folder === undefined || count === undefined) {
 			throw new Error(
 				`the listing of Claude's sessions is cut short: ${chunk}`,
@@ -861,8 +788,7 @@ export function parseClaudeListing(
 			.slice(0, Number(count))
 			.map((line) => promptOf(id, line))
 			.find((text) => text !== undefined);
-		const title =
-			(titleLine ? titleOf(id, titleLine) : undefined) ?? first ?? undefined;
+		const title = titleOf(id, namedLine, generatedLine, first);
 		// A file with no message a person wrote is a session nobody can go on
 		// with — Claude's own `/resume` leaves those out too.
 		if (title === undefined) continue;
@@ -899,10 +825,36 @@ function parsedLine(id: string, line: string): Record<string, unknown> {
 	);
 }
 
-function titleOf(id: string, line: string): string | undefined {
+/**
+ * A session's title, in the precedence the Agent SDK gives a session's
+ * display name: the name a person gave it (its last `custom-title` line),
+ * else the title Claude generated (its last `ai-title` line), else its first
+ * prompt.
+ */
+function titleOf(
+	id: string,
+	namedLine: string | undefined,
+	generatedLine: string | undefined,
+	first: string | undefined,
+): string | undefined {
+	return (
+		recordText(id, namedLine, "custom-title", "customTitle") ??
+		recordText(id, generatedLine, "ai-title", "aiTitle") ??
+		first
+	);
+}
+
+/** The text under `key` of a listed line of type `type`, if there is one. */
+function recordText(
+	id: string,
+	line: string | undefined,
+	type: string,
+	key: string,
+): string | undefined {
+	if (!line) return undefined;
 	const record = parsedLine(id, line);
-	return record["type"] === "ai-title" && typeof record["aiTitle"] === "string"
-		? record["aiTitle"]
+	return record["type"] === type && typeof record[key] === "string"
+		? record[key]
 		: undefined;
 }
 
@@ -1288,7 +1240,7 @@ export function parseCodexListing(
 		if (line.trim().length === 0) continue;
 		const message = decodeLine(reader, line);
 		if (message.kind === "error" && (message.id === 1 || message.id === 2)) {
-			throw new Error(
+			throw new SessionsUnreadable(
 				`codex did not list its threads: ${message.message} (${message.code})`,
 			);
 		}
@@ -1303,7 +1255,7 @@ export function parseCodexListing(
 		}
 	}
 	const said = stderr.trim().split("\n").at(-1)?.trim();
-	throw new Error(
+	throw new SessionsUnreadable(
 		`codex app-server ended without listing its threads${said ? `: ${said}` : "."}`,
 	);
 }

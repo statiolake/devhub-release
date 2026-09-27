@@ -11,9 +11,8 @@ import { describe, expect, it } from "vitest";
 import { agentId as parseAgentId } from "../../model/domain.js";
 import { portFailure } from "../terminal/ports.js";
 import { agentSubject, portRefusal, refusalWire } from "./agentFailure.js";
-import { SessionNotResumable } from "../agent/conversation/resume.js";
-import { AppError, AppErrorCode } from "../../model/intents.js";
-import { errorWire, errorWireAt } from "../../model/wire.js";
+import { SessionNotResumable } from "../agent/conversation/failures.js";
+import { agentRefusal, errorWire, errorWireAt } from "../../model/wire.js";
 
 const AGENT = parseAgentId("550e8400-e29b-41d4-a716-4466554400a0");
 
@@ -68,6 +67,28 @@ describe("a launch that cannot resume the session it was asked to", () => {
 	});
 });
 
+/**
+ * The owner's "Continue in GUI" was refused under "The native app shell is
+ * unavailable.": a refusal DevHub words itself went through the one
+ * conversion as an unknown failure. It is drawn as itself, wherever it ends.
+ */
+describe("a session DevHub cannot go on with, on the wire", () => {
+	it("is its own code and title, with the reason as the detail, not the app shell's catch-all", () => {
+		const wire = errorWire(
+			new SessionNotResumable(
+				"DevHub cannot tell which Claude session this terminal Agent is in",
+			),
+		);
+		expect(wire.code).toBe("conversation_not_resumable");
+		expect(wire.summary).toBe("DevHub cannot go on with this session.");
+		expect(wire.summary).not.toBe(errorWireAt("native_unavailable").summary);
+		expect(wire.detail).toBe(
+			"DevHub cannot tell which Claude session this terminal Agent is in",
+		);
+		expect(wire.module).toBe("agent");
+	});
+});
+
 describe("who a refusal is about", () => {
 	it("is the Agent, when the raising site named one", () => {
 		expect(agentSubject(AGENT, { code: "tmux_session_conflict" })).toEqual({
@@ -113,25 +134,14 @@ describe("the code a refused launch reaches the wire with", () => {
 		const refusal = portRefusal(portFailure("conflict"));
 		expect(refusal.code).toBe("tmux_session_conflict");
 
-		const error = new AppError(AppErrorCode.PortUnavailable)
-			.withPort("agent")
-			.withAgentFailure(refusal.code)
-			.withDetail("the session DevHub needs is not the one that is there");
-
-		const wire = errorWire(error);
+		const wire = agentRefusal(
+			refusal.code,
+			"the session DevHub needs is not the one that is there",
+		).wire;
 		expect(wire.code).toBe("tmux_session_conflict");
 		expect(wire.detail).toBe(
 			"the session DevHub needs is not the one that is there",
 		);
-	});
-
-	// A port failure that never went through `portRefusal` still has to say
-	// something, and "the runtime" is the honest answer for one.
-	it("falls back to the runtime only when nothing chose a code", () => {
-		expect(
-			errorWire(new AppError(AppErrorCode.PortUnavailable).withPort("agent"))
-				.code,
-		).toBe("agent_runtime_unavailable");
 	});
 });
 

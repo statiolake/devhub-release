@@ -39,10 +39,13 @@
 
 import {
 	EMPTY_TRANSCRIPT,
+	answerTo,
 	applyEvent,
 	rewindTargets,
 	entryId,
 	requestId,
+	sameRunningTasks,
+	type AskedQuestion,
 	type AssistantBlock,
 	type AssistantEntry,
 	type ConversationEvent,
@@ -51,12 +54,15 @@ import {
 	type ImageRef,
 	type JsonValue,
 	type PlanStep,
+	type Question,
 	type RequestChoice,
 	type RequestId,
 	type SessionFacts,
 	type Setting,
 	type SlashCommand,
 	type SendingMessage,
+	type RunningTask,
+	type UserOrigin,
 	type SubagentInfo,
 	type ToolEntry,
 	type ToolOutput,
@@ -68,6 +74,7 @@ import {
 } from "../../../../model/conversation.js";
 import {
 	ProtocolMismatch,
+	requireStoppable,
 	type AdapterStep,
 	type ConversationCommand,
 	type ProtocolAdapter,
@@ -76,11 +83,13 @@ import {
 } from "../protocolAdapter.js";
 import { todoPlan, toolTitle } from "../toolTitle.js";
 import {
+	ASK_USER_QUESTION,
 	NO_TOOL_RESULT,
 	ORIGIN_KEY,
 	decodeInitialize,
 	decodeReceived,
 	decodeSent,
+	type AnsweredQuestions,
 	type ClaudeLine,
 	type ContentBlock,
 	type InitializeFacts,
@@ -125,6 +134,51 @@ const MODES: Setting["choices"] = [
 ];
 
 const EFFORT_COMMAND = /^\/effort\s+(\S+)\s*$/u;
+
+/**
+ * The suffix that picks a model's 1M token context window, on an alias or a
+ * full model name alike (`opus[1m]`, `claude-opus-4-8[1m]`): Claude Code's
+ * model configuration, "Extended context".
+ */
+const LONG_CONTEXT = "[1m]";
+
+/**
+ * The handshake's choice a model name is: the choice by that value (what
+ * `set_model` was given), else one that resolves to it — a named alias
+ * before `default`, which resolves to whatever the default is today.
+ */
+function listedAs(
+	models: InitializeFacts["models"],
+	name: string,
+): InitializeFacts["models"][number] | undefined {
+	return (
+		models.find((model) => model.id === name) ??
+		models.find((model) => model.id !== "default" && model.resolved === name) ??
+		models.find((model) => model.resolved === name)
+	);
+}
+
+/**
+ * How a model choice reads, in the picker's list and as its current value
+ * alike: the full model name the session would report for it, and the value
+ * `/model` is given for it when that is another name (`opus`, `default`),
+ * so two choices that resolve to the same model today still read apart. The
+ * CLI's own display name goes beside it (`detail`).
+ */
+function modelChoice(
+	value: string,
+	resolved: string | undefined,
+	displayName: string | undefined,
+): Setting["choices"][number] {
+	return {
+		id: value,
+		label:
+			resolved === undefined || resolved === value
+				? value
+				: `${resolved} (${value})`,
+		...(displayName === undefined ? {} : { detail: displayName }),
+	};
+}
 
 /** The tools that start a subagent. */
 const SUBAGENT_TOOLS = new Set(["Task", "Agent"]);
@@ -234,15 +288,31 @@ export class ClaudeAdapter implements ProtocolAdapter {
 	 * notification that names only the task (not its call) is matched by.
 	 */
 	private readonly tasks = new Map<string, EntryId>();
+	/**
+	 * When each call was made, by the CLI's own clock: the `timestamp` of the
+	 * assistant line that carried it. A background task started by a call
+	 * started then.
+	 */
+	private readonly callTimes = new Map<EntryId, number>();
 	/** The call that spawned each teammate, by the name its messages come from. */
 	private readonly teammates = new Map<string, EntryId>();
+	/**
+	 * The tasks the CLI last said it has working in the background
+	 * (`background_tasks_changed`), which `reportBackground` makes the
+	 * transcript's.
+	 */
+	private background: Extract<
+		ClaudeLine,
+		{ type: "background_tasks" }
+	>["tasks"] = [];
 
 	private readonly messages = new Map<string, MessageState>();
 	/** The message streaming now, per parent (null for the top level). */
 	private readonly streaming = new Map<EntryId | null, MessageState>();
 
 	private described: InitializeFacts["commands"] = [];
-	private models: InitializeFacts["models"] = [];
+	/** The models the handshake listed; none known until it answers. */
+	private models: InitializeFacts["models"] | undefined;
 	/** The model the top level last wrote with: whose context window the usage is measured against. */
 	private mainModel: string | undefined;
 	private announced: readonly string[] = [];
@@ -294,6 +364,11 @@ export class ClaudeAdapter implements ProtocolAdapter {
 				);
 			case "interrupt":
 				return [this.controlRequest({ subtype: "interrupt" })];
+			case "stop-task":
+				requireStoppable(this.current.backgroundTasks, command.task);
+				return [
+					this.controlRequest({ subtype: "stop_task", task_id: command.task }),
+				];
 			case "answer":
 				return [this.answerLine(command.request, command.answer)];
 		}
@@ -412,9 +487,10 @@ export class ClaudeAdapter implements ProtocolAdapter {
 	}
 
 	received(line: string): AdapterStep {
-		return this.step(() =>
-			this.take(decodeReceived(line, this.current.session.agentVersion)),
-		);
+		return this.step(() => {
+			this.take(decodeReceived(line, this.current.session.agentVersion));
+			this.reportBackground();
+		});
 	}
 
 	// -------------------------------------------------------------------------
@@ -532,39 +608,69 @@ export class ClaudeAdapter implements ProtocolAdapter {
 
 	/**
 	 * The model a session reports, as one of the choices the handshake listed,
-	 * and the effort that model takes.
+	 * and the effort that model takes. Every way a session names its model —
+	 * `system/init` on a fresh start, a resume, a rewind; a `set_model` the CLI
+	 * agreed to — comes here, so they all read the same.
 	 *
 	 * A session names its model in full (`claude-haiku-4-5-…`) and the choices
-	 * are aliases (`haiku`), so the choice is found by what it resolves to — a
-	 * named alias before `default`, which resolves to whatever the default is
-	 * today. A model no choice resolves to is shown by its own name, with no
-	 * effort to offer, since nothing says which it takes.
+	 * are aliases (`haiku`), so the choice is found by what it resolves to
+	 * (`listedAs`). A resumed session keeps the model its transcript was saved
+	 * with, whatever the current setting (model-config, "Model on resume"), so
+	 * it can report a model the list does not resolve to — typically the 1M
+	 * context variant (`claude-opus-5-5[1m]`) of a model the list offers only
+	 * as `opus`. That name is itself a value `/model` takes (a full model name,
+	 * with or without the documented `[1m]` suffix), so it is a choice of its
+	 * own, under its own name. Its effort levels are the model's: the `[1m]`
+	 * suffix picks the context window, not the model, and the CLI lists
+	 * effort levels per model, so they are those of the choice the name
+	 * without the suffix resolves to. A model the list names in neither form
+	 * has no effort levels DevHub could offer, and the effort says so.
+	 *
+	 * The effort is the one the session last said it runs at (`system/init`'s
+	 * `effort`, on a CLI that publishes it) or was set to here with `/effort`.
+	 * Claude says nothing else about it: an effort nothing named is whatever
+	 * the CLI resolves from `--effort`, `CLAUDE_CODE_EFFORT_LEVEL`, the saved
+	 * settings and the model's own default, and it stays unnamed.
 	 */
 	private modelSettings(
 		reported: string | undefined,
+		effort: string | undefined = this.current.session.effort.current,
 	): Pick<SessionFacts, "model" | "effort"> {
-		const chosen =
-			reported === undefined
-				? undefined
-				: (this.models.find((model) => model.id === reported) ??
-					this.models.find(
-						(model) => model.id !== "default" && model.resolved === reported,
-					) ??
-					this.models.find((model) => model.resolved === reported));
-		const efforts = chosen?.efforts ?? [];
-		const effort = this.current.session.effort.current;
+		const models = this.models ?? [];
+		const listed =
+			reported === undefined ? undefined : listedAs(models, reported);
+		// Until the handshake has listed the models, nothing is known to be missing.
+		const own =
+			reported !== undefined &&
+			this.models !== undefined &&
+			listed === undefined
+				? reported
+				: undefined;
+		const model =
+			listed ??
+			(own?.endsWith(LONG_CONTEXT)
+				? listedAs(models, own.slice(0, -LONG_CONTEXT.length))
+				: undefined);
+		const efforts = model?.efforts ?? [];
 		return {
 			model: {
-				current: chosen?.id ?? reported,
-				choices: this.models.map((model) => ({
-					id: model.id,
-					label: model.label,
-				})),
+				current: listed?.id ?? reported,
+				choices: [
+					...(own === undefined ? [] : [modelChoice(own, own, undefined)]),
+					...models.map((each) =>
+						modelChoice(each.id, each.resolved, each.label),
+					),
+				],
 			},
 			effort: {
 				current:
 					effort !== undefined && efforts.includes(effort) ? effort : undefined,
 				choices: efforts.map((level) => ({ id: level, label: level })),
+				...(own !== undefined && model === undefined
+					? {
+							unchangeable: `claude's model list does not name ${own}, so its effort levels are not known here`,
+						}
+					: {}),
 			},
 		};
 	}
@@ -586,6 +692,7 @@ export class ClaudeAdapter implements ProtocolAdapter {
 	 * twice.
 	 */
 	private takeRewind(message: EntryId): void {
+		this.endBackground();
 		this.emit({ type: "rewound", from: message });
 		const cut = this.cutBefore.get(message);
 		this.lastUuid = cut ?? undefined;
@@ -610,6 +717,7 @@ export class ClaudeAdapter implements ProtocolAdapter {
 	 * lines, and the new CLI is greeted as a rewound one is.
 	 */
 	private takeResume(session: string): void {
+		this.endBackground();
 		this.emit({ type: "session-switched", session });
 		this.lastUuid = undefined;
 		this.cutBefore.clear();
@@ -623,6 +731,7 @@ export class ClaudeAdapter implements ProtocolAdapter {
 		this.streaming.clear();
 		this.tasks.clear();
 		this.teammates.clear();
+		this.callTimes.clear();
 		this.interrupting = false;
 		this.turn("rewinding");
 		this.replies.push(this.controlRequest({ subtype: "initialize" }));
@@ -650,6 +759,59 @@ export class ClaudeAdapter implements ProtocolAdapter {
 		this.emit({ type: "state", state: { phase: "ready", turn } });
 	}
 
+	/**
+	 * What works in the background, as the transcript has it, after each line:
+	 * each task the CLI lists, with the call that started it once a task event
+	 * or the call's result has named it, and each teammate at work that the
+	 * list does not already name. A subagent that sits idle waiting to be told
+	 * something is not working, whatever the list says. Re-read after every
+	 * line, because the list, the call a task belongs to and a subagent's state
+	 * each arrive on lines of their own, in no fixed order.
+	 */
+	private reportBackground(): void {
+		const tasks: RunningTask[] = [];
+		for (const task of this.background) {
+			const call = this.tasks.get(task.taskId);
+			const tool = call === undefined ? undefined : this.tool(call);
+			if (tool?.spawns?.state === "idle") continue;
+			tasks.push({
+				id: task.taskId,
+				kind: TASK_KINDS[task.taskType] ?? task.taskType,
+				title: task.description,
+				call: tool?.id,
+				startedAt: tool === undefined ? undefined : this.callTimes.get(tool.id),
+				// The SDK's `stop_task` stops any task the CLI lists.
+				stoppable: true,
+			});
+		}
+		for (const [name, call] of this.teammates) {
+			const tool = this.tool(call);
+			if (tool?.spawns?.state !== "running") continue;
+			if (tasks.some((task) => task.call === call)) continue;
+			tasks.push({
+				id: `teammate:${name}`,
+				kind: "teammate",
+				title: tool.spawns.label,
+				call,
+				startedAt: this.callTimes.get(call),
+				// Only the tasks the CLI lists are documented to take `stop_task`.
+				stoppable: { reason: TEAMMATE_UNSTOPPABLE },
+			});
+		}
+		if (sameRunningTasks(tasks, this.current.backgroundTasks)) return;
+		this.emit({ type: "background-tasks", tasks });
+	}
+
+	/**
+	 * The CLI that ran them is being replaced (a rewind, a resume): nothing it
+	 * had working in the background is, before what it started is taken back.
+	 */
+	private endBackground(): void {
+		this.background = [];
+		if (this.current.backgroundTasks.length > 0)
+			this.emit({ type: "background-tasks", tasks: [] });
+	}
+
 	/** The messages written and not yet taken, as the transcript shows them sending. */
 	private emitSending(): void {
 		this.emit({ type: "sending", sending: [...this.untaken] });
@@ -659,6 +821,7 @@ export class ClaudeAdapter implements ProtocolAdapter {
 		level: "info" | "warning" | "error",
 		text: string,
 		raw: JsonValue | undefined,
+		parent: EntryId | null = null,
 	): void {
 		this.notices += 1;
 		this.emit({
@@ -666,7 +829,7 @@ export class ClaudeAdapter implements ProtocolAdapter {
 			entry: {
 				kind: "notice",
 				id: entryId(`notice:${this.notices}`),
-				parent: null,
+				parent,
 				level,
 				text,
 				raw,
@@ -674,17 +837,43 @@ export class ClaudeAdapter implements ProtocolAdapter {
 		});
 	}
 
-	/** Once per kind of event, so a new event the CLI prints often is one line in the transcript, not a flood. */
+	/**
+	 * An event DevHub does not know, said once per kind of event, so a new
+	 * event the CLI prints often is one line in the transcript, not a flood.
+	 * What may have carried part of the conversation is a warning; a system
+	 * event, the CLI's word beside the conversation, is information.
+	 */
 	private unknown(key: string, raw: JsonObject): void {
-		if (this.unknownSeen.has(key)) return;
-		this.unknownSeen.add(key);
-		const version =
-			this.current.session.agentVersion ?? "(version not yet known)";
-		this.notice(
+		this.once(
+			key,
 			"warning",
-			`claude ${version} printed a "${key}" event DevHub does not know`,
+			`claude ${this.versionName()} printed a "${key}" event DevHub does not know`,
 			raw,
 		);
+	}
+
+	private reported(subtype: string, raw: JsonObject): void {
+		this.once(
+			`system/${subtype}`,
+			"info",
+			`claude ${this.versionName()} reported "${subtype}"`,
+			raw,
+		);
+	}
+
+	private once(
+		key: string,
+		level: "info" | "warning",
+		text: string,
+		raw: JsonObject,
+	): void {
+		if (this.unknownSeen.has(key)) return;
+		this.unknownSeen.add(key);
+		this.notice(level, text, raw);
+	}
+
+	private versionName(): string {
+		return this.current.session.agentVersion ?? "(version not yet known)";
 	}
 
 	private take(line: ClaudeLine): void {
@@ -722,7 +911,10 @@ export class ClaudeAdapter implements ProtocolAdapter {
 					canRewind: resumesAtAMessage(line.version),
 					sessionId: line.sessionId,
 					cwd: line.cwd,
-					...this.modelSettings(line.model),
+					...this.modelSettings(
+						line.model,
+						line.effort ?? this.current.session.effort.current,
+					),
 					mode: {
 						current: line.permissionMode ?? this.current.session.mode.current,
 						choices: MODES,
@@ -771,11 +963,7 @@ export class ClaudeAdapter implements ProtocolAdapter {
 					mode: { current: line.permissionMode, choices: MODES },
 				});
 			case "permission_denied":
-				return this.notice(
-					"info",
-					"A tool call was denied by the permission rules",
-					line.raw,
-				);
+				return this.takeDenial(line);
 			case "said":
 				return this.notice(line.level, line.text, undefined);
 			case "local_command":
@@ -791,6 +979,9 @@ export class ClaudeAdapter implements ProtocolAdapter {
 				);
 			case "task":
 				return this.takeTask(line);
+			case "background_tasks":
+				this.background = line.tasks;
+				return;
 			case "rate_limit":
 				return this.emit({
 					type: "usage",
@@ -804,6 +995,8 @@ export class ClaudeAdapter implements ProtocolAdapter {
 				});
 			case "unused":
 				return;
+			case "reported":
+				return this.reported(line.subtype, line.raw);
 			case "unknown":
 				return this.unknown(line.key, line.raw);
 		}
@@ -1032,6 +1225,12 @@ export class ClaudeAdapter implements ProtocolAdapter {
 			message = { id: line.messageId, parent, slots: new Map(), finals: 0 };
 			this.messages.set(line.messageId, message);
 		}
+		if (line.timestamp !== undefined) {
+			for (const block of line.content) {
+				if (block.kind === "tool_use")
+					this.callTimes.set(toolEntryId(block.id), line.timestamp);
+			}
+		}
 		line.content.forEach((block, position) => {
 			const index = message.finals;
 			message.finals += 1;
@@ -1157,6 +1356,10 @@ export class ClaudeAdapter implements ProtocolAdapter {
 						background: undefined,
 						outsideSandbox: block.input.dangerouslyDisableSandbox === true,
 						plan: planOf(block.name, block.input),
+						denial: undefined,
+						change: changeOf(block.name, block.input, undefined),
+						// Known once answered: the result says what was asked and chosen.
+						asked: undefined,
 					},
 				});
 			}
@@ -1288,6 +1491,7 @@ export class ClaudeAdapter implements ProtocolAdapter {
 						block,
 						line.toolResult,
 						`user.message.content[${position}]`,
+						when,
 					);
 				case "unused":
 					return;
@@ -1299,13 +1503,15 @@ export class ClaudeAdapter implements ProtocolAdapter {
 		// Task call that started it already carries (`spawns.prompt`).
 		if ((texts.length === 0 && images.length === 0) || parent !== null) return;
 		const text = texts.join("\n");
-		// A message of the past is the person's: nothing DevHub wrote this time
-		// is waiting to be matched with it.
-		let origin: "person" | "injection" = "person";
+		// Live, a message is whoever DevHub wrote it for, and one DevHub did not
+		// write is not from the person: only DevHub writes to the CLI. A message
+		// of the past is the person's: nothing DevHub wrote this time is waiting
+		// to be matched with it, and the session file does not say who.
+		let origin: UserOrigin = "person";
 		if (when === "live") {
 			const taken = this.untaken.findIndex((each) => each.text === text);
-			if (taken < 0) return this.notice("info", text, undefined);
-			[{ origin }] = this.untaken.splice(taken, 1) as [SendingMessage];
+			if (taken < 0) origin = "other";
+			else [{ origin }] = this.untaken.splice(taken, 1) as [SendingMessage];
 		}
 		this.users += 1;
 		const id = entryId(`user:${line.uuid ?? `#${this.users}`}`);
@@ -1323,8 +1529,10 @@ export class ClaudeAdapter implements ProtocolAdapter {
 			},
 		});
 		// The message is in the conversation now, no longer sending: in the
-		// same step, so it is never drawn twice or not at all.
-		if (when === "live") {
+		// same step, so it is never drawn twice or not at all. One DevHub did
+		// not send was never sending, and the model's answer to it starts
+		// whatever turn it starts.
+		if (when === "live" && origin !== "other") {
 			this.emitSending();
 			this.turn("running");
 		}
@@ -1434,6 +1642,7 @@ export class ClaudeAdapter implements ProtocolAdapter {
 		block: Extract<UserBlock, { kind: "tool_result" }>,
 		result: ToolUseResult,
 		path: string,
+		when: "live" | "history",
 	): void {
 		const id = toolEntryId(block.toolUseId);
 		const tool = this.tool(id);
@@ -1451,20 +1660,47 @@ export class ClaudeAdapter implements ProtocolAdapter {
 					? "failed"
 					: "succeeded";
 		if (tool.spawns !== undefined && launchedTask !== undefined)
-			this.tasks.set(launchedTask, id);
+			this.bindTask(launchedTask, id);
 		if (result.backgroundTask !== undefined)
-			this.tasks.set(result.backgroundTask, id);
+			this.bindTask(result.backgroundTask, id);
 		if (tool.spawns !== undefined && result.teammate !== undefined)
 			this.teammates.set(result.teammate, id);
 		// A call that only started its subagent — in the background, or as
 		// a teammate — does not end it.
 		const started = launchedTask !== undefined || result.teammate !== undefined;
+		const asksQuestions =
+			tool.tool === ASK_USER_QUESTION && status === "succeeded";
+		if (asksQuestions && result.answered === undefined)
+			return this.mismatch(
+				"user.tool_use_result.answers",
+				"the answers to the questions an AskUserQuestion call asked",
+			);
+		const asked =
+			asksQuestions && result.answered !== undefined
+				? askedOf(result.answered)
+				: undefined;
 		this.emit({
 			type: "entry",
 			entry: {
 				...tool,
 				status,
 				output: toolOutput(tool, block, result),
+				asked: asked ?? tool.asked,
+				change:
+					result.patch === undefined
+						? tool.change
+						: changeOf(tool.tool, tool.input as JsonObject, result.patch),
+				// A command that went on in the background — asked to, or moved
+				// there when it outran its timeout — runs on from here, until
+				// news of its task says how it ended. One read back from a
+				// session file ran in a CLI that has ended.
+				background:
+					result.backgroundTask === undefined || tool.background !== undefined
+						? tool.background
+						: {
+								state: when === "live" ? "running" : "unknown",
+								summary: undefined,
+							},
 				spawns:
 					tool.spawns === undefined || started
 						? tool.spawns
@@ -1474,6 +1710,18 @@ export class ClaudeAdapter implements ProtocolAdapter {
 							},
 			},
 		});
+		// The person's answer is their message, as well as the call's record.
+		if (asked !== undefined) {
+			this.emit({
+				type: "entry",
+				entry: {
+					kind: "answer",
+					id: entryId(`answer:${block.toolUseId}`),
+					parent: tool.parent,
+					answers: asked.map((each) => each.answer),
+				},
+			});
+		}
 	}
 
 	/**
@@ -1545,18 +1793,64 @@ export class ClaudeAdapter implements ProtocolAdapter {
 	}
 
 	/**
+	 * A call the CLI's own permission check refused. It is told on the call,
+	 * wherever that call is drawn; a call not drawn is told in the subagent it
+	 * was made in (`agent_id`), and only one that names neither is told in
+	 * the conversation itself.
+	 */
+	private takeDenial(
+		line: Extract<ClaudeLine, { type: "permission_denied" }>,
+	): void {
+		const denial = {
+			summary: denialSummary(line.reasonType, line.reason),
+			detail: line.message,
+		};
+		const call =
+			line.toolUseId === undefined
+				? undefined
+				: this.tool(toolEntryId(line.toolUseId));
+		if (call !== undefined) {
+			this.denied.add(call.id);
+			return this.emit({ type: "entry", entry: { ...call, denial } });
+		}
+		const text =
+			line.toolName === undefined
+				? denial.summary
+				: `${line.toolName}: ${denial.summary}`;
+		this.notice("info", text, line.raw, this.callOfTask(line.agentId));
+	}
+
+	/**
+	 * The call a task id names — a background command's, or a subagent's by
+	 * its agent id — once a task event or the call's result has said so.
+	 */
+	private callOfTask(task: string | undefined): EntryId | null {
+		const call = task === undefined ? undefined : this.tasks.get(task);
+		return call !== undefined && this.tool(call) !== undefined ? call : null;
+	}
+
+	/**
+	 * Ties a task to the call that started it — once. A subagent's task keeps
+	 * its id when SendMessage wakes it again, and the CLI then names the
+	 * SendMessage call on its task events; the task is still the subagent the
+	 * Agent call started, whose state the news is about.
+	 */
+	private bindTask(task: string, call: EntryId): void {
+		if (!this.tasks.has(task)) this.tasks.set(task, call);
+	}
+
+	/**
 	 * A background task's news, from the CLI's `task_*` events or from a
-	 * notification in the conversation (all a session file keeps). A
-	 * subagent's is matched to its call by the call's id, or else by the
-	 * task's.
+	 * notification in the conversation (all a session file keeps). It is
+	 * matched to the call its task was first tied to (`bindTask`), or else to
+	 * the call it names.
 	 */
 	private takeTask(line: Extract<ClaudeLine, { type: "task" }>): void {
+		const bound =
+			line.taskId === undefined ? undefined : this.tasks.get(line.taskId);
 		const call =
-			line.toolUseId !== undefined
-				? toolEntryId(line.toolUseId)
-				: line.taskId === undefined
-					? undefined
-					: this.tasks.get(line.taskId);
+			bound ??
+			(line.toolUseId !== undefined ? toolEntryId(line.toolUseId) : undefined);
 		const tool = call === undefined ? undefined : this.tool(call);
 		const state: SubagentInfo["state"] =
 			line.subtype !== "task_notification"
@@ -1578,7 +1872,7 @@ export class ClaudeAdapter implements ProtocolAdapter {
 				line.raw,
 			);
 		}
-		if (line.taskId !== undefined) this.tasks.set(line.taskId, tool.id);
+		if (line.taskId !== undefined) this.bindTask(line.taskId, tool.id);
 		if (tool.spawns !== undefined) {
 			if (state === tool.spawns.state) return;
 			return this.emit({
@@ -1597,6 +1891,37 @@ export class ClaudeAdapter implements ProtocolAdapter {
 		});
 	}
 }
+
+/** Who refused a call, by the CLI's `decision_reason_type`. */
+const DENIED_BY: Readonly<Record<string, string>> = {
+	classifier: "auto mode",
+	rule: "a permission rule",
+	mode: "the permission mode",
+	hook: "a hook",
+};
+
+/**
+ * A refusal in a line: `Denied by auto mode: Modify Shared Resources`. The
+ * reason's brackets, which the CLI writes around a classifier's category, are
+ * left off.
+ */
+function denialSummary(
+	type: string | undefined,
+	reason: string | undefined,
+): string {
+	const who =
+		type === undefined ? "Denied" : `Denied by ${DENIED_BY[type] ?? type}`;
+	const why = reason?.trim().replace(/^\[(.*)\]$/su, "$1");
+	return why === undefined || why === "" ? who : `${who}: ${why}`;
+}
+
+/** The CLI's kinds of background task, in DevHub's word; any other goes by the CLI's own name. */
+const TEAMMATE_UNSTOPPABLE = "A teammate can't be stopped from here.";
+
+const TASK_KINDS: Readonly<Record<string, string>> = {
+	local_bash: "shell",
+	local_agent: "subagent",
+};
 
 /** Whether a CLI of this version can be resumed at a message (`RESUMES_AT_A_MESSAGE`). */
 function resumesAtAMessage(version: string | undefined): boolean {
@@ -1710,6 +2035,57 @@ function answerResponse(
 	};
 }
 
+/**
+ * What the person answered, question by question, as the CLI recorded it: the
+ * record the live answer, a replay and a resumed session all read.
+ */
+function askedOf(answered: AnsweredQuestions): readonly AskedQuestion[] {
+	return answered.questions.map((question) => ({
+		question,
+		answer: answerTo(
+			question,
+			givenAnswers(question, answered.answers[question.id] ?? ""),
+			answered.notes[question.id],
+			false,
+		),
+	}));
+}
+
+/**
+ * A question's answer as the answers it gives. A multi-select one's labels
+ * come joined with `", "` — and a label, or the words written beside them,
+ * may hold a `", "` too — so the joined answer is read back label by label:
+ * the longest run of pieces that names an option is that option, and a run
+ * that names none is what the person wrote.
+ */
+function givenAnswers(
+	question: Question,
+	answer: string | readonly string[],
+): readonly string[] {
+	if (typeof answer !== "string") return answer;
+	if (!question.multiSelect) return [answer];
+	const labels = new Set(question.options.map((option) => option.label));
+	const pieces = answer.split(", ");
+	const given: string[] = [];
+	let written: string[] = [];
+	let at = 0;
+	while (at < pieces.length) {
+		let end = pieces.length;
+		while (end > at && !labels.has(pieces.slice(at, end).join(", "))) end -= 1;
+		if (end === at) {
+			written.push(pieces[at]!);
+			at += 1;
+			continue;
+		}
+		if (written.length > 0) given.push(written.join(", "));
+		written = [];
+		given.push(pieces.slice(at, end).join(", "));
+		at = end;
+	}
+	if (written.length > 0) given.push(written.join(", "));
+	return given;
+}
+
 /** The plan a call sets: TodoWrite's. */
 function planOf(
 	name: string,
@@ -1775,10 +2151,6 @@ function toolOutput(
 			];
 		}
 	}
-	if (FILE_TOOLS.has(tool.tool) && !block.isError) {
-		const diff = fileDiff(tool, result);
-		if (diff !== undefined) return [{ kind: "diff", files: [diff] }];
-	}
 	return parts;
 }
 
@@ -1804,13 +2176,23 @@ function persistedPart(text: string, result: ToolUseResult): ToolOutputPart {
  * The change a file tool made: the CLI's own patch when it gives one (with
  * line numbers), else what the call's input says it replaced.
  */
-function fileDiff(
-	tool: ToolEntry,
-	result: ToolUseResult,
-): FileDiff | undefined {
-	if (result.patch !== undefined)
-		return { path: result.patch.path, unifiedDiff: result.patch.hunks };
-	const input = tool.input as JsonObject;
+/**
+ * The change a file tool's call makes: the CLI's own patch once its result
+ * gives one, else what its input asks for. Undefined for any other tool.
+ */
+function changeOf(
+	name: string,
+	input: JsonObject,
+	patch: ToolUseResult["patch"],
+): readonly FileDiff[] | undefined {
+	if (!FILE_TOOLS.has(name)) return undefined;
+	if (patch !== undefined)
+		return [{ path: patch.path, unifiedDiff: patch.hunks }];
+	const diff = inputDiff(name, input);
+	return diff === undefined ? undefined : [diff];
+}
+
+function inputDiff(name: string, input: JsonObject): FileDiff | undefined {
 	const path = input.file_path;
 	if (typeof path !== "string") return undefined;
 	const lines = (mark: string, text: JsonValue | undefined) =>
@@ -1820,9 +2202,9 @@ function fileDiff(
 		return [...lines("-", before), ...lines("+", after)];
 	};
 	const hunks =
-		tool.tool === "Write"
+		name === "Write"
 			? [lines("+", input.content)]
-			: tool.tool === "MultiEdit"
+			: name === "MultiEdit"
 				? (Array.isArray(input.edits) ? input.edits : []).map(replaced)
 				: [replaced(input)];
 	const written = hunks.filter((hunk) => hunk.length > 0);

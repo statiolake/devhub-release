@@ -11,8 +11,12 @@
  * A field DevHub uses is checked, and a line of a known type that lacks it or
  * carries it in another type throws `ProtocolMismatch` with the path. A field
  * DevHub does not use is not looked at, so the CLI adding one is not a
- * mismatch. A `type` (or `subtype`) DevHub has never heard of is not a
- * mismatch either: it decodes as `unknown`, and the adapter shows it.
+ * mismatch. A `type` DevHub has never heard of is not a mismatch either: it
+ * decodes as `unknown`, and the adapter shows it as a warning, since what it
+ * carried may be part of the conversation. A `system` subtype DevHub has
+ * never heard of decodes as `reported`: a system event is the CLI saying
+ * something beside the conversation, and the CLI adds new ones often, so the
+ * adapter shows it quietly, as information, not as something wrong.
  *
  * Some types DevHub knows and deliberately does not use. They decode as
  * `unused` rather than `unknown`, so that knowing them is written down here
@@ -65,6 +69,13 @@ export type ClaudeLine =
 			readonly permissionMode: string | undefined;
 			readonly slashCommands: readonly string[];
 			readonly version: string | undefined;
+			/**
+			 * The effort the session sends on its next request (the SDK's
+			 * `SDKSystemMessage.effort`), when this CLI publishes it: absent on
+			 * CLIs and hosts that do not, and none (`null` on the wire) when no
+			 * effort will be sent.
+			 */
+			readonly effort: string | undefined;
 	  }
 	| {
 			readonly type: "stream";
@@ -82,6 +93,8 @@ export type ClaudeLine =
 			readonly error: string | undefined;
 			/** The model that wrote it, as the API names it. */
 			readonly model: string | undefined;
+			/** When the CLI wrote it, in ms since the epoch, if it said (`timestamp`). */
+			readonly timestamp: number | undefined;
 			/**
 			 * How much of the context window the conversation filled once this
 			 * message was written: everything the request carried (fresh, cache
@@ -131,7 +144,23 @@ export type ClaudeLine =
 	  }
 	/** A command the CLI ran itself, or what it printed, as a system event. */
 	| { readonly type: "local_command"; readonly blocks: readonly UserBlock[] }
-	| { readonly type: "permission_denied"; readonly raw: JsonObject }
+	/**
+	 * The CLI's own permission check refused a call (a rule, auto mode's
+	 * classifier): which call, in which subagent, and why. Every field is as
+	 * the CLI gave it, when it did.
+	 */
+	| {
+			readonly type: "permission_denied";
+			readonly toolUseId: string | undefined;
+			/** The subagent the call was made in, by its agent id. */
+			readonly agentId: string | undefined;
+			readonly toolName: string | undefined;
+			/** What decided: `classifier`, `rule`, `mode`, … */
+			readonly reasonType: string | undefined;
+			readonly reason: string | undefined;
+			readonly message: string | undefined;
+			readonly raw: JsonObject;
+	  }
 	| {
 			readonly type: "task";
 			readonly subtype: string;
@@ -140,6 +169,19 @@ export type ClaudeLine =
 			readonly status: string | undefined;
 			readonly text: string | undefined;
 			readonly raw: JsonObject;
+	  }
+	/**
+	 * Every task the CLI has working in the background now (commands, subagents
+	 * started in the background), whole: printed each time the set changes.
+	 */
+	| {
+			readonly type: "background_tasks";
+			readonly tasks: readonly {
+				readonly taskId: string;
+				/** `local_bash`, `local_agent`, or another kind the CLI has. */
+				readonly taskType: string;
+				readonly description: string;
+			}[];
 	  }
 	| {
 			readonly type: "rate_limit";
@@ -167,6 +209,12 @@ export type ClaudeLine =
 			readonly message: Extract<ClaudeLine, { type: "assistant" | "user" }>;
 	  }
 	| { readonly type: "unused" }
+	/** A system event of a subtype DevHub has never heard of. */
+	| {
+			readonly type: "reported";
+			readonly subtype: string;
+			readonly raw: JsonObject;
+	  }
 	| {
 			readonly type: "unknown";
 			readonly key: string;
@@ -252,6 +300,20 @@ export interface ToolUseResult {
 	readonly patch: { readonly path: string; readonly hunks: string } | undefined;
 	/** Where the CLI saved output too large for the conversation. */
 	readonly persistedPath: string | undefined;
+	/**
+	 * What the person answered to AskUserQuestion's questions: the questions
+	 * again, each one's answer by its text (the chosen labels joined with
+	 * `", "`, or the words written instead), and the note the person added to
+	 * one (`annotations[text].notes`).
+	 */
+	readonly answered: AnsweredQuestions | undefined;
+}
+
+export interface AnsweredQuestions {
+	readonly questions: readonly Question[];
+	/** A multi-select answer is its labels joined with `", "`, or a list of them. */
+	readonly answers: Readonly<Record<string, string | readonly string[]>>;
+	readonly notes: Readonly<Record<string, string>>;
 }
 
 export const NO_TOOL_RESULT: ToolUseResult = {
@@ -263,6 +325,7 @@ export const NO_TOOL_RESULT: ToolUseResult = {
 	backgroundTask: undefined,
 	patch: undefined,
 	persistedPath: undefined,
+	answered: undefined,
 };
 
 /** A block of a tool result's content. */
@@ -385,6 +448,14 @@ class Fields {
 	boolean(value: JsonValue | undefined, path: string): boolean {
 		if (typeof value !== "boolean") return this.fail(path, "a boolean");
 		return value;
+	}
+
+	/** An ISO 8601 time, as ms since the epoch. */
+	optionalTime(value: JsonValue | undefined, path: string): number | undefined {
+		const text = this.optionalString(value, path);
+		if (text === undefined) return undefined;
+		const time = Date.parse(text);
+		return Number.isNaN(time) ? this.fail(path, "an ISO 8601 time") : time;
 	}
 
 	optionalString(
@@ -648,6 +719,10 @@ function decodeQuestions(
 								read.description,
 								`${path}.options[${at}].description`,
 							) ?? "",
+						preview: f.optionalString(
+							read.preview,
+							`${path}.options[${at}].preview`,
+						),
 					};
 				}),
 			multiSelect:
@@ -754,6 +829,10 @@ function decodeSystem(raw: JsonObject, f: Fields): ClaudeLine {
 					raw.claude_code_version,
 					`${at}.claude_code_version`,
 				),
+				effort:
+					raw.effort === null
+						? undefined
+						: f.optionalString(raw.effort, `${at}.effort`),
 			};
 		case "api_retry":
 			return {
@@ -792,8 +871,19 @@ function decodeSystem(raw: JsonObject, f: Fields): ClaudeLine {
 					`${at}.permissionMode`,
 				),
 			};
-		case "permission_denied":
-			return { type: "permission_denied", raw };
+		case "permission_denied": {
+			const text = (key: string) => f.optionalString(raw[key], `${at}.${key}`);
+			return {
+				type: "permission_denied",
+				toolUseId: text("tool_use_id"),
+				agentId: text("agent_id"),
+				toolName: text("tool_name"),
+				reasonType: text("decision_reason_type"),
+				reason: text("decision_reason"),
+				message: text("message"),
+				raw,
+			};
+		}
 		case "away_summary":
 			return {
 				type: "said",
@@ -817,6 +907,17 @@ function decodeSystem(raw: JsonObject, f: Fields): ClaudeLine {
 				text: `${f.string(raw.content, `${at}.content`)}${why === undefined ? "" : ` (${why})`}`,
 			};
 		}
+		// A change a command of the CLI's made to the repository: which kind
+		// (an open set) and, best effort, on which branch.
+		case "vcs_state_changed":
+			return {
+				type: "said",
+				level: "info",
+				text: vcsChange(
+					f.string(raw.kind, `${at}.kind`),
+					f.optionalString(raw.branch, `${at}.branch`),
+				),
+			};
 		case "local_command": {
 			const content = f.string(raw.content, `${at}.content`);
 			return { type: "local_command", blocks: textBlock(content) };
@@ -852,20 +953,30 @@ function decodeSystem(raw: JsonObject, f: Fields): ClaudeLine {
 					f.optionalString(raw.description, `${at}.description`),
 				raw,
 			};
+		case "background_tasks_changed":
+			return {
+				type: "background_tasks",
+				tasks: f.array(raw.tasks, `${at}.tasks`).map((each, index) => {
+					const path = `${at}.tasks[${index}]`;
+					const task = f.object(each, path);
+					return {
+						taskId: f.string(task.task_id, `${path}.task_id`),
+						taskType: f.string(task.task_type, `${path}.task_type`),
+						description: f.string(task.description, `${path}.description`),
+					};
+				}),
+			};
 		// Known, and not drawn:
 		// - hook_*: a hook the owner configured (SessionStart and the like)
 		//   reports itself whether or not hook events were asked for; v1 does
 		//   not draw hooks (design §3.5), and what a hook prints is the owner's
 		//   configuration, not the conversation;
 		// - thinking_tokens: an estimate of the thinking while it streams;
-		// - background_tasks_changed: the set of background tasks as a whole,
-		//   whose each task's lifecycle arrives as task_*;
 		// - turn_duration: how long a turn took, which the transcript does not
 		//   draw (a turn that completed draws nothing);
 		// - bridge_status: the CLI's link to a remote control of the session,
 		//   which is not the conversation and which DevHub does not offer.
 		case "thinking_tokens":
-		case "background_tasks_changed":
 		case "turn_duration":
 		case "bridge_status":
 		case "hook_started":
@@ -873,7 +984,25 @@ function decodeSystem(raw: JsonObject, f: Fields): ClaudeLine {
 		case "hook_response":
 			return { type: "unused" };
 		default:
-			return { type: "unknown", key: `system/${subtype}`, raw };
+			return { type: "reported", subtype, raw };
+	}
+}
+
+/** A `vcs_state_changed` event, said as what was done; a kind DevHub has no phrase for is named. */
+function vcsChange(kind: string, branch: string | undefined): string {
+	switch (kind) {
+		case "push":
+			return branch === undefined ? "Pushed" : `Pushed ${branch}`;
+		case "commit":
+			return branch === undefined ? "Committed" : `Committed on ${branch}`;
+		case "merge":
+			return branch === undefined ? "Merged" : `Merged into ${branch}`;
+		case "rebase":
+			return branch === undefined ? "Rebased" : `Rebased ${branch}`;
+		default:
+			return branch === undefined
+				? `Changed the repository (${kind})`
+				: `Changed the repository (${kind}) on ${branch}`;
 	}
 }
 
@@ -1003,6 +1132,7 @@ function decodeAssistant(
 		error: f.optionalString(raw.error, "assistant.error"),
 		model: f.optionalString(message.model, "assistant.message.model"),
 		contextTokens: contextTokens(message.usage, f),
+		timestamp: f.optionalTime(raw.timestamp, "assistant.timestamp"),
 	};
 }
 
@@ -1120,6 +1250,48 @@ function decodeToolUseResult(
 				? undefined
 				: { path, hunks: hunks.join("\n") },
 		persistedPath: text("persistedOutputPath"),
+		answered:
+			result.answers === undefined
+				? undefined
+				: answeredQuestions(result, at, f),
+	};
+}
+
+function answeredQuestions(
+	result: JsonObject,
+	at: string,
+	f: Fields,
+): AnsweredQuestions {
+	const answers = f.object(result.answers, `${at}.answers`);
+	const annotations =
+		result.annotations === undefined || result.annotations === null
+			? {}
+			: f.object(result.annotations, `${at}.annotations`);
+	const notes: Record<string, string> = {};
+	for (const [question, annotation] of Object.entries(annotations)) {
+		const path = `${at}.annotations[${JSON.stringify(question)}]`;
+		const note = f.optionalString(
+			f.object(annotation, path).notes,
+			`${path}.notes`,
+		);
+		if (note !== undefined && note !== "") notes[question] = note;
+	}
+	return {
+		questions: decodeQuestions(result, at, f),
+		answers: Object.fromEntries(
+			Object.entries(answers).map(([question, answer]) => {
+				const path = `${at}.answers[${JSON.stringify(question)}]`;
+				return [
+					question,
+					Array.isArray(answer)
+						? f
+								.array(answer, path)
+								.map((each, index) => f.string(each, `${path}[${index}]`))
+						: f.string(answer, path),
+				];
+			}),
+		),
+		notes,
 	};
 }
 

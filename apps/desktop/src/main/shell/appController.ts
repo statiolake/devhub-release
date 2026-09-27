@@ -207,11 +207,12 @@ import {
 	setRuntimeVersion,
 	snapshotWire,
 	drawnWorkspaceOrder,
-	TypedFailure,
+	NamedFailure,
+	namedFailure,
 	withDetail,
 	withSummary,
 	unavailableAgentProfiles,
-	InvalidIntent,
+	failureText,
 } from "../../model/wire.js";
 import {
 	isQuitting,
@@ -238,11 +239,8 @@ import { WindowAttention, platformDock } from "./windowAttention.js";
  * replaced or retracted by the next look and by nothing else.
  */
 const REPOSITORY_STATUS_CONDITION = "repository_status";
-import {
-	crash,
-	InvariantViolation,
-	isInvariantViolation,
-} from "./invariant.js";
+import { crash, isInvariantViolation } from "./invariant.js";
+import { InvariantViolation } from "../../model/invariant.js";
 import {
 	deadEditorKeys,
 	editorGaveUpFailure,
@@ -434,7 +432,7 @@ function isLiveWorkbench(view: WorkbenchView): boolean {
 }
 
 function describeFailure(error: unknown): string {
-	return error instanceof Error ? error.message : String(error);
+	return failureText(error);
 }
 
 /**
@@ -931,15 +929,26 @@ export class AppController {
 			ipcMain: electron.ipcMain,
 			conversations: agentWiring.conversations,
 			agentsPage: () => shellWindow().agents.contents(),
-			continueIn: (agentId, presentation, session) =>
-				this.dispatchSettled({
-					type: "continue_agent",
+			// A continue of an Agent that is not idle is a question first
+			// (`Coordinator.askAbout`), and the button that asked cannot draw
+			// it: it goes to the one sheet a stop's question goes to.
+			continueIn: async (agentId, presentation, session) =>
+				this.raiseCloseConfirmation(
+					outcomeWire(
+						await this.dispatchSettled({
+							type: "continue_agent",
+							agentId,
+							presentation,
+							session,
+						}),
+						this.coordinator.readiness,
+						this.repositoryOf,
+						this.homeOf,
+					),
 					agentId,
-					presentation,
-					session,
-				}),
+				),
 			terminalSession: (agentId) => agentWiring.terminalSession(agentId),
-			fail: (error) => asIpcError(errorWire(error)),
+			fail: (error) => namedFailure(error),
 		});
 		// The Sidebar's usage-limits readout, from what the GUI Agents report.
 		this.agentWiring.conversations.registry.onEvent(
@@ -1729,14 +1738,10 @@ export class AppController {
 			return await run(cancel);
 		} catch (error: unknown) {
 			if (expired) {
-				throw asIpcError(
-					errorWire(
-						workspaceFailure(
-							`${what} could not be found within ${String(
-								REPOSITORY_LOOKUP_DEADLINE_MS / 1000,
-							)}s. Something DevHub asked — a workspace source, or git — did not answer.`,
-						),
-					),
+				throw workspaceFailure(
+					`${what} could not be found within ${String(
+						REPOSITORY_LOOKUP_DEADLINE_MS / 1000,
+					)}s. Something DevHub asked — a workspace source, or git — did not answer.`,
 				);
 			}
 			if (cancel.isCancelled) {
@@ -1744,11 +1749,9 @@ export class AppController {
 				// the lookup stopped. It is thrown rather than answered with an
 				// empty list so that a caller who somehow is still listening
 				// cannot mistake "withdrawn" for "there is nothing".
-				throw asIpcError(
-					errorWire(workspaceFailure("The lookup was cancelled.")),
-				);
+				throw workspaceFailure("The lookup was cancelled.");
 			}
-			throw asIpcError(errorWire(error));
+			throw namedFailure(error);
 		} finally {
 			clearTimeout(timer);
 			if (this.pickerLookup === cancel) this.pickerLookup = undefined;
@@ -2159,7 +2162,7 @@ export class AppController {
 	 * would not parse is reported rather than answered with silent defaults.
 	 */
 	private requireConfig(): Config {
-		if (!this.config) throw asIpcError(this.settingsRefusal.required());
+		if (!this.config) throw new NamedFailure(this.settingsRefusal.required());
 		return this.config;
 	}
 
@@ -2731,7 +2734,7 @@ export class AppController {
 		const timer = setTimeout(() => {
 			this.reject(
 				outcome.operationId,
-				new TypedFailure(errorWireAt("operation_timed_out")),
+				new NamedFailure(errorWireAt("operation_timed_out")),
 			);
 		}, OPERATION_TIMEOUT_MS);
 		// A pending page request must never be the reason the process stays alive.
@@ -2808,7 +2811,7 @@ export class AppController {
 							);
 							break;
 						case "error":
-							this.publishError(errorWire(event.error));
+							this.publishError(event.error.wire);
 							break;
 						case "effect":
 							effects.push(event.effect);
@@ -2950,11 +2953,7 @@ export class AppController {
 		if (error instanceof StateError) {
 			return error.describe(this.stateStore.path);
 		}
-		return `${this.stateStore.path}: ${
-			error instanceof Error && error.message.length > 0
-				? error.message
-				: String(error)
-		}`;
+		return `${this.stateStore.path}: ${failureText(error)}`;
 	}
 
 	private async persist(token: OperationToken): Promise<void> {
@@ -3031,7 +3030,7 @@ export class AppController {
 			this.failOperation(token, {
 				subject: "app",
 				code: "workspace_unavailable",
-				detail: `${path}${whereRequested(requested)} could not be opened as a workspace: ${error instanceof Error ? error.message : String(error)}`,
+				detail: `${path}${whereRequested(requested)} could not be opened as a workspace: ${failureText(error)}`,
 			});
 		}
 	}
@@ -3148,7 +3147,7 @@ export class AppController {
 		action: ConfiguredAgentAction,
 		values: Readonly<Record<string, string>>,
 	): void {
-		const text = renderAgentAction(action.template, values, kind);
+		const text = renderAgentAction(action, values, kind);
 		const review = action.confirm_before_send;
 		const injectionId = agents()?.queueInjection(agentId, text, review);
 		if (injectionId === undefined || !review) return;
@@ -3646,18 +3645,19 @@ export class AppController {
 			// named step, because the alternative — a row that greys out,
 			// breathes, refuses every operation and never stops, with nothing on
 			// screen saying why — is the bug this exists to prevent.
-			// What the tool said, and only what the tool said. `TypedFailure` is
-			// how git's last stderr line and the errno sentences reach here
-			// (`workspaceFailure`), and passing that through is the difference
-			// between "A cleanup step did not finish" and "fatal: '…' contains
-			// modified or untracked files, use --force to delete it". Nothing is
-			// composed here; a failure with no words of its own carries none.
+			// What the tool said, and only what the tool said. `NamedFailure` is
+			// how git's last stderr line, the errno sentences and a machine's
+			// refusals reach here, and passing its words through is the
+			// difference between "A cleanup step did not finish" and "fatal: '…'
+			// contains modified or untracked files, use --force to delete it".
+			// Nothing is composed here; a failure with no words of its own
+			// carries none.
 			this.failClose(
 				token,
 				workspaceId,
 				step,
 				error instanceof CloseTimeout ? error.diagnostic : "cleanup_failed",
-				error instanceof TypedFailure ? error.wire.summary : undefined,
+				error instanceof NamedFailure ? failureText(error) : undefined,
 			);
 			return;
 		}
@@ -3722,9 +3722,7 @@ export class AppController {
 					: sessionsLeftRunning(step, machine, error);
 			if (left === undefined) throw error;
 			console.error(
-				`[devhub] close: ${left} could not be stopped — ${
-					error instanceof Error ? error.message : String(error)
-				}`,
+				`[devhub] close: ${left} could not be stopped — ${failureText(error)}`,
 			);
 			leftRunning.push(left);
 		}
@@ -3968,7 +3966,7 @@ export class AppController {
 					machine: runtime.id,
 					installed: false,
 					path: undefined,
-					reason: error instanceof Error ? error.message : String(error),
+					reason: failureText(error),
 				});
 				if (this.launchers.get(runtime.id) === installed) {
 					this.launchers.delete(runtime.id);
@@ -4060,7 +4058,7 @@ export class AppController {
 			this.publishError(
 				withDetail(
 					errorWireAt("terminal_launcher_unavailable"),
-					`${runtime.id}: ${error instanceof Error ? error.message : String(error)}`,
+					`${runtime.id}: ${failureText(error)}`,
 				),
 			);
 			return windowTerminalLauncher(undefined);
@@ -4740,7 +4738,7 @@ export class AppController {
 		try {
 			unreachable = (await this.installTerminalLauncher(host)).unreachable;
 		} catch (error: unknown) {
-			unreachable = error instanceof Error ? error.message : String(error);
+			unreachable = failureText(error);
 		}
 		if (unreachable === undefined) return;
 		console.error(`[devhub] devhub command in ${host.id}: ${unreachable}`);
@@ -4900,7 +4898,7 @@ export class AppController {
 				this.publishError(
 					withDetail(
 						errorWireAt("dev_container_not_stopped"),
-						failure instanceof Error ? failure.message : String(failure),
+						failureText(failure),
 					),
 				);
 			},
@@ -5048,7 +5046,7 @@ export class AppController {
 	 */
 	private dispatchAwaiting(intent: UserIntent): Promise<IntentOutcome> {
 		return this.dispatchSettled(intent).catch((error: unknown) => {
-			throw asIpcError(errorWire(error));
+			throw namedFailure(error);
 		});
 	}
 
@@ -5159,10 +5157,8 @@ export class AppController {
 	 * that finish with nothing in front of it.
 	 */
 	activateFromCli(): Promise<string> {
-		return asSentence(() => {
-			this.bringToFront();
-			return Promise.resolve("DevHub is in front.");
-		});
+		this.bringToFront();
+		return Promise.resolve("DevHub is in front.");
 	}
 
 	/**
@@ -5183,10 +5179,6 @@ export class AppController {
 	 * because a command that opens something you cannot see has not opened it.
 	 */
 	async openFromCli(request: ControlOpenRequest): Promise<string> {
-		return asSentence(() => this.doOpenFromCli(request));
-	}
-
-	private async doOpenFromCli(request: ControlOpenRequest): Promise<string> {
 		const { path, position, waitMarkerPath } = request;
 		// The `devhub` command inside a dev container: the file is in that
 		// container, and the window to open it in is the one attached to it.
@@ -5348,11 +5340,7 @@ export class AppController {
 	 * `focusSurface`). DevHub is deliberately *not* brought to the front: the
 	 * editor was closed by somebody already looking at it.
 	 */
-	waitEndedFromCli(waitMarkerPath: string): Promise<string> {
-		return asSentence(() => this.doWaitEnded(waitMarkerPath));
-	}
-
-	private async doWaitEnded(waitMarkerPath: string): Promise<string> {
+	async waitEndedFromCli(waitMarkerPath: string): Promise<string> {
 		const back = this.waitReturns.take(
 			waitMarkerPath,
 			this.coordinator.model.selection,
@@ -5568,14 +5556,6 @@ export class AppController {
 		args: readonly string[],
 		cwd: string,
 	): Promise<string> {
-		return asSentence(() => this.doAddAgentFromCli(profileId, args, cwd));
-	}
-
-	private async doAddAgentFromCli(
-		profileId: string,
-		args: readonly string[],
-		cwd: string,
-	): Promise<string> {
 		// The profile is checked here rather than left to the resolver, because
 		// a name that is not in the config is a typo on a command line, not an
 		// operation that failed — and the person needs to be told which names
@@ -5787,11 +5767,7 @@ export class AppController {
 		try {
 			intent = intentFromWire(wire);
 		} catch (error) {
-			throw asIpcError(
-				error instanceof InvalidIntent
-					? errorWireAt("invalid_intent")
-					: errorWire(error),
-			);
+			throw namedFailure(error);
 		}
 		const settled = await this.dispatchAwaiting(intent);
 
@@ -5850,7 +5826,7 @@ export class AppController {
 			this.launchEnvironment["PATH"] ?? "",
 		);
 		if (git.kind === "unavailable") {
-			throw new TypedFailure(
+			throw new NamedFailure(
 				withSummary(
 					errorWireAt("workspace_unavailable"),
 					this.executableMissingMessage(git),
@@ -6119,7 +6095,7 @@ export class AppController {
 			this.cancelPicker?.();
 			const config = this.config;
 			if (!config) {
-				throw asIpcError(errorWire(new Error("config is unavailable")));
+				throw namedFailure(new Error("config is unavailable"));
 			}
 			const operationId = randomUUID();
 			this.cancelPicker = startWorkspacePicker(
@@ -6161,7 +6137,7 @@ export class AppController {
 						withAgent,
 					);
 				} catch (error: unknown) {
-					throw asIpcError(errorWire(error));
+					throw namedFailure(error);
 				}
 			},
 		);
@@ -6174,7 +6150,7 @@ export class AppController {
 			try {
 				return await readSshHosts();
 			} catch (error: unknown) {
-				throw asIpcError(errorWire(error));
+				throw namedFailure(error);
 			}
 		});
 		handle(
@@ -6193,7 +6169,7 @@ export class AppController {
 						withAgent,
 					);
 				} catch (error: unknown) {
-					throw asIpcError(errorWire(error));
+					throw namedFailure(error);
 				}
 			},
 		);
@@ -6207,7 +6183,7 @@ export class AppController {
 					workspaceLocation({ kind: "local", path: folder }),
 				);
 			} catch (error: unknown) {
-				throw asIpcError(errorWire(error));
+				throw namedFailure(error);
 			}
 		});
 		handle(
@@ -6270,7 +6246,7 @@ export class AppController {
 					}
 					return opened;
 				} catch (error: unknown) {
-					throw asIpcError(errorWire(error));
+					throw namedFailure(error);
 				}
 			},
 		);
@@ -6280,7 +6256,7 @@ export class AppController {
 				try {
 					await this.reopenEditorLocally(parseWorkspaceId(workspaceId));
 				} catch (error: unknown) {
-					throw asIpcError(errorWire(error));
+					throw namedFailure(error);
 				}
 			},
 		);
@@ -6341,7 +6317,7 @@ export class AppController {
 						withAgent,
 					);
 				} catch (error: unknown) {
-					throw asIpcError(errorWire(error));
+					throw namedFailure(error);
 				}
 			},
 		);
@@ -6364,7 +6340,7 @@ export class AppController {
 						withAgent,
 					);
 				} catch (error: unknown) {
-					throw asIpcError(errorWire(error));
+					throw namedFailure(error);
 				}
 			},
 		);
@@ -6377,10 +6353,8 @@ export class AppController {
 			// repository, and an Issue and a pull request name theirs the same way.
 			const issue = parseGitHubItemUrl(issueUrl);
 			if (!config || !issue) {
-				throw asIpcError(
-					errorWire(
-						workspaceFailure("That is not a GitHub Issue or pull request URL."),
-					),
+				throw workspaceFailure(
+					"That is not a GitHub Issue or pull request URL.",
 				);
 			}
 			return this.boundedLookup(
@@ -6416,7 +6390,7 @@ export class AppController {
 				try {
 					return await this.clone(url, parentDirectory);
 				} catch (error: unknown) {
-					throw asIpcError(errorWire(error));
+					throw namedFailure(error);
 				}
 			},
 		);
@@ -6427,14 +6401,14 @@ export class AppController {
 					place.path,
 				);
 			} catch (error: unknown) {
-				throw asIpcError(errorWire(error));
+				throw namedFailure(error);
 			}
 		});
 		handle(CHANNELS.assignIssue, async (_event, request: IssueAssignment) => {
 			try {
 				return await this.assignIssue(request);
 			} catch (error: unknown) {
-				throw asIpcError(errorWire(error));
+				throw namedFailure(error);
 			}
 		});
 
@@ -6452,7 +6426,7 @@ export class AppController {
 				try {
 					return await this.runAgentAction(agentId, actionId);
 				} catch (error: unknown) {
-					throw asIpcError(errorWire(error));
+					throw namedFailure(error);
 				}
 			},
 		);
@@ -6472,7 +6446,7 @@ export class AppController {
 				try {
 					return await this.answerWorktreeClose(workspaceId, answer);
 				} catch (error: unknown) {
-					throw asIpcError(errorWire(error));
+					throw namedFailure(error);
 				}
 			},
 		);
@@ -6497,7 +6471,7 @@ export class AppController {
 						this.homeOf,
 					);
 				} catch (error: unknown) {
-					throw asIpcError(errorWire(error));
+					throw namedFailure(error);
 				}
 			},
 		);
@@ -6515,7 +6489,7 @@ export class AppController {
 						this.homeOf,
 					);
 				} catch (error: unknown) {
-					throw asIpcError(errorWire(error));
+					throw namedFailure(error);
 				}
 			},
 		);
@@ -6670,50 +6644,6 @@ function at(position: ControlPosition | undefined): string {
 	return position === undefined
 		? ""
 		: ` at line ${position.line}, column ${position.column},`;
-}
-
-/**
- * The command line's half of the one error conversion.
- *
- * A failure inside main travels to the page as a JSON payload that the page
- * unwraps and draws on its error surface; a terminal has no such reader, and
- * printing the payload at somebody is not reporting a failure. So the same
- * values are unwrapped here and printed instead of drawn. Nothing new is
- * invented: the summary and the detail the model already produced are exactly
- * what is shown, and anything that is not one of those payloads is passed on
- * with its own message.
- */
-async function asSentence(run: () => Promise<string>): Promise<string> {
-	try {
-		return await run();
-	} catch (error) {
-		if (!(error instanceof Error)) throw error;
-		let parsed: unknown;
-		try {
-			parsed = JSON.parse(error.message);
-		} catch {
-			// Not one of main's structured failures. Its own message is the
-			// report, and it is already a sentence.
-			throw error;
-		}
-		if (
-			typeof parsed !== "object" ||
-			parsed === null ||
-			typeof (parsed as AppErrorWire).summary !== "string"
-		) {
-			throw error;
-		}
-		const wire = parsed as AppErrorWire;
-		throw new Error(
-			wire.detail ? `${wire.summary} ${wire.detail}` : wire.summary,
-		);
-	}
-}
-
-function asIpcError(error: AppErrorWire): Error {
-	// Electron carries only a message across the IPC boundary, so the structured
-	// error travels inside it and the page unwraps it back into the same value.
-	return new Error(JSON.stringify(error));
 }
 
 function toDomainProfile(

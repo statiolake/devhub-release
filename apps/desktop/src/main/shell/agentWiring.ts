@@ -34,11 +34,11 @@ import {
 } from "../agent/conversation/hostCommand.js";
 import { HostLink, HostLinkFailure } from "../agent/conversation/hostLink.js";
 import type { ProtocolAdapter } from "../agent/conversation/protocolAdapter.js";
+import { SessionNotResumable } from "../agent/conversation/failures.js";
 import { observeConversation } from "../agent/conversation/reading.js";
 import { ConversationRegistry } from "../agent/conversation/registry.js";
 import {
 	claudeHistory,
-	claudeSessionRecorder,
 	codexStructuredArgs,
 	listPastSessions,
 	previewPastSession,
@@ -68,9 +68,9 @@ import type {
 import type { AgentSessionCommand } from "../terminal/ports.js";
 import type { TmuxTerminalRuntime } from "../terminal/tmux.js";
 import type { Runtime, RuntimeId } from "../runtime/runtime.js";
-import { errorWireAt, TypedFailure, withDetail } from "../../model/wire.js";
 import { registerAgentAdapter } from "./adapters.js";
 import { portRefusal } from "./agentFailure.js";
+import { failureText } from "../../model/wire.js";
 
 export interface AgentWiringOptions {
 	/** One tmux adapter per machine, built on first use. */
@@ -238,11 +238,8 @@ export function wireAgents(options: AgentWiringOptions): AgentWiring {
 			const agent = options.model().agent(agentId)!;
 			const session = conversation.reading().transcript.session.sessionId;
 			if (session === undefined) {
-				throw new TypedFailure(
-					withDetail(
-						errorWireAt("conversation_not_resumable"),
-						`“${agent.displayName}” has no session to resume yet: its CLI names one with the first turn. A new terminal Agent from the same profile starts afresh.`,
-					),
+				throw new SessionNotResumable(
+					`“${agent.displayName}” has no session to resume yet: its CLI names one with the first turn. A new terminal Agent from the same profile starts afresh.`,
 				);
 			}
 			return session;
@@ -301,7 +298,7 @@ export function wireAgents(options: AgentWiringOptions): AgentWiring {
 			await runtime.removeTree(directory);
 		} catch (failure: unknown) {
 			options.report(
-				`DevHub could not remove the files of “${name}” at ${directory}${runtime.where}: ${failure instanceof Error ? failure.message : String(failure)}`,
+				`DevHub could not remove the files of “${name}” at ${directory}${runtime.where}: ${failureText(failure)}`,
 			);
 		}
 	};
@@ -384,16 +381,6 @@ export function wireAgents(options: AgentWiringOptions): AgentWiring {
 				// Everything else about the session — its markers, its tmux, its
 				// Stop — is the same session.
 				let command = cli;
-				// A terminal Claude writes down the session it is in, so that it
-				// can be continued in the GUI (`claudeSessionRecorder`).
-				if (presentation === "tui" && profile.kind === "claude") {
-					const directory = await stateDirectory(machine, agentId);
-					await options.machineRuntime(machine).makeDirectory(directory);
-					command = {
-						...cli,
-						args: [...cli.args, ...claudeSessionRecorder(directory)],
-					};
-				}
 				if (presentation === "gui") {
 					const runtime = options.machineRuntime(machine);
 					const directory = await stateDirectory(machine, agentId);
@@ -437,8 +424,7 @@ export function wireAgents(options: AgentWiringOptions): AgentWiring {
 					code: refusal.code,
 					...(refusal.detail === undefined
 						? {
-								detail:
-									failure instanceof Error ? failure.message : String(failure),
+								detail: failureText(failure),
 							}
 						: { detail: refusal.detail }),
 				};
@@ -682,7 +668,6 @@ export function wireAgents(options: AgentWiringOptions): AgentWiring {
 		return terminalSession(
 			runtime,
 			agent.profile,
-			await stateDirectory(machine, agentId),
 			await sessions.panePid(machine, agentId, workspace.id),
 		);
 	};
@@ -814,10 +799,7 @@ async function deliver(
 		await send(text);
 		injections.sent(agentId);
 	} catch (failure: unknown) {
-		injections.failed(
-			agentId,
-			failure instanceof Error ? failure.message : String(failure),
-		);
+		injections.failed(agentId, failureText(failure));
 	}
 }
 

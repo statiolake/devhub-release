@@ -16,12 +16,15 @@ import {
   act,
   cleanup,
   fireEvent,
+  render,
   screen,
   waitFor,
   within,
 } from "@testing-library/react";
 import { afterEach, beforeAll, describe, expect, it, vi } from "vitest";
 import { entryId, type UserEntry } from "../../model/conversation";
+import type { AppAppearance } from "../../ipc/appShell";
+import { ConversationSurface } from "./ConversationSurface";
 import { COPIED_MS } from "./CopyButton";
 import {
   draw,
@@ -44,6 +47,18 @@ import {
 
 beforeAll(installResizeObserver);
 
+/** A call's status glyph: the first in its row. */
+function mark(id: string): HTMLElement {
+  return entry(id).querySelector<HTMLElement>(".conversation-tool-mark")!;
+}
+
+/** The words at the right of a call's row, if it has any. */
+function status(id: string): HTMLElement | null {
+  return entry(id).querySelector<HTMLElement>(
+    ".conversation-tool-summary > .conversation-tool-status",
+  );
+}
+
 afterEach(() => {
   cleanup();
   vi.useRealTimers();
@@ -60,6 +75,45 @@ describe("every entry kind", () => {
     expect(entry("u1")).toHaveTextContent("fix the build");
     expect(entry("u1")).not.toHaveTextContent("Sent by a template");
     expect(entry("u2")).toHaveTextContent("Sent by a template");
+  });
+
+  it("draws a message the Agent was given that the person did not send apart from theirs, folded when long", () => {
+    const long = Array.from({ length: 12 }, (_, at) => `line ${at + 1}`).join(
+      "\n",
+    );
+    draw(
+      transcriptOf([
+        put(user("u1", "fix the build")),
+        put(user("o1", "A note from another session.", "other")),
+        put(user("o2", long, "other")),
+      ]),
+    );
+    expect(entry("u1").querySelector(".conversation-user")).not.toBeNull();
+    for (const id of ["o1", "o2"]) {
+      expect(entry(id).querySelector(".conversation-user")).toBeNull();
+      expect(entry(id).querySelector(".conversation-other")).toHaveTextContent(
+        "Message to the Agent (not from you)",
+      );
+    }
+    expect(entry("o1")).toHaveTextContent("A note from another session.");
+    expect(
+      within(entry("o1")).queryByRole("button", { name: "Show all" }),
+    ).toBeNull();
+    const text = () =>
+      entry("o2").querySelector(".conversation-other-text")!.textContent;
+    const rest = () => entry("o2").querySelector(".conversation-other-rest")!;
+    expect(text()).toContain("line 8");
+    // Past the fold, hidden rather than left out: Cmd+F still reaches it.
+    expect(rest()).toHaveTextContent("line 9");
+    expect(rest()).not.toBeVisible();
+    fireEvent.click(
+      within(entry("o2")).getByRole("button", { name: "Show all" }),
+    );
+    expect(rest()).toBeVisible();
+    expect(text()).toContain("line 12");
+    expect(
+      within(entry("o2")).getByRole("button", { name: "Show less" }),
+    ).toHaveAttribute("aria-expanded", "true");
   });
 
   it("draws an answer's Markdown: headings, lists, tables, links, inline code, no raw HTML", () => {
@@ -208,15 +262,10 @@ describe("every entry kind", () => {
         ),
         put(
           tool("t3", "Edit: src/x.ts", {
-            output: [
+            change: [
               {
-                kind: "diff",
-                files: [
-                  {
-                    path: "src/x.ts",
-                    unifiedDiff: "@@ -1 +1 @@\n-const a = 1;\n+const a = 2;",
-                  },
-                ],
+                path: "src/x.ts",
+                unifiedDiff: "@@ -1 +1 @@\n-const a = 1;\n+const a = 2;",
               },
             ],
           }),
@@ -227,11 +276,20 @@ describe("every entry kind", () => {
     const bash = entry("t1").querySelector("details.conversation-tool")!;
     expect(bash).not.toHaveAttribute("open");
     expect(bash.querySelector("summary")).toHaveTextContent("Bash: npm test");
-    expect(bash.querySelector("summary")).toHaveTextContent("Failed");
+    // The glyph says Failed; the words at the right only what it cannot.
+    expect(mark("t1")).toHaveAccessibleName("Failed");
+    expect(status("t1")).toHaveTextContent("Exit code 1");
+    expect(bash.querySelector("summary")).not.toHaveTextContent("Failed");
     expect(bash).toHaveTextContent('"command": "npm test"');
     expect(bash).toHaveTextContent("1 failed");
     expect(bash).toHaveTextContent("Exit code 1");
     expect(entry("t2")).toHaveTextContent("# Title");
+    // A plain Done or Running is the glyph alone, named for who cannot see it.
+    expect(mark("t2")).toHaveAccessibleName("Done");
+    expect(mark("t2")).toHaveAttribute("title", "Done");
+    expect(status("t2")).toBeNull();
+    expect(mark("t4")).toHaveAccessibleName("Running");
+    expect(status("t4")).toBeNull();
     const lines = entry("t3").querySelectorAll(".conversation-diff-line");
     expect([...lines].map((line) => line.getAttribute("data-line"))).toEqual([
       "hunk",
@@ -239,7 +297,9 @@ describe("every entry kind", () => {
       "add",
     ]);
     expect(entry("t3")).toHaveTextContent("src/x.ts");
-    expect(entry("t4").querySelector("summary")).toHaveTextContent("Running");
+    expect(entry("t4").querySelector("summary")).not.toHaveTextContent(
+      "Running",
+    );
   });
 
   it("draws what a call gave back part by part: stderr apart, an interruption, output saved to a file, a tool it loaded", () => {
@@ -320,7 +380,7 @@ describe("every entry kind", () => {
       ]),
     );
     const strip = entry("t1").querySelector(
-      ":scope .conversation-tool-entry > .conversation-images",
+      ":scope .conversation-tool-entry > .conversation-readable .conversation-images",
     )!;
     expect(strip).not.toBeNull();
     expect(strip.closest("details.conversation-tool")).toBeNull();
@@ -411,7 +471,7 @@ describe("every entry kind", () => {
     );
     const outside = (id: string) =>
       entry(id).querySelector(
-        ":scope .conversation-tool-entry > .conversation-checklist",
+        ":scope .conversation-tool-entry > .conversation-readable .conversation-checklist",
       );
     expect(outside("t1")).toBeNull();
     const latest = outside("t2")!;
@@ -467,9 +527,8 @@ describe("every entry kind", () => {
         ),
       ]),
     );
-    expect(
-      entry("t1").querySelector(".conversation-subagent-state"),
-    ).toHaveTextContent("Idle");
+    expect(mark("t1")).toHaveAccessibleName("Idle");
+    expect(status("t1")).toHaveTextContent("Idle");
   });
 
   it("draws the images a person's message carried under its words", () => {
@@ -532,14 +591,75 @@ describe("every entry kind", () => {
     );
     const line = entry("t1").querySelector(".conversation-tool-background")!;
     expect(line).toHaveAttribute("data-state", "completed");
-    expect(line).toHaveTextContent("In the background: Done");
-    expect(line).toHaveTextContent("npm test finished");
+    expect(line).toHaveTextContent(/^npm test finished$/);
+    // How it ended is the call's own glyph: the call stands for its task.
+    expect(mark("t1")).toHaveAccessibleName("Done");
+    expect(status("t1")).toBeNull();
     // Outside the call's fold, so it shows without opening the call.
     expect(line.closest("details")).toBeNull();
     expect(
       entry("t2").querySelector(".conversation-tool-background"),
     ).toBeNull();
     expect(document.querySelector(".conversation-notice")).toBeNull();
+  });
+
+  it("says on a call that the CLI's own permission check refused it, with its words folded", () => {
+    draw(
+      transcriptOf([
+        put(
+          tool("t1", "Bash: git push", {
+            status: "denied",
+            denial: {
+              summary: "Denied by auto mode: Modify Shared Resources",
+              detail:
+                "The classifier judged that this changes a shared resource.",
+            },
+          }),
+        ),
+        put(tool("t2", "Bash: ls")),
+      ]),
+    );
+    const line = entry("t1").querySelector(".conversation-tool-denial")!;
+    expect(line.tagName).toBe("DETAILS");
+    expect(line).not.toHaveAttribute("open");
+    expect(line.querySelector("summary")).toHaveTextContent(
+      /^Denied by auto mode: Modify Shared Resources$/,
+    );
+    expect(line).toHaveTextContent("changes a shared resource");
+    // On the call, outside its fold.
+    expect(line.closest("details.conversation-tool")).toBeNull();
+    expect(mark("t1")).toHaveAccessibleName("Denied");
+    expect(entry("t2").querySelector(".conversation-tool-denial")).toBeNull();
+  });
+
+  it("draws a call whose task still runs in the background as running, and says it is in the background", () => {
+    draw(
+      transcriptOf([
+        put(
+          tool("t1", "Bash: npm run watch", {
+            background: { state: "running", summary: undefined },
+          }),
+        ),
+        put(
+          tool("t2", "Agent: survey", {
+            spawns: {
+              label: "survey",
+              prompt: "look",
+              model: undefined,
+              state: "running",
+              takesMessages: false,
+            },
+          }),
+        ),
+      ]),
+    );
+    for (const id of ["t1", "t2"]) {
+      expect(mark(id)).toHaveAccessibleName("Running");
+      expect(status(id)).toHaveTextContent("In the background");
+    }
+    expect(
+      entry("t1").querySelector(".conversation-tool-background"),
+    ).toBeNull();
   });
 
   it("nests a subagent's entries under its call: open while it runs, closed once it is done", () => {
@@ -579,7 +699,7 @@ describe("every entry kind", () => {
     )!;
     expect(subagent.open).toBe(true);
     expect(subagent.querySelector("summary")).toHaveTextContent(
-      /Explore.*example-model.*Running/,
+      /Explore.*example-model/,
     );
     // The children are inside the subagent, not beside it at the top level.
     expect(subagent).toContainElement(entry("inner"));
@@ -777,8 +897,8 @@ describe("pending requests", () => {
                 header: "Language",
                 text: "Which language?",
                 options: [
-                  { label: "TypeScript", description: "" },
-                  { label: "Rust", description: "fast" },
+                  { label: "TypeScript", description: "", preview: undefined },
+                  { label: "Rust", description: "fast", preview: undefined },
                 ],
                 multiSelect: false,
                 allowsOther: false,
@@ -788,8 +908,8 @@ describe("pending requests", () => {
                 header: "Targets",
                 text: "Where should it run?",
                 options: [
-                  { label: "macOS", description: "" },
-                  { label: "Linux", description: "" },
+                  { label: "macOS", description: "", preview: undefined },
+                  { label: "Linux", description: "", preview: undefined },
                 ],
                 multiSelect: true,
                 allowsOther: true,
@@ -1049,5 +1169,35 @@ describe("follow-scroll", () => {
     expect(
       screen.getByRole("button", { name: /New output/ }),
     ).toBeInTheDocument();
+  });
+});
+
+describe("size", () => {
+  function sizeAt(terminalFontSize: number | undefined): string {
+    render(
+      <ConversationSurface
+        transcript={transcriptOf([put(assistant("hello", "hi"))])}
+        actions={fakeActions()}
+        appearance={
+          terminalFontSize === undefined
+            ? undefined
+            : ({ terminalFontSize } as AppAppearance)
+        }
+        hidden={false}
+        label="Agent 1"
+      />,
+    );
+    const surface = document.querySelector<HTMLElement>(
+      ".conversation-surface",
+    );
+    const size = surface?.style.getPropertyValue("--conversation-font-size");
+    cleanup();
+    return size ?? "";
+  }
+
+  it("is a step larger than the terminal's, and follows it as it zooms", () => {
+    expect(sizeAt(undefined)).toBe("15px");
+    expect(sizeAt(13)).toBe("15px");
+    expect(sizeAt(26)).toBe("30px");
   });
 });

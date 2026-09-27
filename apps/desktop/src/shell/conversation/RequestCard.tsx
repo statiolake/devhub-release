@@ -11,13 +11,16 @@
  * answer.
  *
  * From the keyboard, as in the CLIs' own dialogs: with the card focused, 1–9
- * press its choices in order, and Esc goes back to the composer.
+ * press its choices in order, and Esc goes back to the composer. What is typed
+ * into it is written under the composer's keys (`messageKeys.ts`): Return is a
+ * new line and ⌘Return answers.
  */
 
 import { useState } from "react";
 import type {
   PendingRequest,
   Question,
+  QuestionOption,
   RequestAnswer,
   RequestChoice,
 } from "../../model/conversation";
@@ -26,6 +29,8 @@ import {
   useFocusComposer,
 } from "./ConversationContext";
 import { DiffView, JsonView } from "./EntryParts";
+import { Markdown } from "./Markdown";
+import { SEND_KEY, useMessageKeys, type MessageKeys } from "./messageKeys";
 
 function Subject({ request }: { readonly request: PendingRequest }) {
   const { subject } = request;
@@ -79,13 +84,18 @@ function Choices({
 }) {
   const [writing, setWriting] = useState<RequestChoice | undefined>(undefined);
   const [text, setText] = useState("");
+  const answer = () => {
+    if (busy || writing === undefined) return;
+    send({ kind: "choice", choiceId: writing.id, text });
+  };
+  const keys = useMessageKeys(answer);
   if (writing) {
     return (
       <form
         className="conversation-request-text"
         onSubmit={(event) => {
           event.preventDefault();
-          send({ kind: "choice", choiceId: writing.id, text });
+          answer();
         }}
       >
         <textarea
@@ -93,6 +103,7 @@ function Choices({
           value={text}
           autoFocus
           onChange={(event) => setText(event.target.value)}
+          {...keys}
         />
         <div className="conversation-request-choices">
           <button
@@ -107,6 +118,7 @@ function Choices({
             type="submit"
             className="conversation-request-choice"
             data-tone={writing.tone}
+            title={`${writing.label} (${SEND_KEY})`}
             disabled={busy}
           >
             {writing.label}
@@ -146,6 +158,130 @@ function Choices({
 
 type Picked = Readonly<Record<string, readonly string[]>>;
 
+/**
+ * A preview's Markdown with each line's leading spaces kept. Markdown drops
+ * the indentation of a paragraph's lines, which would pull an ASCII mockup's
+ * columns out of line; outside a fenced block the spaces become no-break
+ * spaces, which it keeps. A fenced block keeps its lines as they are anyway.
+ */
+function keepIndentation(source: string): string {
+  let fence: string | undefined;
+  return source
+    .split("\n")
+    .map((line) => {
+      const marker = /^\s*(`{3,}|~{3,})/u.exec(line)?.[1];
+      if (marker !== undefined) {
+        if (fence === undefined) fence = marker;
+        else if (marker.startsWith(fence)) fence = undefined;
+        return line;
+      }
+      if (fence !== undefined) return line;
+      return line.replace(/^ +/u, (spaces) => "\u00a0".repeat(spaces.length));
+    })
+    .join("\n");
+}
+
+/**
+ * The preview of an option, in its monospace box: here beside the options,
+ * and in the answered call's record beside the option chosen.
+ */
+export function OptionPreview({ option }: { readonly option: QuestionOption }) {
+  return (
+    <div
+      className="conversation-question-preview"
+      role="region"
+      aria-label={`Preview: ${option.label}`}
+    >
+      {option.preview === undefined ? (
+        <p className="conversation-question-no-preview">No preview</p>
+      ) : (
+        <Markdown source={keepIndentation(option.preview)} streaming={false} />
+      )}
+    </div>
+  );
+}
+
+/**
+ * One question: its options, and — when it is single-select and any option
+ * carries a preview — beside them the preview of the option pointed at,
+ * focused, or picked (the first option's before any is), as the CLI shows it.
+ */
+function QuestionFields({
+  question,
+  picked,
+  pick,
+  other,
+  setOther,
+  keys,
+}: {
+  readonly question: Question;
+  readonly picked: readonly string[];
+  readonly pick: (label: string, on: boolean) => void;
+  readonly other: string;
+  readonly setOther: (text: string) => void;
+  readonly keys: MessageKeys<HTMLTextAreaElement>;
+}) {
+  const [pointed, setPointed] = useState<string | undefined>(undefined);
+  const [focused, setFocused] = useState<string | undefined>(undefined);
+  const previewed =
+    !question.multiSelect &&
+    question.options.some((option) => option.preview !== undefined);
+  const shownLabel =
+    pointed ?? focused ?? picked[0] ?? question.options[0]?.label;
+  const shown = question.options.find((option) => option.label === shownLabel);
+  return (
+    <fieldset className="conversation-question">
+      <legend>{question.header}</legend>
+      <p>{question.text}</p>
+      <div
+        className="conversation-question-body"
+        data-previewed={previewed || undefined}
+      >
+        <div className="conversation-question-options">
+          {question.options.map((option) => (
+            <label
+              key={option.label}
+              className="conversation-question-option"
+              data-shown={(previewed && option === shown) || undefined}
+              onMouseEnter={() => setPointed(option.label)}
+              onMouseLeave={() => setPointed(undefined)}
+            >
+              <input
+                type={question.multiSelect ? "checkbox" : "radio"}
+                name={question.id}
+                checked={picked.includes(option.label)}
+                onChange={(event) => pick(option.label, event.target.checked)}
+                onFocus={() => setFocused(option.label)}
+                onBlur={() => setFocused(undefined)}
+              />
+              <span>{option.label}</span>
+              {option.description ? (
+                <span className="conversation-question-description">
+                  {option.description}
+                </span>
+              ) : null}
+            </label>
+          ))}
+          {question.allowsOther ? (
+            <textarea
+              className="conversation-question-other"
+              aria-label={`${question.header}: other`}
+              placeholder="Other"
+              rows={1}
+              value={other}
+              onChange={(event) => setOther(event.target.value)}
+              {...keys}
+            />
+          ) : null}
+        </div>
+        {previewed && shown !== undefined ? (
+          <OptionPreview option={shown} />
+        ) : null}
+      </div>
+    </fieldset>
+  );
+}
+
 function QuestionForm({
   questions,
   busy,
@@ -168,65 +304,46 @@ function QuestionForm({
       return { ...before, [question.id]: next };
     });
   };
+  const answer = () => {
+    if (busy) return;
+    const values: Record<string, string | readonly string[]> = {};
+    for (const question of questions) {
+      const typed = other[question.id]?.trim();
+      const chosen = picked[question.id] ?? [];
+      const all = typed ? [...chosen, typed] : chosen;
+      values[question.id] = question.multiSelect ? all : (all[0] ?? "");
+    }
+    send({ kind: "answers", values });
+  };
+  // One set for every question's Other: only one of them has the keyboard.
+  const keys = useMessageKeys(answer);
   return (
     <form
       className="conversation-request-questions"
       onSubmit={(event) => {
         event.preventDefault();
-        const values: Record<string, string | readonly string[]> = {};
-        for (const question of questions) {
-          const typed = other[question.id]?.trim();
-          const chosen = picked[question.id] ?? [];
-          const all = typed ? [...chosen, typed] : chosen;
-          values[question.id] = question.multiSelect ? all : (all[0] ?? "");
-        }
-        send({ kind: "answers", values });
+        answer();
       }}
     >
       {questions.map((question) => (
-        <fieldset key={question.id} className="conversation-question">
-          <legend>{question.header}</legend>
-          <p>{question.text}</p>
-          {question.options.map((option) => (
-            <label key={option.label} className="conversation-question-option">
-              <input
-                type={question.multiSelect ? "checkbox" : "radio"}
-                name={question.id}
-                checked={(picked[question.id] ?? []).includes(option.label)}
-                onChange={(event) =>
-                  pick(question, option.label, event.target.checked)
-                }
-              />
-              <span>{option.label}</span>
-              {option.description ? (
-                <span className="conversation-question-description">
-                  {option.description}
-                </span>
-              ) : null}
-            </label>
-          ))}
-          {question.allowsOther ? (
-            <input
-              type="text"
-              className="conversation-question-other"
-              aria-label={`${question.header}: other`}
-              placeholder="Other"
-              value={other[question.id] ?? ""}
-              onChange={(event) =>
-                setOther((before) => ({
-                  ...before,
-                  [question.id]: event.target.value,
-                }))
-              }
-            />
-          ) : null}
-        </fieldset>
+        <QuestionFields
+          key={question.id}
+          question={question}
+          picked={picked[question.id] ?? []}
+          pick={(label, on) => pick(question, label, on)}
+          other={other[question.id] ?? ""}
+          setOther={(text) =>
+            setOther((before) => ({ ...before, [question.id]: text }))
+          }
+          keys={keys}
+        />
       ))}
       <div className="conversation-request-choices">
         <button
           type="submit"
           className="conversation-request-choice"
           data-tone="allow"
+          title={`Submit (${SEND_KEY})`}
           disabled={busy}
         >
           Submit

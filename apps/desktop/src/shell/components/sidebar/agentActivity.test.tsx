@@ -351,6 +351,20 @@ describe("how an Agent says it has not been read", () => {
     expect(statusGlyph()).toBe("statusWorking");
   });
 
+  /**
+   * Unread says nothing will move until you act, and an Agent with background
+   * tasks still working is still moving: one already unread wears its own
+   * background mark until it comes to rest.
+   */
+  it("leaves an Agent working in the background its own mark, unread or not", () => {
+    mountNamed("Claude 1", undefined, "background", "idle");
+    expect(statusGlyph()).toBe("statusBackground");
+    expect(document.querySelector(".agent-row .status-mark")).toHaveAttribute(
+      "aria-label",
+      "Background",
+    );
+  });
+
   it("draws the ordinary idle mark when there is nothing owed", () => {
     mountIdle(undefined);
     expect(statusGlyph()).toBe("statusIdle");

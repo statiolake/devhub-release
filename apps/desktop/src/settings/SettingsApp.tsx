@@ -57,6 +57,7 @@ import {
   type SettingsSocketPreflightWire,
 } from "../ipc/settings";
 import { isImeComposing } from "../shell/accessibility/ime";
+import { applyMonoFont } from "../shell/appearance";
 import { useAlertLifetime } from "../shell/alertLifetime";
 import { useRaiseFailure } from "../shell/model/pageModel";
 import { devhub } from "./client";
@@ -464,6 +465,15 @@ export function SettingsApp({ client }: { readonly client?: SettingsClient }) {
     setSocketDraft(next.config.runtimes.tmuxSocketName);
   }, []);
 
+  // This window's monospace text is set in the terminal's family, like every
+  // DevHub page's: the one DevHub is on, not a family half-typed in the field.
+  const monoFamily = snapshot?.config.appearance.terminalFontFamily;
+  useEffect(() => {
+    if (monoFamily !== undefined) {
+      applyMonoFont(document.documentElement, monoFamily);
+    }
+  }, [monoFamily]);
+
   /** DevHub has taken everything typed up to `count`. */
   const settle = useCallback((count: number) => {
     settledEdits.current = count;
@@ -793,8 +803,6 @@ export function SettingsApp({ client }: { readonly client?: SettingsClient }) {
   );
 }
 
-/** The safe row, and therefore the first one. */
-const KEEP_SOCKET = "devhub:keep-socket";
 const CHANGE_SOCKET = "devhub:change-socket";
 
 /**
@@ -820,12 +828,11 @@ function SocketChangeSheet({
     <Picker
       title={question.title}
       question={question.message}
+      cancelRow={{
+        label: "Keep the current socket",
+        detail: "DevHub stays on the socket it is on. Nothing is closed.",
+      }}
       items={[
-        {
-          id: KEEP_SOCKET,
-          label: "Keep the current socket",
-          detail: "DevHub stays on the socket it is on. Nothing is closed.",
-        },
         {
           id: CHANGE_SOCKET,
           label: question.confirm,
@@ -844,10 +851,7 @@ function SocketChangeSheet({
           </li>
         </ul>
       }
-      onChoose={({ id }) => {
-        if (id === CHANGE_SOCKET) onConfirm();
-        else onCancel();
-      }}
+      onChoose={onConfirm}
       onCancel={onCancel}
     />
   );

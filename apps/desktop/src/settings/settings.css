@@ -302,6 +302,8 @@ body {
 
 .sf-mono-field {
   font-family: var(--font-mono);
+  text-autospace: no-autospace;
+  text-spacing-trim: space-all;
   font-size: 12px;
 }
 
@@ -691,7 +693,9 @@ body {
 
 .keyboard-record {
   min-width: 160px;
-  font-family: ui-monospace, monospace;
+  font-family: var(--font-mono);
+  text-autospace: no-autospace;
+  text-spacing-trim: space-all;
 }
 
 /* While it is listening, so that a person can tell it from a button they have
@@ -704,7 +708,9 @@ body {
 /* The id, because it is what `settings.toml` and the diagnostics name. */
 .keyboard-id {
   margin-inline-start: auto;
-  font-family: ui-monospace, monospace;
+  font-family: var(--font-mono);
+  text-autospace: no-autospace;
+  text-spacing-trim: space-all;
   font-size: 11px;
   color: var(--text-secondary);
 }

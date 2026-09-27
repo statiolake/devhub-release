@@ -139,6 +139,14 @@ function outline(
 			case "user":
 				line = `user(${entry.origin}): ${entry.text}`;
 				break;
+			case "answer":
+				line = `answer: ${entry.answers
+					.map(
+						(each) =>
+							`${each.header}=${each.secret ? "(secret)" : [...each.chosen, ...(each.written === undefined ? [] : [`"${each.written}"`])].join("|")}`,
+					)
+					.join(", ")}`;
+				break;
 			case "assistant":
 				line = `assistant${entry.streaming ? "(streaming)" : ""}: ${entry.blocks
 					.map((block) =>
@@ -152,21 +160,21 @@ function outline(
 				break;
 			case "tool":
 				line = `tool ${entry.tool} "${entry.title}" ${entry.status}${
-					entry.output === undefined
-						? ""
-						: ` -> ${entry.output
-								.map((part) =>
-									part.kind === "diff"
-										? part.files.map((file) => file.path).join(",")
-										: JSON.stringify(
-												part.kind === "command"
-													? part.output
-													: part.kind === "text"
-														? part.text
-														: part.kind,
-											),
-								)
-								.join(" + ")}`
+					entry.change !== undefined
+						? ` -> ${entry.change.map((file) => file.path).join(",")}`
+						: entry.output === undefined
+							? ""
+							: ` -> ${entry.output
+									.map((part) =>
+										JSON.stringify(
+											part.kind === "command"
+												? part.output
+												: part.kind === "text"
+													? part.text
+													: part.kind,
+										),
+									)
+									.join(" + ")}`
 				}${entry.spawns === undefined ? "" : ` spawns ${entry.spawns.label}/${entry.spawns.state}`}`;
 				break;
 			case "notice":
@@ -229,7 +237,7 @@ describe("the handshake", () => {
 
 		harness.receive(start!);
 		expect(harness.writesSince(4)).toEqual([
-			{ id: 3, method: "model/list", params: {} },
+			{ id: 3, method: "model/list", params: { includeHidden: true } },
 		]);
 		expect(harness.transcript.state).toEqual({ phase: "ready", turn: "none" });
 		expect(conversationStatus(harness.transcript)).toBe("idle");
@@ -244,8 +252,12 @@ describe("the handshake", () => {
 		expect(session.model).toEqual({
 			current: "gpt-5.5-codex",
 			choices: [
-				{ id: "gpt-5.5-codex", label: "GPT-5.5 Codex" },
-				{ id: "gpt-5.5-mini", label: "GPT-5.5 mini" },
+				{
+					id: "gpt-5.5-codex",
+					label: "gpt-5.5-codex",
+					detail: "GPT-5.5 Codex",
+				},
+				{ id: "gpt-5.5-mini", label: "gpt-5.5-mini", detail: "GPT-5.5 mini" },
 			],
 		});
 		expect(session.effort).toEqual({
@@ -483,8 +495,10 @@ describe("a turn", () => {
     `);
 		expect(harness.transcript.requests).toEqual([]);
 		expect(harness.transcript.state).toEqual({ phase: "ready", turn: "none" });
-		// idle → working → waiting (approval) → working → … → idle
-		expect(statuses[0]).toBe("idle");
+		// working → waiting (approval) → working → … → idle. Working from the
+		// first answer on: the message is written and not taken yet, which is
+		// the turn it starts, not an Agent at its prompt.
+		expect(statuses[0]).toBe("working");
 		expect(statuses).toContain("waiting");
 		expect(statuses.at(-2)).toBe("working");
 		expect(statuses.at(-1)).toBe("idle");
@@ -776,6 +790,32 @@ describe("subagents", () => {
 		expect(harness.entry(`${CHILD}/child-say`)).toMatchObject({
 			parent: `${MAIN}/item-spawn`,
 		});
+		// A message in the subagent's thread that DevHub did not send is its
+		// parent Agent's, not the person's; one in the Agent's own thread
+		// without DevHub's id is the person's, typed at Codex's terminal.
+		const said = (threadId: string, id: string) =>
+			harness.receive({
+				method: "item/completed",
+				params: {
+					threadId,
+					turnId: "turn-x",
+					completedAtMs: 0,
+					item: {
+						type: "userMessage",
+						id,
+						clientId: null,
+						content: [{ type: "text", text: "and lib/", text_elements: [] }],
+					},
+				},
+			});
+		said(CHILD, "child-told");
+		said(MAIN, "main-told");
+		expect(harness.entry(`${CHILD}/child-told`)).toMatchObject({
+			origin: "other",
+		});
+		expect(harness.entry(`${MAIN}/main-told`)).toMatchObject({
+			origin: "person",
+		});
 	});
 
 	it("says a subagent is done when its thread's turn ends, with no activity item to say so, and running again when it starts another", () => {
@@ -814,6 +854,151 @@ describe("subagents", () => {
 			),
 		);
 		expect(state()).toBe("failed");
+	});
+
+	it("lists a subagent while its thread runs, as working in the background, and lets it go when that ends", () => {
+		const harness = ready();
+		harness.command({
+			kind: "send",
+			text: "delegate",
+			images: [],
+			origin: "person",
+		});
+		const lines = fixture("subagent.handwritten.ndjson").filter(
+			(line) => !line.includes('"subAgentActivity"'),
+		);
+		const childEnd = lines.findIndex(
+			(line) =>
+				line.includes('"turn/completed"') && line.includes("child-turn-1"),
+		);
+		for (const line of lines.slice(0, childEnd)) harness.receive(line);
+		expect(harness.transcript.backgroundTasks).toEqual([
+			{
+				id: `${MAIN}/item-spawn`,
+				kind: "subagent",
+				title: expect.any(String),
+				call: entryId(`${MAIN}/item-spawn`),
+				// The spawn call's own start, as app-server's item/started said it.
+				startedAt: 1_790_000_000_000,
+				stoppable: true,
+			},
+		]);
+		harness.receive(lines[childEnd]!);
+		expect(harness.transcript.backgroundTasks).toEqual([]);
+	});
+
+	describe("stopped from the background tasks", () => {
+		const CHILD = "00000000-0000-7000-8000-00000000000b";
+		const SPAWN = `${MAIN}/item-spawn`;
+
+		function delegated(): { harness: Harness; lines: string[] } {
+			const harness = ready();
+			harness.command({
+				kind: "send",
+				text: "delegate",
+				images: [],
+				origin: "person",
+			});
+			const lines = fixture("subagent.handwritten.ndjson").filter(
+				(line) => !line.includes('"subAgentActivity"'),
+			);
+			return { harness, lines };
+		}
+
+		function upTo(lines: readonly string[], found: (line: string) => boolean) {
+			const index = lines.findIndex(found);
+			if (index < 0) throw new Error("the fixture has no such line");
+			return index;
+		}
+
+		const childStart = (line: string) =>
+			line.includes('"turn/started"') && line.includes("child-turn-1");
+
+		it("cannot be stopped until app-server has said which turn it runs", () => {
+			const { harness, lines } = delegated();
+			for (const line of lines.slice(0, upTo(lines, childStart)))
+				harness.receive(line);
+			expect(harness.transcript.backgroundTasks).toEqual([
+				expect.objectContaining({
+					id: SPAWN,
+					stoppable: {
+						reason:
+							"Codex has not yet said which turn this subagent is running, so there is nothing to interrupt.",
+					},
+				}),
+			]);
+			expect(() =>
+				harness.adapter.encode({ kind: "stop-task", task: SPAWN }),
+			).toThrow(/cannot be stopped from DevHub/);
+		});
+
+		it("interrupts the turn its thread runs, and leaves the list only when that turn ends", () => {
+			const { harness, lines } = delegated();
+			for (const line of lines.slice(0, upTo(lines, childStart) + 1))
+				harness.receive(line);
+			expect(harness.transcript.backgroundTasks[0]!.stoppable).toBe(true);
+			const from = harness.written.length;
+			harness.command({ kind: "stop-task", task: SPAWN });
+			const [written] = harness.writesSince(from) as [
+				{ id: number; method: string; params: unknown },
+			];
+			expect(written.method).toBe("turn/interrupt");
+			expect(written.params).toEqual({
+				threadId: CHILD,
+				turnId: "child-turn-1",
+			});
+			harness.receive({ id: written.id, result: {} });
+			// Not gone on DevHub's say-so: the turn has not ended yet.
+			expect(harness.transcript.backgroundTasks.map((task) => task.id)).toEqual(
+				[SPAWN],
+			);
+			harness.receive({
+				method: "turn/completed",
+				params: {
+					threadId: CHILD,
+					turn: {
+						id: "child-turn-1",
+						items: [],
+						itemsView: "notLoaded",
+						status: "interrupted",
+						error: null,
+						startedAt: 1790000000,
+						completedAt: 1790000002,
+						durationMs: 500,
+					},
+				},
+			});
+			expect(harness.transcript.backgroundTasks).toEqual([]);
+		});
+
+		it("says so when app-server refuses, and the subagent stays listed", () => {
+			const { harness, lines } = delegated();
+			for (const line of lines.slice(0, upTo(lines, childStart) + 1))
+				harness.receive(line);
+			const from = harness.written.length;
+			harness.command({ kind: "stop-task", task: SPAWN });
+			const [written] = harness.writesSince(from) as [{ id: number }];
+			harness.receive({
+				id: written.id,
+				error: { code: -32600, message: "no such turn" },
+			});
+			const notice = harness.transcript.entries.at(-1)!;
+			expect(notice).toMatchObject({
+				kind: "notice",
+				level: "error",
+				text: expect.stringMatching(/did not stop the subagent: no such turn$/),
+			});
+			expect(harness.transcript.backgroundTasks.map((task) => task.id)).toEqual(
+				[SPAWN],
+			);
+		});
+
+		it("refuses a task that is not running", () => {
+			const { harness } = delegated();
+			expect(() =>
+				harness.adapter.encode({ kind: "stop-task", task: "nothing" }),
+			).toThrow(/nothing is not a background task running now/);
+		});
 	});
 
 	it("takes the person's messages when app-server says its thread does, steered into its turn or starting one", () => {
@@ -998,6 +1183,76 @@ describe("requests that are not approvals", () => {
 		});
 	});
 
+	/** requestUserInput with a question of each kind: options with Other, and a secret. */
+	const ASKING = {
+		id: 8,
+		method: "item/tool/requestUserInput",
+		params: {
+			threadId: MAIN,
+			turnId: "turn-1",
+			itemId: "ask",
+			isBlocking: true,
+			autoResolutionMs: null,
+			questions: [
+				{
+					id: "lang",
+					header: "Language",
+					question: "Which language?",
+					isOther: true,
+					isSecret: false,
+					options: [
+						{ label: "TypeScript", description: "" },
+						{ label: "Rust", description: "" },
+					],
+				},
+				{
+					id: "token",
+					header: "Token",
+					question: "Your token?",
+					isOther: true,
+					isSecret: true,
+					options: null,
+				},
+			],
+		},
+	};
+
+	it("draws the person's answer as their message once DevHub has written it", () => {
+		const harness = ready();
+		harness.receive(ASKING);
+		expect(harness.transcript.entries).toEqual([]);
+		harness.command({
+			kind: "answer",
+			request: harness.transcript.requests[0]!.id,
+			answer: {
+				kind: "answers",
+				values: { lang: "Zig", token: "not-a-real-token" },
+			},
+		});
+		expect(outline(harness.transcript)).toEqual([
+			'answer: Language="Zig", Token=(secret)',
+		]);
+	});
+
+	it("draws the same answer from a replay of what DevHub wrote", () => {
+		const live = ready();
+		live.receive(ASKING);
+		live.command({
+			kind: "answer",
+			request: live.transcript.requests[0]!.id,
+			answer: { kind: "answers", values: { lang: "Rust", token: "x" } },
+		});
+		const replayed = ready();
+		replayed.receive(ASKING);
+		// A replay feeds `in.log` back to `sent`, as it was written.
+		for (const event of replayed.adapter.sent(live.written.at(-1)!).events)
+			replayed.transcript = applyEvent(replayed.transcript, event);
+		expect(replayed.transcript.entries).toEqual(live.transcript.entries);
+		expect(outline(replayed.transcript)).toEqual([
+			"answer: Language=Rust, Token=(secret)",
+		]);
+	});
+
 	it("grants the permissions asked for, for a turn or the session, or grants none", () => {
 		const harness = ready();
 		harness.receive({
@@ -1077,11 +1332,12 @@ describe("requests that are not approvals", () => {
 });
 
 describe("what DevHub does not know", () => {
-	it("shows an unknown notification and goes on", () => {
+	it("shows an unknown notification as a quiet report, once per method, and goes on", () => {
 		const harness = ready();
 		harness.receive({ method: "thread/sparkles", params: { threadId: MAIN } });
+		harness.receive({ method: "thread/sparkles", params: { threadId: MAIN } });
 		expect(outline(harness.transcript)).toEqual([
-			"notice(warning): codex 0.156.1 sent `thread/sparkles`, which DevHub does not know.",
+			"notice(info): codex 0.156.1 reported `thread/sparkles`",
 		]);
 		expect(harness.transcript.entries[0]).toMatchObject({
 			raw: { method: "thread/sparkles" },
@@ -1824,5 +2080,152 @@ describe("images the person sends", () => {
 				origin: "person",
 			},
 		]);
+	});
+});
+
+describe("the thread's model, against the models model/list names", () => {
+	function model(name: string, hidden: boolean, efforts: readonly string[]) {
+		return {
+			id: name,
+			model: name,
+			upgrade: null,
+			upgradeInfo: null,
+			availabilityNux: null,
+			displayName: `${name} (label)`,
+			description: "",
+			modelSpecialty: null,
+			hidden,
+			supportedReasoningEfforts: efforts.map((reasoningEffort) => ({
+				reasoningEffort,
+				description: reasoningEffort,
+			})),
+			defaultReasoningEffort: efforts[0],
+			inputModalities: ["text"],
+			supportsPersonality: false,
+			multiAgentVersion: null,
+			additionalSpeedTiers: [],
+			serviceTiers: [],
+			defaultServiceTier: null,
+			availableAccessPrograms: null,
+			isDefault: false,
+		};
+	}
+	const SHOWN = model("shown-model", false, ["low", "high"]);
+	const HIDDEN = model("older-model", true, ["medium", "xhigh"]);
+
+	/** A resumed thread on `thread`, its handshake answered up to `model/list`. */
+	function resumedOn(thread: string): Harness {
+		const harness = new Harness({ ...OPTIONS, resumeThreadId: MAIN });
+		harness.start();
+		const [initialize, account, start] = fixture(
+			"handshake.handwritten.ndjson",
+		);
+		harness.receive(initialize!);
+		harness.receive(account!);
+		const opened = JSON.parse(start!) as {
+			result: { model: string; reasoningEffort: string | null };
+		};
+		opened.result.model = thread;
+		opened.result.reasoningEffort = null;
+		harness.receive(opened);
+		return harness;
+	}
+
+	it("lists hidden models too, and offers the thread's own hidden model with its efforts", () => {
+		const harness = resumedOn("older-model");
+		expect(harness.lastWrite()).toEqual({
+			id: 3,
+			method: "model/list",
+			params: { includeHidden: true },
+		});
+		harness.receive({
+			id: 3,
+			result: { data: [SHOWN, HIDDEN], nextCursor: null },
+		});
+		const { session } = harness.transcript;
+		expect(session.model).toEqual({
+			current: "older-model",
+			choices: [
+				{
+					id: "shown-model",
+					label: "shown-model",
+					detail: "shown-model (label)",
+				},
+				{
+					id: "older-model",
+					label: "older-model",
+					detail: "older-model (label)",
+				},
+			],
+		});
+		expect(session.effort).toEqual({
+			current: "medium",
+			choices: [
+				{ id: "medium", label: "medium" },
+				{ id: "xhigh", label: "xhigh" },
+			],
+		});
+	});
+
+	it("offers no hidden model the thread is not on", () => {
+		const harness = resumedOn("shown-model");
+		harness.receive({
+			id: 3,
+			result: { data: [SHOWN, HIDDEN], nextCursor: null },
+		});
+		expect(harness.transcript.session.model.choices).toEqual([
+			{
+				id: "shown-model",
+				label: "shown-model",
+				detail: "shown-model (label)",
+			},
+		]);
+	});
+
+	it("reads every page of the list before it names the thread's model", () => {
+		const harness = resumedOn("older-model");
+		harness.receive({ id: 3, result: { data: [SHOWN], nextCursor: "page-2" } });
+		expect(harness.lastWrite()).toEqual({
+			id: 4,
+			method: "model/list",
+			params: { includeHidden: true, cursor: "page-2" },
+		});
+		expect(harness.transcript.session.effort.unchangeable).toBeUndefined();
+		harness.receive({ id: 4, result: { data: [HIDDEN], nextCursor: null } });
+		const { session } = harness.transcript;
+		expect(session.model.current).toBe("older-model");
+		expect(session.effort.choices.map((choice) => choice.id)).toEqual([
+			"medium",
+			"xhigh",
+		]);
+	});
+
+	it("is a choice of its own when the list does not name it, and says why its effort can't be changed", () => {
+		const harness = resumedOn("retired-model");
+		harness.receive({
+			id: 3,
+			result: { data: [SHOWN, HIDDEN], nextCursor: null },
+		});
+		const { session } = harness.transcript;
+		expect(session.model.current).toBe("retired-model");
+		expect(session.model.choices[0]).toEqual({
+			id: "retired-model",
+			label: "retired-model",
+		});
+		expect(session.effort.choices).toEqual([]);
+		expect(session.effort.unchangeable).toContain("retired-model");
+	});
+
+	it("says why neither the model nor the effort can be changed when the list failed", () => {
+		const harness = resumedOn("shown-model");
+		harness.receive({
+			id: 3,
+			error: { code: -32603, message: "catalog unavailable" },
+		});
+		const { session } = harness.transcript;
+		expect(session.model.current).toBe("shown-model");
+		expect(session.model.choices).toEqual([]);
+		expect(session.model.unchangeable).toContain("catalog unavailable");
+		expect(session.effort.unchangeable).toContain("catalog unavailable");
 	});
 });

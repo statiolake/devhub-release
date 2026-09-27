@@ -13,6 +13,7 @@
 import { spawn } from "node:child_process";
 import { activityCounters, COUNTER } from "../diagnostics/counters.js";
 import type { IssueReference } from "../../model/github.js";
+import { errorWireAt, NamedFailure, withDetail } from "../../model/wire.js";
 
 /**
  * A workspace's checked-out branch, as GitHub names the things it is about.
@@ -82,10 +83,14 @@ export interface PullRequestStatus {
 	readonly state: "open" | "draft" | "closed" | "merged";
 }
 
-/** A failure with words: shown as itself, and never carrying the token. */
-export class GitHubUnavailable extends Error {
-	constructor(summary: string) {
-		super(summary);
+/**
+ * A failure with words, never carrying the token: GitHub's own, or DevHub's
+ * about what GitHub answered. Drawn under its own title with those words as
+ * the detail, and read as that title and those words wherever it is text.
+ */
+export class GitHubUnavailable extends NamedFailure {
+	constructor(reason: string) {
+		super(withDetail(errorWireAt("github_unavailable"), reason));
 		this.name = "GitHubUnavailable";
 	}
 }

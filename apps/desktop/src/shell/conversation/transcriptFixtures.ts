@@ -8,6 +8,10 @@
  */
 
 import {
+  type Denial,
+  type AskedQuestion,
+  type FileDiff,
+  type UserOrigin,
   applyEvents,
   EMPTY_TRANSCRIPT,
   entryId,
@@ -44,7 +48,7 @@ export function put(entry: TranscriptEntry): ConversationEvent {
 export function user(
   id: string,
   text: string,
-  origin: "person" | "injection" = "person",
+  origin: UserOrigin = "person",
   parent: string | null = null,
 ): TranscriptEntry {
   return {
@@ -91,6 +95,9 @@ export function tool(
     parent = null,
     outsideSandbox = false,
     plan,
+    denial,
+    change,
+    asked,
   }: {
     name?: string;
     input?: JsonValue;
@@ -101,6 +108,9 @@ export function tool(
     parent?: string | null;
     outsideSandbox?: boolean;
     plan?: readonly PlanStep[];
+    denial?: Denial;
+    change?: readonly FileDiff[];
+    asked?: readonly AskedQuestion[];
   } = {},
 ): TranscriptEntry {
   return {
@@ -116,6 +126,9 @@ export function tool(
     background,
     outsideSandbox,
     plan,
+    denial,
+    change,
+    asked,
   };
 }
 

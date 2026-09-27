@@ -28,8 +28,9 @@
  * A known message of the wrong shape, or one that contradicts what the adapter
  * was told before (a reply to a request DevHub never made, a delta for a
  * message that never started), throws the shared `ProtocolMismatch`, and the
- * adapter is spent. A method DevHub does not know is a `notice` and the
- * conversation goes on; a request DevHub does not know is also answered with
+ * adapter is spent. A notification DevHub does not know is an information
+ * `notice` (once per method) and the conversation goes on; an item DevHub
+ * does not know is a warning, since it is part of the conversation not drawn; a request DevHub does not know is also answered with
  * a JSON-RPC error, because leaving it unanswered would stall the turn with
  * nothing on screen saying why. A signed-out account or a refused handshake
  * is not a mismatch: it is `state: broken` with its own code, and the adapter
@@ -43,22 +44,27 @@
 import {
 	EMPTY_SESSION,
 	EMPTY_TRANSCRIPT,
+	answerTo,
 	applyEvent,
 	rewindTargets,
 	entryId,
+	sameRunningTasks,
 	requestId,
+	type AnswerEntry,
 	type AssistantBlock,
 	type ConversationEvent,
 	type ConversationState,
 	type EntryId,
 	type JsonValue,
 	type PendingRequest,
+	type Question,
 	type RequestAnswer,
 	type RequestChoice,
 	type RequestId,
 	type SessionFacts,
 	type SendingMessage,
 	type SubagentInfo,
+	type RunningTask,
 	type ToolEntry,
 	type ImageRef,
 	type ToolOutput,
@@ -71,6 +77,7 @@ import {
 } from "../../../../model/conversation.js";
 import {
 	ProtocolMismatch,
+	requireStoppable,
 	type AdapterStep,
 	type ConversationCommand,
 	type ProtocolAdapter,
@@ -237,6 +244,9 @@ const CLIENT_METHODS: readonly ClientMethod[] = [
 	"turn/interrupt",
 ];
 
+const SUBAGENT_TURN_UNKNOWN =
+	"Codex has not yet said which turn this subagent is running, so there is nothing to interrupt.";
+
 /** JSON-RPC's own "method not found". */
 const METHOD_NOT_FOUND = -32601;
 
@@ -246,7 +256,23 @@ const USER_MESSAGE_ID = /^devhub-(person|injection)-(\d+)$/;
 interface OpenRequest {
 	readonly rpcId: RpcId;
 	readonly respond: (answer: RequestAnswer) => JsonValue;
+	/** For questions: the person's answer, as the reply DevHub wrote says it. */
+	readonly answered: ((result: JsonValue) => AnswerEntry) | undefined;
 }
+
+/** How a request of questions is answered, and how its answer reads back. */
+interface QuestionReply {
+	readonly build: (
+		values: Extract<RequestAnswer, { kind: "answers" }>["values"],
+	) => JsonValue;
+	readonly answered: (result: JsonValue) => AnswerEntry;
+}
+
+/**
+ * `model/list` leaves out the models hidden from the default picker unless
+ * asked (`ModelListParams.includeHidden`), and a thread can be on one.
+ */
+const LIST_EVERY_MODEL = { includeHidden: true } as const;
 
 interface Chosen {
 	model: string | undefined;
@@ -311,6 +337,8 @@ export class CodexAdapter implements ProtocolAdapter {
 	private readonly reverts = new Map<string, string>();
 	/** `thread/resume` requests made once a thread was open (`/resume`), by id. */
 	private readonly switches = new Set<string>();
+	/** `turn/interrupt` requests DevHub made, by id: the thread each interrupts. */
+	private readonly interrupts = new Map<string, string>();
 	private readonly chosen: Chosen = {
 		model: undefined,
 		effort: undefined,
@@ -325,10 +353,26 @@ export class CodexAdapter implements ProtocolAdapter {
 	private readonly turnMessages = new Map<string, EntryId>();
 	private runningTurn: string | undefined;
 	private defaults: ThreadDefaults | undefined;
-	private models: readonly ModelChoice[] = [];
+	/**
+	 * What `model/list` said: the pages so far while it is still listing,
+	 * every model once the last page is in, or why it could not list them.
+	 * Hidden models are listed too, since a thread may be on one (a resumed
+	 * thread keeps the model it was on); the picker offers them only then.
+	 */
+	private listing:
+		| {
+				readonly state: "listing" | "listed";
+				readonly models: readonly ModelChoice[];
+		  }
+		| { readonly state: "failed"; readonly why: string } = {
+		state: "listing",
+		models: [],
+	};
 	private readonly open = new Map<RequestId, OpenRequest>();
 	/** Child thread → the tool entry that started it. */
 	private readonly threadParents = new Map<string, EntryId>();
+	/** When each item started, by app-server's clock, as `item/started` said. */
+	private readonly itemTimes = new Map<EntryId, number>();
 	private readonly threadLabels = new Map<string, string>();
 	/** Child threads app-server says the person may start and steer turns of. */
 	private readonly directInput = new Set<string>();
@@ -341,6 +385,8 @@ export class CodexAdapter implements ProtocolAdapter {
 	private readonly commandOutput = new Map<EntryId, string>();
 	private readonly fileChanges = new Map<EntryId, readonly FileChange[]>();
 	private noticeCount = 0;
+	/** The notification methods DevHub does not know that were already reported. */
+	private readonly reported = new Set<string>();
 	private total: Tokens | undefined;
 	private totalAtTurnStart: Tokens | undefined;
 	private usage: Usage | undefined;
@@ -387,6 +433,8 @@ export class CodexAdapter implements ProtocolAdapter {
 					return this.instruct(command.subagent, command.text);
 				case "interrupt":
 					return this.interrupt();
+				case "stop-task":
+					return this.stopSubagent(command.task);
 				case "answer":
 					return this.answer(command.request, command.answer);
 			}
@@ -472,6 +520,7 @@ export class CodexAdapter implements ProtocolAdapter {
 	received(line: string): AdapterStep {
 		return this.step(() => {
 			if (!this.broken) this.dispatch(line);
+			this.reportBackground();
 		});
 	}
 
@@ -600,6 +649,19 @@ export class CodexAdapter implements ProtocolAdapter {
 					`DevHub sent Codex a line with neither method nor id: ${line}`,
 				);
 			this.responded.add(rpcKey(message.id));
+			for (const request of this.open.values()) {
+				if (
+					request.answered !== undefined &&
+					rpcKey(request.rpcId) === rpcKey(message.id)
+				) {
+					this.emit({
+						type: "entry",
+						entry: request.answered(
+							(message as { readonly result?: JsonValue }).result ?? null,
+						),
+					});
+				}
+			}
 			return;
 		}
 		const threadOpen =
@@ -646,6 +708,10 @@ export class CodexAdapter implements ProtocolAdapter {
 				this.emitSending();
 			}
 		}
+		if (method === "turn/interrupt") {
+			const params = message.params as TurnInterruptParams;
+			this.interrupts.set(rpcKey(message.id), params.threadId);
+		}
 		if (method === "thread/revert") {
 			const params = message.params as ThreadRevertParams;
 			this.reverts.set(rpcKey(message.id), params.beforeTurnId);
@@ -685,10 +751,15 @@ export class CodexAdapter implements ProtocolAdapter {
 				const route = Object.hasOwn(this.notifications, message.method)
 					? this.notifications[message.method as NotificationMethod]
 					: undefined;
+				// A notification is Codex's word about the conversation, whose
+				// content arrives as items; one DevHub does not know is said quietly,
+				// once per method, so a new one Codex sends often is not a flood.
 				if (route === undefined) {
+					if (this.reported.has(message.method)) return;
+					this.reported.add(message.method);
 					return this.notice(
-						"warning",
-						`${this.codexName} sent \`${message.method}\`, which DevHub does not know.`,
+						"info",
+						`${this.codexName} reported \`${message.method}\``,
 						JSON.parse(line) as JsonValue,
 					);
 				}
@@ -756,15 +827,29 @@ export class CodexAdapter implements ProtocolAdapter {
 				return this.onThreadOpened(opened);
 			}
 			case "model/list": {
-				this.models = modelListResponse(this.reader, result);
+				const page = modelListResponse(this.reader, result);
+				const models = [
+					...(this.listing.state === "failed" ? [] : this.listing.models),
+					...page.models,
+				];
+				if (page.next !== null) {
+					this.listing = { state: "listing", models };
+					return this.call("model/list", {
+						...LIST_EVERY_MODEL,
+						cursor: page.next,
+					} satisfies ModelListParams);
+				}
+				this.listing = { state: "listed", models };
 				return this.publishSession();
 			}
 			case "thread/revert":
 				threadRevertResponse(this.reader, result);
 				return this.onReverted(id);
+			case "turn/interrupt":
+				this.interrupts.delete(rpcKey(id));
+				return anyObjectResponse(this.reader, result);
 			case "turn/start":
 			case "turn/steer":
-			case "turn/interrupt":
 				// What these say again arrives as `turn/started` and the items.
 				return anyObjectResponse(this.reader, result);
 		}
@@ -807,6 +892,8 @@ export class CodexAdapter implements ProtocolAdapter {
 				);
 				return this.openThread();
 			case "model/list":
+				this.listing = { state: "failed", why: message };
+				this.publishSession();
 				return this.notice(
 					"warning",
 					`${this.codexName} could not list its models: ${message}. The model can't be changed here.`,
@@ -836,12 +923,17 @@ export class CodexAdapter implements ProtocolAdapter {
 					`${this.codexName} did not take the message: ${message}`,
 					raw,
 				);
-			case "turn/interrupt":
+			case "turn/interrupt": {
+				const thread = this.interrupts.get(rpcKey(id!));
+				this.interrupts.delete(rpcKey(id!));
 				return this.notice(
 					"error",
-					`${this.codexName} did not interrupt the turn: ${message}`,
+					thread === this.mainThread
+						? `${this.codexName} did not interrupt the turn: ${message}`
+						: `${this.codexName} did not stop the subagent: ${message}`,
 					raw,
 				);
+			}
 		}
 	}
 
@@ -879,7 +971,7 @@ export class CodexAdapter implements ProtocolAdapter {
 			phase: "ready",
 			turn: this.runningTurn === undefined ? "none" : "running",
 		});
-		this.callOnce("model/list", {} satisfies ModelListParams);
+		this.callOnce("model/list", LIST_EVERY_MODEL satisfies ModelListParams);
 	}
 
 	/**
@@ -889,6 +981,7 @@ export class CodexAdapter implements ProtocolAdapter {
 	 * expected.
 	 */
 	private leaveThread(opened: ThreadOpened): void {
+		this.reportBackground(() => false);
 		this.emit({ type: "session-switched", session: opened.thread.id });
 		this.sending.clear();
 		this.emitSending();
@@ -903,6 +996,39 @@ export class CodexAdapter implements ProtocolAdapter {
 		this.total = undefined;
 		this.totalAtTurnStart = undefined;
 		this.usage = undefined;
+	}
+
+	/**
+	 * What works in the background, as the transcript has it, after each line:
+	 * every subagent running. Codex starts each on a thread of its own that
+	 * runs beside the turn that started it, and tells of no other background
+	 * task — a command it keeps running after its call has returned reports no
+	 * end, so it cannot be listed honestly. `keep` leaves out calls about to be
+	 * taken back.
+	 */
+	private reportBackground(
+		keep: (entry: TranscriptEntry) => boolean = () => true,
+	): void {
+		const tasks: RunningTask[] = this.current.entries.flatMap((entry) =>
+			entry.kind === "tool" && entry.spawns?.state === "running" && keep(entry)
+				? [
+						{
+							id: entry.id,
+							kind: "subagent",
+							title: entry.spawns.label,
+							call: entry.id,
+							startedAt: this.itemTimes.get(entry.id),
+							// Stopped by interrupting its threads' turns, once one is known.
+							stoppable:
+								this.runningThreadsOf(entry.id).length > 0
+									? true
+									: { reason: SUBAGENT_TURN_UNKNOWN },
+						},
+					]
+				: [],
+		);
+		if (sameRunningTasks(tasks, this.current.backgroundTasks)) return;
+		this.emit({ type: "background-tasks", tasks });
 	}
 
 	/** A turn `thread/resume` hands back whole: its items as completed, then its end. */
@@ -930,7 +1056,21 @@ export class CodexAdapter implements ProtocolAdapter {
 	/** The session as DevHub knows it now, the choices not yet sent included. */
 	private sessionFacts(): SessionFacts {
 		const model = this.chosen.model ?? this.defaults?.model;
-		const listed = this.models.find((candidate) => candidate.id === model);
+		const { listing } = this;
+		const models = listing.state === "listed" ? listing.models : [];
+		const listed = models.find((candidate) => candidate.model === model);
+		// A model the whole list does not name is still the thread's: a choice
+		// of its own, with no efforts DevHub could offer for it.
+		const own =
+			listing.state === "listed" && model !== undefined && listed === undefined
+				? model
+				: undefined;
+		const unchangeable =
+			listing.state === "failed"
+				? `${this.codexName} could not list its models: ${listing.why}`
+				: own === undefined
+					? undefined
+					: `${this.codexName}'s model list does not name ${own}, so its reasoning efforts are not known here`;
 		const efforts = listed?.efforts ?? [];
 		return {
 			...EMPTY_SESSION,
@@ -940,12 +1080,19 @@ export class CodexAdapter implements ProtocolAdapter {
 			canRewind: this.historyMode === "paginated",
 			model: {
 				current: model,
-				choices: this.models
-					.filter((candidate) => !candidate.hidden)
-					.map((candidate) => ({
-						id: candidate.id,
-						label: candidate.displayName,
-					})),
+				choices: [
+					...(own === undefined ? [] : [{ id: own, label: own }]),
+					...models
+						.filter((candidate) => !candidate.hidden || candidate === listed)
+						// Read by the name the thread reports, in the list and as the
+						// current value alike; Codex's display name goes beside it.
+						.map((candidate) => ({
+							id: candidate.model,
+							label: candidate.model,
+							detail: candidate.displayName,
+						})),
+				],
+				...(listing.state === "failed" ? { unchangeable } : {}),
 			},
 			effort: {
 				// What the next turn runs at: the effort chosen here, else the
@@ -959,6 +1106,7 @@ export class CodexAdapter implements ProtocolAdapter {
 						: undefined) ??
 					listed?.defaultEffort,
 				choices: efforts.map((effort) => ({ id: effort, label: effort })),
+				...(unchangeable === undefined ? {} : { unchangeable }),
 			},
 			mode: {
 				current: this.chosen.mode ?? this.defaults?.mode,
@@ -1126,7 +1274,12 @@ export class CodexAdapter implements ProtocolAdapter {
 		params: unknown,
 		phase: "started" | "completed",
 	): void {
-		const { threadId, turnId, item } = itemNotification(this.reader, params);
+		const { threadId, turnId, item, startedAtMs } = itemNotification(
+			this.reader,
+			params,
+		);
+		if (phase === "started" && startedAtMs !== null)
+			this.itemTimes.set(this.idOf(threadId, item.id), startedAtMs);
 		this.onItem(threadId, turnId, item, phase);
 	}
 
@@ -1143,6 +1296,8 @@ export class CodexAdapter implements ProtocolAdapter {
 		const gone = this.current.entries.slice(
 			this.current.entries.findIndex((entry) => entry.id === from),
 		);
+		// A subagent started in what goes is no longer the conversation's to show.
+		this.reportBackground((entry) => !gone.includes(entry));
 		this.emit({ type: "rewound", from });
 		for (const [turnId, message] of [...this.turnMessages]) {
 			if (gone.some((entry) => entry.id === message))
@@ -1190,7 +1345,18 @@ export class CodexAdapter implements ProtocolAdapter {
 						images: item.content.flatMap((input) =>
 							input.type === "image" ? [input.image] : [],
 						),
-						origin: match?.[1] === "injection" ? "injection" : "person",
+						// DevHub's own id says whom it sent the message for. Without
+						// one, a subagent's message is its parent Agent's, not the
+						// person's; the Agent's own is the person's, typed at
+						// Codex's terminal in a thread read back.
+						origin:
+							match !== null
+								? match[1] === "injection"
+									? "injection"
+									: "person"
+								: threadId === this.mainThread
+									? "person"
+									: "other",
 						rewindable:
 							threadId === this.mainThread &&
 							this.turnMessages.get(turnId) === id,
@@ -1432,6 +1598,7 @@ export class CodexAdapter implements ProtocolAdapter {
 		status: ToolStatus,
 		output: ToolEntry["output"],
 		spawns: SubagentInfo | undefined = undefined,
+		change: ToolEntry["change"] = undefined,
 	): ToolEntry {
 		return {
 			kind: "tool",
@@ -1449,6 +1616,10 @@ export class CodexAdapter implements ProtocolAdapter {
 			outsideSandbox: false,
 			// Codex's plan is an item of its own (`turn/plan/updated`).
 			plan: undefined,
+			denial: undefined,
+			change,
+			// Codex's questions are a request of their own, not a call's.
+			asked: undefined,
 		};
 	}
 
@@ -1474,15 +1645,12 @@ export class CodexAdapter implements ProtocolAdapter {
 				})),
 			},
 			status,
-			[
-				{
-					kind: "diff",
-					files: changes.map((change) => ({
-						path: change.path,
-						unifiedDiff: change.diff,
-					})),
-				},
-			],
+			undefined,
+			undefined,
+			changes.map((change) => ({
+				path: change.path,
+				unifiedDiff: change.diff,
+			})),
 		);
 	}
 
@@ -1736,11 +1904,7 @@ export class CodexAdapter implements ProtocolAdapter {
 		itemId: string | undefined,
 		subject: PendingRequest["subject"],
 		choices: readonly (RequestChoice & { readonly result?: JsonValue })[],
-		answers:
-			| ((
-					values: Extract<RequestAnswer, { kind: "answers" }>["values"],
-			  ) => JsonValue)
-			| undefined,
+		answers: QuestionReply | undefined,
 	): void {
 		const id = requestId(`codex/${rpcKey(rpcId)}`);
 		const about =
@@ -1756,7 +1920,7 @@ export class CodexAdapter implements ProtocolAdapter {
 				if (answer.kind === "answers") {
 					if (answers === undefined)
 						throw new Error(`request ${id} takes a choice, not answers`);
-					return answers(answer.values);
+					return answers.build(answer.values);
 				}
 				const result = byChoice.get(answer.choiceId);
 				if (result === undefined)
@@ -1767,6 +1931,7 @@ export class CodexAdapter implements ProtocolAdapter {
 					);
 				return result;
 			},
+			answered: answers?.answered,
 		});
 		this.emit({
 			type: "request-opened",
@@ -1987,33 +2152,57 @@ export class CodexAdapter implements ProtocolAdapter {
 
 	private onUserInput(rpcId: RpcId, params: unknown): void {
 		const request = userInputRequest(this.reader, params);
+		const questions = request.questions.map(
+			(question): Question => ({
+				id: question.id,
+				header: question.header,
+				text: question.question,
+				options: question.options.map((option) => ({
+					...option,
+					preview: undefined,
+				})),
+				multiSelect: false,
+				allowsOther: question.isOther,
+			}),
+		);
+		const parent = this.parentOf(request.threadId) ?? null;
 		this.openRequest(
 			rpcId,
 			request.threadId,
 			request.itemId,
-			{
-				kind: "question",
-				questions: request.questions.map((question) => ({
-					id: question.id,
-					header: question.header,
-					text: question.question,
-					options: question.options,
-					multiSelect: false,
-					allowsOther: question.isOther,
-				})),
-			},
+			{ kind: "question", questions },
 			[],
-			(values) => {
-				const answers: ToolRequestUserInputResponse["answers"] = {};
-				for (const question of request.questions) {
-					const value = values[question.id];
-					if (value === undefined)
-						throw new Error(`no answer to question ${question.id}`);
-					answers[question.id] = {
-						answers: typeof value === "string" ? [value] : [...value],
+			{
+				build: (values) => {
+					const answers: ToolRequestUserInputResponse["answers"] = {};
+					for (const question of request.questions) {
+						const value = values[question.id];
+						if (value === undefined)
+							throw new Error(`no answer to question ${question.id}`);
+						answers[question.id] = {
+							answers: typeof value === "string" ? [value] : [...value],
+						};
+					}
+					return {
+						answers,
+					} satisfies ToolRequestUserInputResponse as JsonValue;
+				},
+				answered: (result) => {
+					const { answers } = result as ToolRequestUserInputResponse;
+					return {
+						kind: "answer",
+						id: entryId(`answer/${rpcKey(rpcId)}`),
+						parent,
+						answers: questions.map((question, index) =>
+							answerTo(
+								question,
+								answers[question.id]?.answers ?? [],
+								undefined,
+								request.questions[index]!.isSecret,
+							),
+						),
 					};
-				}
-				return { answers } satisfies ToolRequestUserInputResponse as JsonValue;
+				},
 			},
 		);
 	}
@@ -2208,6 +2397,28 @@ export class CodexAdapter implements ProtocolAdapter {
 			threadId: this.mainThread,
 			turnId: this.runningTurn,
 		} satisfies TurnInterruptParams);
+	}
+
+	/**
+	 * A subagent stopped: the turn each of its threads is running is
+	 * interrupted, as the main thread's is. Its row goes when those turns end.
+	 */
+	private stopSubagent(task: string): void {
+		const { call } = requireStoppable(this.current.backgroundTasks, task);
+		for (const [thread, turnId] of this.runningThreadsOf(call!)) {
+			this.call("turn/interrupt", {
+				threadId: thread,
+				turnId,
+			} satisfies TurnInterruptParams);
+		}
+	}
+
+	/** The subagent threads a spawn call started that are running a turn now, with that turn. */
+	private runningThreadsOf(spawn: EntryId): readonly [string, string][] {
+		return [...this.threadParents].flatMap(([thread, parent]) => {
+			const turn = this.childTurns.get(thread);
+			return parent === spawn && turn !== undefined ? [[thread, turn]] : [];
+		});
 	}
 
 	private answer(id: RequestId, answer: RequestAnswer): void {

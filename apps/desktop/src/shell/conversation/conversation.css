@@ -14,8 +14,9 @@
  * colours the editor beside it uses — and are picked with `light-dark()` from
  * whichever scheme the page is in.
  *
- * Size is one number, `--conversation-font-size` (the terminal's, zoom
- * included); everything else is in `em` of it.
+ * Size is one number, `--conversation-font-size` (a step larger than the
+ * terminal's, zoom included: `conversationFontSize`); everything else is in
+ * `em` of it.
  */
 
 .conversation-surface {
@@ -31,8 +32,20 @@
   flex-direction: column;
   background: var(--surface);
   color: var(--primary);
-  font-size: var(--conversation-font-size, 13px);
+  font-size: var(--conversation-font-size);
   line-height: 1.6;
+  /* Japanese typeset the usual way, in the transcript and in every field the
+     person types into (they inherit it: `tokens.css`). `text-autospace:
+     normal` puts a small space between CJK and Latin letters or digits; it is
+     Chromium's own initial `no-autospace` that this turns on. `trim-start`
+     is `normal` — the space collapsed where two full-width punctuation marks
+     meet — with an opening bracket set flush at the start of every line, the
+     first included: prose here has no indent, so a 「 that opened a paragraph
+     half an em in would read as a misaligned edge. Only the rendering
+     changes; no space is in the text, so a copy carries none. Monospace opts
+     out wherever it is set (`--font-mono`). */
+  text-autospace: normal;
+  text-spacing-trim: trim-start;
 }
 
 .conversation-surface[hidden] {
@@ -52,13 +65,116 @@
   flex: 1;
 }
 
-/* The conversation's own column: what is shown in it, the switcher, and the
-   composer, which talks to the conversation whatever is shown above it. */
+/* The conversation's own column: what is shown in it, and the composer, which talks to the conversation whatever is shown above it. */
 .conversation-main {
+  position: relative;
   display: flex;
   min-width: 0;
   flex: 1;
   flex-direction: column;
+}
+
+/* ------------------------------------------------------ Find (Cmd+F) */
+
+/* At the top right of the conversation, under the Continue button that
+   holds the very corner (`continueElsewhere.css`), like VS Code's find
+   widget. */
+.conversation-find {
+  position: absolute;
+  z-index: 3;
+  top: calc(var(--space-3) + 2.25em);
+  right: var(--space-3);
+  display: flex;
+  flex-direction: column;
+  padding: var(--space-1) var(--space-2);
+  border: 1px solid var(--line-strong);
+  border-radius: var(--radius-control);
+  background: var(--raised);
+  box-shadow: var(--shadow-dialog);
+  font-size: 0.85em;
+  gap: 2px;
+}
+
+.conversation-find-row {
+  display: flex;
+  align-items: center;
+  gap: var(--space-1);
+}
+
+.conversation-find-field {
+  width: 16em;
+  padding: 2px var(--space-1);
+  border: 1px solid var(--line);
+  border-radius: var(--radius-row);
+  background: var(--surface);
+  color: var(--primary);
+  font: inherit;
+}
+
+.conversation-find-field:focus-visible {
+  outline: 2px solid var(--focus-ring);
+  outline-offset: -1px;
+}
+
+.conversation-find-count {
+  min-width: 5.5em;
+  color: var(--secondary);
+  font-variant-numeric: tabular-nums;
+  white-space: nowrap;
+}
+
+.conversation-find-count[data-none] {
+  color: var(--danger);
+}
+
+.conversation-find-button {
+  display: inline-flex;
+  min-width: 1.6em;
+  height: 1.6em;
+  align-items: center;
+  justify-content: center;
+  padding: 0 2px;
+  border: 1px solid transparent;
+  border-radius: var(--radius-row);
+  background: none;
+  color: var(--secondary);
+  cursor: pointer;
+  font: inherit;
+}
+
+.conversation-find-button:hover:not(:disabled) {
+  background: var(--wash);
+  color: var(--primary);
+}
+
+.conversation-find-button:disabled {
+  cursor: default;
+  opacity: 0.4;
+}
+
+.conversation-find-case[aria-pressed="true"] {
+  border-color: var(--accent);
+  color: var(--primary);
+}
+
+.conversation-find-button:focus-visible {
+  outline: 2px solid var(--focus-ring);
+  outline-offset: 1px;
+}
+
+.conversation-find-scope {
+  color: var(--tertiary);
+  font-size: 0.9em;
+}
+
+/* Every match, and the current one more strongly (`findHighlights.ts`). */
+::highlight(conversation-find) {
+  background-color: color-mix(in srgb, var(--status-working) 30%, transparent);
+}
+
+::highlight(conversation-find-current) {
+  background-color: var(--status-working);
+  color: var(--surface);
 }
 
 .conversation-body[hidden] {
@@ -118,7 +234,8 @@
 /* A person's message opens an exchange: it stands apart from what came
    before. What the Agent did in a row — one call after another — stays
    together as a list. */
-.conversation-entry + .conversation-entry[data-kind="user"] {
+.conversation-entry
+  + .conversation-entry:is([data-kind="user"], [data-kind="answer"]) {
   margin-top: var(--space-5);
 }
 
@@ -128,26 +245,81 @@
 
 /* ------------------------------------------------------------ Subagents */
 
-/* The column: a third of the pane, its subagents stacked and sharing its
-   height, each with its own scroll. */
+/* The column: a third of the pane until its edge is dragged
+   (`subagentColumn.ts`), its subagents stacked and sharing its height, each
+   with its own scroll. However the pane is resized afterwards, it leaves the
+   conversation the least the sash would (MIN_CONVERSATION_PX). */
 .conversation-subagent-column {
+  position: relative;
   display: flex;
-  width: clamp(320px, 36%, 560px);
+  width: var(--subagent-column-width, clamp(320px, 36%, 560px));
+  min-width: 280px;
+  max-width: calc(100% - 400px);
   flex: none;
   flex-direction: column;
   border-left: 1px solid var(--line-soft);
   background: var(--surface);
 }
 
+/* An open pane takes its share of the column (a flex weight, set inline once
+   a sash has moved); a folded one is its header. */
 .conversation-subagent-pane {
   display: flex;
-  min-height: 0;
-  flex: 1;
+  min-height: 96px;
+  flex: 1 1 0;
   flex-direction: column;
 }
 
-.conversation-subagent-pane + .conversation-subagent-pane {
-  border-top: 1px solid var(--line-soft);
+.conversation-subagent-pane[data-folded] {
+  min-height: 0;
+  flex: none;
+}
+
+/* A line that is dragged: the column's edge, or the line between two open
+   panes. Wider than the hairline it lights, and drawn over its neighbours'
+   edges rather than taking room between them. */
+.conversation-sash {
+  position: relative;
+  z-index: 2;
+  flex: none;
+  outline: none;
+}
+
+.conversation-sash[data-orientation="vertical"] {
+  position: absolute;
+  top: 0;
+  bottom: 0;
+  left: -4px;
+  width: 8px;
+  cursor: col-resize;
+}
+
+.conversation-sash[data-orientation="horizontal"] {
+  height: 8px;
+  margin: -4px 0;
+  cursor: row-resize;
+}
+
+.conversation-sash::after {
+  position: absolute;
+  background: transparent;
+  content: "";
+  inset: 0;
+  transition: background-color 120ms ease;
+}
+
+.conversation-sash[data-orientation="vertical"]::after {
+  inset: 0 3px;
+}
+
+.conversation-sash[data-orientation="horizontal"]::after {
+  inset: 3px 0;
+}
+
+.conversation-sash:hover::after,
+.conversation-sash:active::after,
+.conversation-sash:focus-visible::after {
+  background: var(--accent);
 }
 
 /* Filling the pane, it is the conversation's size and in its column. */
@@ -159,8 +331,7 @@
   display: flex;
   flex: none;
   align-items: center;
-  padding: var(--space-1) var(--space-2) var(--space-1) var(--space-3);
-  border-bottom: 1px solid var(--line-soft);
+  padding: var(--space-1) var(--space-2);
   font-size: 0.85em;
   gap: var(--space-2);
 }
@@ -180,15 +351,26 @@
   padding: var(--space-3) var(--space-4) var(--space-5);
 }
 
-.conversation-subagent-pane[data-place="maximized"]
+/* In the column, the header is the pane's fold: pressing it anywhere but on
+   an action folds or unfolds the pane. */
+.conversation-subagent-pane[data-place="beside"]
   .conversation-subagent-pane-header {
-  justify-content: center;
+  cursor: pointer;
 }
 
+/* Filling the pane, its header is a bar over its transcript. */
 .conversation-subagent-pane[data-place="maximized"]
-  .conversation-subagent-pane-header
-  .conversation-subagent-actions {
-  margin-left: var(--space-3);
+  .conversation-subagent-pane-header {
+  border-bottom: 1px solid var(--line-soft);
+}
+
+/* In the column, the line between two panes is where one ends and the next
+   begins: over the lower one's header, open or folded, where the sash between
+   them lies. The first pane has none: the column's edge is its only line. */
+.conversation-subagent-pane[data-place="beside"]
+  ~ .conversation-subagent-pane
+  .conversation-subagent-pane-header {
+  border-top: 1px solid var(--line-soft);
 }
 
 /* Where a card's subagent can go: a quiet row under the card. */
@@ -202,20 +384,24 @@
   margin-top: 2px;
 }
 
+/* An icon button: the icon at the text's size, in a square the pointer
+   finds easily. */
 .conversation-subagent-action {
-  padding: 1px var(--space-2);
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  padding: 3px;
   border: 0;
   border-radius: var(--radius-control);
   background: transparent;
   color: var(--tertiary);
   cursor: pointer;
   font: inherit;
-  font-size: 0.8em;
-  line-height: 1.5;
+  line-height: 1;
 }
 
 .conversation-subagent-pane-header .conversation-subagent-action {
-  font-size: 1em;
+  font-size: 1.1em;
 }
 
 .conversation-subagent-action:hover {
@@ -223,8 +409,12 @@
   color: var(--primary);
 }
 
-.conversation-subagent-action:focus-visible,
-.conversation-switcher-tab:focus-visible {
+.conversation-subagent-action[aria-pressed="true"] {
+  background: var(--wash-strong);
+  color: var(--primary);
+}
+
+.conversation-subagent-action:focus-visible {
   outline: 2px solid var(--focus-ring);
   outline-offset: 1px;
 }
@@ -234,60 +424,6 @@
   color: var(--tertiary);
   font-size: 0.9em;
   font-style: italic;
-}
-
-/* The switcher: the conversation and each subagent, as tabs along the
-   bottom of the view. */
-.conversation-switcher {
-  display: flex;
-  overflow-x: auto;
-  flex: none;
-  padding: var(--space-1) var(--space-3);
-  border-top: 1px solid var(--line-soft);
-  font-size: 0.85em;
-  gap: 2px;
-  scrollbar-width: none;
-}
-
-.conversation-switcher-tab {
-  display: inline-flex;
-  max-width: 18em;
-  flex: none;
-  align-items: center;
-  padding: 2px var(--space-2);
-  border: 0;
-  border-radius: var(--radius-control);
-  background: transparent;
-  color: var(--secondary);
-  cursor: pointer;
-  font: inherit;
-  gap: 0.4em;
-  white-space: nowrap;
-}
-
-.conversation-switcher-tab:hover {
-  background: var(--wash);
-}
-
-.conversation-switcher-tab[aria-selected="true"] {
-  background: var(--wash-strong);
-  color: var(--primary);
-}
-
-.conversation-switcher-mark {
-  width: 0.5em;
-  height: 0.5em;
-  flex: none;
-  border-radius: 50%;
-  background: var(--tertiary);
-}
-
-.conversation-switcher-tab[data-state="running"] .conversation-switcher-mark {
-  background: var(--status-working);
-}
-
-.conversation-switcher-tab[data-state="failed"] .conversation-switcher-mark {
-  background: var(--status-error);
 }
 
 /* ---------------------------------------------------------- Empty state */
@@ -364,7 +500,7 @@
 
 /* The message's own hover: a subagent's answers inside a tool call come up
    only when they are pointed at, not the whole call. */
-:is(.conversation-user, .conversation-assistant):hover
+:is(.conversation-user, .conversation-assistant, .conversation-other):hover
   > .conversation-message-actions,
 .conversation-message-actions:focus-within,
 .conversation-message-actions:has([data-copied]) {
@@ -653,6 +789,8 @@
   border-radius: 4px;
   background: var(--wash);
   font-family: var(--font-mono);
+  text-autospace: no-autospace;
+  text-spacing-trim: space-all;
   font-size: 0.88em;
 }
 
@@ -707,16 +845,19 @@
 
 .conversation-code-language {
   font-family: var(--font-mono);
+  text-autospace: no-autospace;
+  text-spacing-trim: space-all;
 }
 
 .conversation-code pre,
 .conversation-json,
 .conversation-output,
-.conversation-diff pre,
 .conversation-request-command {
   padding: var(--space-2) var(--space-3);
   margin: 0;
   font-family: var(--font-mono);
+  text-autospace: no-autospace;
+  text-spacing-trim: space-all;
   font-size: 0.88em;
   line-height: 1.5;
   overflow-x: auto;
@@ -848,6 +989,15 @@
   content: "–";
 }
 
+.conversation-tool-mark[data-status="idle"]::before {
+  color: var(--status-idle);
+  content: "◦";
+}
+
+.conversation-tool-mark[data-status="unknown"]::before {
+  content: "?";
+}
+
 @media (prefers-reduced-motion: reduce) {
   .conversation-tool-mark[data-status="running"]::before,
   .conversation-markdown[data-streaming] *::after,
@@ -872,6 +1022,8 @@
 
 .conversation-tool-target {
   font-family: var(--font-mono);
+  text-autospace: no-autospace;
+  text-spacing-trim: space-all;
   font-size: 0.95em;
 }
 
@@ -969,6 +1121,8 @@
 
 .conversation-command-line {
   font-family: var(--font-mono);
+  text-autospace: no-autospace;
+  text-spacing-trim: space-all;
 }
 
 .conversation-command-output {
@@ -976,6 +1130,8 @@
   border-left: 2px solid var(--line-soft);
   margin: var(--space-1) 0 0;
   font-family: var(--font-mono);
+  text-autospace: no-autospace;
+  text-spacing-trim: space-all;
   font-size: 0.9em;
   overflow-wrap: anywhere;
   white-space: pre-wrap;
@@ -1118,12 +1274,41 @@
   border-bottom: 1px solid var(--line-soft);
   color: var(--secondary);
   font-family: var(--font-mono);
+  text-autospace: no-autospace;
+  text-spacing-trim: space-all;
   font-size: 0.85em;
 }
 
+.conversation-diff-lines {
+  padding: var(--space-1) 0;
+  font-family: var(--font-mono);
+  text-autospace: no-autospace;
+  text-spacing-trim: space-all;
+  font-size: 0.88em;
+  line-height: 1.5;
+  tab-size: 4;
+}
+
+/* One row per line: two line numbers, then the line, which wraps under
+   itself past its +/- mark instead of running off to the side. */
 .conversation-diff-line {
-  display: inline-block;
-  min-width: 100%;
+  display: grid;
+  grid-template-columns: auto auto minmax(0, 1fr);
+}
+
+.conversation-diff-number {
+  min-width: 3ch;
+  padding: 0 var(--space-1);
+  color: var(--tertiary);
+  text-align: right;
+  user-select: none;
+}
+
+.conversation-diff-text {
+  padding: 0 var(--space-3) 0 calc(var(--space-1) + 1ch);
+  overflow-wrap: anywhere;
+  text-indent: -1ch;
+  white-space: pre-wrap;
 }
 
 .conversation-diff-line[data-line="add"] {
@@ -1136,6 +1321,47 @@
 
 .conversation-diff-line[data-line="hunk"] {
   color: var(--secondary);
+}
+
+/* A call's readable view, under its row: its diff, plan or images. */
+.conversation-readable {
+  margin: var(--space-1) 0 var(--space-2);
+}
+
+.conversation-readable .conversation-diff {
+  overflow: hidden;
+  border: 1px solid var(--line-soft);
+  border-radius: var(--radius-control);
+  background: var(--sunken);
+}
+
+/* A long readable view, cut like a chat app's snippet: its last lines fade,
+   and Show all opens it whole. */
+.conversation-clip-box {
+  max-height: 18em;
+  overflow: hidden;
+}
+
+.conversation-clip-box[data-open] {
+  max-height: none;
+}
+
+.conversation-clip[data-long]:not([data-open]) .conversation-clip-box {
+  mask-image: linear-gradient(to bottom, black 70%, transparent);
+}
+
+.conversation-clip-toggle {
+  padding: 2px var(--space-1);
+  border: 0;
+  background: none;
+  color: var(--tertiary);
+  cursor: pointer;
+  font: inherit;
+  font-size: 0.8em;
+}
+
+.conversation-clip-toggle:hover {
+  color: var(--primary);
 }
 
 /* A subagent is a card of its own: its name, model and state on top, its
@@ -1171,6 +1397,8 @@
   background: var(--wash);
   color: var(--secondary);
   font-family: var(--font-mono);
+  text-autospace: no-autospace;
+  text-spacing-trim: space-all;
   font-size: 0.78em;
 }
 
@@ -1189,35 +1417,136 @@
   color: var(--danger);
 }
 
+/* A message the Agent was given that the person did not send: on the left,
+   muted, in a card that says so — never the person's bubble. */
+.conversation-other {
+  max-width: min(85%, 60ch);
+  box-sizing: border-box;
+  padding: var(--space-2) var(--space-3);
+  border: 1px dashed var(--line);
+  border-radius: var(--radius-panel);
+  color: var(--secondary);
+}
+
+.conversation-other-label {
+  margin-bottom: var(--space-1);
+  color: var(--tertiary);
+  font-size: 0.8em;
+}
+
+.conversation-other-text {
+  overflow-wrap: anywhere;
+  white-space: pre-wrap;
+}
+
+.conversation-other[data-folded] .conversation-other-text {
+  mask-image: linear-gradient(to bottom, black 70%, transparent);
+}
+
+.conversation-other-fold {
+  padding: 0 var(--space-1);
+  border: 0;
+  background: none;
+  color: var(--tertiary);
+  cursor: pointer;
+  font: inherit;
+  font-size: 0.85em;
+}
+
+.conversation-other-fold:hover {
+  color: var(--primary);
+}
+
+/* The person's answer to the Agent's questions, in their bubble: each
+   question quietly over what was chosen or written. */
+.conversation-answer + .conversation-answer {
+  margin-top: var(--space-2);
+}
+
+.conversation-answer-question {
+  color: var(--secondary);
+  font-size: 0.85em;
+  white-space: normal;
+}
+
+.conversation-answer-header {
+  margin-right: var(--space-1);
+  font-weight: 600;
+}
+
+.conversation-answer-given {
+  padding: 0;
+  margin: 0;
+  list-style: none;
+}
+
+.conversation-answer-empty,
+.conversation-answer-notes {
+  color: var(--secondary);
+  font-size: 0.9em;
+}
+
+/* An answered AskUserQuestion call's record, in its readable view: each
+   question over what was chosen, and the chosen option's preview in the
+   card's own box. */
+.conversation-asked {
+  display: flex;
+  flex-direction: column;
+  gap: var(--space-2);
+}
+
+.conversation-asked-chosen {
+  padding: 0;
+  margin: 0;
+  list-style: none;
+}
+
+.conversation-asked-chosen li::before {
+  color: var(--tertiary);
+  content: "→ ";
+}
+
+.conversation-asked-question > .conversation-question-preview {
+  max-width: 100%;
+  margin-top: var(--space-1);
+  width: fit-content;
+}
+
 /* The person's message on its way to the CLI: the same bubble, quieter,
    until the CLI's echo puts the message itself in its place. */
 .conversation-entry[data-sending] .conversation-user {
   opacity: 0.6;
 }
 
-/* A background task on its call: one quiet line, its summary cut to fit. */
+/* A call the CLI's own permission check refused: one quiet line in the
+   danger ink, the CLI's whole account folded under it. */
+.conversation-tool-denial {
+  padding-left: var(--space-3);
+  margin-top: 2px;
+  color: color-mix(in srgb, var(--danger) 75%, var(--secondary));
+  font-size: 0.8em;
+}
+
+.conversation-tool-denial > summary {
+  cursor: pointer;
+}
+
+.conversation-tool-denial-detail {
+  margin-top: var(--space-1);
+  color: var(--secondary);
+  white-space: pre-wrap;
+}
+
+/* How a background task the call started ended, in the CLI's one line, cut
+   to fit. */
 .conversation-tool-background {
-  display: flex;
-  gap: var(--space-2);
+  overflow: hidden;
   min-width: 0;
   padding-left: var(--space-3);
   color: var(--tertiary);
   font-size: 0.8em;
-}
-
-.conversation-tool-background-state {
-  flex: none;
-}
-
-.conversation-tool-background[data-state="failed"]
-  .conversation-tool-background-state {
-  color: var(--danger);
-}
-
-.conversation-tool-background-summary {
-  overflow: hidden;
-  white-space: nowrap;
   text-overflow: ellipsis;
+  white-space: nowrap;
 }
 
 .conversation-subagent-entries {
@@ -1267,6 +1596,28 @@
 
 .conversation-notice-text {
   white-space: pre-wrap;
+}
+
+/* What the CLI reports beside the conversation — a push it made, an event
+   DevHub has no words for, a retry — is one quiet line, whatever it reports:
+   the faintest ink, smaller than a tool row, no box, close to what comes
+   before it. What it was is behind its fold. Warnings and errors keep their
+   weight. */
+.conversation-notice[data-level="info"] {
+  padding: 0;
+  border-radius: 0;
+  background: none;
+  color: var(--tertiary);
+  font-size: 0.8em;
+}
+
+.conversation-entry
+  + .conversation-entry:has(> .conversation-notice[data-level="info"]) {
+  margin-top: var(--space-1);
+}
+
+.conversation-notice[data-level="info"] .conversation-notice-raw > summary {
+  font-size: 1em;
 }
 
 /* A turn that did not complete: its outcome on a rule, and why under it. A
@@ -1330,6 +1681,8 @@
 
 .conversation-request-title {
   font-family: var(--font-mono);
+  text-autospace: no-autospace;
+  text-spacing-trim: space-all;
   font-size: 0.92em;
   font-weight: 600;
 }
@@ -1409,6 +1762,8 @@
   margin-right: var(--space-1);
   opacity: 0.6;
   font-family: var(--font-mono);
+  text-autospace: no-autospace;
+  text-spacing-trim: space-all;
   font-size: 0.85em;
 }
 
@@ -1453,6 +1808,50 @@
 .conversation-question-description {
   color: var(--secondary);
   font-size: 0.9em;
+}
+
+/* A single-select question whose options carry previews: the options on the
+   left, the preview of the one pointed at, focused or picked on the right. */
+.conversation-question-body[data-previewed] {
+  display: grid;
+  align-items: start;
+  gap: var(--space-3);
+  grid-template-columns: minmax(12em, 2fr) minmax(0, 3fr);
+}
+
+.conversation-question-option[data-shown] {
+  border-radius: var(--radius-row);
+  background: var(--wash);
+}
+
+/* A preview is Markdown in a monospace box: an ASCII mockup keeps its columns
+   (no line is wrapped or its spaces folded), and a long one scrolls inside
+   the box rather than growing the card. */
+.conversation-question-preview {
+  max-height: 22em;
+  box-sizing: border-box;
+  padding: var(--space-2) var(--space-3);
+  border: 1px solid var(--line);
+  border-radius: var(--radius-control);
+  background: var(--sunken);
+  font-family: var(--font-mono);
+  text-autospace: no-autospace;
+  text-spacing-trim: space-all;
+  font-size: 0.85em;
+  overflow: auto;
+}
+
+.conversation-question-preview .conversation-markdown * {
+  font-family: inherit;
+}
+
+.conversation-question-preview .conversation-markdown :is(p, li, td, th) {
+  white-space: pre;
+}
+
+.conversation-question-no-preview {
+  margin: 0;
+  color: var(--tertiary);
 }
 
 /* ------------------------------------------------------ New output */
@@ -1514,9 +1913,10 @@
   opacity: 0.55;
 }
 
-/* Rewind asking once more, under the message; the pending list's and the
+/* Asking once more before something that cannot be taken back: Rewind under
+   the message, Stop under a background task. The pending list's and the
    subagent box's small buttons look the same. */
-.conversation-rewind-confirm {
+.conversation-confirm {
   display: flex;
   flex-wrap: wrap;
   align-items: baseline;
@@ -1529,14 +1929,14 @@
   line-height: 1.4;
 }
 
-.conversation-rewind-note {
+.conversation-confirm-note {
   flex: 1 1 16em;
   min-width: 0;
 }
 
 :is(
-  .conversation-rewind-go,
-  .conversation-rewind-cancel,
+  .conversation-confirm-go,
+  .conversation-confirm-cancel,
   .conversation-pending-footer button
 ) {
   display: inline-flex;
@@ -1553,16 +1953,16 @@
 }
 
 :is(
-    .conversation-rewind-go,
-    .conversation-rewind-cancel,
+    .conversation-confirm-go,
+    .conversation-confirm-cancel,
     .conversation-pending-footer button
   ):hover:not(:disabled) {
   background: var(--wash);
 }
 
 :is(
-  .conversation-rewind-go,
-  .conversation-rewind-cancel,
+  .conversation-confirm-go,
+  .conversation-confirm-cancel,
   .conversation-pending-footer button,
   .conversation-subagent-message-send
 ):focus-visible {
@@ -1714,14 +2114,197 @@
   transition: border-color 120ms ease;
 }
 
-/* How full the context is, under the box: quiet type and a thin meter, lined
-   up with the box's inner edge, coloured only near the end (`usageLevel.ts`). */
+/* Under the box, lined up with its inner edge: what works in the background
+   on the left, how full the context is on the right. */
+/* Under the composer's box: a row with what works in the background and
+   the context readout, and under that row, across the composer's whole
+   width, the list of background tasks once it is opened. */
+.conversation-footer {
+  padding: 0 var(--space-3);
+  margin-top: var(--space-1);
+}
+
+.conversation-footer-row {
+  display: flex;
+  align-items: center;
+  gap: var(--space-3);
+}
+
+/* What the Agent has working in the background: the CLI footer's quiet line,
+   opened into a list whose each line goes to what started it. */
+.conversation-background-toggle {
+  display: flex;
+  min-width: 0;
+  max-width: 100%;
+  flex: 0 1 auto;
+  color: var(--tertiary);
+  font-size: 0.75em;
+  align-items: center;
+  padding: 0;
+  border: 0;
+  background: none;
+  cursor: pointer;
+  font-family: inherit;
+  gap: 0.4em;
+  text-align: left;
+  user-select: none;
+}
+
+.conversation-background-toggle:hover,
+.conversation-background-toggle[aria-expanded="true"] {
+  color: var(--secondary);
+}
+
+.conversation-background-toggle svg {
+  width: 1em;
+  height: 1em;
+  flex: none;
+}
+
+/* The Sidebar's background ink, as a still dot: something is going on. */
+.conversation-background-mark {
+  width: 0.5em;
+  height: 0.5em;
+  flex: none;
+  border-radius: 50%;
+  background: var(--status-background);
+}
+
+.conversation-background-count {
+  flex: none;
+}
+
+.conversation-background-titles {
+  overflow: hidden;
+  min-width: 0;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+.conversation-background-titles::before {
+  content: "· ";
+}
+
+.conversation-background-list {
+  overflow: auto;
+  max-height: 10em;
+  padding: 0;
+  margin: var(--space-1) 0 0;
+  color: var(--tertiary);
+  font-size: 0.75em;
+  list-style: none;
+}
+
+.conversation-background-line {
+  display: flex;
+  width: 100%;
+  box-sizing: border-box;
+  align-items: center;
+  padding: 2px var(--space-1);
+  border: 0;
+  border-radius: var(--radius-row);
+  background: none;
+  color: var(--secondary);
+  font: inherit;
+  gap: var(--space-2);
+  text-align: left;
+}
+
+/* A task's line, and at its right end its Stop. */
+.conversation-background-row {
+  display: flex;
+  align-items: center;
+  gap: var(--space-1);
+}
+
+.conversation-background-row > .conversation-background-line {
+  min-width: 0;
+  flex: 1 1 auto;
+}
+
+.conversation-background-stop {
+  display: inline-flex;
+  flex: none;
+  align-items: center;
+  justify-content: center;
+  padding: 2px;
+  border: 0;
+  border-radius: var(--radius-row);
+  background: none;
+  color: var(--tertiary);
+  cursor: pointer;
+}
+
+.conversation-background-stop svg {
+  width: 1em;
+  height: 1em;
+}
+
+.conversation-background-stop:hover:not(:disabled) {
+  background: var(--wash);
+  color: var(--primary);
+}
+
+.conversation-background-stop:disabled {
+  cursor: default;
+  opacity: 0.4;
+}
+
+.conversation-background-stop:focus-visible {
+  outline: 2px solid var(--focus-ring);
+  outline-offset: 1px;
+}
+
+/* Stop asking once more, under the task, in the list's own size. */
+.conversation-background-task > .conversation-confirm {
+  margin: 2px 0 var(--space-1);
+  padding: 0 var(--space-1);
+  font-size: inherit;
+}
+
+button.conversation-background-line {
+  cursor: pointer;
+}
+
+button.conversation-background-line:hover {
+  background: var(--wash);
+  color: var(--primary);
+}
+
+.conversation-background-toggle:focus-visible,
+.conversation-background-line:focus-visible {
+  outline: 2px solid var(--focus-ring);
+  outline-offset: 1px;
+}
+
+.conversation-background-title {
+  overflow: hidden;
+  min-width: 0;
+  flex: 1 1 auto;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+.conversation-background-kind,
+.conversation-background-elapsed {
+  flex: none;
+  color: var(--tertiary);
+}
+
+.conversation-background-elapsed {
+  min-width: 4.5em;
+  font-variant-numeric: tabular-nums;
+  text-align: right;
+}
+
+/* How full the context is, beside it: quiet type and a thin meter, coloured
+   only near the end (`usageLevel.ts`). */
 .conversation-context {
   display: flex;
   align-items: center;
   justify-content: flex-end;
-  padding: 0 var(--space-3);
-  margin-top: var(--space-1);
+  margin-left: auto;
+  flex: none;
   color: var(--tertiary);
   font-size: 0.75em;
   font-variant-numeric: tabular-nums;
@@ -1878,6 +2461,13 @@
   color: var(--secondary);
 }
 
+/* Why a setting with nothing to choose from can't be changed, read beside it. */
+.conversation-setting-note {
+  padding-right: var(--space-2);
+  color: var(--tertiary);
+  font-size: 0.85em;
+}
+
 .conversation-setting select {
   max-width: 14em;
   padding: 2px 0;
@@ -1917,51 +2507,74 @@
   outline-offset: 0;
 }
 
+/*
+ * The `/` command list: DevHub's list rows (`mac-list-row`, as in the Open
+ * Quickly sheets), one line each. The name is never cut; the hint gives way
+ * only past 40% of the row; the description takes what is left and ends in an
+ * ellipsis. The highlighted row's whole description is in the strip under the
+ * list, so no row ever grows to a second line.
+ */
 .conversation-completions {
   position: absolute;
   z-index: 2;
   right: var(--conversation-gutter);
   bottom: calc(100% - var(--space-1));
   left: var(--conversation-gutter);
-  overflow-y: auto;
+  display: flex;
+  flex-direction: column;
   max-height: 40vh;
-  padding: var(--space-1);
   border: 1px solid var(--line);
   border-radius: var(--radius-panel);
-  margin: 0;
   background: var(--raised);
   box-shadow: var(--shadow-dialog);
-  list-style: none;
+}
+
+.conversation-completion-list {
+  flex: 1 1 auto;
+  min-height: 0;
+  padding: var(--space-1);
 }
 
 .conversation-completion {
-  display: flex;
-  align-items: baseline;
-  padding: var(--space-1) var(--space-2);
-  border-radius: var(--radius-row);
-  cursor: pointer;
-  gap: var(--space-2);
-}
-
-.conversation-completion[aria-selected="true"] {
-  background: var(--selection);
+  overflow: hidden;
+  white-space: nowrap;
 }
 
 .conversation-completion-name {
+  flex: none;
   font-family: var(--font-mono);
+  text-autospace: no-autospace;
+  text-spacing-trim: space-all;
   font-weight: 600;
+  white-space: nowrap;
 }
 
 .conversation-completion-hint {
-  color: var(--secondary);
+  overflow: hidden;
+  flex: 0 1 auto;
+  min-width: 0;
+  max-width: 40%;
   font-family: var(--font-mono);
-  font-size: 0.9em;
+  text-autospace: no-autospace;
+  text-spacing-trim: space-all;
+  text-overflow: ellipsis;
+  white-space: nowrap;
 }
 
 .conversation-completion-description {
   overflow: hidden;
+  flex: 1 1 0;
   min-width: 0;
-  color: var(--secondary);
   text-overflow: ellipsis;
   white-space: nowrap;
+}
+
+.conversation-completion-detail {
+  flex: none;
+  overflow-y: auto;
+  max-height: 6lh;
+  padding: var(--space-2) var(--space-3);
+  border-top: 1px solid var(--line-soft);
+  margin: 0;
+  overflow-wrap: anywhere;
 }

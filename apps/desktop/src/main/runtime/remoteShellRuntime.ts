@@ -44,7 +44,13 @@
 import { Buffer } from "node:buffer";
 import { readFile } from "node:fs/promises";
 import { posix } from "node:path";
-import { errorWireAt, TypedFailure, withSummary } from "../../model/wire.js";
+import {
+	errorWireAt,
+	NamedFailure,
+	withDetail,
+	withSummary,
+	failureText,
+} from "../../model/wire.js";
 import { OperationDeadline } from "../terminal/command.js";
 import { CancellationToken, portFailure } from "../terminal/ports.js";
 import type { Pty } from "../terminal/pty.js";
@@ -211,7 +217,7 @@ export function architectureName(uname: string): string {
 }
 
 export function describeFailure(failure: unknown): string {
-	return failure instanceof Error ? failure.message : String(failure);
+	return failureText(failure);
 }
 
 /**
@@ -320,12 +326,12 @@ function scriptRefusal(end: StreamEnd): Error | undefined {
 export function unsupportedPlatformFailure(
 	machine: string,
 	uname: string,
-): TypedFailure {
+): NamedFailure {
 	// Permanent: an architecture is not a thing that changes while a workbench
 	// waits, so a resolve that retried this would retry it five times and then
 	// say the same sentence.
 	return permanent(
-		new TypedFailure(
+		new NamedFailure(
 			withSummary(
 				errorWireAt("workspace_unavailable"),
 				`DevHub supports Linux and macOS hosts, and ${machine} reports ` +
@@ -333,6 +339,18 @@ export function unsupportedPlatformFailure(
 			),
 		),
 	);
+}
+
+/**
+ * A machine none of whose shells would say what its `PATH` is: DevHub refuses
+ * it, by name, rather than running commands in an environment it could not
+ * read — drawn as the machine being unavailable, with that sentence.
+ */
+export class LoginEnvironmentUnreadable extends NamedFailure {
+	constructor(reason: string) {
+		super(withDetail(errorWireAt("machine_unavailable"), reason));
+		this.name = "LoginEnvironmentUnreadable";
+	}
 }
 
 /**
@@ -531,7 +549,7 @@ export abstract class RemoteShellRuntime {
 			);
 			if (found["PATH"] !== undefined) return found;
 		}
-		throw new Error(
+		throw new LoginEnvironmentUnreadable(
 			`DevHub could not read the login environment on ${this.machineName}: ` +
 				`neither ${shell === "" ? "the login shell" : shell} nor /bin/sh ` +
 				`answered 'env' with a PATH, so it cannot tell where the programs it ` +

@@ -17,7 +17,7 @@
  * they were about.
  */
 
-import { SessionNotResumable } from "../agent/conversation/resume.js";
+import { SessionNotResumable } from "../agent/conversation/failures.js";
 import type { AppErrorCodeWire, AppErrorWire } from "../../ipc/appShell.js";
 import type {
 	AgentFailureCode,
@@ -26,8 +26,7 @@ import type {
 	RuntimeId,
 	WorkspaceId,
 } from "../../model/domain.js";
-import { AppError, AppErrorCode } from "../../model/intents.js";
-import { errorWire, errorWireAt, withDetail } from "../../model/wire.js";
+import { agentRefusal, namedFailureAt } from "../../model/wire.js";
 import { PortFailure } from "../terminal/ports.js";
 
 /**
@@ -103,7 +102,11 @@ export function portRefusal(error: unknown): {
 	readonly detail?: string;
 } {
 	if (error instanceof SessionNotResumable) {
-		return { code: "agent_profile_unavailable", detail: error.message };
+		const detail = error.wire.detail;
+		return {
+			code: "agent_profile_unavailable",
+			...(detail === undefined || detail === null ? {} : { detail }),
+		};
 	}
 	if (!(error instanceof PortFailure)) {
 		return { code: "tmux_command_failed" };
@@ -164,16 +167,10 @@ export type OperationRefusal = Exclude<
  * The request that was waiting on it — a page, or `devhub` printing it — is
  * answered with the same code and sentence the failure was drawn with at its
  * subject, so there is one account of it wherever it is read. An Agent's or a
- * machine's refusal is the Agent port's, named as `errorWire` names it.
+ * machine's refusal is the Agent port's, named as `agentRefusal` names it.
  */
 export function refusalWire(failure: OperationRefusal): AppErrorWire {
-	const wire =
-		failure.subject === "app"
-			? errorWireAt(failure.code)
-			: errorWire(
-					new AppError(AppErrorCode.PortUnavailable)
-						.withPort("agent")
-						.withAgentFailure(failure.code),
-				);
-	return failure.detail === undefined ? wire : withDetail(wire, failure.detail);
+	return failure.subject === "app"
+		? namedFailureAt(failure.code, failure.detail).wire
+		: agentRefusal(failure.code, failure.detail).wire;
 }

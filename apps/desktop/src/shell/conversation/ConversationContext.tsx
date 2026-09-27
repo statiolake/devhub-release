@@ -57,6 +57,11 @@ export interface ConversationActions {
   readonly rewind: (message: EntryId) => Promise<RewindOutcome>;
   /** Stop the turn that is running. */
   readonly interrupt: () => Promise<void>;
+  /**
+   * Stop one of the background tasks, by its `RunningTask.id`, whose
+   * `stoppable` is true. It leaves the list when the CLI says it has ended.
+   */
+  readonly stopTask: (task: string) => Promise<void>;
   readonly answer: (request: RequestId, answer: RequestAnswer) => Promise<void>;
   /** Pick one of `SessionFacts[setting].choices` by its id. */
   readonly setSetting: (setting: SettingName, id: string) => Promise<void>;
@@ -119,4 +124,16 @@ export function useRewindMessage(): RewindMessage {
     throw new Error("a user message was drawn outside a ConversationSurface");
   }
   return rewind;
+}
+
+/**
+ * The directory the Agent works in, as its session says, when it has said:
+ * a path inside it is drawn relative to it.
+ */
+const AgentCwdContext = createContext<string | undefined>(undefined);
+
+export const AgentCwdProvider = AgentCwdContext.Provider;
+
+export function useAgentCwd(): string | undefined {
+  return useContext(AgentCwdContext);
 }

@@ -82,6 +82,8 @@ export interface AgentProfilesWire {
 }
 export type AgentStatusWire =
 	| "working"
+	/** Its turn is over; something it started still works in the background. */
+	| "background"
 	| "waiting"
 	| "idle"
 	| "error"
@@ -249,10 +251,57 @@ export type AppErrorCodeWire =
 	/** The Agent Surface asked to attach and got no answer in time. */
 	| "agent_attach_timed_out"
 	/**
-	 * A GUI Agent's conversation cannot be carried on in a terminal yet: its CLI
-	 * has not named a session to resume.
+	 * A session DevHub was asked to go on with cannot be gone on with: a GUI
+	 * Agent's CLI has not named one yet, which Claude session a terminal
+	 * Agent is in cannot be told, the one a `/resume` names is not there.
+	 * The detail says which (`SessionNotResumable`).
 	 */
 	| "conversation_not_resumable"
+	/**
+	 * A GUI Agent's conversation will not take what it was asked, and says
+	 * why: a turn is running, it is being taken back, a held message is open
+	 * to change or already gone, its CLI cannot take turns back
+	 * (`ConversationRefused`). Nothing is wrong; the person does something
+	 * else first.
+	 */
+	| "conversation_refused"
+	/**
+	 * A GUI Agent's conversation stopped while, or before, it was asked
+	 * something: it stopped taking input, or it stopped before a rewind or a
+	 * `/resume` was over (`ConversationStopped`).
+	 */
+	| "conversation_stopped"
+	/**
+	 * What a CLI keeps of its sessions on the Workspace's machine could not be
+	 * read: the machine did not answer, the CLI would not list them, or a
+	 * file is not in the shape the CLI writes it in (`SessionsUnreadable`).
+	 */
+	| "sessions_unreadable"
+	/**
+	 * The machine a Workspace is on did not answer, or answered in a way
+	 * DevHub cannot use: a host that is not reachable, a Docker that is not
+	 * running, a container not built or not running, a login environment it
+	 * could not read (`PortFailure` "unavailable", and the like).
+	 */
+	| "machine_unavailable"
+	/** The machine did not answer DevHub's command inside its bound. */
+	| "machine_timed_out"
+	/** The machine ran DevHub's command and refused it. */
+	| "machine_command_failed"
+	/** What was asked was cancelled before it finished. */
+	| "operation_cancelled"
+	/** A file or folder DevHub needs could not be read (`RuntimeFileError`). */
+	| "file_unreadable"
+	/** GitHub did not give DevHub what it asked for (`GitHubUnavailable`). */
+	| "github_unavailable"
+	/**
+	 * A Workspace's dev container could not be used: `devcontainer up` failed
+	 * or answered in a shape DevHub does not read, or two containers carry
+	 * the definition's labels.
+	 */
+	| "dev_container_unusable"
+	/** An agent action's wording is empty, so there is nothing to send. */
+	| "agent_action_empty"
 	/** A request DevHub accepted never reached an answer. */
 	| "operation_timed_out"
 	/**
@@ -349,8 +398,18 @@ export const APP_ERROR_SUMMARY: Readonly<Record<AppErrorCodeWire, string>> = {
 	agent_runtime_unavailable: "The agent runtime is unavailable.",
 	agent_profile_unavailable: "The agent could not start from this profile.",
 	agent_attach_timed_out: "The agent surface did not connect in time.",
-	conversation_not_resumable:
-		"This conversation cannot be continued in a terminal yet.",
+	conversation_not_resumable: "DevHub cannot go on with this session.",
+	conversation_refused: "The Agent's conversation cannot do that.",
+	conversation_stopped: "The Agent's conversation has stopped.",
+	sessions_unreadable: "DevHub could not read the Agent's sessions.",
+	machine_unavailable: "The machine is unavailable.",
+	machine_timed_out: "The machine did not answer in time.",
+	machine_command_failed: "The machine could not do what DevHub asked.",
+	operation_cancelled: "The request was cancelled.",
+	file_unreadable: "DevHub could not read a file or folder it needs.",
+	github_unavailable: "DevHub could not get this from GitHub.",
+	dev_container_unusable: "DevHub could not use this dev container.",
+	agent_action_empty: "This agent action has nothing to send.",
 	git_fetch_failed: "The latest changes could not be fetched from the remote.",
 	workbench_settings_unreadable:
 		"The editor's settings file is not valid JSON.",
@@ -515,6 +574,10 @@ export type AppIntentWire =
 	  }
 	| { readonly agentId: string; readonly type: "stop_agent" }
 	| { readonly confirmationId: string; readonly type: "confirm_stop_agent" }
+	| {
+			readonly confirmationId: string;
+			readonly type: "confirm_continue_agent";
+	  }
 	| { readonly agentId: string; readonly type: "retry_stop_agent" }
 	| { readonly agentId: string; readonly type: "mark_agent_unread" }
 	| { readonly agentId: string; readonly type: "reconcile_agent" }
@@ -660,7 +723,16 @@ export type ConfirmationPurposeWire =
 	 * question that cannot say what it is about is a question that can be
 	 * answered about the wrong thing.
 	 */
-	| { readonly kind: "agent_stop"; readonly agentId: string };
+	| { readonly kind: "agent_stop"; readonly agentId: string }
+	/**
+	 * Carrying this Agent on in `presentation`, which stops it once the new
+	 * one runs: asked when it is not idle, as a stop is.
+	 */
+	| {
+			readonly agentId: string;
+			readonly kind: "agent_continue";
+			readonly presentation: AgentPresentationWire;
+	  };
 export type ContextWire =
 	| { readonly kind: "workspace"; readonly workspaceId: string }
 	| { readonly agentId: string; readonly kind: "agent" };

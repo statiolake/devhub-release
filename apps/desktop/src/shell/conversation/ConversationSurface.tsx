@@ -18,9 +18,11 @@
  * (with the settings and Stop in its toolbar). Before the first entry, the
  * transcript's place says what the pane is for. Beside the conversation, when
  * the pane is wide, a column of subagents; in its place, a subagent the
- * person maximized; under it, the switcher between them (`SubagentPanes`). Esc and Ctrl+C stop a running turn from anywhere in the
+ * person maximized (`SubagentPanes`). Esc and Ctrl+C stop a running turn from anywhere in the
  * pane, as they do in a terminal Agent; being shown puts the keyboard in the
- * composer, as being shown puts it in a terminal Agent's xterm. Cmd+Q and
+ * composer, as being shown puts it in a terminal Agent's xterm. Cmd+F opens
+ * the find bar (`FindBar`), and F3 / Shift+F3 step through its matches from
+ * anywhere in the pane while it is open. Cmd+Q and
  * the chords after it never reach here — main takes them first.
  */
 
@@ -36,12 +38,14 @@ import {
 import type { AppAppearance } from "../../ipc/appShell";
 import {
   rewindTargets,
+  type EntryId,
   type Transcript,
   type UserEntry,
 } from "../../model/conversation";
 import { isImeComposing } from "../accessibility/ime";
 import { Composer, inputRefusal } from "./Composer";
 import {
+  AgentCwdProvider,
   ConversationActionsProvider,
   RewindMessageProvider,
   FocusComposerProvider,
@@ -49,15 +53,16 @@ import {
   type SettingName,
 } from "./ConversationContext";
 import { EntryTreeContext, EntryView, SendingView } from "./EntryView";
+import { FindBar, type FindBarHandle } from "./FindBar";
 import { entryTree, NO_ENTRIES, type EntryTree } from "./entryTree";
 import { useFollowScroll } from "./followScroll";
 import { ArrowDownIcon } from "./icons";
+import { SEND_KEY } from "./messageKeys";
 import { RequestCard } from "./RequestCard";
 import {
   SubagentColumn,
   SubagentLayoutProvider,
   SubagentPane,
-  SubagentSwitcher,
   useSubagentLayout,
 } from "./SubagentPanes";
 import "./conversation.css";
@@ -74,15 +79,37 @@ function EmptyTranscript() {
     <div className="conversation-empty">
       <div className="conversation-empty-title">What should the Agent do?</div>
       <div className="conversation-empty-hint">
-        Enter sends, Shift+Enter starts a new line, and / lists the Agent's
+        {SEND_KEY} sends, Return starts a new line, and / lists the Agent's
         commands.
       </div>
     </div>
   );
 }
 
-/** The transcript's text size when the page has no appearance yet. */
+/**
+ * Something to bring into view in the pane: the first element `selector`
+ * finds, which must be drawn (`missing` says what broke if it is not). `open`
+ * opens what of its own it has folded and says what takes the keyboard; by
+ * default the element itself.
+ */
+interface Reveal {
+  readonly selector: string;
+  readonly missing: string;
+  readonly open?: (found: HTMLElement) => HTMLElement;
+}
+
+/** The terminal's text size when the page has no appearance yet. */
 const DEFAULT_FONT_SIZE = 13;
+
+/**
+ * The conversation's text size, a step larger than the terminal's.
+ * Proportional prose at a terminal's size reads smaller than its monospace
+ * does; at this step the terminal's 13 px is 15 px of prose, and the
+ * transcript's code (0.88em) lands back near the terminal's own size.
+ */
+function conversationFontSize(terminalFontSize: number): number {
+  return (terminalFontSize * 15) / 13;
+}
 
 export function ConversationSurface({
   transcript,
@@ -169,10 +196,70 @@ export function ConversationSurface({
     [pickers],
   );
 
+  // Cmd+F: the find bar, searching what is shown. Closing it gives the
+  // keyboard back to where it was when it opened.
+  const [finding, setFinding] = useState(false);
+  const findBar = useRef<FindBarHandle>(null);
+  const focusBeforeFind = useRef<HTMLElement | null>(null);
+  const closeFind = useCallback(() => {
+    setFinding(false);
+    const before = focusBeforeFind.current;
+    focusBeforeFind.current = null;
+    if (before?.isConnected) before.focus();
+    else focusComposer();
+  }, [focusComposer]);
+  const findRoot = useCallback(
+    () =>
+      maximized === undefined
+        ? content.current
+        : (surface.current?.querySelector<HTMLElement>(
+            `[data-view="${CSS.escape(maximized.id)}"] .conversation-transcript`,
+          ) ?? null),
+    [maximized],
+  );
+  const findScope = useMemo(
+    () =>
+      maximized === undefined
+        ? { key: "conversation", name: "Searching the conversation" }
+        : {
+            key: maximized.id,
+            name: `Searching subagent ${maximized.spawns.label}`,
+          },
+    [maximized],
+  );
+  /** The find bar's keys; whether this one was one of them. */
+  const findKey = (event: KeyboardEvent<HTMLElement>): boolean => {
+    const onlyCommandOrShift = !event.altKey && !event.ctrlKey;
+    if (
+      event.metaKey &&
+      !event.shiftKey &&
+      onlyCommandOrShift &&
+      event.key.toLowerCase() === "f"
+    ) {
+      event.preventDefault();
+      if (finding) findBar.current?.focus();
+      else {
+        focusBeforeFind.current =
+          document.activeElement instanceof HTMLElement
+            ? document.activeElement
+            : null;
+        setFinding(true);
+      }
+      return true;
+    }
+    if (finding && event.key === "F3" && !event.metaKey && onlyCommandOrShift) {
+      event.preventDefault();
+      findBar.current?.step(event.shiftKey ? -1 : 1);
+      return true;
+    }
+    return false;
+  };
+
   const running =
     transcript.state.phase === "ready" && transcript.state.turn === "running";
   const onKeyDown = (event: KeyboardEvent<HTMLElement>) => {
-    if (!running || isImeComposing(event.nativeEvent)) return;
+    if (isImeComposing(event.nativeEvent)) return;
+    if (findKey(event) || !running) return;
     const stop =
       (event.key === "Escape" &&
         !event.metaKey &&
@@ -184,48 +271,90 @@ export function ConversationSurface({
     void actions.interrupt().catch(actions.reportFailure);
   };
 
-  // A request card in the conversation while a subagent fills the pane is
-  // shown by switching back first; the card is then found once it is drawn.
-  const [revealing, setRevealing] = useState(false);
+  // Something drawn in the conversation while a subagent fills the pane is
+  // shown by switching back first; it is then found once it is drawn.
+  const [revealing, setRevealing] = useState<Reveal | undefined>(undefined);
   const { maximize } = subagents;
-  const showFirstRequest = useCallback(() => {
-    const card = surface.current?.querySelector<HTMLElement>(
-      ".conversation-request",
-    );
-    if (!card) {
-      throw new Error(
-        "requests are waiting, but no request card is drawn for any of them",
+  const reveal = useCallback(
+    (wanted: Reveal) => {
+      const found = surface.current?.querySelector<HTMLElement>(
+        wanted.selector,
       );
-    }
-    if (card.closest(".conversation-body[hidden]")) {
-      maximize(undefined);
-      setRevealing(true);
-      return;
-    }
-    // A card inside a subagent the person folded is still the thing to
-    // answer: every fold around it opens, which the subagent records as the
-    // person's own choice.
-    for (
-      let fold = card.parentElement?.closest("details");
-      fold;
-      fold = fold.parentElement?.closest("details")
-    ) {
-      fold.open = true;
-    }
-    card.scrollIntoView({ block: "center" });
-    card.focus();
-  }, [maximize]);
+      if (!found) throw new Error(wanted.missing);
+      if (found.closest(".conversation-body[hidden]")) {
+        maximize(undefined);
+        setRevealing(wanted);
+        return;
+      }
+      // Inside a subagent the person folded it is still the thing asked
+      // for: every fold around it opens, which the subagent records as the
+      // person's own choice.
+      for (
+        let fold = found.parentElement?.closest("details");
+        fold;
+        fold = fold.parentElement?.closest("details")
+      ) {
+        fold.open = true;
+      }
+      const focused = wanted.open?.(found) ?? found;
+      found.scrollIntoView({ block: "center" });
+      focused.focus();
+    },
+    [maximize],
+  );
 
   useLayoutEffect(() => {
-    if (!revealing) return;
-    setRevealing(false);
-    showFirstRequest();
-  }, [revealing, showFirstRequest]);
+    if (revealing === undefined) return;
+    setRevealing(undefined);
+    reveal(revealing);
+  }, [revealing, reveal]);
 
-  // One size for the whole page: the terminal's, zoom included, so Cmd+- on
-  // the Agents page reads the same on a GUI Agent as on a TUI one.
+  const showFirstRequest = useCallback(
+    () =>
+      reveal({
+        selector: ".conversation-request",
+        missing:
+          "requests are waiting, but no request card is drawn for any of them",
+      }),
+    [reveal],
+  );
+
+  // A background task's call, opened: a subagent fills the pane, in a narrow
+  // pane and a wide one alike; any other call is opened where it is drawn.
+  const openTask = useCallback(
+    (call: EntryId) => {
+      if (subagents.all.some((each) => each.id === call)) {
+        maximize(call);
+        return;
+      }
+      reveal({
+        selector: `[data-entry-id="${CSS.escape(call)}"]`,
+        missing: `a background task names call ${call}, which is not drawn`,
+        open: (entry) => {
+          const fold = entry.querySelector<HTMLDetailsElement>(
+            ":scope > .conversation-tool-entry > details.conversation-tool",
+          );
+          const summary = fold?.querySelector<HTMLElement>(":scope > summary");
+          if (!fold || !summary) {
+            throw new Error(
+              `call ${entry.dataset.entryId} is not drawn as a tool call`,
+            );
+          }
+          fold.open = true;
+          return summary;
+        },
+      });
+    },
+    [subagents.all, maximize, reveal],
+  );
+
+  // One size for the whole page, a step from the terminal's, zoom included,
+  // so Cmd+- on the Agents page scales a GUI Agent as it does a TUI one.
+  const fontSize = conversationFontSize(
+    appearance?.terminalFontSize ?? DEFAULT_FONT_SIZE,
+  );
   const style = {
-    "--conversation-font-size": `${appearance?.terminalFontSize ?? DEFAULT_FONT_SIZE}px`,
+    "--conversation-font-size": `${fontSize}px`,
   } as CSSProperties;
 
   const topLevel = tree.children.get(null) ?? NO_ENTRIES;
@@ -233,93 +362,110 @@ export function ConversationSurface({
     <ConversationActionsProvider value={actions}>
       <FocusComposerProvider value={focusComposer}>
         <RewindMessageProvider value={rewindMessage}>
-          <EntryTreeContext.Provider value={tree}>
-            <SubagentLayoutProvider value={subagents}>
-              <section
-                ref={surface}
-                className="conversation-surface"
-                aria-label={label}
-                style={style}
-                hidden={hidden}
-                onKeyDown={onKeyDown}
-              >
-                <div className="conversation-views">
-                  <div className="conversation-main">
-                    <div
-                      className="conversation-body"
-                      data-view="conversation"
-                      hidden={maximized !== undefined}
-                    >
-                      <div className="conversation-scroll" ref={scroller}>
-                        {topLevel.length === 0 &&
-                        transcript.sending.length === 0 &&
-                        tree.unattached.length === 0 ? (
-                          <EmptyTranscript />
-                        ) : null}
-                        <div
-                          className="conversation-transcript conversation-selectable"
-                          ref={content}
-                        >
-                          {topLevel.map((entry) => (
-                            <EntryView key={entry.id} entry={entry} depth={0} />
-                          ))}
-                          {transcript.sending.map((message) => (
-                            <SendingView key={message.id} message={message} />
-                          ))}
-                          {tree.unattached.map((request) => (
-                            <div
-                              className="conversation-entry"
-                              data-kind="request"
-                              data-entry-id={`request:${request.id}`}
-                              key={request.id}
-                            >
-                              <RequestCard request={request} />
-                            </div>
-                          ))}
+          <AgentCwdProvider value={transcript.session.cwd}>
+            <EntryTreeContext.Provider value={tree}>
+              <SubagentLayoutProvider value={subagents}>
+                <section
+                  ref={surface}
+                  className="conversation-surface"
+                  aria-label={label}
+                  style={style}
+                  hidden={hidden}
+                  onKeyDown={onKeyDown}
+                >
+                  <div className="conversation-views">
+                    {/* The Agent's own column, whose top right corner the
+                      Continue button sits in (`ContinueElsewhere`). */}
+                    <div className="conversation-main" data-agent-column="">
+                      {finding ? (
+                        <FindBar
+                          ref={findBar}
+                          root={findRoot}
+                          scope={findScope}
+                          revision={transcript}
+                          onClose={closeFind}
+                        />
+                      ) : null}
+                      <div
+                        className="conversation-body"
+                        data-view="conversation"
+                        hidden={maximized !== undefined}
+                      >
+                        <div className="conversation-scroll" ref={scroller}>
+                          {topLevel.length === 0 &&
+                          transcript.sending.length === 0 &&
+                          tree.unattached.length === 0 ? (
+                            <EmptyTranscript />
+                          ) : null}
+                          <div
+                            className="conversation-transcript conversation-selectable"
+                            ref={content}
+                          >
+                            {topLevel.map((entry) => (
+                              <EntryView
+                                key={entry.id}
+                                entry={entry}
+                                depth={0}
+                              />
+                            ))}
+                            {transcript.sending.map((message) => (
+                              <SendingView key={message.id} message={message} />
+                            ))}
+                            {tree.unattached.map((request) => (
+                              <div
+                                className="conversation-entry"
+                                data-kind="request"
+                                data-entry-id={`request:${request.id}`}
+                                key={request.id}
+                              >
+                                <RequestCard request={request} />
+                              </div>
+                            ))}
+                          </div>
                         </div>
+                        {unseen ? (
+                          <button
+                            type="button"
+                            className="conversation-latest"
+                            onClick={jumpToLatest}
+                          >
+                            <ArrowDownIcon />
+                            New output
+                          </button>
+                        ) : null}
                       </div>
-                      {unseen ? (
+                      {maximized !== undefined ? (
+                        <SubagentPane
+                          key={maximized.id}
+                          entry={maximized}
+                          place="maximized"
+                          tree={tree}
+                        />
+                      ) : null}
+                      {transcript.requests.length > 0 ? (
                         <button
                           type="button"
-                          className="conversation-latest"
-                          onClick={jumpToLatest}
+                          className="conversation-waiting"
+                          onClick={showFirstRequest}
                         >
-                          <ArrowDownIcon />
-                          New output
+                          {waitingSentence(transcript.requests.length)} ↑
                         </button>
                       ) : null}
-                    </div>
-                    {maximized !== undefined ? (
-                      <SubagentPane
-                        key={maximized.id}
-                        entry={maximized}
-                        place="maximized"
-                        tree={tree}
+                      <Composer
+                        transcript={transcript}
+                        openTask={openTask}
+                        inputRef={composer}
+                        pickers={pickers}
+                        openSetting={openSetting}
+                        restored={restored}
                       />
-                    ) : null}
-                    <SubagentSwitcher />
-                    {transcript.requests.length > 0 ? (
-                      <button
-                        type="button"
-                        className="conversation-waiting"
-                        onClick={showFirstRequest}
-                      >
-                        {waitingSentence(transcript.requests.length)} ↑
-                      </button>
-                    ) : null}
-                    <Composer
-                      transcript={transcript}
-                      inputRef={composer}
-                      pickers={pickers}
-                      openSetting={openSetting}
-                      restored={restored}
-                    />
+                    </div>
+                    <SubagentColumn tree={tree} />
                   </div>
-                  <SubagentColumn tree={tree} />
-                </div>
-              </section>
-            </SubagentLayoutProvider>
-          </EntryTreeContext.Provider>
+                </section>
+              </SubagentLayoutProvider>
+            </EntryTreeContext.Provider>
+          </AgentCwdProvider>
         </RewindMessageProvider>
       </FocusComposerProvider>
     </ConversationActionsProvider>

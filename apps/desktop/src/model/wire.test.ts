@@ -21,6 +21,8 @@ import {
   agentProfileId,
   CLOSE_STEPS,
   DIAGNOSTIC_CODES,
+  DomainError,
+  DomainErrorCode,
   type AgentControlState,
   type DiagnosticCode,
   type WorkspaceClose,
@@ -28,9 +30,19 @@ import {
 } from "./domain.js";
 import {
   agentProfilesWire,
+  agentRefusal,
+  domainRefusal,
+  errorWire,
+  errorWireAt,
+  failureText,
   intentFromWire,
   InvalidIntent,
+  NamedFailure,
+  namedFailure,
+  namedFailureAt,
   snapshotWire,
+  withDetail,
+  withSummary,
 } from "./wire.js";
 import type { AppIntentWire } from "../ipc/appShell.js";
 import type {
@@ -409,5 +421,146 @@ describe("how an Agent is shown, across the wire", () => {
       () => undefined,
     ).workspaces[0]!.agents[0]!;
     expect(shown.presentation).toBe("gui");
+  });
+});
+
+/**
+ * A failure DevHub knows by name: one class, whose state is the wire it is
+ * drawn as, and whose message is that wire serialised — Electron carries
+ * only a message across IPC — so it reaches the page as itself however many
+ * times main hands it on.
+ */
+describe("a named failure", () => {
+  const wire = withDetail(
+    errorWireAt("workspace_unavailable"),
+    "the folder is gone",
+  );
+
+  it("is drawn as its own wire, title and detail", () => {
+    expect(errorWire(new NamedFailure(wire))).toEqual(wire);
+    expect(errorWire(new NamedFailure(wire))).toMatchObject({
+      code: "workspace_unavailable",
+      summary: "The workspace is unavailable.",
+      detail: "the folder is gone",
+    });
+  });
+
+  it("is the wire itself as its message, which the page unwraps", () => {
+    expect(JSON.parse(new NamedFailure(wire).message)).toEqual(wire);
+  });
+
+  it("stays itself when a boundary hands it on again", () => {
+    const failure = new NamedFailure(wire);
+    expect(namedFailure(failure)).toBe(failure);
+    expect(errorWire(namedFailure(namedFailure(failure)))).toEqual(wire);
+    expect(
+      errorWire(
+        new NamedFailure(
+          JSON.parse(new NamedFailure(wire).message) as typeof wire,
+        ),
+      ),
+    ).toEqual(wire);
+  });
+
+  it("reads as its title and its detail where it is text", () => {
+    expect(failureText(new NamedFailure(wire))).toBe(
+      "The workspace is unavailable. the folder is gone",
+    );
+    expect(
+      failureText(
+        new NamedFailure(
+          withSummary(errorWireAt("workspace_unavailable"), "fatal: no"),
+        ),
+      ),
+    ).toBe("fatal: no");
+  });
+});
+
+/**
+ * The coordinator's refusals are named failures like every other: the model
+ * names what it refused in its own vocabulary, and these are the one place
+ * that vocabulary becomes a title.
+ */
+describe("a refusal the model raises", () => {
+  it("is a named failure under the title its domain code reads as", () => {
+    const cases: readonly [DomainErrorCode, string][] = [
+      [DomainErrorCode.UnknownWorkspace, "unknown_context"],
+      [DomainErrorCode.UnknownAgent, "unknown_context"],
+      [DomainErrorCode.WorkspaceUnavailable, "workspace_unavailable"],
+      [DomainErrorCode.WorkspaceClosing, "workspace_closing"],
+      [DomainErrorCode.WorkspaceClosingFailed, "workspace_close_failed"],
+      [DomainErrorCode.InvalidProfile, "agent_profile_unavailable"],
+      [DomainErrorCode.ScratchCannotClose, "invalid_intent"],
+    ];
+    for (const [code, wire] of cases) {
+      const refusal = domainRefusal(code);
+      expect(refusal).toBeInstanceOf(NamedFailure);
+      expect(errorWire(refusal)).toBe(refusal.wire);
+      expect(refusal.wire.code).toBe(wire);
+    }
+  });
+
+  it("carries the raiser's sentence as its detail", () => {
+    expect(
+      domainRefusal(DomainErrorCode.InvalidProfile, "only as a terminal").wire,
+    ).toMatchObject({
+      code: "agent_profile_unavailable",
+      summary: "The agent could not start from this profile.",
+      detail: "only as a terminal",
+    });
+    expect(namedFailureAt("operation_pending").wire).not.toHaveProperty(
+      "detail",
+    );
+  });
+
+  it("names the Agent port's refusal by what the port said", () => {
+    expect(agentRefusal("tmux_session_conflict", "taken").wire).toMatchObject({
+      code: "tmux_session_conflict",
+      detail: "taken",
+    });
+    expect(agentRefusal("agent_runtime_unavailable").wire.code).toBe(
+      "agent_runtime_unavailable",
+    );
+    // A conversation's reading is drawn on its row, never as a port refusal.
+    expect(() => agentRefusal("conversation_failed")).toThrow(
+      /not a port refusal/,
+    );
+  });
+
+  it("is not a bare DomainError, which only the coordinator converts", () => {
+    // A `DomainError` that escaped the coordinator is a broken invariant, and
+    // is drawn as the catch-all rather than under a title it was never given.
+    expect(
+      errorWire(new DomainError(DomainErrorCode.WorkspaceClosing)).code,
+    ).toBe("native_unavailable");
+  });
+
+  it("includes a wire intent that carries no command", () => {
+    expect(new InvalidIntent()).toBeInstanceOf(NamedFailure);
+    expect(errorWire(namedFailure(new InvalidIntent())).code).toBe(
+      "invalid_intent",
+    );
+  });
+});
+
+describe("a failure DevHub did not expect", () => {
+  it("is drawn as the app shell's catch-all with its message as the detail", () => {
+    expect(errorWire(new Error("boom"))).toMatchObject({
+      code: "native_unavailable",
+      summary: "The native app shell is unavailable.",
+      detail: "boom",
+    });
+  });
+
+  it("becomes a named failure under that catch-all at a boundary", () => {
+    expect(errorWire(namedFailure(new Error("boom")))).toMatchObject({
+      code: "native_unavailable",
+      detail: "boom",
+    });
+  });
+
+  it("reads as its own message where it is text", () => {
+    expect(failureText(new Error("boom"))).toBe("boom");
+    expect(failureText("boom")).toBe("boom");
   });
 });
