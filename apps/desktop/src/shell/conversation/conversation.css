@@ -138,7 +138,6 @@
   border-radius: var(--radius-row);
   background: none;
   color: var(--secondary);
-  cursor: pointer;
   font: inherit;
 }
 
@@ -148,7 +147,6 @@
 }
 
 .conversation-find-button:disabled {
-  cursor: default;
   opacity: 0.4;
 }
 
@@ -181,7 +179,7 @@
   display: none;
 }
 
-/* The transcript's own rectangle: what the "New output" button floats in. */
+/* The transcript's own rectangle: what the way-back-down button floats in. */
 .conversation-body {
   min-width: 0;
   position: relative;
@@ -395,7 +393,6 @@
   border-radius: var(--radius-control);
   background: transparent;
   color: var(--tertiary);
-  cursor: pointer;
   font: inherit;
   line-height: 1;
 }
@@ -520,7 +517,6 @@
   border-radius: var(--radius-control);
   background: transparent;
   color: var(--tertiary);
-  cursor: pointer;
   font: inherit;
   font-size: 0.8em;
   gap: 0.4em;
@@ -583,7 +579,6 @@
   display: inline-flex;
   align-items: center;
   color: var(--tertiary);
-  cursor: pointer;
   font-size: 0.9em;
   gap: 0.35em;
   list-style: none;
@@ -890,7 +885,6 @@
   border-radius: var(--radius-row);
   margin: 0 calc(-1 * var(--space-2));
   color: var(--secondary);
-  cursor: pointer;
   gap: var(--space-2);
   list-style: none;
 }
@@ -1248,7 +1242,6 @@
   border-radius: 50%;
   background: var(--raised);
   color: var(--secondary);
-  cursor: pointer;
   font-size: 0.85em;
   line-height: 1;
 }
@@ -1355,7 +1348,6 @@
   border: 0;
   background: none;
   color: var(--tertiary);
-  cursor: pointer;
   font: inherit;
   font-size: 0.8em;
 }
@@ -1378,7 +1370,6 @@
   align-items: baseline;
   padding: var(--space-2) var(--space-3);
   border-radius: var(--radius-panel);
-  cursor: pointer;
   gap: var(--space-2);
   list-style: none;
 }
@@ -1448,7 +1439,6 @@
   border: 0;
   background: none;
   color: var(--tertiary);
-  cursor: pointer;
   font: inherit;
   font-size: 0.85em;
 }
@@ -1486,32 +1476,6 @@
   font-size: 0.9em;
 }
 
-/* An answered AskUserQuestion call's record, in its readable view: each
-   question over what was chosen, and the chosen option's preview in the
-   card's own box. */
-.conversation-asked {
-  display: flex;
-  flex-direction: column;
-  gap: var(--space-2);
-}
-
-.conversation-asked-chosen {
-  padding: 0;
-  margin: 0;
-  list-style: none;
-}
-
-.conversation-asked-chosen li::before {
-  color: var(--tertiary);
-  content: "→ ";
-}
-
-.conversation-asked-question > .conversation-question-preview {
-  max-width: 100%;
-  margin-top: var(--space-1);
-  width: fit-content;
-}
-
 /* The person's message on its way to the CLI: the same bubble, quieter,
    until the CLI's echo puts the message itself in its place. */
 .conversation-entry[data-sending] .conversation-user {
@@ -1525,10 +1489,6 @@
   margin-top: 2px;
   color: color-mix(in srgb, var(--danger) 75%, var(--secondary));
   font-size: 0.8em;
-}
-
-.conversation-tool-denial > summary {
-  cursor: pointer;
 }
 
 .conversation-tool-denial-detail {
@@ -1659,24 +1619,24 @@
 
 /* ------------------------------------------------------------- Requests */
 
-/* Asked of the person: it stands out from the transcript without shouting —
-   a tinted card with its choices as buttons. */
+/* Asked of the person: a panel of the transcript's own, set off by its
+   border and a caption in the waiting colour rather than a tint. Its
+   controls are the conversation's small ones — options as rows of a list,
+   as DevHub's pickers draw them, and the answers as the small buttons of an
+   inline confirmation (`.conversation-confirm`), at the trailing end. */
 .conversation-request {
-  padding: var(--space-3);
-  border: 1px solid color-mix(in srgb, var(--status-waiting) 45%, transparent);
+  padding: var(--space-2) var(--space-3) var(--space-3);
+  border: 1px solid var(--line);
   border-radius: var(--radius-panel);
   margin-top: var(--space-2);
-  background: color-mix(in srgb, var(--status-waiting) 6%, var(--surface));
-  box-shadow: var(--shadow-raised);
+  background: var(--raised);
 }
 
 .conversation-request-eyebrow {
   margin-bottom: var(--space-1);
   color: var(--status-waiting);
-  font-size: 0.75em;
+  font-size: 0.85em;
   font-weight: 600;
-  letter-spacing: 0.04em;
-  text-transform: uppercase;
 }
 
 .conversation-request-title {
@@ -1711,24 +1671,29 @@
 .conversation-request-choices {
   display: flex;
   flex-wrap: wrap;
-  margin-top: var(--space-3);
+  align-items: baseline;
+  justify-content: flex-end;
+  margin-top: var(--space-2);
+  font-size: 0.85em;
   gap: var(--space-2);
+  line-height: 1.4;
 }
 
 .conversation-request-choice {
   display: inline-flex;
-  align-items: baseline;
-  padding: var(--space-1) var(--space-3);
+  flex: none;
+  align-items: center;
+  padding: 2px var(--space-2);
   border: 1px solid var(--line);
   border-radius: var(--radius-control);
   background: var(--raised);
   color: var(--primary);
-  cursor: pointer;
   font: inherit;
+  gap: 0.4em;
 }
 
 .conversation-request-choice:hover:not(:disabled) {
-  border-color: var(--line-strong);
+  background: var(--wash);
 }
 
 .conversation-request-choice[data-tone="allow"] {
@@ -1738,7 +1703,6 @@
 }
 
 .conversation-request-choice[data-tone="allow"]:hover:not(:disabled) {
-  border-color: transparent;
   background: color-mix(in srgb, var(--accent) 88%, var(--primary));
 }
 
@@ -1747,7 +1711,6 @@
 }
 
 .conversation-request-choice:disabled {
-  cursor: default;
   opacity: 0.5;
 }
 
@@ -1757,14 +1720,11 @@
 }
 
 .conversation-request-key {
-  display: inline-block;
-  min-width: 1.2em;
-  margin-right: var(--space-1);
   opacity: 0.6;
   font-family: var(--font-mono);
   text-autospace: no-autospace;
   text-spacing-trim: space-all;
-  font-size: 0.85em;
+  font-size: 0.9em;
 }
 
 .conversation-request:focus-visible {
@@ -1776,38 +1736,186 @@
 .conversation-question-other {
   width: 100%;
   box-sizing: border-box;
-  padding: var(--space-1) var(--space-2);
+  padding: 2px var(--space-2);
   border: 1px solid var(--line);
   border-radius: var(--radius-control);
-  margin-top: var(--space-2);
+  margin-top: var(--space-1);
   background: var(--surface);
   color: var(--primary);
   font: inherit;
+  font-size: 0.92em;
+  resize: vertical;
 }
 
-.conversation-question {
-  padding: 0;
-  border: 0;
-  margin: 0 0 var(--space-2);
+.conversation-request-text textarea:focus-visible,
+.conversation-question-other:focus-visible {
+  outline: 2px solid var(--focus-ring);
+  outline-offset: -1px;
 }
 
-.conversation-question > legend {
-  font-weight: 600;
-}
-
-.conversation-question > p {
+/* An elicitation's page to visit, and its form: each field a small caption
+   over its control, as a question's header over its options, and what is
+   wrong with it under it in the danger colour. */
+.conversation-request-url {
   margin: var(--space-1) 0;
+  font-size: 0.9em;
+  overflow-wrap: anywhere;
 }
 
-.conversation-question-option {
+.conversation-request-form {
+  max-width: 36em;
+}
+
+.conversation-form-field {
   display: flex;
-  align-items: baseline;
+  flex-direction: column;
+  margin-top: var(--space-2);
+}
+
+.conversation-form-input {
+  box-sizing: border-box;
+  padding: 2px var(--space-2);
+  border: 1px solid var(--line);
+  border-radius: var(--radius-control);
+  margin-top: var(--space-1);
+  background: var(--surface);
+  color: var(--primary);
+  font: inherit;
+  font-size: 0.92em;
+}
+
+.conversation-form-input:focus-visible {
+  outline: 2px solid var(--focus-ring);
+  outline-offset: -1px;
+}
+
+.conversation-form-field[data-invalid] .conversation-form-input {
+  border-color: var(--danger);
+}
+
+.conversation-form-check {
+  display: flex;
+  align-items: center;
   gap: var(--space-2);
 }
 
-.conversation-question-description {
+.conversation-form-description,
+.conversation-form-problem {
+  margin: 2px 0 0;
+  font-size: 0.85em;
+}
+
+.conversation-form-description {
   color: var(--secondary);
-  font-size: 0.9em;
+}
+
+.conversation-form-problem {
+  color: var(--danger);
+}
+
+/* A question: its header a small caption over its words, then its options. */
+.conversation-question {
+  min-width: 0;
+  padding: 0;
+  border: 0;
+  margin: var(--space-2) 0 0;
+}
+
+.conversation-question-header {
+  padding: 0;
+  color: var(--secondary);
+  font-size: 0.8em;
+  font-weight: 600;
+}
+
+.conversation-question-words {
+  margin: 1px 0 var(--space-1);
+}
+
+.conversation-question-options {
+  display: flex;
+  flex-direction: column;
+  min-width: 0;
+  gap: 1px;
+}
+
+/* An option is a row of a list, as a picker's (`.mac-list-row`): the pointer
+   washes it, and a chosen one is the picker's selection, with its check. */
+.conversation-question-option {
+  position: relative;
+  display: flex;
+  align-items: center;
+  min-width: 0;
+  padding: 3px var(--space-2);
+  border-radius: var(--radius-row);
+  gap: var(--space-2);
+}
+
+label.conversation-question-option:hover,
+.conversation-question-option[data-shown] {
+  background: var(--wash);
+}
+
+.conversation-question-option[data-picked] {
+  background: var(--accent);
+  color: var(--accent-ink);
+}
+
+/* The radio or checkbox is there for the keyboard; the row shows its state. */
+.conversation-question-control {
+  position: absolute;
+  width: 1px;
+  height: 1px;
+  margin: 0;
+  opacity: 0;
+  pointer-events: none;
+}
+
+.conversation-question-option:has(
+  .conversation-question-control:focus-visible
+) {
+  outline: 2px solid var(--focus-ring);
+  outline-offset: -2px;
+}
+
+.conversation-question-mark {
+  flex: none;
+  width: 1em;
+  color: var(--accent);
+  text-align: center;
+}
+
+.conversation-question-option[data-picked] .conversation-question-mark {
+  color: var(--accent-ink);
+}
+
+.conversation-question-text {
+  display: flex;
+  flex-direction: column;
+  min-width: 0;
+}
+
+.conversation-question-description {
+  overflow: hidden;
+  color: var(--secondary);
+  font-size: 0.85em;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+.conversation-question-option[data-picked] .conversation-question-description {
+  color: color-mix(in srgb, var(--accent-ink) 78%, transparent);
+}
+
+.conversation-question-note {
+  margin: var(--space-1) 0 0;
+  color: var(--secondary);
+  font-size: 0.85em;
+}
+
+/* Rows as wide as a picker's, not the card's. */
+.conversation-question-body:not([data-previewed]) {
+  max-width: 36em;
 }
 
 /* A single-select question whose options carry previews: the options on the
@@ -1819,11 +1927,6 @@
   grid-template-columns: minmax(12em, 2fr) minmax(0, 3fr);
 }
 
-.conversation-question-option[data-shown] {
-  border-radius: var(--radius-row);
-  background: var(--wash);
-}
-
 /* A preview is Markdown in a monospace box: an ASCII mockup keeps its columns
    (no line is wrapped or its spaces folded), and a long one scrolls inside
    the box rather than growing the card. */
@@ -1831,7 +1934,7 @@
   max-height: 22em;
   box-sizing: border-box;
   padding: var(--space-2) var(--space-3);
-  border: 1px solid var(--line);
+  border: 1px solid var(--line-soft);
   border-radius: var(--radius-control);
   background: var(--sunken);
   font-family: var(--font-mono);
@@ -1854,7 +1957,20 @@
   color: var(--tertiary);
 }
 
-/* ------------------------------------------------------ New output */
+/* An answered call's questions, in its fold for reference. */
+.conversation-question-record {
+  padding: 0 var(--space-3) var(--space-3);
+}
+
+.conversation-question-record > .conversation-question:first-child {
+  margin-top: var(--space-1);
+}
+
+/* --------------------------------------------------- Back to the end */
+
+/* Shown whenever the transcript is not following the end, whatever moved it
+   (the person, a find match, a Clip closing): "New output" if some arrived
+   since, "Latest" otherwise. */
 
 .conversation-latest {
   position: absolute;
@@ -1868,7 +1984,6 @@
   background: var(--raised);
   box-shadow: var(--shadow-dialog);
   color: var(--primary);
-  cursor: pointer;
   font: inherit;
   font-size: 0.85em;
   gap: var(--space-1);
@@ -1897,7 +2012,6 @@
   margin: 0 auto var(--space-2);
   background: color-mix(in srgb, var(--status-waiting) 8%, var(--surface));
   color: var(--primary);
-  cursor: pointer;
   font: inherit;
   font-size: 0.85em;
   text-align: center;
@@ -1947,7 +2061,6 @@
   border-radius: var(--radius-control);
   background: var(--raised);
   color: var(--primary);
-  cursor: pointer;
   font: inherit;
   gap: 0.4em;
 }
@@ -1971,7 +2084,6 @@
 }
 
 .conversation-pending-footer button:disabled {
-  cursor: default;
   opacity: 0.5;
 }
 
@@ -2083,11 +2195,9 @@
   border-radius: var(--radius-control);
   background: transparent;
   color: var(--secondary);
-  cursor: pointer;
 }
 
 .conversation-subagent-message-send:disabled {
-  cursor: default;
   opacity: 0.5;
 }
 
@@ -2143,7 +2253,6 @@
   padding: 0;
   border: 0;
   background: none;
-  cursor: pointer;
   font-family: inherit;
   gap: 0.4em;
   text-align: left;
@@ -2232,7 +2341,6 @@
   border-radius: var(--radius-row);
   background: none;
   color: var(--tertiary);
-  cursor: pointer;
 }
 
 .conversation-background-stop svg {
@@ -2246,7 +2354,6 @@
 }
 
 .conversation-background-stop:disabled {
-  cursor: default;
   opacity: 0.4;
 }
 
@@ -2260,10 +2367,6 @@
   margin: 2px 0 var(--space-1);
   padding: 0 var(--space-1);
   font-size: inherit;
-}
-
-button.conversation-background-line {
-  cursor: pointer;
 }
 
 button.conversation-background-line:hover {
@@ -2405,7 +2508,6 @@ button.conversation-background-line:hover {
   padding: 0;
   border: 0;
   border-radius: 50%;
-  cursor: pointer;
   font: inherit;
 }
 
@@ -2417,7 +2519,6 @@ button.conversation-background-line:hover {
 .conversation-send:disabled {
   background: var(--wash-strong);
   color: var(--tertiary);
-  cursor: default;
 }
 
 .conversation-stop {
@@ -2444,67 +2545,92 @@ button.conversation-background-line:hover {
 }
 
 .conversation-setting {
+  position: relative;
   display: inline-flex;
-  align-items: center;
-  padding: 0 0 0 var(--space-2);
-  border-radius: var(--radius-control);
-  color: var(--tertiary);
-  gap: 0.3em;
 }
 
-.conversation-setting:has(select:not(:disabled)):hover {
-  background: var(--wash);
+/* The closed picker, and a setting with nothing to choose from, alike: one
+   line of the composer's words, each part centred in the box, so the value,
+   the note and the arrow sit on the line the label does. */
+.conversation-setting-face {
+  display: inline-flex;
+  align-items: center;
+  padding: 2px var(--space-2);
+  border: 0;
+  border-radius: var(--radius-control);
+  background: none;
+  color: var(--tertiary);
+  font: inherit;
+  gap: 0.3em;
+  line-height: 1.55;
 }
 
 .conversation-setting-value {
-  padding-right: var(--space-2);
+  overflow: hidden;
+  max-width: 14em;
   color: var(--secondary);
+  text-overflow: ellipsis;
+  white-space: nowrap;
 }
 
 /* Why a setting with nothing to choose from can't be changed, read beside it. */
 .conversation-setting-note {
-  padding-right: var(--space-2);
   color: var(--tertiary);
   font-size: 0.85em;
 }
 
-.conversation-setting select {
-  max-width: 14em;
-  padding: 2px 0;
-  border: 0;
-  appearance: none;
-  background: transparent;
-  color: var(--secondary);
-  cursor: pointer;
-  field-sizing: content;
-  font: inherit;
-  outline: none;
+/* The picker's arrow, a drawn chevron centred on the line (a text "▾" sat
+   on the baseline, under the words' middle). */
+.conversation-setting-chevron {
+  display: inline-flex;
+  font-size: 0.75em;
 }
 
-/* The picker's own arrow, drawn after the value: `appearance: none` took the
-   platform's, which would have sat at the far end of a stretched box. */
-.conversation-setting:has(select)::after {
-  padding-right: var(--space-2);
-  color: var(--tertiary);
-  content: "▾";
-  font-size: 0.85em;
-  pointer-events: none;
+button.conversation-setting-face:not(:disabled):is(
+    :hover,
+    [aria-expanded="true"]
+  ) {
+  background: var(--wash);
 }
 
 /* A value the session has not named yet reads as a remark, not a value. */
-.conversation-setting[data-unknown] :is(select, .conversation-setting-value) {
+.conversation-setting[data-unknown] .conversation-setting-value {
   color: var(--tertiary);
   font-style: italic;
 }
 
-.conversation-setting select:disabled {
-  cursor: default;
+button.conversation-setting-face:disabled {
   opacity: 0.6;
 }
 
-.conversation-setting:has(select:focus-visible) {
+button.conversation-setting-face:focus-visible {
   outline: 2px solid var(--focus-ring);
   outline-offset: 0;
+}
+
+/* The open picker: DevHub's list rows in the panel the `/` command list is
+   drawn in, over the picker it opened from. */
+.conversation-setting-menu {
+  position: absolute;
+  z-index: 2;
+  bottom: calc(100% + var(--space-1));
+  left: 0;
+  display: flex;
+  width: max-content;
+  min-width: 100%;
+  max-width: 24em;
+  max-height: 40vh;
+  flex-direction: column;
+}
+
+.conversation-setting-list {
+  flex: 1 1 auto;
+  min-height: 0;
+  padding: var(--space-1);
+}
+
+.conversation-setting-choice {
+  white-space: nowrap;
 }
 
 /*
@@ -2523,6 +2649,12 @@ button.conversation-background-line:hover {
   display: flex;
   flex-direction: column;
   max-height: 40vh;
+}
+
+/* The composer's popups — the `/` command list and an open setting picker —
+   are one panel. */
+.conversation-completions,
+.conversation-setting-menu {
   border: 1px solid var(--line);
   border-radius: var(--radius-panel);
   background: var(--raised);

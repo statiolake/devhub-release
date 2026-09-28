@@ -15,13 +15,22 @@
 import "@testing-library/jest-dom/vitest";
 import { readFileSync } from "node:fs";
 import {
+  act,
   cleanup,
   fireEvent,
   screen,
   waitFor,
   within,
 } from "@testing-library/react";
-import { afterEach, beforeAll, describe, expect, it, vi } from "vitest";
+import {
+  afterEach,
+  beforeAll,
+  beforeEach,
+  describe,
+  expect,
+  it,
+  vi,
+} from "vitest";
 import {
   EMPTY_SESSION,
   entryId,
@@ -33,6 +42,7 @@ import {
 } from "../../model/conversation";
 import {
   COMPOSER_PLACEHOLDER,
+  DRAFT_PAUSE_MS,
   REWIND_NOTE,
   composerPlaceholder,
 } from "./Composer";
@@ -41,6 +51,10 @@ import {
   entry,
   fakeActions,
   installResizeObserver,
+  NOT_YET,
+  openSetting,
+  settingPicker,
+  settingValue,
 } from "./surfaceTestKit";
 import {
   opened,
@@ -53,8 +67,6 @@ import {
 
 beforeAll(() => {
   installResizeObserver();
-  // jsdom has no native picker to open; this records that one was asked for.
-  HTMLSelectElement.prototype.showPicker = vi.fn();
   // Nor any layout to scroll.
   Element.prototype.scrollIntoView = vi.fn();
 });
@@ -63,18 +75,21 @@ afterEach(cleanup);
 
 const COMMANDS: readonly SlashCommand[] = [
   {
+    trigger: "/",
     name: "review",
     description: "Review the current diff",
     argumentHint: "[path]",
     route: "message",
   },
   {
+    trigger: "/",
     name: "compact",
     description: "Summarize the conversation so far",
     argumentHint: undefined,
     route: "message",
   },
   {
+    trigger: "/",
     name: "model",
     description: "Choose the model",
     argumentHint: undefined,
@@ -384,9 +399,10 @@ describe("slash commands", () => {
     const { actions } = draw(withSession());
     type("/mod");
     press("Enter");
-    const picker = screen.getByRole("combobox", { name: "Model" });
+    const picker = settingPicker("Model");
     expect(picker).toHaveFocus();
-    expect(HTMLSelectElement.prototype.showPicker).toHaveBeenCalled();
+    expect(picker).toHaveAttribute("aria-expanded", "true");
+    expect(screen.getByRole("listbox", { name: "Model" })).toBeVisible();
     expect(composer()).toHaveValue("");
     expect(actions.send).not.toHaveBeenCalled();
   });
@@ -408,6 +424,65 @@ describe("slash commands", () => {
     expect(screen.queryByRole("listbox")).toBeNull();
     press("Enter", SEND);
     expect(actions.send).toHaveBeenCalledWith("/zzz", []);
+  });
+});
+
+describe("skills", () => {
+  const SKILLS: readonly SlashCommand[] = [
+    ...COMMANDS,
+    {
+      trigger: "$",
+      name: "release-notes",
+      description: "Write release notes",
+      argumentHint: undefined,
+      route: "message",
+    },
+    {
+      trigger: "$",
+      name: "skill-creator",
+      description: "Create a skill",
+      argumentHint: undefined,
+      route: "message",
+    },
+  ];
+  const withSkills = () => withSession([], { ...SESSION, commands: SKILLS });
+
+  it("offers the Agent's skills after a $, anywhere in the message, and only its commands after a /", () => {
+    draw(withSkills());
+    type("$");
+    expect(
+      within(screen.getByRole("listbox", { name: "Skills" }))
+        .getAllByRole("option")
+        .map((option) => option.textContent),
+    ).toEqual([
+      "$release-notesWrite release notes",
+      "$skill-creatorCreate a skill",
+    ]);
+    type("please use $sk");
+    expect(
+      within(screen.getByRole("listbox", { name: "Skills" }))
+        .getAllByRole("option")
+        .map((option) => option.textContent),
+    ).toEqual(["$skill-creatorCreate a skill"]);
+    type("/");
+    expect(
+      within(screen.getByRole("listbox", { name: "Commands" }))
+        .getAllByRole("option")
+        .map((option) => option.textContent?.slice(0, 1)),
+    ).toEqual(["/", "/", "/"]);
+    // Not in the middle of a word, and not once the name is done.
+    type("a$re");
+    expect(screen.queryByRole("listbox")).toBeNull();
+    type("use $release-notes now");
+    expect(screen.queryByRole("listbox")).toBeNull();
+  });
+
+  it("completes the skill in place of what was typed after the $, keeping the words before it, and sends nothing", () => {
+    const { actions } = draw(withSkills());
+    type("please use $rel");
+    press("Enter");
+    expect(composer()).toHaveValue("please use $release-notes ");
+    expect(actions.send).not.toHaveBeenCalled();
   });
 });
 
@@ -458,14 +533,29 @@ describe("history", () => {
 });
 
 describe("stopping a turn", () => {
-  it("stops a running turn on Esc or Ctrl+C, from the composer or the transcript", () => {
+  it("stops a running turn on Esc or Ctrl+C, from the composer, the transcript, or with the keyboard nowhere", () => {
     const { actions } = draw(withSession([RUNNING, put(user("u1", "go"))]));
     press("Escape");
     fireEvent.keyDown(composer(), { key: "c", ctrlKey: true });
     fireEvent.keyDown(document.querySelector(".conversation-scroll")!, {
       key: "Escape",
     });
-    expect(actions.interrupt).toHaveBeenCalledTimes(3);
+    // A click on the transcript's words leaves the keyboard on the body.
+    fireEvent.keyDown(document.body, { key: "Escape" });
+    expect(actions.interrupt).toHaveBeenCalledTimes(4);
+  });
+
+  it("leaves those keys alone while the pane is not the one shown, or when they are typed outside it", () => {
+    const { actions, redraw } = draw(
+      withSession([RUNNING, put(user("u1", "go"))]),
+    );
+    const elsewhere = document.createElement("input");
+    document.body.append(elsewhere);
+    fireEvent.keyDown(elsewhere, { key: "Escape" });
+    redraw(withSession([RUNNING, put(user("u1", "go"))]), true);
+    fireEvent.keyDown(document.body, { key: "Escape" });
+    elsewhere.remove();
+    expect(actions.interrupt).not.toHaveBeenCalled();
   });
 
   it("does nothing on those keys when no turn is running, or while composing", () => {
@@ -514,13 +604,11 @@ describe("focus", () => {
 describe("the header", () => {
   it("offers the session's own choices and shows the current one", () => {
     draw(withSession());
-    const model = screen.getByRole("combobox", { name: "Model" });
-    expect(model).toHaveValue("large");
-    expect(
-      within(model)
-        .getAllByRole("option")
-        .map((option) => option.textContent),
-    ).toEqual(["Large", "Small"]);
+    expect(settingValue("Model")).toBe("Large");
+    expect(openSetting("Model").map((row) => row.textContent)).toEqual([
+      "Large",
+      "Small",
+    ]);
     // No choices: a fact to read, not a picker.
     expect(screen.queryByRole("combobox", { name: "Permissions" })).toBeNull();
     expect(screen.getByText("Permissions").parentElement).toHaveTextContent(
@@ -533,18 +621,18 @@ describe("the header", () => {
   it("asks for a change and moves only when the session says it has", async () => {
     const actions = fakeActions();
     const { redraw } = draw(withSession(), actions);
-    const model = () => screen.getByRole("combobox", { name: "Model" });
-    fireEvent.change(model(), { target: { value: "small" } });
+    fireEvent.click(openSetting("Model")[1]!);
     expect(actions.setSetting).toHaveBeenCalledWith("model", "small");
+    expect(screen.queryByRole("listbox")).toBeNull();
     // Until the session reports the change, the picker says what is true.
-    expect(model()).toHaveValue("large");
+    expect(settingValue("Model")).toBe("Large");
     redraw(
       withSession([], {
         ...SESSION,
         model: { ...SESSION.model, current: "small" },
       }),
     );
-    expect(model()).toHaveValue("small");
+    expect(settingValue("Model")).toBe("Small");
   });
 
   it("reports a change that failed and stays on the current value", async () => {
@@ -553,24 +641,31 @@ describe("the header", () => {
       setSetting: vi.fn(() => Promise.reject(refused)),
     });
     draw(withSession(), actions);
-    const model = screen.getByRole("combobox", { name: "Model" });
-    fireEvent.change(model, { target: { value: "small" } });
+    fireEvent.click(openSetting("Model")[1]!);
     await waitFor(() =>
       expect(actions.reportFailure).toHaveBeenCalledWith(refused),
     );
-    expect(model).toHaveValue("large");
+    expect(settingValue("Model")).toBe("Large");
   });
 
-  it("keeps a current value the choices do not list as an option", () => {
+  it("keeps a current value the choices do not list as a row, checked", () => {
     draw(
       withSession([], {
         ...SESSION,
         model: { ...SESSION.model, current: "experimental" },
       }),
     );
-    expect(screen.getByRole("combobox", { name: "Model" })).toHaveValue(
-      "experimental",
-    );
+    expect(settingValue("Model")).toBe("experimental");
+    expect(
+      openSetting("Model").map((row) => [
+        row.textContent,
+        row.getAttribute("aria-checked"),
+      ]),
+    ).toEqual([
+      ["experimental", "true"],
+      ["Large", "false"],
+      ["Small", "false"],
+    ]);
   });
 
   it("says under the composer how full the context is, and nothing else the session used", () => {
@@ -626,6 +721,7 @@ describe("/resume", () => {
     commands: [
       ...COMMANDS,
       {
+        trigger: "/",
         name: "resume",
         description: "Go on with an earlier session in this Workspace",
         argumentHint: undefined,
@@ -652,6 +748,48 @@ describe("/resume", () => {
     fireEvent.keyDown(composer(), { key: "Enter" });
     expect(actions.openResume).toHaveBeenCalledOnce();
     expect(actions.send).not.toHaveBeenCalled();
+  });
+});
+
+describe("/restart", () => {
+  const restartable = withSession([], {
+    ...SESSION,
+    commands: [
+      ...COMMANDS,
+      {
+        trigger: "/",
+        name: "restart",
+        description:
+          "Restart the session: start the CLI again, reconnecting its MCP servers",
+        argumentHint: undefined,
+        route: "restart",
+      },
+    ],
+  });
+
+  it("typed out whole restarts the session through DevHub and sends nothing", () => {
+    const actions = fakeActions();
+    draw(restartable, actions);
+    fireEvent.change(composer(), { target: { value: "/restart" } });
+    fireEvent.keyDown(composer(), { key: "Escape" });
+    fireEvent.keyDown(composer(), { key: "Enter", ...SEND });
+    expect(actions.restart).toHaveBeenCalledOnce();
+    expect(actions.send).not.toHaveBeenCalled();
+    expect(composer()).toHaveValue("");
+  });
+
+  it("says why when the restart is refused", async () => {
+    const refused = new Error("not now");
+    const actions = fakeActions({
+      restart: vi.fn(() => Promise.reject(refused)),
+    });
+    draw(restartable, actions);
+    fireEvent.change(composer(), { target: { value: "/restart" } });
+    fireEvent.keyDown(composer(), { key: "Escape" });
+    fireEvent.keyDown(composer(), { key: "Enter", ...SEND });
+    await waitFor(() =>
+      expect(actions.reportFailure).toHaveBeenCalledWith(refused),
+    );
   });
 });
 
@@ -1214,5 +1352,136 @@ describe("images", () => {
       clipboardData: { files: [], getData: () => "hello" },
     });
     expect(event).toBe(true);
+  });
+});
+
+describe("the unsent draft", () => {
+  beforeEach(() => {
+    vi.useFakeTimers();
+  });
+  afterEach(() => {
+    vi.useRealTimers();
+  });
+
+  /** Let a resolved call's `then` run. */
+  async function settle() {
+    await act(async () => {});
+  }
+
+  it("is reported once typing pauses, not on every keystroke", () => {
+    const { actions } = draw(withSession());
+    type("fix");
+    act(() => vi.advanceTimersByTime(DRAFT_PAUSE_MS - 1));
+    type("fix the");
+    act(() => vi.advanceTimersByTime(DRAFT_PAUSE_MS - 1));
+    type("fix the build");
+    expect(actions.saveDraft).not.toHaveBeenCalled();
+    act(() => vi.advanceTimersByTime(DRAFT_PAUSE_MS));
+    expect(actions.saveDraft).toHaveBeenCalledTimes(1);
+    expect(actions.saveDraft).toHaveBeenCalledWith("fix the build");
+  });
+
+  it("is reported at once when the page is unloaded, the composer loses the keyboard, or it goes away", () => {
+    const { actions, unmount } = draw(withSession());
+    type("one");
+    fireEvent(window, new Event("pagehide"));
+    expect(actions.saveDraft).toHaveBeenLastCalledWith("one");
+    type("two");
+    fireEvent(window, new Event("beforeunload"));
+    expect(actions.saveDraft).toHaveBeenLastCalledWith("two");
+    type("three");
+    fireEvent.blur(composer());
+    expect(actions.saveDraft).toHaveBeenLastCalledWith("three");
+    type("four");
+    unmount();
+    expect(actions.saveDraft).toHaveBeenLastCalledWith("four");
+    expect(actions.saveDraft).toHaveBeenCalledTimes(4);
+    // Nothing is said twice: the pause that was pending has nothing new.
+    act(() => vi.advanceTimersByTime(DRAFT_PAUSE_MS * 2));
+    expect(actions.saveDraft).toHaveBeenCalledTimes(4);
+  });
+
+  it("comes back into the composer when main says what it kept, ahead of anything typed since", () => {
+    const actions = fakeActions();
+    const { answerDraft } = draw(withSession(), actions, false, NOT_YET);
+    type("and the docs");
+    // Until main has said, an empty or new composer must not replace its copy.
+    act(() => vi.advanceTimersByTime(DRAFT_PAUSE_MS * 2));
+    fireEvent(window, new Event("pagehide"));
+    expect(actions.saveDraft).not.toHaveBeenCalled();
+    answerDraft("look at the tests");
+    expect(composer()).toHaveValue("look at the tests\n\nand the docs");
+    act(() => vi.advanceTimersByTime(DRAFT_PAUSE_MS));
+    expect(actions.saveDraft).toHaveBeenCalledWith(
+      "look at the tests\n\nand the docs",
+    );
+  });
+
+  it("restored as it was is not reported again", () => {
+    const { actions } = draw(withSession(), fakeActions(), false, "kept");
+    expect(composer()).toHaveValue("kept");
+    act(() => vi.advanceTimersByTime(DRAFT_PAUSE_MS * 2));
+    fireEvent(window, new Event("pagehide"));
+    expect(actions.saveDraft).not.toHaveBeenCalled();
+  });
+
+  it("is cleared at once by sending it, and by emptying the field", async () => {
+    const { actions } = draw(withSession(), fakeActions(), false, "kept");
+    press("Enter", SEND);
+    expect(actions.send).toHaveBeenCalledWith("kept", []);
+    await settle();
+    expect(composer()).toHaveValue("");
+    expect(actions.saveDraft).toHaveBeenCalledTimes(1);
+    expect(actions.saveDraft).toHaveBeenLastCalledWith("");
+
+    type("second thoughts");
+    act(() => vi.advanceTimersByTime(DRAFT_PAUSE_MS));
+    type("");
+    act(() => vi.advanceTimersByTime(DRAFT_PAUSE_MS));
+    expect(actions.saveDraft).toHaveBeenLastCalledWith("");
+  });
+
+  it("carries the words of a waiting message being changed, ahead of the field's", async () => {
+    const HELD: ConversationEvent = {
+      type: "pending",
+      pending: [
+        {
+          id: pendingId("held:1"),
+          text: "look at the tests",
+          images: [],
+          failure: undefined,
+          editing: false,
+        },
+      ],
+    };
+    const { actions } = draw(withSession([RUNNING, HELD]));
+    type("and the docs");
+    fireEvent.click(screen.getByRole("button", { name: "Edit" }));
+    await settle();
+    fireEvent.change(screen.getByLabelText("Waiting message"), {
+      target: { value: "look at the unit tests" },
+    });
+    act(() => vi.advanceTimersByTime(DRAFT_PAUSE_MS));
+    expect(actions.saveDraft).toHaveBeenLastCalledWith(
+      "look at the unit tests\n\nand the docs",
+    );
+    // Given up, the change is no longer part of it.
+    fireEvent.keyDown(screen.getByLabelText("Waiting message"), {
+      key: "Escape",
+    });
+    act(() => vi.advanceTimersByTime(DRAFT_PAUSE_MS));
+    expect(actions.saveDraft).toHaveBeenLastCalledWith("and the docs");
+  });
+
+  it("hands a report that failed to the page's root", async () => {
+    const refused = new Error("drafts.json: disk full");
+    const actions = fakeActions({
+      saveDraft: vi.fn(() => Promise.reject(refused)),
+    });
+    draw(withSession(), actions);
+    type("words");
+    act(() => vi.advanceTimersByTime(DRAFT_PAUSE_MS));
+    await settle();
+    expect(actions.reportFailure).toHaveBeenCalledWith(refused);
   });
 });

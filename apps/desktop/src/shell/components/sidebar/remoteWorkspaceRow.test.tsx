@@ -73,6 +73,7 @@ function mount(
     selection: { context: ON_SCRATCH, presentation: "full" },
     sidebar: { width: 248 },
     splitRatio: 0.55,
+    smartButtons: {},
     scratchWorkspaceId: SCRATCH_ID,
     workspaces: [scratchWorkspace(), workspace],
   } as unknown as AppSnapshot;
@@ -165,6 +166,7 @@ describe("a Workspace row whose folder is on another machine", () => {
         number: 131,
         title: "Tidy the widget",
         state: "open",
+        conversations: { unresolved: 0, uncounted: 0 },
         url: "https://github.com/example/widget/pull/131",
       },
     });

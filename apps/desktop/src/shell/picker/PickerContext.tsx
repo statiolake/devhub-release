@@ -36,10 +36,11 @@ import type {
 import type {
   AgentActionWire,
   AssignmentBranchWire,
-  DevContainerConfigWire,
   GitHubLoginWire,
   IssueAssignment,
   IssueRepository,
+  PastSessionWire,
+  SessionPreviewLineWire,
   SshHostWire,
   WorkspacePickerCandidate,
   WorkspacePickerEvent,
@@ -81,19 +82,6 @@ export interface PickerValue {
   readonly openSshWorkspace: (
     host: string,
     path: string,
-    withAgent?: AgentLaunchWire,
-  ) => Promise<AppOutcome | undefined>;
-  /** Every Dev Container definition this folder has; empty for most. */
-  readonly devContainerConfigs: (
-    path: string,
-  ) => Promise<readonly DevContainerConfigWire[]>;
-  /**
-   * Build or start one of this folder's containers, then open the folder with
-   * its editor in it. No definition named: the first of them.
-   */
-  readonly openContainerWorkspace: (
-    workspaceFolder: string,
-    configPath?: string,
     withAgent?: AgentLaunchWire,
   ) => Promise<AppOutcome | undefined>;
   /** Make a folder and open it. Throws what to do about it when it cannot. */
@@ -147,6 +135,21 @@ export interface PickerValue {
     place: WorkspacePlaceWire,
   ) => Promise<readonly string[]>;
   readonly assignIssue: (request: IssueAssignment) => Promise<AppOutcome>;
+  /**
+   * The earlier sessions of a profile's CLI that ran in `place`, newest
+   * first. Throws the reason they cannot be listed.
+   */
+  readonly listAgentSessions: (
+    place: WorkspacePlaceWire,
+    profileId: string,
+  ) => Promise<readonly PastSessionWire[]>;
+  /** The last exchanges of one of them. Throws the reason it cannot read them. */
+  readonly previewAgentSession: (
+    place: WorkspacePlaceWire,
+    profileId: string,
+    session: string,
+    cwd: string,
+  ) => Promise<readonly SessionPreviewLineWire[]>;
 
   /** The ways of starting an agent on an Issue, as Settings lists them. */
   readonly agentActions: () => Promise<readonly AgentActionWire[]>;
@@ -307,15 +310,6 @@ export function PickerProvider({ children }: { children: ReactNode }) {
       listSshHosts: () => bridge.listSshHosts(),
       openSshWorkspace: async (host, path, withAgent) =>
         applyOpening(await bridge.openSshWorkspace(host, path, withAgent)),
-      devContainerConfigs: (path) => bridge.devContainerConfigs(path),
-      openContainerWorkspace: async (workspaceFolder, configPath, withAgent) =>
-        applyOpening(
-          await bridge.openContainerWorkspace(
-            workspaceFolder,
-            configPath,
-            withAgent,
-          ),
-        ),
       createProject: async (path, withAgent) =>
         applyOpening(await bridge.createProject(path, withAgent)),
       cloneProject: async (url, parentDirectory, withAgent) =>
@@ -349,6 +343,10 @@ export function PickerProvider({ children }: { children: ReactNode }) {
       listBranches: (place) => bridge.listBranches(place),
       assignIssue: async (request) =>
         applyOpening(await bridge.assignIssue(request)),
+      listAgentSessions: (place, profileId) =>
+        bridge.listAgentSessions(place, profileId),
+      previewAgentSession: (place, profileId, session, cwd) =>
+        bridge.previewAgentSession(place, profileId, session, cwd),
 
       agentActions: () => bridge.agentActions(),
       runAgentAction: async (agentId, actionId) => {
@@ -553,6 +551,8 @@ function confirmIntent(
       return { type: "confirm_stop_agent", confirmationId };
     case "agent_continue":
       return { type: "confirm_continue_agent", confirmationId };
+    case "agent_restart":
+      return { type: "confirm_restart_agent", confirmationId };
     case "workspace_close":
       return { type: "confirm_close_workspace", confirmationId };
   }

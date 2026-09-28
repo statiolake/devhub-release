@@ -42,6 +42,7 @@ import {
 } from "./domain.js";
 import type { AppErrorWire } from "../ipc/appShell.js";
 import type { AppSnapshot } from "./appModel.js";
+import type { SmartButtonsOffset } from "./smartButtons.js";
 import type { TerminalZoomDirection } from "./terminalZoom.js";
 
 /** Native application lifecycle readiness owned by the coordinator. */
@@ -308,16 +309,18 @@ export type UserIntent =
       readonly base: number;
     }
   | { readonly type: "resize_split"; readonly ratio: number }
+  /**
+   * Where one presentation's Smart Buttons were dragged to, or back to their
+   * default spot (`offset` absent). See `model/smartButtons.ts`.
+   */
+  | {
+      readonly type: "place_smart_buttons";
+      readonly presentation: AgentPresentation;
+      readonly offset?: SmartButtonsOffset;
+    }
   | {
       readonly type: "open_folder";
       readonly location: RequestedWorkspaceLocation;
-      /**
-       * Where a Workspace this open *creates* has its editor attached. Absent
-       * is its own machine, which is where every other open puts it. A folder
-       * already open keeps the attachment it has: moving an existing editor
-       * is `attach_editor`, which closes the workbench it is in first.
-       */
-      readonly editor?: EditorAttachment;
     }
   | { readonly type: "new_window"; readonly path?: RequestedPath }
   | { readonly type: "retry_workspace"; readonly workspaceId: WorkspaceId }
@@ -373,6 +376,13 @@ export type UserIntent =
        * with `presentation` above, which is where the pane sits.
        */
       readonly agentPresentation?: AgentPresentation;
+      /**
+       * An earlier session of the profile's CLI in this Workspace, to go on
+       * with instead of starting afresh: Claude's session id, Codex's thread
+       * id — a past-session row of the agent picker. Only main knows how the
+       * CLI is told, so this is the id alone.
+       */
+      readonly resume?: string;
     }
   /**
    * Carry an Agent's session on in the other presentation: a GUI Agent's in a
@@ -396,6 +406,22 @@ export type UserIntent =
     }
   | {
       readonly type: "confirm_continue_agent";
+      readonly confirmationId: ConfirmationId;
+    }
+  /**
+   * Stop a GUI Agent's CLI and start it again on the same session (Restart
+   * session): the same Agent, pane and conversation, with a CLI that has
+   * connected afresh to its MCP servers, read its configuration and plugins
+   * again, and is whatever version is installed now.
+   *
+   * Asked about first when the Agent is not idle, exactly as a stop is: the
+   * CLI is stopped where it stands, and whatever it is in the middle of stops
+   * with it (`confirm_restart_agent`). A terminal Agent has no restart: its
+   * CLI is the terminal's own process, not one DevHub starts.
+   */
+  | { readonly type: "restart_agent"; readonly agentId: AgentId }
+  | {
+      readonly type: "confirm_restart_agent";
       readonly confirmationId: ConfirmationId;
     }
   | {
@@ -592,6 +618,12 @@ export type ProviderEvent =
       readonly agentId: AgentId;
       readonly result: AgentStopResult;
     }
+  /** A GUI Agent's CLI was started again on its session, and is ready. */
+  | {
+      readonly type: "agent_restart_completed";
+      readonly token: OperationToken;
+      readonly agentId: AgentId;
+    }
   | {
       readonly type: "agent_termination_completed";
       readonly token: OperationToken;
@@ -701,7 +733,8 @@ export type ConfirmationOutcomePurpose =
       readonly agentId: AgentId;
       /** The presentation it goes on in, so the sheet can say where. */
       readonly presentation: AgentPresentation;
-    };
+    }
+  | { readonly kind: "agent_restart"; readonly agentId: AgentId };
 
 export type IntentOutcome =
   | { readonly kind: "noop"; readonly snapshot: AppSnapshot }
@@ -723,6 +756,7 @@ export type IntentOutcome =
 export type ConfirmationPurpose =
   | { readonly kind: "stop_agent"; readonly agentId: AgentId }
   | { readonly kind: "continue_agent"; readonly agentId: AgentId }
+  | { readonly kind: "restart_agent"; readonly agentId: AgentId }
   | {
       readonly kind: "workspace_close";
       readonly workspaceId: WorkspaceId;

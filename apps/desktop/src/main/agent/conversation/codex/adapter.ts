@@ -76,7 +76,14 @@ import {
 	withRateLimits,
 } from "../../../../model/conversation.js";
 import {
+	elicitationChoices,
+	elicitationReply,
+	elicitationSubject,
+} from "../elicitation.js";
+import {
 	ProtocolMismatch,
+	RESTARTED,
+	RESTART_MARK,
 	requireStoppable,
 	type AdapterStep,
 	type ConversationCommand,
@@ -97,6 +104,7 @@ import {
 	initializeResponse,
 	itemNotification,
 	modelListResponse,
+	skillsListResponse,
 	patchUpdated,
 	permissionsApproval,
 	planUpdated,
@@ -119,6 +127,7 @@ import {
 	type FileChange,
 	type Item,
 	type ModelChoice,
+	type SkillChoice,
 	type ReasoningDelta,
 	type ThreadFacts,
 	type ThreadOpened,
@@ -135,6 +144,7 @@ import type { FileChangeRequestApprovalResponse } from "./protocol/v2/FileChange
 import type { GetAccountParams } from "./protocol/v2/GetAccountParams.js";
 import type { McpServerElicitationRequestResponse } from "./protocol/v2/McpServerElicitationRequestResponse.js";
 import type { ModelListParams } from "./protocol/v2/ModelListParams.js";
+import type { SkillsListParams } from "./protocol/v2/SkillsListParams.js";
 import type { PermissionsRequestApprovalResponse } from "./protocol/v2/PermissionsRequestApprovalResponse.js";
 import type { SandboxPolicy } from "./protocol/v2/SandboxPolicy.js";
 import type { ThreadResumeParams } from "./protocol/v2/ThreadResumeParams.js";
@@ -228,6 +238,7 @@ type ClientMethod =
 	| "thread/resume"
 	| "thread/revert"
 	| "model/list"
+	| "skills/list"
 	| "turn/start"
 	| "turn/steer"
 	| "turn/interrupt";
@@ -239,10 +250,20 @@ const CLIENT_METHODS: readonly ClientMethod[] = [
 	"thread/resume",
 	"thread/revert",
 	"model/list",
+	"skills/list",
 	"turn/start",
 	"turn/steer",
 	"turn/interrupt",
 ];
+
+/**
+ * How many words (an item, a turn's start or end) DevHub keeps of a child
+ * thread it cannot place yet. Many more than a subagent says in the moment
+ * between its thread starting and the call that started it being reported;
+ * a bound so a thread that is never placed cannot grow without end. A thread
+ * that says more is given up (`abandoned`).
+ */
+const HELD_LIMIT = 1000;
 
 const SUBAGENT_TURN_UNKNOWN =
 	"Codex has not yet said which turn this subagent is running, so there is nothing to interrupt.";
@@ -252,6 +273,18 @@ const METHOD_NOT_FOUND = -32601;
 
 const USER_MESSAGE_ID = /^devhub-(person|injection)-(\d+)$/;
 
+/**
+ * The skill names words mention: each `$name` that starts a word, without
+ * the punctuation a sentence puts after it.
+ */
+function mentions(text: string): ReadonlySet<string> {
+	return new Set(
+		[...text.matchAll(/(?:^|\s)\$([\w:-]+(?:\.[\w:-]+)*)/gu)].map(
+			(match) => match[1]!,
+		),
+	);
+}
+
 /** A request the server made that DevHub is showing, and how each answer is spelled. */
 interface OpenRequest {
 	readonly rpcId: RpcId;
@@ -260,12 +293,16 @@ interface OpenRequest {
 	readonly answered: ((result: JsonValue) => AnswerEntry) | undefined;
 }
 
-/** How a request of questions is answered, and how its answer reads back. */
-interface QuestionReply {
+/**
+ * How a request answered by filling something in — questions, an
+ * elicitation's form — is answered, and, for questions, how the answer reads
+ * back.
+ */
+interface FormReply {
 	readonly build: (
 		values: Extract<RequestAnswer, { kind: "answers" }>["values"],
 	) => JsonValue;
-	readonly answered: (result: JsonValue) => AnswerEntry;
+	readonly answered: ((result: JsonValue) => AnswerEntry) | undefined;
 }
 
 /**
@@ -321,6 +358,14 @@ export class CodexAdapter implements ProtocolAdapter {
 	/** The conversation is broken (signed out, refused, or a failure it reported). */
 	private broken = false;
 	private version: string | undefined;
+	/**
+	 * How many times app-server was started again (Restart session). A new
+	 * server numbers its requests afresh, so what DevHub names after one of
+	 * them is named in the server's start too (`serverKey`).
+	 */
+	private starts = 0;
+	/** app-server was started again and its thread is not open yet: the thread DevHub draws is resumed, not drawn again. */
+	private reopening = false;
 
 	// What DevHub said (from `sent`), and the counters `encode` draws ids from.
 	private nextRpcId = 0;
@@ -368,6 +413,8 @@ export class CodexAdapter implements ProtocolAdapter {
 		state: "listing",
 		models: [],
 	};
+	/** The skills `skills/list` named for the thread's directory; none until it answers. */
+	private skills: readonly SkillChoice[] = [];
 	private readonly open = new Map<RequestId, OpenRequest>();
 	/** Child thread → the tool entry that started it. */
 	private readonly threadParents = new Map<string, EntryId>();
@@ -378,15 +425,27 @@ export class CodexAdapter implements ProtocolAdapter {
 	private readonly directInput = new Set<string>();
 	/** The turn each child thread is running, while it runs one. */
 	private readonly childTurns = new Map<string, string>();
-	/** Items of child threads DevHub could not place under a call. */
-	private readonly unplaced = new Set<string>();
+	/**
+	 * What child threads said before DevHub knew which call started them, by
+	 * thread, to be drawn once each is linked (`link`): each item's latest
+	 * word and each turn's start and end, in the order first said, at most
+	 * `HELD_LIMIT` of them a thread. Deltas are not kept: the item's
+	 * completion carries what they add up to.
+	 */
+	private readonly held = new Map<string, Map<string, () => void>>();
+	/**
+	 * Child threads that said more than `HELD_LIMIT` before being placed:
+	 * what they say is not drawn, even once the call that started one is
+	 * named, since part of it is gone. One warning says so.
+	 */
+	private readonly abandoned = new Set<string>();
 	/** Running tools and streaming messages, by thread: a thread runs one turn at a time. */
 	private readonly unfinished = new Map<string, Set<EntryId>>();
 	private readonly commandOutput = new Map<EntryId, string>();
 	private readonly fileChanges = new Map<EntryId, readonly FileChange[]>();
 	private noticeCount = 0;
-	/** The notification methods DevHub does not know that were already reported. */
-	private readonly reported = new Set<string>();
+	/** The keys of the notices said once (`noticeOnce`). */
+	private readonly said = new Set<string>();
 	private total: Tokens | undefined;
 	private totalAtTurnStart: Tokens | undefined;
 	private usage: Usage | undefined;
@@ -405,18 +464,20 @@ export class CodexAdapter implements ProtocolAdapter {
 	// The port.
 
 	opening(): readonly string[] {
-		return this.lines(() => {
-			const params: InitializeParams = {
-				clientInfo: {
-					name: "devhub",
-					title: "DevHub",
-					version: this.options.clientVersion,
-				},
-				// The stable surface only: it is the one the vendored types describe.
-				capabilities: { experimentalApi: false, requestAttestation: false },
-			};
-			this.call("initialize", params);
-		});
+		return this.lines(() => this.initialize());
+	}
+
+	/** The handshake's first link, for the first server and each one started again. */
+	private initialize(): void {
+		this.call("initialize", {
+			clientInfo: {
+				name: "devhub",
+				title: "DevHub",
+				version: this.options.clientVersion,
+			},
+			// The stable surface only: it is the one the vendored types describe.
+			capabilities: { experimentalApi: false, requestAttestation: false },
+		} satisfies InitializeParams);
 	}
 
 	encode(command: ConversationCommand): readonly string[] {
@@ -513,6 +574,18 @@ export class CodexAdapter implements ProtocolAdapter {
 		return { kind: "write", lines };
 	}
 
+	restart(): RewindPlan & { readonly kind: "restart" } {
+		this.refuseIfSpent();
+		if (this.broken) {
+			throw new Error(
+				"the Codex conversation is broken and cannot be started again",
+			);
+		}
+		// app-server takes no thread on its command line: the new one is
+		// handed the thread in the handshake (`openThread`).
+		return { kind: "restart", session: [], mark: [RESTART_MARK] };
+	}
+
 	sent(line: string): AdapterStep {
 		return this.step(() => this.noteSent(line));
 	}
@@ -600,6 +673,21 @@ export class CodexAdapter implements ProtocolAdapter {
 			type: "entry",
 			entry: { kind: "notice", id, parent, level, text, raw },
 		});
+	}
+
+	/**
+	 * A notice said once per `key` for the adapter's life: news that every
+	 * message carrying it would otherwise repeat, a flood saying one thing.
+	 */
+	private noticeOnce(
+		key: string,
+		level: "info" | "warning" | "error",
+		text: string,
+		raw: JsonValue | undefined,
+	): void {
+		if (this.said.has(key)) return;
+		this.said.add(key);
+		this.notice(level, text, raw);
 	}
 
 	private get codexName(): string {
@@ -738,6 +826,8 @@ export class CodexAdapter implements ProtocolAdapter {
 	private dispatch(line: string): void {
 		const message = decodeLine(this.reader, line);
 		switch (message.kind) {
+			case "restart":
+				return this.takeRestart();
 			case "response":
 				return this.onResponse(message.id, message.result);
 			case "error":
@@ -755,9 +845,8 @@ export class CodexAdapter implements ProtocolAdapter {
 				// content arrives as items; one DevHub does not know is said quietly,
 				// once per method, so a new one Codex sends often is not a flood.
 				if (route === undefined) {
-					if (this.reported.has(message.method)) return;
-					this.reported.add(message.method);
-					return this.notice(
+					return this.noticeOnce(
+						`method/${message.method}`,
 						"info",
 						`${this.codexName} reported \`${message.method}\``,
 						JSON.parse(line) as JsonValue,
@@ -780,6 +869,44 @@ export class CodexAdapter implements ProtocolAdapter {
 				);
 			}
 		}
+	}
+
+	/**
+	 * The host stopped app-server and started it again on the same thread:
+	 * the conversation stays, and nothing the server that was stopped had
+	 * going goes on (`restarted`). What DevHub kept about that server goes
+	 * with it — its requests, the calls DevHub made of it, the handshake — and
+	 * the new one is greeted afresh, as a reply, so a replay does not greet it
+	 * twice; the handshake then resumes the thread already drawn.
+	 */
+	private takeRestart(): void {
+		this.emit({ type: "restarted" });
+		this.notice("info", RESTARTED, undefined);
+		this.processEnded();
+		this.starts += 1;
+		this.reopening = true;
+		this.sending.clear();
+		this.open.clear();
+		this.responded.clear();
+		this.calls.clear();
+		this.sentMethods.clear();
+		this.reverts.clear();
+		this.switches.clear();
+		this.interrupts.clear();
+		this.runningTurn = undefined;
+		this.childTurns.clear();
+		this.directInput.clear();
+		this.held.clear();
+		this.abandoned.clear();
+		this.unfinished.clear();
+		this.listing = { state: "listing", models: [] };
+		this.setState({ phase: "ready", turn: "rewinding" });
+		this.initialize();
+	}
+
+	/** A request of the server's, named apart from a request of an earlier server's with the same id. */
+	private serverKey(rpcId: RpcId): string {
+		return `${this.starts}/${rpcKey(rpcId)}`;
 	}
 
 	private methodOf(id: RpcId | null, path: string): ClientMethod {
@@ -842,6 +969,9 @@ export class CodexAdapter implements ProtocolAdapter {
 				this.listing = { state: "listed", models };
 				return this.publishSession();
 			}
+			case "skills/list":
+				this.skills = skillsListResponse(this.reader, result);
+				return this.publishSession();
 			case "thread/revert":
 				threadRevertResponse(this.reader, result);
 				return this.onReverted(id);
@@ -899,6 +1029,12 @@ export class CodexAdapter implements ProtocolAdapter {
 					`${this.codexName} could not list its models: ${message}. The model can't be changed here.`,
 					raw,
 				);
+			case "skills/list":
+				return this.notice(
+					"warning",
+					`${this.codexName} could not list its skills: ${message}. None are offered after $.`,
+					raw,
+				);
 			case "thread/revert":
 				this.reverts.delete(rpcKey(id!));
 				this.notice(
@@ -938,7 +1074,9 @@ export class CodexAdapter implements ProtocolAdapter {
 	}
 
 	private openThread(): void {
-		const { cwd, resumeThreadId } = this.options;
+		const { cwd } = this.options;
+		// A server started again goes on with the thread already open.
+		const resumeThreadId = this.mainThread ?? this.options.resumeThreadId;
 		if (
 			this.sentMethods.has("thread/start") ||
 			this.sentMethods.has("thread/resume")
@@ -965,13 +1103,21 @@ export class CodexAdapter implements ProtocolAdapter {
 			cwd: opened.cwd,
 		};
 		this.publishSession();
-		for (const turn of thread.turns) this.replayTurn(thread.id, turn);
+		// The thread a restarted server resumes is the one drawn already.
+		if (!this.reopening)
+			for (const turn of thread.turns) this.replayTurn(thread.id, turn);
+		this.reopening = false;
+		// Its history tells of no subagent running on this server now.
+		this.processEnded();
 		this.emitSending();
 		this.setState({
 			phase: "ready",
 			turn: this.runningTurn === undefined ? "none" : "running",
 		});
 		this.callOnce("model/list", LIST_EVERY_MODEL satisfies ModelListParams);
+		this.callOnce("skills/list", {
+			cwds: [opened.cwd],
+		} satisfies SkillsListParams);
 	}
 
 	/**
@@ -989,7 +1135,8 @@ export class CodexAdapter implements ProtocolAdapter {
 		this.runningTurn = undefined;
 		this.threadParents.clear();
 		this.threadLabels.clear();
-		this.unplaced.clear();
+		this.held.clear();
+		this.abandoned.clear();
 		this.unfinished.clear();
 		this.commandOutput.clear();
 		this.fileChanges.clear();
@@ -1114,29 +1261,48 @@ export class CodexAdapter implements ProtocolAdapter {
 			},
 			commands: [
 				{
+					trigger: "/",
 					name: "model",
 					description: "Choose the model",
 					argumentHint: undefined,
 					route: "model",
 				},
 				{
+					trigger: "/",
 					name: "effort",
 					description: "Choose the reasoning effort",
 					argumentHint: undefined,
 					route: "effort",
 				},
 				{
+					trigger: "/",
 					name: "approvals",
 					description: "Choose what Codex may do without asking",
 					argumentHint: undefined,
 					route: "mode",
 				},
 				{
+					trigger: "/",
 					name: "resume",
 					description: "Go on with an earlier thread in this Workspace",
 					argumentHint: undefined,
 					route: "resume",
 				},
+				{
+					trigger: "/",
+					name: "restart",
+					description:
+						"Restart the session: start Codex again, reconnecting its MCP servers",
+					argumentHint: undefined,
+					route: "restart",
+				},
+				...this.skills.map((skill) => ({
+					trigger: "$" as const,
+					name: skill.name,
+					description: skill.description,
+					argumentHint: undefined,
+					route: "message" as const,
+				})),
 			],
 		};
 	}
@@ -1165,12 +1331,74 @@ export class CodexAdapter implements ProtocolAdapter {
 		return this.threadParents.get(threadId);
 	}
 
+	/**
+	 * Whether what `threadId` says can be drawn now: the main thread's always,
+	 * a child thread's once it is linked to the call that started it, unless
+	 * it was given up before that.
+	 */
+	private placed(threadId: string): boolean {
+		return (
+			!this.abandoned.has(threadId) && this.parentOf(threadId) !== undefined
+		);
+	}
+
+	/**
+	 * Whether what `threadId` says is not to be drawn now. If the thread
+	 * waits for its link, `replay` waits under `key`: a later word under the
+	 * same key (an item's completion after its start) takes the earlier one's
+	 * place.
+	 */
+	private waits(threadId: string, key: string, replay: () => void): boolean {
+		if (this.placed(threadId)) return false;
+		if (this.abandoned.has(threadId)) return true;
+		const waiting = this.held.get(threadId) ?? new Map<string, () => void>();
+		if (!waiting.has(key) && waiting.size === HELD_LIMIT) {
+			this.held.delete(threadId);
+			this.abandoned.add(threadId);
+			this.noticeOnce(
+				`unplaced/${threadId}`,
+				"warning",
+				`${this.codexName} said more on subagent thread ${threadId} than DevHub keeps before it knows which call started the thread, so what that thread did is not shown.`,
+				undefined,
+			);
+			return true;
+		}
+		waiting.set(key, replay);
+		this.held.set(threadId, waiting);
+		return true;
+	}
+
+	/**
+	 * A child thread is the work of the call `spawn`: its entries hang under
+	 * that call's, and what it said before DevHub knew so is drawn now, in the
+	 * order it said it. Codex names the call either way it reports one — a
+	 * `collabAgentToolCall` `spawnAgent` naming the thread, or a
+	 * `subAgentActivity` `started` (multi-agent v2, which draws no call
+	 * item) — and the first call named for a thread keeps it.
+	 */
+	private link(threadId: string, spawn: EntryId): void {
+		if (this.threadParents.has(threadId)) return;
+		this.threadParents.set(threadId, spawn);
+		// Given up: how the subagent stands is not known either.
+		if (this.abandoned.has(threadId))
+			return this.setSpawnState(threadId, "unknown", undefined);
+		const waiting = this.held.get(threadId);
+		this.held.delete(threadId);
+		for (const replay of waiting?.values() ?? []) replay();
+	}
+
 	private idOf(threadId: string, itemId: string): EntryId {
 		return entryId(`${threadId}/${itemId}`);
 	}
 
 	private onTurnStarted(params: unknown): void {
 		const { threadId, turn } = turnNotification(this.reader, params);
+		if (
+			this.waits(threadId, `turn/started/${turn.id}`, () =>
+				this.onTurnStarted(params),
+			)
+		)
+			return;
 		if (threadId !== this.mainThread) {
 			this.childTurns.set(threadId, turn.id);
 			// A subagent's thread taking a turn is the subagent running, whether
@@ -1188,6 +1416,12 @@ export class CodexAdapter implements ProtocolAdapter {
 		if (turn.status === "inProgress") {
 			this.mismatch("params.turn.status", "a finished turn, got inProgress");
 		}
+		if (
+			this.waits(threadId, `turn/completed/${turn.id}`, () =>
+				this.onTurnCompleted(params),
+			)
+		)
+			return;
 		this.endTurn(threadId, turn, this.turnUsage());
 	}
 
@@ -1223,6 +1457,16 @@ export class CodexAdapter implements ProtocolAdapter {
 				undefined,
 			);
 			return;
+		}
+		// Every call a turn made is reported by its end, so a child thread
+		// still waiting to be placed was started by none DevHub was told of.
+		for (const thread of this.held.keys()) {
+			this.noticeOnce(
+				`unplaced/${thread}`,
+				"warning",
+				`${this.codexName} ran subagent thread ${thread} but never said which call started it, so what that thread did is not shown.`,
+				undefined,
+			);
 		}
 		const outcome = turn.status === "inProgress" ? "failed" : turn.status;
 		this.emit({
@@ -1278,6 +1522,12 @@ export class CodexAdapter implements ProtocolAdapter {
 			this.reader,
 			params,
 		);
+		if (
+			this.waits(threadId, `item/${item.id}`, () =>
+				this.onItemNotification(params, phase),
+			)
+		)
+			return;
 		if (phase === "started" && startedAtMs !== null)
 			this.itemTimes.set(this.idOf(threadId, item.id), startedAtMs);
 		this.onItem(threadId, turnId, item, phase);
@@ -1315,18 +1565,9 @@ export class CodexAdapter implements ProtocolAdapter {
 		const id = this.idOf(threadId, item.id);
 		const parent = this.parentOf(threadId);
 		if (parent === undefined) {
-			// Stage 0 has not yet shown in which order a subagent's first items and
-			// the call that started it arrive. Until it has, an item DevHub cannot
-			// place is shown whole at the top level when it completes.
-			this.unplaced.add(id);
-			if (phase === "completed") {
-				this.notice(
-					"warning",
-					`A ${item.type === "other" || item.type === "unknown" ? item.itemType : item.type} item from subagent thread ${threadId} arrived before DevHub knew which call started that thread.`,
-					item as unknown as JsonValue,
-				);
-			}
-			return;
+			throw new Error(
+				`item ${item.id} of thread ${threadId} was drawn before that thread was placed`,
+			);
 		}
 		const streaming = phase === "started";
 		switch (item.type) {
@@ -1489,16 +1730,7 @@ export class CodexAdapter implements ProtocolAdapter {
 			case "collabAgentToolCall":
 				return this.onCollab(id, parent, threadId, item);
 			case "subAgentActivity":
-				this.relabel(item.agentThreadId, item.agentPath);
-				return this.setSpawnState(
-					item.agentThreadId,
-					item.kind === "completed"
-						? "completed"
-						: item.kind === "interrupted"
-							? "failed"
-							: "running",
-					item,
-				);
+				return this.onSubagentActivity(id, parent, threadId, item);
 			case "webSearch":
 				return this.put(
 					this.tool(
@@ -1663,10 +1895,6 @@ export class CodexAdapter implements ProtocolAdapter {
 	): void {
 		let spawns: SubagentInfo | undefined;
 		if (item.tool === "spawnAgent") {
-			for (const receiver of item.receiverThreadIds) {
-				if (!this.threadParents.has(receiver))
-					this.threadParents.set(receiver, id);
-			}
 			const receiver = item.receiverThreadIds[0];
 			const agentState =
 				receiver === undefined ? undefined : item.agentsStates[receiver];
@@ -1705,10 +1933,84 @@ export class CodexAdapter implements ProtocolAdapter {
 			),
 			threadId,
 		);
+		if (item.tool === "spawnAgent") {
+			for (const receiver of item.receiverThreadIds) this.link(receiver, id);
+		}
 		// Any collab call may report on agents another call started.
 		for (const [agent, status] of Object.entries(item.agentsStates)) {
 			if (this.threadParents.get(agent) !== id)
 				this.setSpawnState(agent, subagentState(status), undefined);
+		}
+	}
+
+	/**
+	 * A subagent's news in the thread of the agent that runs it, as
+	 * multi-agent v2 reports its calls instead of a `collabAgentToolCall`.
+	 * `started` is the spawn call itself, by its call id: the subagent's card,
+	 * and the link from its thread to that card. `interacted` (a message or a
+	 * follow-up task) and `interrupted` are calls about a subagent already
+	 * started, drawn as such; the subagent's state follows its thread's turns,
+	 * since a message need not start one. `completed` is not a call but a
+	 * turn of the subagent's having ended, which its own `turn/completed`
+	 * says too; it counts unless the subagent is running a later turn.
+	 */
+	private onSubagentActivity(
+		id: EntryId,
+		parent: EntryId | null,
+		threadId: string,
+		item: Extract<Item, { type: "subAgentActivity" }>,
+	): void {
+		const child = item.agentThreadId;
+		this.relabel(child, item.agentPath);
+		const input = { agentThreadId: child, agentPath: item.agentPath };
+		switch (item.kind) {
+			case "started": {
+				// Its start and its completion each say it: the second keeps
+				// what the subagent's thread said in between.
+				const drawn = this.entry(id);
+				this.put(
+					this.tool(
+						id,
+						parent,
+						"spawnAgent",
+						`${COLLAB_TITLES["spawnAgent"]!}: ${item.agentPath}`,
+						input,
+						"succeeded",
+						undefined,
+						drawn?.kind === "tool" && drawn.spawns !== undefined
+							? drawn.spawns
+							: {
+									label: item.agentPath,
+									prompt: "",
+									model: undefined,
+									state: "running",
+									takesMessages: this.directInput.has(child),
+								},
+					),
+					threadId,
+				);
+				return this.link(child, id);
+			}
+			case "interacted":
+			case "interrupted": {
+				const tool =
+					item.kind === "interacted" ? "sendMessage" : "interruptAgent";
+				return this.put(
+					this.tool(
+						id,
+						parent,
+						tool,
+						`${COLLAB_TITLES[tool]!}: ${item.agentPath}`,
+						input,
+						"succeeded",
+						undefined,
+					),
+					threadId,
+				);
+			}
+			case "completed":
+				if (this.childTurns.has(child)) return;
+				return this.setSpawnState(child, "completed", item);
 		}
 	}
 
@@ -1729,17 +2031,37 @@ export class CodexAdapter implements ProtocolAdapter {
 		const entry = this.spawnEntry(threadId);
 		if (entry === undefined) {
 			if (about === undefined) return; // a status report about an agent DevHub never saw started
-			return this.notice(
+			return this.noticeOnce(
+				`unstarted/${threadId}`,
 				"warning",
 				`${this.codexName} reported on subagent thread ${threadId}, which DevHub never saw started.`,
 				about as unknown as JsonValue,
 			);
 		}
+		this.spawnState(entry, state);
+	}
+
+	/** Where every change of a drawn subagent's state is made. */
+	private spawnState(entry: ToolEntry, state: SubagentInfo["state"]): void {
 		if (entry.spawns!.state === state) return;
 		this.emit({
 			type: "entry",
 			entry: { ...entry, spawns: { ...entry.spawns!, state } },
 		});
+	}
+
+	/**
+	 * The app-server that ran the subagents drawn so far is not the one DevHub
+	 * hears live: it was started again (a restart, live or read back from the
+	 * journal), or they were read from a thread's history. A subagent it ran
+	 * cannot be running now, and how it ended nobody said — so one drawn as
+	 * running is unknown, until its thread's own turn says otherwise.
+	 */
+	private processEnded(): void {
+		for (const entry of this.current.entries) {
+			if (entry.kind === "tool" && entry.spawns?.state === "running")
+				this.spawnState(entry, "unknown");
+		}
 	}
 
 	/** A child thread takes the person's messages: its spawn entry says so, once DevHub knows it. */
@@ -1765,13 +2087,12 @@ export class CodexAdapter implements ProtocolAdapter {
 	// -------------------------------------------------------------------------
 	// Deltas.
 
-	/** The streaming assistant entry a delta is for, or undefined for an item DevHub could not place. */
+	/** The streaming assistant entry a delta is for. */
 	private streamingEntry(
 		threadId: string,
 		itemId: string,
 		entry: EntryId = this.idOf(threadId, itemId),
 	) {
-		if (this.unplaced.has(this.idOf(threadId, itemId))) return undefined;
 		const found = this.entry(entry);
 		if (found?.kind !== "assistant" || !found.streaming) {
 			this.mismatch(
@@ -1784,8 +2105,9 @@ export class CodexAdapter implements ProtocolAdapter {
 
 	private onTextDelta(params: unknown): void {
 		const { threadId, itemId, delta } = textDelta(this.reader, params);
+		// A thread not yet placed: its item's completion, held, says it whole.
+		if (!this.placed(threadId)) return;
 		const entry = this.streamingEntry(threadId, itemId);
-		if (entry === undefined) return;
 		this.emit({ type: "text-delta", entry: entry.id, block: 0, text: delta });
 	}
 
@@ -1796,15 +2118,14 @@ export class CodexAdapter implements ProtocolAdapter {
 		index: number,
 		raw: boolean,
 	) {
+		if (!this.placed(threadId)) return undefined;
 		const base = this.idOf(threadId, itemId);
-		if (this.unplaced.has(base)) return undefined;
 		const id = raw ? entryId(`${base}#raw`) : base;
 		if (raw && this.entry(id) === undefined) {
 			const summary = this.streamingEntry(threadId, itemId);
-			if (summary === undefined) return undefined;
 			this.put({ ...summary, id, blocks: [] }, threadId);
 		}
-		const entry = this.streamingEntry(threadId, itemId, id)!;
+		const entry = this.streamingEntry(threadId, itemId, id);
 		if (entry.blocks.length <= index) {
 			const blocks: AssistantBlock[] = [...entry.blocks];
 			while (blocks.length <= index)
@@ -1832,8 +2153,8 @@ export class CodexAdapter implements ProtocolAdapter {
 
 	private onCommandOutput(params: unknown): void {
 		const { threadId, itemId, delta } = textDelta(this.reader, params);
+		if (!this.placed(threadId)) return;
 		const id = this.idOf(threadId, itemId);
-		if (this.unplaced.has(id)) return;
 		const entry = this.entry(id);
 		if (entry?.kind !== "tool" || entry.status !== "running") {
 			this.mismatch(
@@ -1854,8 +2175,8 @@ export class CodexAdapter implements ProtocolAdapter {
 
 	private onPatchUpdated(params: unknown): void {
 		const { threadId, itemId, changes } = patchUpdated(this.reader, params);
+		if (!this.placed(threadId)) return;
 		const id = this.idOf(threadId, itemId);
-		if (this.unplaced.has(id)) return;
 		const entry = this.entry(id);
 		if (entry?.kind !== "tool") {
 			this.mismatch(
@@ -1872,8 +2193,11 @@ export class CodexAdapter implements ProtocolAdapter {
 
 	private onPlanUpdated(params: unknown): void {
 		const { threadId, turnId, plan } = planUpdated(this.reader, params);
-		const parent = this.parentOf(threadId);
-		if (parent === undefined) return;
+		if (
+			this.waits(threadId, `plan/${turnId}`, () => this.onPlanUpdated(params))
+		)
+			return;
+		const parent = this.parentOf(threadId)!;
 		this.emit({
 			type: "entry",
 			entry: {
@@ -1904,9 +2228,9 @@ export class CodexAdapter implements ProtocolAdapter {
 		itemId: string | undefined,
 		subject: PendingRequest["subject"],
 		choices: readonly (RequestChoice & { readonly result?: JsonValue })[],
-		answers: QuestionReply | undefined,
+		answers: FormReply | undefined,
 	): void {
-		const id = requestId(`codex/${rpcKey(rpcId)}`);
+		const id = requestId(`codex/${this.serverKey(rpcId)}`);
 		const about =
 			itemId === undefined
 				? undefined
@@ -2191,7 +2515,7 @@ export class CodexAdapter implements ProtocolAdapter {
 					const { answers } = result as ToolRequestUserInputResponse;
 					return {
 						kind: "answer",
-						id: entryId(`answer/${rpcKey(rpcId)}`),
+						id: entryId(`answer/${this.serverKey(rpcId)}`),
 						parent,
 						answers: questions.map((question, index) =>
 							answerTo(
@@ -2207,55 +2531,37 @@ export class CodexAdapter implements ProtocolAdapter {
 		);
 	}
 
+	/**
+	 * An elicitation, answered by the one rule both CLIs' are
+	 * (`../elicitation.ts`), in app-server's words: remembering an acceptance
+	 * is `_meta.persist`, as Codex's own terminal UI sends it.
+	 */
 	private onElicitation(rpcId: RpcId, params: unknown): void {
-		const request = elicitation(this.reader, params);
-		const act = (
-			action: McpServerElicitationRequestResponse["action"],
-		): JsonValue =>
-			({
-				action,
-				content: null,
-				_meta: null,
-			}) satisfies McpServerElicitationRequestResponse as JsonValue;
+		const { threadId, elicitation: request } = elicitation(this.reader, params);
+		const name = JSON.stringify(rpcId);
+		const wire = (answer: RequestAnswer): JsonValue => {
+			const reply = elicitationReply(request, answer, name);
+			return {
+				action: reply.action,
+				content: (reply.content ??
+					null) as McpServerElicitationRequestResponse["content"],
+				_meta:
+					reply.remember === undefined ? null : { persist: reply.remember },
+			} satisfies McpServerElicitationRequestResponse as JsonValue;
+		};
 		this.openRequest(
 			rpcId,
-			request.threadId,
+			threadId,
 			undefined,
+			elicitationSubject(request),
+			elicitationChoices(request).map((choice) => ({
+				...choice,
+				result: wire({ kind: "choice", choiceId: choice.id, text: undefined }),
+			})),
 			{
-				kind: "elicitation",
-				server: request.serverName,
-				message: request.message,
-				schema: request.schema,
+				build: (values) => wire({ kind: "answers", values }),
+				answered: undefined,
 			},
-			[
-				// A form needs its content filled in, which DevHub has no UI for yet.
-				...(request.mode === "url"
-					? [
-							{
-								id: "accept",
-								label: "Done",
-								tone: "allow" as const,
-								takesText: false,
-								result: act("accept"),
-							},
-						]
-					: []),
-				{
-					id: "decline",
-					label: "Decline",
-					tone: "deny",
-					takesText: false,
-					result: act("decline"),
-				},
-				{
-					id: "cancel",
-					label: "Cancel",
-					tone: "neutral",
-					takesText: false,
-					result: act("cancel"),
-				},
-			],
-			undefined,
 		);
 	}
 
@@ -2287,7 +2593,7 @@ export class CodexAdapter implements ProtocolAdapter {
 
 	private onResolved(params: unknown): void {
 		const { requestId: rpcId } = requestResolved(this.reader, params);
-		const id = requestId(`codex/${rpcKey(rpcId)}`);
+		const id = requestId(`codex/${this.serverKey(rpcId)}`);
 		// A request DevHub declined with an error was never opened.
 		if (!this.open.has(id)) return;
 		this.open.delete(id);
@@ -2297,23 +2603,27 @@ export class CodexAdapter implements ProtocolAdapter {
 	// -------------------------------------------------------------------------
 	// Commands.
 
-	private send(
-		text: string,
-		images: readonly ImageRef[],
-		origin: "person" | "injection",
-	): void {
-		const { state } = this.current;
-		if (state.phase !== "ready" || this.mainThread === undefined) {
-			throw new Error(
-				`cannot send to a Codex conversation that is ${state.phase}`,
-			);
-		}
+	/**
+	 * A message as app-server takes it: its words, each skill they mention
+	 * (`$name`) as the protocol's `skill` input, the way a client hands Codex
+	 * a skill, and its images.
+	 */
+	private inputOf(text: string, images: readonly ImageRef[]): UserInput[] {
 		// Images as data URLs, which app-server takes as it takes any image
 		// URL: the file is on the page's machine, not necessarily the Agent's.
-		const input: UserInput[] = [
+		return [
 			...(text === ""
 				? []
 				: [{ type: "text" as const, text, text_elements: [] }]),
+			...this.skills
+				.filter((skill) => mentions(text).has(skill.name))
+				.map(
+					(skill): UserInput => ({
+						type: "skill",
+						name: skill.name,
+						path: skill.path,
+					}),
+				),
 			...images.map((image): UserInput => {
 				if (image.source.kind !== "data") {
 					throw new Error(
@@ -2326,6 +2636,20 @@ export class CodexAdapter implements ProtocolAdapter {
 				};
 			}),
 		];
+	}
+
+	private send(
+		text: string,
+		images: readonly ImageRef[],
+		origin: "person" | "injection",
+	): void {
+		const { state } = this.current;
+		if (state.phase !== "ready" || this.mainThread === undefined) {
+			throw new Error(
+				`cannot send to a Codex conversation that is ${state.phase}`,
+			);
+		}
+		const input = this.inputOf(text, images);
 		const clientUserMessageId = `devhub-${origin}-${this.nextUserMessage}`;
 		this.nextUserMessage += 1;
 		if (this.runningTurn !== undefined) {
@@ -2370,7 +2694,7 @@ export class CodexAdapter implements ProtocolAdapter {
 				`${subagent} started no subagent thread that takes the person's messages`,
 			);
 		}
-		const input: UserInput[] = [{ type: "text", text, text_elements: [] }];
+		const input = this.inputOf(text, []);
 		const clientUserMessageId = `devhub-person-${this.nextUserMessage}`;
 		this.nextUserMessage += 1;
 		const running = this.childTurns.get(thread);
@@ -2484,7 +2808,9 @@ export class CodexAdapter implements ProtocolAdapter {
 		"thread/reverted": unused(
 			"the answer to DevHub's thread/revert says the same, for the one thread DevHub reverts",
 		),
-		"skills/changed": unused("DevHub lists no skills yet"),
+		"skills/changed": unused(
+			"DevHub lists the skills once, when the thread opens",
+		),
 		"thread/name/updated": unused("the Agent's name is DevHub's"),
 		"thread/attachment/updated": unused("DevHub attaches nothing"),
 		"thread/goal/updated": unused("DevHub sets no goals"),
@@ -2562,6 +2888,7 @@ export class CodexAdapter implements ProtocolAdapter {
 			"MCP server events are not drawn in v1",
 		),
 		"account/updated": unused("sign-in happens in a terminal"),
+		"account/gatewayOAuth/changed": unused("sign-in happens in a terminal"),
 		"account/rateLimits/updated": (params) => {
 			const { windows } = rateLimits(this.reader, params);
 			this.publishUsage({

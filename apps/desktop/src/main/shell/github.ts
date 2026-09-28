@@ -81,6 +81,47 @@ export interface PullRequestStatus {
 	readonly url: string;
 	readonly title: string;
 	readonly state: "open" | "draft" | "closed" | "merged";
+	readonly conversations: ConversationCount;
+	/** Its head commit's CI, or absent when nothing has reported on that commit. */
+	readonly checks?: CheckSummary;
+}
+
+/**
+ * What a pull request's CI says about its head commit.
+ *
+ * `state` is GitHub's own rollup over every check run and commit status,
+ * folded into the three verdicts a person acts on: something failed
+ * (`FAILURE`, `ERROR`), something has not finished or not started (`PENDING`,
+ * `EXPECTED`), or everything that reported passed (`SUCCESS`). It is GitHub's
+ * verdict and not one recomputed here from the counts, because the rollup is
+ * what the pull request page and branch protection go by.
+ *
+ * The counts are how many checks are in each of the two verdicts that ask
+ * something of you, out of `total`, so the words can say "3 of 12". A check run
+ * that was cancelled, timed out, could not start or wants an action is failing,
+ * as GitHub's own rollup counts it; one queued, in progress or waiting is
+ * pending, as is a commit status that is expected and has not reported yet.
+ */
+export interface CheckSummary {
+	readonly state: "passing" | "failing" | "pending";
+	readonly total: number;
+	readonly failing: number;
+	readonly pending: number;
+}
+
+/**
+ * A pull request's review conversations nobody has resolved yet.
+ *
+ * Counted from the first `MAX_REVIEW_THREADS` of them, which GitHub lists
+ * oldest first, and `uncounted` says how many were past that and not looked
+ * at. Nearly always nought: a pull request with more than a hundred review
+ * threads is rare, and paging through the rest would be a second request per
+ * branch per minute for it. Carried rather than dropped so that a count that is
+ * a lower bound is never said as the whole of it.
+ */
+export interface ConversationCount {
+	readonly unresolved: number;
+	readonly uncounted: number;
 }
 
 /**
@@ -107,6 +148,11 @@ const REQUEST_TIMEOUT_MS = 20 * 1000;
  * onto a second pull request, and no more, because the query runs every minute.
  */
 const MAX_PULL_REQUESTS = 10;
+/**
+ * How many of a pull request's review threads are read to count the unresolved
+ * ones. GitHub's own ceiling for one page; see `ConversationCount`.
+ */
+const MAX_REVIEW_THREADS = 100;
 
 /**
  * What a branch is about, in one round trip.
@@ -134,15 +180,36 @@ const MAX_PULL_REQUESTS = 10;
  * still open, only in repositories small enough to page through, and only where
  * somebody had written `Closes #128` at all.
  *
+ * Its review threads are on the same query, for the same reason: whether
+ * anybody is still waiting on an answer in the pull request is part of what the
+ * row says about it, and a second request per branch per minute would be a
+ * second cadence to keep in step with this one. Only `isResolved` is read, and
+ * `totalCount` beside it is what says whether the page held all of them.
+ *
+ * Its CI is on the same query too, and for the same reason: the head commit's
+ * `statusCheckRollup`, which is GitHub's own verdict over every check run and
+ * commit status on it, and the counts by state beside it so the row can say how
+ * many of how many without a page of check runs being read. The counts come as
+ * totals GitHub keeps, so they cost nothing that grows with the number of
+ * checks. `commits(last:1)` is the head commit; a rollup of null is a commit
+ * nothing has reported on.
+ *
  * The Issue is on the same query and skipped when the branch does not name one,
  * so a branch is one request whether or not it is about an Issue. `$number` is
  * still declared and still sent when skipped, because GraphQL validates a
  * variable's type whether or not the field that uses it is included.
  */
-const QUERY = `query($owner:String!,$name:String!,$branch:String!,$number:Int!,$wantIssue:Boolean!,$prs:Int!){
+const QUERY = `query($owner:String!,$name:String!,$branch:String!,$number:Int!,$wantIssue:Boolean!,$prs:Int!,$threads:Int!){
   repository(owner:$owner,name:$name){
     pullRequests(headRefName:$branch, first:$prs, orderBy:{field:UPDATED_AT,direction:DESC}){
-      nodes{ number url title state isDraft headRepositoryOwner{ login } }
+      nodes{
+        number url title state isDraft headRepositoryOwner{ login }
+        reviewThreads(first:$threads){ totalCount nodes{ isResolved } }
+        commits(last:1){ nodes{ commit{ statusCheckRollup{
+          state
+          contexts{ totalCount checkRunCountsByState{ state count } statusContextCountsByState{ state count } }
+        } } } }
+      }
     }
     issue(number:$number) @include(if:$wantIssue){ number title state url }
   }
@@ -305,6 +372,34 @@ interface GraphQlPullRequest {
 	readonly isDraft: boolean;
 	/** Whose copy of the repository the branch is in. Null once a fork is gone. */
 	readonly headRepositoryOwner: { readonly login: string } | null;
+	/** Absent only when GitHub did not answer the field it was asked for. */
+	readonly reviewThreads?: {
+		readonly totalCount: number;
+		readonly nodes: readonly ({ readonly isResolved: boolean } | null)[];
+	} | null;
+	/** The head commit, alone. Absent only when GitHub did not answer it. */
+	readonly commits?: {
+		readonly nodes: readonly ({
+			readonly commit: {
+				readonly statusCheckRollup: GraphQlCheckRollup | null;
+			} | null;
+		} | null)[];
+	} | null;
+}
+
+interface GraphQlStateCount {
+	readonly state: string;
+	readonly count: number;
+}
+
+interface GraphQlCheckRollup {
+	/** GitHub's `StatusState`: `SUCCESS`, `FAILURE`, `ERROR`, `PENDING` or `EXPECTED`. */
+	readonly state: string;
+	readonly contexts: {
+		readonly totalCount: number;
+		readonly checkRunCountsByState: readonly GraphQlStateCount[] | null;
+		readonly statusContextCountsByState: readonly GraphQlStateCount[] | null;
+	};
 }
 
 /**
@@ -416,6 +511,110 @@ function pullRequestState(
 }
 
 /**
+ * How many of a pull request's review threads are still open, from the page of
+ * them the query read.
+ *
+ * A pull request GitHub answered without the threads it was asked for is a
+ * failure and not a zero: nought is a claim that nobody is waiting, and the
+ * answer did not say that.
+ */
+function conversationCount(
+	node: GraphQlPullRequest,
+	reference: BranchReference,
+): ConversationCount {
+	const threads = node.reviewThreads;
+	if (!threads) {
+		throw new GitHubUnavailable(
+			`GitHub did not list the review conversations of ${reference.owner}/${reference.repository}#${String(node.number)}.`,
+		);
+	}
+	// A null in the page is a thread GitHub would not show this token, which
+	// is a thread not counted rather than one counted as resolved.
+	const read = threads.nodes.filter(
+		(thread): thread is { readonly isResolved: boolean } => thread !== null,
+	);
+	return {
+		unresolved: read.filter((thread) => !thread.isResolved).length,
+		uncounted: Math.max(0, threads.totalCount - read.length),
+	};
+}
+
+/** The rollup's own verdict, as one of the three `CheckSummary` says. */
+const CHECK_VERDICT: Readonly<Record<string, CheckSummary["state"]>> = {
+	SUCCESS: "passing",
+	FAILURE: "failing",
+	ERROR: "failing",
+	PENDING: "pending",
+	EXPECTED: "pending",
+};
+
+/**
+ * Which verdict each state a check run or a commit status can be in counts
+ * toward. The two enums share some names (`FAILURE`, `PENDING`) and mean the
+ * same by them, so one table reads both. A state not listed — passed, skipped,
+ * neutral, stale — asks nothing of anybody and is counted only in the total.
+ */
+const CHECK_COUNTED_AS: Readonly<
+	Record<string, "failing" | "pending" | undefined>
+> = {
+	FAILURE: "failing",
+	ERROR: "failing",
+	CANCELLED: "failing",
+	TIMED_OUT: "failing",
+	STARTUP_FAILURE: "failing",
+	ACTION_REQUIRED: "failing",
+	PENDING: "pending",
+	EXPECTED: "pending",
+	QUEUED: "pending",
+	IN_PROGRESS: "pending",
+	WAITING: "pending",
+};
+
+/**
+ * What the pull request's CI says, from the rollup on its head commit.
+ *
+ * A pull request answered without its commits is a failure, as one without its
+ * threads is: "no checks" is a claim, and the answer did not make it. A rollup
+ * GitHub answered with a verdict this does not know is a failure too — a
+ * verdict drawn as some other verdict would be a badge that lies.
+ */
+function checkSummary(
+	node: GraphQlPullRequest,
+	reference: BranchReference,
+): CheckSummary | undefined {
+	const where = `${reference.owner}/${reference.repository}#${String(node.number)}`;
+	if (!node.commits) {
+		throw new GitHubUnavailable(
+			`GitHub did not list the head commit of ${where}.`,
+		);
+	}
+	const rollup = node.commits.nodes[0]?.commit?.statusCheckRollup;
+	if (!rollup) return undefined;
+	const state = CHECK_VERDICT[rollup.state.toUpperCase()];
+	if (!state) {
+		throw new GitHubUnavailable(
+			`GitHub said the CI of ${where} is ${rollup.state}, which DevHub does not know.`,
+		);
+	}
+	const counts = [
+		...(rollup.contexts.checkRunCountsByState ?? []),
+		...(rollup.contexts.statusContextCountsByState ?? []),
+	];
+	const counted = (verdict: "failing" | "pending") =>
+		counts
+			.filter(
+				(count) => CHECK_COUNTED_AS[count.state.toUpperCase()] === verdict,
+			)
+			.reduce((sum, count) => sum + count.count, 0);
+	return {
+		state,
+		total: rollup.contexts.totalCount,
+		failing: counted("failing"),
+		pending: counted("pending"),
+	};
+}
+
+/**
  * Read what a branch is about: the pull request out from it, and the Issue it
  * names, if it names one.
  */
@@ -436,6 +635,7 @@ export async function readBranchStatus(
 				number: reference.issueNumber ?? 0,
 				wantIssue,
 				prs: MAX_PULL_REQUESTS,
+				threads: MAX_REVIEW_THREADS,
 			},
 		},
 		token,
@@ -475,6 +675,8 @@ export async function readBranchStatus(
 					url: chosen.url,
 					title: chosen.title,
 					state: pullRequestState(chosen),
+					conversations: conversationCount(chosen, reference),
+					checks: checkSummary(chosen, reference),
 				}
 			: undefined,
 	};

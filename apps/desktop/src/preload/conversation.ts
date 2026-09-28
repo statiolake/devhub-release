@@ -90,6 +90,11 @@ export const conversationApi: ConversationApi = {
 			CONVERSATION_CHANNELS.continueInGui,
 			agentId,
 		) as Promise<void>,
+	restartSession: (agentId) =>
+		ipcRenderer.invoke(
+			CONVERSATION_CHANNELS.restartSession,
+			agentId,
+		) as Promise<void>,
 	listSessions: (agentId, scope) =>
 		ipcRenderer.invoke(
 			CONVERSATION_CHANNELS.listSessions,
@@ -115,4 +120,10 @@ export const conversationApi: ConversationApi = {
 		command(agentId, { kind: "answer", request, answer }),
 	setSetting: (agentId, which, id) =>
 		command(agentId, { kind: "set-setting", which, id }),
+	saveDraft: (agentId, text) =>
+		ipcRenderer.invoke(
+			CONVERSATION_CHANNELS.saveDraft,
+			agentId,
+			text,
+		) as Promise<void>,
 };

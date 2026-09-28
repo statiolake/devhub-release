@@ -102,18 +102,26 @@ export interface AgentActionWire {
 	readonly id: string;
 	readonly displayName: string;
 	/**
-	 * What fires it. The Issue flow offers every `issue` action as a choice; the
-	 * three shortcuts each fire the one action with their own trigger, so the
-	 * page reads this to know whether a button has any wording behind it.
+	 * What fires it. The Issue flow offers every `issue` action as a choice;
+	 * every other trigger is a Smart Button's, drawn on an Agent's pane while
+	 * its condition holds (`smartButtonTriggers` in `model/agentActions.ts`).
 	 */
 	readonly trigger: AgentActionTriggerWire;
+	/**
+	 * Whether it is drawn as a Smart Button when its trigger holds. Always false
+	 * for an Issue action. The Agent actions sheet lists it either way.
+	 */
+	readonly button: boolean;
 }
 
 export type AgentActionTriggerWire =
 	| "issue"
 	| "commit"
 	| "push"
-	| "pull_request";
+	| "pull_request"
+	| "draft_pull_request"
+	| "unresolved_review_comments"
+	| "ci_failing";
 
 /**
  * The branch an Issue or a pull request already has, and what can be done with
@@ -166,6 +174,12 @@ export interface IssueAssignment {
 	readonly split: boolean;
 	/** TUI or GUI, as the agent row said when it was taken (⌥ flips it). */
 	readonly presentation: "tui" | "gui";
+	/**
+	 * An earlier session of the profile's CLI in the place worked in, which
+	 * the agent goes on with and is then told about the Issue. Absent starts
+	 * afresh.
+	 */
+	readonly resume?: string;
 	/**
 	 * Start the branch from the `origin` already on disk, the fetch having
 	 * failed and the person having been asked and said to go on.
@@ -280,6 +294,27 @@ export interface WorkspaceRepositoryWire {
 		readonly url: string;
 		readonly title: string;
 		readonly state: "open" | "draft" | "closed" | "merged";
+		/**
+		 * Its review conversations nobody has resolved. `uncounted` is how many
+		 * threads were past the page the count was read from — nought unless the
+		 * pull request has more than a hundred — so a count that is only a lower
+		 * bound is never drawn as the whole of it.
+		 */
+		readonly conversations: {
+			readonly unresolved: number;
+			readonly uncounted: number;
+		};
+		/**
+		 * What its CI says about its head commit: GitHub's own verdict, and how
+		 * many of `total` checks are failing and how many have not finished.
+		 * Absent when nothing has reported on that commit.
+		 */
+		readonly checks?: {
+			readonly state: "passing" | "failing" | "pending";
+			readonly total: number;
+			readonly failing: number;
+			readonly pending: number;
+		};
 	};
 	/**
 	 * Why this row cannot say what the workspace is working on.
@@ -880,36 +915,6 @@ export interface WorkspaceOpeningBridge {
 	): Promise<AppOutcome>;
 
 	/**
-	 * Every Dev Container definition a folder has, in the spec's order.
-	 *
-	 * Asked about a folder the person has just chosen, because that is the one
-	 * moment the answer changes what they are offered. It is a few `stat`s and
-	 * costs nothing, so it is asked every time rather than cached — a
-	 * definition added since DevHub started is one that can be opened now, and
-	 * a person who just wrote one would not think to restart.
-	 *
-	 * Empty means "no definition here", which is not a failure: it is the
-	 * ordinary answer for most folders, and the picker simply does not offer
-	 * the second way to open it.
-	 */
-	devContainerConfigs(path: string): Promise<readonly DevContainerConfigWire[]>;
-
-	/**
-	 * Open a folder with its editor in one of its Dev Containers.
-	 *
-	 * The folder is the Workspace, opened like any other; the container is
-	 * where its editor is attached. The container is built or started first,
-	 * so a definition that does not build leaves nothing half-open. A folder
-	 * that is open already keeps its Workspace and has its editor moved.
-	 * `configPath` is one of `devContainerConfigs`; absent, the first of them.
-	 */
-	openContainerWorkspace(
-		workspaceFolder: string,
-		configPath?: string,
-		withAgent?: AgentLaunchWire,
-	): Promise<AppOutcome>;
-
-	/**
 	 * Assigning an Issue, one question at a time.
 	 *
 	 * Four calls rather than one, and the seams are where the flow's questions
@@ -1007,16 +1012,6 @@ export interface ShellPageBridge
 	openSettings(): Promise<void>;
 }
 
-/**
- * One Dev Container definition of a folder: its path on the folder's machine,
- * and the name that tells it from the folder's others (`.devcontainer/<label>/`),
- * absent for the folder's default one.
- */
-export interface DevContainerConfigWire {
-	readonly path: string;
-	readonly label?: string;
-}
-
 /** The Sidebar — `sidebar.html`. Its header states the whole of this. */
 export interface SidebarBridge
 	extends PageBridge,
@@ -1102,7 +1097,9 @@ export interface SidebarBridge
 export interface AgentsBridge
 	extends PageBridge,
 		ProjectionBridge,
-		AppearanceBridge {
+		AppearanceBridge,
+		RepositoryStatusBridge,
+		AgentActionsBridge {
 	/** Put a modal on screen — an injection to review. */
 	openModal(request: ModalRequest): Promise<string>;
 	openExternalUrl(url: string): Promise<void>;
@@ -1341,20 +1338,42 @@ export interface PickerBridge
 	 * has to say this for the case where no new question follows.
 	 */
 	cancelPickerLookup(): Promise<void>;
+	/**
+	 * The earlier sessions of a profile's CLI that ran in `place`, newest
+	 * first, read on its machine: the past-session rows of the agent picker.
+	 * Throws the reason (`sessions_unreadable`, or the profile's own refusal)
+	 * when they cannot be listed.
+	 */
+	listAgentSessions(
+		place: WorkspacePlaceWire,
+		profileId: string,
+	): Promise<readonly PastSessionWire[]>;
+	/** The last exchanges of one listed session, read on demand. */
+	previewAgentSession(
+		place: WorkspacePlaceWire,
+		profileId: string,
+		session: string,
+		cwd: string,
+	): Promise<readonly SessionPreviewLineWire[]>;
 }
 
 /** Which earlier sessions a picker lists: the Workspace's directory's, or every directory's. */
 export type SessionScopeWire = "here" | "everywhere";
 
-/** One earlier session of an Agent's CLI, as the resume picker lists it. */
+/** One earlier session of an Agent's CLI, as the resume picker and the agent picker list it. */
 export interface PastSessionWire {
-	/** What `/resume` hands the Agent's CLI: Claude's session id, Codex's thread id. */
+	/**
+	 * What resuming it hands the CLI — `/resume`, or a launch's `resume`:
+	 * Claude's session id, Codex's thread id.
+	 */
 	readonly id: string;
 	readonly title: string;
 	/** When it last changed, in ms since the epoch, when the CLI says. */
 	readonly updatedAt?: number;
 	/** The directory it ran in, when the CLI says. */
 	readonly cwd?: string;
+	/** The git branch it was last on, when the CLI recorded one. */
+	readonly branch?: string;
 	/**
 	 * Whether an Agent in the Workspace can go on with it. Claude resumes a
 	 * session only in the directory it ran in; the picker shows another
@@ -1407,6 +1426,8 @@ export const CHANNELS = {
 	createProject: "devhub:create-project",
 	findIssueRepositories: "devhub:find-issue-repositories",
 	cancelPickerLookup: "devhub:cancel-picker-lookup",
+	listAgentSessions: "devhub:list-agent-sessions",
+	previewAgentSession: "devhub:preview-agent-session",
 	cloneRepository: "devhub:clone-repository",
 	listBranches: "devhub:list-branches",
 	assignIssue: "devhub:assign-issue",
@@ -1416,8 +1437,6 @@ export const CHANNELS = {
 	projectDefaultDirectory: "devhub:project-default-directory",
 	listSshHosts: "devhub:list-ssh-hosts",
 	openSshWorkspace: "devhub:open-ssh-workspace",
-	devContainerConfigs: "devhub:dev-container-configs",
-	openContainerWorkspace: "devhub:open-container-workspace",
 	reopenEditorLocally: "devhub:reopen-editor-locally",
 	cloneParentDirectories: "devhub:clone-parent-directories",
 	githubLogin: "devhub:github-login",

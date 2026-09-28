@@ -177,6 +177,27 @@ body,
   color: var(--danger);
 }
 
+/* Unresolved review conversations: the blue the badge on the pull request mark
+   wears, so the line and the badge it explains are one colour. */
+.tooltip-line-mark[data-mark="conversation"] {
+  color: var(--status-waiting);
+}
+
+/* A pull request's CI, in the inks its badge wears — red for a failure, the
+   working amber for a run not finished — and a pass in the green an open pull
+   request wears, which is drawn only here. */
+.tooltip-line-mark[data-mark="checksFailing"] {
+  color: var(--status-error);
+}
+
+.tooltip-line-mark[data-mark="checksPending"] {
+  color: var(--status-working);
+}
+
+.tooltip-line-mark[data-mark="checksPassing"] {
+  color: var(--status-idle);
+}
+
 .tooltip-line-mark .sidebar-glyph {
   display: block;
   width: 13px;
@@ -214,7 +235,6 @@ body,
    before the pointer finds out. Hover only brightens the ink. */
 .tooltip-line-link {
   color: inherit;
-  cursor: pointer;
   text-decoration: underline;
   text-decoration-color: var(--line-strong);
   text-underline-offset: 2px;

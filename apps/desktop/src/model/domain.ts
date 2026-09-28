@@ -41,6 +41,7 @@ export enum DomainErrorCode {
   InvalidSidebarWidth = "INVALID_SIDEBAR_WIDTH",
   InvalidSplitRatio = "INVALID_SPLIT_RATIO",
   InvalidTerminalZoom = "INVALID_TERMINAL_ZOOM",
+  InvalidSmartButtonsOffset = "INVALID_SMART_BUTTONS_OFFSET",
   InvalidEditorAttachment = "INVALID_EDITOR_ATTACHMENT",
 }
 
@@ -106,6 +107,22 @@ export function agentProfileId(raw: string): AgentProfileId {
     throw invalid(DomainErrorCode.InvalidId);
   }
   return raw as AgentProfileId;
+}
+
+/**
+ * An earlier session of an Agent's CLI, by the id the CLI gave it — Claude's
+ * session id, Codex's thread id — to be resumed. It goes onto a command line
+ * as one argument of its own, so one that could read as an option or carry a
+ * NUL is refused here.
+ */
+export function sessionId(raw: unknown): string {
+  if (
+    typeof raw !== "string" ||
+    !/^[A-Za-z0-9][A-Za-z0-9._-]{0,127}$/.test(raw)
+  ) {
+    throw invalid(DomainErrorCode.InvalidId);
+  }
+  return raw;
 }
 
 /**

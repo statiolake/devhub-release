@@ -62,6 +62,7 @@ function snapshot(collapsed: boolean): AppSnapshot {
     },
     sidebar: { width: 248, collapsed },
     splitRatio: 0.55,
+    smartButtons: {},
     scratchWorkspaceId: SCRATCH_ID,
     workspaces: [
       scratchWorkspace(),
@@ -117,6 +118,7 @@ const REPOSITORY = {
   pullRequest: {
     number: 131,
     state: "draft",
+    conversations: { unresolved: 0, uncounted: 0 },
     title: "Tidy the rail",
     url: "https://github.com/example/widget/pull/131",
   },

@@ -34,6 +34,7 @@
  */
 
 import type { AgentStatus } from "./domain.js";
+import type { FormField } from "./elicitationForm.js";
 
 declare const brand: unique symbol;
 type Brand<T, B extends string> = T & { readonly [brand]: B };
@@ -276,8 +277,9 @@ export interface ToolEntry {
   readonly change: readonly FileDiff[] | undefined;
   /**
    * The questions the call asked the person (Claude's AskUserQuestion), each
-   * with the answer it was given, once it has one: drawn as the call's
-   * readable view, the chosen option's preview with it.
+   * with the answer it was given, once it has one: drawn in the call's fold
+   * for reference, every option and preview with the chosen ones checked.
+   * The answer itself is drawn once, as the person's (`AnswerEntry`).
    */
   readonly asked: readonly AskedQuestion[] | undefined;
   /**
@@ -492,11 +494,21 @@ export type RequestSubject =
     }
   | { readonly kind: "file-change"; readonly files: readonly FileDiff[] }
   | { readonly kind: "question"; readonly questions: readonly Question[] }
+  /**
+   * An MCP server asking the person something through the Agent. It is
+   * always answered by accepting its form — no fields at all for a plain
+   * confirmation, or for a page to visit (`url`) — or by the adapter's other
+   * choices: accepting and remembering it, when the CLI offers that, then
+   * decline and cancel. Both CLIs' follow one rule
+   * (`main/agent/conversation/elicitation.ts`).
+   */
   | {
       readonly kind: "elicitation";
       readonly server: string;
       readonly message: string;
-      readonly schema: JsonValue;
+      /** The page the server asks the person to visit, for a URL elicitation. */
+      readonly url: string | undefined;
+      readonly fields: readonly FormField[];
     };
 
 /** One question of an AskUserQuestion / requestUserInput. */
@@ -581,16 +593,31 @@ export interface Setting {
 }
 
 export interface SlashCommand {
+  /**
+   * The character the composer offers it after, which is typed before its
+   * name: `/` for a command, only as the message's first word, as both CLIs
+   * read one; `$` for a Codex skill, mentioned anywhere in the message, as
+   * Codex's own terminal UI offers one.
+   */
+  readonly trigger: "/" | "$";
   readonly name: string;
   readonly description: string;
   readonly argumentHint: string | undefined;
   /**
    * `message`: sent as the text of a user message. `resume`: DevHub's picker
    * of the Workspace's earlier sessions, one of which this Agent then goes on
-   * with (`/resume`). Otherwise the header picker for that setting, which
+   * with (`/resume`). `restart`: DevHub's Restart session, which stops the
+   * Agent's CLI and starts it again on the same session (`/restart`).
+   * Otherwise the header picker for that setting, which
    * DevHub opens instead of sending (`/model`).
    */
-  readonly route: "message" | "resume" | "model" | "effort" | "mode";
+  readonly route:
+    | "message"
+    | "resume"
+    | "restart"
+    | "model"
+    | "effort"
+    | "mode";
 }
 
 /**
@@ -788,7 +815,16 @@ export type ConversationEvent =
    * entry, and the usage, belonged to the one it left. What the other session
    * holds follows as entries.
    */
-  | { readonly type: "session-switched"; readonly session: string };
+  | { readonly type: "session-switched"; readonly session: string }
+  /**
+   * The CLI was stopped and started again on the same session (Restart
+   * session): the entries stay, and nothing the CLI that was stopped had
+   * going goes on. Each request it asked closes, each call still running was
+   * interrupted, each message still streaming ends where it got to, each
+   * subagent or background task it started ends nobody knows how, and a
+   * message written to it and not yet taken never reached it.
+   */
+  | { readonly type: "restarted" };
 
 /**
  * An event that cannot be true of the Transcript it was applied to. It is the
@@ -895,6 +931,14 @@ export function applyEvent(
         session: { ...transcript.session, sessionId: event.session },
       };
     }
+    case "restarted":
+      return {
+        ...transcript,
+        entries: transcript.entries.map(withProcessEnded),
+        requests: [],
+        sending: [],
+        backgroundTasks: [],
+      };
     default:
       return unknownEvent(event);
   }
@@ -1051,6 +1095,38 @@ function openRequest(
     );
   }
   return [...transcript.requests, request];
+}
+
+/**
+ * `entry` once the CLI process that was running it has ended (it was
+ * replaced, or the entry is read back from a session file): a call still
+ * running was interrupted, a message still streaming ends where it got to,
+ * and a subagent or background task it started cannot run now, though how it
+ * ended nobody recorded. Anything else is as it was.
+ */
+export function withProcessEnded(entry: TranscriptEntry): TranscriptEntry {
+  switch (entry.kind) {
+    case "assistant":
+      return entry.streaming ? { ...entry, streaming: false } : entry;
+    case "tool": {
+      const status = entry.status === "running" ? "interrupted" : entry.status;
+      const spawns =
+        entry.spawns?.state === "running" || entry.spawns?.state === "idle"
+          ? { ...entry.spawns, state: "unknown" as const }
+          : entry.spawns;
+      const background =
+        entry.background?.state === "running"
+          ? { state: "unknown" as const, summary: undefined }
+          : entry.background;
+      return status === entry.status &&
+        spawns === entry.spawns &&
+        background === entry.background
+        ? entry
+        : { ...entry, status, spawns, background };
+    }
+    default:
+      return entry;
+  }
 }
 
 function closeRequest(

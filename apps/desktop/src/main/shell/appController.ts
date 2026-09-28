@@ -68,7 +68,6 @@ import {
 	type RepositoryStatusWire,
 	type TooltipRequestWire,
 	type WorkspacePickerEvent,
-	type DevContainerConfigWire,
 } from "../../ipc/contract.js";
 import {
 	appConditionIdentity,
@@ -133,6 +132,7 @@ import {
 	surfaceKeyName,
 	workspaceId as parseWorkspaceId,
 	workspaceLocation,
+	sessionId,
 	type AgentProfileKind,
 	type AgentReconciliation,
 	type CloseStep,
@@ -209,6 +209,7 @@ import {
 	drawnWorkspaceOrder,
 	NamedFailure,
 	namedFailure,
+	namedFailureAt,
 	withDetail,
 	withSummary,
 	unavailableAgentProfiles,
@@ -241,6 +242,8 @@ import { WindowAttention, platformDock } from "./windowAttention.js";
 const REPOSITORY_STATUS_CONDITION = "repository_status";
 import { crash, isInvariantViolation } from "./invariant.js";
 import { InvariantViolation } from "../../model/invariant.js";
+import { HostLinkFailure } from "../agent/conversation/hostLink.js";
+import { ConversationStopped } from "../agent/conversation/failures.js";
 import {
 	deadEditorKeys,
 	editorGaveUpFailure,
@@ -284,6 +287,7 @@ import { windowTerminalLauncher } from "./loginEnvironment.js";
 import { OperationDeadline } from "../terminal/command.js";
 import { wireAgents, type AgentWiring } from "./agentWiring.js";
 import { registerConversationIpc } from "./conversationIpc.js";
+import { AgentDrafts } from "../agent/conversation/drafts.js";
 import { UsageLimits, usageLimitsListener } from "./usageLimits.js";
 import { agentHostFiles } from "../agent/conversation/hostCommand.js";
 import { AgentReconcilers, type ReconcileHost } from "./agentReconciler.js";
@@ -323,7 +327,12 @@ import type {
 	TerminalLauncher,
 } from "../runtime/runtime.js";
 import { resolveAgentProfile } from "./agentProfileCommand.js";
-import { resumeArgs, withSession } from "../agent/conversation/resume.js";
+import {
+	listPastSessions,
+	previewPastSession,
+	resumeArgs,
+	withSession,
+} from "../agent/conversation/resume.js";
 import { completionRefusal, refusalOf } from "./completionRefusal.js";
 import {
 	executableMissingMessage,
@@ -379,7 +388,10 @@ import {
 	parseGitHubItemUrl,
 } from "../../model/github.js";
 import type { GitHubItem } from "../../model/github.js";
-import { renderAgentAction } from "../../model/agentActions.js";
+import {
+	renderAgentAction,
+	smartButtonValues,
+} from "../../model/agentActions.js";
 import type { ConfiguredAgentAction } from "../../model/config.js";
 import { DEFAULT_SCRATCH_DAILY } from "../../model/scratchDay.js";
 import { SettingsRefusal } from "./settingsRefusal.js";
@@ -387,6 +399,10 @@ import { type ScratchDay, ScratchFollower, scratchDay } from "./scratchDay.js";
 import { RepositoryStatusWatcher } from "./repositoryStatus.js";
 import { installMenu, refreshMenu } from "./menu.js";
 import { installKeyboard, setChordLayout } from "./keyboard.js";
+import {
+	InputSourceHelper,
+	inputSourceHelperPath,
+} from "./inputSourceHelper.js";
 import type { Landing } from "./chords.js";
 import { describeChordKey } from "../../model/chordKeys.js";
 import {
@@ -649,6 +665,8 @@ export class AppController {
 		TerminalLauncherStatus
 	>();
 	private agentWiring: AgentWiring | undefined;
+	/** Each GUI Agent's unsent draft, beside `state.json`. See `drafts.ts`. */
+	private readonly drafts: AgentDrafts;
 	/** The sweep of DevHub's own stray sessions, and the machines it owes. */
 	private sessionSweeper: SessionSweeper | undefined;
 	private stopHearingReconnections: (() => void) | undefined;
@@ -752,9 +770,10 @@ export class AppController {
 			// with. Without it DevHub would run in `auto` until the first save.
 			appearanceMode().apply(config.appearance.mode);
 		}
-		// Where a close lands is the row after it as the Sidebar draws it, and
-		// the Sidebar's order is read with the repository status only main
-		// has — so the model is handed the same order the projection is in.
+		// Where a Workspace's close lands is the row after it as the Sidebar
+		// draws it, and the Sidebar's order is read with the repository status
+		// only main has — so the model is handed the same order the projection
+		// is in.
 		this.coordinator = new AppCoordinator(model, (snapshot) =>
 			drawnWorkspaceOrder(snapshot, this.repositoryOf),
 		);
@@ -770,6 +789,19 @@ export class AppController {
 		shellWindow().onTitleChanged(() => {
 			this.refreshWindowTitle();
 		});
+		// Loaded before any page exists, so a file that would not read is said
+		// with the other startup failures. Pruned to the Agents the model has:
+		// a draft goes when its Agent does.
+		const drafts = AgentDrafts.load(
+			join(dirname(stateStore.path), "drafts.json"),
+			() => this.modelAgentIds(),
+		);
+		this.drafts = drafts.drafts;
+		if (drafts.refused !== undefined) {
+			this.noteStartupFailure(
+				withDetail(errorWireAt("persistence_degraded"), drafts.refused),
+			);
+		}
 		this.registerIpc();
 		this.watchConfig();
 	}
@@ -928,6 +960,7 @@ export class AppController {
 		registerConversationIpc({
 			ipcMain: electron.ipcMain,
 			conversations: agentWiring.conversations,
+			drafts: this.drafts,
 			agentsPage: () => shellWindow().agents.contents(),
 			// A continue of an Agent that is not idle is a question first
 			// (`Coordinator.askAbout`), and the button that asked cannot draw
@@ -947,6 +980,9 @@ export class AppController {
 					),
 					agentId,
 				),
+			// `/restart`: the question, when there is one, goes to the same
+			// sheet as the Sidebar's Restart Session and the chord's.
+			restart: (agentId) => this.requestRestartAgent(agentId),
 			terminalSession: (agentId) => agentWiring.terminalSession(agentId),
 			fail: (error) => namedFailure(error),
 		});
@@ -1008,6 +1044,15 @@ export class AppController {
 		this.repositoryStatus.start();
 		this.watchForWake();
 		this.scratch.start();
+	}
+
+	/** Every Agent the model has, by id. */
+	private modelAgentIds(): ReadonlySet<string> {
+		return new Set(
+			this.coordinator.model.workspaces.flatMap((workspace) =>
+				workspace.agents.map((agent) => agent.id),
+			),
+		);
 	}
 
 	/**
@@ -1135,7 +1180,13 @@ export class AppController {
 	 * See `chords.ts` for the table and `keyboard.ts` for where it is caught.
 	 */
 	installChords(): void {
-		installKeyboard({
+		// The input source a chord switches, and the root surface it says a
+		// failure on. See `chordInputSource.ts`.
+		const inputSource = new InputSourceHelper(inputSourceHelperPath(APP_ROOT));
+		const report = (failure: unknown) => {
+			this.publishError(errorWire(failure));
+		};
+		installKeyboard(inputSource, report, {
 			snapshot: () => this.snapshot(),
 			selectContext: (context, presentation, focus) => {
 				this.arrive(
@@ -1243,6 +1294,9 @@ export class AppController {
 			closeAgent: (agentId) => {
 				this.placeKeyboardOnSurface();
 				this.requestCloseAgent(agentId);
+			},
+			restartAgent: (agentId) => {
+				void this.requestRestartAgent(agentId);
 			},
 			closeWorkspace: (workspaceId) => {
 				this.placeKeyboardOnSurface();
@@ -1416,6 +1470,18 @@ export class AppController {
 				// the outcome and nothing to open.
 				this.raiseCloseConfirmation(outcome, agentId);
 			},
+		);
+	}
+
+	/**
+	 * Restart an Agent's session, asking first exactly as the Sidebar's
+	 * Restart Session does: `/restart` and the chord cannot draw the question,
+	 * so it goes on the modal layer with the same token (`requestCloseAgent`).
+	 */
+	private async requestRestartAgent(agentId: string): Promise<void> {
+		this.raiseCloseConfirmation(
+			await this.dispatchFromPage({ type: "restart_agent", agentId }),
+			agentId,
 		);
 	}
 
@@ -2243,6 +2309,9 @@ export class AppController {
 		// and compares before it acts, so this is a nudge like the line above it.
 		this.agentReconcilers.follow(this.agentHosts());
 		this.releaseIdleMachines();
+		// A draft lives as long as its Agent: one that has just gone takes its
+		// draft with it. `prune` compares before it writes.
+		this.drafts.prune();
 		this.syncEditorViews();
 		// What is on screen follows the selection, wherever the selection
 		// changed — a menu command, a restored session, or the page.
@@ -2492,6 +2561,7 @@ export class AppController {
 				trigger: action.trigger,
 				id: action.id,
 				displayName: action.display_name,
+				button: action.button,
 			}));
 	}
 
@@ -2924,6 +2994,9 @@ export class AppController {
 			case "terminate_agent":
 				await this.stopAgent(effect.token, effect.agentId, effect.kind);
 				return;
+			case "restart_agent":
+				await this.restartAgent(effect.token, effect.agentId);
+				return;
 			case "reconcile_agent":
 			case "reconcile_agents":
 				await this.reconcile(
@@ -3102,17 +3175,18 @@ export class AppController {
 				`There is no agent action called \`${actionId}\` in the configuration.`,
 			);
 		}
-		// The branch is the one variable a shortcut knows, and it comes from the
-		// same projection the buttons were drawn from — so the message names the
-		// branch the person was looking at when they pressed it.
-		const branch = this.lastRepositoryStatus.workspaces.find(
-			(entry) => entry.workspaceId === agent.workspaceId,
-		)?.branch;
+		// The values come from the same projection the Smart Buttons were drawn
+		// from — so the message names the branch and the pull request the person
+		// was looking at when they pressed it.
 		this.sayToAgent(
 			agent.id,
 			agent.profile.kind,
 			action,
-			branch === undefined ? {} : { BRANCH: branch },
+			smartButtonValues(
+				this.lastRepositoryStatus.workspaces.find(
+					(entry) => entry.workspaceId === agent.workspaceId,
+				),
+			),
 		);
 		// Queueing changed the Agent's `injection`, which is what the buttons read
 		// to say a message is waiting — so the page is handed the snapshot that
@@ -3129,7 +3203,7 @@ export class AppController {
 	 * Compose one action for one Agent and put it where it will be sent.
 	 *
 	 * Every template DevHub says goes through here — the Issue flow's first
-	 * message and the three shortcut buttons alike — because they are one act
+	 * message and the Smart Buttons alike — because they are one act
 	 * with one difference: what fired it. Rendering, the review decision, and
 	 * the sheet are therefore written once. A second caller that queued its own
 	 * text directly would be a second answer to "does this get looked at first",
@@ -3255,6 +3329,34 @@ export class AppController {
 		extraArgs: readonly string[],
 		resume: string | undefined,
 	): Promise<AgentProfileResolution> {
+		const workspace = this.coordinator.model.workspace(workspaceId);
+		if (!workspace) {
+			return {
+				kind: "failed",
+				code: "workspace_unavailable",
+				detail: "The workspace this Agent belongs to is no longer open.",
+			};
+		}
+		return this.profileOn(workspace.location, profileId, extraArgs, resume);
+	}
+
+	/**
+	 * The profile as a launch on `location`'s machine runs it: the command
+	 * resolved there, with the session it resumes, if it resumes one.
+	 */
+	private async profileOn(
+		location: WorkspaceLocation,
+		profileId: string,
+		extraArgs: readonly string[],
+		resume: string | undefined,
+	): Promise<
+		| Extract<AgentProfileResolution, { kind: "resolved" }>
+		| {
+				readonly kind: "failed";
+				readonly code: "agent_profile_unavailable";
+				readonly detail: string;
+		  }
+	> {
 		const configured = this.config?.agentProfiles.find(
 			(profile) => profile.id === profileId,
 		);
@@ -3263,14 +3365,6 @@ export class AppController {
 				kind: "failed",
 				code: "agent_profile_unavailable",
 				detail: `There is no agent profile called “${profileId}”.`,
-			};
-		}
-		const workspace = this.coordinator.model.workspace(workspaceId);
-		if (!workspace) {
-			return {
-				kind: "failed",
-				code: "workspace_unavailable",
-				detail: "The workspace this Agent belongs to is no longer open.",
 			};
 		}
 		if (
@@ -3288,7 +3382,7 @@ export class AppController {
 		// arguments pick (`withSession`), so its record says exactly one.
 		const args = [...configured.args, ...extraArgs];
 		const resolved = await resolveAgentProfile(
-			runtimeFor(workspace.location),
+			runtimeFor(location),
 			{
 				...configured,
 				args:
@@ -3314,6 +3408,20 @@ export class AppController {
 			kind: "resolved",
 			profile: toDomainProfile(resolved.profile, this.config!.agents),
 		};
+	}
+
+	/**
+	 * The command a launch from `profileId` in `place` would run, for reading
+	 * the sessions its CLI keeps there — refused the way that launch is,
+	 * because it is the same refusal: the profile cannot be run there.
+	 */
+	private async sessionsProfile(place: WorkspacePlaceWire, profileId: string) {
+		const location = workspaceLocation(place);
+		const resolution = await this.profileOn(location, profileId, [], undefined);
+		if (resolution.kind === "failed") {
+			throw namedFailureAt(resolution.code, resolution.detail);
+		}
+		return { runtime: runtimeFor(location), profile: resolution.profile };
 	}
 
 	private async inspect(
@@ -3446,6 +3554,41 @@ export class AppController {
 				? { type: "agent_stop_completed", token, agentId, result }
 				: { type: "agent_termination_completed", token, agentId, result },
 		);
+	}
+
+	/**
+	 * Start a GUI Agent's CLI again on its session: done once the new CLI is
+	 * ready. The conversation's refusal or failure, and a host that could not
+	 * start it again, are the person's news, drawn once here and answered to
+	 * whoever asked; anything else is DevHub's own bug and goes to the root.
+	 */
+	private async restartAgent(
+		token: OperationToken,
+		agentId: ReturnType<typeof parseAgentId>,
+	): Promise<void> {
+		const wiring = this.agentWiring;
+		if (wiring === undefined) {
+			throw new InvariantViolation(
+				"a restart was dispatched before the Agent adapter was wired",
+			);
+		}
+		try {
+			await (await wiring.conversations.of(agentId)).restart();
+		} catch (error: unknown) {
+			const failure =
+				error instanceof HostLinkFailure
+					? new ConversationStopped(
+							`DevHub could not start the CLI again: ${error.message}`,
+						).wire
+					: error instanceof NamedFailure
+						? error.wire
+						: undefined;
+			if (failure === undefined) throw error;
+			this.publishError(failure);
+			this.accept({ type: "operation_failed", token, failure });
+			return;
+		}
+		this.accept({ type: "agent_restart_completed", token, agentId });
 	}
 
 	private async reconcile(
@@ -4684,7 +4827,6 @@ export class AppController {
 	private async openFolder(
 		location: RequestedWorkspaceLocation,
 		withAgent?: AgentLaunchWire,
-		editor?: EditorAttachment,
 	): Promise<AppOutcomeWire> {
 		// Opening a folder is going there, keyboard and all: the selection it
 		// makes is where the keys land, the Sidebar it may have been asked
@@ -4693,7 +4835,6 @@ export class AppController {
 		const opened = await this.dispatchAwaiting({
 			type: "open_folder",
 			location,
-			...(editor === undefined ? {} : { editor }),
 		});
 		if (withAgent === undefined) {
 			await this.syncEditorView();
@@ -4923,12 +5064,11 @@ export class AppController {
 
 	/**
 	 * Every definition a Workspace's folder has, for the editor's own
-	 * commands and for the picker: the path, and the name that tells it from
-	 * the folder's others.
+	 * commands: the path, and the name that tells it from the folder's others.
 	 */
 	private async devContainerConfigsOf(
 		location: WorkspaceLocation,
-	): Promise<readonly DevContainerConfigWire[]> {
+	): Promise<DevContainerConfigsAnswer["configs"]> {
 		const paths = await devContainerConfigsIn(
 			runtimeFor(location),
 			location.path,
@@ -5909,12 +6049,17 @@ export class AppController {
 				workspace.agents.map((agent) => agent.id),
 			),
 		);
+		// A past session is resumed and then told about the Issue, through the
+		// same queue a new Agent's first message goes through.
 		const settled = await this.dispatchAwaiting({
 			type: "create_agent",
 			workspaceId,
 			profileId: agentProfileId(request.profileId),
 			presentation: request.split ? "beside" : "full",
 			agentPresentation: agentPresentation(request.presentation),
+			...(request.resume === undefined
+				? {}
+				: { resume: sessionId(request.resume) }),
 		});
 		this.queueIssuePrompt(agentsBefore, item, request.actionId);
 		await this.syncEditorView();
@@ -6173,83 +6318,6 @@ export class AppController {
 				}
 			},
 		);
-		// The two dev container doors, the same shape as the two SSH ones: a
-		// question that costs nothing and is asked every time, and an open that
-		// goes through `openFolder` like everything else.
-		handle(CHANNELS.devContainerConfigs, async (_event, path: string) => {
-			try {
-				const folder = await localRuntime().realpath(path);
-				return await this.devContainerConfigsOf(
-					workspaceLocation({ kind: "local", path: folder }),
-				);
-			} catch (error: unknown) {
-				throw namedFailure(error);
-			}
-		});
-		handle(
-			CHANNELS.openContainerWorkspace,
-			async (
-				_event,
-				workspaceFolder: string,
-				configPath: string | undefined,
-				withAgent: AgentLaunchWire | undefined,
-			) => {
-				this.cancelPicker?.();
-				this.cancelPicker = undefined;
-				try {
-					// The folder is the Workspace, opened like any folder; the
-					// container is where its editor goes. The container is brought
-					// up before either happens, so a definition that does not
-					// build leaves nothing half-open behind it.
-					const folder = await localRuntime().realpath(workspaceFolder);
-					const location = workspaceLocation({ kind: "local", path: folder });
-					const configs = await this.devContainerConfigsOf(location);
-					// No choice made — the sheet could not list the definitions —
-					// is the CLI's own default order, the first of them.
-					const chosen =
-						configPath === undefined
-							? configs[0]
-							: configs.find((config) => config.path === configPath);
-					if (chosen === undefined) {
-						throw workspaceFailure(
-							configPath === undefined
-								? `${folder} has no dev container definition, so there is no container to open it in.`
-								: `${configPath} is not one of the dev container definitions in ${folder}.`,
-						);
-					}
-					const editor: EditorAttachment = {
-						kind: "devContainer",
-						configPath: devContainerConfigPath(chosen.path),
-					};
-					const target = containerTargetOf(location, editor);
-					if (target === undefined) {
-						throw new Error("a dev container attachment named no container");
-					}
-					const up = await containerHostFor(target).ensureUp({ build: true });
-					// A Workspace this opens is made with its editor attached; one
-					// that was open already has its editor moved.
-					const opened = await this.openFolder(
-						requestedLocation({ kind: "local", path: folder }),
-						withAgent,
-						editor,
-					);
-					const workspaceId = this.openedWorkspaceId(
-						requestedLocation(location),
-					);
-					await this.attachEditor(workspaceId, editor);
-					if (up.started) {
-						this.dispatchOwn({
-							type: "editor_container_started",
-							workspaceId,
-							containerId: up.containerId,
-						});
-					}
-					return opened;
-				} catch (error: unknown) {
-					throw namedFailure(error);
-				}
-			},
-		);
 		handle(
 			CHANNELS.reopenEditorLocally,
 			async (_event, workspaceId: string) => {
@@ -6384,6 +6452,44 @@ export class AppController {
 			this.pickerLookup = undefined;
 			return Promise.resolve();
 		});
+		// The agent picker's past sessions: the ones that ran in the place, read
+		// on its machine with the command a launch there would run.
+		handle(
+			CHANNELS.listAgentSessions,
+			async (_event, place: WorkspacePlaceWire, profileId: string) => {
+				try {
+					const { runtime, profile } = await this.sessionsProfile(
+						place,
+						profileId,
+					);
+					return await listPastSessions(runtime, profile, place.path);
+				} catch (error: unknown) {
+					throw namedFailure(error);
+				}
+			},
+		);
+		handle(
+			CHANNELS.previewAgentSession,
+			async (
+				_event,
+				place: WorkspacePlaceWire,
+				profileId: string,
+				session: unknown,
+				cwd: unknown,
+			) => {
+				try {
+					if (typeof session !== "string" || typeof cwd !== "string")
+						throw new Error("a preview names no session and directory");
+					const { runtime, profile } = await this.sessionsProfile(
+						place,
+						profileId,
+					);
+					return await previewPastSession(runtime, profile, session, cwd);
+				} catch (error: unknown) {
+					throw namedFailure(error);
+				}
+			},
+		);
 		handle(
 			CHANNELS.cloneRepository,
 			async (_event, url: string, parentDirectory: string) => {
@@ -6418,7 +6524,7 @@ export class AppController {
 		// Destructive. `force` says the page already asked and was told to go
 		// ahead; without it git is left to refuse, which is what happens for the
 		// removals that were never worth asking about.
-		// The shortcut buttons. A refusal reaches the page as words, because a
+		// The Smart Buttons. A refusal reaches the page as words, because a
 		// button that quietly does nothing is the one outcome nobody can act on.
 		handle(
 			CHANNELS.runAgentAction,

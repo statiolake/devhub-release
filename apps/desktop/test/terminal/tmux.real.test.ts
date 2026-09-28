@@ -303,10 +303,12 @@ describe.skipIf(TMUX === undefined)(
       const test = fixture("isolated");
       await test.runtime.ensure(SCRATCH_TARGET);
 
-      const directory = tmuxSocketDirectory();
-      expect(directory.startsWith("/tmp/")).toBe(false);
-      expect(directory.startsWith("/private/tmp/")).toBe(false);
+      // The run's own directory is under /tmp too, where a socket's path is
+      // short enough; what it must not be is tmux's shared one there.
+      const shared = join("/tmp", `tmux-${process.getuid?.() ?? 0}`);
+      expect(tmuxSocketDirectory()).not.toBe(shared);
       expect(tmuxSocketFiles()).toContain(test.socket);
+      expect(existsSync(join(shared, test.socket))).toBe(false);
     });
 
     it("adopts an absent socket by creating exactly one marked Scratch", async () => {
@@ -2237,12 +2239,19 @@ describe.skipIf(TMUX === undefined)(
       expect(reading).toMatchObject({ status: "idle", failure: undefined });
       const after = (await second.wiring.conversations.of(AGENT)).snapshot();
       expect(after.transcript).toEqual(before.transcript);
-      // It was not greeted a second time.
+      // It was not greeted a second time: the greeting, and the one
+      // question about its MCP servers the greeting's answer asked.
       const sent = await new HostLink(
         localRuntime(),
         agentStateDirectory(home, "0123456789ab", AGENT),
       ).sentLog();
-      expect(sent).toHaveLength(1);
+      expect(
+        sent.map(
+          (each) =>
+            (JSON.parse(each.line) as { request?: { subtype?: string } })
+              .request?.subtype,
+        ),
+      ).toEqual(["initialize", "mcp_status"]);
 
       await second.wiring.conversations.registry.close(AGENT);
       await second.wiring.sessions.terminate("local", AGENT);

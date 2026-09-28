@@ -27,6 +27,7 @@ import {
 	type RateLimit,
 	rateLimitWindowName,
 } from "../../../../model/conversation.js";
+import { type Elicitation, formFields, type Remember } from "../elicitation.js";
 import { ProtocolMismatch } from "../protocolAdapter.js";
 import type { InitializeResponse } from "./protocol/InitializeResponse.js";
 import type { RequestId as RpcId } from "./protocol/RequestId.js";
@@ -222,7 +223,13 @@ export type Message =
 			readonly id: RpcId;
 			readonly method: string;
 			readonly params: unknown;
-	  };
+	  }
+	/**
+	 * The host stopped app-server and started it again (Restart session), and
+	 * put this line (`RESTART_MARK`) between the two servers' output — not
+	 * something app-server printed.
+	 */
+	| { readonly kind: "restart" };
 
 /** One line off app-server's stdout. */
 export function decodeLine(r: Reader, line: string): Message {
@@ -236,6 +243,7 @@ export function decodeLine(r: Reader, line: string): Message {
 		);
 	}
 	const o = r.fields(value, "message");
+	if (o["type"] === "devhub_restart") return { kind: "restart" };
 	if ("method" in o) {
 		const method = r.string(o, "method", "message");
 		const params = o["params"];
@@ -396,6 +404,56 @@ export function modelListResponse(
 		};
 	});
 	return { models, next: r.nullableString(o, "nextCursor", "result") };
+}
+
+/**
+ * A skill `skills/list` names, as the composer offers it after `$` and a turn
+ * is given it (`UserInput`'s `skill`, by name and the path of its SKILL.md).
+ */
+export interface SkillChoice {
+	readonly name: string;
+	readonly description: string;
+	readonly path: string;
+}
+
+/**
+ * The enabled skills `skills/list` names for the thread's directory, in its
+ * order. The short description is the one a picker shows, where the skill
+ * has one (`interface.shortDescription`, else the legacy
+ * `shortDescription`); otherwise its description.
+ */
+export function skillsListResponse(
+	r: Reader,
+	value: unknown,
+): readonly SkillChoice[] {
+	const o = r.fields(value, "result");
+	const entries = r.array(o, "data", "result", (entry, path) =>
+		r.array(r.fields(entry, path), "skills", path, (skill, at) => {
+			const s = r.fields(skill, at);
+			const face =
+				s["interface"] === undefined
+					? undefined
+					: r.fields(s["interface"], `${at}.interface`);
+			return {
+				enabled: r.boolean(s, "enabled", at),
+				skill: {
+					name: r.string(s, "name", at),
+					description:
+						(face === undefined
+							? null
+							: r.nullableString(
+									face,
+									"shortDescription",
+									`${at}.interface`,
+								)) ??
+						r.nullableString(s, "shortDescription", at) ??
+						r.string(s, "description", at),
+					path: r.string(s, "path", at),
+				},
+			};
+		}),
+	);
+	return entries.flat().flatMap((each) => (each.enabled ? [each.skill] : []));
 }
 
 /** A response whose content DevHub does not read still has to be an object. */
@@ -1246,32 +1304,52 @@ export function userInputRequest(r: Reader, params: unknown): UserInputRequest {
 	};
 }
 
-export type Elicitation = Pick<
-	McpServerElicitationRequestParams,
-	"threadId" | "serverName"
-> & {
-	readonly mode: McpServerElicitationRequestParams["mode"];
-	readonly message: string;
-	/** The form's schema, or `{ url }` for a URL elicitation. */
-	readonly schema: JsonValue;
-};
-
-export function elicitation(r: Reader, params: unknown): Elicitation {
+/**
+ * An elicitation of the modes DevHub takes: a form, or a page to visit. The
+ * `openai/form` modes come only to a client that opts into them at
+ * `initialize`, which DevHub does not.
+ *
+ * A plain confirmation (a form of no fields) may offer to remember its
+ * acceptance: `_meta.persist` names how long, as one mode or a list of them
+ * (`codex_protocol::mcp_approval_meta`). A mode DevHub does not know is not
+ * offered, as Codex's own terminal UI does not offer it.
+ */
+export function elicitation(
+	r: Reader,
+	params: unknown,
+): Pick<McpServerElicitationRequestParams, "threadId"> & {
+	readonly elicitation: Elicitation;
+} {
 	const o = r.fields(params, "params");
-	const mode = r.oneOf(o, "mode", "params", [
-		"form",
-		"openai/form",
-		"openaiForm",
-		"url",
-	]);
+	const mode = r.oneOf(o, "mode", "params", ["form", "url"]);
+	const fields =
+		mode === "url"
+			? []
+			: formFields(r, o.requestedSchema, "params.requestedSchema");
 	return {
 		threadId: r.string(o, "threadId", "params"),
-		serverName: r.string(o, "serverName", "params"),
-		mode,
-		message: r.string(o, "message", "params"),
-		schema:
-			mode === "url"
-				? { url: r.string(o, "url", "params") }
-				: r.json(o, "requestedSchema"),
+		elicitation: {
+			server: r.string(o, "serverName", "params"),
+			message: r.string(o, "message", "params"),
+			url: mode === "url" ? r.string(o, "url", "params") : undefined,
+			fields,
+			remember:
+				mode === "form" && fields.length === 0 ? persistModes(r, o._meta) : [],
+		},
 	};
 }
+
+/** The ways of remembering an acceptance `_meta.persist` offers, in DevHub's order. */
+function persistModes(r: Reader, meta: unknown): Remember[] {
+	if (meta === undefined || meta === null) return [];
+	const m = r.fields(meta, "params._meta");
+	const persist = m.persist;
+	if (persist === undefined || persist === null) return [];
+	const offered =
+		typeof persist === "string"
+			? [persist]
+			: r.array(m, "persist", "params._meta", r.stringItem);
+	return REMEMBER_ORDER.filter((mode) => offered.includes(mode));
+}
+
+const REMEMBER_ORDER: readonly Remember[] = ["session", "always"];

@@ -20,13 +20,17 @@ import {
 	rewindTargets,
 	type ConversationEvent,
 	type NoticeEntry,
+	type PendingRequest,
 	type Question,
+	type RequestAnswer,
 	type ToolEntry,
 	type TranscriptEntry,
 	type UserEntry,
 } from "../../../../model/conversation.js";
 import {
 	ProtocolMismatch,
+	RESTARTED,
+	RESTART_MARK,
 	type ConversationCommand,
 } from "../protocolAdapter.js";
 import { claudeHistoryLines } from "../resume.js";
@@ -308,34 +312,47 @@ describe("the handshake", () => {
 		);
 		expect(session.commands).toEqual([
 			{
+				trigger: "/",
 				name: "review",
 				description: "",
 				argumentHint: undefined,
 				route: "message",
 			},
 			{
+				trigger: "/",
 				name: "model",
 				description: "",
 				argumentHint: undefined,
 				route: "model",
 			},
 			{
+				trigger: "/",
 				name: "effort",
 				description: "",
 				argumentHint: undefined,
 				route: "effort",
 			},
 			{
+				trigger: "/",
 				name: "permissions",
 				description: "",
 				argumentHint: undefined,
 				route: "mode",
 			},
 			{
+				trigger: "/",
 				name: "resume",
 				description: "Go on with an earlier session in this Workspace",
 				argumentHint: undefined,
 				route: "resume",
+			},
+			{
+				trigger: "/",
+				name: "restart",
+				description:
+					"Restart the session: start the CLI again, reconnecting its MCP servers",
+				argumentHint: undefined,
+				route: "restart",
 			},
 		]);
 	});
@@ -421,34 +438,47 @@ describe("the permission fixture", () => {
 		const { session } = played().transcript;
 		expect(session.commands).toEqual([
 			{
+				trigger: "/",
 				name: "review",
 				description: "Review a pull request",
 				argumentHint: "<pr>",
 				route: "message",
 			},
 			{
+				trigger: "/",
 				name: "model",
 				description: "Set the AI model",
 				argumentHint: undefined,
 				route: "model",
 			},
 			{
+				trigger: "/",
 				name: "compact",
 				description: "Compact the conversation",
 				argumentHint: "[instructions]",
 				route: "message",
 			},
 			{
+				trigger: "/",
 				name: "init",
 				description: "",
 				argumentHint: undefined,
 				route: "message",
 			},
 			{
+				trigger: "/",
 				name: "resume",
 				description: "Go on with an earlier session in this Workspace",
 				argumentHint: undefined,
 				route: "resume",
+			},
+			{
+				trigger: "/",
+				name: "restart",
+				description:
+					"Restart the session: start the CLI again, reconnecting its MCP servers",
+				argumentHint: undefined,
+				route: "restart",
 			},
 		]);
 		// This handshake names no `resolvedModel`, so no choice is known to be
@@ -1603,6 +1633,227 @@ describe("what DevHub does not know", () => {
 	});
 });
 
+describe("an MCP server's elicitation", () => {
+	function elicit(
+		adapter: ClaudeAdapter,
+		request: Record<string, unknown>,
+	): PendingRequest {
+		const step = adapter.received(
+			json({
+				type: "control_request",
+				request_id: "el-1",
+				request: {
+					subtype: "elicitation",
+					mcp_server_name: "tickets",
+					...request,
+				},
+			}),
+		);
+		expect(step.replies).toEqual([]);
+		return adapter.transcript.requests[0]!;
+	}
+
+	function answered(adapter: ClaudeAdapter, answer: RequestAnswer): unknown {
+		const [line] = perform(adapter, {
+			kind: "answer",
+			request: requestId("el-1"),
+			answer,
+		});
+		return JSON.parse(line!);
+	}
+
+	it("is the card Codex's is: its form, then Decline and Cancel, and no remembering", () => {
+		const adapter = inTurn();
+		const request = elicit(adapter, {
+			message: "File a ticket",
+			mode: "form",
+			requested_schema: {
+				type: "object",
+				properties: {
+					title: { type: "string", title: "Title" },
+					count: { type: "integer", minimum: 1 },
+				},
+				required: ["title"],
+			},
+		});
+		expect(request).toEqual({
+			id: requestId("el-1"),
+			entry: undefined,
+			subject: {
+				kind: "elicitation",
+				server: "tickets",
+				message: "File a ticket",
+				url: undefined,
+				fields: [
+					{
+						key: "title",
+						label: "Title",
+						description: undefined,
+						required: true,
+						input: {
+							kind: "text",
+							format: undefined,
+							minLength: undefined,
+							maxLength: undefined,
+							default: undefined,
+						},
+					},
+					{
+						key: "count",
+						label: "count",
+						description: undefined,
+						required: false,
+						input: {
+							kind: "number",
+							integer: true,
+							minimum: 1,
+							maximum: undefined,
+							default: undefined,
+						},
+					},
+				],
+			},
+			choices: [
+				{ id: "decline", label: "Decline", tone: "deny", takesText: false },
+				{ id: "cancel", label: "Cancel", tone: "neutral", takesText: false },
+			],
+		});
+	});
+
+	it("is accepted by its form, answered as an ElicitResult with the content typed, and closes", () => {
+		const adapter = inTurn();
+		elicit(adapter, {
+			message: "File a ticket",
+			requested_schema: {
+				type: "object",
+				properties: {
+					title: { type: "string" },
+					count: { type: "integer" },
+				},
+			},
+		});
+		expect(
+			answered(adapter, {
+				kind: "answers",
+				values: { title: "Login fails", count: "3" },
+			}),
+		).toEqual({
+			type: "control_response",
+			response: {
+				subtype: "success",
+				request_id: "el-1",
+				response: {
+					action: "accept",
+					content: { title: "Login fails", count: 3 },
+				},
+			},
+		});
+		expect(adapter.transcript.requests).toEqual([]);
+	});
+
+	it("with no schema is a plain confirmation, accepted with empty content", () => {
+		const adapter = inTurn();
+		const request = elicit(adapter, { message: "Go on?" });
+		expect(request.subject).toMatchObject({ fields: [], url: undefined });
+		expect(answered(adapter, { kind: "answers", values: {} })).toMatchObject({
+			response: { response: { action: "accept", content: {} } },
+		});
+	});
+
+	it.each(["decline", "cancel"] as const)(
+		"answers %s with no content",
+		(action) => {
+			const adapter = inTurn();
+			elicit(adapter, {
+				message: "Go on?",
+				requested_schema: { type: "object", properties: {} },
+			});
+			expect(
+				answered(adapter, {
+					kind: "choice",
+					choiceId: action,
+					text: undefined,
+				}),
+			).toMatchObject({ response: { response: { action } } });
+			expect(adapter.transcript.requests).toEqual([]);
+		},
+	);
+
+	it("of a page to visit shows the page and is accepted with no content", () => {
+		const adapter = inTurn();
+		const request = elicit(adapter, {
+			message: "Sign in to the tracker",
+			mode: "url",
+			url: "https://tracker.example.com/auth",
+			elicitation_id: "e-1",
+		});
+		expect(request.subject).toEqual({
+			kind: "elicitation",
+			server: "tickets",
+			message: "Sign in to the tracker",
+			url: "https://tracker.example.com/auth",
+			fields: [],
+		});
+		expect(answered(adapter, { kind: "answers", values: {} })).toMatchObject({
+			response: { response: { action: "accept" } },
+		});
+	});
+
+	it("refuses an answer it did not offer, and a form sent unfinished", () => {
+		const adapter = inTurn();
+		elicit(adapter, {
+			message: "File a ticket",
+			requested_schema: {
+				type: "object",
+				properties: { title: { type: "string" } },
+				required: ["title"],
+			},
+		});
+		expect(() =>
+			adapter.encode({
+				kind: "answer",
+				request: requestId("el-1"),
+				answer: {
+					kind: "choice",
+					choiceId: "remember:session",
+					text: undefined,
+				},
+			}),
+		).toThrow(/has no choice/);
+		const fresh = inTurn();
+		elicit(fresh, {
+			message: "File a ticket",
+			requested_schema: {
+				type: "object",
+				properties: { title: { type: "string" } },
+				required: ["title"],
+			},
+		});
+		expect(() =>
+			fresh.encode({
+				kind: "answer",
+				request: requestId("el-1"),
+				answer: { kind: "answers", values: { title: "" } },
+			}),
+		).toThrow(/sent unfinished/);
+	});
+
+	it("closes when the CLI cancels it", () => {
+		const adapter = inTurn();
+		elicit(adapter, { message: "Go on?" });
+		adapter.received(
+			json({ type: "control_cancel_request", request_id: "el-1" }),
+		);
+		expect(adapter.transcript.requests).toEqual([]);
+	});
+
+	it("of a mode DevHub does not know is a mismatch, not a refusal", () => {
+		expect(() =>
+			elicit(inTurn(), { message: "Go on?", mode: "openai/form" }),
+		).toThrow(/control_request\.request\.mode/);
+	});
+});
+
 describe("a line DevHub cannot read", () => {
 	it("of a known type in the wrong shape throws with the path and the CLI version", () => {
 		const adapter = inTurn();
@@ -2414,15 +2665,16 @@ describe("taking back the last turn", () => {
 			turn: "rewinding",
 		});
 		// The new CLI is greeted, as a reply: once, and not again on a replay.
-		expect(step.replies.map((line) => JSON.parse(line))).toEqual([
+		const greetings = step.replies.map((line) => JSON.parse(line));
+		expect(greetings).toEqual([
 			{
 				type: "control_request",
-				request_id: "boot:1",
+				request_id: expect.stringMatching(/^boot:\d+$/u),
 				request: { subtype: "initialize" },
 			},
 		]);
 		for (const line of step.replies) adapter.sent(line);
-		adapter.received(initialized("boot:1"));
+		adapter.received(initialized(greetings[0].request_id));
 		expect(adapter.transcript.state).toEqual({ phase: "ready", turn: "none" });
 
 		perform(adapter, {
@@ -2662,7 +2914,7 @@ describe("going on with another session (/resume)", () => {
 		expect(step.replies.map((line) => JSON.parse(line))).toEqual([
 			{
 				type: "control_request",
-				request_id: "boot:1",
+				request_id: expect.stringMatching(/^boot:\d+$/u),
 				request: { subtype: "initialize" },
 			},
 		]);
@@ -2676,7 +2928,7 @@ describe("going on with another session (/resume)", () => {
 				type: "control_response",
 				response: {
 					subtype: "success",
-					request_id: "boot:1",
+					request_id: JSON.parse(step.replies[0]!).request_id,
 					response: { commands: [], models: [] },
 				},
 			}),
@@ -2707,6 +2959,74 @@ describe("going on with another session (/resume)", () => {
 		});
 		adapter.received(echo("first", "u1"));
 		expect(() => adapter.resumeSession(OTHER, [])).toThrow(/not idle/);
+	});
+});
+
+describe("restarting the session", () => {
+	it("starts the CLI again on the session it is on, with the restart mark between the two", () => {
+		const adapter = inTurn();
+		expect(adapter.restart()).toEqual({
+			kind: "restart",
+			session: ["--resume", SESSION],
+			mark: [RESTART_MARK],
+		});
+		// Nothing changes until the host puts the mark in the journal.
+		expect(adapter.transcript.state).toEqual({
+			phase: "ready",
+			turn: "running",
+		});
+	});
+
+	it("starts a CLI that has named no session yet on a new one", () => {
+		expect(new ClaudeAdapter("boot").restart()).toEqual({
+			kind: "restart",
+			session: [],
+			mark: [RESTART_MARK],
+		});
+	});
+
+	it("keeps the conversation, stops what the CLI had going under a quiet divider, and greets the new CLI", () => {
+		const adapter = askingForBash();
+		const step = adapter.received(RESTART_MARK);
+		expect(step.events).toContainEqual({ type: "restarted" });
+		const { transcript } = adapter;
+		expect(entry(adapter, "user:u-go")).toMatchObject({ text: "go" });
+		expect((entry(adapter, "tool:toolu_1") as ToolEntry).status).toBe(
+			"interrupted",
+		);
+		expect(transcript.requests).toEqual([]);
+		expect(transcript.entries.at(-1)).toMatchObject({
+			kind: "notice",
+			level: "info",
+			text: RESTARTED,
+		});
+		expect(transcript.session.sessionId).toBe(SESSION);
+		expect(transcript.state).toEqual({ phase: "ready", turn: "rewinding" });
+		expect(step.replies.map((line) => JSON.parse(line))).toEqual([
+			{
+				type: "control_request",
+				request_id: "boot:1",
+				request: { subtype: "initialize" },
+			},
+		]);
+		for (const line of step.replies) adapter.sent(line);
+		adapter.received(
+			json({
+				type: "control_response",
+				response: {
+					subtype: "success",
+					request_id: "boot:1",
+					response: { commands: [], models: [] },
+				},
+			}),
+		);
+		expect(adapter.transcript.state).toEqual({ phase: "ready", turn: "none" });
+		// The new CLI offers the commands again, DevHub's own with them.
+		expect(
+			adapter.transcript.session.commands.find(
+				(command) => command.name === "restart",
+			),
+		).toMatchObject({ trigger: "/", route: "restart" });
 	});
 });
 
@@ -3287,6 +3607,98 @@ describe("a slash command and its output", () => {
 		expect(
 			adapter.transcript.entries.filter((each) => each.kind === "notice"),
 		).toEqual([]);
+	});
+
+	it("takes the echo of a command sent with spaces and a newline around its arguments as that command", () => {
+		const adapter = new ClaudeAdapter("boot");
+		adapter.received(init());
+		perform(adapter, {
+			kind: "send",
+			text: "/review   12\n",
+			images: [],
+			origin: "injection",
+		});
+		adapter.received(
+			echo(
+				"<command-name>/review</command-name>\n<command-message>review</command-message>\n<command-args>12</command-args>",
+				"u-cmd",
+			),
+		);
+		expect(adapter.transcript.sending).toEqual([]);
+		expect(commands(adapter)).toMatchObject([{ line: "/review 12" }]);
+	});
+
+	it("is a command the CLI answered itself, in place, and the Agent idle again once the CLI says the command is done", () => {
+		const adapter = new ClaudeAdapter("boot");
+		const statuses: string[] = [];
+		for (const { side, line } of fixture(
+			"claude-local-command.handwritten.ndjson",
+		)) {
+			if (side === "sent") adapter.sent(line);
+			else adapter.received(line);
+			statuses.push(conversationStatus(adapter.transcript));
+		}
+		expect(adapter.transcript.sending).toEqual([]);
+		expect(
+			adapter.transcript.entries
+				.filter((each) => each.kind !== "turn-end")
+				.map((each) =>
+					each.kind === "command"
+						? ["command", each.line, each.output]
+						: each.kind === "user"
+							? ["user", each.text, each.origin]
+							: [each.kind],
+				),
+		).toEqual([
+			["command", "/mcp reconnect", "Reconnecting is not available here."],
+			["user", "What changed?", "person"],
+			["assistant"],
+			["command", "/mcp", "2 MCP servers."],
+		]);
+		// Working from each send until its result, idle again after it.
+		expect(statuses).toEqual([
+			"unknown",
+			"idle",
+			"idle",
+			...["working", "working", "working", "idle"],
+			...["working", "working", "working", "working", "idle"],
+			...["working", "working", "working", "idle"],
+		]);
+	});
+
+	it("says a local command's error as failed, as the session file does", () => {
+		const adapter = new ClaudeAdapter("boot");
+		adapter.received(init());
+		perform(adapter, {
+			kind: "send",
+			text: "/mcp nope",
+			images: [],
+			origin: "person",
+		});
+		adapter.received(
+			assistantLine(
+				"00000000-0000-4000-8000-0000000000e1",
+				[{ type: "text", text: "Unknown subcommand." }],
+				null,
+				{
+					uuid: "u-local",
+					local_command_run: { command: "mcp", args: "nope" },
+					local_command_source:
+						"<local-command-stderr>Unknown subcommand.</local-command-stderr>",
+				},
+			),
+		);
+		expect(adapter.transcript.sending).toEqual([]);
+		expect(commands(adapter)).toEqual([
+			{
+				kind: "command",
+				id: "command:u-local",
+				parent: null,
+				line: "/mcp nope",
+				output: "Unknown subcommand.",
+				failed: true,
+			},
+		]);
 	});
 });
 
@@ -4656,5 +5068,179 @@ describe("a subagent woken again by SendMessage", () => {
 	it("reads the same in a replay", () => {
 		play(inTurn());
 		expect(play(inTurn())).toEqual(STATES);
+	});
+});
+
+describe("the MCP servers and plugins that are not working", () => {
+	const SLACK = "plugin:slack:slack";
+
+	/** The handshake answered; returns what the answer had DevHub write. */
+	function handshake(adapter: ClaudeAdapter): readonly unknown[] {
+		for (const line of adapter.opening()) adapter.sent(line);
+		const step = adapter.received(
+			json({
+				type: "control_response",
+				response: {
+					subtype: "success",
+					request_id: "boot:1",
+					response: { commands: [], models: [] },
+				},
+			}),
+		);
+		for (const line of step.replies) adapter.sent(line);
+		return step.replies.map((line) => JSON.parse(line));
+	}
+
+	function status(requestId: string, servers: readonly unknown[]): string {
+		return json({
+			type: "control_response",
+			response: {
+				subtype: "success",
+				request_id: requestId,
+				response: { mcpServers: servers },
+			},
+		});
+	}
+
+	function extensionNotices(adapter: ClaudeAdapter): readonly NoticeEntry[] {
+		return adapter.transcript.entries.filter(
+			(each): each is NoticeEntry =>
+				each.kind === "notice" && each.id === "notice:extensions",
+		);
+	}
+
+	it("asks how they stand as soon as the CLI is up, before anything is said", () => {
+		const adapter = new ClaudeAdapter("boot");
+		expect(handshake(adapter)).toEqual([
+			{
+				type: "control_request",
+				request_id: "boot:2",
+				request: { subtype: "mcp_status" },
+			},
+		]);
+	});
+
+	it("says nothing while every server is connected, or disabled by choice", () => {
+		const adapter = new ClaudeAdapter("boot");
+		handshake(adapter);
+		adapter.received(
+			status("boot:2", [
+				{ name: "playwright", status: "connected" },
+				{ name: "off", status: "disabled" },
+			]),
+		);
+		adapter.received(
+			init({ mcp_servers: [{ name: SLACK, status: "connected" }] }),
+		);
+		expect(extensionNotices(adapter)).toEqual([]);
+	});
+
+	it("is one quiet line at the top, naming a server that needs sign-in and how to sign in", () => {
+		const adapter = new ClaudeAdapter("boot");
+		handshake(adapter);
+		adapter.received(
+			status("boot:2", [
+				{ name: "playwright", status: "connected" },
+				{ name: SLACK, status: "needs-auth" },
+			]),
+		);
+		expect(adapter.transcript.entries).toEqual([
+			{
+				kind: "notice",
+				id: "notice:extensions",
+				parent: null,
+				level: "info",
+				text: `MCP ${SLACK}: needs sign-in — run \`claude mcp login ${SLACK}\` in a terminal`,
+				raw: undefined,
+			},
+		]);
+	});
+
+	it("keeps the one line up to date in place: each turn's init, then the status asked after the turn", () => {
+		const adapter = new ClaudeAdapter("boot");
+		handshake(adapter);
+		adapter.received(status("boot:2", [{ name: SLACK, status: "pending" }]));
+		expect(extensionNotices(adapter).map((each) => each.text)).toEqual([
+			`MCP ${SLACK}: still connecting`,
+		]);
+
+		adapter.received(
+			init({
+				mcp_servers: [{ name: SLACK, status: "failed", error: "HTTP 503" }],
+				plugin_errors: [
+					{ plugin: "broken", type: "dependency", message: "needs x@2" },
+				],
+			}),
+		);
+		perform(adapter, {
+			kind: "send",
+			text: "hi",
+			images: [],
+			origin: "person",
+		});
+		adapter.received(echo("hi", "u1"));
+		expect(extensionNotices(adapter).map((each) => each.text)).toEqual([
+			`MCP ${SLACK}: failed: HTTP 503 · plugin broken did not load: needs x@2`,
+		]);
+		expect(adapter.transcript.entries[0]!.id).toBe("notice:extensions");
+
+		const ended = adapter.received(result());
+		const asked = ended.replies.map((line) => JSON.parse(line));
+		expect(asked).toEqual([
+			{
+				type: "control_request",
+				request_id: expect.stringMatching(/^boot:\d+$/u),
+				request: { subtype: "mcp_status" },
+			},
+		]);
+		for (const line of ended.replies) adapter.sent(line);
+		adapter.received(
+			status(asked[0].request_id, [{ name: SLACK, status: "connected" }]),
+		);
+		expect(extensionNotices(adapter).map((each) => each.text)).toEqual([
+			"plugin broken did not load: needs x@2",
+		]);
+	});
+
+	it("says all is working once it is, rather than going silent", () => {
+		const adapter = new ClaudeAdapter("boot");
+		handshake(adapter);
+		adapter.received(status("boot:2", [{ name: SLACK, status: "pending" }]));
+		adapter.received(
+			init({ mcp_servers: [{ name: SLACK, status: "connected" }] }),
+		);
+		expect(extensionNotices(adapter).map((each) => each.text)).toEqual([
+			"MCP servers and plugins: all working now",
+		]);
+	});
+
+	it("shows a refused status request as the error it is", () => {
+		const adapter = new ClaudeAdapter("boot");
+		handshake(adapter);
+		adapter.received(
+			json({
+				type: "control_response",
+				response: {
+					subtype: "error",
+					request_id: "boot:2",
+					error: "unknown subtype",
+				},
+			}),
+		);
+		expect(adapter.transcript.entries).toContainEqual(
+			expect.objectContaining({
+				kind: "notice",
+				level: "error",
+				text: "mcp_status was refused: unknown subtype",
+			}),
+		);
+	});
+
+	it("refuses a server reported without its status", () => {
+		const adapter = new ClaudeAdapter("boot");
+		handshake(adapter);
+		expect(() => adapter.received(status("boot:2", [{ name: SLACK }]))).toThrow(
+			ProtocolMismatch,
+		);
 	});
 });

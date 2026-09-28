@@ -30,6 +30,7 @@ import {
 	type RateLimit,
 	rateLimitWindowName,
 } from "../../../../model/conversation.js";
+import { type Elicitation, formFields } from "../elicitation.js";
 import { ProtocolMismatch } from "../protocolAdapter.js";
 
 type JsonObject = { readonly [key: string]: JsonValue };
@@ -52,6 +53,12 @@ export type ClaudeLine =
 			readonly toolUseId: string | undefined;
 			/** AskUserQuestion's questions; undefined for every other tool. */
 			readonly questions: readonly Question[] | undefined;
+	  }
+	/** An MCP server asking the person something (`SDKControlElicitationRequest`). */
+	| {
+			readonly type: "elicitation";
+			readonly requestId: string;
+			readonly elicitation: Elicitation;
 	  }
 	/** A control request from the CLI of a subtype DevHub does not serve. */
 	| {
@@ -76,6 +83,13 @@ export type ClaudeLine =
 			 * effort will be sent.
 			 */
 			readonly effort: string | undefined;
+			/**
+			 * The MCP servers of the session and how each stands
+			 * (`mcp_servers`); undefined on a CLI that does not say.
+			 */
+			readonly mcpServers: readonly McpServerState[] | undefined;
+			/** The plugins that did not load, and why (`plugin_errors`). */
+			readonly pluginErrors: readonly PluginLoadError[];
 	  }
 	| {
 			readonly type: "stream";
@@ -204,6 +218,12 @@ export type ClaudeLine =
 	 * as `devhub_history` lines — not something the CLI printed.
 	 */
 	| { readonly type: "resume"; readonly session: string }
+	/**
+	 * The host stopped the CLI and started it again on the same session
+	 * (Restart session), and put this line (`RESTART_MARK`) between the two
+	 * CLIs' output — not something the CLI printed.
+	 */
+	| { readonly type: "restart" }
 	| {
 			readonly type: "history";
 			readonly message: Extract<ClaudeLine, { type: "assistant" | "user" }>;
@@ -220,6 +240,24 @@ export type ClaudeLine =
 			readonly key: string;
 			readonly raw: JsonObject;
 	  };
+
+/**
+ * One MCP server as the CLI reports it, in `system/init`'s `mcp_servers` and
+ * in the answer to `mcp_status` alike. `status` is the CLI's word
+ * (`connected`, `failed`, `needs-auth`, `pending`, `disabled` today), kept as
+ * a string so a word a later CLI adds is shown rather than refused.
+ */
+export interface McpServerState {
+	readonly name: string;
+	readonly status: string;
+	/** Why it failed, when the CLI says. */
+	readonly error: string | undefined;
+}
+
+export interface PluginLoadError {
+	readonly plugin: string;
+	readonly message: string;
+}
 
 export interface ResultUsage {
 	readonly inputTokens: number | undefined;
@@ -386,6 +424,9 @@ export type UserBlock =
 			readonly raw: JsonObject;
 	  };
 
+/** DevHub's answer to a request of the CLI's: a permission's behavior, or an elicitation's action. */
+export type SentAnswer = "allow" | "deny" | "accept" | "decline" | "cancel";
+
 /** What DevHub writes, read back: the lines of `in.log`. */
 export type SentLine =
 	| {
@@ -403,7 +444,7 @@ export type SentLine =
 	| {
 			readonly type: "control_response";
 			readonly requestId: string;
-			readonly behavior: "allow" | "deny";
+			readonly answer: SentAnswer;
 	  }
 	/** DevHub's refusal of a control request it does not serve. */
 	| { readonly type: "control_refusal"; readonly requestId: string };
@@ -526,7 +567,7 @@ export function decodeReceived(
 				event: decodeStreamEvent(f.object(raw.event, "stream_event.event"), f),
 			};
 		case "assistant":
-			return decodeAssistant(raw, f);
+			return decodeRanCommand(raw, "assistant", f) ?? decodeAssistant(raw, f);
 		case "user":
 			return decodeUser(raw, f);
 		case "result":
@@ -545,6 +586,8 @@ export function decodeReceived(
 				type: "resume",
 				session: f.string(raw.session, "devhub_resume.session"),
 			};
+		case "devhub_restart":
+			return { type: "restart" };
 		// `tool_progress`: ticks of a running tool, whose entry already says it
 		// runs. `prompt_suggestion`: suggested next prompts, which v1 does not
 		// offer (design §3.5).
@@ -562,7 +605,12 @@ function decodeHistory(raw: JsonObject, f: Fields): ClaudeLine {
 	const type = f.string(record.type, "devhub_history.record.type");
 	switch (type) {
 		case "assistant":
-			return { type: "history", message: decodeAssistant(record, f) };
+			return {
+				type: "history",
+				message:
+					decodeRanCommand(record, "devhub_history.record", f) ??
+					decodeAssistant(record, f),
+			};
 		case "user":
 			return { type: "history", message: decodeUser(record, f) };
 		// A system event the session file kept, in the shape stream-json prints it.
@@ -654,10 +702,17 @@ function decodeControlRequest(raw: JsonObject, f: Fields): ClaudeLine {
 	const requestId = f.string(raw.request_id, "control_request.request_id");
 	const request = f.object(raw.request, "control_request.request");
 	const subtype = f.string(request.subtype, "control_request.request.subtype");
+	const at = "control_request.request";
+	if (subtype === "elicitation") {
+		return {
+			type: "elicitation",
+			requestId,
+			elicitation: decodeElicitation(request, at, f),
+		};
+	}
 	if (subtype !== "can_use_tool") {
 		return { type: "control_request_unserved", requestId, subtype, raw };
 	}
-	const at = "control_request.request";
 	const suggestions = request.permission_suggestions;
 	const toolName = f.string(request.tool_name, `${at}.tool_name`);
 	const input = f.object(request.input, `${at}.input`);
@@ -685,6 +740,36 @@ function decodeControlRequest(raw: JsonObject, f: Fields): ClaudeLine {
 				? request.decision_reason
 				: undefined,
 		toolUseId: f.optionalString(request.tool_use_id, `${at}.tool_use_id`),
+	};
+}
+
+/**
+ * An elicitation: a form (the default mode), or a page to visit. A form with
+ * no schema asks for nothing, so it is a plain confirmation. Claude documents
+ * no way of remembering an acceptance, so none is offered.
+ */
+function decodeElicitation(
+	request: JsonObject,
+	at: string,
+	f: Fields,
+): Elicitation {
+	const mode =
+		request.mode === undefined || request.mode === null
+			? "form"
+			: f.string(request.mode, `${at}.mode`);
+	if (mode !== "form" && mode !== "url") {
+		return f.fail(`${at}.mode`, `"form" or "url", not ${JSON.stringify(mode)}`);
+	}
+	const schema = request.requested_schema;
+	return {
+		server: f.string(request.mcp_server_name, `${at}.mcp_server_name`),
+		message: f.string(request.message, `${at}.message`),
+		url: mode === "url" ? f.string(request.url, `${at}.url`) : undefined,
+		fields:
+			mode === "url" || schema === undefined || schema === null
+				? []
+				: formFields(f, schema, `${at}.requested_schema`),
+		remember: [],
 	};
 }
 
@@ -805,6 +890,33 @@ export function decodeInitialize(
 	};
 }
 
+function decodeMcpServers(
+	value: JsonValue | undefined,
+	at: string,
+	f: Fields,
+): readonly McpServerState[] {
+	return f.array(value, at).map((each, index) => {
+		const path = `${at}[${index}]`;
+		const server = f.object(each, path);
+		return {
+			name: f.string(server.name, `${path}.name`),
+			status: f.string(server.status, `${path}.status`),
+			error: f.optionalString(server.error, `${path}.error`),
+		};
+	});
+}
+
+/** The payload of the CLI's success response to DevHub's `mcp_status`. */
+export function decodeMcpStatus(
+	payload: JsonObject | undefined,
+	version: string | undefined,
+): readonly McpServerState[] {
+	const f = new Fields(version);
+	const at = "control_response(mcp_status).response.response";
+	const body = f.object(payload, at);
+	return decodeMcpServers(body.mcpServers, `${at}.mcpServers`, f);
+}
+
 function decodeSystem(raw: JsonObject, f: Fields): ClaudeLine {
 	const subtype = f.string(raw.subtype, "system.subtype");
 	const at = `system/${subtype}`;
@@ -833,6 +945,21 @@ function decodeSystem(raw: JsonObject, f: Fields): ClaudeLine {
 					raw.effort === null
 						? undefined
 						: f.optionalString(raw.effort, `${at}.effort`),
+				mcpServers:
+					raw.mcp_servers === undefined
+						? undefined
+						: decodeMcpServers(raw.mcp_servers, `${at}.mcp_servers`, f),
+				pluginErrors: (raw.plugin_errors === undefined
+					? []
+					: f.array(raw.plugin_errors, `${at}.plugin_errors`)
+				).map((each, index) => {
+					const path = `${at}.plugin_errors[${index}]`;
+					const error = f.object(each, path);
+					return {
+						plugin: f.string(error.plugin, `${path}.plugin`),
+						message: f.string(error.message, `${path}.message`),
+					};
+				}),
 			};
 		case "api_retry":
 			return {
@@ -1108,6 +1235,46 @@ function decodeContentBlock(
 		default:
 			return { kind: "unknown", key: `content/${type}`, raw: block };
 	}
+}
+
+/**
+ * A local slash command's answer. Asked one over stream-json (`/mcp`,
+ * `/cost`), the CLI runs it without the model and prints neither an echo of
+ * the message nor a `local_command` event, only an assistant message of the
+ * model `<synthetic>` (the SDK's word for the message a local command's
+ * output comes on) and then the command's `result`. That message says which
+ * command ran (`local_command_run`) and what it printed, in the tags the
+ * session file records a local command in (`local_command_source`), so it is
+ * read as the session file's record of the command: the command, then its
+ * output. Observed from 2.1.273 through 2.1.283; neither field is in the
+ * SDK's types.
+ */
+function decodeRanCommand(
+	raw: JsonObject,
+	at: string,
+	f: Fields,
+): Extract<ClaudeLine, { type: "user" }> | undefined {
+	if (raw.local_command_run === undefined) return undefined;
+	const run = f.object(raw.local_command_run, `${at}.local_command_run`);
+	const command = f.string(run.command, `${at}.local_command_run.command`);
+	const args = f.string(run.args, `${at}.local_command_run.args`).trim();
+	const source = f.string(
+		raw.local_command_source,
+		`${at}.local_command_source`,
+	);
+	return {
+		type: "user",
+		parent: f.parent(raw, "assistant"),
+		uuid: f.optionalString(raw.uuid, `${at}.uuid`),
+		content: [
+			{
+				kind: "command",
+				line: args === "" ? `/${command}` : `/${command} ${args}`,
+			},
+			...textBlock(source),
+		],
+		toolResult: NO_TOOL_RESULT,
+	};
 }
 
 function decodeAssistant(
@@ -1709,17 +1876,22 @@ export function decodeSent(line: string): SentLine {
 				response.response,
 				"sent control_response.response.response",
 			);
-			const behavior = f.string(
-				inner.behavior,
-				"sent control_response.response.response.behavior",
-			);
-			if (behavior !== "allow" && behavior !== "deny") {
-				return f.fail(
-					"sent control_response.response.response.behavior",
-					`"allow" or "deny"`,
-				);
+			// A permission's answer says how it behaves; an elicitation's, what
+			// the person did with it.
+			const [key, answers] =
+				inner.behavior !== undefined
+					? (["behavior", ["allow", "deny"]] as const)
+					: (["action", ["accept", "decline", "cancel"]] as const);
+			const path = `sent control_response.response.response.${key}`;
+			const answer = f.string(inner[key], path);
+			if (!(answers as readonly string[]).includes(answer)) {
+				return f.fail(path, answers.map((each) => `"${each}"`).join(" or "));
 			}
-			return { type: "control_response", requestId, behavior };
+			return {
+				type: "control_response",
+				requestId,
+				answer: answer as SentAnswer,
+			};
 		}
 		default:
 			return f.fail(

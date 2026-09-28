@@ -50,6 +50,7 @@ const SNAPSHOT = {
   selection: { context: ON_SCRATCH, presentation: "full" },
   sidebar: { width: 248 },
   splitRatio: 0.55,
+  smartButtons: {},
   scratchWorkspaceId: SCRATCH_ID,
   workspaces: [
     scratchWorkspace(),
@@ -128,6 +129,7 @@ const WORKING_ON: RepositoryStatusWire = {
         url: "https://github.com/example/widget/pull/210",
         title: "Tidy the picker, at last",
         state: "draft",
+        conversations: { unresolved: 0, uncounted: 0 },
       },
     },
   ],
@@ -207,6 +209,7 @@ describe("a workspace row", () => {
             url: "https://github.com/example/widget/pull/7",
             title: "Rework the picker",
             state: "open",
+            conversations: { unresolved: 0, uncounted: 0 },
           },
         },
       ],
@@ -247,6 +250,7 @@ describe("a workspace row", () => {
             url: "p",
             title: "Tidy the picker",
             state,
+            conversations: { unresolved: 0, uncounted: 0 },
           },
         },
       ],
@@ -292,7 +296,13 @@ describe("a workspace row", () => {
         workspaces: [
           {
             workspaceId: "w-1",
-            pullRequest: { number: 9, url: "p", title: "t", state },
+            pullRequest: {
+              number: 9,
+              url: "p",
+              title: "t",
+              state,
+              conversations: { unresolved: 0, uncounted: 0 },
+            },
           },
         ],
       });
@@ -302,6 +312,261 @@ describe("a workspace row", () => {
       );
     }
     expect(drawn.size).toBe(4);
+  });
+});
+
+/**
+ * Whether anybody is still waiting on an answer in the pull request.
+ *
+ * A pull request whose review conversations are all resolved says nothing
+ * about them, and one with any left open wears a small conversation mark over
+ * its own and says how many in the mark's hover — the same words the row's
+ * tooltip and its spoken name carry, from one list of facts.
+ */
+describe("a pull request's unresolved conversations", () => {
+  function withConversations(unresolved: number, uncounted = 0) {
+    mount({
+      sequence: 1,
+      workspaces: [
+        {
+          workspaceId: "w-1",
+          branch: "feature/128-tidy",
+          pullRequest: {
+            number: 7,
+            url: "https://github.com/example/widget/pull/7",
+            title: "Rework the picker",
+            state: "open",
+            conversations: { unresolved, uncounted },
+          },
+        },
+      ],
+    });
+    return document.querySelector(".row-link-button.is-pr-open");
+  }
+
+  it("puts the conversation mark on the pull request mark", () => {
+    const mark = withConversations(3);
+    const badge = mark?.querySelector(".row-mark-badge");
+    expect(badge).not.toBeNull();
+    expect(badge?.getAttribute("data-glyph")).toBe("conversation");
+    // The pull request's own drawing is still the mark's first, untouched.
+    expect(mark?.querySelector("svg")?.getAttribute("data-glyph")).toBe(
+      "pullRequest",
+    );
+  });
+
+  it("says how many in the mark's own hover, and to a reader", () => {
+    const mark = withConversations(3);
+    expect(
+      JSON.parse(mark?.getAttribute("data-tooltip-lines") ?? "[]"),
+    ).toEqual([
+      { icon: "pullRequest", text: "#7 Rework the picker" },
+      { icon: "conversation", text: "3 unresolved conversations" },
+    ]);
+    expect(mark).toHaveAttribute(
+      "aria-label",
+      "Pull request #7, open: Rework the picker\n3 unresolved conversations",
+    );
+  });
+
+  it("says one conversation in the singular", () => {
+    const mark = withConversations(1);
+    expect(mark?.getAttribute("data-tooltip-lines")).toContain(
+      '"1 unresolved conversation"',
+    );
+  });
+
+  it("says it in the row's own tooltip too", () => {
+    withConversations(2);
+    const row = document.querySelector(".workspace-row:not(.is-scratch)");
+    expect(
+      JSON.parse(row?.getAttribute("data-tooltip-lines") ?? "[]"),
+    ).toContainEqual({
+      icon: "conversation",
+      text: "2 unresolved conversations",
+      style: "muted",
+    });
+  });
+
+  it("draws nothing and says nothing when every conversation is resolved", () => {
+    const mark = withConversations(0);
+    expect(mark?.querySelector(".row-mark-badge")).toBeNull();
+    expect(
+      JSON.parse(mark?.getAttribute("data-tooltip-lines") ?? "[]"),
+    ).toEqual([{ icon: "pullRequest", text: "#7 Rework the picker" }]);
+    expect(
+      document
+        .querySelector(".workspace-row:not(.is-scratch)")
+        ?.getAttribute("data-tooltip-lines"),
+    ).not.toContain("conversation");
+  });
+
+  it("draws nothing when there is no pull request to be about", () => {
+    mount({
+      sequence: 1,
+      workspaces: [{ workspaceId: "w-1", branch: "feature/128-tidy" }],
+    });
+    expect(document.querySelector(".row-mark-badge")).toBeNull();
+  });
+
+  it("says a count read from one page of threads is only that", () => {
+    const mark = withConversations(4, 150);
+    expect(mark?.querySelector(".row-mark-badge")).not.toBeNull();
+    expect(mark?.getAttribute("data-tooltip-lines")).toContain(
+      '"4 unresolved conversations, 150 more not counted"',
+    );
+  });
+
+  it("does not draw a conversation it did not count, but says it went uncounted", () => {
+    const mark = withConversations(0, 150);
+    expect(mark?.querySelector(".row-mark-badge")).toBeNull();
+    expect(mark?.getAttribute("data-tooltip-lines")).toContain(
+      '"0 unresolved conversations, 150 more not counted"',
+    );
+  });
+});
+
+/**
+ * What the pull request's CI says.
+ *
+ * A failure wears a red cross and a run still going an amber dot, at the pull
+ * request mark's bottom-right; a pass is said in words and not drawn, because
+ * it is the ordinary case and asks nothing. Nothing is drawn or said when
+ * nothing has reported. The words are the same in the mark's hover, the row's
+ * tooltip and the spoken name, from one list of facts.
+ */
+describe("a pull request's CI", () => {
+  function withChecks(
+    checks:
+      | NonNullable<
+          NonNullable<
+            RepositoryStatusWire["workspaces"][number]["pullRequest"]
+          >["checks"]
+        >
+      | undefined,
+    unresolved = 0,
+  ) {
+    mount({
+      sequence: 1,
+      workspaces: [
+        {
+          workspaceId: "w-1",
+          branch: "feature/128-tidy",
+          pullRequest: {
+            number: 7,
+            url: "https://github.com/example/widget/pull/7",
+            title: "Rework the picker",
+            state: "open",
+            conversations: { unresolved, uncounted: 0 },
+            ...(checks === undefined ? {} : { checks }),
+          },
+        },
+      ],
+    });
+    return document.querySelector(".row-link-button.is-pr-open");
+  }
+
+  function badges(mark: Element | null) {
+    return [...(mark?.querySelectorAll(".row-mark-badge") ?? [])].map((badge) =>
+      badge.getAttribute("data-glyph"),
+    );
+  }
+
+  function hover(mark: Element | null) {
+    return JSON.parse(
+      mark?.getAttribute("data-tooltip-lines") ?? "[]",
+    ) as unknown;
+  }
+
+  it("wears a cross when it is failing, and says how many of how many", () => {
+    const mark = withChecks({
+      state: "failing",
+      total: 12,
+      failing: 3,
+      pending: 0,
+    });
+    expect(badges(mark)).toEqual(["checksFailing"]);
+    expect(hover(mark)).toEqual([
+      { icon: "pullRequest", text: "#7 Rework the picker" },
+      { icon: "checksFailing", text: "CI: failing (3 of 12 checks)" },
+    ]);
+    expect(mark).toHaveAttribute(
+      "aria-label",
+      "Pull request #7, open: Rework the picker\nCI: failing (3 of 12 checks)",
+    );
+  });
+
+  it("wears a dot while it is pending, and says how many have not finished", () => {
+    const mark = withChecks({
+      state: "pending",
+      total: 12,
+      failing: 0,
+      pending: 4,
+    });
+    expect(badges(mark)).toEqual(["checksPending"]);
+    expect(hover(mark)).toContainEqual({
+      icon: "checksPending",
+      text: "CI: pending (4 of 12 checks)",
+    });
+  });
+
+  it("wears nothing when it is passing, and says so in words", () => {
+    const mark = withChecks({
+      state: "passing",
+      total: 1,
+      failing: 0,
+      pending: 0,
+    });
+    expect(badges(mark)).toEqual([]);
+    expect(hover(mark)).toContainEqual({
+      icon: "checksPassing",
+      text: "CI: passing (1 check)",
+    });
+  });
+
+  it("says the verdict alone when none of the counted checks are in it", () => {
+    const mark = withChecks({
+      state: "failing",
+      total: 5,
+      failing: 0,
+      pending: 0,
+    });
+    expect(badges(mark)).toEqual(["checksFailing"]);
+    expect(hover(mark)).toContainEqual({
+      icon: "checksFailing",
+      text: "CI: failing",
+    });
+  });
+
+  it("draws nothing and says nothing when nothing has reported", () => {
+    const mark = withChecks(undefined);
+    expect(badges(mark)).toEqual([]);
+    expect(JSON.stringify(hover(mark))).not.toContain("CI:");
+  });
+
+  it("sits beside the conversation badge, each saying its own line", () => {
+    const mark = withChecks(
+      { state: "failing", total: 12, failing: 3, pending: 0 },
+      2,
+    );
+    expect(badges(mark)).toEqual(["conversation", "checksFailing"]);
+    expect(hover(mark)).toEqual([
+      { icon: "pullRequest", text: "#7 Rework the picker" },
+      { icon: "conversation", text: "2 unresolved conversations" },
+      { icon: "checksFailing", text: "CI: failing (3 of 12 checks)" },
+    ]);
+  });
+
+  it("says it in the row's own tooltip too", () => {
+    withChecks({ state: "pending", total: 3, failing: 0, pending: 1 });
+    const row = document.querySelector(".workspace-row:not(.is-scratch)");
+    expect(
+      JSON.parse(row?.getAttribute("data-tooltip-lines") ?? "[]"),
+    ).toContainEqual({
+      icon: "checksPending",
+      text: "CI: pending (1 of 3 checks)",
+      style: "muted",
+    });
   });
 });
 

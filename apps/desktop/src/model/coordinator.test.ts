@@ -37,7 +37,14 @@ import {
   type UserIntent,
   type WorktreeDisposition,
 } from "./intents.js";
-import { errorWire, errorWireAt, NamedFailure, withDetail } from "./wire.js";
+import {
+  errorWire,
+  errorWireAt,
+  intentFromWire,
+  InvalidIntent,
+  NamedFailure,
+  withDetail,
+} from "./wire.js";
 
 const WS_A = workspaceId("550e8400-e29b-41d4-a716-446655440000");
 const AG_A = agentId("550e8400-e29b-41d4-a716-4466554400a0");
@@ -1391,6 +1398,121 @@ describe("continuing an Agent that is not idle", () => {
   });
 });
 
+describe("restarting an Agent's session", () => {
+  /** A `presentation` Agent AG_A in WS_A, read as `status`, asked to restart. */
+  function restarting(
+    presentation: "tui" | "gui",
+    status: "idle" | "working" | "background" | "waiting" | "error" | "unknown",
+  ): { driver: Driver; asked: () => IntentOutcome } {
+    const driver = new Driver();
+    driver.openFolder("/dev/project");
+    driver.dispatch({
+      type: "create_agent",
+      workspaceId: WS_A,
+      profileId: agentProfileId("codex"),
+      presentation: "full",
+      agentPresentation: presentation,
+    });
+    driver.settle();
+    driver.coordinator.model.setAgentStatus(AG_A, status);
+    return {
+      driver,
+      asked: () => driver.dispatch({ type: "restart_agent", agentId: AG_A }),
+    };
+  }
+
+  it("restarts an idle GUI Agent at once, and the Agent stays as it is", () => {
+    const { driver, asked } = restarting("gui", "idle");
+    expect(asked()).toMatchObject({ kind: "deferred" });
+    const effects = driver.drainEffects();
+    expect(effects.map((effect) => effect.kind)).toEqual(["restart_agent"]);
+    const restart = effects[0]!;
+    if (restart.kind !== "restart_agent") throw new Error("unexpected");
+    expect(restart.agentId).toBe(AG_A);
+    expect(
+      driver.accept({
+        type: "agent_restart_completed",
+        token: restart.token,
+        agentId: AG_A,
+      }),
+    ).toMatchObject({ kind: "noop" });
+    expect(driver.coordinator.model.agent(AG_A)?.controlState.kind).toBe(
+      "running",
+    );
+    expect(driver.drainEffects()).toEqual([]);
+  });
+
+  // A restart stops the CLI where it stands, as a stop does: the turn it is
+  // in, the question it is holding, the subagents and background tasks it
+  // started all stop with it. So it is asked about exactly when a stop is.
+  for (const status of [
+    "working",
+    "background",
+    "waiting",
+    "error",
+    "unknown",
+  ] as const) {
+    it(`asks first when a GUI Agent is ${status}, and restarts nothing yet`, () => {
+      const { driver, asked } = restarting("gui", status);
+      asked();
+      const effects = driver.drainEffects();
+      expect(effects.map((effect) => effect.kind)).toEqual([
+        "generate_confirmation_id",
+      ]);
+      const generate = effects[0]!;
+      if (generate.kind !== "generate_confirmation_id")
+        throw new Error("unexpected");
+      expect(generate.purpose).toEqual({
+        kind: "restart_agent",
+        agentId: AG_A,
+      });
+      expect(
+        driver.accept({
+          type: "confirmation_id_generated",
+          token: generate.token,
+          confirmationId: CONFIRM,
+        }),
+      ).toMatchObject({
+        kind: "confirmation_required",
+        confirmationId: CONFIRM,
+        purpose: { kind: "agent_restart", agentId: AG_A },
+      });
+      expect(driver.drainEffects()).toEqual([]);
+    });
+  }
+
+  it("goes on once confirmed, and is not answered by a stop's or a continue's confirmation", () => {
+    const { driver, asked } = restarting("gui", "working");
+    asked();
+    const generate = driver.drainEffects()[0];
+    if (generate?.kind !== "generate_confirmation_id")
+      throw new Error("unexpected");
+    driver.accept({
+      type: "confirmation_id_generated",
+      token: generate.token,
+      confirmationId: CONFIRM,
+    });
+    for (const type of [
+      "confirm_stop_agent",
+      "confirm_continue_agent",
+    ] as const) {
+      expect(
+        errorCode(() => driver.dispatch({ type, confirmationId: CONFIRM })),
+      ).toBe("invalid_intent");
+    }
+    driver.dispatch({ type: "confirm_restart_agent", confirmationId: CONFIRM });
+    expect(driver.drainEffects()).toMatchObject([
+      { kind: "restart_agent", agentId: AG_A },
+    ]);
+  });
+
+  it("is refused for a terminal Agent, before anything is asked", () => {
+    const { driver, asked } = restarting("tui", "working");
+    expect(errorCode(asked)).toBe("invalid_intent");
+    expect(driver.drainEffects()).toEqual([]);
+  });
+});
+
 describe("how a launched agent is shown", () => {
   const cursor = AgentProfile.create(
     agentProfileId("cursor"),
@@ -2100,16 +2222,22 @@ describe("where a close lands", () => {
   // (nobody has arranged anything and none of these is a checkout), each
   // followed by its Agents:
   //
-  //   Scratch, s1, alpha, a1, a2, a3, bravo, b1, charlie
+  //   Scratch, s1, s2, alpha, a1, a2, a3, bravo, b1, charlie, c1, c2
+  //
+  // An Agent's close lands inside its own Workspace; a Workspace's close
+  // lands on the rows as drawn.
   //
   // They are opened charlie first on purpose: the order folders were opened
   // in is not the order anybody sees, and a successor read off that order
   // lands somewhere nobody expected.
   const S1 = agentId("00000000-0000-4000-8000-0000000000f1");
+  const S2 = agentId("00000000-0000-4000-8000-0000000000f2");
   const A1 = agentId("00000000-0000-4000-8000-0000000000a1");
   const A2 = agentId("00000000-0000-4000-8000-0000000000a2");
   const A3 = agentId("00000000-0000-4000-8000-0000000000a3");
   const B1 = agentId("00000000-0000-4000-8000-0000000000b1");
+  const C1 = agentId("00000000-0000-4000-8000-0000000000c1");
+  const C2 = agentId("00000000-0000-4000-8000-0000000000c2");
   const ALPHA = workspaceId("00000000-0000-4000-8000-00000000000a");
   const BRAVO = workspaceId("00000000-0000-4000-8000-00000000000b");
   const CHARLIE = workspaceId("00000000-0000-4000-8000-00000000000c");
@@ -2121,10 +2249,13 @@ describe("where a close lands", () => {
     model.addWorkspace(localWorkspace("/dev/bravo", BRAVO));
     const agents: [AgentId, WorkspaceId][] = [
       [S1, model.scratchWorkspaceId],
+      [S2, model.scratchWorkspaceId],
       [A1, ALPHA],
       [A2, ALPHA],
       [A3, ALPHA],
       [B1, BRAVO],
+      [C1, CHARLIE],
+      [C2, CHARLIE],
     ];
     for (const [id, owner] of agents) {
       model.addAgent(owner, id, codex, "tui");
@@ -2173,11 +2304,37 @@ describe("where a close lands", () => {
     expect(selected(driver)).toEqual(agent(A3));
   });
 
-  it("closing a workspace's last Agent lands on the next row, in the next workspace", () => {
+  it("closing a workspace's last Agent lands on the Agent above it, not in the next workspace", () => {
     const driver = arranged();
     select(driver, agent(A3));
     closeAgent(driver, A3);
+    expect(selected(driver)).toEqual(agent(A2));
+  });
+
+  it("closing a workspace's only Agent lands on the workspace's own row", () => {
+    const driver = arranged();
+    select(driver, agent(B1));
+    closeAgent(driver, B1);
     expect(selected(driver)).toEqual(workspace(BRAVO));
+  });
+
+  it("closing the last row on screen lands on the Agent above it, then on its workspace", () => {
+    const driver = arranged();
+    select(driver, agent(C2));
+    closeAgent(driver, C2);
+    expect(selected(driver)).toEqual(agent(C1));
+    closeAgent(driver, C1);
+    expect(selected(driver)).toEqual(workspace(CHARLIE));
+  });
+
+  it("closes Scratch's Agents by the same rule, and stays in Scratch", () => {
+    const driver = arranged();
+    const scratch = driver.coordinator.model.scratchWorkspaceId;
+    select(driver, agent(S1));
+    closeAgent(driver, S1);
+    expect(selected(driver)).toEqual(agent(S2));
+    closeAgent(driver, S2);
+    expect(selected(driver)).toEqual(workspace(scratch));
   });
 
   it("an Agent that exits on its own is replaced by the same rule", () => {
@@ -2193,7 +2350,7 @@ describe("where a close lands", () => {
       token: effect.token,
       reconciliation: { observations: [], exited: [A3] },
     });
-    expect(selected(driver)).toEqual(workspace(BRAVO));
+    expect(selected(driver)).toEqual(agent(A2));
   });
 
   it("closing the last row lands on the one before it", () => {
@@ -2238,7 +2395,7 @@ describe("where a close lands", () => {
 
     driver.dispatch({ type: "confirm_stop_agent", confirmationId: CONFIRM });
     driver.settle();
-    expect(selected(driver)).toEqual(workspace(BRAVO));
+    expect(selected(driver)).toEqual(agent(A2));
   });
 
   it("a workspace close that asks moves nothing until it is confirmed", () => {
@@ -2266,5 +2423,48 @@ describe("where a close lands", () => {
     });
     driver.settle();
     expect(selected(driver)).toEqual(workspace(CHARLIE));
+  });
+});
+
+describe("a launch that resumes a session", () => {
+  it("asks main for the profile with the session to resume, by id alone", () => {
+    const driver = new Driver();
+    driver.openFolder("/dev/project");
+    driver.dispatch({
+      type: "create_agent",
+      workspaceId: WS_A,
+      profileId: agentProfileId("claude"),
+      presentation: "full",
+      agentPresentation: "gui",
+      resume: "session-1",
+    });
+    const resolve = driver.drainEffects()[0];
+    if (resolve?.kind !== "resolve_agent_profile")
+      throw new Error("unexpected");
+    expect(resolve.extraArgs).toEqual([]);
+    expect(resolve.resume).toBe("session-1");
+  });
+
+  it("takes the session a past-session row names off the wire", () => {
+    const request = (resume: unknown) =>
+      intentFromWire({
+        type: "request_create_agent",
+        workspaceId: WS_A,
+        profileId: "codex",
+        presentation: "tui",
+        resume,
+      } as never);
+    expect(request("0199a1b2-thread")).toMatchObject({
+      type: "create_agent",
+      agentPresentation: "tui",
+      resume: "0199a1b2-thread",
+    });
+    // It goes onto a command line as one argument of its own, so nothing that
+    // could read as an option or split into two gets that far.
+    expect(() => request("--dangerously-skip-permissions")).toThrow(
+      InvalidIntent,
+    );
+    expect(() => request("a b")).toThrow(InvalidIntent);
+    expect(() => request(7)).toThrow(InvalidIntent);
   });
 });

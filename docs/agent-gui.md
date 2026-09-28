@@ -26,7 +26,7 @@ three places, each overriding the one before:
   of the only default there was; that copy is read as absent, once.
 - **This launch, the other way.** In New Agent (the sidebar's sheet, and the
   Agent step of the workspace picker) and in Assign Issue's agent step, each
-  row says `GUI` or `TUI`. Holding ⌥
+  row — a new session or an earlier one — says `GUI` or `TUI`. Holding ⌥
   flips it, and ⌥Return launches the Agent the other way. ⌘Return (beside the
   editor) combines with it. A kind with no GUI does not flip.
 
@@ -208,21 +208,36 @@ Unread, injections and the close question otherwise work exactly as for a
 terminal Agent.
 
 **Find (Cmd+F).** Cmd+F anywhere in a GUI Agent's pane — the composer
-included — opens a small find bar at the top right of the conversation, under
+included, and with the keyboard nowhere in particular, as after a click on the
+transcript's words, which leaves it on the page's body — opens a small find bar at the top right of the conversation, under
 the Continue button: a field, *3 of 12*, *Aa* (match case), ↑ ↓ and ×. Return
 and Shift+Return in the field, and F3 and Shift+F3 anywhere in the pane while
 the bar is open, go to the next and the previous match, around the ends; Cmd+F
 again puts the keyboard back in the field with its words selected; Esc closes
 it and gives the keyboard back to where it was (a running turn is not stopped
-by that Esc). Every match is marked, the current one more strongly (the CSS
-Custom Highlight API, so the document React draws is not touched), and the
-current one is brought into view.
+by that Esc). A query starts at its last match, the one nearest the end of
+the conversation, since a search usually goes back up from the latest words:
+Shift+F3 goes up from there, F3 goes down and round to the first. The matches
+on view are marked, the current one more strongly
+(the CSS Custom Highlight API, so the document React draws is not touched),
+and the current one is brought into view.
+
+The count is exact however large — a one-letter query over a long session
+finds millions — and never holds up the page: the search runs in slices of a
+few milliseconds, one task each, so typing, scrolling and streaming go on
+between them. It searches from the bottom up, so the last match is current as
+soon as it is found and the count grows above it (*120,000 of 120,000…*,
+*Searching…* before the first found), a new keystroke drops the running search, and ↑ ↓ step
+through the matches found so far. A match is kept as its offset in its
+entry's text, not as a live `Range` (the page keeps every live range up to
+date on each change to its text); ranges are made only for the matches
+within a screen of the view, again as it scrolls or changes size.
 
 It searches what the pane shows — the conversation, or the subagent that
 fills the pane — and says which; subagents in the column beside it are not
 searched. What it searches is the drawn transcript's words: the person's
 messages, the Agent's answers as their Markdown is drawn, tool titles, the
-readable views (diffs, checklists, answered questions) and the input and
+readable views (diffs, checklists) and the input and
 output folded inside each tool call. Buttons and what is drawn for the eye
 only (a diff's line numbers) are not, and a match does not run from one block
 into the next. This works because nothing that folds leaves anything out of
@@ -231,8 +246,8 @@ the document: a closed tool call keeps its input and output in its
 not from the person keeps its lines past the fold `hidden`. A match that
 becomes current inside a fold opens it — each `<details>` around it, and the
 `Clip` or the long message, which open on the find bar's reveal event. The
-count follows the conversation as it streams, and the current match stays
-where it was.
+count follows the conversation as it streams — only the entries added or
+drawn again are searched again — and the current match stays where it was.
 
 The keys reach the page untouched: main's chord layer claims only its prefix
 (Cmd+Q) and the chords after it, the editing keys on DevHub's own chrome and
@@ -418,8 +433,21 @@ bubble. Claude records them as tagged text (`<command-name>`,
 `<command-args>`, `<local-command-stdout>` and `-stderr`, `<bash-input>`,
 `<bash-stdout>` and `-stderr`); the caveat it writes before them
 (`<local-command-caveat>`) is for the model and is not drawn. Output that no
-recorded command names is drawn as *Command output*. A slash command sent
-from the composer that the CLI echoes in this form is taken as sent then.
+recorded command names is drawn as *Command output*.
+
+A slash command sent from the composer (or by a template) is taken as sent
+when the CLI says it ran that command, in whichever of its two forms: a
+command that expands into a prompt (a skill, `/review 12`) is echoed in the
+tagged form above; a local command (`/mcp`, `/cost`) is not echoed at all,
+and is answered by one assistant message of the model `<synthetic>` that
+names the command it ran (`local_command_run`) and carries what it printed in
+the same tags (`local_command_source`), then the command's `result`. That
+message is drawn as the command, in the place the answer came, and the
+`result` ends it as it ends any turn, so the Agent is idle again. The command
+is matched to the oldest message sending that invokes it (`/name`, or `!`),
+never by the whole text, because the CLI reads the arguments its own way.
+This shape was observed on 2.1.273, 2.1.281 and 2.1.283 alike; the two
+fields are not in the Agent SDK's types.
 
 **Questions the Agent asks** (Claude's AskUserQuestion, Codex's
 requestUserInput) are a card of choices, with an *Other* field where the CLI
@@ -439,14 +467,24 @@ it is as wide as that font makes it, which with the default stack is not
 exactly two columns — a box with Japanese in it lines up only as well as the
 fonts allow.
 
-The answered call keeps a **record of what it asked**
-(`ToolEntry.asked`, read from the same record of the answer as the bubble
-below): under its row, outside its fold, in its readable view, each question
-over the option chosen (or the words written instead) and, for a
-single-select question, the chosen option's preview in the card's box. The
-options not chosen, and their previews, stay in the call's input in the fold.
-Codex's questions are a request of their own rather than a call, carry no
-previews, and have only the bubble.
+The card is a panel of the transcript's own, not a tinted box: its border,
+and *Needs your answer* in the waiting colour. Its controls are the ones the
+rest of DevHub uses. A question's header is a small caption over its words;
+its options are rows of a list as DevHub's pickers draw them — the label, and
+its description on one quiet line under it — the pointer washing a row and a
+chosen one drawn as the picker's selection, with a check (the radio or
+checkbox behind each row is there for the keyboard). *Submit*, and a
+permission's *Allow* / *Deny…*, are the small buttons of an inline
+confirmation such as Rewind's, at the trailing end.
+
+The answer is said **once**, as your message (below). The answered call has
+no readable view; its fold keeps **what it asked** for reference
+(`ToolEntry.asked`, read from the same record of the answer as the bubble),
+over its input and output: each question as the card showed it, every
+option, the chosen ones checked, the words written instead, and for a
+single-select question the previews beside the options — the chosen one's,
+or the one pointed at. Codex's questions are a request of their own rather
+than a call, carry no previews, and have only the bubble.
 
 Once answered, **your answer is your message**: the same bubble on the right
 as a message you wrote, each question quietly over what you chose — every
@@ -537,7 +575,18 @@ for the model; before the first turn ends it reads only the tokens. Codex's is
 **Subagents.** A subagent is a card under the call that started it, with its
 work inside. A Codex subagent is running while its thread has a turn running
 and finished when that turn ends, whether or not app-server also sends a
-`subAgentActivity` item about it. A Claude subagent is running from its call
+`subAgentActivity` item about it. Codex names the call that started a
+subagent one of two ways — a `collabAgentToolCall` `spawnAgent` naming the
+subagent's thread, or, under multi-agent v2 (which codex 0.158 runs), a
+`subAgentActivity` `started` item whose id is the spawn call's — and the
+card is linked to the thread by whichever comes first. What the thread says
+before its call is named waits, and is drawn under the card once it is; a
+thread no call is named for by the end of the conversation's turn is one
+warning, not one per item. A Codex subagent drawn as running is *Unknown*
+once the app-server that ran it is started again (Restart session, live or
+read back from the journal), and one read from a thread's history is *Done*
+if the history says so and *Unknown* otherwise, until its thread's own turn
+says more. A Claude subagent is running from its call
 until its end is told: its call's result, for one run in the foreground; a
 task notification, for one started in the background (whose call's result
 only says it launched) — a `task_notification` event in stream-json, or a
@@ -651,12 +700,18 @@ notification no drawn call started is a notice. Its work is drawn in one place a
 - Only `/model`, `/effort` and `/approvals` are offered as commands. They open
   the composer's pickers. Codex has no protocol-level slash commands, and review,
   compact and diff are not wired yet.
+- Skills are offered after `$`, as in Codex's own terminal UI, anywhere in a
+  message: the enabled ones `skills/list` names for the thread's directory,
+  asked once when the thread opens. Each skill a message mentions (`$name`
+  starting a word) goes with its words as a `skill` input (its name and the
+  path of its `SKILL.md`), the protocol's way of handing Codex a skill. A
+  skill added while the Agent runs is offered once the Agent is started again
+  (`skills/changed` is not followed).
 - Permission modes are the terminal UI's presets: Read only, Auto and Full
   access (an approval policy and sandbox pair each).
 - Not drawn:
   - the whole-turn diff (each file change shows its own);
   - the thread list, archive, rename, goals, queue, projects and environments;
-  - skills changes;
   - hooks;
   - automatic approval review;
   - raw response events;
@@ -687,8 +742,9 @@ notification no drawn call started is a notice. Its work is drawn in one place a
 
 A message you send while the Agent is idle is written to the CLI at once, and
 its bubble is at the end of the conversation at once too, quieter (*sending*)
-until the CLI takes it: Claude's echo of the message (`--replay-user-messages`)
-or Codex's `userMessage` item puts the message itself in the same place. A
+until the CLI takes it: Claude's echo of the message (`--replay-user-messages`),
+its word that it ran a slash command (above), or Codex's `userMessage` item
+puts the message itself in the same place. A
 message the CLI refused (Codex's `turn/start` or `turn/steer` failing) stops
 sending, and the refusal is a notice. Which messages are sending is read from
 what was written (`in.log`), so after a restart a message written and not yet
@@ -723,6 +779,27 @@ in the list with the reason, and is sent when you press Send now.
 
 Waiting messages live in DevHub, not in the CLI or the journal. **If DevHub
 quits while a message is waiting, the message is lost.**
+
+### The unsent draft
+
+What you have typed and not sent is kept, though: each GUI Agent has one
+*draft*, the words in its composer with the words of any waiting message
+you are changing ahead of them. The Agents page tells main a moment
+(400 ms) after typing pauses, and at once when the composer loses the
+keyboard, a send clears it, the pane goes away or the page unloads. Main
+keeps it in `drafts.json` beside `state.json` and hands it back when the
+pane attaches again, after a restart of DevHub or of the page, and it comes
+back into the composer ahead of anything typed since. The waiting message
+you were changing goes as any waiting message does (lost with a restart of
+DevHub, sent as it was when only the page went away); the words you were
+typing into it come back, in the composer. Sending, or emptying the field, clears the
+draft. Only words are kept: attached images are not, so they do not come
+back. The draft lives exactly as long as its Agent: closing the Agent, or
+the Agent ending, drops it, and a report that arrives after that is
+dropped too. It is kept on this Mac rather than in the Agent's host
+directory, which is on the Agent's machine and would be a round trip per
+pause in typing. There is one draft per Agent, so if two places ever type to
+the same Agent, the last report wins.
 
 ## Rewinding to an earlier message
 
@@ -820,12 +897,30 @@ then start a new GUI Agent. DevHub never signs in on your behalf.
 **Continue in GUI** is the mirror, for a terminal Claude or Codex Agent: the
 same floating button in the same place, the top right corner of its pane (the
 bottom right is where the pane says what became of a message DevHub queued
-for the Agent, from an Issue assignment or the Agent actions sheet). The two
+for the Agent, from an Issue assignment or the Agent actions sheet: what it
+waits for, a cancel or a failure; in a GUI pane a message that went is not
+said there, because the transcript shows it, marked *Sent by a template*,
+where it went). The two
 are one control: the top right corner of the Agent's own column (a terminal
 is its own column), the same distance in, and the same size whichever it
 says. It starts a GUI Agent from the same profile resuming the
 terminal's session, selects it, and stops the terminal Agent once the GUI one
 is running and written down; a launch that fails leaves the terminal running.
+**Smart Buttons.** While a GUI Agent is idle, a row of small buttons sits on
+its composer's top right edge, touching it: what the Workspace's repository
+says could be done next — commit, push, open a pull request, get a draft ready,
+address review comments, fix CI (`smartButtonTriggers` in
+`model/agentActions.ts`, read from the repository status the Sidebar already
+has; nothing is polled for them). A terminal Agent's stand in its bottom right
+corner, above the queued-message status. Each is an Agent action whose trigger
+holds and whose `button` is on; pressing one queues its wording exactly as the
+Agent actions sheet does, so the corner's rules for what became of it are
+unchanged. They go when the Agent starts working or the condition stops
+holding. The box rests translucent and comes up to full when pointed at,
+focused or dragged; its handle drags it anywhere in the pane, main remembers
+the place per presentation (`state.json` `smart_buttons`), and a double-click
+on the handle puts it back.
+
 **Continuing an Agent that is not idle.** A continue is a stop followed by a
 resume elsewhere, in this order: the new Agent is launched on the session
 first, and the one it replaces is stopped once the new one is running and
@@ -884,10 +979,46 @@ records.
 
 ## Resuming an earlier session
 
-An earlier session is taken up in two ways: **Continue in terminal** and
-**Continue in GUI** (above) start a new Agent on the session the first one is
-in, and **`/resume`** inside a GUI Agent (below) has that Agent go on with
-another session. New Agent starts afresh only.
+An earlier session is taken up in three ways: **New Agent** (and Assign
+Issue's agent step) offers the folder's earlier sessions under its new ones
+(below), **Continue in terminal** and **Continue in GUI** (above) start a new
+Agent on the session the first one is in, and **`/resume`** inside a GUI
+Agent (below) has that Agent go on with another session.
+
+**The agent picker.** New Agent's rows are "New Claude Session", "New Codex
+Session", … — one per profile, in the settings' order — and under them the
+earlier sessions of each Claude or Codex profile that ran in the folder the
+Agent is for: "Claude Session: …", "Codex Session: …", newest first across
+profiles, each with its title (the precedence below), how long ago it last
+changed, and the git branch it was on when the CLI recorded one (Claude's
+`gitBranch`, Codex's `gitInfo.branch`). A session two profiles of one kind
+both list is offered once, under the first. Cursor and custom profiles keep no
+sessions DevHub can list, so they have their New row only.
+
+- **Which folder.** The Workspace's own: its root, on its machine. A sibling
+  worktree of the same repository is not included, because a session is its
+  checkout's work, on that checkout's branch, and Claude goes on with a
+  session only in the directory it ran in. Codex is asked with that `cwd`;
+  Claude's listing is that directory's `projects/` folder.
+- **Typing** narrows the rows by title (and by profile and branch), the New
+  rows too. The highlighted session is previewed beside the list, as
+  `/resume` previews it.
+- **Not waiting.** The New rows are drawn at once; the sessions are read on
+  the folder's machine after the sheet is up, and fill in as each profile's
+  listing answers, with a quiet "Earlier sessions — Reading…" row at the end
+  until they all have. A listing that fails says why in the sheet's note
+  (`sessions_unreadable`, or the profile's own refusal), and the New rows stay.
+- **Taking one.** Return starts a new Agent from that profile resuming the
+  session (a launch that resumes, below), ⌥Return in the other presentation,
+  ⌘Return beside the editor, exactly as a New row does.
+- **Assign Issue** asks which agent last, once it knows where the work
+  happens, so the same rows are offered for that folder: the root checkout,
+  or the checkout a pull request's branch is already in — where the session
+  that wrote it is, when review comments arrive. A worktree the flow is about
+  to make has had no session yet, so it offers the New rows only. A resumed
+  session is told about the Issue the way a new Agent is: the action's
+  template is queued for it (after the review sheet, when the action asks for
+  one) and sent when the resumed CLI is idle.
 
 A launch that resumes is an ordinary launch whose arguments end with the
 terminal mode's resume: `--resume <session id>` or `resume <thread id>`. They
@@ -930,8 +1061,8 @@ is written to stdin), and the Agent SDK's `getSessionMessages()` /
 files on disk, not a control request. So DevHub reads the file too, on the
 Workspace's machine, where the CLI runs.
 
-`/resume`'s sheet lists the CLI's own sessions, read on the Workspace's
-machine:
+The agent picker and `/resume`'s sheet list the CLI's own sessions, read on
+the Workspace's machine:
 
 - **Codex**: `thread/list` on a short-lived `codex app-server`, filtered to
   the Workspace's directory (`cwd`), sorted by `updated_at`.
@@ -981,6 +1112,37 @@ Either way it is in the journal, so a restart of DevHub replays to the same
 conversation. The Agent's recorded profile still names what it was launched
 with; the conversation's session is the one Continue in terminal resumes.
 
+## Restarting the session
+
+**Restart Session** stops a GUI Agent's CLI and starts it again on the same
+session, in the same Agent: the pane, the transcript and the Agent's name
+stay. It is for when the CLI has to start afresh to see a change — MCP
+servers to reconnect (`/mcp` has no reconnect in `-p` mode), a configuration
+or plugin that changed, a CLI that was updated.
+
+- It is in the Agent row's menu in the Sidebar, under `Cmd+Q Shift+R`
+  (`restart_agent`), and typed as `/restart` in the composer, which is
+  DevHub's own command like `/resume`, offered for Claude and Codex alike.
+- It goes the way a rewind and `/resume` do: the host stops the CLI and starts
+  it again, with a mark between the two in the journal
+  (`{"type":"devhub_restart"}`), so a replay draws the same. Claude is started
+  with `--resume <session id>` (a CLI that has named no session yet starts a
+  new one); Codex's app-server is started again and resumes the same thread in
+  its handshake (`thread/resume`), which draws nothing a second time.
+- The transcript says *Session restarted* where it happened, as one quiet
+  information line. Nothing the stopped CLI had going goes on: a call still
+  running is marked interrupted, a question it asked closes, and its subagents
+  and background tasks end with it (*Unknown*). A message written to it and
+  not yet taken never reached it; messages DevHub still holds are written to
+  the new CLI once it is ready.
+- When the Agent is not idle it asks first, on the same sheet and by the same
+  rule as Stop and Continue (`agentIsIdle`); an idle Agent is restarted at
+  once.
+- A terminal Agent has no Restart Session: its CLI is the terminal's own
+  process, which DevHub's host does not start, so there is no host to start it
+  again on the same pane. Continue it in the GUI to restart it there, or stop
+  it and resume its session in a new one.
+
 ## Folder trust: hooks and `.mcp.json` run without asking
 
 `claude -p` does not show the folder-trust prompt that interactive `claude`
@@ -1016,12 +1178,13 @@ and changes it for this session.
   - A live pass in DevHub with the real CLI drew and copied that kind of answer,
     nested a subagent, and brought the conversation back unchanged after a
     DevHub restart, sending the CLI nothing again.
-- **Codex** (codex 0.156.1):
+- **Codex** (codex 0.156.1; protocol types vendored at 0.158.0):
   - Only the real `app-server` handshake and the not-signed-in path have been
     checked against the real CLI, from a signed-out capture
     (`codex/fixtures/signed-out.capture.ndjson`).
   - Turns, approvals, subagents and everything else are tested only against
-    fixtures written by hand from the vendored 0.156.1 protocol types. Expect a
+    fixtures written by hand from the vendored protocol types (multi-agent v2
+    subagents from the 0.158.0 sources). Expect a
     protocol-mismatch notice where the real CLI differs.
 - **Dev Containers** do not run Agents. A Workspace whose editor is attached
   to a dev container runs its Agents, TUI and GUI, on its own machine — this
@@ -1033,20 +1196,26 @@ and changes it for this session.
 
 The foot of the Sidebar says how much of Claude's and Codex's rate limits is
 used: one slim row per CLI — its name, a bar, the percentage and when that
-window resets, *79% (until 16:50)* — for its window nearest the limit, the
-one that stops it first. The reset is the time on the 24-hour clock while it
-is within twelve hours, past midnight too, and the date alone in the reader's
-locale (*10/3*) when further off; an unknown or past reset has no parenthesis, and a narrow
-column cuts the parenthesis before the percentage. The bar is quiet grey
-until 75%, orange to 90%, red beyond. On the collapsed rail the words go and the
-bars stay. The tooltip draws every window each CLI reports — Claude's
+window resets, *12% (until 16:50)* — for its window that resets soonest among
+the current readings (the five-hour one, usually). The reset is the time on
+the 24-hour clock while it is within twelve hours, past midnight too, and the
+date alone in the reader's locale (*10/3*) when further off; an unknown or
+past reset has no parenthesis, and a narrow column cuts the parenthesis before
+the percentage. The row's bar and numbers are quiet grey until 75%, orange to
+90%, red beyond — by the strictest of the CLI's current windows, not only the
+shown one; when the colour comes from another window, a small caption under
+the bar names it by the CLI's label (*Approaching 7-day limit*, *7-day limit
+nearly reached*). The rows share one grid, so every CLI's bar has the same
+width and edges whatever the words beside it. On the collapsed rail the words
+go and the bars stay. The tooltip draws every window each CLI reports — Claude's
 five-hour and seven-day (`unifiedWindows` of its `rate_limit_event`), Codex's
 `primary` and `secondary`, named by their length (`5-hour`, `7-day`) — as a
 labelled bar with the percentage and its reset (*Resets in 2h 10m · 16:40*,
 or the date alone, *10/3*, when over twelve hours away), worked out by the tooltip as it opens. A reading
 whose reset has passed is history: faded, and said to be (*nothing reported
-since*); the Sidebar's row shows the window nearest its limit among readings
-still current, and a CLI whose readings are all history faded. DevHub does not ask the accounts:
+since*); history neither is the Sidebar row's shown window nor colours it, and a CLI
+whose readings are all history shows the one nearest its limit, faded and
+uncoloured. DevHub does not ask the accounts:
 the numbers are what running GUI Agents last reported — Claude's
 `rate_limit_event`, Codex's `account/rateLimits/updated` — kept per window of
 each CLI in main, the newer of two readings of a window being the one with the
@@ -1162,6 +1331,19 @@ read on 2026-09-25:
   `codex-rs/app-server/README.md` and
   `app-server-protocol/schema/typescript/v2/ThreadRevertParams.ts` at
   `rust-v0.156.1` in openai/codex
+- A local slash command's answer over stream-json, observed on 2026-09-28
+  with Claude Code 2.1.273, 2.1.281 and 2.1.283 (`/mcp`, `/mcp reconnect`,
+  `/cost`, with `--no-session-persistence` and no network, so no prompt
+  reached a model): the turn's `init`, one `<synthetic>` assistant message
+  carrying `local_command_run` and `local_command_source`, and a `result`
+  with `num_turns` 0; no echo and no `local_command` event. The Agent SDK's
+  types say a local command's output comes on a synthetic assistant message
+  (`context_usage`) and that `terminal_reason` is unset when the loop was
+  bypassed for a local slash command
+- Codex skills: `skills/list` and `UserInput`'s `skill` in
+  `app-server-protocol` at `rust-v0.156.1` in openai/codex, and "run
+  `/skills` or type `$` to mention a skill" —
+  <https://learn.chatgpt.com/docs/build-skills>
 - Codex app-server and authentication —
   <https://learn.chatgpt.com/docs/app-server>,
   <https://learn.chatgpt.com/docs/auth>

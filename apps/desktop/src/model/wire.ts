@@ -10,6 +10,7 @@
 import {
   agentId as parseAgentId,
   agentProfileId as parseAgentProfileId,
+  sessionId as parseSessionId,
   workspaceId as parseWorkspaceId,
   DomainError,
   DomainErrorCode,
@@ -45,6 +46,7 @@ import {
   SPLIT_MIN_RATIO,
 } from "./appModel.js";
 import { isValidFontFamily } from "./fontFamily.js";
+import { isSmartButtonsOffset } from "./smartButtons.js";
 import { groupKeyFor, orderWorkspaces } from "./workspaceOrder.js";
 import {
   MAX_TERMINAL_FONT_SIZE,
@@ -399,7 +401,7 @@ export type HomeOf = (location: WorkspaceLocation) => string | undefined;
  * read with git's answer about which folders are checkouts of one repository.
  * The model carries the arrangement and does not know git, so the order is
  * worked out here, where the two meet, and nowhere else: the projection is put
- * in it, and so is what a close lands on (`drawnWorkspaceOrder`).
+ * in it, and so is what a Workspace's close lands on (`drawnWorkspaceOrder`).
  */
 function drawnWorkspaces(
   snapshot: AppSnapshot,
@@ -415,10 +417,10 @@ function drawnWorkspaces(
 /**
  * Every Workspace as the Sidebar lists it: Scratch, then the rows as drawn.
  *
- * What the model is told when it has to repair the selection after a removal
- * (`DrawnOrder` in `coordinator.ts`), so that the row a close lands on is the
- * row `Cmd+Q N` would have stepped to — the chords walk the projection, and
- * the projection is in this order.
+ * What the model is told when it has to repair the selection after a
+ * Workspace's removal (`DrawnOrder` in `coordinator.ts`), so that the row the
+ * close lands on is the row `Cmd+Q N` would have stepped to — the chords walk
+ * the projection, and the projection is in this order.
  */
 export function drawnWorkspaceOrder(
   snapshot: AppSnapshot,
@@ -478,6 +480,7 @@ export function snapshotWire(
       collapsed: snapshot.sidebar.collapsed,
     },
     splitRatio: snapshot.splitRatio,
+    smartButtons: snapshot.smartButtons,
   };
   if (
     wire.sidebar.width < SIDEBAR_MIN_WIDTH ||
@@ -556,6 +559,8 @@ function confirmationPurposeWire(
         agentId: purpose.agentId,
         presentation: purpose.presentation,
       };
+    case "agent_restart":
+      return { kind: "agent_restart", agentId: purpose.agentId };
   }
 }
 
@@ -713,8 +718,9 @@ export function errorWireAt(
   timestampMs = 0,
 ): AppErrorWire {
   const actions: AppErrorActionWire[] =
-    // Something that already happened: there is nothing to try again.
-    code === "state_migrated"
+    // Something that already happened, or that trying again cannot change:
+    // there is nothing to try again.
+    code === "state_migrated" || code === "input_source_unavailable"
       ? []
       : // Trying again reads the same file; what answers it is fixing the file.
         code === "settings_refused"
@@ -1007,6 +1013,24 @@ export function intentFromWire(wire: AppIntentWire): UserIntent {
         invalid();
       }
       return { type: "resize_split", ratio: wire.ratio };
+    case "place_smart_buttons": {
+      const offset = wire.offset;
+      if (
+        offset !== undefined &&
+        (typeof offset !== "object" ||
+          offset === null ||
+          !isSmartButtonsOffset({ right: offset.right, bottom: offset.bottom }))
+      ) {
+        invalid();
+      }
+      return {
+        type: "place_smart_buttons",
+        presentation: tryParse(() => parseAgentPresentation(wire.presentation)),
+        ...(offset === undefined
+          ? {}
+          : { offset: { right: offset.right, bottom: offset.bottom } }),
+      };
+    }
     case "resize_sidebar":
       if (
         !Number.isInteger(wire.width) ||
@@ -1056,11 +1080,15 @@ export function intentFromWire(wire: AppIntentWire): UserIntent {
       // Absent is the profile's own default, the way an absent `split` is
       // the plain arrangement.
       const requested = wire.presentation;
+      const resume = wire.resume;
       return {
         type: "create_agent",
         workspaceId: tryParse(() => parseWorkspaceId(wire.workspaceId)),
         profileId: tryParse(() => parseAgentProfileId(wire.profileId)),
         presentation: presentationFrom(wire.split),
+        ...(resume === undefined
+          ? {}
+          : { resume: tryParse(() => parseSessionId(resume)) }),
         ...(requested === undefined
           ? {}
           : {
@@ -1100,6 +1128,18 @@ export function intentFromWire(wire: AppIntentWire): UserIntent {
     case "confirm_continue_agent":
       return {
         type: "confirm_continue_agent",
+        confirmationId: tryParse(() =>
+          parseConfirmationId(wire.confirmationId),
+        ),
+      };
+    case "restart_agent":
+      return {
+        type: "restart_agent",
+        agentId: tryParse(() => parseAgentId(wire.agentId)),
+      };
+    case "confirm_restart_agent":
+      return {
+        type: "confirm_restart_agent",
         confirmationId: tryParse(() =>
           parseConfirmationId(wire.confirmationId),
         ),

@@ -26,11 +26,14 @@ import type {
 	ConversationCommand,
 	SettingName,
 } from "../agent/conversation/protocolAdapter.js";
+import type { AgentDrafts } from "../agent/conversation/drafts.js";
 import type { GuiConversations } from "./agentWiring.js";
 
 export interface ConversationIpcOptions {
 	readonly ipcMain: IpcMain;
 	readonly conversations: GuiConversations;
+	/** Each GUI Agent's unsent draft, handed out with the attachment and kept as the page reports it. */
+	readonly drafts: AgentDrafts;
 	/** The Agents page, the one page that draws conversations, once it exists. */
 	readonly agentsPage: () => WebContents | undefined;
 	/** Ask the model to carry an Agent on in the other presentation, resuming this session. */
@@ -39,6 +42,8 @@ export interface ConversationIpcOptions {
 		presentation: AgentPresentation,
 		session: string,
 	) => Promise<unknown>;
+	/** Ask the model to restart an Agent's session: the one way the Sidebar and the chord go too. */
+	readonly restart: (agentId: AgentId) => Promise<unknown>;
 	/** The session a terminal Agent's CLI is in (`AgentWiring.terminalSession`). */
 	readonly terminalSession: (agentId: AgentId) => Promise<string>;
 	/** The app's one conversion of a failure into what crosses IPC. */
@@ -124,13 +129,22 @@ export function registerConversationIpc(options: ConversationIpcOptions): void {
 			// Subscribed before the snapshot is taken, so no event can fall between
 			// them; the page drops what the snapshot already holds by its revision.
 			attached.add(agentId);
-			return conversation.snapshot();
+			return {
+				...conversation.snapshot(),
+				draft: options.drafts.get(agentId),
+			};
 		},
 	);
 
 	handle(CONVERSATION_CHANNELS.detach, (agentId) => {
 		attached.delete(agentId);
 		letGoOfEdits(agentId);
+	});
+
+	handle(CONVERSATION_CHANNELS.saveDraft, (agentId, text) => {
+		if (typeof text !== "string")
+			throw new Error(`${JSON.stringify(text)} is not a draft`);
+		options.drafts.set(agentId, text);
 	});
 
 	handle(CONVERSATION_CHANNELS.continueInTerminal, async (agentId) => {
@@ -141,6 +155,10 @@ export function registerConversationIpc(options: ConversationIpcOptions): void {
 	handle(CONVERSATION_CHANNELS.continueInGui, async (agentId) => {
 		const session = await options.terminalSession(agentId);
 		await options.continueIn(agentId, "gui", session);
+	});
+
+	handle(CONVERSATION_CHANNELS.restartSession, async (agentId) => {
+		await options.restart(agentId);
 	});
 
 	handle(CONVERSATION_CHANNELS.listSessions, (agentId, scope) =>

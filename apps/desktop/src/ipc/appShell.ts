@@ -362,7 +362,18 @@ export type AppErrorCodeWire =
 	 * left it, as its definition's `shutdownAction` says it should be. The
 	 * editor moved anyway; the container is still running.
 	 */
-	| "dev_container_not_stopped";
+	| "dev_container_not_stopped"
+	/**
+	 * A chord could not put an ASCII-capable input source in place, so with an
+	 * input method on, a chord's second key goes to the input method instead
+	 * (`main/shell/chordInputSource.ts`).
+	 *
+	 * Its own code because, like the settings file, the consequence is a
+	 * missing feature and not a failed action: chords still work while the
+	 * input source is already ASCII-capable, and only this one thing is gone.
+	 * Said once; DevHub does not try again until it is started again.
+	 */
+	| "input_source_unavailable";
 
 /**
  * The sentence each failure is shown as.
@@ -430,6 +441,8 @@ export const APP_ERROR_SUMMARY: Readonly<Record<AppErrorCodeWire, string>> = {
 	state_migrated: "DevHub updated its saved Workspaces for this version.",
 	dev_container_not_stopped:
 		"A dev container DevHub started is still running: it could not be stopped.",
+	input_source_unavailable:
+		"Chords cannot switch the keyboard out of an input method: DevHub could not change the input source.",
 };
 export type AppErrorModuleWire =
 	| "app"
@@ -543,6 +556,16 @@ export type AppIntentWire =
 			readonly order: readonly string[];
 	  }
 	| { readonly ratio: number; readonly type: "resize_split" }
+	/**
+	 * Where one presentation's Smart Buttons were dragged to, in whole pixels
+	 * from the pane's right and bottom edges; absent puts them back in their
+	 * default spot. See `model/smartButtons.ts`.
+	 */
+	| {
+			readonly type: "place_smart_buttons";
+			readonly presentation: AgentPresentationWire;
+			readonly offset?: SmartButtonsOffsetWire;
+	  }
 	| { readonly type: "open_workspace_picker" }
 	| {
 			readonly profileId: string;
@@ -564,6 +587,11 @@ export type AppIntentWire =
 			 * means the plain arrangement.
 			 */
 			readonly presentation?: AgentPresentationWire;
+			/**
+			 * An earlier session of the profile's CLI to go on with, by the id
+			 * `listAgentSessions` gave it. Absent starts afresh.
+			 */
+			readonly resume?: string;
 			readonly type: "request_create_agent";
 			readonly workspaceId: string;
 	  }
@@ -577,6 +605,11 @@ export type AppIntentWire =
 	| {
 			readonly confirmationId: string;
 			readonly type: "confirm_continue_agent";
+	  }
+	| { readonly agentId: string; readonly type: "restart_agent" }
+	| {
+			readonly confirmationId: string;
+			readonly type: "confirm_restart_agent";
 	  }
 	| { readonly agentId: string; readonly type: "retry_stop_agent" }
 	| { readonly agentId: string; readonly type: "mark_agent_unread" }
@@ -642,7 +675,21 @@ export interface AppSnapshotWire {
 	readonly sidebar: SidebarWire;
 	/** Where the divider sits when the layout is a split, as a fraction. */
 	readonly splitRatio: number;
+	/**
+	 * Where each presentation's Smart Buttons were dragged to; a presentation
+	 * that is absent has them in their default spot.
+	 */
+	readonly smartButtons: {
+		readonly tui?: SmartButtonsOffsetWire;
+		readonly gui?: SmartButtonsOffsetWire;
+	};
 	readonly workspaces: readonly WorkspaceWire[];
+}
+
+/** A Smart Buttons box's distance from its pane's right and bottom edges. */
+export interface SmartButtonsOffsetWire {
+	readonly right: number;
+	readonly bottom: number;
 }
 
 /**
@@ -732,7 +779,12 @@ export type ConfirmationPurposeWire =
 			readonly agentId: string;
 			readonly kind: "agent_continue";
 			readonly presentation: AgentPresentationWire;
-	  };
+	  }
+	/**
+	 * Starting this GUI Agent's CLI again on its session, which stops the one
+	 * running: asked when it is not idle, as a stop is.
+	 */
+	| { readonly agentId: string; readonly kind: "agent_restart" };
 export type ContextWire =
 	| { readonly kind: "workspace"; readonly workspaceId: string }
 	| { readonly agentId: string; readonly kind: "agent" };
@@ -1014,9 +1066,10 @@ export type TabOf<W extends string, A extends string> =
  * followed by its Agents, over Workspaces already in the order the Sidebar
  * draws them (Scratch first — see `sidebarWorkspaces`).
  *
- * The one list `Cmd+Q N`/`P` and `]`/`[` walk and a close lands by
- * (`AppModel.repairSelection`), so where you go next and where a close puts
- * you cannot come to disagree.
+ * The one list `Cmd+Q N`/`P` and `]`/`[` walk and a Workspace's close lands
+ * by (`AppModel.repairSelection`), so where you go next and where a close
+ * puts you cannot come to disagree. An Agent's close lands by the same
+ * function over its own Workspace alone, so it stays in that Workspace.
  */
 export function tabOrder<W extends string, A extends string>(
 	workspaces: readonly {

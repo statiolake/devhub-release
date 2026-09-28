@@ -102,7 +102,7 @@ file main loaded.**
 | the Agents | `agents.html` | every running Agent's pane, all mounted, the selected one not hidden: a terminal, or a GUI Agent's conversation | the projection, the appearance, the repository status, the agent actions, the terminal transport, the conversation transport (`conversation`), `openModal`, `openExternalUrl`, `writeClipboard` |
 | the notices | `toasts.html` | what the application has to say, over whatever is on screen | `nativeError`, `appCondition`, `actionStarted`, `menuCommand`, `reportListening`, `reportNoticeRetired`, `reportToastsSize`, `retryApp`, `openSettings` |
 | the tooltip | `tooltip.html` | one box with a row's facts in it, over whatever is on screen; the facts that name a page are links | `tooltipText` in; `tooltipSize`, `tooltipPointer` and `openExternalUrl` out. **Nothing else** — in particular not the anchor or the side, which are the owner's. |
-| the questions | `picker.html` | every sheet DevHub stops on, over every workbench | `modalsChanged` **(only here)**, the projection, the appearance (for the monospace family alone), the agent profiles and actions, every way of opening a Workspace, the two ends of a reviewed message, the worktree close, `closeModal` |
+| the questions | `picker.html` | every sheet DevHub stops on, over every workbench | `modalsChanged` **(only here)**, the projection, the appearance (for the monospace family alone), the agent profiles and actions, a folder's earlier Agent sessions and their previews, every way of opening a Workspace, the two ends of a reviewed message, the worktree close, `closeModal` |
 | Settings | `settings.html` | its own window | `SETTINGS_CHANNELS` in full, plus the failure contract every page has |
 
 Every one of them also has `raiseFailure` and `onTheme`, which is what "a
@@ -183,26 +183,35 @@ close sat at "closing" until its deadline with that dialog stranded over it.
 Every request a close makes to a workbench has a deadline, and a step that
 fails reaches the person down the one failure path below.
 
-**A close lands on the next row, and on the previous one only when what
-closed was the last.** "Next" is the row that followed it in the Sidebar as
-drawn — Scratch first, each Workspace followed by its Agents, the same list
-`Cmd+Q N` and `]` walk — so closing an Agent lands on the Agent under it, or
-on the next Workspace's row when it was its Workspace's last, and closing a
-Workspace lands past all of its Agents. The rule is one method,
-`AppModel.repairSelection`, run by every removal: an Agent stopped from its
-row, from `Cmd+Q X` or from the confirmation sheet, an Agent that exited on
-its own, a Workspace closed any way it can be. A close that asks moves
-nothing until it is answered; Cancel leaves the selection where it was.
+**A close lands on the next row of what held it, and on the previous one
+when there is no next.** An Agent is held by its Workspace, so closing one
+never leaves that Workspace: it lands on the Agent under it, on the Agent
+above it when it was the Workspace's last, and on the Workspace's own row
+when it was the only one — the row stays, and it is the one row above. The
+last row on screen is only another last Agent, and Scratch's Agents are the
+same. A Workspace is held by the Sidebar, so closing one lands on the next
+row as drawn — Scratch first, each Workspace followed by its Agents, the same
+list `Cmd+Q N` and `]` walk — which is the next Workspace's row, because its
+own Agents are removed first by the Agent rule; when it was drawn last, the
+row above it. The rule is one method, `AppModel.repairSelection`, handed the
+rows of what held the removed row and run by every removal: an Agent stopped
+from its row, from `Cmd+Q X` or from the confirmation sheet, an Agent that
+exited on its own, a Workspace closed any way it can be. A close that asks
+moves nothing until it is answered; Cancel leaves the selection where it was.
 
-The order is not the model's to work out: the Sidebar groups worktrees under
-their repository, which is git's answer, and the model does not know git
-(`AppSnapshot.workspaceOrder`). So the coordinator is handed the drawn order
-(`DrawnOrder`), read by the projection's own function (`drawnWorkspaceOrder`
-in `model/wire.ts`) with main's repository status — the same order every
-page and chord reads. The model used to choose on its own, from the order
-folders happened to be opened in: an Agent's successor was the Agent under
-it or else its own Workspace's editor, a step backwards, and a Workspace's
-was its neighbour in opening order, which could be anywhere on screen.
+Closing an Agent used to land on the next row of the whole Sidebar, which
+after a Workspace's last Agent was the next Workspace: stopping an Agent took
+you out of the folder you were working in.
+
+The Workspace order is not the model's to work out: the Sidebar groups
+worktrees under their repository, which is git's answer, and the model does
+not know git (`AppSnapshot.workspaceOrder`). So the coordinator is handed the
+drawn order (`DrawnOrder`), read by the projection's own function
+(`drawnWorkspaceOrder` in `model/wire.ts`) with main's repository status —
+the same order every page and chord reads. The model used to choose on its
+own, from the order folders happened to be opened in, and a Workspace's
+successor was its neighbour in opening order, which could be anywhere on
+screen.
 
 ## Failures go one way
 
@@ -343,8 +352,9 @@ restarting or gone, behind a question, or while DevHub is not in front is
 simply not had: the move still happens.
 
 **`]` and `[` step from the tab you are on.** Every tab stands on its own row
-of the tab order — the list `N`/`P` walk and a close lands by, built by one
-function (`tabOrder` in `ipc/appShell.ts`, found in by `tabPosition`) — and
+of the tab order — the list `N`/`P` walk and a Workspace's close lands by,
+built by one function (`tabOrder` in `ipc/appShell.ts`, found in by
+`tabPosition`) — and
 `]` (`[`) walks forward (back) from there to the first Agent, wrapping. From
 an Agent that is the next Agent; from an editor, Scratch or a Workspace with
 no Agents it is the first Agent under that row, so alpha's editor `]` is
@@ -357,8 +367,37 @@ that it stepped from nowhere, which is Scratch's first Agent.
 
 `keyboard.ts` installs `before-input-event` on every WebContents DevHub owns,
 through `app.on("web-contents-created")`. That is the only place a chord can
-work: it sits in front of every surface and is the only key event seen *before*
-the IME, so a half-eaten chord never becomes preedit.
+work: it sits in front of every surface, and a completed chord is
+`preventDefault`ed there so its keys never reach the surface underneath.
+
+It is not in front of an input method. On macOS Chromium hands a key to the
+input method first (`interpretKeyEvents:`), and a key the input method takes
+comes back as a process key that is never raised as `before-input-event` — with
+Japanese input on, the second stroke of a chord would become preedit and DevHub
+would never see it. The prefix is Command-modified, which input methods leave
+alone, so it always arrives; what DevHub does with that moment is take the
+input method out of the way. While a chord is armed the input source is an
+ASCII-capable one, and when the chord is over — run, cancelled, timed out, the
+table changed, or DevHub left for another application — the source that was
+there before is selected again, unless the person has switched to another one
+in the meantime (`chordInputSource.ts`).
+
+The switch is done by `devhub-input-source`, a small C program on Carbon's Text
+Input Sources API (`main/native/inputSource.c`), compiled by the desktop build
+into `out/native` and shipped there inside the bundle. It is started once and
+kept, and each switch is a line on its stdin. It needs no accessibility
+permission. If it cannot be started or stops, that is said once as
+`input_source_unavailable`, and chords go on working for anyone whose input
+source is already ASCII-capable.
+
+The switch is not instant: `TISSelectInputSource` took 2–27 ms, median about
+15 ms, measured on an Apple Silicon Mac (the pipe to the helper adds hundredths
+of a millisecond). A second key pressed within that window after the prefix
+still goes to the input method, and the chord then times out. That is accepted
+— the gap between releasing Cmd+Q and the next key is several times longer —
+and there is no guessing the key back from its physical position. Nor is a key
+that arrives with no character (`Process`, `Dead`) read from its position: it
+completes nothing and cancels the chord.
 
 Because the handler is per WebContents and installed for all of them, arming a
 chord in one view and completing it in another is one chord, and the split into

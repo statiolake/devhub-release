@@ -37,8 +37,10 @@ import {
   editorAttachmentFact,
   issueLabel,
   issueMark,
-  pullRequestLabel,
-  pullRequestMark,
+  checksBadge,
+  hasUnresolvedConversations,
+  markLines,
+  pullRequestFacts,
   tooltipLines,
   describe,
   pullRequestGlyphName,
@@ -680,6 +682,7 @@ function WorkspaceMarks({
   const { openExternalUrl } = useSidebar();
   const issue = repository?.issue;
   const pullRequest = repository?.pullRequest;
+  const ciBadge = pullRequest ? checksBadge(pullRequest) : undefined;
   return (
     <span className="row-marks">
       {issue ? (
@@ -706,18 +709,30 @@ function WorkspaceMarks({
         <button
           className={`row-link-button is-pr-${pullRequest.state}`}
           type="button"
-          aria-label={pullRequestLabel(pullRequest)}
-          data-tooltip-lines={JSON.stringify([
-            {
-              icon: pullRequestGlyphName(pullRequest.state),
-              text: pullRequestMark(pullRequest),
-            },
-          ])}
+          aria-label={describe(pullRequestFacts(pullRequest))}
+          data-tooltip-lines={JSON.stringify(
+            markLines(pullRequestFacts(pullRequest)),
+          )}
           onClick={() => {
             openExternalUrl(pullRequest.url);
           }}
         >
           <Glyph name={pullRequestGlyphName(pullRequest.state)} />
+          {/* Somebody is waiting on an answer in it. On the mark and not
+              beside it, because it is about this pull request and nothing
+              else on the row; coloured at rest, because a conversation you
+              have to hover to find out about is one nobody answers. The count
+              is in the words above. */}
+          {hasUnresolvedConversations(pullRequest) ? (
+            <Glyph name="conversation" className="row-mark-badge" />
+          ) : null}
+          {/* What its CI says, at the opposite corner, and for the same
+              reasons: about this pull request alone, and coloured at rest.
+              Only a failure or a run still going is drawn; the counts are in
+              the words above. */}
+          {ciBadge === undefined ? null : (
+            <Glyph name={ciBadge} className="row-mark-badge" />
+          )}
         </button>
       ) : null}
       {/* Asking. The branch is read every couple of seconds and GitHub once a
@@ -1420,6 +1435,17 @@ function agentMenuItems(
       label: "Mark as Unread",
       run: () => {
         dispatch({ type: "mark_agent_unread", agentId: agent.id });
+      },
+    });
+  }
+  // A GUI Agent's CLI is DevHub's to start again (`restart_agent`); a
+  // terminal Agent's is the terminal's own process.
+  if (agent.presentation === "gui" && agent.controlState.kind === "running") {
+    items.push({
+      id: "restart",
+      label: "Restart Session",
+      run: () => {
+        dispatch({ type: "restart_agent", agentId: agent.id });
       },
     });
   }

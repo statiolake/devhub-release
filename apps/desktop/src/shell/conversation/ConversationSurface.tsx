@@ -22,18 +22,21 @@
  * pane, as they do in a terminal Agent; being shown puts the keyboard in the
  * composer, as being shown puts it in a terminal Agent's xterm. Cmd+F opens
  * the find bar (`FindBar`), and F3 / Shift+F3 step through its matches from
- * anywhere in the pane while it is open. Cmd+Q and
+ * anywhere in the pane while it is open. "Anywhere in the pane" includes the
+ * keyboard being nowhere — on the page's body, where a click on the
+ * transcript's words leaves it — so the pane shown takes those keys from the
+ * document, not from its own element. Cmd+Q and
  * the chords after it never reach here — main takes them first.
  */
 
 import {
   useCallback,
+  useEffect,
   useLayoutEffect,
   useMemo,
   useRef,
   useState,
   type CSSProperties,
-  type KeyboardEvent,
 } from "react";
 import type { AppAppearance } from "../../ipc/appShell";
 import {
@@ -59,6 +62,7 @@ import { useFollowScroll } from "./followScroll";
 import { ArrowDownIcon } from "./icons";
 import { SEND_KEY } from "./messageKeys";
 import { RequestCard } from "./RequestCard";
+import type { SettingPickerHandle } from "./SettingPickers";
 import {
   SubagentColumn,
   SubagentLayoutProvider,
@@ -117,9 +121,16 @@ export function ConversationSurface({
   appearance,
   hidden,
   label,
+  savedDraft,
 }: {
   readonly transcript: Transcript;
   readonly actions: ConversationActions;
+  /**
+   * What the person had typed to this Agent and not sent, as main kept it
+   * (`ConversationAttachment.draft`); `undefined` until main has said. It
+   * comes back into the composer once.
+   */
+  readonly savedDraft: string | undefined;
   readonly appearance: AppAppearance | undefined;
   /** Parked in the pool: mounted, not shown. */
   readonly hidden: boolean;
@@ -139,7 +150,7 @@ export function ConversationSurface({
 
   const scroller = useRef<HTMLDivElement>(null);
   const content = useRef<HTMLDivElement>(null);
-  const { unseen, jumpToLatest } = useFollowScroll({
+  const { following, unseen, jumpToLatest } = useFollowScroll({
     scroller,
     content,
     // Set aside while a subagent fills the pane: held where it was, as a
@@ -149,9 +160,9 @@ export function ConversationSurface({
   });
 
   const composer = useRef<HTMLTextAreaElement>(null);
-  const model = useRef<HTMLSelectElement>(null);
-  const effort = useRef<HTMLSelectElement>(null);
-  const mode = useRef<HTMLSelectElement>(null);
+  const model = useRef<SettingPickerHandle>(null);
+  const effort = useRef<SettingPickerHandle>(null);
+  const mode = useRef<SettingPickerHandle>(null);
   const pickers = useMemo(() => ({ model, effort, mode }), []);
 
   const focusComposer = useCallback(() => {
@@ -190,8 +201,7 @@ export function ConversationSurface({
           `a command opens the ${setting} picker, but the session offers no ${setting} choices`,
         );
       }
-      picker.focus();
-      picker.showPicker();
+      picker.open();
     },
     [pickers],
   );
@@ -228,7 +238,7 @@ export function ConversationSurface({
     [maximized],
   );
   /** The find bar's keys; whether this one was one of them. */
-  const findKey = (event: KeyboardEvent<HTMLElement>): boolean => {
+  const findKey = (event: KeyboardEvent): boolean => {
     const onlyCommandOrShift = !event.altKey && !event.ctrlKey;
     if (
       event.metaKey &&
@@ -257,8 +267,8 @@ export function ConversationSurface({
 
   const running =
     transcript.state.phase === "ready" && transcript.state.turn === "running";
-  const onKeyDown = (event: KeyboardEvent<HTMLElement>) => {
-    if (isImeComposing(event.nativeEvent)) return;
+  const onKeyDown = (event: KeyboardEvent) => {
+    if (isImeComposing(event)) return;
     if (findKey(event) || !running) return;
     const stop =
       (event.key === "Escape" &&
@@ -270,6 +280,24 @@ export function ConversationSurface({
     event.preventDefault();
     void actions.interrupt().catch(actions.reportFailure);
   };
+  // The pane's keys are the shown pane's wherever the keyboard is in it —
+  // and also when it is nowhere: a click on the transcript's words, which
+  // take no focus, leaves it on the page's body, outside the pane.
+  const paneKeys = useRef(onKeyDown);
+  paneKeys.current = onKeyDown;
+  useEffect(() => {
+    if (hidden) return;
+    const keyDown = (event: KeyboardEvent) => {
+      const target = event.target;
+      const inPane =
+        target instanceof Node && surface.current?.contains(target) === true;
+      const nowhere =
+        target === document.body || target === document.documentElement;
+      if (inPane || nowhere) paneKeys.current(event);
+    };
+    document.addEventListener("keydown", keyDown);
+    return () => document.removeEventListener("keydown", keyDown);
+  }, [hidden]);
 
   // Something drawn in the conversation while a subagent fills the pane is
   // shown by switching back first; it is then found once it is drawn.
@@ -371,7 +399,6 @@ export function ConversationSurface({
                   aria-label={label}
                   style={style}
                   hidden={hidden}
-                  onKeyDown={onKeyDown}
                 >
                   <div className="conversation-views">
                     {/* The Agent's own column, whose top right corner the
@@ -423,16 +450,16 @@ export function ConversationSurface({
                             ))}
                           </div>
                         </div>
-                        {unseen ? (
+                        {following ? null : (
                           <button
                             type="button"
                             className="conversation-latest"
                             onClick={jumpToLatest}
                           >
                             <ArrowDownIcon />
-                            New output
+                            {unseen ? "New output" : "Latest"}
                           </button>
-                        ) : null}
+                        )}
                       </div>
                       {maximized !== undefined ? (
                         <SubagentPane
@@ -458,6 +485,7 @@ export function ConversationSurface({
                         pickers={pickers}
                         openSetting={openSetting}
                         restored={restored}
+                        savedDraft={savedDraft}
                       />
                     </div>
                     <SubagentColumn tree={tree} />
