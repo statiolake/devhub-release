@@ -53,6 +53,10 @@ import {
 	type FileDiff,
 	type ImageRef,
 	type JsonValue,
+	type McpAction,
+	type McpServer,
+	type McpServerStatus,
+	type McpState,
 	type PlanStep,
 	type Question,
 	type RequestChoice,
@@ -63,6 +67,7 @@ import {
 	type SendingMessage,
 	type RunningTask,
 	type UserOrigin,
+	type SentOrigin,
 	type SubagentInfo,
 	type ToolEntry,
 	type ToolOutput,
@@ -70,6 +75,7 @@ import {
 	type Transcript,
 	type TranscriptEntry,
 	type Usage,
+	usedUpReset,
 	withRateLimits,
 } from "../../../../model/conversation.js";
 import {
@@ -79,6 +85,7 @@ import {
 	requireStoppable,
 	type AdapterStep,
 	type ConversationCommand,
+	type McpRequest,
 	type ProtocolAdapter,
 	type RewindPlan,
 	type SettingName,
@@ -123,12 +130,14 @@ const PICKED: Readonly<
 	permissions: "mode",
 	resume: "resume",
 	restart: "restart",
+	mcp: "mcp",
 };
 
 /**
  * DevHub's own commands, offered whether or not the CLI lists them:
- * `/resume`, since stream-json has no picker of its own, and `/restart`,
- * since only DevHub can start the CLI again.
+ * `/resume`, since stream-json has no picker of its own, `/restart`, since
+ * only DevHub can start the CLI again, and `/mcp`, since -p mode has no MCP
+ * panel of its own (MCP docs, "non-interactive mode").
  */
 const DEVHUB_COMMANDS = [
 	{
@@ -142,36 +151,71 @@ const DEVHUB_COMMANDS = [
 			"Restart the session: start the CLI again, reconnecting its MCP servers",
 		argumentHint: undefined,
 	},
+	{
+		name: "mcp",
+		description:
+			"MCP servers: how each stands, reconnect, enable or disable, sign in",
+		argumentHint: undefined,
+	},
 ] as const;
 
-/**
- * The one line that says which of the session's MCP servers and plugins are
- * not working: one entry, drawn where it was first needed and changed in
- * place after that, so it is never a new line per report.
- */
-const EXTENSIONS_NOTICE = entryId("notice:extensions");
-
-/**
- * An MCP server that is not working, in words the person can act on. A
- * `disabled` server is not here: disabling it was the person's own choice.
- */
-function mcpProblem(server: McpServerState): string | undefined {
-	switch (server.status) {
+/** Claude's word for an MCP server's status, in the conversation's vocabulary. */
+function mcpStatus(said: string): McpServerStatus {
+	switch (said) {
 		case "connected":
-		case "disabled":
-			return undefined;
+			return "connected";
 		case "needs-auth":
-			// A -p session cannot run the sign-in itself (MCP docs,
-			// "non-interactive mode"); a terminal can.
-			return `MCP ${server.name}: needs sign-in — run \`claude mcp login ${server.name}\` in a terminal`;
-		case "pending":
-			return `MCP ${server.name}: still connecting`;
+			return "needs-sign-in";
 		case "failed":
-			return `MCP ${server.name}: failed${server.error === undefined ? "" : `: ${server.error}`}`;
+			return "failed";
+		case "pending":
+			return "connecting";
+		case "disabled":
+			return "disabled";
 		default:
-			return `MCP ${server.name}: ${server.status}${server.error === undefined ? "" : `: ${server.error}`}`;
+			return "unknown";
 	}
 }
+
+/**
+ * What the panel offers for a server that stands so: each a documented
+ * control request (`mcp_reconnect`, `mcp_toggle`) or the documented
+ * `claude mcp login`. A server still connecting is left to finish.
+ */
+function mcpActions(status: McpServerStatus): readonly McpAction[] {
+	switch (status) {
+		case "connected":
+		case "failed":
+		case "unknown":
+			return ["reconnect", "disable"];
+		case "needs-sign-in":
+			return ["sign-in", "reconnect", "disable"];
+		case "connecting":
+			return ["disable"];
+		case "disabled":
+			return ["enable"];
+	}
+}
+
+/** The person's MCP request a control request of DevHub's is, if it is one. */
+function mcpWorking(request: JsonObject): McpState["working"] {
+	const server = request.serverName;
+	if (typeof server !== "string") return [];
+	if (request.subtype === "mcp_reconnect")
+		return [{ server, action: "reconnect" }];
+	if (request.subtype === "mcp_toggle")
+		return [
+			{ server, action: request.enabled === true ? "enable" : "disable" },
+		];
+	return [];
+}
+
+/** How a refused MCP request reads in the panel. */
+const MCP_ACTION_NAMES: Readonly<Record<string, string>> = {
+	mcp_status: "Listing the MCP servers",
+	mcp_reconnect: "Reconnecting",
+	mcp_toggle: "Enabling or disabling",
+};
 
 /** Commands that only work in the TUI; "continue in terminal" is the way to them. */
 const TUI_ONLY = new Set(["login", "logout"]);
@@ -236,6 +280,9 @@ function modelChoice(
 /** The tools that start a subagent. */
 const SUBAGENT_TOOLS = new Set(["Task", "Agent"]);
 
+/** A subagent whose starting call this transcript never drew (`parentOf`), in the words its card has. */
+const EARLIER_SUBAGENT = "A subagent started earlier in this session";
+
 const NO_USAGE: Usage = {
 	inputTokens: undefined,
 	outputTokens: undefined,
@@ -267,6 +314,11 @@ const DECLINE: RequestChoice = {
 
 /** The `error` of an assistant message whose request the API refused as unauthenticated. */
 const SIGNED_OUT = "authentication_failed";
+/** How to sign claude in again, in its documented commands (CLI reference). */
+const CLAUDE_SIGN_IN =
+	"Sign in with `claude auth login` (or `/login` in claude) in a terminal on this Agent's machine, then try again.";
+/** The API error of an answer a usage or rate limit refused (`SDKAssistantMessageError`). */
+const RATE_LIMITED = "rate_limit";
 
 const DENIED_WITHOUT_WORDS = "The person denied this in DevHub.";
 
@@ -317,6 +369,13 @@ interface Permission {
 	readonly entry: EntryId | undefined;
 }
 
+/** A user message DevHub wrote, waiting for the end of the turn that answers it. */
+interface Unanswered {
+	readonly message: SendingMessage;
+	/** The CLI echoed it into the conversation: drawn as an entry, no longer sending. */
+	taken: boolean;
+}
+
 /** An MCP server's elicitation, which is about no call. */
 interface PendingElicitation {
 	readonly kind: "elicitation";
@@ -333,8 +392,14 @@ export class ClaudeAdapter implements ProtocolAdapter {
 	private nextRequest = 1;
 	/** Control requests DevHub wrote that the CLI has not answered, by id. */
 	private readonly ours = new Map<string, JsonObject>();
-	/** User messages DevHub wrote that the CLI has not echoed yet, oldest first. */
-	private readonly untaken: SendingMessage[] = [];
+	/**
+	 * The user messages DevHub wrote that the CLI has not answered yet,
+	 * oldest first: each until the end of the turn that answers it (the
+	 * `result`), whatever the CLI printed or did not print on the way.
+	 * `taken` once the CLI echoed it into the conversation; until then it is
+	 * drawn as sending.
+	 */
+	private readonly unanswered: Unanswered[] = [];
 	/** How many user messages DevHub has written: what names each while it is sending. */
 	private written = 0;
 	private readonly pending = new Map<string, Pending>();
@@ -347,6 +412,20 @@ export class ClaudeAdapter implements ProtocolAdapter {
 	private readonly answered = new Set<string>();
 	/** DevHub asked the running turn to stop. */
 	private interrupting = false;
+	/**
+	 * What of a usage limit the turn under way has been told: the model's
+	 * answer was the API's `rate_limit` error (`limitAnswered`), and the
+	 * reset of the window a `rate_limit_event` with status `rejected` named
+	 * (`rejected`, whose `resetsAt` may be unknown). Read when the turn ends.
+	 */
+	private limitAnswered = false;
+	private rejected: { readonly resetsAt: number | undefined } | undefined;
+	/**
+	 * The end of the last turn, when a usage limit stopped it and the CLI has
+	 * not said when that limit resets: a `rate_limit_event` that says so
+	 * before the next turn starts fills it in.
+	 */
+	private unresetLimit: EntryId | undefined;
 	/**
 	 * The subagent call each background task belongs to, by task id: what a
 	 * notification that names only the task (not its call) is matched by.
@@ -380,10 +459,15 @@ export class ClaudeAdapter implements ProtocolAdapter {
 	/** The model the top level last wrote with: whose context window the usage is measured against. */
 	private mainModel: string | undefined;
 	private announced: readonly string[] = [];
-	/** The session's MCP servers as the CLI last reported them (`system/init`, `mcp_status`). */
-	private mcpServers: readonly McpServerState[] = [];
+	/**
+	 * The session's MCP servers as the CLI last reported them (`system/init`,
+	 * `mcp_status`); undefined until it has.
+	 */
+	private mcpServers: readonly McpServerState[] | undefined;
 	/** The plugins the CLI last said did not load (`system/init`). */
 	private pluginErrors: readonly PluginLoadError[] = [];
+	/** The last MCP request of the person's the CLI refused (`McpState.failure`). */
+	private mcpFailure: string | undefined;
 	private readonly unknownSeen = new Set<string>();
 	private notices = 0;
 	private commandCount = 0;
@@ -439,6 +523,37 @@ export class ClaudeAdapter implements ProtocolAdapter {
 				];
 			case "answer":
 				return [this.answerLine(command.request, command.answer)];
+			case "mcp":
+				return [this.controlRequest(this.mcpRequest(command.request))];
+		}
+	}
+
+	/**
+	 * The control request that carries an MCP request: the SDK's
+	 * `mcpServerStatus()`, `reconnectMcpServer(name)` and
+	 * `toggleMcpServer(name, enabled)`. An action the adapter does not offer
+	 * for that server now is DevHub's bug: the panel draws only the offered.
+	 */
+	private mcpRequest(request: McpRequest): JsonObject {
+		if (request.action === "refresh") return { subtype: "mcp_status" };
+		const server = this.current.mcp.servers?.find(
+			(each) => each.name === request.server,
+		);
+		if (server === undefined || !server.actions.includes(request.action)) {
+			throw new Error(
+				`${request.action} is not offered for the MCP server ${request.server} now`,
+			);
+		}
+		switch (request.action) {
+			case "reconnect":
+				return { subtype: "mcp_reconnect", serverName: request.server };
+			case "enable":
+			case "disable":
+				return {
+					subtype: "mcp_toggle",
+					serverName: request.server,
+					enabled: request.action === "enable",
+				};
 		}
 	}
 
@@ -524,13 +639,21 @@ export class ClaudeAdapter implements ProtocolAdapter {
 			switch (sent.type) {
 				case "user": {
 					this.written += 1;
-					this.untaken.push({
-						id: `sent:${this.written}`,
-						text: sent.text,
-						images: sent.images,
-						origin: sent.origin,
+					this.unanswered.push({
+						message: {
+							id: `sent:${this.written}`,
+							text: sent.text,
+							images: sent.images,
+							origin: sent.origin,
+						},
+						taken: false,
 					});
 					this.emitSending();
+					// A message written is a turn under way until the CLI ends
+					// the turn that answers it.
+					const { state } = this.current;
+					if (state.phase === "ready" && state.turn === "none")
+						this.turn("running");
 					const effort = EFFORT_COMMAND.exec(sent.text);
 					if (effort !== null) {
 						this.setSession({
@@ -542,6 +665,10 @@ export class ClaudeAdapter implements ProtocolAdapter {
 				case "control_request":
 					this.ours.set(sent.requestId, sent.request);
 					if (sent.subtype === "interrupt") this.interrupting = true;
+					// The person's next MCP request: what the last one ended in
+					// has been read, and this one's outcome replaces it.
+					if (sent.subtype === "mcp_reconnect" || sent.subtype === "mcp_toggle")
+						this.mcpFailure = undefined;
 					return;
 				case "control_response": {
 					this.answered.add(sent.requestId);
@@ -588,8 +715,36 @@ export class ClaudeAdapter implements ProtocolAdapter {
 		this.events = [];
 		this.replies = [];
 		work();
+		this.publishMcp();
 		this.spent = false;
 		return { events: this.events, replies: this.replies };
+	}
+
+	/**
+	 * The MCP servers as they stand after a step, emitted when that is news:
+	 * what the CLI last reported, the person's requests it has not answered
+	 * (the MCP control requests of `ours`), and the last it refused.
+	 */
+	private publishMcp(): void {
+		const known = this.mcpServers;
+		const mcp: McpState = {
+			servers: known?.map((server): McpServer => {
+				const status = mcpStatus(server.status);
+				return {
+					name: server.name,
+					status,
+					said: server.status,
+					error: server.error,
+					source: server.scope,
+					actions: mcpActions(status),
+				};
+			}),
+			pluginErrors: this.pluginErrors,
+			working: [...this.ours.values()].flatMap(mcpWorking),
+			failure: this.mcpFailure,
+		};
+		if (JSON.stringify(mcp) === JSON.stringify(this.current.mcp)) return;
+		this.emit({ type: "mcp", mcp });
 	}
 
 	private emit(event: ConversationEvent): void {
@@ -647,15 +802,49 @@ export class ClaudeAdapter implements ProtocolAdapter {
 		return found?.kind === "tool" ? found : undefined;
 	}
 
-	/** The entry a message's `parent_tool_use_id` names, which must be a call already made. */
-	private parentOf(parent: string | null, type: string): EntryId | null {
+	/**
+	 * The call a message's `parent_tool_use_id` names: the one that started
+	 * the subagent the message is from.
+	 *
+	 * A subagent outlives what DevHub drew of its session. Its transcript is
+	 * kept apart from the conversation, through a compaction and across a
+	 * restart, and `SendMessage` wakes it again with its messages still naming
+	 * the call that first started it. So that call can be one this transcript
+	 * never drew: made before the history DevHub read back begins, or cut by a
+	 * rewind. Such a call is drawn where its subagent is first heard of, as a
+	 * subagent from earlier in the session whose state nothing here says, and
+	 * the subagent's messages go under it as under any other call.
+	 */
+	private parentOf(parent: string | null): EntryId | null {
 		if (parent === null) return null;
 		const id = toolEntryId(parent);
 		if (this.tool(id) === undefined) {
-			return this.mismatch(
-				`${type}.parent_tool_use_id`,
-				"a tool call that was made",
-			);
+			this.emit({
+				type: "entry",
+				entry: {
+					kind: "tool",
+					id,
+					parent: null,
+					tool: "Agent",
+					title: toolTitle("Agent", { description: EARLIER_SUBAGENT }),
+					input: {},
+					status: "succeeded",
+					output: undefined,
+					spawns: {
+						label: EARLIER_SUBAGENT,
+						prompt: "",
+						model: undefined,
+						state: "unknown",
+						takesMessages: false,
+					},
+					background: undefined,
+					outsideSandbox: false,
+					plan: undefined,
+					denial: undefined,
+					change: undefined,
+					asked: undefined,
+				},
+			});
 		}
 		return id;
 	}
@@ -764,7 +953,7 @@ export class ClaudeAdapter implements ProtocolAdapter {
 			state.phase === "connecting" ||
 			(state.phase === "ready" && state.turn === "rewinding")
 		)
-			this.turn("none");
+			this.turn(this.unanswered.length > 0 ? "running" : "none");
 	}
 
 	/**
@@ -783,7 +972,7 @@ export class ClaudeAdapter implements ProtocolAdapter {
 			if (!kept.has(id)) this.cutBefore.delete(id);
 		}
 		this.ours.clear();
-		this.untaken.length = 0;
+		this.unanswered.length = 0;
 		this.emitSending();
 		this.answered.clear();
 		this.streaming.clear();
@@ -804,7 +993,7 @@ export class ClaudeAdapter implements ProtocolAdapter {
 		this.lastUuid = undefined;
 		this.cutBefore.clear();
 		this.ours.clear();
-		this.untaken.length = 0;
+		this.unanswered.length = 0;
 		this.emitSending();
 		this.pending.clear();
 		this.denied.clear();
@@ -830,12 +1019,15 @@ export class ClaudeAdapter implements ProtocolAdapter {
 		this.emit({ type: "restarted" });
 		this.notice("info", RESTARTED, undefined);
 		this.ours.clear();
-		this.untaken.length = 0;
+		this.unanswered.length = 0;
 		this.pending.clear();
 		this.answered.clear();
 		this.streaming.clear();
 		this.interrupting = false;
-		this.turn("rewinding");
+		// Not `turn`, which never moves a broken conversation: a new CLI is
+		// the one thing that ends what the stopped one said (signed out, a
+		// refused handshake), and it is greeted afresh.
+		this.emit({ type: "state", state: { phase: "ready", turn: "rewinding" } });
 		this.replies.push(this.controlRequest({ subtype: "initialize" }));
 	}
 
@@ -858,6 +1050,12 @@ export class ClaudeAdapter implements ProtocolAdapter {
 		const { state } = this.current;
 		if (state.phase === "broken") return;
 		if (state.phase === "ready" && state.turn === turn) return;
+		if (turn === "running") {
+			// A turn starts: what a limit said of the last one is over.
+			this.limitAnswered = false;
+			this.rejected = undefined;
+			this.unresetLimit = undefined;
+		}
 		this.emit({ type: "state", state: { phase: "ready", turn } });
 	}
 
@@ -916,7 +1114,70 @@ export class ClaudeAdapter implements ProtocolAdapter {
 
 	/** The messages written and not yet taken, as the transcript shows them sending. */
 	private emitSending(): void {
-		this.emit({ type: "sending", sending: [...this.untaken] });
+		this.emit({
+			type: "sending",
+			sending: this.unanswered.flatMap((each) =>
+				each.taken ? [] : [each.message],
+			),
+		});
+	}
+
+	/** Whether the CLI is compacting the conversation now: a turn is under way while it does. */
+	private setCompacting(compacting: boolean): void {
+		if (compacting) {
+			this.turn("running");
+			if (!this.running()) return;
+		}
+		if (this.current.compacting !== compacting)
+			this.emit({ type: "compacting", compacting });
+	}
+
+	/**
+	 * The messages a turn's end answers, out of those waiting for one. The
+	 * CLI reads its input in order, so it has answered every message up to
+	 * the last one this turn took in (echoed); when the turn took none, it
+	 * answered the oldest. A message it answered without echoing it — a
+	 * command it ran by itself (`/compact`, `/clear`, `/cost`), or anything
+	 * else it printed nothing of — is answered all the same, and drawn where
+	 * it was sending: as the command line, or as the person's words. With
+	 * nothing waiting, the turn was one the CLI started by itself.
+	 */
+	private answer(line: Extract<ClaudeLine, { type: "result" }>): void {
+		let last = -1;
+		this.unanswered.forEach((each, index) => {
+			if (each.taken) last = index;
+		});
+		const answered = this.unanswered.splice(0, last >= 0 ? last + 1 : 1);
+		for (const { message, taken } of answered) {
+			if (taken) continue;
+			this.emit({
+				type: "entry",
+				entry:
+					invocation(message.text) !== undefined
+						? {
+								kind: "command",
+								id: entryId(`command:${message.id}`),
+								parent: null,
+								line: message.text.trim(),
+								// What the CLI said, when it answered without the model.
+								output:
+									line.modelTurns === 0 && line.result !== ""
+										? line.result
+										: undefined,
+								failed: line.isError,
+							}
+						: {
+								kind: "user",
+								id: entryId(`user:${message.id}`),
+								parent: null,
+								text: message.text,
+								images: message.images,
+								origin: message.origin,
+								rewindable: false,
+							},
+			});
+		}
+		if (answered.some((each) => !each.taken)) this.emitSending();
 	}
 
 	private notice(
@@ -1038,15 +1299,21 @@ export class ClaudeAdapter implements ProtocolAdapter {
 					},
 					commands: this.commands(),
 				});
-				if (line.mcpServers !== undefined) this.mcpServers = line.mcpServers;
+				if (line.mcpServers !== undefined) {
+					// `system/init` does not say where a server is configured;
+					// what `mcp_status` said of it stands.
+					const before = new Map(
+						(this.mcpServers ?? []).map((server) => [server.name, server]),
+					);
+					this.mcpServers = line.mcpServers.map((server) => ({
+						...server,
+						scope: server.scope ?? before.get(server.name)?.scope,
+					}));
+				}
 				this.pluginErrors = line.pluginErrors;
-				this.reportExtensions();
 				return this.becomeReady();
 			case "stream":
-				return this.takeStream(
-					this.parentOf(line.parent, "stream_event"),
-					line.event,
-				);
+				return this.takeStream(this.parentOf(line.parent), line.event);
 			case "assistant":
 				return this.takeAssistant(line, "live");
 			case "user":
@@ -1068,6 +1335,7 @@ export class ClaudeAdapter implements ProtocolAdapter {
 			case "api_retry":
 				return this.notice("warning", retrySentence(line), line.raw);
 			case "compact_boundary":
+				this.setCompacting(false);
 				this.compactions += 1;
 				return this.emit({
 					type: "entry",
@@ -1077,13 +1345,24 @@ export class ClaudeAdapter implements ProtocolAdapter {
 						parent: null,
 						trigger: line.trigger,
 						preTokens: line.preTokens,
+						postTokens: line.postTokens,
 					},
 				});
 			case "status":
-				if (line.permissionMode === undefined) return;
-				return this.setSession({
-					mode: { current: line.permissionMode, choices: MODES },
-				});
+				if (line.permissionMode !== undefined) {
+					this.setSession({
+						mode: { current: line.permissionMode, choices: MODES },
+					});
+				}
+				if (line.compacting !== undefined) this.setCompacting(line.compacting);
+				if (line.compactFailure !== undefined) {
+					this.notice(
+						"error",
+						`Compacting the conversation failed: ${line.compactFailure}`,
+						undefined,
+					);
+				}
+				return;
 			case "permission_denied":
 				return this.takeDenial(line);
 			case "said":
@@ -1105,16 +1384,7 @@ export class ClaudeAdapter implements ProtocolAdapter {
 				this.background = line.tasks;
 				return;
 			case "rate_limit":
-				return this.emit({
-					type: "usage",
-					usage: {
-						...(this.current.usage ?? NO_USAGE),
-						rateLimits: withRateLimits(
-							this.current.usage?.rateLimits,
-							line.windows,
-						),
-					},
-				});
+				return this.takeRateLimit(line);
 			case "unused":
 				return;
 			case "reported":
@@ -1138,6 +1408,13 @@ export class ClaudeAdapter implements ProtocolAdapter {
 		}
 		this.ours.delete(line.requestId);
 		const subtype = request.subtype as string;
+		if (!line.outcome.ok && Object.hasOwn(MCP_ACTION_NAMES, subtype)) {
+			// Said in the panel, where the request was made.
+			const server =
+				typeof request.serverName === "string" ? ` ${request.serverName}` : "";
+			this.mcpFailure = `${MCP_ACTION_NAMES[subtype]!}${server} failed: ${line.outcome.error}`;
+			return;
+		}
 		if (!line.outcome.ok) {
 			// Without the handshake there is no conversation to have; any other
 			// refusal is one request that did not happen, said where it happened.
@@ -1183,7 +1460,11 @@ export class ClaudeAdapter implements ProtocolAdapter {
 					line.outcome.payload,
 					this.current.session.agentVersion,
 				);
-				return this.reportExtensions();
+				return;
+			case "mcp_reconnect":
+			case "mcp_toggle":
+				// Done: how the servers stand now is asked again.
+				return this.askMcpStatus();
 			case "set_model":
 				return this.setSession(this.modelSettings(request.model as string));
 			case "set_permission_mode":
@@ -1335,7 +1616,7 @@ export class ClaudeAdapter implements ProtocolAdapter {
 		line: Extract<ClaudeLine, { type: "assistant" }>,
 		when: "live" | "history",
 	): void {
-		const parent = this.parentOf(line.parent, "assistant");
+		const parent = this.parentOf(line.parent);
 		this.placed(line.uuid, parent);
 		if (parent === null && when === "live") this.turn("running");
 		if (parent === null && line.contextTokens !== undefined) {
@@ -1386,19 +1667,26 @@ export class ClaudeAdapter implements ProtocolAdapter {
 		}
 		if (line.error === SIGNED_OUT) {
 			// The one API error no turn can get past: the CLI has no sign-in to
-			// use. What it said stays in the transcript above, in its words.
+			// use. What it said stays in the transcript above, and is the reason
+			// the failure gives; the fix is the CLI's documented sign-in, after
+			// which Restart Session starts it again on the same session.
+			const said = line.content
+				.flatMap((block) => (block.kind === "text" ? [block.text.trim()] : []))
+				.filter((text) => text.length > 0)
+				.join(" ");
 			this.emit({
 				type: "state",
 				state: {
 					phase: "broken",
 					failure: {
 						code: "not_signed_in",
-						detail:
-							"claude is not signed in. Open a terminal Agent from this profile and run /login there.",
+						detail: `${said.length > 0 ? `claude said: “${said}”. ` : ""}${CLAUDE_SIGN_IN}`,
 					},
 				},
 			});
 		} else if (line.error !== undefined) {
+			if (line.error === RATE_LIMITED && parent === null && when === "live")
+				this.limitAnswered = true;
 			this.notice(
 				"error",
 				`The API refused the request: ${line.error}`,
@@ -1584,7 +1872,7 @@ export class ClaudeAdapter implements ProtocolAdapter {
 		line: Extract<ClaudeLine, { type: "user" }>,
 		when: "live" | "history",
 	): void {
-		const parent = this.parentOf(line.parent, "user");
+		const parent = this.parentOf(line.parent);
 		const before = this.lastUuid;
 		// A message that only tells of tasks ending is the CLI's, not a
 		// message of the conversation's own: no place for a resume to cut.
@@ -1639,9 +1927,14 @@ export class ClaudeAdapter implements ProtocolAdapter {
 		// to be matched with it, and the session file does not say who.
 		let origin: UserOrigin = "person";
 		if (when === "live") {
-			const taken = this.untaken.findIndex((each) => each.text === text);
-			if (taken < 0) origin = "other";
-			else [{ origin }] = this.untaken.splice(taken, 1) as [SendingMessage];
+			const taken = this.unanswered.find(
+				(each) => !each.taken && each.message.text === text,
+			);
+			if (taken === undefined) origin = "other";
+			else {
+				taken.taken = true;
+				origin = taken.message.origin;
+			}
 		}
 		this.users += 1;
 		const id = entryId(`user:${line.uuid ?? `#${this.users}`}`);
@@ -1672,9 +1965,11 @@ export class ClaudeAdapter implements ProtocolAdapter {
 	 * A command the CLI ran itself. One DevHub sent (a slash command typed in
 	 * the composer, or a template's) comes back in this form — echoed, or
 	 * answered by the CLI on its own — and is taken as sent then: the oldest
-	 * message sending that invokes the command this one names. The CLI reads
-	 * the command's arguments its own way (spaces and newlines around them
-	 * are gone), so the command is what matches, never the text as sent.
+	 * message sending that invokes a command, since the CLI reads its input
+	 * in order. Neither the text nor the name has to match: the CLI reads the
+	 * command's arguments its own way (spaces and newlines around them are
+	 * gone), and names the command it ran, not the alias sent (`/cost` runs
+	 * `usage`).
 	 */
 	private takeCommand(
 		uuid: string | undefined,
@@ -1684,12 +1979,11 @@ export class ClaudeAdapter implements ProtocolAdapter {
 	): void {
 		if (parent !== null) return;
 		if (when === "live") {
-			const invoked = invocation(line);
-			const taken = this.untaken.findIndex(
-				(each) => invocation(each.text) === invoked,
+			const taken = this.unanswered.find(
+				(each) => !each.taken && invocation(each.message.text) !== undefined,
 			);
-			if (invoked !== undefined && taken >= 0) {
-				this.untaken.splice(taken, 1);
+			if (taken !== undefined) {
+				taken.taken = true;
 				this.emitSending();
 				this.turn("running");
 			}
@@ -1887,12 +2181,70 @@ export class ClaudeAdapter implements ProtocolAdapter {
 		}
 	}
 
+	/**
+	 * A `rate_limit_event`: the windows it reports are the conversation's
+	 * usage, and one whose status is `rejected` is a usage limit refusing the
+	 * CLI — the turn under way's, or, when the CLI says it after that turn's
+	 * end, the reset that end did not know.
+	 */
+	private takeRateLimit(
+		line: Extract<ClaudeLine, { type: "rate_limit" }>,
+	): void {
+		const rateLimits = withRateLimits(
+			this.current.usage?.rateLimits,
+			line.windows,
+		);
+		this.emit({
+			type: "usage",
+			usage: { ...(this.current.usage ?? NO_USAGE), rateLimits },
+		});
+		const resetsAt =
+			(line.status === "rejected" ? line.resetsAt : undefined) ??
+			usedUpReset(rateLimits);
+		if (this.unresetLimit !== undefined) {
+			if (resetsAt === undefined) return;
+			const end = this.current.entries.find(
+				(each) => each.id === this.unresetLimit,
+			);
+			// Rewound away, or left with another session: nothing to fill in.
+			if (end === undefined) {
+				this.unresetLimit = undefined;
+				return;
+			}
+			if (end.kind !== "turn-end") {
+				throw new Error(
+					`${this.unresetLimit}, the end of a turn a usage limit stopped, is a ${end.kind} entry`,
+				);
+			}
+			this.unresetLimit = undefined;
+			this.emit({ type: "entry", entry: { ...end, limit: { resetsAt } } });
+			return;
+		}
+		if (line.status === "rejected") this.rejected = { resetsAt };
+	}
+
 	private takeResult(line: Extract<ClaudeLine, { type: "result" }>): void {
 		const outcome = this.interrupting
 			? "interrupted"
 			: line.isError
 				? "failed"
 				: "completed";
+		// A usage limit stopped the turn: the model's answer was the API's
+		// limit error, or the turn failed after the CLI was refused by a limit.
+		// A turn the person stopped was stopped by them.
+		const limit =
+			outcome !== "interrupted" &&
+			(this.limitAnswered ||
+				(outcome === "failed" && this.rejected !== undefined))
+				? {
+						resetsAt:
+							this.rejected?.resetsAt ??
+							usedUpReset(this.current.usage?.rateLimits),
+					}
+				: undefined;
+		this.limitAnswered = false;
+		this.rejected = undefined;
+		this.answer(line);
 		const usage: Usage = {
 			...NO_USAGE,
 			inputTokens: line.usage?.inputTokens,
@@ -1922,10 +2274,16 @@ export class ClaudeAdapter implements ProtocolAdapter {
 							: line.result,
 				usage,
 				durationMs: line.durationMs,
+				limit,
 			},
 		});
 		this.emit({ type: "usage", usage });
-		this.turn("none");
+		// A message written and not answered yet is the next turn, under way.
+		this.turn(this.unanswered.length > 0 ? "running" : "none");
+		this.unresetLimit =
+			limit !== undefined && limit.resetsAt === undefined
+				? entryId(`turn:${this.turns}`)
+				: undefined;
 		this.interrupting = false;
 		// A server still connecting when the turn began (`system/init`) has
 		// settled one way or the other by now, most likely.
@@ -1934,45 +2292,14 @@ export class ClaudeAdapter implements ProtocolAdapter {
 
 	/**
 	 * Ask the CLI how its MCP servers stand now (`mcp_status`, the SDK's
-	 * `mcpServerStatus()`): once it is up, before anyone has said anything, so
-	 * a server that cannot work is seen before it is missed, and after each
-	 * turn, since `system/init` reports them only as each turn begins.
+	 * `mcpServerStatus()`): once it is up, after each turn, since
+	 * `system/init` reports them only as each turn begins, and after each of
+	 * the person's MCP requests is done — so the MCP panel (`/mcp`) opens on
+	 * what is true now and shows what a request changed. The panel asks too
+	 * as it opens.
 	 */
 	private askMcpStatus(): void {
 		this.replies.push(this.controlRequest({ subtype: "mcp_status" }));
-	}
-
-	/**
-	 * The one line on the MCP servers and plugins that are not working. It
-	 * appears only once something is not working; once it has, it says how
-	 * they stand from then on, all working included, rather than going
-	 * silent.
-	 */
-	private reportExtensions(): void {
-		const problems = [
-			...this.mcpServers.flatMap((server) => mcpProblem(server) ?? []),
-			...this.pluginErrors.map(
-				(error) => `plugin ${error.plugin} did not load: ${error.message}`,
-			),
-		];
-		const shown = this.find(EXTENSIONS_NOTICE);
-		if (shown === undefined && problems.length === 0) return;
-		const text =
-			problems.length === 0
-				? "MCP servers and plugins: all working now"
-				: problems.join(" · ");
-		if (shown?.kind === "notice" && shown.text === text) return;
-		this.emit({
-			type: "entry",
-			entry: {
-				kind: "notice",
-				id: EXTENSIONS_NOTICE,
-				parent: null,
-				level: "info",
-				text,
-				raw: undefined,
-			},
-		});
 	}
 
 	/**
@@ -2139,7 +2466,7 @@ function invocation(text: string): string | undefined {
 function userLine(
 	text: string,
 	images: readonly ImageRef[],
-	origin: "person" | "injection",
+	origin: SentOrigin,
 	midTurn = false,
 ): string {
 	return JSON.stringify({

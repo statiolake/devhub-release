@@ -174,7 +174,7 @@ screen:
 | connecting | unknown |
 | broken | error |
 | a request waiting for an answer | waiting |
-| a turn running | working |
+| a turn running (from the write of a message until the CLI ends the turn that answers it) | working |
 | a message DevHub holds at the prompt | waiting |
 | the last turn failed | error |
 | something it started still working in the background | background |
@@ -334,7 +334,12 @@ It covers what a turn does, not everything a CLI's own terminal UI has.
 **Everything that is drawn**: Markdown with tables and code (coloured once
 each block is complete), thinking folded, plans, a compaction as a divider
 across the transcript (*Conversation compacted · auto · from 150,000
-tokens*; Codex's too),
+to 12,000 tokens*; Codex's too) and, while the CLI is compacting, a dashed
+line at the end, *Compacting the conversation…*, that the divider takes the
+place of once it is done (Claude's `system/status` `compacting` until its
+`compact_boundary`, a `status` that says otherwise, or the turn's end; a
+`compact_result` of `failed` is an error notice with `compact_error`; Codex's
+`contextCompaction` item from `item/started` to `item/completed`),
 tool calls with their input and output, subagents nested under the
 call that started them, images, notices, a turn that was interrupted or failed (with
 the CLI's reason), how full the context is under the composer, and pending
@@ -436,18 +441,44 @@ bubble. Claude records them as tagged text (`<command-name>`,
 recorded command names is drawn as *Command output*.
 
 A slash command sent from the composer (or by a template) is taken as sent
-when the CLI says it ran that command, in whichever of its two forms: a
+when the CLI says it ran a command, in whichever of its two forms: a
 command that expands into a prompt (a skill, `/review 12`) is echoed in the
 tagged form above; a local command (`/mcp`, `/cost`) is not echoed at all,
-and is answered by one assistant message of the model `<synthetic>` that
+and is often answered by one assistant message of the model `<synthetic>` that
 names the command it ran (`local_command_run`) and carries what it printed in
 the same tags (`local_command_source`), then the command's `result`. That
-message is drawn as the command, in the place the answer came, and the
-`result` ends it as it ends any turn, so the Agent is idle again. The command
-is matched to the oldest message sending that invokes it (`/name`, or `!`),
-never by the whole text, because the CLI reads the arguments its own way.
-This shape was observed on 2.1.273, 2.1.281 and 2.1.283 alike; the two
-fields are not in the Agent SDK's types.
+message is drawn as the command, in the place the answer came. The command
+is matched to the oldest message sending that invokes a command (`/name`, or
+`!`), never by its text or its name, because the CLI reads the arguments its
+own way and names the command it ran, not the alias sent (`/cost` runs
+`usage`). This shape was observed on 2.1.273, 2.1.281, 2.1.283 and 2.1.284
+alike; the two fields are not in the Agent SDK's types. Some local commands
+print neither: `/clear` prints `conversation_reset` (drawn as *Context
+cleared*) and then only its `result`, and a `/compact` that compacts prints
+its `status` and `compact_boundary` and then its `result`.
+
+None of that is what ends the turn, though. **A turn ends on the CLI's own
+end-of-turn signal and nothing else**: Claude's `result`, Codex's
+`turn/completed`. From the moment DevHub writes a message the Agent is
+*working* (the adapter says a turn is under way), and the end of the turn
+that answers it makes it idle again, whatever the CLI printed or did not
+print in between: an echo or none, a synthetic answer or none, a compaction
+only, an unknown command, an error. Which messages a Claude `result` answers
+follows from the CLI reading its input in order: every message up to the
+last one the turn took in (echoed), or, when it took none, the oldest one
+written. A message answered without ever being echoed is drawn where it was
+sending, as the command line (with the `result`'s text as its output when
+the model was not asked, `num_turns` 0) or as the person's words. A message
+still unanswered after a `result` is the next turn, so the Agent stays
+working. For Codex the turn a message went to is in the answer to its
+`turn/start` (`turn.id`) or `turn/steer` (`turnId`), and that turn's
+`turn/completed` answers it the same way. What is drawn as sending plays no
+part in the status. If the CLI never answers because it ended, the Agent
+ends as any Agent whose CLI exits does (*The host, the journal, and
+restarts*). One case the order cannot tell apart: a turn the CLI starts by itself (a background task's
+notification) while a command written to it is still unechoed is taken as
+that command's turn, so the command line may be drawn a turn early; it never
+leaves the Agent working.
 
 **Questions the Agent asks** (Claude's AskUserQuestion, Codex's
 requestUserInput) are a card of choices, with an *Other* field where the CLI
@@ -608,6 +639,15 @@ names the SendMessage call on its task events, the news is the subagent's —
 its Agent call runs again, stays in the column and the background tasks,
 and ends with it — while the SendMessage call is only the message, done
 with its own result.
+A subagent outlives what DevHub drew of its session: its transcript is kept
+apart from the conversation, through a compaction and across a restart, and
+SendMessage can wake one whose Agent call this transcript never drew (it came
+before the history read back from the session file, or a rewind cut it). Its
+messages still name that call as their `parent_tool_use_id`, so the call is
+drawn where the subagent is first heard of, as *A subagent started earlier in
+this session*, *Unknown* (nothing ties its task to it), with the subagent's
+messages under it. Its task, tied first to the SendMessage call, stands on
+that call.
 A notification that names only its task is matched through the call that
 task belongs to: the one `task_started` tied it to, or, read back from a
 session file, the call whose result named that task (a background agent's
@@ -715,7 +755,8 @@ notification no drawn call started is a notice. Its work is drawn in one place a
   - hooks;
   - automatic approval review;
   - raw response events;
-  - MCP server status, events and progress;
+  - MCP server events and progress (their status is in the MCP panel, see
+    [MCP servers](#mcp-servers-mcp));
   - `command/exec` output.
 - A request DevHub does not handle is answered "cannot", and a notice says so.
 
@@ -738,13 +779,63 @@ notification no drawn call started is a notice. Its work is drawn in one place a
   version. The transcript up to that point stays readable. This usually means
   the CLI was updated past what DevHub knows.
 
+## File paths open in the editor
+
+A path in the conversation that names a file is a link: a click opens the
+file in DevHub's editor, at the line or lines it names.
+
+**Where paths are found.** In the Agent's prose and inline code, once the
+paragraph has finished streaming; in a tool call's title (*Read: src/a.ts*),
+in its output (a command's output and stderr, grep's `path:line:` lines,
+Glob's list) and in a diff's file header, which opens the file at its first
+changed hunk. Not in a fenced code block of an answer: that is code, and a
+word in it that happens to be a file is not the Agent pointing at it.
+
+**What counts as a path.** One word — whitespace, quotes, backticks,
+brackets and braces, `, ; | = * ?` and CJK punctuation end it, so a path with
+a space in it is not found. Absolute (`/work/app/src/a.ts`), in the home
+directory (`~/notes/todo.md`), or relative to the Agent's directory: a
+relative word counts when it has a `/` in it or ends in an extension
+(`README.md`). A path has no `:` in it; after the path come:
+
+| Written | Opens at |
+| --- | --- |
+| `src/a.ts:12` or `src/a.ts#L12` | line 12 |
+| `src/a.ts:12:5` | line 12, column 5 |
+| `src/a.ts:12-20` or `src/a.ts#L12-L20` | lines 12 to 20, selected |
+
+A URL is never a path, and a trailing full stop is the sentence's.
+
+**Only files that are there.** A word that could be a path is a link only
+once DevHub has checked that it is a file on the Agent's machine — this Mac,
+or the host an SSH Workspace's Agent runs on — so *and/or* or *e.g.* stays
+text. The check is one `/bin/sh` per batch of paths through that machine's
+runtime (`main/agent/conversation/pathLinks.ts`), and its answer is kept for
+as long as the conversation is on screen; a word that named nothing is
+checked again when the Agent's turn ends, since the turn may have made it. A
+folder is not a link.
+
+**Which editor.** The Workspace on the Agent's machine whose folder contains
+the file; if no open Workspace does, the Agent's own Workspace, with the
+editor shown beside the Agent (`routeAgentOpen` in
+`main/cli/route.ts`). It is the same open `devhub <file>` makes — the one
+`vscode:openFiles` message, remote files as `vscode-remote:` — weighed the
+other way round: a terminal's `devhub` opens in the window it was typed in,
+a link opens where the file's folder already is.
+
+**When it cannot.** A file that has gone since the link was drawn, a
+Workspace whose editor cannot be reached, or a machine that could not be
+asked is said once, the way every other failure on the Agents page is — never
+an empty editor for a file that is not there.
+
 ## Messages that wait, and sending one into a turn
 
 A message you send while the Agent is idle is written to the CLI at once, and
 its bubble is at the end of the conversation at once too, quieter (*sending*)
 until the CLI takes it: Claude's echo of the message (`--replay-user-messages`),
 its word that it ran a slash command (above), or Codex's `userMessage` item
-puts the message itself in the same place. A
+puts the message itself in the same place, and so does the end of the turn
+that answers a message the CLI never echoed (above). A
 message the CLI refused (Codex's `turn/start` or `turn/steer` failing) stops
 sending, and the refusal is a notice. Which messages are sending is read from
 what was written (`in.log`), so after a restart a message written and not yet
@@ -870,23 +961,51 @@ A usage limit does not stop the conversation: the CLI says so in the turn
 prompt would take it. A `rate_limit_event` that names no limiting window
 (its `rateLimitType` is optional) changes no window's readout.
 
-When the CLI is not signed in, the conversation stops and the Agent's pane
-says so:
+When the CLI is not signed in, or its sign-in is refused, the conversation
+stops (*Authentication failed*):
 
-- Claude reports it on its first answer (`authentication_failed`).
-- Codex reports it at `account/read`.
+- Claude reports it on an answer: an assistant message whose `error` is
+  `authentication_failed` (`SDKAssistantMessageError`). What the message
+  says ("Invalid API key · Please run /login", an expired token) is the
+  reason the failure gives.
+- Codex reports it at `account/read` (no account, `requiresOpenaiAuth`), or
+  as a turn that failed with `codexErrorInfo` `unauthorized`, with its message.
 
-The pane then offers **Open a terminal to sign in**, which starts a terminal
-Agent from the same profile. Run `/login` (Claude) or `codex login` there,
-then start a new GUI Agent. DevHub never signs in on your behalf.
+The fix is the CLI's own sign-in, in a terminal on the Agent's machine:
+`claude auth login` (or `/login` inside claude), or `codex login`. DevHub
+never signs in on your behalf. Then **Try again** restarts the Agent's CLI on
+the same session ([Restart Session](#restarting-the-session)).
+
+### How a failure is shown
+
+A failure of a GUI Agent's conversation — authentication failed, the CLI
+refused to start, a protocol mismatch, the host lost — and a terminal Agent's
+runtime failures are all drawn the same way, over that Agent's pane and
+nothing else:
+
+- A sheet in the middle of the pane, over the pane dimmed, so what the Agent
+  said up to the failure stays in view behind it. It has the failure's name,
+  its sentence, the detail (the CLI's reason and the fix), and:
+  - **Try again**, where Restart Session can be taken — the same
+    `restart_agent` as the Sidebar's menu. A CLI that stopped itself (signed
+    out, refusing to start) runs nothing, so nothing is asked first.
+  - The way out the failure has: **Open a terminal to sign in** (a terminal
+    Agent from the same profile, on the same machine) for authentication,
+    **Continue in terminal** for a conversation DevHub cannot follow.
+  - **Dismiss** (or Escape), which leaves a line along the top of the pane
+    with the same actions. The composer stays closed.
+- How long it stands is one rule for every failure: the sheet is up from the
+  moment a failure appears until it is dismissed; the failure, sheet or line,
+  is drawn for as long as the Agent's readings say it; a different failure is
+  asked about with the sheet again.
 
 **Continue in terminal** is the way out of a GUI Agent:
 
 - It is a small floating button in the top right corner of the
   conversation's column (left of the subagent column when one is open),
-  translucent until it is pointed at or focused. It is also on the failure over the pane when the
-  conversation broke (the host was lost, a protocol mismatch, or the CLI
-  refused to start).
+  translucent until it is pointed at or focused. It is also on the failure
+  sheet when the conversation broke (the host was lost, a protocol mismatch,
+  or the CLI refused to start).
 - It starts a terminal Agent from the same profile, resuming the same
   session: `claude --resume <session id>`, or `codex resume <thread id>`.
 - It selects that Agent, and stops the GUI one once the new one is running.
@@ -935,8 +1054,8 @@ stopping it (`agentIsIdle`: working, background, waiting, error or not yet
 read all ask). The question is main's, not the page's: the continue request is
 answered with the question, and only its Confirm goes on. An idle Agent is
 continued without one. A GUI Agent's status counts DevHub's hold on the
-person's words for this: a message written and not yet taken is `working`,
-one held at the prompt is `waiting`.
+person's words for this: a message written and not yet answered is
+`working`, one held at the prompt is `waiting`.
 
 Which session the terminal is in is found from the Agent's own processes:
 the one tmux runs in its pane (`#{pane_pid}`, read with the Agent id the
@@ -1011,14 +1130,27 @@ sessions DevHub can list, so they have their New row only.
 - **Taking one.** Return starts a new Agent from that profile resuming the
   session (a launch that resumes, below), ⌥Return in the other presentation,
   ⌘Return beside the editor, exactly as a New row does.
-- **Assign Issue** asks which agent last, once it knows where the work
-  happens, so the same rows are offered for that folder: the root checkout,
-  or the checkout a pull request's branch is already in — where the session
-  that wrote it is, when review comments arrive. A worktree the flow is about
-  to make has had no session yet, so it offers the New rows only. A resumed
-  session is told about the Issue the way a new Agent is: the action's
-  template is queued for it (after the review sheet, when the action asks for
-  one) and sent when the resumed CLI is idle.
+- **Assign Issue** acts on the folder before it asks which agent. Once the
+  person picks a row of "Where to work on owner/repo#128", DevHub does the
+  folder work and switches to it: it creates the worktree
+  (`../<repo>_feature_128-wip` for a new branch; `../<repo>_<branch>`, with
+  `/` as `_`, for the branch the work already has), or opens the worktree that
+  branch is already checked out in, or opens the root checkout as it stands — and opens that
+  folder as the selected Workspace, as opening one does. Only then does it ask
+  which agent, with New Agent's picker for that Workspace, word for word under
+  the title "Agent for owner/repo#128": New rows, the folder's earlier
+  sessions with their preview, ⌥Return, ⌘Return. An existing worktree or the
+  root checkout offers its sessions — the session that wrote a pull request is
+  there when review comments arrive; a worktree just created has none, so it
+  offers the New rows only. A resumed session is told about the Issue the way
+  a new Agent is: the action's template is queued for it (after the review
+  sheet, when the action asks for one) and sent when the resumed CLI is idle.
+  A folder that cannot be made (a directory in the way, a branch nowhere to be
+  fetched) is said under the branch question and no agent is asked about; a
+  fetch that failed asks whether to start from the copy on disk first.
+  Escaping the agent question goes back to the branch question and leaves the
+  Workspace, and the worktree it may have created, in place: they were opened
+  like any other, and closing them is its own act.
 
 A launch that resumes is an ordinary launch whose arguments end with the
 terminal mode's resume: `--resume <session id>` or `resume <thread id>`. They
@@ -1031,8 +1163,13 @@ it resumed.
   starts, as `devhub_history` lines: the chain of messages from the last one
   back to the first (a rewound branch and a subagent's lines are not part of
   it; across a compaction the earlier messages are). A record's parent is the
-  last line above it with that uuid: Claude writes some records twice under
-  one uuid, and a parent always comes before its child. The adapter draws them as
+  last line above it with that uuid (Claude writes some records twice under
+  one uuid), or the last line with it when it was written only after its
+  child. A record whose parent names nothing the walk has not drawn yet goes
+  on at the conversation standing above it in the file (the last line of the
+  main chain above it): a compaction boundary's logical parent can be a
+  reminder Claude wrote only after the summary, under it, or not be in the
+  file at all. The adapter draws them as
   the entries a live turn makes, without a turn running. The task
   notifications Claude recorded (as user messages or queued commands) come
   along, and end the tasks they name; they are nobody's words and draw no
@@ -1050,10 +1187,10 @@ it resumed.
 A session that is not there (Claude's file is missing) refuses the launch
 with the path. Otherwise DevHub never refuses a Claude session the CLI can
 resume on account of reading its history: the CLI resumes it and has all of
-it, whatever DevHub makes of the file. A parent record written only after
-its child is followed all the same (the CLI finds records by uuid); a chain
-that loops back is drawn as far as the loop, with a warning at its head;
-a file over 32 MiB is resumed with a warning that its past is not drawn.
+it, whatever DevHub makes of the file. The walk above never draws a line
+twice and always reaches the session's first record, so the pre-compaction
+conversation, the compaction and what followed it are all drawn; a file over
+32 MiB is resumed with a warning that its past is not drawn.
 Nothing public asks the CLI for a session's past messages over stream-json:
 `claude --help` has no such option (`--replay-user-messages` echoes only what
 is written to stdin), and the Agent SDK's `getSessionMessages()` /
@@ -1116,9 +1253,9 @@ with; the conversation's session is the one Continue in terminal resumes.
 
 **Restart Session** stops a GUI Agent's CLI and starts it again on the same
 session, in the same Agent: the pane, the transcript and the Agent's name
-stay. It is for when the CLI has to start afresh to see a change — MCP
-servers to reconnect (`/mcp` has no reconnect in `-p` mode), a configuration
-or plugin that changed, a CLI that was updated.
+stay. It is for when the CLI has to start afresh to see a change — a
+configuration or plugin that changed, a CLI that was updated. (One MCP server
+is reconnected from the [MCP panel](#mcp-servers-mcp) without a restart.)
 
 - It is in the Agent row's menu in the Sidebar, under `Cmd+Q Shift+R`
   (`restart_agent`), and typed as `/restart` in the composer, which is
@@ -1135,13 +1272,83 @@ or plugin that changed, a CLI that was updated.
   and background tasks end with it (*Unknown*). A message written to it and
   not yet taken never reached it; messages DevHub still holds are written to
   the new CLI once it is ready.
+- It is what a conversation its CLI stopped is for — signed out, or refusing
+  to start: after signing in, **Try again** on the pane's failure sheet (or
+  Restart Session) starts the CLI again, and the new CLI's start lifts the
+  stop. The same session goes on.
 - When the Agent is not idle it asks first, on the same sheet and by the same
-  rule as Stop and Continue (`agentIsIdle`); an idle Agent is restarted at
-  once.
-- A terminal Agent has no Restart Session: its CLI is the terminal's own
-  process, which DevHub's host does not start, so there is no host to start it
-  again on the same pane. Continue it in the GUI to restart it there, or stop
-  it and resume its session in a new one.
+  rule as Stop and Continue (`interruptsNothing`); an idle Agent, and one
+  whose CLI stopped itself, is restarted at once.
+- An answered question is over, whether or not what it asked for worked: a
+  restart that failed says so, and the question is not left up to be
+  answered a second time (main takes a confirmation once).
+- Where it cannot be taken it is not offered, and asked for anyway (the
+  chord, `/restart`) it is refused with why — one rule, `agentRestart`:
+  - A terminal Agent: its CLI is the terminal's own process, which DevHub's
+    host does not start. Continue it in the GUI to restart it there, or stop
+    it and resume its session in a new one.
+  - The host lost: the host is what starts the CLI again. DevHub attaches
+    again every round.
+  - A protocol mismatch, or DevHub failing on what it read: DevHub stopped
+    reading the journal there, and would stop at the same line again. Continue
+    it in a terminal.
+
+## MCP servers (`/mcp`)
+
+`/mcp` in a GUI Agent opens DevHub's MCP panel, a sheet drawn like the other
+pickers: every MCP server the Agent's CLI reports, how it stands (Connected,
+Needs sign-in, Failed with its reason, Connecting, Disabled) and where it is
+configured (Claude's `scope`: `user`, `project`, `local`, `claudeai`,
+`managed`…; for Codex, the plugin it came with). Nothing about MCP is written
+into the conversation itself. It is DevHub's own command, offered for Claude
+and Codex alike.
+
+- **The list** is the CLI's answer to its documented status request, asked
+  when the panel opens and again after each action is done: Claude's
+  `mcp_status` control request (the Agent SDK's `mcpServerStatus()`, which a
+  Claude Agent also asks once it is up and after each turn, beside the
+  statuses each turn's `system/init` reports), Codex's `mcpServerStatus/list`
+  for the thread (every page). Plugins Claude says did not load are listed
+  under it.
+- **Actions** are only the ones the CLI has a documented request for, offered
+  per server as it stands:
+  - *Reconnect* — Claude: `mcp_reconnect` (`reconnectMcpServer(name)`).
+    Codex has no per-server request; its `config/mcpServer/reload` reconnects
+    every server, and the panel shows them all working until it answers.
+  - *Enable* / *Disable* — Claude: `mcp_toggle` (`toggleMcpServer(name,
+    enabled)`). Codex keeps this in its config file, which DevHub does not
+    write, so it is not offered.
+  - *Sign In…* — for a server that needs it (Claude `needs-auth`; Codex
+    `authenticationRequired`, or no sign-in yet), see below.
+  A request the CLI refused is said in the panel's footer with the CLI's
+  words, until the next action replaces it.
+- **Signing in** runs the CLI's own documented `mcp login <server>` (Claude
+  Code's CLI reference, "claude mcp login"; Codex's `codex mcp login`) on the
+  Agent's machine, with the Agent's profile's program and environment, in the
+  Workspace folder, so the credentials land where the Agent reads them. It runs
+  on a pseudo-terminal, because Claude's command needs an interactive terminal
+  when it cannot open a browser (over SSH it prints the authorization URL and
+  asks for the redirect URL to be pasted back). The panel shows what it prints
+  as it prints it, its URLs as links that open in the default browser, and a
+  line typed under it goes to its prompt — paste the address the browser ended
+  on there if the command asks. On this Mac the command may open the browser
+  itself. When it succeeds DevHub has the Agent reconnect that server, and the
+  list is asked again. One sign-in runs at a time per Agent; it can be
+  cancelled, and one that has ended stays in the panel until it is dismissed
+  or the next starts. It is DevHub's, not the journal's: quitting DevHub stops
+  it.
+- **The browser's way back.** The authorization URL's `redirect_uri` is
+  `http://localhost:<port>/…` on the machine the command runs on. For an Agent
+  on an SSH host DevHub forwards that port from this Mac to the host for as
+  long as the command runs (`ssh -O forward -L <port>:localhost:<port>` over
+  the host's existing master), and cancels the forward when the command ends,
+  whether it succeeded or not; the panel says it is forwarded. A local Agent
+  needs no forward. A forward that cannot be made (the port is taken on this
+  Mac) is said in the panel with ssh's words, and the sign-in goes on: pasting
+  the redirect address at the prompt still finishes it. A Workspace whose
+  editor is in a dev container runs its Agents where its folder is, not in the
+  container, so its sign-in is forwarded (or not) exactly as that machine's
+  other Agents' are.
 
 ## Folder trust: hooks and `.mcp.json` run without asking
 
@@ -1215,16 +1422,97 @@ or the date alone, *10/3*, when over twelve hours away), worked out by the toolt
 whose reset has passed is history: faded, and said to be (*nothing reported
 since*); history neither is the Sidebar row's shown window nor colours it, and a CLI
 whose readings are all history shows the one nearest its limit, faded and
-uncoloured. DevHub does not ask the accounts:
-the numbers are what running GUI Agents last reported — Claude's
-`rate_limit_event`, Codex's `account/rateLimits/updated` — kept per window of
-each CLI in main, the newer of two readings of a window being the one with the
-later reset (or, for the same reset, more used), since journals replay in no
-particular order at startup. A report that leaves a window out (Codex's sparse
-updates) keeps that window as last seen. A CLI no GUI Agent has reported for
-says so in the tooltip (*Not reported yet*) rather than showing zero, and
-while neither has reported nothing is drawn. The conversation itself shows no
-rate limits.
+uncoloured.
+
+The numbers come from two places, merged per window in main. **DevHub asks
+the accounts itself**, in the background (`main/shell/usageReaders.ts`): one
+long-lived process per CLI, started on this Mac a moment after the window is
+up with the *first* profile of that kind in Settings' order — its command and
+environment, not its arguments, which are for a conversation — and stopped on
+quit. With several profiles of a kind, only the first is read. Claude's is
+`claude -p` in stream-json with `--no-session-persistence` and hooks off
+(`disableAllHooks`), sent the control requests `initialize` and then
+`get_usage` (the SDK's `SDKControlGetUsageRequest`, which it marks
+experimental); its `rate_limits.five_hour` and `seven_day` are read, already
+0–100 with the reset as an ISO time. Codex's is `codex app-server`, sent
+`initialize`/`initialized` and per reading `account/read` and, for a ChatGPT
+sign-in, `account/rateLimits/read` (the request Codex's own TUI polls) — the
+same `RateLimitSnapshot` as the notification. Neither is ever sent a message
+or a thread, so no turn and no model call happens. They are asked at start and
+then on Codex's TUI rule, by the most used window of the last reading: every
+60 s, 30 s from 75%, 15 s from 90%, 5 s from 99%; Claude's experimental
+endpoint stays at 60 s until a window reaches 90% (then 15 s, and 5 s from
+99%). **And the running GUI Agents report** the same limits — Claude's
+`rate_limit_event`, Codex's `account/rateLimits/updated`. Both go through one
+entry, per window of each CLI, the newer of two readings being the one with
+the later reset (or, for the same reset, more used), since journals replay in
+no particular order at startup. A report that leaves a window out (Codex's
+sparse updates) keeps that window as last seen.
+
+A sign-in with no plan limits — Claude's `rate_limits_available: false`, a
+Codex API key or Bedrock — is a state, not a failure: with no window read, the
+row says *No plan limits* in place of a bar (nothing on the rail), and the
+tooltip says why. A profile whose command is not on this Mac starts no reader,
+and the tooltip says that instead. A reader that fails — its process will not
+start or stops, the CLI refuses the request, or answers in a shape DevHub does
+not read (checked strictly, because `get_usage` is experimental) — says so
+once as a notice (*DevHub could not read a CLI's usage limits*), and stops:
+there is no retry until DevHub is restarted, and the readout goes on with what
+GUI Agents report. A CLI nothing has read says so in the tooltip (*Not read
+yet*) rather than showing zero, and while neither has anything to say nothing
+is drawn. The conversation itself shows no rate limits, except when one has
+stopped it (below).
+
+## Going on after a usage limit
+
+When a usage limit stops a GUI Agent's turn, DevHub goes on with it by
+itself once the limit has reset. Which turns count is each CLI's own
+documented word, read by its adapter onto the turn's end
+(`TurnEndEntry.limit`):
+
+- **Claude**: the turn's answer is the API's `rate_limit` error (the
+  `error` of the `assistant` message, the SDK's `SDKAssistantMessageError`),
+  or the turn failed (`result.is_error`) after a `rate_limit_event` whose
+  `status` was `rejected`. The reset is that event's own `resetsAt`, the
+  window `rateLimitType` names; without one, the reset of a window the
+  events report as used up (100%).
+- **Codex**: the turn failed with `codexErrorInfo` `usageLimitExceeded`. The
+  reset is that of the window `account/rateLimits/updated` reports as used
+  up; a report that comes after the turn ended still fills it in.
+
+A turn the person stopped is never a limit. While such a turn's end is the
+last thing in the conversation — nothing running, written, held or asked
+since — the conversation stands stopped at the limit, and a quiet line at
+its end says what DevHub will do: *Rate limited — resuming at 16:50* (the
+time as the Sidebar gives it, within twelve hours; the short date and time
+further off) with **Cancel**. Thirty seconds after the reset (the CLI's clock
+and this Mac's differ), DevHub writes `[agents] resume_after_limit_message`
+(default *続けて*) through the conversation's one send, as the person's: it
+is drawn as their bubble, marked *Sent automatically after the limit
+reset*, and can be rewound to like their own. Nothing is written sooner
+than thirty seconds after the line appeared.
+
+One rule ends it: anything that moves the conversation on — the person's
+words, a turn the Agent starts on its own, Restart session, a rewind,
+`/resume`, the Agent stopped, closed or continued in a terminal — leaves the
+stop no longer standing, and the resume goes with it; so does Cancel. A
+limit whose reset the CLI did not say is not resumed, and the line says so
+(*not resuming by itself: the CLI did not say when the limit resets*), as it
+does for one whose reset had already passed when DevHub read it; **Dismiss**
+puts either away. A write that fails is said on the line (*could not
+resume: …*, with a warning's weight) and is not tried again.
+
+It survives a restart of DevHub. What was decided about each Agent's last
+stop — its turn end, the journal offset it first stood at, and when the
+message is due or that it is over — is kept in `limit-resumes.json` beside
+`state.json` (`main/agent/conversation/limitResume.ts`), and goes when the
+Agent does. The next DevHub replays the journal and picks the recorded stop
+up again: at the same time, or thirty seconds after start when the time
+passed while it was down; an earlier stop the replay passes on the way is
+history, and a stop after it (one that happened while DevHub was down) is
+new. Settings → General → Agents turns it off (`[agents]
+resume_after_limit = false`) and sets the message, which may not be empty;
+turned off, a resume already shown is not written when it comes due.
 
 ## Known limits
 
@@ -1324,6 +1612,14 @@ read on 2026-09-25:
   the thread's rollout open (`lsof`) and still held it after `/new`
 - Codex's terminal UI, `codex-rs/tui/src/app_server_session.rs`
   (`thread_blocks_direct_input`, `canAcceptDirectInput`) at `rust-v0.156.1`
+- MCP from the command line (`claude mcp login`, `--no-browser`, the paste
+  step over SSH) — <https://code.claude.com/docs/en/mcp> and
+  <https://code.claude.com/docs/en/cli-reference>; the control requests
+  `mcp_status`, `mcp_reconnect`, `mcp_toggle` and `McpServerStatus` in the
+  Agent SDK's `sdk.d.ts`; Codex's `mcpServerStatus/list`,
+  `config/mcpServer/reload` and `codex mcp login` in
+  `app-server-protocol/schema/typescript` and `codex-rs/cli/src/mcp_cmd.rs`
+  at `rust-v0.158.0` in openai/codex
 - Claude Agent SDK TypeScript reference, `resumeSessionAt`,
   `resumeDropsTurn`, `forkSession`, `enableFileCheckpointing` —
   <https://code.claude.com/docs/en/agent-sdk/typescript>
@@ -1336,10 +1632,22 @@ read on 2026-09-25:
   `/cost`, with `--no-session-persistence` and no network, so no prompt
   reached a model): the turn's `init`, one `<synthetic>` assistant message
   carrying `local_command_run` and `local_command_source`, and a `result`
-  with `num_turns` 0; no echo and no `local_command` event. The Agent SDK's
+  with `num_turns` 0; no echo and no `local_command` event. On 2026-09-29
+  with 2.1.284 in a fresh session (`--no-session-persistence`): `/compact`
+  with nothing to compact answers the same way (`local_command_outcome`
+  failed, an empty `result`), `/cost` names `usage` in `local_command_run`
+  and `cost` in the `result`'s `local_command`, and `/clear` prints
+  `conversation_reset`, its `init` and its `result` only. The Agent SDK's
   types say a local command's output comes on a synthetic assistant message
   (`context_usage`) and that `terminal_reason` is unset when the loop was
   bypassed for a local slash command
+- `/compact` and `/clear` in the Agent SDK —
+  <https://code.claude.com/docs/en/agent-sdk/slash-commands> (a
+  `compact_boundary` only when compaction ran, and a `success` result either
+  way); `SDKStatusMessage` (`status` `compacting`, `compact_result`,
+  `compact_error`), `SDKCompactBoundaryMessage` (`pre_tokens`,
+  `post_tokens`) and `SDKConversationResetMessage` in the Agent SDK's
+  `sdk.d.ts`
 - Codex skills: `skills/list` and `UserInput`'s `skill` in
   `app-server-protocol` at `rust-v0.156.1` in openai/codex, and "run
   `/skills` or type `$` to mention a skill" —

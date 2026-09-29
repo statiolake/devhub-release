@@ -27,6 +27,8 @@ import type {
 	SettingName,
 } from "../agent/conversation/protocolAdapter.js";
 import type { AgentDrafts } from "../agent/conversation/drafts.js";
+import type { FileSelection } from "../cli/openFiles.js";
+import { fileSelection } from "../agent/conversation/pathLinks.js";
 import type { GuiConversations } from "./agentWiring.js";
 
 export interface ConversationIpcOptions {
@@ -46,6 +48,18 @@ export interface ConversationIpcOptions {
 	readonly restart: (agentId: AgentId) => Promise<unknown>;
 	/** The session a terminal Agent's CLI is in (`AgentWiring.terminalSession`). */
 	readonly terminalSession: (agentId: AgentId) => Promise<string>;
+	/** Which of a conversation's path candidates are files on the Agent's machine (`resolvePathCandidates`). */
+	readonly resolvePaths: (
+		agentId: AgentId,
+		cwd: string | undefined,
+		paths: readonly string[],
+	) => Promise<readonly (string | null)[]>;
+	/** Open a file a conversation links to, in the editor `routeAgentOpen` says. */
+	readonly openFile: (
+		agentId: AgentId,
+		path: string,
+		selection: FileSelection | undefined,
+	) => Promise<void>;
 	/** The app's one conversion of a failure into what crosses IPC. */
 	readonly fail: (error: unknown) => Error;
 }
@@ -177,6 +191,43 @@ export function registerConversationIpc(options: ConversationIpcOptions): void {
 		return options.conversations.resume(agentId, session);
 	});
 
+	handle(CONVERSATION_CHANNELS.mcpSignIn, (agentId, server) => {
+		if (typeof server !== "string")
+			throw new Error(`${JSON.stringify(server)} is not an MCP server`);
+		return options.conversations.signIn(agentId, server);
+	});
+
+	handle(CONVERSATION_CHANNELS.mcpSignInInput, (agentId, text) => {
+		if (typeof text !== "string")
+			throw new Error(`${JSON.stringify(text)} is not a line to type`);
+		return options.conversations.signInInput(agentId, text);
+	});
+
+	handle(CONVERSATION_CHANNELS.mcpSignInCancel, (agentId) =>
+		options.conversations.cancelSignIn(agentId),
+	);
+
+	handle(CONVERSATION_CHANNELS.mcpSignInDismiss, (agentId) =>
+		options.conversations.dismissSignIn(agentId),
+	);
+
+	handle(CONVERSATION_CHANNELS.resolvePaths, (agentId, cwd, paths) => {
+		if (cwd !== undefined && typeof cwd !== "string")
+			throw new Error(`${JSON.stringify(cwd)} is not a directory`);
+		if (
+			!Array.isArray(paths) ||
+			!paths.every((path): path is string => typeof path === "string")
+		)
+			throw new Error(`${JSON.stringify(paths)} is not a list of paths`);
+		return options.resolvePaths(agentId, cwd, paths);
+	});
+
+	handle(CONVERSATION_CHANNELS.openFile, (agentId, path, range) => {
+		if (typeof path !== "string" || !path.startsWith("/"))
+			throw new Error(`${JSON.stringify(path)} is not a file to open`);
+		return options.openFile(agentId, path, fileSelection(range));
+	});
+
 	handle(
 		CONVERSATION_CHANNELS.rewind,
 		async (agentId, message): Promise<RewindOutcome> => {
@@ -208,6 +259,8 @@ export function registerConversationIpc(options: ConversationIpcOptions): void {
 				return conversation.removePending(request.pending);
 			case "send-pending-now":
 				return conversation.sendPendingNow(request.pending);
+			case "cancel-limit-resume":
+				return conversation.cancelLimitResume();
 			default:
 				return conversation.command(request);
 		}
@@ -239,7 +292,8 @@ function requestFrom(wire: unknown):
 			readonly kind: "set-setting";
 			readonly which: SettingName;
 			readonly id: string;
-	  } {
+	  }
+	| { readonly kind: "cancel-limit-resume" } {
 	const command = wire as ConversationCommandWire;
 	switch (command?.kind) {
 		case "send":
@@ -279,6 +333,8 @@ function requestFrom(wire: unknown):
 			};
 		case "interrupt":
 			return { kind: "interrupt" };
+		case "cancel-limit-resume":
+			return { kind: "cancel-limit-resume" };
 		case "stop-task":
 			if (typeof command.task !== "string") break;
 			return { kind: "stop-task", task: command.task };
@@ -301,6 +357,26 @@ function requestFrom(wire: unknown):
 				break;
 			}
 			return { kind: "set-setting", which: command.which, id: command.id };
+		case "mcp": {
+			const request = command.request as Partial<{
+				action: unknown;
+				server: unknown;
+			}> | null;
+			if (request?.action === "refresh")
+				return { kind: "mcp", request: { action: "refresh" } };
+			if (
+				(request?.action === "reconnect" ||
+					request?.action === "enable" ||
+					request?.action === "disable") &&
+				typeof request.server === "string"
+			) {
+				return {
+					kind: "mcp",
+					request: { action: request.action, server: request.server },
+				};
+			}
+			break;
+		}
 	}
 	throw new Error(`${JSON.stringify(wire)} is not a conversation command`);
 }

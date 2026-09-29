@@ -24,11 +24,15 @@
  */
 
 import {
+	isSentOrigin,
+	SENT_ORIGINS,
 	type ImageRef,
 	type JsonValue,
 	type Question,
 	type RateLimit,
 	rateLimitWindowName,
+	type SentOrigin,
+	type UsageReading,
 } from "../../../../model/conversation.js";
 import { type Elicitation, formFields } from "../elicitation.js";
 import { ProtocolMismatch } from "../protocolAdapter.js";
@@ -130,6 +134,11 @@ export type ClaudeLine =
 			readonly subtype: string;
 			readonly durationMs: number | undefined;
 			readonly result: string | undefined;
+			/**
+			 * How many times the model was asked (`num_turns`): 0 when the CLI
+			 * answered by itself, as it does a local command.
+			 */
+			readonly modelTurns: number | undefined;
 			readonly errors: readonly string[];
 			readonly costUsd: number | undefined;
 			readonly usage: ResultUsage | undefined;
@@ -148,8 +157,20 @@ export type ClaudeLine =
 			readonly type: "compact_boundary";
 			readonly trigger: string | undefined;
 			readonly preTokens: number | undefined;
+			readonly postTokens: number | undefined;
 	  }
-	| { readonly type: "status"; readonly permissionMode: string | undefined }
+	/**
+	 * What the CLI is doing apart from the model's words (`SDKStatusMessage`):
+	 * `compacting` while it compacts the conversation, and how a compaction
+	 * ended (`compact_result`, `compact_error`) when one did.
+	 */
+	| {
+			readonly type: "status";
+			readonly permissionMode: string | undefined;
+			/** Undefined when the line does not say what the CLI is doing. */
+			readonly compacting: boolean | undefined;
+			readonly compactFailure: string | undefined;
+	  }
 	/** Something the CLI says to the person in so many words: a recap, a warning, a refusal. */
 	| {
 			readonly type: "said";
@@ -201,6 +222,16 @@ export type ClaudeLine =
 			readonly type: "rate_limit";
 			/** Every window the event reports. */
 			readonly windows: readonly RateLimit[];
+			/**
+			 * Whether the CLI may go on (`allowed`, `allowed_warning`) or has
+			 * been refused (`rejected`): the event's `status`, when it says.
+			 */
+			readonly status: string | undefined;
+			/**
+			 * When the limiting window resets (the event's own `resetsAt`, of
+			 * the window `rateLimitType` names), in epoch ms, when it says.
+			 */
+			readonly resetsAt: number | undefined;
 	  }
 	/**
 	 * A message of the session this conversation resumed, put at the head of
@@ -252,6 +283,11 @@ export interface McpServerState {
 	readonly status: string;
 	/** Why it failed, when the CLI says. */
 	readonly error: string | undefined;
+	/**
+	 * Where it is configured (`scope`: `user`, `project`, `local`,
+	 * `claudeai`, `managed`…); `mcp_status` says, `system/init` does not.
+	 */
+	readonly scope: string | undefined;
 }
 
 export interface PluginLoadError {
@@ -433,7 +469,7 @@ export type SentLine =
 			readonly type: "user";
 			readonly text: string;
 			readonly images: readonly ImageRef[];
-			readonly origin: "person" | "injection";
+			readonly origin: SentOrigin;
 	  }
 	| {
 			readonly type: "control_request";
@@ -588,6 +624,14 @@ export function decodeReceived(
 			};
 		case "devhub_restart":
 			return { type: "restart" };
+		// `/clear` (and the CLI's other fresh starts): the model goes on
+		// from nothing, in a new session the next `system/init` names.
+		case "conversation_reset":
+			return {
+				type: "said",
+				level: "info",
+				text: "Context cleared: the model starts afresh from here.",
+			};
 		// `tool_progress`: ticks of a running tool, whose entry already says it
 		// runs. `prompt_suggestion`: suggested next prompts, which v1 does not
 		// offer (design §3.5).
@@ -902,6 +946,7 @@ function decodeMcpServers(
 			name: f.string(server.name, `${path}.name`),
 			status: f.string(server.status, `${path}.status`),
 			error: f.optionalString(server.error, `${path}.error`),
+			scope: f.optionalString(server.scope, `${path}.scope`),
 		};
 	});
 }
@@ -988,16 +1033,35 @@ function decodeSystem(raw: JsonObject, f: Fields): ClaudeLine {
 					metadata.pre_tokens,
 					`${at}.compact_metadata.pre_tokens`,
 				),
+				postTokens: f.optionalNumber(
+					metadata.post_tokens,
+					`${at}.compact_metadata.post_tokens`,
+				),
 			};
 		}
-		case "status":
+		case "status": {
+			const status =
+				raw.status === null || raw.status === undefined
+					? raw.status
+					: f.string(raw.status, `${at}.status`);
+			const result = f.optionalString(
+				raw.compact_result,
+				`${at}.compact_result`,
+			);
 			return {
 				type: "status",
 				permissionMode: f.optionalString(
 					raw.permissionMode,
 					`${at}.permissionMode`,
 				),
+				compacting: status === undefined ? undefined : status === "compacting",
+				compactFailure:
+					result === "failed"
+						? (f.optionalString(raw.compact_error, `${at}.compact_error`) ??
+							"the CLI did not say why")
+						: undefined,
 			};
+		}
 		case "permission_denied": {
 			const text = (key: string) => f.optionalString(raw[key], `${at}.${key}`);
 			return {
@@ -1724,6 +1788,7 @@ function decodeResult(raw: JsonObject, f: Fields): ClaudeLine {
 		subtype: f.string(raw.subtype, "result.subtype"),
 		durationMs: f.optionalNumber(raw.duration_ms, "result.duration_ms"),
 		result: f.optionalString(raw.result, "result.result"),
+		modelTurns: f.optionalNumber(raw.num_turns, "result.num_turns"),
 		errors: (raw.errors === undefined
 			? []
 			: f.array(raw.errors, "result.errors")
@@ -1763,6 +1828,7 @@ function decodeRateLimit(raw: JsonObject, f: Fields): ClaudeLine {
 	// (`rateLimitType` is optional): an event that names none says nothing
 	// about any one window.
 	const limiting = f.optionalString(info.rateLimitType, `${at}.rateLimitType`);
+	const resetsAt = f.optionalNumber(info.resetsAt, `${at}.resetsAt`);
 	const windows =
 		info.unifiedWindows === undefined
 			? limiting === undefined
@@ -1776,6 +1842,9 @@ function decodeRateLimit(raw: JsonObject, f: Fields): ClaudeLine {
 				});
 	return {
 		type: "rate_limit",
+		status: f.optionalString(info.status, `${at}.status`),
+		// Epoch seconds on the wire; milliseconds in the model.
+		resetsAt: resetsAt === undefined ? undefined : resetsAt * 1000,
 		windows: windows.map(([key, window, path]) => {
 			const utilization = f.optionalNumber(
 				window.utilization,
@@ -1807,6 +1876,54 @@ function claudeWindowName(key: string): string {
 }
 
 /**
+ * The windows `get_usage` names that DevHub shows: the two the stream's
+ * `rate_limit_event` reports under the same keys, so a reading from either
+ * is a reading of the same window. The response's other windows — per-model
+ * weeks, spend caps under internal names — are not read.
+ */
+const CLAUDE_USAGE_WINDOWS = ["five_hour", "seven_day"] as const;
+
+/**
+ * The payload of the CLI's success response to `get_usage`
+ * (`SDKControlGetUsageResponse`, marked experimental by the SDK).
+ *
+ * `rate_limits_available: false` is a sign-in with no plan limits — an API
+ * key, Bedrock — and says so. Otherwise the two windows are read strictly,
+ * because the request is experimental: a shape other than the one decoded
+ * here is a mismatch that says where, never a guess. Unlike the stream's
+ * event, utilization is already 0–100 here and the reset an ISO time.
+ */
+export function decodeUsage(
+	payload: JsonObject | undefined,
+	version: string | undefined,
+): UsageReading {
+	const f = new Fields(version);
+	const at = "control_response(get_usage).response.response";
+	const body = f.object(payload, at);
+	if (!f.boolean(body.rate_limits_available, `${at}.rate_limits_available`)) {
+		return { kind: "no_plan_limits" };
+	}
+	const limits = f.object(body.rate_limits, `${at}.rate_limits`);
+	return {
+		kind: "windows",
+		windows: CLAUDE_USAGE_WINDOWS.flatMap((key): RateLimit[] => {
+			const value = limits[key];
+			// A window the account has not started is null: not reported.
+			if (value === undefined || value === null) return [];
+			const path = `${at}.rate_limits.${key}`;
+			const window = f.object(value, path);
+			return [
+				{
+					window: claudeWindowName(key),
+					usedPercent: f.number(window.utilization, `${path}.utilization`),
+					resetsAt: f.optionalTime(window.resets_at, `${path}.resets_at`),
+				},
+			];
+		}),
+	};
+}
+
+/**
  * A line of `in.log`. DevHub wrote every one of them, so a line of any other
  * shape is not the CLI's doing and not a version skew: it is DevHub's own
  * writer and reader disagreeing.
@@ -1819,8 +1936,11 @@ export function decodeSent(line: string): SentLine {
 		case "user": {
 			const message = f.object(raw.message, "sent user.message");
 			const origin = f.string(raw[ORIGIN_KEY], `sent user.${ORIGIN_KEY}`);
-			if (origin !== "person" && origin !== "injection") {
-				return f.fail(`sent user.${ORIGIN_KEY}`, `"person" or "injection"`);
+			if (!isSentOrigin(origin)) {
+				return f.fail(
+					`sent user.${ORIGIN_KEY}`,
+					SENT_ORIGINS.map((each) => JSON.stringify(each)).join(" or "),
+				);
 			}
 			const content = message.content;
 			if (typeof content === "string")

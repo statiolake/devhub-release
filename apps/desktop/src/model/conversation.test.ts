@@ -22,7 +22,10 @@ import {
   rewindTargets,
   entryId,
   lastTurnFailed,
+  limitStop,
   mostUsedRateLimit,
+  usedUpReset,
+  type LimitStop,
   rateLimitWindowName,
   withRateLimits,
   workState,
@@ -119,6 +122,7 @@ function delta(id: string, block: number, text: string): ConversationEvent {
 function turnEnd(
   id: string,
   outcome: "completed" | "interrupted" | "failed",
+  limit?: LimitStop,
 ): ConversationEvent {
   return {
     type: "entry",
@@ -129,6 +133,7 @@ function turnEnd(
       detail: undefined,
       usage: undefined,
       durationMs: 1200,
+      limit,
     },
   };
 }
@@ -818,17 +823,18 @@ describe("the turn lifecycle, read as a status", () => {
     expect(conversationStatus(resumed)).toBe("working");
   });
 
-  // DevHub's own hold on the person's words is part of what the Agent is
-  // doing: a message written to the CLI and not taken yet starts a turn, and
-  // one DevHub holds at the prompt (open to change, or its write failed)
-  // waits on the person. Stopping the CLI — a stop, a continue — loses both,
-  // so neither is idle.
-  it("is working while a message is written and not taken, waiting while one is held at the prompt", () => {
+  // Working is the turn's alone: the adapter runs a turn from the write of
+  // a message until the CLI ends the turn that answers it, so what is drawn
+  // as sending says nothing of it. DevHub's own hold on the person's words
+  // (a message open to change, or whose write failed) waits on the person:
+  // stopping the CLI — a stop, a continue — would lose it, so it is not idle.
+  it("is working only while a turn runs, whatever is drawn as sending, and waiting while a message is held at the prompt", () => {
     const sending = fold(READY, {
       type: "sending",
       sending: [{ id: "s1", text: "go", images: [], origin: "person" }],
     });
-    expect(conversationStatus(sending)).toBe("working");
+    expect(conversationStatus(sending)).toBe("idle");
+    expect(conversationStatus(applyEvent(sending, RUNNING))).toBe("working");
     const held = fold(READY, {
       type: "pending",
       pending: [
@@ -845,6 +851,25 @@ describe("the turn lifecycle, read as a status", () => {
     expect(
       conversationStatus(applyEvent(held, { type: "pending", pending: [] })),
     ).toBe("idle");
+  });
+
+  // A compaction is part of the turn that runs it: shown while the turn
+  // runs, and gone with the turn however the turn ends.
+  it("is compacting only while a turn runs, and not after the turn ends or the CLI starts again", () => {
+    const COMPACTING: ConversationEvent = {
+      type: "compacting",
+      compacting: true,
+    };
+    const compacting = fold(READY, RUNNING, COMPACTING);
+    expect(compacting.compacting).toBe(true);
+    expect(conversationStatus(compacting)).toBe("working");
+    expect(applyEvent(compacting, READY).compacting).toBe(false);
+    expect(applyEvent(compacting, { type: "restarted" }).compacting).toBe(
+      false,
+    );
+    expect(() => fold(READY, COMPACTING)).toThrow(
+      "a compaction started while no turn is running",
+    );
   });
 
   it("is idle after a completed turn and an interrupted one", () => {
@@ -1299,6 +1324,103 @@ describe("a rewind", () => {
       },
     ]);
     expect([...rewindTargets(more)]).toEqual(["u1", "u2"]);
+  });
+});
+
+describe("a conversation a usage limit stopped", () => {
+  const LIMITED = { resetsAt: 1_800_000_000_000 };
+  const stopped = [
+    READY,
+    user("u1", "go"),
+    RUNNING,
+    turnEnd("t1", "failed", LIMITED),
+    READY,
+  ];
+
+  it("stands stopped at the limit while the turn's end is the last thing in it", () => {
+    expect(limitStop(fold(...stopped))).toEqual({
+      entry: entryId("t1"),
+      resetsAt: LIMITED.resetsAt,
+    });
+    // A turn that failed for any other reason is not a limit.
+    expect(
+      limitStop(
+        fold(READY, user("u1", "go"), RUNNING, turnEnd("t1", "failed"), READY),
+      ),
+    ).toBeUndefined();
+  });
+
+  it("stops standing once anything moves it on", () => {
+    const moved: readonly [string, ConversationEvent][] = [
+      ["the person's words", user("u2", "again")],
+      ["a turn the Agent starts", RUNNING],
+      [
+        "a restart of its CLI",
+        {
+          type: "entry",
+          entry: {
+            kind: "notice",
+            id: entryId("n1"),
+            parent: null,
+            level: "info",
+            text: "Session restarted",
+            raw: undefined,
+          },
+        },
+      ],
+      [
+        "a message written and not taken",
+        {
+          type: "sending",
+          sending: [{ id: "s1", text: "x", images: [], origin: "person" }],
+        },
+      ],
+      [
+        "a message DevHub holds",
+        {
+          type: "pending",
+          pending: [
+            {
+              id: pendingId("held:1"),
+              text: "x",
+              images: [],
+              failure: "the host is gone",
+              editing: false,
+            },
+          ],
+        },
+      ],
+      ["another session", { type: "session-switched", session: "other" }],
+    ];
+    for (const [what, event] of moved)
+      expect(limitStop(fold(...stopped, event)), what).toBeUndefined();
+  });
+
+  it("is what DevHub will do about it, replaced whole and its own", () => {
+    const shown = applyEvent(fold(...stopped), {
+      type: "limit-resume",
+      resume: { kind: "scheduled", at: 5 },
+    });
+    expect(shown.limitResume).toEqual({ kind: "scheduled", at: 5 });
+    expect(limitStop(shown)).toEqual(limitStop(fold(...stopped)));
+    expect(
+      applyEvent(shown, { type: "limit-resume", resume: undefined })
+        .limitResume,
+    ).toBeUndefined();
+  });
+
+  it("resets when the used-up window does, the latest of several", () => {
+    expect(
+      usedUpReset([
+        { window: "5-hour", usedPercent: 100, resetsAt: 10 },
+        { window: "7-day", usedPercent: 100, resetsAt: 30 },
+        { window: "other", usedPercent: 40, resetsAt: 50 },
+      ]),
+    ).toBe(30);
+    expect(
+      usedUpReset([{ window: "5-hour", usedPercent: 99, resetsAt: 10 }]),
+    ).toBeUndefined();
+    expect(usedUpReset(undefined)).toBeUndefined();
   });
 });
 

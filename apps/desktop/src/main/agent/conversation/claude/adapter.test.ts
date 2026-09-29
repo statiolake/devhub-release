@@ -354,6 +354,14 @@ describe("the handshake", () => {
 				argumentHint: undefined,
 				route: "restart",
 			},
+			{
+				trigger: "/",
+				name: "mcp",
+				description:
+					"MCP servers: how each stands, reconnect, enable or disable, sign in",
+				argumentHint: undefined,
+				route: "mcp",
+			},
 		]);
 	});
 });
@@ -479,6 +487,14 @@ describe("the permission fixture", () => {
 					"Restart the session: start the CLI again, reconnecting its MCP servers",
 				argumentHint: undefined,
 				route: "restart",
+			},
+			{
+				trigger: "/",
+				name: "mcp",
+				description:
+					"MCP servers: how each stands, reconnect, enable or disable, sign in",
+				argumentHint: undefined,
+				route: "mcp",
 			},
 		]);
 		// This handshake names no `resolvedModel`, so no choice is known to be
@@ -764,7 +780,7 @@ describe("user messages", () => {
 		});
 	});
 
-	it("appear when the CLI takes them, and the turn starts then", () => {
+	it("appear when the CLI takes them, in a turn under way from the moment one is written", () => {
 		const adapter = new ClaudeAdapter("boot");
 		adapter.received(init());
 		perform(adapter, {
@@ -774,7 +790,10 @@ describe("user messages", () => {
 			origin: "person",
 		});
 		expect(adapter.transcript.entries).toEqual([]);
-		expect(adapter.transcript.state).toEqual({ phase: "ready", turn: "none" });
+		expect(adapter.transcript.state).toEqual({
+			phase: "ready",
+			turn: "running",
+		});
 		adapter.received(echo("hello", "u1"));
 		expect(entry(adapter, "user:u1")).toMatchObject({
 			text: "hello",
@@ -1353,7 +1372,7 @@ describe("the end of a turn", () => {
 });
 
 describe("a CLI that cannot work", () => {
-	it("is not signed in when the API refuses it as unauthenticated: the conversation stops, saying how to sign in", () => {
+	it("is not signed in when the API refuses it as unauthenticated: the conversation stops, saying what claude said and how to sign in", () => {
 		const adapter = inTurn();
 		adapter.received(
 			assistantLine(
@@ -1368,7 +1387,7 @@ describe("a CLI that cannot work", () => {
 			failure: {
 				code: "not_signed_in",
 				detail:
-					"claude is not signed in. Open a terminal Agent from this profile and run /login there.",
+					"claude said: “Invalid API key · Please run /login”. Sign in with `claude auth login` (or `/login` in claude) in a terminal on this Agent's machine, then try again.",
 			},
 		});
 		// The turn still ends, and the conversation stays broken past it.
@@ -1382,6 +1401,48 @@ describe("a CLI that cannot work", () => {
 				{ kind: "text", markdown: "Invalid API key · Please run /login" },
 			],
 		});
+	});
+
+	it("goes on after a restart once signed out: the new CLI's start lifts the stop and is greeted afresh", () => {
+		const adapter = inTurn();
+		adapter.received(
+			assistantLine(
+				"m",
+				[{ type: "text", text: "OAuth token has expired" }],
+				null,
+				{ error: "authentication_failed" },
+			),
+		);
+		adapter.received(
+			result({ is_error: true, result: "OAuth token has expired" }),
+		);
+		expect(adapter.transcript.state.phase).toBe("broken");
+		expect(adapter.restart()).toEqual({
+			kind: "restart",
+			session: ["--resume", SESSION],
+			mark: [RESTART_MARK],
+		});
+		const step = adapter.received(RESTART_MARK);
+		expect(adapter.transcript.state).toEqual({
+			phase: "ready",
+			turn: "rewinding",
+		});
+		expect(step.replies.map((line) => JSON.parse(line))).toMatchObject([
+			{ type: "control_request", request: { subtype: "initialize" } },
+		]);
+		for (const line of step.replies) adapter.sent(line);
+		const initialize = JSON.parse(step.replies[0]!) as { request_id: string };
+		adapter.received(
+			json({
+				type: "control_response",
+				response: {
+					subtype: "success",
+					request_id: initialize.request_id,
+					response: { commands: [], models: [] },
+				},
+			}),
+		);
+		expect(adapter.transcript.state).toEqual({ phase: "ready", turn: "none" });
 	});
 
 	it("refused the conversation when it refuses the handshake", () => {
@@ -1920,17 +1981,6 @@ describe("a line DevHub cannot read", () => {
 		).toThrow(/expected a message_start before it/);
 	});
 
-	it("includes a subagent message whose parent call nobody made", () => {
-		const adapter = inTurn();
-		expect(() =>
-			adapter.received(
-				assistantLine("m", [{ type: "text", text: "hi" }], "toolu_ghost"),
-			),
-		).toThrow(
-			/assistant.parent_tool_use_id: expected a tool call that was made/,
-		);
-	});
-
 	it("includes a line in in.log that DevHub would never have written", () => {
 		const adapter = inTurn();
 		expect(() => adapter.sent(json({ type: "assistant" }))).toThrow(
@@ -2417,6 +2467,139 @@ describe("a usage limit", () => {
 				origin: "person",
 			}),
 		).toHaveLength(1);
+	});
+});
+
+describe("a turn a usage limit stopped", () => {
+	const RESETS = 1_800_000_000;
+	const rejected = (fields: Record<string, unknown> = {}) =>
+		json({
+			type: "rate_limit_event",
+			rate_limit_info: {
+				status: "rejected",
+				resetsAt: RESETS,
+				rateLimitType: "five_hour",
+				...fields,
+			},
+			session_id: SESSION,
+		});
+	const limitAnswer = assistantLine(
+		"m",
+		[{ type: "text", text: "You've hit your limit · resets 3am" }],
+		null,
+		{ error: "rate_limit" },
+	);
+	const lastEnd = (adapter: ClaudeAdapter) =>
+		adapter.transcript.entries.findLast((each) => each.kind === "turn-end");
+
+	it("ends with the limit and the reset of the window that stopped it", () => {
+		const adapter = inTurn();
+		adapter.received(rejected());
+		adapter.received(limitAnswer);
+		adapter.received(
+			result({ is_error: true, result: "You've hit your limit" }),
+		);
+		expect(lastEnd(adapter)).toMatchObject({
+			outcome: "failed",
+			limit: { resetsAt: RESETS * 1000 },
+		});
+	});
+
+	it("is a limit on the model's limit answer alone, its reset from a used-up window", () => {
+		const adapter = inTurn();
+		adapter.received(
+			json({
+				type: "rate_limit_event",
+				rate_limit_info: {
+					status: "allowed_warning",
+					unifiedWindows: {
+						five_hour: { utilization: 1, resetsAt: RESETS },
+						seven_day: { utilization: 0.4, resetsAt: RESETS + 99 },
+					},
+				},
+				session_id: SESSION,
+			}),
+		);
+		adapter.received(limitAnswer);
+		adapter.received(
+			result({ is_error: true, result: "You've hit your limit" }),
+		);
+		expect(
+			lastEnd(adapter)?.kind === "turn-end" && lastEnd(adapter)?.limit,
+		).toEqual({ resetsAt: RESETS * 1000 });
+	});
+
+	it("learns its reset from a refusal the CLI reports after the turn ended", () => {
+		const adapter = inTurn();
+		adapter.received(limitAnswer);
+		adapter.received(
+			result({ is_error: true, result: "You've hit your limit" }),
+		);
+		expect(lastEnd(adapter)).toMatchObject({ limit: { resetsAt: undefined } });
+		adapter.received(rejected());
+		expect(lastEnd(adapter)).toMatchObject({
+			limit: { resetsAt: RESETS * 1000 },
+		});
+	});
+
+	it("is not a turn that failed otherwise, nor one the person stopped", () => {
+		const failed = inTurn();
+		failed.received(result({ is_error: true, result: "Something broke" }));
+		expect(lastEnd(failed)).toMatchObject({ limit: undefined });
+
+		const stopped = inTurn();
+		stopped.received(rejected());
+		perform(stopped, { kind: "interrupt" });
+		stopped.received(result({ is_error: true, result: "interrupted" }));
+		expect(lastEnd(stopped)).toMatchObject({
+			outcome: "interrupted",
+			limit: undefined,
+		});
+	});
+
+	it("is not carried into the next turn", () => {
+		const adapter = inTurn();
+		adapter.received(rejected());
+		adapter.received(result());
+		perform(adapter, {
+			kind: "send",
+			text: "more",
+			images: [],
+			origin: "person",
+		});
+		adapter.received(echo("more", "u-more"));
+		adapter.received(result({ is_error: true, result: "Something broke" }));
+		expect(lastEnd(adapter)).toMatchObject({ limit: undefined });
+	});
+
+	it("is gone on with by a message sent for the person, which says so, live and replayed", () => {
+		const adapter = inTurn();
+		adapter.received(rejected());
+		adapter.received(limitAnswer);
+		adapter.received(
+			result({ is_error: true, result: "You've hit your limit" }),
+		);
+		const written = perform(adapter, {
+			kind: "send",
+			text: "続けて",
+			images: [],
+			origin: "after-limit",
+		});
+		expect(adapter.transcript.sending).toMatchObject([
+			{ text: "続けて", origin: "after-limit" },
+		]);
+		const replayed = new ClaudeAdapter("replay");
+		replayed.received(init());
+		for (const line of written) replayed.sent(line);
+		expect(replayed.transcript.sending).toMatchObject([
+			{ text: "続けて", origin: "after-limit" },
+		]);
+		adapter.received(echo("続けて", "u-resume"));
+		expect(adapter.transcript.entries.at(-1)).toMatchObject({
+			kind: "user",
+			text: "続けて",
+			origin: "after-limit",
+		});
 	});
 });
 
@@ -3699,6 +3882,328 @@ describe("a slash command and its output", () => {
 				failed: true,
 			},
 		]);
+	});
+});
+
+describe("the turn a message starts, ended by the CLI's result", () => {
+	function status(fields: Record<string, unknown>): string {
+		return json({
+			type: "system",
+			subtype: "status",
+			session_id: SESSION,
+			...fields,
+		});
+	}
+
+	function boundary(metadata: Record<string, unknown>): string {
+		return json({
+			type: "system",
+			subtype: "compact_boundary",
+			session_id: SESSION,
+			compact_metadata: metadata,
+		});
+	}
+
+	function localResult(command: string, text = ""): string {
+		return result({
+			num_turns: 0,
+			result: text,
+			total_cost_usd: 0,
+			local_command: command,
+		});
+	}
+
+	function send(adapter: ClaudeAdapter, text: string): void {
+		perform(adapter, { kind: "send", text, images: [], origin: "person" });
+	}
+
+	/** Each line received, with the Agent's status after it. */
+	function statuses(
+		adapter: ClaudeAdapter,
+		lines: readonly string[],
+	): string[] {
+		return lines.map((line) => {
+			adapter.received(line);
+			return conversationStatus(adapter.transcript);
+		});
+	}
+
+	function outline(adapter: ClaudeAdapter): string[] {
+		return adapter.transcript.entries.map((each) => {
+			switch (each.kind) {
+				case "command":
+					return `command: ${each.line}${each.output === undefined ? "" : ` -> ${each.output}`}${each.failed ? " (failed)" : ""}`;
+				case "user":
+					return `user(${each.origin}): ${each.text}`;
+				case "compaction":
+					return `compaction: ${each.trigger} ${each.preTokens} -> ${each.postTokens}`;
+				case "turn-end":
+					return `turn-end ${each.outcome}`;
+				case "notice":
+					return `notice(${each.level}): ${each.text}`;
+				default:
+					return each.kind;
+			}
+		});
+	}
+
+	function ready(): ClaudeAdapter {
+		const adapter = new ClaudeAdapter("boot");
+		adapter.received(init());
+		return adapter;
+	}
+
+	it("is working from the write of /compact, shows the compaction while it runs, and is idle at the result, with no echo", () => {
+		const adapter = ready();
+		send(adapter, "/compact");
+		expect(conversationStatus(adapter.transcript)).toBe("working");
+		expect(adapter.transcript.compacting).toBe(false);
+		adapter.received(init());
+		adapter.received(status({ status: "compacting" }));
+		expect(adapter.transcript.compacting).toBe(true);
+		expect(conversationStatus(adapter.transcript)).toBe("working");
+		adapter.received(
+			boundary({ trigger: "manual", pre_tokens: 90000, post_tokens: 12000 }),
+		);
+		expect(adapter.transcript.compacting).toBe(false);
+		expect(
+			statuses(adapter, [
+				status({ status: null, compact_result: "success" }),
+				localResult("compact"),
+			]),
+		).toEqual(["working", "idle"]);
+		expect(adapter.transcript.sending).toEqual([]);
+		expect(outline(adapter)).toEqual([
+			"compaction: manual 90000 -> 12000",
+			"command: /compact",
+			"turn-end completed",
+		]);
+	});
+
+	it("takes an echoed /compact as the command, and is idle at the result that follows the boundary", () => {
+		const adapter = ready();
+		send(adapter, "/compact keep the plan");
+		adapter.received(
+			echo(
+				"<command-name>/compact</command-name>\n<command-message>compact</command-message>\n<command-args>keep the plan</command-args>",
+				"u-compact",
+			),
+		);
+		expect(adapter.transcript.sending).toEqual([]);
+		expect(
+			statuses(adapter, [
+				status({ status: "compacting" }),
+				boundary({ trigger: "manual", pre_tokens: 5000 }),
+				localResult("compact"),
+			]),
+		).toEqual(["working", "working", "idle"]);
+		expect(outline(adapter)).toEqual([
+			"command: /compact keep the plan",
+			"compaction: manual 5000 -> undefined",
+			"turn-end completed",
+		]);
+	});
+
+	it("says a compaction that failed, and the indicator ends with it", () => {
+		const adapter = ready();
+		send(adapter, "/compact");
+		adapter.received(status({ status: "compacting" }));
+		adapter.received(
+			status({
+				status: null,
+				compact_result: "failed",
+				compact_error: "The summary was too long.",
+			}),
+		);
+		expect(adapter.transcript.compacting).toBe(false);
+		adapter.received(localResult("compact"));
+		expect(conversationStatus(adapter.transcript)).toBe("idle");
+		expect(outline(adapter)).toEqual([
+			"notice(error): Compacting the conversation failed: The summary was too long.",
+			"command: /compact",
+			"turn-end completed",
+		]);
+	});
+
+	it("shows an automatic compaction inside a turn, which the turn's end ends in any case", () => {
+		const adapter = inTurn();
+		adapter.received(status({ status: "compacting" }));
+		expect(adapter.transcript.compacting).toBe(true);
+		adapter.received(result());
+		expect(adapter.transcript.compacting).toBe(false);
+		expect(conversationStatus(adapter.transcript)).toBe("idle");
+	});
+
+	it("is idle after each local command 2.1.284 answers without an echo, drawn in place: /compact with nothing to compact, /cost that runs usage, /clear", () => {
+		const adapter = new ClaudeAdapter("boot");
+		const seen: string[] = [];
+		for (const { side, line } of fixture(
+			"claude-local-command-2.1.284.handwritten.ndjson",
+		)) {
+			if (side === "sent") adapter.sent(line);
+			else adapter.received(line);
+			seen.push(conversationStatus(adapter.transcript));
+		}
+		expect(adapter.transcript.sending).toEqual([]);
+		expect(outline(adapter)).toEqual([
+			"command: /compact -> Error: Nothing to compact yet. (failed)",
+			"turn-end completed",
+			"command: /usage -> Current session: 1% used.",
+			"turn-end completed",
+			"notice(info): Context cleared: the model starts afresh from here.",
+			"command: /clear",
+			"turn-end completed",
+		]);
+		expect(seen).toEqual([
+			"unknown",
+			"idle",
+			"idle",
+			...["working", "working", "working", "idle"],
+			...["working", "working", "working", "idle"],
+			...["working", "working", "working", "idle"],
+		]);
+	});
+
+	it("draws a command the CLI names nowhere as sent, with what the result said when the model was not asked", () => {
+		const adapter = ready();
+		send(adapter, "/context");
+		adapter.received(init());
+		adapter.received(localResult("context", "12k of 200k tokens."));
+		expect(conversationStatus(adapter.transcript)).toBe("idle");
+		expect(outline(adapter)).toEqual([
+			"command: /context -> 12k of 200k tokens.",
+			"turn-end completed",
+		]);
+	});
+
+	it("is idle after an unknown command the CLI hands to the model, echoed or not", () => {
+		const echoed = ready();
+		send(echoed, "/nope");
+		expect(
+			statuses(echoed, [
+				init(),
+				echo("/nope", "u-nope"),
+				assistantLine("msg_n", [{ type: "text", text: "No such command." }]),
+				result({ num_turns: 1, result: "No such command." }),
+			]),
+		).toEqual(["working", "working", "working", "idle"]);
+		expect(outline(echoed)).toEqual([
+			"user(person): /nope",
+			"assistant",
+			"turn-end completed",
+		]);
+
+		const silent = ready();
+		send(silent, "/nope");
+		expect(
+			statuses(silent, [
+				init(),
+				assistantLine("msg_n", [{ type: "text", text: "No such command." }]),
+				result({ num_turns: 1, result: "No such command." }),
+			]),
+		).toEqual(["working", "working", "idle"]);
+		expect(outline(silent)).toEqual([
+			"assistant",
+			"command: /nope",
+			"turn-end completed",
+		]);
+	});
+
+	it("is idle after a prompt the model answered, and after one the CLI answered without echoing it", () => {
+		const adapter = ready();
+		send(adapter, "hello");
+		expect(
+			statuses(adapter, [
+				echo("hello", "u-hello"),
+				assistantLine("msg_h", [{ type: "text", text: "Hi." }]),
+				result(),
+			]),
+		).toEqual(["working", "working", "idle"]);
+		send(adapter, "and again");
+		expect(
+			statuses(adapter, [result({ is_error: true, subtype: "error" })]),
+		).toEqual(["error"]);
+		expect(adapter.transcript.sending).toEqual([]);
+		expect(outline(adapter)).toEqual([
+			"user(person): hello",
+			"assistant",
+			"turn-end completed",
+			"user(person): and again",
+			"turn-end failed",
+		]);
+	});
+
+	it("answers two sends in a row in order when only the second is echoed: working until the second's result", () => {
+		const adapter = ready();
+		send(adapter, "/compact");
+		send(adapter, "then this");
+		expect(adapter.transcript.sending.map((each) => each.text)).toEqual([
+			"/compact",
+			"then this",
+		]);
+		expect(
+			statuses(adapter, [
+				status({ status: "compacting" }),
+				boundary({ trigger: "manual", pre_tokens: 3000 }),
+				localResult("compact"),
+			]),
+		).toEqual(["working", "working", "working"]);
+		expect(adapter.transcript.sending.map((each) => each.text)).toEqual([
+			"then this",
+		]);
+		expect(
+			statuses(adapter, [
+				echo("then this", "u-then"),
+				assistantLine("msg_t", [{ type: "text", text: "Done." }]),
+				result(),
+			]),
+		).toEqual(["working", "working", "idle"]);
+		expect(outline(adapter)).toEqual([
+			"compaction: manual 3000 -> undefined",
+			"command: /compact",
+			"turn-end completed",
+			"user(person): then this",
+			"assistant",
+			"turn-end completed",
+		]);
+	});
+
+	it("answers every message up to the last one a turn took in, when the second is echoed into the turn of the first", () => {
+		const adapter = ready();
+		send(adapter, "/compact");
+		send(adapter, "meanwhile");
+		expect(
+			statuses(adapter, [echo("meanwhile", "u-mean"), localResult("compact")]),
+		).toEqual(["working", "idle"]);
+		expect(adapter.transcript.sending).toEqual([]);
+		expect(outline(adapter)).toEqual([
+			"user(person): meanwhile",
+			"command: /compact",
+			"turn-end completed",
+		]);
+	});
+
+	it("replays the same way from the journal", () => {
+		const live = ready();
+		const written: string[] = [];
+		const received = [
+			status({ status: "compacting" }),
+			boundary({ trigger: "manual", pre_tokens: 1000 }),
+			localResult("compact"),
+		];
+		written.push(
+			...perform(live, {
+				kind: "send",
+				text: "/compact",
+				images: [],
+				origin: "person",
+			}),
+		);
+		for (const line of received) live.received(line);
+		const replayed = ready();
+		for (const line of written) replayed.sent(line);
+		for (const line of received) replayed.received(line);
+		expect(replayed.transcript).toEqual(live.transcript);
 	});
 });
 
@@ -5071,7 +5576,7 @@ describe("a subagent woken again by SendMessage", () => {
 	});
 });
 
-describe("the MCP servers and plugins that are not working", () => {
+describe("the MCP servers", () => {
 	const SLACK = "plugin:slack:slack";
 
 	/** The handshake answered; returns what the answer had DevHub write. */
@@ -5102,11 +5607,30 @@ describe("the MCP servers and plugins that are not working", () => {
 		});
 	}
 
-	function extensionNotices(adapter: ClaudeAdapter): readonly NoticeEntry[] {
-		return adapter.transcript.entries.filter(
-			(each): each is NoticeEntry =>
-				each.kind === "notice" && each.id === "notice:extensions",
-		);
+	function refused(requestId: string, error: string): string {
+		return json({
+			type: "control_response",
+			response: { subtype: "error", request_id: requestId, error },
+		});
+	}
+
+	/** The person's MCP request, written; the control request it was. */
+	function request(
+		adapter: ClaudeAdapter,
+		mcp: Extract<ConversationCommand, { kind: "mcp" }>["request"],
+	): { readonly request_id: string; readonly request: unknown } {
+		const lines = adapter.encode({ kind: "mcp", request: mcp });
+		expect(lines).toHaveLength(1);
+		adapter.sent(lines[0]!);
+		return JSON.parse(lines[0]!);
+	}
+
+	/** Up, with the status request answered with `servers`. */
+	function reporting(servers: readonly unknown[]): ClaudeAdapter {
+		const adapter = new ClaudeAdapter("boot");
+		handshake(adapter);
+		adapter.received(status("boot:2", servers));
+		return adapter;
 	}
 
 	it("asks how they stand as soon as the CLI is up, before anything is said", () => {
@@ -5118,52 +5642,72 @@ describe("the MCP servers and plugins that are not working", () => {
 				request: { subtype: "mcp_status" },
 			},
 		]);
+		expect(adapter.transcript.mcp.servers).toBeUndefined();
 	});
 
-	it("says nothing while every server is connected, or disabled by choice", () => {
-		const adapter = new ClaudeAdapter("boot");
-		handshake(adapter);
-		adapter.received(
-			status("boot:2", [
-				{ name: "playwright", status: "connected" },
-				{ name: "off", status: "disabled" },
-			]),
-		);
-		adapter.received(
-			init({ mcp_servers: [{ name: SLACK, status: "connected" }] }),
-		);
-		expect(extensionNotices(adapter)).toEqual([]);
-	});
-
-	it("is one quiet line at the top, naming a server that needs sign-in and how to sign in", () => {
-		const adapter = new ClaudeAdapter("boot");
-		handshake(adapter);
-		adapter.received(
-			status("boot:2", [
-				{ name: "playwright", status: "connected" },
-				{ name: SLACK, status: "needs-auth" },
-			]),
-		);
-		expect(adapter.transcript.entries).toEqual([
+	it("reads each server's status, source and failure into the panel's state, with what can be done about it", () => {
+		const adapter = reporting([
+			{ name: "playwright", status: "connected", scope: "user" },
+			{ name: SLACK, status: "needs-auth", scope: "plugin" },
+			{ name: "db", status: "failed", error: "HTTP 503", scope: "project" },
+			{ name: "slow", status: "pending", scope: "local" },
+			{ name: "off", status: "disabled", scope: "user" },
+			{ name: "odd", status: "sleeping" },
+		]);
+		expect(adapter.transcript.mcp.servers).toEqual([
 			{
-				kind: "notice",
-				id: "notice:extensions",
-				parent: null,
-				level: "info",
-				text: `MCP ${SLACK}: needs sign-in — run \`claude mcp login ${SLACK}\` in a terminal`,
-				raw: undefined,
+				name: "playwright",
+				status: "connected",
+				said: "connected",
+				error: undefined,
+				source: "user",
+				actions: ["reconnect", "disable"],
+			},
+			{
+				name: SLACK,
+				status: "needs-sign-in",
+				said: "needs-auth",
+				error: undefined,
+				source: "plugin",
+				actions: ["sign-in", "reconnect", "disable"],
+			},
+			{
+				name: "db",
+				status: "failed",
+				said: "failed",
+				error: "HTTP 503",
+				source: "project",
+				actions: ["reconnect", "disable"],
+			},
+			{
+				name: "slow",
+				status: "connecting",
+				said: "pending",
+				error: undefined,
+				source: "local",
+				actions: ["disable"],
+			},
+			{
+				name: "off",
+				status: "disabled",
+				said: "disabled",
+				error: undefined,
+				source: "user",
+				actions: ["enable"],
+			},
+			{
+				name: "odd",
+				status: "unknown",
+				said: "sleeping",
+				error: undefined,
+				source: undefined,
+				actions: ["reconnect", "disable"],
 			},
 		]);
 	});
 
-	it("keeps the one line up to date in place: each turn's init, then the status asked after the turn", () => {
-		const adapter = new ClaudeAdapter("boot");
-		handshake(adapter);
-		adapter.received(status("boot:2", [{ name: SLACK, status: "pending" }]));
-		expect(extensionNotices(adapter).map((each) => each.text)).toEqual([
-			`MCP ${SLACK}: still connecting`,
-		]);
-
+	it("says nothing about them in the conversation: they are the panel's", () => {
+		const adapter = reporting([{ name: SLACK, status: "needs-auth" }]);
 		adapter.received(
 			init({
 				mcp_servers: [{ name: SLACK, status: "failed", error: "HTTP 503" }],
@@ -5172,6 +5716,29 @@ describe("the MCP servers and plugins that are not working", () => {
 				],
 			}),
 		);
+		expect(adapter.transcript.entries).toEqual([]);
+		expect(adapter.transcript.mcp.pluginErrors).toEqual([
+			{ plugin: "broken", message: "needs x@2" },
+		]);
+	});
+
+	it("keeps them up to date: each turn's init, which keeps where each is configured, then the status asked after the turn", () => {
+		const adapter = reporting([
+			{ name: SLACK, status: "pending", scope: "plugin" },
+		]);
+		adapter.received(
+			init({
+				mcp_servers: [{ name: SLACK, status: "failed", error: "HTTP 503" }],
+			}),
+		);
+		expect(adapter.transcript.mcp.servers).toEqual([
+			expect.objectContaining({
+				name: SLACK,
+				status: "failed",
+				error: "HTTP 503",
+				source: "plugin",
+			}),
+		]);
 		perform(adapter, {
 			kind: "send",
 			text: "hi",
@@ -5179,11 +5746,6 @@ describe("the MCP servers and plugins that are not working", () => {
 			origin: "person",
 		});
 		adapter.received(echo("hi", "u1"));
-		expect(extensionNotices(adapter).map((each) => each.text)).toEqual([
-			`MCP ${SLACK}: failed: HTTP 503 · plugin broken did not load: needs x@2`,
-		]);
-		expect(adapter.transcript.entries[0]!.id).toBe("notice:extensions");
-
 		const ended = adapter.received(result());
 		const asked = ended.replies.map((line) => JSON.parse(line));
 		expect(asked).toEqual([
@@ -5195,45 +5757,108 @@ describe("the MCP servers and plugins that are not working", () => {
 		]);
 		for (const line of ended.replies) adapter.sent(line);
 		adapter.received(
-			status(asked[0].request_id, [{ name: SLACK, status: "connected" }]),
+			status(asked[0].request_id, [
+				{ name: SLACK, status: "connected", scope: "plugin" },
+			]),
 		);
-		expect(extensionNotices(adapter).map((each) => each.text)).toEqual([
-			"plugin broken did not load: needs x@2",
-		]);
+		expect(adapter.transcript.mcp.servers?.[0]?.status).toBe("connected");
 	});
 
-	it("says all is working once it is, rather than going silent", () => {
-		const adapter = new ClaudeAdapter("boot");
-		handshake(adapter);
-		adapter.received(status("boot:2", [{ name: SLACK, status: "pending" }]));
-		adapter.received(
-			init({ mcp_servers: [{ name: SLACK, status: "connected" }] }),
-		);
-		expect(extensionNotices(adapter).map((each) => each.text)).toEqual([
-			"MCP servers and plugins: all working now",
-		]);
+	it("asks again when the panel asks (refresh)", () => {
+		const adapter = reporting([]);
+		expect(request(adapter, { action: "refresh" }).request).toEqual({
+			subtype: "mcp_status",
+		});
 	});
 
-	it("shows a refused status request as the error it is", () => {
-		const adapter = new ClaudeAdapter("boot");
-		handshake(adapter);
-		adapter.received(
+	it("reconnects a server with the documented mcp_reconnect, working until it is answered, and asks how they stand after", () => {
+		const adapter = reporting([{ name: "db", status: "failed" }]);
+		const sent = request(adapter, { action: "reconnect", server: "db" });
+		expect(sent.request).toEqual({
+			subtype: "mcp_reconnect",
+			serverName: "db",
+		});
+		expect(adapter.transcript.mcp.working).toEqual([
+			{ server: "db", action: "reconnect" },
+		]);
+		const answered = adapter.received(
 			json({
 				type: "control_response",
 				response: {
-					subtype: "error",
-					request_id: "boot:2",
-					error: "unknown subtype",
+					subtype: "success",
+					request_id: sent.request_id,
+					response: {},
 				},
 			}),
 		);
-		expect(adapter.transcript.entries).toContainEqual(
-			expect.objectContaining({
-				kind: "notice",
-				level: "error",
-				text: "mcp_status was refused: unknown subtype",
+		expect(adapter.transcript.mcp.working).toEqual([]);
+		expect(answered.replies.map((line) => JSON.parse(line))).toEqual([
+			expect.objectContaining({ request: { subtype: "mcp_status" } }),
+		]);
+	});
+
+	it("enables and disables a server with the documented mcp_toggle", () => {
+		const adapter = reporting([
+			{ name: "on", status: "connected" },
+			{ name: "off", status: "disabled" },
+		]);
+		expect(
+			request(adapter, { action: "disable", server: "on" }).request,
+		).toEqual({
+			subtype: "mcp_toggle",
+			serverName: "on",
+			enabled: false,
+		});
+		expect(
+			request(adapter, { action: "enable", server: "off" }).request,
+		).toEqual({
+			subtype: "mcp_toggle",
+			serverName: "off",
+			enabled: true,
+		});
+		expect(adapter.transcript.mcp.working).toEqual([
+			{ server: "on", action: "disable" },
+			{ server: "off", action: "enable" },
+		]);
+	});
+
+	it("refuses an action it does not offer for that server now", () => {
+		const adapter = reporting([{ name: "off", status: "disabled" }]);
+		expect(() =>
+			adapter.encode({
+				kind: "mcp",
+				request: { action: "reconnect", server: "off" },
 			}),
+		).toThrow("reconnect is not offered for the MCP server off now");
+		expect(() =>
+			adapter.encode({
+				kind: "mcp",
+				request: { action: "disable", server: "nowhere" },
+			}),
+		).toThrow("disable is not offered for the MCP server nowhere now");
+	});
+
+	it("says a refused request in the panel until the person makes the next one", () => {
+		const adapter = reporting([{ name: "db", status: "failed" }]);
+		const first = request(adapter, { action: "reconnect", server: "db" });
+		adapter.received(refused(first.request_id, "Server not found: db"));
+		expect(adapter.transcript.mcp.failure).toBe(
+			"Reconnecting db failed: Server not found: db",
 		);
+		expect(adapter.transcript.mcp.working).toEqual([]);
+		expect(adapter.transcript.entries).toEqual([]);
+		request(adapter, { action: "reconnect", server: "db" });
+		expect(adapter.transcript.mcp.failure).toBeUndefined();
+	});
+
+	it("says a refused status request in the panel", () => {
+		const adapter = new ClaudeAdapter("boot");
+		handshake(adapter);
+		adapter.received(refused("boot:2", "unknown subtype"));
+		expect(adapter.transcript.mcp.failure).toBe(
+			"Listing the MCP servers failed: unknown subtype",
+		);
+		expect(adapter.transcript.entries).toEqual([]);
 	});
 
 	it("refuses a server reported without its status", () => {
@@ -5242,5 +5867,126 @@ describe("the MCP servers and plugins that are not working", () => {
 		expect(() => adapter.received(status("boot:2", [{ name: SLACK }]))).toThrow(
 			ProtocolMismatch,
 		);
+	});
+});
+
+describe("a subagent whose Agent call this transcript never drew", () => {
+	function task(subtype: string, fields: Record<string, unknown>): string {
+		return json({ type: "system", subtype, session_id: SESSION, ...fields });
+	}
+
+	/**
+	 * The shape seen: the Agent call that started "agent-old" is not in what
+	 * DevHub read (it came before the history drawn, or a rewind cut it), and
+	 * SendMessage wakes the subagent, whose messages name that call.
+	 */
+	function lines(): string[] {
+		return [
+			assistantLine("m1", [
+				toolUse("toolu_send", "SendMessage", {
+					to: "agent-old",
+					message: "one more thing",
+				}),
+			]),
+			task("task_started", {
+				task_id: "agent-old",
+				tool_use_id: "toolu_send",
+				task_type: "local_agent",
+				description: "Survey",
+			}),
+			toolResult("toolu_send", "Message sent."),
+			stream({ type: "message_start", message: { id: "s1" } }, "toolu_earlier"),
+			stream(
+				{
+					type: "content_block_start",
+					index: 0,
+					content_block: { type: "text", text: "" },
+				},
+				"toolu_earlier",
+			),
+			stream(
+				{
+					type: "content_block_delta",
+					index: 0,
+					delta: { type: "text_delta", text: "Looking again." },
+				},
+				"toolu_earlier",
+			),
+			assistantLine(
+				"s1",
+				[
+					{ type: "text", text: "Looking again." },
+					toolUse("toolu_sub_bash", "Bash", { command: "ls" }),
+				],
+				"toolu_earlier",
+			),
+			json({
+				type: "user",
+				message: {
+					role: "user",
+					content: [
+						{
+							type: "tool_result",
+							tool_use_id: "toolu_sub_bash",
+							content: "a.txt",
+							is_error: false,
+						},
+					],
+				},
+				parent_tool_use_id: "toolu_earlier",
+				session_id: SESSION,
+			}),
+			assistantLine(
+				"s2",
+				[{ type: "text", text: "Found it." }],
+				"toolu_earlier",
+			),
+			task("task_notification", {
+				task_id: "agent-old",
+				tool_use_id: "toolu_send",
+				status: "completed",
+				summary: "Found it.",
+			}),
+			result(),
+		];
+	}
+
+	function played(): ClaudeAdapter {
+		const adapter = inTurn();
+		for (const line of lines()) adapter.received(line);
+		return adapter;
+	}
+
+	it("draws that call where its subagent is first heard of, and the subagent's messages under it", () => {
+		const adapter = played();
+		const earlier = entry(adapter, "tool:toolu_earlier") as ToolEntry;
+		expect(earlier).toMatchObject({
+			parent: null,
+			tool: "Agent",
+			title: "Agent: A subagent started earlier in this session",
+			status: "succeeded",
+			spawns: {
+				label: "A subagent started earlier in this session",
+				state: "unknown",
+			},
+		});
+		expect(
+			childrenOf(adapter.transcript, entryId("tool:toolu_earlier")).map(
+				(each) => each.id,
+			),
+		).toEqual(["assistant:s1:0", "tool:toolu_sub_bash", "assistant:s2:0"]);
+		expect(entry(adapter, "tool:toolu_sub_bash")).toMatchObject({
+			status: "succeeded",
+		});
+		expect(childrenOf(adapter.transcript, null).map((each) => each.id)).toEqual(
+			["user:u-go", "tool:toolu_send", "tool:toolu_earlier", "turn:1"],
+		);
+		expect(conversationStatus(adapter.transcript)).not.toBe("broken");
+	});
+
+	it("reads the same in a replay", () => {
+		const live = played();
+		const replayed = played();
+		expect(replayed.transcript).toEqual(live.transcript);
 	});
 });

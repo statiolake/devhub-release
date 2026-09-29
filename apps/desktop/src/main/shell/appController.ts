@@ -63,6 +63,8 @@ import {
 	type LayoutPreviewWire,
 	type AssignmentBranchWire,
 	type IssueAssignment,
+	type IssueFolderRequest,
+	type IssueFolderWire,
 	type WorkspacePlaceWire,
 	type ModalRequest,
 	type RepositoryStatusWire,
@@ -92,13 +94,14 @@ import {
 	sessionsLeftRunningDetail,
 	withCloseDeadline,
 } from "./cleanupDeadline.js";
-import { canonicalise } from "../cli/canonical.js";
+import { canonicalise, type ResolvedPath } from "../cli/canonical.js";
+import { resolvePathCandidates } from "../agent/conversation/pathLinks.js";
 import {
 	installExtensions,
 	listExtensions,
 	uninstallExtensions,
 } from "../cli/extensionCommands.js";
-import { openFileInWorkbench } from "../cli/openFiles.js";
+import { openFileInWorkbench, type FileSelection } from "../cli/openFiles.js";
 import { WaitSelectionReturns } from "../cli/waitReturn.js";
 import type {
 	ControlOpenRequest,
@@ -108,7 +111,9 @@ import type {
 } from "../cli/protocol.js";
 import { workspaceRootFor } from "../cli/resolve.js";
 import {
+	routeAgentOpen,
 	routeOpen,
+	type OpenDestination,
 	type OpenReason,
 	type RoutableWorkspace,
 } from "../cli/route.js";
@@ -133,6 +138,7 @@ import {
 	workspaceId as parseWorkspaceId,
 	workspaceLocation,
 	sessionId,
+	type AgentId,
 	type AgentProfileKind,
 	type AgentReconciliation,
 	type CloseStep,
@@ -288,7 +294,17 @@ import { OperationDeadline } from "../terminal/command.js";
 import { wireAgents, type AgentWiring } from "./agentWiring.js";
 import { registerConversationIpc } from "./conversationIpc.js";
 import { AgentDrafts } from "../agent/conversation/drafts.js";
-import { UsageLimits, usageLimitsListener } from "./usageLimits.js";
+import { AgentRecords } from "../agent/conversation/agentRecords.js";
+import {
+	LIMIT_RESUME_RECORDS,
+	type LimitResumeRecord,
+} from "../agent/conversation/limitResume.js";
+import {
+	UsageLimits,
+	usageLimitsListener,
+	usageReadingListener,
+} from "./usageLimits.js";
+import { spawnLineProcess, startUsageReaders } from "./usageReaders.js";
 import { agentHostFiles } from "../agent/conversation/hostCommand.js";
 import { AgentReconcilers, type ReconcileHost } from "./agentReconciler.js";
 import {
@@ -396,6 +412,7 @@ import type { ConfiguredAgentAction } from "../../model/config.js";
 import { DEFAULT_SCRATCH_DAILY } from "../../model/scratchDay.js";
 import { SettingsRefusal } from "./settingsRefusal.js";
 import { type ScratchDay, ScratchFollower, scratchDay } from "./scratchDay.js";
+import { terminalColors } from "./terminalColors.js";
 import { RepositoryStatusWatcher } from "./repositoryStatus.js";
 import { installMenu, refreshMenu } from "./menu.js";
 import { installKeyboard, setChordLayout } from "./keyboard.js";
@@ -667,6 +684,8 @@ export class AppController {
 	private agentWiring: AgentWiring | undefined;
 	/** Each GUI Agent's unsent draft, beside `state.json`. See `drafts.ts`. */
 	private readonly drafts: AgentDrafts;
+	/** What each GUI Agent decided about the usage limit it stopped at (`limitResume.ts`). */
+	private readonly limitResumes: AgentRecords<LimitResumeRecord>;
 	/** The sweep of DevHub's own stray sessions, and the machines it owes. */
 	private sessionSweeper: SessionSweeper | undefined;
 	private stopHearingReconnections: (() => void) | undefined;
@@ -800,6 +819,17 @@ export class AppController {
 		if (drafts.refused !== undefined) {
 			this.noteStartupFailure(
 				withDetail(errorWireAt("persistence_degraded"), drafts.refused),
+			);
+		}
+		const limitResumes = AgentRecords.load(
+			join(dirname(stateStore.path), "limit-resumes.json"),
+			LIMIT_RESUME_RECORDS,
+			() => this.modelAgentIds(),
+		);
+		this.limitResumes = limitResumes.records;
+		if (limitResumes.refused !== undefined) {
+			this.noteStartupFailure(
+				withDetail(errorWireAt("persistence_degraded"), limitResumes.refused),
 			);
 		}
 		this.registerIpc();
@@ -955,6 +985,14 @@ export class AppController {
 				this.publishError(withDetail(errorWireAt("agent_exited"), message)),
 			clientVersion: electron.app.getVersion(),
 			profileTag: remoteProfileTag(controlSocketPath(userDataPath)),
+			resumeAfterLimit: () => {
+				const { agents } = this.requireConfig();
+				return {
+					enabled: agents.resume_after_limit,
+					message: agents.resume_after_limit_message,
+				};
+			},
+			limitResumes: this.limitResumes,
 		});
 		const agentWiring = this.agentWiring;
 		registerConversationIpc({
@@ -984,9 +1022,18 @@ export class AppController {
 			// sheet as the Sidebar's Restart Session and the chord's.
 			restart: (agentId) => this.requestRestartAgent(agentId),
 			terminalSession: (agentId) => agentWiring.terminalSession(agentId),
+			resolvePaths: (agentId, cwd, paths) =>
+				resolvePathCandidates(
+					runtimeById(this.agentMachine(agentId)),
+					cwd,
+					paths,
+				),
+			openFile: (agentId, path, selection) =>
+				this.openFromConversation(agentId, path, selection),
 			fail: (error) => namedFailure(error),
 		});
-		// The Sidebar's usage-limits readout, from what the GUI Agents report.
+		// The Sidebar's usage-limits readout, from what the GUI Agents report
+		// as well as from the background readers (`startUsageReaders`).
 		this.agentWiring.conversations.registry.onEvent(
 			usageLimitsListener(
 				this.usageLimits,
@@ -1466,7 +1513,7 @@ export class AppController {
 		void this.dispatchFromPage({ type: "stop_agent", agentId }).then(
 			(outcome) => {
 				// An idle Agent is stopped without a question — the model decides
-				// that, from `agentIsIdle` — and then there is no confirmation in
+				// that, from `interruptsNothing` — and then there is no confirmation in
 				// the outcome and nothing to open.
 				this.raiseCloseConfirmation(outcome, agentId);
 			},
@@ -2088,6 +2135,7 @@ export class AppController {
 		this.stopWatchingWake?.();
 		this.scratch.stop();
 		this.repositoryStatus.stop();
+		this.usageReaders?.stop();
 		// Quitting detaches clients and leaves every session — an Agent's as
 		// much as a terminal's. That is the point of putting them on the same
 		// runtime: coming back finds the same work still running.
@@ -2201,7 +2249,21 @@ export class AppController {
 				),
 			},
 			this.appearanceSequence,
+			terminalColors().palette(),
 		);
+	}
+
+	/**
+	 * The VS Code theme's terminal colours moved: every pane learns them the
+	 * way it learns an edited setting.
+	 */
+	terminalColorsChanged(): void {
+		this.publishAppearance();
+	}
+
+	/** The view id of Scratch's workbench, whose theme the panes follow. */
+	scratchEditorViewId(): number | undefined {
+		return this.editorViewId(this.scratchWorkspace().key);
 	}
 
 	agentProfiles(): AgentProfiles {
@@ -2312,6 +2374,7 @@ export class AppController {
 		// A draft lives as long as its Agent: one that has just gone takes its
 		// draft with it. `prune` compares before it writes.
 		this.drafts.prune();
+		this.limitResumes.prune();
 		this.syncEditorViews();
 		// What is on screen follows the selection, wherever the selection
 		// changed — a menu command, a restored session, or the page.
@@ -2484,6 +2547,33 @@ export class AppController {
 
 	/** The Sidebar's usage-limits readout. See `usageLimits.ts`. */
 	private readonly usageLimits = new UsageLimits();
+
+	/** The background readers of each CLI's plan limits, once started. */
+	private usageReaders: { stop(): void } | undefined;
+
+	/**
+	 * Start reading each CLI's plan limits in the background, once the window
+	 * is up: one process per CLI with a profile, the first profile of its kind
+	 * (`usageReaders.ts`). A failure is said once on the root surface. A
+	 * settings file that would not parse has no profiles, and is already said.
+	 */
+	startUsageReaders(): void {
+		const config = this.config;
+		if (!config) return;
+		this.usageReaders = startUsageReaders({
+			profiles: config.agentProfiles,
+			runtime: localRuntime(),
+			searchPath: this.launchEnvironment["PATH"] ?? "",
+			clientVersion: electron.app.getVersion(),
+			spawn: spawnLineProcess,
+			...usageReadingListener(this.usageLimits, (limits) =>
+				this.send(CHANNELS.usageLimitsChanged, limits),
+			),
+			report: (failure) => {
+				this.publishError(errorWire(failure));
+			},
+		});
+	}
 
 	/**
 	 * The branch and Issue projection, and the watcher that keeps it true.
@@ -3435,7 +3525,7 @@ export class AppController {
 			// reason to ask anything, and the close stops it on the way out. The
 			// rule is `agentsInspection`'s, and it is the same one `Cmd+Q X` on a
 			// single Agent reads.
-			agentsInspection((workspace?.agents ?? []).map((agent) => agent.status)),
+			agentsInspection(workspace?.agents ?? []),
 			await this.inspectEditors(workspaceId),
 		);
 		this.accept({
@@ -5372,13 +5462,85 @@ export class AppController {
 		}
 
 		// The rule itself is `routeOpen`, and it is the only thing that decides
-		// this. Everything below is the carrying out of its answer.
+		// this. `openRouted` is the carrying out of its answer.
 		const destination = routeOpen(
 			target.path,
 			machine,
 			this.routableWorkspaces(),
 			request.origin,
 		);
+		return this.openRouted(
+			destination,
+			machine,
+			target,
+			position,
+			waitMarkerPath,
+			before,
+		);
+	}
+
+	/**
+	 * A file link in a GUI Agent's conversation, clicked: the file, on the
+	 * Agent's machine, opened where `routeAgentOpen` says — the Workspace
+	 * that contains it, else beside the Agent in its own — at `selection`.
+	 *
+	 * A file that has gone since the link was drawn is refused rather than
+	 * opened as a new, empty editor the way `devhub <new file>` is: the person
+	 * followed a link to something that was there, and an empty editor would
+	 * say it still is.
+	 */
+	async openFromConversation(
+		agentId: AgentId,
+		path: string,
+		selection: FileSelection | undefined,
+	): Promise<void> {
+		const machine = this.agentMachine(agentId);
+		const workspace = this.coordinator.model.workspaceForAgent(agentId);
+		if (!workspace) throw new Error(`no Agent ${agentId} is open`);
+		const runtime = runtimeById(machine);
+		const target = await canonicalise(runtime, path);
+		if (!target.exists) {
+			throw new Error(`${path} is no longer there${runtime.where}.`);
+		}
+		if (target.isDirectory) {
+			throw new Error(`${target.path} is a folder, not a file to open.`);
+		}
+		const destination = routeAgentOpen(
+			target.path,
+			machine,
+			this.routableWorkspaces(),
+			{ workspaceId: workspace.id, agentId },
+		);
+		await this.openRouted(
+			destination,
+			machine,
+			target,
+			selection,
+			undefined,
+			this.coordinator.model.selection,
+		);
+	}
+
+	/** The machine an Agent runs on, which is its Workspace's. */
+	private agentMachine(agentId: AgentId): RuntimeId {
+		const machine = this.machineOfAgent(agentId);
+		if (machine === undefined) throw new Error(`no Agent ${agentId} is open`);
+		return machine;
+	}
+
+	/**
+	 * Carry out where an open was routed: select what it lands in — beside
+	 * the Agent that asked, when it was one — and hand the workbench the file.
+	 * The sentence it answers with says where, and why.
+	 */
+	private async openRouted(
+		destination: OpenDestination,
+		machine: RuntimeId,
+		target: ResolvedPath,
+		position: FileSelection | undefined,
+		waitMarkerPath: string | undefined,
+		before: NavigationSelection,
+	): Promise<string> {
 		if (destination.kind === "scratch") {
 			openFileInWorkbench(
 				await this.scratchWorkbench(),
@@ -5987,20 +6149,25 @@ export class AppController {
 	}
 
 	/**
-	 * Carry out everything the Issue flow asked for, in one act.
+	 * The folder an Issue is worked in: made or found, opened, and selected.
 	 *
-	 * The worktree, if one was asked for; the folder opened; the Issue written
-	 * down against the workspace that opening produced; the agent started in it.
-	 * They are one act because a half-done one is worse than none: a worktree
-	 * nothing opened is litter, and a workspace opened for an Issue it does not
-	 * know about is the exact confusion the record exists to prevent.
+	 * The worktree, if one was asked for — or the one the branch is already in,
+	 * which `ensureWorktree` switches to rather than duplicating — and then the
+	 * folder opened as a Workspace, which is also going there. This comes before
+	 * the agent question, not with it, because the agent question is about a
+	 * folder: its earlier sessions are what a person assigning review comments
+	 * wants, and a question asked before the folder was settled could only guess
+	 * which folder it was about. A person who then declines to start an agent
+	 * keeps the Workspace, the same as one opened any other way.
 	 *
 	 * Which workspace it is comes from the selection rather than from matching
 	 * the path back, because opening a folder *is* selecting it — for a folder
 	 * already open as much as for a new one — and re-deriving it from a path
 	 * would be a second answer to a question the model has already answered.
 	 */
-	private async assignIssue(request: IssueAssignment): Promise<AppOutcomeWire> {
+	private async openIssueFolder(
+		request: IssueFolderRequest,
+	): Promise<IssueFolderWire> {
 		const item = parseGitHubItemUrl(request.issueUrl);
 		if (!item) {
 			throw workspaceFailure("That is not a GitHub Issue or pull request URL.");
@@ -6022,28 +6189,46 @@ export class AppController {
 					},
 				)
 			: place.path;
-
-		// Which workspace the opening produced is a fact the model states: it is
-		// the selection, new or not. Deriving it from the path instead would be
-		// a second answer — the root is canonicalised on the way in, so it is not
-		// the string this call was given.
 		// A worktree of a repository on a host is beside it, on that host: git
 		// made it there, and there is nowhere else it could be. So the place the
 		// flow was working in decides the machine, and only the path moves.
 		const opening = requestedLocation({ ...place, path: target });
-		await this.openFolder(opening);
-		// Not `openFolder(target, profileId)`: this flow has more to do around the
-		// creation than that shortcut can express — the Agent goes beside the
-		// editor when the person asked for that, and the Issue's prompt is queued
-		// against whichever Agent it produced — but *which workspace opening
-		// produced* is the same fact, read the same way.
+		const outcome = await this.openFolder(opening);
 		const workspaceId = this.openedWorkspaceId(opening);
-		// Nothing is written down about which Issue this workspace is for. The
-		// branch the flow just made carries the number (`feature/128-…`), and the
-		// branch is the whole of the link — so a worktree made for the Issue shows
-		// it, and "in this workspace" on a branch that says nothing about an Issue
-		// shows nothing, which is the point: a record would have claimed the Issue
-		// while `master` was checked out.
+		const workspace = this.coordinator.model.workspace(workspaceId);
+		if (workspace === undefined) {
+			throw new Error(`the workspace opening ${target} selected is not there`);
+		}
+		// The Workspace's own folder rather than the string git answered with:
+		// the root is canonicalised on the way in, and New Agent reads a
+		// Workspace's sessions from its root, so this is the same folder asked
+		// the same way.
+		return {
+			outcome,
+			workspaceId,
+			place: relocatedOnSameMachine(
+				workspace.location,
+				workspace.location.path,
+			),
+		};
+	}
+
+	/**
+	 * Start the agent for an Issue in the Workspace its folder opened as, and
+	 * tell it about the Issue.
+	 *
+	 * Nothing is written down about which Issue this workspace is for. The
+	 * branch the flow made carries the number (`feature/128-…`), and the branch
+	 * is the whole of the link — so a worktree made for the Issue shows it, and
+	 * "in this workspace" on a branch that says nothing about an Issue shows
+	 * nothing, which is the point: a record would have claimed the Issue while
+	 * `master` was checked out.
+	 */
+	private async assignIssue(request: IssueAssignment): Promise<AppOutcomeWire> {
+		const item = parseGitHubItemUrl(request.issueUrl);
+		if (!item) {
+			throw workspaceFailure("That is not a GitHub Issue or pull request URL.");
+		}
 		const agentsBefore = new Set(
 			this.coordinator.model.workspaces.flatMap((workspace) =>
 				workspace.agents.map((agent) => agent.id),
@@ -6053,7 +6238,7 @@ export class AppController {
 		// same queue a new Agent's first message goes through.
 		const settled = await this.dispatchAwaiting({
 			type: "create_agent",
-			workspaceId,
+			workspaceId: parseWorkspaceId(request.workspaceId),
 			profileId: agentProfileId(request.profileId),
 			presentation: request.split ? "beside" : "full",
 			agentPresentation: agentPresentation(request.presentation),
@@ -6510,6 +6695,16 @@ export class AppController {
 				throw namedFailure(error);
 			}
 		});
+		handle(
+			CHANNELS.openIssueFolder,
+			async (_event, request: IssueFolderRequest) => {
+				try {
+					return await this.openIssueFolder(request);
+				} catch (error: unknown) {
+					throw namedFailure(error);
+				}
+			},
+		);
 		handle(CHANNELS.assignIssue, async (_event, request: IssueAssignment) => {
 			try {
 				return await this.assignIssue(request);

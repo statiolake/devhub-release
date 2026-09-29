@@ -30,15 +30,18 @@ import type {
 	ConversationEvent,
 	EntryId,
 	ImageRef,
+	McpAction,
 	RequestAnswer,
 	RequestId,
 	RunningTask,
+	SentOrigin,
 	Transcript,
 } from "../../../model/conversation.js";
 
 export type ConversationCommand =
 	/**
-	 * A user message: a person's words, an injection, or a slash command typed
+	 * A user message: a person's words, an injection, the message DevHub
+	 * sends for the person once a usage limit reset, or a slash command typed
 	 * as text. Written while a turn runs, it is taken into that turn (Codex's
 	 * `turn/steer`, Claude's message queued for the turn's next step); written
 	 * while none runs, it starts one.
@@ -48,7 +51,7 @@ export type ConversationCommand =
 			readonly text: string;
 			/** Images attached to the words, each its own bytes (`source.kind` "data"). */
 			readonly images: readonly ImageRef[];
-			readonly origin: "person" | "injection";
+			readonly origin: SentOrigin;
 	  }
 	/**
 	 * The person's words to a subagent, named by the call that started it,
@@ -71,6 +74,20 @@ export type ConversationCommand =
 			readonly kind: "answer";
 			readonly request: RequestId;
 			readonly answer: RequestAnswer;
+	  }
+	/**
+	 * Ask the CLI about its MCP servers (`refresh`), or do one of the
+	 * `McpServer.actions` the adapter offers for a server. What the CLI
+	 * answers is in `Transcript.mcp`: a refusal as its `failure`, a success
+	 * as the servers asked about again.
+	 */
+	| { readonly kind: "mcp"; readonly request: McpRequest };
+
+export type McpRequest =
+	| { readonly action: "refresh" }
+	| {
+			readonly action: Exclude<McpAction, "sign-in">;
+			readonly server: string;
 	  };
 
 /** The three settings a session offers choices for, as `SessionFacts` names them. */

@@ -127,7 +127,20 @@ export type TranscriptEntry =
   | CompactionEntry
   | TurnEndEntry;
 
-export type UserOrigin = "person" | "injection" | "other";
+/**
+ * Whom DevHub wrote a user message for: the person (at the composer), a
+ * template (an injection), or the person again, by DevHub on their behalf,
+ * once a usage limit that stopped the Agent had reset (`after-limit`, see
+ * `LimitResume`). Written into the line itself, so a replay says the same.
+ */
+export const SENT_ORIGINS = ["person", "injection", "after-limit"] as const;
+export type SentOrigin = (typeof SENT_ORIGINS)[number];
+
+export function isSentOrigin(value: unknown): value is SentOrigin {
+  return (SENT_ORIGINS as readonly unknown[]).includes(value);
+}
+
+export type UserOrigin = SentOrigin | "other";
 
 export interface UserEntry {
   readonly kind: "user";
@@ -137,7 +150,8 @@ export interface UserEntry {
   readonly images: readonly ImageRef[];
   /**
    * Who made the Agent say it: the person (at the composer, or at the CLI's
-   * terminal in a session read back), a template injection, or `other` —
+   * terminal in a session read back), a template injection, DevHub for the
+   * person once a usage limit reset (`after-limit`), or `other` —
    * something that reached the Agent as a user message DevHub did not send
    * (the CLI or its harness passing on another session's message, a
    * subagent's report, a plugin's prompt). The adapter says, from what DevHub
@@ -387,6 +401,8 @@ export interface CompactionEntry {
   readonly trigger: string | undefined;
   /** How many tokens the conversation held before. */
   readonly preTokens: number | undefined;
+  /** How many it holds after, when the CLI says. */
+  readonly postTokens: number | undefined;
 }
 
 export interface TurnEndEntry {
@@ -396,6 +412,40 @@ export interface TurnEndEntry {
   readonly detail: string | undefined;
   readonly usage: Usage | undefined;
   readonly durationMs: number | undefined;
+  /**
+   * The turn ended because a usage or rate limit of the CLI's plan stopped
+   * it, by the CLI's own documented signals (the adapter says which). Set
+   * only on a turn that did not complete.
+   */
+  readonly limit: LimitStop | undefined;
+}
+
+/** What stopped a turn at a usage limit. */
+export interface LimitStop {
+  /**
+   * When the window that stopped it resets, in epoch ms, as the CLI reported
+   * it; undefined while it has not said. An adapter fills it in on the same
+   * entry when the CLI says it after the turn ended.
+   */
+  readonly resetsAt: number | undefined;
+}
+
+/**
+ * The reset of the window a usage limit stopped the CLI at, from the windows
+ * it reports: one that is used up (100%). With more than one, the latest
+ * reset, since the CLI cannot go on before every one of them has reset.
+ */
+export function usedUpReset(
+  windows: readonly RateLimit[] | undefined,
+): number | undefined {
+  let latest: number | undefined;
+  for (const window of windows ?? []) {
+    if ((window.usedPercent ?? 0) < 100 || window.resetsAt === undefined)
+      continue;
+    if (latest === undefined || window.resetsAt > latest)
+      latest = window.resetsAt;
+  }
+  return latest;
 }
 
 export type TurnOutcome = "completed" | "interrupted" | "failed";
@@ -608,16 +658,115 @@ export interface SlashCommand {
    * of the Workspace's earlier sessions, one of which this Agent then goes on
    * with (`/resume`). `restart`: DevHub's Restart session, which stops the
    * Agent's CLI and starts it again on the same session (`/restart`).
-   * Otherwise the header picker for that setting, which
+   * `mcp`: DevHub's MCP panel, the Agent's MCP servers and what can be done
+   * about each (`/mcp`). Otherwise the header picker for that setting, which
    * DevHub opens instead of sending (`/model`).
    */
   readonly route:
     | "message"
     | "resume"
     | "restart"
+    | "mcp"
     | "model"
     | "effort"
     | "mode";
+}
+
+/**
+ * How an MCP server stands, in one vocabulary for both CLIs. `unknown` is a
+ * word of the CLI's DevHub does not know (`McpServer.said` has it), shown
+ * rather than refused.
+ */
+export type McpServerStatus =
+  | "connected"
+  | "needs-sign-in"
+  | "failed"
+  | "connecting"
+  | "disabled"
+  | "unknown";
+
+/**
+ * What can be done about one MCP server from the panel, each the CLI's own
+ * documented request: `reconnect` (Claude's `mcp_reconnect`, Codex's
+ * `config/mcpServer/reload`, which reloads them all), `enable` and `disable`
+ * (Claude's `mcp_toggle`), and `sign-in` (the CLI's own `mcp login`, run by
+ * DevHub on the Agent's machine).
+ */
+export type McpAction = "reconnect" | "enable" | "disable" | "sign-in";
+
+export interface McpServer {
+  readonly name: string;
+  readonly status: McpServerStatus;
+  /** The CLI's own word for the status (`needs-auth`, `authenticationRequired`). */
+  readonly said: string;
+  /** Why it failed, when the CLI says. */
+  readonly error: string | undefined;
+  /**
+   * Where it is configured, in the CLI's words (`user`, `project`, `local`,
+   * `claudeai`, `plugin: …`); undefined when the CLI does not say.
+   */
+  readonly source: string | undefined;
+  /** The actions the adapter offers for it now, in the order they are drawn. */
+  readonly actions: readonly McpAction[];
+}
+
+/**
+ * The Agent's MCP servers as its CLI last reported them, and DevHub's
+ * requests about them. The adapter's, replaced whole (`mcp` events).
+ */
+export interface McpState {
+  /** Undefined until the CLI has said which servers it has. */
+  readonly servers: readonly McpServer[] | undefined;
+  /** Plugins the CLI said did not load, and why. */
+  readonly pluginErrors: readonly {
+    readonly plugin: string;
+    readonly message: string;
+  }[];
+  /** The person's MCP requests the CLI has not answered yet. */
+  readonly working: readonly {
+    readonly server: string;
+    readonly action: Exclude<McpAction, "sign-in">;
+  }[];
+  /**
+   * The last of the person's MCP requests the CLI refused, in its words. It
+   * stands until the person makes the next one, whose own outcome replaces it.
+   */
+  readonly failure: string | undefined;
+}
+
+export const NO_MCP: McpState = {
+  servers: undefined,
+  pluginErrors: [],
+  working: [],
+  failure: undefined,
+};
+
+/**
+ * An MCP sign-in DevHub is running for the Agent, or ran last: the CLI's own
+ * `mcp login <server>` on the Agent's machine. DevHub's own, like `pending`,
+ * not an adapter's; it stands until the next sign-in starts or the person
+ * dismisses it.
+ */
+export interface McpSignIn {
+  readonly server: string;
+  readonly phase: "running" | "succeeded" | "failed";
+  /** What the command printed so far, as text (terminal escapes taken out). */
+  readonly output: string;
+  /**
+   * The browser's way back to the command, when it needed one made: the
+   * forward of the authorization URL's `localhost` callback port to the
+   * Agent's machine, or why it could not be made.
+   */
+  readonly callback:
+    | { readonly kind: "forwarded"; readonly port: number; readonly to: string }
+    | {
+        readonly kind: "unforwarded";
+        readonly port: number;
+        readonly why: string;
+      }
+    | undefined;
+  /** Why it failed, when it did. */
+  readonly failure: string | undefined;
 }
 
 /**
@@ -649,6 +798,15 @@ export interface RateLimit {
   /** Epoch milliseconds. */
   readonly resetsAt: number | undefined;
 }
+
+/**
+ * What a CLI's account said of its plan's limits when DevHub asked it
+ * (`main/shell/usageReaders.ts`): the windows it has, or that the sign-in has
+ * none — an API key, Bedrock — which is an answer, not a failure.
+ */
+export type UsageReading =
+  | { readonly kind: "windows"; readonly windows: readonly RateLimit[] }
+  | { readonly kind: "no_plan_limits" };
 
 /** A window's name from its length: `5-hour`, `7-day`, `90-minute`. */
 export function rateLimitWindowName(minutes: number): string {
@@ -732,7 +890,8 @@ export interface Transcript {
   /**
    * The messages written to the CLI that it has not taken yet (not echoed
    * back), oldest first. They are drawn where they will land, at the end of
-   * the conversation, as sending; the CLI's echo makes each an entry. The
+   * the conversation, as sending; the CLI's echo makes each an entry, and
+   * so does the end of the turn that answers one the CLI never echoed. The
    * adapter's, from what was written (`in.log`), so a replay says the same.
    */
   readonly sending: readonly SendingMessage[];
@@ -742,6 +901,43 @@ export interface Transcript {
    * background: the conversation's one account of it.
    */
   readonly backgroundTasks: readonly RunningTask[];
+  /** The Agent's MCP servers (the adapter's). */
+  readonly mcp: McpState;
+  /** The MCP sign-in running or run last (DevHub's). */
+  readonly mcpSignIn: McpSignIn | undefined;
+  /**
+   * What DevHub will do about the usage limit the last turn stopped at, while
+   * that turn's end is the last thing in the conversation (`limitStop`).
+   * DevHub's own, like `pending`.
+   */
+  readonly limitResume: LimitResume | undefined;
+  /**
+   * The CLI is compacting the conversation now, as part of the turn running
+   * (auto, or the person's `/compact`). The adapter's; it ends with the
+   * compaction's divider, or with the turn. Only ever true while a turn runs.
+   */
+  readonly compacting: boolean;
+}
+
+/**
+ * DevHub going on with a conversation a usage limit stopped, once the limit
+ * has reset: by writing a fixed message (`[agents]
+ * resume_after_limit_message`) for the person, at `at`. `unscheduled` is a
+ * limit whose reset the CLI did not say, so nothing is written; `failed` is a
+ * write that did not happen, and why. Each is one quiet line at the end of
+ * the conversation.
+ */
+export type LimitResume =
+  | { readonly kind: "scheduled"; readonly at: number }
+  | { readonly kind: "unscheduled"; readonly reason: string }
+  | { readonly kind: "failed"; readonly failure: string };
+
+/** What a GUI Agent is told, for the person, once a usage limit it stopped at has reset. */
+export const DEFAULT_RESUME_MESSAGE = "続けて";
+
+/** Whether `text` cannot be the message written after a usage limit: empty, or with a null character. */
+export function resumeMessageProblem(text: string): boolean {
+  return text.trim().length === 0 || text.includes("\0");
 }
 
 export interface SendingMessage {
@@ -749,7 +945,7 @@ export interface SendingMessage {
   readonly id: string;
   readonly text: string;
   readonly images: readonly ImageRef[];
-  readonly origin: "person" | "injection";
+  readonly origin: SentOrigin;
 }
 
 export type PendingId = Brand<string, "PendingId">;
@@ -805,6 +1001,14 @@ export type ConversationEvent =
       readonly type: "background-tasks";
       readonly tasks: readonly RunningTask[];
     }
+  /** Replaces the MCP servers' state whole. The adapter's. */
+  | { readonly type: "mcp"; readonly mcp: McpState }
+  /** Replaces the MCP sign-in whole. DevHub's own, not an adapter's. */
+  | { readonly type: "mcp-sign-in"; readonly signIn: McpSignIn | undefined }
+  /** Replaces what DevHub will do about a usage limit whole. DevHub's own. */
+  | { readonly type: "limit-resume"; readonly resume: LimitResume | undefined }
+  /** Whether the CLI is compacting the conversation now. The adapter's. */
+  | { readonly type: "compacting"; readonly compacting: boolean }
   /**
    * The CLI took back the turns from a message of the person's on: that
    * message and every entry after it are no longer part of the conversation.
@@ -861,6 +1065,10 @@ export const EMPTY_TRANSCRIPT: Transcript = {
   pending: [],
   sending: [],
   backgroundTasks: [],
+  mcp: NO_MCP,
+  mcpSignIn: undefined,
+  limitResume: undefined,
+  compacting: false,
 };
 
 /** The one fold. Returns a new Transcript; the one passed in is not touched. */
@@ -897,7 +1105,15 @@ export function applyEvent(
     case "session":
       return { ...transcript, session: event.session };
     case "state":
-      return { ...transcript, state: event.state };
+      // A compaction is part of a turn: no turn running, none going on.
+      return {
+        ...transcript,
+        state: event.state,
+        compacting:
+          event.state.phase === "ready" && event.state.turn === "running"
+            ? transcript.compacting
+            : false,
+      };
     case "usage":
       return { ...transcript, usage: event.usage };
     case "pending":
@@ -909,6 +1125,24 @@ export function applyEvent(
         ...transcript,
         backgroundTasks: backgroundTasks(transcript, event.tasks),
       };
+    case "mcp":
+      return { ...transcript, mcp: event.mcp };
+    case "mcp-sign-in":
+      return { ...transcript, mcpSignIn: event.signIn };
+    case "limit-resume":
+      return { ...transcript, limitResume: event.resume };
+    case "compacting": {
+      const { state } = transcript;
+      if (
+        event.compacting &&
+        (state.phase !== "ready" || state.turn !== "running")
+      ) {
+        throw new TranscriptInvariantError(
+          "a compaction started while no turn is running",
+        );
+      }
+      return { ...transcript, compacting: event.compacting };
+    }
     case "rewound":
       return { ...transcript, entries: rewind(transcript, event.from) };
     case "session-switched": {
@@ -938,6 +1172,7 @@ export function applyEvent(
         requests: [],
         sending: [],
         backgroundTasks: [],
+        compacting: false,
       };
     default:
       return unknownEvent(event);
@@ -1236,6 +1471,34 @@ export function childrenOf(
   return transcript.entries.filter((entry) => parentOf(entry) === parent);
 }
 
+/**
+ * The usage limit the conversation stands stopped at, if it does: its last
+ * top-level entry is the end of a turn a limit stopped (`TurnEndEntry.limit`),
+ * and nothing has happened since — no turn running, nothing written and not
+ * taken, nothing held, no question open. Anything that moves the
+ * conversation on — the person's words, a turn the Agent starts, a restart,
+ * a rewind, another session — ends it, which is the one rule that ends a
+ * `LimitResume`.
+ */
+export function limitStop(
+  transcript: Transcript,
+):
+  | { readonly entry: EntryId; readonly resetsAt: number | undefined }
+  | undefined {
+  const { state, requests, pending, sending, entries } = transcript;
+  if (state.phase !== "ready" || state.turn !== "none") return undefined;
+  if (requests.length > 0 || pending.length > 0 || sending.length > 0)
+    return undefined;
+  for (let index = entries.length - 1; index >= 0; index -= 1) {
+    const entry = entries[index]!;
+    if (parentOf(entry) !== null) continue;
+    return entry.kind === "turn-end" && entry.limit !== undefined
+      ? { entry: entry.id, resetsAt: entry.limit.resetsAt }
+      : undefined;
+  }
+  return undefined;
+}
+
 /** Whether the most recent turn ended in failure. False before any turn has ended. */
 export function lastTurnFailed(transcript: Transcript): boolean {
   for (let index = transcript.entries.length - 1; index >= 0; index -= 1) {
@@ -1250,10 +1513,14 @@ export function lastTurnFailed(transcript: Transcript): boolean {
  * until the next turn starts; a pending request is `waiting` even mid-turn,
  * because somebody has to answer it before the turn goes anywhere.
  *
- * DevHub's hold on the person's words counts too, because stopping the CLI
- * (a stop, a continue) loses them: a message written and not taken yet is
- * the turn it starts (`working`), and one DevHub holds at the prompt — open
- * to change, or its write failed — waits on the person (`waiting`).
+ * Working is the turn's alone: the adapter says a turn runs from the moment
+ * a message is written to the CLI until the CLI's own end of the turn that
+ * answers it (Claude's `result`, Codex's `turn/completed`), whatever the CLI
+ * printed or did not print in between. What is drawn as sending plays no
+ * part in it. DevHub's hold on the person's words counts too, because
+ * stopping the CLI (a stop, a continue) loses them: one DevHub holds at the
+ * prompt — open to change, or its write failed — waits on the person
+ * (`waiting`).
  *
  * With no turn running, what the Agent set going apart from its turn — a
  * command, a subagent, a teammate still at work — is `background`: it is not
@@ -1270,8 +1537,7 @@ export function conversationStatus(transcript: Transcript): AgentStatus {
       return "error";
     case "ready":
       if (transcript.requests.length > 0) return "waiting";
-      if (state.turn !== "none" || transcript.sending.length > 0)
-        return "working";
+      if (state.turn !== "none") return "working";
       if (transcript.pending.length > 0) return "waiting";
       if (lastTurnFailed(transcript)) return "error";
       return transcript.backgroundTasks.length > 0 ? "background" : "idle";
@@ -1335,7 +1601,8 @@ export type RewindOutcome = "rewound" | "refused";
 
 /**
  * The messages the conversation can be rewound to before now: the person's
- * top-level messages the CLI can cut before, when the session can take turns
+ * top-level messages, those DevHub sent for them after a usage limit
+ * included, that the CLI can cut before, when the session can take turns
  * back, nothing is running or waiting, and DevHub holds no message of the
  * person's. Rewinding drops the message and everything after it.
  */
@@ -1348,7 +1615,7 @@ export function rewindTargets(transcript: Transcript): ReadonlySet<EntryId> {
     entries.flatMap((entry) =>
       entry.kind === "user" &&
       entry.parent === null &&
-      entry.origin === "person" &&
+      (entry.origin === "person" || entry.origin === "after-limit") &&
       entry.rewindable
         ? [entry.id]
         : [],

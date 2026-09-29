@@ -48,10 +48,16 @@ export interface SettingsTerminalPaletteWire {
 	readonly ansi: readonly string[];
 }
 
-export interface SettingsTerminalThemeWire {
-	readonly light: SettingsTerminalPaletteWire;
-	readonly dark: SettingsTerminalPaletteWire;
-}
+/**
+ * `"vscode"` follows the VS Code theme's terminal colours; palettes are the
+ * person's own. See `TerminalThemeConfig` in `model/config.ts`.
+ */
+export type SettingsTerminalThemeWire =
+	| "vscode"
+	| {
+			readonly light: SettingsTerminalPaletteWire;
+			readonly dark: SettingsTerminalPaletteWire;
+	  };
 
 /**
  * There is still no colour scheme here, and `mode` is not one.
@@ -177,8 +183,16 @@ export interface SettingsConfigWire {
 	readonly scratch: { readonly daily: string };
 	/** `[projects]`: where new projects go; absent means derived from the sources. */
 	readonly projects: { readonly directory: string | undefined };
-	/** `[agents]`: how an Agent is shown when neither its launch nor its profile says. */
-	readonly agents: { readonly defaultPresentation: "tui" | "gui" };
+	/**
+	 * `[agents]`: how an Agent is shown when neither its launch nor its
+	 * profile says, and whether (and with what words) a GUI Agent a usage
+	 * limit stopped is gone on with once it resets.
+	 */
+	readonly agents: {
+		readonly defaultPresentation: "tui" | "gui";
+		readonly resumeAfterLimit: boolean;
+		readonly resumeAfterLimitMessage: string;
+	};
 	readonly agentProfiles: readonly SettingsAgentProfileWire[];
 	readonly agentActions: readonly SettingsAgentActionWire[];
 }
@@ -352,6 +366,7 @@ export type SettingsDiagnosticCodeWire =
 	| "invalid_date_template"
 	| "invalid_scratch_daily"
 	| "invalid_project_directory"
+	| "invalid_resume_message"
 	| "ambiguous_date_token"
 	| "invalid_exclusion"
 	| "invalid_command"

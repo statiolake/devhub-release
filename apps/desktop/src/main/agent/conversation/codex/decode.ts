@@ -32,6 +32,7 @@ import { ProtocolMismatch } from "../protocolAdapter.js";
 import type { InitializeResponse } from "./protocol/InitializeResponse.js";
 import type { RequestId as RpcId } from "./protocol/RequestId.js";
 import type { AgentMessageDeltaNotification } from "./protocol/v2/AgentMessageDeltaNotification.js";
+import type { CodexErrorInfo } from "./protocol/v2/CodexErrorInfo.js";
 import type { CollabAgentStatus } from "./protocol/v2/CollabAgentStatus.js";
 import type { CommandExecutionOutputDeltaNotification } from "./protocol/v2/CommandExecutionOutputDeltaNotification.js";
 import type { CommandExecutionRequestApprovalParams } from "./protocol/v2/CommandExecutionRequestApprovalParams.js";
@@ -65,6 +66,7 @@ import type { Turn } from "./protocol/v2/Turn.js";
 import type { TurnPlanStep } from "./protocol/v2/TurnPlanStep.js";
 import type { TurnPlanUpdatedNotification } from "./protocol/v2/TurnPlanUpdatedNotification.js";
 import type { WarningNotification } from "./protocol/v2/WarningNotification.js";
+import type { McpServerStatus } from "./protocol/v2/McpServerStatus.js";
 
 /** Reads fields of one message, failing with that message's path and the CLI's version. */
 export class Reader {
@@ -286,19 +288,27 @@ export function initializeResponse(r: Reader, value: unknown): Initialized {
 }
 
 export type AccountReading = {
-	readonly signedIn: boolean;
+	/**
+	 * The kind of sign-in (`Account["type"]`), or null when there is none.
+	 * A string rather than the vendored union: a kind a newer Codex adds is
+	 * still a sign-in, and only the usage reader asks which one it is.
+	 */
+	readonly account: string | null;
 	readonly requiresOpenaiAuth: GetAccountResponse["requiresOpenaiAuth"];
 };
 
 export function accountResponse(r: Reader, value: unknown): AccountReading {
 	const o = r.fields(value, "result");
 	const account = o["account"];
-	if (account !== null && account !== undefined) {
-		// Which kind of account it is does not matter to DevHub, only that there is one.
-		r.string(r.fields(account, "result.account"), "type", "result.account");
-	}
 	return {
-		signedIn: account !== null && account !== undefined,
+		account:
+			account === null || account === undefined
+				? null
+				: r.string(
+						r.fields(account, "result.account"),
+						"type",
+						"result.account",
+					),
 		requiresOpenaiAuth: r.boolean(o, "requiresOpenaiAuth", "result"),
 	};
 }
@@ -407,6 +417,44 @@ export function modelListResponse(
 }
 
 /**
+ * One MCP server as `mcpServerStatus/list` names it: the fields the panel
+ * reads, with the statuses kept as Codex's words, so a word a later Codex
+ * adds is shown rather than refused.
+ */
+export interface CodexMcpServer {
+	readonly name: string;
+	/** `runtimeStatus`: null when Codex has no connection state for it. */
+	readonly runtimeStatus: string | null;
+	/** `authStatus`: `unsupported`, `notLoggedIn`, `bearerToken`, `oAuth`… */
+	readonly authStatus: string;
+	readonly pluginId: string | null;
+	/** `toolsError`: why listing its tools failed. */
+	readonly toolsError: string | null;
+}
+
+/** One page of `mcpServerStatus/list`, and the cursor of the next. */
+export function mcpServerStatusListResponse(
+	r: Reader,
+	value: unknown,
+): {
+	readonly servers: readonly CodexMcpServer[];
+	readonly next: string | null;
+} {
+	const o = r.fields(value, "result");
+	const servers = r.array(o, "data", "result", (item, path) => {
+		const m = r.fields(item, path);
+		return {
+			name: r.string(m, "name" satisfies keyof McpServerStatus, path),
+			runtimeStatus: r.nullableString(m, "runtimeStatus", path),
+			authStatus: r.string(m, "authStatus", path),
+			pluginId: r.nullableString(m, "pluginId", path),
+			toolsError: r.nullableString(m, "toolsError", path),
+		};
+	});
+	return { servers, next: r.nullableString(o, "nextCursor", "result") };
+}
+
+/**
  * A skill `skills/list` names, as the composer offers it after `$` and a turn
  * is given it (`UserInput`'s `skill`, by name and the path of its SKILL.md).
  */
@@ -461,6 +509,22 @@ export function anyObjectResponse(r: Reader, value: unknown): void {
 	r.fields(value, "result");
 }
 
+/**
+ * The turn a message went to, as `turn/start` (`TurnStartResponse`, the turn
+ * it started) or `turn/steer` (`TurnSteerResponse`, the turn it joined)
+ * answers: the turn whose `turn/completed` answers the message.
+ */
+export function messageTurn(
+	r: Reader,
+	method: "turn/start" | "turn/steer",
+	value: unknown,
+): string {
+	const o = r.fields(value, "result");
+	return method === "turn/start"
+		? r.string(r.fields(o["turn"], "result.turn"), "id", "result.turn")
+		: r.string(o, "turnId", "result");
+}
+
 /** `thread/revert`'s answer. What it took back is the request's to say; the thread is only checked. */
 export function threadRevertResponse(r: Reader, value: unknown): void {
 	const o = r.fields(value, "result");
@@ -473,7 +537,23 @@ export function threadRevertResponse(r: Reader, value: unknown): void {
 export type TurnFacts = Pick<Turn, "id" | "status" | "durationMs"> & {
 	readonly items: readonly Item[];
 	readonly error: string | null;
+	/**
+	 * The turn's error is the plan's usage limit (`codexErrorInfo`
+	 * `usageLimitExceeded`): the turn stopped because the limit was reached.
+	 */
+	readonly usageLimited: boolean;
+	/**
+	 * The turn's error is the provider refusing the sign-in (`codexErrorInfo`
+	 * `unauthorized`): no turn gets past it until the person signs in again.
+	 */
+	readonly unauthorized: boolean;
 };
+
+/** The `codexErrorInfo` of a turn the provider refused as unauthenticated. */
+const UNAUTHORIZED = "unauthorized" satisfies CodexErrorInfo;
+
+/** The `codexErrorInfo` of a turn stopped by the plan's usage limit. */
+const USAGE_LIMIT_EXCEEDED = "usageLimitExceeded" satisfies CodexErrorInfo;
 
 const TURN_STATUSES = [
 	"completed",
@@ -486,11 +566,29 @@ function turn(r: Reader, value: unknown, path: string): TurnFacts {
 	const o = r.fields(value, path);
 	const error = o["error"];
 	let message: string | null = null;
+	let usageLimited = false;
+	let unauthorized = false;
 	if (error !== null && error !== undefined) {
 		const e = r.fields(error, `${path}.error`);
 		const details = r.nullableString(e, "additionalDetails", `${path}.error`);
 		message = r.string(e, "message", `${path}.error`);
 		if (details !== null) message = `${message}\n${details}`;
+		// A kind in a word, or a kind with its HTTP status as an object: only
+		// the one word is read.
+		const info = e["codexErrorInfo"];
+		if (
+			info !== undefined &&
+			info !== null &&
+			typeof info !== "string" &&
+			(typeof info !== "object" || Array.isArray(info))
+		) {
+			r.fail(
+				`${path}.error.codexErrorInfo`,
+				`a string, an object or null, got ${describe(info)}`,
+			);
+		}
+		usageLimited = info === USAGE_LIMIT_EXCEEDED;
+		unauthorized = info === UNAUTHORIZED;
 	}
 	return {
 		id: r.string(o, "id", path),
@@ -498,6 +596,8 @@ function turn(r: Reader, value: unknown, path: string): TurnFacts {
 		durationMs: r.nullableNumber(o, "durationMs", path),
 		items: r.array(o, "items", path, (value, at) => item(r, value, at)),
 		error: message,
+		usageLimited,
+		unauthorized,
 	};
 }
 
@@ -1056,21 +1156,30 @@ export type RateLimits = {
 	readonly windows: readonly RateLimit[];
 };
 
-export function rateLimits(r: Reader, params: unknown): RateLimits {
-	const o = r.fields(params, "params");
-	const snapshot = r.fields(o["rateLimits"], "params.rateLimits");
+/**
+ * The `rateLimits` snapshot of `account/rateLimits/updated`'s params, or —
+ * `at` "result" — of `account/rateLimits/read`'s result: the same
+ * `RateLimitSnapshot` under the same key.
+ */
+export function rateLimits(
+	r: Reader,
+	params: unknown,
+	at: "params" | "result" = "params",
+): RateLimits {
+	const o = r.fields(params, at);
+	const snapshot = r.fields(o["rateLimits"], `${at}.rateLimits`);
 	return {
 		windows: (["primary", "secondary"] as const).flatMap((slot) => {
 			const value = snapshot[slot];
 			if (value === null || value === undefined) return [];
-			const at = `params.rateLimits.${slot}`;
-			const w = r.fields(value, at);
-			const minutes = r.nullableNumber(w, "windowDurationMins", at);
-			const resetsAt = r.nullableNumber(w, "resetsAt", at);
+			const path = `${at}.rateLimits.${slot}`;
+			const w = r.fields(value, path);
+			const minutes = r.nullableNumber(w, "windowDurationMins", path);
+			const resetsAt = r.nullableNumber(w, "resetsAt", path);
 			return [
 				{
 					window: minutes === null ? slot : rateLimitWindowName(minutes),
-					usedPercent: r.number(w, "usedPercent", at),
+					usedPercent: r.number(w, "usedPercent", path),
 					// Unix seconds on the wire, as Codex's core protocol keeps it.
 					resetsAt: resetsAt === null ? undefined : resetsAt * 1000,
 				},

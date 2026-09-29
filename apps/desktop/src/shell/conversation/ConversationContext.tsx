@@ -17,6 +17,7 @@
  */
 
 import { createContext, useContext } from "react";
+import type { FileRange } from "../../ipc/conversation";
 import type {
   EntryId,
   ImageRef,
@@ -55,6 +56,11 @@ export interface ConversationActions {
    * would not: the conversation says why, and nothing was dropped.
    */
   readonly rewind: (message: EntryId) => Promise<RewindOutcome>;
+  /**
+   * Nothing is to be written after the usage limit the Agent stopped at
+   * (`Transcript.limitResume`'s Cancel), or why that failed has been read.
+   */
+  readonly cancelLimitResume: () => Promise<void>;
   /** Stop the turn that is running. */
   readonly interrupt: () => Promise<void>;
   /**
@@ -67,6 +73,8 @@ export interface ConversationActions {
   readonly setSetting: (setting: SettingName, id: string) => Promise<void>;
   /** Open the picker of earlier sessions this Agent can go on with (`/resume`). */
   readonly openResume: () => void;
+  /** Open the MCP panel: the Agent's MCP servers and what can be done about each (`/mcp`). */
+  readonly openMcp: () => void;
   /**
    * Stop the Agent's CLI and start it again on its session (`/restart`),
    * asked about first on the confirmation sheet when the Agent is not idle.
@@ -78,6 +86,22 @@ export interface ConversationActions {
    * the last one across a restart and hands it back on the next attach.
    */
   readonly saveDraft: (text: string) => Promise<void>;
+  /**
+   * Which of `paths` (absolute, `~/…`, or relative to `cwd`) name a file on
+   * the Agent's machine: each its absolute path, or `null`. See `pathLinks.tsx`.
+   */
+  readonly resolvePaths: (
+    cwd: string | undefined,
+    paths: readonly string[],
+  ) => Promise<readonly (string | null)[]>;
+  /**
+   * Open a file on the Agent's machine in the editor — the open Workspace's
+   * that contains it, else the Agent's own — at `range`.
+   */
+  readonly openFile: (
+    path: string,
+    range: FileRange | undefined,
+  ) => Promise<void>;
   readonly reportFailure: (error: unknown) => void;
 }
 

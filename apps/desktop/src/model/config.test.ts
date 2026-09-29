@@ -4,6 +4,7 @@ import { afterEach, beforeEach, describe, expect, it } from "vitest";
 import {
   CONFIG_SCHEMA_VERSION,
   ConfigError,
+  type Config,
   type ConfigPaths,
   type ConfiguredAgentProfile,
   ConfigStore,
@@ -20,6 +21,12 @@ import {
   profilePresentation,
 } from "./config.js";
 import { chordKeyId } from "./chordKeys.js";
+import {
+  defaultTerminalDark,
+  defaultTerminalLight,
+  defaultTerminalPalettes,
+  TERMINAL_THEME_VSCODE,
+} from "./terminalPalettes.js";
 import { resolveBindings } from "./commands.js";
 import { isValidFontFamily, MAX_FONT_FAMILY_LENGTH } from "./fontFamily.js";
 import { makeScratchDir, removeScratchDir } from "./testScratch.js";
@@ -555,9 +562,11 @@ describe("parsing", () => {
   });
 
   it("refuses a version it does not implement", () => {
-    expect(codeOf(() => parseConfig("version = 4\n"))).toBe(
-      "unsupported_version",
-    );
+    expect(
+      codeOf(() =>
+        parseConfig(`version = ${String(CONFIG_SCHEMA_VERSION + 1)}\n`),
+      ),
+    ).toBe("unsupported_version");
   });
 
   it("reports a syntax error as a parse diagnostic", () => {
@@ -975,7 +984,7 @@ describe("round trip", () => {
       ).toBe("gui");
       // And the written file is the current version, so it happens once.
       const saved = configOntoDocument(old, parseConfig(old));
-      expect(saved).toContain("version = 3");
+      expect(saved).toContain(`version = ${String(CONFIG_SCHEMA_VERSION)}`);
       expect(saved).not.toContain('presentation = "tui"');
     });
 
@@ -984,7 +993,7 @@ describe("round trip", () => {
       const config = parseConfig(source);
       const saved = configOntoDocument(source, {
         ...config,
-        agents: { default_presentation: "gui" },
+        agents: { ...config.agents, default_presentation: "gui" },
       });
       expect(saved).toContain('default_presentation = "gui"');
       expect(saved).not.toMatch(/^presentation = /m);
@@ -1522,7 +1531,7 @@ describe("saving over a hand-written file", () => {
     // A section the file left implicit is written out, because a save states
     // the whole config — the same as the Rust's document merge. What it never
     // does is rewrite what was already there.
-    expect(saved).toContain("[appearance.terminal_theme.light]");
+    expect(saved).toContain('terminal_theme = "vscode"');
     expect(parseConfig(saved).appearance.terminalFontSize).toBe(15);
   });
 
@@ -1969,5 +1978,175 @@ describe("where new projects go, as [projects] directory says", () => {
     });
     expect(unset).not.toContain("directory");
     expect(parseConfig(unset).projects).toEqual({ directory: undefined });
+  });
+});
+
+describe("the Agent panes' colours, as [appearance] terminal_theme says", () => {
+  const version = `version = ${String(CONFIG_SCHEMA_VERSION)}`;
+  const ownLight = { ...defaultTerminalLight(), background: "#FAFAFA" };
+
+  it("follows the VS Code theme when the file says nothing", () => {
+    expect(parseConfig(`${version}\n`).appearance.terminalTheme).toBe(
+      TERMINAL_THEME_VSCODE,
+    );
+    expect(defaultConfig().appearance.terminalTheme).toBe(
+      TERMINAL_THEME_VSCODE,
+    );
+  });
+
+  it("follows it when the file says vscode, and writes the word back", () => {
+    const source = `${version}\n[appearance]\nterminal_theme = "vscode"\n`;
+    const config = parseConfig(source);
+    expect(config.appearance.terminalTheme).toBe(TERMINAL_THEME_VSCODE);
+    expect(configToToml(config)).toContain('terminal_theme = "vscode"');
+    expect(configToToml(config)).not.toContain("[appearance.terminal_theme");
+  });
+
+  it("refuses any other word", () => {
+    const source = `${version}\n[appearance]\nterminal_theme = "solarized"\n`;
+    expect(codeOf(() => parseConfig(source))).toBe("invalid_appearance");
+    expect(pathOf(() => parseConfig(source))).toBe("appearance.terminal_theme");
+  });
+
+  it("wears palettes the file names, filling a scheme it leaves out", () => {
+    const source = [
+      version,
+      "[appearance.terminal_theme.light]",
+      'background = "#FAFAFA"',
+      "",
+    ].join("\n");
+    expect(parseConfig(source).appearance.terminalTheme).toEqual({
+      light: ownLight,
+      dark: defaultTerminalDark(),
+    });
+  });
+
+  it("round-trips palettes as tables", () => {
+    const config: Config = {
+      ...defaultConfig(),
+      appearance: {
+        ...defaultConfig().appearance,
+        terminalTheme: { light: ownLight, dark: defaultTerminalDark() },
+      },
+    };
+    const text = configToToml(config);
+    expect(text).toContain("[appearance.terminal_theme.light]");
+    expect(parseConfig(text).appearance.terminalTheme).toEqual(
+      config.appearance.terminalTheme,
+    );
+  });
+
+  it("reads the built-in palettes an older file spelled out as the default they were, once", () => {
+    const shipped = configToToml({
+      ...defaultConfig(),
+      appearance: {
+        ...defaultConfig().appearance,
+        terminalTheme: defaultTerminalPalettes(),
+      },
+    });
+    const older = shipped.replace(version, "version = 3");
+    expect(parseConfig(older).appearance.terminalTheme).toBe(
+      TERMINAL_THEME_VSCODE,
+    );
+    // Written forward, the file says so and nothing else.
+    const saved = configOntoDocument(older, parseConfig(older));
+    expect(saved).toContain('terminal_theme = "vscode"');
+    expect(saved).not.toContain("[appearance.terminal_theme");
+    expect(parseConfig(saved).appearance.terminalTheme).toBe(
+      TERMINAL_THEME_VSCODE,
+    );
+    // The current version is taken at its word: palettes there are palettes.
+    expect(parseConfig(shipped).appearance.terminalTheme).toEqual(
+      defaultTerminalPalettes(),
+    );
+  });
+
+  it("keeps palettes an older file changed anywhere", () => {
+    const source = [
+      "version = 1",
+      "[appearance.terminal_theme.light]",
+      'background = "#FAFAFA"',
+      "",
+    ].join("\n");
+    expect(parseConfig(source).appearance.terminalTheme).toEqual({
+      light: ownLight,
+      dark: defaultTerminalDark(),
+    });
+  });
+
+  it("drops the tables when a save switches to following the theme", () => {
+    const source = [
+      "# mine",
+      version,
+      "[appearance]",
+      "terminal_font_size = 13",
+      "",
+      "[appearance.terminal_theme.light]",
+      'background = "#FAFAFA"',
+      "",
+    ].join("\n");
+    const config = parseConfig(source);
+    const saved = configOntoDocument(source, {
+      ...config,
+      appearance: {
+        ...config.appearance,
+        terminalTheme: TERMINAL_THEME_VSCODE,
+      },
+    });
+    expect(saved).toContain("# mine");
+    expect(saved).not.toContain("[appearance.terminal_theme");
+    expect(parseConfig(saved).appearance.terminalTheme).toBe(
+      TERMINAL_THEME_VSCODE,
+    );
+  });
+});
+
+describe("going on after a usage limit, as [agents] says", () => {
+  const withAgents = (lines: string) =>
+    `version = ${String(CONFIG_SCHEMA_VERSION)}\n[agents]\n${lines}\n`;
+
+  it("is on, with 続けて, when the file does not say", () => {
+    const { agents } = parseConfig(
+      `version = ${String(CONFIG_SCHEMA_VERSION)}\n`,
+    );
+    expect(agents.resume_after_limit).toBe(true);
+    expect(agents.resume_after_limit_message).toBe("続けて");
+    expect(defaultConfig().agents.resume_after_limit_message).toBe("続けて");
+  });
+
+  it("reads both keys, and writes them back as read", () => {
+    const source = withAgents(
+      'resume_after_limit = false\nresume_after_limit_message = "Please go on"',
+    );
+    const config = parseConfig(source);
+    expect(config.agents.resume_after_limit).toBe(false);
+    expect(config.agents.resume_after_limit_message).toBe("Please go on");
+    const saved = configOntoDocument(source, {
+      ...config,
+      agents: {
+        ...config.agents,
+        resume_after_limit_message: "続けてください",
+      },
+    });
+    expect(parseConfig(saved).agents).toEqual({
+      ...config.agents,
+      resume_after_limit_message: "続けてください",
+    });
+  });
+
+  it("refuses an empty message, naming the key", () => {
+    for (const message of ['""', '"   "', '"a\\u0000b"']) {
+      const source = withAgents(`resume_after_limit_message = ${message}`);
+      expect(codeOf(() => parseConfig(source))).toBe("invalid_resume_message");
+      expect(pathOf(() => parseConfig(source))).toBe(
+        "agents.resume_after_limit_message",
+      );
+    }
+  });
+
+  it("refuses a switch that is not true or false", () => {
+    const source = withAgents('resume_after_limit = "yes"');
+    expect(codeOf(() => parseConfig(source))).toBe("invalid_type");
+    expect(pathOf(() => parseConfig(source))).toBe("agents.resume_after_limit");
   });
 });

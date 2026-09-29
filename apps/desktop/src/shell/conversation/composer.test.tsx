@@ -253,7 +253,7 @@ describe("when the conversation takes no input", () => {
         phase: "broken",
         failure: { code: "not_signed_in", detail: "" },
       },
-      "This conversation takes no more input: the Agent's CLI is not signed in.",
+      "This conversation takes no more input until the Agent's CLI is signed in again and restarted.",
     ],
     [
       {
@@ -747,6 +747,33 @@ describe("/resume", () => {
     fireEvent.change(composer(), { target: { value: "/resu" } });
     fireEvent.keyDown(composer(), { key: "Enter" });
     expect(actions.openResume).toHaveBeenCalledOnce();
+    expect(actions.send).not.toHaveBeenCalled();
+  });
+});
+
+describe("/mcp", () => {
+  it("typed out whole opens DevHub's MCP panel and sends nothing", () => {
+    const actions = fakeActions();
+    draw(
+      withSession([], {
+        ...SESSION,
+        commands: [
+          ...COMMANDS,
+          {
+            trigger: "/",
+            name: "mcp",
+            description: "MCP servers",
+            argumentHint: undefined,
+            route: "mcp",
+          },
+        ],
+      }),
+      actions,
+    );
+    fireEvent.change(composer(), { target: { value: "/mcp" } });
+    fireEvent.keyDown(composer(), { key: "Escape" });
+    fireEvent.keyDown(composer(), { key: "Enter", ...SEND });
+    expect(actions.openMcp).toHaveBeenCalledOnce();
     expect(actions.send).not.toHaveBeenCalled();
   });
 });

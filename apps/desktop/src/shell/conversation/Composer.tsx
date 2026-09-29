@@ -121,7 +121,7 @@ const BROKEN_REFUSALS = {
   protocol_mismatch:
     "This conversation takes no more input: DevHub could not read what the Agent said.",
   not_signed_in:
-    "This conversation takes no more input: the Agent's CLI is not signed in.",
+    "This conversation takes no more input until the Agent's CLI is signed in again and restarted.",
   refused:
     "This conversation takes no more input: the Agent's CLI refused to start.",
 } as const;
@@ -543,7 +543,7 @@ export function Composer({
   /** Open the call a background task was started by (`ComposerFooter`). */
   readonly openTask: (call: EntryId) => void;
 }) {
-  const { send, interrupt, reportFailure, openResume, restart } =
+  const { send, interrupt, reportFailure, openResume, openMcp, restart } =
     useConversationActions();
   const [text, setText] = useState("");
   const [attachments, setAttachments] = useState<readonly ImageRef[]>([]);
@@ -669,6 +669,7 @@ export function Composer({
     }
     edit("");
     if (command.route === "resume") openResume();
+    else if (command.route === "mcp") openMcp();
     else if (command.route === "restart") void restart().catch(reportFailure);
     else openSetting(command.route);
   };

@@ -39,6 +39,12 @@ export const CONVERSATION_CHANNELS = {
 	restartSession: "devhub:conversation:restart-session",
 	rewind: "devhub:conversation:rewind",
 	saveDraft: "devhub:conversation:save-draft",
+	mcpSignIn: "devhub:conversation:mcp-sign-in",
+	mcpSignInInput: "devhub:conversation:mcp-sign-in-input",
+	mcpSignInCancel: "devhub:conversation:mcp-sign-in-cancel",
+	mcpSignInDismiss: "devhub:conversation:mcp-sign-in-dismiss",
+	resolvePaths: "devhub:conversation:resolve-paths",
+	openFile: "devhub:conversation:open-file",
 	/** main → page: `(agentId, revision, event)`. */
 	event: "devhub:conversation:event",
 } as const;
@@ -83,6 +89,28 @@ export type ConversationCommandWire =
 			readonly kind: "set-setting";
 			readonly which: "model" | "effort" | "mode";
 			readonly id: string;
+	  }
+	/** Ask about the MCP servers, or do one of a server's `McpServer.actions` but `sign-in`. */
+	| { readonly kind: "mcp"; readonly request: McpRequestWire }
+	/**
+	 * Nothing is to be written after the usage limit the Agent stopped at
+	 * (`Transcript.limitResume`'s Cancel), or its failure has been read (Dismiss).
+	 */
+	| { readonly kind: "cancel-limit-resume" };
+
+/**
+ * Where in a file a link in the conversation points, beyond the file itself:
+ * a line (and column), or a range of lines. One-based, as every editor counts.
+ */
+export type FileRange =
+	| { readonly kind: "line"; readonly line: number; readonly column: number }
+	| { readonly kind: "lines"; readonly from: number; readonly to: number };
+
+export type McpRequestWire =
+	| { readonly action: "refresh" }
+	| {
+			readonly action: "reconnect" | "enable" | "disable";
+			readonly server: string;
 	  };
 
 export interface ConversationAttachment {
@@ -136,6 +164,8 @@ export interface ConversationApi {
 		request: RequestId,
 		answer: RequestAnswer,
 	): Promise<void>;
+	/** Cancel what `Transcript.limitResume` says DevHub will do, or dismiss why it failed. */
+	cancelLimitResume(agentId: string): Promise<void>;
 	/**
 	 * Take the conversation back to before `message`, one of `rewindTargets`.
 	 * Refused, with the reason, when it cannot be rewound to now.
@@ -182,9 +212,48 @@ export interface ConversationApi {
 		id: string,
 	): Promise<void>;
 	/**
+	 * Ask the Agent's CLI about its MCP servers, or reconnect, enable or
+	 * disable one. Resolves once the request is written; what the CLI
+	 * answers is in `Transcript.mcp`.
+	 */
+	mcp(agentId: string, request: McpRequestWire): Promise<void>;
+	/**
+	 * Sign in to one of the Agent's MCP servers: its CLI's own `mcp login`,
+	 * run on the Agent's machine and shown in `Transcript.mcpSignIn`.
+	 * Resolves once it has started.
+	 */
+	signIn(agentId: string, server: string): Promise<void>;
+	/** A line for the running sign-in's prompt (the redirect URL pasted back). */
+	signInInput(agentId: string, text: string): Promise<void>;
+	cancelSignIn(agentId: string): Promise<void>;
+	/** Put away a sign-in that has ended. */
+	dismissSignIn(agentId: string): Promise<void>;
+	/**
 	 * The Agent's unsent draft is now `text` (empty: none). Main keeps the last
 	 * one it is told, across restarts, for as long as the Agent exists
 	 * (`main/agent/conversation/drafts.ts`).
 	 */
 	saveDraft(agentId: string, text: string): Promise<void>;
+	/**
+	 * Which of `paths`, as the conversation's text spells them (absolute,
+	 * `~/…`, or relative to `cwd`), name a file on the Agent's machine: each
+	 * answered, in order, with the file's absolute path or `null`. `cwd` is
+	 * `undefined` only when every path is absolute or `~/…`.
+	 */
+	resolvePaths(
+		agentId: string,
+		cwd: string | undefined,
+		paths: readonly string[],
+	): Promise<readonly (string | null)[]>;
+	/**
+	 * Open a file on the Agent's machine (an absolute path `resolvePaths`
+	 * answered) in the editor of the open Workspace that contains it, else
+	 * of the Agent's own Workspace, at `range`. Rejects, with the reason,
+	 * when the file is gone or there is no editor to open it in.
+	 */
+	openFile(
+		agentId: string,
+		path: string,
+		range: FileRange | undefined,
+	): Promise<void>;
 }

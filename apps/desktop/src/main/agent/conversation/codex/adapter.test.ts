@@ -282,7 +282,14 @@ describe("the handshake", () => {
 		// The enabled skills, offered after `$` beside the commands after `/`.
 		expect(
 			session.commands.map((command) => `${command.trigger}${command.name}`),
-		).toEqual(["/model", "/effort", "/approvals", "/resume", "/restart"]);
+		).toEqual([
+			"/model",
+			"/effort",
+			"/approvals",
+			"/resume",
+			"/restart",
+			"/mcp",
+		]);
 		harness.receive(skills!);
 		expect(
 			harness.transcript.session.commands.filter(
@@ -866,15 +873,16 @@ describe("subagents", () => {
 			}
 		}
 		expect(outline(harness.transcript)).toMatchInlineSnapshot(`
-      [
-        "tool spawnAgent "Start a subagent: List the files in src/" succeeded spawns explorer/completed",
-        "  assistant: Listing.",
-        "  tool commandExecution "ls src" succeeded -> "main.ts\\n"",
-        "tool wait "Wait for subagents" succeeded",
-        "assistant: src/ has main.ts.",
-        "turn-end completed 2100ms",
-      ]
-    `);
+			[
+			  "tool spawnAgent "Start a subagent: List the files in src/" succeeded spawns explorer/completed",
+			  "  assistant: Listing.",
+			  "  tool commandExecution "ls src" succeeded -> "main.ts\\n"",
+			  "tool wait "Wait for subagents" succeeded",
+			  "assistant: src/ has main.ts.",
+			  "user(person): delegate",
+			  "turn-end completed 2100ms",
+			]
+		`);
 		expect(harness.entry(`${MAIN}/item-spawn`)).toMatchObject({
 			spawns: {
 				prompt: "List the files in src/\nand report back.",
@@ -1359,6 +1367,7 @@ describe("multi-agent v2 subagents", () => {
 			  "  tool commandExecution "make test" succeeded -> "ok\\n"",
 			  "tool wait "Wait for subagents" succeeded",
 			  "assistant: src/ has main.ts; the tests could not finish.",
+			  "user(person): delegate",
 			  "turn-end completed 2100ms",
 			]
 		`);
@@ -2552,6 +2561,95 @@ describe("taking back the last turn", () => {
 		expect(harness.transcript.sending).toEqual([]);
 	});
 
+	it("is working from a message's write until the end of its turn, which answers it even when its item never came back", () => {
+		const harness = oneTurn();
+		harness.command({
+			kind: "send",
+			text: "more",
+			images: [],
+			origin: "person",
+		});
+		expect(conversationStatus(harness.transcript)).toBe("working");
+		const turn2 = {
+			id: "turn-2",
+			items: [],
+			itemsView: "notLoaded",
+			status: "inProgress",
+			error: null,
+			startedAt: null,
+			completedAt: null,
+			durationMs: null,
+		};
+		harness.receive({ id: 6, result: { turn: turn2 } });
+		harness.receive({
+			method: "turn/started",
+			params: { threadId: MAIN, turn: turn2 },
+		});
+		harness.receive({
+			method: "turn/completed",
+			params: {
+				threadId: MAIN,
+				turn: { ...turn2, status: "completed", durationMs: 3 },
+			},
+		});
+		expect(harness.transcript.sending).toEqual([]);
+		expect(conversationStatus(harness.transcript)).toBe("idle");
+		expect(
+			harness.transcript.entries
+				.slice(-2)
+				.map((each) =>
+					each.kind === "user"
+						? `user(${each.origin}): ${each.text}`
+						: each.kind,
+				),
+		).toEqual(["user(person): more", "turn-end"]);
+	});
+
+	it("shows the conversation compacting while its contextCompaction item runs, and the divider once it is done", () => {
+		const harness = oneTurn();
+		harness.command({
+			kind: "send",
+			text: "more",
+			images: [],
+			origin: "person",
+		});
+		const turn2 = {
+			id: "turn-2",
+			items: [],
+			itemsView: "notLoaded",
+			status: "inProgress",
+			error: null,
+			startedAt: null,
+			completedAt: null,
+			durationMs: null,
+		};
+		harness.receive({ id: 6, result: { turn: turn2 } });
+		harness.receive({
+			method: "turn/started",
+			params: { threadId: MAIN, turn: turn2 },
+		});
+		const compaction = (method: string) => ({
+			method,
+			params: {
+				threadId: MAIN,
+				turnId: "turn-2",
+				startedAtMs: 0,
+				completedAtMs: 0,
+				item: { type: "contextCompaction", id: "item-compact" },
+			},
+		});
+		harness.receive(compaction("item/started"));
+		expect(harness.transcript.compacting).toBe(true);
+		expect(harness.transcript.entries.at(-1)?.kind).not.toBe("compaction");
+		harness.receive(compaction("item/completed"));
+		expect(harness.transcript.compacting).toBe(false);
+		expect(harness.transcript.entries.at(-1)).toMatchObject({
+			kind: "compaction",
+			id: `${MAIN}/item-compact`,
+		});
+		expect(conversationStatus(harness.transcript)).toBe("working");
+	});
+
 	it("replays to the same rewound transcript and writes nothing", () => {
 		const live = oneTurn();
 		live.rewind(USER);
@@ -2579,7 +2677,7 @@ describe("a captured app-server that is not signed in", () => {
 			failure: {
 				code: "not_signed_in",
 				detail:
-					"codex 0.156.1 is not signed in. Run `codex login` in a terminal.",
+					"codex 0.156.1 is not signed in. Sign in with `codex login` in a terminal on this Agent's machine, then try again.",
 			},
 		});
 		expect(transcript.entries).toEqual([]);
@@ -2674,6 +2772,21 @@ describe("going on with another thread (/resume)", () => {
 			text: "here",
 			images: [],
 			origin: "person",
+		});
+		harness.receive({
+			id: (harness.lastWrite() as { id: number }).id,
+			result: {
+				turn: {
+					id: "t-1",
+					items: [],
+					itemsView: "full",
+					status: "inProgress",
+					error: null,
+					startedAt: null,
+					completedAt: null,
+					durationMs: null,
+				},
+			},
 		});
 		harness.receive({
 			method: "turn/started",
@@ -2776,6 +2889,21 @@ describe("restarting the session", () => {
 			origin: "person",
 		});
 		harness.receive({
+			id: (harness.lastWrite() as { id: number }).id,
+			result: {
+				turn: {
+					id: "t-1",
+					items: [],
+					itemsView: "full",
+					status: "inProgress",
+					error: null,
+					startedAt: null,
+					completedAt: null,
+					durationMs: null,
+				},
+			},
+		});
+		harness.receive({
 			method: "turn/started",
 			params: {
 				threadId: MAIN,
@@ -2793,6 +2921,54 @@ describe("restarting the session", () => {
 		});
 		return harness;
 	}
+
+	it("stops a thread whose turn the provider refused as unauthorized, and a restart goes on from it", () => {
+		const harness = running();
+		harness.receive({
+			method: "turn/completed",
+			params: {
+				threadId: MAIN,
+				turn: {
+					id: "t-1",
+					items: [],
+					itemsView: "notLoaded",
+					status: "failed",
+					error: {
+						message: "Your access token could not be refreshed.",
+						codexErrorInfo: "unauthorized",
+						additionalDetails: null,
+					},
+					startedAt: null,
+					completedAt: null,
+					durationMs: null,
+				},
+			},
+		});
+		expect(harness.transcript.state).toMatchObject({
+			phase: "broken",
+			failure: {
+				code: "not_signed_in",
+				detail: expect.stringMatching(
+					/said: “Your access token could not be refreshed\.”\. Sign in with `codex login`/,
+				) as string,
+			},
+		});
+		// Stopped, it reads nothing but a new server's start.
+		expect(harness.adapter.restart()).toEqual({
+			kind: "restart",
+			session: [],
+			mark: [RESTART_MARK],
+		});
+		const before = harness.written.length;
+		harness.receive(RESTART_MARK);
+		expect(harness.transcript.state).toEqual({
+			phase: "ready",
+			turn: "rewinding",
+		});
+		expect(harness.writesSince(before)).toMatchObject([
+			{ method: "initialize" },
+		]);
+	});
 
 	it("starts app-server again, with the restart mark between the two", () => {
 		const harness = running();
@@ -3185,5 +3361,315 @@ describe("the thread's model, against the models model/list names", () => {
 		expect(session.model.choices).toEqual([]);
 		expect(session.model.unchangeable).toContain("catalog unavailable");
 		expect(session.effort.unchangeable).toContain("catalog unavailable");
+	});
+});
+
+describe("the MCP servers", () => {
+	/** One `McpServerStatus` as `mcpServerStatus/list` names it, with the fields the panel does not read. */
+	function server(fields: Record<string, unknown>): Record<string, unknown> {
+		return {
+			runtimeStatus: null,
+			pluginId: null,
+			httpOrigin: null,
+			serverInfo: null,
+			serverCapabilities: null,
+			tools: {},
+			toolsError: null,
+			resources: [],
+			resourceTemplates: [],
+			authStatus: "unsupported",
+			...fields,
+		};
+	}
+
+	/** The last request written: its id, method and params. */
+	function lastCall(harness: Harness): {
+		readonly id: number;
+		readonly method: string;
+		readonly params?: unknown;
+	} {
+		return harness.lastWrite() as never;
+	}
+
+	it("asks for them with the documented mcpServerStatus/list, for the thread, following every page", () => {
+		const harness = ready();
+		harness.command({ kind: "mcp", request: { action: "refresh" } });
+		const first = lastCall(harness);
+		expect(first.method).toBe("mcpServerStatus/list");
+		expect(first.params).toEqual({
+			detail: "toolsAndAuthOnly",
+			threadId: MAIN,
+		});
+		harness.receive({
+			id: first.id,
+			result: {
+				data: [server({ name: "docs", runtimeStatus: "connected" })],
+				nextCursor: "page-2",
+			},
+		});
+		expect(harness.transcript.mcp.servers).toBeUndefined();
+		const second = lastCall(harness);
+		expect(second.params).toEqual({
+			detail: "toolsAndAuthOnly",
+			threadId: MAIN,
+			cursor: "page-2",
+		});
+		harness.receive({
+			id: second.id,
+			result: {
+				data: [
+					server({
+						name: "linear",
+						runtimeStatus: "authenticationRequired",
+						authStatus: "notLoggedIn",
+						pluginId: "linear@openai-curated",
+					}),
+					server({
+						name: "broken",
+						runtimeStatus: "failed",
+						toolsError: "connection refused",
+					}),
+					server({ name: "later", authStatus: "notLoggedIn" }),
+					server({ name: "off", runtimeStatus: "disabled" }),
+				],
+				nextCursor: null,
+			},
+		});
+		expect(harness.transcript.mcp.servers).toEqual([
+			{
+				name: "docs",
+				status: "connected",
+				said: "connected",
+				error: undefined,
+				source: undefined,
+				actions: ["reconnect"],
+			},
+			{
+				name: "linear",
+				status: "needs-sign-in",
+				said: "authenticationRequired",
+				error: undefined,
+				source: "plugin linear@openai-curated",
+				actions: ["sign-in", "reconnect"],
+			},
+			{
+				name: "broken",
+				status: "failed",
+				said: "failed",
+				error: "connection refused",
+				source: undefined,
+				actions: ["reconnect"],
+			},
+			{
+				name: "later",
+				status: "needs-sign-in",
+				said: "notLoggedIn",
+				error: undefined,
+				source: undefined,
+				actions: ["sign-in", "reconnect"],
+			},
+			{
+				name: "off",
+				status: "disabled",
+				said: "disabled",
+				error: undefined,
+				source: undefined,
+				actions: [],
+			},
+		]);
+		// Nothing about them in the conversation itself.
+		expect(harness.transcript.entries).toEqual([]);
+	});
+
+	function listing(servers: readonly Record<string, unknown>[]): Harness {
+		const harness = ready();
+		harness.command({ kind: "mcp", request: { action: "refresh" } });
+		harness.receive({
+			id: lastCall(harness).id,
+			result: { data: servers.map(server), nextCursor: null },
+		});
+		return harness;
+	}
+
+	it("reconnects with the documented config/mcpServer/reload, every server working until it is answered, and asks again after", () => {
+		const harness = listing([
+			{ name: "docs", runtimeStatus: "connected" },
+			{ name: "broken", runtimeStatus: "failed" },
+		]);
+		harness.command({
+			kind: "mcp",
+			request: { action: "reconnect", server: "broken" },
+		});
+		const reload = lastCall(harness);
+		expect(reload).toEqual({
+			id: reload.id,
+			method: "config/mcpServer/reload",
+		});
+		expect(harness.transcript.mcp.working).toEqual([
+			{ server: "docs", action: "reconnect" },
+			{ server: "broken", action: "reconnect" },
+		]);
+		harness.receive({ id: reload.id, result: {} });
+		expect(harness.transcript.mcp.working).toEqual([]);
+		expect(lastCall(harness).method).toBe("mcpServerStatus/list");
+	});
+
+	it("offers no enabling or disabling, which Codex keeps in its config", () => {
+		const harness = listing([{ name: "off", runtimeStatus: "disabled" }]);
+		expect(() =>
+			harness.command({
+				kind: "mcp",
+				request: { action: "enable", server: "off" },
+			}),
+		).toThrow("enable is not offered for the MCP server off now");
+	});
+
+	it("says a refused request in the panel until the person makes the next one", () => {
+		const harness = listing([{ name: "broken", runtimeStatus: "failed" }]);
+		harness.command({
+			kind: "mcp",
+			request: { action: "reconnect", server: "broken" },
+		});
+		harness.receive({
+			id: lastCall(harness).id,
+			error: { code: -32603, message: "failed to refresh MCP servers: boom" },
+		});
+		expect(harness.transcript.mcp.failure).toBe(
+			"Reconnecting the MCP servers failed: failed to refresh MCP servers: boom",
+		);
+		expect(harness.transcript.mcp.working).toEqual([]);
+		harness.command({
+			kind: "mcp",
+			request: { action: "reconnect", server: "broken" },
+		});
+		expect(harness.transcript.mcp.failure).toBeUndefined();
+	});
+});
+
+describe("a turn the plan's usage limit stopped", () => {
+	const RESETS = 1_790_003_600;
+	/** A turn started by "go": its answer, its start and the message, as app-server gives them. */
+	function started(): Harness {
+		const harness = ready();
+		harness.command({ kind: "send", text: "go", images: [], origin: "person" });
+		for (const line of fixture("turn.handwritten.ndjson").slice(0, 4))
+			harness.receive(line);
+		return harness;
+	}
+	const limits = (usedPercent: number) => ({
+		method: "account/rateLimits/updated",
+		params: {
+			rateLimits: {
+				limitId: "codex",
+				limitName: null,
+				normalModelSlug: null,
+				primary: { usedPercent, windowDurationMins: 300, resetsAt: RESETS },
+				secondary: {
+					usedPercent: 20,
+					windowDurationMins: 10080,
+					resetsAt: RESETS + 99,
+				},
+				credits: null,
+				individualLimit: null,
+				spendControlReached: null,
+				planType: null,
+				rateLimitReachedType: usedPercent >= 100 ? "rate_limit_reached" : null,
+			},
+		},
+	});
+	const failed = (codexErrorInfo: unknown) => ({
+		method: "turn/completed",
+		params: {
+			threadId: MAIN,
+			turn: {
+				id: "turn-1",
+				items: [],
+				itemsView: "notLoaded",
+				status: "failed",
+				error: {
+					message: "You've hit your usage limit.",
+					codexErrorInfo,
+					additionalDetails: null,
+				},
+				startedAt: null,
+				completedAt: null,
+				durationMs: null,
+			},
+		},
+	});
+	const lastEnd = (harness: Harness) =>
+		harness.transcript.entries.findLast((each) => each.kind === "turn-end");
+
+	it("ends with the limit, reset when the used-up window resets", () => {
+		const harness = started();
+		harness.receive(limits(100));
+		harness.receive(failed("usageLimitExceeded"));
+		expect(lastEnd(harness)).toMatchObject({
+			outcome: "failed",
+			limit: { resetsAt: RESETS * 1000 },
+		});
+	});
+
+	it("learns the reset from the rate limits Codex reports after the turn", () => {
+		const harness = started();
+		harness.receive(limits(60));
+		harness.receive(failed("usageLimitExceeded"));
+		expect(lastEnd(harness)).toMatchObject({ limit: { resetsAt: undefined } });
+		harness.receive(limits(100));
+		expect(lastEnd(harness)).toMatchObject({
+			limit: { resetsAt: RESETS * 1000 },
+		});
+	});
+
+	it("is not a turn that failed for another reason", () => {
+		for (const info of [
+			null,
+			"serverOverloaded",
+			{ httpConnectionFailed: { httpStatusCode: 429 } },
+		]) {
+			const harness = started();
+			harness.receive(limits(100));
+			harness.receive(failed(info));
+			expect(lastEnd(harness), JSON.stringify(info)).toMatchObject({
+				limit: undefined,
+			});
+		}
+	});
+
+	it("goes on with a message sent for the person, which says so", () => {
+		const harness = started();
+		harness.receive(limits(100));
+		harness.receive(failed("usageLimitExceeded"));
+		harness.command({
+			kind: "send",
+			text: "続けて",
+			images: [],
+			origin: "after-limit",
+		});
+		const clientUserMessageId = (
+			harness.lastWrite() as { params: { clientUserMessageId: string } }
+		).params.clientUserMessageId;
+		expect(clientUserMessageId).toMatch(/^devhub-after-limit-\d+$/);
+		expect(harness.transcript.sending).toMatchObject([
+			{ text: "続けて", origin: "after-limit" },
+		]);
+		harness.receive({
+			method: "item/completed",
+			params: {
+				item: {
+					type: "userMessage",
+					id: "item-resume",
+					clientId: clientUserMessageId,
+					content: [{ type: "text", text: "続けて", text_elements: [] }],
+				},
+				threadId: MAIN,
+				turnId: "turn-2",
+				completedAtMs: 1790000000000,
+			},
+		});
+		expect(harness.entry(`${MAIN}/item-resume`)).toMatchObject({
+			kind: "user",
+			origin: "after-limit",
+		});
 	});
 });

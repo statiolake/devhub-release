@@ -240,6 +240,15 @@ export type AppErrorCodeWire =
 	| "editor_restarting"
 	/** It kept dying, so DevHub stopped building it again. */
 	| "editor_restart_exhausted"
+	/**
+	 * The VS Code theme's terminal colours could not be read from Scratch's
+	 * workbench (`main/shell/terminalColors.ts`), or were not colours.
+	 *
+	 * Its own code because the consequence is a missing reading and not a
+	 * failed action: the Agent panes keep the colours they had. Said once
+	 * until a read works again.
+	 */
+	| "terminal_colors_unreadable"
 	/** The Agent Surface has no live channel to its Agent. */
 	| "agent_not_connected"
 	/** The Agent is gone: it ended, or something ended it. */
@@ -351,6 +360,21 @@ export type AppErrorCodeWire =
 	/** The session DevHub needs is not the session that is there. */
 	| "tmux_session_conflict"
 	/**
+	 * tmux's socket path does not fit in a socket address (`sun_path`: 104
+	 * bytes on macOS, with its NUL), so no tmux client can reach a server.
+	 *
+	 * Its own code because it used to be read as a conflict — "another DevHub
+	 * owns it" — which sent the reader looking for a second DevHub that did not
+	 * exist. The detail names the path, its length and the fix.
+	 */
+	| "terminal_socket_path_too_long"
+	/**
+	 * tmux could not use its socket or the directory it lives in — permission
+	 * denied, unsafe permissions, something that is not a socket — so no tmux
+	 * client can reach a server. The detail is tmux's own line naming the path.
+	 */
+	| "terminal_socket_unusable"
+	/**
 	 * The state file was from an older DevHub and moving it forward changed
 	 * something the person did not do — a Workspace merged into another,
 	 * Agents removed. Nothing failed; it is said because it happened without
@@ -373,7 +397,18 @@ export type AppErrorCodeWire =
 	 * input source is already ASCII-capable, and only this one thing is gone.
 	 * Said once; DevHub does not try again until it is started again.
 	 */
-	| "input_source_unavailable";
+	| "input_source_unavailable"
+	/**
+	 * A CLI's usage limits could not be read in the background
+	 * (`main/shell/usageReaders.ts`): its process would not start or stopped,
+	 * it refused the request, or it answered in a shape DevHub does not read.
+	 *
+	 * Its own code because, like the input source, the consequence is a
+	 * missing reading and not a failed action: the Sidebar goes on with what
+	 * GUI Agents report. Said once; DevHub does not ask again until it is
+	 * started again.
+	 */
+	| "usage_unreadable";
 
 /**
  * The sentence each failure is shown as.
@@ -404,6 +439,8 @@ export const APP_ERROR_SUMMARY: Readonly<Record<AppErrorCodeWire, string>> = {
 	editor_restarting: "The workbench stopped unexpectedly and is restarting.",
 	editor_restart_exhausted:
 		"The workbench kept stopping and will not be restarted again.",
+	terminal_colors_unreadable:
+		"The Agent panes could not take the VS Code theme's terminal colours, and keep the colours they had.",
 	agent_not_connected: "The agent surface is not connected.",
 	agent_exited: "The agent has exited.",
 	agent_runtime_unavailable: "The agent runtime is unavailable.",
@@ -438,11 +475,15 @@ export const APP_ERROR_SUMMARY: Readonly<Record<AppErrorCodeWire, string>> = {
 	tmux_command_timed_out: "The terminal runtime did not answer in time.",
 	tmux_session_conflict:
 		"The terminal session DevHub needs is not the one that is there.",
+	terminal_socket_path_too_long: "The terminal socket path is too long.",
+	terminal_socket_unusable: "DevHub cannot use the terminal socket.",
 	state_migrated: "DevHub updated its saved Workspaces for this version.",
 	dev_container_not_stopped:
 		"A dev container DevHub started is still running: it could not be stopped.",
 	input_source_unavailable:
 		"Chords cannot switch the keyboard out of an input method: DevHub could not change the input source.",
+	usage_unreadable:
+		"DevHub could not read a CLI's usage limits, and will not try again until it is restarted.",
 };
 export type AppErrorModuleWire =
 	| "app"
@@ -844,7 +885,11 @@ export interface TerminalPaletteWire {
 	readonly cursorText: string;
 	readonly foreground: string;
 	readonly selectionBackground: string;
-	readonly selectionForeground: string;
+	/**
+	 * Absent when the VS Code theme leaves `terminal.selectionForeground`
+	 * unset: a selected cell keeps its own colour, as it does in VS Code.
+	 */
+	readonly selectionForeground: string | undefined;
 }
 export interface TerminalThemeWire {
 	readonly dark: TerminalPaletteWire;
