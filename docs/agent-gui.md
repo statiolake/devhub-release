@@ -828,6 +828,41 @@ Workspace whose editor cannot be reached, or a machine that could not be
 asked is said once, the way every other failure on the Agents page is — never
 an empty editor for a file that is not there.
 
+## Issue and pull request references open on GitHub
+
+`#128` and `owner/repo#128` in the conversation are links to that Issue or
+pull request on GitHub: a click opens
+`https://github.com/owner/repo/issues/128` in the default browser, which
+GitHub sends on to the pull request when 128 is one. DevHub has no Issue view
+of its own for them to open in.
+
+**Where they are found.** Exactly where paths are: the prose and inline code
+once the paragraph has finished streaming, a tool call's title and output
+(`git log`'s `(#128)`, `gh`'s lists), and nowhere in a fenced code block. The
+two are found by one pass over the text (`shell/conversation/textLinks.ts`),
+so a word is at most one of them: `owner/repo#128` is a reference and not a
+path, and `src/a.ts#L12` is a path's line and not a reference.
+
+**What counts as one.** `#` and a number, with `owner/repo` before it or
+not, inside one word as a path is. It does not run on from a letter, digit,
+`/`, `.`, `#`, `&` or `@` before it (`PR#12`, `a.ts#12` and `&#12;` are not
+references) nor into a letter or digit after it (`#12a`); anything else may
+stand either side, CJK included, so `#128を` is `#128`. A word with `://` in it
+is a URL, and a `#12` in it is the URL's: a GitHub link the Agent wrote stays
+the link it wrote. A Markdown heading's `#` is never one — it is followed by a
+space, and the heading's text is drawn without it.
+
+**Which repository.** `owner/repo#128` is linked as written. A bare `#128` is
+numbered in the Agent's Workspace's GitHub repository — the one DevHub reads
+the Workspace's pull request from: `upstream` in a fork, else `origin`
+(`issueRepository` in the repository status). A Workspace whose `origin` is
+not a github.com repository has none, and there a bare `#128` stays text.
+
+**Nothing is asked of GitHub** to draw a link. Hovering one says its title
+only when DevHub already has it — the Workspace's own Issue and pull request,
+from the Sidebar's status — and the URL otherwise. A browser that could not
+be opened is said the way every other failure on the Agents page is.
+
 ## Messages that wait, and sending one into a turn
 
 A message you send while the Agent is idle is written to the CLI at once, and
@@ -1130,27 +1165,33 @@ sessions DevHub can list, so they have their New row only.
 - **Taking one.** Return starts a new Agent from that profile resuming the
   session (a launch that resumes, below), ⌥Return in the other presentation,
   ⌘Return beside the editor, exactly as a New row does.
-- **Assign Issue** acts on the folder before it asks which agent. Once the
-  person picks a row of "Where to work on owner/repo#128", DevHub does the
-  folder work and switches to it: it creates the worktree
-  (`../<repo>_feature_128-wip` for a new branch; `../<repo>_<branch>`, with
-  `/` as `_`, for the branch the work already has), or opens the worktree that
-  branch is already checked out in, or opens the root checkout as it stands — and opens that
-  folder as the selected Workspace, as opening one does. Only then does it ask
-  which agent, with New Agent's picker for that Workspace, word for word under
-  the title "Agent for owner/repo#128": New rows, the folder's earlier
-  sessions with their preview, ⌥Return, ⌘Return. An existing worktree or the
-  root checkout offers its sessions — the session that wrote a pull request is
-  there when review comments arrive; a worktree just created has none, so it
-  offers the New rows only. A resumed session is told about the Issue the way
-  a new Agent is: the action's template is queued for it (after the review
-  sheet, when the action asks for one) and sent when the resumed CLI is idle.
-  A folder that cannot be made (a directory in the way, a branch nowhere to be
-  fetched) is said under the branch question and no agent is asked about; a
-  fetch that failed asks whether to start from the copy on disk first.
-  Escaping the agent question goes back to the branch question and leaves the
-  Workspace, and the worktree it may have created, in place: they were opened
-  like any other, and closing them is its own act.
+- **Assign Issue** makes the folder before it asks which agent, and opens it
+  only once the agent is chosen. Once the person picks a row of "Where to work
+  on owner/repo#128", DevHub does the folder work and nothing else: it creates
+  the worktree (`../<repo>_feature_128-wip` for a new branch;
+  `../<repo>_<branch>`, with `/` as `_`, for the branch the work already has),
+  or takes the worktree that branch is already checked out in, or the root
+  checkout as it stands. No Workspace is opened or selected and no editor
+  starts, so the keyboard stays in the picker. It then asks which agent with
+  New Agent's picker, word for word under the title "Agent for
+  owner/repo#128", about that folder by its path on its machine: New rows,
+  the folder's earlier sessions with their preview (read by cwd, as New
+  Agent's are), ⌥Return, ⌘Return. An existing worktree or the root checkout
+  offers its sessions — the session that wrote a pull request is there when
+  review comments arrive; a worktree just created has none, so it offers the
+  New rows only. Choosing the agent is one act: the folder is opened as the
+  selected Workspace (or the Workspace already open for it is selected), the
+  Agent is created there — the editor starting as it does for any Workspace,
+  the keyboard landing as arriving at a Workspace puts it — and the Issue is
+  told to it: the action's template is queued (after the review sheet, when
+  the action asks for one) and sent when the CLI is idle, a resumed one
+  included. A folder that cannot be made (a directory in the way, a branch
+  nowhere to be fetched) is said under the branch question and no agent is
+  asked about; a fetch that failed asks whether to start from the copy on disk
+  first. An agent that cannot start is said under the agent question.
+  Escaping the agent question goes back to the branch question and opens no
+  Workspace; a worktree it created stays on disk, and the branch question
+  offers it as "Existing worktree" next time.
 
 A launch that resumes is an ordinary launch whose arguments end with the
 terminal mode's resume: `--resume <session id>` or `resume <thread id>`. They
@@ -1403,14 +1444,19 @@ and changes it for this session.
 
 The foot of the Sidebar says how much of Claude's and Codex's rate limits is
 used: one slim row per CLI — its name, a bar, the percentage and when that
-window resets, *12% (until 16:50)* — for its window that resets soonest among
-the current readings (the five-hour one, usually). The reset is the time on
+window resets, *12% (until 16:50)* — for its shortest window, by the length
+the CLI gives it (Codex's `windowDurationMins`, Claude's `five_hour` and
+`seven_day`): the five-hour one over the seven-day one, and a window of no
+known length last. The reset is the time on
 the 24-hour clock while it is within twelve hours, past midnight too, and the
-date alone in the reader's locale (*10/3*) when further off; an unknown or
-past reset has no parenthesis, and a narrow column cuts the parenthesis before
-the percentage. The row's bar and numbers are quiet grey until 75%, orange to
-90%, red beyond — by the strictest of the CLI's current windows, not only the
-shown one; when the colour comes from another window, a small caption under
+date alone in the reader's locale (*10/3*) when further off; an unknown reset
+has no parenthesis, and a narrow column cuts the parenthesis before the
+percentage. When the shown window's last reading has passed its reset, the
+window has started again — the account reports an unstarted window as nothing,
+so that old reading is what stays — and the row says so, faded, *0% (reset)*,
+rather than turning to a longer window. The row's bar and numbers are quiet grey until 75%, orange to
+90%, red beyond — by the strictest of the CLI's windows (a reset one counting as
+empty), not only the shown one; when the colour comes from another window, a small caption under
 the bar names it by the CLI's label (*Approaching 7-day limit*, *7-day limit
 nearly reached*). The rows share one grid, so every CLI's bar has the same
 width and edges whatever the words beside it. On the collapsed rail the words
@@ -1420,9 +1466,7 @@ five-hour and seven-day (`unifiedWindows` of its `rate_limit_event`), Codex's
 labelled bar with the percentage and its reset (*Resets in 2h 10m · 16:40*,
 or the date alone, *10/3*, when over twelve hours away), worked out by the tooltip as it opens. A reading
 whose reset has passed is history: faded, and said to be (*nothing reported
-since*); history neither is the Sidebar row's shown window nor colours it, and a CLI
-whose readings are all history shows the one nearest its limit, faded and
-uncoloured.
+since*).
 
 The numbers come from two places, merged per window in main. **DevHub asks
 the accounts itself**, in the background (`main/shell/usageReaders.ts`): one

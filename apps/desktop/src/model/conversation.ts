@@ -791,8 +791,17 @@ export interface Usage {
 }
 
 export interface RateLimit {
-  /** Which window, in words: `5-hour`, `7-day`, or the CLI's own name for it. */
+  /**
+   * Which window, in words: `5-hour`, `7-day`, or the CLI's own name for it.
+   * A label and the window's identity, never read for its length.
+   */
   readonly window: string;
+  /**
+   * How long the window is, in minutes, as the CLI says it where it is
+   * decoded (Codex's `windowDurationMins`, the documented length of Claude's
+   * `five_hour` and `seven_day`); `undefined` when the CLI does not say.
+   */
+  readonly durationMinutes: number | undefined;
   /** 0–100. */
   readonly usedPercent: number | undefined;
   /** Epoch milliseconds. */
@@ -827,19 +836,6 @@ export function withRateLimits(
   const byName = new Map((known ?? []).map((one) => [one.window, one]));
   for (const one of reported) byName.set(one.window, one);
   return [...byName.values()];
-}
-
-/** The window nearest its limit, which is the one that stops the CLI first. */
-export function mostUsedRateLimit<
-  W extends { readonly usedPercent?: number | undefined },
->(windows: readonly W[]): W | undefined {
-  return windows.reduce<W | undefined>(
-    (most, one) =>
-      most === undefined || (one.usedPercent ?? -1) > (most.usedPercent ?? -1)
-        ? one
-        : most,
-    undefined,
-  );
 }
 
 export const CONVERSATION_FAILURE_CODES = [
