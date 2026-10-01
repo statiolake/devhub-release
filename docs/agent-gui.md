@@ -806,6 +806,15 @@ relative word counts when it has a `/` in it or ends in an extension
 
 A URL is never a path, and a trailing full stop is the sentence's.
 
+**Markdown links to files.** A link the Agent writes whose target is not a
+URL — `[a.ts](src/a.ts)`, `[a.ts](/work/app/src/a.ts#L12)`,
+`[a.ts](file:///work/app/src/a.ts)` — is a file link too, with the same
+positions, and opens in the editor rather than being handed to the browser
+(which could only refuse it as an invalid URL). It is checked when it is
+clicked, and a target that names no file says so. A link with a scheme
+(`https:`, `mailto:`) still opens in the browser, and an anchor (`#usage`)
+opens nothing.
+
 **Only files that are there.** A word that could be a path is a link only
 once DevHub has checked that it is a file on the Agent's machine — this Mac,
 or the host an SSH Workspace's Agent runs on — so *and/or* or *e.g.* stays
@@ -1075,6 +1084,25 @@ focused or dragged; its handle drags it anywhere in the pane, main remembers
 the place per presentation (`state.json` `smart_buttons`), and a double-click
 on the handle puts it back.
 
+**Automatic actions.** The box also carries an **Auto** menu: a check box per
+action whose trigger may be automatic (`AUTOMATIC_TRIGGERS` in
+`model/automaticActions.ts`: commit, push, review comments, failing CI). A
+ticked action is sent on its own when its button would appear. The choice is
+on the Agent (`Agent.automaticActions`, the `set_automatic_action` intent), off
+by default and not restored after DevHub restarts. Main decides when, on the
+two clocks the conditions move on — the projection (an Agent going idle, a box
+ticked) and the repository status (comments, CI) — and sends through the same
+`runAgentAction` a press does. A condition is read as a run of events: an
+episode starts each time it starts to hold, and for review comments a rise in
+the number of unresolved threads is a new event within one; another pull
+request is another episode. Each event is sent once, and an event already
+standing when the box was ticked, or answered by a press of the button, is not
+sent. A reading with no repository status is no news, not the end of an
+episode. Nothing goes to an Agent that is not idle or has something queued,
+and one trigger at a time, in trigger order, so pushing is decided on the
+repository committing left. With no button offered and nothing ticked, the box
+is only the Auto menu and shows while the pane is pointed at.
+
 **Continuing an Agent that is not idle.** A continue is a stop followed by a
 resume elsewhere, in this order: the new Agent is launched on the session
 first, and the one it replaces is stopped once the new one is running and
@@ -1168,10 +1196,17 @@ sessions DevHub can list, so they have their New row only.
 - **Assign Issue** makes the folder before it asks which agent, and opens it
   only once the agent is chosen. Once the person picks a row of "Where to work
   on owner/repo#128", DevHub does the folder work and nothing else: it creates
-  the worktree (`../<repo>_feature_128-wip` for a new branch;
-  `../<repo>_<branch>`, with `/` as `_`, for the branch the work already has),
-  or takes the worktree that branch is already checked out in, or the root
-  checkout as it stands. No Workspace is opened or selected and no editor
+  the worktree, or takes the worktree that branch is already checked out in,
+  or the root checkout as it stands. A new worktree is named for the Issue,
+  not the branch: `../<repo>_128` for Issue #128 whichever branch it holds
+  (`feature/128-wip`, or the name it is renamed to later), and for a pull
+  request the Issue its branch names (`feature/128-…` → `../<repo>_128`, the
+  same rule the Sidebar links a Workspace to its Issue by), or the pull
+  request's own number when the branch names none. A branch already checked
+  out is found by git's record of which worktree holds it, whatever that
+  folder is called — the `../<repo>_feature_128-wip` folders earlier versions
+  made included. When `../<repo>_128` exists holding a different branch, or
+  is not a worktree at all, nothing is made and the reason is said. No Workspace is opened or selected and no editor
   starts, so the keyboard stays in the picker. It then asks which agent with
   New Agent's picker, word for word under the title "Agent for
   owner/repo#128", about that folder by its path on its machine: New rows,

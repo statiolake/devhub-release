@@ -78,10 +78,32 @@ Workspace's session through `Runtime.commandFromHere`: the session's own
 command for a folder on this Mac, and `ssh -tt <host> -- <command>` for one on
 a host.
 
-Only the DevHub profile moves. Every other profile, every task and the
-debugger stay with the container, and the patch already refuses the DevHub
-profile as the automation shell. From that terminal, `devcontainer exec` is
-how to reach the container by hand.
+Only the DevHub profile moves, and the rule is one line: **the default
+terminal is the DevHub terminal; a profile a person picks runs in the
+container.** Ctrl+`, the `+` button and New Terminal create the DevHub
+terminal on the Workspace's machine; `bash`, `sh` or any other profile chosen
+from the profile list (Create New Terminal (With Profile), the `+` button's
+menu) is a terminal on the container's remote pty host, as in any Dev
+Containers window, and the list shows the container's own shells. Tasks, the
+debugger and a terminal an extension makes for itself (Code Runner's) stay
+with the container too, as a plain container shell: neither the automation
+path nor an extension's terminal ever resolves to the DevHub launcher (patch
+0007, see `remote-ssh.md`). Create New Integrated Terminal (Local) is the
+DevHub terminal as well: it asks for this Mac by a `file:` cwd and no profile,
+and on this Mac the terminal is the Workspace's tmux session, not a bare login
+shell beside it.
+
+A terminal that cannot start stays open with the reason written in it until a
+key closes it (patch 0005). Upstream closes it at once and says why in a
+notification that times out, which read as a terminal that opened for an
+instant and crashed.
+
+The container's shells start in the folder as the container has it:
+`read-configuration`'s `workspace.workspaceFolder`, the CLI's own answer
+(`ContainerHost.workspacePath`). A folder inside a git repository is mounted
+through the repository's root (`/workspaces/<repo>/<sub>`), so
+`/workspaces/<folder name>` — what DevHub used to assume — was a folder that
+did not exist, and every container terminal failed to start in it.
 
 ### `devhub` inside the container
 
@@ -98,8 +120,8 @@ to it.
 ## The commands
 
 `extensions/devhub-remote` contributes **Reopen in Container**, **Reopen
-Folder Locally** and **Switch Container** to the command palette and to the
-remote indicator's menu. It is `ui`-kind, so it runs on this Mac in every
+Folder Locally**, **Switch Container** and **Show Build Log** to the command
+palette and to the remote indicator's menu. It is `ui`-kind, so it runs on this Mac in every
 window, local or attached, next to DevHub's control socket. It asks DevHub
 two things with the window's folder URI, which `editorPlaceFromWorkspaceUri`
 turns into its Workspace:
@@ -114,15 +136,49 @@ turns into its Workspace:
   Cancel changes nothing — records the attachment, and opens the workbench
   again on the new authority.
 
+- `dev-container-build-log` — where the build log of one of the folder's
+  definitions is (see [The build log](#the-build-log)).
+
+VS Code's own **Close Remote Connection** is not in a DevHub workbench (patch
+0006): upstream it reopens the window empty and local, and DevHub has no empty
+window — the request became Scratch, and the editor stayed where it was. The
+way out of a container is Reopen Folder Locally, in the same menu; an SSH
+Workspace *is* its host and is closed from the sidebar.
+
 These commands are the only way into a container. Opening a Workspace never
 asks about one: a folder always opens with its editor on its own machine, and
-the editor is moved from inside it. Outside the editor there is one way out:
-**Reopen Editor Locally** on the context menu of a row whose editor is in a
-container — the way out when that editor cannot open.
+the editor is moved from inside it. Outside the editor, the context menu of a
+row whose editor is in a container has the two ways on when that editor
+cannot open: **Reopen Editor in Container**, which builds the container if it
+was never built (or was removed) and opens the editor in it, and **Reopen
+Editor Locally**. Either is a person asking for the editor again, so a
+Workspace DevHub had stopped restarting the workbench of
+(`editor_restart_exhausted`) is available again — that verdict was about the
+workbench it had, and leaving it standing kept the Workspace unavailable, so
+the editor just reopened was taken down again at once.
 
 The row keeps its folder's mark and wears a quiet crate mark beside its other
 marks; its facts say `editor in dev container`, and the definition's name
 when the folder has several.
+
+## The build log
+
+Every `devcontainer up` DevHub runs writes what the CLI says — the pull, the
+build, the lifecycle commands — to one file per container on this Mac,
+`<user data>/devhub/dev-container-logs/<hash of the container id>.log`, as it
+says it (`main/runtime/buildLog.ts`). A container on an SSH host is no
+different: the CLI runs there, and its output comes back over ssh as it is
+written. Each bring-up replaces the file with a new one, headed by the command
+and ending with how it exited.
+
+Reopen in Container and Switch Container follow it into the window's **Dev
+Containers** output while DevHub works; a container that only has to be
+started or adopted writes nothing, and the output then shows nothing rather
+than the last build. A bring-up that fails says so in a notice with **Show
+Build Log**, and the refusal names the file too — it is also what a window
+that failed to resolve says. **Dev Containers: Show Build Log** shows it at
+any time: the log of the container the editor is in, or, in a window on the
+folder's own machine, of the definition chosen.
 
 ## Lifecycle
 
@@ -132,8 +188,9 @@ when the folder has several.
 reattach from the editor's commands. Restoring an attached editor at launch, a
 workbench rebuilt by the supervisor, and the resolver's first attempt only
 *start* a container that exists (`ContainerHost.prepare`); one that was never
-built refuses with the command that builds it, and the row's Reopen Editor
-Locally is the way out. Nothing on a timer reaches `up`.
+built refuses with the command that builds it, and the row's Reopen Editor in
+Container (which builds it) and Reopen Editor Locally are the ways on. Nothing
+on a timer reaches `up`.
 
 ### Stopping: the definition's `shutdownAction`, for a container DevHub started
 
@@ -178,6 +235,18 @@ container id. The `ContainerHost` notices the id changed and refuses
 everything from then on, because its caches describe a filesystem that has
 been deleted; `containerHostFor` throws it away and builds another. The
 Workspace is untouched: the target is still the same target.
+
+A bring-up that itself made the new container — Reopen Editor in Container
+after the old one was removed — is answered with it rather than refused: the
+host is marked replaced, and the next one adopts the new container.
+
+A new container has none of the extensions the old one had installed, until
+they are installed again. The activity bar keeps an item whose extension is
+away hidden rather than removed (patch 0008), as upstream already does for one
+that is missing when a window opens, so an item a person had hidden stays
+hidden when its extension comes back. Removing it — upstream's answer when an
+extension goes away under an open window — dropped it from the list every
+workbench shares, pin and all, and it came back shown.
 
 ## The transport
 
@@ -272,7 +341,8 @@ What changed is said in one notice (`state_migrated`).
 1. **`docker ps -a --filter label=devcontainer.local_folder=<folder>
    --filter label=devcontainer.config_file=<definition>`** — the exact
    question DevHub asks (on the host, for an SSH Workspace).
-2. **`devcontainer up --workspace-folder <folder> --config <definition>`** by
+2. **The build log** (Dev Containers: Show Build Log), or
+   **`devcontainer up --workspace-folder <folder> --config <definition>`** by
    hand; its log is on stderr and its one JSON object on stdout.
 3. **The server's log, in the container:**
    `docker exec <id> cat ~/.devhub-server/.<commit>.log`.
@@ -285,11 +355,14 @@ What changed is said in one notice (`state_migrated`).
 
 1. Open a folder with two definitions (`.devcontainer/devcontainer.json` and
    `.devcontainer/<name>/devcontainer.json`). The palette offers **Reopen in
-   Container** and asks which.
+   Container** and asks which; the Dev Containers output shows the build as
+   it runs, and a definition that does not build offers Show Build Log.
 2. The window comes up with `Dev Container: <folder>` (and the definition's
    name) in the status bar; the explorer shows the bind-mounted folder.
 3. Ctrl+`: the terminal is `tmux - Local` and attached to the Workspace's own
    session on the Workspace's machine (`tmux -L <socket> list-clients`).
+   Create New Terminal (With Profile) → `bash`: a shell in the container, in
+   the folder, for a folder that is a subfolder of a repository too.
 4. A task runs in the container: its `hostname` is the container's.
 5. `devhub <file>` from inside the container opens in this window.
 6. **Switch Container** to the other definition: the new container comes up,
@@ -299,5 +372,10 @@ What changed is said in one notice (`state_migrated`).
 8. Restart DevHub with the editor attached: it comes back attached, starting
    (never building) the container.
 9. The row's **Reopen Editor Locally** does what 7 does.
+   `docker rm -f` the container and restart DevHub: the editor cannot open
+   (the container has not been built), and the row's **Reopen Editor in
+   Container** builds it and opens the editor in it, as does its **Reopen
+   Editor Locally** open it on the folder's machine — both from the state
+   where DevHub had stopped restarting the workbench.
 10. Close the Workspace: a container DevHub started stops.
 11. Nothing is left behind: no stray `docker exec` or `ssh` processes.

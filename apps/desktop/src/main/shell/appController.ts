@@ -408,6 +408,7 @@ import {
 	smartButtonValues,
 } from "../../model/agentActions.js";
 import type { ConfiguredAgentAction } from "../../model/config.js";
+import { AutomaticActions } from "../../model/automaticActions.js";
 import { DEFAULT_SCRATCH_DAILY } from "../../model/scratchDay.js";
 import { SettingsRefusal } from "./settingsRefusal.js";
 import { type ScratchDay, ScratchFollower, scratchDay } from "./scratchDay.js";
@@ -683,6 +684,8 @@ export class AppController {
 	private agentWiring: AgentWiring | undefined;
 	/** Each GUI Agent's unsent draft, beside `state.json`. See `drafts.ts`. */
 	private readonly drafts: AgentDrafts;
+	/** What each Agent's automatic actions have already sent. See `runAutomaticActions`. */
+	private readonly automaticActions = new AutomaticActions();
 	/** What each GUI Agent decided about the usage limit it stopped at (`limitResume.ts`). */
 	private readonly limitResumes: AgentRecords<LimitResumeRecord>;
 	/** The sweep of DevHub's own stray sessions, and the machines it owes. */
@@ -2374,6 +2377,9 @@ export class AppController {
 		// draft with it. `prune` compares before it writes.
 		this.drafts.prune();
 		this.limitResumes.prune();
+		// An Agent gone idle, or a box ticked, is when an automatic action may
+		// be due.
+		this.runAutomaticActions();
 		this.syncEditorViews();
 		// What is on screen follows the selection, wherever the selection
 		// changed — a menu command, a restored session, or the page.
@@ -2625,6 +2631,8 @@ export class AppController {
 			// projection now — it does not need one — so the source says it
 			// itself, which is where every other condition is already said.
 			this.publishCondition(REPOSITORY_STATUS_CONDITION, status.diagnostic);
+			// Review comments arriving and CI failing are news from here.
+			this.runAutomaticActions();
 			const after = this.orderedWorkspaceIds();
 			if (before.join("\0") !== after.join("\0")) {
 				this.send(CHANNELS.snapshotChanged, this.snapshot());
@@ -3264,6 +3272,9 @@ export class AppController {
 				`There is no agent action called \`${actionId}\` in the configuration.`,
 			);
 		}
+		// Sent by hand, it answers whatever its trigger stands for now, so an
+		// automatic action does not send it a second time.
+		this.automaticActions.answered(agent.id, action.trigger);
 		// The values come from the same projection the Smart Buttons were drawn
 		// from — so the message names the branch and the pull request the person
 		// was looking at when they pressed it.
@@ -3286,6 +3297,49 @@ export class AppController {
 			this.repositoryOf,
 			this.homeOf,
 		);
+	}
+
+	/**
+	 * Send whatever automatic actions are due (`model/automaticActions.ts`).
+	 *
+	 * Read on the two clocks its conditions move on — the projection (an
+	 * Agent's status, a box ticked) and the repository status (a pull
+	 * request's comments and CI) — and sent the way a Smart Button sends, so
+	 * an automatic action is exactly the button pressed at the moment it
+	 * appeared. One that cannot be sent says why, app-wide: nobody pressed
+	 * anything for it to be refused under.
+	 */
+	private runAutomaticActions(): void {
+		const actions = (this.config?.agentActions ?? [])
+			.filter((action) => action.enabled)
+			.map((action) => ({ id: action.id, trigger: action.trigger }));
+		const firings = this.automaticActions.observe(
+			this.coordinator.model.workspaces.flatMap((workspace) =>
+				workspace.agents.map((agent) => ({
+					agentId: agent.id,
+					status: agent.status,
+					queued: agent.injection.queued,
+					automaticActions: agent.automaticActions,
+					repository: this.lastRepositoryStatus.workspaces.find(
+						(entry) => entry.workspaceId === agent.workspaceId,
+					),
+				})),
+			),
+			actions,
+		);
+		for (const firing of firings) {
+			console.log(
+				`[devhub] automatic action ${firing.actionId} for ${firing.agentId} (${firing.trigger})`,
+			);
+			void this.runAgentAction(firing.agentId, firing.actionId).then(
+				() => {
+					this.publishSnapshot();
+				},
+				(error: unknown) => {
+					this.publishError(errorWire(error));
+				},
+			);
+		}
 	}
 
 	/**
@@ -4334,8 +4388,8 @@ export class AppController {
 			}
 		}
 		// Where the workbench opens the folder. On the Workspace's own machine
-		// that is the folder; in a dev container it is wherever the folder is
-		// mounted, which only the container can say — so it is started first,
+		// that is the folder; in a dev container it is where the CLI mounts it
+		// (`ContainerHost.workspacePath`) — and the container is started first,
 		// and only started: opening a window is the person's standing choice to
 		// have this editor in its container, which is enough to start one that
 		// exists and not enough to spend minutes building an image.
@@ -5052,7 +5106,29 @@ export class AppController {
 			);
 		}
 		if (sameEditorAttachment(workspace.editor, next)) {
-			await this.ensureEditorView(workspace.key);
+			// Asked for where it already is: a person reopening an editor that
+			// could not open. Its container is built if it has to be — opening
+			// a window only ever starts one — and DevHub's verdict on the
+			// workbench it gave up on is dropped, so the one opened now stays.
+			const target = containerTargetOf(workspace.location, next);
+			const up =
+				target === undefined
+					? undefined
+					: await containerHostFor(target).ensureUp({ build: true });
+			await this.dispatchAwaiting({
+				type: "attach_editor",
+				workspaceId,
+				editor: next,
+			});
+			if (up?.started === true) {
+				this.dispatchOwn({
+					type: "editor_container_started",
+					workspaceId,
+					containerId: up.containerId,
+				});
+			}
+			const view = await this.ensureEditorView(workspace.key);
+			if (view) shellWindow().assertArrangement();
 			return;
 		}
 		if (workspaceId === this.coordinator.model.scratchWorkspaceId) {
@@ -5209,6 +5285,26 @@ export class AppController {
 		};
 	}
 
+	/**
+	 * `dev-container-build-log`: see `ControlHandlers.devContainerBuildLog`.
+	 * A definition the folder does not have is refused, as a reattach to one
+	 * is.
+	 */
+	async devContainerBuildLogForWindow(
+		uri: WorkspaceUriParts,
+		configPath: string,
+	): Promise<string> {
+		const workspace = this.workspaceOfWindow(uri);
+		const editor = await this.editorFor(workspace, { configPath });
+		const target = containerTargetOf(workspace.location, editor);
+		if (target === undefined) {
+			throw new Error(
+				`${configPath} named no dev container of ${workspace.root}; this is a bug in DevHub.`,
+			);
+		}
+		return containerHostFor(target).buildLogPath;
+	}
+
 	/** `reattach-editor`: see `ControlHandlers.reattachEditor`. */
 	async reattachEditorFromWindow(
 		uri: WorkspaceUriParts,
@@ -5216,6 +5312,23 @@ export class AppController {
 	): Promise<void> {
 		const workspace = this.workspaceOfWindow(uri);
 		await this.attachEditor(workspace.id, await this.editorFor(workspace, to));
+	}
+
+	/**
+	 * Reopen a Workspace's editor in the dev container it is attached to,
+	 * building it if it was never built: the row's way back in.
+	 */
+	async reopenEditorInContainer(workspaceId: WorkspaceId): Promise<void> {
+		const workspace = this.coordinator.model.workspace(workspaceId);
+		if (workspace === undefined) {
+			throw new Error(`no workspace ${workspaceId} is open to reopen`);
+		}
+		if (workspace.editor.kind !== "devContainer") {
+			throw workspaceFailure(
+				`The editor for ${workspace.root} is not attached to a dev container; use Reopen in Container from the editor to choose one.`,
+			);
+		}
+		await this.attachEditor(workspaceId, workspace.editor);
 	}
 
 	/** Reopen a Workspace's editor on its own machine: the row's way out. */
@@ -6173,15 +6286,13 @@ export class AppController {
 			? await ensureWorktree(
 					await this.gitCommand(runtimeFor(location)),
 					place.path,
+					// Which work this is — an Issue, or a pull request whose branch
+					// already exists — follows from the URL rather than from a second
+					// field beside it, because two facts saying the same thing can
+					// disagree. It also names the folder (`worktreeDirectory`).
+					item,
 					request.branch,
-					{
-						allowStaleBase: request.allowStaleBase,
-						// A pull request's branch is work that exists already; an
-						// Issue's is one being started now. Which it is follows from
-						// the URL rather than from a second field beside it, because
-						// two facts saying the same thing can disagree.
-						branchExistsAlready: item.kind === "pull",
-					},
+					{ allowStaleBase: request.allowStaleBase },
 				)
 			: place.path;
 		// A worktree of a repository on a host is beside it, on that host: git
@@ -6499,6 +6610,16 @@ export class AppController {
 			async (_event, workspaceId: string) => {
 				try {
 					await this.reopenEditorLocally(parseWorkspaceId(workspaceId));
+				} catch (error: unknown) {
+					throw namedFailure(error);
+				}
+			},
+		);
+		handle(
+			CHANNELS.reopenEditorInContainer,
+			async (_event, workspaceId: string) => {
+				try {
+					await this.reopenEditorInContainer(parseWorkspaceId(workspaceId));
 				} catch (error: unknown) {
 					throw namedFailure(error);
 				}
