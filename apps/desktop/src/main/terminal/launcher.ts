@@ -56,9 +56,11 @@
  * reload was a plain zsh again. So the path goes onto the window configuration
  * DevHub opens each window with (`AppController.windowTerminalLauncher` →
  * `INativeWindowConfiguration.devhubTerminalLauncher`), and the patched
- * `TerminalProfileService` reads it and *is* the default, reading no terminal
- * setting at all. See `patches/vscode/0003-devhub-terminal-is-the-terminal.
- * patch`; `terminal.integrated.enablePersistentSessions` is forced off in the
+ * `TerminalProfileService` lists it as the `devhub` profile beside the
+ * person's own and makes it the default unless they set
+ * `terminal.integrated.defaultProfile.<os>` themselves — the one terminal
+ * setting it reads, and only ever to step aside; nothing here writes it. See
+ * `patches/vscode/0003-devhub-terminal-is-the-terminal.patch`; `terminal.integrated.enablePersistentSessions` is forced off in the
  * same patch and for the same reason — a tmux session outlives the window
  * already, so a restored tab is a second, empty client for a session that is
  * still running.
@@ -369,16 +371,16 @@ export interface RemoteTerminalPaths {
 /**
  * Where all of it goes on the far machine, from its `$HOME` and two facts.
  *
- * `~/.devhub-server/<bin>/<commit>/node` is the REH tarball's own layout
- * (`docs/remote-ssh.md`, `scripts/build_reh.py`) and the commit is the one this
- * DevHub states — the same directory the connection installed the server into,
+ * `~/.devhub-server/bin/<key>/node` is the REH tarball's own layout
+ * (`docs/remote-ssh.md`, `scripts/build_reh.py`) and the key is the one this
+ * DevHub states (`rehInstallKey`) — the same directory the connection installed the server into,
  * so the Node that runs the asking program is the Node the workbench is already
  * running on. Anything else would be a second Node to be right about.
  */
 export function remoteTerminalPaths(request: {
 	readonly home: string;
 	readonly serverDataFolderName: string;
-	readonly serverCommit: string;
+	readonly serverInstallKey: string;
 	readonly controlSocketPath: string;
 	readonly entryName: string;
 	readonly cliEntryName: string;
@@ -405,7 +407,7 @@ export function remoteTerminalPaths(request: {
 			request.home,
 			request.serverDataFolderName,
 			"bin",
-			request.serverCommit,
+			request.serverInstallKey,
 			"node",
 		),
 	};

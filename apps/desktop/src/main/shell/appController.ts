@@ -25,22 +25,36 @@ import vscodeProduct from "code-oss-dev/out/vs/platform/product/common/product.j
  * `product.json` is one file and VS Code's type for it names only VS Code's
  * fields, so the fields `apps/desktop/product-overrides.json` adds are read
  * through this rather than by widening a type that is not DevHub's to widen.
- *
- * `serverDownloadUrlTemplate` is in here for a different reason than the tmux
- * three: VS Code *has* the field, its type simply does not name it, because
- * upstream's own builds read it only inside the server bundle. DevHub reads it
- * on the client now — it is the client that fetches the tarball — so it is
- * named here rather than left as a cast at the one call site.
  */
 const devhubProduct = vscodeProduct as unknown as {
 	readonly tmuxVersion?: string;
 	readonly tmuxDownloadUrlTemplate?: string;
 	readonly tmuxDownloadSha256?: Readonly<Record<string, string>>;
-	readonly serverDownloadUrlTemplate?: string;
+	/**
+	 * The VS Code commit whose remote extension host this build connects to,
+	 * stated by a source run as well — see `rehCommit`.
+	 */
+	readonly serverCommit?: string;
+	/**
+	 * Which build of that server this DevHub carries: a hash of the commit and
+	 * DevHub's patches — see `rehInstallKey`.
+	 */
+	readonly serverIdentity?: string;
 	/** Where `docker` and `devcontainer` are, when they are not on `PATH`. */
 	readonly dockerPath?: string;
 	readonly devcontainerPath?: string;
 };
+/**
+ * The VS Code commit the remote extension host every remote window — an SSH
+ * host's, a dev container's — installs is built from: `commit` on a packaged
+ * build, `serverCommit` on a source run, which has no `commit`.
+ */
+const REH_COMMIT = rehCommit({
+	commit: vscodeProduct.commit,
+	serverCommit: devhubProduct.serverCommit,
+});
+/** And the directory it is installed under over there, `<commit>-<identity>`. */
+const REH_INSTALL_KEY = rehInstallKey(REH_COMMIT, devhubProduct.serverIdentity);
 import { activityCounters } from "../diagnostics/counters.js";
 import {
 	metricsReport,
@@ -288,7 +302,10 @@ import {
 	TERMINAL_ENTRY_BUNDLE,
 } from "../terminal/launcher.js";
 import { controlSocketPath } from "../cli/protocol.js";
-import { windowTerminalLauncher } from "./loginEnvironment.js";
+import {
+	containerCommandUnavailable,
+	windowTerminalLauncher,
+} from "./loginEnvironment.js";
 import { OperationDeadline } from "../terminal/command.js";
 import { wireAgents, type AgentWiring } from "./agentWiring.js";
 import { registerConversationIpc } from "./conversationIpc.js";
@@ -331,7 +348,11 @@ import {
 	runtimeMachine,
 	setRuntimeProfile,
 } from "../runtime/registry.js";
-import { ReleaseRehDelivery } from "../runtime/remoteServer.js";
+import {
+	BundledRehDelivery,
+	rehCommit,
+	rehInstallKey,
+} from "../runtime/remoteServer.js";
 import {
 	ReleaseTmuxDelivery,
 	tmuxInstallDirectory,
@@ -443,6 +464,20 @@ const APP_ROOT = join(
 	"..",
 	"..",
 );
+
+/**
+ * Where the remote extension host tarballs are.
+ *
+ * `commit` is the packaged-build switch (see scripts/product_metadata.py), so
+ * it is what decides between the two layouts: `APP_ROOT` is
+ * `Contents/Resources/app` in a packaged app, and `apps/desktop` in a
+ * checkout.
+ */
+function rehBundleDirectory(): string {
+	return vscodeProduct.commit !== undefined
+		? join(APP_ROOT, "..", "reh")
+		: join(APP_ROOT, "..", "..", "dist", "reh");
+}
 
 /**
  * What a thrown thing said, for a detail line.
@@ -4288,7 +4323,7 @@ export class AppController {
 			cliEntryName: CLI_ENTRY_BUNDLE,
 			serverDataFolderName:
 				vscodeProduct.serverDataFolderName ?? ".vscode-server",
-			serverCommit: vscodeProduct.commit,
+			serverInstallKey: REH_INSTALL_KEY,
 		});
 	}
 
@@ -5014,8 +5049,11 @@ export class AppController {
 	 *
 	 * A container whose command could not be installed is still a container
 	 * the person asked to edit in, so the window opens anyway — but never in
-	 * silence: the reason is said the way a machine without a terminal
-	 * launcher says it.
+	 * silence, and said as what it is: the `devhub` command in the container.
+	 * It used to be said as `terminal_launcher_unavailable`, which read "This
+	 * window has no DevHub terminal" for a window whose DevHub terminal is
+	 * this Mac's launcher (`devhubTerminalLocal`) and works — see
+	 * `containerCommandUnavailable`.
 	 */
 	private async installContainerCommand(host: ContainerHost): Promise<void> {
 		let unreachable: string | undefined;
@@ -5026,12 +5064,7 @@ export class AppController {
 		}
 		if (unreachable === undefined) return;
 		console.error(`[devhub] devhub command in ${host.id}: ${unreachable}`);
-		this.publishError(
-			withDetail(
-				errorWireAt("terminal_launcher_unavailable"),
-				`${host.where.trim()}: ${unreachable}`,
-			),
-		);
+		this.publishError(containerCommandUnavailable(unreachable));
 	}
 
 	/**
@@ -5329,6 +5362,27 @@ export class AppController {
 			);
 		}
 		await this.attachEditor(workspaceId, workspace.editor);
+	}
+
+	/**
+	 * A request for an empty window in place of the workbench `viewId`: when
+	 * that workbench is attached to a dev container, it is the editor asking
+	 * to leave it, and DevHub's answer is Reopen Folder Locally — not Scratch,
+	 * which is what an empty window otherwise is. True when it was taken as
+	 * that; the reopen runs on, because the workbench that asked is the one it
+	 * closes, and its refusal is said the way the row's is.
+	 */
+	reopenLocallyInsteadOfEmpty(viewId: number): boolean {
+		const key = shellWindow()
+			.editorBindings()
+			.find(([, id]) => id === viewId)?.[0];
+		const workspace =
+			key === undefined ? undefined : this.workspaceForEditorKey(key);
+		if (workspace?.editor.kind !== "devContainer") return false;
+		void this.reopenEditorLocally(workspace.id).catch((failure: unknown) => {
+			this.publishError(errorWire(failure));
+		});
+		return true;
 	}
 
 	/** Reopen a Workspace's editor on its own machine: the row's way out. */
@@ -7092,8 +7146,7 @@ export async function createAppController(
 		userDataDirectory: userDataPath,
 		home: homedir(),
 		// Where the tmux DevHub puts on a host comes from. Stated in
-		// `product-overrides.json` beside `serverDownloadUrlTemplate`, because
-		// the release the app installs from is a fact about the build and not a
+		// `product-overrides.json`, because the release the app installs from is a fact about the build and not a
 		// thing a person configures — and read here for the same reason the
 		// profile is passed in at all.
 		tmux: new ReleaseTmuxDelivery({
@@ -7105,17 +7158,17 @@ export async function createAppController(
 			sha256: devhubProduct.tmuxDownloadSha256 ?? {},
 			cacheDirectory: join(userDataPath, "tmux"),
 		}),
-		// And where the remote extension host comes from. The same three
-		// product facts the connection used to hand a vendored extension —
-		// the URL template, the application name and the data folder — read
-		// once, here, now that DevHub is the thing that installs it.
-		reh: new ReleaseRehDelivery({
-			commit: vscodeProduct.commit,
-			version: vscodeProduct.version,
+		// And the remote extension hosts this DevHub carries. Out of the app
+		// itself and never off the network: a packaged app has them in
+		// `Contents/Resources/reh` (scripts/package-nightly.py), a source run
+		// in the checkout's `dist/reh`, where scripts/build_reh.py writes.
+		reh: new BundledRehDelivery({
+			directory: rehBundleDirectory(),
+			commit: REH_COMMIT,
+			identity: devhubProduct.serverIdentity,
 			dataFolderName: vscodeProduct.serverDataFolderName ?? ".vscode-server",
 			applicationName: vscodeProduct.serverApplicationName ?? "code-server",
-			urlTemplate: devhubProduct.serverDownloadUrlTemplate ?? "",
-			cacheDirectory: join(userDataPath, "reh"),
+			packaged: vscodeProduct.commit !== undefined,
 		}),
 		// And which binaries drive a dev container. Named rather than
 		// discovered, and separately, because they are separately absent: a Mac

@@ -1,131 +1,225 @@
 #!/usr/bin/env python3
-"""The URL the remote fetches has to be the URL CI published.
+"""The servers DevHub carries have to be the servers DevHub reads.
 
-There is no handshake between the two. DevHub's own remote-server install
-reads `serverDownloadUrlTemplate` out of `product.json`, substitutes six names
-into it with `sed` on the remote machine, and downloads whatever comes back; the nightly workflow, on the other side, names a file with
-`scripts/build_reh.py` and uploads it to a release. If those two disagree by one
-character the only symptom is "Error downloading server from <url>" in a log
-nobody is looking at.
-
-So the template and the namer are checked against each other here, by doing to
-the template exactly what the remote's `sed` does to it.
+There is no handshake between the two halves. `scripts/build_reh.py` names
+tarballs and writes a statement beside each; `remoteServer.ts` looks for those
+names, parses that statement and refuses whatever does not match the app. If
+the two disagree by one character the symptom is a remote window refused with
+"no remote extension host for linux-x64" by a DevHub that has one. So the names,
+the statement and the bundle check are pinned here, and the names are compared
+with the TypeScript that reads them.
 
     python3 -m unittest discover -s scripts -p "*_test.py"
 """
 
 from __future__ import annotations
 
+import hashlib
 import json
+import os
 import re
 import shutil
 import tempfile
 import unittest
 from pathlib import Path
+from unittest import mock
 
 from build_reh import (
 	BUILT_IN_COPILOT_SDK,
 	COPILOT_KEPT,
+	DEFAULT_OUT_DIR,
+	GULP_TARGETS,
+	REPO_ROOT,
 	TARGETS,
+	bundle_problems,
 	copilot_sdk_staging,
+	docker_platform,
+	fetch_musl_node,
 	gulp_task,
-	release_tag,
+	musl_node_dir,
+	node_binary_problems,
+	retry_command,
+	musl_runtime_script,
+	prune_stale,
+	remote_modules_image,
+	remote_modules_script,
 	remove_copilot,
 	stage_builtin_copilot_sdk,
+	staging_dir,
+	statement_name,
 	tarball_name,
 	top_level_dir,
+	verify_image,
+	write_statement,
+	cached_server_problems,
+	modules_cache_key,
+	modules_cache_path,
+	prune_cache,
+	reh_cache_root,
+	restore_cached_server,
+	store_cached_server,
+	toolchain_dockerfile,
+	toolchain_tag,
 )
-from product_metadata import PRODUCT_OVERRIDES, vscode_commit
+from product_metadata import PRODUCT_OVERRIDES
+
+REMOTE_SERVER_TS = REPO_ROOT / "apps" / "desktop" / "src" / "main" / "runtime" / "remoteServer.ts"
+APP_CONTROLLER_TS = REPO_ROOT / "apps" / "desktop" / "src" / "main" / "shell" / "appController.ts"
 
 # A hash of the right shape that is obviously not a real one.
 COMMIT = "0" * 32 + "abcdef01"
-
-# What DevHub's own remote-server install script substitutes, and the whole of
-# it: the script runs one `sed` per name and leaves anything else in the URL
-# alone.
-PLACEHOLDERS = ("quality", "version", "commit", "os", "arch", "release")
-
-# The two DevHub does not state. `product.json` has no `quality` and no
-# `release`, and a missing one substitutes as the empty string rather than
-# stopping the install — so a template that mentions either resolves to an
-# address that is wrong without saying so.
-UNSTATED_PLACEHOLDERS = ("quality", "release")
-
-TEMPLATE = PRODUCT_OVERRIDES["serverDownloadUrlTemplate"]
+IDENTITY = "0123456789ab"
 
 
-def resolve(template: str, **values: str) -> str:
-	"""Substitute like the remote does, and leave the rest standing."""
-	for name, value in values.items():
-		template = template.replace("${" + name + "}", value)
-	return template
+class Targets(unittest.TestCase):
+	def test_are_the_four_the_app_detects(self) -> None:
+		# `REH_TARGETS` in remoteServer.ts is what a machine's platform is
+		# mapped onto; a target built here and missing there is a server no
+		# machine is ever given, and the reverse is a refusal at runtime.
+		source = REMOTE_SERVER_TS.read_text()
+		block = re.search(r"export const REH_TARGETS = \[(.*?)\] as const;", source, re.S)
+		assert block is not None
+		self.assertEqual(tuple(re.findall(r'"([^"]+)"', block.group(1))), TARGETS)
 
+	def test_map_onto_vs_codes_own_gulp_targets(self) -> None:
+		# `linux-alpine` is upstream's legacy name for the x64 musl server; the
+		# other three are spelled the way DevHub spells them.
+		self.assertEqual(gulp_task("alpine-x64"), "vscode-reh-linux-alpine-min-ci")
+		self.assertEqual(gulp_task("alpine-arm64"), "vscode-reh-alpine-arm64-min-ci")
+		self.assertEqual(gulp_task("linux-arm64"), "vscode-reh-linux-arm64-min-ci")
+		self.assertEqual(staging_dir("alpine-x64").name, "vscode-reh-linux-alpine")
 
-class DownloadTemplate(unittest.TestCase):
-	def test_resolves_to_the_file_the_build_produces(self) -> None:
+	def test_every_gulp_target_exists_upstream(self) -> None:
+		gulpfile = REPO_ROOT / "vscode" / "build" / "gulpfile.reh.ts"
+		if not gulpfile.is_file():
+			self.skipTest("the vscode submodule is not checked out")
+		text = gulpfile.read_text()
+		for platform, arch in GULP_TARGETS.values():
+			with self.subTest(target=f"{platform}-{arch}"):
+				self.assertIn(f"{{ platform: '{platform}', arch: '{arch}' }}", text)
+
+	def test_native_modules_are_built_for_the_targets_libc(self) -> None:
+		self.assertEqual(remote_modules_image("alpine-arm64", "24.18.1"), "node:24.18.1-alpine")
+		self.assertEqual(remote_modules_image("linux-x64", "24.18.1"), "node:24.18.1-bullseye")
+		self.assertIn("apk add", toolchain_dockerfile("alpine-x64", "24.18.1"))
+		self.assertIn("apt-get", toolchain_dockerfile("linux-arm64", "24.18.1"))
 		for target in TARGETS:
-			os_name, _, arch = target.partition("-")
-			with self.subTest(target=target):
-				url = resolve(TEMPLATE, os=os_name, arch=arch, commit=COMMIT)
-				self.assertEqual(
-					url,
-					"https://github.com/statiolake/devhub/releases/download/"
-					f"{release_tag(COMMIT)}/{tarball_name(os_name, arch, COMMIT)}",
-				)
+			self.assertIn("npm ci", remote_modules_script(target))
+		self.assertEqual(docker_platform("alpine-arm64"), "linux/arm64")
+		self.assertEqual(docker_platform("linux-x64"), "linux/amd64")
 
-	def test_leaves_nothing_to_substitute(self) -> None:
-		url = resolve(TEMPLATE, os="linux", arch="x64", commit=COMMIT)
-		self.assertNotIn("${", url)
+	def test_a_musl_server_carries_the_cpp_runtime_alpine_lacks(self) -> None:
+		# A stock Alpine has no libstdc++, and an Alpine with no network cannot
+		# `apk add` it: the server's own node has to find it beside itself.
+		script = musl_runtime_script()
+		self.assertIn("libstdc++.so.6", script)
+		self.assertIn("libgcc_s.so.1", script)
+		self.assertIn("--set-rpath '$ORIGIN/lib' node", script)
+		# patchelf is baked into the toolchain image; no network at bundling.
+		self.assertNotIn("apk add", script)
+		self.assertIn("patchelf", toolchain_dockerfile("alpine-arm64", "24.18.1"))
 
-	def test_names_only_placeholders_devhub_states(self) -> None:
-		named = set(re.findall(r"\$\{(\w+)\}", TEMPLATE))
-		self.assertTrue(named <= set(PLACEHOLDERS), f"unknown placeholders in {named}")
-		self.assertFalse(named & set(UNSTATED_PLACEHOLDERS))
-		for key in UNSTATED_PLACEHOLDERS:
-			self.assertNotIn(key, PRODUCT_OVERRIDES)
-
-	def test_points_at_github_so_the_release_lookup_can_read_it(self) -> None:
-		# The REH is published as a GitHub release asset and nowhere else, so
-		# the template has to name that host; and it has to stay a URL that
-		# `new URL(...)` accepts, because that is how it is parsed before any
-		# substitution happens.
-		self.assertTrue(TEMPLATE.startswith("https://github.com/statiolake/devhub/"))
+	def test_are_started_on_a_machine_without_node(self) -> None:
+		# The verification image is not the build image: a server that only
+		# starts where Node is installed is not the server a far machine gets.
+		for target in TARGETS:
+			self.assertNotIn("node", verify_image(target))
 
 
-class ServerNames(unittest.TestCase):
-	"""The names the remote install script looks for once it has unpacked."""
+class Names(unittest.TestCase):
+	"""The names remoteServer.ts looks for, compared with the ones written."""
+
+	def setUp(self) -> None:
+		self.source = REMOTE_SERVER_TS.read_text()
+
+	def test_tarball_statement_and_directory(self) -> None:
+		self.assertEqual(tarball_name("alpine-x64"), "devhub-reh-alpine-x64.tar.gz")
+		self.assertEqual(statement_name("alpine-x64"), "devhub-reh-alpine-x64.json")
+		self.assertEqual(top_level_dir("alpine-x64"), "devhub-reh-alpine-x64")
+		self.assertIn("return `devhub-reh-${target}.tar.gz`;", self.source)
+		self.assertIn("return `devhub-reh-${target}.json`;", self.source)
+		self.assertIn("return `devhub-reh-${target}`;", self.source)
+
+	def test_every_target_has_its_own_tarball(self) -> None:
+		self.assertEqual(len({tarball_name(t) for t in TARGETS}), len(TARGETS))
+
+	def test_a_source_run_reads_where_the_build_writes(self) -> None:
+		self.assertEqual(DEFAULT_OUT_DIR, REPO_ROOT / "dist" / "reh")
+		self.assertIn('join(APP_ROOT, "..", "..", "dist", "reh")', APP_CONTROLLER_TS.read_text())
+
+	def test_nothing_is_downloaded_any_more(self) -> None:
+		# The servers travel inside DevHub. A template left in product.json
+		# would be a second answer to "where does the server come from".
+		self.assertNotIn("serverDownloadUrlTemplate", PRODUCT_OVERRIDES)
 
 	def test_states_the_launcher_script_name(self) -> None:
-		# The script runs `$SERVER_DIR/bin/$SERVER_APP_NAME` and reports
-		# "server contents are corrupted" if it is not there. The build names
-		# that file after this key, so it has to exist for the tarball to have
-		# a launcher at all.
 		self.assertEqual(PRODUCT_OVERRIDES["serverApplicationName"], "devhub-server")
 
 	def test_states_where_the_remote_keeps_it(self) -> None:
 		self.assertEqual(PRODUCT_OVERRIDES["serverDataFolderName"], ".devhub-server")
 
 
-class BuildNames(unittest.TestCase):
-	def test_gulp_task_is_the_packaging_half(self) -> None:
-		# `-min-ci`, not `-min`: the difference is the mangling compile, which
-		# does not complete on 1.136.1. See gulp_task's docstring.
-		self.assertEqual(gulp_task("linux", "arm64"), "vscode-reh-linux-arm64-min-ci")
+class Bundle(unittest.TestCase):
+	"""A directory of servers, as build_reh.py leaves it and packaging checks it."""
 
-	def test_every_target_has_its_own_tarball(self) -> None:
-		names = {tarball_name(*t.partition("-")[::2], COMMIT) for t in TARGETS}
-		self.assertEqual(len(names), len(TARGETS))
+	def setUp(self) -> None:
+		self.directory = Path(tempfile.mkdtemp(prefix="reh-bundle-"))
+		self.addCleanup(lambda: shutil.rmtree(self.directory, ignore_errors=True))
 
-	def test_tarball_has_one_top_level_directory(self) -> None:
-		# `tar --strip-components 1` needs exactly one, and it must not be the
-		# tarball's own name with `.tar.gz` still on it.
-		self.assertEqual(top_level_dir("linux", "x64"), "devhub-reh-linux-x64")
+	def server(self, target: str, identity: str = IDENTITY) -> None:
+		(self.directory / tarball_name(target)).write_bytes(f"{target} {identity}".encode())
+		write_statement(self.directory, target, COMMIT, identity)
 
-	def test_release_tag_is_keyed_on_the_vs_code_commit(self) -> None:
-		# Not on a date and not on DevHub's commit: the REH is a function of
-		# the submodule, and `${commit}` is the only placeholder that can
-		# identify a build. See build_reh.py.
-		self.assertEqual(release_tag(vscode_commit()), f"reh-{vscode_commit()}")
+	def test_statement_says_what_the_app_checks(self) -> None:
+		self.server("alpine-arm64")
+		said = json.loads((self.directory / statement_name("alpine-arm64")).read_text())
+		self.assertEqual(
+			said,
+			{
+				"target": "alpine-arm64",
+				"commit": COMMIT,
+				"identity": IDENTITY,
+				"file": "devhub-reh-alpine-arm64.tar.gz",
+				"sha256": hashlib.sha256(b"alpine-arm64 " + IDENTITY.encode()).hexdigest(),
+				"topLevelDirectory": "devhub-reh-alpine-arm64",
+			},
+		)
+		# And those are the fields remoteServer.ts refuses a statement without.
+		for field in said:
+			self.assertIn(f'"{field}"', REMOTE_SERVER_TS.read_text())
+
+	def test_four_current_servers_are_a_bundle(self) -> None:
+		for target in TARGETS:
+			self.server(target)
+		self.assertEqual(bundle_problems(self.directory, COMMIT, IDENTITY), [])
+
+	def test_names_every_missing_server_and_how_to_build_it(self) -> None:
+		self.server("linux-x64")
+		problems = bundle_problems(self.directory, COMMIT, IDENTITY)
+		self.assertEqual(len(problems), 3)
+		self.assertTrue(any("scripts/build_reh.py alpine-arm64" in p for p in problems))
+
+	def test_refuses_a_server_built_from_other_patches(self) -> None:
+		for target in TARGETS:
+			self.server(target)
+		self.server("linux-arm64", identity="ffffffffffff")
+		(problem,) = bundle_problems(self.directory, COMMIT, IDENTITY)
+		self.assertIn("linux-arm64", problem)
+		self.assertIn("ffffffffffff", problem)
+
+	def test_refuses_a_tarball_its_statement_did_not_hash(self) -> None:
+		for target in TARGETS:
+			self.server(target)
+		(self.directory / tarball_name("alpine-x64")).write_bytes(b"something else")
+		(problem,) = bundle_problems(self.directory, COMMIT, IDENTITY)
+		self.assertIn("hashes to", problem)
+
+	def test_a_new_identity_takes_the_old_servers_away(self) -> None:
+		self.server("linux-x64", identity="aaaaaaaaaaaa")
+		self.server("alpine-x64", identity=IDENTITY)
+		self.assertEqual(prune_stale(self.directory, IDENTITY), ["linux-x64"])
+		self.assertFalse((self.directory / tarball_name("linux-x64")).exists())
+		self.assertTrue((self.directory / tarball_name("alpine-x64")).exists())
 
 
 class RemoveCopilot(unittest.TestCase):
@@ -152,7 +246,7 @@ class RemoveCopilot(unittest.TestCase):
 		runtime = self.write("node_modules/@github/copilot-linux-x64/prebuilds/runtime.node")
 		other = self.write("extensions/git/dist/main.js")
 
-		remove_copilot(self.staging, "linux", "x64")
+		remove_copilot(self.staging, "linux-x64")
 
 		self.assertFalse(extension.parent.parent.exists())
 		self.assertFalse(runtime.parent.parent.exists())
@@ -162,7 +256,7 @@ class RemoveCopilot(unittest.TestCase):
 		self.write("extensions/copilot/dist/extension.js")
 		kept = [self.write(f"{package}/package.json") for package in COPILOT_KEPT]
 
-		remove_copilot(self.staging, "linux", "x64")
+		remove_copilot(self.staging, "linux-x64")
 
 		for path in kept:
 			self.assertTrue(path.exists(), path)
@@ -172,7 +266,7 @@ class RemoveCopilot(unittest.TestCase):
 		# quietly smaller server is the kind of difference nobody traces back.
 		self.write("extensions/git/dist/main.js")
 		with self.assertRaises(SystemExit):
-			remove_copilot(self.staging, "linux", "x64")
+			remove_copilot(self.staging, "linux-x64")
 
 
 class StageBuiltInCopilotSdk(unittest.TestCase):
@@ -256,5 +350,188 @@ class StageBuiltInCopilotSdk(unittest.TestCase):
 		self.assertIn(str(self.installed), str(caught.exception))
 
 
+def fake_node(machine: int, version: str = "24.18.1", size: int = 21 * 1024 * 1024) -> bytes:
+	head = b"\x7fELF" + bytes(14) + machine.to_bytes(2, "little")
+	body = f"process v{version} ".encode()
+	return head + body + bytes(size - len(head) - len(body))
+
+
+class MuslNodeTest(unittest.TestCase):
+	def setUp(self) -> None:
+		self.tmp = Path(tempfile.mkdtemp())
+		self.addCleanup(shutil.rmtree, self.tmp, True)
+
+	def write(self, data: bytes) -> Path:
+		path = self.tmp / "node"
+		path.write_bytes(data)
+		return path
+
+	def test_directory_is_the_one_gulp_checks(self) -> None:
+		# gulpfile.reh.ts: .build/node/v<version>/<platform>-<arch>, the legacy
+		# x64 musl build being platform linux, arch alpine.
+		self.assertEqual(musl_node_dir("alpine-x64", "24.18.1").parts[-2:], ("v24.18.1", "linux-alpine"))
+		self.assertEqual(musl_node_dir("alpine-arm64", "24.18.1").parts[-2:], ("v24.18.1", "alpine-arm64"))
+
+	def test_accepts_matching_binary(self) -> None:
+		self.assertEqual(node_binary_problems(self.write(fake_node(0x3E)), "alpine-x64", "24.18.1"), [])
+		self.assertEqual(node_binary_problems(self.write(fake_node(0xB7)), "alpine-arm64", "24.18.1"), [])
+
+	def test_rejects_wrong_arch_version_size_and_format(self) -> None:
+		self.assertTrue(node_binary_problems(self.write(fake_node(0xB7)), "alpine-x64", "24.18.1"))
+		self.assertTrue(node_binary_problems(self.write(fake_node(0x3E, "22.0.0")), "alpine-x64", "24.18.1"))
+		self.assertTrue(node_binary_problems(self.write(b"\x7fELF" + bytes(100)), "alpine-x64", "24.18.1"))
+		self.assertTrue(node_binary_problems(self.write(bytes(25 * 1024 * 1024)), "alpine-x64", "24.18.1"))
+		self.assertTrue(node_binary_problems(self.tmp / "missing", "alpine-x64", "24.18.1"))
+
+	def fetch(self, target: str, machine: int) -> list:
+		calls = []
+
+		def run(cmd, stdout=None, check=False):
+			calls.append(cmd)
+			stdout.write(fake_node(machine))
+
+		with mock.patch("build_reh.VSCODE_DIR", self.tmp), mock.patch("build_reh.subprocess.run", run):
+			self.path = fetch_musl_node(target, "24.18.1")
+		return calls
+
+	def test_fetch_streams_for_the_targets_platform(self) -> None:
+		for target, platform, machine in (
+			("alpine-x64", "linux/amd64", 0x3E),
+			("alpine-arm64", "linux/arm64", 0xB7),
+		):
+			calls = self.fetch(target, machine)
+			self.assertEqual(calls[0][calls[0].index("--platform") + 1], platform)
+			self.assertIn("node:24.18.1-alpine", calls[0])
+			self.assertTrue(self.path.is_file())
+			self.assertTrue(self.path.stat().st_mode & 0o100)
+			self.assertEqual(self.path.parent.name, musl_node_dir(target, "24.18.1").name)
+
+	def test_fetch_reuses_a_good_binary(self) -> None:
+		self.fetch("alpine-x64", 0x3E)
+		self.assertEqual(self.fetch("alpine-x64", 0x3E), [])
+
+	def test_fetch_refuses_wrong_arch_and_leaves_nothing(self) -> None:
+		with self.assertRaises(SystemExit):
+			self.fetch("alpine-x64", 0xB7)
+		with mock.patch("build_reh.VSCODE_DIR", self.tmp):
+			self.assertFalse(musl_node_dir("alpine-x64", "24.18.1").exists())
+
+
+class RetryCommandTest(unittest.TestCase):
+	def test_lists_only_missing_targets(self) -> None:
+		out = Path(tempfile.mkdtemp())
+		self.addCleanup(shutil.rmtree, out, True)
+		with mock.patch("build_reh.bundle_problems", lambda d, c, i, required: [] if required[0] in TARGETS[:2] else ["no"]):
+			self.assertEqual(retry_command(out, TARGETS, "c", "i"), "scripts/build_reh.py alpine-x64 alpine-arm64")
+
+
 if __name__ == "__main__":
 	unittest.main()
+
+
+class ToolchainImage(unittest.TestCase):
+	def test_tag_is_per_libc_arch_and_content(self) -> None:
+		tag = toolchain_tag("alpine-arm64", "24.18.1")
+		self.assertRegex(tag, r"^devhub-reh-toolchain:musl-arm64-[0-9a-f]{12}$")
+		self.assertRegex(toolchain_tag("linux-x64", "24.18.1"), r":glibc-x64-")
+		self.assertNotEqual(tag, toolchain_tag("alpine-arm64", "24.18.2"))
+		# the same libc on another arch shares the Dockerfile, not the tag
+		self.assertNotEqual(toolchain_tag("linux-x64", "1"), toolchain_tag("linux-arm64", "1"))
+		self.assertEqual(tag, toolchain_tag("alpine-arm64", "24.18.1"))
+
+	def test_dockerfile_bakes_the_toolchain(self) -> None:
+		self.assertTrue(toolchain_dockerfile("linux-x64", "1.2.3").startswith("FROM node:1.2.3-bullseye\n"))
+		self.assertTrue(toolchain_dockerfile("alpine-x64", "1.2.3").startswith("FROM node:1.2.3-alpine\n"))
+
+
+class ModulesCacheKey(unittest.TestCase):
+	def setUp(self) -> None:
+		self.dir = Path(tempfile.mkdtemp())
+		self.addCleanup(shutil.rmtree, self.dir)
+		for name in ("package-lock.json", "package.json", ".npmrc"):
+			(self.dir / name).write_text(name)
+
+	def key(self, target="linux-x64", node="24", image="sha256:a", revision=1) -> str:
+		return modules_cache_key(target, node, image, self.dir, revision)
+
+	def test_stable_and_sensitive_to_every_input(self) -> None:
+		base = self.key()
+		self.assertEqual(base, self.key())
+		for changed in (self.key(target="alpine-x64"), self.key(node="25"), self.key(image="sha256:b"), self.key(revision=2)):
+			self.assertNotEqual(base, changed)
+		for name in ("package-lock.json", "package.json", ".npmrc"):
+			with self.subTest(name=name):
+				(self.dir / name).write_text("changed")
+				self.assertNotEqual(base, self.key())
+				(self.dir / name).write_text(name)
+
+	def test_environment_never_reaches_the_key(self) -> None:
+		base = self.key()
+		with mock.patch.dict(os.environ, {"GITHUB_TOKEN": "ghp_secret"}):
+			self.assertEqual(base, self.key())
+		self.assertNotIn("secret", modules_cache_path("linux-x64", base).name)
+
+
+class ServerCache(unittest.TestCase):
+	IDENTITY = "a" * 12
+
+	def setUp(self) -> None:
+		root = Path(tempfile.mkdtemp())
+		self.addCleanup(shutil.rmtree, root)
+		self.out, self.cache = root / "out", root / "cache"
+		self.out.mkdir()
+		(self.out / tarball_name("linux-x64")).write_bytes(b"server")
+		write_statement(self.out, "linux-x64", COMMIT, self.IDENTITY)
+
+	def test_miss_then_hit_copies_into_the_bundle(self) -> None:
+		fresh = self.out.parent / "fresh"
+		self.assertFalse(restore_cached_server("linux-x64", COMMIT, self.IDENTITY, fresh, self.cache))
+		store_cached_server("linux-x64", self.IDENTITY, self.out, self.cache)
+		self.assertTrue(restore_cached_server("linux-x64", COMMIT, self.IDENTITY, fresh, self.cache))
+		self.assertEqual(bundle_problems(fresh, COMMIT, self.IDENTITY, required=("linux-x64",)), [])
+		self.assertFalse(restore_cached_server("alpine-x64", COMMIT, self.IDENTITY, fresh, self.cache))
+
+	def test_other_identity_or_commit_is_a_miss(self) -> None:
+		store_cached_server("linux-x64", self.IDENTITY, self.out, self.cache)
+		fresh = self.out.parent / "fresh"
+		self.assertFalse(restore_cached_server("linux-x64", COMMIT, "b" * 12, fresh, self.cache))
+		self.assertIn("another", cached_server_problems(self.cache / self.IDENTITY, "linux-x64", "9" * 40, self.IDENTITY)[0])
+
+	def test_a_corrupt_tarball_is_refused_and_dropped(self) -> None:
+		store_cached_server("linux-x64", self.IDENTITY, self.out, self.cache)
+		(self.cache / self.IDENTITY / tarball_name("linux-x64")).write_bytes(b"rotten")
+		fresh = self.out.parent / "fresh"
+		self.assertFalse(restore_cached_server("linux-x64", COMMIT, self.IDENTITY, fresh, self.cache))
+		self.assertFalse((fresh / tarball_name("linux-x64")).exists())
+		self.assertFalse((self.cache / self.IDENTITY / statement_name("linux-x64")).exists())
+
+	def test_prune_stale_leaves_the_cache_alone(self) -> None:
+		store_cached_server("linux-x64", self.IDENTITY, self.out, self.cache)
+		prune_stale(self.out, "b" * 12)
+		self.assertTrue((self.cache / self.IDENTITY / tarball_name("linux-x64")).is_file())
+
+	def test_cache_root_follows_the_environment(self) -> None:
+		with mock.patch.dict(os.environ, {"DEVHUB_REH_CACHE": "/x/y"}):
+			self.assertEqual(reh_cache_root(), Path("/x/y"))
+		with mock.patch.dict(os.environ, {"XDG_CACHE_HOME": "/xdg"}, clear=False):
+			os.environ.pop("DEVHUB_REH_CACHE", None)
+			self.assertEqual(reh_cache_root(), Path("/xdg/devhub/reh"))
+
+
+class PruneCache(unittest.TestCase):
+	def test_keeps_newest_and_the_current_identity(self) -> None:
+		root = Path(tempfile.mkdtemp())
+		self.addCleanup(shutil.rmtree, root)
+		cache, modules = root / "reh", root / "mods"
+		modules.mkdir()
+		for age, name in enumerate(["cur", "new", "mid", "old"]):
+			(cache / name).mkdir(parents=True)
+			os.utime(cache / name, (1000 - age * 10 if name != "cur" else 1, ) * 2)
+		for i in range(10):
+			f = modules / f"t-{i}.tar"
+			f.write_bytes(b"")
+			os.utime(f, (100 + i, 100 + i))
+		removed = prune_cache("cur", 1, cache, modules)
+		self.assertEqual(sorted(p.name for p in cache.iterdir()), ["cur", "new"])
+		self.assertEqual(len(list(modules.glob("*.tar"))), 4)
+		self.assertEqual(len(removed), 2 + 6)

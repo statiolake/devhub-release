@@ -115,5 +115,82 @@ class DownloadedBuiltins(unittest.TestCase):
 		self.assertIn("ms-vscode.js-debug", names)
 
 
+class RemoteServers(unittest.TestCase):
+	"""The four servers go into Contents/Resources/reh, or packaging stops."""
+
+	def setUp(self) -> None:
+		from build_reh import TARGETS, tarball_name, write_statement
+		from product_metadata import reh_identity, vscode_commit
+
+		self.root = Path(tempfile.mkdtemp(prefix="package-reh-"))
+		self.addCleanup(lambda: shutil.rmtree(self.root, ignore_errors=True))
+		self.reh = self.root / "reh"
+		self.reh.mkdir()
+		self.app = self.root / "DevHub.app"
+		self.targets = TARGETS
+		for target in TARGETS:
+			(self.reh / tarball_name(target)).write_bytes(target.encode())
+			write_statement(self.reh, target, vscode_commit(), reh_identity())
+
+	def test_copies_every_server_and_its_statement_into_the_bundle(self) -> None:
+		package_nightly.bundle_remote_servers(self.app, self.reh)
+		bundled = sorted(p.name for p in (self.app / "Contents" / "Resources" / "reh").iterdir())
+		self.assertEqual(
+			bundled,
+			sorted(
+				[f"devhub-reh-{t}.tar.gz" for t in self.targets]
+				+ [f"devhub-reh-{t}.json" for t in self.targets]
+			),
+		)
+
+	def test_refuses_to_package_without_one_of_them(self) -> None:
+		(self.reh / "devhub-reh-alpine-arm64.json").unlink()
+		with self.assertRaises(SystemExit), mock.patch("sys.stderr"):
+			package_nightly.bundle_remote_servers(self.app, self.reh)
+		self.assertFalse((self.app / "Contents" / "Resources" / "reh").exists())
+
+
+class VSCodeStamps(unittest.TestCase):
+	"""The per-tree stamps scripts/provision-vscode.sh writes, as read here."""
+
+	def setUp(self) -> None:
+		self.dir = Path(tempfile.mkdtemp())
+		self.addCleanup(shutil.rmtree, self.dir)
+		self.stamp = self.dir / "devhub-bundle.stamp"
+
+	def problem(self, text: str | None, *, ci: bool = False) -> str | None:
+		if text is not None:
+			self.stamp.write_text(text)
+		return package_nightly.bundle_stamp_problem(self.stamp, "abc", ci=ci)
+
+	def test_current_bundles_are_accepted(self) -> None:
+		self.assertIsNone(self.problem("abc full"))
+		self.assertIsNone(self.problem("abc fast"))
+		self.assertIsNone(self.problem("abc full", ci=True))
+
+	def test_missing_stale_or_old_format_is_refused(self) -> None:
+		self.assertIn("not bundled", self.problem(None) or "")
+		self.assertIn("not bundled", self.problem("old full") or "")
+		# The single stamp that preceded these held the state alone.
+		self.assertIn("not bundled", self.problem("abc") or "")
+		self.assertIn("not bundled", self.problem("abc slow") or "")
+
+	def test_ci_refuses_a_fast_bundle(self) -> None:
+		self.assertIn("DEVHUB_FAST_VSCODE_BUNDLE=0", self.problem("abc fast", ci=True) or "")
+
+	def test_main_process_tree_prefers_a_current_compile(self) -> None:
+		vscode = self.dir / "vscode"
+		(vscode / "out" / "vs").mkdir(parents=True)
+		compile_stamp = self.dir / "devhub-compile.stamp"
+		tree = package_nightly.main_process_vscode_tree
+		self.assertEqual(tree(compile_stamp, vscode, "abc"), vscode / "out-build")
+		compile_stamp.write_text("old")
+		self.assertEqual(tree(compile_stamp, vscode, "abc"), vscode / "out-build")
+		compile_stamp.write_text("abc")
+		self.assertEqual(tree(compile_stamp, vscode, "abc"), vscode / "out")
+		shutil.rmtree(vscode / "out")
+		self.assertEqual(tree(compile_stamp, vscode, "abc"), vscode / "out-build")
+
+
 if __name__ == "__main__":
 	unittest.main()

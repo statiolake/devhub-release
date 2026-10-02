@@ -35,6 +35,21 @@ if [ ! -f "$APP_DIR/out/main/main.js" ] || [ ! -f "$APP_DIR/dist/shell/index.htm
 	exit 1
 fi
 
+# A source run loads vscode/out, which `pnpm build` no longer compiles (it
+# provisions only the bundled tree; see step 4 of scripts/provision-vscode.sh).
+# So after a patch edit or a bump followed by `pnpm build`, out/ can be
+# yesterday's. Said, not refused: compiling is a minute and a half and the
+# person may be mid-edit on purpose. The state is the one provisioning stamps.
+SOURCE_STATE="$(
+	git -C "$VSCODE_DIR" rev-parse HEAD
+	cat "$REPO_ROOT"/patches/vscode/*.patch 2>/dev/null
+	)"
+SOURCE_STATE="$(printf '%s' "$SOURCE_STATE" | shasum | cut -d' ' -f1)"
+if [ ! -f "$VSCODE_DIR/out/vs/code/electron-main/main.js" ] \
+	|| [ "$(cat "$VSCODE_DIR/.build/devhub-compile.stamp" 2>/dev/null)" != "$SOURCE_STATE" ]; then
+	echo "[devhub] vscode/out is not compiled from this VS Code commit and patches/vscode — run 'scripts/provision-vscode.sh --for dev'" >&2
+fi
+
 # The built-in set is staged on every run: it is only symlinks, and a stale one
 # would silently run yesterday's bridge — including yesterday's workbench
 # defaults.
@@ -53,6 +68,28 @@ fi
 # it is too — see scripts/product_metadata.py, which the packaged build writes
 # its product.json from as well.
 "$REPO_ROOT/scripts/product_metadata.py" "$VSCODE_DIR/product.overrides.json"
+
+# First build the one server this Mac's CPU can use natively (glibc, its own
+# architecture) if it is missing or stale. Never blocks: no Docker or a failed
+# build only warns. DEVHUB_SKIP_REH_BUILD=1 opts out. See scripts/dev_reh.py.
+python3 "$REPO_ROOT/scripts/dev_reh.py" || true
+
+# The remote extension hosts a source run copies onto SSH hosts and into dev
+# containers are the ones scripts/build_reh.py left in dist/reh — built from
+# this checkout's VS Code and patches, or refused. Said here, once, rather than
+# only at the first remote window: building them takes most of an hour, and a
+# local window needs none of them, so this is a note and not a stop.
+if ! (cd "$REPO_ROOT/scripts" && python3 -c '
+import sys
+from build_reh import DEFAULT_OUT_DIR, bundle_problems
+from product_metadata import reh_identity, vscode_commit
+problems = bundle_problems(DEFAULT_OUT_DIR, vscode_commit(), reh_identity())
+for problem in problems:
+	print(f"[devhub] {problem}", file=sys.stderr)
+sys.exit(1 if problems else 0)
+'); then
+	echo "[devhub] remote windows on the platforms above will be refused until scripts/build_reh.py builds their servers — see docs/remote-ssh.md#a-source-run-uses-servers-built-in-the-checkout" >&2
+fi
 
 # Which DevHub this run is. A source run is a *second* DevHub: the packaged one
 # is the environment the person works in, and the two cannot share the editor's

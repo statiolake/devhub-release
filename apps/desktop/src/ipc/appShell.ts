@@ -45,7 +45,7 @@ export type AgentProfileKindWire = "codex" | "claude" | "cursor" | "custom";
 export type AgentPresentationWire = "tui" | "gui";
 /**
  * An Agent a Workspace opening should start once it is open: which profile,
- * and how the person asked for it to be shown — the Option gesture in the
+ * and how the person asked for it to be shown — the Command gesture in the
  * profile question already spent, so this is the answer and not the default.
  */
 export interface AgentLaunchWire {
@@ -348,6 +348,17 @@ export type AppErrorCodeWire =
 	 */
 	| "terminal_launcher_unavailable"
 	/**
+	 * The `devhub` command inside a dev container (and the control-socket relay
+	 * it talks through) could not be installed, so `devhub` run in there does
+	 * not reach DevHub.
+	 *
+	 * Not `terminal_launcher_unavailable`: an attached window's DevHub terminal
+	 * runs on the Workspace's own machine and does not depend on anything in
+	 * the container, so a failure in there is a fact about the container's
+	 * command, not about the window's terminal.
+	 */
+	| "dev_container_command_unavailable"
+	/**
 	 * A workspace was closed while its machine was unreachable, so the sessions
 	 * on that machine are still running.
 	 *
@@ -468,6 +479,8 @@ export const APP_ERROR_SUMMARY: Readonly<Record<AppErrorCodeWire, string>> = {
 		"The editor's settings file is not valid JSON.",
 	terminal_launcher_unavailable:
 		"This window has no DevHub terminal: its launcher could not be installed.",
+	dev_container_command_unavailable:
+		"The devhub command does not work inside this dev container.",
 	// It names no host, because the detail does: one workspace's close can
 	// leave things behind on exactly one machine, and which one is the fact
 	// worth carrying rather than repeating in two places.
@@ -603,21 +616,22 @@ export type AppIntentWire =
 	  }
 	| { readonly ratio: number; readonly type: "resize_split" }
 	/**
-	 * Where one presentation's Smart Buttons were dragged to, in whole pixels
-	 * from the pane's right and bottom edges; absent puts them back in their
-	 * default spot. See `model/smartButtons.ts`.
+	 * Where one presentation's Smart Buttons were dragged to: anchored to an
+	 * edge of the composer (or corner), or free in whole pixels from the
+	 * pane's right and bottom edges; absent puts them back in their default
+	 * spot. See `model/smartButtons.ts`.
 	 */
 	| {
 			readonly type: "place_smart_buttons";
 			readonly presentation: AgentPresentationWire;
-			readonly offset?: SmartButtonsOffsetWire;
+			readonly spot?: SmartButtonsSpotWire;
 	  }
 	| { readonly type: "open_workspace_picker" }
 	| {
 			readonly profileId: string;
 			/**
-			 * The person asked for the Agent *beside* its workbench — Command-Return
-			 * in the picker, Command-click on a row — rather than on its own.
+			 * The person asked for the Agent *beside* its workbench — Option-Return
+			 * in the picker, Option-click on a row — rather than on its own.
 			 *
 			 * Absent means the plain choice, which is the Agent alone. It is carried
 			 * on the intent rather than set afterwards because it is part of what
@@ -626,7 +640,7 @@ export type AppIntentWire =
 			 */
 			readonly split?: boolean;
 			/**
-			 * The presentation this one Agent should have — Option-Return in the
+			 * The presentation this one Agent should have — Command-Return in the
 			 * picker turns the profile's default the other way.
 			 *
 			 * Absent means the profile's own default, the way an absent `split`
@@ -732,8 +746,8 @@ export interface AppSnapshotWire {
 	 * that is absent has them in their default spot.
 	 */
 	readonly smartButtons: {
-		readonly tui?: SmartButtonsOffsetWire;
-		readonly gui?: SmartButtonsOffsetWire;
+		readonly tui?: SmartButtonsSpotWire;
+		readonly gui?: SmartButtonsSpotWire;
 	};
 	readonly workspaces: readonly WorkspaceWire[];
 }
@@ -743,6 +757,19 @@ export interface SmartButtonsOffsetWire {
 	readonly right: number;
 	readonly bottom: number;
 }
+
+/**
+ * A Smart Buttons box attached to an edge of what it stands on (`top` or
+ * `side`), `along` pixels in from that edge's far corner.
+ */
+export interface SmartButtonsAnchoredWire {
+	readonly anchored: "top" | "side";
+	readonly along: number;
+}
+
+export type SmartButtonsSpotWire =
+	| SmartButtonsOffsetWire
+	| SmartButtonsAnchoredWire;
 
 /**
  * The content area, for this selection.

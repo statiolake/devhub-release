@@ -28,7 +28,7 @@
 #   * the pnpm workspace's node_modules       (`pnpm install`)
 #   * the VS Code submodule, its Node
 #     toolchain, its npm dependencies, the
-#     DevHub patches and both compiles       (scripts/provision-vscode.sh)
+#     DevHub patches and the VS Code bundle  (scripts/provision-vscode.sh)
 #   * the DevHub packages themselves         (`pnpm run build:packages`)
 #
 # Refused with a message:
@@ -40,6 +40,14 @@
 #     should have is not this script's decision
 #   * pnpm — it is the package manager that invoked us in the normal case, but
 #     the script is also runnable directly
+#   * the four remote extension hosts the app carries, in dist/reh, built from
+#     this checkout's VS Code and patches — when any is missing or stale,
+#     package-nightly.py runs scripts/build_reh.py for exactly those first
+#     (scripts/ensure_reh.py): needs Docker, ~15 minutes each, announced up
+#     front and logged to dist/reh-build.log. Without Docker it stops, naming
+#     them. It does nothing when CI is set: the nightly downloads the servers
+#     its `reh` jobs built. `--without-reh` packages without them, for a
+#     bundle that opens no remote window (CI's check build does that).
 #
 # Node's own version is deliberately *not* checked: the only Node this build is
 # picky about is the one VS Code's build requires, and provisioning fetches
@@ -69,7 +77,11 @@ ZIP_NAME="DevHub-darwin-arm64-${DATE}-${SHA}.zip"
 printf '\n==> workspace dependencies\n'
 pnpm install --frozen-lockfile
 
-scripts/provision-vscode.sh
+# Only the bundled tree the app ships (`--for app`): the packaged app never
+# loads vscode/out, so `npm run compile` is `pnpm dev`'s cost, not ours. Locally
+# the bundle is the fast one (DEVHUB_FAST_VSCODE_BUNDLE, step 4b of
+# provision-vscode.sh); with CI set it is `core-ci`, as the nightly ships.
+scripts/provision-vscode.sh --for app
 
 printf '\n==> DevHub packages\n'
 pnpm run build:packages

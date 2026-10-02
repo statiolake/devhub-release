@@ -324,12 +324,14 @@ export interface TerminalLauncherSpec {
 	/** `product.json`'s `serverDataFolderName`: where the REH lives over there. */
 	readonly serverDataFolderName: string;
 	/**
-	 * The commit this DevHub states, which is the directory its REH is under.
+	 * The directory the REH this DevHub installs is under —
+	 * `<commit>-<identity>`, `rehInstallKey` — so a source run states it too.
 	 *
-	 * `undefined` in a source checkout, which is also a DevHub that can open no
-	 * remote workbench at all, so the refusal is the same fact said once.
+	 * `undefined` only for a DevHub that states no key, which is also a
+	 * DevHub that can open no remote workbench at all, so the refusal is the
+	 * same fact said once.
 	 */
-	readonly serverCommit: string | undefined;
+	readonly serverInstallKey: string | undefined;
 }
 
 /**

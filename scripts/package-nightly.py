@@ -42,6 +42,11 @@ The layout inside the bundle, and why:
                                     installed by the same rename that gives the
                                     bundle its name — a source run's bundle gets
                                     it from there too
+      Resources/reh/                the four remote extension hosts, one per
+                                    Linux platform, with their statements —
+                                    built by scripts/build_reh.py, copied in
+                                    by bundle_remote_servers; DevHub copies
+                                    the one a far machine needs over to it
       Resources/app/                what Electron loads
         package.json                "main" -> devhub-main.js
         devhub-main.js              generated entry: the environment and the
@@ -108,6 +113,8 @@ hook disabled, which was the state DevHub's own patch had left it in.
 
 Usage:
     scripts/package-nightly.py [--out-dir DIR] [--zip] [--zip-name NAME]
+                               [--zip-level 0-9|ditto]
+                               [--reh-dir DIR | --without-reh]
 
 Requires an already-built tree; every missing input names the command that
 produces it. The result is unsigned beyond an ad-hoc signature, which is the
@@ -148,7 +155,15 @@ from darwin_bundle import (  # noqa: E402
 	rebrand,
 	sign,
 )
-from product_metadata import devhub_commit, devhub_version, packaged_metadata  # noqa: E402
+import build_cache  # noqa: E402
+from build_reh import DEFAULT_OUT_DIR as REH_BUILD_DIR, TARGETS as REH_TARGETS, bundle_problems  # noqa: E402
+from product_metadata import (  # noqa: E402
+	devhub_commit,
+	devhub_version,
+	packaged_metadata,
+	reh_identity,
+	vscode_commit,
+)
 
 # The inline `//# sourceMappingURL=data:...` tail every file of the dev compile
 # carries. It is about half the weight of `out/` and means nothing without the
@@ -252,9 +267,22 @@ def check_inputs() -> None:
 
 	check_compiled_output_is_current()
 
-	# The same state provision-vscode.sh stamps: the submodule HEAD plus the
-	# patch contents, so a bumped submodule with unchanged patches is stale too.
-	stamp = VSCODE_DIR / ".build" / "devhub-source.stamp"
+	problem = bundle_stamp_problem(
+		BUNDLE_STAMP, vscode_source_state(), ci=bool(os.environ.get("CI"))
+	)
+	if problem:
+		fail(problem)
+
+
+# What scripts/provision-vscode.sh stamps each VS Code tree with. Each holds the
+# source state (see vscode_source_state); the bundle's adds how it was made.
+COMPILE_STAMP = VSCODE_DIR / ".build" / "devhub-compile.stamp"
+BUNDLE_STAMP = VSCODE_DIR / ".build" / "devhub-bundle.stamp"
+
+
+def vscode_source_state() -> str:
+	"""The state provision-vscode.sh stamps: the submodule HEAD plus the patch
+	contents, so a bumped submodule with unchanged patches is stale too."""
 	patches = sorted((REPO_ROOT / "patches" / "vscode").glob("*.patch"))
 	head = subprocess.run(
 		["git", "-C", str(VSCODE_DIR), "rev-parse", "HEAD"],
@@ -263,15 +291,56 @@ def check_inputs() -> None:
 	# The shell's command substitution strips trailing newlines before the
 	# shasum; reproduce that byte-for-byte or the two sides disagree forever.
 	source_state = (head.encode() + b"".join(p.read_bytes() for p in patches)).rstrip(b"\n")
-	state = subprocess.run(
+	return subprocess.run(
 		["shasum"], input=source_state,
 		capture_output=True, check=True,
 	).stdout.split()[0].decode()
-	if not stamp.exists() or stamp.read_text().strip() != state:
-		fail(
-			"vscode/out was not compiled from the current patches/vscode/*"
-			"\n       run: scripts/provision-vscode.sh"
+
+
+def _read_stamp(stamp: Path) -> list[str]:
+	try:
+		return stamp.read_text().split()
+	except OSError:
+		return []
+
+
+def bundle_stamp_problem(stamp: Path, state: str, *, ci: bool) -> str | None:
+	"""Why out-vscode-min cannot be packaged, or None when it can.
+
+	The stamp reads "<state> full" (`npm run core-ci`, what the nightly ships)
+	or "<state> fast" (the desktop bundle alone, without `--mangle-privates` —
+	the local default; see step 4b of scripts/provision-vscode.sh). CI must
+	ship the full one, so a fast bundle there is refused rather than released.
+	"""
+	fields = _read_stamp(stamp)
+	if len(fields) != 2 or fields[0] != state or fields[1] not in ("full", "fast"):
+		return (
+			"vscode/out-vscode-min was not bundled from the current submodule and patches/vscode/*"
+			"\n       run: scripts/provision-vscode.sh --for app"
 		)
+	if ci and fields[1] != "full":
+		return (
+			"vscode/out-vscode-min is a fast local bundle (DEVHUB_FAST_VSCODE_BUNDLE=1);"
+			" CI ships the full core-ci one"
+			"\n       run: DEVHUB_FAST_VSCODE_BUNDLE=0 scripts/provision-vscode.sh --for app"
+		)
+	return None
+
+
+def main_process_vscode_tree(compile_stamp: Path, vscode_dir: Path, state: str) -> Path:
+	"""The per-module VS Code tree DevHub's main process is bundled against.
+
+	DevHub's main imports `code-oss-dev/out/vs/...`. When `npm run compile`'s
+	vscode/out is current — always in CI, which provisions everything — that
+	is the tree, as it always was. A `pnpm build` provisions only the bundle
+	(`--for app`) and skips that compile; it then uses out-build, the esbuild
+	transpile of the same source that the bundle step makes beside
+	out-vscode-min (and that upstream's own `core-ci` makes too).
+	"""
+	fields = _read_stamp(compile_stamp)
+	if fields == [state] and (vscode_dir / "out" / "vs").is_dir():
+		return vscode_dir / "out"
+	return vscode_dir / "out-build"
 
 
 def build_builtin_extensions() -> Path:
@@ -291,10 +360,26 @@ def build_builtin_extensions() -> Path:
 	otherwise.
 	"""
 	env = dict(os.environ, PATH=f"{toolchain_node_bin()}:{os.environ['PATH']}")
-	run(["npm", "run", "gulp", "compile-extensions-build"], cwd=VSCODE_DIR, env=env)
 	staged = VSCODE_DIR / ".build" / "extensions"
+	stamp = VSCODE_DIR / ".build" / "extensions.devhub-stamp"
+	key = build_cache.extensions_key(
+		vscode_commit=vscode_commit(),
+		patches_dir=REPO_ROOT / "patches" / "vscode",
+		extensions_dir=VSCODE_DIR / "extensions",
+		build_dir=VSCODE_DIR / "build",
+		product_json=VSCODE_DIR / "product.json",
+		node_version=(VSCODE_DIR / ".nvmrc").read_text().strip(),
+	)
+	reuse, why = build_cache.stamp_decision(stamp, staged, key)
+	if reuse:
+		print(f"    reused compile-extensions-build ({why})")
+		return staged
+	stamp.unlink(missing_ok=True)
+	print(f"    rebuilt compile-extensions-build ({why})")
+	run(["npm", "run", "gulp", "compile-extensions-build"], cwd=VSCODE_DIR, env=env)
 	if not staged.is_dir():
 		fail(f"compile-extensions-build produced no {staged}")
+	build_cache.write_stamp(stamp, key)
 	return staged
 
 
@@ -604,6 +689,10 @@ def bundle_main_process(target: Path) -> None:
 	if not esbuild.exists():
 		fail(f"missing {esbuild}\n       produce it with: scripts/provision-vscode.sh")
 	target.parent.mkdir(parents=True, exist_ok=True)
+	tree = main_process_vscode_tree(COMPILE_STAMP, VSCODE_DIR, vscode_source_state())
+	if not (tree / "vs").is_dir():
+		fail(f"missing {tree}\n       produce it with: scripts/provision-vscode.sh --for app")
+	print(f"    VS Code modules for the main process from vscode/{tree.name}")
 	run([
 		str(esbuild),
 		str(DESKTOP_DIR / "out" / "main" / "main.js"),
@@ -612,7 +701,7 @@ def bundle_main_process(target: Path) -> None:
 		"--platform=node",
 		"--target=node22",
 		"--packages=external",
-		f"--alias:code-oss-dev={VSCODE_DIR}",
+		f"--alias:code-oss-dev/out={tree}",
 		f"--outfile={target}",
 	])
 	print(f"    bundled the main process into {target.name} ({target.stat().st_size / 1e6:.1f} MB)")
@@ -693,7 +782,14 @@ await import("./node_modules/code-oss-dev/out/main.js");
 '''
 
 
-def assemble_app_directory(app: Path, version: str, staged_extensions: Path) -> None:
+# Bump when the closure filtering in assemble_app_directory (Copilot skips, copy
+# ignores) changes.
+ASAR_RULES_VERSION = "1"
+
+
+def assemble_app_directory(
+	app: Path, version: str, staged_extensions: Path, asar_cache_root: Path | None = None
+) -> None:
 	resources = app / "Contents" / "Resources" / "app"
 	shutil.rmtree(resources, ignore_errors=True)
 	resources.mkdir(parents=True)
@@ -761,6 +857,7 @@ def assemble_app_directory(app: Path, version: str, staged_extensions: Path) -> 
 	print(f"    {count} built-in extensions")
 
 	step("vscode production dependencies")
+	modules = []
 	skipped = 0
 	for module in production_dependencies():
 		# The Copilot *runtime binary* is a quarter of the whole bundle and
@@ -777,6 +874,31 @@ def assemble_app_directory(app: Path, version: str, staged_extensions: Path) -> 
 		if "@github" in module.parts and module.name not in ("copilot", "copilot-sdk"):
 			skipped += 1
 			continue
+		modules.append(module)
+
+	cache_root = (asar_cache_root or REPO_ROOT / "dist") / ".cache" / "asar"
+	key = build_cache.asar_key(
+		modules=modules,
+		root=VSCODE_DIR,
+		packer=REPO_ROOT / "scripts" / "pack_node_modules_asar.mjs",
+		asar_library=next(
+			(c for c in (
+				VSCODE_DIR / "build" / "node_modules" / "@electron" / "asar" / "package.json",
+				VSCODE_DIR / "node_modules" / "@electron" / "asar" / "package.json",
+			) if c.is_file()),
+			None,
+		),
+		node_version=(VSCODE_DIR / ".nvmrc").read_text().strip(),
+		extra_rules=f"skipped:{skipped};rules:{ASAR_RULES_VERSION}",
+	)
+	hit = build_cache.asar_cache_hit(cache_root, key)
+	if hit is not None:
+		step("node_modules.asar")
+		build_cache.asar_cache_restore(hit, code_oss)
+		print(f"    reused node_modules.asar (inputs unchanged; {hit})")
+		return
+
+	for module in modules:
 		relative = module.relative_to(VSCODE_DIR)
 		copy_tree(
 			module,
@@ -786,6 +908,7 @@ def assemble_app_directory(app: Path, version: str, staged_extensions: Path) -> 
 	print(f"    copied the production closure, minus {skipped} Copilot packages")
 
 	step("node_modules.asar")
+	print("    rebuilt node_modules.asar (no cache entry for these inputs)")
 	run(
 		[
 			str(toolchain_node_bin() / "node"),
@@ -794,6 +917,36 @@ def assemble_app_directory(app: Path, version: str, staged_extensions: Path) -> 
 			str(VSCODE_DIR),
 		]
 	)
+	build_cache.asar_cache_store(cache_root, key, code_oss)
+
+
+def bundle_remote_servers(app: Path, reh_dir: Path) -> None:
+	"""Put the four remote extension hosts in the app, or refuse to package.
+
+	A DevHub opens remote windows by copying one of these to the far machine;
+	a DevHub without one refuses that machine at runtime with a sentence that
+	tells its user to install a build that has it. So a missing or stale server
+	is refused *here*, where the person packaging can do something about it,
+	and the whole set is checked against the commit and identity this app
+	states (`bundle_problems`), not only the one that happened to be looked at.
+	"""
+	problems = bundle_problems(reh_dir, vscode_commit(), reh_identity())
+	if problems:
+		fail(
+			"the remote extension hosts are not ready to bundle:\n  "
+			+ "\n  ".join(problems)
+			+ "\nBuild them with scripts/build_reh.py (all four by default), or pass "
+			"--without-reh for a bundle that will open no remote window."
+		)
+	target = app / "Contents" / "Resources" / "reh"
+	shutil.rmtree(target, ignore_errors=True)
+	target.mkdir(parents=True)
+	total = 0
+	for name in REH_TARGETS:
+		for file in (f"devhub-reh-{name}.tar.gz", f"devhub-reh-{name}.json"):
+			shutil.copyfile(reh_dir / file, target / file)
+			total += (target / file).stat().st_size
+	print(f"    {', '.join(REH_TARGETS)}: {total / 1e6:.0f} MB")
 
 
 # --- entry point -----------------------------------------------------------
@@ -805,14 +958,38 @@ def main() -> int:
 	parser.add_argument("--zip", action="store_true", help="also produce a zip with ditto")
 	parser.add_argument("--zip-name", default=None, help="the zip's file name")
 	parser.add_argument(
+		"--zip-level",
+		default=os.environ.get("DEVHUB_ZIP_LEVEL", "1"),
+		help="deflate level 0-9 (0 stores) or 'ditto' for ditto's default; default 1: "
+		"about 2.5x faster than ditto for ~10%% more bytes (env DEVHUB_ZIP_LEVEL)",
+	)
+	parser.add_argument(
 		"--skip-extension-build",
 		action="store_true",
 		help="reuse an existing vscode/.build/extensions instead of rebuilding it",
+	)
+	parser.add_argument(
+		"--reh-dir",
+		default=str(REH_BUILD_DIR),
+		help="where scripts/build_reh.py left the four remote extension hosts",
+	)
+	parser.add_argument(
+		"--without-reh",
+		action="store_true",
+		help="package without them — a bundle that opens no remote window; CI's check build only",
 	)
 	args = parser.parse_args()
 
 	if sys.platform != "darwin":
 		fail("this packages a macOS app bundle and only runs on macOS")
+
+	if not args.without_reh:
+		# Before the long steps: a Mac that never built the servers builds them
+		# now, not after node_modules.asar. Does nothing in CI (see ensure_reh).
+		from ensure_reh import ensure as ensure_reh_servers
+
+		if ensure_reh_servers(Path(args.reh_dir).resolve()) != 0:
+			return 1
 
 	step("inputs")
 	check_inputs()
@@ -842,7 +1019,13 @@ def main() -> int:
 	rename_bundle(app)
 	write_licenses(app)
 
-	assemble_app_directory(app, version, staged)
+	assemble_app_directory(app, version, staged, out_dir)
+
+	step("remote extension hosts")
+	if args.without_reh:
+		print("    none: --without-reh (this bundle opens no remote window)")
+	else:
+		bundle_remote_servers(app, Path(args.reh_dir).resolve())
 
 	step("ad-hoc signature")
 	# An Apple Silicon Mac refuses to run a modified bundle with no signature at
@@ -863,7 +1046,11 @@ def main() -> int:
 		archive = out_dir / name
 		archive.unlink(missing_ok=True)
 		step(f"zip -> {archive}")
-		run(["ditto", "-c", "-k", "--keepParent", str(app), str(archive)])
+		try:
+			argv, cwd = build_cache.zip_command(app, archive, args.zip_level)
+		except ValueError as error:
+			fail(str(error))
+		run(argv, cwd=cwd)
 		print(f"\n    {archive}  {archive.stat().st_size / 1e6:.0f} MB")
 
 	print("\npackaged.")

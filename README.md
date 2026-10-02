@@ -241,7 +241,7 @@ display_name = "Claude"
 kind = "claude"             # codex | claude | cursor | custom
 presentation = "gui"        # optional override of [agents] default_presentation
                             # (gui for claude and codex only). Unset, the default.
-                            # ⌥Return in New Agent, or in Assign Issue, opens one the
+                            # ⌘Return in New Agent, or in Assign Issue, opens one the
                             # other way. Both list "New Claude Session" first, then
                             # the earlier Claude and Codex sessions that ran in the
                             # folder, to go on with (--resume / thread resume).
@@ -265,9 +265,11 @@ Agent's bottom right corner — shown only while the Agent is idle and the
 trigger's condition holds for the Workspace's repository, and gone on its own
 when it stops holding. Pressing one queues the filled-in wording for the Agent,
 exactly as the Agent actions sheet (`Cmd+Q Shift+A`) does; the sheet lists
-every action whatever its `button` says. The box is translucent until pointed
-at; drag it by its handle anywhere in the pane (the place is remembered per
-kind of pane), and double-click the handle to put it back.
+every action whatever its `button` says. The buttons stand in a compact stack,
+translucent until pointed at. Drag the box by its handle anywhere in the pane
+(the place is remembered per kind of pane); brought within 16px of the input
+box's top or right edge it snaps to it and stays anchored there as the input
+box grows. Double-click the handle to put it back.
 
 | Trigger | Shown when | Variables | Ships as |
 | --- | --- | --- | --- |
@@ -283,22 +285,24 @@ kind of pane), and double-click the handle to put it back.
 variable with nothing known stays as written. A trigger DevHub does not know is
 refused.
 
-**Automatic actions.** The box's **Auto** menu ticks an action as automatic
-for that one Agent: from then on it is sent on its own at the moment its button
-would appear, as though pressed — review comments arriving on the pull request
-are answered without anybody pressing *Address review comments*. Only `commit`,
-`push`, `unresolved_review_comments` and `ci_failing` actions can be automatic
+**Automatic actions.** The bolt beside a Smart Button switches its action to
+automatic for that one Agent (the header's bolt lists every action that can
+be, with when it fires, for those whose button is not on screen yet): from
+then on it is sent on its own at the moment its button would appear, as
+though pressed — review comments arriving on the pull request are answered
+without anybody pressing *Address review comments*. Only `commit`, `push`,
+`unresolved_review_comments` and `ci_failing` actions can be automatic
 (opening a pull request or readying a draft is a decision about when the work
-is done). Every box starts unticked, the choice is the Agent's and lasts for
-this run of DevHub, and a ticked action's button and the Auto button wear the
-accent's edge. Each event is sent once: a condition starting to hold (CI going
-red again after a run that passed, a pull request of its own), or for review
-comments more unresolved threads than before — not every turn while the
-threads stay unresolved. What was already on screen when the box was ticked,
-and what you sent yourself with the button, is not sent again. Nothing is sent
-while the Agent is busy or has something waiting; the event waits until it is
-idle. With no button offered and nothing ticked, the box shows only while the
-pane is pointed at.
+is done). Every switch starts off, the choice is the Agent's and lasts for
+this run of DevHub, and an automatic action's bolt is lit in the accent. Each
+event is sent once: a condition starting to hold (CI going red again after a
+run that passed, a pull request of its own), or for review comments more
+unresolved threads than before — not every turn while the threads stay
+unresolved. What was already on screen when it was switched on, and what you
+sent yourself with the button, is not sent again. Nothing is sent while the
+Agent is busy or has something waiting; the event waits until it is idle. With
+no button offered and nothing switched on, the box shows only while the pane
+is pointed at.
 
 ```toml
 [agent_actions.ci_failing.fix_ci]   # a built-in: only what you change
@@ -331,14 +335,56 @@ used for it.
 
 ```sh
 CI=true pnpm install --frozen-lockfile
-pnpm run provision   # submodule, toolchain, patches, compile, Electron
+pnpm run provision   # submodule, toolchain, patches, compile + bundle, Electron
 pnpm dev             # build apps/desktop and run it
 pnpm run check       # extension checks, format, lint, types, tests
 ```
 
+Type checking and the main-process build use `tsgo` (`@typescript/native-preview`,
+TypeScript's Go port), pinned to an exact preview version: it is several times
+faster and emits the same output as `tsc` 5.9. `typescript` stays installed for
+eslint, vitest and the editor. If `tsgo` misbehaves, `pnpm --filter
+@devhub/desktop run typecheck:tsc` runs the same check with `tsc`.
+
+`pnpm build` skips what has not changed and says so, one line per step
+(`reused …` / `rebuilt … (why)`): `compile-extensions-build` is stamped in
+`vscode/.build/extensions.devhub-stamp` over the VS Code commit, the patches,
+`vscode/extensions` sources, `builtInExtensions` and the Node version;
+`node_modules.asar` is cached in `dist/.cache/asar/<key>/` over the production
+closure's package files, the packer script and the Node version (delete either
+to force a rebuild). The zip uses `zip -1` (`--zip-level 0-9|ditto`, or
+`DEVHUB_ZIP_LEVEL`): about 2.5x faster than `ditto` for roughly 10% more bytes.
+CI starts clean, so these only ever miss there.
+
 Provisioning is idempotent and stamped over the submodule commit *and* the
 patches, so a bump or a patch edit recompiles and nothing else does. `--force`
-redoes every step.
+redoes every step. The two VS Code trees are stamped separately and built only
+for whoever needs them: `--for dev` compiles `vscode/out` (`npm run compile`,
+what `pnpm dev` runs on), `--for app` bundles `vscode/out-vscode-min` (what the
+packaged app ships), `--for all` (the default, `pnpm run provision`) does both.
+`pnpm build` asks for `app` only; `pnpm dev` warns when `vscode/out` is behind
+the patches and names `scripts/provision-vscode.sh --for dev`.
+
+Locally the bundle is the fast one (`DEVHUB_FAST_VSCODE_BUNDLE=1`, the default
+unless `CI` is set): the desktop bundle alone, without `--mangle-privates`, and
+an esbuild transpile into `vscode/out-build` for the main-process bundle instead
+of `npm run compile` — about 2 minutes after a patch edit where it was 5, and
+one bundle's memory (about 5 GB) where `core-ci`'s three parallel bundles passed 16.
+`DEVHUB_FAST_VSCODE_BUNDLE=0` runs upstream's `npm run core-ci` exactly as the
+nightly does; CI refuses to package a fast bundle.
+
+`pnpm dev` also builds the remote extension host for this Mac's CPU
+(`linux-arm64` or `linux-x64`) when it is missing or stale — about 15 minutes,
+needs Docker. Without Docker, or if the build fails, it warns and starts anyway
+(remote windows won't work until `scripts/build_reh.py <target>` succeeds).
+`DEVHUB_SKIP_REH_BUILD=1 pnpm dev` skips it. The other three servers are listed,
+not built; see [docs/remote-ssh.md](docs/remote-ssh.md).
+
+The server builds are cached under `~/.cache/devhub/` (finished tarballs per
+identity, `vscode/remote` modules per target, local toolchain Docker images), so
+a patch-only change skips `npm ci` and returning to a built identity builds
+nothing. `scripts/build_reh.py --prune-cache [--keep N]` cleans it; see the
+build section of [docs/remote-ssh.md](docs/remote-ssh.md).
 
 `pnpm dev` runs under the `dev` profile, so a source build and the packaged
 DevHub can be open at the same time — which is what makes developing DevHub
@@ -366,7 +412,7 @@ pnpm build
 
 From a fresh clone that is the whole procedure: it installs the workspace,
 provisions the VS Code submodule (checkout, the Node the submodule's build
-pins, `npm ci`, DevHub's patches, both compiles, Electron) and assembles
+pins, `npm ci`, DevHub's patches, the bundled VS Code, Electron) and assembles
 
 ```text
 dist/DevHub.app
@@ -387,7 +433,13 @@ line tools (`xcode-select --install`), `python3`, Node, and pnpm `11.20.0`
 (`corepack enable && corepack prepare pnpm@11.20.0 --activate`). The machine's
 own Node version does not matter — the one VS Code's build insists on is
 fetched into `vscode-toolchain/`. Anything else missing, `pnpm build` produces
-rather than complains about.
+rather than complains about. That includes the four remote extension hosts in
+`dist/reh`: any that is missing or stale is built first, with
+`scripts/build_reh.py <those targets>`, announced up front (about 15 minutes
+each, log in `dist/reh-build.log`). That needs **Docker**; without it the build
+stops and names the missing targets. `pnpm build -- --without-reh` skips them
+for a bundle that opens no remote window. Under CI (`CI` set) nothing is built:
+the nightly downloads the servers its own jobs built.
 
 The first build is roughly **40–60 minutes**, nearly all of it VS Code's `npm
 ci` and its two compiles. Those are stamped, so a later build that changes only

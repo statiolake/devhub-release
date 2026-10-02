@@ -17,7 +17,13 @@
  */
 
 import "@testing-library/jest-dom/vitest";
-import { act, cleanup, render, screen } from "@testing-library/react";
+import {
+  act,
+  cleanup,
+  fireEvent,
+  render,
+  screen,
+} from "@testing-library/react";
 import { afterEach, describe, expect, it, vi } from "vitest";
 import type { AppError } from "../../ipc/appShell";
 import { ToastsApp } from "./ToastsApp";
@@ -51,6 +57,7 @@ function mount() {
   /** What was already being listened for, each time the page said it listens. */
   const listening: string[][] = [];
   const heard = new Set<string>();
+  const writeClipboard = vi.fn((_text: string) => Promise.resolve());
 
   window.devhub = {
     onNativeError: (listener: (error: AppError) => void) => {
@@ -82,6 +89,7 @@ function mount() {
     },
     retryApp: () => undefined,
     openSettings: () => Promise.resolve(),
+    writeClipboard,
   } as unknown as typeof window.devhub;
 
   render(<ToastsApp />);
@@ -90,6 +98,7 @@ function mount() {
     /** Every size this page has told main its notices take up. */
     sizes,
     listening,
+    writeClipboard,
     /**
      * A look at the repositories that did or did not finish.
      *
@@ -532,5 +541,54 @@ describe("how much room the page says it needs", () => {
     expect(sizes.at(-1)).toBe("320x96");
     look(2);
     expect(sizes.at(-1)).toBe("0x0");
+  });
+});
+
+describe("copying a notice", () => {
+  afterEach(cleanup);
+
+  it("has no Copy button", () => {
+    const page = mount();
+    page.observe("gh", GH_MISSING);
+    expect(screen.queryByRole("button", { name: /copied?$/i })).toBeNull();
+  });
+
+  it("Cmd+C with words selected copies the selection", () => {
+    const page = mount();
+    page.observe("gh", GH_MISSING);
+    const summary = document.querySelector(".toast-summary") as HTMLElement;
+    const toast = document.querySelector(".toast") as HTMLElement;
+    const range = document.createRange();
+    range.selectNodeContents(summary);
+    const selection = window.getSelection();
+    selection?.removeAllRanges();
+    selection?.addRange(range);
+    fireEvent.mouseDown(summary);
+    expect(toast).toHaveFocus();
+    fireEvent.keyDown(toast, { key: "c", metaKey: true });
+    expect(page.writeClipboard).toHaveBeenCalledTimes(1);
+    expect(page.writeClipboard.mock.calls[0]?.[0]).toBe(
+      summary.textContent ?? "",
+    );
+    selection?.removeAllRanges();
+  });
+
+  it("Cmd+C on a focused notice with nothing selected copies all of it", () => {
+    const page = mount();
+    page.observe("gh", GH_MISSING);
+    window.getSelection()?.removeAllRanges();
+    const toast = document.querySelector(".toast") as HTMLElement;
+    toast.focus();
+    fireEvent.keyDown(toast, { key: "c", metaKey: true });
+    const copied = page.writeClipboard.mock.calls[0]?.[0] ?? "";
+    expect(copied).toContain(GH_MISSING);
+    expect(copied).toBe(
+      [
+        document.querySelector(".toast-summary")?.textContent,
+        document.querySelector(".toast-detail")?.textContent,
+      ]
+        .filter(Boolean)
+        .join("\n"),
+    );
   });
 });

@@ -71,30 +71,54 @@ An attached window keeps a DevHub terminal, and it is the Workspace's own tmux
 session — the direction VS Code calls "Create New Integrated Terminal
 (Local)". Patch 0003 gives the window configuration one field,
 `devhubTerminalLocal { cwd, args }`: when it is set, a terminal created with
-the DevHub profile is created with a `file:` cwd on this Mac, which is what
+the `devhub` profile is created with a `file:` cwd on this Mac, which is what
 puts it on the local backend, and the launcher is this Mac's with
 `--workspace <locationKey>`. `terminal-profile` then answers with that
 Workspace's session through `Runtime.commandFromHere`: the session's own
 command for a folder on this Mac, and `ssh -tt <host> -- <command>` for one on
 a host.
 
-Only the DevHub profile moves, and the rule is one line: **the default
-terminal is the DevHub terminal; a profile a person picks runs in the
-container.** Ctrl+`, the `+` button and New Terminal create the DevHub
-terminal on the Workspace's machine; `bash`, `sh` or any other profile chosen
-from the profile list (Create New Terminal (With Profile), the `+` button's
-menu) is a terminal on the container's remote pty host, as in any Dev
-Containers window, and the list shows the container's own shells. Tasks, the
-debugger and a terminal an extension makes for itself (Code Runner's) stay
-with the container too, as a plain container shell: neither the automation
-path nor an extension's terminal ever resolves to the DevHub launcher (patch
-0007, see `remote-ssh.md`). Create New Integrated Terminal (Local) is the
-DevHub terminal as well: it asks for this Mac by a `file:` cwd and no profile,
-and on this Mac the terminal is the Workspace's tmux session, not a bare login
-shell beside it.
+Only the `devhub` profile moves, and the rule is one line: **the `devhub`
+terminal runs on the Workspace's machine; every other profile runs in the
+container.** `devhub` is the default unless the person set
+`terminal.integrated.defaultProfile.linux` themselves (see "The profile is
+`devhub`" in `remote-ssh.md`), so with nothing set Ctrl+`, the `+` button and
+New Terminal create the DevHub terminal on the Workspace's machine, and
+`devhub` picked from the list does at any time. `bash`, `sh` or any other
+profile chosen from the profile list (Create New Terminal (With Profile), the
+`+` button's menu) — or set as the default — is a terminal on the container's
+remote pty host, as in any Dev Containers window, and the list shows the
+container's own shells after `devhub`. Tasks, the debugger and a terminal an
+extension makes for itself (Code Runner's) stay with the container too, as a
+plain container shell: neither the automation path nor an extension's terminal
+ever resolves to the DevHub launcher (patch 0003, see `remote-ssh.md`). Create
+New Integrated Terminal (Local) is the DevHub terminal as well while `devhub`
+is the default: it asks for this Mac by a `file:` cwd and no profile, and on
+this Mac the terminal is the Workspace's tmux session, not a bare login shell
+beside it. With another default chosen it is upstream's, a login shell on this
+Mac.
+
+**Where the container's half of the list comes from.** The profile list is
+`devhub` followed by whatever the window's own terminal backend detects, and
+in an attached window that backend is the container's server: the renderer
+asks the remote pty host (`RemoteTerminalBackend.getProfiles`, answered by
+the server's `remoteTerminalChannel` with upstream's detection —
+`terminal.integrated.profiles.linux` checked against the container's `PATH`,
+plus `/etc/shells`), and an extension's `contributes.terminal.profiles` (the
+JavaScript Debug Terminal) comes from the remote extension host. Patch 0003
+does not wait on, filter or replace that answer; it only puts `devhub` in
+front of it and leaves out a profile named `devhub` or one that runs this
+Mac's launcher, which no container shell does. So a list holding `devhub`
+*alone* — not even `sh` or a contributed profile — is a window whose server
+never answered: no server for the container's platform in this DevHub (a
+source run without `scripts/build_reh.py`; see "A source run uses servers
+built in the checkout" in `remote-ssh.md`) or a connection that did not come
+up. `devhub` is still there because it needs no detection. Look at the
+remote indicator and the Dev Containers output, not at the terminal
+settings.
 
 A terminal that cannot start stays open with the reason written in it until a
-key closes it (patch 0005). Upstream closes it at once and says why in a
+key closes it (patch 0003). Upstream closes it at once and says why in a
 notification that times out, which read as a terminal that opened for an
 instant and crashed.
 
@@ -116,6 +140,18 @@ server-started terminal, VS Code's own `remote-cli` is in front of it and
 also opens files in the window). A `devhub <file>` from inside the container
 names the container as its machine, and the file opens in the window attached
 to it.
+
+It needs the container's remote extension host, whose `node` runs the relay,
+so a container with no server for its platform — a source run that has not
+built one into `dist/reh`, see
+[remote-ssh.md](remote-ssh.md#a-source-run-uses-servers-built-in-the-checkout) —
+has no working `devhub` in there. That is said once, as itself: "The devhub
+command does not work inside this dev container." (`dev_container_command_unavailable`),
+with the runtime's reason as the detail. It is not "This window has no DevHub
+terminal", which it used to be: the window's DevHub terminal is this Mac's
+launcher (see above), installed and asked for without the container, and it
+works. The missing server is the window's connection's own failure too, and
+that one says which `scripts/build_reh.py <target>` builds it.
 
 ## The commands
 
@@ -144,6 +180,18 @@ VS Code's own **Close Remote Connection** is not in a DevHub workbench (patch
 window — the request became Scratch, and the editor stayed where it was. The
 way out of a container is Reopen Folder Locally, in the same menu; an SSH
 Workspace *is* its host and is closed from the sidebar.
+
+Patch 0005 decides "this is DevHub's workbench" by the product's `hostCommit`,
+which every DevHub build states. An earlier version of that patch had decided it by the window's
+DevHub terminal launcher, and a window whose launcher could not be installed
+has none: that window got Close Remote Connection back, in the palette, the
+File menu and the remote menu beside Reopen Folder Locally, and choosing it
+was the Scratch switch the patch was written to remove. Behind both, DevHub
+main answers an empty window asked for *in place of* a workbench attached to
+a dev container (`windowToUse`, with no files) as Reopen Folder Locally of
+that Workspace (`AppController.reopenLocallyInsteadOfEmpty`), not as Scratch —
+so upstream's way out, from wherever it is still reached, ends where DevHub's
+does.
 
 These commands are the only way into a container. Opening a Workspace never
 asks about one: a folder always opens with its editor on its own machine, and
@@ -242,7 +290,7 @@ host is marked replaced, and the next one adopts the new container.
 
 A new container has none of the extensions the old one had installed, until
 they are installed again. The activity bar keeps an item whose extension is
-away hidden rather than removed (patch 0008), as upstream already does for one
+away hidden rather than removed (patch 0006), as upstream already does for one
 that is missing when a window opens, so an item a person had hidden stays
 hidden when its extension comes back. Removing it — upstream's answer when an
 extension goes away under an open window — dropped it from the list every
@@ -281,14 +329,32 @@ container talks to.
 ### Why node, and which node
 
 The relay runs on the remote extension host's own `node`,
-`~/.devhub-server/bin/<commit>/node` — not `socat` and not a system `node`,
+`~/.devhub-server/bin/<key>/node` — not `socat` and not a system `node`,
 which few dev container images have. So the server is installed before the
 relay is written, stated in `#relayPaths`: the `devhub` command is installed
 when a window opens, before that window has resolved.
 
-**This Mac fetches; the container receives.** The server tarball is fetched
-here and unpacked in the container from a stream on `docker exec -i` stdin: a
-container's egress is whatever its image and the person's Docker allow.
+**The server comes out of DevHub; the container receives it.** DevHub carries
+its servers inside the app — glibc and musl Linux, x64 and arm64 — and the one
+the container needs is unpacked there from a stream on `docker exec -i` stdin,
+after DevHub has asked the container's C library: an Alpine-based image gets
+the musl server, a Debian- or Ubuntu-based one the glibc server. A container's
+egress is whatever its image and the person's Docker allow, and DevHub needs
+none of it: a container started with `--network none` gets a server that
+starts and answers like any other, `libstdc++` included for Alpine. See
+[The servers travel inside DevHub](remote-ssh.md#the-servers-travel-inside-devhub).
+
+**Verified against real containers, offline.**
+`main/runtime/rehInstall.docker.test.ts` starts containers with `--network
+none` and the labels `devcontainer up` would give them, has `ContainerHost`
+adopt them, install the server out of a bundle directory and start it, and asks
+the server `/version` through DevHub's own bridge. It needs Docker and a
+`dist/reh`, so it runs only when asked:
+
+```sh
+DEVHUB_REH_BUNDLE=$PWD/dist/reh DEVHUB_REH_IMAGES="debian:bookworm-slim alpine:3.20" \
+  npx vitest run src/main/runtime/rehInstall.docker.test.ts   # in apps/desktop
+```
 
 ## The authority
 
@@ -332,9 +398,22 @@ What changed is said in one notice (`state_migrated`).
   Desktop, colima on this Mac; any `docker` on the host's login `PATH` on a
   host.
 - **The `devcontainer` CLI**, `@devcontainers/cli`, in the same place.
-- **A packaged DevHub.** A source run states no `commit`, so there is no remote
-  extension host to install — the same refusal as [a source run cannot
-  connect](remote-ssh.md#a-source-run-cannot-connect).
+- **A Linux container**, on x64 or arm64, with glibc or musl — the four
+  platforms DevHub carries a server for. Anything else is refused by name.
+  The container needs no network access.
+- **A packaged DevHub, or a source run started by
+  `apps/desktop/scripts/dev.sh`** whose `dist/reh` holds the server the
+  container needs, built by `scripts/build_reh.py` from the checkout — see [a
+  source run uses servers built in the
+  checkout](remote-ssh.md#a-source-run-uses-servers-built-in-the-checkout).
+
+  It used not to: DevHub read `commit` alone, so a source run's Reopen in
+  Container opened a window whose resolver was refused ("states no commit …
+  SSH workspaces need a packaged build"), and the first thing that reached
+  for the container after that — Open Settings, which reads the remote
+  settings file — failed as "Unable to open 'Settings'" with the same
+  sentence. The window had never connected; the dialog was only where it
+  showed.
 
 ## Where to look when it does not connect
 
@@ -345,7 +424,9 @@ What changed is said in one notice (`state_migrated`).
    **`devcontainer up --workspace-folder <folder> --config <definition>`** by
    hand; its log is on stderr and its one JSON object on stdout.
 3. **The server's log, in the container:**
-   `docker exec <id> cat ~/.devhub-server/.<commit>.log`.
+   `docker exec <id> cat ~/.devhub-server/.<key>.log`, where `<key>` is
+   `<commit>-<identity>` — `ls ~/.devhub-server/bin/` in the container shows
+   it.
 4. **The relay:** `docker exec <id> ls -l ~/.devhub-server/relay.cjs`.
 5. **The extension host log** in the window. `CANNOT use API proposal:
    resolvers.` means the `product.json` grant for `devhub.devhub-remote` did
@@ -359,8 +440,12 @@ What changed is said in one notice (`state_migrated`).
    it runs, and a definition that does not build offers Show Build Log.
 2. The window comes up with `Dev Container: <folder>` (and the definition's
    name) in the status bar; the explorer shows the bind-mounted folder.
-3. Ctrl+`: the terminal is `tmux - Local` and attached to the Workspace's own
-   session on the Workspace's machine (`tmux -L <socket> list-clients`).
+3. Ctrl+` (with no `terminal.integrated.defaultProfile.linux` set): the
+   terminal is `tmux - Local` with the tmux icon and attached to the
+   Workspace's own session on the Workspace's machine
+   (`tmux -L <socket> list-clients`); the `+` menu lists `devhub` first, as
+   the default. Set `defaultProfile.linux` to `bash`: Ctrl+` is a container
+   shell, and `devhub` from the `+` menu is still the Workspace's session.
    Create New Terminal (With Profile) → `bash`: a shell in the container, in
    the folder, for a folder that is a subfolder of a repository too.
 4. A task runs in the container: its `hostname` is the container's.
