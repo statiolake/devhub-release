@@ -26,7 +26,7 @@ import type {
 import type { SmartButtonsSpot } from "../../model/smartButtons";
 import { AgentPane } from "./AgentPane";
 import { AgentsContext, type AgentsValue } from "./AgentsContext";
-import { SmartButtons } from "./SmartButtons";
+import { SMART_BUTTONS_EXIT_MS, SmartButtons } from "./SmartButtons";
 
 // The pane mounts a live terminal per running Agent, which wants a channel to
 // main; what floats over it is what is under test here.
@@ -284,7 +284,7 @@ describe("where the box stands", () => {
     expect(box()).toHaveAttribute("data-presentation", "gui");
     // The composer's top is 120px above the pane's bottom; its right edge is
     // 100px in from the pane's, and the box 16px further in.
-    expect(box().style.bottom).toBe("120px");
+    expect(box().style.bottom).toBe("128px");
     expect(box().style.right).toBe("116px");
   });
 
@@ -410,7 +410,7 @@ describe("dragging the box", () => {
       pointerId: 1,
     });
     expect(box()).toHaveAttribute("data-anchored", "top");
-    expect(box().style.bottom).toBe("120px");
+    expect(box().style.bottom).toBe("128px");
     expect(box().style.right).toBe("200px");
     fireEvent.pointerUp(handle(), { pointerId: 1 });
     expect(dispatch).toHaveBeenCalledWith({
@@ -469,7 +469,7 @@ describe("anchored to the composer", () => {
     });
     expect(box()).toHaveAttribute("data-anchored", "top");
     expect(box().style.right).toBe("140px");
-    expect(box().style.bottom).toBe("120px");
+    expect(box().style.bottom).toBe("128px");
     cleanup();
     // A taller prompt: the composer's top is 60px higher.
     RECTS["conversation-composer-box"] = rect(100, 420, 900, 580);
@@ -478,7 +478,7 @@ describe("anchored to the composer", () => {
         over: { presentation: "gui" },
         stored: { anchored: "top", along: 40 },
       });
-      expect(box().style.bottom).toBe("180px");
+      expect(box().style.bottom).toBe("188px");
     } finally {
       RECTS["conversation-composer-box"] = rect(100, 480, 900, 580);
     }
@@ -577,81 +577,62 @@ describe("the box in an Agent's pane", () => {
 });
 
 describe("automatic actions", () => {
-  it("puts an automatic switch on each button whose action may be automatic", () => {
-    const { dispatch, runAgentAction } = mount();
-    const bolt = screen.getByRole("button", {
-      name: "Send “Commit the changes” automatically",
-    });
-    expect(bolt).toHaveAttribute("aria-pressed", "false");
-    fireEvent.click(bolt);
-    expect(dispatch).toHaveBeenCalledWith({
-      type: "set_automatic_action",
-      agentId: "a-1",
-      actionId: "commit_changes",
-      automatic: true,
-    });
-    // Switching is not pressing.
-    expect(runAgentAction).not.toHaveBeenCalled();
-  });
-
-  it("shows on the very button that it is automatic, and turns it off there", () => {
-    const { dispatch } = mount({
+  it("edges a button whose action is automatic, with no switch of its own", () => {
+    const { runAgentAction } = mount({
       over: { automaticActions: ["commit_changes"] } as Partial<AgentWire>,
     });
-    const bolt = screen.getByRole("button", {
-      name: "Send “Commit the changes” automatically",
-    });
-    expect(bolt).toHaveAttribute("aria-pressed", "true");
-    expect(bolt.closest(".smart-button-line")).toHaveAttribute(
+    const button = screen.getByRole("button", { name: "Commit the changes" });
+    expect(button.closest(".smart-button-line")).toHaveAttribute(
       "data-automatic",
     );
-    expect(box()).not.toHaveAttribute("data-quiet");
-    fireEvent.click(bolt);
-    expect(dispatch).toHaveBeenCalledWith({
-      type: "set_automatic_action",
-      agentId: "a-1",
-      actionId: "commit_changes",
-      automatic: false,
-    });
-  });
-
-  it("has no switch on a button whose action may not be automatic", () => {
-    render(
-      <AgentsContext.Provider
-        value={
-          {
-            repositoryStatus: {
-              sequence: 1,
-              workspaces: [
-                { ...DIRTY, dirty: false, pullRequest: undefined, ahead: 1 },
-              ],
-            },
-            agentActions: [
-              ...ACTIONS,
-              {
-                id: "open_pr",
-                displayName: "Open a pull request",
-                trigger: "pull_request",
-                button: true,
-              },
-            ],
-            runAgentAction: vi.fn(),
-            dispatch: vi.fn(),
-            reportFailure: vi.fn(),
-          } as unknown as AgentsValue
-        }
-      >
-        <div className="agent-pane">
-          <SmartButtons agent={agent()} stored={undefined} />
-        </div>
-      </AgentsContext.Provider>,
-    );
-    expect(labels()).toContain("Open a pull request");
+    expect(button).not.toHaveAttribute("aria-disabled");
     expect(
       screen.queryByRole("button", {
-        name: "Send “Open a pull request” automatically",
+        name: "Send \u201cCommit the changes\u201d automatically",
       }),
     ).toBeNull();
+    fireEvent.click(button);
+    expect(runAgentAction).toHaveBeenCalledWith("a-1", "commit_changes");
+  });
+
+  it("leaves a button without the edge when its action is not automatic", () => {
+    mount();
+    expect(
+      screen
+        .getByRole("button", { name: "Commit the changes" })
+        .closest(".smart-button-line"),
+    ).not.toHaveAttribute("data-automatic");
+  });
+
+  it("draws an automatic action whose condition does not hold, edged and not pressable, in order", () => {
+    const { runAgentAction } = mount({
+      over: {
+        automaticActions: ["fix_ci", "push_commits"],
+      } as Partial<AgentWire>,
+    });
+    expect(labels()).toEqual([
+      "Commit the changes",
+      "Push the commits",
+      "Fix CI",
+    ]);
+    const waiting = screen.getByRole("button", { name: "Fix CI" });
+    expect(waiting).toHaveAttribute("aria-disabled", "true");
+    expect(waiting).toHaveAttribute(
+      "title",
+      expect.stringContaining("automatically when its condition arises"),
+    );
+    expect(waiting.closest(".smart-button-line")).toHaveAttribute(
+      "data-automatic",
+    );
+    fireEvent.click(waiting);
+    expect(runAgentAction).not.toHaveBeenCalled();
+    fireEvent.click(screen.getByRole("button", { name: "Commit the changes" }));
+    expect(runAgentAction).toHaveBeenCalledWith("a-1", "commit_changes");
+  });
+
+  it("does not draw an action that is not automatic when its condition does not hold", () => {
+    mount();
+    expect(labels()).toEqual(["Commit the changes"]);
   });
 
   it("lists every action that may be automatic in the header, with when it fires", () => {
@@ -697,5 +678,78 @@ describe("automatic actions", () => {
     expect(
       screen.getByRole("menuitemcheckbox", { name: "Fix CI" }),
     ).toHaveAttribute("aria-checked", "true");
+  });
+});
+
+function stubMotion(reduce: boolean) {
+  vi.stubGlobal("matchMedia", (query: string) => ({
+    matches: reduce && query.includes("reduce"),
+  }));
+}
+
+function tree(over: Partial<AgentWire>, menuTop = 100) {
+  RECTS["smart-buttons-menu"] = rect(10, menuTop, 270, menuTop + 80);
+  const value = {
+    repositoryStatus: { sequence: 1, workspaces: [DIRTY] },
+    agentActions: ACTIONS,
+    runAgentAction: vi.fn(),
+    dispatch: vi.fn(() => Promise.resolve(undefined)),
+    reportFailure: vi.fn(),
+  } as unknown as AgentsValue;
+  const shown = agent(over);
+  return (
+    <AgentsContext.Provider value={value}>
+      <div className="agent-pane">
+        <div data-surface-key="agent:a-1" />
+        <SmartButtons agent={shown} stored={undefined} />
+      </div>
+    </AgentsContext.Provider>
+  );
+}
+
+describe("motion", () => {
+  afterEach(() => {
+    vi.useRealTimers();
+    vi.unstubAllGlobals();
+    delete RECTS["smart-buttons-menu"];
+  });
+
+  it("keeps a button that left mounted, exiting, until the animation is over", () => {
+    vi.useFakeTimers();
+    stubMotion(false);
+    const { rerender } = render(tree({}));
+    expect(labels()).toContain("Commit the changes");
+    rerender(tree({ status: "working" } as Partial<AgentWire>));
+    const line = screen
+      .getByText("Commit the changes")
+      .closest(".smart-button-line");
+    expect(line).toHaveAttribute("data-exiting");
+    act(() => {
+      vi.advanceTimersByTime(SMART_BUTTONS_EXIT_MS + 10);
+    });
+    expect(labels()).toEqual([]);
+  });
+
+  it("removes a button at once under reduced motion", () => {
+    stubMotion(true);
+    const { rerender } = render(tree({}));
+    rerender(tree({ status: "working" } as Partial<AgentWire>));
+    expect(labels()).toEqual([]);
+  });
+
+  it("freezes the Auto panel where it opened, however the box moves", () => {
+    stubMotion(false);
+    const { rerender } = render(tree({}, 100));
+    fireEvent.click(screen.getByRole("button", { name: "Automatic actions" }));
+    expect(screen.getByRole("menu")).toHaveStyle({
+      position: "fixed",
+      left: "10px",
+      top: "100px",
+    });
+    rerender(tree({ status: "working" } as Partial<AgentWire>, 40));
+    expect(screen.getByRole("menu")).toHaveStyle({
+      left: "10px",
+      top: "100px",
+    });
   });
 });

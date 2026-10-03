@@ -39,14 +39,13 @@
  * strength while pointed at, holding focus, or being dragged
  * (`smartButtons.css`).
  *
- * **Automatic.** Said where it acts. A button whose action may be automatic
- * (`AUTOMATIC_TRIGGERS`) carries its own switch, a bolt beside it: lit, the
- * action is sent on its own the moment the button would appear — main
+ * **Automatic.** The bolt in the header opens a switch for every action that
+ * may be automatic (`AUTOMATIC_TRIGGERS`), each with what makes it fire: switched
+ * on, the action is sent on its own the moment its condition holds — main
  * decides when (`model/automaticActions.ts`) — for this Agent only, off until
- * switched on. The bolt in the header opens the same switches for every
- * action that may be automatic, each with what makes it fire, because the
- * moment to switch on "Address review comments" is before the comments
- * arrive, when there is no button to switch. So the box is there whenever the
+ * switched on. A button whose action is switched on is edged in the accent
+ * (the header's bolt stays the only switch); one whose condition does not hold
+ * is still drawn, in its place, but not pressable (`aria-disabled`). The box is there whenever the
  * Agent has such an action, not only while a button is offered; with no
  * button offered and nothing switched on it shows only while the pane is
  * pointed at.
@@ -59,7 +58,7 @@ import type {
   AgentActionWire,
   WorkspaceRepositoryWire,
 } from "../../ipc/contract";
-import { smartButtonTriggers } from "../../model/agentActions";
+import { ACTION_TRIGGERS, smartButtonTriggers } from "../../model/agentActions";
 import { isAutomaticTrigger } from "../../model/automaticActions";
 import {
   anchorBox,
@@ -92,6 +91,102 @@ export function smartButtonActions(
   return smartButtonTriggers(agent.status, repository).flatMap((trigger) =>
     actions.filter((action) => action.trigger === trigger && action.button),
   );
+}
+
+/** One line of the stack: an action, and whether pressing it is on offer. */
+export interface SmartButtonLine {
+  readonly action: AgentActionWire;
+  /** Its condition holds now; false only for a ticked automatic action. */
+  readonly active: boolean;
+}
+
+/**
+ * The lines to draw: the offered actions, plus every action ticked as
+ * automatic whose condition does not hold now (drawn but not pressable —
+ * it fires on its own when the condition arises). One order throughout:
+ * trigger order, then each trigger's own.
+ */
+export function smartButtonLines(
+  agent: Pick<AgentWire, "status" | "automaticActions">,
+  repository: WorkspaceRepositoryWire | undefined,
+  actions: readonly AgentActionWire[],
+): readonly SmartButtonLine[] {
+  const holding = smartButtonTriggers(agent.status, repository);
+  const ticked = agent.automaticActions ?? [];
+  return ACTION_TRIGGERS.flatMap((trigger) =>
+    actions
+      .filter((action) => action.trigger === trigger && action.button)
+      .flatMap((action): SmartButtonLine[] => {
+        if (holding.includes(trigger)) return [{ action, active: true }];
+        return isAutomaticTrigger(trigger) && ticked.includes(action.id)
+          ? [{ action, active: false }]
+          : [];
+      }),
+  );
+}
+
+/** How long an exiting line stays mounted: its exit animation, plus slack. */
+export const SMART_BUTTONS_EXIT_MS = 220;
+
+/** The person asked for less motion; without `matchMedia`, assume so. */
+function reducedMotion(): boolean {
+  try {
+    return (
+      typeof window.matchMedia !== "function" ||
+      window.matchMedia("(prefers-reduced-motion: reduce)").matches
+    );
+  } catch {
+    return true;
+  }
+}
+
+interface Presence {
+  readonly line: SmartButtonLine;
+  readonly exiting: boolean;
+}
+
+/**
+ * The lines to mount: the current ones, and for a moment each line that just
+ * left, in the place it had, so its exit can play. With reduced motion a line
+ * leaves at once.
+ */
+function usePresence(lines: readonly SmartButtonLine[]): readonly Presence[] {
+  const previous = useRef<readonly SmartButtonLine[]>(lines);
+  const [leaving, setLeaving] = useState<
+    readonly { readonly line: SmartButtonLine; readonly index: number }[]
+  >([]);
+  useLayoutEffect(() => {
+    const now = new Set(lines.map((line) => line.action.id));
+    const gone = previous.current
+      .map((line, index) => ({ line, index }))
+      .filter(({ line }) => !now.has(line.action.id));
+    previous.current = lines;
+    if (gone.length === 0 || reducedMotion()) return;
+    setLeaving((current) => [
+      ...current.filter(
+        (entry) => !gone.some((g) => g.line.action.id === entry.line.action.id),
+      ),
+      ...gone,
+    ]);
+    const ids = gone.map((g) => g.line.action.id);
+    // Not cleared on the next run of this effect: `lines` is a new array
+    // every render, and the render this very update causes would cancel it.
+    setTimeout(() => {
+      setLeaving((current) =>
+        current.filter((entry) => !ids.includes(entry.line.action.id)),
+      );
+    }, SMART_BUTTONS_EXIT_MS);
+  }, [lines]);
+  const now = new Set(lines.map((line) => line.action.id));
+  const merged: Presence[] = lines.map((line) => ({ line, exiting: false }));
+  for (const entry of [...leaving].sort((a, b) => a.index - b.index)) {
+    if (now.has(entry.line.action.id)) continue;
+    merged.splice(Math.min(entry.index, merged.length), 0, {
+      line: entry.line,
+      exiting: true,
+    });
+  }
+  return merged;
 }
 
 /** When an automatic action fires, in a line, by its trigger. */
@@ -133,11 +228,11 @@ function anchorOf(
 
 /**
  * How the box meets what it stands on: inset from a composer's right edge
- * past its rounded corner and touching its top; a small gap above a status,
+ * past its rounded corner and 8px (`--space-2`) clear of its top; a small gap above a status,
  * right edges lined up.
  */
 const SPACING = {
-  gui: { inset: 16, gap: 0 },
+  gui: { inset: 16, gap: 8 },
   tui: { inset: 0, gap: 4 },
 } as const;
 
@@ -163,20 +258,22 @@ export function SmartButtons({
   const repository = repositoryStatus.workspaces.find(
     (entry) => entry.workspaceId === agent.workspaceId,
   );
-  const offered = smartButtonActions(agent, repository, agentActions);
+  const lines = smartButtonLines(agent, repository, agentActions);
+  const offered = lines.filter((line) => line.active);
   const automatic = agentActions.filter((action) =>
     isAutomaticTrigger(action.trigger),
   );
   const ticked = agent.automaticActions ?? [];
   const [menuOpen, setMenuOpen] = useState(false);
   const own = useRef<HTMLDivElement | null>(null);
-  const metrics = useMetrics(own, agent, offered.length + (menuOpen ? 1 : 0));
+  const present = usePresence(lines);
+  const metrics = useMetrics(own, agent, present.length + (menuOpen ? 1 : 0));
   const [drag, setDrag] = useState<{
     readonly pointer: { readonly x: number; readonly y: number };
     readonly from: SmartButtonsOffset;
     readonly to: SmartButtonsSpot | undefined;
   }>();
-  if (offered.length === 0 && automatic.length === 0) return null;
+  if (lines.length === 0 && automatic.length === 0) return null;
 
   const spacing = SPACING[agent.presentation];
   const fallback = defaultSpot(spacing);
@@ -323,44 +420,39 @@ export function SmartButtons({
           />
         ) : null}
       </div>
-      {offered.map((action) => {
+      {present.map(({ line: { action, active }, exiting }) => {
         const on = ticked.includes(action.id);
+        const when = FIRES_WHEN[action.trigger];
         return (
           <div
             key={action.id}
             className="smart-button-line"
             {...(on ? { "data-automatic": "" } : {})}
+            {...(exiting ? { "data-exiting": "", "aria-hidden": true } : {})}
+            {...(exiting ? { inert: true } : {})}
           >
             <button
               type="button"
               className="smart-button"
-              title={`${action.displayName} — sent to ${agent.displayName}${
-                on ? " (automatic: also sent on its own)" : ""
-              }`}
-              onClick={() => {
-                void runAgentAction(agent.id, action.id);
-              }}
+              {...(active
+                ? {
+                    title: `${action.displayName} — sent to ${agent.displayName}${
+                      on ? " (automatic: also sent on its own)" : ""
+                    }`,
+                    onClick: () => {
+                      void runAgentAction(agent.id, action.id);
+                    },
+                  }
+                : {
+                    "aria-disabled": true,
+                    "data-waiting": "",
+                    title: `${action.displayName} — sent to ${agent.displayName} automatically when its condition arises${
+                      when === undefined ? "" : ` (${when.toLowerCase()})`
+                    }`,
+                  })}
             >
               {action.displayName}
             </button>
-            {isAutomaticTrigger(action.trigger) ? (
-              <button
-                type="button"
-                className="smart-button-auto"
-                aria-pressed={on}
-                aria-label={`Send “${action.displayName}” automatically`}
-                title={
-                  on
-                    ? `Automatic: sent to ${agent.displayName} on its own. Click to stop.`
-                    : `Click to send this to ${agent.displayName} on its own whenever it appears.`
-                }
-                onClick={() => {
-                  void setAutomatic(action.id, !on);
-                }}
-              >
-                <BoltIcon />
-              </button>
-            ) : null}
           </div>
         );
       })}
@@ -389,6 +481,19 @@ function AutomaticMenu({
   readonly set: (actionId: string, automatic: boolean) => Promise<unknown>;
 }) {
   const own = useRef<HTMLSpanElement | null>(null);
+  const menu = useRef<HTMLDivElement | null>(null);
+  // Where the panel was when it opened, in the window. Toggling an action
+  // adds or removes buttons and so moves the box; the panel stays put until
+  // it is closed.
+  const [frozen, setFrozen] = useState<{ left: number; top: number }>();
+  useLayoutEffect(() => {
+    if (!open) {
+      setFrozen(undefined);
+      return;
+    }
+    const rect = menu.current?.getBoundingClientRect();
+    if (rect) setFrozen({ left: rect.left, top: rect.top });
+  }, [open]);
   const count = choices.filter((choice) => ticked.includes(choice.id)).length;
   useEffect(() => {
     if (!open) return;
@@ -431,6 +536,19 @@ function AutomaticMenu({
           className="smart-buttons-menu"
           role="menu"
           aria-label={`Automatic actions for ${agent.displayName}`}
+          ref={menu}
+          {...(frozen === undefined ? {} : { "data-frozen": "" })}
+          style={
+            frozen === undefined
+              ? undefined
+              : {
+                  position: "fixed",
+                  left: `${String(frozen.left)}px`,
+                  top: `${String(frozen.top)}px`,
+                  right: "auto",
+                  bottom: "auto",
+                }
+          }
         >
           <div className="smart-buttons-menu-intro" role="none">
             Sent to {agent.displayName} on its own, the moment its button would

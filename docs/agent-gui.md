@@ -1097,7 +1097,7 @@ rests translucent and comes up to full when pointed at, focused or dragged.
 Its handle drags it anywhere in the pane (or, focused, the arrow keys move it
 8px at a time). Within 16px (`SMART_BUTTONS_SNAP`) of the composer's top edge
 — or its right edge, when there is room beside it — the box snaps to that edge
-and is dropped *anchored*: remembered as an edge and a distance along it, and
+and is dropped _anchored_: remembered as an edge and a distance along it, and
 measured from the composer every time it is drawn, so it rides up as the
 composer grows with a long prompt. A terminal's anchor is the queued-message
 status, or with none its bottom right corner. Dropped anywhere else it is free:
@@ -1109,15 +1109,13 @@ absent is the default, anchored on the top edge), and a double-click on the
 handle — or Home — puts it back; a drop on the default spot is the default and
 is forgotten.
 
-**Automatic actions.** Shown and switched where they act: a button whose
-action's trigger may be automatic (`AUTOMATIC_TRIGGERS` in
-`model/automaticActions.ts`: commit, push, review comments, failing CI) has a
-bolt beside it, a toggle (`aria-pressed`); lit in the accent, with the line
-edged in it, the action is automatic. The header's bolt (with a count of what
-is on) opens the same switches for every such action, including those whose
-button is not on screen, each with a line saying what makes it fire — the
-moment to switch on *Address review comments* is before the comments arrive.
-An automatic action is sent on its own when its button would appear. The
+**Automatic actions.** An action whose trigger may be automatic
+(`AUTOMATIC_TRIGGERS` in `model/automaticActions.ts`: commit, push, review
+comments, failing CI) is switched in the header only: its bolt (with a count of what is on) opens the switches
+for every such action, whether or not its button is on screen, each with a
+line saying what makes it fire. A button whose action is switched on is edged in the accent; one whose condition does not hold is still drawn in its place, edged but not pressable (`aria-disabled`), since it fires on its own.
+An automatic action is sent on its own when its button would appear, and
+when it is switched on while its condition already holds. The
 choice is on the Agent (`Agent.automaticActions`, the `set_automatic_action`
 intent), off by default and not restored after DevHub restarts. Main decides
 when, on the two clocks the conditions move on — the projection (an Agent going idle, a box
@@ -1125,9 +1123,10 @@ ticked) and the repository status (comments, CI) — and sends through the same
 `runAgentAction` a press does. A condition is read as a run of events: an
 episode starts each time it starts to hold, and for review comments a rise in
 the number of unresolved threads is a new event within one; another pull
-request is another episode. Each event is sent once, and an event already
-standing when the box was ticked, or answered by a press of the button, is not
-sent. A reading with no repository status is no news, not the end of an
+request is another episode. Each event is sent once, and an event answered
+by a press of the button is not sent. Ticking a box while the condition holds
+sends once (and so does an Agent that reappears with the box ticked); un-ticking
+and ticking again sends once more. A reading with no repository status is no news, not the end of an
 episode. Nothing goes to an Agent that is not idle or has something queued,
 and one trigger at a time, in trigger order, so pushing is decided on the
 repository committing left. With no button offered and nothing switched on,
@@ -1622,6 +1621,63 @@ history, and a stop after it (one that happened while DevHub was down) is
 new. Settings → General → Agents turns it off (`[agents]
 resume_after_limit = false`) and sets the message, which may not be empty;
 turned off, a resume already shown is not written when it comes due.
+
+## Voice input
+
+The microphone beside Send dictates into the composer. Click it, or press
+**⌘⇧M** in the field, and speak; click or press it again to stop. What you
+said is transcribed **on this Mac** and put in at the caret — over the
+selection, if there is one — and is not sent: you read it and send it with
+⌘Return as usual. **Esc** while recording throws the recording away (and does
+not stop a running turn). While it records the button is red and its halo
+follows your voice; while it transcribes it pulses.
+
+The small label beside it is the language Whisper listens for: **Auto**,
+**日本語** or **English**, cycled by clicking and remembered on this Mac. Auto
+is right for Japanese, English and the two mixed almost always; naming one
+helps an utterance too short to tell, or an accent Whisper reads as the other
+language. A Latin word dictated next to Latin text gets a space; next to
+Japanese it gets none.
+
+**Nothing leaves the Mac.** The recogniser is
+[whisper.cpp](https://github.com/ggml-org/whisper.cpp) (pinned to v1.9.4,
+built with Metal, no network code compiled in) with the
+`large-v3-turbo` model quantised to q5_0, both inside the app at
+`DevHub.app/Contents/Resources/whisper/`. Nothing is downloaded while DevHub
+runs. On Apple Silicon a ten-second utterance comes back in about a second
+after the first use; the first one after a restart also loads the model.
+
+The first time, macOS asks whether DevHub may use the microphone. If you said
+no, the button says so when pressed; allow it in System Settings → Privacy &
+Security → Microphone.
+
+**What it costs.** The model is 547 MiB, which makes the app about 0.57 GB
+bigger and the zip about 0.5 GB bigger (a quantised model hardly
+compresses). `large-v3-turbo` was chosen over the smaller models because
+`base` and `small` are clearly worse at Japanese, and over `large-v3` because
+turbo's 4-layer decoder makes it several times faster for nearly the same
+accuracy. q5_0 rather than q8_0 (834 MiB) or f16 (1.5 GiB) because the
+accuracy difference is within noise and the size is not.
+
+**How it is built.** `scripts/build_whisper.py` clones whisper.cpp at the
+pinned tag (refusing it if the tag no longer names the pinned commit),
+builds `whisper-cli` statically with the Metal shaders embedded, downloads
+the model and checks it against the SHA-1 whisper.cpp publishes, and caches
+both under `~/.cache/devhub/whisper/` (`DEVHUB_WHISPER_CACHE`). `pnpm build`
+runs it when `dist/whisper` is missing or stale; it needs `cmake`
+(`brew install cmake`). `--without-whisper` packages without it, and the
+composer then shows the microphone as unavailable with the reason. In a
+source run DevHub looks in `dist/whisper` (or `DEVHUB_WHISPER_DIR`), so run
+`scripts/build_whisper.py` once to dictate there.
+
+**How it runs.** The Agents page records (`getUserMedia`, echo cancellation
+and noise suppression on), brings the samples down to 16 kHz 16-bit mono,
+and hands main one finished recording (at most five minutes). Main writes
+it to a temporary WAV, runs `devhub-whisper` on it, reads the transcript,
+joins Whisper's segments into one paragraph without its non-speech markers
+(`[BLANK_AUDIO]`, `(music)`…), and deletes the temporary files. One
+recording is transcribed at a time. See `shell/conversation/dictation.ts`,
+`main/voice/whisper.ts` and `ipc/voice.ts`.
 
 ## Known limits
 

@@ -309,6 +309,8 @@ import {
 import { OperationDeadline } from "../terminal/command.js";
 import { wireAgents, type AgentWiring } from "./agentWiring.js";
 import { registerConversationIpc } from "./conversationIpc.js";
+import { registerVoiceIpc } from "../voice/voiceIpc.js";
+import { locateWhisper, whisperCandidates } from "../voice/whisper.js";
 import { AgentDrafts } from "../agent/conversation/drafts.js";
 import { AgentRecords } from "../agent/conversation/agentRecords.js";
 import {
@@ -369,6 +371,10 @@ import {
 	resumeArgs,
 	withSession,
 } from "../agent/conversation/resume.js";
+import {
+	readClaudeDefaults,
+	writeClaudeDefault,
+} from "../agent/conversation/claude/defaults.js";
 import { completionRefusal, refusalOf } from "./completionRefusal.js";
 import {
 	executableMissingMessage,
@@ -1032,6 +1038,18 @@ export class AppController {
 			limitResumes: this.limitResumes,
 		});
 		const agentWiring = this.agentWiring;
+		// Dictation into the GUI Agent composer: the bundled recogniser, if
+		// this build has one, and macOS's microphone permission.
+		registerVoiceIpc({
+			ipcMain: electron.ipcMain,
+			agentsPage: () => shellWindow().agents.contents(),
+			install: locateWhisper(whisperCandidates(APP_ROOT, process.env)),
+			microphone: {
+				status: () =>
+					electron.systemPreferences.getMediaAccessStatus("microphone"),
+				ask: () => electron.systemPreferences.askForMediaAccess("microphone"),
+			},
+		});
 		registerConversationIpc({
 			ipcMain: electron.ipcMain,
 			conversations: agentWiring.conversations,
@@ -1067,6 +1085,26 @@ export class AppController {
 				),
 			openFile: (agentId, path, selection) =>
 				this.openFromConversation(agentId, path, selection),
+			cliDefaults: async (agentId, model) => {
+				const place = this.claudeAgentPlace(agentId);
+				return place === undefined
+					? undefined
+					: readClaudeDefaults(place.runtime, place.profile, place.root, model);
+			},
+			setCliDefault: async (agentId, which, value, model) => {
+				const place = this.claudeAgentPlace(agentId);
+				if (place === undefined)
+					throw new Error(
+						"Only a Claude Code Agent's defaults can be set from DevHub",
+					);
+				await writeClaudeDefault(
+					place.runtime,
+					place.profile,
+					which,
+					value,
+					model,
+				);
+			},
 			fail: (error) => namedFailure(error),
 		});
 		// The Sidebar's usage-limits readout, from what the GUI Agents report
@@ -5685,6 +5723,29 @@ export class AppController {
 			undefined,
 			this.coordinator.model.selection,
 		);
+	}
+
+	/**
+	 * Where a Claude Code Agent's CLI reads its settings: its machine, its
+	 * profile and its Workspace's root. Undefined for an Agent of another CLI.
+	 */
+	private claudeAgentPlace(agentId: AgentId):
+		| {
+				readonly runtime: Runtime;
+				readonly profile: AgentProfile;
+				readonly root: string;
+		  }
+		| undefined {
+		const agent = this.coordinator.model.agent(agentId);
+		const workspace = this.coordinator.model.workspaceForAgent(agentId);
+		if (agent === undefined || workspace === undefined)
+			throw new Error(`no Agent ${agentId} is open`);
+		if (agent.profile.kind !== "claude") return undefined;
+		return {
+			runtime: runtimeById(this.agentMachine(agentId)),
+			profile: agent.profile,
+			root: workspace.root,
+		};
 	}
 
 	/** The machine an Agent runs on, which is its Workspace's. */
