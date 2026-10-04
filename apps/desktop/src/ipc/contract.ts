@@ -151,6 +151,11 @@ export interface AssignmentBranchWire {
 	readonly reachable: boolean;
 	/** Where it is already checked out, when it is. Opening that is the offer. */
 	readonly checkedOutAt?: string;
+	/**
+	 * A pull request's state, when GitHub said: a merged or closed one whose
+	 * head is gone is stopped before the branch question with that reason.
+	 */
+	readonly pullRequestState?: "open" | "closed" | "merged";
 }
 
 /**
@@ -173,6 +178,12 @@ export interface IssueFolderRequest {
 	 * means the clone's own folder, on whatever branch it is on.
 	 */
 	readonly branch?: string;
+	/**
+	 * Check `branch` out in the clone's own folder instead of a worktree —
+	 * made from the default branch if need be, refused if the folder has
+	 * uncommitted changes. Ignored without `branch`.
+	 */
+	readonly inRoot?: boolean;
 	/**
 	 * Start the branch from the `origin` already on disk, the fetch having
 	 * failed and the person having been asked and said to go on.
@@ -1263,6 +1274,8 @@ export interface ToastsBridge extends PageBridge {
 	 */
 	retryApp(): void;
 	openSettings(): Promise<void>;
+	/** "Open Microphone Settings" on a refused dictation: System Settings → Privacy & Security → Microphone. */
+	openMicrophoneSettings(): Promise<void>;
 	/**
 	 * The page is listening for notices.
 	 *
@@ -1529,6 +1542,7 @@ export const CHANNELS = {
 	cancelInjection: "devhub:cancel-injection",
 	agentActions: "devhub:agent-actions",
 	openSettings: "devhub:open-settings",
+	openMicrophoneSettings: "devhub:open-microphone-settings",
 	openExternalUrl: "devhub:open-external-url",
 	writeClipboard: "devhub:write-clipboard",
 	previewLayout: "devhub:preview-layout",
