@@ -46,7 +46,7 @@
  * | `Cmd+Q Alt+↑` / `Alt+↓`     | `move_entry_up` / `move_entry_down` |
  * | `Cmd+Q Cmd+P` / `P`         | `previous_tab`            |
  * | `Cmd+Q G`                   | `open_tab_picker`         |
- * | `Cmd+Q 1`…`9`               | `select_entry_1`…`9`      |
+ * | `Cmd+Q 0`…`9`               | `select_entry_0`…`9`      |
  * | `Cmd+Q Cmd+J`               | `toggle_workspace_agent`  |
  * | `Cmd+Q Z`                   | `toggle_split`            |
  * | `Cmd+Q Shift+J`             | `toggle_scratch`          |
@@ -67,13 +67,16 @@
  * | `Cmd+Q D`                   | `dismiss_alert`           |
  * | `Cmd+Q Shift+,`             | `open_settings`           |
  * | `Cmd+Q ?`                   | `show_chord_help`         |
+ * | `Cmd+Q :`                   | `open_command_palette`    |
+ * | (palette only)              | `navigate_back` / `navigate_forward` |
  *
  * # The decisions behind that table
  *
- * **Scratch is entry 1 and part of the workspace cycle.** It is a row of the
+ * **Scratch is entry 0 and part of the workspace cycle.** It is a row of the
  * sidebar like any other, it is where the global terminal and the folderless
  * workbench live, and a cycle that skipped it would make `Cmd+Q Shift+N` and
- * `Cmd+Q 1` disagree about what the list is. One list, one order: Scratch, then
+ * `Cmd+Q 0` disagree about what the list is. `Cmd+Q 1`…`9` are the first
+ * nine workspaces, counted without Scratch. One list, one order: Scratch, then
  * the workspaces in sidebar order, wrapping at both ends.
  *
  * **`Alt+↑` and `Alt+↓` move the row instead of moving to it.** The order of
@@ -161,7 +164,7 @@
  * **`Cmd+Q Shift+J` is the way back out of Scratch.** Scratch is where the
  * global terminal is, and what a person does with it is *leave what they were
  * doing, use it, and come back* — which is one gesture, not two, and the second
- * half of it is the half no other chord can do: `Cmd+Q 1` gets you there, and
+ * half of it is the half no other chord can do: `Cmd+Q 0` gets you there, and
  * nothing gets you back except remembering which of nine rows you were on.
  * So this chord is the pair of jumps under one key, and the thing it remembers
  * is exactly one selection — where you were *when you jumped*, context and
@@ -260,10 +263,20 @@
  * invented meanings — an unbound chord key cancels, so nothing surprising
  * happens if one is typed out of habit.
  *
+ * **`Cmd+Q :` is every command, by name.** The help overlay is a list you
+ * read; the command palette is the same list you choose from, the way VS
+ * Code's `Command-Shift-P` is. It is drawn from this registry, so a command
+ * cannot be on a key and missing from the palette. A command may also be
+ * *palette only* — no default key — when it already has a gesture somewhere
+ * else (`navigate_back`, which is `Cmd+[` on DevHub's own pages) and a chord
+ * for it would take a key some other command wants. `:` is matched as the
+ * character, so it is Shift+; on a US layout and the unshifted key beside L on
+ * a JIS one, and both are the same stroke here.
+ *
  * # The rules
  *
- * - The prefix arms for exactly `PREFIX_TIMEOUT_MS`; after that the next
- *   Command-Q arms again rather than completing.
+ * - The prefix stays armed until the next key: there is no timeout. A key
+ *   that completes nothing cancels it.
  * - **A bare modifier neither completes nor cancels.** Chromium sends a
  *   `keyDown` for Shift before it sends the shifted key, and treating that as a
  *   second stroke is what broke every shifted chord. See `isModifierKey`.
@@ -303,8 +316,8 @@ import {
  */
 export const DEFAULT_CHORD_PREFIX = "Cmd+q";
 
-/** The nine sidebar rows a digit can name. Scratch is 1. */
-export type SelectEntryDigit = 1 | 2 | 3 | 4 | 5 | 6 | 7 | 8 | 9;
+/** The ten sidebar rows a digit can name. Scratch is 0, the workspaces 1–9. */
+export type SelectEntryDigit = 0 | 1 | 2 | 3 | 4 | 5 | 6 | 7 | 8 | 9;
 
 export type SelectEntryCommandId = `select_entry_${SelectEntryDigit}`;
 
@@ -341,7 +354,21 @@ export type CommandId =
   | "refresh_repositories"
   | "dismiss_alert"
   | "open_settings"
-  | "show_chord_help";
+  | "show_chord_help"
+  | "open_command_palette"
+  | "navigate_back"
+  | "navigate_forward";
+
+/**
+ * Which heading a command sits under in the command palette — the prefix of
+ * its row, `Agent: Rename this Agent…`, the way VS Code writes its own.
+ */
+export type CommandCategory =
+  | "Navigate"
+  | "View"
+  | "Workspace"
+  | "Agent"
+  | "DevHub";
 
 /**
  * What has to be selected for a command to have anything to do.
@@ -358,6 +385,8 @@ export interface CommandDefinition {
   /** What it is called, in the help overlay and in Settings. */
   readonly label: string;
   readonly needs: CommandNeeds;
+  /** Its heading in the command palette. */
+  readonly category: CommandCategory;
   /** The second strokes DevHub ships, as key strings. */
   readonly defaultKeys: readonly string[];
   /** Which sidebar row it selects, for the digit commands only. */
@@ -365,22 +394,23 @@ export interface CommandDefinition {
 }
 
 /**
- * `Cmd+Q 1` … `Cmd+Q 9`.
+ * `Cmd+Q 0` … `Cmd+Q 9`.
  *
- * Nine definitions written by a loop rather than by hand: they differ only in
- * the digit, and nine hand-written rows are nine chances to mistype one.
+ * Ten definitions written by a loop rather than by hand: they differ only in
+ * the digit, and ten hand-written rows are ten chances to mistype one.
  */
 const SELECT_ENTRY_COMMANDS: readonly CommandDefinition[] = Array.from(
-  { length: 9 },
+  { length: 10 },
   (_unused, index): CommandDefinition => {
-    const ordinal = (index + 1) as SelectEntryDigit;
+    const ordinal = index as SelectEntryDigit;
     return {
       id: `select_entry_${ordinal}`,
       label:
-        ordinal === 1
-          ? "Select Scratch (sidebar entry 1)"
-          : `Select sidebar entry ${String(ordinal)}`,
+        ordinal === 0
+          ? "Select Scratch"
+          : `Select workspace ${String(ordinal)}`,
       needs: "nothing",
+      category: "Navigate",
       defaultKeys: [String(ordinal)],
       ordinal,
     };
@@ -400,6 +430,7 @@ export const COMMANDS: readonly CommandDefinition[] = [
     id: "forward_prefix",
     label: "Send a real Command-Q to the surface",
     needs: "nothing",
+    category: "DevHub",
     defaultKeys: [DEFAULT_CHORD_PREFIX],
   },
 
@@ -407,24 +438,28 @@ export const COMMANDS: readonly CommandDefinition[] = [
     id: "next_workspace",
     label: "Next workspace",
     needs: "nothing",
+    category: "Navigate",
     defaultKeys: ["N"],
   },
   {
     id: "previous_workspace",
     label: "Previous workspace",
     needs: "nothing",
+    category: "Navigate",
     defaultKeys: ["P"],
   },
   {
     id: "next_agent",
     label: "Next Agent",
     needs: "nothing",
+    category: "Navigate",
     defaultKeys: ["]", "Cmd+]"],
   },
   {
     id: "previous_agent",
     label: "Previous Agent",
     needs: "nothing",
+    category: "Navigate",
     defaultKeys: ["[", "Cmd+["],
   },
   {
@@ -433,24 +468,28 @@ export const COMMANDS: readonly CommandDefinition[] = [
     id: "next_unread_agent",
     label: "Next unread Agent",
     needs: "nothing",
+    category: "Navigate",
     defaultKeys: ["}"],
   },
   {
     id: "previous_unread_agent",
     label: "Previous unread Agent",
     needs: "nothing",
+    category: "Navigate",
     defaultKeys: ["{"],
   },
   {
     id: "next_tab",
     label: "Next sidebar row",
     needs: "nothing",
+    category: "Navigate",
     defaultKeys: ["Cmd+n", "n"],
   },
   {
     id: "previous_tab",
     label: "Previous sidebar row",
     needs: "nothing",
+    category: "Navigate",
     defaultKeys: ["Cmd+p", "p"],
   },
   {
@@ -460,6 +499,7 @@ export const COMMANDS: readonly CommandDefinition[] = [
     id: "move_entry_up",
     label: "Move this row up",
     needs: "nothing",
+    category: "View",
     // Lower case because that is the canonical spelling of a *named* key —
     // there is no character for Shift to fold into, so the name is the
     // identity and it is compared without regard to case. `Alt+ArrowUp` in a
@@ -470,12 +510,14 @@ export const COMMANDS: readonly CommandDefinition[] = [
     id: "move_entry_down",
     label: "Move this row down",
     needs: "nothing",
+    category: "View",
     defaultKeys: ["Alt+arrowdown"],
   },
   {
     id: "open_tab_picker",
     label: "Go to workspace or Agent…",
     needs: "nothing",
+    category: "Navigate",
     defaultKeys: ["g"],
   },
   ...SELECT_ENTRY_COMMANDS,
@@ -484,12 +526,14 @@ export const COMMANDS: readonly CommandDefinition[] = [
     id: "toggle_workspace_agent",
     label: "Switch between the workspace and its Agent",
     needs: "workspace",
+    category: "View",
     defaultKeys: ["Cmd+j"],
   },
   {
     id: "toggle_split",
     label: "Show the Agent beside the editor, or alone",
     needs: "workspace",
+    category: "View",
     defaultKeys: ["z"],
   },
   {
@@ -498,18 +542,21 @@ export const COMMANDS: readonly CommandDefinition[] = [
     id: "toggle_scratch",
     label: "Switch between Scratch and where you were",
     needs: "nothing",
+    category: "Navigate",
     defaultKeys: ["J"],
   },
   {
     id: "swap_split_focus",
     label: "Focus the other pane",
     needs: "split",
+    category: "View",
     defaultKeys: ["o"],
   },
   {
     id: "focus_editor",
     label: "Show the editor",
     needs: "nothing",
+    category: "View",
     defaultKeys: ["e"],
   },
 
@@ -519,12 +566,14 @@ export const COMMANDS: readonly CommandDefinition[] = [
     id: "focus_sidebar",
     label: "Focus the sidebar",
     needs: "nothing",
+    category: "View",
     defaultKeys: ["s"],
   },
   {
     id: "toggle_sidebar",
     label: "Collapse the sidebar to its rail, or expand it",
     needs: "nothing",
+    category: "View",
     defaultKeys: ["b"],
   },
 
@@ -532,30 +581,35 @@ export const COMMANDS: readonly CommandDefinition[] = [
     id: "add_workspace",
     label: "Add Workspace…",
     needs: "nothing",
+    category: "Workspace",
     defaultKeys: ["f"],
   },
   {
     id: "add_agent",
     label: "New Agent in this workspace",
     needs: "workspace",
+    category: "Agent",
     defaultKeys: ["c"],
   },
   {
     id: "open_issue_picker",
     label: "Assign an Issue…",
     needs: "nothing",
+    category: "Workspace",
     defaultKeys: ["i"],
   },
   {
     id: "send_agent_action",
     label: "Send an Agent action…",
     needs: "agent",
+    category: "Agent",
     defaultKeys: ["a"],
   },
   {
     id: "rename_agent",
     label: "Rename this Agent…",
     needs: "agent",
+    category: "Agent",
     defaultKeys: [","],
   },
   {
@@ -564,12 +618,14 @@ export const COMMANDS: readonly CommandDefinition[] = [
     id: "mark_agent_unread",
     label: "Mark this Agent as unread",
     needs: "agent",
+    category: "Agent",
     defaultKeys: ["u"],
   },
   {
     id: "close_selection",
     label: "Close what is selected",
     needs: "nothing",
+    category: "Workspace",
     defaultKeys: ["x"],
   },
   {
@@ -578,12 +634,14 @@ export const COMMANDS: readonly CommandDefinition[] = [
     id: "restart_agent",
     label: "Restart this Agent's session",
     needs: "agent",
+    category: "Agent",
     defaultKeys: ["R"],
   },
   {
     id: "close_workspace",
     label: "Close this workspace",
     needs: "workspace",
+    category: "Workspace",
     defaultKeys: ["W"],
   },
 
@@ -591,6 +649,7 @@ export const COMMANDS: readonly CommandDefinition[] = [
     id: "refresh_repositories",
     label: "Refresh branch, pull request and Issue information",
     needs: "nothing",
+    category: "Workspace",
     defaultKeys: ["r"],
   },
 
@@ -602,6 +661,7 @@ export const COMMANDS: readonly CommandDefinition[] = [
     id: "dismiss_alert",
     label: "Dismiss the alert",
     needs: "nothing",
+    category: "DevHub",
     defaultKeys: ["d"],
   },
 
@@ -609,14 +669,42 @@ export const COMMANDS: readonly CommandDefinition[] = [
     id: "open_settings",
     label: "DevHub Settings…",
     needs: "nothing",
+    category: "DevHub",
     defaultKeys: ["<"],
   },
   {
     id: "show_chord_help",
     label: "Keyboard shortcuts",
     needs: "nothing",
+    category: "DevHub",
     // `?` is Shift and the slash key, which is what the physical name says.
     defaultKeys: ["?"],
+  },
+  {
+    // The registry as a list to choose from. Matched as the character `:`,
+    // so US (Shift+;) and JIS (the key beside L) both reach it.
+    id: "open_command_palette",
+    label: "Show all commands…",
+    needs: "nothing",
+    category: "DevHub",
+    defaultKeys: [":"],
+  },
+  {
+    // Palette only: on DevHub's own pages Back is already `Cmd+[`
+    // (`main/shell/historyKeys.ts`), and over a workbench the brackets are
+    // VS Code's, so a chord for it would take a key for nothing.
+    id: "navigate_back",
+    label: "Go Back",
+    needs: "nothing",
+    category: "Navigate",
+    defaultKeys: [],
+  },
+  {
+    id: "navigate_forward",
+    label: "Go Forward",
+    needs: "nothing",
+    category: "Navigate",
+    defaultKeys: [],
   },
 ];
 
@@ -638,7 +726,7 @@ export function isCommandId(id: string): id is CommandId {
  * Whether this command selects a numbered sidebar row.
  *
  * A type guard rather than a lookup on `ordinal`, so that resolving a chord can
- * deal with the nine of them once and then switch exhaustively over what is
+ * deal with the ten of them once and then switch exhaustively over what is
  * left — which is what makes a new command a compile error until it is handled.
  */
 export function isSelectEntryCommand(

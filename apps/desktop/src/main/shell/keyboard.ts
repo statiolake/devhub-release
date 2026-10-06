@@ -49,6 +49,9 @@ import { strokeKey } from "../../model/chordKeys.js";
 import { ChordInputSource, type InputSourcePort } from "./chordInputSource.js";
 import { editingCommandFor, type EditingRole } from "./editingCommands.js";
 import { terminalZoomFor } from "./terminalZoom.js";
+import { historyDirectionFor } from "./historyKeys.js";
+import type { NavigationDirection } from "../../model/navigationHistory.js";
+import type { CommandId } from "../../model/commands.js";
 import { resolveChord, type ChordEffect, type Landing } from "./chords.js";
 import {
 	defaultChordLayout,
@@ -124,6 +127,14 @@ export interface ChordHost {
 	 * exactly as an unbound key does.
 	 */
 	terminalZoom(direction: TerminalZoomDirection): boolean;
+	/**
+	 * Back or Forward through the places the window has shown — `Cmd+[` and
+	 * `Cmd+]` on DevHub's own pages (`historyKeys.ts`).
+	 *
+	 * Answers whether it took the key, on the zoom's terms: it declines while
+	 * a question is up, and a declined key travels on untouched.
+	 */
+	navigateHistory(direction: NavigationDirection): boolean;
 	/** Stop this Agent, asking first exactly as the row's own close does. */
 	closeAgent(agentId: string): void;
 	/** Restart this Agent's session, asking first exactly as the row menu's Restart Session does. */
@@ -143,6 +154,8 @@ export interface ChordHost {
 	/** The list of chords, drawn from the registry they are run from. */
 	openChordHelp(): void;
 	openSettings(): void;
+	/** Every command, by name — `Cmd+Q :`. */
+	openCommandPalette(): void;
 }
 
 /**
@@ -152,10 +165,24 @@ export interface ChordHost {
  * only arming it can miss is a test's driving `handleInput` directly.
  */
 let inputSource: ChordInputSource | undefined;
+let armingObserver: ((armed: boolean) => void) | undefined;
 const router = new KeyRouter(defaultChordLayout(), {
-	armed: (deadline) => inputSource?.armed(deadline),
-	disarmed: () => inputSource?.disarmed(),
+	armed: () => {
+		inputSource?.armed();
+		armingObserver?.(true);
+	},
+	disarmed: () => {
+		inputSource?.disarmed();
+		armingObserver?.(false);
+	},
 });
+
+/** Told whenever the prefix is armed or disarmed; the Sidebar numbers its rows by it. */
+export function setArmingObserver(
+	observer: ((armed: boolean) => void) | undefined,
+): void {
+	armingObserver = observer;
+}
 let installed = false;
 
 /**
@@ -240,7 +267,31 @@ function perform(host: ChordHost, effect: ChordEffect): void {
 		case "open-settings":
 			host.openSettings();
 			return;
+		case "open-command-palette":
+			host.openCommandPalette();
+			return;
+		case "navigate-history":
+			host.navigateHistory(effect.direction);
+			return;
 	}
+}
+
+/**
+ * Run one command from the registry, the way its chord would.
+ *
+ * The one path a command takes whether it was reached by a key or chosen in
+ * the command palette, so the two cannot disagree about what it does. Answers
+ * whether it did anything: a command with nothing to act on is a no-op.
+ */
+export function runCommand(host: ChordHost, commandId: CommandId): boolean {
+	// Before the first projection there is no model to resolve against, and a
+	// command that arrives then has nothing to act on.
+	const snapshot = host.snapshot();
+	if (!snapshot) return false;
+	const effect = resolveChord(commandId, snapshot);
+	if (!effect) return false;
+	perform(host, effect);
+	return true;
 }
 
 /**
@@ -257,11 +308,10 @@ export function handleInput(
 	url: string,
 	take: () => void,
 	editing: (role: EditingRole) => void,
-	now: number = Date.now(),
 ): void {
 	if (input.type !== "keyDown") return;
 	const stroke = strokeOf(input);
-	const decision = router.route(stroke, now);
+	const decision = router.route(stroke);
 	// `forward` and `pass` both mean the same thing to Electron: leave the
 	// event alone and let the surface have it. They are separate decisions
 	// because they mean different things to a reader.
@@ -276,6 +326,13 @@ export function handleInput(
 		// something on one of DevHub's own pages and nothing anywhere else —
 		// and it is asked first because it is the narrower claim: one page,
 		// three chords, none of which the editing keys spell.
+		// Back and Forward, on DevHub's own pages only: over a workbench the
+		// brackets are VS Code's, and so is its own Back and Forward.
+		const direction = historyDirectionFor(url, stroke);
+		if (direction !== undefined && host.navigateHistory(direction)) {
+			take();
+			return;
+		}
 		const zoom = terminalZoomFor(url, stroke);
 		if (zoom !== undefined && host.terminalZoom(zoom)) {
 			take();
@@ -293,14 +350,9 @@ export function handleInput(
 	// surface would be worse than one that did nothing.
 	take();
 	if (decision.kind !== "run") return;
-	// Before the first projection there is no model to resolve against, and a
-	// chord that arrives then has nothing to act on.
-	const snapshot = host.snapshot();
-	if (!snapshot) return;
-	const effect = resolveChord(decision.commandId, snapshot);
 	// A chord with nothing to act on — no agents, no seventh workspace — is a
 	// no-op by design, not a failure.
-	if (effect) perform(host, effect);
+	runCommand(host, decision.commandId);
 }
 
 function attach(contents: Electron.WebContents, host: ChordHost): void {

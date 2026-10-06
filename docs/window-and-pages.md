@@ -316,7 +316,7 @@ move is made, and the keyboard is placed on the new selection, out of the
 Sidebar too if that is where the chord was typed. A chord typed in the Sidebar
 is not the Sidebar's own Return, and the Sidebar keeping the keys after one
 used to leave them on a row that was no longer selected while the screen had
-moved on. The arrival is placed even when the move changed nothing (`Cmd+Q 1`
+moved on. The arrival is placed even when the move changed nothing (`Cmd+Q 0`
 from the Sidebar with Scratch already selected is still somebody asking to be
 in Scratch). An answer to a question is the same kind of move: a row chosen in
 Go to, and every way of opening a folder (`openFolder`), land in what was
@@ -402,7 +402,7 @@ source is already ASCII-capable.
 The switch is not instant: `TISSelectInputSource` took 2–27 ms, median about
 15 ms, measured on an Apple Silicon Mac (the pipe to the helper adds hundredths
 of a millisecond). A second key pressed within that window after the prefix
-still goes to the input method, and the chord then times out. That is accepted
+still goes to the input method, and the chord then stays armed until the next key. That is accepted
 — the gap between releasing Cmd+Q and the next key is several times longer —
 and there is no guessing the key back from its physical position. Nor is a key
 that arrives with no character (`Process`, `Dead`) read from its position: it
@@ -414,6 +414,35 @@ six chrome children cost it nothing. `focus_agent_pane`, `focus_sidebar` and
 `dismiss_alert` used to be routed *to the page* because what they acted on was
 drawn there; two of them are now plain "focus that view" calls in main, and
 `dismiss_alert` is delivered to the page that has the notices.
+
+## Every command, by name: `Cmd+Q :`
+
+The command palette is the command registry (`model/commands.ts`) drawn as a
+picker. Every command there has an id, a label, a category (`Navigate`, `View`,
+`Workspace`, `Agent`, `DevHub`) and what it `needs`; the palette lists each as
+`Category: Label` with the chords actually in effect at its right end, so a
+rebound key reads as the person's own. A command may be palette only — no
+default key — when it already has a gesture elsewhere: `navigate_back` and
+`navigate_forward` are `Cmd+[` / `Cmd+]` on DevHub's own pages, and the chord
+brackets already belong to the Agent cycle.
+
+The stroke is the character `:`, not a physical key, so it is Shift+; on a US
+layout and the unshifted key beside L on a JIS one (`chordKeys.ts`).
+
+Main builds the rows (`model/commandPalette.ts`) when it opens the sheet:
+`forward_prefix` and the palette itself are left out, and a command is listed
+only if `resolveChord` would give it something to do against the current
+snapshot — an Agent's commands are not offered with a workspace selected, Back
+is not offered with nowhere to go back to. Commands run from the palette are
+remembered in memory (eight, most recent first) and lead the list.
+
+It is the ordinary picker on the modal layer, so it draws over a workbench as
+every other sheet does: typing filters with the shared scorer
+(`model/fuzzy.ts`, matching the title and the id), the arrows and Ctrl-N /
+Ctrl-P move, Return runs and Escape closes. The sheet closes with the chosen
+row's index as its response (`PickerView.choose`), and main then runs the
+command through `runCommand` in `keyboard.ts` — the same path a completed chord
+takes — so the palette and the keys cannot disagree about what a command does.
 
 ## Two keys that are not chords
 
@@ -462,6 +491,52 @@ No page changed for any of this. The offset is added to the setting in
 the setting, down to the re-fit and the tmux resize the changed geometry
 causes, and there is one zoom for the terminal surface rather than one per
 Agent because there is one appearance.
+
+## Back and Forward
+
+The window keeps a browser's history of the places it has shown, and the title
+bar draws Back and Forward beside the Sidebar button.
+
+**An entry is the selection** (`AppModel.selection`): a Workspace, an Agent,
+or the two side by side, with the presentation it was shown in. That is the
+shell's whole notion of "where you are", so there is no second record of
+pages to drift from it. It is recorded in one place — `AppModel.bumpRevision`
+— so every way the selection moves is recorded without having to remember to
+be: a click, a chord, a new Agent, the selection repaired after a close. The
+rules are `model/navigationHistory.ts`'s, and they are a browser's: going back
+and then somewhere new cuts Forward off; Back and Forward do not record
+themselves (the cursor moves first, so the move arrives at the entry it
+already points to); the same place twice in a row is one entry; the two
+halves of one split are one place (swapping the keyboard between them updates
+the entry); a closed Agent or Workspace is *skipped*, not removed; and only the
+newest 100 entries are kept. Each arrow is disabled when there is nowhere it
+would go, answered by the same rule the move obeys. History is per session:
+the state file says where the window opens, and Back starts there.
+
+**Two histories, and the editor's wins over an editor.** A VS Code workbench
+has its own Back and Forward over cursor positions
+(`workbench.action.navigateBack`/`navigateForward`). Every input is therefore
+decided by the surface it lands on, the way the zoom keys are:
+
+| Input | Over DevHub's own pages (window, Sidebar, Agents) | Over a workbench |
+|---|---|---|
+| `Cmd+[` / `Cmd+]` | app history (`main/shell/historyKeys.ts`) | untouched — VS Code's Outdent/Indent Line |
+| `Ctrl+-` / `Ctrl+Shift+-` | untouched (a terminal's control character) | untouched — VS Code's own Back/Forward |
+| mouse buttons 4/5 (`MouseEvent.button` 3/4) | app history (`shell/historyButtons.ts`) | VS Code's own, by its `mouseBackForwardToNavigate` |
+| `app-command` `browser-backward`/`-forward` | app history (Windows/Linux only; never fires on macOS) | untouched |
+| trackpad `swipe` left/right | app history | untouched |
+| the title bar's arrows | **always app history** | **always app history** |
+
+`Cmd+[`/`Cmd+]` are the Mac's own Back and Forward (Finder, Safari, Xcode),
+free on every DevHub page, and the workbench is left with its bindings intact.
+The arrows always walk the app's history: they are the shell's chrome, above
+every surface, and an arrow whose meaning changed with which pane last had the
+keyboard could not be predicted by looking at it. Keys and gestures raised in
+main are declined while a question is up, as the zoom is; the window-level
+gestures, which say nothing about where the pointer was, are decided by where
+the keyboard is (`ShellWindow.focusTarget`). With the title bar hidden
+(`appearance.title_bar = "hidden"`) there are no arrows, and the keys and the
+mouse still work.
 
 ## Attention is the Dock
 

@@ -16,7 +16,7 @@
  *
  * The sidebar is a tree, and three of these commands step through it at
  * different levels. All three orders are computed here, from one projection, so
- * `Cmd+Q 3` and three presses of `Cmd+Q Cmd+N` cannot disagree about what the
+ * `Cmd+Q 2` and two presses of `Cmd+Q Cmd+N` cannot disagree about what the
  * list is:
  *
  * The workspaces arrive already in the order the sidebar draws them — the
@@ -25,7 +25,7 @@
  * opened in while the sidebar drew worktrees grouped under their repository,
  * which made every one of these cycles jump around the list on screen.
  *
- * - `sidebarEntries` — Scratch, then the workspaces. What a digit names.
+ * - `sidebarEntries` — Scratch, then the workspaces. What a digit names (0 is Scratch).
  * - `everyAgent` — every Agent there is, in sidebar order, across workspaces.
  *   `Cmd+Q ]` stops at each of them and `Cmd+Q }` at the unread ones, both
  *   walking the tree below from the selection's own row, so that an editor
@@ -200,7 +200,14 @@ export type ChordEffect =
 	  }
 	| { readonly kind: "refresh-repositories" }
 	| { readonly kind: "open-chord-help" }
-	| { readonly kind: "open-settings" };
+	| { readonly kind: "open-settings" }
+	/** Every command, by name: the registry as a picker. */
+	| { readonly kind: "open-command-palette" }
+	/** Back or Forward through the places the window has shown. */
+	| {
+			readonly kind: "navigate-history";
+			readonly direction: "back" | "forward";
+	  };
 
 /** Scratch, then the workspaces in sidebar order. See `sidebarWorkspaces`. */
 function orderedWorkspaces(
@@ -214,7 +221,7 @@ function scratchContext(snapshot: AppSnapshotWire): NavigationContext {
 	return { kind: "workspace", workspaceId: snapshot.scratchWorkspaceId };
 }
 
-/** Scratch, then the workspaces in sidebar order. What a digit names. */
+/** Scratch, then the workspaces in sidebar order. What a digit names (0 is Scratch). */
 function sidebarEntries(
 	snapshot: AppSnapshotWire,
 ): readonly NavigationContext[] {
@@ -340,8 +347,8 @@ export function resolveChord(
 
 	if (isSelectEntryCommand(commandId)) {
 		const entries = sidebarEntries(snapshot);
-		// `ordinal` is one-based, as it is typed: 1 is Scratch.
-		const entry = entries[(definition.ordinal ?? 1) - 1];
+		// `ordinal` is the digit as typed: 0 is Scratch, 1 the first workspace.
+		const entry = entries[definition.ordinal ?? 0];
 		return entry ? { kind: "select-context", context: entry } : undefined;
 	}
 
@@ -413,6 +420,23 @@ export function resolveChord(
 
 		case "show_chord_help":
 			return { kind: "open-chord-help" };
+
+		case "open_command_palette":
+			return { kind: "open-command-palette" };
+
+		case "navigate_back":
+		case "navigate_forward": {
+			// A snapshot from before history existed says nothing, and then
+			// the move is offered and the model decides.
+			const forwards = commandId === "navigate_forward";
+			const history = snapshot.history;
+			if (history && !(forwards ? history.canGoForward : history.canGoBack))
+				return undefined;
+			return {
+				kind: "navigate-history",
+				direction: forwards ? "forward" : "back",
+			};
+		}
 
 		case "focus_editor":
 			// What "focused" means for DevHub's content area is what is selected:

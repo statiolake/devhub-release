@@ -1134,6 +1134,11 @@ export interface SidebarBridge
 	 */
 	onSidebarArea(listener: (area: SidebarAreaWire) => void): () => void;
 	/**
+	 * Whether the chord prefix (`Cmd+Q`) is armed. While it is, each row wears
+	 * the digit that selects it in place of its folder mark.
+	 */
+	onChordArmed(listener: (armed: boolean) => void): () => void;
+	/**
 	 * Raise a tooltip over the window, about a row in this column.
 	 *
 	 * The Sidebar used to draw its own, which is why the rail had none: a box
@@ -1583,6 +1588,8 @@ export const CHANNELS = {
 	toastsSize: "devhub:toasts-size",
 	/** Where main laid the Sidebar, so a row can say where it is in the window. */
 	sidebarAreaChanged: "devhub:sidebar-area-changed",
+	/** The chord prefix was armed or disarmed: the Sidebar numbers its rows. */
+	chordArmedChanged: "devhub:chord-armed-changed",
 	/** The Sidebar asking for a tooltip over the window, about one of its rows. */
 	showTooltip: "devhub:show-tooltip",
 	/** The Sidebar taking it down again, at once. */
@@ -1642,6 +1649,17 @@ export interface ChordHelpRowWire {
 	readonly needs?: string;
 }
 
+/** One row of the command palette: a command, by name, and its chords. */
+export interface CommandPaletteRowWire {
+	readonly commandId: string;
+	/** `Category: Label`. */
+	readonly title: string;
+	/** Every chord that reaches it, written out in full: `Cmd+Q Shift+N`. */
+	readonly chords: readonly string[];
+	/** Run from the palette lately; such rows lead the list. */
+	readonly recent: boolean;
+}
+
 export type ModalRequest =
 	| { readonly kind: "workspace-picker" }
 	| { readonly kind: "agent-picker"; readonly workspaceId: string }
@@ -1696,6 +1714,15 @@ export type ModalRequest =
 			readonly dirty?: boolean;
 	  }
 	| { readonly kind: "chord-help"; readonly rows: readonly ChordHelpRowWire[] }
+	/**
+	 * Every command, by name — `Cmd+Q :`. The sheet closes with the index of
+	 * the row chosen as its response, and main runs that row's command through
+	 * the same path its chord takes.
+	 */
+	| {
+			readonly kind: "command-palette";
+			readonly rows: readonly CommandPaletteRowWire[];
+	  }
 	| {
 			/**
 			 * The wording DevHub is about to say, before it says it.

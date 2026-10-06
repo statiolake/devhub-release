@@ -130,6 +130,10 @@ function host(zoomActs = true) {
 			calls.push(`terminalZoom ${direction}`);
 			return zoomActs;
 		},
+		navigateHistory: (direction) => {
+			calls.push(`navigateHistory ${direction}`);
+			return zoomActs;
+		},
 		closeAgent: record("closeAgent"),
 		restartAgent: record("restartAgent"),
 		closeWorkspace: record("closeWorkspace"),
@@ -137,6 +141,7 @@ function host(zoomActs = true) {
 		refreshRepositories: record("refreshRepositories"),
 		openChordHelp: record("openChordHelp"),
 		openSettings: record("openSettings"),
+		openCommandPalette: record("openCommandPalette"),
 	};
 	return { calls, chordHost };
 }
@@ -148,7 +153,6 @@ function type(
 	url = WORKBENCH,
 ): readonly boolean[] {
 	const taken: boolean[] = [];
-	let at = 0;
 	for (const event of events) {
 		let wasTaken = false;
 		handleInput(
@@ -159,7 +163,6 @@ function type(
 				wasTaken = true;
 			},
 			() => undefined,
-			(at += 10),
 		);
 		taken.push(wasTaken);
 	}
@@ -190,6 +193,26 @@ function named(commandId: string): string {
 describe("a chord, as Electron delivers it", () => {
 	beforeEach(() => {
 		resetChordRouterForTests();
+	});
+
+	/**
+	 * `Cmd+Q :` opens the command palette on whichever layout made the colon:
+	 * Shift and the semicolon key on a US keyboard, the unshifted key beside L
+	 * (`Quote`) on a JIS one. The character is the stroke.
+	 */
+	it.each([
+		["US", input("Semicolon", ":", { shift: true })],
+		["JIS", input("Quote", ":")],
+	])("opens the command palette on prefix + ':' (%s)", (_layout, colon) => {
+		const { calls, chordHost } = host();
+		expect(type(chordHost, [PREFIX, colon])).toEqual([true, true]);
+		expect(calls).toEqual(["openCommandPalette"]);
+	});
+
+	it("does not open the palette on a semicolon", () => {
+		const { calls, chordHost } = host();
+		type(chordHost, [PREFIX, input("Semicolon", ";")]);
+		expect(calls).toEqual([]);
 	});
 
 	it("swallows the prefix and the second stroke, and runs the command", () => {
@@ -380,7 +403,6 @@ describe("a chord, as Electron delivers it", () => {
 			`${SHELL_ORIGIN}/settings.html`,
 			() => undefined,
 			(role) => roles.push(role),
-			10,
 		);
 		expect(roles).toEqual(["selectAll"]);
 		// And not on a workbench, which answers its own.
@@ -391,7 +413,6 @@ describe("a chord, as Electron delivers it", () => {
 			WORKBENCH,
 			() => undefined,
 			(role) => roles.push(role),
-			20,
 		);
 		expect(roles).toEqual([]);
 	});
@@ -466,5 +487,34 @@ describe("a chord, as Electron delivers it", () => {
 			expect(taken).toEqual([false]);
 			expect(calls).toEqual([]);
 		}
+	});
+
+	/**
+	 * Back and Forward: taken on DevHub's own pages, never over an editor,
+	 * where the brackets are VS Code's Outdent and Indent and its own Back and
+	 * Forward are on keys this layer never touches.
+	 */
+	it("walks the app's history on Cmd+[ and Cmd+] over DevHub's own pages", () => {
+		const { calls, chordHost } = host();
+		const taken = type(
+			chordHost,
+			[
+				input("BracketLeft", "[", { meta: true }),
+				input("BracketRight", "]", { meta: true }),
+			],
+			`${SHELL_ORIGIN}/sidebar.html`,
+		);
+		expect(taken).toEqual([true, true]);
+		expect(calls).toEqual(["navigateHistory back", "navigateHistory forward"]);
+	});
+
+	it("leaves Cmd+[ and Cmd+] to the editor in a workbench", () => {
+		const { calls, chordHost } = host();
+		const taken = type(chordHost, [
+			input("BracketLeft", "[", { meta: true }),
+			input("Minus", "-", { control: true }),
+		]);
+		expect(taken).toEqual([false, false]);
+		expect(calls).toEqual([]);
 	});
 });

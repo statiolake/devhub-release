@@ -139,9 +139,15 @@
   height: 16px;
 }
 
-.title-bar-button:hover {
+.title-bar-button:hover:not(:disabled) {
   background: var(--wash-strong);
   color: var(--primary);
+}
+
+/* Back or Forward with nowhere to go: still there, so the bar does not
+   reflow as history fills, and plainly not something to press. */
+.title-bar-button:disabled {
+  color: var(--disabled-ink);
 }
 
 /* Pressed means the Sidebar is open — the state the button reports with
@@ -2117,4 +2123,20 @@ body.is-resizing-split {
     flex: 1 1 auto;
     max-width: none;
   }
+}
+
+/* The digit a row wears in place of its folder while the chord prefix is
+   armed. It fills the glyph's own box, so nothing around it moves, in the
+   rail as in the column. */
+.row-glyph-digit {
+  display: flex;
+  width: var(--sidebar-glyph-ink);
+  height: var(--sidebar-glyph-ink);
+  align-items: center;
+  justify-content: center;
+  font-size: 12px;
+  font-weight: 600;
+  line-height: 1;
+  font-variant-numeric: tabular-nums;
+  color: var(--accent, currentColor);
 }

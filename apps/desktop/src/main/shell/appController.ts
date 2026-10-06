@@ -447,7 +447,24 @@ import { type ScratchDay, ScratchFollower, scratchDay } from "./scratchDay.js";
 import { terminalColors } from "./terminalColors.js";
 import { RepositoryStatusWatcher } from "./repositoryStatus.js";
 import { installMenu, refreshMenu } from "./menu.js";
-import { installKeyboard, setChordLayout } from "./keyboard.js";
+import {
+	installKeyboard,
+	setArmingObserver,
+	runCommand,
+	setChordLayout,
+	type ChordHost,
+} from "./keyboard.js";
+import { resolveChord } from "./chords.js";
+import {
+	commandPaletteRows,
+	rememberRecentCommand,
+} from "../../model/commandPalette.js";
+import {
+	appCommandDirection,
+	isAppHistorySurface,
+	swipeDirection,
+} from "./historyKeys.js";
+import type { NavigationDirection } from "../../model/navigationHistory.js";
 import {
 	InputSourceHelper,
 	inputSourceHelperPath,
@@ -459,6 +476,7 @@ import {
 	defaultKeybindings,
 	keysForCommand,
 	resolveBindings,
+	type CommandId,
 	type CommandNeeds,
 } from "../../model/commands.js";
 import {
@@ -1313,7 +1331,7 @@ export class AppController {
 		const report = (failure: unknown) => {
 			this.publishError(errorWire(failure));
 		};
-		installKeyboard(inputSource, report, {
+		const chordHost: ChordHost = {
 			snapshot: () => this.snapshot(),
 			selectContext: (context, presentation, focus) => {
 				this.arrive(
@@ -1452,8 +1470,64 @@ export class AppController {
 			openSettings: () => {
 				openSettingsWindow();
 			},
+			navigateHistory: (direction) => this.navigateHistory(direction),
+			openCommandPalette: () => {
+				void this.openCommandPalette(chordHost);
+			},
+		};
+		installKeyboard(inputSource, report, chordHost);
+		setArmingObserver((armed) => {
+			this.send(CHANNELS.chordArmedChanged, armed);
 		});
 		this.applyChordLayout();
+		this.installHistoryGestures();
+	}
+
+	/**
+	 * Back or Forward through the places the window has shown, raised by main.
+	 *
+	 * A move like any chord's (`arrive`): the keyboard goes to what it lands
+	 * on. Declined while a question is up, on the zoom's terms — a modal holds
+	 * the keyboard, and walking away from the place it asks about would be
+	 * answering it by leaving. With nowhere to go the model does nothing, and
+	 * the key is still taken: it was a Back, on a page where Back means this.
+	 */
+	private navigateHistory(direction: NavigationDirection): boolean {
+		if (shellWindow().picker.openModals().length > 0) return false;
+		this.arrive({ type: "navigate_history", direction }, undefined);
+		return true;
+	}
+
+	/**
+	 * The window-level gestures for Back and Forward: Electron's
+	 * `app-command` (the mouse's side buttons on Windows and Linux) and the
+	 * trackpad's `swipe` on macOS.
+	 *
+	 * Neither says which surface it was over, so both are decided by where the
+	 * keyboard is (`focusTarget`), which is the closest thing to "the area the
+	 * person is in" main has. Over a workbench they are left to VS Code, whose
+	 * own Back and Forward are the editor's (`historyKeys.ts`). The pages that
+	 * answer the side buttons in their own DOM (`shell/historyButtons.ts`) are
+	 * left out of `app-command`, so one press is never two moves.
+	 */
+	private installHistoryGestures(): void {
+		const shell = shellWindowIfCreated();
+		if (!shell) return;
+		const ownButtons = ["/agents.html", "/sidebar.html"];
+		shell.window.on("app-command", (_event, command) => {
+			const direction = appCommandDirection(command);
+			if (direction === undefined) return;
+			const url = shell.focusTarget().getURL();
+			if (!isAppHistorySurface(url)) return;
+			if (ownButtons.some((page) => url.includes(page))) return;
+			this.navigateHistory(direction);
+		});
+		shell.window.on("swipe", (_event, swiped) => {
+			const direction = swipeDirection(swiped);
+			if (direction === undefined) return;
+			if (!isAppHistorySurface(shell.focusTarget().getURL())) return;
+			this.navigateHistory(direction);
+		});
 	}
 
 	/**
@@ -1530,7 +1604,7 @@ export class AppController {
 	 * editor, for the toggles that have an opinion (`Landing`).
 	 *
 	 * Placed once more after the move even when the move changed nothing.
-	 * `Cmd+Q 1` on Scratch from the Sidebar selects what is already selected,
+	 * `Cmd+Q 0` on Scratch from the Sidebar selects what is already selected,
 	 * and is still somebody asking to be in Scratch; and the landing is spent
 	 * by this placement and no other, so it cannot linger into a later one
 	 * that nobody asked to land anywhere.
@@ -1579,6 +1653,43 @@ export class AppController {
 	 * opposite, and `publishLayoutState` is where it joins the rest.
 	 */
 	private keyboardInSidebar = false;
+
+	/** What the command palette ran lately, most recent first. Memory only. */
+	private recentCommands: readonly CommandId[] = [];
+
+	/**
+	 * `Cmd+Q :` — every command, by name, run through the chord's own path.
+	 *
+	 * The rows are the registry, the chords actually in effect, and only the
+	 * commands that would do something now: availability is the chord resolver
+	 * itself, asked about the snapshot the palette opens on. The choice comes
+	 * back as an index; the sheet is gone before the command runs, so a command
+	 * that opens a sheet of its own (or declines while one is up, like Back)
+	 * meets an empty modal layer.
+	 */
+	private async openCommandPalette(host: ChordHost): Promise<void> {
+		const snapshot = this.snapshot();
+		if (!snapshot) return;
+		const spec = this.config?.keybindings ?? defaultKeybindings();
+		const { prefix, bindings } = resolveBindings(spec);
+		const rows = commandPaletteRows({
+			prefix,
+			bindings,
+			recent: this.recentCommands,
+			available: (id) => resolveChord(id, snapshot) !== undefined,
+		});
+		const chosen = await shellWindow().picker.choose({
+			kind: "command-palette",
+			rows,
+		});
+		const row = rows[chosen];
+		if (!row) return;
+		this.recentCommands = rememberRecentCommand(
+			this.recentCommands,
+			row.commandId,
+		);
+		runCommand(host, row.commandId);
+	}
 
 	/**
 	 * Stop an Agent, asking first, exactly as its own row does.
@@ -5174,6 +5285,7 @@ export class AppController {
 	private async attachEditor(
 		workspaceId: WorkspaceId,
 		next: EditorAttachment,
+		rebuild?: { readonly noCache: boolean },
 	): Promise<void> {
 		const workspace = this.coordinator.model.workspace(workspaceId);
 		if (!workspace) {
@@ -5181,16 +5293,47 @@ export class AppController {
 				`no workspace ${workspaceId} is open to attach an editor to`,
 			);
 		}
+		const bringUp = (target: ContainerTarget) =>
+			containerHostFor(target).ensureUp(
+				rebuild === undefined ? { build: true } : { build: true, rebuild },
+			);
+		if (rebuild !== undefined && sameEditorAttachment(workspace.editor, next)) {
+			// A rebuild of the container the editor is in: that workbench is
+			// connected to the container about to be removed, so it is asked to
+			// close first (unsaved work included), then the container is
+			// rebuilt, then a workbench is opened on the new one.
+			const target = containerTargetOf(workspace.location, next);
+			if (target === undefined) return;
+			const vetoed = await this.askEditorToClose(workspaceId);
+			if (vetoed === "close_editor_vetoed") return;
+			if (vetoed !== undefined) {
+				throw workspaceFailure(
+					`The editor for ${workspace.root} could not be closed to rebuild its container (${vetoed}).`,
+				);
+			}
+			this.disposeEditorView(workspaceId);
+			const up = await bringUp(target);
+			await this.dispatchAwaiting({
+				type: "attach_editor",
+				workspaceId,
+				editor: next,
+			});
+			this.dispatchOwn({
+				type: "editor_container_started",
+				workspaceId,
+				containerId: up.containerId,
+			});
+			const view = await this.ensureEditorView(workspace.key);
+			if (view) shellWindow().assertArrangement();
+			return;
+		}
 		if (sameEditorAttachment(workspace.editor, next)) {
 			// Asked for where it already is: a person reopening an editor that
 			// could not open. Its container is built if it has to be — opening
 			// a window only ever starts one — and DevHub's verdict on the
 			// workbench it gave up on is dropped, so the one opened now stays.
 			const target = containerTargetOf(workspace.location, next);
-			const up =
-				target === undefined
-					? undefined
-					: await containerHostFor(target).ensureUp({ build: true });
+			const up = target === undefined ? undefined : await bringUp(target);
 			await this.dispatchAwaiting({
 				type: "attach_editor",
 				workspaceId,
@@ -5218,10 +5361,7 @@ export class AppController {
 			started: workspace.startedContainer,
 		};
 		const target = containerTargetOf(workspace.location, next);
-		const up =
-			target === undefined
-				? undefined
-				: await containerHostFor(target).ensureUp({ build: true });
+		const up = target === undefined ? undefined : await bringUp(target);
 		const vetoed = await this.askEditorToClose(workspaceId);
 		if (vetoed === "close_editor_vetoed") return;
 		if (vetoed !== undefined) {
@@ -5385,9 +5525,17 @@ export class AppController {
 	async reattachEditorFromWindow(
 		uri: WorkspaceUriParts,
 		to: { readonly kind: "host" } | { readonly configPath: string },
+		rebuild?: "cache" | "no-cache",
 	): Promise<void> {
 		const workspace = this.workspaceOfWindow(uri);
-		await this.attachEditor(workspace.id, await this.editorFor(workspace, to));
+		if (rebuild !== undefined && "kind" in to) {
+			throw workspaceFailure("Only a dev container can be rebuilt.");
+		}
+		await this.attachEditor(
+			workspace.id,
+			await this.editorFor(workspace, to),
+			rebuild === undefined ? undefined : { noCache: rebuild === "no-cache" },
+		);
 	}
 
 	/**

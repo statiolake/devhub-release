@@ -59,6 +59,12 @@ import type { Pty } from "../terminal/pty.js";
 import type { StreamLaunch } from "./byteStream.js";
 import { BuildLogFile } from "./buildLog.js";
 import { LOCAL_CADENCE } from "./local.js";
+import {
+	PortForwards,
+	portsFromConfiguration,
+	type PortForward,
+	type PortsConfiguration,
+} from "./portForward.js";
 import { shellQuote } from "./quote.js";
 import {
 	describeFailure,
@@ -100,8 +106,13 @@ import type {
 import type { TmuxDelivery } from "./tmuxDelivery.js";
 import { errorWireAt, NamedFailure, withDetail } from "../../model/wire.js";
 import {
+	configArguments,
 	containerLayout,
 	dotGitFileCommand,
+	mainCheckout,
+	overrideFileCommand,
+	parseJsonc,
+	planWorkspace,
 	hasMount,
 	missingMountAdvice,
 	planWorktreeMount,
@@ -405,8 +416,9 @@ export const RELAY_SOURCE = `"use strict";
 const net = require("node:net");
 const mode = process.argv[2];
 const target = process.argv[3];
-if (mode === "connect") {
-  const s = net.connect(target);
+if (mode === "connect" || mode === "tcp") {
+  // \`tcp <host> <port>\`: a forwarded port (see \`portForward.ts\`).
+  const s = mode === "tcp" ? net.connect(Number(process.argv[4]), target) : net.connect(target);
   s.on("error", (e) => { process.stderr.write("devhub-relay: " + e.message + "\\n"); process.exit(1); });
   process.stdin.pipe(s);
   s.pipe(process.stdout);
@@ -530,6 +542,18 @@ export class ContainerHost
 	#server: Promise<RemoteServerEndpoint> | undefined;
 	#bridge: { readonly port: number; readonly close: () => void } | undefined;
 	#controlRelay: { readonly stop: () => void } | undefined;
+	/** Ports forwarded out of the container; see \`forwardPort\`. */
+	readonly #ports = new PortForwards((socket, host, port) => {
+		this.#relayTcp(socket, host, port);
+	});
+	/** The relay the forwards use, and the container it was written into. */
+	#portRelay:
+		| {
+				readonly containerId: string;
+				readonly node: string;
+				readonly relay: string;
+		  }
+		| undefined;
 	/** Set once the container id changed underneath this host. */
 	#replaced = false;
 	/** What git needs mounted for this folder. See `#worktreeMount`. */
@@ -741,6 +765,13 @@ export class ContainerHost
 	 */
 	async ensureUp(options: {
 		readonly build: boolean;
+		/**
+		 * Rebuild: remove the container this definition has (volumes stay) and
+		 * make it again with `devcontainer up --remove-existing-container`,
+		 * adding `--build-no-cache` (images, Dockerfiles, Compose builds and
+		 * Features alike) when `noCache`. Implies `build`.
+		 */
+		readonly rebuild?: { readonly noCache: boolean };
 	}): Promise<{ readonly containerId: string; readonly started: boolean }> {
 		if (this.#replaced) throw containerReplaced(this.machineName);
 		// One bring-up per container at a time, and every later caller joins it:
@@ -751,10 +782,22 @@ export class ContainerHost
 		// a start-only caller must not be handed a build it did not ask for, nor
 		// a build-allowed one a refusal meant for somebody else. Only the build
 		// can create a container, so the two never make one each.
-		const key = `${this.id}\0${options.build ? "build" : "start"}`;
+		const rebuild = options.rebuild;
+		const key = `${this.id}\0${
+			rebuild === undefined
+				? options.build
+					? "build"
+					: "start"
+				: rebuild.noCache
+					? "rebuild-no-cache"
+					: "rebuild"
+		}`;
 		let bringUp = BRINGING_UP.get(key);
 		if (bringUp === undefined) {
-			const started = this.#bringUp(options.build);
+			const started = this.#bringUp(
+				options.build || rebuild !== undefined,
+				rebuild,
+			);
 			bringUp = started;
 			BRINGING_UP.set(key, started);
 			const done = () => {
@@ -783,11 +826,19 @@ export class ContainerHost
 	}
 
 	/** The running container adopted, or `devcontainer up`'s. */
-	async #bringUp(build: boolean): Promise<{
+	async #bringUp(
+		build: boolean,
+		rebuild?: { readonly noCache: boolean },
+	): Promise<{
 		readonly result: UpResult;
 		readonly remoteUser: string | undefined;
 		readonly started: boolean;
 	}> {
+		if (rebuild !== undefined) {
+			// Never adopt: the point is a new container.
+			const up = await this.#up(rebuildArguments(rebuild));
+			return { result: up, remoteUser: up.remoteUser, started: true };
+		}
 		const state = await this.containerState();
 		if (state.kind === "running") {
 			const adopted = await this.#adopt(state.id);
@@ -873,7 +924,7 @@ export class ContainerHost
 	}
 
 	/** `devcontainer up`, and its JSON read strictly. */
-	async #up(): Promise<UpResult> {
+	async #up(rebuildFlags: readonly string[] = []): Promise<UpResult> {
 		// `--config` always: the definition is part of which container this
 		// is, and leaving the choice to the CLI would let the next `up` answer a
 		// folder with several definitions differently from this one.
@@ -883,6 +934,8 @@ export class ContainerHost
 		// A worktree's repository is mounted beside it, so git works inside:
 		// see `worktreeMount.ts`. Asked before the log begins, so the command
 		// the log names is the one that ran.
+		// Asked again for every `up`: the definition may have changed.
+		this.#mount = undefined;
 		let mount = await this.#worktreeMount();
 		// The container's `.git` file has to exist before `up`, or Docker makes
 		// a directory in its place; written once, never rewritten. If it cannot
@@ -896,14 +949,22 @@ export class ContainerHost
 				mount = { kind: "none" };
 			}
 		}
-		const extra = upArguments(mount);
+		const extra = [...rebuildFlags, ...upArguments(mount)];
 		const log = BuildLogFile.begin(
 			this.#buildLog,
-			`devcontainer up --workspace-folder ${this.#workspaceFolder} --config ${this.#configPath}${extra.map((one) => ` ${one}`).join("")}${this.#machine.where}`,
+			`devcontainer up --workspace-folder ${this.#workspaceFolder} --config ${this.#configPath}${[...configArguments(mount), ...extra].map((one) => ` ${one}`).join("")}${this.#machine.where}`,
 		);
 		const said =
 			mount.kind === "unsupported" ? `DevHub: ${mount.reason}` : unwritten;
 		if (said !== undefined) log.write(Buffer.from(`${said}\n`, "utf8"));
+		if (mount.kind === "overlay" && mount.note !== undefined) {
+			log.write(
+				Buffer.from(
+					`DevHub: ${this.machineName} is a git worktree and is not placed where its main checkout would be: ${mount.note}\n`,
+					"utf8",
+				),
+			);
+		}
 		let result: CommandOutput;
 		try {
 			result = await this.#devcontainerCommand(
@@ -943,8 +1004,24 @@ export class ContainerHost
 		return parsed.result;
 	}
 
-	/** One `devcontainer <verb>` against this folder and definition. */
-	#devcontainerCommand(
+	/**
+	 * One `devcontainer <verb>` against this folder and definition, with a
+	 * worktree's `--override-config` (see `worktreeMount.ts`).
+	 */
+	async #devcontainerCommand(
+		verb: string,
+		timeoutMs: number,
+		onOutput?: (chunk: Buffer) => void,
+		extra: readonly string[] = [],
+	): Promise<CommandOutput> {
+		return this.#plainDevcontainerCommand(verb, timeoutMs, onOutput, [
+			...configArguments(await this.#worktreeMount()),
+			...extra,
+		]);
+	}
+
+	/** `#devcontainerCommand` without the override: the definition as written. */
+	#plainDevcontainerCommand(
 		verb: string,
 		timeoutMs: number,
 		onOutput?: (chunk: Buffer) => void,
@@ -1037,11 +1114,51 @@ export class ContainerHost
 			"cat",
 			posix.join(facts.toplevel, ".git"),
 		]);
+		const withDotGit = {
+			...facts,
+			dotGit: dotGit.success ? dotGit.stdout.toString("utf8") : undefined,
+		};
+		// Where the main checkout would be in its container, which is where
+		// the worktree goes: see `planWorkspace`.
+		const main = mainCheckout(facts.commonDir);
+		const definition = await machine.probe(["cat", this.#configPath]);
+		const raw = definition.success
+			? parseJsonc(definition.stdout.toString("utf8"))
+			: undefined;
+		let note: { unsupported: string } | undefined;
+		if (raw !== undefined && raw["dockerComposeFile"] === undefined) {
+			const workspace =
+				main === undefined
+					? {
+							unsupported: `the repository has no main checkout (${facts.commonDir}).`,
+						}
+					: planWorkspace(
+							raw,
+							this.#workspaceFolder,
+							facts.toplevel,
+							main,
+							facts.gitDir,
+						);
+			if (!("unsupported" in workspace)) {
+				const planned = planWorktreeMount(
+					withDotGit,
+					{ kind: "single", containerToplevel: workspace.containerToplevel },
+					workspace,
+				);
+				const write = overrideFileCommand(planned);
+				if (write === undefined) return planned;
+				const written = await machine.probe(write);
+				if (written.success) return planned;
+				note = { unsupported: `DevHub could not write ${workspace.file}.` };
+			} else {
+				note = workspace;
+			}
+		}
 		// Where the definition puts the folder, so the `.git` file lands over
 		// the worktree's own: a custom `workspaceMount` puts it anywhere.
 		let layout: ContainerLayout | undefined;
 		try {
-			const configured = await this.#devcontainerCommand(
+			const configured = await this.#plainDevcontainerCommand(
 				"read-configuration",
 				PROBE_TIMEOUT_MS,
 			);
@@ -1057,13 +1174,7 @@ export class ContainerHost
 		} catch {
 			layout = undefined;
 		}
-		return planWorktreeMount(
-			{
-				...facts,
-				dotGit: dotGit.success ? dotGit.stdout.toString("utf8") : undefined,
-			},
-			layout,
-		);
+		return planWorktreeMount(withDotGit, layout, note);
 	}
 
 	/**
@@ -1686,6 +1797,77 @@ export class ContainerHost
 		);
 	}
 
+	/**
+	 * A port on this Mac that reaches \`remoteHost:remotePort\` as the container
+	 * sees it — VS Code's tunnel, by way of the resolver's \`tunnelFactory\`. See
+	 * \`portForward.ts\`. The local port is \`localPort\` when it is free, another
+	 * one when not, unless \`requireLocalPort\`.
+	 */
+	async forwardPort(
+		remoteHost: string,
+		remotePort: number,
+		localPort?: number,
+		requireLocalPort = false,
+	): Promise<PortForward> {
+		await this.#ensurePortRelay();
+		return this.#ports.open(
+			remoteHost,
+			remotePort,
+			localPort,
+			requireLocalPort,
+		);
+	}
+
+	/** What the definition says about ports: \`forwardPorts\`, \`appPort\`,
+	 * \`portsAttributes\`. */
+	async portsConfiguration(): Promise<PortsConfiguration> {
+		const { configuration } = await this.#readConfiguration();
+		return portsFromConfiguration(configuration);
+	}
+
+	/** The relay written into the container the forwards go to now. */
+	async #ensurePortRelay(): Promise<{
+		container: UpResult;
+		node: string;
+		relay: string;
+	}> {
+		const container = await this.#currentContainer();
+		const held = this.#portRelay;
+		if (held !== undefined && held.containerId === container.containerId) {
+			return { container, node: held.node, relay: held.relay };
+		}
+		// A rebuilt container is a new filesystem: the relay goes in again.
+		const { node, relay } = await this.#relayPaths();
+		this.#portRelay = { containerId: container.containerId, node, relay };
+		return { container, node, relay };
+	}
+
+	/** One accepted connection on a forwarded port, carried into the container. */
+	#relayTcp(socket: Socket, host: string, port: number): void {
+		void this.#ensurePortRelay()
+			.then(({ container, node, relay }) =>
+				this.#spawnRelayExec(container, [
+					node,
+					relay,
+					"tcp",
+					host,
+					String(port),
+				]),
+			)
+			.then(
+				(child) => {
+					if (child === undefined) socket.destroy();
+					else child.pipe(socket);
+				},
+				(failure: unknown) => {
+					console.warn(
+						`[devhub] ${this.id}: port ${String(port)} could not be reached: ${describeFailure(failure)}`,
+					);
+					socket.destroy();
+				},
+			);
+	}
+
 	reading(): RuntimeReading {
 		return {
 			id: this.id,
@@ -1725,10 +1907,14 @@ export class ContainerHost
 		this.#controlRelay?.stop();
 		this.#controlRelay = undefined;
 		this.#server = undefined;
+		// Forwards stay: each connection asks for the container afresh.
+		this.#portRelay = undefined;
 	}
 
 	async dispose(): Promise<void> {
 		this.#closeBridge();
+		this.#ports.closeAll();
+		this.#portRelay = undefined;
 		this.#controlRelay?.stop();
 		this.#controlRelay = undefined;
 		this.#container = undefined;
@@ -1851,6 +2037,15 @@ export function containerNotBuilt(
 			`Build it with: ${upCommand(workspaceFolder, configPath)} — or, for an editor, ` +
 			`with Reopen Editor in Container on the Workspace's right-click menu.`,
 	});
+}
+
+/** What `devcontainer up` is given to rebuild: see `ContainerHost.ensureUp`. */
+export function rebuildArguments(rebuild: {
+	readonly noCache: boolean;
+}): readonly string[] {
+	return rebuild.noCache
+		? ["--remove-existing-container", "--build-no-cache"]
+		: ["--remove-existing-container"];
 }
 
 /** The command a person runs to bring this container up, spelled whole. */

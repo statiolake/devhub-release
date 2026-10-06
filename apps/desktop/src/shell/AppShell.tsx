@@ -87,10 +87,8 @@ function ErrorSurface({
         summary={error.summary}
         detail={error.detail ?? undefined}
         actions={actions}
+        technical={`${error.module} · ${error.code} · ${error.runtimeVersion}`}
       />
-      <p className="mac-caption surface-meta">
-        {error.module} · {error.code} · {error.runtimeVersion}
-      </p>
     </section>
   );
 }
@@ -149,6 +147,8 @@ function Workbench() {
           not drawn and the Sidebar keeps the lights' band itself. */}
       <TitleBar
         sidebarCollapsed={state.snapshot.sidebar.collapsed}
+        canGoBack={state.snapshot.history?.canGoBack ?? false}
+        canGoForward={state.snapshot.history?.canGoForward ?? false}
         onDispatch={onDispatch}
       />
       {/* And the same band in the other chrome, where there is no bar to be
