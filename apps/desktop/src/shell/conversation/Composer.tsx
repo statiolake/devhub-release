@@ -92,6 +92,7 @@ import {
   type SettingName,
 } from "./ConversationContext";
 import { ImageView } from "./EntryParts";
+import { SkillBackdrop } from "./skillTokens";
 import {
   DICTATION_KEY,
   placeDictation,
@@ -103,7 +104,6 @@ import {
   savedLanguage,
 } from "./dictation";
 import { EditIcon, MicIcon, SendIcon, StopIcon } from "./icons";
-import { ActivityLine } from "./ActivityLine";
 import { useDictation, type Dictation } from "./useDictation";
 import type { VoiceLanguage } from "../../ipc/voice";
 import { SEND_KEY, useMessageKeys } from "./messageKeys";
@@ -652,9 +652,15 @@ export function Composer({
   const canSendNow =
     transcript.state.phase === "ready" && transcript.state.turn !== "rewinding";
   const history = useMemo(() => inputHistory(transcript), [transcript]);
-  const query = completionQuery(text);
+  const [place, setPlace] = useState({ text, caret: text.length });
+  const [composing, setComposing] = useState(false);
+  // The caret as the field last reported it, for this very text; text set from
+  // outside (history, a restored draft) has its caret at the end.
+  const caret =
+    place.text === text ? Math.min(place.caret, text.length) : text.length;
+  const query = completionQuery(text, caret);
   const offered =
-    query === undefined || dismissed === text
+    query === undefined || dismissed === text || composing
       ? []
       : completions(transcript.session.commands, query);
   const highlighted = Math.min(selected, offered.length - 1);
@@ -736,7 +742,15 @@ export function Composer({
       // name is being typed.
       if (query === undefined)
         throw new Error(`${command.name} was chosen with no name being typed`);
-      edit(completed(text, query, command));
+      const next = completed(text, query, command);
+      edit(next.text);
+      setPlace({ text: next.text, caret: next.caret });
+      const input = inputRef.current;
+      if (input)
+        requestAnimationFrame(() => {
+          input.focus();
+          input.setSelectionRange(next.caret, next.caret);
+        });
       return;
     }
     edit("");
@@ -842,7 +856,6 @@ export function Composer({
           inputRef.current?.focus();
         }}
       >
-        <ActivityLine transcript={transcript} />
         <Attachments
           images={attachments}
           remove={(image) =>
@@ -851,28 +864,49 @@ export function Composer({
             )
           }
         />
-        <textarea
-          ref={inputRef}
-          className="conversation-composer-input"
-          aria-label="Message to the Agent"
-          rows={1}
-          value={text}
-          disabled={refusal !== undefined}
-          placeholder={composerPlaceholder(transcript.state)}
-          aria-controls={
-            offered.length > 0 ? "conversation-completions" : undefined
-          }
-          aria-expanded={offered.length > 0}
-          onChange={(event) => edit(event.target.value)}
-          {...keys}
-          onPaste={(event) => {
-            // Files pasted (a screenshot) are attached; text pastes as text.
-            const files = [...event.clipboardData.files];
-            if (files.length === 0) return;
-            event.preventDefault();
-            attach(files);
-          }}
-        />
+        <div className="conversation-composer-field">
+          <SkillBackdrop text={text} input={inputRef} />
+          <textarea
+            ref={inputRef}
+            className="conversation-composer-input"
+            aria-label="Message to the Agent"
+            rows={1}
+            value={text}
+            disabled={refusal !== undefined}
+            placeholder={composerPlaceholder(transcript.state)}
+            aria-controls={
+              offered.length > 0 ? "conversation-completions" : undefined
+            }
+            aria-expanded={offered.length > 0}
+            onChange={(event) => {
+              edit(event.target.value);
+              setPlace({
+                text: event.target.value,
+                caret: event.target.selectionStart,
+              });
+            }}
+            onSelect={(event) => {
+              const field = event.currentTarget;
+              setPlace({ text: field.value, caret: field.selectionStart });
+            }}
+            {...keys}
+            onCompositionStart={() => {
+              keys.onCompositionStart();
+              setComposing(true);
+            }}
+            onCompositionEnd={() => {
+              keys.onCompositionEnd();
+              setComposing(false);
+            }}
+            onPaste={(event) => {
+              // Files pasted (a screenshot) are attached; text pastes as text.
+              const files = [...event.clipboardData.files];
+              if (files.length === 0) return;
+              event.preventDefault();
+              attach(files);
+            }}
+          />
+        </div>
         {dictation.tentative !== "" &&
         (dictation.phase === "recording" ||
           dictation.phase === "transcribing") ? (

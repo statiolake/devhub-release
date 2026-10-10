@@ -51,6 +51,7 @@ import {
 import { Clip } from "./Clip";
 import { REVEAL_EVENT } from "./findInTranscript";
 import { DiffView, ImageView, JsonView, OutputView } from "./EntryParts";
+import { SkillText } from "./skillTokens";
 import { NO_ENTRIES, NO_REQUESTS, type EntryTree } from "./entryTree";
 import { RewindIcon } from "./icons";
 import { clockTime } from "../resetTime";
@@ -91,6 +92,8 @@ const ORIGIN_NOTES: Readonly<Record<SentOrigin, string | undefined>> = {
   person: undefined,
   injection: "Sent by a template",
   "after-limit": "Sent automatically after the limit reset",
+  "auto-compact":
+    "Sent automatically to compact before the prompt cache expired",
 };
 
 function PersonBubble({
@@ -273,7 +276,7 @@ function PersonMessageView({
       data-confirming={(confirming && rewindable) || undefined}
     >
       <PersonBubble origin={origin}>
-        {entry.text !== "" ? entry.text : null}
+        {entry.text !== "" ? <SkillText text={entry.text} /> : null}
       </PersonBubble>
       <ImageStrip images={entry.images} />
       <div className="conversation-message-actions">
