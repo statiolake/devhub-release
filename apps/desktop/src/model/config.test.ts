@@ -180,6 +180,7 @@ describe("parsing", () => {
       "ready_draft_pull_request",
       "address_review_comments",
       "fix_ci",
+      "send_ok",
     ]);
     for (const action of actions) {
       expect(action.display_name.length).toBeGreaterThan(0);
@@ -220,6 +221,7 @@ describe("parsing", () => {
       "Get the draft PR ready",
       "Address review comments",
       "Fix CI",
+      "OK",
     ]);
     expect(parseConfig(configToToml(parseConfig(source)))).toEqual(
       parseConfig(source),
@@ -242,6 +244,7 @@ describe("parsing", () => {
       ready_draft_pull_request: false,
       address_review_comments: false,
       fix_ci: false,
+      send_ok: false,
     });
   });
 
@@ -482,6 +485,7 @@ describe("parsing", () => {
       "ready_draft_pull_request",
       "address_review_comments",
       "fix_ci",
+      "send_ok",
     ]);
     // The person's own wording survives the move; the trigger comes back from
     // the id, which is all the old shape ever said about it.
@@ -2112,6 +2116,22 @@ describe("going on after a usage limit, as [agents] says", () => {
     expect(agents.resume_after_limit).toBe(true);
     expect(agents.resume_after_limit_message).toBe("続けて");
     expect(defaultConfig().agents.resume_after_limit_message).toBe("続けて");
+  });
+
+  it("auto-compacts by default, also for a file without the keys, and keeps an explicit false", () => {
+    const bare = parseConfig(
+      `version = ${String(CONFIG_SCHEMA_VERSION)}\n[agents]\n`,
+    ).agents;
+    expect(bare.auto_compact_before_cache_expiry).toBe(true);
+    expect(bare.auto_compact_min_tokens).toBe(100_000);
+    expect(bare.auto_compact_lead_seconds).toBe(60);
+    const off = parseConfig(
+      withAgents(
+        "auto_compact_before_cache_expiry = false\nauto_compact_min_tokens = 5000",
+      ),
+    ).agents;
+    expect(off.auto_compact_before_cache_expiry).toBe(false);
+    expect(off.auto_compact_min_tokens).toBe(5000);
   });
 
   it("reads both keys, and writes them back as read", () => {

@@ -122,7 +122,8 @@ export type AgentActionTriggerWire =
 	| "pull_request"
 	| "draft_pull_request"
 	| "unresolved_review_comments"
-	| "ci_failing";
+	| "ci_failing"
+	| "always";
 
 /**
  * The branch an Issue or a pull request already has, and what can be done with
@@ -323,6 +324,14 @@ export interface WorkspaceRepositoryWire {
 		readonly number: number;
 		readonly title: string;
 		readonly state: "open" | "closed";
+		/** Projects (v2) boards and Status lanes the Issue is on. */
+		readonly projects?: readonly {
+			readonly project: string;
+			readonly status?: string;
+			readonly color?: string;
+		}[];
+		/** The token cannot read Projects (`read:project` missing). */
+		readonly projectsUnreadable?: boolean;
 	};
 	/**
 	 * The pull request out from the checked-out branch.
