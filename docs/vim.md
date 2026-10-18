@@ -1,7 +1,16 @@
 # Vim
 
-DevHub's Vim (`"devhub.vim.enabled": true`) is built into the editor
-(`patches/vscode/0008-devhub-vim.patch`, `src/vs/workbench/contrib/devhubVim`).
+DevHub's Vim (`"devhub.vim.enabled": true`) is built into the editor. Where
+the code lives: the engine, its workbench contribution and their tests are new
+files, kept as files under
+[`patches/vscode-overlay/`](../patches/vscode-overlay)
+(`src/vs/workbench/contrib/devhubVim/`, the editor's modal input switch
+`src/vs/editor/browser/controller/editContext/modalTextInput.ts`, its caret
+rule `src/vs/editor/common/cursor/modalCursor.ts`, and the editor tests
+beside them); the hooks it needs in VS Code's own files are
+[`patches/vscode/0008-devhub-vim.patch`](../patches/vscode/0008-devhub-vim.patch).
+Edit them in `vscode/` and write them back with
+`scripts/vscode-submodule.sh export`.
 It follows **Neovim's defaults** (0.11 / 0.12: `:help vim-differences`,
 `:help default-mappings`, `:help lsp-defaults`): `Y` is `y$`, `Q` replays
 the last recorded macro, `&` is `:&&`, `gc` comments, `grn` renames, CTRL-L
@@ -91,11 +100,22 @@ the insert (`3ix<Esc>`, `3oab<Esc>`).
 \< \> \zs \ze \s \d \w \a \u \l \k`, `[[:alpha:]]`, `\c \C`; see
 `common/vimRegex.ts`), case sensitive by default ('noignorecase'; `:set ic
 scs`), 'wrapscan', 'hlsearch' (every match highlighted until `:noh` /
-CTRL-L), 'incsearch' (the match is shown while typing). The prompt has history
-(`<Up>` `<Down>`), `CTRL-U CTRL-W CTRL-H CTRL-R {register}`.
+CTRL-L), 'incsearch' (the match is shown while typing). `/` and `?` type
+into the prompt line at the bottom of the window (see [The prompt](#the-prompt)):
+history, `CTRL-U CTRL-W CTRL-R {register}`, and `d/foo<CR>` / `c?bar<CR>`
+keep their operator, count and register.
 
 **Scrolling**: `CTRL-E CTRL-Y CTRL-D CTRL-U CTRL-F CTRL-B <PageDown>
-<PageUp>`, `zt zz zb z<CR> z. z-` (a count is a line number).
+<PageUp>`, `zt zz zb z<CR> z. z-` (a count is a line number). They follow
+`editor.smoothScrolling` as VS Code's own scroll commands do: animated when it
+is on, at once when it is off. Each is one scroll: the window's target and the
+cursor (the same number of lines for `CTRL-D` / `CTRL-U`, `'scroll'` being
+half the window or the count) are worked out first, the cursor is put there
+without a reveal of its own, and the window goes to the target. Pressed again
+(or held) while the last one still animates, a scroll goes on from where that
+one ends, not from the frame on screen. A cursor that leaves the window by a
+motion (`G`, `gg`, `n`, `H` `M` `L`, a search) is revealed with the same
+scroll type, and the 'incsearch' preview scrolls the same way.
 
 **Folds** (VS Code's folding): `zo zO zc zC za zA zv zR zM zj zk [z zf zd zE`.
 `j` / `k` move over a closed fold.
@@ -165,6 +185,96 @@ first / last quickfix) have no VS Code counterpart and are not bound.
 (Neovim's development branch turns `Q` into a multicursor toggle; DevHub
 follows the 0.11 / 0.12 release behaviour.)
 
+## The prompt
+
+`:`, `/` and `?` open Vim's command line: one line at the bottom of the
+window, the whole width, just above the status bar (at the bottom edge when
+the status bar is hidden), whatever the editor groups and panels are. It shows
+the prompt character and the line; it is there only while you type a command
+and lies over the bottom of whatever is below it. It takes the editor's font
+and the editor's colours (`devhubVim.cmdline.background`, `.foreground`,
+`.prefixForeground`, `.border` in `workbench.colorCustomizations`; they
+default to `editor.background`, `editor.foreground` and `panel.border`).
+
+The line is an ordinary one-line editor, always in insert mode (it is not a
+Vim editor: `i`, `<Esc>` to normal mode and the Vim keymap do not apply in
+it): the caret, editing in the middle, selection, the clipboard, an IME,
+`Cmd+Z` / `Ctrl+Z` work as in any input. The focus goes back to the editor the
+prompt came from when the line is run or abandoned; clicking elsewhere
+abandons it.
+
+What it starts with is Vim's: `:` in visual mode starts with `'<,'>`,
+`{count}:` with `.,.+{count-1}`; `/` and `?` after an operator (`d/foo<CR>`),
+a count or a register keep them for the search. While a pattern is typed the
+match is shown in the editor ('incsearch'). Enter runs the line as
+`devhubVim.ex` / `devhubVim.search` in the editor it came from (so `:sp`,
+`:w`, `:'<,'>s/a/b/` act there).
+
+Its keys are default keybindings like every other Vim key (`when`:
+`devhubVim.cmdlineFocus`, Keyboard Shortcuts editor: search for
+`devhubVim.cmdline`):
+
+| Key | Command | Does |
+| --- | --- | --- |
+| `Enter` `CTRL-M` `CTRL-J` | `devhubVim.cmdline.submit` | run the line exactly as typed; with a match picked in the completion menu (`Tab`, `<Down>`, `CTRL-N`), take it first, then run. A menu that showed by itself as you type has nothing picked, so `:w` Enter is `:w` whatever it lists |
+| `Esc` `CTRL-C` `CTRL-[` | `devhubVim.cmdline.cancel` | abandon the line, with the completion menu if it is open (one `Esc`, as Vim's wildmenu) |
+| `<BS>` `CTRL-H` on an empty line | `devhubVim.cmdline.cancel` | abandon it, as in Vim (otherwise they delete a character) |
+| `<Up>` / `<Down>` | `devhubVim.cmdline.historyPrev` / `historyNext` | older / newer history entry that starts with the text before the caret (`:` and the searches each have their own history). With the completion menu open, `<Down>` picks in it, and `<Up>` does once a match is picked; before that `<Up>` is the history (and closes the menu) |
+| `CTRL-P` / `CTRL-N`, `<S-Up>` / `<S-Down>`, `<PageUp>` / `<PageDown>` | `devhubVim.cmdline.historyPrev` / `historyNext` `{ "filter": false }` | older / newer entry, any (with the completion menu open `CTRL-N` / `CTRL-P` step through it) |
+| `CTRL-R {register}` | `devhubVim.cmdline.insertRegister` | insert a register at the caret (`"` shows at the caret while it waits; `{ "register": "a" }` inserts `"a` without waiting) |
+| `CTRL-W` | `devhubVim.cmdline.deleteWord` | delete the word before the caret |
+| `CTRL-U` | `devhubVim.cmdline.deleteToStart` | delete everything before the caret |
+| `Tab` / `Shift+Tab` (`:` only) | `devhubVim.cmdline.complete` (`{ "direction": "previous" }`) | complete: with the menu open, pick the next / previous match in it (shown in the line); otherwise one match goes straight into the line, and more show the menu with the first picked |
+| `CTRL-Y` (menu open) | `acceptSelectedSuggestion` | take the match and keep typing (into a directory: its files show next) |
+| `CTRL-B` / `CTRL-E` | `cursorHome` / `cursorEnd` | caret to the start / end |
+
+Tab completes, by what is at the caret: ex command names after the range
+(Vim's with their abbreviation and what they run, and your
+`devhub.vim.exCommands`); file names after `:e` `:sp` `:vs` `:new` `:vne`
+`:tabnew` `:tabe` `:sav` (the entries of the directory typed so far, relative
+to the workspace folder, `/` for absolute paths; a bare name also finds the
+workspace's files that match it); option names after `:set` (with `no` /
+`inv` once typed, and the current value); open editors after `:b`. In `/` and
+`?` Tab is typed.
+
+In a `:` line the menu also shows by itself as you type, as IntelliSense does
+in an editor (after a letter, and after a blank or `/`, so `:e ` lists the
+directory and `:e src/` what is in `src`), with nothing picked in it: it only
+shows what `Tab` would complete, and `Enter` still runs what you typed. `Tab`,
+`<Down>` or `CTRL-N` pick a match, `CTRL-Y` takes it and lets you go on typing,
+`Enter` takes it and runs the line, `Esc` abandons the line (with the menu,
+in one press). File names are the entries of the directory typed so far, as
+Vim lists them (`:e ` the workspace folder's, `:e src/foo/` those of
+`src/foo`; `~/`, `/abs/` and `%:h/` resolve as `:e` resolves them, in a remote
+workspace on the remote side); the workspace is not searched. `"devhub.vim.cmdline.autoComplete": false` turns the menu as
+you type off: then it shows on `Tab` only, as before. `/` and `?` have no
+completion.
+
+The line's context keys (set inside the line, so they hold while it has the
+focus): `devhubVim.cmdlineFocus`, `devhubVim.cmdlineKind` (`:` `/` `?`),
+`devhubVim.cmdlineEmpty`, `devhubVim.cmdlineAwaitingRegister`, and
+`devhubVim.mode == 'cmdline'`. For example, `CTRL-A` / `CTRL-E` as in a shell
+on Windows and Linux:
+
+```jsonc
+{ "key": "ctrl+a", "command": "cursorHome", "when": "devhubVim.cmdlineFocus" }
+```
+
+`Esc` abandons the line even while the completion menu shows: its weight is
+above the menu's own `Esc` (and every other `Esc` an editor widget binds).
+To close only the menu, take the match with `CTRL-Y` or keep typing; or, if
+you want `Esc` to close the menu first as in VS Code's inputs, bind it in
+`keybindings.json` (your own bindings win over every default):
+
+```jsonc
+{ "key": "escape", "command": "hideSuggestWidget", "when": "devhubVim.cmdlineFocus && suggestWidgetVisible" }
+```
+
+Keys that `:normal` and a register run with `@` feed (`:normal /foo<CR>`)
+go through the same keybindings, as if the line had the focus; a register
+that leaves the prompt open (`/foo` without `<CR>`) leaves it open in the
+line.
+
 ## Commands
 
 These are the names keybindings use; they and their arguments are stable.
@@ -186,7 +296,8 @@ These are the names keybindings use; they and their arguments are stable.
 | `devhubVim.insert` | `{ "action": name, "char"?: c }` | insert-mode `CTRL-W CTRL-U CTRL-T CTRL-D CTRL-E CTRL-Y CTRL-A CTRL-O CTRL-R`, replace-mode `<BS>` |
 | `devhubVim.run` | `{ "command": id, "args"?: any, "visual"?: "exit" \| "keep" }` or `{ "commands": [{ "command", "args"? }, …] }` | folds, LSP keys, `K` … |
 | `devhubVim.repeat` | `{ "command": id, "args"?: any, "count": number \| "${count}" }` | `]d [d ]q [q ]b [b gt gT zo zc …` (as `devhubVim.repeat` of `devhubVim.run`) |
-| `devhubVim.cmdline` | `{ "kind": ":" \| "/" \| "?" }` | `: / ?` |
+| `devhubVim.cmdline` | `{ "kind": ":" \| "/" \| "?" }` | `: / ?` (opens [the prompt](#the-prompt)) |
+| `devhubVim.cmdline.submit` `.cancel` `.historyPrev` `.historyNext` `.insertRegister` `.deleteWord` `.deleteToStart` `.complete` | see [the prompt](#the-prompt) | in the prompt line |
 | `devhubVim.search` | `{ "pattern": p, "backwards"?: bool }` | (what `/` runs) |
 | `devhubVim.ex` | `{ "command": "w" }` | `ZZ ZQ`; run any ex line from a binding |
 | `devhubVim.insertText` | `{ "text": t }` | (macro replay) |
@@ -239,19 +350,19 @@ plain `devhubVim.run`. Examples:
 // Vim's {count}gt: go to editor {count}
 { "key": "g t", "command": "devhubVim.run",
   "args": { "command": "workbench.action.openEditorAtIndex", "args": "${count}" },
-  "when": "editorTextFocus && devhubVim.active && devhubVim.acceptsMotion && devhubVim.mode == 'normal'" },
+  "when": "textInputFocus && devhubVim.active && devhubVim.acceptsMotion && devhubVim.mode == 'normal'" },
 // 3<C-n>: the third next problem
 { "key": "ctrl+n", "command": "devhubVim.repeat",
   "args": { "command": "editor.action.marker.next", "count": "${count}" },
-  "when": "editorTextFocus && devhubVim.active && devhubVim.mode == 'normal'" },
+  "when": "textInputFocus && devhubVim.active && devhubVim.mode == 'normal'" },
 // always three lines down, whatever the count
 { "key": "g j", "command": "devhubVim.repeat",
   "args": { "command": "devhubVim.motion", "args": { "motion": "down" }, "count": 3 },
-  "when": "editorTextFocus && devhubVim.active && devhubVim.acceptsMotion" },
+  "when": "textInputFocus && devhubVim.active && devhubVim.acceptsMotion" },
 // repeat of run: fold {count} times, on the visual selection too, leaving visual mode once
 { "key": "z c", "command": "devhubVim.repeat",
   "args": { "command": "devhubVim.run", "args": { "command": "editor.fold" }, "count": "${count}" },
-  "when": "editorTextFocus && devhubVim.active && devhubVim.acceptsMotion && devhubVim.mode != 'operatorPending'" }
+  "when": "textInputFocus && devhubVim.active && devhubVim.acceptsMotion && devhubVim.mode != 'operatorPending'" }
 ```
 
 Motions: `left right charBackward charForward up down displayUp displayDown
@@ -298,7 +409,7 @@ indent outdent copyFromAbove copyFromBelow insertLastInserted oneCommand`.
 | Key | Values |
 | --- | --- |
 | `devhubVim.active` | the focused text editor is driven by Vim (`devhubVim.attached` is the old name) |
-| `devhubVim.mode` | `normal`, `insert`, `replace`, `visual`, `visualLine`, `visualBlock`, `operatorPending`, `cmdline`, `nav` (after `CTRL-W`), or `''` |
+| `devhubVim.mode` | `normal`, `insert`, `replace`, `visual`, `visualLine`, `visualBlock`, `operatorPending`, `cmdline` (the prompt line has the focus), `nav` (after `CTRL-W`), or `''` |
 | `devhubVim.visual` | any visual mode |
 | `devhubVim.insert` | insert or replace mode |
 | `devhubVim.acceptsMotion` | a motion, operator, count or action may come next: normal, visual or operator-pending mode, and no key is being captured |
@@ -308,20 +419,27 @@ indent outdent copyFromAbove copyFromBelow insertLastInserted oneCommand`.
 | `devhubVim.textObjectPending` | `inner` or `around` after `i` / `a`, or `''` |
 | `devhubVim.awaitingChar` | the next key is a character argument (`f t r " q @ m` …) |
 | `devhubVim.recording` | a macro is being recorded |
+| `devhubVim.cmdlineFocus` | the prompt line has the focus |
+| `devhubVim.cmdlineKind` | `:`, `/` or `?` in the prompt line, or `''` |
+| `devhubVim.cmdlineEmpty` | the prompt line is empty |
+| `devhubVim.cmdlineAwaitingRegister` | `CTRL-R` in the prompt line waits for a register name |
 
 The defaults use these `when` clauses (`common/vimKeymap.ts` `VIM_WHEN`); copy
-them for your own bindings:
+them for your own bindings. They start with `textInputFocus`, not
+`editorTextFocus`: VS Code never sets `editorTextFocus` in an input that is an
+editor (the SCM commit message, the debug console, chat), so a binding on it
+does not apply there although the input is a Vim editor (`devhubVim.active`):
 
 | Name | When |
 | --- | --- |
-| motion | `editorTextFocus && devhubVim.active && devhubVim.acceptsMotion` |
+| motion | `textInputFocus && devhubVim.active && devhubVim.acceptsMotion` |
 | normal | motion `&& devhubVim.mode == 'normal'` |
 | normal or visual | motion `&& devhubVim.mode != 'operatorPending'` |
 | not visual | motion `&& !devhubVim.visual` |
 | visual | motion `&& devhubVim.visual` |
 | operator pending | motion `&& devhubVim.mode == 'operatorPending'` |
-| text object (after `i`/`a`) | `editorTextFocus && devhubVim.active && devhubVim.textObjectPending` |
-| insert | `editorTextFocus && devhubVim.active && devhubVim.insert && !devhubVim.awaitingChar` |
+| text object (after `i`/`a`) | `textInputFocus && devhubVim.active && devhubVim.textObjectPending` |
+| insert | `textInputFocus && devhubVim.active && devhubVim.insert && !devhubVim.awaitingChar` |
 
 A key that is the second half of a doubled operator has its own entry, e.g.
 `u` → `devhubVim.operator lowercase` when `devhubVim.pendingOperator ==
@@ -389,8 +507,8 @@ editor, overridable and removable in `keybindings.json`, resolved by the
 same rules as any other binding (its `when` clause, then its weight). Vim's
 defaults get no other precedence. The keystrokes the Vim layer reads itself
 are only those no keybinding can express: the character after a command that
-waits for one (`f t r m " @ q` …, `CTRL-R` in insert mode), the text typed
-into the `:` / `/` prompt, what an IME commits, and — asked of the dispatcher
+waits for one (`f t r m " @ q` …, `CTRL-R` in insert mode and in the
+prompt line), what an IME commits, and — asked of the dispatcher
 first, only when no binding takes the key — a printable key while a command is
 half built, which cancels it as in Vim. While `CTRL-W` waits, its next key is
 resolved by the keybinding service before the focused widget sees it (as a
@@ -446,19 +564,26 @@ startup included. There is no moment after startup (or after a split, a peek
 or diff editor opening) where a key types into the buffer or a `Backspace`
 erases.
 
-How: the editor core asks Vim's start policy in the editor's constructor
-(`ModalTextInput.setStartPolicy`, `modalTextInput.ts`, given by
-`devhubVim.contribution.ts` when it loads, from `devhub.vim.enabled`) and,
-when it says yes, starts the editor modal, with the block caret and those two
-keys bound in the editor's own context-key scope. The Vim layer is a
-`BlockStartup` workbench contribution, so it exists before the workbench
-renders any editor, and it attaches to each one in the same constructor
-(`ICodeEditorService.onCodeEditorAdd`); attaching *claims* the state (the
-editor-scoped keys give way to its global ones) or, for an editor Vim does not
-drive (the settings / extensions search boxes), *releases* it. Vim attaches to
-every code editor but those search boxes: file editors, diff editors, peek /
-inline / embedded editors, and inputs that are editors (SCM message, chat,
-debug console).
+How: the Vim layer is a `BlockStartup` workbench contribution, so it exists
+before the workbench renders any editor, and it attaches its engine to each
+editor inside that editor's constructor: `ICodeEditorService.onCodeEditorAdd`
+fires synchronously at its end, before the editor can have focus, take a key
+or paint. Attaching makes the editor modal (`modalTextInput.ts`) in normal mode
+with the block caret right there; the context keys follow the focused editor.
+Editors that exist when Vim is turned on are attached at that moment. Vim
+attaches to every code editor but the settings / extensions search boxes:
+file editors, diff editors, peek / inline / embedded editors, and inputs that
+are editors (SCM message, chat, debug console, comments). There is no other
+mechanism, so an editor is either a Vim editor with its engine (`i` enters
+insert mode) or a plain one — never modal without an engine. (An earlier
+version made editors modal in their constructor, with context keys of their
+own, until the engine claimed them; an editor left in that state — reported in
+the SCM commit message box — was stuck: nothing typed and `i` did nothing.
+The keymap's `when` clauses then still said `editorTextFocus`, which VS Code
+sets for full editors only, so in those inputs the engine was attached but no
+Vim key applied; they say `textInputFocus` now.) An input's own keys that the
+Vim keymap does not bind still apply in every mode (`Ctrl+Enter` commits from
+the SCM message).
 
 The one case that is not covered: `devhub.vim.enabled` set only in a remote
 (SSH / container) machine's settings. A window starts with the copy of those
@@ -466,6 +591,62 @@ cached from its last connection; when there is none yet (the first connection
 to that machine) or it is out of date, the editors opened before the remote
 settings arrive start as plain editors and become Vim editors when they do.
 Put it in your user settings to have Vim from the first key everywhere.
+
+## The caret
+
+Outside insert and replace mode the caret is on a character, as in Vim: it is
+never after the last character of a line, except on an empty line (column 1;
+'virtualedit' is not supported). That holds however the caret is put there,
+not only by Vim's own commands: a click past the end of a line lands on the
+last character, and so does a caret restored at the end of a line (reopening a
+file, switching back to an editor), undo putting back where a change began,
+an edit pushing the caret, multiple cursors, a column selection, and any
+other command or extension that sets the position (go to definition,
+references, search results, the outline, breadcrumbs). The last character is
+the whole last cell: a wide character, an emoji, a letter with its combining
+marks.
+
+It is a rule of the editor core, not a correction made afterwards: every
+cursor state is checked where the editor makes it
+(`modalCursor.ts`, called from the cursor's own `_setState`), so no event,
+frame or saved view state ever has the caret past the end, and the block caret
+never flickers there first. A selection is not changed: visual mode's
+selection may end at the end of the line (its end is exclusive in VS Code). A
+drag past the end of the line selects up to and including the last character.
+
+In the visual modes the block caret is on the character the Vim cursor is on,
+as in Vim, not one cell to its right. The selection is VS Code's, with an
+exclusive end, so it holds exactly the text Vim selected (copying it, or any
+command that reads the selection, gets that text), and VS Code would draw its
+caret at the selection's end: after the last character. DevHub draws it on
+the cursor's character instead, and leaves the selection as it is:
+
+- `v` puts the block on the character under it; `l` / `h` move it one cell at
+  a time, also where the selection turns around the start; `o` puts it on the
+  other end's character.
+- `V` keeps it on the cursor's column although whole lines are selected, and
+  moves it with `h` `l` `w` `$` ... though the selected lines stay the same.
+- `CTRL-V`: the main block is on the corner the cursor is on, and each other
+  line's caret on that line's edge on the cursor's side; `O` and `o` move them.
+- `$` puts it on the last character of the line. On an empty line it is at
+  column 1 of that line, not at the start of the next one (where the selection
+  ends, to take in the empty line's newline).
+- A wide character, an emoji or a letter with combining marks is one block; a
+  wrapped line has it on the screen line the character is on.
+- A mouse drag and `gv` have it on the cursor's character as well, the same
+  one `o` and the next motion start from.
+
+The window scrolls to that character, and the active (and relative) line
+numbers are its line's. Where the caret is drawn is all that changes: the
+selection, the cursor position extensions and commands read, the screen
+reader's cursor and the caret style (block, unless your settings say
+otherwise) are VS Code's. It is a hook in the editor's caret drawing
+(`ModalCursor.viewPositions` in `modalCursor.ts`, called from
+`viewCursors.ts` and `lineNumbers.ts`), set by the Vim engine's mode.
+
+In insert mode the caret is VS Code's: `A`, `a` on the last character and a
+click put it after the last character, and `<Esc>` moves it one left, once.
+`CTRL-O` puts it on the last character for its one command and back after it.
 
 ## Customising keys
 
@@ -475,26 +656,26 @@ Put it in your user settings to have Vim from the first key everywhere.
 [
   // Colemak-style: move "down" to n, keep it composable (dn, 3n, vn all work)
   { "key": "n", "command": "devhubVim.motion", "args": { "motion": "down" },
-    "when": "editorTextFocus && devhubVim.active && devhubVim.acceptsMotion" },
+    "when": "textInputFocus && devhubVim.active && devhubVim.acceptsMotion" },
   { "key": "j", "command": "-devhubVim.motion" },
 
   // VS Code's go to definition on gd (Neovim's gd is "go to local declaration")
   { "key": "g d", "command": "devhubVim.run", "args": { "command": "editor.action.revealDefinition" },
-    "when": "editorTextFocus && devhubVim.active && devhubVim.acceptsMotion && devhubVim.mode == 'normal'" },
+    "when": "textInputFocus && devhubVim.active && devhubVim.acceptsMotion && devhubVim.mode == 'normal'" },
 
   // Space as a leader key (Space alone then no longer moves right)
   { "key": "space f", "command": "workbench.action.quickOpen",
-    "when": "editorTextFocus && devhubVim.active && devhubVim.mode == 'normal'" },
+    "when": "textInputFocus && devhubVim.active && devhubVim.mode == 'normal'" },
 
   // A sneak-like "s<char>" that composes: ds, also works
   { "key": "s", "command": "devhubVim.awaitChar",
     "args": { "then": { "command": "devhubVim.motion", "args": { "motion": "tillForward" } } },
-    "when": "editorTextFocus && devhubVim.active && devhubVim.acceptsMotion" },
+    "when": "textInputFocus && devhubVim.active && devhubVim.acceptsMotion" },
   { "key": "s", "command": "-devhubVim.action" },
 
   // "q" as an extra text object for quotes: diq, vaq
   { "key": "q", "command": "devhubVim.textObject", "args": { "object": "doubleQuote" },
-    "when": "editorTextFocus && devhubVim.active && devhubVim.textObjectPending" },
+    "when": "textInputFocus && devhubVim.active && devhubVim.textObjectPending" },
 
   // <C-w>n: next editor in the group instead of "split with a new file".
   // After CTRL-W the binding for devhubVim.mode == 'nav' runs once and the
@@ -505,7 +686,7 @@ Put it in your user settings to have Vim from the first key everywhere.
 
   // Ctrl-S saves in normal mode (an ex command from a key)
   { "key": "ctrl+s", "command": "devhubVim.ex", "args": { "command": "w" },
-    "when": "editorTextFocus && devhubVim.active && devhubVim.mode == 'normal'" }
+    "when": "textInputFocus && devhubVim.active && devhubVim.mode == 'normal'" }
 ]
 ```
 
@@ -554,15 +735,70 @@ Vim's own (run on the buffer, with ranges, counts and abbreviations):
 
 VS Code commands (`common/vimEx.ts` `BUILTIN_EX_COMMANDS`): `:w[rite]`
 `:wa[ll]` `:up[date]` `:q[uit][!]` `:qa[ll][!]` `:wq` `:x[it]` `:exi[t]`
-`:xa[ll]` `:sp[lit]` `:vs[plit]` `:new` `:vne[w]` `:e[dit][!] [file]` (quick
-open) `:ene[w]` `:tabnew` `:tabe[dit]` `:tabn[ext]` `:tabp[revious]`
+`:xa[ll]` `:sp[lit] [file]` `:vs[plit] [file]` `:new [file]` `:vne[w] [file]`
+`:e[dit][!] [file]` `:ene[w]` `:tabnew [file]` `:tabe[dit] [file]` (see
+[File names](#file-names)) `:tabn[ext]` `:tabp[revious]`
 `:tabc[lose]` `:tabo[nly]` `:tabfir[st]` `:tabl[ast]` `:bn[ext]` `:bp[revious]`
 `:bd[elete][!]` `:bf[irst]` `:bl[ast]` `:ls` `:buffers` `:b[uffer] {name}`
 `:sav[eas]` `:clo[se]` `:on[ly]` `:cn[ext]` `:cp[revious]` `:cope[n]`
 `:ccl[ose]` `:ter[minal]` `:gr[ep] {text}`. `:{command} | {command}`
 runs both (not after `:g` and `:normal`, which take `|` as an argument).
-`Tab` in the `:` prompt completes command names; `{count}:` starts with
+`Tab` in the `:` prompt completes command names, file names, `:set` options
+and `:b` buffers, and the menu of them shows as you type (see [The
+prompt](#the-prompt)); `{count}:` starts with
 `.,.+{count-1}`.
+
+### File names
+
+`:e {file}`, `:sp {file}`, `:vs {file}`, `:new {file}`, `:vne {file}`,
+`:tabe {file}` and `:tabnew {file}` open the file itself:
+
+* A relative name is relative to Vim's current directory, which is the
+  workspace folder of the file you are in (in a multi-root workspace the
+  folder that contains it, otherwise the first folder; without a workspace
+  the file's own directory). `/…` is absolute, `~` / `~/…` is the home
+  directory, `%` is the current file with Vim's `:p` `:h` `:t` `:r` `:e`
+  modifiers (`:e %:h/test.ts`, `:sp %:r.css`), and `\ ` `\%` `\*` are a
+  literal blank, `%` and `*`.
+* In a remote workspace (SSH, a container) the name is a path on the remote
+  machine: it is put into the workspace folder's URI, never read as a local
+  path.
+* A file that does not exist opens as a new file for that path (Vim's new
+  buffer): it is untitled until you save, and saving writes it there without
+  asking for a name.
+* A name with `*` opens quick open with it; a directory opens quick open in
+  that directory.
+* `:e` without a name reads the current file again; when it has unsaved
+  changes that is `E37: No write since last change (add ! to override)`, and
+  `:e!` drops the changes and reads it again.
+* `:sp {file}` / `:vs {file}` / `:new {file}` split (above / left, as
+  'nosplitbelow' 'nosplitright') and open the file in the new group in place
+  of the copy the split made; without a name they keep the copy (`:new` /
+  `:vne`: a new untitled file).
+
+They are two commands that an override can use too:
+`devhubVim.edit { "file": "${args}", "bang": "${bang}" }` (`:e`) and
+`devhubVim.open { "file": "${args}", "replace": true, "untitled": true }` (the
+file in the active group; `replace`: instead of its active editor, the copy a
+split just made; `untitled`: with no file, a new untitled one). An override of
+`split` / `vsplit` / `new` / `vnew` that splits the other way passes the file
+on like this:
+
+```jsonc
+"devhub.vim.exCommands": {
+  // 'splitbelow' 'splitright'
+  "split": ["workbench.action.splitEditorDown", { "command": "devhubVim.open", "args": { "file": "${args}", "replace": true } }],
+  "vsplit": ["workbench.action.splitEditorRight", { "command": "devhubVim.open", "args": { "file": "${args}", "replace": true } }],
+  "new": ["workbench.action.splitEditorDown", { "command": "devhubVim.open", "args": { "file": "${args}", "replace": true, "untitled": true } }],
+  "vnew": ["workbench.action.splitEditorRight", { "command": "devhubVim.open", "args": { "file": "${args}", "replace": true, "untitled": true } }]
+}
+```
+
+(An override without the `devhubVim.open` step only splits, and `:sp {file}`
+drops the name.) `:w {file}` and `:sav {file}` do not take a name: `:w`
+writes the current file, `:sav` asks for one (see [Known gaps](#known-gaps)).
+
+### Your own commands
 
 Your own commands go in `settings.json`; they can run any command with any
 args, like a keybinding. Names must start with an uppercase letter (as Vim's
@@ -672,7 +908,7 @@ On another layout, rebind the symbol keys by scan code in `keybindings.json`
 ```jsonc
 { "key": "[Equal]", "command": "-devhubVim.motion" },
 { "key": "shift+[Digit6]", "command": "devhubVim.motion", "args": { "motion": "firstNonBlank" },
-  "when": "config.devhub.vim.enabled && editorTextFocus && devhubVim.active && devhubVim.acceptsMotion" }
+  "when": "config.devhub.vim.enabled && textInputFocus && devhubVim.active && devhubVim.acceptsMotion" }
 ```
 
 `keyboard.dispatch: keyCode` makes VS Code ignore scan codes; keep the default
@@ -680,17 +916,27 @@ On another layout, rebind the symbol keys by scan code in `keybindings.json`
 
 An IME that is on composes as usual in every mode; its keystrokes run no
 keybinding. What it commits outside insert mode is used only as a character
-argument (`f`, `t`, `r`, `"`, …) or `:`/`/` prompt text, and is dropped
+argument (`f`, `t`, `r`, `"`, …), and is dropped
 otherwise.
 
 ## Known gaps
 
+* The prompt line lies over the bottom row of the part below it while it is
+  open (the parts do not move), so a match 'incsearch' shows on that row is
+  under it. `CTRL-R CTRL-W` / `CTRL-R CTRL-A` (the word under the cursor),
+  `CTRL-V` (literal input), `CTRL-K` (digraphs), abbreviations and Tab
+  completion in `/` / `?` are not there. In file names `#` (the alternate
+  file), `**` and `` `cmd` `` are not expanded, and `+cmd` / `++opt` are read
+  as part of the name.
+* `:w {file}` writes the current file (the name is not used: Vim would write
+  a copy there), and `:sav[eas] {file}` asks for the name in VS Code's save
+  dialog.
 * Not implemented: `U` (undo line), `!` / `=` with 'equalprg' (filter
   through a program), `g@` ('operatorfunc'), `gR` (virtual replace),
   `CTRL-V {char}` / `CTRL-K` (literal / digraph input), `gm` `g0` `g$` `g^`
   (screen-line column motions), `[m ]m`, `[* ]*` `[/ ]/`, `zh zl zs ze`
   (horizontal scrolling), `zn zN zi zx`, the command-line window (`q:`), `:let`
-  and other Vimscript, `:r[ead]`, `:w {file}`, `:!`, `:make`, the location list
+  and other Vimscript, `:r[ead]`, `:!`, `:make`, the location list
   / tags / argument list, `CTRL-W x r T`, `'scrolloff'` (VS Code's
   `editor.cursorSurroundingLines` applies).
 * Patterns are matched one line at a time: `\n` and `\_x` in a pattern never

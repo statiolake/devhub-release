@@ -160,7 +160,8 @@ EXTENSION_ENABLED_API_PROPOSALS: dict[str, list[str]] = {
 	# cursor is never shown. Nothing else in the editor gates that UI: not the
 	# extension id, not `isBuiltin`, not `chat.disableAIFeatures`.
 	# `devhubStatusBarHover` is DevHub's own proposal
-	# (patches/vscode/0009-devhub-status-bar-hover.patch): a status bar item's
+	# (patches/vscode/0009-devhub-status-bar-hover.patch and
+	# patches/vscode-overlay/): a status bar item's
 	# rich hover, drawn by the workbench from the widgets of its Copilot
 	# dashboard, which `chat.disableAIFeatures` hides. The extension's status
 	# item uses it for its dashboard.
@@ -173,15 +174,21 @@ def proposal_declaration_file(proposal: str) -> Path:
 	return VSCODE_DIR / "src" / "vscode-dts" / f"vscode.proposed.{proposal}.d.ts"
 
 
-def proposal_is_declared(proposal: str, patches_dir: Path | None = None) -> bool:
-	"""Whether the pinned VS Code, or one of DevHub's patches to it, declares a proposal.
+def proposal_is_declared(
+	proposal: str, patches_dir: Path | None = None, overlay_dir: Path | None = None
+) -> bool:
+	"""Whether the pinned VS Code, or DevHub's changes to it, declare a proposal.
 
 	A checkout's submodule is the pinned commit until provisioning applies
-	`patches/vscode/`, so a proposal a patch adds is found in the patch.
+	`patches/vscode/` and `patches/vscode-overlay/`, so a proposal DevHub adds
+	is found in the overlay (where a new file belongs) or in a patch.
 	"""
+	relative = f"src/vscode-dts/vscode.proposed.{proposal}.d.ts"
 	if proposal_declaration_file(proposal).is_file():
 		return True
-	added = f"+++ b/src/vscode-dts/vscode.proposed.{proposal}.d.ts\n"
+	if ((overlay_dir or OVERLAY_DIR) / relative).is_file():
+		return True
+	added = f"+++ b/{relative}\n"
 	patches = sorted((patches_dir or PATCHES_DIR).glob("*.patch"))
 	return any(added in patch.read_text(encoding="utf-8") for patch in patches)
 
@@ -208,7 +215,7 @@ def vscode_commit() -> str:
 	return head_of(REPO_ROOT / "vscode")
 
 
-# What else, beyond the VS Code commit, DevHub's patches, the build scripts and
+# What else, beyond the VS Code commit, DevHub's patches and overlay, the build scripts and
 # the static product metadata (all hashed by `reh_identity` below), decides
 # what is in a remote extension host DevHub builds. Bump it for a change to the
 # server made outside those files, so far machines install the new one instead
@@ -226,6 +233,7 @@ def vscode_commit() -> str:
 REH_REVISION = 2
 
 PATCHES_DIR = REPO_ROOT / "patches" / "vscode"
+OVERLAY_DIR = REPO_ROOT / "patches" / "vscode-overlay"
 
 # The scripts that make the server: build_reh.py (the images, what it deletes
 # and checks, how it packs) and the steps it runs in the tree.
@@ -233,6 +241,64 @@ REH_BUILD_SCRIPTS = (
 	REPO_ROOT / "scripts" / "build_reh.py",
 	REPO_ROOT / "scripts" / "reh_in_container.sh",
 )
+
+
+def overlay_files(overlay_dir: Path = OVERLAY_DIR) -> list[str]:
+	"""The files of `patches/vscode-overlay/`, by their path in the tree, sorted."""
+	if not overlay_dir.is_dir():
+		return []
+	return sorted(p.relative_to(overlay_dir).as_posix() for p in overlay_dir.rglob("*") if p.is_file())
+
+
+# Paths in the VS Code tree that no remote extension host contains, so that a
+# change DevHub makes to them alone is not a new server. The server is
+# `node build/next/index.ts bundle --target server` (scripts/reh_in_container.sh,
+# `core_ci_server`): esbuild bundles of upstream's server entry points
+# (`serverEntryPoints` and the `server` bootstrap entries), which contain only
+# the modules those entry points import, packaged with product.json, the
+# extensions and node_modules (gulpfile.reh.ts `packageTask`). The workbench,
+# the editor's browser half and the Electron main process are none of those,
+# so the Vim engine, the editor's modal input, the hover's renderer and the
+# window patches stay out of the identity. The extension host *is* on the
+# server (remote extensions run there): the extHost half of the status bar
+# hover, `src/vs/workbench/api/common/`, is in the identity, and so is every
+# patch with one file outside this list (0008 changes keybindingsRegistry.ts,
+# which the extension host bundles). scripts/product_metadata_test.py bundles
+# the server's import graph from the tree and fails if any path here is in it.
+#
+# An entry ending in "/" is a directory, anything else one file.
+REH_CLIENT_ONLY = (
+	"src/vs/base/common/product.ts",  # 0002 adds types only
+	"src/vs/editor/browser/",
+	"src/vs/editor/common/editorContextKeys.ts",
+	"src/vs/editor/contrib/",
+	"src/vs/editor/test/",
+	"src/vs/platform/dialogs/electron-browser/",
+	"src/vs/platform/windows/electron-main/",
+	"src/vs/workbench/api/browser/",
+	"src/vs/workbench/api/test/",
+	"src/vs/workbench/browser/",
+	"src/vs/workbench/contrib/devhubVim/",
+	"src/vs/workbench/contrib/remote/browser/",
+	"src/vs/workbench/contrib/terminal/browser/",
+	"src/vs/workbench/electron-browser/",
+	"src/vs/workbench/workbench.desktop.main.ts",
+)
+
+
+def is_client_only(path: str, client_only: tuple[str, ...] = REH_CLIENT_ONLY) -> bool:
+	"""Whether `path` (in the VS Code tree) is in no server DevHub builds."""
+	return any(path.startswith(entry) if entry.endswith("/") else path == entry for entry in client_only)
+
+
+def patch_paths(patch: Path) -> list[str]:
+	"""The files of the VS Code tree a patch changes."""
+	paths = []
+	for line in patch.read_text(encoding="utf-8").splitlines():
+		for prefix in ("+++ b/", "--- a/"):
+			if line.startswith(prefix) and line[len(prefix):] not in paths:
+				paths.append(line[len(prefix):])
+	return paths
 
 
 def reh_static_metadata() -> dict[str, object]:
@@ -249,14 +315,19 @@ def reh_static_metadata() -> dict[str, object]:
 def reh_identity(
 	commit: str | None = None,
 	patches_dir: Path = PATCHES_DIR,
+	overlay_dir: Path = OVERLAY_DIR,
 	revision: int = REH_REVISION,
 	build_scripts: tuple[Path, ...] = REH_BUILD_SCRIPTS,
 	metadata: dict[str, object] | None = None,
+	client_only: tuple[str, ...] = REH_CLIENT_ONLY,
 ) -> str:
 	"""Which build of the remote extension host this checkout makes.
 
 	Twelve hex characters of a hash over the VS Code commit, every patch in
-	`patches/vscode/` (name and bytes), the static product metadata the
+	`patches/vscode/` (name and bytes) and every file in
+	`patches/vscode-overlay/` (path and bytes) that can reach the server — all
+	but a patch whose every file is in `REH_CLIENT_ONLY` and an overlay file
+	that is —, the static product metadata the
 	server carries (`reh_static_metadata()`), the build scripts
 	(`REH_BUILD_SCRIPTS`, name and bytes) and `REH_REVISION`. The far machine
 	keeps its server under `bin/<commit>-<identity>`, and both the app
@@ -272,14 +343,50 @@ def reh_identity(
 	digest.update(f"revision {revision}\n".encode())
 	digest.update(f"commit {commit or vscode_commit()}\n".encode())
 	for patch in sorted(patches_dir.glob("*.patch")):
+		if all(is_client_only(p, client_only) for p in patch_paths(patch)):
+			continue
 		digest.update(f"patch {patch.name}\n".encode())
 		digest.update(patch.read_bytes())
+	for path in overlay_files(overlay_dir):
+		if is_client_only(path, client_only):
+			continue
+		digest.update(f"overlay {path}\n".encode())
+		digest.update((overlay_dir / path).read_bytes())
 	stated = reh_static_metadata() if metadata is None else metadata
 	digest.update(f"metadata {json.dumps(stated, sort_keys=True)}\n".encode())
 	for script in build_scripts:
 		digest.update(f"script {script.name}\n".encode())
 		digest.update(script.read_bytes())
 	return digest.hexdigest()[:12]
+
+
+def nls_metadata_hash(nls_metadata_dir: Path, commit: str) -> str:
+	"""`nlsMetadataHash` for the bundled VS Code tree in `nls_metadata_dir`.
+
+	VS Code caches a language pack translated into the build's own message
+	table under `<userData>/clp/<pack>/<nlsMetadataHash ?? commit>`
+	(`src/vs/base/node/nls.ts`). The compiled code looks a message up by its
+	*index* in `nls.messages.json`, and `nls.keys.json` says which key each
+	index is for this build only. `commit` is the submodule's, the same for
+	every DevHub build whose patches add, drop or move a `localize` call, so a
+	table cached by an earlier build would be read against this build's
+	indices and every message after the first difference would show its
+	neighbour's translation. Upstream's packaging stamps this hash into
+	product.json (`build/gulpfile.vscode.ts`, and `gulpfile.reh.ts` for the
+	servers, which DevHub builds through it); DevHub writes the desktop
+	product.json itself, so it stamps it here.
+
+	The same bytes as upstream's `computeNLSMetadataHash`
+	(`build/lib/nlsMetadata.ts`): sha256 of commit, NUL, nls.keys.json, NUL,
+	nls.messages.json, in hex.
+	"""
+	digest = hashlib.sha256()
+	digest.update(commit.encode())
+	digest.update(b"\0")
+	digest.update((nls_metadata_dir / "nls.keys.json").read_bytes())
+	digest.update(b"\0")
+	digest.update((nls_metadata_dir / "nls.messages.json").read_bytes())
+	return digest.hexdigest()
 
 
 def head_of(tree: Path) -> str:

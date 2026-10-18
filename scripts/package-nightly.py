@@ -172,6 +172,7 @@ from build_reh import DEFAULT_OUT_DIR as REH_BUILD_DIR, TARGETS as REH_TARGETS, 
 from product_metadata import (  # noqa: E402
 	devhub_commit,
 	devhub_version,
+	nls_metadata_hash,
 	packaged_metadata,
 	reh_identity,
 	vscode_commit,
@@ -300,20 +301,14 @@ BUNDLE_STAMP = VSCODE_DIR / ".build" / "devhub-bundle.stamp"
 
 
 def vscode_source_state() -> str:
-	"""The state provision-vscode.sh stamps: the submodule HEAD plus the patch
-	contents, so a bumped submodule with unchanged patches is stale too."""
-	patches = sorted((REPO_ROOT / "patches" / "vscode").glob("*.patch"))
-	head = subprocess.run(
-		["git", "-C", str(VSCODE_DIR), "rev-parse", "HEAD"],
-		capture_output=True, check=True, text=True,
-	).stdout
-	# The shell's command substitution strips trailing newlines before the
-	# shasum; reproduce that byte-for-byte or the two sides disagree forever.
-	source_state = (head.encode() + b"".join(p.read_bytes() for p in patches)).rstrip(b"\n")
+	"""The state provision-vscode.sh stamps: the submodule HEAD plus the patches
+	and the overlay, so a bumped submodule with unchanged patches is stale too.
+	Asked of `scripts/vscode-submodule.sh source-state`, the one definition the
+	stamps are written with."""
 	return subprocess.run(
-		["shasum"], input=source_state,
-		capture_output=True, check=True,
-	).stdout.split()[0].decode()
+		[str(REPO_ROOT / "scripts" / "vscode-submodule.sh"), "source-state"],
+		capture_output=True, check=True, text=True,
+	).stdout.strip()
 
 
 def _read_stamp(stamp: Path) -> list[str]:
@@ -342,7 +337,7 @@ def bundle_stamp_problem(stamp: Path, state: str, *, ci: bool) -> str | None:
 	fields = _read_stamp(stamp)
 	if len(fields) != 2 or fields[0] != state or fields[1] not in ("full", "fast"):
 		return (
-			"vscode/out-vscode-min was not bundled from the current submodule and patches/vscode/*"
+			"vscode/out-vscode-min was not bundled from the current submodule, patches/vscode/* and patches/vscode-overlay/"
 			"\n       run: scripts/provision-vscode.sh --for app"
 		)
 	if ci and fields[1] != "full":
@@ -392,6 +387,7 @@ def build_builtin_extensions() -> Path:
 	key = build_cache.extensions_key(
 		vscode_commit=vscode_commit(),
 		patches_dir=REPO_ROOT / "patches" / "vscode",
+		overlay_dir=REPO_ROOT / "patches" / "vscode-overlay",
 		extensions_dir=VSCODE_DIR / "extensions",
 		build_dir=VSCODE_DIR / "build",
 		product_json=VSCODE_DIR / "product.json",
@@ -734,7 +730,7 @@ def bundle_main_process(target: Path) -> None:
 	print(f"    bundled the main process into {target.name} ({target.stat().st_size / 1e6:.1f} MB)")
 
 
-def write_product_json(target: Path) -> None:
+def write_product_json(target: Path, nls_metadata_dir: Path) -> None:
 	"""VS Code's product metadata, saying DevHub where it says Code - OSS.
 
 	`packaged_metadata` carries DevHub's names, the build it was made from, and
@@ -742,9 +738,17 @@ def write_product_json(target: Path) -> None:
 	a packaged app may state. A source run gets everything but that field,
 	through `vscode/product.overrides.json`, from the same module. See the
 	docstring of scripts/product_metadata.py.
+
+	`nlsMetadataHash` is what upstream's packaging stamps beside `commit`, over
+	the message table of the bundled tree in `nls_metadata_dir` (the `out/`
+	the app runs): it names the folder a language pack's translation is cached
+	in, so a build whose patches moved a `localize` call does not read an
+	earlier build's table. See `nls_metadata_hash`. A source run states no
+	`commit` and so never uses a language pack cache at all.
 	"""
 	product = json.loads((VSCODE_DIR / "product.json").read_text())
 	product.update(packaged_metadata())
+	product["nlsMetadataHash"] = nls_metadata_hash(nls_metadata_dir, str(product["commit"]))
 	target.write_text(json.dumps(product, indent="\t") + "\n")
 
 
@@ -865,7 +869,7 @@ def assemble_app_directory(
 
 	step("vscode metadata")
 	shutil.copyfile(VSCODE_DIR / "package.json", code_oss / "package.json")
-	write_product_json(code_oss / "product.json")
+	write_product_json(code_oss / "product.json", code_oss / "out")
 	for name in ("LICENSE.txt", "ThirdPartyNotices.txt"):
 		source = VSCODE_DIR / name
 		if source.exists():
