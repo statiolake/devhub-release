@@ -19,7 +19,7 @@
 //   `devhubVim.cmdline {kind}`, `devhubVim.search`, `devhubVim.ex {command}`,
 //   `devhubVim.escape` - run on the focused Vim editor. The engine keeps the
 //   grammar (count, register, pending operator / text object, visual range,
-//   marks, jumps, last change, macros) and composes: `d` marks an operator
+//   marks, last change, macros) and composes: `d` marks an operator
 //   pending and the next motion or text object command completes it,
 //   whatever key ran it. The behaviour is Neovim's, defaults included.
 //   Other commands get the count as an argument: `devhubVim.run` and
@@ -69,8 +69,9 @@
 //   regular expression.
 // * Modal "to the bone": outside insert mode an editor is switched to modal
 //   text input in the editor core (editor/browser/controller/editContext/
-//   modalTextInput.ts): typed text, IME composition, paste and drop from any
+//   modalTextInput.ts): typed text, IME composition and drop from any
 //   caller never reach the model, so a key no keybinding takes types nothing.
+//   A paste does (Cmd+V is a command, as cut and undo are).
 //   An IME that is on still composes (its keys dispatch no keybinding); what
 //   it commits goes to VimEngine.handleText: a command waiting for a
 //   character takes it, as does the prompt, and anything else is dropped.
@@ -93,6 +94,16 @@
 //   when Vim is turned on are attached then (listCodeEditors). There is no
 //   other mechanism: an editor is either driven by an engine or an ordinary
 //   editor, never modal with no engine to leave normal mode.
+// * Undo is VS Code's: `u` / CTRL-R are the `undo` / `redo` commands
+//   (devhubVim.repeat, for a count), so an undo step is the model's own (a
+//   format on save is one). The engine closes the undo stack element where
+//   a change begins and ends (beginChange / endChange), so each normal-mode
+//   change is a step of its own; inside an insert the editor's own typing
+//   stops apply (a word, a newline, ...), as when typing in any editor.
+//   After any undo or redo outside insert mode the editor is in normal mode
+//   with one collapsed caret (settle). Cmd+C / Cmd+X / Cmd+V are VS Code's
+//   clipboard actions in every mode; a cut or paste over the visual
+//   selection ends visual mode the same way.
 // * Esc only ever cancels: pressed any number of times it lands in plain
 //   normal mode and nowhere else.
 // * Moving between parts is Vim's window prefix: `<C-w>` (devhubVim.nav.enter)
@@ -125,13 +136,14 @@ import { Selection } from '../../../../editor/common/core/selection.js';
 import { ScrollType } from '../../../../editor/common/editorCommon.js';
 import { InputMode } from '../../../../editor/common/inputMode.js';
 import { ILanguageConfigurationService } from '../../../../editor/common/languages/languageConfigurationRegistry.js';
-import { IModelDeltaDecoration, OverviewRulerLane, TrackedRangeStickiness } from '../../../../editor/common/model.js';
+import { FindMatch, IModelDeltaDecoration, InjectedTextCursorStops, OverviewRulerLane, TrackedRangeStickiness } from '../../../../editor/common/model.js';
 import { ModelDecorationOptions } from '../../../../editor/common/model/textModel.js';
 import { ILanguageFeaturesService } from '../../../../editor/common/services/languageFeatures.js';
 import { localize } from '../../../../nls.js';
 import { IClipboardService } from '../../../../platform/clipboard/common/clipboardService.js';
 import { CommandsRegistry, ICommandService } from '../../../../platform/commands/common/commands.js';
 import { IConfigurationService } from '../../../../platform/configuration/common/configuration.js';
+import { TextEditorSelectionSource } from '../../../../platform/editor/common/editor.js';
 import { Extensions as ConfigurationExtensions, IConfigurationRegistry } from '../../../../platform/configuration/common/configurationRegistry.js';
 import { ContextKeyExpr, ContextKeyExpression, IContextKey, IContextKeyService, RawContextKey } from '../../../../platform/contextkey/common/contextkey.js';
 import { IKeybindingService } from '../../../../platform/keybinding/common/keybinding.js';
@@ -144,18 +156,20 @@ import { overviewRulerFindMatchForeground } from '../../../../platform/theme/com
 import { themeColorFromId } from '../../../../platform/theme/common/themeService.js';
 import { IWorkbenchContribution, WorkbenchPhase, registerWorkbenchContribution2 } from '../../../common/contributions.js';
 import { IStatusbarEntryAccessor, IStatusbarService, StatusbarAlignment } from '../../../services/statusbar/browser/statusbar.js';
-import { DEFAULT_VIM_OPTIONS, IVimHost, VIM_ENGINE_COMMANDS, VimContext, VimEdit, VimEngine, VimPos, VimRange, VimSharedState } from '../common/vimEngine.js';
+import { DEFAULT_VIM_OPTIONS, IVimHost, VIM_ENGINE_COMMANDS, VimContext, VimEdit, VimEngine, VimMatch, VimPos, VimRange, VimSearchQuery, VimSharedState, VimSubstitution } from '../common/vimEngine.js';
+import { parseReplaceString } from '../../../../editor/contrib/find/browser/replacePattern.js';
+import './media/devhubVim.css';
 import { BUILTIN_EX_COMMANDS } from '../common/vimEx.js';
 import { DEFAULT_KEYBINDINGS, INSERT_ESCAPE_DISMISSES, VIM_WEIGHTS, jisKeys } from '../common/vimKeymap.js';
 import { CMDLINE_KEYBINDINGS } from '../common/vimCmdline.js';
 import { IVimCmdlineOrigin, VIM_CMDLINE_AUTOCOMPLETE_SETTING, VIM_CMDLINE_CLASS, VIM_CMDLINE_FOCUS, VimCmdline } from './vimCmdline.js';
 import { VIM_EDIT_COMMANDS } from './vimEdit.js';
-import { VimRegex } from '../common/vimRegex.js';
 import { VimCursorStyle, VimNavFocus, VimNavPrefix, captureKey, typedChar, vimCursorStyle } from '../common/vimKeys.js';
 
 const SETTING = 'devhub.vim.enabled';
 const EX_SETTING = 'devhub.vim.exCommands';
 const OPTIONS_SETTING = 'devhub.vim.options';
+const INCCOMMAND_SETTING = 'devhub.vim.inccommand';
 
 const exStepSchema: IJSONSchema = {
 	type: 'object',
@@ -199,6 +213,12 @@ Registry.as<IConfigurationRegistry>(ConfigurationExtensions.Configuration).regis
 			default: {},
 			markdownDescription: localize('devhubVim.options', "Vim options at startup, as with `:set` (Neovim's defaults otherwise). For example `{ \"ignorecase\": true, \"smartcase\": true }`."),
 			properties: Object.fromEntries(Object.entries(DEFAULT_VIM_OPTIONS).map(([k, v]) => [k, { type: typeof v as 'boolean' | 'number' | 'string', default: v }])),
+		},
+		[INCCOMMAND_SETTING]: {
+			type: 'string',
+			enum: ['nosplit', ''],
+			default: 'nosplit',
+			markdownDescription: localize('devhubVim.inccommand', "Neovim's 'inccommand': while `:s/pattern/replacement/` is typed, show in the editor what it would replace (on the lines on screen): each match struck through with its replacement after it, and just the matches while only the pattern is typed. Esc takes it all away, Enter replaces. `\"\"`: no preview."),
 		},
 		[VIM_CMDLINE_AUTOCOMPLETE_SETTING]: {
 			type: 'boolean',
@@ -249,23 +269,72 @@ const INCSEARCH_DECORATION = ModelDecorationOptions.register({
 	showIfCollapsed: true,
 	zIndex: 13,
 });
+/** 'inccommand': a match `:s` would replace (struck through), and what replaces it after it. */
+const INCCOMMAND_OLD_CLASS = 'devhub-vim-inccommand-old';
+const INCCOMMAND_NEW_CLASS = 'devhub-vim-inccommand-new';
+function inccommandDecoration(text: string): ModelDecorationOptions {
+	return ModelDecorationOptions.createDynamic({
+		description: 'devhub-vim-inccommand',
+		stickiness: TrackedRangeStickiness.NeverGrowsWhenTypingAtEdges,
+		inlineClassName: INCCOMMAND_OLD_CLASS,
+		showIfCollapsed: true,
+		// a line break in the replacement is shown as one character
+		after: { content: text.replace(/\n/g, '\u21b5'), inlineClassName: INCCOMMAND_NEW_CLASS, cursorStops: InjectedTextCursorStops.None },
+	});
+}
 /** Matches drawn for 'hlsearch' at most (around the visible lines first). */
 const HLSEARCH_LIMIT = 5000;
+
+/**
+ * The source a cursor move is put with. A Vim jump is VS Code's JUMP (what Go
+ * to Definition and Go to Line use): VS Code's history (Go Back / Go Forward,
+ * which CTRL-O / CTRL-I are) adds an entry for it even a few lines away, and
+ * its navigation locations get both ends. Every other move is the user's own,
+ * which the history only records once it is 10 lines or more away.
+ */
+function selectionSource(jump: boolean | undefined): string {
+	return jump ? TextEditorSelectionSource.JUMP : 'devhubVim';
+}
+
+function toRange(r: VimRange): Range {
+	return new Range(r.start.line + 1, r.start.col + 1, r.end.line + 1, r.end.col + 1);
+}
+
+function toVimMatch(m: FindMatch): VimMatch {
+	const r = m.range;
+	return {
+		range: { start: { line: r.startLineNumber - 1, col: r.startColumn - 1 }, end: { line: r.endLineNumber - 1, col: r.endColumn - 1 } },
+		groups: m.matches ?? [],
+	};
+}
+
+/** `devhub.vim.inccommand`: 'nosplit' unless turned off. */
+function inccommandOf(value: unknown): string {
+	return value === '' ? '' : 'nosplit';
+}
 
 /** One CodeEditorWidget with its engine; it is the engine's IVimHost. */
 class VimEditor extends Disposable implements IVimHost {
 
 	readonly engine: VimEngine;
 	private readonly modelListener = this._register(new DisposableStore());
-	private checkpoints: number[] = [];
-	private redoTargets: number[] = [];
 	private undoQueue: Promise<void> = Promise.resolve();
+	/** settle() is queued (after an undo / redo, or a paste or cut over the visual selection). */
+	private settleQueued = false;
+	/** Inside applyEdits: the engine's own edits. */
+	private applying = 0;
+	/** The selections a visual mode put, as ranges (what Cmd+X / Cmd+V replace). */
+	private visualRanges: Range[] = [];
 	private appliedStyle: CursorStyle | undefined;
 	private applyingStyle = false;
 	private insertStyle: VimCursorStyle;
 	private readonly hlDecorations;
 	private readonly incDecorations;
 	private readonly hlScheduler = this._register(new RunOnceScheduler(() => this.drawHighlight(), 50));
+	private readonly previewDecorations;
+	/** 'inccommand': what the `:s` being typed would do, computed and drawn shortly after the last key. */
+	private previewCompute: (() => readonly VimSubstitution[] | undefined) | undefined;
+	private readonly previewScheduler = this._register(new RunOnceScheduler(() => this.drawPreview(), 30));
 	private incOrigin: { scrollTop: number; scrollLeft: number } | undefined;
 	/** Inside scrollToLine's cursor move: the cursor is not revealed, the scroll says where the window goes. */
 	private revealSuppressed = 0;
@@ -284,27 +353,27 @@ class VimEditor extends Disposable implements IVimHost {
 		this._register(ModalCursor.set(editor.getId(), () => !this.typing()));
 		// In a visual mode the caret is drawn on the cursor's character, not after
 		// the selection's last one (modalCursor.ts); the selection stays as it is.
-		this._register(ModalCursor.setVisual(editor.getId(), () => this.engine.visualCursor() ? { primary: this.visualPrimary } : undefined));
+		this._register(ModalCursor.setVisual(editor.getId(), () => this.engine.visualCursor() ? { primary: this.visualPrimary, block: this.engine.mode === 'visualBlock' } : undefined));
 		this.insertStyle = this.readInsertCursorStyle();
 		this.hlDecorations = editor.createDecorationsCollection();
 		this.incDecorations = editor.createDecorationsCollection();
-		this._register({ dispose: () => { this.hlDecorations.clear(); this.incDecorations.clear(); } });
+		this.previewDecorations = editor.createDecorationsCollection();
+		this._register({ dispose: () => { this.hlDecorations.clear(); this.incDecorations.clear(); this.previewDecorations.clear(); } });
 
 		this._register(editor.onKeyDown(e => this.onKeyDown(e)));
 		this._register(editor.onDidFocusEditorText(() => owner.update()));
 		this._register(editor.onDidBlurEditorText(() => owner.update()));
 		this._register(editor.onDidChangeModel(() => {
 			this.engine.reset();
-			this.checkpoints = [];
-			this.redoTargets = [];
 			this.modelListener.clear();
 			this.insertStyle = this.readInsertCursorStyle();
 			this.incDecorations.clear();
+			this.previewSubstitute(undefined);
 			this.scheduleHighlight();
 			owner.update();
 		}));
 		this._register(editor.onDidChangeModelContent(e => {
-			// marks, the jump list and an insert in progress follow every edit
+			// marks and an insert in progress follow every edit
 			try {
 				this.engine.contentChanged(e.changes.map(c => ({
 					start: { line: c.range.startLineNumber - 1, col: c.range.startColumn - 1 },
@@ -314,7 +383,20 @@ class VimEditor extends Disposable implements IVimHost {
 			} catch (err) {
 				onUnexpectedError(err);
 			}
+			if (e.isUndoing || e.isRedoing) {
+				this.queueSettle();
+			} else if (!this.applying && this.engine.mode.startsWith('visual') && e.changes.length > 0 && e.changes.every(c => this.visualRanges.some(r => r.equalsRange(c.range)))) {
+				// Cmd+X, Cmd+V or any other command that wrote over the visual
+				// selection: back in normal mode, as Vim's d / c / p leave visual mode
+				this.queueSettle();
+			}
 			this.scheduleHighlight();
+		}));
+		this._register(editor.onWillPaste(() => {
+			// Cmd+V outside insert mode (VS Code's paste, modalTextInput.ts): a half-built command is dropped first
+			if (!this.typing() && this.engine.pending) {
+				this.engine.cancelPending();
+			}
 		}));
 		this._register(editor.onDidScrollChange(e => {
 			if (e.scrollTopChanged && owner.searchHighlight) {
@@ -534,12 +616,41 @@ class VimEditor extends Disposable implements IVimHost {
 		let decorations: IModelDeltaDecoration[] = [];
 		try {
 			const scope = new Range(from, 1, to, model.getLineMaxColumn(to));
-			decorations = model.findMatches(r.source, scope, true, !r.ignoreCase, null, false, HLSEARCH_LIMIT)
+			decorations = model.findMatches(r.pattern, scope, true, r.matchCase, this.wordSeparators(r), false, HLSEARCH_LIMIT)
 				.map(m => ({ range: m.range, options: HLSEARCH_DECORATION }));
 		} catch {
-			// the engine compiled it; nothing else can be wrong but the model going away
+			// the engine checked the pattern; nothing else can be wrong but the model going away
 		}
 		this.hlDecorations.set(decorations);
+	}
+
+	/** VS Code's Match Whole Word: the editor's word separators (null: any match). */
+	private wordSeparators(q: VimSearchQuery): string | null {
+		return q.wholeWord ? this.editor.getOption(EditorOption.wordSeparators) : null;
+	}
+
+	previewSubstitute(compute: (() => readonly VimSubstitution[] | undefined) | undefined): void {
+		this.previewCompute = compute;
+		if (compute) {
+			this.previewScheduler.schedule();
+		} else {
+			this.previewScheduler.cancel();
+			this.previewDecorations.clear();
+		}
+	}
+
+	private drawPreview(): void {
+		let subs: readonly VimSubstitution[] | undefined;
+		try {
+			subs = this.previewCompute?.();
+		} catch {
+			// a line typed half-way: no preview, no error
+			subs = undefined;
+		}
+		this.previewDecorations.set((subs ?? []).map(x => ({
+			range: toRange(x.range),
+			options: x.text === undefined ? HLSEARCH_DECORATION : inccommandDecoration(x.text),
+		})));
 	}
 
 	// ---- IVimHost -----------------------------------------------------------
@@ -561,9 +672,9 @@ class VimEditor extends Disposable implements IVimHost {
 		return p ? { line: p.lineNumber - 1, col: p.column - 1 } : { line: 0, col: 0 };
 	}
 
-	setCursor(p: VimPos): void {
+	setCursor(p: VimPos, jump?: boolean): void {
 		const position = { lineNumber: p.line + 1, column: p.col + 1 };
-		this.editor.setPosition(position, 'devhubVim');
+		this.editor.setPosition(position, selectionSource(jump));
 		this.reveal(position);
 	}
 
@@ -595,12 +706,13 @@ class VimEditor extends Disposable implements IVimHost {
 		};
 	}
 
-	setSelection(start: VimPos, end: VimPos, cursorAtStart: boolean): void {
+	setSelection(start: VimPos, end: VimPos, cursorAtStart: boolean, jump?: boolean): void {
 		const sel = cursorAtStart
 			? new Selection(end.line + 1, end.col + 1, start.line + 1, start.col + 1)
 			: new Selection(start.line + 1, start.col + 1, end.line + 1, end.col + 1);
 		const caret = this.noteVisual(sel);
-		ModalCursor.redraw(this.editor.getId(), () => this.editor.setSelection(sel, 'devhubVim'));
+		this.visualRanges = this.visualPrimary ? [sel] : [];
+		ModalCursor.redraw(this.editor.getId(), () => this.editor.setSelection(sel, selectionSource(jump)));
 		this.reveal(caret);
 	}
 
@@ -617,89 +729,101 @@ class VimEditor extends Disposable implements IVimHost {
 		return this.visualPrimary?.cursor ?? primary.getPosition();
 	}
 
-	setSelections(ranges: readonly VimRange[], primary: number, cursorAtStart: boolean): void {
+	setSelections(ranges: readonly VimRange[], primary: number, cursorAtStart: boolean, jump?: boolean): void {
 		const toSel = (r: VimRange) => cursorAtStart
 			? new Selection(r.end.line + 1, r.end.col + 1, r.start.line + 1, r.start.col + 1)
 			: new Selection(r.start.line + 1, r.start.col + 1, r.end.line + 1, r.end.col + 1);
 		// VS Code's primary selection is the first
 		const sels = [toSel(ranges[primary]), ...ranges.filter((_, i) => i !== primary).map(toSel)];
 		const caret = this.noteVisual(sels[0]);
-		ModalCursor.redraw(this.editor.getId(), () => this.editor.setSelections(sels, 'devhubVim'));
+		this.visualRanges = this.visualPrimary ? sels : [];
+		ModalCursor.redraw(this.editor.getId(), () => this.editor.setSelections(sels, selectionSource(jump)));
 		this.reveal(caret);
 	}
 
 	applyEdits(edits: readonly VimEdit[]): void {
-		this.editor.executeEdits('devhubVim', edits.map(e => ({
-			range: new Range(e.start.line + 1, e.start.col + 1, e.end.line + 1, e.end.col + 1),
-			text: e.text,
-		})));
+		this.applying++;
+		try {
+			this.editor.executeEdits('devhubVim', edits.map(e => ({
+				range: new Range(e.start.line + 1, e.start.col + 1, e.end.line + 1, e.end.col + 1),
+				text: e.text,
+			})));
+		} finally {
+			this.applying--;
+		}
 	}
 
-	// Monaco closes undo stops on its own (word boundaries while typing), so
-	// Vim's "one change, one undo" is kept as alternative version ids: `u`
-	// undoes until the model is back at the id it had when the change began.
+	// Undo is VS Code's: `u` and CTRL-R are the `undo` / `redo` commands (the
+	// model's own undo stack), so an undo step is whatever VS Code made one, a
+	// format on save, a refactoring or a code action included. The engine
+	// closes the stack element where a change begins and ends, so each
+	// normal-mode change is one step; typing in an insert keeps the editor's
+	// own undo stops.
 
 	beginChange(): void {
 		this.editor.pushUndoStop();
-		this.checkpoints.push(this.model.getAlternativeVersionId());
-		this.redoTargets = [];
 	}
 
 	endChange(): void {
 		this.editor.pushUndoStop();
-		const last = this.checkpoints[this.checkpoints.length - 1];
-		if (last === this.model.getAlternativeVersionId()) {
-			this.checkpoints.pop();
-		}
 	}
 
-	// `u` and Ctrl-R step this model's own undo stack (never the workbench
-	// `undo` command, which picks its target by focus and may undo something
-	// else, such as a file operation) and run one after another, so a held `u`
-	// cannot interleave two walks. Afterwards the caret is a normal-mode caret
-	// again: undo restores the selection the change started from, which after a
-	// visual-mode change is a range.
+	// `:undo` / `:redo` (and `devhubVim.action undo` / `redo`): what the `undo`
+	// and `redo` commands do in a focused editor, one after another so a held
+	// key cannot interleave two.
 
 	undo(): void {
 		const model = this.model;
-		const target = this.checkpoints.pop();
-		if (target !== undefined) {
-			this.redoTargets.push(model.getAlternativeVersionId());
-		}
-		this.enqueueSteps(target, () => model.canUndo(), () => model.undo());
+		this.enqueue(() => model.canUndo() ? model.undo() : undefined);
 	}
 
 	redo(): void {
 		const model = this.model;
-		const target = this.redoTargets.pop();
-		if (target !== undefined) {
-			this.checkpoints.push(model.getAlternativeVersionId());
-		}
-		this.enqueueSteps(target, () => model.canRedo(), () => model.redo());
+		this.enqueue(() => model.canRedo() ? model.redo() : undefined);
 	}
 
-	/** Step until the model is at `target`, or once when there is no target. */
-	private enqueueSteps(target: number | undefined, can: () => boolean, step: () => void | Promise<void>): void {
+	private enqueue(step: () => void | Promise<void>): void {
 		const model = this.model;
 		this.undoQueue = this.undoQueue.then(async () => {
-			try {
-				if (target === undefined) {
-					if (!model.isDisposed() && can()) {
-						await step();
-					}
-					return;
-				}
-				for (let guard = 0; guard < 10000 && !model.isDisposed() && model.getAlternativeVersionId() !== target && can(); guard++) {
-					await step();
-				}
-			} finally {
-				const s = this.editor.getModel() === model ? this.editor.getSelection() : null;
-				if (s && !s.isEmpty() && this.engine.mode === 'normal') {
-					this.editor.setPosition(s.getStartPosition(), 'devhubVim');
-				}
-				this.owner.update();
+			if (!model.isDisposed() && !this.editor.getOption(EditorOption.readOnly)) {
+				await step();
 			}
 		}).catch(onUnexpectedError);
+	}
+
+	private queueSettle(): void {
+		if (!this.settleQueued) {
+			// the cursor is put after the edit, in this same task
+			this.settleQueued = true;
+			queueMicrotask(() => this.settle());
+		}
+	}
+
+	/**
+	 * After an edit Vim did not make that leaves it in no mode of its own: an
+	 * undo or redo by any means (`u`, CTRL-R, `Cmd+Z`, the Edit menu, another
+	 * file's refactoring undone), or a Cmd+X / Cmd+V (or any command) over the
+	 * visual selection. Outside insert mode the editor is then in normal mode
+	 * with one caret. VS Code puts back the selection the change started from,
+	 * which after a visual-mode change is the visual area; the caret goes to
+	 * its start, where Vim puts it (the change's start), and the caret rule
+	 * keeps it on a character (modalCursor.ts). After a paste the caret is
+	 * VS Code's, after the pasted text.
+	 */
+	private settle(): void {
+		this.settleQueued = false;
+		if (!this.editor.getModel() || this.typing()) {
+			return;
+		}
+		if (this.engine.mode !== 'normal' || this.engine.pending) {
+			this.engine.reset();
+		}
+		const selections = this.editor.getSelections();
+		if (selections?.some(s => !s.isEmpty())) {
+			const start = selections.map(s => s.getStartPosition()).reduce((a, b) => b.isBefore(a) ? b : a);
+			this.editor.setPosition(start, 'devhubVim');
+		}
+		this.owner.update();
 	}
 
 	indentUnit(): string {
@@ -795,8 +919,24 @@ class VimEditor extends Disposable implements IVimHost {
 		this.owner.prefetchClipboard();
 	}
 
-	highlightSearch(regex: VimRegex | undefined): void {
-		this.owner.setSearchHighlight(regex);
+	findMatches(query: VimSearchQuery, within: VimRange, limit: number): VimMatch[] {
+		return this.model.findMatches(query.pattern, toRange(within), true, query.matchCase, this.wordSeparators(query), true, limit).map(toVimMatch);
+	}
+
+	findNextMatch(query: VimSearchQuery, from: VimPos, backwards: boolean): VimMatch | undefined {
+		const at = new Position(from.line + 1, from.col + 1);
+		const m = backwards
+			? this.model.findPreviousMatch(query.pattern, at, true, query.matchCase, this.wordSeparators(query), true)
+			: this.model.findNextMatch(query.pattern, at, true, query.matchCase, this.wordSeparators(query), true);
+		return m ? toVimMatch(m) : undefined;
+	}
+
+	replaceString(replacement: string, match: VimMatch): string {
+		return parseReplaceString(replacement).buildReplaceString(match.groups as string[]);
+	}
+
+	highlightSearch(query: VimSearchQuery | undefined): void {
+		this.owner.setSearchHighlight(query);
 	}
 
 	showIncSearch(range: VimRange | undefined): void {
@@ -859,7 +999,7 @@ export class DevhubVim extends Disposable implements IWorkbenchContribution {
 	/** Whether the editor's overtype input mode is Vim's replace mode (so leaving it puts insert back). */
 	private overtypeOwned = false;
 	/** 'hlsearch': the last pattern, shared by every editor, until :nohlsearch. */
-	searchHighlight: VimRegex | undefined;
+	searchHighlight: VimSearchQuery | undefined;
 	/** The prompt line, made when the first prompt opens. */
 	private cmdline: VimCmdline | undefined;
 	readonly nav = new VimNavPrefix();
@@ -895,6 +1035,7 @@ export class DevhubVim extends Disposable implements IWorkbenchContribution {
 		};
 		this.shared.setUserExCommands(configurationService.getValue(EX_SETTING));
 		this.shared.setOptions(configurationService.getValue(OPTIONS_SETTING));
+		this.shared.inccommand = inccommandOf(configurationService.getValue(INCCOMMAND_SETTING));
 		this._register(configurationService.onDidChangeConfiguration(e => {
 			if (e.affectsConfiguration(SETTING)) {
 				this.setEnabled(!!configurationService.getValue<boolean>(SETTING));
@@ -904,6 +1045,9 @@ export class DevhubVim extends Disposable implements IWorkbenchContribution {
 			}
 			if (e.affectsConfiguration(OPTIONS_SETTING)) {
 				this.shared.setOptions(configurationService.getValue(OPTIONS_SETTING));
+			}
+			if (e.affectsConfiguration(INCCOMMAND_SETTING)) {
+				this.shared.inccommand = inccommandOf(configurationService.getValue(INCCOMMAND_SETTING));
 			}
 			if (e.affectsConfiguration('editor.cursorStyle')) {
 				for (const v of this.editors.values()) {
@@ -1019,8 +1163,8 @@ export class DevhubVim extends Disposable implements IWorkbenchContribution {
 	}
 
 	/** 'hlsearch' is global, as in Vim: every editor shows the last pattern until :nohlsearch. */
-	setSearchHighlight(regex: VimRegex | undefined): void {
-		this.searchHighlight = regex;
+	setSearchHighlight(query: VimSearchQuery | undefined): void {
+		this.searchHighlight = query;
 		for (const v of this.editors.values()) {
 			v.scheduleHighlight();
 		}

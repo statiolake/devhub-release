@@ -47,6 +47,9 @@ inside a `"string"` on the line are skipped, as in Vim), `( )` sentences,
 `{ }` paragraphs, `[[ ]] [] ][` sections, `[( [{ ]) ]}` unmatched brackets,
 `/ ? n N` with offsets (`/foo/e+1`, `/foo/+2`), `* # g* g#`, `gd gD`,
 `` `{mark} '{mark} `` (with `` `` `` and `''`), `gj gk` (screen lines), `gn gN`.
+Words end where the script changes, as in Vim (`漢字` / `ひらがな` / `カタカナ`
+/ `ＡＢＣ１２３` / `abc`, see [Words between scripts](#words-between-scripts));
+`W B E` stay whitespace-delimited.
 Inclusive / exclusive / linewise follow `:help exclusive` and
 `:help exclusive-linewise`; `cw` is `ce` on a word; `dw` on the last word of
 a line stops at the line end; `dv` `dV` `d<C-v>` force the motion type.
@@ -68,7 +71,8 @@ Repeating `i(` / `iw` / `ip` in visual mode extends the selection, as in Vim.
 **Changes**: `x X <Del> s S r r<CR> R` (replace mode, `<BS>` puts the old text
 back), `J gJ` (`:help J` spacing rules), `p P gp gP ]p [p ]P [P` (linewise,
 characterwise, blockwise), `~` (`:set tildeop` makes it an operator), `C D Y`
-(`Y` = `y$`), `o O i I a A gi gI`, `u CTRL-R`, `.` (with a count; after a
+(`Y` = `y$`), `o O i I a A gi gI`, `u CTRL-R` (VS Code's undo / redo, see
+[Undo](#undo)), `.` (with a count; after a
 visual change it repeats on the same amount of text; `"1p...` steps through
 the numbered registers), `CTRL-A CTRL-X` (decimal with `-`, `0x` hex, `0b`
 binary, leading zeros kept), `[<Space> ]<Space>` (blank lines), `&` `g&`,
@@ -96,11 +100,30 @@ the inline suggestion), `CTRL-A`
 `CTRL-N` / `CTRL-P` / `CTRL-X CTRL-O` (VS Code's suggestions). Counts repeat
 the insert (`3ix<Esc>`, `3oab<Esc>`).
 
-**Search**: Vim regular expressions (`\v \m \M \V`, `\( \| \+ \= \{n,m}
-\< \> \zs \ze \s \d \w \a \u \l \k`, `[[:alpha:]]`, `\c \C`; see
-`common/vimRegex.ts`), case sensitive by default ('noignorecase'; `:set ic
-scs`), 'wrapscan', 'hlsearch' (every match highlighted until `:noh` /
-CTRL-L), 'incsearch' (the match is shown while typing). `/` and `?` type
+**Search**: patterns are **JavaScript regular expressions, exactly as in
+VS Code's find widget** with "Use Regular Expression" on — not Vim's regex
+dialect. `/ ? n N * # gn`, `:s`, `:g` / `:v`, `:sort /pat/` and `/pat/`
+ranges are all VS Code's find (`TextModel.findMatches` / `findNextMatch` /
+`findPreviousMatch`) on the editor's model, so they match what Cmd+F matches:
+
+| Vim | here (JavaScript, VS Code's find) |
+| --- | --- |
+| `\<foo\>` | `\bfoo\b` (ASCII words; `*` / `#` use VS Code's Match Whole Word, which also ends a word where the script changes, 漢字 / かな) |
+| `\(ab\)\+` | `(ab)+` |
+| `a\{2,3}` `a\=` `a\{-}` | `a{2,3}` `a?` `a*?` |
+| `\zs` `\ze` | `(?<=…)` `(?=…)` |
+| `\v` `\V` | (none: write the regex, or escape: `foo\(`) |
+| `\_s` `\n` | `\s` `\n` — a pattern with `\n` matches across lines, as in the find widget |
+| `\c` `\C` | `:set ic` / `scs`, or `:s` flags `i` / `I` |
+| `~` (last replacement) | (none) |
+
+Case: 'ignorecase' / 'smartcase' decide VS Code's Match Case (with
+'smartcase' an uppercase letter in the pattern makes it match case; the
+letters of escapes such as `\W` `\S` `\p{Lu}` do not count), `*` / `#`
+follow 'ignorecase' only. An invalid pattern is an error (`E383`) and changes
+nothing. 'wrapscan', 'hlsearch' (every match highlighted until `:noh` /
+CTRL-L, drawn with VS Code's find colours), 'incsearch' (the match is shown
+while typing). `/` and `?` type
 into the prompt line at the bottom of the window (see [The prompt](#the-prompt)):
 history, `CTRL-U CTRL-W CTRL-R {register}`, and `d/foo<CR>` / `c?bar<CR>`
 keep their operator, count and register.
@@ -123,9 +146,25 @@ scroll type, and the 'incsearch' preview scrolls the same way.
 **Marks and jumps**: `m{a-zA-Z}`, `` ` `` and `'` to marks; marks follow
 inserted and deleted lines (a deleted line takes its marks with it); special
 marks `` ` `` / `'` (previous context), `[ ]` (last change / yank), `< >`
-(last visual area), `.` (last change), `^` (last insert). `CTRL-O CTRL-I <Tab>`
-walk the jump list (at its ends they continue in VS Code's navigation history,
-across files), `g; g,` the change list.
+(last visual area), `.` (last change), `^` (last insert).
+
+**Jumps are VS Code's history.** There is no jump list or change list of
+Vim's own: `CTRL-O` / `CTRL-I` (and `<Tab>`) are VS Code's Go Back / Go
+Forward (`workbench.action.navigateBack` / `navigateForward`), `g;` / `g,`
+Go Back / Go Forward in Edit Locations
+(`workbench.action.navigateBackInEditLocations` / `navigateForwardInEditLocations`),
+each with a count (`3<C-o>`), across files and editor groups as
+`workbench.editor.navigationScope` says. Vim's jumps — `G` `gg` `:{n}` `/`
+`?` `n` `N` `*` `#` `%` `(` `)` `{` `}` `[(` `[[` `H` `M` `L` `gd` `gD` and
+marks (`` `a `` `'a` `` `` `` `''`) — put the cursor as a jump (`TextEditorSelectionSource.JUMP`,
+what Go to Definition uses), so the history records where each came from and
+where it went even when it is only a few lines away, and they also set the
+`` ` `` / `'` mark. Every other cursor move (`j`, `w`, `CTRL-D`, a click,
+VS Code's own commands) is recorded as VS Code records any move: replacing
+the current entry, or a new one 10 lines or more away. So `CTRL-O` also
+goes back over VS Code's Go to Definition, Go to Symbol, a search in the
+find widget or a click in another file, and Go Back (`ctrl+-`) over Vim's
+jumps: one history, not two.
 
 **Macros**: `q{reg}` … `q` (`qA` appends), `@{reg}`, `@@`, `@:`, `Q`
 (Neovim: the last recorded register), counts, visual `@{reg}` (runs it on
@@ -168,6 +207,8 @@ edit nothing (see [Typing keys are insert-mode keys](#typing-keys-are-insert-mod
 | `i_CTRL-S` | signature help | `editor.action.triggerParameterHints` |
 | `CTRL-]` `CTRL-W ]` `CTRL-W }` | tag jump via 'tagfunc' (LSP) | `editor.action.revealDefinition` / `revealDefinitionAside` / `peekDefinition` |
 | `CTRL-T` | back in the tag stack | `workbench.action.navigateBack` |
+| `CTRL-O` `CTRL-I` `<Tab>` | the jump list | `workbench.action.navigateBack` / `navigateForward` (a count repeats) |
+| `g;` `g,` | the change list | `workbench.action.navigateBackInEditLocations` / `navigateForwardInEditLocations` (a count repeats) |
 | `gq` | LSP 'formatexpr' | `editor.action.formatSelection` on the lines (Vim's formatting when there is no formatter) |
 | `]d` `[d` | next / previous diagnostic | `editor.action.marker.next` / `.prev` (a count repeats) |
 | `]D` `[D` | last / first diagnostic | `gg` then `editor.action.marker.prev` / `G` then `.next` |
@@ -206,7 +247,8 @@ abandons it.
 What it starts with is Vim's: `:` in visual mode starts with `'<,'>`,
 `{count}:` with `.,.+{count-1}`; `/` and `?` after an operator (`d/foo<CR>`),
 a count or a register keep them for the search. While a pattern is typed the
-match is shown in the editor ('incsearch'). Enter runs the line as
+match is shown in the editor ('incsearch'), and while a `:s` is typed what it
+would do ('inccommand', below). Enter runs the line as
 `devhubVim.ex` / `devhubVim.search` in the editor it came from (so `:sp`,
 `:w`, `:'<,'>s/a/b/` act there).
 
@@ -295,7 +337,7 @@ These are the names keybindings use; they and their arguments are stable.
 | `devhubVim.scroll` | `{ "by": "line" \| "halfPage" \| "page", "direction": "up" \| "down" }` or `{ "to": "top" \| "center" \| "bottom", "firstNonBlank"?: bool }` | `CTRL-E CTRL-Y CTRL-D CTRL-U CTRL-F CTRL-B zt zz zb z<CR> z. z-` |
 | `devhubVim.insert` | `{ "action": name, "char"?: c }` | insert-mode `CTRL-W CTRL-U CTRL-T CTRL-D CTRL-E CTRL-Y CTRL-A CTRL-O CTRL-R`, replace-mode `<BS>` |
 | `devhubVim.run` | `{ "command": id, "args"?: any, "visual"?: "exit" \| "keep" }` or `{ "commands": [{ "command", "args"? }, …] }` | folds, LSP keys, `K` … |
-| `devhubVim.repeat` | `{ "command": id, "args"?: any, "count": number \| "${count}" }` | `]d [d ]q [q ]b [b gt gT zo zc …` (as `devhubVim.repeat` of `devhubVim.run`) |
+| `devhubVim.repeat` | `{ "command": id, "args"?: any, "count": number \| "${count}" }` | `u CTRL-R` (of `undo` / `redo`); `]d [d ]q [q ]b [b gt gT zo zc …` (as `devhubVim.repeat` of `devhubVim.run`) |
 | `devhubVim.cmdline` | `{ "kind": ":" \| "/" \| "?" }` | `: / ?` (opens [the prompt](#the-prompt)) |
 | `devhubVim.cmdline.submit` `.cancel` `.historyPrev` `.historyNext` `.insertRegister` `.deleteWord` `.deleteToStart` `.complete` | see [the prompt](#the-prompt) | in the prompt line |
 | `devhubVim.search` | `{ "pattern": p, "backwards"?: bool }` | (what `/` runs) |
@@ -394,8 +436,8 @@ changeToLineEnd substituteChar substituteLine yankLine yankToLineEnd put
 putBefore putAfterCursorEnd putBeforeCursorEnd putIndented putIndentedBefore
 replaceChar toggleCase joinLines joinLinesRaw increment decrement
 blankLineAbove blankLineBelow undo redo repeat recordMacro stopMacro playMacro
-playLastRecorded repeatSubstitute repeatSubstituteAll reselect jumpBack
-jumpForward changeOlder changeNewer noHighlight ignore`. In visual mode the
+playLastRecorded repeatSubstitute repeatSubstituteAll reselect noHighlight
+ignore`. In visual mode the
 same actions act on the selection (`x` deletes it, `p` replaces it, `J` joins
 its lines, …) and there are also `lowercase uppercase swapVisualEnds
 swapVisualCorner incrementProgressive decrementProgressive visualInsert
@@ -479,7 +521,7 @@ Vim editor outside insert mode never takes (see the design note in
 character input and run in every mode: delete / move / copy lines
 (`Ctrl+Shift+K`, `Alt+Up/Down`, `Shift+Alt+Up/Down`), indent / outdent lines
 (`Ctrl+]` / `Ctrl+[`), comments (`Ctrl+/`, `Shift+Alt+A`), cut / copy /
-paste, undo / redo, formatting, rename, code actions. Cursor movement and
+paste ([The clipboard](#the-clipboard)), undo / redo, formatting, rename, code actions. Cursor movement and
 selection keys are not gated either: where Vim binds them (arrows, `Home`
 `End` `PageUp` `PageDown`) Vim's binding wins by weight.
 
@@ -626,8 +668,12 @@ the cursor's character instead, and leaves the selection as it is:
   other end's character.
 - `V` keeps it on the cursor's column although whole lines are selected, and
   moves it with `h` `l` `w` `$` ... though the selected lines stay the same.
-- `CTRL-V`: the main block is on the corner the cursor is on, and each other
-  line's caret on that line's edge on the cursor's side; `O` and `o` move them.
+- `CTRL-V`: as in Vim there is one cursor: a single block caret, on the corner
+  the cursor is on (`o` and `O` move it to the other corners). The block's
+  per-line selections are only there for the highlight (they are what copy and
+  the commands read), so no caret is drawn on the other lines; leave block mode
+  and multiple cursors you add yourself are drawn one caret each, as before.
+  Plain `v` and `V` are unchanged.
 - `$` puts it on the last character of the line. On an empty line it is at
   column 1 of that line, not at the start of the next one (where the selection
   ends, to take in the empty line's newline).
@@ -637,8 +683,8 @@ the cursor's character instead, and leaves the selection as it is:
   one `o` and the next motion start from.
 
 The window scrolls to that character, and the active (and relative) line
-numbers are its line's. Where the caret is drawn is all that changes: the
-selection, the cursor position extensions and commands read, the screen
+numbers are its line's (in block mode, the one caret's). Where the caret is
+drawn is all that changes: the selection, the cursor position extensions and commands read, the screen
 reader's cursor and the caret style (block, unless your settings say
 otherwise) are VS Code's. It is a hook in the editor's caret drawing
 (`ModalCursor.viewPositions` in `modalCursor.ts`, called from
@@ -647,6 +693,113 @@ otherwise) are VS Code's. It is a hook in the editor's caret drawing
 In insert mode the caret is VS Code's: `A`, `a` on the last character and a
 click put it after the last character, and `<Esc>` moves it one left, once.
 `CTRL-O` puts it on the last character for its one command and back after it.
+
+## Undo
+
+Undo is VS Code's: `u` is the `undo` command and `CTRL-R` the `redo`
+command (`devhubVim.repeat { "command": "undo", "count": "${count}" }`, so
+`3u` undoes three steps), the same as `Cmd+Z` / `Shift+Cmd+Z` and the Edit
+menu, on the model's own undo stack. So an undo step is whatever VS Code made
+one: the edits format on save made are a step of their own after the change
+you saved, and so are a refactoring, a code action or a rename (across files,
+as VS Code undoes them).
+
+The steps are Vim's where Vim decides them: the engine closes VS Code's undo
+step where a Vim change begins and where it ends, so
+
+* each normal-mode change (`dw`, `x`, `p`, `>>`, `:s`, a visual `c`, `.`) is
+  one step, and `:g` with all it runs is one;
+* an insert is **not** one step: while you type in it, undo stops are VS
+  Code's, as in any editor (about a word, a newline, `Tab` or `Backspace`
+  typed), so `u` takes back a word or a line of what you typed, not the whole
+  insert. The insert as a whole does not run into the change before it or the
+  one after it: the step is closed where the insert begins and where it ends
+  (`<Esc>`). A count's repeats (`3ix<Esc>`) are added when the insert ends,
+  in the same step as the last of the typing.
+* `CTRL-W` / `CTRL-U` break the insert first (before they delete), as in
+  Neovim, so their deletion is a step of its own; moving the caret (arrows, a
+  click) breaks it as in VS Code, and so do accepting a completion, a snippet
+  or an inline suggestion, format on type and `Alt+Backspace`.
+
+After an undo or redo — from `u`, `CTRL-R`, `:undo`, `Cmd+Z` or the menu — the
+caret is where VS Code puts it back (the selection the change started from),
+and outside insert mode the editor is in normal mode with one collapsed caret:
+a selection put back (after a visual-mode change) collapses to its start,
+where the change began, and a visual mode that was on when you pressed
+`Cmd+Z` ends. The caret rule keeps it on a character. `Cmd+Z` in insert mode
+undoes and stays in insert mode, as in VS Code.
+
+## The clipboard
+
+`Cmd+C` / `Cmd+X` / `Cmd+V` are VS Code's clipboard actions in every mode, as
+in any GUI editor: the same keybindings, the Edit menu and the context menu,
+with nothing of Vim's in between. (On Windows and Linux, where the modifier
+is `Ctrl`, `CTRL-V` and `CTRL-X` outside insert mode are Vim's: visual block
+and decrement; `Shift+Insert` / `Shift+Delete` paste and cut there.) Vim's own registers are unchanged (`"+y`, `"+p`, `"*`).
+
+| Mode | `Cmd+C` | `Cmd+X` | `Cmd+V` |
+| --- | --- | --- | --- |
+| normal | the line (VS Code's `editor.emptySelectionClipboard`) | cuts the line | pastes at the caret as VS Code does: before the character the block is on, the caret after the pasted text (on a character); a copied whole line goes in above the current line. One undo step; normal mode stays |
+| visual (`v` `V` `CTRL-V`) | copies the selected text; **visual mode stays** | cuts the selection, back to normal mode | replaces the selection, back to normal mode |
+| insert / replace | VS Code's | VS Code's | VS Code's (with VS Code's undo stops) |
+
+Visual mode stays after `Cmd+C` because a GUI copy changes nothing: the
+selection is still there to act on (`d`, `>`, `Cmd+X`) or to leave with
+`Esc`, as in VS Code itself. `y` (or `"+y`) is Vim's copy that ends visual
+mode. A cut or paste ends it because the selection is gone, as Vim's `d` and
+`p` do: whatever command writes over the whole visual selection (a paste
+with a paste-as provider too) is back in normal mode, with the caret where VS
+Code put it; an edit elsewhere (moving lines with `Alt+Up`) leaves visual
+mode alone. A half-built command (`d` waiting for its motion) is dropped by
+the paste. The modal input layer (`modalTextInput.ts`) still keeps typed
+text and IME compositions out of the buffer outside insert mode; a paste is
+a command, like undo, and is no longer swallowed there.
+
+Dropping text or files onto the editor (from another app or the explorer)
+still only works in insert mode: a drop puts text where the mouse is, which
+outside insert mode would be an edit no Vim command made, and an accidental
+drop onto a modal editor would go unnoticed.
+
+## Words between scripts
+
+Japanese has no spaces between words, so a word of VS Code's is a whole
+run like `日本語の文章をカタカナで`. With `devhub.editor.wordBoundariesByScript`
+(on by default) a word ends where the script changes, as Vim's `utf_class`
+has it: 日本語 / の / 文章 / を / カタカナ / で. The classes are kanji (with 々
+〆), hiragana, katakana (with ー, and ー after hiragana belongs to the
+hiragana: すごーい), fullwidth letters and digits (ＡＢＣ１２３), CJK
+punctuation (、。「」・ and the fullwidth symbols), hangul, emoji (a ZWJ
+sequence or a flag is one), blanks (the ideographic space `　` is one), and
+the rest: letters and digits of other scripts (`abc`, `é`, Greek, ...) and
+ASCII punctuation.
+
+The same rule is used by Vim and by VS Code's own word commands, in every
+editor, Vim on or off:
+
+| Where | What changes |
+| --- | --- |
+| Vim `w b e ge`, `iw aw`, `cw` | stop at each class change (CJK punctuation and ASCII punctuation are one class, as in Vim); `W B E iW aW` are unchanged (blanks only, the ideographic space included) |
+| Vim `*` `#` `g*` `g#` | the word under the cursor is the run in one script (`*` on 漢字 of 漢字かな searches 漢字 with VS Code's Match Whole Word, which ends a word where the script changes) |
+| `Alt+Left` / `Alt+Right` (`cursorWordLeft` / `cursorWordEndRight` …), `Alt+Backspace` / `Alt+Delete` (`deleteWordLeft` / `deleteWordRight`) | move / delete one script run |
+| double-click | selects the script run |
+| the word under the cursor: `Cmd+D` (`editor.action.addSelectionToNextFindMatch`), the word highlight, the find widget's seed, completion's word | the script run at the cursor |
+| whole-word matches (`Cmd+D`'s next match, the highlight's occurrences, find with "Match Whole Word") | a match also ends where the script changes |
+
+What it leaves to VS Code: a line of ASCII only is untouched, and so is any
+change between letters / digits and ASCII punctuation (`foo-bar`, `a.b`),
+which stays `editor.wordSeparators`' and the language's word definition's.
+`editor.wordSeparators` still applies (a character in it is a separator in
+Japanese text too). With `editor.wordSegmenterLocales` (`["ja"]`, VS Code's
+dictionary-based Intl.Segmenter words) VS Code's word commands use its words
+split at script changes as well (これ / は / テスト / です rather than
+これは / テスト / です); Vim's motions use the script rule only. Turn the
+setting off to have VS Code's words (and Vim's previous ones, where a
+letter of any script is a keyword character) back.
+
+It is the editor's core (`editor/common/core/scriptWordBoundaries.ts`, with a
+line or two in `wordCharacterClassifier.ts`, `wordHelper.ts` and
+`textModelSearch.ts`:
+[`patches/vscode/0010-devhub-word-boundaries-by-script.patch`](../patches/vscode/0010-devhub-word-boundaries-by-script.patch)).
 
 ## Customising keys
 
@@ -718,7 +871,7 @@ Vim's own (run on the buffer, with ranges, counts and abbreviations):
 
 | Command | |
 | --- | --- |
-| `:[range]s[ubstitute]/{pat}/{rep}/[&cegiInp#lr] [count]` | `&` `\0`–`\9` `~` `\u \l \U \L \e \E` `\r` (line break) `\n` (NUL) in `{rep}`; any non-alphanumeric delimiter; empty `{pat}` is the last search; `c` asks `y/n/a/q/l` for every match; `'gdefault'` |
+| `:[range]s[ubstitute]/{pat}/{rep}/[&cegiInp#lr] [count]` | `{pat}` a JavaScript regex (multiline as VS Code's find), only matches that start in the range; `{rep}` the find widget's replace string: `$1`–`$99` `$&` (the match) `$$` `\n` (line break) `\t` `\\`, and `\u \U \l \L` before a `$n` (`\u$1`); `&` and `~` are plain characters. Any non-alphanumeric delimiter (`\/` is the delimiter); empty `{pat}` is the last search; `c` asks `y/n/a/q/l` for every match; `i` / `I` ignore / match case; `n` counts; `e` no error; `'gdefault'`. One undo step |
 | `:s [flags]` `:&[&]` `:~` | repeat the last `:s` (`:&&` keeps the flags; `:~` with the last search pattern) |
 | `:[range]g[lobal][!]/{pat}/{cmd}` `:v[global]` | `{cmd}` any of these (`d`, `s//x/`, `normal …`, `m0`, …); one undo step |
 | `:[range]d[elete] [x] [count]` `:[range]y[ank] [x] [count]` | |
@@ -726,7 +879,7 @@ Vim's own (run on the buffer, with ranges, counts and abbreviations):
 | `:[range]j[oin][!] [count]` `:[range]> [count]` `:[range]< [count]` | `:>>` shifts twice |
 | `:[line]pu[t][!] [x]` | always linewise |
 | `:[range]norm[al][!] {keys}` | keys go through the default keymap (as `:normal!`), `<Esc>` ends what is left |
-| `:[range]sor[t][!] [i][n][x][u][r] [/{pat}/]` | |
+| `:[range]sor[t][!] [i][n][x][u][r] [/{pat}/]` | `{pat}` a JavaScript regex |
 | `:{n}` `:$` `:'a` `:/pat/` `:+3` | go to the line (keeps the column: 'nostartofline') |
 | `:noh[lsearch]` `:u[ndo]` `:red[o]` `:ma[rk] {a}` `:k{a}` | |
 | `:se[t] {option}` | see [Options](#options) |
@@ -846,6 +999,17 @@ typed value; inside a longer string it is replaced by its text):
 With a range the lines are selected while the steps run (so commands that work
 on the selection get them), then the caret goes to the range's first line.
 
+### 'inccommand'
+
+While `:[range]s/{pat}/{rep}/[flags]` is typed in the prompt, the editor it
+came from shows what it would do, as Neovim's `inccommand=nosplit`: every
+match in the range on the lines on screen (and 50 around them, at most
+1000) struck through, with its replacement after it; `g` decides whether
+every match on a line or only the first; while only `{pat}` is typed the
+matches are highlighted. A pattern still half typed (`(foo`) shows nothing
+and no error. Esc takes it all away; Enter replaces, as one undo step.
+`"devhub.vim.inccommand": ""` turns it off (default `"nosplit"`).
+
 ## Options
 
 `:set` knows these (Neovim's defaults); `devhub.vim.options` in
@@ -939,12 +1103,18 @@ otherwise.
   and other Vimscript, `:r[ead]`, `:!`, `:make`, the location list
   / tags / argument list, `CTRL-W x r T`, `'scrolloff'` (VS Code's
   `editor.cursorSurroundingLines` applies).
-* Patterns are matched one line at a time: `\n` and `\_x` in a pattern never
-  match across lines; `\%V`, `\%23l`, `\@<=` and friends are not supported (an
-  error says so). Screen columns count a tab as 'tabstop' cells and every
+* Patterns are JavaScript regular expressions (VS Code's find), not Vim's:
+  `\%V`, `\%23l`, `\v` and the other Vim-only atoms do not exist. A match
+  must lie inside the `:s` / `:g` range (Vim lets it run past the last line),
+  `?` / `N` find a match that ends before the cursor (VS Code's Find
+  Previous), and `/<Up>` after `*` recalls the word without the whole-word
+  condition. Screen columns count a tab as 'tabstop' cells and every
   other character as one (wide CJK characters are one column in blocks).
-* Uppercase marks (`mA`) are kept per editor, not across files; the jump list
-  is per editor and continues in VS Code's navigation history at its ends.
+* Uppercase marks (`mA`) are kept per editor, not across files. The jump
+  list and change list are VS Code's history (see Marks and jumps): `:jumps`,
+  `:changes` and `:clearjumps` do not exist, a big move that is no Vim jump
+  (`20j`, `CTRL-D`) is an entry when it goes 10 lines or more, as in VS Code,
+  and entries a few lines apart on separate lines are not merged as Vim's are.
 * Macros and `.` record `devhubVim.*` commands (and `devhubVim.run` /
   `devhubVim.repeat`, in macros, with the values their placeholders had),
   captured characters, typed insert text and ex lines; plain VS Code commands
