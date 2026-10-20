@@ -4,11 +4,11 @@
  *--------------------------------------------------------------------------------------------*/
 
 import assert from 'assert';
-import type { IVimHost, VimEdit, VimMatch, VimPos, VimRange, VimSearchQuery, VimSubstitution } from '../../common/vimEngine.js';
+import type { IVimHost, VimEdit, VimIndentOptions, VimMatch, VimPos, VimRange, VimSearchQuery, VimSubstitution } from '../../common/vimEngine.js';
 import { VimEngine, VimSharedState } from '../../common/vimEngine.js';
 import { vimFindHost } from './vimFindHost.js';
 import { VimCmdlineController, VimStringLine } from '../../common/vimCmdline.js';
-import { completeExName, parseExLine, substituteExArgs, validateUserExCommands } from '../../common/vimEx.js';
+import { BUILTIN_EX_REGISTRY, ExRegistry, parseExCommands, substituteExArgs, validateExCommandSpec } from '../../common/vimEx.js';
 import type { VimKeybinding } from '../../common/vimKeymap.js';
 import { DEFAULT_KEYBINDINGS, INSERT_ESCAPE_DISMISSES, JIS_KEYS, VIM_WEIGHTS, VIM_WHEN, evaluateWhen, jisKeys, keyForChar } from '../../common/vimKeymap.js';
 import type { VimKeyEvent, VimNavFocus } from '../../common/vimKeys.js';
@@ -28,6 +28,10 @@ class TestHost implements IVimHost {
 	comment: string | undefined = '//';
 	formatter = false;
 	highlighted: VimSearchQuery | undefined;
+	/** The editor's find state (FindReplaceState) as the engine last set it, and each time it did. */
+	findState: VimSearchQuery | undefined;
+	findStateWrites: { query: VimSearchQuery; isNew: boolean }[] = [];
+	findWidgetClosed = 0;
 	/** What 'inccommand' shows (computed at once: the test host does not debounce). */
 	preview: readonly VimSubstitution[] | undefined;
 	incsearch: VimRange | undefined;
@@ -109,8 +113,12 @@ class TestHost implements IVimHost {
 		const s = this.redoStack.pop();
 		if (s) { this.undoStack.push({ lines: this.lines.slice(), cursor: this.cursor }); this.lines = s.lines; this.cursor = s.cursor; }
 	}
-	indentUnit() { return '\t'; }
-	tabSize() { return 4; }
+	indent: VimIndentOptions = { tabSize: 4, indentSize: 'tabSize', insertSpaces: false };
+	indentUnit() { return this.indent.insertSpaces ? ' '.repeat(this.indent.indentSize === 'tabSize' ? this.indent.tabSize : this.indent.indentSize) : '\t'; }
+	tabSize() { return this.indent.tabSize; }
+	indentOptions() { return this.indent; }
+	setIndentOptions(o: Partial<VimIndentOptions>) { this.indent = { ...this.indent, ...o }; }
+	defaultIndentOptions(): VimIndentOptions { return { tabSize: 4, indentSize: 'tabSize', insertSpaces: false }; }
 	visibleLines() { return { top: this.top, bottom: Math.min(this.lines.length - 1, this.top + this.visible - 1) }; }
 	scrollToLine(line: number, at: 'top' | 'center' | 'bottom', moveCursor?: () => void) {
 		moveCursor?.();
@@ -125,6 +133,8 @@ class TestHost implements IVimHost {
 	getClipboard() { return this.clipboard; }
 	prefetchClipboard() { }
 	highlightSearch(r: VimSearchQuery | undefined) { this.highlighted = r; }
+	syncFindState(query: VimSearchQuery, isNew: boolean) { this.findState = query; this.findStateWrites.push({ query, isNew }); }
+	closeFindWidgets() { this.findWidgetClosed++; }
 	previewSubstitute(compute: (() => readonly VimSubstitution[] | undefined) | undefined) { this.preview = compute?.(); }
 	private readonly find = vimFindHost(() => this.lines);
 	findMatches(q: VimSearchQuery, within: VimRange, limit: number) { return this.find.findMatches(q, within, limit); }
@@ -134,8 +144,20 @@ class TestHost implements IVimHost {
 	lineComment() { return this.comment; }
 	hasRangeFormatter() { return this.formatter; }
 	fileName() { return 'test.txt'; }
-	executeCommand(command: string, args: unknown) {
+	/** What the workbench's commands answer (a file's lines, a filter's output ...): a value, or a rejection when it throws. */
+	answer: ((command: string, args: unknown) => unknown) | undefined;
+	executeCommand(command: string, args: unknown): Promise<unknown> {
 		this.commands.push({ command, args, selection: this.selection });
+		if (this.answer) {
+			try {
+				const a = this.answer(command, args);
+				if (a !== undefined) {
+					return Promise.resolve(a);
+				}
+			} catch (err) {
+				return Promise.reject(err);
+			}
+		}
 		if (command === 'editor.action.commentLine' && this.selection) {
 			// what VS Code's toggle does, simply
 			const s = this.selection.start.line;
@@ -1228,38 +1250,91 @@ suite('DevHub Vim: one Esc leaves insert mode, whatever editor widget shows', ()
 
 suite('DevHub Vim ex commands', () => {
 
-	test('parsing', () => {
-		assert.deepStrictEqual(parseExLine('w'), { range: undefined, name: 'w', bang: false, args: '' });
-		assert.deepStrictEqual(parseExLine(':q!'), { range: undefined, name: 'q', bang: true, args: '' });
-		assert.deepStrictEqual(parseExLine('\'<,\'>Sort! u  x'), { range: ['\'<', '\'>'], name: 'Sort', bang: true, args: 'u  x' });
-		assert.deepStrictEqual(parseExLine('%Fmt'), { range: ['1', '$'], name: 'Fmt', bang: false, args: '' });
-		assert.deepStrictEqual(parseExLine('12'), { range: ['12', '12'], name: '', bang: false, args: '' });
-		assert.deepStrictEqual(parseExLine('.,.+2Grep foo'), { range: ['.', '.+2'], name: 'Grep', bang: false, args: 'foo' });
+	/** What the parser read of each command of a line. */
+	const parse = (line: string, registry = BUILTIN_EX_REGISTRY) => parseExCommands(line, registry).map(p => ({
+		range: p.range, ...(p.semicolon ? { semicolon: true } : {}), name: p.name, ...(p.command !== undefined ? { command: p.command } : {}), bang: p.bang, args: p.args.trim(), ...(p.error ? { error: p.error } : {}),
+	}));
+
+	test('one parser: range, name, !, the argument as the command takes it, and the next command after |', () => {
+		const reg = new ExRegistry({ Sort: { command: 'x', bang: true, range: 'range', nargs: '*' }, Fmt: 'y' });
+		assert.deepStrictEqual(parse('w'), [{ range: undefined, name: 'w', command: 'write', bang: false, args: '' }]);
+		assert.deepStrictEqual(parse(':q!'), [{ range: undefined, name: 'q', command: 'quit', bang: true, args: '' }]);
+		assert.deepStrictEqual(parse('\'<,\'>Sort! u  x', reg), [{ range: ['\'<', '\'>'], name: 'Sort', command: 'Sort', bang: true, args: 'u  x' }]);
+		assert.deepStrictEqual(parse('12'), [{ range: ['12', '12'], name: '', bang: false, args: '' }]);
+		assert.deepStrictEqual(parse('2;+3d'), [{ range: ['2', '+3'], semicolon: true, name: 'd', command: 'delete', bang: false, args: '' }]);
+		// `:d3`: a built-in's name is letters; a user's may have digits
+		assert.deepStrictEqual(parse('d3'), [{ range: undefined, name: 'd', command: 'delete', bang: false, args: '3' }]);
+		assert.deepStrictEqual(parse('ka'), [{ range: undefined, name: 'k', command: 'mark', bang: false, args: 'a' }]);
+		// | between commands; `\|` is a | in the argument
+		assert.deepStrictEqual(parse('s/a\\|b/c/ | noh'), [
+			{ range: undefined, name: 's', command: 'substitute', bang: false, args: '/a|b/c/' },
+			{ range: undefined, name: 'noh', command: 'nohlsearch', bang: false, args: '' },
+		]);
+		assert.deepStrictEqual(parse('3 | Fmt', reg).map(p => p.name), ['', 'Fmt']);
+		// :g and :normal take | as their argument
+		assert.deepStrictEqual(parse('g/x/s/a/b/ | d').map(p => [p.command, p.args]), [['global', '/x/s/a/b/ | d']]);
+		assert.deepStrictEqual(parse('norm! A|x').map(p => [p.command, p.bang, p.args]), [['normal', true, 'A|x']]);
+		// what a command does not take is Vim's error
+		assert.strictEqual(parse('noh!')[0].error, 'E477: No ! allowed');
+		assert.strictEqual(parse('3noh')[0].error, 'E481: No range allowed');
+		assert.strictEqual(parse('noh x')[0].error, 'E488: Trailing characters: x');
+		assert.strictEqual(parse('Fmt x', reg)[0].error, 'E488: Trailing characters: x');
+		assert.strictEqual(parse('frobnicate')[0].error, 'E492: Not an editor command: frobnicate');
 	});
 
-	test('user names must start with an uppercase letter; a built-in name may be overridden', () => {
-		const t = validateUserExCommands({ Sort: 'editor.action.sortLinesAscending', lower: 'x.y', w: { command: 'my.save' }, Bad: 42 });
-		// `w` overrides :write (any abbreviation names the same command)
-		assert.deepStrictEqual([...t.table.keys()], ['Sort', 'write']);
-		assert.deepStrictEqual([...t.errors.keys()], ['lower', 'Bad']);
+	test('names: Vim\'s abbreviations for the built-ins, a unique prefix for the user\'s', () => {
+		const reg = new ExRegistry({ Sort: 'a', Split: 'b', Format: 'c', Fmt: 'd' });
+		const name = (typed: string) => { const r = reg.lookup(typed); return 'error' in r ? r.error : r.name; };
+		assert.strictEqual(name('So'), 'Sort');
+		assert.strictEqual(name('Sp'), 'Split');
+		assert.strictEqual(name('S'), 'E464: Ambiguous use of user-defined command: S');
+		assert.strictEqual(name('Fo'), 'Format');
+		// a full name wins over the longer names it is a prefix of
+		assert.strictEqual(name('Fmt'), 'Fmt');
+		assert.strictEqual(name('X'), 'E492: Not an editor command: X');
+		assert.strictEqual(name('sp'), 'split');
+		assert.strictEqual(name('spl'), 'split');
+		assert.strictEqual(name('s'), 'substitute');
+	});
+
+	test('a spec is checked: names, keys, values; the old forms say what they became', () => {
+		const reg = new ExRegistry({
+			Sort: 'editor.action.sortLinesAscending', lower: 'x.y', w: { command: 'my.save' }, Bad: 42, Old: ['a', 'b'],
+			Older: { run: 'a', bang: 'b' }, Typo: { command: 'a', narg: '*' }, Both: { command: 'a', commands: ['b'] },
+			Count: { command: 'a', range: 'count', defaultRange: '%' }, Fine: { commands: ['a', { command: 'b', args: '${args}', ifBang: true }], nargs: '?', bang: true },
+		});
+		assert.deepStrictEqual([...reg.errors.keys()].sort(), ['Bad', 'Both', 'Count', 'Old', 'Older', 'Typo', 'lower']);
+		assert.ok(reg.errors.get('lower')!.startsWith('E183'));
+		assert.ok(reg.errors.get('Old')!.includes('"commands"'));
+		assert.ok(reg.errors.get('Older')!.includes('ifBang'));
+		assert.ok(reg.errors.get('Typo')!.includes('"narg"'));
+		assert.strictEqual(validateExCommandSpec({ command: 'a', complete: 'command:my.list' }) !== undefined && typeof validateExCommandSpec({ command: 'a', complete: 'command:my.list' }), 'object');
+		assert.strictEqual(typeof validateExCommandSpec({ command: 'a', complete: 'files' }), 'string');
+		// a broken entry says why when it is used
 		const shared = new VimSharedState();
-		shared.setUserExCommands({ Sort: 'editor.action.sortLinesAscending', lower: 'x.y', w: { command: 'my.save' } });
-		let v = new Vim('|a', [], shared).keys(':Sort<CR>');
-		assert.deepStrictEqual(v.host.commands.map(c => c.command), ['editor.action.sortLinesAscending']);
-		v = new Vim('|a', [], shared).keys(':lower<CR>');
-		assert.deepStrictEqual(v.host.commands, []);
-		assert.ok(v.vim.status().includes('uppercase'), v.vim.status());
-		v = new Vim('|a', [], shared).keys(':w<CR>');
-		assert.deepStrictEqual(v.host.commands.map(c => c.command), ['my.save']);
+		shared.setUserExCommands({ lower: 'x.y', Old: ['a'] });
+		for (const line of ['lower', 'Old']) {
+			const v = new Vim('|a', [], shared).keys(`:${line}<CR>`);
+			assert.deepStrictEqual(v.host.commands, []);
+			assert.ok(v.vim.status().includes(line === 'lower' ? 'E183' : 'commands'), v.vim.status());
+		}
+		// an override takes any name the built-in answers to
+		const w = new VimSharedState();
+		w.setUserExCommands({ w: { command: 'my.save' } });
+		assert.deepStrictEqual(new Vim('|a', [], w).keys(':write<CR>').host.commands.map(c => c.command), ['my.save']);
 	});
 
-	test('args, range and bang reach the command', async () => {
+	test('args, range, bang, count and register reach the command', async () => {
 		const shared = new VimSharedState();
 		shared.setUserExCommands({
-			Grep: { command: 'workbench.action.findInFiles', args: { query: '${args}', words: '${argList}', isRegex: '${bang}', range: '${range}', label: 'L${line1}-${line2}${bang}' } },
-			Two: [{ command: 'first' }, { command: 'second', args: ['${args}'] }],
-			Del: { run: { command: 'del', args: { force: false } }, bang: { command: 'del', args: { force: true } } },
+			Grep: { command: 'workbench.action.findInFiles', args: { query: '${args}', words: '${argList}', isRegex: '${bang}', range: '${range}', label: 'L${line1}-${line2}${bang}' }, range: 'range', bang: true },
+			Two: { commands: [{ command: 'first' }, { command: 'second', args: ['${args}'] }] },
+			Del: { commands: [{ command: 'del', args: { force: false }, ifBang: false }, { command: 'del', args: { force: true }, ifBang: true }], bang: true },
 			Line: { command: 'devhubVim.motion', args: { motion: 'fileEnd' } },
+			All: { command: 'all', args: ['${line1}', '${line2}', '${range}'], range: 'range', defaultRange: '%' },
+			Times: { command: 'times', args: '${count}', range: 'count', defaultRange: 1 },
+			Reg: { command: 'reg', args: ['${register}', '${args}'], register: true, nargs: '*' },
+			One: { command: 'one', args: '${argList}', nargs: '1' },
 		});
 		let v = new Vim('|a\nb\nc\nd\ne', [], shared).keys(':3,4Grep! foo bar<CR>');
 		assert.deepStrictEqual(v.host.commands[0].args, { query: 'foo bar', words: ['foo', 'bar'], isRegex: true, range: { start: 3, end: 4 }, label: 'L3-4!' });
@@ -1274,10 +1349,29 @@ suite('DevHub Vim ex commands', () => {
 		assert.deepStrictEqual(v.host.commands.map(c => [c.command, c.args]), [['first', undefined], ['second', ['y']]]);
 		v = new Vim('|a', [], shared).keys(':Del<CR>');
 		v.keys(':Del!<CR>');
+		await flush();
 		assert.deepStrictEqual(v.host.commands.map(c => c.args), [{ force: false }, { force: true }]);
-		// an engine command in the table runs in the engine
+		// an engine command in a spec runs in the engine
 		v = new Vim('|a\nb\nc', [], shared).keys(':Line<CR>');
 		assert.strictEqual(v.state(), 'a\nb\n|c');
+		// defaultRange: the whole file without a typed range (and no ${range})
+		v = new Vim('a\n|b\nc', [], shared).keys(':All<CR>:2All<CR>');
+		await flush();
+		assert.deepStrictEqual(v.host.commands.map(c => c.args), [[1, 3, null], [2, 2, { start: 2, end: 2 }]]);
+		// a count before the name or as the first argument, its default without one
+		v = new Vim('|a', [], shared).keys(':Times<CR>:3Times<CR>:Times 7<CR>');
+		await flush();
+		assert.deepStrictEqual(v.host.commands.map(c => c.args), [1, 3, 7]);
+		// a register name first; nargs 1 keeps the blanks
+		v = new Vim('|a', [], shared).keys(':Reg x a b<CR>:Reg 1 2<CR>:One a  b<CR>');
+		await flush();
+		assert.deepStrictEqual(v.host.commands.map(c => c.args), [['x', 'a b'], ['', '1 2'], ['a  b']]);
+		// E471 without the argument nargs 1 needs; E481 for a range a command does not take
+		v = new Vim('|a', [], shared).keys(':One<CR>');
+		assert.ok(v.vim.status().includes('E471'), v.vim.status());
+		v = new Vim('|a', [], shared).keys(':2Two<CR>');
+		assert.ok(v.vim.status().includes('E481'), v.vim.status());
+		assert.deepStrictEqual(v.host.commands, []);
 	});
 
 	test(':e :sp :vs :new :vne :tabe :tabnew pass their file to devhubVim.edit / devhubVim.open, and an override can too', async () => {
@@ -1295,10 +1389,13 @@ suite('DevHub Vim ex commands', () => {
 		assert.deepStrictEqual(await run('vne'), [['workbench.action.splitEditorLeft'], ['devhubVim.open', { file: '', replace: true, untitled: true }]]);
 		assert.deepStrictEqual(await run('tabe ~/notes.md'), [['devhubVim.open', { file: '~/notes.md', untitled: true }]]);
 		assert.deepStrictEqual(await run('tabnew'), [['devhubVim.open', { file: '', untitled: true }]]);
-		// 'splitbelow' as an override (the user's settings): the split of their choice, the file passed on with ${args}
+		// 'splitbelow' as an override (the user's settings): the split of their choice, the file passed on with ${args};
+		// the built-in's nargs and completion are kept
 		const shared = new VimSharedState();
-		shared.setUserExCommands({ split: ['workbench.action.splitEditorDown', { command: 'devhubVim.open', args: { file: '${args}', replace: true } }] });
+		shared.setUserExCommands({ split: { commands: ['workbench.action.splitEditorDown', { command: 'devhubVim.open', args: { file: '${args}', replace: true } }] } });
 		assert.deepStrictEqual(await run('sp x', shared), [['workbench.action.splitEditorDown'], ['devhubVim.open', { file: 'x', replace: true }]]);
+		const split = shared.registry.lookup('sp');
+		assert.ok(!('error' in split) && split.spec.complete === 'file' && split.spec.nargs === '?');
 		// what the command answers with (E37 ...) is the message
 		const e = new Vim('|a');
 		e.host.executeCommand = async () => { throw new Error('E37: No write since last change (add ! to override)'); };
@@ -1309,7 +1406,7 @@ suite('DevHub Vim ex commands', () => {
 
 	test(':\'<,\'> from visual mode passes the selected lines', () => {
 		const shared = new VimSharedState();
-		shared.setUserExCommands({ Sort: { command: 'editor.action.sortLinesAscending', args: { range: '${range}' } } });
+		shared.setUserExCommands({ Sort: { command: 'editor.action.sortLinesAscending', args: { range: '${range}' }, range: 'range' } });
 		const v = new Vim('x\n|c\nb\na\ny', [], shared).keys('Vjj:');
 		assert.strictEqual(v.promptText(), '\'<,\'>');
 		v.keys('Sort<CR>');
@@ -1319,12 +1416,11 @@ suite('DevHub Vim ex commands', () => {
 	});
 
 	test('substitution leaves other strings and unknown placeholders alone', () => {
-		const inv = { args: 'a b', bang: false, range: undefined, cursorLine: 7 };
-		assert.deepStrictEqual(substituteExArgs({ n: 1, s: 'x', u: '${nope}', l: ['${line1}', '${bang}x'] }, inv), { n: 1, s: 'x', u: '${nope}', l: [7, 'x'] });
+		const inv = { args: 'a b', argList: ['a', 'b'], bang: false, range: undefined, line1: 7, line2: 7, count: undefined, register: '' };
+		assert.deepStrictEqual(substituteExArgs({ n: 1, s: 'x', u: '${nope}', l: ['${line1}', '${bang}x', '${count}'] }, inv), { n: 1, s: 'x', u: '${nope}', l: [7, 'x', null] });
 	});
 
 	test('Tab completes ex command names in the prompt', () => {
-		assert.deepStrictEqual(completeExName('w', ['w', 'wa', 'wq', 'x', 'Write']), ['w', 'wa', 'wq']);
 		const shared = new VimSharedState();
 		shared.setUserExCommands({ Sort: 'a', Split: 'b' });
 		// without the workbench's completion menu (fed keys, here) Tab puts the matches in the line one after another
@@ -1342,6 +1438,440 @@ suite('DevHub Vim ex commands', () => {
 		}
 		r.press('<Tab>');
 		assert.strictEqual(r.promptText(), '\'<,\'>Sort');
+	});
+
+	/** A host whose `slow.*` commands finish when the test says, and edit the buffer then. */
+	function slowHost(v: Vim): { finish: () => Promise<void>; log: string[] } {
+		const pending: (() => void)[] = [];
+		const log: string[] = [];
+		const run = v.host.executeCommand.bind(v.host);
+		v.host.executeCommand = (command: string, args: unknown) => {
+			if (!command.startsWith('slow.')) {
+				log.push(command);
+				return run(command, args);
+			}
+			log.push(`${command} start`);
+			return new Promise(resolve => pending.push(() => {
+				log.push(`${command} end`);
+				v.host.lines[0] += command.slice(5);
+				resolve(undefined);
+			}));
+		};
+		return {
+			log,
+			finish: async () => {
+				while (pending.length) {
+					pending.shift()!();
+					await flush();
+				}
+			},
+		};
+	}
+
+	test('what comes after a VS Code command waits for it: the next command after |, each line of :g, the rest of a macro, :normal\'s keys', async () => {
+		const shared = new VimSharedState();
+		shared.setUserExCommands({ Slow: 'slow.S', Mark: 'mark' });
+		// `|`: the second command after the first has finished, and none after one that failed
+		let v = new Vim('|x\ny', [], shared);
+		let h = slowHost(v);
+		v.keys(':Slow | %s/y/Y/ | Mark<CR>');
+		assert.deepStrictEqual(h.log, ['slow.S start']);
+		assert.strictEqual(v.state(), '|x\ny');
+		await h.finish();
+		assert.deepStrictEqual(h.log, ['slow.S start', 'slow.S end', 'mark']);
+		assert.strictEqual(v.host.lines.join('\n'), 'xS\nY');
+		v = new Vim('|x', [], shared);
+		h = slowHost(v);
+		v.keys(':s/nope/a/ | Mark<CR>');
+		await flush();
+		assert.deepStrictEqual(h.log, []);
+		assert.ok(v.vim.status().includes('E486'), v.vim.status());
+		// :g: each line's command after the one before has finished
+		v = new Vim('|a1\nb\na2', [], shared);
+		h = slowHost(v);
+		v.keys(':g/a/Slow<CR>');
+		assert.deepStrictEqual(h.log, ['slow.S start']);
+		await h.finish();
+		assert.deepStrictEqual(h.log, ['slow.S start', 'slow.S end', 'slow.S start', 'slow.S end']);
+		assert.strictEqual(v.host.lines[0], 'a1SS');
+		// a macro: the steps after an ex line wait for its command
+		v = new Vim('|ab\ncd', [], shared);
+		h = slowHost(v);
+		v.keys('qq:Slow<CR>jxq');
+		await h.finish();
+		v.keys('gg@q');
+		assert.strictEqual(v.host.lines.join('\n'), 'abS\nd');
+		await h.finish();
+		assert.strictEqual(v.host.lines.join('\n'), 'abSS\n');
+		// :normal: the keys after one bound to a VS Code command wait for it (`gcc` is VS Code's toggle comment)
+		v = new Vim('|a\nb', [], shared);
+		v.host.executeCommand = (() => {
+			const run = v.host.executeCommand.bind(v.host);
+			return (command: string, args: unknown) => new Promise<unknown>(resolve => setTimeout(() => resolve(run(command, args)), 5));
+		})();
+		v.keys(':normal gccjx<CR>');
+		assert.strictEqual(v.host.lines.join('\n'), 'a\nb');
+		await new Promise(resolve => setTimeout(resolve, 30));
+		assert.strictEqual(v.host.lines.join('\n'), '// a\n');
+	});
+
+	test('one ex line is one undo step: every command of it, every line of :g, :normal\'s keys', () => {
+		let v = new Vim('|a b\nc');
+		v.keys(':s/a/A/ | s/b/B/ | 2d<CR>');
+		assert.strictEqual(v.host.lines.join('\n'), 'A B');
+		v.keys('u');
+		assert.strictEqual(v.host.lines.join('\n'), 'a b\nc');
+		v = new Vim('|a\nb\nc');
+		v.keys(':%normal Ax<CR>');
+		assert.strictEqual(v.host.lines.join('\n'), 'ax\nbx\ncx');
+		v.keys('u');
+		assert.strictEqual(v.host.lines.join('\n'), 'a\nb\nc');
+		v = new Vim('|a\nb\na');
+		v.keys(':g/a/s/$/!/ | normal Ay<CR>');
+		assert.strictEqual(v.host.lines.join('\n'), 'a!y\nb\na!y');
+		v.keys('u');
+		assert.strictEqual(v.host.lines.join('\n'), 'a\nb\na');
+	});
+
+	test(':set ts= sw= et set the buffer\'s indentation (the host\'s model options); >> follows', () => {
+		const v = new Vim('|a');
+		v.keys(':set ts=2 sw=3 et<CR>');
+		assert.deepStrictEqual(v.host.indent, { tabSize: 2, indentSize: 3, insertSpaces: true });
+		v.keys('>>');
+		assert.strictEqual(v.host.lines[0], '   a');
+		v.keys(':set sw=0 noet<CR>');
+		assert.deepStrictEqual(v.host.indent, { tabSize: 2, indentSize: 'tabSize', insertSpaces: false });
+		v.keys(':set sw? ts et?<CR>');
+		assert.ok(v.vim.status().includes('shiftwidth=0  tabstop=2  noexpandtab'), v.vim.status());
+		v.keys(':set et=1<CR>');
+		assert.ok(v.vim.status().includes('E474'), v.vim.status());
+		v.keys(':set ts=x<CR>');
+		assert.ok(v.vim.status().includes('E521'), v.vim.status());
+		v.keys(':set ts& et!<CR>');
+		assert.deepStrictEqual(v.host.indent, { tabSize: 4, indentSize: 'tabSize', insertSpaces: true });
+		// completion lists them with the buffer's values
+		const opts = v.vim.cmdlineSources().options().filter(o => ['tabstop', 'shiftwidth', 'expandtab'].includes(o.name)).map(o => [o.name, o.detail]);
+		assert.deepStrictEqual(opts, [['expandtab', 'on'], ['shiftwidth', '=0'], ['tabstop', '=4']]);
+	});
+
+	test(':set fenc= ff= bomb are VS Code\'s file encoding and line ends: Vim\'s names become its ids, checked here (E474), done by _devhubVim.fileOptions', async () => {
+		const run = async (line: string, answer?: (args: unknown) => unknown) => {
+			const v = new Vim('|a');
+			v.host.answer = (command, args) => command === '_devhubVim.fileOptions' ? (answer ? answer(args) : []) : undefined;
+			v.keys(`:${line}<CR>`);
+			await flush();
+			return { v, options: v.host.commands.filter(c => c.command === '_devhubVim.fileOptions').map(c => (c.args as { options: unknown[] }).options) };
+		};
+		assert.deepStrictEqual((await run('set fenc=cp932')).options, [[{ option: 'fileencoding', value: 'shiftjis' }]]);
+		assert.deepStrictEqual((await run('set fileencoding=UTF-8')).options, [[{ option: 'fileencoding', value: 'utf8' }]]);
+		assert.deepStrictEqual((await run('setlocal fenc=euc-jp ff=dos')).options, [[{ option: 'fileencoding', value: 'eucjp' }, { option: 'fileformat', value: 'dos' }]]);
+		assert.deepStrictEqual((await run('set fileformat=unix')).options, [[{ option: 'fileformat', value: 'unix' }]]);
+		assert.deepStrictEqual((await run('set bomb nobomb invbomb bomb!')).options, [[{ option: 'bomb', value: true }, { option: 'bomb', value: false }, { option: 'bomb', value: 'toggle' }, { option: 'bomb', value: 'toggle' }]]);
+		// shown: what the workbench answers, after the engine's own options
+		const shown = await run('set tw? fenc? ff?', () => ['fileencoding=shiftjis', 'fileformat=dos']);
+		assert.deepStrictEqual(shown.options, [[{ option: 'fileencoding' }, { option: 'fileformat' }]]);
+		assert.ok(shown.v.vim.status().endsWith('textwidth=0  fileencoding=shiftjis  fileformat=dos'), shown.v.vim.status());
+		assert.deepStrictEqual((await run('set fenc')).options, [[{ option: 'fileencoding' }]]);
+		// an option of the engine and these on one line
+		const mixed = await run('set ic fenc=latin1 ts=2');
+		assert.deepStrictEqual(mixed.options, [[{ option: 'fileencoding', value: 'iso88591' }]]);
+		assert.strictEqual(mixed.v.host.indent.tabSize, 2);
+		// what the workbench throws is the message
+		const failed = await run('set bomb', () => { throw new Error('E474: Invalid argument: bomb (only for UTF-8)'); });
+		assert.ok(failed.v.vim.status().includes('E474: Invalid argument: bomb'), failed.v.vim.status());
+	});
+
+	test(':set fenc= ff= errors: an encoding VS Code does not have, ff=mac, other forms are E474 and nothing is done', async () => {
+		for (const [line, error] of [
+			['set fenc=klingon', 'E474: Invalid argument: fenc=klingon'],
+			['set fenc=', 'E474: Invalid argument: fenc='],
+			['set fenc=utf-32', 'E474: Invalid argument: fenc=utf-32'],
+			['set ff=mac', 'E474: Invalid argument: ff=mac (VS Code has no CR line endings)'],
+			['set ff=win', 'E474: Invalid argument: ff=win'],
+			['set ff=', 'E474: Invalid argument: ff='],
+			['set nofenc', 'E474: Invalid argument: nofenc'],
+			['set invff', 'E474: Invalid argument: invff'],
+			['set fenc!', 'E474: Invalid argument: fenc!'],
+			['set fenc&', 'E474: Invalid argument: fenc&'],
+			['set fenc+=sjis', 'E474: Invalid argument: fenc+=sjis'],
+			['set bomb=1', 'E474: Invalid argument: bomb=1'],
+			['set ic fenc=klingon ts=2', 'E474: Invalid argument: fenc=klingon'],
+		] as const) {
+			const v = new Vim('|a').keys(`:${line}<CR>`);
+			await flush();
+			assert.ok(v.vim.status().endsWith(error), `${line}: ${v.vim.status()}`);
+			assert.deepStrictEqual(v.host.commands.filter(c => c.command === '_devhubVim.fileOptions'), [], line);
+		}
+		// the ones before the bad one are done, as for any option
+		const v = new Vim('|a').keys(':set ts=3 fenc=klingon<CR>');
+		assert.strictEqual(v.host.indent.tabSize, 3);
+	});
+
+	test(':set fenc ff bomb are completed by name', () => {
+		const v = new Vim('|a');
+		const options = v.vim.cmdlineSources().options();
+		assert.ok(['bomb', 'fileencoding', 'fileformat'].every(n => options.some(o => o.name === n)));
+		assert.strictEqual(options.find(o => o.name === 'fileencoding')?.alias, 'fenc');
+		assert.strictEqual(options.find(o => o.name === 'fileformat')?.alias, 'ff');
+	});
+
+	test(':w ++enc= ++ff= :sav ++enc= :r ++enc= take the words off the file and pass them on; a bad one is E474 and nothing runs', async () => {
+		const run = async (text: string, line: string) => {
+			const v = new Vim(text);
+			v.host.answer = command => command.startsWith('_devhubVim.') ? '"f" 1L, 2B written' : undefined;
+			v.keys(`:${line}<CR>`);
+			await flush();
+			return { v, commands: v.host.commands.map(c => c.args === undefined ? [c.command] : [c.command, c.args]) };
+		};
+		// no file: not VS Code's plain Save, which has no encoding
+		assert.deepStrictEqual((await run('|a', 'w ++enc=sjis')).commands, [['_devhubVim.writeFile', { file: '', lines: ['a'], append: false, force: false, whole: true, enc: 'shiftjis' }]]);
+		assert.deepStrictEqual((await run('|a', 'w ++ff=dos')).commands, [['_devhubVim.writeFile', { file: '', lines: ['a'], append: false, force: false, whole: true, ff: 'dos' }]]);
+		assert.deepStrictEqual((await run('|a', 'w ++enc=euc-jp ++ff=unix out.txt')).commands, [['_devhubVim.writeFile', { file: 'out.txt', lines: ['a'], append: false, force: false, whole: true, enc: 'eucjp', ff: 'unix' }]]);
+		assert.deepStrictEqual((await run('|a', 'w! ++enc=latin1 >> log.txt')).commands, [['_devhubVim.writeFile', { file: 'log.txt', lines: ['a'], append: true, force: true, whole: true, enc: 'iso88591' }]]);
+		const partial = await run('|a\nb', '1w ++enc=sjis');
+		assert.deepStrictEqual(partial.commands, []);
+		assert.ok(partial.v.vim.status().includes('E140'), partial.v.vim.status());
+		assert.deepStrictEqual((await run('|a', 'sav ++enc=cp932 b.txt')).commands, [['_devhubVim.saveAs', { file: 'b.txt', enc: 'shiftjis', force: false }]]);
+		assert.deepStrictEqual((await run('|a', 'r ++enc=gbk in.txt')).commands, [['_devhubVim.readFile', { file: 'in.txt', enc: 'gbk' }]]);
+		for (const line of ['w ++enc=klingon x', 'sav ++ff=mac x', 'r ++bin x']) {
+			const bad = await run('|a', line);
+			assert.deepStrictEqual(bad.commands, [], line);
+			assert.ok(bad.v.vim.status().includes('E474'), bad.v.vim.status());
+		}
+		// the rest of the line does not run after the error
+		const chained = await run('|a', 'w ++enc=klingon | s/a/b/');
+		assert.strictEqual(chained.v.state(), '|a');
+	});
+
+	test(':w [file], :w >> file, :[range]w! file, :sav file go to the workbench\'s file commands; E140 for a part without !', async () => {
+		const run = async (text: string, line: string) => {
+			const v = new Vim(text);
+			v.host.answer = command => command.startsWith('_devhubVim.') ? '"f" 1L, 2B written' : undefined;
+			v.keys(`:${line}<CR>`);
+			await flush();
+			return { v, commands: v.host.commands.map(c => c.args === undefined ? [c.command] : [c.command, c.args]) };
+		};
+		assert.deepStrictEqual((await run('|a\nb', 'w')).commands, [['workbench.action.files.save']]);
+		assert.deepStrictEqual((await run('|a\nb', '%w')).commands, [['workbench.action.files.save']]);
+		const copy = await run('|a\nb', 'w copy.txt');
+		assert.deepStrictEqual(copy.commands, [['_devhubVim.writeFile', { file: 'copy.txt', lines: ['a', 'b'], append: false, force: false, whole: true }]]);
+		assert.ok(copy.v.vim.status().includes('written'), copy.v.vim.status());
+		assert.deepStrictEqual((await run('a\n|b\nc', '2,3w! part.txt')).commands, [['_devhubVim.writeFile', { file: 'part.txt', lines: ['b', 'c'], append: false, force: true, whole: false }]]);
+		assert.deepStrictEqual((await run('|a', 'w >> log.txt')).commands, [['_devhubVim.writeFile', { file: 'log.txt', lines: ['a'], append: true, force: false, whole: true }]]);
+		assert.deepStrictEqual((await run('|a', 'w>>')).commands, [['_devhubVim.writeFile', { file: '', lines: ['a'], append: true, force: false, whole: true }]]);
+		const partial = await run('|a\nb', '1w');
+		assert.deepStrictEqual(partial.commands, []);
+		assert.ok(partial.v.vim.status().includes('E140'), partial.v.vim.status());
+		assert.deepStrictEqual((await run('|a', 'sav! b.txt')).commands, [['_devhubVim.saveAs', { file: 'b.txt', force: true }]]);
+		const none = await run('|a', 'sav');
+		assert.ok(none.v.vim.status().includes('E471'), none.v.vim.status());
+		// what the command throws is the message, and the rest of the line does not run
+		const v = new Vim('|a');
+		v.host.answer = command => { if (command === '_devhubVim.writeFile') { throw new Error('E13: File exists (add ! to override)'); } return undefined; };
+		v.keys(':w x | noh | s/a/b/<CR>');
+		await flush();
+		assert.ok(v.vim.status().includes('E13'), v.vim.status());
+		assert.strictEqual(v.state(), '|a');
+	});
+
+	test(':r file puts its lines below the line (:0r above the first), as one undo step, the cursor on the first', async () => {
+		const v = new Vim('a\n|b\nc');
+		v.host.answer = (command, args) => {
+			if (command !== '_devhubVim.readFile') {
+				return undefined;
+			}
+			if ((args as { file: string }).file !== 'x') {
+				throw new Error('E484: Can\'t open file nope');
+			}
+			return ['  x1', 'x2'];
+		};
+		v.keys(':r x<CR>');
+		await flush();
+		assert.strictEqual(v.state(), 'a\nb\n  |x1\nx2\nc');
+		v.keys(':0r x<CR>');
+		await flush();
+		assert.strictEqual(v.state(), '  |x1\nx2\na\nb\n  x1\nx2\nc');
+		v.keys('u');
+		assert.strictEqual(v.host.lines.join('\n'), 'a\nb\n  x1\nx2\nc');
+		v.keys(':$r nope<CR>');
+		await flush();
+		assert.ok(v.vim.status().includes('E484'), v.vim.status());
+		// the line it goes below is followed while the file is read
+		const w = new Vim('|a\nb');
+		let release: (lines: string[]) => void = () => { };
+		w.host.answer = command => command === '_devhubVim.readFile' ? new Promise<string[]>(r => release = r) : undefined;
+		w.keys(':2r x<CR>');
+		w.keys('ggOz<Esc>');
+		release(['new']);
+		await flush();
+		assert.strictEqual(w.host.lines.join('\n'), 'z\na\nb\nnew');
+	});
+
+	test(':!cmd runs in a terminal; ! is the previous command, \! a !, :!! runs it again', async () => {
+		const v = new Vim('|a');
+		v.keys(':!make test<CR>');
+		v.keys(':!! -j2<CR>');
+		v.keys(':!echo \\! %<CR>');
+		await flush();
+		assert.deepStrictEqual(v.host.commands.map(c => [c.command, c.args]), [
+			['_devhubVim.shell', { cmd: 'make test' }],
+			['_devhubVim.shell', { cmd: 'make test -j2' }],
+			['_devhubVim.shell', { cmd: 'echo ! %' }],
+		]);
+		const fresh = new Vim('|a', [], new VimSharedState()).keys(':!!<CR>');
+		assert.ok(fresh.vim.status().includes('E34'), fresh.vim.status());
+		const empty = new Vim('|a').keys(':!<CR>');
+		assert.ok(empty.vim.status().includes('E471'), empty.vim.status());
+		// | is part of the command
+		const bar = new Vim('|a').keys(':!ls | wc -l<CR>');
+		assert.deepStrictEqual(bar.host.commands.map(c => c.args), [{ cmd: 'ls | wc -l' }]);
+	});
+
+	test(':{range}!cmd filters the lines: stdout in their place (also on failure), stderr and the exit code in the status bar, one undo step', async () => {
+		const filter = (answer: (cmd: string, input: string) => unknown) => {
+			const v = new Vim('x\n|c\nb\na\ny');
+			v.host.answer = (command, args) => command === '_devhubVim.filter' ? answer((args as { cmd: string }).cmd, (args as { input: string }).input) : undefined;
+			return v;
+		};
+		let v = filter((_cmd, input) => ({ stdout: input.split('\n').filter(l => l).sort().join('\n') + '\n', stderr: '', code: 0, cancelled: false }));
+		v.keys(':.,+2!sort<CR>');
+		await flush();
+		assert.strictEqual(v.state(), 'x\n|a\nb\nc\ny');
+		assert.deepStrictEqual(v.host.commands[0].args, { cmd: 'sort', input: 'c\nb\na\n' });
+		assert.ok(v.vim.status().includes('3 lines filtered'), v.vim.status());
+		v.keys('u');
+		assert.strictEqual(v.host.lines.join('\n'), 'x\nc\nb\na\ny');
+		// a failing command: its output replaces the lines all the same, as Vim's
+		v = filter(() => ({ stdout: 'partial\n', stderr: 'sort: bad option\nmore\n', code: 2, cancelled: false }));
+		v.keys(':2,3!sort -Z<CR>');
+		await flush();
+		assert.strictEqual(v.host.lines.join('\n'), 'x\npartial\na\ny');
+		assert.ok(v.vim.status().includes('shell returned 2: sort: bad option'), v.vim.status());
+		// no output: the lines go
+		v = filter(() => ({ stdout: '', stderr: '', code: 0, cancelled: false }));
+		v.keys(':2,3!true<CR>');
+		await flush();
+		assert.strictEqual(v.host.lines.join('\n'), 'x\na\ny');
+		// cancelled (Cancel, CTRL-C): nothing changes
+		v = filter(() => ({ stdout: 'x\n', stderr: '', code: null, cancelled: true }));
+		v.keys(':%!slow<CR>');
+		await flush();
+		assert.strictEqual(v.host.lines.join('\n'), 'x\nc\nb\na\ny');
+		assert.ok(v.vim.status().includes('Interrupted'), v.vim.status());
+		// the lines are followed while the command runs
+		v = new Vim('|a\nb');
+		let release: (r: unknown) => void = () => { };
+		v.host.answer = command => command === '_devhubVim.filter' ? new Promise(r => release = r) : undefined;
+		v.keys(':2!tr a-z A-Z<CR>');
+		v.keys('ggOz<Esc>');
+		release({ stdout: 'B\n', stderr: '', code: 0, cancelled: false });
+		await flush();
+		assert.strictEqual(v.host.lines.join('\n'), 'z\na\nB');
+	});
+
+	test(':r !cmd puts its output below the line; :w !cmd gives the lines to a command in a terminal', async () => {
+		const v = new Vim('a\n|b');
+		v.host.answer = command => command === '_devhubVim.filter' ? { stdout: 'one\ntwo\n', stderr: 'warn\n', code: 0, cancelled: false } : undefined;
+		v.keys(':r !date<CR>');
+		await flush();
+		assert.strictEqual(v.state(), 'a\nb\n|one\ntwo');
+		assert.deepStrictEqual(v.host.commands[0].args, { cmd: 'date', input: '' });
+		assert.ok(v.vim.status().includes('warn'), v.vim.status());
+		v.keys(':0r!echo top<CR>');
+		await flush();
+		assert.deepStrictEqual(v.host.commands[1].args, { cmd: 'echo top', input: '' });
+		const w = new Vim('a\n|b\nc');
+		w.keys(':w !wc -l<CR>:2,3w !cat | grep x<CR>');
+		await flush();
+		assert.deepStrictEqual(w.host.commands.map(c => [c.command, c.args]), [
+			['_devhubVim.shell', { cmd: 'wc -l', input: ['a', 'b', 'c'] }],
+			['_devhubVim.shell', { cmd: 'cat | grep x', input: ['b', 'c'] }],
+		]);
+	});
+
+	test(':js runs code, :js = shows the value; registers go there and come back', async () => {
+		const v = new Vim('|abc');
+		v.keys('yiw');
+		let seen: Record<string, unknown> | undefined;
+		v.host.answer = (command, args) => {
+			if (command !== '_devhubVim.js') {
+				return undefined;
+			}
+			seen = args as Record<string, unknown>;
+			return seen.kind === 'eval' ? { value: '42', registers: {} } : { registers: { a: { text: 'from js', type: 'line' }, B: { text: 'x', type: 'char' } } };
+		};
+		v.keys(':js await vscode.commands.executeCommand("x") | not a bar<CR>');
+		await flush();
+		assert.deepStrictEqual({ ...seen, registers: undefined }, { kind: 'exec', code: 'await vscode.commands.executeCommand("x") | not a bar', mode: 'normal', registers: undefined });
+		assert.deepStrictEqual((seen!.registers as Record<string, unknown>)['"'], { text: 'abc', type: 'char' });
+		assert.deepStrictEqual(v.shared.registers.get('a'), { text: 'from js', type: 'line' });
+		assert.deepStrictEqual(v.shared.registers.get('b'), { text: 'x', type: 'char' });
+		v.keys(':js =6 * 7<CR>');
+		await flush();
+		assert.deepStrictEqual({ kind: seen!.kind, code: seen!.code }, { kind: 'eval', code: '6 * 7' });
+		assert.ok(v.vim.status().includes('42'), v.vim.status());
+		// an error is the message; no range for :js
+		v.host.answer = command => command === '_devhubVim.js' ? { registers: {}, error: 'E5108: Error executing JS: boom' } : undefined;
+		v.keys(':js throw 1<CR>');
+		await flush();
+		assert.ok(v.vim.status().includes('E5108'), v.vim.status());
+		v.keys(':2js 1<CR>');
+		assert.ok(v.vim.status().includes('E481'), v.vim.status());
+		// untrusted: the workbench says so
+		v.host.answer = command => { if (command === '_devhubVim.js') { throw new Error('E12: Command not allowed in an untrusted workspace (Workspace Trust): :js, :jsdo'); } return undefined; };
+		v.keys(':js 1<CR>');
+		await flush();
+		assert.ok(v.vim.status().includes('E12'), v.vim.status());
+	});
+
+	test(':[range]jsdo gives each line and its number; the strings returned replace them, as one undo step', async () => {
+		const v = new Vim('a\n|b\nc\nd');
+		let seen: Record<string, unknown> | undefined;
+		v.host.answer = (command, args) => {
+			if (command !== '_devhubVim.js') {
+				return undefined;
+			}
+			seen = args as Record<string, unknown>;
+			const lines = seen.lines as string[];
+			const first = seen.firstLine as number;
+			// what devhub-vim-js does for `return linenr % 2 ? line + linenr : undefined`
+			return { lines: lines.map((l, i) => (first + i) % 2 ? l + (first + i) : null), registers: {} };
+		};
+		v.keys(':2,4jsdo return linenr % 2 ? line + linenr : undefined<CR>');
+		await flush();
+		assert.deepStrictEqual({ kind: seen!.kind, lines: seen!.lines, firstLine: seen!.firstLine, code: seen!.code }, { kind: 'do', lines: ['b', 'c', 'd'], firstLine: 2, code: 'return linenr % 2 ? line + linenr : undefined' });
+		assert.strictEqual(v.host.lines.join('\n'), 'a\nb\nc3\nd');
+		v.keys(':jsdo return line.toUpperCase()<CR>');
+		await flush();
+		assert.deepStrictEqual(seen!.lines, ['a', 'b', 'c3', 'd']);
+		assert.strictEqual(v.host.lines.join('\n'), 'a1\nb\nc33\nd');
+		// each :jsdo is one undo step
+		v.keys('u');
+		assert.strictEqual(v.host.lines.join('\n'), 'a\nb\nc3\nd');
+		v.keys('u');
+		assert.strictEqual(v.host.lines.join('\n'), 'a\nb\nc\nd');
+		// an error: the lines before it are changed (Neovim's :luado), the message says which line
+		v.host.answer = command => command === '_devhubVim.js' ? { lines: ['A'], registers: {}, error: 'E5108: Error executing JS: the function returned a number, not a string, undefined or null (line 2)' } : undefined;
+		v.keys(':%jsdo x<CR>');
+		await flush();
+		assert.strictEqual(v.host.lines.join('\n'), 'A\nb\nc\nd');
+		assert.ok(v.vim.status().includes('(line 2)'), v.vim.status());
+		// the lines changed meanwhile: nothing is put
+		let release: (r: unknown) => void = () => { };
+		v.host.answer = command => command === '_devhubVim.js' ? new Promise(r => release = r) : undefined;
+		v.keys(':2jsdo return "X"<CR>');
+		v.keys('2Gx');
+		release({ lines: ['X'], registers: {} });
+		await flush();
+		assert.strictEqual(v.host.lines.join('\n'), 'A\n\nc\nd');
+		assert.ok(v.vim.status().includes('changed'), v.vim.status());
+	});
+
+	test('@: repeats the line typed, not the commands :g ran', () => {
+		const v = new Vim('|a\nb\na');
+		v.keys(':g/a/s/$/!/<CR>');
+		v.keys('@:');
+		assert.strictEqual(v.host.lines.join('\n'), 'a!!\nb\na!!');
 	});
 });
 
@@ -2089,6 +2619,105 @@ suite('Neovim search', () => {
 		assert.strictEqual(v.host.highlighted, undefined);
 		const w = new Vim('|a b').keys(':set nohls<CR>/b<CR>');
 		assert.strictEqual(w.host.highlighted, undefined);
+	});
+
+	test('a Vim search is VS Code\'s find state: regex on, Match Case from ignorecase / smartcase, Whole Word for * and #', () => {
+		const q = (pattern: string, matchCase: boolean, wholeWord = false) => ({ pattern, matchCase, wholeWord });
+		const v = new Vim('|foo Foo foo.bar');
+		v.keys('/foo<CR>');
+		assert.deepStrictEqual(v.host.findStateWrites, [{ query: q('foo', true), isNew: true }]);
+		v.keys(':set ic scs<CR>/foo<CR>');
+		assert.deepStrictEqual(v.host.findState, q('foo', false));
+		v.keys('/Foo<CR>');
+		assert.deepStrictEqual(v.host.findState, q('Foo', true));
+		v.keys('?o\\.b<CR>');
+		assert.deepStrictEqual(v.host.findState, q('o\\.b', false));
+		// * and #: Whole Word, the case 'ignorecase' alone gives (no 'smartcase')
+		v.keys('0*');
+		assert.deepStrictEqual(v.host.findState, q('foo', false, true));
+		v.keys('#');
+		assert.deepStrictEqual(v.host.findState, q('Foo', false, true), '# on the Foo * went to');
+		v.keys('g*');
+		assert.deepStrictEqual(v.host.findState, q('foo', false));
+		// :s and :g set the last search pattern, so the find state follows them too
+		v.keys(':s/Fo/Fo/<CR>');
+		assert.deepStrictEqual(v.host.findState, q('Fo', true));
+		v.keys(':g/bar/m0<CR>');
+		assert.deepStrictEqual(v.host.findState, q('bar', false));
+		assert.ok(v.host.findStateWrites.every(w => w.isNew));
+		// n, N and gn search for it again: the state only catches up (not a new search: no history, no find clipboard)
+		v.host.findStateWrites = [];
+		v.keys('nNgn<Esc>');
+		assert.deepStrictEqual(v.host.findStateWrites.map(w => w.isNew), [false, false, false]);
+	});
+
+	test('a search made in the find widget is the last search: n forward, N backward, with the widget\'s Match Case and Whole Word', () => {
+		const v = new Vim('a A |x a A a');
+		v.keys('?x<CR>');
+		v.vim.adoptFindSearch({ pattern: 'a', matchCase: true, wholeWord: false });
+		assert.deepStrictEqual(v.host.highlighted, { pattern: 'a', matchCase: true, wholeWord: false });
+		// the widget's search is forward whatever the last Vim search was
+		v.keys('n');
+		assert.strictEqual(v.state(), 'a A x |a A a');
+		v.keys('n');
+		assert.strictEqual(v.state(), 'a A x a A |a');
+		v.keys('N');
+		assert.strictEqual(v.state(), 'a A x |a A a');
+		// the widget's Match Case wins over 'ignorecase' until the next Vim search
+		v.keys(':set ic<CR>n');
+		assert.strictEqual(v.state(), 'a A x a A |a');
+		assert.deepStrictEqual(v.host.findState, { pattern: 'a', matchCase: true, wholeWord: false });
+		v.keys('//<CR>');
+		assert.strictEqual(v.state(), '|a A x a A a', '`//` keeps the widget\'s Match Case');
+		v.keys('/a<CR>');
+		assert.strictEqual(v.state(), 'a |A x a A a', 'a Vim search: \'ignorecase\' again');
+		// Whole Word
+		const w = new Vim('|ab a ab a');
+		w.vim.adoptFindSearch({ pattern: 'a', matchCase: false, wholeWord: true });
+		w.keys('n');
+		assert.strictEqual(w.state(), 'ab |a ab a');
+		assert.deepStrictEqual(w.keys(':reg /<CR>').host.findState, { pattern: 'a', matchCase: false, wholeWord: true });
+		// the widget's text cleared: no highlight, the last search stays
+		w.vim.adoptFindSearch(undefined);
+		assert.strictEqual(w.host.highlighted, undefined);
+		assert.strictEqual(w.host.findWidgetClosed, 0, 'the widget the user is typing in stays open');
+		w.keys('<Esc>n');
+		assert.strictEqual(w.state(), 'ab a ab |a');
+	});
+
+	test(':noh and CTRL-L clear the highlight and close the find widget; the last search stays for n', () => {
+		const v = new Vim('|a b a b');
+		v.keys('/b<CR>');
+		v.keys(':noh<CR>');
+		assert.strictEqual(v.host.highlighted, undefined);
+		assert.strictEqual(v.host.findWidgetClosed, 1);
+		v.keys('n');
+		assert.ok(v.host.highlighted);
+		v.keys('<C-l>');
+		assert.strictEqual(v.host.highlighted, undefined);
+		assert.strictEqual(v.host.findWidgetClosed, 2);
+		// :set nohls only stops drawing: the widget is the user's
+		v.keys('n:set nohls<CR>');
+		assert.strictEqual(v.host.highlighted, undefined);
+		assert.strictEqual(v.host.findWidgetClosed, 2);
+	});
+
+	test('the last search is global: another editor\'s find state catches up with it at n; one made in its widget is everyone\'s', () => {
+		const shared = new VimSharedState();
+		const a = new Vim('|x foo x foo', [], shared);
+		const b = new Vim('|foo bar bar', [], shared);
+		a.keys('/foo<CR>');
+		assert.strictEqual(b.host.findState, undefined, 'the other editor\'s find state is left as it is');
+		b.keys('n');
+		assert.strictEqual(b.state(), '|foo bar bar');
+		assert.deepStrictEqual(b.host.findStateWrites, [{ query: { pattern: 'foo', matchCase: true, wholeWord: false }, isNew: false }]);
+		b.vim.adoptFindSearch({ pattern: 'bar', matchCase: true, wholeWord: false });
+		a.keys('gg0n');
+		assert.strictEqual(a.state(), '|x foo x foo', 'no bar in a: E486');
+		assert.ok(a.vim.status().includes('E486: Pattern not found: bar'), a.vim.status());
+		assert.deepStrictEqual(a.host.findState, { pattern: 'bar', matchCase: true, wholeWord: false });
+		b.keys('n');
+		assert.strictEqual(b.state(), 'foo |bar bar');
 	});
 
 	test('gn: cgn then . changes the next match', () => {

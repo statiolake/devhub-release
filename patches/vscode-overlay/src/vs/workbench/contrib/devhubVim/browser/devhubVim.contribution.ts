@@ -60,13 +60,25 @@
 //   closes it, by `update` like everything else. Its keys are keybindings on
 //   `devhubVim.cmdlineFocus` (common/vimCmdline.ts); it is not a Vim editor
 //   (`vimDrives`).
-// * `:` commands (../common/vimEx.ts): Vim's editing commands (:s :g :d :m :t
-//   :normal :sort ...) run in the engine; the others are a table of VS Code
-//   commands plus `devhub.vim.exCommands`, whose entries run any commands with
-//   args (`${args}`, `${range}`, `${bang}`, ... placeholders).
+// * `:` commands (../common/vimEx.ts): one registry of ExSpecs and one
+//   parser. Vim's editing commands (:s :g :d :m :t :normal :sort ...) run in
+//   the engine; the other built-ins run VS Code commands; `devhub.vim.exCommands`
+//   adds the user's (uppercase names, unique prefixes) or overrides a
+//   built-in, declaratively: the steps with `${args}` `${range}` `${bang}` ...
+//   placeholders and what the command takes (nargs, range, bang, register,
+//   complete, bar), validated by the JSON schema registered here. It is read
+//   from the user's (local and remote) settings only (`exCommandsSetting`):
+//   a workspace cannot define commands.
+// * The last search is VS Code's find state. A search made in Vim (`/` `?`
+//   `*` `#` `gd` `:s` `:g`) becomes the editor's FindReplaceState
+//   (CommonFindController's: searchString, isRegex on, matchCase, wholeWord)
+//   without opening the widget, so F3 / Cmd+G and the widget search for it;
+//   a search made in the widget becomes Vim's last search, which `n` / `N`
+//   follow (VimEditor.findStateChanged). The last search is global, as
+//   Vim's; an editor's find state catches up with it when `n` runs there.
 // * 'hlsearch' and 'incsearch' are editor decorations drawn here (the find
-//   widget's colours), for the pattern the engine translated to a JavaScript
-//   regular expression.
+//   widget's colours). While an editor's find widget is open its FindModel
+//   draws the matches of the same search, and 'hlsearch' steps aside there.
 // * Modal "to the bone": outside insert mode an editor is switched to modal
 //   text input in the editor core (editor/browser/controller/editContext/
 //   modalTextInput.ts): typed text, IME composition and drop from any
@@ -144,7 +156,7 @@ import { IClipboardService } from '../../../../platform/clipboard/common/clipboa
 import { CommandsRegistry, ICommandService } from '../../../../platform/commands/common/commands.js';
 import { IConfigurationService } from '../../../../platform/configuration/common/configuration.js';
 import { TextEditorSelectionSource } from '../../../../platform/editor/common/editor.js';
-import { Extensions as ConfigurationExtensions, IConfigurationRegistry } from '../../../../platform/configuration/common/configurationRegistry.js';
+import { ConfigurationScope, Extensions as ConfigurationExtensions, IConfigurationRegistry } from '../../../../platform/configuration/common/configurationRegistry.js';
 import { ContextKeyExpr, ContextKeyExpression, IContextKey, IContextKeyService, RawContextKey } from '../../../../platform/contextkey/common/contextkey.js';
 import { IKeybindingService } from '../../../../platform/keybinding/common/keybinding.js';
 import { IInstantiationService } from '../../../../platform/instantiation/common/instantiation.js';
@@ -156,35 +168,102 @@ import { overviewRulerFindMatchForeground } from '../../../../platform/theme/com
 import { themeColorFromId } from '../../../../platform/theme/common/themeService.js';
 import { IWorkbenchContribution, WorkbenchPhase, registerWorkbenchContribution2 } from '../../../common/contributions.js';
 import { IStatusbarEntryAccessor, IStatusbarService, StatusbarAlignment } from '../../../services/statusbar/browser/statusbar.js';
-import { DEFAULT_VIM_OPTIONS, IVimHost, VIM_ENGINE_COMMANDS, VimContext, VimEdit, VimEngine, VimMatch, VimPos, VimRange, VimSearchQuery, VimSharedState, VimSubstitution } from '../common/vimEngine.js';
+import { DEFAULT_VIM_OPTIONS, IVimHost, VIM_ENGINE_COMMANDS, VimContext, VimEdit, VimEngine, VimIndentOptions, VimMatch, VimPos, VimRange, VimSearchQuery, VimSharedState, VimSubstitution } from '../common/vimEngine.js';
 import { parseReplaceString } from '../../../../editor/contrib/find/browser/replacePattern.js';
+import { CommonFindController } from '../../../../editor/contrib/find/browser/findController.js';
+import { FindReplaceState, FindReplaceStateChangedEvent } from '../../../../editor/contrib/find/browser/findState.js';
+import { escapeRegExpCharacters } from '../../../../base/common/strings.js';
 import './media/devhubVim.css';
-import { BUILTIN_EX_COMMANDS } from '../common/vimEx.js';
+import { BUILTIN_EX_SPECS, builtinExNameForms } from '../common/vimEx.js';
 import { DEFAULT_KEYBINDINGS, INSERT_ESCAPE_DISMISSES, VIM_WEIGHTS, jisKeys } from '../common/vimKeymap.js';
 import { CMDLINE_KEYBINDINGS } from '../common/vimCmdline.js';
 import { IVimCmdlineOrigin, VIM_CMDLINE_AUTOCOMPLETE_SETTING, VIM_CMDLINE_CLASS, VIM_CMDLINE_FOCUS, VimCmdline } from './vimCmdline.js';
 import { VIM_EDIT_COMMANDS } from './vimEdit.js';
+import { VIM_SHELL_COMMANDS } from './vimShell.js';
+import { VIM_JS_COMMANDS } from './vimJs.js';
 import { VimCursorStyle, VimNavFocus, VimNavPrefix, captureKey, typedChar, vimCursorStyle } from '../common/vimKeys.js';
+
+/** The workbench commands an ex command runs that take the file it ran in (`from`). */
+const FROM_COMMANDS = [...VIM_EDIT_COMMANDS, ...VIM_SHELL_COMMANDS, ...VIM_JS_COMMANDS];
 
 const SETTING = 'devhub.vim.enabled';
 const EX_SETTING = 'devhub.vim.exCommands';
 const OPTIONS_SETTING = 'devhub.vim.options';
 const INCCOMMAND_SETTING = 'devhub.vim.inccommand';
 
+const exArgsDescription = localize('devhubVim.ex.args', "Its arguments (any JSON). Strings may use ${args}, ${argList}, ${bang}, ${range}, ${line1}, ${line2}, ${count} and ${register}: a string that is exactly one becomes the typed value.");
 const exStepSchema: IJSONSchema = {
 	type: 'object',
 	required: ['command'],
+	additionalProperties: false,
 	properties: {
-		command: { type: 'string', description: localize('devhubVim.ex.command', "The command to run.") },
-		args: { description: localize('devhubVim.ex.args', "Its arguments. Strings may use ${args}, ${argList}, ${bang}, ${range}, ${line1} and ${line2}.") },
+		command: { type: 'string', minLength: 1, description: localize('devhubVim.ex.command', "The command to run (any command id, as in keybindings.json).") },
+		args: { description: exArgsDescription },
+		ifBang: { type: 'boolean', description: localize('devhubVim.ex.ifBang', "Run this step only with `!` (true) or only without it (false).") },
 	},
 };
-const exStepsAlternatives: IJSONSchema[] = [
-	{ type: 'string', description: localize('devhubVim.ex.commandId', "A command id, run without arguments.") },
-	exStepSchema,
-	{ type: 'array', items: { anyOf: [{ type: 'string' }, exStepSchema] }, description: localize('devhubVim.ex.sequence', "Commands run in order, each awaited.") },
-];
-const exStepsSchema: IJSONSchema = { anyOf: exStepsAlternatives };
+
+/** The JSON schema of one `devhub.vim.exCommands` entry (common/vimEx.ts ExCommandSpec, validateExCommandSpec). */
+export const EX_COMMAND_SPEC_SCHEMA: IJSONSchema = {
+	type: 'object',
+	additionalProperties: false,
+	oneOf: [{ required: ['command'] }, { required: ['commands'] }],
+	properties: {
+		command: { type: 'string', minLength: 1, description: localize('devhubVim.ex.spec.command', "The command to run (or give `commands`).") },
+		args: { description: exArgsDescription },
+		commands: {
+			type: 'array', minItems: 1,
+			items: { anyOf: [{ type: 'string', minLength: 1 }, exStepSchema] },
+			description: localize('devhubVim.ex.spec.commands', "Several commands, run in order, each awaited: command ids or `{ command, args?, ifBang? }`."),
+		},
+		nargs: {
+			enum: ['none', '0', '1', '?', '*', '+'],
+			enumDescriptions: [
+				localize('devhubVim.ex.nargs.none', "No argument (E488 when one is given). The default unless `args` uses ${args} or ${argList}."),
+				localize('devhubVim.ex.nargs.0', "Same as none (Vim's -nargs=0)."),
+				localize('devhubVim.ex.nargs.1', "Exactly one argument, blanks included (E471 without one)."),
+				localize('devhubVim.ex.nargs.optional', "No argument or one, blanks included."),
+				localize('devhubVim.ex.nargs.any', "Any number, split on blanks. The default when `args` uses ${args} or ${argList}."),
+				localize('devhubVim.ex.nargs.some', "One or more, split on blanks (E471 without one)."),
+			],
+			description: localize('devhubVim.ex.spec.nargs', "How many arguments it takes (Vim's -nargs)."),
+		},
+		range: {
+			enum: ['none', 'line', 'range', 'count'],
+			enumDescriptions: [
+				localize('devhubVim.ex.range.none', "No range (E481 when one is given). The default."),
+				localize('devhubVim.ex.range.line', "One line (`:5Name`, `:'aName`): ${line1} = ${line2}."),
+				localize('devhubVim.ex.range.range', "A range of lines (`:'<,'>Name`, `:%Name`), selected while the commands run: ${range}, ${line1}, ${line2}."),
+				localize('devhubVim.ex.range.count', "A count, before the name or as the first argument (`:3Name`, `:Name 3`): ${count}."),
+			],
+			description: localize('devhubVim.ex.spec.range', "What may come before the name (Vim's -range / -count)."),
+		},
+		defaultRange: {
+			anyOf: [{ enum: ['.', '%'] }, { type: 'integer', minimum: 0 }],
+			description: localize('devhubVim.ex.spec.defaultRange', "Without a typed range: `.` the cursor line (the default), `%` the whole file (range \"range\"), or the count (range \"count\", default 0)."),
+		},
+		bang: { type: 'boolean', description: localize('devhubVim.ex.spec.bang', "It takes `!` (${bang}; E477 otherwise).") },
+		register: { type: 'boolean', description: localize('devhubVim.ex.spec.register', "The first argument may be a register name (${register}), as `:d x`.") },
+		complete: {
+			anyOf: [
+				{ enum: ['file', 'command', 'option', 'buffer'], enumDescriptions: [localize('devhubVim.ex.complete.file', "File names."), localize('devhubVim.ex.complete.command', "Ex command names."), localize('devhubVim.ex.complete.option', "`:set` options."), localize('devhubVim.ex.complete.buffer', "Open editors.")] },
+				{ type: 'string', pattern: '^command:\\S+$', patternErrorMessage: localize('devhubVim.ex.complete.custom', "`command:<id>`: a command that returns the candidates (strings or { label, detail? }) for { typed, line, caret }.") },
+			],
+			description: localize('devhubVim.ex.spec.complete', "What Tab completes in the argument."),
+		},
+		bar: { type: 'boolean', description: localize('devhubVim.ex.spec.bar', "`|` ends the command and starts the next one (the default); false: `|` is part of the argument.") },
+		description: { type: 'string', description: localize('devhubVim.ex.spec.description', "Shown in the `:` prompt's completion.") },
+	},
+	defaultSnippets: [
+		{ label: 'command', body: { command: '$1' } },
+		{ label: 'command with the argument', body: { command: '$1', args: { '$2': '\\${args}' }, nargs: '*' } },
+		{ label: 'commands on a range', body: { commands: ['$1'], range: 'range' } },
+	],
+};
+
+function escapeForPattern(s: string): string {
+	return s.replace(/[.*+?^${}()|[\]\\]/g, '\\$&');
+}
 
 Registry.as<IConfigurationRegistry>(ConfigurationExtensions.Configuration).registerConfiguration({
 	id: 'devhubVim',
@@ -200,11 +279,17 @@ Registry.as<IConfigurationRegistry>(ConfigurationExtensions.Configuration).regis
 		[EX_SETTING]: {
 			type: 'object',
 			default: {},
-			markdownDescription: localize('devhubVim.exCommands', "Your own `:` commands. A name must start with an uppercase letter (as Vim's `:command`), or be a built-in name to override it ({0}). The value is a command id, `{ \"command\": ..., \"args\": ... }`, a list of those (run in order), or `{ \"run\": ..., \"bang\": ... }` where `bang` runs for `:Name!`. In `args`, strings may use `${args}` (the text after the name), `${argList}` (it split on blanks), `${bang}` (true for `!`), `${range}` (`{ start, end }` 1-based lines, null without a range), `${line1}`, `${line2}`. With a range (`:'<,'>Name`, `:%Name`, `:3,7Name`) the lines are selected while the commands run.", Object.keys(BUILTIN_EX_COMMANDS).map(n => `\`${n}\``).join(', ')),
+			// a workspace cannot define commands (vimEx.ts): local and remote user settings only, and they are read so (exCommandsSetting)
+			scope: ConfigurationScope.MACHINE,
+			markdownDescription: localize('devhubVim.exCommands', "Your own `:` commands (user settings only; a workspace's are ignored). A name starts with an uppercase letter (as Vim's `:command`; a unique prefix runs it), or is a built-in name to override it ({0}; an override keeps the attributes it does not set). The value is a command id, or `{ \"command\": ..., \"args\": ... }` / `{ \"commands\": [...] }` (run in order, each awaited; a step with `\"ifBang\": true` runs only for `:Name!`) with what it takes: `nargs`, `range`, `defaultRange`, `bang`, `register`, `complete`, `bar`. In `args`, strings may use `${args}`, `${argList}`, `${bang}`, `${range}` (`{ start, end }` 1-based, null without a typed range), `${line1}`, `${line2}`, `${count}`, `${register}`.", Object.keys(BUILTIN_EX_SPECS).filter(n => /^[a-z]/.test(n)).map(n => `\`${n}\``).join(', ')),
+			propertyNames: {
+				pattern: `^(?:[A-Z][A-Za-z0-9]*|${builtinExNameForms().map(escapeForPattern).join('|')})$`,
+				patternErrorMessage: localize('devhubVim.exCommands.name', "E183: User defined commands must start with an uppercase letter (or be a built-in name, to override it)."),
+			},
 			additionalProperties: {
 				anyOf: [
-					...exStepsAlternatives,
-					{ type: 'object', required: ['run'], properties: { run: exStepsSchema, bang: exStepsSchema, description: { type: 'string' } } },
+					{ type: 'string', minLength: 1, description: localize('devhubVim.ex.commandId', "A command id, run without arguments.") },
+					EX_COMMAND_SPEC_SCHEMA,
 				],
 			},
 		},
@@ -308,6 +393,24 @@ function toVimMatch(m: FindMatch): VimMatch {
 	};
 }
 
+/**
+ * `devhub.vim.exCommands` as the user's settings have it, never a
+ * workspace's: the local user settings, with the remote user settings' entries
+ * on top in a remote window (inspect: userLocalValue / userRemoteValue,
+ * userValue when neither is there). The setting is MACHINE-scoped, so the
+ * configuration service already leaves a workspace's value out; reading it
+ * this way keeps it so whatever the scope (a workspace could otherwise run
+ * any command, :js included, from a `:` line the user types).
+ */
+export function exCommandsSetting(configurationService: Pick<IConfigurationService, 'inspect'>): Record<string, unknown> {
+	const v = configurationService.inspect<Record<string, unknown>>(EX_SETTING);
+	const isRecord = (x: unknown): x is Record<string, unknown> => typeof x === 'object' && x !== null && !Array.isArray(x);
+	if (!isRecord(v.userLocalValue) && !isRecord(v.userRemoteValue)) {
+		return isRecord(v.userValue) ? { ...v.userValue } : {};
+	}
+	return { ...(isRecord(v.userLocalValue) ? v.userLocalValue : {}), ...(isRecord(v.userRemoteValue) ? v.userRemoteValue : {}) };
+}
+
 /** `devhub.vim.inccommand`: 'nosplit' unless turned off. */
 function inccommandOf(value: unknown): string {
 	return value === '' ? '' : 'nosplit';
@@ -340,6 +443,12 @@ class VimEditor extends Disposable implements IVimHost {
 	private revealSuppressed = 0;
 	/** The primary selection last put for a visual mode, with the character its cursor is on. */
 	private visualPrimary: { selection: Selection; cursor: Position } | undefined;
+	/** VS Code's find controller of this editor (its FindReplaceState is the find widget's, F3's and Cmd+G's), once there is one. */
+	private findCtl: CommonFindController | undefined;
+	/** Inside syncFindState: the find state changes because Vim searched, not the widget. */
+	private writingFind = 0;
+	/** Between onWillChangeModel and onDidChangeModel: the find controller puts its stored toggles back, which nobody searched for. */
+	private modelChanging = false;
 
 	constructor(
 		readonly editor: ICodeEditor,
@@ -363,7 +472,10 @@ class VimEditor extends Disposable implements IVimHost {
 		this._register(editor.onKeyDown(e => this.onKeyDown(e)));
 		this._register(editor.onDidFocusEditorText(() => owner.update()));
 		this._register(editor.onDidBlurEditorText(() => owner.update()));
+		this.findController();
+		this._register(editor.onWillChangeModel(() => this.modelChanging = true));
 		this._register(editor.onDidChangeModel(() => {
+			this.modelChanging = false;
 			this.engine.reset();
 			this.modelListener.clear();
 			this.insertStyle = this.readInsertCursorStyle();
@@ -604,7 +716,8 @@ class VimEditor extends Disposable implements IVimHost {
 	private drawHighlight(): void {
 		const model = this.editor.getModel();
 		const r = this.owner.searchHighlight;
-		if (!model || !r) {
+		// the open find widget's FindModel highlights the same matches (findDecorations.ts): not twice
+		if (!model || !r || this.findController()?.getState().isRevealed) {
 			this.hlDecorations.clear();
 			return;
 		}
@@ -622,6 +735,87 @@ class VimEditor extends Disposable implements IVimHost {
 			// the engine checked the pattern; nothing else can be wrong but the model going away
 		}
 		this.hlDecorations.set(decorations);
+	}
+
+	// ---- the find widget's state ----------------------------------------------
+
+	/** This editor's CommonFindController (none in an editor made without contributions), listened to once it is there. */
+	private findController(): CommonFindController | undefined {
+		if (!this.findCtl) {
+			const c = CommonFindController.get(this.editor) ?? undefined;
+			if (c) {
+				this.findCtl = c;
+				this._register(c.getState().onFindReplaceStateChange(e => this.findStateChanged(c.getState(), e)));
+			}
+		}
+		return this.findCtl;
+	}
+
+	/**
+	 * The find state changed. A search made in the widget (typed, seeded by
+	 * Cmd+F / Cmd+E, read from macOS's find clipboard, or a toggle) is Vim's
+	 * last search; one Vim made (syncFindState) or the toggles the controller
+	 * restores with a new model are not. A toggle (Alt+C ...) while the widget
+	 * is closed counts only when this editor's find state is the last search:
+	 * on an older one nobody sees, it searches for nothing new.
+	 */
+	private findStateChanged(state: FindReplaceState, e: FindReplaceStateChangedEvent): void {
+		if (e.isRevealed) {
+			// 'hlsearch' steps aside while the widget draws, and is back when it closes
+			this.scheduleHighlight();
+		}
+		if (this.writingFind || this.modelChanging || !(e.searchString || e.isRegex || e.matchCase || e.wholeWord)) {
+			return;
+		}
+		if (!e.searchString && !state.isRevealed && !this.findStateIsLastSearch(state)) {
+			return;
+		}
+		try {
+			this.engine.adoptFindSearch(state.searchString ? {
+				pattern: state.isRegex ? state.searchString : escapeRegExpCharacters(state.searchString),
+				matchCase: state.matchCase,
+				wholeWord: state.wholeWord,
+			} : undefined);
+		} catch (err) {
+			onUnexpectedError(err);
+		}
+		this.owner.update();
+	}
+
+	private findStateIsLastSearch(state: FindReplaceState): boolean {
+		const q = this.engine.lastSearchQuery();
+		return !!q && (q.pattern === state.searchString || q.pattern === escapeRegExpCharacters(state.searchString));
+	}
+
+	syncFindState(query: VimSearchQuery, isNew: boolean): void {
+		const c = this.findController();
+		if (!c) {
+			return;
+		}
+		const state = c.getState();
+		// the widget's own search for the same thing (its text with the regex toggle off) is left as the user typed it
+		const hadString = (state.isRegex ? state.searchString : escapeRegExpCharacters(state.searchString)) === query.pattern;
+		if (!hadString || state.matchCase !== query.matchCase || state.wholeWord !== query.wholeWord) {
+			this.writingFind++;
+			try {
+				// moveCursor false: an open widget's FindModel searches again where the cursor is, which Vim already moved
+				state.change({ searchString: query.pattern, isRegex: true, matchCase: query.matchCase, wholeWord: query.wholeWord }, false, isNew);
+			} finally {
+				this.writingFind--;
+			}
+		}
+		if (isNew && hadString) {
+			// a new search for the same pattern still is the find clipboard's (the controller writes it when the string changes)
+			c.setGlobalBufferTerm(state.searchString);
+		}
+	}
+
+	/** :nohlsearch: the find widget, whose matches are highlights too, closes (without taking the focus). */
+	closeFindWidget(): void {
+		const state = this.findCtl?.getState();
+		if (state?.isRevealed) {
+			state.change({ isRevealed: false, searchScope: null }, false);
+		}
 	}
 
 	/** VS Code's Match Whole Word: the editor's word separators (null: any match). */
@@ -675,7 +869,7 @@ class VimEditor extends Disposable implements IVimHost {
 	setCursor(p: VimPos, jump?: boolean): void {
 		const position = { lineNumber: p.line + 1, column: p.col + 1 };
 		this.editor.setPosition(position, selectionSource(jump));
-		this.reveal(position);
+		this.reveal(position, jump);
 	}
 
 	/**
@@ -687,9 +881,20 @@ class VimEditor extends Disposable implements IVimHost {
 		return this.editor.getOption(EditorOption.smoothScrolling) ? ScrollType.Smooth : ScrollType.Immediate;
 	}
 
-	/** Bring the caret into view (against where the window is going, so an animation in flight is not fought). */
-	private reveal(position: IPosition): void {
-		if (!this.revealSuppressed) {
+	/**
+	 * Bring the caret into view (against where the window is going, so an
+	 * animation in flight is not fought). A jump is revealed as VS Code's find
+	 * widget reveals a match, in the center if it is outside the viewport: the
+	 * rule the 'incsearch' preview uses, so Enter after `/foo` lands where the
+	 * preview showed without moving the view again.
+	 */
+	private reveal(position: IPosition, jump?: boolean): void {
+		if (this.revealSuppressed) {
+			return;
+		}
+		if (jump) {
+			this.editor.revealRangeInCenterIfOutsideViewport(Range.fromPositions(position), this.scrollType());
+		} else {
 			this.editor.revealPosition(position, this.scrollType());
 		}
 	}
@@ -713,7 +918,7 @@ class VimEditor extends Disposable implements IVimHost {
 		const caret = this.noteVisual(sel);
 		this.visualRanges = this.visualPrimary ? [sel] : [];
 		ModalCursor.redraw(this.editor.getId(), () => this.editor.setSelection(sel, selectionSource(jump)));
-		this.reveal(caret);
+		this.reveal(caret, jump);
 	}
 
 	/**
@@ -738,7 +943,7 @@ class VimEditor extends Disposable implements IVimHost {
 		const caret = this.noteVisual(sels[0]);
 		this.visualRanges = this.visualPrimary ? sels : [];
 		ModalCursor.redraw(this.editor.getId(), () => this.editor.setSelections(sels, selectionSource(jump)));
-		this.reveal(caret);
+		this.reveal(caret, jump);
 	}
 
 	applyEdits(edits: readonly VimEdit[]): void {
@@ -833,6 +1038,23 @@ class VimEditor extends Disposable implements IVimHost {
 
 	tabSize(): number {
 		return this.model.getOptions().tabSize;
+	}
+
+	indentOptions(): VimIndentOptions {
+		const o = this.model.getOptions();
+		return { tabSize: o.tabSize, indentSize: o.originalIndentSize === 'tabSize' ? 'tabSize' : o.indentSize, insertSpaces: o.insertSpaces };
+	}
+
+	setIndentOptions(options: Partial<VimIndentOptions>): void {
+		this.model.updateOptions(options);
+	}
+
+	defaultIndentOptions(): VimIndentOptions {
+		const model = this.model;
+		const editor = this.owner.configurationService.getValue<{ tabSize?: unknown; indentSize?: unknown; insertSpaces?: unknown }>('editor', { resource: model.uri, overrideIdentifier: model.getLanguageId() }) ?? {};
+		const tabSize = typeof editor.tabSize === 'number' && editor.tabSize > 0 ? editor.tabSize : 4;
+		const indentSize = typeof editor.indentSize === 'number' && editor.indentSize > 0 ? editor.indentSize : 'tabSize';
+		return { tabSize, indentSize, insertSpaces: typeof editor.insertSpaces === 'boolean' ? editor.insertSpaces : true };
 	}
 
 	/**
@@ -939,13 +1161,18 @@ class VimEditor extends Disposable implements IVimHost {
 		this.owner.setSearchHighlight(query);
 	}
 
-	showIncSearch(range: VimRange | undefined): void {
+	closeFindWidgets(): void {
+		this.owner.closeFindWidgets();
+	}
+
+	showIncSearch(range: VimRange | undefined, keepView?: boolean): void {
 		if (!range) {
 			this.incDecorations.clear();
-			if (this.incOrigin) {
+			if (this.incOrigin && !keepView) {
+				// back exactly where the view was before the pattern was typed
 				this.editor.setScrollPosition(this.incOrigin, this.scrollType());
-				this.incOrigin = undefined;
 			}
+			this.incOrigin = undefined;
 			return;
 		}
 		if (!this.incOrigin) {
@@ -970,8 +1197,8 @@ class VimEditor extends Disposable implements IVimHost {
 	}
 
 	executeCommand(command: string, args: unknown): Promise<unknown> {
-		if ((VIM_EDIT_COMMANDS as readonly string[]).includes(command) && (args === undefined || (typeof args === 'object' && args !== null && !('from' in args)))) {
-			// `:e {file}` `:sp {file}` ...: `%` and the current directory are this editor's, even after a split moved the focus
+		if ((FROM_COMMANDS as readonly string[]).includes(command) && (args === undefined || (typeof args === 'object' && args !== null && !('from' in args)))) {
+			// `:e {file}` `:sp {file}` `:w {file}` `:!cmd` ...: `%` and the current directory are this editor's, even after a split moved the focus
 			args = { ...(args as object | undefined), from: this.model.uri.toString() };
 		}
 		return this.owner.commandService.executeCommand(command, ...(args === undefined ? [] : [args]));
@@ -1033,7 +1260,7 @@ export class DevhubVim extends Disposable implements IWorkbenchContribution {
 			visual: VIM_VISUAL.bindTo(contextKeyService),
 			insert: VIM_INSERT.bindTo(contextKeyService),
 		};
-		this.shared.setUserExCommands(configurationService.getValue(EX_SETTING));
+		this.shared.setUserExCommands(exCommandsSetting(configurationService));
 		this.shared.setOptions(configurationService.getValue(OPTIONS_SETTING));
 		this.shared.inccommand = inccommandOf(configurationService.getValue(INCCOMMAND_SETTING));
 		this._register(configurationService.onDidChangeConfiguration(e => {
@@ -1041,7 +1268,7 @@ export class DevhubVim extends Disposable implements IWorkbenchContribution {
 				this.setEnabled(!!configurationService.getValue<boolean>(SETTING));
 			}
 			if (e.affectsConfiguration(EX_SETTING)) {
-				this.shared.setUserExCommands(configurationService.getValue(EX_SETTING));
+				this.shared.setUserExCommands(exCommandsSetting(configurationService));
 			}
 			if (e.affectsConfiguration(OPTIONS_SETTING)) {
 				this.shared.setOptions(configurationService.getValue(OPTIONS_SETTING));
@@ -1167,6 +1394,13 @@ export class DevhubVim extends Disposable implements IWorkbenchContribution {
 		this.searchHighlight = query;
 		for (const v of this.editors.values()) {
 			v.scheduleHighlight();
+		}
+	}
+
+	/** :nohlsearch in any editor closes the find widget in every one. */
+	closeFindWidgets(): void {
+		for (const v of this.editors.values()) {
+			v.closeFindWidget();
 		}
 	}
 

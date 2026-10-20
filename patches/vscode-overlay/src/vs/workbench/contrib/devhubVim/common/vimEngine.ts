@@ -40,6 +40,10 @@
 // findNextMatch: TextModel's, with "Use Regular Expression" on, multiline
 // as VS Code's find is), and `:s` replacement strings are the find widget's
 // ($1 $& \n \t \u \U \l \L). Vim's regex dialect is not translated.
+// The last search is VS Code's find state too: a search made here becomes
+// the editor's FindReplaceState (syncFindState: F3 / Cmd+G and the find
+// widget search for it), and one made in the find widget becomes the last
+// search (adoptFindSearch: `n` / `N` follow it).
 //
 // Positions are 0-based { line, col } (UTF-16 columns); `col ===
 // lineText(line).length` is the position of the line break. Edit ranges are
@@ -47,8 +51,8 @@
 
 import type { IVimCmdlineCompletionSources, IVimCmdlineTarget, VimCmdlineKind, VimExCommandInfo, VimOptionInfo } from './vimCmdline.js';
 import { VimCmdlineController, VimStringLine } from './vimCmdline.js';
-import type { ExCommandEntry, ExStep, UserExCommands } from './vimEx.js';
-import { BUILTIN_EX_COMMANDS, ENGINE_EX_COMMANDS, builtinExNameInfo, builtinExNames, canonicalExName, expandExEntry, parseExLine, parseGlobal, parseSubstitute, resolveExAddress, validateUserExCommands } from './vimEx.js';
+import type { ExAddressContext, ExStep, ParsedExCommand } from './vimEx.js';
+import { ExRegistry, exInvocation, expandExSpec, expandShellBang, parseExCommand, parseExCommands, parseExFileOptions, parseGlobal, parseSubstitute, resolveExAddress, resolveExRange, vimEncodingId, vimFileFormat } from './vimEx.js';
 import { DEFAULT_KEYBINDINGS, evaluateWhen, keybindingForVimKey, keysOf } from './vimKeymap.js';
 import { escapeRegExpCharacters } from '../../../../base/common/strings.js';
 import { addToNumber, charClassAt, charWidth, colOfVcol, formatLines, isBlank, isKeywordClass, rot13, toggleCase, vcolOf } from './vimText.js';
@@ -100,7 +104,11 @@ export interface IVimHost {
 	lineCount(): number;
 	lineText(line: number): string;
 	getCursor(): VimPos;
-	/** `jump`: a Vim jump (G, /, %, a mark ...), which VS Code's history records as one (TextEditorSelectionSource.JUMP). */
+	/**
+	 * `jump`: a Vim jump (G, /, n, %, a mark, :s ...), which VS Code's history
+	 * records as one (TextEditorSelectionSource.JUMP) and which is revealed as
+	 * the find widget reveals a match (in the center if outside the viewport).
+	 */
 	setCursor(pos: VimPos, jump?: boolean): void;
 	/** The editor's selection (after a command that changed it). */
 	getSelection(): { anchor: VimPos; active: VimPos };
@@ -123,6 +131,16 @@ export interface IVimHost {
 	redo(): void;
 	indentUnit(): string;
 	tabSize(): number;
+	/**
+	 * The buffer's 'tabstop' 'shiftwidth' 'expandtab': the model's tab size,
+	 * indent size (`'tabSize'` when it follows the tab size, 'shiftwidth' 0)
+	 * and insert spaces, which VS Code's display and indentation follow.
+	 */
+	indentOptions(): VimIndentOptions;
+	/** `:set ts= sw= et`: the model's options (ITextModel.updateOptions). */
+	setIndentOptions(options: Partial<VimIndentOptions>): void;
+	/** `:set ts&`: what the settings say for this file (editor.tabSize, editor.indentSize, editor.insertSpaces). */
+	defaultIndentOptions(): VimIndentOptions;
 	/** The first and last line on screen (0-based). */
 	visibleLines(): { top: number; bottom: number };
 	/**
@@ -149,10 +167,27 @@ export interface IVimHost {
 	findNextMatch(query: VimSearchQuery, from: VimPos, backwards: boolean): VimMatch | undefined;
 	/** The find widget's replace string for a match (`$1` `$&` `\n` `\t` `\u` `\U` `\l` `\L`: parseReplaceString). */
 	replaceString(replacement: string, match: VimMatch): string;
-	/** 'hlsearch': highlight every match of `query` (undefined: none). */
+	/** 'hlsearch': highlight every match of `query` (undefined: none, in every editor, as `:nohlsearch`). */
 	highlightSearch(query: VimSearchQuery | undefined): void;
-	/** 'incsearch': show this match while the pattern is typed (undefined: back to where the view was). */
-	showIncSearch(range: VimRange | undefined): void;
+	/**
+	 * VS Code's find state of this editor (FindReplaceState: what F3 / Cmd+G
+	 * and the find widget search for) becomes `query`, a regular expression,
+	 * without opening the widget. `isNew`: a search just made (`/` `?` `*`
+	 * `#` `gd` `:s` `:g`), which also goes into the find widget's history and
+	 * macOS's find clipboard; otherwise (`n` `N` `gn`, in an editor whose
+	 * find state may be older than the last search) only the state.
+	 */
+	syncFindState(query: VimSearchQuery, isNew: boolean): void;
+	/** `:nohlsearch`: VS Code's find widget closes in every editor (its matches are highlights too). */
+	closeFindWidgets(): void;
+	/**
+	 * 'incsearch': show this match while the pattern is typed, revealed as
+	 * VS Code's find widget reveals one (in the center if outside the
+	 * viewport). Undefined: no match; the view goes back to where it was,
+	 * unless `keepView` (Enter: the search's jump lands where the preview
+	 * showed, with the same reveal rule, so the view does not move again).
+	 */
+	showIncSearch(range: VimRange | undefined, keepView?: boolean): void;
 	/**
 	 * 'inccommand': show what the `:s` being typed would do. The host runs
 	 * `compute` (soon, debounced) and draws what it returns: each match struck
@@ -171,6 +206,27 @@ export interface IVimHost {
 	/** Something finished asynchronously (an ex command): show the new state. */
 	refresh(): void;
 }
+
+export interface VimIndentOptions {
+	readonly tabSize: number;
+	readonly indentSize: number | 'tabSize';
+	readonly insertSpaces: boolean;
+}
+
+/** Vim's buffer options that are the model's indentation options, by name and short name. */
+const BUFFER_OPTIONS: Readonly<Record<string, 'tabstop' | 'shiftwidth' | 'expandtab'>> = {
+	tabstop: 'tabstop', ts: 'tabstop', shiftwidth: 'shiftwidth', sw: 'shiftwidth', expandtab: 'expandtab', et: 'expandtab',
+};
+
+/**
+ * Vim's options of the file, which are VS Code's own state of it rather than the
+ * engine's: 'fileencoding' (the encoding it is saved with), 'fileformat' (its
+ * line endings), 'bomb' (a BOM when saved as UTF-8). `:set` hands them to the
+ * workbench (`_devhubVim.fileOptions`, browser/vimEdit.ts), by name and short name.
+ */
+const FILE_OPTIONS: Readonly<Record<string, 'fileencoding' | 'fileformat' | 'bomb'>> = {
+	fileencoding: 'fileencoding', fenc: 'fileencoding', fileformat: 'fileformat', ff: 'fileformat', bomb: 'bomb',
+};
 
 export type VimRegisterType = 'char' | 'line' | 'block';
 
@@ -281,27 +337,47 @@ export const OPTION_ALIASES: Readonly<Record<string, keyof VimOptions>> = {
 	js: 'joinspaces', top: 'tildeop', gd: 'gdefault', tw: 'textwidth', nf: 'nrformats',
 };
 
+/** The last search pattern (`:help last-pattern`), with how it searches. */
+export interface VimLastSearch {
+	readonly pattern: string;
+	readonly backwards: boolean;
+	readonly offset?: string;
+	readonly wholeWord?: boolean;
+	readonly exactCase?: boolean;
+	readonly matchCase?: boolean;
+}
+
 /** State Vim keeps per window rather than per buffer: registers, macros, last search, last f/t, options, ex commands. */
 export class VimSharedState {
 	readonly registers = new Map<string, VimRegister>();
 	readonly macros = new Map<string, readonly VimStep[]>();
 	lastMacro: string | undefined;
 	lastRecorded: string | undefined;
-	/** `wholeWord` and `exactCase` (no 'smartcase'): what `*` / `#` / `gd` searched for. */
-	lastSearch: { pattern: string; backwards: boolean; offset?: string; wholeWord?: boolean; exactCase?: boolean } | undefined;
+	/**
+	 * The last search, in every editor (each editor's find state follows it
+	 * when it searches: IVimHost.syncFindState). `wholeWord` and `exactCase`
+	 * (no 'smartcase'): what `*` / `#` / `gd` searched for; `matchCase`: the
+	 * find widget's Match Case, for a search made there (VimEngine.adoptFindSearch).
+	 */
+	lastSearch: VimLastSearch | undefined;
+	/** 'hlsearch' shows the last search (until :nohlsearch). */
+	highlighting = false;
 	lastFind: { key: string; char: string } | undefined;
 	lastSubstitute: { pattern: string; replacement: string; flags: string } | undefined;
 	lastInserted = '';
 	lastEx = '';
+	/** The last `:!` command (`!` in the next one, `:!!`). */
+	lastShell: string | undefined;
 	readonly history: { ':': string[]; '/': string[] } = { ':': [], '/': [] };
 	options: VimOptions = { ...DEFAULT_VIM_OPTIONS };
 	/** `devhub.vim.inccommand`: 'nosplit' previews `:s` in the editor as it is typed, '' does not. */
 	inccommand = 'nosplit';
-	private userEx: UserExCommands = validateUserExCommands(undefined);
+	/** Every ex command: Vim's and `devhub.vim.exCommands` (common/vimEx.ts). */
+	registry: ExRegistry = new ExRegistry();
 
-	/** The `devhub.vim.exCommands` setting. */
+	/** The `devhub.vim.exCommands` setting (the user's and machine's values only: the workbench never passes a workspace's). */
 	setUserExCommands(raw: unknown): void {
-		this.userEx = validateUserExCommands(raw);
+		this.registry = new ExRegistry(raw);
 	}
 
 	/** The `devhub.vim.options` setting: Neovim's defaults, then these. */
@@ -317,51 +393,9 @@ export class VimSharedState {
 		}
 	}
 
-	/** The user's entry for `name` (exact or canonical), the canonical built-in name, or why there is neither. */
-	lookupEx(name: string): { readonly entry: ExCommandEntry; readonly name: string } | { readonly builtin: string } | { readonly error: string } {
-		const error = this.userEx.errors.get(name);
-		const exact = this.userEx.table.get(name);
-		if (exact !== undefined) {
-			return { entry: exact, name };
-		}
-		const canonical = canonicalExName(name);
-		if (canonical !== undefined) {
-			const user = this.userEx.table.get(canonical);
-			if (user !== undefined) {
-				return { entry: user, name: canonical };
-			}
-			if (ENGINE_EX_COMMANDS.has(canonical)) {
-				return { builtin: canonical };
-			}
-			if (Object.prototype.hasOwnProperty.call(BUILTIN_EX_COMMANDS, canonical)) {
-				return { entry: BUILTIN_EX_COMMANDS[canonical], name: canonical };
-			}
-		}
-		return { error: error ?? `E492: Not an editor command: ${name}` };
-	}
-
-	exNames(): string[] {
-		return [...builtinExNames(), ...this.userEx.table.keys()];
-	}
-
 	/** Every ex command name with what it runs, for the prompt's completion: Vim's (`:sp[lit]`) and `devhub.vim.exCommands`. */
 	exCommandList(): VimExCommandInfo[] {
-		const out: VimExCommandInfo[] = [];
-		for (const { name, abbrev, alias } of builtinExNameInfo()) {
-			const canonical = alias ?? name;
-			const user = this.userEx.table.get(canonical);
-			const short = abbrev === name ? name : `${abbrev}[${name.slice(abbrev.length)}]`;
-			const what = user !== undefined ? describeExEntry(user) + ' (devhub.vim.exCommands)'
-				: ENGINE_EX_COMMANDS.has(canonical) ? 'Vim'
-					: Object.prototype.hasOwnProperty.call(BUILTIN_EX_COMMANDS, canonical) ? describeExEntry(BUILTIN_EX_COMMANDS[canonical]) : '';
-			out.push({ name, detail: `:${short}${alias ? ` = :${alias}` : ''}${what ? ` - ${what}` : ''}`, user: user !== undefined });
-		}
-		for (const [name, entry] of this.userEx.table) {
-			if (/^[A-Z]/.test(name)) {
-				out.push({ name, detail: describeExEntry(entry), user: true });
-			}
-		}
-		return out;
+		return this.registry.list();
 	}
 
 	/** The options `:set` knows, with their short names and current values. */
@@ -374,15 +408,6 @@ export class VimSharedState {
 			return { name, ...(alias ? { alias } : {}), boolean, detail: boolean ? (value ? 'on' : 'off') : `=${value}` };
 		});
 	}
-}
-
-/** What an ex table entry runs, in a few words: its description, or its command ids. */
-function describeExEntry(entry: ExCommandEntry): string {
-	if (typeof entry === 'object' && entry !== null && !Array.isArray(entry) && 'run' in entry) {
-		return entry.description ?? describeExEntry(entry.run);
-	}
-	const steps = Array.isArray(entry) ? entry : [entry];
-	return steps.map(s => typeof s === 'string' ? s : (s as ExStep).command).join(', ');
 }
 
 /** Each prompt the engines open gets its own number, so the workbench shows each one once. */
@@ -505,6 +530,8 @@ const EXPANDING_COMMANDS = new Set<string>(['devhubVim.run', 'devhubVim.repeat']
 /** 'inccommand' previews at most this many replacements, on the lines on screen and this many around them. */
 const INCCOMMAND_LIMIT = 1000;
 const INCCOMMAND_MARGIN = 50;
+/** Ex commands whose argument is passed as typed (blanks at its end are keys, or part of a shell command). */
+const RAW_ARG_COMMANDS: ReadonlySet<string> = new Set(['normal', 'js', 'jsdo']);
 /** The most iterations a `devhubVim.repeat` runs. */
 const MAX_REPEAT = 1000;
 /** Not recorded into a macro: what they lead to is (the command an awaited char completes, the ex line, the search). */
@@ -617,7 +644,6 @@ export class VimEngine {
 	private readonly marks = new Map<string, VimPos>();
 	/** The next cursor or selection the engine puts is a jump (VS Code's history records it as Go to Definition's). */
 	private jumping = false;
-	private hlActive = false;
 
 	// grammar: what the commands so far have built up
 	private register: string | undefined;
@@ -678,7 +704,7 @@ export class VimEngine {
 
 	/** The candidates the engine knows for the prompt's completion (ex commands, options; no open editors). */
 	cmdlineSources(): IVimCmdlineCompletionSources {
-		return { exCommands: () => this.shared.exCommandList(), options: () => this.shared.optionList(), buffers: () => [] };
+		return { exCommands: () => this.shared.exCommandList(), options: () => [...this.shared.optionList(), ...this.bufferOptionList()], buffers: () => [], registry: () => this.shared.registry };
 	}
 
 	/** The prompt's line changed: 'incsearch' shows where the pattern typed so far matches. */
@@ -700,7 +726,7 @@ export class VimEngine {
 		if (!cl) {
 			return;
 		}
-		this.closeCmdline();
+		this.closeCmdline(true);
 		if (cl.kind === ':') {
 			this.pushHistory(':', text.trim());
 			this.execute('devhubVim.ex', { command: text.trim() });
@@ -1359,6 +1385,14 @@ export class VimEngine {
 		this.jumping = true;
 	}
 
+	/** A jump from `from` to `to` in normal mode (none when it stays). */
+	private jumpTo(to: VimPos, from: VimPos): void {
+		if (cmp(this.clampNormal(to), from) !== 0) {
+			this.jumpFrom(from);
+		}
+		this.setNormalCursor(to);
+	}
+
 	private takeJump(): boolean {
 		const j = this.jumping;
 		this.jumping = false;
@@ -2002,9 +2036,8 @@ export class VimEngine {
 					if (!this.shared.lastEx) {
 						this.invalid('E30: No previous command line');
 					}
-					for (let c = 0; c < n; c++) {
-						this.runEx(this.shared.lastEx);
-					}
+					const line = this.shared.lastEx;
+					this.sequence(Array.from({ length: n }, () => () => this.runEx(line)));
 					this.shared.lastMacro = ':';
 					break;
 				}
@@ -2038,8 +2071,7 @@ export class VimEngine {
 				break;
 			}
 			case 'noHighlight':
-				this.hlActive = false;
-				this.host.highlightSearch(undefined);
+				this.noHighlight();
 				break;
 			case 'swapVisualEnds': case 'swapVisualCorner':
 				this.invalid();
@@ -2391,8 +2423,7 @@ export class VimEngine {
 				return false;
 			}
 			case 'noHighlight':
-				this.hlActive = false;
-				this.host.highlightSearch(undefined);
+				this.noHighlight();
 				return false;
 			case 'ignore':
 				return false;
@@ -2414,19 +2445,24 @@ export class VimEngine {
 		}
 	}
 
-	/** Run `fn` with the cursor on each line from..to (lines added or removed on the way are followed). */
+	/**
+	 * Run `fn` with the cursor on each line from..to (lines added or removed on
+	 * the way are followed), each after what the one before started (sequence);
+	 * one undo step.
+	 */
 	private forLines(from: number, to: number, fn: () => void): void {
 		const startCount = this.host.lineCount();
-		this.changeBatch++;
-		try {
-			for (let l = from; l <= to; l++) {
-				const shift = this.host.lineCount() - startCount;
-				const line = l + shift;
+		const items: (() => boolean | void)[] = [];
+		for (let l = from; l <= to; l++) {
+			items.push(() => {
+				const line = l + this.host.lineCount() - startCount;
 				if (line > this.lastLine() || line < 0) {
-					break;
+					return false;
 				}
 				this.setNormalCursor(pos(line, 0));
 				fn();
+				return true;
+			}, () => {
 				if (this.isInsert()) {
 					this.exitInsert(false);
 				}
@@ -2434,13 +2470,12 @@ export class VimEngine {
 					this.leaveVisual(this.visualHead);
 				}
 				this.resetGrammar();
-			}
-		} finally {
-			this.changeBatch--;
-			this.closeChange();
+			});
 		}
+		this.sequence(items, undefined, true);
 	}
 
+	/** Each step after what the one before started (a VS Code command a key ran, an ex line): see `sequence`. */
 	private playMacro(name: string | undefined, times: number): void {
 		const steps = name ? this.shared.macros.get(name) : undefined;
 		if (!name || (!steps && !this.shared.registers.get(name))) {
@@ -2450,21 +2485,20 @@ export class VimEngine {
 			this.invalid('Macro recursion too deep');
 		}
 		this.shared.lastMacro = name;
-		this.playingMacro++;
-		try {
-			for (let t = 0; t < times; t++) {
-				if (steps) {
-					for (const s of steps) {
-						this.execute(s.command, s.args);
-					}
-				} else {
-					// text in the register (yanked, or written by `:let`): run it as keys
-					this.feedKeys(this.shared.registers.get(name)!.text);
+		const items: (() => void)[] = [];
+		for (let t = 0; t < times; t++) {
+			if (steps) {
+				for (const s of steps) {
+					items.push(() => this.execute(s.command, s.args));
 				}
+			} else {
+				// text in the register (yanked, or written by `:let`): run it as keys
+				const text = this.shared.registers.get(name)!.text;
+				items.push(() => this.feedKeys(text));
 			}
-		} finally {
-			this.playingMacro--;
 		}
+		this.playingMacro++;
+		this.sequence(items, () => this.playingMacro--);
 	}
 
 	// ---- insert mode ----------------------------------------------------------
@@ -3409,7 +3443,7 @@ export class VimEngine {
 
 	/** Steps of run / repeat: engine commands run in the engine, not expanded or recorded again; VS Code commands are awaited in turn. */
 	private runNested(steps: readonly ExStep[], after?: () => void): void {
-		void (async () => {
+		this.wait((async () => {
 			try {
 				for (const s of steps) {
 					let handled: boolean;
@@ -3433,7 +3467,7 @@ export class VimEngine {
 				}
 				this.host.refresh();
 			}
-		})();
+		})());
 	}
 
 	// ---- motions ------------------------------------------------------------
@@ -3622,7 +3656,7 @@ export class VimEngine {
 					return undefined;
 				}
 				const back = name === 'searchPrevious' ? !ls.backwards : ls.backwards;
-				const q = this.lastSearchQuery()!;
+				const q = this.useLastSearch(ls);
 				const r = this.searchMotion(q, back, cur, n);
 				if (r) {
 					this.highlight(q);
@@ -3639,9 +3673,8 @@ export class VimEngine {
 				// VS Code's Match Whole Word, as Vim's \< \> (which also end a word where the script changes)
 				const wholeWord = !name.endsWith('Partial') && isKeywordClass(charClassAt(word.text, 0, false));
 				const pattern = escapeRegExpCharacters(word.text);
-				this.shared.lastSearch = { pattern, backwards, wholeWord, exactCase: true };
 				this.pushHistory('/', literalPattern(word.text, backwards ? '?' : '/'));
-				const q = this.lastSearchQuery()!;
+				const q = this.setLastSearch({ pattern, backwards, wholeWord, exactCase: true });
 				// * starts from the start of the word under the cursor, so the next match is the next occurrence
 				const from = backwards ? pos(cur.line, word.start) : cur;
 				const r = this.searchMotion(q, backwards, from, n);
@@ -3746,8 +3779,7 @@ export class VimEngine {
 					}
 					from = l;
 				}
-				this.shared.lastSearch = { pattern: escapeRegExpCharacters(word.text), backwards: false, wholeWord: true, exactCase: true };
-				const q = this.lastSearchQuery()!;
+				const q = this.setLastSearch({ pattern: escapeRegExpCharacters(word.text), backwards: false, wholeWord: true, exactCase: true });
 				const m = this.host.findMatches(q, { start: pos(from, 0), end: pos(cur.line, this.len(cur.line)) }, 1)[0];
 				if (m) {
 					this.highlight(q);
@@ -3764,20 +3796,66 @@ export class VimEngine {
 		return m ? m.index : -1;
 	}
 
-	/** A typed pattern as VS Code's find runs it ('ignorecase' / 'smartcase' decide the case; an invalid one is an error). */
-	private query(pattern: string, opts: { wholeWord?: boolean; exactCase?: boolean; caseFlag?: 'i' | 'I' } = {}): VimSearchQuery {
+	/**
+	 * A typed pattern as VS Code's find runs it ('ignorecase' / 'smartcase'
+	 * decide the case, unless the `i` / `I` flag or the find widget's Match
+	 * Case does; an invalid one is an error).
+	 */
+	private query(pattern: string, opts: { wholeWord?: boolean; exactCase?: boolean; matchCase?: boolean; caseFlag?: 'i' | 'I' } = {}): VimSearchQuery {
 		const err = regexError(pattern);
 		if (err !== undefined) {
 			this.invalid(`E383: Invalid search string: ${pattern} (${err})`);
 		}
-		const matchCase = opts.caseFlag ? opts.caseFlag === 'I' : opts.exactCase ? !this.options.ignorecase : patternMatchCase(pattern, this.options.ignorecase, this.options.smartcase);
+		const matchCase = opts.caseFlag ? opts.caseFlag === 'I' : opts.matchCase ?? (opts.exactCase ? !this.options.ignorecase : patternMatchCase(pattern, this.options.ignorecase, this.options.smartcase));
 		return { pattern, matchCase, wholeWord: opts.wholeWord === true };
 	}
 
-	/** The last search as a query (with the case options as they are now), or undefined. */
-	private lastSearchQuery(): VimSearchQuery | undefined {
+	/** A last search as a query (with the case options as they are now). */
+	private searchQuery(ls: VimLastSearch): VimSearchQuery {
+		return this.query(ls.pattern, { wholeWord: ls.wholeWord, exactCase: ls.exactCase, matchCase: ls.matchCase });
+	}
+
+	/** The last search as a query, or undefined (none, or not a pattern VS Code's find compiles). */
+	lastSearchQuery(): VimSearchQuery | undefined {
 		const ls = this.shared.lastSearch;
-		return ls && this.query(ls.pattern, { wholeWord: ls.wholeWord, exactCase: ls.exactCase });
+		if (!ls || regexError(ls.pattern) !== undefined) {
+			return undefined;
+		}
+		return this.searchQuery(ls);
+	}
+
+	/** A new last search (`/` `?` `*` `#` `gd` `:s` `:g` `:/pat/`): this editor's find state searches for it too. */
+	private setLastSearch(ls: VimLastSearch): VimSearchQuery {
+		this.shared.lastSearch = ls;
+		const q = this.searchQuery(ls);
+		this.host.syncFindState(q, true);
+		return q;
+	}
+
+	/** The last search, used again (`n` `N` `gn`): this editor's find state catches up with it if another editor made it. */
+	private useLastSearch(ls: VimLastSearch): VimSearchQuery {
+		const q = this.searchQuery(ls);
+		this.host.syncFindState(q, false);
+		return q;
+	}
+
+	/**
+	 * A search made in VS Code's find widget (typed, or its Match Case / Whole
+	 * Word / regex toggled) is the last search: forward, with the widget's
+	 * Match Case rather than 'ignorecase' / 'smartcase'. `pattern` is a
+	 * regular expression (the widget's text escaped when its regex toggle is
+	 * off). Undefined: the widget's text was cleared, which turns the
+	 * highlight off and keeps the last search.
+	 */
+	adoptFindSearch(search: { pattern: string; matchCase: boolean; wholeWord: boolean } | undefined): void {
+		if (!search) {
+			this.noHighlight(false);
+			return;
+		}
+		this.shared.lastSearch = { pattern: search.pattern, backwards: false, wholeWord: search.wholeWord, matchCase: search.matchCase };
+		if (regexError(search.pattern) === undefined) {
+			this.highlight(this.searchQuery(this.shared.lastSearch));
+		}
 	}
 
 	private highlight(q: VimSearchQuery | undefined): void {
@@ -3785,7 +3863,16 @@ export class VimEngine {
 			return;
 		}
 		this.host.highlightSearch(q);
-		this.hlActive = true;
+		this.shared.highlighting = true;
+	}
+
+	/** :nohlsearch, CTRL-L: no highlight in any editor until the next search, and no find widget open (`closeFind`). */
+	private noHighlight(closeFind = true): void {
+		this.shared.highlighting = false;
+		this.host.highlightSearch(undefined);
+		if (closeFind) {
+			this.host.closeFindWidgets();
+		}
 	}
 
 	/**
@@ -4251,7 +4338,7 @@ export class VimEngine {
 					this.message = 'E35: No previous regular expression';
 					return undefined;
 				}
-				const q = this.lastSearchQuery()!;
+				const q = this.useLastSearch(ls);
 				// gn: the match under the cursor, or the next one
 				const found = this.matchAtOrNext(q, cur, ch === 'gN');
 				if (!found) {
@@ -4651,9 +4738,10 @@ export class VimEngine {
 		this.cmdline = { kind, text: '', origin, id: ++cmdlineSequence };
 	}
 
-	private closeCmdline(): void {
+	/** The prompt is gone; `submitted`: its line runs next, so the view the 'incsearch' preview scrolled to stays. */
+	private closeCmdline(submitted = false): void {
 		if (this.cmdline && this.cmdline.kind !== ':') {
-			this.host.showIncSearch(undefined);
+			this.host.showIncSearch(undefined, submitted);
 		} else if (this.cmdline) {
 			this.host.previewSubstitute(undefined);
 		}
@@ -4714,10 +4802,9 @@ export class VimEngine {
 			return;
 		}
 		this.pushHistory('/', text || pattern);
-		// `//` searches for the last pattern as it was (a `*` one by whole word)
-		this.shared.lastSearch = typed ? { pattern, backwards, offset } : { ...this.shared.lastSearch!, backwards, offset };
+		// `//` searches for the last pattern as it was (a `*` one by whole word, one from the find widget with its Match Case)
+		const q = this.setLastSearch(typed ? { pattern, backwards, offset } : { ...this.shared.lastSearch!, backwards, offset });
 		const cur = this.cursor();
-		const q = this.lastSearchQuery()!;
 		const found = this.searchMotion(q, backwards, cur, count ?? this.effectiveCount() ?? 1);
 		if (!found) {
 			if (op) {
@@ -4762,18 +4849,13 @@ export class VimEngine {
 	// ---- ex commands ------------------------------------------------------------
 
 	/**
-	 * `:[range]name[!] [args]` (common/vimEx.ts). Vim's editing commands run
-	 * here, on the buffer; table commands run their VS Code commands. A bare
-	 * range moves to its last line. With a range, a table command runs with the
-	 * lines selected (so a command that works on the selection, such as
-	 * sorting, gets them), then the caret goes back to the range's first line.
+	 * Where the addresses of an ex line point, for resolveExRange: the cursor,
+	 * the marks, the last visual area, and VS Code's find for `/pat/` (which
+	 * becomes the last search only with `remember`: not while 'inccommand'
+	 * previews the line).
 	 */
-	/** An ex line's range as lines (undefined: a mark or match it names is not there); a `/pat/` in it is the last search only with `remember`. */
-	private exRange(p: ReturnType<typeof parseExLine>, cur: VimPos, remember: boolean): { start: number; end: number } | undefined {
-		if (!p.range) {
-			return undefined;
-		}
-		const ctx = {
+	private exAddressContext(cur: VimPos, remember: boolean): ExAddressContext {
+		return {
 			cursorLine: cur.line,
 			lastLine: this.lastLine(),
 			visual: this.lastVisual ? { start: this.getMark('<')!.line, end: this.getMark('>')!.line } : undefined,
@@ -4785,100 +4867,196 @@ export class VimEngine {
 					return undefined;
 				}
 				const ls = pattern ? { pattern: pat, backwards } : { ...last!, backwards };
-				if (remember) {
-					this.shared.lastSearch = ls;
-				}
-				const q = this.query(ls.pattern, { wholeWord: ls.wholeWord, exactCase: ls.exactCase });
+				const q = remember ? this.setLastSearch(ls) : this.searchQuery(ls);
 				const found = this.findMatch(q, backwards ? pos(fromLine, 0) : pos(fromLine, this.len(fromLine)), backwards);
 				return found?.range.start.line;
 			},
 		};
-		const a = resolveExAddress(p.range[0], ctx);
-		const b = p.semicolon && a !== undefined ? resolveExAddress(p.range[1], { ...ctx, cursorLine: a }) : resolveExAddress(p.range[1], ctx);
-		if (a === undefined || b === undefined) {
-			return undefined;
-		}
-		return a <= b ? { start: a, end: b } : { start: b, end: a };
 	}
 
+	/** > 0 while an ex line runs another (:g, :@, a `|`): only the line typed is `@:`'s. */
+	private exDepth = 0;
+
+	/**
+	 * An ex line (common/vimEx.ts parseExCommands): each command in turn, the
+	 * ones after a `|` once the one before has finished (a VS Code command
+	 * included, see `sequence`), and none after one that failed (Vim's
+	 * E... message is shown). The engine's own changes on the line are one undo
+	 * step.
+	 */
 	private runEx(line: string): void {
 		if (!line.trim()) {
 			return;
 		}
-		if (!this.replaying && !this.playingMacro && !/^\s*@:?\s*$/.test(line)) {
+		if (!this.exDepth && !this.replaying && !this.playingMacro && !/^\s*@:?\s*$/.test(line)) {
 			this.shared.lastEx = line;
 		}
-		const parts = splitBar(line);
-		if (parts.length > 1) {
-			for (const p of parts) {
-				this.runEx(p);
+		const cmds = parseExCommands(line, this.shared.registry);
+		const state = { failed: false };
+		this.sequence(cmds.map(p => () => {
+			if (state.failed) {
+				return false;
 			}
-			return;
+			this.exDepth++;
+			try {
+				if (!this.runExCommand(p, state)) {
+					state.failed = true;
+				}
+			} finally {
+				this.exDepth--;
+			}
+			return !state.failed;
+		}), undefined, true);
+	}
+
+	/**
+	 * One command of an ex line. Vim's editing commands run here, on the
+	 * buffer; the others run their steps (VS Code commands, each awaited). A
+	 * bare range moves to its last line. With a typed range a command that
+	 * takes one runs with its lines selected (so a command that works on the
+	 * selection, such as sorting, gets them), then the caret goes back to the
+	 * range's first line. Returns false when it failed (the message says why).
+	 */
+	private runExCommand(p: ParsedExCommand, state: { failed: boolean }): boolean {
+		if (p.error) {
+			this.message = p.error;
+			return false;
 		}
-		const p = parseExLine(line);
 		const cur = this.cursor();
 		let range: { start: number; end: number } | undefined;
 		if (p.range) {
-			range = this.exRange(p, cur, true);
+			range = resolveExRange(p, this.exAddressContext(cur, true));
 			if (!range) {
-				this.message = p.range.some(r => r.startsWith('\'')) ? 'E20: Mark not set' : `E16: Invalid range`;
-				return;
+				this.message = p.range.some(r => r.startsWith('\'')) ? 'E20: Mark not set' : 'E16: Invalid range';
+				return false;
 			}
 		}
-		if (!p.name) {
+		if (!p.spec) {
 			if (range) {
 				// :{n} - with 'nostartofline' the column is kept
 				const target = this.lineTarget(range.end);
 				this.jumpFrom(cur);
 				this.setNormalCursor(target, !this.options.startofline);
-			} else {
-				this.message = `E492: Not an editor command: ${line}`;
 			}
-			return;
+			return true;
 		}
-		let name = p.name;
-		let args = p.args;
-		let found = this.shared.lookupEx(name);
-		if ('error' in found) {
-			// `:d3`, `:ka`: a name with a count or a mark name glued on
-			const glued = /^([a-z]+?)(\d+)$/.exec(name) ?? (/^k([a-zA-Z])$/.test(name) ? ['', 'k', name[1]] : null);
-			if (glued) {
-				const alt = this.shared.lookupEx(glued[1]);
-				if (!('error' in alt)) {
-					name = glued[1];
-					args = glued[2] + (args ? ' ' + args : '');
-					found = alt;
-				}
-			}
+		const spec = p.spec;
+		if (spec.engine) {
+			this.message = '';
+			this.runEngineEx(spec.engine, range, p.bang, RAW_ARG_COMMANDS.has(spec.engine) ? p.args : p.args.trim(), cur, {
+				// `:0r`: the address 0 (resolved, it is the first line)
+				zero: p.range?.[1] === '0',
+				fail: () => state.failed = true,
+			});
+			return !/^E\d+:/.test(this.message);
 		}
-		if ('error' in found) {
-			this.message = found.error;
-			return;
+		const inv = exInvocation(spec, p, range, cur.line, this.lastLine());
+		const steps = expandExSpec(spec, inv);
+		const select = range && inv.range ? { start: inv.range.start - 1, end: inv.range.end - 1 } : undefined;
+		if (select) {
+			this.host.setSelection(pos(select.start, 0), pos(select.end, this.len(select.end)), false);
 		}
-		if ('builtin' in found) {
-			this.runEngineEx(found.builtin, range, p.bang, args, cur);
-			return;
-		}
-		const steps = expandExEntry(found.entry, {
-			args,
-			bang: p.bang,
-			range: range && { start: range.start + 1, end: range.end + 1 },
-			cursorLine: cur.line + 1,
-		});
-		const r = range;
-		if (r) {
-			this.host.setSelection(pos(r.start, 0), pos(r.end, this.len(r.end)), false);
-		}
-		this.runSteps(steps, r ? () => {
+		this.runSteps(steps, select ? () => {
 			if (this._mode === 'normal') {
-				const l = Math.min(r.start, this.lastLine());
+				const l = Math.min(select.start, this.lastLine());
 				this.setNormalCursor(pos(l, this.firstNonBlank(l)));
 			}
-		} : undefined);
+		} : undefined, () => state.failed = true);
+		return true;
+	}
+
+	/**
+	 * Engine work that waits for something asynchronous (a VS Code command, a
+	 * filter): what is sequenced after it (the rest of a macro, of a `:g`, of a
+	 * `|` line, of `:normal`'s keys) waits for this. Undefined when nothing
+	 * runs.
+	 */
+	private waiting: Promise<void> | undefined;
+
+	/** `p` runs on its own; what `sequence` puts after it waits for it to settle. */
+	private wait(p: Promise<unknown>): void {
+		const w: Promise<void> = p.then(() => undefined, () => undefined).finally(() => {
+			if (this.waiting === w) {
+				this.waiting = undefined;
+			}
+		});
+		this.waiting = w;
+	}
+
+	/**
+	 * Run `items` in order: at once, one after another, as long as none starts
+	 * something asynchronous (`wait`); after one that does, the rest run once
+	 * it has settled (and the sequence itself is then what a sequence it is part
+	 * of waits for). An item that returns false ends it. `finish` runs after
+	 * the last. With `oneUndo`, the engine's changes in each run of items are
+	 * one undo step (VS Code commands make their own).
+	 */
+	private sequence(items: readonly (() => boolean | void)[], finish?: () => void, oneUndo = false): void {
+		let i = 0;
+		let done: (() => void) | undefined;
+		const segment = (): void => {
+			let suspended = false;
+			if (oneUndo) {
+				this.changeBatch++;
+			}
+			try {
+				while (i < items.length) {
+					const before = this.waiting;
+					let go: boolean | void;
+					try {
+						go = items[i++]();
+					} catch (err) {
+						this.recover(err);
+						go = false;
+					}
+					if (go === false) {
+						i = items.length;
+						break;
+					}
+					const w = this.waiting;
+					if (w && w !== before && i < items.length) {
+						suspended = true;
+						if (!done) {
+							const all = new Promise<void>(r => done = r);
+							void w.then(() => this.resume(segment));
+							this.wait(all);
+						} else {
+							void w.then(() => this.resume(segment));
+						}
+						return;
+					}
+				}
+			} finally {
+				if (oneUndo) {
+					this.changeBatch--;
+					this.closeChange();
+				}
+				if (!suspended) {
+					try {
+						finish?.();
+					} catch (err) {
+						this.recover(err);
+					}
+					done?.();
+				}
+			}
+		};
+		segment();
+	}
+
+	/** The rest of a sequence, after what it waited for. */
+	private resume(segment: () => void): void {
+		try {
+			segment();
+		} catch (err) {
+			this.recover(err);
+		} finally {
+			this.host.refresh();
+		}
 	}
 
 	/** Vim's own ex commands. */
-	private runEngineEx(name: string, range: { start: number; end: number } | undefined, bang: boolean, args: string, cur: VimPos): void {
+	private runEngineEx(name: string, range: { start: number; end: number } | undefined, bang: boolean, args: string, cur: VimPos, how: { zero?: boolean; fail?: () => void } = {}): void {
 		const r = range ?? { start: cur.line, end: cur.line };
 		// a trailing count: `:d 3` is 3 lines from the range's last line
 		const withCount = (rest: string): { start: number; end: number; rest: string } => {
@@ -4894,8 +5072,7 @@ export class VimEngine {
 		};
 		switch (name) {
 			case 'nohlsearch':
-				this.hlActive = false;
-				this.host.highlightSearch(undefined);
+				this.noHighlight();
 				return;
 			case 'substitute': case '&': case '&&': case '~':
 				this.exSubstitute(name, r, args);
@@ -5009,21 +5186,12 @@ export class VimEngine {
 				if (!args) {
 					return;
 				}
+				// the keys go one after another, each after what the one before started (sequence)
 				if (!range) {
-					this.changeBatch++;
-					try {
-						this.feedKeys(args);
-						this.endFeed();
-					} finally {
-						this.changeBatch--;
-						this.closeChange();
-					}
+					this.feedKeys(args, () => this.endFeed());
 					return;
 				}
-				this.forLines(r.start, r.end, () => {
-					this.feedKeys(args);
-					this.endFeed();
-				});
+				this.forLines(r.start, r.end, () => this.feedKeys(args, () => this.endFeed()));
 				return;
 			}
 			case 'sort':
@@ -5105,17 +5273,339 @@ export class VimEngine {
 				}
 				const value = this.readRegister(reg);
 				if (value) {
-					for (const l of value.text.split('\n')) {
-						this.runEx(l);
-					}
+					this.sequence(value.text.split('\n').map(l => () => this.runEx(l)));
 				}
 				return;
 			}
 			case '=':
 				this.message = String((range ? range.end : this.lastLine()) + 1);
 				return;
+			case 'write':
+				this.exWrite(range, bang, args, how.fail);
+				return;
+			case 'saveas': {
+				const target = this.fileArgs(args, how.fail);
+				if (target) {
+					this.callHost('_devhubVim.saveAs', { file: target.file, ...target.options, force: bang }, m => this.message = typeof m === 'string' ? m : '', how.fail);
+				}
+				return;
+			}
+			case 'read':
+				this.exRead(how.zero ? -1 : range ? range.end : cur.line, args, how.fail);
+				return;
+			case '!':
+				this.exShell(range, args, how.fail);
+				return;
+			case 'js':
+				this.exJs(args, undefined, how.fail);
+				return;
+			case 'jsdo':
+				this.exJs(args, range ?? { start: 0, end: this.lastLine() }, how.fail);
+				return;
 		}
 		this.message = `E492: Not an editor command: ${name}`;
+	}
+
+	/**
+	 * A command whose answer the engine uses (what was written, a file's or a
+	 * filter's lines): `then` gets it once it is there, and what is sequenced
+	 * after waits for it (`wait`); a failure is the message (and `failed`).
+	 */
+	private callHost(command: string, args: unknown, then: (result: unknown) => void, failed?: () => void): void {
+		this.wait((async () => {
+			try {
+				then(await this.host.executeCommand(command, args));
+			} catch (err) {
+				this.message = String(err instanceof Error ? err.message : err);
+				failed?.();
+			} finally {
+				this.host.refresh();
+			}
+		})());
+	}
+
+	/**
+	 * `:[range]w[!] [file]`, `:w >> [file]` (`:help :w_f`, `:w_a`): without a
+	 * file the whole buffer is VS Code's Save (a part of it only with `!`:
+	 * E140); with one, the lines go to that file (E13 when it exists, without
+	 * `!`), written by `_devhubVim.writeFile` (browser/vimEdit.ts) in the
+	 * workspace's file system.
+	 */
+	private exWrite(range: { start: number; end: number } | undefined, bang: boolean, args: string, failed?: () => void): void {
+		if (args.startsWith('!')) {
+			// `:[range]w !{cmd}`: the lines on the command's stdin, in a terminal
+			const cmd = this.shellCommand(args.slice(1).trim());
+			const r = range ?? { start: 0, end: this.lastLine() };
+			if (cmd === undefined) {
+				failed?.();
+			} else {
+				this.callHost('_devhubVim.shell', { cmd, input: this.linesText(r.start, r.end).split('\n') }, () => { }, failed);
+			}
+			return;
+		}
+		const target = this.fileArgs(args, failed);
+		if (!target) {
+			return;
+		}
+		let file = target.file;
+		let append = false;
+		if (file.startsWith('>>')) {
+			append = true;
+			file = file.slice(2).trim();
+		}
+		const r = range ?? { start: 0, end: this.lastLine() };
+		const whole = r.start === 0 && r.end === this.lastLine();
+		if (!file && !append) {
+			if (!whole && !bang) {
+				this.message = 'E140: Use ! to write partial buffer';
+				failed?.();
+				return;
+			}
+			// VS Code's Save, unless it is to be written with another encoding or line endings
+			if (whole && !target.enc && !target.ff) {
+				this.runSteps([{ command: 'workbench.action.files.save' }], undefined, failed);
+				return;
+			}
+		}
+		const lines: string[] = [];
+		for (let l = r.start; l <= r.end; l++) {
+			lines.push(this.host.lineText(l));
+		}
+		this.callHost('_devhubVim.writeFile', { file, lines, append, force: bang, whole, ...target.options }, m => this.message = typeof m === 'string' ? m : '', failed);
+	}
+
+	/**
+	 * `:r [file]` (`:help :r`): the file's lines below `line` (-1: above the
+	 * first, `:0r`), one undo step; the cursor on the first of them. The line
+	 * is followed while the file is read (a mark), as any mark follows edits.
+	 */
+	private exRead(line: number, file: string, failed?: () => void): void {
+		let cmd: string | undefined;
+		if (file.startsWith('!')) {
+			// `:r !{cmd}`: its output (VS Code's filter, below)
+			cmd = this.shellCommand(file.slice(1).trim());
+			if (cmd === undefined) {
+				failed?.();
+				return;
+			}
+		}
+		const source = cmd === undefined ? this.fileArgs(file, failed) : undefined;
+		if (cmd === undefined && !source) {
+			return;
+		}
+		const tag = `\u0000r${Date.now()}:${Math.random()}`;
+		if (line >= 0) {
+			this.marks.set(tag, pos(line, 0));
+		}
+		this.callHost(cmd !== undefined ? '_devhubVim.filter' : '_devhubVim.readFile', cmd !== undefined ? { cmd, input: '' } : { file: source!.file, ...source!.options }, result => {
+			const at = line < 0 ? -1 : this.marks.get(tag)?.line;
+			this.marks.delete(tag);
+			if (at === undefined) {
+				return; // the line went away meanwhile
+			}
+			if (cmd === undefined) {
+				this.insertLines(at, Array.isArray(result) ? result.map(String) : []);
+				return;
+			}
+			const r = shellResult(result);
+			if (!r.cancelled) {
+				this.insertLines(at, outputLines(r.stdout));
+			}
+			this.message = shellMessage(r, '');
+		}, () => {
+			this.marks.delete(tag);
+			failed?.();
+		});
+	}
+
+	/**
+	 * The `++enc={enc}` `++ff={fmt}` words in front of the file of `:w` `:sav` `:r`
+	 * (parseExFileOptions): the file left, and `options` for the workbench's
+	 * file command (`enc`: VS Code's encoding id, `ff`); undefined after Vim's
+	 * error, which is the message.
+	 */
+	private fileArgs(args: string, failed?: () => void): { file: string; enc?: string; ff?: string; options: { enc?: string; ff?: string } } | undefined {
+		const o = parseExFileOptions(args);
+		if ('error' in o) {
+			this.message = o.error;
+			failed?.();
+			return undefined;
+		}
+		const options = { ...(o.enc !== undefined ? { enc: o.enc } : {}), ...(o.ff !== undefined ? { ff: o.ff } : {}) };
+		return { file: o.rest, ...options, options };
+	}
+
+	/**
+	 * A `:!` command with `!` replaced by the previous one (expandShellBang),
+	 * which it then is; undefined after Vim's error (E34, E471).
+	 */
+	private shellCommand(typed: string): string | undefined {
+		if (!typed) {
+			this.message = 'E471: Argument required';
+			return undefined;
+		}
+		const e = expandShellBang(typed, this.shared.lastShell);
+		if ('error' in e) {
+			this.message = e.error;
+			return undefined;
+		}
+		this.shared.lastShell = e.cmd;
+		return e.cmd;
+	}
+
+	/**
+	 * `:!{cmd}`: in a terminal (the workbench's `_devhubVim.shell`).
+	 * `:{range}!{cmd}` (`:help :range!`): the lines through the command, its
+	 * stdout in their place (also when it fails, as in Vim), its stderr and a
+	 * non-zero exit in the status bar; one undo step; the cursor on the first
+	 * line. The lines are followed (marks) while the command runs; a cancelled
+	 * one (Cancel, CTRL-C) changes nothing.
+	 */
+	private exShell(range: { start: number; end: number } | undefined, args: string, failed?: () => void): void {
+		const cmd = this.shellCommand(args.trim());
+		if (cmd === undefined) {
+			failed?.();
+			return;
+		}
+		if (!range) {
+			this.callHost('_devhubVim.shell', { cmd }, () => { }, failed);
+			return;
+		}
+		const id = `\u0000f${Date.now()}:${Math.random()}`;
+		this.marks.set(id + 's', pos(range.start, 0));
+		this.marks.set(id + 'e', pos(range.end, 0));
+		const forget = () => {
+			this.marks.delete(id + 's');
+			this.marks.delete(id + 'e');
+		};
+		this.callHost('_devhubVim.filter', { cmd, input: this.linesText(range.start, range.end) + '\n' }, result => {
+			const s = this.marks.get(id + 's')?.line;
+			const e = this.marks.get(id + 'e')?.line;
+			forget();
+			const r = shellResult(result);
+			if (s === undefined || e === undefined || r.cancelled) {
+				this.message = r.cancelled ? 'Interrupted' : shellMessage(r, '');
+				return;
+			}
+			const out = outputLines(r.stdout);
+			const n = e - s + 1;
+			if (out.length) {
+				this.edit([{ start: pos(s, 0), end: pos(e, this.len(e)), text: out.join('\n') }]);
+				this.closeChange();
+				this.setMark('[', pos(s, 0));
+				this.setMark(']', pos(s + out.length - 1, 0));
+				this.setNormalCursor(pos(s, this.firstNonBlank(s)));
+			} else {
+				this.deleteLines(s, e);
+			}
+			this.message = shellMessage(r, n > this.options.report ? `${n} lines filtered` : '');
+		}, () => {
+			forget();
+			failed?.();
+		});
+	}
+
+	/** Vim's registers as `:js` sees them (`vim.registers.get`): the named, numbered and special ones that hold something. */
+	private registerSnapshot(): Record<string, VimRegister> {
+		const out: Record<string, VimRegister> = {};
+		for (const name of ['"', '0', '1', '2', '3', '4', '5', '6', '7', '8', '9', '-', ...'abcdefghijklmnopqrstuvwxyz', '+', '*', '%', '/', ':', '.']) {
+			const r = this.readRegister(name === '"' ? undefined : name);
+			if (r) {
+				out[name] = { text: r.text, type: r.type };
+			}
+		}
+		return out;
+	}
+
+	/** What `:js` wrote with `vim.registers.set`: an uppercase name appends, `+` / `*` is the clipboard. */
+	private applyRegisterWrites(written: unknown): void {
+		if (!isRecord(written)) {
+			return;
+		}
+		for (const [name, value] of Object.entries(written)) {
+			if (!isRecord(value) || typeof value.text !== 'string') {
+				continue;
+			}
+			const reg: VimRegister = { text: value.text, type: value.type === 'line' || value.type === 'block' ? value.type : 'char' };
+			if (name === '+' || name === '*') {
+				this.host.setClipboard(reg.type === 'line' ? reg.text + '\n' : reg.text);
+			} else if (/^[A-Z]$/.test(name)) {
+				const lower = name.toLowerCase();
+				const prev = this.shared.registers.get(lower);
+				this.shared.registers.set(lower, prev ? appendRegister(prev, reg) : reg);
+			} else if (/^[a-z0-9"-]$/.test(name)) {
+				this.shared.registers.set(name, reg);
+			}
+		}
+	}
+
+	/**
+	 * `:js {code}` / `:js ={expr}` (no range) and `:[range]jsdo {body}`
+	 * (Neovim's `:lua`, `:lua =`, `:luado`), run by the workbench's `_devhubVim.js`
+	 * (browser/vimJs.ts: the local extension host, Workspace Trust). `:js =`
+	 * shows the value in the status bar (several lines: in the "Vim :js"
+	 * output channel); `:jsdo` puts each line the function returned a string
+	 * for in its place, as one undo step, those before an error included, and
+	 * only when the lines are still what it was given.
+	 */
+	private exJs(code: string, range: { start: number; end: number } | undefined, failed?: () => void): void {
+		const body = code.trim();
+		const evaluate = !range && body.startsWith('=');
+		const args: Record<string, unknown> = { kind: range ? 'do' : evaluate ? 'eval' : 'exec', code: evaluate ? body.slice(1) : body, mode: this._mode, registers: this.registerSnapshot() };
+		let lines: string[] = [];
+		const id = `\u0000j${Date.now()}:${Math.random()}`;
+		if (range) {
+			lines = this.linesText(range.start, range.end).split('\n');
+			args.lines = lines;
+			args.firstLine = range.start + 1;
+			this.marks.set(id, pos(range.start, 0));
+		}
+		this.callHost('_devhubVim.js', args, result => {
+			const start = this.marks.get(id)?.line;
+			this.marks.delete(id);
+			const r = isRecord(result) ? result : {};
+			this.applyRegisterWrites(r.registers);
+			if (range && Array.isArray(r.lines)) {
+				const changed = start === undefined || start + lines.length - 1 > this.lastLine() || lines.some((l, i) => this.host.lineText(start + i) !== l);
+				if (changed) {
+					this.message = 'E5108: Error executing JS: the lines changed while :jsdo ran';
+					failed?.();
+					return;
+				}
+				const edits: VimEdit[] = [];
+				(r.lines as unknown[]).forEach((l, i) => {
+					if (typeof l === 'string' && l !== lines[i]) {
+						edits.push({ start: pos(start + i, 0), end: pos(start + i, lines[i].length), text: l });
+					}
+				});
+				this.edit(edits);
+				this.closeChange();
+			}
+			if (typeof r.error === 'string') {
+				this.message = r.error;
+				failed?.();
+				return;
+			}
+			if (typeof r.value === 'string') {
+				this.message = r.output ? `${r.value.split('\n')[0]} … (the whole value is in the Output panel: Vim :js)` : r.value;
+			}
+		}, () => {
+			this.marks.delete(id);
+			failed?.();
+		});
+	}
+
+	/** Lines below `at` (-1: above the first), as one change; the cursor on the first, `'[` `']` around them. */
+	private insertLines(at: number, lines: readonly string[]): void {
+		if (!lines.length) {
+			return;
+		}
+		this.insertLinesAfter(at, lines.join('\n'));
+		this.closeChange();
+		const first = at + 1;
+		this.setMark('[', pos(first, 0));
+		this.setMark(']', pos(first + lines.length - 1, 0));
+		this.setNormalCursor(pos(first, this.firstNonBlank(first)));
 	}
 
 	/** An ex address argument (`:m 0`, `:t .`, `:co $`) to a line (0-based; -1 is "before the first line"). */
@@ -5208,8 +5698,10 @@ export class VimEngine {
 			r = { start: r.end, end: this.clampLine(r.end + count - 1) };
 		}
 		const q = this.substituteQuery(pattern, flags);
+		const origin = this.cursor();
 		this.shared.lastSubstitute = { pattern, replacement, flags: flags.replace(/[cn]/g, '') };
-		this.shared.lastSearch = { pattern, backwards: false };
+		// `:s/pat/` sets the last search pattern (`n` and F3 search for it), with the case 'ignorecase' / 'smartcase' give it
+		this.setLastSearch({ pattern, backwards: false });
 		const global = this.substituteGlobal(flags);
 		const countOnly = flags.includes('n');
 		if (flags.includes('c') && !countOnly) {
@@ -5242,7 +5734,8 @@ export class VimEngine {
 		this.highlight(q);
 		this.setMark('[', pos(r.start, 0));
 		this.setMark(']', pos(finalLine, 0));
-		this.setNormalCursor(pos(finalLine, this.firstNonBlank(finalLine)));
+		// `:s` is a jump (`:help jump-motions`)
+		this.jumpTo(pos(finalLine, this.firstNonBlank(finalLine)), origin);
 		if (linesChanged > this.options.report) {
 			this.message = `${subs.length} substitution${subs.length === 1 ? '' : 's'} on ${linesChanged} line${linesChanged === 1 ? '' : 's'}`;
 		}
@@ -5256,9 +5749,9 @@ export class VimEngine {
 	 * its range is not there.
 	 */
 	substitutePreview(line: string): VimSubstitution[] | undefined {
-		const p = parseExLine(line);
-		const name = canonicalExName(p.name);
-		if (name !== 'substitute' || !/^[^A-Za-z0-9\s"|\\&]/.test(p.args)) {
+		const p = parseExCommand(line, this.shared.registry);
+		const name = p.spec?.engine;
+		if (name !== 'substitute' || p.error || !/^[^A-Za-z0-9\s"|\\&]/.test(p.args)) {
 			return undefined;
 		}
 		const a = this.substituteArgs(name, p.args);
@@ -5267,7 +5760,7 @@ export class VimEngine {
 		}
 		let r: { start: number; end: number } | undefined;
 		try {
-			r = p.range ? this.exRange(p, this.cursor(), false) : { start: this.cursor().line, end: this.cursor().line };
+			r = p.range ? resolveExRange(p, this.exAddressContext(this.cursor(), false)) : { start: this.cursor().line, end: this.cursor().line };
 		} catch {
 			r = undefined;
 		}
@@ -5390,7 +5883,7 @@ export class VimEngine {
 		this.highlight(c.query);
 		if (c.lastLine >= 0) {
 			const l = this.clampLine(c.lastLine);
-			this.setNormalCursor(pos(l, this.firstNonBlank(l)));
+			this.jumpTo(pos(l, this.firstNonBlank(l)), c.origin);
 		} else {
 			// nothing replaced: the cursor goes back
 			this.setNormalCursor(c.origin);
@@ -5410,8 +5903,7 @@ export class VimEngine {
 			this.message = 'E35: No previous regular expression';
 			return;
 		}
-		this.shared.lastSearch = g.pattern ? { pattern, backwards: false } : { ...this.shared.lastSearch!, backwards: false };
-		const q = this.lastSearchQuery()!;
+		const q = this.setLastSearch(g.pattern ? { pattern, backwards: false } : { ...this.shared.lastSearch!, backwards: false });
 		// the lines a match starts on (VS Code's find over the range)
 		const hit = new Set(this.host.findMatches(q, { start: pos(r.start, 0), end: pos(r.end, this.len(r.end)) }, Number.MAX_SAFE_INTEGER).map(m => m.range.start.line));
 		const tag = `\u0000g${Date.now()}`;
@@ -5435,28 +5927,28 @@ export class VimEngine {
 			}
 			return;
 		}
-		this.changeBatch++;
-		try {
-			for (const n of marked) {
+		// each line's command after the one before has finished (a VS Code command included); one undo step while nothing waits
+		this.sequence(marked.flatMap(n => [
+			() => {
 				const p = this.marks.get(n);
 				this.marks.delete(n);
-				if (!p) {
-					continue; // the line was deleted by an earlier command
+				if (p) {
+					// (no p: the line was deleted by an earlier command)
+					this.setNormalCursor(pos(p.line, 0));
+					this.runEx(cmd);
 				}
-				this.setNormalCursor(pos(p.line, 0));
-				this.runEx(cmd);
+			},
+			() => {
 				if (this.isInsert()) {
 					this.exitInsert(false);
 				}
-			}
-		} finally {
+			},
+		]), () => {
 			for (const n of marked) {
 				this.marks.delete(n);
 			}
-			this.changeBatch--;
-			this.closeChange();
-		}
-		this.highlight(q);
+			this.highlight(q);
+		}, true);
 	}
 
 	/** :sort [!] [i] [n] [x] [u] [r] [/pat/] */
@@ -5529,6 +6021,7 @@ export class VimEngine {
 	private exSet(args: string): void {
 		const o = this.shared.options as unknown as Record<string, boolean | number | string>;
 		const shown: string[] = [];
+		const fileOptions: unknown[] = [];
 		if (!args.trim()) {
 			this.message = Object.entries(this.shared.options).filter(([k, v]) => v !== (DEFAULT_VIM_OPTIONS as unknown as Record<string, unknown>)[k])
 				.map(([k, v]) => typeof v === 'boolean' ? (v ? k : 'no' + k) : `${k}=${v}`).join('  ') || '--- Options ---';
@@ -5544,11 +6037,27 @@ export class VimEngine {
 			let rawName = m[2];
 			let neg = prefix === 'no';
 			let inv = prefix === 'inv';
-			if (!(rawName in OPTION_ALIASES) && !(rawName in DEFAULT_VIM_OPTIONS) && prefix) {
+			if (!(rawName in OPTION_ALIASES) && !(rawName in DEFAULT_VIM_OPTIONS) && !(rawName in BUFFER_OPTIONS) && !(rawName in FILE_OPTIONS) && prefix) {
 				// e.g. "nowrapscan" read as no + wrapscan, but "number" is not no+mber
 				rawName = (prefix ?? '') + rawName;
 				neg = false;
 				inv = false;
+			}
+			if (rawName in BUFFER_OPTIONS) {
+				const error = this.setBufferOption(BUFFER_OPTIONS[rawName], neg, inv, m[3], m[4], item, shown);
+				if (error) {
+					this.message = error;
+					return;
+				}
+				continue;
+			}
+			if (rawName in FILE_OPTIONS) {
+				const error = this.setFileOption(FILE_OPTIONS[rawName], neg, inv, m[3], m[4], item, fileOptions);
+				if (error) {
+					this.message = error;
+					return;
+				}
+				continue;
 			}
 			const name = OPTION_ALIASES[rawName] ?? rawName;
 			if (!(name in DEFAULT_VIM_OPTIONS)) {
@@ -5592,48 +6101,165 @@ export class VimEngine {
 		}
 		if (!this.options.hlsearch) {
 			this.host.highlightSearch(undefined);
-		} else if (this.hlActive && this.shared.lastSearch) {
+		} else if (this.shared.highlighting) {
 			this.highlight(this.lastSearchQuery());
+		}
+		if (fileOptions.length) {
+			this.callHost('_devhubVim.fileOptions', { options: fileOptions }, result => {
+				this.message = [...shown, ...(Array.isArray(result) ? result.map(String) : [])].join('  ');
+			});
+			return;
 		}
 		if (shown.length) {
 			this.message = shown.join('  ');
 		}
 	}
 
+	/**
+	 * `:set fenc=` `ff=` `bomb` (and `?`, `nobomb`, `invbomb`, `bomb!`): checked
+	 * here, with Vim's names turned into VS Code's (`cp932` is `shiftjis`), and
+	 * queued in `out` for the workbench to do (see FILE_OPTIONS). Vim's error,
+	 * or undefined.
+	 */
+	private setFileOption(name: 'fileencoding' | 'fileformat' | 'bomb', neg: boolean, inv: boolean, op: string | undefined, value: string | undefined, item: string, out: unknown[]): string | undefined {
+		if (op === '?' || (!op && name !== 'bomb' && !neg && !inv)) {
+			out.push({ option: name });
+			return undefined;
+		}
+		if (name === 'bomb') {
+			if (op && op !== '!') {
+				return `E474: Invalid argument: ${item}`;
+			}
+			out.push({ option: name, value: op === '!' || inv ? 'toggle' : !neg });
+			return undefined;
+		}
+		if (neg || inv || !op || op[0] !== '=') {
+			return `E474: Invalid argument: ${item}`;
+		}
+		if (name === 'fileencoding') {
+			const id = vimEncodingId(value ?? '');
+			if (id === undefined) {
+				return `E474: Invalid argument: ${item}`;
+			}
+			out.push({ option: name, value: id });
+			return undefined;
+		}
+		const ff = vimFileFormat(value ?? '');
+		if (ff === undefined) {
+			return value?.toLowerCase() === 'mac' ? `E474: Invalid argument: ${item} (VS Code has no CR line endings)` : `E474: Invalid argument: ${item}`;
+		}
+		out.push({ option: name, value: ff });
+		return undefined;
+	}
+
+	/** 'tabstop' 'shiftwidth' 'expandtab' as Vim shows them (from the model's options). */
+	private bufferOptions(): { tabstop: number; shiftwidth: number; expandtab: boolean } {
+		const o = this.host.indentOptions();
+		return { tabstop: o.tabSize, shiftwidth: o.indentSize === 'tabSize' ? 0 : o.indentSize, expandtab: o.insertSpaces };
+	}
+
+	/** The buffer options for the prompt's completion. */
+	private bufferOptionList(): VimOptionInfo[] {
+		let o: { tabstop: number; shiftwidth: number; expandtab: boolean };
+		try {
+			o = this.bufferOptions();
+		} catch {
+			return [];
+		}
+		return [
+			{ name: 'bomb', boolean: true, detail: '' },
+			{ name: 'expandtab', alias: 'et', boolean: true, detail: o.expandtab ? 'on' : 'off' },
+			{ name: 'fileencoding', alias: 'fenc', boolean: false, detail: '' },
+			{ name: 'fileformat', alias: 'ff', boolean: false, detail: '' },
+			{ name: 'shiftwidth', alias: 'sw', boolean: false, detail: `=${o.shiftwidth}` },
+			{ name: 'tabstop', alias: 'ts', boolean: false, detail: `=${o.tabstop}` },
+		];
+	}
+
+	/**
+	 * `:set ts=` `sw=` `et` / `noet` (and `?`, `&`, `+=`, `-=`, `!`, `inv`):
+	 * not options of the engine's but the model's (tab size, indent size,
+	 * insert spaces), so VS Code's rendering of tabs, its indentation and its
+	 * status bar follow, and `>>` `:retab` read them back. `sw=0` is "the tab
+	 * size" (Vim's: 'shiftwidth' follows 'tabstop'). `&` is what the settings
+	 * say for the file.
+	 */
+	private setBufferOption(name: 'tabstop' | 'shiftwidth' | 'expandtab', neg: boolean, inv: boolean, op: string | undefined, value: string | undefined, item: string, shown: string[]): string | undefined {
+		const cur = this.bufferOptions();
+		if (op === '?' || (!op && name !== 'expandtab' && !neg && !inv)) {
+			shown.push(name === 'expandtab' ? (cur.expandtab ? 'expandtab' : 'noexpandtab') : `${name}=${cur[name]}`);
+			return undefined;
+		}
+		if (op === '&') {
+			const d = this.host.defaultIndentOptions();
+			this.host.setIndentOptions(name === 'tabstop' ? { tabSize: d.tabSize } : name === 'shiftwidth' ? { indentSize: d.indentSize } : { insertSpaces: d.insertSpaces });
+			return undefined;
+		}
+		if (name === 'expandtab') {
+			if (op && op !== '!') {
+				return `E474: Invalid argument: ${item}`;
+			}
+			this.host.setIndentOptions({ insertSpaces: op === '!' || inv ? !cur.expandtab : !neg });
+			return undefined;
+		}
+		if (neg || inv || op === '!') {
+			return `E474: Invalid argument: ${item}`;
+		}
+		const v = Number(value);
+		if (value === undefined || value === '' || !Number.isInteger(v)) {
+			return `E521: Number required after =: ${item}`;
+		}
+		const n = op!.startsWith('+') ? cur[name] + v : op!.startsWith('-') ? cur[name] - v : op!.startsWith('^') ? cur[name] * v : v;
+		if (name === 'tabstop') {
+			if (n <= 0) {
+				return `E487: Argument must be positive: ${item}`;
+			}
+			this.host.setIndentOptions({ tabSize: n });
+		} else {
+			if (n < 0) {
+				return `E487: Argument must be positive: ${item}`;
+			}
+			this.host.setIndentOptions({ indentSize: n === 0 ? 'tabSize' : n });
+		}
+		return undefined;
+	}
+
 	// ---- keys (:normal, @ of a register holding text) ------------------------
 
 	/**
 	 * Keys in Vim notation run through the default keymap (as `:normal!`: user
-	 * keybindings are not used). In insert mode characters are typed.
+	 * keybindings are not used). In insert mode characters are typed. Each key
+	 * goes after what the one before started (a VS Code command it is bound
+	 * to: see `sequence`); `then` runs after the last.
 	 */
-	feedKeys(keys: string): void {
+	feedKeys(keys: string, then?: () => void): void {
 		let chord: string[] = [];
-		for (const k of keysOf(keys)) {
+		this.sequence(keysOf(keys).map(k => () => {
 			if (this.cmdline) {
 				this.feedPrompt(k === '<lt>' ? '<' : k);
-				continue;
+				return;
 			}
 			if (this.awaitingChar) {
 				this.awaitKey(k === '<lt>' ? '<' : k);
-				continue;
+				return;
 			}
 			const ch = k === '<lt>' ? '<' : k;
 			const key = keyName(ch);
 			if (this.isInsert() && !chord.length && Array.from(ch).length === 1) {
 				this.typeText(ch === '\r' ? '\n' : ch);
-				continue;
+				return;
 			}
 			if (this.isInsert() && (ch === '<CR>' || ch === '<Tab>')) {
 				this.typeText(ch === '<CR>' ? '\n' + this.indentOf(this.host.getCursor().line) : '\t');
-				continue;
+				return;
 			}
 			if (this.isInsert() && ch === '<BS>') {
 				this.cmdInsert('backspace', undefined);
-				continue;
+				return;
 			}
 			if (!key) {
 				chord = [];
-				continue;
+				return;
 			}
 			const full = [...chord, key].join(' ');
 			const ctx = this.whenContext();
@@ -5648,17 +6274,17 @@ export class VimEngine {
 				if (!this.execute(match.command, match.args)) {
 					this.runSteps([{ command: match.command, args: match.args }]);
 				}
-				continue;
+				return;
 			}
 			if (DEFAULT_KEYBINDINGS.some(b => b.key.startsWith(full + ' ') && evaluateWhen(b.when, ctx))) {
 				chord.push(key);
-				continue;
+				return;
 			}
 			chord = [];
 			if (this.pending) {
 				this.cancelPending();
 			}
-		}
+		}), then);
 	}
 
 	/**
@@ -5701,9 +6327,9 @@ export class VimEngine {
 		};
 	}
 
-	/** Run steps in order, each awaited; engine commands run in the engine (and are recorded). */
-	private runSteps(steps: readonly ExStep[], after?: () => void): void {
-		void (async () => {
+	/** Run steps in order, each awaited; engine commands run in the engine (and are recorded). What is sequenced after them waits for them (`wait`). */
+	private runSteps(steps: readonly ExStep[], after?: () => void, failed?: () => void): void {
+		this.wait((async () => {
 			try {
 				for (const s of steps) {
 					if (!this.execute(s.command, s.args)) {
@@ -5712,6 +6338,7 @@ export class VimEngine {
 				}
 			} catch (err) {
 				this.message = String(err instanceof Error ? err.message : err);
+				failed?.();
 			} finally {
 				try {
 					after?.();
@@ -5720,8 +6347,33 @@ export class VimEngine {
 				}
 				this.host.refresh();
 			}
-		})();
+		})());
 	}
+}
+
+/** What `_devhubVim.filter` answered (browser/vimShell.ts VimShellResult). */
+function shellResult(r: unknown): { stdout: string; stderr: string; code: number | null; cancelled: boolean } {
+	const o = isRecord(r) ? r : {};
+	return { stdout: str(o.stdout), stderr: str(o.stderr), code: typeof o.code === 'number' ? o.code : null, cancelled: o.cancelled === true };
+}
+
+/** A command's output as lines (the line end after the last one is no line). */
+function outputLines(stdout: string): string[] {
+	if (!stdout) {
+		return [];
+	}
+	const lines = stdout.replace(/\r\n/g, '\n').split('\n');
+	if (lines[lines.length - 1] === '') {
+		lines.pop();
+	}
+	return lines;
+}
+
+/** The status bar after a shell command: Vim's "shell returned N" and the first line of its stderr, else `ok`. */
+function shellMessage(r: { stderr: string; code: number | null }, ok: string): string {
+	const err = r.stderr.split(/\r?\n/).find(l => l.trim()) ?? '';
+	const parts = [r.code ? `shell returned ${r.code}` : '', err].filter(x => x);
+	return parts.length ? parts.join(': ') : ok;
 }
 
 function endOfText(at: VimPos, text: string): VimPos {
@@ -5758,32 +6410,6 @@ function splitSearchOffset(text: string, delimiter: '/' | '?'): { pattern: strin
 		}
 	}
 	return { pattern: text, offset: undefined };
-}
-
-/** An ex line split at `|` (not for :g, :v, :normal, which take it as their argument). */
-function splitBar(line: string): string[] {
-	const p = parseExLine(line);
-	const canonical = canonicalExName(p.name);
-	if (canonical === 'global' || canonical === 'vglobal' || canonical === 'normal' || !line.includes('|')) {
-		return [line];
-	}
-	const out: string[] = [];
-	let cur = '';
-	for (let i = 0; i < line.length; i++) {
-		if (line[i] === '\\' && line[i + 1] === '|') {
-			cur += '|';
-			i++;
-			continue;
-		}
-		if (line[i] === '|') {
-			out.push(cur);
-			cur = '';
-			continue;
-		}
-		cur += line[i];
-	}
-	out.push(cur);
-	return out.filter(s => s.trim());
 }
 
 /** Vim key notation (`x`, `<CR>`, `<C-r>`) to the keymap's notation (`x`, `enter`, `ctrl+r`). */

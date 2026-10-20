@@ -9,7 +9,7 @@ import { CMDLINE_KEYBINDINGS, VIM_CMDLINE_COMMANDS, VIM_CMDLINE_CONTEXT, VimCmdl
 import type { IVimHost, VimPos, VimRange } from '../../common/vimEngine.js';
 import { VimEngine, VimSharedState } from '../../common/vimEngine.js';
 import { vimFindHost } from './vimFindHost.js';
-import { exRangeLength } from '../../common/vimEx.js';
+import { ExRegistry } from '../../common/vimEx.js';
 import { DEFAULT_KEYBINDINGS, VIM_WEIGHTS, evaluateWhen, keysOf } from '../../common/vimKeymap.js';
 
 /** What the controller tells the engine, recorded. */
@@ -38,12 +38,13 @@ function prompt(kind: VimCmdlineKind, text = '', caret = text.length, target = n
 
 const SOURCES: IVimCmdlineCompletionSources = (() => {
 	const shared = new VimSharedState();
-	shared.setUserExCommands({ Fmt: 'editor.action.formatDocument', Grep: { run: { command: 'workbench.action.findInFiles' }, description: 'Search the workspace' }, w: ['editor.action.formatDocument', 'workbench.action.files.save'] });
+	shared.setUserExCommands({ Fmt: 'editor.action.formatDocument', Grep: { command: 'workbench.action.findInFiles', description: 'Search the workspace' }, w: { commands: ['editor.action.formatDocument', 'workbench.action.files.save'] } });
 	shared.setOptions({ ignorecase: true });
 	return {
 		exCommands: () => shared.exCommandList(),
 		options: () => shared.optionList(),
 		buffers: () => [{ name: 'main.ts', detail: 'src' }, { name: 'README.md', detail: '' }, { name: 'vimMain.ts', detail: 'src/vim' }],
+		registry: () => shared.registry,
 	};
 })();
 
@@ -227,10 +228,30 @@ suite('DevHub Vim prompt: completion', () => {
 		// the caret, not the end of the line, decides
 		assert.deepStrictEqual(cmdlineCompletionContext('sp foo', 2), { kind: 'command', start: 0, typed: 'sp' });
 		assert.strictEqual(cmdlineCompletionContext('s/foo/', 6), undefined);
-		assert.strictEqual(cmdlineCompletionContext('w ', 2), undefined);
-		assert.strictEqual(exRangeLength(':  3,5'), 6);
+		assert.strictEqual(cmdlineCompletionContext('noh ', 4), undefined);
+		assert.deepStrictEqual(cmdlineCompletionContext(':  3,5d', 7), { kind: 'command', start: 6, typed: 'd' });
 		assert.deepStrictEqual(splitFileArg('src/vs/ba'), { dir: 'src/vs/', base: 'ba' });
 		assert.deepStrictEqual(splitFileArg('ba'), { dir: '', base: 'ba' });
+	});
+
+	test('the line is read with the engine\'s parser: after a `|`, by what the command\'s spec says it completes', () => {
+		const reg = new ExRegistry({
+			Open: { command: 'x.open', args: '${args}', nargs: '1', complete: 'file' },
+			Tags: { command: 'x.tags', args: '${argList}', complete: 'command:x.listTags' },
+			Run: { command: 'x.run', args: '${args}', bar: false, complete: 'command' },
+		});
+		// the second command of the line
+		assert.deepStrictEqual(cmdlineCompletionContext('noh | e src/m', 13, reg), { kind: 'file', start: 8, typed: 'src/m', command: 'edit' });
+		assert.deepStrictEqual(cmdlineCompletionContext('w | sp', 6, reg), { kind: 'command', start: 4, typed: 'sp' });
+		// nargs 1: the whole argument; * : the last word; a command that lists its own
+		assert.deepStrictEqual(cmdlineCompletionContext('Open a b', 8, reg), { kind: 'file', start: 5, typed: 'a b', command: 'Open' });
+		assert.deepStrictEqual(cmdlineCompletionContext('Tags x y', 8, reg), { kind: 'custom', start: 7, typed: 'y', command: 'Tags', source: 'x.listTags' });
+		// a unique prefix of a user command is that command
+		assert.deepStrictEqual(cmdlineCompletionContext('Op a', 4, reg), { kind: 'file', start: 3, typed: 'a', command: 'Open' });
+		// `|` is its argument for a command without bar: no next command
+		assert.deepStrictEqual(cmdlineCompletionContext('Run a | noh', 11, reg), { kind: 'command', start: 8, typed: 'noh', command: 'Run' });
+		// `:g` takes the rest of the line
+		assert.strictEqual(cmdlineCompletionContext('g/x/ | e ', 9, reg), undefined);
 	});
 
 	test('ex command names: Vim\'s by prefix with their abbreviation and what they run, and the user\'s with a detail', () => {
@@ -258,6 +279,30 @@ suite('DevHub Vim prompt: completion', () => {
 		assert.deepStrictEqual(cmdlineCompletions({ kind: 'option', start: 4, typed: 'invws' }, SOURCES).map(i => i.label), ['invws']);
 		assert.deepStrictEqual(cmdlineCompletions({ kind: 'option', start: 4, typed: 'tw' }, SOURCES).map(i => [i.label, i.detail]), [['tw', '=0']]);
 		assert.deepStrictEqual(cmdlineCompletions({ kind: 'option', start: 4, typed: 'notw' }, SOURCES), []);
+	});
+
+	test('the values of fenc= ff= and of ++enc= ++ff=: VS Code\'s encoding ids, unix and dos', () => {
+		assert.deepStrictEqual(cmdlineCompletionContext('set fenc=sj', 11), { kind: 'value', value: 'encoding', start: 9, typed: 'sj', command: 'set' });
+		assert.deepStrictEqual(cmdlineCompletionContext('set ts=2 fileencoding=', 22), { kind: 'value', value: 'encoding', start: 22, typed: '', command: 'set' });
+		assert.deepStrictEqual(cmdlineCompletionContext('setl ff=d', 9), { kind: 'value', value: 'fileformat', start: 8, typed: 'd', command: 'set' });
+		assert.deepStrictEqual(cmdlineCompletionContext('e ++enc=eu', 10), { kind: 'value', value: 'encoding', start: 8, typed: 'eu', command: 'edit' });
+		assert.deepStrictEqual(cmdlineCompletionContext('e! ++encoding=', 14), { kind: 'value', value: 'encoding', start: 14, typed: '', command: 'edit' });
+		assert.deepStrictEqual(cmdlineCompletionContext('w ++ff=u', 8), { kind: 'value', value: 'fileformat', start: 7, typed: 'u', command: 'write' });
+		assert.deepStrictEqual(cmdlineCompletionContext('sav ++enc=cp9', 13), { kind: 'value', value: 'encoding', start: 10, typed: 'cp9', command: 'saveas' });
+		assert.deepStrictEqual(cmdlineCompletionContext('r ++enc=l', 9), { kind: 'value', value: 'encoding', start: 8, typed: 'l', command: 'read' });
+		// after `|` it is the next command
+		assert.deepStrictEqual(cmdlineCompletionContext('set ts=2 | e ++ff=', 18), { kind: 'value', value: 'fileformat', start: 18, typed: '', command: 'edit' });
+		// the file after the ++ words is a file, without them
+		assert.deepStrictEqual(cmdlineCompletionContext('e ++enc=sjis src/ma', 19), { kind: 'file', start: 13, typed: 'src/ma', command: 'edit' });
+		assert.deepStrictEqual(cmdlineCompletionContext('e ++enc=sjis ++ff=dos src/ma', 28), { kind: 'file', start: 22, typed: 'src/ma', command: 'edit' });
+		// other options keep their `=` meaning; a shell command is a shell command
+		assert.strictEqual(cmdlineCompletionContext('set tw=8', 8), undefined);
+		assert.notStrictEqual(cmdlineCompletionContext('!ls ++enc=x', 11)?.kind, 'value');
+		const sources = { ...SOURCES };
+		assert.deepStrictEqual(cmdlineCompletions({ kind: 'value', value: 'encoding', start: 9, typed: 'sj' }, sources), [{ label: 'shiftjis', detail: 'Japanese (Shift JIS)', kind: 'value' }]);
+		assert.deepStrictEqual(cmdlineCompletions({ kind: 'value', value: 'encoding', start: 9, typed: 'utf-1' }, sources).map(i => i.label), ['utf16le', 'utf16be']);
+		assert.deepStrictEqual(cmdlineCompletions({ kind: 'value', value: 'fileformat', start: 8, typed: '' }, sources).map(i => [i.label, i.detail]), [['unix', 'LF'], ['dos', 'CRLF']]);
+		assert.deepStrictEqual(cmdlineCompletions({ kind: 'value', value: 'fileformat', start: 8, typed: 'D' }, sources).map(i => i.label), ['dos']);
 	});
 
 	test(':b open editors by substring, ignoring case', () => {
@@ -381,10 +426,10 @@ function engine(text: string, shared = new VimSharedState()) {
 				h.lines.splice(e.start.line, e.end.line - e.start.line + 1, ...(head + e.text + tail).split('\n'));
 			}
 		},
-		beginChange: () => { }, endChange: () => { }, undo: () => { }, redo: () => { }, indentUnit: () => '\t', tabSize: () => 4,
+		beginChange: () => { }, endChange: () => { }, undo: () => { }, redo: () => { }, indentUnit: () => '\t', tabSize: () => 4, indentOptions: () => ({ tabSize: 4, indentSize: 'tabSize' as const, insertSpaces: false }), setIndentOptions: () => { }, defaultIndentOptions: () => ({ tabSize: 4, indentSize: 'tabSize' as const, insertSpaces: false }),
 		visibleLines: () => ({ top: 0, bottom: h.lines.length - 1 }), scrollToLine: () => { }, isLineHidden: () => false,
 		displayLineMove: () => undefined, setClipboard: () => { }, getClipboard: () => '', prefetchClipboard: () => { },
-		highlightSearch: () => { }, showIncSearch: (r: VimRange | undefined) => { h.incsearch = r; }, lineComment: () => '//',
+		highlightSearch: () => { }, syncFindState: () => { }, closeFindWidgets: () => { }, showIncSearch: (r: VimRange | undefined) => { h.incsearch = r; }, lineComment: () => '//',
 		...vimFindHost(() => h.lines), previewSubstitute: () => { },
 		hasRangeFormatter: () => false, fileName: () => 'f.txt',
 		executeCommand: (command: string, args: unknown) => { h.commands.push({ command, args }); return Promise.resolve(undefined); },

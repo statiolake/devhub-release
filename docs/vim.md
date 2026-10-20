@@ -128,6 +128,54 @@ into the prompt line at the bottom of the window (see [The prompt](#the-prompt))
 history, `CTRL-U CTRL-W CTRL-R {register}`, and `d/foo<CR>` / `c?bar<CR>`
 keep their operator, count and register.
 
+**One search with the find widget**: Vim's last search and VS Code's find
+state (the editor's `FindReplaceState`, which the find widget, F3 / Shift+F3
+and Cmd+G / Shift+Cmd+G use) are the same search, both ways:
+
+* A search made in Vim — `/` `?` `*` `#` `g*` `g#` `gd` `{Visual}*`, and
+  `:s/pat/` `:g/pat/` `:/pat/` (which set the last search pattern, as in
+  Vim) — becomes the editor's find state without opening the widget: the
+  pattern with **Use Regular Expression** on, **Match Case** as
+  'ignorecase' / 'smartcase' decide it (`*` / `#`: 'ignorecase' only),
+  **Match Whole Word** for `*` / `#` / `gd`. F3 then finds what `n` finds
+  (the first F3 selects the match the cursor is on, as VS Code's Find Next
+  does), and Cmd+F opens the widget on it. The search also goes into the
+  widget's history and, on macOS with `editor.find.globalFindClipboard`, the
+  find clipboard. VS Code keeps the widget's toggles per workspace, so after
+  a Vim search Use Regular Expression stays on for the next Cmd+F too.
+* A search made in the widget — typed, seeded by Cmd+F / Cmd+E (the word
+  under the cursor, by `editor.find.seedSearchStringFromSelection`; set it to
+  `"selection"` for Cmd+F to open on Vim's search instead), read from macOS's
+  find clipboard, or a toggle of Use Regular Expression / Match Case / Match
+  Whole Word — becomes Vim's last search: `n` searches **forward** for it
+  and `N` backward, whatever direction the last `/` / `?` had, and `"/` holds
+  it (escaped when the regex toggle is off). Its **Match Case is the
+  widget's**, not 'ignorecase' / 'smartcase', until the next Vim search
+  (`//` keeps it); a Vim search writes Match Case from 'ignorecase' /
+  'smartcase' again. A toggle pressed with the widget closed (Alt+C …)
+  counts when the editor's find state is the last search. Clearing the
+  widget's text turns the highlight off and keeps the last search.
+* The last search is **global**, as Vim's; VS Code's find state is per
+  editor. The search made last in any editor is the one `n` follows
+  everywhere, and an editor's find state catches up with it when `n` / `N`
+  / `gn` run there (so its F3 and widget follow from then on). Until then
+  another editor's F3 and widget keep their own search. A new file in an
+  editor does not change the search (VS Code restores its stored toggles
+  then; Vim's search keeps its case).
+* **Highlights**: 'hlsearch' highlights the last search in every editor with
+  VS Code's find colours. While an editor's find widget is open, the
+  widget's own highlighting (its FindModel: every match, the current one,
+  the overview ruler) shows the same search there and 'hlsearch' does not
+  draw it a second time. Esc closes the widget, as in VS Code (the widget's
+  Esc comes before Vim's); the matches stay highlighted by 'hlsearch' as
+  Vim's do, until `:noh` / CTRL-L (or the Esc of a keybinding running
+  `devhubVim.action noHighlight` with nothing open). `:noh` and CTRL-L clear
+  'hlsearch' in every editor and close any find widget that is open (without
+  moving the focus), keeping the search for `n` and F3. `:set nohls` only
+  stops 'hlsearch'.
+* 'incsearch' and 'inccommand' are Vim's previews of the prompt line; they do
+  not touch the find state until the line runs.
+
 **Scrolling**: `CTRL-E CTRL-Y CTRL-D CTRL-U CTRL-F CTRL-B <PageDown>
 <PageUp>`, `zt zz zb z<CR> z. z-` (a count is a line number). They follow
 `editor.smoothScrolling` as VS Code's own scroll commands do: animated when it
@@ -137,8 +185,13 @@ half the window or the count) are worked out first, the cursor is put there
 without a reveal of its own, and the window goes to the target. Pressed again
 (or held) while the last one still animates, a scroll goes on from where that
 one ends, not from the frame on screen. A cursor that leaves the window by a
-motion (`G`, `gg`, `n`, `H` `M` `L`, a search) is revealed with the same
-scroll type, and the 'incsearch' preview scrolls the same way.
+motion is revealed with the same scroll type. A jump (`/` `?` `n` `N` `*` `#`
+`G` `gg` `%` a mark `:{n}` `:s` …) is revealed as VS Code's find widget
+reveals a match — in the center if it is outside the window, not at all if it
+is inside — and so is the 'incsearch' preview: Enter after `/foo` lands on
+the match the preview showed and the view does not move again. Esc in the
+prompt puts the view back exactly where it was before the pattern was typed
+(the cursor never moved). Other motions (`j`, `w`, `}` …) scroll just enough.
 
 **Folds** (VS Code's folding): `zo zO zc zC za zA zv zR zM zj zk [z zf zd zE`.
 `j` / `k` move over a closed fold.
@@ -155,7 +208,7 @@ Go Back / Go Forward in Edit Locations
 (`workbench.action.navigateBackInEditLocations` / `navigateForwardInEditLocations`),
 each with a count (`3<C-o>`), across files and editor groups as
 `workbench.editor.navigationScope` says. Vim's jumps — `G` `gg` `:{n}` `/`
-`?` `n` `N` `*` `#` `%` `(` `)` `{` `}` `[(` `[[` `H` `M` `L` `gd` `gD` and
+`?` `n` `N` `*` `#` `%` `(` `)` `{` `}` `[(` `[[` `H` `M` `L` `gd` `gD` `:s` and
 marks (`` `a `` `'a` `` `` `` `''`) — put the cursor as a jump (`TextEditorSelectionSource.JUMP`,
 what Go to Definition uses), so the history records where each came from and
 where it went even when it is only a few lines away, and they also set the
@@ -270,14 +323,17 @@ Its keys are default keybindings like every other Vim key (`when`:
 | `CTRL-Y` (menu open) | `acceptSelectedSuggestion` | take the match and keep typing (into a directory: its files show next) |
 | `CTRL-B` / `CTRL-E` | `cursorHome` / `cursorEnd` | caret to the start / end |
 
-Tab completes, by what is at the caret: ex command names after the range
+Tab completes, by what is at the caret (the line read as Enter runs it, so
+after a `|` it is the next command's): ex command names after the range
 (Vim's with their abbreviation and what they run, and your
-`devhub.vim.exCommands`); file names after `:e` `:sp` `:vs` `:new` `:vne`
-`:tabnew` `:tabe` `:sav` (the entries of the directory typed so far, relative
+`devhub.vim.exCommands`); in an argument what the command says it completes
+(`complete`): file names after `:e` `:sp` `:vs` `:new` `:vne`
+`:tabnew` `:tabe` `:sav` `:w` (the entries of the directory typed so far, relative
 to the workspace folder, `/` for absolute paths; a bare name also finds the
 workspace's files that match it); option names after `:set` (with `no` /
-`inv` once typed, and the current value); open editors after `:b`. In `/` and
-`?` Tab is typed.
+`inv` once typed, and the current value); open editors after `:b`; for your
+own commands, what their `complete` names (`command:<id>`: what that command
+returns). In `/` and `?` Tab is typed.
 
 In a `:` line the menu also shows by itself as you type, as IntelliSense does
 in an editor (after a letter, and after a blank or `/`, so `:e ` lists the
@@ -465,6 +521,7 @@ indent outdent copyFromAbove copyFromBelow insertLastInserted oneCommand`.
 | `devhubVim.cmdlineKind` | `:`, `/` or `?` in the prompt line, or `''` |
 | `devhubVim.cmdlineEmpty` | the prompt line is empty |
 | `devhubVim.cmdlineAwaitingRegister` | `CTRL-R` in the prompt line waits for a register name |
+| `devhubVim.shellRunning` | a filter (`:{range}!{cmd}`, `:r !{cmd}`) is running: `CTRL-C` (`devhubVim.cancelShell`) cancels it |
 
 The defaults use these `when` clauses (`common/vimKeymap.ts` `VIM_WHEN`); copy
 them for your own bindings. They start with `textInputFocus`, not
@@ -885,20 +942,25 @@ Vim's own (run on the buffer, with ranges, counts and abbreviations):
 | `:se[t] {option}` | see [Options](#options) |
 | `:reg[isters]` `:di[splay]` `:marks` | shown in the status bar |
 | `:@{reg}` `:@:` `:=` `:ret[ab]` `:le[ft]` `:ri[ght]` `:ce[nter]` | |
+| `:[range]w[rite][!] {file}` `:w >> [file]` `:sav[eas][!] {file}` `:[line]r[ead] [file]` | see [Writing and reading files](#writing-and-reading-files) (`++enc=` `++ff=` too) |
+| `:set fenc={enc}` `:set ff={unix\|dos}` `:set bomb` `:e ++enc={enc}` | see [Encodings and line ends](#encodings-and-line-ends) |
+| `:!{cmd}` `:{range}!{cmd}` `:r !{cmd}` `:[range]w !{cmd}` | see [Shell commands](#shell-commands) |
+| `:js {code}` `:js ={expr}` `:[range]jsd[o] {body}` | see [JavaScript](#javascript-js-and-jsdo) |
 
-VS Code commands (`common/vimEx.ts` `BUILTIN_EX_COMMANDS`): `:w[rite]`
+VS Code commands (`common/vimEx.ts` `BUILTIN_EX_SPECS`): `:w[rite]` (Save)
 `:wa[ll]` `:up[date]` `:q[uit][!]` `:qa[ll][!]` `:wq` `:x[it]` `:exi[t]`
 `:xa[ll]` `:sp[lit] [file]` `:vs[plit] [file]` `:new [file]` `:vne[w] [file]`
 `:e[dit][!] [file]` `:ene[w]` `:tabnew [file]` `:tabe[dit] [file]` (see
 [File names](#file-names)) `:tabn[ext]` `:tabp[revious]`
 `:tabc[lose]` `:tabo[nly]` `:tabfir[st]` `:tabl[ast]` `:bn[ext]` `:bp[revious]`
 `:bd[elete][!]` `:bf[irst]` `:bl[ast]` `:ls` `:buffers` `:b[uffer] {name}`
-`:sav[eas]` `:clo[se]` `:on[ly]` `:cn[ext]` `:cp[revious]` `:cope[n]`
+`:clo[se]` `:on[ly]` `:cn[ext]` `:cp[revious]` `:cope[n]`
 `:ccl[ose]` `:ter[minal]` `:gr[ep] {text}`. `:{command} | {command}`
-runs both (not after `:g` and `:normal`, which take `|` as an argument).
-`Tab` in the `:` prompt completes command names, file names, `:set` options
-and `:b` buffers, and the menu of them shows as you type (see [The
-prompt](#the-prompt)); `{count}:` starts with
+runs both, the second after the first has finished (not after `:g` and
+`:normal`, which take `|` as an argument; see [How a `:` line
+runs](#how-a--line-runs)). `Tab` in the `:` prompt completes command names,
+file names, `:set` options and `:b` buffers, and the menu of them shows as you
+type (see [The prompt](#the-prompt)); `{count}:` starts with
 `.,.+{count-1}`.
 
 ### File names
@@ -928,6 +990,17 @@ prompt](#the-prompt)); `{count}:` starts with
   'nosplitbelow' 'nosplitright') and open the file in the new group in place
   of the copy the split made; without a name they keep the copy (`:new` /
   `:vne`: a new untitled file).
+* `++enc={enc}` and `++ff={unix|dos}` in front of the name (`:e ++enc=cp932
+  src/a.txt`, `:e! ++enc=euc-jp`, `:tabe ++ff=dos x.txt`) are the file's
+  encoding and line ends, VS Code's own: `:e ++enc={enc}` is "Reopen with
+  Encoding" (`ITextFileEditorModel.setEncoding(…, EncodingMode.Decode)`; the
+  file is read again, `E37` when it has unsaved changes, `:e! ++enc=…` drops
+  them first), and with a file name that file is opened with the encoding
+  (`IEditorService.openEditor` with `encoding`; one that is open already is
+  reopened with it). `++ff=dos` / `++ff=unix` set the line ends after the
+  file is read (VS Code's "Change End of Line Sequence", an undo step, so the
+  file shows as modified when that changes it). Encodings are listed under
+  [Encodings](#encodings-and-line-ends).
 
 They are two commands that an override can use too:
 `devhubVim.edit { "file": "${args}", "bang": "${bang}" }` (`:e`) and
@@ -940,64 +1013,283 @@ on like this:
 ```jsonc
 "devhub.vim.exCommands": {
   // 'splitbelow' 'splitright'
-  "split": ["workbench.action.splitEditorDown", { "command": "devhubVim.open", "args": { "file": "${args}", "replace": true } }],
-  "vsplit": ["workbench.action.splitEditorRight", { "command": "devhubVim.open", "args": { "file": "${args}", "replace": true } }],
-  "new": ["workbench.action.splitEditorDown", { "command": "devhubVim.open", "args": { "file": "${args}", "replace": true, "untitled": true } }],
-  "vnew": ["workbench.action.splitEditorRight", { "command": "devhubVim.open", "args": { "file": "${args}", "replace": true, "untitled": true } }]
+  "split": { "commands": ["workbench.action.splitEditorDown", { "command": "devhubVim.open", "args": { "file": "${args}", "replace": true } }] },
+  "vsplit": { "commands": ["workbench.action.splitEditorRight", { "command": "devhubVim.open", "args": { "file": "${args}", "replace": true } }] },
+  "new": { "commands": ["workbench.action.splitEditorDown", { "command": "devhubVim.open", "args": { "file": "${args}", "replace": true, "untitled": true } }] },
+  "vnew": { "commands": ["workbench.action.splitEditorRight", { "command": "devhubVim.open", "args": { "file": "${args}", "replace": true, "untitled": true } }] }
 }
 ```
 
 (An override without the `devhubVim.open` step only splits, and `:sp {file}`
-drops the name.) `:w {file}` and `:sav {file}` do not take a name: `:w`
-writes the current file, `:sav` asks for one (see [Known gaps](#known-gaps)).
+drops the name.)
+
+### Writing and reading files
+
+The name is resolved as for `:e` (the workspace folder, `~`, `%`, `%:h`, a
+remote workspace's own file system), and nothing asks for a name:
+
+* `:w` is VS Code's Save (format on save and the other save participants
+  apply); `:w %` too.
+* `:w {file}` writes the whole buffer to that file and keeps editing this one
+  (Vim's "write a copy"); `:[range]w {file}` writes those lines. A file that
+  exists is `E13: File exists (add ! to override)`; `:w! {file}` overwrites
+  it. A directory is E502.
+* `:[range]w` without a name, for part of the buffer, is `E140: Use ! to
+  write partial buffer`; `:[range]w!` writes just those lines over the file
+  on disk (the buffer stays as it is, now different from the file).
+* `:w >> {file}` appends the buffer (or `:[range]w >> {file}` the lines) to the
+  file, a new one if there is none; `:w >>` appends to the current file.
+* An untitled buffer written whole (`:w {file}`) takes that name, as in Vim
+  (it is `:sav {file}`).
+* `:sav[eas] {file}` writes the buffer there (E13 when the file exists,
+  `:sav!` overwrites) and goes on editing the new file in the same editor;
+  the old file is left as it was on disk, its unsaved changes moved to the
+  new one (VS Code's Save As without the dialog).
+* `:r {file}` puts the file's lines below the cursor line (`:{n}r` below line
+  n, `:0r` above the first, `:$r` at the end), as one undo step, the cursor
+  on the first of them; `:r` alone reads the current file. A file that cannot
+  be read is `E484: Can't open file`.
+* What was written is Vim's message: `"name" [New] 3L, 42B written` /
+  `appended`. Line ends are the buffer's (LF or CRLF), with one at the end
+  of the file; the encoding is UTF-8, unless `++enc` says another.
+* `++enc={enc}` and `++ff={unix|dos}` go before the name, as in Vim
+  (`:w ++enc=sjis out.txt`, `:w ++enc=cp932 >> log.txt`): `:w ++enc={enc} {file}` writes the lines in that encoding
+  (`ITextFileService.write`, a BOM for UTF-8 with BOM and UTF-16), `++ff` with
+  those line ends; `:sav ++enc={enc} {file}` saves the buffer as that file and
+  then in that encoding; `:r ++enc={enc} {file}` reads the file decoded with
+  it. `:w ++enc={enc}` with no name is "Save with Encoding" for the current
+  file (see below), `:w ++ff={unix|dos}` sets the line ends and saves.
+
+### Encodings and line ends
+
+The file's encoding and line ends are VS Code's own, not state of the Vim
+editor, so the status bar's "UTF-8" and "LF", "Save with Encoding" and "Reopen
+with Encoding" show and change the same thing. They work in remote workspaces
+too (the text file service reads and writes, not the local file system).
+
+| | |
+| --- | --- |
+| `:set fenc={enc}` `:set fileencoding={enc}` | "Save with Encoding": `ITextFileEditorModel.setEncoding(enc, EncodingMode.Encode)`. The file is marked modified and, as when you pick it in VS Code, **saved right away** with it; the encoding is kept for the next saves. An untitled buffer takes it for the first save |
+| `:set fenc?` `:set fenc` | the encoding as VS Code names it: `fileencoding=utf8`, `shiftjis`, `eucjp`, `utf8bom`, `utf16le`, `windows1252` … (the ids in "Select Encoding") |
+| `:set bomb` `nobomb` `invbomb` `bomb!` `bomb?` | UTF-8 with BOM (`utf8bom`) or without (`utf8`); UTF-16 is always written with a BOM, so `nobomb` on it, and `bomb` on any other encoding, is E474 |
+| `:set ff={unix|dos}` `:set fileformat={unix|dos}` | the file's line ends: `unix` is LF and `dos` CRLF, VS Code's "Change End of Line Sequence" (`ITextModel.pushEOL` between two undo stops, so `u` undoes it and the file is modified). `ff=mac` (CR) is E474: VS Code has no CR line ends |
+| `:set ff?` | `fileformat=unix` / `fileformat=dos` |
+| `:e ++enc={enc}` `:e! ++enc={enc}` `:e ++enc={enc} {file}` `:e ++ff={unix|dos}` | see [File names](#file-names) |
+| `:w ++enc={enc}` `:w ++enc={enc} {file}` `:sav ++enc={enc} {file}` `:r ++enc={enc} {file}` | see [Writing and reading files](#writing-and-reading-files) |
+
+`{enc}` is a VS Code encoding id or a name as Vim or iconv spells it, in any
+case and with or without `-` / `_`: `utf-8`, `utf-8-bom`, `utf-16le`,
+`utf-16be`, `cp932` / `sjis` / `shift_jis` (all VS Code's "Japanese (Shift
+JIS)"), `euc-jp`, `euc-kr`, `gbk` / `cp936`, `big5`, `latin1`,
+`iso-8859-15` / `latin9`, `cp1252` / `windows-1252`, `koi8-r`, `cp437` … (every
+encoding of VS Code's "Select Encoding" list). A name that is not one of them is
+`E474: Invalid argument: fenc=…`; Vim's `utf-32`, `ucs-4` and the like are not
+among VS Code's. `:set fenc=` with no value, `nofenc`, `fenc&` and `fenc+=` are
+E474 too. The Tab completion of `:set fenc=`, `:e ++enc=` … lists VS Code's ids with
+their names (`:set fenc=sj<Tab>` is `shiftjis`, `ff=<Tab>` is `unix` / `dos`).
+
+### How a `:` line runs
+
+Every `:` command — Vim's and yours — is one entry in one registry
+(`common/vimEx.ts`), and one parser reads the line, as Vim does: the range,
+the name, `!`, then the argument as that command takes it, and, when the
+command takes `|`, the next command after it. The `:` prompt's completion
+reads the line with the same parser, so it always agrees with what Enter
+runs.
+
+* **Names.** Vim's built-ins answer to Vim's abbreviations (`:s` `:su` …
+  `:substitute`, `:sp[lit]`, `:norm[al]`, `:setl[ocal]`); a built-in's name is
+  letters only, so `:d3` is `:d 3` and `:ka` is `:k a`. Your commands answer
+  to their name or any unique prefix of it (`:Fo` runs `Format` when no
+  other command of yours starts with `Fo`; `E464: Ambiguous use of
+  user-defined command` when several do; a full name wins over the longer
+  names it is a prefix of).
+* **`|`** ends a command and starts the next (`\|` is a `|` in the argument).
+  `:g` `:v` `:normal` (and your commands with `"bar": false`) take the rest
+  of the line, `|` included.
+* **In order, waiting.** A command that runs a VS Code command (`:w`, `:sp`,
+  your own) is awaited before the next command of the line runs, and so is
+  each line's command in `:g`, each step of a macro (`@q`, an ex line or a
+  key bound to a VS Code command in it), each key of `:normal`. A command
+  that fails stops the line (Vim's message, `E…`, in the status bar).
+* **One undo step.** What the engine changes for one `:` line — every command
+  of it, every line of `:g`, every key of `:normal` — is one undo step. A
+  VS Code command makes its own (the editor's undo stops), so an edit after
+  waiting for one is a step of its own.
+* **The editor is fixed when `:` is pressed.** The range, the lines, `%`, the
+  cursor and the current directory are those of the editor the prompt was
+  opened from, even after a command of the line moved the focus (`:sp |
+  s/a/b/` changes the original editor's lines; a VS Code command runs on
+  whatever has the focus, as from a keybinding).
+* **Errors** are Vim's, in the status bar: `E492: Not an editor command`,
+  `E477: No ! allowed`, `E481: No range allowed`, `E488: Trailing
+  characters`, `E471: Argument required`, `E464`, `E16: Invalid range`,
+  `E20: Mark not set`, and those of each command.
+* No command modifiers (`:silent`, `:vertical`, `:keepjumps` …) and no
+  comments (`"`) yet.
+
+### Shell commands
+
+| Command | |
+| --- | --- |
+| `:!{cmd}` | runs `{cmd}` in a terminal tab in the editor area (the active group); when it ends, Vim's `shell returned N` (when it failed) and "Press any key to close the terminal"; the key closes the tab and the focus goes back to the editor |
+| `:{range}!{cmd}` | filters the lines through `{cmd}`: they are its stdin, its stdout takes their place (also when it fails, as in Vim; no output deletes them), its stderr (the first line) and a non-zero exit go to the status bar; one undo step, the cursor on the first line |
+| `:r !{cmd}` `:{n}r !{cmd}` | puts `{cmd}`'s output below the line (`:0r !` above the first) |
+| `:[range]w !{cmd}` | gives the buffer (or the lines) to `{cmd}` as stdin, in a terminal tab as `:!` |
+
+* The command is run by your `$SHELL` with `-c` (`/bin/sh` when `$SHELL` is
+  not set), plain: no terminal profile, no shell integration, nothing typed
+  into an interactive shell. It starts in Vim's current directory: the
+  workspace folder of the file (see [File names](#file-names)).
+* `%` in it is the current file (relative to that directory; `%:p` absolute,
+  `%:h` `%:t` `%:r` `%:e` as in Vim); `!` is the previous command (`:!!`
+  runs it again: `E34` when there is none); `\%` and `\!` are the characters
+  themselves. `|` is part of the command (`:!ls | wc -l`).
+* **Where the workspace is.** In a remote window (SSH, a dev container) all of
+  this runs there, on the files the editor shows: the terminal is opened with
+  the workspace folder's remote URI as its cwd (VS Code's remote terminal
+  backend), and the filters run in the built-in extension `devhub-vim-shell`
+  (`extensionKind: workspace`, so VS Code runs it in the workspace's
+  extension host: the local one for a local folder, the remote server's for
+  a remote one) with Node's `child_process`, stdin / stdout / stderr as
+  pipes. The remote server must be one built from these sources (it ships
+  the extension). A workspace with no file system of a machine (a virtual
+  one) has no shell.
+* **Long filters.** After half a second a notification shows the running
+  command with Cancel; `CTRL-C` (`devhubVim.cancelShell`, while
+  `devhubVim.shellRunning`) cancels too. Cancelling stops the command and
+  everything it started (its process group) and changes nothing
+  ("Interrupted"). The lines are followed while it runs (lines added above
+  them meanwhile do not confuse it), and what comes after it in a macro or
+  a `:g` waits for it.
+* Shell commands run in an untrusted workspace too, as VS Code's terminal
+  does: they are what you type (`:js` does not, see below). Nothing a
+  workspace contains can define a `:` command (see [Your own
+  commands](#your-own-commands)).
+
+### JavaScript: `:js` and `:jsdo`
+
+Neovim's `:lua`, `:lua =` and `:luado`, in JavaScript, with VS Code's API:
+
+| Command | |
+| --- | --- |
+| `:js {code}` | runs `{code}` as the body of an `async` function (`await` works); its value is not shown |
+| `:js ={expr}` | shows the value of `{expr}`, pretty-printed (Node's `util.inspect`, strings quoted): in the status bar, or, when it takes several lines, in the "Vim :js" output channel |
+| `:[range]jsdo {body}` | exactly `:luado`: `{body}` is the body of the function `(line, linenr) => { body }`, called for each line of the range (the whole file without one; `linenr` 1-based). `return` a string to put it in the line's place; `undefined` / `null` (no `return`) leaves the line; any other value, or a string with a line break, is an error (`E5108 … (line N)`), and the lines before it stay changed, as in Neovim. There is no expression form: `:jsdo line.trim()` changes nothing, `:jsdo return line.trim()` does. Statements are separated by `;`. One undo step |
+
+In scope, besides JavaScript's globals:
+
+| Name | |
+| --- | --- |
+| `vscode` | the whole extension API (`vscode.window`, `vscode.commands.executeCommand(...)`, `vscode.workspace` …) |
+| `editor` | the `TextEditor` the line was typed in (the one `:` was pressed in) |
+| `doc` | its `TextDocument` |
+| `sel` | its selection |
+| `vim` | `vim.mode`; `vim.registers.get(name)` (the text of `"`, `0`–`9`, `a`–`z`, `-`, `+`, `*`, `%`, `/`, `:`, `.`); `vim.registers.set(name, text, type?)` (`type`: `"char"`, `"line"`, `"block"`; `A`–`Z` append, `+` / `*` the clipboard), written back when the code is done |
+
+```vim
+:js vscode.window.showInformationMessage(doc.fileName)
+:js await vscode.commands.executeCommand('editor.action.formatDocument')
+:js =doc.lineCount
+:js =vscode.workspace.workspaceFolders.map(f => f.uri.toString())
+:js vim.registers.set('a', new Date().toISOString())
+:'<,'>jsdo return line.replace(/\s+$/, '')
+:%jsdo if (linenr % 2) return line.toUpperCase()
+:jsdo return `${linenr}: ${line}`
+```
+
+It runs in the built-in extension `devhub-vim-js` (`extensionKind: ui`), in
+the local extension host — on your Mac in a remote window too (`doc` is the
+remote file as VS Code shows it; `require('fs')` is your Mac's). `|` is part
+of the code. Errors are Neovim's: `E5107: Error loading JS` (syntax),
+`E5108: Error executing JS` (a throw).
+
+**Security.** `:js` and `:jsdo` run arbitrary code with your rights, so:
+
+* They never run in a workspace that is not trusted (Workspace Trust,
+  "Restricted Mode"): `E12: Command not allowed in an untrusted workspace`;
+  the extension itself declares `untrustedWorkspaces: false`, so VS Code
+  does not even start it there.
+* A `:js` line runs only when you type it, or from your own macros,
+  registers and `devhub.vim.exCommands`; a workspace cannot add or change ex
+  commands (the setting is read from your user settings only, see [Your own
+  commands](#your-own-commands)). Running a register (`:@a`, `@a`) whose text
+  came from a file runs what is in it, as in Vim.
 
 ### Your own commands
 
-Your own commands go in `settings.json`; they can run any command with any
-args, like a keybinding. Names must start with an uppercase letter (as Vim's
-`:command`); a lowercase name is accepted only to override a built-in one
-(any abbreviation names it: `w` and `write` are the same).
+`devhub.vim.exCommands` in your user `settings.json` (local, or the remote
+machine's user settings; **a workspace's `.vscode/settings.json` or
+`.code-workspace` is never read**: the setting is machine-scoped and DevHub
+reads only the user values, so opening a folder cannot define or redefine a
+`:` command). Settings Sync does not sync machine-scoped settings; keep it in
+your dotfiles.
+
+A name starts with an uppercase letter (as Vim's `:command`: `E183`
+otherwise) and may have digits; a lowercase name is accepted only to override
+a built-in (any abbreviation names it: `w` and `write` are the same). An
+override keeps the attributes of the built-in it does not set (an override of
+`split` still takes a file and completes file names).
+
+The value is a command id, or a spec (validated as you type by the
+settings' JSON schema, with IntelliSense for every key):
+
+| Key | Value | Vim's | |
+| --- | --- | --- | --- |
+| `command`, `args` | a command id and its args | | one command, as a keybinding runs it |
+| `commands` | `[ "id", { "command", "args"?, "ifBang"? }, … ]` | | several, in order, each awaited; `"ifBang": true` runs a step only for `:Name!`, `false` only without `!` |
+| `nargs` | `"none"` (`"0"`), `"1"`, `"?"`, `"*"`, `"+"` | `-nargs` | how many arguments: `none` errors with E488 when one is given, `1` / `+` with E471 without one; `1` and `?` take the whole argument, blanks included, `*` and `+` split it on blanks (`\ ` is a blank in one). Default: `*` when `args` uses `${args}` or `${argList}`, otherwise `none` |
+| `range` | `"none"`, `"line"`, `"range"`, `"count"` | `-range`, `-count` | what may stand before the name: nothing (E481, the default), one line (`:5Name`), a range (`:'<,'>Name`, `:%Name`; the lines are selected while the commands run, then the caret goes to the first), a count (`:3Name` or `:Name 3`) |
+| `defaultRange` | `"."`, `"%"`, a number | `-range=%`, `-count=N` | without a typed range: the cursor line (default), the whole file; the count (default 0) |
+| `bang` | `true` | `-bang` | it takes `!` (E477 otherwise) |
+| `register` | `true` | `-register` | the first argument may be a register name (`:Name x …`) |
+| `complete` | `"file"`, `"command"`, `"option"`, `"buffer"`, `"command:<id>"` | `-complete` | what Tab completes in the argument; `command:<id>` runs that command with `{ typed, line, caret }` and shows the strings (or `{ label, detail? }`) it returns |
+| `bar` | `false` | `-bar` | `\|` is part of the argument (default `true`: it starts the next command) |
+| `description` | text | | shown in the prompt's completion |
+
+Placeholders in `args` (a string that is exactly one placeholder becomes the
+typed value; inside a longer string it is replaced by its text):
+
+| Placeholder | Value | Vim's |
+| --- | --- | --- |
+| `${args}` | the argument (string) | `<args>` |
+| `${argList}` | the arguments (string[]: split on blanks for `*` / `+`, the whole argument for `1` / `?`) | `<f-args>` |
+| `${bang}` | `true` when `!` was typed (in text: `!` or empty) | `<bang>` |
+| `${range}` | `{ "start": n, "end": m }` 1-based lines as typed, `null` without a typed range (in text: `n,m`) | `<range>` |
+| `${line1}` / `${line2}` | first / last line (1-based) of the typed range, or of `defaultRange` | `<line1>` `<line2>` |
+| `${count}` | the count (range `count`), else `null` | `<count>` |
+| `${register}` | the register named first (`register`), or `""` | `<reg>` |
 
 ```jsonc
 "devhub.vim.exCommands": {
   // :Fmt — one command
   "Fmt": "editor.action.formatDocument",
-  // :'<,'>Sort — the range's lines are selected while it runs
-  "Sort": { "command": "editor.action.sortLinesAscending" },
-  // :Grep foo bar — the argument string
+  // :'<,'>Sort, :%Sort — the range's lines are selected while it runs
+  "Sort": { "command": "editor.action.sortLinesAscending", "range": "range" },
+  // :Grep foo bar, :Grep! foo — the argument string, ! as a flag
   "Grep": { "command": "workbench.action.findInFiles",
-            "args": { "query": "${args}", "triggerSearch": true, "isRegex": "${bang}" } },
+            "args": { "query": "${args}", "triggerSearch": true, "isRegex": "${bang}" },
+            "nargs": "+", "bang": true },
   // :Term npm test — a sequence, each step awaited
-  "Term": [
-    { "command": "workbench.action.terminal.focus" },
+  "Term": { "commands": [
+    "workbench.action.terminal.focus",
     { "command": "workbench.action.terminal.sendSequence", "args": { "text": "${args}\n" } }
-  ],
+  ], "nargs": "+", "bar": false },
   // :Close / :Close! — a different command with !
-  "Close": { "run": "workbench.action.closeActiveEditor",
-             "bang": "workbench.action.revertAndCloseActiveEditor" },
-  // override a built-in name
-  "w": ["editor.action.formatDocument", "workbench.action.files.save"]
+  "Close": { "commands": [
+    { "command": "workbench.action.closeActiveEditor", "ifBang": false },
+    { "command": "workbench.action.revertAndCloseActiveEditor", "ifBang": true }
+  ], "bang": true },
+  // :Down, :5Down, :Down 5 — a count
+  "Down": { "command": "cursorMove", "args": { "to": "down", "value": "${count}" },
+            "range": "count", "defaultRange": 1 },
+  // override a built-in name (the built-in's nargs / complete are kept)
+  "w": { "commands": ["editor.action.formatDocument", "workbench.action.files.save"] }
 }
 ```
 
-Syntax: `:[range]Name[!] [args]`. Ranges: `N`, `.`, `$`, `'x` (any mark,
-`'<` `'>` the last visual area; `:` in visual mode prefills `'<,'>`), `%`,
-`*`, `/pat/`, `?pat?`, `\/` `\?` `\&`, offsets (`.+2`, `$-1`), `a,b` and
-`a;b`.
-
-Placeholders in `args` (a string that is exactly one placeholder becomes the
-typed value; inside a longer string it is replaced by its text):
-
-| Placeholder | Value |
-| --- | --- |
-| `${args}` | the text after the name (string) |
-| `${argList}` | that text split on blanks (string[]) |
-| `${bang}` | `true` when `!` was typed (in text: `!` or empty) |
-| `${range}` | `{ "start": n, "end": m }` 1-based lines, `null` without a range (in text: `n,m`) |
-| `${line1}` / `${line2}` | first / last line of the range, the cursor line without one |
-
-With a range the lines are selected while the steps run (so commands that work
-on the selection get them), then the caret goes to the range's first line.
+The format before (a bare list of steps, `{ "run": …, "bang": … }`) is not
+read any more: such an entry says what it became when you use it.
 
 ### 'inccommand'
 
@@ -1031,9 +1323,24 @@ opt&` `:set opt=val` `+=` `-=` work, with the short names.
 | `textwidth` `tw` | 0 | gq / gw width (79 when 0) |
 | `nrformats` `nf` | `bin,hex` | add `alpha` for letters |
 | `report` | 2 | |
+| `fileencoding` `fenc` | the file's | VS Code's encoding of the file, see [Encodings and line ends](#encodings-and-line-ends) |
+| `fileformat` `ff` | the file's | `unix` (LF) or `dos` (CRLF), not `mac` |
+| `bomb` | the file's | UTF-8 with BOM |
 
-Indentation (`>>`, `CTRL-T`, `:retab`) uses the editor's tab size and
-"insert spaces" settings ('shiftwidth', 'tabstop', 'expandtab').
+'tabstop' (`ts`), 'shiftwidth' (`sw`) and 'expandtab' (`et`) are the
+file's own indentation in VS Code — its tab size, indent size and "insert
+spaces" (the status bar's "Spaces: 4" / "Tab Size: 4") — not options of
+Vim's: `:set ts=2 sw=2 et` changes them for that file (`ITextModel.updateOptions`,
+as "Indent Using Spaces" does), so the tabs on screen, VS Code's
+indentation, `>>`, `CTRL-T` and `:retab` all follow, and `:set ts? sw? et?`
+reads them back. `sw=0` follows the tab size (as Vim's 'shiftwidth' 0
+follows 'tabstop'); `:set ts&` is what `editor.tabSize` / `editor.indentSize` /
+`editor.insertSpaces` say for the file; `:setl[ocal]` is the same as `:set`.
+They are not in `devhub.vim.options` (the `editor.*` settings, and VS Code's
+indentation detection, set them for each file). 'fileencoding' (`fenc`),
+'fileformat' (`ff`) and 'bomb' are the file's encoding and line ends in the
+same way (VS Code's, so "Save with Encoding" and the status bar agree): see
+[Encodings and line ends](#encodings-and-line-ends).
 
 ## Keyboard layouts
 
@@ -1090,17 +1397,20 @@ otherwise.
   under it. `CTRL-R CTRL-W` / `CTRL-R CTRL-A` (the word under the cursor),
   `CTRL-V` (literal input), `CTRL-K` (digraphs), abbreviations and Tab
   completion in `/` / `?` are not there. In file names `#` (the alternate
-  file), `**` and `` `cmd` `` are not expanded, and `+cmd` / `++opt` are read
-  as part of the name.
-* `:w {file}` writes the current file (the name is not used: Vim would write
-  a copy there), and `:sav[eas] {file}` asks for the name in VS Code's save
-  dialog.
-* Not implemented: `U` (undo line), `!` / `=` with 'equalprg' (filter
-  through a program), `g@` ('operatorfunc'), `gR` (virtual replace),
+  file), `**` and `` `cmd` `` are not expanded, and `+cmd` is read as part of the
+  name.
+* `+cmd` and the `++opt` other than `++enc` and `++ff` (`++bin`, `++edit`,
+  `++bad`) are not supported (`++ff=mac` and the others are E474). `:w {file}`
+  writes UTF-8 unless `++enc` says another encoding. The file's encoding is
+  not detected by Vim's 'fileencodings' (VS Code's `files.encoding` and
+  `files.autoGuessEncoding` apply).
+* Not implemented: `U` (undo line), the `!{motion}` operator and `=` with
+  'equalprg' (use `:{range}!{cmd}`), `:sh[ell]`, `:{range}!` without a
+  command, `g@` ('operatorfunc'), `gR` (virtual replace),
   `CTRL-V {char}` / `CTRL-K` (literal / digraph input), `gm` `g0` `g$` `g^`
   (screen-line column motions), `[m ]m`, `[* ]*` `[/ ]/`, `zh zl zs ze`
   (horizontal scrolling), `zn zN zi zx`, the command-line window (`q:`), `:let`
-  and other Vimscript, `:r[ead]`, `:!`, `:make`, the location list
+  and other Vimscript, `:make`, the location list
   / tags / argument list, `CTRL-W x r T`, `'scrolloff'` (VS Code's
   `editor.cursorSurroundingLines` applies).
 * Patterns are JavaScript regular expressions (VS Code's find), not Vim's:
@@ -1124,9 +1434,10 @@ otherwise.
   and where it ended (with backspacing over the start); moving the caret with
   the mouse in between confuses it.
 * Ex commands and keys that run VS Code commands (`gc`, `=`, `gq` with a
-  formatter, folds, LSP keys) are asynchronous; in a macro the steps after
-  them do not wait for them, and `:g` runs only Vim's own commands
-  synchronously.
+  formatter, folds, LSP keys) are asynchronous. What comes after them in a
+  macro, a `:g`, a `|` line or `:normal` waits for them; keys you type
+  meanwhile do not (Vim would hold them back), and `.` replays without
+  waiting.
 * `gq` uses VS Code's formatter for the whole lines (as Neovim's LSP
   'formatexpr'), so it reformats code rather than wrapping text when the
   language has a range formatter; `gw` always wraps.
