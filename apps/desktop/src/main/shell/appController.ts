@@ -55,7 +55,13 @@ const REH_COMMIT = rehCommit({
 });
 /** And the directory it is installed under over there, `<commit>-<identity>`. */
 const REH_INSTALL_KEY = rehInstallKey(REH_COMMIT, devhubProduct.serverIdentity);
-import { activityCounters } from "../diagnostics/counters.js";
+import { activityCounters, COUNTER } from "../diagnostics/counters.js";
+import { PaneActivityTracker } from "../terminal/paneActivity.js";
+import {
+	FailureOnce,
+	terminalActivityHost,
+	terminalObservations,
+} from "./terminalActivityLoop.js";
 import {
 	metricsReport,
 	type TerminalLauncherStatus,
@@ -75,6 +81,7 @@ import {
 	type AppConditionWire,
 	type ChordHelpRowWire,
 	type LayoutPreviewWire,
+	type PaneDropWire,
 	type AssignmentBranchWire,
 	type IssueAssignment,
 	type IssueFolderRequest,
@@ -200,6 +207,7 @@ import {
 import { seedProfileSettings } from "../profileSeed.js";
 import {
 	ConfigStore,
+	DEFAULT_TERMINAL_IDLE_SECONDS,
 	defaultConfigPaths,
 	profilePresentation,
 	withProfileRuntimes,
@@ -240,12 +248,25 @@ import {
 	isQuitting,
 	shellWindow,
 	shellWindowIfCreated,
+	type ContentFocus,
 } from "./shellWindow.js";
 import {
+	paneRects,
 	reconcileEditors,
 	type KeyboardHalf,
 	type SurfaceArrangement,
 } from "./windowLayout.js";
+import {
+	CONTENT_PANE,
+	clampPaneRatio,
+	isPanePath,
+	paneTerminalSessionName,
+	resizePane,
+	type PaneLeaf,
+	type PaneSide,
+} from "../../model/paneLayout.js";
+import type { PaneTerminal } from "../../model/appModel.js";
+import type { PaneTerminalPane } from "../terminal/tmux.js";
 import {
 	chromeAudience,
 	displayAudience,
@@ -892,6 +913,22 @@ export class AppController {
 			console.error(error instanceof Error ? error.stack : error);
 		},
 	});
+	/**
+	 * One loop per machine with a Workspace on it, reading its terminals' panes
+	 * at most once a second. See `terminalActivityLoop.ts`.
+	 */
+	private readonly terminalActivity = new AgentReconcilers({
+		reconcile: (host) => this.observeTerminalsOn(host.id),
+		onFailure: (error) => {
+			console.error(error instanceof Error ? error.stack : error);
+		},
+		record: () => {
+			activityCounters.record(COUNTER.terminalActivityRound);
+		},
+	});
+	/** Each machine's output clock, round to round (`PaneActivityTracker`). */
+	private readonly paneTrackers = new Map<RuntimeId, PaneActivityTracker>();
+	private readonly terminalActivityFailures = new FailureOnce();
 	private stopWatchingConfig: (() => void) | undefined;
 
 	constructor(
@@ -940,6 +977,11 @@ export class AppController {
 		// `projectionChanged`; this is the other half arriving on its own.
 		shellWindow().onTitleChanged(() => {
 			this.refreshWindowTitle();
+		});
+		// A click into one of the content area's views is the person choosing
+		// that pane; the model is told, so the chords start from it.
+		shellWindow().onContentFocused((pane) => {
+			this.paneFocused(pane);
 		});
 		// Loaded before any page exists, so a file that would not read is said
 		// with the other startup failures. Pruned to the Agents the model has:
@@ -1253,7 +1295,17 @@ export class AppController {
 				for (const agent of this.coordinator.launchingAgents()) {
 					agents.add(agent);
 				}
-				return { workspaces, agents };
+				// A terminal is accounted for by its Workspace's list, and one
+				// being opened has its session before it is in that list.
+				const terminals = new Set<string>(this.launchingTerminals);
+				for (const workspace of this.coordinator.model.workspaces) {
+					for (const terminal of this.coordinator.model.paneTerminalsIn(
+						workspace.id,
+					)) {
+						terminals.add(terminal.id);
+					}
+				}
+				return { workspaces, agents, terminals };
 			},
 			workspaceMachines: () => this.workspaceMachines(),
 			remembered: () => this.state.session_machines,
@@ -1273,6 +1325,7 @@ export class AppController {
 		});
 		await this.sessionSweeper.sweepAll();
 		this.agentReconcilers.follow(this.agentHosts());
+		this.terminalActivity.follow(this.terminalHosts());
 		this.repositoryStatus.start();
 		this.watchForWake();
 		this.scratch.start();
@@ -1463,6 +1516,21 @@ export class AppController {
 			swapSplitFocus: () => {
 				this.swapSplitFocus();
 			},
+			cyclePaneFocus: () => {
+				this.arrive({ type: "cycle_pane_focus", direction: 1 }, undefined);
+			},
+			focusPaneTowards: (side) => {
+				this.arrive({ type: "focus_pane_towards", side }, undefined);
+			},
+			splitTerminal: (workspaceId, side) => {
+				void this.openPaneTerminal(parseWorkspaceId(workspaceId), {
+					side,
+					focus: true,
+				}).catch(report);
+			},
+			closeTerminal: (terminalId) => {
+				void this.closePaneTerminal(terminalId).catch(report);
+			},
 			toggleScratch: (focus) => {
 				// A selection change like any other, to a place only the model
 				// remembers — so it arrives exactly the way `selectContext` does.
@@ -1631,7 +1699,7 @@ export class AppController {
 	private installHistoryGestures(): void {
 		const shell = shellWindowIfCreated();
 		if (!shell) return;
-		const ownButtons = ["/agents.html", "/sidebar.html"];
+		const ownButtons = ["/agents.html", "/sidebar.html", "/pane.html"];
 		shell.window.on("app-command", (_event, command) => {
 			const direction = appCommandDirection(command);
 			if (direction === undefined) return;
@@ -1711,6 +1779,218 @@ export class AppController {
 	private swapSplitFocus(): void {
 		this.arrive({ type: "swap_split_focus" }, undefined);
 	}
+
+	//#region terminal panes
+
+	/**
+	 * Open a terminal beside the panes of one Workspace: `Cmd+Q V` / `S`, and
+	 * `devhub --tell terminal open`.
+	 *
+	 * The terminal is a tmux session of its own on the Workspace's machine —
+	 * the same server, socket and config as the Workspace's own terminals —
+	 * started in `cwd` (the Workspace's folder when absent). Only once the
+	 * session exists is the model told, so a pane is never drawn for a session
+	 * that failed to start; and a model that then refuses it (the tiling is as
+	 * deep as it goes) takes the session back down.
+	 *
+	 * `command` is typed into the shell, not run instead of it: the terminal
+	 * outlives the command, which is what somebody driving it wants.
+	 */
+	async openPaneTerminal(
+		workspaceId: WorkspaceId,
+		options: {
+			readonly side: PaneSide;
+			readonly cwd?: string;
+			readonly command?: string;
+			readonly name?: string;
+			readonly beside?: PaneLeaf;
+			readonly focus: boolean;
+		},
+	): Promise<{
+		readonly terminal: PaneTerminal;
+		readonly pane: PaneTerminalPane;
+		readonly machine: RuntimeId;
+		readonly tmux: string;
+	}> {
+		const wiring = this.terminalsWiring;
+		if (!wiring) throw new Error("the terminal runtime is not running");
+		const model = this.coordinator.model;
+		const workspace = model.workspace(workspaceId);
+		if (!workspace) throw new Error(`there is no Workspace ${workspaceId}`);
+		if (!workspace.canCreateAgent) {
+			throw new Error(
+				`${workspace.root} is closing or unavailable, so there is no folder to open a terminal in.`,
+			);
+		}
+		const machine = runtimeIdFor(workspace.location);
+		const runtime = await wiring.runtimes.for(runtimeById(machine));
+		if (!runtime.adapterAvailable) {
+			throw new Error(
+				runtime.unavailableReason ?? `there is no tmux on ${machine}`,
+			);
+		}
+		const id = randomUUID();
+		const target = {
+			machine,
+			terminalId: id,
+			workspaceId: workspace.id,
+			root: workspace.root,
+		};
+		this.launchingTerminals.add(id);
+		try {
+			const pane = await runtime.launchTerminal(target, {
+				...(options.cwd === undefined ? {} : { cwd: options.cwd }),
+			});
+			if (options.command !== undefined && options.command.length > 0) {
+				await runtime.typeIntoTerminal(target, options.command);
+			}
+			const terminal: PaneTerminal = {
+				id,
+				workspaceId: workspace.id,
+				name:
+					options.name !== undefined && options.name.trim().length > 0
+						? options.name.trim().slice(0, 200)
+						: model.nextPaneTerminalName(workspace.id),
+				cwd:
+					options.cwd === undefined || options.cwd === workspace.root
+						? undefined
+						: options.cwd,
+				command: options.command,
+				openedAt: Date.now(),
+			};
+			try {
+				this.coordinator.dispatchUser({
+					intentId: parseIntentId(randomUUID()),
+					operationId: this.freshOperationId(),
+					intent: {
+						type: "pane_terminal_opened",
+						terminal,
+						side: options.side,
+						...(options.beside === undefined ? {} : { beside: options.beside }),
+						focus: options.focus,
+					},
+				});
+			} catch (error) {
+				await runtime.closeTerminal(target).catch(() => undefined);
+				throw error;
+			} finally {
+				this.drain();
+			}
+			if (options.focus) this.placeKeyboardOnSurface();
+			return { terminal, pane, machine, tmux: runtime.tmuxPath() };
+		} finally {
+			this.launchingTerminals.delete(id);
+		}
+	}
+
+	/**
+	 * Close one terminal pane: its clients, its session, then its pane.
+	 *
+	 * The session goes first, so the pane is never gone while the shell is
+	 * still running unseen; a session already gone (the shell exited) is the
+	 * same as one closed here.
+	 */
+	async closePaneTerminal(terminalId: string): Promise<void> {
+		const wiring = this.terminalsWiring;
+		const model = this.coordinator.model;
+		const terminal = model.paneTerminal(terminalId);
+		if (!terminal) return;
+		const workspace = model.workspace(terminal.workspaceId);
+		if (wiring && workspace) {
+			await wiring.service.surfaces.closePaneTerminal({
+				machine: runtimeIdFor(workspace.location),
+				terminalId,
+				workspaceId: workspace.id,
+				root: workspace.root,
+			});
+		}
+		const focused = model.paneFocus === terminalId;
+		this.dispatchOwn({ type: "pane_terminal_closed", terminalId });
+		// The keyboard was in the pane that went; it goes where the model
+		// moved the focus to, rather than staying on a view that is gone.
+		if (focused) this.placeKeyboardOnSurface();
+	}
+
+	/**
+	 * A terminal pane's header let go of at a point: move the pane to the side
+	 * of whatever pane is under it that the point is nearest.
+	 *
+	 * Over its own pane, or outside the content area, nothing moves. The
+	 * middle of the pane under the point counts as its nearest edge as well:
+	 * there is no "drop to swap", because a drop that did two different things
+	 * depending on a few pixels is one nobody could aim.
+	 */
+	private dropPaneHeader(drop: PaneDropWire): void {
+		const shell = shellWindow();
+		const own = shell.terminalRect(drop.terminalId);
+		const model = this.coordinator.model;
+		const workspaceId = model.selectedWorkspaceId();
+		if (own === undefined || workspaceId === undefined) return;
+		const point = { x: own.x + drop.x, y: own.y + drop.y };
+		const state = shell.layoutState();
+		const panes = paneRects(shell.windowSizeForLayout(), state).panes;
+		const under = panes.find(
+			(pane) =>
+				point.x >= pane.rect.x &&
+				point.x < pane.rect.x + pane.rect.width &&
+				point.y >= pane.rect.y &&
+				point.y < pane.rect.y + pane.rect.height,
+		);
+		if (under === undefined) return;
+		if (
+			under.leaf.kind === "terminal" &&
+			under.leaf.terminalId === drop.terminalId
+		) {
+			return;
+		}
+		const fromLeft = (point.x - under.rect.x) / Math.max(1, under.rect.width);
+		const fromTop = (point.y - under.rect.y) / Math.max(1, under.rect.height);
+		const distances: readonly (readonly [PaneSide, number])[] = [
+			["left", fromLeft],
+			["right", 1 - fromLeft],
+			["above", fromTop],
+			["below", 1 - fromTop],
+		];
+		const side = [...distances].sort((a, b) => a[1] - b[1])[0]![0];
+		this.dispatchOwn({
+			type: "move_pane_terminal",
+			terminalId: drop.terminalId,
+			onto: under.leaf,
+			side,
+		});
+	}
+
+	/**
+	 * One of the content area's views took the keyboard by itself — a click.
+	 *
+	 * The model is told which pane, so `Cmd+Q X` closes the terminal the
+	 * person is typing into and `Cmd+Q O` steps from there; and a click into
+	 * the other half of the workbench/Agent split moves the selection's half,
+	 * because the keyboard being in the editor while the selection says the
+	 * Agent is the two-answers problem `SurfacePresentation` exists to end.
+	 * A focus main placed itself arrives here too, and changes nothing.
+	 */
+	private paneFocused(pane: ContentFocus): void {
+		const model = this.coordinator.model;
+		if (pane.kind === "terminal") {
+			if (model.paneFocus === pane.terminalId) return;
+			this.dispatchOwn({
+				type: "focus_pane",
+				target: { kind: "terminal", terminalId: pane.terminalId },
+			});
+			return;
+		}
+		if (model.paneFocus === undefined) return;
+		this.dispatchOwn({ type: "focus_pane", target: { kind: "content" } });
+		const selection = model.selection;
+		if (selection.presentation !== "beside") return;
+		const agentHalf = selection.context.kind === "agent";
+		if (agentHalf !== (pane.kind === "agents")) {
+			this.dispatchOwn({ type: "swap_split_focus" });
+		}
+	}
+
+	//#endregion
 
 	/**
 	 * A move made from the keyboard: make it, and take the keyboard there.
@@ -2413,6 +2693,98 @@ export class AppController {
 		return [...hosts.values()];
 	}
 
+	/**
+	 * Every machine with a Workspace on it — the machines whose terminals the
+	 * Sidebar reports on — each at no more than one round a second.
+	 */
+	private terminalHosts(): readonly ReconcileHost[] {
+		const hosts = new Map<RuntimeId, ReconcileHost>();
+		for (const workspace of this.coordinator.model.workspaces) {
+			const runtime = runtimeFor(workspace.location);
+			if (!hosts.has(runtime.id)) {
+				hosts.set(runtime.id, terminalActivityHost(runtime));
+			}
+		}
+		for (const id of this.paneTrackers.keys()) {
+			if (!hosts.has(id)) this.paneTrackers.delete(id);
+		}
+		return [...hosts.values()];
+	}
+
+	/**
+	 * One round of the terminal-activity loop, about one machine: one
+	 * `list-panes -a`, made into a reading for every Workspace on it.
+	 *
+	 * A machine that cannot be asked is skipped — the rows keep what they last
+	 * showed — and said once per reason in the log, not raised as a notice:
+	 * see `terminalActivityLoop.ts`.
+	 */
+	private async observeTerminalsOn(machine: RuntimeId): Promise<void> {
+		const wiring = this.terminalsWiring;
+		if (wiring === undefined) return;
+		let runtime: Awaited<ReturnType<typeof wiring.runtimes.for>>;
+		let reading: Awaited<ReturnType<typeof runtime.terminalPanes>>;
+		// When the reading began: a pane terminal the model learned of after
+		// this cannot have been seen by it (`AppModel.observePaneTerminals`).
+		const since = Date.now();
+		try {
+			runtime = await wiring.runtimes.for(runtimeById(machine));
+			if (!runtime.adapterAvailable) return;
+			reading = await runtime.terminalPanes();
+		} catch (error) {
+			if (this.terminalActivityFailures.failed(machine, failureText(error))) {
+				console.error(
+					`[devhub] terminal activity on ${machine}: ${failureText(error)}`,
+				);
+			}
+			return;
+		}
+		this.terminalActivityFailures.succeeded(machine);
+		let tracker = this.paneTrackers.get(machine);
+		if (tracker === undefined) {
+			tracker = new PaneActivityTracker();
+			this.paneTrackers.set(machine, tracker);
+		}
+		const verdicts = tracker.observe(
+			reading.panes,
+			Date.now(),
+			this.config?.general.terminal_idle_seconds ??
+				DEFAULT_TERMINAL_IDLE_SECONDS,
+			runtime.configuredShell,
+		);
+		// Read the model after the round, as the Agent round does: a Workspace
+		// that closed while tmux was being asked is not one to report on.
+		const workspaces = this.coordinator.model.workspaces
+			.filter((workspace) => this.machineOf(workspace.id) === machine)
+			.map((workspace) => workspace.id);
+		this.coordinator.dispatchUser({
+			intentId: parseIntentId(randomUUID()),
+			operationId: this.freshOperationId(),
+			intent: {
+				type: "terminal_activity_observed",
+				workspaces: terminalObservations(verdicts, workspaces),
+			},
+		});
+		// The same reading says which terminal panes still have a session: a
+		// shell that exited took its session with it, and its pane goes.
+		const panes = workspaces.filter(
+			(id) => this.coordinator.model.paneTerminalsIn(id).length > 0,
+		);
+		if (panes.length > 0) {
+			this.coordinator.dispatchUser({
+				intentId: parseIntentId(randomUUID()),
+				operationId: this.freshOperationId(),
+				intent: {
+					type: "pane_terminals_observed",
+					workspaces: panes,
+					alive: reading.terminals,
+					since,
+				},
+			});
+		}
+		this.drain();
+	}
+
 	markReady(): void {
 		const services = this.handedOverServices;
 		if (!services) {
@@ -2445,6 +2817,7 @@ export class AppController {
 		markCleanShutdown(this.state);
 		await this.saveState();
 		this.agentReconcilers.stop();
+		this.terminalActivity.stop();
 		this.stopWatchingWake?.();
 		this.scratch.stop();
 		this.repositoryStatus.stop();
@@ -2684,6 +3057,7 @@ export class AppController {
 		// that has lost its last needs its loop stopped. `follow` is idempotent
 		// and compares before it acts, so this is a nudge like the line above it.
 		this.agentReconcilers.follow(this.agentHosts());
+		this.terminalActivity.follow(this.terminalHosts());
 		this.releaseIdleMachines();
 		// A draft lives as long as its Agent: one that has just gone takes its
 		// draft with it. `prune` compares before it writes.
@@ -2775,13 +3149,36 @@ export class AppController {
 		// Both panes of a split are drawn; which of them holds the keyboard is
 		// which half is selected. An Agent selected `beside` is the Agent half
 		// in front, and the workspace selected `beside` is the editor half.
+		// The selected Workspace's tiling, with the seam being dragged where the
+		// pointer is: a terminal opened beside its content is laid out around
+		// whatever the selection draws (`model/paneLayout.ts`).
+		const model = this.coordinator.model;
+		const selectedWorkspace = model.selectedWorkspaceId();
+		const tree =
+			selectedWorkspace === undefined
+				? CONTENT_PANE
+				: model.paneTree(selectedWorkspace);
+		const panes =
+			this.panePreview === undefined
+				? tree
+				: resizePane(tree, this.panePreview.path, this.panePreview.ratio);
+		// Every terminal there is has a view, whichever Workspace it is in, so
+		// coming back to one finds its scrollback where it was.
+		shell.syncTerminalViews(
+			model.workspaces.flatMap((workspace) =>
+				model.paneTerminalsIn(workspace.id).map((terminal) => terminal.id),
+			),
+		);
+		const paneFocus = model.paneFocus;
 		const keyboard: KeyboardHalf = this.keyboardInSidebar
 			? "sidebar"
-			: surface.kind === "editor" ||
-				  (surface.kind === "split" &&
-						snapshot.selection.context.kind !== "agent")
-				? "editor"
-				: "agents";
+			: paneFocus !== undefined
+				? { terminal: paneFocus }
+				: surface.kind === "editor" ||
+					  (surface.kind === "split" &&
+							snapshot.selection.context.kind !== "agent")
+					? "editor"
+					: "agents";
 		shell.setLayoutState({
 			// The window was built with one of the two chromes and the setting
 			// can have moved since; the setting wins, because it is what the
@@ -2801,6 +3198,7 @@ export class AppController {
 					? { ...surface, ratio: this.splitRatioPreview }
 					: surface,
 			keyboard,
+			...(panes.kind === "content" ? {} : { panes }),
 		});
 		// The page draws its own states in the same rectangle the workbench is
 		// laid into, and the split's seam is where that rectangle ends. It is
@@ -2830,6 +3228,13 @@ export class AppController {
 	 */
 	private sidebarWidthPreview: number | undefined;
 	private splitRatioPreview: number | undefined;
+	/** A seam of the selected Workspace's tiling, being dragged. */
+	private panePreview: { path: string; ratio: number } | undefined;
+	/**
+	 * Terminals whose session is being made and that the model has not been
+	 * told of yet — what the sweep must not reap in the meantime.
+	 */
+	private readonly launchingTerminals = new Set<string>();
 
 	/** Folders whose workbench is being rebuilt, as the page is told. */
 	private readonly restartingEditors = new Set<string>();
@@ -6580,6 +6985,104 @@ export class AppController {
 				notification.on("failed", done);
 				notification.show();
 			},
+			terminalLayout: async (workspaceId) => {
+				const model = this.coordinator.model;
+				const id = this.workspaceIdOf(workspaceId);
+				const workspace = model.workspace(id);
+				if (!workspace) throw new Error(`there is no Workspace ${workspaceId}`);
+				const terminals = model.paneTerminalsIn(id);
+				// The live half — where each pane's shell is now, what it is
+				// running, and the handle — is tmux's, on the Workspace's machine.
+				// A machine that cannot be asked still has the layout to say.
+				let live: readonly PaneTerminalPane[] = [];
+				let tmux = "tmux";
+				const wiring = this.terminalsWiring;
+				if (wiring && terminals.length > 0) {
+					try {
+						const runtime = await wiring.runtimes.for(
+							runtimeById(runtimeIdFor(workspace.location)),
+						);
+						if (runtime.adapterAvailable) {
+							live = await runtime.paneTerminals();
+							tmux = runtime.tmuxPath();
+						}
+					} catch {
+						live = [];
+					}
+				}
+				const onScreen = model.selectedWorkspaceId() === id;
+				return {
+					tree: model.paneTree(id),
+					terminals: terminals.map((terminal) => {
+						const panes = live.filter(
+							(pane) =>
+								pane.terminalId === terminal.id && pane.workspaceId === id,
+						);
+						const pane = panes.find((one) => one.active) ?? panes[0];
+						return {
+							id: terminal.id,
+							name: terminal.name,
+							workspaceId: id,
+							session: paneTerminalSessionName(terminal.id),
+							openedWith: terminal.command,
+							openedAt: terminal.openedAt,
+							focused: onScreen && model.paneFocus === terminal.id,
+							visible: onScreen,
+							live:
+								pane === undefined
+									? undefined
+									: {
+											cwd: pane.cwd,
+											command: pane.command,
+											title: pane.title,
+											handle: {
+												tmux,
+												socket: pane.socketPath,
+												session: pane.sessionName,
+												window: pane.windowId,
+												windowIndex: pane.windowIndex,
+												pane: pane.paneId,
+												paneIndex: pane.paneIndex,
+											},
+										},
+						};
+					}),
+				};
+			},
+			openTerminal: async (workspaceId, request) => {
+				const opened = await this.openPaneTerminal(
+					this.workspaceIdOf(workspaceId),
+					{
+						side: request.side,
+						focus: request.focus,
+						...(request.cwd === undefined ? {} : { cwd: request.cwd }),
+						...(request.command === undefined
+							? {}
+							: { command: request.command }),
+						...(request.name === undefined ? {} : { name: request.name }),
+						// Beside the asking Agent's own pane, unless it named one of
+						// its terminals to split instead.
+						beside:
+							request.beside === undefined
+								? CONTENT_PANE
+								: { kind: "terminal", terminalId: request.beside },
+					},
+				);
+				return opened.terminal.id;
+			},
+			closeTerminal: async (workspaceId, terminalId) => {
+				const terminal = this.coordinator.model.paneTerminal(terminalId);
+				// Only the asker's own Workspace's: the service resolved the name
+				// within it, and this holds it to that.
+				if (
+					!terminal ||
+					terminal.workspaceId !== this.workspaceIdOf(workspaceId)
+				)
+					throw new Error(
+						`there is no terminal ${terminalId} in this workspace`,
+					);
+				await this.closePaneTerminal(terminalId);
+			},
 		};
 	}
 
@@ -7700,7 +8203,48 @@ export class AppController {
 			if (preview.splitRatio !== undefined) {
 				this.splitRatioPreview = preview.splitRatio ?? undefined;
 			}
+			if (preview.pane !== undefined) {
+				const pane = preview.pane;
+				this.panePreview =
+					pane === null ||
+					typeof pane.path !== "string" ||
+					!isPanePath(pane.path) ||
+					typeof pane.ratio !== "number" ||
+					!Number.isFinite(pane.ratio)
+						? undefined
+						: { path: pane.path, ratio: clampPaneRatio(pane.ratio) };
+			}
 			this.publishLayoutState();
+		});
+		// A terminal pane's ×, from that pane's own page. Only the page of the
+		// terminal it names may ask: a page closing another pane's terminal is
+		// a page reaching past its own view.
+		handle(CHANNELS.closePaneTerminal, async (event, terminalId: unknown) => {
+			if (
+				typeof terminalId !== "string" ||
+				shellWindow().terminalOfContents(event.sender) !== terminalId
+			) {
+				throw new Error("a terminal pane may close only its own terminal");
+			}
+			await this.closePaneTerminal(terminalId);
+		});
+		// A terminal pane's header, dragged and let go of. The point is in the
+		// page's own coordinates; where that is in the window, and which pane
+		// is under it, are main's to say.
+		handle(CHANNELS.dropPaneHeader, (event, drop: PaneDropWire) => {
+			if (
+				typeof drop !== "object" ||
+				drop === null ||
+				typeof drop.terminalId !== "string" ||
+				shellWindow().terminalOfContents(event.sender) !== drop.terminalId ||
+				typeof drop.x !== "number" ||
+				typeof drop.y !== "number" ||
+				!Number.isFinite(drop.x) ||
+				!Number.isFinite(drop.y)
+			) {
+				throw new Error("a pane drop names its own terminal and a point");
+			}
+			this.dropPaneHeader(drop);
 		});
 		// Escape in the Sidebar. The page can blur its own row but it cannot
 		// focus a native workbench view, so where the keyboard goes stays main's

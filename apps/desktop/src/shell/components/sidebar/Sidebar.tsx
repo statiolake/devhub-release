@@ -50,6 +50,7 @@ import {
   issueLabel,
   issueMark,
   issueProjectLine,
+  issueRepositoryName,
   checksBadge,
   hasUnresolvedConversations,
   markLines,
@@ -97,9 +98,10 @@ function setTreeTabStop(
  * type goes to the arrow-key walk.
  *
  * **A keyboard selection means "and stay here."** Somebody is standing in the
- * Sidebar after `Cmd+Q S` and walking it with the arrows; Return there chooses
- * a row without leaving the list, and the next ↓ has to still be a ↓. Escape
- * is the way out, and it is the same request this makes.
+ * Sidebar after `focus_sidebar` (from the command palette) and walking it
+ * with the arrows; Return there chooses a row without leaving the list, and
+ * the next ↓ has to still be a ↓. Escape is the way out, and it is the same
+ * request this makes.
  *
  * Which one it was is on the event and nowhere else: a click raised by a
  * pointer carries a `detail` of at least one, and a click raised by activating
@@ -222,6 +224,9 @@ function WorkspaceRow({
   const issue = repository?.issue;
   const description = describe(facts);
   const collapsed = snapshot.sidebar.collapsed;
+  // What the Workspace's own terminals are doing — absent when idle and read,
+  // which is drawn as nothing (there is no "finished" check for a terminal).
+  const terminals = workspace.terminals;
 
   return (
     <li
@@ -240,7 +245,7 @@ function WorkspaceRow({
       aria-expanded={workspace.agents.length > 0 ? true : undefined}
     >
       <div
-        className={`sidebar-row workspace-row${identity.fixed ? " is-scratch" : ""}${selected ? " is-selected" : ""}`}
+        className={`sidebar-row workspace-row${identity.fixed ? " is-scratch" : ""}${selected ? " is-selected" : ""}${terminals !== undefined && unreadShows(terminals.status, terminals.unread) ? " is-unread" : ""}`}
         data-state={workspace.state.kind}
         // The same facts, drawn. The expanded row shows two of them and the
         // rail shows none, and this is where all of them are — which is why it
@@ -346,17 +351,21 @@ function WorkspaceRow({
             </span>
           </button>
           {/* When the Issue is known it takes the branch's place after the
-              name: its icon and its title, as a quiet note. The branch is what
-              the Issue was read *from*, so once the Issue is known the Issue is
-              the better answer to "what is this" — and the branch is still a
-              line in this mark's tooltip and in the row's. A button and not
-              part of the select button, because a button cannot go inside a
-              button; it is raised above the select button's hit area like every
-              other mark. It runs under the pull request's mark and fades out
-              there — see `.row-issue-title`. */}
+              name — as its icon, and only its icon. The title used to follow
+              it as a quiet note, and a title is a sentence: on a line about
+              twenty characters wide it pushed the name and the marks around
+              and was faded out half-read anyway. So the words live where there
+              is room for all of them, in this mark's tooltip (number, title,
+              repository, branch) and in its accessible name; the row says
+              *that* it has an Issue and in which state. The branch is what the
+              Issue was read *from*, so once the Issue is known the Issue is
+              still the better answer to "what is this". A button and not part
+              of the select button, because a button cannot go inside a button;
+              it is raised above the select button's hit area like every other
+              mark — see `.row-issue-title`. */}
           {collapsed || !issue ? null : (
             <button
-              className={`row-issue-title is-issue-${issue.state}${repository?.pullRequest ? " has-pr" : ""}`}
+              className={`row-issue-title is-issue-${issue.state}`}
               type="button"
               aria-label={issueLabel(issue)}
               data-tooltip-lines={JSON.stringify([
@@ -364,6 +373,14 @@ function WorkspaceRow({
                   icon: issue.state === "closed" ? "issueClosed" : "issueOpen",
                   text: issueMark(issue),
                 },
+                ...(issueRepositoryName(repository, issue) === undefined
+                  ? []
+                  : [
+                      {
+                        icon: "repository",
+                        text: issueRepositoryName(repository, issue) as string,
+                      },
+                    ]),
                 ...(issueProjectLine(issue) === undefined
                   ? []
                   : [{ text: issueProjectLine(issue) as string }]),
@@ -382,7 +399,6 @@ function WorkspaceRow({
                 issue={issue}
                 repository={repository?.issueRepository?.repository}
               />
-              <span className="row-note row-issue-note">{issue.title}</span>
             </button>
           )}
           {/* The trailing group: what this row is, as marks, each one its own
@@ -392,6 +408,19 @@ function WorkspaceRow({
               rail's rule is that the whole entry is the select control, and a
               link that is merely invisible is still a link the pointer can
               find. */}
+          {/* The Workspace's terminals, in the mark an Agent's row leads with:
+              working while a command in one of its tmux panes is printing,
+              unread once one finished (or went quiet) unseen. Before the
+              trailing group, so the pull request stays the last column. */}
+          {collapsed || terminals === undefined ? null : (
+            <span className="row-terminal-activity">
+              <StatusMark
+                status={terminals.status}
+                unread={terminals.unread}
+                subject="Terminal"
+              />
+            </span>
+          )}
           {collapsed ? null : (
             <WorkspaceMarks repository={repository} editor={workspace.editor} />
           )}
@@ -1065,7 +1094,8 @@ export function Sidebar({ snapshot }: SidebarProps) {
   const treeFocusId = useRef<string | undefined>(undefined);
 
   /**
-   * `Cmd+Q S`: put the keyboard on the row that is selected.
+   * `focus_sidebar`: put the keyboard on the row that is selected. (Palette
+   * only since `Cmd+Q S` became the terminal split below.)
    *
    * The tree's roving tab stop is already the selected row — the layout effect
    * above keeps it there — so this focuses whatever that is and the tree's own
@@ -1081,7 +1111,7 @@ export function Sidebar({ snapshot }: SidebarProps) {
   /**
    * Escape: give the keyboard back.
    *
-   * The way out of the chrome, and the counterpart of `Cmd+Q S`. It is a
+   * The way out of the chrome, and the counterpart of `focus_sidebar`. It is a
    * request to main and not a `blur()` here, because the thing that should get
    * the keyboard is usually a native workbench view this document cannot
    * focus — `ShellWindow.focusSurface` is the one answer to where it goes, and
@@ -1140,7 +1170,7 @@ export function Sidebar({ snapshot }: SidebarProps) {
         // File ▸ Add Workspace… is the same command as the sidebar's +, so it
         // opens the same picker rather than a second way of adding a workspace.
         if (command === "open_workspace_picker") openPicker();
-        // Main's half of `Cmd+Q S` has already put the keyboard in this view;
+        // Main's half of `focus_sidebar` has already put the keyboard in this view;
         // this is the half only this page can do, which is saying which row it
         // lands on. The other end of that chord — the Agent's pane — needs no
         // message at all any more: the Agents are a view of their own, so main
