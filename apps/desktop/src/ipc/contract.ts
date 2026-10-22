@@ -535,41 +535,38 @@ export interface RepositoryStatusWire {
 export interface LayoutPreviewWire {
 	readonly sidebarWidth?: number | null;
 	readonly splitRatio?: number | null;
-	/** A seam of the selected Workspace's tiling (`PaneSeamWire.path`). */
-	readonly pane?: { readonly path: string; readonly ratio: number } | null;
+	/**
+	 * The divider between the Agent and its terminal, as the terminal's share
+	 * of the seam's `extent` — whichever way it runs (`TerminalSeamWire`).
+	 */
+	readonly terminalShare?: number | null;
 }
 
 /**
- * One seam between two panes of the selected Workspace's tiling, as main laid
- * it out — the strip the window's own page draws a divider in, because it is
- * the one place no child view covers. `extent` is the whole split it divides,
- * which is what a drag's ratio is a ratio *of*. See `model/paneLayout.ts`.
+ * The divider between the Agent and its terminal, as main laid it out — the
+ * strip the window's own page draws it in, because it is the one place no
+ * child view covers. `extent` is what a drag's share is a share *of*: the
+ * whole content area for the upright divider left of a full Agent's terminal,
+ * or the split's right half for the level one under its Agent (`stacked`).
+ * See `model/agentTerminal.ts`.
  */
-export interface PaneSeamWire {
-	readonly path: string;
-	readonly axis: "row" | "column";
-	readonly ratio: number;
+export interface TerminalSeamWire {
 	readonly x: number;
 	readonly y: number;
 	readonly width: number;
 	readonly height: number;
+	/** The terminal on the other side of it. */
+	readonly terminalId: string;
+	/** The terminal's share of `extent` now: its width, or its height. */
+	readonly share: number;
+	/** Under the Agent — a split's right half — rather than right of it. */
+	readonly stacked: boolean;
 	readonly extent: {
 		readonly x: number;
 		readonly y: number;
 		readonly width: number;
 		readonly height: number;
 	};
-}
-
-/**
- * A terminal pane's header let go of somewhere: the point, in that pane's own
- * page coordinates. Main knows where the page is in the window and which pane
- * is under the point, so it decides the rest (`AppController.dropPaneHeader`).
- */
-export interface PaneDropWire {
-	readonly terminalId: string;
-	readonly x: number;
-	readonly y: number;
 }
 
 /**
@@ -598,10 +595,10 @@ export interface WorkbenchAreaWire {
 	 */
 	readonly contentWidth: number;
 	/**
-	 * The seams between the selected Workspace's panes, when terminals are
-	 * open beside its content. Absent, or empty, is the content alone.
+	 * The divider left of the Agent's terminal, when one is shown. Absent is
+	 * the content alone.
 	 */
-	readonly seams?: readonly PaneSeamWire[];
+	readonly terminalSeam?: TerminalSeamWire;
 }
 
 /**
@@ -624,6 +621,27 @@ export interface SidebarAreaWire {
 	readonly y: number;
 	readonly width: number;
 	readonly height: number;
+}
+
+/**
+ * One item of a context menu a page asks main to put up.
+ *
+ * Only what the menu draws: the act stays with the page, which runs the item
+ * whose id comes back (`main/shell/contextMenu.ts`).
+ */
+export interface ContextMenuItemWire {
+	readonly id: string;
+	readonly label: string;
+}
+
+/**
+ * A context menu, and where the click that opened it was — in the **page's**
+ * own coordinates. Main adds where it laid the page; the page is never asked
+ * for a number main already has.
+ */
+export interface ContextMenuRequestWire {
+	readonly items: readonly ContextMenuItemWire[];
+	readonly at: { readonly x: number; readonly y: number };
 }
 
 /**
@@ -1200,6 +1218,15 @@ export interface SidebarBridge
 	 */
 	onChordArmed(listener: (armed: boolean) => void): () => void;
 	/**
+	 * Put a row's context menu up over the window, as a native menu.
+	 *
+	 * The Sidebar used to draw its own, and a box in this document is clipped
+	 * by this view — on a collapsed rail, to nothing. Resolves to the id of
+	 * the item chosen, or `undefined` when the menu was dismissed; the page
+	 * runs the item itself, the way its own buttons would.
+	 */
+	showContextMenu(request: ContextMenuRequestWire): Promise<string | undefined>;
+	/**
 	 * Raise a tooltip over the window, about a row in this column.
 	 *
 	 * The Sidebar used to draw its own, which is why the rail had none: a box
@@ -1295,26 +1322,19 @@ export interface TerminalSurfaceBridge {
 }
 
 /**
- * One terminal pane — `pane.html`, one view per terminal opened beside a
- * Workspace's panes, the terminal named by the page's fragment
- * (`pane.html#<id>`).
+ * One Agent's terminal pane — `pane.html`, one view per Agent terminal, the
+ * terminal named by the page's fragment (`pane.html#<id>`).
  *
- * Its header says which tmux session it is, so a person told "the Agent is
- * driving tm-…" can see which pane that is; its body is a terminal surface on
- * that session. It reads the projection for its name and the appearance for
- * its font, like the Agents page, and may ask exactly two things of its own:
- * to be closed, and to be put somewhere else.
+ * The page is a terminal surface on that session and nothing else: no header,
+ * no buttons. It reads the projection for its Agent's name and the appearance
+ * for its font, like the Agents page, and asks nothing of its own; closing is
+ * main's (`Cmd+Q X`, the shell exiting, `--tell terminal close`).
  */
 export interface PaneBridge
 	extends PageBridge,
 		ProjectionBridge,
 		AppearanceBridge,
-		TerminalSurfaceBridge {
-	/** Close this terminal, and its session with it — the header's ×. */
-	closePaneTerminal(terminalId: string): Promise<void>;
-	/** The header was dragged and let go of; main moves the pane. */
-	dropPaneHeader(drop: PaneDropWire): Promise<void>;
-}
+		TerminalSurfaceBridge {}
 
 /** The page DevHub speaks from — `toasts.html`. No model, by design. */
 export interface ToastsBridge extends PageBridge {
@@ -1647,8 +1667,6 @@ export const CHANNELS = {
 	openExternalUrl: "devhub:open-external-url",
 	writeClipboard: "devhub:write-clipboard",
 	previewLayout: "devhub:preview-layout",
-	closePaneTerminal: "devhub:close-pane-terminal",
-	dropPaneHeader: "devhub:drop-pane-header",
 	focusSurface: "devhub:focus-surface",
 
 	snapshotChanged: "devhub:snapshot-changed",
@@ -1688,6 +1706,8 @@ export const CHANNELS = {
 	sidebarAreaChanged: "devhub:sidebar-area-changed",
 	/** The chord prefix was armed or disarmed: the Sidebar numbers its rows. */
 	chordArmedChanged: "devhub:chord-armed-changed",
+	/** A row's context menu, put up by main as a native menu. */
+	showContextMenu: "devhub:show-context-menu",
 	/** The Sidebar asking for a tooltip over the window, about one of its rows. */
 	showTooltip: "devhub:show-tooltip",
 	/** The Sidebar taking it down again, at once. */

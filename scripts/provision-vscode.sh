@@ -3,7 +3,9 @@
 # it: check out the submodule, put the Node version VS Code's build requires in a
 # gitignored toolchain dir, install VS Code's own npm dependencies and compile.
 #
-# VS Code is consumed, never edited. Everything this script produces lives inside
+# VS Code is consumed, never edited: every run resets vscode/ to the pinned
+# commit + patches + overlay (a backup ref of what it replaced is kept).
+# Everything this script produces lives inside
 # vscode/ (npm-managed, gitignored by the submodule itself) or vscode-toolchain/.
 #
 # Idempotent: each step is skipped when its output already exists.
@@ -65,13 +67,25 @@ step() { printf '\n==> %s\n' "$1"; }
 # The pinned commit is the one the *parent repo* records (its index, so a
 # staged bump counts), not whatever the submodule's working tree happens to sit
 # on. When they differ — a `git pull` that brought a bump moves the gitlink but
-# not the checkout — scripts/vscode-submodule.sh takes the DevHub patches off
-# and checks the pinned commit out, refusing if vscode/ holds edits of the
-# developer's own. Everything below is keyed on the submodule commit (the npm
+# not the checkout — scripts/vscode-submodule.sh resets vscode/ and
+# checks the pinned commit out. Everything below is keyed on the submodule
+# commit (the npm
 # stamp, the compile and bundle stamps, the Electron target), so moving it is
 # all it takes for those steps to redo exactly what the bump invalidated.
 step "VS Code submodule"
 "$REPO_ROOT/scripts/vscode-submodule.sh" sync
+
+# --- 1b. the patches DevHub cannot avoid ------------------------------------
+# Applied first, before anything slow, so that the one thing that can stop a
+# rebuild — edits in vscode/ nobody exported — stops it within seconds rather
+# than after npm ci. Whatever an earlier run, a pull of new patches or a bump
+# left in vscode/ is taken off and redone without asking; a tree that already
+# is the pinned commit + these patches + this overlay is left untouched.
+# Applying them is scripts/apply-vscode-patches.sh, because the VS Code bump
+# workflow needs the same step on its own to find out whether the patches still
+# apply to a newer tag.
+step "patches/vscode and patches/vscode-overlay"
+"$REPO_ROOT/scripts/apply-vscode-patches.sh"
 
 # --- 2. the Node the VS Code build requires --------------------------------
 # The machine default is whatever the developer runs; VS Code's build refuses
@@ -193,12 +207,9 @@ fi
 # not.
 printf '%s' "$INSTALL_STATE" > "$INSTALL_STAMP"
 
-# --- 3b. the patches DevHub cannot avoid ------------------------------------
-# Applying them is scripts/apply-vscode-patches.sh, because the VS Code bump
-# workflow needs the same step on its own to find out whether the patches still
-# apply to a newer tag. What belongs here and not there is the stamp: it is the
+# --- 3b. what the trees below are built from --------------------------------
+# What belongs here and not in apply-vscode-patches.sh is the stamp: it is the
 # compile below that has to know what its source was.
-step "patches/vscode and patches/vscode-overlay"
 # What the trees below were built from: the submodule commit *and* the patches
 # and the overlay on top of it (`scripts/vscode-submodule.sh source-state`, the
 # one definition dev.sh and package-nightly.py compare against too). All of it
@@ -207,7 +218,6 @@ step "patches/vscode and patches/vscode-overlay"
 # current and skip the compile, leaving DevHub running yesterday's VS Code
 # against today's source.
 SOURCE_STATE="$("$REPO_ROOT/scripts/vscode-submodule.sh" source-state)"
-"$REPO_ROOT/scripts/apply-vscode-patches.sh"
 
 # --- 4. compile ------------------------------------------------------------
 # Two trees can come out of this step, each under its own stamp, because the

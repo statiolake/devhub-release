@@ -161,9 +161,10 @@ kinds of thing, and each has a rule:
   files upstream has; whole files DevHub adds to the tree (the Vim engine, the
   status bar hover) live as plain files under
   [`patches/vscode-overlay/`](patches/vscode-overlay), at the path they take in
-  `vscode/`. `scripts/apply-vscode-patches.sh` puts both on the submodule;
-  after editing either in `vscode/`, `scripts/vscode-submodule.sh export`
-  writes the change back to the half it belongs to.
+  `vscode/`. `scripts/apply-vscode-patches.sh` puts both on the submodule
+  (resetting vscode/ first, and doing nothing when the tree is already current); after editing either in `vscode/`,
+  `scripts/vscode-submodule.sh export` writes the change back to the half it
+  belongs to.
 
 DevHub's own integration ships as a built-in extension,
 [`extensions/devhub-bridge`](extensions/devhub-bridge), so that its workbench
@@ -237,18 +238,17 @@ devhub --tell agent answer A REQUEST --option N... | --text T
 devhub --tell agent wait A [--until idle|waiting|any] [--timeout S]
 devhub --tell commands | run <command-id>             # the command palette
 devhub --tell focus A|W | notify TEXT
-devhub --tell terminal open [--split right|below|left|above] [--cwd P] [--command C] [--name N] [--focus]   # Cmd+Q v / s
-devhub --tell terminal list                           # this workspace's terminals, where each is from your pane, tmux handle
-devhub --tell terminal resolve right|below|left|above [top|bottom|…] | latest
-devhub --tell terminal close T
+devhub --tell terminal open [--command C] [--focus]  # your own terminal, beside your pane (Cmd+Q v)
+devhub --tell terminal status | show                 # open/visible/focused, tmux handle, every tmux pane and where
+devhub --tell terminal close
 ```
 
 `W` is a workspace's id, folder, name or `scratch`; `A` is an agent's id, a
-unique prefix of it, or its name; `T` is a terminal's id (or prefix), name,
-session (`tm-…`) or pane (`%N`). The `terminal` commands are about the
-asker's own workspace only — a terminal opened beside its pane in the window,
-a tmux session of its own on the workspace's machine — and print the handle
-(`tmux` binary, `-S` socket, session, pane) an agent drives it with
+unique prefix of it, or its name. The `terminal` commands are about the
+asking agent's own terminal only — one per agent, a tmux session of its own
+on the workspace's machine, drawn with its pane (right of it, or under it
+beside the editor; never with the editor alone, and `visible` says so) — and
+print the handle (`tmux` binary, `-S` socket, session, pane) an agent drives it with
 (`send-keys -l`, `capture-pane -p`). See `docs/window-and-pages.md`. `issue assign` does what the Assign Issue
 sheet does — the first clone DevHub finds (or `--repo`), a worktree of the
 branch (or `--root`), the first Issue action — except that the branch is the
@@ -468,6 +468,20 @@ what `pnpm dev` runs on), `--for app` bundles `vscode/out-vscode-min` (what the
 packaged app ships), `--for all` (the default, `pnpm run provision`) does both.
 `pnpm build` asks for `app` only; `pnpm dev` warns when `vscode/out` is behind
 the patches and names `scripts/provision-vscode.sh --for dev`.
+
+`vscode/` is not edited by hand and never needs resetting by hand. Every
+provision (and so every `pnpm build`) resets it to the pinned commit plus the
+current `patches/vscode/` and `patches/vscode-overlay/`, from whatever the
+previous build, a `git pull` of new patches or a submodule bump left there: a
+tree that already is that is left untouched (nothing rewritten, so no
+recompile), anything else (an earlier apply, a file a build copied in) is taken
+off and redone without asking, and ignored build output (`node_modules`,
+`out*`, `.build`) is never touched. Every reset keeps the tree it replaced as a
+commit in `vscode/` (`git -C vscode log -g refs/devhub/vscode-before-reset`),
+so it can be looked at or restored. If you do edit `vscode/` to try a change,
+run `scripts/vscode-submodule.sh export` (writes it into the patches and the
+overlay) before the next build: a build discards whatever was not exported,
+leaving only that backup.
 
 Locally the bundle is the fast one (`DEVHUB_FAST_VSCODE_BUNDLE=1`, the default
 unless `CI` is set): the desktop bundle alone, without `--mangle-privates`, and

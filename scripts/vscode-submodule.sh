@@ -1,10 +1,16 @@
 #!/usr/bin/env bash
-# Keep the VS Code submodule's checkout in step with the commit the superproject
-# pins, without ever throwing away an edit DevHub did not make.
+# Keep the VS Code submodule's checkout equal to the commit the superproject
+# pins plus DevHub's patches and overlay.
+#
+# vscode/ is not edited by hand: every build resets it to pinned + patches +
+# overlay, whatever it holds, and keeps a backup ref of what it replaced.
 #
 #   scripts/vscode-submodule.sh sync          put vscode/ on the pinned commit
-#   scripts/vscode-submodule.sh reset         take DevHub's changes back off
-#   scripts/vscode-submodule.sh record        note the tree as "DevHub's own edits"
+#   scripts/vscode-submodule.sh reset         take everything off vscode/ that
+#                                             is not the pinned commit
+#   scripts/vscode-submodule.sh is-applied    exit 0 when vscode/ already is the
+#                                             pinned commit + the current
+#                                             patches + overlay (nothing to do)
 #   scripts/vscode-submodule.sh export        write vscode/'s DevHub changes back
 #                                             into patches/vscode/ and
 #                                             patches/vscode-overlay/
@@ -20,26 +26,25 @@
 # the superproject's *index*, not HEAD, because scripts/vscode-bump-apply.sh
 # stages a bump (`git add vscode`) before it provisions against it.
 #
-# Why `record`: the working tree is expected to differ from the pinned commit
-# (patches/vscode and patches/vscode-overlay are applied onto it, hence
-# `ignore = dirty` in .gitmodules), so "dirty" cannot tell DevHub's edits from
-# a developer's. After the overlay and after every patch
-# scripts/apply-vscode-patches.sh records a fingerprint of the tree's changes
-# inside the submodule's git dir: every tracked change, and every untracked
-# file *with its contents*, so an edit to an overlay file in vscode/ is a
-# developer's edit like any other. A tree whose changes match it, or that has
-# none, is DevHub's to reset; anything else stops with the files named. A
-# fresh checkout (CI) has no changes, so none of this costs it anything.
+# Why `reset` never refuses: nobody edits vscode/ by hand, and its working tree
+# is expected to differ from the pinned commit anyway (patches/vscode and
+# patches/vscode-overlay are applied onto it, hence `ignore = dirty` in
+# .gitmodules; the build also leaves files of its own, e.g. the
+# devhub-init/types/vscode.d.ts copy). So a reset needs no verdict on whose
+# changes they are: it resets (`reset --hard`, `clean -fd`, never `-x`, so
+# ignored node_modules, out*, .build stay) and keeps the tree it replaced as a
+# commit on refs/devhub/vscode-before-reset (with a reflog) in vscode/, so
+# nothing a reset took is gone for good:
+# `git -C vscode log -g refs/devhub/vscode-before-reset`.
 #
-# Why `export`: an edit made in vscode/ (where it compiles and its tests run)
-# has to go back to where it is kept. `export` splits the tree's changes the
-# way scripts/apply-vscode-patches.sh joins them — a change to a file upstream
-# has goes into the one patch that changes that file, a file upstream does not
-# have goes into the overlay — and refuses, changing nothing and naming each
-# path, whenever that is not a mechanical decision: see scripts/vscode_export.py.
-#
-# DEVHUB_DISCARD_VSCODE_CHANGES=1 resets regardless, for when the edits really
-# are disposable.
+# Why `export` stays: for whoever does edit vscode/ (where it compiles and its
+# tests run), the edit has to go back to where it is kept — but a build discards
+# whatever was not exported first (the backup ref is the only copy). `export`
+# splits the tree's changes the way scripts/apply-vscode-patches.sh joins
+# them — a change to a file upstream has goes into the one patch that changes
+# that file, a file upstream does not have goes into the overlay — and refuses,
+# changing nothing and naming each path, whenever that is not a mechanical
+# decision: see scripts/vscode_export.py.
 set -euo pipefail
 
 REPO_ROOT="${DEVHUB_REPO_ROOT:-$(cd "$(dirname "${BASH_SOURCE[0]}")/.." && pwd)}"
@@ -53,22 +58,10 @@ vscode_version() {
 	sed -n 's/.*"version": "\([^"]*\)".*/\1/p' "$VSCODE_DIR/package.json" 2>/dev/null | head -1
 }
 
-# The fingerprint's file inside the submodule's git dir. `devhub-patched-tree`
-# is the first format's (untracked files by name only), still read once so a
-# tree patched before the overlay existed can be reset; `record` writes `.v2`.
-git_path() {
-	local p
-	p="$(git -C "$VSCODE_DIR" rev-parse --git-path "$1")"
-	case "$p" in /*) ;; *) p="$VSCODE_DIR/$p" ;; esac
-	printf '%s' "$p"
-}
-marker_path() { git_path devhub-patched-tree.v2; }
-legacy_marker_path() { git_path devhub-patched-tree; }
-
-# Tracked files VS Code's own build rewrites while DevHub drives it, so their
-# changes are DevHub's pipeline output, not a developer's edit. They are left
-# out of the fingerprint (recorded after patching, i.e. before any build) and
-# out of the legacy patched-files check; `reset` still reverts them.
+# Tracked files VS Code's own build rewrites while DevHub drives it. They are
+# left out of the comparison with "pinned + patches + overlay", so a build's
+# rewrite alone does not make the tree look changed (and is not backed up);
+# `reset` and `is-applied` still put them back.
 #   extensions/copilot/package.json
 #     scripts/build_reh.py runs `gulp compile-copilot-extension-build`, which,
 #     with `CI` in the environment ("Running in CI environment, applying
@@ -81,73 +74,10 @@ BUILD_WRITTEN=(
 	extensions/copilot/package.json
 )
 
-# Pathspec: the whole tree minus BUILD_WRITTEN. Fills the global PATHSPEC
-# array (no mapfile: bash 3.2). Never contains an empty string.
-PATHSPEC=()
-build_pathspec() {
-	local f
-	PATHSPEC=(.)
-	for f in ${BUILD_WRITTEN[@]+"${BUILD_WRITTEN[@]}"}; do
-		[ -n "$f" ] || continue
-		PATHSPEC+=(":(exclude)$f")
-	done
-}
-
-# Every tracked change (bar BUILD_WRITTEN) and every untracked, non-ignored
-# file, by name and by the hash of its contents, hashed. Empty output means the
-# tree is its HEAD, give or take those.
-fingerprint() {
-	local changes untracked
-	build_pathspec
-	untracked="$(git -C "$VSCODE_DIR" ls-files --others --exclude-standard)"
-	changes="$(
-		git -C "$VSCODE_DIR" diff --binary HEAD -- "${PATHSPEC[@]}"
-		if [ -n "$untracked" ]; then
-			printf '%s\n' "$untracked"
-			printf '%s\n' "$untracked" | (cd "$VSCODE_DIR" && git hash-object --stdin-paths)
-		fi
-	)"
-	[ -z "$changes" ] && return 0
-	printf '%s' "$changes" | git hash-object --stdin
-}
-
-# The first format, which named untracked files without their contents.
-legacy_fingerprint() {
-	local changes
-	build_pathspec
-	changes="$(
-		git -C "$VSCODE_DIR" diff --binary HEAD -- "${PATHSPEC[@]}"
-		git -C "$VSCODE_DIR" ls-files --others --exclude-standard
-	)"
-	[ -z "$changes" ] && return 0
-	printf '%s' "$changes" | git hash-object --stdin
-}
-
 # The overlay's files, relative to it, one per line, in byte order.
 overlay_files() {
 	[ -d "$OVERLAY_DIR" ] || return 0
 	(cd "$OVERLAY_DIR" && find . -type f | sed 's|^\./||' | LC_ALL=C sort)
-}
-
-# Whether every change in the tree is one DevHub makes: a file a patch
-# modifies, or an untracked file that is an overlay file byte for byte.
-only_patched_files_changed() {
-	local changed patched f
-	build_pathspec
-	while IFS= read -r f; do
-		[ -n "$f" ] || continue
-		[ -f "$OVERLAY_DIR/$f" ] && cmp -s "$OVERLAY_DIR/$f" "$VSCODE_DIR/$f" || return 1
-	done <<EOF
-$(git -C "$VSCODE_DIR" ls-files --others --exclude-standard)
-EOF
-	changed="$(git -C "$VSCODE_DIR" diff --name-only HEAD -- "${PATHSPEC[@]}" | sort -u)"
-	patched="$(cat "$PATCHES_DIR"/*.patch 2>/dev/null | sed -n 's|^+++ b/||p' | sort -u)"
-	[ -z "$(comm -23 <(printf '%s\n' "$changed") <(printf '%s\n' "$patched"))" ]
-}
-
-cmd_record() {
-	fingerprint > "$(marker_path)"
-	rm -f "$(legacy_marker_path)"
 }
 
 # What a compiled tree is built from: the submodule commit, every patch, and
@@ -170,54 +100,71 @@ EOF
 	} | shasum | cut -d' ' -f1
 }
 
-# The tree's changes back into patches/vscode/ and patches/vscode-overlay/,
-# then recorded: the tree is exactly DevHub's again.
+# The tree's changes back into patches/vscode/ and patches/vscode-overlay/.
 cmd_export() {
 	python3 "$REPO_ROOT/scripts/vscode_export.py" "$REPO_ROOT" ${BUILD_WRITTEN[@]+"${BUILD_WRITTEN[@]}"}
-	cmd_record
 }
 
+# vscode_state.py, with the build-written paths left out of the comparison.
+state() {
+	local args=(--root "$REPO_ROOT") f
+	for f in ${BUILD_WRITTEN[@]+"${BUILD_WRITTEN[@]}"}; do
+		args+=(--exclude "$f")
+	done
+	python3 "$REPO_ROOT/scripts/vscode_state.py" "${args[@]}" "$@"
+}
+
+# Take the tree back to its commit, whatever it holds. A changed tree is first
+# kept as a commit on refs/devhub/vscode-before-reset; ignored files —
+# node_modules, out*, .build, the build caches — are never touched: no
+# `git clean -x`.
 cmd_reset() {
-	local fp recorded
-	fp="$(fingerprint)"
-	if [ -n "$fp" ] && [ "${DEVHUB_DISCARD_VSCODE_CHANGES:-0}" != 1 ]; then
-		if [ -f "$(marker_path)" ]; then
-			recorded="$(cat "$(marker_path)")"
-		elif [ -f "$(legacy_marker_path)" ]; then
-			# Recorded by the scripts before the overlay existed, so compared
-			# in the format it was written in.
-			recorded="$(cat "$(legacy_marker_path)")"
-			[ "$(legacy_fingerprint)" = "$recorded" ] && recorded="$fp"
-		elif only_patched_files_changed; then
-			# A tree patched before the marker existed: it has no record, so
-			# accept it when it changes nothing the patches do not touch.
-			recorded="$fp"
-		else
-			recorded=""
-		fi
-		if [ "$fp" != "$recorded" ]; then
-			{
-				echo "vscode-submodule.sh: vscode/ has changes that are not (only) DevHub's patches and overlay:"
-				git -C "$VSCODE_DIR" status --short --untracked-files=all | sed 's/^/  /'
-				echo "Resetting would discard them. Keep them (scripts/vscode-submodule.sh export"
-				echo "writes edits to DevHub's own changes back; git -C vscode stash, or a branch),"
-				echo "or discard them with: git -C vscode checkout -- . && git -C vscode clean -fd"
-				echo "(or rerun with DEVHUB_DISCARD_VSCODE_CHANGES=1)."
-			} >&2
-			exit 1
-		fi
-	fi
-	if [ -n "$(git -C "$VSCODE_DIR" status --porcelain)" ]; then
-		git -C "$VSCODE_DIR" checkout -- .
+	local verdict files backup count
+	verdict="$(state classify)" || die "could not read vscode/'s state"
+	files="$(printf '%s\n' "$verdict" | sed 1d)"
+	verdict="$(printf '%s\n' "$verdict" | head -1)"
+	case "$verdict" in
+		clean) ;;
+		current) state backup "reset" >/dev/null ;;
+		dirty)
+			backup="$(state backup "reset")"
+			count="$(printf '%s\n' "$files" | wc -l | tr -d ' ')"
+			echo "vscode/: resetting $count changed file(s) to the pinned commit (backup: git -C vscode show --stat ${backup:0:12})"
+			;;
+		*) die "unexpected state '$verdict'" ;;
+	esac
+	if [ -n "$(git -C "$VSCODE_DIR" status --porcelain --untracked-files=all)" ]; then
+		git -C "$VSCODE_DIR" reset -q --hard HEAD
 		git -C "$VSCODE_DIR" clean -fdq
 	fi
-	[ -z "$(git -C "$VSCODE_DIR" status --porcelain)" ] || die "vscode/ is still not clean after reverting the DevHub patches"
-	cmd_record
+	[ -z "$(git -C "$VSCODE_DIR" status --porcelain)" ] || die "vscode/ is still not clean after the reset"
+}
+
+# Exit 0 when vscode/ is the pinned commit with exactly the current patches and
+# overlay on it — nothing to apply — and 1 otherwise. A build-written file is
+# put back the way a reset would have.
+cmd_is_applied() {
+	local pinned f
+	pinned="$(pinned_commit)"
+	[ -f "$VSCODE_DIR/package.json" ] || return 1
+	[ "$(git -C "$VSCODE_DIR" rev-parse HEAD)" = "$pinned" ] || return 1
+	[ "$(state classify | head -1)" = current ] || return 1
+	for f in ${BUILD_WRITTEN[@]+"${BUILD_WRITTEN[@]}"}; do
+		[ -n "$f" ] || continue
+		if git -C "$VSCODE_DIR" cat-file -e "HEAD:$f" 2>/dev/null \
+			&& ! git -C "$VSCODE_DIR" diff --quiet HEAD -- "$f"; then
+			git -C "$VSCODE_DIR" checkout -q HEAD -- "$f"
+		fi
+	done
+}
+
+pinned_commit() {
+	git -C "$REPO_ROOT" ls-files -s -- vscode | awk '{print $2}'
 }
 
 cmd_sync() {
 	local pinned current old_version
-	pinned="$(git -C "$REPO_ROOT" ls-files -s -- vscode | awk '{print $2}')"
+	pinned="$(pinned_commit)"
 	[ -n "$pinned" ] || die "the superproject does not record a vscode submodule commit"
 
 	if [ ! -f "$VSCODE_DIR/package.json" ]; then
@@ -239,15 +186,16 @@ cmd_sync() {
 	git -C "$REPO_ROOT" submodule update --init --checkout --depth 1 -- vscode
 	[ "$(git -C "$VSCODE_DIR" rev-parse HEAD)" = "$pinned" ] \
 		|| die "vscode/ did not move to the pinned commit $pinned"
-	cmd_record
 	echo "updated vscode: ${current:0:11} (VS Code $old_version) → ${pinned:0:11} (VS Code $(vscode_version))"
 }
 
-case "${1:-}" in
+USAGE="usage: $(basename "$0") sync|reset|is-applied|export|source-state"
+[ $# -eq 1 ] || { echo "$USAGE" >&2; exit 2; }
+case "$1" in
 	sync) cmd_sync ;;
 	reset) cmd_reset ;;
-	record) cmd_record ;;
+	is-applied) cmd_is_applied ;;
 	export) cmd_export ;;
 	source-state) cmd_source_state ;;
-	*) echo "usage: $(basename "$0") sync|reset|record|export|source-state" >&2; exit 2 ;;
+	*) echo "$USAGE" >&2; exit 2 ;;
 esac

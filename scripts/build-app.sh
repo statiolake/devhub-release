@@ -89,6 +89,11 @@ ZIP_NAME="DevHub-darwin-arm64-${DATE}-${SHA}.zip"
 printf '\n==> workspace dependencies\n'
 pnpm install --frozen-lockfile
 
+# vscode/ is brought to the pinned commit + patches + overlay by provisioning
+# itself, whatever the previous build or a `git pull` left it at. vscode/ is not
+# edited by hand: anything in it that is not the pinned commit + patches +
+# overlay is discarded (a backup ref is kept in vscode/).
+#
 # Only the bundled tree the app ships (`--for app`): the packaged app never
 # loads vscode/out, so `npm run compile` is `pnpm dev`'s cost, not ours. Locally
 # the bundle is the fast one (DEVHUB_FAST_VSCODE_BUNDLE, step 4b of

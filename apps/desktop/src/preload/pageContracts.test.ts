@@ -149,21 +149,12 @@ describe("the pages, and what each of them may say", () => {
 		expect(read("./bridge.ts")).not.toContain(member);
 	});
 
-	/**
-	 * A terminal pane may close and move its own terminal, and nothing else
-	 * may close one from a page: main checks the asking contents is that
-	 * terminal's pane, and no other preload can even spell the ask.
-	 */
-	it("gives closing and moving a terminal pane to the pane page and to no other", () => {
-		for (const member of ["closePaneTerminal", "dropPaneHeader"]) {
-			for (const page of PAGES) {
-				expect(
-					read(`./${page}.ts`).includes(member),
-					`${page}: ${member}`,
-				).toBe(page === "pane");
-			}
-			expect(read("./bridge.ts")).not.toContain(member);
+	/** No page closes a terminal: that is main's (`Cmd+Q X`, the CLI, exit). */
+	it("gives no page a way to close a terminal pane", () => {
+		for (const page of PAGES) {
+			expect(read(`./${page}.ts`), page).not.toContain("closePaneTerminal");
 		}
+		expect(read("./bridge.ts")).not.toContain("closePaneTerminal");
 	});
 
 	it("reaches each page's bridge from that page's entry and from no other", () => {

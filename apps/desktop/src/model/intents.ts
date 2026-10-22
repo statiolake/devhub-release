@@ -41,8 +41,7 @@ import {
   sshHost,
 } from "./domain.js";
 import type { AppErrorWire } from "../ipc/appShell.js";
-import type { AppSnapshot, PaneFocusTarget, PaneTerminal } from "./appModel.js";
-import type { PaneLeaf, PanePath, PaneSide } from "./paneLayout.js";
+import type { AppSnapshot, PaneFocusTarget } from "./appModel.js";
 import type { SmartButtonsSpot } from "./smartButtons.js";
 import type { TerminalZoomDirection } from "./terminalZoom.js";
 import type { WorkspaceTerminalObservation } from "./terminalActivity.js";
@@ -428,15 +427,16 @@ export type UserIntent =
       readonly confirmationId: ConfirmationId;
     }
   /**
-   * Stop a GUI Agent's CLI and start it again on the same session (Restart
+   * Stop an Agent's CLI and start it again on the same session (Restart
    * session): the same Agent, pane and conversation, with a CLI that has
    * connected afresh to its MCP servers, read its configuration and plugins
-   * again, and is whatever version is installed now.
+   * again, and is whatever version is installed now. A terminal Agent's CLI
+   * is started again in the same tmux pane (`respawn-pane -k`), resuming the
+   * session it was in — Claude's `--resume <id>`, Codex's `resume <id>`.
    *
    * Asked about first when the Agent is not idle, exactly as a stop is: the
    * CLI is stopped where it stands, and whatever it is in the middle of stops
-   * with it (`confirm_restart_agent`). A terminal Agent has no restart: its
-   * CLI is the terminal's own process, not one DevHub starts.
+   * with it (`confirm_restart_agent`). Who can be restarted is `agentRestart`.
    */
   | { readonly type: "restart_agent"; readonly agentId: AgentId }
   | {
@@ -518,45 +518,43 @@ export type UserIntent =
       readonly workspaces: readonly WorkspaceTerminalObservation[];
     }
   /**
-   * A terminal's session is up; give it a pane (`model/paneLayout.ts`).
+   * An Agent's terminal session is up; it is shown (`model/agentTerminal.ts`).
    *
-   * Raised in main once the session exists — the id is main's, generated
-   * before the session was made, so it is a result and not something a page
-   * can ask for. A page asks with `Cmd+Q V`/`S` or the CLI, both of which
-   * come to main first.
+   * Raised in main once the session exists — the id names a session main
+   * made or found, so it is a result and not something a page can ask for. A
+   * page asks with `Cmd+Q V` or the CLI, both of which come to main first.
    */
   | {
-      readonly type: "pane_terminal_opened";
-      readonly terminal: PaneTerminal;
-      readonly side: PaneSide;
-      /** The pane it is split from; the one with the keyboard when absent. */
-      readonly beside?: PaneLeaf;
+      readonly type: "agent_terminal_opened";
+      readonly agentId: AgentId;
+      readonly terminalId: string;
       readonly focus: boolean;
     }
-  /** A terminal's pane goes: it was closed, and its session with it. */
-  | { readonly type: "pane_terminal_closed"; readonly terminalId: string }
-  /** A seam of one Workspace's tiling, dragged to `ratio`. */
+  /** An Agent's terminal pane shown or hidden; its session runs on. */
   | {
-      readonly type: "resize_pane";
-      readonly workspaceId: WorkspaceId;
-      readonly path: PanePath;
-      readonly ratio: number;
+      readonly type: "agent_terminal_shown";
+      readonly agentId: AgentId;
+      readonly open: boolean;
+      readonly focus: boolean;
     }
-  /** A terminal's header dropped on `side` of another pane. */
+  /** An Agent's terminal is gone: it was closed, and its session with it. */
+  | { readonly type: "agent_terminal_closed"; readonly agentId: AgentId }
+  /**
+   * The divider between an Agent and its terminal, dragged to `share`: left
+   * of it beside a full Agent, or — `stacked` — above it under a split's.
+   */
   | {
-      readonly type: "move_pane_terminal";
-      readonly terminalId: string;
-      readonly onto: PaneLeaf;
-      readonly side: PaneSide;
+      readonly type: "resize_agent_terminal";
+      readonly agentId: AgentId;
+      readonly share: number;
+      readonly stacked?: boolean;
     }
   /** The keyboard into one pane on screen — a click into it, or a chord. */
   | { readonly type: "focus_pane"; readonly target: PaneFocusTarget }
   /** `Cmd+Q O`: the next pane on screen. */
   | { readonly type: "cycle_pane_focus"; readonly direction: 1 | -1 }
-  /** `Cmd+Q ←/→/↑/↓`: the pane on that side. */
-  | { readonly type: "focus_pane_towards"; readonly side: PaneSide }
   /**
-   * One machine's reading of which pane terminals still have a session.
+   * One machine's reading of which Agent terminals still have a session.
    * Every Workspace on that machine is in `workspaces`; `since` is when the
    * reading began, in main's clock (see `AppModel.observePaneTerminals`).
    */

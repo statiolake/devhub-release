@@ -1,19 +1,14 @@
 /**
- * One terminal pane's bridge — `pane.html`.
+ * One Agent terminal pane's bridge — `pane.html`.
  *
- * A view per terminal opened beside a Workspace's panes, each a terminal
- * surface on that terminal's own tmux session. It reads the projection (its
- * name, its session) and the appearance (its font), and asks for two things
- * no other page may: to close this terminal, and to move it. See `PaneBridge`
- * in `ipc/contract.ts`, and `shell/pane/PaneApp.tsx`.
+ * A view per Agent terminal, each a terminal surface on that terminal's own
+ * tmux session, with no chrome of its own. It reads the projection (its
+ * Agent's name) and the appearance (its font) and asks for nothing else. See `PaneBridge` in `ipc/contract.ts`, and
+ * `shell/pane/PaneApp.tsx`.
  */
 
-import { contextBridge, ipcRenderer } from "electron";
-import {
-	CHANNELS,
-	type PaneBridge,
-	type PaneDropWire,
-} from "../ipc/contract.js";
+import { contextBridge } from "electron";
+import type { PaneBridge } from "../ipc/contract.js";
 import {
 	appearanceBridge,
 	openExternalUrl,
@@ -31,10 +26,6 @@ const api: PaneBridge = {
 	openExternalUrl,
 	writeClipboard,
 	terminal: terminalApi,
-	closePaneTerminal: (terminalId: string) =>
-		ipcRenderer.invoke(CHANNELS.closePaneTerminal, terminalId) as Promise<void>,
-	dropPaneHeader: (drop: PaneDropWire) =>
-		ipcRenderer.invoke(CHANNELS.dropPaneHeader, drop) as Promise<void>,
 };
 
 contextBridge.exposeInMainWorld("devhub", api);

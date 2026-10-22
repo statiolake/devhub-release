@@ -1,6 +1,10 @@
 import { describe, expect, it } from "vitest";
 import {
 	keyboardChild,
+	contentRect,
+	terminalExtent,
+	terminalSeam,
+	terminalStacked,
 	reconcileEditors,
 	agentsRect,
 	chromeVariables,
@@ -873,62 +877,96 @@ describe("the title bar and the traffic lights", () => {
 	});
 });
 
-describe("terminal panes beside the content", () => {
+describe("the Agent's terminal, with its Agent", () => {
 	const T1 = "11111111-1111-4111-8111-111111111111";
 	const T2 = "22222222-2222-4222-8222-222222222222";
-	const content = { kind: "content" } as const;
-	const right = {
-		kind: "split",
-		axis: "row",
-		ratio: 0.5,
-		first: content,
-		second: { kind: "terminal", terminalId: T1 },
-	} as const;
-
-	it("lays the workbench and the Agent inside the content pane, and the terminal beside it", () => {
-		const split = state({
-			surface: { kind: "split", editorKey: "/a", ratio: 0.5 },
-			panes: right,
-		});
-		const area = surfaceRect(WINDOW, split);
-		// 1192 wide, less one seam, halved.
-		const contentWidth = Math.round((area.width - 6) * 0.5);
-		const editor = workbenchRect(WINDOW, split);
-		const agents = agentsRect(WINDOW, split);
-		expect(editor.x).toBe(area.x);
-		expect(agents.x + agents.width).toBe(area.x + contentWidth);
-		const children = windowLayout(input({ state: split, terminals: [T1, T2] }));
-		const terminal = children.find(
+	const right = { terminalId: T1, share: 0.4 } as const;
+	const split = state({
+		surface: { kind: "split", editorKey: "/a", ratio: 0.5 },
+		terminal: right,
+	});
+	const terminalChild = (layoutState: LayoutState, id = T1) =>
+		windowLayout(input({ state: layoutState, terminals: [T1, T2] })).find(
 			(child) =>
-				child.identity.kind === "terminal" && child.identity.terminalId === T1,
+				child.identity.kind === "terminal" && child.identity.terminalId === id,
 		);
-		expect(terminal).toMatchObject({
+
+	it("lays a full Agent inside the content, and the terminal right of it", () => {
+		const full = state({ surface: { kind: "agent" }, terminal: right });
+		const area = surfaceRect(WINDOW, full);
+		// Less one seam, the terminal taking 40% of what is left.
+		const terminalWidth = Math.round((area.width - 6) * 0.4);
+		const contentWidth = area.width - 6 - terminalWidth;
+		expect(agentsRect(WINDOW, full)).toEqual({ ...area, width: contentWidth });
+		expect(terminalStacked(full)).toBe(false);
+		expect(terminalExtent(WINDOW, full)).toEqual(area);
+		expect(terminalSeam(WINDOW, full)).toEqual({
+			...area,
+			x: area.x + contentWidth,
+			width: 6,
+		});
+		expect(terminalChild(full)).toMatchObject({
 			visible: true,
 			rect: {
 				x: area.x + contentWidth + 6,
 				y: area.y,
-				width: area.width - contentWidth - 6,
+				width: terminalWidth,
 				height: area.height,
 			},
 		});
-		// A terminal of another Workspace is sized and hidden.
-		expect(
-			children.find(
-				(child) =>
-					child.identity.kind === "terminal" &&
-					child.identity.terminalId === T2,
-			)?.visible,
-		).toBe(false);
+		// Another Agent's terminal is sized and hidden, its session running.
+		expect(terminalChild(full, T2)?.visible).toBe(false);
 	});
 
-	it("is the whole area for the content when there are no terminals", () => {
-		expect(workbenchRect(WINDOW, state({ panes: content }))).toEqual(
-			workbenchRect(WINDOW, state()),
+	it("in a split, keeps the editor the whole left half and puts the terminal under the Agent", () => {
+		const area = surfaceRect(WINDOW, split);
+		const editor = workbenchRect(WINDOW, split);
+		const agents = agentsRect(WINDOW, split);
+		// The editor half is what it is without a terminal: full height, the
+		// split's own share of the whole width.
+		expect(editor).toEqual(
+			workbenchRect(WINDOW, { ...split, terminal: undefined }),
 		);
+		expect(editor.height).toBe(area.height);
+		const half = {
+			...area,
+			x: editor.x + editor.width + 6,
+			width: area.x + area.width - (editor.x + editor.width + 6),
+		};
+		expect(terminalStacked(split)).toBe(true);
+		expect(terminalExtent(WINDOW, split)).toEqual(half);
+		// Less one level seam, the terminal taking 40% of the half's height.
+		const terminalHeight = Math.round((area.height - 6) * 0.4);
+		const agentHeight = area.height - 6 - terminalHeight;
+		expect(agents).toEqual({ ...half, height: agentHeight });
+		expect(terminalSeam(WINDOW, split)).toEqual({
+			...half,
+			y: area.y + agentHeight,
+			height: 6,
+		});
+		expect(terminalChild(split)).toMatchObject({
+			visible: true,
+			rect: { ...half, y: area.y + agentHeight + 6, height: terminalHeight },
+		});
 	});
 
-	it("gives the keyboard to a terminal on screen, and to the content otherwise", () => {
-		const withTerminal = state({ panes: right, keyboard: { terminal: T1 } });
+	it("is never drawn with the workbench alone", () => {
+		const editorOnly = state({ terminal: right });
+		expect(terminalSeam(WINDOW, editorOnly)).toBeUndefined();
+		expect(terminalExtent(WINDOW, editorOnly)).toBeUndefined();
+		expect(workbenchRect(WINDOW, editorOnly)).toEqual(
+			surfaceRect(WINDOW, editorOnly),
+		);
+		expect(terminalChild(editorOnly)?.visible).toBe(false);
+	});
+
+	it("is the whole area for the content when no terminal is shown", () => {
+		expect(terminalSeam(WINDOW, state())).toBeUndefined();
+		expect(contentRect(WINDOW, state())).toEqual(surfaceRect(WINDOW, state()));
+	});
+
+	it("gives the keyboard to the terminal on screen, and to the content otherwise", () => {
+		const withTerminal = { ...split, keyboard: { terminal: T1 } } as const;
 		expect(
 			keyboardChild(input({ state: withTerminal, terminals: [T1] })),
 		).toEqual({ kind: "terminal", terminalId: T1 });
@@ -937,7 +975,7 @@ describe("terminal panes beside the content", () => {
 			kind: "editor",
 			editorKey: "/a",
 		});
-		// Nothing in the content area at all: the tiling is not drawn.
+		// Nothing in the content area at all: the terminal is not drawn.
 		expect(
 			keyboardChild(
 				input({
@@ -948,10 +986,8 @@ describe("terminal panes beside the content", () => {
 		).toEqual({ kind: "shell" });
 	});
 
-	it("stacks the terminals over the content's views and under every layer", () => {
-		const order = kinds(
-			windowLayout(input({ state: state({ panes: right }), terminals: [T1] })),
-		);
+	it("stacks the terminal over the content's views and under every layer", () => {
+		const order = kinds(windowLayout(input({ state: split, terminals: [T1] })));
 		expect(order.indexOf("terminal")).toBeGreaterThan(order.indexOf("agents"));
 		expect(order.indexOf("terminal")).toBeLessThan(order.indexOf("toasts"));
 	});

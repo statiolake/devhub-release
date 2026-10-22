@@ -22,7 +22,9 @@ import { sendLinksToTheBrowser } from "./externalLinks.js";
 import {
 	keyboardChild,
 	onScreenEditor,
-	paneSeams,
+	terminalExtent,
+	terminalSeam,
+	terminalStacked,
 	sidebarRect,
 	surfaceRect,
 	trafficLightPosition,
@@ -35,11 +37,7 @@ import {
 	type LayoutState,
 } from "./windowLayout.js";
 import type { TitleBarMode } from "../../model/config.js";
-import type {
-	PaneSeamWire,
-	SidebarAreaWire,
-	WorkbenchAreaWire,
-} from "../../ipc/contract.js";
+import type { SidebarAreaWire, WorkbenchAreaWire } from "../../ipc/contract.js";
 import { WINDOW_TITLES, type ShellWindowKind } from "../../ipc/windowTitles.js";
 import { ChromeView } from "./chromeView.js";
 import { PickerView } from "./pickerView.js";
@@ -49,6 +47,10 @@ import { shellTheme } from "./shellTheme.js";
 import { scrimColor, type ShellPalette } from "../../ipc/palette.js";
 import type { WorkbenchView } from "./workbenchView.js";
 import type { Landing } from "./chords.js";
+import {
+	WORKBENCH_RETURNED_COMMAND,
+	WorkbenchAbsence,
+} from "./workbenchAbsence.js";
 
 /**
  * The one window's construction options.
@@ -161,6 +163,8 @@ export class ShellWindow {
 	readonly titleBar: TitleBarMode;
 
 	private readonly views: WorkbenchView[] = [];
+	/** How long each workbench was off screen; see `workbenchAbsence.ts`. */
+	private readonly absence = new WorkbenchAbsence<WorkbenchView>();
 	/**
 	 * Which folder each workbench is showing — the one table there is.
 	 *
@@ -256,9 +260,9 @@ export class ShellWindow {
 	 */
 	private contentFocused: (pane: ContentFocus) => void = () => undefined;
 	/**
-	 * One view per terminal pane, by terminal id — every Workspace's, so that
-	 * coming back to a Workspace finds its terminals where they were, with
-	 * their scrollback. Made and ended by `syncTerminalViews`.
+	 * One view per Agent terminal, by terminal id — every Agent's, shown or
+	 * hidden, so that coming back to an Agent finds its terminal where it was,
+	 * with its scrollback. Made and ended by `syncTerminalViews`.
 	 */
 	private readonly terminalViews = new Map<string, ChromeView>();
 	/** Where the pages are served from, for the terminal panes made later. */
@@ -599,8 +603,8 @@ export class ShellWindow {
 	 * terminal has gone.
 	 *
 	 * Called with the model's whole list on every projection. A view is made
-	 * the first time its terminal appears and kept until it disappears — in
-	 * whichever Workspace — so a terminal is attached once and its scrollback
+	 * the first time its terminal appears and kept until it disappears — for
+	 * whichever Agent — so a terminal is attached once and its scrollback
 	 * survives switching away and back, the way the Agents' pool does.
 	 */
 	syncTerminalViews(terminalIds: readonly string[]): void {
@@ -643,24 +647,6 @@ export class ShellWindow {
 			if (contents) all.push(contents);
 		}
 		return all;
-	}
-
-	/** The terminal a pane page belongs to, from its contents. */
-	terminalOfContents(contents: Electron.WebContents): string | undefined {
-		for (const [id, view] of this.terminalViews) {
-			if (view.contents() === contents) return id;
-		}
-		return undefined;
-	}
-
-	/** Where a terminal pane is in the window, if it is on screen. */
-	terminalRect(terminalId: string): LayoutRect | undefined {
-		const child = windowLayout(this.layoutInput()).find(
-			(candidate) =>
-				candidate.identity.kind === "terminal" &&
-				candidate.identity.terminalId === terminalId,
-		);
-		return child?.visible === true ? child.rect : undefined;
 	}
 
 	/** Register the one reader of "a pane took the keyboard by itself". */
@@ -1270,19 +1256,24 @@ export class ShellWindow {
 	}
 
 	workbenchArea(): WorkbenchAreaWire {
-		const seams: PaneSeamWire[] = paneSeams(this.windowSize(), this.state).map(
-			(seam) => ({
-				path: seam.path,
-				axis: seam.axis,
-				ratio: seam.ratio,
-				...seam.rect,
-				extent: seam.extent,
-			}),
-		);
+		const size = this.windowSize();
+		const seam = terminalSeam(size, this.state);
+		const extent = terminalExtent(size, this.state);
+		const terminal = this.state.terminal;
 		return {
 			...this.workbenchRect(),
-			contentWidth: surfaceRect(this.windowSize(), this.state).width,
-			...(seams.length === 0 ? {} : { seams }),
+			contentWidth: surfaceRect(size, this.state).width,
+			...(seam === undefined || extent === undefined || terminal === undefined
+				? {}
+				: {
+						terminalSeam: {
+							...seam,
+							terminalId: terminal.terminalId,
+							share: terminal.share,
+							stacked: terminalStacked(this.state),
+							extent,
+						},
+					}),
 		};
 	}
 
@@ -1302,11 +1293,6 @@ export class ShellWindow {
 			shellTheme().palette()?.base ??
 			(theme.shouldUseDarkColors ? "dark" : "light");
 		return scrimColor(base, theme.prefersReducedTransparency);
-	}
-
-	/** The window's content size, for a caller laying the tiling out itself. */
-	windowSizeForLayout(): { width: number; height: number } {
-		return this.windowSize();
 	}
 
 	private windowSize(): { width: number; height: number } {
@@ -1497,6 +1483,23 @@ export class ShellWindow {
 			this.onScreen = onScreen;
 			this.titleChanged();
 			shellTheme().selectionChanged();
+		}
+
+		// A workbench that has just come back on screen hears how long it was
+		// away (`workbenchAbsence.ts`); it may tidy its layout. Said before the
+		// keyboard moves, so the editor it focuses is the one the keys land in.
+		const shownView =
+			onScreen === undefined ? undefined : this.viewForEditorKey(onScreen);
+		for (const { view, awayMs } of this.absence.observe(
+			this.views.filter((candidate) => !candidate.isDestroyed()),
+			(candidate) => candidate === shownView,
+			Date.now(),
+		)) {
+			view.webContents.send("vscode:runAction", {
+				id: WORKBENCH_RETURNED_COMMAND,
+				args: [{ awayMs }],
+				from: "menu",
+			});
 		}
 
 		// Where the keys go is a function of the same input, and it moves with
