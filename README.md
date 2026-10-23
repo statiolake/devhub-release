@@ -176,7 +176,9 @@ GitHub Copilot is built in too, but only completions and Next Edit Suggestions.
 Chat stays off. [`extensions/devhub-copilot`](extensions/devhub-copilot) runs
 the Copilot language server and hands its suggestions to the editor's own
 inline suggestion UI, so NES looks the way it does with the official extension.
-Its README explains what that takes.
+It is off in every window until turned on there (**Copilot: Enable in This
+Window** or its status item), and off means no language server at all; nothing
+remembers it across a reload. Its README explains what that takes.
 
 ## Lifecycle
 
@@ -298,6 +300,11 @@ terminal_idle_seconds = 5   # a Workspace row wears the Agents' working mark whi
                             # nothing for this long while you are elsewhere — until
                             # you look at that pane. 0: only exiting counts. No ✓.
                             # Settings > General. See src/main/terminal/paneActivity.ts.
+workbench_hibernate_minutes = 30  # close a Workspace's editor (renderer, extension
+                            # host, language servers) after this long off screen;
+                            # it reopens where it was when shown. Agents and tmux
+                            # stay. Not while it has unsaved editors, a busy
+                            # terminal or a debug session; never Scratch. 0: off.
 
 [scratch]
 daily = "~/junk/YYYYMMDD"   # today's Scratch folder, in the date-source tokens
