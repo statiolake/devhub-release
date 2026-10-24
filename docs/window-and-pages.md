@@ -528,6 +528,15 @@ Workspace closes its Agents' terminals with it, and a busy one (not at its
 shell's prompt) is counted in the close sheet's processes. The startup sweep
 accounts for a `tm-` session by its Agent's terminal.
 
+**Stopping an Agent with its terminal open** always asks (even an idle one):
+_Move the terminal to the editor_ or _Stop, and close the terminal_. Moving
+`move-window`s every window of the `tm-` session into the Workspace's own
+`ws-` session — the one every editor DevHub terminal tab attaches to, made
+first if it is not there, so a hibernated or closed editor finds them when it
+next attaches — with every process running on; the emptied `tm-` session
+ends, then the Agent stops (`confirm_stop_agent` with `moveTerminal`, the
+`stop_agent` effect's `moveTerminal`). A move that fails stops nothing.
+
 **For an Agent** (`devhub --tell terminal …`): always the asker's own
 terminal, named by its pane's `DEVHUB_ORIGIN`, never by a flag. `terminal open
 [--command C] [--focus]` starts it or shows it (idempotent; `--command` is
@@ -539,8 +548,17 @@ is open, visible (open, and its Agent on screen — never with the workbench
 alone) and focused and lists every tmux pane in the session with
 where it is in its window (`top-left`, `bottom-right`, … from
 `#{pane_left}`/`#{pane_top}`), so "the bottom-right pane" of a terminal the
-person split is a lookup. `terminal close` closes it. The bundled `/devhub`
-skill says when and how.
+person split is a lookup. `terminal close` closes it. `terminal panes` lists
+the panes of the asker's Workspace's editor terminals (its `ws-` session:
+session, window, `%N`, command, the foreground command line from `ps` — `ssh
+prod` —, cwd, title, active), and `terminal bring %N [--focus]` `join-pane`s
+one into the asker's terminal, still running: into a fresh terminal in place
+of its new shell, or as a split of the open one. Only that Workspace's `ws-`
+panes can be brought (never an `ag-` or another Agent's `tm-` pane); a
+window it leaves empty closes, and with its last window the `ws-` session —
+whose tmux clients exit 0, so the editor's tab just closes, and the next tab
+opened makes the session again. The bundled `/devhub` skill says when and
+how.
 
 ## Every command, by name: `Cmd+Q :`
 
@@ -749,24 +767,34 @@ share a renderer, which Chromium's same-site grouping decides.
 
 A workbench is a renderer, an extension host and its language servers and
 watchers, so one per Workspace adds up. **A workbench away longer than
-`general.workbench_hibernate_minutes` (default 30; `0` is off) is closed**,
+`general.workbench_hibernate_minutes` (default 10; `0` is off) is closed**,
 measured by the same `workbenchAbsence.ts` as the tidy above (a split is on
-screen; a workbench never shown is away from launch). Each minute
-`hibernateAwayWorkbenches` asks it what closing would lose
-(`vscode:devhubKeepAwake`, answered by the overlay's
-`devhubHibernate.contribution.ts`): unsaved editors, a process in one of its
-own terminals (a task, or a shell with children; DevHub's terminal is tmux and
-never counts), a debug session. Any answer, or none, keeps it up — the rule is
-"skip when dirty", not hot exit. Otherwise it is unloaded as VS Code closes a
-window (`UnloadReason.CLOSE`: storage written, extensions deactivated) and
-its view destroyed, and the folder is _asleep_: `reconcileEditors` opens it
-again only when it is selected, through the ordinary open path, with
-"Restarting the editor…" until it loads, and VS Code restores its editors and
-layout from workspace storage. Nothing else is touched: the row, its Agents,
-their tmux sessions, GUI conversations and repository status. An SSH or dev
-container workbench reconnects as any open does (the container is left
-running). Scratch never sleeps: the Agent panes take their colours from it.
-A woken workbench is a new view, so it is not tidied on its return.
+screen; a workbench never shown is away from launch), and so is the least
+recently shown one once more than `general.workbench_awake_max` (default 3;
+`0` is no cap) are up — checked when one opens and each minute
+(`hibernateAwayWorkbenches`, `capAwakeWorkbenches`). Scratch, SSH and dev
+container workbenches are neither closed nor counted. Before closing, main
+asks the workbench what that would lose (`vscode:devhubKeepAwake`, answered by
+the overlay's `devhubHibernate.contribution.ts`): a process in one of its own
+terminals (a task, or a shell with children; DevHub's terminal is tmux and
+never counts), a debug session, and unsaved editors only with `files.hotExit`
+off. Any answer, or none, keeps it up; past the cap the next one is tried, and
+with none left the cap is exceeded. Otherwise its frame is captured
+(`capturePage`) and it is unloaded as VS Code unloads every window on Cmd+Q
+(`UnloadReason.QUIT`: the backup tracker backs up unsaved editors instead of
+asking, storage is written, extensions deactivate), and its view destroyed.
+The folder is then _asleep_: `reconcileEditors` does not open it, and
+selecting it wakes it through the ordinary open path, whose
+`registerFolderBackup` hands it the same backup folder, so VS Code restores
+its editors, layout and unsaved changes. `Cmd+Q N`/`P` landing on it waits
+`WAKE_DELAY_MS` (1 s) first, in case it is only passed through; leaving
+cancels, and any key but a modifier wakes it at once. Until the woken view
+has loaded (it is `hidden` in the arrangement, a split keeping its Agent),
+the page draws the captured frame grey and dim in the hole, with "休止中"
+while asleep and "起動中…" while it starts; the frame lives in memory only.
+Nothing else is touched: the row, its Agents, their tmux sessions, GUI
+conversations and repository status. A woken workbench is a new view, so it
+is not tidied on its return.
 
 Time to the first editor, measured on an isolated instance from the process's
 own start to the first workbench's `did-finish-load`, six runs each, before

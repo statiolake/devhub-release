@@ -208,6 +208,7 @@ import { seedProfileSettings } from "../profileSeed.js";
 import {
 	ConfigStore,
 	DEFAULT_TERMINAL_IDLE_SECONDS,
+	DEFAULT_WORKBENCH_AWAKE_MAX,
 	DEFAULT_WORKBENCH_HIBERNATE_MINUTES,
 	defaultConfigPaths,
 	profilePresentation,
@@ -260,7 +261,7 @@ import {
 	agentTerminalSessionName,
 	clampTerminalShare,
 } from "../../model/agentTerminal.js";
-import type { PaneTerminalPane } from "../terminal/tmux.js";
+import type { MarkedPane } from "../terminal/tmux.js";
 import {
 	chromeAudience,
 	displayAudience,
@@ -288,7 +289,11 @@ import {
 } from "./editorSupervisor.js";
 import { appearanceMode } from "./appearanceMode.js";
 import { editorElement, shellTitleFor } from "./shellTitle.js";
-import { HIBERNATE_CHECK_MS, hibernate } from "./workbenchHibernation.js";
+import {
+	HIBERNATE_CHECK_MS,
+	WAKE_DELAY_MS,
+	hibernate,
+} from "./workbenchHibernation.js";
 import type { ShellPalette } from "../../ipc/palette.js";
 import type { WorkbenchView } from "./workbenchView.js";
 import { agents, inspectWorkspaceResources, terminals } from "./adapters.js";
@@ -753,6 +758,12 @@ export class AppController {
 	private readonly asleep = new Set<string>();
 	/** Folders being asked whether they may sleep. */
 	private readonly hibernating = new Set<string>();
+	/** Set while `capAwakeWorkbenches` is closing workbenches. */
+	private capping = false;
+	/** An asleep folder `Cmd+Q N/P` landed on, not woken for `WAKE_DELAY_MS`. */
+	private wakeHold:
+		| { readonly folder: string; readonly timer: ReturnType<typeof setTimeout> }
+		| undefined;
 
 	/**
 	 * The one place anything waits for VS Code's main process to be usable.
@@ -1093,6 +1104,7 @@ export class AppController {
 		this.userDataPath = userDataPath;
 		setInterval(() => {
 			this.hibernateAwayWorkbenches();
+			this.capAwakeWorkbenches();
 		}, HIBERNATE_CHECK_MS);
 		const config = this.config;
 		// On a state file that has never existed, the configured socket *is* the
@@ -1503,7 +1515,10 @@ export class AppController {
 		};
 		const chordHost: ChordHost = {
 			snapshot: () => this.snapshot(),
-			selectContext: (context, presentation, focus) => {
+			selectContext: (context, presentation, focus, passing) => {
+				if (passing && context.kind === "workspace") {
+					this.holdWake(context.workspaceId);
+				}
 				this.arrive(
 					intentFromWire({
 						type: "select_context",
@@ -1515,6 +1530,9 @@ export class AppController {
 			},
 			swapSplitFocus: () => {
 				this.swapSplitFocus();
+			},
+			typed: () => {
+				this.releaseWake();
 			},
 			cyclePaneFocus: () => {
 				this.arrive({ type: "cycle_pane_focus", direction: 1 }, undefined);
@@ -1939,6 +1957,59 @@ export class AppController {
 		// rather than staying on a view that is gone.
 		if (focused) this.placeKeyboardOnSurface();
 		return true;
+	}
+
+	/** An Agent's terminal's target, with the tmux of its Workspace's machine. */
+	private async terminalOf(agentId: AgentId, terminalId?: string) {
+		const wiring = this.terminalsWiring;
+		if (!wiring) throw new Error("the terminal runtime is not running");
+		const model = this.coordinator.model;
+		const workspace = model.workspaceForAgent(agentId);
+		if (!workspace) throw new Error(`there is no Agent ${agentId}`);
+		const machine = runtimeIdFor(workspace.location);
+		return {
+			runtime: await wiring.runtimes.for(runtimeById(machine)),
+			workspaceId: workspace.id,
+			target: {
+				machine,
+				terminalId:
+					terminalId ?? model.agentTerminal(agentId)?.terminalId ?? agentId,
+				workspaceId: workspace.id,
+				root: workspace.root,
+			},
+		};
+	}
+
+	/**
+	 * `devhub --tell terminal bring`: one pane of the Workspace's editor
+	 * terminal into the Agent's, its process running on — the terminal
+	 * opened with it in place of the fresh shell, or the pane added as a
+	 * split of the one open.
+	 */
+	private async bringPane(
+		agentId: AgentId,
+		paneId: string,
+		focus: boolean,
+	): Promise<{ readonly created: boolean }> {
+		const { created, terminalId } = await this.openAgentTerminal(agentId, {
+			focus,
+		});
+		const { runtime, target } = await this.terminalOf(agentId, terminalId);
+		await runtime.joinIntoTerminal(target, paneId, created);
+		return { created };
+	}
+
+	/**
+	 * The stop sheet's "Move the terminal to the editor": the terminal's
+	 * windows go to the Workspace's editor terminal (`ws-` session, which
+	 * the editor attaches to whenever it is up), still running, and the
+	 * Agent's pane closes on its emptied session.
+	 */
+	private async moveAgentTerminalToEditor(agentId: AgentId): Promise<void> {
+		if (!this.coordinator.model.agentTerminal(agentId)) return;
+		const { runtime, target } = await this.terminalOf(agentId);
+		await runtime.moveTerminalToWorkspace(target);
+		await this.closeAgentTerminal(agentId);
 	}
 
 	/** `Cmd+Q X` in the terminal: by the terminal's id. */
@@ -3157,16 +3228,22 @@ export class AppController {
 		// workbench being rebuilt is a state of the area rather than a reason
 		// to leave it — in both cases the page has the rectangle and no
 		// workbench is over it.
+		const hidden = restarting ? { hidden: true as const } : {};
 		const surface: SurfaceArrangement =
-			snapshot.readiness !== "ready" || restarting
+			snapshot.readiness !== "ready"
 				? { kind: "none" }
 				: layout.kind === "agent"
 					? { kind: "agent" }
 					: editorKey === undefined
 						? { kind: "none" }
 						: layout.kind === "split"
-							? { kind: "split", editorKey, ratio: snapshot.splitRatio }
-							: { kind: "editor", editorKey };
+							? {
+									kind: "split",
+									editorKey,
+									ratio: snapshot.splitRatio,
+									...hidden,
+								}
+							: { kind: "editor", editorKey, ...hidden };
 		// Both panes of a split are drawn; which of them holds the keyboard is
 		// which half is selected. An Agent selected `beside` is the Agent half
 		// in front, and the workspace selected `beside` is the editor half.
@@ -3831,7 +3908,12 @@ export class AppController {
 				return;
 			case "stop_agent":
 			case "terminate_agent":
-				await this.stopAgent(effect.token, effect.agentId, effect.kind);
+				await this.stopAgent(
+					effect.token,
+					effect.agentId,
+					effect.kind,
+					effect.kind === "stop_agent" && effect.moveTerminal === true,
+				);
 				return;
 			case "restart_agent":
 				await this.restartAgent(effect.token, effect.agentId);
@@ -4419,6 +4501,7 @@ export class AppController {
 		token: OperationToken,
 		agentId: ReturnType<typeof parseAgentId>,
 		kind: "stop_agent" | "terminate_agent",
+		moveTerminal: boolean,
 	): Promise<void> {
 		const adapter = agents();
 		if (!adapter) {
@@ -4429,6 +4512,24 @@ export class AppController {
 				detail: "The Agent runtime is not running, so no Agent can be stopped.",
 			});
 			return;
+		}
+		if (moveTerminal) {
+			try {
+				await this.moveAgentTerminalToEditor(agentId);
+			} catch (error: unknown) {
+				// Not stopped: stopping would end what the person chose to keep.
+				this.accept({
+					type: "agent_stop_completed",
+					token,
+					agentId,
+					result: {
+						kind: "failed",
+						code: "tmux_command_failed",
+						detail: `DevHub could not move the terminal to the editor, so the Agent was not stopped: ${failureText(error)}`,
+					},
+				});
+				return;
+			}
 		}
 		const result =
 			kind === "stop_agent"
@@ -5303,17 +5404,30 @@ export class AppController {
 	 * it is not, and main now refuses to be told otherwise.
 	 */
 	private announceRestarting(folder: string, restarting: boolean): void {
+		if (restarting) this.restartingEditors.add(folder);
+		else this.restartingEditors.delete(folder);
+		this.sendEditorRestarting(folder, restarting);
+		// A workbench that is away is not the thing in the content area, and
+		// the one that is back is; both move the arrangement.
+		this.publishLayoutState();
+	}
+
+	/** `frame`: asleep, with the frame it left (`EditorRestartingWire`). */
+	private sendEditorRestarting(
+		folder: string,
+		restarting: boolean,
+		frame?: string,
+	): void {
 		const surfaceKey = this.coordinator.model.workspaces
 			.filter((workspace) => workspace.root === folder)
 			.map((workspace) => `workspace-editor:${workspace.id}`)
 			.at(0);
-		if (restarting) this.restartingEditors.add(folder);
-		else this.restartingEditors.delete(folder);
 		if (surfaceKey === undefined) return;
-		this.send(CHANNELS.editorRestarting, { surfaceKey, restarting });
-		// A workbench that is away is not the thing in the content area, and
-		// the one that is back is; both move the arrangement.
-		this.publishLayoutState();
+		this.send(CHANNELS.editorRestarting, {
+			surfaceKey,
+			restarting,
+			...(frame === undefined ? {} : { frame }),
+		});
 	}
 
 	private superviseEditorView(folder: string, view: WorkbenchView): void {
@@ -5558,8 +5672,17 @@ export class AppController {
 			selectedKey === undefined
 				? undefined
 				: this.editorKeyForSurfaceKey(selectedKey);
-		// An asleep workbench opens again when its editor is shown.
-		if (selected !== undefined && this.asleep.delete(selected)) {
+		// An asleep workbench opens again when its editor is shown, unless
+		// `Cmd+Q N/P` is maybe only passing through it.
+		if (this.wakeHold !== undefined && this.wakeHold.folder !== selected) {
+			clearTimeout(this.wakeHold.timer);
+			this.wakeHold = undefined;
+		}
+		if (
+			selected !== undefined &&
+			this.wakeHold === undefined &&
+			this.asleep.delete(selected)
+		) {
 			this.announceRestarting(selected, true);
 		}
 
@@ -5577,7 +5700,9 @@ export class AppController {
 			.filter((workspace) => workspace.state.kind !== "unavailable")
 			.map((workspace) => workspace.key);
 		for (const folder of this.asleep) {
-			if (!wanted.includes(folder)) this.asleep.delete(folder);
+			if (wanted.includes(folder)) continue;
+			this.asleep.delete(folder);
+			this.sendEditorRestarting(folder, false);
 		}
 		const gaveUp = this.editorSupervisor.gaveUpKeys();
 		const plan = reconcileEditors({
@@ -5614,6 +5739,7 @@ export class AppController {
 		for (const folder of plan.create) {
 			void this.ensureEditorView(folder).then(
 				(view) => {
+					if (view) this.capAwakeWorkbenches();
 					// No view and still wanted is a failure that said nothing:
 					// the next tick would simply open another window for the same
 					// folder. A folder whose workspace went `unavailable` during
@@ -5647,68 +5773,175 @@ export class AppController {
 	}
 
 	/**
-	 * Close every workbench away longer than `general.workbench_hibernate_minutes`
-	 * that may be closed (`workbenchHibernation.ts`). Scratch stays: the Agent
-	 * panes take their colours from it, and an empty window is it.
+	 * The workbenches that may sleep: not Scratch (the Agent panes take their
+	 * colours from it, and an empty window is it), not SSH or a dev container
+	 * (their weight is on the far machine, and reconnecting costs).
 	 */
+	private sleepableWorkspaces() {
+		const scratchId = this.coordinator.model.scratchWorkspaceId;
+		return this.coordinator.model.workspaces.filter(
+			(workspace) =>
+				workspace.id !== scratchId &&
+				workspace.location.kind === "local" &&
+				workspace.editor.kind === "host",
+		);
+	}
+
+	/** Close every workbench away longer than `general.workbench_hibernate_minutes`. */
 	private hibernateAwayWorkbenches(): void {
 		const shell = shellWindowIfCreated();
 		const minutes =
 			this.config?.general.workbench_hibernate_minutes ??
 			DEFAULT_WORKBENCH_HIBERNATE_MINUTES;
-		if (!shell || isQuitting() || !(minutes > 0)) return;
-		const scratchId = this.coordinator.model.scratchWorkspaceId;
-		for (const workspace of this.coordinator.model.workspaces) {
-			const folder = workspace.key;
-			const away = () =>
-				(shell.editorAwayMs(folder, Date.now()) ?? 0) >= minutes * 60_000;
-			if (
-				workspace.id === scratchId ||
-				this.hibernating.has(folder) ||
-				this.restartingEditors.has(folder) ||
-				!away()
-			) {
-				continue;
-			}
-			this.hibernating.add(folder);
-			void (async () => {
-				const services = await this.services();
-				const codeWindow = await this.editorWindowFor(folder);
-				if (editorRuntimeState(codeWindow) !== "running") return;
-				await hibernate({
-					away,
-					keepAwake: () => readKeepAwake(workbenchContentsOf(codeWindow)),
-					unload: () =>
-						withDeadline<boolean>(
-							services
-								.lifecycle()
-								.unload(workbenchOf(codeWindow), UnloadReason.CLOSE),
-							CLOSE_STEP_TIMEOUT_MS,
-							"the workbench did not unload",
-						).finally(() => {
-							// A question raised by the unload is nobody's to answer.
-							this.withdrawWorkbenchQuestions(workspace.id);
-						}),
-					sleep: () => {
-						console.log(
-							`[devhub] workbench '${folder}' asleep after being away`,
-						);
-						this.asleep.add(folder);
-						this.disposeEditorView(workspace.id);
-						this.syncEditorViews();
-						this.syncEditorViewInBackground();
-					},
-				});
-			})()
-				.catch((error: unknown) => {
-					console.error(
-						`[devhub] workbench '${folder}' could not sleep: ${describeFailure(error)}`,
-					);
-				})
-				.finally(() => {
-					this.hibernating.delete(folder);
-				});
+		if (!shell || !(minutes > 0)) return;
+		for (const workspace of this.sleepableWorkspaces()) {
+			void this.hibernateWorkbench(
+				workspace,
+				() =>
+					(shell.editorAwayMs(workspace.key, Date.now()) ?? 0) >=
+					minutes * 60_000,
+			);
 		}
+	}
+
+	/**
+	 * Keep at most `general.workbench_awake_max` sleepable workbenches up,
+	 * closing the least recently shown first; one that may not sleep is
+	 * passed over, and none left lets the count stand.
+	 */
+	private capAwakeWorkbenches(): void {
+		const shell = shellWindowIfCreated();
+		const max =
+			this.config?.general.workbench_awake_max ?? DEFAULT_WORKBENCH_AWAKE_MAX;
+		if (!shell || !(max > 0) || this.capping) return;
+		const now = Date.now();
+		const awake = this.sleepableWorkspaces().filter(
+			(workspace) =>
+				shell.editorKeys().includes(workspace.key) &&
+				!this.hibernating.has(workspace.key),
+		);
+		const away = (workspace: (typeof awake)[number]) =>
+			shell.editorAwayMs(workspace.key, now);
+		const candidates = awake
+			.filter((workspace) => away(workspace) !== undefined)
+			.sort((a, b) => (away(b) ?? 0) - (away(a) ?? 0));
+		let excess = awake.length - max;
+		if (excess <= 0) return;
+		this.capping = true;
+		void (async () => {
+			for (const workspace of candidates) {
+				if (excess <= 0) break;
+				const slept = await this.hibernateWorkbench(
+					workspace,
+					() => shell.editorAwayMs(workspace.key, Date.now()) !== undefined,
+				);
+				if (slept) excess -= 1;
+			}
+		})().finally(() => {
+			this.capping = false;
+		});
+	}
+
+	/**
+	 * Close one workbench if it may be (`workbenchHibernation.ts`), keeping the
+	 * frame it shows for the page to stand in for it.
+	 */
+	private async hibernateWorkbench(
+		workspace: { readonly id: WorkspaceId; readonly key: string },
+		away: () => boolean,
+	): Promise<boolean> {
+		const folder = workspace.key;
+		if (
+			isQuitting() ||
+			this.hibernating.has(folder) ||
+			this.restartingEditors.has(folder) ||
+			!away()
+		) {
+			return false;
+		}
+		this.hibernating.add(folder);
+		try {
+			const services = await this.services();
+			const codeWindow = await this.editorWindowFor(folder);
+			if (editorRuntimeState(codeWindow) !== "running") return false;
+			let frame = "";
+			return await hibernate({
+				away,
+				keepAwake: () => readKeepAwake(workbenchContentsOf(codeWindow)),
+				unload: async () => {
+					frame = await this.captureFrame(folder);
+					// QUIT, as on Cmd+Q in VS Code: unsaved editors are backed up
+					// (hot exit) and come back on reopening, rather than asked about.
+					return withDeadline<boolean>(
+						services
+							.lifecycle()
+							.unload(workbenchOf(codeWindow), UnloadReason.QUIT),
+						CLOSE_STEP_TIMEOUT_MS,
+						"the workbench did not unload",
+					).finally(() => {
+						// A question raised by the unload is nobody's to answer.
+						this.withdrawWorkbenchQuestions(workspace.id);
+					});
+				},
+				sleep: () => {
+					console.log(`[devhub] workbench '${folder}' asleep`);
+					this.asleep.add(folder);
+					this.sendEditorRestarting(folder, false, frame);
+					this.disposeEditorView(workspace.id);
+					this.syncEditorViews();
+					this.syncEditorViewInBackground();
+				},
+			});
+		} catch (error: unknown) {
+			console.error(
+				`[devhub] workbench '${folder}' could not sleep: ${describeFailure(error)}`,
+			);
+			return false;
+		} finally {
+			this.hibernating.delete(folder);
+		}
+	}
+
+	/** What a workbench shows, as a data URL; empty when it cannot be had. */
+	private async captureFrame(folder: string): Promise<string> {
+		const viewId = this.editorViewId(folder);
+		const contents =
+			viewId === undefined
+				? undefined
+				: shellWindow().getViewById(viewId)?.webContents;
+		if (!contents) return "";
+		const image = await Promise.race([
+			contents.capturePage(undefined, { stayHidden: true }),
+			new Promise<undefined>((resolve) => setTimeout(resolve, 2_000)),
+		]).catch(() => undefined);
+		return image === undefined || image.isEmpty()
+			? ""
+			: `data:image/jpeg;base64,${image.toJPEG(80).toString("base64")}`;
+	}
+
+	/** `Cmd+Q N/P` landed on an asleep editor: wake it in a moment, if still there. */
+	private holdWake(workspaceId: string): void {
+		const folder = this.coordinator.model.workspace(
+			workspaceId as WorkspaceId,
+		)?.key;
+		if (this.wakeHold) clearTimeout(this.wakeHold.timer);
+		this.wakeHold =
+			folder === undefined || !this.asleep.has(folder)
+				? undefined
+				: {
+						folder,
+						timer: setTimeout(() => {
+							this.releaseWake();
+						}, WAKE_DELAY_MS),
+					};
+	}
+
+	/** Stop holding: the held editor wakes if it is still the one shown. */
+	private releaseWake(): void {
+		if (!this.wakeHold) return;
+		clearTimeout(this.wakeHold.timer);
+		this.wakeHold = undefined;
+		this.syncEditorViews();
 	}
 
 	private editorKeyForSurfaceKey(surfaceKey: string): string | undefined {
@@ -7190,6 +7423,20 @@ export class AppController {
 			},
 			closeAgentTerminal: (agentId) =>
 				this.closeAgentTerminal(parseAgentId(agentId)),
+			editorPanes: async (agentId) => {
+				const { runtime, workspaceId } = await this.terminalOf(
+					parseAgentId(agentId),
+				);
+				return (await runtime.workspacePanes())
+					.filter((pane) => pane.workspaceId === workspaceId)
+					.map((pane) => ({
+						...tellTerminalPane(pane),
+						session: pane.sessionName,
+						argv: pane.argv,
+					}));
+			},
+			bringPane: (agentId, pane, focus) =>
+				this.bringPane(parseAgentId(agentId), pane, focus),
 		};
 	}
 
@@ -8689,7 +8936,7 @@ function containerLabel(editor: EditorAttachmentWire): string | undefined {
 }
 
 /** One tmux pane of an Agent terminal, as `devhub --tell terminal` says it. */
-function tellTerminalPane(pane: PaneTerminalPane) {
+function tellTerminalPane(pane: MarkedPane) {
 	return {
 		window: pane.windowId,
 		windowIndex: pane.windowIndex,
