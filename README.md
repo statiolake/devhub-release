@@ -190,6 +190,12 @@ immediately.
 `Command+Q` is the only key DevHub takes from the workbench, as a prefix:
 press it twice to quit. Everything else is forwarded to VS Code.
 
+Main's console — every `[devhub] …` line, including each workbench lifecycle
+transition and why a hibernation or wake was skipped — is also appended to
+`<userData>/logs/devhub-main.log` (timestamped; past 5 MB it becomes
+`devhub-main.log.1`, one kept). `DevHub: Open Log` in the command palette
+(`Cmd+Q :`) opens it in the app macOS uses for `.log` files (Console).
+
 ## The `devhub` command
 
 `DevHub: Install 'devhub' command in PATH` writes a launcher that talks to the
@@ -304,10 +310,12 @@ workbench_hibernate_minutes = 10  # close a Workspace's editor (renderer, extens
                             # host, language servers) after this long off screen;
                             # it reopens where it was when shown, unsaved editors
                             # included (hot exit). Agents and tmux stay. Not with a
-                            # busy terminal or a debug session; never Scratch, SSH
-                            # or dev container editors. 0: off.
-workbench_awake_max = 3     # at most this many such editors open; one more closes
-                            # the one shown least recently. 0: no cap.
+                            # busy terminal or a debug session; never SSH or dev
+                            # container editors. 0: off.
+workbench_awake_max = 2     # at most this many such editors open; past it, the
+                            # ones shown least recently close at once, on the
+                            # switch. Cmd+Q N/P passing through never wakes one.
+                            # 0: no cap.
 
 [scratch]
 daily = "~/junk/YYYYMMDD"   # today's Scratch folder, in the date-source tokens

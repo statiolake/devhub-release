@@ -124,6 +124,9 @@
 //   `devhubVim.mode == 'nav'`). It is one-shot (common/vimKeys.ts
 //   VimNavPrefix). In a Vim editor's insert
 //   mode Ctrl-W is Vim's delete-word-before-the-caret.
+// * Tab pages (`gt` `:tabnew` `CTRL-W T` ...) are layouts of editor groups
+//   kept as VS Code editor working sets, with a tab line above the groups:
+//   vimTabPages.ts.
 //
 // User documentation: docs/vim.md in the DevHub repository.
 
@@ -182,6 +185,7 @@ import { IVimCmdlineOrigin, VIM_CMDLINE_AUTOCOMPLETE_SETTING, VIM_CMDLINE_CLASS,
 import { VIM_EDIT_COMMANDS } from './vimEdit.js';
 import { VIM_SHELL_COMMANDS } from './vimShell.js';
 import { VIM_JS_COMMANDS } from './vimJs.js';
+import './vimTabPages.js';
 import { VimCursorStyle, VimNavFocus, VimNavPrefix, captureKey, typedChar, vimCursorStyle } from '../common/vimKeys.js';
 
 /** The workbench commands an ex command runs that take the file it ran in (`from`). */
@@ -1610,7 +1614,7 @@ registerWorkbenchContribution2(DevhubVim.ID, DevhubVim, WorkbenchPhase.BlockStar
 
 const COMMAND_DESCRIPTIONS: Record<string, string> = {
 	'devhubVim.motion': localize('devhubVim.cmd.motion', "Vim: motion { motion, char? } (moves, extends the visual selection, or completes a pending operator)"),
-	'devhubVim.operator': localize('devhubVim.cmd.operator', "Vim: operator { operator: delete | change | yank | indent | outdent | reindent | lowercase | uppercase | toggleCase | rot13 | format | formatKeep | comment | fold }"),
+	'devhubVim.operator': localize('devhubVim.cmd.operator', "Vim: operator { operator: delete | change | yank | indent | outdent | reindent | lowercase | uppercase | toggleCase | rot13 | format | formatKeep | comment | fold | surround | surroundLines }"),
 	'devhubVim.textObjectPrefix': localize('devhubVim.cmd.textObjectPrefix', "Vim: start a text object { kind: inner | around } (i / a)"),
 	'devhubVim.textObject': localize('devhubVim.cmd.textObject', "Vim: text object { object, kind? }"),
 	'devhubVim.forceMotion': localize('devhubVim.cmd.forceMotion', "Vim: force the next motion { type: char | line | block } (o_v, o_V, o_CTRL-V)"),
@@ -1630,6 +1634,7 @@ const COMMAND_DESCRIPTIONS: Record<string, string> = {
 	'devhubVim.insertText': localize('devhubVim.cmd.insertText', "Vim: insert text in insert mode { text } (macro replay)"),
 	'devhubVim.escape': localize('devhubVim.cmd.escape', "Vim: Esc (cancel one thing; always ends in normal mode)"),
 	'devhubVim.substituteConfirm': localize('devhubVim.cmd.substituteConfirm', "Vim: answer the :s///c question { char: y | n | a | q | l }"),
+	'devhubVim.surround': localize('devhubVim.cmd.surround', "Vim: vim-surround { action: delete | change | wrap, char?, lines? } (ds cs cS, and the character ys yS yss ySS and visual S gS wait for)"),
 };
 
 for (const id of VIM_ENGINE_COMMANDS) {
@@ -1723,8 +1728,10 @@ const NAV_COMMANDS: readonly [string, string, boolean, readonly string[]][] = [
 	['splitShift', 'shift+s', false, ['workbench.action.splitEditorUp']],
 	['vsplit', 'v', true, ['workbench.action.splitEditorLeft']],
 	['new', 'n', true, ['workbench.action.splitEditorUp', 'workbench.action.files.newUntitledFile']],
-	['close', 'c', false, ['workbench.action.closeGroup']],
-	['quit', 'q', true, ['workbench.action.closeActiveEditor']],
+	// the last window of a tab page closes the tab page (vimTabPages.ts)
+	['close', 'c', false, ['devhubVim.tabpage.closeWindow']],
+	['quit', 'q', true, ['workbench.action.closeActiveEditor', 'devhubVim.tabpage.closeIfEmpty']],
+	['moveToNewTabPage', 'shift+t', false, ['devhubVim.tabpage.moveEditorToNew']],
 	['only', 'o', true, ['workbench.action.closeEditorsInOtherGroups']],
 	['equalize', '=', false, ['workbench.action.evenEditorWidths']],
 	['maximizeHeight', 'shift+-', false, ['workbench.action.toggleMaximizeEditorGroup']],
