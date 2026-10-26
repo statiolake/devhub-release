@@ -300,6 +300,10 @@ older `config.toml` is renamed into place the same way.
 version = 3
 
 [general]
+notice_seconds = 8          # DevHub's own notices (a failure, `gh` missing) hide
+                            # after this long into Notifications (Cmd+Q m); not
+                            # while the pointer or keyboard is on one or its words
+                            # are selected. 0: they stay. Settings > General.
 terminal_idle_seconds = 5   # a Workspace row wears the Agents' working mark while a
                             # command (not the shell) in one of its tmux panes is
                             # printing, and their unread mark once it exits or prints
@@ -316,6 +320,17 @@ workbench_awake_max = 2     # at most this many such editors open; past it, the
                             # ones shown least recently close at once, on the
                             # switch. Cmd+Q N/P passing through never wakes one.
                             # 0: no cap.
+
+[appearance]
+theme_dark = "Dark 2026"    # the VS Code colour theme DevHub wears in the dark
+theme_light = "Light 2026"  # and the light appearance (`mode` picks; auto is the
+                            # OS's): its window, its Agent panes (with
+                            # terminal_theme = "vscode") and every editor, which is
+                            # told to wear the same one — an editor's own theme
+                            # picker or `workbench.colorTheme` does not override it.
+                            # A built-in theme or one from an installed extension,
+                            # by the name the picker shows or its id. Unset: VS
+                            # Code's defaults. Settings > General > Appearance.
 
 [scratch]
 daily = "~/junk/YYYYMMDD"   # today's Scratch folder, in the date-source tokens

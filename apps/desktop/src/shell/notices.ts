@@ -9,19 +9,20 @@
  * it (`components/shell/Toasts.tsx`) and this is the one state behind it, so a
  * new app-wide condition has one place to arrive and one place to be drawn.
  *
- * # Channels, and why there is more than one notice
+ * # Slots, and why there is more than one notice
  *
- * The lifetime rule is `useAlertLifetime`, unchanged and not copied: it holds
- * exactly one thing at a time, because "a newer failure replaces the one on
- * screen" is only true of failures that are about the same kind of thing. A
- * *channel* is that "kind of thing" — one source of notices, holding at most
- * one live notice, under the shared rule. The stack on screen is the channels
- * that have something to say, in the order they last said it.
+ * Failures share one slot under `useAlertLifetime`, unchanged and not copied:
+ * "a newer failure replaces the one on screen" is the failure rule. Conditions
+ * do not share one: each *source* holds its own (keyed by
+ * `appConditionIdentity`), because two sources are two standing facts and one
+ * of them ending says nothing about the other. The stack on screen is every
+ * slot that has something to say: a condition where it first appeared, the
+ * failure slot moved to the newest end whenever a failure is raised.
  *
- * That is why a repeat cannot pile up: a channel has one slot, so the same
+ * That is why a repeat cannot pile up: a source has one slot, so its
  * condition arriving a second time replaces itself rather than stacking, and
- * a condition the person has put away stays away because the rule remembers
- * which identity was dismissed.
+ * a condition the person has put away stays away because which identities
+ * were put away is remembered until their own source retracts them.
  *
  * # Failures and conditions are retired differently
  *
@@ -43,9 +44,24 @@
  * A retraction also forgets that the condition was dismissed, which is the
  * right thing for the same reason: the condition genuinely ended, so its
  * coming back is news rather than the repeat the dismissal was about.
+ *
+ * # Hiding is not dismissing
+ *
+ * A toast hides itself after a while (`hide`, reason `timeout`) the way the
+ * person's × would put it away — so a repeat does not bring it straight back —
+ * but what it said is kept in the notice center (`model/noticeCenter.ts`),
+ * unread if nobody looked at it. Every notice that reaches the screen is an
+ * entry there, whichever way it leaves.
  */
 
-import { useCallback, useMemo, useRef, useState } from "react";
+import {
+  useCallback,
+  useEffect,
+  useMemo,
+  useReducer,
+  useRef,
+  useState,
+} from "react";
 import {
   appConditionIdentity,
   appFailureIdentity,
@@ -53,6 +69,13 @@ import {
   type AppErrorActionWire,
   type NoticeRetiredWire,
 } from "../ipc/appShell";
+import {
+  noticeRemoved,
+  noticesEnded,
+  noticeShown,
+  noticesRead,
+  type NoticeCenter,
+} from "../model/noticeCenter";
 import { NoticeEpisodes } from "../model/noticeEpisodes";
 import { useAlertLifetime } from "./alertLifetime";
 
@@ -85,15 +108,10 @@ export interface Notice {
 }
 
 /**
- * The channels, in the order they are read when nothing has happened yet.
- *
- * One `useAlertLifetime` call each, named rather than built from a list,
- * because a hook cannot be called in a loop over data that changes — and
- * because a channel is a decision about what shares one slot, which is worth
- * writing down rather than deriving.
+ * The failures' one slot in the stack's order. Every other slot is a
+ * condition's identity, which starts `condition\u0000` and so cannot be this.
  */
-const CHANNELS = ["condition", "failure"] as const;
-type Channel = (typeof CHANNELS)[number];
+const FAILURE_SLOT = "failure";
 
 function identityOf(notice: Notice): string {
   return notice.identity;
@@ -149,6 +167,18 @@ export interface AppNotices {
   readonly dismiss: (identity: string) => void;
   /** The person put the newest notice away — what `dismiss_alert` reaches. */
   readonly dismissNewest: () => void;
+  /** Its time on screen ran out: off the stack, kept in the center. */
+  readonly hide: (identity: string) => void;
+  /** The person looked at it (pointer or keyboard on the toast). */
+  readonly seen: (identity: string) => void;
+  /** Everything that reached the screen this run, newest first. */
+  readonly center: NoticeCenter<Notice>;
+  /** The center was opened: everything in it has been seen. */
+  readonly readAll: () => void;
+  /** Take one entry out of the center, and its toast off screen with it. */
+  readonly remove: (key: number) => void;
+  /** Empty the center, and the stack with it. */
+  readonly clearAll: () => void;
 }
 
 export function useAppNotices(
@@ -168,12 +198,6 @@ export function useAppNotices(
   // depending on it would run on every render, which is how a condition
   // observed in an effect becomes a loop that never settles.
   const {
-    alert: conditionAlert,
-    raise: raiseConditionNotice,
-    clear: clearCondition,
-    dismiss: dismissCondition,
-  } = useAlertLifetime<Notice>(identityOf);
-  const {
     alert: failureAlert,
     raise: raiseFailureNotice,
     clear: clearFailureNotice,
@@ -184,13 +208,35 @@ export function useAppNotices(
   // a `clearFailure` that changed identity whenever a notice arrived would run
   // every effect built on it again, which is the loop `useAlertLifetime`'s own
   // comment warns about.
-  const held = useRef<{ condition: Notice | null; failure: Notice | null }>({
-    condition: null,
-    failure: null,
-  });
-  held.current = { condition: conditionAlert, failure: failureAlert };
+  const heldFailure = useRef<Notice | null>(null);
+  heldFailure.current = failureAlert;
   const reportRef = useRef(report);
   reportRef.current = report;
+
+  const [center, setCenter] = useState<NoticeCenter<Notice>>([]);
+  const nextKey = useRef(0);
+  // What reached the screen goes into the center. An effect on what is held,
+  // rather than at each raise, because a raise the lifetime rule refused
+  // never reached the screen.
+  const record = useCallback((notice: Notice) => {
+    const key = nextKey.current;
+    nextKey.current += 1;
+    setCenter((current) => {
+      // A newer failure replaces the one on screen, so that one is over.
+      const ended =
+        notice.live === "alert"
+          ? noticesEnded(
+              current,
+              (each) =>
+                each.live === "alert" && each.identity !== notice.identity,
+            )
+          : current;
+      return noticeShown(ended, notice, Date.now(), key);
+    });
+  }, []);
+  useEffect(() => {
+    if (failureAlert) record(failureAlert);
+  }, [failureAlert, record]);
 
   /**
    * The seam every app-scoped notice passes through, and the one rule that
@@ -202,16 +248,13 @@ export function useAppNotices(
    * rate of their own and take the rate of whatever is failing. Below this
    * line there is one notice per episode, so none of them can flap.
    *
-   * One per channel, for the same reason there is one `useAlertLifetime` per
-   * channel: a failure's episode ends when the person starts another action
-   * and a condition's does not, and a single gate would have had to be told
-   * which kind it was holding.
+   * Failures only: a condition comes from main's set
+   * (`main/shell/appConditions.ts`), which already sends only a change.
    */
   const failureEpisodes = useRef(new NoticeEpisodes());
-  const conditionEpisodes = useRef(new NoticeEpisodes());
 
   const clearFailure = useCallback(() => {
-    const retiring = held.current.failure;
+    const retiring = heldFailure.current;
     if (retiring) {
       reportRef.current({
         identity: retiring.identity,
@@ -225,33 +268,36 @@ export function useAppNotices(
     // worse than the flicker the holding back is for.
     failureEpisodes.current.endedAll();
     clearFailureNotice();
+    setCenter((center) =>
+      noticesEnded(center, (notice) => notice.live === "alert"),
+    );
   }, [clearFailureNotice]);
 
-  // Which channel spoke last, kept as state rather than a ref because the
-  // order the stack is drawn in is something the render reads.
-  const [order, setOrder] = useState<readonly Channel[]>(CHANNELS);
-  const promote = useCallback((channel: Channel) => {
-    setOrder((current) => {
-      // The same channel speaking again does not change the order, and saying
-      // so is what stops it becoming work: a fresh array here is a fresh
-      // `notices`, which is a fresh context value and a re-render of the stack
-      // — at the rate a reconcile round publishes into a condition that is
-      // already up, which is once a second per machine and nothing to show
-      // for it.
-      if (current[current.length - 1] === channel) return current;
-      return [...current.filter((c) => c !== channel), channel];
-    });
-  }, []);
+  // The conditions that hold and are on screen, one per source, and the
+  // order of every slot on screen. Refs, so a callback reads what is held now
+  // — several retirements in one gesture (Clear All) each see the last — and
+  // a counter that re-renders when either moves.
+  const conditions = useRef(new Map<string, Notice>());
+  const order = useRef<readonly string[]>([]);
+  const putAwayConditions = useRef(new Set<string>());
+  const [standing, changed] = useReducer((n: number) => n + 1, 0);
 
   const notices = useMemo(() => {
-    const held: Record<Channel, Notice | null> = {
-      condition: conditionAlert,
-      failure: failureAlert,
-    };
-    return order
-      .map((channel) => held[channel])
-      .filter((notice): notice is Notice => notice !== null);
-  }, [order, conditionAlert, failureAlert]);
+    void standing;
+    return order.current
+      .map((slot) =>
+        slot === FAILURE_SLOT ? failureAlert : conditions.current.get(slot),
+      )
+      .filter((notice): notice is Notice => notice != null);
+  }, [standing, failureAlert]);
+
+  /** A condition leaves the screen; `false` if it was not on it. */
+  const takeCondition = useCallback((identity: string): boolean => {
+    if (!conditions.current.delete(identity)) return false;
+    order.current = order.current.filter((slot) => slot !== identity);
+    changed();
+    return true;
+  }, []);
 
   const raiseFailure = useCallback(
     (error: AppError) => {
@@ -260,68 +306,116 @@ export function useAppNotices(
       // saying the same thing about the same subject. Its own words went to
       // the main log, where a second reason is worth having.
       if (!failureEpisodes.current.begins(notice.identity)) return;
-      promote("failure");
+      // The newest failure is the newest slot, so `Cmd+Q D` reaches it.
+      if (order.current[order.current.length - 1] !== FAILURE_SLOT) {
+        order.current = [
+          ...order.current.filter((slot) => slot !== FAILURE_SLOT),
+          FAILURE_SLOT,
+        ];
+        changed();
+      }
       raiseFailureNotice(notice);
     },
-    [raiseFailureNotice, promote],
+    [raiseFailureNotice],
   );
 
   const observeCondition = useCallback(
     (source: string, summary: string | undefined) => {
+      // The source alone is the identity, because the source *is* the slot:
+      // one source holds one condition. The words used to be part of it, and
+      // a source that reworded a standing fact then read as one condition
+      // ending and another beginning, i.e. a remove and an add, i.e. a blink.
+      const identity = appConditionIdentity(source);
       if (summary === undefined) {
-        // The source retracted it. `clear` and not `dismiss`: the condition
-        // ended, so nothing about it is being kept away.
-        const retiring = held.current.condition;
-        if (retiring) {
-          reportRef.current({ identity: retiring.identity, reason: "source" });
-          conditionEpisodes.current.ended(retiring.identity);
+        // This source retracted its own — and only its own. `clear` and not
+        // `dismiss`: it ended, so nothing about it is kept away, and its
+        // coming back is news.
+        putAwayConditions.current.delete(identity);
+        setCenter((center) =>
+          noticesEnded(center, (notice) => notice.identity === identity),
+        );
+        if (takeCondition(identity)) {
+          reportRef.current({ identity, reason: "source" });
         }
-        clearCondition();
         return;
       }
-      const identity = appConditionIdentity(source);
-      if (!conditionEpisodes.current.begins(identity)) return;
-      promote("condition");
-      raiseConditionNotice({
-        // The source alone is the identity, because the source *is* the slot:
-        // one source holds one condition. The words used to be part of it, and
-        // a source that reworded a standing fact — which is what a round that
-        // fails differently does — then read as one condition ending and
-        // another beginning, i.e. a remove and an add, i.e. a blink.
+      // Put away by the person or the clock: a repeat is not news.
+      if (putAwayConditions.current.has(identity)) return;
+      const held = conditions.current.get(identity);
+      if (held?.summary === summary) return;
+      const notice: Notice = {
         identity,
         summary,
         actions: [],
         live: "status",
-      });
+      };
+      conditions.current.set(identity, notice);
+      if (!held) order.current = [...order.current, identity];
+      changed();
+      record(notice);
     },
-    [clearCondition, raiseConditionNotice, promote],
+    [record, takeCondition],
   );
+
+  // Off the stack, by the person or by the clock. Either way it is
+  // remembered, so a repeat does not put it straight back.
+  const putAway = useCallback(
+    (identity: string, reason: "person" | "timeout") => {
+      const wasCondition = takeCondition(identity);
+      if (wasCondition) putAwayConditions.current.add(identity);
+      const wasFailure = heldFailure.current?.identity === identity;
+      if (wasFailure) {
+        dismissFailure();
+        failureEpisodes.current.ended(identity);
+      }
+      if (!wasCondition && !wasFailure) return;
+      reportRef.current({ identity, reason });
+    },
+    [takeCondition, dismissFailure],
+  );
+
+  const seen = useCallback((identity: string) => {
+    setCenter((center) => noticesRead(center, identity));
+  }, []);
 
   const dismiss = useCallback(
     (identity: string) => {
-      const matched =
-        conditionAlert?.identity === identity ||
-        failureAlert?.identity === identity;
-      if (conditionAlert?.identity === identity) dismissCondition();
-      if (failureAlert?.identity === identity) dismissFailure();
-      if (!matched) return;
-      reportRef.current({ identity, reason: "person" });
-      // Ended in the channel it was drawn in, so a dismissal of one does not
-      // let the other start over.
-      if (conditionAlert?.identity === identity) {
-        conditionEpisodes.current.ended(identity);
-      }
-      if (failureAlert?.identity === identity) {
-        failureEpisodes.current.ended(identity);
-      }
+      // Put away by hand is seen; it stays in the center, read.
+      seen(identity);
+      putAway(identity, "person");
     },
-    [conditionAlert, failureAlert, dismissCondition, dismissFailure],
+    [putAway, seen],
+  );
+
+  const hide = useCallback(
+    (identity: string) => {
+      putAway(identity, "timeout");
+    },
+    [putAway],
   );
 
   const dismissNewest = useCallback(() => {
     const newest = notices[notices.length - 1];
     if (newest) dismiss(newest.identity);
   }, [dismiss, notices]);
+
+  const readAll = useCallback(() => {
+    setCenter((center) => noticesRead(center));
+  }, []);
+
+  const remove = useCallback(
+    (key: number) => {
+      const entry = center.find((each) => each.key === key);
+      if (entry?.current) putAway(entry.notice.identity, "person");
+      setCenter((current) => noticeRemoved(current, key));
+    },
+    [center, putAway],
+  );
+
+  const clearAll = useCallback(() => {
+    for (const notice of notices) putAway(notice.identity, "person");
+    setCenter([]);
+  }, [notices, putAway]);
 
   return useMemo(
     () => ({
@@ -331,6 +425,12 @@ export function useAppNotices(
       clearFailure,
       dismiss,
       dismissNewest,
+      hide,
+      seen,
+      center,
+      readAll,
+      remove,
+      clearAll,
     }),
     [
       notices,
@@ -339,6 +439,12 @@ export function useAppNotices(
       clearFailure,
       dismiss,
       dismissNewest,
+      hide,
+      seen,
+      center,
+      readAll,
+      remove,
+      clearAll,
     ],
   );
 }

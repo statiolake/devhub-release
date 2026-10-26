@@ -15,7 +15,7 @@
  */
 
 import { randomUUID } from "node:crypto";
-import { homedir } from "node:os";
+import { homedir, tmpdir, userInfo } from "node:os";
 import { dirname, join, posix } from "node:path";
 import { fileURLToPath } from "node:url";
 import vscodeProduct from "code-oss-dev/out/vs/platform/product/common/product.js";
@@ -78,8 +78,8 @@ import { UnloadReason } from "code-oss-dev/out/vs/platform/window/electron-main/
 import {
 	CHANNELS,
 	type AgentActionWire,
-	type AppConditionWire,
 	type ChordHelpRowWire,
+	type NoticeSettingsWire,
 	type LayoutPreviewWire,
 	type AssignmentBranchWire,
 	type IssueAssignment,
@@ -217,6 +217,7 @@ import {
 	type Config,
 	type ConfiguredAgentProfile,
 } from "../../model/config.js";
+import { DEFAULT_NOTICE_SECONDS } from "../../model/noticeCenter.js";
 import {
 	applySnapshot,
 	hydrateModel,
@@ -356,6 +357,7 @@ import {
 	editorPlaceFromWorkspaceUri,
 	type WorkspaceUriParts,
 } from "./editorPlace.js";
+import { AppConditions } from "./appConditions.js";
 import { MachineConditions } from "./machineConditions.js";
 import { MainServicesGate, type MainServices } from "./mainServices.js";
 import {
@@ -466,7 +468,7 @@ import { AutomaticActions } from "../../model/automaticActions.js";
 import { DEFAULT_SCRATCH_DAILY } from "../../model/scratchDay.js";
 import { SettingsRefusal } from "./settingsRefusal.js";
 import { type ScratchDay, ScratchFollower, scratchDay } from "./scratchDay.js";
-import { terminalColors } from "./terminalColors.js";
+import { shellThemeIfInstalled } from "./shellTheme.js";
 import { RepositoryStatusWatcher } from "./repositoryStatus.js";
 import { popupContextMenu } from "./contextMenu.js";
 import { installMenu, refreshMenu } from "./menu.js";
@@ -510,6 +512,15 @@ import {
 	inputSourceHelperPath,
 } from "./inputSourceHelper.js";
 import type { Landing } from "./chords.js";
+import { ManagedNeovims, socketDirectoryFor } from "../editor/managedNeovim.js";
+import { resolveExecutable } from "./runtimes.js";
+import {
+	isTerminalMode,
+	workbenchMode,
+	workspacesWantingWorkbenches,
+	terminalModeSupports,
+	terminalModeUnsupported,
+} from "./workbenchMode.js";
 import { describeChordKey } from "../../model/chordKeys.js";
 import {
 	COMMANDS,
@@ -787,6 +798,12 @@ export class AppController {
 	/** Page requests still waiting on a deferred chain, by operation identity. */
 	private readonly pendingRequests = new Map<OperationId, PendingRequest>();
 	private terminalsWiring: TerminalWiring | undefined;
+	/**
+	 * Terminal mode's file jumps: one Neovim per Workspace, DevHub's own.
+	 * Built with the terminal runtime it runs on; see
+	 * `editor/managedNeovim.ts`.
+	 */
+	private managedNeovims: ManagedNeovims | undefined;
 	/** This profile's user-data directory, from `startRuntimes`. */
 	private userDataPath: string | undefined;
 	/** The launcher installation, asked for once per machine. */
@@ -964,6 +981,10 @@ export class AppController {
 			// The same call `adoptConfig` makes, for the config this run started
 			// with. Without it DevHub would run in `auto` until the first save.
 			appearanceMode().apply(config.appearance.mode);
+			// The theme names were read from the file's text before the window
+			// was made (`colorThemesIn`); this is the same answer, from the
+			// config, and changes nothing unless the two disagree.
+			shellThemeIfInstalled()?.configure(colorThemeNamesOf(config));
 		}
 		// Where a Workspace's close lands is the row after it as the Sidebar
 		// draws it, and the Sidebar's order is read with the repository status
@@ -1160,6 +1181,7 @@ export class AppController {
 			model: () => this.coordinator.model,
 		});
 		const terminalRuntimes = this.terminalsWiring.runtimes;
+		this.managedNeovims = this.createManagedNeovims(userDataPath);
 		const skill = this.writeAgentSkill(userDataPath);
 		this.agentWiring = wireAgents({
 			// This Mac's skill is written at startup; another machine's is
@@ -1219,21 +1241,8 @@ export class AppController {
 			// A continue of an Agent that is not idle is a question first
 			// (`Coordinator.askAbout`), and the button that asked cannot draw
 			// it: it goes to the one sheet a stop's question goes to.
-			continueIn: async (agentId, presentation, session) =>
-				this.raiseCloseConfirmation(
-					outcomeWire(
-						await this.dispatchSettled({
-							type: "continue_agent",
-							agentId,
-							presentation,
-							session,
-						}),
-						this.coordinator.readiness,
-						this.repositoryOf,
-						this.homeOf,
-					),
-					agentId,
-				),
+			continueIn: (agentId, presentation, session) =>
+				this.continueAgentIn(agentId, presentation, session),
 			// `/restart`: the question, when there is one, goes to the same
 			// sheet as the Sidebar's Restart Session and the chord's.
 			restart: (agentId) => this.requestRestartAgent(agentId),
@@ -1334,6 +1343,71 @@ export class AppController {
 		this.repositoryStatus.start();
 		this.watchForWake();
 		this.scratch.start();
+	}
+
+	/**
+	 * The managed Neovims of terminal mode, on this Mac's tmux. Built in
+	 * either mode — it costs nothing until a jump asks — and only ever asked
+	 * in terminal mode.
+	 */
+	private createManagedNeovims(userDataPath: string): ManagedNeovims {
+		const local = async () => {
+			const wiring = this.terminalsWiring;
+			if (!wiring) throw new Error("the terminal runtime is not running");
+			const runtime = await wiring.local();
+			if (!runtime.adapterAvailable) {
+				throw new Error(
+					runtime.unavailableReason ?? "there is no tmux on this Mac",
+				);
+			}
+			return runtime;
+		};
+		// DevHub's own directory first; a path too long for a socket address
+		// (a long home on macOS) falls back to the temporary one. Neither
+		// fitting is said at the first jump, not thrown at startup.
+		const candidates = [
+			join(userDataPath, "devhub", "nvim"),
+			join(tmpdir(), `devhub-nvim-${String(userInfo().uid)}`),
+		];
+		let socketDirectory = candidates[1] as string;
+		let socketProblem: string | undefined;
+		try {
+			socketDirectory = socketDirectoryFor(candidates);
+		} catch (error: unknown) {
+			socketProblem = failureText(error);
+		}
+		return new ManagedNeovims({
+			panes: {
+				open: async (target, argv) =>
+					(await local()).openEditorWindow(target, argv),
+				state: async (target, paneId) =>
+					(await local()).editorPaneState(target, paneId),
+				activate: async (target, paneId) => {
+					await (await local()).activateEditorPane(target, paneId);
+				},
+				kill: async (target, paneId) => {
+					await (await local()).killEditorPane(target, paneId);
+				},
+			},
+			// The person's own `nvim`, on the login PATH DevHub imported: the
+			// same lookup `runtimes.*` gets, so DevHub and a shell inside it
+			// cannot disagree about which Neovim there is.
+			nvim: async () => {
+				if (socketProblem !== undefined) throw new Error(socketProblem);
+				const resolved = await resolveExecutable(
+					"nvim",
+					this.launchEnvironment.PATH ?? "",
+				);
+				if (resolved.kind === "unavailable") {
+					throw new Error(this.executableMissingMessage(resolved));
+				}
+				return resolved.value;
+			},
+			socketDirectory,
+			onExit: (workspaceId) => {
+				console.log(`[devhub] the managed Neovim of ${workspaceId} ended`);
+			},
+		});
 	}
 
 	/**
@@ -1449,6 +1523,7 @@ export class AppController {
 			toggleIntegratedTerminal: () => {
 				this.toggleIntegratedTerminal();
 			},
+			hasWorkbenches: () => !isTerminalMode(),
 			// The menu item is the same command as the chord and the sidebar's
 			// button, so it is the same line. It used to go straight to
 			// `requestCloseWorkspace`, around the worktree rule — so File ▸ Close
@@ -1660,6 +1735,17 @@ export class AppController {
 				// Dismiss button is ordinary DOM in a window where Tab works, so
 				// it was never out of the keyboard's reach.
 				this.sendToDisplay(CHANNELS.menuCommand, "dismiss_alert");
+			},
+			showNotifications: () => {
+				// Under a question the keyboard is the question's, and the
+				// notices are drawn under it.
+				const window = shellWindow();
+				if (window.picker.openModals().length > 0) return;
+				// The page knows whether the center is open and decides; the
+				// keyboard goes to it either way, since only main can move it
+				// between views. Closing hands it back (`focusSurface`).
+				this.sendToDisplay(CHANNELS.menuCommand, "show_notifications");
+				window.toasts.contents()?.focus();
 			},
 			// A close typed from the keyboard is a move like every other chord
 			// that goes somewhere: it ends on the row the model repairs the
@@ -2951,6 +3037,9 @@ export class AppController {
 		// much as a terminal's. That is the point of putting them on the same
 		// runtime: coming back finds the same work still running.
 		this.terminalsWiring?.service.dispose();
+		// The managed Neovims too: they run on in tmux, and the next DevHub
+		// adopts them by their sockets.
+		this.managedNeovims?.dispose();
 	}
 
 	//#endregion
@@ -3060,16 +3149,12 @@ export class AppController {
 				),
 			},
 			this.appearanceSequence,
-			terminalColors().palette(),
+			// The colour theme's terminal colours, with
+			// `terminal_theme = "vscode"`. A controller built without a
+			// theme (in a test) has the built-in palettes.
+			shellThemeIfInstalled()?.terminalPalette(),
+			workbenchMode(),
 		);
-	}
-
-	/**
-	 * The VS Code theme's terminal colours moved: every pane learns them the
-	 * way it learns an edited setting.
-	 */
-	terminalColorsChanged(): void {
-		this.publishAppearance();
 	}
 
 	agentProfiles(): AgentProfiles {
@@ -3132,10 +3217,24 @@ export class AppController {
 	 * that has no model at all.
 	 */
 	private publishCondition(source: string, summary: string | undefined): void {
-		this.sendToDisplay(CHANNELS.appCondition, {
-			source,
-			...(summary === undefined ? {} : { summary }),
-		} satisfies AppConditionWire);
+		this.conditions.observe(source, summary);
+	}
+
+	/**
+	 * What holds right now, one entry per source — so a source clearing its
+	 * own condition leaves every other source's standing. See
+	 * `appConditions.ts`.
+	 */
+	private readonly conditions = new AppConditions((condition) => {
+		this.sendToDisplay(CHANNELS.appCondition, condition);
+	});
+
+	/** `general.notice_seconds`, to the page that draws the notices. */
+	private publishNoticeSettings(): void {
+		this.sendToDisplay(CHANNELS.noticeSettings, {
+			hideAfterSeconds:
+				this.config?.general.notice_seconds ?? DEFAULT_NOTICE_SECONDS,
+		} satisfies NoticeSettingsWire);
 	}
 
 	private publishSnapshot(): void {
@@ -3305,6 +3404,11 @@ export class AppController {
 		shell.syncTerminalViews(
 			model.agentTerminals().map((one) => one.terminalId),
 		);
+		// Terminal mode's editor area: a view for every Workspace shown so far,
+		// on its own tmux session, in the place a workbench would be.
+		if (isTerminalMode()) {
+			shell.syncEditorTerminalViews(this.editorTerminalViews(editorKey));
+		}
 		const paneFocus = model.paneFocus;
 		const keyboard: KeyboardHalf = this.keyboardInSidebar
 			? "sidebar"
@@ -3353,6 +3457,31 @@ export class AppController {
 	}
 
 	/**
+	 * Terminal mode: the Workspaces whose editor-area terminal has been on
+	 * screen, by editor key. Each keeps its view — attached, hidden — once it
+	 * has been shown, the way an Agent terminal's does; one whose Workspace
+	 * has gone, or cannot have one, is dropped. See `docs/terminal-mode.md`.
+	 */
+	private readonly editorTerminalsShown = new Set<string>();
+
+	private editorTerminalViews(
+		onScreen: string | undefined,
+	): readonly { readonly editorKey: string; readonly workspaceId: string }[] {
+		if (onScreen !== undefined) this.editorTerminalsShown.add(onScreen);
+		const entries: { editorKey: string; workspaceId: string }[] = [];
+		for (const workspace of this.coordinator.model.workspaces) {
+			if (!this.editorTerminalsShown.has(workspace.key)) continue;
+			if (!terminalModeSupports(workspace)) continue;
+			entries.push({ editorKey: workspace.key, workspaceId: workspace.id });
+		}
+		const kept = new Set(entries.map((entry) => entry.editorKey));
+		for (const key of [...this.editorTerminalsShown]) {
+			if (!kept.has(key)) this.editorTerminalsShown.delete(key);
+		}
+		return entries;
+	}
+
+	/**
 	 * A drag in progress, in the page's own hand.
 	 *
 	 * The sidebar's handle and the split's seam move under the pointer, and the
@@ -3372,7 +3501,11 @@ export class AppController {
 	 */
 	private readonly launchingTerminals = new Set<string>();
 
-	private publishAppearance(): void {
+	/**
+	 * Every page learns the appearance again: a setting changed, or the
+	 * colour theme's terminal colours did.
+	 */
+	publishAppearance(): void {
 		if (!this.config) return;
 		this.send(CHANNELS.appearanceChanged, this.appearance());
 		// The title bar and the sidebar's density are two of the numbers the
@@ -4778,7 +4911,11 @@ export class AppController {
 			try {
 				vetoed = await withCloseDeadline(
 					step,
-					this.askEditorToClose(workspaceId),
+					// Terminal mode's editor is the managed Neovim: it goes with
+					// its Workspace, in the step a workbench's unload is in.
+					isTerminalMode()
+						? this.closeManagedNeovim(closing).then(() => undefined)
+						: this.askEditorToClose(workspaceId),
 				);
 			} finally {
 				// A question the workbench raised while this step waited — an
@@ -5350,8 +5487,14 @@ export class AppController {
 			// loading before this promise resolved, and a `once` on an event
 			// that already happened never fires — which would leave it opening,
 			// and its slot saying so, for ever about a workbench that is right
-			// there.
-			if (!view.webContents.isLoading()) this.workbenchLoaded(editorKey);
+			// there. The main frame's load, not `isLoading`: that one is also
+			// true while any iframe loads, and a workbench restoring its
+			// editors starts webviews the moment its page has loaded — which is
+			// how a wake was left "起動中…" for good. Whatever still slips
+			// through is settled by the plan (`loading`).
+			if (!view.webContents.isLoadingMainFrame()) {
+				this.workbenchLoaded(editorKey);
+			}
 		}
 		return view;
 	}
@@ -5601,8 +5744,10 @@ export class AppController {
 			} while (this.reconcileAgain);
 		} finally {
 			this.reconciling = false;
+			// Even after a throw: a hold or a backoff with no timer behind it is
+			// a wake that waits for the minute check.
+			this.scheduleWorkbenchDeadline();
 		}
-		this.scheduleWorkbenchDeadline();
 	}
 
 	private planWorkbenches(
@@ -5627,24 +5772,41 @@ export class AppController {
 			DEFAULT_WORKBENCH_HIBERNATE_MINUTES;
 		return this.workbenches.plan({
 			now,
-			wanted: model.workspaces
-				.filter((workspace) => workspace.state.kind !== "unavailable")
-				.map((workspace) => ({
-					folder: workspace.key,
-					surfaceKey: `workspace-editor:${workspace.id}`,
-					// Not SSH or a dev container: their weight is on the far
-					// machine, and reconnecting costs.
-					sleepable:
-						workspace.location.kind === "local" &&
-						workspace.editor.kind === "host",
-					closing: workspace.close.kind === "running",
-					awayMs: shell.editorAwayMs(workspace.key, now),
-				})),
+			// Terminal mode wants none, so the plan opens, sleeps, caps and
+			// reports nothing — and raises no placeholder for a workbench that
+			// will never come. See `workspacesWantingWorkbenches`.
+			wanted: workspacesWantingWorkbenches(
+				workbenchMode(),
+				model.workspaces,
+			).map((workspace) => ({
+				folder: workspace.key,
+				surfaceKey: `workspace-editor:${workspace.id}`,
+				// Not SSH or a dev container: their weight is on the far
+				// machine, and reconnecting costs.
+				sleepable:
+					workspace.location.kind === "local" &&
+					workspace.editor.kind === "host",
+				closing: workspace.close.kind === "running",
+				awayMs: shell.editorAwayMs(workspace.key, now),
+			})),
 			selected:
 				selectedKey === undefined
 					? undefined
 					: this.editorKeyForSurfaceKey(selectedKey),
 			views: shell.editorBindings().map(([folder]) => folder),
+			// What an opening folder is still waiting for: its open, or its
+			// page. One waiting for neither is settled by the plan.
+			loading: [
+				...this.workbenchOpens.keys(),
+				...shell.editorBindings().flatMap(([folder, viewId]) => {
+					const view = shell.getViewById(viewId);
+					return view &&
+						isLiveWorkbench(view) &&
+						view.webContents.isLoadingMainFrame()
+						? [folder]
+						: [];
+				}),
+			],
 			awakeMax: general?.workbench_awake_max ?? DEFAULT_WORKBENCH_AWAKE_MAX,
 			hibernateAfterMs: minutes > 0 ? minutes * 60_000 : 0,
 			tick,
@@ -5654,33 +5816,55 @@ export class AppController {
 	private carryOut(effects: readonly LifecycleEffect[]): void {
 		let placeholders = false;
 		for (const effect of effects) {
-			switch (effect.kind) {
-				case "placeholder":
-					this.sendEditorPlaceholder(effect.surfaceKey, effect.placeholder);
-					placeholders = true;
-					break;
-				case "dispose": {
-					const shell = shellWindow();
-					const viewId = this.editorViewId(effect.folder);
-					shell.unbindEditorKey(effect.folder);
-					if (viewId !== undefined) shell.getViewById(viewId)?.destroy();
-					break;
+			// The plan has already moved every phase these effects carry out, so
+			// one that throws must not take the rest with it: an `open` skipped
+			// is a folder left opening with nothing coming.
+			try {
+				this.carryOutOne(effect);
+			} catch (error: unknown) {
+				console.error(
+					`[devhub] workbench '${effect.folder}' ${effect.kind} failed:`,
+					error instanceof Error ? error.stack : error,
+				);
+				if (effect.kind === "open") {
+					this.workbenches.failed(
+						effect.folder,
+						describeFailure(error),
+						Date.now(),
+					);
+					this.reconcileAgain = true;
 				}
-				case "report-gave-up":
-					this.reportEditorGaveUp(effect.folder, effect.reason, effect.attempt);
-					break;
-				case "open":
-					this.openWorkbench(effect.folder);
-					break;
-				case "hibernate":
-					void this.hibernateWorkbench(effect.folder);
-					break;
 			}
+			if (effect.kind === "placeholder") placeholders = true;
 		}
 		// A slot that is standing in for its workbench is not one the
 		// workbench is drawn in, and the one that is back is; both move the
 		// arrangement.
 		if (placeholders) this.publishLayoutState();
+	}
+
+	private carryOutOne(effect: LifecycleEffect): void {
+		switch (effect.kind) {
+			case "placeholder":
+				this.sendEditorPlaceholder(effect.surfaceKey, effect.placeholder);
+				break;
+			case "dispose": {
+				const shell = shellWindow();
+				const viewId = this.editorViewId(effect.folder);
+				shell.unbindEditorKey(effect.folder);
+				if (viewId !== undefined) shell.getViewById(viewId)?.destroy();
+				break;
+			}
+			case "report-gave-up":
+				this.reportEditorGaveUp(effect.folder, effect.reason, effect.attempt);
+				break;
+			case "open":
+				this.openWorkbench(effect.folder);
+				break;
+			case "hibernate":
+				void this.hibernateWorkbench(effect.folder);
+				break;
+		}
 	}
 
 	/** One timer, at the lifecycle's next deadline, for one more plan. */
@@ -5895,6 +6079,18 @@ export class AppController {
 		});
 	}
 
+	/** A closing Workspace's managed Neovim, if it has one on this Mac. */
+	private async closeManagedNeovim(
+		workspace: Workspace | undefined,
+	): Promise<void> {
+		if (workspace === undefined || !terminalModeSupports(workspace)) return;
+		await this.managedNeovims?.close({
+			machine: "local",
+			workspaceId: workspace.id,
+			root: workspace.root,
+		});
+	}
+
 	/**
 	 * Which editor surface a workbench view is, in the page's own vocabulary.
 	 *
@@ -6030,6 +6226,14 @@ export class AppController {
 		target: ContainerTarget,
 	): Promise<string> {
 		const { path, position, waitMarkerPath } = request;
+		if (isTerminalMode()) {
+			throw new Error(
+				terminalModeUnsupported({
+					location: { kind: "local" },
+					editor: { kind: "devContainer" },
+				}),
+			);
+		}
 		const id = containerHostId(target);
 		const workspace = this.coordinator.model.workspaces.find((candidate) => {
 			const attached = containerTargetOf(candidate.location, candidate.editor);
@@ -6090,6 +6294,16 @@ export class AppController {
 		if (!workspace) {
 			throw new Error(
 				`no workspace ${workspaceId} is open to attach an editor to`,
+			);
+		}
+		// There is no VS Code editor to move in terminal mode, and the
+		// Workspace's terminal does not follow a dev container yet.
+		if (isTerminalMode()) {
+			throw workspaceFailure(
+				terminalModeUnsupported({
+					location: { kind: "local" },
+					editor: { kind: "devContainer" },
+				}),
 			);
 		}
 		const bringUp = (target: ContainerTarget) =>
@@ -6491,6 +6705,13 @@ export class AppController {
 	 * that open. Never an open of its own — the plan is the one executor.
 	 */
 	private async selectedWorkbench(folder: string): Promise<ICodeWindow> {
+		// The callers that wait for a folder's workbench would wait for ever
+		// in terminal mode, where none is ever opened.
+		if (isTerminalMode()) {
+			throw new Error(
+				"DevHub is in terminal mode, so there is no VS Code editor to open this in.",
+			);
+		}
 		this.workbenches.needed(folder, Date.now());
 		await this.syncEditorView();
 		return await this.workbenchWindow(folder);
@@ -6719,6 +6940,59 @@ export class AppController {
 		};
 	}
 
+	/**
+	 * Carry an Agent on in the other presentation, resuming `session`. A
+	 * continue of an Agent that is not idle is a question first
+	 * (`Coordinator.askAbout`), and whatever asked cannot draw it: it goes to
+	 * the one sheet a stop's question goes to.
+	 */
+	private async continueAgentIn(
+		agentId: AgentId,
+		presentation: AgentPresentation,
+		session: string | undefined,
+	): Promise<void> {
+		this.raiseCloseConfirmation(
+			outcomeWire(
+				await this.dispatchSettled({
+					type: "continue_agent",
+					agentId,
+					presentation,
+					session,
+				}),
+				this.coordinator.readiness,
+				this.repositoryOf,
+				this.homeOf,
+			),
+			agentId,
+		);
+	}
+
+	/**
+	 * The Sidebar row menu's Continue in Terminal / Continue in GUI: the same
+	 * act as the Agent pane's corner control used to be, in whichever direction
+	 * leaves the Agent's own presentation (the session is found the way
+	 * `conversationIpc` finds it).
+	 */
+	async continueAgentElsewhere(agentId: AgentId): Promise<void> {
+		const wiring = this.agentWiring;
+		const agent = this.coordinator.model.agent(agentId);
+		if (wiring === undefined || agent === undefined)
+			throw new Error(`no Agent ${agentId} is open`);
+		if (agent.presentation === "gui") {
+			await this.continueAgentIn(
+				agentId,
+				"tui",
+				await wiring.conversations.session(agentId),
+			);
+		} else {
+			await this.continueAgentIn(
+				agentId,
+				"gui",
+				await wiring.terminalSession(agentId),
+			);
+		}
+	}
+
 	/** The machine an Agent runs on, which is its Workspace's. */
 	private agentMachine(agentId: AgentId): RuntimeId {
 		const machine = this.machineOfAgent(agentId);
@@ -6739,6 +7013,16 @@ export class AppController {
 		waitMarkerPath: string | undefined,
 		before: NavigationSelection,
 	): Promise<string> {
+		if (isTerminalMode()) {
+			return this.openInManagedNeovim(
+				destination,
+				machine,
+				target,
+				position,
+				waitMarkerPath,
+				before,
+			);
+		}
 		if (destination.kind === "scratch") {
 			openFileInWorkbench(
 				await this.scratchWorkbench(),
@@ -6804,6 +7088,84 @@ export class AppController {
 			? `, beside the Agent ${besideAgent.displayName}`
 			: "";
 		return `${target.path}${at(position)} is open in the workspace at ${root}${beside}: ${because(destination.reason)}`;
+	}
+
+	/**
+	 * `openRouted` in terminal mode: the same Workspace, selected the same
+	 * way — beside the Agent that asked, for a conversation link — with the
+	 * editor area in front and the keyboard in it, and the file opened in that
+	 * Workspace's managed Neovim (`editor/managedNeovim.ts`), started in a new
+	 * window of its tmux session if it is not running.
+	 */
+	private async openInManagedNeovim(
+		destination: OpenDestination,
+		machine: RuntimeId,
+		target: ResolvedPath,
+		position: FileSelection | undefined,
+		waitMarkerPath: string | undefined,
+		before: NavigationSelection,
+	): Promise<string> {
+		const neovims = this.managedNeovims;
+		if (!neovims) throw new Error("the terminal runtime is not running");
+		const workspace =
+			destination.kind === "scratch"
+				? this.scratchWorkspace()
+				: this.workspaceAt(
+						destination.workspace.root,
+						runtimeMachine(destination.workspace.machine),
+					);
+		if (!terminalModeSupports(workspace) || machine !== "local") {
+			throw new Error(terminalModeUnsupported(workspace));
+		}
+		const besideAgent =
+			destination.kind !== "scratch" && destination.reason === "origin-agent"
+				? this.runningAgent(destination.agentId)
+				: undefined;
+		this.keyboardInSidebar = false;
+		if (destination.kind === "scratch") {
+			await this.dispatchAwaiting({ type: "new_window" });
+		} else {
+			if (besideAgent) {
+				await this.dispatchAwaiting({
+					type: "select_context",
+					context: { kind: "agent", agentId: besideAgent.id },
+					presentation: "beside",
+				});
+			}
+			await this.dispatchAwaiting({
+				type: "select_context",
+				context: { kind: "workspace", workspaceId: workspace.id },
+				presentation: besideAgent ? "beside" : "full",
+			});
+		}
+		// The keyboard goes to the editor area, out of an Agent's terminal if
+		// it was in one: the jump is handing the person something to type in.
+		if (this.coordinator.model.paneFocus !== undefined) {
+			this.dispatchOwn({ type: "focus_pane", target: { kind: "content" } });
+		}
+		// Laid out first, so the editor area is attached while Neovim starts.
+		this.placeKeyboardOnSurface();
+		const { started } = await neovims.open(
+			{ machine: "local", workspaceId: workspace.id, root: workspace.root },
+			{
+				path: target.path,
+				...(position === undefined
+					? {}
+					: { line: position.line, column: position.column }),
+				...(waitMarkerPath === undefined ? {} : { waitMarkerPath }),
+			},
+		);
+		this.rememberWaitReturn(waitMarkerPath, before);
+		this.bringToFront();
+		const where =
+			destination.kind === "scratch"
+				? `Scratch (${workspace.root})`
+				: `the workspace at ${workspace.root}`;
+		const beside = besideAgent
+			? `, beside the Agent ${besideAgent.displayName}`
+			: "";
+		const editor = started ? "a new Neovim" : "its Neovim";
+		return `${target.path}${at(position)} is open in ${editor} in ${where}${beside}: ${because(destination.reason)}`;
 	}
 
 	/**
@@ -7020,6 +7382,7 @@ export class AppController {
 				takenAt: Date.now(),
 				uptimeMs: Math.round(process.uptime() * 1000),
 				titleBar: shellWindow().titleBar,
+				workbench: workbenchMode(),
 				mainProcessCpu: {
 					userMs: Math.round(cpu.user / 1000),
 					systemMs: Math.round(cpu.system / 1000),
@@ -7653,7 +8016,19 @@ export class AppController {
 		// it changes what the OS appearance is for the whole process, and every
 		// workbench and the shell's own chrome follow from that.
 		appearanceMode().apply(config.appearance.mode);
+		// The theme the settings name now. A change recolours the window, the
+		// pages, the panes and every workbench (`bootstrapShell` listens).
+		const theme = shellThemeIfInstalled();
+		theme?.configure(colorThemeNamesOf(config));
+		for (const problem of theme?.takeProblems() ?? []) {
+			this.noteFailure(
+				new NamedFailure(
+					withDetail(errorWireAt("color_theme_unavailable"), problem),
+				),
+			);
+		}
 		this.publishAppearance();
+		this.publishNoticeSettings();
 		this.publishProfiles();
 		this.publishActions();
 		// `[agents] auto_compact_*` is read when a conversation changes; an
@@ -8171,6 +8546,13 @@ export class AppController {
 				}
 			},
 		);
+		handle(CHANNELS.continueAgent, async (_event, agentId: string) => {
+			try {
+				await this.continueAgentElsewhere(parseAgentId(agentId));
+			} catch (error: unknown) {
+				throw namedFailure(error);
+			}
+		});
 		handle(CHANNELS.projectDefaultDirectory, () =>
 			defaultProjectDirectory(this.config),
 		);
@@ -8580,6 +8962,8 @@ export class AppController {
 		// anywhere to say what went wrong before it existed. See
 		// `noteStartupFailure`.
 		receive(CHANNELS.noticesListening, () => {
+			this.publishNoticeSettings();
+			this.conditions.replay();
 			const pending = this.startupFailures;
 			this.startupFailures = [];
 			for (const failure of pending) this.publishError(failure);
@@ -8878,5 +9262,16 @@ function tellTerminalPane(pane: MarkedPane) {
 		command: pane.command,
 		title: pane.title,
 		dead: pane.dead,
+	};
+}
+
+/** The two theme names a config gives. */
+function colorThemeNamesOf(config: Config): {
+	readonly dark: string;
+	readonly light: string;
+} {
+	return {
+		dark: config.appearance.themeDark,
+		light: config.appearance.themeLight,
 	};
 }

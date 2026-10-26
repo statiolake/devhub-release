@@ -171,9 +171,11 @@ function toWireConfig(config: Config): SettingsConfigWire {
 			importLoginEnvironment: config.general.import_login_environment,
 			notifyOnIdle: config.general.notify_on_idle,
 			notifySound: config.general.notify_sound,
+			noticeSeconds: config.general.notice_seconds,
 			terminalIdleSeconds: config.general.terminal_idle_seconds,
 			workbenchHibernateMinutes: config.general.workbench_hibernate_minutes,
 			workbenchAwakeMax: config.general.workbench_awake_max,
+			workbench: config.general.workbench,
 		},
 		runtimes: {
 			shell: config.runtimes.shell,
@@ -184,6 +186,8 @@ function toWireConfig(config: Config): SettingsConfigWire {
 		},
 		appearance: {
 			mode: config.appearance.mode,
+			themeDark: config.appearance.themeDark,
+			themeLight: config.appearance.themeLight,
 			sidebarDensity: config.appearance.sidebarDensity,
 			titleBar: config.appearance.titleBar,
 			terminalFontFamily: config.appearance.terminalFontFamily,
@@ -311,9 +315,11 @@ function fromWireConfig(wire: SettingsConfigWire): Config {
 			import_login_environment: wire.general.importLoginEnvironment,
 			notify_on_idle: wire.general.notifyOnIdle,
 			notify_sound: wire.general.notifySound,
+			notice_seconds: wire.general.noticeSeconds,
 			terminal_idle_seconds: wire.general.terminalIdleSeconds,
 			workbench_hibernate_minutes: wire.general.workbenchHibernateMinutes,
 			workbench_awake_max: wire.general.workbenchAwakeMax,
+			workbench: wire.general.workbench,
 		},
 		runtimes: {
 			shell: wire.runtimes.shell,
@@ -324,6 +330,8 @@ function fromWireConfig(wire: SettingsConfigWire): Config {
 		},
 		appearance: {
 			mode: wire.appearance.mode,
+			themeDark: wire.appearance.themeDark,
+			themeLight: wire.appearance.themeLight,
 			sidebarDensity: wire.appearance.sidebarDensity,
 			titleBar: wire.appearance.titleBar,
 			terminalFontFamily: wire.appearance.terminalFontFamily,

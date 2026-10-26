@@ -443,8 +443,10 @@ export interface WorkspaceRepositoryWire {
  * `summary` being absent means, and it is the *only* thing that takes one off
  * screen besides the person putting it away.
  *
- * `source` is the slot: one source holds at most one condition, so a source
- * that keeps saying the same thing replaces itself in place and never blinks.
+ * `source` is the key: main keeps one entry per source
+ * (`main/shell/appConditions.ts`) and sends only a change to it, and the page
+ * draws each source's condition as its own toast — so one source retracting
+ * its own leaves every other source's standing.
  */
 export interface AppConditionWire {
 	readonly source: string;
@@ -632,6 +634,8 @@ export interface SidebarAreaWire {
 export interface ContextMenuItemWire {
 	readonly id: string;
 	readonly label: string;
+	/** Draw a separator above this item (the destructive ones stand apart). */
+	readonly separatorBefore?: true;
 }
 
 /**
@@ -1195,6 +1199,12 @@ export interface SidebarBridge
 	 * back in when that editor could not open.
 	 */
 	reopenEditorInContainer(workspaceId: string): Promise<void>;
+	/**
+	 * Carry an Agent on in its other presentation, resuming its session: a GUI
+	 * Agent in a terminal, a terminal Claude or Codex Agent in the GUI. The
+	 * row menu's Continue in Terminal / Continue in GUI.
+	 */
+	continueAgent(agentId: string): Promise<void>;
 	openExternalUrl(url: string): Promise<void>;
 	/** The sidebar's width under the pointer while a drag lasts; `null` ends it. */
 	previewLayout(preview: LayoutPreviewWire): Promise<void>;
@@ -1336,6 +1346,12 @@ export interface PaneBridge
 		AppearanceBridge,
 		TerminalSurfaceBridge {}
 
+/** `general.notice_seconds`, the one setting the notices page reads. */
+export interface NoticeSettingsWire {
+	/** `0` never hides a toast by itself. */
+	readonly hideAfterSeconds: number;
+}
+
 /** The page DevHub speaks from — `toasts.html`. No model, by design. */
 export interface ToastsBridge extends PageBridge {
 	/** Failures that happen between requests, such as a startup mount. */
@@ -1344,8 +1360,17 @@ export interface ToastsBridge extends PageBridge {
 	onAppCondition(listener: (condition: AppConditionWire) => void): () => void;
 	/** The person started another action; see `actionStarted` in `CHANNELS`. */
 	onActionStarted(listener: () => void): () => void;
-	/** Only `dismiss_alert`: the notice is here, so the chord is delivered here. */
+	/**
+	 * `dismiss_alert` and `show_notifications`: the notices are here, so the
+	 * chords are delivered here.
+	 */
 	onMenuCommand(listener: (command: MenuCommand) => void): () => void;
+	/** How long a toast stays up; pushed on listening and on every config. */
+	onNoticeSettings(
+		listener: (settings: NoticeSettingsWire) => void,
+	): () => void;
+	/** The notice center closed from the keyboard: keys back to the surface. */
+	focusSurface(): Promise<void>;
 	/**
 	 * Tell main a notice has left the screen, and by which rule.
 	 *
@@ -1653,6 +1678,7 @@ export const CHANNELS = {
 	openSshWorkspace: "devhub:open-ssh-workspace",
 	reopenEditorLocally: "devhub:reopen-editor-locally",
 	reopenEditorInContainer: "devhub:reopen-editor-in-container",
+	continueAgent: "devhub:continue-agent",
 	cloneParentDirectories: "devhub:clone-parent-directories",
 	githubLogin: "devhub:github-login",
 	assignmentBranch: "devhub:assignment-branch",
@@ -1726,6 +1752,8 @@ export const CHANNELS = {
 	noticeRetired: "devhub:notice-retired",
 	/** The `toasts` page saying its notice listeners are in place. */
 	noticesListening: "devhub:notices-listening",
+	/** `general.notice_seconds`, to the `toasts` page. */
+	noticeSettings: "devhub:notice-settings",
 	workspacePicker: "devhub:workspace-picker",
 	/** A menu command the page has to carry out itself, e.g. open the picker. */
 	menuCommand: "devhub:menu-command",
@@ -1967,6 +1995,13 @@ export type MenuCommand =
 	 * what makes one chord right in every window.
 	 */
 	| "dismiss_alert"
+	/**
+	 * Open the notice center, or close it if it is open — `Cmd+Q M`.
+	 *
+	 * Main has already given this view the keyboard; the page knows whether
+	 * the center is open, so it decides which.
+	 */
+	| "show_notifications"
 	/**
 	 * Start the projection over — "Try Again" on an app-scoped notice.
 	 *

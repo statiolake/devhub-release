@@ -178,6 +178,24 @@ export function GeneralSection({
             update({ ...config, general: { ...config.general, notifySound } });
           }}
         />
+        <Row
+          label="Hide DevHub's notices after (seconds)"
+          help="A notice from DevHub itself hides into Notifications (Cmd+Q M) after this long, unless the pointer or keyboard is on it. 0 keeps it until it is dismissed or over. Default 8."
+        >
+          <NumberField
+            label="Hide DevHub's notices after (seconds)"
+            value={config.general.noticeSeconds}
+            min={0}
+            max={3_600}
+            unit="s"
+            onCommit={(noticeSeconds) => {
+              update({
+                ...config,
+                general: { ...config.general, noticeSeconds },
+              });
+            }}
+          />
+        </Row>
       </Group>
 
       <Group
@@ -206,8 +224,27 @@ export function GeneralSection({
 
       <Group
         heading="Editors"
-        note="A Workspace's editor that has been off screen for a while is closed to free its memory, and opens again where it was when you show it, unsaved changes included. Its Agents and terminal sessions keep running. An editor with a running terminal command or a debug session stays open, and so do SSH and dev container editors."
+        note="A Workspace's editor that has been off screen for a while is closed to free its memory, and opens again where it was when you show it, unsaved changes included. Its Agents and terminal sessions keep running. An editor with a running terminal command or a debug session stays open, and so do SSH and dev container editors. Closing and the limit apply to VS Code editors only."
       >
+        <Row
+          label="Editor area"
+          help="VS Code gives every Workspace a VS Code editor. Terminal shows the Workspace's own tmux session there instead, with no VS Code at all, and opens files DevHub is asked to open in a Neovim it starts in that session. Terminal is for local Workspaces for now. Whether editors exist is decided at launch, so this takes effect the next time DevHub starts."
+        >
+          <Popup
+            label="Editor area"
+            value={config.general.workbench}
+            options={[
+              ["vscode", "VS Code"],
+              ["terminal", "Terminal (tmux)"],
+            ]}
+            onChange={(workbench) => {
+              update({
+                ...config,
+                general: { ...config.general, workbench },
+              });
+            }}
+          />
+        </Row>
         <Row
           label="Close after (minutes)"
           help="How long an editor may be off screen before it is closed. 0 keeps every editor open. Default 10."
@@ -248,8 +285,46 @@ export function GeneralSection({
 
       <Group
         heading="Appearance"
-        note="Light and Dark tell the system DevHub is in that appearance, rather than painting it: an editor follows with the theme it has chosen for light or dark, and DevHub's own chrome follows that editor. An editor that has turned off `window.autoDetectColorScheme` keeps the theme it was told to use, and only the window frames and dialogs change."
+        note="DevHub wears the VS Code colour theme named here — its window, its Agent panes and every editor alike: each editor is told to wear the same theme, so a theme chosen in an editor's own picker does not stick. Mode decides which of the two applies; Light and Dark tell the system DevHub is in that appearance."
       >
+        <Row
+          label="Dark theme"
+          help="A VS Code colour theme, by the name VS Code's theme picker shows or its id (what `workbench.colorTheme` says) — a built-in one or one from an installed extension. A name DevHub cannot find falls back to VS Code's default, and DevHub says so."
+        >
+          <TextField
+            label="Dark colour theme"
+            value={config.appearance.themeDark}
+            placeholder="Dark 2026"
+            validate={(next) =>
+              next.trim() === "" ? "Name a colour theme." : undefined
+            }
+            onCommit={(themeDark) => {
+              update({
+                ...config,
+                appearance: { ...config.appearance, themeDark },
+              });
+            }}
+          />
+        </Row>
+        <Row
+          label="Light theme"
+          help="The theme for the light appearance, named the same way."
+        >
+          <TextField
+            label="Light colour theme"
+            value={config.appearance.themeLight}
+            placeholder="Light 2026"
+            validate={(next) =>
+              next.trim() === "" ? "Name a colour theme." : undefined
+            }
+            onCommit={(themeLight) => {
+              update({
+                ...config,
+                appearance: { ...config.appearance, themeLight },
+              });
+            }}
+          />
+        </Row>
         <Row label="Mode" help="Auto follows the system appearance.">
           <Popup
             label="Appearance mode"
@@ -528,7 +603,7 @@ export function GeneralSection({
         </Row>
         <Row
           label="Colours"
-          help="Following the VS Code theme, a pane takes the theme's terminal colours — those of VS Code's own terminal — and changes with it. Palettes are the light and dark tables under [appearance.terminal_theme] in settings.toml, starting from DevHub's own."
+          help="Following the colour theme, a pane takes the theme's terminal colours — those VS Code's own terminal would have under it — and changes with it. Palettes are the light and dark tables under [appearance.terminal_theme] in settings.toml, starting from DevHub's own."
         >
           <Popup
             label="Agent pane colours"
@@ -538,7 +613,7 @@ export function GeneralSection({
                 : "palettes"
             }
             options={[
-              ["vscode", "Follow the VS Code theme"],
+              ["vscode", "Follow the colour theme"],
               ["palettes", "Palettes in settings.toml"],
             ]}
             onChange={(choice) => {

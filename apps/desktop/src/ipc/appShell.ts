@@ -245,6 +245,14 @@ export interface AppAppearanceWire {
 	readonly terminalScrollSensitivity: number;
 	readonly terminalMargin: number;
 	readonly terminalTheme: TerminalThemeWire;
+	/**
+	 * `terminal` when there are no VS Code workbenches in this process and the
+	 * editor area is each Workspace's tmux session (`docs/terminal-mode.md`);
+	 * absent for VS Code mode. Fixed for the life of the process, like
+	 * `titleBar`, and here for the same reason: it says what the chrome
+	 * offers — a page hides what only a workbench could act on.
+	 */
+	readonly workbench?: "terminal";
 }
 /** `open_microphone_settings` opens System Settings at Privacy & Security → Microphone. */
 export type AppErrorActionWire =
@@ -286,14 +294,15 @@ export type AppErrorCodeWire =
 	/** It kept dying, so DevHub stopped building it again. */
 	| "editor_restart_exhausted"
 	/**
-	 * The VS Code theme's terminal colours could not be read from a
-	 * workbench (`main/shell/terminalColors.ts`), or were not colours.
+	 * The colour theme `[appearance] theme_dark` / `theme_light` names could
+	 * not be found among the installed themes, or its file could not be read
+	 * (`main/shell/shellTheme.ts`).
 	 *
-	 * Its own code because the consequence is a missing reading and not a
-	 * failed action: the Agent panes keep the colours they had. Said once
-	 * until a read works again.
+	 * Its own code because the consequence is a fallback and not a failed
+	 * action: DevHub and its workbenches wear VS Code's default theme for that
+	 * half instead. Said once per name.
 	 */
-	| "terminal_colors_unreadable"
+	| "color_theme_unavailable"
 	/** The Agent Surface has no live channel to its Agent. */
 	| "agent_not_connected"
 	/** The Agent is gone: it ended, or something ended it. */
@@ -461,8 +470,8 @@ export type AppErrorCodeWire =
 	 *
 	 * Its own code because, like the input source, the consequence is a
 	 * missing reading and not a failed action: the Sidebar goes on with what
-	 * GUI Agents report. Said once; DevHub does not ask again until it is
-	 * started again.
+	 * GUI Agents report. Said once per run of failures; the next reading
+	 * asks again.
 	 */
 	| "usage_unreadable"
 	/**
@@ -508,8 +517,8 @@ export const APP_ERROR_SUMMARY: Readonly<Record<AppErrorCodeWire, string>> = {
 	editor_restarting: "The workbench stopped unexpectedly and is restarting.",
 	editor_restart_exhausted:
 		"The workbench kept stopping and will not be restarted again.",
-	terminal_colors_unreadable:
-		"The Agent panes could not take the VS Code theme's terminal colours, and keep the colours they had.",
+	color_theme_unavailable:
+		"The colour theme named in DevHub's settings is not available, so VS Code's default theme is worn instead.",
 	agent_not_connected: "The agent surface is not connected.",
 	agent_exited: "The agent has exited.",
 	agent_runtime_unavailable: "The agent runtime is unavailable.",
@@ -554,7 +563,7 @@ export const APP_ERROR_SUMMARY: Readonly<Record<AppErrorCodeWire, string>> = {
 	input_source_unavailable:
 		"Chords cannot switch the keyboard out of an input method: DevHub could not change the input source.",
 	usage_unreadable:
-		"DevHub could not read a CLI's usage limits, and will not try again until it is restarted.",
+		"DevHub could not read a CLI's usage limits. It tries again at the next reading.",
 	terminal_needs_agent:
 		"There is no Agent here to open a terminal for: a terminal belongs to an Agent. Start one with Cmd+Q C, then Cmd+Q V.",
 	terminal_needs_agent_view:
@@ -615,7 +624,12 @@ export function appConditionIdentity(source: string): string {
  * showing a raise with nothing after it cannot say whether the notice is still
  * up — which is the difference between "it flickered" and "it is standing".
  */
-export type NoticeRetirementWire = "person" | "next_action" | "source";
+export type NoticeRetirementWire =
+	| "person"
+	| "next_action"
+	| "source"
+	/** Its time on screen ran out; it is kept in the notice center. */
+	| "timeout";
 
 export interface NoticeRetiredWire {
 	readonly identity: string;
