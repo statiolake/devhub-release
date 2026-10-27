@@ -400,6 +400,10 @@ import {
 	readClaudeDefaults,
 	writeClaudeDefault,
 } from "../agent/conversation/claude/defaults.js";
+import {
+	readCodexDefaults,
+	writeCodexDefault,
+} from "../agent/conversation/codex/defaults.js";
 import { completionRefusal, refusalOf } from "./completionRefusal.js";
 import {
 	executableMissingMessage,
@@ -519,8 +523,11 @@ import {
 	workbenchMode,
 	workspacesWantingWorkbenches,
 	terminalModeSupports,
-	terminalModeUnsupported,
+	TERMINAL_MODE_NO_DEV_CONTAINERS,
+	TERMINAL_MODE_NO_SSH,
 } from "./workbenchMode.js";
+import { EditorTerminalExits } from "./editorTerminalExits.js";
+import { WORKSPACE_TERMINAL_SURFACE_PREFIX } from "../../ipc/terminal.js";
 import { describeChordKey } from "../../model/chordKeys.js";
 import {
 	COMMANDS,
@@ -798,6 +805,57 @@ export class AppController {
 	/** Page requests still waiting on a deferred chain, by operation identity. */
 	private readonly pendingRequests = new Map<OperationId, PendingRequest>();
 	private terminalsWiring: TerminalWiring | undefined;
+	/**
+	 * Terminal mode: what the editor area's shell exiting does — the
+	 * Workspace's close button, else its terminal started over
+	 * (`editorTerminalExits.ts`).
+	 */
+	private readonly editorTerminalExits = new EditorTerminalExits({
+		standing: (id) => {
+			const workspace = this.workspaceByRawId(id);
+			if (workspace === undefined) return "gone";
+			return this.coordinator.closeUnderway(workspace.id) ? "closing" : "open";
+		},
+		closable: (id) => {
+			const workspace = this.workspaceByRawId(id);
+			return (
+				workspace !== undefined &&
+				workspace.id !== this.coordinator.model.scratchWorkspaceId
+			);
+		},
+		asking: () =>
+			shellWindow()
+				.picker.openModals()
+				.some(
+					(modal) =>
+						modal.request.kind === "close-confirmation" ||
+						modal.request.kind === "worktree-close",
+				),
+		sessionAlive: async (id) => {
+			const workspace = this.workspaceByRawId(id);
+			const wiring = this.terminalsWiring;
+			if (workspace === undefined || wiring === undefined) return false;
+			return wiring.service.surfaces.sessionExists(
+				workspaceTarget(
+					runtimeIdFor(workspace.location),
+					workspace.id,
+					workspace.root,
+				),
+			);
+		},
+		close: (id) => this.closeWorkspaceOrWorktree(id),
+		restart: (id) => shellWindow().restartEditorTerminal(id),
+		log: (line) => console.warn(line),
+	});
+
+	/** The Workspace `id` names, if it is a Workspace id and one is open. */
+	private workspaceByRawId(id: string): Workspace | undefined {
+		try {
+			return this.coordinator.model.workspace(parseWorkspaceId(id));
+		} catch {
+			return undefined;
+		}
+	}
 	/**
 	 * Terminal mode's file jumps: one Neovim per Workspace, DevHub's own.
 	 * Built with the terminal runtime it runs on; see
@@ -1179,6 +1237,15 @@ export class AppController {
 			// apart. See `remoteCliBinDirectory`.
 			controlSocketPath: controlSocketPath(userDataPath),
 			model: () => this.coordinator.model,
+			// Terminal mode: the editor area's session ending under the
+			// person is the Workspace's close button (`editorTerminalExits.ts`).
+			onSurfaceEnded: (surfaceKey) => {
+				if (!isTerminalMode()) return;
+				if (!surfaceKey.startsWith(WORKSPACE_TERMINAL_SURFACE_PREFIX)) return;
+				void this.editorTerminalExits.ended(
+					surfaceKey.slice(WORKSPACE_TERMINAL_SURFACE_PREFIX.length),
+				);
+			},
 		});
 		const terminalRuntimes = this.terminalsWiring.runtimes;
 		this.managedNeovims = this.createManagedNeovims(userDataPath);
@@ -1256,24 +1323,44 @@ export class AppController {
 			openFile: (agentId, path, selection) =>
 				this.openFromConversation(agentId, path, selection),
 			cliDefaults: async (agentId, model) => {
-				const place = this.claudeAgentPlace(agentId);
-				return place === undefined
-					? undefined
-					: readClaudeDefaults(place.runtime, place.profile, place.root, model);
+				const place = this.cliAgentPlace(agentId);
+				switch (place.profile.kind) {
+					case "claude":
+						return readClaudeDefaults(
+							place.runtime,
+							place.profile,
+							place.root,
+							model,
+						);
+					case "codex":
+						return readCodexDefaults(place.runtime, place.profile);
+					default:
+						return undefined;
+				}
 			},
 			setCliDefault: async (agentId, which, value, model) => {
-				const place = this.claudeAgentPlace(agentId);
-				if (place === undefined)
-					throw new Error(
-						"Only a Claude Code Agent's defaults can be set from DevHub",
-					);
-				await writeClaudeDefault(
-					place.runtime,
-					place.profile,
-					which,
-					value,
-					model,
-				);
+				const place = this.cliAgentPlace(agentId);
+				switch (place.profile.kind) {
+					case "claude":
+						return writeClaudeDefault(
+							place.runtime,
+							place.profile,
+							which,
+							value,
+							model,
+						);
+					case "codex":
+						return writeCodexDefault(
+							place.runtime,
+							place.profile,
+							which,
+							value,
+						);
+					default:
+						throw new Error(
+							"Only a Claude Code or Codex Agent's defaults can be set from DevHub",
+						);
+				}
 			},
 			fail: (error) => namedFailure(error),
 		});
@@ -3019,6 +3106,8 @@ export class AppController {
 	 * than killing the work. Agents get a bounded chance to shut down.
 	 */
 	async shutdown(): Promise<void> {
+		// From here a terminal ending is DevHub going, not a person's exit.
+		this.editorTerminalExits.dispose();
 		this.stopWatchingConfig?.();
 		this.stopHearingReconnections?.();
 		// The flag is written first, and on purpose: it records that the person
@@ -6158,6 +6247,10 @@ export class AppController {
 		// Opening a folder is going there, keyboard and all: the selection it
 		// makes is where the keys land, the Sidebar it may have been asked
 		// from included. See `arrive`.
+		// Terminal mode is local-only; every way of opening one meets here.
+		if (isTerminalMode() && location.kind === "ssh") {
+			throw workspaceFailure(TERMINAL_MODE_NO_SSH);
+		}
 		this.keyboardInSidebar = false;
 		const opened = await this.dispatchAwaiting({
 			type: "open_folder",
@@ -6226,14 +6319,7 @@ export class AppController {
 		target: ContainerTarget,
 	): Promise<string> {
 		const { path, position, waitMarkerPath } = request;
-		if (isTerminalMode()) {
-			throw new Error(
-				terminalModeUnsupported({
-					location: { kind: "local" },
-					editor: { kind: "devContainer" },
-				}),
-			);
-		}
+		if (isTerminalMode()) throw new Error(TERMINAL_MODE_NO_DEV_CONTAINERS);
 		const id = containerHostId(target);
 		const workspace = this.coordinator.model.workspaces.find((candidate) => {
 			const attached = containerTargetOf(candidate.location, candidate.editor);
@@ -6296,15 +6382,10 @@ export class AppController {
 				`no workspace ${workspaceId} is open to attach an editor to`,
 			);
 		}
-		// There is no VS Code editor to move in terminal mode, and the
-		// Workspace's terminal does not follow a dev container yet.
+		// There is no VS Code editor to move in terminal mode: a dev container
+		// is only ever where a workbench runs, and terminal mode has none.
 		if (isTerminalMode()) {
-			throw workspaceFailure(
-				terminalModeUnsupported({
-					location: { kind: "local" },
-					editor: { kind: "devContainer" },
-				}),
-			);
+			throw workspaceFailure(TERMINAL_MODE_NO_DEV_CONTAINERS);
 		}
 		const bringUp = (target: ContainerTarget) =>
 			containerHostFor(target).ensureUp(
@@ -6918,21 +6999,18 @@ export class AppController {
 	}
 
 	/**
-	 * Where a Claude Code Agent's CLI reads its settings: its machine, its
-	 * profile and its Workspace's root. Undefined for an Agent of another CLI.
+	 * Where an Agent's CLI reads its settings: its machine, its profile and
+	 * its Workspace's root.
 	 */
-	private claudeAgentPlace(agentId: AgentId):
-		| {
-				readonly runtime: Runtime;
-				readonly profile: AgentProfile;
-				readonly root: string;
-		  }
-		| undefined {
+	private cliAgentPlace(agentId: AgentId): {
+		readonly runtime: Runtime;
+		readonly profile: AgentProfile;
+		readonly root: string;
+	} {
 		const agent = this.coordinator.model.agent(agentId);
 		const workspace = this.coordinator.model.workspaceForAgent(agentId);
 		if (agent === undefined || workspace === undefined)
 			throw new Error(`no Agent ${agentId} is open`);
-		if (agent.profile.kind !== "claude") return undefined;
 		return {
 			runtime: runtimeById(this.agentMachine(agentId)),
 			profile: agent.profile,
@@ -7115,7 +7193,7 @@ export class AppController {
 						runtimeMachine(destination.workspace.machine),
 					);
 		if (!terminalModeSupports(workspace) || machine !== "local") {
-			throw new Error(terminalModeUnsupported(workspace));
+			throw new Error(TERMINAL_MODE_NO_SSH);
 		}
 		const besideAgent =
 			destination.kind !== "scratch" && destination.reason === "origin-agent"

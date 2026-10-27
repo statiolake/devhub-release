@@ -64,12 +64,55 @@ A click into it is the editor half taking the keyboard (`ContentFocus`
 `editor`), so the split's selected half follows the click as it does for a
 workbench.
 
-**SSH and dev container Workspaces** are not supported in terminal mode yet.
-Their editor area draws "Terminal mode does not support … yet" (the window's
-own page, in the rectangle a view would be laid into) and no view is made; a
-file jump to one is refused with the same sentence. Their Agents and the
-Agents' own terminals work as before — those are tmux sessions on the host that
-do not depend on a workbench. Phases 2 and 3 below are what lifts this.
+### The shell exiting is the close button
+
+When the editor area's session ends under the person — `exit` in its last
+shell, or the session killed — it is the Workspace's close button being
+pressed (`main/shell/editorTerminalExits.ts`), through the one close path
+(`closeWorkspaceOrWorktree`): a Workspace with nothing to lose closes, and one
+with something to ask about (busy Agents, running programs, a dirty worktree)
+raises the same sheet the button does. If the Workspace stays — the question
+is cancelled, the close fails — or cannot be closed (Scratch never is), the
+view is started over in place, which makes a fresh `ws-` session. A client
+that ended while its session still runs (detached with tmux's own keys) is
+attached again.
+
+Only a tmux client that ended on its own counts
+(`AttachmentManagerOptions.onEndedByItself`): everything DevHub ends itself —
+closing the Workspace, quitting, moving the socket, a view going or reloaded —
+stops the client first, as a detach. Nothing is acted on once DevHub is
+shutting down, and a terminal that keeps ending as soon as it starts is
+started over at most three times in thirty seconds, then left with the
+surface's own Retry.
+
+## Local only
+
+Terminal mode serves folders on this Mac and nothing else: an Agent that needs
+another machine drives it itself, through tmux and `ssh`, and setting a remote
+machine or a container up for that is the job of separate tools (`dockim`,
+`sshim`), not DevHub's. SSH Workspaces and dev containers remain VS Code mode's
+(`docs/remote-ssh.md`, `docs/remote-containers.md`).
+
+- **SSH Workspaces are not offered.** The Open Workspace picker has no
+  "SSH: Connect…" row and lists no SSH hosts, and opening a folder on a host
+  by any other way (`openFolder`, where every way meets) is refused with
+  "SSH Workspaces are not available in terminal mode. Use VS Code mode to open
+  them." One restored from an earlier VS Code mode run stays in the Sidebar:
+  its editor area draws that sentence (the window's own page, in the rectangle
+  a view would be laid into) and no view is made, and a file jump to it is
+  refused with the same sentence. Its Agents and their terminals work as
+  before — those are tmux sessions on the host that do not depend on a
+  workbench.
+- **A dev container is only where a workbench runs.** A Workspace's terminals,
+  Agents and git are where its folder is whether or not its editor is
+  attached to a container (`EditorAttachment`), so in terminal mode a
+  Workspace whose editor was in a dev container is simply the local folder it
+  is: its editor area is its `ws-` session on this Mac, its file jumps go to
+  its managed Neovim, and its row wears no container mark. The attachment is
+  kept, and is what VS Code mode opens next time. Reopen Editor in Container /
+  Locally is not offered, and `devhub` run inside a container is refused with
+  "Dev containers are not available in terminal mode. Use VS Code mode to
+  reopen a folder in its container."
 
 ## No workbench is created
 
@@ -193,17 +236,19 @@ The rule that picks *which Workspace* is unchanged (`routeOpen`,
 `routeAgentOpen`); what changes is what is done with the answer
 (`AppController.openRouted`).
 
-| Entrance                                       | VS Code mode                                   | Terminal mode                                                   |
-| ---------------------------------------------- | ---------------------------------------------- | --------------------------------------------------------------- |
-| `devhub <file>` on this Mac                    | the containing Workspace's workbench / Scratch | that Workspace's managed Neovim / Scratch's                     |
-| `devhub -g <file>:<line>:<col>`                | caret at the position                          | cursor at the position                                          |
-| `devhub --wait <file>`                         | `filesToWait`                                  | buffer autocommands delete the marker; DevHub on server death   |
-| `devhub <folder>`                              | Workspace selected, workbench shown            | Workspace selected, editor terminal shown                       |
-| Conversation file link                         | split beside the Agent, workbench in front     | split beside the Agent, editor terminal in front, Neovim        |
-| Finder Open With / Dock drop / `open -a`       | via `openFromCli`                              | via `openFromCli`, as above                                     |
-| `devhub` on an SSH host, or in a dev container | that Workspace's remote workbench              | refused: not supported in terminal mode yet                     |
-| A Workspace on a host or in a container        | its workbench                                  | refused, same sentence                                          |
-| VS Code's own open (`openInBrowserWindow`)     | DevHub's Workspace / Scratch rule              | Workspace selected; no workbench is opened                      |
+| Entrance                                         | VS Code mode                                   | Terminal mode                                                 |
+| ------------------------------------------------ | ---------------------------------------------- | ------------------------------------------------------------- |
+| `devhub <file>` on this Mac                      | the containing Workspace's workbench / Scratch | that Workspace's managed Neovim / Scratch's                   |
+| `devhub -g <file>:<line>:<col>`                  | caret at the position                          | cursor at the position                                        |
+| `devhub --wait <file>`                           | `filesToWait`                                  | buffer autocommands delete the marker; DevHub on server death |
+| `devhub <folder>`                                | Workspace selected, workbench shown            | Workspace selected, editor terminal shown                     |
+| Conversation file link                           | split beside the Agent, workbench in front     | split beside the Agent, editor terminal in front, Neovim      |
+| Finder Open With / Dock drop / `open -a`         | via `openFromCli`                              | via `openFromCli`, as above                                   |
+| `devhub` on an SSH host                          | that Workspace's remote workbench              | refused: not available in terminal mode                       |
+| `devhub` in a dev container                      | the window attached to that container          | refused: not available in terminal mode                       |
+| An SSH Workspace                                 | its workbench                                  | refused, as above                                             |
+| A local Workspace whose editor is in a container | its workbench, in the container                | its managed Neovim, on this Mac                               |
+| VS Code's own open (`openInBrowserWindow`)       | DevHub's Workspace / Scratch rule              | Workspace selected; no workbench is opened                    |
 
 ## What is hidden or inert in terminal mode
 
@@ -218,6 +263,7 @@ None of these error; they are not offered, or have nothing to act on.
   Settings rows stay, with a note that they apply to VS Code mode.
 - **View ▸ Toggle Integrated Terminal** and its chord: not in the menu.
 - **Reopen Editor in Container / Locally** on a Workspace row: not in the menu.
+- **SSH: Connect…** and the SSH hosts in the Open Workspace picker: not listed.
 - **Workbench placeholders** (asleep, waking, restarting, gave up): never
   raised.
 
@@ -237,86 +283,8 @@ terminal mode uses it unchanged: the editor area's terminal is an Agent pane's
 surface and wears the same `terminal_theme` (the theme's terminal colours by
 default, or the configured palettes).
 
-## Later phases: SSH and dev containers by terraforming
-
-Design only; phase 1 implements local Workspaces.
-
-The idea is the one the remote extension host already follows, taken further:
-DevHub brings everything the editor area needs onto the machine — tmux,
-Neovim, the person's Neovim config — so the host or container needs nothing
-installed and nothing configured.
-
-### Phase 2: SSH
-
-1. **Binaries.** DevHub ships per-arch Linux bundles for x86_64 and aarch64,
-   published like tmux's (`scripts/build_tmux.py`, a release keyed on the
-   version):
-   - tmux: the existing static musl build, already installed at
-     `~/.devhub-server/tmux/<version>/`.
-   - Neovim: the official release tarball (`nvim-linux-x86_64.tar.gz` /
-     `nvim-linux-arm64.tar.gz`) — a plain directory tree, no AppImage, so no
-     FUSE dependency. It links glibc dynamically (2.31+ for current releases);
-     for hosts older than that, or musl (Alpine) containers, a static musl
-     build in the tmux script's style is the fallback — see the open
-     questions.
-   Installed at `~/.devhub-server/nvim/<version>/` with the same
-   marker-then-rename install the server uses, copied with `scp` over the
-   connection DevHub already holds.
-2. **Config.** At terraform time DevHub packs the local `~/.config/nvim`
-   (following symlinks, which is how a dotfiles checkout presents it; without
-   `.git`) into a tarball, content-hashed, and unpacks it to
-   `~/.devhub-server/xdg/config/nvim` only when the hash changed. The managed
-   Neovim and the editor area's panes run with `XDG_CONFIG_HOME`,
-   `XDG_DATA_HOME`, `XDG_STATE_HOME` and `XDG_CACHE_HOME` under
-   `~/.devhub-server/xdg/`, so nothing of the host's own `~/.config` or
-   `~/.local` is read or written, and the person's own login on that host
-   is untouched.
-3. **Plugins and LSP.** The plugin manager bootstraps itself on the host
-   from the config (lazy.nvim clones on first start; needs `git` and network).
-   Language servers come from mason, on the host, into the XDG data dir. No
-   treesitter parser or native plugin prebuilding: the person avoids them,
-   and a bundle of native code per arch is exactly the maintenance this design
-   avoids.
-4. **Editor area.** The editor terminal attaches the host's `ws-` session,
-   which already exists for SSH Workspaces (Agents and Agent terminals use the
-   host's DevHub tmux today); the surface key resolves to a target on that
-   machine and the attachment is the existing remote PTY channel.
-5. **Managed Neovim.** Runs on the host, socket under
-   `~/.devhub-server/run/nvim/<digest>.sock`. RPC travels over the remote shell
-   channel DevHub already has, through a relay: `~/.devhub-server/nvim/<v>/bin/nvim
-   --clean --headless -l ~/.devhub-server/share/devhub/nvim-relay.lua <socket>`,
-   a few lines of Lua using `vim.uv` to splice the process's stdio to the
-   socket. Neovim as its own relay means no `socat` and no OpenSSH
-   stream-local forwarding (which some servers disable); the same client code
-   speaks msgpack over the relay's stdio instead of a local socket. The
-   lifecycle is unchanged: connection closed = server gone; `$TMUX_PANE`
-   adoption; panes checked against the host's marked panes.
-
-### Phase 3: dev containers
-
-The same bundle and config, copied with `docker cp` into the container's
-`~/.devhub-server/` (the container's own user's home), and run with `docker
-exec`. tmux runs inside the container — the Workspace's `ws-` session lives
-there, because that is where the folder and its tools are. The relay is the
-same Lua, spawned by `docker exec -i`. A container rebuilt from its definition
-loses the copy, and the next attach terraforms it again (the hash makes it a
-copy, not a download).
-
-### Order
-
-1. Local (this phase): the mode, the editor area, the managed Neovim, routing.
-2. SSH: Neovim bundle + config terraforming + relay; the not-supported state
-   becomes the editor terminal for SSH Workspaces.
-3. Dev containers: `docker cp` / `docker exec` for the same pieces.
-
 ## Open questions
 
-- **Old glibc / musl hosts.** Is the official Neovim tarball enough (glibc
-  2.31+), or does DevHub build a static musl Neovim like its tmux? The
-  Synology case that motivated static tmux says the latter, eventually.
-- **Plugins offline.** Bootstrapping lazy.nvim on a host with no route to
-  GitHub fails. Should terraforming also copy the local plugin tree
-  (`~/.local/share/nvim/lazy`), which is pure Lua for this person's setup?
 - **Selections.** A link with a range puts the cursor at its start. Should it
   select the range in Visual mode instead?
 - **Several clients.** Two clients attached to one `ws-` session share its
@@ -325,7 +293,7 @@ copy, not a download).
   or should the editor area use a grouped session?
 - **`devhub --wait` and `:wq`.** `:wq` in the managed Neovim ends the server
   (and the marker with it), and the next jump opens a new window. Should a
-  `--wait` jump instead open its buffer in a *new* Neovim that ends with it,
+  `--wait` jump instead open its buffer in a _new_ Neovim that ends with it,
   the way `git commit`'s editor usually does?
 - **The activity mark.** A Workspace's row shows "working" while a non-shell
   program in its session prints, and Neovim redrawing as the person types is
