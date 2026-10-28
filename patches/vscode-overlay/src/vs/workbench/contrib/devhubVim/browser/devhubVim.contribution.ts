@@ -123,14 +123,16 @@
 //   devhubVim.nav.*, or whatever else the key is bound to while
 //   `devhubVim.mode == 'nav'`). It is one-shot (common/vimKeys.ts
 //   VimNavPrefix). In a Vim editor's insert
-//   mode Ctrl-W is Vim's delete-word-before-the-caret.
+//   mode Ctrl-W is Vim's delete-word-before-the-caret. What a window is
+//   (an editor group, a comment widget, the side bar, the panel) and how
+//   `w W p` and a comment widget's keys use that: vimWindows.ts.
 // * Tab pages (`gt` `:tabnew` `CTRL-W T` ...) are layouts of editor groups
 //   kept as VS Code editor working sets, with a tab line above the groups:
 //   vimTabPages.ts.
 //
 // User documentation: docs/vim.md in the DevHub repository.
 
-import { addDisposableListener, getActiveElement, isEditableElement, onDidRegisterWindow } from '../../../../base/browser/dom.js';
+import { addDisposableListener, getActiveElement, isEditableElement, isHTMLElement, onDidRegisterWindow } from '../../../../base/browser/dom.js';
 import { IKeyboardEvent, StandardKeyboardEvent } from '../../../../base/browser/keyboardEvent.js';
 import { mainWindow } from '../../../../base/browser/window.js';
 import { RunOnceScheduler } from '../../../../base/common/async.js';
@@ -187,7 +189,11 @@ import { VIM_EDIT_COMMANDS } from './vimEdit.js';
 import { VIM_SHELL_COMMANDS } from './vimShell.js';
 import { VIM_JS_COMMANDS } from './vimJs.js';
 import './vimTabPages.js';
+import { DevhubFocus } from '../../devhubFocus/browser/devhubFocus.contribution.js';
 import { VimCursorStyle, VimNavFocus, VimNavPrefix, captureKey, typedChar, vimCursorStyle } from '../common/vimKeys.js';
+import { COMMENT_WINDOW_STEPS, CommentServices, CommentWrite, VimWindowHistory, closeCommentWindow, commentWindowAt, focusedCommentWindow, inEditorGroup, leaveCommentWindow, writeCommentWindow } from './vimWindows.js';
+import { ICommentService } from '../../comments/browser/commentService.js';
+import { SimpleCommentEditor } from '../../comments/browser/simpleCommentEditor.js';
 
 /** The workbench commands an ex command runs that take the file it ran in (`from`). */
 const FROM_COMMANDS = [...VIM_EDIT_COMMANDS, ...VIM_SHELL_COMMANDS, ...VIM_JS_COMMANDS];
@@ -319,8 +325,8 @@ Registry.as<IConfigurationRegistry>(ConfigurationExtensions.Configuration).regis
 	},
 });
 
-const VIM_MODE = new RawContextKey<string>('devhubVim.mode', '', localize('devhubVim.mode', "The Vim mode of the focused editor or input: normal, insert, replace, visual, visualLine, visualBlock, operatorPending, cmdline, nav (Ctrl-W waits for its key), or empty."));
-const VIM_ACTIVE = new RawContextKey<boolean>('devhubVim.active', false, localize('devhubVim.active', "Whether the focused text editor is driven by DevHub Vim."));
+const VIM_MODE = new RawContextKey<string>('devhubVim.mode', '', localize('devhubVim.mode', "The Vim mode wherever the focus is: normal, insert, replace, visual, visualLine, visualBlock, operatorPending, cmdline, nav (Ctrl-W waits for its key); normal also where the focus is in nothing that takes typing (an empty editor group, a list, the side bar), insert in an input; empty in a webview."));
+const VIM_ACTIVE = new RawContextKey<boolean>('devhubVim.active', false, localize('devhubVim.active', "Whether the focus is in a Vim buffer: a text editor driven by DevHub Vim, or an empty editor group (its empty buffer)."));
 /** The PoC's name for `devhubVim.active`, kept for existing `when` clauses. */
 const VIM_ATTACHED = new RawContextKey<boolean>('devhubVim.attached', false, localize('devhubVim.attached', "Same as devhubVim.active."));
 const VIM_ACCEPTS_MOTION = new RawContextKey<boolean>('devhubVim.acceptsMotion', false, localize('devhubVim.acceptsMotion', "A Vim motion, operator, count or action may come next (normal, visual or operator-pending mode, and no key is being captured)."));
@@ -705,7 +711,9 @@ class VimEditor extends Disposable implements IVimHost {
 	cmdlineOrigin(): IVimCmdlineOrigin {
 		const t = this.engine.cmdlineTarget();
 		return {
-			editor: this.editor,
+			element: this.editor.getContainerDomNode(),
+			uri: this.editor.getModel()?.uri,
+			focus: () => this.editor.focus(),
 			target: {
 				history: kind => t.history(kind),
 				changed: text => this.guard(() => t.changed(text)),
@@ -1233,6 +1241,10 @@ class VimEditor extends Disposable implements IVimHost {
 	}
 
 	executeCommand(command: string, args: unknown): Promise<unknown> {
+		const step = COMMENT_WINDOW_STEPS.get(command);
+		if (step && this.editor instanceof SimpleCommentEditor) {
+			return this.commentStep(step);
+		}
 		if ((FROM_COMMANDS as readonly string[]).includes(command) && (args === undefined || (typeof args === 'object' && args !== null && !('from' in args)))) {
 			// `:e {file}` `:sp {file}` `:w {file}` `:!cmd` ...: `%` and the current directory are this editor's, even after a split moved the focus
 			const from = this.editor.getModel()?.uri ?? this.lastUri;
@@ -1240,12 +1252,151 @@ class VimEditor extends Disposable implements IVimHost {
 				args = { ...(args as object | undefined), from: from.toString() };
 			}
 		}
-		return this.owner.commandService.executeCommand(command, ...(args === undefined ? [] : [args]));
+		return this.owner.runCommand(command, args);
 	}
 
 	refresh(): void {
 		this.owner.update();
 	}
+
+	/** The last write in this comment input, while the steps of its ex command run (the `:q` of `:wq`: the input may be gone by then). */
+	private commentWrite: CommentWrite | undefined;
+
+	/**
+	 * `:w` `:wq` `:x` `:q` `:close` `:q!` ... in a comment input: the comment
+	 * widget is a floating window and its comment the buffer (vimWindows.ts).
+	 * Never the file's Save or Close, even with the widget gone.
+	 */
+	private async commentStep(step: 'write' | 'update' | 'close' | 'discard' | 'skip'): Promise<void> {
+		const written = this.commentWrite;
+		const comment = commentWindowAt(this.editor.getContainerDomNode(), this.owner.codeEditors()) ?? written?.window;
+		if (!comment || step === 'skip') {
+			return;
+		}
+		if (step === 'write' || step === 'update') {
+			const write = await writeCommentWindow(comment, step, this.owner.commentServices);
+			this.commentWrite = write;
+			// only for the steps of the same ex command, which run before a timeout
+			setTimeout(() => {
+				if (this.commentWrite === write) {
+					this.commentWrite = undefined;
+				}
+			});
+			return;
+		}
+		this.commentWrite = undefined;
+		this.owner.normalIn(comment.editor);
+		closeCommentWindow(comment, step === 'discard', this.owner.commentServices, written);
+	}
+}
+
+/**
+ * The empty buffer: Vim's buffer where the focus is in normal mode with no Vim
+ * editor (an empty editor group, a list, the side bar, the panel), one for all
+ * of them. Neovim's empty, 'nomodifiable' buffer: one empty line, motions
+ * and operators that need text do nothing, insert mode is refused, and
+ * everything that needs no text works as in a Vim editor: `:` and every ex
+ * command (`:e` `:q` `:tabnew` `:vs` `:ls` ...), counts, registers, `@:`,
+ * `gt`, CTRL-O. In an empty editor group it takes every key a Vim editor
+ * takes (`devhubVim.active`); elsewhere only the few bound there
+ * (vimKeymap.ts VIM_WHEN.elsewhere), and CTRL-W `:` from anywhere.
+ */
+class VimEmptyBuffer implements IVimHost {
+
+	readonly engine: VimEngine;
+
+	constructor(private readonly owner: DevhubVim, shared: VimSharedState) {
+		this.engine = new VimEngine(this, shared);
+	}
+
+	context(): VimContext {
+		return this.engine.context();
+	}
+
+	execute(command: string, args: unknown): void {
+		try {
+			if (!this.engine.execute(command, args)) {
+				void this.executeCommand(command, args);
+			}
+			if (this.engine.mode === 'insert' || this.engine.mode === 'replace') {
+				// E21: Cannot make changes, 'modifiable' is off
+				this.engine.reset();
+			}
+		} catch (err) {
+			this.engine.recover(err);
+			onUnexpectedError(err);
+		} finally {
+			this.owner.update();
+		}
+	}
+
+	/** The prompt goes back to what had the focus when it opened: the empty group, the list, the terminal, the webview. */
+	cmdlineOrigin(): IVimCmdlineOrigin {
+		const active = getActiveElement();
+		const element = isHTMLElement(active) ? active : mainWindow.document.body;
+		return {
+			element,
+			uri: undefined,
+			focus: () => {
+				if (element.isConnected) {
+					element.focus();
+				}
+			},
+			target: this.engine.cmdlineTarget(),
+			sources: this.engine.cmdlineSources(),
+		};
+	}
+
+	lineCount(): number { return 1; }
+	lineText(): string { return ''; }
+	getCursor(): VimPos { return { line: 0, col: 0 }; }
+	setCursor(): void { }
+	getSelection(): { anchor: VimPos; active: VimPos } { return { anchor: this.getCursor(), active: this.getCursor() }; }
+	setSelection(): void { }
+	setSelections(): void { }
+	applyEdits(): void { }
+	beginChange(): void { }
+	endChange(): void { }
+	undo(): void { }
+	redo(): void { }
+	indentUnit(): string { return '\t'; }
+	tabSize(): number { return 4; }
+	indentOptions(): VimIndentOptions { return { tabSize: 4, indentSize: 'tabSize', insertSpaces: false }; }
+	setIndentOptions(): void { }
+	defaultIndentOptions(): VimIndentOptions { return this.indentOptions(); }
+	visibleLines(): { top: number; bottom: number } { return { top: 0, bottom: 0 }; }
+	scrollToLine(_line: number, _at: 'top' | 'center' | 'bottom', moveCursor?: () => void): void { moveCursor?.(); }
+	isLineHidden(): boolean { return false; }
+	displayLineMove(): VimPos | undefined { return undefined; }
+	setClipboard(text: string): void {
+		this.owner.clipboardCache = text;
+		void this.owner.clipboardService.writeText(text);
+	}
+	getClipboard(): string { return this.owner.clipboardCache; }
+	prefetchClipboard(): void { this.owner.prefetchClipboard(); }
+	findMatches(): VimMatch[] { return []; }
+	findNextMatch(): VimMatch | undefined { return undefined; }
+	replaceString(replacement: string, match: VimMatch): string { return parseReplaceString(replacement).buildReplaceString(match.groups as string[]); }
+	highlightSearch(query: VimSearchQuery | undefined): void { this.owner.setSearchHighlight(query); }
+	syncFindState(): void { }
+	closeFindWidgets(): void { this.owner.closeFindWidgets(); }
+	showIncSearch(): void { }
+	previewSubstitute(): void { }
+	lineComment(): string | undefined { return undefined; }
+	hasRangeFormatter(): boolean { return false; }
+	fileName(): string { return ''; }
+	executeCommand(command: string, args: unknown): Promise<unknown> {
+		return this.owner.runCommand(command, args);
+	}
+	refresh(): void { this.owner.update(); }
+}
+
+/** Where the keys go: a Vim editor, or the empty buffer. */
+type VimBuffer = VimEditor | VimEmptyBuffer;
+
+/** The focused element is an empty editor group (EditorGroupView: `.editor-group-container.empty`, focusable while it has no editor). */
+function isEmptyGroup(element: Element | null): boolean {
+	return !!element?.classList.contains('editor-group-container') && element.classList.contains('empty');
 }
 
 export class DevhubVim extends Disposable implements IWorkbenchContribution {
@@ -1268,7 +1419,13 @@ export class DevhubVim extends Disposable implements IWorkbenchContribution {
 	searchHighlight: VimSearchQuery | undefined;
 	/** The prompt line, made when the first prompt opens. */
 	private cmdline: VimCmdline | undefined;
+	/** The buffer whose prompt the line shows. */
+	private promptBuffer: VimBuffer | undefined;
+	/** The empty buffer, while Vim is on. */
+	private emptyBuffer: VimEmptyBuffer | undefined;
 	readonly nav = new VimNavPrefix();
+	/** The window the focus was in before this one (`<C-w>p`, vimWindows.ts). */
+	private readonly windows = new VimWindowHistory();
 	clipboardCache = '';
 
 	constructor(
@@ -1347,6 +1504,8 @@ export class DevhubVim extends Disposable implements IWorkbenchContribution {
 		this.enabled = enabled;
 		this.cmdline?.dispose();
 		this.cmdline = undefined;
+		this.promptBuffer = undefined;
+		this.emptyBuffer = undefined;
 		this.attached.clear();
 		this.editors.clear();
 		this.nav.cancel();
@@ -1363,6 +1522,7 @@ export class DevhubVim extends Disposable implements IWorkbenchContribution {
 			return;
 		}
 		const store = this.attached;
+		this.emptyBuffer = new VimEmptyBuffer(this, this.shared);
 		for (const editor of this.codeEditorService.listCodeEditors()) {
 			this.attach(editor);
 		}
@@ -1383,7 +1543,10 @@ export class DevhubVim extends Disposable implements IWorkbenchContribution {
 			local.add(addDisposableListener(window, 'keydown', e => this.onWindowKeyDown(e), true));
 			local.add(addDisposableListener(window, 'pointerdown', () => this.cancelNav(), true));
 			local.add(addDisposableListener(window, 'blur', () => this.cancelNav()));
-			local.add(addDisposableListener(window, 'focusin', () => this.update(), true));
+			local.add(addDisposableListener(window, 'focusin', e => {
+				this.windowFocused(e.target);
+				this.update();
+			}, true));
 			local.add(addDisposableListener(window, 'focusout', () => queueMicrotask(() => this.update()), true));
 		}, { window: mainWindow, disposables: store }));
 		this.statusEntry = this.statusbarService.addEntry(this.statusProps(''), 'status.devhubVim', StatusbarAlignment.LEFT, -100);
@@ -1406,22 +1569,105 @@ export class DevhubVim extends Disposable implements IWorkbenchContribution {
 	}
 
 	private detach(editor: ICodeEditor): void {
-		this.editors.get(editor)?.dispose();
+		const v = this.editors.get(editor);
+		if (v && v === this.promptBuffer) {
+			this.promptBuffer = undefined;
+		}
+		v?.dispose();
 		this.editors.delete(editor);
 	}
 
-	private focused(): VimEditor | undefined {
-		for (const v of this.editors.values()) {
-			if (v.editor.hasTextFocus()) {
-				return v;
-			}
-		}
-		return undefined;
+	/** What a comment widget's `:w` `:q` ... use of VS Code's comments (vimWindows.ts); asked for only then, as only a comment widget needs them. */
+	get commentServices(): CommentServices {
+		return { commentService: this.instantiationService.invokeFunction(a => a.get(ICommentService)), contextKeyService: this.contextKeyService, commandService: this.commandService };
 	}
 
-	/** A `devhubVim.*` engine command (from a keybinding, the command palette, an ex command): for the focused Vim editor. */
+	/** Every code editor (the comment inputs are ones too). */
+	codeEditors(): readonly ICodeEditor[] {
+		return this.codeEditorService.listCodeEditors();
+	}
+
+	/**
+	 * The focus moved (a `focusin`): the window history follows, and entering a
+	 * comment widget ends its editor's visual mode, as entering another window
+	 * does in Vim (vimWindows.ts).
+	 */
+	private windowFocused(target: EventTarget | null): void {
+		if (!isHTMLElement(target)) {
+			return;
+		}
+		this.windows.focused(target);
+		const comment = commentWindowAt(target, this.codeEditors());
+		const parent = comment && this.editors.get(comment.editor);
+		if (parent?.engine.mode.startsWith('visual')) {
+			parent.execute('devhubVim.escape', undefined);
+		}
+	}
+
+	/**
+	 * The buffer that takes the keys: the Vim editor with the text focus, or the
+	 * empty buffer wherever the focus is in nothing that takes typing (an empty
+	 * editor group, a list, the side bar, the panel, nothing at all). None in an
+	 * input, a plain editor, the terminal or the prompt line (they type), nor in
+	 * a webview (its page has the keys, and whether one of its inputs has the
+	 * focus is the page's to know).
+	 */
+	private focused(): VimBuffer | undefined {
+		const active = getActiveElement();
+		const editors = [...this.editors.values()];
+		// the DOM focus decides only where it is in a Vim editor (in the prompt line or a list the editors' own focus is all there is)
+		const inEditor = !!active && editors.some(v => v.editor.getContainerDomNode().contains(active));
+		let found: VimEditor | undefined;
+		for (const v of editors) {
+			// An editor's text focus is its focus tracker's, which learns of a blur
+			// only from the event, and a document without the OS focus (a workbench
+			// DevHub has not given the keyboard) gets none: an editor the focus left
+			// can still say it has it. So it is the editor around the focused
+			// element, and of a comment input and the editor it is in (both around
+			// it) the input, never the first one that says so: `:q` `ZZ` in a
+			// comment widget are the widget's, not its file's.
+			const container = v.editor.getContainerDomNode();
+			const holds = !inEditor || container.contains(active);
+			if (v.editor.hasTextFocus() && holds && (!found || found.editor.getContainerDomNode().contains(container))) {
+				found = v;
+			}
+		}
+		if (found) {
+			return found;
+		}
+		return active && (isEditableElement(active) || active.tagName === 'IFRAME') ? undefined : this.emptyBuffer;
+	}
+
+	/**
+	 * A command a Vim buffer runs (an ex command's step, a key's VS Code
+	 * command): when it is done, a focus it left on nothing goes back to the
+	 * active editor group (DevhubFocus, the safety net).
+	 */
+	runCommand(command: string, args: unknown): Promise<unknown> {
+		const done = () => DevhubFocus.instance?.afterCommand();
+		return this.commandService.executeCommand(command, ...(args === undefined ? [] : [args])).finally(done);
+	}
+
+	/**
+	 * The focus goes back from a comment widget to its editor (`:q`, CTRL-W):
+	 * in normal mode there, as Vim has one mode for every window and leaving one
+	 * by a command is in normal mode. Before the cursor is put on the thread.
+	 */
+	normalIn(editor: ICodeEditor): void {
+		const v = this.editors.get(editor);
+		if (v && v.engine.mode !== 'normal') {
+			v.execute('devhubVim.escape', undefined);
+		}
+	}
+
+	/** A `devhubVim.*` engine command (from a keybinding, the command palette, an ex command): for the buffer that has the focus. */
 	execute(command: string, args: unknown): void {
 		this.focused()?.execute(command, args);
+	}
+
+	/** CTRL-W `:` (Vim's `CTRL-W_:`): the `:` prompt from anywhere, the terminal, an input and a webview too (there for the empty buffer). */
+	openExPrompt(): void {
+		(this.focused() ?? this.emptyBuffer)?.execute('devhubVim.cmdline', { kind: ':' });
 	}
 
 	prefetchClipboard(): void {
@@ -1463,14 +1709,16 @@ export class DevhubVim extends Disposable implements IWorkbenchContribution {
 	 * editor went away) is hidden. Returns whether the line was just shown
 	 * (the focus moved into it).
 	 */
-	private syncCmdline(v: VimEditor | undefined): boolean {
+	private syncCmdline(): boolean {
 		const line = this.cmdline;
 		if (line?.openId !== undefined) {
-			const origin = line.originEditor && this.editors.get(line.originEditor);
+			const origin = this.promptBuffer;
 			if (!origin || origin.engine.cmdlineState?.id !== line.openId) {
 				line.close();
 			}
 		}
+		// the focused buffer's prompt, or the empty buffer's (CTRL-W : where no buffer has the focus)
+		const v = [this.focused(), this.emptyBuffer].find(b => b?.engine.cmdlineState);
 		const state = v?.engine.cmdlineState;
 		if (!v || !state || state.id === (this.cmdline?.lastShown ?? 0)) {
 			return false;
@@ -1478,6 +1726,7 @@ export class DevhubVim extends Disposable implements IWorkbenchContribution {
 		if (!this.cmdline) {
 			this.cmdline = this.instantiationService.createInstance(VimCmdline);
 		}
+		this.promptBuffer = v;
 		this.cmdline.open(v.cmdlineOrigin(), state.kind, state.text, state.id);
 		return true;
 	}
@@ -1495,7 +1744,7 @@ export class DevhubVim extends Disposable implements IWorkbenchContribution {
 			}
 		}
 		try {
-			if (this.syncCmdline(this.focused())) {
+			if (this.syncCmdline()) {
 				// the focus is in the prompt line now: the state below is the line's
 				this.update();
 				return;
@@ -1503,7 +1752,7 @@ export class DevhubVim extends Disposable implements IWorkbenchContribution {
 		} catch (err) {
 			onUnexpectedError(err);
 		}
-		const prompt = this.cmdline?.hasFocus && this.cmdline.originEditor ? this.editors.get(this.cmdline.originEditor) : undefined;
+		const prompt = this.cmdline?.hasFocus ? this.promptBuffer : undefined;
 		const v = this.focused();
 		const ctx = v?.context();
 		this.syncOvertype(v?.engine.mode === 'replace');
@@ -1514,7 +1763,7 @@ export class DevhubVim extends Disposable implements IWorkbenchContribution {
 					: active && isEditableElement(active) ? 'insert' : '';
 		this.modeKey.set(mode);
 		for (const k of this.activeKeys) {
-			k.set(!!v);
+			k.set(v instanceof VimEditor || !!v && isEmptyGroup(active));
 		}
 		const keys = this.engineKeys;
 		keys.acceptsMotion?.set(!this.nav.active && !!ctx?.acceptsMotion);
@@ -1545,7 +1794,7 @@ export class DevhubVim extends Disposable implements IWorkbenchContribution {
 		}
 	}
 
-	private navFocus(v: VimEditor | undefined): VimNavFocus {
+	private navFocus(v: VimBuffer | undefined): VimNavFocus {
 		if (v) {
 			return v.engine.mode === 'insert' || v.engine.mode === 'replace' ? 'insert' : v.engine.pending ? 'pending' : 'normal';
 		}
@@ -1568,14 +1817,40 @@ export class DevhubVim extends Disposable implements IWorkbenchContribution {
 		this.update();
 	}
 
-	/** A nav command: the prefix is over, then the commands (if any) run in order. */
-	runNav(commands: readonly string[]): void {
+	/** `<C-w>p`: the focus goes back to where it was in the window before this one, if it still can. */
+	private goBack(): boolean {
+		const back = this.windows.previousFocus();
+		back?.focus();
+		return !!back && getActiveElement() === back;
+	}
+
+	/**
+	 * A nav command: the prefix is over, then the commands (if any) run in
+	 * order; `how` says where the focus is a window of its own first
+	 * (vimWindows.ts).
+	 */
+	runNav(commands: readonly string[], how: NavWindows = {}): void {
 		this.cancelNav();
+		const comment = how.comment && focusedCommentWindow(this.codeEditors());
+		if (comment) {
+			this.normalIn(comment.editor);
+			if (how.comment === 'close') {
+				closeCommentWindow(comment, false, this.commentServices);
+			} else if (!(how.back && this.goBack())) {
+				leaveCommentWindow(comment);
+			}
+			return;
+		}
+		if (how.editorFirst && !inEditorGroup(getActiveElement())) {
+			commands = ['workbench.action.focusActiveEditorGroup'];
+		} else if (how.back && this.goBack()) {
+			return;
+		}
 		void (async () => {
 			for (const c of commands) {
 				await this.commandService.executeCommand(c);
 			}
-		})().catch(onUnexpectedError);
+		})().catch(onUnexpectedError).finally(() => DevhubFocus.instance?.afterCommand());
 	}
 
 	/**
@@ -1587,7 +1862,11 @@ export class DevhubVim extends Disposable implements IWorkbenchContribution {
 	 * (VimNavPrefix.key decides whether it is eaten or let through). The prefix
 	 * is over before the command runs. The editor's Backspace / Tab / Delete do
 	 * not apply in nav mode (EditorContextKeys.devhubVimAllowsTyping), so
-	 * Ctrl-W Backspace edits nothing without any filter here.
+	 * Ctrl-W Backspace edits nothing without any filter here. A webview's key
+	 * is a copy dispatched on the window itself (WebviewElement
+	 * handleKeyEvent): this listener captures there too, and stopping the copy
+	 * keeps the keybinding service's own (bubbling) window listener from
+	 * resolving it a second time.
 	 */
 	private onWindowKeyDown(e: KeyboardEvent): void {
 		if (!this.nav.active) {
@@ -1661,7 +1940,7 @@ for (const id of VIM_ENGINE_COMMANDS) {
 }
 
 const WEIGHTS = VIM_WEIGHTS;
-if (VIM_WEIGHTS.default !== KeybindingWeight.EditorContrib || VIM_WEIGHTS.override !== KeybindingWeight.WorkbenchContrib + 50 || VIM_WEIGHTS.escape !== KeybindingWeight.EditorCore + 50 || VIM_WEIGHTS.insertEscape !== KeybindingWeight.WorkbenchContrib + 60 || VIM_WEIGHTS.cmdline !== KeybindingWeight.WorkbenchContrib + 55) {
+if (VIM_WEIGHTS.default !== KeybindingWeight.EditorContrib || VIM_WEIGHTS.override !== KeybindingWeight.WorkbenchContrib + 50 || VIM_WEIGHTS.escape !== KeybindingWeight.EditorCore + 50 || VIM_WEIGHTS.insertEscape !== KeybindingWeight.WorkbenchContrib + 60 || VIM_WEIGHTS.commentEscape !== KeybindingWeight.EditorContrib + 1 || VIM_WEIGHTS.cmdline !== KeybindingWeight.WorkbenchContrib + 55) {
 	onUnexpectedError(new Error('devhubVim: VIM_WEIGHTS (vimKeymap.ts) no longer match KeybindingWeight'));
 }
 
@@ -1728,19 +2007,34 @@ rule('devhubVim.nav.enter', { primary: ctrlW, mac: { primary: macCtrlW } },
 	KeybindingWeight.WorkbenchContrib + 50, (vim, args) => vim.enterNav(args));
 rule('devhubVim.nav.escape', { primary: KeyCode.Escape }, NAV, KeybindingWeight.EditorCore + 50, vim => vim.runNav([]));
 
-/** `<C-w>{key}`: [command id suffix, key (by character, US notation, as the keymap; registered on the JIS keys), also with Ctrl held, commands it runs]. */
-const NAV_COMMANDS: readonly [string, string, boolean, readonly string[]][] = [
+/**
+ * Where a nav command first treats the focus as a window of its own
+ * (vimWindows.ts). `comment`: in a comment widget it goes back to the
+ * widget's editor (`leave`) or closes the widget (`close`) instead of running
+ * its commands. `editorFirst`: outside the editor groups (side bar, panel,
+ * terminal, ...) it goes back to the active group instead. `back`: to the
+ * window the focus was in before, its commands only when there is none (in a
+ * comment widget, `leave` only then).
+ */
+interface NavWindows {
+	readonly comment?: 'leave' | 'close';
+	readonly editorFirst?: boolean;
+	readonly back?: boolean;
+}
+
+/** `<C-w>{key}`: [command id suffix, key (by character, US notation, as the keymap; registered on the JIS keys), also with Ctrl held, commands it runs, NavWindows]. */
+const NAV_COMMANDS: readonly [string, string, boolean, readonly string[], NavWindows?][] = [
 	['left', 'h', true, ['workbench.action.navigateLeft']],
-	['down', 'j', true, ['workbench.action.navigateDown']],
-	['up', 'k', true, ['workbench.action.navigateUp']],
+	['down', 'j', true, ['workbench.action.navigateDown'], { comment: 'leave' }],
+	['up', 'k', true, ['workbench.action.navigateUp'], { comment: 'leave' }],
 	['right', 'l', true, ['workbench.action.navigateRight']],
 	['leftArrow', 'left', false, ['workbench.action.navigateLeft']],
-	['downArrow', 'down', false, ['workbench.action.navigateDown']],
-	['upArrow', 'up', false, ['workbench.action.navigateUp']],
+	['downArrow', 'down', false, ['workbench.action.navigateDown'], { comment: 'leave' }],
+	['upArrow', 'up', false, ['workbench.action.navigateUp'], { comment: 'leave' }],
 	['rightArrow', 'right', false, ['workbench.action.navigateRight']],
-	['next', 'w', true, ['workbench.action.focusNextGroup']],
-	['previous', 'shift+w', false, ['workbench.action.focusPreviousGroup']],
-	['lastAccessed', 'p', true, ['workbench.action.focusPreviousGroup']],
+	['next', 'w', true, ['workbench.action.focusNextGroup'], { comment: 'leave', editorFirst: true }],
+	['previous', 'shift+w', false, ['workbench.action.focusPreviousGroup'], { comment: 'leave', editorFirst: true }],
+	['lastAccessed', 'p', true, ['workbench.action.focusPreviousGroup'], { comment: 'leave', back: true }],
 	['top', 't', true, ['workbench.action.focusFirstEditorGroup']],
 	['bottom', 'b', true, ['workbench.action.focusLastEditorGroup']],
 	['split', 's', true, ['workbench.action.splitEditorUp']],
@@ -1748,8 +2042,8 @@ const NAV_COMMANDS: readonly [string, string, boolean, readonly string[]][] = [
 	['vsplit', 'v', true, ['workbench.action.splitEditorLeft']],
 	['new', 'n', true, ['workbench.action.splitEditorUp', 'workbench.action.files.newUntitledFile']],
 	// the last window of a tab page closes the tab page (vimTabPages.ts)
-	['close', 'c', false, ['devhubVim.tabpage.closeWindow']],
-	['quit', 'q', true, ['workbench.action.closeActiveEditor', 'devhubVim.tabpage.closeIfEmpty']],
+	['close', 'c', false, ['devhubVim.tabpage.closeWindow'], { comment: 'close' }],
+	['quit', 'q', true, ['workbench.action.closeActiveEditor', 'devhubVim.tabpage.closeIfEmpty'], { comment: 'close' }],
 	['moveToNewTabPage', 'shift+t', false, ['devhubVim.tabpage.moveEditorToNew']],
 	['only', 'o', true, ['workbench.action.closeEditorsInOtherGroups']],
 	['equalize', '=', false, ['workbench.action.evenEditorWidths']],
@@ -1769,9 +2063,22 @@ const NAV_COMMANDS: readonly [string, string, boolean, readonly string[]][] = [
 	['definitionSplit', ']', true, ['editor.action.revealDefinitionAside']],
 	['definitionPreview', 'shift+]', false, ['editor.action.peekDefinition']],
 ];
-for (const [name, key, withCtrl, commands] of NAV_COMMANDS) {
+// `:x` `ZZ` `:up` (vimEx.ts): in a file VS Code's Save, as `:w`; in a comment input (VimEditor.commentStep) a write when modified
+CommandsRegistry.registerCommand('devhubVim.update', accessor => accessor.get(ICommandService).executeCommand('workbench.action.files.save'));
+
+// Vim's CTRL-W `:` (`:help CTRL-W_:`): the `:` prompt, also where `:` itself is
+// typed text or the page's (the terminal, an input, a webview)
+CommandsRegistry.registerCommand('devhubVim.nav.cmdline', () => {
+	const vim = DevhubVim.instance;
+	vim?.runNav([]);
+	vim?.openExPrompt();
+});
+for (const k of jisKeys('shift+;')) {
+	KeybindingsRegistry.registerKeybinding({ id: 'devhubVim.nav.cmdline', keybinding: KeybindingParser.parseKeybinding(k)!, when: NAV, weight: KeybindingWeight.WorkbenchContrib + 50 });
+}
+for (const [name, key, withCtrl, commands, how] of NAV_COMMANDS) {
 	const id = `devhubVim.nav.${name}`;
-	CommandsRegistry.registerCommand(id, () => DevhubVim.instance?.runNav(commands));
+	CommandsRegistry.registerCommand(id, () => DevhubVim.instance?.runNav(commands, how));
 	for (const k of [...jisKeys(key), ...(withCtrl ? jisKeys(`ctrl+${key}`) : [])]) {
 		const keybinding = KeybindingParser.parseKeybinding(k);
 		if (keybinding) {

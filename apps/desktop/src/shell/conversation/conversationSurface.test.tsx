@@ -1036,7 +1036,7 @@ describe("copy", () => {
   const ANSWER =
     "Run this:\n\n```ts\nconst answer = 42;\n```\n\nThen **commit**.";
 
-  it("copies an answer's Markdown source, and says Copied for a moment once it has", async () => {
+  it("copies an answer's Markdown source, and says Copied for a moment once it has, as an icon and nothing else", async () => {
     // The clock moves only when told to, and the write lands inside `act`,
     // so "Copied" and the timer that takes it back are both in place before
     // the clock moves — whatever the scheduler of a busy machine does.
@@ -1048,7 +1048,11 @@ describe("copy", () => {
       await Promise.resolve();
     });
     expect(actions.writeClipboard).toHaveBeenCalledWith(ANSWER);
+    // "Copied" is said to assistive technology and in the tooltip; on screen
+    // the icon is a check.
     expect(button).toHaveTextContent("Copied");
+    expect(button).toHaveAttribute("title", "Copied");
+    expect(button).toHaveAttribute("data-copied");
     act(() => {
       vi.advanceTimersByTime(COPIED_MS - 1);
     });
@@ -1056,7 +1060,10 @@ describe("copy", () => {
     act(() => {
       vi.advanceTimersByTime(1);
     });
-    expect(button).toHaveTextContent("Copy");
+    expect(button).toHaveTextContent("");
+    expect(button).not.toHaveAttribute("data-copied");
+    expect(button).toHaveAttribute("title", "Copy answer");
+    expect(button).toHaveAccessibleName("Copy answer");
   });
 
   it("copies an answer of several text blocks as one document", () => {
@@ -1092,7 +1099,8 @@ describe("copy", () => {
     await waitFor(() =>
       expect(actions.reportFailure).toHaveBeenCalledWith(denied),
     );
-    expect(button).toHaveTextContent("Copy");
+    expect(button).not.toHaveTextContent("Copied");
+    expect(button).not.toHaveAttribute("data-copied");
   });
 });
 
@@ -1155,10 +1163,13 @@ describe("streaming", () => {
 });
 
 describe("follow-scroll", () => {
-  /** jsdom lays nothing out: the scroller's geometry is set by hand. */
+  /**
+   * jsdom lays nothing out: the scroller's geometry is set by hand. It starts
+   * where a drawn transcript is, at its end, and the surface is told so.
+   */
   function geometry(scroller: HTMLElement) {
     let height = 1_000;
-    let top = 0;
+    let top = height - 200;
     Object.defineProperty(scroller, "clientHeight", { value: 200 });
     Object.defineProperty(scroller, "scrollHeight", { get: () => height });
     Object.defineProperty(scroller, "scrollTop", {
@@ -1167,6 +1178,7 @@ describe("follow-scroll", () => {
         top = Math.max(0, Math.min(value, height - 200));
       },
     });
+    fireEvent.scroll(scroller);
     return {
       grow(by: number) {
         height += by;
@@ -1204,6 +1216,29 @@ describe("follow-scroll", () => {
     redraw(transcriptOf(second));
     expect(box.top).toBe(box.bottom());
     expect(wayDown()).toBeNull();
+  });
+
+  it("stays at the end when what is there grows before its scroll is read: only a scroll up leaves it", () => {
+    draw(transcriptOf(first));
+    const box = geometry(scroller());
+    // Put at the end, then a cut message draws its Show all before the
+    // scroll event is read: short of the end, and nobody scrolled.
+    box.grow(28);
+    fireEvent.scroll(scroller());
+    expect(box.top).toBe(box.bottom());
+    expect(wayDown()).toBeNull();
+    // Scroll anchoring moving the lines down as something above them is laid out.
+    box.grow(300);
+    box.scrollTo(box.top + 300);
+    expect(box.top).toBe(box.bottom());
+    expect(wayDown()).toBeNull();
+    // The person scrolling up is what leaves the end.
+    box.scrollTo(box.top - 40);
+    expect(wayDown()).toHaveAccessibleName("Latest");
+    // Away from the end, a scroll down is theirs too: held where they put it.
+    box.scrollTo(box.top + 10);
+    expect(box.top).toBe(box.bottom() - 30);
+    expect(wayDown()).toHaveAccessibleName("Latest");
   });
 
   it("offers the way down as soon as the person scrolls away, before anything arrives", () => {

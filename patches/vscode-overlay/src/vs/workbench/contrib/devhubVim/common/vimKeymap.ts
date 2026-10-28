@@ -41,20 +41,20 @@ export interface VimKeybinding {
 	 * `escape`: Esc's own weight outside insert mode, below every widget's Esc;
 	 * `insertEscape`: Esc in insert / replace mode, above every editor widget's Esc
 	 * (the widgets are closed by the escape itself, INSERT_ESCAPE_DISMISSES);
+	 * `commentEscape`: Esc in a comment widget, above the widget's own Esc (Hide
+	 * Comment) and below every editor widget's;
 	 * `cmdline`: the `:` `/` `?` prompt's keys (vimCmdline.ts), above the
 	 * suggest widget's Tab and every workbench default on the CTRL keys. See VIM_WEIGHTS.
 	 */
-	readonly weight?: 'override' | 'escape' | 'insertEscape' | 'cmdline';
+	readonly weight?: 'override' | 'escape' | 'insertEscape' | 'commentEscape' | 'cmdline';
 }
 
 /**
- * A Vim editor has the keyboard focus. `textInputFocus`, not `editorTextFocus`:
- * VS Code sets `editorTextFocus` for full editors only, never for a simple
- * widget (the SCM commit message, the debug console input, chat and comment
- * inputs), which are Vim editors too; `devhubVim.active` already says the
- * focused editor is one (DevhubVim.focused).
+ * A Vim buffer has the keyboard focus (DevhubVim.focused): a Vim editor, or
+ * the empty buffer of an empty editor group, which takes every key a Vim
+ * editor does and has no text for the ones that need some.
  */
-const BASE = 'textInputFocus && devhubVim.active';
+const BASE = 'devhubVim.active';
 const MOTION = `${BASE} && devhubVim.acceptsMotion`;
 
 /** The when clauses the defaults use; copy them for your own bindings. */
@@ -90,18 +90,20 @@ export const VIM_WHEN = {
 	 */
 	notTyping: `${BASE} && !devhubVim.insert && devhubVim.mode != 'nav'`,
 	/**
-	 * the keyboard focus is in an editor group with no editor (a tab page
-	 * whose editors were all closed, one restored without any): no Vim editor
-	 * is there to take keys, so the few Vim commands that make sense without a
-	 * buffer (`gt` `gT`) are bound here. `editorAreaFocus` is the editor
-	 * part's scoped key, true while the focus is anywhere in the editor area;
-	 * an empty group's element is focusable (EditorGroupView: tabIndex 0) and
-	 * gets the focus when its last editor closes and when a working set is
-	 * applied (applyWorkingSet focuses the active group). `activeEditorGroupEmpty`
-	 * says the active (= focused) group has no editor; `!textInputFocus` /
-	 * `!inputFocus`: not a widget's input in the editor area.
+	 * the keyboard focus is in a comment thread's widget (VS Code's
+	 * `commentEditorFocused`: its reply or edit input; `commentFocused`: anything
+	 * else in it), whether or not a Vim editor has it, and not in insert mode
 	 */
-	emptyGroup: `editorAreaFocus && activeEditorGroupEmpty && !textInputFocus && !inputFocus && devhubVim.mode != 'nav'`,
+	comment: '(commentEditorFocused || commentFocused) && !devhubVim.insert',
+	/**
+	 * normal mode where no Vim buffer has the focus: a list, a tree, the side
+	 * bar, the panel, a Settings or Keyboard Shortcuts editor outside its
+	 * inputs (DevhubVim.update: `devhubVim.mode` is `normal` wherever the focus
+	 * is in nothing that takes typing, and not in a webview, whose page has the
+	 * keys). The few Vim commands that need no buffer (`:` `gt` `gT` CTRL-O
+	 * CTRL-I) are bound here.
+	 */
+	elsewhere: `devhubVim.mode == 'normal' && !devhubVim.active`,
 } as const;
 
 const W = VIM_WHEN;
@@ -183,6 +185,12 @@ const KEYMAP_BY_CHARACTER: readonly VimKeybinding[] = [
 	{ key: 'escape', command: 'devhubVim.escape', when: `${W.escape} && devhubVim.insert`, weight: 'insertEscape' },
 	{ key: 'ctrl+[', command: 'devhubVim.escape', when: `${W.escape} && devhubVim.insert`, weight: 'insertEscape' },
 	{ key: 'ctrl+c', command: 'devhubVim.escape', args: { interrupt: true }, when: `${W.escape} && devhubVim.insert`, weight: 'insertEscape' },
+	// In a comment widget (its input is a Vim editor) Esc is Vim's Esc too, never
+	// VS Code's Hide Comment, which folds the thread away (and drops a new one):
+	// pressed any number of times it lands in normal mode and the widget stays.
+	// Not in insert mode, whose Esc above outranks it anyway, and outside the
+	// input (a comment, a button) it does nothing.
+	{ key: 'escape', command: 'devhubVim.escape', when: W.comment, weight: 'commentEscape' },
 
 	// ---- motions (they compose with a count, an operator and visual mode) ----
 	motion('h', 'left'), motion('left', 'left', W.arrow),
@@ -386,14 +394,19 @@ const KEYMAP_BY_CHARACTER: readonly VimKeybinding[] = [
 	// gt {count}gt gT {count}gT: tab pages (browser/vimTabPages.ts)
 	{ key: 'g t', command: 'devhubVim.run', args: { command: 'devhubVim.tabpage.next', args: { count: '${rawCount}' } }, when: W.normal },
 	{ key: 'g shift+t', command: 'devhubVim.run', args: { command: 'devhubVim.tabpage.previous', args: { count: '${count}' } }, when: W.normal },
-	// ... and in an empty editor group, where there is no Vim editor (and so no count
-	// state): `gt` `gT`, and `{N}gt` / `{N}gT` for a one-digit N as chords of three keys
-	{ key: 'g t', command: 'devhubVim.tabpage.next', when: W.emptyGroup },
-	{ key: 'g shift+t', command: 'devhubVim.tabpage.previous', when: W.emptyGroup },
+	// ... and where no Vim buffer has the focus (a list, the side bar, the panel: an empty
+	// editor group has its empty buffer, which takes the keys above): `:`, `gt` `gT`,
+	// `{N}gt` / `{N}gT` for a one-digit N as chords of three keys (no count is typed
+	// there), CTRL-O / CTRL-I
+	{ key: 'shift+;', command: 'devhubVim.cmdline', args: { kind: ':' }, when: W.elsewhere },
+	{ key: 'g t', command: 'devhubVim.tabpage.next', when: W.elsewhere },
+	{ key: 'g shift+t', command: 'devhubVim.tabpage.previous', when: W.elsewhere },
 	...['1', '2', '3', '4', '5', '6', '7', '8', '9'].flatMap((d): VimKeybinding[] => [
-		{ key: `${d} g t`, command: 'devhubVim.tabpage.next', args: { count: Number(d) }, when: W.emptyGroup },
-		{ key: `${d} g shift+t`, command: 'devhubVim.tabpage.previous', args: { count: Number(d) }, when: W.emptyGroup },
+		{ key: `${d} g t`, command: 'devhubVim.tabpage.next', args: { count: Number(d) }, when: W.elsewhere },
+		{ key: `${d} g shift+t`, command: 'devhubVim.tabpage.previous', args: { count: Number(d) }, when: W.elsewhere },
 	]),
+	{ key: 'ctrl+o', command: 'workbench.action.navigateBack', when: W.elsewhere, weight: OVERRIDE },
+	{ key: 'ctrl+i', command: 'workbench.action.navigateForward', when: W.elsewhere, weight: OVERRIDE },
 	// CTRL-^: the alternate file
 	run('ctrl+6', 'workbench.action.openPreviousRecentlyUsedEditorInGroup', W.normal, { count: 'ignore' }),
 
@@ -454,6 +467,8 @@ export const VIM_WEIGHTS = {
 	override: 250,
 	escape: 50,
 	insertEscape: 260,
+	/** KeybindingWeight.EditorContrib + 1: above Hide Comment's Esc (EditorContrib), below every editor widget's (EditorContrib + 5 and up). */
+	commentEscape: 101,
 	/** KeybindingWeight.WorkbenchContrib + 55: the prompt's keys, while it has the focus (CMDLINE_KEYBINDINGS). */
 	cmdline: 255,
 } as const;

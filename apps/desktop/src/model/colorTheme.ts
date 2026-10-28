@@ -461,10 +461,33 @@ function workbenchBackground(type: ColorThemeType): ThemeColor {
   }
 }
 
+/** WCAG's contrast ratio between two opaque colours, 1 to 21. */
+function contrast(a: ThemeColor, b: ThemeColor): number {
+  const la = a.relativeLuminance();
+  const lb = b.relativeLuminance();
+  return (Math.max(la, lb) + 0.05) / (Math.min(la, lb) + 0.05);
+}
+
 /**
- * The shell's four anchors, as the workbench's window splash computes them
- * (`partsSplash.ts`): what DevHub's chrome used to read off a workbench and
- * now reads off the theme directly.
+ * The shell's palette: the four material and ink anchors as the workbench's
+ * window splash computes them (`partsSplash.ts`) — what DevHub's chrome used
+ * to read off a workbench and now reads off the theme directly — and the
+ * accent with the ink drawn on it.
+ *
+ * The accent is the theme's `textLink.foreground`. DevHub's accent is read as
+ * ink far more often than as a fill — links, the selected row's glyph, a
+ * focus ring, a chosen option's label, all on the surface — and the link
+ * colour is the one a theme author has already made legible on the editor's
+ * ground in both halves. (`focusBorder` is often translucent and pale, and
+ * `button.background` is tuned to carry white text, so it is too dark to read
+ * as ink on a dark ground.) It is made opaque over the surface, since every
+ * use of it is drawn there.
+ *
+ * The ink on it is `button.foreground` where that holds on the accent (WCAG's
+ * 4.5:1 for text), and otherwise whichever of it and the editor's background
+ * holds better: a dark theme's link colour is
+ * light, and white on it would not read, so the ink becomes the dark ground
+ * the link was made to read on — the same pair, the other way round.
  */
 export function shellPaletteOfTheme(theme: ResolvedColorTheme): ShellPalette {
   const base =
@@ -479,6 +502,20 @@ export function shellPaletteOfTheme(theme: ResolvedColorTheme): ShellPalette {
     .getColor(COLOR_IDS.titleBarBackground)
     ?.makeOpaque(background)
     .toString();
+  const surface = (
+    theme.getColor(COLOR_IDS.editorBackground) ?? background
+  ).makeOpaque(background);
+  const accent =
+    theme.getColor(COLOR_IDS.textLinkForeground)?.makeOpaque(surface) ??
+    ThemeColor.fromHex(base === "dark" ? "#82aeca" : "#286486");
+  const buttonInk = (
+    theme.getColor(COLOR_IDS.buttonForeground) ?? ThemeColor.of(255, 255, 255)
+  ).makeOpaque(accent);
+  const accentInk =
+    contrast(buttonInk, accent) >= 4.5 ||
+    contrast(buttonInk, accent) >= contrast(surface, accent)
+      ? buttonInk
+      : surface;
   return {
     base,
     surface: editor ?? fallback,
@@ -487,6 +524,8 @@ export function shellPaletteOfTheme(theme: ResolvedColorTheme): ShellPalette {
     ink:
       theme.css(COLOR_IDS.foreground) ??
       (base === "dark" ? "#cccccc" : "#3b3b3b"),
+    accent: accent.toString(),
+    accentInk: accentInk.toString(),
   };
 }
 
@@ -526,4 +565,89 @@ export function terminalPaletteOfTheme(
     selectionForeground: theme.css(COLOR_IDS.selectionForeground),
     ansi: COLOR_IDS.ansi.map((id) => theme.css(id) ?? foreground),
   };
+}
+
+/**
+ * The theme as VS Code's own `IInitialColorTheme` says one (`web.api.ts`):
+ * its type and the colours its file sets — what a workbench's theme service
+ * wears from its first frame when it has no theme of its own cached yet, until
+ * it has read the theme's file itself. Every colour the theme leaves unset is
+ * the registry's default there, exactly as it is here, so only what the file
+ * says is handed over. A value that is not a hex colour is left out rather
+ * than painted red (`Color.fromHex`).
+ */
+export interface InitialColorTheme {
+  readonly themeType: ColorThemeType;
+  readonly colors: Readonly<Record<string, string>>;
+}
+
+const HEX_COLOR = /^#([0-9a-fA-F]{3,4}|[0-9a-fA-F]{6}|[0-9a-fA-F]{8})$/;
+
+export function initialColorThemeOf(
+  definition: ColorThemeDefinition,
+): InitialColorTheme {
+  const colors: Record<string, string> = {};
+  for (const [id, value] of Object.entries(definition.colors)) {
+    if (HEX_COLOR.test(value)) colors[id] = value;
+  }
+  return { themeType: definition.type, colors };
+}
+
+/** VS Code's `ThemeTypeSelector`: the class a theme type puts on the page. */
+export type ThemeTypeSelector = "vs" | "vs-dark" | "hc-black" | "hc-light";
+
+/**
+ * A window splash's colours (`IPartsSplash` without `layoutInfo`) for a
+ * workbench about to start in this theme, computed the way the workbench's
+ * own `partsSplash.ts` computes the ones it stores: `background` is the
+ * editor's background as `#rrggbb` (or the workbench's ground), the title bar
+ * is opaque over that ground. With no layout the splash is the page's ground
+ * and ink alone, which is the whole of what is right before the workbench has
+ * laid anything out.
+ */
+export interface WindowSplashColors {
+  readonly baseTheme: ThemeTypeSelector;
+  readonly colorInfo: {
+    readonly background: string;
+    readonly foreground: string | undefined;
+    readonly editorBackground: string | undefined;
+    readonly titleBarBackground: string | undefined;
+    readonly sideBarBackground: string | undefined;
+  };
+  /** The stored splash's, carried over when one is replaced. */
+  readonly zoomLevel?: number;
+}
+
+export function windowSplashOfTheme(
+  theme: ResolvedColorTheme,
+): WindowSplashColors {
+  const ground = workbenchBackground(theme.type);
+  const { r, g, b } = (theme.getColor(COLOR_IDS.editorBackground) ?? ground)
+    .rgba;
+  return {
+    baseTheme: themeTypeSelectorOf(theme.type),
+    colorInfo: {
+      background: `#${hex2(r)}${hex2(g)}${hex2(b)}`,
+      foreground: theme.css(COLOR_IDS.foreground),
+      editorBackground: theme.css(COLOR_IDS.editorBackground),
+      titleBarBackground: theme
+        .getColor(COLOR_IDS.titleBarBackground)
+        ?.makeOpaque(ground)
+        .toString(),
+      sideBarBackground: theme.css(COLOR_IDS.sideBarBackground),
+    },
+  };
+}
+
+function themeTypeSelectorOf(type: ColorThemeType): ThemeTypeSelector {
+  switch (type) {
+    case "light":
+      return "vs";
+    case "hcDark":
+      return "hc-black";
+    case "hcLight":
+      return "hc-light";
+    case "dark":
+      return "vs-dark";
+  }
 }

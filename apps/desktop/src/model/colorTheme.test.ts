@@ -1,10 +1,12 @@
 import { describe, expect, it } from "vitest";
 import {
+  initialColorThemeOf,
   ResolvedColorTheme,
   shellPaletteOfTheme,
   terminalPaletteOfTheme,
   ThemeColor,
   themeTypeOfUiTheme,
+  windowSplashOfTheme,
   type ColorDefaultsTable,
   type ColorThemeDefinition,
   type ColorThemeType,
@@ -132,7 +134,7 @@ describe("a theme's colours", () => {
 });
 
 describe("what DevHub paints from a theme", () => {
-  it("is the four anchors the window splash carries", () => {
+  it("is the four anchors the window splash carries, and the accent", () => {
     const palette = shellPaletteOfTheme(
       new ResolvedColorTheme(
         theme("dark", {
@@ -140,6 +142,8 @@ describe("what DevHub paints from a theme", () => {
           "sideBar.background": "#181818",
           "titleBar.activeBackground": "#18181880",
           foreground: "#cccccc",
+          "textLink.foreground": "#4daafc",
+          "button.foreground": "#ffffff",
         }),
       ),
     );
@@ -150,7 +154,52 @@ describe("what DevHub paints from a theme", () => {
       // Made opaque over the workbench background, as the splash does.
       canvas: "#1e1e1e",
       ink: "#cccccc",
+      accent: "#4daafc",
+      // White does not read on a light link colour; the ground it was made
+      // to read on does.
+      accentInk: "#1f1f1f",
     });
+  });
+
+  it("takes the accent from the link colour, not the button or the focus border", () => {
+    const palette = shellPaletteOfTheme(
+      new ResolvedColorTheme(
+        theme("light", {
+          "editor.background": "#ffffff",
+          "textLink.foreground": "#0069cc",
+          "button.background": "#ff0000",
+          "button.foreground": "#fefefe",
+          focusBorder: "#00ff00",
+        }),
+      ),
+    );
+    expect(palette.accent).toBe("#0069cc");
+    // The button's own ink, where it holds on the accent.
+    expect(palette.accentInk).toBe("#fefefe");
+  });
+
+  it("makes a translucent link colour opaque over the surface", () => {
+    const palette = shellPaletteOfTheme(
+      new ResolvedColorTheme(
+        theme("dark", {
+          "editor.background": "#000000",
+          "textLink.foreground": "#ffffff80",
+        }),
+      ),
+    );
+    expect(palette.accent).toBe("#808080");
+  });
+
+  it("keeps the accent ink legible on the accent for every theme type", () => {
+    for (const type of ["light", "dark", "hcDark", "hcLight"] as const) {
+      const palette = shellPaletteOfTheme(new ResolvedColorTheme(theme(type)));
+      const accent = ThemeColor.fromHex(palette.accent);
+      const ink = ThemeColor.fromHex(palette.accentInk);
+      const [hi, lo] = [accent, ink]
+        .map((color) => color.relativeLuminance())
+        .sort((x, y) => y - x);
+      expect((hi + 0.05) / (lo + 0.05), type).toBeGreaterThanOrEqual(3);
+    }
   });
 
   it("is a whole palette even for a theme that sets nothing", () => {
@@ -165,6 +214,8 @@ describe("what DevHub paints from a theme", () => {
         palette.chrome,
         palette.canvas,
         palette.ink,
+        palette.accent,
+        palette.accentInk,
       ]) {
         expect(isPaletteColor(color)).toBe(true);
       }
@@ -198,5 +249,66 @@ describe("the theme type", () => {
     expect(themeTypeOfUiTheme("hc-black")).toBe("hcDark");
     expect(themeTypeOfUiTheme("hc-light")).toBe("hcLight");
     expect(themeTypeOfUiTheme(undefined)).toBe("dark");
+  });
+});
+
+describe("what a workbench starts in", () => {
+  it("is the theme's type and the hex colours its file sets", () => {
+    expect(
+      initialColorThemeOf(
+        theme("hcLight", {
+          "editor.background": "#fafafa",
+          focusBorder: "#0000ff80",
+          "sideBar.background": "blue",
+          foreground: "#abc",
+        }),
+      ),
+    ).toEqual({
+      themeType: "hcLight",
+      colors: {
+        "editor.background": "#fafafa",
+        focusBorder: "#0000ff80",
+        foreground: "#abc",
+      },
+    });
+  });
+
+  it("splashes as partsSplash.ts would store it", () => {
+    const splash = windowSplashOfTheme(
+      new ResolvedColorTheme(
+        theme("dark", {
+          "editor.background": "#10203080",
+          "titleBar.activeBackground": "#ffffff80",
+          "sideBar.background": "#222222",
+          foreground: "#eeeeee",
+        }),
+      ),
+    );
+    expect(splash).toEqual({
+      baseTheme: "vs-dark",
+      colorInfo: {
+        // formatHex: the alpha is dropped, not composited.
+        background: "#102030",
+        foreground: "#eeeeee",
+        editorBackground: "rgba(16, 32, 48, 0.5)",
+        // Opaque over the workbench's own ground, #252526 in a dark theme.
+        titleBarBackground: "#929292",
+        sideBarBackground: "#222222",
+      },
+    });
+  });
+
+  it("names each theme type's class", () => {
+    const base = (type: ColorThemeType) =>
+      windowSplashOfTheme(new ResolvedColorTheme(theme(type))).baseTheme;
+    expect(base("light")).toBe("vs");
+    expect(base("dark")).toBe("vs-dark");
+    expect(base("hcDark")).toBe("hc-black");
+    expect(base("hcLight")).toBe("hc-light");
+  });
+
+  it("falls back to the workbench's ground for the splash background", () => {
+    const resolved = new ResolvedColorTheme(theme("light"), {});
+    expect(windowSplashOfTheme(resolved).colorInfo.background).toBe("#f3f3f3");
   });
 });

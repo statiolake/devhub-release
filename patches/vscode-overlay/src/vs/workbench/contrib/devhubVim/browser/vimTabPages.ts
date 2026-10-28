@@ -58,6 +58,7 @@ import { IEditorService } from '../../../services/editor/common/editorService.js
 import { IWorkbenchLayoutService, Parts } from '../../../services/layout/browser/layoutService.js';
 import { IUntitledTextEditorService } from '../../../services/untitled/common/untitledTextEditorService.js';
 import { afterClosing, freeUntitledNumber, wantsEmptyBuffer, movePage, nextTabPage, previousTabPage, restoreTabPages, serializeTabPages, TAB_PAGE_WORKING_SET_NAME, TabPage, TabPageMeta, TabPagesState, tabMoveTarget, tabPageIndex, tabPageLabel } from '../common/vimTabPages.js';
+import { DevhubFocus } from '../../devhubFocus/browser/devhubFocus.contribution.js';
 import './media/vimTabline.css';
 
 /** Workspace storage: the list of tab pages (common/vimTabPages.ts serializeTabPages). */
@@ -259,8 +260,9 @@ export class VimTabPages extends Disposable implements IWorkbenchContribution {
 	 * and disposes it; the page's working set keeps it as VS Code keeps any
 	 * untitled editor (UntitledTextEditorInputSerializer), so coming back, and
 	 * a reload or hibernation, opens it again, empty. When hot exit is off it
-	 * is not kept, and the page comes back with no editor (an empty group:
-	 * `gt` `gT` `CTRL-W` still work there, vimKeymap.ts VIM_WHEN.emptyGroup).
+	 * is not kept, and the page comes back with no editor (an empty group,
+	 * whose empty buffer takes the normal-mode keys: devhubVim.contribution.ts
+	 * VimEmptyBuffer).
 	 * It is `Untitled-N` with an N no other page's layout names
 	 * (freeUntitledNumber): VS Code would hand out the number of an untitled
 	 * editor that is only closed (in another page's working set) again.
@@ -468,7 +470,12 @@ function tabPageCommand(id: string, title: ILocalizedString, f1: boolean, run: (
 		async run(_accessor: ServicesAccessor, args?: unknown): Promise<void> {
 			const pages = VimTabPages.instance;
 			if (pages) {
-				await run(pages, typeof args === 'object' && args !== null ? args as TabPageArgs : {});
+				try {
+					await run(pages, typeof args === 'object' && args !== null ? args as TabPageArgs : {});
+				} finally {
+					// a switch whose layout had nothing to take the focus (DevhubFocus, the safety net)
+					DevhubFocus.instance?.afterCommand();
+				}
 			}
 		}
 	});

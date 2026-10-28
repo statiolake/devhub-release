@@ -562,7 +562,8 @@ nothing. Esc and Ctrl+C stop a running turn from anywhere in the pane.
 **Reading and copying.** The transcript is text: you can drag-select any of
 it — answers, code, tool output, a subagent's work — and copy it with Cmd+C.
 Every message also has a quiet Copy action under it, always shown, and every
-code block has one in its header.
+code block has one in its header (a diagram's copies its picture; see
+"Diagrams").
 
 **Settings in the composer.** Model, Effort and Permissions sit under the
 message box at the same size as what you type. A value the CLI has not named
@@ -815,6 +816,32 @@ clicked, and a target that names no file says so. A link with a scheme
 (`https:`, `mailto:`) still opens in the browser, and an anchor (`#usage`)
 opens nothing.
 
+**Agents are asked to link files.** A bare `a.ts` is ambiguous when the
+Workspace has several, and a GitHub link opens the browser, not the file the
+Agent edited. So every GUI Agent is told, each time its CLI starts or its
+session is resumed, to write the files it mentions as Markdown links to the
+local path (`FILE_LINK_INSTRUCTIONS` in
+`main/agent/conversation/linkInstructions.ts`):
+
+> File links: this conversation is shown in DevHub, which opens Markdown links
+> to local files in the editor. Whenever you mention a file, write it as a
+> Markdown link whose target is its local path relative to your working
+> directory (absolute only for files outside it), with the line as #L42 or a
+> range as #L42-L50, e.g. [src/app.ts:42](src/app.ts#L42) or
+> [README.md](README.md). Put a target that contains spaces in angle
+> brackets: [my file.ts](<docs/my file.ts#L3>). Never link a GitHub or other
+> remote URL for a file that is on this machine.
+
+The diagram instruction (below, "Diagrams") follows it in the same text.
+Claude gets it as `--append-system-prompt`, after the profile's own: Claude
+keeps only the last `--append-system-prompt`, so one in the profile's
+arguments is folded into DevHub's, its text first
+(`--append-system-prompt-file` adds to either and is left alone). Codex gets
+it in the thread's `developerInstructions`, after the `/devhub` skill's
+pointer. Terminal Agents are not told: a terminal draws no Markdown. The
+position is asked for as `#L` because the transcript's Markdown reads a target
+whose first `:` comes before any `/` (`a.ts:12`) as a URL scheme and drops it.
+
 **Only files that are there.** A word that could be a path is a link only
 once DevHub has checked that it is a file on the Agent's machine — this Mac,
 or the host an SSH Workspace's Agent runs on — so _and/or_ or _e.g._ stays
@@ -883,6 +910,64 @@ only when DevHub already has it — the Workspace's own Issue and pull request,
 from the Sidebar's status — and the URL otherwise. A browser that could not
 be opened is said the way every other failure on the Agents page is.
 
+## Diagrams
+
+A closed ` ```mermaid ` block in an answer is drawn as a diagram, and a
+` ```svg ` block — or a ` ```xml ` block whose whole content is one `<svg>` —
+as the picture it is (`shell/conversation/Diagram.tsx`). A block still being
+written is code like any other fence, and becomes a picture once its fence
+closes; while Mermaid is loading or drawing, the block is its code.
+
+**Safe by construction.** What an Agent writes is not trusted, and neither is
+what Mermaid makes of it. Both are drawn as an `<img>` of a `data:` URL, never
+as markup in the page, and a copied PNG is painted from the same image: an
+SVG loaded as an image runs no script, fires no handler and fetches nothing.
+The markup is only checked to be one `<svg>` and given its namespace and size
+(`diagramSvg.ts`). Mermaid runs with `securityLevel: "strict"` and SVG text
+labels.
+
+**Large or invalid.** A Mermaid source over 20,000 characters, an SVG over
+512 KB, or anything that does not parse is drawn as its code with one quiet
+line under it — _Diagram not drawn: Parse error on line 3: …_ — the way an
+unparsable formula is drawn as its source. It never breaks the transcript.
+
+**Colours.** Mermaid draws with its `base` theme in DevHub's tokens
+(`--surface`, `--primary`, `--accent`, the lines and washes;
+`diagramTheme.ts`), which follow the Workbench's colour theme, and every
+diagram is drawn again when the theme or the system appearance changes. An
+SVG's `currentColor` is the theme's ink.
+
+**Source, copy, menu.** The header is a code block's, icon-only with
+tooltips: a toggle between the picture and its source (_Show source_ /
+_Show diagram_), and a copy. On the picture the copy puts it on the
+clipboard as a PNG with a transparent ground — rasterised at twice its size
+(or the screen's pixel ratio, if higher) with a margin, and written by main
+(`writeClipboardImage`, `clipboard.writeImage`), since the page's own
+clipboard needs the focus; on the source it copies the code. A right-click
+on the picture opens a native menu (the Sidebar's mechanism,
+`main/shell/contextMenu.ts`): _Copy Image (Transparent)_, _Copy Image (White
+Background)_ and _Copy Source_.
+
+A copied picture is not the one on screen. It is pasted into a document or a
+slide, which is almost always light, so it is drawn again in a fixed light
+palette (`COPY_THEME` in `diagramTheme.ts`: dark ink, soft fills; an SVG's
+`currentColor` is that ink), whatever DevHub's theme is — copied from a dark
+theme, the screen's picture would be light-grey lines that vanish on white.
+
+**Loading.** Mermaid is not in the page until the first diagram asks for
+it: it and each diagram type are chunks of their own, so the Agents page
+starts as before.
+
+**Agents are told.** With the file-link instruction, every GUI Agent is told
+(`DIAGRAM_INSTRUCTIONS` in `main/agent/conversation/linkInstructions.ts`):
+
+> Diagrams: DevHub draws a ` ```mermaid ` fenced block as a diagram and a ` ```svg `
+> block (one self-contained <svg>, no scripts or external resources;
+> currentColor follows the theme) as an image. Use one when a picture explains
+> better than prose (architecture, data flow, a sequence of calls, a state
+> machine), keep it small and focused, and do not draw one where a sentence or
+> a list will do.
+
 ## Messages that wait, and sending one into a turn
 
 A message you send while the Agent is idle is written to the CLI at once, and
@@ -896,8 +981,11 @@ sending, and the refusal is a notice. Which messages are sending is read from
 what was written (`in.log`), so after a restart a message written and not yet
 taken is sending again. One you send while it is busy (a turn running, a request waiting, the CLI still
 connecting or being started again by a rewind) waits instead. Waiting messages
-are listed over the composer, oldest first. The Agent has not seen them yet,
-so each one can be:
+are the transcript's last lines, oldest first, after the activity line: they
+scroll with the rest of the conversation, follow it to its end as new ones
+arrive, and a long one is cut to six lines with _Show all_ under it (a find
+match in the cut opens it). Find searches their words, not their
+_Queued · 1 of 2_ line. The Agent has not seen them yet, so each one can be:
 
 - **edited** in place (⌘Return saves, Esc gives up), the caret at the end of
   its words, in a field that grows with its text from three lines up to the
@@ -1084,9 +1172,10 @@ is its own column), the same distance in, and the same size whichever it
 says. It starts a GUI Agent from the same profile resuming the
 terminal's session, selects it, and stops the terminal Agent once the GUI one
 is running and written down; a launch that fails leaves the terminal running.
-**Smart Buttons.** While a GUI Agent is idle, a compact stack of small
-buttons — one per line, under a header with the drag handle and the automatic
-actions' bolt — stands on its composer's top right edge, touching it: what
+**Smart Buttons.** While a GUI Agent is idle (or done but for something it left
+running in the background), one box holding a compact stack
+of small buttons — one per line, under the automatic actions' bolt — stands
+on its composer's top right edge: what
 the Workspace's repository says could be done next — commit, push, open a
 pull request, get a draft ready, address review comments, fix CI
 (`smartButtonTriggers` in `model/agentActions.ts`, read from the repository status the Sidebar already
@@ -1097,11 +1186,17 @@ Agent actions sheet does, so the corner's rules for what became of it are
 unchanged. They go when the Agent starts working or the condition stops
 holding. A conversation's lines share one width, so the stack reads as one
 tab on the composer; a terminal's keep their own widths, flush right. The box
-rests translucent and comes up to full when pointed at, focused or dragged.
-Its handle drags it anywhere in the pane (or, focused, the arrow keys move it
-8px at a time). Within 16px (`SMART_BUTTONS_SNAP`) of the composer's top edge
+rests as a ghost — faint and see-through — and materialises (full strength,
+an opaque floating ground, a shadow) when pointed at, focused or dragged.
+Any part of it drags it anywhere in the pane, a button included: a press
+that moves more than 4px (`SMART_BUTTONS_DRAG_THRESHOLD`) is a drag and
+presses nothing; one that does not, a trackpad tap included, is a click of
+the button under it. With anything in it focused, ⌥ and the arrow keys move
+it 8px at a time. Within 16px (`SMART_BUTTONS_SNAP`) of the composer's top edge
 — or its right edge, when there is room beside it — the box snaps to that edge
-and is dropped _anchored_: remembered as an edge and a distance along it, and
+(gliding onto it in 180ms, and springing back after the pointer, with a little
+overshoot, when it is pulled off; carried freely it is exactly under the
+pointer, and under Reduce Motion it never glides) and is dropped _anchored_: remembered as an edge and a distance along it, and
 measured from the composer every time it is drawn, so it rides up as the
 composer grows with a long prompt. A terminal's anchor is the queued-message
 status, or with none its bottom right corner. Dropped anywhere else it is free:
@@ -1110,7 +1205,7 @@ before anchoring, so older `state.json` entries read as the free places they
 were. Main remembers the spot per presentation (`state.json` `smart_buttons`:
 `{"anchored": "top" | "side", "along": px}` or `{"right": px, "bottom": px}`;
 absent is the default, anchored on the top edge), and a double-click on the
-handle — or Home — puts it back; a drop on the default spot is the default and
+box's edge (not on a button) — or ⌥Home — puts it back; a drop on the default spot is the default and
 is forgotten.
 
 **Automatic actions.** An action whose trigger may be automatic
@@ -1133,8 +1228,10 @@ sends once (and so does an Agent that reappears with the box ticked); un-ticking
 and ticking again sends once more. A reading with no repository status is no news, not the end of an
 episode. Nothing goes to an Agent that is not idle or has something queued,
 and one trigger at a time, in trigger order, so pushing is decided on the
-repository committing left. With no button offered and nothing switched on,
-the box is only its header and shows while the pane is pointed at.
+repository committing left. With no button offered and nothing switched on
+there is no box: only the bare bolt stands where the box would, shown while
+the pane is pointed at — an empty box with a bolt in its corner read as
+buttons that had failed to appear.
 
 **Continuing an Agent that is not idle.** A continue is a stop followed by a
 resume elsewhere, in this order: the new Agent is launched on the session

@@ -19,25 +19,26 @@
  * Every action under a trigger that holds is offered, unless its `button` is
  * off in Settings; the Agent actions sheet lists every action regardless.
  *
- * **Shape.** A compact stack, one button per line under a header that holds
- * the drag handle and the automatic actions' switch — never a row that grows
- * as wide as its wording. A terminal's lines are as wide as their words and
- * flush right in its corner; a conversation's are all one width, so the stack
- * reads as one block standing on the composer.
+ * **Shape.** One box holding a compact stack, one button per line under the
+ * automatic actions' switch — never a row that grows as wide as its wording.
+ * A terminal's lines are as wide as their words and flush right in its
+ * corner; a conversation's are all one width, so the stack reads as one block
+ * standing on the composer.
  *
  * **Where.** A GUI Agent's stand on its composer's top edge, touching it; a
  * terminal's in the pane's bottom right corner above the queued-message
- * status. The box can be dragged anywhere in the pane by its handle (or moved
- * with the arrow keys while the handle has focus). Within `SMART_BUTTONS_SNAP`
+ * status. The box can be dragged anywhere in the pane by any part of it, a
+ * button included: a press that moves past `SMART_BUTTONS_DRAG_THRESHOLD` is
+ * a drag and presses nothing, one that does not is a click. From the
+ * keyboard, ⌥ and an arrow move it while anything in it has focus. Within `SMART_BUTTONS_SNAP`
  * pixels of the composer's (status's, corner's) top or right edge it snaps to
  * it and stays anchored there as that grows and moves; anywhere else it is
  * free. Main remembers where per presentation (`model/smartButtons.ts`); a
- * double-click on the handle, or Home, puts it back. What is drawn is always
+ * double-click on the box's own ground, or ⌥Home, puts it back. What is drawn is always
  * clamped to the pane as it is now, so a smaller window never hides it.
  *
- * **How it looks.** Translucent at rest — it sits over the work — and at full
- * strength while pointed at, holding focus, or being dragged
- * (`smartButtons.css`).
+ * **How it looks.** A ghost at rest — it sits over the work — and made solid
+ * while pointed at, holding focus, or being dragged (`smartButtons.css`).
  *
  * **Automatic.** The bolt in the header opens a switch for every action that
  * may be automatic (`AUTOMATIC_TRIGGERS`), each with what makes it fire: switched
@@ -51,7 +52,13 @@
  * pointed at.
  */
 
-import { useEffect, useLayoutEffect, useRef, useState } from "react";
+import {
+  useEffect,
+  useLayoutEffect,
+  useRef,
+  useState,
+  type CSSProperties,
+} from "react";
 import type { AgentWire } from "../../ipc/appShell";
 import type {
   AgentActionTriggerWire,
@@ -77,6 +84,7 @@ import {
   type SmartButtonsSpot,
 } from "../../model/smartButtons";
 import { useAgents } from "./AgentsContext";
+import { useSnapGlide } from "./snapGlide";
 import "./smartButtons.css";
 
 /**
@@ -149,9 +157,6 @@ interface Presence {
 
 /** How long the position transition stays on after a snap/dock/undock. */
 export const SMART_BUTTONS_SETTLE_MS = 260;
-
-/** How long a drag's position glides after it enters or leaves a snap. */
-export const SMART_BUTTONS_SNAP_MS = 200;
 
 /**
  * The lines to mount: the current ones, and for a moment each line that just
@@ -293,37 +298,84 @@ export function SmartButtons({
     undefined,
   );
   useEffect(() => () => clearTimeout(settleTimer.current), []);
+  // Whether the press under way has moved far enough to be a drag: the click
+  // it ends in is then swallowed.
+  const dragged = useRef(false);
+  // The press under way: the pointer that went down on the box, from its
+  // down until its release, and nothing else. Only its moves, with its
+  // button still held, move the box. It ends however the press ends — the
+  // release, wherever in the page it lands; the press cancelled or its
+  // capture lost; the page losing focus or going out of sight; a context
+  // menu taking the pointer — so a press whose end this page did not see is
+  // over, and no pointer that is only hovering can carry the box off. And
+  // once dropped, the box stays where it was dropped until main answers,
+  // whatever the pointer does meanwhile.
+  const pressing = useRef<number | undefined>(undefined);
   const [drag, setDrag] = useState<{
     readonly pointer: { readonly x: number; readonly y: number };
     readonly from: SmartButtonsOffset;
     readonly to: SmartButtonsSpot | undefined;
   }>();
-  // Mid-drag: "on" while snapped to the anchor, "off" while free. Only a
-  // change of this lets the position glide; otherwise the box tracks exactly.
-  const dragSnap =
-    drag?.to === undefined ? undefined : isAnchoredSpot(drag.to) ? "on" : "off";
-  const [snapping, setSnapping] = useState(false);
-  const lastSnap = useRef<string | undefined>(undefined);
-  const snapTimer = useRef<ReturnType<typeof setTimeout> | undefined>(
-    undefined,
-  );
-  useEffect(() => () => clearTimeout(snapTimer.current), []);
+  // Mid-drag the box is exactly under the pointer; only going onto the
+  // composer's edge and coming off it are animated (`snapGlide.ts`).
+  useSnapGlide(own);
+  /** The press is over without a drop: the box goes back to where it rests. */
+  const endPress = () => {
+    if (pressing.current === undefined) return;
+    pressing.current = undefined;
+    dragged.current = false;
+    setDrag(undefined);
+  };
+  const endPressRef = useRef(endPress);
+  endPressRef.current = endPress;
+  const pressed = drag !== undefined;
   useEffect(() => {
-    const before = lastSnap.current;
-    lastSnap.current = dragSnap;
-    if (dragSnap === undefined) {
-      clearTimeout(snapTimer.current);
-      setSnapping(false);
-      return;
-    }
-    if (before === undefined || before === dragSnap) return;
-    setSnapping(true);
-    clearTimeout(snapTimer.current);
-    snapTimer.current = setTimeout(
-      () => setSnapping(false),
-      SMART_BUTTONS_SNAP_MS,
+    if (!pressed) return;
+    // Bubbling, so the box's own release — which drops — is heard first.
+    const end = () => endPressRef.current();
+    const hidden = () => {
+      if (document.visibilityState === "hidden") end();
+    };
+    window.addEventListener("pointerup", end);
+    window.addEventListener("pointercancel", end);
+    window.addEventListener("contextmenu", end);
+    window.addEventListener("blur", end);
+    document.addEventListener("visibilitychange", hidden);
+    return () => {
+      window.removeEventListener("pointerup", end);
+      window.removeEventListener("pointercancel", end);
+      window.removeEventListener("contextmenu", end);
+      window.removeEventListener("blur", end);
+      document.removeEventListener("visibilitychange", hidden);
+    };
+  }, [pressed]);
+  // On a GUI Agent's composer the stack stands over the transcript's last
+  // lines, so the transcript keeps that much room at its end
+  // (`--smart-buttons-reserve`, read by `conversation.css`) and nothing it
+  // says is ever under a button. Only lines take room: the header alone
+  // stands in the air the transcript already ends with.
+  const spotNow = drag?.to ?? stored;
+  const onComposer =
+    agent.presentation === "gui" &&
+    (spotNow === undefined ||
+      (isAnchoredSpot(spotNow) && spotNow.anchored === "top"));
+  const reserve =
+    onComposer && present.length > 0 && metrics !== undefined
+      ? Math.ceil(metrics.box.height + SPACING.gui.gap)
+      : 0;
+  useLayoutEffect(() => {
+    const surface = own.current?.parentElement?.querySelector<HTMLElement>(
+      `[data-surface-key="agent:${agent.id}"]`,
     );
-  }, [dragSnap]);
+    if (!surface || reserve === 0) return;
+    surface.style.setProperty(
+      "--smart-buttons-reserve",
+      `${String(reserve)}px`,
+    );
+    return () => {
+      surface.style.removeProperty("--smart-buttons-reserve");
+    };
+  }, [agent.id, reserve]);
   if (lines.length === 0 && automatic.length === 0) return null;
 
   const spacing = SPACING[agent.presentation];
@@ -372,6 +424,7 @@ export function SmartButtons({
       automatic: on,
     });
 
+  let arriving = 0;
   return (
     <div
       ref={own}
@@ -382,96 +435,119 @@ export function SmartButtons({
       data-presentation={agent.presentation}
       data-placed={stored === undefined ? "default" : "moved"}
       {...(anchored === undefined ? {} : { "data-anchored": anchored })}
-      {...(drag === undefined ? {} : { "data-dragging": "" })}
+      {...(drag?.to === undefined ? {} : { "data-dragging": "" })}
       {...(settling ? { "data-settling": "" } : {})}
-      {...(snapping && drag !== undefined ? { "data-snapping": "" } : {})}
       {...(offered.length === 0 && ticked.length === 0 && !menuOpen
         ? { "data-quiet": "" }
         : {})}
       {...(waiting ? { "data-waiting": "", "aria-hidden": true } : {})}
+      aria-keyshortcuts="Alt+ArrowUp Alt+ArrowDown Alt+ArrowLeft Alt+ArrowRight Alt+Home"
+      title="Drag to move; near the input box it snaps to it and stays there. Double-click its edge to put it back."
       style={{
         right: `${String(drawn.right)}px`,
         bottom: `${String(drawn.bottom)}px`,
         ...(waiting ? { visibility: "hidden" as const } : {}),
       }}
+      onPointerDown={(event) => {
+        if (event.button !== 0 || event.isPrimary === false) return;
+        // The Auto panel's switches are its own; nothing in it moves the box.
+        if ((event.target as Element).closest(".smart-buttons-menu")) return;
+        dragged.current = false;
+        pressing.current = event.pointerId;
+        setDrag({
+          pointer: { x: event.clientX, y: event.clientY },
+          from: resting,
+          to: undefined,
+        });
+      }}
+      onPointerMove={(event) => {
+        if (pressing.current !== event.pointerId) return;
+        // No button held: the press ended where this view did not hear it
+        // (another view took the pointer, the window lost focus). Hovering
+        // never moves the box.
+        if ((event.buttons & 1) === 0) {
+          endPress();
+          return;
+        }
+        if (drag === undefined || metrics === undefined) return;
+        const moved = {
+          x: event.clientX - drag.pointer.x,
+          y: event.clientY - drag.pointer.y,
+        };
+        // Under the threshold the press is a click, of whatever it is on: a
+        // double-click is two of those, and neither is a place to remember.
+        if (
+          drag.to === undefined &&
+          Math.hypot(moved.x, moved.y) < SMART_BUTTONS_DRAG_THRESHOLD
+        ) {
+          return;
+        }
+        if (drag.to === undefined) {
+          // Now a drag. The pointer is the box's until it lets go — taken
+          // only now, so a click is never taken from the button it is on.
+          dragged.current = true;
+          event.currentTarget.setPointerCapture(event.pointerId);
+        }
+        setDrag({
+          ...drag,
+          to: snapped(
+            draggedOffset(drag.from, moved, metrics.pane, metrics.box),
+          ),
+        });
+      }}
+      onPointerUp={(event) => {
+        if (pressing.current !== event.pointerId) return;
+        pressing.current = undefined;
+        if (event.currentTarget.hasPointerCapture?.(event.pointerId)) {
+          event.currentTarget.releasePointerCapture(event.pointerId);
+        }
+        const to = drag?.to;
+        if (to === undefined) {
+          setDrag(undefined);
+          return;
+        }
+        // Held where it was dropped until main's snapshot says so, then
+        // drawn from the snapshot; a refusal goes to the page's root and
+        // the box goes back to where main still has it.
+        void place(to).finally(() => setDrag(undefined));
+      }}
+      onPointerCancel={endPress}
+      onLostPointerCapture={endPress}
+      // The click that ends a drag presses nothing, whatever it lands on.
+      onClickCapture={(event) => {
+        if (!dragged.current) return;
+        dragged.current = false;
+        event.preventDefault();
+        event.stopPropagation();
+      }}
+      onDoubleClick={(event) => {
+        // On the box's own ground: a double-click on a button is two clicks.
+        if ((event.target as Element).closest("button, .smart-buttons-menu"))
+          return;
+        void place(undefined);
+      }}
+      onKeyDown={(event) => {
+        if (!event.altKey || event.metaKey || event.ctrlKey) return;
+        if (event.key === "Home") {
+          event.preventDefault();
+          void place(undefined);
+          return;
+        }
+        const step = {
+          ArrowLeft: { x: -KEY_STEP, y: 0 },
+          ArrowRight: { x: KEY_STEP, y: 0 },
+          ArrowUp: { x: 0, y: -KEY_STEP },
+          ArrowDown: { x: 0, y: KEY_STEP },
+        }[event.key];
+        if (step === undefined || metrics === undefined) return;
+        event.preventDefault();
+        void place(
+          snapped(draggedOffset(resting, step, metrics.pane, metrics.box)),
+        );
+      }}
     >
-      <div className="smart-buttons-header">
-        <span
-          className="smart-buttons-handle"
-          role="button"
-          tabIndex={0}
-          aria-label="Move the Smart Buttons"
-          aria-keyshortcuts="ArrowUp ArrowDown ArrowLeft ArrowRight Home"
-          title="Drag to move; near the input box it snaps to it and stays there. Double-click to put it back."
-          onPointerDown={(event) => {
-            if (event.button !== 0) return;
-            event.currentTarget.setPointerCapture(event.pointerId);
-            setDrag({
-              pointer: { x: event.clientX, y: event.clientY },
-              from: resting,
-              to: undefined,
-            });
-          }}
-          onPointerMove={(event) => {
-            if (drag === undefined || metrics === undefined) return;
-            const moved = {
-              x: event.clientX - drag.pointer.x,
-              y: event.clientY - drag.pointer.y,
-            };
-            // Under the threshold the handle was pressed, not moved: a
-            // double-click is two of those, and neither is a place to
-            // remember.
-            if (
-              drag.to === undefined &&
-              Math.hypot(moved.x, moved.y) < SMART_BUTTONS_DRAG_THRESHOLD
-            ) {
-              return;
-            }
-            setDrag({
-              ...drag,
-              to: snapped(
-                draggedOffset(drag.from, moved, metrics.pane, metrics.box),
-              ),
-            });
-          }}
-          onPointerUp={(event) => {
-            event.currentTarget.releasePointerCapture(event.pointerId);
-            const to = drag?.to;
-            if (to === undefined) {
-              setDrag(undefined);
-              return;
-            }
-            // Held where it was dropped until main's snapshot says so, then
-            // drawn from the snapshot; a refusal goes to the page's root and
-            // the box goes back to where main still has it.
-            void place(to).finally(() => setDrag(undefined));
-          }}
-          onPointerCancel={() => setDrag(undefined)}
-          onDoubleClick={() => {
-            void place(undefined);
-          }}
-          onKeyDown={(event) => {
-            if (event.key === "Home") {
-              event.preventDefault();
-              void place(undefined);
-              return;
-            }
-            const step = {
-              ArrowLeft: { x: -KEY_STEP, y: 0 },
-              ArrowRight: { x: KEY_STEP, y: 0 },
-              ArrowUp: { x: 0, y: -KEY_STEP },
-              ArrowDown: { x: 0, y: KEY_STEP },
-            }[event.key];
-            if (step === undefined || metrics === undefined) return;
-            event.preventDefault();
-            void place(
-              snapped(draggedOffset(resting, step, metrics.pane, metrics.box)),
-            );
-          }}
-        >
-          <GripIcon />
-        </span>
-        {automatic.length > 0 ? (
+      {automatic.length > 0 ? (
+        <div className="smart-buttons-header">
           <AutomaticMenu
             agent={agent}
             choices={automatic}
@@ -480,17 +556,24 @@ export function SmartButtons({
             setOpen={setMenuOpen}
             set={setAutomatic}
           />
-        ) : null}
-      </div>
+        </div>
+      ) : null}
       {present.map(({ line: { action, active }, exiting, entering }) => {
         const on = ticked.includes(action.id);
         const when = FIRES_WHEN[action.trigger];
+        // Lines arriving together pop in one after another, top first.
+        const order = entering ? arriving++ : 0;
         return (
           <div
             key={action.id}
             className="smart-button-line"
             {...(on ? { "data-automatic": "" } : {})}
-            {...(entering ? { "data-entering": "" } : {})}
+            {...(entering
+              ? {
+                  "data-entering": "",
+                  style: { "--smart-order": order } as CSSProperties,
+                }
+              : {})}
             {...(exiting ? { "data-exiting": "", "aria-hidden": true } : {})}
             {...(exiting ? { inert: true } : {})}
           >
@@ -683,6 +766,9 @@ function useMetrics(
       watcher.observe(pane, { childList: true, subtree: true });
       return () => watcher.disconnect();
     }
+    // A GUI Agent's queued messages are the transcript's last lines, not
+    // over the composer: the box stands on the composer's own box, and the
+    // transcript keeps the room it takes (`--smart-buttons-reserve`).
     const measure = () => {
       const paneRect = pane.getBoundingClientRect();
       const boxRect = box.getBoundingClientRect();
@@ -708,18 +794,6 @@ function useMetrics(
     // had a frame to say so.
   }, [own, agent, count, arrived]);
   return metrics;
-}
-
-function GripIcon() {
-  return (
-    <svg viewBox="0 0 10 6" width="10" height="6" aria-hidden="true">
-      {[1, 5, 9].map((x) =>
-        [1, 5].map((y) => (
-          <circle key={`${String(x)}-${String(y)}`} cx={x} cy={y} r="1" />
-        )),
-      )}
-    </svg>
-  );
 }
 
 function BoltIcon() {

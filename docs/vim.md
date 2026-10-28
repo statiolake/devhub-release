@@ -226,13 +226,16 @@ jumps: one history, not two.
 every selected line, Neovim `v_@-default`).
 
 **Windows** after `CTRL-W` (one-shot, workbench-wide): `h j k l` and arrows
-(move between parts), `w W p t b` (editor groups), `s v n` (split above /
+(move between parts), `w W p t b` (editor groups; see
+[Windows](#windows) for `w W p` and comment widgets), `s v n` (split above /
 left, as 'nosplitbelow' 'nosplitright'; `n` with a new file), `c` (close the
 group), `q` (close the editor), `o` (only this group), `=` (equal sizes), `_ |`
 (maximise), `+ - < >` (resize), `H J K L` (move the group), `T` (move the
 editor to a new [tab page](#tab-pages)), `d` (the
 diagnostic at the cursor, Neovim `CTRL-W_d-default`), `]` / `}` (definition in
-a split / peek). In insert mode `CTRL-W` deletes a word, as in Vim. Any
+a split / peek), `:` (the `:` prompt, Vim's `CTRL-W :`: also from where `:`
+itself is typed text, the terminal, an input, a webview). In insert mode
+`CTRL-W` deletes a word, as in Vim. Any
 other command can follow `CTRL-W` too: whatever the key is bound to while
 `devhubVim.mode == 'nav'` runs once and the prefix ends, as with the defaults
 (see [Customising keys](#customising-keys)); a key bound to nothing only ends
@@ -244,12 +247,102 @@ edit nothing (see [Typing keys are insert-mode keys](#typing-keys-are-insert-mod
 && (!devhubVim.active || !devhubVim.insert) && !terminalFocus && !inQuickInput`:
 it enters nav wherever the focus is but a Vim editor's insert mode (or with Vim
 keys pending), the terminal, the prompt line and quick input: a Vim editor, an
-[empty editor group](#tab-pages), the side bar, the panel, a list, an input.
-The keys after it are `devhubVim.nav.*` with `when` `config.devhub.vim.enabled
+[empty editor group](#tab-pages), the side bar, the panel, a list, an input, a
+webview (extension details, Markdown preview, a webview editor or view). The
+keys after it are `devhubVim.nav.*` with `when` `config.devhub.vim.enabled
 && devhubVim.mode == 'nav'`, wherever the focus is. To make another key the
 prefix too, bind it to the same command with the same `when` (`cmd+w`, say);
 with `{ "terminal": true }` it also enters nav from the terminal (then leave
 `!terminalFocus` out of its `when`), for a key the shell does not take.
+
+A webview's page gets its keys first and has the workbench resolve a copy of
+each (VS Code's `WebviewElement` dispatches it on the window, with the
+webview as its target), so the prefix and the key after it work there as
+anywhere else; the page has seen the key too (typed into a field of its own,
+if one has the focus). While Vim is on, `Cmd+W` never closes the window:
+VS Code's macOS rule for it (`workbench.action.closeWindow` when no editor is
+open) has `!config.devhub.vim.enabled` in its `when`
+(`patches/vscode/0008-devhub-vim.patch`), so a tab page with no editor, or a
+`Cmd+W` that reached the workbench twice from a webview (the copy, and the
+Close Window menu item's accelerator that rule made `Cmd+W`), closes nothing.
+Close Window is `Shift+Cmd+W`.
+
+### Windows
+
+The windows `CTRL-W` moves between are where the focus stays: the editor
+groups, a comment thread's widget in an editor (the review widget the gutter
+**+**, Add Comment or a thread's reply opens: a window of its own under the
+lines it is on), the side bar, the panel (and the terminal in it) and the
+secondary side bar. Quick input, the [prompt](#the-prompt), menus, dialogs and
+notifications are not windows: going there and back is no window change.
+
+* `CTRL-W w` / `CTRL-W CTRL-W` / `CTRL-W W` first put the focus back in the
+  editor: from outside the editor groups (the side bar, the panel, a
+  terminal, a list, a comment widget) they go to the active group
+  (`workbench.action.focusActiveEditorGroup`), and only from a group do they
+  go on to the next (previous) one, as Vim cycles its windows. So a second
+  `CTRL-W w` is the next group.
+* `CTRL-W p` (`CTRL-W CTRL-P`) goes back to the window the focus was in
+  before this one, and where in it the focus was (the terminal, the list item
+  …), as Vim's previous window; twice is where you started. With no such window
+  (or when it has gone) it is the previous editor group.
+* A comment widget: see [Comment widgets](#comment-widgets).
+
+### Comment widgets
+
+A comment thread's widget is a Neovim floating window over its editor
+(focusable, with Neovim's default 'hidden'): it belongs to the editor, under
+the thread's lines, and its buffer is the comment being typed, the thread's
+reply input (a new thread's first comment) or a comment's edit box. Writing
+that buffer is submitting it: VS Code's Submit (`Ctrl+Enter` there,
+`editor.action.submitComment`, which runs the extension's submit or reply,
+e.g. Review Relay's), or for an edit box the comment's own Save (Review
+Relay's `reviewRelay.saveComment`). In a comment input the write and quit
+commands never reach the file: `:w` there saves no file and `:q` closes no
+editor.
+
+| In a comment input | Does |
+| --- | --- |
+| `:w` `:w!` | submit (or save the edit) and stay: the widget stays open with the focus in it, in its reply input (VS Code empties a submitted reply; an edit's Save ends the edit box, so the focus goes to the thread's reply input, or the comment when the thread takes no reply). A new thread the extension replaces with the thread it made (Review Relay does) puts the focus in that thread's reply input once VS Code shows it |
+| `:wq` `:wq!` | submit (or save), then close as `:q`: the thread folds and the focus is back in the editor. A new thread is folded once it has its comment (VS Code drops a folded thread with none) |
+| `:x` `ZZ` `:up` | as `:wq` (`:up`: as `:w`), but write only when the buffer is modified: nothing typed in a reply or new thread, or an edit not changed, just closes (`:x`) |
+| `:q` `:close` `CTRL-W c` `CTRL-W q` | close the float, keep what is typed ('hidden'): a reply draft stays in the folded thread, as when VS Code folds it; an edit with changes stays being edited in the folded thread; an unchanged edit is cancelled; a new thread with nothing typed is dropped (VS Code); a new thread with text typed stays open and only the focus goes back to the editor (VS Code keeps no folded new thread) |
+| `:q!` `ZQ` | close and drop what is typed: the reply draft is emptied, the edit cancelled (the comment's own action whose command says cancel, e.g. `reviewRelay.cancelEditComment`), a new thread dropped |
+| `<Esc>` | Vim's Esc, never closes the float ([Esc](#esc)) |
+| `CTRL-W k j w W` (and the arrows up / down) | back to the editor, the cursor on the thread's lines (where it was if on one of them, else the line the widget is under); the float and its buffer stay |
+| `CTRL-W p` | back to the window before the float, where the focus was in it (usually the editor; the editor when there is none) |
+
+Every way out to the editor (`:q` `:close` `:wq` `:x` `ZZ` `:q!` `ZQ`
+`CTRL-W c q k j w W`) leaves the focus in the editor's text, the cursor on
+the thread's lines (as `CTRL-W k` above puts it), in normal mode, as leaving a window does in Vim
+(one mode for every window: an editor left in insert or visual mode when the
+widget opened is back in normal mode). The focus is put in the editor before
+the widget folds or VS Code drops it, so its hide and dispose never take it
+with them, and once more after the command when the widget's code or the
+extension left it on nothing or back in the widget. The keys typed in a
+comment input are the input's, never its editor's: an editor's own record of
+having the text focus learns of a blur only from the event, which a workbench
+without the OS focus never gets, so the editor a comment input is in can still
+say it has the focus; the buffer that takes the keys is the innermost Vim
+editor around the focused element (otherwise `:` `ZZ` `ZQ` there were the
+file's, and `:q` closed the file).
+
+With nothing but blanks typed, `:w` `:wq` `:x` submit nothing and say
+`Empty comment: nothing to submit` (and `:wq` does not close), as a write that
+fails. `:w {file}` writes the comment's lines to the file, as in any buffer;
+`:wa` `:xa` `:qa` are the workbench's (the files), not the comment.
+
+How it differs from Neovim's floats: `CTRL-W w` from a float goes back to its
+editor (and from any window outside the editor groups to the active group),
+so the float is not one more window in the `CTRL-W w` cycle: from the groups
+`CTRL-W w` cycles only the groups. Enter the float with the mouse, VS Code's
+comment commands, or `CTRL-W p` when it was the window before. Closing it
+goes back to its editor, which is where you came from when it opened.
+Entering it ends the editor's visual mode, as entering another window does in
+Vim (Add Comment on a visual selection takes the selected lines as the
+thread's first). The comment input is a Vim editor, in normal mode when it
+opens (`i` / `a` to type; `Ctrl+Enter` still submits, as in VS Code), and
+`CTRL-W` in its insert mode deletes a word, as in any Vim editor.
 
 ## Tab pages
 
@@ -294,24 +387,42 @@ again, empty (with `files.hotExit` off it is not kept, and the page comes back
 with no editor). Once it has text it is a modified editor like any other
 (below).
 
-**A tab page with no editor** (all its editors closed with `Cmd+W`, or restored
-without one): there is no Vim editor to take keys, but the focus is in the
-empty editor group (VS Code focuses it when its last editor closes and when a
-layout is applied), and these keys are bound there too, with `when`
-`editorAreaFocus && activeEditorGroupEmpty && !textInputFocus && !inputFocus
-&& devhubVim.mode != 'nav'` (`VIM_WHEN.emptyGroup`):
+**A tab page with no editor** (all its editors closed, or restored without
+one): the focus is in the empty editor group (VS Code focuses it when its last
+editor closes and when a layout is applied), and that is a window with an
+empty buffer, as in Neovim: normal mode, with every key of a Vim editor
+(`devhubVim.active` holds, see [Context keys](#context-keys)). `:` opens the
+prompt and every ex command works (`:e {file}`, `:q`, `:tabnew`, `:tabn`,
+`:vs`, `:sp`, `:only`, `:bd`, `:ls`, `@:` …), as do `gt` `{N}gt` `gT`, CTRL-O
+/ CTRL-I, CTRL-W and your own normal-mode bindings that need no text
+(`devhubVim.active && devhubVim.mode == 'normal'`). The buffer is empty and
+not modifiable (Neovim's `'nomodifiable'`): motions, operators and other
+commands that need text do nothing, and `i` `a` `o` … do not enter insert
+mode. It is one buffer, DevHub's `VimEmptyBuffer`: it has no file (`%` is
+empty, `:w` has no name), and its registers, history and macros are the
+editors' own. CTRL-W `c` / `q` there close the tab page (its last window). If
+the group is not focused (after a click in the side bar, say), click into it
+or use `CTRL-W h j k l`.
+
+**Where no Vim buffer has the focus** but nothing takes typing either (a list
+or tree, the side bar, the panel, a Settings or Keyboard Shortcuts editor
+outside its inputs), `devhubVim.mode` is `normal` and the same empty buffer
+takes the few Vim keys bound there, with `when` `devhubVim.mode == 'normal' &&
+!devhubVim.active` (`VIM_WHEN.elsewhere`), so a list keeps Enter, Space, the
+arrows and its other keys:
 
 | Keys | Command |
 |---|---|
+| `:` | `devhubVim.cmdline { "kind": ":" }`: [the prompt](#the-prompt), for the empty buffer; the focus goes back to the list afterwards |
 | `gt` / `gT` | `devhubVim.tabpage.next` / `.previous` |
-| `{N}gt` / `{N}gT` (N 1-9) | the same with `{ "count": N }`: three-key chords (`3 g t`), as there is no Vim count there; `{N}` of two digits is not available, use `:tabn {N}` in a Vim editor, or `:tabs` |
+| `{N}gt` / `{N}gT` (N 1-9) | the same with `{ "count": N }`: three-key chords (`3 g t`), as no count is typed there; for more, `:tabn {N}` or `:tabs` |
+| CTRL-O / CTRL-I | `workbench.action.navigateBack` / `navigateForward` |
 
-`CTRL-W` is workbench-wide anyway (see Windows above): in an empty group
-`CTRL-W c` / `CTRL-W q` close the tab page (its last window), `CTRL-W h j k l`
-move, `CTRL-W s v` split. If the group is not focused (after a click in the
-side bar, say), click into it or use `CTRL-W h j k l`. `:` does not open the
-prompt there (it needs a Vim editor): use the Command Palette (`Vim: New Tab
-Page` …).
+These take `g` and `:` from a list's type-to-navigate. In a webview
+`devhubVim.mode` is empty and none of them is bound: its page has the keys,
+and DevHub cannot tell whether one of its fields has the focus (`gt` typed in
+a comment box would switch tab pages). There, and in the terminal and an
+input, `CTRL-W :` opens the prompt.
 
 **The tab line**: with two tab pages or more (Vim's `'showtabline'` 1) a thin
 bar above the editor groups lists them: the number and the active window's
@@ -608,7 +719,8 @@ These are the names keybindings use; they and their arguments are stable.
 | `devhubVim.insertText` | `{ "text": t }` | (macro replay) |
 | `devhubVim.substituteConfirm` | `{ "char": "y" \| "n" \| "a" \| "q" \| "l" }` | (the `:s///c` question) |
 | `devhubVim.escape` | `{ "interrupt"?: bool }` | `<Esc> CTRL-[ CTRL-C` |
-| `devhubVim.nav.enter` | — | `CTRL-W` |
+| `devhubVim.nav.enter` | `{ "terminal"?: bool }` | `CTRL-W` |
+| `devhubVim.nav.cmdline` | — | `CTRL-W :` (the `:` prompt; the empty buffer's where no Vim buffer has the focus) |
 | `devhubVim.nav.<name>` | — | after `CTRL-W`: `left down up right` (`h j k l`, also with CTRL), `leftArrow downArrow upArrow rightArrow`, `next` (`w`), `previous` (`W`), `lastAccessed` (`p`), `top` (`t`), `bottom` (`b`), `split` / `splitShift` (`s S`), `vsplit` (`v`), `new` (`n`), `close` (`c`), `quit` (`q`), `only` (`o`), `equalize` (`=`), `maximizeHeight` (`_`), `maximizeWidth` (`\|`), `increaseHeight` (`+`), `decreaseHeight` (`-`), `decreaseWidth` (`<`), `increaseWidth` (`>`), `moveFarLeft/Down/Up/Right` (`H J K L`), `moveToNewTabPage` (`T`), `diagnostic` (`d`), `definitionSplit` (`]`), `definitionPreview` (`}`), `escape` |
 
 ### Counts, `devhubVim.run` and `devhubVim.repeat`
@@ -655,7 +767,7 @@ plain `devhubVim.run`. Examples:
 // {count}gb: go to editor {count} of the group
 { "key": "g b", "command": "devhubVim.run",
   "args": { "command": "workbench.action.openEditorAtIndex", "args": "${count}" },
-  "when": "textInputFocus && devhubVim.active && devhubVim.acceptsMotion && devhubVim.mode == 'normal'" },
+  "when": "devhubVim.active && devhubVim.acceptsMotion && devhubVim.mode == 'normal'" },
 // 3<C-n>: the third next problem
 { "key": "ctrl+n", "command": "devhubVim.repeat",
   "args": { "command": "editor.action.marker.next", "count": "${count}" },
@@ -663,11 +775,11 @@ plain `devhubVim.run`. Examples:
 // always three lines down, whatever the count
 { "key": "g j", "command": "devhubVim.repeat",
   "args": { "command": "devhubVim.motion", "args": { "motion": "down" }, "count": 3 },
-  "when": "textInputFocus && devhubVim.active && devhubVim.acceptsMotion" },
+  "when": "devhubVim.active && devhubVim.acceptsMotion" },
 // repeat of run: fold {count} times, on the visual selection too, leaving visual mode once
 { "key": "z c", "command": "devhubVim.repeat",
   "args": { "command": "devhubVim.run", "args": { "command": "editor.fold" }, "count": "${count}" },
-  "when": "textInputFocus && devhubVim.active && devhubVim.acceptsMotion && devhubVim.mode != 'operatorPending'" }
+  "when": "devhubVim.active && devhubVim.acceptsMotion && devhubVim.mode != 'operatorPending'" }
 ```
 
 Motions: `left right charBackward charForward up down displayUp displayDown
@@ -713,8 +825,8 @@ indent outdent copyFromAbove copyFromBelow insertLastInserted oneCommand`.
 
 | Key | Values |
 | --- | --- |
-| `devhubVim.active` | the focused text editor is driven by Vim (`devhubVim.attached` is the old name) |
-| `devhubVim.mode` | `normal`, `insert`, `replace`, `visual`, `visualLine`, `visualBlock`, `operatorPending`, `cmdline` (the prompt line has the focus), `nav` (after `CTRL-W`), or `''` |
+| `devhubVim.active` | the focus is in a Vim buffer: a text editor driven by Vim, or an [empty editor group](#tab-pages) (its empty buffer) (`devhubVim.attached` is the old name) |
+| `devhubVim.mode` | the mode wherever the focus is: `normal`, `insert`, `replace`, `visual`, `visualLine`, `visualBlock`, `operatorPending` in a Vim buffer; `cmdline` (the prompt line has the focus); `nav` (after `CTRL-W`); `normal` also where the focus is in nothing that takes typing (a list, the side bar, the panel, a Settings editor outside its inputs, nothing at all); `insert` in an input, a plain editor and the terminal; `''` in a webview |
 | `devhubVim.visual` | any visual mode |
 | `devhubVim.insert` | insert or replace mode |
 | `devhubVim.acceptsMotion` | a motion, operator, count or action may come next: normal, visual or operator-pending mode, and no key is being captured |
@@ -731,21 +843,33 @@ indent outdent copyFromAbove copyFromBelow insertLastInserted oneCommand`.
 | `devhubVim.shellRunning` | a filter (`:{range}!{cmd}`, `:r !{cmd}`) is running: `CTRL-C` (`devhubVim.cancelShell`) cancels it |
 
 The defaults use these `when` clauses (`common/vimKeymap.ts` `VIM_WHEN`); copy
-them for your own bindings. They start with `textInputFocus`, not
-`editorTextFocus`: VS Code never sets `editorTextFocus` in an input that is an
-editor (the SCM commit message, the debug console, chat), so a binding on it
-does not apply there although the input is a Vim editor (`devhubVim.active`):
+them for your own bindings. They start with `devhubVim.active`, so they hold
+in an empty editor group too; add `textInputFocus` for a binding that needs
+the text (an LSP key, a git hunk), which then holds in Vim editors only. Not
+`editorTextFocus`: VS Code never sets it in an input that is an editor (the
+SCM commit message, the debug console, chat), which is a Vim editor all the
+same:
 
 | Name | When |
 | --- | --- |
-| motion | `textInputFocus && devhubVim.active && devhubVim.acceptsMotion` |
+| motion | `devhubVim.active && devhubVim.acceptsMotion` |
 | normal | motion `&& devhubVim.mode == 'normal'` |
 | normal or visual | motion `&& devhubVim.mode != 'operatorPending'` |
 | not visual | motion `&& !devhubVim.visual` |
 | visual | motion `&& devhubVim.visual` |
 | operator pending | motion `&& devhubVim.mode == 'operatorPending'` |
-| text object (after `i`/`a`) | `textInputFocus && devhubVim.active && devhubVim.textObjectPending` |
-| insert | `textInputFocus && devhubVim.active && devhubVim.insert && !devhubVim.awaitingChar` |
+| text object (after `i`/`a`) | `devhubVim.active && devhubVim.textObjectPending` |
+| insert | `devhubVim.active && devhubVim.insert && !devhubVim.awaitingChar` |
+| elsewhere: normal mode with no Vim buffer (a list, the side bar) | `devhubVim.mode == 'normal' && !devhubVim.active` |
+
+**Normal mode wherever the focus is** is `devhubVim.mode == 'normal'`: a Vim
+editor or an empty group in normal mode, and any place that takes no typing.
+Use it for a key that needs no buffer at all (Quick Open, a view, the
+Problems panel), so it works in the side bar and the panel too; with
+`devhubVim.active &&` in front it is Vim editors and empty groups only (for a
+plain key, which a list would otherwise lose: `<Space>` chords, letters).
+With `devhubVim.acceptsMotion &&` it also waits for a half-built command to be
+finished or cancelled.
 
 A key that is the second half of a doubled operator has its own entry, e.g.
 `u` → `devhubVim.operator lowercase` when `devhubVim.pendingOperator ==
@@ -829,6 +953,7 @@ default would otherwise win:
 | `WorkbenchContrib + 50` | `CTRL-` keys, `<Tab>` | workbench-wide defaults on them (Open Recent on `CTRL-R` on macOS, Quick Open on `CTRL-O`, inline suggestion accept on `<Tab>`, Outdent Lines on `CTRL-[`); the `CTRL-W` prefix and its keys |
 | `EditorCore + 50` | `<Esc>` outside insert mode | below every widget's Esc, so the widget closes first |
 | `WorkbenchContrib + 60` | `<Esc>` `CTRL-[` `CTRL-C` in insert mode | above every widget's Esc ([Esc](#esc)) |
+| `EditorContrib + 1` | `<Esc>` in a comment widget | above the widget's Hide Comment (`EditorContrib`), below every editor widget's Esc ([Esc](#esc)) |
 
 ## Esc
 
@@ -850,6 +975,16 @@ find, the problem widget, a snippet, the completion menu) comes first (Vim's
 Esc has `EditorCore + 50`), and Vim's Esc cancels one pending thing. `CTRL-[`
 there has `WorkbenchContrib + 50`: no widget binds it, but on Windows and
 Linux VS Code's Outdent Lines does.
+
+In a comment widget (`commentEditorFocused || commentFocused`: its input, a
+comment or a button in it) `<Esc>` is Vim's Esc too, never VS Code's Hide
+Comment (`workbench.action.hideComment`), which folds the thread away and drops
+a new one with what was typed: pressed any number of times it lands in normal
+mode in the input (and does nothing elsewhere in the widget), and the widget
+stays. Its weight, `EditorContrib + 1`, is just above Hide Comment's, so an
+editor widget in the input (hover, completion menu) still closes first. Close
+the widget with `:q` or `CTRL-W c`, submit with `:w` / `:wq` (see [Comment
+widgets](#comment-widgets)); `Shift+Esc` is still VS Code's Hide Comment.
 
 To close a widget and stay in insert mode:
 
@@ -1077,7 +1212,7 @@ line or two in `wordCharacterClassifier.ts`, `wordHelper.ts` and
 [
   // Colemak-style: move "down" to n, keep it composable (dn, 3n, vn all work)
   { "key": "n", "command": "devhubVim.motion", "args": { "motion": "down" },
-    "when": "textInputFocus && devhubVim.active && devhubVim.acceptsMotion" },
+    "when": "devhubVim.active && devhubVim.acceptsMotion" },
   { "key": "j", "command": "-devhubVim.motion" },
 
   // VS Code's go to definition on gd (Neovim's gd is "go to local declaration")
@@ -1086,17 +1221,17 @@ line or two in `wordCharacterClassifier.ts`, `wordHelper.ts` and
 
   // Space as a leader key (Space alone then no longer moves right)
   { "key": "space f", "command": "workbench.action.quickOpen",
-    "when": "textInputFocus && devhubVim.active && devhubVim.mode == 'normal'" },
+    "when": "devhubVim.active && devhubVim.mode == 'normal'" },
 
   // A sneak-like "s<char>" that composes: ds, also works
   { "key": "s", "command": "devhubVim.awaitChar",
     "args": { "then": { "command": "devhubVim.motion", "args": { "motion": "tillForward" } } },
-    "when": "textInputFocus && devhubVim.active && devhubVim.acceptsMotion" },
+    "when": "devhubVim.active && devhubVim.acceptsMotion" },
   { "key": "s", "command": "-devhubVim.action" },
 
   // "q" as an extra text object for quotes: diq, vaq
   { "key": "q", "command": "devhubVim.textObject", "args": { "object": "doubleQuote" },
-    "when": "textInputFocus && devhubVim.active && devhubVim.textObjectPending" },
+    "when": "devhubVim.active && devhubVim.textObjectPending" },
 
   // <C-w>n: next editor in the group instead of "split with a new file".
   // After CTRL-W the binding for devhubVim.mode == 'nav' runs once and the
@@ -1159,7 +1294,8 @@ Vim's own (run on the buffer, with ranges, counts and abbreviations):
 | `:js {code}` `:js ={expr}` `:[range]jsd[o] {body}` | see [JavaScript](#javascript-js-and-jsdo) |
 
 VS Code commands (`common/vimEx.ts` `BUILTIN_EX_SPECS`): `:w[rite]` (Save)
-`:wa[ll]` `:up[date]` `:q[uit][!]` `:qa[ll][!]` `:wq` `:x[it]` `:exi[t]`
+`:wa[ll]` `:up[date]` `:q[uit][!]` `:qa[ll][!]` `:wq` `:x[it]` `:exi[t]` (in a
+comment input: [Comment widgets](#comment-widgets))
 `:xa[ll]` `:sp[lit] [file]` `:vs[plit] [file]` `:new [file]` `:vne[w] [file]`
 `:e[dit][!] [file]` `:ene[w]` `:tabnew [file]` `:tabe[dit] [file]` (see
 [File names](#file-names)) `:tabn[ext]` `:tabp[revious]`
@@ -1591,7 +1727,7 @@ On another layout, rebind the symbol keys by scan code in `keybindings.json`
 ```jsonc
 { "key": "[Equal]", "command": "-devhubVim.motion" },
 { "key": "shift+[Digit6]", "command": "devhubVim.motion", "args": { "motion": "firstNonBlank" },
-  "when": "config.devhub.vim.enabled && textInputFocus && devhubVim.active && devhubVim.acceptsMotion" }
+  "when": "config.devhub.vim.enabled && devhubVim.active && devhubVim.acceptsMotion" }
 ```
 
 `keyboard.dispatch: keyCode` makes VS Code ignore scan codes; keep the default

@@ -3,56 +3,114 @@
    Placed by the component, which writes `right` and `bottom`: on a GUI
    Agent's composer, in a terminal's bottom right corner, anchored to either,
    or wherever the person dragged it. Over a surface that may be any colour,
-   so each button carries its own ground.
+   so the box carries its own ground: one box round the whole cluster — the
+   automatic actions' switch and every button — and the box is what moves.
 
-   One rule for its strength, and it is the only opacity anything in the box
-   has: at rest the whole box is a suggestion at 40%; pointed at, holding
-   focus, or being dragged, it is at full strength. On the box and not per
-   button, because reaching for one is a decision about the group — a stack in
-   which one button is bright and the others ghosts reads as the others
-   being disabled. */
+   A ghost at rest, solid when reached for. At rest the box is a faint wash of
+   the floating material with a hairline edge, and the whole of it is a
+   suggestion at 40%; pointed at, holding focus, or being dragged it
+   materialises — full strength, the floating material with its blur, and
+   elevation 2 (3 while it is carried). One rule for its strength, and it is
+   the only opacity anything in the box has: on the box and not per button,
+   because reaching for one is a decision about the group — a stack in which
+   one button is bright and the others ghosts reads as the others being
+   disabled.
+
+   Motion is the shared tokens' (`tokens.css`), with the playful end of them:
+   a line pops into being on the pop spring, scaled up from small, and lines
+   arriving together pop one after another; a button lifts a pixel under the
+   pointer and gives under the press, springing back; a line that leaves
+   shrinks away quickly and the stack closes up behind it. */
 .smart-buttons {
+  /* How the box materialises and fades back, in every state below. */
+  --smart-materialize:
+    opacity var(--motion-base) var(--ease-standard),
+    background-color var(--motion-base) var(--ease-standard),
+    box-shadow var(--motion-base) var(--ease-standard),
+    backdrop-filter var(--motion-base) var(--ease-standard);
+
   position: absolute;
   z-index: 2;
   display: flex;
   max-width: min(260px, calc(100% - var(--space-6)));
   flex-direction: column;
   align-items: end;
+  padding: 3px;
+  border-radius: var(--radius-card);
+  background: color-mix(in srgb, var(--material-float) 30%, transparent);
+  box-shadow: 0 0 0 1px color-mix(in srgb, var(--edge) 60%, transparent);
+  cursor: grab;
   gap: 2px;
   opacity: 0.4;
-  transition: opacity 120ms cubic-bezier(0.23, 1, 0.32, 1);
+  touch-action: none;
+  transition: var(--smart-materialize);
+}
+
+/* Reached for: made solid. */
+.smart-buttons:is(:hover, :focus-within, [data-dragging]) {
+  backdrop-filter: var(--material-blur);
+  background: var(--material-float);
+  box-shadow: var(--elevation-2);
+}
+
+/* Carried: lifted a level, and the pointer holds it. */
+.smart-buttons[data-dragging] {
+  box-shadow: var(--elevation-3);
+}
+
+.smart-buttons[data-dragging],
+.smart-buttons[data-dragging] * {
+  cursor: grabbing;
+}
+
+/* Snapped to the input box mid-drag: the edge says so before the drop. */
+.smart-buttons[data-dragging][data-anchored] {
+  box-shadow:
+    0 0 0 1px var(--accent),
+    0 2px 6px var(--shadow-mid),
+    0 10px 28px var(--shadow-deep);
+}
+
+/* Increase Contrast: no ghost — an opaque ground and a firm edge at rest. */
+@media (prefers-contrast: more) {
+  .smart-buttons {
+    background: var(--raised);
+    box-shadow: 0 0 0 1px var(--edge);
+  }
 }
 
 /* Position glides only just after a snap, dock or undock (set by the
    component for a moment), never on mount, page switch or resize. */
 .smart-buttons[data-settling]:not([data-dragging]) {
   transition:
-    opacity 120ms cubic-bezier(0.23, 1, 0.32, 1),
-    right 200ms cubic-bezier(0.2, 0.8, 0.2, 1),
-    bottom 200ms cubic-bezier(0.2, 0.8, 0.2, 1);
+    var(--smart-materialize),
+    right var(--motion-slow) var(--ease-spring),
+    bottom var(--motion-slow) var(--ease-spring);
 }
 
 /* Under the pointer the box follows it exactly. */
 .smart-buttons[data-dragging] {
-  transition: opacity 120ms cubic-bezier(0.23, 1, 0.32, 1);
+  transition: var(--smart-materialize);
 }
 
-/* Mid-drag, entering or leaving a snap zone glides for a moment (set by the
-   component on that change only); otherwise the box tracks the pointer. */
-.smart-buttons[data-dragging][data-snapping] {
-  transition:
-    opacity 120ms cubic-bezier(0.23, 1, 0.32, 1),
-    right 180ms cubic-bezier(0.2, 0.8, 0.2, 1),
-    bottom 180ms cubic-bezier(0.2, 0.8, 0.2, 1);
-}
+/* Mid-drag, going onto the composer's edge (`data-snapping="in"`) and
+   coming off it (`"out"`) are animated by the component on the box's
+   transform alone (`snapGlide.ts`): its place is never eased. */
 
-/* A line coming and going: fades and takes its height with it, so the stack
-   closes up rather than jumping. An exiting line stays mounted until done. */
+/* A line coming and going. It comes in on the pop spring: up from small,
+   overshooting a little and settling, while the stack makes room for it;
+   lines arriving together follow one another (`--smart-order`, set by the
+   component). It goes quickly, shrinking and fading as the stack closes up.
+   An exiting line stays mounted until done. */
 @keyframes smart-button-enter {
   from {
     max-height: 0;
     opacity: 0;
-    transform: translateY(6px);
+    transform: scale(var(--motion-scale-pop));
+  }
+
+  30% {
+    opacity: 1;
   }
 
   to {
@@ -73,30 +131,60 @@
     max-height: 0;
     margin-bottom: -2px;
     opacity: 0;
-    transform: translateY(6px);
+    transform: scale(0.8);
   }
+}
+
+@keyframes smart-button-fade {
+  from {
+    opacity: 0;
+  }
+}
+
+.smart-button-line {
+  transform-origin: 100% 100%;
 }
 
 .smart-button-line[data-entering] {
-  animation: smart-button-enter 200ms cubic-bezier(0.2, 0.8, 0.2, 1) both;
+  animation: smart-button-enter var(--motion-slower) var(--ease-pop) both;
+  animation-delay: calc(var(--smart-order, 0) * 50ms);
 }
 
 .smart-button-line[data-exiting] {
-  animation: smart-button-exit 200ms cubic-bezier(0.2, 0.8, 0.2, 1) both;
+  animation: smart-button-exit var(--motion-exit) var(--ease-exit) both;
   pointer-events: none;
 }
 
+/* Reduce Motion: the box and its lines fade, and nothing moves or grows. */
 @media (prefers-reduced-motion: reduce) {
   .smart-buttons,
   .smart-buttons[data-settling]:not([data-dragging]),
-  .smart-buttons[data-dragging],
-  .smart-buttons[data-dragging][data-snapping] {
-    transition: opacity 120ms linear;
+  .smart-buttons[data-dragging] {
+    /* It still materialises and fades back; only the glide goes. */
+    transition: var(--smart-materialize);
   }
 
-  .smart-button-line[data-entering],
+  .smart-button-line[data-entering] {
+    animation: smart-button-fade var(--motion-base) linear both;
+  }
+
   .smart-button-line[data-exiting] {
     animation: none;
+  }
+
+  .smart-button,
+  .smart-buttons-auto,
+  .smart-buttons-switch::after {
+    transition: none;
+  }
+
+  .smart-button:is(:hover, :active),
+  .smart-buttons-auto:is(:hover, :active) {
+    transform: none;
+  }
+
+  .smart-buttons-menu {
+    animation: smart-button-fade var(--motion-base) linear;
   }
 }
 
@@ -113,44 +201,14 @@
   align-items: stretch;
 }
 
+/* The automatic actions' switch, at the box's top end. */
 .smart-buttons-header {
   display: flex;
   align-items: center;
-  justify-content: space-between;
+  justify-content: end;
   gap: var(--space-1);
 }
 
-.smart-buttons[data-presentation="tui"] .smart-buttons-header {
-  justify-content: end;
-}
-
-.smart-buttons-handle {
-  display: flex;
-  align-items: center;
-  justify-content: center;
-  padding: 3px 4px;
-  border-radius: var(--radius-row);
-  color: var(--secondary);
-  cursor: grab;
-  touch-action: none;
-  user-select: none;
-}
-
-.smart-buttons-handle:focus-visible {
-  outline: 2px solid var(--accent);
-  outline-offset: -2px;
-}
-
-.smart-buttons[data-dragging] .smart-buttons-handle {
-  cursor: grabbing;
-}
-
-/* Snapped to the input box mid-drag: the handle says so before the drop. */
-.smart-buttons[data-dragging][data-anchored] .smart-buttons-handle {
-  color: var(--accent);
-}
-
-.smart-buttons-handle svg,
 .smart-buttons-auto svg {
   fill: currentcolor;
 }
@@ -162,41 +220,67 @@
   align-items: stretch;
 }
 
-.smart-button {
-  border: 1px solid var(--line-strong);
-  background: var(--chrome);
-  color: var(--primary);
-  font-size: 11px;
-  font-weight: 510;
-  line-height: 16px;
-}
-
+/* A button is a row of the box: a faint wash on the box's ground, its
+   corners following the box's. Under the pointer it lifts a pixel towards
+   the hand; pressed it gives, quickly, and springs back on release. The
+   pointer over it stays the arrow — it is a button first — and becomes the
+   closed hand once a press has turned into a drag. */
 .smart-button {
   overflow: hidden;
   min-width: 0;
   flex: 1 1 auto;
-  padding: 2px var(--space-2);
-  border-radius: var(--radius-row);
+  padding: 3px 10px;
+  border: 0;
+  border-radius: calc(var(--radius-card) - 3px);
+  background: color-mix(in srgb, var(--primary) 6%, transparent);
+  color: var(--primary);
+  font-size: 11px;
+  font-weight: 510;
+  line-height: 16px;
   text-align: left;
   text-overflow: ellipsis;
   white-space: nowrap;
+  transition:
+    background-color var(--motion-fast) var(--ease-standard),
+    box-shadow var(--motion-fast) var(--ease-standard),
+    transform var(--motion-base) var(--ease-spring);
 }
 
 .smart-button:hover,
 .smart-buttons-auto:hover {
-  background: var(--wash-strong);
+  background: color-mix(in srgb, var(--primary) 11%, transparent);
 }
 
-.smart-button:active,
+.smart-button:hover:not([data-waiting]) {
+  box-shadow: 0 1px 3px var(--shadow-soft);
+  transform: translateY(-1px);
+}
+
+.smart-button:active:not([data-waiting]),
 .smart-buttons-auto:active {
-  background: var(--selection);
+  background: color-mix(in srgb, var(--primary) 16%, transparent);
+  box-shadow: none;
+  transform: scale(0.94);
+  transition-duration: 80ms;
+}
+
+/* Carried, nothing in the box answers the pointer: it is all one thing. */
+.smart-buttons[data-dragging] :is(.smart-button, .smart-buttons-auto) {
+  box-shadow: none;
+  transform: none;
+}
+
+.smart-button:focus-visible,
+.smart-buttons-auto:focus-visible {
+  outline: 2px solid var(--focus-ring);
+  outline-offset: -2px;
 }
 
 /* Automatic: the line edged in the accent, so an Agent that will act on its
    own is never a surprise. One whose condition does not hold is drawn but
    cannot be pressed: it fires by itself when the condition arises. */
 .smart-button-line[data-automatic] .smart-button {
-  border-color: var(--accent);
+  box-shadow: inset 0 0 0 1px var(--accent);
 }
 
 .smart-button[data-waiting] {
@@ -205,7 +289,7 @@
 
 .smart-button[data-waiting]:hover,
 .smart-button[data-waiting]:active {
-  background: var(--chrome);
+  background: color-mix(in srgb, var(--primary) 6%, transparent);
 }
 
 /* With no button offered and nothing switched on, the box is only its
@@ -213,6 +297,17 @@
    pane is pointed at or the box holds focus. */
 .agent-pane:not(:hover) > .smart-buttons[data-quiet]:not(:focus-within) {
   visibility: hidden;
+}
+
+/* And it is not a box: an empty box with a bolt in its corner reads as
+   Smart Buttons that failed to appear. Just the bolt, bare, where the box
+   would stand — no ground, no edge, no lift, however it is reached for. */
+.smart-buttons[data-quiet],
+.smart-buttons[data-quiet]:is(:hover, :focus-within, [data-dragging]) {
+  padding: 0;
+  backdrop-filter: none;
+  background: transparent;
+  box-shadow: none;
 }
 
 .smart-buttons-automatic {
@@ -225,18 +320,21 @@
   align-items: center;
   gap: 2px;
   padding: 2px 5px;
-  border: 1px solid transparent;
-  border-radius: var(--radius-row);
+  border: 0;
+  border-radius: var(--radius-pill);
   background: transparent;
   color: var(--secondary);
   font-size: 11px;
   font-weight: 510;
   line-height: 16px;
+  transition:
+    background-color var(--motion-fast) var(--ease-standard),
+    transform var(--motion-base) var(--ease-spring);
 }
 
 .smart-buttons-auto[data-armed] {
-  border-color: var(--accent);
-  background: var(--chrome);
+  background: var(--material-float);
+  box-shadow: 0 0 0 1px var(--accent);
   color: var(--accent);
 }
 
@@ -249,15 +347,26 @@
   width: 260px;
   flex-direction: column;
   padding: var(--space-1);
-  border: 1px solid var(--line-strong);
-  border-radius: var(--radius-row);
-  background: var(--chrome);
-  box-shadow: 0 4px 16px rgb(0 0 0 / 25%);
+  border-radius: var(--radius-panel);
+  backdrop-filter: var(--material-blur);
+  background: var(--material-float);
+  box-shadow: var(--elevation-3);
+  transform-origin: 100% 100%;
+  animation: smart-buttons-menu-in var(--motion-base) var(--ease-enter);
+}
+
+@keyframes smart-buttons-menu-in {
+  from {
+    opacity: 0;
+    transform: translateY(calc(var(--motion-rise) / 2))
+      scale(var(--motion-scale-popover));
+  }
 }
 
 .smart-buttons[data-presentation="gui"] .smart-buttons-menu {
   right: auto;
   left: 0;
+  transform-origin: 0 100%;
 }
 
 .smart-buttons-menu-intro {
@@ -304,7 +413,7 @@
   margin-top: 2px;
   border-radius: 6px;
   background: var(--line-strong);
-  transition: background-color 120ms ease;
+  transition: background-color var(--motion-fast) var(--ease-standard);
 }
 
 .smart-buttons-switch::after {
@@ -316,7 +425,7 @@
   border-radius: 50%;
   background: var(--chrome);
   content: "";
-  transition: transform 120ms ease;
+  transition: transform var(--motion-base) var(--ease-spring);
 }
 
 .smart-buttons-menu-item[aria-checked="true"] .smart-buttons-switch {

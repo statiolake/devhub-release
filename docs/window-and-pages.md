@@ -326,7 +326,10 @@ has been regenerated. The colour arithmetic is VS Code's (`Color`,
 `executeTransform`), ported, and formats as `Color.toString()` does.
 
 So the shell's four anchors (the editor background, the side bar, the title bar
-made opaque, the foreground — what the window splash used to carry) and an Agent
+made opaque, the foreground — what the window splash used to carry), its accent
+(`textLink.foreground` made opaque over the editor background, with
+`button.foreground` drawn on it, or the editor background where that reads
+better — never the system `AccentColor`), and an Agent
 pane's colours with `[appearance] terminal_theme = "vscode"` — the default —
 come from the same theme, before any workbench exists, while every one is
 asleep, and from a cold start. A pane's terminal colours are those VS Code's
@@ -338,31 +341,64 @@ outright. A name no installed theme has, or a theme file that will not read, is
 said once (`color_theme_unavailable`) and VS Code's default for that half is
 worn instead.
 
-**Every workbench wears the same theme.** It is told, not asked: as it starts,
-the overlay's `devhubManagedSettings.contribution.ts` asks main
-(`vscode:devhubManagedSettingsRequest`) and is answered — and told again
-whenever the theme changes — with `workbench.colorTheme`,
-`workbench.preferredDarkColorTheme`, `workbench.preferredLightColorTheme` and
-`window.autoDetectColorScheme = true` (`workbenchManagedSettings.ts`). It holds
-them in VS Code's _memory_ configuration, the layer above the person's
-`settings.json` and a folder's `.vscode/settings.json` that nothing writes to
-disk. The person's files stay theirs, and still cannot make the editor disagree
-with the window around it; a theme chosen in an editor's own picker does not
-stick, because the theme is chosen in DevHub's Settings. The answer is one IPC
-round trip and the theme service reads its configured theme only once the
-extensions are registered, so a workbench comes up in DevHub's theme. (OS high
-contrast is still the workbench's own `window.autoDetectHighContrast`; DevHub
-does not follow it.)
+**Every workbench wears the same theme.** It is told, not asked:
+`workbench.colorTheme`, `workbench.preferredDarkColorTheme`,
+`workbench.preferredLightColorTheme` and `window.autoDetectColorScheme = true`
+(`workbenchManagedSettings.ts`), held in VS Code's _memory_ configuration, the
+layer above the person's `settings.json` and a folder's `.vscode/settings.json`
+that nothing writes to disk. The person's files stay theirs, and still cannot
+make the editor disagree with the window around it; a theme chosen in an
+editor's own picker does not stick, because the theme is chosen in DevHub's
+Settings. (OS high contrast is still the workbench's own
+`window.autoDetectHighContrast`; DevHub does not follow it.)
+
+**From the first frame** (`workbenchStartTheme.ts`). A workbench paints its
+window splash before any of its code runs, and its theme service is
+constructed while the workbench lays itself out — before any contribution and
+long before an answer to a question could arrive — and decides there whether
+the theme it cached last time (`colorThemeData`, token colours and all) is the
+one to show until the theme's file is read: only if it is the theme the
+settings name. When the values were only asked for by the overlay's
+contribution, the settings at that moment were the person's own (or VS Code's
+default), DevHub's cached theme was thrown away, and every reload, every wake
+from hibernation and every cold start painted VS Code's default dark or light
+and switched once the extensions were registered. So the theme is now handed
+over with the window configuration, which the renderer has before any of the
+workbench is loaded:
+
+- `devhubManagedSettings`: the same four settings. The overlay
+  (`devhubManagedSettings.contribution.ts`) registers the theme service as a
+  subclass that writes them into the memory configuration before upstream's
+  constructor reads them, so the cached theme is kept.
+- `devhubInitialColorTheme`: the theme's type and the colours its file sets —
+  upstream's `initialColorTheme`, which the web workbench's embedders use for
+  the same purpose — worn when nothing in that theme is cached (a profile that
+  never wore it, a workbench that slept through the change to it), until the
+  file is read.
+- The window splash. VS Code stores one for every window, saved by whichever
+  workbench saved last; `DevHubThemeMainService` stamps each save with the
+  theme it was saved in and hands a window one made from the theme being worn
+  (its colours, no layout) when the stored one is in another theme or was
+  never stamped. The workbench view's background is the splash's.
+
+`DevHubProtocolMainService` adds the first two to the configuration each time
+`CodeWindow` hands one to its renderer — every load, so a window reloaded
+(Developer: Reload Window, DevHub's own reload), woken or restored at a cold
+start starts in the theme worn at that load. After that the contribution asks
+once (`vscode:devhubManagedSettingsRequest`), which is how main learns to tell
+that workbench again whenever the theme changes. The shell's pages are served
+with the palette in their `<head>` (`shellPageProtocol.ts`), and the window and
+the Settings window are created with its ground as their background, so they
+need none of this.
 
 This replaced following the workbenches. The shell used to wear the window
-splash each workbench reported (`DevHubThemeMainService`, now upstream's
-`ThemeMainService` again), the panes read `--vscode-terminal-*` out of a
-workbench's page and kept the answer in `terminal-colors.json` for when none
-was awake, and a folder's own `workbench.colorTheme` could recolour the window
-whenever that workbench was in front. All of it is gone; nothing is cached,
-because the theme is read from its files in a few milliseconds at startup and
-again on every save of the settings (so a theme installed since is found by
-saving the setting that names it).
+splash each workbench reported (the first `DevHubThemeMainService`), the panes
+read `--vscode-terminal-*` out of a workbench's page and kept the answer in
+`terminal-colors.json` for when none was awake, and a folder's own
+`workbench.colorTheme` could recolour the window whenever that workbench was in
+front. All of it is gone; nothing is cached, because the theme is read from its
+files in a few milliseconds at startup and again on every save of the settings
+(so a theme installed since is found by saving the setting that names it).
 
 Three scopes survive underneath this, and they are about _subject_ rather than
 about routing: an Agent's own failure is drawn over that Agent's pane, a
@@ -459,6 +495,33 @@ could not have been armed for at all.) A landing on an Agent means nothing —
 an Agent is a terminal already — and one on a workbench that is starting,
 restarting or gone, behind a question, or while DevHub is not in front is
 simply not had: the move still happens.
+
+**Inside a workbench the keyboard is never left on nothing.** Main puts the
+keys in a workbench's contents; where they land in it is whatever element had
+the focus there last, and when that element is gone — a comment widget, a
+prompt line, a peek or an editor closed or hidden while it had the focus, the
+last editor of a group closed while DevHub had the keys elsewhere — they land
+on `<body>`, where no editor and no Vim key takes them. The overlay's
+`devhubFocus.contribution.ts` is the safety net for that, with fixed limits:
+it moves the focus to the active editor group only when the focus is on
+nothing (`<body>`, or an element no longer in the page), only while the
+workbench's document has the OS focus (a workbench DevHub has not given the
+keyboard is left alone), only with the editor area shown, and only at three
+moments — the document has just taken the OS focus (switching back to its
+Workspace, a DevHub sheet, picker or notice closing, DevHub coming back to the
+front, a workbench woken from hibernation); the focused element has just been
+removed or hidden (a blur onto nothing whose element is gone a moment later:
+a click on an empty, unfocusable part of the window also leaves the focus on
+`<body>`, and is left alone); or a DevHub Vim command has just finished (a
+key's or an ex command's VS Code steps, a `CTRL-W` command, a tab page
+command, the prompt line closing). It never takes the focus from an element
+that has it, so the side bar, the panel, the terminal, a webview, an input, a
+quick input, a menu or a dialog keep it, and it is not a rule about where a
+move should land (main's `Landing` above is): only the end of nowhere. Each
+check runs after the current task, so it sees the focus once what moved it
+is done with it. Notices never take the keys (`ToastsView.place`); the notice
+center does only when asked for (Show Notifications), and hands them back
+with `focusSurface` when it closes.
 
 **`]` and `[` step from the tab you are on.** Every tab stands on its own row
 of the tab order — the list `N`/`P` walk and a Workspace's close lands by,
