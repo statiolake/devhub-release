@@ -15,6 +15,7 @@
  */
 
 import { randomUUID } from "node:crypto";
+import { writeFile } from "node:fs/promises";
 import { homedir, tmpdir, userInfo } from "node:os";
 import { dirname, join, posix } from "node:path";
 import { fileURLToPath } from "node:url";
@@ -85,6 +86,9 @@ import {
 	type IssueAssignment,
 	type IssueFolderRequest,
 	type WorkspacePlaceWire,
+	type BranchListWire,
+	type PastSessionWire,
+	type ResumeElsewhereWire,
 	type ModalRequest,
 	type RepositoryStatusWire,
 	type ContextMenuRequestWire,
@@ -105,7 +109,9 @@ import {
 	type EditorAttachmentWire,
 	type NoticeRetiredWire,
 	type ReplayWire,
+	sidebarWorkspaces,
 } from "../../ipc/appShell.js";
+import { placeWorkspaceBelow } from "../../model/workspaceOrder.js";
 import { AppCoordinator, type Effect } from "../../model/coordinator.js";
 import {
 	CLOSE_BUDGET_MS,
@@ -117,6 +123,10 @@ import {
 } from "./cleanupDeadline.js";
 import { canonicalise, type ResolvedPath } from "../cli/canonical.js";
 import { resolvePathCandidates } from "../agent/conversation/pathLinks.js";
+import {
+	embedSignature,
+	readEmbedFile,
+} from "../agent/conversation/embedFiles.js";
 import {
 	installExtensions,
 	listExtensions,
@@ -198,7 +208,11 @@ import {
 	type OperationRefusal,
 	type RefusedOperation,
 } from "./agentFailure.js";
-import { AppModel, type NavigationSelection } from "../../model/appModel.js";
+import {
+	AppModel,
+	type AgentSnapshot,
+	type NavigationSelection,
+} from "../../model/appModel.js";
 import {
 	activeProfile,
 	DEFAULT_PROFILE,
@@ -391,11 +405,36 @@ import type {
 } from "../runtime/runtime.js";
 import { resolveAgentProfile } from "./agentProfileCommand.js";
 import {
+	carryClaudeSession,
+	claudeSessionPresent,
 	listPastSessions,
 	previewPastSession,
 	resumeArgs,
+	resumedSession,
 	withSession,
+	type ListingContext,
+	type RepositoryWorktrees,
 } from "../agent/conversation/resume.js";
+import { repositoryWorktrees, resumeFolder } from "./sessionWorktree.js";
+import {
+	rememberSessionName,
+	sessionNameOf,
+	type SessionNameKind,
+} from "../../model/sessionNames.js";
+import {
+	agentEntriesOf,
+	closedEntryDetail,
+	closedEntryLabel,
+	placeKey,
+	placeLabel,
+	rememberClosed,
+	restoreEntry,
+	resumableSession,
+	withoutEntry,
+	type ClosedAgentRecord,
+	type ClosedEntryRecord,
+	type ClosedPlaceRecord,
+} from "../../model/recentlyClosed.js";
 import {
 	readClaudeDefaults,
 	writeClaudeDefault,
@@ -431,6 +470,8 @@ import {
 } from "./projects.js";
 import {
 	ensureWorktree,
+	listBranchCandidates,
+	repositoryName,
 	switchRootBranch,
 	issueBranchPlan,
 	fetchBranchFrom,
@@ -475,8 +516,13 @@ import { type ScratchDay, ScratchFollower, scratchDay } from "./scratchDay.js";
 import { shellThemeIfInstalled } from "./shellTheme.js";
 import { RepositoryStatusWatcher } from "./repositoryStatus.js";
 import { writeClipboardImage } from "./clipboardImage.js";
+import {
+	saveSlideImages,
+	saveSlidesPdf,
+	type SlideExportHost,
+} from "./slideExport.js";
 import { popupContextMenu } from "./contextMenu.js";
-import { installMenu, refreshMenu } from "./menu.js";
+import { installMenu, refreshMenu, setMenuAcceleratorClaim } from "./menu.js";
 import {
 	devhubSkillPaths,
 	devhubSkillText,
@@ -495,6 +541,7 @@ import {
 	type TellWorkspace,
 } from "../cli/tell/service.js";
 import {
+	claimMenuAccelerator,
 	installKeyboard,
 	setArmingObserver,
 	runCommand,
@@ -528,6 +575,7 @@ import {
 	TERMINAL_MODE_NO_SSH,
 } from "./workbenchMode.js";
 import { EditorTerminalExits } from "./editorTerminalExits.js";
+import { listenForCloseRequests } from "./workbenchCloseRequests.js";
 import { WORKSPACE_TERMINAL_SURFACE_PREFIX } from "../../ipc/terminal.js";
 import { describeChordKey } from "../../model/chordKeys.js";
 import {
@@ -539,6 +587,13 @@ import {
 	type CommandId,
 	type CommandNeeds,
 } from "../../model/commands.js";
+import {
+	SEND_TO_AGENT_CHANNEL,
+	SendRefused,
+	SendToAgent,
+	type SendTargetAgent,
+} from "./sendToAgent.js";
+import type { ConversationIpc } from "./conversationIpc.js";
 import {
 	openSettingsWindow,
 	publishSettingsSnapshot,
@@ -604,6 +659,20 @@ function describeFailure(error: unknown): string {
  * take seconds; finite, because silence is not an outcome.
  */
 const EDITOR_OPEN_TIMEOUT_MS = 30_000;
+
+/**
+ * How long a close waits to be told which session an Agent's CLI is in, so it
+ * can be reopened (`model/recentlyClosed.ts`). Short: it is asked only so the
+ * close can be undone, and an Agent whose session was not told in time is
+ * still closed — it is only not resumable.
+ */
+const SESSION_AT_CLOSE_TIMEOUT_MS = 3_000;
+
+/**
+ * A closed Agent or Workspace that cannot come back, and why — said, and the
+ * entry dropped (`model/recentlyClosed.ts`).
+ */
+class ReopenRefused extends Error {}
 
 /**
  * The same promise, with "it never answered" as one of its answers.
@@ -710,6 +779,19 @@ function workbenchContentsOf(
 	}
 	return contents;
 }
+
+/**
+ * Where a Workspace a folder open makes goes in the Sidebar.
+ *
+ * `below-selection` is for the flows a person runs from DevHub itself to add
+ * a Workspace next to what they are in — the folder picker (`Cmd+Q F`, Add
+ * Workspace… in the palette and the menu), an SSH folder, New Project, Clone:
+ * directly under the Workspace the selection is in (`placeWorkspaceBelow`).
+ * `automatic` is everything else — `devhub <folder>` from a terminal, VS
+ * Code's own opens, Reopen Closed, an Issue's worktree — which is not said
+ * from a row and keeps the order's own rule (`orderWorkspaces`).
+ */
+type WorkspacePlacement = "automatic" | "below-selection";
 
 /**
  * How long `--metrics` waits for tmux to list its clients.
@@ -873,6 +955,66 @@ export class AppController {
 		TerminalLauncherStatus
 	>();
 	private agentWiring: AgentWiring | undefined;
+	/** The Agents page's conversations, once registered: where words for a composer go. */
+	private conversationIpc: ConversationIpc | undefined;
+	/** "Send to Agent…" from the editors. See `sendToAgent.ts`. */
+	private readonly sendToAgent = new SendToAgent({
+		workspaceOf: (sender) => this.sendTargetWorkspace(sender),
+		profiles: () => {
+			const config = this.config;
+			if (!config) return [];
+			return config.agentProfiles.map((profile) => ({
+				id: profile.id,
+				displayName: profile.display_name,
+				presentation: profilePresentation(profile, config.agents),
+			}));
+		},
+		choose: (rows) =>
+			shellWindow().picker.choose({ kind: "send-to-agent", rows }),
+		show: async (agentId) => {
+			await this.dispatchAwaiting(
+				intentFromWire({
+					type: "select_context",
+					context: { kind: "agent", agentId },
+					split: true,
+				}),
+			);
+			// The keyboard into the Agent's half, as a chord's move puts it.
+			this.placeKeyboardOnSurface();
+			this.bringToFront();
+		},
+		create: async (workspaceId, profileId) => {
+			const before = this.modelAgentIds();
+			await this.dispatchAwaiting({
+				type: "create_agent",
+				workspaceId,
+				profileId: agentProfileId(profileId),
+				// Beside the editor it was sent from: the split.
+				presentation: "beside",
+			});
+			this.placeKeyboardOnSurface();
+			this.bringToFront();
+			const created = this.coordinator.model
+				.workspace(workspaceId)
+				?.agents.map((agent) => agent.id)
+				.find((id) => !before.has(id));
+			if (created === undefined)
+				throw new SendRefused("DevHub did not start the Agent.");
+			return created;
+		},
+		agent: (agentId) => this.sendTargetAgent(agentId),
+		insertDraft: (agentId, text) => {
+			if (this.conversationIpc === undefined)
+				throw new SendRefused("DevHub's Agents are not running yet.");
+			this.conversationIpc.insert(agentId, text);
+		},
+		paste: async (agentId, text) => {
+			if (this.agentWiring === undefined)
+				throw new SendRefused("DevHub's Agents are not running yet.");
+			await this.agentWiring.pasteToTerminal(agentId, text);
+		},
+		sleep: (ms) => new Promise((resolve) => setTimeout(resolve, ms)),
+	});
 	/** Each GUI Agent's unsent draft, beside `state.json`. See `drafts.ts`. */
 	private readonly drafts: AgentDrafts;
 	/** What each Agent's automatic actions have already sent. See `runAutomaticActions`. */
@@ -1279,6 +1421,8 @@ export class AppController {
 				};
 			},
 			limitResumes: this.limitResumes,
+			listingContext: (runtime, root, kind) =>
+				this.listingContext(runtime, root, kind),
 			cacheKeeping: () => {
 				const { agents } = this.requireConfig();
 				return {
@@ -1301,9 +1445,17 @@ export class AppController {
 				ask: () => electron.systemPreferences.askForMediaAccess("microphone"),
 			},
 		});
-		registerConversationIpc({
+		this.conversationIpc = registerConversationIpc({
 			ipcMain: electron.ipcMain,
-			conversations: agentWiring.conversations,
+			// `/resume` gives an Agent with no name of its own the name the
+			// session it goes on with was given.
+			conversations: {
+				...agentWiring.conversations,
+				resume: async (agentId, session) => {
+					await agentWiring.conversations.resume(agentId, session);
+					await this.sessionResumedIn(agentId, session);
+				},
+			},
 			drafts: this.drafts,
 			agentsPage: () => shellWindow().agents.contents(),
 			// A continue of an Agent that is not idle is a question first
@@ -1314,6 +1466,9 @@ export class AppController {
 			// `/restart`: the question, when there is one, goes to the same
 			// sheet as the Sidebar's Restart Session and the chord's.
 			restart: (agentId) => this.requestRestartAgent(agentId),
+			// `/resume` on another worktree's session: there, in a new Agent.
+			resumeElsewhere: (agentId, session) =>
+				this.resumeAgentSessionElsewhere(agentId, session),
 			terminalSession: (agentId) => agentWiring.terminalSession(agentId),
 			resolvePaths: (agentId, cwd, paths) =>
 				resolvePathCandidates(
@@ -1321,6 +1476,10 @@ export class AppController {
 					cwd,
 					paths,
 				),
+			readEmbedFile: (agentId, path) =>
+				readEmbedFile(runtimeById(this.agentMachine(agentId)), path),
+			embedSignature: (agentId, path) =>
+				embedSignature(runtimeById(this.agentMachine(agentId)), path),
 			openFile: (agentId, path, selection) =>
 				this.openFromConversation(agentId, path, selection),
 			cliDefaults: async (agentId, model) => {
@@ -1700,7 +1859,7 @@ export class AppController {
 			this.publishError(errorWire(failure));
 		};
 		const chordHost: ChordHost = {
-			snapshot: () => this.snapshot(),
+			snapshot: () => this.chordSnapshot(),
 			selectContext: (context, presentation, focus, passing) => {
 				if (passing) {
 					const model = this.coordinator.model;
@@ -1854,6 +2013,13 @@ export class AppController {
 				this.placeKeyboardOnSurface();
 				this.closeWorkspaceOrWorktree(workspaceId);
 			},
+			reopenClosed: () => {
+				this.placeKeyboardOnSurface();
+				void this.reopenClosed().catch(report);
+			},
+			openRecentlyClosed: () => {
+				void this.openRecentlyClosed().catch(report);
+			},
 			reorderEntries: (order, workspaceId) => {
 				// The same intents the Sidebar's own drag raises, through the same
 				// door: a chord is another way to raise a command DevHub has.
@@ -1887,6 +2053,11 @@ export class AppController {
 		};
 		this.chordHost = chordHost;
 		installKeyboard(inputSource, report, chordHost);
+		// A chord's second stroke that reached the menu bar rather than a web
+		// contents is still the chord's. See `claimMenuAccelerator`.
+		setMenuAcceleratorClaim((accelerator) =>
+			claimMenuAccelerator(chordHost, accelerator),
+		);
 		setArmingObserver((armed) => {
 			this.send(CHANNELS.chordArmedChanged, armed);
 		});
@@ -2334,7 +2505,7 @@ export class AppController {
 	 * meets an empty modal layer.
 	 */
 	private async openCommandPalette(host: ChordHost): Promise<void> {
-		const snapshot = this.snapshot();
+		const snapshot = this.chordSnapshot();
 		if (!snapshot) return;
 		const spec = this.config?.keybindings ?? defaultKeybindings();
 		const { prefix, bindings } = resolveBindings(spec);
@@ -2909,6 +3080,773 @@ export class AppController {
 		this.state.session_machines = [...remembered];
 		await this.stateStore.saveState(this.state);
 	}
+
+	//#region sessions across worktrees, and the names they were given
+
+	/**
+	 * What a listing of `root`'s earlier sessions knows beyond the CLI's own
+	 * store: the repository's worktrees, so another branch's sessions are
+	 * listed with it, and the names people gave the Agents that ran them.
+	 * Best effort — a folder git cannot be asked about lists its own.
+	 */
+	private async listingContext(
+		runtime: Runtime,
+		root: string,
+		kind: AgentProfileKind,
+	): Promise<ListingContext> {
+		let repository: RepositoryWorktrees | undefined;
+		try {
+			repository = await repositoryWorktrees(
+				await this.gitCommand(runtime),
+				await runtime.realpath(root),
+			);
+		} catch {
+			// Not a swallow: no git on that machine is a folder of its own
+			// sessions, which is what the listing reads then.
+			repository = undefined;
+		}
+		const names =
+			kind === "claude" || kind === "codex"
+				? this.sessionNames(kind)
+				: new Map<string, string>();
+		return {
+			...(repository === undefined ? {} : { repository }),
+			nameOf: (session) => names.get(session),
+		};
+	}
+
+	/**
+	 * Every session of `kind`'s CLI a person-given name is known for: those
+	 * written down (`state.session_names`), and the sessions the named Agents
+	 * running now were started on, which win.
+	 */
+	private sessionNames(kind: SessionNameKind): Map<string, string> {
+		const names = new Map<string, string>();
+		for (const record of this.state.session_names.toReversed()) {
+			if (record.kind === kind) names.set(record.session, record.name);
+		}
+		for (const workspace of this.coordinator.model.workspaces) {
+			for (const agent of workspace.agents) {
+				if (!agent.named || agent.profile.kind !== kind) continue;
+				const session = resumedSession(kind, agent.profile.args);
+				if (session !== undefined) names.set(session, agent.displayName);
+			}
+		}
+		return names;
+	}
+
+	/** Write down that `session` was the named Agent `name`'s. Saved with the next save. */
+	private rememberSessionName(
+		kind: AgentProfileKind,
+		session: string,
+		name: string,
+	): void {
+		if (kind !== "claude" && kind !== "codex") return;
+		this.state.session_names = rememberSessionName(this.state.session_names, {
+			kind,
+			session,
+			name,
+			at: Date.now(),
+		});
+	}
+
+	/** The Agents the name sweep has seen, and the name it wrote down for each. */
+	private sweptAgents: Map<AgentId, string | undefined> | undefined;
+
+	/**
+	 * Keep `session_names` in step with the Agents, on every save.
+	 *
+	 * Two things, both about Agents the sweep has not seen as they are now:
+	 *
+	 * - **A named Agent** has its session written down under its name. A
+	 *   resumed one says its session in its own record (`resumedSession`); a
+	 *   GUI Agent's conversation knows it once its CLI has named one; a
+	 *   terminal Agent's is read from its processes, once per name. Its close
+	 *   writes it down again (`closedAgentOf`), which catches the rest.
+	 * - **An Agent started on a session that had a name** — from New Agent's
+	 *   earlier sessions, `/resume` in another worktree, `devhub` — is given
+	 *   that name back, as Reopen Closed gives it back. Only an Agent started
+	 *   since DevHub did: one that was already running when it started has
+	 *   been seen by whoever renamed it or reset its name (`persist` counts
+	 *   the Agents of the state file as seen before its first sweep).
+	 */
+	private sweepSessionNames(): void {
+		const agents = this.coordinator.model.workspaces.flatMap(
+			(workspace) => workspace.agents,
+		);
+		const swept = (this.sweptAgents ??= new Map());
+		for (const agent of agents) {
+			const kind = agent.profile.kind;
+			if (kind !== "claude" && kind !== "codex") continue;
+			const resumed = resumedSession(kind, agent.profile.args);
+			const seen = swept.has(agent.id);
+			if (!seen && !agent.named && resumed !== undefined) {
+				const name = sessionNameOf(this.state.session_names, kind, resumed);
+				if (name !== undefined) {
+					swept.set(agent.id, name);
+					const agentId = agent.id;
+					// After this save: a rename is an intent of its own.
+					queueMicrotask(() => {
+						void this.dispatchAwaiting({
+							type: "rename_agent",
+							agentId,
+							displayName: name,
+						}).catch((error: unknown) => {
+							console.warn(
+								`[devhub] Agent ${agentId}: its session's name could not be given back: ${failureText(error)}`,
+							);
+						});
+					});
+					continue;
+				}
+			}
+			const name = agent.named ? agent.displayName : undefined;
+			if (seen && swept.get(agent.id) === name) continue;
+			swept.set(agent.id, name);
+			if (name === undefined) continue;
+			if (resumed !== undefined) {
+				this.rememberSessionName(kind, resumed, name);
+				continue;
+			}
+			const agentId = agent.id;
+			void this.sessionAtClose(agentId).then((session) => {
+				if (session === undefined) {
+					// Not named yet by its CLI: asked again on a later save.
+					if (agent.presentation === "gui") swept.delete(agentId);
+					return;
+				}
+				const now = this.coordinator.model.agent(agentId);
+				if (now?.named !== true) return;
+				const before = this.state.session_names;
+				this.rememberSessionName(kind, session, now.displayName);
+				if (this.state.session_names !== before) {
+					void this.saveState().catch(() => undefined);
+				}
+			});
+		}
+		for (const agentId of [...swept.keys()]) {
+			if (!agents.some((agent) => agent.id === agentId)) swept.delete(agentId);
+		}
+	}
+
+	/**
+	 * After `/resume` in a GUI Agent: an Agent with no name of its own takes
+	 * the name the session was given.
+	 */
+	private async sessionResumedIn(
+		agentId: AgentId,
+		session: string,
+	): Promise<void> {
+		const agent = this.coordinator.model.agent(agentId);
+		const kind = agent?.profile.kind;
+		if (agent === undefined || agent.named) return;
+		if (kind !== "claude" && kind !== "codex") return;
+		const name = sessionNameOf(this.state.session_names, kind, session);
+		if (name === undefined) return;
+		await this.dispatchAwaiting({
+			type: "rename_agent",
+			agentId,
+			displayName: name,
+		});
+	}
+
+	/**
+	 * Go on with a session of another worktree of the repository at `place`,
+	 * in that worktree: see `sessionWorktree.ts`. The Workspace is opened (or
+	 * focused) under the selection's, the session carried where its CLI will
+	 * look for it, and an Agent of the profile started there on it.
+	 */
+	private async resumeSessionElsewhere(
+		request: ResumeElsewhereWire,
+	): Promise<AppOutcomeWire> {
+		if (!/^[A-Za-z0-9][A-Za-z0-9._-]{0,127}$/u.test(request.session)) {
+			throw workspaceFailure(`${request.session} is not a session id.`);
+		}
+		const location = workspaceLocation(request.place);
+		const runtime = runtimeFor(location);
+		const root = await resumeFolder(
+			await this.gitCommand(runtime),
+			request.place.path,
+			request.worktree,
+		);
+		const target: WorkspacePlaceWire = { ...request.place, path: root };
+		const { profile } = await this.sessionsProfile(target, request.profileId);
+		if (profile.kind === "claude" && request.cwd !== undefined) {
+			await carryClaudeSession(
+				runtime,
+				profile,
+				request.cwd,
+				root,
+				request.session,
+			);
+		}
+		const opening = requestedLocation(target);
+		await this.openFolder(opening, undefined, "below-selection");
+		const settled = await this.dispatchAwaiting({
+			type: "create_agent",
+			workspaceId: this.openedWorkspaceId(opening),
+			profileId: agentProfileId(request.profileId),
+			presentation: request.split === true ? "beside" : "full",
+			...(request.presentation === undefined
+				? {}
+				: { agentPresentation: agentPresentation(request.presentation) }),
+			resume: sessionId(request.session),
+		});
+		await this.syncEditorView();
+		return outcomeWire(
+			settled,
+			this.coordinator.readiness,
+			this.repositoryOf,
+			this.homeOf,
+		);
+	}
+
+	/** `/resume` in a GUI Agent, on a session of another worktree. */
+	private async resumeAgentSessionElsewhere(
+		agentId: AgentId,
+		session: PastSessionWire,
+	): Promise<void> {
+		const agent = this.coordinator.model.agent(agentId);
+		const workspace = this.coordinator.model.workspaceForAgent(agentId);
+		if (agent === undefined || workspace === undefined || !session.worktree) {
+			throw new Error(`there is no running Agent ${agentId}`);
+		}
+		await this.resumeSessionElsewhere({
+			place: workspacePlaceOf(workspace),
+			profileId: agent.profile.id,
+			session: session.id,
+			worktree: session.worktree,
+			...(session.cwd === undefined ? {} : { cwd: session.cwd }),
+			presentation: agent.presentation,
+		});
+	}
+
+	/**
+	 * The branches of the repository the selection's Workspace is in, for the
+	 * workspace picker: nothing for Scratch, a folder git does not know, or a
+	 * git that cannot be asked.
+	 */
+	private async selectionBranches(): Promise<BranchListWire | undefined> {
+		const model = this.coordinator.model;
+		const anchor = this.placementAnchor();
+		const workspace =
+			anchor === undefined ? undefined : model.workspace(anchor);
+		if (workspace === undefined) return undefined;
+		const place = workspacePlaceOf(workspace);
+		try {
+			const runtime = runtimeFor(workspaceLocation(place));
+			const command = await this.gitCommand(runtime);
+			const branches = await listBranchCandidates(command, place.path);
+			const repository = await repositoryWorktrees(command, place.path);
+			const open = new Set(
+				model.workspaces.map((each) => locationKey(each.location)),
+			);
+			// A Workspace's root is its real path; git lists the path it was given.
+			const real = new Map(
+				await Promise.all(
+					branches.flatMap((branch) =>
+						branch.worktree === undefined
+							? []
+							: [
+									runtime
+										.realpath(branch.worktree)
+										.catch(() => branch.worktree!)
+										.then((path) => [branch.worktree!, path] as const),
+								],
+					),
+				),
+			);
+			const keyOf = (path: string) =>
+				locationKey(
+					workspaceLocation({ ...place, path: real.get(path) ?? path }),
+				);
+			return {
+				place,
+				repository: repositoryName(
+					repository?.worktrees[0]?.path ?? place.path,
+				),
+				branches: branches.map((branch) => ({
+					name: branch.name,
+					...(branch.remote === undefined ? {} : { remote: branch.remote }),
+					committedAt: branch.committedAt * 1000,
+					...(branch.worktree === undefined
+						? {}
+						: { worktree: branch.worktree }),
+					open:
+						branch.worktree !== undefined && open.has(keyOf(branch.worktree)),
+				})),
+			};
+		} catch (error: unknown) {
+			console.warn(
+				`[devhub] the branches of ${place.path} could not be listed: ${failureText(error)}`,
+			);
+			return undefined;
+		}
+	}
+
+	/**
+	 * A branch row of the workspace picker: its worktree opened (or focused),
+	 * or made for it first — `ensureWorktree` with the branch as the work —
+	 * and placed under the selection's Workspace like every opening from here.
+	 */
+	private async openBranchWorkspace(
+		place: WorkspacePlaceWire,
+		branch: string,
+		withAgent: AgentLaunchWire | undefined,
+	): Promise<AppOutcomeWire> {
+		const location = workspaceLocation(place);
+		const path = await ensureWorktree(
+			await this.gitCommand(runtimeFor(location)),
+			place.path,
+			{ kind: "branch" },
+			branch,
+		);
+		return this.openFolder(
+			requestedLocation({ ...place, path }),
+			withAgent,
+			"below-selection",
+		);
+	}
+
+	//#endregion
+
+	//#region recently closed
+
+	/**
+	 * Reopens run one at a time, in the order asked: two quick presses bring
+	 * back the newest and then the one before it, rather than racing each
+	 * other for the same entry.
+	 */
+	private reopening: Promise<void> = Promise.resolve();
+
+	/** The page's snapshot with what main alone knows that chords read. */
+	private chordSnapshot(): AppSnapshotWire {
+		return {
+			...this.snapshot(),
+			recentlyClosed: this.state.recently_closed.length,
+		};
+	}
+
+	/** Where a Workspace is, as a closed entry remembers it. */
+	private closedPlaceOf(workspace: Workspace): ClosedPlaceRecord {
+		const location = workspace.location;
+		const editor =
+			workspace.editor.kind === "devContainer"
+				? { dev_container: workspace.editor.configPath as string }
+				: {};
+		return location.kind === "local"
+			? { kind: "local", path: location.path, ...editor }
+			: {
+					kind: "ssh",
+					host: location.host,
+					path: location.path,
+					...editor,
+				};
+	}
+
+	/**
+	 * The session an Agent's CLI is in, asked while it is still running: a
+	 * GUI Agent's conversation knows it, a terminal Agent's is read from its
+	 * processes. Best effort and bounded — a close is never held up for long
+	 * by a question asked only so it can be undone — and nothing when it
+	 * cannot be told, which reopening then says.
+	 */
+	private async sessionAtClose(agentId: AgentId): Promise<string | undefined> {
+		const wiring = this.agentWiring;
+		const agent = this.coordinator.model.agent(agentId);
+		if (wiring === undefined || agent === undefined) return undefined;
+		if (agent.profile.kind !== "claude" && agent.profile.kind !== "codex") {
+			return undefined;
+		}
+		try {
+			const session = await withDeadline(
+				agent.presentation === "gui"
+					? wiring.conversations.session(agentId)
+					: wiring.terminalSession(agentId),
+				SESSION_AT_CLOSE_TIMEOUT_MS,
+				"the session could not be told in time",
+			);
+			return session === undefined ? undefined : sessionId(session);
+		} catch (error: unknown) {
+			console.warn(
+				`[devhub] closing Agent ${agentId}: its session could not be told, so it cannot be reopened: ${failureText(error)}`,
+			);
+			return undefined;
+		}
+	}
+
+	private async closedAgentOf(agentId: AgentId): Promise<ClosedAgentRecord> {
+		const agent = this.coordinator.model.agent(agentId);
+		if (agent === undefined) throw new Error(`no Agent ${agentId} is open`);
+		const session = await this.sessionAtClose(agentId);
+		// A named Agent's session keeps its name for the resume lists.
+		if (agent.named && session !== undefined) {
+			this.rememberSessionName(agent.profile.kind, session, agent.displayName);
+		}
+		return {
+			profile_id: agent.profile.id,
+			profile_kind: agent.profile.kind,
+			display_name: agent.displayName,
+			...(agent.named ? { named: true } : {}),
+			presentation: agent.presentation,
+			...(session === undefined ? {} : { session }),
+		};
+	}
+
+	/** What reopening this Agent needs, or nothing when it is not open. */
+	private async closedAgentEntry(
+		agentId: AgentId,
+	): Promise<ClosedEntryRecord | undefined> {
+		const workspace = this.coordinator.model.workspaceForAgent(agentId);
+		if (workspace === undefined) return undefined;
+		return {
+			kind: "agent",
+			closed_at: Date.now(),
+			place: this.closedPlaceOf(workspace),
+			agent: await this.closedAgentOf(agentId),
+		};
+	}
+
+	/** What reopening this Workspace needs, its running Agents included. */
+	private async closedWorkspaceEntry(
+		workspaceId: WorkspaceId,
+	): Promise<ClosedEntryRecord | undefined> {
+		const workspace = this.coordinator.model.workspace(workspaceId);
+		if (
+			workspace === undefined ||
+			workspaceId === this.coordinator.model.scratchWorkspaceId
+		) {
+			return undefined;
+		}
+		return {
+			kind: "workspace",
+			closed_at: Date.now(),
+			place: this.closedPlaceOf(workspace),
+			agents: await Promise.all(
+				workspace.agents.map((agent) => this.closedAgentOf(agent.id)),
+			),
+		};
+	}
+
+	/**
+	 * Put one more closed thing on the stack. Not saved here: every close
+	 * ends in a persist, which writes `this.state` — this list with it.
+	 */
+	private rememberClosedEntry(entry: ClosedEntryRecord): void {
+		this.state.recently_closed = rememberClosed(
+			this.state.recently_closed,
+			entry,
+		);
+	}
+
+	private setRecentlyClosed(stack: ClosedEntryRecord[]): void {
+		this.state.recently_closed = stack;
+		void this.saveState().catch((error: unknown) => {
+			this.publishError(
+				withDetail(
+					errorWireAt("persistence_degraded"),
+					this.persistenceReason(error),
+				),
+			);
+		});
+	}
+
+	/** `Cmd+Q Shift+T`: the newest entry; pressed again, the one before it. */
+	reopenClosed(): Promise<void> {
+		return this.queueReopen(() => this.state.recently_closed[0]);
+	}
+
+	/** `Recently Closed…`: the stack as a list, and the chosen one reopened. */
+	private async openRecentlyClosed(): Promise<void> {
+		const entries = [...this.state.recently_closed];
+		const now = Date.now();
+		const chosen = await shellWindow().picker.choose({
+			kind: "recently-closed",
+			rows: entries.map((entry) => ({
+				title: closedEntryLabel(entry),
+				detail: closedEntryDetail(entry, now),
+			})),
+		});
+		const entry = entries[chosen];
+		if (entry === undefined) return;
+		// By identity: the stack may have moved while the sheet was up.
+		await this.queueReopen(() =>
+			this.state.recently_closed.includes(entry) ? entry : undefined,
+		);
+	}
+
+	private queueReopen(
+		which: () => ClosedEntryRecord | undefined,
+	): Promise<void> {
+		const run = this.reopening.then(async () => {
+			const entry = which();
+			if (entry !== undefined) await this.reopenEntry(entry);
+		});
+		this.reopening = run.catch(() => undefined);
+		return run;
+	}
+
+	/**
+	 * Take one entry off the stack and bring it back.
+	 *
+	 * The rules are `model/recentlyClosed.ts`'s. What cannot come back
+	 * (`ReopenRefused`) is said and the entry dropped, so the next press goes
+	 * further back. A failure before anything was opened — the machine did
+	 * not answer — puts the entry back where it was, so pressing again tries
+	 * again. Once DevHub has started bringing it back, a failure is said and
+	 * the entry is gone: what it could bring back is back.
+	 */
+	private async reopenEntry(entry: ClosedEntryRecord): Promise<void> {
+		const index = this.state.recently_closed.indexOf(entry);
+		if (index < 0) return;
+		this.setRecentlyClosed(withoutEntry(this.state.recently_closed, index));
+		const progress = { opened: false };
+		try {
+			const notes =
+				entry.kind === "workspace"
+					? await this.reopenWorkspace(entry, progress)
+					: await this.reopenAgent(entry, progress);
+			if (notes.length > 0) {
+				this.publishError(
+					withDetail(
+						errorWireAt("closed_not_reopened"),
+						`${closedEntryLabel(entry)} is back, but not all of it: ${notes.join(" ")}`,
+					),
+				);
+			}
+		} catch (error: unknown) {
+			const label = closedEntryLabel(entry);
+			if (error instanceof ReopenRefused) {
+				this.publishError(
+					withDetail(
+						errorWireAt("closed_not_reopened"),
+						`${label} cannot be reopened: ${error.message} It has been taken off Recently Closed.`,
+					),
+				);
+				return;
+			}
+			if (!progress.opened) {
+				this.setRecentlyClosed(
+					restoreEntry(this.state.recently_closed, index, entry),
+				);
+			}
+			this.publishError(
+				withDetail(
+					errorWireAt("closed_not_reopened"),
+					`${label} could not be reopened: ${failureText(error)}${
+						progress.opened
+							? ""
+							: " It is still in Recently Closed; Cmd+Q Shift+T tries it again."
+					}`,
+				),
+			);
+		}
+	}
+
+	/** The open Workspace on this place, if there is one. */
+	private openWorkspaceAt(place: ClosedPlaceRecord): Workspace | undefined {
+		const key = placeKey(place);
+		return this.coordinator.model.workspaces.find(
+			(workspace) => locationKey(workspace.location) === key,
+		);
+	}
+
+	/**
+	 * Open the place again, the way it was open: its folder on its machine,
+	 * its editor in the dev container it was attached to. A folder that is no
+	 * longer there is refused; a machine that does not answer is a failure
+	 * that may pass.
+	 */
+	private async openClosedPlace(
+		place: ClosedPlaceRecord,
+		progress: { opened: boolean },
+	): Promise<{ readonly workspaceId: WorkspaceId; readonly notes: string[] }> {
+		const requested: WorkspacePlaceWire =
+			place.kind === "local"
+				? { kind: "local", path: place.path }
+				: { kind: "ssh", host: place.host, path: place.path };
+		let location: WorkspaceLocation;
+		try {
+			location = workspaceLocation(requested);
+		} catch {
+			throw new ReopenRefused("DevHub no longer reads where it was.");
+		}
+		const kind = await runtimeFor(location).stat(location.path);
+		if (kind !== "directory") {
+			throw new ReopenRefused(
+				`${placeLabel(requested)} is no longer a folder${
+					kind === "absent" ? " there: it has been deleted or moved." : "."
+				}`,
+			);
+		}
+		const opening = requestedLocation(requested);
+		progress.opened = true;
+		await this.openFolder(opening);
+		const workspaceId = this.openedWorkspaceId(opening);
+		const notes: string[] = [];
+		if (place.dev_container !== undefined && !isTerminalMode()) {
+			try {
+				await this.attachEditor(workspaceId, {
+					kind: "devContainer",
+					configPath: devContainerConfigPath(place.dev_container),
+				});
+			} catch (error: unknown) {
+				notes.push(
+					`Its editor could not be opened in its dev container again (${failureText(error)}); it is open on its own machine.`,
+				);
+			}
+		}
+		return { workspaceId, notes };
+	}
+
+	/**
+	 * A Workspace: focused if it is open already — its Agents then put back
+	 * on the stack, to be brought back one press at a time — and otherwise
+	 * opened again with every Agent that can be resumed.
+	 */
+	private async reopenWorkspace(
+		entry: Extract<ClosedEntryRecord, { kind: "workspace" }>,
+		progress: { opened: boolean },
+	): Promise<string[]> {
+		const open = this.openWorkspaceAt(entry.place);
+		if (open !== undefined) {
+			progress.opened = true;
+			await this.dispatchAwaiting({
+				type: "select_context",
+				context: { kind: "workspace", workspaceId: open.id },
+				presentation: "full",
+			});
+			await this.syncEditorView();
+			let stack = this.state.recently_closed;
+			for (const agent of agentEntriesOf(entry).reverse()) {
+				stack = rememberClosed(stack, agent);
+			}
+			this.setRecentlyClosed(stack);
+			return [];
+		}
+		const { workspaceId, notes } = await this.openClosedPlace(
+			entry.place,
+			progress,
+		);
+		let first: AgentId | undefined;
+		for (const agent of entry.agents) {
+			try {
+				const created = await this.resumeClosedAgent(
+					workspaceId,
+					entry.place,
+					agent,
+				);
+				first ??= created;
+			} catch (error: unknown) {
+				notes.push(
+					error instanceof ReopenRefused
+						? error.message
+						: `“${agent.display_name}” could not be started again: ${failureText(error)}`,
+				);
+			}
+		}
+		if (first !== undefined) {
+			await this.dispatchAwaiting({
+				type: "select_context",
+				context: { kind: "agent", agentId: first },
+				presentation: "full",
+			});
+			await this.syncEditorView();
+		}
+		return notes;
+	}
+
+	/** An Agent: in its Workspace, opened again first if it was closed too. */
+	private async reopenAgent(
+		entry: Extract<ClosedEntryRecord, { kind: "agent" }>,
+		progress: { opened: boolean },
+	): Promise<string[]> {
+		// Asked before anything is opened: an Agent that cannot come back
+		// does not reopen its folder on the way to saying so.
+		const resumable = resumableSession(entry.agent);
+		if (resumable.kind === "none") throw new ReopenRefused(resumable.why);
+		const open = this.openWorkspaceAt(entry.place);
+		const { workspaceId, notes } =
+			open === undefined
+				? await this.openClosedPlace(entry.place, progress)
+				: { workspaceId: open.id, notes: [] };
+		progress.opened = true;
+		await this.resumeClosedAgent(workspaceId, entry.place, entry.agent);
+		return notes;
+	}
+
+	/**
+	 * Start a closed Agent again in `workspaceId`, resuming its session, with
+	 * the name a person gave it. Refused — never started afresh — when it has
+	 * no session, its profile is gone, or Claude no longer keeps the session.
+	 */
+	private async resumeClosedAgent(
+		workspaceId: WorkspaceId,
+		place: ClosedPlaceRecord,
+		agent: ClosedAgentRecord,
+	): Promise<AgentId> {
+		const resumable = resumableSession(agent);
+		if (resumable.kind === "none") throw new ReopenRefused(resumable.why);
+		if (
+			!(this.config?.agentProfiles ?? []).some(
+				(profile) => profile.id === agent.profile_id,
+			)
+		) {
+			throw new ReopenRefused(
+				`“${agent.display_name}” was started from the profile “${agent.profile_id}”, which is no longer in DevHub's settings.`,
+			);
+		}
+		const requested: WorkspacePlaceWire =
+			place.kind === "local"
+				? { kind: "local", path: place.path }
+				: { kind: "ssh", host: place.host, path: place.path };
+		if (agent.profile_kind === "claude") {
+			const { runtime, profile } = await this.sessionsProfile(
+				requested,
+				agent.profile_id,
+			);
+			const workspace = this.coordinator.model.workspace(workspaceId);
+			if (
+				workspace !== undefined &&
+				!(await claudeSessionPresent(
+					runtime,
+					profile,
+					workspace.root,
+					resumable.session,
+				))
+			) {
+				throw new ReopenRefused(
+					`Claude no longer keeps the session “${agent.display_name}” was in (${resumable.session}) for ${placeLabel(requested)}.`,
+				);
+			}
+		}
+		const before = this.modelAgentIds();
+		await this.dispatchAwaiting({
+			type: "create_agent",
+			workspaceId,
+			profileId: agentProfileId(agent.profile_id),
+			presentation: "full",
+			agentPresentation: agent.presentation,
+			resume: resumable.session,
+		});
+		const created = this.coordinator.model.workspaces
+			.flatMap((workspace) => workspace.agents)
+			.find((each) => !before.has(each.id));
+		if (created === undefined) {
+			throw new Error("DevHub did not start the Agent.");
+		}
+		if (agent.named === true) {
+			await this.dispatchAwaiting({
+				type: "rename_agent",
+				agentId: created.id,
+				displayName: agent.display_name,
+			});
+		}
+		await this.syncEditorView();
+		return created.id;
+	}
+
+	//#endregion
 
 	/** The machine one Agent runs on: its Workspace's. */
 	private machineOfAgent(
@@ -4167,6 +5105,7 @@ export class AppController {
 					effect.agentId,
 					effect.kind,
 					effect.kind === "stop_agent" && effect.moveTerminal === true,
+					effect.kind === "stop_agent" && effect.replaced !== true,
 				);
 				return;
 			case "restart_agent":
@@ -4206,7 +5145,17 @@ export class AppController {
 
 	private async persist(token: OperationToken): Promise<void> {
 		try {
+			// The Agents DevHub started with were seen before anybody could
+			// start one on a named session: they are not given a name back.
+			this.sweptAgents ??= new Map(
+				this.state.workspaces.flatMap((workspace) =>
+					workspace.agents.map(
+						(agent) => [parseAgentId(agent.agent_id), undefined] as const,
+					),
+				),
+			);
 			this.state = applySnapshot(this.state, this.coordinator.snapshot());
+			this.sweepSessionNames();
 			await this.saveState();
 		} catch (error) {
 			// A save that did not happen is reported as degraded, so the model can
@@ -4756,6 +5705,8 @@ export class AppController {
 		agentId: ReturnType<typeof parseAgentId>,
 		kind: "stop_agent" | "terminate_agent",
 		moveTerminal: boolean,
+		/** A person closing it, to be reopened (`model/recentlyClosed.ts`). */
+		closing: boolean,
 	): Promise<void> {
 		const adapter = agents();
 		if (!adapter) {
@@ -4767,6 +5718,9 @@ export class AppController {
 			});
 			return;
 		}
+		// What reopening it needs, read while its CLI is still there to say
+		// which session it is in.
+		const closed = closing ? await this.closedAgentEntry(agentId) : undefined;
 		if (moveTerminal) {
 			try {
 				await this.moveAgentTerminalToEditor(agentId);
@@ -4789,6 +5743,10 @@ export class AppController {
 			kind === "stop_agent"
 				? await adapter.stop(agentId)
 				: await adapter.terminate(agentId);
+		// Before the completion, whose persist writes it down with the rest.
+		if (closed !== undefined && result.kind === "stopped") {
+			this.rememberClosedEntry(closed);
+		}
 		this.accept(
 			kind === "stop_agent"
 				? { type: "agent_stop_completed", token, agentId, result }
@@ -4996,6 +5954,7 @@ export class AppController {
 		// Where the editor was, read before anything is closed: closing the
 		// Workspace is its editor leaving any container it was in.
 		const closing = this.coordinator.model.workspace(workspaceId);
+		let reopenable: ClosedEntryRecord | undefined;
 		try {
 			let vetoed: CloseDiagnosticWire | undefined;
 			try {
@@ -5023,6 +5982,13 @@ export class AppController {
 				this.failClose(token, workspaceId, step, vetoed);
 				return;
 			}
+			// What reopening it needs, its Agents' sessions included, read
+			// while they are still running. A worktree this close deletes has
+			// no folder to come back to, so it is not remembered.
+			reopenable =
+				worktree === "keep"
+					? await this.closedWorkspaceEntry(workspaceId)
+					: undefined;
 
 			step = "agents";
 			const agentAdapter = agents();
@@ -5097,6 +6063,8 @@ export class AppController {
 				),
 			);
 		}
+		// Before the completion, whose persist writes it down with the rest.
+		if (reopenable !== undefined) this.rememberClosedEntry(reopenable);
 		this.accept({
 			type: "workspace_close_completed",
 			token,
@@ -6244,6 +7212,7 @@ export class AppController {
 	private async openFolder(
 		location: RequestedWorkspaceLocation,
 		withAgent?: AgentLaunchWire,
+		placement: WorkspacePlacement = "automatic",
 	): Promise<AppOutcomeWire> {
 		// Opening a folder is going there, keyboard and all: the selection it
 		// makes is where the keys land, the Sidebar it may have been asked
@@ -6253,10 +7222,21 @@ export class AppController {
 			throw workspaceFailure(TERMINAL_MODE_NO_SSH);
 		}
 		this.keyboardInSidebar = false;
+		const anchor =
+			placement === "below-selection" ? this.placementAnchor() : undefined;
+		const openBefore = new Set(
+			this.coordinator.model.workspaces.map((workspace) => workspace.id),
+		);
 		const opened = await this.dispatchAwaiting({
 			type: "open_folder",
 			location,
 		});
+		if (anchor !== undefined) {
+			const workspaceId = this.openedWorkspaceId(location);
+			// Only a row this open made. A folder that was open already is
+			// selected where it stands: it was put there by somebody.
+			if (!openBefore.has(workspaceId)) this.placeBelow(workspaceId, anchor);
+		}
 		if (withAgent === undefined) {
 			await this.syncEditorView();
 			return outcomeWire(
@@ -6284,6 +7264,42 @@ export class AppController {
 			this.repositoryOf,
 			this.homeOf,
 		);
+	}
+
+	/**
+	 * The Workspace a new row opened from the Sidebar's own flows goes under:
+	 * the one the selection is in, its row or one of its Agents.
+	 *
+	 * Nothing for Scratch. It is not one of the ordered rows — it is pinned
+	 * above them — and being in it is being in no Workspace in particular, so
+	 * a folder opened from there lands where it always has.
+	 */
+	private placementAnchor(): WorkspaceId | undefined {
+		const model = this.coordinator.model;
+		const context = model.selection.context;
+		const workspace =
+			context.kind === "workspace"
+				? model.workspace(context.workspaceId)
+				: model.workspaceForAgent(context.agentId);
+		if (workspace === undefined || workspace.id === model.scratchWorkspaceId) {
+			return undefined;
+		}
+		return workspace.id;
+	}
+
+	/**
+	 * Put a row just opened directly under `anchor`, as a drop there would
+	 * (`placeWorkspaceBelow`), and write the order down the way a drop does.
+	 */
+	private placeBelow(workspaceId: WorkspaceId, anchor: WorkspaceId): void {
+		const order = placeWorkspaceBelow(
+			sidebarWorkspaces(this.snapshot()).rows,
+			(row) => row.groupKey,
+			workspaceId,
+			anchor,
+		);
+		if (order === undefined) return;
+		this.dispatchOwn(intentFromWire({ type: "reorder_workspaces", order }));
 	}
 
 	/**
@@ -8479,9 +9495,51 @@ export class AppController {
 		});
 	}
 
+	/** The Workspace whose workbench `sender` is, as "Send to Agent…" lists it. */
+	private sendTargetWorkspace(sender: unknown) {
+		const window = shellWindow();
+		const view = window.getViewByContents(sender as Electron.WebContents);
+		const key = view === undefined ? undefined : window.editorKeyOf(view);
+		if (key === undefined) return undefined;
+		const workspace = this.coordinator.model
+			.snapshot()
+			.workspaces.find((candidate) => candidate.key === key);
+		if (workspace === undefined) return undefined;
+		return {
+			id: workspace.id,
+			root: workspace.root,
+			agents: workspace.agents.map(sendTargetAgentOf),
+			lastAgentId: workspace.lastAgentId,
+			canCreateAgent: workspace.canCreateAgent,
+		};
+	}
+
+	private sendTargetAgent(agentId: AgentId): SendTargetAgent | undefined {
+		for (const workspace of this.coordinator.model.snapshot().workspaces) {
+			const agent = workspace.agents.find(
+				(candidate) => candidate.id === agentId,
+			);
+			if (agent !== undefined) return sendTargetAgentOf(agent);
+		}
+		return undefined;
+	}
+
 	private registerIpc(): void {
 		const handle = electron.ipcMain.handle.bind(electron.ipcMain);
 		const receive = electron.ipcMain.on.bind(electron.ipcMain);
+
+		// "Send to Agent…" from an editor: the workbench that sent it is the
+		// Workspace it is about (`sendToAgent.ts`).
+		receive(SEND_TO_AGENT_CHANNEL, (event, payload: unknown) => {
+			this.personStartedAction();
+			this.sendToAgent.send(event.sender, payload).catch((failure: unknown) => {
+				this.publishError(
+					failure instanceof SendRefused
+						? withDetail(errorWireAt("send_to_agent_refused"), failure.message)
+						: errorWire(failure),
+				);
+			});
+		});
 
 		handle(CHANNELS.getSnapshot, () => {
 			// A page asking for the world is also a page that has just started
@@ -8540,6 +9598,24 @@ export class AppController {
 			);
 			return operationId;
 		});
+		handle(CHANNELS.listSelectionBranches, () => this.selectionBranches());
+		handle(
+			CHANNELS.openBranchWorkspace,
+			async (
+				_event,
+				place: WorkspacePlaceWire,
+				branch: string,
+				withAgent: AgentLaunchWire | undefined,
+			) => {
+				this.cancelPicker?.();
+				this.cancelPicker = undefined;
+				try {
+					return await this.openBranchWorkspace(place, branch, withAgent);
+				} catch (error: unknown) {
+					throw namedFailure(error);
+				}
+			},
+		);
 		handle(CHANNELS.cancelWorkspacePicker, () => {
 			this.cancelPicker?.();
 			this.cancelPicker = undefined;
@@ -8567,6 +9643,7 @@ export class AppController {
 							path: create ? await ensureWorkspaceFolder(path) : path,
 						}),
 						withAgent,
+						"below-selection",
 					);
 				} catch (error: unknown) {
 					throw namedFailure(error);
@@ -8599,6 +9676,7 @@ export class AppController {
 					return await this.openFolder(
 						requestedLocation({ kind: "ssh", host, path }),
 						withAgent,
+						"below-selection",
 					);
 				} catch (error: unknown) {
 					throw namedFailure(error);
@@ -8687,6 +9765,7 @@ export class AppController {
 							path: await createProject(path),
 						}),
 						withAgent,
+						"below-selection",
 					);
 				} catch (error: unknown) {
 					throw namedFailure(error);
@@ -8710,6 +9789,7 @@ export class AppController {
 							path: await this.clone(url, parentDirectory),
 						}),
 						withAgent,
+						"below-selection",
 					);
 				} catch (error: unknown) {
 					throw namedFailure(error);
@@ -8766,7 +9846,23 @@ export class AppController {
 						place,
 						profileId,
 					);
-					return await listPastSessions(runtime, profile, place.path);
+					return await listPastSessions(
+						runtime,
+						profile,
+						place.path,
+						"here",
+						await this.listingContext(runtime, place.path, profile.kind),
+					);
+				} catch (error: unknown) {
+					throw namedFailure(error);
+				}
+			},
+		);
+		handle(
+			CHANNELS.resumeSessionElsewhere,
+			async (_event, request: ResumeElsewhereWire) => {
+				try {
+					return await this.resumeSessionElsewhere(request);
 				} catch (error: unknown) {
 					throw namedFailure(error);
 				}
@@ -8856,6 +9952,28 @@ export class AppController {
 			// the projection is what says how it ended.
 			this.closeWorkspaceOrWorktree(workspaceId);
 		});
+		// The editor's Vim quitting (`:q` in its last window, `:qa`): the same
+		// close button, asked for by the workbench itself. See
+		// `workbenchCloseRequests.ts`.
+		listenForCloseRequests<Electron.WebContents>(electron.ipcMain, {
+			workspaceOf: (contents) => {
+				const shell = shellWindow();
+				const view = shell.getViewByContents(contents);
+				const key = view === undefined ? undefined : shell.editorKeyOf(view);
+				const workspace =
+					key === undefined ? undefined : this.workspaceForEditorKey(key);
+				if (workspace === undefined) return undefined;
+				return {
+					id: workspace.id,
+					scratch: workspace.id === this.coordinator.model.scratchWorkspaceId,
+					closing: this.coordinator.closeUnderway(workspace.id),
+				};
+			},
+			close: (workspaceId) => {
+				this.personStartedAction();
+				this.closeWorkspaceOrWorktree(workspaceId);
+			},
+		});
 		// The answer to the three-way worktree question main asked. The page
 		// says which of the two answers it was told; `--force` is main's, and
 		// so is what "delete" means. "Cancel" is the sheet dismissing itself
@@ -8935,6 +10053,29 @@ export class AppController {
 		handle(CHANNELS.writeClipboardImage, (_event, png: unknown) => {
 			writeClipboardImage(png);
 		});
+		handle(CHANNELS.writeClipboardRich, (_event, content: unknown) => {
+			const wire = content as Partial<Record<string, unknown>> | null;
+			if (
+				typeof wire?.["text"] !== "string" ||
+				typeof wire["html"] !== "string"
+			)
+				throw new Error("The text to copy is not text and HTML.");
+			electron.clipboard.write({ text: wire["text"], html: wire["html"] });
+		});
+		// A deck from a GUI Agent's answer, saved where the person says, the
+		// dialog a sheet over the window (`slideExport.ts`).
+		const slideExport: SlideExportHost = {
+			showSaveDialog: (options) =>
+				electron.dialog.showSaveDialog(shellWindow().window, options),
+			createWindow: (options) => new electron.BrowserWindow(options),
+			writeFile: (path, bytes) => writeFile(path, bytes),
+		};
+		handle(CHANNELS.saveSlidesPdf, (_event, request: unknown) =>
+			saveSlidesPdf(slideExport, request),
+		);
+		handle(CHANNELS.saveSlideImages, (_event, request: unknown) =>
+			saveSlideImages(slideExport, request),
+		);
 		// A drag in progress, which is the one geometric fact the page owns
 		// while it lasts: the pointer is in the page, and the model only learns
 		// where the person stopped. Everything else about the layout is
@@ -9361,4 +10502,25 @@ function colorThemeNamesOf(config: Config): {
 		dark: config.appearance.themeDark,
 		light: config.appearance.themeLight,
 	};
+}
+
+/** An Agent of the model, as "Send to Agent…" lists and reaches it. */
+function sendTargetAgentOf(agent: AgentSnapshot): SendTargetAgent {
+	return {
+		id: agent.id,
+		displayName: agent.displayName,
+		profileDisplayName: agent.profileDisplayName,
+		profileKind: agent.profileKind,
+		presentation: agent.presentation,
+		status: agent.status,
+		ordinal: agent.ordinal,
+	};
+}
+
+/** Where a Workspace is, in the shape a page names a place: its folder, on its machine. */
+function workspacePlaceOf(workspace: Workspace): WorkspacePlaceWire {
+	const location = workspace.location;
+	return location.kind === "ssh"
+		? { kind: "ssh", host: location.host, path: location.path }
+		: { kind: "local", path: location.path };
 }

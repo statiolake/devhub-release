@@ -63,6 +63,7 @@ import {
 	resumedSession,
 	terminalSession,
 	withSession,
+	type ListingContext,
 	type PastSession,
 	type PreviewLine,
 	type SessionScope,
@@ -122,6 +123,16 @@ export interface AgentWiringOptions {
 	readonly devhubSkill?: (
 		machine: RuntimeId,
 	) => Promise<DevhubSkill | undefined>;
+	/**
+	 * What a listing of earlier sessions knows beyond the CLI's store: the
+	 * repository the folder is in, for its other worktrees' sessions, and the
+	 * names people gave the Agents that ran them. Absent lists the folder's.
+	 */
+	readonly listingContext?: (
+		runtime: Runtime,
+		root: string,
+		kind: AgentProfile["kind"],
+	) => Promise<ListingContext>;
 }
 
 /** What the rest of main reaches of the Agents: their sessions, and the GUI ones' conversations. */
@@ -142,6 +153,12 @@ export interface AgentWiring {
 	 * cannot be told — never started on a new conversation instead.
 	 */
 	restartTerminal(agentId: AgentId): Promise<void>;
+	/**
+	 * Put text in a terminal Agent's prompt as a paste, with no Return
+	 * ("Send to Agent…"). Refused for a GUI Agent, whose words go to its
+	 * composer instead.
+	 */
+	pasteToTerminal(agentId: AgentId, text: string): Promise<void>;
 }
 
 export interface GuiConversations {
@@ -294,7 +311,17 @@ export function wireAgents(options: AgentWiringOptions): AgentWiring {
 		registry,
 		async pastSessions(agentId, scope) {
 			const { agent, workspace, runtime } = placeOf(agentId);
-			return listPastSessions(runtime, agent.profile, workspace.root, scope);
+			return listPastSessions(
+				runtime,
+				agent.profile,
+				workspace.root,
+				scope,
+				(await options.listingContext?.(
+					runtime,
+					workspace.root,
+					agent.profile.kind,
+				)) ?? {},
+			);
 		},
 		async previewSession(agentId, session, cwd) {
 			const { agent, runtime } = placeOf(agentId);
@@ -849,11 +876,23 @@ export function wireAgents(options: AgentWiringOptions): AgentWiring {
 		});
 	};
 
+	const pasteToTerminal = async (
+		agentId: AgentId,
+		text: string,
+	): Promise<void> => {
+		const { agent, workspace, machine } = placeOf(agentId);
+		if (agent.presentation !== "tui") {
+			throw new Error(`${agent.displayName} is not a terminal Agent`);
+		}
+		await sessions.paste(machine, agentId, workspace.id, text);
+	};
+
 	return {
 		sessions,
 		conversations,
 		terminalSession: terminalSessionOf,
 		restartTerminal,
+		pasteToTerminal,
 	};
 }
 

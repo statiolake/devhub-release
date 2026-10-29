@@ -562,8 +562,8 @@ nothing. Esc and Ctrl+C stop a running turn from anywhere in the pane.
 **Reading and copying.** The transcript is text: you can drag-select any of
 it — answers, code, tool output, a subagent's work — and copy it with Cmd+C.
 Every message also has a quiet Copy action under it, always shown, and every
-code block has one in its header (a diagram's copies its picture; see
-"Diagrams").
+code block has one in its header (a preview's copies what it draws; see
+"Previews").
 
 **Settings in the composer.** Model, Effort and Permissions sit under the
 message box at the same size as what you type. A value the CLI has not named
@@ -775,10 +775,26 @@ notification no drawn call started is a notice. Its work is drawn in one place a
 - An event DevHub has never heard of is not dropped. It appears in the
   transcript as a warning notice with the event folded under it, and the
   conversation goes on.
-- A known event whose shape DevHub does not accept stops the conversation as
-  _protocol mismatch_, naming where in the line it went wrong and the CLI's
-  version. The transcript up to that point stays readable. This usually means
-  the CLI was updated past what DevHub knows.
+- A known event whose shape DevHub does not accept stops a Claude
+  conversation as _protocol mismatch_, naming where in the line it went wrong
+  and the CLI's version. The transcript up to that point stays readable. This
+  usually means the CLI was updated past what DevHub knows.
+- A Codex conversation reads past it instead, because the journal is read
+  again on every restart and a line refused once would refuse the
+  conversation for good: it could never be resumed. A status or kind a newer
+  Codex adds reads as a stated fallback, said once as information (_codex …
+  sent something DevHub does not know at `…`_); an item, a notification or a
+  line DevHub cannot read is a warning with what came; a request it cannot
+  read is answered that DevHub cannot handle it, so the turn is not left
+  waiting. Only a `thread/start` or `thread/resume` answer without a thread
+  DevHub can read breaks the conversation, and Restart session tries again.
+- A Codex turn ends where Codex says it failed. An `error` Codex will not
+  retry (the plan's usage limit, a refused request) ends the turn at once:
+  every call still running is interrupted, every approval it asked is
+  closed, and the error is the turn's end. What Codex says of the turn after
+  that (a command's output and result, the turn's own end with its usage) is
+  still drawn. An error Codex retries (a rate limit, a dropped stream) is a
+  warning, and the turn goes on.
 
 ## File paths open in the editor
 
@@ -832,7 +848,7 @@ local path (`FILE_LINK_INSTRUCTIONS` in
 > brackets: [my file.ts](<docs/my file.ts#L3>). Never link a GitHub or other
 > remote URL for a file that is on this machine.
 
-The diagram instruction (below, "Diagrams") follows it in the same text.
+The rich-output instruction (below, "Previews") follows it in the same text.
 Claude gets it as `--append-system-prompt`, after the profile's own: Claude
 keeps only the last `--append-system-prompt`, so one in the profile's
 arguments is folded into DevHub's, its text first
@@ -863,6 +879,95 @@ a link opens where the file's folder already is.
 Workspace whose editor cannot be reached, or a machine that could not be
 asked is said once, the way every other failure on the Agents page is — never
 an empty editor for a file that is not there.
+
+## Send the editor's selection to an Agent
+
+The other way round: from a file in the editor to an Agent's input box. In a
+Workspace's editor (VS Code mode), select some text and choose **Send to
+Agent…** — in the editor's context menu, in the Command Palette (_DevHub: Send
+to Agent…_, `devhub.sendSelectionToAgent`) or with `Cmd+Alt+K`
+(`Ctrl+Alt+K` elsewhere; rebind it in `keybindings.json` like any command).
+
+1. **Which Agent.** A list over the window: the Workspace's Agents, each with
+   its profile, whether it is a GUI or a terminal Agent, and its status —
+   the one last selected in the Workspace first, then the newest — and a
+   _New …_ row for every profile in `settings.toml`, which starts one as New
+   Agent does. The row chosen last time leads the list (_last used_), so a
+   second send is `Cmd+Alt+K Return`. It is remembered per Workspace, and a
+   _New_ row also for Workspaces with no choice of their own, for as long as
+   DevHub runs.
+2. **Beside the editor.** The Agent is shown as the split, the editor on the
+   left, the Agent on the right (as `Option-Return` in a picker shows one),
+   with the keyboard in it. A new Agent is started that way.
+3. **In its input box, not sent.** What is put there is a reference to the
+   file and lines, then the selected text as a fenced block in the file's
+   language, ending on a new line for your question. Nothing is sent: you
+   read it, add to it and send it yourself.
+
+What is written depends on who reads it:
+
+| Agent | Reference | |
+| --- | --- | --- |
+| GUI (Claude or Codex) | `[src/a.ts:12-20](src/a.ts#L12-L20)` | the conversation's own file link (above); after the draft if there is one |
+| Claude Code in a terminal | `@src/a.ts#L12-20` | its `@` mention, which attaches the file with that range — the form its editor integrations insert; a path with a space is `@"my dir/a.ts#L12-20"` |
+| Codex, or any other CLI, in a terminal | `src/a.ts:12-20` | a plain path: Codex's `@` is a file search that inserts the path as text |
+
+For example, lines 12–14 of `src/a.ts` sent to a terminal Claude:
+
+````text
+@src/a.ts#L12-14
+```typescript
+const a = 1;
+const b = 2;
+f(a, b);
+```
+````
+
+- **Paths** are relative to the Agent's working directory (its Workspace's
+  folder) when the file is in it, absolute otherwise. An SSH Workspace's
+  files are named by their path on the host; a dev container's by their path
+  in the container, which is absolute to an Agent on the host.
+- **The language** is the editor's (`typescriptreact` is `tsx`, `shellscript`
+  is `sh`, plain text has none); a fence is longer than any run of backticks
+  in the text.
+- **Several selections** (multiple cursors, `Cmd+D`) are each a reference and a
+  block, in document order, a blank line apart.
+- **No selection** sends the reference to the cursor's line alone — the file
+  and `#L42` — with no block. A document that is no file (an untitled
+  editor) sends the text alone.
+- **Attachments.** The composer attaches images, not files, so the reference
+  is the attachment: a GUI or terminal Agent reads the file itself.
+
+**Into a GUI Agent** the words go after the composer's draft, on a paragraph of
+their own, with the caret after them (`ConversationApi.attach`'s `onInsert`;
+for an Agent that has only just started, main holds them and hands them out
+with the attachment). **Into a terminal Agent** they are typed into its tmux
+pane as one bracketed paste with no Return
+(`TmuxTerminalRuntime.pasteAgentText`), the same paste Agent actions use, so a
+CLI keeps its line breaks in the prompt box. A terminal Agent that is asking
+a question (a permission menu, a trust prompt) is not typed into, because the
+keys would answer it: DevHub says so and types nothing. A new terminal Agent
+is waited for — up to 30 seconds, through a trust prompt you answer — until
+its prompt has been up for a second.
+
+**DevHub Vim.** In visual mode `devhubVim.run` runs a command with the visual
+selection on screen and then leaves visual mode, so a leader key can send it:
+
+```jsonc
+// keybindings.json: <Space>a sends the visual selection (or, in normal mode,
+// the cursor's line) to an Agent
+{ "key": "space a", "command": "devhubVim.run",
+  "args": { "command": "devhub.sendSelectionToAgent" },
+  "when": "devhubVim.active && devhubVim.acceptsMotion && devhubVim.mode != 'operatorPending'" }
+```
+
+`V` sends whole lines: a selection that ends at the start of a line does not
+take that line.
+
+How it is wired: the overlay's `contrib/devhubSendToAgent/` reads the editor
+(`sendToAgentPayload`) and sends `vscode:devhubSendToAgent` to main, which knows
+the Workspace from the workbench that sent it; `main/shell/sendToAgent.ts`
+asks, shows and inserts, and `main/agent/sendSelection.ts` writes the text.
 
 ## Issue and pull request references open on GitHub
 
@@ -910,13 +1015,209 @@ only when DevHub already has it — the Workspace's own Issue and pull request,
 from the Sidebar's status — and the URL otherwise. A browser that could not
 be opened is said the way every other failure on the Agents page is.
 
-## Diagrams
+## Tables copy as CSV
+
+A Markdown table in an answer scrolls sideways in its own box rather than
+widening the transcript (`shell/conversation/Table.tsx`). While the pointer
+or the keyboard is in it, a quiet copy button sits in its top corner, in
+room the last column keeps for it, and puts the table on the clipboard as
+CSV (RFC 4180: a field with a comma, a quote or a line break is quoted). A
+right-click offers _Copy as CSV_ and _Copy as TSV_ — TSV is what a
+spreadsheet takes as cells when pasted. Both are read off the drawn table
+(`tableCopy.ts`), so a cell is what it shows: a link's text, inline code
+without its backticks. A right-click on text selected in the table is left
+to the page.
+
+## Previews: diagrams, documents and slides
+
+Some blocks of an answer are drawn as what they say rather than as their
+source. Which ones is one registry (`shell/conversation/previewKinds.ts`):
+each kind names the fence words and the file extensions it may be, and a test
+of the contents (` ```xml ` is an SVG only when it is one `<svg>`; a Markdown
+block is a Marp deck only when its front matter says `marp: true`). The kinds
+are tried in order, the particular before the general. Every kind is drawn
+through one mechanism (`Preview.tsx`): the drawing, in the code block's
+quiet icon-only header, with a toggle to its source (_Show source_) and back
+(_Show diagram_, _Show preview_, _Show slides_). A kind's drawing is shown
+first once its fence has closed; a block still being written is its source,
+like any other fence. A drawing that is still loading, or a source that does
+not draw, is its code — with one quiet line under it saying why, when it
+failed. While the source is shown the drawing stays drawn, so going back is
+the same picture (the same slide).
+
+| Fence | Drawn as |
+| --- | --- |
+| ` ```svg `, ` ```xml ` of one `<svg>` | the image it is |
+| ` ```mermaid ` | a Mermaid diagram |
+| ` ```marp `, or ` ```markdown ` / ` ```md ` with `marp: true` | slides |
+| ` ```markdown `, ` ```md ` | the Markdown, rendered |
+| ` ```diff `, ` ```patch ` | the change, file by file |
+| ` ```vega-lite `, ` ```vegalite ` (a JSON spec) | a chart |
+| ` ```html ` | the page, in a sandboxed frame |
+
+Every kind can also be a file the answer embeds (below).
+
+### Opening a drawing large
+
+A click on a picture — a diagram, a chart, an SVG, an embedded image — or on
+a slide opens it large (`Lightbox.tsx`): an overlay over the Agents page,
+the page dimmed behind it. The header's _Enlarge_ button does the same, and
+is the way for a page, whose frame takes its own clicks. A picture is fitted
+to the window, however small it is; a click on it shows it at its own size,
+scrolling inside the overlay to pan, and a click again fits it. A page is
+the same sandboxed frame, large and scrollable; a deck is the slide viewer,
+large, ←/→ still flipping, and the deck in the answer is left on the slide
+the viewer was. Esc, _Close_ or a click outside the content closes it, and
+the focus goes back where it was. It arrives the way a popover does (a fade
+and a small scale on the motion tokens), and without motion under reduced
+motion.
+
+### Embedding a file: `![alt](path)`
+
+So that an Agent need not write a big or often-edited picture, deck or page
+into its reply again and again, a Markdown image alone in its paragraph
+whose target is a file on the Agent's machine embeds that file
+(`FileEmbed.tsx`): `![sales](out/sales.png)`, `![](deck.md)`,
+`![](charts/trend.vl.json)`. The path is found as a link's is — relative to
+the Agent's directory (inside an embedded Markdown file, to that file's
+folder), absolute, or `~/…` (`resolvePaths`) — and drawn as the kind its
+name and contents say, through the same mechanism as a fence of that kind:
+
+| File | Drawn as |
+| --- | --- |
+| `.png` `.jpg` `.jpeg` `.gif` `.webp` `.avif` | the picture (copies as a PNG) |
+| `.svg` | the image |
+| `.md` `.markdown` | the Markdown, or slides when it says `marp: true` |
+| `.mmd` `.mermaid` | a Mermaid diagram |
+| `.diff` `.patch` | the change |
+| `.html` `.htm` | the page, in the sandboxed frame |
+| `.vl.json` `.vega-lite.json` | a Vega-Lite chart |
+
+The header names the file instead of the language, as a button that opens it
+in the editor; the toggle, the copy and the menu are the kind's. An image of
+a file inside a line of text is a link to it.
+
+**Live.** While an embed is on screen, every two seconds it asks main for the
+file's signature — its size, modification time and (under 2 MB) checksum —
+and when that has changed reads the file again and draws it in place, so an
+Agent editing a chart file over and over is seen doing it. An embed off
+screen, or in a page that is hidden, asks nothing.
+
+**What main reads** (`main/agent/conversation/embedFiles.ts`). The bytes come
+from the Agent's machine — this Mac, or the host over its ssh master — in one
+`/bin/sh` per question: only a regular file, named by an absolute path, of
+one of the types above, and at most 20 MB (a larger one is refused before it
+is read). Nothing else of the machine is readable through it, and what is
+read is drawn the way the same format in a fence is — as an image, or in a
+frame that loads nothing — so a file shown reaches nothing either. A file
+that is not there, may not be embedded or will not draw is one quiet line
+naming it (_Not embedded: there is no file out/plot.png._). A PDF is not
+embedded.
+
+### Markdown
+
+A ` ```markdown ` block is drawn by the conversation's own renderer, one
+level deeper, in a frame of its own a step smaller than the answer
+(`MarkdownPreview.tsx`) — links, tables, code and math as an answer draws
+them. A Markdown block inside one is drawn too, and one inside that is its
+source: previews stop at `MAX_PREVIEW_DEPTH` (2), so a document that quotes
+itself is not drawn forever. (Write the outer fence with more backticks than
+any fence inside it, as CommonMark asks.)
+
+The copy puts the Markdown on the clipboard as text, with the drawn document
+beside it as HTML (`writeClipboardRich`, main's `clipboard.write`): an
+editor pastes the source, a mail or a document pastes it formatted. The
+conversation's own controls (headers, buttons) are not in the HTML. A
+right-click offers _Copy Source_; a right-click on text selected in the
+preview is left to the page.
+
+### Slides (Marp)
+
+A ` ```marp ` block, or a ` ```markdown ` block whose front matter says
+`marp: true`, is drawn as a deck by Marp Core (`marp.ts`, `MarpPreview.tsx`):
+one slide at a time at the column's width, with a quiet line under it —
+previous, _3 / 12_, next — and ←/→ while the deck has the focus. The header
+holds the toggle, a save button (a native menu: _Save as PDF…_, _Save Slides
+as Images…_, _Save This Slide as Image…_) and a copy of the slide shown as a
+PNG. A right-click offers _Copy Slide Image_, _Copy Source_ and the saves. A
+slide keeps its theme's colours whatever DevHub's theme is: a deck is a
+document with a look of its own, copied and printed as shown.
+
+**Safe by construction.** Marp turns the deck into HTML and CSS, and neither
+is ever markup in the page. Marp runs with `html: false` (raw HTML in a deck
+is its text), no script of its own and emoji as characters (not images from a
+CDN), and its CSS loses its `@import`s. Each slide is wrapped with the deck's
+CSS in a standalone SVG and drawn as an `<img>` of a `data:` URL — the
+diagram's boundary: no script runs and nothing is fetched, so a slide's image
+that points at the network is not drawn. Only Marp's lightweight core is
+loaded: no math, syntax colouring or Mermaid inside slides.
+
+**Saving.** The page asks main (`main/shell/slideExport.ts`), which asks
+where with a save dialog over the window. A PDF is printed by Chromium from
+the deck's own markup (its text stays text), one slide a page at the slide's
+size (16:9, 1280×720 CSS pixels, unless the deck says `size:`), in a hidden
+window made for that print and destroyed after: JavaScript off, sandboxed, no
+preload, an in-memory session of its own, a Content Security Policy that loads
+nothing but data: images as the document's first element, every request but
+its own temporary file cancelled, no navigation and no window. Images are
+rasterised by the page at twice the slide's size (or the screen's ratio),
+checked to be PNGs by main, and written as the name chosen for one slide or
+`<name>-01.png`, `<name>-02.png`… beside it for several.
+
+**Loading.** Marp Core is its own chunk, loaded by the first deck.
+
+### Diffs
+
+A ` ```diff ` or ` ```patch ` block with a change in it (a hunk, a
+`---`/`+++` pair or a `diff --git` line) is drawn as the change
+(`patch.ts`, `DiffPreview.tsx`), from the same rows as a tool call's diff
+(`diffRows`): each file under a header naming it — _added_, _deleted_, or
+_old → new_ for a rename — its lines numbered as the hunks say, removed on
+red and added on green, in the colours of the file's language where DevHub
+colours it (each side of a file is coloured as one text, the file before and
+after, so a line is coloured in its context). `git diff`, `diff -u` and bare
+hunks are read; words before the first file are left out of the drawing. A
+toggle in the header shows the lines inline or side by side (old left, new
+right, each run of removed lines beside the added run that follows it); the
+copy and the right-click (_Copy Patch_) copy the patch.
+
+### Charts (Vega-Lite)
+
+A ` ```vega-lite ` block is a chart: its JSON spec compiled by Vega-Lite and
+drawn by Vega (`vegaLite.ts`), both chunks of their own loaded by the first
+chart. Vega-Lite rather than a charting library with callbacks: a spec is
+declarative data — values, marks, encodings — with nothing an Agent could
+make run. The chart is drawn headless (a `View` that renders nothing,
+written out with `toSVG`) and shown as a picture, exactly like a diagram:
+the same header, toggle, transparent PNG copy and right-click menu, drawn in
+DevHub's colours on screen (axes, grid, labels and a calm category palette
+from the tokens) and in the light copy palette when copied; the spec's own
+`config` wins over both. Nothing of Vega is in the page, so there are no
+tooltips or actions menu. Its expressions are interpreted
+(`vega-interpreter`), never compiled to functions, and its loader loads
+nothing: a spec with `data.url` is its source with _Chart not drawn: … put
+the data in `values`_.
+
+### HTML pages
+
+A ` ```html ` block is the page it is, in an `<iframe>` of its source
+(`srcdoc`, `HtmlPreview.tsx`) with `sandbox` and no permission at all — no
+script, form, popup or same origin, so it cannot reach the Agents page —
+under a Content Security Policy that loads only what the page carries
+(`data:` images, fonts and styles), placed first in its document and asked
+of the frame (`csp`). A navigation of the frame away from its own document
+— a link, a `<meta refresh>` — is refused by main (`will-frame-navigate`,
+`main/shell/externalLinks.ts`), not sent to the browser. Without script the
+frame cannot say how tall its page is: it is 360px high, drags taller, and
+scrolls inside. Its ground is white, as a page's is. The copy and the
+right-click copy the HTML.
+
+### Diagrams
 
 A closed ` ```mermaid ` block in an answer is drawn as a diagram, and a
 ` ```svg ` block — or a ` ```xml ` block whose whole content is one `<svg>` —
-as the picture it is (`shell/conversation/Diagram.tsx`). A block still being
-written is code like any other fence, and becomes a picture once its fence
-closes; while Mermaid is loading or drawing, the block is its code.
+as the picture it is (`shell/conversation/Diagram.tsx`); while Mermaid is
+loading or drawing, the block is its code.
 
 **Safe by construction.** What an Agent writes is not trusted, and neither is
 what Mermaid makes of it. Both are drawn as an `<img>` of a `data:` URL, never
@@ -959,14 +1260,27 @@ it: it and each diagram type are chunks of their own, so the Agents page
 starts as before.
 
 **Agents are told.** With the file-link instruction, every GUI Agent is told
-(`DIAGRAM_INSTRUCTIONS` in `main/agent/conversation/linkInstructions.ts`):
+about rich output (`RICH_OUTPUT_INSTRUCTIONS` in
+`main/agent/conversation/linkInstructions.ts`), on the same one line:
 
-> Diagrams: DevHub draws a ` ```mermaid ` fenced block as a diagram and a ` ```svg `
-> block (one self-contained <svg>, no scripts or external resources;
-> currentColor follows the theme) as an image. Use one when a picture explains
-> better than prose (architecture, data flow, a sequence of calls, a state
-> machine), keep it small and focused, and do not draw one where a sentence or
-> a list will do.
+> Rich output: DevHub draws closed ` ```svg `, ` ```mermaid `,
+> ` ```markdown `, ` ```marp ` (Marp slides, `marp: true` front matter),
+> ` ```diff `, ` ```html ` and ` ```vega-lite ` (JSON spec) blocks, and
+> embeds a local file written as `![alt](path)`, the path as for a file link
+> — PNG/JPEG (e.g. from matplotlib), .svg, .md (Marp too), .mmd, .diff,
+> .html, .vl.json — redrawn when the file changes. Keep them self-contained:
+> no scripts or external resources (chart data inline in values). A diagram
+> or figure: an inline ` ```svg ` first; once it is being revised, write the
+> SVG to a file and embed it. A chart or graph: inline ` ```vega-lite `, or
+> embed a script's output (a PNG, a spec file). Slides: Marp, best as a .md
+> file embedded. A write-up or document: HTML, best as a file embedded. A
+> proposed change: ` ```diff `. Never ASCII art: anything picture-like is
+> SVG. Unasked, draw only where a picture explains better than prose, and
+> keep it small.
+
+Small and one-off goes inline; what is large or edited again and again goes
+in a file the answer embeds, so it is not written out in full each time and
+redraws as the Agent changes it.
 
 ## Messages that wait, and sending one into a turn
 
@@ -1626,7 +1940,7 @@ and changes it for this session.
   - A live pass in DevHub with the real CLI drew and copied that kind of answer,
     nested a subagent, and brought the conversation back unchanged after a
     DevHub restart, sending the CLI nothing again.
-- **Codex** (codex 0.156.1; protocol types vendored at 0.158.0):
+- **Codex** (codex 0.156.1; protocol types vendored at 0.165.0):
   - Only the real `app-server` handshake and the not-signed-in path have been
     checked against the real CLI, from a signed-out capture
     (`codex/fixtures/signed-out.capture.ndjson`).
@@ -1916,7 +2230,10 @@ One transcription runs at a time. See `shell/conversation/dictation.ts`,
     does not know_: something the Agent said or did may not be drawn.
   - An event DevHub knows that arrives broken — a line that is not JSON, a
     known event without a field DevHub reads, a system event with no
-    subtype — is not a notice at all: it is a "Protocol mismatch" (above).
+    subtype — is not a notice at all for Claude: it is a "Protocol mismatch"
+    (above). For Codex it is a warning, said once per kind, and the
+    conversation goes on; a word Codex added to a status or kind DevHub reads
+    is information, said once per place.
 - **The Agent ended by itself.** The notice has the exit code and the end of
   `err`. A CLI that is not on the host's `PATH` shows up here as `command not
 found`, exactly as it would for a terminal Agent.

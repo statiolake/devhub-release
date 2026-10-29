@@ -18,8 +18,13 @@
 
 import type { CliDefaults } from "../../model/cliDefaults";
 import { createContext, useContext } from "react";
-import type { ContextMenuRequestWire } from "../../ipc/contract";
-import type { FileRange } from "../../ipc/conversation";
+import type {
+  ContextMenuRequestWire,
+  RichClipboardWire,
+  SlideImagesRequestWire,
+  SlidesPdfRequestWire,
+} from "../../ipc/contract";
+import type { EmbedFileWire, FileRange } from "../../ipc/conversation";
 import type { VoiceApi } from "../../ipc/voice";
 import type {
   EntryId,
@@ -38,6 +43,16 @@ export interface ConversationActions {
   readonly writeClipboard: (text: string) => Promise<void>;
   /** Put a PNG on the clipboard, through main: a diagram's "Copy image". */
   readonly writeClipboardImage: (png: Uint8Array) => Promise<void>;
+  /** Text with its HTML rendering beside it: a Markdown preview's copy. */
+  readonly writeClipboardRich: (content: RichClipboardWire) => Promise<void>;
+  /** Ask where, and print a Marp deck there as a PDF (`saveSlidesPdf`). */
+  readonly saveSlidesPdf: (
+    request: SlidesPdfRequestWire,
+  ) => Promise<string | undefined>;
+  /** Ask where, and write slides there as PNGs (`saveSlideImages`). */
+  readonly saveSlideImages: (
+    request: SlideImagesRequestWire,
+  ) => Promise<readonly string[]>;
   /**
    * Put a native context menu up at `at` (this page's coordinates) and
    * resolve to the id chosen, or `undefined`: a right-click on a diagram.
@@ -123,6 +138,13 @@ export interface ConversationActions {
     cwd: string | undefined,
     paths: readonly string[],
   ) => Promise<readonly (string | null)[]>;
+  /**
+   * The bytes of a file an answer embeds (an absolute path `resolvePaths`
+   * answered), or `null` when it is gone. See `FileEmbed.tsx`.
+   */
+  readonly readEmbedFile: (path: string) => Promise<EmbedFileWire | null>;
+  /** What changes when that file does, or `null` when it is gone. */
+  readonly embedSignature: (path: string) => Promise<string | null>;
   /**
    * Open a file on the Agent's machine in the editor — the open Workspace's
    * that contains it, else the Agent's own — at `range`.

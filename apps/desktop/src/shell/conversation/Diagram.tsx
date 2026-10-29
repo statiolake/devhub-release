@@ -1,5 +1,6 @@
 /**
- * A ```mermaid or ```svg block of an answer, drawn as the picture it is.
+ * A ```mermaid, ```svg or ```vega-lite block of an answer, drawn as the
+ * picture it is.
  *
  * Only a closed block is drawn (`settled`, see `markdownBlocks.ts`): one
  * still being written is its code, the way every open fence is, and becomes
@@ -10,8 +11,9 @@
  * under it saying why, when it failed — so a bad diagram never costs the
  * transcript anything but a picture.
  *
- * The header is the code block's, quiet and icon-only: the language, a
- * toggle between the picture and its source, and a copy — of the picture as
+ * One of the previewable kinds (`previewKinds.ts`), drawn through
+ * `Preview.tsx`, which owns the toggle to its source. The header is the code
+ * block's, quiet and icon-only: the language, that toggle, and a copy — of the picture as
  * a PNG with a transparent ground, or of the source when the source is
  * shown. A right-click on the picture offers the rest, as a native menu
  * (`showContextMenu`): the picture on a transparent or a white ground, and
@@ -23,14 +25,7 @@
  * dark theme would otherwise be light-grey lines that vanish on white.
  */
 
-import {
-  memo,
-  useEffect,
-  useMemo,
-  useState,
-  type MouseEvent,
-  type ReactNode,
-} from "react";
+import { memo, useEffect, useMemo, useState, type ReactNode } from "react";
 import { CodeBlock } from "./CodeBlock";
 import { useConversationActions } from "./ConversationContext";
 import { CopyButton } from "./CopyButton";
@@ -43,8 +38,11 @@ import {
 } from "./diagramSvg";
 import { svgToPng } from "./diagramCopy";
 import { COPY_THEME, useDiagramTheme, type DiagramTheme } from "./diagramTheme";
-import { CodeIcon, DiagramIcon } from "./icons";
 import { drawnMermaid, renderMermaid } from "./mermaid";
+import { drawnVegaLite, renderVegaLite } from "./vegaLite";
+import type { PreviewProps } from "./Preview";
+import { headerLanguage, PreviewFigure } from "./PreviewFigure";
+import { Lightbox, LightboxPicture, opensLightbox } from "./Lightbox";
 
 /** The items a right-click on a drawn diagram offers, in order. */
 export const DIAGRAM_MENU = [
@@ -62,20 +60,36 @@ export async function pictureForCopy(
   code: string,
 ): Promise<PreparedSvg> {
   const result =
-    kind === "mermaid"
-      ? await renderMermaid(code, COPY_THEME)
-      : prepareSvg(code, { color: COPY_THEME.ink });
+    kind === "svg"
+      ? prepareSvg(code, { color: COPY_THEME.ink })
+      : await RENDERERS[kind].render(code, COPY_THEME);
   if (!result.ok) throw new Error(result.error);
   return result;
 }
 
 type MenuId = (typeof DIAGRAM_MENU)[number]["id"];
 
+/** The kinds drawn by a library, later: each one's drawing and what it has already drawn. */
+const RENDERERS = {
+  mermaid: { render: renderMermaid, drawn: drawnMermaid },
+  "vega-lite": { render: renderVegaLite, drawn: drawnVegaLite },
+} as const;
+
+/** What a picture of each kind is called, for its `alt` and its failure line. */
+const NAMES: Record<
+  DiagramKind,
+  { readonly alt: string; readonly what: string }
+> = {
+  mermaid: { alt: "Mermaid diagram", what: "Diagram" },
+  svg: { alt: "SVG image", what: "SVG" },
+  "vega-lite": { alt: "Vega-Lite chart", what: "Chart" },
+};
+
 type Drawing = SvgResult | { readonly ok: "pending" };
 
 const PENDING: Drawing = { ok: "pending" };
 
-/** The picture for `code`, under `theme`: at once for an SVG, later for Mermaid. */
+/** The picture for `code`, under `theme`: at once for an SVG, later for the rest. */
 function useDrawing(
   kind: DiagramKind,
   code: string,
@@ -85,18 +99,18 @@ function useDrawing(
     () => (kind === "svg" ? prepareSvg(code, { color: theme.ink }) : undefined),
     [kind, code, theme.ink],
   );
-  const [mermaid, setMermaid] = useState<
+  const [later, setLater] = useState<
     { readonly code: string; readonly result: SvgResult } | undefined
   >(() => {
-    if (kind !== "mermaid") return undefined;
-    const result = drawnMermaid(code, theme);
+    if (kind === "svg") return undefined;
+    const result = RENDERERS[kind].drawn(code, theme);
     return result === undefined ? undefined : { code, result };
   });
   useEffect(() => {
-    if (kind !== "mermaid") return;
+    if (kind === "svg") return;
     let current = true;
-    void renderMermaid(code, theme).then((result) => {
-      if (current) setMermaid({ code, result });
+    void RENDERERS[kind].render(code, theme).then((result) => {
+      if (current) setLater({ code, result });
     });
     return () => {
       current = false;
@@ -105,22 +119,22 @@ function useDrawing(
   if (svg !== undefined) return svg;
   // A drawing in the last theme stands until this one's arrives, so a theme
   // change does not flash the code; a drawing of other words is not this one.
-  if (mermaid === undefined || mermaid.code !== code) return PENDING;
-  return mermaid.result;
+  if (later === undefined || later.code !== code) return PENDING;
+  return later.result;
 }
 
 export const Diagram = memo(function Diagram({
-  kind,
+  kind: previewKind,
   code,
   info,
-}: {
-  readonly kind: DiagramKind;
-  readonly code: string;
-  readonly info: string | undefined;
-}) {
+  toggle,
+}: PreviewProps) {
+  const kind: DiagramKind =
+    previewKind.id === "mermaid" || previewKind.id === "vega-lite"
+      ? previewKind.id
+      : "svg";
   const theme = useDiagramTheme();
   const drawing = useDrawing(kind, code, theme);
-  const [showSource, setShowSource] = useState(false);
 
   if (drawing.ok === "pending") {
     return <CodeBlock code={code} info={info} settled />;
@@ -130,25 +144,10 @@ export const Diagram = memo(function Diagram({
       <div className="conversation-diagram-failed">
         <CodeBlock code={code} info={info} settled />
         <p className="conversation-diagram-error" role="note">
-          {kind === "mermaid" ? "Diagram" : "SVG"} not drawn: {drawing.error}
+          {NAMES[kind].what} not drawn: {drawing.error}
         </p>
       </div>
     );
-  }
-  const toggle = (
-    <button
-      type="button"
-      className="conversation-copy conversation-diagram-toggle"
-      aria-label={showSource ? "Show diagram" : "Show source"}
-      title={showSource ? "Show diagram" : "Show source"}
-      aria-pressed={showSource}
-      onClick={() => setShowSource((shown) => !shown)}
-    >
-      {showSource ? <DiagramIcon /> : <CodeIcon />}
-    </button>
-  );
-  if (showSource) {
-    return <CodeBlock code={code} info={info} settled actions={toggle} />;
   }
   return (
     <DrawnDiagram
@@ -174,14 +173,9 @@ function DrawnDiagram({
   readonly picture: PreparedSvg;
   readonly toggle: ReactNode;
 }) {
-  const {
-    writeClipboard,
-    writeClipboardImage,
-    showContextMenu,
-    reportFailure,
-  } = useConversationActions();
+  const { writeClipboard, writeClipboardImage } = useConversationActions();
   const url = useMemo(() => svgDataUrl(picture.svg), [picture.svg]);
-  const language = info?.trim().split(/\s+/, 1)[0] || kind;
+  const [enlarged, setEnlarged] = useState(false);
 
   const copyImage = async (ground: string | undefined) => {
     const printed = await pictureForCopy(kind, code);
@@ -195,43 +189,40 @@ function DrawnDiagram({
     "copy-source": () => writeClipboard(code),
   };
 
-  const onContextMenu = (event: MouseEvent) => {
-    event.preventDefault();
-    event.stopPropagation();
-    void showContextMenu({
-      items: DIAGRAM_MENU.map(({ id, label }) => ({ id, label })),
-      at: { x: event.clientX, y: event.clientY },
-    })
-      .then((chosen) =>
-        chosen !== undefined && Object.hasOwn(run, chosen)
-          ? run[chosen as MenuId]()
-          : undefined,
-      )
-      .catch(reportFailure);
-  };
-
   return (
-    <figure
-      className="conversation-diagram"
-      data-kind={kind}
-      onContextMenu={onContextMenu}
+    <PreviewFigure
+      kind={kind}
+      language={headerLanguage(info, kind)}
+      actions={toggle}
+      copy={<CopyButton copy={() => copyImage(undefined)} label="Copy image" />}
+      menu={DIAGRAM_MENU.map(({ id, label }) => ({ id, label, run: run[id] }))}
+      enlarge={() => setEnlarged(true)}
     >
-      <div className="conversation-code-header">
-        <span className="conversation-code-language">{language}</span>
-        <span className="conversation-code-actions">
-          {toggle}
-          <CopyButton copy={() => copyImage(undefined)} label="Copy image" />
-        </span>
-      </div>
-      <div className="conversation-diagram-picture">
+      <div
+        className="conversation-diagram-picture"
+        data-enlarge
+        onClick={(event) => {
+          if (opensLightbox(event)) setEnlarged(true);
+        }}
+      >
         <img
           src={url}
           width={picture.size.width}
           height={picture.size.height}
-          alt={kind === "mermaid" ? "Mermaid diagram" : "SVG image"}
+          alt={NAMES[kind].alt}
           draggable={false}
         />
       </div>
-    </figure>
+      {enlarged ? (
+        <Lightbox label={NAMES[kind].alt} onClose={() => setEnlarged(false)}>
+          <LightboxPicture
+            src={url}
+            alt={NAMES[kind].alt}
+            width={picture.size.width}
+            height={picture.size.height}
+          />
+        </Lightbox>
+      ) : null}
+    </PreviewFigure>
   );
 }

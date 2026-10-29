@@ -14,8 +14,11 @@
  * settled document is looked through: a path still being written would be
  * asked about one keystroke at a time.
  *
- * A closed ```mermaid or ```svg block is drawn as a picture (`Diagram.tsx`);
- * one still open is code like any other.
+ * A closed block of a previewable kind — ```svg, ```mermaid, ```markdown, a
+ * Marp deck (`previewKinds.ts`) — is drawn as what it says, with its source a
+ * toggle away (`Preview.tsx`); one still open is code like any other. A
+ * Markdown preview is this renderer again, one level deeper, and stops
+ * previewing Markdown at `MAX_PREVIEW_DEPTH`.
  *
  * While the answer streams, its source is drawn as two documents: the settled
  * prefix, memoized so a delta does not parse it again, and the tail, which is
@@ -37,11 +40,13 @@ import "katex/dist/katex.min.css";
 import { normalizeMath } from "./mathDelimiters";
 import { fileNotFoundError } from "../failure";
 import { CodeBlock } from "./CodeBlock";
-import { Diagram } from "./Diagram";
-import { diagramKindOf } from "./diagramSvg";
+import { FencePreview } from "./Preview";
+import { FileEmbed, isLocalSource } from "./FileEmbed";
+import { previewKindOfFence } from "./previewKinds";
 import { useAgentCwd, useConversationActions } from "./ConversationContext";
 import { settledLength } from "./markdownBlocks";
 import { LinkedText } from "./LinkedText";
+import { Table } from "./Table";
 import { linkSpans, pathOfHref, rangeSuffix } from "./textLinks";
 
 const REMARK_PLUGINS = [remarkGfm, remarkMath];
@@ -180,7 +185,10 @@ const KATEX = [
 const REHYPE_PLUGINS = [KATEX, rehypeLinks] as never;
 const REHYPE_PLUGINS_UNSETTLED = [KATEX] as never;
 
-function componentsFor(settled: boolean): Components {
+function componentsFor(settled: boolean, depth: number): Components {
+  const renderMarkdown = (source: string) => (
+    <MarkdownDocument source={source} settled depth={depth + 1} />
+  );
   return {
     // A fenced or indented block: `pre > code`. Inline code stays `code`.
     pre({ node }) {
@@ -191,10 +199,20 @@ function componentsFor(settled: boolean): Components {
       const text = code ? textOf(code.children) : "";
       const source = text.endsWith("\n") ? text.slice(0, -1) : text;
       const info = code ? languageOf(code) : undefined;
-      // A picture only once its fence has closed: until then it is code.
-      const kind = settled ? diagramKindOf(info, source) : undefined;
+      // Drawn only once its fence has closed: until then it is code.
+      const kind = settled
+        ? previewKindOfFence(info, source, depth)
+        : undefined;
       if (kind !== undefined) {
-        return <Diagram kind={kind} code={source} info={info} />;
+        return (
+          <FencePreview
+            kind={kind}
+            code={source}
+            info={info}
+            depth={depth}
+            renderMarkdown={renderMarkdown}
+          />
+        );
       }
       return <CodeBlock code={source} info={info} settled={settled} />;
     },
@@ -208,30 +226,82 @@ function componentsFor(settled: boolean): Components {
         );
       return <LinkedText text={textOf(node.children)} />;
     },
+    // A paragraph that is one image of a file on the Agent's machine is that
+    // file, embedded (`FileEmbed.tsx`).
+    p({ node, children }) {
+      const only = node?.children.filter(
+        (child) => !(child.type === "text" && child.value.trim() === ""),
+      );
+      const image = only?.length === 1 ? only[0] : undefined;
+      if (
+        settled &&
+        image?.type === "element" &&
+        image.tagName === "img" &&
+        typeof image.properties.src === "string" &&
+        isLocalSource(image.properties.src)
+      ) {
+        const path = pathOfHref(image.properties.src)?.path;
+        if (path !== undefined) {
+          return (
+            <FileEmbed
+              path={path}
+              alt={
+                typeof image.properties.alt === "string"
+                  ? image.properties.alt
+                  : ""
+              }
+              depth={depth}
+              renderMarkdown={renderMarkdown}
+            />
+          );
+        }
+      }
+      return <p>{children}</p>;
+    },
+    // An image of a file inside a line of text is a link to the file (the
+    // page has no way to load one); any other is drawn as it always was.
+    img({ src, alt }) {
+      if (typeof src === "string" && isLocalSource(src)) {
+        return <ExternalLink href={src}>{alt || src}</ExternalLink>;
+      }
+      return <img src={src} alt={alt} />;
+    },
     a({ href, children }) {
       return <ExternalLink href={href}>{children}</ExternalLink>;
     },
     table({ children }) {
       // Wide tables scroll inside their own box rather than widening the
-      // transcript.
-      return (
-        <div className="conversation-table">
-          <table>{children}</table>
-        </div>
-      );
+      // transcript, and copy as CSV (`Table.tsx`).
+      return <Table>{children}</Table>;
     },
   };
 }
 
-const SETTLED_COMPONENTS = componentsFor(true);
-const UNSETTLED_COMPONENTS = componentsFor(false);
+/** The components of each depth, made once: a new object would redraw every block. */
+const COMPONENTS = new Map<string, Components>();
 
-const MarkdownDocument = memo(function MarkdownDocument({
+function componentsAt(settled: boolean, depth: number): Components {
+  const key = `${settled}:${depth}`;
+  let components = COMPONENTS.get(key);
+  if (components === undefined) {
+    components = componentsFor(settled, depth);
+    COMPONENTS.set(key, components);
+  }
+  return components;
+}
+
+/**
+ * One Markdown document, drawn. `depth` is how many Markdown previews it is
+ * inside: 0 for an answer, 1 for a ```markdown block's preview.
+ */
+export const MarkdownDocument = memo(function MarkdownDocument({
   source,
   settled,
+  depth = 0,
 }: {
   readonly source: string;
   readonly settled: boolean;
+  readonly depth?: number;
 }) {
   const text = useMemo(() => normalizeMath(source), [source]);
   return (
@@ -239,7 +309,7 @@ const MarkdownDocument = memo(function MarkdownDocument({
       remarkPlugins={REMARK_PLUGINS}
       rehypePlugins={settled ? REHYPE_PLUGINS : REHYPE_PLUGINS_UNSETTLED}
       skipHtml
-      components={settled ? SETTLED_COMPONENTS : UNSETTLED_COMPONENTS}
+      components={componentsAt(settled, depth)}
     >
       {text}
     </ReactMarkdown>

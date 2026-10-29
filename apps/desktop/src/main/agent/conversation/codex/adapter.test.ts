@@ -23,7 +23,6 @@ import {
 	type TranscriptEntry,
 } from "../../../../model/conversation.js";
 import {
-	ProtocolMismatch,
 	RESTARTED,
 	RESTART_MARK,
 	type AdapterStep,
@@ -787,7 +786,9 @@ describe("a turn", () => {
 			kind: "turn-end",
 			outcome: "interrupted",
 		});
-		expect(conversationStatus(harness.transcript)).toBe("waiting"); // the approval is still open
+		// Codex aborts what the turn asked with the turn: the approval closes.
+		expect(harness.transcript.requests).toEqual([]);
+		expect(conversationStatus(harness.transcript)).toBe("idle");
 	});
 
 	it("carries chosen settings into the next turn/start", () => {
@@ -2196,7 +2197,7 @@ describe("what DevHub does not know", () => {
 	});
 });
 
-describe("a protocol DevHub stopped understanding", () => {
+describe("a protocol DevHub reads past", () => {
 	const cases: [string, object | string, RegExp][] = [
 		[
 			"a known item with a status it does not have",
@@ -2217,17 +2218,18 @@ describe("a protocol DevHub stopped understanding", () => {
 					},
 				},
 			},
-			/^params\.item\.status: expected one of inProgress \| completed \| failed \| declined, got a string \(CLI 0\.156\.1/,
+			// The command is drawn, ended without saying it succeeded.
+			/^notice\(info\): codex 0\.156\.1 sent something DevHub does not know at `params\.item\.status` \(expected one of inProgress \| completed \| failed \| declined, got "teleported"\); DevHub read past it\.$/,
 		],
 		[
 			"a line that is not JSON",
 			"{not json",
-			/^line: expected JSON, got \{not json/,
+			/^notice\(warning\): codex 0\.156\.1 printed a line DevHub cannot read \(line: expected JSON, got \{not json/,
 		],
 		[
 			"a reply to a request DevHub never made",
 			{ id: 99, result: {} },
-			/^message\.id: expected a reply to a request DevHub made, got one to 99/,
+			/^notice\(warning\): codex 0\.156\.1 answered a request DevHub did not make \(99\)/,
 		],
 		[
 			"a delta for a message that never started",
@@ -2235,31 +2237,111 @@ describe("a protocol DevHub stopped understanding", () => {
 				method: "item/agentMessage/delta",
 				params: { threadId: MAIN, turnId: "t", itemId: "ghost", delta: "x" },
 			},
-			/^params\.itemId: expected a delta for a streaming message, got one for ghost \(never started\)/,
+			/^notice\(warning\): codex 0\.156\.1 streamed into ghost, which is not a message that started; DevHub read past it\.$/,
+		],
+		[
+			"a known notification of a shape it does not read",
+			{ method: "turn/plan/updated", params: { threadId: MAIN } },
+			/^notice\(warning\): codex 0\.156\.1 sent `turn\/plan\/updated` in a shape DevHub does not read \(params\.turnId: expected a string/,
+		],
+		[
+			"a known item of a shape it does not read",
+			{
+				method: "item/completed",
+				params: {
+					threadId: MAIN,
+					turnId: "t",
+					item: { type: "commandExecution", id: "c", command: 7 },
+				},
+			},
+			/^notice\(warning\): codex 0\.156\.1 sent a `commandExecution` item DevHub cannot read \(params\.item\.command: expected a string, got a number/,
 		],
 	];
 
-	for (const [name, line, detail] of cases) {
-		it(`throws the shared ProtocolMismatch on ${name}, and is spent after`, () => {
+	for (const [name, line, notice] of cases) {
+		it(`says ${name} and goes on`, () => {
 			const harness = ready();
-			let thrown: unknown;
-			try {
-				harness.receive(line);
-			} catch (error) {
-				thrown = error;
-			}
-			expect(thrown).toBeInstanceOf(ProtocolMismatch);
-			expect((thrown as ProtocolMismatch).message).toMatch(detail);
-			expect((thrown as ProtocolMismatch).agentVersion).toContain("0.156.1");
-			expect(() =>
-				harness.receive({
-					method: "warning",
-					params: { threadId: null, message: "later" },
-				}),
-			).toThrow(/spent/);
-			expect(() => harness.command({ kind: "interrupt" })).toThrow(/spent/);
+			harness.receive(line);
+			expect(outline(harness.transcript)).toContainEqual(
+				expect.stringMatching(notice),
+			);
+			expect(harness.transcript.state).toEqual({
+				phase: "ready",
+				turn: "none",
+			});
+			// Not spent: the next line is read, and a command is taken.
+			harness.receive({
+				method: "warning",
+				params: { threadId: null, message: "later" },
+			});
+			expect(outline(harness.transcript).at(-1)).toBe("notice(warning): later");
+			harness.command({
+				kind: "send",
+				text: "go",
+				images: [],
+				origin: "person",
+			});
+			expect(harness.lastWrite()).toMatchObject({ method: "turn/start" });
 		});
 	}
+
+	it("says each kind once, however often it comes", () => {
+		const harness = ready();
+		harness.receive("{not json");
+		harness.receive("{still not json");
+		harness.receive({ id: 99, result: {} });
+		harness.receive({ id: 99, result: {} });
+		expect(outline(harness.transcript)).toHaveLength(2);
+	});
+
+	it("declines a known request it cannot read, so the turn is not left waiting", () => {
+		const harness = ready();
+		const before = harness.written.length;
+		harness.receive({
+			id: 3,
+			method: "mcpServer/elicitation/request",
+			params: {
+				threadId: MAIN,
+				turnId: "t",
+				serverName: "docs",
+				mode: "openai/form",
+				message: "Pick one",
+			},
+		});
+		expect(harness.writesSince(before)).toEqual([
+			{
+				id: 3,
+				error: {
+					code: -32601,
+					message: "DevHub does not handle mcpServer/elicitation/request",
+				},
+			},
+		]);
+		expect(harness.transcript.requests).toEqual([]);
+		expect(outline(harness.transcript)[0]).toMatch(
+			/asked DevHub for `mcpServer\/elicitation\/request`, which DevHub does not do \(DevHub cannot read it: params\.mode: expected one of form \| url/,
+		);
+	});
+
+	it("breaks, restartably, on a thread/start answer it cannot read at all", () => {
+		const harness = new Harness();
+		harness.start();
+		const [initialize, account] = fixture("handshake.handwritten.ndjson");
+		harness.receive(initialize!);
+		harness.receive(account!);
+		harness.receive({ id: 2, result: { thread: { id: 7 } } });
+		expect(harness.transcript.state).toMatchObject({
+			phase: "broken",
+			failure: {
+				code: "refused",
+				detail: expect.stringMatching(
+					/^thread\/start failed: an answer DevHub cannot read \(result\.thread\.id: expected a string/,
+				),
+			},
+		});
+		// A restart is still taken.
+		expect(harness.adapter.restart().kind).toBe("restart");
+	});
 });
 
 describe("replay", () => {
@@ -3702,6 +3784,213 @@ describe("DevHub's own instructions for the thread", () => {
 		expect(harness.lastWrite()).toMatchObject({
 			method: "thread/start",
 			params: { cwd: CWD, developerInstructions: "read SKILL.md" },
+		});
+	});
+});
+
+describe("a turn a usage limit ends (codex 0.165)", () => {
+	/** `rate-limit.handwritten.ndjson` up to and including line `upTo`, after DevHub sent "go". */
+	function run(upTo = Infinity): Harness {
+		const harness = ready();
+		harness.command({ kind: "send", text: "go", images: [], origin: "person" });
+		fixture("rate-limit.handwritten.ndjson").forEach((line, index) => {
+			if (index <= upTo) harness.receive(line);
+		});
+		return harness;
+	}
+	const ERROR_LINE = 10;
+
+	it("goes on through an error Codex retries", () => {
+		const harness = run(ERROR_LINE - 1);
+		expect(harness.transcript.state).toEqual({
+			phase: "ready",
+			turn: "running",
+		});
+		expect(outline(harness.transcript)).toContain(
+			"notice(warning): Reconnecting... 1/5\nRate limit reached for requests (retrying)",
+		);
+		expect(harness.transcript.requests).toHaveLength(1);
+	});
+
+	it("ends the turn at the error it will not retry: the turn is over, the calls interrupted, the approval closed", () => {
+		const harness = run(ERROR_LINE);
+		expect(harness.transcript.state).toEqual({ phase: "ready", turn: "none" });
+		expect(harness.transcript.requests).toEqual([]);
+		expect(harness.entry(`${MAIN}/item-test`)).toMatchObject({
+			status: "interrupted",
+		});
+		expect(harness.entry(`${MAIN}/item-push`)).toMatchObject({
+			status: "interrupted",
+		});
+		expect(harness.entry(`${MAIN}/turn/turn-1`)).toMatchObject({
+			kind: "turn-end",
+			outcome: "failed",
+			detail: expect.stringMatching(/^You’ve hit your usage limit\./),
+			limit: { resetsAt: 1_790_003_600_000 },
+		});
+		// And the person can go on at once.
+		harness.command({
+			kind: "send",
+			text: "next",
+			images: [],
+			origin: "person",
+		});
+		expect(harness.lastWrite()).toMatchObject({ method: "turn/start" });
+	});
+
+	it("takes what Codex says after the turn: the command's output and result, the turn's own end", () => {
+		const harness = run();
+		expect(outline(harness.transcript)).toEqual([
+			"user(person): go",
+			'tool commandExecution "npm test" succeeded -> "running 12 tests\\nok 12/12\\n"',
+			"notice(warning): Reconnecting... 1/5\nRate limit reached for requests (retrying)",
+			'tool commandExecution "git push" interrupted',
+			"notice(error): You’ve hit your usage limit. Upgrade to Pro (https://chatgpt.com/explore/pro), visit https://chatgpt.com/settings/usage to purchase more credits or try again at 3:00 PM.",
+			"turn-end failed 9000ms",
+			"notice(warning): codex 0.156.1 streamed into item-late, which is not a message that started; DevHub read past it.",
+		]);
+		expect(harness.transcript.state).toEqual({ phase: "ready", turn: "none" });
+		// Nothing is written for the request Codex dropped with the turn.
+		expect(harness.lastWrite()).toMatchObject({ method: "turn/start" });
+	});
+
+	it("reads back the same from its journals, so it can be resumed", () => {
+		const live = run();
+		const replayed = new Harness();
+		for (const line of live.written) {
+			for (const event of replayed.adapter.sent(line).events) {
+				replayed.transcript = applyEvent(replayed.transcript, event);
+			}
+		}
+		for (const line of live.received) replayed.receive(line);
+		expect(replayed.written).toEqual([]);
+		expect(replayed.transcript).toEqual(live.transcript);
+	});
+
+	it("reads past a delta for a message whose turn already ended", () => {
+		const harness = ready();
+		harness.command({ kind: "send", text: "go", images: [], origin: "person" });
+		const lines = fixture("turn.handwritten.ndjson");
+		for (const line of lines.slice(0, 11)) harness.receive(line);
+		const end = {
+			method: "turn/completed",
+			params: {
+				threadId: MAIN,
+				turn: {
+					id: "turn-1",
+					rootTurnId: "turn-1",
+					items: [],
+					itemsView: "notLoaded",
+					// Said as still running: read past, ended as failed.
+					status: "inProgress",
+					error: null,
+					startedAt: null,
+					completedAt: null,
+					durationMs: null,
+				},
+			},
+		};
+		harness.receive(end);
+		harness.receive({
+			method: "item/agentMessage/delta",
+			params: {
+				threadId: MAIN,
+				turnId: "turn-1",
+				itemId: "item-say",
+				delta: "!",
+			},
+		});
+		expect(outline(harness.transcript).slice(-4)).toEqual([
+			"assistant: I'll run ",
+			"notice(warning): codex 0.156.1 said a turn completed with the status inProgress; DevHub ends it as failed.",
+			"turn-end failed -ms",
+			"notice(warning): codex 0.156.1 streamed into item-say, which is a message that has ended; DevHub read past it.",
+		]);
+		expect(harness.transcript.state).toEqual({ phase: "ready", turn: "none" });
+	});
+});
+
+describe("resuming a thread with codex 0.165", () => {
+	function resumed(): Harness {
+		const harness = new Harness({ ...OPTIONS, resumeThreadId: MAIN });
+		harness.start();
+		for (const line of fixture("resume.handwritten.ndjson"))
+			harness.receive(line);
+		return harness;
+	}
+
+	it("draws its history, reading past what it does not know, and is ready", () => {
+		const harness = resumed();
+		expect(harness.writesSince(0)).toEqual([
+			expect.objectContaining({ id: 0, method: "initialize" }),
+			{ method: "initialized" },
+			expect.objectContaining({ id: 1, method: "account/read" }),
+			{
+				id: 2,
+				method: "thread/resume",
+				params: { threadId: MAIN, cwd: CWD },
+			},
+			expect.objectContaining({ id: 3, method: "model/list" }),
+			expect.objectContaining({ id: 4, method: "skills/list" }),
+		]);
+		expect(outline(harness.transcript)).toEqual([
+			"notice(info): Full-history hydration is deprecated for paginated threads; use `excludeTurns: true`, then page with `thread/turns/list` and `thread/items/list`.",
+			'notice(info): codex 0.165.0 sent something DevHub does not know at `result.thread.turns[0].items[3].status` (expected one of inProgress | completed | failed | declined, got "skipped"); DevHub read past it.',
+			'notice(info): codex 0.165.0 sent something DevHub does not know at `result.thread.turns[0].items[7].tool` (expected one of spawnAgent | sendInput | resumeAgent | wait | closeAgent | sendMessage | followupTask | interruptAgent | listAgents, got "renameAgent"); DevHub read past it.',
+			'notice(info): codex 0.165.0 sent something DevHub does not know at `result.thread.turns[3].status` (expected one of completed | interrupted | failed | inProgress, got "paused"); DevHub read past it.',
+			"notice(info): codex 0.165.0 sent something DevHub does not know at `result.thread.turns[4].id` (expected a string, got a number); DevHub read past it.",
+			"user(person): Run the tests",
+			"assistant: [thinking] Running the suite",
+			'tool commandExecution "npm test" succeeded -> "ok\\n"',
+			'tool commandExecution "npm run lint" interrupted',
+			'tool webSearch "Open: https://example.com/docs" succeeded',
+			'tool imageGeneration "Generate an image: A diagram of the build" succeeded -> "image"',
+			'tool sleep "Sleep 5s" succeeded',
+			"notice(info): codex 0.165.0 collabAgentToolCall item",
+			"assistant: All green.",
+			"turn-end completed 1200ms",
+			"user(person): Now the e2e suite",
+			'tool imageGeneration "Generate an image" failed -> "Image generation reached its usage limit."',
+			"turn-end failed 300ms",
+			"user(person): Deploy",
+			'tool commandExecution "make deploy" interrupted',
+			"turn-end interrupted -ms",
+			"assistant: Waiting.",
+			"turn-end completed -ms",
+		]);
+		expect(harness.transcript.state).toEqual({ phase: "ready", turn: "none" });
+		expect(harness.entry(`${MAIN}/a-img`)).toMatchObject({
+			output: [
+				{
+					kind: "image",
+					image: {
+						source: {
+							kind: "file",
+							path: "/home/testuser/.codex/generated_images/a-img.png",
+						},
+					},
+				},
+			],
+		});
+		// A failed turn of the history says why, but sets no limit: it is over.
+		expect(harness.entry(`${MAIN}/turn/turn-b`)).toMatchObject({
+			detail: expect.stringMatching(/usage limit/),
+			limit: undefined,
+		});
+	});
+
+	it("goes on with the thread", () => {
+		const harness = resumed();
+		harness.command({
+			kind: "send",
+			text: "go on",
+			images: [],
+			origin: "person",
+		});
+		expect(harness.lastWrite()).toMatchObject({
+			id: 5,
+			method: "turn/start",
+			params: { threadId: MAIN },
 		});
 	});
 });

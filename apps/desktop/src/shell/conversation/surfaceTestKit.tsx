@@ -9,6 +9,7 @@ import type { Transcript } from "../../model/conversation";
 import type { ConversationActions } from "./ConversationContext";
 import type { IssueRepository } from "./issueLinks";
 import { ConversationSurface } from "./ConversationSurface";
+import type { ComposerInsertion } from "./Composer";
 
 /** jsdom lays nothing out, so there is nothing for it to observe. */
 export function installResizeObserver(): void {
@@ -25,6 +26,9 @@ export function fakeActions(
   return {
     writeClipboard: vi.fn(() => Promise.resolve()),
     writeClipboardImage: vi.fn(() => Promise.resolve()),
+    writeClipboardRich: vi.fn(() => Promise.resolve()),
+    saveSlidesPdf: vi.fn(() => Promise.resolve(undefined)),
+    saveSlideImages: vi.fn(() => Promise.resolve([])),
     // A menu that is dismissed, unless a test says what is chosen.
     showContextMenu: vi.fn(() => Promise.resolve(undefined)),
     openExternalUrl: vi.fn(() => Promise.resolve()),
@@ -52,6 +56,9 @@ export function fakeActions(
     resolvePaths: vi.fn((_cwd: string | undefined, paths: readonly string[]) =>
       Promise.resolve(paths.map(() => null)),
     ),
+    // No file can be embedded unless a test says so.
+    readEmbedFile: vi.fn(() => Promise.resolve(null)),
+    embedSignature: vi.fn(() => Promise.resolve(null)),
     openFile: vi.fn(() => Promise.resolve()),
     reportFailure: vi.fn(),
     ...overrides,
@@ -70,6 +77,7 @@ export function draw(
   /** The Agent's Workspace's GitHub repository, if it has one. */
   issueRepository?: IssueRepository,
 ) {
+  let inserted: readonly ComposerInsertion[] = [];
   const surface = (
     next: Transcript,
     nextHidden: boolean,
@@ -82,6 +90,7 @@ export function draw(
       hidden={nextHidden}
       label="Agent 1"
       savedDraft={nextDraft}
+      inserted={inserted}
       issueRepository={issueRepository}
     />
   );
@@ -100,6 +109,11 @@ export function draw(
     /** Main answering the attachment with the saved draft. */
     answerDraft(next: string) {
       draft = next;
+      view.rerender(surface(current, currentHidden, draft));
+    },
+    /** Main putting words in the composer ("Send to Agent…"). */
+    insert(text: string) {
+      inserted = [...inserted, { id: inserted.length + 1, text }];
       view.rerender(surface(current, currentHidden, draft));
     },
   };

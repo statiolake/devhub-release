@@ -745,7 +745,7 @@
   margin-bottom: 0;
 }
 
-.conversation-markdown :is(p, ul, ol, blockquote, .conversation-table) {
+.conversation-markdown :is(p, ul, ol, blockquote, .conversation-table-block) {
   margin: 0.75em 0;
 }
 
@@ -857,6 +857,31 @@
   overflow-x: auto;
   border: 1px solid var(--line-soft);
   border-radius: var(--radius-panel);
+}
+
+/* The copy sits in the header row's corner, in room kept for it, only while
+   the pointer or the keyboard is in the table. */
+.conversation-table-block {
+  position: relative;
+}
+
+.conversation-table-actions {
+  position: absolute;
+  top: 4px;
+  right: 4px;
+  display: inline-flex;
+  font-size: 0.8em;
+  opacity: 0;
+  transition: opacity var(--motion-fast) var(--ease-standard);
+}
+
+.conversation-table-block tr > :last-child {
+  padding-right: 2.4em;
+}
+
+.conversation-table-block:hover > .conversation-table-actions,
+.conversation-table-block:focus-within > .conversation-table-actions {
+  opacity: 1;
 }
 
 .conversation-table table {
@@ -985,8 +1010,240 @@
   }
 }
 
-.conversation-diagram-toggle[aria-pressed="true"] {
+.conversation-diagram-toggle[aria-pressed="true"],
+.conversation-preview-toggle[aria-pressed="true"] {
   color: var(--secondary);
+}
+
+/* A ```markdown block, drawn: a document quoted in the answer, set in a
+   frame of its own and a step smaller, so it does not read as more of the
+   answer around it. */
+.conversation-markdown-preview-body {
+  padding: var(--space-2) var(--space-4);
+  font-size: 0.95em;
+  overflow-wrap: anywhere;
+  animation: conversation-diagram-in var(--motion-base) var(--ease-enter);
+}
+
+.conversation-markdown-preview-body > :first-child {
+  margin-top: var(--space-2);
+}
+
+.conversation-markdown-preview-body > :last-child {
+  margin-bottom: var(--space-2);
+}
+
+/* A Marp deck: one slide, the width of the column, and a quiet line under
+   it to move through the deck. */
+.conversation-slides-stage {
+  display: flex;
+  justify-content: center;
+  padding: var(--space-3) var(--space-3) 0;
+  outline: none;
+}
+
+.conversation-slides-stage:focus-visible img {
+  outline: 2px solid var(--focus-ring);
+  outline-offset: 2px;
+}
+
+.conversation-slides-stage img {
+  display: block;
+  width: 100%;
+  max-width: 720px;
+  height: auto;
+  border-radius: var(--radius-control);
+  box-shadow: 0 0 0 1px var(--line-soft);
+  user-select: none;
+  animation: conversation-diagram-in var(--motion-base) var(--ease-enter);
+}
+
+.conversation-slides-bar {
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  gap: var(--space-1);
+  padding: var(--space-1) 0 var(--space-2);
+  color: var(--secondary);
+  font-size: 0.8em;
+}
+
+.conversation-slides-counter {
+  min-width: 4.5em;
+  text-align: center;
+  font-variant-numeric: tabular-nums;
+}
+
+.conversation-slides-bar .conversation-copy:disabled {
+  opacity: 0.35;
+  background: none;
+}
+
+@media (prefers-reduced-motion: reduce) {
+  .conversation-markdown-preview-body,
+  .conversation-slides-stage img {
+    animation: none;
+  }
+}
+
+/* A ```html block: the page in a frame that can only be looked at, a
+   fixed height the person can drag taller. Its own ground: a page is light
+   unless it says otherwise. */
+.conversation-html-stage {
+  height: 360px;
+  min-height: 120px;
+  max-height: 80vh;
+  overflow: hidden;
+  resize: vertical;
+}
+
+.conversation-html-frame {
+  display: block;
+  width: 100%;
+  height: 100%;
+  border: 0;
+  background: #ffffff;
+  color-scheme: light;
+}
+
+/* A file an answer embeds: drawn as its kind is, its path in the header as
+   a button that opens it in the editor. Until its bytes arrive, a quiet
+   frame holds its place; a file that cannot be drawn is one quiet line. */
+.conversation-embed-name {
+  max-width: 70%;
+  overflow: hidden;
+  padding: 0;
+  border: 0;
+  background: none;
+  color: inherit;
+  font-size: inherit;
+  text-align: left;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+.conversation-embed-name:hover {
+  color: var(--primary);
+  text-decoration: underline;
+}
+
+.conversation-embed-name:focus-visible {
+  outline: 2px solid var(--focus-ring);
+  outline-offset: 1px;
+}
+
+.conversation-embed-reading {
+  height: 4.5em;
+  margin: 0.75em 0;
+  border: 1px solid var(--line-soft);
+  border-radius: var(--radius-panel);
+  background: var(--wash);
+}
+
+.conversation-embed-note {
+  margin: 0.75em 0;
+  color: var(--secondary);
+  font-size: 0.85em;
+}
+
+/* A drawing that opens large: a zoom-in cursor says so. */
+[data-enlarge],
+.conversation-slides-stage {
+  cursor: zoom-in;
+}
+
+/* ------------------------------------------------------------- Lightbox */
+
+/* A drawing opened large, over the Agents page: the page dimmed behind,
+   the drawing fitted to the window, arriving the way a popover does. */
+.conversation-lightbox {
+  position: fixed;
+  z-index: 1000;
+  inset: 0;
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  padding: var(--space-6);
+  background: color-mix(in srgb, black 55%, transparent);
+  animation: conversation-fade-in var(--motion-base) var(--ease-enter);
+}
+
+.conversation-lightbox-dialog {
+  position: relative;
+  display: flex;
+  max-width: 100%;
+  max-height: 100%;
+  outline: none;
+  animation: conversation-popover-in var(--motion-base) var(--ease-enter);
+}
+
+.conversation-lightbox-close {
+  position: fixed;
+  top: var(--space-3);
+  right: var(--space-3);
+  background: var(--material-float);
+  box-shadow: var(--elevation-2);
+}
+
+.conversation-lightbox-stage {
+  max-width: calc(100vw - 64px);
+  max-height: calc(100vh - 64px);
+  overflow: auto;
+  border-radius: var(--radius-panel);
+  background: var(--surface);
+  box-shadow: var(--elevation-3);
+}
+
+.conversation-lightbox-stage img {
+  display: block;
+  width: auto;
+  height: auto;
+  max-width: calc(100vw - 64px);
+  max-height: calc(100vh - 64px);
+  padding: var(--space-4);
+  box-sizing: border-box;
+  object-fit: contain;
+  cursor: zoom-in;
+}
+
+/* At its own size: as large as it is, scrolled to pan. */
+.conversation-lightbox-stage[data-actual] img {
+  max-width: none;
+  max-height: none;
+  cursor: zoom-out;
+}
+
+.conversation-lightbox-page {
+  width: min(1200px, calc(100vw - 64px));
+  height: calc(100vh - 64px);
+  border-radius: var(--radius-panel);
+  box-shadow: var(--elevation-3);
+}
+
+.conversation-lightbox-slides {
+  display: flex;
+  flex-direction: column;
+  align-items: center;
+}
+
+.conversation-lightbox-slides img {
+  display: block;
+  width: min(calc(100vw - 64px), calc((100vh - 120px) * 16 / 9));
+  height: auto;
+  border-radius: var(--radius-control);
+  box-shadow: var(--elevation-3);
+}
+
+.conversation-lightbox-slides .conversation-slides-bar {
+  color: white;
+  font-size: 0.95em;
+}
+
+@media (prefers-reduced-motion: reduce) {
+  .conversation-lightbox,
+  .conversation-lightbox-dialog {
+    animation: none;
+  }
 }
 
 /* The source drawn in place of a diagram that would not draw, and a quiet
@@ -1449,6 +1706,68 @@
 
 .conversation-diff-line[data-line="hunk"] {
   color: var(--secondary);
+}
+
+/* A ```diff block, drawn: the tool diffs' rows, coloured as the file's
+   language, inline or side by side. */
+.conversation-diff-preview .conversation-diff-file + .conversation-diff-file {
+  border-top: 1px solid var(--line-soft);
+}
+
+.conversation-diff-preview .conversation-diff-path {
+  background: var(--wash);
+}
+
+.conversation-diff-from {
+  color: var(--tertiary);
+}
+
+.conversation-diff-status {
+  margin-left: var(--space-2);
+  padding: 0 0.5em;
+  border-radius: var(--radius-pill);
+  background: var(--sunken);
+  color: var(--secondary);
+  font-size: 0.9em;
+}
+
+.conversation-diff-status[data-status="added"] {
+  color: var(--status-idle);
+}
+
+.conversation-diff-status[data-status="deleted"] {
+  color: var(--danger);
+}
+
+.conversation-diff-binary {
+  padding: var(--space-2) var(--space-3);
+  color: var(--secondary);
+  font-size: 0.85em;
+}
+
+.conversation-diff-text span[style] {
+  color: light-dark(var(--code-light), var(--code-dark));
+}
+
+.conversation-diff-pair {
+  display: grid;
+  grid-template-columns: minmax(0, 1fr) minmax(0, 1fr);
+}
+
+.conversation-diff-pair > .conversation-diff-line {
+  grid-template-columns: auto minmax(0, 1fr);
+}
+
+.conversation-diff-pair > .conversation-diff-line + .conversation-diff-line {
+  border-left: 1px solid var(--line-soft);
+}
+
+.conversation-diff-lines[data-split] > [data-line="hunk"] {
+  padding-left: var(--space-3);
+}
+
+.conversation-diff-line[data-line="empty"] {
+  background: color-mix(in srgb, var(--sunken) 60%, transparent);
 }
 
 /* A call's readable view, under its row: its diff, plan or images. */

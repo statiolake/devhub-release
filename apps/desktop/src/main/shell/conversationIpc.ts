@@ -11,6 +11,7 @@ import {
 	CONVERSATION_CHANNELS,
 	type ConversationAttachment,
 	type ConversationCommandWire,
+	type EmbedFileWire,
 } from "../../ipc/conversation.js";
 import {
 	attachedImages,
@@ -31,6 +32,7 @@ import type { AgentDrafts } from "../agent/conversation/drafts.js";
 import type { FileSelection } from "../cli/openFiles.js";
 import { fileSelection } from "../agent/conversation/pathLinks.js";
 import type { GuiConversations } from "./agentWiring.js";
+import type { PastSessionWire } from "../../ipc/contract.js";
 
 export interface ConversationIpcOptions {
 	readonly ipcMain: IpcMain;
@@ -47,6 +49,14 @@ export interface ConversationIpcOptions {
 	) => Promise<unknown>;
 	/** Ask the model to restart an Agent's session: the one way the Sidebar and the chord go too. */
 	readonly restart: (agentId: AgentId) => Promise<unknown>;
+	/**
+	 * `/resume` on a session of another worktree of the Agent's repository:
+	 * gone on with there, in a new Agent, and this one left as it is.
+	 */
+	readonly resumeElsewhere: (
+		agentId: AgentId,
+		session: PastSessionWire,
+	) => Promise<unknown>;
 	/** The session a terminal Agent's CLI is in (`AgentWiring.terminalSession`). */
 	readonly terminalSession: (agentId: AgentId) => Promise<string>;
 	/** Which of a conversation's path candidates are files on the Agent's machine (`resolvePathCandidates`). */
@@ -55,6 +65,16 @@ export interface ConversationIpcOptions {
 		cwd: string | undefined,
 		paths: readonly string[],
 	) => Promise<readonly (string | null)[]>;
+	/** A file a conversation embeds, read from the Agent's machine (`readEmbedFile`). */
+	readonly readEmbedFile: (
+		agentId: AgentId,
+		path: unknown,
+	) => Promise<EmbedFileWire | null>;
+	/** What changes when that file does (`embedSignature`). */
+	readonly embedSignature: (
+		agentId: AgentId,
+		path: unknown,
+	) => Promise<string | null>;
 	/** Open a file a conversation links to, in the editor `routeAgentOpen` says. */
 	readonly openFile: (
 		agentId: AgentId,
@@ -77,8 +97,23 @@ export interface ConversationIpcOptions {
 	readonly fail: (error: unknown) => Error;
 }
 
-export function registerConversationIpc(options: ConversationIpcOptions): void {
+/** What the rest of main reaches of the Agents page's conversations. */
+export interface ConversationIpc {
+	/**
+	 * Words for a GUI Agent's composer, after its draft, focused and not sent
+	 * ("Send to Agent…"). Told to the page at once when it has the Agent
+	 * attached; otherwise held and handed out with the attachment, which is
+	 * how an Agent that has only just been started gets them.
+	 */
+	insert(agentId: AgentId, text: string): void;
+}
+
+export function registerConversationIpc(
+	options: ConversationIpcOptions,
+): ConversationIpc {
 	const attached = new Set<AgentId>();
+	/** Words for composers no page has attached yet, oldest first. */
+	const held = new Map<AgentId, string[]>();
 
 	/**
 	 * The page no longer has the Agent's held messages open: none of them is
@@ -156,9 +191,12 @@ export function registerConversationIpc(options: ConversationIpcOptions): void {
 			// Subscribed before the snapshot is taken, so no event can fall between
 			// them; the page drops what the snapshot already holds by its revision.
 			attached.add(agentId);
+			const inserted = held.get(agentId) ?? [];
+			held.delete(agentId);
 			return {
 				...conversation.snapshot(),
 				draft: options.drafts.get(agentId),
+				inserted,
 			};
 		},
 	);
@@ -206,6 +244,13 @@ export function registerConversationIpc(options: ConversationIpcOptions): void {
 		return options.conversations.resume(agentId, session);
 	});
 
+	handle(
+		CONVERSATION_CHANNELS.resumeSessionElsewhere,
+		async (agentId, session) => {
+			await options.resumeElsewhere(agentId, pastSessionWire(session));
+		},
+	);
+
 	handle(CONVERSATION_CHANNELS.mcpSignIn, (agentId, server) => {
 		if (typeof server !== "string")
 			throw new Error(`${JSON.stringify(server)} is not an MCP server`);
@@ -236,6 +281,15 @@ export function registerConversationIpc(options: ConversationIpcOptions): void {
 			throw new Error(`${JSON.stringify(paths)} is not a list of paths`);
 		return options.resolvePaths(agentId, cwd, paths);
 	});
+
+	// The path is checked where it is read (`embedPath`): absolute, and a
+	// type an embed draws.
+	handle(CONVERSATION_CHANNELS.readEmbedFile, (agentId, path) =>
+		options.readEmbedFile(agentId, path),
+	);
+	handle(CONVERSATION_CHANNELS.embedSignature, (agentId, path) =>
+		options.embedSignature(agentId, path),
+	);
 
 	handle(CONVERSATION_CHANNELS.openFile, (agentId, path, range) => {
 		if (typeof path !== "string" || !path.startsWith("/"))
@@ -299,6 +353,17 @@ export function registerConversationIpc(options: ConversationIpcOptions): void {
 				return conversation.command(request);
 		}
 	});
+
+	return {
+		insert(agentId, text) {
+			const page = options.agentsPage();
+			if (attached.has(agentId) && page !== undefined && !page.isDestroyed()) {
+				page.send(CONVERSATION_CHANNELS.insert, agentId, text);
+				return;
+			}
+			held.set(agentId, [...(held.get(agentId) ?? []), text]);
+		},
+	};
 }
 
 /** What the page asked for, checked; a person's words are the person's. */
@@ -413,4 +478,29 @@ function requestFrom(wire: unknown):
 		}
 	}
 	throw new Error(`${JSON.stringify(wire)} is not a conversation command`);
+}
+
+/**
+ * A listed session as the page sent it back, checked: the fields the resume
+ * reads, each of the type the listing gave it.
+ */
+function pastSessionWire(value: unknown): PastSessionWire {
+	if (typeof value !== "object" || value === null)
+		throw new Error(`${JSON.stringify(value)} is not a listed session`);
+	const session = value as Record<string, unknown>;
+	const worktree = session["worktree"] as Record<string, unknown> | undefined;
+	if (
+		typeof session["id"] !== "string" ||
+		typeof session["title"] !== "string" ||
+		(session["cwd"] !== undefined && typeof session["cwd"] !== "string") ||
+		typeof worktree !== "object" ||
+		worktree === null ||
+		typeof worktree["root"] !== "string" ||
+		typeof worktree["present"] !== "boolean" ||
+		(worktree["branch"] !== undefined && typeof worktree["branch"] !== "string")
+	)
+		throw new Error(
+			`${JSON.stringify(value)} is not a session of another worktree`,
+		);
+	return value as PastSessionWire;
 }

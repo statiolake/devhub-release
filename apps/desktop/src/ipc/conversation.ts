@@ -37,6 +37,7 @@ export const CONVERSATION_CHANNELS = {
 	listSessions: "devhub:conversation:list-sessions",
 	previewSession: "devhub:conversation:preview-session",
 	resumeSession: "devhub:conversation:resume-session",
+	resumeSessionElsewhere: "devhub:conversation:resume-session-elsewhere",
 	restartSession: "devhub:conversation:restart-session",
 	rewind: "devhub:conversation:rewind",
 	saveDraft: "devhub:conversation:save-draft",
@@ -46,11 +47,25 @@ export const CONVERSATION_CHANNELS = {
 	mcpSignInDismiss: "devhub:conversation:mcp-sign-in-dismiss",
 	resolvePaths: "devhub:conversation:resolve-paths",
 	openFile: "devhub:conversation:open-file",
+	readEmbedFile: "devhub:conversation:read-embed-file",
+	embedSignature: "devhub:conversation:embed-signature",
 	cliDefaults: "devhub:conversation:cli-defaults",
 	setCliDefault: "devhub:conversation:set-cli-default",
 	/** main → page: `(agentId, revision, event)`. */
 	event: "devhub:conversation:event",
+	/**
+	 * main → page: `(agentId, text)` — words for the Agent's composer, after
+	 * its draft and not sent ("Send to Agent…", `main/shell/sendToAgent.ts`).
+	 */
+	insert: "devhub:conversation:insert",
 } as const;
+
+/** A file an answer embeds, as read from the Agent's machine. */
+export interface EmbedFileWire {
+	readonly mediaType: string;
+	readonly bytes: Uint8Array;
+	readonly signature: string;
+}
 
 /** What the page may ask of a conversation. A person's words are always the person's. */
 export type ConversationCommandWire =
@@ -126,7 +141,17 @@ export interface ConversationAttachment {
 	 * there is none.
 	 */
 	readonly draft: string;
+	/**
+	 * Words to add to the composer after the draft, oldest first, that main
+	 * was given for this Agent while no page had it attached ("Send to
+	 * Agent…" to an Agent that has just been started). Each is handed out
+	 * once; after the attachment they arrive through `onInsert`.
+	 */
+	readonly inserted: readonly string[];
 }
+
+/** Words for the composer, after what is in it: put there, never sent. */
+export type ConversationInsertListener = (text: string) => void;
 
 export type ConversationEventListener = (
 	revision: number,
@@ -142,6 +167,7 @@ export interface ConversationApi {
 	attach(
 		agentId: string,
 		onEvent: ConversationEventListener,
+		onInsert?: ConversationInsertListener,
 	): Promise<ConversationAttachment>;
 	detach(agentId: string): Promise<void>;
 	send(
@@ -209,6 +235,16 @@ export interface ConversationApi {
 	 * runs or when the session cannot be read back.
 	 */
 	resumeSession(agentId: string, session: string): Promise<void>;
+	/**
+	 * `/resume` on a session that ran in another worktree of the Agent's
+	 * repository (`PastSessionWire.worktree`): it is gone on with there, in a
+	 * new Agent of the same profile in that worktree's Workspace — opened, or
+	 * the worktree made again on its branch — and this Agent is left as it is.
+	 */
+	resumeSessionElsewhere(
+		agentId: string,
+		session: PastSessionWire,
+	): Promise<void>;
 	setSetting(
 		agentId: string,
 		which: "model" | "effort" | "mode",
@@ -248,6 +284,19 @@ export interface ConversationApi {
 		cwd: string | undefined,
 		paths: readonly string[],
 	): Promise<readonly (string | null)[]>;
+	/**
+	 * The bytes of a file an answer embeds (`![alt](path)`), on the Agent's
+	 * machine: an absolute path `resolvePaths` answered, of a type an embed
+	 * draws, at most 20 MB (`main/agent/conversation/embedFiles.ts`). `null`
+	 * when there is no such file; rejects with the reason it may not be read.
+	 */
+	readEmbedFile(agentId: string, path: string): Promise<EmbedFileWire | null>;
+	/**
+	 * What changes when that file does (its size, time and checksum), or
+	 * `null` when it is gone: asked while an embed is on screen, so a file the
+	 * Agent writes again is drawn again.
+	 */
+	embedSignature(agentId: string, path: string): Promise<string | null>;
 	/**
 	 * Open a file on the Agent's machine (an absolute path `resolvePaths`
 	 * answered) in the editor of the open Workspace that contains it, else

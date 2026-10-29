@@ -102,7 +102,7 @@ const EX_NAMES: readonly (readonly [string, string, string?])[] = [
 	['tabnew', 'tabnew'], ['tabedit', 'tabe'], ['tabnext', 'tabn'], ['tabprevious', 'tabp'], ['tabNext', 'tabN', 'tabprevious'],
 	['tabclose', 'tabc'], ['tabonly', 'tabo'], ['tabfirst', 'tabfir'], ['tabrewind', 'tabr', 'tabfirst'], ['tablast', 'tabl'],
 	['tabmove', 'tabm'], ['tabs', 'tabs'],
-	['bnext', 'bn'], ['bprevious', 'bp'], ['bNext', 'bN', 'bprevious'], ['bdelete', 'bd'], ['bwipeout', 'bw', 'bdelete'],
+	['bnext', 'bn'], ['bprevious', 'bp'], ['bNext', 'bN', 'bprevious'], ['bdelete', 'bd'], ['bwipeout', 'bw'],
 	['bfirst', 'bf'], ['brewind', 'br', 'bfirst'], ['blast', 'bl'], ['buffers', 'buffers'], ['files', 'files', 'buffers'], ['ls', 'ls', 'buffers'],
 	['buffer', 'b'], ['saveas', 'sav'], ['close', 'clo'], ['only', 'on'],
 	['cnext', 'cn'], ['cprevious', 'cp'], ['cNext', 'cN', 'cprevious'], ['copen', 'cope'], ['cclose', 'ccl'],
@@ -159,12 +159,33 @@ const SAVE_ALL = 'workbench.action.files.saveAll';
  * (browser/vimWindows.ts).
  */
 const UPDATE = 'devhubVim.update';
-const CLOSE = 'workbench.action.closeActiveEditor';
-const CLOSE_ALL = 'workbench.action.closeAllEditors';
-const REVERT_CLOSE = 'workbench.action.revertAndCloseActiveEditor';
-/** Vim: closing the last window of a tab page closes the tab page (browser/vimTabPages.ts). */
-const CLOSE_EMPTY_TAB = 'devhubVim.tabpage.closeIfEmpty';
+/** The buffer commands (browser/vimBuffers.ts). */
+const BUF = 'devhubVim.buffer.';
+const BUF_ARGS = { arg: '${args}', count: '${count}' };
 const TAB = 'devhubVim.tabpage.';
+
+/**
+ * Vim's quit of the current window (`:q` `:wq` `:x` `ZZ` `CTRL-W q`): the
+ * window (an editor group) closes, its buffers hidden; the last window of a
+ * tab page closes the tab page, the last one of the last tab page closes the
+ * Workspace. With `!` (`:q!` `ZQ`) its current editor drops its changes
+ * first (browser/vimTabPages.ts quitWindow). Two commands rather than one with an
+ * argument, so that a comment input tells them apart by the command alone
+ * (browser/vimWindows.ts COMMENT_WINDOW_STEPS).
+ */
+export const QUIT_WINDOW_COMMAND = 'devhubVim.tabpage.quitWindow';
+export const QUIT_WINDOW_DISCARD_COMMAND = 'devhubVim.tabpage.quitWindowDiscard';
+/** `:clo[se]` / `CTRL-W c`: the window, never the last one (E444). */
+export const CLOSE_WINDOW_COMMAND = 'devhubVim.tabpage.closeWindow';
+/**
+ * Vim quitting: DevHub's close of the Workspace (`:qa` `:wqa` `:xa`, and `:q`
+ * on the last window of the last tab page), with `{ discard: 'all' }`
+ * (`:qa!`) or `{ discard: 'active' }` (`:q!`) dropping changes first
+ * (electron-browser/vimQuit.contribution.ts).
+ */
+export const CLOSE_WORKSPACE_COMMAND = 'devhubVim.closeWorkspace';
+/** Vim's error for closing the last window. */
+export const E444 = 'E444: Cannot close last window';
 
 type StepsInput = string | ExStep | readonly (string | ExStep)[];
 
@@ -204,11 +225,13 @@ export const BUILTIN_EX_SPECS: Readonly<Record<string, ExSpec>> = {
 	write: vim('write', { bang: true, nargs: '?', complete: 'file', defaultRange: '%', shell: true }),
 	wall: vs(SAVE_ALL, { bang: true }),
 	update: vs(UPDATE, { bang: true }),
-	quit: vs([...withBang(CLOSE, REVERT_CLOSE), { command: CLOSE_EMPTY_TAB }], { bang: true }),
-	qall: vs(withBang(CLOSE_ALL, ['workbench.action.files.revert', CLOSE_ALL]), { bang: true }),
-	wq: vs([SAVE, CLOSE, CLOSE_EMPTY_TAB], { bang: true }),
-	xit: vs([UPDATE, CLOSE, CLOSE_EMPTY_TAB], { bang: true }),
-	xall: vs([SAVE_ALL, CLOSE_ALL], { bang: true }),
+	// the window (editor group), not the buffer (editor): `:bd` closes that
+	quit: vs(withBang(QUIT_WINDOW_COMMAND, QUIT_WINDOW_DISCARD_COMMAND), { bang: true }),
+	// Vim quitting: the Workspace closes (`:qa!` dropping every change first)
+	qall: vs(withBang(CLOSE_WORKSPACE_COMMAND, { command: CLOSE_WORKSPACE_COMMAND, args: { discard: 'all' } }), { bang: true }),
+	wq: vs([SAVE, QUIT_WINDOW_COMMAND], { bang: true }),
+	xit: vs([UPDATE, QUIT_WINDOW_COMMAND], { bang: true }),
+	xall: vs([SAVE_ALL, CLOSE_WORKSPACE_COMMAND], { bang: true }),
 	// 'nosplitbelow' / 'nosplitright' (the defaults): the new window is above / left, and gets the focus
 	// `:sp {file}` ...: the split, then the file in the new window (devhubVim.open)
 	split: vs(['workbench.action.splitEditorUp', OPEN({ replace: true })], FILE),
@@ -233,17 +256,20 @@ export const BUILTIN_EX_SPECS: Readonly<Record<string, ExSpec>> = {
 	tablast: vs(TAB + 'last'),
 	tabmove: vs({ command: TAB + 'move', args: { arg: '${args}' } }, { nargs: '?' }),
 	tabs: vs(TAB + 'list'),
-	bnext: vs('workbench.action.nextEditor', { bang: true, nargs: '?' }),
-	bprevious: vs('workbench.action.previousEditor', { bang: true, nargs: '?' }),
-	bdelete: vs(withBang(CLOSE, REVERT_CLOSE), { bang: true, nargs: '*', complete: 'buffer' }),
-	bfirst: vs('workbench.action.firstEditorInGroup', { bang: true }),
-	blast: vs('workbench.action.lastEditorInGroup', { bang: true }),
-	buffers: vs('workbench.action.showAllEditors', { bang: true }),
-	buffer: vs({ command: 'workbench.action.quickOpen', args: 'edt ${args}' }, { bang: true, nargs: '?', complete: 'buffer' }),
+	// buffers: VS Code's editors, numbered (browser/vimBuffers.ts): `:bn [N]` `:{N}bn` `:bp` `:bf` `:bl`,
+	// `:b {N | name | % | #}` in the current window, `:ls[!] [flags]`, `:bd[!] [N | name ...]`, `:bw[!]`
+	bnext: vs({ command: BUF + 'next', args: { count: '${count}', arg: '${args}' } }, { bang: true, nargs: '?', range: 'count', defaultRange: 0 }),
+	bprevious: vs({ command: BUF + 'previous', args: { count: '${count}', arg: '${args}' } }, { bang: true, nargs: '?', range: 'count', defaultRange: 0 }),
+	bdelete: vs(withBang({ command: BUF + 'delete', args: BUF_ARGS }, { command: BUF + 'deleteDiscard', args: BUF_ARGS }), { bang: true, nargs: '*', range: 'count', defaultRange: 0, complete: 'buffer' }),
+	bwipeout: vs(withBang({ command: BUF + 'wipeout', args: BUF_ARGS }, { command: BUF + 'wipeoutDiscard', args: BUF_ARGS }), { bang: true, nargs: '*', range: 'count', defaultRange: 0, complete: 'buffer' }),
+	bfirst: vs(BUF + 'first', { bang: true }),
+	blast: vs(BUF + 'last', { bang: true }),
+	buffers: vs({ command: BUF + 'list', args: { bang: '${bang}', arg: '${args}' } }, { bang: true, nargs: '?' }),
+	buffer: vs({ command: BUF + 'goto', args: BUF_ARGS }, { bang: true, nargs: '?', range: 'count', defaultRange: 0, complete: 'buffer' }),
 	// `:sav[!] {file}`: written there (E13 when it exists, without !), and the editor is that file's (vimEngine.ts exSaveAs)
 	saveas: vim('saveas', { range: 'none', bang: true, nargs: '1', complete: 'file' }),
-	// the window; the last one of a tab page closes the tab page (browser/vimTabPages.ts)
-	close: vs(TAB + 'closeWindow', { bang: true }),
+	// the window, its buffers hidden; the last one of a tab page closes the tab page, never the last one (E444; browser/vimTabPages.ts)
+	close: vs(CLOSE_WINDOW_COMMAND, { bang: true }),
 	only: vs('workbench.action.closeEditorsInOtherGroups', { bang: true }),
 	cnext: vs('editor.action.marker.nextInFiles', { bang: true }),
 	cprevious: vs('editor.action.marker.prevInFiles', { bang: true }),

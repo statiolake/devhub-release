@@ -17,6 +17,7 @@ import type { ConversationApi } from "./conversation.js";
 import type { VoiceApi } from "./voice.js";
 import type {
 	AgentLaunchWire,
+	AgentPresentationWire,
 	AgentProfiles,
 	AgentStatusWire,
 	AppAppearance,
@@ -1027,6 +1028,24 @@ export interface WorkspaceOpeningBridge {
 	onWorkspacePicker(
 		listener: (event: WorkspacePickerEvent) => void,
 	): () => void;
+	/**
+	 * The branches of the repository the selection's Workspace is in, for the
+	 * workspace picker to offer beside its folders. Nothing when the selection
+	 * is in no repository (Scratch, a plain folder) or git cannot be asked.
+	 */
+	listSelectionBranches(): Promise<BranchListWire | undefined>;
+	/**
+	 * Open `branch` of the repository at `place` as a Workspace: its worktree
+	 * when it has one (focused when it is open already), else a worktree made
+	 * for it — a remote-only branch as a local branch tracking it — placed
+	 * under the selection's Workspace. A refusal (a folder in the way, git's
+	 * own) is thrown with its reason.
+	 */
+	openBranchWorkspace(
+		place: WorkspacePlaceWire,
+		branch: string,
+		withAgent?: AgentLaunchWire,
+	): Promise<AppOutcome>;
 
 	/**
 	 * The two ways a workspace can start that are not "find one that exists".
@@ -1289,6 +1308,30 @@ export interface SidebarBridge
 	releaseTooltip(): void;
 }
 
+/** Text and its HTML rendering, for `writeClipboardRich`. */
+export interface RichClipboardWire {
+	readonly text: string;
+	readonly html: string;
+}
+
+/** A deck to print to PDF (`AgentsBridge.saveSlidesPdf`). */
+export interface SlidesPdfRequestWire {
+	/** A whole HTML document: the slides, one a page, and their CSS. */
+	readonly html: string;
+	/** A slide's size in CSS pixels, which is the page's. */
+	readonly width: number;
+	readonly height: number;
+	/** The file name the dialog suggests, without `.pdf`. */
+	readonly name: string;
+}
+
+/** Slides rasterised by the page (`AgentsBridge.saveSlideImages`). */
+export interface SlideImagesRequestWire {
+	readonly images: readonly Uint8Array[];
+	/** The file name the dialog suggests, without `.png`. */
+	readonly name: string;
+}
+
 /** Every Agent, in one view — `agents.html`. */
 export interface AgentsBridge
 	extends PageBridge,
@@ -1315,6 +1358,26 @@ export interface AgentsBridge
 	 * reason as `writeClipboard`: the page's is gated on focus.
 	 */
 	writeClipboardImage(png: Uint8Array): Promise<void>;
+	/**
+	 * Put text on the clipboard with an HTML rendering of it beside: a
+	 * Markdown preview's copy, which pastes as its source into an editor and
+	 * formatted into a document.
+	 */
+	writeClipboardRich(content: RichClipboardWire): Promise<void>;
+	/**
+	 * Save a Marp deck of a GUI Agent's answer as a PDF: main asks where, with
+	 * a save dialog, and prints `html` — the deck's own markup, one slide a
+	 * page — from a hidden window that runs no script and loads nothing
+	 * (`main/shell/slideExport.ts`). Resolves to the path written, or
+	 * `undefined` when the dialog was cancelled.
+	 */
+	saveSlidesPdf(request: SlidesPdfRequestWire): Promise<string | undefined>;
+	/**
+	 * Save slides as PNGs the page has rasterised: one file for one slide,
+	 * `<name>-01.png`, `<name>-02.png`… beside the name chosen for several.
+	 * Resolves to the paths written, or `[]` when the dialog was cancelled.
+	 */
+	saveSlideImages(request: SlideImagesRequestWire): Promise<readonly string[]>;
 	/**
 	 * Put a context menu up over the window, as a native menu — a right-click
 	 * on a diagram in a GUI Agent's answer. Resolves to the id chosen, or
@@ -1621,6 +1684,49 @@ export interface PickerBridge
 		session: string,
 		cwd: string,
 	): Promise<readonly SessionPreviewLineWire[]>;
+	/**
+	 * Resume a listed session that ran in another worktree of the place's
+	 * repository, in that worktree: its Workspace opened or focused (the
+	 * worktree made again on its branch when it is gone) and an Agent of the
+	 * profile started there on the session.
+	 */
+	resumeSessionElsewhere(request: ResumeElsewhereWire): Promise<AppOutcome>;
+}
+
+/** An earlier session to go on with in the worktree it ran in. */
+export interface ResumeElsewhereWire {
+	/** The folder the list was read for, on its machine: the repository, and the machine. */
+	readonly place: WorkspacePlaceWire;
+	readonly profileId: string;
+	readonly session: string;
+	readonly worktree: SessionWorktreeWire;
+	/** Where the CLI said it ran. */
+	readonly cwd?: string;
+	readonly presentation?: AgentPresentationWire;
+	/** Beside the editor. */
+	readonly split?: boolean;
+}
+
+/** The branches the workspace picker offers, and the repository they are of. */
+export interface BranchListWire {
+	/** The folder git was asked in, on its machine: where a worktree is made from. */
+	readonly place: WorkspacePlaceWire;
+	/** The repository's name, for the rows to say whose branches they are. */
+	readonly repository: string;
+	/** Newest commit first. */
+	readonly branches: readonly BranchWire[];
+}
+
+export interface BranchWire {
+	readonly name: string;
+	/** The remote it is only on, when there is no local branch of the name yet. */
+	readonly remote?: string;
+	/** Its tip's commit time, in ms since the epoch. */
+	readonly committedAt: number;
+	/** The folder it is checked out in, when it is. */
+	readonly worktree?: string;
+	/** That folder is open as a Workspace now. */
+	readonly open: boolean;
 }
 
 /** Which earlier sessions a picker lists: the Workspace's directory's, or every directory's. */
@@ -1646,6 +1752,25 @@ export interface PastSessionWire {
 	 * directory's and says so rather than offering it.
 	 */
 	readonly resumableHere: boolean;
+	/**
+	 * It ran in another worktree of the Workspace's repository, on another
+	 * branch: which one. Choosing it resumes it there — that worktree's
+	 * Workspace, opened or focused, or the worktree made again when it is
+	 * gone — rather than in the Workspace the list was asked for.
+	 */
+	readonly worktree?: SessionWorktreeWire;
+	/** The name a person gave the Agent that ran it, when one did. */
+	readonly agentName?: string;
+}
+
+/** The worktree an earlier session ran in, when it is not the Workspace's own. */
+export interface SessionWorktreeWire {
+	/** The worktree's folder: where it is, or was. */
+	readonly root: string;
+	/** The branch checked out there, or the one the CLI last recorded. */
+	readonly branch?: string;
+	/** The folder is still a worktree of the repository. */
+	readonly present: boolean;
 }
 
 /** One message of a session's last exchanges, as the resume picker previews it. */
@@ -1693,6 +1818,9 @@ export const CHANNELS = {
 	findIssueRepositories: "devhub:find-issue-repositories",
 	cancelPickerLookup: "devhub:cancel-picker-lookup",
 	listAgentSessions: "devhub:list-agent-sessions",
+	resumeSessionElsewhere: "devhub:resume-session-elsewhere",
+	listSelectionBranches: "devhub:list-selection-branches",
+	openBranchWorkspace: "devhub:open-branch-workspace",
 	previewAgentSession: "devhub:preview-agent-session",
 	cloneRepository: "devhub:clone-repository",
 	listBranches: "devhub:list-branches",
@@ -1721,6 +1849,9 @@ export const CHANNELS = {
 	openExternalUrl: "devhub:open-external-url",
 	writeClipboard: "devhub:write-clipboard",
 	writeClipboardImage: "devhub:write-clipboard-image",
+	writeClipboardRich: "devhub:write-clipboard-rich",
+	saveSlidesPdf: "devhub:save-slides-pdf",
+	saveSlideImages: "devhub:save-slide-images",
 	previewLayout: "devhub:preview-layout",
 	focusSurface: "devhub:focus-surface",
 
@@ -1835,6 +1966,25 @@ export interface CommandPaletteRowWire {
 	readonly recent: boolean;
 }
 
+/** One row of the Recently Closed picker: what it was, and when it closed. */
+export interface RecentlyClosedRowWire {
+	/** `Workspace ~/src/app`, `Agent “Reviewer” in ~/src/app`. */
+	readonly title: string;
+	/** What came with it, and how long ago: `2 Agents · closed 5 min ago`. */
+	readonly detail: string;
+}
+
+/**
+ * One row of "Send to Agent…"'s list (`main/shell/sendToAgent.ts`): one of
+ * the Workspace's Agents, or a profile to start a new one from.
+ */
+export interface SendToAgentRowWire {
+	readonly label: string;
+	/** Its profile, presentation and status; for a New row, what it starts. */
+	readonly detail: string;
+	readonly kind: "agent" | "new";
+}
+
 export type ModalRequest =
 	| { readonly kind: "workspace-picker" }
 	| { readonly kind: "agent-picker"; readonly workspaceId: string }
@@ -1897,6 +2047,24 @@ export type ModalRequest =
 	| {
 			readonly kind: "command-palette";
 			readonly rows: readonly CommandPaletteRowWire[];
+	  }
+	/**
+	 * What `Cmd+Q Shift+T` would reopen, newest first, as a list to choose
+	 * from. Closes with the chosen row's index, as the palette does; main
+	 * reopens that entry (`model/recentlyClosed.ts`).
+	 */
+	| {
+			readonly kind: "recently-closed";
+			readonly rows: readonly RecentlyClosedRowWire[];
+	  }
+	/**
+	 * "Send to Agent…" from an editor: which of its Workspace's Agents, or a
+	 * new one from which profile, gets the selection. Closes with the index
+	 * of the row chosen, as the command palette does.
+	 */
+	| {
+			readonly kind: "send-to-agent";
+			readonly rows: readonly SendToAgentRowWire[];
 	  }
 	| {
 			/**
