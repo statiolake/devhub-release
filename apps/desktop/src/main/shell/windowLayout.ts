@@ -96,6 +96,22 @@ const HAIRLINE = 1;
  * not there. The strip is the honest width instead.
  */
 const SPLIT_DIVIDER = 6;
+/**
+ * `--sidebar-overlay-shadow`: the room past the floating Sidebar's trailing
+ * edge that its shadow is drawn in.
+ *
+ * Compact mode's overlay is the rail growing to the right, the way a
+ * browser's vertical tab bar floats its full width over the page while the
+ * pointer is on the strip: the same left edge and the same top as the rail,
+ * so nothing in it moves but its trailing edge. The shadow is the page's own
+ * paint on that edge, so it has to be inside the view — and every pixel of a
+ * view takes the pointer, transparent or not: a `WebContentsView` has no
+ * hit-test region of its own. So this is exactly what the shadow needs and no
+ * more: the page's shadow (`--sidebar-overlay-elevation` in
+ * `sidebarPage.css`) is held to it by a test, and a press in it closes the
+ * overlay at once (`useSidebarOverlay.ts`).
+ */
+const SIDEBAR_OVERLAY_SHADOW = 24;
 /** How far the notices sit from the window's corner. */
 const TOASTS_MARGIN = 12;
 /** Between a tooltip and the row it is about. */
@@ -132,6 +148,8 @@ export type SurfaceArrangement =
 			readonly kind: "editor";
 			readonly editorKey: string;
 			readonly hidden?: true;
+			/** The editor area shows the Workspace's terminal, not its workbench. */
+			readonly view?: "terminal";
 	  }
 	/** A workbench and an Agent's pane, split at `ratio` of the area. */
 	| {
@@ -140,6 +158,8 @@ export type SurfaceArrangement =
 			readonly ratio: number;
 			/** Being rebuilt: its rectangle is the page's until it has loaded. */
 			readonly hidden?: true;
+			/** The editor area shows the Workspace's terminal, not its workbench. */
+			readonly view?: "terminal";
 	  }
 	/** An Agent over the whole area: the workbenches stay built, none shown. */
 	| { readonly kind: "agent" }
@@ -172,7 +192,17 @@ export type KeyboardHalf =
 export interface LayoutState {
 	readonly titleBar: TitleBarMode;
 	readonly density: SidebarDensity;
-	readonly sidebar: { readonly width: number; readonly collapsed: boolean };
+	readonly sidebar: {
+		readonly width: number;
+		readonly collapsed: boolean;
+		/**
+		 * The page is floating the expanded Sidebar over the content: compact
+		 * mode under the pointer, or the moment it lands as compact mode is
+		 * turned off (`useSidebarOverlay.ts`). Only the Sidebar's own view
+		 * moves for it — see `sidebarRect` — and absent is no overlay.
+		 */
+		readonly overlay?: boolean;
+	};
 	readonly surface: SurfaceArrangement;
 	readonly keyboard: KeyboardHalf;
 	/**
@@ -209,12 +239,12 @@ export interface LayoutInput {
 	 */
 	readonly terminals?: readonly string[];
 	/**
-	 * Terminal mode's editor area: every Workspace terminal that has a view,
-	 * by the editor key a workbench would have had. Drawn exactly where a
-	 * workbench would be — the whole content area, or a split's left half —
-	 * and never alongside one: in terminal mode there are no workbenches, and
-	 * in VS Code mode this is empty. See `docs/terminal-mode.md`. Optional so
-	 * that every caller from before it still reads; absent is none.
+	 * The editor area's terminal view: every Workspace terminal that has a
+	 * view, by its Workspace's editor key. Drawn exactly where the workbench
+	 * is — the whole content area, or a split's left half — when the
+	 * arrangement says the editor area shows the terminal (`view`), and never
+	 * with the same Workspace's workbench. See `docs/terminal-mode.md`.
+	 * Optional so that every caller from before it still reads; absent is none.
 	 */
 	readonly editorTerminals?: readonly string[];
 }
@@ -281,7 +311,7 @@ export type ChildIdentity =
 	  }
 	/** An Agent's terminal, with its Agent — see `model/agentTerminal.ts`. */
 	| { readonly kind: "terminal"; readonly terminalId: string }
-	/** Terminal mode's editor area: a Workspace's own tmux session. */
+	/** The editor area's terminal view: a Workspace's own tmux session. */
 	| { readonly kind: "editorTerminal"; readonly editorKey: string }
 	| { readonly kind: "toasts" }
 	| { readonly kind: "picker" }
@@ -322,6 +352,7 @@ export function chromeVariables(): ReadonlyArray<readonly [string, string]> {
 	return [
 		["--titlebar-height", `${TITLE_BAR_HEIGHT}px`],
 		["--traffic-light-span", `${TRAFFIC_LIGHT_SPAN}px`],
+		["--sidebar-overlay-shadow", `${SIDEBAR_OVERLAY_SHADOW}px`],
 	];
 }
 
@@ -389,6 +420,15 @@ export function surfaceRect(
  * The rail's floor is still about the lights (see `sidebarColumnWidth`): they
  * are drawn over this column whether or not the band belongs to it, and a rail
  * narrower than their span would put the close button on a workbench.
+ *
+ * **The overlay is the one time this is not the column.** While the page
+ * floats the expanded Sidebar over the content (`state.sidebar.overlay`), the
+ * view is widened to the card it draws — the expanded width from the same
+ * left edge, and the room its shadow takes — and nothing else moves: the content area is
+ * still laid out from `sidebarColumnWidth`, which an overlay does not change,
+ * so the workbench and the Agent keep their rectangles to the pixel. The view
+ * is sized to the card and not to the window because every pixel of a view
+ * takes the pointer, transparent or not; the card is all that should.
  */
 export function sidebarRect(
 	windowSize: LayoutSize,
@@ -396,12 +436,65 @@ export function sidebarRect(
 ): LayoutRect {
 	const band =
 		state.titleBar === "shown" ? TITLE_BAR_HEIGHT + HAIRLINE : TITLE_BAR_HEIGHT;
+	const column = sidebarColumnWidth(state);
+	const width =
+		state.sidebar.overlay === true
+			? Math.max(
+					column,
+					Math.min(
+						windowSize.width,
+						Math.round(state.sidebar.width) + SIDEBAR_OVERLAY_SHADOW,
+					),
+				)
+			: column;
 	return {
 		x: 0,
 		y: band,
-		width: sidebarColumnWidth(state),
+		width,
 		height: Math.max(0, windowSize.height - band),
 	};
+}
+
+/**
+ * Whether a pointer at `point` (window coordinates) is still somewhere the
+ * floating Sidebar belongs to: on the card — the rail is its leading part —
+ * or on the tooltip one of its rows raised, which is its own view beside it.
+ *
+ * Asked by the Sidebar's page when the pointer has left its document and the
+ * grace is up (`useSidebarOverlay.ts`). The page cannot answer it: a pointer
+ * that went onto the tooltip, or out of a window that is not in front, looks
+ * exactly the same from inside the page as a pointer that went away. Main
+ * reads the cursor instead of trusting a leave event across view boundaries.
+ * The room the shadow is drawn in is *not* the card: a pointer there has
+ * left.
+ */
+export function sidebarOverlayHolds(
+	point: { readonly x: number; readonly y: number },
+	windowSize: LayoutSize,
+	state: LayoutState,
+	tooltip: TooltipPlacement | undefined,
+): boolean {
+	const view = sidebarRect(windowSize, state);
+	const card: LayoutRect = {
+		...view,
+		width: Math.min(view.width, Math.round(state.sidebar.width)),
+	};
+	if (within(point, card)) return true;
+	return (
+		tooltip !== undefined && within(point, tooltipRect(windowSize, tooltip))
+	);
+}
+
+function within(
+	point: { readonly x: number; readonly y: number },
+	rect: LayoutRect,
+): boolean {
+	return (
+		point.x >= rect.x &&
+		point.x < rect.x + rect.width &&
+		point.y >= rect.y &&
+		point.y < rect.y + rect.height
+	);
 }
 
 /**
@@ -680,20 +773,29 @@ export function onScreenEditor(input: LayoutInput): string | undefined {
 	}
 	const surface = input.state.surface;
 	if (surface.kind !== "editor" && surface.kind !== "split") return undefined;
-	return surface.hidden !== true && input.editors.includes(surface.editorKey)
+	return surface.hidden !== true &&
+		surface.view !== "terminal" &&
+		input.editors.includes(surface.editorKey)
 		? surface.editorKey
 		: undefined;
 }
 
 /**
- * Which Workspace terminal is in the editor area, if any (terminal mode).
- *
- * The same reading as `onScreenEditor` without the question: a terminal never
- * asks anything of the picker, so only the arrangement decides.
+ * Which Workspace terminal is in the editor area, if any: the arrangement
+ * says the editor area shows the terminal (`view`). A question the
+ * Workspace's own workbench is asking outranks it, as it outranks the
+ * arrangement for `onScreenEditor`: the workbench is drawn so that what it
+ * asks is seen against what it is about.
  */
 export function onScreenEditorTerminal(input: LayoutInput): string | undefined {
 	const surface = input.state.surface;
 	if (surface.kind !== "editor" && surface.kind !== "split") return undefined;
+	if (surface.view !== "terminal") return undefined;
+	if (
+		input.asking === surface.editorKey &&
+		input.editors.includes(input.asking)
+	)
+		return undefined;
 	return surface.hidden !== true &&
 		(input.editorTerminals ?? []).includes(surface.editorKey)
 		? surface.editorKey
@@ -702,7 +804,7 @@ export function onScreenEditorTerminal(input: LayoutInput): string | undefined {
 
 /**
  * What is in the editor area as a child the keyboard can go to: the
- * workbench on screen, or in terminal mode the Workspace terminal there.
+ * workbench on screen, or the Workspace terminal the editor area shows.
  */
 function editorChild(input: LayoutInput): ChildIdentity | undefined {
 	const editorKey = onScreenEditor(input);
@@ -832,9 +934,11 @@ function layer(
  * see `parkedRect`.
  *
  * `sidebar` and `agents` are always in it, because both exist for the life of
- * the window and neither is ever a layer over anything: they are columns
- * beside the workbench, so their being present costs nothing and their
- * ordering against each other never comes up.
+ * the window: they are columns beside the workbench, so their being present
+ * costs nothing and their ordering against each other never comes up. The one
+ * exception is compact mode's floating Sidebar (`state.sidebar.overlay`),
+ * which is over the content by definition — so for as long as it floats the
+ * Sidebar is moved from the bottom of the stack to just under the layers.
  */
 export function windowLayout(input: LayoutInput): readonly LayoutChild[] {
 	const { windowSize, state } = input;
@@ -847,18 +951,21 @@ export function windowLayout(input: LayoutInput): readonly LayoutChild[] {
 	const editorRect = workbenchRect(windowSize, state);
 	const onScreen = onScreenEditor(input);
 
+	const sidebar: LayoutChild = {
+		identity: { kind: "sidebar" },
+		rect: sidebarRect(windowSize, state),
+		visible: true,
+	};
+	const overlay = state.sidebar.overlay === true;
 	const children: LayoutChild[] = [
 		{ identity: { kind: "shell" }, rect: shellRect, visible: true },
 		// Always there, and always under everything else that is drawn over
 		// the content area: the Sidebar is the one child that is never covered
 		// and never absent, so nothing above it in this list can be wrong
 		// about it. Collapsed it is a rail rather than gone — `collapsed` is a
-		// width, not a visibility.
-		{
-			identity: { kind: "sidebar" },
-			rect: sidebarRect(windowSize, state),
-			visible: true,
-		},
+		// width, not a visibility. Floating, it is the exception, and it is
+		// placed with the content instead (below).
+		...(overlay ? [] : [sidebar]),
 	];
 	// Every workbench is sized, whether or not it is drawn: a view that is
 	// shown at the size it had when it was last hidden lays itself out against
@@ -901,10 +1008,10 @@ export function windowLayout(input: LayoutInput): readonly LayoutChild[] {
 			visible: child.visible,
 		});
 	}
-	// Terminal mode's editor area, in the workbenches' place and for their
-	// reasons: every one sized whether or not it is drawn, the one on screen
-	// last. There are no workbenches in that mode, so nothing above is ever
-	// under one of these; in VS Code mode the list is empty.
+	// The editor area's terminal views, in the workbenches' place and for
+	// their reasons: every one sized whether or not it is drawn, the one on
+	// screen last. When one is drawn no workbench is (the arrangement shows
+	// one or the other), so nothing above is ever under it on screen.
 	const onScreenTerminal = onScreenEditorTerminal(input);
 	for (const editorKey of input.editorTerminals ?? []) {
 		if (editorKey === onScreenTerminal) continue;
@@ -946,6 +1053,11 @@ export function windowLayout(input: LayoutInput): readonly LayoutChild[] {
 			visible: shown,
 		});
 	}
+	// The floating Sidebar is over the content — every workbench, whatever
+	// they attached, the Agents and the terminals — because that is what
+	// floating means, and under every layer, because a notice, a question and
+	// a tooltip are above everything that is the window's own.
+	if (overlay) children.push(sidebar);
 	children.push(
 		layer(
 			{ kind: "toasts" },

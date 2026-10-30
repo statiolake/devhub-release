@@ -110,10 +110,10 @@ export interface SettingsGeneralWire {
 	/** `general.workbench_awake_max`. */
 	readonly workbenchAwakeMax: number;
 	/**
-	 * `general.workbench`: `vscode` or `terminal` — see `model/config.ts`.
-	 * Takes a relaunch.
+	 * `general.default_view`: `terminal` or `editor` — what a Workspace with
+	 * no remembered view shows. See `model/config.ts`.
 	 */
-	readonly workbench: string;
+	readonly defaultView: string;
 }
 
 export interface SettingsRuntimeConfigWire {
@@ -375,7 +375,7 @@ export type SettingsDiagnosticCodeWire =
 	| "invalid_socket_name"
 	| "forbidden_tmux_argument"
 	| "invalid_appearance"
-	| "invalid_workbench"
+	| "invalid_default_view"
 	| "invalid_keybinding"
 	| "unknown_command"
 	| "invalid_font_family"

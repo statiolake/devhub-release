@@ -42,6 +42,7 @@ import {
 } from "../../../model/projectStatus";
 import { moveIntent, sourceOfTreeItem } from "./reorder";
 import { useReorder, type Reorder } from "./useReorder";
+import { useSidebarOverlay } from "./useSidebarOverlay";
 import {
   agentNote,
   agentRowFacts,
@@ -831,13 +832,8 @@ function WorkspaceMarks({
   readonly repository: WorkspaceRepositoryWire | undefined;
   readonly editor: EditorAttachmentWire;
 }) {
-  const { openExternalUrl, appearance } = useSidebar();
-  // Terminal mode has no workbench to put in a container: the folder is the
-  // local folder it is, and the row says nothing about a container.
-  const editorFact =
-    appearance?.workbench === "terminal"
-      ? undefined
-      : editorAttachmentFact(editor);
+  const { openExternalUrl } = useSidebar();
+  const editorFact = editorAttachmentFact(editor);
   const pullRequest = repository?.pullRequest;
   const ciBadge = pullRequest ? checksBadge(pullRequest) : undefined;
   return (
@@ -1219,13 +1215,8 @@ export function Sidebar({ snapshot }: SidebarProps) {
     void devhub().openModal({ kind: "agent-rename", agentId: agent.id });
   }, []);
 
-  const {
-    reopenEditorLocally,
-    reopenEditorInContainer,
-    continueAgent,
-    appearance,
-  } = useSidebar();
-  const noWorkbenches = appearance?.workbench === "terminal";
+  const { reopenEditorLocally, reopenEditorInContainer, continueAgent } =
+    useSidebar();
 
   /**
    * The row's context menu: a native menu over the window (`rowMenu.ts`), so
@@ -1253,18 +1244,12 @@ export function Sidebar({ snapshot }: SidebarProps) {
           reopenInContainer: reopenEditorInContainer,
           reopenLocally: reopenEditorLocally,
           close: closeWorkspaceRow,
-          noWorkbenches,
           ...menu,
         }),
         at,
       );
     },
-    [
-      closeWorkspaceRow,
-      noWorkbenches,
-      reopenEditorInContainer,
-      reopenEditorLocally,
-    ],
+    [closeWorkspaceRow, reopenEditorInContainer, reopenEditorLocally],
   );
 
   const resize = useCallback(
@@ -1298,8 +1283,19 @@ export function Sidebar({ snapshot }: SidebarProps) {
    */
   const reorder = useReorder(snapshot);
 
+  /**
+   * Compact mode's floating Sidebar (`useSidebarOverlay.ts`): the rail grown
+   * to the full width. It is still the rail's markup — the same rows at the
+   * same heights, every mark where the rail has it — with the words let back
+   * in beside the marks (`sidebarPage.css`), so nothing in it moves but its
+   * trailing edge. The model's `collapsed` does not move for it.
+   */
+  const paneRef = useRef<HTMLElement>(null);
+  const overlay = useSidebarOverlay(collapsed, paneRef, reorder.active);
+
   return (
     <aside
+      ref={paneRef}
       className="sidebar"
       aria-label="Workspace navigation"
       // Collapsed is drawn and never rendered differently: the same rows in the
@@ -1308,6 +1304,18 @@ export function Sidebar({ snapshot }: SidebarProps) {
       // markup in both states, and there is no second render path to keep in
       // step with the first.
       data-collapsed={collapsed ? "true" : undefined}
+      // The rail grown over the content, retracting, or landing as compact
+      // mode goes off. See `sidebarPage.css` — the same pane, raised.
+      data-overlay={overlay.phase === "closed" ? undefined : overlay.phase}
+      {...overlay.paneHandlers}
+      // A row chosen in the floating Sidebar does what a row does, and the
+      // card goes, the way a browser's tab bar folds away after a tab is
+      // picked.
+      onClickCapture={(event) => {
+        if ((event.target as Element).closest("[data-tree-item-id]") !== null) {
+          overlay.dismiss();
+        }
+      }}
       // A row is in the air, so the rows it may not land among are dimmed:
       // the lit part of the list is the range. See `styles/reorder.css`.
       data-reordering={reorder.active ? "true" : undefined}
@@ -1321,6 +1329,8 @@ export function Sidebar({ snapshot }: SidebarProps) {
         if (isImeComposing(event.nativeEvent)) return;
         if (event.key !== "Escape") return;
         event.preventDefault();
+        // The floating Sidebar goes first; the keyboard goes back with it.
+        overlay.dismiss();
         leaveSidebar();
       }}
     >
@@ -1526,7 +1536,7 @@ export function Sidebar({ snapshot }: SidebarProps) {
           disabled separator is a keyboard stop that answers nothing — and the
           width it would set is still there, waiting, for when the Sidebar
           comes back. */}
-      {collapsed ? null : (
+      {collapsed || overlay.phase !== "closed" ? null : (
         <SidebarResizeHandle
           width={renderedWidth}
           onPreview={previewResize}
@@ -1538,7 +1548,7 @@ export function Sidebar({ snapshot }: SidebarProps) {
           collapsed rail, so a tooltip drawn in it is clipped by it, which is
           the exact failure `title` was replaced to avoid. Where it goes is the
           owner's and takes no argument from here: beside the row, always. */}
-      <RowTooltip />
+      <RowTooltip generation={overlay.generation} />
     </aside>
   );
 }

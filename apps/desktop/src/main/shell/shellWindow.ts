@@ -25,6 +25,7 @@ import {
 	terminalExtent,
 	terminalSeam,
 	terminalStacked,
+	sidebarOverlayHolds,
 	sidebarRect,
 	surfaceRect,
 	trafficLightPosition,
@@ -37,7 +38,11 @@ import {
 	type LayoutState,
 } from "./windowLayout.js";
 import type { TitleBarMode } from "../../model/config.js";
-import type { SidebarAreaWire, WorkbenchAreaWire } from "../../ipc/contract.js";
+import type {
+	SidebarAreaWire,
+	SidebarPointerWire,
+	WorkbenchAreaWire,
+} from "../../ipc/contract.js";
 import { WINDOW_TITLES, type ShellWindowKind } from "../../ipc/windowTitles.js";
 import { ChromeView } from "./chromeView.js";
 import { PickerView } from "./pickerView.js";
@@ -266,11 +271,12 @@ export class ShellWindow {
 	 */
 	private readonly terminalViews = new Map<string, ChromeView>();
 	/**
-	 * Terminal mode's editor area: one view per Workspace shown so far, by
-	 * its editor key, on that Workspace's own tmux session. The Agent
-	 * terminal pane's page, named by a `workspace:` fragment — the same
-	 * terminal surface, not a second one. Made and ended by
-	 * `syncEditorTerminalViews`; empty in VS Code mode.
+	 * The editor area's terminal view: one view per Workspace whose terminal
+	 * has been shown, by its editor key, on that Workspace's own tmux
+	 * session. The Agent terminal pane's page, named by a `workspace:`
+	 * fragment — the same terminal surface, not a second one. Made and ended
+	 * by `syncEditorTerminalViews`; kept, hidden, while the Workspace's
+	 * editor area shows its workbench.
 	 */
 	private readonly editorTerminalViews = new Map<string, ChromeView>();
 	/** Each editor terminal view's Workspace, by the same editor key. */
@@ -651,7 +657,7 @@ export class ShellWindow {
 
 	/**
 	 * Make a view for every Workspace terminal the editor area has shown, and
-	 * end the ones whose Workspace has gone (terminal mode).
+	 * end the ones whose Workspace has gone (the terminal view).
 	 *
 	 * Kept, like an Agent terminal's view, so that coming back to a Workspace
 	 * finds its terminal attached and where it was rather than reattaching and
@@ -724,6 +730,20 @@ export class ShellWindow {
 	/** Register the one reader of "a pane took the keyboard by itself". */
 	onContentFocused(changed: (pane: ContentFocus) => void): void {
 		this.contentFocused = changed;
+	}
+
+	/**
+	 * Register the one reader of "the Sidebar's page started over": a reload,
+	 * or its renderer gone. Whatever that page was holding — the floating
+	 * Sidebar's widened view, above all — went with it, and a view left wide
+	 * over the workbench by a page that no longer knows it is would take the
+	 * workbench's clicks for nothing.
+	 */
+	onSidebarRestarted(restarted: () => void): void {
+		const contents = this.sidebar.contents();
+		if (!contents) return;
+		contents.on("did-start-loading", restarted);
+		contents.on("render-process-gone", restarted);
 	}
 
 	//#endregion
@@ -1336,6 +1356,30 @@ export class ShellWindow {
 	 */
 	sidebarArea(): SidebarAreaWire {
 		return sidebarRect(this.windowSize(), this.state);
+	}
+
+	/**
+	 * Where the cursor is, for the floating Sidebar's page, which has lost
+	 * sight of it: on the card or on its tooltip (`sidebarOverlayHolds`), and
+	 * whether this window is in front. Read off the cursor, not off DOM
+	 * events: a pointer that crossed into the tooltip's view, or a window
+	 * that went to the back, is a leave as far as the page can tell.
+	 */
+	sidebarPointer(): SidebarPointerWire {
+		const active = !this.window.isDestroyed() && this.window.isFocused();
+		if (this.window.isDestroyed()) return { inside: false, active };
+		const cursor = electron.screen.getCursorScreenPoint();
+		const content = this.window.getContentBounds();
+		const point = { x: cursor.x - content.x, y: cursor.y - content.y };
+		return {
+			inside: sidebarOverlayHolds(
+				point,
+				this.windowSize(),
+				this.state,
+				this.tooltip.placement(),
+			),
+			active,
+		};
 	}
 
 	/**

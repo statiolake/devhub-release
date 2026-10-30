@@ -8,6 +8,7 @@ import {
 	agentsRect,
 	chromeVariables,
 	sidebarColumnWidth,
+	sidebarOverlayHolds,
 	sidebarRect,
 	surfaceRect,
 	tooltipRect,
@@ -19,6 +20,7 @@ import {
 	type LayoutInput,
 	type TooltipPlacement,
 	type LayoutState,
+	onScreenEditor,
 	onScreenEditorTerminal,
 } from "./windowLayout.js";
 
@@ -944,14 +946,32 @@ describe("the Agent's terminal, with its Agent", () => {
 	});
 });
 
-describe("terminal mode's editor area", () => {
-	// No workbenches at all; a Workspace terminal view per Workspace shown,
-	// in the place a workbench would be (`docs/terminal-mode.md`).
-	const terminalMode = (overrides: Partial<LayoutInput> = {}) =>
-		input({ editors: [], editorTerminals: ["/a", "/b"], ...overrides });
+describe("the editor area's terminal view", () => {
+	// A Workspace terminal view per Workspace whose terminal was shown, in the
+	// place its workbench goes (`docs/terminal-mode.md`); the arrangement says
+	// which of the two the editor area shows.
+	const showing = (
+		overrides: Partial<LayoutState> = {},
+		inputs: Partial<LayoutInput> = {},
+	) =>
+		input({
+			editors: ["/a"],
+			editorTerminals: ["/a", "/b"],
+			state: state({
+				surface: { kind: "editor", editorKey: "/a", view: "terminal" },
+				...overrides,
+			}),
+			...inputs,
+		});
+	const splitTerminal = {
+		kind: "split" as const,
+		editorKey: "/a",
+		ratio: 0.5,
+		view: "terminal" as const,
+	};
 
-	it("lays the selected Workspace's terminal where its workbench would be, and only it", () => {
-		const children = windowLayout(terminalMode());
+	it("lays the selected Workspace's terminal where its workbench is, and not the workbench", () => {
+		const children = windowLayout(showing());
 		const terminals = children.filter(
 			(child) => child.identity.kind === "editorTerminal",
 		);
@@ -963,19 +983,42 @@ describe("terminal mode's editor area", () => {
 		for (const child of terminals) {
 			expect(child.rect).toEqual(workbenchRect(WINDOW, state()));
 		}
-		expect(kinds(children)).not.toContain("editor");
+		// Its workbench exists, and stays built and hidden behind it.
+		expect(
+			children.filter(
+				(child) => child.identity.kind === "editor" && child.visible,
+			),
+		).toEqual([]);
+		expect(onScreenEditor(showing())).toBeUndefined();
+	});
+
+	it("shows the workbench instead once the editor area shows the editor", () => {
+		const editor = showing({ surface: { kind: "editor", editorKey: "/a" } });
+		expect(onScreenEditor(editor)).toBe("/a");
+		expect(onScreenEditorTerminal(editor)).toBeUndefined();
+		expect(keyboardChild(editor)).toEqual({ kind: "editor", editorKey: "/a" });
+		expect(keyboardChild(showing())).toEqual({
+			kind: "editorTerminal",
+			editorKey: "/a",
+		});
+	});
+
+	it("gives way to a question its own workbench is asking", () => {
+		const asking = showing({}, { asking: "/a" });
+		expect(onScreenEditorTerminal(asking)).toBeUndefined();
+		expect(onScreenEditor(asking)).toBe("/a");
 	});
 
 	it("is the left half of a split, with the Agent beside it", () => {
-		const split = state({
-			surface: { kind: "split", editorKey: "/a", ratio: 0.5 },
-			keyboard: "agents",
-		});
-		const children = windowLayout(terminalMode({ state: split }));
+		const children = windowLayout(
+			showing({ surface: splitTerminal, keyboard: "agents" }),
+		);
 		const shown = children.find(
 			(child) => child.identity.kind === "editorTerminal" && child.visible,
 		);
-		expect(shown?.rect).toEqual(workbenchRect(WINDOW, split));
+		expect(shown?.rect).toEqual(
+			workbenchRect(WINDOW, state({ surface: splitTerminal })),
+		);
 		const agents = children.find((child) => child.identity.kind === "agents");
 		expect(agents?.visible).toBe(true);
 		expect(agents?.rect.x).toBeGreaterThan(
@@ -984,64 +1027,197 @@ describe("terminal mode's editor area", () => {
 	});
 
 	it("is not drawn under a full Agent, but stays sized", () => {
-		const children = windowLayout(
-			terminalMode({ state: state({ surface: { kind: "agent" } }) }),
-		);
+		const children = windowLayout(showing({ surface: { kind: "agent" } }));
 		expect(
 			children.filter(
 				(child) => child.identity.kind === "editorTerminal" && child.visible,
 			),
 		).toEqual([]);
-		expect(onScreenEditorTerminal(terminalMode())).toBe("/a");
+		expect(onScreenEditorTerminal(showing())).toBe("/a");
 	});
 
-	it("draws nothing for a Workspace that has no terminal view, which the page speaks for", () => {
-		// An SSH Workspace: no view is made, and the window's own page draws
-		// "not available in terminal mode" in the rectangle.
+	it("draws nothing for a Workspace whose terminal has no view yet", () => {
 		const children = windowLayout(
-			terminalMode({
-				state: state({ surface: { kind: "editor", editorKey: "/ssh" } }),
+			showing({
+				surface: { kind: "editor", editorKey: "/c", view: "terminal" },
 			}),
 		);
 		expect(
 			children.some(
-				(child) => child.identity.kind === "editorTerminal" && child.visible,
+				(child) =>
+					(child.identity.kind === "editorTerminal" ||
+						child.identity.kind === "editor") &&
+					child.visible,
 			),
 		).toBe(false);
-		expect(
-			keyboardChild(
-				terminalMode({
-					state: state({ surface: { kind: "editor", editorKey: "/ssh" } }),
-				}),
-			),
-		).toEqual({ kind: "shell" });
 	});
 
 	it("takes the keyboard as the editor half, in the split and alone", () => {
-		expect(keyboardChild(terminalMode())).toEqual({
-			kind: "editorTerminal",
-			editorKey: "/a",
-		});
-		const split = state({
-			surface: { kind: "split", editorKey: "/a", ratio: 0.5 },
-		});
-		expect(keyboardChild(terminalMode({ state: split }))).toEqual({
+		expect(keyboardChild(showing({ surface: splitTerminal }))).toEqual({
 			kind: "editorTerminal",
 			editorKey: "/a",
 		});
 		expect(
-			keyboardChild(terminalMode({ state: { ...split, keyboard: "agents" } })),
+			keyboardChild(showing({ surface: splitTerminal, keyboard: "agents" })),
 		).toEqual({ kind: "agents" });
 	});
 
 	it("falls back to the editor area from an Agent terminal that is not on screen", () => {
-		const split = state({
-			surface: { kind: "split", editorKey: "/a", ratio: 0.5 },
-			keyboard: { terminal: "t1" },
-		});
-		expect(keyboardChild(terminalMode({ state: split }))).toEqual({
+		expect(
+			keyboardChild(
+				showing({ surface: splitTerminal, keyboard: { terminal: "t1" } }),
+			),
+		).toEqual({
 			kind: "editorTerminal",
 			editorKey: "/a",
 		});
+	});
+});
+
+/**
+ * Compact mode's floating Sidebar (`useSidebarOverlay.ts`): the expanded
+ * Sidebar on a card over the content, like a browser's vertical tab bar.
+ * Only the Sidebar's own view moves for it, and it moves *up the stack*.
+ */
+describe("the floating Sidebar", () => {
+	const floating = (overrides: Partial<LayoutState> = {}) =>
+		state({
+			sidebar: { width: 248, collapsed: true, overlay: true },
+			...overrides,
+		});
+	const variables = new Map(chromeVariables());
+	const shadow = Number.parseFloat(
+		variables.get("--sidebar-overlay-shadow") ?? "",
+	);
+
+	it("tells every page the room its shadow is drawn in", () => {
+		expect(shadow).toBeGreaterThan(0);
+	});
+
+	/**
+	 * The rail growing: the same left edge and top as the rail, so nothing in
+	 * it moves but its trailing edge.
+	 */
+	it("widens the Sidebar's view from the rail's own edge: expanded width, shadow", () => {
+		expect(sidebarRect(WINDOW, floating())).toEqual({
+			x: 0,
+			y: 33,
+			width: 248 + shadow,
+			height: 867,
+		});
+	});
+
+	it("moves nothing in the content area: it is laid out from the rail", () => {
+		const rail = state({ sidebar: { width: 248, collapsed: true } });
+		expect(surfaceRect(WINDOW, floating())).toEqual(surfaceRect(WINDOW, rail));
+		expect(workbenchRect(WINDOW, floating())).toEqual(
+			workbenchRect(WINDOW, rail),
+		);
+		const split = { kind: "split", editorKey: "/a", ratio: 0.5 } as const;
+		expect(agentsRect(WINDOW, floating({ surface: split }))).toEqual(
+			agentsRect(
+				WINDOW,
+				state({ sidebar: { width: 248, collapsed: true }, surface: split }),
+			),
+		);
+	});
+
+	it("is stacked over the content and under every layer", () => {
+		const children = windowLayout(
+			input({
+				state: floating({
+					surface: { kind: "split", editorKey: "/a", ratio: 0.5 },
+					terminal: { terminalId: "t", share: 0.3 },
+				}),
+				terminals: ["t"],
+				attached: [attached()],
+			}),
+		);
+		const order = kinds(children);
+		const sidebar = order.indexOf("sidebar");
+		for (const content of ["editor", "attached", "agents", "terminal"]) {
+			expect(order.lastIndexOf(content as never)).toBeLessThan(sidebar);
+		}
+		for (const layer of ["toasts", "picker", "tooltip"]) {
+			expect(order.indexOf(layer as never)).toBeGreaterThan(sidebar);
+		}
+		expect(order.filter((kind) => kind === "sidebar")).toHaveLength(1);
+	});
+
+	it("stays under the content when it is docked or a rail", () => {
+		for (const collapsed of [false, true]) {
+			const order = kinds(
+				windowLayout(
+					input({ state: state({ sidebar: { width: 248, collapsed } }) }),
+				),
+			);
+			expect(order.indexOf("sidebar")).toBe(1);
+		}
+	});
+
+	/**
+	 * Compact mode turned off under the card: the column is docked at once —
+	 * the content moves over, once — while the view stays as wide as the card
+	 * and over the content until the page says it has landed.
+	 */
+	it("lands: docked content, the card's view, until the page lets go", () => {
+		const landing = state({
+			sidebar: { width: 248, collapsed: false, overlay: true },
+		});
+		const docked = state({ sidebar: { width: 248, collapsed: false } });
+		expect(surfaceRect(WINDOW, landing)).toEqual(surfaceRect(WINDOW, docked));
+		expect(surfaceRect(WINDOW, landing).x).toBe(248);
+		expect(sidebarRect(WINDOW, landing).width).toBe(248 + shadow);
+		expect(sidebarRect(WINDOW, docked).width).toBe(248);
+	});
+
+	it("is the rail's own rectangle, grown", () => {
+		const rail = sidebarRect(
+			WINDOW,
+			state({ sidebar: { width: 248, collapsed: true } }),
+		);
+		const card = sidebarRect(WINDOW, floating());
+		expect({ x: card.x, y: card.y, height: card.height }).toEqual({
+			x: rail.x,
+			y: rail.y,
+			height: rail.height,
+		});
+	});
+
+	/**
+	 * The page asks this once the pointer has left its document: the card,
+	 * the rail included, and the tooltip a row raised hold it; the room the
+	 * shadow is drawn in and the rest of the window do not.
+	 */
+	it("is held by a cursor on the card or on its tooltip, and nowhere else", () => {
+		const tooltip: TooltipPlacement = {
+			anchor: { x: 8, y: 100, width: 232, height: 26 },
+			size: { width: 200, height: 60 },
+		};
+		const holds = (x: number, y: number, raised = tooltip) =>
+			sidebarOverlayHolds({ x, y }, WINDOW, floating(), raised);
+		expect(holds(10, 300)).toBe(true);
+		expect(holds(247, 300)).toBe(true);
+		// The shadow's room is not the card.
+		expect(holds(248 + shadow / 2, 300)).toBe(false);
+		// The tooltip, beside the row, is.
+		const box = tooltipRect(WINDOW, tooltip);
+		expect(holds(box.x + 5, box.y + 5)).toBe(true);
+		expect(
+			sidebarOverlayHolds(
+				{ x: box.x + 5, y: box.y + 5 },
+				WINDOW,
+				floating(),
+				undefined,
+			),
+		).toBe(false);
+		expect(holds(800, 300)).toBe(false);
+		// Above the card is the window's band, not the card.
+		expect(holds(10, 10)).toBe(false);
+	});
+
+	it("is never wider than the window", () => {
+		const narrow = { width: 200, height: 600 };
+		expect(sidebarRect(narrow, floating()).width).toBe(200);
 	});
 });

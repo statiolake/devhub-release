@@ -224,23 +224,23 @@ export function GeneralSection({
 
       <Group
         heading="Editors"
-        note="A Workspace's editor that has been off screen for a while is closed to free its memory, and opens again where it was when you show it, unsaved changes included. Its Agents and terminal sessions keep running. An editor with a running terminal command or a debug session stays open, and so do SSH and dev container editors. Closing and the limit apply to VS Code editors only."
+        note="A Workspace's editor area shows its terminal or its VS Code editor; Cmd+Q E switches between them, and each Workspace remembers which it shows. A VS Code editor is started the first time it is shown. One that has been off screen for a while is closed to free its memory, and opens again where it was when you show it, unsaved changes included. Its Agents and terminal sessions keep running. An editor with a running terminal command or a debug session stays open, and so do SSH and dev container editors. Closing and the limit apply to VS Code editors only."
       >
         <Row
-          label="Editor area"
-          help="VS Code gives every Workspace a VS Code editor. Terminal shows the Workspace's own tmux session there instead, with no VS Code at all, and opens files DevHub is asked to open in a Neovim it starts in that session. Terminal is for local Workspaces for now. Whether editors exist is decided at launch, so this takes effect the next time DevHub starts."
+          label="Default view"
+          help="What a new Workspace's editor area shows: its terminal, or its VS Code editor (started when the Workspace is first shown, not at launch). Workspaces you have already used keep the view they remember; SSH Workspaces always show VS Code. Default Terminal."
         >
           <Popup
-            label="Editor area"
-            value={config.general.workbench}
+            label="Default view"
+            value={config.general.defaultView}
             options={[
-              ["vscode", "VS Code"],
-              ["terminal", "Terminal (tmux)"],
+              ["terminal", "Terminal"],
+              ["editor", "VS Code"],
             ]}
-            onChange={(workbench) => {
+            onChange={(defaultView) => {
               update({
                 ...config,
-                general: { ...config.general, workbench },
+                general: { ...config.general, defaultView },
               });
             }}
           />

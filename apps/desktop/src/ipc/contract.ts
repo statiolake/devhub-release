@@ -558,6 +558,13 @@ export interface LayoutPreviewWire {
 	 * of the seam's `extent` — whichever way it runs (`TerminalSeamWire`).
 	 */
 	readonly terminalShare?: number | null;
+	/**
+	 * Compact mode's floating Sidebar is up (or landing as compact mode is
+	 * turned off): the one other geometric fact the page owns while it lasts,
+	 * because the pointer it follows is in the page. `false` or `null` ends
+	 * it. See `windowLayout.sidebarRect` and `useSidebarOverlay.ts`.
+	 */
+	readonly sidebarOverlay?: boolean | null;
 }
 
 /**
@@ -639,6 +646,17 @@ export interface SidebarAreaWire {
 	readonly y: number;
 	readonly width: number;
 	readonly height: number;
+}
+
+/**
+ * Where the cursor is, as the floating Sidebar's page asks main once the
+ * pointer has left its document (`useSidebarOverlay.ts`): whether it is still
+ * on the card or on the tooltip a row raised, and whether the window is in
+ * front. See `windowLayout.sidebarOverlayHolds`.
+ */
+export interface SidebarPointerWire {
+	readonly inside: boolean;
+	readonly active: boolean;
 }
 
 /**
@@ -1257,6 +1275,11 @@ export interface SidebarBridge
 	 */
 	onSidebarArea(listener: (area: SidebarAreaWire) => void): () => void;
 	/**
+	 * Where the cursor is, for the floating Sidebar: on the card or its
+	 * tooltip, and whether the window is in front. See `SidebarPointerWire`.
+	 */
+	sidebarPointer(): Promise<SidebarPointerWire>;
+	/**
 	 * Whether the chord prefix (`Cmd+Q`) is armed. While it is, each row wears
 	 * the digit that selects it in place of its folder mark.
 	 */
@@ -1282,7 +1305,7 @@ export interface SidebarBridge
 	 * One way, like `raiseFailure` and for the same reason: what is being sent
 	 * is a fact about the pointer, not a request waiting on an answer, and a
 	 * tooltip that had to await a round trip would arrive after the pointer
-	 * had moved on. The page still owns *when* — the rest delay and the one
+	 * had moved on. The page still owns *when* — at once, now — and the one
 	 * tooltip for the whole tree — because only it can see the pointer in this
 	 * view. It no longer owns the leave: see `releaseTooltip`.
 	 */
@@ -1890,6 +1913,7 @@ export const CHANNELS = {
 	toastsSize: "devhub:toasts-size",
 	/** Where main laid the Sidebar, so a row can say where it is in the window. */
 	sidebarAreaChanged: "devhub:sidebar-area-changed",
+	sidebarPointer: "devhub:sidebar-pointer",
 	/** The chord prefix was armed or disarmed: the Sidebar numbers its rows. */
 	chordArmedChanged: "devhub:chord-armed-changed",
 	/** A row's context menu, put up by main as a native menu. */
@@ -2122,11 +2146,13 @@ export interface EditorPlaceholderEvent {
 }
 
 /**
- * `restarting`: being rebuilt after a failure. `asleep`: hibernated, with the
- * frame it left as a data URL ("" when none could be taken). `waking`: asleep
- * and opening again, the frame still up.
+ * `starting`: opening for the first time, the first `Cmd+Q E` on a Workspace
+ * included. `restarting`: being rebuilt after a failure. `asleep`: hibernated
+ * (or never started), with the frame it left as a data URL ("" when none
+ * could be taken). `waking`: asleep and opening again, the frame still up.
  */
 export type EditorPlaceholderWire =
+	| { readonly kind: "starting" }
 	| { readonly kind: "restarting" }
 	| { readonly kind: "asleep"; readonly frame: string }
 	| { readonly kind: "waking"; readonly frame: string };
