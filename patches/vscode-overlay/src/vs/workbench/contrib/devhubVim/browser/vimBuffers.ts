@@ -30,8 +30,7 @@
 // its resources. The editor that was current is pinned first, so VS Code's
 // preview editor is never replaced (closed) by a buffer switch.
 //
-// Quitting (refuseQuit): the last window's `:q`, `:qa`, `:wqa` (and `:q!`,
-// for the buffers it does not abandon) stop as Neovim's check_changed_any
+// Quitting (refuseQuit): `:qa`, `:wqa` stop as Neovim's check_changed_any
 // stops them when a buffer is modified: E37 and E162 naming the first such
 // buffer (the current one, those other windows show, then the hidden ones by
 // number, then files modified with no editor), which is made current in its
@@ -63,7 +62,6 @@ import { IWorkingCopyService } from '../../../services/workingCopy/common/workin
 import { bufferCount, bufferFlags, deleteRefusal, edgeBuffer, findBuffer, formatBufferLine, listBuffers, parseStoredBuffers, quitBlocker, quitRefusal, serializeStoredBuffers, stepBuffer, StoredBuffer, StoredBufferOpen, VimBufferEntry, VimBufferError, VimBufferMarks } from '../common/vimBuffers.js';
 import { bufferKey, isDurableKey, reopenData } from './vimBufferKey.js';
 import { VimTabPages } from './vimTabPages.js';
-import { DevhubFocus } from '../../devhubFocus/browser/devhubFocus.contribution.js';
 
 /** Workspace storage: the buffer list (common/vimBuffers.ts serializeStoredBuffers). */
 export const BUFFERS_STORAGE_KEY = 'devhubVim.buffers';
@@ -246,9 +244,10 @@ export class VimBuffers extends Disposable implements IWorkbenchContribution {
 
 	/** The active window's cursor line is the buffer's last known line (`:ls` shows it for hidden buffers). */
 	private followCursor(): void {
-		const group = this.groups.activeGroup;
-		const editor = group.activeEditor;
-		let control = group.activeEditorPane?.getControl();
+		// none yet while the editor area has never been shown (a Workspace that opens on its terminal)
+		const group = this.groups.activeGroup as IEditorGroup | undefined;
+		const editor = group?.activeEditor;
+		let control = group?.activeEditorPane?.getControl();
 		if (isDiffEditor(control)) {
 			control = control.getModifiedEditor();
 		}
@@ -505,12 +504,12 @@ export class VimBuffers extends Disposable implements IWorkbenchContribution {
 
 	/**
 	 * Neovim's check before it quits (check_changed_any): when a buffer is
-	 * modified — with `hiddenOnly` (`:q!`) one no window shows — it is made
+	 * modified it is made
 	 * current (in the window that shows it, or the current window) and the
 	 * quit is refused with E37 / E162. Files modified with no editor (a
 	 * refactoring's edits) are such buffers too, last.
 	 */
-	async refuseQuit(hiddenOnly: boolean): Promise<void> {
+	async refuseQuit(): Promise<void> {
 		const live = this.live();
 		const activeGroup = this.groups.activeGroup;
 		const current = activeGroup.activeEditor;
@@ -518,7 +517,7 @@ export class VimBuffers extends Disposable implements IWorkbenchContribution {
 			key, b, nr: this.records.get(key)?.nr ?? Number.MAX_SAFE_INTEGER,
 			modified: b.editor.isDirty(), shown: b.shownIn.length > 0, current: !!current && b.editor === current,
 		}));
-		const blocker = quitBlocker(candidates, hiddenOnly);
+		const blocker = quitBlocker(candidates);
 		if (blocker) {
 			const name = this.nameOf(blocker.b.editor).name;
 			const shownIn = blocker.b.shownIn.find(g => g.id === activeGroup.id) ?? blocker.b.shownIn[0];
@@ -586,11 +585,7 @@ function bufferCommand(id: string, title: ILocalizedString, f1: boolean, run: (b
 		async run(_accessor: ServicesAccessor, args?: unknown): Promise<void> {
 			const buffers = VimBuffers.instance;
 			if (buffers) {
-				try {
-					await run(buffers, typeof args === 'object' && args !== null ? args as BufferArgs : {});
-				} finally {
-					DevhubFocus.instance?.afterCommand();
-				}
+				await run(buffers, typeof args === 'object' && args !== null ? args as BufferArgs : {});
 			}
 		}
 	});

@@ -19,9 +19,8 @@
  * })`), it widens this view to the card and its shadow and lifts it over the
  * content, and leaves every other child's rectangle alone
  * (`windowLayout.sidebarRect`). And main settles every leave: a pointer that
- * left this document may have gone onto the tooltip a row raised (another
- * view), or out of a window that went to the back, and from in here those look
- * like any other leave. So when the grace is up the page asks main where the
+ * left this document may have gone out of a window that went to the back, and
+ * from in here that looks like any other leave. So when the grace is up the page asks main where the
  * cursor is (`sidebarPointer`) rather than trusting the DOM.
  *
  * # The rules
@@ -29,7 +28,7 @@
  * - **Opens at once** on the pointer moving on the rail, and grows out of it
  *   (`OPEN_MS`). No rest delay: a rail that waits is a rail that feels stuck.
  * - **Closes after a grace** (`CLOSE_GRACE_MS`) once the cursor is off the
- *   card *and* off its tooltip, and retracts the way it grew (`CLOSE_MS`).
+ *   card, and retracts the way it grew (`CLOSE_MS`).
  *   Coming back inside the grace, or while it retracts, keeps it.
  * - **A window in the back keeps it.** Nothing is decided while DevHub is not
  *   in front: the card waits, and the first check after it comes back decides.
@@ -60,7 +59,7 @@ import { devhub } from "../../sidebar/client";
  * Long enough to forgive an overshoot of the card's edge and a pass through
  * the room its shadow is in; short enough that leaving reads as leaving. It is
  * also how often main is asked again while the answer is "not yet" — the
- * cursor is on the tooltip, or the window is in the back.
+ * window is in the back.
  */
 export const CLOSE_GRACE_MS = 200;
 
@@ -101,15 +100,20 @@ type Suppression =
   | { readonly until: "move"; readonly x: number; readonly y: number }
   | { readonly until: "leave" };
 
+/**
+ * The Agents' tree as the Sidebar grows out of the rail and back
+ * (`shell.css`, "The tree growing in"): the rail is one column with no
+ * guides, the expanded Sidebar is indented with them, and in between the
+ * indent and the guides grow in on the width's own duration and easing —
+ * `growing` for as long as that lasts, `shrinking` while the overlay retracts.
+ * Absent is a Sidebar that is simply there, which never moves: docked from the
+ * start, or landing from the overlay, which is already indented.
+ */
+export type TreeMotion = "growing" | "shrinking";
+
 export interface SidebarOverlay {
   readonly phase: OverlayPhase;
-  /**
-   * Counts every time the card opened or closed, read at the moment it is
-   * asked. The tooltips ask it: a row the pointer arrived on as the card
-   * opened is a row the card is about to show in full, and a sentence about it
-   * beside the card is the rail's tooltip doubled up with the overlay.
-   */
-  readonly generation: () => number;
+  readonly tree: TreeMotion | undefined;
   /** Close it now, and keep it closed under a pointer that has not left. */
   readonly dismiss: () => void;
   /** The handlers the pane wears. */
@@ -138,8 +142,25 @@ export function useSidebarOverlay(
   holding: boolean,
 ): SidebarOverlay {
   const [phase, setPhaseState] = useState<OverlayPhase>("closed");
+  const [tree, setTree] = useState<TreeMotion | undefined>(undefined);
+  const treeTimer = useRef<ReturnType<typeof setTimeout> | undefined>(
+    undefined,
+  );
+  /** The tree grows in, for as long as the width does. */
+  const growTree = useCallback(() => {
+    if (treeTimer.current !== undefined) clearTimeout(treeTimer.current);
+    setTree("growing");
+    treeTimer.current = setTimeout(() => {
+      treeTimer.current = undefined;
+      setTree(undefined);
+    }, OPEN_MS);
+  }, []);
+  const settleTree = useCallback((next: TreeMotion | undefined) => {
+    if (treeTimer.current !== undefined) clearTimeout(treeTimer.current);
+    treeTimer.current = undefined;
+    setTree(next);
+  }, []);
   const phaseRef = useRef<OverlayPhase>("closed");
-  const generationRef = useRef(0);
   const collapsedRef = useRef(collapsed);
   const holdingRef = useRef(holding);
   holdingRef.current = holding;
@@ -160,25 +181,24 @@ export function useSidebarOverlay(
     undefined,
   );
 
-  const setPhase = useCallback((next: OverlayPhase) => {
-    const was = phaseRef.current;
-    if (was === next) return;
-    phaseRef.current = next;
-    // Opening and closing are what a tooltip has to know about; retracting
-    // and coming back out of a retract are one opening.
-    if (next === "closed" || (next === "open" && was === "closed")) {
-      generationRef.current += 1;
-    }
-    setPhaseState(next);
-    if (next === "open" && was === "closing") return;
-    // Whatever tooltip was up is about a row that just changed shape under
-    // it; the next one is asked for by the row the pointer goes to next.
-    devhub().hideTooltip();
-    const floating = next !== "closed";
-    if (floating !== (was !== "closed")) {
-      void devhub().previewLayout({ sidebarOverlay: floating });
-    }
-  }, []);
+  const setPhase = useCallback(
+    (next: OverlayPhase) => {
+      const was = phaseRef.current;
+      if (was === next) return;
+      phaseRef.current = next;
+      setPhaseState(next);
+      // Out of the rail, the tree grows in with the width; back into it, it
+      // folds away with the retract. Landing is already the docked column.
+      if (next === "open") growTree();
+      else settleTree(next === "closing" ? "shrinking" : undefined);
+      if (next === "open" && was === "closing") return;
+      const floating = next !== "closed";
+      if (floating !== (was !== "closed")) {
+        void devhub().previewLayout({ sidebarOverlay: floating });
+      }
+    },
+    [growTree, settleTree],
+  );
 
   const clearTimer = (
     timer: React.MutableRefObject<ReturnType<typeof setTimeout> | undefined>,
@@ -228,9 +248,9 @@ export function useSidebarOverlay(
 
   /**
    * The grace is up: ask main where the cursor is, and close only if it is
-   * off the card and its tooltip *and* the window is in front. Otherwise ask
-   * again after another grace — the pointer is on the tooltip, or DevHub is in
-   * the back and nothing is to be decided until it comes forward.
+   * off the card *and* the window is in front. Otherwise ask again after
+   * another grace — the pointer is back on the card, or DevHub is in the back
+   * and nothing is to be decided until it comes forward.
    */
   const scheduleClose = useCallback(() => {
     if (phaseRef.current !== "open") return;
@@ -290,8 +310,11 @@ export function useSidebarOverlay(
     // Turned off. A card that was up is already where the column goes: it
     // stays, and lets its shadow go. One that was retracting simply goes.
     suppression.current = undefined;
-    if (phaseRef.current === "closing") {
-      setPhase("closed");
+    if (phaseRef.current === "closing") setPhase("closed");
+    // The docked column out of the rail with no overlay in between: its tree
+    // grows in as the column appears.
+    if (phaseRef.current === "closed") {
+      growTree();
       return;
     }
     if (phaseRef.current !== "open") return;
@@ -303,7 +326,7 @@ export function useSidebarOverlay(
       },
       reducedMotion() ? 0 : LAND_MS,
     );
-  }, [cancelClose, collapsed, setPhase]);
+  }, [cancelClose, collapsed, growTree, setPhase]);
 
   // A drag that ended decides for itself whether the card stays.
   useEffect(() => {
@@ -403,6 +426,7 @@ export function useSidebarOverlay(
     () => () => {
       clearTimer(closeTimer);
       clearTimer(settleTimer);
+      clearTimer(treeTimer);
       if (phaseRef.current !== "closed") {
         void devhub().previewLayout({ sidebarOverlay: false });
       }
@@ -410,11 +434,9 @@ export function useSidebarOverlay(
     [],
   );
 
-  const generation = useCallback(() => generationRef.current, []);
-
   return {
     phase,
-    generation,
+    tree,
     dismiss,
     paneHandlers: { onPointerMove, onPointerEnter, onPointerLeave },
   };

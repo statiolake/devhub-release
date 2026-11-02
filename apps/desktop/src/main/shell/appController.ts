@@ -79,6 +79,7 @@ import { UnloadReason } from "code-oss-dev/out/vs/platform/window/electron-main/
 import {
 	CHANNELS,
 	type AgentActionWire,
+	type EditorPlaceholderEvent,
 	type ChordHelpRowWire,
 	type NoticeSettingsWire,
 	type LayoutPreviewWire,
@@ -92,7 +93,6 @@ import {
 	type ModalRequest,
 	type RepositoryStatusWire,
 	type ContextMenuRequestWire,
-	type TooltipRequestWire,
 	type WorkspacePickerEvent,
 } from "../../ipc/contract.js";
 import {
@@ -245,6 +245,7 @@ import {
 import {
 	agentProfilesWire,
 	appearanceWire,
+	terminalThemeWire,
 	errorWire,
 	errorWireAt,
 	intentFromWire,
@@ -303,6 +304,7 @@ import {
 	WorkbenchLifecycle,
 	type EditorPlaceholder,
 	type LifecycleEffect,
+	type WakeReason,
 } from "./workbenchLifecycle.js";
 import type { ShellPalette } from "../../ipc/palette.js";
 import type { WorkbenchView } from "./workbenchView.js";
@@ -426,6 +428,7 @@ import {
 	agentEntriesOf,
 	closedEntryDetail,
 	closedEntryLabel,
+	closeRemembers,
 	placeKey,
 	placeLabel,
 	rememberClosed,
@@ -435,6 +438,7 @@ import {
 	type ClosedAgentRecord,
 	type ClosedEntryRecord,
 	type ClosedPlaceRecord,
+	type ClosedWorktreeRecord,
 } from "../../model/recentlyClosed.js";
 import {
 	readClaudeDefaults,
@@ -515,6 +519,9 @@ import { DEFAULT_SCRATCH_DAILY } from "../../model/scratchDay.js";
 import { SettingsRefusal } from "./settingsRefusal.js";
 import { type ScratchDay, ScratchFollower, scratchDay } from "./scratchDay.js";
 import { shellThemeIfInstalled } from "./shellTheme.js";
+import { themePublicationIfInstalled } from "./themePublication.js";
+import { ThemePreview } from "./themePreview.js";
+import { publishedThemeOf } from "../../model/publishedTheme.js";
 import { RepositoryStatusWatcher } from "./repositoryStatus.js";
 import { writeClipboardImage } from "./clipboardImage.js";
 import {
@@ -523,7 +530,7 @@ import {
 	type SlideExportHost,
 } from "./slideExport.js";
 import { popupContextMenu } from "./contextMenu.js";
-import { installMenu, refreshMenu, setMenuAcceleratorClaim } from "./menu.js";
+import { installMenu, refreshMenu } from "./menu.js";
 import {
 	devhubSkillPaths,
 	devhubSkillText,
@@ -542,7 +549,6 @@ import {
 	type TellWorkspace,
 } from "../cli/tell/service.js";
 import {
-	claimMenuAccelerator,
 	installKeyboard,
 	setArmingObserver,
 	runCommand,
@@ -946,6 +952,19 @@ export class AppController {
 	 * `editor/managedNeovim.ts`.
 	 */
 	private managedNeovims: ManagedNeovims | undefined;
+	/** Theme: Preview… (`themePreview.ts`). */
+	private readonly themePreview = new ThemePreview({
+		theme: () => shellThemeIfInstalled(),
+		choose: (rows, current) =>
+			shellWindow().picker.choose({ kind: "theme-preview", rows, current }),
+		report: (problem) => {
+			this.noteFailure(
+				new NamedFailure(
+					withDetail(errorWireAt("color_theme_unavailable"), problem),
+				),
+			);
+		},
+	});
 	/** This profile's user-data directory, from `startRuntimes`. */
 	private userDataPath: string | undefined;
 	/** The launcher installation, asked for once per machine. */
@@ -1406,6 +1425,16 @@ export class AppController {
 		});
 		const terminalRuntimes = this.terminalsWiring.runtimes;
 		this.managedNeovims = this.createManagedNeovims(userDataPath);
+		// The theme, before any tmux server is brought up: a server is started
+		// with it, and told again on every change after (`themePublication.ts`).
+		this.publishTerminalTheme();
+		const managedNeovims = this.managedNeovims;
+		themePublicationIfInstalled()?.addSink("tmux", () =>
+			terminalRuntimes.publishThemeEnvironment(),
+		);
+		themePublicationIfInstalled()?.addSink("the managed Neovims", (theme) =>
+			managedNeovims.publishTheme(theme),
+		);
 		const skill = this.writeAgentSkill(userDataPath);
 		this.agentWiring = wireAgents({
 			// This Mac's skill is written at startup; another machine's is
@@ -1668,6 +1697,12 @@ export class AppController {
 			onExit: (workspaceId) => {
 				console.log(`[devhub] the managed Neovim of ${workspaceId} ended`);
 			},
+			theme: () => themePublicationIfInstalled()?.current(),
+			onThemeFailure: (workspaceId, error) => {
+				console.error(
+					`[devhub] the managed Neovim of ${workspaceId} was not told the theme: ${failureText(error)}`,
+				);
+			},
 		});
 	}
 
@@ -1925,8 +1960,7 @@ export class AppController {
 				// it opens now. And it is somewhere the person went on purpose.
 				const folder = this.coordinator.model.workspace(id)?.key;
 				if (view === "editor" && folder !== undefined) {
-					this.workbenches.wake(folder, "shown", Date.now());
-					this.reconcileWorkbenches();
+					this.askForWorkbench(folder, "shown");
 				}
 				this.noteInteraction();
 			},
@@ -2078,6 +2112,9 @@ export class AppController {
 			openLog: () => {
 				void this.openLog().catch(report);
 			},
+			previewColorTheme: () => {
+				this.openThemePreview();
+			},
 			navigateHistory: (direction) => this.navigateHistory(direction),
 			openCommandPalette: () => {
 				void this.openCommandPalette(chordHost);
@@ -2085,12 +2122,10 @@ export class AppController {
 		};
 		this.chordHost = chordHost;
 		installKeyboard(inputSource, report, chordHost);
-		// A chord's second stroke that reached the menu bar rather than a web
-		// contents is still the chord's. See `claimMenuAccelerator`.
-		setMenuAcceleratorClaim((accelerator) =>
-			claimMenuAccelerator(chordHost, accelerator),
-		);
 		setArmingObserver((armed) => {
+			// While a chord is armed the keyboard stays where DevHub's chord
+			// layer sees it; see `ShellWindow.chordArmedChanged`.
+			shellWindowIfCreated()?.chordArmedChanged(armed);
 			this.send(CHANNELS.chordArmedChanged, armed);
 		});
 		this.applyChordLayout();
@@ -3542,6 +3577,7 @@ export class AppController {
 	/** What reopening this Workspace needs, its running Agents included. */
 	private async closedWorkspaceEntry(
 		workspaceId: WorkspaceId,
+		worktree?: ClosedWorktreeRecord,
 	): Promise<ClosedEntryRecord | undefined> {
 		const workspace = this.coordinator.model.workspace(workspaceId);
 		if (
@@ -3557,6 +3593,7 @@ export class AppController {
 			agents: await Promise.all(
 				workspace.agents.map((agent) => this.closedAgentOf(agent.id)),
 			),
+			...(worktree === undefined ? {} : { worktree }),
 		};
 	}
 
@@ -3692,8 +3729,9 @@ export class AppController {
 	private async openClosedPlace(
 		place: ClosedPlaceRecord,
 		progress: { opened: boolean },
+		worktree?: ClosedWorktreeRecord,
 	): Promise<{ readonly workspaceId: WorkspaceId; readonly notes: string[] }> {
-		const requested: WorkspacePlaceWire =
+		let requested: WorkspacePlaceWire =
 			place.kind === "local"
 				? { kind: "local", path: place.path }
 				: { kind: "ssh", host: place.host, path: place.path };
@@ -3703,8 +3741,18 @@ export class AppController {
 		} catch {
 			throw new ReopenRefused("DevHub no longer reads where it was.");
 		}
-		const kind = await runtimeFor(location).stat(location.path);
-		if (kind !== "directory") {
+		const runtime = runtimeFor(location);
+		const kind = await runtime.stat(location.path);
+		if (kind === "absent" && worktree !== undefined) {
+			// The worktree its close deleted, made again on its branch at the
+			// path it had (`model/recentlyClosed.ts`).
+			const made = await this.remakeClosedWorktree(
+				requested,
+				runtime,
+				worktree,
+			);
+			requested = { ...requested, path: made };
+		} else if (kind !== "directory") {
 			throw new ReopenRefused(
 				`${placeLabel(requested)} is no longer a folder${
 					kind === "absent" ? " there: it has been deleted or moved." : "."
@@ -3731,6 +3779,41 @@ export class AppController {
 			}
 		}
 		return { workspaceId, notes };
+	}
+
+	/**
+	 * Make a closed worktree again on its branch, at the path it had, and
+	 * answer where it is. What can never work — the repository or the branch
+	 * gone, the path taken by something else — is a refusal; anything else (a
+	 * host that did not answer) is a failure the entry survives.
+	 */
+	private async remakeClosedWorktree(
+		requested: WorkspacePlaceWire,
+		runtime: ReturnType<typeof runtimeFor>,
+		worktree: ClosedWorktreeRecord,
+	): Promise<string> {
+		if ((await runtime.stat(worktree.repository)) !== "directory") {
+			throw new ReopenRefused(
+				`its worktree was deleted when it closed, and the repository it was made from (${worktree.repository}) is no longer there to make it again.`,
+			);
+		}
+		try {
+			return await resumeFolder(
+				await this.gitCommand(runtime),
+				worktree.repository,
+				{ root: requested.path, branch: worktree.branch },
+			);
+		} catch (error: unknown) {
+			if (
+				error instanceof NamedFailure &&
+				error.wire.code === "workspace_unavailable"
+			) {
+				throw new ReopenRefused(
+					`its worktree was deleted when it closed, and could not be made again on ${worktree.branch}: ${failureText(error)}`,
+				);
+			}
+			throw error;
+		}
 	}
 
 	/**
@@ -3761,6 +3844,7 @@ export class AppController {
 		const { workspaceId, notes } = await this.openClosedPlace(
 			entry.place,
 			progress,
+			entry.worktree,
 		);
 		let first: AgentId | undefined;
 		for (const agent of entry.agents) {
@@ -4518,15 +4602,6 @@ export class AppController {
 		// given the number rather than asked for it, so there is no
 		// arrangement in which the two can disagree about where the seam is.
 		this.send(CHANNELS.workbenchAreaChanged, shell.workbenchArea());
-		// And the Sidebar is told its own, for one reason: a row has to be
-		// able to say where it is *in the window*, so that its tooltip is
-		// placed against the window rather than against the column it is in.
-		// Nothing about the Sidebar's own drawing depends on this — the
-		// column's width is the model's — which is why it is the rectangle and
-		// not just the origin: a row scrolled half out of the column has half
-		// an anchor, and a tooltip pointing at the invisible half points at
-		// nothing.
-		this.send(CHANNELS.sidebarAreaChanged, shell.sidebarArea());
 	}
 
 	/**
@@ -4586,6 +4661,7 @@ export class AppController {
 	 */
 	publishAppearance(): void {
 		if (!this.config) return;
+		this.publishTerminalTheme();
 		this.send(CHANNELS.appearanceChanged, this.appearance());
 		// The title bar and the sidebar's density are two of the numbers the
 		// layout is made of: changing either moves every child in the window.
@@ -4593,19 +4669,63 @@ export class AppController {
 	}
 
 	/**
+	 * Theme: Preview…, from the palette or from Settings: the main window is
+	 * brought forward, since that is what is being recoloured.
+	 */
+	openThemePreview(): void {
+		shellWindow().raiseFromAppActivation();
+		void this.themePreview.open().catch((error: unknown) => {
+			this.noteFailure(
+				new NamedFailure(
+					withDetail(
+						errorWireAt("color_theme_unavailable"),
+						failureText(error),
+					),
+				),
+			);
+		});
+	}
+
+	/**
+	 * Tell the programs in DevHub's terminals the theme (`themePublication.ts`):
+	 * its name, and the palette DevHub's own terminals are given under it —
+	 * the theme's terminal colours, or the person's own palettes under
+	 * `[appearance.terminal_theme]` — for the appearance worn now. Published
+	 * whenever the appearance is, which is every change of theme, of
+	 * appearance and of settings; an unchanged value goes nowhere.
+	 */
+	publishTerminalTheme(): void {
+		const publication = themePublicationIfInstalled();
+		const theme = shellThemeIfInstalled();
+		const config = this.config;
+		if (!publication || !theme || !config) return;
+		const palettes = terminalThemeWire(
+			config.appearance.terminalTheme,
+			theme.terminalPalette(),
+		);
+		publication.publish(
+			publishedThemeOf({
+				theme: theme.workbenchColorTheme(),
+				terminal: palettes[theme.palette().base],
+				temporary: theme.temporaryTheme() !== undefined,
+			}),
+		);
+	}
+
+	/**
 	 * Tell every page DevHub draws chrome on what the Workbench now looks like.
 	 *
-	 * All seven of them, and that is the point: a modal must never be a
+	 * All six of them, and that is the point: a modal must never be a
 	 * different colour from the window it is standing on, and neither must a
-	 * notice or a tooltip. This used to go out on the *projection* audience,
+	 * notice. This used to go out on the *projection* audience,
 	 * which was every page that draws from the model — a set that happened to
 	 * coincide until `toasts` arrived with `onTheme` on its bridge and no
 	 * model behind it, and then silently did not.
 	 */
 	publishTheme(palette: ShellPalette): void {
 		// Every page DevHub draws chrome on, which is not the same set as
-		// every page that draws from the model — `toasts` and `tooltip` have
-		// no model at all and are painted in the Workbench's colours like
+		// every page that draws from the model — `toasts` has no model at all
+		// and is painted in the Workbench's colours like
 		// everything else. See `chromeAudience` in `publishAudience.ts`.
 		for (const contents of chromeAudience(shellWindow())) {
 			contents.send(CHANNELS.themeChanged, palette);
@@ -6037,12 +6157,18 @@ export class AppController {
 				return;
 			}
 			// What reopening it needs, its Agents' sessions included, read
-			// while they are still running. A worktree this close deletes has
-			// no folder to come back to, so it is not remembered.
-			reopenable =
-				worktree === "keep"
-					? await this.closedWorkspaceEntry(workspaceId)
-					: undefined;
+			// while they are still running. A worktree this close deletes is
+			// remembered as its branch, read now while git still knows it,
+			// and made again by the reopen (`closeRemembers`).
+			const remembers = closeRemembers(
+				worktree,
+				this.lastRepositoryStatus.workspaces.find(
+					(entry) => entry.workspaceId === workspaceId,
+				),
+			);
+			reopenable = remembers.remember
+				? await this.closedWorkspaceEntry(workspaceId, remembers.worktree)
+				: undefined;
 
 			step = "agents";
 			const agentAdapter = agents();
@@ -6842,6 +6968,21 @@ export class AppController {
 	 * Code's services exist waits inside `openEditorView` for exactly as long
 	 * as it has to. See `mainServices.ts`.
 	 */
+	/**
+	 * Somebody asked for this folder's workbench (`WakeReason`), with its
+	 * selection already made: the plan this runs opens it if it is asleep or
+	 * was never started, and only if it is the selected editor. The ask is
+	 * that one plan's (`LifecycleInput.ask`) — held here only across a plan
+	 * already running, which runs once more for it.
+	 */
+	private askForWorkbench(folder: string, why: WakeReason): void {
+		this.workbenchAsk = { folder, why };
+		this.reconcileWorkbenches();
+	}
+
+	/** The ask the next plan comes with; see `askForWorkbench`. */
+	private workbenchAsk: { folder: string; why: WakeReason } | undefined;
+
 	private reconcileWorkbenches(
 		options: { readonly tick?: boolean } = {},
 	): void {
@@ -6894,10 +7035,13 @@ export class AppController {
 		// DevHub starting is the one start nobody asks for in so many words:
 		// the editor the restored window shows (if it shows one) is started,
 		// as before. Never started yet, by definition — nothing has slept.
+		let ask = this.workbenchAsk;
+		this.workbenchAsk = undefined;
 		if (!this.launchWakeAsked) {
 			this.launchWakeAsked = true;
-			if (selected !== undefined)
-				this.workbenches.wake(selected, "launch", now);
+			if (ask === undefined && selected !== undefined) {
+				ask = { folder: selected, why: "launch" };
+			}
 		}
 		const general = this.config?.general;
 		const minutes =
@@ -6907,7 +7051,7 @@ export class AppController {
 			now,
 			// Every Workspace whose folder is there (asking for one that is gone
 			// is what put VS Code's "path does not exist" box on screen), each
-			// started only when somebody asks for it (`wake`): until then a
+			// started only when somebody asks for it (`ask`): until then a
 			// Workspace's workbench is asleep without ever having been opened
 			// (`lazy`, `docs/terminal-mode.md`).
 			wanted: model.workspaces
@@ -6942,6 +7086,7 @@ export class AppController {
 			awakeMax: general?.workbench_awake_max ?? DEFAULT_WORKBENCH_AWAKE_MAX,
 			hibernateAfterMs: minutes > 0 ? minutes * 60_000 : 0,
 			tick,
+			...(ask === undefined ? {} : { ask }),
 		});
 	}
 
@@ -7264,7 +7409,20 @@ export class AppController {
 		if (this.workbenches.phase(locationKey(location)).kind === "opening") {
 			return;
 		}
-		this.dispatchOwn({
+		// A refusal is drawn where it happens; here it only ends the open.
+		void this.openedByVsCode(location).catch((error: unknown) => {
+			console.warn(
+				`[devhub] open: '${locationKey(location)}' did not open: ${failureText(error)}`,
+			);
+		});
+	}
+
+	/**
+	 * `noteLocation`'s open, and then — once it has settled, so the selection
+	 * it makes is in place — the editor view and the ask that go with it.
+	 */
+	private async openedByVsCode(location: WorkspaceLocation): Promise<void> {
+		await this.dispatchAwaiting({
 			type: "open_folder",
 			location: requestedLocation(
 				relocatedOnSameMachine(location, location.path),
@@ -7281,8 +7439,7 @@ export class AppController {
 			});
 		}
 		// And it asked for it to be open: an asleep one opens.
-		this.workbenches.wake(locationKey(location), "opened", Date.now());
-		this.reconcileWorkbenches();
+		this.askForWorkbench(locationKey(location), "opened");
 	}
 
 	/**
@@ -7370,8 +7527,7 @@ export class AppController {
 			this.openedWorkspaceId(location),
 		);
 		if (workspace === undefined) return;
-		this.workbenches.wake(workspace.key, "opened", Date.now());
-		this.reconcileWorkbenches();
+		this.askForWorkbench(workspace.key, "opened");
 		this.noteInteraction();
 	}
 
@@ -7951,8 +8107,7 @@ export class AppController {
 		// it: the editor area switches to it, which is what makes it the
 		// selected editor the plan opens or wakes.
 		await this.showEditorViewOf(folder, "editor");
-		this.workbenches.wake(folder, "needed", Date.now());
-		this.reconcileWorkbenches();
+		this.askForWorkbench(folder, "needed");
 		await this.syncEditorView();
 		return await this.workbenchWindow(folder);
 	}
@@ -9740,13 +9895,23 @@ export class AppController {
 		);
 
 		handle(CHANNELS.chooseWorkspaceFolder, () => this.pickFolder());
+		// A page that has just started listening for placeholders: told every
+		// standing one, in order on the same channel, so nothing said before it
+		// listened is lost (`WorkbenchLifecycle.standing`).
+		handle(CHANNELS.replayEditorPlaceholders, (event) => {
+			for (const { surfaceKey, placeholder } of this.workbenches.standing()) {
+				event.sender.send(CHANNELS.editorPlaceholder, {
+					surfaceKey,
+					placeholder,
+				} satisfies EditorPlaceholderEvent);
+			}
+		});
 		// Enter or a click on an asleep (or never started) editor's
 		// placeholder: the one way the page asks for a workbench.
 		handle(CHANNELS.wakeEditor, (_event, surfaceKey: string) => {
 			const folder = this.editorKeyForSurfaceKey(String(surfaceKey));
 			if (folder === undefined) return;
-			this.workbenches.wake(folder, "asked", Date.now());
-			this.reconcileWorkbenches();
+			this.askForWorkbench(folder, "asked");
 			this.noteInteraction();
 		});
 
@@ -10000,6 +10165,11 @@ export class AppController {
 		// Escape, or the sheet going away. There is one lookup at a time, so
 		// there is nothing to identify: this ends the one that is running, and
 		// the `git` child dies with it rather than at the deadline.
+		// Theme: Preview…'s cursor moved; ignored unless that sheet is open.
+		handle(CHANNELS.previewColorTheme, (_event, name: unknown) => {
+			if (typeof name === "string") this.themePreview.preview(name);
+			return Promise.resolve();
+		});
 		handle(CHANNELS.cancelPickerLookup, () => {
 			this.pickerLookup?.cancel();
 			this.pickerLookup = undefined;
@@ -10303,32 +10473,14 @@ export class AppController {
 				shellWindow().toasts.setSize(size);
 			},
 		);
-		// The `tooltip` view is exactly as big as the box the page drew, for
-		// the same reason the notices are: a native view takes every click
-		// inside its bounds whether or not anything is painted there. See
-		// `tooltipView.ts`.
-		receive(
-			CHANNELS.tooltipSize,
-			(_event, size: { readonly width: number; readonly height: number }) => {
-				shellWindow().tooltip.setSize(size);
-			},
-		);
-		// The Sidebar asking for a tooltip over the window, about one of its
-		// own rows. It composes the sentence and knows where the pointer is
-		// resting; main owns where anything in the window goes. The anchor
-		// arrives in window coordinates — see `SidebarAreaWire` for how the
-		// page knows its own origin, which is main's number and not a
-		// measurement.
 		// A row's context menu (or a diagram's, from the Agents page), as a
 		// native menu over the window, so no view's bounds can clip it. The
 		// page's point plus the place main laid that page is where the click
-		// was. The tooltip goes first: it was about
-		// the row the pointer rested on, and the menu is what is being read now.
+		// was.
 		handle(
 			CHANNELS.showContextMenu,
 			(event, request: ContextMenuRequestWire) => {
 				const window = shellWindow();
-				window.tooltip.hide();
 				return popupContextMenu(
 					window.window,
 					request,
@@ -10336,24 +10488,6 @@ export class AppController {
 				);
 			},
 		);
-		receive(CHANNELS.showTooltip, (_event, request: TooltipRequestWire) => {
-			shellWindow().tooltip.show(request);
-		});
-		receive(CHANNELS.hideTooltip, () => {
-			shellWindow().tooltip.hide();
-		});
-		// The pointer left the row — which the Sidebar cannot tell from the
-		// pointer arriving in the tooltip, two pixels away in another view. It
-		// is a request; main holds the box for a grace and the tooltip page's
-		// own report of where the pointer is decides. See `tooltipView.ts`.
-		receive(CHANNELS.releaseTooltip, () => {
-			shellWindow().tooltip.release();
-		});
-		// The other half of that: the `tooltip` page saying whether the pointer
-		// is in the box it drew.
-		receive(CHANNELS.tooltipPointer, (_event, inside: boolean) => {
-			shellWindow().tooltip.pointerIs(inside);
-		});
 		// "Try Again" on a notice. The button is on the toasts page and what it
 		// restarts is the App Shell page's projection, so main is what joins
 		// them — the same shape as every other command a page carries out.

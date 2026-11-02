@@ -21,11 +21,12 @@ import { GroupsOrder, IEditorGroup, IEditorGroupsService, IEditorPart, IEditorWo
 import { IEditorService } from '../../../../services/editor/common/editorService.js';
 import { IWorkbenchLayoutService } from '../../../../services/layout/browser/layoutService.js';
 import { IUntitledTextEditorService } from '../../../../services/untitled/common/untitledTextEditorService.js';
-import { CommandsRegistry, ICommandService } from '../../../../../platform/commands/common/commands.js';
-import { DevhubFocus } from '../../../devhubFocus/browser/devhubFocus.contribution.js';
-import { TAB_PAGES_STORAGE_KEY, VimTabPages } from '../../browser/vimTabPages.js';
+import { CommandsRegistry } from '../../../../../platform/commands/common/commands.js';
+import { KeybindingsRegistry, KeybindingWeight } from '../../../../../platform/keybinding/common/keybindingsRegistry.js';
+import { NATIVE_TAB_KEYS, TAB_PAGES_STORAGE_KEY, VimTabPages } from '../../browser/vimTabPages.js';
 
-interface FakeEditor { name: string; dirty: boolean }
+/** `serializable: false`: no working set holds it (an extension's details, a webview panel with no serializer); `disposed`: closed for good. */
+interface FakeEditor { name: string; dirty: boolean; serializable?: boolean; disposed?: boolean }
 interface FakeGroup { id: number; editors: FakeEditor[]; active: number }
 interface Layout { groups: FakeGroup[]; active: number }
 
@@ -47,8 +48,8 @@ class FakeWorkbench {
 	readonly disposables = new DisposableStore();
 	readonly onChange = this.disposables.add(new Emitter<void>());
 
-	open(name: string, dirty = false, group = this.layout.active): FakeEditor {
-		const e = { name, dirty };
+	open(name: string, dirty = false, group = this.layout.active, serializable = true): FakeEditor {
+		const e: FakeEditor = { name, dirty, serializable };
 		const g = this.layout.groups[group];
 		g.editors.push(e);
 		g.active = g.editors.length - 1;
@@ -81,6 +82,10 @@ class FakeWorkbench {
 	/** As EditorPart.applyState: every editor whose close would ask is kept, and opened in the active group of the new layout unless that has it. */
 	apply(target: Layout | 'empty'): void {
 		const kept = this.layout.groups.flatMap(g => g.editors.filter(e => e.dirty));
+		// as EditorGroupView: a closed editor no group has is disposed
+		for (const e of this.layout.groups.flatMap(g => g.editors.filter(e => !e.dirty))) {
+			e.disposed = true;
+		}
 		const next: Layout = target === 'empty' ? { groups: [{ id: 1, editors: [], active: 0 }], active: 0 } : clone(target);
 		for (const e of kept) {
 			if (!next.groups.some(g => g.editors.some(x => x.name === e.name))) {
@@ -91,21 +96,55 @@ class FakeWorkbench {
 		this.onChange.fire();
 	}
 
+	private readonly inputs = new Map<FakeEditor, EditorInput>();
+
+	/** One EditorInput per editor, as the workbench has them. */
+	input(e: FakeEditor): EditorInput {
+		let input = this.inputs.get(e);
+		if (!input) {
+			const wb = this;
+			input = {
+				getName: () => e.name,
+				isDirty: () => e.dirty,
+				isDisposed: () => !!e.disposed,
+				dispose: () => { e.disposed = true; },
+				closeHandler: undefined,
+				fake: e,
+				matches: (other: EditorInput) => other.getName() === e.name,
+				revert: async () => { e.dirty = false; wb.reverted.push(e.name); },
+				toUntyped: () => ({ resource: undefined, options: {}, label: e.name }),
+			} as unknown as EditorInput;
+			this.inputs.set(e, input);
+		}
+		return input;
+	}
+
 	group(g: FakeGroup): IEditorGroup {
 		const wb = this;
-		const editor = (e: FakeEditor | undefined) => e && ({
-			getName: () => e.name,
-			isDirty: () => e.dirty,
-			matches: (other: EditorInput) => other.getName() === e.name,
-			revert: async () => { e.dirty = false; wb.reverted.push(e.name); },
-			toUntyped: () => ({ resource: undefined, options: {}, label: e.name }),
-		} as unknown as EditorInput);
+		const editor = (e: FakeEditor | undefined) => e && wb.input(e);
 		return new class extends mock<IEditorGroup>() {
 			override get id() { return g.id; }
 			override get activeEditor() { return editor(g.editors[g.active]) ?? null; }
 			override get count() { return g.editors.length; }
 			override get isEmpty() { return g.editors.length === 0; }
 			override get editors() { return g.editors.map(e => editor(e)!); }
+			override getEditors() { return g.editors.map(e => editor(e)!); }
+			override isPinned() { return true; }
+			override isSticky() { return false; }
+			override contains(input: EditorInput) { return g.editors.some(e => wb.input(e) === input); }
+			// as EditorGroupView.openEditor of an editor it does not have: at the index, active unless `inactive`
+			override async openEditor(input: EditorInput, options?: { index?: number; inactive?: boolean }) {
+				const e = (input as unknown as { fake: FakeEditor }).fake;
+				const at = Math.min(options?.index ?? g.editors.length, g.editors.length);
+				g.editors.splice(at, 0, e);
+				if (!options?.inactive) {
+					g.active = at;
+				} else if (at <= g.active && g.editors.length > 1) {
+					g.active++;
+				}
+				wb.onChange.fire();
+				return undefined;
+			}
 			override focus() { wb.focused = g.id; }
 			// as EditorGroupView.moveEditors: an editor the target has is only taken out of this group; `inactive` keeps the target's active editor
 			override moveEditors(editors: { editor: EditorInput; options?: { inactive?: boolean } }[], target: IEditorGroup) {
@@ -176,7 +215,14 @@ class FakeWorkbench {
 			override saveWorkingSet(name: string): IEditorWorkingSet {
 				const id = `ws${wb.nextId++}`;
 				wb.saves++;
-				wb.sets.set(id, clone(wb.layout));
+				// as a working set: what no serializer serializes is not in it
+				const l = clone(wb.layout);
+				for (const g of l.groups) {
+					const active = g.editors[g.active];
+					g.editors = g.editors.filter(e => e.serializable !== false);
+					g.active = Math.max(0, active ? g.editors.indexOf(active) : 0);
+				}
+				wb.sets.set(id, l);
 				wb.storeSets();
 				return { id, name };
 			}
@@ -231,16 +277,11 @@ suite('DevHub Vim tab pages: switching on working sets', () => {
 	let logs: string[];
 	let log: typeof console.log;
 
-	/** The commands the tab pages ran (the Workspace's close). */
-	let ran: [string, unknown][];
 	const create = () => disposables.add(new VimTabPages(wb.groupsService(), wb.editorService(), storage,
 		new class extends mock<IWorkbenchLayoutService>() { override hasFocus() { return true; } },
 		new class extends mock<IQuickInputService>() {
 			override async pick<T extends IQuickPickItem>(items: T[]) { return (picked === undefined ? undefined : items[picked]) as never; }
-		}, wb.untitledService(),
-		new class extends mock<ICommandService>() {
-			override async executeCommand<T>(id: string, arg?: unknown) { ran.push(arg === undefined ? [id, undefined] : [id, arg]); return undefined as T; }
-		}));
+		}, wb.untitledService()));
 
 	setup(() => {
 		wb = new FakeWorkbench();
@@ -248,7 +289,6 @@ suite('DevHub Vim tab pages: switching on working sets', () => {
 		storage = disposables.add(new InMemoryStorageService());
 		wb.storage = storage;
 		picked = undefined;
-		ran = [];
 		logs = [];
 		log = console.log;
 		console.log = (m: string) => { logs.push(m); };
@@ -274,7 +314,7 @@ suite('DevHub Vim tab pages: switching on working sets', () => {
 		await pages.previous(1);
 		assert.deepStrictEqual(wb.shown(), [['c.ts']]);
 		// {count}gt: page {count}; no such page: nothing
-		await pages.next(1);
+		await pages.next(undefined);
 		assert.deepStrictEqual(wb.shown(), [['a.ts'], ['b.ts']]);
 		const applies = wb.applies.length;
 		await pages.next(5);
@@ -306,27 +346,6 @@ suite('DevHub Vim tab pages: switching on working sets', () => {
 		assert.deepStrictEqual(wb.shown(), [['notes.md+', 'c.ts']]);
 		assert.strictEqual(pages.state.pages.length, 1);
 		assert.strictEqual(wb.sets.size, 0);
-	});
-
-	test('a tab page command, when it is done, has the safety net put a focus left on nothing in the active group (DevhubFocus)', async () => {
-		const pages = create();
-		wb.open('a.ts');
-		await pages.newPage(FILE);
-		const before = DevhubFocus.instance;
-		let checked = 0;
-		DevhubFocus.instance = { afterCommand: () => { checked++; } } as unknown as DevhubFocus;
-		try {
-			assert.strictEqual(VimTabPages.instance, pages);
-			await CommandsRegistry.getCommand('devhubVim.tabpage.next')!.handler(undefined!, { count: null });
-			assert.strictEqual(pages.state.current, 0);
-			assert.strictEqual(checked, 1);
-			// also when the command fails (E784)
-			await pages.close();
-			await assert.rejects(Promise.resolve(CommandsRegistry.getCommand('devhubVim.tabpage.close')!.handler(undefined!, {})));
-			assert.strictEqual(checked, 2);
-		} finally {
-			DevhubFocus.instance = before;
-		}
 	});
 
 	test(':tabc closes the current page (to the next one, the previous from the last), :tabc N another; E784 on the last one', async () => {
@@ -409,7 +428,6 @@ suite('DevHub Vim tab pages: switching on working sets', () => {
 		assert.strictEqual(wb.layout.groups[0].editors[wb.layout.groups[0].active].name, 'a.ts', 'the other window shows what it showed');
 		assert.strictEqual(wb.focused, wb.layout.groups[0].id, 'the focus is in the other window');
 		assert.deepStrictEqual(wb.reverted, []);
-		assert.deepStrictEqual(ran, []);
 		assert.strictEqual(pages.state.pages.length, 1);
 	});
 
@@ -436,10 +454,9 @@ suite('DevHub Vim tab pages: switching on working sets', () => {
 		wb.split();
 		await pages.quitWindow();
 		assert.deepStrictEqual(wb.shown(), [['a.ts']]);
-		assert.deepStrictEqual(ran, []);
 	});
 
-	test(':q in the last window of a page closes the page (a modified editor goes along); in the last window of the last page it closes the Workspace', async () => {
+	test(':q in the last window of a page closes the page (a modified editor goes along); in the last window of the last page :q and :q! are E444 and never close the Workspace (:qa does)', async () => {
 		const workspaceClose = CommandsRegistry.registerCommand('devhubVim.closeWorkspace', () => { });
 		try {
 			const pages = create();
@@ -449,12 +466,11 @@ suite('DevHub Vim tab pages: switching on working sets', () => {
 			await pages.quitWindow();
 			assert.strictEqual(pages.state.pages.length, 1);
 			assert.deepStrictEqual(wb.shown(), [['a.ts', 'b.ts+']]);
-			assert.deepStrictEqual(ran, []);
-			await pages.quitWindow();
-			assert.deepStrictEqual(ran, [['devhubVim.closeWorkspace', undefined]], 'DevHub\'s close flow, which asks about b.ts');
-			assert.deepStrictEqual(wb.shown(), [['a.ts', 'b.ts+']], 'nothing closed here');
-			await pages.quitWindow(true);
-			assert.deepStrictEqual(ran[1], ['devhubVim.closeWorkspace', { discard: 'active' }]);
+			await assert.rejects(pages.quitWindow(), /^Error: E444: Cannot close last window \(:qa closes the Workspace\)$/);
+			await assert.rejects(pages.quitWindow(true), /E444/);
+			await assert.rejects(pages.closeWindow(), /E444/);
+			assert.deepStrictEqual(wb.reverted, [], ':q! drops nothing there');
+			assert.deepStrictEqual(wb.shown(), [['a.ts', 'b.ts+']], 'nothing closed');
 		} finally {
 			workspaceClose.dispose();
 		}
@@ -470,10 +486,10 @@ suite('DevHub Vim tab pages: switching on working sets', () => {
 		assert.deepStrictEqual(wb.shown(), [['a.ts']]);
 	});
 
-	test(':q in the last window of the last page with no DevHub to ask (a workbench without its close): E444', async () => {
+	test(':q in the last window of the last page with no DevHub to close the Workspace: E444 without the :qa hint', async () => {
 		const pages = create();
 		wb.open('a.ts');
-		await assert.rejects(pages.quitWindow(), /E444: Cannot close last window/);
+		await assert.rejects(pages.quitWindow(), /^Error: E444: Cannot close last window$/);
 		assert.deepStrictEqual(wb.shown(), [['a.ts']]);
 	});
 
@@ -493,7 +509,6 @@ suite('DevHub Vim tab pages: switching on working sets', () => {
 		assert.strictEqual(pages.state.pages.length, 1);
 		await assert.rejects(pages.closeWindow(), /E444: Cannot close last window/);
 		assert.deepStrictEqual(wb.shown(), [['a.ts']]);
-		assert.deepStrictEqual(ran, [], 'not the Workspace');
 	});
 
 	test(':tabnew without a file: the new page has an empty untitled editor (Vim\'s new empty buffer); it is not modified, so switching and closing never ask', async () => {
@@ -578,5 +593,59 @@ suite('DevHub Vim tab pages: switching on working sets', () => {
 		assert.deepStrictEqual(tabs(), ['*1a.ts', '2b.ts']);
 		await pages.only();
 		assert.strictEqual(bar(), undefined);
+	});
+
+	test('an editor no working set can hold (an extension\'s details, a webview panel without a serializer) closes when its page is left, as VS Code\'s working sets close it', async () => {
+		const pages = create();
+		wb.open('a.ts');
+		const page = wb.open('Extension: Foo', false, wb.layout.active, false);
+		await pages.newPage(FILE);
+		assert.strictEqual(page.disposed, true);
+		await pages.previous(1);
+		assert.deepStrictEqual(wb.shown(), [['a.ts']]);
+	});
+
+	test('VS Code\'s editor-tab keys are the tab pages\' while Vim is on: next / previous, page N, the last, :tabmove; as default keybindings, not in Quick Open', () => {
+		const ids = NATIVE_TAB_KEYS.map(k => `${k.replaces} -> ${k.command}${k.args ? ' ' + JSON.stringify(k.args) : ''}`);
+		assert.deepStrictEqual(ids, [
+			'workbench.action.quickOpenPreviousRecentlyUsedEditorInGroup -> devhubVim.tabpage.next',
+			'workbench.action.quickOpenLeastRecentlyUsedEditorInGroup -> devhubVim.tabpage.previous',
+			'workbench.action.nextEditor -> devhubVim.tabpage.next',
+			'workbench.action.previousEditor -> devhubVim.tabpage.previous',
+			'workbench.action.nextEditorInGroup -> devhubVim.tabpage.next',
+			'workbench.action.previousEditorInGroup -> devhubVim.tabpage.previous',
+			...[1, 2, 3, 4, 5, 6, 7, 8, 9].map(i => `workbench.action.openEditorAtIndex${i} -> devhubVim.tabpage.goto {"index":${i}}`),
+			'workbench.action.lastEditorInGroup -> devhubVim.tabpage.last',
+			'workbench.action.moveEditorLeftInGroup -> devhubVim.tabpage.move {"arg":"-1"}',
+			'workbench.action.moveEditorRightInGroup -> devhubVim.tabpage.move {"arg":"+1"}',
+		]);
+		const defaults = KeybindingsRegistry.getDefaultKeybindings();
+		const ctx = (c: Record<string, unknown>) => ({ getValue: <T>(k: string) => c[k] as T });
+		for (const k of NATIVE_TAB_KEYS) {
+			const rules = defaults.filter(d => d.command === k.command && JSON.stringify(d.commandArgs) === JSON.stringify(k.args));
+			assert.ok(rules.length > 0, k.replaces);
+			for (const r of rules) {
+				assert.ok(r.weight1 > KeybindingWeight.WorkbenchContrib, 'above VS Code\'s own');
+				assert.ok(r.when?.evaluate(ctx({ 'config.devhub.vim.enabled': true, editorTextFocus: true })));
+				assert.ok(r.when?.evaluate(ctx({ 'config.devhub.vim.enabled': true, activeWebviewPanelId: 'x' })), 'in a webview too');
+				assert.ok(!r.when?.evaluate(ctx({ 'config.devhub.vim.enabled': false })), 'Vim off: VS Code\'s');
+				assert.ok(!r.when?.evaluate(ctx({ 'config.devhub.vim.enabled': true, inQuickInput: true })), 'Quick Open keeps its Ctrl+Tab');
+			}
+		}
+	});
+
+	test('the tab page commands the keys run: goto {index}, last, move {arg}', async () => {
+		const pages = create();
+		wb.open('a.ts');
+		await pages.newPage(FILE);
+		wb.open('b.ts');
+		await pages.newPage(FILE);
+		wb.open('c.ts');
+		await CommandsRegistry.getCommand('devhubVim.tabpage.goto')!.handler(undefined!, { index: 1 });
+		assert.deepStrictEqual(wb.shown(), [['a.ts']]);
+		await CommandsRegistry.getCommand('devhubVim.tabpage.last')!.handler(undefined!);
+		assert.deepStrictEqual(wb.shown(), [['c.ts']]);
+		await CommandsRegistry.getCommand('devhubVim.tabpage.move')!.handler(undefined!, { arg: '-1' });
+		assert.deepStrictEqual(pages.pages().map(p => p.windows), [['a.ts'], ['c.ts'], ['b.ts']]);
 	});
 });

@@ -178,8 +178,8 @@ shutting down, and a terminal that keeps ending as soon as it starts is
 started over at most three times in thirty seconds, then left with the
 surface's own Retry.
 
-In the VS Code editor the editor's Vim does the same with its last window:
-`:q` there, and `:qa` `:wqa` `:xa`, press the same close button
+In the VS Code editor the editor's Vim does the same with `:qa` `:wqa` `:xa`
+(not `:q`, which never closes the last window): they press the same close button
 (`main/shell/workbenchCloseRequests.ts`; see [Vim](vim.md#closing-a-window-and-quitting)).
 
 ## Settings
@@ -221,16 +221,26 @@ Keys ▸ Option key popup. It applies at the next key press, no restart.
 - `"left"`: the left Option is Meta and the right one still composes — iTerm2's
   "Left Option key: Esc+", Ghostty's `macos-option-as-alt = left`.
 
-Whatever the value, **Option+¥ on a Japanese (JIS) keyboard types `\`**: as
-Meta it would be `ESC \`, and that is how a JIS Mac types a backslash. The
-key is recognised by its code (`IntlYen`), so it holds for any layout on that
-keyboard.
+No key is excepted: under `true` every Option chord is Meta, including the
+ones the layout types a character with. On a Japanese (JIS) keyboard `\` is
+Option+¥, so under `true` it is `ESC \`; a JIS user who wants Alt mappings
+and `\` uses `"left"` and types `\` with the right Option (or keeps `false`).
+This is the same answer iTerm2 and Ghostty give.
 
 xterm.js does the encoding (its `macOptionIsMeta`); DevHub decides, per key,
 whether that switch is on (`shell/surfaces/optionKey.ts`). The left Option is
 followed from its own keydown and keyup, since a letter's keydown does not say
 which Option is held; one already held when the terminal took focus counts as
 up until it is pressed again. A refused value is `invalid_mac_option_is_meta`.
+
+A Meta key sends only its `ESC` sequence. Option+N, E, U, I and `` ` `` are dead
+keys on a US layout, and macOS starts their composition before the page sees
+the key, so cancelling the keydown is not enough: the next key would commit
+the mark (Option+N then Option+P used to add `˜π` after `ESC n ESC p`). A
+composition that starts on a Meta key is therefore kept from xterm and its
+text dropped (`shell/surfaces/xtermSession.ts`); one that starts on any other
+key — the right Option under `"left"`, every Option under `false`, an IME — is
+untouched, so Option+E then e is still `é`.
 
 VS Code's integrated terminal is not covered: it reads
 `terminal.integrated.macOptionIsMeta` (a boolean; no left-only choice), and
@@ -371,6 +381,11 @@ it paints the window from a cold start and with every workbench asleep — so
 the terminal view uses it unchanged: it is an Agent pane's surface and wears
 the same `terminal_theme` (the theme's terminal colours by default, or the
 configured palettes).
+
+The programs inside the terminal are told the theme too — `DEVHUB_THEME`,
+`DEVHUB_FZF_COLORS` and the rest in every new pane's environment, a
+`theme.json` that is rewritten on every change, and `User DevhubTheme` in the
+managed Neovim — see `docs/window-and-pages.md`, "Terminal programs".
 
 ## Open questions
 

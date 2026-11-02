@@ -43,14 +43,17 @@
 
 import { $, addDisposableListener, clearNode, EventType } from '../../../../base/browser/dom.js';
 import { Emitter } from '../../../../base/common/event.js';
+import { KeyChord, KeyCode, KeyMod } from '../../../../base/common/keyCodes.js';
 import { Disposable, DisposableStore, toDisposable } from '../../../../base/common/lifecycle.js';
 import { Schemas } from '../../../../base/common/network.js';
 import { URI } from '../../../../base/common/uri.js';
 import { localize, localize2 } from '../../../../nls.js';
 import { ILocalizedString } from '../../../../platform/action/common/action.js';
 import { Action2, registerAction2 } from '../../../../platform/actions/common/actions.js';
-import { CommandsRegistry, ICommandService } from '../../../../platform/commands/common/commands.js';
+import { CommandsRegistry } from '../../../../platform/commands/common/commands.js';
 import { ServicesAccessor } from '../../../../platform/instantiation/common/instantiation.js';
+import { ContextKeyExpr } from '../../../../platform/contextkey/common/contextkey.js';
+import { IKeybindings, KeybindingsRegistry, KeybindingWeight } from '../../../../platform/keybinding/common/keybindingsRegistry.js';
 import { IQuickInputService, IQuickPickItem } from '../../../../platform/quickinput/common/quickInput.js';
 import { IStorageService, StorageScope, StorageTarget } from '../../../../platform/storage/common/storage.js';
 import { IWorkbenchContribution, WorkbenchPhase, registerWorkbenchContribution2 } from '../../../common/contributions.js';
@@ -60,7 +63,6 @@ import { IWorkbenchLayoutService, Parts } from '../../../services/layout/browser
 import { IUntitledTextEditorService } from '../../../services/untitled/common/untitledTextEditorService.js';
 import { afterClosing, freeUntitledNumber, wantsEmptyBuffer, movePage, nextTabPage, previousTabPage, restoreTabPages, serializeTabPages, TAB_PAGE_WORKING_SET_NAME, TabPage, TabPageMeta, TabPagesState, tabMoveTarget, tabPageIndex, tabPageLabel } from '../common/vimTabPages.js';
 import { CLOSE_WINDOW_COMMAND, CLOSE_WORKSPACE_COMMAND, E444, QUIT_WINDOW_COMMAND, QUIT_WINDOW_DISCARD_COMMAND } from '../common/vimEx.js';
-import { DevhubFocus } from '../../devhubFocus/browser/devhubFocus.contribution.js';
 import { bufferKey } from './vimBufferKey.js';
 import './media/vimTabline.css';
 
@@ -82,6 +84,11 @@ function hasTopBar(part: IEditorPart): part is IEditorPartWithTopBar {
 
 function workingSet(id: string) {
 	return { id, name: TAB_PAGE_WORKING_SET_NAME };
+}
+
+/** E444 for the last window of the last tab page; where DevHub can close the Workspace, how. */
+function lastWindowError(): Error {
+	return new Error(CommandsRegistry.getCommand(CLOSE_WORKSPACE_COMMAND) ? `${E444} (:qa closes the Workspace)` : E444);
 }
 
 function num(v: unknown): number | null {
@@ -115,7 +122,6 @@ export class VimTabPages extends Disposable implements IWorkbenchContribution {
 		@IWorkbenchLayoutService private readonly layoutService: IWorkbenchLayoutService,
 		@IQuickInputService private readonly quickInputService: IQuickInputService,
 		@IUntitledTextEditorService private readonly untitledService: IUntitledTextEditorService,
-		@ICommandService private readonly commandService: ICommandService,
 	) {
 		super();
 		const { state, stale, orphans } = restoreTabPages(storageService.get(TAB_PAGES_STORAGE_KEY, StorageScope.WORKSPACE), groups.getWorkingSets());
@@ -214,10 +220,10 @@ export class VimTabPages extends Disposable implements IWorkbenchContribution {
 			if (close) {
 				pages.splice(from, 1);
 			}
-			this.setState({ pages, current: close && target > from ? target - 1 : target });
 			if (to.ws) {
 				this.groups.deleteWorkingSet(workingSet(to.ws));
 			}
+			this.setState({ pages, current: close && target > from ? target - 1 : target });
 		}
 		const done = performance.now();
 		const groups = this.groups.mainPart.getGroups(GroupsOrder.GRID_APPEARANCE);
@@ -440,13 +446,8 @@ export class VimTabPages extends Disposable implements IWorkbenchContribution {
 	 * (an editor group). With other windows in the page it closes and its
 	 * buffers become hidden (hideWindow). The last window of a page closes the
 	 * page when there are others (its modified editors go along into the page
-	 * you land in, as with `:tabc`). The last window of the last page is Vim
-	 * quitting: DevHub's close of the Workspace (`devhubVim.closeWorkspace`,
-	 * electron-browser/vimQuit.contribution.ts), the same as its close button,
-	 * unless a modified buffer stops it first (E37 / E162, the buffer made
-	 * current: vimBuffers.ts refuseQuit); where the
-	 * workbench has no DevHub to ask (or the Workspace is Scratch, which never
-	 * closes) it is Vim's E444.
+	 * you land in, as with `:tabc`). The last window of the last page is not
+	 * closed (E444): quitting the Workspace is `:qa` (lastWindowError).
 	 */
 	quitWindow(discard = false): Promise<void> {
 		if (this.groups.count > 1) {
@@ -455,15 +456,7 @@ export class VimTabPages extends Disposable implements IWorkbenchContribution {
 		if (this._state.pages.length > 1) {
 			return (discard ? this.discardCurrent(this.groups.activeGroup) : Promise.resolve()).then(() => this.close());
 		}
-		return this.quitWorkspace(discard ? 'active' : undefined);
-	}
-
-	/** The last window of the last tab page: the Workspace closes (DevHub's close flow), or E444. */
-	private async quitWorkspace(discard: 'active' | undefined): Promise<void> {
-		if (!CommandsRegistry.getCommand(CLOSE_WORKSPACE_COMMAND)) {
-			throw new Error(E444);
-		}
-		await this.commandService.executeCommand(CLOSE_WORKSPACE_COMMAND, discard ? { discard } : undefined);
+		return Promise.reject(lastWindowError());
 	}
 
 	/**
@@ -478,7 +471,7 @@ export class VimTabPages extends Disposable implements IWorkbenchContribution {
 		if (this._state.pages.length > 1) {
 			return this.close();
 		}
-		return Promise.reject(new Error(E444));
+		return Promise.reject(lastWindowError());
 	}
 
 	/** `:tabs`: the pages and their windows; picking one goes there. */
@@ -562,12 +555,7 @@ function tabPageCommand(id: string, title: ILocalizedString, f1: boolean, run: (
 		async run(_accessor: ServicesAccessor, args?: unknown): Promise<void> {
 			const pages = VimTabPages.instance;
 			if (pages) {
-				try {
-					await run(pages, typeof args === 'object' && args !== null ? args as TabPageArgs : {});
-				} finally {
-					// a switch whose layout had nothing to take the focus (DevhubFocus, the safety net)
-					DevhubFocus.instance?.afterCommand();
-				}
+				await run(pages, typeof args === 'object' && args !== null ? args as TabPageArgs : {});
 			}
 		}
 	});
@@ -584,7 +572,44 @@ tabPageCommand('devhubVim.tabpage.only', localize2('devhubVim.tabpage.only', "Cl
 tabPageCommand('devhubVim.tabpage.move', localize2('devhubVim.tabpage.move', "Move Tab Page"), false, (p, a) => p.move(a.arg));
 tabPageCommand('devhubVim.tabpage.moveEditorToNew', localize2('devhubVim.tabpage.moveEditorToNew', "Move Editor to New Tab Page"), true, p => p.moveEditorToNewPage());
 tabPageCommand(CLOSE_WINDOW_COMMAND, localize2('devhubVim.tabpage.closeWindow', "Close Window (Group), or the Tab Page with Its Last Window"), false, p => p.closeWindow());
-tabPageCommand(QUIT_WINDOW_COMMAND, localize2('devhubVim.tabpage.quitWindow', "Quit Window (Group): the Tab Page with Its Last Window, the Workspace with the Last One"), false, p => p.quitWindow());
+tabPageCommand(QUIT_WINDOW_COMMAND, localize2('devhubVim.tabpage.quitWindow', "Quit Window (Group): the Tab Page with Its Last Window"), false, p => p.quitWindow());
 tabPageCommand(QUIT_WINDOW_DISCARD_COMMAND, localize2('devhubVim.tabpage.quitWindowDiscard', "Quit Window (Group), Discarding Its Editor's Changes"), false, p => p.quitWindow(true));
 tabPageCommand('devhubVim.tabpage.closeIfEmpty', localize2('devhubVim.tabpage.closeIfEmpty', "Close Tab Page If It Has No Editor"), false, p => p.closeIfEmpty());
 tabPageCommand('devhubVim.tabpage.list', localize2('devhubVim.tabpage.list', "List Tab Pages"), true, p => p.list());
+
+// ---- VS Code's editor-tab keys drive the tab pages while Vim is on ----------
+//
+// With Vim on, an editor tab is a buffer (`:ls` `:b` `]b`, vimBuffers.ts) and
+// a tab is a tab page, as in Vim. So the keys VS Code gives its editor tabs
+// go to the tab pages instead: Ctrl+Tab / Ctrl+PageDown / Cmd+Alt+Right /
+// Cmd+Shift+] the next page (Vim's `<C-PageDown>` is `gt`), the same with
+// Shift / PageUp / Left / [ the previous one, Ctrl+1 … 9 (Alt+1 … 9 off
+// macOS) page N, Ctrl+0 / Cmd+9 the last one, the Move Editor Left / Right
+// keys `:tabmove -1` / `+1`. Default keybindings like any other: the
+// Keyboard Shortcuts editor lists them, `-devhubVim.tabpage.next` removes one.
+// Quick Open keeps its own Ctrl+Tab (its editor picker), and Vim off leaves
+// every key to VS Code.
+
+/** [the VS Code command whose keys these are, the tab page command, its args, the keys (as VS Code registers them)]. */
+export const NATIVE_TAB_KEYS: readonly { readonly replaces: string; readonly command: string; readonly args?: Record<string, unknown>; readonly keys: IKeybindings }[] = [
+	{ replaces: 'workbench.action.quickOpenPreviousRecentlyUsedEditorInGroup', command: 'devhubVim.tabpage.next', keys: { primary: KeyMod.CtrlCmd | KeyCode.Tab, mac: { primary: KeyMod.WinCtrl | KeyCode.Tab } } },
+	{ replaces: 'workbench.action.quickOpenLeastRecentlyUsedEditorInGroup', command: 'devhubVim.tabpage.previous', keys: { primary: KeyMod.CtrlCmd | KeyMod.Shift | KeyCode.Tab, mac: { primary: KeyMod.WinCtrl | KeyMod.Shift | KeyCode.Tab } } },
+	{ replaces: 'workbench.action.nextEditor', command: 'devhubVim.tabpage.next', keys: { primary: KeyMod.CtrlCmd | KeyCode.PageDown, mac: { primary: KeyMod.CtrlCmd | KeyMod.Alt | KeyCode.RightArrow, secondary: [KeyMod.CtrlCmd | KeyMod.Shift | KeyCode.BracketRight, KeyMod.WinCtrl | KeyCode.PageDown] } } },
+	{ replaces: 'workbench.action.previousEditor', command: 'devhubVim.tabpage.previous', keys: { primary: KeyMod.CtrlCmd | KeyCode.PageUp, mac: { primary: KeyMod.CtrlCmd | KeyMod.Alt | KeyCode.LeftArrow, secondary: [KeyMod.CtrlCmd | KeyMod.Shift | KeyCode.BracketLeft, KeyMod.WinCtrl | KeyCode.PageUp] } } },
+	{ replaces: 'workbench.action.nextEditorInGroup', command: 'devhubVim.tabpage.next', keys: { primary: KeyChord(KeyMod.CtrlCmd | KeyCode.KeyK, KeyMod.CtrlCmd | KeyCode.PageDown), mac: { primary: KeyChord(KeyMod.CtrlCmd | KeyCode.KeyK, KeyMod.CtrlCmd | KeyMod.Alt | KeyCode.RightArrow) } } },
+	{ replaces: 'workbench.action.previousEditorInGroup', command: 'devhubVim.tabpage.previous', keys: { primary: KeyChord(KeyMod.CtrlCmd | KeyCode.KeyK, KeyMod.CtrlCmd | KeyCode.PageUp), mac: { primary: KeyChord(KeyMod.CtrlCmd | KeyCode.KeyK, KeyMod.CtrlCmd | KeyMod.Alt | KeyCode.LeftArrow) } } },
+	...[KeyCode.Digit1, KeyCode.Digit2, KeyCode.Digit3, KeyCode.Digit4, KeyCode.Digit5, KeyCode.Digit6, KeyCode.Digit7, KeyCode.Digit8, KeyCode.Digit9].map((digit, i) => ({
+		replaces: `workbench.action.openEditorAtIndex${i + 1}`, command: 'devhubVim.tabpage.goto', args: { index: i + 1 }, keys: { primary: KeyMod.Alt | digit, mac: { primary: KeyMod.WinCtrl | digit } },
+	})),
+	{ replaces: 'workbench.action.lastEditorInGroup', command: 'devhubVim.tabpage.last', keys: { primary: KeyMod.Alt | KeyCode.Digit0, secondary: [KeyMod.CtrlCmd | KeyCode.Digit9], mac: { primary: KeyMod.WinCtrl | KeyCode.Digit0, secondary: [KeyMod.CtrlCmd | KeyCode.Digit9] } } },
+	{ replaces: 'workbench.action.moveEditorLeftInGroup', command: 'devhubVim.tabpage.move', args: { arg: '-1' }, keys: { primary: KeyMod.CtrlCmd | KeyMod.Shift | KeyCode.PageUp, mac: { primary: KeyChord(KeyMod.CtrlCmd | KeyCode.KeyK, KeyMod.CtrlCmd | KeyMod.Shift | KeyCode.LeftArrow) } } },
+	{ replaces: 'workbench.action.moveEditorRightInGroup', command: 'devhubVim.tabpage.move', args: { arg: '+1' }, keys: { primary: KeyMod.CtrlCmd | KeyMod.Shift | KeyCode.PageDown, mac: { primary: KeyChord(KeyMod.CtrlCmd | KeyCode.KeyK, KeyMod.CtrlCmd | KeyMod.Shift | KeyCode.RightArrow) } } },
+];
+
+/** Where they apply: Vim on, and not in Quick Open (whose editor picker has its own Ctrl+Tab). */
+export const NATIVE_TAB_KEYS_WHEN = ContextKeyExpr.and(ContextKeyExpr.has('config.devhub.vim.enabled'), ContextKeyExpr.has('inQuickInput').negate());
+
+for (const k of NATIVE_TAB_KEYS) {
+	// above VS Code's own (WorkbenchContrib), as the Vim keys that outrank workbench defaults are (VIM_WEIGHTS.override)
+	KeybindingsRegistry.registerKeybindingRule({ id: k.command, args: k.args, weight: KeybindingWeight.WorkbenchContrib + 50, when: NATIVE_TAB_KEYS_WHEN, ...k.keys });
+}

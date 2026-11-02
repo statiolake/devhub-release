@@ -530,24 +530,45 @@ suite('DevHub Vim: the prompt line', () => {
 			assert.ok(applies('devhubVim.cmdline', ctx), JSON.stringify(ctx));
 		}
 		assert.ok(applies('devhubVim.run', emptyGroup) && applies('devhubVim.tabpage.next', sideBar) && applies('devhubVim.tabpage.previous', sideBar));
-		assert.ok(!applies('devhubVim.cmdline', webview) && !applies('devhubVim.tabpage.next', webview) && !applies('devhubVim.run', webview));
+		// a webview that has said nothing about its focus is text entry (no mode): the Vim keys are its page's (Ctrl+Tab, VS Code's tab key, still is the next tab page)
+		const vimKeys = (command: string, ctx: Record<string, unknown>) => defaults.filter(k => k.command === command && !k.keybinding?.chords.some(c => c.ctrlKey || c.metaKey)).some(k => !k.when || k.when.evaluate({ getValue: <T>(key: string) => ctx[key] as T }));
+		assert.ok(!vimKeys('devhubVim.cmdline', webview) && !vimKeys('devhubVim.tabpage.next', webview) && !vimKeys('devhubVim.run', webview));
+		// once its page says its focus is not in a field, it is normal mode with the keys of the places without a Vim buffer
+		const page = { ...webview, 'devhubVim.mode': 'normal', 'devhubVim.acceptsMotion': true };
+		assert.ok(applies('devhubVim.cmdline', page) && applies('devhubVim.tabpage.next', page));
 	});
 
-	test('a webview\'s key while CTRL-W waits (a copy dispatched on the window, WebviewElement) ends the prefix and is resolved once, not again by the window\'s other listeners', () => withPrompt(({ vim, root }) => {
+	test('a key while CTRL-W waits, a webview\'s copy included (dispatched on its element, WebviewElement): the keybinding service resolves it in nav mode, and the prefix is over once it is handled', () => withPrompt(async ({ vim, root, instantiation }) => {
 		const iframe = root.appendChild(mainWindow.document.createElement('iframe'));
-		let reached = 0;
-		const listener = () => reached++;
-		mainWindow.addEventListener('keydown', listener);
+		// the keybinding service: the window's bubbling listener, the one that resolves and runs keys
+		const seen: unknown[] = [];
+		let onKey = (_e: KeyboardEvent) => { };
+		const keybindingService = (e: KeyboardEvent) => {
+			seen.push(globalKey(instantiation, 'devhubVim.mode'));
+			onKey(e);
+		};
+		mainWindow.addEventListener('keydown', keybindingService);
+		const copy = (init: KeyboardEventInit) => {
+			const e = new KeyboardEvent('keydown', { ...init, bubbles: true, cancelable: true });
+			Object.defineProperty(e, 'target', { get: () => iframe });
+			iframe.dispatchEvent(e);
+		};
+		const settle = () => new Promise<void>(resolve => setTimeout(resolve, 0));
 		try {
-			vim.enterNav();
-			assert.strictEqual(vim.nav.active, true);
-			const copy = new KeyboardEvent('keydown', { key: 'x', code: 'KeyX', keyCode: 88 });
-			Object.defineProperty(copy, 'target', { get: () => iframe });
-			mainWindow.dispatchEvent(copy);
-			assert.strictEqual(vim.nav.active, false);
-			assert.strictEqual(reached, 0);
+			// Cmd+W, bound to devhubVim.nav.enter: its own copy is not nav's key
+			onKey = () => vim.enterNav();
+			copy({ key: 'w', code: 'KeyW', keyCode: 87, metaKey: true });
+			await settle();
+			assert.strictEqual(vim.nav.active, true, 'nav waits for its key');
+			// a key nav binds or not: resolved with devhubVim.mode == 'nav', then nav is over
+			onKey = () => { };
+			copy({ key: 'x', code: 'KeyX', keyCode: 88 });
+			assert.strictEqual(seen.at(-1), 'nav');
+			await settle();
+			assert.strictEqual(vim.nav.active, false, 'the key ended the prefix');
+			assert.strictEqual(seen.length, 2, 'each copy reached the keybinding service once');
 		} finally {
-			mainWindow.removeEventListener('keydown', listener);
+			mainWindow.removeEventListener('keydown', keybindingService);
 		}
 	}));
 

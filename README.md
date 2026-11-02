@@ -77,7 +77,7 @@ URL and start working" flow can resolve which checkout to open.
 Scratch is **today's daily folder**, and it is an ordinary Workspace: git or
 not, with a workbench and Agents like any other. The one thing that is special
 about it is which Workspace it is. The sidebar draws it as its fixed entry 1,
-called "Scratch", with the real folder in its tooltip; `Cmd+Q Shift+J` and
+called "Scratch", with the real folder in its accessible name; `Cmd+Q Shift+J` and
 `Cmd+Q 1` select it.
 
 - **Which folder.** `[scratch] daily` in `settings.toml`, a path in the same
@@ -348,13 +348,22 @@ theme_light = "Light 2026"  # and the light appearance (`mode` picks; auto is th
                             # A built-in theme or one from an installed extension,
                             # by the name the picker shows or its id. Unset: VS
                             # Code's defaults. Settings > General > Appearance.
+                            # Settings > General > Colour themes installs more
+                            # from Open VSX into DevHub's own library (and its
+                            # editors); "Theme: Preview…" wears one for the
+                            # session only. The theme is published to the
+                            # programs in DevHub's terminals (DEVHUB_THEME,
+                            # DEVHUB_FZF_COLORS, ~/.local/state/devhub/theme.json,
+                            # User DevhubTheme in the managed Neovim):
+                            # docs/window-and-pages.md, Terminal programs.
 
 [terminal]
 mac_option_is_meta = false  # macOS Option in DevHub's terminals: false types the
                             # layout's characters (≈, @, {); true sends ESC+key for
                             # Alt mappings (Neovim <A-e>, readline, tmux M-); "left"
                             # only the left Option, the right one still composes.
-                            # Option+¥ on a JIS keyboard is always \. Not VS Code's
+                            # JIS: for \ via Option+¥ use "left" (right Option) or
+                            # false. Not VS Code's
                             # terminal (terminal.integrated.macOptionIsMeta).
                             # Settings > Terminal. See docs/terminal-mode.md.
 

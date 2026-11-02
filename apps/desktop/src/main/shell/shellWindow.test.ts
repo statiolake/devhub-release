@@ -8,7 +8,6 @@
  */
 
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
-import { WORKBENCH_RETURNED_COMMAND } from "./workbenchAbsence.js";
 
 class FakeView {
 	visible = false;
@@ -367,9 +366,8 @@ describe("the shell window's workbench views", () => {
 	/**
 	 * The Sidebar's own rectangle is main's number, not the page's.
 	 *
-	 * The page needs it to say where one of its rows is *in the window*, so
-	 * that a tooltip is placed against the window rather than against the
-	 * column. It must not work it out for itself: `window.screenX` is the
+	 * A context menu the page asks for is placed against it. The page must
+	 * not work it out for itself: `window.screenX` is the
 	 * screen's, and a view's own box is stale for a while after main moves it
 	 * — measured, the collapsed Sidebar went on answering 249 for seconds
 	 * after being narrowed to 76. So this asserts the number moves with the
@@ -387,32 +385,9 @@ describe("the shell window's workbench views", () => {
 			...shell.layoutState(),
 			sidebar: { width: 248, collapsed: true },
 		});
-		// Collapsed with no title bar, the rail is the traffic lights' span —
-		// and it is exactly the case the old in-page tooltip refused to draw
-		// in, because 76px is not a column a sentence fits in.
+		// Collapsed with no title bar, the rail is the traffic lights' span.
 		expect(shell.sidebarArea().width).toBe(76);
 		expect(shell.sidebarArea().x).toBe(0);
-	});
-
-	/**
-	 * A question coming up takes the tooltip down.
-	 *
-	 * The Sidebar hides its own when the pointer leaves the row, which covers
-	 * a question opened by clicking something. It does not cover one opened
-	 * from the keyboard with the pointer still resting on a row — measured on
-	 * a running instance, the tooltip stayed up and stood over the sheet. So
-	 * it is the window's rule, decided where the modal set is known.
-	 */
-	it("takes the tooltip down when a question comes up", () => {
-		shell.tooltip.show({
-			lines: [{ text: "widget", style: "name" }],
-			anchor: { x: 14, y: 120, width: 16, height: 24 },
-		});
-		shell.tooltip.setSize({ width: 220, height: 34 });
-		expect(shell.tooltip.isPresent()).toBe(true);
-
-		shell.picker.openModal({ kind: "workspace-picker" });
-		expect(shell.tooltip.isPresent()).toBe(false);
 	});
 
 	it("shows nothing until the selection says what to show", () => {
@@ -637,6 +612,44 @@ describe("the shell window's workbench views", () => {
 			expect(focused).toBe(contentsOf(a));
 		});
 
+		/**
+		 * Mid-chord the keyboard is DevHub's: a stroke only reaches the chord
+		 * layer in a web contents, and a workbench being replaced (waking,
+		 * restarting, crashed) is not one that can take it. So while the
+		 * prefix is armed DevHub moves the keyboard to nothing but the
+		 * window's own page, and makes the move it stood for when the chord
+		 * ends.
+		 */
+		describe("while a chord is armed", () => {
+			const shellPage = () =>
+				(shell.window.webContents as unknown as { id: number }).id;
+
+			it("keeps the keyboard on the window's page while the workbench is replaced", () => {
+				show(shell, a);
+				expect(focused).toBe(contentsOf(a));
+				shell.chordArmedChanged(true);
+				// a's renderer goes; its replacement arrives mid-chord.
+				shell.detach(a);
+				expect(focused).toBe(shellPage());
+				const replacement = new WorkbenchView(shell, {});
+				shell.attach(replacement);
+				shell.bindEditorKey(replacement.id, keyOf(a));
+				expect(focused).toBe(shellPage());
+				// The chord ends: the replacement gets the keyboard.
+				shell.chordArmedChanged(false);
+				expect(focused).toBe(contentsOf(replacement));
+			});
+
+			it("leaves the keyboard where the prefix was typed when nothing moves it", () => {
+				show(shell, a);
+				shell.chordArmedChanged(true);
+				show(shell, a);
+				expect(focused).toBe(contentsOf(a));
+				shell.chordArmedChanged(false);
+				expect(focused).toBe(contentsOf(a));
+			});
+		});
+
 		const theWindow = () => shell.window as unknown as FakeWindow;
 		/** The modal layer's own contents, once a sheet has put it on screen. */
 		const layer = () =>
@@ -699,24 +712,12 @@ describe("the shell window's workbench views", () => {
 		 * the move and its placement are one call.
 		 */
 		/**
-		 * A workbench coming back on screen is told how long it was away
-		 * (`workbenchAbsence.ts`), and only DevHub's own layout decides that:
-		 * a split keeps the editor on screen, and the window losing focus is
-		 * not the workbench going anywhere.
+		 * How long a workbench has been off screen (`workbenchAbsence.ts`),
+		 * for hibernation, and only DevHub's own layout decides that: a split
+		 * keeps the editor on screen, and the window losing focus is not the
+		 * workbench going anywhere.
 		 */
 		describe("and how long it was away", () => {
-			const returns = (view: WorkbenchView): unknown[] =>
-				(
-					view.webContents as unknown as {
-						sent: { channel: string; payload: unknown }[];
-					}
-				).sent
-					.filter((one) => one.channel === "vscode:runAction")
-					.map((one) => one.payload)
-					.filter(
-						(payload) =>
-							(payload as { id?: unknown }).id === WORKBENCH_RETURNED_COMMAND,
-					);
 			let now = 0;
 			beforeEach(() => {
 				now = 1_000_000;
@@ -724,37 +725,6 @@ describe("the shell window's workbench views", () => {
 			});
 			afterEach(() => {
 				vi.restoreAllMocks();
-			});
-
-			it("is told on coming back after an Agent was shown", () => {
-				show(shell, a);
-				showPage(shell);
-				now += 15 * 60_000;
-				show(shell, a);
-				expect(returns(a)).toEqual([
-					{
-						id: WORKBENCH_RETURNED_COMMAND,
-						args: [{ awayMs: 15 * 60_000 }],
-						from: "menu",
-					},
-				]);
-			});
-
-			it("is told on coming back from another Workspace, and only it", () => {
-				show(shell, a);
-				show(shell, b);
-				now += 60_000;
-				show(shell, a);
-				expect(returns(a)).toHaveLength(1);
-				expect(returns(b)).toEqual([]);
-			});
-
-			it("is not away while it is half of a split", () => {
-				show(shell, a);
-				showSplit(shell, a);
-				now += 60 * 60_000;
-				show(shell, a);
-				expect(returns(a)).toEqual([]);
 			});
 
 			it("answers how long a folder's workbench has been away, for hibernation", () => {
@@ -772,8 +742,7 @@ describe("the shell window's workbench views", () => {
 				show(shell, a);
 				theWindow().emit("blur");
 				now += 60 * 60_000;
-				theWindow().emit("focus");
-				expect(returns(a)).toEqual([]);
+				expect(shell.editorAwayMs(keyOf(a), now)).toBeUndefined();
 			});
 		});
 
@@ -785,11 +754,7 @@ describe("the shell window's workbench views", () => {
 					}
 				).sent
 					.filter((one) => one.channel === "vscode:runAction")
-					.map((one) => one.payload)
-					.filter(
-						(payload) =>
-							(payload as { id?: unknown }).id !== WORKBENCH_RETURNED_COMMAND,
-					);
+					.map((one) => one.payload);
 			const EDITOR_GROUP = {
 				id: "workbench.action.focusActiveEditorGroup",
 				from: "menu",
@@ -910,7 +875,7 @@ describe("the shell window's modal layer", () => {
 
 	/**
 	 * The highest child that is over the window. A parked layer — the notices
-	 * or the tooltip with nothing to show — is in the list and above
+	 * or the questions with nothing to show — is in the list and above
 	 * everything, but it is all but one pixel outside the window.
 	 */
 	function topmostOverWindow(): FakeView | undefined {
@@ -1010,8 +975,7 @@ describe("the shell window's modal layer", () => {
 		// is a *sibling* of the workbench in this window — a view nested inside
 		// another `WebContentsView` is never painted on macOS with this
 		// Electron. So the owner places it, and everything the owner puts over
-		// the content area is still over it: the notices, the questions, the
-		// tooltip.
+		// the content area is still over it: the notices and the questions.
 		show(shell, editor);
 		const browser = new FakeView();
 		asBrowserWindow(editor).contentView.addChildView(
@@ -1185,7 +1149,6 @@ describe("the pages in the shell window", () => {
 				"devhub-app://shell/picker.html",
 				"devhub-app://shell/sidebar.html",
 				"devhub-app://shell/toasts.html",
-				"devhub-app://shell/tooltip.html",
 			].sort(),
 		);
 	});

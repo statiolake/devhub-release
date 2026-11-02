@@ -28,6 +28,7 @@
  * answer, and every value is applied where it is typed.
  */
 
+import { ThemeLibrary, type ThemesClient } from "./ThemeLibrary";
 import { useState } from "react";
 import { runtimeUnavailableMessage } from "../ipc/settings";
 import type {
@@ -130,7 +131,10 @@ export function GeneralSection({
   update,
   runtime,
   onReset,
+  themes,
 }: {
+  /** The colour themes and the library; absent in a harness without them. */
+  readonly themes?: ThemesClient;
   /** Absent while there is nothing to reset against yet. */
   readonly onReset?: () => void;
   readonly config: SettingsConfig;
@@ -362,6 +366,22 @@ export function GeneralSection({
           />
         </Row>
       </Group>
+      {themes ? (
+        <ThemeLibrary
+          client={themes}
+          nameTheme={(half, name) => {
+            update({
+              ...config,
+              appearance: {
+                ...config.appearance,
+                ...(half === "dark"
+                  ? { themeDark: name }
+                  : { themeLight: name }),
+              },
+            });
+          }}
+        />
+      ) : null}
 
       <Group heading="Agents">
         <Row
@@ -1470,7 +1490,7 @@ export function TerminalSection({
       >
         <Row
           label="Option key"
-          help="As Meta, Option with a key sends Esc and the key, which is what Alt mappings in Neovim, Emacs, readline and tmux read; it no longer types the characters your keyboard layout puts on Option. Left Option only keeps the right one for those characters. Option+¥ on a Japanese keyboard always types a backslash. Default Types characters."
+          help="As Meta, Option with a key sends Esc and the key, which is what Alt mappings in Neovim, Emacs, readline and tmux read; it no longer types the characters your keyboard layout puts on Option. Left Option only keeps the right one for those characters — on a Japanese keyboard, use it (or Types characters) to type a backslash with Option+¥. Default Types characters."
         >
           <Popup
             label="Option key"

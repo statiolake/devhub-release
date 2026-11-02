@@ -29,11 +29,15 @@ import type { SidebarValue } from "../../sidebar/SidebarContext";
 import { SidebarContext } from "../../sidebar/SidebarContext";
 import { Sidebar } from "./Sidebar";
 import { SCRATCH_ID, scratchWorkspace } from "./scratchFixture";
-import { CLOSE_GRACE_MS, CLOSE_MS, LAND_MS } from "./useSidebarOverlay";
+import {
+  CLOSE_GRACE_MS,
+  CLOSE_MS,
+  LAND_MS,
+  OPEN_MS,
+} from "./useSidebarOverlay";
 import { chromeVariables } from "../../../main/shell/windowLayout";
 
 let previews: LayoutPreviewWire[] = [];
-let tooltips: string[] = [];
 /** What main says about the cursor when the page asks (`sidebarPointer`). */
 let cursor: SidebarPointerWire = { inside: false, active: true };
 let asked = 0;
@@ -41,7 +45,6 @@ let asked = 0;
 beforeEach(() => {
   vi.useFakeTimers();
   previews = [];
-  tooltips = [];
   cursor = { inside: false, active: true };
   asked = 0;
   window.devhub = {
@@ -56,11 +59,7 @@ beforeEach(() => {
       return Promise.resolve();
     },
     onMenuCommand: () => () => undefined,
-    onSidebarArea: () => () => undefined,
     onChordArmed: () => () => undefined,
-    showTooltip: () => tooltips.push("show"),
-    hideTooltip: () => tooltips.push("hide"),
-    releaseTooltip: () => tooltips.push("release"),
   } as unknown as typeof window.devhub;
 });
 
@@ -238,10 +237,10 @@ describe("the floating Sidebar", () => {
   });
 
   /**
-   * The tooltip a row raised is a view of its own: the pointer on it has left
-   * this document, and only main can say it is still the overlay's.
+   * A leave in this document is not the last word: only main, reading the
+   * cursor, can say whether it is still on the card.
    */
-  it("is held while the cursor is on the tooltip, and goes once it leaves", async () => {
+  it("is held while main says the cursor is on the card, and goes once it is not", async () => {
     const { pane } = mount(true);
     point(pane());
     cursor = { inside: true, active: true };
@@ -364,10 +363,50 @@ describe("the floating Sidebar", () => {
     expect(screen.getByRole("separator")).toBeInTheDocument();
   });
 
-  it("takes down whatever tooltip was up as it opens", () => {
+  /**
+   * The Agents' tree grows in with the width, out of the rail, and folds back
+   * with the retract; a Sidebar that is simply there never moves.
+   */
+  it("grows the tree in as it opens, and folds it as it retracts", async () => {
     const { pane } = mount(true);
+    expect(pane()).not.toHaveAttribute("data-tree");
     point(pane());
-    expect(tooltips).toContain("hide");
+    expect(pane()).toHaveAttribute("data-tree", "growing");
+    await wait(OPEN_MS);
+    expect(pane()).not.toHaveAttribute("data-tree");
+    leave(pane());
+    await wait(CLOSE_GRACE_MS);
+    expect(pane()).toHaveAttribute("data-overlay", "closing");
+    expect(pane()).toHaveAttribute("data-tree", "shrinking");
+    await wait(CLOSE_MS);
+    expect(pane()).not.toHaveAttribute("data-tree");
+    expect(pane()).toHaveAttribute("data-collapsed", "true");
+  });
+
+  it("grows the tree in when compact mode is turned off with nothing floating", async () => {
+    const { pane, setCollapsed } = mount(true);
+    setCollapsed(false);
+    expect(pane()).toHaveAttribute("data-tree", "growing");
+    await wait(OPEN_MS);
+    expect(pane()).not.toHaveAttribute("data-tree");
+  });
+
+  /** Landing is already the docked column: nothing grows, nothing moves. */
+  it("moves nothing in the tree as it lands", async () => {
+    const { pane, setCollapsed } = mount(true);
+    point(pane());
+    await wait(OPEN_MS);
+    setCollapsed(false);
+    expect(pane()).toHaveAttribute("data-overlay", "landing");
+    expect(pane()).not.toHaveAttribute("data-tree");
+    await wait(LAND_MS);
+    expect(pane()).not.toHaveAttribute("data-tree");
+  });
+
+  it("never grows a tree that was docked from the start", () => {
+    const { pane } = mount(false);
+    point(pane());
+    expect(pane()).not.toHaveAttribute("data-tree");
   });
 });
 

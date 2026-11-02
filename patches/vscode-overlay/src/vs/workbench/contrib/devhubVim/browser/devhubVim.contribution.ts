@@ -133,7 +133,7 @@
 // User documentation: docs/vim.md in the DevHub repository.
 
 import { addDisposableListener, getActiveElement, isEditableElement, isHTMLElement, onDidRegisterWindow } from '../../../../base/browser/dom.js';
-import { IKeyboardEvent, StandardKeyboardEvent } from '../../../../base/browser/keyboardEvent.js';
+import { IKeyboardEvent } from '../../../../base/browser/keyboardEvent.js';
 import { mainWindow } from '../../../../base/browser/window.js';
 import { RunOnceScheduler } from '../../../../base/common/async.js';
 import { onUnexpectedError } from '../../../../base/common/errors.js';
@@ -149,6 +149,7 @@ import { ICodeEditorService } from '../../../../editor/browser/services/codeEdit
 import { EditorOption, cursorStyleToString } from '../../../../editor/common/config/editorOptions.js';
 import { ModalCursor } from '../../../../editor/common/cursor/modalCursor.js';
 import { CursorChangeReason } from '../../../../editor/common/cursorEvents.js';
+import { EnterOperation } from '../../../../editor/common/cursor/cursorTypeEditOperations.js';
 import { IPosition, Position } from '../../../../editor/common/core/position.js';
 import { Range } from '../../../../editor/common/core/range.js';
 import { Selection } from '../../../../editor/common/core/selection.js';
@@ -181,7 +182,8 @@ import { CommonFindController } from '../../../../editor/contrib/find/browser/fi
 import { FindReplaceState, FindReplaceStateChangedEvent } from '../../../../editor/contrib/find/browser/findState.js';
 import { escapeRegExpCharacters } from '../../../../base/common/strings.js';
 import './media/devhubVim.css';
-import { BUILTIN_EX_SPECS, builtinExNameForms, CLOSE_WINDOW_COMMAND, QUIT_WINDOW_COMMAND } from '../common/vimEx.js';
+import { BUILTIN_EX_SPECS, builtinExNameForms } from '../common/vimEx.js';
+import { NAV_COMMANDS, NavWindows } from '../common/vimNavCommands.js';
 import { DEFAULT_KEYBINDINGS, INSERT_ESCAPE_DISMISSES, VIM_WEIGHTS, jisKeys } from '../common/vimKeymap.js';
 import { CMDLINE_KEYBINDINGS } from '../common/vimCmdline.js';
 import { IVimCmdlineOrigin, VIM_CMDLINE_AUTOCOMPLETE_SETTING, VIM_CMDLINE_CLASS, VIM_CMDLINE_FOCUS, VimCmdline } from './vimCmdline.js';
@@ -190,7 +192,6 @@ import { VIM_SHELL_COMMANDS } from './vimShell.js';
 import { VIM_JS_COMMANDS } from './vimJs.js';
 import './vimTabPages.js';
 import { VimBuffers } from './vimBuffers.js';
-import { DevhubFocus } from '../../devhubFocus/browser/devhubFocus.contribution.js';
 import { WebviewTextEntry } from '../../webview/browser/webviewTextEntry.js';
 import { IWebview, IWebviewService } from '../../webview/browser/webview.js';
 import { VimCursorStyle, VimNavFocus, VimNavPrefix, captureKey, typedChar, vimCursorStyle } from '../common/vimKeys.js';
@@ -439,6 +440,8 @@ class VimEditor extends Disposable implements IVimHost {
 	private undoQueue: Promise<void> = Promise.resolve();
 	/** settle() is queued (after an undo / redo, or a paste or cut over the visual selection). */
 	private settleQueued = false;
+	/** The last undo / redo's change: where it starts (settle puts the cursor there). */
+	private undone: { readonly start: Position; readonly redo: boolean } | undefined;
 	/** Inside applyEdits: the engine's own edits. */
 	private applying = 0;
 	/** The selections a visual mode put, as ranges (what Cmd+X / Cmd+V replace). */
@@ -523,6 +526,9 @@ class VimEditor extends Disposable implements IVimHost {
 				onUnexpectedError(err);
 			}
 			if (e.isUndoing || e.isRedoing) {
+				// where the change starts (the topmost change's start is the same before and after it)
+				const start = e.changes.map(c => Range.getStartPosition(c.range)).reduce<Position | undefined>((a, b) => !a || b.isBefore(a) ? b : a, undefined);
+				this.undone = start && { start, redo: e.isRedoing };
 				this.queueSettle();
 			} else if (!this.applying && this.engine.mode.startsWith('visual') && e.changes.length > 0 && e.changes.every(c => this.visualRanges.some(r => r.equalsRange(c.range)))) {
 				// Cmd+X, Cmd+V or any other command that wrote over the visual
@@ -1056,24 +1062,44 @@ class VimEditor extends Disposable implements IVimHost {
 	 * undo or redo by any means (`u`, CTRL-R, `Cmd+Z`, the Edit menu, another
 	 * file's refactoring undone), or a Cmd+X / Cmd+V (or any command) over the
 	 * visual selection. Outside insert mode the editor is then in normal mode
-	 * with one caret. VS Code puts back the selection the change started from,
-	 * which after a visual-mode change is the visual area; the caret goes to
-	 * its start, where Vim puts it (the change's start), and the caret rule
-	 * keeps it on a character (modalCursor.ts). After a paste the caret is
-	 * VS Code's, after the pasted text.
+	 * with one caret. After an undo or redo the caret goes where Vim puts it:
+	 * on the first line of the change, at the column VS Code put the cursor
+	 * back to when that is on this line (the cursor before the undone change,
+	 * Vim's saved cursor), else at the change's start; a redo at the change's
+	 * start. It is revealed (centred when it was off screen), also in an editor
+	 * VS Code did not reveal (it reveals only a focused one). Several carets
+	 * VS Code put back (a multi-cursor change undone) stay. After a command
+	 * over the visual selection the caret goes to the start of what VS Code
+	 * selected; after a paste it is VS Code's, after the pasted text. The caret
+	 * rule keeps it on a character (modalCursor.ts).
 	 */
 	private settle(): void {
 		this.settleQueued = false;
+		const undone = this.undone;
+		this.undone = undefined;
 		if (!this.editor.getModel() || this.typing()) {
 			return;
 		}
 		if (this.engine.mode !== 'normal' || this.engine.pending) {
 			this.engine.reset();
 		}
-		const selections = this.editor.getSelections();
-		if (selections?.some(s => !s.isEmpty())) {
-			const start = selections.map(s => s.getStartPosition()).reduce((a, b) => b.isBefore(a) ? b : a);
-			this.editor.setPosition(start, 'devhubVim');
+		const selections = this.editor.getSelections() ?? [];
+		const severalCarets = selections.length > 1 && selections.every(s => s.isEmpty());
+		let target: Position | undefined;
+		if (undone && !severalCarets) {
+			const restored = this.editor.getPosition();
+			target = !undone.redo && restored && selections.every(s => s.isEmpty()) && restored.lineNumber === undone.start.lineNumber ? restored : undone.start;
+		} else if (selections.some(s => !s.isEmpty())) {
+			target = selections.map(s => s.getStartPosition()).reduce((a, b) => b.isBefore(a) ? b : a);
+		}
+		if (target) {
+			this.editor.setPosition(target, 'devhubVim');
+		}
+		if (undone) {
+			const at = this.editor.getPosition();
+			if (at) {
+				this.editor.revealPositionInCenterIfOutsideViewport(at, this.scrollType());
+			}
 		}
 		this.owner.update();
 	}
@@ -1081,6 +1107,32 @@ class VimEditor extends Disposable implements IVimHost {
 	indentUnit(): string {
 		const o = this.model.getOptions();
 		return o.insertSpaces ? ' '.repeat(o.indentSize) : '\t';
+	}
+
+	/**
+	 * `o` / `O`: what VS Code's Enter puts on the new line (EnterOperation, the
+	 * code of `editor.action.insertLineAfter` / `insertLineBefore`), with
+	 * `editor.autoIndent` and the language's rules: `o` is Enter at the end of
+	 * the line, `O` Enter at the end of the line above. On the first line `O`
+	 * keeps the line's own indentation (Vim's 'autoindent'; VS Code's Insert
+	 * Line Above puts none there).
+	 */
+	openLinePrefix(line: number, below: boolean): string | undefined {
+		const config = this.editor._getViewModel()?.cursorConfig;
+		const model = this.editor.getModel();
+		const at = below ? line + 1 : line;
+		if (!config || !model || (!below && line === 0)) {
+			return undefined;
+		}
+		const column = model.getLineMaxColumn(at);
+		const [command] = EnterOperation.lineInsertAfter(config, model, [new Selection(at, column, at, column)]);
+		let text: string | undefined;
+		command?.getEditOperations(model, {
+			addEditOperation: (_range, t) => { text ??= t ?? ''; },
+			addTrackedEditOperation: (_range, t) => { text ??= t ?? ''; },
+			trackSelection: () => '',
+		});
+		return text === undefined ? undefined : text.split('\n')[1] ?? '';
 	}
 
 	tabSize(): number {
@@ -1697,14 +1749,9 @@ export class DevhubVim extends Disposable implements IWorkbenchContribution {
 		return `${v === undefined ? 'none' : v === this.emptyBuffer ? 'empty' : 'editor'}:${v instanceof VimEditor ? v.editor.getId() : ''}`;
 	}
 
-	/**
-	 * A command a Vim buffer runs (an ex command's step, a key's VS Code
-	 * command): when it is done, a focus it left on nothing goes back to the
-	 * active editor group (DevhubFocus, the safety net).
-	 */
+	/** A command a Vim buffer runs (an ex command's step, a key's VS Code command). */
 	runCommand(command: string, args: unknown): Promise<unknown> {
-		const done = () => DevhubFocus.instance?.afterCommand();
-		return this.commandService.executeCommand(command, ...(args === undefined ? [] : [args])).finally(done);
+		return this.commandService.executeCommand(command, ...(args === undefined ? [] : [args]));
 	}
 
 	/**
@@ -1910,7 +1957,7 @@ export class DevhubVim extends Disposable implements IWorkbenchContribution {
 			for (const c of commands) {
 				await this.commandService.executeCommand(c);
 			}
-		})().catch(err => this.navFailed(err)).finally(() => DevhubFocus.instance?.afterCommand());
+		})().catch(err => this.navFailed(err));
 	}
 
 	/**
@@ -1930,55 +1977,34 @@ export class DevhubVim extends Disposable implements IWorkbenchContribution {
 	}
 
 	/**
-	 * While `<C-w>` waits, its key goes to the keybinding service before the
-	 * focused widget (a list's type-to-find, an input's typing) sees it. A key
-	 * that resolves to a command (a `devhubVim.nav.*` one, a user's
-	 * `devhubVim.mode == 'nav'` binding, any binding that applies here) runs it
-	 * once, as the dispatcher would; any other key ends the prefix
-	 * (VimNavPrefix.key decides whether it is eaten or let through). The prefix
-	 * is over before the command runs. The editor's Backspace / Tab / Delete do
-	 * not apply in nav mode (EditorContextKeys.devhubVimAllowsTyping), so
-	 * Ctrl-W Backspace edits nothing without any filter here. A webview's key
-	 * is a copy dispatched on the window itself (WebviewElement
-	 * handleKeyEvent): this listener captures there too, and stopping the copy
-	 * keeps the keybinding service's own (bubbling) window listener from
-	 * resolving it a second time. Immediately: a copy dispatched on the window
-	 * is at its target there, and Chromium runs a target's bubbling listeners
-	 * after `stopPropagation` in its capturing one.
+	 * Every keydown of the workbench, before the focused widget and the
+	 * keybinding service see it (a capturing listener on the window; a
+	 * webview's key is a copy dispatched on its element, so it comes through
+	 * here first too). It runs nothing.
+	 *
+	 * * The one rule, at the key: normal mode wherever the focus is not text
+	 *   entry. A focus that moved without a focus event (a focused element
+	 *   removed, a webview's page focusing its own field, the window given the
+	 *   keyboard back) is caught up with before the keybinding service resolves
+	 *   the key.
+	 * * While `<C-w>` waits, the key is nav's: the keybinding service resolves
+	 *   and runs it as any key, with `devhubVim.mode == 'nav'` (DevHub's
+	 *   `devhubVim.nav.*` defaults and the user's bindings, in VS Code's own
+	 *   precedence). Whatever it was bound to, or if nothing was, the prefix
+	 *   is over once the key has been handled (VimNavPrefix.key).
 	 */
 	private onWindowKeyDown(e: KeyboardEvent): void {
-		// The one rule, at the key: normal mode wherever the focus is not text
-		// entry. A focus that moved without a focus event (a focused element
-		// removed, a webview's page focusing its own field, the window given the
-		// keyboard back) is caught up with before the keybinding service resolves
-		// the key (its listener is the window's bubbling one: this one captures).
 		if (this.currentFocusSignature() !== this.focusSignature) {
 			this.update();
 		}
-		if (!this.nav.active) {
-			return;
+		const entered = this.nav.key(e);
+		if (entered !== undefined) {
+			setTimeout(() => {
+				if (this.nav.ends(entered)) {
+					this.update();
+				}
+			});
 		}
-		const event = new StandardKeyboardEvent(e);
-		const found = this.navBinding(event, e.target as HTMLElement);
-		const action = this.nav.key(e, found?.commandId ?? undefined);
-		if (action === 'wait') {
-			return;
-		}
-		this.update();
-		if (action === 'pass') {
-			return;
-		}
-		e.preventDefault();
-		e.stopImmediatePropagation();
-		if (action === 'run' && found?.commandId) {
-			this.commandService.executeCommand(found.commandId, ...(found.commandArgs === undefined ? [] : [found.commandArgs])).catch(onUnexpectedError);
-		}
-	}
-
-	/** The command the key resolves to while nav waits, if any. */
-	private navBinding(event: StandardKeyboardEvent, target: HTMLElement): { commandId: string; commandArgs: unknown } | undefined {
-		const result = this.keybindingService.softDispatch(event, target);
-		return result.kind === ResultKind.KbFound && result.commandId ? { commandId: result.commandId, commandArgs: result.commandArgs } : undefined;
 	}
 }
 
@@ -2093,63 +2119,6 @@ rule('devhubVim.nav.enter', { primary: ctrlW, mac: { primary: macCtrlW } },
 	KeybindingWeight.WorkbenchContrib + 50, (vim, args) => vim.enterNav(args));
 rule('devhubVim.nav.escape', { primary: KeyCode.Escape }, NAV, KeybindingWeight.EditorCore + 50, vim => vim.runNav([]));
 
-/**
- * Where a nav command first treats the focus as a window of its own
- * (vimWindows.ts). `comment`: in a comment widget it goes back to the
- * widget's editor (`leave`) or closes the widget (`close`) instead of running
- * its commands. `editorFirst`: outside the editor groups (side bar, panel,
- * terminal, ...) it goes back to the active group instead. `back`: to the
- * window the focus was in before, its commands only when there is none (in a
- * comment widget, `leave` only then).
- */
-interface NavWindows {
-	readonly comment?: 'leave' | 'close';
-	readonly editorFirst?: boolean;
-	readonly back?: boolean;
-}
-
-/** `<C-w>{key}`: [command id suffix, key (by character, US notation, as the keymap; registered on the JIS keys), also with Ctrl held, commands it runs, NavWindows]. */
-const NAV_COMMANDS: readonly [string, string, boolean, readonly string[], NavWindows?][] = [
-	['left', 'h', true, ['workbench.action.navigateLeft']],
-	['down', 'j', true, ['workbench.action.navigateDown'], { comment: 'leave' }],
-	['up', 'k', true, ['workbench.action.navigateUp'], { comment: 'leave' }],
-	['right', 'l', true, ['workbench.action.navigateRight']],
-	['leftArrow', 'left', false, ['workbench.action.navigateLeft']],
-	['downArrow', 'down', false, ['workbench.action.navigateDown'], { comment: 'leave' }],
-	['upArrow', 'up', false, ['workbench.action.navigateUp'], { comment: 'leave' }],
-	['rightArrow', 'right', false, ['workbench.action.navigateRight']],
-	['next', 'w', true, ['workbench.action.focusNextGroup'], { comment: 'leave', editorFirst: true }],
-	['previous', 'shift+w', false, ['workbench.action.focusPreviousGroup'], { comment: 'leave', editorFirst: true }],
-	['lastAccessed', 'p', true, ['workbench.action.focusPreviousGroup'], { comment: 'leave', back: true }],
-	['top', 't', true, ['workbench.action.focusFirstEditorGroup']],
-	['bottom', 'b', true, ['workbench.action.focusLastEditorGroup']],
-	['split', 's', true, ['workbench.action.splitEditorUp']],
-	['splitShift', 'shift+s', false, ['workbench.action.splitEditorUp']],
-	['vsplit', 'v', true, ['workbench.action.splitEditorLeft']],
-	['new', 'n', true, ['workbench.action.splitEditorUp', 'workbench.action.files.newUntitledFile']],
-	// the window (editor group), its buffers hidden; the last window of a tab page closes the tab
-	// page; the last of the last one: `c` E444, `q` the Workspace's close (vimTabPages.ts quitWindow)
-	['close', 'c', false, [CLOSE_WINDOW_COMMAND], { comment: 'close' }],
-	['quit', 'q', true, [QUIT_WINDOW_COMMAND], { comment: 'close' }],
-	['moveToNewTabPage', 'shift+t', false, ['devhubVim.tabpage.moveEditorToNew']],
-	['only', 'o', true, ['workbench.action.closeEditorsInOtherGroups']],
-	['equalize', '=', false, ['workbench.action.evenEditorWidths']],
-	['maximizeHeight', 'shift+-', false, ['workbench.action.toggleMaximizeEditorGroup']],
-	['maximizeWidth', 'shift+\\', false, ['workbench.action.toggleMaximizeEditorGroup']],
-	['increaseHeight', 'shift+=', false, ['workbench.action.increaseViewHeight']],
-	['decreaseHeight', '-', false, ['workbench.action.decreaseViewHeight']],
-	['decreaseWidth', 'shift+,', false, ['workbench.action.decreaseViewWidth']],
-	['increaseWidth', 'shift+.', false, ['workbench.action.increaseViewWidth']],
-	['moveFarLeft', 'shift+h', false, ['workbench.action.moveActiveEditorGroupLeft']],
-	['moveFarDown', 'shift+j', false, ['workbench.action.moveActiveEditorGroupDown']],
-	['moveFarUp', 'shift+k', false, ['workbench.action.moveActiveEditorGroupUp']],
-	['moveFarRight', 'shift+l', false, ['workbench.action.moveActiveEditorGroupRight']],
-	// Neovim: <C-w>d / <C-w><C-d> show the diagnostic at the cursor (CTRL-W_d-default)
-	['diagnostic', 'd', true, ['editor.action.showHover']],
-	// 'tagfunc' is the language server's: <C-w>] splits to the definition, <C-w>} previews it
-	['definitionSplit', ']', true, ['editor.action.revealDefinitionAside']],
-	['definitionPreview', 'shift+]', false, ['editor.action.peekDefinition']],
-];
 // `:x` `ZZ` `:up` (vimEx.ts): in a file VS Code's Save, as `:w`; in a comment input (VimEditor.commentStep) a write when modified
 CommandsRegistry.registerCommand('devhubVim.update', accessor => accessor.get(ICommandService).executeCommand('workbench.action.files.save'));
 

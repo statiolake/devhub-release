@@ -53,9 +53,27 @@ const COMMENT_WINDOW = '.review-widget';
 const GROUP_WINDOW = '.editor-group-container';
 const PART_WINDOW = '.part.sidebar, .part.panel, .part.auxiliarybar';
 
-/** The window an element is in, if it is in one. */
+/**
+ * `selector`'s closest match around `element`, where an element VS Code lays
+ * out over another one (a webview's frame, kept outside the editor and view
+ * it shows in, `setParentFlowTo`) counts as inside the one it flows to.
+ */
+function closestFlowing(element: Element | null | undefined, selector: string): Element | undefined {
+	for (let e: Element | null | undefined = element, hops = 0; e && hops < 8; hops++) {
+		const found = e.closest(selector);
+		if (found) {
+			return found;
+		}
+		const flowing = e.closest<HTMLElement>('[data-parent-flow-to-element-id]');
+		const id = flowing?.dataset.parentFlowToElementId;
+		e = id ? flowing.ownerDocument.getElementById(id) : undefined;
+	}
+	return undefined;
+}
+
+/** The window an element is in, if it is in one (a webview: the editor group or view it shows in). */
 export function windowOf(element: Element | null | undefined): Element | undefined {
-	return element?.closest(COMMENT_WINDOW) ?? element?.closest(GROUP_WINDOW) ?? element?.closest(PART_WINDOW) ?? undefined;
+	return closestFlowing(element, COMMENT_WINDOW) ?? closestFlowing(element, GROUP_WINDOW) ?? closestFlowing(element, PART_WINDOW);
 }
 
 /** In an editor group itself, not in a comment widget of one of its editors nor outside the editor area. */
@@ -374,15 +392,6 @@ export function cancelCommentEdit(w: CommentWindow, services: CommentServices): 
 }
 
 /**
- * The focus is not where closing the float leaves it: on nothing (`<body>`,
- * an element no longer in the page) or still in the float's widget `zone`.
- */
-export function focusLeftInFloat(zone: Element | undefined): boolean {
-	const active = getActiveElement();
-	return !active || active === active.ownerDocument.body || !active.isConnected || !!zone?.contains(active);
-}
-
-/**
  * `:q` `:close` `<C-w>c` `<C-w>q` in a comment widget: the float closes and
  * the focus goes back to its editor; what is typed stays (Neovim's 'hidden'),
  * `discard` (`:q!`) drops it.
@@ -398,11 +407,7 @@ export function focusLeftInFloat(zone: Element | undefined): boolean {
  * The focus is in the editor, on the thread's lines, before anything in the
  * widget changes: VS Code then folds or drops a widget that no longer has it,
  * so neither its hide nor its dispose (which removes the input) can leave the
- * focus on `<body>` or in a hidden input. Whatever the widget's own code or
- * the extension does with the focus right after (an edit's Cancel, a reply
- * input that refocuses itself on a thread update), the focus is put back in
- * the editor once more after this task when it is not anywhere else
- * (focusLeftInFloat); a place the user went to meanwhile keeps it.
+ * focus on `<body>` or in a hidden input.
  *
  * `written`: the write of the same `:wq` `:x`, which this marks closed; a new
  * thread it submitted is folded by the write once it has its comment.
@@ -436,13 +441,6 @@ export function closeCommentWindow(w: CommentWindow, discard: boolean, services?
 	if (fold && widget) {
 		widget.commentThread.collapsibleState = CommentThreadCollapsibleState.Collapsed;
 	}
-	const keep = () => {
-		if (focusLeftInFloat(w.zone)) {
-			w.editor.focus();
-		}
-	};
-	keep();
-	setTimeout(keep);
 }
 
 /**

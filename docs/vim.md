@@ -229,8 +229,8 @@ every selected line, Neovim `v_@-default`).
 (move between parts), `w W p t b` (editor groups; see
 [Windows](#windows) for `w W p` and comment widgets), `s v n` (split above /
 left, as 'nosplitbelow' 'nosplitright'; `n` with a new file), `c` (close the
-window: the group, never the last one), `q` (quit the window: the group, and
-with the last one the Workspace; see [Closing a window and
+window: the group, never the last one), `q` (quit the window: the group,
+never the last one either; see [Closing a window and
 quitting](#closing-a-window-and-quitting)), `o` (only this group), `=` (equal sizes), `_ |`
 (maximise), `+ - < >` (resize), `H J K L` (move the group), `T` (move the
 editor to a new [tab page](#tab-pages)), `d` (the
@@ -241,7 +241,7 @@ itself is typed text, the terminal, an input, a webview's field). In insert mode
 other command can follow `CTRL-W` too: whatever the key is bound to while
 `devhubVim.mode == 'nav'` runs once and the prefix ends, as with the defaults
 (see [Customising keys](#customising-keys)); a key bound to nothing only ends
-the prefix. Nav mode is not insert mode, so `CTRL-W <BS>` / `<Tab>` / `<Del>`
+the prefix (see below). Nav mode is not insert mode, so `CTRL-W <BS>` / `<Tab>` / `<Del>`
 edit nothing (see [Typing keys are insert-mode keys](#typing-keys-are-insert-mode-keys)).
 
 `CTRL-W` is `devhubVim.nav.enter` (no arguments), `when`
@@ -258,18 +258,49 @@ with `{ "terminal": true }` it also enters nav from the terminal (then leave
 `!terminalFocus` out of its `when`), for a key the shell does not take.
 
 A webview's page gets its keys first and has the workbench resolve a copy of
-each (VS Code's `WebviewElement` dispatches it on the window, with the
-webview as its target), so the prefix and the key after it work there as
+each (VS Code's `WebviewElement` dispatches it on the webview's element, with
+the webview as its target, so it reaches the window's listeners as any key in
+the workbench does), so the prefix and the key after it work there as
 anywhere else, in its fields too; the page has seen the key too (typed into a
 field of its own, if one has the focus). Outside its fields a webview is
 normal mode with the keys of [the places without a Vim
-buffer](#tab-pages) (`:` `gt` …). While Vim is on, `Cmd+W` never closes the window:
-VS Code's macOS rule for it (`workbench.action.closeWindow` when no editor is
-open) has `!config.devhub.vim.enabled` in its `when`
-(`patches/vscode/0008-devhub-vim.patch`), so a tab page with no editor, or a
-`Cmd+W` that reached the workbench twice from a webview (the copy, and the
-Close Window menu item's accelerator that rule made `Cmd+W`), closes nothing.
-Close Window is `Shift+Cmd+W`.
+buffer](#tab-pages) (`:` `gt` …). A webview counts as in the window it shows
+in (its editor group, or the side bar / panel of its view; VS Code lays the
+frame out over it, `setParentFlowTo`), and `h j k l` from it reach the
+neighbouring part: VS Code's overlay gave the frame's parent flow to an anchor
+with no id, so a focused webview was in no part and View: Navigate
+Left/Right/Up/Down did nothing there
+(`patches/vscode/0013-webview-flows-to-its-editor.patch`).
+
+There is one way a key after `CTRL-W` is handled: `devhubVim.nav.enter` sets
+`devhubVim.mode` to `nav`, and VS Code's keybinding service resolves and runs
+the next key as any key, with that context — DevHub's `devhubVim.nav.*`
+defaults and your bindings, in VS Code's own precedence. DevHub Vim only
+watches for that key (a capturing keydown listener on the window, which runs
+nothing) and ends the prefix once it has been handled, whatever it was bound
+to; a lone modifier (`Shift` for `CTRL-W H`) keeps it waiting, and a click,
+the window losing the focus or the focus moving away also end it. A key
+bound to nothing is not eaten: it ends the prefix and does what it does there
+(in an input it types, in the terminal it goes to the shell; in a Vim editor
+nav mode types nothing). In the terminal the keys of `devhubVim.nav.*` skip
+the shell (they are in VS Code's default `terminal.integrated.commandsToSkipShell`,
+as View: Navigate Left/Right/Up/Down are); a binding of yours in nav that is
+to work from the terminal too needs its command in that setting.
+
+While nav waits, keys resolve as everywhere else: your keybindings outrank
+DevHub's defaults. So a binding of yours on a key nav uses (`h j k l w p o v
+d x …`) takes that key after `CTRL-W` too wherever its `when` holds — a list
+binding such as `h` → `list.collapse` (`when` `listFocus`) would make `CTRL-W
+h` collapse a folder in the Explorer instead of moving left. Give such
+bindings `&& devhubVim.mode != 'nav'` (harmless in plain VS Code, where the
+key does not exist and the condition is true). Keys held with Cmd after a
+`Cmd+W` prefix are bindings of their own: bind them for nav yourself, as
+`Cmd+W` itself (`{ "key": "cmd+h", "command": "devhubVim.nav.left", "when":
+"devhubVim.mode == 'nav'" }`). VS Code's own macOS rule that `Cmd+W` closes
+the window when no editor is open (`workbench.action.closeWindow`, for a tab
+page with no editor too) stays as VS Code has it; if `Cmd+W` is your prefix,
+remove it in your keybindings (`{ "key": "cmd+w", "command":
+"-workbench.action.closeWindow" }`). Close Window is `Shift+Cmd+W`.
 
 ### Windows
 
@@ -277,8 +308,10 @@ The windows `CTRL-W` moves between are where the focus stays: the editor
 groups, a comment thread's widget in an editor (the review widget the gutter
 **+**, Add Comment or a thread's reply opens: a window of its own under the
 lines it is on), the side bar, the panel (and the terminal in it) and the
-secondary side bar. Quick input, the [prompt](#the-prompt), menus, dialogs and
-notifications are not windows: going there and back is no window change.
+secondary side bar. A webview is in the window it shows in (a webview editor
+in its group, a webview view in its side bar or panel). Quick input, the
+[prompt](#the-prompt), menus, dialogs and notifications are not windows: going
+there and back is no window change.
 
 * `CTRL-W w` / `CTRL-W CTRL-W` / `CTRL-W W` first put the focus back in the
   editor: from outside the editor groups (the side bar, the panel, a
@@ -295,15 +328,16 @@ notifications are not windows: going there and back is no window change.
 #### Closing a window and quitting
 
 `:q` closes the **window** — an editor group — not the buffer (VS Code's
-editor tab): that is `:bd`. As in Vim, quitting the last window is quitting
-Vim, which in DevHub is closing the Workspace.
+editor tab): that is `:bd`. Unlike Vim, quitting the last window does not
+quit: the last window of the last tab page is never closed (`E444`), and only
+`:qa` (`:qa!` `:wqa` `:xa`) closes the Workspace.
 
 | Command | Does |
 | --- | --- |
-| `:q[uit]` `CTRL-W q` `CTRL-W CTRL-Q` | close the current window (editor group); its buffers become hidden (below). The last window of a tab page closes the tab page when there are others; the last window of the last tab page closes the Workspace |
-| `:wq` `:x[it]` `:exi[t]` `ZZ` | write (`:x` `ZZ`: when modified), then as `:q` |
-| `:q!` `ZQ` | as `:q`, but the window's current editor drops its changes first, unless another window of the tab page shows it (Vim's `:q!` unloads the current buffer); its other editors keep theirs, hidden. In the last window of the last tab page a modified hidden buffer still stops it (below) |
-| `:clo[se][!]` `CTRL-W c` | as `:q`, but never the last window: in the last one of the last tab page, `E444: Cannot close last window` |
+| `:q[uit]` `CTRL-W q` `CTRL-W CTRL-Q` | close the current window (editor group); its buffers become hidden (below). The last window of a tab page closes the tab page when there are others; in the last window of the last tab page, `E444: Cannot close last window (:qa closes the Workspace)` and nothing closes |
+| `:wq` `:x[it]` `:exi[t]` `ZZ` | write (`:x` `ZZ`: when modified), then as `:q` (in the last window: written, then `E444`) |
+| `:q!` `ZQ` | as `:q`, but the window's current editor drops its changes first, unless another window of the tab page shows it (Vim's `:q!` unloads the current buffer); its other editors keep theirs, hidden. In the last window of the last tab page `E444`, and nothing is dropped |
+| `:clo[se][!]` `CTRL-W c` | as `:q` |
 | `:qa[ll]` `:quita[ll]` | close the Workspace, unless a buffer is modified (below) |
 | `:qa!` | drop every unsaved change in the workbench, then close the Workspace |
 | `:wqa[ll]` `:xa[ll]` | write all (Save All), then as `:qa` |
@@ -326,8 +360,7 @@ the closed group's editor the other window's current one, which would then
 show this window's buffer.) An empty window (an empty editor group, Vim's
 empty buffer) just closes.
 
-**A modified buffer stops the quit, as in Neovim.** `:q` (`:wq` `:x` `ZZ`
-`CTRL-W q`) in the last window of the last tab page, `:qa`, `:wqa` and `:xa`
+**A modified buffer stops the quit, as in Neovim.** `:qa`, `:wqa` and `:xa`
 first check the buffers as Neovim's quit does (`:help :quit`, `:help :qall`,
 `E37`, `E162`; check_changed_any): when one is modified, nothing closes, the
 message is `E37: No write since last change  E162: No write since last change
@@ -337,10 +370,7 @@ The first modified buffer is taken in Neovim's order: the current one, then
 those the other windows show, then the hidden ones by number, then a file
 modified with no editor at all (a refactoring's edit): it is made current in
 the window that shows it, or else in the current window (a hidden buffer is
-moved into it, a file opened in it). `:q!` (`ZQ`) drops the current buffer's
-changes and then checks only the buffers no window shows, as Neovim's `:q!`
-does: a modified hidden buffer still stops it, with the same message, and
-becomes current. `:qa!` drops every change and never stops.
+moved into it, a file opened in it). `:qa!` drops every change and never stops.
 
 **Quitting is closing the Workspace.** Once no modified buffer stops it, the
 quit asks DevHub to press the Workspace's close button — the same close path
@@ -356,11 +386,13 @@ discarded, `:qa!` included — the workbench asks main first whether the
 Workspace can close at all, and drops or checks changes only once it can. A
 workbench with no DevHub to ask says `E444`. The request is the workbench's
 `vscode:devhubCloseWorkspace` (`devhubVim/electron-browser/vimQuit.contribution.ts`,
-the command `devhubVim.closeWorkspace { discard?: "all" | "active" }`; the
+the command `devhubVim.closeWorkspace { discard?: "all" }`; the
 check is `devhubVim/browser/vimBuffers.ts` `refuseQuit`), answered in main by
 `apps/desktop/src/main/shell/workbenchCloseRequests.ts`.
 
-How it differs from Neovim: a hidden buffer is a VS Code editor in another
+How it differs from Neovim: `:q` and the other window quits never quit (in
+the last window they are `E444`, as `:close` is in Vim), so a Workspace is
+closed only on purpose; a hidden buffer is a VS Code editor in another
 group's tabs, not out of sight; `:qa!` drops the changes before the close's
 sheet, so a close then cancelled over a busy Agent has still dropped them (as
 Vim's `:qa!` would have); `:wqa` saves an untitled editor through VS Code's
@@ -457,8 +489,7 @@ the thread's lines (as `CTRL-W k` above puts it), in normal mode, as leaving a w
 (one mode for every window: an editor left in insert or visual mode when the
 widget opened is back in normal mode). The focus is put in the editor before
 the widget folds or VS Code drops it, so its hide and dispose never take it
-with them, and once more after the command when the widget's code or the
-extension left it on nothing or back in the widget. The keys typed in a
+with them. The keys typed in a
 comment input are the input's, never its editor's: an editor's own record of
 having the text focus learns of a blur only from the event, which a workbench
 without the OS focus never gets, so the editor a comment input is in can still
@@ -508,7 +539,7 @@ copy).
 | | `:tabm[ove] [N \| +N \| -N \| $]` | move the current tab page after page N (`0`: first; none or `$`: last), or N places right / left |
 | | `:tabs` | the tab pages and their windows, in a quick pick; picking one goes there |
 | `CTRL-W T` | | move the current editor (window) to a new tab page (not when it is the only editor of the page) |
-| `CTRL-W q` `ZZ` `ZQ` `CTRL-W c` | `:q` `:wq` `:x` `:q!` `:close` | closing the last window of a tab page also closes the tab page (when there is another one; its modified editors go along into the page you land in); in the last tab page `:q` closes the Workspace and `:close` says `E444` ([Closing a window and quitting](#closing-a-window-and-quitting)) |
+| `CTRL-W q` `ZZ` `ZQ` `CTRL-W c` | `:q` `:wq` `:x` `:q!` `:close` | closing the last window of a tab page also closes the tab page (when there is another one; its modified editors go along into the page you land in); in the last window of the last tab page they say `E444` (`:qa` closes the Workspace; [Closing a window and quitting](#closing-a-window-and-quitting)) |
 
 The commands are `devhubVim.tabpage.new { file? }` (without a file: with an empty untitled editor) `.next { count, arg }` `.previous
 { count }` `.first` `.last` `.goto { index }` (1 is the first) `.close
@@ -518,6 +549,39 @@ The commands are `devhubVim.tabpage.new { file? }` (without a file: with an empt
 `"count": "${rawCount}"` / `"${count}"`, keybindings like every other key, and
 the ones without arguments are in the Command Palette (`Vim: Next Tab Page`
 …), which also works where no Vim editor has the focus (an empty tab page).
+
+**VS Code's editor-tab keys are the tab pages' keys** while Vim is on (an
+editor tab is a [buffer](#buffers): `:ls` `:b` `]b`): DevHub's default
+keybindings, above VS Code's own, with `when` `config.devhub.vim.enabled &&
+!inQuickInput` (Quick Open keeps its own Ctrl+Tab), listed in the Keyboard
+Shortcuts editor (`-devhubVim.tabpage.next` removes one):
+
+| Keys (macOS; elsewhere) | Was | Now |
+|---|---|---|
+| Ctrl+Tab / Ctrl+Shift+Tab | the editors of the group by most recent use | `devhubVim.tabpage.next` / `.previous` |
+| Cmd+Alt+→ / ←, Cmd+Shift+] / [, Ctrl+PageDown / PageUp; Ctrl+PageDown / PageUp | Next / Previous Editor | `.next` / `.previous` (Vim's `<C-PageDown>` / `<C-PageUp>`) |
+| Cmd+K Cmd+Alt+→ / ←; Ctrl+K Ctrl+PageDown / PageUp | Next / Previous Editor in Group | `.next` / `.previous` |
+| Ctrl+1 … 9; Alt+1 … 9 | Open Editor at Index N | `.goto { "index": N }` (`{N}gt`) |
+| Ctrl+0, Cmd+9; Alt+0, Ctrl+9 | Open Last Editor in Group | `.last` (`:tablast`) |
+| Cmd+K Cmd+Shift+← / →; Ctrl+Shift+PageUp / PageDown | Move Editor Left / Right in Group | `.move { "arg": "-1" }` / `{ "arg": "+1" }` (`:tabmove -1` / `+1`) |
+
+Cmd+1 … 9 (Ctrl+1 … 9 elsewhere) stay VS Code's Focus Nth Editor Group: the
+windows of the page. Cmd+W is no editor-tab key here: it stays VS Code's
+Close Editor unless you make it the `CTRL-W` prefix (bind it and remove VS
+Code's bindings of it, as above); `:bd` / `:q` close.
+
+**Editors a working set cannot hold close when their page is left.** A
+working set keeps only what some serializer can serialize. An extension's
+details page, release notes, and an extension's webview panel whose extension
+registered no serializer have none, so leaving their tab page closes them, as
+applying any VS Code working set does (an extension's panel is disposed, as if
+you had closed it), and coming back does not find them. Open them again there.
+A webview editor that has a serializer (the Markdown preview, a custom editor)
+is in the working set: switching back revives it from its saved state, as a
+reload does. (Keeping every editor open and changing only what each page
+shows is not possible with VS Code's editor groups: a group shows its own
+editors, a page's layout has its own number of groups, and VS Code has no
+hidden groups to keep the others' editors in.)
 
 **The empty buffer of `:tabnew`** is an untitled editor (`Untitled-N`, with an
 N no other tab page's layout has, so two pages never share one). Empty, it is
@@ -543,7 +607,7 @@ mode. It is one buffer, DevHub's `VimEmptyBuffer`: it has no file (`%` is
 empty, `:w` has no name), and its registers, history and macros are the
 editors' own. `:q`, CTRL-W `c` / `q` there close the window (the empty
 group); in the last window of a tab page they close the tab page, and in the
-last one of the last tab page `:q` closes the Workspace ([Closing a window
+last one of the last tab page they say `E444` ([Closing a window
 and quitting](#closing-a-window-and-quitting)). If
 the group is not focused (after a click in the side bar, say), click into it
 or use `CTRL-W h j k l`.
@@ -981,6 +1045,16 @@ syntaxNode` — with counts (`d2iw`, `2daw`, `d2i(`).
 `at` for insert: `before after lineEnd firstNonBlank lineStart lastInsert
 lineBelow lineAbove`.
 
+`o` / `O` (`lineBelow` / `lineAbove`) open the line with what VS Code's Enter
+puts there, as Vim does with 'indentexpr': `o` is Enter at the end of the
+line, `O` Enter at the end of the line above (VS Code's Insert Line Below /
+Above), so `editor.autoIndent` and the language's brackets, indentation rules
+and onEnterRules decide — `o` after `{` is one level deeper, `O` above `}` is
+inside the block, `o` in a `/**` comment continues it with ` * `
+(`autoIndent` `keep`: the line's own indentation; `none`: none). `O` on the
+first line keeps that line's indentation. A count repeats the typed line with
+the same start (`3o`).
+
 Actions (normal mode): `deleteChar deleteCharBefore deleteToLineEnd
 changeToLineEnd substituteChar substituteLine yankLine yankToLineEnd put
 putBefore putAfterCursorEnd putBeforeCursorEnd putIndented putIndentedBefore
@@ -1306,12 +1380,17 @@ step where a Vim change begins and where it ends, so
   click) breaks it as in VS Code, and so do accepting a completion, a snippet
   or an inline suggestion, format on type and `Alt+Backspace`.
 
-After an undo or redo — from `u`, `CTRL-R`, `:undo`, `Cmd+Z` or the menu — the
-caret is where VS Code puts it back (the selection the change started from),
-and outside insert mode the editor is in normal mode with one collapsed caret:
-a selection put back (after a visual-mode change) collapses to its start,
-where the change began, and a visual mode that was on when you pressed
-`Cmd+Z` ends. The caret rule keeps it on a character. `Cmd+Z` in insert mode
+After an undo or redo — from `u`, `CTRL-R`, `:undo`, `:redo`, `Cmd+Z` or the
+menu, with a count too (`3u`) — outside insert mode the editor is in normal
+mode with one collapsed caret on the change, as in Vim: on the first line of
+the undone change, at the column the cursor had before that change when VS
+Code puts it back on that line (Vim's saved cursor), else at the start of the
+change (an edit made from elsewhere, a format or a refactoring, is undone
+where it changed the text, not where it was made from); after a redo at the
+start of the change. The caret is revealed, centred when it was off screen.
+A visual mode that was on when you pressed `Cmd+Z` ends; several carets VS
+Code puts back (a multi-cursor edit undone) stay. The caret rule keeps it on
+a character. `Cmd+Z` in insert mode
 undoes and stays in insert mode, as in VS Code.
 
 ## The clipboard
@@ -1483,7 +1562,7 @@ Vim's own (run on the buffer, with ranges, counts and abbreviations):
 
 VS Code commands (`common/vimEx.ts` `BUILTIN_EX_SPECS`): `:w[rite]` (Save)
 `:wa[ll]` `:up[date]` `:q[uit][!]` `:qa[ll][!]` `:wq` `:x[it]` `:exi[t]` (the
-window, and with the last one the Workspace: [Closing a window and
+window; `:qa` the Workspace: [Closing a window and
 quitting](#closing-a-window-and-quitting); in a comment input: [Comment
 widgets](#comment-widgets))
 `:xa[ll]` `:sp[lit] [file]` `:vs[plit] [file]` `:new [file]` `:vne[w] [file]`
@@ -1958,7 +2037,11 @@ otherwise.
   either), the title bar's menus while open (a menu takes letters as its
   mnemonics), native dialogs and menus, and a webview's page in the moment
   before its host frame has said anything (taken as text entry). A webview's
-  page sees each key the workbench takes too.
+  page sees each key the workbench takes too, and on macOS a Cmd key in a
+  webview also reaches the menu bar, whose accelerators answer it (the page's
+  own key is not cancelled: only the workbench's copy is): a key you hold Cmd
+  for after `Cmd+W` there may also run the menu item on it (Cmd+H hides
+  DevHub).
 * Patterns are JavaScript regular expressions (VS Code's find), not Vim's:
   `\%V`, `\%23l`, `\v` and the other Vim-only atoms do not exist. A match
   must lie inside the `:s` / `:g` range (Vim lets it run past the last line),

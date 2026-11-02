@@ -15,28 +15,7 @@ position in the list. **The list's order is the z-order**, lowest first:
 
     the window's own page → the Sidebar → every workbench (the one on screen
     last among them) → whatever those workbenches attached to themselves →
-    the Agents → every terminal pane → the notices → the questions → the
-    tooltip
-
-The tooltip is on top of everything, the questions included. Not because it
-may stand over a modal — it may not: a question coming up takes the tooltip
-down, and that is the window's own rule rather than the pointer's, because a
-question opened from the keyboard leaves the pointer exactly where it was. It
-is last because it hides nothing — the view is the size of the box it draws
-and is out of the child list altogether when there is no tooltip up, so there
-is nothing for it to be underneath.
-
-It does take a click, which it used not to. The box draws a row's facts, three
-of which name pages on GitHub, and it draws those as the same links the row
-draws; so it has to be something the pointer can enter. That the box stays up
-while the pointer is in it is arbitrated in **main** (`tooltipView.ts`), not in
-either page: the row and the box are different views, the Sidebar's leave is
-identical whether the pointer went into the tooltip or off to the editor, and
-the tooltip page never hears of the row. The Sidebar sends a _request_
-(`releaseTooltip`), main holds the box for a short grace, and the tooltip
-page's own report of where its pointer is decides. Everything that is not
-about the pointer — a scroll, a resize, the window losing focus, a modal
-opening — still takes it down at once.
+    the Agents → every terminal pane → the notices → the questions
 
 A context menu is not in the list at all. A row's right-click menu is a
 **native** menu (`main/shell/contextMenu.ts`): the Sidebar sends the items' ids
@@ -102,7 +81,7 @@ says so, because the next page is the one that will not know.
 
 ## The pages, and what each of them may say
 
-Eight entries, eight preloads, eight bridges. There is no `?window=` role and
+Seven entries, seven preloads, seven bridges. There is no `?window=` role and
 no runtime question about which page this is: **which page this is, is which
 file main loaded.** (An Agent terminal's page is loaded once per terminal;
 the fragment, `pane.html#<id>`, names which terminal — an instance, not a
@@ -111,11 +90,10 @@ role.)
 | Page                  | Entry           | What it draws                                                                                                   | What it may ask for                                                                                                                                                                                                                                                                            |
 | --------------------- | --------------- | --------------------------------------------------------------------------------------------------------------- | ---------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
 | the window's own page | `index.html`    | the title bar, the drag strip, the three states in which there is no child view to show, the seam of a split    | the projection, the appearance, the window's name, the workbench area, `openModal`, `closeWorkspace`, `chooseWorkspaceFolder`, `openSettings`, `previewLayout`                                                                                                                                 |
-| the Sidebar           | `sidebar.html`  | the leading column: workspaces and their agents, the rail, the row menu, the drag-reorder, the resize handle    | the projection, the appearance, the agent profiles, the repository status, its own rectangle, `menuCommand`, `openModal`, `closeWorkspace`, `openExternalUrl`, `previewLayout`, `focusSurface`, `showContextMenu`, `showTooltip`, `hideTooltip`, `releaseTooltip`                              |
+| the Sidebar           | `sidebar.html`  | the leading column: workspaces and their agents, the rail, the row menu, the drag-reorder, the resize handle    | the projection, the appearance, the agent profiles, the repository status, `menuCommand`, `openModal`, `closeWorkspace`, `openExternalUrl`, `previewLayout`, `focusSurface`, `showContextMenu`                                                                                                 |
 | the Agents            | `agents.html`   | every running Agent's pane, all mounted, the selected one not hidden: a terminal, or a GUI Agent's conversation | the projection, the appearance, the repository status, the agent actions, the terminal transport, the conversation transport (`conversation`), `openModal`, `openExternalUrl`, `writeClipboard`                                                                                                |
 | an Agent's terminal   | `pane.html`     | an Agent's own terminal, on the right: a terminal surface and nothing else, no header                           | the projection, the appearance, the terminal transport, `openExternalUrl`, `writeClipboard`                                                                                                                                                                                                    |
 | the notices           | `toasts.html`   | what the application has to say, over whatever is on screen, and the notice center                              | `nativeError`, `appCondition`, `actionStarted`, `menuCommand`, `noticeSettings`, `reportListening`, `reportNoticeRetired`, `reportToastsSize`, `retryApp`, `openSettings`, `focusSurface`                                                                                                      |
-| the tooltip           | `tooltip.html`  | one box with a row's facts in it, over whatever is on screen; the facts that name a page are links              | `tooltipText` in; `tooltipSize`, `tooltipPointer` and `openExternalUrl` out. **Nothing else** — in particular not the anchor or the side, which are the owner's.                                                                                                                               |
 | the questions         | `picker.html`   | every sheet DevHub stops on, over every workbench                                                               | `modalsChanged` **(only here)**, the projection, the appearance (for the monospace family alone), the agent profiles and actions, a folder's earlier Agent sessions and their previews, every way of opening a Workspace, the two ends of a reviewed message, the worktree close, `closeModal` |
 | Settings              | `settings.html` | its own window                                                                                                  | `SETTINGS_CHANNELS` in full, plus the failure contract every page has                                                                                                                                                                                                                          |
 
@@ -345,15 +323,13 @@ There are three kinds of thing main says, not two. A _projection_ describes the
 model and goes to every page that draws from it. A _failure_ is an event and
 goes to the one page that draws failures. A _palette_ is neither: it is how
 everything in the window is painted, and it goes to every page DevHub draws
-chrome on — which is all eight (every terminal pane among them).
+chrome on — which is all seven (every terminal pane among them).
 
 That last one used to go out on the projection audience, which coincided with
 "every page that draws chrome" until the `toasts` page arrived: it has `onTheme`
 on its bridge, no model behind it, and had therefore never been recoloured at
 runtime. Nobody noticed, because a stale palette is only visible after a theme
-change. The tooltip would have been the second page with the same silent gap —
-the Sidebar _is_ in the projection audience, so the tooltip it used to draw
-recoloured correctly, and one on its own page would not have. `chromeAudience`
+change. `chromeAudience`
 states the rule instead of it being a coincidence, and the test on it is that
 every page with `onTheme` is in it.
 
@@ -471,6 +447,132 @@ front. All of it is gone; nothing is cached, because the theme is read from its
 files in a few milliseconds at startup and again on every save of the settings
 (so a theme installed since is found by saving the setting that names it).
 
+### Themes from Open VSX: DevHub's own library
+
+Settings ▸ General ▸ Colour themes searches Open VSX
+(`https://open-vsx.org/api/-/search?category=Themes&query=…`, `openVsx.ts`)
+and installs a result into DevHub's own library,
+`<userData>/devhub/themes/<publisher>.<name>-<version>/`
+(`themeLibrary.ts`). The network is reached only from that group, only when
+the person searches or presses Install — never at startup — and every failure
+(offline, a status, a timeout, a download from another origin or over 25 MB)
+is a sentence shown there.
+
+The `.vsix` is untrusted. It is read through its zip central directory with
+caps on the number of entries, each entry's inflated size and the total
+(`zipArchive.ts`); an entry name that is absolute, has a drive letter, a
+backslash or a `..` segment, an encrypted or ZIP64 entry, one that inflates
+past the size it declares or fails its CRC, are refusals. Of what is in it only
+the colour theme is kept: `extension/package.json` must contribute `themes`;
+the theme files it names (JSON only) and every file they reach through
+`include` or a `tokenColors` path — each inside the extension — are
+extracted, with `package.nls.json` and the licence. The `package.json` written
+is reduced to its identity and `contributes.themes`: no `main`, no activation
+events, no other contribution, so nothing in the library can run. It is written
+to a staging directory and renamed into place, replacing other versions.
+`colorThemeCatalog.ts` reads the library as a third root after the built-ins,
+before the extensions directory; a theme in both is listed once.
+
+**The workbench wears it too.** A workbench is told the theme's name, and its
+own theme service falls back to VS Code's default for a name its catalog does
+not have. So the same reduced copy is also installed into the workbench's
+extensions directory, through VS Code's own install-from-VSIX — DevHub zips
+exactly the files it extracted and hands that `.vsix` to the running app's
+extension management service, the path `devhub --install-extension x.vsix`
+takes (`extensionCommands.ts`). That is VS Code's installer writing its own
+`extensions.json`, rather than DevHub writing into a directory VS Code owns,
+and what it installs is the inert copy, not the download. Should it fail, the
+library keeps its copy, Settings says the editors will wear VS Code's default,
+and the shell, panes and terminals still wear the theme. Uninstall removes the
+library copy and the workbench's. (Feeding the colours through
+`devhubInitialColorTheme` alone was rejected: it paints only until the
+workbench reads its catalog, and carries no token colours.)
+
+### Theme: Preview…
+
+The command palette's **Theme: Preview…** (`preview_color_theme`, palette
+only) and Settings' Preview Themes… open a picker of every theme that can be
+worn (`themePreview.ts`), the one worn now first. The row under the cursor is
+worn at once — `ShellTheme.wearTemporarily(name, "preview")`, which is the
+same change as any other: the window and its pages, every workbench (one
+theme for both halves of its managed settings while it lasts), the panes, and
+the programs in the terminals through the publication below. Return keeps it
+for the session; Escape puts back what was worn before the picker opened.
+Nothing is written: the settings still name what they named, and the next
+time they are applied — a save, Reload in Settings (even when the file did not
+change), a restart — `ShellTheme.configure` drops the temporary theme. While
+one is worn, the published theme says `temporary: true`.
+
+### Terminal programs
+
+DevHub tells the programs in its own terminals — the Workspaces' `ws-` tmux
+sessions, Scratch, the Agents' sessions, the managed Neovim — which theme it
+wears, so that a Neovim or an fzf can follow it. It only publishes: what to do
+with it is the person's own config. The value is `model/publishedTheme.ts`'s
+and its delivery `main/shell/themePublication.ts`'s; it is the theme worn now
+(a temporary one included) with the palette DevHub's own terminals are given
+under it — the theme's `terminal.*` colours, or the person's
+`[appearance.terminal_theme]` palettes — for the appearance worn now.
+
+**Environment**, for every new pane. Stated in each DevHub tmux server's
+_global_ environment: a new server is started with it (so Scratch's very first
+pane has it), a server an earlier DevHub left running is told on bring-up, and
+every running server is told again with `set-environment -g` when the theme
+changes. Panes already running keep the environment they started with.
+
+| Variable | Value |
+| --- | --- |
+| `DEVHUB_THEME` | the theme's name, as `theme_dark` / `theme_light` say it (`Nord`, `Dark 2026`) |
+| `DEVHUB_THEME_KIND` | `dark`, `light` or `hc` (either high-contrast theme) |
+| `DEVHUB_THEME_BACKGROUND` | `dark` or `light`: what a program that knows only two should take |
+| `DEVHUB_THEME_COLORS` | `bg=#rrggbb fg=… cursor=… cursor_text=… selection=… [selection_fg=…] color0=… … color15=…` |
+| `DEVHUB_FZF_COLORS` | a ready `fzf --color=` value: `fg:…,bg:…,hl:…,fg+:…,bg+:…,…` |
+| `DEVHUB_THEME_FILE` | the file below (on this Mac only; a host's panes get the rest) |
+
+**The file**, for programs already running: `$XDG_STATE_HOME/devhub/theme.json`
+(`~/.local/state/devhub/theme.json` when `XDG_STATE_HOME` is unset;
+`devhub-<profile>/` for another profile). Written before the first terminal
+starts — synchronously, so a Neovim colouring its first frame from it never
+finds it missing — and again a moment after every change (one write per pause
+while the preview moves), always whole: written beside and renamed into place,
+so a watcher (`fs_event`, `inotify`, kqueue) sees only complete files. Its
+object, `version: 1`:
+
+```json
+{
+  "version": 1,
+  "name": "Nord", "label": "Nord",
+  "kind": "dark", "type": "dark", "background": "dark",
+  "temporary": false,
+  "colors": { "background": "#2e3440", "foreground": "#d8dee9",
+              "cursor": "…", "cursorText": "…",
+              "selectionBackground": "…", "selectionForeground": "…",
+              "ansi": ["#3b4252", "… sixteen …"] },
+  "editor": { "editor.background": "#2e3440", "editorLineNumber.foreground": "…" },
+  "tokens": { "comment": { "fg": "#616e88", "italic": true }, "keyword": { "fg": "#81a1c1" } },
+  "fzf": "fg:#d8dee9,bg:#2e3440,…"
+}
+```
+
+`editor` is the editor's colours VS Code resolves under the theme
+(`COLOR_IDS.editor`, registry defaults included); `tokens` is, for a fixed
+list of TextMate scopes (`PUBLISHED_SCOPES`), what the theme's `tokenColors`
+give it — each of colour and style from its most specific rule, as VS Code
+picks them; selectors with a descendant or an exclusion are not taken. Every
+colour is `#rrggbb`, made opaque over the background.
+
+**The managed Neovim**, told over its msgpack-rpc socket as it is started or
+adopted and whenever the theme changes: `g:devhub_theme` (the name),
+`g:devhub_theme_kind`, `g:devhub_theme_background`, `g:devhub_theme_info` (the
+whole object above), the `DEVHUB_*` variables in its environment, and then
+`User DevhubTheme` fires with the object as its `data`. A handler that throws
+is logged and changes nothing else.
+
+**devhub.nvim** is a Neovim colorscheme built on exactly this
+(`:colorscheme devhub`): it reads the file synchronously from its `plugin/`,
+before the first redraw, and applies the same highlights on `User
+DevhubTheme`, so the first frame is already in the theme. See its README.
+
 Three scopes survive underneath this, and they are about _subject_ rather than
 about routing: an Agent's own failure is drawn over that Agent's pane, a
 Workspace's over its surface, and the failure that stopped a page from starting
@@ -567,30 +669,12 @@ an Agent is a terminal already — and one on a workbench that is starting,
 restarting or gone, behind a question, or while DevHub is not in front is
 simply not had: the move still happens.
 
-**Inside a workbench the keyboard is never left on nothing.** Main puts the
-keys in a workbench's contents; where they land in it is whatever element had
-the focus there last, and when that element is gone — a comment widget, a
-prompt line, a peek or an editor closed or hidden while it had the focus, the
-last editor of a group closed while DevHub had the keys elsewhere — they land
-on `<body>`, where no editor and no Vim key takes them. The overlay's
-`devhubFocus.contribution.ts` is the safety net for that, with fixed limits:
-it moves the focus to the active editor group only when the focus is on
-nothing (`<body>`, or an element no longer in the page), only while the
-workbench's document has the OS focus (a workbench DevHub has not given the
-keyboard is left alone), only with the editor area shown, and only at three
-moments — the document has just taken the OS focus (switching back to its
-Workspace, a DevHub sheet, picker or notice closing, DevHub coming back to the
-front, a workbench woken from hibernation); the focused element has just been
-removed or hidden (a blur onto nothing whose element is gone a moment later:
-a click on an empty, unfocusable part of the window also leaves the focus on
-`<body>`, and is left alone); or a DevHub Vim command has just finished (a
-key's or an ex command's VS Code steps, a `CTRL-W` command, a tab page
-command, the prompt line closing). It never takes the focus from an element
-that has it, so the side bar, the panel, the terminal, a webview, an input, a
-quick input, a menu or a dialog keep it, and it is not a rule about where a
-move should land (main's `Landing` above is): only the end of nowhere. Each
-check runs after the current task, so it sees the focus once what moved it
-is done with it. Notices never take the keys (`ToastsView.place`); the notice
+**Inside a workbench the keyboard lands where VS Code leaves it.** Main puts
+the keys in a workbench's contents; where they land in it is whatever element
+had the focus there last, as in VS Code. There is no safety net that moves a
+focus left on `<body>`: where a DevHub change lost the focus, the change puts
+it back itself (DevHub Vim's `:q` in a comment widget focuses the widget's
+editor before the widget folds or goes, docs/vim.md). Notices never take the keys (`ToastsView.place`); the notice
 center does only when asked for (Show Notifications), and hands them back
 with `focusSurface` when it closes.
 
@@ -631,33 +715,24 @@ person's move is, and makes `workbench.action.toggleAuxiliaryBar` and
 `workbench.action.focusAuxiliaryBar`, which a keybinding or an extension may
 still run, toggle and focus the primary side bar.
 
-**A workbench back from being away opens tidy.** When a workbench comes back
-on screen after `devhub.workbench.tidyAfterAwayMinutes` (default 10; `0` is
-off) — another Workspace or an Agent was shown in its place — it hides its
-panel (the terminal with it) and side bar (`devhub.workbench.tidyParts`,
-both by default) and puts the keyboard in
-its active editor group, so it opens as a big, clean editor; with no editor
-open the parts are hidden all the same. **DevHub: Tidy Editor Layout** in the
-command palette is the same tidy at any time.
-
-"Away" is DevHub's own answer, so main measures it, from the layout:
-`workbenchAbsence.ts` notes when each workbench left the screen (stopped
-being `onScreenEditor`) and, on the `layout()` pass that brings it back,
-sends it `_devhub.workbench.returned` with `{ awayMs }` over
-`vscode:runAction`; the overlay's `devhubTidy.contribution.ts` compares that
-with the setting. It is not the renderer's `document.visibilityState` nor its
-window focus, because those answer a different question: DevHub in the
-background, minimized or behind another app is not the workbench being away,
-and neither is the Agent of a split holding the keyboard — the editor stayed
-in front of the person the whole time, and is never tidied for it, however
-long. A workbench's first showing is not a return.
-
 ## Chords are answered in main
 
 `keyboard.ts` installs `before-input-event` on every WebContents DevHub owns,
 through `app.on("web-contents-created")`. That is the only place a chord can
 work: it sits in front of every surface, and a completed chord is
 `preventDefault`ed there so its keys never reach the surface underneath.
+
+So after the prefix the keyboard has to be in a WebContents, and while a chord
+is armed DevHub keeps it in one: it stays where the prefix was typed, and any
+move DevHub would make meanwhile (the workbench that had it being replaced —
+waking, restarting, crashed — or a workbench chosen before it existed
+arriving) goes to the window's own page instead, which is never swapped; the
+move it stood for is made when the chord ends (`ShellWindow.chordArmedChanged`).
+A key in no WebContents goes to the menu bar, which is often the workbench's;
+there is no second road for chords through menu accelerators. A workbench menu
+item that falls back to an empty window because no workbench has the keyboard
+(New Text File, New Window — `OpenContext.MENU`) opens nothing, rather than
+Scratch (`devhubWindowsMainService.ts`).
 
 It is not in front of an input method. On macOS Chromium hands a key to the
 input method first (`interpretKeyEvents:`), and a key the input method takes
@@ -912,7 +987,7 @@ GUI conversation or a TUI's xterm) and a terminal pane (`pane.html`, the
 Workspace's terminal view included) — `isDestinationSurface` in
 `historyKeys.ts`. The Sidebar is choosing where to go, not being somewhere, and
 the window's own page holds the title bar's arrows, so neither counts; nor do
-the modals, the notices, the tooltip, Settings or a Web Inspector. Main sees
+the modals, the notices, Settings or a Web Inspector. Main sees
 it all without the pages' help: keys in the chord layer's
 `before-input-event` (`ChordHost.interacted`, after the chords and the history
 keys have had theirs), presses and scrolls in each contents' `input-event`
@@ -984,28 +1059,10 @@ uncovered (`sidebarRect`). The Sidebar declares no drag region in either, which
 also retires the opt-out list every new control had to remember and the
 "a scrollbar inside a drag rectangle moves the window" gotcha.
 
-The same reasoning retires `title=` in the Sidebar: a native tooltip raised
-inside a view may be clipped by it, and the row that most needs one is on the
-collapsed rail. `RowTooltip.tsx` drew it in-page next — which made the clipping
-decidable, and the answer was that it is clipped, because the rail's view is
-40px wide with a title bar and 76px without. That version refused to draw one
-below a readable width at all, so the rail had no hover and an expanded row's
-sentence wrapped into a ribbon: one cause, two complaints.
-
-So the tooltip is a child of the _window_ whose rectangle is its own content,
-the way the `toasts` view already is. `RowTooltip.tsx` is a sender now. It
-keeps the three things only it can know — that the pointer has to _rest_
-(300ms; the keyboard does not, because a row reached with the arrows was
-chosen), that there is one tooltip for the whole tree, and what it says — and
-sends an anchor in the _window's_ coordinates. That conversion is one addition:
-the row's box, plus the rectangle main tells the view it occupies
-(`sidebarAreaChanged`). Never `window.screenX`, and never the view's own box,
-which is stale for a while after main moves it.
-
-Where it then goes is `windowLayout.ts`'s `tooltipRect`: the side the row
-prefers, flipped to the other side of the anchor when that one has no room, and
-clamped to the window last. It flips rather than narrows — one rectangle with
-one width, because narrowing to fit is how the ribbon happened.
+The Sidebar has no hover tooltips at all: no `title=`, and no box of its own.
+What a row knows that it does not draw — the path, the branch, the Issue, the
+machine — is in its accessible name; the marks that lead to GitHub (the Issue's
+and the pull request's) are links, and the folder glyph is not.
 
 ## The title bar is one number, and it is main's
 
@@ -1034,7 +1091,7 @@ screen changes nothing here; macOS hides the lights and the bar stays drawn.
 
 ## What it costs
 
-One main process, one renderer per page (eight, of which Settings exists only
+One main process, one renderer per page (seven, of which Settings exists only
 while it is open, and the terminal pane once per terminal), and one per workbench — though several workbench views can
 share a renderer, which Chromium's same-site grouping decides.
 
@@ -1055,7 +1112,7 @@ an open already in flight and asks the arrangement again.
 
 **A workbench away longer than `general.workbench_hibernate_minutes`
 (default 10; `0` is off) is closed** on the minute check, measured by the
-same `workbenchAbsence.ts` as the tidy above (a split is on screen; a
+main's `workbenchAbsence.ts`, from DevHub's own layout (a split is on screen; a
 workbench never shown is away from launch). **Past
 `general.workbench_awake_max`** (default 2; `0` is no cap) — awake or opening,
 Scratch counted like any local one, SSH and dev container ones never counted
@@ -1078,14 +1135,15 @@ extensions deactivate), and its view destroyed. Woken, it opens through the
 ordinary open path, whose `registerFolderBackup` hands it the same backup
 folder, so VS Code restores its editors, layout and unsaved changes. Nothing
 else is touched: the row, its Agents, their tmux sessions, GUI conversations
-and repository status. A woken workbench is a new view, so it is not tidied
-on its return.
+and repository status.
 
 **Nothing wakes an asleep editor on its own.** Showing one — however long it
 is looked at — shows its placeholder and nothing else; there is no delayed
-wake. It opens only when somebody asks for it (`WorkbenchLifecycle.wake`, a
-`WakeReason`), and the ask is spent by the first plan that has it as the
-selected editor (it lapses after `ASK_GRACE_MS`, 2 s, if none does):
+wake. It opens only when somebody asks for it (a `WakeReason`). The act that
+asks makes its selection first and then hands the ask to the very plan that
+follows (`LifecycleInput.ask`, `AppController.askForWorkbench`); that plan
+opens it if it is the selected editor, and nothing is kept for later — no
+timer bridges an ask and a selection:
 
 | How the editor came to be shown                                                                                                                                                                                                                                    | Asleep / never started editor                                   |
 | ------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------ | --------------------------------------------------------------- |
@@ -1119,7 +1177,11 @@ it changes (`editorPlaceholder`), so it cannot outlive its state: "Restarting
 the editor…" while restart-waiting or reopening after a failure, the captured
 frame under the "Sleeping" or "not running" line while asleep, and "Starting
 VS Code…" while starting or waking (the view `hidden` in the arrangement, a
-split keeping its Agent); the frame lives in memory only. A workbench that dies unasked is opened again
+split keeping its Agent); the frame lives in memory only. Only a change is
+sent, so the page, once it listens, asks for every placeholder standing
+(`replayEditorPlaceholders`, `WorkbenchLifecycle.standing`): the Workspaces put
+down as not started at launch are decided before the window's page has loaded,
+and without it they showed an empty editor area with nothing to press Enter on. A workbench that dies unasked is opened again
 after a backoff that doubles from 250 ms (`editorSupervisor.ts`), and after
 five failures in a row it is given up on and its Workspace made unavailable;
 one that dies while hibernating is simply asleep. Every transition, every ask,
