@@ -16,6 +16,7 @@
  * the first.
  */
 
+import { isSmartButtonTrigger } from "../../model/agentActions.js";
 import { randomUUID } from "node:crypto";
 import { electron } from "../electron.js";
 import { WINDOW_TITLES } from "../../ipc/windowTitles.js";
@@ -37,7 +38,6 @@ import {
 import {
 	ConfigError,
 	type Config,
-	type ConfigStore,
 	type WorkspaceSource,
 } from "../../model/config.js";
 import { resolveRuntimes, runtimeHealth } from "./runtimes.js";
@@ -46,6 +46,7 @@ import {
 	type LoginEnvironment,
 } from "./loginEnvironment.js";
 import { SHELL_ORIGIN } from "./shellPageProtocol.js";
+import type { RunningSettings } from "./runningSettings.js";
 import { shellThemeIfInstalled } from "./shellTheme.js";
 import type { ShellPalette } from "../../ipc/palette.js";
 
@@ -53,7 +54,12 @@ import type { ShellPalette } from "../../ipc/palette.js";
 export { logDirectoryFor } from "../diagnostics/mainLog.js";
 
 interface SettingsHost {
-	readonly store: ConfigStore;
+	/**
+	 * The settings DevHub runs on, and the file they are in: what this window
+	 * shows, and what it writes through, so a save is adopted by the one
+	 * object everything else asks (`runningSettings.ts`).
+	 */
+	readonly settings: RunningSettings;
 	readonly logDirectory: string;
 	readonly preloadPath: string;
 	previousExit(): "clean" | "unclean" | "unknown";
@@ -65,8 +71,6 @@ interface SettingsHost {
 	 */
 	launchEnvironment(): Readonly<Record<string, string | undefined>>;
 	loginEnvironment(): LoginEnvironment;
-	/** Told when a save changed the config, so the shell re-projects it. */
-	adopt(config: Config): void;
 	/** What the socket a person wants to move to looks like right now. */
 	preflightSocket(socketName: string): Promise<SettingsSocketPreflightWire>;
 	/** Move DevHub's terminal sessions onto that socket, or fail loudly. */
@@ -208,9 +212,7 @@ function toWireConfig(config: Config): SettingsConfigWire {
 			notifySound: config.general.notify_sound,
 			noticeSeconds: config.general.notice_seconds,
 			terminalIdleSeconds: config.general.terminal_idle_seconds,
-			workbenchHibernateMinutes: config.general.workbench_hibernate_minutes,
-			workbenchAwakeMax: config.general.workbench_awake_max,
-			defaultView: config.general.default_view,
+			workbenchDiscardMinutes: config.general.workbench_discard_minutes,
 		},
 		runtimes: {
 			shell: config.runtimes.shell,
@@ -240,6 +242,13 @@ function toWireConfig(config: Config): SettingsConfigWire {
 		workspaceSources: config.workspaceSources.map(toWireSource),
 		scratch: { daily: config.scratch.daily },
 		projects: { directory: config.projects.directory },
+		orchestrator: {
+			root: config.orchestrator.root,
+			profile: config.orchestrator.profile,
+			presentation: config.orchestrator.presentation,
+			eventPrompt: config.orchestrator.event_prompt,
+			initPrompt: config.orchestrator.init_prompt,
+		},
 		agents: {
 			defaultPresentation: config.agents.default_presentation,
 			resumeAfterLimit: config.agents.resume_after_limit,
@@ -255,6 +264,7 @@ function toWireConfig(config: Config): SettingsConfigWire {
 			displayName: action.display_name,
 			template: action.template,
 			confirmBeforeSend: action.confirm_before_send,
+			start: action.start,
 			button: action.button,
 			enabled: action.enabled,
 		})),
@@ -353,9 +363,7 @@ function fromWireConfig(wire: SettingsConfigWire): Config {
 			notify_sound: wire.general.notifySound,
 			notice_seconds: wire.general.noticeSeconds,
 			terminal_idle_seconds: wire.general.terminalIdleSeconds,
-			workbench_hibernate_minutes: wire.general.workbenchHibernateMinutes,
-			workbench_awake_max: wire.general.workbenchAwakeMax,
-			default_view: wire.general.defaultView,
+			workbench_discard_minutes: wire.general.workbenchDiscardMinutes,
 		},
 		runtimes: {
 			shell: wire.runtimes.shell,
@@ -385,6 +393,13 @@ function fromWireConfig(wire: SettingsConfigWire): Config {
 		workspaceSources: wire.workspaceSources.map(fromWireSource),
 		scratch: { daily: wire.scratch.daily },
 		projects: { directory: wire.projects.directory },
+		orchestrator: {
+			root: wire.orchestrator.root,
+			profile: wire.orchestrator.profile,
+			presentation: wire.orchestrator.presentation,
+			event_prompt: wire.orchestrator.eventPrompt,
+			init_prompt: wire.orchestrator.initPrompt,
+		},
 		agents: {
 			default_presentation: wire.agents.defaultPresentation,
 			resume_after_limit: wire.agents.resumeAfterLimit,
@@ -403,6 +418,7 @@ function fromWireConfig(wire: SettingsConfigWire): Config {
 			display_name: action.displayName,
 			template: action.template,
 			confirm_before_send: action.confirmBeforeSend,
+			start: isSmartButtonTrigger(action.trigger) ? "send" : action.start,
 			button: action.button,
 			enabled: action.enabled,
 			order: index,
@@ -422,13 +438,13 @@ function fromWireConfig(wire: SettingsConfigWire): Config {
 
 async function buildSnapshot(): Promise<SettingsSnapshotWire> {
 	const settings = requireHost();
-	const loaded = settings.store.current() ?? (await settings.store.load());
+	const loaded = settings.settings.editing();
 	const resolved = await resolveRuntimes(
 		loaded.config.runtimes,
 		settings.launchEnvironment()["PATH"] ?? "",
 	);
 	sequence += 1;
-	const diagnostic = settings.store.lastDiagnostic();
+	const diagnostic = settings.settings.diagnostic();
 	return {
 		schemaVersion: SETTINGS_SCHEMA_VERSION,
 		sequence,
@@ -521,11 +537,7 @@ function registerIpc(): void {
 		async (_event, request: SettingsResetRequestWire) => {
 			const settings = requireHost();
 			try {
-				const loaded = await settings.store.resetScope(
-					request.revision,
-					request.keys,
-				);
-				settings.adopt(loaded.config);
+				await settings.settings.resetScope(request.revision, request.keys);
 				return await buildSnapshot();
 			} catch (error) {
 				throw settingsError(error);
@@ -538,11 +550,10 @@ function registerIpc(): void {
 		async (_event, request: SettingsSaveRequestWire) => {
 			const settings = requireHost();
 			try {
-				const loaded = await settings.store.save(
+				await settings.settings.save(
 					request.revision,
 					fromWireConfig(request.config),
 				);
-				settings.adopt(loaded.config);
 				return await buildSnapshot();
 			} catch (error) {
 				throw settingsError(error);
@@ -553,10 +564,9 @@ function registerIpc(): void {
 	handle(SETTINGS_CHANNELS.reload, async () => {
 		const settings = requireHost();
 		try {
-			const outcome = await settings.store.reload();
-			if (outcome.kind === "applied") {
-				settings.adopt(outcome.loaded.config);
-			}
+			// The same read the watcher makes: an edit DevHub can use is adopted
+			// everywhere, and one it cannot is the one notice, said once.
+			await settings.settings.check();
 			// Reloading is going back to what the file says, theme included,
 			// even when the file has not changed.
 			settings.themes?.revertTemporary();
@@ -621,12 +631,11 @@ function registerIpc(): void {
 		const settings = requireHost();
 		try {
 			await settings.changeSocket(requested);
-			const loaded = settings.store.current() ?? (await settings.store.load());
-			const saved = await settings.store.save(loaded.revision, {
+			const loaded = settings.settings.editing();
+			await settings.settings.save(loaded.revision, {
 				...loaded.config,
 				runtimes: { ...loaded.config.runtimes, tmux_socket_name: requested },
 			});
-			settings.adopt(saved.config);
 			return await buildSnapshot();
 		} catch (error) {
 			throw settingsError(error);

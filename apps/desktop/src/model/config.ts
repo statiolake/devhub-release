@@ -34,12 +34,14 @@ import {
 } from "node:fs/promises";
 import { dirname, join } from "node:path";
 import { DEFAULT_NOTICE_SECONDS } from "./noticeCenter.js";
-import { DEFAULT_EDITOR_VIEW, type EditorView } from "./editorView.js";
 import {
+  ACTION_STARTS,
   ACTION_TRIGGERS,
   BUILT_IN_ACTIONS,
+  defaultActionStart,
   isSmartButtonTrigger,
   triggerOf,
+  type ActionStart,
   type AgentActionTrigger,
 } from "./agentActions.js";
 import {
@@ -52,6 +54,12 @@ import {
   dateTemplateBracketsBalance,
 } from "./dateTemplate.js";
 import { DEFAULT_SCRATCH_DAILY, scratchDailyProblem } from "./scratchDay.js";
+import {
+  DEFAULT_ORCHESTRATOR,
+  ORCHESTRATOR_KEYS,
+  orchestratorProblem,
+  type OrchestratorConfig,
+} from "./orchestratorSettings.js";
 import { isValidFontFamily } from "./fontFamily.js";
 import {
   DEFAULT_MAC_OPTION_IS_META,
@@ -274,6 +282,12 @@ export interface ConfiguredAgentAction {
    */
   readonly confirm_before_send: boolean;
   /**
+   * Whether the wording is drafted into the new Agent's composer or sent: see
+   * `ActionStart`. Only the Issue flow has it (`issue_actions`' `start`); a
+   * Smart Button's is always `send` and never written or read.
+   */
+  readonly start: ActionStart;
+  /**
    * Whether a Smart Button is drawn for it while its trigger's condition holds.
    *
    * True by default. Off, the action is still in the Agent actions sheet
@@ -391,40 +405,13 @@ export interface GeneralConfig {
    */
   readonly terminal_idle_seconds: number;
   /**
-   * Close a Workspace's workbench after its editor has been off screen this
-   * many minutes; it opens again when shown. `0` keeps every workbench up.
-   * See `main/shell/workbenchLifecycle.ts`.
+   * Discard a workbench that has been frozen this many minutes: close it, as
+   * VS Code closes a window on quit, to free what it held. It starts again
+   * when somebody asks for it. `0` never discards. A workbench that is not
+   * on screen is frozen at once (SIGSTOP) unless it is in use; see
+   * `main/shell/workbenchPlan.ts`.
    */
-  readonly workbench_hibernate_minutes: number;
-  /**
-   * At most this many workbenches stay up, Scratch counted, remote ones
-   * not. Checked on every Workspace switch: past it, the least recently
-   * shown ones sleep at once. `0` is no cap.
-   */
-  readonly workbench_awake_max: number;
-  /**
-   * What the editor area of a Workspace with no remembered view shows: its
-   * terminal (`terminal`, DevHub's default) or its VS Code editor (`editor`).
-   * See `model/editorView.ts` and `docs/terminal-mode.md`. A new Workspace,
-   * and one from a state file that does not say, starts in it; from then on
-   * the Workspace remembers its own view, so a change applies to Workspaces
-   * made after it, at once, and leaves the others as they are.
-   */
-  readonly default_view: string;
-}
-
-/**
- * The only values `general.default_view` takes: one list for the validator
- * and the Settings popup, as `APPEARANCE_MODES` is.
- */
-export const DEFAULT_VIEWS: readonly EditorView[] = ["terminal", "editor"];
-
-/** `general.default_view` as the model wants it; anything else is the default. */
-export function defaultViewOf(config: Config | undefined): EditorView {
-  const value = config?.general.default_view;
-  return value === "editor" || value === "terminal"
-    ? value
-    : DEFAULT_EDITOR_VIEW;
+  readonly workbench_discard_minutes: number;
 }
 
 export interface RuntimeConfig {
@@ -472,39 +459,12 @@ export const TITLE_BAR_MODES: readonly string[] = ["shown", "hidden"];
 /** What `title_bar` says, once it is known to be one of the two. */
 export type TitleBarMode = "shown" | "hidden";
 
-/**
- * `appearance.title_bar` as read from the settings file, for the one caller
- * that needs it before the settings can be loaded.
- *
- * The window is created before the config is: the controller is built around
- * the window, and the mode is stamped on the window the moment it exists — it
- * is what `--metrics` reports, and it is in the first appearance the page is
- * given. It takes the file's text rather than reading it, so it stays a pure
- * function of what is on disk.
- *
- * A file that will not parse answers with the default. That is not a swallowed
- * failure: the real load runs moments later on the same text, and *it* is what
- * reports the problem — to the page, to the Settings window and to the log.
- * The window in the meantime has to be some shape, and the default is the one
- * shape that is right when nothing is known.
- */
-export function titleBarModeIn(text: string | undefined): TitleBarMode {
-  if (text === undefined) return DEFAULT_TITLE_BAR;
-  let table: Record<string, unknown>;
-  try {
-    table = parseConfigText(text);
-  } catch {
-    return DEFAULT_TITLE_BAR;
-  }
-  const appearance = table["appearance"];
-  if (typeof appearance !== "object" || appearance === null) {
-    return DEFAULT_TITLE_BAR;
-  }
-  const value = (appearance as Record<string, unknown>)["title_bar"];
-  return value === "hidden" || value === "shown" ? value : DEFAULT_TITLE_BAR;
-}
-
 const DEFAULT_TITLE_BAR: TitleBarMode = "shown";
+
+/** `appearance.title_bar`, as the one window option it is. */
+export function titleBarModeOf(config: Config): TitleBarMode {
+  return config.appearance.titleBar === "hidden" ? "hidden" : "shown";
+}
 
 export interface AppearanceConfig {
   /**
@@ -622,6 +582,8 @@ export interface Config {
   readonly scratch: ScratchConfig;
   /** Where a new project or a clone goes by default. */
   readonly projects: ProjectsConfig;
+  /** `[orchestrator]`: see `model/orchestratorSettings.ts`. */
+  readonly orchestrator: OrchestratorConfig;
   /** `[agents]`: what holds for every profile unless the profile says otherwise. */
   readonly agents: AgentsConfig;
   readonly agentProfiles: readonly ConfiguredAgentProfile[];
@@ -674,56 +636,15 @@ export function withProfileRuntimes(
 export const DEFAULT_THEME_DARK = "Dark 2026";
 export const DEFAULT_THEME_LIGHT = "Light 2026";
 
-/**
- * The two theme names, read from the settings file before the settings are
- * loaded — for the same reason and with the same forgiveness as
- * `titleBarModeIn`: the window is created in the theme's colours.
- */
-export function colorThemesIn(text: string | undefined): {
+/** The two colour theme names the settings give, for the shell's theme. */
+export function colorThemeNamesOf(config: Config): {
   readonly dark: string;
   readonly light: string;
 } {
-  const defaults = { dark: DEFAULT_THEME_DARK, light: DEFAULT_THEME_LIGHT };
-  if (text === undefined) return defaults;
-  let table: Record<string, unknown>;
-  try {
-    table = parseConfigText(text);
-  } catch {
-    return defaults;
-  }
-  const appearance = table["appearance"];
-  if (typeof appearance !== "object" || appearance === null) return defaults;
-  const named = (key: string, fallback: string): string => {
-    const value = (appearance as Record<string, unknown>)[key];
-    return typeof value === "string" && value.trim() !== ""
-      ? value.trim()
-      : fallback;
-  };
   return {
-    dark: named("theme_dark", defaults.dark),
-    light: named("theme_light", defaults.light),
+    dark: config.appearance.themeDark,
+    light: config.appearance.themeLight,
   };
-}
-
-/**
- * `appearance.mode` as read from the settings file, before the settings are
- * loaded: the theme the window is created in is the one for this appearance,
- * so it is applied first. Forgiving, like `titleBarModeIn`.
- */
-export function appearanceModeIn(text: string | undefined): string {
-  if (text === undefined) return "auto";
-  let table: Record<string, unknown>;
-  try {
-    table = parseConfigText(text);
-  } catch {
-    return "auto";
-  }
-  const appearance = table["appearance"];
-  if (typeof appearance !== "object" || appearance === null) return "auto";
-  const value = (appearance as Record<string, unknown>)["mode"];
-  return typeof value === "string" && APPEARANCE_MODES.includes(value)
-    ? value
-    : "auto";
 }
 
 export function defaultAppearance(): AppearanceConfig {
@@ -848,6 +769,7 @@ export function defaultAgentActions(): ConfiguredAgentAction[] {
       display_name: action.displayName,
       template: action.template,
       confirm_before_send: action.confirmBeforeSend,
+      start: defaultActionStart(action.trigger),
       button: isSmartButtonTrigger(action.trigger),
       enabled: true,
       // Position within its own trigger, which is what `order` means
@@ -859,10 +781,8 @@ export function defaultAgentActions(): ConfiguredAgentAction[] {
 
 /** See `GeneralConfig.terminal_idle_seconds`. */
 export const DEFAULT_TERMINAL_IDLE_SECONDS = 5;
-/** See `GeneralConfig.workbench_hibernate_minutes`. */
-export const DEFAULT_WORKBENCH_HIBERNATE_MINUTES = 10;
-/** See `GeneralConfig.workbench_awake_max`. */
-export const DEFAULT_WORKBENCH_AWAKE_MAX = 2;
+/** See `GeneralConfig.workbench_discard_minutes`. */
+export const DEFAULT_WORKBENCH_DISCARD_MINUTES = 60;
 
 export function defaultConfig(): Config {
   return {
@@ -873,9 +793,7 @@ export function defaultConfig(): Config {
       notify_sound: true,
       notice_seconds: DEFAULT_NOTICE_SECONDS,
       terminal_idle_seconds: DEFAULT_TERMINAL_IDLE_SECONDS,
-      workbench_hibernate_minutes: DEFAULT_WORKBENCH_HIBERNATE_MINUTES,
-      workbench_awake_max: DEFAULT_WORKBENCH_AWAKE_MAX,
-      default_view: DEFAULT_EDITOR_VIEW,
+      workbench_discard_minutes: DEFAULT_WORKBENCH_DISCARD_MINUTES,
     },
     runtimes: defaultRuntimes(),
     appearance: defaultAppearance(),
@@ -884,6 +802,7 @@ export function defaultConfig(): Config {
     workspaceSources: defaultWorkspaceSources(),
     scratch: { daily: DEFAULT_SCRATCH_DAILY },
     projects: { directory: undefined },
+    orchestrator: DEFAULT_ORCHESTRATOR,
     agents: {
       default_presentation: "tui",
       resume_after_limit: true,
@@ -913,7 +832,6 @@ export type ValidationCode =
   | "invalid_socket_name"
   | "forbidden_tmux_argument"
   | "invalid_appearance"
-  | "invalid_default_view"
   | "invalid_mac_option_is_meta"
   | "invalid_keybinding"
   | "unknown_command"
@@ -925,6 +843,7 @@ export type ValidationCode =
   | "invalid_scratch_daily"
   | "invalid_project_directory"
   | "invalid_resume_message"
+  | "invalid_orchestrator"
   | "ambiguous_date_token"
   | "invalid_exclusion"
   | "invalid_command"
@@ -1029,7 +948,7 @@ const RETIRED_KEYS: Readonly<Record<string, string>> = {
   "appearance.color_scheme":
     "DevHub's colours are the VS Code theme named by `appearance.theme_dark` / `appearance.theme_light`; to choose light or dark for DevHub itself, use `appearance.mode`",
   "general.workbench":
-    'every Workspace\'s editor area shows its terminal now, and Cmd+Q E switches that Workspace to its VS Code editor and back; a VS Code editor is started the first time it is shown; `general.default_view = "editor"` makes VS Code what a new Workspace shows',
+    "every Workspace's editor area is its own VS Code workbench now",
   "runtimes.herdr":
     "an Agent is now a tmux session on DevHub's own socket, so there is no separate Agent runtime to point at; the program to run is each profile's own `command`",
 };
@@ -1495,11 +1414,6 @@ export function validateConfig(config: Config): void {
   if (config.version !== CONFIG_SCHEMA_VERSION) {
     fail("unsupported_version", "version");
   }
-  if (
-    !(DEFAULT_VIEWS as readonly string[]).includes(config.general.default_view)
-  ) {
-    fail("invalid_default_view", "general.default_view");
-  }
   validateRuntimes(config.runtimes);
   validateAppearance(config.appearance);
   if (!isMacOptionIsMeta(config.terminal.macOptionIsMeta)) {
@@ -1516,6 +1430,10 @@ export function validateConfig(config: Config): void {
     !isHomeOrAbsolutePath(projectDirectory)
   ) {
     fail("invalid_project_directory", "projects.directory");
+  }
+  const orchestratorKey = orchestratorProblem(config.orchestrator);
+  if (orchestratorKey !== undefined) {
+    fail("invalid_orchestrator", `orchestrator.${orchestratorKey}`);
   }
   if (
     !(AGENT_PRESENTATIONS as readonly string[]).includes(
@@ -1543,6 +1461,7 @@ const TOP_LEVEL_KEYS = [
   "workspace_sources",
   "scratch",
   "projects",
+  "orchestrator",
   "agents",
   "agent_profiles",
   "agent_actions",
@@ -1665,7 +1584,7 @@ function agentActionsToTable(
       confirm_before_send: action.confirm_before_send,
       ...(isSmartButtonTrigger(action.trigger)
         ? { button: action.button }
-        : {}),
+        : { start: action.start }),
       enabled: action.enabled,
       // The position within its trigger, which is the only thing `order` ever
       // means. Writing the index in this flat list instead would make a file
@@ -1908,6 +1827,7 @@ function legacyAgentAction(
       prefix,
       shipped?.confirmBeforeSend ?? true,
     ),
+    start: defaultActionStart(trigger),
     button: isSmartButtonTrigger(trigger),
     enabled: true,
     // After whatever DevHub ships under the same trigger, in the array's own
@@ -1933,7 +1853,7 @@ function agentActionFromTable(
       "display_name",
       "template",
       "confirm_before_send",
-      ...(smart ? ["button"] : []),
+      ...(smart ? ["button"] : ["start"]),
       "enabled",
       "order",
     ],
@@ -1968,6 +1888,7 @@ function agentActionFromTable(
       prefix,
       shipped?.confirmBeforeSend ?? true,
     ),
+    start: smart ? "send" : actionStartFrom(table, prefix, trigger),
     button: smart && optionalBoolean(table, "button", prefix, true),
     enabled: optionalBoolean(table, "enabled", prefix, true),
     // An action DevHub ships keeps its shipped position; one somebody wrote
@@ -1984,6 +1905,24 @@ function agentActionFromTable(
           ).length,
     ),
   };
+}
+
+/** An Issue action's `start`: absent is `draft`, anything else is refused. */
+function actionStartFrom(
+  table: Record<string, unknown>,
+  prefix: string,
+  trigger: AgentActionTrigger,
+): ActionStart {
+  const value = optionalString(
+    table,
+    "start",
+    prefix,
+    defaultActionStart(trigger),
+  );
+  if (!(ACTION_STARTS as readonly string[]).includes(value)) {
+    fail("invalid_string", `${prefix}.start`);
+  }
+  return value as ActionStart;
 }
 
 function agentProfileFromTable(
@@ -2099,6 +2038,17 @@ export function interpretConfig(document: unknown): Config {
   checkKeys(scratchTable, ["daily"], "scratch");
   const projectsTable = requireTable(table["projects"] ?? {}, "projects");
   checkKeys(projectsTable, ["directory"], "projects");
+  const orchestratorTable = requireTable(
+    table["orchestrator"] ?? {},
+    "orchestrator",
+  );
+  checkKeys(orchestratorTable, ORCHESTRATOR_KEYS, "orchestrator");
+  const orchestratorText = (key: string): string | undefined => {
+    const value = orchestratorTable[key];
+    if (value === undefined) return undefined;
+    if (typeof value !== "string") fail("invalid_type", `orchestrator.${key}`);
+    return value;
+  };
   const projectDirectory = projectsTable["directory"];
   if (projectDirectory !== undefined && typeof projectDirectory !== "string") {
     fail("invalid_type", "projects.directory");
@@ -2111,9 +2061,7 @@ export function interpretConfig(document: unknown): Config {
       "notify_sound",
       "notice_seconds",
       "terminal_idle_seconds",
-      "workbench_hibernate_minutes",
-      "workbench_awake_max",
-      "default_view",
+      "workbench_discard_minutes",
     ],
     "general",
   );
@@ -2230,21 +2178,10 @@ export function interpretConfig(document: unknown): Config {
         "terminal_idle_seconds",
         DEFAULT_TERMINAL_IDLE_SECONDS,
       ),
-      workbench_hibernate_minutes: generalDuration(
+      workbench_discard_minutes: generalDuration(
         generalTable,
-        "workbench_hibernate_minutes",
-        DEFAULT_WORKBENCH_HIBERNATE_MINUTES,
-      ),
-      workbench_awake_max: generalDuration(
-        generalTable,
-        "workbench_awake_max",
-        DEFAULT_WORKBENCH_AWAKE_MAX,
-      ),
-      default_view: optionalString(
-        generalTable,
-        "default_view",
-        "general",
-        DEFAULT_EDITOR_VIEW,
+        "workbench_discard_minutes",
+        DEFAULT_WORKBENCH_DISCARD_MINUTES,
       ),
     },
     runtimes: {
@@ -2344,6 +2281,17 @@ export function interpretConfig(document: unknown): Config {
       ),
     },
     projects: { directory: projectDirectory },
+    orchestrator: {
+      root: orchestratorText("root"),
+      profile: orchestratorText("profile"),
+      presentation: orchestratorText("presentation") as
+        | "gui"
+        | "tui"
+        | undefined,
+      event_prompt:
+        orchestratorText("event_prompt") ?? DEFAULT_ORCHESTRATOR.event_prompt,
+      init_prompt: orchestratorText("init_prompt"),
+    },
     agents: {
       default_presentation: optionalString(
         agentsTable,
@@ -2456,9 +2404,7 @@ export function configDocument(config: Config): Record<string, TomlValue> {
       notify_sound: config.general.notify_sound,
       notice_seconds: config.general.notice_seconds,
       terminal_idle_seconds: config.general.terminal_idle_seconds,
-      workbench_hibernate_minutes: config.general.workbench_hibernate_minutes,
-      workbench_awake_max: config.general.workbench_awake_max,
-      default_view: config.general.default_view,
+      workbench_discard_minutes: config.general.workbench_discard_minutes,
     },
     runtimes: {
       shell: config.runtimes.shell,
@@ -2500,6 +2446,11 @@ export function configDocument(config: Config): Record<string, TomlValue> {
     ...(config.projects.directory === undefined
       ? {}
       : { projects: { directory: config.projects.directory } }),
+    orchestrator: Object.fromEntries(
+      Object.entries(config.orchestrator).filter(
+        ([, value]) => value !== undefined,
+      ),
+    ),
     agents: {
       default_presentation: config.agents.default_presentation,
       resume_after_limit: config.agents.resume_after_limit,
@@ -2601,6 +2552,7 @@ export type ConfigScopeKey =
   | "workspaceSources"
   | "scratch"
   | "projects"
+  | "orchestrator"
   | "agents"
   | "agentProfiles"
   | "agentActions";

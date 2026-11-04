@@ -59,6 +59,13 @@ import {
 } from "../model/commands";
 import { FONT_FAMILY_RULE, isValidFontFamily } from "../model/fontFamily";
 import { scratchDailyProblem } from "../model/scratchDay";
+import {
+  DEFAULT_EVENT_PROMPT,
+  ORCHESTRATOR_PROMPT_RULE,
+  ORCHESTRATOR_ROOT_RULE,
+  orchestratorRootProblem,
+  promptProblem,
+} from "../model/orchestratorSettings";
 import { resumeMessageProblem } from "../model/conversation";
 import {
   defaultTerminalPalettes,
@@ -228,59 +235,22 @@ export function GeneralSection({
 
       <Group
         heading="Editors"
-        note="A Workspace's editor area shows its terminal or its VS Code editor; Cmd+Q E switches between them, and each Workspace remembers which it shows. A VS Code editor is started the first time it is shown. One that has been off screen for a while is closed to free its memory, and opens again where it was when you show it, unsaved changes included. Its Agents and terminal sessions keep running. An editor with a running terminal command or a debug session stays open, and so do SSH and dev container editors. Closing and the limit apply to VS Code editors only."
+        note="Each Workspace's editor area is its own VS Code editor. Every local editor starts at launch, the one on screen first and the others one at a time in the background. An editor that is not on screen is frozen at once: its processes are paused, so the Mac can compress or swap out their memory, and it resumes instantly, as it was, when you show it again or something connects to it. An editor that is debugging, running a task, running a command in one of its terminals, or talking over the network is not frozen. SSH and dev container editors are never frozen. Agents and terminal sessions keep running throughout."
       >
         <Row
-          label="Default view"
-          help="What a new Workspace's editor area shows: its terminal, or its VS Code editor (started when the Workspace is first shown, not at launch). Workspaces you have already used keep the view they remember; SSH Workspaces always show VS Code. Default Terminal."
-        >
-          <Popup
-            label="Default view"
-            value={config.general.defaultView}
-            options={[
-              ["terminal", "Terminal"],
-              ["editor", "VS Code"],
-            ]}
-            onChange={(defaultView) => {
-              update({
-                ...config,
-                general: { ...config.general, defaultView },
-              });
-            }}
-          />
-        </Row>
-        <Row
-          label="Close after (minutes)"
-          help="How long an editor may be off screen before it is closed. 0 keeps every editor open. Default 10."
+          label="Discard after (minutes)"
+          help="How long an editor may stay frozen before it is closed to free its memory entirely. It reopens where it was, unsaved changes included, when you press Enter on it. 0 never closes one. Default 60."
         >
           <NumberField
-            label="Close after (minutes)"
-            value={config.general.workbenchHibernateMinutes}
+            label="Discard after (minutes)"
+            value={config.general.workbenchDiscardMinutes}
             min={0}
             max={10_080}
             unit="min"
-            onCommit={(workbenchHibernateMinutes) => {
+            onCommit={(workbenchDiscardMinutes) => {
               update({
                 ...config,
-                general: { ...config.general, workbenchHibernateMinutes },
-              });
-            }}
-          />
-        </Row>
-        <Row
-          label="Open at most"
-          help="Opening one more editor closes the one shown least recently. 0 is no limit. Default 2."
-        >
-          <NumberField
-            label="Open at most"
-            value={config.general.workbenchAwakeMax}
-            min={0}
-            max={100}
-            unit="editors"
-            onCommit={(workbenchAwakeMax) => {
-              update({
-                ...config,
-                general: { ...config.general, workbenchAwakeMax },
+                general: { ...config.general, workbenchDiscardMinutes },
               });
             }}
           />
@@ -524,6 +494,124 @@ export function GeneralSection({
               update({
                 ...config,
                 projects: { directory: next === "" ? undefined : next },
+              });
+            }}
+          />
+        </Row>
+      </Group>
+
+      <Group
+        heading="Orchestrator"
+        note="The Orchestrator row, above Scratch, holds one agent that coordinates the others with devhub --tell and raises escalations for you to answer. DevHub gives it the board and the events; what it does is up to the skills and instructions in its folder."
+      >
+        <Row
+          label="Folder"
+          help="Where the orchestrator agent runs, so the skills and instructions in that folder (.claude/skills, CLAUDE.md, AGENTS.md) are its own. An absolute path, or one starting with ~/."
+        >
+          <TextField
+            label="Orchestrator folder"
+            value={config.orchestrator.root ?? ""}
+            placeholder="Not set"
+            mono
+            validate={(next) =>
+              next !== "" && orchestratorRootProblem(next)
+                ? ORCHESTRATOR_ROOT_RULE
+                : undefined
+            }
+            onCommit={(next) => {
+              update({
+                ...config,
+                orchestrator: {
+                  ...config.orchestrator,
+                  root: next === "" ? undefined : next,
+                },
+              });
+            }}
+          />
+        </Row>
+        <Row
+          label="Profile"
+          help="The agent profile the Orchestrator row starts. devhub --tell orchestrator start always names its own."
+        >
+          <Popup
+            label="Orchestrator profile"
+            value={config.orchestrator.profile ?? ""}
+            options={[
+              ["", "The window's default"],
+              ...config.agentProfiles.map(
+                (profile) => [profile.id, profile.displayName] as const,
+              ),
+            ]}
+            onChange={(next) => {
+              update({
+                ...config,
+                orchestrator: {
+                  ...config.orchestrator,
+                  profile: next === "" ? undefined : next,
+                },
+              });
+            }}
+          />
+        </Row>
+        <Row label="Shown as" help="A GUI conversation, or a terminal.">
+          <Popup
+            label="Orchestrator presentation"
+            value={config.orchestrator.presentation ?? ""}
+            options={[
+              ["", "The profile's default"],
+              ["gui", "GUI"],
+              ["tui", "Terminal"],
+            ]}
+            onChange={(next) => {
+              update({
+                ...config,
+                orchestrator: {
+                  ...config.orchestrator,
+                  presentation: next === "" ? undefined : next,
+                },
+              });
+            }}
+          />
+        </Row>
+        <Row
+          label="Event message"
+          help="Sent to the orchestrator for each event (an answered escalation, an agent nobody accounts for, …). {EVENT} is replaced by the event, e.g. /make-progress {EVENT}."
+        >
+          <TextField
+            label="Orchestrator event message"
+            value={config.orchestrator.eventPrompt}
+            placeholder={DEFAULT_EVENT_PROMPT}
+            validate={(next) =>
+              promptProblem(next) ? ORCHESTRATOR_PROMPT_RULE : undefined
+            }
+            onCommit={(eventPrompt) => {
+              update({
+                ...config,
+                orchestrator: { ...config.orchestrator, eventPrompt },
+              });
+            }}
+          />
+        </Row>
+        <Row
+          label="Start message"
+          help="Sent when the orchestrator starts. Left empty, it is the event message with the init event."
+        >
+          <TextField
+            label="Orchestrator start message"
+            value={config.orchestrator.initPrompt ?? ""}
+            placeholder="The event message, for init"
+            validate={(next) =>
+              next !== "" && promptProblem(next)
+                ? ORCHESTRATOR_PROMPT_RULE
+                : undefined
+            }
+            onCommit={(next) => {
+              update({
+                ...config,
+                orchestrator: {
+                  ...config.orchestrator,
+                  initPrompt: next === "" ? undefined : next,
+                },
               });
             }}
           />
@@ -1781,6 +1869,7 @@ export function ActionsSection({
           displayName: "New action",
           template: `{{${ACTION_VARIABLES[trigger][0] ?? "BRANCH"}}}\n`,
           confirmBeforeSend: true,
+          start: isSmartButtonTrigger(trigger) ? "send" : "draft",
           button: isSmartButtonTrigger(trigger),
           enabled: true,
         });
@@ -1848,6 +1937,11 @@ export function ActionsSection({
                     button:
                       isSmartButtonTrigger(next) &&
                       (!isSmartButtonTrigger(action.trigger) || action.button),
+                    start: isSmartButtonTrigger(next)
+                      ? "send"
+                      : isSmartButtonTrigger(action.trigger)
+                        ? "draft"
+                        : action.start,
                   });
                 }}
               />
@@ -1856,6 +1950,19 @@ export function ActionsSection({
                 property of the sentence. Off means the wording goes straight to
                 the agent the moment its prompt settles; on means it is put on
                 screen first and nothing is sent until it is confirmed. */}
+            {/* An Issue action is drafted into the new Agent's composer
+                unless it says to send: see `ActionStart`. A Smart Button is
+                pressed to send, so it has no such choice. */}
+            {isSmartButtonTrigger(action.trigger) ? null : (
+              <SwitchRow
+                label="Send at once"
+                help="Off puts the message into the new Agent's composer to read and send yourself. On sends it as the Agent's first message."
+                checked={action.start === "send"}
+                onChange={(send) => {
+                  replace({ ...action, start: send ? "send" : "draft" });
+                }}
+              />
+            )}
             <SwitchRow
               label="Review before sending"
               help="Show this message in an editable sheet and send it only once you confirm it."

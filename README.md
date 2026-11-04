@@ -77,7 +77,7 @@ URL and start working" flow can resolve which checkout to open.
 Scratch is **today's daily folder**, and it is an ordinary Workspace: git or
 not, with a workbench and Agents like any other. The one thing that is special
 about it is which Workspace it is. The sidebar draws it as its fixed entry 1,
-called "Scratch", with the real folder in its accessible name; `Cmd+Q Shift+J` and
+called "Scratch", with the real folder in its tooltip and its accessible name; `Cmd+Q Shift+J` and
 `Cmd+Q 1` select it.
 
 - **Which folder.** `[scratch] daily` in `settings.toml`, a path in the same
@@ -120,13 +120,14 @@ in every sense the workbench itself can observe, laid into DevHub's single
 window as a `WebContentsView`. Extensions, settings, the integrated terminal
 and the extension host are the real ones, on disk, with no "remote" semantics
 anywhere.
-A Workspace's editor area shows its own tmux session (`ws-…`) until you ask
-for the workbench: `Cmd+Q E` switches that Workspace to its VS Code editor —
-started the first time, then put to sleep and woken like any other — and back,
-and each Workspace remembers which it shows (`[general] default_view =
-"editor"` makes VS Code what a new Workspace starts with). Files DevHub is asked to open go
-to whichever is shown: the workbench, or a Neovim DevHub runs in that session.
-See [`docs/terminal-mode.md`](docs/terminal-mode.md).
+A Workspace's editor area is its workbench. The one on screen starts at
+launch and the other local ones after it, one at a time in the background; one
+that is not on screen is frozen (its processes stopped, so the Mac compresses
+or swaps them out first) unless it is in use, thawed instantly when shown,
+asked for or connected to, and discarded after a long while frozen. Files
+DevHub is asked to open go to the Workspace's workbench. See
+[`docs/terminal-mode.md`](docs/terminal-mode.md) and
+[`docs/window-and-pages.md`](docs/window-and-pages.md), "What it costs".
 
 **Agents** — an Agent is a tmux session, with no runtime in between. It lives
 on DevHub's own tmux socket, carries DevHub's own markers, and is attached by
@@ -202,7 +203,7 @@ immediately.
 press it twice to quit. Everything else is forwarded to VS Code.
 
 Main's console — every `[devhub] …` line, including each workbench lifecycle
-transition and why a hibernation or wake was skipped — is also appended to
+transition and why a hidden one stays up or a discard was called off — is also appended to
 `<userData>/logs/devhub-main.log` (timestamped; past 5 MB it becomes
 `devhub-main.log.1`, one kept). `DevHub: Open Log` in the command palette
 (`Cmd+Q :`) opens it in the app macOS uses for `.log` files (Console).
@@ -210,7 +211,14 @@ transition and why a hibernation or wake was skipped — is also appended to
 ## The `devhub` command
 
 `DevHub: Install 'devhub' command in PATH` writes a launcher that talks to the
-running app over a unix socket in its user-data directory. Everything the
+running app over a unix socket in its user-data directory: `/usr/local/bin/devhub`,
+or `~/.local/bin/devhub` when `/usr/local/bin` is not writable (a profile's own
+DevHub installs `devhub-<profile>`). Run the command again after moving or
+updating DevHub. DevHub also rewrites one on every start for its own agents, at
+`devhub/agent-skill/bin/devhub` in its user-data directory
+(`devhub --tell --json skill` prints its path as `cli`). A tool DevHub did not
+start (Claude Desktop, a script) can run either by its full path, and needs
+neither on its PATH. Everything the
 command does happens inside the app: there is one instance, one extensions
 directory and one editor, and a second process doing any of this behind the
 first one's back is the state the single-instance design exists to prevent.
@@ -242,19 +250,44 @@ not know is refused with a sentence — it is never quietly treated as a path.
 through the same code the window uses. Text by default; `--tell --json` prints
 data for scripts and agents. `devhub --tell help` lists everything.
 
+**From outside DevHub.** `devhub --tell skill` prints the `/devhub` skill
+(SKILL.md, for this DevHub's `devhub`; `--json` gives `{ text, cli }`): an agent
+DevHub did not start (Claude Desktop, another tool) can read this to learn the
+CLI. Such a caller has no workspace, agent or terminal of its own: it passes
+`--workspace` where one is taken, the `terminal` commands refuse it, and
+`agent wait --any` with no ids waits on every GUI agent. `--as NAME` (right
+after `--tell`) names it — what it has read for `wait --any`, and who
+"answered via devhub CLI by NAME"; without it every outside caller is one
+reader, `external`. Inside DevHub `--as` is refused: the caller is its agent.
+
 ```sh
-devhub --tell workspaces                              # open workspaces: id, folder, branch, Issue, agents
+devhub --tell skill                                   # the /devhub SKILL.md, for agents DevHub did not start
+devhub --tell workspaces                              # open workspaces: id, folder, branch, worktree, Issue, PR, unresolved conversations, CI, agents
+devhub --tell workspace status W                      # one workspace's Issue, PR (draft), unresolved conversations, CI counts, as of when (--json: under "github", null when unknown)
 devhub --tell workspace open ~/src/app [--worktree 123-fix-login]   # Cmd+Q f
-devhub --tell agents [--workspace W]                  # id, name, kind, status, unread, open requests
-devhub --tell agent new --workspace W [--profile P] [--name N] [--gui|--tui] [--prompt TEXT|-]   # Cmd+Q c
-devhub --tell issue assign <url> [--branch 123-fix-login-timeout] [--repo PATH] [--root]
-              [--profile P] [--action ID] [--prompt TEXT|-] [--editor-only]   # Cmd+Q i
+devhub --tell workspace close W [--worktree keep|remove] [--agents stop] [--terminals close] [--discard-unsaved]   # Close Workspace; each question the window would ask is a required flag when it applies
+devhub --tell profiles                                # agent profiles: id, name, kind, --gui/--tui, the window's default, available (and why not)
+devhub --tell agents [--workspace W] [--meta K=V]...  # id, name, kind, status and for how long, open requests, unread, context, meta
+devhub --tell agent status A                          # one agent in detail (--json: a stable schema)
+devhub --tell agent new --workspace W --profile P --gui|--tui [--name N] [--prompt TEXT|-] [--meta K=V]...   # Cmd+Q c
+devhub --tell agent rename A NAME | agent rename A --clear   # the row menu's Rename… (--clear: DevHub's label again)
+devhub --tell agent meta A [set KEY VALUE | unset KEY]      # an agent's own key/value pairs
+devhub --tell issue actions                           # Issue actions: id, label, draft or send in the window, wording (and none)
+devhub --tell issue assign <url> --repo PATH --branch 123-fix-login-timeout|--root
+              --profile P --gui|--tui --action ID|none --send|--draft
+              [--prompt TEXT|-] [--meta K=V]...                # Cmd+Q i
+devhub --tell issue assign <url> --repo PATH --branch NAME|--root --editor-only
 devhub --tell agent read A [--last N] [--since CURSOR]   # a GUI agent's transcript, with a cursor
 devhub --tell agent send A TEXT|-                     # held until its turn ends, like the composer
 devhub --tell agent interrupt A
 devhub --tell agent requests A                        # open questions (and permission prompts, read-only)
 devhub --tell agent answer A REQUEST --option N... | --text T
+devhub --tell agent answer A REQUEST --q 1 --option N... [--text T] --q 2 ...   # every question of a request at once
 devhub --tell agent wait A [--until idle|waiting|any] [--timeout S]
+devhub --tell agent wait --any|--all [A...] [--workspace W] [--until ...] [--timeout S]
+devhub --tell agent stop A | agent restart A          # Stop Agent, Restart Session (no sheet: the command is the decision)
+devhub --tell sessions [--workspace W] [--profile P] [--limit N]   # earlier sessions, as the agent picker lists them
+devhub --tell agent resume SESSION [--workspace W] [--profile P] [--name N]   # one of them, in a new GUI agent
 devhub --tell commands | run <command-id>             # the command palette
 devhub --tell focus A|W | notify TEXT
 devhub --tell terminal open [--command C] [--focus]  # your own terminal, beside your pane (Cmd+Q v)
@@ -269,17 +302,105 @@ on the workspace's machine, drawn with its pane (right of it, or under it
 beside the editor; never with the editor alone, and `visible` says so) — and
 print the handle (`tmux` binary, `-S` socket, session, pane) an agent drives it with
 (`send-keys -l`, `capture-pane -p`). See `docs/window-and-pages.md`. `issue assign` does what the Assign Issue
-sheet does — the first clone DevHub finds (or `--repo`), a worktree of the
-branch (or `--root`), the first Issue action — except that the branch is the
-caller's to name rather than `feature/<n>-wip`.
+sheet does, with every answer given: the clone (`--repo`), a worktree of
+`--branch` or the clone itself (`--root`; with `--branch`, switched to it),
+the profile and its mode, the Issue action (or `none`) and whether its
+wording is drafted or sent.
+
+**No defaults on the command line.** A `--tell` command that starts or
+creates something takes every choice as a required argument — `agent new`:
+`--workspace`, `--profile`, `--gui|--tui`; `issue assign`: `--repo`,
+`--branch|--root`, `--profile`, `--gui|--tui`, `--action`, `--send|--draft`
+— because it is called by agents, and what an agent gets must not move with
+the person's settings or with which item is listed first. A call missing one
+does nothing and names each missing flag with its values, from the same data
+as `profiles` and `issue actions` (`--profile is required: claude, codex
+(see devhub --tell profiles)`). `agent resume` opens the session where it
+ran (its folder, or its worktree), so it needs `--profile` only when two
+profiles run that session's CLI, and is always GUI. `workspace open` opens
+the path, or with `--worktree` that branch's worktree: no setting is read.
+The defaults left are fixed numbers (`agent read --last 20`, `agent wait
+--timeout 300`, `sessions --limit 20`) and the caller's own workspace for
+`sessions` and `agent resume`. The window keeps its settings-based defaults.
+
+**`workspace close`** is the window's Close Workspace by the same intents,
+with its sheets' questions as flags, each required only when it applies:
+`--worktree keep|remove` for a worktree DevHub deletes on close (`remove`
+on a dirty one is the sheet's Delete the worktree), `--agents stop` for
+busy agents, `--terminals close` for running terminals, `--discard-unsaved`
+for unsaved editors (named in the refusal). A call missing one closes
+nothing and lists every open question with its values. Scratch and the
+caller's own workspace are refused. Nothing is drawn and nothing is
+focused; if the closed workspace was selected, the window selects the next
+row by its own rule, as when a person closes it.
+
+**No `--tell` command takes the window.** Only `focus` (and an explicit
+`--focus`, as on `terminal open`) changes the selected Workspace or Agent,
+what is shown, where the keyboard is, or brings DevHub to the front: what
+`workspace open`, `agent new`, `issue assign` or `agent resume` make appears in
+the Sidebar unselected, its workbench starting in the background, and a
+GUI agent's drafted message waits in its composer without taking the
+keyboard (`open_folder` / `create_agent` with `focus: "none"`). `run` runs
+only the palette commands that move nothing (`refresh_repositories`,
+`mark_agent_unread`). A person is doing something else.
+
+**No `--tell` command puts a picker or a sheet up in the window.** Where the
+window would ask, the command takes the answer as an argument; a palette
+command that would open a picker or ask (`run add_agent`,
+`run close_workspace`) is refused naming the `--tell` command to use. In the
+window GUI or TUI has one default: the profile's `presentation`, else
+`[agents] default_presentation` — what the agent picker's row shows for New
+Agent and Assign Issue alike.
+
+**Draft or send.** An Issue action's `start` says what its wording does once
+the agent is up: `"draft"` (the default, and what the shipped action does)
+puts it into the agent's input box unsent — a GUI agent's composer, a
+terminal agent's prompt — for the person to read and send; `"send"` sends it
+as the agent's first message, behind the review sheet when
+`confirm_before_send` asks for one. That is the window's; `issue assign`
+says `--send` or `--draft` every time, and draws no sheet.
+
+**Metadata.** `agent meta`, and `--meta KEY=VALUE` on `agent new` and
+`issue assign`, keep an agent's own pairs — `role=reviewer`, `issue=123`,
+`parent=<agent id>` — with it in `state.json` across restarts. A key is a
+letter and up to 31 of `A-Z a-z 0-9 _ . -`, a value one line of up to 256
+characters, 32 pairs an agent. They are in `agents --json` / `agent status
+--json`, filter `agents --meta`, and show quietly in the Agent row's tooltip.
 
 Two things are deliberately not reachable from a command line. A **permission
 prompt** (may this tool call run?) is the person's, in DevHub: `agent requests`
 lists it as "answer in DevHub" and `agent answer` refuses it. Only questions —
-Claude's AskUserQuestion, Codex's requestUserInput — can be answered, and the
+Claude's AskUserQuestion, Codex's requestUserInput — can be answered, every
+question of one request in one call (`--q` by index, id or header, each with
+its own `--option`s and `--text`; `agent requests` lists them so, and a
+question left out is refused), and the
 answer carries a note, "answered via devhub CLI by <agent>", that Claude keeps
-in the target's transcript. An agent cannot answer its own question. Palette
-commands that ask first in the window (close, restart) still ask first.
+in the target's transcript. An agent cannot answer its own question.
+
+**Orchestrating.** One ordinary agent can drive the others with these
+commands; there is no special orchestrator. `agent status` gives one agent's
+state in one call: kind, profile, workspace, status and since when (as DevHub
+saw it), the turn, last activity, open questions and permission prompts
+(these as "answer in DevHub" only), entries the caller has not read and the
+cursor, context use, the prompt cache, and why it exited or broke;
+`agents --json` carries the same as each row's `state`. `agent wait --any`
+returns as soon as one of the agents (by default every GUI agent but the
+caller, or those of `--workspace`) has something the caller has not read: its
+turn over with output after the caller's last `agent read`, or a request not
+yet shown by `read` or `requests`, or a new failure — with which, why, the
+cursor, and the `--since` to read from. The app keeps, per caller (an agent,
+or the terminal it runs in), what `agent read` last showed it; that reading is
+the one acknowledgement, so whatever happens between `wait`, `read` and
+`send` is reported by the next wait rather than missed. `agent wait --all`
+waits until every one is in the state (terminal agents too). `agent stop` and
+`agent restart` are the row's Stop Agent (Retry Stop after a failed one) and
+the menu's Restart Session: the window's confirmation is not shown — a busy
+agent's turn stops, and an open terminal goes to the editor, the sheet's
+first choice — but what the window refuses is refused, and an agent cannot
+stop or restart itself. `sessions` lists what the agent picker offers to
+resume (id, profile, when, title or agent name, branch or worktree), and
+`agent resume` goes on with one the picker's way: here, or in its own
+worktree, opened or checked out again.
 
 **The `/devhub` skill.** Every agent DevHub starts on this Mac gets `/devhub`,
 a skill that teaches it this command: open a workspace and an agent, hand an
@@ -321,22 +442,14 @@ terminal_idle_seconds = 5   # a Workspace row wears the Agents' working mark whi
                             # nothing for this long while you are elsewhere — until
                             # you look at that pane. 0: only exiting counts. No ✓.
                             # Settings > General. See src/main/terminal/paneActivity.ts.
-workbench_hibernate_minutes = 10  # close a Workspace's editor (renderer, extension
-                            # host, language servers) after this long off screen;
-                            # it reopens where it was when woken (Enter on its
-                            # "Sleeping" placeholder, Cmd+Q E, opening it), unsaved
-                            # editors included (hot exit); nothing wakes it on its
-                            # own. Agents and tmux stay. Not with a
-                            # busy terminal or a debug session; never SSH or dev
-                            # container editors. 0: off.
-workbench_awake_max = 2     # at most this many such editors open; past it, the
-                            # ones shown least recently close at once, on the
-                            # switch. Going to one (Cmd+Q N/P) never wakes it.
-                            # 0: no cap.
-default_view = "terminal"   # what a new Workspace's editor area shows: "terminal"
-                            # (its ws- tmux session) or "editor" (its VS Code
-                            # editor, started when asked for). Cmd+Q E switches one;
-                            # each Workspace remembers its own. SSH: always VS Code.
+workbench_discard_minutes = 60  # a Workspace's editor that is not on screen is
+                            # frozen at once (SIGSTOP) unless it is debugging,
+                            # running a task or a terminal command, or talking
+                            # over the network; this long frozen, it is closed
+                            # (renderer, extension host, language servers) and
+                            # reopens where it was, unsaved editors included (hot
+                            # exit), on Enter. Agents and tmux stay. Never SSH or
+                            # dev container editors. 0: never closed.
 
 [appearance]
 theme_dark = "Dark 2026"    # the VS Code colour theme DevHub wears in the dark
@@ -461,6 +574,11 @@ button = false                      # not drawn as a Smart Button (default true)
                                     # still in the Agent actions sheet
 confirm_before_send = true          # review the wording first (default false for
                                     # Smart Buttons, true for issue and your own)
+
+[agent_actions.issue.issue_assignment]  # the Issue flow's action
+start = "draft"                     # "draft" (default): into the new agent's input
+                                    # box, unsent; "send": its first message
+                                    # (reviewed first if confirm_before_send)
 
 [agent_actions.unresolved_review_comments.answer_reviewers]
 display_name = "Answer the reviewers"

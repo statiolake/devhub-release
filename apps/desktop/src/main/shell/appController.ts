@@ -92,7 +92,9 @@ import {
 	type ResumeElsewhereWire,
 	type ModalRequest,
 	type RepositoryStatusWire,
+	EMPTY_BOARD,
 	type ContextMenuRequestWire,
+	type TooltipRequestWire,
 	type WorkspacePickerEvent,
 } from "../../ipc/contract.js";
 import {
@@ -169,6 +171,7 @@ import {
 	workspaceId as parseWorkspaceId,
 	workspaceLocation,
 	sessionId,
+	type Agent,
 	type AgentId,
 	type AgentProfileKind,
 	type AgentReconciliation,
@@ -177,6 +180,7 @@ import {
 	type ContainerTarget,
 	type EditorAttachment,
 	type UnsavedEditorsInspection,
+	type CloseInspectionInputs,
 	type Workspace,
 	type WorkspaceId,
 	type WorkspaceLocation,
@@ -196,6 +200,7 @@ import {
 	type IntentOutcome,
 	type OperationToken,
 	type ProviderEvent,
+	type IntentFocus,
 	type UserIntent,
 	type WorktreeDisposition,
 } from "../../model/intents.js";
@@ -213,26 +218,12 @@ import {
 	type AgentSnapshot,
 	type NavigationSelection,
 } from "../../model/appModel.js";
+import { activeProfile } from "../../model/profile.js";
 import {
-	activeProfile,
-	DEFAULT_PROFILE,
-	profileLocations,
-} from "../../model/profile.js";
-import { seedProfileSettings } from "../profileSeed.js";
-import {
-	ConfigStore,
-	DEFAULT_TERMINAL_IDLE_SECONDS,
-	DEFAULT_WORKBENCH_AWAKE_MAX,
-	DEFAULT_WORKBENCH_HIBERNATE_MINUTES,
-	defaultConfigPaths,
-	defaultViewOf,
+	colorThemeNamesOf,
 	profilePresentation,
-	withProfileRuntimes,
-	type AgentsConfig,
 	type Config,
-	type ConfiguredAgentProfile,
 } from "../../model/config.js";
-import { DEFAULT_NOTICE_SECONDS } from "../../model/noticeCenter.js";
 import {
 	applySnapshot,
 	hydrateModel,
@@ -260,7 +251,6 @@ import {
 	fileNotFound,
 	withDetail,
 	withSummary,
-	unavailableAgentProfiles,
 	failureText,
 } from "../../model/wire.js";
 import {
@@ -300,13 +290,20 @@ import { appearanceMode } from "./appearanceMode.js";
 import { mainLogPath } from "../diagnostics/mainLog.js";
 import { editorElement, shellTitleFor } from "./shellTitle.js";
 import {
-	HIBERNATE_CHECK_MS,
 	WorkbenchLifecycle,
 	type EditorPlaceholder,
 	type LifecycleEffect,
 	type WakeReason,
-	workbenchStateOf,
 } from "./workbenchLifecycle.js";
+import {
+	SocketTrafficSampler,
+	WorkbenchFreezer,
+	WorkbenchSensors,
+	systemProcessDeps,
+	windowUtilitiesOf,
+	type WorkbenchPids,
+} from "./workbenchProcesses.js";
+import { UtilityProcess } from "code-oss-dev/out/vs/platform/utilityProcess/electron-main/utilityProcess.js";
 import type { ShellPalette } from "../../ipc/palette.js";
 import type { WorkbenchView } from "./workbenchView.js";
 import { agents, inspectWorkspaceResources, terminals } from "./adapters.js";
@@ -317,8 +314,8 @@ import {
 } from "./editorInspection.js";
 import {
 	discardUnsavedEditors,
-	readKeepAwake,
 	readUnsavedEditors,
+	readWorkbenchActivity,
 	type WorkbenchContents,
 } from "./workbenchUnsaved.js";
 import { wireTerminals, type TerminalWiring } from "./terminalWiring.js";
@@ -347,6 +344,12 @@ import {
 import { cliWithWindowTerminal } from "../services/windowTerminal.js";
 import { OperationDeadline } from "../terminal/command.js";
 import { wireAgents, type AgentWiring } from "./agentWiring.js";
+import { EscalationStore } from "../orchestrator/escalationStore.js";
+import {
+	OrchestratorService,
+	type LiveAgent,
+} from "../orchestrator/orchestratorService.js";
+import { statSync } from "node:fs";
 import { registerConversationIpc } from "./conversationIpc.js";
 import {
 	MICROPHONE_SETTINGS_URL,
@@ -506,18 +509,18 @@ import {
 	gitHubItemUrl,
 	issueNumberFromBranch,
 	parseGitHubItemUrl,
-	wipBranchForIssue,
 } from "../../model/github.js";
 import { requestId } from "../../model/conversation.js";
 import type { GitHubItem } from "../../model/github.js";
+import { issuePromptDelivery, toDomainProfile } from "./issueAssignment.js";
 import {
 	renderAgentAction,
 	smartButtonValues,
+	type ActionStart,
 } from "../../model/agentActions.js";
 import type { ConfiguredAgentAction } from "../../model/config.js";
 import { AutomaticActions } from "../../model/automaticActions.js";
-import { DEFAULT_SCRATCH_DAILY } from "../../model/scratchDay.js";
-import { SettingsRefusal } from "./settingsRefusal.js";
+import type { RunningSettings } from "./runningSettings.js";
 import { type ScratchDay, ScratchFollower, scratchDay } from "./scratchDay.js";
 import { shellThemeIfInstalled } from "./shellTheme.js";
 import { themePublicationIfInstalled } from "./themePublication.js";
@@ -533,6 +536,7 @@ import {
 import { popupContextMenu } from "./contextMenu.js";
 import { installMenu, refreshMenu } from "./menu.js";
 import {
+	devhubSkillAnswer,
 	devhubSkillPaths,
 	devhubSkillText,
 	writeDevhubSkill,
@@ -543,12 +547,21 @@ import { launchCommandFor } from "../cli/launch.js";
 import type { TellCommand } from "../cli/tell/command.js";
 import {
 	tellCaller,
+	tellReview,
+	TellMemory,
 	TellService,
 	type IssueAssignRequest,
 	type TellAnswer,
+	type TellCloseAnswers,
+	type TellClosed,
 	type TellPorts,
 	type TellWorkspace,
 } from "../cli/tell/service.js";
+import {
+	restartAsTheMenuDoes,
+	stopAsTheRowDoes,
+	closeAsTheWindowDoes,
+} from "../cli/tell/windowActs.js";
 import {
 	installKeyboard,
 	setArmingObserver,
@@ -575,18 +588,10 @@ import {
 import type { Landing } from "./chords.js";
 import { ManagedNeovims, socketDirectoryFor } from "../editor/managedNeovim.js";
 import { resolveExecutable } from "./runtimes.js";
-import {
-	hasTerminalView,
-	opensInNeovim,
-	type EditorView,
-} from "../../model/editorView.js";
-import { EditorTerminalExits } from "./editorTerminalExits.js";
 import { listenForCloseRequests } from "./workbenchCloseRequests.js";
-import { WORKSPACE_TERMINAL_SURFACE_PREFIX } from "../../ipc/terminal.js";
 import { describeChordKey } from "../../model/chordKeys.js";
 import {
 	COMMANDS,
-	defaultKeybindings,
 	isCommandId,
 	keysForCommand,
 	resolveBindings,
@@ -836,6 +841,11 @@ interface PendingRequest {
 	readonly timer: ReturnType<typeof setTimeout>;
 }
 
+/** How DevHub reads and signals its workbenches' processes. */
+const WORKBENCH_PROCESS_DEPS = systemProcessDeps(() =>
+	electron.app.getAppMetrics().map((metric) => metric.pid),
+);
+
 export class AppController {
 	private readonly coordinator: AppCoordinator;
 	private cursor = 0;
@@ -884,8 +894,36 @@ export class AppController {
 	/** A plan is being carried out; one asked for meanwhile runs right after. */
 	private reconciling = false;
 	private reconcileAgain = false;
-	/** The launch's one ask, for the editor the restored window shows. */
-	private launchWakeAsked = false;
+	/** Every workbench's processes, frozen and thawed. See `workbenchProcesses.ts`. */
+	private readonly freezer = new WorkbenchFreezer(WORKBENCH_PROCESS_DEPS);
+	/** The polls the planner needs from outside VS Code: connections, traffic. */
+	private readonly workbenchSensors = new WorkbenchSensors(
+		this.freezer,
+		new SocketTrafficSampler(WORKBENCH_PROCESS_DEPS),
+		{
+			running: () =>
+				this.workbenches.foldersIn("running").flatMap((folder) => {
+					const workspace = this.workspaceForEditorKey(folder);
+					const view = this.liveWorkbench(folder);
+					return workspace?.location.kind === "local" &&
+						workspace.editor.kind === "host" &&
+						view !== undefined
+						? [{ folder, pids: this.workbenchPids(view) }]
+						: [];
+				}),
+			connectionArrived: (folder) => {
+				this.workbenches.connectionArrived(folder, Date.now());
+				this.reconcileWorkbenches();
+			},
+			traffic: (folders, at) => {
+				for (const folder of folders) this.workbenches.traffic(folder, at);
+				this.reconcileWorkbenches();
+			},
+			log: (line) => {
+				console.warn(line);
+			},
+		},
+	);
 
 	/**
 	 * The one place anything waits for VS Code's main process to be usable.
@@ -897,7 +935,14 @@ export class AppController {
 	private readonly mainServices = new MainServicesGate();
 	/** Handed over by `setServices`; released to the gate by `markReady`. */
 	private handedOverServices: MainServices | undefined;
-	private config: Config | undefined;
+	/**
+	 * The settings DevHub is running on, now: always a `Config`, the defaults
+	 * or the last accepted settings while the file cannot be used. Asked of
+	 * the one object that owns them (`runningSettings.ts`), never kept here.
+	 */
+	private get config(): Config {
+		return this.settings.config;
+	}
 	/**
 	 * The lookup a question on screen is waiting for, if there is one.
 	 *
@@ -915,49 +960,6 @@ export class AppController {
 	/** Page requests still waiting on a deferred chain, by operation identity. */
 	private readonly pendingRequests = new Map<OperationId, PendingRequest>();
 	private terminalsWiring: TerminalWiring | undefined;
-	/**
-	 * The terminal view: what the editor area's shell exiting does — the
-	 * Workspace's close button, else its terminal started over
-	 * (`editorTerminalExits.ts`).
-	 */
-	private readonly editorTerminalExits = new EditorTerminalExits({
-		standing: (id) => {
-			const workspace = this.workspaceByRawId(id);
-			if (workspace === undefined) return "gone";
-			return this.coordinator.closeUnderway(workspace.id) ? "closing" : "open";
-		},
-		closable: (id) => {
-			const workspace = this.workspaceByRawId(id);
-			return (
-				workspace !== undefined &&
-				workspace.id !== this.coordinator.model.scratchWorkspaceId
-			);
-		},
-		asking: () =>
-			shellWindow()
-				.picker.openModals()
-				.some(
-					(modal) =>
-						modal.request.kind === "close-confirmation" ||
-						modal.request.kind === "worktree-close",
-				),
-		sessionAlive: async (id) => {
-			const workspace = this.workspaceByRawId(id);
-			const wiring = this.terminalsWiring;
-			if (workspace === undefined || wiring === undefined) return false;
-			return wiring.service.surfaces.sessionExists(
-				workspaceTarget(
-					runtimeIdFor(workspace.location),
-					workspace.id,
-					workspace.root,
-				),
-			);
-		},
-		close: (id) => this.closeWorkspaceOrWorktree(id),
-		restart: (id) => shellWindow().restartEditorTerminal(id),
-		log: (line) => console.warn(line),
-	});
-
 	/** The Workspace `id` names, if it is a Workspace id and one is open. */
 	private workspaceByRawId(id: string): Workspace | undefined {
 		try {
@@ -1002,7 +1004,6 @@ export class AppController {
 		workspaceOf: (sender) => this.sendTargetWorkspace(sender),
 		profiles: () => {
 			const config = this.config;
-			if (!config) return [];
 			return config.agentProfiles.map((profile) => ({
 				id: profile.id,
 				displayName: profile.display_name,
@@ -1043,10 +1044,10 @@ export class AppController {
 			return created;
 		},
 		agent: (agentId) => this.sendTargetAgent(agentId),
-		insertDraft: (agentId, text) => {
+		insertDraft: (agentId, text, focus) => {
 			if (this.conversationIpc === undefined)
 				throw new SendRefused("DevHub's Agents are not running yet.");
-			this.conversationIpc.insert(agentId, text);
+			this.conversationIpc.insert(agentId, text, { focus });
 		},
 		paste: async (agentId, text) => {
 			if (this.agentWiring === undefined)
@@ -1118,8 +1119,8 @@ export class AppController {
 	/** Notifies when an Agent finishes or needs the person. See `agentNotifications.ts`. */
 	private readonly agentNotifier = new AgentNotifier({
 		settings: () => ({
-			enabled: this.config?.general.notify_on_idle ?? true,
-			sound: this.config?.general.notify_sound ?? true,
+			enabled: this.config.general.notify_on_idle,
+			sound: this.config.general.notify_sound,
 		}),
 		windowFocused: () => this.shellFocused,
 		snapshot: () => this.snapshot(),
@@ -1196,12 +1197,15 @@ export class AppController {
 	private stopWatchingConfig: (() => void) | undefined;
 
 	constructor(
-		readonly configStore: ConfigStore,
+		/**
+		 * The settings DevHub is running on, and the only reader of the file.
+		 * See `runningSettings.ts`.
+		 */
+		private readonly settings: RunningSettings,
 		private readonly stateStore: JsonStateStore,
 		private readonly cliArgs: NativeParsedArgs,
 		model: AppModel,
 		state: PersistedAppState,
-		config: Config | undefined,
 		/**
 		 * How the *previous* run ended, captured before this one marked itself
 		 * started — after that the flag describes this run, not the last one.
@@ -1209,24 +1213,15 @@ export class AppController {
 		private readonly previousExitValue: "clean" | "unclean" | "unknown",
 		/** Whether this run started from a state file that did not exist. */
 		private readonly freshState: boolean,
-		/** Why this run is on the defaults, when it is. See `settingsRefusal.ts`. */
-		private readonly settingsRefusal: SettingsRefusal,
 	) {
 		this.state = state;
-		this.config = config;
-		this.scratch = new ScratchFollower(scratchDaily(config), {
+		// The appearance and the colour theme this run starts on were applied
+		// from these same settings before the window was made
+		// (`bootstrapShell`); `settingsAccepted` applies every change after.
+		this.scratch = new ScratchFollower(this.config.scratch.daily, {
 			home: homedir(),
 			adopt: (day) => this.adoptScratchDay(day),
 		});
-		if (config) {
-			// The same call `adoptConfig` makes, for the config this run started
-			// with. Without it DevHub would run in `auto` until the first save.
-			appearanceMode().apply(config.appearance.mode);
-			// The theme names were read from the file's text before the window
-			// was made (`colorThemesIn`); this is the same answer, from the
-			// config, and changes nothing unless the two disagree.
-			shellThemeIfInstalled()?.configure(colorThemeNamesOf(config));
-		}
 		// Where a Workspace's close lands is the row after it as the Sidebar
 		// draws it, and the Sidebar's order is read with the repository status
 		// only main has — so the model is handed the same order the projection
@@ -1365,9 +1360,6 @@ export class AppController {
 	 */
 	async startRuntimes(userDataPath: string): Promise<void> {
 		this.userDataPath = userDataPath;
-		setInterval(() => {
-			this.reconcileWorkbenches({ tick: true });
-		}, HIBERNATE_CHECK_MS);
 		const config = this.config;
 		// On a state file that has never existed, the configured socket *is* the
 		// effective one: there are no sessions to migrate, so adopting it is the
@@ -1381,11 +1373,10 @@ export class AppController {
 		// adopted whether or not this is a first run.
 		const profile = activeProfile();
 		const configuredSocket = profile.isDefault
-			? config?.runtimes.tmux_socket_name
+			? config.runtimes.tmux_socket_name
 			: profile.tmuxSocketName;
 		if (
 			(this.freshState || !profile.isDefault) &&
-			configuredSocket !== undefined &&
 			this.state.tmux.transition.kind === "stable" &&
 			this.state.tmux.effective_socket_name !== configuredSocket
 		) {
@@ -1399,7 +1390,7 @@ export class AppController {
 		// either. One environment, one resolution: what
 		// DevHub can find and what a shell inside it can find cannot disagree.
 		this.loginEnvironment = await resolveLoginEnvironment({
-			enabled: config?.general.import_login_environment ?? true,
+			enabled: config.general.import_login_environment,
 		});
 		// It lands in DevHub's own process, which is what makes "one
 		// environment" true of VS Code's side as well: the workbench windows,
@@ -1415,7 +1406,7 @@ export class AppController {
 		// built (`terminalRuntimes.ts`) — and the Settings window asks its own
 		// for this Mac, which is what that window is about.
 		this.terminalsWiring = wireTerminals({
-			config,
+			settings: this.settings,
 			effectiveSocketName: this.state.tmux.effective_socket_name,
 			// One tmux config, in DevHub's own config directory, beside
 			// `settings.toml` and profile-aware with it. Not `~/.tmux.conf`:
@@ -1427,21 +1418,6 @@ export class AppController {
 			// apart. See `remoteCliBinDirectory`.
 			controlSocketPath: controlSocketPath(userDataPath),
 			model: () => this.coordinator.model,
-			// The editor area's terminal view: its session ending under the
-			// person is the Workspace's close button (`editorTerminalExits.ts`)
-			// — while that view is what the editor area shows. Behind the
-			// Workspace's VS Code editor, nobody watched it end, so it is only
-			// started over, ready for the next `Cmd+Q E`.
-			onSurfaceEnded: (surfaceKey) => {
-				if (!surfaceKey.startsWith(WORKSPACE_TERMINAL_SURFACE_PREFIX)) return;
-				const id = surfaceKey.slice(WORKSPACE_TERMINAL_SURFACE_PREFIX.length);
-				const workspace = this.workspaceByRawId(id);
-				if (workspace !== undefined && workspace.editorView !== "terminal") {
-					shellWindow().restartEditorTerminal(id);
-					return;
-				}
-				void this.editorTerminalExits.ended(id);
-			},
 		});
 		const terminalRuntimes = this.terminalsWiring.runtimes;
 		this.managedNeovims = this.createManagedNeovims(userDataPath);
@@ -1456,6 +1432,7 @@ export class AppController {
 			managedNeovims.publishTheme(theme),
 		);
 		const skill = this.writeAgentSkill(userDataPath);
+		this.startOrchestratorService(userDataPath);
 		this.agentWiring = wireAgents({
 			// This Mac's skill is written at startup; another machine's is
 			// written there with its `devhub` command, when its terminal
@@ -1476,24 +1453,10 @@ export class AppController {
 				this.publishError(withDetail(errorWireAt("agent_exited"), message)),
 			clientVersion: electron.app.getVersion(),
 			profileTag: remoteProfileTag(controlSocketPath(userDataPath)),
-			resumeAfterLimit: () => {
-				const { agents } = this.requireConfig();
-				return {
-					enabled: agents.resume_after_limit,
-					message: agents.resume_after_limit_message,
-				};
-			},
+			settings: this.settings,
 			limitResumes: this.limitResumes,
 			listingContext: (runtime, root, kind) =>
 				this.listingContext(runtime, root, kind),
-			cacheKeeping: () => {
-				const { agents } = this.requireConfig();
-				return {
-					enabled: agents.auto_compact_before_cache_expiry,
-					leadSeconds: agents.auto_compact_lead_seconds,
-					minTokens: agents.auto_compact_min_tokens,
-				};
-			},
 		});
 		const agentWiring = this.agentWiring;
 		// Dictation into the GUI Agent composer: the bundled recogniser, if
@@ -1768,7 +1731,7 @@ export class AppController {
 	/**
 	 * Keeps Scratch on today's folder under the `[scratch] daily` this run is
 	 * on: at each local midnight, on a wake, and when settings with a
-	 * different `daily` are accepted (`adoptConfig`). Only the identity moves:
+	 * different `daily` are accepted (`settingsAccepted`). Only the identity moves:
 	 * yesterday's folder stays open as an ordinary row with its Agents and its
 	 * workbench exactly as they were. The launch itself was reconciled before
 	 * the model existed (`createAppController`).
@@ -1931,8 +1894,9 @@ export class AppController {
 		const chordHost: ChordHost = {
 			snapshot: () => this.chordSnapshot(),
 			selectContext: (context, presentation, focus) => {
-				// Going somewhere is not waking it: an asleep editor shows its
-				// placeholder until somebody asks (`workbenchLifecycle.ts`).
+				// Going somewhere shows it: a frozen workbench is thawed, one not
+				// started yet starts, a discarded one shows its placeholder until
+				// somebody asks (`workbenchPlan.ts`).
 				this.arrive(
 					intentFromWire({
 						type: "select_context",
@@ -1959,32 +1923,6 @@ export class AppController {
 			},
 			terminalNeedsAgentView: () => {
 				this.publishError(errorWireAt("terminal_needs_agent_view"));
-			},
-			editorHasNoTerminal: () => {
-				this.publishError(errorWireAt("editor_has_no_terminal"));
-			},
-			showEditorView: (workspaceId, view, presentation) => {
-				const id = workspaceId as WorkspaceId;
-				// The view first, then the move: the arrangement the move
-				// publishes is the one with the view shown, so the keyboard lands
-				// in it (the terminal's xterm, or the workbench — which takes it
-				// once it has started, `ShellWindow.setLayoutState`).
-				this.dispatchOwn({ type: "set_editor_view", workspaceId: id, view });
-				this.arrive(
-					intentFromWire({
-						type: "select_context",
-						context: { kind: "workspace", workspaceId },
-						...(presentation === "beside" ? { split: true } : {}),
-					}),
-					view === "editor" ? "editor" : undefined,
-				);
-				// `Cmd+Q E` is asking for the editor: asleep or never started,
-				// it opens now. And it is somewhere the person went on purpose.
-				const folder = this.coordinator.model.workspace(id)?.key;
-				if (view === "editor" && folder !== undefined) {
-					this.askForWorkbench(folder, "shown");
-				}
-				this.noteInteraction();
 			},
 			closeTerminal: (terminalId) => {
 				void this.closePaneTerminal(terminalId).catch(report);
@@ -2045,11 +1983,6 @@ export class AppController {
 				// the one thing that would make it a modal in name only.
 				if (shellWindow().picker.openModals().length > 0) return false;
 				const config = this.config;
-				// The base is the setting's, and a settings file that would not
-				// parse has no base to step from. There is nothing to zoom
-				// relative to, and inventing one would silently zoom from a
-				// size nobody chose.
-				if (!config) return false;
 				this.dispatchOwn({
 					type: "terminal_zoom",
 					direction,
@@ -2217,7 +2150,7 @@ export class AppController {
 	 * it.
 	 */
 	private applyChordLayout(): void {
-		const spec = this.config?.keybindings ?? defaultKeybindings();
+		const spec = this.config.keybindings;
 		const resolved = resolveBindings(spec);
 		setChordLayout({ prefix: resolved.prefix, table: resolved.bindings });
 	}
@@ -2231,7 +2164,7 @@ export class AppController {
 	 * to add it.
 	 */
 	private chordHelpRows(): readonly ChordHelpRowWire[] {
-		const spec = this.config?.keybindings ?? defaultKeybindings();
+		const spec = this.config.keybindings;
 		const { prefix, bindings } = resolveBindings(spec);
 		const armed = describeChordKey(prefix);
 		return COMMANDS.map((command) => ({
@@ -2599,7 +2532,7 @@ export class AppController {
 	private async openCommandPalette(host: ChordHost): Promise<void> {
 		const snapshot = this.chordSnapshot();
 		if (!snapshot) return;
-		const spec = this.config?.keybindings ?? defaultKeybindings();
+		const spec = this.config.keybindings;
 		const { prefix, bindings } = resolveBindings(spec);
 		const rows = commandPaletteRows({
 			prefix,
@@ -3350,6 +3283,7 @@ export class AppController {
 	 */
 	private async resumeSessionElsewhere(
 		request: ResumeElsewhereWire,
+		focus?: IntentFocus,
 	): Promise<AppOutcomeWire> {
 		if (!/^[A-Za-z0-9][A-Za-z0-9._-]{0,127}$/u.test(request.session)) {
 			throw workspaceFailure(`${request.session} is not a session id.`);
@@ -3373,18 +3307,25 @@ export class AppController {
 			);
 		}
 		const opening = requestedLocation(target);
-		await this.openFolder(opening, undefined, "below-selection", "for-agent");
+		let workspaceId: WorkspaceId;
+		if (focus === "none") {
+			workspaceId = await this.openFolderUnfocused(opening, "below-selection");
+		} else {
+			await this.openFolder(opening, undefined, "below-selection", "for-agent");
+			workspaceId = this.openedWorkspaceId(opening);
+		}
 		const settled = await this.dispatchAwaiting({
 			type: "create_agent",
-			workspaceId: this.openedWorkspaceId(opening),
+			workspaceId,
 			profileId: agentProfileId(request.profileId),
 			presentation: request.split === true ? "beside" : "full",
 			...(request.presentation === undefined
 				? {}
 				: { agentPresentation: agentPresentation(request.presentation) }),
 			resume: sessionId(request.session),
+			...(focus === undefined ? {} : { focus }),
 		});
-		await this.syncEditorView();
+		if (focus !== "none") await this.syncEditorView();
 		return outcomeWire(
 			settled,
 			this.coordinator.readiness,
@@ -3931,7 +3872,7 @@ export class AppController {
 		const resumable = resumableSession(agent);
 		if (resumable.kind === "none") throw new ReopenRefused(resumable.why);
 		if (
-			!(this.config?.agentProfiles ?? []).some(
+			!this.config.agentProfiles.some(
 				(profile) => profile.id === agent.profile_id,
 			)
 		) {
@@ -4094,8 +4035,7 @@ export class AppController {
 		const verdicts = tracker.observe(
 			reading.panes,
 			Date.now(),
-			this.config?.general.terminal_idle_seconds ??
-				DEFAULT_TERMINAL_IDLE_SECONDS,
+			this.config.general.terminal_idle_seconds,
 			runtime.configuredShell,
 		);
 		// Read the model after the round, as the Agent round does: a Workspace
@@ -4188,8 +4128,12 @@ export class AppController {
 	 * than killing the work. Agents get a bounded chance to shut down.
 	 */
 	async shutdown(): Promise<void> {
+		// Every frozen workbench runs again, so that VS Code's quit can unload
+		// it and its processes can end: a stopped process ends on nothing but
+		// SIGKILL.
+		this.freezer.thawAll();
+		this.workbenchSensors.dispose();
 		// From here a terminal ending is DevHub going, not a person's exit.
-		this.editorTerminalExits.dispose();
 		this.stopWatchingConfig?.();
 		this.stopHearingReconnections?.();
 		// The flag is written first, and on purpose: it records that the person
@@ -4224,12 +4168,12 @@ export class AppController {
 	 */
 	taskManagerSnapshot(): Promise<TaskSnapshotWire> {
 		const shell = shellWindow();
-		const now = Date.now();
 		const { scratch, rows } = sidebarWorkspaces(this.snapshot());
 		return takeTaskReading({
 			workspaces: () =>
 				[scratch, ...rows].map((workspace) => {
-					const state = workbenchStateOf(this.workbenches.phase(workspace.key));
+					const phase = this.workbenches.phase(workspace.key);
+					const state = this.workbenches.state(workspace.key);
 					const view = shell.viewForEditorKey(workspace.key);
 					return {
 						id: workspace.id,
@@ -4247,7 +4191,7 @@ export class AppController {
 										),
 									}),
 						})),
-						...(state === undefined
+						...(phase.kind === "absent" && view === undefined
 							? {}
 							: {
 									workbench: {
@@ -4255,10 +4199,10 @@ export class AppController {
 										// What the lifecycle would refuse anyway, not offered:
 										// a far one, or the one on screen.
 										sleepable:
-											state === "awake" &&
+											phase.kind === "running" &&
 											workspace.location.kind === "local" &&
 											workspace.editor.kind === "host" &&
-											shell.editorAwayMs(workspace.key, now) !== undefined,
+											this.selectedEditorKey() !== workspace.key,
 										renderers:
 											view && isLiveWorkbench(view)
 												? [view.webContents.getOSProcessId()]
@@ -4293,16 +4237,17 @@ export class AppController {
 	}
 
 	/**
-	 * The Task Manager's Sleep: the next plan is asked to hibernate this
-	 * Workspace's workbench, the way the minute check and the cap do, and
-	 * refuses it for the same reasons (`WorkbenchLifecycle.plan`'s `sleep`).
+	 * The Task Manager's Sleep: the next plan is asked to freeze this
+	 * Workspace's workbench now, past what would otherwise keep it up (a
+	 * task, traffic) but never the one on screen, one still starting, or a
+	 * remote one (`AWAKE_RULES`' hard reasons).
 	 */
 	sleepWorkbenchFromTaskManager(workspaceId: string): void {
 		const folder = this.coordinator.model.workspace(
 			workspaceId as WorkspaceId,
 		)?.key;
 		if (folder === undefined) return;
-		this.workbenchSleep = folder;
+		this.workbenchFreeze = folder;
 		this.reconcileWorkbenches();
 	}
 
@@ -4423,7 +4368,7 @@ export class AppController {
 	 * whichever page forgot to add them.
 	 */
 	appearance(): AppAppearance {
-		const config = this.requireConfig();
+		const config = this.config;
 		this.appearanceSequence += 1;
 		return appearanceWire(
 			{
@@ -4445,29 +4390,12 @@ export class AppController {
 	agentProfiles(): AgentProfiles {
 		this.profileSequence += 1;
 		const config = this.config;
-		if (!config) {
-			// A config that would not parse is not an empty profile list, and the
-			// picker has to be able to tell those apart.
-			return unavailableAgentProfiles(
-				this.profileSequence,
-				"configuration_invalid",
-			);
-		}
 		return agentProfilesWire(
 			config.agentProfiles.map((profile) =>
 				toDomainProfile(profile, config.agents),
 			),
 			this.profileSequence,
 		);
-	}
-
-	/**
-	 * The config is the only source for appearance and profiles, so a file that
-	 * would not parse is reported rather than answered with silent defaults.
-	 */
-	private requireConfig(): Config {
-		if (!this.config) throw new NamedFailure(this.settingsRefusal.required());
-		return this.config;
 	}
 
 	/** Push one projection to every page that draws from the model. */
@@ -4517,8 +4445,7 @@ export class AppController {
 	/** `general.notice_seconds`, to the page that draws the notices. */
 	private publishNoticeSettings(): void {
 		this.sendToDisplay(CHANNELS.noticeSettings, {
-			hideAfterSeconds:
-				this.config?.general.notice_seconds ?? DEFAULT_NOTICE_SECONDS,
+			hideAfterSeconds: this.config.general.notice_seconds,
 		} satisfies NoticeSettingsWire);
 	}
 
@@ -4539,6 +4466,7 @@ export class AppController {
 	 */
 	private projectionChanged(): void {
 		refreshMenu();
+		this.syncOrchestrator();
 		// An Agent nobody has read yet is the window asking to be looked at,
 		// and it is a fact about the projection like the menu and the title —
 		// so it is answered here, where everything that follows the projection
@@ -4626,7 +4554,7 @@ export class AppController {
 		const shell = shellWindowIfCreated();
 		if (!shell || shell.window.isDestroyed()) return;
 		const snapshot = this.snapshot();
-		const appearance = this.config?.appearance;
+		const appearance = this.config.appearance;
 		const layout = snapshot.layout;
 		// The projection names a workbench by its *surface key*, which is the
 		// model's name for it; the window's children are folders, which is the
@@ -4637,19 +4565,11 @@ export class AppController {
 			layout.kind === "workbench" || layout.kind === "split"
 				? this.editorKeyForSurfaceKey(layout.editorKey)
 				: undefined;
-		// What the editor area shows: the Workspace's terminal, or its VS
-		// Code editor (`model/editorView.ts`).
-		const showsTerminal =
-			editorKey !== undefined &&
-			this.workspaceForEditorKey(editorKey)?.editorView === "terminal";
 		// Its phase, as the page draws it: anything standing in for the
 		// workbench means the workbench itself is not what is in the area.
-		// Not for the terminal, which is there whatever the workbench is doing.
 		const restarting =
 			editorKey !== undefined &&
-			!showsTerminal &&
 			this.workbenches.placeholder(editorKey) !== undefined;
-		const view = showsTerminal ? { view: "terminal" as const } : {};
 		// Nothing is drawn in the content area until the model is ready, and a
 		// workbench being rebuilt is a state of the area rather than a reason
 		// to leave it — in both cases the page has the rectangle and no
@@ -4658,7 +4578,7 @@ export class AppController {
 		const surface: SurfaceArrangement =
 			snapshot.readiness !== "ready"
 				? { kind: "none" }
-				: layout.kind === "agent"
+				: layout.kind === "agent" || layout.kind === "orchestrator"
 					? { kind: "agent" }
 					: editorKey === undefined
 						? { kind: "none" }
@@ -4668,9 +4588,8 @@ export class AppController {
 									editorKey,
 									ratio: snapshot.splitRatio,
 									...hidden,
-									...view,
 								}
-							: { kind: "editor", editorKey, ...hidden, ...view };
+							: { kind: "editor", editorKey, ...hidden };
 		// Both panes of a split are drawn; which of them holds the keyboard is
 		// which half is selected. An Agent selected `beside` is the Agent half
 		// in front, and the workspace selected `beside` is the editor half.
@@ -4698,12 +4617,6 @@ export class AppController {
 		shell.syncTerminalViews(
 			model.agentTerminals().map((one) => one.terminalId),
 		);
-		// The editor area's terminal view: a view for every Workspace whose
-		// terminal has been shown so far, on its own tmux session, in the
-		// place its workbench goes.
-		shell.syncEditorTerminalViews(
-			this.editorTerminalViews(showsTerminal ? editorKey : undefined),
-		);
 		const paneFocus = model.paneFocus;
 		const keyboard: KeyboardHalf = this.keyboardInSidebar
 			? "sidebar"
@@ -4719,11 +4632,9 @@ export class AppController {
 			// can have moved since; the setting wins, because it is what the
 			// page is drawing. Anything the config does not recognise is the
 			// chrome the window has, which is the one on screen.
-			titleBar: appearance?.titleBar === "hidden" ? "hidden" : "shown",
+			titleBar: appearance.titleBar === "hidden" ? "hidden" : "shown",
 			density:
-				appearance?.sidebarDensity === "comfortable"
-					? "comfortable"
-					: "compact",
+				appearance.sidebarDensity === "comfortable" ? "comfortable" : "compact",
 			sidebar: {
 				width: this.sidebarWidthPreview ?? snapshot.sidebar.width,
 				collapsed: snapshot.sidebar.collapsed,
@@ -4741,31 +4652,15 @@ export class AppController {
 		// given the number rather than asked for it, so there is no
 		// arrangement in which the two can disagree about where the seam is.
 		this.send(CHANNELS.workbenchAreaChanged, shell.workbenchArea());
-	}
-
-	/**
-	 * The terminal view: the Workspaces whose editor-area terminal has been on
-	 * screen, by editor key. Each keeps its view — attached, hidden — once it
-	 * has been shown, the way an Agent terminal's does; one whose Workspace
-	 * has gone, or cannot have one, is dropped. See `docs/terminal-mode.md`.
-	 */
-	private readonly editorTerminalsShown = new Set<string>();
-
-	private editorTerminalViews(
-		onScreen: string | undefined,
-	): readonly { readonly editorKey: string; readonly workspaceId: string }[] {
-		if (onScreen !== undefined) this.editorTerminalsShown.add(onScreen);
-		const entries: { editorKey: string; workspaceId: string }[] = [];
-		for (const workspace of this.coordinator.model.workspaces) {
-			if (!this.editorTerminalsShown.has(workspace.key)) continue;
-			if (!hasTerminalView(workspace)) continue;
-			entries.push({ editorKey: workspace.key, workspaceId: workspace.id });
-		}
-		const kept = new Set(entries.map((entry) => entry.editorKey));
-		for (const key of [...this.editorTerminalsShown]) {
-			if (!kept.has(key)) this.editorTerminalsShown.delete(key);
-		}
-		return entries;
+		// And the Sidebar is told its own, for one reason: a row has to be
+		// able to say where it is *in the window*, so that its tooltip is
+		// placed against the window rather than against the column it is in.
+		// Nothing about the Sidebar's own drawing depends on this — the
+		// column's width is the model's — which is why it is the rectangle and
+		// not just the origin: a row scrolled half out of the column has half
+		// an anchor, and a tooltip pointing at the invisible half points at
+		// nothing.
+		this.send(CHANNELS.sidebarAreaChanged, shell.sidebarArea());
 	}
 
 	/**
@@ -4799,7 +4694,6 @@ export class AppController {
 	 * colour theme's terminal colours did.
 	 */
 	publishAppearance(): void {
-		if (!this.config) return;
 		this.publishTerminalTheme();
 		this.send(CHANNELS.appearanceChanged, this.appearance());
 		// The title bar and the sidebar's density are two of the numbers the
@@ -4837,7 +4731,7 @@ export class AppController {
 		const publication = themePublicationIfInstalled();
 		const theme = shellThemeIfInstalled();
 		const config = this.config;
-		if (!publication || !theme || !config) return;
+		if (!publication || !theme) return;
 		const palettes = terminalThemeWire(
 			config.appearance.terminalTheme,
 			theme.terminalPalette(),
@@ -4854,17 +4748,17 @@ export class AppController {
 	/**
 	 * Tell every page DevHub draws chrome on what the Workbench now looks like.
 	 *
-	 * All six of them, and that is the point: a modal must never be a
+	 * All seven of them, and that is the point: a modal must never be a
 	 * different colour from the window it is standing on, and neither must a
-	 * notice. This used to go out on the *projection* audience,
+	 * notice or a tooltip. This used to go out on the *projection* audience,
 	 * which was every page that draws from the model — a set that happened to
 	 * coincide until `toasts` arrived with `onTheme` on its bridge and no
 	 * model behind it, and then silently did not.
 	 */
 	publishTheme(palette: ShellPalette): void {
 		// Every page DevHub draws chrome on, which is not the same set as
-		// every page that draws from the model — `toasts` has no model at all
-		// and is painted in the Workbench's colours like
+		// every page that draws from the model — `toasts` and `tooltip` have
+		// no model at all and are painted in the Workbench's colours like
 		// everything else. See `chromeAudience` in `publishAudience.ts`.
 		for (const contents of chromeAudience(shellWindow())) {
 			contents.send(CHANNELS.themeChanged, palette);
@@ -4885,7 +4779,6 @@ export class AppController {
 	 */
 	startUsageReaders(): void {
 		const config = this.config;
-		if (!config) return;
 		this.usageReaders = startUsageReaders({
 			profiles: config.agentProfiles,
 			runtime: localRuntime(),
@@ -4973,7 +4866,7 @@ export class AppController {
 	 * `commit_changes`.
 	 */
 	private agentActionsWire(): readonly AgentActionWire[] {
-		return (this.config?.agentActions ?? [])
+		return this.config.agentActions
 			.filter((action) => action.enabled)
 			.map((action) => ({
 				trigger: action.trigger,
@@ -5324,6 +5217,10 @@ export class AppController {
 				if (latest) {
 					this.send(CHANNELS.snapshotChanged, latest);
 					this.projectionChanged();
+					this.tellMemory.observe(
+						latest.workspaces.flatMap((workspace) => workspace.agents),
+						Date.now(),
+					);
 				}
 				for (const effect of effects) {
 					// Effects are performed with nobody waiting on them, so the
@@ -5601,7 +5498,7 @@ export class AppController {
 			.flatMap((workspace) => workspace.agents)
 			.find((candidate) => candidate.id === agentId);
 		if (!agent) throw workspaceFailure("That agent is not running.");
-		const action = this.config?.agentActions.find(
+		const action = this.config.agentActions.find(
 			(candidate) => candidate.id === actionId && candidate.enabled,
 		);
 		if (!action) {
@@ -5647,7 +5544,7 @@ export class AppController {
 	 * anything for it to be refused under.
 	 */
 	private runAutomaticActions(): void {
-		const actions = (this.config?.agentActions ?? [])
+		const actions = this.config.agentActions
 			.filter((action) => action.enabled)
 			.map((action) => ({ id: action.id, trigger: action.trigger }));
 		const firings = this.automaticActions.observe(
@@ -5693,16 +5590,19 @@ export class AppController {
 	 * instruction like "commit what is here" is right every time and can be
 	 * turned off; anything a person wants to glance at first stays on, which is
 	 * the default because a sheet nobody wanted costs a keystroke and a sentence
-	 * nobody read costs a turn of somebody's agent.
+	 * nobody read costs a turn of somebody's agent. The one caller that says
+	 * otherwise is `devhub --tell`: a command line is the decision, and a sheet
+	 * drawn over the person's window for it would be a question nobody there
+	 * asked (`review: false`).
 	 */
 	private sayToAgent(
 		agentId: ReturnType<typeof parseAgentId>,
 		kind: AgentProfileKind,
 		action: ConfiguredAgentAction,
 		values: Readonly<Record<string, string>>,
+		review: boolean = action.confirm_before_send,
 	): void {
 		const text = renderAgentAction(action, values, kind);
-		const review = action.confirm_before_send;
 		const injectionId = agents()?.queueInjection(agentId, text, review);
 		if (injectionId === undefined || !review) return;
 		// The sheet goes up *now*, over an Agent that is still starting behind
@@ -5741,6 +5641,7 @@ export class AppController {
 		before: ReadonlySet<string>,
 		item: GitHubItem,
 		actionId: string | undefined,
+		how: IssuePromptHow = {},
 	): void {
 		const started = this.coordinator.model.workspaces
 			.flatMap((workspace) => workspace.agents)
@@ -5750,19 +5651,46 @@ export class AppController {
 		// means they have none configured, which is a decision — the agent starts
 		// and DevHub says nothing — rather than a gap to fill with a default.
 		if (actionId === undefined) return;
-		const action = this.config?.agentActions.find(
+		const action = this.config.agentActions.find(
 			(candidate) => candidate.id === actionId && candidate.enabled,
 		);
 		if (action === undefined) return;
-		this.sayToAgent(started.id, started.profile.kind, action, {
-			// One pair of names for either kind. A person's actions are their own
-			// wording, written before pull requests were accepted at all, and a
-			// second pair meaning the same thing would make every template that
-			// wanted to work for both say everything twice. `{{ISSUE_URL}}` is
-			// the URL of the thing that was assigned, whichever it was.
+		// One pair of names for either kind. A person's actions are their own
+		// wording, written before pull requests were accepted at all, and a
+		// second pair meaning the same thing would make every template that
+		// wanted to work for both say everything twice. `{{ISSUE_URL}}` is
+		// the URL of the thing that was assigned, whichever it was.
+		const values = {
 			ISSUE_URL: gitHubItemUrl(item),
 			ISSUE_NO: String(item.number),
-		});
+		};
+		const delivery = issuePromptDelivery(action, how);
+		if (delivery.kind === "draft") {
+			// Into the new Agent's input box, sent by nobody: the composer (or
+			// the prompt) is where it is read and sent, so no review sheet is
+			// drawn over it — the sheet would be a second place to read the same
+			// words before the same keystroke.
+			const text = renderAgentAction(action, values, started.profile.kind);
+			const agentId = started.id;
+			void this.sendToAgent
+				.draft(agentId, text, true, undefined, how.focus !== "none")
+				.catch((error: unknown) => {
+					this.publishError(
+						withDetail(
+							errorWireAt("send_to_agent_refused"),
+							`The Issue's message was not put into ${started.displayName}'s input box: ${failureText(error)}`,
+						),
+					);
+				});
+			return;
+		}
+		this.sayToAgent(
+			started.id,
+			started.profile.kind,
+			action,
+			values,
+			delivery.review,
+		);
 	}
 
 	/**
@@ -5837,7 +5765,7 @@ export class AppController {
 				readonly detail: string;
 		  }
 	> {
-		const configured = this.config?.agentProfiles.find(
+		const configured = this.config.agentProfiles.find(
 			(profile) => profile.id === profileId,
 		);
 		if (!configured) {
@@ -5886,7 +5814,7 @@ export class AppController {
 		}
 		return {
 			kind: "resolved",
-			profile: toDomainProfile(resolved.profile, this.config!.agents),
+			profile: toDomainProfile(resolved.profile, this.config.agents),
 		};
 	}
 
@@ -5908,8 +5836,24 @@ export class AppController {
 		token: OperationToken,
 		workspaceId: WorkspaceId,
 	): Promise<void> {
+		const inspection = await this.closeInspection(workspaceId);
+		this.accept({
+			type: "workspace_inspection_completed",
+			token,
+			workspaceId,
+			inspection,
+		});
+	}
+
+	/**
+	 * What a close of this Workspace would ask about: the close sheet's rows.
+	 * The coordinator's inspection and `--tell workspace close` both read it.
+	 */
+	private async closeInspection(
+		workspaceId: WorkspaceId,
+	): Promise<CloseInspectionInputs> {
 		const workspace = this.coordinator.model.workspace(workspaceId);
-		const inspection = await inspectWorkspaceResources(
+		return inspectWorkspaceResources(
 			workspaceId,
 			// Only the Agents that stopping would interrupt: an idle one is not a
 			// reason to ask anything, and the close stops it on the way out. The
@@ -5918,12 +5862,6 @@ export class AppController {
 			agentsInspection(workspace?.agents ?? []),
 			await this.inspectEditors(workspaceId),
 		);
-		this.accept({
-			type: "workspace_inspection_completed",
-			token,
-			workspaceId,
-			inspection,
-		});
 	}
 
 	/**
@@ -5935,10 +5873,14 @@ export class AppController {
 	): Promise<UnsavedEditorsInspection> {
 		const workspace = this.coordinator.model.workspace(workspaceId);
 		if (workspace === undefined) return { kind: "clean" };
-		const codeWindow = await this.editorWindowFor(workspace.key);
-		return editorInspection(editorRuntimeState(codeWindow), () =>
-			readUnsavedEditors(workbenchContentsOf(codeWindow)),
-		);
+		// Asked of a workbench that runs: a frozen one is thawed for it, and
+		// one that is not running has nothing unsaved to say.
+		return this.holdWorkbench(workspace.key, "thaw", async () => {
+			const codeWindow = await this.editorWindowFor(workspace.key);
+			return editorInspection(editorRuntimeState(codeWindow), () =>
+				readUnsavedEditors(workbenchContentsOf(codeWindow)),
+			);
+		});
 	}
 
 	/**
@@ -6475,6 +6417,8 @@ export class AppController {
 		const key = this.coordinator.model.workspace(workspaceId)?.key;
 		if (key === undefined) return;
 		const viewId = this.editorViewId(key);
+		// A stopped renderer cannot end: continued before it is destroyed.
+		this.thawWorkbench(key);
 		shellWindow().unbindEditorKey(key);
 		if (viewId !== undefined) shellWindow().getViewById(viewId)?.destroy();
 		// Taken down on purpose: the lifecycle's `absent`, opened again only
@@ -6558,13 +6502,9 @@ export class AppController {
 
 	/**
 	 * The live workbench for a folder, once the open the lifecycle has in
-	 * flight for it (if any) has settled — or nothing.
-	 *
-	 * Never an open of its own: whether a folder gets a workbench is the
-	 * lifecycle's plan (`reconcileWorkbenches`), which runs first so that a
-	 * Workspace just asked for has had its open started. A folder that is
-	 * asleep is woken by that plan when somebody asked (`wake`), never by
-	 * this; one nobody asked for has none.
+	 * flight for it (if any) has settled — or nothing. For revealing the one
+	 * on screen, which the plan starts or thaws for being shown; a request
+	 * that goes on to use a workbench goes through `holdWorkbench`.
 	 */
 	private async workbenchReady(
 		folder: string,
@@ -7064,55 +7004,36 @@ export class AppController {
 	 * jump.
 	 *
 	 * Nothing, for the layouts with no workbench on screen: a Workspace that
-	 * cannot be shown, an Agent filling the content area on its own, and a
-	 * Workspace whose editor area shows its terminal. In none of them is a
+	 * cannot be shown, and an Agent filling the content area on its own. In
+	 * neither is a
 	 * workbench closed or forgotten — it is only that no workbench is the
 	 * thing on screen, so there is none to reveal.
 	 */
 	private selectedEditorSurfaceKey(): string | undefined {
 		const layout = this.coordinator.snapshot().layout;
-		if (layout.kind === "unavailable" || layout.kind === "agent") {
+		if (
+			layout.kind === "unavailable" ||
+			layout.kind === "agent" ||
+			layout.kind === "orchestrator"
+		) {
 			return undefined;
 		}
-		const surfaceKey = surfaceKeyName(layout.editor);
-		// The editor area shows the Workspace's terminal: its workbench is not
-		// on screen, so the lifecycle does not start or wake it for this.
-		const folder = this.editorKeyForSurfaceKey(surfaceKey);
-		return folder !== undefined &&
-			this.workspaceForEditorKey(folder)?.editorView === "terminal"
+		return surfaceKeyName(layout.editor);
+	}
+
+	/** The folder of the workbench on screen, if one is. */
+	private selectedEditorKey(): string | undefined {
+		const surfaceKey = this.selectedEditorSurfaceKey();
+		return surfaceKey === undefined
 			? undefined
-			: surfaceKey;
+			: this.editorKeyForSurfaceKey(surfaceKey);
 	}
 
 	/**
-	 * Carry out the workbench lifecycle's plan: the one executor.
-	 *
-	 * Every workspace DevHub knows about wants a workbench — Scratch is one of
-	 * them — unless its folder is gone (`unavailable`: asking is what used to
-	 * put VS Code's "path does not exist" box on screen). Which of them have
-	 * one, which are asleep, restarting or given up on, is the lifecycle's
-	 * (`workbenchLifecycle.ts`): this reads the projection, the selection and
-	 * the window, asks it for a plan, and does what the plan says — open,
-	 * dispose, hibernate, report, and tell the page what stands in each slot.
-	 *
-	 * Run on every projection change (a Workspace added or gone, a selection
-	 * moved, which is when the awake cap is checked), on every lifecycle event
-	 * (an open settled, a view loaded or died, an unload finished), at the
-	 * lifecycle's own deadlines (a backoff over, an open nobody settled) and on the
-	 * minute check (`tick`, for time-based sleep). Asking twice is harmless:
-	 * the plan has already moved each phase, so it asks for nothing twice.
-	 *
-	 * Nothing here is awaited: a workbench that is slow to start must not hold
-	 * up the window. No readiness check either — an open that starts before VS
-	 * Code's services exist waits inside `openEditorView` for exactly as long
-	 * as it has to. See `mainServices.ts`.
-	 */
-	/**
-	 * Somebody asked for this folder's workbench (`WakeReason`), with its
-	 * selection already made: the plan this runs opens it if it is asleep or
-	 * was never started, and only if it is the selected editor. The ask is
-	 * that one plan's (`LifecycleInput.ask`) — held here only across a plan
-	 * already running, which runs once more for it.
+	 * Somebody asked for this folder's workbench (`WakeReason`): the plan this
+	 * runs starts it if it is discarded or not started yet. The ask is that
+	 * one plan's (`LifecycleInput.ask`) — held here only across a plan already
+	 * running, which runs once more for it.
 	 */
 	private askForWorkbench(folder: string, why: WakeReason): void {
 		this.workbenchAsk = { folder, why };
@@ -7122,12 +7043,77 @@ export class AppController {
 	/** The ask the next plan comes with; see `askForWorkbench`. */
 	private workbenchAsk: { folder: string; why: WakeReason } | undefined;
 
-	/** The folder the next plan is asked to put to sleep (`sleepWorkbench`). */
-	private workbenchSleep: string | undefined;
+	/** The folder the next plan is asked to freeze (the Task Manager's Sleep). */
+	private workbenchFreeze: string | undefined;
 
-	private reconcileWorkbenches(
-		options: { readonly tick?: boolean } = {},
-	): void {
+	/**
+	 * DevHub's requests waiting on a workbench, by folder: `start` ones need it
+	 * running (`LifecycleInput.requests`), `thaw` ones need it not frozen
+	 * (`LifecycleInput.holds`). See `holdWorkbench`.
+	 */
+	private readonly workbenchHolds = {
+		start: new Map<string, number>(),
+		thaw: new Map<string, number>(),
+	};
+
+	/**
+	 * The one way DevHub talks to a workbench: as a request the lifecycle
+	 * knows of, for as long as `work` runs.
+	 *
+	 * The request is a fact of the plan that follows at once: a frozen
+	 * workbench is thawed there and then (synchronously, before `work`), and
+	 * with `start` a discarded or not yet started one is started — ahead of
+	 * any background start — and waited for. Nothing can freeze it while the
+	 * request stands; when it is done, the plan decides again from what is true
+	 * then. `thaw` is for what only makes sense of a workbench that runs —
+	 * asking a close's questions — and starts nothing.
+	 */
+	private async holdWorkbench<T>(
+		folder: string,
+		how: "start" | "thaw",
+		work: () => Promise<T>,
+	): Promise<T> {
+		const holds = this.workbenchHolds[how];
+		holds.set(folder, (holds.get(folder) ?? 0) + 1);
+		try {
+			this.reconcileWorkbenches();
+			if (how === "start") {
+				await this.workbenchOpens.get(folder)?.catch(() => undefined);
+			}
+			return await work();
+		} finally {
+			const left = (holds.get(folder) ?? 1) - 1;
+			if (left > 0) holds.set(folder, left);
+			else holds.delete(folder);
+			this.reconcileWorkbenches();
+		}
+	}
+
+	/**
+	 * Carry out the workbench lifecycle's plan: the one executor.
+	 *
+	 * Every workspace DevHub knows about wants a workbench — Scratch is one of
+	 * them — unless its folder is gone (`unavailable`: asking is what used to
+	 * put VS Code's "path does not exist" box on screen). What each should be
+	 * doing is the planner's (`workbenchPlan.ts`, through
+	 * `workbenchLifecycle.ts`): this reads the projection, the selection, the
+	 * window and DevHub's own requests, asks for a plan, and does what it says
+	 * — open, probe, freeze, thaw, discard, dispose, report, and tell the page
+	 * what stands in each slot.
+	 *
+	 * Run on every projection change (a Workspace added or gone, a selection
+	 * moved), on every lifecycle event (an open settled, a view loaded or died,
+	 * a probe answered, traffic, a connection, an unload finished), and at the
+	 * lifecycle's own deadlines. Asking twice is harmless: the plan has already
+	 * moved each phase, so it asks for nothing twice.
+	 *
+	 * Nothing here is awaited: a workbench that is slow to start must not hold
+	 * up the window. Freezing and thawing are signals, sent synchronously as
+	 * the plan is carried out, so what was decided from the facts is what
+	 * happens. An open that starts before VS Code's services exist waits inside
+	 * `openEditorView` for exactly as long as it has to (`mainServices.ts`).
+	 */
+	private reconcileWorkbenches(): void {
 		if (isQuitting()) return;
 		const shell = shellWindowIfCreated();
 		if (!shell) return;
@@ -7140,23 +7126,21 @@ export class AppController {
 		}
 		this.reconciling = true;
 		try {
-			let tick = options.tick === true;
 			do {
 				this.reconcileAgain = false;
-				this.carryOut(this.planWorkbenches(shell, tick));
-				tick = false;
+				this.carryOut(this.planWorkbenches(shell));
 			} while (this.reconcileAgain);
 		} finally {
 			this.reconciling = false;
 			// Even after a throw: a backoff with no timer behind it is a
-			// restart that waits for the minute check.
+			// restart that never comes.
 			this.scheduleWorkbenchDeadline();
+			this.workbenchSensors.update();
 		}
 	}
 
 	private planWorkbenches(
 		shell: NonNullable<ReturnType<typeof shellWindowIfCreated>>,
-		tick: boolean,
 	): LifecycleEffect[] {
 		const now = Date.now();
 		// A view the table names whose renderer is gone without an event having
@@ -7169,52 +7153,41 @@ export class AppController {
 			this.workbenches.failed(folder, "The workbench process ended.", now);
 		}
 		const model = this.coordinator.model;
-		const selectedKey = this.selectedEditorSurfaceKey();
-		const selected =
-			selectedKey === undefined
-				? undefined
-				: this.editorKeyForSurfaceKey(selectedKey);
-		// DevHub starting is the one start nobody asks for in so many words:
-		// the editor the restored window shows (if it shows one) is started,
-		// as before. Never started yet, by definition — nothing has slept.
-		let ask = this.workbenchAsk;
+		const selected = this.selectedEditorKey();
+		const ask = this.workbenchAsk;
 		this.workbenchAsk = undefined;
-		const sleep = this.workbenchSleep;
-		this.workbenchSleep = undefined;
-		if (!this.launchWakeAsked) {
-			this.launchWakeAsked = true;
-			if (ask === undefined && selected !== undefined) {
-				ask = { folder: selected, why: "launch" };
-			}
+		const freeze = this.workbenchFreeze;
+		this.workbenchFreeze = undefined;
+		const minutes = this.config.general.workbench_discard_minutes;
+		// Two workbench views in one renderer process (Chromium's grouping):
+		// stopping it for one would stop the other.
+		const renderers = new Map<number, string[]>();
+		for (const [folder, viewId] of shell.editorBindings()) {
+			const view = shell.getViewById(viewId);
+			if (!view || !isLiveWorkbench(view)) continue;
+			const pid = view.webContents.getOSProcessId();
+			renderers.set(pid, [...(renderers.get(pid) ?? []), folder]);
 		}
-		const general = this.config?.general;
-		const minutes =
-			general?.workbench_hibernate_minutes ??
-			DEFAULT_WORKBENCH_HIBERNATE_MINUTES;
 		return this.workbenches.plan({
 			now,
 			// Every Workspace whose folder is there (asking for one that is gone
-			// is what put VS Code's "path does not exist" box on screen), each
-			// started only when somebody asks for it (`ask`): until then a
-			// Workspace's workbench is asleep without ever having been opened
-			// (`lazy`, `docs/terminal-mode.md`).
+			// is what put VS Code's "path does not exist" box on screen), in
+			// the model's order — the background starts' order after recency.
 			wanted: model.workspaces
 				.filter((workspace) => workspace.state.kind !== "unavailable")
 				.map((workspace) => ({
 					folder: workspace.key,
 					surfaceKey: `workspace-editor:${workspace.id}`,
-					// Not SSH or a dev container: their weight is on the far
-					// machine, and reconnecting costs.
-					sleepable:
+					// Not SSH or a dev container: out of freezing, discarding and
+					// background starts for now (`docs/window-and-pages.md`).
+					freezable:
 						workspace.location.kind === "local" &&
 						workspace.editor.kind === "host",
 					closing: workspace.close.kind === "running",
-					awayMs: shell.editorAwayMs(workspace.key, now),
-					lazy: true,
 				})),
 			selected,
 			views: shell.editorBindings().map(([folder]) => folder),
-			// What an opening folder is still waiting for: its open, or its
+			// What a starting folder is still waiting for: its open, or its
 			// page. One waiting for neither is settled by the plan.
 			loading: [
 				...this.workbenchOpens.keys(),
@@ -7227,11 +7200,14 @@ export class AppController {
 						: [];
 				}),
 			],
-			awakeMax: general?.workbench_awake_max ?? DEFAULT_WORKBENCH_AWAKE_MAX,
-			hibernateAfterMs: minutes > 0 ? minutes * 60_000 : 0,
-			tick,
+			discardAfterMs: minutes > 0 ? minutes * 60_000 : 0,
+			requests: [...this.workbenchHolds.start.keys()],
+			holds: [...this.workbenchHolds.thaw.keys()],
+			sharedRenderers: [...renderers.values()]
+				.filter((folders) => folders.length > 1)
+				.flat(),
 			...(ask === undefined ? {} : { ask }),
-			...(sleep === undefined ? {} : { sleep }),
+			...(freeze === undefined ? {} : { freeze }),
 		});
 	}
 
@@ -7240,7 +7216,7 @@ export class AppController {
 		for (const effect of effects) {
 			// The plan has already moved every phase these effects carry out, so
 			// one that throws must not take the rest with it: an `open` skipped
-			// is a folder left opening with nothing coming.
+			// is a folder left starting with nothing coming.
 			try {
 				this.carryOutOne(effect);
 			} catch (error: unknown) {
@@ -7270,6 +7246,9 @@ export class AppController {
 			case "placeholder":
 				this.sendEditorPlaceholder(effect.surfaceKey, effect.placeholder);
 				break;
+			case "thaw":
+				this.thawWorkbench(effect.folder);
+				break;
 			case "dispose": {
 				const shell = shellWindow();
 				const viewId = this.editorViewId(effect.folder);
@@ -7281,10 +7260,16 @@ export class AppController {
 				this.reportEditorGaveUp(effect.folder, effect.reason, effect.attempt);
 				break;
 			case "open":
-				this.openWorkbench(effect.folder);
+				this.openWorkbench(effect.folder, effect.background);
 				break;
-			case "hibernate":
-				void this.hibernateWorkbench(effect.folder);
+			case "probe":
+				void this.probeWorkbench(effect.folder);
+				break;
+			case "freeze":
+				this.freezeWorkbench(effect.folder);
+				break;
+			case "discard":
+				void this.discardWorkbench(effect.folder);
 				break;
 		}
 	}
@@ -7315,7 +7300,7 @@ export class AppController {
 	 * (`workbenchReady`); the phase is what says the open is in flight, so a
 	 * second plan never starts a second one.
 	 */
-	private openWorkbench(folder: string): void {
+	private openWorkbench(folder: string, background: boolean): void {
 		const attempt = withDeadline(
 			this.openEditorView(folder),
 			EDITOR_OPEN_TIMEOUT_MS,
@@ -7329,6 +7314,11 @@ export class AppController {
 				this.workbenchOpens.delete(folder);
 			}
 			if (failure === undefined) {
+				if (background) {
+					console.log(
+						`[devhub] workbench '${folder}' opened in the background`,
+					);
+				}
 				this.reconcileWorkbenches();
 				// A view no longer puts itself on screen when it is created, so
 				// its arrival is a moment to ask the arrangement again.
@@ -7361,20 +7351,103 @@ export class AppController {
 		);
 	}
 
+	/** The processes main knows to be this workbench's. */
+	private workbenchPids(view: WorkbenchView): WorkbenchPids {
+		return {
+			renderer: view.webContents.getOSProcessId(),
+			// VS Code names each window's utility processes for it:
+			// `extension-host [<window id>]`, `file-watcher [<window id>]`,
+			// and a workbench's window id is its view's id.
+			windowUtilities: windowUtilitiesOf(UtilityProcess.getAll(), view.id),
+		};
+	}
+
 	/**
-	 * The `hibernate` effect: close one workbench if it may be, keeping the
-	 * frame it shows for the page to stand in for it.
-	 *
-	 * Each way it may not is one log line and an answer to the lifecycle,
-	 * which keeps it awake (and out of the cap's way until the minute check):
-	 * DevHub is quitting, the editor is not running, it was shown again, it
-	 * says it would lose something (`readKeepAwake`: a process in one of its
-	 * own terminals, a debug session, unsaved editors with hot exit off — no
-	 * answer is a reason too), or the unload was vetoed.
+	 * The `probe` effect: what a freeze would interrupt, whether it has
+	 * finished starting, and how busy its processes are.
 	 */
-	private async hibernateWorkbench(folder: string): Promise<void> {
+	private async probeWorkbench(folder: string): Promise<void> {
+		const view = this.liveWorkbench(folder);
+		try {
+			if (view === undefined) throw new Error("it has no view");
+			const activity = await readWorkbenchActivity(view.webContents);
+			const pids = this.workbenchPids(view);
+			const own = new Set([
+				...(pids.renderer === undefined ? [] : [pids.renderer]),
+				...pids.windowUtilities,
+			]);
+			const cpuPercent = electron.app
+				.getAppMetrics()
+				.filter((metric) => own.has(metric.pid))
+				.reduce((sum, metric) => sum + metric.cpu.percentCPUUsage, 0);
+			this.workbenches.probed(
+				folder,
+				{ busy: activity.busy, ready: activity.ready, cpuPercent },
+				Date.now(),
+			);
+		} catch (error: unknown) {
+			this.workbenches.probeFailed(
+				folder,
+				`no answer (${describeFailure(error)})`,
+				Date.now(),
+			);
+		}
+		this.reconcileWorkbenches();
+	}
+
+	/**
+	 * The `freeze` effect: SIGSTOP on its renderer and window utilities now,
+	 * then on everything under them (`WorkbenchFreezer`). The plan decided it
+	 * from the facts as they are this moment, and it happens in the same
+	 * moment.
+	 */
+	private freezeWorkbench(folder: string): void {
+		const view = this.liveWorkbench(folder);
+		try {
+			if (view === undefined) throw new Error("it has no view");
+			view.setFrozen(true);
+			void this.freezer
+				.freeze(folder, this.workbenchPids(view))
+				.catch((error: unknown) => {
+					console.warn(
+						`[devhub] workbench '${folder}' frozen only in part: ${describeFailure(error)}`,
+					);
+				});
+		} catch (error: unknown) {
+			view?.setFrozen(false);
+			this.workbenches.freezeFailed(
+				folder,
+				`could not freeze: ${describeFailure(error)}`,
+				Date.now(),
+			);
+			this.reconcileAgain = true;
+		}
+	}
+
+	/** The `thaw` effect: SIGCONT, extension hosts and their children first. */
+	private thawWorkbench(folder: string): void {
+		this.freezer.thaw(folder);
+		this.liveWorkbench(folder)?.setFrozen(false);
+	}
+
+	/**
+	 * The `discard` effect: close one frozen workbench, keeping the frame it
+	 * shows for the page to stand in for it.
+	 *
+	 * It is thawed first, since a window that is to unload has to run. Each
+	 * way it may not go is one log line and an answer to the lifecycle, which
+	 * keeps it running (and so, hidden, frozen again soon): DevHub is
+	 * quitting, the editor is not running, somebody showed or asked for it
+	 * meanwhile (`mayDiscard`, asked at the last moment), it says it would
+	 * lose unsaved editors (hot exit off; no answer is a reason too), or the
+	 * unload was vetoed. Otherwise it is unloaded as VS Code unloads every
+	 * window on Cmd+Q (`UnloadReason.QUIT`: unsaved editors backed up, storage
+	 * written, extensions deactivated), and its view destroyed by the plan.
+	 */
+	private async discardWorkbench(folder: string): Promise<void> {
+		this.thawWorkbench(folder);
 		const skip = (reason: string) => {
-			this.workbenches.hibernateSkipped(folder, reason, Date.now());
+			this.workbenches.discardSkipped(folder, reason, Date.now());
 			this.reconcileWorkbenches();
 		};
 		const workspace = this.workspaceForEditorKey(folder);
@@ -7390,23 +7463,22 @@ export class AppController {
 				skip(`its editor is ${running}`);
 				return;
 			}
-			// Asking takes a moment, in which the person may have come back.
-			if (!this.workbenches.mayHibernate(folder)) {
-				skip("shown again");
-				return;
-			}
-			const reasons = await readKeepAwake(
+			const { unsaved } = await readWorkbenchActivity(
 				workbenchContentsOf(codeWindow),
-			).catch((): readonly string[] => ["no answer"]);
-			if (reasons.length > 0) {
-				skip(reasons.join(", "));
+			).catch(() => ({ unsaved: ["no answer"] }));
+			if (unsaved.length > 0) {
+				skip(`it would lose ${unsaved.join(", ")}`);
 				return;
 			}
-			if (!this.workbenches.mayHibernate(folder)) {
-				skip("shown again");
+			if (!this.workbenches.mayDiscard(folder)) {
+				skip("shown or asked for again");
 				return;
 			}
 			const frame = await this.captureFrame(folder);
+			if (!this.workbenches.mayDiscard(folder)) {
+				skip("shown or asked for again");
+				return;
+			}
 			// QUIT, as on Cmd+Q in VS Code: unsaved editors are backed up (hot
 			// exit) and come back on reopening, rather than asked about.
 			const vetoed = await withDeadline<boolean>(
@@ -7421,12 +7493,12 @@ export class AppController {
 				skip("its unload was vetoed");
 				return;
 			}
-			// Unloaded is gone, even if it was shown again meanwhile: that
-			// showing opens it anew. The plan disposes the view.
-			this.workbenches.hibernated(folder, frame);
+			// Unloaded is gone, even if it was asked for meanwhile: that ask
+			// starts it anew. The plan disposes the view.
+			this.workbenches.discarded(folder, frame);
 			this.reconcileWorkbenches();
 		} catch (error: unknown) {
-			skip(`could not sleep: ${describeFailure(error)}`);
+			skip(`could not discard: ${describeFailure(error)}`);
 		}
 	}
 
@@ -7487,17 +7559,19 @@ export class AppController {
 		const key = this.coordinator.model.workspace(workspaceId)?.key;
 		if (key === undefined) return undefined;
 		const services = await this.services();
-		const codeWindow = await this.editorWindowFor(key);
-		return closeEditor(editorRuntimeState(codeWindow), {
-			discardUnsaved: () =>
-				discardUnsavedEditors(
-					workbenchContentsOf(codeWindow),
-					CLOSE_STEP_TIMEOUT_MS,
-				),
-			unload: () =>
-				services
-					.lifecycle()
-					.unload(workbenchOf(codeWindow), UnloadReason.CLOSE),
+		return this.holdWorkbench(key, "thaw", async () => {
+			const codeWindow = await this.editorWindowFor(key);
+			return closeEditor(editorRuntimeState(codeWindow), {
+				discardUnsaved: () =>
+					discardUnsavedEditors(
+						workbenchContentsOf(codeWindow),
+						CLOSE_STEP_TIMEOUT_MS,
+					),
+				unload: () =>
+					services
+						.lifecycle()
+						.unload(workbenchOf(codeWindow), UnloadReason.CLOSE),
+			});
 		});
 	}
 
@@ -7505,7 +7579,7 @@ export class AppController {
 	private async closeManagedNeovim(
 		workspace: Workspace | undefined,
 	): Promise<void> {
-		if (workspace === undefined || !hasTerminalView(workspace)) return;
+		if (workspace === undefined || workspace.location.kind !== "local") return;
 		await this.managedNeovims?.close({
 			machine: "local",
 			workspaceId: workspace.id,
@@ -7545,13 +7619,13 @@ export class AppController {
 	 * that already exists rather than making a second.
 	 */
 	noteLocation(location: WorkspaceLocation): void {
-		// A workbench DevHub is building itself — the lifecycle opening one for
-		// every Workspace, today's Scratch at midnight among them, or waking
-		// one — is not a request to open anything: the Workspace is already in
+		// A workbench DevHub is building itself — the lifecycle starting one
+		// for every Workspace, today's Scratch at midnight among them, or a
+		// discarded one again — is not a request to open anything: the Workspace is already in
 		// the model, and "opening" it again would select it, moving the person
 		// off whatever they were in. Only a place VS Code asked for on its own
 		// is news.
-		if (this.workbenches.phase(locationKey(location)).kind === "opening") {
+		if (this.workbenches.phase(locationKey(location)).kind === "starting") {
 			return;
 		}
 		// A refusal is drawn where it happens; here it only ends the open.
@@ -7573,17 +7647,7 @@ export class AppController {
 				relocatedOnSameMachine(location, location.path),
 			),
 		});
-		// VS Code asked for this folder's workbench, so that is what its
-		// editor area shows (`docs/terminal-mode.md`).
-		const workspace = this.workspaceForEditorKey(locationKey(location));
-		if (workspace !== undefined && workspace.editorView !== "editor") {
-			this.dispatchOwn({
-				type: "set_editor_view",
-				workspaceId: workspace.id,
-				view: "editor",
-			});
-		}
-		// And it asked for it to be open: an asleep one opens.
+		// VS Code asked for it to be open: a discarded one starts again.
 		this.askForWorkbench(locationKey(location), "opened");
 	}
 
@@ -7663,6 +7727,54 @@ export class AppController {
 	}
 
 	/**
+	 * Open a folder for `devhub --tell`: the Workspace is made (or found) and
+	 * appears in the Sidebar, and nothing else happens — no selection, so
+	 * nothing shown, no keyboard moved and no workbench asked for (it starts
+	 * in the background, as any Workspace not on screen does). Answers which
+	 * Workspace it is: a new one, or the open one whose folder this is.
+	 */
+	private async openFolderUnfocused(
+		location: RequestedWorkspaceLocation,
+		placement: WorkspacePlacement = "automatic",
+	): Promise<WorkspaceId> {
+		const anchor =
+			placement === "below-selection" ? this.placementAnchor() : undefined;
+		const before = new Set(
+			this.coordinator.model.workspaces.map((workspace) => workspace.id),
+		);
+		await this.dispatchAwaiting({
+			type: "open_folder",
+			location,
+			focus: "none",
+		});
+		const sameMachine = (workspace: Workspace): boolean =>
+			workspace.location.kind === location.kind &&
+			(workspace.location.kind !== "ssh" ||
+				(location.kind === "ssh" && workspace.location.host === location.host));
+		const made = this.coordinator.model.workspaces.find(
+			(workspace) => !before.has(workspace.id) && sameMachine(workspace),
+		);
+		if (made !== undefined) {
+			if (anchor !== undefined) this.placeBelow(made.id, anchor);
+			return made.id;
+		}
+		const real = await runtimeFor(workspaceLocation(location))
+			.realpath(location.path)
+			.catch(() => location.path);
+		const strip = (path: string) =>
+			path.length > 1 ? path.replace(/\/+$/u, "") : path;
+		const open = this.coordinator.model.workspaces.find(
+			(workspace) =>
+				sameMachine(workspace) &&
+				(strip(workspace.root) === strip(real) ||
+					strip(workspace.root) === strip(location.path)),
+		);
+		if (open === undefined)
+			throw new Error(`opening ${location.path} made no workspace`);
+		return open.id;
+	}
+
+	/**
 	 * A Workspace somebody opened on purpose: its editor starts or wakes now
 	 * if it is what the Workspace shows (the lifecycle ignores the ask when
 	 * the editor area shows the terminal), and it is a place in the history.
@@ -7700,7 +7812,9 @@ export class AppController {
 		const workspace =
 			context.kind === "workspace"
 				? model.workspace(context.workspaceId)
-				: model.workspaceForAgent(context.agentId);
+				: context.kind === "agent"
+					? model.workspaceForAgent(context.agentId)
+					: undefined;
 		if (workspace === undefined || workspace.id === model.scratchWorkspaceId) {
 			return undefined;
 		}
@@ -7849,7 +7963,9 @@ export class AppController {
 				workspaceId,
 				containerId: up.containerId,
 			});
-			const view = await this.workbenchReady(workspace.key);
+			const view = await this.holdWorkbench(workspace.key, "start", () =>
+				Promise.resolve(this.liveWorkbench(workspace.key)),
+			);
 			if (view) shellWindow().assertArrangement();
 			return;
 		}
@@ -7872,7 +7988,9 @@ export class AppController {
 					containerId: up.containerId,
 				});
 			}
-			const view = await this.workbenchReady(workspace.key);
+			const view = await this.holdWorkbench(workspace.key, "start", () =>
+				Promise.resolve(this.liveWorkbench(workspace.key)),
+			);
 			if (view) shellWindow().assertArrangement();
 			return;
 		}
@@ -7910,7 +8028,9 @@ export class AppController {
 				containerId: up.containerId,
 			});
 		}
-		const view = await this.workbenchReady(workspace.key);
+		const view = await this.holdWorkbench(workspace.key, "start", () =>
+			Promise.resolve(this.liveWorkbench(workspace.key)),
+		);
 		if (view) shellWindow().assertArrangement();
 		// The editor has left the container it was in: that container goes the
 		// way its definition says, if DevHub was the one that started it.
@@ -8079,8 +8199,6 @@ export class AppController {
 			);
 		}
 		await this.attachEditor(workspaceId, workspace.editor);
-		// Asked from the row, for the editor: shown, so it is the one opened.
-		await this.setEditorView(workspaceId, "editor");
 	}
 
 	/**
@@ -8107,7 +8225,6 @@ export class AppController {
 	/** Reopen a Workspace's editor on its own machine: the row's way out. */
 	async reopenEditorLocally(workspaceId: WorkspaceId): Promise<void> {
 		await this.attachEditor(workspaceId, EDITOR_ON_HOST);
-		await this.setEditorView(workspaceId, "editor");
 	}
 
 	/**
@@ -8215,46 +8332,17 @@ export class AppController {
 	}
 
 	/**
-	 * What a Workspace's editor area shows: its terminal or its VS Code
-	 * editor (`docs/terminal-mode.md`). The selection does not move; the
-	 * lifecycle's plan follows, which is what starts or wakes a workbench
-	 * shown for the first time.
-	 */
-	private async setEditorView(
-		workspaceId: WorkspaceId,
-		view: EditorView,
-	): Promise<void> {
-		const workspace = this.coordinator.model.workspace(workspaceId);
-		if (workspace === undefined || workspace.editorView === view) return;
-		await this.dispatchAwaiting({
-			type: "set_editor_view",
-			workspaceId,
-			view,
-		});
-	}
-
-	/** `setEditorView`, for the Workspace a workbench key names. */
-	private async showEditorViewOf(
-		folder: string,
-		view: EditorView,
-	): Promise<void> {
-		const workspace = this.workspaceForEditorKey(folder);
-		if (workspace !== undefined) await this.setEditorView(workspace.id, view);
-	}
-
-	/**
 	 * The workbench of the folder just selected, for a request that goes on to
-	 * use it: asleep, the lifecycle's plan wakes it (this asks, `needed`), and
-	 * this waits for that open. Never an open of its own — the plan is the one executor.
+	 * use it: started, or thawed, by the plan its request is a fact of
+	 * (`holdWorkbench`), and waited for. Never an open of its own — the plan is
+	 * the one executor.
 	 */
 	private async selectedWorkbench(folder: string): Promise<ICodeWindow> {
-		// A request that goes on to use the workbench is a request to show
-		// it: the editor area switches to it, which is what makes it the
-		// selected editor the plan opens or wakes.
-		await this.showEditorViewOf(folder, "editor");
-		this.askForWorkbench(folder, "needed");
+		const window = await this.holdWorkbench(folder, "start", () =>
+			this.workbenchWindow(folder),
+		);
 		await this.syncEditorView();
-		return await this.workbenchWindow(folder);
+		return window;
 	}
 
 	/**
@@ -8539,10 +8627,8 @@ export class AppController {
 
 	/**
 	 * Carry out where an open was routed: select what it lands in — beside
-	 * the Agent that asked, when it was one — and hand the file to the editor
-	 * that Workspace's editor area is showing: its managed Neovim while it
-	 * shows its terminal, its workbench while it shows its VS Code editor
-	 * (`docs/terminal-mode.md`). The sentence it answers with says where, and
+	 * the Agent that asked, when it was one — and hand the file to that
+	 * Workspace's workbench. The sentence it answers with says where, and
 	 * why.
 	 */
 	private async openRouted(
@@ -8553,26 +8639,6 @@ export class AppController {
 		waitMarkerPath: string | undefined,
 		before: NavigationSelection,
 	): Promise<string> {
-		if (
-			opensInNeovim(
-				destination.kind === "scratch"
-					? this.scratchWorkspace()
-					: this.workspaceAt(
-							destination.workspace.root,
-							runtimeMachine(destination.workspace.machine),
-						),
-				machine,
-			)
-		) {
-			return this.openInManagedNeovim(
-				destination,
-				machine,
-				target,
-				position,
-				waitMarkerPath,
-				before,
-			);
-		}
 		if (destination.kind === "scratch") {
 			openFileInWorkbench(
 				await this.scratchWorkbench(),
@@ -8638,86 +8704,6 @@ export class AppController {
 			? `, beside the Agent ${besideAgent.displayName}`
 			: "";
 		return `${target.path}${at(position)} is open in the workspace at ${root}${beside}: ${because(destination.reason)}`;
-	}
-
-	/**
-	 * `openRouted` for a Workspace showing its terminal: the same Workspace,
-	 * selected the same way — beside the Agent that asked, for a conversation link — with the
-	 * editor area in front and the keyboard in it, and the file opened in that
-	 * Workspace's managed Neovim (`editor/managedNeovim.ts`), started in a new
-	 * window of its tmux session if it is not running.
-	 */
-	private async openInManagedNeovim(
-		destination: OpenDestination,
-		machine: RuntimeId,
-		target: ResolvedPath,
-		position: FileSelection | undefined,
-		waitMarkerPath: string | undefined,
-		before: NavigationSelection,
-	): Promise<string> {
-		const neovims = this.managedNeovims;
-		if (!neovims) throw new Error("the terminal runtime is not running");
-		const workspace =
-			destination.kind === "scratch"
-				? this.scratchWorkspace()
-				: this.workspaceAt(
-						destination.workspace.root,
-						runtimeMachine(destination.workspace.machine),
-					);
-		if (!opensInNeovim(workspace, machine)) {
-			throw new Error(
-				`${workspace.root} has no terminal view on this Mac to open ${target.path} in.`,
-			);
-		}
-		const besideAgent =
-			destination.kind !== "scratch" && destination.reason === "origin-agent"
-				? this.runningAgent(destination.agentId)
-				: undefined;
-		this.keyboardInSidebar = false;
-		if (destination.kind === "scratch") {
-			await this.dispatchAwaiting({ type: "new_window" });
-		} else {
-			if (besideAgent) {
-				await this.dispatchAwaiting({
-					type: "select_context",
-					context: { kind: "agent", agentId: besideAgent.id },
-					presentation: "beside",
-				});
-			}
-			await this.dispatchAwaiting({
-				type: "select_context",
-				context: { kind: "workspace", workspaceId: workspace.id },
-				presentation: besideAgent ? "beside" : "full",
-			});
-		}
-		// The keyboard goes to the editor area, out of an Agent's terminal if
-		// it was in one: the jump is handing the person something to type in.
-		if (this.coordinator.model.paneFocus !== undefined) {
-			this.dispatchOwn({ type: "focus_pane", target: { kind: "content" } });
-		}
-		// Laid out first, so the editor area is attached while Neovim starts.
-		this.placeKeyboardOnSurface();
-		const { started } = await neovims.open(
-			{ machine: "local", workspaceId: workspace.id, root: workspace.root },
-			{
-				path: target.path,
-				...(position === undefined
-					? {}
-					: { line: position.line, column: position.column }),
-				...(waitMarkerPath === undefined ? {} : { waitMarkerPath }),
-			},
-		);
-		this.rememberWaitReturn(waitMarkerPath, before);
-		this.bringToFront();
-		const where =
-			destination.kind === "scratch"
-				? `Scratch (${workspace.root})`
-				: `the workspace at ${workspace.root}`;
-		const beside = besideAgent
-			? `, beside the Agent ${besideAgent.displayName}`
-			: "";
-		const editor = started ? "a new Neovim" : "its Neovim";
-		return `${target.path}${at(position)} is open in ${editor} in ${where}${beside}: ${because(destination.reason)}`;
 	}
 
 	/**
@@ -8984,7 +8970,7 @@ export class AppController {
 		// a name that is not in the config is a typo on a command line, not an
 		// operation that failed — and the person needs to be told which names
 		// there are, not that an operation could not be completed.
-		const configured = this.config?.agentProfiles ?? [];
+		const configured = this.config.agentProfiles;
 		if (!configured.some((profile) => profile.id === profileId)) {
 			const known = configured.map((profile) => profile.id).join(", ");
 			throw new Error(
@@ -9023,6 +9009,188 @@ export class AppController {
 		return `${agent?.displayName ?? "The agent"} is running in the workspace at ${root}.`;
 	}
 
+	// --- the Orchestrator row (`docs/orchestrator.md`) -------------------------
+
+	/** The board, the escalations and the events, once user data is known. */
+	private orchestrator: OrchestratorService | undefined;
+	private orchestratorSyncing = false;
+
+	private startOrchestratorService(userDataPath: string): void {
+		const { store, refused } = EscalationStore.load(
+			join(userDataPath, "devhub", "escalations.json"),
+		);
+		if (refused !== undefined) {
+			console.error(`[devhub] ${refused}`);
+			this.publishError(errorWire(new Error(refused)));
+		}
+		this.orchestrator = new OrchestratorService({
+			store,
+			agents: () => this.liveAgents(),
+			settings: () => this.config.orchestrator,
+			startProblem: () => this.orchestratorStartProblem(),
+			deliver: (agentId, text) => {
+				const queued = agents()?.queueInjection(
+					parseAgentId(agentId),
+					text,
+					false,
+				);
+				if (queued === undefined)
+					console.error(
+						"[devhub] an orchestrator event could not be queued: the agents are not running yet",
+					);
+			},
+			publish: (board) => {
+				this.send(CHANNELS.orchestratorBoardChanged, board);
+			},
+			setTimer: (ms, run) => {
+				const timer = setTimeout(run, ms);
+				return { cancel: () => clearTimeout(timer) };
+			},
+			log: (line) => console.log(line),
+		});
+		this.syncOrchestrator();
+	}
+
+	private requireOrchestrator(): OrchestratorService {
+		if (this.orchestrator === undefined)
+			throw new Error("DevHub has not finished starting.");
+		return this.orchestrator;
+	}
+
+	/** Every agent, as the board reads it. */
+	private liveAgents(): readonly LiveAgent[] {
+		const snapshot = this.coordinator.snapshot();
+		return snapshot.workspaces.flatMap((workspace) =>
+			workspace.agents.map((agent) => ({
+				id: agent.id,
+				name: agent.displayName,
+				workspaceId: workspace.id,
+				workspaceLabel: this.coordinator.model.workspace(workspace.id)
+					? workspace.id === snapshot.scratchWorkspaceId
+						? "Scratch"
+						: workspace.label
+					: workspace.label,
+				status: agent.status,
+				stopping: agent.controlState.kind !== "running",
+			})),
+		);
+	}
+
+	/**
+	 * The model's Orchestrator row follows the store: the agent it names, while
+	 * that agent is there. An orchestrator that has gone (stopped, exited) is
+	 * released, so the row offers to start one again.
+	 */
+	private syncOrchestrator(): void {
+		const service = this.orchestrator;
+		if (service === undefined) return;
+		const model = this.coordinator.model;
+		const stored = service.orchestratorAgentId;
+		const wanted = stored === undefined ? undefined : parseAgentId(stored);
+		if (model.orchestratorAgentId !== wanted && !this.orchestratorSyncing) {
+			// After the projection that showed the difference has gone out:
+			// this runs inside one, and a dispatch from here would re-enter it.
+			this.orchestratorSyncing = true;
+			queueMicrotask(() => {
+				this.orchestratorSyncing = false;
+				const now = service.orchestratorAgentId;
+				const agentId = now === undefined ? undefined : parseAgentId(now);
+				if (this.coordinator.model.orchestratorAgentId === agentId) return;
+				if (now === undefined && stored !== undefined) service.release();
+				this.coordinator.dispatchUser({
+					intentId: parseIntentId(randomUUID()),
+					operationId: this.freshOperationId(),
+					intent: {
+						type: "orchestrator_assigned",
+						...(agentId === undefined ? {} : { agentId }),
+					},
+				});
+				this.drain();
+			});
+		}
+		service.observe();
+	}
+
+	/** Why the window's Start cannot start one now; undefined when it can. */
+	private orchestratorStartProblem(): string | undefined {
+		const settings = this.config.orchestrator;
+		if (settings.root === undefined)
+			return "Set the orchestrator's folder first: Settings ▸ General ▸ Orchestrator (orchestrator.root).";
+		const profiles = this.agentProfiles().profiles;
+		if (profiles.length === 0) return "There is no agent profile to start.";
+		if (
+			settings.profile !== undefined &&
+			!profiles.some((profile) => profile.id === settings.profile)
+		)
+			return `orchestrator.profile names '${settings.profile}', which is not an agent profile.`;
+		return undefined;
+	}
+
+	/** The Start button: `[orchestrator]` with the window's defaults under it. */
+	private async startOrchestratorFromWindow(): Promise<void> {
+		const problem = this.orchestratorStartProblem();
+		if (problem !== undefined) throw new Error(problem);
+		const settings = this.config.orchestrator;
+		const profiles = this.agentProfiles().profiles;
+		const profile =
+			profiles.find((one) => one.id === settings.profile) ?? profiles[0]!;
+		await this.startOrchestrator({
+			root: settings.root!,
+			profile: profile.id,
+			presentation: settings.presentation ?? profile.presentation,
+			prompt: undefined,
+		});
+	}
+
+	/**
+	 * Start the orchestrator: `root` opened as a Workspace (in the Sidebar,
+	 * nothing selected), an agent of `profile` started in it unfocused, marked
+	 * `role=orchestrator`, assigned to the row, and told it has started
+	 * (`init`, or `prompt` when one is given). Refused while one is running.
+	 */
+	private async startOrchestrator(request: {
+		readonly root: string;
+		readonly profile: string;
+		readonly presentation: "gui" | "tui";
+		readonly prompt: string | undefined;
+	}): Promise<string> {
+		const service = this.requireOrchestrator();
+		const running = service.orchestratorAgentId;
+		if (running !== undefined)
+			throw new Error(
+				`an orchestrator is already running (${running}). Stop it first: devhub --tell orchestrator stop.`,
+			);
+		const root =
+			request.root === "~"
+				? homedir()
+				: request.root.startsWith("~/")
+					? join(homedir(), request.root.slice(2))
+					: request.root;
+		let isFolder = false;
+		try {
+			isFolder = statSync(root).isDirectory();
+		} catch {
+			isFolder = false;
+		}
+		if (!isFolder)
+			throw new Error(
+				`the orchestrator's folder ${root} is not a folder on this Mac. Make it, or set orchestrator.root to one.`,
+			);
+		const workspaceId = await this.openFolderUnfocused(
+			requestedLocation({ kind: "local", path: root }),
+		);
+		const ports = this.tellPorts();
+		const agentId = await ports.createAgent(
+			workspaceId,
+			request.profile,
+			request.presentation,
+		);
+		await ports.setAgentMeta(agentId, "role", "orchestrator");
+		service.assign(agentId, request.prompt);
+		this.syncOrchestrator();
+		return agentId;
+	}
+
 	/**
 	 * `devhub --tell`: see `cli/tell/service.ts`. Every port below is a call the
 	 * window itself makes, so an operation asked for on a command line is the
@@ -9032,25 +9200,109 @@ export class AppController {
 		command: TellCommand,
 		origin: string | undefined,
 		machine?: string | undefined,
+		as?: string | undefined,
 	): Promise<TellAnswer> {
-		return new TellService(this.tellPorts()).run(
-			command,
-			tellCaller(origin, machine),
+		const service = new TellService(
+			this.tellPorts(),
+			undefined,
+			this.tellMemory,
+		);
+		return Promise.resolve().then(() =>
+			service.run(command, tellCaller(origin, machine, as)),
 		);
 	}
+
+	/** What `--tell` keeps between calls: who has read what, since when. */
+	private readonly tellMemory = new TellMemory();
 
 	private tellPorts(): TellPorts {
 		const newAgent = (before: ReadonlySet<string>): string | undefined =>
 			this.coordinator.model.workspaces
 				.flatMap((workspace) => workspace.agents)
 				.find((agent) => !before.has(agent.id))?.id;
+		const orchestrator = () => this.requireOrchestrator();
 		return {
 			workspaces: () => this.tellWorkspaces(),
+			// No answer here, on purpose: the person answers in the window
+			// (`CHANNELS.answerEscalation`), and only there.
+			orchestrator: {
+				board: () => orchestrator().wire(),
+				escalations: () => orchestrator().allWires(),
+				raise: (request) =>
+					orchestrator().toWire(
+						orchestrator().raise({
+							title: request.title,
+							markdown: request.markdown,
+							options: request.options,
+							agents: request.agents,
+							links: request.links,
+							...(request.workspaceId === undefined
+								? {}
+								: { workspaceId: request.workspaceId }),
+						}),
+					),
+				ask: (id, markdown, options) =>
+					orchestrator().toWire(orchestrator().ask(id, markdown, options)),
+				close: (id, note) =>
+					orchestrator().toWire(orchestrator().close(id, note)),
+				link: (id, agentId) =>
+					orchestrator().toWire(orchestrator().link(id, agentId)),
+				configuredRoot: () => this.config.orchestrator.root,
+				start: (request) => this.startOrchestrator(request),
+				pause: () => {
+					orchestrator().events.pause();
+				},
+				resume: () => orchestrator().events.resume(),
+				// `focus orchestrator`: the one command here that takes the window.
+				focus: async () => {
+					await this.dispatchAwaiting(
+						intentFromWire({
+							type: "select_context",
+							context: { kind: "orchestrator" },
+						}),
+					);
+					this.bringToFront();
+				},
+			},
+			// What `writeAgentSkill` wrote for this run, word for word.
+			skill: () => {
+				if (this.userDataPath === undefined)
+					throw new Error("DevHub has not finished starting.");
+				return devhubSkillAnswer(this.userDataPath);
+			},
+			// The agent picker's own list (`agentProfiles`), so a row there and a
+			// line here cannot disagree about a profile's default mode.
 			profiles: () =>
-				(this.config?.agentProfiles ?? []).map((profile) => ({
+				this.agentProfiles().profiles.map((profile) => ({
 					id: profile.id,
+					name: profile.displayName,
 					kind: profile.kind,
+					presentation: profile.presentation,
+					presentations: [...profile.presentations],
 				})),
+			profileProblem: async (profileId, workspaceId) => {
+				const location =
+					workspaceId === undefined
+						? workspaceLocation({ kind: "local", path: homedir() })
+						: this.cliWorkspace(workspaceId).location;
+				const resolved = await this.profileOn(
+					location,
+					profileId,
+					[],
+					undefined,
+				);
+				return resolved.kind === "failed" ? resolved.detail : undefined;
+			},
+			// The rows of Assign Issue's first question, in its order.
+			issueActions: () =>
+				this.config.agentActions
+					.filter((action) => action.enabled && action.trigger === "issue")
+					.map((action) => ({
+						id: action.id,
+						label: action.display_name,
+						template: action.template,
+						start: action.start,
+					})),
 			openWorkspace: async (path, machine, worktree) => {
 				const place: WorkspacePlaceWire = machine.startsWith("ssh:")
 					? { kind: "ssh", host: machine.slice("ssh:".length), path }
@@ -9073,10 +9325,9 @@ export class AppController {
 						),
 					};
 				}
-				const location = requestedLocation(target);
-				// An Agent asking (`devhub --tell workspace open`), not a person.
-				await this.openFolder(location, undefined, "automatic", "for-agent");
-				return this.openedWorkspaceId(location);
+				// An Agent asking (`devhub --tell workspace open`), not a person: in
+				// the Sidebar, and nothing selected, shown or focused.
+				return this.openFolderUnfocused(requestedLocation(target));
 			},
 			createAgent: async (workspaceId, profileId, presentation) => {
 				const before = this.modelAgentIds();
@@ -9085,6 +9336,7 @@ export class AppController {
 					workspaceId: this.workspaceIdOf(workspaceId),
 					profileId: agentProfileId(profileId),
 					presentation: "full",
+					focus: "none",
 					...(presentation === undefined
 						? {}
 						: { agentPresentation: agentPresentation(presentation) }),
@@ -9094,11 +9346,26 @@ export class AppController {
 					throw new Error("DevHub did not start the agent.");
 				return created;
 			},
+			// The rename sheet's intent, and the model's own way back to its label.
 			renameAgent: async (agentId, name) => {
 				await this.dispatchAwaiting({
 					type: "rename_agent",
 					agentId: parseAgentId(agentId),
 					displayName: name,
+				});
+			},
+			resetAgentName: async (agentId) => {
+				await this.dispatchAwaiting({
+					type: "reset_agent_name",
+					agentId: parseAgentId(agentId),
+				});
+			},
+			setAgentMeta: async (agentId, key, value) => {
+				await this.dispatchAwaiting({
+					type: "set_agent_meta",
+					agentId: parseAgentId(agentId),
+					key,
+					...(value === undefined ? {} : { value }),
 				});
 			},
 			queueText: (agentId, text) => {
@@ -9127,6 +9394,13 @@ export class AppController {
 						const state = conversation.snapshot().transcript.state;
 						return state.phase === "ready" ? state.turn : state.phase;
 					},
+					failure: () => {
+						const state = conversation.snapshot().transcript.state;
+						return state.phase === "broken"
+							? `${state.failure.code}: ${state.failure.detail}`
+							: undefined;
+					},
+					usage: () => conversation.snapshot().transcript.usage,
 					submit: (text) => conversation.submit(text, []),
 					interrupt: () => conversation.command({ kind: "interrupt" }),
 					answer: (request, answer) =>
@@ -9273,7 +9547,149 @@ export class AppController {
 			},
 			bringPane: (agentId, pane, focus) =>
 				this.bringPane(parseAgentId(agentId), pane, focus),
+			// The row's Stop Agent and the menu's Restart Session, with the
+			// sheet's question taken as answered: see `tell/windowActs.ts`.
+			stopAgent: (agentId) =>
+				stopAsTheRowDoes(this.cliAgent(agentId), (intent) =>
+					this.dispatchAwaiting(intent),
+				),
+			restartAgent: (agentId) =>
+				restartAsTheMenuDoes(this.cliAgent(agentId), (intent) =>
+					this.dispatchAwaiting(intent),
+				),
+			closeWorkspace: (workspaceId, answers) =>
+				this.closeWorkspaceFromCli(workspaceId, answers),
+			pastSessions: async (workspaceId, profileId) => {
+				// The agent picker's listing (`listAgentSessions`), for this place.
+				const place = workspacePlaceOf(this.cliWorkspace(workspaceId));
+				const { runtime, profile } = await this.sessionsProfile(
+					place,
+					profileId,
+				);
+				return listPastSessions(
+					runtime,
+					profile,
+					place.path,
+					"here",
+					await this.listingContext(runtime, place.path, profile.kind),
+				);
+			},
+			resumeSession: async (workspaceId, profileId, session) => {
+				const workspace = this.cliWorkspace(workspaceId);
+				const before = this.modelAgentIds();
+				// The agent picker's two ways on (`AgentProfilePicker`): another
+				// worktree's session in that worktree, the rest here — always in
+				// DevHub's conversation view, which is what can be read from here.
+				if (session.worktree !== undefined) {
+					await this.resumeSessionElsewhere(
+						{
+							place: workspacePlaceOf(workspace),
+							profileId,
+							session: session.id,
+							worktree: session.worktree,
+							...(session.cwd === undefined ? {} : { cwd: session.cwd }),
+							presentation: "gui",
+						},
+						"none",
+					);
+				} else {
+					await this.dispatchAwaiting({
+						type: "create_agent",
+						workspaceId: workspace.id,
+						profileId: agentProfileId(profileId),
+						presentation: "full",
+						agentPresentation: agentPresentation("gui"),
+						resume: sessionId(session.id),
+						focus: "none",
+					});
+				}
+				const created = newAgent(before);
+				if (created === undefined)
+					throw new Error("DevHub did not start the agent.");
+				return created;
+			},
 		};
+	}
+
+	/**
+	 * `--tell workspace close`: Close Workspace by the window's own intents
+	 * (`closeAsTheWindowDoes`), with the folder question decided by the same
+	 * predicate `closeWorkspaceOrWorktree` reads. Nothing is drawn: no sheet
+	 * is raised for the confirmation, and a question the workbench raises
+	 * while it unloads is answered with its own cancel (the close then stops
+	 * at its editor step, as a vetoed one does) instead of going on screen.
+	 */
+	private async closeWorkspaceFromCli(
+		workspaceId: string,
+		answers: TellCloseAnswers,
+	): Promise<TellClosed> {
+		const workspace = this.cliWorkspace(workspaceId);
+		const id = workspace.id;
+		const repository = this.lastRepositoryStatus.workspaces.find(
+			(entry) => entry.workspaceId === id,
+		);
+		const surfaceKey = `workspace-editor:${id}`;
+		this.unattendedWorkbenches.add(surfaceKey);
+		try {
+			return await closeAsTheWindowDoes(
+				{
+					id,
+					label:
+						this.snapshot()?.workspaces.find((one) => one.id === id)?.label ??
+						workspace.root,
+					scratch: id === this.coordinator.model.scratchWorkspaceId,
+					closing: workspace.close.kind === "running",
+					worktree: closingDeletesWorktree(repository, workspace.root)
+						? {
+								root: workspace.root,
+								branch: repository?.branch,
+								dirty: repository?.dirty,
+							}
+						: undefined,
+				},
+				answers,
+				{
+					dispatch: (intent) => this.dispatchAwaiting(intent),
+					inspect: () => this.closeInspection(id),
+					failure: () => {
+						const still = this.coordinator.model.workspace(id);
+						if (still === undefined) return undefined;
+						const close = still.close;
+						return close.kind === "failed"
+							? `the close stopped at its ${close.step} step (${close.diagnostic}${close.detail === undefined ? "" : `: ${close.detail}`}); the workspace is still open, and what was done before that step stays done.`
+							: "the workspace is still open: the close did not finish.";
+					},
+				},
+			);
+		} finally {
+			this.unattendedWorkbenches.delete(surfaceKey);
+		}
+	}
+
+	/**
+	 * The workbenches a command line is closing, by surface key: a question
+	 * one of them raises is nobody's to answer, so it is cancelled rather
+	 * than drawn (`DevHubDialogMainService`).
+	 */
+	private readonly unattendedWorkbenches = new Set<string>();
+
+	/** Whether a workbench's question is to be cancelled, not drawn. */
+	workbenchQuestionsUnattended(surfaceKey: string): boolean {
+		return this.unattendedWorkbenches.has(surfaceKey);
+	}
+
+	/** The model's Agent a CLI named by its id. */
+	private cliAgent(id: string): Agent {
+		const agent = this.coordinator.model.agent(parseAgentId(id));
+		if (!agent) throw new Error(`there is no agent ${id}`);
+		return agent;
+	}
+
+	/** The model's Workspace a CLI named by its id. */
+	private cliWorkspace(id: string): Workspace {
+		const workspace = this.coordinator.model.workspace(this.workspaceIdOf(id));
+		if (!workspace) throw new Error(`no workspace ${id} is open`);
+		return workspace;
 	}
 
 	/** The model's own id for a Workspace the CLI named by its string. */
@@ -9292,7 +9708,10 @@ export class AppController {
 		const selected =
 			context.kind === "workspace"
 				? context.workspaceId
-				: this.coordinator.model.workspaceForAgent(context.agentId)?.id;
+				: context.kind === "agent"
+					? this.coordinator.model.workspaceForAgent(context.agentId)?.id
+					: undefined;
+		const rounds = this.repositoryStatus.rounds();
 		return snapshot.workspaces.map((workspace) => {
 			const repository = this.lastRepositoryStatus.workspaces.find(
 				(entry) => entry.workspaceId === workspace.id,
@@ -9324,6 +9743,13 @@ export class AppController {
 						? undefined
 						: `https://github.com/${issueRepository.owner}/${issueRepository.repository}/issues/${String(number)}`,
 				container: containerLabel(workspace.editor),
+				// The row tooltip's facts, from the same projection it draws.
+				review: tellReview(
+					repository,
+					rounds.find((round) => round.workspaceId === workspace.id)
+						?.lastRepositoryRound.at,
+					this.lastRepositoryStatus.diagnostic,
+				),
 				agents: workspace.agents.map((agent) => ({
 					id: agent.id,
 					name: agent.displayName,
@@ -9334,6 +9760,13 @@ export class AppController {
 					status: agent.status,
 					unread: agent.unread,
 					activity: agent.activity,
+					controlState: agent.controlState.kind,
+					failure:
+						agent.failure === undefined
+							? undefined
+							: { code: agent.failure.code, detail: agent.failure.detail },
+					promptCache: agent.promptCache,
+					meta: agent.meta ?? {},
 				})),
 			};
 		});
@@ -9349,57 +9782,26 @@ export class AppController {
 		readonly workspaceId: string;
 		readonly agentId: string | undefined;
 	}> {
-		const config = this.requireConfig();
+		// Everything is named (`tell/service.ts` refuses a call that leaves a
+		// choice open): no clone is searched for, no branch derived, no profile,
+		// mode or action taken from the settings or the first of a list. What
+		// the command line gets must not move when the settings do.
+		const config = this.config;
 		const item = parseGitHubItemUrl(request.url);
 		if (!item)
 			throw new Error("That is not a GitHub Issue or pull request URL.");
-		let clone: WorkspacePlaceWire;
-		if (request.repo !== undefined) {
-			clone = { kind: "local", path: request.repo };
-		} else {
-			const found = await findClones(
-				config,
-				(place) => this.gitCommand(runtimeFor(workspaceLocation(place))),
-				item,
-				this.coordinator.model.workspaces.map(
-					(workspace) => workspace.location,
-				),
-			);
-			const first = found[0];
-			if (first === undefined)
-				throw new Error(
-					`DevHub found no clone of ${item.owner}/${item.repository}. Clone it, or pass --repo <path>.`,
-				);
-			clone = first.place;
-		}
-		let branch = request.branch;
-		if (branch === undefined) {
-			const existing = await this.assignmentBranch(request.url, clone);
-			branch =
-				existing.reachable && existing.branch !== undefined
-					? existing.branch
-					: item.kind === "pull"
-						? undefined
-						: wipBranchForIssue(item.number);
-			if (branch === undefined)
-				throw new Error(
-					`the branch of ${request.url} cannot be reached from ${clone.path}.`,
-				);
-		}
+		const clone: WorkspacePlaceWire = { kind: "local", path: request.repo };
 		const folder = await this.prepareIssueFolder({
 			issueUrl: request.url,
 			place: clone,
-			branch,
-			inRoot: request.place === "root",
+			...(request.branch === undefined
+				? {}
+				: { branch: request.branch, inRoot: request.place === "root" }),
 		});
 		if (request.editorOnly) {
-			await this.assignIssue({
-				issueUrl: request.url,
-				place: folder,
-				editorOnly: true,
-			});
+			// The folder in the Sidebar, as `workspace open` puts it there.
 			return {
-				workspaceId: this.openedWorkspaceId(requestedLocation(folder)),
+				workspaceId: await this.openFolderUnfocused(requestedLocation(folder)),
 				agentId: undefined,
 			};
 		}
@@ -9410,32 +9812,44 @@ export class AppController {
 			throw new Error(
 				`there is no agent profile called '${String(request.profile)}'.`,
 			);
-		const actions = config.agentActions.filter(
-			(action) => action.enabled && action.trigger === "issue",
-		);
+		if (request.presentation === undefined)
+			throw new Error("--gui or --tui is required.");
 		const action =
 			request.action === undefined
-				? actions[0]
-				: actions.find((candidate) => candidate.id === request.action);
+				? undefined
+				: config.agentActions.find(
+						(candidate) =>
+							candidate.enabled &&
+							candidate.trigger === "issue" &&
+							candidate.id === request.action,
+					);
 		if (request.action !== undefined && action === undefined)
-			throw new Error(
-				`there is no Issue action called '${request.action}'. Configured: ${actions.map((each) => each.id).join(", ") || "none"}.`,
-			);
+			throw new Error(`there is no Issue action called '${request.action}'.`);
+		if (action !== undefined && request.start === undefined)
+			throw new Error("--send or --draft is required.");
 		const before = this.modelAgentIds();
-		await this.assignIssue({
-			issueUrl: request.url,
-			place: folder,
-			profileId: profile.id,
-			...(action === undefined ? {} : { actionId: action.id }),
-			split: false,
-			presentation: request.presentation ?? profile.presentation ?? "tui",
-		});
+		await this.assignIssue(
+			{
+				issueUrl: request.url,
+				place: folder,
+				profileId: profile.id,
+				...(action === undefined ? {} : { actionId: action.id }),
+				split: false,
+				presentation: request.presentation,
+			},
+			{
+				...(request.start === undefined ? {} : { start: request.start }),
+				review: false,
+				focus: "none",
+			},
+		);
 		const agent = this.coordinator.model.workspaces
 			.flatMap((workspace) => workspace.agents)
 			.find((candidate) => !before.has(candidate.id));
 		return {
 			workspaceId:
-				agent?.workspaceId ?? this.openedWorkspaceId(requestedLocation(folder)),
+				agent?.workspaceId ??
+				(await this.openFolderUnfocused(requestedLocation(folder))),
 			agentId: agent?.id,
 		};
 	}
@@ -9535,27 +9949,29 @@ export class AppController {
 
 	//#region config
 
+	/**
+	 * Follow the running settings. What they are now is always
+	 * `this.settings.config`; this is what DevHub does when they change, and
+	 * what it says when an edit to the file is refused — which changes nothing
+	 * it runs on and is said once, as the one notice.
+	 */
 	private watchConfig(): void {
-		this.stopWatchingConfig = this.configStore.watch(2000, (outcome) => {
-			if ("kind" in outcome && outcome.kind === "applied") {
-				this.adoptConfig(outcome.loaded.config);
+		const unsubscribe = this.settings.subscribe({
+			accepted: (config, from) => {
+				this.settingsAccepted(config);
+				// The Settings window answers its own write with a snapshot.
+				if (from === "file") publishSettingsSnapshot();
+			},
+			refused: (notice) => {
+				this.publishError(notice);
 				publishSettingsSnapshot();
-				return;
-			}
-			if (!("kind" in outcome)) {
-				// The file on disk no longer parses. The last good config stays in
-				// effect, and the person is told rather than left guessing why an edit
-				// did nothing.
-				this.publishError(
-					this.settingsRefusal.onReload(outcome, this.config !== undefined),
-				);
-				publishSettingsSnapshot();
-			}
+			},
 		});
-	}
-
-	currentConfig(): Config | undefined {
-		return this.config;
+		const stopWatching = this.settings.watch(2000);
+		this.stopWatchingConfig = () => {
+			stopWatching();
+			unsubscribe();
+		};
 	}
 
 	/**
@@ -9566,13 +9982,7 @@ export class AppController {
 	 * an edit to the file left Scratch and the OS appearance where they were
 	 * and a Settings save left the Agent actions and the profile's socket.
 	 */
-	adoptConfig(accepted: Config): void {
-		const config = withProfileRuntimes(accepted, activeProfile()).config;
-		this.config = config;
-		this.settingsRefusal.accepted();
-		// `general.default_view`, for the Workspaces made from now on; the ones
-		// open keep the view they remember (`model/editorView.ts`).
-		this.coordinator.model.setDefaultEditorView(defaultViewOf(config));
+	private settingsAccepted(config: Config): void {
 		// A new `[scratch] daily` names a different folder for today, and that
 		// folder is Scratch from now on; the old one stays as an ordinary row.
 		// Not caught here: a failure goes to the main process's root.
@@ -9600,6 +10010,10 @@ export class AppController {
 		// `[agents] auto_compact_*` is read when a conversation changes; an
 		// idle one would not notice the setting turned on until too late.
 		this.agentWiring?.conversations.registry.reconsiderCacheKeeping();
+		// `general.workbench_discard_minutes` is read by a plan, and its
+		// deadline set by one: without a plan now, a frozen workbench kept the
+		// old discard deadline until something else happened to plan.
+		this.reconcileWorkbenches();
 	}
 
 	//#endregion
@@ -9696,7 +10110,7 @@ export class AppController {
 		runtime: Runtime = localRuntime(),
 	): Promise<GitCommand> {
 		const git = await runtime.resolveProgram(
-			this.config?.runtimes.git ?? "git",
+			this.config.runtimes.git,
 			this.launchEnvironment["PATH"] ?? "",
 		);
 		if (git.kind === "unavailable") {
@@ -9786,7 +10200,10 @@ export class AppController {
 	 * nothing, which is the point: a record would have claimed the Issue while
 	 * `master` was checked out.
 	 */
-	private async assignIssue(request: IssueAssignment): Promise<AppOutcomeWire> {
+	private async assignIssue(
+		request: IssueAssignment,
+		how: IssuePromptHow = {},
+	): Promise<AppOutcomeWire> {
 		const item = parseGitHubItemUrl(request.issueUrl);
 		if (!item) {
 			throw workspaceFailure("That is not a GitHub Issue or pull request URL.");
@@ -9797,13 +10214,19 @@ export class AppController {
 			// with its editor, and no agent is started or told anything.
 			return this.openFolder(opening);
 		}
-		await this.openFolder(opening, undefined, "automatic", "for-agent");
+		const quiet = how.focus === "none";
+		let workspaceId: WorkspaceId;
+		if (quiet) {
+			workspaceId = await this.openFolderUnfocused(opening);
+		} else {
+			await this.openFolder(opening, undefined, "automatic", "for-agent");
+			workspaceId = this.openedWorkspaceId(opening);
+		}
 		// Not `openFolder(opening, withAgent)`: this flow has more to do around
 		// the creation than that shortcut can express — the Agent goes beside the
 		// editor when the person asked for that, it may resume a session, and the
 		// Issue's prompt is queued against whichever Agent it produced — but
 		// *which workspace opening produced* is the same fact, read the same way.
-		const workspaceId = this.openedWorkspaceId(opening);
 		const agentsBefore = new Set(
 			this.coordinator.model.workspaces.flatMap((workspace) =>
 				workspace.agents.map((agent) => agent.id),
@@ -9820,9 +10243,10 @@ export class AppController {
 			...(request.resume === undefined
 				? {}
 				: { resume: sessionId(request.resume) }),
+			...(quiet ? { focus: "none" as const } : {}),
 		});
-		this.queueIssuePrompt(agentsBefore, item, request.actionId);
-		await this.syncEditorView();
+		this.queueIssuePrompt(agentsBefore, item, request.actionId, how);
+		if (!quiet) await this.syncEditorView();
 		return outcomeWire(
 			settled,
 			this.coordinator.readiness,
@@ -10074,9 +10498,6 @@ export class AppController {
 		handle(CHANNELS.startWorkspacePicker, (_event, query: string) => {
 			this.cancelPicker?.();
 			const config = this.config;
-			if (!config) {
-				throw namedFailure(new Error("config is unavailable"));
-			}
 			const operationId = randomUUID();
 			this.cancelPicker = startWorkspacePicker(
 				config,
@@ -10210,13 +10631,10 @@ export class AppController {
 			// wrong: a source that is a command can hang, and the person is
 			// looking at "Searching…" while it does. It is a lookup like the
 			// others and is bounded like the others.
-			const parents =
-				config === undefined
-					? []
-					: await this.boundedLookup(
-							"the folders a clone could go into",
-							(cancel) => collectParentDirectories(config, cancel),
-						);
+			const parents = await this.boundedLookup(
+				"the folders a clone could go into",
+				(cancel) => collectParentDirectories(config, cancel),
+			);
 			return cloneParentChoices(config, parents);
 		});
 		// Who `gh` says this person is, asked when a sheet needs it rather than
@@ -10294,7 +10712,7 @@ export class AppController {
 			// Either kind: which clones a repository has is a question about the
 			// repository, and an Issue and a pull request name theirs the same way.
 			const issue = parseGitHubItemUrl(issueUrl);
-			if (!config || !issue) {
+			if (!issue) {
 				throw workspaceFailure(
 					"That is not a GitHub Issue or pull request URL.",
 				);
@@ -10424,6 +10842,38 @@ export class AppController {
 		});
 
 		handle(CHANNELS.getRepositoryStatus, () => this.lastRepositoryStatus);
+		handle(
+			CHANNELS.getOrchestratorBoard,
+			() => this.orchestrator?.wire() ?? EMPTY_BOARD,
+		);
+		// The person's answer to an escalation: the window's, and only the
+		// window's. No `--tell` port reaches `OrchestratorService.answer`.
+		handle(
+			CHANNELS.answerEscalation,
+			(_event, id: unknown, markdown: unknown) => {
+				try {
+					if (typeof id !== "number" || typeof markdown !== "string")
+						throw new Error("an answer names an escalation and has words");
+					this.requireOrchestrator().answer(id, markdown);
+				} catch (error: unknown) {
+					throw namedFailure(error);
+				}
+			},
+		);
+		handle(CHANNELS.startOrchestrator, async () => {
+			try {
+				await this.startOrchestratorFromWindow();
+			} catch (error: unknown) {
+				throw namedFailure(error);
+			}
+		});
+		handle(CHANNELS.setOrchestratorPaused, (_event, paused: unknown) => {
+			if (typeof paused !== "boolean")
+				throw namedFailure(new Error("paused is true or false"));
+			const events = this.requireOrchestrator().events;
+			if (paused) events.pause();
+			else events.resume();
+		});
 		handle(CHANNELS.getUsageLimits, () => this.usageLimits.wire());
 
 		// Destructive. `force` says the page already asked and was told to go
@@ -10629,14 +11079,32 @@ export class AppController {
 				shellWindow().toasts.setSize(size);
 			},
 		);
+		// The `tooltip` view is exactly as big as the box the page drew, for
+		// the same reason the notices are: a native view takes every click
+		// inside its bounds whether or not anything is painted there. See
+		// `tooltipView.ts`.
+		receive(
+			CHANNELS.tooltipSize,
+			(_event, size: { readonly width: number; readonly height: number }) => {
+				shellWindow().tooltip.setSize(size);
+			},
+		);
+		// The Sidebar asking for a tooltip over the window, about one of its
+		// own rows. It composes the sentence and knows where the pointer is
+		// resting; main owns where anything in the window goes. The anchor
+		// arrives in window coordinates — see `SidebarAreaWire` for how the
+		// page knows its own origin, which is main's number and not a
+		// measurement.
 		// A row's context menu (or a diagram's, from the Agents page), as a
 		// native menu over the window, so no view's bounds can clip it. The
 		// page's point plus the place main laid that page is where the click
-		// was.
+		// was. The tooltip goes first: it was about
+		// the row the pointer rested on, and the menu is what is being read now.
 		handle(
 			CHANNELS.showContextMenu,
 			(event, request: ContextMenuRequestWire) => {
 				const window = shellWindow();
+				window.tooltip.hide();
 				return popupContextMenu(
 					window.window,
 					request,
@@ -10644,6 +11112,24 @@ export class AppController {
 				);
 			},
 		);
+		receive(CHANNELS.showTooltip, (_event, request: TooltipRequestWire) => {
+			shellWindow().tooltip.show(request);
+		});
+		receive(CHANNELS.hideTooltip, () => {
+			shellWindow().tooltip.hide();
+		});
+		// The pointer left the row — which the Sidebar cannot tell from the
+		// pointer arriving in the tooltip, two pixels away in another view. It
+		// is a request; main holds the box for a grace and the tooltip page's
+		// own report of where the pointer is decides. See `tooltipView.ts`.
+		receive(CHANNELS.releaseTooltip, () => {
+			shellWindow().tooltip.release();
+		});
+		// The other half of that: the `tooltip` page saying whether the pointer
+		// is in the box it drew.
+		receive(CHANNELS.tooltipPointer, (_event, inside: boolean) => {
+			shellWindow().tooltip.pointerIs(inside);
+		});
 		// "Try Again" on a notice. The button is on the toasts page and what it
 		// restarts is the App Shell page's projection, so main is what joins
 		// them — the same shape as every other command a page carries out.
@@ -10705,19 +11191,17 @@ function at(position: ControlPosition | undefined): string {
 		: ` at line ${position.line}, column ${position.column},`;
 }
 
-function toDomainProfile(
-	profile: ConfiguredAgentProfile,
-	agents: AgentsConfig,
-): AgentProfile {
-	return AgentProfile.create(
-		agentProfileId(profile.id),
-		profile.display_name,
-		profile.kind,
-		profile.command,
-		profile.args,
-		new Map(Object.entries(profile.env)),
-		profilePresentation(profile, agents),
-	);
+/**
+ * How the Issue flow's first message goes out, where the caller decides it
+ * rather than the action: `start` overrides the action's `ActionStart` for one
+ * assignment (`issue assign --send|--draft`), and `review` its
+ * `confirm_before_send` (false from `devhub --tell`, which draws no sheet).
+ */
+interface IssuePromptHow {
+	readonly start?: ActionStart;
+	readonly review?: boolean;
+	/** `"none"` from `devhub --tell`: nothing is selected, shown or focused. */
+	readonly focus?: IntentFocus;
 }
 
 let current: AppController | undefined;
@@ -10725,6 +11209,8 @@ let current: AppController | undefined;
 export async function createAppController(
 	userDataPath: string,
 	cliArgs: NativeParsedArgs,
+	/** The settings DevHub runs on, loaded before the window (`bootstrapShell`). */
+	settings: RunningSettings,
 ): Promise<AppController> {
 	if (current) {
 		throw new Error("the App Shell controller already exists");
@@ -10771,47 +11257,7 @@ export async function createAppController(
 		devcontainer: { path: devhubProduct.devcontainerPath ?? "devcontainer" },
 	});
 
-	// One switch, resolved once: which DevHub this is, and therefore where its
-	// settings, its state and its tmux server are. See model/profile.ts.
-	const profile = activeProfile();
-	const seeded = seedProfileSettings(
-		profile,
-		profileLocations(DEFAULT_PROFILE, homedir()),
-	);
-	if (seeded.kind === "copied") {
-		console.log(
-			`[devhub] profile ${profile.profile}: seeded ${seeded.to} from ${seeded.from}`,
-		);
-	}
-	const configStore = new ConfigStore(defaultConfigPaths(homedir()));
-	const settingsRefusal = new SettingsRefusal(configStore.paths.file);
-	let config: Config | undefined;
-	let launchRefusal: AppErrorWire | undefined;
-	try {
-		const loaded = (await configStore.load()).config;
-		const applied = withProfileRuntimes(loaded, profile);
-		if (applied.overriddenSocketName !== undefined) {
-			console.log(
-				`[devhub] profile ${profile.profile}: runtimes.tmux_socket_name = "${applied.overriddenSocketName}" is ignored here; this profile uses "${profile.tmuxSocketName}"`,
-			);
-		}
-		config = applied.config;
-		const migration = configStore.lastMigration();
-		if (migration.kind === "migrated") {
-			console.log(
-				`[devhub] settings: folded ${migration.from} into settings.toml and kept the old file as ${migration.to}`,
-			);
-		}
-	} catch (error) {
-		// A config that will not parse is not a reason not to start: the shell
-		// comes up, and the failure is reported to the page and the Settings
-		// window (`configStore.lastDiagnostic()`) rather than taking the app
-		// down. Said here too, because a person who cannot open Settings still
-		// has the log.
-		console.error("[devhub] settings could not be read:", error);
-		config = undefined;
-		launchRefusal = settingsRefusal.atLaunch(error);
-	}
+	const config = settings.config;
 
 	const stateStore = new JsonStateStore(
 		join(userDataPath, "devhub", "state.json"),
@@ -10833,24 +11279,17 @@ export async function createAppController(
 	markStarting(state);
 	await stateStore.saveState(state);
 
-	const profiles = (config?.agentProfiles ?? []).map((profile) =>
-		toDomainProfile(profile, config!.agents),
+	const profiles = config.agentProfiles.map((profile) =>
+		toDomainProfile(profile, config.agents),
 	);
 	// Scratch is today's folder, worked out now rather than read from the file:
 	// a file from yesterday names yesterday's folder as an ordinary Workspace,
-	// and today's becomes Scratch. With no readable settings it is the
-	// default, like every other setting — the settings failure is already on
-	// its way to the person.
-	const today = await scratchDay(scratchDaily(config), new Date(), homedir());
+	// and today's becomes Scratch.
+	const today = await scratchDay(config.scratch.daily, new Date(), homedir());
 	let model: AppModel;
 	let projectionFailure: string | undefined;
 	try {
-		model = hydrateModel(
-			state,
-			profiles,
-			today.workspace,
-			defaultViewOf(config),
-		);
+		model = hydrateModel(state, profiles, today.workspace);
 	} catch (error) {
 		// Two different things used to arrive here and both started the app
 		// empty in silence, which is every workspace gone and a working-looking
@@ -10863,7 +11302,7 @@ export async function createAppController(
 		// attached: starting empty would move it somewhere it cannot be found.
 		if (!(error instanceof StateError)) throw error;
 		projectionFailure = error.describe(stateStore.path);
-		model = new AppModel(today.workspace, defaultViewOf(config));
+		model = new AppModel(today.workspace);
 	}
 	if (today.failure !== undefined) {
 		model.markWorkspaceUnavailable(
@@ -10873,15 +11312,13 @@ export async function createAppController(
 	}
 
 	const created = new AppController(
-		configStore,
+		settings,
 		stateStore,
 		cliArgs,
 		model,
 		state,
-		config,
 		previousExit,
 		load.metadata.origin === "fresh",
-		settingsRefusal,
 	);
 	current = created;
 	// Every bring-up, whoever asked for it, tells the Workspaces attached to
@@ -10889,9 +11326,11 @@ export async function createAppController(
 	onContainerStarted((host, containerId) => {
 		created.noteContainerStarted(host, containerId);
 	});
-	// Before the pages ask for anything: what they are told when they need
-	// settings is this same notice (`requireConfig`).
-	if (launchRefusal !== undefined) current.noteStartupFailure(launchRefusal);
+	// The one notice about a settings file this run could not use. Nothing
+	// else says it: everything runs on the defaults in the meantime.
+	if (settings.launchRefusal !== undefined) {
+		current.noteStartupFailure(settings.launchRefusal);
+	}
 	// A file DevHub refused is a session that vanished, and there is exactly one
 	// place to say so before there is a page to say it to. Both halves report
 	// the same way: the file would not load, or it loaded and would not project.
@@ -10917,11 +11356,6 @@ export async function createAppController(
 		);
 	}
 	return current;
-}
-
-/** `[scratch] daily`, or its default when there are no readable settings. */
-function scratchDaily(config: Config | undefined): string {
-	return config?.scratch.daily ?? DEFAULT_SCRATCH_DAILY;
 }
 
 export function appController(): AppController {
@@ -10959,17 +11393,6 @@ function tellTerminalPane(pane: MarkedPane) {
 		command: pane.command,
 		title: pane.title,
 		dead: pane.dead,
-	};
-}
-
-/** The two theme names a config gives. */
-function colorThemeNamesOf(config: Config): {
-	readonly dark: string;
-	readonly light: string;
-} {
-	return {
-		dark: config.appearance.themeDark,
-		light: config.appearance.themeLight,
 	};
 }
 

@@ -28,6 +28,10 @@ import {
 } from "../ipc/settings";
 import { FONT_FAMILY_RULE } from "../model/fontFamily";
 import {
+  ORCHESTRATOR_PROMPT_RULE,
+  ORCHESTRATOR_ROOT_RULE,
+} from "../model/orchestratorSettings";
+import {
   DUPLICATE_RULE,
   ENVIRONMENT_NAME_RULE,
   EXCLUDE_NAME_RULE,
@@ -76,6 +80,8 @@ export function ruleMessage(code: SettingsDiagnosticCodeWire): string {
       return PROJECT_DIRECTORY_RULE;
     case "invalid_resume_message":
       return RESUME_MESSAGE_RULE;
+    case "invalid_orchestrator":
+      return `${ORCHESTRATOR_ROOT_RULE} orchestrator.presentation is gui or tui, and orchestrator.profile a profile's id. ${ORCHESTRATOR_PROMPT_RULE}`;
     case "ambiguous_date_token":
       return DATE_TOKEN_RULE;
     case "invalid_exclusion":
@@ -100,8 +106,6 @@ export function ruleMessage(code: SettingsDiagnosticCodeWire): string {
       return "An agent profile runs Codex, Claude, Cursor, or something else DevHub reads no status from.";
     case "invalid_appearance":
       return "A font size is 9 to 24, a line height 1 to 2, an inset 0 to 64, and a sidebar density Compact or Comfortable.";
-    case "invalid_default_view":
-      return "A Workspace's editor area shows its terminal (`terminal`) or its VS Code editor (`editor`).";
     case "invalid_mac_option_is_meta":
       return 'Option is Meta in DevHub\'s terminals with `true`, the left Option only with `"left"`, or never with `false`.';
     case "invalid_string":

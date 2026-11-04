@@ -19,6 +19,7 @@ import type {
 	AgentLaunchWire,
 	AgentPresentationWire,
 	AgentProfiles,
+	AgentStatusWire,
 	AppAppearance,
 	AppError,
 	AppIntent,
@@ -514,6 +515,114 @@ export interface RepositoryStatusWire {
 	readonly diagnostic?: string;
 }
 
+/** One entry of an escalation's thread. See `model/escalations.ts`. */
+export interface EscalationEntryWire {
+	readonly role: "orchestrator" | "human";
+	readonly markdown: string;
+	/** ms since the epoch. */
+	readonly at: number;
+	readonly options?: readonly string[];
+}
+
+/** An agent an escalation is about, as the board names it. */
+export interface BoardAgentRefWire {
+	readonly agentId: string;
+	/** Its name now; absent when DevHub has no such agent any more. */
+	readonly name?: string;
+	readonly workspaceLabel?: string;
+	/** Its Sidebar status, while it is there. */
+	readonly status?: string;
+}
+
+export interface EscalationWire {
+	readonly id: number;
+	readonly title: string;
+	readonly state: "needs_answer" | "in_progress" | "closed";
+	readonly entries: readonly EscalationEntryWire[];
+	readonly agents: readonly BoardAgentRefWire[];
+	readonly workspaceId?: string;
+	readonly links: readonly string[];
+	readonly createdAt: number;
+	readonly updatedAt: number;
+	/** Since when it has been in `state`: the last entry, or the close. */
+	readonly stateSince: number;
+	readonly closed?: { readonly at: number; readonly note?: string };
+}
+
+/** One agent in 不明: idle, with no open escalation naming it. */
+export interface UnaccountedAgentWire {
+	readonly agentId: string;
+	readonly name: string;
+	readonly workspaceId: string;
+	readonly workspaceLabel: string;
+	readonly idleSince: number;
+}
+
+/**
+ * The Orchestrator screen's board: the three lanes, the orchestrator, and
+ * whether its events are paused. Pushed whenever any of it moves.
+ */
+export interface OrchestratorBoardWire {
+	readonly revision: number;
+	/** The orchestrator agent, while one is assigned. */
+	readonly orchestratorAgentId?: string;
+	/**
+	 * Whether the window can start one, and from what: `[orchestrator]` as
+	 * DevHub runs on it. `problem` is why it cannot, in a sentence.
+	 */
+	readonly start: {
+		readonly root?: string;
+		readonly profile?: string;
+		readonly presentation?: "gui" | "tui";
+		readonly problem?: string;
+	};
+	/** Events are held, not delivered; `held` of them so far. */
+	readonly paused: boolean;
+	readonly held: number;
+	/** Oldest question first. */
+	readonly needsAnswer: readonly EscalationWire[];
+	/** Answered longest ago first. */
+	readonly inProgress: readonly EscalationWire[];
+	/** Most recently closed first; the last few only. */
+	readonly closed: readonly EscalationWire[];
+	readonly unaccounted: readonly UnaccountedAgentWire[];
+	/** How long an idle agent goes unaccounted for before it is listed. */
+	readonly graceMs: number;
+}
+
+export const EMPTY_BOARD: OrchestratorBoardWire = {
+	revision: 0,
+	start: {},
+	paused: false,
+	held: 0,
+	needsAnswer: [],
+	inProgress: [],
+	closed: [],
+	unaccounted: [],
+	graceMs: 60_000,
+};
+
+/** The board, read and kept current. The Sidebar's row and the Agents page. */
+export interface OrchestratorBoardBridge {
+	getOrchestratorBoard(): Promise<OrchestratorBoardWire>;
+	onOrchestratorBoard(
+		listener: (board: OrchestratorBoardWire) => void,
+	): () => void;
+}
+
+/** What the Orchestrator screen does that no other page may. */
+export interface OrchestratorActionsBridge {
+	/**
+	 * The person's answer to an escalation. **The only way an answer is
+	 * written**: no `devhub --tell` command reaches it.
+	 */
+	answerEscalation(id: number, markdown: string): Promise<void>;
+	/** Start the orchestrator from `[orchestrator]`, as the board's button does. */
+	startOrchestrator(): Promise<void>;
+	/** Hold the orchestrator's events (true), or deliver them again (false). */
+	setOrchestratorPaused(paused: boolean): Promise<void>;
+}
+
 /**
  * What the page has put in the content area.
  *
@@ -628,8 +737,17 @@ export interface WorkbenchAreaWire {
 /**
  * The rectangle the Sidebar's view is laid into, as main computed it.
  *
- * Main's own number and never the page's: a context menu the Sidebar asks for
- * is placed at the page's point plus this origin (`contextMenuPoint`).
+ * Pushed for one reason: the Sidebar has to be able to say where one of its
+ * rows is *in the window*, and a page cannot work that out. `window.screenX`
+ * is the screen's and needs the window's own origin subtracted back off;
+ * `documentElement`'s box is the view's own and is one frame stale after main
+ * moves it — measured, the collapsed Sidebar went on answering 249 for seconds
+ * after being narrowed to 76. So the origin is the owner's number, told to the
+ * page, exactly as the workbench area is.
+ *
+ * It is the whole rectangle rather than just the origin because the page has
+ * to clip its anchor to it: a row scrolled half out of the column has half a
+ * rectangle, and a tooltip pointing at the invisible half points at nothing.
  */
 export interface SidebarAreaWire {
 	readonly x: number;
@@ -641,7 +759,8 @@ export interface SidebarAreaWire {
 /**
  * Where the cursor is, as the floating Sidebar's page asks main once the
  * pointer has left its document (`useSidebarOverlay.ts`): whether it is still
- * on the card, and whether the window is in front. See `windowLayout.sidebarOverlayHolds`.
+ * on the card or on the tooltip a row raised, and whether the window is in
+ * front. See `windowLayout.sidebarOverlayHolds`.
  */
 export interface SidebarPointerWire {
 	readonly inside: boolean;
@@ -669,6 +788,150 @@ export interface ContextMenuItemWire {
 export interface ContextMenuRequestWire {
 	readonly items: readonly ContextMenuItemWire[];
 	readonly at: { readonly x: number; readonly y: number };
+}
+
+/**
+ * A tooltip the Sidebar is asking for, in the window's own coordinates.
+ *
+ * The Sidebar composes the sentence and knows which row the pointer is
+ * resting on; main owns where anything in the window goes. So the page sends
+ * the two facts only it has — what to say and which rectangle it is about —
+ * and never learns where it ended up. Which side of that rectangle the box
+ * goes on is not one of them: it is beside the row, always, and that is
+ * `tooltipRect`'s to know.
+ *
+ * `anchor` is in **window** coordinates, converted by the page from its own
+ * box plus the rectangle main told it it occupies (`SidebarAreaWire`). That
+ * conversion is the one thing the page must get right, and it is one addition.
+ */
+export interface TooltipRequestWire {
+	readonly lines: readonly TooltipLineWire[];
+	readonly anchor: SidebarAreaWire;
+}
+
+/**
+ * One fact, as a tooltip draws it: a mark, the fact itself, and how it is set.
+ *
+ * A tooltip used to be a string, and the string was a sentence about a row
+ * composed out of label words — *widget workspace, path /projects/widget,
+ * branch main*. Nobody reads that: the words "workspace", "path" and "branch"
+ * are three quarters of the ink and they are the part the reader already knows,
+ * because they are asking about a row in a list of workspaces.
+ *
+ * So a line is a fact and the mark in front of it is what the label word was:
+ * the branch mark, then the branch. The reader recognises the mark the same way
+ * they recognise it on the row, because it *is* the row's mark — `icon` is a
+ * `GlyphName`, an identifier and never a drawing, so the tooltip page maps it
+ * through the same `icons.tsx` the Sidebar draws from. Two pages, one set of
+ * marks, and no SVG on the wire.
+ *
+ * `spoken` is what the words would have been. It is not sent — a screen reader
+ * is never shown this — it is what the same composition produces for the row's
+ * `aria-label`, which is the one place a label word still belongs. See
+ * `shell/components/sidebar/rowDescription.ts`, where both come from one list
+ * of facts, so the tooltip and the accessible name cannot come to disagree.
+ *
+ * A line is a fact in words (`TooltipFactLineWire`) or a measure drawn as a
+ * bar (`TooltipMeterLineWire`), told apart by `kind`.
+ */
+export type TooltipLineWire = TooltipFactLineWire | TooltipMeterLineWire;
+
+/** A fact in words, behind the mark the row would have drawn for it. */
+export interface TooltipFactLineWire {
+	/** Absent: a line is a fact unless it says it is something else. */
+	readonly kind?: undefined;
+	readonly icon?: GlyphNameWire;
+	readonly text: string;
+	/**
+	 * How the line is set. The name of the thing is `name`; anything that
+	 * qualifies it is `muted`; `note` is the stronger dim ink for a reason
+	 * something is not happening; `danger` is a failure.
+	 */
+	readonly style?: "name" | "muted" | "note" | "danger";
+	/**
+	 * The status colour this line's mark and words take, when the line is about
+	 * an Agent's status. Absent everywhere else, because nothing else in the
+	 * Sidebar is coloured.
+	 */
+	readonly tone?: AgentStatusWire;
+	/**
+	 * Where this fact leads, when the fact is a place.
+	 *
+	 * Three of a row's facts name a page on GitHub — the repository, the Issue,
+	 * the pull request — and the row's tooltip is where they are followed: the
+	 * row's own marks carry no hover and the folder glyph is inert, so the box
+	 * a person is reading is the thing they act on. Composed with the rest of
+	 * the facts (`shell/components/sidebar/rowDescription.ts`) and only ever an
+	 * `https://github.com/` page (`shell/githubPage.ts`), which the tooltip page
+	 * checks again before it follows one. Absent on every fact that is not a
+	 * place.
+	 */
+	readonly href?: string;
+	/**
+	 * A few subdued words after the fact, on the same line: where a Workspace
+	 * is — `· SSH: host`, `· dev container: name` — beside its name in the
+	 * tooltip's heading, or what a worktree was cut from —
+	 * `(worktree of ~/src/widget)` — beside its path. Drawn as given.
+	 */
+	readonly qualifier?: string;
+	/**
+	 * The absolute path this fact's text names, when it names one: the box
+	 * draws a quiet copy button inline right after it that puts this on the
+	 * clipboard (`TooltipBridge.writeClipboard`). The text is `~`-abbreviated;
+	 * this is not.
+	 */
+	readonly copy?: string;
+	/** The same, for a path the `qualifier` names. */
+	readonly qualifierCopy?: string;
+	/**
+	 * Where in the `qualifier` that path is written — the words the copy button
+	 * for `qualifierCopy` follows, so it sits right after the path it copies
+	 * (`(worktree of ~/src/widget⧉)`) rather than after the closing bracket.
+	 * Absent, or not found in the qualifier: after the whole qualifier.
+	 */
+	readonly qualifierCopyAfter?: string;
+}
+
+/**
+ * How much of something is used, drawn as a labelled bar: a CLI's rate-limit
+ * window, today the only one.
+ *
+ * The line carries the numbers and not the words, because the words depend on
+ * when the tooltip is read: "resets in 2h 10m" and whether the reading is
+ * already history (its reset has passed, and nothing newer came in) are worked
+ * out by the tooltip page as it draws, from its own clock. Composed at the
+ * row, they would be as old as the Sidebar's last render.
+ */
+export interface TooltipMeterLineWire {
+	readonly kind: "meter";
+	/** What is measured, in words: "5-hour", "7-day", "primary". */
+	readonly label: string;
+	/** 0–100; absent when the CLI did not say. */
+	readonly usedPercent?: number;
+	/** When the measure starts again from zero, epoch milliseconds; absent when not said. */
+	readonly resetsAt?: number;
+}
+
+/**
+ * Which mark a tooltip line carries, by name.
+ *
+ * It is a plain string on the wire and is checked against the drawings the
+ * tooltip page actually has: a name that does not resolve draws no mark rather
+ * than throwing, because a missing icon beside a fact still says the fact.
+ */
+export type GlyphNameWire = string;
+
+/** What the tooltip page is given to draw: the facts, and nothing else. */
+export interface TooltipContentWire {
+	readonly lines: readonly TooltipLineWire[];
+	/**
+	 * The most room the box may take, in the page's own CSS pixels: the
+	 * window's content area less the margin `tooltipRect` keeps, divided by the
+	 * page's zoom. The box wraps to this width and stops at this height rather
+	 * than growing past the window and being cut off by its own view. Absent:
+	 * no limit beyond the stylesheet's own.
+	 */
+	readonly room?: { readonly width: number; readonly height: number };
 }
 
 /**
@@ -1114,7 +1377,8 @@ export interface SidebarBridge
 		AppearanceBridge,
 		RepositoryStatusBridge,
 		UsageLimitsBridge,
-		AgentProfilesBridge {
+		AgentProfilesBridge,
+		OrchestratorBoardBridge {
 	/**
 	 * The menu commands whose subject is drawn here, and no others.
 	 *
@@ -1158,8 +1422,13 @@ export interface SidebarBridge
 	 */
 	focusSurface(): Promise<void>;
 	/**
-	 * Where the cursor is, for the floating Sidebar: on the card or not, and
-	 * whether the window is in front. See `SidebarPointerWire`.
+	 * Where main has laid this view, so a row can say where it is in the
+	 * window. See `SidebarAreaWire` — the origin is the owner's number.
+	 */
+	onSidebarArea(listener: (area: SidebarAreaWire) => void): () => void;
+	/**
+	 * Where the cursor is, for the floating Sidebar: on the card or its
+	 * tooltip, and whether the window is in front. See `SidebarPointerWire`.
 	 */
 	sidebarPointer(): Promise<SidebarPointerWire>;
 	/**
@@ -1176,6 +1445,42 @@ export interface SidebarBridge
 	 * runs the item itself, the way its own buttons would.
 	 */
 	showContextMenu(request: ContextMenuRequestWire): Promise<string | undefined>;
+	/**
+	 * Raise a tooltip over the window, about a row in this column.
+	 *
+	 * The Sidebar used to draw its own, which is why the rail had none: a box
+	 * in this document is clipped by this view, and this view is 44px wide on
+	 * a collapsed rail. It asks now, and the tooltip is a child of the window
+	 * (`main/shell/tooltipView.ts`), so the sentence may run out over the
+	 * editor.
+	 *
+	 * One way, like `raiseFailure` and for the same reason: what is being sent
+	 * is a fact about the pointer, not a request waiting on an answer, and a
+	 * tooltip that had to await a round trip would arrive after the pointer
+	 * had moved on. The page still owns *when* — at once, now — and the one
+	 * tooltip for the whole tree — because only it can see the pointer in this
+	 * view. It no longer owns the leave: see `releaseTooltip`.
+	 */
+	showTooltip(request: TooltipRequestWire): void;
+	/**
+	 * Take the tooltip down at once. Something moved out from under it.
+	 *
+	 * A scroll, a resize, the window losing focus, the keyboard leaving the
+	 * row: in every one of these the row the sentence is about is gone or
+	 * unreachable, and there is nothing to wait to find out.
+	 */
+	hideTooltip(): void;
+	/**
+	 * The pointer left the row. **A request, not an order.**
+	 *
+	 * The tooltip is a different view from this one, so a pointer travelling
+	 * from the row into the box leaves this view — and this page cannot tell
+	 * that from a pointer leaving for the editor. Only main sees both views, so
+	 * only main can decide: it holds the tooltip for a short grace and takes it
+	 * down unless the tooltip page says the pointer arrived there. See
+	 * `main/shell/tooltipView.ts`.
+	 */
+	releaseTooltip(): void;
 }
 
 /** Text and its HTML rendering, for `writeClipboardRich`. */
@@ -1208,7 +1513,9 @@ export interface AgentsBridge
 		ProjectionBridge,
 		AppearanceBridge,
 		RepositoryStatusBridge,
-		AgentActionsBridge {
+		AgentActionsBridge,
+		OrchestratorBoardBridge,
+		OrchestratorActionsBridge {
 	/** Put a modal on screen — an injection to review. */
 	openModal(request: ModalRequest): Promise<string>;
 	openExternalUrl(url: string): Promise<void>;
@@ -1394,6 +1701,74 @@ export interface ToastsBridge extends PageBridge {
 	 * in the window starts at the same moment.
 	 */
 	reportListening(): void;
+}
+
+/**
+ * The one box a tooltip is drawn in — `tooltip.html`.
+ *
+ * The smallest bridge DevHub has, smaller than the notices': a tooltip is a
+ * sentence somebody else composed, and this page only draws it and says how
+ * big it came out.
+ *
+ * **What is deliberately not here is the anchor.** The Sidebar sends it
+ * (`TooltipRequestWire`) and main keeps it: it is the input to
+ * `windowLayout.ts`, which turns it into a rectangle this page never sees.
+ * Putting it on this bridge would be a member whose page has no use for it —
+ * the shape `onModals` had on four bridges that could never receive it, and
+ * the exact thing the per-page contract exists to make unspellable.
+ */
+export interface TooltipBridge extends PageBridge {
+	/** The sentence to draw, or nothing at all to draw none. */
+	onTooltip(
+		listener: (tooltip: TooltipContentWire | undefined) => void,
+	): () => void;
+	/**
+	 * How big the box came out.
+	 *
+	 * This page's whole geometry protocol with the window, and it exists
+	 * because a `WebContentsView` is a native view whose hit testing is by
+	 * rectangle: every click inside its bounds is its own, whether or not
+	 * anything is painted there. So the view is exactly as big as the tooltip,
+	 * and this is the page saying how big that is. Nothing to say is a size of
+	 * zero, which takes the view out of the window entirely.
+	 *
+	 * One way, like `reportToastsSize`: a measurement is a fact the page has,
+	 * not a request it is waiting on.
+	 */
+	reportTooltipSize(size: {
+		readonly width: number;
+		readonly height: number;
+	}): void;
+	/**
+	 * Whether the pointer is in the box right now.
+	 *
+	 * The other half of the arbitration the Sidebar's `releaseTooltip` begins.
+	 * The row and the box are different views, so the pointer crossing from one
+	 * to the other is a leave in one document and an enter in the other, with
+	 * nothing in either page able to join them. Main joins them: it holds a
+	 * released tooltip for a grace, `true` within that grace keeps it up, and
+	 * `false` takes it down at once.
+	 *
+	 * One way, like the measurement beside it: where the pointer is, is a fact
+	 * this page has, not a request it is waiting on.
+	 */
+	reportTooltipPointer(inside: boolean): void;
+	/**
+	 * Follow one of the box's links.
+	 *
+	 * A tooltip line that names a page on GitHub (`TooltipFactLineWire.href`)
+	 * is drawn as a link, and a click on it goes to the person's browser. It is
+	 * not left to the navigation backstop in `externalLinks.ts`: that one
+	 * catches what a page did not mean to do, and a refusal disappearing into
+	 * it is a click that reports nothing.
+	 */
+	openExternalUrl(url: string): Promise<void>;
+	/**
+	 * Put a path on the clipboard: the box's copy buttons, beside a row's
+	 * folder and the checkout a worktree was cut from. Through main, the way
+	 * every copy DevHub makes is, since this view never holds focus.
+	 */
+	writeClipboard(text: string): Promise<void>;
 }
 
 /** Everything DevHub stops to ask — `picker.html`. */
@@ -1619,8 +1994,10 @@ export interface TaskManagerPageBridge extends PageBridge {
 /**
  * Channel names, for every page there is.
  *
- * Requests are `invoke`/`handle`, except the three that answer nothing and
- * cannot (`raiseFailure`, `toastsSize`, `retryApp`); the rest are pushes. No
+ * Requests are `invoke`/`handle`, except the eight that answer nothing and
+ * cannot (`raiseFailure`, `toastsSize`, `retryApp`, `showTooltip`,
+ * `hideTooltip`, `releaseTooltip`, `tooltipSize`, `tooltipPointer`); the rest
+ * are pushes. No
  * page reaches all of them — which page may spell which is decided by the
  * preload it was loaded with, and stated by the bridge interfaces above.
  */
@@ -1653,6 +2030,10 @@ export const CHANNELS = {
 	assignIssue: "devhub:assign-issue",
 	getRepositoryStatus: "devhub:get-repository-status",
 	getUsageLimits: "devhub:get-usage-limits",
+	getOrchestratorBoard: "devhub:get-orchestrator-board",
+	answerEscalation: "devhub:answer-escalation",
+	startOrchestrator: "devhub:start-orchestrator",
+	setOrchestratorPaused: "devhub:set-orchestrator-paused",
 	cloneProject: "devhub:clone-project",
 	projectDefaultDirectory: "devhub:project-default-directory",
 	listSshHosts: "devhub:list-ssh-hosts",
@@ -1713,11 +2094,25 @@ export const CHANNELS = {
 	raiseFailure: "devhub:raise-failure",
 	/** The `toasts` page saying how much room its notices take up. */
 	toastsSize: "devhub:toasts-size",
+	/** Where main laid the Sidebar, so a row can say where it is in the window. */
+	sidebarAreaChanged: "devhub:sidebar-area-changed",
 	sidebarPointer: "devhub:sidebar-pointer",
 	/** The chord prefix was armed or disarmed: the Sidebar numbers its rows. */
 	chordArmedChanged: "devhub:chord-armed-changed",
 	/** A row's context menu, put up by main as a native menu. */
 	showContextMenu: "devhub:show-context-menu",
+	/** The Sidebar asking for a tooltip over the window, about one of its rows. */
+	showTooltip: "devhub:show-tooltip",
+	/** The Sidebar taking it down again, at once. */
+	hideTooltip: "devhub:hide-tooltip",
+	/** The pointer left the row: main decides, after a grace. */
+	releaseTooltip: "devhub:release-tooltip",
+	/** The `tooltip` page saying whether the pointer is in the box. */
+	tooltipPointer: "devhub:tooltip-pointer",
+	/** The sentence the `tooltip` page is to draw, or nothing to draw none. */
+	tooltipText: "devhub:tooltip-text",
+	/** The `tooltip` page saying how big the box it drew came out. */
+	tooltipSize: "devhub:tooltip-size",
 	/** "Try Again" on a notice, on its way to the page that owns the boot. */
 	retryApp: "devhub:retry-app",
 	/** A page telling main that a notice has left the screen, and why. */
@@ -1741,6 +2136,8 @@ export const CHANNELS = {
 	repositoryStatusChanged: "devhub:repository-status-changed",
 	/** Claude's and Codex's rate limits, when a GUI Agent reports a change. */
 	usageLimitsChanged: "devhub:usage-limits-changed",
+	/** The Orchestrator board moved: an escalation, 不明, the pause. */
+	orchestratorBoardChanged: "devhub:orchestrator-board-changed",
 } as const;
 
 /**
@@ -1955,20 +2352,17 @@ export interface EditorPlaceholderEvent {
 }
 
 /**
- * `starting`: opening for the first time, the first `Cmd+Q E` on a Workspace
- * included. `restarting`: being rebuilt after a failure. `asleep`: hibernated
- * (`started`) or never started, with the frame it left as a data URL ("" when
- * none could be taken); it waits for Enter or a click (`wakeEditor`), nothing
- * wakes it on its own. `waking`: asleep and opening again, the frame still up.
+ * `starting`: being started (at launch, in the background, or because it was
+ * shown or asked for). `restarting`: being rebuilt after a failure.
+ * `discarded`: closed after being frozen a while, with the frame it left as a
+ * data URL ("" when none could be taken); it waits for Enter or a click
+ * (`wakeEditor`). `waking`: discarded and starting again, the frame still up.
+ * A frozen workbench has none: it is thawed the moment it is shown.
  */
 export type EditorPlaceholderWire =
 	| { readonly kind: "starting" }
 	| { readonly kind: "restarting" }
-	| {
-			readonly kind: "asleep";
-			readonly frame: string;
-			readonly started: boolean;
-	  }
+	| { readonly kind: "discarded"; readonly frame: string }
 	| { readonly kind: "waking"; readonly frame: string };
 
 /**

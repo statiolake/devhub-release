@@ -7,6 +7,7 @@
  * contract has exactly one place to be wrong.
  */
 
+import { metaKeyProblem, metaValueProblem } from "./agentMeta.js";
 import {
   agentId as parseAgentId,
   agentProfileId as parseAgentProfileId,
@@ -251,18 +252,6 @@ export function agentProfilesWire(
   };
 }
 
-export function unavailableAgentProfiles(
-  sequence: number,
-  diagnostic: AgentProfilesWire["diagnostic"],
-): AgentProfilesWire {
-  return {
-    sequence: Math.max(1, sequence),
-    availability: "unavailable",
-    diagnostic,
-    profiles: [],
-  };
-}
-
 /**
  * The gesture, as the model's presentation.
  *
@@ -287,6 +276,10 @@ function layoutWire(layout: SurfaceLayout): LayoutWire {
         editorKey: surfaceKeyName(layout.editor),
         agentKey: surfaceKeyName(layout.agent),
       };
+    case "orchestrator":
+      return layout.agent === undefined
+        ? { kind: "orchestrator" }
+        : { kind: "orchestrator", agentKey: surfaceKeyName(layout.agent) };
     case "unavailable":
       return { kind: "unavailable" };
   }
@@ -300,6 +293,8 @@ function contextWire(
       return { kind: "workspace", workspaceId: context.workspaceId };
     case "agent":
       return { kind: "agent", agentId: context.agentId };
+    case "orchestrator":
+      return { kind: "orchestrator" };
   }
 }
 
@@ -392,12 +387,16 @@ function agentWire(agent: AgentSnapshot): AgentWire {
     presentation: agent.presentation,
     displayName: agent.displayName,
     ...(agent.named ? { named: true } : {}),
+    ...(Object.keys(agent.meta).length === 0 ? {} : { meta: agent.meta }),
     ordinal: agent.ordinal,
     status: agent.status,
     runtimeHealth: agent.runtimeHealth,
     controlState: agentControlStateWire(agent.controlState),
     unread: agent.unread,
     activity: agent.activity,
+    ...(agent.promptCache === undefined
+      ? {}
+      : { promptCache: agent.promptCache }),
     injection: agent.injection,
     automaticActions: agent.automaticActions,
     ...(agent.failure === undefined ? {} : { failure: agent.failure }),
@@ -509,7 +508,6 @@ export function snapshotWire(
     label: workspace.label,
     location: workspaceLocationWire(workspace.location),
     editor: editorAttachmentWire(workspace.root, workspace.editor),
-    editorView: workspace.editorView,
     root: workspace.root,
     displayRoot: abbreviateHome(workspace.root, homeOf(workspace.location)),
     key: workspace.key,
@@ -546,6 +544,9 @@ export function snapshotWire(
     layout: layoutWire(snapshot.layout),
     workspaces,
     scratchWorkspaceId: snapshot.scratchWorkspaceId,
+    ...(snapshot.orchestratorAgentId === undefined
+      ? {}
+      : { orchestratorAgentId: snapshot.orchestratorAgentId }),
     sidebar: {
       width: snapshot.sidebar.width,
       collapsed: snapshot.sidebar.collapsed,
@@ -780,7 +781,6 @@ function defaultErrorModule(code: AppErrorCodeWire): AppErrorModuleWire {
     case "terminal_launcher_unavailable":
     case "terminal_needs_agent":
     case "terminal_needs_agent_view":
-    case "editor_has_no_terminal":
     case "workspace_sessions_left_running":
     case "tmux_command_failed":
     case "tmux_command_timed_out":
@@ -819,7 +819,6 @@ export function errorWireAt(
     code === "usage_unreadable" ||
     code === "terminal_needs_agent" ||
     code === "terminal_needs_agent_view" ||
-    code === "editor_has_no_terminal" ||
     // Pressing the chord again is the retry, and it goes further back.
     code === "closed_not_reopened" ||
     code === "send_to_agent_refused" ||
@@ -1104,6 +1103,12 @@ export function intentFromWire(wire: AppIntentWire): UserIntent {
             },
             presentation,
           };
+        case "orchestrator":
+          return {
+            type: "select_context",
+            context: { kind: "orchestrator" },
+            presentation: "full",
+          };
       }
       break;
     }
@@ -1229,6 +1234,28 @@ export function intentFromWire(wire: AppIntentWire): UserIntent {
         type: "rename_agent",
         agentId: tryParse(() => parseAgentId(wire.agentId)),
         displayName,
+      };
+    }
+    case "reset_agent_name":
+      return {
+        type: "reset_agent_name",
+        agentId: tryParse(() => parseAgentId(wire.agentId)),
+      };
+    case "set_agent_meta": {
+      const { key, value } = wire;
+      if (
+        typeof key !== "string" ||
+        metaKeyProblem(key) !== undefined ||
+        (value !== undefined &&
+          (typeof value !== "string" || metaValueProblem(value) !== undefined))
+      ) {
+        invalid();
+      }
+      return {
+        type: "set_agent_meta",
+        agentId: tryParse(() => parseAgentId(wire.agentId)),
+        key,
+        ...(value === undefined ? {} : { value }),
       };
     }
     case "set_automatic_action": {

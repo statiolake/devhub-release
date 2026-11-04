@@ -307,45 +307,6 @@ describe("dispatch", () => {
   });
 });
 
-describe("what a Workspace's editor area shows", () => {
-  it("is its terminal until it is set to the editor, and back; each change is saved", () => {
-    const driver = new Driver();
-    const scratch = driver.coordinator.model.scratchWorkspaceId;
-    const view = () =>
-      driver.coordinator.snapshot().workspaces.find((one) => one.id === scratch)
-        ?.editorView;
-    expect(view()).toBe("terminal");
-    const selection = driver.coordinator.snapshot().selection;
-    expect(
-      driver.dispatch({
-        type: "set_editor_view",
-        workspaceId: scratch,
-        view: "editor",
-      }).kind,
-    ).toBe("updated");
-    expect(view()).toBe("editor");
-    expect(driver.drainEffects().map((effect) => effect.kind)).toEqual([
-      "persist_state",
-    ]);
-    // The selection is not the view's business.
-    expect(driver.coordinator.snapshot().selection).toEqual(selection);
-    driver.settle();
-    expect(
-      driver.dispatch({
-        type: "set_editor_view",
-        workspaceId: scratch,
-        view: "editor",
-      }).kind,
-    ).toBe("noop");
-    driver.dispatch({
-      type: "set_editor_view",
-      workspaceId: scratch,
-      view: "terminal",
-    });
-    expect(view()).toBe("terminal");
-  });
-});
-
 describe("opening a folder", () => {
   it("resolves, generates an identity, and adds the workspace", () => {
     const driver = new Driver();
@@ -2644,5 +2605,68 @@ describe("a launch that resumes a session", () => {
     );
     expect(() => request("a b")).toThrow(InvalidIntent);
     expect(() => request(7)).toThrow(InvalidIntent);
+  });
+});
+
+/**
+ * `devhub --tell` makes things without going there: `focus: "none"` on
+ * `open_folder` and `create_agent` leaves the selection — and so what the
+ * window shows and where the keyboard is — where the person left it.
+ */
+describe("making things from the command line, without going there", () => {
+  const selected = (driver: Driver) => driver.coordinator.snapshot().selection;
+
+  it("opens a folder into the Sidebar without selecting it", () => {
+    const driver = new Driver();
+    const before = selected(driver);
+    driver.dispatch({
+      type: "open_folder",
+      location: requestedLocation({ kind: "local", path: "/dev/project" }),
+      focus: "none",
+    });
+    driver.settle();
+    expect(driver.coordinator.snapshot().workspaces).toHaveLength(2);
+    expect(selected(driver)).toEqual(before);
+    // An open one asked for again quietly is not selected either.
+    driver.dispatch({
+      type: "open_folder",
+      location: requestedLocation({ kind: "local", path: "/dev/project" }),
+      focus: "none",
+    });
+    driver.settle();
+    expect(selected(driver)).toEqual(before);
+    // The window's own open still goes there.
+    driver.openFolder("/dev/project");
+    expect(selected(driver).context).toEqual({
+      kind: "workspace",
+      workspaceId: WS_A,
+    });
+  });
+
+  it("starts an agent without selecting it, while the window's start selects", () => {
+    const driver = new Driver();
+    driver.openFolder("/dev/project");
+    const before = selected(driver);
+    driver.dispatch({
+      type: "create_agent",
+      workspaceId: WS_A,
+      profileId: agentProfileId("codex"),
+      presentation: "full",
+      focus: "none",
+    });
+    driver.settle();
+    expect(driver.coordinator.snapshot().workspaces[1].agents).toHaveLength(1);
+    expect(selected(driver)).toEqual(before);
+    // The window's own start goes to the Agent it made.
+    const window = new Driver();
+    window.openFolder("/dev/project");
+    window.dispatch({
+      type: "create_agent",
+      workspaceId: WS_A,
+      profileId: agentProfileId("codex"),
+      presentation: "full",
+    });
+    window.settle();
+    expect(selected(window).context.kind).toBe("agent");
   });
 });

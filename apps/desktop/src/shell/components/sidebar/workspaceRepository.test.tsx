@@ -32,7 +32,13 @@ const openModal = vi.fn(() => Promise.resolve(""));
 window.devhub = {
   openModal,
   onMenuCommand: () => () => undefined,
+  // The Sidebar asks main for its tooltips now rather than drawing them
+  // (`RowTooltip.tsx`), so every render of it reaches these three.
+  onSidebarArea: () => () => undefined,
   onChordArmed: () => () => undefined,
+  showTooltip: () => undefined,
+  hideTooltip: () => undefined,
+  releaseTooltip: () => undefined,
 } as unknown as typeof window.devhub;
 
 afterEach(() => {
@@ -139,6 +145,38 @@ const WORKING_ON: RepositoryStatusWire = {
   ],
 };
 
+/**
+ * What the row's tooltip says, line by line. The marks and buttons inside a
+ * row have no tooltip of their own — the pointer on any of them is the pointer
+ * on the row — so everything they used to say is read here.
+ */
+type TipLine = {
+  icon?: string;
+  text: string;
+  style?: string;
+  href?: string;
+};
+function rowTip(): TipLine[] {
+  const row = document.querySelector(".workspace-row:not(.is-scratch)");
+  return JSON.parse(
+    row?.getAttribute("data-tooltip-lines") ?? "[]",
+  ) as TipLine[];
+}
+/** The same lines as icon and text only, which is what a test compares. */
+function tipFacts(
+  lines: TipLine[] = rowTip(),
+): { icon?: string; text: string }[] {
+  return lines.map(({ icon, text }) =>
+    icon === undefined ? { text } : { icon, text },
+  );
+}
+/** The pull request's lines in the row's tooltip. */
+function prLines(): { icon?: string; text: string }[] {
+  return tipFacts().filter((line) =>
+    /^(pullRequest|conversation|checks)/u.test(line.icon ?? ""),
+  );
+}
+
 describe("a workspace row's terminals", () => {
   const row = () =>
     document.querySelector(".workspace-row:not(.is-scratch)") as HTMLElement;
@@ -178,7 +216,7 @@ describe("a workspace row", () => {
   it("says its name and the Issue's icon, in the branch's place, when the Issue is known", () => {
     // `{name} {icon}` and then the pull request's mark. Neither the branch nor
     // the Issue's title is drawn in words: the icon says there is an Issue and
-    // in which state, and everything else is in its accessible name.
+    // in which state, and everything else is in its tooltip.
     mount(WORKING_ON);
     const row = document.querySelector(".workspace-row:not(.is-scratch)");
     expect(row?.querySelector(".row-text")?.textContent).toBe("widget");
@@ -196,13 +234,58 @@ describe("a workspace row", () => {
     const marks = row?.querySelector(".row-marks");
     expect(marks?.querySelector(".is-issue-open")).toBeNull();
     expect(marks?.lastElementChild).toHaveClass("is-pr-draft");
-    // No hover of its own: the number and the whole title are in its
-    // accessible name.
+    // The mark has no hover of its own. Everything the row no longer says in
+    // words is in the row's tooltip: the number and the whole title, as the
+    // link to the Issue, and the branch.
+    expect(mark).not.toHaveAttribute("data-tooltip");
     expect(mark).not.toHaveAttribute("data-tooltip-lines");
+    expect(rowTip()).toContainEqual({
+      icon: "issueOpen",
+      text: "#128 Tidy the picker",
+      style: "muted",
+      href: "https://github.com/example/widget/issues/128",
+    });
+    expect(tipFacts()).toContainEqual({
+      icon: "branch",
+      text: "feature/128-tidy",
+    });
+    // And in its accessible name, for whoever cannot hover.
     expect(mark).toHaveAttribute(
       "aria-label",
       "Issue #128, open: Tidy the picker",
     );
+  });
+
+  it("names the repository the workspace numbers its Issues in, over the URL's", () => {
+    mount({
+      sequence: 1,
+      workspaces: [
+        {
+          ...WORKING_ON.workspaces[0],
+          issueRepository: { owner: "upstream-org", repository: "widget" },
+          issue: {
+            url: "https://example.invalid/128",
+            number: 128,
+            title:
+              "A title long enough that it would never have fitted on the row at all",
+            state: "open",
+          },
+        },
+      ],
+    });
+    const mark = document.querySelector(".row-issue-title");
+    expect(mark?.textContent).toBe("");
+    const lines = tipFacts();
+    const at = lines.findIndex((line) => line.icon === "issueOpen");
+    expect(lines.slice(at, at + 2)).toEqual([
+      {
+        icon: "issueOpen",
+        text: "#128 A title long enough that it would never have fitted on the row at all",
+      },
+      { icon: "repository", text: "Issue in upstream-org/widget" },
+    ]);
+    // An address that is not a GitHub page is not drawn as a link.
+    expect(rowTip()[at]?.href).toBeUndefined();
   });
 
   it("says its name and the branch, with the marks trailing, when the Issue is not known", () => {
@@ -268,10 +351,10 @@ describe("a workspace row", () => {
     ).toBe("widgetmain");
   });
 
-  it("says what the pull request is called in the mark's accessible name", () => {
+  it("says what the pull request is called in the row's tooltip, not the mark's", () => {
     // A branch that names no Issue can still have a pull request out from it,
-    // and then the pull request is what the work is called. It is the mark's
-    // name rather than the row's words, like every other mark here.
+    // and then the pull request is what the work is called. The mark has no
+    // hover of its own; the row's tooltip says it, as the link to it.
     mount({
       sequence: 1,
       workspaces: [
@@ -288,12 +371,18 @@ describe("a workspace row", () => {
         },
       ],
     });
-    const mark = document.querySelector(".row-link-button.is-pr-open");
-    expect(mark).toHaveAttribute(
-      "aria-label",
-      "Pull request #7, open: Rework the picker",
-    );
-    expect(mark).not.toHaveAttribute("data-tooltip-lines");
+    expect(
+      document.querySelector(".row-link-button.is-pr-open"),
+    ).not.toHaveAttribute("data-tooltip-lines");
+    expect(prLines()).toEqual([
+      { icon: "pullRequest", text: "#7 Rework the picker" },
+    ]);
+    expect(rowTip()).toContainEqual({
+      icon: "pullRequest",
+      text: "#7 Rework the picker",
+      style: "muted",
+      href: "https://github.com/example/widget/pull/7",
+    });
   });
 
   /**
@@ -393,8 +482,8 @@ describe("a workspace row", () => {
  *
  * A pull request whose review conversations are all resolved says nothing
  * about them, and one with any left open wears a small conversation mark over
- * its own and says how many in the mark's accessible name — the same words the
- * row's spoken name carries, from one list of facts.
+ * its own, and the row's tooltip says how many — the same words the mark's
+ * spoken name carries, from one list of facts.
  */
 describe("a pull request's unresolved conversations", () => {
   function withConversations(unresolved: number, uncounted = 0) {
@@ -428,8 +517,13 @@ describe("a pull request's unresolved conversations", () => {
     );
   });
 
-  it("says how many to a reader", () => {
+  it("says how many in the row's tooltip, and to a reader", () => {
     const mark = withConversations(3);
+    expect(mark).not.toHaveAttribute("data-tooltip-lines");
+    expect(prLines()).toEqual([
+      { icon: "pullRequest", text: "#7 Rework the picker" },
+      { icon: "conversation", text: "3 unresolved conversations" },
+    ]);
     expect(mark).toHaveAttribute(
       "aria-label",
       "Pull request #7, open: Rework the picker\n3 unresolved conversations",
@@ -437,35 +531,32 @@ describe("a pull request's unresolved conversations", () => {
   });
 
   it("says one conversation in the singular", () => {
-    const mark = withConversations(1);
-    expect(mark?.getAttribute("aria-label")?.split("\n")).toContain(
-      "1 unresolved conversation",
-    );
+    withConversations(1);
+    expect(JSON.stringify(prLines())).toContain('"1 unresolved conversation"');
   });
 
-  it("says it in the row's own accessible name too", () => {
+  it("says it in the row's own tooltip too", () => {
     withConversations(2);
-    const row = document.querySelector(
-      ".workspace-row:not(.is-scratch) .sidebar-context-button",
-    );
-    expect(row?.getAttribute("aria-label")?.split("\n")).toContain(
-      "2 unresolved conversations",
-    );
+    const row = document.querySelector(".workspace-row:not(.is-scratch)");
+    expect(
+      JSON.parse(row?.getAttribute("data-tooltip-lines") ?? "[]"),
+    ).toContainEqual({
+      icon: "conversation",
+      text: "2 unresolved conversations",
+      style: "muted",
+    });
   });
 
   it("draws nothing and says nothing when every conversation is resolved", () => {
     const mark = withConversations(0);
     expect(mark?.querySelector(".row-mark-badge")).toBeNull();
-    expect(mark).toHaveAttribute(
-      "aria-label",
-      "Pull request #7, open: Rework the picker",
-    );
+    expect(prLines()).toEqual([
+      { icon: "pullRequest", text: "#7 Rework the picker" },
+    ]);
     expect(
       document
-        .querySelector(
-          ".workspace-row:not(.is-scratch) .sidebar-context-button",
-        )
-        ?.getAttribute("aria-label"),
+        .querySelector(".workspace-row:not(.is-scratch)")
+        ?.getAttribute("data-tooltip-lines"),
     ).not.toContain("conversation");
   });
 
@@ -480,16 +571,16 @@ describe("a pull request's unresolved conversations", () => {
   it("says a count read from one page of threads is only that", () => {
     const mark = withConversations(4, 150);
     expect(mark?.querySelector(".row-mark-badge")).not.toBeNull();
-    expect(mark?.getAttribute("aria-label")?.split("\n")).toContain(
-      "4 unresolved conversations, 150 more not counted",
+    expect(JSON.stringify(prLines())).toContain(
+      '"4 unresolved conversations, 150 more not counted"',
     );
   });
 
   it("does not draw a conversation it did not count, but says it went uncounted", () => {
     const mark = withConversations(0, 150);
     expect(mark?.querySelector(".row-mark-badge")).toBeNull();
-    expect(mark?.getAttribute("aria-label")?.split("\n")).toContain(
-      "0 unresolved conversations, 150 more not counted",
+    expect(JSON.stringify(prLines())).toContain(
+      '"0 unresolved conversations, 150 more not counted"',
     );
   });
 });
@@ -500,8 +591,8 @@ describe("a pull request's unresolved conversations", () => {
  * A failure wears a red cross and a run still going an amber dot, at the pull
  * request mark's bottom-right; a pass is said in words and not drawn, because
  * it is the ordinary case and asks nothing. Nothing is drawn or said when
- * nothing has reported. The words are the same in the mark's accessible name
- * and the row's, from one list of facts.
+ * nothing has reported. The words are the same in the row's tooltip and the
+ * mark's spoken name, from one list of facts.
  */
 describe("a pull request's CI", () => {
   function withChecks(
@@ -540,8 +631,11 @@ describe("a pull request's CI", () => {
     );
   }
 
-  function spoken(mark: Element | null): string[] {
-    return (mark?.getAttribute("aria-label") ?? "").split("\n");
+  // The mark has no hover of its own; what it would have said is in the
+  // row's tooltip.
+  function hover(mark: Element | null) {
+    expect(mark).not.toHaveAttribute("data-tooltip-lines");
+    return prLines() as unknown;
   }
 
   it("wears a cross when it is failing, and says how many of how many", () => {
@@ -552,6 +646,10 @@ describe("a pull request's CI", () => {
       pending: 0,
     });
     expect(badges(mark)).toEqual(["checksFailing"]);
+    expect(hover(mark)).toEqual([
+      { icon: "pullRequest", text: "#7 Rework the picker" },
+      { icon: "checksFailing", text: "CI: failing (3 of 12 checks)" },
+    ]);
     expect(mark).toHaveAttribute(
       "aria-label",
       "Pull request #7, open: Rework the picker\nCI: failing (3 of 12 checks)",
@@ -566,7 +664,10 @@ describe("a pull request's CI", () => {
       pending: 4,
     });
     expect(badges(mark)).toEqual(["checksPending"]);
-    expect(spoken(mark)).toContain("CI: pending (4 of 12 checks)");
+    expect(hover(mark)).toContainEqual({
+      icon: "checksPending",
+      text: "CI: pending (4 of 12 checks)",
+    });
   });
 
   it("wears nothing when it is passing, and says so in words", () => {
@@ -577,7 +678,10 @@ describe("a pull request's CI", () => {
       pending: 0,
     });
     expect(badges(mark)).toEqual([]);
-    expect(spoken(mark)).toContain("CI: passing (1 check)");
+    expect(hover(mark)).toContainEqual({
+      icon: "checksPassing",
+      text: "CI: passing (1 check)",
+    });
   });
 
   it("says the verdict alone when none of the counted checks are in it", () => {
@@ -588,13 +692,16 @@ describe("a pull request's CI", () => {
       pending: 0,
     });
     expect(badges(mark)).toEqual(["checksFailing"]);
-    expect(spoken(mark)).toContain("CI: failing");
+    expect(hover(mark)).toContainEqual({
+      icon: "checksFailing",
+      text: "CI: failing",
+    });
   });
 
   it("draws nothing and says nothing when nothing has reported", () => {
     const mark = withChecks(undefined);
     expect(badges(mark)).toEqual([]);
-    expect(mark?.getAttribute("aria-label")).not.toContain("CI:");
+    expect(JSON.stringify(hover(mark))).not.toContain("CI:");
   });
 
   it("sits beside the conversation badge, each saying its own line", () => {
@@ -603,19 +710,23 @@ describe("a pull request's CI", () => {
       2,
     );
     expect(badges(mark)).toEqual(["conversation", "checksFailing"]);
-    expect(spoken(mark)).toEqual([
-      "Pull request #7, open: Rework the picker",
-      "2 unresolved conversations",
-      "CI: failing (3 of 12 checks)",
+    expect(hover(mark)).toEqual([
+      { icon: "pullRequest", text: "#7 Rework the picker" },
+      { icon: "conversation", text: "2 unresolved conversations" },
+      { icon: "checksFailing", text: "CI: failing (3 of 12 checks)" },
     ]);
   });
 
-  it("says it in the row's own accessible name too", () => {
+  it("says it in the row's own tooltip too", () => {
     withChecks({ state: "pending", total: 3, failing: 0, pending: 1 });
-    const row = document.querySelector(
-      ".workspace-row:not(.is-scratch) .sidebar-context-button",
-    );
-    expect(spoken(row)).toContain("CI: pending (1 of 3 checks)");
+    const row = document.querySelector(".workspace-row:not(.is-scratch)");
+    expect(
+      JSON.parse(row?.getAttribute("data-tooltip-lines") ?? "[]"),
+    ).toContainEqual({
+      icon: "checksPending",
+      text: "CI: pending (1 of 3 checks)",
+      style: "muted",
+    });
   });
 });
 
@@ -681,6 +792,16 @@ describe("the mark a workspace row starts with", () => {
     const button = document.querySelector(
       "[data-tree-item-id='workspace:w-1']",
     );
+    // On the one path line, after the path and subdued: no second bare path.
+    expect(rowTip()).toContainEqual({
+      text: "/projects/widget",
+      style: "muted",
+      copy: "/projects/widget",
+      qualifier: "(worktree of /projects/other)",
+      qualifierCopy: "/projects/other",
+      qualifierCopyAfter: "/projects/other",
+    });
+    expect(rowTip().filter((line) => line.icon === "worktree")).toEqual([]);
     expect(button?.getAttribute("aria-label")).toContain(
       "worktree of /projects/other",
     );
@@ -753,7 +874,7 @@ describe("the mark a workspace row starts with", () => {
   });
 
   it("leaves the trailing group to what the row is for, not what it is", () => {
-    // What this is a checkout of is in the row's accessible name. Nothing in
+    // What this is a checkout of is a line in the row's tooltip. Nothing in
     // the mark group draws it.
     mount({
       sequence: 1,
@@ -766,6 +887,12 @@ describe("the mark a workspace row starts with", () => {
       ],
     });
     expect(document.querySelector(".row-mark-repository")).toBeNull();
+    expect(
+      document.querySelector(".row-marks [data-glyph='repository']"),
+    ).toBeNull();
+    expect(
+      document.querySelector(".row-marks [data-glyph='worktree']"),
+    ).toBeNull();
   });
 });
 
@@ -835,14 +962,17 @@ describe("a workspace row, continued", () => {
      * The button says which of the two closes it is. Closing a worktree
      * deletes the folder, and a control that says "Close workspace" while
      * deleting a directory is a control that lies once and is never trusted
-     * again.
+     * again. The ellipsis is the rest of the promise: a question may follow.
      */
     it("says it is a worktree it is about to close", () => {
       mount(worktree(true));
       const button = screen.getByRole("button", {
         name: "Close the worktree widget",
       });
+      // No hover of its own, and the row's tooltip does not describe what
+      // the × would do: the button's name says it.
       expect(button).not.toHaveAttribute("data-tooltip");
+      expect(JSON.stringify(rowTip())).not.toContain("Close worktree");
     });
 
     it("says only 'close' where nothing is going to be deleted", () => {
@@ -861,7 +991,9 @@ describe("a workspace row, continued", () => {
       ]) {
         mount({ sequence: 1, workspaces });
         const button = screen.getByRole("button", { name: "Close widget" });
+        // The × alone says "close", and the row's tooltip adds nothing.
         expect(button).not.toHaveAttribute("data-tooltip");
+        expect(JSON.stringify(rowTip())).not.toContain("Close worktree");
         cleanup();
       }
     });
@@ -881,6 +1013,22 @@ describe("a workspace row, continued", () => {
       fireEvent.click(close() as HTMLElement);
       expect(closeWorkspace).toHaveBeenCalledWith("w-1");
       expect(dispatch).not.toHaveBeenCalled();
+    });
+
+    it("says in the row's tooltip that the × is a retry, once a close has failed", () => {
+      // The × looks the same either way; that the last close stopped, and
+      // why, is one line in the row's tooltip. The × has no hover.
+      mount(worktree(false), {
+        kind: "failed",
+        step: "terminal",
+        diagnostic: "cleanup_failed",
+      });
+      expect(close()).not.toHaveAttribute("data-tooltip");
+      const lines = rowTip().filter((line) =>
+        line.text.startsWith("Retry close: "),
+      );
+      expect(lines).toHaveLength(1);
+      expect(lines[0]).toMatchObject({ icon: "statusError", style: "danger" });
     });
   });
 
@@ -929,14 +1077,20 @@ describe("a workspace row, continued", () => {
         },
       ],
     });
-    // A mark rather than a sentence, and still on the row: a failure nobody
-    // can see is a failure nobody sees.
+    // A mark rather than a sentence, and still on the row rather than only in
+    // the tooltip: a failure nobody can see without hovering is a failure
+    // nobody sees.
     const mark = document.querySelector(".row-mark-unavailable");
     expect(mark).toHaveAttribute(
       "aria-label",
       "#128 · GitHub has no issue example/widget#128.",
     );
+    // Why, in the row's tooltip; the mark has no hover of its own.
     expect(mark).not.toHaveAttribute("data-tooltip");
+    expect(tipFacts()).toContainEqual({
+      icon: "statusError",
+      text: "Unavailable: #128 · GitHub has no issue example/widget#128.",
+    });
     // The branch is still said; it is the fact this row is named by.
     expect(screen.getByText("feature/128-tidy")).toBeInTheDocument();
     // And no Issue mark, because DevHub does not know the state to draw.
@@ -1285,3 +1439,153 @@ describe("a row's leading columns: the rail's, and the tree grown out of it", ()
     );
   });
 });
+
+/**
+ * A hover is for what a control's look does not say. The section's + and its
+ * Issue mark, a row's ×, and the status marks are what they look like, so none
+ * of them reads its label back on hover; the pointer on a row's control is the
+ * pointer on its row.
+ */
+describe("the hovers the Sidebar does not raise", () => {
+  it("reads no section action and no status mark back", () => {
+    mount(WORKING_ON, { kind: "idle" }, { status: "idle", unread: "idle" });
+    for (const name of ["Assign issue", "Open workspace picker"]) {
+      expect(screen.getByRole("button", { name })).not.toHaveAttribute(
+        "data-tooltip",
+      );
+    }
+    const marks = document.querySelectorAll(".status-mark");
+    expect(marks.length).toBeGreaterThan(0);
+    for (const mark of marks) {
+      expect(mark).not.toHaveAttribute("data-tooltip");
+      expect(mark).not.toHaveAttribute("data-tooltip-lines");
+    }
+  });
+
+  /**
+   * Nothing small inside a row has a hover of its own — not the Issue or pull
+   * request mark, the unavailable or dev-container mark, the spinner, +, × or
+   * stop. The only element that raises a tooltip in a row is the row.
+   */
+  it("raises no tooltip from any element inside a row but the row", () => {
+    const { container } = renderEverything();
+    const rows = container.querySelectorAll(".sidebar-row");
+    expect(rows.length).toBeGreaterThan(0);
+    for (const row of rows) {
+      expect(
+        row.querySelectorAll("[data-tooltip], [data-tooltip-lines]"),
+      ).toHaveLength(0);
+    }
+    // And every one of them is in the row's own tooltip instead.
+    const facts = tipFacts();
+    expect(facts).toContainEqual({
+      icon: "issueOpen",
+      text: "#128 Tidy the picker",
+    });
+    expect(facts).toContainEqual({
+      icon: "pullRequestDraft",
+      text: "#210 Tidy the picker, at last",
+    });
+    // Where it is, beside the name; no line of its own.
+    expect(rowTip()[0]).toEqual({
+      text: "widget",
+      style: "name",
+      qualifier: "· dev container: Node",
+    });
+    expect(facts.some((line) => line.icon === "container")).toBe(false);
+    expect(JSON.stringify(facts)).not.toContain("Close worktree");
+    // The repository, then the one path line: the folder written with `~`,
+    // and the checkout it is a worktree of on the same line, with `~` too.
+    // Each carries its absolute path for the copy button beside it.
+    const repositoryAt = facts.findIndex((line) => line.icon === "repository");
+    expect(rowTip()[repositoryAt + 1]).toEqual({
+      text: "~/src/widget-tooltips",
+      style: "muted",
+      copy: "/Users/me/src/widget-tooltips",
+      qualifier: "(worktree of ~/src/widget)",
+      qualifierCopy: "/Users/me/src/widget",
+      qualifierCopyAfter: "~/src/widget",
+    });
+    expect(facts.filter((line) => line.text.includes("/Users/me"))).toEqual([]);
+    // Projects wear a mark like every other fact line.
+    expect(facts).toContainEqual({
+      icon: "project",
+      text: "Projects: Roadmap — In progress",
+    });
+  });
+
+  it("puts Reading #N in the row's tooltip, and not on the spinner", () => {
+    mount({
+      sequence: 1,
+      workspaces: [
+        { workspaceId: "w-1", branch: "feature/7-x", pending: { number: 7 } },
+      ],
+    });
+    const spinner = document.querySelector(".row-issue-spinner");
+    expect(spinner).not.toBeNull();
+    expect(spinner).not.toHaveAttribute("data-tooltip");
+    expect(tipFacts()).toContainEqual({ text: "Reading #7" });
+  });
+});
+
+/** A row with everything a row can carry: an Issue, a pull request, a dev
+    container, a worktree it would remove, its terminals and an Agent whose
+    stop failed. */
+function renderEverything() {
+  const value = {
+    dispatch: vi.fn(),
+    openExternalUrl: vi.fn(),
+    answerWorktreeClose: vi.fn(() => Promise.resolve({})),
+    closeWorkspace: vi.fn(),
+    reportFailure: vi.fn(),
+    agentProfiles: { sequence: 1, availability: "degraded", profiles: [] },
+    repositoryStatus: {
+      sequence: 1,
+      workspaces: [
+        {
+          ...WORKING_ON.workspaces[0],
+          issue: {
+            ...WORKING_ON.workspaces[0]!.issue!,
+            projects: [{ project: "Roadmap", status: "In progress" }],
+          },
+          mainWorktree: "/Users/me/src/widget",
+          worktree: "/Users/me/src/widget-tooltips",
+          repositoryUrl: "https://github.com/example/widget",
+        },
+      ],
+    },
+    usageLimits: { clis: [] },
+  } as unknown as SidebarValue;
+  const snapshot = {
+    ...SNAPSHOT,
+    workspaces: SNAPSHOT.workspaces.map((workspace) =>
+      workspace.id !== "w-1"
+        ? workspace
+        : {
+            ...workspace,
+            root: "/Users/me/src/widget-tooltips",
+            displayRoot: "~/src/widget-tooltips",
+            editor: { kind: "devContainer", label: "Node" },
+            terminals: { status: "working" },
+            agents: [
+              {
+                id: "a-1",
+                profileId: "claude",
+                displayName: "Claude 1",
+                status: "idle",
+                runtimeHealth: "healthy",
+                controlState: {
+                  kind: "stop-failed",
+                  diagnostic: "close_agents_unknown",
+                },
+              },
+            ],
+          },
+    ),
+  } as unknown as AppSnapshot;
+  return render(
+    <SidebarContext.Provider value={value}>
+      <Sidebar snapshot={snapshot} />
+    </SidebarContext.Provider>,
+  );
+}

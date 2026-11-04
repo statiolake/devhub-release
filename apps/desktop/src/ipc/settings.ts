@@ -105,15 +105,8 @@ export interface SettingsGeneralWire {
 	readonly noticeSeconds: number;
 	/** `general.terminal_idle_seconds`. */
 	readonly terminalIdleSeconds: number;
-	/** `general.workbench_hibernate_minutes`. */
-	readonly workbenchHibernateMinutes: number;
-	/** `general.workbench_awake_max`. */
-	readonly workbenchAwakeMax: number;
-	/**
-	 * `general.default_view`: `terminal` or `editor` — what a Workspace with
-	 * no remembered view shows. See `model/config.ts`.
-	 */
-	readonly defaultView: string;
+	/** `general.workbench_discard_minutes`. */
+	readonly workbenchDiscardMinutes: number;
 }
 
 export interface SettingsRuntimeConfigWire {
@@ -164,6 +157,11 @@ export interface SettingsAgentActionWire {
 	/** Whether the wording is shown for review before it is sent. */
 	readonly confirmBeforeSend: boolean;
 	/**
+	 * An Issue action's wording drafted into the new Agent's composer, or sent
+	 * (`ActionStart`). Always `send` for a Smart Button.
+	 */
+	readonly start: "draft" | "send";
+	/**
 	 * Whether a Smart Button is drawn for it while its condition holds. Always
 	 * false for an Issue action, which has no button.
 	 */
@@ -203,6 +201,14 @@ export interface SettingsConfigWire {
 	readonly scratch: { readonly daily: string };
 	/** `[projects]`: where new projects go; absent means derived from the sources. */
 	readonly projects: { readonly directory: string | undefined };
+	/** `[orchestrator]`: see `model/orchestratorSettings.ts`. */
+	readonly orchestrator: {
+		readonly root: string | undefined;
+		readonly profile: string | undefined;
+		readonly presentation: "gui" | "tui" | undefined;
+		readonly eventPrompt: string;
+		readonly initPrompt: string | undefined;
+	};
 	/**
 	 * `[agents]`: how an Agent is shown when neither its launch nor its
 	 * profile says, and whether (and with what words) a GUI Agent a usage
@@ -381,7 +387,6 @@ export type SettingsDiagnosticCodeWire =
 	| "invalid_socket_name"
 	| "forbidden_tmux_argument"
 	| "invalid_appearance"
-	| "invalid_default_view"
 	| "invalid_mac_option_is_meta"
 	| "invalid_keybinding"
 	| "unknown_command"
@@ -393,6 +398,7 @@ export type SettingsDiagnosticCodeWire =
 	| "invalid_scratch_daily"
 	| "invalid_project_directory"
 	| "invalid_resume_message"
+	| "invalid_orchestrator"
 	| "ambiguous_date_token"
 	| "invalid_exclusion"
 	| "invalid_command"
@@ -481,6 +487,7 @@ export type SettingsScopeKeyWire =
 	| "workspaceSources"
 	| "scratch"
 	| "projects"
+	| "orchestrator"
 	| "agents"
 	| "agentProfiles"
 	| "agentActions";

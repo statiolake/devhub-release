@@ -145,6 +145,7 @@ export type Command =
 			readonly kind: "tell";
 			readonly command: TellCommand;
 			readonly json: boolean;
+			readonly as?: string;
 	  };
 
 /**
@@ -168,7 +169,12 @@ export function parseArguments(argv: readonly string[]): Command {
 		const told = parseTellArguments(argv.slice(1));
 		return told.kind === "invalid"
 			? { kind: "invalid", message: `--tell: ${told.message}` }
-			: { kind: "tell", command: told.command, json: told.json };
+			: {
+					kind: "tell",
+					command: told.command,
+					json: told.json,
+					...(told.as === undefined ? {} : { as: told.as }),
+				};
 	}
 	const args = splitAssignments(argv);
 	// `devhub` on its own is not a mistake, it is the smallest thing the
@@ -474,6 +480,7 @@ export function requestFor(
 				command: expandTellPaths(command.command, cwd, home),
 				...(caller.origin === undefined ? {} : { origin: caller.origin }),
 				...(caller.machine === undefined ? {} : { machine: caller.machine }),
+				...(command.as === undefined ? {} : { as: command.as }),
 			};
 	}
 }
@@ -491,8 +498,22 @@ function expandTellPaths(
 			return command.repo === undefined
 				? command
 				: { ...command, repo: expandPath(command.repo, cwd, home) };
+		case "orchestrator-start":
+			return command.root === undefined
+				? command
+				: { ...command, root: expandPath(command.root, cwd, home) };
+		case "escalation-new":
+			return command.workspace === undefined
+				? command
+				: {
+						...command,
+						workspace: expandWorkspacePath(command.workspace, cwd, home),
+					};
 		case "agents":
 		case "agent-new":
+		case "agent-wait-many":
+		case "sessions":
+		case "agent-resume":
 			return command.workspace === undefined
 				? command
 				: {
@@ -538,9 +559,13 @@ export function withStdinText(
 			return command.text === STDIN_TEXT ? { ...command, text } : command;
 		case "agent-new":
 		case "issue-assign":
+		case "orchestrator-start":
 			return command.prompt === STDIN_TEXT
 				? { ...command, prompt: text }
 				: command;
+		case "escalation-new":
+		case "escalation-ask":
+			return command.body === STDIN_TEXT ? { ...command, body: text } : command;
 		default:
 			return command;
 	}
@@ -552,7 +577,11 @@ function readsStdin(command: TellCommand): boolean {
 			return command.text === STDIN_TEXT;
 		case "agent-new":
 		case "issue-assign":
+		case "orchestrator-start":
 			return command.prompt === STDIN_TEXT;
+		case "escalation-new":
+		case "escalation-ask":
+			return command.body === STDIN_TEXT;
 		default:
 			return false;
 	}

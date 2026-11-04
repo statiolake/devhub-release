@@ -41,13 +41,23 @@ import {
   sshHost,
 } from "./domain.js";
 import type { AppErrorWire } from "../ipc/appShell.js";
-import type { EditorView } from "./editorView.js";
 import type { AppSnapshot, PaneFocusTarget } from "./appModel.js";
 import type { SmartButtonsSpot } from "./smartButtons.js";
 import type { TerminalZoomDirection } from "./terminalZoom.js";
 import type { WorkspaceTerminalObservation } from "./terminalActivity.js";
 
 /** Native application lifecycle readiness owned by the coordinator. */
+/**
+ * Whether an intent that makes something also goes there.
+ *
+ * Absent is the window's way: opening a folder selects its Workspace, and
+ * creating an Agent selects it, because a person who asked for one is going
+ * to it. `"none"` is the command line's (`devhub --tell`): the thing is made
+ * and appears in the Sidebar, and the selection — and so what is shown and
+ * where the keyboard is — stays where the person left it.
+ */
+export type IntentFocus = "none";
+
 export type AppReadiness = "starting" | "ready" | "unavailable";
 
 declare const brand: unique symbol;
@@ -276,16 +286,6 @@ export type UserIntent =
       readonly workspaceId: WorkspaceId;
       readonly containerId: string;
     }
-  /**
-   * What a Workspace's editor area shows: its terminal or its VS Code editor
-   * (`model/editorView.ts`). Raised by main, for `Cmd+Q E` and for a request
-   * that needs the workbench; the selection does not move.
-   */
-  | {
-      readonly type: "set_editor_view";
-      readonly workspaceId: WorkspaceId;
-      readonly view: EditorView;
-    }
   | {
       readonly type: "adopt_scratch_day";
       readonly workspaceId: WorkspaceId;
@@ -354,6 +354,8 @@ export type UserIntent =
   | {
       readonly type: "open_folder";
       readonly location: RequestedWorkspaceLocation;
+      /** `"none"`: open it without selecting it (`IntentFocus`). */
+      readonly focus?: IntentFocus;
     }
   | { readonly type: "new_window"; readonly path?: RequestedPath }
   | { readonly type: "retry_workspace"; readonly workspaceId: WorkspaceId }
@@ -416,6 +418,8 @@ export type UserIntent =
        * CLI is told, so this is the id alone.
        */
       readonly resume?: string;
+      /** `"none"`: start it without selecting it (`IntentFocus`). */
+      readonly focus?: IntentFocus;
     }
   /**
    * Carry an Agent's session on in the other presentation: a GUI Agent's in a
@@ -466,6 +470,14 @@ export type UserIntent =
       readonly type: "rename_agent";
       readonly agentId: AgentId;
       readonly displayName: string;
+    }
+  | { readonly type: "reset_agent_name"; readonly agentId: AgentId }
+  | {
+      readonly type: "set_agent_meta";
+      readonly agentId: AgentId;
+      readonly key: string;
+      /** Absent: the key is removed. */
+      readonly value?: string;
     }
   /** Tick or untick an action as automatic for an Agent (`automaticActions.ts`). */
   | {
@@ -529,6 +541,12 @@ export type UserIntent =
    * that the selection cannot answer.
    */
   | { readonly type: "window_focus_changed"; readonly focused: boolean }
+  /**
+   * The Orchestrator row's agent is now `agentId` (absent: none). Raised by
+   * main, which keeps the assignment (`main/orchestrator/`), and by nothing
+   * else.
+   */
+  | { readonly type: "orchestrator_assigned"; readonly agentId?: AgentId }
   /**
    * One round's reading of the Workspace terminals on one machine
    * (`terminalActivity.ts`). Raised by main's terminal-activity loop and by

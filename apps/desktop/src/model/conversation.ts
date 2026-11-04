@@ -851,6 +851,12 @@ export interface PromptCache {
   readonly misses: number;
   /** Tokens the next request writes again if the cache is cold by then. */
   readonly recacheTokens: number | undefined;
+  /**
+   * When DevHub will compact the idle conversation before the cache goes
+   * cold (`[agents] auto_compact_before_cache_expiry`); absent when it will
+   * not. Main's, added to the reading, never the adapter's.
+   */
+  readonly autoCompactAt?: number | undefined;
 }
 
 export interface RateLimit {
@@ -1683,3 +1689,17 @@ export function rewindTargets(transcript: Transcript): ReadonlySet<EntryId> {
 }
 
 const NO_TARGETS: ReadonlySet<EntryId> = new Set();
+
+/**
+ * `insertion` after what is already in the composer, on a paragraph of its
+ * own; alone when the composer is empty.
+ */
+export function appendToDraft(draft: string, insertion: string): string {
+  if (draft.trim() === "") return insertion;
+  const separator = draft.endsWith("\n\n")
+    ? ""
+    : draft.endsWith("\n")
+      ? "\n"
+      : "\n\n";
+  return `${draft}${separator}${insertion}`;
+}

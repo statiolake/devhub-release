@@ -53,6 +53,7 @@ import type {
 } from "../../ipc/appShell.js";
 import {
 	sidebarWorkspaces,
+	type TabOf,
 	tabOrder,
 	tabPosition,
 } from "../../ipc/appShell.js";
@@ -149,19 +150,6 @@ export type ChordEffect =
 			/** Where the keyboard lands in an editor. See `Landing`. */
 			readonly focus?: Landing;
 	  }
-	/**
-	 * `Cmd+Q E`: this Workspace's editor area, showing `view` — its terminal
-	 * or its VS Code editor (`model/editorView.ts`) — with the keyboard in it.
-	 * `beside` keeps a split a split, the editor half in front.
-	 */
-	| {
-			readonly kind: "show-editor-view";
-			readonly workspaceId: string;
-			readonly view: "terminal" | "editor";
-			readonly presentation?: "beside";
-	  }
-	/** `Cmd+Q E` in an SSH Workspace's editor, which has no terminal: said. */
-	| { readonly kind: "editor-has-no-terminal"; readonly workspaceId: string }
 	/** Side by side already: move the keyboard rather than the selection. */
 	| { readonly kind: "swap-split-focus" }
 	/**
@@ -267,9 +255,9 @@ function scratchContext(snapshot: AppSnapshotWire): NavigationContext {
 /** Scratch, then the workspaces in sidebar order. What a digit names (0 is Scratch). */
 function sidebarEntries(
 	snapshot: AppSnapshotWire,
-): readonly NavigationContext[] {
+): readonly TabOf<string, string>[] {
 	return orderedWorkspaces(snapshot).map(
-		(workspace): NavigationContext => ({
+		(workspace): TabOf<string, string> => ({
 			kind: "workspace",
 			workspaceId: workspace.id,
 		}),
@@ -289,7 +277,7 @@ function everyAgent(snapshot: AppSnapshotWire): readonly AgentWire[] {
 }
 
 /** Every row of the tree, of both kinds, in the order it is drawn. */
-function everyTab(snapshot: AppSnapshotWire): readonly NavigationContext[] {
+function everyTab(snapshot: AppSnapshotWire): readonly TabOf<string, string>[] {
 	return tabOrder(orderedWorkspaces(snapshot));
 }
 
@@ -301,7 +289,8 @@ function selectedWorkspace(
 	return snapshot.workspaces.find((workspace) =>
 		context.kind === "workspace"
 			? workspace.id === context.workspaceId
-			: workspace.agents.some((agent) => agent.id === context.agentId),
+			: context.kind === "agent" &&
+				workspace.agents.some((agent) => agent.id === context.agentId),
 	);
 }
 
@@ -352,12 +341,19 @@ function wrap(index: number, length: number): number {
  * so a ring with nothing wanted in it is a no-op rather than a loop.
  */
 function step(
-	ring: readonly NavigationContext[],
+	ring: readonly TabOf<string, string>[],
 	from: NavigationContext,
 	direction: 1 | -1,
 	wanted: (index: number) => boolean = () => true,
 ): ChordEffect | undefined {
-	const current = tabPosition(ring, from);
+	// From the Orchestrator row, which is in no ring: as if from just before
+	// the first entry (forward) or just after the last (back).
+	const current =
+		from.kind === "orchestrator"
+			? direction === 1
+				? -1
+				: ring.length
+			: tabPosition(ring, from);
 	for (let offset = 1; offset <= ring.length; offset += 1) {
 		const index = wrap(current + direction * offset, ring.length);
 		if (wanted(index)) {
@@ -514,36 +510,18 @@ export function resolveChord(
 			};
 		}
 
-		case "toggle_editor": {
+		case "focus_editor":
 			// What "focused" means for DevHub's content area is what is selected:
 			// the selection decides the layout, and `ShellWindow.focusSurface` puts
 			// the keyboard wherever the layout put the surface. So this selects the
-			// Workspace's editor area rather than reaching for a second notion of
-			// focus — and in it, switches what the area shows. See
-			// `model/commands.ts` for the rule.
-			const target =
-				workspace ??
-				snapshot.workspaces.find(
-					(one) => one.id === snapshot.scratchWorkspaceId,
-				);
-			if (!target) return undefined;
-			const inEditor =
-				snapshot.selection.context.kind === "workspace" &&
-				focusedTerminal(snapshot) === undefined;
-			const shown = target.editorView;
-			if (inEditor && target.location.kind !== "local") {
-				return { kind: "editor-has-no-terminal", workspaceId: target.id };
-			}
+			// workbench rather than reaching for a second notion of focus that the
+			// window would then have to reconcile with the first.
 			return {
-				kind: "show-editor-view",
-				workspaceId: target.id,
-				view: inEditor && shown === "editor" ? "terminal" : "editor",
-				...(snapshot.selection.presentation === "beside" &&
-				workspace !== undefined
-					? { presentation: "beside" as const }
-					: {}),
+				kind: "select-context",
+				context: workspace
+					? { kind: "workspace", workspaceId: workspace.id }
+					: scratchContext(snapshot),
 			};
-		}
 
 		case "swap_split_focus": {
 			// Every pane on screen: the selection's own — one, or two side by
@@ -705,8 +683,9 @@ export function resolveChord(
 			const direction = commandId === "move_entry_up" ? -1 : 1;
 			const context = snapshot.selection.context;
 			if (
-				context.kind === "workspace" &&
-				context.workspaceId === snapshot.scratchWorkspaceId
+				context.kind === "orchestrator" ||
+				(context.kind === "workspace" &&
+					context.workspaceId === snapshot.scratchWorkspaceId)
 			) {
 				return undefined;
 			}

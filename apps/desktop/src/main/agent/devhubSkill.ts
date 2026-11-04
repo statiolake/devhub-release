@@ -71,6 +71,19 @@ export function writeDevhubSkill(skill: DevhubSkill, launcher: string): void {
 }
 
 /**
+ * `devhub --tell skill`: the SKILL.md `writeDevhubSkill` writes under
+ * `userDataPath`, and the launcher it names — for an agent DevHub did not
+ * start, which has no skill directory handed to it.
+ */
+export function devhubSkillAnswer(userDataPath: string): {
+	readonly text: string;
+	readonly cli: string;
+} {
+	const skill = devhubSkillPaths(userDataPath);
+	return { text: devhubSkillText(skill.cli), cli: skill.cli };
+}
+
+/**
  * The profile an Agent on this machine is launched with: the person's own
  * arguments, then the one that makes `/devhub` a skill. Codex is told in its
  * thread instead (`codexDevhubInstructions`), so its argv is left alone.
@@ -109,7 +122,7 @@ export function codexGuiInstructions(skill: DevhubSkill | undefined): string {
 export function devhubSkillText(cli: string): string {
 	return `---
 name: devhub
-description: Drive DevHub, the app this agent runs in - open workspaces, start agents, hand GitHub Issues to new agents with a good branch name, monitor, message and answer other agents, and open your own terminal (on the right of your pane) and drive it with tmux. Use when the user says /devhub, explicitly asks for another agent or workspace in DevHub, or asks to prepare / open / use a terminal ("open a terminal", "the terminal on the right", "右のターミナル"). Not for subagents: "use a subagent" / "サブエージェント" / parallel helpers mean your own CLI's subagents, not DevHub agents.
+description: Drive DevHub, the app this agent runs in - open workspaces, start agents, hand GitHub Issues to new agents with a good branch name, monitor, message, answer, stop, restart and resume other agents (orchestrate several from one session), and open your own terminal (on the right of your pane) and drive it with tmux. Use when the user says /devhub, explicitly asks for another agent or workspace in DevHub, or asks to prepare / open / use a terminal ("open a terminal", "the terminal on the right", "右のターミナル"). Not for subagents: "use a subagent" / "サブエージェント" / parallel helpers mean your own CLI's subagents, not DevHub agents.
 ---
 
 # /devhub - drive DevHub from here
@@ -122,6 +135,15 @@ It is called \`devhub\` below; always run it by that full path, in double
 quotes (the path may contain spaces), e.g. \`"${cli}" --tell agents\`. Everything it
 does is something the person could do in DevHub's window; you are doing it for
 them.
+
+**If DevHub did not start you** (Claude Desktop, another tool running shell
+commands - you read this through \`devhub --tell skill\`): everything below
+works the same, with three differences. Name yourself with \`--as NAME\` right
+after \`--tell\` (\`devhub --tell --as claude-desktop agents\`): it is who
+answered a question, and what you have read for \`agent wait --any\`; without
+it every outside caller is one reader, "external". You have no workspace of
+your own, so pass \`--workspace\` wherever it is taken. And you have no
+terminal: the \`terminal\` commands are an agent's own and are refused.
 
 **When asked via /devhub, delegate - do not do the work yourself.** "/devhub
 handle this Issue" means: start another agent on it and report back. Do not
@@ -140,44 +162,64 @@ Add \`--json\` right after \`--tell\` for machine-readable output (recommended
 when you parse results): \`devhub --tell --json agents\`.
 Full reference: \`devhub --tell help\`.
 
+**Pass every choice explicitly.** Commands that start something have no
+defaults: \`agent new\` needs \`--workspace\`, \`--profile\` and \`--gui\` or
+\`--tui\`; \`issue assign\` needs \`--repo\`, \`--branch\` or \`--root\`,
+\`--profile\`, \`--gui\` or \`--tui\`, \`--action\` and \`--send\` or
+\`--draft\`. Run \`profiles\` and \`issue actions\` first to see the values
+(and \`workspaces\` for W). A call missing one does nothing and says which
+flags, and their values. No \`--tell\` command opens a picker in the window
+or takes the person's screen: what you start appears in the Sidebar,
+unselected, and only \`focus\` (when the person asked to be shown something)
+goes there.
+
 ## Look around
 
-    devhub --tell workspaces                # id, name, folder, branch, Issue, agents
-    devhub --tell agents [--workspace W]    # id, name, kind, status, unread, open requests
+    devhub --tell workspaces                # id, name, folder, branch, worktree, Issue, PR, unresolved conversations, CI, agents
+    devhub --tell --json workspace status W # one workspace: Issue, PR (draft), unresolved conversations, CI counts, fetchedAt (null: unknown)
+    devhub --tell agents [--workspace W]    # id, name, kind, status, unread, open requests, meta
+    devhub --tell profiles                  # agent profiles: id, kind, --gui/--tui, available
+    devhub --tell issue actions             # Issue actions: id, label, wording (and none)
 
 W is a workspace id, its folder path, its name, or \`scratch\`. Folder paths
-are paths on the machine you run on (on an SSH host, the host's); without
-\`--workspace\`, \`agent new\` uses your own workspace. Agents are
+are paths on the machine you run on (on an SSH host, the host's). Agents are
 named by id (a unique prefix of 4+ characters works) or by their name.
 Status is one of working, background, waiting (needs somebody), idle, error.
 
 ## Open a workspace and start an agent there
 
     devhub --tell workspace open ~/src/app
-    devhub --tell agent new --workspace ~/src/app [--profile claude] [--name "API fix"] --prompt "Fix the failing test in api/"
+    devhub --tell agent new --workspace ~/src/app --profile claude --gui --name "API fix" --prompt "Fix the failing test in api/"
 
 \`workspace open\` answers the workspace id. Profiles are the person's
-configured agent profiles; leave \`--profile\` out to use the first one.
-\`--prompt\` is typed into the new agent once it is ready. For long prompts
-use \`--prompt -\` and pipe the text in on stdin.
+configured agent profiles (\`profiles\`); use GUI (\`--gui\`) for agents you
+will read and answer, as only a GUI agent's transcript can be read.
+\`--prompt\` is typed into the new agent once it is ready (without it the
+agent waits idle). For long prompts use \`--prompt -\` and pipe the text in
+on stdin. \`agent rename A NAME\` (\`agent rename A --clear\` drops it)
+names an agent, yourself included.
 
 ## Hand a GitHub Issue (or PR) to a new agent
 
-    devhub --tell issue assign https://github.com/OWNER/REPO/issues/123 --branch 123-fix-login-timeout
+    devhub --tell issue actions
+    devhub --tell issue assign https://github.com/OWNER/REPO/issues/123 --repo ~/src/REPO --branch 123-fix-login-timeout --profile claude --gui --action issue_assignment --draft
 
 - Read the Issue first (title/body, e.g. with \`gh issue view\`) and choose a
   short descriptive branch name: \`<number>-<a-few-words>\`, lowercase, words
   joined by \`-\`, e.g. \`123-fix-login-timeout\`. Keep the Issue number first;
-  DevHub links a workspace to its Issue by it. Without \`--branch\` DevHub uses
-  \`feature/<number>-wip\`. For a pull request leave \`--branch\` out: its own
-  branch is used.
-- DevHub finds a clone of the repository (\`--repo <path>\` picks one), makes
-  a worktree for the branch (\`--root\` checks it out in the clone instead),
-  opens it as a workspace and starts an agent with the person's Issue action.
+  DevHub links a workspace to its Issue by it. For a pull request pass its own
+  branch (\`gh pr view N --json headRefName\`).
+- \`--repo\` is the clone to work in (find it with \`workspaces\`, or ask the
+  person). \`--branch\` makes (or opens) a worktree of the branch;
+  \`--root\` works in the clone itself instead (with \`--branch\`: switched
+  to it; alone: as it is).
+- \`--action\` is one of \`issue actions\` (or \`none\`: the agent is told
+  nothing). \`--draft\` puts its wording into the new agent's input box
+  unsent - the person reads it and sends it; \`--send\` sends it at once.
+  Use \`--draft\` unless the person asked for the agent to start working.
 - \`--prompt "..."\` adds your own instructions for the new agent (scope,
-  constraints, what the person said). \`--profile\` and \`--action\` pick the
-  agent profile and Issue action; \`--editor-only\` opens the editor without
-  an agent.
+  constraints, what the person said). \`--editor-only\` (with \`--repo\` and
+  \`--branch\`/\`--root\` only) opens the editor without an agent.
 
 Then tell the person which agent took it (id, workspace, branch).
 
@@ -205,12 +247,81 @@ idle; reading, interrupting and answering need a GUI agent.
     devhub --tell agent requests A
     devhub --tell agent answer A REQUEST_ID --option 2
     devhub --tell agent answer A REQUEST_ID --text "Use PostgreSQL"
+    devhub --tell agent answer A REQUEST_ID --q 1 --option 2 --q 2 --option 1 --option 3 --q 3 --text "Use PostgreSQL"
+
+One request can carry several questions (Claude asks up to four at once):
+\`agent requests\` lists each as \`--q N\` with its options numbered within it
+and whether it takes several (\`multiSelect\`) or words of its own
+(\`--text\`). Answer them all in one call, \`--q\` then that question's
+\`--option\`s and/or \`--text\`; a question left out is refused and nothing
+is sent.
 
 Only questions (AskUserQuestion-style) can be answered here. Permission
 prompts (may a tool run) are listed as "answer in DevHub": they are the
 person's decision - tell the person, never try to get around it. When unsure
 what the person would want, ask the person instead of answering. Your answer
 is recorded in that agent's transcript as answered via devhub CLI by you.
+
+## Orchestrating other agents
+
+When the person asks you to run or coordinate several DevHub agents, loop:
+
+    devhub --tell --json agents                    # or: agent status A (one agent in detail)
+    devhub --tell --json agent wait --any [A B ...] [--workspace W] --timeout 600
+    devhub --tell --json agent read A --since SINCE # the wait's since (null: --last 20)
+    devhub --tell agent answer A REQ --option 1     # questions only
+    devhub --tell agent send A "next step ..."
+    # ... and wait --any again
+
+\`wait --any\` returns as soon as one of them (default: every GUI agent but
+you) has something you have not read: its turn is over with new output, or a
+request you have not seen. It names which, why, and the \`--since\` to read
+from. What you have not read stays reported until you \`agent read\` it (a
+request: until you read or list it with \`agent requests\`), so nothing that
+happens between two calls is missed - always read before waiting again.
+\`agent wait --all ...\` waits until every one is idle (or waiting).
+
+- **Permission prompts are the person's.** When a wait reports one ("answer
+  in DevHub"), tell the person - \`devhub --tell notify "A needs your
+  permission: ..."\` - and go on with the others. Never try to approve it.
+- \`agent stop A\` stops an agent that is done or going wrong;
+  \`agent restart A\` starts its CLI again on the same session (stuck, or
+  after a configuration change). Either one stops a running turn; you cannot
+  stop or restart yourself. Prefer \`agent interrupt A\` to stop just a turn.
+- Close a workspace (as the window's Close Workspace; never your own):
+
+      devhub --tell workspace close W --worktree keep --agents stop --terminals close --discard-unsaved
+
+  Each flag answers one question the window would ask and is required when
+  it applies (\`--worktree remove\` deletes a worktree's folder). Run it
+  without them first: it closes nothing and lists the open questions; ask
+  the person before stopping their agents or discarding unsaved work.
+- \`sessions [--workspace W]\` lists earlier sessions; \`agent resume ID
+  [--name N]\` goes on with one in a new GUI agent.
+- **Tag the agents you start**: \`--meta parent=YOUR_ID --meta role=reviewer\`
+  on \`agent new\` and \`issue assign\`, then find them again with
+  \`agents --meta parent=YOUR_ID\`. \`agent meta A [set KEY VALUE | unset
+  KEY]\` reads or changes an agent's pairs; they show in its row's tooltip.
+  Your own id is in \`DEVHUB_ORIGIN\` (its last field).
+
+## The Orchestrator row: escalations for the person
+
+If you are the orchestrator (the agent on DevHub's Orchestrator row), the
+person reads a board of escalations and answers them in DevHub - only there;
+no command answers one. Raise one when work cannot go on without the
+person's decision or permission (finish read-only investigation first):
+
+    devhub --tell escalation new --title T --body - [--agent A] [--link URL] [--option TEXT]  # repeatable; body on stdin
+    devhub --tell escalation ask 12 --body -        # a follow-up on the same ticket
+    devhub --tell escalation show 12                # the thread, the person's answers too
+    devhub --tell escalation close 12 [--note TEXT] # the answer is used up
+    devhub --tell --json board                      # needs_answer, in_progress, unaccounted
+
+The body is Markdown drawn like a chat answer (code, math, mermaid, svg).
+\`agent wait --any\` also wakes you on an answer you have not shown, and on
+an idle agent no open escalation names (unaccounted; \`board\` acknowledges
+it). DevHub also sends you each such event as a message (\`[event: ...]\`).
+See docs/orchestrator.md in DevHub for a recommended escalation template.
 
 ## Your terminal
 
@@ -290,7 +401,7 @@ right", 「メインセッションの ssh してる端末を右に持ってき�
 into your terminal; its process (the ssh, the server, ...) keeps running:
 
     devhub --tell --json terminal panes           # your workspace's editor terminals' panes
-    devhub --tell --json terminal bring %N [--focus]
+    devhub --tell --json terminal bring %7 [--focus]
 
 \`panes\` gives each pane's \`pane\` (\`%N\`), \`session\`, \`windowIndex\` /
 \`windowName\`, \`command\`, \`argv\` (what runs in front, e.g. \`ssh prod\`),
@@ -304,8 +415,8 @@ workspace's editor terminals can be brought — never an agent's pane.
 ## Other
 
     devhub --tell commands            # DevHub's command palette, by id
-    devhub --tell run <command-id>    # run one (DevHub still asks the person where it would)
-    devhub --tell focus A|W           # select an agent or workspace in DevHub
+    devhub --tell run next_agent      # run one by id (one that would open a picker is refused)
+    devhub --tell focus A             # select an agent (or a workspace W) in DevHub
     devhub --tell notify "Agent X finished the migration"
 
 If a command fails, its message says why; fix the arguments rather than

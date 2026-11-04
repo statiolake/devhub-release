@@ -12,17 +12,20 @@ import {
 	conversationActivity,
 	conversationStatus,
 	type ConversationFailureCode,
+	type PromptCache,
 } from "../../../model/conversation.js";
 import type {
 	AgentFailure,
 	AgentFailureCode,
 	AgentStatus,
 } from "../../../model/domain.js";
+import { failureText } from "../../../model/wire.js";
 import type { ConversationReading } from "./conversation.js";
 
 export interface ConversationObservation {
 	readonly status: AgentStatus;
 	readonly activity: string | undefined;
+	readonly promptCache?: PromptCache | undefined;
 	readonly failure: AgentFailure | undefined;
 }
 
@@ -34,6 +37,27 @@ const FAILURE_CODES: Readonly<
 	refused: "conversation_refused",
 };
 
+/**
+ * The cache with when DevHub will compact it, the same object while neither
+ * changes: the model tells an Agent's cache changed by identity.
+ */
+const withAutoCompact = new WeakMap<
+	PromptCache,
+	{ readonly at: number; readonly cache: PromptCache }
+>();
+
+function promptCacheOf(
+	cache: PromptCache | undefined,
+	autoCompactAt: number | undefined,
+): PromptCache | undefined {
+	if (cache === undefined || autoCompactAt === undefined) return cache;
+	const known = withAutoCompact.get(cache);
+	if (known?.at === autoCompactAt) return known.cache;
+	const merged = { ...cache, autoCompactAt };
+	withAutoCompact.set(cache, { at: autoCompactAt, cache: merged });
+	return merged;
+}
+
 export function observeConversation(
 	reading: ConversationReading,
 ): ConversationObservation {
@@ -42,7 +66,9 @@ export function observeConversation(
 		return {
 			status: "error",
 			activity: undefined,
-			failure: { code: "conversation_failed", detail: crashed.message },
+			// What stopped it, in its own words: a failure DevHub names is its
+			// summary and detail, never the wire it travels to a page as.
+			failure: { code: "conversation_failed", detail: failureText(crashed) },
 		};
 	}
 	// A conversation DevHub cannot follow is not read at all, whatever the last
@@ -58,6 +84,10 @@ export function observeConversation(
 	return {
 		status: conversationStatus(transcript),
 		activity: conversationActivity(transcript),
+		promptCache: promptCacheOf(
+			transcript.usage?.promptCache,
+			reading.autoCompactAt,
+		),
 		failure:
 			state.phase === "broken"
 				? {

@@ -1,9 +1,6 @@
+import { checkedMeta, NO_META, withMeta, type AgentMeta } from "./agentMeta.js";
+import type { PromptCache } from "./conversation.js";
 import { TerminalPanes } from "./terminalActivity.js";
-import {
-  DEFAULT_EDITOR_VIEW,
-  effectiveEditorView,
-  type EditorView,
-} from "./editorView.js";
 
 /**
  * Pure DevHub domain values and lifecycle rules.
@@ -50,6 +47,7 @@ export enum DomainErrorCode {
   InvalidTerminalZoom = "INVALID_TERMINAL_ZOOM",
   InvalidSmartButtonsOffset = "INVALID_SMART_BUTTONS_OFFSET",
   InvalidEditorAttachment = "INVALID_EDITOR_ATTACHMENT",
+  InvalidMetadata = "INVALID_METADATA",
 }
 
 /**
@@ -1055,7 +1053,7 @@ export function cliStoppedItself(
 
 /**
  * What an Agent is introduced by where there is room for one thing: its
- * Sidebar row, the window title.
+ * Sidebar row, that row's tooltip, the window title.
  *
  * **The one place that decides it**, so a row and a title cannot disagree
  * about which Agent this is. A name somebody gave it leads, because a person
@@ -1266,6 +1264,11 @@ export interface AgentObservation {
    * said something.
    */
   readonly activity: string | undefined;
+  /**
+   * A GUI Claude Agent's prompt cache, as its conversation last reported it;
+   * absent for an Agent with nothing to say about one.
+   */
+  readonly promptCache?: PromptCache | undefined;
   /** What DevHub is holding for this Agent, and why it has not gone yet. */
   readonly injection: AgentInjection;
   /**
@@ -1365,6 +1368,8 @@ export interface AgentRestoreRecord {
    * Absent is not: a name is only a person's when something said it was.
    */
   readonly named?: boolean;
+  /** Its own key/value pairs (`agentMeta.ts`); absent is none. */
+  readonly meta?: AgentMeta;
   readonly status: AgentStatus;
   readonly runtimeHealth: RuntimeHealth;
   readonly controlState: AgentControlState;
@@ -1387,7 +1392,14 @@ export function agentRestoreRecord(
   ) {
     throw invalid(DomainErrorCode.InvalidDisplayName);
   }
-  return record;
+  if (record.meta === undefined) return record;
+  let meta: AgentMeta;
+  try {
+    meta = checkedMeta(record.meta);
+  } catch {
+    throw invalid(DomainErrorCode.InvalidMetadata);
+  }
+  return { ...record, meta };
 }
 
 /** Agent resource owned by exactly one Workspace. */
@@ -1414,6 +1426,7 @@ export class Agent {
    * one, which is the same thing `status` does with `unknown`.
    */
   private activityValue: string | undefined;
+  private promptCacheValue: PromptCache | undefined;
   private injectionValue: AgentInjection = NO_INJECTION;
   /**
    * The ids of the actions a person ticked as automatic for this Agent: sent
@@ -1424,6 +1437,12 @@ export class Agent {
    * after a restart would be acting on a word nobody has said since.
    */
   private automaticActionsValue: readonly string[] = [];
+  /**
+   * Its own key/value pairs: what a person or an agent said about it that
+   * DevHub has no field for (`agentMeta.ts`). Part of `AgentRestoreRecord`,
+   * unlike `activity`: it is something somebody said, and stays said.
+   */
+  private metaValue: AgentMeta = NO_META;
 
   /**
    * The refusal this Agent's pane is still showing, or nothing.
@@ -1497,7 +1516,7 @@ export class Agent {
 
   static restore(record: AgentRestoreRecord): Agent {
     const validated = agentRestoreRecord(record);
-    return new Agent(
+    const agent = new Agent(
       validated.id,
       validated.workspaceId,
       validated.profile,
@@ -1510,6 +1529,8 @@ export class Agent {
       validated.controlState,
       validated.unread,
     );
+    if (validated.meta !== undefined) agent.metaValue = validated.meta;
+    return agent;
   }
 
   clone(): Agent {
@@ -1527,8 +1548,10 @@ export class Agent {
       this.unreadValue,
     );
     copy.activityValue = this.activityValue;
+    copy.promptCacheValue = this.promptCacheValue;
     copy.injectionValue = this.injectionValue;
     copy.automaticActionsValue = this.automaticActionsValue;
+    copy.metaValue = this.metaValue;
     copy.failureValue = this.failureValue;
     return copy;
   }
@@ -1548,8 +1571,37 @@ export class Agent {
     return this.namedValue;
   }
 
+  /** Its own key/value pairs. See `metaValue`. */
+  get meta(): AgentMeta {
+    return this.metaValue;
+  }
+
+  /** Set one pair, or remove it with no value; whether anything changed. */
+  setMeta(key: string, value: string | undefined): boolean {
+    let next: AgentMeta;
+    try {
+      next = withMeta(this.metaValue, key, value);
+    } catch {
+      throw invalid(DomainErrorCode.InvalidMetadata);
+    }
+    if (next === this.metaValue) return false;
+    this.metaValue = next;
+    return true;
+  }
+
   get status(): AgentStatus {
     return this.statusValue;
+  }
+
+  /** Its prompt cache, as its conversation last reported it. */
+  get promptCache(): PromptCache | undefined {
+    return this.promptCacheValue;
+  }
+
+  setPromptCache(cache: PromptCache | undefined): boolean {
+    if (this.promptCacheValue === cache) return false;
+    this.promptCacheValue = cache;
+    return true;
   }
 
   /** What the Agent says it is doing, in its own words, or nothing. */
@@ -1842,7 +1894,6 @@ export class Workspace {
     );
     copy.closeValue = this.closeValue;
     copy.startedContainerValue = this.startedContainerValue;
-    copy.editorViewValue = this.editorViewValue;
     copy.terminalPanes = this.terminalPanes.clone();
     for (const agent of this.agentList) {
       copy.agentList.push(agent.clone());
@@ -1929,38 +1980,6 @@ export class Workspace {
   }
 
   private startedContainerValue: string | undefined = undefined;
-
-  /**
-   * What its editor area shows: its terminal or its VS Code editor. See
-   * `model/editorView.ts`. An SSH Workspace has no terminal view, so it shows
-   * its editor whatever was chosen.
-   */
-  get editorView(): EditorView {
-    return effectiveEditorView(
-      this,
-      this.editorViewValue ?? DEFAULT_EDITOR_VIEW,
-    );
-  }
-
-  /** Show the other view, or this one. False when nothing changed. */
-  setEditorView(next: EditorView): boolean {
-    const before = this.editorView;
-    this.editorViewValue = next;
-    return this.editorView !== before;
-  }
-
-  /**
-   * Give a Workspace that has no view yet the default one
-   * (`general.default_view`), which it then keeps. One that has a view — chosen
-   * with `Cmd+Q E`, or read from the state file — is left as it is. Called by
-   * `AppModel` as the Workspace enters it.
-   */
-  adoptDefaultEditorView(view: EditorView): void {
-    this.editorViewValue ??= view;
-  }
-
-  /** Undefined until it is chosen, restored or given the default. */
-  private editorViewValue: EditorView | undefined = undefined;
 
   get selectedPath(): DisplayPath {
     return this.selectedPathValue;
@@ -2134,7 +2153,14 @@ export class Workspace {
  */
 export type NavigationContext =
   | { readonly kind: "workspace"; readonly workspaceId: WorkspaceId }
-  | { readonly kind: "agent"; readonly agentId: AgentId };
+  | { readonly kind: "agent"; readonly agentId: AgentId }
+  /**
+   * The Orchestrator row, above Scratch: the board, and the orchestrator
+   * agent beside it when one is assigned (`docs/orchestrator.md`). One of it,
+   * so it carries nothing; which agent it shows is the model's
+   * `orchestratorAgentId`.
+   */
+  | { readonly kind: "orchestrator" };
 
 export function sameContext(
   left: NavigationContext,
@@ -2149,7 +2175,7 @@ export function sameContext(
   if (left.kind === "agent" && right.kind === "agent") {
     return left.agentId === right.agentId;
   }
-  return false;
+  return left.kind === "orchestrator" && right.kind === "orchestrator";
 }
 
 /**
@@ -2199,6 +2225,11 @@ export type SurfaceLayout =
       readonly editor: SurfaceKey;
       readonly agent: SurfaceKey;
     }
+  /**
+   * The orchestrator screen: the board, and the orchestrator agent beside
+   * it — `undefined` while none is assigned, which is the board alone.
+   */
+  | { readonly kind: "orchestrator"; readonly agent: SurfaceKey | undefined }
   | { readonly kind: "unavailable" };
 
 /**

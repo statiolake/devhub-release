@@ -16,12 +16,8 @@ import {
   parseConfig,
   parseConfigText,
   retiredKeysIn,
-  titleBarModeIn,
-  colorThemesIn,
-  appearanceModeIn,
   DEFAULT_THEME_DARK,
   DEFAULT_THEME_LIGHT,
-  defaultViewOf,
   type ValidationCode,
   profilePresentation,
 } from "./config.js";
@@ -63,18 +59,27 @@ describe("parsing", () => {
     expect(config).toEqual(defaultConfig());
   });
 
-  it("closes an away editor after 10 minutes and keeps at most 3 up unless told otherwise, 0 being off", () => {
-    expect(parseConfig(MINIMAL).general.workbench_hibernate_minutes).toBe(10);
-    expect(parseConfig(MINIMAL).general.workbench_awake_max).toBe(2);
-    const off = "version = 1\n[general]\nworkbench_hibernate_minutes = 0\n";
-    expect(parseConfig(off).general.workbench_hibernate_minutes).toBe(0);
+  it("discards an editor frozen for 60 minutes unless told otherwise, 0 being never", () => {
+    expect(parseConfig(MINIMAL).general.workbench_discard_minutes).toBe(60);
+    const off = "version = 1\n[general]\nworkbench_discard_minutes = 0\n";
+    expect(parseConfig(off).general.workbench_discard_minutes).toBe(0);
     expect(
       pathOf(() =>
-        parseConfig(
-          "version = 1\n[general]\nworkbench_hibernate_minutes = -1\n",
-        ),
+        parseConfig("version = 1\n[general]\nworkbench_discard_minutes = -1\n"),
       ),
-    ).toBe("general.workbench_hibernate_minutes");
+    ).toBe("general.workbench_discard_minutes");
+  });
+
+  it("knows no awake cap, hibernation time or default view any more", () => {
+    for (const key of [
+      "workbench_awake_max = 2",
+      "workbench_hibernate_minutes = 10",
+      'default_view = "editor"',
+    ]) {
+      expect(
+        codeOf(() => parseConfig(`version = 1\n[general]\n${key}\n`)),
+      ).toBe("unknown_key");
+    }
   });
 
   it("leaves a row at the font's own line box, because the multiplier lands above the text and not around it", () => {
@@ -265,6 +270,63 @@ describe("parsing", () => {
       fix_ci: false,
       send_ok: false,
     });
+  });
+
+  // Assigning an Issue starts an Agent *on* it; the person decides when it
+  // starts working. So an Issue action drafts unless it says to send, and a
+  // Smart Button, which is pressed to send, has no such key at all.
+  it("drafts an Issue action's wording unless it says start = send", () => {
+    const issue = (config: Config, id: string) =>
+      config.agentActions.find((one) => one.id === id);
+    expect(issue(defaultConfig(), "issue_assignment")?.start).toBe("draft");
+    expect(
+      defaultConfig()
+        .agentActions.filter((one) => one.trigger !== "issue")
+        .map((one) => one.start),
+    ).toEqual(Array(7).fill("send"));
+    const source = [
+      `version = ${String(CONFIG_SCHEMA_VERSION)}`,
+      "",
+      // The user's own file: the shipped action with its wording restated
+      // and no `start`, which is a draft.
+      "[agent_actions.issue.issue_assignment]",
+      'display_name = "Work on the Issue"',
+      'template = "このIssueを読み、実装をしてください。\\n{{ISSUE_URL}}\\n"',
+      "confirm_before_send = true",
+      "order = 0",
+      "",
+      "[agent_actions.issue.implement_now]",
+      'display_name = "Implement it now"',
+      'template = "{{ISSUE_URL}}"',
+      'start = "send"',
+      "",
+    ].join("\n");
+    const config = parseConfig(source);
+    expect(issue(config, "issue_assignment")?.start).toBe("draft");
+    expect(issue(config, "implement_now")?.start).toBe("send");
+    // Written back as it was read, and only where it means something.
+    const written = configToToml(config);
+    expect(written).toContain('start = "send"');
+    expect(parseConfig(written)).toEqual(config);
+    expect(written).not.toMatch(/\[agent_actions\.commit[^[]*start =/u);
+  });
+
+  it("refuses a start that is not draft or send, and a start on a Smart Button", () => {
+    const head = `version = ${String(CONFIG_SCHEMA_VERSION)}\n`;
+    expect(
+      codeOf(() =>
+        parseConfig(
+          `${head}[agent_actions.issue.issue_assignment]\nstart = "now"\n`,
+        ),
+      ),
+    ).toBe("invalid_string");
+    expect(
+      codeOf(() =>
+        parseConfig(
+          `${head}[agent_actions.commit.commit_changes]\nstart = "draft"\n`,
+        ),
+      ),
+    ).toBe("unknown_key");
   });
 
   // Every file DevHub has ever written says `true` for every action, because
@@ -659,71 +721,23 @@ describe("parsing", () => {
       expect(config.appearance.titleBar).toBe("hidden");
       expect(configToToml(config)).toContain('title_bar = "hidden"');
     });
-
-    it("is readable on its own, before the rest of the settings are", () => {
-      // The window is made from this one value and made before the config is
-      // loaded, so it has its own reader. It has to agree with the loader.
-      expect(titleBarModeIn(undefined)).toBe("shown");
-      expect(titleBarModeIn("version = 1\n")).toBe("shown");
-      expect(
-        titleBarModeIn('version = 1\n[appearance]\ntitle_bar = "hidden"\n'),
-      ).toBe("hidden");
-      expect(
-        titleBarModeIn('version = 1\n[appearance]\ntitle_bar = "shown"\n'),
-      ).toBe("shown");
-    });
-
-    it("answers with the default for a file it cannot read, and does not throw", () => {
-      // A window has to be some shape. The load that runs moments later on the
-      // same text is what reports the problem; see `titleBarModeIn`.
-      expect(titleBarModeIn("this is not toml = = =")).toBe("shown");
-      expect(titleBarModeIn("[appearance]\ntitle_bar = 7\n")).toBe("shown");
-    });
   });
 
   describe("general.workbench", () => {
     it("is retired: loaded, ignored, said once, and dropped by the next save", () => {
-      // Every Workspace's editor area chooses for itself now (`Cmd+Q E`), so a
-      // file that still says which one DevHub is in is not refused over it.
+      // Every Workspace's editor area is its VS Code workbench now, so a file
+      // that still says which one DevHub is in is not refused over it.
       const text = 'version = 1\n[general]\nworkbench = "terminal"\n';
       const config = parseConfig(text);
       expect(configToToml(config)).not.toContain("workbench =");
       expect(retiredKeysIn(parseConfigText(text))).toEqual([
         {
           key: "general.workbench",
-          replacement: expect.stringContaining("Cmd+Q E") as unknown as string,
+          replacement: expect.stringContaining(
+            "its own VS Code workbench",
+          ) as unknown as string,
         },
       ]);
-    });
-  });
-
-  describe("general.default_view", () => {
-    it("is the terminal unless the file says otherwise", () => {
-      expect(defaultConfig().general.default_view).toBe("terminal");
-      expect(parseConfig(MINIMAL).general.default_view).toBe("terminal");
-      expect(defaultViewOf(undefined)).toBe("terminal");
-      expect(defaultViewOf(parseConfig(MINIMAL))).toBe("terminal");
-    });
-
-    it("is read, kept and written back", () => {
-      const config = parseConfig(
-        'version = 1\n[general]\ndefault_view = "editor"\n',
-      );
-      expect(config.general.default_view).toBe("editor");
-      expect(defaultViewOf(config)).toBe("editor");
-      expect(configToToml(config)).toContain('default_view = "editor"');
-      expect(parseConfig(configToToml(config)).general.default_view).toBe(
-        "editor",
-      );
-    });
-
-    it("refuses anything but the two views, naming the key", () => {
-      const text = 'version = 1\n[general]\ndefault_view = "vscode"\n';
-      expect(codeOf(() => parseConfig(text))).toBe("invalid_default_view");
-      expect(pathOf(() => parseConfig(text))).toBe("general.default_view");
-      expect(
-        codeOf(() => parseConfig("version = 1\n[general]\ndefault_view = 1\n")),
-      ).toBe("invalid_type");
     });
   });
 
@@ -2123,31 +2137,6 @@ describe("the colour theme, as [appearance] theme_dark / theme_light say", () =>
     expect(
       codeOf(() => parseConfig(`${version}\n[appearance]\ntheme_light = ""\n`)),
     ).toBe("invalid_appearance");
-  });
-
-  it("is readable on its own, before the rest of the settings are", () => {
-    expect(colorThemesIn(undefined)).toEqual({
-      dark: "Dark 2026",
-      light: "Light 2026",
-    });
-    expect(
-      colorThemesIn(`${version}\n[appearance]\ntheme_dark = "Monokai"\n`),
-    ).toEqual({ dark: "Monokai", light: "Light 2026" });
-    // A file the load will refuse is the defaults here, as for the title bar.
-    expect(colorThemesIn("not toml = = =")).toEqual({
-      dark: "Dark 2026",
-      light: "Light 2026",
-    });
-    expect(colorThemesIn("[appearance]\ntheme_dark = 7\n").dark).toBe(
-      "Dark 2026",
-    );
-  });
-
-  it("has its appearance readable on its own too, which picks the theme the window starts in", () => {
-    expect(appearanceModeIn(undefined)).toBe("auto");
-    expect(appearanceModeIn('[appearance]\nmode = "dark"\n')).toBe("dark");
-    expect(appearanceModeIn('[appearance]\nmode = "dusk"\n')).toBe("auto");
-    expect(appearanceModeIn("not toml = = =")).toBe("auto");
   });
 });
 

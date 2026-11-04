@@ -71,7 +71,6 @@ export type AgentProfilesAvailabilityWire =
 	| "degraded"
 	| "unavailable";
 export type AgentProfilesDiagnosticWire =
-	| "configuration_invalid"
 	| "configuration_conflict"
 	| "projection_unavailable";
 export interface AgentProfilesWire {
@@ -153,6 +152,8 @@ export interface AgentWire {
 	 * DevHub's label.
 	 */
 	readonly named?: true;
+	/** Its own key/value pairs (`model/agentMeta.ts`); absent when it has none. */
+	readonly meta?: Readonly<Record<string, string>>;
 	readonly id: string;
 	readonly ordinal: number;
 	readonly profileId: string;
@@ -177,6 +178,12 @@ export interface AgentWire {
 	 * for what counts as saying something.
 	 */
 	readonly activity: string | undefined;
+	/**
+	 * A GUI Claude Agent's prompt cache, as DevHub worked it out from its
+	 * conversation's usage. Absent when there is nothing to say about one.
+	 * See `PromptCache` in `model/conversation.ts`.
+	 */
+	readonly promptCache?: PromptCacheWire;
 	/**
 	 * Text DevHub is holding for this Agent, and why it has not gone yet.
 	 *
@@ -486,12 +493,6 @@ export type AppErrorCodeWire =
 	 */
 	| "terminal_needs_agent_view"
 	/**
-	 * `Cmd+Q E` in an SSH Workspace's editor: its editor area is its VS Code
-	 * editor on the host and has no terminal view (`model/editorView.ts`).
-	 * Said, so the chord is not a key that silently did nothing.
-	 */
-	| "editor_has_no_terminal"
-	/**
 	 * `Cmd+Q Shift+T` could not bring back what was closed — its folder is
 	 * gone, its session cannot be resumed, its machine did not answer. The
 	 * detail says which and what became of the entry (`model/recentlyClosed.ts`).
@@ -586,8 +587,6 @@ export const APP_ERROR_SUMMARY: Readonly<Record<AppErrorCodeWire, string>> = {
 		"There is no Agent here to open a terminal for: a terminal belongs to an Agent. Start one with Cmd+Q C, then Cmd+Q V.",
 	terminal_needs_agent_view:
 		"The terminal is shown with its Agent. Switch to the Agent (Cmd+Q Cmd+J) or split (Cmd+Q Z), then Cmd+Q V.",
-	editor_has_no_terminal:
-		"An SSH Workspace's editor area is its VS Code editor on the host; it has no terminal view. Its Agents' terminals work as usual.",
 	closed_not_reopened: "DevHub could not bring back what was closed.",
 	send_to_agent_refused: "The selection was not put in the Agent's input box.",
 };
@@ -771,6 +770,18 @@ export type AppIntentWire =
 			readonly displayName: string;
 			readonly type: "rename_agent";
 	  }
+	/** Back to DevHub's own label for it: the name nobody gave it. */
+	| {
+			readonly agentId: string;
+			readonly type: "reset_agent_name";
+	  }
+	/** One of its own key/value pairs (`model/agentMeta.ts`); no value unsets it. */
+	| {
+			readonly agentId: string;
+			readonly key: string;
+			readonly value?: string;
+			readonly type: "set_agent_meta";
+	  }
 	| {
 			readonly agentId: string;
 			readonly actionId: string;
@@ -854,6 +865,11 @@ export interface AppSnapshotWire {
 	 * this Workspace.
 	 */
 	readonly scratchWorkspaceId: string;
+	/**
+	 * The agent the Orchestrator row shows, while one is assigned. It is
+	 * drawn on that row, not under its Workspace.
+	 */
+	readonly orchestratorAgentId?: string;
 	readonly sidebar: SidebarWire;
 	/** Where the divider sits when the layout is a split, as a fraction. */
 	readonly splitRatio: number;
@@ -933,6 +949,11 @@ export type LayoutWire =
 			readonly editorKey: string;
 			readonly agentKey: string;
 	  }
+	/**
+	 * The Orchestrator row: the board, and the orchestrator agent's pane
+	 * beside it — absent while none is assigned. See `docs/orchestrator.md`.
+	 */
+	| { readonly kind: "orchestrator"; readonly agentKey?: string }
 	| { readonly kind: "unavailable" };
 
 /** See `SurfacePresentation` in the domain: how much of the area it takes. */
@@ -1016,7 +1037,9 @@ export type ConfirmationPurposeWire =
 	| { readonly agentId: string; readonly kind: "agent_restart" };
 export type ContextWire =
 	| { readonly kind: "workspace"; readonly workspaceId: string }
-	| { readonly agentId: string; readonly kind: "agent" };
+	| { readonly agentId: string; readonly kind: "agent" }
+	/** The Orchestrator row, above Scratch. */
+	| { readonly kind: "orchestrator" };
 export type EditorHostWire =
 	| { readonly status: "starting" }
 	| { readonly status: "ready" }
@@ -1166,12 +1189,6 @@ export interface WorkspaceWire {
 	readonly location: WorkspaceLocationWire;
 	/** Where its editor is attached. */
 	readonly editor: EditorAttachmentWire;
-	/**
-	 * What its editor area shows: its terminal (the default) or its VS Code
-	 * editor — `Cmd+Q E` switches. Always `editor` for an SSH Workspace, which
-	 * has no terminal view. See `model/editorView.ts`.
-	 */
-	readonly editorView: "terminal" | "editor";
 	/** The folder's path, whichever machine it is on. */
 	readonly root: string;
 	/**
@@ -1242,6 +1259,20 @@ export type RuntimeHealth = RuntimeHealthWire;
 export type AgentControlState = AgentControlStateWire;
 export type WorkspaceState = WorkspaceStateWire;
 export type WorkspaceSnapshot = WorkspaceWire;
+/** A Claude conversation's prompt cache. See `PromptCache` in `model/conversation.ts`. */
+export interface PromptCacheWire {
+	readonly ttlSeconds: number;
+	readonly ttlKnown: boolean;
+	/** When it goes cold, ms since the epoch; absent when it is already cold. */
+	readonly expiresAt: number | undefined;
+	readonly hitRatio: number | undefined;
+	readonly requests: number;
+	readonly misses: number;
+	readonly recacheTokens: number | undefined;
+	/** When DevHub will auto-compact before it goes cold; absent when it will not. */
+	readonly autoCompactAt?: number | undefined;
+}
+
 export type AgentSnapshot = AgentWire;
 export type SidebarSnapshot = SidebarWire;
 export type AppSnapshot = AppSnapshotWire;
@@ -1264,6 +1295,8 @@ export function contextKey(context: NavigationContext): string {
 			return `workspace:${context.workspaceId}`;
 		case "agent":
 			return `agent:${context.agentId}`;
+		case "orchestrator":
+			return "orchestrator";
 	}
 }
 export function isContextSelected(

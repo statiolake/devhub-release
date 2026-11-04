@@ -11,11 +11,24 @@
 
 import type {
 	PendingRequest,
+	PromptCache,
 	Question,
 	RequestAnswer,
 	TranscriptEntry,
+	Usage,
 } from "../../../model/conversation.js";
-import { TELL_USAGE, type TellCommand } from "./command.js";
+import type { PastSession } from "../../agent/conversation/resume.js";
+import type {
+	EscalationWire,
+	OrchestratorBoardWire,
+	WorkspaceRepositoryWire,
+} from "../../../ipc/contract.js";
+import {
+	TELL_USAGE,
+	type AgentWaitUntil,
+	type AnswerPart,
+	type TellCommand,
+} from "./command.js";
 
 export interface TellAgent {
 	readonly id: string;
@@ -29,6 +42,37 @@ export interface TellAgent {
 	readonly status: string;
 	readonly unread: string | undefined;
 	readonly activity: string | undefined;
+	/** `running`, `stopping`, or `stop-failed` (its Stop did not finish). */
+	readonly controlState: string;
+	/** The refusal its pane is still showing: why it exited or broke. */
+	readonly failure:
+		| { readonly code: string; readonly detail: string | undefined }
+		| undefined;
+	/** Its prompt cache, for a GUI Claude Agent that has reported one. */
+	readonly promptCache: PromptCache | undefined;
+	/** Its own key/value pairs (`model/agentMeta.ts`). */
+	readonly meta: Readonly<Record<string, string>>;
+}
+
+/** An agent profile, as the agent picker offers it. */
+export interface TellProfile {
+	readonly id: string;
+	readonly name: string;
+	/** `claude`, `codex`, `cursor` or `custom`. */
+	readonly kind: string;
+	/** What a launch is without --gui/--tui: `profilePresentation`. */
+	readonly presentation: "gui" | "tui";
+	/** Every mode its kind has. */
+	readonly presentations: readonly ("gui" | "tui")[];
+}
+
+/** An Issue action, as Assign Issue offers it. */
+export interface TellIssueAction {
+	readonly id: string;
+	readonly label: string;
+	readonly template: string;
+	/** Drafted into the new agent's input box, or sent (`ActionStart`). */
+	readonly start: "draft" | "send";
 }
 
 export interface TellWorkspace {
@@ -47,7 +91,150 @@ export interface TellWorkspace {
 	/** The dev container the editor is attached to, when it is. */
 	readonly container: string | undefined;
 	readonly agents: readonly TellAgent[];
+	/** Its Issue, pull request, review and CI, as the Sidebar row's tooltip has them. */
+	readonly review: TellReview;
 }
+
+/**
+ * What a Workspace's branch is about on GitHub: the facts the Sidebar row's
+ * tooltip shows (`rowDescription.ts`), from the same projection
+ * (`RepositoryStatusWire`) and nothing fetched for the command line. A
+ * stable shape: every field is there, null when DevHub does not know it.
+ */
+export interface TellReview {
+	/** The Issue the branch names, as GitHub last answered. */
+	readonly issue: {
+		readonly number: number;
+		readonly title: string;
+		readonly url: string;
+		readonly state: "open" | "closed";
+	} | null;
+	/** The pull request out from the branch (the live one, if several). */
+	readonly pullRequest: {
+		readonly number: number;
+		readonly title: string;
+		readonly url: string;
+		readonly state: "open" | "closed" | "merged";
+		readonly draft: boolean;
+	} | null;
+	/**
+	 * Its review conversations nobody has resolved. `uncounted`: threads past
+	 * the page the count was read from (nought under a hundred), so
+	 * `unresolved` is then a lower bound. Null without a pull request.
+	 */
+	readonly conversations: {
+		readonly unresolved: number;
+		readonly uncounted: number;
+	} | null;
+	/**
+	 * Its CI on the head commit: GitHub's rollup verdict, and how many of
+	 * `total` checks fail and have not finished. `passedOrSkipped` is the rest:
+	 * DevHub does not count passed apart from skipped or neutral. Null when
+	 * nothing has reported on that commit (or there is no pull request).
+	 */
+	readonly checks: {
+		readonly state: "passing" | "failing" | "pending";
+		readonly total: number;
+		readonly failing: number;
+		readonly pending: number;
+		readonly passedOrSkipped: number;
+	} | null;
+	/** The branch names this Issue, and GitHub has not answered about it yet. */
+	readonly pendingIssue: number | null;
+	/** Why DevHub cannot say what the branch is about (GitHub's or git's words). */
+	readonly unavailable: string | null;
+	/** When DevHub last finished a look at this Workspace (git and GitHub). */
+	readonly fetchedAt: string | null;
+	/** Why the last look was incomplete, if it was: what is shown may be older. */
+	readonly stale: string | null;
+}
+
+/** `TellReview` from the Sidebar's projection of one Workspace. */
+export function tellReview(
+	repository: WorkspaceRepositoryWire | undefined,
+	fetchedAt: string | undefined,
+	stale: string | undefined,
+): TellReview {
+	const issue = repository?.issue;
+	const pullRequest = repository?.pullRequest;
+	const checks = pullRequest?.checks;
+	return {
+		issue:
+			issue === undefined
+				? null
+				: {
+						number: issue.number,
+						title: issue.title,
+						url: issue.url,
+						state: issue.state,
+					},
+		pullRequest:
+			pullRequest === undefined
+				? null
+				: {
+						number: pullRequest.number,
+						title: pullRequest.title,
+						url: pullRequest.url,
+						state: pullRequest.state === "draft" ? "open" : pullRequest.state,
+						draft: pullRequest.state === "draft",
+					},
+		conversations:
+			pullRequest === undefined ? null : { ...pullRequest.conversations },
+		checks:
+			checks === undefined
+				? null
+				: {
+						state: checks.state,
+						total: checks.total,
+						failing: checks.failing,
+						pending: checks.pending,
+						passedOrSkipped: Math.max(
+							0,
+							checks.total - checks.failing - checks.pending,
+						),
+					},
+		pendingIssue: repository?.pending?.number ?? null,
+		unavailable: repository?.unavailable?.reason ?? null,
+		fetchedAt: fetchedAt ?? null,
+		stale: stale ?? null,
+	};
+}
+
+/** `workspace close`'s answers to the window's questions, as flags. */
+export interface TellCloseAnswers {
+	/** The worktree folder: kept, or removed (the window's two answers). */
+	readonly worktree: "keep" | "remove" | undefined;
+	/** Busy agents: stopped with the close. */
+	readonly agents: "stop" | undefined;
+	/** Running terminals: ended with the close. */
+	readonly terminals: "close" | undefined;
+	/** Unsaved editors: their changes discarded. */
+	readonly discardUnsaved: boolean;
+}
+
+/** One question the window would ask about a close, as the flag that answers it. */
+export interface TellCloseQuestion {
+	readonly flag: string;
+	/** Its values; empty for a switch. */
+	readonly values: readonly string[];
+	readonly why: string;
+}
+
+/** What `workspace close` came to. */
+export type TellClosed =
+	| {
+			readonly kind: "closed";
+			/** `none`: not a worktree; `kept` or `removed`: its folder. */
+			readonly worktree: "none" | "kept" | "removed";
+			readonly busyTerminalProcesses: number;
+			/** The unsaved editors whose changes were discarded. */
+			readonly discarded: readonly string[];
+	  }
+	| {
+			/** Nothing was done: these are open. */
+			readonly kind: "questions";
+			readonly questions: readonly TellCloseQuestion[];
+	  };
 
 /** One GUI Agent's conversation, as far as a command line reaches into it. */
 export interface TellConversation {
@@ -55,6 +242,9 @@ export interface TellConversation {
 	requests(): readonly PendingRequest[];
 	/** `none`, `running`, `rewinding`, `connecting` or `broken`. */
 	turn(): string;
+	/** Why it is `broken`, in the failing side's words; else undefined. */
+	failure(): string | undefined;
+	usage(): Usage | undefined;
 	/** The person's words, held while a turn runs — the composer's own path. */
 	submit(text: string): Promise<void>;
 	interrupt(): Promise<void>;
@@ -62,8 +252,11 @@ export interface TellConversation {
 }
 
 export interface IssueAssignRequest {
+	/** How the action's wording goes out; absent only with no action. */
+	readonly start: "draft" | "send" | undefined;
 	readonly url: string;
-	readonly repo: string | undefined;
+	/** The clone, always named: the command line never picks one. */
+	readonly repo: string;
 	readonly branch: string | undefined;
 	readonly place: "worktree" | "root";
 	readonly profile: string | undefined;
@@ -146,9 +339,37 @@ export interface TellTerminal {
 		| undefined;
 }
 
+/** One earlier session, as the agent picker lists it. */
+export type TellPastSession = PastSession;
+
+/** What an `agent stop` did. */
+export interface TellStopped {
+	/** It was not idle: the window would have asked, and its turn stopped with it. */
+	readonly busy: boolean;
+	/** It had a terminal, which went to the Workspace's editor (the sheet's first choice). */
+	readonly movedTerminal: boolean;
+	/** Its earlier Stop had failed: this was the row's Retry Stop. */
+	readonly retried: boolean;
+}
+
 export interface TellPorts {
 	workspaces(): readonly TellWorkspace[];
-	profiles(): readonly { readonly id: string; readonly kind: string }[];
+	/** The Orchestrator row: board, escalations, events. */
+	readonly orchestrator: TellOrchestratorPorts;
+	/** The agent profiles, in the agent picker's order: the first is the default. */
+	profiles(): readonly TellProfile[];
+	/**
+	 * Why `profileId` cannot start an agent in `workspaceId` (or on this Mac,
+	 * without one) — its program is not found there — or undefined when it can.
+	 */
+	profileProblem(
+		profileId: string,
+		workspaceId: string | undefined,
+	): Promise<string | undefined>;
+	/** The /devhub skill's SKILL.md, for this DevHub's launcher, and the launcher. */
+	skill(): { readonly text: string; readonly cli: string };
+	/** The enabled Issue actions, in Assign Issue's order. */
+	issueActions(): readonly TellIssueAction[];
 	/** Open (or select) the folder; answers the workspace's id. */
 	openWorkspace(
 		path: string,
@@ -162,6 +383,14 @@ export interface TellPorts {
 		presentation: "gui" | "tui" | undefined,
 	): Promise<string>;
 	renameAgent(agentId: string, name: string): Promise<void>;
+	/** Back to the label DevHub gives it (`reset_agent_name`). */
+	resetAgentName(agentId: string): Promise<void>;
+	/** Set (or, with undefined, remove) one of an agent's own pairs. */
+	setAgentMeta(
+		agentId: string,
+		key: string,
+		value: string | undefined,
+	): Promise<void>;
 	/**
 	 * Queue words for an Agent: sent once it is idle, through the same queue
 	 * DevHub's own injections go through. The one way to reach a terminal Agent.
@@ -208,6 +437,80 @@ export interface TellPorts {
 		pane: string,
 		focus: boolean,
 	): Promise<{ readonly created: boolean }>;
+	/**
+	 * Stop Agent, as its row does (`stop_agent`, or `retry_stop_agent` after a
+	 * failed one), with the confirmation the window would draw taken as given:
+	 * the command is the decision. Refused where the window refuses.
+	 */
+	stopAgent(agentId: string): Promise<TellStopped>;
+	/** Restart Session, as the row menu does (`restart_agent`), likewise. */
+	restartAgent(agentId: string): Promise<{ readonly busy: boolean }>;
+	/**
+	 * Close Workspace, as the window does (`tell/windowActs.ts`): every
+	 * question its sheets ask answered by `answers`, or nothing done and the
+	 * open ones answered back. Never draws a sheet or moves the selection
+	 * itself; the model's own rule picks the next row when it was selected.
+	 */
+	closeWorkspace(
+		workspaceId: string,
+		answers: TellCloseAnswers,
+	): Promise<TellClosed>;
+	/** The agent picker's earlier sessions of a profile, for a Workspace. */
+	pastSessions(
+		workspaceId: string,
+		profileId: string,
+	): Promise<readonly TellPastSession[]>;
+	/**
+	 * Go on with one in a new GUI Agent, as the picker does: here, or in its
+	 * own worktree (opened, or checked out again). Answers the new Agent's id.
+	 */
+	resumeSession(
+		workspaceId: string,
+		profileId: string,
+		session: TellPastSession,
+	): Promise<string>;
+}
+
+/** A new escalation, as `escalation new` asks for one. */
+export interface TellNewEscalation {
+	readonly title: string;
+	readonly markdown: string;
+	readonly options: readonly string[];
+	readonly agents: readonly string[];
+	readonly links: readonly string[];
+	readonly workspaceId: string | undefined;
+}
+
+/**
+ * The Orchestrator row, as far as a command line reaches into it.
+ *
+ * **There is no answer here.** The person answers an escalation in DevHub's
+ * window and nowhere else (`OrchestratorActionsBridge.answerEscalation`); a
+ * port that wrote one would let an agent decide for the person. The tests
+ * hold this shape to that (`service.test.ts`).
+ */
+export interface TellOrchestratorPorts {
+	/** The board, as the Orchestrator screen draws it. */
+	board(): OrchestratorBoardWire;
+	/** Every escalation, closed ones included. */
+	escalations(): readonly EscalationWire[];
+	raise(request: TellNewEscalation): EscalationWire;
+	ask(id: number, markdown: string, options: readonly string[]): EscalationWire;
+	close(id: number, note: string | undefined): EscalationWire;
+	link(id: number, agentId: string): EscalationWire;
+	/** `[orchestrator] root`, for a refusal that names it. */
+	configuredRoot(): string | undefined;
+	start(request: {
+		readonly root: string;
+		readonly profile: string;
+		readonly presentation: "gui" | "tui";
+		readonly prompt: string | undefined;
+	}): Promise<string>;
+	pause(): void;
+	/** How many held events went out. */
+	resume(): number;
+	/** Show the Orchestrator screen: the one focus this family has. */
+	focus(): Promise<void>;
 }
 
 /** Which Agent is asking, from its pane's `DEVHUB_ORIGIN`. */
@@ -215,9 +518,18 @@ export interface TellCaller {
 	readonly machine: string;
 	readonly agentId: string | undefined;
 	readonly workspaceId: string | undefined;
-	/** Known only by `DEVHUB_MACHINE`: not a DevHub pane, so no workspace or agent. */
+	/**
+	 * Not a DevHub pane: a process DevHub did not start (Claude Desktop, a
+	 * script, a login shell), known at most by `DEVHUB_MACHINE`. It has no
+	 * workspace and no agent, and is credited by its `--as` label.
+	 */
 	readonly paneless?: true;
+	/** `--as NAME`: what an outside caller is called, here and in answers. */
+	readonly label?: string;
 }
+
+/** What an outside caller with no `--as` is, in `TellMemory` and in answers. */
+export const OUTSIDE_LABEL = "external";
 
 export interface TellAnswer {
 	readonly message: string;
@@ -238,6 +550,8 @@ const REAL_CLOCK: TellClock = {
 };
 
 const WAIT_POLL_MS = 500;
+/** The CLIs whose sessions DevHub lists and resumes (`resume.ts`). */
+const RESUMABLE_KINDS: ReadonlySet<string> = new Set(["claude", "codex"]);
 const DEFAULT_READ_LAST = 20;
 /** The longest a transcript line gets in text: a tool's output is a summary. */
 const LINE_LIMIT = 2000;
@@ -267,16 +581,264 @@ export function callerFromOrigin(
 export function tellCaller(
 	origin: string | undefined,
 	machine: string | undefined,
-): TellCaller | undefined {
+	label?: string,
+): TellCaller {
 	const fromOrigin = callerFromOrigin(origin);
-	if (fromOrigin !== undefined) return fromOrigin;
-	if (machine === undefined || machine.length === 0) return undefined;
+	if (fromOrigin !== undefined) {
+		// A DevHub pane is already somebody: its agent, or its terminal.
+		if (label !== undefined)
+			throw new Error(
+				`--as is for callers DevHub did not start; this one runs in DevHub (${fromOrigin.agentId === undefined ? "a terminal" : `agent ${fromOrigin.agentId}`}), and is called that.`,
+			);
+		return fromOrigin;
+	}
+	// Everybody else: a process DevHub did not start. Its paths are this
+	// Mac's unless the shim on a host said otherwise.
 	return {
-		machine,
+		machine: machine === undefined || machine.length === 0 ? "local" : machine,
 		agentId: undefined,
 		workspaceId: undefined,
 		paneless: true,
+		...(label === undefined ? {} : { label }),
 	};
+}
+
+/** What one caller has read of one Agent: the acknowledgement `wait --any` reads. */
+export interface TellSeen {
+	/** The last entry `agent read` showed it. */
+	readonly cursor: string | undefined;
+	/** The open requests it has been shown (`agent read`, `agent requests`). */
+	readonly requests: ReadonlySet<string>;
+	/** The failure it was shown, as `failureKey` words it. */
+	readonly failure: string | undefined;
+}
+
+/**
+ * What the app keeps between two `--tell` calls; one per app, in memory.
+ *
+ * - **What each caller has read of each Agent** (`TellSeen`). An orchestrator
+ *   loops `wait --any` → `read --since` → `answer`/`send` → `wait --any`, and
+ *   something can happen between any two of those calls. So `wait --any` does
+ *   not report a change of state, which could come and go between two waits;
+ *   it reports what the caller has *not read yet* — output after the last
+ *   entry its `agent read` showed it, a request it has not been shown, a
+ *   failure it has not been shown — and that stays reported until it is read.
+ *   Reading is the one acknowledgement. A caller is its Agent, or the
+ *   terminal it runs in.
+ * - **Since when each Agent has been in its status**, and when its status or
+ *   its activity last changed, as DevHub saw it: the app observes every
+ *   snapshot (`observe`), so these are the app's clock, not the CLI's.
+ */
+export class TellMemory {
+	readonly #seen = new Map<string, Map<string, TellSeen>>();
+	readonly #times = new Map<
+		string,
+		{
+			status: string;
+			since: number;
+			activity: string | undefined;
+			activityAt: number;
+		}
+	>();
+
+	observe(
+		agents: readonly {
+			readonly id: string;
+			readonly status: string;
+			readonly activity: string | undefined;
+		}[],
+		now: number,
+	): void {
+		const live = new Set<string>();
+		for (const agent of agents) {
+			live.add(agent.id);
+			const known = this.#times.get(agent.id);
+			if (known === undefined) {
+				this.#times.set(agent.id, {
+					status: agent.status,
+					since: now,
+					activity: agent.activity,
+					activityAt: now,
+				});
+				continue;
+			}
+			if (known.status !== agent.status) {
+				known.status = agent.status;
+				known.since = now;
+				known.activityAt = now;
+			}
+			if (known.activity !== agent.activity) {
+				known.activity = agent.activity;
+				known.activityAt = now;
+			}
+		}
+		for (const id of [...this.#times.keys()])
+			if (!live.has(id)) this.#times.delete(id);
+		for (const seen of this.#seen.values())
+			for (const id of [...seen.keys()]) if (!live.has(id)) seen.delete(id);
+	}
+
+	/** Since when `agentId` has been in its status, and its last change. */
+	times(
+		agentId: string,
+	): { readonly since: number; readonly activityAt: number } | undefined {
+		return this.#times.get(agentId);
+	}
+
+	readonly #escalations = new Map<string, Map<number, number>>();
+	readonly #unaccounted = new Map<string, Set<string>>();
+
+	/** How many entries of escalation `id` the caller has been shown (`escalation show`). */
+	escalationSeen(caller: string, id: number): number | undefined {
+		return this.#escalations.get(caller)?.get(id);
+	}
+
+	markEscalation(caller: string, id: number, entries: number): void {
+		const byId = this.#escalations.get(caller) ?? new Map<number, number>();
+		this.#escalations.set(caller, byId);
+		byId.set(id, entries);
+	}
+
+	/** Whether the caller has been shown this stretch of 不明 (`board`). */
+	unaccountedSeen(caller: string, key: string): boolean {
+		return this.#unaccounted.get(caller)?.has(key) === true;
+	}
+
+	markUnaccounted(caller: string, keys: readonly string[]): void {
+		const seen = this.#unaccounted.get(caller) ?? new Set<string>();
+		this.#unaccounted.set(caller, seen);
+		for (const key of keys) seen.add(key);
+	}
+
+	seen(caller: string, agentId: string): TellSeen | undefined {
+		return this.#seen.get(caller)?.get(agentId);
+	}
+
+	/** `caller` has been shown this of `agentId`; what is left out stays as it was. */
+	mark(caller: string, agentId: string, seen: Partial<TellSeen>): void {
+		const byAgent = this.#seen.get(caller) ?? new Map<string, TellSeen>();
+		this.#seen.set(caller, byAgent);
+		const before = byAgent.get(agentId);
+		byAgent.set(agentId, {
+			cursor: "cursor" in seen ? seen.cursor : before?.cursor,
+			requests: seen.requests ?? before?.requests ?? new Set(),
+			failure: "failure" in seen ? seen.failure : before?.failure,
+		});
+	}
+}
+
+/** Who `TellMemory` keeps a caller's reading under: its Agent, or its terminal. */
+export function callerKey(caller: TellCaller | undefined): string {
+	if (caller === undefined || caller.paneless === true)
+		// One reader per label, wherever it runs: `--as reviewer-bot` twice is
+		// the same reader, and every unlabelled outside caller shares one.
+		return `outside:${caller?.label ?? OUTSIDE_LABEL}`;
+	if (caller.agentId !== undefined) return `agent:${caller.agentId}`;
+	return `pane:${caller.machine}:${caller.workspaceId ?? "scratch"}`;
+}
+
+/** Output a reader is owed: what the Agent did, not what it was told. */
+function isOutput(entry: TranscriptEntry): boolean {
+	return entry.kind !== "user" && entry.kind !== "answer";
+}
+
+/** The entries after `cursor`; a cursor that is gone (a rewind, a compaction) leaves them all. */
+function entriesAfter(
+	entries: readonly TranscriptEntry[],
+	cursor: string | undefined,
+): readonly TranscriptEntry[] {
+	if (cursor === undefined) return entries;
+	const at = entries.findIndex((entry) => entry.id === cursor);
+	return at < 0 ? entries : entries.slice(at + 1);
+}
+
+/** An Agent's failure as one key, so "the same failure" is one comparison. */
+function failureKey(
+	agent: TellAgent,
+	conversation: TellConversation | undefined,
+): string | undefined {
+	const broken = conversation?.failure();
+	if (broken !== undefined) return `broken: ${broken}`;
+	if (agent.failure === undefined) return undefined;
+	return `${agent.failure.code}${agent.failure.detail === undefined ? "" : `: ${agent.failure.detail}`}`;
+}
+
+function iso(ms: number | undefined): string | null {
+	return ms === undefined ? null : new Date(ms).toISOString();
+}
+
+/** `45s`, `12m`, `3h`, `2d`: how long, for a line of text. */
+function span(ms: number): string {
+	const seconds = Math.max(0, Math.round(ms / 1000));
+	if (seconds < 120) return `${String(seconds)}s`;
+	if (seconds < 3600) return `${String(Math.round(seconds / 60))}m`;
+	if (seconds < 172800) return `${String(Math.round(seconds / 3600))}h`;
+	return `${String(Math.round(seconds / 86400))}d`;
+}
+
+/**
+ * One Agent as `agent status --json` writes it, and `agents --json` as each
+ * row's `state`. A stable shape: every key is always there, `null` where
+ * there is nothing to say (a terminal Agent has no transcript; a CLI that
+ * reports no context has none).
+ */
+export interface TellAgentStatus {
+	readonly agentId: string;
+	readonly name: string;
+	readonly kind: string;
+	readonly profile: string;
+	readonly presentation: "gui" | "tui";
+	/** Its own key/value pairs; `{}` when it has none. */
+	readonly meta: Readonly<Record<string, string>>;
+	readonly workspace: {
+		readonly id: string;
+		readonly name: string;
+		readonly root: string;
+	};
+	/** working, background, waiting, idle, error, unknown. */
+	readonly status: string;
+	/** Since when it has been in `status`, as DevHub saw it. */
+	readonly statusSince: string | null;
+	/** When its status or its activity last changed, as DevHub saw it. */
+	readonly lastActivityAt: string | null;
+	readonly activity: string | null;
+	/** A GUI Agent's turn: none, running, rewinding, connecting, broken. */
+	readonly turn: string | null;
+	/** running, stopping, stop-failed. */
+	readonly control: string;
+	/** Why it exited or broke, when it did. */
+	readonly failure: string | null;
+	readonly requests: {
+		readonly questions: number;
+		/** Answered in DevHub, by the person, only. */
+		readonly permissions: number;
+		readonly open: readonly {
+			readonly id: string;
+			readonly kind: string;
+			readonly answerable: boolean;
+			readonly text: string;
+		}[];
+	} | null;
+	/** Output entries after what the caller last read, and where to read from. */
+	readonly unread: {
+		readonly entries: number;
+		/** Pass to `agent read --since`; null: read with --last. */
+		readonly since: string | null;
+		readonly cursor: string | null;
+	} | null;
+	readonly context: {
+		readonly tokens: number;
+		readonly window: number | null;
+		readonly percent: number | null;
+	} | null;
+	readonly promptCache: {
+		readonly ttlSeconds: number;
+		readonly expiresAt: string | null;
+		readonly cold: boolean | null;
+		readonly hitRatio: number | null;
+		readonly misses: number;
+		readonly autoCompactAt: string | null;
+	} | null;
 }
 
 export class TellService {
@@ -286,6 +848,7 @@ export class TellService {
 	constructor(
 		private readonly ports: TellPorts,
 		private readonly clock: TellClock = REAL_CLOCK,
+		private readonly memory: TellMemory = new TellMemory(),
 	) {}
 
 	async run(
@@ -293,15 +856,32 @@ export class TellService {
 		caller: TellCaller | undefined,
 	): Promise<TellAnswer> {
 		this.caller = caller;
+		this.observe();
 		switch (command.verb) {
 			case "help":
 				return { message: TELL_USAGE, data: { usage: TELL_USAGE } };
+			case "skill": {
+				const skill = this.ports.skill();
+				return { message: skill.text, data: skill };
+			}
 			case "workspaces":
 				return this.listWorkspaces();
 			case "workspace-open":
 				return this.openWorkspace(command.path, command.worktree, caller);
+			case "workspace-close":
+				return this.closeWorkspace(command);
+			case "workspace-status":
+				return this.workspaceStatus(command.workspace);
 			case "agents":
-				return this.listAgents(command.workspace);
+				return this.listAgents(command.workspace, command.meta);
+			case "profiles":
+				return this.listProfiles();
+			case "issue-actions":
+				return this.listIssueActions();
+			case "agent-rename":
+				return this.rename(command.agent, command.name);
+			case "agent-meta":
+				return this.meta(command);
 			case "agent-new":
 				return this.newAgent(command);
 			case "issue-assign":
@@ -318,6 +898,20 @@ export class TellService {
 				return this.answer(command, caller);
 			case "agent-wait":
 				return this.wait(command.agent, command.until, command.timeoutSeconds);
+			case "agent-wait-many":
+				return command.mode === "any"
+					? this.waitAny(command)
+					: this.waitAll(command);
+			case "agent-status":
+				return this.status(command.agent);
+			case "agent-stop":
+				return this.stop(command.agent);
+			case "agent-restart":
+				return this.restart(command.agent);
+			case "sessions":
+				return this.sessions(command);
+			case "agent-resume":
+				return this.resume(command);
 			case "commands":
 				return this.listCommands();
 			case "run":
@@ -337,7 +931,338 @@ export class TellService {
 				return this.editorPanes();
 			case "terminal-bring":
 				return this.bring(command.pane, command.focus);
+			case "board":
+				return this.board();
+			case "escalation-new":
+				return this.raise(command);
+			case "escalation-ask":
+				return this.askAgain(command);
+			case "escalation-show":
+				return this.showEscalation(command.id);
+			case "escalation-list":
+				return this.listEscalations(command.state);
+			case "escalation-close":
+				return this.closeEscalation(command.id, command.note);
+			case "escalation-link":
+				return this.linkEscalation(command.id, command.agent);
+			case "orchestrator-start":
+				return this.startOrchestrator(command);
+			case "orchestrator-status":
+				return this.orchestratorStatus();
+			case "orchestrator-stop":
+				return this.stop(this.orchestratorAgent("stop").id);
+			case "orchestrator-restart":
+				return this.restart(this.orchestratorAgent("restart").id);
+			case "orchestrator-pause":
+				this.ports.orchestrator.pause();
+				return {
+					message:
+						"The orchestrator's events are paused: each is held, and 'orchestrator resume' delivers them in order.",
+					data: { paused: true },
+				};
+			case "orchestrator-resume": {
+				const delivered = this.ports.orchestrator.resume();
+				return {
+					message: `The orchestrator's events are delivered again${delivered === 0 ? "" : `; ${String(delivered)} held event(s) went out, in order`}.`,
+					data: { paused: false, delivered },
+				};
+			}
 		}
+	}
+
+	// --- the Orchestrator row -----------------------------------------------
+
+	private orchestratorAgent(act: string): TellAgent {
+		const id = this.ports.orchestrator.board().orchestratorAgentId;
+		if (id === undefined)
+			throw new Error(
+				`there is no orchestrator to ${act}. 'devhub --tell orchestrator start' starts one.`,
+			);
+		return this.agent(id);
+	}
+
+	/** Whether the caller is the orchestrator agent itself. */
+	private callerIsOrchestrator(): boolean {
+		const id = this.caller?.agentId;
+		return (
+			id !== undefined &&
+			id === this.ports.orchestrator.board().orchestratorAgentId
+		);
+	}
+
+	private escalation(id: number): EscalationWire {
+		const found = this.ports.orchestrator
+			.escalations()
+			.find((one) => one.id === id);
+		if (found === undefined)
+			throw new Error(
+				`there is no escalation #${String(id)}. Run 'devhub --tell escalation list'.`,
+			);
+		return found;
+	}
+
+	private board(): TellAnswer {
+		const board = this.ports.orchestrator.board();
+		const now = this.clock.now();
+		// Reading the board is what acknowledges 不明 for 'agent wait --any'.
+		this.memory.markUnaccounted(
+			callerKey(this.caller),
+			board.unaccounted.map(unaccountedKey),
+		);
+		const lines = [
+			`orchestrator: ${board.orchestratorAgentId ?? "none"}${board.paused ? `  (events paused, ${String(board.held)} held)` : ""}`,
+			`needs answer (${String(board.needsAnswer.length)}):`,
+			...board.needsAnswer.map(
+				(one) =>
+					`  #${String(one.id)}  ${one.title}  waiting ${span(now - one.stateSince)}${agentsText(one)}`,
+			),
+			`in progress (${String(board.inProgress.length)}):`,
+			...board.inProgress.map(
+				(one) =>
+					`  #${String(one.id)}  ${one.title}  answered ${span(now - one.stateSince)} ago${agentsText(one)}`,
+			),
+			`unaccounted (${String(board.unaccounted.length)}):`,
+			...board.unaccounted.map(
+				(one) =>
+					`  ${one.name} (${one.agentId})  ${one.workspaceLabel}  idle ${span(now - one.idleSince)}`,
+			),
+			...(board.unaccounted.length === 0
+				? []
+				: [
+						"Unaccounted agents are idle with no open escalation about them: give each its next task, or raise an escalation.",
+					]),
+		];
+		return {
+			message: lines.join("\n"),
+			data: {
+				orchestratorAgentId: board.orchestratorAgentId ?? null,
+				paused: board.paused,
+				held: board.held,
+				needsAnswer: board.needsAnswer,
+				inProgress: board.inProgress,
+				unaccounted: board.unaccounted,
+				graceMs: board.graceMs,
+			},
+		};
+	}
+
+	private raise(
+		command: Extract<TellCommand, { verb: "escalation-new" }>,
+	): TellAnswer {
+		const agents = command.agents.map((name) => this.agent(name).id);
+		const workspaceId =
+			command.workspace === undefined
+				? undefined
+				: this.workspace(command.workspace).id;
+		const made = this.ports.orchestrator.raise({
+			title: command.title,
+			markdown: command.body,
+			options: command.options,
+			agents,
+			links: command.links,
+			workspaceId,
+		});
+		this.memory.markEscalation(
+			callerKey(this.caller),
+			made.id,
+			made.entries.length,
+		);
+		return {
+			message: `Raised #${String(made.id)} 「${made.title}」: it waits for the person's answer (needs_answer).`,
+			data: made,
+		};
+	}
+
+	private askAgain(
+		command: Extract<TellCommand, { verb: "escalation-ask" }>,
+	): TellAnswer {
+		const asked = this.ports.orchestrator.ask(
+			command.id,
+			command.body,
+			command.options,
+		);
+		this.memory.markEscalation(
+			callerKey(this.caller),
+			asked.id,
+			asked.entries.length,
+		);
+		return {
+			message: `Asked again on #${String(asked.id)}: it waits for the person's answer (needs_answer).`,
+			data: asked,
+		};
+	}
+
+	private showEscalation(id: number): TellAnswer {
+		const one = this.escalation(id);
+		// Being shown the thread is reading the answer: 'agent wait --any'
+		// stops reporting it.
+		this.memory.markEscalation(callerKey(this.caller), id, one.entries.length);
+		const lines = [
+			`#${String(one.id)} ${one.title}  [${one.state}]`,
+			...(one.agents.length === 0
+				? []
+				: [
+						`agents: ${one.agents.map((agent) => `${agent.name ?? "(gone)"} (${agent.agentId})`).join(", ")}`,
+					]),
+			...(one.links.length === 0 ? [] : [`links: ${one.links.join(" ")}`]),
+			...one.entries.flatMap((entry) => [
+				"",
+				`--- ${entry.role === "human" ? "the person (answer)" : "orchestrator"}, ${new Date(entry.at).toISOString()}`,
+				entry.markdown,
+				...(entry.options === undefined
+					? []
+					: [
+							`options: ${entry.options.map((option) => JSON.stringify(option)).join(", ")}`,
+						]),
+			]),
+			...(one.closed === undefined
+				? []
+				: [
+						"",
+						`--- closed ${new Date(one.closed.at).toISOString()}${one.closed.note === undefined ? "" : `: ${one.closed.note}`}`,
+					]),
+		];
+		return { message: lines.join("\n"), data: one };
+	}
+
+	private listEscalations(
+		state: "needs_answer" | "in_progress" | "closed" | undefined,
+	): TellAnswer {
+		const all = this.ports.orchestrator
+			.escalations()
+			.filter((one) =>
+				state === undefined ? one.state !== "closed" : one.state === state,
+			);
+		const now = this.clock.now();
+		return {
+			message:
+				all.length === 0
+					? `No ${state ?? "open"} escalations.`
+					: all
+							.map(
+								(one) =>
+									`#${String(one.id)}  ${one.state}  ${span(now - one.stateSince)}  ${one.title}${agentsText(one)}`,
+							)
+							.join("\n"),
+			data: { escalations: all },
+		};
+	}
+
+	private closeEscalation(id: number, note: string | undefined): TellAnswer {
+		const closed = this.ports.orchestrator.close(id, note);
+		return {
+			message: `Closed #${String(closed.id)} 「${closed.title}」.`,
+			data: closed,
+		};
+	}
+
+	private linkEscalation(id: number, name: string): TellAnswer {
+		const agent = this.agent(name);
+		const linked = this.ports.orchestrator.link(id, agent.id);
+		return {
+			message: `#${String(linked.id)} is about ${agent.name} (${agent.id}) too.`,
+			data: linked,
+		};
+	}
+
+	private async startOrchestrator(
+		command: Extract<TellCommand, { verb: "orchestrator-start" }>,
+	): Promise<TellAnswer> {
+		const missing: string[] = [];
+		if (command.root === undefined) {
+			const configured = this.ports.orchestrator.configuredRoot();
+			missing.push(
+				`--root <path> is required: the folder the orchestrator runs in${configured === undefined ? "" : ` (orchestrator.root is ${configured})`}`,
+			);
+		}
+		const profile = this.requiredProfile(command.profile, missing);
+		this.requiredMode(profile, command.presentation, missing);
+		const running = this.ports.orchestrator.board().orchestratorAgentId;
+		if (running !== undefined)
+			missing.push(
+				`an orchestrator is already running (${running}): one at a time. 'orchestrator stop' first`,
+			);
+		refuseMissing(missing);
+		const agentId = await this.ports.orchestrator.start({
+			root: command.root!,
+			profile: profile!.id,
+			presentation: command.presentation!,
+			prompt: command.prompt,
+		});
+		return {
+			message: `The orchestrator ${agentId} (${profile!.id}, ${command.presentation!.toUpperCase()}) is starting in ${command.root!}; it is sent ${command.prompt === undefined ? "the init event" : "--prompt"} once it is ready. 'devhub --tell focus orchestrator' shows it.`,
+			data: { agentId, root: command.root, profile: profile!.id },
+		};
+	}
+
+	private orchestratorStatus(): TellAnswer {
+		const board = this.ports.orchestrator.board();
+		const agent =
+			board.orchestratorAgentId === undefined
+				? undefined
+				: this.liveAgents().get(board.orchestratorAgentId);
+		const counts = {
+			needsAnswer: board.needsAnswer.length,
+			inProgress: board.inProgress.length,
+			unaccounted: board.unaccounted.length,
+		};
+		return {
+			message: [
+				agent === undefined
+					? "No orchestrator is running."
+					: `orchestrator: ${agent.name} (${agent.id}), ${agent.status}${agent.presentation === "gui" ? "" : ", terminal"}`,
+				`needs answer ${String(counts.needsAnswer)}, in progress ${String(counts.inProgress)}, unaccounted ${String(counts.unaccounted)}`,
+				`events: ${board.paused ? `paused (${String(board.held)} held)` : "delivered"}`,
+			].join("\n"),
+			data: {
+				agentId: agent?.id ?? null,
+				status: agent?.status ?? null,
+				presentation: agent?.presentation ?? null,
+				counts,
+				paused: board.paused,
+				held: board.held,
+				root: this.ports.orchestrator.configuredRoot() ?? null,
+			},
+		};
+	}
+
+	/**
+	 * What the board has for the orchestrator that it has not been shown:
+	 * answers it has not read (`escalation show`), and agents in 不明 it has
+	 * not been shown (`board`). Only the orchestrator is woken by these.
+	 */
+	private boardNews(): {
+		readonly answered: readonly {
+			readonly id: number;
+			readonly title: string;
+		}[];
+		readonly unaccounted: readonly {
+			readonly agentId: string;
+			readonly name: string;
+			readonly idleSince: number;
+		}[];
+	} {
+		if (!this.callerIsOrchestrator()) return { answered: [], unaccounted: [] };
+		const caller = callerKey(this.caller);
+		const board = this.ports.orchestrator.board();
+		return {
+			answered: board.inProgress
+				.filter((one) =>
+					one.entries
+						.slice(this.memory.escalationSeen(caller, one.id) ?? 0)
+						.some((entry) => entry.role === "human"),
+				)
+				.map((one) => ({ id: one.id, title: one.title })),
+			unaccounted: board.unaccounted
+				.filter(
+					(one) => !this.memory.unaccountedSeen(caller, unaccountedKey(one)),
+				)
+				.map((one) => ({
+					agentId: one.agentId,
+					name: one.name,
+					idleSince: one.idleSince,
+				})),
+		};
 	}
 
 	// --- terminals --------------------------------------------------------
@@ -480,7 +1405,7 @@ export class TellService {
 		if (this.caller !== undefined && this.caller.paneless !== true)
 			return this.caller.workspaceId ?? "scratch";
 		throw new Error(
-			"agent new needs --workspace <w> here: this devhub is not running in a DevHub terminal or agent, so there is no workspace to default to.",
+			"this needs --workspace <w> here: this devhub is not running in a DevHub terminal or agent, so there is no workspace to default to.",
 		);
 	}
 
@@ -541,16 +1466,12 @@ export class TellService {
 		);
 	}
 
-	private profile(id: string | undefined): string {
+	/** A profile that has to be one of `profiles`. */
+	private profile(id: string): string {
 		const profiles = this.ports.profiles();
-		if (id === undefined) {
-			const first = profiles[0];
-			if (!first) throw new Error("no agent profiles are configured.");
-			return first.id;
-		}
 		if (!profiles.some((profile) => profile.id === id))
 			throw new Error(
-				`there is no agent profile called '${id}'. Configured profiles: ${profiles.map((profile) => profile.id).join(", ") || "none"}.`,
+				`there is no agent profile called '${id}': ${profiles.map((profile) => profile.id).join(", ") || "none"} (see devhub --tell profiles)`,
 			);
 		return id;
 	}
@@ -580,7 +1501,7 @@ export class TellService {
 				workspace.worktreeOf === undefined
 					? undefined
 					: `worktree of ${workspace.worktreeOf}`,
-				workspace.issue,
+				...reviewFacts(workspace),
 				workspace.container === undefined
 					? undefined
 					: `container ${workspace.container}`,
@@ -591,11 +1512,117 @@ export class TellService {
 		return {
 			message:
 				lines.length === 0 ? "No workspaces are open." : lines.join("\n"),
+			data: { workspaces: workspaces.map(workspaceRow) },
+		};
+	}
+
+	/** `workspace status W`: one Workspace, its branch's GitHub facts in full. */
+	private workspaceStatus(name: string): TellAnswer {
+		const workspace = this.workspace(name);
+		const { review } = workspace;
+		const lines = [
+			`${workspace.scratch ? "Scratch" : workspace.name} (${workspace.id})  ${workspace.root}${workspace.machine === "local" ? "" : `  on ${workspace.machine}`}${workspace.selected ? "  [selected]" : ""}`,
+			`branch: ${workspace.branch ?? "none (not a repository, or not read yet)"}`,
+			...(workspace.worktreeOf === undefined
+				? []
+				: [`worktree of: ${workspace.worktreeOf}`]),
+			review.issue !== null
+				? `Issue #${String(review.issue.number)} (${review.issue.state}): ${review.issue.title}  ${review.issue.url}`
+				: review.pendingIssue !== null
+					? `Issue #${String(review.pendingIssue)}: GitHub has not answered yet`
+					: "Issue: none",
+			review.pullRequest === null
+				? "pull request: none"
+				: `pull request #${String(review.pullRequest.number)} (${review.pullRequest.draft ? "draft" : review.pullRequest.state}): ${review.pullRequest.title}  ${review.pullRequest.url}`,
+			...(review.conversations === null
+				? []
+				: [`review: ${conversationsText(review.conversations)}`]),
+			...(review.pullRequest === null
+				? []
+				: [
+						review.checks === null
+							? "CI: nothing has reported on its head commit"
+							: `CI: ${review.checks.state} - ${String(review.checks.failing)} failing, ${String(review.checks.pending)} pending, ${String(review.checks.passedOrSkipped)} passed or skipped, of ${String(review.checks.total)}`,
+					]),
+			...(review.unavailable === null
+				? []
+				: [`unknown: ${review.unavailable}`]),
+			`as of: ${review.fetchedAt ?? "DevHub has not finished a look at it yet"}${review.stale === null ? "" : ` (the last look was incomplete: ${review.stale})`}`,
+		];
+		return { message: lines.join("\n"), data: workspaceRow(workspace) };
+	}
+
+	/**
+	 * `workspace close W`: Close Workspace, with every question the window
+	 * would ask answered by a flag. Not your own: that would stop you.
+	 */
+	private async closeWorkspace(
+		command: Extract<TellCommand, { verb: "workspace-close" }>,
+	): Promise<TellAnswer> {
+		const workspace = this.workspace(command.workspace);
+		if (workspace.scratch)
+			throw new Error(
+				"Scratch cannot be closed: it is today's folder, and the window has no close for it.",
+			);
+		const caller = this.caller;
+		if (caller !== undefined && caller.paneless !== true) {
+			const own =
+				caller.workspaceId ??
+				this.ports.workspaces().find((each) => each.scratch)?.id;
+			if (own === workspace.id)
+				throw new Error(
+					`you run in ${workspace.name} (${workspace.id}): closing it would stop you${caller.agentId === undefined ? " (this terminal)" : ""}. Ask the person, or an agent in another workspace, to close it.`,
+				);
+		}
+		const closed = await this.ports.closeWorkspace(workspace.id, {
+			worktree: command.worktree,
+			agents: command.agents,
+			terminals: command.terminals,
+			discardUnsaved: command.discardUnsaved,
+		});
+		if (closed.kind === "questions")
+			throw new Error(
+				[
+					`${workspace.name} (${workspace.id}) was not closed: the window would ask ${closed.questions.length === 1 ? "this" : "these"}, so pass the answer${closed.questions.length === 1 ? "" : "s"}:`,
+					...closed.questions.map(
+						(question) =>
+							`  ${question.flag}${question.values.length === 0 ? "" : ` ${question.values.join("|")}`}  - ${question.why}`,
+					),
+				].join("\n"),
+			);
+		const after = this.ports.workspaces();
+		const next = after.find((each) => each.selected);
+		const agents = workspace.agents.map((agent) => agent.id);
+		const facts = [
+			agents.length === 0
+				? undefined
+				: `stopped ${String(agents.length)} agent${agents.length === 1 ? "" : "s"} (${workspace.agents.map((agent) => agent.name).join(", ")})`,
+			closed.busyTerminalProcesses === 0
+				? undefined
+				: `ended ${String(closed.busyTerminalProcesses)} running terminal process${closed.busyTerminalProcesses === 1 ? "" : "es"}`,
+			closed.discarded.length === 0
+				? undefined
+				: `discarded unsaved changes in ${closed.discarded.join(", ")}`,
+			closed.worktree === "removed"
+				? `removed the worktree ${workspace.root}`
+				: closed.worktree === "kept"
+					? `kept the worktree ${workspace.root} on disk`
+					: undefined,
+		].filter((fact) => fact !== undefined);
+		const selection = workspace.selected
+			? ` It was selected, so the window selected the next row, as when a person closes it: ${next === undefined ? "none" : `${next.scratch ? "Scratch" : next.name} (${next.id})`}.`
+			: "";
+		return {
+			message: `Closed ${workspace.name} (${workspace.id})${facts.length === 0 ? "" : `: ${facts.join("; ")}`}.${selection}`,
 			data: {
-				workspaces: workspaces.map(({ agents, ...workspace }) => ({
-					...workspace,
-					agents: agents.map((agent) => agent.id),
-				})),
+				workspaceId: workspace.id,
+				closed: true,
+				worktree: closed.worktree,
+				stoppedAgents: agents,
+				busyTerminalProcesses: closed.busyTerminalProcesses,
+				discarded: closed.discarded,
+				wasSelected: workspace.selected,
+				selected: workspace.selected && next !== undefined ? next.id : null,
 			},
 		};
 	}
@@ -626,78 +1653,288 @@ export class TellService {
 		}
 	}
 
-	private async listAgents(workspace: string | undefined): Promise<TellAnswer> {
+	private async listAgents(
+		workspace: string | undefined,
+		meta: readonly { readonly key: string; readonly value: string }[] = [],
+	): Promise<TellAnswer> {
 		const workspaces =
 			workspace === undefined
 				? this.ports.workspaces()
 				: [this.workspace(workspace)];
 		const rows = await Promise.all(
 			workspaces.flatMap((each) =>
-				each.agents.map(async (agent) => ({
-					...agent,
-					workspace: each.scratch ? "Scratch" : each.name,
-					requests: await this.requestCount(agent),
-				})),
+				each.agents
+					.filter((agent) =>
+						meta.every((pair) => agent.meta[pair.key] === pair.value),
+					)
+					.map(async (agent) => {
+						const state = await this.statusOf(agent, each);
+						return {
+							...agent,
+							workspace: each.scratch ? "Scratch" : each.name,
+							requests: state.requests?.open.length,
+							state,
+						};
+					}),
 			),
 		);
-		const lines = rows.map((row) =>
+		const now = this.clock.now();
+		const lines = rows.map(({ state, ...row }) =>
 			[
 				row.id,
 				row.name,
 				`${row.kind}/${row.presentation}`,
-				row.status,
+				state.statusSince === null
+					? row.status
+					: `${row.status} for ${span(now - Date.parse(state.statusSince))}`,
 				row.unread === undefined ? undefined : "unread",
 				row.requests ? `${String(row.requests)} request(s)` : undefined,
+				state.unread?.entries
+					? `${String(state.unread.entries)} new`
+					: undefined,
+				state.context?.percent === null || state.context === null
+					? undefined
+					: `ctx ${String(state.context.percent)}%`,
+				state.failure === null ? undefined : "failed",
 				`in ${row.workspace}`,
+				metaWords(row.meta),
 				row.activity === undefined ? undefined : `— ${row.activity}`,
 			]
 				.filter((part) => part !== undefined)
 				.join("  "),
 		);
 		return {
-			message: lines.length === 0 ? "No agents are running." : lines.join("\n"),
+			message:
+				lines.length > 0
+					? lines.join("\n")
+					: meta.length > 0
+						? `No agent carries ${meta.map((pair) => `${pair.key}=${pair.value}`).join(" ")}.`
+						: "No agents are running.",
 			data: { agents: rows },
 		};
+	}
+
+	// --- profiles and Issue actions --------------------------------------
+
+	/**
+	 * The agent picker's profiles, in its order, with the mode each starts in
+	 * unless told otherwise and whether its program is there to start —
+	 * asked on the machine of the workspace the caller is in.
+	 */
+	private async listProfiles(): Promise<TellAnswer> {
+		const profiles = this.ports.profiles();
+		const where =
+			this.caller?.paneless === true ? undefined : this.caller?.workspaceId;
+		const rows = await Promise.all(
+			profiles.map(async (profile) => {
+				const problem = await this.ports
+					.profileProblem(profile.id, where)
+					.catch((error: unknown) =>
+						error instanceof Error ? error.message : String(error),
+					);
+				return {
+					...profile,
+					available: problem === undefined,
+					unavailable: problem ?? null,
+				};
+			}),
+		);
+		return {
+			message:
+				rows.length === 0
+					? "No agent profiles are configured."
+					: rows
+							.map((row) =>
+								[
+									row.id,
+									row.name,
+									row.kind,
+									`${row.presentations.map((one) => `--${one}`).join(" ")} (window default: ${row.presentation.toUpperCase()})`,
+									row.unavailable === null
+										? "available"
+										: `unavailable: ${row.unavailable}`,
+								].join("  "),
+							)
+							.join("\n"),
+			data: { profiles: rows },
+		};
+	}
+
+	/** Assign Issue's actions: what `--action` takes, and what each says. */
+	private listIssueActions(): TellAnswer {
+		const rows = this.ports.issueActions().map((action) => ({
+			...action,
+			summary: promptSummary(action.template),
+		}));
+		return {
+			message: [
+				...rows.map(
+					(row) =>
+						`${row.id}  ${row.label}  (window: ${row.start})  — ${row.summary}`,
+				),
+				`${NO_ACTION}  (start the agent and tell it nothing)`,
+			].join("\n"),
+			data: { actions: rows, none: NO_ACTION },
+		};
+	}
+
+	// --- rename and metadata ---------------------------------------------
+
+	private async rename(
+		name: string,
+		to: string | undefined,
+	): Promise<TellAnswer> {
+		const agent = this.agent(name);
+		if (to === undefined) await this.ports.resetAgentName(agent.id);
+		else await this.ports.renameAgent(agent.id, to);
+		const now = this.ports
+			.workspaces()
+			.flatMap((workspace) => workspace.agents)
+			.find((one) => one.id === agent.id);
+		return {
+			message:
+				to === undefined
+					? `${agent.id} is called ${now?.name ?? "by DevHub's label"} again.`
+					: `${agent.id} is called ${to}.`,
+			data: { agentId: agent.id, name: now?.name ?? to ?? null },
+		};
+	}
+
+	private async meta(
+		command: Extract<TellCommand, { verb: "agent-meta" }>,
+	): Promise<TellAnswer> {
+		const agent = this.agent(command.agent);
+		if (command.op !== "list" && command.key !== undefined)
+			await this.ports.setAgentMeta(
+				agent.id,
+				command.key,
+				command.op === "set" ? command.value : undefined,
+			);
+		const meta =
+			this.ports
+				.workspaces()
+				.flatMap((workspace) => workspace.agents)
+				.find((one) => one.id === agent.id)?.meta ?? {};
+		const entries = Object.entries(meta);
+		return {
+			message:
+				entries.length === 0
+					? `${agent.name} has no metadata.`
+					: entries.map(([key, value]) => `${key}=${value}`).join("\n"),
+			data: { agentId: agent.id, meta },
+		};
+	}
+
+	/** Every `--meta` pair onto a new agent, in order. */
+	private async tag(
+		agentId: string,
+		meta: readonly { readonly key: string; readonly value: string }[] = [],
+	): Promise<void> {
+		for (const pair of meta)
+			await this.ports.setAgentMeta(agentId, pair.key, pair.value);
 	}
 
 	private async newAgent(
 		command: Extract<TellCommand, { verb: "agent-new" }>,
 	): Promise<TellAnswer> {
-		const workspace = this.workspace(
-			this.workspaceOrCallers(command.workspace),
-		);
-		const profile = this.profile(command.profile);
+		// Every choice named: nothing here falls back on a setting or on the
+		// first of a list, because an agent calling this must get the same
+		// thing whatever the person's settings say. Checked before anything is
+		// done, so a refusal changes nothing.
+		const missing: string[] = [];
+		if (command.workspace === undefined)
+			missing.push(
+				`--workspace is required: ${this.workspaceChoices()} (see devhub --tell workspaces)`,
+			);
+		const profile = this.requiredProfile(command.profile, missing);
+		this.requiredMode(profile, command.presentation, missing);
+		refuseMissing(missing);
+		const workspace = this.workspace(command.workspace!);
 		const agentId = await this.ports.createAgent(
 			workspace.id,
-			profile,
+			profile!.id,
 			command.presentation,
 		);
 		if (command.name !== undefined)
 			await this.ports.renameAgent(agentId, command.name);
+		await this.tag(agentId, command.meta);
 		if (command.prompt !== undefined)
 			this.ports.queueText(agentId, command.prompt);
 		return {
-			message: `Agent ${agentId} (${profile}) is starting in ${workspace.root}${command.prompt === undefined ? "" : "; it is told the prompt once it is ready"}.`,
-			data: { agentId, workspaceId: workspace.id, profile },
+			message: `Agent ${agentId} (${profile!.id}, ${command.presentation!.toUpperCase()}) is starting in ${workspace.root}${command.prompt === undefined ? "" : "; it is told the prompt once it is ready"}.`,
+			data: { agentId, workspaceId: workspace.id, profile: profile!.id },
 		};
 	}
 
 	private async assignIssue(
 		command: Extract<TellCommand, { verb: "issue-assign" }>,
 	): Promise<TellAnswer> {
-		const profile = command.editorOnly
-			? undefined
-			: this.profile(command.profile);
+		// As `agent new`: every choice the window would make from settings or
+		// from the first row is an argument, all checked before anything runs.
+		const missing: string[] = [];
+		if (command.repo === undefined)
+			missing.push(
+				"--repo <path> is required: the clone to work in (the window asks which when there are several)",
+			);
+		if (command.branch === undefined && command.place !== "root")
+			missing.push(
+				"--branch <name> or --root is required: --branch NAME works in a worktree of NAME (made if need be), --root in the clone itself (with --branch, switched to NAME; without, as it is)",
+			);
+		let profile: TellProfile | undefined;
+		let action: string | undefined;
+		if (command.editorOnly) {
+			const extra = [
+				command.profile === undefined ? undefined : "--profile",
+				command.action === undefined ? undefined : "--action",
+				command.presentation === undefined ? undefined : "--gui/--tui",
+				command.start === undefined ? undefined : "--send/--draft",
+				command.meta === undefined ? undefined : "--meta",
+				command.prompt === undefined ? undefined : "--prompt",
+			].filter((flag) => flag !== undefined);
+			if (extra.length > 0)
+				missing.push(
+					`${extra.join(", ")} ${extra.length === 1 ? "is" : "are"} about the agent, and --editor-only starts none`,
+				);
+		} else {
+			profile = this.requiredProfile(command.profile, missing);
+			this.requiredMode(profile, command.presentation, missing);
+			const actions = this.ports.issueActions();
+			const choices = [...actions.map((one) => one.id), NO_ACTION].join(", ");
+			if (command.action === undefined)
+				missing.push(
+					`--action is required: ${choices} (see devhub --tell issue actions; ${NO_ACTION} tells the agent nothing)`,
+				);
+			else if (
+				command.action !== NO_ACTION &&
+				!actions.some((one) => one.id === command.action)
+			)
+				missing.push(
+					`there is no Issue action called '${command.action}': ${choices} (see devhub --tell issue actions)`,
+				);
+			else if (command.action !== NO_ACTION) action = command.action;
+			if (command.action !== NO_ACTION && command.start === undefined)
+				missing.push(
+					"--send or --draft is required: --draft puts the action's wording into the agent's input box unsent, --send sends it as its first message",
+				);
+			if (command.action === NO_ACTION && command.start !== undefined)
+				missing.push(
+					`--send/--draft is about the action's wording, and --action ${NO_ACTION} has none`,
+				);
+		}
+		refuseMissing(missing);
 		const assigned = await this.ports.assignIssue({
 			url: command.url,
-			repo: command.repo,
+			repo: command.repo!,
 			branch: command.branch,
 			place: command.place,
-			profile,
-			action: command.action,
+			profile: profile?.id,
+			action,
 			editorOnly: command.editorOnly,
 			presentation: command.presentation,
+			start: action === undefined ? undefined : command.start,
 		});
+		if (assigned.agentId !== undefined)
+			await this.tag(assigned.agentId, command.meta);
 		if (command.prompt !== undefined && assigned.agentId !== undefined)
 			this.ports.queueText(assigned.agentId, command.prompt);
 		const workspace = this.ports
@@ -710,6 +1947,59 @@ export class TellService {
 					: `Agent ${assigned.agentId} is taking ${command.url} in ${workspace?.root ?? "its workspace"}.`,
 			data: { ...assigned, root: workspace?.root },
 		};
+	}
+
+	/** The workspaces a `--workspace` can name, for a refusal. */
+	private workspaceChoices(): string {
+		const all = this.ports.workspaces();
+		return all.length === 0
+			? "none is open (devhub --tell workspace open <path>)"
+			: all
+					.map((one) =>
+						one.scratch ? `scratch (${one.id})` : `${one.name} (${one.id})`,
+					)
+					.join(", ");
+	}
+
+	/** `--profile`, which must be given and be one of `profiles`; else a line in `missing`. */
+	private requiredProfile(
+		id: string | undefined,
+		missing: string[],
+	): TellProfile | undefined {
+		const profiles = this.ports.profiles();
+		const names = profiles.map((one) => one.id).join(", ") || "none";
+		if (id === undefined) {
+			missing.push(
+				`--profile is required: ${names} (see devhub --tell profiles)`,
+			);
+			return undefined;
+		}
+		const profile = profiles.find((one) => one.id === id);
+		if (profile === undefined)
+			missing.push(
+				`there is no agent profile called '${id}': ${names} (see devhub --tell profiles)`,
+			);
+		return profile;
+	}
+
+	/** `--gui` or `--tui`, which must be given and be one the profile has. */
+	private requiredMode(
+		profile: TellProfile | undefined,
+		mode: "gui" | "tui" | undefined,
+		missing: string[],
+	): void {
+		const offered = profile?.presentations ?? ["gui", "tui"];
+		const flags = offered.map((one) => `--${one}`).join(", ");
+		if (mode === undefined) {
+			missing.push(
+				`--gui or --tui is required: ${profile === undefined ? "" : `${profile.id} has `}${flags} (see devhub --tell profiles)`,
+			);
+			return;
+		}
+		if (profile !== undefined && !offered.includes(mode))
+			missing.push(
+				`${profile.id} runs a ${profile.kind} CLI, which has no ${mode.toUpperCase()}: ${flags}`,
+			);
 	}
 
 	// --- one agent ----------------------------------------------------------
@@ -733,6 +2023,12 @@ export class TellService {
 		const cursor = entries.at(-1)?.id ?? since ?? "";
 		const lines = shown.map(entryLine).filter((line) => line !== undefined);
 		const requests = conversation.requests().length;
+		// Read to the end: what `wait --any` owes this caller is what came after.
+		this.memory.mark(callerKey(this.caller), agent.id, {
+			cursor: entries.at(-1)?.id ?? since,
+			requests: new Set(conversation.requests().map((request) => request.id)),
+			failure: failureKey(agent, conversation),
+		});
 		return {
 			message: [
 				...lines,
@@ -784,6 +2080,9 @@ export class TellService {
 		const agent = this.agent(name);
 		const conversation = await this.guiConversation(agent);
 		const requests = conversation.requests().map(requestView);
+		this.memory.mark(callerKey(this.caller), agent.id, {
+			requests: new Set(requests.map((request) => request.id)),
+		});
 		return {
 			message:
 				requests.length === 0
@@ -812,12 +2111,20 @@ export class TellService {
 			throw new Error(
 				`request ${command.request} is ${requestKind(request)}, and only questions can be answered from the command line. The person answers it in DevHub.`,
 			);
-		const answer = questionAnswer(
-			request.subject.questions,
-			command.options,
-			command.text,
-			answeredBy(caller, this.ports.workspaces()),
-		);
+		const note = answeredBy(caller, this.ports.workspaces());
+		const answer =
+			command.questions === undefined
+				? questionAnswer(
+						request.subject.questions,
+						command.options,
+						command.text,
+						note,
+					)
+				: questionAnswerByPart(
+						request.subject.questions,
+						command.questions,
+						note,
+					);
 		await conversation.answer(request.id, answer);
 		return {
 			message: `Answered ${agent.name}'s question.`,
@@ -842,15 +2149,7 @@ export class TellService {
 					message: `Agent ${id} is gone.`,
 					data: { agentId: id, status: "gone", reached: true },
 				};
-			const requests = (await this.requestCount(agent)) ?? 0;
-			const waiting = agent.status === "waiting" || requests > 0;
-			const idle = agent.status === "idle" || agent.status === "error";
-			const reached =
-				until === "idle"
-					? idle
-					: until === "waiting"
-						? waiting
-						: idle || waiting;
+			const { reached, requests } = await this.reached(agent, until);
 			if (reached || this.clock.now() >= deadline)
 				return {
 					message: `${agent.name} is ${agent.status}${requests > 0 ? ` with ${String(requests)} open request(s)` : ""}${reached ? "" : ` (still, after ${String(timeoutSeconds)}s)`}.`,
@@ -858,6 +2157,585 @@ export class TellService {
 				};
 			await this.clock.sleep(WAIT_POLL_MS);
 		}
+	}
+
+	/** Whether `agent` is in the state `until` names: `agent wait`'s one rule. */
+	private async reached(
+		agent: TellAgent,
+		until: AgentWaitUntil,
+	): Promise<{ readonly reached: boolean; readonly requests: number }> {
+		const requests = (await this.requestCount(agent)) ?? 0;
+		const waiting = agent.status === "waiting" || requests > 0;
+		const idle = agent.status === "idle" || agent.status === "error";
+		return {
+			reached:
+				until === "idle"
+					? idle
+					: until === "waiting"
+						? waiting
+						: idle || waiting,
+			requests,
+		};
+	}
+
+	// --- several agents ---------------------------------------------------
+
+	/** Every Agent DevHub has, by id, as it is now. */
+	private liveAgents(): Map<string, TellAgent> {
+		return new Map(
+			this.ports
+				.workspaces()
+				.flatMap((workspace) => workspace.agents)
+				.map((agent) => [agent.id, agent]),
+		);
+	}
+
+	/**
+	 * The Agents a `wait --any|--all` is about: the ones named, or every one
+	 * but the caller (of `--workspace`, when given). `--any` follows
+	 * transcripts, so it takes GUI Agents only.
+	 */
+	private waitTargets(
+		command: Extract<TellCommand, { verb: "agent-wait-many" }>,
+	): readonly TellAgent[] {
+		const self = this.caller?.agentId;
+		const gui = command.mode === "any";
+		if (command.agents.length > 0) {
+			if (command.workspace !== undefined)
+				throw new Error(
+					"name the agents or give --workspace, not both: --workspace stands for every agent in it.",
+				);
+			const named = new Map<string, TellAgent>();
+			for (const name of command.agents) {
+				const agent = this.agent(name);
+				if (agent.id === self)
+					throw new Error("an agent cannot wait on itself.");
+				if (gui && agent.presentation !== "gui")
+					throw new Error(
+						`${agent.name} is a terminal agent, and wait --any follows GUI agents' transcripts. Wait on it alone with 'agent wait ${agent.id}', or with --all.`,
+					);
+				named.set(agent.id, agent);
+			}
+			return [...named.values()];
+		}
+		const pool =
+			command.workspace === undefined
+				? this.ports.workspaces().flatMap((workspace) => workspace.agents)
+				: this.workspace(command.workspace).agents;
+		const targets = pool.filter(
+			(agent) => agent.id !== self && (!gui || agent.presentation === "gui"),
+		);
+		// The orchestrator waits on its board too, so it may wait with no
+		// other agent to wait on.
+		if (targets.length === 0 && !(gui && this.callerIsOrchestrator()))
+			throw new Error(
+				`there is no other ${gui ? "GUI " : ""}agent${command.workspace === undefined ? "" : ` in ${command.workspace}`} to wait on.`,
+			);
+		return targets;
+	}
+
+	/**
+	 * What `agent` has for this caller that it has not read (`TellMemory`):
+	 * output after its last read while the turn is over, a request it has not
+	 * been shown, a failure it has not been shown. Nothing: undefined.
+	 */
+	private async news(agent: TellAgent, until: AgentWaitUntil) {
+		let conversation: TellConversation | undefined;
+		try {
+			conversation = await this.ports.conversation(agent.id);
+		} catch {
+			conversation = undefined;
+		}
+		if (conversation === undefined) return undefined;
+		const seen = this.memory.seen(callerKey(this.caller), agent.id);
+		const entries = conversation.entries();
+		const unread = entriesAfter(entries, seen?.cursor).filter(isOutput);
+		const requests = conversation
+			.requests()
+			.filter((request) => seen?.requests.has(request.id) !== true);
+		const failure = failureKey(agent, conversation);
+		const newFailure = failure !== undefined && failure !== seen?.failure;
+		// The conversation's own turn, not the Sidebar's status: that is read
+		// a round later, and output streamed in the meantime is not the end.
+		const turn = conversation.turn();
+		const over = turn === "none" || turn === "broken";
+		const reasons = [
+			...(until !== "waiting" && over && unread.length > 0 ? ["output"] : []),
+			...(until !== "idle" && requests.length > 0 ? ["request"] : []),
+			...(until !== "waiting" && newFailure ? ["failure"] : []),
+		];
+		if (reasons.length === 0) return undefined;
+		return {
+			agentId: agent.id,
+			name: agent.name,
+			status: agent.status,
+			turn,
+			reasons,
+			unread: unread.length,
+			since: seen?.cursor ?? null,
+			cursor: entries.at(-1)?.id ?? null,
+			requests: requests.map(requestView).map(({ id, kind, answerable }) => ({
+				id,
+				kind,
+				answerable,
+			})),
+			failure: newFailure ? failure : null,
+		};
+	}
+
+	private async waitAny(
+		command: Extract<TellCommand, { verb: "agent-wait-many" }>,
+	): Promise<TellAnswer> {
+		const targets = this.waitTargets(command);
+		const deadline = this.clock.now() + command.timeoutSeconds * 1000;
+		for (;;) {
+			this.observe();
+			const live = this.liveAgents();
+			const ready: NonNullable<Awaited<ReturnType<TellService["news"]>>>[] = [];
+			const gone: { agentId: string; name: string }[] = [];
+			for (const target of targets) {
+				const agent = live.get(target.id);
+				if (agent === undefined) {
+					gone.push({ agentId: target.id, name: target.name });
+					continue;
+				}
+				const news = await this.news(agent, command.until);
+				if (news !== undefined) ready.push(news);
+			}
+			// The orchestrator's own news: an answer it has not read, an
+			// agent in 不明 it has not been shown. Until 'idle' does not ask
+			// about questions, and these are not questions, so every until
+			// but 'waiting' takes them.
+			const board =
+				command.until === "waiting"
+					? { answered: [], unaccounted: [] }
+					: this.boardNews();
+			const reached =
+				ready.length > 0 ||
+				gone.length > 0 ||
+				board.answered.length > 0 ||
+				board.unaccounted.length > 0;
+			if (reached || this.clock.now() >= deadline) {
+				const lines = [
+					...ready.map((one) => newsLine(one)),
+					...gone.map((one) => `${one.name} (${one.agentId}) is gone.`),
+					...board.answered.map(
+						(one) =>
+							`Escalation #${String(one.id)} 「${one.title}」 was answered by the person: read it with 'devhub --tell escalation show ${String(one.id)}'.`,
+					),
+					...board.unaccounted.map(
+						(one) =>
+							`${one.name} (${one.agentId}) is unaccounted for: idle since ${new Date(one.idleSince).toISOString()} with no open escalation. Give it its next task or raise an escalation ('devhub --tell board' acknowledges it).`,
+					),
+				];
+				return {
+					message: reached
+						? lines.join("\n")
+						: `None of ${String(targets.length)} agent(s) had anything new for you (until ${command.until}) after ${String(command.timeoutSeconds)}s.`,
+					data: {
+						reached,
+						mode: "any",
+						until: command.until,
+						ready,
+						gone,
+						answered: board.answered,
+						unaccounted: board.unaccounted,
+						agents: targets.map((target) => target.id),
+					},
+				};
+			}
+			await this.clock.sleep(WAIT_POLL_MS);
+		}
+	}
+
+	private async waitAll(
+		command: Extract<TellCommand, { verb: "agent-wait-many" }>,
+	): Promise<TellAnswer> {
+		const targets = this.waitTargets(command);
+		const deadline = this.clock.now() + command.timeoutSeconds * 1000;
+		for (;;) {
+			const live = this.liveAgents();
+			const states = await Promise.all(
+				targets.map(async (target) => {
+					const agent = live.get(target.id);
+					if (agent === undefined)
+						return {
+							agentId: target.id,
+							name: target.name,
+							status: "gone",
+							requests: 0,
+							reached: true,
+						};
+					return {
+						agentId: agent.id,
+						name: agent.name,
+						status: agent.status,
+						...(await this.reached(agent, command.until)),
+					};
+				}),
+			);
+			const reached = states.every((state) => state.reached);
+			if (reached || this.clock.now() >= deadline)
+				return {
+					message: [
+						...(reached
+							? []
+							: [
+									`Not all there (until ${command.until}) after ${String(command.timeoutSeconds)}s:`,
+								]),
+						...states.map(
+							(state) =>
+								`${state.reached ? " " : "-"} ${state.name} (${state.agentId}) is ${state.status}${state.requests > 0 ? ` with ${String(state.requests)} open request(s)` : ""}`,
+						),
+					].join("\n"),
+					data: { reached, mode: "all", until: command.until, agents: states },
+				};
+			await this.clock.sleep(WAIT_POLL_MS);
+		}
+	}
+
+	// --- status -----------------------------------------------------------
+
+	private observe(): void {
+		this.memory.observe(
+			this.ports.workspaces().flatMap((workspace) => workspace.agents),
+			this.clock.now(),
+		);
+	}
+
+	/** One Agent, as `agent status` and `agents --json` give it. */
+	private async statusOf(
+		agent: TellAgent,
+		workspace: TellWorkspace,
+	): Promise<TellAgentStatus> {
+		let conversation: TellConversation | undefined;
+		try {
+			conversation =
+				agent.presentation === "gui"
+					? await this.ports.conversation(agent.id)
+					: undefined;
+		} catch {
+			conversation = undefined;
+		}
+		const now = this.clock.now();
+		const times = this.memory.times(agent.id);
+		const requests = conversation?.requests().map(requestView);
+		const entries = conversation?.entries();
+		const seen = this.memory.seen(callerKey(this.caller), agent.id);
+		const usage = conversation?.usage();
+		const cache = agent.promptCache ?? usage?.promptCache;
+		const tokens = usage?.contextTokens;
+		const window = usage?.contextWindow;
+		return {
+			agentId: agent.id,
+			name: agent.name,
+			kind: agent.kind,
+			profile: agent.profileId,
+			presentation: agent.presentation,
+			meta: agent.meta,
+			workspace: {
+				id: workspace.id,
+				name: workspace.scratch ? "Scratch" : workspace.name,
+				root: workspace.root,
+			},
+			status: agent.status,
+			statusSince: iso(times?.since),
+			lastActivityAt: iso(times?.activityAt),
+			activity: agent.activity ?? null,
+			turn: conversation?.turn() ?? null,
+			control: agent.controlState,
+			failure: failureKey(agent, conversation) ?? null,
+			requests:
+				requests === undefined
+					? null
+					: {
+							questions: requests.filter((one) => one.answerable).length,
+							permissions: requests.filter((one) => !one.answerable).length,
+							open: requests.map(({ id, kind, answerable, text }) => ({
+								id,
+								kind,
+								answerable,
+								text,
+							})),
+						},
+			unread:
+				entries === undefined
+					? null
+					: {
+							entries: entriesAfter(entries, seen?.cursor).filter(isOutput)
+								.length,
+							since: seen?.cursor ?? null,
+							cursor: entries.at(-1)?.id ?? null,
+						},
+			context:
+				tokens === undefined
+					? null
+					: {
+							tokens,
+							window: window ?? null,
+							percent:
+								window === undefined || window === 0
+									? null
+									: Math.round((tokens / window) * 100),
+						},
+			promptCache:
+				cache === undefined
+					? null
+					: {
+							ttlSeconds: cache.ttlSeconds,
+							expiresAt: iso(cache.expiresAt),
+							cold:
+								cache.expiresAt === undefined ? null : cache.expiresAt <= now,
+							hitRatio: cache.hitRatio ?? null,
+							misses: cache.misses,
+							autoCompactAt: iso(cache.autoCompactAt),
+						},
+		};
+	}
+
+	private workspaceOf(agent: TellAgent): TellWorkspace {
+		const workspace = this.ports
+			.workspaces()
+			.find((each) => each.agents.some((one) => one.id === agent.id));
+		if (workspace === undefined)
+			throw new Error(`the agent ${agent.id} is in no open workspace.`);
+		return workspace;
+	}
+
+	private async status(name: string): Promise<TellAnswer> {
+		const agent = this.agent(name);
+		const state = await this.statusOf(agent, this.workspaceOf(agent));
+		return {
+			message: statusLines(state, this.clock.now()).join("\n"),
+			data: state,
+		};
+	}
+
+	// --- stop and restart ---------------------------------------------------
+
+	/** What an Agent may do to others and not to itself. */
+	private notSelf(agent: TellAgent, act: string): void {
+		if (this.caller?.agentId !== undefined && this.caller.agentId === agent.id)
+			throw new Error(
+				`an agent cannot ${act} itself. Ask the person, or another agent, to.`,
+			);
+	}
+
+	private async stop(name: string): Promise<TellAnswer> {
+		const agent = this.agent(name);
+		this.notSelf(agent, "stop");
+		const stopped = await this.ports.stopAgent(agent.id);
+		return {
+			message: [
+				`${stopped.retried ? "Stopped (a retry of the Stop that had failed)" : "Stopped"} ${agent.name} (${agent.id})`,
+				stopped.busy
+					? `; it was ${agent.status}, and what it was doing stopped with it`
+					: "",
+				stopped.movedTerminal
+					? "; its terminal went to the workspace's editor terminal, still running"
+					: "",
+				".",
+			].join(""),
+			data: { agentId: agent.id, stopped: true, ...stopped },
+		};
+	}
+
+	private async restart(name: string): Promise<TellAnswer> {
+		const agent = this.agent(name);
+		this.notSelf(agent, "restart");
+		const { busy } = await this.ports.restartAgent(agent.id);
+		return {
+			message: `Restarted ${agent.name}'s session (${agent.id})${busy ? `; it was ${agent.status}, and its turn stopped with it` : ""}.`,
+			data: { agentId: agent.id, restarted: true, busy },
+		};
+	}
+
+	// --- earlier sessions -------------------------------------------------
+
+	/**
+	 * The agent picker's earlier sessions in `workspace`: every resumable
+	 * profile's (or `profileId`'s), newest first, one row per session of a
+	 * CLI. A profile whose listing failed is said, as the picker says it.
+	 */
+	private async pastSessions(
+		workspace: TellWorkspace,
+		profileId: string | undefined,
+	): Promise<{
+		readonly sessions: readonly {
+			readonly profile: string;
+			readonly session: TellPastSession;
+		}[];
+		readonly failures: readonly {
+			readonly profile: string;
+			readonly reason: string;
+		}[];
+	}> {
+		const profiles = this.ports
+			.profiles()
+			.filter((profile) => profileId === undefined || profile.id === profileId);
+		if (profileId !== undefined) this.profile(profileId);
+		const resumable = profiles.filter((profile) =>
+			RESUMABLE_KINDS.has(profile.kind),
+		);
+		if (resumable.length === 0)
+			throw new Error(
+				profileId === undefined
+					? "no agent profile runs Claude or Codex, the CLIs whose sessions DevHub resumes."
+					: `the profile '${profileId}' runs a ${profiles[0]?.kind ?? "?"} CLI, whose sessions DevHub cannot resume.`,
+			);
+		const listed = await Promise.allSettled(
+			resumable.map((profile) =>
+				this.ports.pastSessions(workspace.id, profile.id),
+			),
+		);
+		const offered = new Set<string>();
+		const sessions: { profile: string; session: TellPastSession }[] = [];
+		const failures: { profile: string; reason: string }[] = [];
+		listed.forEach((result, index) => {
+			const profile = resumable[index]!;
+			if (result.status === "rejected") {
+				failures.push({
+					profile: profile.id,
+					reason:
+						result.reason instanceof Error
+							? result.reason.message
+							: String(result.reason),
+				});
+				return;
+			}
+			for (const session of result.value) {
+				const same = `${profile.kind}\u0000${session.id}`;
+				if (offered.has(same)) continue;
+				offered.add(same);
+				sessions.push({ profile: profile.id, session });
+			}
+		});
+		if (sessions.length === 0 && failures.length > 0)
+			throw new Error(
+				failures.map((one) => `${one.profile}: ${one.reason}`).join("; "),
+			);
+		// Newest first across profiles; stable, so a CLI's own order stays.
+		sessions.sort(
+			(a, b) =>
+				(b.session.updatedAt ?? Number.NEGATIVE_INFINITY) -
+					(a.session.updatedAt ?? Number.NEGATIVE_INFINITY) || 0,
+		);
+		return { sessions, failures };
+	}
+
+	private async sessions(
+		command: Extract<TellCommand, { verb: "sessions" }>,
+	): Promise<TellAnswer> {
+		const workspace = this.workspace(
+			this.workspaceOrCallers(command.workspace),
+		);
+		const { sessions, failures } = await this.pastSessions(
+			workspace,
+			command.profile,
+		);
+		const shown = sessions.slice(0, command.limit);
+		const now = this.clock.now();
+		return {
+			message: [
+				...(shown.length === 0
+					? [`No earlier sessions in ${workspace.root}.`]
+					: shown.map(({ profile, session }) =>
+							sessionLine(profile, session, now),
+						)),
+				...failures.map(
+					(one) =>
+						`(${one.profile}'s sessions could not be read: ${one.reason})`,
+				),
+				...(sessions.length > shown.length
+					? [`(${String(sessions.length - shown.length)} more: --limit)`]
+					: []),
+			].join("\n"),
+			data: {
+				workspaceId: workspace.id,
+				sessions: shown.map(({ profile, session }) => ({
+					id: session.id,
+					profile,
+					title: session.title,
+					agentName: session.agentName ?? null,
+					updatedAt: iso(session.updatedAt),
+					cwd: session.cwd ?? null,
+					branch: session.worktree?.branch ?? session.branch ?? null,
+					worktree: session.worktree ?? null,
+					resumable: session.resumableHere || session.worktree !== undefined,
+				})),
+				more: sessions.length - shown.length,
+				failures,
+			},
+		};
+	}
+
+	private async resume(
+		command: Extract<TellCommand, { verb: "agent-resume" }>,
+	): Promise<TellAnswer> {
+		const workspace = this.workspace(
+			this.workspaceOrCallers(command.workspace),
+		);
+		const { sessions } = await this.pastSessions(workspace, command.profile);
+		const exact = sessions.filter(
+			({ session }) => session.id === command.session,
+		);
+		const matches =
+			exact.length > 0
+				? exact
+				: sessions.filter(
+						({ session }) =>
+							command.session.length >= 4 &&
+							session.id.startsWith(command.session),
+					);
+		if (matches.length === 0)
+			throw new Error(
+				`there is no earlier session ${JSON.stringify(command.session)} in ${workspace.root}. Run 'devhub --tell sessions --workspace ${workspace.id}'.`,
+			);
+		if (new Set(matches.map(({ session }) => session.id)).size > 1)
+			throw new Error(
+				`${JSON.stringify(command.session)} is the start of more than one session's id: ${matches.map(({ session }) => session.id).join(", ")}.`,
+			);
+		const { profile, session } = matches[0]!;
+		// Two profiles of one kind both list the session (the listing shows it
+		// once, under the first): which one goes on with it is the caller's.
+		if (command.profile === undefined) {
+			const kind = this.ports
+				.profiles()
+				.find((one) => one.id === profile)?.kind;
+			const same = this.ports
+				.profiles()
+				.filter((one) => one.kind === kind)
+				.map((one) => one.id);
+			if (same.length > 1)
+				throw new Error(
+					`--profile is required: session ${session.id} is a ${kind ?? "?"} session, and ${same.join(", ")} all run ${kind ?? "it"} (see devhub --tell profiles)`,
+				);
+		}
+		if (!session.resumableHere && session.worktree === undefined)
+			throw new Error(
+				`session ${session.id} ran in ${session.cwd ?? "another folder"}, and its CLI resumes it only there: open that folder as a workspace and resume it from there.`,
+			);
+		const agentId = await this.ports.resumeSession(
+			workspace.id,
+			profile,
+			session,
+		);
+		if (command.name !== undefined)
+			await this.ports.renameAgent(agentId, command.name);
+		const placed = this.ports
+			.workspaces()
+			.find((each) => each.agents.some((one) => one.id === agentId));
+		const root = placed?.root ?? session.worktree?.root ?? workspace.root;
+		return {
+			message: `Agent ${agentId} (${profile}) is going on with ${JSON.stringify(sessionTitle(session))} (${session.id}) in ${root}.`,
+			data: {
+				agentId,
+				session: session.id,
+				profile,
+				workspaceId: placed?.id ?? null,
+				root,
+			},
+		};
 	}
 
 	// --- the app ------------------------------------------------------------
@@ -881,6 +2759,15 @@ export class TellService {
 			throw new Error(
 				`there is no command ${JSON.stringify(id)}. Run 'devhub --tell commands'.`,
 			);
+		const instead = ASKS_IN_THE_WINDOW[id];
+		if (instead !== undefined)
+			throw new Error(
+				`${known.category}: ${known.label} puts a picker or a question up in DevHub's window, which a command line does not do. ${instead}`,
+			);
+		if (!FOCUS_FREE_COMMANDS.has(id))
+			throw new Error(
+				`${known.category}: ${known.label} changes what DevHub's window shows or where its keyboard is, and a command line never does: the person is doing something else. 'focus <agent|workspace>' is the one command that goes somewhere; 'run' takes only ${[...FOCUS_FREE_COMMANDS].join(", ")}.`,
+			);
 		const ran = this.ports.runCommand(id);
 		return {
 			message: ran
@@ -891,6 +2778,13 @@ export class TellService {
 	}
 
 	private async focus(target: string): Promise<TellAnswer> {
+		if (target === "orchestrator") {
+			await this.ports.orchestrator.focus();
+			return {
+				message: "Showing the Orchestrator screen.",
+				data: { orchestrator: true },
+			};
+		}
 		let agent: TellAgent | undefined;
 		try {
 			agent = this.agent(target);
@@ -914,6 +2808,237 @@ export class TellService {
 }
 
 // --- words ------------------------------------------------------------------
+
+/** One stretch of an agent in 不明: it is new again each time it goes idle. */
+function unaccountedKey(one: {
+	readonly agentId: string;
+	readonly idleSince: number;
+}): string {
+	return `${one.agentId}@${String(one.idleSince)}`;
+}
+
+function agentsText(one: EscalationWire): string {
+	return one.agents.length === 0
+		? ""
+		: `  (${one.agents.map((agent) => agent.name ?? agent.agentId).join(", ")})`;
+}
+
+/** A session's name in a line: its title, or the agent's name it ran under. */
+function sessionTitle(session: TellPastSession): string {
+	return session.title.length > 0 ? session.title : (session.agentName ?? "");
+}
+
+function sessionLine(
+	profile: string,
+	session: TellPastSession,
+	now: number,
+): string {
+	const worktree = session.worktree;
+	return [
+		session.id,
+		profile,
+		session.updatedAt === undefined
+			? "-"
+			: `${span(now - session.updatedAt)} ago`,
+		JSON.stringify(clip(session.title).slice(0, 80)),
+		session.agentName === undefined ? undefined : `(${session.agentName})`,
+		worktree !== undefined
+			? `worktree ${worktree.root}${worktree.branch === undefined ? "" : ` (${worktree.branch})`}${worktree.present ? "" : ", gone: checked out again on resume"}`
+			: session.branch === undefined
+				? undefined
+				: `branch ${session.branch}`,
+		session.resumableHere || worktree !== undefined
+			? undefined
+			: `not resumable here (ran in ${session.cwd ?? "another folder"})`,
+	]
+		.filter((part) => part !== undefined)
+		.join("  ");
+}
+
+/** One `wait --any` answer, as a line: who, why, and how to read it. */
+function newsLine(news: {
+	readonly agentId: string;
+	readonly name: string;
+	readonly status: string;
+	readonly reasons: readonly string[];
+	readonly unread: number;
+	readonly since: string | null;
+	readonly cursor: string | null;
+	readonly requests: readonly {
+		readonly id: string;
+		readonly kind: string;
+		readonly answerable: boolean;
+	}[];
+	readonly failure: string | null;
+}): string {
+	const why = [
+		news.reasons.includes("output")
+			? `${String(news.unread)} new entr${news.unread === 1 ? "y" : "ies"}, turn over`
+			: undefined,
+		...news.requests.map((request) =>
+			request.answerable
+				? `question ${request.id}`
+				: `${request.kind === "tool" || request.kind === "command" || request.kind === "file-change" ? "permission prompt" : request.kind} ${request.id} (answer in DevHub: tell the person)`,
+		),
+		news.failure === null ? undefined : `failed: ${news.failure}`,
+	].filter((part) => part !== undefined);
+	return `${news.name} (${news.agentId}) is ${news.status}: ${why.join("; ")}; cursor ${news.cursor ?? "-"}. Read: devhub --tell agent read ${news.agentId} ${news.since === null ? "--last 20" : `--since ${news.since}`}`;
+}
+
+/** `agent status`, as lines of text. */
+/** `--action none`: start the agent and tell it nothing. */
+export const NO_ACTION = "none";
+
+/** A Workspace as `workspaces --json` and `workspace status --json` give it: one schema. */
+function workspaceRow({ agents, review, ...workspace }: TellWorkspace) {
+	return {
+		...workspace,
+		agents: agents.map((agent) => agent.id),
+		/** `issue` above is the URL the branch's number makes; this is GitHub's answer. */
+		github: review,
+	};
+}
+
+function conversationsText(conversations: {
+	readonly unresolved: number;
+	readonly uncounted: number;
+}): string {
+	const { unresolved, uncounted } = conversations;
+	const count = uncounted > 0 ? `${String(unresolved)}+` : String(unresolved);
+	return `${count} unresolved conversation${unresolved === 1 && uncounted === 0 ? "" : "s"}`;
+}
+
+/** The row's GitHub facts, short, for the `workspaces` list. */
+function reviewFacts(
+	workspace: TellWorkspace,
+): readonly (string | undefined)[] {
+	const { review } = workspace;
+	const pr = review.pullRequest;
+	return [
+		review.issue !== null
+			? `Issue #${String(review.issue.number)} ${review.issue.state}`
+			: review.pendingIssue !== null
+				? `Issue #${String(review.pendingIssue)} (asking GitHub)`
+				: workspace.issue,
+		pr === null
+			? undefined
+			: `PR #${String(pr.number)} ${pr.draft ? "draft" : pr.state}`,
+		review.conversations === null || review.conversations.unresolved === 0
+			? undefined
+			: conversationsText(review.conversations),
+		review.checks === null
+			? undefined
+			: review.checks.state === "passing"
+				? "CI passing"
+				: `CI ${review.checks.state} (${String(review.checks.state === "failing" ? review.checks.failing : review.checks.pending)} of ${String(review.checks.total)})`,
+	];
+}
+
+/** Every missing or wrong choice of one command, refused together and before anything runs. */
+function refuseMissing(missing: readonly string[]): void {
+	if (missing.length === 0) return;
+	throw new Error(missing.join("\n"));
+}
+
+/** `role=reviewer parent=ab12`, or nothing for an agent with no metadata. */
+function metaWords(meta: Readonly<Record<string, string>>): string | undefined {
+	const entries = Object.entries(meta);
+	return entries.length === 0
+		? undefined
+		: entries.map(([key, value]) => `${key}=${value}`).join(" ");
+}
+
+/** A template's first line that says something, for a listing. */
+function promptSummary(template: string): string {
+	const line =
+		template
+			.split("\n")
+			.map((each) => each.trim())
+			.find((each) => each.length > 0) ?? "";
+	return [...line].length > 80 ? `${[...line].slice(0, 79).join("")}…` : line;
+}
+
+/**
+ * The palette commands that put a picker or a question up in the window, and
+ * what to run instead. `run` refuses them: a command line never leaves a
+ * sheet over the person's window that nobody there asked for.
+ */
+/**
+ * The palette commands `run` runs: those that change neither the selection,
+ * nor what the window shows, nor the keyboard, nor which window is in front.
+ * Every other one moves something the person is using, and only `focus`
+ * (or an explicit `--focus`) may do that from a command line.
+ */
+const FOCUS_FREE_COMMANDS: ReadonlySet<string> = new Set([
+	"refresh_repositories",
+	"mark_agent_unread",
+]);
+
+const ASKS_IN_THE_WINDOW: Readonly<Record<string, string>> = {
+	add_workspace: "Use 'workspace open <path>'.",
+	add_agent:
+		"Use 'agent new [--profile <p>] [--gui|--tui]' ('profiles' lists them).",
+	open_issue_picker:
+		"Use 'issue assign <url>' ('issue actions' lists the actions).",
+	open_tab_picker: "Use 'focus <agent|workspace>'.",
+	send_agent_action: "Use 'agent send <a> <text>'.",
+	rename_agent: "Use 'agent rename <a> <name>'.",
+	close_selection:
+		"Use 'agent stop <a>' for an agent, or 'terminal close' for your terminal.",
+	close_workspace: "Close a workspace in DevHub.",
+	restart_agent: "Use 'agent restart <a>'.",
+	open_recently_closed: "Use 'run reopen_closed' for the newest one.",
+	preview_color_theme: "Choose a theme in DevHub.",
+	show_chord_help: "Run 'commands' for the list.",
+	open_command_palette: "Run 'commands' and 'run <command-id>'.",
+};
+
+function statusLines(state: TellAgentStatus, now: number): string[] {
+	const since =
+		state.statusSince === null
+			? ""
+			: ` for ${span(now - Date.parse(state.statusSince))} (since ${state.statusSince})`;
+	const cache = state.promptCache;
+	return [
+		`${state.name} (${state.agentId})  ${state.kind}/${state.presentation}, profile ${state.profile}, in ${state.workspace.name} (${state.workspace.root})`,
+		`status    ${state.status}${since}${state.turn === null ? "" : `, turn ${state.turn}`}${state.control === "running" ? "" : `, ${state.control}`}`,
+		...(Object.keys(state.meta).length === 0
+			? []
+			: [`meta      ${metaWords(state.meta) ?? ""}`]),
+		`activity  ${state.activity ?? "-"}${state.lastActivityAt === null ? "" : ` (last change ${span(now - Date.parse(state.lastActivityAt))} ago)`}`,
+		...(state.requests === null
+			? []
+			: [
+					`requests  ${
+						state.requests.open.length === 0
+							? "none"
+							: state.requests.open
+									.map((request) =>
+										request.answerable
+											? `question ${request.id}`
+											: `${request.kind} ${request.id} (answer in DevHub)`,
+									)
+									.join(", ")
+					}`,
+				]),
+		...(state.unread === null
+			? []
+			: [
+					`unread    ${String(state.unread.entries)} entr${state.unread.entries === 1 ? "y" : "ies"} you have not read; cursor ${state.unread.cursor ?? "-"}${state.unread.since === null ? "" : `, --since ${state.unread.since}`}`,
+				]),
+		...(state.context === null
+			? []
+			: [
+					`context   ${String(state.context.tokens)}${state.context.window === null ? "" : ` / ${String(state.context.window)}`} tokens${state.context.percent === null ? "" : ` (${String(state.context.percent)}%)`}`,
+				]),
+		...(cache === null
+			? []
+			: [
+					`cache     ${cache.cold === null ? "no cached prefix" : cache.cold ? "cold" : `warm until ${cache.expiresAt ?? "-"}`} (TTL ${String(cache.ttlSeconds)}s)${cache.hitRatio === null ? "" : `, hit ${String(Math.round(cache.hitRatio * 100))}%`}, ${String(cache.misses)} miss(es)${cache.autoCompactAt === null ? "" : `, compacted at ${cache.autoCompactAt}`}`,
+				]),
+		...(state.failure === null ? [] : [`failure   ${state.failure}`]),
+	];
+}
 
 /**
  * One tmux pane of the terminal as `--json` writes it, with what a person
@@ -1188,6 +3313,9 @@ export function requestView(request: PendingRequest): {
 	readonly kind: string;
 	readonly answerable: boolean;
 	readonly questions?: readonly {
+		/** 1-based: what `--q` takes, as does `id` and `header`. */
+		readonly index: number;
+		readonly id: string;
 		readonly header: string;
 		readonly text: string;
 		readonly multiSelect: boolean;
@@ -1217,7 +3345,9 @@ export function requestView(request: PendingRequest): {
 			text: `${request.id}  ${requestKind(request)}: ${clip(what)}\n  (answer in DevHub)`,
 		};
 	}
-	const questions = subject.questions.map((question) => ({
+	const questions = subject.questions.map((question, index) => ({
+		index: index + 1,
+		id: question.id,
 		header: question.header,
 		text: question.text,
 		multiSelect: question.multiSelect,
@@ -1234,15 +3364,20 @@ export function requestView(request: PendingRequest): {
 		answerable: true,
 		questions,
 		text: [
-			`${request.id}  question`,
-			...questions.flatMap((question, index) => [
-				`  ${subject.questions.length > 1 ? `[${String(index + 1)}] ` : ""}${question.header}: ${question.text}${question.multiSelect ? " (several)" : ""}`,
+			`${request.id}  question${questions.length > 1 ? `s (${String(questions.length)}, answer every one)` : ""}`,
+			...questions.flatMap((question) => [
+				`  --q ${String(question.index)}  ${question.header}: ${question.text}  [${question.multiSelect ? "multiSelect: several --option" : "one answer"}${question.allowsOther ? ", or --text" : ""}]`,
 				...question.options.map(
 					(option) =>
 						`    ${String(option.n)}. ${option.label}${option.description ? ` — ${option.description}` : ""}`,
 				),
-				...(question.allowsOther ? ["    (or --text <your own answer>)"] : []),
 			]),
+			`  answer: agent answer <a> ${request.id} ${questions
+				.map(
+					(question) =>
+						`--q ${String(question.index)} ${question.allowsOther && question.options.length === 0 ? "--text <t>" : "--option <n>"}`,
+				)
+				.join(" ")}`,
 		].join("\n"),
 	};
 }
@@ -1289,6 +3424,73 @@ export function questionAnswer(
 	return { kind: "answers", values, notes };
 }
 
+/**
+ * The answer to a request of one or more questions, each given by its own
+ * `--q`: its options numbered within it, its own words where it takes them.
+ * Every question has to be answered, once; anything else is refused before
+ * anything is sent, naming the question.
+ */
+export function questionAnswerByPart(
+	questions: readonly Question[],
+	parts: readonly AnswerPart[],
+	note: string,
+): RequestAnswer {
+	const name = (index: number) =>
+		`question ${String(index + 1)} ("${questions[index]!.header}")`;
+	const find = (given: string): number => {
+		const byIndex = /^\d+$/u.test(given) ? Number(given) - 1 : -1;
+		if (byIndex >= 0 && byIndex < questions.length) return byIndex;
+		const byId = questions.findIndex((question) => question.id === given);
+		if (byId >= 0) return byId;
+		const byHeader = questions.findIndex(
+			(question) => question.header.toLowerCase() === given.toLowerCase(),
+		);
+		if (byHeader >= 0) return byHeader;
+		throw new Error(
+			`--q ${given} is none of this request's questions: ${questions.map((_, index) => name(index)).join(", ")}.`,
+		);
+	};
+	const answered = new Map<number, AnswerPart>();
+	for (const part of parts) {
+		const index = find(part.question);
+		if (answered.has(index))
+			throw new Error(`${name(index)} is answered twice.`);
+		answered.set(index, part);
+	}
+	const missing = questions
+		.map((_, index) => index)
+		.filter((index) => !answered.has(index));
+	if (missing.length > 0)
+		throw new Error(
+			`every question must be answered; ${missing.map(name).join(", ")} ${missing.length === 1 ? "has" : "have"} no --q. See 'agent requests'.`,
+		);
+	const values: Record<string, string | readonly string[]> = {};
+	const notes: Record<string, string> = {};
+	questions.forEach((question, index) => {
+		const part = answered.get(index)!;
+		const bad = part.options.find((n) => n > question.options.length);
+		if (bad !== undefined)
+			throw new Error(
+				`${name(index)} has ${String(question.options.length)} options; there is no ${String(bad)}.`,
+			);
+		if (part.text !== undefined && !question.allowsOther)
+			throw new Error(
+				`${name(index)} takes one of its options, not words of its own.`,
+			);
+		const given = [
+			...new Set(part.options.map((n) => question.options[n - 1]!.label)),
+			...(part.text === undefined ? [] : [part.text]),
+		];
+		if (!question.multiSelect && given.length > 1)
+			throw new Error(
+				`${name(index)} takes one answer: one --option, or --text.`,
+			);
+		values[question.id] = question.multiSelect ? given : given[0]!;
+		notes[question.id] = note;
+	});
+	return { kind: "answers", values, notes };
+}
+
 /** "answered via devhub CLI by <agent>", the line the target's transcript keeps. */
 export function answeredBy(
 	caller: TellCaller | undefined,
@@ -1305,6 +3507,8 @@ export function answeredBy(
 			? `${agent.name} (${agent.id})`
 			: caller?.agentId !== undefined
 				? caller.agentId
-				: "a terminal outside any agent";
+				: caller === undefined || caller.paneless === true
+					? (caller?.label ?? OUTSIDE_LABEL)
+					: "a terminal outside any agent";
 	return `answered via devhub CLI by ${who}`;
 }
