@@ -109,12 +109,17 @@ export function codexDevhubInstructions(skill: DevhubSkill): string {
 
 /**
  * Everything a Codex GUI Agent's thread is told: the `/devhub` skill's
- * pointer once the skill is written on the Agent's machine, and always how to
- * link files.
+ * pointer once the skill is written on the Agent's machine, any further
+ * skill's pointer this Agent alone has (the orchestrator's,
+ * `orchestrator/orchestratorSkill.ts`), and always how to link files.
  */
-export function codexGuiInstructions(skill: DevhubSkill | undefined): string {
+export function codexGuiInstructions(
+	skill: DevhubSkill | undefined,
+	more: readonly string[] = [],
+): string {
 	return [
 		...(skill === undefined ? [] : [codexDevhubInstructions(skill)]),
+		...more,
 		GUI_AGENT_INSTRUCTIONS,
 	].join("\n\n");
 }
@@ -165,10 +170,9 @@ Full reference: \`devhub --tell help\`.
 **Pass every choice explicitly.** Commands that start something have no
 defaults: \`agent new\` needs \`--workspace\`, \`--profile\` and \`--gui\` or
 \`--tui\`; \`issue assign\` needs \`--repo\`, \`--branch\` or \`--root\`,
-\`--profile\`, \`--gui\` or \`--tui\`, \`--action\` and \`--send\` or
-\`--draft\`. Run \`profiles\` and \`issue actions\` first to see the values
-(and \`workspaces\` for W). A call missing one does nothing and says which
-flags, and their values. No \`--tell\` command opens a picker in the window
+\`--profile\`, \`--gui\` or \`--tui\` and \`--action\`. Run \`profiles\`
+and \`issue actions\` first to see the values (and \`workspaces\` for W). A
+call missing one does nothing and says which flags, and their values. No \`--tell\` command opens a picker in the window
 or takes the person's screen: what you start appears in the Sidebar,
 unselected, and only \`focus\` (when the person asked to be shown something)
 goes there.
@@ -202,7 +206,7 @@ names an agent, yourself included.
 ## Hand a GitHub Issue (or PR) to a new agent
 
     devhub --tell issue actions
-    devhub --tell issue assign https://github.com/OWNER/REPO/issues/123 --repo ~/src/REPO --branch 123-fix-login-timeout --profile claude --gui --action issue_assignment --draft
+    devhub --tell issue assign https://github.com/OWNER/REPO/issues/123 --repo ~/src/REPO --branch 123-fix-login-timeout --profile claude --gui --action issue_assignment --name "123 login fix"
 
 - Read the Issue first (title/body, e.g. with \`gh issue view\`) and choose a
   short descriptive branch name: \`<number>-<a-few-words>\`, lowercase, words
@@ -214,12 +218,15 @@ names an agent, yourself included.
   \`--root\` works in the clone itself instead (with \`--branch\`: switched
   to it; alone: as it is).
 - \`--action\` is one of \`issue actions\` (or \`none\`: the agent is told
-  nothing). \`--draft\` puts its wording into the new agent's input box
-  unsent - the person reads it and sends it; \`--send\` sends it at once.
-  Use \`--draft\` unless the person asked for the agent to start working.
+  nothing); its wording is sent as the new agent's first message.
 - \`--prompt "..."\` adds your own instructions for the new agent (scope,
   constraints, what the person said). \`--editor-only\` (with \`--repo\` and
   \`--branch\`/\`--root\` only) opens the editor without an agent.
+- \`--name "..."\` names the new agent from the start, as \`agent new
+  --name\` (left out: DevHub's own label).
+- With \`--branch\`, \`origin\` is fetched once, first. If that fetch fails
+  the call stops with git's reason; add \`--offline\` only when the person
+  agreed to work from the copy on this machine.
 
 Then tell the person which agent took it (id, workspace, branch).
 
@@ -228,6 +235,7 @@ Then tell the person which agent took it (id, workspace, branch).
     devhub --tell agent wait A --until any --timeout 300   # returns when A is idle or waiting
     devhub --tell agent read A --last 20                   # transcript tail (GUI agents)
     devhub --tell agent read A --since CURSOR              # only what is new since the last read
+    devhub --tell agent read A --entry ID                  # one clipped entry in full (--full: all of them)
 
 \`agent read\` prints a cursor on its last line (\`cursor ...\`; \`cursor\` in
 JSON); pass it to \`--since\` next time. \`agent wait\` is the way to wait: do
@@ -296,8 +304,11 @@ happens between two calls is missed - always read before waiting again.
   it applies (\`--worktree remove\` deletes a worktree's folder). Run it
   without them first: it closes nothing and lists the open questions; ask
   the person before stopping their agents or discarding unsaved work.
-- \`sessions [--workspace W]\` lists earlier sessions; \`agent resume ID
-  [--name N]\` goes on with one in a new GUI agent.
+- \`sessions [--workspace W] [--meta K=V]...\` lists earlier sessions (with the
+  meta their stopped agents had); \`agent resume ID [--name N]\` goes on with one
+  in a new GUI agent, its name and meta given back; \`session meta ID [set K V
+  | unset K]\` tags a stopped one. \`sessions --folder PATH\` / \`--all\` look beyond
+  your workspace; \`agent resume\` opens a closed folder unfocused.
 - **Tag the agents you start**: \`--meta parent=YOUR_ID --meta role=reviewer\`
   on \`agent new\` and \`issue assign\`, then find them again with
   \`agents --meta parent=YOUR_ID\`. \`agent meta A [set KEY VALUE | unset
@@ -315,12 +326,11 @@ person's decision or permission (finish read-only investigation first):
     devhub --tell escalation ask 12 --body -        # a follow-up on the same ticket
     devhub --tell escalation show 12                # the thread, the person's answers too
     devhub --tell escalation close 12 [--note TEXT] # the answer is used up
-    devhub --tell --json board                      # needs_answer, in_progress, unaccounted
+    devhub --tell --json board                      # needs_answer, in_progress, waiting
 
 The body is Markdown drawn like a chat answer (code, math, mermaid, svg).
-\`agent wait --any\` also wakes you on an answer you have not shown, and on
-an idle agent no open escalation names (unaccounted; \`board\` acknowledges
-it). DevHub also sends you each such event as a message (\`[event: ...]\`).
+Related agents, workspaces, files and escalations can be pasted as devhub: links, in \`--link\` or as \`[text](devhub:...)\` here or in chat (\`devhub --tell link agent A | workspace W | file PATH[:L] | escalation ID\` prints one).
+\`agent wait --any\` also wakes you on an answer you have not shown. DevHub also sends you each such event as a message (\`[event: ...]\`).
 See docs/orchestrator.md in DevHub for a recommended escalation template.
 
 ## Your terminal
@@ -418,6 +428,7 @@ workspace's editor terminals can be brought — never an agent's pane.
     devhub --tell run next_agent      # run one by id (one that would open a picker is refused)
     devhub --tell focus A             # select an agent (or a workspace W) in DevHub
     devhub --tell notify "Agent X finished the migration"
+    devhub --tell usage               # each CLI's plan limits (5-hour, 7-day %, resets), as the Sidebar shows them
 
 If a command fails, its message says why; fix the arguments rather than
 retrying the same thing.

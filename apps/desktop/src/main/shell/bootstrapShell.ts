@@ -9,8 +9,8 @@
 import { readFileSync, mkdirSync, writeFileSync } from "node:fs";
 import { homedir } from "node:os";
 import { dirname, join } from "node:path";
-import { fileURLToPath } from "node:url";
 import type { NativeParsedArgs } from "code-oss-dev/out/vs/platform/environment/common/argv.js";
+import { APP_ROOT } from "./appRoot.js";
 import { createAppController } from "./appController.js";
 import { installMainFailureRoot } from "./mainFailureRoot.js";
 import { appearanceMode } from "./appearanceMode.js";
@@ -58,6 +58,7 @@ import {
 import { commandOf } from "./taskManagerReading.js";
 import { refreshMenu } from "./menu.js";
 import { startControlServer } from "../cli/controlServer.js";
+import { processGroupAnchor } from "./processGroupAnchor.js";
 import { controlSocketPath } from "../cli/protocol.js";
 import { installLauncher } from "../cli/install.js";
 import {
@@ -83,14 +84,6 @@ import {
 
 /** How long a quit waits for the runtimes to let go before leaving anyway. */
 const SHUTDOWN_DEADLINE_MS = 3_000;
-
-/** `apps/desktop/out/main/shell` -> `apps/desktop`. */
-const APP_ROOT = join(
-	dirname(fileURLToPath(import.meta.url)),
-	"..",
-	"..",
-	"..",
-);
 
 /**
  * Write the settings DevHub cannot contribute as defaults; see the module.
@@ -149,6 +142,9 @@ export async function bootstrapShell(
 	cliArgs: NativeParsedArgs,
 	extensionRoots: ExtensionRoots,
 ): Promise<void> {
+	// First, so that it holds before the first background workbench is frozen:
+	// a freeze waits for it (`processGroupAnchor.ts`).
+	processGroupAnchor();
 	// The terminal launcher for this machine, written before any window exists
 	// because the local `Runtime` does not install one — it hands back the path
 	// this line wrote. See `terminal/launcher.ts` and `runtime/local.ts`.
@@ -443,6 +439,9 @@ export async function bootstrapShell(
 	electron.app.on("before-quit", (event) => {
 		if (quitting) return;
 		quitting = true;
+		// Whoever asked has said so already (`quitTrace.ts`); this is the one
+		// shutdown, starting.
+		console.log("[devhub] quit: before-quit — shutting down");
 		// From here the shell window is allowed to close: until now it answered
 		// a close by hiding.
 		beginQuit();

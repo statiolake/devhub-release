@@ -30,6 +30,7 @@
 
 import { memo, useMemo, type ReactNode } from "react";
 import ReactMarkdown, {
+  defaultUrlTransform,
   type Components,
   type ExtraProps,
 } from "react-markdown";
@@ -41,11 +42,13 @@ import { normalizeMath } from "./mathDelimiters";
 import { fileNotFoundError } from "../failure";
 import { CodeBlock } from "./CodeBlock";
 import { FencePreview } from "./Preview";
-import { FileEmbed, isLocalSource } from "./FileEmbed";
+import { FileEmbed, InlineImage, isLocalSource } from "./FileEmbed";
 import { previewKindOfFence } from "./previewKinds";
 import { useAgentCwd, useConversationActions } from "./ConversationContext";
 import { settledLength } from "./markdownBlocks";
 import { LinkedText } from "./LinkedText";
+import { DevhubLink } from "./DevhubLink";
+import { isDevhubLink } from "../../model/devhubLink";
 import { Table } from "./Table";
 import { linkSpans, pathOfHref, rangeSuffix } from "./textLinks";
 
@@ -258,15 +261,23 @@ function componentsFor(settled: boolean, depth: number): Components {
       }
       return <p>{children}</p>;
     },
-    // An image of a file inside a line of text is a link to the file (the
-    // page has no way to load one); any other is drawn as it always was.
+    // An image of a file inside a line of text or a table cell is drawn in
+    // place from the file's bytes, when it is a picture (`InlineImage`), and
+    // is a link to the file otherwise; any other is drawn as it always was.
     img({ src, alt }) {
       if (typeof src === "string" && isLocalSource(src)) {
-        return <ExternalLink href={src}>{alt || src}</ExternalLink>;
+        const link = <ExternalLink href={src}>{alt || src}</ExternalLink>;
+        const path = pathOfHref(src)?.path;
+        if (!settled || path === undefined) return link;
+        return <InlineImage path={path} alt={alt ?? ""} fallback={link} />;
       }
       return <img src={src} alt={alt} />;
     },
     a({ href, children }) {
+      // A place inside DevHub (`model/devhubLink.ts`): a chip that goes
+      // there, never a link out.
+      if (href !== undefined && isDevhubLink(href))
+        return <DevhubLink href={href}>{children}</DevhubLink>;
       return <ExternalLink href={href}>{children}</ExternalLink>;
     },
     table({ children }) {
@@ -275,6 +286,14 @@ function componentsFor(settled: boolean, depth: number): Components {
       return <Table>{children}</Table>;
     },
   };
+}
+
+/**
+ * react-markdown's own URL rule, which empties a scheme it does not know —
+ * with `devhub:` kept, for `a` to draw as a chip (`DevhubLink.tsx`).
+ */
+function urlTransform(url: string): string {
+  return isDevhubLink(url) ? url : defaultUrlTransform(url);
 }
 
 /** The components of each depth, made once: a new object would redraw every block. */
@@ -309,6 +328,7 @@ export const MarkdownDocument = memo(function MarkdownDocument({
       remarkPlugins={REMARK_PLUGINS}
       rehypePlugins={settled ? REHYPE_PLUGINS : REHYPE_PLUGINS_UNSETTLED}
       skipHtml
+      urlTransform={urlTransform}
       components={componentsAt(settled, depth)}
     >
       {text}

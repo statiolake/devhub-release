@@ -23,6 +23,7 @@ import {
   DEFAULT_ACTION_TEMPLATE,
 } from "../model/agentActions";
 import type { SettingsClient } from "./client";
+import { DEFAULT_ORCHESTRATOR_EVENTS } from "../model/orchestratorSettings";
 
 const PALETTE: SettingsTerminalPaletteWire = {
   background: "#FFFFFF",
@@ -50,12 +51,18 @@ export function testConfig(
     scratch: { daily: "~/junk/YYYYMMDD" },
     projects: { directory: undefined },
     orchestrator: {
-      root: undefined,
+      root: "~/orchestrator",
       profile: undefined,
       presentation: undefined,
       eventPrompt:
         "このイベントが発生したのでハンドリングしてください。{EVENT}",
       initPrompt: undefined,
+      events: [...DEFAULT_ORCHESTRATOR_EVENTS],
+      usageThresholds: [80, 95],
+      waitReminderInterval: "1h",
+      githubProjects: [],
+      githubInterval: "90s",
+      timers: [],
     },
     terminal: { macOptionIsMeta: false },
     agents: {
@@ -96,7 +103,6 @@ export function testConfig(
         displayName: DEFAULT_ACTION_NAME,
         template: DEFAULT_ACTION_TEMPLATE,
         confirmBeforeSend: true,
-        start: "draft",
         trigger: "issue",
         button: false,
         enabled: true,

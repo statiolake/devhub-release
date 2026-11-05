@@ -61,10 +61,27 @@ import { FONT_FAMILY_RULE, isValidFontFamily } from "../model/fontFamily";
 import { scratchDailyProblem } from "../model/scratchDay";
 import {
   DEFAULT_EVENT_PROMPT,
+  DEFAULT_GITHUB_INTERVAL,
+  DEFAULT_ORCHESTRATOR_EVENTS,
+  DEFAULT_ORCHESTRATOR_ROOT,
+  MIN_GITHUB_INTERVAL_MS,
+  MIN_TIMER_INTERVAL_MS,
+  ORCHESTRATOR_EVENTS_RULE,
+  ORCHESTRATOR_GITHUB_RULE,
+  ORCHESTRATOR_WAIT_REMINDER_RULE,
+  DEFAULT_WAIT_REMINDER_INTERVAL,
+  MIN_WAIT_REMINDER_INTERVAL_MS,
   ORCHESTRATOR_PROMPT_RULE,
   ORCHESTRATOR_ROOT_RULE,
+  ORCHESTRATOR_TIMER_RULE,
+  ORCHESTRATOR_USAGE_THRESHOLDS_RULE,
+  eventPatternProblem,
+  intervalProblem,
+  isTimerName,
   orchestratorRootProblem,
+  projectRefProblem,
   promptProblem,
+  usageThresholdsProblem,
 } from "../model/orchestratorSettings";
 import { resumeMessageProblem } from "../model/conversation";
 import {
@@ -506,12 +523,16 @@ export function GeneralSection({
       >
         <Row
           label="Folder"
-          help="Where the orchestrator agent runs, so the skills and instructions in that folder (.claude/skills, CLAUDE.md, AGENTS.md) are its own. An absolute path, or one starting with ~/."
+          help="Where the orchestrator agent runs, so the skills and instructions in that folder (.claude/skills, CLAUDE.md, AGENTS.md) are its own. An absolute path, or one starting with ~/. Left empty, it is ~/orchestrator, which Start makes if it is missing."
         >
           <TextField
             label="Orchestrator folder"
-            value={config.orchestrator.root ?? ""}
-            placeholder="Not set"
+            value={
+              config.orchestrator.root === DEFAULT_ORCHESTRATOR_ROOT
+                ? ""
+                : (config.orchestrator.root ?? "")
+            }
+            placeholder={DEFAULT_ORCHESTRATOR_ROOT}
             mono
             validate={(next) =>
               next !== "" && orchestratorRootProblem(next)
@@ -523,7 +544,7 @@ export function GeneralSection({
                 ...config,
                 orchestrator: {
                   ...config.orchestrator,
-                  root: next === "" ? undefined : next,
+                  root: next === "" ? DEFAULT_ORCHESTRATOR_ROOT : next,
                 },
               });
             }}
@@ -575,7 +596,7 @@ export function GeneralSection({
         </Row>
         <Row
           label="Event message"
-          help="Sent to the orchestrator for each event (an answered escalation, an agent nobody accounts for, …). {EVENT} is replaced by the event, e.g. /make-progress {EVENT}."
+          help="Sent to the orchestrator for each event (an answered escalation, an agent nobody accounts for, …). {EVENT} is replaced by the event (several waiting events arrive together, as one list), {EVENT_JSON} by the same as JSON, e.g. /make-progress {EVENT}."
         >
           <TextField
             label="Orchestrator event message"
@@ -611,6 +632,177 @@ export function GeneralSection({
                 orchestrator: {
                   ...config.orchestrator,
                   initPrompt: next === "" ? undefined : next,
+                },
+              });
+            }}
+          />
+        </Row>
+        <Row
+          label="Events"
+          help="Which events reach the orchestrator, by type, comma-separated: github.*, agent.turn_ended, timer.*, … ; !type takes one back out. Fewer events, fewer tokens. Left empty, DevHub's default set."
+        >
+          <TextField
+            label="Orchestrator events"
+            value={
+              sameList(config.orchestrator.events, DEFAULT_ORCHESTRATOR_EVENTS)
+                ? ""
+                : config.orchestrator.events.join(", ")
+            }
+            placeholder={DEFAULT_ORCHESTRATOR_EVENTS.join(", ")}
+            mono
+            validate={(next) =>
+              splitList(next).some(eventPatternProblem)
+                ? ORCHESTRATOR_EVENTS_RULE
+                : undefined
+            }
+            onCommit={(next) => {
+              const events = splitList(next);
+              update({
+                ...config,
+                orchestrator: {
+                  ...config.orchestrator,
+                  events:
+                    events.length === 0
+                      ? [...DEFAULT_ORCHESTRATOR_EVENTS]
+                      : events,
+                },
+              });
+            }}
+          />
+        </Row>
+        <Row
+          label="Usage thresholds"
+          help="The usage percents of a plan window (Claude's 5-hour, 7-day, …) at which usage.threshold is sent, comma-separated: once per threshold per window, again after it resets. Left empty, never."
+        >
+          <TextField
+            label="Orchestrator usage thresholds"
+            value={config.orchestrator.usageThresholds.join(", ")}
+            placeholder="none"
+            mono
+            validate={(next) =>
+              parseThresholds(next) === undefined
+                ? ORCHESTRATOR_USAGE_THRESHOLDS_RULE
+                : undefined
+            }
+            onCommit={(next) => {
+              update({
+                ...config,
+                orchestrator: {
+                  ...config.orchestrator,
+                  usageThresholds: parseThresholds(next) ?? [],
+                },
+              });
+            }}
+          />
+        </Row>
+        <Row
+          label="Waiting reminder"
+          help="How often the orchestrator is reminded of every 待機中 escalation and its trigger (escalation.waiting_reminder), as one message. Not sent when none waits."
+        >
+          <TextField
+            label="Orchestrator waiting reminder interval"
+            value={
+              config.orchestrator.waitReminderInterval ===
+              DEFAULT_WAIT_REMINDER_INTERVAL
+                ? ""
+                : config.orchestrator.waitReminderInterval
+            }
+            placeholder={DEFAULT_WAIT_REMINDER_INTERVAL}
+            mono
+            validate={(next) =>
+              next !== "" &&
+              intervalProblem(next, MIN_WAIT_REMINDER_INTERVAL_MS)
+                ? ORCHESTRATOR_WAIT_REMINDER_RULE
+                : undefined
+            }
+            onCommit={(next) => {
+              update({
+                ...config,
+                orchestrator: {
+                  ...config.orchestrator,
+                  waitReminderInterval:
+                    next === "" ? DEFAULT_WAIT_REMINDER_INTERVAL : next,
+                },
+              });
+            }}
+          />
+        </Row>
+        <Row
+          label="GitHub Projects"
+          help="The Projects boards watched for GitHub events (github.lane_changed, github.unattended, …), as OWNER/NUMBER, comma-separated. DevHub only reads them."
+        >
+          <TextField
+            label="Orchestrator GitHub projects"
+            value={config.orchestrator.githubProjects.join(", ")}
+            placeholder="my-org/7"
+            mono
+            validate={(next) =>
+              splitList(next).some(projectRefProblem)
+                ? ORCHESTRATOR_GITHUB_RULE
+                : undefined
+            }
+            onCommit={(next) => {
+              update({
+                ...config,
+                orchestrator: {
+                  ...config.orchestrator,
+                  githubProjects: splitList(next),
+                },
+              });
+            }}
+          />
+        </Row>
+        <Row
+          label="GitHub interval"
+          help="How often GitHub is asked for events while an orchestrator runs: one query a round, backing off as the rate limit runs low."
+        >
+          <TextField
+            label="Orchestrator GitHub interval"
+            value={
+              config.orchestrator.githubInterval === DEFAULT_GITHUB_INTERVAL
+                ? ""
+                : config.orchestrator.githubInterval
+            }
+            placeholder={DEFAULT_GITHUB_INTERVAL}
+            mono
+            validate={(next) =>
+              next !== "" && intervalProblem(next, MIN_GITHUB_INTERVAL_MS)
+                ? ORCHESTRATOR_GITHUB_RULE
+                : undefined
+            }
+            onCommit={(next) => {
+              update({
+                ...config,
+                orchestrator: {
+                  ...config.orchestrator,
+                  githubInterval: next === "" ? DEFAULT_GITHUB_INTERVAL : next,
+                },
+              });
+            }}
+          />
+        </Row>
+        <Row
+          label="Timers"
+          help="Fixed timers, each sent as timer.elapsed with its name: name=interval, comma-separated (tick=5m, sweep=1h). devhub --tell orchestrator timer changes them for the session."
+        >
+          <TextField
+            label="Orchestrator timers"
+            value={config.orchestrator.timers
+              .map((timer) => `${timer.name}=${timer.interval}`)
+              .join(", ")}
+            placeholder="tick=5m"
+            mono
+            validate={(next) =>
+              parseTimers(next) === undefined
+                ? ORCHESTRATOR_TIMER_RULE
+                : undefined
+            }
+            onCommit={(next) => {
+              update({
+                ...config,
+                orchestrator: {
+                  ...config.orchestrator,
+                  timers: parseTimers(next) ?? [],
                 },
               });
             }}
@@ -1869,7 +2061,6 @@ export function ActionsSection({
           displayName: "New action",
           template: `{{${ACTION_VARIABLES[trigger][0] ?? "BRANCH"}}}\n`,
           confirmBeforeSend: true,
-          start: isSmartButtonTrigger(trigger) ? "send" : "draft",
           button: isSmartButtonTrigger(trigger),
           enabled: true,
         });
@@ -1937,11 +2128,6 @@ export function ActionsSection({
                     button:
                       isSmartButtonTrigger(next) &&
                       (!isSmartButtonTrigger(action.trigger) || action.button),
-                    start: isSmartButtonTrigger(next)
-                      ? "send"
-                      : isSmartButtonTrigger(action.trigger)
-                        ? "draft"
-                        : action.start,
                   });
                 }}
               />
@@ -1950,19 +2136,6 @@ export function ActionsSection({
                 property of the sentence. Off means the wording goes straight to
                 the agent the moment its prompt settles; on means it is put on
                 screen first and nothing is sent until it is confirmed. */}
-            {/* An Issue action is drafted into the new Agent's composer
-                unless it says to send: see `ActionStart`. A Smart Button is
-                pressed to send, so it has no such choice. */}
-            {isSmartButtonTrigger(action.trigger) ? null : (
-              <SwitchRow
-                label="Send at once"
-                help="Off puts the message into the new Agent's composer to read and send yourself. On sends it as the Agent's first message."
-                checked={action.start === "send"}
-                onChange={(send) => {
-                  replace({ ...action, start: send ? "send" : "draft" });
-                }}
-              />
-            )}
             <SwitchRow
               label="Review before sending"
               help="Show this message in an editable sheet and send it only once you confirm it."
@@ -2347,4 +2520,45 @@ export function KeyboardSection({
       </Group>
     </Form>
   );
+}
+
+/** `a, b ,c` as `["a", "b", "c"]`. */
+function splitList(text: string): string[] {
+  return text
+    .split(",")
+    .map((one) => one.trim())
+    .filter((one) => one.length > 0);
+}
+
+function sameList(a: readonly string[], b: readonly string[]): boolean {
+  return a.length === b.length && a.every((one, index) => one === b[index]);
+}
+
+/** `80, 95` as usage thresholds; undefined when one does not read. */
+function parseThresholds(text: string): number[] | undefined {
+  const parts = splitList(text);
+  if (parts.some((one) => !/^\d{1,3}$/u.test(one))) return undefined;
+  const thresholds = parts.map(Number);
+  return usageThresholdsProblem(thresholds) ? undefined : thresholds;
+}
+
+/** `tick=5m, sweep=1h` as timers; undefined when one does not read. */
+function parseTimers(
+  text: string,
+): { readonly name: string; readonly interval: string }[] | undefined {
+  const timers: { name: string; interval: string }[] = [];
+  for (const part of splitList(text)) {
+    const [name, interval, ...more] = part.split("=").map((one) => one.trim());
+    if (
+      name === undefined ||
+      interval === undefined ||
+      more.length > 0 ||
+      !isTimerName(name) ||
+      timers.some((one) => one.name === name) ||
+      intervalProblem(interval, MIN_TIMER_INTERVAL_MS)
+    )
+      return undefined;
+    timers.push({ name, interval });
+  }
+  return timers;
 }

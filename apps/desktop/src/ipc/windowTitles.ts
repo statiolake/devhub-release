@@ -68,6 +68,12 @@ export const WINDOW_TITLES: Readonly<Record<ShellWindowKind, string>> = {
  */
 export const SCRATCH_NAME = "Scratch";
 
+/**
+ * What the Orchestrator row's Workspace is called (the orchestrator's
+ * folder, `docs/orchestrator.md`), applied the way `SCRATCH_NAME` is.
+ */
+export const ORCHESTRATOR_NAME = "Orchestrator";
+
 /** Between the parts of the shell window's title, and nowhere else. */
 export const TITLE_SEPARATOR = " — ";
 
@@ -79,7 +85,10 @@ export interface ShellTitleParts {
 	 * more specific than the Workspace itself.
 	 */
 	readonly element: string | undefined;
-	/** The Workspace the selection is in — Scratch is one of them. */
+	/**
+	 * The Workspace the selection is in — Scratch is one of them — with the
+	 * Issue it is on after its name when one is known (`workReference`).
+	 */
 	readonly workspace: string;
 }
 

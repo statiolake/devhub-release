@@ -502,6 +502,10 @@ function expandTellPaths(
 			return command.root === undefined
 				? command
 				: { ...command, root: expandPath(command.root, cwd, home) };
+		case "link":
+			return command.kind === "file" && command.target !== undefined
+				? { ...command, target: expandPath(command.target, cwd, home) }
+				: command;
 		case "escalation-new":
 			return command.workspace === undefined
 				? command
@@ -509,11 +513,23 @@ function expandTellPaths(
 						...command,
 						workspace: expandWorkspacePath(command.workspace, cwd, home),
 					};
+		case "sessions":
+		case "agent-resume":
+			return {
+				...command,
+				...(command.workspace === undefined
+					? {}
+					: {
+							workspace: expandWorkspacePath(command.workspace, cwd, home),
+						}),
+				...(command.folder === undefined
+					? {}
+					: { folder: posix.normalize(expandPath(command.folder, cwd, home)) }),
+			};
 		case "agents":
 		case "agent-new":
 		case "agent-wait-many":
-		case "sessions":
-		case "agent-resume":
+		case "session-meta":
 			return command.workspace === undefined
 				? command
 				: {
@@ -556,6 +572,7 @@ export function withStdinText(
 	const text = stdin.replace(/\n$/, "");
 	switch (command.verb) {
 		case "agent-send":
+		case "orchestrator-emit":
 			return command.text === STDIN_TEXT ? { ...command, text } : command;
 		case "agent-new":
 		case "issue-assign":
@@ -574,6 +591,7 @@ export function withStdinText(
 function readsStdin(command: TellCommand): boolean {
 	switch (command.verb) {
 		case "agent-send":
+		case "orchestrator-emit":
 			return command.text === STDIN_TEXT;
 		case "agent-new":
 		case "issue-assign":

@@ -397,6 +397,7 @@ function agentWire(agent: AgentSnapshot): AgentWire {
     ...(agent.promptCache === undefined
       ? {}
       : { promptCache: agent.promptCache }),
+    ...(agent.maintenance === true ? { maintenance: true } : {}),
     injection: agent.injection,
     automaticActions: agent.automaticActions,
     ...(agent.failure === undefined ? {} : { failure: agent.failure }),
@@ -473,7 +474,8 @@ function drawnWorkspaces(
 }
 
 /**
- * Every Workspace as the Sidebar lists it: Scratch, then the rows as drawn.
+ * Every Workspace as the Sidebar lists it: the Orchestrator row's, when
+ * there is one, then Scratch, then the rows as drawn.
  *
  * What the model is told when it has to repair the selection after a
  * Workspace's removal (`DrawnOrder` in `coordinator.ts`), so that the row the
@@ -484,11 +486,16 @@ export function drawnWorkspaceOrder(
   snapshot: AppSnapshot,
   repositoryOf: RepositoryOf,
 ): readonly WorkspaceId[] {
-  const { scratch, rows } = sidebarWorkspaces({
+  const { orchestrator, scratch, rows } = sidebarWorkspaces({
     workspaces: drawnWorkspaces(snapshot, repositoryOf),
     scratchWorkspaceId: snapshot.scratchWorkspaceId,
+    orchestratorWorkspaceId: snapshot.orchestratorWorkspaceId,
   });
-  return [scratch, ...rows].map((workspace) => workspace.id);
+  return [
+    ...(orchestrator === undefined ? [] : [orchestrator]),
+    scratch,
+    ...rows,
+  ].map((workspace) => workspace.id);
 }
 
 export function snapshotWire(
@@ -547,6 +554,9 @@ export function snapshotWire(
     ...(snapshot.orchestratorAgentId === undefined
       ? {}
       : { orchestratorAgentId: snapshot.orchestratorAgentId }),
+    ...(snapshot.orchestratorWorkspaceId === undefined
+      ? {}
+      : { orchestratorWorkspaceId: snapshot.orchestratorWorkspaceId }),
     sidebar: {
       width: snapshot.sidebar.width,
       collapsed: snapshot.sidebar.collapsed,
@@ -1082,6 +1092,8 @@ export function intentFromWire(wire: AppIntentWire): UserIntent {
       // is. The two words meet here, once, and `split` is absent for every
       // plain click and every plain Return.
       const presentation = presentationFrom(wire.split);
+      // Anything but the one word is passing through, as absent is.
+      const reason = wire.reason === "explicit" ? { reason: wire.reason } : {};
       switch (context.kind) {
         case "workspace":
           return {
@@ -1093,6 +1105,7 @@ export function intentFromWire(wire: AppIntentWire): UserIntent {
               ),
             },
             presentation,
+            ...reason,
           };
         case "agent":
           return {
@@ -1102,12 +1115,14 @@ export function intentFromWire(wire: AppIntentWire): UserIntent {
               agentId: tryParse(() => parseAgentId(context.agentId)),
             },
             presentation,
+            ...reason,
           };
         case "orchestrator":
           return {
             type: "select_context",
             context: { kind: "orchestrator" },
             presentation: "full",
+            ...reason,
           };
       }
       break;

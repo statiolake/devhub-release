@@ -8,7 +8,7 @@
  * already seen.
  */
 
-import type { IntentFocus } from "./intents.js";
+import type { IntentFocus, NavigationReason, TogglePlace } from "./intents.js";
 import {
   Agent,
   AgentProfile,
@@ -62,7 +62,7 @@ import {
   nextTerminalZoomOffset,
   type TerminalZoomDirection,
 } from "./terminalZoom.js";
-import { SCRATCH_NAME } from "../ipc/windowTitles.js";
+import { ORCHESTRATOR_NAME, SCRATCH_NAME } from "../ipc/windowTitles.js";
 import type { PromptCache } from "./conversation.js";
 import type {
   TerminalActivity,
@@ -197,6 +197,8 @@ export interface AgentSnapshot {
   readonly activity: string | undefined;
   /** Its prompt cache, for a GUI Claude Agent that has reported one. */
   readonly promptCache: PromptCache | undefined;
+  /** The turn running is upkeep, not work (`isMaintenanceTurn`). */
+  readonly maintenance?: boolean;
   readonly injection: AgentInjection;
   /** The actions ticked as automatic for it. */
   readonly automaticActions: readonly string[];
@@ -275,6 +277,13 @@ export interface AppSnapshot {
   readonly scratchWorkspaceId: WorkspaceId;
   /** The agent the Orchestrator row shows, while one is assigned. */
   readonly orchestratorAgentId: AgentId | undefined;
+  /**
+   * The Workspace that is the Orchestrator row's, as Scratch's is Scratch's:
+   * the orchestrator agent's, else the open one at `[orchestrator] root`
+   * (`AppModel.orchestratorWorkspaceId`). Never Scratch. Its row is the
+   * Orchestrator row, and its other Agents are drawn under it.
+   */
+  readonly orchestratorWorkspaceId: WorkspaceId | undefined;
   /** What the content area holds for that selection. */
   readonly layout: SurfaceLayout;
   readonly workspaces: readonly WorkspaceSnapshot[];
@@ -456,28 +465,39 @@ export class AppModel {
    */
   private readonly lastAgentByWorkspace = new Map<WorkspaceId, AgentId>();
   /**
-   * Where `toggle_scratch` (`Cmd+Q Shift+J`) jumped out of, whole.
+   * Where each toggle — `toggle_scratch` (`Cmd+Q Shift+J`) and
+   * `toggle_orchestrator` (`Cmd+Q Shift+O`) — jumped out of, whole, by the
+   * place it jumped to.
    *
    * The selection, not the context: an Agent left side by side with its editor
    * has to come back side by side, and the presentation is the half of that
    * fact the context does not carry.
    *
-   * Written by `toggleScratch` and by nothing else. "Where you were" means
+   * Written by `togglePlace` and by nothing else. "Where you were" means
    * where you were *when you jumped* — a memory kept in step with every
    * selection change would come back to whatever was clicked on the way to
-   * Scratch, which is not somewhere anybody left.
+   * Scratch, which is not somewhere anybody left. One per place, so jumping
+   * from Scratch to the Orchestrator and back again does not forget where the
+   * jump to Scratch started.
    *
    * In memory only, and deliberately: it is one gesture's undo, not a fact
    * about the workspace, so after a restart there is nothing to come back to
    * and the chord is a no-op until the next jump out.
    */
-  private scratchReturn: NavigationSelection | undefined;
+  private readonly placeReturns = new Map<TogglePlace, NavigationSelection>();
   /**
    * The agent the Orchestrator row shows, when one is assigned. Main owns
    * the assignment (`main/orchestrator/`, kept in `escalations.json`) and
    * tells the model; an id whose agent has gone reads as none.
    */
   private orchestratorAgentValue: AgentId | undefined;
+  /**
+   * The orchestrator's folder as main resolved it (`[orchestrator] root`, or
+   * the `--root` of an orchestrator being started), canonical, on this Mac:
+   * the open Workspace there is the Orchestrator row's while no orchestrator
+   * agent says otherwise. Main tells the model; it is never persisted.
+   */
+  private orchestratorRootValue: string | undefined;
   /**
    * Each Agent's own terminal, while its session is up. See
    * `model/agentTerminal.ts`.
@@ -514,8 +534,10 @@ export class AppModel {
    * Not every selection: a place enters it when the person interacts with it
    * while it is shown (`noteInteraction`, which main raises for a key, a
    * click or a scroll inside the page's views), or when they arrived on
-   * purpose — a new Agent (`addAgent`), and main's explicit opens. Passing
-   * over a place with `Cmd+Q N/P` or a Sidebar row records nothing. Going
+   * purpose — a new Agent (`addAgent`), and a selection made with
+   * `reason: "explicit"` (a click on a Sidebar row, `Cmd+Q F`, the command
+   * line's `focus`; `NavigationReason`). Passing over a place with
+   * `Cmd+Q N/P`, a digit or the Sidebar's keyboard records nothing. Going
    * Back moves the cursor before it selects. See `model/navigationHistory.ts`.
    */
   private readonly history: NavigationHistory<NavigationSelection>;
@@ -540,6 +562,44 @@ export class AppModel {
   get orchestratorAgentId(): AgentId | undefined {
     const id = this.orchestratorAgentValue;
     return id !== undefined && this.agent(id) !== undefined ? id : undefined;
+  }
+
+  /**
+   * The Workspace that is the Orchestrator row's: the orchestrator agent's
+   * while one is assigned, else the open local Workspace whose folder is the
+   * orchestrator's root. Never Scratch.
+   *
+   * Read, not stored, so a Workspace persisted as an ordinary row by an
+   * older DevHub — or opened at the root by hand — is the Orchestrator's as
+   * soon as it is there, and the Workspace at a root the person moved away
+   * from is an ordinary row again once its orchestrator has stopped.
+   */
+  get orchestratorWorkspaceId(): WorkspaceId | undefined {
+    const agent = this.orchestratorAgentId;
+    const own =
+      agent === undefined ? undefined : this.agent(agent)?.workspaceId;
+    const root = this.orchestratorRootValue;
+    const id =
+      own ??
+      (root === undefined
+        ? undefined
+        : this.workspaceList.find(
+            (workspace) =>
+              workspace.location.kind === "local" && workspace.root === root,
+          )?.id);
+    return id === this.scratchId ? undefined : id;
+  }
+
+  /** The orchestrator's folder as main last said it (`setOrchestratorRoot`). */
+  get orchestratorRoot(): string | undefined {
+    return this.orchestratorRootValue;
+  }
+
+  /** Main's answer to where the orchestrator's folder is (undefined: none). */
+  setOrchestratorRoot(root: string | undefined): void {
+    if (root === this.orchestratorRootValue) return;
+    this.orchestratorRootValue = root;
+    this.bumpRevision();
   }
 
   /** Assign (or, with undefined, release) the Orchestrator row's agent. */
@@ -585,6 +645,7 @@ export class AppModel {
       selection: this.selectionValue,
       scratchWorkspaceId: this.scratchId,
       orchestratorAgentId: this.orchestratorAgentId,
+      orchestratorWorkspaceId: this.orchestratorWorkspaceId,
       layout: this.resolveLayout(this.selectionValue),
       workspaces: this.workspaceSnapshots(),
       sidebar: {
@@ -1337,6 +1398,13 @@ export class AppModel {
       ) {
         this.bumpRevision();
       }
+      if (
+        this.requireAgent(observation.agentId).setMaintenance(
+          observation.maintenance === true,
+        )
+      ) {
+        this.bumpRevision();
+      }
       this.setAgentInjection(observation.agentId, observation.injection);
       this.setAgentRuntimeHealth(
         observation.agentId,
@@ -1398,10 +1466,15 @@ export class AppModel {
    * invariant a fact about the stored value rather than a rule every reader has
    * to remember — there is no selection carrying a `beside` nothing would
    * honour.
+   *
+   * `reason` is for Back and Forward: `"explicit"` records the selection in
+   * the history now; absent leaves that to an interaction there
+   * (`NavigationReason`).
    */
   selectContext(
     context: NavigationContext,
     presentation: SurfacePresentation = "full",
+    reason?: NavigationReason,
   ): void {
     // The orchestrator agent is shown on its own row: selecting it is
     // selecting that row, however it was asked for.
@@ -1440,39 +1513,59 @@ export class AppModel {
     // `terminalActivity.ts`).
     const readAgent = this.readVisibleAgent();
     const readTerminals = this.readVisibleTerminals();
-    if (moved || readAgent || readTerminals || leftTerminal) {
+    // Going there on purpose is being there: it enters Back and Forward's
+    // history now, by the rule an interaction would record it by — so the
+    // row of the place already recorded adds nothing.
+    const recorded = reason === "explicit" && this.recordSelection();
+    if (moved || readAgent || readTerminals || leftTerminal || recorded) {
       this.bumpRevision();
     }
   }
 
   /**
-   * Scratch, and back again.
-   *
-   * Off Scratch it writes down the whole selection and goes there; on Scratch
-   * it goes back to what it wrote down. The way back is used once and then
-   * forgotten, so a second jump out is what decides where the next jump back
-   * lands.
-   *
-   * A remembered workspace or Agent that has been closed in the meantime is
-   * not replaced by a guess: the way out has gone, the selection stays on
-   * Scratch, and the chord is a no-op — which is what it is with nothing
-   * remembered at all, and what it is after a restart.
+   * Scratch, and back again. `togglePlace("scratch")`.
    */
   toggleScratch(): void {
-    const context = this.selectionValue.context;
-    if (
-      context.kind !== "workspace" ||
-      context.workspaceId !== this.scratchId
-    ) {
-      this.scratchReturn = this.selectionValue;
-      this.selectContext({ kind: "workspace", workspaceId: this.scratchId });
+    this.togglePlace("scratch");
+  }
+
+  /**
+   * A place, and back again: Scratch (`Cmd+Q Shift+J`) or the Orchestrator
+   * screen (`Cmd+Q Shift+O`).
+   *
+   * Off the place it writes down the whole selection and goes there; on the
+   * place it goes back to what it wrote down. The way back is used once and
+   * then forgotten, so a second jump out is what decides where the next jump
+   * back lands.
+   *
+   * A remembered workspace or Agent that has been closed in the meantime is
+   * not replaced by a guess: the way out has gone, the selection stays where
+   * it is, and the chord is a no-op — which is what it is with nothing
+   * remembered at all, and what it is after a restart.
+   *
+   * The Orchestrator is there whether or not an orchestrator is assigned
+   * (without one, its screen offers Start), and going to it is going
+   * somewhere on purpose, the way its Sidebar row is: both directions enter
+   * Back and Forward's history at once. The jump to Scratch passes through,
+   * as it always has.
+   */
+  togglePlace(place: TogglePlace): void {
+    const target: NavigationContext =
+      place === "scratch"
+        ? { kind: "workspace", workspaceId: this.scratchId }
+        : { kind: "orchestrator" };
+    const reason: NavigationReason | undefined =
+      place === "orchestrator" ? "explicit" : undefined;
+    if (!sameContext(this.selectionValue.context, target)) {
+      this.placeReturns.set(place, this.selectionValue);
+      this.selectContext(target, "full", reason);
       return;
     }
-    const back = this.scratchReturn;
+    const back = this.placeReturns.get(place);
     if (back === undefined) return;
-    this.scratchReturn = undefined;
+    this.placeReturns.delete(place);
     if (!this.contextExists(back.context)) return;
-    this.selectContext(back.context, back.presentation);
+    this.selectContext(back.context, back.presentation, reason);
   }
 
   /**
@@ -1985,7 +2078,14 @@ export class AppModel {
     if (successor === undefined) {
       throw new Error("a removal left no row to select");
     }
-    this.selectionValue = { context: successor, presentation: "full" };
+    // The Orchestrator row's Workspace, and its agent, are drawn as that
+    // row: a close under it that lands on either lands on the row.
+    this.selectionValue = {
+      context: this.isOrchestratorRow(successor)
+        ? { kind: "orchestrator" }
+        : successor,
+      presentation: "full",
+    };
   }
 
   closeWorkspace(
@@ -2007,6 +2107,10 @@ export class AppModel {
     // one.
     if (id === this.scratchId) {
       fail(DomainErrorCode.ScratchCannotClose);
+    }
+    // The Orchestrator row's Workspace is that row, and the row has no close.
+    if (id === this.orchestratorWorkspaceId) {
+      fail(DomainErrorCode.OrchestratorCannotClose);
     }
     if (this.workspaceList[index].agents.length > 0) {
       fail(DomainErrorCode.WorkspaceHasLiveAgents);
@@ -2157,6 +2261,14 @@ export class AppModel {
     return workspace;
   }
 
+  /** Whether this row is drawn as the Orchestrator row (`repairSelection`). */
+  private isOrchestratorRow(context: NavigationContext): boolean {
+    if (context.kind === "orchestrator") return true;
+    if (context.kind === "agent")
+      return context.agentId === this.orchestratorAgentId;
+    return context.workspaceId === this.orchestratorWorkspaceId;
+  }
+
   /** Whether this context still names something. `selectContext`'s gate, asked. */
   private contextExists(context: NavigationContext): boolean {
     if (context.kind === "orchestrator") return true;
@@ -2253,6 +2365,7 @@ export class AppModel {
         unread: agent.unread,
         activity: agent.activity,
         promptCache: agent.promptCache,
+        ...(agent.maintenance ? { maintenance: true } : {}),
         injection: agent.injection,
         automaticActions: agent.automaticActions,
         failure: agent.failure,
@@ -2272,13 +2385,20 @@ export class AppModel {
    * It is called that only while it is today's folder — the same Workspace
    * after midnight is labelled by its folder like any other row. It takes no
    * part in the collisions either way, since nothing else is called Scratch.
+   * The Orchestrator row's Workspace is called Orchestrator by the same rule
+   * (`orchestratorWorkspaceId`), while it is that.
    */
-  private labelFor(workspace: Workspace): string {
+  private labelFor(
+    workspace: Workspace,
+    orchestrator: WorkspaceId | undefined = this.orchestratorWorkspaceId,
+  ): string {
     if (workspace.id === this.scratchId) return SCRATCH_NAME;
+    if (workspace.id === orchestrator) return ORCHESTRATOR_NAME;
     const basename = rootBasename(workspace.root);
     const collisions = this.workspaceList.filter(
       (candidate) =>
         candidate.id !== this.scratchId &&
+        candidate.id !== orchestrator &&
         rootBasename(candidate.root) === basename,
     );
     if (collisions.length === 1) {

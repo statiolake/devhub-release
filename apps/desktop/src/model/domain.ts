@@ -35,6 +35,7 @@ export enum DomainErrorCode {
   WorkspaceUnavailable = "WORKSPACE_UNAVAILABLE",
   WorkspaceNotClean = "WORKSPACE_NOT_CLEAN",
   ScratchCannotClose = "SCRATCH_CANNOT_CLOSE",
+  OrchestratorCannotClose = "ORCHESTRATOR_CANNOT_CLOSE",
   InvalidProfile = "INVALID_PROFILE",
   AgentWorkspaceMismatch = "AGENT_WORKSPACE_MISMATCH",
   WorkspaceNotUnavailable = "WORKSPACE_NOT_UNAVAILABLE",
@@ -985,6 +986,29 @@ export function agentIsIdle(status: AgentStatus): boolean {
 export function agentAtPrompt(status: AgentStatus): boolean {
   return status === "idle" || status === "background";
 }
+
+/**
+ * Whether the Agent is still at work: `working`, or `background` — its turn
+ * is over, but a command, a subagent or a teammate it set going still runs,
+ * and it usually takes its turn again by itself when that ends.
+ *
+ * **One rule for "is it done yet".** The other half is `agentTurnDone`. What
+ * the person is told ("Finished", `agentNotifications.ts`), what the
+ * orchestrator hears (`agent.turn_ended`, and its drop as stale at delivery)
+ * and whether an escalation has stalled (`escalation.stalled`) all go by
+ * these two, so none of them says "done" while background work runs.
+ */
+export function agentAtWork(status: string): boolean {
+  return status === "working" || status === "background";
+}
+
+/**
+ * Whether the Agent is truly done: `idle`, with nothing it started still
+ * running (not `background`). See `agentAtWork`.
+ */
+export function agentTurnDone(status: string): boolean {
+  return status === "idle";
+}
 /**
  * Why an operation on one Agent was refused.
  *
@@ -1269,6 +1293,11 @@ export interface AgentObservation {
    * absent for an Agent with nothing to say about one.
    */
   readonly promptCache?: PromptCache | undefined;
+  /**
+   * The turn running is upkeep of the conversation, not work on its task
+   * (`isMaintenanceTurn`: a `/compact`); absent when it is not.
+   */
+  readonly maintenance?: boolean;
   /** What DevHub is holding for this Agent, and why it has not gone yet. */
   readonly injection: AgentInjection;
   /**
@@ -1427,6 +1456,7 @@ export class Agent {
    */
   private activityValue: string | undefined;
   private promptCacheValue: PromptCache | undefined;
+  private maintenanceValue = false;
   private injectionValue: AgentInjection = NO_INJECTION;
   /**
    * The ids of the actions a person ticked as automatic for this Agent: sent
@@ -1549,6 +1579,7 @@ export class Agent {
     );
     copy.activityValue = this.activityValue;
     copy.promptCacheValue = this.promptCacheValue;
+    copy.maintenanceValue = this.maintenanceValue;
     copy.injectionValue = this.injectionValue;
     copy.automaticActionsValue = this.automaticActionsValue;
     copy.metaValue = this.metaValue;
@@ -1601,6 +1632,17 @@ export class Agent {
   setPromptCache(cache: PromptCache | undefined): boolean {
     if (this.promptCacheValue === cache) return false;
     this.promptCacheValue = cache;
+    return true;
+  }
+
+  /** Whether the turn running is upkeep, not work (`isMaintenanceTurn`). */
+  get maintenance(): boolean {
+    return this.maintenanceValue;
+  }
+
+  setMaintenance(maintenance: boolean): boolean {
+    if (this.maintenanceValue === maintenance) return false;
+    this.maintenanceValue = maintenance;
     return true;
   }
 

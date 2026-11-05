@@ -111,17 +111,17 @@ file main loaded.** (An Agent terminal's page is loaded once per terminal;
 the fragment, `pane.html#<id>`, names which terminal — an instance, not a
 role.)
 
-| Page                  | Entry           | What it draws                                                                                                   | What it may ask for                                                                                                                                                                                                                                                                            |
-| --------------------- | --------------- | --------------------------------------------------------------------------------------------------------------- | ---------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
-| the window's own page | `index.html`    | the title bar, the drag strip, the three states in which there is no child view to show, the seam of a split    | the projection, the appearance, the window's name, the workbench area, `openModal`, `closeWorkspace`, `chooseWorkspaceFolder`, `openSettings`, `previewLayout`                                                                                                                                 |
-| the Sidebar           | `sidebar.html`  | the leading column: workspaces and their agents, the rail, the row menu, the drag-reorder, the resize handle    | the projection, the appearance, the agent profiles, the repository status, its own rectangle, `menuCommand`, `openModal`, `closeWorkspace`, `openExternalUrl`, `previewLayout`, `focusSurface`, `showContextMenu`, `showTooltip`, `hideTooltip`, `releaseTooltip`                              |
-| the Agents            | `agents.html`   | every running Agent's pane, all mounted, the selected one not hidden: a terminal, or a GUI Agent's conversation | the projection, the appearance, the repository status, the agent actions, the terminal transport, the conversation transport (`conversation`), `openModal`, `openExternalUrl`, `writeClipboard`                                                                                                |
-| an Agent's terminal   | `pane.html`     | an Agent's own terminal, on the right: a terminal surface and nothing else, no header                           | the projection, the appearance, the terminal transport, `openExternalUrl`, `writeClipboard`                                                                                                                                                                                                    |
-| the notices           | `toasts.html`   | what the application has to say, over whatever is on screen, and the notice center                              | `nativeError`, `appCondition`, `actionStarted`, `menuCommand`, `noticeSettings`, `reportListening`, `reportNoticeRetired`, `reportToastsSize`, `retryApp`, `openSettings`, `focusSurface`                                                                                                      |
-| the tooltip           | `tooltip.html`  | one box with a row's facts in it, over whatever is on screen; its GitHub pages are links                         | `tooltipText` in; `tooltipSize`, `tooltipPointer`, `openExternalUrl` (GitHub pages only) and `writeClipboard` (a row's paths) out. **Nothing else** — in particular not the anchor or the side, which are the owner's.                                                                                                             |
-| the questions         | `picker.html`   | every sheet DevHub stops on, over every workbench                                                               | `modalsChanged` **(only here)**, the projection, the appearance (for the monospace family alone), the agent profiles and actions, a folder's earlier Agent sessions and their previews, every way of opening a Workspace, the two ends of a reviewed message, the worktree close, `closeModal` |
-| Settings              | `settings.html` | its own window                                                                                                  | `SETTINGS_CHANNELS` in full, plus the failure contract every page has                                                                                                                                                                                                                          |
-| Task Manager          | `task-manager.html` | its own window: what each Workspace, workbench and Agent costs ([task-manager.md](task-manager.md)) | `TASK_MANAGER_CHANNELS` in full, plus the failure contract every page has |
+| Page                  | Entry               | What it draws                                                                                                   | What it may ask for                                                                                                                                                                                                                                                                            |
+| --------------------- | ------------------- | --------------------------------------------------------------------------------------------------------------- | ---------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
+| the window's own page | `index.html`        | the title bar, the drag strip, the three states in which there is no child view to show, the seam of a split    | the projection, the appearance, the window's name, the workbench area, `openModal`, `closeWorkspace`, `chooseWorkspaceFolder`, `openSettings`, `previewLayout`                                                                                                                                 |
+| the Sidebar           | `sidebar.html`      | the leading column: workspaces and their agents, the rail, the row menu, the drag-reorder, the resize handle    | the projection, the appearance, the agent profiles, the repository status, its own rectangle, `menuCommand`, `openModal`, `closeWorkspace`, `openExternalUrl`, `previewLayout`, `focusSurface`, `showContextMenu`, `showTooltip`, `hideTooltip`, `releaseTooltip`                              |
+| the Agents            | `agents.html`       | every running Agent's pane, all mounted, the selected one not hidden: a terminal, or a GUI Agent's conversation | the projection, the appearance, the repository status, the agent actions, the terminal transport, the conversation transport (`conversation`), `openModal`, `openExternalUrl`, `writeClipboard`                                                                                                |
+| an Agent's terminal   | `pane.html`         | an Agent's own terminal, on the right: a terminal surface and nothing else, no header                           | the projection, the appearance, the terminal transport, `openExternalUrl`, `writeClipboard`                                                                                                                                                                                                    |
+| the notices           | `toasts.html`       | what the application has to say, over whatever is on screen, and the notice center                              | `nativeError`, `appCondition`, `actionStarted`, `menuCommand`, `noticeSettings`, `reportListening`, `reportNoticeRetired`, `reportToastsSize`, `retryApp`, `openSettings`, `focusSurface`                                                                                                      |
+| the tooltip           | `tooltip.html`      | one box with a row's facts in it, over whatever is on screen; its GitHub pages are links                        | `tooltipText` in; `tooltipSize`, `tooltipPointer`, `openExternalUrl` (GitHub pages only) and `writeClipboard` (a row's paths) out. **Nothing else** — in particular not the anchor or the side, which are the owner's.                                                                         |
+| the questions         | `picker.html`       | every sheet DevHub stops on, over every workbench                                                               | `modalsChanged` **(only here)**, the projection, the appearance (for the monospace family alone), the agent profiles and actions, a folder's earlier Agent sessions and their previews, every way of opening a Workspace, the two ends of a reviewed message, the worktree close, `closeModal` |
+| Settings              | `settings.html`     | its own window                                                                                                  | `SETTINGS_CHANNELS` in full, plus the failure contract every page has                                                                                                                                                                                                                          |
+| Task Manager          | `task-manager.html` | its own window: what each Workspace, workbench and Agent costs ([task-manager.md](task-manager.md))             | `TASK_MANAGER_CHANNELS` in full, plus the failure contract every page has                                                                                                                                                                                                                      |
 
 Every one of them also has `raiseFailure` and `onTheme`, which is what "a
 DevHub page" means.
@@ -180,6 +180,23 @@ from the shared per-projection hooks in `shell/model/pageModel.ts` so that "the
 snapshot" means the same subscription and the same revision ordering
 everywhere it appears.
 
+**The Orchestrator row is the Agents page too.** Selecting it lays the
+Agents view over the whole content area, as a full Agent does, and the page
+draws the board in the left part of its own rectangle beside the orchestrator
+agent's pane from the same pool — so it adds no view, no z-order and no
+keyboard rule. See [`orchestrator.md`](orchestrator.md).
+
+**The Orchestrator row is also a Workspace's row**, in the Sidebar, the way
+Scratch's row is Scratch's Workspace's: the orchestrator's folder is not
+drawn as an ordinary row (`sidebarWorkspaces` hands it out as `orchestrator`,
+apart from `scratch` and `rows`), and its Agents other than the orchestrator
+are the row's children, drawn by the same `AgentTree` every Workspace's
+Agents are. A child selected is an ordinary Agent selection — its pane, full
+or beside the root's workbench. The root's workbench itself is that Workspace
+selected, and the content area is its workbench as for Scratch; the
+Orchestrator row stays highlighted, and its right-click **Show Editor** is
+the way there from the Sidebar (the Files tab's エディタで開く is the other).
+
 ## A close asks once, then acts
 
 Closing a Workspace asks every question it has before it does anything, and
@@ -207,9 +224,12 @@ never leaves that Workspace: it lands on the Agent under it, on the Agent
 above it when it was the Workspace's last, and on the Workspace's own row
 when it was the only one — the row stays, and it is the one row above. The
 last row on screen is only another last Agent, and Scratch's Agents are the
-same. A Workspace is held by the Sidebar, so closing one lands on the next
-row as drawn — Scratch first, each Workspace followed by its Agents, the same
-list `Cmd+Q N` and `]` walk — which is the next Workspace's row, because its
+same. So are the Orchestrator row's: that row is its Workspace's row (the
+orchestrator's folder, `docs/orchestrator.md`), so closing its last helper
+lands on the row itself — the board, not the orchestrator agent drawn as a
+pane. A Workspace is held by the Sidebar, so closing one lands on the next
+row as drawn — the Orchestrator row's Workspace, Scratch, each Workspace
+followed by its Agents, the same list `Cmd+Q N` and `]` walk — which is the next Workspace's row, because its
 own Agents are removed first by the Agent rule; when it was drawn last, the
 row above it. The rule is one method, `AppModel.repairSelection`, handed the
 rows of what held the removed row and run by every removal: an Agent stopped
@@ -550,14 +570,14 @@ pane has it), a server an earlier DevHub left running is told on bring-up, and
 every running server is told again with `set-environment -g` when the theme
 changes. Panes already running keep the environment they started with.
 
-| Variable | Value |
-| --- | --- |
-| `DEVHUB_THEME` | the theme's name, as `theme_dark` / `theme_light` say it (`Nord`, `Dark 2026`) |
-| `DEVHUB_THEME_KIND` | `dark`, `light` or `hc` (either high-contrast theme) |
-| `DEVHUB_THEME_BACKGROUND` | `dark` or `light`: what a program that knows only two should take |
-| `DEVHUB_THEME_COLORS` | `bg=#rrggbb fg=… cursor=… cursor_text=… selection=… [selection_fg=…] color0=… … color15=…` |
-| `DEVHUB_FZF_COLORS` | a ready `fzf --color=` value: `fg:…,bg:…,hl:…,fg+:…,bg+:…,…` |
-| `DEVHUB_THEME_FILE` | the file below (on this Mac only; a host's panes get the rest) |
+| Variable                  | Value                                                                                      |
+| ------------------------- | ------------------------------------------------------------------------------------------ |
+| `DEVHUB_THEME`            | the theme's name, as `theme_dark` / `theme_light` say it (`Nord`, `Dark 2026`)             |
+| `DEVHUB_THEME_KIND`       | `dark`, `light` or `hc` (either high-contrast theme)                                       |
+| `DEVHUB_THEME_BACKGROUND` | `dark` or `light`: what a program that knows only two should take                          |
+| `DEVHUB_THEME_COLORS`     | `bg=#rrggbb fg=… cursor=… cursor_text=… selection=… [selection_fg=…] color0=… … color15=…` |
+| `DEVHUB_FZF_COLORS`       | a ready `fzf --color=` value: `fg:…,bg:…,hl:…,fg+:…,bg+:…,…`                               |
+| `DEVHUB_THEME_FILE`       | the file below (on this Mac only; a host's panes get the rest)                             |
 
 **The file**, for programs already running: `$XDG_STATE_HOME/devhub/theme.json`
 (`~/.local/state/devhub/theme.json` when `XDG_STATE_HOME` is unset;
@@ -571,15 +591,29 @@ object, `version: 1`:
 ```json
 {
   "version": 1,
-  "name": "Nord", "label": "Nord",
-  "kind": "dark", "type": "dark", "background": "dark",
+  "name": "Nord",
+  "label": "Nord",
+  "kind": "dark",
+  "type": "dark",
+  "background": "dark",
   "temporary": false,
-  "colors": { "background": "#2e3440", "foreground": "#d8dee9",
-              "cursor": "…", "cursorText": "…",
-              "selectionBackground": "…", "selectionForeground": "…",
-              "ansi": ["#3b4252", "… sixteen …"] },
-  "editor": { "editor.background": "#2e3440", "editorLineNumber.foreground": "…" },
-  "tokens": { "comment": { "fg": "#616e88", "italic": true }, "keyword": { "fg": "#81a1c1" } },
+  "colors": {
+    "background": "#2e3440",
+    "foreground": "#d8dee9",
+    "cursor": "…",
+    "cursorText": "…",
+    "selectionBackground": "…",
+    "selectionForeground": "…",
+    "ansi": ["#3b4252", "… sixteen …"]
+  },
+  "editor": {
+    "editor.background": "#2e3440",
+    "editorLineNumber.foreground": "…"
+  },
+  "tokens": {
+    "comment": { "fg": "#616e88", "italic": true },
+    "keyword": { "fg": "#81a1c1" }
+  },
   "fzf": "fg:#d8dee9,bg:#2e3440,…"
 }
 ```
@@ -651,7 +685,7 @@ keys belong to is a function of the selection.
 
 **A move made from the keyboard lands the keyboard in what it chose.** Every
 chord that goes somewhere — a digit, `N`/`P`, `n`/`p`, `]`/`[`, `}`/`{`, `e`,
-`z`, `o`, `Cmd+J`, `Shift+J` — goes through one door, `AppController.arrive`: the
+`z`, `o`, `Cmd+J`, `Shift+J`, `Shift+O` — goes through one door, `AppController.arrive`: the
 move is made, and the keyboard is placed on the new selection, out of the
 Sidebar too if that is where the chord was typed. A chord typed in the Sidebar
 is not the Sidebar's own Return, and the Sidebar keeping the keys after one
@@ -680,7 +714,8 @@ DevHub builds stopped reporting itself, `Cmd+Q F` stopped arriving anywhere.
 Where the keys go _inside_ a workbench is the workbench's own business, with
 one exception: **a toggle that lands on an editor lands in its editor group.**
 `Cmd+Q Cmd+J` going Agent → editor and `Cmd+Q Shift+J` arriving at an editor —
-Scratch on the way out, or the editor it came from on the way back — focus
+Scratch on the way out, or the editor it came from on the way back — and
+`Cmd+Q Shift+O` coming back from the Orchestrator screen to an editor focus
 that workbench's active editor group (`workbench.action.focusActiveEditorGroup`),
 not its integrated terminal, so the keyboard is in the text and not just on the
 view. Every other way of choosing the same workbench — a sidebar click, `Cmd+Q
@@ -992,6 +1027,39 @@ the setting, down to the re-fit and the tmux resize the changed geometry
 causes, and there is one zoom for the terminal surface rather than one per
 Agent because there is one appearance.
 
+## The window's title
+
+The window's name says what is being worked on, for anyone — or any time
+tracker — reading window titles: the element, the Workspace, then DevHub
+(`ipc/windowTitles.ts` is the rule, `main/shell/shellTitle.ts` collects its
+facts). The Workspace part carries the Issue its branch names, the one the
+Sidebar's row shows, right after the Workspace's name:
+
+| The Workspace is on                         | Title                                           |
+| ------------------------------------------- | ----------------------------------------------- |
+| a branch whose Issue is known               | `reconciler.ts — widget #123 — DevHub`          |
+| an Issue that lives in another repository   | `reconciler.ts — widget acme/plan#123 — DevHub` |
+| a pull request's branch that names no Issue | `reconciler.ts — widget PR #130 — DevHub`       |
+| neither                                     | `reconciler.ts — widget — DevHub`               |
+| (an Agent selected)                         | `Reading the reconciler — widget #123 — DevHub` |
+| (nothing open in the Editor)                | `widget #123 — DevHub`                          |
+
+- **`#N` is always an Issue, `PR #N` always a pull request.** GitHub numbers
+  both in one sequence and writes both `#N`, so the pull request carries the
+  `PR ` prefix to stay unambiguous. A branch with both shows the Issue.
+- **`owner/repo#N`** only when the Issue (or pull request) is not in the
+  Workspace's own repository (`origin`): an upstream's Issue in a fork, or one
+  whose URL names another repository — the case the row's tooltip says as
+  _Issue in `owner/name`_. Otherwise the number is bare.
+- **No Issue known, no number:** a branch that names none, an Issue still
+  being read (_Reading #N_) or unavailable, and a Workspace that is not a
+  GitHub repository are titled exactly as before.
+- It is read off the same projection as the row
+  (`WorkspaceRepositoryWire`), and the title is recomposed whenever that
+  projection is published, so switching branches renames the window as soon
+  as the row changes. The Orchestrator screen names an escalation's Workspace
+  the same way ([orchestrator.md](orchestrator.md)).
+
 ## Back and Forward
 
 The window keeps a browser's history of the places it has shown, and the title
@@ -1005,13 +1073,13 @@ pages to drift from it.
 **A place enters it once somebody does something there**, not when the
 selection passes over it — so Back skips what `Cmd+Q N`/`P` only flicked past:
 
-| What happened while the place was shown                                                                                                                             | Recorded?             |
-| ------------------------------------------------------------------------------------------------------------------------------------------------------------------- | --------------------- |
-| a key typed into it (not a chord's strokes, not a modifier alone, not `Cmd+[`/`Cmd+]`)                                                                              | yes, at the first one |
-| a press of the left, middle or right button, or a scroll, in it (a drag starts with a press)                                                                        | yes, at the first one |
-| arriving on purpose: a new Agent (`AppModel.addAgent`), an explicitly opened Workspace (`Cmd+Q F` …), Enter or a click on a discarded editor's placeholder | yes                   |
-| `Cmd+Q N`/`P`, `Cmd+Q 0`–`9`, the tab picker, a Sidebar row, `Cmd+Q Shift+J`, a selection repaired after a close                                                    | no                    |
-| Back and Forward themselves (the arrows, keys, side buttons, swipes)                                                                                                | no                    |
+| What happened while the place was shown                                                                                                                                                                                                                                                                                                                                             | Recorded?             |
+| ----------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- | --------------------- |
+| a key typed into it (not a chord's strokes, not a modifier alone, not `Cmd+[`/`Cmd+]`)                                                                                                                                                                                                                                                                                              | yes, at the first one |
+| a press of the left, middle or right button, or a scroll, in it (a drag starts with a press)                                                                                                                                                                                                                                                                                        | yes, at the first one |
+| arriving on purpose: a new Agent (`AppModel.addAgent`), an explicitly opened Workspace (`Cmd+Q F`'s picker …), a click on a Sidebar row (a Workspace, an Agent, Scratch, the Orchestrator), `Cmd+Q Shift+O` (to the Orchestrator and back), a click on a `devhub:` link's chip (`model/devhubLink.ts`), `devhub --tell focus`, Enter or a click on a discarded editor's placeholder | yes, at once          |
+| `Cmd+Q N`/`P`, `Cmd+Q 0`–`9`, the tab picker, the Sidebar walked from the keyboard (its Return included), `Cmd+Q Shift+J`, a selection repaired after a close, a command line that does not take focus                                                                                                                                                                              | no                    |
+| Back and Forward themselves (the arrows, keys, side buttons, swipes)                                                                                                                                                                                                                                                                                                                | no                    |
 
 "In it" means its views: a workbench (and what it hosts), the Agents' page (a
 GUI conversation or a TUI's xterm) and a terminal pane (`pane.html`, the
@@ -1028,6 +1096,17 @@ is the selection at that moment, deduplicated against the cursor's entry
 one `note_interaction`). From a place with no entry, Back goes to the cursor's
 own entry — the last place recorded — and Forward is what it was: passing on
 cuts nothing off; doing something there does.
+
+Arriving on purpose is said by the move itself, never inferred from the
+input: a selection or a folder open that carries `reason: "explicit"`
+(`NavigationReason` in `model/intents.ts`) is recorded by the model the moment
+it is made, by the same rule an interaction is — the place the cursor already
+names adds nothing, so clicking the row you are on is not a second entry. The
+Sidebar tells a click from Return by the click's `detail` (`useSelectRow`), the
+picker's open says it in `openFolder` (not for a folder opened _for_ an Agent:
+the Agent is the place), and `focus` from the command line says it in its port.
+There are no tabs or pane headers to click: a press in either half of a split
+is already an interaction there.
 
 The rest of the rules are `model/navigationHistory.ts`'s, and they are a
 browser's: going back and then doing something somewhere new cuts Forward
@@ -1213,15 +1292,15 @@ loopback API, say) gone with it. Freezing costs none of that.
 Each folder's workbench is in one phase at a time (`WorkbenchPhase` in
 `workbenchPlan.ts`):
 
-| Phase                                            | What it is                                                                 |
-| ------------------------------------------------ | -------------------------------------------------------------------------- |
-| _absent_                                         | not started in this run                                                    |
-| _starting_ (cause start, restart or wake)        | an open in flight, or a view whose page has not loaded                     |
-| _running_                                        | its view loaded; _settled_ once it has finished starting                   |
-| _frozen_                                         | every process of it stopped (SIGSTOP)                                      |
-| _discarding_                                     | thawed, being unloaded                                                     |
-| _discarded_                                      | closed; its placeholder shows the frame it left                            |
-| _restart-waiting_, _gave-up_, _parked_           | failed: backing off, given up on, unavailable until Retry or Locate…       |
+| Phase                                     | What it is                                                           |
+| ----------------------------------------- | -------------------------------------------------------------------- |
+| _absent_                                  | not started in this run                                              |
+| _starting_ (cause start, restart or wake) | an open in flight, or a view whose page has not loaded               |
+| _running_                                 | its view loaded; _settled_ once it has finished starting             |
+| _frozen_                                  | every process of it stopped (SIGSTOP)                                |
+| _discarding_                              | thawed, being unloaded                                               |
+| _discarded_                               | closed; its placeholder shows the frame it left                      |
+| _restart-waiting_, _gave-up_, _parked_    | failed: backing off, given up on, unavailable until Retry or Locate… |
 
 ```text
 absent     ─ shown / asked / requested ─────────────────────▶ starting

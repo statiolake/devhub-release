@@ -1,0 +1,1121 @@
+/*
+ * The Orchestrator screen: the board on the left, the orchestrator agent's
+ * pane on the right (`OrchestratorScreen.tsx`).
+ *
+ * Dense and calm, in the Sidebar's and the Task Manager's vocabulary: one
+ * row rhythm, the chrome's ground, hairlines, tabular figures, and colour
+ * only where it means something — the lane's own mark, and the accent on
+ * what waits for the person. Every colour is a token (`tokens.css`).
+ */
+
+/* The left pane has one width, the layout's, whatever it shows: the board,
+   or an escalation opened on it. Nothing it holds can widen it — a long code
+   block or a diagram scrolls or scales inside (`overflow: hidden` here and
+   on the stage), and opening one moves only the layers in the stage. */
+.orchestrator-board {
+  --board-pad: var(--space-3);
+  /* A push or a pop: `NAV_MS` in `OrchestratorScreen.tsx`. */
+  --nav-duration: 220ms;
+  display: flex;
+  overflow: hidden;
+  width: clamp(380px, 46%, 720px);
+  min-width: 0;
+  height: 100%;
+  flex: none;
+  flex-direction: column;
+  box-sizing: border-box;
+  border-right: 1px solid var(--line);
+  background: var(--chrome);
+  color: var(--primary);
+  font-size: 12px;
+  font-variant-numeric: tabular-nums;
+  -webkit-font-smoothing: antialiased;
+}
+
+/* ------------------------------------------------------------- header */
+
+.orchestrator-board-header {
+  display: flex;
+  flex: none;
+  align-items: center;
+  justify-content: space-between;
+  gap: var(--space-3);
+  height: 38px;
+  box-sizing: border-box;
+  padding: 0 var(--board-pad);
+  border-bottom: 1px solid var(--line);
+}
+
+.orchestrator-board-title {
+  display: flex;
+  min-width: 0;
+  align-items: baseline;
+  gap: var(--space-2);
+}
+
+.orchestrator-board-title h1 {
+  margin: 0;
+  font-size: 13px;
+  font-weight: 600;
+}
+
+.orchestrator-board-counts {
+  overflow: hidden;
+  color: var(--tertiary);
+  font-size: 11px;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+.orchestrator-board-tools {
+  display: flex;
+  flex: none;
+  align-items: center;
+  gap: var(--space-2);
+}
+
+.orchestrator-pause,
+.orchestrator-history {
+  display: inline-flex;
+  height: 22px;
+  align-items: center;
+  gap: 6px;
+  padding: 0 8px;
+  border: 0;
+  border-radius: var(--radius-control);
+  background: transparent;
+  color: var(--secondary);
+  font: inherit;
+  font-size: 11px;
+}
+
+.orchestrator-pause:hover:not(:disabled),
+.orchestrator-history:hover {
+  background: var(--wash);
+  color: var(--primary);
+}
+
+.orchestrator-pause:disabled {
+  color: var(--disabled-ink);
+}
+
+/* How many events wait for the orchestrator (paused, or mid-turn). */
+.orchestrator-pending {
+  padding: 1px 6px;
+  border-radius: 999px;
+  background: var(--wash);
+  color: var(--secondary);
+  font-size: 11px;
+  font-variant-numeric: tabular-nums;
+  white-space: nowrap;
+}
+
+/* GitHub: one word and a dot; the card under it says the rest. */
+.orchestrator-github-wrap {
+  position: relative;
+  display: inline-flex;
+}
+
+.orchestrator-github {
+  display: inline-flex;
+  height: 18px;
+  align-items: center;
+  gap: 5px;
+  padding: 0 7px;
+  border: 0;
+  border-radius: 999px;
+  background: var(--wash);
+  color: var(--secondary);
+  font: inherit;
+  font-size: 11px;
+  white-space: nowrap;
+}
+
+.orchestrator-github:hover,
+.orchestrator-github[aria-expanded="true"] {
+  color: var(--primary);
+}
+
+.orchestrator-github-dot {
+  display: inline-block;
+  width: 7px;
+  height: 7px;
+  box-sizing: border-box;
+  flex: none;
+  border-radius: 50%;
+  background: var(--tertiary);
+}
+
+[data-health="active"] > .orchestrator-github-dot,
+.orchestrator-github-dot[data-health="active"] {
+  background: var(--status-idle);
+}
+
+[data-health="suspended"] > .orchestrator-github-dot,
+.orchestrator-github-dot[data-health="suspended"] {
+  background: var(--tertiary);
+}
+
+[data-health="idle"] > .orchestrator-github-dot,
+.orchestrator-github-dot[data-health="idle"] {
+  border: 1px solid var(--tertiary);
+  background: transparent;
+}
+
+[data-health="backing_off"] > .orchestrator-github-dot,
+.orchestrator-github-dot[data-health="backing_off"] {
+  background: var(--waiting);
+}
+
+.orchestrator-github[data-health="idle"] {
+  opacity: 0.7;
+}
+
+/* The card: the tooltip's box (`tooltip/tooltipPage.css`), drawn in this
+   page so the pointer can go into it and click a board. The 4px above it
+   is part of it, so the way from the pill to the card never leaves both. */
+.orchestrator-github-card {
+  position: absolute;
+  z-index: 20;
+  top: 100%;
+  right: 0;
+  box-sizing: border-box;
+  width: max-content;
+  max-width: 320px;
+  padding: 4px 7px;
+  border: 1px solid var(--line-strong);
+  border-radius: 5px;
+  margin-top: 4px;
+  background: var(--chrome-raised, var(--chrome));
+  color: var(--primary);
+  font-size: 11px;
+  line-height: 1.35;
+  overflow-wrap: anywhere;
+}
+
+.orchestrator-github-card::before {
+  position: absolute;
+  top: -5px;
+  right: 0;
+  left: 0;
+  height: 5px;
+  content: "";
+}
+
+.orchestrator-github-line {
+  display: flex;
+  align-items: baseline;
+  gap: 5px;
+}
+
+.orchestrator-github-boards {
+  padding: 0;
+  margin: 3px 0 0;
+  list-style: none;
+}
+
+.orchestrator-github-boards a {
+  color: var(--accent);
+  text-decoration: none;
+}
+
+.orchestrator-github-boards a:hover {
+  text-decoration: underline;
+}
+
+.orchestrator-github-title {
+  color: var(--secondary);
+}
+
+.orchestrator-github-facts {
+  display: grid;
+  margin: 3px 0 0;
+  color: var(--secondary);
+  gap: 0 8px;
+  grid-template-columns: auto auto;
+}
+
+.orchestrator-github-facts:empty {
+  display: none;
+}
+
+.orchestrator-github-facts dd {
+  margin: 0;
+  font-variant-numeric: tabular-nums;
+}
+
+.orchestrator-history[aria-pressed="true"] {
+  background: var(--wash-strong);
+  color: var(--primary);
+}
+
+/* A small switch, the Mac's: on is the accent, paused is the waiting ink. */
+.orchestrator-pause-track {
+  position: relative;
+  width: 22px;
+  height: 12px;
+  border-radius: var(--radius-pill);
+  background: var(--accent);
+  transition: background-color var(--motion-fast) var(--ease-standard);
+}
+
+.orchestrator-pause-knob {
+  position: absolute;
+  top: 1px;
+  left: 11px;
+  width: 10px;
+  height: 10px;
+  border-radius: 50%;
+  background: var(--accent-ink);
+  transition: left var(--motion-fast) var(--ease-standard);
+}
+
+.orchestrator-pause[aria-checked="false"] .orchestrator-pause-track {
+  background: var(--line-strong);
+}
+
+.orchestrator-pause[aria-checked="false"] .orchestrator-pause-knob {
+  left: 1px;
+  background: var(--surface);
+}
+
+.orchestrator-pause[aria-checked="false"] {
+  color: var(--waiting);
+}
+
+/* ------------------------------------------------------------- the stack */
+
+/*
+ * The board and an escalation are two pages of one stack, as in a Mac or
+ * iOS navigation: opening one pushes it in from the trailing edge while the
+ * board drifts back to the leading edge and fades; going back is the same,
+ * reversed. Each layer fills the stage, so neither one's size ever depends
+ * on the other, and only transform and opacity move.
+ */
+.orchestrator-stage {
+  position: relative;
+  overflow: hidden;
+  min-width: 0;
+  min-height: 0;
+  flex: 1 1 auto;
+}
+
+.orchestrator-layer {
+  position: absolute;
+  box-sizing: border-box;
+  inset: 0;
+}
+
+.orchestrator-stage[data-nav="push"] > [data-layer="under"] {
+  animation: orchestrator-board-out var(--nav-duration) var(--ease-standard)
+    backwards;
+  visibility: hidden;
+}
+
+.orchestrator-stage[data-nav="pop"] > [data-layer="under"] {
+  animation: orchestrator-board-in var(--nav-duration) var(--ease-standard)
+    backwards;
+}
+
+.orchestrator-stage[data-nav="push"] > [data-layer="over"] {
+  animation: orchestrator-reading-in var(--nav-duration) var(--ease-standard)
+    backwards;
+}
+
+.orchestrator-stage[data-nav="pop"] > [data-layer="over"] {
+  animation: orchestrator-reading-out var(--nav-duration) var(--ease-standard)
+    both;
+  pointer-events: none;
+}
+
+/* A push leaves nothing behind once it has landed (`backwards`): a resting
+   transform would make the reading view the containing block of whatever the
+   renderer pins to the window. A pop holds its end until it unmounts. */
+
+/* The page that comes in casts a soft edge over the one it covers. */
+.orchestrator-stage[data-nav] > [data-layer="over"] {
+  box-shadow:
+    -1px 0 0 var(--line-soft),
+    -10px 0 24px var(--shadow-soft);
+}
+
+@keyframes orchestrator-board-out {
+  from {
+    opacity: 1;
+    transform: translateX(0);
+    visibility: visible;
+  }
+
+  to {
+    opacity: 0;
+    transform: translateX(-24%);
+    visibility: hidden;
+  }
+}
+
+@keyframes orchestrator-board-in {
+  from {
+    opacity: 0;
+    transform: translateX(-24%);
+  }
+
+  to {
+    opacity: 1;
+    transform: translateX(0);
+  }
+}
+
+@keyframes orchestrator-reading-in {
+  from {
+    transform: translateX(100%);
+  }
+
+  to {
+    transform: translateX(0);
+  }
+}
+
+@keyframes orchestrator-reading-out {
+  from {
+    transform: translateX(0);
+  }
+
+  to {
+    transform: translateX(100%);
+  }
+}
+
+@keyframes orchestrator-fade-in {
+  from {
+    opacity: 0;
+  }
+
+  to {
+    opacity: 1;
+  }
+}
+
+/* Reduce Motion: nothing slides. Opening fades the escalation in, briefly;
+   going back is an instant swap (`OrchestratorScreen.tsx` skips the pop). */
+@media (prefers-reduced-motion: reduce) {
+  .orchestrator-stage[data-nav="push"] > [data-layer="under"],
+  .orchestrator-stage[data-nav="pop"] > [data-layer="under"],
+  .orchestrator-stage[data-nav="pop"] > [data-layer="over"] {
+    animation: none;
+  }
+
+  .orchestrator-stage[data-nav="push"] > [data-layer="over"] {
+    animation: orchestrator-fade-in var(--motion-fast) var(--ease-standard) both;
+  }
+}
+
+/* ------------------------------------------------------------- tabs */
+
+/* ボード | ファイル: the header's title, as two quiet segments. */
+.orchestrator-tabs {
+  display: flex;
+  flex: none;
+  align-items: center;
+  gap: 2px;
+}
+
+.orchestrator-tab {
+  position: relative;
+  display: inline-flex;
+  height: 22px;
+  align-items: center;
+  padding: 0 8px;
+  border: 0;
+  border-radius: var(--radius-control);
+  background: transparent;
+  color: var(--secondary);
+  font: inherit;
+  font-size: 12.5px;
+  font-weight: 500;
+}
+
+.orchestrator-tab:hover {
+  background: var(--wash);
+  color: var(--primary);
+}
+
+.orchestrator-tab[aria-selected="true"] {
+  background: var(--wash-strong);
+  color: var(--primary);
+  font-weight: 600;
+}
+
+.orchestrator-tab:focus-visible {
+  box-shadow: var(--focus-ring);
+  outline: none;
+}
+
+/* Something in the folder changed since the tab was last looked at. */
+.orchestrator-tab-dot {
+  position: absolute;
+  top: 3px;
+  right: 2px;
+  width: 5px;
+  height: 5px;
+  border-radius: 50%;
+  background: var(--accent);
+}
+
+/* ------------------------------------------------------------- files */
+
+.orchestrator-files {
+  padding: var(--space-2) 0 var(--space-4);
+  overflow-y: auto;
+}
+
+.orchestrator-files-root {
+  overflow: hidden;
+  padding: 0 var(--board-pad) var(--space-2);
+  color: var(--tertiary);
+  font-size: 11px;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+.orchestrator-tree {
+  margin: 0;
+  padding: 0;
+  list-style: none;
+}
+
+.orchestrator-files > .orchestrator-tree {
+  padding: 0 var(--space-2);
+}
+
+.orchestrator-file-row {
+  display: flex;
+  width: 100%;
+  height: 24px;
+  box-sizing: border-box;
+  align-items: center;
+  gap: 4px;
+  padding-right: var(--space-2);
+  border: 0;
+  border-radius: var(--radius-row);
+  background: transparent;
+  color: var(--primary);
+  font: inherit;
+  font-size: 12.5px;
+  text-align: left;
+}
+
+.orchestrator-file-row:hover {
+  background: var(--wash);
+}
+
+.orchestrator-file-row:focus-visible {
+  box-shadow: var(--focus-ring);
+  outline: none;
+}
+
+.orchestrator-file-chevron {
+  width: 12px;
+  flex: none;
+  color: var(--tertiary);
+  font-size: 10px;
+  text-align: center;
+}
+
+.orchestrator-file-name {
+  overflow: hidden;
+  min-width: 0;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+.orchestrator-file-row[data-kind="directory"] .orchestrator-file-name {
+  color: var(--secondary);
+}
+
+.orchestrator-file-folder {
+  overflow: hidden;
+  margin-top: 2px;
+  color: var(--tertiary);
+  font-size: 11px;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+.orchestrator-open-editor {
+  flex: none;
+}
+
+.orchestrator-file-image {
+  display: block;
+  max-width: 100%;
+  height: auto;
+  margin: 0 auto;
+}
+
+/* ------------------------------------------------------------- lanes */
+
+.orchestrator-lanes {
+  padding: var(--space-2) 0 var(--space-4);
+  overflow-y: auto;
+}
+
+.orchestrator-lane {
+  --lane-ink: var(--secondary);
+  padding: 0 var(--space-2);
+}
+
+.orchestrator-lane + .orchestrator-lane {
+  margin-top: var(--space-3);
+}
+
+.orchestrator-lane[data-tone="ask"] {
+  --lane-ink: var(--accent);
+}
+
+.orchestrator-lane[data-tone="progress"] {
+  --lane-ink: var(--status-working);
+}
+
+.orchestrator-lane[data-tone="waiting"] {
+  --lane-ink: var(--status-idle);
+}
+
+.orchestrator-lane[data-tone="closed"] {
+  --lane-ink: var(--tertiary);
+}
+
+.orchestrator-lane-heading {
+  display: flex;
+  height: 24px;
+  align-items: center;
+  gap: 7px;
+  margin: 0;
+  padding: 0 var(--space-2);
+  color: var(--secondary);
+  font-size: 11px;
+  font-weight: 600;
+  letter-spacing: 0.02em;
+}
+
+.orchestrator-lane-mark {
+  width: 7px;
+  height: 7px;
+  border-radius: 50%;
+  background: var(--lane-ink);
+}
+
+.orchestrator-lane-count {
+  min-width: 16px;
+  padding: 0 5px;
+  border-radius: var(--radius-pill);
+  background: var(--wash);
+  color: var(--secondary);
+  font-size: 10.5px;
+  font-weight: 500;
+  line-height: 16px;
+  text-align: center;
+}
+
+.orchestrator-lane[data-tone="ask"] .orchestrator-lane-count:not(:empty) {
+  background: color-mix(in srgb, var(--accent) 18%, transparent);
+  color: var(--primary);
+}
+
+.orchestrator-lane-empty {
+  margin: 0;
+  padding: 2px var(--space-2) 4px 22px;
+  color: var(--tertiary);
+  font-size: 11px;
+}
+
+.orchestrator-cards {
+  display: flex;
+  flex-direction: column;
+  gap: 2px;
+  margin: 0;
+  padding: 0;
+  list-style: none;
+}
+
+/* One escalation: a row with a second line, like a Sidebar row with its
+   branch. The lane's ink is a two-pixel rule at its leading edge. */
+.orchestrator-card {
+  position: relative;
+  display: flex;
+  width: 100%;
+  flex-direction: column;
+  gap: 2px;
+  box-sizing: border-box;
+  padding: 6px var(--space-2) 6px 14px;
+  border: 0;
+  border-radius: var(--radius-row);
+  background: transparent;
+  color: inherit;
+  font: inherit;
+  text-align: left;
+}
+
+.orchestrator-card::before {
+  position: absolute;
+  top: 7px;
+  bottom: 7px;
+  left: 4px;
+  width: 2px;
+  border-radius: 1px;
+  background: var(--lane-ink);
+  content: "";
+  opacity: 0.7;
+}
+
+.orchestrator-card:hover {
+  background: var(--wash);
+}
+
+.orchestrator-card:focus-visible {
+  box-shadow: var(--focus-ring);
+  outline: none;
+}
+
+.orchestrator-card-head {
+  display: flex;
+  min-width: 0;
+  align-items: baseline;
+  gap: 6px;
+}
+
+.orchestrator-card-id {
+  flex: none;
+  color: var(--tertiary);
+  font-size: 11px;
+}
+
+.orchestrator-card-title {
+  overflow: hidden;
+  min-width: 0;
+  flex: 1 1 auto;
+  font-size: 12.5px;
+  font-weight: 500;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+.orchestrator-card-workspace {
+  overflow: hidden;
+  flex: 0 1 auto;
+  color: var(--tertiary);
+  font-size: 11px;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+.orchestrator-card-age {
+  flex: none;
+  color: var(--tertiary);
+  font-size: 11px;
+}
+
+.orchestrator-lane[data-tone="ask"] .orchestrator-card-age {
+  color: var(--secondary);
+}
+
+.orchestrator-card-preview {
+  overflow: hidden;
+  color: var(--secondary);
+  font-size: 11.5px;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+.orchestrator-card-preview:empty,
+.orchestrator-card-meta:empty {
+  display: none;
+}
+
+.orchestrator-card-meta {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 4px;
+  margin-top: 2px;
+}
+
+.orchestrator-chip {
+  display: inline-flex;
+  height: 17px;
+  align-items: center;
+  gap: 4px;
+  padding: 0 6px;
+  border: 0;
+  border-radius: var(--radius-pill);
+  background: var(--wash);
+  color: var(--secondary);
+  font: inherit;
+  font-size: 10.5px;
+  white-space: nowrap;
+}
+
+.orchestrator-chip.is-agent {
+  box-shadow: inset 0 0 0 1px var(--line-soft);
+  background: transparent;
+}
+
+.orchestrator-chip.is-followup {
+  background: color-mix(in srgb, var(--accent) 16%, transparent);
+  color: var(--primary);
+}
+
+.orchestrator-chip.is-link {
+  height: 20px;
+  padding: 0 8px;
+}
+
+.orchestrator-chip.is-link:hover:not(:disabled) {
+  background: var(--wash-strong);
+  color: var(--primary);
+}
+
+.orchestrator-chip .sidebar-glyph {
+  width: 11px;
+  height: 11px;
+}
+
+.orchestrator-chip-sub {
+  color: var(--tertiary);
+}
+
+/* ------------------------------------------------------------- reading */
+
+.orchestrator-reading {
+  display: flex;
+  min-width: 0;
+  flex-direction: column;
+  background: var(--surface);
+}
+
+.orchestrator-reading-head {
+  flex: none;
+  padding: var(--space-2) var(--board-pad) var(--space-2);
+  border-bottom: 1px solid var(--line-soft);
+  background: var(--chrome);
+}
+
+.orchestrator-back {
+  display: inline-flex;
+  height: 20px;
+  align-items: center;
+  gap: 4px;
+  margin: 0 0 4px -6px;
+  padding: 0 6px;
+  border: 0;
+  border-radius: var(--radius-control);
+  background: transparent;
+  color: var(--secondary);
+  font: inherit;
+  font-size: 11px;
+}
+
+.orchestrator-back:hover {
+  background: var(--wash);
+  color: var(--primary);
+}
+
+.orchestrator-reading-title {
+  display: flex;
+  align-items: baseline;
+  gap: 6px;
+}
+
+.orchestrator-reading-title h2 {
+  min-width: 0;
+  flex: 1 1 auto;
+  margin: 0;
+  font-size: 14px;
+  font-weight: 600;
+  line-height: 1.35;
+}
+
+.orchestrator-state {
+  flex: none;
+  padding: 1px 7px;
+  border-radius: var(--radius-pill);
+  background: var(--wash);
+  color: var(--secondary);
+  font-size: 10.5px;
+  font-weight: 600;
+}
+
+.orchestrator-state[data-state="needs_answer"] {
+  background: var(--accent);
+  color: var(--accent-ink);
+}
+
+.orchestrator-state[data-state="in_progress"] {
+  background: color-mix(in srgb, var(--status-working) 22%, transparent);
+  color: var(--primary);
+}
+
+.orchestrator-reading-refs {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 4px;
+  margin-top: 6px;
+}
+
+/* The thread: the conversation's renderer, at the board's measure. */
+.orchestrator-thread {
+  min-width: 0;
+  min-height: 0;
+  flex: 1 1 auto;
+  padding: var(--space-3) var(--board-pad) var(--space-3);
+  overflow-x: hidden;
+  overflow-y: auto;
+  overflow-wrap: anywhere;
+  font-size: 13px;
+  line-height: 1.6;
+}
+
+.orchestrator-thread:focus-visible {
+  outline: none;
+}
+
+/* What the renderer draws keeps to the pane: a code block or a table
+   scrolls (the conversation's own rules), a picture or a diagram scales. */
+.orchestrator-entry,
+.orchestrator-entry-body {
+  min-width: 0;
+  max-width: 100%;
+}
+
+.orchestrator-entry-body :is(img, svg, video, canvas) {
+  max-width: 100%;
+}
+
+.orchestrator-entry-body pre {
+  max-width: 100%;
+  overflow-x: auto;
+}
+
+.orchestrator-entry + .orchestrator-entry {
+  margin-top: var(--space-4);
+}
+
+.orchestrator-entry-byline {
+  display: flex;
+  align-items: baseline;
+  gap: 6px;
+  margin-bottom: 4px;
+  color: var(--secondary);
+  font-size: 11px;
+  font-weight: 600;
+}
+
+.orchestrator-entry-time {
+  color: var(--tertiary);
+  font-weight: 400;
+}
+
+/* The person's answer, as the conversation draws the person's messages. */
+.orchestrator-entry[data-role="human"] {
+  display: flex;
+  flex-direction: column;
+  align-items: flex-end;
+}
+
+.orchestrator-entry[data-role="human"] .orchestrator-entry-body {
+  max-width: 88%;
+  box-sizing: border-box;
+  padding: var(--space-2) var(--space-3);
+  border-radius: 1.1em 1.1em 0.35em 1.1em;
+  background: var(--wash-strong);
+}
+
+.orchestrator-closed-note {
+  margin-top: var(--space-3);
+  color: var(--tertiary);
+  font-size: 11px;
+  text-align: center;
+}
+
+/* The composer: the conversation's own box, at the board's width. */
+.orchestrator-composer.conversation-composer {
+  max-width: none;
+  padding: var(--space-2) var(--board-pad) var(--space-3);
+  border-top: 1px solid var(--line-soft);
+  margin: 0;
+  background: var(--surface);
+  font-size: 13px;
+}
+
+/* The field fills the box, Send at its foot on the right: no toolbar row
+   under it that a press would fall into. */
+.orchestrator-composer .conversation-composer-box {
+  flex-direction: row;
+  align-items: flex-end;
+  gap: var(--space-2);
+}
+
+.orchestrator-composer .conversation-composer-field {
+  flex: 1;
+  min-width: 0;
+  align-self: stretch;
+}
+
+.orchestrator-composer .conversation-composer-input {
+  max-height: 220px;
+}
+
+.orchestrator-options {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 6px;
+  margin-bottom: var(--space-2);
+}
+
+.orchestrator-option {
+  min-height: 24px;
+  padding: 2px 10px;
+  border: 0;
+  border-radius: var(--radius-pill);
+  background: var(--raised);
+  box-shadow: inset 0 0 0 1px var(--line);
+  color: var(--primary);
+  font: inherit;
+  font-size: 12px;
+}
+
+.orchestrator-option:hover:not(:disabled) {
+  box-shadow: inset 0 0 0 1px var(--accent);
+  color: var(--accent);
+}
+
+/* ------------------------------------------------------------- no orchestrator */
+
+.orchestrator-start {
+  position: absolute;
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  padding: var(--space-5);
+  background: var(--surface);
+  inset: 0;
+}
+
+.orchestrator-start-card {
+  max-width: 420px;
+  color: var(--secondary);
+  font-size: 12.5px;
+  line-height: 1.55;
+}
+
+.orchestrator-start-card h2 {
+  margin: 0 0 var(--space-2);
+  color: var(--primary);
+  font-size: 15px;
+  font-weight: 600;
+}
+
+.orchestrator-start-card dl {
+  display: grid;
+  margin: var(--space-3) 0;
+  gap: 2px var(--space-3);
+  grid-template-columns: auto 1fr;
+}
+
+.orchestrator-start-card dt {
+  color: var(--tertiary);
+}
+
+.orchestrator-start-card dd {
+  margin: 0;
+  color: var(--primary);
+}
+
+.orchestrator-start-problem {
+  color: var(--danger);
+}
+
+/* DevHub's note that an agent went back to work: a system line, not words. */
+.orchestrator-entry-note {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 2px;
+  margin: 10px 0;
+  color: var(--secondary);
+  font-size: 11px;
+}
+
+/* A send that did not go: said where it was written, the draft kept. */
+.orchestrator-composer-error {
+  margin: 0 0 var(--space-2);
+  color: var(--danger);
+  font-size: 11.5px;
+}
+
+/* The orchestrator's ranking on a card: calm marks, no tooltips. */
+.orchestrator-chip.is-priority[data-rank="high"] {
+  background: color-mix(in srgb, var(--danger) 16%, transparent);
+  color: var(--primary);
+  font-weight: 600;
+}
+
+.orchestrator-chip.is-priority[data-rank="low"] {
+  box-shadow: inset 0 0 0 1px var(--line-soft);
+  background: transparent;
+  color: var(--tertiary);
+}
+
+.orchestrator-chip.is-quick {
+  background: color-mix(in srgb, var(--status-working) 18%, transparent);
+  color: var(--primary);
+}
+
+/* 待機中: what it waits for, first and plain, and its time if it has one. */
+.orchestrator-card-trigger {
+  display: flex;
+  flex-direction: column;
+  gap: 1px;
+  color: var(--primary);
+  font-size: 12px;
+}
+
+.orchestrator-card-trigger-text {
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+.orchestrator-card-due {
+  color: var(--secondary);
+  font-size: 11px;
+  font-variant-numeric: tabular-nums;
+}
+
+/* 停滞: 対応中 with no agent working on it. Quiet, like the rest. */
+.orchestrator-chip.is-stalled {
+  background: color-mix(in srgb, var(--secondary) 14%, transparent);
+  color: var(--secondary);
+}
+
+/* Why it is ranked so, in a quiet line under the card. */
+.orchestrator-card-why {
+  overflow: hidden;
+  color: var(--tertiary);
+  font-size: 11px;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+/* Back on a page left open over the other (`orchestratorMemory.ts`): it is
+   shown where it was, without sliding in again. */
+.orchestrator-stage[data-restored][data-nav] > [data-layer] {
+  animation: none;
+}
+
+/* A Workspace to go to from an escalation: a folder and its name. */
+.orchestrator-folder-glyph {
+  width: 12px;
+  height: 12px;
+  flex: none;
+  fill: currentColor;
+  opacity: 0.8;
+}

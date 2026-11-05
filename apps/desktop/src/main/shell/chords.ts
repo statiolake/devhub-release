@@ -36,6 +36,7 @@
 
 import { chordKeyId, type ChordKey } from "../../model/chordKeys.js";
 import { pairedAgentId } from "../../model/appModel.js";
+import type { TogglePlace } from "../../model/intents.js";
 import { moveAgent, moveWorkspace } from "../../model/workspaceOrder.js";
 import {
 	commandById,
@@ -125,9 +126,9 @@ export function matchChord(
  * leaves it wherever that editor was last typed into, which is what coming
  * back to an editor is supposed to feel like.
  *
- * The toggles are the exception, and both of them, for one reason: `Cmd+Q
- * Cmd+J` and `Cmd+Q Shift+J` are how somebody goes *to the other place they
- * work*, and at an editor that place is the editor itself. So a toggle that lands on
+ * The toggles are the exception, all of them, for one reason: `Cmd+Q
+ * Cmd+J`, `Cmd+Q Shift+J` and `Cmd+Q Shift+O` are how somebody goes *to the
+ * other place they work*, and at an editor that place is the editor itself. So a toggle that lands on
  * an editor lands in the editor group, with the keyboard in it. Landing on an
  * Agent, it means nothing — an Agent is a terminal already.
  */
@@ -183,15 +184,20 @@ export type ChordEffect =
 	/** The Sidebar as its icon rail, or back to its width. */
 	| { readonly kind: "toggle-sidebar" }
 	/**
-	 * Out to Scratch, or back to wherever the jump out started.
+	 * Out to Scratch or the Orchestrator, or back to wherever the jump out
+	 * started.
 	 *
-	 * The one move that carries no target: which selection to come back to is
-	 * a thing only the model remembers, because it is written down by this
-	 * command and by nothing else, and a snapshot of what is on screen cannot
-	 * say where somebody was before it. It is a toggle all the same, so it
-	 * lands the way the other toggle does.
+	 * The one move that carries no target beyond the place: which selection
+	 * to come back to is a thing only the model remembers, because it is
+	 * written down by this command and by nothing else, and a snapshot of what
+	 * is on screen cannot say where somebody was before it. It is a toggle all
+	 * the same, so it lands the way the other toggle does.
 	 */
-	| { readonly kind: "toggle-scratch"; readonly focus: Landing }
+	| {
+			readonly kind: "toggle-place";
+			readonly place: TogglePlace;
+			readonly focus: Landing;
+	  }
 	| { readonly kind: "open-workspace-picker" }
 	| { readonly kind: "open-tab-picker" }
 	| { readonly kind: "open-agent-picker"; readonly workspaceId: string }
@@ -240,23 +246,34 @@ export type ChordEffect =
 			readonly direction: "back" | "forward";
 	  };
 
-/** Scratch, then the workspaces in sidebar order. See `sidebarWorkspaces`. */
+/**
+ * The Orchestrator row's Workspace, Scratch, then the workspaces in sidebar
+ * order. See `sidebarWorkspaces`.
+ */
 function orderedWorkspaces(
 	snapshot: AppSnapshotWire,
 ): readonly WorkspaceWire[] {
-	const { scratch, rows } = sidebarWorkspaces(snapshot);
-	return [scratch, ...rows];
+	const { orchestrator, scratch, rows } = sidebarWorkspaces(snapshot);
+	return [
+		...(orchestrator === undefined ? [] : [orchestrator]),
+		scratch,
+		...rows,
+	];
 }
 
 function scratchContext(snapshot: AppSnapshotWire): NavigationContext {
 	return { kind: "workspace", workspaceId: snapshot.scratchWorkspaceId };
 }
 
-/** Scratch, then the workspaces in sidebar order. What a digit names (0 is Scratch). */
+/**
+ * Scratch, then the workspaces in sidebar order. What a digit names (0 is
+ * Scratch); the Orchestrator row has `Cmd+Q Shift+O` and no digit.
+ */
 function sidebarEntries(
 	snapshot: AppSnapshotWire,
 ): readonly TabOf<string, string>[] {
-	return orderedWorkspaces(snapshot).map(
+	const { scratch, rows } = sidebarWorkspaces(snapshot);
+	return [scratch, ...rows].map(
 		(workspace): TabOf<string, string> => ({
 			kind: "workspace",
 			workspaceId: workspace.id,
@@ -276,9 +293,17 @@ function everyAgent(snapshot: AppSnapshotWire): readonly AgentWire[] {
 	return orderedWorkspaces(snapshot).flatMap((workspace) => workspace.agents);
 }
 
-/** Every row of the tree, of both kinds, in the order it is drawn. */
+/**
+ * Every row of the tree, of both kinds, in the order it is drawn. The
+ * Orchestrator row is not one of them (it has `Cmd+Q Shift+O`); the agents
+ * under it are.
+ */
 function everyTab(snapshot: AppSnapshotWire): readonly TabOf<string, string>[] {
-	return tabOrder(orderedWorkspaces(snapshot));
+	return tabOrder(orderedWorkspaces(snapshot)).filter((tab) =>
+		tab.kind === "workspace"
+			? tab.workspaceId !== snapshot.orchestratorWorkspaceId
+			: tab.agentId !== snapshot.orchestratorAgentId,
+	);
 }
 
 /** The workspace the selection is in, whether a row or one of its agents. */
@@ -316,7 +341,11 @@ function closeWorkspace(
 	snapshot: AppSnapshotWire,
 	workspace: WorkspaceWire | undefined,
 ): ChordEffect | undefined {
-	if (!workspace || workspace.id === snapshot.scratchWorkspaceId) {
+	if (
+		!workspace ||
+		workspace.id === snapshot.scratchWorkspaceId ||
+		workspace.id === snapshot.orchestratorWorkspaceId
+	) {
 		return undefined;
 	}
 	return { kind: "close-workspace", workspaceId: workspace.id };
@@ -555,7 +584,12 @@ export function resolveChord(
 			// Both directions, unconditionally: the model holds the memory this
 			// turns on, so there is nothing here to decide and nothing to gate
 			// on. On Scratch with nothing remembered it is a no-op there.
-			return { kind: "toggle-scratch", focus: "editor" };
+			return { kind: "toggle-place", place: "scratch", focus: "editor" };
+
+		case "toggle_orchestrator":
+			// The same toggle to the Orchestrator screen, which is there with or
+			// without an orchestrator assigned (without one it offers Start).
+			return { kind: "toggle-place", place: "orchestrator", focus: "editor" };
 
 		case "toggle_split": {
 			// Both halves of one pair, side by side — the twin of
@@ -685,7 +719,8 @@ export function resolveChord(
 			if (
 				context.kind === "orchestrator" ||
 				(context.kind === "workspace" &&
-					context.workspaceId === snapshot.scratchWorkspaceId)
+					(context.workspaceId === snapshot.scratchWorkspaceId ||
+						context.workspaceId === snapshot.orchestratorWorkspaceId))
 			) {
 				return undefined;
 			}

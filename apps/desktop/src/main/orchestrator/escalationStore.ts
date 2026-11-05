@@ -35,9 +35,16 @@ import {
 	createEscalation,
 	escalationsFromJson,
 	linkAgent,
+	rankEscalation,
+	type EscalationRank,
+	noteWorking,
+	holdEscalation,
+	resumeEscalation,
+	waitEscalation,
 	type Escalation,
 	type EscalationsFile,
 	type NewEscalation,
+	type WaitRequest,
 } from "../../model/escalations.js";
 
 export interface EscalationStoreIo {
@@ -124,6 +131,11 @@ export class EscalationStore {
 		return found;
 	}
 
+	/** The number the next escalation will get. */
+	get nextId(): number {
+		return this.#file.next;
+	}
+
 	get orchestratorAgentId(): string | undefined {
 		return this.#file.orchestratorAgentId;
 	}
@@ -159,8 +171,11 @@ export class EscalationStore {
 		markdown: string,
 		options: readonly string[] | undefined,
 		now: number,
+		links: readonly string[] = [],
 	): Escalation {
-		return this.#replace(askAgain(this.require(id), markdown, options, now));
+		return this.#replace(
+			askAgain(this.require(id), markdown, options, now, links),
+		);
 	}
 
 	/** The person's answer. Reached from the window's bridge, and nothing else. */
@@ -172,8 +187,42 @@ export class EscalationStore {
 		return this.#replace(closeEscalation(this.require(id), note, now));
 	}
 
+	/**
+	 * DevHub's note that `agentId` went back to work (`noteWorking`): the
+	 * person talked to it directly, or it resumed. Reached from the
+	 * orchestrator service seeing it happen, and nothing else.
+	 */
+	note(
+		id: number,
+		kind: "direct" | "resumed",
+		agentId: string,
+		now: number,
+	): Escalation {
+		return this.#replace(noteWorking(this.require(id), kind, agentId, now));
+	}
+
+	/** To `in_progress` without an answer: the orchestrator's `escalation hold`. */
+	hold(id: number, note: string | undefined, now: number): Escalation {
+		return this.#replace(holdEscalation(this.require(id), note, now));
+	}
+
+	/** Parked on an outside condition: the orchestrator's `escalation wait`. */
+	wait(id: number, request: WaitRequest, now: number): Escalation {
+		return this.#replace(waitEscalation(this.require(id), request, now));
+	}
+
+	/** Off its wait, to `in_progress`: the orchestrator's `escalation resume`. */
+	resume(id: number, note: string | undefined, now: number): Escalation {
+		return this.#replace(resumeEscalation(this.require(id), note, now));
+	}
+
 	link(id: number, agentId: string, now: number): Escalation {
 		return this.#replace(linkAgent(this.require(id), agentId, now));
+	}
+
+	/** The orchestrator's ranking, given again (`escalation rank`). */
+	rank(id: number, rank: EscalationRank, now: number): Escalation {
+		return this.#replace(rankEscalation(this.require(id), rank, now));
 	}
 
 	#replace(next: Escalation): Escalation {

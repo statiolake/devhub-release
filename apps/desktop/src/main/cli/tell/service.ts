@@ -14,6 +14,7 @@ import type {
 	PromptCache,
 	Question,
 	RequestAnswer,
+	ToolOutput,
 	TranscriptEntry,
 	Usage,
 } from "../../../model/conversation.js";
@@ -23,6 +24,18 @@ import type {
 	OrchestratorBoardWire,
 	WorkspaceRepositoryWire,
 } from "../../../ipc/contract.js";
+import type { UsageReport } from "../../shell/usageLimits.js";
+import { usageJson, usageText } from "./usage.js";
+import { ORCHESTRATOR_CANNOT_CLOSE } from "./windowActs.js";
+import {
+	DEVHUB_LINK_FORMS,
+	formatDevhubLink,
+	isDevhubLink,
+	owningWorkspace,
+	parseDevhubLink,
+	type DevhubLink,
+} from "../../../model/devhubLink.js";
+import { dueWords } from "../../../model/escalations.js";
 import {
 	TELL_USAGE,
 	type AgentWaitUntil,
@@ -71,8 +84,6 @@ export interface TellIssueAction {
 	readonly id: string;
 	readonly label: string;
 	readonly template: string;
-	/** Drafted into the new agent's input box, or sent (`ActionStart`). */
-	readonly start: "draft" | "send";
 }
 
 export interface TellWorkspace {
@@ -82,6 +93,8 @@ export interface TellWorkspace {
 	/** `local`, or `ssh:<host>`. */
 	readonly machine: string;
 	readonly scratch: boolean;
+	/** The Orchestrator row's Workspace (addressed as "orchestrator"). */
+	readonly orchestrator?: boolean;
 	readonly selected: boolean;
 	readonly branch: string | undefined;
 	/** The main checkout, when this workspace is a worktree of one. */
@@ -252,8 +265,6 @@ export interface TellConversation {
 }
 
 export interface IssueAssignRequest {
-	/** How the action's wording goes out; absent only with no action. */
-	readonly start: "draft" | "send" | undefined;
 	readonly url: string;
 	/** The clone, always named: the command line never picks one. */
 	readonly repo: string;
@@ -263,6 +274,13 @@ export interface IssueAssignRequest {
 	readonly action: string | undefined;
 	readonly editorOnly: boolean;
 	readonly presentation: "gui" | "tui" | undefined;
+	/** The agent's name from the start, as `agent new --name`; absent: DevHub's label. */
+	readonly name?: string;
+	/**
+	 * `--offline`: when the fetch `origin` gets first fails, go on from the
+	 * copy on disk rather than stop. Without it a failed fetch is the answer.
+	 */
+	readonly offline: boolean;
 }
 
 /**
@@ -368,6 +386,12 @@ export interface TellPorts {
 	): Promise<string | undefined>;
 	/** The /devhub skill's SKILL.md, for this DevHub's launcher, and the launcher. */
 	skill(): { readonly text: string; readonly cli: string };
+	/** The /devhub-orchestrator skill's SKILL.md, the launcher it names, and where it is. */
+	orchestratorSkill(): {
+		readonly text: string;
+		readonly cli: string;
+		readonly skillFile: string;
+	};
 	/** The enabled Issue actions, in Assign Issue's order. */
 	issueActions(): readonly TellIssueAction[];
 	/** Open (or select) the folder; answers the workspace's id. */
@@ -399,6 +423,12 @@ export interface TellPorts {
 	assignIssue(request: IssueAssignRequest): Promise<{
 		readonly workspaceId: string;
 		readonly agentId: string | undefined;
+		/**
+		 * What became of the fetch `origin` got first: `on-disk` when it failed
+		 * and `--offline` went on anyway (or there is no `origin`); absent when
+		 * nothing was fetched — the clone as it stands.
+		 */
+		readonly origin?: "fetched" | "on-disk";
 	}>;
 	/** A GUI Agent's conversation; undefined for a terminal Agent. */
 	conversation(agentId: string): Promise<TellConversation | undefined>;
@@ -412,7 +442,23 @@ export interface TellPorts {
 	runCommand(id: string): boolean;
 	focusWorkspace(workspaceId: string): Promise<void>;
 	focusAgent(agentId: string): Promise<void>;
+	/**
+	 * What is at `path` on `machine` (`local`, `ssh:<host>`): a `devhub:file`
+	 * link must name a file. Absent: not checked (the window checks it again
+	 * when the link is followed).
+	 */
+	fileKind?(
+		machine: string,
+		path: string,
+	): Promise<"file" | "directory" | "absent">;
+	/** The agent running `session` (an id, or a unique prefix of one), if one is. */
+	sessionAgent?(session: string): Promise<string | undefined>;
 	notify(text: string): void;
+	/**
+	 * The Sidebar's usage readout as it stands, each window with when it was
+	 * last seen (`usageLimits.ts`). Reads nothing from a CLI.
+	 */
+	usage(): UsageReport;
 	/** An Agent's own terminal, read live. */
 	agentTerminal(agentId: string): Promise<TellTerminal>;
 	/**
@@ -469,6 +515,45 @@ export interface TellPorts {
 		profileId: string,
 		session: TellPastSession,
 	): Promise<string>;
+	/**
+	 * The agent picker's listing for `folder` on `machine`, whether or not a
+	 * Workspace has it open (`here`), or every folder's sessions as the CLIs
+	 * keep them, newest first and bounded by each listing (`everywhere`).
+	 */
+	pastSessionsIn(
+		folder: string,
+		machine: string,
+		profileId: string,
+		scope: "here" | "everywhere",
+	): Promise<readonly TellPastSession[]>;
+	/**
+	 * Go on with one in `folder`, opened as a Workspace if it is not open —
+	 * in the Sidebar, unselected, nothing focused — or, for a session of
+	 * another worktree (`session.worktree`), in that worktree of the clone at
+	 * `folder`, opened or checked out again as the picker does.
+	 */
+	resumeSessionIn(
+		folder: string,
+		machine: string,
+		profileId: string,
+		session: TellPastSession,
+	): Promise<string>;
+	/** What `path` is on `machine`: a folder, a file, or nothing. */
+	pathKind(
+		path: string,
+		machine: string,
+	): Promise<"directory" | "file" | "absent">;
+	/**
+	 * Set (or, with undefined, remove) one pair of a session no agent runs
+	 * now, checked as an agent's are (`model/sessionMeta.ts`); answers its
+	 * pairs. Refused for a session an agent runs: that is `agent meta`'s.
+	 */
+	setSessionMeta(
+		profileId: string,
+		session: string,
+		key: string,
+		value: string | undefined,
+	): Promise<Readonly<Record<string, string>>>;
 }
 
 /** A new escalation, as `escalation new` asks for one. */
@@ -479,6 +564,17 @@ export interface TellNewEscalation {
 	readonly agents: readonly string[];
 	readonly links: readonly string[];
 	readonly workspaceId: string | undefined;
+	readonly rank: TellEscalationRank;
+	/** Born waiting (`--wait`, `--at`). */
+	readonly wait?: { readonly trigger: string; readonly dueAt?: number };
+}
+
+/** The orchestrator's ranking of one, as `--priority`/`--effort`/`--rank-note` give it. */
+export interface TellEscalationRank {
+	readonly priority?: "high" | "normal" | "low";
+	readonly effort?: "quick" | "normal" | "deep";
+	/** `""` takes the note away. */
+	readonly note?: string;
 }
 
 /**
@@ -495,9 +591,31 @@ export interface TellOrchestratorPorts {
 	/** Every escalation, closed ones included. */
 	escalations(): readonly EscalationWire[];
 	raise(request: TellNewEscalation): EscalationWire;
-	ask(id: number, markdown: string, options: readonly string[]): EscalationWire;
+	ask(
+		id: number,
+		markdown: string,
+		options: readonly string[],
+		links?: readonly string[],
+	): EscalationWire;
 	close(id: number, note: string | undefined): EscalationWire;
+	/**
+	 * Parked in in_progress by the orchestrator (`escalation hold`): an entry
+	 * on its side, never a human one.
+	 */
+	hold(id: number, note: string | undefined): EscalationWire;
+	/** Parked on an outside condition (`escalation wait`): 待機中. */
+	wait(id: number, trigger: string, dueAt: number | undefined): EscalationWire;
+	/** Off its wait, to in_progress (`escalation resume`). */
+	resumeWait(id: number, note: string | undefined): EscalationWire;
 	link(id: number, agentId: string): EscalationWire;
+	/** Ranked again by the orchestrator. Not an answer: it writes no entry. */
+	rank(id: number, rank: TellEscalationRank): EscalationWire;
+	/**
+	 * The orchestrator has been shown escalation `id`'s first `entries`
+	 * entries (`escalation show`): an answer among them is read, and 停滞
+	 * (`escalation.stalled`) may start counting.
+	 */
+	acknowledge?(id: number, entries: number): void;
 	/** `[orchestrator] root`, for a refusal that names it. */
 	configuredRoot(): string | undefined;
 	start(request: {
@@ -507,10 +625,45 @@ export interface TellOrchestratorPorts {
 		readonly prompt: string | undefined;
 	}): Promise<string>;
 	pause(): void;
-	/** How many held events went out. */
-	resume(): number;
+	/** How many held lines went out (after the suspended sources caught up). */
+	resume(): Promise<number>;
+	/** The last `last` events, oldest first, each with what came of it. */
+	events(last: number): readonly TellEventEntry[];
+	/** A `custom.*` event, as any source dispatches one. */
+	emit(type: string, text: string): TellEventEntry;
+	timers(): readonly TellTimer[];
+	/** For this session; refused with the rule it breaks. */
+	setTimer(name: string, interval: string): TellTimer;
+	/** Off for this session; false when no such timer runs. */
+	clearTimer(name: string): boolean;
 	/** Show the Orchestrator screen: the one focus this family has. */
 	focus(): Promise<void>;
+}
+
+/** One event in the orchestrator's log (`orchestrator events`). */
+export interface TellEventEntry {
+	readonly seq: number;
+	/** ms since the epoch. */
+	readonly at: number;
+	readonly type: string;
+	/**
+	 * delivered, pending, filtered, coalesced (into `into`), dropped-stale,
+	 * repeat, overflow, dropped, self.
+	 */
+	readonly fate: string;
+	/** What `{EVENT}` holds for it. */
+	readonly line: string;
+	readonly into?: number;
+	/** The event's fields, as `{EVENT_JSON}` carries them. */
+	readonly event: Record<string, unknown>;
+}
+
+export interface TellTimer {
+	readonly name: string;
+	readonly interval: string;
+	readonly source: "settings" | "session";
+	/** ms since the epoch. */
+	readonly nextAt: number;
 }
 
 /** Which Agent is asking, from its pane's `DEVHUB_ORIGIN`. */
@@ -686,7 +839,6 @@ export class TellMemory {
 	}
 
 	readonly #escalations = new Map<string, Map<number, number>>();
-	readonly #unaccounted = new Map<string, Set<string>>();
 
 	/** How many entries of escalation `id` the caller has been shown (`escalation show`). */
 	escalationSeen(caller: string, id: number): number | undefined {
@@ -697,17 +849,6 @@ export class TellMemory {
 		const byId = this.#escalations.get(caller) ?? new Map<number, number>();
 		this.#escalations.set(caller, byId);
 		byId.set(id, entries);
-	}
-
-	/** Whether the caller has been shown this stretch of 不明 (`board`). */
-	unaccountedSeen(caller: string, key: string): boolean {
-		return this.#unaccounted.get(caller)?.has(key) === true;
-	}
-
-	markUnaccounted(caller: string, keys: readonly string[]): void {
-		const seen = this.#unaccounted.get(caller) ?? new Set<string>();
-		this.#unaccounted.set(caller, seen);
-		for (const key of keys) seen.add(key);
 	}
 
 	seen(caller: string, agentId: string): TellSeen | undefined {
@@ -861,7 +1002,10 @@ export class TellService {
 			case "help":
 				return { message: TELL_USAGE, data: { usage: TELL_USAGE } };
 			case "skill": {
-				const skill = this.ports.skill();
+				const skill =
+					command.orchestrator === true
+						? this.ports.orchestratorSkill()
+						: this.ports.skill();
 				return { message: skill.text, data: skill };
 			}
 			case "workspaces":
@@ -887,7 +1031,14 @@ export class TellService {
 			case "issue-assign":
 				return this.assignIssue(command);
 			case "agent-read":
-				return this.read(command.agent, command.last, command.since);
+				return command.entry !== undefined
+					? this.readEntry(command.agent, command.entry)
+					: this.read(
+							command.agent,
+							command.last,
+							command.since,
+							command.full === true,
+						);
 			case "agent-send":
 				return this.send(command.agent, command.text);
 			case "agent-interrupt":
@@ -912,12 +1063,16 @@ export class TellService {
 				return this.sessions(command);
 			case "agent-resume":
 				return this.resume(command);
+			case "session-meta":
+				return this.sessionMeta(command);
 			case "commands":
 				return this.listCommands();
 			case "run":
 				return this.runCommand(command.command);
 			case "focus":
 				return this.focus(command.target);
+			case "link":
+				return this.makeLink(command);
 			case "notify":
 				this.ports.notify(command.text);
 				return { message: "Shown in DevHub.", data: { ok: true } };
@@ -931,6 +1086,14 @@ export class TellService {
 				return this.editorPanes();
 			case "terminal-bring":
 				return this.bring(command.pane, command.focus);
+			case "usage": {
+				const now = this.clock.now();
+				const report = this.ports.usage();
+				return {
+					message: usageText(report, now),
+					data: usageJson(report, now),
+				};
+			}
 			case "board":
 				return this.board();
 			case "escalation-new":
@@ -943,8 +1106,33 @@ export class TellService {
 				return this.listEscalations(command.state);
 			case "escalation-close":
 				return this.closeEscalation(command.id, command.note);
+			case "escalation-hold":
+				return this.holdEscalation(command.id, command.note);
+			case "escalation-wait": {
+				const waiting = this.ports.orchestrator.wait(
+					command.id,
+					command.trigger,
+					command.at,
+				);
+				return {
+					message: `#${String(waiting.id)} 「${waiting.title}」 waits on: ${command.trigger.trim()}${command.at === undefined ? "" : ` (escalation.wait_due at ${new Date(command.at).toISOString()})`}. 'escalation resume', 'ask' or 'close' takes it off.`,
+					data: waiting,
+				};
+			}
+			case "escalation-resume": {
+				const resumed = this.ports.orchestrator.resumeWait(
+					command.id,
+					command.note,
+				);
+				return {
+					message: `Resumed #${String(resumed.id)} 「${resumed.title}」: in_progress.`,
+					data: resumed,
+				};
+			}
 			case "escalation-link":
 				return this.linkEscalation(command.id, command.agent);
+			case "escalation-rank":
+				return this.rankEscalation(command);
 			case "orchestrator-start":
 				return this.startOrchestrator(command);
 			case "orchestrator-status":
@@ -957,14 +1145,46 @@ export class TellService {
 				this.ports.orchestrator.pause();
 				return {
 					message:
-						"The orchestrator's events are paused: each is held, and 'orchestrator resume' delivers them in order.",
+						"The orchestrator's events are paused: each is held (one line per subject), GitHub polling is suspended, and 'orchestrator resume' catches up and delivers them as one message.",
 					data: { paused: true },
 				};
 			case "orchestrator-resume": {
-				const delivered = this.ports.orchestrator.resume();
+				const delivered = await this.ports.orchestrator.resume();
 				return {
-					message: `The orchestrator's events are delivered again${delivered === 0 ? "" : `; ${String(delivered)} held event(s) went out, in order`}.`,
+					message: `The orchestrator's events are delivered again${delivered === 0 ? "" : `; ${String(delivered)} held line(s) went out as one message`}.`,
 					data: { paused: false, delivered },
+				};
+			}
+			case "orchestrator-events":
+				return this.orchestratorEvents(command.last);
+			case "orchestrator-emit": {
+				const entry = this.ports.orchestrator.emit(command.type, command.text);
+				return {
+					message: `${entry.line}\n-- ${entry.fate}${entry.fate === "pending" ? ": it goes out with the next delivery" : ""}`,
+					data: entry,
+				};
+			}
+			case "orchestrator-timer-list":
+				return this.timerList();
+			case "orchestrator-timer-set": {
+				const timer = this.ports.orchestrator.setTimer(
+					command.name,
+					command.interval,
+				);
+				return {
+					message: `Timer ${timer.name} fires every ${timer.interval} for this session (next at ${new Date(timer.nextAt).toISOString()}).`,
+					data: timer,
+				};
+			}
+			case "orchestrator-timer-clear": {
+				const cleared = this.ports.orchestrator.clearTimer(command.name);
+				if (!cleared)
+					throw new Error(
+						`there is no timer ${command.name}. 'orchestrator timer list' lists them.`,
+					);
+				return {
+					message: `Timer ${command.name} is off for this session.`,
+					data: { name: command.name, cleared },
 				};
 			}
 		}
@@ -1004,33 +1224,24 @@ export class TellService {
 	private board(): TellAnswer {
 		const board = this.ports.orchestrator.board();
 		const now = this.clock.now();
-		// Reading the board is what acknowledges 不明 for 'agent wait --any'.
-		this.memory.markUnaccounted(
-			callerKey(this.caller),
-			board.unaccounted.map(unaccountedKey),
-		);
 		const lines = [
 			`orchestrator: ${board.orchestratorAgentId ?? "none"}${board.paused ? `  (events paused, ${String(board.held)} held)` : ""}`,
-			`needs answer (${String(board.needsAnswer.length)}):`,
+			`needs answer (${String(board.needsAnswer.length)}, priority then effort then age):`,
 			...board.needsAnswer.map(
 				(one) =>
-					`  #${String(one.id)}  ${one.title}  waiting ${span(now - one.stateSince)}${agentsText(one)}`,
+					`  #${String(one.id)}  ${one.title}  waiting ${span(now - one.stateSince)}  [${rankText(one)}]${agentsText(one)}`,
 			),
 			`in progress (${String(board.inProgress.length)}):`,
 			...board.inProgress.map(
 				(one) =>
-					`  #${String(one.id)}  ${one.title}  answered ${span(now - one.stateSince)} ago${agentsText(one)}`,
+					`  #${String(one.id)}  ${one.title}  answered ${span(now - one.stateSince)} ago${agentsText(one)}${one.stalledSince === undefined ? "" : `  [停滞 ${span(now - one.stalledSince)}: no agent is working on it]`}`,
 			),
-			`unaccounted (${String(board.unaccounted.length)}):`,
-			...board.unaccounted.map(
-				(one) =>
-					`  ${one.name} (${one.agentId})  ${one.workspaceLabel}  idle ${span(now - one.idleSince)}`,
-			),
-			...(board.unaccounted.length === 0
-				? []
-				: [
-						"Unaccounted agents are idle with no open escalation about them: give each its next task, or raise an escalation.",
-					]),
+			`waiting (${String(board.waiting.length)}, soonest first):`,
+			...board.waiting.map((one) => {
+				const wait = one.entries.at(-1);
+				return `  #${String(one.id)}  ${one.title}  waiting on: ${wait?.markdown ?? ""}${wait?.dueAt === undefined ? "" : `  [${new Date(wait.dueAt).toISOString()}, ${dueWords(wait.dueAt, now)}]`}`;
+			}),
+			...unattendedLines(board),
 		];
 		return {
 			message: lines.join("\n"),
@@ -1040,27 +1251,39 @@ export class TellService {
 				held: board.held,
 				needsAnswer: board.needsAnswer,
 				inProgress: board.inProgress,
-				unaccounted: board.unaccounted,
+				waiting: board.waiting,
 				graceMs: board.graceMs,
+				// null: GitHub is not polled, so nobody knows.
+				unattendedIssues: board.github.unattended ?? null,
 			},
 		};
 	}
 
-	private raise(
+	private async raise(
 		command: Extract<TellCommand, { verb: "escalation-new" }>,
-	): TellAnswer {
+	): Promise<TellAnswer> {
 		const agents = command.agents.map((name) => this.agent(name).id);
 		const workspaceId =
 			command.workspace === undefined
 				? undefined
 				: this.workspace(command.workspace).id;
+		const links = await this.checkedLinks(command.links, command.body);
 		const made = this.ports.orchestrator.raise({
 			title: command.title,
 			markdown: command.body,
 			options: command.options,
 			agents,
-			links: command.links,
+			links,
 			workspaceId,
+			rank: rankOf(command),
+			...(command.wait === undefined
+				? {}
+				: {
+						wait: {
+							trigger: command.wait,
+							...(command.at === undefined ? {} : { dueAt: command.at }),
+						},
+					}),
 		});
 		this.memory.markEscalation(
 			callerKey(this.caller),
@@ -1068,19 +1291,27 @@ export class TellService {
 			made.entries.length,
 		);
 		return {
-			message: `Raised #${String(made.id)} 「${made.title}」: it waits for the person's answer (needs_answer).`,
+			message:
+				made.state === "waiting"
+					? `Raised #${String(made.id)} 「${made.title}」 in waiting: nothing is asked of the person yet.`
+					: `Raised #${String(made.id)} 「${made.title}」: it waits for the person's answer (needs_answer).`,
 			data: made,
 		};
 	}
 
-	private askAgain(
+	private async askAgain(
 		command: Extract<TellCommand, { verb: "escalation-ask" }>,
-	): TellAnswer {
-		const asked = this.ports.orchestrator.ask(
-			command.id,
-			command.body,
-			command.options,
-		);
+	): Promise<TellAnswer> {
+		const links = await this.checkedLinks(command.links ?? [], command.body);
+		const asked =
+			links.length === 0
+				? this.ports.orchestrator.ask(command.id, command.body, command.options)
+				: this.ports.orchestrator.ask(
+						command.id,
+						command.body,
+						command.options,
+						links,
+					);
 		this.memory.markEscalation(
 			callerKey(this.caller),
 			asked.id,
@@ -1097,24 +1328,31 @@ export class TellService {
 		// Being shown the thread is reading the answer: 'agent wait --any'
 		// stops reporting it.
 		this.memory.markEscalation(callerKey(this.caller), id, one.entries.length);
+		if (this.callerIsOrchestrator())
+			this.ports.orchestrator.acknowledge?.(id, one.entries.length);
 		const lines = [
 			`#${String(one.id)} ${one.title}  [${one.state}]`,
+			`rank: ${rankText(one)}`,
 			...(one.agents.length === 0
 				? []
 				: [
 						`agents: ${one.agents.map((agent) => `${agent.name ?? "(gone)"} (${agent.agentId})`).join(", ")}`,
 					]),
 			...(one.links.length === 0 ? [] : [`links: ${one.links.join(" ")}`]),
-			...one.entries.flatMap((entry) => [
-				"",
-				`--- ${entry.role === "human" ? "the person (answer)" : "orchestrator"}, ${new Date(entry.at).toISOString()}`,
-				entry.markdown,
-				...(entry.options === undefined
-					? []
+			...one.entries.flatMap((entry) =>
+				entry.kind !== undefined
+					? ["", noteLine(entry)]
 					: [
-							`options: ${entry.options.map((option) => JSON.stringify(option)).join(", ")}`,
-						]),
-			]),
+							"",
+							`--- ${entry.role === "human" ? "the person (answer)" : "orchestrator"}, ${new Date(entry.at).toISOString()}`,
+							entry.markdown,
+							...(entry.options === undefined
+								? []
+								: [
+										`options: ${entry.options.map((option) => JSON.stringify(option)).join(", ")}`,
+									]),
+						],
+			),
 			...(one.closed === undefined
 				? []
 				: [
@@ -1126,7 +1364,7 @@ export class TellService {
 	}
 
 	private listEscalations(
-		state: "needs_answer" | "in_progress" | "closed" | undefined,
+		state: "needs_answer" | "in_progress" | "waiting" | "closed" | undefined,
 	): TellAnswer {
 		const all = this.ports.orchestrator
 			.escalations()
@@ -1141,7 +1379,7 @@ export class TellService {
 					: all
 							.map(
 								(one) =>
-									`#${String(one.id)}  ${one.state}  ${span(now - one.stateSince)}  ${one.title}${agentsText(one)}`,
+									`#${String(one.id)}  ${one.state}  ${span(now - one.stateSince)}  [${rankText(one)}]  ${one.title}${agentsText(one)}`,
 							)
 							.join("\n"),
 			data: { escalations: all },
@@ -1153,6 +1391,24 @@ export class TellService {
 		return {
 			message: `Closed #${String(closed.id)} 「${closed.title}」.`,
 			data: closed,
+		};
+	}
+
+	private holdEscalation(id: number, note: string | undefined): TellAnswer {
+		const held = this.ports.orchestrator.hold(id, note);
+		return {
+			message: `Held #${String(held.id)} 「${held.title}」 in in_progress; 'escalation ask' puts it back to needs_answer.`,
+			data: held,
+		};
+	}
+
+	private rankEscalation(
+		command: Extract<TellCommand, { verb: "escalation-rank" }>,
+	): TellAnswer {
+		const ranked = this.ports.orchestrator.rank(command.id, rankOf(command));
+		return {
+			message: `#${String(ranked.id)} is ranked ${rankText(ranked)}.`,
+			data: ranked,
 		};
 	}
 
@@ -1195,6 +1451,47 @@ export class TellService {
 		};
 	}
 
+	private orchestratorEvents(last: number): TellAnswer {
+		const entries = this.ports.orchestrator.events(last);
+		// Why the last GitHub look said nothing of some cards.
+		const notes = this.ports.orchestrator.board().github.notes ?? [];
+		return {
+			message: [
+				entries.length === 0
+					? "No events yet."
+					: entries
+							.map(
+								(entry) =>
+									`${String(entry.seq).padStart(4)} ${new Date(entry.at).toISOString().slice(11, 19)} ${entry.fate.padEnd(9)} ${entry.line}${entry.into === undefined ? "" : ` (→ ${String(entry.into)})`}`,
+							)
+							.join("\n"),
+				...(notes.length === 0
+					? []
+					: [
+							"GitHub, the last look: not said, and why",
+							...notes.map((note) => `  ${note}`),
+						]),
+			].join("\n"),
+			data: { events: entries, githubNotes: notes },
+		};
+	}
+
+	private timerList(): TellAnswer {
+		const timers = this.ports.orchestrator.timers();
+		return {
+			message:
+				timers.length === 0
+					? "No timers. 'orchestrator timer set NAME INTERVAL' starts one; [[orchestrator.timers]] are the defaults."
+					: timers
+							.map(
+								(timer) =>
+									`${timer.name}  every ${timer.interval}  (${timer.source})  next ${new Date(timer.nextAt).toISOString()}`,
+							)
+							.join("\n"),
+			data: { timers },
+		};
+	}
+
 	private orchestratorStatus(): TellAnswer {
 		const board = this.ports.orchestrator.board();
 		const agent =
@@ -1204,15 +1501,17 @@ export class TellService {
 		const counts = {
 			needsAnswer: board.needsAnswer.length,
 			inProgress: board.inProgress.length,
-			unaccounted: board.unaccounted.length,
+			waiting: board.waiting.length,
 		};
 		return {
 			message: [
 				agent === undefined
 					? "No orchestrator is running."
 					: `orchestrator: ${agent.name} (${agent.id}), ${agent.status}${agent.presentation === "gui" ? "" : ", terminal"}`,
-				`needs answer ${String(counts.needsAnswer)}, in progress ${String(counts.inProgress)}, unaccounted ${String(counts.unaccounted)}`,
-				`events: ${board.paused ? `paused (${String(board.held)} held)` : "delivered"}`,
+				`needs answer ${String(counts.needsAnswer)}, in progress ${String(counts.inProgress)}, waiting ${String(counts.waiting)}`,
+				`events: ${board.paused ? "paused" : "delivered"}${board.held > 0 ? ` (${String(board.held)} pending)` : ""}`,
+				githubPollingLine(board),
+				...githubBoardLines(board),
 			].join("\n"),
 			data: {
 				agentId: agent?.id ?? null,
@@ -1221,6 +1520,7 @@ export class TellService {
 				counts,
 				paused: board.paused,
 				held: board.held,
+				github: board.github,
 				root: this.ports.orchestrator.configuredRoot() ?? null,
 			},
 		};
@@ -1228,21 +1528,16 @@ export class TellService {
 
 	/**
 	 * What the board has for the orchestrator that it has not been shown:
-	 * answers it has not read (`escalation show`), and agents in 不明 it has
-	 * not been shown (`board`). Only the orchestrator is woken by these.
+	 * answers it has not read (`escalation show`). Only the orchestrator is
+	 * woken by these.
 	 */
 	private boardNews(): {
 		readonly answered: readonly {
 			readonly id: number;
 			readonly title: string;
 		}[];
-		readonly unaccounted: readonly {
-			readonly agentId: string;
-			readonly name: string;
-			readonly idleSince: number;
-		}[];
 	} {
-		if (!this.callerIsOrchestrator()) return { answered: [], unaccounted: [] };
+		if (!this.callerIsOrchestrator()) return { answered: [] };
 		const caller = callerKey(this.caller);
 		const board = this.ports.orchestrator.board();
 		return {
@@ -1250,18 +1545,11 @@ export class TellService {
 				.filter((one) =>
 					one.entries
 						.slice(this.memory.escalationSeen(caller, one.id) ?? 0)
-						.some((entry) => entry.role === "human"),
+						.some(
+							(entry) => entry.role === "human" && entry.kind === undefined,
+						),
 				)
 				.map((one) => ({ id: one.id, title: one.title })),
-			unaccounted: board.unaccounted
-				.filter(
-					(one) => !this.memory.unaccountedSeen(caller, unaccountedKey(one)),
-				)
-				.map((one) => ({
-					agentId: one.agentId,
-					name: one.name,
-					idleSince: one.idleSince,
-				})),
 		};
 	}
 
@@ -1415,6 +1703,10 @@ export class TellService {
 			const scratch = all.find((workspace) => workspace.scratch);
 			if (scratch) return scratch;
 		}
+		if (name === "orchestrator") {
+			const own = all.find((workspace) => workspace.orchestrator === true);
+			if (own) return own;
+		}
 		const trimmed = name.length > 1 ? name.replace(/\/+$/, "") : name;
 		// A folder is a folder on the machine the asking `devhub` runs on:
 		// `/srv/app` typed on a host is not this Mac's `/srv/app`. A caller
@@ -1564,6 +1856,8 @@ export class TellService {
 			throw new Error(
 				"Scratch cannot be closed: it is today's folder, and the window has no close for it.",
 			);
+		if (workspace.orchestrator === true)
+			throw new Error(ORCHESTRATOR_CANNOT_CLOSE);
 		const caller = this.caller;
 		if (caller !== undefined && caller.paneless !== true) {
 			const own =
@@ -1768,10 +2062,7 @@ export class TellService {
 		}));
 		return {
 			message: [
-				...rows.map(
-					(row) =>
-						`${row.id}  ${row.label}  (window: ${row.start})  — ${row.summary}`,
-				),
+				...rows.map((row) => `${row.id}  ${row.label}  — ${row.summary}`),
 				`${NO_ACTION}  (start the agent and tell it nothing)`,
 			].join("\n"),
 			data: { actions: rows, none: NO_ACTION },
@@ -1887,9 +2178,9 @@ export class TellService {
 				command.profile === undefined ? undefined : "--profile",
 				command.action === undefined ? undefined : "--action",
 				command.presentation === undefined ? undefined : "--gui/--tui",
-				command.start === undefined ? undefined : "--send/--draft",
 				command.meta === undefined ? undefined : "--meta",
 				command.prompt === undefined ? undefined : "--prompt",
+				command.name === undefined ? undefined : "--name",
 			].filter((flag) => flag !== undefined);
 			if (extra.length > 0)
 				missing.push(
@@ -1912,15 +2203,9 @@ export class TellService {
 					`there is no Issue action called '${command.action}': ${choices} (see devhub --tell issue actions)`,
 				);
 			else if (command.action !== NO_ACTION) action = command.action;
-			if (command.action !== NO_ACTION && command.start === undefined)
-				missing.push(
-					"--send or --draft is required: --draft puts the action's wording into the agent's input box unsent, --send sends it as its first message",
-				);
-			if (command.action === NO_ACTION && command.start !== undefined)
-				missing.push(
-					`--send/--draft is about the action's wording, and --action ${NO_ACTION} has none`,
-				);
 		}
+		if (command.name !== undefined && command.name.trim().length === 0)
+			missing.push("--name needs a name: leave it out for DevHub's own label");
 		refuseMissing(missing);
 		const assigned = await this.ports.assignIssue({
 			url: command.url,
@@ -1931,7 +2216,8 @@ export class TellService {
 			action,
 			editorOnly: command.editorOnly,
 			presentation: command.presentation,
-			start: action === undefined ? undefined : command.start,
+			...(command.name === undefined ? {} : { name: command.name.trim() }),
+			offline: command.offline === true,
 		});
 		if (assigned.agentId !== undefined)
 			await this.tag(assigned.agentId, command.meta);
@@ -1940,11 +2226,17 @@ export class TellService {
 		const workspace = this.ports
 			.workspaces()
 			.find((each) => each.id === assigned.workspaceId);
+		// Said, because it is the one thing about the branch that may be old.
+		const stale =
+			command.offline === true && assigned.origin === "on-disk"
+				? " origin was not fetched: the branch was found and started from the copy on this machine."
+				: "";
 		return {
 			message:
-				assigned.agentId === undefined
+				(assigned.agentId === undefined
 					? `Opened ${workspace?.root ?? "the workspace"} for ${command.url}.`
-					: `Agent ${assigned.agentId} is taking ${command.url} in ${workspace?.root ?? "its workspace"}.`,
+					: `Agent ${assigned.agentId}${command.name === undefined ? "" : ` (${command.name.trim()})`} is taking ${command.url} in ${workspace?.root ?? "its workspace"}.`) +
+				stale,
 			data: { ...assigned, root: workspace?.root },
 		};
 	}
@@ -2008,6 +2300,7 @@ export class TellService {
 		name: string,
 		last: number | undefined,
 		since: string | undefined,
+		full = false,
 	): Promise<TellAnswer> {
 		const agent = this.agent(name);
 		const conversation = await this.guiConversation(agent);
@@ -2021,7 +2314,13 @@ export class TellService {
 		}
 		const shown = entries.slice(from);
 		const cursor = entries.at(-1)?.id ?? since ?? "";
-		const lines = shown.map(entryLine).filter((line) => line !== undefined);
+		const views = shown.map((entry) => ({
+			entry,
+			view: entryView(entry, full, agent.id),
+		}));
+		const lines = views
+			.map(({ view }) => view?.text)
+			.filter((line) => line !== undefined);
 		const requests = conversation.requests().length;
 		// Read to the end: what `wait --any` owes this caller is what came after.
 		this.memory.mark(callerKey(this.caller), agent.id, {
@@ -2040,11 +2339,42 @@ export class TellService {
 				turn: conversation.turn(),
 				requests,
 				cursor,
-				entries: shown.map((entry) => ({
+				entries: views.map(({ entry, view }) => ({
 					id: entry.id,
 					kind: entry.kind,
-					text: entryLine(entry),
+					text: view?.json,
+					truncated: view?.truncated ?? false,
+					length: view?.length ?? 0,
 				})),
+			},
+		};
+	}
+
+	/**
+	 * `agent read <a> --entry <id>`: one entry, in full. What the caller has
+	 * read (`TellMemory`) is left as it was: this is a look back, and moves
+	 * no cursor.
+	 */
+	private async readEntry(name: string, id: string): Promise<TellAnswer> {
+		const agent = this.agent(name);
+		const conversation = await this.guiConversation(agent);
+		const entry = conversation.entries().find((one) => one.id === id);
+		if (entry === undefined)
+			throw new Error(
+				`${agent.name} has no entry ${JSON.stringify(id)} (a rewind or a compaction may have taken it). Run 'devhub --tell agent read ${agent.id}'.`,
+			);
+		const view = entryView(entry, true, agent.id);
+		return {
+			message: view?.text ?? `(entry ${entry.id} has no text)`,
+			data: {
+				agentId: agent.id,
+				entry: {
+					id: entry.id,
+					kind: entry.kind,
+					text: view?.json,
+					truncated: false,
+					length: view?.length ?? 0,
+				},
 			},
 		};
 	}
@@ -2302,19 +2632,14 @@ export class TellService {
 				const news = await this.news(agent, command.until);
 				if (news !== undefined) ready.push(news);
 			}
-			// The orchestrator's own news: an answer it has not read, an
-			// agent in 不明 it has not been shown. Until 'idle' does not ask
+			// The orchestrator's own news: an answer it has not read. Until
+			// 'idle' does not ask
 			// about questions, and these are not questions, so every until
 			// but 'waiting' takes them.
 			const board =
-				command.until === "waiting"
-					? { answered: [], unaccounted: [] }
-					: this.boardNews();
+				command.until === "waiting" ? { answered: [] } : this.boardNews();
 			const reached =
-				ready.length > 0 ||
-				gone.length > 0 ||
-				board.answered.length > 0 ||
-				board.unaccounted.length > 0;
+				ready.length > 0 || gone.length > 0 || board.answered.length > 0;
 			if (reached || this.clock.now() >= deadline) {
 				const lines = [
 					...ready.map((one) => newsLine(one)),
@@ -2322,10 +2647,6 @@ export class TellService {
 					...board.answered.map(
 						(one) =>
 							`Escalation #${String(one.id)} 「${one.title}」 was answered by the person: read it with 'devhub --tell escalation show ${String(one.id)}'.`,
-					),
-					...board.unaccounted.map(
-						(one) =>
-							`${one.name} (${one.agentId}) is unaccounted for: idle since ${new Date(one.idleSince).toISOString()} with no open escalation. Give it its next task or raise an escalation ('devhub --tell board' acknowledges it).`,
 					),
 				];
 				return {
@@ -2339,7 +2660,6 @@ export class TellService {
 						ready,
 						gone,
 						answered: board.answered,
-						unaccounted: board.unaccounted,
 						agents: targets.map((target) => target.id),
 					},
 				};
@@ -2553,12 +2873,12 @@ export class TellService {
 	// --- earlier sessions -------------------------------------------------
 
 	/**
-	 * The agent picker's earlier sessions in `workspace`: every resumable
+	 * The agent picker's earlier sessions where `where` says: every resumable
 	 * profile's (or `profileId`'s), newest first, one row per session of a
 	 * CLI. A profile whose listing failed is said, as the picker says it.
 	 */
 	private async pastSessions(
-		workspace: TellWorkspace,
+		where: TellWorkspace | SessionsWhere,
 		profileId: string | undefined,
 	): Promise<{
 		readonly sessions: readonly {
@@ -2570,6 +2890,8 @@ export class TellService {
 			readonly reason: string;
 		}[];
 	}> {
+		const place: SessionsWhere =
+			"kind" in where ? where : { kind: "workspace", workspace: where };
 		const profiles = this.ports
 			.profiles()
 			.filter((profile) => profileId === undefined || profile.id === profileId);
@@ -2585,7 +2907,14 @@ export class TellService {
 			);
 		const listed = await Promise.allSettled(
 			resumable.map((profile) =>
-				this.ports.pastSessions(workspace.id, profile.id),
+				place.kind === "workspace"
+					? this.ports.pastSessions(place.workspace.id, profile.id)
+					: this.ports.pastSessionsIn(
+							place.root,
+							place.machine,
+							profile.id,
+							place.kind === "all" ? "everywhere" : "here",
+						),
 			),
 		);
 		const offered = new Set<string>();
@@ -2623,24 +2952,119 @@ export class TellService {
 		return { sessions, failures };
 	}
 
+	/** The machine a `--folder` (or `--all`) is on: the asking `devhub`'s. */
+	private callerMachine(): string {
+		return this.caller?.machine ?? "local";
+	}
+
+	/** The open workspace whose folder is `folder` on `machine`, if one is. */
+	private openAt(folder: string, machine: string): TellWorkspace | undefined {
+		const root = stripSlashes(folder);
+		return this.ports
+			.workspaces()
+			.find(
+				(workspace) =>
+					workspace.machine === machine &&
+					stripSlashes(workspace.root) === root,
+			);
+	}
+
+	/**
+	 * Where `sessions` / `agent resume` look: `--workspace W`, `--folder PATH`
+	 * (an open workspace's when one has it open), `--all`, or the caller's
+	 * own workspace — never a setting.
+	 */
+	private async sessionsWhere(asked: {
+		readonly workspace?: string;
+		readonly folder?: string;
+		readonly all?: true;
+	}): Promise<SessionsWhere> {
+		if (asked.all === true) {
+			const machine = this.callerMachine();
+			const all = this.ports
+				.workspaces()
+				.filter((workspace) => workspace.machine === machine);
+			// The listing is read from somewhere: the caller's own workspace
+			// (whose repository's worktrees it then places), else Scratch.
+			const base =
+				all.find(
+					(workspace) =>
+						this.caller?.paneless !== true &&
+						workspace.id === (this.caller?.workspaceId ?? "") &&
+						!workspace.scratch,
+				) ??
+				all.find((workspace) => workspace.scratch) ??
+				all[0];
+			if (base === undefined)
+				throw new Error(
+					`no workspace is open on ${machine}, the machine devhub runs on, to list its sessions from: open one, or give --folder <path>.`,
+				);
+			return { kind: "all", root: base.root, machine, base };
+		}
+		if (asked.folder !== undefined) {
+			const machine = this.callerMachine();
+			const root = stripSlashes(asked.folder);
+			const open = this.openAt(root, machine);
+			if (open !== undefined) return { kind: "workspace", workspace: open };
+			const kind = await this.ports.pathKind(root, machine);
+			if (kind !== "directory")
+				throw new Error(
+					kind === "absent"
+						? `${root} does not exist on ${machine}: there is no folder to list or resume sessions in.`
+						: `${root} is a file, not a folder.`,
+				);
+			return { kind: "folder", root, machine };
+		}
+		return {
+			kind: "workspace",
+			workspace: this.workspace(this.workspaceOrCallers(asked.workspace)),
+		};
+	}
+
 	private async sessions(
 		command: Extract<TellCommand, { verb: "sessions" }>,
 	): Promise<TellAnswer> {
-		const workspace = this.workspace(
-			this.workspaceOrCallers(command.workspace),
-		);
-		const { sessions, failures } = await this.pastSessions(
-			workspace,
-			command.profile,
+		const where = await this.sessionsWhere(command);
+		const listed = await this.pastSessions(where, command.profile);
+		const failures = listed.failures;
+		const meta = command.meta ?? [];
+		const sessions = listed.sessions.filter(({ session }) =>
+			meta.every((pair) => session.meta?.[pair.key] === pair.value),
 		);
 		const shown = sessions.slice(0, command.limit);
 		const now = this.clock.now();
+		const listedRoot =
+			where.kind === "workspace"
+				? where.workspace.root
+				: where.kind === "folder"
+					? where.root
+					: undefined;
+		const machine =
+			where.kind === "workspace" ? where.workspace.machine : where.machine;
+		const rows = shown.map(({ profile, session }) => {
+			const folder = sessionFolder(where, session);
+			const open =
+				folder === undefined ? undefined : this.openAt(folder, machine);
+			return { profile, session, folder, open };
+		});
+		const named =
+			where.kind === "all"
+				? `any folder on ${machine}`
+				: `${listedRoot ?? ""}${where.kind === "folder" ? " (not open)" : ""}`;
 		return {
 			message: [
 				...(shown.length === 0
-					? [`No earlier sessions in ${workspace.root}.`]
-					: shown.map(({ profile, session }) =>
-							sessionLine(profile, session, now),
+					? [
+							meta.length > 0
+								? `No earlier session in ${named} carries ${meta.map((pair) => `${pair.key}=${pair.value}`).join(" ")}.`
+								: `No earlier sessions in ${named}.`,
+						]
+					: rows.map((row) =>
+							sessionLine(row.profile, row.session, now, {
+								listedRoot,
+								folder: row.folder,
+								open: row.open?.id,
+							}),
 						)),
 				...failures.map(
 					(one) =>
@@ -2651,17 +3075,24 @@ export class TellService {
 					: []),
 			].join("\n"),
 			data: {
-				workspaceId: workspace.id,
-				sessions: shown.map(({ profile, session }) => ({
+				scope: where.kind,
+				workspaceId: where.kind === "workspace" ? where.workspace.id : null,
+				folder: listedRoot ?? null,
+				machine,
+				sessions: rows.map(({ profile, session, folder, open }) => ({
 					id: session.id,
 					profile,
 					title: session.title,
 					agentName: session.agentName ?? null,
+					meta: session.meta ?? {},
+					liveAgentId: session.liveAgentId ?? null,
 					updatedAt: iso(session.updatedAt),
 					cwd: session.cwd ?? null,
+					folder: folder ?? null,
+					openWorkspaceId: open?.id ?? null,
 					branch: session.worktree?.branch ?? session.branch ?? null,
 					worktree: session.worktree ?? null,
-					resumable: session.resumableHere || session.worktree !== undefined,
+					resumable: folder !== undefined,
 				})),
 				more: sessions.length - shown.length,
 				failures,
@@ -2672,30 +3103,7 @@ export class TellService {
 	private async resume(
 		command: Extract<TellCommand, { verb: "agent-resume" }>,
 	): Promise<TellAnswer> {
-		const workspace = this.workspace(
-			this.workspaceOrCallers(command.workspace),
-		);
-		const { sessions } = await this.pastSessions(workspace, command.profile);
-		const exact = sessions.filter(
-			({ session }) => session.id === command.session,
-		);
-		const matches =
-			exact.length > 0
-				? exact
-				: sessions.filter(
-						({ session }) =>
-							command.session.length >= 4 &&
-							session.id.startsWith(command.session),
-					);
-		if (matches.length === 0)
-			throw new Error(
-				`there is no earlier session ${JSON.stringify(command.session)} in ${workspace.root}. Run 'devhub --tell sessions --workspace ${workspace.id}'.`,
-			);
-		if (new Set(matches.map(({ session }) => session.id)).size > 1)
-			throw new Error(
-				`${JSON.stringify(command.session)} is the start of more than one session's id: ${matches.map(({ session }) => session.id).join(", ")}.`,
-			);
-		const { profile, session } = matches[0]!;
+		const { where, profile, session } = await this.sessionToResume(command);
 		// Two profiles of one kind both list the session (the listing shows it
 		// once, under the first): which one goes on with it is the caller's.
 		if (command.profile === undefined) {
@@ -2711,31 +3119,240 @@ export class TellService {
 					`--profile is required: session ${session.id} is a ${kind ?? "?"} session, and ${same.join(", ")} all run ${kind ?? "it"} (see devhub --tell profiles)`,
 				);
 		}
-		if (!session.resumableHere && session.worktree === undefined)
-			throw new Error(
-				`session ${session.id} ran in ${session.cwd ?? "another folder"}, and its CLI resumes it only there: open that folder as a workspace and resume it from there.`,
-			);
-		const agentId = await this.ports.resumeSession(
-			workspace.id,
-			profile,
-			session,
+		const agentId = await this.resumeWhere(where, profile, session);
+		// The name and the pairs it had go on with it, as the window gives
+		// them back; --name is the caller's own.
+		const name = command.name ?? session.agentName;
+		if (name !== undefined) await this.ports.renameAgent(agentId, name);
+		const meta = session.meta ?? {};
+		await this.tag(
+			agentId,
+			Object.entries(meta).map(([key, value]) => ({ key, value })),
 		);
-		if (command.name !== undefined)
-			await this.ports.renameAgent(agentId, command.name);
 		const placed = this.ports
 			.workspaces()
 			.find((each) => each.agents.some((one) => one.id === agentId));
-		const root = placed?.root ?? session.worktree?.root ?? workspace.root;
+		const root =
+			placed?.root ??
+			session.worktree?.root ??
+			sessionFolder(where, session) ??
+			"";
 		return {
-			message: `Agent ${agentId} (${profile}) is going on with ${JSON.stringify(sessionTitle(session))} (${session.id}) in ${root}.`,
+			message: `Agent ${agentId} (${profile}) is going on with ${JSON.stringify(sessionTitle(session))} (${session.id}) in ${root}${Object.keys(meta).length === 0 ? "" : `, with ${metaWords(meta) ?? ""}`}.`,
 			data: {
 				agentId,
 				session: session.id,
 				profile,
 				workspaceId: placed?.id ?? null,
 				root,
+				name: name ?? null,
+				meta,
 			},
 		};
+	}
+
+	/**
+	 * The session `agent resume` names, and where it was listed: where
+	 * `--workspace` / `--folder` say, or the caller's workspace and then
+	 * every folder's sessions (`sessions --all`).
+	 */
+	private async sessionToResume(
+		command: Extract<TellCommand, { verb: "agent-resume" }>,
+	): Promise<{
+		readonly where: SessionsWhere;
+		readonly profile: string;
+		readonly session: TellPastSession;
+	}> {
+		const explicit =
+			command.workspace !== undefined ||
+			command.folder !== undefined ||
+			(this.caller !== undefined && this.caller.paneless !== true);
+		if (explicit) {
+			const where = await this.sessionsWhere(command);
+			const { sessions } = await this.pastSessions(where, command.profile);
+			const found = matchSession(sessions, command.session);
+			if (found !== undefined) return { where, ...found };
+			if (command.workspace !== undefined || command.folder !== undefined)
+				throw new Error(
+					`there is no earlier session ${JSON.stringify(command.session)} in ${where.kind === "workspace" ? where.workspace.root : where.kind === "folder" ? where.root : "any folder"}. Run 'devhub --tell sessions ${where.kind === "workspace" ? `--workspace ${where.workspace.id}` : `--folder ${where.kind === "folder" ? where.root : "<path>"}`}'.`,
+				);
+		}
+		const where = await this.sessionsWhere({ all: true });
+		const { sessions } = await this.pastSessions(where, command.profile);
+		const found = matchSession(sessions, command.session);
+		if (found !== undefined) return { where, ...found };
+		throw new Error(
+			`there is no earlier session ${JSON.stringify(command.session)} here or among the newest of every folder on ${this.callerMachine()}. Run 'devhub --tell sessions --all', or give --folder <path> for an older one.`,
+		);
+	}
+
+	/**
+	 * Start the new Agent on `session` where it belongs: the listed
+	 * workspace, its worktree (opened, or checked out again), or its own
+	 * folder — opened unfocused when no workspace has it open, and its
+	 * worktree checked out again when it was one that is gone.
+	 */
+	private async resumeWhere(
+		where: SessionsWhere,
+		profile: string,
+		session: TellPastSession,
+	): Promise<string> {
+		const workspace =
+			where.kind === "workspace"
+				? where.workspace
+				: where.kind === "all"
+					? where.base
+					: undefined;
+		if (session.worktree !== undefined || session.resumableHere) {
+			if (
+				workspace !== undefined &&
+				(where.kind !== "all" || session.worktree !== undefined)
+			)
+				return this.ports.resumeSession(workspace.id, profile, session);
+			if (where.kind === "folder")
+				return this.ports.resumeSessionIn(
+					where.root,
+					where.machine,
+					profile,
+					session,
+				);
+		}
+		const machine =
+			where.kind === "workspace" ? where.workspace.machine : where.machine;
+		const folder = sessionFolder(where, session);
+		if (folder === undefined)
+			throw new Error(
+				`session ${session.id} does not say which folder it ran in: give --folder <path> to resume it there.`,
+			);
+		const here = { ...session, resumableHere: true, worktree: undefined };
+		const open = this.openAt(folder, machine);
+		if (open !== undefined)
+			return this.ports.resumeSession(open.id, profile, here);
+		const kind = await this.ports.pathKind(folder, machine);
+		if (kind === "directory")
+			return this.ports.resumeSessionIn(folder, machine, profile, here);
+		if (kind === "file")
+			throw new Error(
+				`session ${session.id} ran in ${folder}, which is now a file: there is no folder to resume it in.`,
+			);
+		// Gone: a DevHub worktree of a clone is made again, as the picker does.
+		const clones = await this.clonesFor(folder, machine);
+		if (clones.length === 0)
+			throw new Error(
+				`session ${session.id} ran in ${folder}, which no longer exists on ${machine}, and it is not a worktree of a clone DevHub can find (an open workspace's repository, or a folder beside it named like ${folder.slice(0, folder.lastIndexOf("_") + 1) || "<clone>_"}): nothing can check it out again. Give --folder <clone> if it was a worktree of one.`,
+			);
+		if (clones.length > 1)
+			throw new Error(
+				`--folder is required: session ${session.id} ran in ${folder}, which no longer exists, and more than one clone could check it out again:\n${clones.map((clone) => `  --folder ${clone.root}`).join("\n")}`,
+			);
+		const [clone] = clones;
+		const branch = session.branch;
+		if (branch === undefined)
+			throw new Error(
+				`session ${session.id} ran in ${clone!.worktree}, which no longer exists, and it did not record which branch it was on, so there is no worktree to make again for it.`,
+			);
+		return this.ports.resumeSessionIn(clone!.root, machine, profile, {
+			...session,
+			resumableHere: false,
+			worktree: { root: clone!.worktree, branch, present: false },
+		});
+	}
+
+	/**
+	 * The clones `folder` would be one of DevHub's worktrees of
+	 * (`worktreeSiblingPrefix`: `<clone>_<name>`), with the worktree's own
+	 * folder: open workspaces' repositories, and folders beside it that are
+	 * there and named like one.
+	 */
+	private async clonesFor(
+		folder: string,
+		machine: string,
+	): Promise<readonly { readonly root: string; readonly worktree: string }[]> {
+		const found = new Map<string, string>();
+		const worktreeOf = (clone: string): string | undefined => {
+			const prefix = `${stripSlashes(clone)}_`;
+			if (!folder.startsWith(prefix)) return undefined;
+			const segment = folder.slice(prefix.length).split("/")[0] ?? "";
+			return segment.length === 0 ? undefined : `${prefix}${segment}`;
+		};
+		for (const workspace of this.ports.workspaces()) {
+			if (workspace.scratch || workspace.machine !== machine) continue;
+			const clone = workspace.worktreeOf ?? workspace.root;
+			const worktree = worktreeOf(clone);
+			if (worktree !== undefined) found.set(stripSlashes(clone), worktree);
+		}
+		const parts = folder.split("/");
+		for (let at = 1; at < parts.length; at += 1) {
+			const part = parts[at]!;
+			for (
+				let cut = part.indexOf("_");
+				cut > 0;
+				cut = part.indexOf("_", cut + 1)
+			) {
+				const clone = [...parts.slice(0, at), part.slice(0, cut)].join("/");
+				if (found.has(clone)) continue;
+				const worktree = worktreeOf(clone);
+				if (worktree === undefined) continue;
+				if ((await this.ports.pathKind(clone, machine)) === "directory")
+					found.set(clone, worktree);
+			}
+		}
+		return [...found].map(([root, worktree]) => ({ root, worktree }));
+	}
+
+	/** `session meta`: a session's pairs, kept past its agent; set or unset one. */
+	private async sessionMeta(
+		command: Extract<TellCommand, { verb: "session-meta" }>,
+	): Promise<TellAnswer> {
+		const workspace = this.workspace(
+			this.workspaceOrCallers(command.workspace),
+		);
+		const { profile, session } = await this.findSession(
+			workspace,
+			command.session,
+			command.profile,
+		);
+		if (command.op !== "list" && session.liveAgentId !== undefined)
+			throw new Error(
+				`session ${session.id} is agent ${session.liveAgentId}'s, running now: use 'agent meta ${session.liveAgentId}'.`,
+			);
+		const meta =
+			command.op === "list" || command.key === undefined
+				? (session.meta ?? {})
+				: await this.ports.setSessionMeta(
+						profile,
+						session.id,
+						command.key,
+						command.op === "set" ? command.value : undefined,
+					);
+		const entries = Object.entries(meta);
+		return {
+			message:
+				entries.length === 0
+					? `Session ${session.id} has no metadata.`
+					: entries.map(([key, value]) => `${key}=${value}`).join("\n"),
+			data: {
+				session: session.id,
+				profile,
+				liveAgentId: session.liveAgentId ?? null,
+				meta,
+			},
+		};
+	}
+
+	/** The one earlier session `id` (or a unique prefix of one) names in `workspace`. */
+	private async findSession(
+		workspace: TellWorkspace,
+		id: string,
+		profileId: string | undefined,
+	): Promise<{ readonly profile: string; readonly session: TellPastSession }> {
+		const { sessions } = await this.pastSessions(workspace, profileId);
+		const found = matchSession(sessions, id);
+		if (found === undefined)
+			throw new Error(
+				`there is no earlier session ${JSON.stringify(id)} in ${workspace.root}. Run 'devhub --tell sessions --workspace ${workspace.id}'.`,
+			);
+		return found;
 	}
 
 	// --- the app ------------------------------------------------------------
@@ -2777,6 +3394,123 @@ export class TellService {
 		};
 	}
 
+	// --- devhub: links (`model/devhubLink.ts`) ---------------------------------
+
+	/**
+	 * An escalation's `--link`s, each `devhub:` one checked against what is
+	 * open and written canonically (an http(s) one is the model's to check),
+	 * and the `devhub:` links its Markdown body makes, checked the same way.
+	 */
+	private async checkedLinks(
+		links: readonly string[],
+		markdown: string,
+	): Promise<readonly string[]> {
+		const checked: string[] = [];
+		for (const link of links)
+			checked.push(isDevhubLink(link) ? await this.checkedLink(link) : link);
+		for (const link of devhubLinksIn(markdown)) await this.checkedLink(link);
+		return checked;
+	}
+
+	/** A `devhub:` link to something open, canonically; refused otherwise. */
+	private async checkedLink(text: string): Promise<string> {
+		const parsed = parseDevhubLink(text);
+		if (!parsed.ok)
+			throw new Error(
+				`${JSON.stringify(text)} is not a valid devhub: link: ${parsed.problem} A devhub: link is one of:\n${DEVHUB_LINK_FORMS.map((form) => `  ${form}`).join("\n")}\n'devhub --tell link ...' makes one.`,
+			);
+		try {
+			return formatDevhubLink(await this.linkTarget(parsed.link));
+		} catch (error: unknown) {
+			throw new Error(
+				`${text} leads nowhere: ${error instanceof Error ? error.message : String(error)}`,
+			);
+		}
+	}
+
+	/** The link, naming what is open by its id; refused when nothing is. */
+	private async linkTarget(link: DevhubLink): Promise<DevhubLink> {
+		switch (link.kind) {
+			case "agent":
+				return { kind: "agent", agent: this.agent(link.agent).id };
+			case "workspace":
+				return {
+					kind: "workspace",
+					workspace: this.workspace(link.workspace).id,
+				};
+			case "escalation":
+				return { kind: "escalation", id: this.escalation(link.id).id };
+			case "orchestrator":
+				return link;
+			case "session": {
+				const agentId = await this.ports.sessionAgent?.(link.session);
+				if (agentId === undefined)
+					throw new Error(
+						`no agent is running the session ${JSON.stringify(link.session)}. A devhub:session link shows the agent that runs it; 'devhub --tell agents' lists them.`,
+					);
+				return link;
+			}
+			case "file": {
+				const all = this.ports.workspaces();
+				const machine = this.caller?.machine;
+				const here =
+					machine === undefined
+						? all
+						: all.filter((workspace) => workspace.machine === machine);
+				const owner = owningWorkspace(
+					link.path,
+					(here.length === 0 ? all : here).map((workspace) => ({
+						...workspace,
+						label: workspace.name,
+						local: workspace.machine === "local",
+						agents: [],
+					})),
+				);
+				if (owner === undefined)
+					throw new Error(
+						`no open workspace holds ${link.path}. A devhub:file link opens in the workspace whose folder holds it: ${all.map((workspace) => workspace.root).join(", ") || "none is open"}.`,
+					);
+				const kind = await this.ports.fileKind?.(owner.machine, link.path);
+				if (kind === "absent")
+					throw new Error(`there is no file ${link.path}.`);
+				if (kind === "directory")
+					throw new Error(
+						`${link.path} is a folder; a devhub:file link names a file (a folder's workspace is devhub:workspace/<w>).`,
+					);
+				return link;
+			}
+		}
+	}
+
+	private async makeLink(
+		command: Extract<TellCommand, { verb: "link" }>,
+	): Promise<TellAnswer> {
+		const asked: DevhubLink = (() => {
+			const target = command.target ?? "";
+			switch (command.kind) {
+				case "agent":
+					return { kind: "agent", agent: target };
+				case "workspace":
+					return { kind: "workspace", workspace: target };
+				case "escalation":
+					return { kind: "escalation", id: Number(target) };
+				case "orchestrator":
+					return { kind: "orchestrator" };
+				case "session":
+					return { kind: "session", session: target };
+				case "file":
+					return {
+						kind: "file",
+						path: target,
+						...(command.line === undefined ? {} : { line: command.line }),
+						...(command.column === undefined ? {} : { column: command.column }),
+					};
+			}
+		})();
+		const link = formatDevhubLink(await this.linkTarget(asked));
+		return { message: link, data: { link } };
+	}
+
 	private async focus(target: string): Promise<TellAnswer> {
 		if (target === "orchestrator") {
 			await this.ports.orchestrator.focus();
@@ -2809,12 +3543,17 @@ export class TellService {
 
 // --- words ------------------------------------------------------------------
 
-/** One stretch of an agent in 不明: it is new again each time it goes idle. */
-function unaccountedKey(one: {
-	readonly agentId: string;
-	readonly idleSince: number;
-}): string {
-	return `${one.agentId}@${String(one.idleSince)}`;
+/**
+ * The `devhub:` links a Markdown body makes: `[text](devhub:…)`,
+ * `[text](<devhub:…>)` and `<devhub:…>`.
+ */
+export function devhubLinksIn(markdown: string): readonly string[] {
+	const found: string[] = [];
+	for (const match of markdown.matchAll(
+		/\]\(\s*<?(devhub:[^\s)>]+)>?|<(devhub:[^\s>]+)>/giu,
+	))
+		found.push((match[1] ?? match[2])!);
+	return found;
 }
 
 function agentsText(one: EscalationWire): string {
@@ -2824,6 +3563,59 @@ function agentsText(one: EscalationWire): string {
 }
 
 /** A session's name in a line: its title, or the agent's name it ran under. */
+/** Where `sessions` and `agent resume` look (`TellService.sessionsWhere`). */
+type SessionsWhere =
+	| { readonly kind: "workspace"; readonly workspace: TellWorkspace }
+	/** A folder no workspace has open. */
+	| { readonly kind: "folder"; readonly root: string; readonly machine: string }
+	/** Every folder's, read from `base` (whose repository's worktrees are placed). */
+	| {
+			readonly kind: "all";
+			readonly root: string;
+			readonly machine: string;
+			readonly base: TellWorkspace;
+	  };
+
+function stripSlashes(path: string): string {
+	return path.length > 1 ? path.replace(/\/+$/u, "") : path;
+}
+
+/**
+ * The folder a listed session is gone on with in: its worktree's, the
+ * listed folder's when its CLI resumes it there, else the one it ran in.
+ */
+function sessionFolder(
+	where: SessionsWhere,
+	session: TellPastSession,
+): string | undefined {
+	if (session.worktree !== undefined) return session.worktree.root;
+	if (session.resumableHere)
+		return where.kind === "workspace" ? where.workspace.root : where.root;
+	return session.cwd === undefined ? undefined : stripSlashes(session.cwd);
+}
+
+/** The one session `id` (or a unique prefix of one) names; undefined for none. */
+function matchSession(
+	sessions: readonly {
+		readonly profile: string;
+		readonly session: TellPastSession;
+	}[],
+	id: string,
+): { readonly profile: string; readonly session: TellPastSession } | undefined {
+	const exact = sessions.filter(({ session }) => session.id === id);
+	const matches =
+		exact.length > 0
+			? exact
+			: sessions.filter(
+					({ session }) => id.length >= 4 && session.id.startsWith(id),
+				);
+	if (new Set(matches.map(({ session }) => session.id)).size > 1)
+		throw new Error(
+			`${JSON.stringify(id)} is the start of more than one session's id: ${matches.map(({ session }) => session.id).join(", ")}.`,
+		);
+	return matches[0];
+}
+
 function sessionTitle(session: TellPastSession): string {
 	return session.title.length > 0 ? session.title : (session.agentName ?? "");
 }
@@ -2832,8 +3624,17 @@ function sessionLine(
 	profile: string,
 	session: TellPastSession,
 	now: number,
+	place: {
+		/** The folder listed (absent for --all): rows there say nothing more. */
+		readonly listedRoot: string | undefined;
+		readonly folder: string | undefined;
+		/** The open workspace that has `folder`, if one does. */
+		readonly open: string | undefined;
+	},
 ): string {
 	const worktree = session.worktree;
+	const elsewhere =
+		place.folder !== undefined && place.folder !== place.listedRoot;
 	return [
 		session.id,
 		profile,
@@ -2847,9 +3648,20 @@ function sessionLine(
 			: session.branch === undefined
 				? undefined
 				: `branch ${session.branch}`,
-		session.resumableHere || worktree !== undefined
+		place.folder === undefined
+			? "folder unknown: resume with --folder"
+			: elsewhere && worktree === undefined
+				? `in ${place.folder}`
+				: undefined,
+		!elsewhere || worktree?.present === false
 			? undefined
-			: `not resumable here (ran in ${session.cwd ?? "another folder"})`,
+			: place.open === undefined
+				? "not open"
+				: `open as ${place.open}`,
+		session.liveAgentId === undefined
+			? undefined
+			: `running in agent ${session.liveAgentId}`,
+		metaWords(session.meta ?? {}),
 	]
 		.filter((part) => part !== undefined)
 		.join("  ");
@@ -3261,11 +4073,84 @@ function clip(text: string): string {
 	return flat.length > LINE_LIMIT ? `${flat.slice(0, LINE_LIMIT)}…` : flat;
 }
 
+/**
+ * One entry as `agent read` shows it. `text` is its line: clipped, unless
+ * `full`, and then saying so and how to read it whole (`--entry`); `json`
+ * is the same without that note. `length` is the whole text's, in
+ * characters, and `truncated` whether `text` is less than it.
+ */
+export function entryView(
+	entry: TranscriptEntry,
+	full: boolean,
+	agentId: string,
+):
+	| {
+			readonly text: string;
+			readonly json: string;
+			readonly truncated: boolean;
+			readonly length: number;
+	  }
+	| undefined {
+	const whole = entryText(entry, true);
+	if (whole === undefined) return undefined;
+	const length = [...whole].length;
+	if (full) return { text: whole, json: whole, truncated: false, length };
+	const short = entryText(entry, false) ?? "";
+	if (short === whole)
+		return { text: whole, json: whole, truncated: false, length };
+	return {
+		text: `${short} (truncated, ${length.toLocaleString("en-US")} chars; devhub --tell agent read ${agentId} --entry ${entry.id})`,
+		json: short,
+		truncated: true,
+		length,
+	};
+}
+
 /** One transcript entry, as a line or two of text. */
 export function entryLine(entry: TranscriptEntry): string | undefined {
+	return entryText(entry, false);
+}
+
+/** A tool's output as text: what it printed, said once each. */
+function toolOutputText(output: ToolOutput | undefined): string {
+	if (output === undefined) return "";
+	return output
+		.map((part) => {
+			switch (part.kind) {
+				case "text":
+					return part.text;
+				case "image":
+					return "[image]";
+				case "reference":
+					return `[tool ${part.name}]`;
+				case "command":
+					return [
+						part.output,
+						part.stderr === undefined || part.stderr.length === 0
+							? undefined
+							: `[stderr]\n${part.stderr}`,
+						part.interrupted
+							? "[interrupted]"
+							: part.exitCode === undefined
+								? undefined
+								: `[exit ${String(part.exitCode)}]`,
+					]
+						.filter((piece) => piece !== undefined)
+						.join("\n");
+				case "persisted":
+					return `${part.preview}\n[${part.note}]`;
+			}
+		})
+		.join("\n")
+		.trim();
+}
+
+/** An entry's text: clipped, or (`whole`) all of it, a tool's output too. */
+function entryText(entry: TranscriptEntry, whole: boolean): string | undefined {
+	const cut = whole ? (text: string) => text.trim() : clip;
 	switch (entry.kind) {
 		case "user":
-			return `> ${clip(entry.text)}`;
+			return `> ${cut(entry.text)}`;
 		case "answer":
 			return `> (answered) ${entry.answers
 				.map((answer) =>
@@ -3277,22 +4162,25 @@ export function entryLine(entry: TranscriptEntry): string | undefined {
 				)
 				.join("; ")}`;
 		case "command":
-			return `$ ${entry.line ?? ""}${entry.output === undefined ? "" : `\n${clip(entry.output)}`}`;
+			return `$ ${entry.line ?? ""}${entry.output === undefined ? "" : `\n${cut(entry.output)}`}`;
 		case "assistant": {
 			const text = entry.blocks
 				.filter((block) => block.kind === "text")
 				.map((block) => block.markdown)
 				.join("\n");
-			return text.trim().length === 0 ? undefined : clip(text);
+			return text.trim().length === 0 ? undefined : cut(text);
 		}
-		case "tool":
-			return `[${entry.tool}] ${clip(entry.title)} (${entry.status})`;
+		case "tool": {
+			const line = `[${entry.tool}] ${cut(entry.title)} (${entry.status})`;
+			const output = toolOutputText(entry.output);
+			return whole && output.length > 0 ? `${line}\n${output}` : line;
+		}
 		case "notice":
-			return `! ${clip(entry.text)}`;
+			return `! ${cut(entry.text)}`;
 		case "compaction":
 			return "-- compacted --";
 		case "turn-end":
-			return `-- turn ${entry.outcome}${entry.detail === undefined ? "" : `: ${clip(entry.detail)}`} --`;
+			return `-- turn ${entry.outcome}${entry.detail === undefined ? "" : `: ${cut(entry.detail)}`} --`;
 	}
 }
 
@@ -3511,4 +4399,101 @@ export function answeredBy(
 					? (caller?.label ?? OUTSIDE_LABEL)
 					: "a terminal outside any agent";
 	return `answered via devhub CLI by ${who}`;
+}
+
+/** `orchestrator status`'s GitHub line: polling, suspended by the pause, or idle and why. */
+function githubPollingLine(board: OrchestratorBoardWire): string {
+	const { state, lastAt, nextAt, rateLimit, boards, problem } = board.github;
+	const why =
+		state === "suspended"
+			? " (events paused: GitHub is not polled)"
+			: state === "idle"
+				? board.orchestratorAgentId === undefined
+					? " (no orchestrator)"
+					: " (no [orchestrator.github] projects)"
+				: "";
+	return [
+		`GitHub polling: ${state}${why}`,
+		...(boards === undefined || boards.length === 0
+			? []
+			: [`boards ${boards.map((one) => one.ref).join(" ")}`]),
+		...(lastAt === undefined ? [] : [`last ${new Date(lastAt).toISOString()}`]),
+		...(nextAt === undefined ? [] : [`next ${new Date(nextAt).toISOString()}`]),
+		...(rateLimit === undefined
+			? []
+			: [
+					`rate limit ${String(rateLimit.remaining)}/${String(rateLimit.limit)} left`,
+				]),
+		...(problem === undefined ? [] : [problem]),
+	].join(", ");
+}
+
+/**
+ * Each board's last full pass, counted: `acme/7 (Team): 42 items, 5 assigned
+ * to me, 2 unattended`; `not read yet` before the first.
+ */
+function githubBoardLines(board: OrchestratorBoardWire): string[] {
+	if (board.github.state === "idle") return [];
+	return (board.github.boards ?? []).map(
+		(one) =>
+			`  ${one.ref}${one.title === undefined ? "" : ` (${one.title})`}: ${
+				one.items === undefined
+					? "not read yet"
+					: `${String(one.items)} items, ${String(one.assigned ?? 0)} assigned to me, ${String(one.unattended ?? 0)} unattended`
+			}`,
+	);
+}
+
+/** `board`'s GitHub part: the Issues of mine no agent is on (`github.unattended`). */
+function unattendedLines(board: OrchestratorBoardWire): string[] {
+	const list = board.github.unattended;
+	if (list === undefined) return [];
+	return [
+		`unattended Issues (${String(list.length)}, assigned to me, open, no agent):`,
+		...list.map(
+			(one) =>
+				`  #${String(one.number)}  ${one.title ?? ""}  ${one.repo}  lane=${one.lane ?? "(none)"}${one.url === undefined ? "" : `  ${one.url}`}`,
+		),
+		...(list.length === 0
+			? []
+			: [
+					"Give each an agent ('issue assign … --meta issue=N'), or raise an escalation.",
+				]),
+	];
+}
+
+/** The ranking a command gives, as the port takes it. */
+function rankOf(command: {
+	readonly priority?: "high" | "normal" | "low";
+	readonly effort?: "quick" | "normal" | "deep";
+	readonly rankNote?: string;
+}): TellEscalationRank {
+	return {
+		...(command.priority === undefined ? {} : { priority: command.priority }),
+		...(command.effort === undefined ? {} : { effort: command.effort }),
+		...(command.rankNote === undefined ? {} : { note: command.rankNote }),
+	};
+}
+
+/** `priority high, effort quick: blocks the release`. */
+function rankText(one: EscalationWire): string {
+	return `priority ${one.priority ?? "normal"}, effort ${one.effort ?? "normal"}${one.rankNote === undefined ? "" : `: ${one.rankNote}`}`;
+}
+
+/** `escalation show`'s line for a note (an entry with a `kind`). */
+function noteLine(entry: EscalationWire["entries"][number]): string {
+	const at = new Date(entry.at).toISOString();
+	const note = entry.markdown === "" ? "" : `: ${entry.markdown}`;
+	switch (entry.kind) {
+		case "direct":
+			return `--- the person talked to ${entry.agent ?? "an agent"} directly, ${at} (read it: devhub --tell agent read ${entry.agent ?? "<agent>"})`;
+		case "resumed":
+			return `--- ${entry.agent ?? "an agent"} went back to work, ${at}: no longer waiting for an answer`;
+		case "taken":
+			return `--- moved to in_progress (not an answer), ${at}${note}`;
+		case "wait":
+			return `--- waiting on: ${entry.markdown}${entry.dueAt === undefined ? "" : ` (at ${new Date(entry.dueAt).toISOString()})`}, since ${at}`;
+		default:
+			return `--- held in in_progress by the orchestrator, ${at}${note}`;
+	}
 }

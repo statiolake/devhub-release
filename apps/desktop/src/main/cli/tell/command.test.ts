@@ -173,6 +173,29 @@ describe("devhub --tell's arguments", () => {
 		);
 	});
 
+	it("reads issue assign's --name and --offline", () => {
+		expect(
+			told(
+				"issue",
+				"assign",
+				"u",
+				"--branch",
+				"b",
+				"--name",
+				"login fix",
+				"--offline",
+			),
+		).toEqual({
+			verb: "issue-assign",
+			url: "u",
+			branch: "b",
+			name: "login fix",
+			offline: true,
+			place: "worktree",
+			editorOnly: false,
+		});
+	});
+
 	it("reads the per-agent subcommands", () => {
 		expect(told("agent", "read", "a1", "--last", "5", "--since", "e9")).toEqual(
 			{ verb: "agent-read", agent: "a1", last: 5, since: "e9" },
@@ -276,6 +299,16 @@ describe("a tell command off the socket", () => {
 				branch: "b",
 				place: "root",
 				editorOnly: false,
+			},
+			{
+				verb: "issue-assign",
+				url: "u",
+				repo: "/r",
+				branch: "b",
+				place: "worktree",
+				editorOnly: false,
+				name: "login fix",
+				offline: true,
 			},
 			{ verb: "agent-read", agent: "a", last: 3, since: "e" },
 			{ verb: "agent-send", agent: "a", text: "t" },
@@ -539,9 +572,80 @@ describe("devhub --tell's orchestration commands", () => {
 			"agent wait --all [<a>...]",
 			"agent stop <a>",
 			"agent restart <a>",
-			"sessions [--workspace <w>] [--profile <p>] [--limit <n>]",
+			"sessions [--workspace <w> | --folder <path> | --all] [--profile <p>]",
 			"agent resume <session>",
 		])
 			expect(TELL_USAGE).toContain(line);
+	});
+});
+
+describe("devhub --tell link", () => {
+	it("reads what to link to, a file's line and column apart", () => {
+		expect(told("link", "agent", "aaaa")).toEqual({
+			verb: "link",
+			kind: "agent",
+			target: "aaaa",
+		});
+		expect(told("link", "escalation", "#12")).toEqual({
+			verb: "link",
+			kind: "escalation",
+			target: "12",
+		});
+		expect(told("link", "orchestrator")).toEqual({
+			verb: "link",
+			kind: "orchestrator",
+		});
+		expect(told("link", "file", "/a/b.ts:12:3")).toEqual({
+			verb: "link",
+			kind: "file",
+			target: "/a/b.ts",
+			line: 12,
+			column: 3,
+		});
+		expect(told("link", "file", "src/b.ts")).toEqual({
+			verb: "link",
+			kind: "file",
+			target: "src/b.ts",
+		});
+		expect(refusal("link", "robot", "x")).toMatch(/agent, workspace, file/u);
+		expect(refusal("link", "agent")).toMatch(/<agent>/u);
+		expect(refusal("link", "file", "a.ts:0")).toMatch(/start at 1/u);
+		expect(TELL_USAGE).toContain("link agent <a> | workspace <w> | file");
+	});
+
+	it("comes back off the socket as it went, a file's path absolute", () => {
+		const file: TellCommand = {
+			verb: "link",
+			kind: "file",
+			target: "/a/b.ts",
+			line: 2,
+		};
+		expect(tellCommandFrom(JSON.parse(JSON.stringify(file)))).toEqual(file);
+		expect(() =>
+			tellCommandFrom({ verb: "link", kind: "file", target: "b.ts" }),
+		).toThrow(/absolute/u);
+		expect(() => tellCommandFrom({ verb: "link", kind: "robot" })).toThrow(
+			/kind/u,
+		);
+	});
+
+	it("takes --link on escalation ask", () => {
+		expect(
+			told(
+				"escalation",
+				"ask",
+				"3",
+				"--body",
+				"b",
+				"--link",
+				"devhub:orchestrator",
+			),
+		).toEqual({
+			verb: "escalation-ask",
+			id: 3,
+			body: "b",
+			options: [],
+			links: ["devhub:orchestrator"],
+		});
 	});
 });

@@ -654,11 +654,38 @@ describe("the layout toggles", () => {
 					context: { kind: "agent", agentId: "b1" },
 				}),
 			),
-		).toEqual({ kind: "toggle-scratch", focus: "editor" });
+		).toEqual({ kind: "toggle-place", place: "scratch", focus: "editor" });
 		expect(run("toggle_scratch", snapshotOf())).toEqual({
-			kind: "toggle-scratch",
+			kind: "toggle-place",
+			place: "scratch",
 			focus: "editor",
 		});
+	});
+
+	it("asks the model for the jump to the Orchestrator, from either end of it", () => {
+		// Ungated, like the jump to Scratch: the screen is there with or
+		// without an orchestrator assigned, and the way back is the model's.
+		const expected = {
+			kind: "toggle-place",
+			place: "orchestrator",
+			focus: "editor",
+		};
+		expect(
+			run(
+				"toggle_orchestrator",
+				snapshotOf({
+					workspaces: [two],
+					context: { kind: "agent", agentId: "b1" },
+				}),
+			),
+		).toEqual(expected);
+		expect(run("toggle_orchestrator", snapshotOf())).toEqual(expected);
+		expect(
+			run(
+				"toggle_orchestrator",
+				snapshotOf({ context: { kind: "orchestrator" } }),
+			),
+		).toEqual(expected);
 	});
 
 	it("moves the keyboard to the other pane of a split, and nowhere else", () => {
@@ -1323,5 +1350,46 @@ describe("reopening what was closed", () => {
 		expect(matchChord(defaultChordTable(), stroke)?.commandId).toBe(
 			"reopen_closed",
 		);
+	});
+});
+
+describe("the Orchestrator row's Workspace", () => {
+	const orchestrator = workspace("orch-ws", ["orch", "helper"], {
+		label: "Orchestrator",
+	});
+	const withOrchestrator = (context: NavigationContext): AppSnapshotWire => ({
+		...snapshotOf({ workspaces: [orchestrator, one], context }),
+		orchestratorAgentId: "orch",
+		orchestratorWorkspaceId: "orch-ws",
+	});
+
+	it("walks its helpers, but neither its row nor the orchestrator agent", () => {
+		expect(
+			run("next_tab", withOrchestrator({ kind: "agent", agentId: "helper" })),
+		).toEqual(passes(SCRATCH));
+		expect(run("previous_tab", withOrchestrator(SCRATCH))).toEqual(
+			passes({ kind: "agent", agentId: "helper" }),
+		);
+	});
+
+	it("gives it no digit: 1 is still the first ordinary row", () => {
+		expect(run("select_entry_1", withOrchestrator(SCRATCH))).toEqual(
+			selects({ kind: "workspace", workspaceId: "one" }),
+		);
+	});
+
+	it("does not close it, from its editor or from a helper", () => {
+		expect(
+			run(
+				"close_workspace",
+				withOrchestrator({ kind: "workspace", workspaceId: "orch-ws" }),
+			),
+		).toBeUndefined();
+		expect(
+			run(
+				"close_workspace",
+				withOrchestrator({ kind: "agent", agentId: "helper" }),
+			),
+		).toBeUndefined();
 	});
 });

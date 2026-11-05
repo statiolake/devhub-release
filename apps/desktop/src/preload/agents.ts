@@ -11,6 +11,9 @@ import {
 	CHANNELS,
 	type AgentsBridge,
 	type ContextMenuRequestWire,
+	type OrchestratorFileWire,
+	type OrchestratorFolderWire,
+	type OrchestratorViewWire,
 	type RichClipboardWire,
 	type SlideImagesRequestWire,
 	type SlidesPdfRequestWire,
@@ -18,6 +21,7 @@ import {
 import {
 	agentActionsBridge,
 	appearanceBridge,
+	on,
 	openExternalUrl,
 	openModal,
 	orchestratorBoardBridge,
@@ -48,6 +52,46 @@ const api: AgentsBridge = {
 		ipcRenderer.invoke(CHANNELS.startOrchestrator) as Promise<void>,
 	setOrchestratorPaused: (paused: boolean) =>
 		ipcRenderer.invoke(CHANNELS.setOrchestratorPaused, paused) as Promise<void>,
+	reportOrchestratorView: (view: OrchestratorViewWire) => {
+		ipcRenderer.send(CHANNELS.reportOrchestratorView, view);
+	},
+	listOrchestratorFolder: (path: string) =>
+		ipcRenderer.invoke(
+			CHANNELS.listOrchestratorFolder,
+			path,
+		) as Promise<OrchestratorFolderWire>,
+	readOrchestratorFile: (path: string) =>
+		ipcRenderer.invoke(
+			CHANNELS.readOrchestratorFile,
+			path,
+		) as Promise<OrchestratorFileWire>,
+	openOrchestratorFile: (path: string) =>
+		ipcRenderer.invoke(CHANNELS.openOrchestratorFile, path) as Promise<void>,
+	openLinkedFile: (workspaceId, path, range) =>
+		ipcRenderer.invoke(
+			CHANNELS.openLinkedFile,
+			workspaceId,
+			path,
+			range,
+		) as Promise<void>,
+	devhubSessionAgent: (session) =>
+		ipcRenderer.invoke(CHANNELS.devhubSessionAgent, session) as Promise<
+			string | null
+		>,
+	resolveEscalationPaths: (cwd, paths) =>
+		ipcRenderer.invoke(CHANNELS.resolveEscalationPaths, cwd, paths) as Promise<
+			readonly (string | null)[]
+		>,
+	readEscalationEmbed: (path) =>
+		ipcRenderer.invoke(CHANNELS.readEscalationEmbed, path) as ReturnType<
+			AgentsBridge["readEscalationEmbed"]
+		>,
+	escalationEmbedSignature: (path) =>
+		ipcRenderer.invoke(CHANNELS.escalationEmbedSignature, path) as Promise<
+			string | null
+		>,
+	onOrchestratorFilesChanged: (listener) =>
+		on<readonly string[]>(CHANNELS.orchestratorFilesChanged, listener),
 
 	openModal,
 	openExternalUrl,

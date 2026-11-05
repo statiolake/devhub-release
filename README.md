@@ -262,6 +262,7 @@ reader, `external`. Inside DevHub `--as` is refused: the caller is its agent.
 
 ```sh
 devhub --tell skill                                   # the /devhub SKILL.md, for agents DevHub did not start
+devhub --tell skill --orchestrator                    # the /devhub-orchestrator SKILL.md (writing make-progress), for an orchestrator DevHub did not start
 devhub --tell workspaces                              # open workspaces: id, folder, branch, worktree, Issue, PR, unresolved conversations, CI, agents
 devhub --tell workspace status W                      # one workspace's Issue, PR (draft), unresolved conversations, CI counts, as of when (--json: under "github", null when unknown)
 devhub --tell workspace open ~/src/app [--worktree 123-fix-login]   # Cmd+Q f
@@ -272,12 +273,13 @@ devhub --tell agent status A                          # one agent in detail (--j
 devhub --tell agent new --workspace W --profile P --gui|--tui [--name N] [--prompt TEXT|-] [--meta K=V]...   # Cmd+Q c
 devhub --tell agent rename A NAME | agent rename A --clear   # the row menu's Rename… (--clear: DevHub's label again)
 devhub --tell agent meta A [set KEY VALUE | unset KEY]      # an agent's own key/value pairs
-devhub --tell issue actions                           # Issue actions: id, label, draft or send in the window, wording (and none)
+devhub --tell issue actions                           # Issue actions: id, label, wording (and none)
 devhub --tell issue assign <url> --repo PATH --branch 123-fix-login-timeout|--root
-              --profile P --gui|--tui --action ID|none --send|--draft
-              [--prompt TEXT|-] [--meta K=V]...                # Cmd+Q i
-devhub --tell issue assign <url> --repo PATH --branch NAME|--root --editor-only
-devhub --tell agent read A [--last N] [--since CURSOR]   # a GUI agent's transcript, with a cursor
+              --profile P --gui|--tui --action ID|none
+              [--name N] [--prompt TEXT|-] [--meta K=V]... [--offline]   # Cmd+Q i
+devhub --tell issue assign <url> --repo PATH --branch NAME|--root --editor-only [--offline]
+devhub --tell agent read A [--last N] [--since CURSOR] [--full]   # a GUI agent's transcript, with a cursor; long entries clipped and marked
+devhub --tell agent read A --entry ID                 # one entry, whole (moves no cursor)
 devhub --tell agent send A TEXT|-                     # held until its turn ends, like the composer
 devhub --tell agent interrupt A
 devhub --tell agent requests A                        # open questions (and permission prompts, read-only)
@@ -286,10 +288,15 @@ devhub --tell agent answer A REQUEST --q 1 --option N... [--text T] --q 2 ...   
 devhub --tell agent wait A [--until idle|waiting|any] [--timeout S]
 devhub --tell agent wait --any|--all [A...] [--workspace W] [--until ...] [--timeout S]
 devhub --tell agent stop A | agent restart A          # Stop Agent, Restart Session (no sheet: the command is the decision)
-devhub --tell sessions [--workspace W] [--profile P] [--limit N]   # earlier sessions, as the agent picker lists them
-devhub --tell agent resume SESSION [--workspace W] [--profile P] [--name N]   # one of them, in a new GUI agent
+devhub --tell sessions [--workspace W | --folder PATH | --all] [--profile P] [--limit N] [--meta K=V]...   # earlier sessions, as the agent picker lists them, with their meta, folder and whether it is open (--all: every folder's, newest first)
+devhub --tell session meta SESSION [set KEY VALUE | unset KEY]   # a stopped session's own key/value pairs
+devhub --tell agent resume SESSION [--workspace W | --folder PATH] [--profile P] [--name N]   # one of them, in a new GUI agent (its meta and name given back), in its own folder: opened unfocused if closed, a gone worktree checked out again
 devhub --tell commands | run <command-id>             # the command palette
 devhub --tell focus A|W | notify TEXT
+devhub --tell usage [--json]                          # each CLI's plan limits as the Sidebar shows them: per window % and reset, or no plan limits; last read and why not since (never reads itself)
+devhub --tell orchestrator events [--last N] [--json]  # the orchestrator's recent events, one line each: delivered, pending, filtered, coalesced
+devhub --tell orchestrator emit --type custom.NAME --text TEXT|-   # a custom event, through the same filter and coalescing
+devhub --tell orchestrator timer list | set NAME INTERVAL | clear NAME   # its timers (timer.elapsed), changed for this session
 devhub --tell terminal open [--command C] [--focus]  # your own terminal, beside your pane (Cmd+Q v)
 devhub --tell terminal status | show                 # open/visible/focused, tmux handle, every tmux pane and where
 devhub --tell terminal close
@@ -304,16 +311,23 @@ print the handle (`tmux` binary, `-S` socket, session, pane) an agent drives it 
 (`send-keys -l`, `capture-pane -p`). See `docs/window-and-pages.md`. `issue assign` does what the Assign Issue
 sheet does, with every answer given: the clone (`--repo`), a worktree of
 `--branch` or the clone itself (`--root`; with `--branch`, switched to it),
-the profile and its mode, the Issue action (or `none`) and whether its
-wording is drafted or sent.
+the profile and its mode, and the Issue action (or `none`), whose wording
+is sent as the agent's first message with no review sheet. `--name` names
+the agent from the start, as `agent new --name` does (left out: DevHub's
+label); the sheet does not ask for a name.
+Both fetch `origin` once, first — before the Issue's branch is looked for,
+a pull request's head is found or a new branch's base is chosen — and every
+later step reads what that fetch left. A fetch that fails stops the
+assignment with git's reason; the sheet then offers the copy on this
+machine, and the command line takes it only with `--offline`.
 
 **No defaults on the command line.** A `--tell` command that starts or
 creates something takes every choice as a required argument — `agent new`:
 `--workspace`, `--profile`, `--gui|--tui`; `issue assign`: `--repo`,
-`--branch|--root`, `--profile`, `--gui|--tui`, `--action`, `--send|--draft`
-— because it is called by agents, and what an agent gets must not move with
-the person's settings or with which item is listed first. A call missing one
-does nothing and names each missing flag with its values, from the same data
+`--branch|--root`, `--profile`, `--gui|--tui`, `--action` — because it is
+called by agents, and what an agent gets must not move with the person's
+settings or with which item is listed first. A call missing one does
+nothing and names each missing flag with its values, from the same data
 as `profiles` and `issue actions` (`--profile is required: claude, codex
 (see devhub --tell profiles)`). `agent resume` opens the session where it
 ran (its folder, or its worktree), so it needs `--profile` only when two
@@ -321,7 +335,10 @@ profiles run that session's CLI, and is always GUI. `workspace open` opens
 the path, or with `--worktree` that branch's worktree: no setting is read.
 The defaults left are fixed numbers (`agent read --last 20`, `agent wait
 --timeout 300`, `sessions --limit 20`) and the caller's own workspace for
-`sessions` and `agent resume`. The window keeps its settings-based defaults.
+`sessions` and `agent resume` (`agent resume` then looks through every
+folder's, as `sessions --all`; when more than one clone could check a gone
+worktree out again it opens nothing and lists them for `--folder`). The
+window keeps its settings-based defaults.
 
 **`workspace close`** is the window's Close Workspace by the same intents,
 with its sheets' questions as flags, each required only when it applies:
@@ -338,9 +355,8 @@ row by its own rule, as when a person closes it.
 `--focus`, as on `terminal open`) changes the selected Workspace or Agent,
 what is shown, where the keyboard is, or brings DevHub to the front: what
 `workspace open`, `agent new`, `issue assign` or `agent resume` make appears in
-the Sidebar unselected, its workbench starting in the background, and a
-GUI agent's drafted message waits in its composer without taking the
-keyboard (`open_folder` / `create_agent` with `focus: "none"`). `run` runs
+the Sidebar unselected, its workbench starting in the background
+(`open_folder` / `create_agent` with `focus: "none"`). `run` runs
 only the palette commands that move nothing (`refresh_repositories`,
 `mark_agent_unread`). A person is doing something else.
 
@@ -352,20 +368,27 @@ window GUI or TUI has one default: the profile's `presentation`, else
 `[agents] default_presentation` — what the agent picker's row shows for New
 Agent and Assign Issue alike.
 
-**Draft or send.** An Issue action's `start` says what its wording does once
-the agent is up: `"draft"` (the default, and what the shipped action does)
-puts it into the agent's input box unsent — a GUI agent's composer, a
-terminal agent's prompt — for the person to read and send; `"send"` sends it
-as the agent's first message, behind the review sheet when
-`confirm_before_send` asks for one. That is the window's; `issue assign`
-says `--send` or `--draft` every time, and draws no sheet.
-
 **Metadata.** `agent meta`, and `--meta KEY=VALUE` on `agent new` and
 `issue assign`, keep an agent's own pairs — `role=reviewer`, `issue=123`,
 `parent=<agent id>` — with it in `state.json` across restarts. A key is a
 letter and up to 31 of `A-Z a-z 0-9 _ . -`, a value one line of up to 256
 characters, 32 pairs an agent. They are in `agents --json` / `agent status
 --json`, filter `agents --meta`, and show quietly in the Agent row's tooltip.
+They outlive the agent: whenever they change, and when it is closed, DevHub
+writes them (and the agent's name) down under its CLI session in
+`session-meta.json` beside `state.json` (versioned, replaced whole by a
+rename; the 500 most recently changed sessions, each forgotten after 180
+days untouched). `sessions --meta K=V` finds past sessions by them,
+`sessions --json` lists each session's `meta` (and `liveAgentId`, the agent
+running it now), `session meta SESSION [set | unset]` tags a stopped one, and
+`agent resume` — or the window's resume picker, Reopen Closed, `/resume` —
+gives the new agent the session's pairs and given name back.
+
+**Long entries.** `agent read` clips an entry at 2,000 characters and shows a
+tool call's title without its output; such a line ends `(truncated, N chars;
+devhub --tell agent read A --entry ID)`, and `--json` has `truncated: true`
+and `length`. `--full` reads every entry whole, `--entry ID` one; `--entry`
+leaves what the caller has read (`agent wait --any`) as it was.
 
 Two things are deliberately not reachable from a command line. A **permission
 prompt** (may this tool call run?) is the person's, in DevHub: `agent requests`
@@ -378,7 +401,20 @@ answer carries a note, "answered via devhub CLI by <agent>", that Claude keeps
 in the target's transcript. An agent cannot answer its own question.
 
 **Orchestrating.** One ordinary agent can drive the others with these
-commands; there is no special orchestrator. `agent status` gives one agent's
+commands. The Sidebar's **Orchestrator** row (above Scratch) gives one such
+agent a screen of its own — a board of escalations the person answers, and
+events DevHub sends it — with `devhub --tell
+escalation`, `board` and `orchestrator` to drive it. The orchestrator ranks
+each escalation (`escalation new|rank --priority high|normal|low --effort
+quick|normal|deep --rank-note TEXT`), and 要回答 is sorted by priority, then
+effort, then age. An escalation is 要回答 only while a question is its last
+entry: the person's answer, the orchestrator's `escalation
+hold ID [--note TEXT]`, or one of its agents going back to work moves it to
+対応中 until `escalation ask` asks again. One waiting on something outside
+(a date, a reply) is parked in 待機中 with `escalation wait ID --trigger
+TEXT [--at DATETIME]`, its trigger always in words, and the orchestrator is
+reminded of them hourly; see
+[`docs/orchestrator.md`](docs/orchestrator.md). `agent status` gives one agent's
 state in one call: kind, profile, workspace, status and since when (as DevHub
 saw it), the turn, last activity, open questions and permission prompts
 (these as "answer in DevHub" only), entries the caller has not read and the
@@ -575,10 +611,9 @@ button = false                      # not drawn as a Smart Button (default true)
 confirm_before_send = true          # review the wording first (default false for
                                     # Smart Buttons, true for issue and your own)
 
-[agent_actions.issue.issue_assignment]  # the Issue flow's action
-start = "draft"                     # "draft" (default): into the new agent's input
-                                    # box, unsent; "send": its first message
-                                    # (reviewed first if confirm_before_send)
+[agent_actions.issue.issue_assignment]  # the Issue flow's action: its wording
+confirm_before_send = false         # is the new agent's first message; true
+                                    # (default) shows it for review first
 
 [agent_actions.unresolved_review_comments.answer_reviewers]
 display_name = "Answer the reviewers"

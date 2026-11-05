@@ -281,6 +281,42 @@ describe("layout resolution", () => {
     });
   });
 
+  it("jumps to the Orchestrator screen and back, with or without an orchestrator", () => {
+    const model = modelWith([WS_A, "/dev/a"]);
+    model.addAgent(WS_A, AG_A, codex, "tui");
+    model.selectContext({ kind: "agent", agentId: AG_A }, "beside");
+    // None assigned: the screen is still there, and offers Start.
+    expect(model.orchestratorAgentId).toBeUndefined();
+    model.togglePlace("orchestrator");
+    expect(model.snapshot().selection).toEqual({
+      context: { kind: "orchestrator" },
+      presentation: "full",
+    });
+    model.togglePlace("orchestrator");
+    expect(model.snapshot().selection).toEqual({
+      context: { kind: "agent", agentId: AG_A },
+      presentation: "beside",
+    });
+    // On the Orchestrator with nothing remembered, it is a no-op.
+    model.selectContext({ kind: "orchestrator" });
+    model.togglePlace("orchestrator");
+    expect(model.selection.context).toEqual({ kind: "orchestrator" });
+  });
+
+  it("keeps a way back per place, so the two toggles nest", () => {
+    const model = modelWith([WS_A, "/dev/a"]);
+    model.selectContext({ kind: "workspace", workspaceId: WS_A });
+    model.toggleScratch();
+    model.togglePlace("orchestrator");
+    model.togglePlace("orchestrator");
+    expect(model.selection.context).toEqual(scratchOf(model));
+    model.toggleScratch();
+    expect(model.selection.context).toEqual({
+      kind: "workspace",
+      workspaceId: WS_A,
+    });
+  });
+
   it("re-selecting the same Agent a different way moves the layout", () => {
     const model = modelWith([WS_A, "/dev/a"]);
     model.addAgent(WS_A, AG_A, codex, "tui");
@@ -1141,6 +1177,88 @@ describe("Back and Forward", () => {
     model.navigateHistory("forward");
     // Forward comes back to the split, in the half that was last in front.
     expect(model.selection).toEqual({ context: A, presentation: "beside" });
+  });
+
+  it("records a place gone to on purpose at once, and skips what was passed through", () => {
+    const model = modelWith(
+      [WS_A, "/dev/a"],
+      [WS_B, "/dev/b"],
+      [WS_C, "/dev/c"],
+    );
+    // A click on A's row; B only passed through (`Cmd+Q N`); C chosen (`Cmd+Q F`).
+    model.selectContext(A, "full", "explicit");
+    model.selectContext(B);
+    model.selectContext(C, "full", "explicit");
+    expect(model.navigateHistory("back")).toBe(true);
+    expect(model.selection.context).toEqual(A);
+    expect(model.navigateHistory("back")).toBe(true);
+    expect(model.selection.context).toEqual(scratchOf(model));
+    expect(model.navigateHistory("back")).toBe(false);
+    model.navigateHistory("forward");
+    model.navigateHistory("forward");
+    expect(model.selection.context).toEqual(C);
+    expect(history(model).canGoForward).toBe(false);
+  });
+
+  it("records nothing for cycling alone", () => {
+    const model = modelWith([WS_A, "/dev/a"], [WS_B, "/dev/b"]);
+    model.selectContext(A);
+    model.selectContext(B);
+    // Back from a place with no entry is the cursor's own: Scratch, and no further.
+    expect(model.navigateHistory("back")).toBe(true);
+    expect(model.selection.context).toEqual(scratchOf(model));
+    expect(history(model)).toEqual({ canGoBack: false, canGoForward: false });
+  });
+
+  it("adds no entry for choosing the place already recorded", () => {
+    const model = modelWith([WS_A, "/dev/a"]);
+    model.selectContext(A, "full", "explicit");
+    const revision = model.snapshot().revision;
+    model.selectContext(A, "full", "explicit");
+    expect(model.snapshot().revision).toBe(revision);
+    expect(model.navigateHistory("back")).toBe(true);
+    expect(model.selection.context).toEqual(scratchOf(model));
+    expect(model.navigateHistory("back")).toBe(false);
+  });
+
+  it("records an explicit choice of the place on screen that had no entry", () => {
+    const model = modelWith([WS_A, "/dev/a"], [WS_B, "/dev/b"]);
+    visit(model, A);
+    model.selectContext(B);
+    // Clicking the row of B, already selected but never recorded.
+    model.selectContext(B, "full", "explicit");
+    model.navigateHistory("back");
+    expect(model.selection.context).toEqual(A);
+    model.navigateHistory("forward");
+    expect(model.selection.context).toEqual(B);
+  });
+
+  it("comes back to the Orchestrator screen from an agent its board jumped to", () => {
+    const model = modelWith([WS_A, "/dev/a"]);
+    model.addAgent(WS_A, AG_A, codex, "tui");
+    // The Orchestrator row clicked, then an escalation's agent chip.
+    model.selectContext({ kind: "orchestrator" }, "full", "explicit");
+    model.selectContext({ kind: "agent", agentId: AG_A }, "full", "explicit");
+    expect(model.navigateHistory("back")).toBe(true);
+    expect(model.selection.context).toEqual({ kind: "orchestrator" });
+    model.navigateHistory("forward");
+    expect(model.selection.context).toEqual({ kind: "agent", agentId: AG_A });
+  });
+
+  it("records the Orchestrator toggle at once, both ways, as a click on its row is", () => {
+    const model = modelWith([WS_A, "/dev/a"]);
+    visit(model, A);
+    model.togglePlace("orchestrator");
+    // Nothing done there yet, and already an entry: an explicit arrival.
+    expect(model.navigateHistory("back")).toBe(true);
+    expect(model.selection.context).toEqual(A);
+    expect(model.navigateHistory("forward")).toBe(true);
+    expect(model.selection.context).toEqual({ kind: "orchestrator" });
+    // And the way back is recorded too, without an interaction in A.
+    model.togglePlace("orchestrator");
+    expect(model.selection.context).toEqual(A);
+    expect(model.navigateHistory("back")).toBe(true);
+    expect(model.selection.context).toEqual({ kind: "orchestrator" });
   });
 
   it("starts again from a reset", () => {

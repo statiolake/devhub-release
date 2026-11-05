@@ -13,7 +13,7 @@
 
 import type { ShellPalette } from "./palette.js";
 import type { DevhubTerminalApi } from "./terminal.js";
-import type { ConversationApi } from "./conversation.js";
+import type { ConversationApi, FileRange } from "./conversation.js";
 import type { VoiceApi } from "./voice.js";
 import type {
 	AgentLaunchWire,
@@ -194,7 +194,21 @@ export interface IssueFolderRequest {
 	 * only ever used deliberately.
 	 */
 	readonly allowStaleBase?: boolean;
+	/**
+	 * The fetch the flow began with (`fetchForAssignment`), handed on so that
+	 * `origin` is not fetched a second time: `fetched` reads the refs as
+	 * current, `on-disk` reads them as they are. Absent, the folder step
+	 * fetches first itself, as the command line's does.
+	 */
+	readonly origin?: OriginFetchWire;
 }
+
+/**
+ * What became of the fetch an Issue assignment starts with: `origin` fetched
+ * just now, or the copy on this machine taken as it is — the fetch failed and
+ * the person said to go on, or there is no `origin`.
+ */
+export type OriginFetchWire = "fetched" | "on-disk";
 
 /**
  * The second half: open the folder as the selected Workspace, start an agent
@@ -228,6 +242,13 @@ export interface IssueAgentAssignment extends IssueAssignmentBase {
 	readonly split: boolean;
 	/** TUI or GUI, as the agent row said when it was taken (⌘ flips it). */
 	readonly presentation: "tui" | "gui";
+	/**
+	 * The name to give the agent as it starts, as Rename… would: kept with
+	 * its session and shown wherever a given name is. Absent keeps DevHub's
+	 * own label. Only `devhub --tell issue assign --name` gives one; the
+	 * Assign Issue sheet does not ask.
+	 */
+	readonly name?: string;
 	/**
 	 * An earlier session of the profile's CLI in that folder, which
 	 * the agent goes on with and is then told about the Issue. Absent starts
@@ -522,6 +543,16 @@ export interface EscalationEntryWire {
 	/** ms since the epoch. */
 	readonly at: number;
 	readonly options?: readonly string[];
+	/**
+	 * A note, not a question or an answer (`model/escalations.ts`):
+	 * `direct` / `resumed`, `agent` went working; `taken`, an old
+	 * 対応中にする (read, never written any more); `held`, the orchestrator's `escalation hold` /
+	 * `resume` (`markdown` their optional note); `wait`, the orchestrator's
+	 * `escalation wait` (`markdown` the trigger, `dueAt` its time).
+	 */
+	readonly kind?: "direct" | "resumed" | "taken" | "held" | "wait";
+	readonly agent?: string;
+	readonly dueAt?: number;
 }
 
 /** An agent an escalation is about, as the board names it. */
@@ -537,7 +568,7 @@ export interface BoardAgentRefWire {
 export interface EscalationWire {
 	readonly id: number;
 	readonly title: string;
-	readonly state: "needs_answer" | "in_progress" | "closed";
+	readonly state: "needs_answer" | "in_progress" | "waiting" | "closed";
 	readonly entries: readonly EscalationEntryWire[];
 	readonly agents: readonly BoardAgentRefWire[];
 	readonly workspaceId?: string;
@@ -547,15 +578,20 @@ export interface EscalationWire {
 	/** Since when it has been in `state`: the last entry, or the close. */
 	readonly stateSince: number;
 	readonly closed?: { readonly at: number; readonly note?: string };
-}
-
-/** One agent in 不明: idle, with no open escalation naming it. */
-export interface UnaccountedAgentWire {
-	readonly agentId: string;
-	readonly name: string;
-	readonly workspaceId: string;
-	readonly workspaceLabel: string;
-	readonly idleSince: number;
+	/**
+	 * The orchestrator's ranking: how much it matters (`high` blocks several
+	 * agents or a deadline), how quick it is to answer (`quick`: under about
+	 * a minute, from the escalation alone), and why, in a line. Main always
+	 * fills the first two (absent reads as `normal`).
+	 */
+	readonly priority?: "high" | "normal" | "low";
+	readonly effort?: "quick" | "normal" | "deep";
+	readonly rankNote?: string;
+	/**
+	 * 停滞: 対応中, and none of its agents has worked since then, for longer
+	 * than the grace (`escalation.stalled`). Absent otherwise.
+	 */
+	readonly stalledSince?: number;
 }
 
 /**
@@ -576,17 +612,74 @@ export interface OrchestratorBoardWire {
 		readonly presentation?: "gui" | "tui";
 		readonly problem?: string;
 	};
-	/** Events are held, not delivered; `held` of them so far. */
+	/** Events are held, not delivered, until resumed. */
 	readonly paused: boolean;
+	/**
+	 * Events pending: held by the pause, or waiting for the orchestrator to
+	 * finish its turn (they then go out together, as one message).
+	 */
 	readonly held: number;
+	/**
+	 * GitHub polling: `active`; `suspended` while events are paused (nothing
+	 * is asked of GitHub, the last reading is kept); `idle` with no
+	 * orchestrator or no `[orchestrator.github] projects`.
+	 */
+	readonly github: {
+		readonly state: "active" | "suspended" | "idle";
+		/** The last poll (ms since the epoch). */
+		readonly lastAt?: number;
+		/** When the next poll is due, while active. */
+		readonly nextAt?: number;
+		/** What the last poll said of the rate limit. */
+		readonly rateLimit?: {
+			readonly remaining: number;
+			readonly limit: number;
+			/** ms since the epoch. */
+			readonly resetAt: number;
+		};
+		/**
+		 * The boards polled (`[orchestrator.github] projects`, `OWNER/NUMBER`),
+		 * with their title when DevHub has one.
+		 */
+		readonly boards?: readonly {
+			readonly ref: string;
+			readonly title?: string;
+			/**
+			 * Its last full pass, counted: every card, those assigned to the
+			 * viewer, and their open Issues no live agent is linked to
+			 * (`github.unattended`). Absent before the first full pass.
+			 */
+			readonly items?: number;
+			readonly assigned?: number;
+			readonly unattended?: number;
+		}[];
+		/** The Issues `github.unattended` is about now, as of the last look. */
+		readonly unattended?: readonly {
+			readonly repo: string;
+			readonly number: number;
+			readonly title?: string;
+			readonly url?: string;
+			/** The board (`OWNER/NUMBER`) it is on. */
+			readonly project: string;
+			readonly lane: string | null;
+		}[];
+		/**
+		 * Why the last look said nothing of some cards (a baseline, an Issue
+		 * with an agent, a closed one, one said already): for
+		 * `orchestrator events`.
+		 */
+		readonly notes?: readonly string[];
+		readonly problem?: string;
+	};
 	/** Oldest question first. */
 	readonly needsAnswer: readonly EscalationWire[];
 	/** Answered longest ago first. */
 	readonly inProgress: readonly EscalationWire[];
+	/** 待機中: the soonest `dueAt` first (none after), then the oldest wait. */
+	readonly waiting: readonly EscalationWire[];
 	/** Most recently closed first; the last few only. */
 	readonly closed: readonly EscalationWire[];
-	readonly unaccounted: readonly UnaccountedAgentWire[];
-	/** How long an idle agent goes unaccounted for before it is listed. */
+	/** How long a 対応中 one stands with no agent working before it is 停滞. */
 	readonly graceMs: number;
 }
 
@@ -595,10 +688,11 @@ export const EMPTY_BOARD: OrchestratorBoardWire = {
 	start: {},
 	paused: false,
 	held: 0,
+	github: { state: "idle" },
 	needsAnswer: [],
 	inProgress: [],
+	waiting: [],
 	closed: [],
-	unaccounted: [],
 	graceMs: 60_000,
 };
 
@@ -608,6 +702,78 @@ export interface OrchestratorBoardBridge {
 	onOrchestratorBoard(
 		listener: (board: OrchestratorBoardWire) => void,
 	): () => void;
+}
+
+/** One entry of a folder in the orchestrator's root, for the Files tab. */
+export interface OrchestratorFileEntryWire {
+	readonly name: string;
+	/** From the root, `/`-separated: `decisions.md`, `.claude/skills`. */
+	readonly path: string;
+	readonly kind: "directory" | "file";
+}
+
+/** A folder in the orchestrator's root, listed (noise and ignored left out). */
+export interface OrchestratorFolderWire {
+	/** The root, absolute; absent while none is set or it is not there. */
+	readonly root?: string;
+	/** The folder, from the root; `""` is the root itself. */
+	readonly path: string;
+	/** Folders first, then files, each by name. */
+	readonly entries: readonly OrchestratorFileEntryWire[];
+	/** Why there is nothing to list, in a sentence. */
+	readonly problem?: string;
+}
+
+/**
+ * A file in the orchestrator's root, read for the Files tab. Markdown and
+ * other text carry `text`; an image (SVG included) a `data:` URL; a file
+ * too large or not text carries neither.
+ */
+export interface OrchestratorFileWire {
+	readonly path: string;
+	readonly kind: "markdown" | "text" | "image" | "binary" | "too_large";
+	readonly size: number;
+	/** Last written (ms since the epoch): what "changed" is measured against. */
+	readonly modifiedAt: number;
+	readonly text?: string;
+	/** For `text`: the highlighter's language, from the extension. */
+	readonly language?: string;
+	readonly dataUrl?: string;
+}
+
+/**
+ * The orchestrator's folder, read-only: list, read, and be told when it
+ * changes. Every path is from the root and stays inside it — `..`, absolute
+ * paths and symlinks that lead out are refused in main.
+ */
+export interface OrchestratorFilesBridge {
+	listOrchestratorFolder(path: string): Promise<OrchestratorFolderWire>;
+	readOrchestratorFile(path: string): Promise<OrchestratorFileWire>;
+	/** Open the file in the workbench of the Workspace it belongs to. */
+	openOrchestratorFile(path: string): Promise<void>;
+	/** The paths (from the root) that changed, a moment after they did. */
+	onOrchestratorFilesChanged(
+		listener: (paths: readonly string[]) => void,
+	): () => void;
+}
+
+/**
+ * What an escalation's thread draws from files — a screenshot, an SVG, a
+ * diagram file — read the way a conversation reads its embeds (the same
+ * readers, the same rules: absolute, a kind an embed draws) on this Mac,
+ * so an escalation draws whether or not its agents are still there.
+ */
+export interface EscalationEmbedsBridge {
+	resolveEscalationPaths(
+		cwd: string | undefined,
+		paths: readonly string[],
+	): Promise<readonly (string | null)[]>;
+	readEscalationEmbed(path: string): Promise<{
+		readonly mediaType: string;
+		readonly bytes: Uint8Array;
+		readonly signature: string;
+	} | null>;
+	escalationEmbedSignature(path: string): Promise<string | null>;
 }
 
 /** What the Orchestrator screen does that no other page may. */
@@ -621,7 +787,22 @@ export interface OrchestratorActionsBridge {
 	startOrchestrator(): Promise<void>;
 	/** Hold the orchestrator's events (true), or deliver them again (false). */
 	setOrchestratorPaused(paused: boolean): Promise<void>;
+	/**
+	 * What the left pane is showing, for the window's title: main names the
+	 * window (`main/shell/shellTitle.ts`), so the page says only which
+	 * escalation or file — an id or a path, never a body.
+	 */
+	reportOrchestratorView(view: OrchestratorViewWire): void;
 }
+
+/**
+ * What the Orchestrator screen's left pane shows: the board (or the Files
+ * tab's tree), an escalation read over the board, or a file over the tree.
+ */
+export type OrchestratorViewWire =
+	| { readonly kind: "board" }
+	| { readonly kind: "escalation"; readonly id: number }
+	| { readonly kind: "file"; readonly path: string };
 
 /**
  * What the page has put in the content area.
@@ -1277,13 +1458,22 @@ export interface WorkspaceOpeningBridge {
 	 * Asked once the clone is known, because half the answer is about the clone:
 	 * a pull request's head branch is a fact of GitHub's, and whether it can be
 	 * checked out here — and whether it already is — is a fact of this
-	 * repository's remotes and worktrees. Throws what to do about it — no token,
-	 * no such pull request — because the step that asked shows the reason.
+	 * repository's remotes and worktrees. Read from the refs
+	 * `fetchForAssignment` left: `origin` is not fetched again here. Throws what
+	 * to do about it — no token, no such pull request — because the step that
+	 * asked shows the reason.
 	 */
 	assignmentBranch(
 		url: string,
 		place: WorkspacePlaceWire,
 	): Promise<AssignmentBranchWire>;
+	/**
+	 * Fetch the clone's `origin`, once, before anything about the branch is
+	 * asked: `assignmentBranch` and `prepareIssueFolder` read the refs it
+	 * leaves and do not fetch it again. Throws `git_fetch_failed` with git's
+	 * reason, for the flow to offer the copy on disk.
+	 */
+	fetchForAssignment(place: WorkspacePlaceWire): Promise<OriginFetchWire>;
 	listBranches(place: WorkspacePlaceWire): Promise<readonly string[]>;
 	/**
 	 * Make or find the folder the Issue is worked in, and answer with it —
@@ -1507,15 +1697,38 @@ export interface SlideImagesRequestWire {
 	readonly name: string;
 }
 
+/**
+ * What a `devhub:` link (`model/devhubLink.ts`) asks of main that the
+ * snapshot cannot answer. Every other kind goes through `dispatch`
+ * (`select_context`, `reason: "explicit"`).
+ */
+export interface DevhubLinksBridge {
+	/**
+	 * Open `path` in the workbench of `workspaceId`, the open Workspace whose
+	 * folder holds it, at `range` — as an explicit move (Back and Forward).
+	 * Rejects, with the reason, when the file is gone or not in it.
+	 */
+	openLinkedFile(
+		workspaceId: string,
+		path: string,
+		range: FileRange | undefined,
+	): Promise<void>;
+	/** The open Agent running `session` (an id or a 4+ prefix), or `null`. */
+	devhubSessionAgent(session: string): Promise<string | null>;
+}
+
 /** Every Agent, in one view — `agents.html`. */
 export interface AgentsBridge
 	extends PageBridge,
+		DevhubLinksBridge,
 		ProjectionBridge,
 		AppearanceBridge,
 		RepositoryStatusBridge,
 		AgentActionsBridge,
 		OrchestratorBoardBridge,
-		OrchestratorActionsBridge {
+		OrchestratorActionsBridge,
+		OrchestratorFilesBridge,
+		EscalationEmbedsBridge {
 	/** Put a modal on screen — an injection to review. */
 	openModal(request: ModalRequest): Promise<string>;
 	openExternalUrl(url: string): Promise<void>;
@@ -2034,6 +2247,15 @@ export const CHANNELS = {
 	answerEscalation: "devhub:answer-escalation",
 	startOrchestrator: "devhub:start-orchestrator",
 	setOrchestratorPaused: "devhub:set-orchestrator-paused",
+	reportOrchestratorView: "devhub:report-orchestrator-view",
+	listOrchestratorFolder: "devhub:list-orchestrator-folder",
+	readOrchestratorFile: "devhub:read-orchestrator-file",
+	openOrchestratorFile: "devhub:open-orchestrator-file",
+	openLinkedFile: "devhub:open-linked-file",
+	devhubSessionAgent: "devhub:devhub-session-agent",
+	resolveEscalationPaths: "devhub:resolve-escalation-paths",
+	readEscalationEmbed: "devhub:read-escalation-embed",
+	escalationEmbedSignature: "devhub:escalation-embed-signature",
 	cloneProject: "devhub:clone-project",
 	projectDefaultDirectory: "devhub:project-default-directory",
 	listSshHosts: "devhub:list-ssh-hosts",
@@ -2044,6 +2266,7 @@ export const CHANNELS = {
 	cloneParentDirectories: "devhub:clone-parent-directories",
 	githubLogin: "devhub:github-login",
 	assignmentBranch: "devhub:assignment-branch",
+	fetchForAssignment: "devhub:fetch-for-assignment",
 	answerWorktreeClose: "devhub:answer-worktree-close",
 	closeWorkspace: "devhub:close-workspace",
 	runAgentAction: "devhub:run-agent-action",
@@ -2136,8 +2359,10 @@ export const CHANNELS = {
 	repositoryStatusChanged: "devhub:repository-status-changed",
 	/** Claude's and Codex's rate limits, when a GUI Agent reports a change. */
 	usageLimitsChanged: "devhub:usage-limits-changed",
-	/** The Orchestrator board moved: an escalation, 不明, the pause. */
+	/** The Orchestrator board moved: an escalation, the pause. */
 	orchestratorBoardChanged: "devhub:orchestrator-board-changed",
+	/** Something in the orchestrator's folder was written (debounced). */
+	orchestratorFilesChanged: "devhub:orchestrator-files-changed",
 } as const;
 
 /**

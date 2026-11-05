@@ -14,11 +14,14 @@
  * happens to be current.
  */
 
+import { parseProjectRef } from "../../model/orchestratorSettings.js";
+import { APP_ROOT } from "./appRoot.js";
+import { processGroupAnchor } from "./processGroupAnchor.js";
 import { randomUUID } from "node:crypto";
+import { realpathSync } from "node:fs";
 import { writeFile } from "node:fs/promises";
 import { homedir, tmpdir, userInfo } from "node:os";
 import { dirname, join, posix } from "node:path";
-import { fileURLToPath } from "node:url";
 import vscodeProduct from "code-oss-dev/out/vs/platform/product/common/product.js";
 /**
  * The product facts that are DevHub's own and not VS Code's.
@@ -93,8 +96,10 @@ import {
 	type ModalRequest,
 	type RepositoryStatusWire,
 	EMPTY_BOARD,
+	type OrchestratorViewWire,
 	type ContextMenuRequestWire,
 	type TooltipRequestWire,
+	type UsageLimitsWire,
 	type WorkspacePickerEvent,
 } from "../../ipc/contract.js";
 import {
@@ -143,6 +148,9 @@ import type {
 	TerminalProfileAnswer,
 } from "../cli/protocol.js";
 import { workspaceRootFor } from "../cli/resolve.js";
+import { isDevhubLink } from "../../model/devhubLink.js";
+import { escalationState } from "../../model/escalations.js";
+import { fileSelection } from "../agent/conversation/pathLinks.js";
 import {
 	routeAgentOpen,
 	routeOpen,
@@ -288,7 +296,12 @@ import { ConversationStopped } from "../agent/conversation/failures.js";
 import { deadEditorKeys, editorGaveUpFailure } from "./editorSupervisor.js";
 import { appearanceMode } from "./appearanceMode.js";
 import { mainLogPath } from "../diagnostics/mainLog.js";
-import { editorElement, shellTitleFor } from "./shellTitle.js";
+import {
+	editorElement,
+	orchestratorViewWire,
+	shellTitleFor,
+	type OrchestratorTitleView,
+} from "./shellTitle.js";
 import {
 	WorkbenchLifecycle,
 	type EditorPlaceholder,
@@ -349,7 +362,27 @@ import {
 	OrchestratorService,
 	type LiveAgent,
 } from "../orchestrator/orchestratorService.js";
-import { statSync } from "node:fs";
+import {
+	ensureOrchestratorRoot,
+	expandOrchestratorRoot,
+} from "../orchestrator/root.js";
+import { importEscalationFiles } from "../orchestrator/escalationFiles.js";
+import {
+	insideRoot,
+	listFolder,
+	OrchestratorFileError,
+	readRootFile,
+	rootProblem,
+	watchRoot,
+} from "../orchestrator/orchestratorFiles.js";
+import { workspaceToken } from "../orchestrator/events.js";
+import {
+	AgentEventSource,
+	WorkspaceEventSource,
+} from "../orchestrator/liveEvents.js";
+import { GitHubEventSource } from "../orchestrator/githubEvents.js";
+import type { LinkWorkspace } from "../orchestrator/unattended.js";
+import { GitHubSnapshotFile } from "../orchestrator/githubSnapshot.js";
 import { registerConversationIpc } from "./conversationIpc.js";
 import {
 	MICROPHONE_SETTINGS_URL,
@@ -358,6 +391,8 @@ import {
 import { locateWhisper, whisperCandidates } from "../voice/whisper.js";
 import { AgentDrafts } from "../agent/conversation/drafts.js";
 import { AgentRecords } from "../agent/conversation/agentRecords.js";
+import { SessionMetaFile } from "../agent/conversation/sessionMetaFile.js";
+import { SessionMetaKeeper, type KnownSession } from "./sessionMetaKeeper.js";
 import {
 	LIMIT_RESUME_RECORDS,
 	type LimitResumeRecord,
@@ -368,6 +403,10 @@ import {
 	usageReadingListener,
 } from "./usageLimits.js";
 import { spawnLineProcess, startUsageReaders } from "./usageReaders.js";
+import {
+	UsageThresholdWatch,
+	usageWindowOf,
+} from "../orchestrator/usageThresholds.js";
 import { agentHostFiles } from "../agent/conversation/hostCommand.js";
 import { AgentReconcilers, type ReconcileHost } from "./agentReconciler.js";
 import {
@@ -481,11 +520,11 @@ import {
 	ensureWorktree,
 	listBranchCandidates,
 	repositoryName,
-	switchRootBranch,
 	issueBranchPlan,
 	fetchBranchFrom,
+	fetchOriginFirst,
 	findBranch,
-	refreshOrigin,
+	prepareIssueCheckout,
 	remoteForRepository,
 	listBranches,
 	workspaceFailure,
@@ -500,6 +539,7 @@ import {
 import { findClones } from "./issues.js";
 import { prepareContainerMigration } from "./containerMigration.js";
 import {
+	postGraphQl,
 	readGitHubLogin,
 	readGitHubToken,
 	readIssueLinkedBranch,
@@ -512,11 +552,10 @@ import {
 } from "../../model/github.js";
 import { requestId } from "../../model/conversation.js";
 import type { GitHubItem } from "../../model/github.js";
-import { issuePromptDelivery, toDomainProfile } from "./issueAssignment.js";
+import { issuePromptReview, toDomainProfile } from "./issueAssignment.js";
 import {
 	renderAgentAction,
 	smartButtonValues,
-	type ActionStart,
 } from "../../model/agentActions.js";
 import type { ConfiguredAgentAction } from "../../model/config.js";
 import { AutomaticActions } from "../../model/automaticActions.js";
@@ -542,10 +581,18 @@ import {
 	writeDevhubSkill,
 	type DevhubSkill,
 } from "../agent/devhubSkill.js";
+import {
+	isOrchestratorAgent,
+	orchestratorSkillAnswer,
+	orchestratorSkillPaths,
+	writeOrchestratorSkill,
+	type OrchestratorSkill,
+} from "../orchestrator/orchestratorSkill.js";
 import { launcherScript } from "../cli/install.js";
 import { launchCommandFor } from "../cli/launch.js";
 import type { TellCommand } from "../cli/tell/command.js";
 import {
+	callerKey,
 	tellCaller,
 	tellReview,
 	TellMemory,
@@ -630,14 +677,6 @@ const PAGE_NAMES: Readonly<Record<string, string>> = {
 	toasts: "Notices page",
 	picker: "Questions page",
 };
-
-/** `apps/desktop/out/main/shell` -> `apps/desktop`. */
-const APP_ROOT = join(
-	dirname(fileURLToPath(import.meta.url)),
-	"..",
-	"..",
-	"..",
-);
 
 /**
  * Where the remote extension host tarballs are.
@@ -1044,10 +1083,10 @@ export class AppController {
 			return created;
 		},
 		agent: (agentId) => this.sendTargetAgent(agentId),
-		insertDraft: (agentId, text, focus) => {
+		insertDraft: (agentId, text) => {
 			if (this.conversationIpc === undefined)
 				throw new SendRefused("DevHub's Agents are not running yet.");
-			this.conversationIpc.insert(agentId, text, { focus });
+			this.conversationIpc.insert(agentId, text);
 		},
 		paste: async (agentId, text) => {
 			if (this.agentWiring === undefined)
@@ -1062,6 +1101,13 @@ export class AppController {
 	private readonly automaticActions = new AutomaticActions();
 	/** What each GUI Agent decided about the usage limit it stopped at (`limitResume.ts`). */
 	private readonly limitResumes: AgentRecords<LimitResumeRecord>;
+	/**
+	 * The metadata of the Agents that ran each CLI session, kept once they are
+	 * stopped or closed, beside `state.json`. See `model/sessionMeta.ts`.
+	 */
+	private readonly sessionMeta: SessionMetaKeeper;
+	/** The state file's Agents were told to `sessionMeta` as seen. */
+	private sessionMetaSeeded = false;
 	/** The sweep of DevHub's own stray sessions, and the machines it owes. */
 	private sessionSweeper: SessionSweeper | undefined;
 	private stopHearingReconnections: (() => void) | undefined;
@@ -1277,6 +1323,24 @@ export class AppController {
 				withDetail(errorWireAt("persistence_degraded"), limitResumes.refused),
 			);
 		}
+		const sessionMeta = SessionMetaFile.load(
+			join(dirname(stateStore.path), "session-meta.json"),
+		);
+		this.sessionMeta = new SessionMetaKeeper(sessionMeta.index, {
+			agents: () =>
+				this.coordinator.model.workspaces.flatMap(
+					(workspace) => workspace.agents,
+				),
+			sessionOf: (agentId) => this.sessionAtClose(parseAgentId(agentId)),
+			restore: (agentId, meta) => {
+				this.restoreSessionMeta(parseAgentId(agentId), meta);
+			},
+		});
+		if (sessionMeta.refused !== undefined) {
+			this.noteStartupFailure(
+				withDetail(errorWireAt("persistence_degraded"), sessionMeta.refused),
+			);
+		}
 		this.registerIpc();
 		this.watchConfig();
 	}
@@ -1432,6 +1496,7 @@ export class AppController {
 			managedNeovims.publishTheme(theme),
 		);
 		const skill = this.writeAgentSkill(userDataPath);
+		const orchestratorSkill = this.writeOrchestratorSkill(userDataPath);
 		this.startOrchestratorService(userDataPath);
 		this.agentWiring = wireAgents({
 			// This Mac's skill is written at startup; another machine's is
@@ -1445,6 +1510,12 @@ export class AppController {
 								() => undefined,
 							)
 						)?.skill,
+			// The orchestrator alone, and only here: its root is a folder on
+			// this Mac (`orchestrator start`).
+			orchestratorSkill: (machine, agentId) =>
+				machine === "local" && this.isOrchestratorAgent(agentId)
+					? orchestratorSkill
+					: undefined,
 			runtimeFor: (machine) => terminalRuntimes.for(runtimeById(machine)),
 			model: () => this.coordinator.model,
 			machineOf: (workspaceId) => this.machineOf(workspaceId),
@@ -1548,6 +1619,8 @@ export class AppController {
 						);
 				}
 			},
+			// The person's own words to an Agent: the orchestrator watches them.
+			personSent: (agentId) => this.orchestrator?.personSent(agentId),
 			fail: (error) => namedFailure(error),
 		});
 		// The Sidebar's usage-limits readout, from what the GUI Agents report
@@ -1556,7 +1629,7 @@ export class AppController {
 			usageLimitsListener(
 				this.usageLimits,
 				(agentId) => this.coordinator.model.agent(agentId)?.profile.kind,
-				(limits) => this.send(CHANNELS.usageLimitsChanged, limits),
+				(limits) => this.usageLimitsChanged(limits),
 			),
 		);
 		// Everything restored from the state file describes the previous run,
@@ -1714,6 +1787,26 @@ export class AppController {
 		} catch (error) {
 			console.error(
 				`[devhub] could not write the /devhub agent skill: ${failureText(error)}`,
+			);
+			return undefined;
+		}
+	}
+
+	/**
+	 * The `/devhub-orchestrator` skill, rewritten for this run beside
+	 * `/devhub` and naming the same launcher (`orchestrator/orchestratorSkill.ts`).
+	 * One that cannot be written is said and skipped.
+	 */
+	private writeOrchestratorSkill(
+		userDataPath: string,
+	): OrchestratorSkill | undefined {
+		const skill = orchestratorSkillPaths(userDataPath);
+		try {
+			writeOrchestratorSkill(skill, devhubSkillPaths(userDataPath).cli);
+			return skill;
+		} catch (error) {
+			console.error(
+				`[devhub] could not write the /devhub-orchestrator skill: ${failureText(error)}`,
 			);
 			return undefined;
 		}
@@ -1927,10 +2020,10 @@ export class AppController {
 			closeTerminal: (terminalId) => {
 				void this.closePaneTerminal(terminalId).catch(report);
 			},
-			toggleScratch: (focus) => {
+			togglePlace: (place, focus) => {
 				// A selection change like any other, to a place only the model
 				// remembers — so it arrives exactly the way `selectContext` does.
-				this.arrive({ type: "toggle_scratch" }, focus);
+				this.arrive({ type: "toggle_place", place }, focus);
 			},
 			openWorkspacePicker: () => {
 				this.send(CHANNELS.menuCommand, "open_workspace_picker");
@@ -3134,9 +3227,14 @@ export class AppController {
 			kind === "claude" || kind === "codex"
 				? this.sessionNames(kind)
 				: new Map<string, string>();
+		const known =
+			kind === "claude" || kind === "codex"
+				? this.sessionMeta.known(kind)
+				: new Map<string, KnownSession>();
 		return {
 			...(repository === undefined ? {} : { repository }),
 			nameOf: (session) => names.get(session),
+			metaOf: (session) => known.get(session),
 		};
 	}
 
@@ -3158,6 +3256,44 @@ export class AppController {
 			}
 		}
 		return names;
+	}
+
+	/**
+	 * The name to give back to an Agent started on `session`: the one
+	 * `session_names` has, else a person-given one the meta index kept.
+	 */
+	private givenSessionName(
+		kind: SessionNameKind,
+		session: string,
+	): string | undefined {
+		const indexed = this.sessionMeta.index.of(kind, session);
+		return (
+			sessionNameOf(this.state.session_names, kind, session) ??
+			(indexed?.named === true ? indexed.name : undefined)
+		);
+	}
+
+	/** Set `meta`'s pairs on an Agent, after this save (each is an intent). */
+	private restoreSessionMeta(
+		agentId: AgentId,
+		meta: Readonly<Record<string, string>>,
+	): void {
+		queueMicrotask(() => {
+			void (async () => {
+				for (const [key, value] of Object.entries(meta)) {
+					await this.dispatchAwaiting({
+						type: "set_agent_meta",
+						agentId,
+						key,
+						value,
+					});
+				}
+			})().catch((error: unknown) => {
+				console.warn(
+					`[devhub] Agent ${agentId}: its session's metadata could not be given back: ${failureText(error)}`,
+				);
+			});
+		});
 	}
 
 	/** Write down that `session` was the named Agent `name`'s. Saved with the next save. */
@@ -3206,7 +3342,7 @@ export class AppController {
 			const resumed = resumedSession(kind, agent.profile.args);
 			const seen = swept.has(agent.id);
 			if (!seen && !agent.named && resumed !== undefined) {
-				const name = sessionNameOf(this.state.session_names, kind, resumed);
+				const name = this.givenSessionName(kind, resumed);
 				if (name !== undefined) {
 					swept.set(agent.id, name);
 					const agentId = agent.id;
@@ -3264,9 +3400,12 @@ export class AppController {
 	): Promise<void> {
 		const agent = this.coordinator.model.agent(agentId);
 		const kind = agent?.profile.kind;
-		if (agent === undefined || agent.named) return;
+		if (agent === undefined) return;
 		if (kind !== "claude" && kind !== "codex") return;
-		const name = sessionNameOf(this.state.session_names, kind, session);
+		const meta = this.sessionMeta.resumedIn(agent, session);
+		if (meta !== undefined) this.restoreSessionMeta(agentId, meta);
+		if (agent.named) return;
+		const name = this.givenSessionName(kind, session);
 		if (name === undefined) return;
 		await this.dispatchAwaiting({
 			type: "rename_agent",
@@ -3516,6 +3655,8 @@ export class AppController {
 		if (agent.named && session !== undefined) {
 			this.rememberSessionName(agent.profile.kind, session, agent.displayName);
 		}
+		// And its metadata, for 'sessions --meta' and whoever goes on with it.
+		this.sessionMeta.closed(agent, session);
 		return {
 			profile_id: agent.profile.id,
 			profile_kind: agent.profile.kind,
@@ -4147,6 +4288,7 @@ export class AppController {
 		this.stopWatchingWake?.();
 		this.scratch.stop();
 		this.repositoryStatus.stop();
+		this.githubEvents.stop();
 		this.usageReaders?.stop();
 		// Quitting detaches clients and leaves every session — an Agent's as
 		// much as a terminal's. That is the point of putting them on the same
@@ -4168,10 +4310,14 @@ export class AppController {
 	 */
 	taskManagerSnapshot(): Promise<TaskSnapshotWire> {
 		const shell = shellWindow();
-		const { scratch, rows } = sidebarWorkspaces(this.snapshot());
+		const { orchestrator, scratch, rows } = sidebarWorkspaces(this.snapshot());
 		return takeTaskReading({
 			workspaces: () =>
-				[scratch, ...rows].map((workspace) => {
+				[
+					...(orchestrator === undefined ? [] : [orchestrator]),
+					scratch,
+					...rows,
+				].map((workspace) => {
 					const phase = this.workbenches.phase(workspace.key);
 					const state = this.workbenches.state(workspace.key);
 					const view = shell.viewForEditorKey(workspace.key);
@@ -4515,6 +4661,27 @@ export class AppController {
 	 * on screen calls itself. Nothing is cached, so there is no second copy to
 	 * go stale, and calling this more often than necessary costs a string.
 	 */
+	/**
+	 * What the Orchestrator screen says it shows (`reportOrchestratorView`),
+	 * with the escalation read off the store: its subject and what it is
+	 * about, never its thread.
+	 */
+	private orchestratorTitleView(): OrchestratorTitleView {
+		const view = this.orchestratorView;
+		if (view.kind !== "escalation") return view;
+		const escalation = this.orchestrator?.escalation(view.id);
+		if (escalation === undefined) return { kind: "board" };
+		return {
+			kind: "escalation",
+			subject: escalation.title,
+			workspaceId: escalation.workspaceId,
+			agentIds: escalation.agents,
+		};
+	}
+
+	/** What the Orchestrator screen's left pane last said it shows. */
+	private orchestratorView: OrchestratorViewWire = { kind: "board" };
+
 	private refreshWindowTitle(): void {
 		const shell = shellWindow();
 		if (shell.window.isDestroyed()) return;
@@ -4526,6 +4693,9 @@ export class AppController {
 				shell.revealedTitle(),
 				vscodeProduct.nameLong,
 			),
+			orchestratorWorkspaceId: snapshot.orchestratorWorkspaceId,
+			orchestratorView: this.orchestratorTitleView(),
+			repositories: this.lastRepositoryStatus.workspaces,
 		});
 		shell.window.setTitle(title);
 		// The same string, once, to both places that show it. DevHub's own
@@ -4768,6 +4938,20 @@ export class AppController {
 	/** The Sidebar's usage-limits readout. See `usageLimits.ts`. */
 	private readonly usageLimits = new UsageLimits();
 
+	/** `usage.threshold`, read off the readout as it changes. */
+	private readonly usageThresholds = new UsageThresholdWatch({
+		thresholds: () => this.config.orchestrator.usage_thresholds,
+		dispatch: (event) => {
+			this.orchestrator?.events.dispatch(event);
+		},
+	});
+
+	/** The readout moved: the Sidebar, and the orchestrator's thresholds. */
+	private usageLimitsChanged(limits: UsageLimitsWire): void {
+		this.send(CHANNELS.usageLimitsChanged, limits);
+		this.usageThresholds.observe(limits);
+	}
+
 	/** The background readers of each CLI's plan limits, once started. */
 	private usageReaders: { stop(): void } | undefined;
 
@@ -4786,7 +4970,7 @@ export class AppController {
 			clientVersion: electron.app.getVersion(),
 			spawn: spawnLineProcess,
 			...usageReadingListener(this.usageLimits, (limits) =>
-				this.send(CHANNELS.usageLimitsChanged, limits),
+				this.usageLimitsChanged(limits),
 			),
 			report: (failure) => {
 				this.publishError(errorWire(failure));
@@ -4829,6 +5013,9 @@ export class AppController {
 			const before = this.orderedWorkspaceIds();
 			this.lastRepositoryStatus = status;
 			this.send(CHANNELS.repositoryStatusChanged, status);
+			// The title names the Workspace's Issue, which is this projection's:
+			// a branch switched, and so an Issue changed, renames the window.
+			if (shellWindowIfCreated() !== undefined) this.refreshWindowTitle();
 			// Why what the rows say may be out of date, said where the
 			// application says everything else it has to say. It is a
 			// *condition*, not a failed action: nobody asked for the look that
@@ -4847,6 +5034,8 @@ export class AppController {
 			this.publishCondition(REPOSITORY_STATUS_CONDITION, status.diagnostic);
 			// Review comments arriving and CI failing are news from here.
 			this.runAutomaticActions();
+			// A branch now names an Issue (or no longer does): github.unattended.
+			this.githubEvents.reconsider();
 			const after = this.orderedWorkspaceIds();
 			if (before.join("\0") !== after.join("\0")) {
 				this.send(CHANNELS.snapshotChanged, this.snapshot());
@@ -5254,6 +5443,7 @@ export class AppController {
 			case "noop":
 				return;
 			case "detach":
+				console.log(`[devhub] quit: detach (${effect.reason})`);
 				electron.app.quit();
 				return;
 			case "persist_state":
@@ -5361,8 +5551,17 @@ export class AppController {
 					),
 				),
 			);
+			if (!this.sessionMetaSeeded) {
+				this.sessionMetaSeeded = true;
+				this.sessionMeta.seed(
+					this.state.workspaces.flatMap((workspace) =>
+						workspace.agents.map((agent) => agent.agent_id),
+					),
+				);
+			}
 			this.state = applySnapshot(this.state, this.coordinator.snapshot());
 			this.sweepSessionNames();
+			this.sessionMeta.sweep();
 			await this.saveState();
 		} catch (error) {
 			// A save that did not happen is reported as degraded, so the model can
@@ -5664,32 +5863,12 @@ export class AppController {
 			ISSUE_URL: gitHubItemUrl(item),
 			ISSUE_NO: String(item.number),
 		};
-		const delivery = issuePromptDelivery(action, how);
-		if (delivery.kind === "draft") {
-			// Into the new Agent's input box, sent by nobody: the composer (or
-			// the prompt) is where it is read and sent, so no review sheet is
-			// drawn over it — the sheet would be a second place to read the same
-			// words before the same keystroke.
-			const text = renderAgentAction(action, values, started.profile.kind);
-			const agentId = started.id;
-			void this.sendToAgent
-				.draft(agentId, text, true, undefined, how.focus !== "none")
-				.catch((error: unknown) => {
-					this.publishError(
-						withDetail(
-							errorWireAt("send_to_agent_refused"),
-							`The Issue's message was not put into ${started.displayName}'s input box: ${failureText(error)}`,
-						),
-					);
-				});
-			return;
-		}
 		this.sayToAgent(
 			started.id,
 			started.profile.kind,
 			action,
 			values,
-			delivery.review,
+			issuePromptReview(action, how),
 		);
 	}
 
@@ -7405,6 +7584,11 @@ export class AppController {
 		const view = this.liveWorkbench(folder);
 		try {
 			if (view === undefined) throw new Error("it has no view");
+			// Stopped processes in an orphaned process group are what the kernel
+			// hangs up, DevHub's main with them: see `processGroupAnchor.ts`.
+			if (!processGroupAnchor().anchored()) {
+				throw new Error("DevHub's process group is not anchored");
+			}
 			view.setFrozen(true);
 			void this.freezer
 				.freeze(folder, this.workbenchPids(view))
@@ -7686,9 +7870,15 @@ export class AppController {
 		const openBefore = new Set(
 			this.coordinator.model.workspaces.map((workspace) => workspace.id),
 		);
+		// An explicit open of the folder alone is a place for Back and Forward
+		// the moment it is selected. One opened for an Agent is not: the Agent
+		// it then makes is the place (`AppModel.addAgent`).
 		const opened = await this.dispatchAwaiting({
 			type: "open_folder",
 			location,
+			...(opening === "explicit" && withAgent === undefined
+				? { reason: "explicit" as const }
+				: {}),
 		});
 		if (anchor !== undefined) {
 			const workspaceId = this.openedWorkspaceId(location);
@@ -7777,7 +7967,8 @@ export class AppController {
 	/**
 	 * A Workspace somebody opened on purpose: its editor starts or wakes now
 	 * if it is what the Workspace shows (the lifecycle ignores the ask when
-	 * the editor area shows the terminal), and it is a place in the history.
+	 * the editor area shows the terminal). It is already a place in the
+	 * history: the open said `reason: "explicit"`.
 	 */
 	private openedOnPurpose(location: RequestedWorkspaceLocation): void {
 		const workspace = this.coordinator.model.workspace(
@@ -7785,7 +7976,6 @@ export class AppController {
 		);
 		if (workspace === undefined) return;
 		this.askForWorkbench(workspace.key, "opened");
-		this.noteInteraction();
 	}
 
 	/**
@@ -7815,7 +8005,11 @@ export class AppController {
 				: context.kind === "agent"
 					? model.workspaceForAgent(context.agentId)
 					: undefined;
-		if (workspace === undefined || workspace.id === model.scratchWorkspaceId) {
+		if (
+			workspace === undefined ||
+			workspace.id === model.scratchWorkspaceId ||
+			workspace.id === model.orchestratorWorkspaceId
+		) {
 			return undefined;
 		}
 		return workspace.id;
@@ -8638,6 +8832,7 @@ export class AppController {
 		position: FileSelection | undefined,
 		waitMarkerPath: string | undefined,
 		before: NavigationSelection,
+		reason?: "explicit",
 	): Promise<string> {
 		if (destination.kind === "scratch") {
 			openFileInWorkbench(
@@ -8682,6 +8877,7 @@ export class AppController {
 			type: "select_context",
 			context: { kind: "workspace", workspaceId: workspace.id },
 			presentation: besideAgent ? "beside" : "full",
+			...(reason === undefined ? {} : { reason }),
 		});
 		openFileInWorkbench(
 			// The view is filed under the Workspace's key, not its root. For a
@@ -9014,20 +9210,306 @@ export class AppController {
 	/** The board, the escalations and the events, once user data is known. */
 	private orchestrator: OrchestratorService | undefined;
 	private orchestratorSyncing = false;
+	/**
+	 * While `startOrchestrator` makes its agent: the workspace, and the agents
+	 * there were before, so the new one is launched with the orchestrator's
+	 * skill before the row has been assigned to it.
+	 */
+	private orchestratorStarting:
+		| { readonly workspaceId: string; readonly before: ReadonlySet<string> }
+		| undefined;
+	/**
+	 * While `startOrchestrator` runs: the folder it opens, so the Workspace
+	 * it opens there is the Orchestrator row's from the start, whatever
+	 * `[orchestrator] root` says (`orchestratorRootPath`).
+	 */
+	private orchestratorStartingRoot: string | undefined;
+	private orchestratorRootSyncing = false;
+	/** `orchestratorRootPath`'s last answer, by what it was asked about. */
+	private orchestratorRootCache:
+		| { readonly from: string; readonly path: string }
+		| undefined;
+
+	/**
+	 * The folder whose open Workspace is the Orchestrator row's while no
+	 * orchestrator agent is assigned (`AppModel.orchestratorWorkspaceId`): the
+	 * one an orchestrator is being started in, else `[orchestrator] root`,
+	 * expanded and with its symlinks resolved as a Workspace's root is.
+	 */
+	private orchestratorRootPath(): string {
+		const from = this.orchestratorStartingRoot ?? this.config.orchestrator.root;
+		if (this.orchestratorRootCache?.from !== from) {
+			const expanded = expandOrchestratorRoot(from);
+			let path = expanded;
+			try {
+				path = realpathSync(expanded);
+			} catch {
+				// Not there yet: the window's Start makes it, at this path.
+			}
+			this.orchestratorRootCache = { from, path };
+		}
+		return this.orchestratorRootCache.path;
+	}
+
+	/** The model's orchestrator root follows `orchestratorRootPath`. */
+	private syncOrchestratorRoot(): void {
+		if (this.orchestratorRootSyncing) return;
+		if (this.coordinator.model.orchestratorRoot === this.orchestratorRootPath())
+			return;
+		// After the projection that showed the difference, as `syncOrchestrator`.
+		this.orchestratorRootSyncing = true;
+		queueMicrotask(() => {
+			this.orchestratorRootSyncing = false;
+			const root = this.orchestratorRootPath();
+			if (this.coordinator.model.orchestratorRoot === root) return;
+			this.coordinator.dispatchUser({
+				intentId: parseIntentId(randomUUID()),
+				operationId: this.freshOperationId(),
+				intent: { type: "orchestrator_root_resolved", root },
+			});
+			this.drain();
+		});
+	}
+
+	/** Whether `agentId` is (or is being started as) the orchestrator agent. */
+	private isOrchestratorAgent(agentId: string): boolean {
+		return isOrchestratorAgent(agentId, {
+			assigned: this.orchestrator?.orchestratorAgentId,
+			starting: this.orchestratorStarting,
+			agentsIn: (workspaceId) =>
+				this.coordinator.model.workspaces
+					.find((workspace) => workspace.id === workspaceId)
+					?.agents.map((agent) => agent.id) ?? [],
+		});
+	}
+
+	/**
+	 * The folder the Files tab shows: the running orchestrator's Workspace,
+	 * else `[orchestrator] root` — the folder it would start in.
+	 */
+	private orchestratorFilesRoot(): string | undefined {
+		const agentId = this.orchestrator?.orchestratorAgentId;
+		const workspace =
+			agentId === undefined
+				? undefined
+				: this.coordinator.model.workspaceForAgent(parseAgentId(agentId));
+		if (workspace !== undefined && workspace.location.kind === "local")
+			return workspace.root;
+		const root = this.config.orchestrator.root;
+		return root === undefined ? undefined : expandOrchestratorRoot(root);
+	}
+
+	private requireOrchestratorFilesRoot(): string {
+		const root = this.orchestratorFilesRoot();
+		if (root === undefined)
+			throw new OrchestratorFileError("No orchestrator folder is set.");
+		return root;
+	}
+
+	/**
+	 * What an escalation's relative paths are relative to: its workspace,
+	 * else its first agent's, else the orchestrator's folder.
+	 */
+	private escalationBase(
+		workspaceId: string | undefined,
+		agents: readonly string[],
+	): string | undefined {
+		const model = this.coordinator.model;
+		const named =
+			workspaceId === undefined
+				? undefined
+				: model.workspaces.find((one) => one.id === workspaceId);
+		const first = agents[0];
+		const ofAgent =
+			first === undefined
+				? undefined
+				: model.workspaceForAgent(parseAgentId(first));
+		const workspace = [named, ofAgent].find(
+			(one) => one !== undefined && one.location.kind === "local",
+		);
+		return workspace?.root ?? this.orchestratorFilesRoot();
+	}
+
+	/**
+	 * The body with the local images it names copied into the escalation's
+	 * own folder and pointed at (`orchestrator/escalationFiles.ts`), from
+	 * the open Workspaces or the orchestrator's folder only.
+	 */
+	private withEscalationFiles(
+		markdown: string,
+		id: number,
+		workspaceId: string | undefined,
+		agents: readonly string[],
+	): string {
+		if (this.userDataPath === undefined) return markdown;
+		const roots = this.coordinator.model.workspaces
+			.filter((one) => one.location.kind === "local")
+			.map((one) => one.root as string);
+		const orchestratorRoot = this.orchestratorFilesRoot();
+		return importEscalationFiles(markdown, {
+			storeRoot: join(this.userDataPath, "devhub", "escalations"),
+			id,
+			baseDir: this.escalationBase(workspaceId, agents),
+			allowedRoots:
+				orchestratorRoot === undefined ? roots : [...roots, orchestratorRoot],
+		}).markdown;
+	}
+
+	/** The watch on the Files tab's folder: one, on the root last listed. */
+	private orchestratorFilesWatch:
+		| { readonly root: string; readonly stop: () => void }
+		| undefined;
+
+	private watchOrchestratorFiles(root: string): void {
+		if (this.orchestratorFilesWatch?.root === root) return;
+		this.orchestratorFilesWatch?.stop();
+		this.orchestratorFilesWatch = {
+			root,
+			stop: watchRoot(root, (paths) => {
+				this.send(CHANNELS.orchestratorFilesChanged, paths);
+			}),
+		};
+	}
+
+	/**
+	 * "エディタで開く": the file opened the way \`devhub <file>\` opens it — in
+	 * the Workspace that contains it (the root's own row), its workbench woken
+	 * as usual and switched to. The person asked for it, so the Workspace is a
+	 * place in Back and Forward at once (\`NavigationReason\`).
+	 */
+	/**
+	 * A `devhub:file` link, clicked (`model/devhubLink.ts`): the file, on the
+	 * machine of the Workspace the page found holding it, opened in that
+	 * Workspace's workbench the way \`devhub <file>\` opens one — an explicit
+	 * move, so the Workspace is a place in Back and Forward at once. The
+	 * Workspace must hold it: a link cannot open a file anywhere else.
+	 */
+	private async openLinkedFile(
+		workspaceId: unknown,
+		path: unknown,
+		range: unknown,
+	): Promise<void> {
+		this.personStartedAction();
+		if (typeof path !== "string" || !path.startsWith("/"))
+			throw new Error(`${JSON.stringify(path)} is not a file to open`);
+		const workspace = this.coordinator.model.workspaces.find(
+			(one) => one.id === workspaceId,
+		);
+		if (workspace === undefined)
+			throw new Error("the workspace that holds this file is no longer open");
+		const machine = runtimeIdFor(workspace.location);
+		const target = await canonicalise(runtimeById(machine), path);
+		if (!target.exists)
+			throw fileNotFound(path, `It is not there${runtimeById(machine).where}.`);
+		if (target.isDirectory)
+			throw fileNotFound(
+				target.path,
+				`${target.path} is a folder, not a file to open.`,
+			);
+		const routable = this.routableWorkspaces().find(
+			(one) => one.workspaceId === workspace.id,
+		);
+		if (
+			routable === undefined ||
+			workspaceRootFor(target.path, [routable.root]) === undefined
+		)
+			throw new Error(`${target.path} is not in ${workspace.root}`);
+		await this.openRouted(
+			{ kind: "workspace", workspace: routable, reason: "containing" },
+			machine,
+			target,
+			fileSelection(range),
+			undefined,
+			this.coordinator.model.selection,
+			"explicit",
+		);
+	}
+
+	/**
+	 * The open Agent whose CLI is running `session` (its id, or a unique
+	 * prefix of 4+ characters), if one is: what a `devhub:session` link shows.
+	 */
+	private async agentRunningSession(
+		session: string,
+	): Promise<string | undefined> {
+		const agents = this.coordinator.model.workspaces.flatMap(
+			(workspace) => workspace.agents,
+		);
+		const running = await Promise.all(
+			agents.map(async (agent) => ({
+				id: agent.id,
+				session: await this.sessionAtClose(agent.id),
+			})),
+		);
+		const exact = running.find((one) => one.session === session);
+		if (exact !== undefined) return exact.id;
+		if (session.length < 4) return undefined;
+		const prefixed = running.filter((one) => one.session?.startsWith(session));
+		return prefixed.length === 1 ? prefixed[0]!.id : undefined;
+	}
+
+	private async openOrchestratorFile(path: unknown): Promise<void> {
+		this.personStartedAction();
+		const root = this.requireOrchestratorFilesRoot();
+		const absolute = await insideRoot(root, path);
+		const machine = runtimeMachine("local");
+		const target = await canonicalise(runtimeById(machine), absolute);
+		if (!target.exists || target.isDirectory)
+			throw fileNotFound(absolute, `${absolute} is not a file to open.`);
+		let destination = routeOpen(
+			target.path,
+			machine,
+			this.routableWorkspaces(),
+		);
+		// The folder is not open (no orchestrator has run, or its Workspace
+		// was never opened): open it, unselected, as the Orchestrator row's
+		// Workspace, and open the file there rather than in Scratch.
+		if (destination.kind === "scratch") {
+			await this.openFolderUnfocused(
+				requestedLocation({ kind: "local", path: root }),
+			);
+			destination = routeOpen(target.path, machine, this.routableWorkspaces());
+		}
+		await this.openRouted(
+			destination,
+			machine,
+			target,
+			undefined,
+			undefined,
+			this.coordinator.model.selection,
+			"explicit",
+		);
+	}
 
 	private startOrchestratorService(userDataPath: string): void {
 		const { store, refused } = EscalationStore.load(
 			join(userDataPath, "devhub", "escalations.json"),
 		);
+		this.githubSnapshots = new GitHubSnapshotFile(
+			join(userDataPath, "devhub", "orchestrator-github.json"),
+			{
+				setTimer: (ms, run) => {
+					const timer = setTimeout(run, ms);
+					return { cancel: () => clearTimeout(timer) };
+				},
+				log: (line) => console.log(line),
+			},
+		);
 		if (refused !== undefined) {
 			console.error(`[devhub] ${refused}`);
 			this.publishError(errorWire(new Error(refused)));
 		}
+		// An escalation started or stopped waiting: github.unattended may move.
+		store.onChange(() => {
+			this.githubEvents.reconsider();
+		});
 		this.orchestrator = new OrchestratorService({
 			store,
 			agents: () => this.liveAgents(),
 			settings: () => this.config.orchestrator,
 			startProblem: () => this.orchestratorStartProblem(),
+			usageWindow: (cli, window) =>
+				usageWindowOf(this.usageLimits.wire(), cli, window),
 			deliver: (agentId, text) => {
 				const queued = agents()?.queueInjection(
 					parseAgentId(agentId),
@@ -9039,14 +9521,115 @@ export class AppController {
 						"[devhub] an orchestrator event could not be queued: the agents are not running yet",
 					);
 			},
+			// Mid-turn, on a question, or still holding something of ours: the
+			// events wait, and go out together once it can take them.
+			busy: (agentId) => {
+				const agent = this.coordinator
+					.snapshot()
+					.workspaces.flatMap((workspace) => workspace.agents)
+					.find((one) => one.id === agentId);
+				return (
+					agent !== undefined &&
+					(agent.status === "working" ||
+						agent.status === "waiting" ||
+						agent.injection.queued > 0)
+				);
+			},
 			publish: (board) => {
 				this.send(CHANNELS.orchestratorBoardChanged, board);
+				// The escalation being read may have been retitled.
+				this.refreshWindowTitle();
+			},
+			// A paused orchestrator costs no GitHub quota: polling is suspended,
+			// and a resume waits for its catch-up poll before it delivers.
+			paused: (paused) => {
+				this.followGitHub(paused);
+				return paused ? undefined : this.githubEvents.caughtUp();
+			},
+			githubUnattended: (item) => this.githubEvents.stillUnattended(item),
+			github: () => {
+				const state = this.githubEvents.state();
+				const counted = new Map(state.boards.map((one) => [one.ref, one]));
+				const boards = this.config.orchestrator.github.projects
+					.filter((ref) => parseProjectRef(ref) !== undefined)
+					.map((ref) => {
+						const one = counted.get(ref);
+						return {
+							ref,
+							...(one?.title === undefined ? {} : { title: one.title }),
+							...(one === undefined || !one.read
+								? {}
+								: {
+										items: one.items,
+										assigned: one.assigned,
+										unattended: one.unattended,
+									}),
+						};
+					});
+				return {
+					state: state.mode,
+					...(state.lastAt === undefined ? {} : { lastAt: state.lastAt }),
+					...(state.nextAt === undefined || state.mode !== "active"
+						? {}
+						: { nextAt: state.nextAt }),
+					...(state.rateLimit === undefined
+						? {}
+						: {
+								rateLimit: {
+									remaining: state.rateLimit.remaining,
+									limit: state.rateLimit.limit,
+									resetAt: state.rateLimit.resetAt,
+								},
+							}),
+					...(boards.length === 0 ? {} : { boards }),
+					...(state.mode === "idle"
+						? {}
+						: {
+								unattended: state.unattended.map((one) => ({
+									repo: one.item.repo,
+									number: one.item.number,
+									...(one.item.title === undefined
+										? {}
+										: { title: one.item.title }),
+									...(one.item.url === undefined ? {} : { url: one.item.url }),
+									project: one.project,
+									lane: one.lane,
+								})),
+								notes: state.notes,
+							}),
+					...(state.problem === undefined ? {} : { problem: state.problem }),
+				};
 			},
 			setTimer: (ms, run) => {
 				const timer = setTimeout(run, ms);
 				return { cancel: () => clearTimeout(timer) };
 			},
 			log: (line) => console.log(line),
+			// `escalation.human_direct`: the person's last message, its `since=`
+			// and its words.
+			personMessage: async (agentId) => {
+				const conversation = await this.tellPorts().conversation(agentId);
+				const last = conversation
+					?.entries()
+					.findLast((one) => one.kind === "user" && one.origin === "person");
+				return last?.kind === "user"
+					? { since: last.id, text: last.text }
+					: undefined;
+			},
+			// An answer delivered in its event is read: `agent wait --any`
+			// (the orchestrator's `TellMemory`) stops reporting it.
+			acknowledged: (agentId, id, entries) => {
+				const reader = callerKey({
+					machine: "",
+					agentId,
+					workspaceId: undefined,
+				});
+				this.tellMemory.markEscalation(
+					reader,
+					id,
+					Math.max(this.tellMemory.escalationSeen(reader, id) ?? 0, entries),
+				);
+			},
 		});
 		this.syncOrchestrator();
 	}
@@ -9072,6 +9655,7 @@ export class AppController {
 					: workspace.label,
 				status: agent.status,
 				stopping: agent.controlState.kind !== "running",
+				...(agent.maintenance === true ? { maintenance: true } : {}),
 			})),
 		);
 	}
@@ -9084,6 +9668,7 @@ export class AppController {
 	private syncOrchestrator(): void {
 		const service = this.orchestrator;
 		if (service === undefined) return;
+		this.syncOrchestratorRoot();
 		const model = this.coordinator.model;
 		const stored = service.orchestratorAgentId;
 		const wanted = stored === undefined ? undefined : parseAgentId(stored);
@@ -9109,13 +9694,252 @@ export class AppController {
 			});
 		}
 		service.observe();
+		this.observeLiveEvents();
+	}
+
+	/** `workspace.*` and `agent.*` events, read off the projection. */
+	private readonly workspaceEvents = new WorkspaceEventSource((event) => {
+		this.orchestrator?.events.dispatch(event);
+	});
+	private readonly agentEvents = new AgentEventSource({
+		dispatch: (event) => {
+			this.orchestrator?.events.dispatch(event);
+		},
+		conversation: (agentId) => this.tellPorts().conversation(agentId),
+		setTimer: (ms, run) => {
+			const timer = setTimeout(run, ms);
+			return { cancel: () => clearTimeout(timer) };
+		},
+	});
+
+	/**
+	 * Feed the Workspace and Agent sources the projection, while there is an
+	 * orchestrator to tell. Without one they forget, so the first projection
+	 * after a start is their baseline rather than a flood. The orchestrator's
+	 * own Workspace and agent are left out: it is never told about itself.
+	 */
+	/**
+	 * `github.*` events: the configured Projects boards, polled while an
+	 * orchestrator runs. Shares the Workspace watcher's token, client and
+	 * pull requests (the `ws=` and `agent=` of an event).
+	 */
+	private readonly githubEvents = new GitHubEventSource({
+		settings: () => this.config.orchestrator.github,
+		token: async () => {
+			const credentials = await readGitHubToken(this.launchEnvironment);
+			return credentials.kind === "token"
+				? { token: credentials.token }
+				: {
+						problem:
+							credentials.kind === "unrunnable"
+								? `DevHub could not run \`gh\` for GitHub credentials: ${credentials.reason}.`
+								: "DevHub has no GitHub credentials. Run `gh auth login`.",
+					};
+		},
+		post: postGraphQl,
+		dispatch: (event) => {
+			this.orchestrator?.events.dispatch(event);
+		},
+		where: (url) => this.githubWhere(url),
+		links: () => this.githubLinks(),
+		// An Issue a 待機中 escalation is about is being handled.
+		escalations: () =>
+			(this.orchestrator?.open() ?? []).map((one) => ({
+				id: one.id,
+				state: escalationState(one),
+				links: one.links,
+				agents: one.agents,
+				...(one.workspaceId === undefined
+					? {}
+					: { workspaceId: one.workspaceId }),
+			})),
+		// `<userData>/devhub/orchestrator-github.json`, once the profile is known.
+		snapshots: {
+			load: () => this.githubSnapshots?.load(),
+			save: (snapshot) => this.githubSnapshots?.save(snapshot),
+			flush: () => this.githubSnapshots?.flush(),
+		},
+		changed: () => this.orchestrator?.publish(),
+		setTimer: (ms, run) => {
+			const timer = setTimeout(run, ms);
+			return { cancel: () => clearTimeout(timer) };
+		},
+		log: (line) => console.log(line),
+	});
+
+	private githubSnapshots: GitHubSnapshotFile | undefined;
+
+	/**
+	 * GitHub polling follows the orchestrator: active while one runs,
+	 * suspended while its events are paused, idle (forgotten) without one.
+	 */
+	private followGitHub(
+		paused = this.orchestrator?.events.paused ?? false,
+	): void {
+		this.githubEvents.follow(
+			this.orchestrator?.orchestratorAgentId !== undefined,
+			paused,
+		);
+	}
+
+	/**
+	 * The open Workspaces as `github.unattended`'s link check reads them
+	 * (`unattended.ts`): the Issue each one's branch names, and its agents,
+	 * the orchestrator left out.
+	 */
+	private githubLinks(): readonly LinkWorkspace[] {
+		const snapshot = this.coordinator.snapshot();
+		const orchestrator = this.orchestrator?.orchestratorAgentId;
+		return snapshot.workspaces.map((workspace) => {
+			const row = this.lastRepositoryStatus.workspaces.find(
+				(one) => one.workspaceId === workspace.id,
+			);
+			const repo = row?.issueRepository;
+			const number =
+				row?.branch === undefined
+					? undefined
+					: issueNumberFromBranch(row.branch);
+			return {
+				ws:
+					workspace.id === snapshot.scratchWorkspaceId
+						? "scratch"
+						: workspaceToken(workspace.label, workspace.id),
+				id: workspace.id,
+				label: workspace.label,
+				issueUrls: [
+					...(number === undefined || repo === undefined
+						? []
+						: [
+								`https://github.com/${repo.owner}/${repo.repository}/issues/${String(number)}`,
+							]),
+					...(row?.issue === undefined ? [] : [row.issue.url]),
+				],
+				...(repo === undefined
+					? {}
+					: { repo: `${repo.owner}/${repo.repository}` }),
+				agents: workspace.agents
+					.filter((agent) => agent.id !== orchestrator)
+					.map((agent) => ({
+						id: agent.id,
+						name: agent.displayName,
+						live: agent.controlState.kind === "running",
+						meta: agent.meta ?? {},
+					})),
+			};
+		});
+	}
+
+	/** The Workspace (and its agent) the Sidebar shows an Issue's or pull request's work in. */
+	private githubWhere(
+		url: string | undefined,
+	): { ws?: string; agent?: { id: string; name: string } } | undefined {
+		if (url === undefined) return undefined;
+		const row = this.lastRepositoryStatus.workspaces.find(
+			(one) => one.pullRequest?.url === url || one.issue?.url === url,
+		);
+		if (row === undefined) return undefined;
+		const snapshot = this.coordinator.snapshot();
+		const workspace = snapshot.workspaces.find(
+			(one) => one.id === row.workspaceId,
+		);
+		if (workspace === undefined) return undefined;
+		const orchestrator = this.orchestrator?.orchestratorAgentId;
+		const agent = workspace.agents.find((one) => one.id !== orchestrator);
+		return {
+			ws:
+				workspace.id === snapshot.scratchWorkspaceId
+					? "scratch"
+					: workspaceToken(workspace.label, workspace.id),
+			...(agent === undefined
+				? {}
+				: { agent: { id: agent.id, name: agent.displayName } }),
+		};
+	}
+
+	private observeLiveEvents(): void {
+		const orchestrator = this.orchestrator?.orchestratorAgentId;
+		this.followGitHub();
+		// An agent came or went, a branch moved: who is unattended may have.
+		this.githubEvents.reconsider();
+		if (orchestrator === undefined) {
+			this.workspaceEvents.reset();
+			this.agentEvents.reset();
+			return;
+		}
+		const snapshot = this.coordinator.snapshot();
+		const wsOf = (workspace: (typeof snapshot.workspaces)[number]) =>
+			workspace.id === snapshot.scratchWorkspaceId
+				? "scratch"
+				: workspaceToken(workspace.label, workspace.id);
+		const spaces = snapshot.workspaces.filter(
+			(workspace) =>
+				!workspace.agents.some((agent) => agent.id === orchestrator),
+		);
+		this.workspaceEvents.observe(
+			spaces.map((workspace) => {
+				const repository = this.lastRepositoryStatus.workspaces.find(
+					(row) => row.workspaceId === workspace.id,
+				);
+				const pr = repository?.pullRequest;
+				const agent = workspace.agents[0];
+				const repo = repository?.issueRepository;
+				return {
+					id: workspace.id,
+					ws: wsOf(workspace),
+					root: workspace.root,
+					...(repository?.branch === undefined
+						? {}
+						: { branch: repository.branch }),
+					...(pr === undefined
+						? {}
+						: {
+								pullRequest: {
+									repo:
+										repo === undefined
+											? ""
+											: `${repo.owner}/${repo.repository}`,
+									number: pr.number,
+									title: pr.title,
+									url: pr.url,
+								},
+							}),
+					...(agent === undefined
+						? {}
+						: { agent: { id: agent.id, name: agent.displayName } }),
+				};
+			}),
+		);
+		this.agentEvents.observe(
+			snapshot.workspaces.flatMap((workspace) =>
+				workspace.agents
+					.filter((agent) => agent.id !== orchestrator)
+					.map((agent) => ({
+						id: agent.id,
+						name: agent.displayName,
+						ws: wsOf(workspace),
+						status: agent.status,
+						...(agent.failure === undefined
+							? {}
+							: {
+									failure:
+										agent.failure.detail === undefined
+											? agent.failure.code
+											: `${agent.failure.code}: ${agent.failure.detail}`,
+								}),
+						profile: agent.profileId,
+						gui: agent.presentation === "gui",
+						...(agent.activity === undefined
+							? {}
+							: { activity: agent.activity }),
+						...(agent.maintenance === true ? { maintenance: true } : {}),
+					})),
+			),
+		);
 	}
 
 	/** Why the window's Start cannot start one now; undefined when it can. */
 	private orchestratorStartProblem(): string | undefined {
 		const settings = this.config.orchestrator;
-		if (settings.root === undefined)
-			return "Set the orchestrator's folder first: Settings ▸ General ▸ Orchestrator (orchestrator.root).";
 		const profiles = this.agentProfiles().profiles;
 		if (profiles.length === 0) return "There is no agent profile to start.";
 		if (
@@ -9135,10 +9959,13 @@ export class AppController {
 		const profile =
 			profiles.find((one) => one.id === settings.profile) ?? profiles[0]!;
 		await this.startOrchestrator({
-			root: settings.root!,
+			root: settings.root,
 			profile: profile.id,
 			presentation: settings.presentation ?? profile.presentation,
 			prompt: undefined,
+			// The window's Start makes the folder (the default ~/orchestrator
+			// included); a command line's --root has to exist already.
+			createRoot: true,
 		});
 	}
 
@@ -9153,6 +9980,7 @@ export class AppController {
 		readonly profile: string;
 		readonly presentation: "gui" | "tui";
 		readonly prompt: string | undefined;
+		readonly createRoot?: boolean;
 	}): Promise<string> {
 		const service = this.requireOrchestrator();
 		const running = service.orchestratorAgentId;
@@ -9160,35 +9988,38 @@ export class AppController {
 			throw new Error(
 				`an orchestrator is already running (${running}). Stop it first: devhub --tell orchestrator stop.`,
 			);
-		const root =
-			request.root === "~"
-				? homedir()
-				: request.root.startsWith("~/")
-					? join(homedir(), request.root.slice(2))
-					: request.root;
-		let isFolder = false;
-		try {
-			isFolder = statSync(root).isDirectory();
-		} catch {
-			isFolder = false;
-		}
-		if (!isFolder)
-			throw new Error(
-				`the orchestrator's folder ${root} is not a folder on this Mac. Make it, or set orchestrator.root to one.`,
-			);
-		const workspaceId = await this.openFolderUnfocused(
-			requestedLocation({ kind: "local", path: root }),
-		);
+		const root = ensureOrchestratorRoot(request.root, {
+			create: request.createRoot === true,
+		});
+		// The Workspace opened there is the Orchestrator row's, never an
+		// ordinary row, even before its agent is assigned: the model is told
+		// the folder first, the window's Start having just made it.
+		this.orchestratorStartingRoot = root;
+		this.orchestratorRootCache = undefined;
+		this.syncOrchestratorRoot();
 		const ports = this.tellPorts();
-		const agentId = await ports.createAgent(
-			workspaceId,
-			request.profile,
-			request.presentation,
-		);
-		await ports.setAgentMeta(agentId, "role", "orchestrator");
-		service.assign(agentId, request.prompt);
-		this.syncOrchestrator();
-		return agentId;
+		try {
+			const workspaceId = await this.openFolderUnfocused(
+				requestedLocation({ kind: "local", path: root }),
+			);
+			this.orchestratorStarting = {
+				workspaceId,
+				before: this.modelAgentIds(),
+			};
+			const agentId = await ports.createAgent(
+				workspaceId,
+				request.profile,
+				request.presentation,
+			);
+			await ports.setAgentMeta(agentId, "role", "orchestrator");
+			service.assign(agentId, request.prompt);
+			this.syncOrchestrator();
+			return agentId;
+		} finally {
+			this.orchestratorStarting = undefined;
+			this.orchestratorStartingRoot = undefined;
+			this.orchestratorRootCache = undefined;
+		}
 	}
 
 	/**
@@ -9228,37 +10059,84 @@ export class AppController {
 			orchestrator: {
 				board: () => orchestrator().wire(),
 				escalations: () => orchestrator().allWires(),
+				acknowledge: (id, entries) => {
+					orchestrator().acknowledge(id, entries);
+				},
 				raise: (request) =>
 					orchestrator().toWire(
 						orchestrator().raise({
 							title: request.title,
-							markdown: request.markdown,
+							markdown: this.withEscalationFiles(
+								request.markdown,
+								orchestrator().nextEscalationId(),
+								request.workspaceId,
+								request.agents,
+							),
 							options: request.options,
 							agents: request.agents,
 							links: request.links,
 							...(request.workspaceId === undefined
 								? {}
 								: { workspaceId: request.workspaceId }),
+							rank: request.rank,
+							...(request.wait === undefined ? {} : { wait: request.wait }),
 						}),
 					),
-				ask: (id, markdown, options) =>
-					orchestrator().toWire(orchestrator().ask(id, markdown, options)),
+				ask: (id, markdown, options, links) => {
+					const one = orchestrator()
+						.allWires()
+						.find((escalation) => escalation.id === id);
+					return orchestrator().toWire(
+						orchestrator().ask(
+							id,
+							one === undefined
+								? markdown
+								: this.withEscalationFiles(
+										markdown,
+										id,
+										one.workspaceId,
+										one.agents.map((agent) => agent.agentId),
+									),
+							options,
+							...(links === undefined ? [] : [links]),
+						),
+					);
+				},
 				close: (id, note) =>
 					orchestrator().toWire(orchestrator().close(id, note)),
+				hold: (id, note) =>
+					orchestrator().toWire(orchestrator().hold(id, note)),
+				wait: (id, trigger, dueAt) =>
+					orchestrator().toWire(
+						orchestrator().wait(id, {
+							trigger,
+							...(dueAt === undefined ? {} : { dueAt }),
+						}),
+					),
+				resumeWait: (id, note) =>
+					orchestrator().toWire(orchestrator().resume(id, note)),
 				link: (id, agentId) =>
 					orchestrator().toWire(orchestrator().link(id, agentId)),
+				rank: (id, rank) =>
+					orchestrator().toWire(orchestrator().rank(id, rank)),
 				configuredRoot: () => this.config.orchestrator.root,
 				start: (request) => this.startOrchestrator(request),
 				pause: () => {
 					orchestrator().events.pause();
 				},
 				resume: () => orchestrator().events.resume(),
+				events: (last) => orchestrator().eventLog(last),
+				emit: (type, text) => orchestrator().emit(type, text),
+				timers: () => orchestrator().timers.list(),
+				setTimer: (name, interval) => orchestrator().timers.set(name, interval),
+				clearTimer: (name) => orchestrator().timers.clear(name),
 				// `focus orchestrator`: the one command here that takes the window.
 				focus: async () => {
 					await this.dispatchAwaiting(
 						intentFromWire({
 							type: "select_context",
 							context: { kind: "orchestrator" },
+							reason: "explicit",
 						}),
 					);
 					this.bringToFront();
@@ -9269,6 +10147,12 @@ export class AppController {
 				if (this.userDataPath === undefined)
 					throw new Error("DevHub has not finished starting.");
 				return devhubSkillAnswer(this.userDataPath);
+			},
+			// What `writeOrchestratorSkill` wrote, for `skill --orchestrator`.
+			orchestratorSkill: () => {
+				if (this.userDataPath === undefined)
+					throw new Error("DevHub has not finished starting.");
+				return orchestratorSkillAnswer(this.userDataPath);
 			},
 			// The agent picker's own list (`agentProfiles`), so a row there and a
 			// line here cannot disagree about a profile's default mode.
@@ -9301,7 +10185,6 @@ export class AppController {
 						id: action.id,
 						label: action.display_name,
 						template: action.template,
-						start: action.start,
 					})),
 			openWorkspace: async (path, machine, worktree) => {
 				const place: WorkspacePlaceWire = machine.startsWith("ssh:")
@@ -9428,11 +10311,14 @@ export class AppController {
 				if (!isCommandId(id) || this.chordHost === undefined) return false;
 				return runCommand(this.chordHost, id);
 			},
+			// `focus` is the command line going somewhere on purpose: the place
+			// enters Back and Forward's history at once (`NavigationReason`).
 			focusWorkspace: async (workspaceId) => {
 				await this.dispatchAwaiting(
 					intentFromWire({
 						type: "select_context",
 						context: { kind: "workspace", workspaceId },
+						reason: "explicit",
 					}),
 				);
 				await this.syncEditorView();
@@ -9443,10 +10329,24 @@ export class AppController {
 					intentFromWire({
 						type: "select_context",
 						context: { kind: "agent", agentId },
+						reason: "explicit",
 					}),
 				);
 				this.bringToFront();
 			},
+			// `devhub:` links (`model/devhubLink.ts`): what a link names, checked.
+			fileKind: (machine, path) =>
+				runtimeById(machine === "local" ? "local" : (machine as RuntimeId))
+					.stat(path)
+					.then((kind) =>
+						kind === "absent"
+							? "absent"
+							: kind === "directory"
+								? "directory"
+								: "file",
+					),
+			sessionAgent: (session) => this.agentRunningSession(session),
+			usage: () => this.usageLimits.report(),
 			notify: (text) => {
 				const { Notification } = electron;
 				if (!Notification.isSupported())
@@ -9608,6 +10508,77 @@ export class AppController {
 					throw new Error("DevHub did not start the agent.");
 				return created;
 			},
+			pastSessionsIn: async (folder, machine, profileId, scope) => {
+				// The same listing, for a folder no workspace need have open.
+				const place = tellPlace(folder, machine);
+				const { runtime, profile } = await this.sessionsProfile(
+					place,
+					profileId,
+				);
+				return listPastSessions(
+					runtime,
+					profile,
+					place.path,
+					scope,
+					await this.listingContext(runtime, place.path, profile.kind),
+				);
+			},
+			resumeSessionIn: async (folder, machine, profileId, session) => {
+				const place = tellPlace(folder, machine);
+				const before = this.modelAgentIds();
+				if (session.worktree !== undefined) {
+					// Another worktree of the clone at `folder`: opened, or checked
+					// out again, unfocused (`resumeSessionElsewhere`).
+					await this.resumeSessionElsewhere(
+						{
+							place,
+							profileId,
+							session: session.id,
+							worktree: session.worktree,
+							...(session.cwd === undefined ? {} : { cwd: session.cwd }),
+							presentation: "gui",
+						},
+						"none",
+					);
+				} else {
+					// An Agent asking, not a person: the folder in the Sidebar,
+					// nothing selected, shown or focused (as `workspace open`).
+					const workspaceId = await this.openFolderUnfocused(
+						requestedLocation(place),
+					);
+					await this.dispatchAwaiting({
+						type: "create_agent",
+						workspaceId,
+						profileId: agentProfileId(profileId),
+						presentation: "full",
+						agentPresentation: agentPresentation("gui"),
+						resume: sessionId(session.id),
+						focus: "none",
+					});
+				}
+				const created = newAgent(before);
+				if (created === undefined)
+					throw new Error("DevHub did not start the agent.");
+				return created;
+			},
+			pathKind: (path, machine) =>
+				runtimeFor(workspaceLocation(tellPlace(path, machine))).stat(path),
+			setSessionMeta: (profileId, session, key, value) => {
+				const kind = this.config.agentProfiles.find(
+					(candidate) => candidate.id === profileId,
+				)?.kind;
+				if (kind === undefined)
+					throw new Error(`there is no agent profile called '${profileId}'.`);
+				return this.sessionMeta.set(
+					kind,
+					session,
+					key,
+					value,
+					kind === "claude" || kind === "codex"
+						? sessionNameOf(this.state.session_names, kind, session)
+						: undefined,
+				);
+			},
 		};
 	}
 
@@ -9638,6 +10609,7 @@ export class AppController {
 						this.snapshot()?.workspaces.find((one) => one.id === id)?.label ??
 						workspace.root,
 					scratch: id === this.coordinator.model.scratchWorkspaceId,
+					orchestrator: id === this.coordinator.model.orchestratorWorkspaceId,
 					closing: workspace.close.kind === "running",
 					worktree: closingDeletesWorktree(repository, workspace.root)
 						? {
@@ -9730,6 +10702,7 @@ export class AppController {
 						? `ssh:${workspace.location.host}`
 						: "local",
 				scratch: workspace.id === snapshot.scratchWorkspaceId,
+				orchestrator: workspace.id === snapshot.orchestratorWorkspaceId,
 				selected: workspace.id === selected,
 				branch: repository?.branch,
 				worktreeOf:
@@ -9781,6 +10754,7 @@ export class AppController {
 	private async assignIssueFromCli(request: IssueAssignRequest): Promise<{
 		readonly workspaceId: string;
 		readonly agentId: string | undefined;
+		readonly origin: "fetched" | "on-disk" | undefined;
 	}> {
 		// Everything is named (`tell/service.ts` refuses a call that leaves a
 		// choice open): no clone is searched for, no branch derived, no profile,
@@ -9791,18 +10765,23 @@ export class AppController {
 		if (!item)
 			throw new Error("That is not a GitHub Issue or pull request URL.");
 		const clone: WorkspacePlaceWire = { kind: "local", path: request.repo };
-		const folder = await this.prepareIssueFolder({
+		// `origin` is fetched once, first, inside: a fetch that fails stops
+		// here with git's reason unless `--offline` said to go on from the copy
+		// on disk — the window's "Start from the copy on this machine".
+		const { place: folder, origin } = await this.issueFolder({
 			issueUrl: request.url,
 			place: clone,
 			...(request.branch === undefined
 				? {}
 				: { branch: request.branch, inRoot: request.place === "root" }),
+			...(request.offline ? { allowStaleBase: true } : {}),
 		});
 		if (request.editorOnly) {
 			// The folder in the Sidebar, as `workspace open` puts it there.
 			return {
 				workspaceId: await this.openFolderUnfocused(requestedLocation(folder)),
 				agentId: undefined,
+				origin,
 			};
 		}
 		const profile = config.agentProfiles.find(
@@ -9825,8 +10804,6 @@ export class AppController {
 					);
 		if (request.action !== undefined && action === undefined)
 			throw new Error(`there is no Issue action called '${request.action}'.`);
-		if (action !== undefined && request.start === undefined)
-			throw new Error("--send or --draft is required.");
 		const before = this.modelAgentIds();
 		await this.assignIssue(
 			{
@@ -9836,9 +10813,9 @@ export class AppController {
 				...(action === undefined ? {} : { actionId: action.id }),
 				split: false,
 				presentation: request.presentation,
+				...(request.name === undefined ? {} : { name: request.name }),
 			},
 			{
-				...(request.start === undefined ? {} : { start: request.start }),
 				review: false,
 				focus: "none",
 			},
@@ -9851,6 +10828,7 @@ export class AppController {
 				agent?.workspaceId ??
 				(await this.openFolderUnfocused(requestedLocation(folder))),
 			agentId: agent?.id,
+			origin,
 		};
 	}
 
@@ -9987,6 +10965,11 @@ export class AppController {
 		// folder is Scratch from now on; the old one stays as an ordinary row.
 		// Not caught here: a failure goes to the main process's root.
 		void this.scratch.settingsAccepted(config.scratch.daily);
+		// `[[orchestrator.timers]]`, `wait_reminder_interval` and
+		// `[orchestrator.github]` move with them.
+		this.orchestrator?.timers.sync();
+		this.orchestrator?.settingsChanged();
+		this.followGitHub();
 		this.applyChordLayout();
 		// Before the pages are told, because this one is not a message to a page:
 		// it changes what the OS appearance is for the whole process, and every
@@ -10150,37 +11133,50 @@ export class AppController {
 	private async prepareIssueFolder(
 		request: IssueFolderRequest,
 	): Promise<WorkspacePlaceWire> {
+		return (await this.issueFolder(request)).place;
+	}
+
+	/**
+	 * `prepareIssueFolder`, with what became of the fetch: the command line
+	 * says when it went on from the copy on disk.
+	 *
+	 * `origin` is fetched once, first, before anything is decided about the
+	 * branch (`prepareIssueCheckout`) — unless the window's flow already did
+	 * and hands the result in, which is then all there is. The clone as it
+	 * stands asks nothing of the remote, so it fetches nothing.
+	 */
+	private async issueFolder(request: IssueFolderRequest): Promise<{
+		readonly place: WorkspacePlaceWire;
+		readonly origin: "fetched" | "on-disk" | undefined;
+	}> {
 		const item = parseGitHubItemUrl(request.issueUrl);
 		if (!item) {
 			throw workspaceFailure("That is not a GitHub Issue or pull request URL.");
 		}
 		const place = request.place;
-		const location = workspaceLocation(place);
-		const target = !request.branch
-			? place.path
-			: request.inRoot === true
-				? await switchRootBranch(
-						await this.gitCommand(runtimeFor(location)),
-						place.path,
-						item,
-						request.branch,
-						{ allowStaleBase: request.allowStaleBase },
-					)
-				: await ensureWorktree(
-						await this.gitCommand(runtimeFor(location)),
-						place.path,
-						// Which work this is — an Issue, or a pull request whose branch
-						// already exists — follows from the URL rather than from a second
-						// field beside it, because two facts saying the same thing can
-						// disagree. It also names the folder (`worktreeDirectory`).
-						item,
-						request.branch,
-						{ allowStaleBase: request.allowStaleBase },
-					);
+		if (!request.branch) return { place, origin: request.origin };
+		const checkout = await prepareIssueCheckout(
+			await this.gitCommand(runtimeFor(workspaceLocation(place))),
+			place.path,
+			// Which work this is — an Issue, or a pull request whose branch
+			// already exists — follows from the URL rather than from a second
+			// field beside it, because two facts saying the same thing can
+			// disagree. It also names the folder (`worktreeDirectory`).
+			item,
+			request.branch,
+			{
+				inRoot: request.inRoot === true,
+				allowStaleBase: request.allowStaleBase,
+				origin: request.origin,
+			},
+		);
 		// A worktree of a repository on a host is beside it, on that host: git
 		// made it there, and there is nowhere else it could be. So the place the
 		// flow was working in decides the machine, and only the path moves.
-		return { ...place, path: target };
+		return {
+			place: { ...place, path: checkout.path },
+			origin: checkout.origin,
+		};
 	}
 
 	/**
@@ -10245,7 +11241,42 @@ export class AppController {
 				: { resume: sessionId(request.resume) }),
 			...(quiet ? { focus: "none" as const } : {}),
 		});
+		const started = (): Agent | undefined =>
+			this.coordinator.model.workspaces
+				.find((workspace) => workspace.id === workspaceId)
+				?.agents.find((agent) => !agentsBefore.has(agent.id));
+		// The name the person gave it, as Rename… gives one: kept with its
+		// session, shown wherever a given name is — and given before the
+		// orchestrator hears of the agent, so it hears it by that name.
+		const name = request.name?.trim();
+		const named = started();
+		if (name !== undefined && name.length > 0 && named !== undefined)
+			await this.dispatchAwaiting({
+				type: "rename_agent",
+				agentId: named.id,
+				displayName: name,
+			});
 		this.queueIssuePrompt(agentsBefore, item, request.actionId, how);
+		// DevHub's own Issue assignment, said to the orchestrator.
+		const assigned = started();
+		const opened = this.coordinator
+			.snapshot()
+			.workspaces.find((workspace) => workspace.id === workspaceId);
+		this.orchestrator?.events.dispatch({
+			type: "workspace.issue_assigned",
+			ws:
+				opened === undefined
+					? workspaceId
+					: workspaceToken(opened.label, opened.id),
+			issue: {
+				repo: `${item.owner}/${item.repository}`,
+				number: item.number,
+				url: request.issueUrl,
+			},
+			...(assigned === undefined
+				? {}
+				: { agent: { id: assigned.id, name: assigned.displayName } }),
+		});
 		if (!quiet) await this.syncEditorView();
 		return outcomeWire(
 			settled,
@@ -10264,13 +11295,13 @@ export class AppController {
 	 * this checkout can have it: is there a remote it can be fetched from, is it
 	 * here already, and is it already checked out somewhere.
 	 *
-	 * Everything is best effort except the asking. A fetch that fails narrows
-	 * what can be offered and is not reported here, because this runs while
-	 * somebody is being asked a question and a network that is down is not an
-	 * answer to it; the fetch that has to succeed happens when the worktree is
-	 * made, where its failure is shown and answered. What is *not* softened is
-	 * GitHub refusing to talk at all — no token, no such pull request — because
-	 * then the flow is offering choices about something it never read.
+	 * `origin` is not fetched here: the flow fetched it once, first
+	 * (`fetchForAssignment`), and its refs are what this reads — a pull
+	 * request's head, an Issue's linked branch, a branch named for the Issue.
+	 * Only a fork's remote is fetched, best effort, for a pull request out of
+	 * one. What is *not* softened is GitHub refusing to talk at all — no token,
+	 * no such pull request — because then the flow is offering choices about
+	 * something it never read.
 	 */
 	private async assignmentBranch(
 		url: string,
@@ -10310,7 +11341,8 @@ export class AppController {
 						head.owner,
 						head.repository,
 					);
-			if (remote)
+			// `origin` was fetched as the flow began; a fork's copy was not.
+			if (remote !== undefined && remote !== "origin")
 				await fetchBranchFrom(git, directory, remote, head.branch, cancel);
 			const whereabouts = await this.branchWhereabouts(
 				git,
@@ -10326,10 +11358,9 @@ export class AppController {
 		// — and only then the convention, which is a guess about a name and is
 		// consulted exactly because most Issues have no record to read.
 		const linked = await readIssueLinkedBranch(item, credentials.token);
-		// Fetched before either answer is looked for, the linked one included:
-		// a branch GitHub's button made a minute ago is on `origin` and not yet
-		// in this clone's refs.
-		await refreshOrigin(git, directory, cancel);
+		// Both answers are looked for in refs the flow's first fetch brought up
+		// to date, the linked one included: a branch GitHub's button made a
+		// minute ago is on `origin`, and now in this clone's refs too.
 		const branch =
 			linked ?? (await this.branchNamedFor(git, directory, item, cancel));
 		if (branch === undefined) return { reachable: false };
@@ -10658,6 +11689,33 @@ export class AppController {
 					this.assignmentBranch(url, place, cancel),
 				),
 		);
+		// The fetch an assignment begins with: once, before the branch is asked
+		// about, and not under the lookup deadline — it is the one network step
+		// that has to finish, and it gets git's own timeout. Escape still stops
+		// it (`cancelPickerLookup`). A failure is `git_fetch_failed` with git's
+		// reason, which the sheet turns into "use the copy on this machine".
+		handle(
+			CHANNELS.fetchForAssignment,
+			async (_event, place: WorkspacePlaceWire) => {
+				this.pickerLookup?.cancel();
+				const cancel = new CancellationToken();
+				this.pickerLookup = cancel;
+				try {
+					return await fetchOriginFirst(
+						await this.gitCommand(runtimeFor(workspaceLocation(place))),
+						place.path,
+						{},
+						cancel,
+					);
+				} catch (error: unknown) {
+					if (cancel.isCancelled)
+						throw namedFailure(workspaceFailure("The fetch was cancelled."));
+					throw namedFailure(error);
+				} finally {
+					if (this.pickerLookup === cancel) this.pickerLookup = undefined;
+				}
+			},
+		);
 		// A refusal travels the way every other one does — as the structured
 		// error inside the message — so the sheet that asked shows the sentence
 		// and not "the native app shell is unavailable".
@@ -10867,12 +11925,76 @@ export class AppController {
 				throw namedFailure(error);
 			}
 		});
-		handle(CHANNELS.setOrchestratorPaused, (_event, paused: unknown) => {
+		// What the Orchestrator screen shows, for the window's title — by id
+		// and path only; the title is composed here (`shellTitle.ts`).
+		receive(CHANNELS.reportOrchestratorView, (_event, view: unknown) => {
+			const parsed = orchestratorViewWire(view);
+			if (parsed === undefined) return;
+			this.orchestratorView = parsed;
+			this.refreshWindowTitle();
+		});
+		handle(CHANNELS.setOrchestratorPaused, async (_event, paused: unknown) => {
 			if (typeof paused !== "boolean")
 				throw namedFailure(new Error("paused is true or false"));
 			const events = this.requireOrchestrator().events;
 			if (paused) events.pause();
-			else events.resume();
+			else await events.resume();
+		});
+		// The Files tab: the orchestrator's folder, read-only and confined to
+		// it (`orchestrator/orchestratorFiles.ts`).
+		handle(CHANNELS.listOrchestratorFolder, async (_event, path: unknown) => {
+			const root = this.orchestratorFilesRoot();
+			const problem = await rootProblem(root);
+			if (root === undefined || problem !== undefined)
+				return { path: "", entries: [], problem };
+			this.watchOrchestratorFiles(root);
+			try {
+				return await listFolder(root, typeof path === "string" ? path : "");
+			} catch (error: unknown) {
+				throw namedFailure(error);
+			}
+		});
+		handle(CHANNELS.readOrchestratorFile, async (_event, path: unknown) => {
+			try {
+				return await readRootFile(
+					this.requireOrchestratorFilesRoot(),
+					String(path),
+				);
+			} catch (error: unknown) {
+				throw namedFailure(error);
+			}
+		});
+		// An escalation's embeds: the conversation's own readers, on this Mac
+		// (its pictures are copied here when it is raised: `escalationFiles.ts`).
+		handle(
+			CHANNELS.resolveEscalationPaths,
+			(_event, cwd: unknown, paths: unknown) => {
+				if (cwd !== undefined && typeof cwd !== "string")
+					throw new Error(`${JSON.stringify(cwd)} is not a directory`);
+				if (
+					!Array.isArray(paths) ||
+					!paths.every((path): path is string => typeof path === "string")
+				)
+					throw new Error(`${JSON.stringify(paths)} is not a list of paths`);
+				return resolvePathCandidates(
+					runtimeById("local"),
+					cwd === undefined ? undefined : expandOrchestratorRoot(cwd),
+					paths,
+				);
+			},
+		);
+		handle(CHANNELS.readEscalationEmbed, (_event, path: unknown) =>
+			readEmbedFile(runtimeById("local"), path),
+		);
+		handle(CHANNELS.escalationEmbedSignature, (_event, path: unknown) =>
+			embedSignature(runtimeById("local"), path),
+		);
+		handle(CHANNELS.openOrchestratorFile, async (_event, path: unknown) => {
+			try {
+				await this.openOrchestratorFile(path);
+			} catch (error: unknown) {
+				throw namedFailure(error);
+			}
 		});
 		handle(CHANNELS.getUsageLimits, () => this.usageLimits.wire());
 
@@ -10910,7 +12032,11 @@ export class AppController {
 				if (workspace === undefined) return undefined;
 				return {
 					id: workspace.id,
-					scratch: workspace.id === this.coordinator.model.scratchWorkspaceId,
+					// The Orchestrator row's Workspace has no close either: Vim's
+					// `:q` there is refused as it is in Scratch.
+					scratch:
+						workspace.id === this.coordinator.model.scratchWorkspaceId ||
+						workspace.id === this.coordinator.model.orchestratorWorkspaceId,
 					closing: this.coordinator.closeUnderway(workspace.id),
 				};
 			},
@@ -10985,8 +12111,31 @@ export class AppController {
 		handle(CHANNELS.openMicrophoneSettings, () =>
 			electron.shell.openExternal(MICROPHONE_SETTINGS_URL),
 		);
-		handle(CHANNELS.openExternalUrl, (_event, url: string) =>
-			electron.shell.openExternal(url),
+		handle(CHANNELS.openExternalUrl, (_event, url: string) => {
+			// A `devhub:` link is a place inside DevHub, never the system's to
+			// open (`model/devhubLink.ts`); the page navigates it itself.
+			if (typeof url !== "string" || isDevhubLink(url))
+				throw namedFailure(
+					new Error(`${String(url)} is not a link to open outside DevHub`),
+				);
+			return electron.shell.openExternal(url);
+		});
+		// A `devhub:file` link, clicked: the file opened in the workspace that
+		// holds it, as an explicit move (`openLinkedFile`).
+		handle(
+			CHANNELS.openLinkedFile,
+			async (_event, workspaceId: unknown, path: unknown, range: unknown) => {
+				try {
+					await this.openLinkedFile(workspaceId, path, range);
+				} catch (error: unknown) {
+					throw namedFailure(error);
+				}
+			},
+		);
+		handle(CHANNELS.devhubSessionAgent, async (_event, session: unknown) =>
+			typeof session === "string"
+				? ((await this.agentRunningSession(session)) ?? null)
+				: null,
 		);
 		// A copy inside a terminal pane. It is main's clipboard rather than
 		// the renderer's because the write arrives from a PTY: the browser's
@@ -11193,12 +12342,10 @@ function at(position: ControlPosition | undefined): string {
 
 /**
  * How the Issue flow's first message goes out, where the caller decides it
- * rather than the action: `start` overrides the action's `ActionStart` for one
- * assignment (`issue assign --send|--draft`), and `review` its
- * `confirm_before_send` (false from `devhub --tell`, which draws no sheet).
+ * rather than the action: `review` overrides its `confirm_before_send` (false
+ * from `devhub --tell`, which draws no sheet).
  */
 interface IssuePromptHow {
-	readonly start?: ActionStart;
 	readonly review?: boolean;
 	/** `"none"` from `devhub --tell`: nothing is selected, shown or focused. */
 	readonly focus?: IntentFocus;
@@ -11410,6 +12557,13 @@ function sendTargetAgentOf(agent: AgentSnapshot): SendTargetAgent {
 }
 
 /** Where a Workspace is, in the shape a page names a place: its folder, on its machine. */
+/** A `--tell` folder on a `TellWorkspace.machine` (`local`, `ssh:<host>`). */
+function tellPlace(path: string, machine: string): WorkspacePlaceWire {
+	return machine.startsWith("ssh:")
+		? { kind: "ssh", host: machine.slice("ssh:".length), path }
+		: { kind: "local", path };
+}
+
 function workspacePlaceOf(workspace: Workspace): WorkspacePlaceWire {
 	const location = workspace.location;
 	return location.kind === "ssh"

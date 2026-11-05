@@ -157,11 +157,6 @@ export interface SettingsAgentActionWire {
 	/** Whether the wording is shown for review before it is sent. */
 	readonly confirmBeforeSend: boolean;
 	/**
-	 * An Issue action's wording drafted into the new Agent's composer, or sent
-	 * (`ActionStart`). Always `send` for a Smart Button.
-	 */
-	readonly start: "draft" | "send";
-	/**
 	 * Whether a Smart Button is drawn for it while its condition holds. Always
 	 * false for an Issue action, which has no button.
 	 */
@@ -208,6 +203,20 @@ export interface SettingsConfigWire {
 		readonly presentation: "gui" | "tui" | undefined;
 		readonly eventPrompt: string;
 		readonly initPrompt: string | undefined;
+		/** Event type patterns (`github.*`, `!agent.started`). */
+		readonly events: readonly string[];
+		/** Percents at which `usage.threshold` fires (`80, 95`); empty: never. */
+		readonly usageThresholds: readonly number[];
+		/** How often 待機中 escalations are reminded (`1h`). */
+		readonly waitReminderInterval: string;
+		/** `[orchestrator.github]`. */
+		readonly githubProjects: readonly string[];
+		readonly githubInterval: string;
+		/** `[[orchestrator.timers]]`. */
+		readonly timers: readonly {
+			readonly name: string;
+			readonly interval: string;
+		}[];
 	};
 	/**
 	 * `[agents]`: how an Agent is shown when neither its launch nor its
