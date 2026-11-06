@@ -13,6 +13,11 @@
  * - Claude: a second `--add-dir=<root>` on the orchestrator agent's argv.
  * - Codex (GUI): one more paragraph in the thread's `developerInstructions`.
  *
+ * DevHub's own charter (`orchestratorCharter.ts`) goes with it, by the same
+ * doors: what the orchestrator is for, the router rule, the invariant and
+ * DevHub's conventions are stated there, not here; this skill is the guide
+ * to designing the person's make-progress.
+ *
  * Ordinary agents get neither: the agent wiring asks the controller, per
  * agent, whether this is the orchestrator (`orchestratorSkill` in
  * `shell/agentWiring.ts`). `devhub --tell skill --orchestrator` prints it for
@@ -23,6 +28,7 @@ import { mkdirSync, writeFileSync } from "node:fs";
 import { join } from "node:path";
 import type { AgentProfile } from "../../model/domain.js";
 import { devhubSkillPaths } from "../agent/devhubSkill.js";
+import { ORCHESTRATOR_CHARTER } from "./orchestratorCharter.js";
 
 export const ORCHESTRATOR_SKILL_NAME = "devhub-orchestrator";
 
@@ -102,37 +108,68 @@ export function isOrchestratorAgent(
 	return state.agentsIn(starting.workspaceId).includes(agentId);
 }
 
-/** The orchestrator's Claude argv: one more `--add-dir`. Other kinds are left alone. */
+const APPEND_SYSTEM_PROMPT = "--append-system-prompt";
+
+/**
+ * The orchestrator's Claude argv: one more `--add-dir`, and DevHub's charter
+ * (`ORCHESTRATOR_CHARTER`) appended to the system prompt — after the
+ * profile's own `--append-system-prompt`, which Claude would otherwise drop
+ * (it keeps only the last). Other kinds are left alone; idempotent.
+ */
 export function withOrchestratorSkill<
 	T extends Pick<AgentProfile, "kind" | "args">,
 >(profile: T, skill: OrchestratorSkill | undefined): T {
 	if (skill === undefined || profile.kind !== "claude") return profile;
 	const flag = `--add-dir=${skill.root}`;
 	if (profile.args.includes(flag)) return profile;
-	return { ...profile, args: [...profile.args, flag] };
+	const kept: string[] = [];
+	let appended: string | undefined;
+	for (let at = 0; at < profile.args.length; at++) {
+		const arg = profile.args[at] ?? "";
+		if (arg === APPEND_SYSTEM_PROMPT && at + 1 < profile.args.length) {
+			appended = profile.args[at + 1];
+			at++;
+		} else if (arg.startsWith(`${APPEND_SYSTEM_PROMPT}=`))
+			appended = arg.slice(APPEND_SYSTEM_PROMPT.length + 1);
+		else kept.push(arg);
+	}
+	return {
+		...profile,
+		args: [
+			...kept,
+			flag,
+			APPEND_SYSTEM_PROMPT,
+			[appended, ORCHESTRATOR_CHARTER]
+				.filter((one) => one !== undefined && one.length > 0)
+				.join("\n\n"),
+		],
+	};
 }
 
 export function codexOrchestratorInstructions(
 	skill: OrchestratorSkill,
 ): string {
-	return [
+	return `${ORCHESTRATOR_CHARTER}\n\n${[
 		`Orchestrator skill: you are DevHub's orchestrator. When the user's message starts with /${ORCHESTRATOR_SKILL_NAME} or $${ORCHESTRATOR_SKILL_NAME},`,
 		"or asks to set up, write or change the orchestrator's event-handling skill (make-progress),",
 		`read ${skill.skillFile} and follow it.`,
-	].join(" ");
+	].join(" ")}`;
 }
 
 export function orchestratorSkillText(cli: string): string {
 	return `---
 name: ${ORCHESTRATOR_SKILL_NAME}
-description: DevHub のオーケストレーター専用。イベントごとに DevHub から呼ばれる「ユーザー自身のイベント処理スキル」(/make-progress など) を、ユーザーへのヒアリングを通じて設計・作成・改訂する。DevHub が渡すイベントの中身、ボードのレーン (要回答 / 対応中 / 待機中) の意味、エスカレーションの原則、なるべく停めない心構え、使える CLI をまとめてある。「make-progress を作って」「オーケストレーターのスキルを設定して」「イベントの扱いを変えたい」と言われたとき、または /${ORCHESTRATOR_SKILL_NAME} で使う。
+description: DevHub のオーケストレーター専用。イベントごとに DevHub から呼ばれる「ユーザー自身のイベント処理スキル」(/make-progress など) を、ユーザーへのヒアリングを通じて設計・作成・改訂する。DevHub が渡すイベントの中身、ボードのレーン (要回答 / 対応中 / 待機中) の意味、エスカレーションの原則、使える CLI、ヒアリングの進め方をまとめてある (DevHub の憲章 — 役割、手を動かさないこと、ルーターの規則、不変条件、約束事 — は起動時に別に渡されている)。「make-progress を作って」「オーケストレーターのスキルを設定して」「イベントの扱いを変えたい」と言われたとき、または /${ORCHESTRATOR_SKILL_NAME} で使う。
 ---
 
 # /${ORCHESTRATOR_SKILL_NAME} - make-progress を作るためのスキル
 
 あなたは DevHub のオーケストレーター (Orchestrator 行のエージェント) です。
-DevHub は**仕組み** (ボード、エスカレーション、イベント) だけを提供し、
-**何をするか**はユーザーのものです。それを書くのが、イベントごとに呼ばれる
+DevHub は**仕組み** (ボード、エスカレーション、イベント) と、起動時に渡す
+**DevHub の憲章** (役割、手を動かさないこと、各行をサブエージェントに渡して戻るルーターの規則、
+不変条件、DevHub の約束事) を提供します。それ以外の**チームのやり方**はユーザーのものです。
+make-progress には憲章と同じことを書き直さず、チーム固有のこと (レーンの意味、レビューと完了、
+自律の範囲、誰に何を頼むか) を書きます。それを書くのが、イベントごとに呼ばれる
 ユーザー自身のスキル (以下 make-progress。名前はユーザーが決める) です。
 
 このスキルの仕事は次の 3 つです。
@@ -162,9 +199,10 @@ CLI 全般は /devhub スキルと \`devhub --tell help\` を参照。
       [orchestrator]
       event_prompt = "/make-progress {EVENT}"
       # init_prompt = "/make-progress {EVENT}"   # 省略時は event_prompt に init が入る
-      # events = ["*", "!agent.permission_requested"]   # 受け取るイベントの絞り込み
+      # events = ["*", "!timer.*"]                # 受け取るイベントの絞り込み (既定は全部)
+      # delivery_interval = "5m"                  # 束ねた配信の最短間隔 (人の言葉はすぐ)。解消しない needs_action も毎回載る
       # [orchestrator.github]
-      # projects = ["my-org/7"]                  # 監視する Project (OWNER/NUMBER)
+      # projects = ["my-org/7"]                  # 母集団になる Project (OWNER/NUMBER)。なければ母集団は空
       # interval = "90s"                          # 基本間隔 (最短 30s。ここから遅くなるだけ)
       # [[orchestrator.timers]]
       # name = "sweep"
@@ -176,131 +214,88 @@ CLI 全般は /devhub スキルと \`devhub --tell help\` を参照。
 
 ## 2. DevHub が make-progress に渡すもの
 
-- **1 回の配信 = 1 メッセージ**。ユーザーからのメッセージとして届く。
-  ターン中・ポーズ中にたまったイベントは、次の配信で**まとめて 1 通**で届く。
+- **人の言葉はそのまま、すぐ届く。** エスカレーションへの回答 (\`escalation_answered\`) と、
+  人がエスカレーションのエージェントに会話欄で直接送ったメッセージ (\`escalation.human_direct\`) は、
+  待たずに (ターン中でも)、それぞれ **1 通のユーザーメッセージ** として届く。1 行目に
+  DevHub がどのエスカレーションかを書き (\`esc=12「…」 への人の回答:\` /
+  \`esc=12「…」 agent=a1b2c3d4 に人が直接送ったメッセージ:\`)、2 行目からは人が打った文字そのまま
+  (引用もテンプレートもなし)。\`event_prompt\` は通らない。届いた回答は既読扱い
+  (\`agent wait --any\` も未読として返さない)。make-progress は、メッセージが
+  \`esc=N … への人の回答:\` で始まったら回答として扱うよう書いておく。
+- **それ以外は束ねて、\`[orchestrator] delivery_interval\` (既定 5m) に 1 回まで** 届く。
+  1 回の配信 = 1 メッセージ (\`event_prompt\` の \`{EVENT}\`)。
 - **配信は履歴ではない。いま対応が要るものの一覧で、対象ごとに 1 行**
-  (PR / Issue、エージェント、Workspace、エスカレーション、タイマー、CLI の使用量枠、カスタムの種類+本文)。
-  同じ対象の新しいイベントはその行に畳まれる: レビューコメントは件数を合算、
-  レーンは最初の from → 最後の to (戻って同じなら行ごと消える)、CI やレビューは最新の状態、
-  マージ / クローズはその PR の他の行を置き換える、turn_ended は最新 (since は最初の未読から)、
-  タイマーは 1 つにつき 1 件まで。同じ対象の別の話は同じ行に \`／ [type] …\` で続く
-  (行頭の \`[type]\` が最新のもの)。
-- 届ける直前に、もう対応の要らないものは落とされる: 停滞でなくなったエスカレーション、
-  また作業中 (working またはバックグラウンド実行中) になったエージェントの turn_ended、回答済みの質問、クローズ済みの
-  エスカレーションへの回答、リセット済みの使用量枠の \`usage.threshold\`。前回届けたのと同じことは、その対象に変化がない限り再送されない。
+  (アイテム = Issue か PR、エージェント、エスカレーション、タイマー、CLI の使用量枠、カスタムの種類+本文)。
+  同じ対象の新しいものは古いものを置き換える: 行はその対象がいま対応を要する理由を書く
+  (差分ではない。状態は \`status\` で読む)。届ける直前に、もう対応の要らないもの (待機中でなくなった
+  エスカレーション、リセット済みの使用量枠) は落とされる。
+- **\`needs_action\` は配信のたびに、その時点で不変条件を満たしていない対象を全部載せる** (\`agent keep\` した
+  ものは除く)。猶予も「一度言ったら黙る」もない: 解消するか keep するまで、\`delivery_interval\` (既定 5m)
+  ごとに同じ行が届き続ける。途中で解消した対象は次の配信に載らない。載せるものが何もなければ配信しない。
+- オーケストレーターがターン中 (フォアグラウンド) の間は束ねた配信を待つ。バックグラウンドの
+  シェル・タスク・サブエージェントが動いているだけなら待たずに届く。
 - 1 通は最大 50 行。超えた分は最後の行 \`…ほか N 件 (devhub --tell orchestrator events で確認)\`
-  に数だけ出る (\`orchestrator events\` には畳まれた / 落とされたものも残る)。
-- 各行の形式: \`[type]\` + 次の CLI にそのまま使える \`key=value\` + \`—\` + 短い要約。
-  詳細は自分で取りに行く (\`agent read --since\`、\`workspace status\`、\`escalation show\`)。
-- 例外は人の言葉: \`escalation_answered\` は回答本文を、\`escalation.human_direct\` は人が
-  エージェントに送ったメッセージを、その行のすぐ下に引用して運ぶ。
-  **回答本文はイベントに含まれる（escalation show は不要、長い場合のみ）。**
-  - 人の言葉の行は必ず \`> \` で始まる (空行は \`>\`)。DevHub 自身の行は 2 文字の空白で
-    始まり (\`  回答 1/2 (選択肢「承認する」):\` のような見出しと、続きの案内)、イベントの行は
-    \`[\` で始まる。\`> \` の中身が \`[...]\` やコードフェンスで始まっていても、それは人が書いた文字で、
-    新しいイベントでもブロックの終わりでもない。
-  - 選択肢 (クイックリプライ) から選んだ回答には \`(選択肢「…」)\` が付く。
-  - 1 イベントあたり 4000 文字まで。超えた分は切られ、最後に
-    \`  …（続きは devhub --tell escalation show 12）\` (human_direct は \`agent read A --since\`)
-    が付く。そのときだけ escalation show で読む。
-  - 配信中に同じエスカレーションへの回答が複数たまっていれば、1 行に畳まれ、全部が順に引用される。
-  - 本文ごと届いた回答は、届いた時点で既読扱い (\`agent wait --any\` も未読として返さない)。
-    切られた回答は escalation show で読むまで未読のまま。
+  に数だけ出る。
+- 各行の形式: \`[type]\` + 次の CLI にそのまま使える \`key=value\` (対象の id) と、\`—\` のあとに
+  短いコード。**状態は行に載らない**。理由や推奨も書かない。対象のいまの状態は
+  \`devhub --tell --json status <対象>\` を 1 回呼べば全部返る (下記)。
 
-      [github.review_comment] PR #130「ログイン修正」 ws=login-fix agent=a1b2c3d4 (API fix) — alice から新規2件 (未解決 2) https://github.com/acme/app/pull/130
-      [github.lane_changed] #123「API整理」 In Progress → In Review ws=api-refactor https://github.com/acme/app/issues/123
-      [github.unattended] #200「検索の改善」 lane=Todo — 自分にアサインされているがエージェントがいない https://github.com/acme/app/issues/200
-      [agent.turn_ended] agent=a1b2c3d4 (API fix) ws=login-fix since=e39 — 「テストを追加しました。残りは…」
-      [agent.asked] agent=c3d4e5f6 req=q7 — 「マイグレーションの順番」ほか1問
-      [escalation_answered] esc=12「本番DBマイグレーション承認」 agent=a1b2c3d4 (API fix) — 人が回答しました (本文は下の > 行)
-        回答 (選択肢「承認する」):
-      > 承認する
-      [escalation.human_direct] esc=12「本番DBマイグレーション承認」 agent=a1b2c3d4 since=e39 — 人がエージェントと直接やりとりしました。エスカレの内容が変わった可能性があります (人のメッセージは下の > 行)
-        agent=a1b2c3d4 への人のメッセージ:
-      > 金曜の夜は避けて、月曜の朝に流して
-      [escalation.stalled] esc=12「本番DBマイグレーション承認」 agents=a1b2c3d4,c3d4e5f6 idle 3m — 対応中だが動いているエージェントがいない
-      [escalation.wait_due] esc=12「本番DBマイグレーション承認」 — 待機条件の時刻になりました: 11/10 以降に再開
-      [escalation.waiting_reminder] 待機中 2 件 — esc=12「本番DBマイグレーション承認」: Bob から Slack で返事が来たら / esc=15「ログ保存期間」: 11/10 以降 (あと 3日)
+      [needs_action] issue=acme/app#200 — no_agent
+      [needs_action] issue=acme/app#123 ws=login-fix — idle_no_escalation
+      [needs_action] pr=acme/app#9 — no_agent
+      [needs_action] agent=a1b2c3d4 (API fix) ws=login-fix — outside_population (closed)
+      [needs_action] agent=c3d4e5f6 (調査) ws=docs — outside_population (no_item)
+      [needs_action] agent=e5f6a7b8 (ログ修正) ws=logs — idle_no_escalation
+      [waiting.changed] esc=12 — subjects_changed
+      [waiting.changed] esc=15 — due
       [timer.elapsed] sweep
       [usage.threshold] cli=claude window=5-hour pct=82 resets=19:20 — 5時間枠が80%を超えました
 
-- \`ws=\` は \`workspace status\` などに、\`agent=\` (id の先頭 8 文字) は \`agent ...\` に、
-  \`since=\` は \`agent read A --since\` に、\`req=\` は \`agent answer A REQ\` に、
-  \`esc=\` は \`escalation show\` にそのまま渡せる。
-- \`[orchestrator] events\` で種類を絞れる (\`github.*\`、\`!type\` で除外。最後に
-  一致したものが勝つ)。既定は雑音 (\`agent.started\`、\`workspace.opened\` /
-  \`workspace.closed\` / \`workspace.branch_changed\`、\`agent.permission_requested\`) を除いた全部。
-  \`init\` は常に届く。オーケストレーター自身についてのイベントは来ない。
+- \`issue=\` / \`pr=\` はアイテム (\`owner/repo#N\`。Issue か PR かの違いだけで、扱いは同じ)、
+  \`agent=\` (id の先頭 8 文字) はエージェント。どちらもそのまま \`status\` に渡せる。
+  \`ws=\` は \`workspace status\` などに、\`esc=\` は \`escalation show\` に渡せる。
+- \`needs_action\` のコード: \`no_agent\` (母集団のアイテムに紐づくエージェントがいない)、
+  \`idle_no_escalation\` (作業中でなく、要回答 / 待機中のエスカレーションもない)、
+  \`outside_population (closed|unassigned|not_in_project|no_item)\` (管理対象エージェントのアイテムが
+  閉じた / 自分にアサインされていない / 登録された Project にない / アイテムがない)。
+- **状態を知る 1 回の呼び出し**: \`devhub --tell --json status <issue=/pr= の値か URL、または agent=>\`。
+  アイテムなら状態 (open / closed / merged)、自分へのアサイン、母集団か、watched Project ごとの
+  lane、PR (状態、review decision、未解決の会話、checks)、紐づくエージェントとその状態
+  (needs_action のコード、keep の理由)、関係するエスカレーション (状態、トリガー、時刻)、
+  needs_action のコードといつから。エージェントなら同じことを、紐づくアイテムと、その
+  ワークスペースの事実 (サイドバーのツールチップと同じ: Issue、PR、review、会話、checks)、
+  待機中のエスカレーション、keep の理由とともに。
+
+      devhub --tell --json status acme/app#123
+      devhub --tell --json status a1b2c3d4
+
+- \`[orchestrator] events\` で種類を絞れる (\`escalation.*\`、\`!type\` で除外。最後に
+  一致したものが勝つ)。既定は全部。\`init\` は常に届く。
 - 実物は \`devhub --tell orchestrator events\` で見られる (届いた / 保留 /
-  フィルタ / 畳まれた、の別つき)。終了時に保留中のものは失われるが、次の起動の
-  \`init\` で状態を取り直せばよい。
+  フィルタ / 置き換え / 落とした、の別つき)。終了時に保留中のものは失われるが、次の起動の
+  \`init\` で状態を取り直せばよい (解消していない対象は次の配信にまた載る)。
 
-| カテゴリ | type | いつ | 主な key |
-| --- | --- | --- | --- |
-| 起動 | \`init\` | オーケストレーターが起動 / 再起動した (整合性チェックの合図) | - |
-| ボード | \`escalation_answered\` | 人がエスカレーションに回答した (対応中へ)。回答本文 (選んだ選択肢も) が行の下に \`> \` で引用される。4000 文字を超えた分だけ escalation show で読む。届いた時点で既読 | esc, agent, 回答本文 |
-| ボード | \`escalation.wait_due\` | 待機中のエスカレーションの \`--at\` の時刻になった (待機 1 回につき 1 回。届く前に待機中でなくなっていれば落とされる) | esc |
-| ボード | \`escalation.waiting_reminder\` | \`[orchestrator] wait_reminder_interval\` (既定 1h) ごとに、待機中の全エスカレーションとトリガーを 1 行で。待機中がなければ来ない。たまっても最新の 1 件だけ | esc (行内に複数) |
-| ボード | \`escalation.human_direct\` | 人が未完了エスカレーションのエージェントと、その会話欄で直接やりとりし、エージェントが動き出した (要回答なら対応中へ)。人のメッセージが行の下に \`> \` で引用される | esc, agent, since, メッセージ |
-| ボード | \`escalation.stalled\` | 対応中のエスカレーションの関係エージェントが 1 分以上誰も動いていない (全員 idle / 待ち / 停止 / 消えた、または紐付けなし: \`agents=none\`)。1 回の停滞につき 1 回。未読の回答があるうちは来ず、回答 (\`escalation_answered\`) が届いた時点 (本文が切られていたときは \`escalation show\` で読んだ時点) から数え始める | esc, agents |
-| GitHub | \`github.assigned\` | 自分にアサインされた | ws, agent, URL |
-| GitHub | \`github.lane_changed\` | 自分の Issue / PR の Project レーンが動いた (from → to) | ws, URL |
-| GitHub | \`github.unattended\` | 自分にアサインされた open な Issue に、紐づく DevHub エージェントも、それを待つ待機中のエスカレーションもない (状態で判定。下記) | lane, URL |
-| GitHub | \`github.pr_opened\` | 自分の Issue に紐づく PR、または自分の PR ができた | ws, agent, URL |
-| GitHub | \`github.pr_ready\` | PR が draft から ready になった | ws, agent, URL |
-| GitHub | \`github.pr_approved\` / \`github.changes_requested\` | 自分の PR が他の人に承認された / 変更を要求された | ws, agent, URL |
-| GitHub | \`github.review_comment\` | 自分の PR に他の人の新しいレビューコメント / スレッド (件数は他の人の分だけ) | ws, agent, URL |
-| GitHub | \`github.review_requested\` | 他人の PR で自分にレビュー依頼 | URL |
-| GitHub | \`github.reply\` | 自分がレビューした PR に作者が返信 / コミット (自分の push は除く) | URL |
-| GitHub | \`github.checks\` | 自分の PR の CI が終わった (成功 / 失敗) | ws, agent, URL |
-| GitHub | \`github.pr_merged\` / \`github.pr_closed\` | PR がマージ / マージされずにクローズ | ws, agent, URL |
-| ワークスペース | \`workspace.issue_assigned\` | DevHub の Issue アサインでワークスペースとエージェントができた | ws, agent, URL |
-| ワークスペース | \`workspace.pr_linked\` | ワークスペースのブランチに PR ができた | ws, agent, URL |
-| ワークスペース | \`workspace.opened\` / \`workspace.closed\` / \`workspace.branch_changed\` | 開いた / 閉じた / ブランチが変わった (既定では来ない) | ws |
-| エージェント | \`agent.turn_ended\` | 本当に終わった: idle になり、裏のバックグラウンドシェル / タスク / サブエージェントも残っていない (最後の発言の抜粋) | agent, ws, since |
-| エージェント | \`agent.asked\` | 質問 (AskUserQuestion) を出した (見出し) | agent, req |
-| エージェント | \`agent.permission_requested\` | 権限確認 (FYI。承認できるのは人だけ。既定では来ない) | agent, req |
-| エージェント | \`agent.started\` / \`agent.exited\` / \`agent.failed\` | 起動 (既定では来ない) / 終了 / 失敗 (理由つき) | agent, ws |
-| 使用量 | \`usage.threshold\` | CLI のプラン枠 (5 時間 / 7 日など) の使用率が \`[orchestrator] usage_thresholds\` (既定 80, 95) を上向きに超えた。枠ごと・しきい値ごとに 1 周期 1 回。届く前に枠がリセットされていれば落とされる | cli, window, pct, resets |
-| タイマー | \`timer.elapsed\` | \`[[orchestrator.timers]]\` か \`orchestrator timer set\` のタイマー | 名前 |
-| カスタム | \`custom.*\` | \`orchestrator emit\` でスクリプトや他ツールが送るもの | 本文 |
+| type | いつ | 主な key |
+| --- | --- | --- |
+| \`init\` | オーケストレーターが起動 / 再起動した (整合性チェックの合図) | - |
+| \`escalation_answered\` | 人がエスカレーションに回答した (対応中へ)。人の言葉として単独ですぐ届く (上記) | esc |
+| \`escalation.human_direct\` | 人が未完了エスカレーションのエージェントと、その会話欄で直接やりとりし、エージェントが動き出した (要回答なら対応中へ)。人の言葉として単独ですぐ届く | esc, agent |
+| \`needs_action\` | 不変条件 (下記) を満たしていないアイテム (Issue / PR) か管理対象エージェントと、満たしていない条項のコード。解消しないうちは配信のたび (\`[orchestrator] delivery_interval\`、既定 5m ごと) に毎回。\`agent keep\` した対象は、状態が変わる (keep が解ける) まで載らない | issue / pr / agent, ws, コード |
+| \`waiting.changed\` | 待機中のエスカレーションの条件が満たされたかもしれない: 対象のアイテム (Issue / PR) やエージェントの状態が変わった (\`subjects_changed\`) か、\`--at\` の時刻が来た (\`due\`、待機 1 回につき 1 回)。行はどのエスカレーションかと、そのどちらかだけ | esc, 理由 |
+| \`usage.threshold\` | CLI のプラン枠の使用率が \`[orchestrator] usage_thresholds\` (既定 80, 95) を上向きに超えた | cli, window, pct, resets |
+| \`timer.elapsed\` | \`[[orchestrator.timers]]\` か \`orchestrator timer set\` のタイマー | 名前 |
+| \`custom.*\` | \`orchestrator emit\` でスクリプトや他ツールが送るもの | 本文 |
 
-GitHub は \`[orchestrator.github] projects\` の Project のうち自分に関係するもの
-(アサイン / 作者 / レビュー依頼) と、自分の Issue に紐づく PR だけを読む
-(DevHub は読むだけで、カードは動かさない)。**自分 (viewer) のレビュー・コメント・push は
-イベントにならない** (エージェントも同じ GitHub アカウントで書くので、自分の返信がこだましない):
-件数は他の人の分だけで、新しいのが自分の分だけなら何も来ない。1 tick 1 リクエストで、
-rate limit が減ると間隔が延び、少なくなると reset まで止まる。
-**ポーズ中は GitHub を一切ポーリングしない** (API を消費しない。最後の状態は保持)。
-resume ですぐ 1 回読み、ポーズ中の正味の変化 (途中の行き来は消える) を resume の
-1 通に入れて届ける。最後の状態は \`orchestrator-github.json\` にも保存され、
-DevHub の再起動後や同じプロファイルで新しく起動したオーケストレーターも、その差分から
-始まる。Project の設定や GitHub のログインが変わったとき、または 7 日より古いときは
-最初の 1 回がベースライン (何も言わない)。\`orchestrator status\` と ボードのヘッダーに
-GitHub ポーリングが active / suspended / idle のどれかが出る。
+\`needs_action\` は DevHub の憲章にある不変条件を満たしていない対象 (母集団のアイテムか管理対象エージェント) で、
+対象とコードだけが並ぶ。何をもって「直った」とするか (\`status\` で見たどのレーン・状態なら誰に何を頼むか) が
+make-progress に書くこと。\`devhub --tell --json board\` の \`needsAction\` でいつでも今の一覧を取れる。
 
-\`github.unattended\` は差分ではなく **状態** で出る: 毎回の poll (最初のベースラインも
-含む) と、ワークスペース / エージェントが変わるたびに、Project 上の Issue のうち
-「自分にアサイン・open・紐づく生きたエージェントなし」のものを 1 件ずつ言う。
-レーンは判定に使わない (\`lane=\` は参考情報)。**紐づく** とは、開いている
-ワークスペースのブランチがその Issue を指し (\`123-fix-login\`、Issue アサインが作る
-ブランチ)、そこに停止中でないエージェントがいること、またはエージェントの meta
-\`issue=\` がその Issue (URL か、同じリポジトリの番号 \`123\` / \`#123\`) を指すこと。
-**待機中のエスカレーションが対象にしている Issue は来ない** (既知の条件を待って
-対応中だから。\`orchestrator events\` の末尾に \`waiting in esc=12\` と出る)。
-対象にしている、とは: リンクにその Issue の URL がある (または、その Issue の
-ワークスペースやエージェントへの \`devhub:\` リンク)、\`workspaceId\` のワークスペースの
-ブランチがその Issue を指す、関係エージェントの誰かが上の規則でその Issue に紐づく
-(停止中でもよい)、のどれか。要回答 / 対応中のエスカレーションでは外れない。
-待機中でなくなった (resume / ask / 回答 / close) ときにまだエージェントがいなければ、
-すぐにまた来る。
-同じ Issue は「放置されている間」に 1 回だけ。エージェント (か待機中のエスカレーション)
-が付いて、また外れたらもう一度来る。届く前にエージェントが付いた / 待機中の
-エスカレーションができた / クローズされた ものは落とされる。
-起動直後の \`init\` のあとに、取りこぼしたアサインも含めて今の一覧が届く。
-いつでも \`devhub --tell --json board\` の \`unattendedIssues\` で今の一覧を取れる
-(\`orchestrator status\` には Project ごとの 件数 / 自分にアサイン / 放置 が出る。
-なぜ何も来なかったかは \`orchestrator events\` の末尾)。
+GitHub は読むだけ (何も書かない)。母集団は \`[orchestrator.github] projects\` に登録された Project の
+アイテム (Issue と PR のカード) のうち、open で自分にアサインされたもの。他人の PR のレビューも、
+その Project にあって自分にアサインされていれば同じアイテムになる (レビュー依頼そのものはイベントに
+ならない)。Project が 1 つもなければ母集団は空 (\`orchestrator status\` にもそう出る)。1 tick 1 リクエストで、rate limit が減ると間隔が延びる。**ポーズ中は GitHub を一切ポーリングしない**。
+resume ですぐ 1 回読み、その結果も resume の 1 通に入れて届ける。\`orchestrator status\` と
+ボードのヘッダーに GitHub ポーリングが active / suspended / idle のどれかが出る。
 
 ## 3. ボードとレーンの意味
 
@@ -308,25 +303,22 @@ GitHub ポーリングが active / suspended / idle のどれかが出る。
 
 - **要回答** (needs_answer): 人の回答待ちのエスカレーション。オーケストレーター
   がすることは基本ない (他の仕事を進める)。回答は人が DevHub の画面でのみ書く。
-- **対応中** (in_progress): 人が回答した。オーケストレーターは
-  \`escalation show\` で回答を読み、**元のエージェントに判断を伝えて作業を
+- **対応中** (in_progress): 人が回答した。**元のエージェントに判断を伝えて作業を
   再開させ**、回答を使い切ったら \`escalation close\` する。追加で聞くことが
-  あれば同じチケットに \`escalation ask\` (要回答に戻る)。対応中に放置しない。
-  - 対応中なのに関係エージェントが誰も動いていない (idle / 待ち / 停止 / 消えた、
-    紐付けなし) まま 1 分たつと \`escalation.stalled\` が届く (ボードには「停滞」)。
-    **escalation.stalled を受けたら、回答内容を担当エージェントに伝える／作業を再開させる／必要なら escalation ask で要回答に戻す／不要なら close**。
-    \`agents=none\` なら \`escalation link ID --agent A\` で担当を紐付ける。
-    関係エージェントが動き出すか、新しいエントリが付くと、次の停滞でまた届く。
+  あれば同じチケットに \`escalation ask\` (要回答に戻る)。対応中に放置しない
+  (関係エージェントが誰も動いていないまま 1 分たつと、ボードに「停滞」と出る。
+  そのエージェントは \`needs_action\` で届く)。
 - **待機中** (waiting): 外部の条件待ち (日付、相手からの Slack の返事、
-  staging の deploy 完了など) で止めてあるもの。**外部の条件待ちは必ず escalation wait で自然言語のトリガーを残す（日付なら --at も）**。
+  レビュー、staging の deploy 完了など) で止めてあるもの。**外部の条件待ちは必ず
+  escalation wait で自然言語のトリガーを残す（日付なら --at も）**。
   トリガーは後から読んで条件を確かめられる具体的な文に
-  (「11/10 以降に再開」「Bob から Slack で返事が来たら」「staging の deploy 完了後」)。
+  (「11/10 以降に再開」「Bob から Slack で返事が来たら」「#130 が approve されたら」)。
   人に何も聞いていない段階なら \`escalation new … --wait TEXT\` で最初から待機中にできる。
-  - \`--at\` の時刻になると \`escalation.wait_due\` が届く。
-  - \`escalation.waiting_reminder\` (既定 1 時間おき) が届いたら、各トリガーを確認し
-    (Slack などは自分のツールで見に行く)、満たされていれば \`escalation resume\`
+  - \`--at\` の時刻になるか、対象のアイテム / エージェントの状態が変わると \`waiting.changed\`
+    が届く (\`— due\` / \`— subjects_changed\`)。\`escalation show\` でトリガーを読んで確かめ、満たされていれば \`escalation resume\`
     で対応中に戻して作業を進める / 人に聞くことができたら \`escalation ask\` /
     不要になっていれば \`escalation close\`。満たされていなければそのまま。
+    DevHub から見えない条件 (Slack の返事など) は \`--at\` で見直す時刻を付けておく。
   - 待機中を離れるのは: \`escalation ask\` (要回答へ)、人の書き込みや
     \`escalation resume\` / 関係エージェントが動き出したとき (対応中へ)、close。
     \`escalation wait\` をもう一度呼べばトリガーを書き換えられる。
@@ -340,23 +332,20 @@ GitHub ポーリングが active / suspended / idle のどれかが出る。
 - **関係エージェントが動き出したら、エスカレーションは 要回答 / 待機中 を離れる。**
   要回答 (または待機中) のエスカレーションの \`agents\` のどれかが idle / 待ちから working に
   なると、理由が何であれ (人がその会話欄で話しかけた、あなたの \`agent send\`、
-  イベントの注入、利用上限後の自動再開「続けて」)、DevHub がスレッドに自動の
-  注記を足して 対応中 にする。
-  あなたが \`escalation ask\` で聞き直す (要回答に戻る) か close するまで対応中の
-  まま。人が直接話しかけた場合だけ \`escalation.human_direct\` が届く
-  (それ以外はあなたが起こしたか、\`agent.turn_ended\` で分かるので届かない)。
-  ただし会話の保守だけのターン — \`/compact\` によるコンパクション (DevHub が
-  キャッシュ切れ前に自動で送るもの、人が打ったもの) — は作業ではない。
-  要回答のまま、注記も \`agent.turn_ended\` も届かず、停滞 も解けない。
-- **idle のエージェントを放置しない。** ターンが終わったら (\`agent.turn_ended\`)
-  必ず次のどれか: 次の作業を渡す / エスカレーションを起こして紐付ける /
-  終わっていれば stop (必要ならワークスペースを閉じる)。
+  利用上限後の自動再開「続けて」)、DevHub がスレッドに自動の注記を足して 対応中 にする。
+  人が直接話しかけた場合だけ \`escalation.human_direct\` が届く。
+  ただし作業でないターン — \`/compact\` によるコンパクション、セッションの再開や CLI の起動し直し
+  (\`agent resume\`、Reopen Closed、\`/resume\`、Restart Session)、DevHub の再起動で過去の会話を
+  読み直している間 — は動き出したことにならない (注記も既読 / 未読の変化もない)。
+- サイドバーのエージェント行には、管理対象 (オーケストレーターの印)、待機中のエスカレーションの
+  エージェント (砂時計。ツールチップにトリガー)、\`needs_action\` (警告。ツールチップにコード)、
+  \`agent keep\` 済み (チェック。ツールチップに理由) の印が出る。
 
 ## 4. エスカレーションの原則
 
 - 本当に人の**判断か許可**が必要で、放っておくといずれ進捗が止まるものだけ。
 - その前に、破壊的でない調査 (コード、Notion、Slack 検索など) を**エージェントに
-  任せて**済ませる。オーケストレーター自身は調査も実作業もしない。指揮だけ。
+  任せて**済ませる。
 - 情報が足りなければエスカレーションせず、エージェントに深掘りさせる。
 - 中身は自己完結で濃く。システムもドメインも知らないエンジニアが読んで
   判断できるように。コード、数式、Mermaid / SVG の図、表が使える。
@@ -392,6 +381,7 @@ GitHub ポーリングが active / suspended / idle のどれかが出る。
     devhub --tell escalation show 12
     devhub --tell escalation list --state in_progress
     devhub --tell escalation link 12 --agent B
+    devhub --tell escalation link 12 --link https://github.com/acme/app/pull/130
     devhub --tell link file src/app.ts:12
     devhub --tell escalation close 12 --note "案 A で実装を再開"
     devhub --tell escalation hold 12 --note "B に追加調査を依頼中"
@@ -401,29 +391,15 @@ GitHub ポーリングが active / suspended / idle のどれかが出る。
     devhub --tell escalation resume 12 --note "Bob から OK が来た"
     devhub --tell escalation list --state waiting
 
-## 5. なるべく停めないための心構え
-
-- 理由なくエージェントを idle にしない。各イベントの処理の最後に、関係する
-  全エージェントが「進行中 / 既知の外部要因待ち (CI、レビューなど) /
-  エスカレーション中 / 終了」のどれかになっていること。
-- エスカレーション待ちの間も、他の仕事は並行して進める。
-- ビジーポーリングしない。イベントとタイマーに任せ、1 回の処理は短く終える。
-- トークンを節約する。全文を読み直さず \`agent read A --since CURSOR\` で差分だけ。
-  cursor は覚えておく (エージェントの meta や root のメモに)。
-- 権限確認 (permission prompt) を承認できるのは人だけ。止まっているなら
-  \`notify\` かエスカレーションで知らせ、決して自分で回避しない。
-  \`agent answer\` は質問 (AskUserQuestion) にだけ使う。
-- 人の画面を奪わない。\`--tell\` は画面を動かさない。\`focus\` は頼まれたときだけ。
-- 使用率が高いときは新しいエージェントを増やさない・重い作業はリセット後に回す・
-  \`devhub --tell usage\` で確認 (\`usage.threshold\` が合図。\`init\` のときにも一度見る)。
-
-## 6. make-progress から使う CLI (抜粋)
+## 5. make-progress から使う CLI (抜粋)
 
 すべての選択は明示的なフラグで渡す (既定値に頼らない)。詳細は
 \`devhub --tell help\`。\`--json\` は \`--tell\` の直後。
 
     devhub --tell --json agents --meta role=worker
     devhub --tell --json agent status A
+    devhub --tell --json status acme/app#123
+    devhub --tell --json status A
     devhub --tell --json agent wait --any --timeout 600
     devhub --tell agent read A --since CURSOR
     devhub --tell agent read A --entry ID
@@ -433,14 +409,18 @@ GitHub ポーリングが active / suspended / idle のどれかが出る。
     devhub --tell agent stop A
     devhub --tell agent restart A
     devhub --tell agent rename A "123 login fix"
-    devhub --tell agent meta A set issue 123
+    devhub --tell agent meta A set role reviewer
+    devhub --tell agent manage A
+    devhub --tell agent keep A --note "他チームの依頼で続ける"
+    devhub --tell agent keep A --clear
     devhub --tell --json sessions --workspace W --meta parent=ORCH
     devhub --tell session meta ID set state done
     devhub --tell agent resume ID --name "123 login fix"
     devhub --tell --json sessions --all --meta parent=ORCH
     devhub --tell profiles
     devhub --tell issue actions
-    devhub --tell issue assign https://github.com/OWNER/REPO/issues/123 --repo ~/src/REPO --branch 123-fix-login --profile claude --gui --action issue_assignment --name "123 login fix" --meta parent=ORCH --meta issue=123
+    devhub --tell issue assign https://github.com/OWNER/REPO/pull/9 --repo ~/src/REPO --branch carol/settings-page --profile claude --gui --action none --managed --name "PR 9 review" --meta parent=ORCH
+    devhub --tell issue assign https://github.com/OWNER/REPO/issues/123 --repo ~/src/REPO --branch 123-fix-login --profile claude --gui --action issue_assignment --managed --name "123 login fix" --meta parent=ORCH
     devhub --tell workspace open ~/src/REPO
     devhub --tell --json workspace status W
     devhub --tell workspace close W --worktree keep --agents stop --terminals close
@@ -461,7 +441,7 @@ GitHub ポーリングが active / suspended / idle のどれかが出る。
 \`orchestrator timer set / clear\` はこのセッションだけ有効 (既定は
 \`[[orchestrator.timers]]\`)。\`emit\` は既定のフィルタと畳み込みをそのまま通る。
 
-## 7. ヒアリングの進め方
+## 6. ヒアリングの進め方
 
 一度に全部聞かない。2〜3 問ずつ、具体例を添えて聞き、答えを要約して確認する。
 ワークフローはユーザーごとに違うので、推測で埋めずに聞くこと。
@@ -480,7 +460,7 @@ GitHub ポーリングが active / suspended / idle のどれかが出る。
    タイマーの間隔 (例: 30 分ごとに棚卸し)。
 6. エスカレーションの言語と書き方 (上のテンプレートでよいか、長さ、図の好み)。
 7. エージェントの命名と meta タグ (例 \`parent=<orchestrator id>\`、
-   \`issue=123\`、\`role=reviewer\`)。meta は停止・クローズ後もセッションに
+   \`role=reviewer\`。\`issue=\` はアイテムへの紐付けで、issue assign が書く。それ以外で始めたエージェントは \`agent meta A set issue <URL>\` で付ける)。meta は停止・クローズ後もセッションに
    残り、\`sessions --meta\` で探せて、\`agent resume\` で引き継がれる。
 8. イベント種別ごとに何をしたいか (playbook の素案を一緒に作る)。
 9. 必要なら稼働時間 / 静かにしてほしい時間帯。
@@ -489,88 +469,69 @@ GitHub ポーリングが active / suspended / idle のどれかが出る。
 書いた後は設定行を提示し、\`custom.*\` イベントや小さなテストで動作確認を
 提案する。改訂の依頼が来たら同じ手順で差分だけ直す。
 
-## 8. make-progress の構成
+## 7. make-progress の構成
 
-1. **ディスパッチャ**: \`{EVENT}\` の各行を先頭の \`[type]\` で分岐 (上から順に処理)。
-2. **イベント種別ごとの playbook**: 何を確認し、誰に何を送り、どの状態で
-   終えるか。
-3. **放置しないルール**: 処理の最後に \`board\` を見て、停滞 のエスカレーションと idle のまま理由のないエージェントをなくす。
-4. **エスカレーションのルール**: 上の原則とテンプレート、自律の範囲、
-   decisions.md の更新。
-5. **init での復旧・整合性チェック**: 再起動後、ボード・エージェント・
+1. **ディスパッチャ**: \`{EVENT}\` の各行を、憲章のルーターの規則どおり Agent ツールの
+   \`subagent_type: "fork"\` でバックグラウンドに渡し、すぐ戻る (fork は会話の文脈を引き継ぎ、
+   最後の短い要約 — 何を決め、誰に何を渡したか — だけが戻る。Codex では過去の判断を渡した通常の
+   サブエージェント)。fork の中で各行を先頭の \`[type]\` で分岐。人の言葉
+   (\`esc=N … への人の回答:\` などで始まるメッセージ) も別に受ける。
+2. **種別ごとの playbook**: 何を確認し、誰に何を頼み、どの状態で終えるか。
+   チームのレーンの意味、レビューと完了の定義、自律の範囲。
+3. **エスカレーションのルール**: 上の原則とテンプレート、decisions.md の更新。
+4. **init での復旧・整合性チェック**: 再起動後、ボード・エージェント・
    GitHub の状態を突き合わせる (対応中の回答の再伝達、エージェントの
-   cursor の取り直し、Project のレーンと実態のずれ)。
+   cursor の取り直し)。
 
-## 9. 例: make-progress の骨組み (そのまま使わず、ヒアリング結果に合わせて書き換える)
+## 8. 例: make-progress の骨組み (そのまま使わず、ヒアリング結果に合わせて書き換える)
 
     ---
     name: make-progress
     description: DevHub のイベントを受けてチームの作業を前に進める。event_prompt から呼ばれる。
     ---
     # /make-progress
-    引数は DevHub のイベント ({EVENT}: いま対応が要るもの、対象ごとに 1 行)。各行を先頭の [type] で処理し、
-    行内の「／ [type] …」も同じ対象の続きとして読む。
-    自分では調査・実装しない。エージェントに任せ、人には要るときだけ聞く。
+    引数は DevHub の通知 ({EVENT}: 対象ごとに 1 行、いまの状態)。各行を先頭の [type] で処理する。
 
-    ## init
-    board / agents / 監視 Project を見て整合性を取る。対応中は回答を伝え直す。
-    idle のまま理由のないエージェントに次の作業を渡す。
-
-    ## escalation_answered
-    回答本文はイベントに含まれる（escalation show は不要、長い場合のみ）。
-    行の下の > 行が人の回答 → 紐付くエージェントに agent send で伝える
+    ## 人の回答 (メッセージが「esc=N … への人の回答:」で始まる)
+    2 行目からが人の言葉そのまま → 紐付くエージェントに agent send で伝える
     → 使い切ったら escalation close。決定を decisions.md に追記。
 
-    ## escalation.human_direct
-    人が言ったことは行の下の > 行にある (続きがあれば agent read A --since <since=>)。
+    ## 人がエージェントに直接送ったメッセージ (「… に人が直接送ったメッセージ:」)
     もう答えが出ていれば escalation close (要点を note に)。まだ聞くことが残って
-    いれば escalation ask で質問を更新 (要回答に戻る)。他のエージェントにも
-    関わる決定なら agent send で伝える。決定は decisions.md に追記。
+    いれば escalation ask で質問を更新。他のエージェントにも関わる決定なら agent send で伝える。
 
-    ## escalation.wait_due / escalation.waiting_reminder
-    各トリガーを確かめる (日付は今日と比べる、Slack の返事は自分のツールで見る)。
+    ## init
+    board の needs action / 対応中 / 待機中を見て整合性を取る。対応中は回答を伝え直す。
+
+    どの行も、まず devhub --tell --json status <対象> で状態を得る。
+
+    ## needs_action issue=… / pr=… — no_agent
+    着手するアイテムなら issue assign (--managed、--meta parent=自分)。
+    着手すべきでない (他の人の作業待ちなど) なら、アイテムの URL を --link に付けた
+    待機中のエスカレーション (escalation new … --wait TEXT) か、人に聞くエスカレーション。
+
+    ## needs_action issue=… — idle_no_escalation (status で review=changes_requested / checks=failing)
+    担当エージェントに agent send で「レビュー / CI を自分で確認して対応して」と頼む
+    (いなければ agent resume か issue assign)。中身は担当が gh で読む。
+
+    ## needs_action agent=… — idle_no_escalation
+    agent read A --since で何が終わったかだけ確かめる → 次の作業を send /
+    レビュー依頼を人に出させる / エスカレーションを起こして紐付ける /
+    レビュー待ちなら escalation wait --trigger "#130 が approve されたら"。
+
+    ## needs_action agent=… — outside_population (closed / unassigned / not_in_project / no_item)
+    担当エージェントに未 push の作業や開いた PR がないか聞く → なければ agent stop
+    (必要なら workspace close をフラグを明示して)。続ける理由があるなら agent keep A --note 理由。
+
+    ## waiting.changed (— due / — subjects_changed)
+    トリガーを確かめる (review=approved になった、日付が来た、Slack の返事は自分のツールで)。
     満たされていれば escalation resume → 担当エージェントに agent send で再開を指示。
-    人に聞くことができたら escalation ask、不要なら escalation close。まだならそのまま。
 
-    ## escalation.stalled
-    回答はもう届いている (必要なら escalation show で読み直す) → 担当エージェントに agent send で伝えて作業を再開させる。
-    agents=none なら escalation link ID --agent A で紐付ける。まだ人に聞くことがあれば
-    escalation ask (要回答に戻る)、もう要らなければ escalation close。
-
-    ## agent.turn_ended
-    (バックグラウンドのシェル / タスク / サブエージェントが全部終わって idle になったときだけ来る)
-    agent read A --since <since=> で差分を読む → 次の作業を send / エスカレーション / stop。
-
-    ## agent.asked
-    decisions.md で決まっていれば agent answer A <req=>、でなければエスカレーション。
-
-    ## github.lane_changed (例: Todo → In Progress)
-    issue assign で担当エージェントを立てる (meta issue=N, parent=自分)。
-
-    ## github.unattended
-    github.unattended を受けたら Issue をアサインするか（issue assign）、エスカレする。
-    issue assign には meta issue=N, parent=自分 を付ける (付けると紐づいたと分かる)。
-    着手すべきでない (他の人の作業待ちなど) ならエスカレーションで人に聞く。
-    既知の条件待ちなら、その Issue の URL を --link に付けた待機中のエスカレーション
-    (escalation new … --wait TEXT、または escalation wait) にする。待機中の間は来ない。
-
-    ## github.changes_requested / github.review_comment
-    その PR のエージェントに対応を依頼。いなければ agent resume か issue assign。
-
-    ## github.checks (失敗)
-    その PR のエージェントに CI ログを見て直すよう依頼。
-
-    ## github.review_requested
-    レビュー用のエージェントを立てる (issue assign に PR の URL)。
-
-    ## github.pr_merged
-    エージェントを stop、ワークスペースを閉じる。
+    ## needs_action pr=… — no_agent (他人の PR のレビュー)
+    PR もアイテム。レビュー用のエージェントを issue assign に PR の URL で立てる (--managed)。
+    そのエージェントは PR に紐づき、Issue のときと同じに扱われる。
 
     ## timer.elapsed
-    棚卸し: 対応中が停滞していないか、idle で放置されたエージェントはいないか、止まった CI はないか。
-
-    ## 最後に必ず
-    board を確認し、停滞をなくす。関係エージェントが全員「進行中 / 待ち /
-    エスカレーション中 / 終了」のどれかであること。
+    棚卸し: board の needs action と停滞を確認。
 `;
 }

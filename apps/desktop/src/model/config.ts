@@ -59,6 +59,8 @@ import {
   ORCHESTRATOR_TIMER_KEYS,
   orchestratorDocument,
   orchestratorProblem,
+  RETIRED_EVENT_TYPES,
+  retiredEventPattern,
   type OrchestratorConfig,
   type OrchestratorTimerConfig,
 } from "./orchestratorSettings.js";
@@ -405,9 +407,17 @@ export interface GeneralConfig {
    * VS Code closes a window on quit, to free what it held. It starts again
    * when somebody asks for it. `0` never discards. A workbench that is not
    * on screen is frozen at once (SIGSTOP) unless it is in use; see
-   * `main/shell/workbenchPlan.ts`.
+   * `main/shell/workbenchPlan.ts`. Nothing is discarded while
+   * `workbench_freeze` is off, since a discard follows a freeze.
    */
   readonly workbench_discard_minutes: number;
+  /**
+   * Freeze (SIGSTOP) a workbench that is not on screen, and let the Task
+   * Manager's Sleep freeze one. `false` never freezes, so never discards
+   * either, and thaws a workbench that is frozen when it turns off. Default
+   * `true`. See `main/shell/workbenchPlan.ts`.
+   */
+  readonly workbench_freeze: boolean;
 }
 
 export interface RuntimeConfig {
@@ -789,6 +799,7 @@ export function defaultConfig(): Config {
       notice_seconds: DEFAULT_NOTICE_SECONDS,
       terminal_idle_seconds: DEFAULT_TERMINAL_IDLE_SECONDS,
       workbench_discard_minutes: DEFAULT_WORKBENCH_DISCARD_MINUTES,
+      workbench_freeze: true,
     },
     runtimes: defaultRuntimes(),
     appearance: defaultAppearance(),
@@ -946,6 +957,10 @@ const RETIRED_KEYS: Readonly<Record<string, string>> = {
     "an Issue action always sends its wording as the new Agent's first message; `confirm_before_send` decides whether the window shows it for review first",
   "appearance.color_scheme":
     "DevHub's colours are the VS Code theme named by `appearance.theme_dark` / `appearance.theme_light`; to choose light or dark for DevHub itself, use `appearance.mode`",
+  "orchestrator.wait_reminder_interval":
+    "there is no 待機中 reminder any more: a waiting escalation comes back as `waiting.changed`, when its `--at` time comes or when what it waits on changes; a `needs_action` subject that stays so is on every delivery (`orchestrator.delivery_interval`)",
+  "orchestrator.reminder_interval":
+    "there is one cadence: every delivery (`orchestrator.delivery_interval`, 5m by default) carries each `needs_action` subject that needs action then and is not kept (`agent keep`)",
   "general.workbench":
     "every Workspace's editor area is its own VS Code workbench now",
   "runtimes.herdr":
@@ -977,6 +992,22 @@ export function retiredKeysIn(document: unknown): RetiredKeyNotice[] {
     };
     visit(document, 0, []);
   }
+  // `[orchestrator] events` patterns naming an event type that is gone.
+  const orchestrator = isPlainObject(document)
+    ? document["orchestrator"]
+    : undefined;
+  const events = isPlainObject(orchestrator)
+    ? orchestrator["events"]
+    : undefined;
+  if (Array.isArray(events))
+    for (const pattern of events)
+      if (typeof pattern === "string" && retiredEventPattern(pattern))
+        notices.push({
+          key: `orchestrator.events ${JSON.stringify(pattern)}`,
+          replacement:
+            RETIRED_EVENT_TYPES[pattern.replace(/^!/u, "")] ??
+            "that event type is gone",
+        });
   return notices;
 }
 
@@ -2094,6 +2125,7 @@ export function interpretConfig(document: unknown): Config {
       "notice_seconds",
       "terminal_idle_seconds",
       "workbench_discard_minutes",
+      "workbench_freeze",
     ],
     "general",
   );
@@ -2215,6 +2247,12 @@ export function interpretConfig(document: unknown): Config {
         "workbench_discard_minutes",
         DEFAULT_WORKBENCH_DISCARD_MINUTES,
       ),
+      workbench_freeze: optionalBoolean(
+        generalTable,
+        "workbench_freeze",
+        "general",
+        true,
+      ),
     },
     runtimes: {
       shell: optionalString(runtimesTable, "shell", "runtimes", DEFAULT_SHELL),
@@ -2323,23 +2361,24 @@ export function interpretConfig(document: unknown): Config {
       event_prompt:
         orchestratorText("event_prompt") ?? DEFAULT_ORCHESTRATOR.event_prompt,
       init_prompt: orchestratorText("init_prompt"),
+      // A pattern naming a retired type is left out (`retiredKeysIn` says so).
       events: optionalStringArray(
         orchestratorTable,
         "events",
         "orchestrator",
         DEFAULT_ORCHESTRATOR_EVENTS,
-      ),
+      ).filter((pattern) => !retiredEventPattern(pattern)),
       usage_thresholds: optionalNumberArray(
         orchestratorTable,
         "usage_thresholds",
         "orchestrator",
         DEFAULT_ORCHESTRATOR.usage_thresholds,
       ),
-      wait_reminder_interval: optionalString(
+      delivery_interval: optionalString(
         orchestratorTable,
-        "wait_reminder_interval",
+        "delivery_interval",
         "orchestrator",
-        DEFAULT_ORCHESTRATOR.wait_reminder_interval,
+        DEFAULT_ORCHESTRATOR.delivery_interval,
       ),
       github: {
         projects: optionalStringArray(
@@ -2470,6 +2509,7 @@ export function configDocument(config: Config): Record<string, TomlValue> {
       notice_seconds: config.general.notice_seconds,
       terminal_idle_seconds: config.general.terminal_idle_seconds,
       workbench_discard_minutes: config.general.workbench_discard_minutes,
+      workbench_freeze: config.general.workbench_freeze,
     },
     runtimes: {
       shell: config.runtimes.shell,

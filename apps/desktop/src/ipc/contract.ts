@@ -391,6 +391,8 @@ export interface WorkspaceRepositoryWire {
 			readonly unresolved: number;
 			readonly uncounted: number;
 		};
+		/** GitHub's review decision; absent when it has none. */
+		readonly review?: "approved" | "changes_requested" | "review_required";
 		/**
 		 * What its CI says about its head commit: GitHub's own verdict, and how
 		 * many of `total` checks are failing and how many have not finished.
@@ -536,6 +538,33 @@ export interface RepositoryStatusWire {
 	readonly diagnostic?: string;
 }
 
+/** One subject that breaks the invariant, as the board carries it. */
+export interface NeedsActionWire {
+	/** An Issue or a pull request item, or a managed agent. */
+	readonly kind: "issue" | "pr" | "agent";
+	/** `item <url>` or `agent <id>`. */
+	readonly key: string;
+	/** Its words, as `needs_action` says them (without the `[type]`). */
+	readonly line: string;
+	/** The clause it fails: `no_agent`, `outside_population (closed)`. */
+	readonly clause: string;
+	/** Since when it has needed action (ms since the epoch). */
+	readonly since: number;
+	/** `agent keep`: left as it is, and why. */
+	readonly kept?: { readonly note: string; readonly at: number };
+}
+
+/** An agent's standing for its row: see `OrchestratorBoardWire.agentStates`. */
+export interface AgentOrchestrationWire {
+	readonly waiting?: {
+		readonly escalationId: number;
+		readonly trigger: string;
+	};
+	/** Managed, needing action and not kept: the clause it fails. */
+	readonly needsAction?: string;
+	readonly kept?: { readonly note: string; readonly at: number };
+}
+
 /** One entry of an escalation's thread. See `model/escalations.ts`. */
 export interface EscalationEntryWire {
 	readonly role: "orchestrator" | "human";
@@ -589,9 +618,34 @@ export interface EscalationWire {
 	readonly rankNote?: string;
 	/**
 	 * 停滞: 対応中, and none of its agents has worked since then, for longer
-	 * than the grace (`escalation.stalled`). Absent otherwise.
+	 * than the grace (marked on the board). Absent otherwise.
 	 */
 	readonly stalledSince?: number;
+}
+
+/**
+ * The next delivery, as it would go now (`EventDispatcher.preview`): the
+ * person's held words, each a message of its own, then the batch — the
+ * `event_prompt` with `{EVENT}` filled — and when it goes.
+ */
+export interface OrchestratorNextDeliveryWire {
+	readonly human: readonly string[];
+	/** The batch message; absent with no lines. */
+	readonly batch?: string;
+	/** How many lines the batch carries, and how many more were cut. */
+	readonly lines: number;
+	readonly more: number;
+	/**
+	 * `now` (within the batch window), `at` the interval's end,
+	 * `after_turn` once the orchestrator takes it, `paused` until resumed,
+	 * `nobody` with no orchestrator. Absent: nothing to send.
+	 */
+	readonly when?:
+		| { readonly kind: "now" }
+		| { readonly kind: "at"; readonly at: number }
+		| { readonly kind: "after_turn" }
+		| { readonly kind: "paused" }
+		| { readonly kind: "nobody" };
 }
 
 /**
@@ -620,15 +674,26 @@ export interface OrchestratorBoardWire {
 	 */
 	readonly held: number;
 	/**
+	 * What the next delivery would send now, for the Events switch's hover
+	 * card. Always set by main; absent reads as nothing to send.
+	 */
+	readonly nextDelivery?: OrchestratorNextDeliveryWire;
+	/**
 	 * GitHub polling: `active`; `suspended` while events are paused (nothing
 	 * is asked of GitHub, the last reading is kept); `idle` with no
-	 * orchestrator or no `[orchestrator.github] projects`.
+	 * orchestrator, or no `[orchestrator.github] projects` (the population is
+	 * then empty).
 	 */
 	readonly github: {
 		readonly state: "active" | "suspended" | "idle";
-		/** The last poll (ms since the epoch). */
+		/** When the last request was sent (ms since the epoch). */
 		readonly lastAt?: number;
-		/** When the next poll is due, while active. */
+		/** How it went: answered, failed (`problem` says why), or still out. */
+		readonly lastOutcome?: "ok" | "failed" | "in_flight";
+		/**
+		 * When the next request is to be sent, while active; never before
+		 * `lastAt` (`pollTimes` says both).
+		 */
 		readonly nextAt?: number;
 		/** What the last poll said of the rate limit. */
 		readonly rateLimit?: {
@@ -638,39 +703,46 @@ export interface OrchestratorBoardWire {
 			readonly resetAt: number;
 		};
 		/**
-		 * The boards polled (`[orchestrator.github] projects`, `OWNER/NUMBER`),
-		 * with their title when DevHub has one.
+		 * The open Issues and pull requests of the Projects assigned to the
+		 * viewer (the population), once read in full.
+		 */
+		readonly assigned?: number;
+		/**
+		 * The registered Projects (`[orchestrator.github] projects`,
+		 * `OWNER/NUMBER`), with their title when DevHub has one.
 		 */
 		readonly boards?: readonly {
 			readonly ref: string;
 			readonly title?: string;
-			/**
-			 * Its last full pass, counted: every card, those assigned to the
-			 * viewer, and their open Issues no live agent is linked to
-			 * (`github.unattended`). Absent before the first full pass.
-			 */
-			readonly items?: number;
-			readonly assigned?: number;
-			readonly unattended?: number;
-		}[];
-		/** The Issues `github.unattended` is about now, as of the last look. */
-		readonly unattended?: readonly {
-			readonly repo: string;
-			readonly number: number;
-			readonly title?: string;
-			readonly url?: string;
-			/** The board (`OWNER/NUMBER`) it is on. */
-			readonly project: string;
-			readonly lane: string | null;
 		}[];
 		/**
-		 * Why the last look said nothing of some cards (a baseline, an Issue
-		 * with an agent, a closed one, one said already): for
-		 * `orchestrator events`.
+		 * What went wrong at the last poll, each complaint saying where it is
+		 * from (`Project acme/7: …`, `pull request details: …`) in GitHub's
+		 * words.
 		 */
-		readonly notes?: readonly string[];
 		readonly problem?: string;
+		/** Since when `problem` has been so. */
+		readonly problemAt?: number;
+		/**
+		 * While the population is not known: what is being read (`searching
+		 * the open items assigned to me, page 2`).
+		 */
+		readonly reading?: string;
 	};
+	/**
+	 * The subjects that break the invariant now (`main/orchestrator/
+	 * invariant.ts`): open items (Issues, pull requests) of mine nothing
+	 * settles, managed agents nothing settles. Each as its `needs_action`
+	 * line names it, with the clause it fails.
+	 */
+	readonly needsAction: readonly NeedsActionWire[];
+	/**
+	 * What the escalations and the invariant say of each agent, for its row:
+	 * one of a 待機中 escalation's agents (and what it waits on), needing
+	 * action, or kept as it is by the orchestrator (and why). Absent for an
+	 * agent with none of these.
+	 */
+	readonly agentStates: Readonly<Record<string, AgentOrchestrationWire>>;
 	/** Oldest question first. */
 	readonly needsAnswer: readonly EscalationWire[];
 	/** Answered longest ago first. */
@@ -689,6 +761,8 @@ export const EMPTY_BOARD: OrchestratorBoardWire = {
 	paused: false,
 	held: 0,
 	github: { state: "idle" },
+	needsAction: [],
+	agentStates: {},
 	needsAnswer: [],
 	inProgress: [],
 	waiting: [],

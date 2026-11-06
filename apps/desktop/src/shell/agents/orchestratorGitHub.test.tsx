@@ -128,7 +128,7 @@ describe("the GitHub pill", () => {
     expect(screen.queryByRole("dialog")).toBeNull();
     const box = card();
     expect(box).toHaveTextContent("Active");
-    const boards = within(box).getByRole("list", { name: "Boards" });
+    const boards = within(box).getByRole("list", { name: "Projects" });
     expect(boards).toHaveTextContent("acme/7 Roadmap");
     const link = within(box).getByRole("link", { name: "acme/7" });
     expect(link).toHaveAttribute(
@@ -140,28 +140,58 @@ describe("the GitHub pill", () => {
       "https://github.com/orgs/acme/projects/7",
     );
     expect(within(box).getByRole("link", { name: "me/2" })).toBeVisible();
-    expect(box).toHaveTextContent(`Last poll${clockTime(LAST)}`);
+    expect(box).toHaveTextContent(`Last poll${clockTime(LAST)}: ok`);
     expect(box).toHaveTextContent(`Next poll${clockTime(NEXT)}`);
     expect(box).toHaveTextContent(
       `Rate limit${(4321).toLocaleString()} / ${(5000).toLocaleString()} left`,
     );
   });
 
-  it("counts each board's cards: items, assigned to me, unattended", () => {
+  it("says when the last request was sent and how it went, and never a next poll before it", () => {
+    mount({
+      github: { state: "active", lastAt: LAST, lastOutcome: "in_flight" },
+    });
+    expect(card()).toHaveTextContent(`Last poll${clockTime(LAST)}: in flight`);
+    expect(card()).toHaveTextContent("Next pollright after this one");
+    cleanup();
     mount({
       github: {
         state: "active",
-        boards: [
-          { ref: "acme/7", items: 42, assigned: 5, unattended: 2 },
-          { ref: "me/2" },
-        ],
+        lastAt: LAST,
+        lastOutcome: "ok",
+        nextAt: LAST - 1_000,
       },
     });
-    const boards = within(card()).getByRole("list", { name: "Boards" });
-    expect(boards).toHaveTextContent(
-      "acme/7 · 42 items, 5 assigned to me, 2 unattended",
+    expect(card()).toHaveTextContent("Next pollright after this one");
+    expect(card()).not.toHaveTextContent(clockTime(LAST - 1_000));
+    cleanup();
+    mount({
+      github: {
+        state: "active",
+        lastAt: LAST,
+        lastOutcome: "failed",
+        nextAt: NEXT,
+        problem: "GitHub answered 502",
+      },
+    });
+    expect(card()).toHaveTextContent(
+      `Last poll${clockTime(LAST)}: failed, see Last error`,
     );
-    expect(boards).toHaveTextContent("me/2 · not read yet");
+  });
+
+  it("counts the open items assigned to me, and lists the lanes' Projects", () => {
+    mount({
+      github: {
+        state: "active",
+        assigned: 5,
+        boards: [{ ref: "acme/7" }, { ref: "me/2" }],
+      },
+    });
+    expect(card()).toHaveTextContent("Assigned to me5 open items");
+    const boards = within(card()).getByRole("list", {
+      name: "Projects",
+    });
+    expect(boards).toHaveTextContent("acme/7");
   });
 
   it("says why it backs off, and when it polls next", () => {
@@ -174,8 +204,45 @@ describe("the GitHub pill", () => {
       },
     });
     const box = card();
-    expect(box).toHaveTextContent("Backing off: GitHub answered 502");
+    expect(box).toHaveTextContent("Backing off: see Last error");
+    expect(box).toHaveTextContent("Last errorGitHub answered 502");
     expect(box).toHaveTextContent(`Next poll${clockTime(NEXT)}`);
+  });
+
+  it("never says a bare not read yet: what is read, the last error and where, or why it is not polled", () => {
+    mount({
+      github: {
+        state: "active",
+        reading: "searching the open items assigned to me, page 2",
+      },
+    });
+    expect(card()).toHaveTextContent("Assigned to menot known yet: reading");
+    expect(card()).toHaveTextContent(
+      "Readingsearching the open items assigned to me, page 2",
+    );
+    expect(card()).not.toHaveTextContent("not read yet");
+    cleanup();
+    mount({
+      github: {
+        state: "active",
+        reading: "searching the open items assigned to me, page 1",
+        problem:
+          "Project acme/7: Your token has not been granted the required scopes",
+        problemAt: LAST,
+      },
+    });
+    expect(card()).toHaveTextContent("Assigned to menot known: see Last error");
+    expect(card()).toHaveTextContent(
+      `Last errorsince ${clockTime(LAST)}: Project acme/7: Your token has not been granted the required scopes`,
+    );
+    cleanup();
+    mount({ github: { state: "suspended" } });
+    expect(card()).toHaveTextContent(
+      "Assigned to menot known: events are paused",
+    );
+    cleanup();
+    mount({ github: { state: "idle" } });
+    expect(card()).toHaveTextContent("Assigned to menot polled");
   });
 
   it("says suspended, and idle with why", () => {
@@ -185,7 +252,7 @@ describe("the GitHub pill", () => {
     cleanup();
     mount({ github: { state: "idle" } });
     expect(card()).toHaveTextContent(
-      "Idle: [orchestrator.github] projects names no board",
+      "Idle: [orchestrator.github] projects names no Project: the population is empty",
     );
     cleanup();
     mount({ orchestratorAgentId: undefined, github: { state: "idle" } });

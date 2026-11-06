@@ -92,6 +92,8 @@ export interface PullRequestStatus {
 	readonly title: string;
 	readonly state: "open" | "draft" | "closed" | "merged";
 	readonly conversations: ConversationCount;
+	/** GitHub's review decision; absent when it has none. */
+	readonly review?: "approved" | "changes_requested" | "review_required";
 	/** Its head commit's CI, or absent when nothing has reported on that commit. */
 	readonly checks?: CheckSummary;
 }
@@ -213,7 +215,7 @@ const QUERY = `query($owner:String!,$name:String!,$branch:String!,$number:Int!,$
   repository(owner:$owner,name:$name){
     pullRequests(headRefName:$branch, first:$prs, orderBy:{field:UPDATED_AT,direction:DESC}){
       nodes{
-        number url title state isDraft headRepositoryOwner{ login }
+        number url title state isDraft reviewDecision headRepositoryOwner{ login }
         reviewThreads(first:$threads){ totalCount nodes{ isResolved } }
         commits(last:1){ nodes{ commit{ statusCheckRollup{
           state
@@ -380,6 +382,8 @@ interface GraphQlPullRequest {
 	/** GitHub's own enum: `OPEN`, `CLOSED` or `MERGED`. */
 	readonly state: string;
 	readonly isDraft: boolean;
+	/** `APPROVED`, `CHANGES_REQUESTED`, `REVIEW_REQUIRED`, or null. */
+	readonly reviewDecision?: string | null;
 	/** Whose copy of the repository the branch is in. Null once a fork is gone. */
 	readonly headRepositoryOwner: { readonly login: string } | null;
 	/** Absent only when GitHub did not answer the field it was asked for. */
@@ -464,12 +468,14 @@ interface GraphQlAnswer {
 			} | null;
 		} | null;
 	} | null;
-	readonly errors?:
-		| readonly {
-				readonly message?: string;
-				readonly type?: string;
-		  }[]
-		| null;
+	readonly errors?: readonly GraphQlError[] | null;
+}
+
+/** One of GitHub's complaints: `path` names the field it is about (`p0`, `projectV2`). */
+export interface GraphQlError {
+	readonly message?: string;
+	readonly type?: string;
+	readonly path?: readonly (string | number)[];
 }
 
 /**
@@ -707,10 +713,27 @@ export async function readBranchStatus(
 					title: chosen.title,
 					state: pullRequestState(chosen),
 					conversations: conversationCount(chosen, reference),
+					...reviewOf(chosen.reviewDecision),
 					checks: checkSummary(chosen, reference),
 				}
 			: undefined,
 	};
+}
+
+/** GitHub's review decision in the row's words; nothing when it has none. */
+function reviewOf(decision: string | null | undefined): {
+	readonly review?: PullRequestStatus["review"];
+} {
+	switch (decision) {
+		case "APPROVED":
+			return { review: "approved" };
+		case "CHANGES_REQUESTED":
+			return { review: "changes_requested" };
+		case "REVIEW_REQUIRED":
+			return { review: "review_required" };
+		default:
+			return {};
+	}
 }
 
 /**
@@ -889,7 +912,7 @@ export function resetProjectScopeMemory(): void {
 
 /**
  * One GraphQL request with `token`, for a caller that shapes its own query
- * (the orchestrator's GitHub events, `orchestrator/githubEvents.ts`): the
+ * (the orchestrator's GitHub items, `orchestrator/githubItems.ts`): the
  * same client, timeout and refusals as the Workspace watcher's, and the
  * token is never in what it throws.
  */
@@ -898,9 +921,7 @@ export async function postGraphQl(
 	token: string,
 ): Promise<{
 	readonly data?: unknown;
-	readonly errors?:
-		| readonly { readonly message?: string; readonly type?: string }[]
-		| null;
+	readonly errors?: readonly GraphQlError[] | null;
 }> {
 	return post(body, token);
 }
@@ -915,37 +936,63 @@ async function post(body: unknown, token: string): Promise<GraphQlAnswer> {
 	const timer = setTimeout(() => {
 		controller.abort();
 	}, REQUEST_TIMEOUT_MS);
-	let response: Response;
+	// The answer is read inside the same timeout as the request: a body that
+	// stalls must fail, not hold its caller (one request at a time) forever.
 	try {
-		response = await fetch(ENDPOINT, {
-			method: "POST",
-			headers: {
-				authorization: `bearer ${token}`,
-				"content-type": "application/json",
-				// GitHub asks for one, and a request without it is answered less
-				// helpfully when something goes wrong.
-				"user-agent": "DevHub",
-			},
-			body: JSON.stringify(body),
-			signal: controller.signal,
-		});
-	} catch (error: unknown) {
-		// The reason is the network's, and it is said as it came: "fetch failed",
-		// a DNS name, a timeout. What must not appear is the request, which
-		// carries the token.
-		throw new GitHubUnavailable(
-			error instanceof Error ? error.message : "GitHub could not be reached.",
-		);
+		let response: Response;
+		try {
+			response = await fetch(ENDPOINT, {
+				method: "POST",
+				headers: {
+					authorization: `bearer ${token}`,
+					"content-type": "application/json",
+					// GitHub asks for one, and a request without it is answered less
+					// helpfully when something goes wrong.
+					"user-agent": "DevHub",
+				},
+				body: JSON.stringify(body),
+				signal: controller.signal,
+			});
+		} catch (error: unknown) {
+			// The reason is the network's, and it is said as it came: "fetch
+			// failed", a DNS name, a timeout. What must not appear is the
+			// request, which carries the token.
+			throw new GitHubUnavailable(
+				error instanceof Error ? error.message : "GitHub could not be reached.",
+			);
+		}
+		if (response.status === 401) {
+			throw new GitHubUnavailable(
+				"GitHub refused DevHub's credentials. Run `gh auth login` and try again.",
+			);
+		}
+		if (!response.ok) {
+			// A 403 is as often a secondary rate limit as a refusal: GitHub's
+			// own sentence says which.
+			const said = await Promise.resolve()
+				.then(() => response.json() as unknown)
+				.then((one: unknown) =>
+					typeof one === "object" &&
+					one !== null &&
+					typeof (one as { message?: unknown }).message === "string"
+						? (one as { message: string }).message.replace(/\.$/u, "")
+						: undefined,
+				)
+				.catch(() => undefined);
+			throw new GitHubUnavailable(
+				response.status === 403 && said === undefined
+					? "GitHub refused DevHub's credentials. Run `gh auth login` and try again."
+					: `GitHub answered ${String(response.status)}${said === undefined ? "" : `: ${said}`}.`,
+			);
+		}
+		try {
+			return (await response.json()) as GraphQlAnswer;
+		} catch (error: unknown) {
+			throw new GitHubUnavailable(
+				`GitHub's answer could not be read: ${error instanceof Error ? error.message : String(error)}`,
+			);
+		}
 	} finally {
 		clearTimeout(timer);
 	}
-	if (response.status === 401 || response.status === 403) {
-		throw new GitHubUnavailable(
-			"GitHub refused DevHub's credentials. Run `gh auth login` and try again.",
-		);
-	}
-	if (!response.ok) {
-		throw new GitHubUnavailable(`GitHub answered ${String(response.status)}.`);
-	}
-	return (await response.json()) as GraphQlAnswer;
 }

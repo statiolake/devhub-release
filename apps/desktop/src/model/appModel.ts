@@ -182,6 +182,8 @@ export interface AgentSnapshot {
   readonly named: boolean;
   /** Its own key/value pairs (`agentMeta.ts`). */
   readonly meta: Readonly<Record<string, string>>;
+  /** Under the orchestrator's management (`Agent.managed`). */
+  readonly managed: boolean;
   readonly ordinal: number;
   readonly status: AgentStatus;
   readonly runtimeHealth: RuntimeHealth;
@@ -1180,6 +1182,13 @@ export class AppModel {
     }
   }
 
+  /** Put an Agent under the orchestrator's management, or take it out. */
+  setAgentManaged(id: AgentId, managed: boolean): void {
+    if (this.requireAgent(id).setManaged(managed)) {
+      this.bumpRevision();
+    }
+  }
+
   /**
    * Set an Agent's status, and raise its unread mark if it wanted you.
    *
@@ -1196,7 +1205,12 @@ export class AppModel {
     failure: AgentFailure | undefined = undefined,
   ): void {
     const agent = this.requireAgent(id);
-    const attention = wantsAttention(agent.status, status);
+    // A working spell that was not work — upkeep, a restart of the CLI on its
+    // session, the past read again after a restart of DevHub (the reading
+    // before said so: `maintenance`) — ends owing nothing: the mark the
+    // Agent had (kept in `state.json`) stays as it was.
+    const attention =
+      wantsAttention(agent.status, status) && !agent.maintenance;
     // Reading the Agent is what retires its last refusal, and the only thing
     // that does. See `Agent.clearFailure`. A reading that itself says the
     // Agent is failing puts that failure in its place instead.
@@ -2358,6 +2372,7 @@ export class AppModel {
         displayName: agentLabelFor(agent, workspace.agents),
         named: agent.named,
         meta: agent.meta,
+        managed: agent.managed,
         ordinal: agent.ordinal,
         status: agent.status,
         runtimeHealth: agent.runtimeHealth,

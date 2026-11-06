@@ -74,8 +74,7 @@
   gap: var(--space-2);
 }
 
-.orchestrator-pause,
-.orchestrator-history {
+.orchestrator-pause {
   display: inline-flex;
   height: 22px;
   align-items: center;
@@ -89,8 +88,7 @@
   font-size: 11px;
 }
 
-.orchestrator-pause:hover:not(:disabled),
-.orchestrator-history:hover {
+.orchestrator-pause:hover:not(:disabled) {
   background: var(--wash);
   color: var(--primary);
 }
@@ -108,6 +106,52 @@
   font-size: 11px;
   font-variant-numeric: tabular-nums;
   white-space: nowrap;
+}
+
+/* The Events switch and the pending count: the card under them is the
+   next delivery, as it would go now. */
+.orchestrator-delivery-wrap {
+  position: relative;
+  display: inline-flex;
+  align-items: center;
+  gap: var(--space-2);
+}
+
+.orchestrator-pending:focus-visible {
+  outline: 2px solid var(--accent);
+  outline-offset: 1px;
+}
+
+.orchestrator-github-card.orchestrator-delivery-card {
+  width: 480px;
+  max-width: min(480px, calc(100vw - 32px));
+  max-height: 420px;
+  overflow-y: auto;
+}
+
+.orchestrator-delivery-none {
+  margin: 3px 0 0;
+  color: var(--secondary);
+}
+
+.orchestrator-delivery-label {
+  margin: 6px 0 2px;
+  color: var(--secondary);
+  font-size: 11px;
+  font-weight: normal;
+}
+
+/* The message as it goes: monospace, its own lines, scrolled when long. */
+.orchestrator-delivery-text {
+  max-height: 220px;
+  padding: 4px 6px;
+  border-radius: 3px;
+  margin: 0 0 3px;
+  background: var(--wash);
+  font-family: var(--font-mono);
+  font-size: 10.5px;
+  overflow: auto;
+  white-space: pre-wrap;
 }
 
 /* GitHub: one word and a dot; the card under it says the rest. */
@@ -244,9 +288,10 @@
   font-variant-numeric: tabular-nums;
 }
 
-.orchestrator-history[aria-pressed="true"] {
-  background: var(--wash-strong);
-  color: var(--primary);
+/* GitHub's own sentence, which can be long: wrapped, in the error ink. */
+.orchestrator-github-problem {
+  color: var(--danger);
+  overflow-wrap: anywhere;
 }
 
 /* A small switch, the Mac's: on is the accent, paused is the waiting ink. */
@@ -595,6 +640,51 @@
   font-size: 11px;
   font-weight: 600;
   letter-spacing: 0.02em;
+}
+
+/* A folding lane's heading: the whole row is the button, the chevron left. */
+.orchestrator-lane-fold {
+  display: flex;
+  height: 100%;
+  flex: 1;
+  align-items: center;
+  gap: 7px;
+  margin: 0 calc(-1 * var(--space-2));
+  padding: 0 var(--space-2);
+  border: 0;
+  border-radius: var(--radius-control);
+  background: transparent;
+  color: inherit;
+  font: inherit;
+  letter-spacing: inherit;
+  text-align: left;
+}
+
+.orchestrator-lane-fold:hover {
+  background: var(--wash);
+}
+
+.orchestrator-lane-chevron {
+  width: 10px;
+  height: 10px;
+  margin-left: -3px;
+  fill: none;
+  stroke: currentColor;
+  stroke-width: 1.4;
+  stroke-linecap: round;
+  stroke-linejoin: round;
+  transform: rotate(90deg);
+  transition: transform 120ms ease;
+}
+
+.orchestrator-lane-fold[aria-expanded="false"] .orchestrator-lane-chevron {
+  transform: none;
+}
+
+@media (prefers-reduced-motion: reduce) {
+  .orchestrator-lane-chevron {
+    transition: none;
+  }
 }
 
 .orchestrator-lane-mark {

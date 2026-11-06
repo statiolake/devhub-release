@@ -140,6 +140,49 @@ describe("devhub --tell's arguments", () => {
 		).toContain("--gui");
 	});
 
+	it("reads --managed / --unmanaged and agent manage / unmanage", () => {
+		expect(told("agent", "new", "--managed")).toEqual({
+			verb: "agent-new",
+			managed: true,
+		});
+		expect(told("issue", "assign", "u", "--unmanaged")).toMatchObject({
+			verb: "issue-assign",
+			managed: false,
+		});
+		expect(refusal("agent", "new", "--managed", "--unmanaged")).toContain(
+			"--managed and --unmanaged",
+		);
+		expect(told("agent", "manage", "A")).toEqual({
+			verb: "agent-manage",
+			agent: "A",
+			managed: true,
+		});
+		expect(told("agent", "unmanage", "A")).toEqual({
+			verb: "agent-manage",
+			agent: "A",
+			managed: false,
+		});
+		expect(
+			tellCommandFrom({ verb: "agent-manage", agent: "A", managed: false }),
+		).toEqual({ verb: "agent-manage", agent: "A", managed: false });
+	});
+
+	it("reads agent keep with a note or --clear, never both or neither", () => {
+		expect(told("agent", "keep", "A", "--note", " 他チームの依頼 ")).toEqual({
+			verb: "agent-keep",
+			agent: "A",
+			note: "他チームの依頼",
+		});
+		expect(told("agent", "keep", "A", "--clear")).toEqual({
+			verb: "agent-keep",
+			agent: "A",
+		});
+		expect(refusal("agent", "keep", "A")).toContain("--note");
+		expect(refusal("agent", "keep", "A", "--note", "x", "--clear")).toContain(
+			"--clear",
+		);
+	});
+
 	it("reads issue assign with a branch of the caller's choosing", () => {
 		expect(
 			told(
@@ -647,5 +690,33 @@ describe("devhub --tell link", () => {
 			options: [],
 			links: ["devhub:orchestrator"],
 		});
+	});
+});
+
+describe("devhub --tell escalation link", () => {
+	it("takes an agent, links, or both, after the escalation was raised", () => {
+		expect(told("escalation", "link", "12", "--agent", "aaaa")).toEqual({
+			verb: "escalation-link",
+			id: 12,
+			agent: "aaaa",
+		});
+		expect(
+			told(
+				"escalation",
+				"link",
+				"#12",
+				"--link",
+				"https://github.com/o/r/pull/3",
+				"--link",
+				"devhub:orchestrator",
+			),
+		).toEqual({
+			verb: "escalation-link",
+			id: 12,
+			links: ["https://github.com/o/r/pull/3", "devhub:orchestrator"],
+		});
+		expect(refusal("escalation", "link", "12")).toContain(
+			"--agent <a>, one or more --link <url>, or both",
+		);
 	});
 });

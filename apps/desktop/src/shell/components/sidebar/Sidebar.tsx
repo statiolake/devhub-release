@@ -21,6 +21,7 @@ import {
 import { clampSidebarWidth, sidebarWorkspaces } from "../../../ipc/appShell";
 import {
   EMPTY_BOARD,
+  type AgentOrchestrationWire,
   type WorkspaceRepositoryWire,
 } from "../../../ipc/contract";
 import { closingDeletesWorktree } from "../../../model/worktrees";
@@ -500,6 +501,10 @@ function AgentTree({
 }) {
   const dispatch = useSidebarDispatch();
   const selectRow = useSelectRow();
+  // What the orchestration says of each Agent (a Sidebar with no board: none).
+  const agentStates =
+    ((useSidebar() as Partial<SidebarValue>).board ?? EMPTY_BOARD)
+      .agentStates ?? {};
   const selectedAgentId =
     snapshot.selection.context.kind === "agent"
       ? snapshot.selection.context.agentId
@@ -592,7 +597,7 @@ function AgentTree({
             aria-selected={agentSelected}
           >
             <div
-              className={`sidebar-row agent-row${agentSelected ? " is-selected" : ""}${unreadShows(agent.status, agent.unread) ? " is-unread" : ""}`}
+              className={`sidebar-row agent-row${agentSelected ? " is-selected" : ""}${unreadShows(agent.status, agent.unread) ? " is-unread" : ""}${agent.managed === true ? " is-managed" : ""}`}
               data-control-state={agent.controlState.kind}
               // The one fact, for the rail — where the words are off and
               // the pointer is the only way to ask which Agent this is.
@@ -612,7 +617,7 @@ function AgentTree({
               // the tooltip is about in either state, so the row is what
               // it is anchored on.
               data-tooltip-lines={JSON.stringify(
-                tooltipLines(agentTooltipFacts(agent)),
+                tooltipLines(agentTooltipFacts(agent, agentStates[agent.id])),
               )}
               // The prompt cache's line is a countdown, composed when the
               // tooltip is drawn (`RowTooltip`), not when the row is.
@@ -676,6 +681,7 @@ function AgentTree({
                     {note ? <span className="row-note">{note}</span> : null}
                   </span>
                 </button>
+                <AgentMarks orchestration={agentStates[agent.id]} />
                 {agent.controlState.kind === "stopping" ? null : (
                   <button
                     className="row-action-button agent-row-action"
@@ -698,6 +704,46 @@ function AgentTree({
         );
       })}
     </ul>
+  );
+}
+
+/**
+ * The orchestrator's marks on an Agent's row, after its words: one of a 待機中
+ * escalation's agents — stopped, but fine; needs action — managed, stopped,
+ * and nothing settles it (missed); kept as it is by the orchestrator. Quiet,
+ * like the row's other context, but for "needs action"; the tooltip says each
+ * in words (`agentTooltipFacts`), off the board
+ * (`OrchestratorBoardWire.agentStates`). Being under the orchestrator's
+ * management (`Agent.managed`) is not a mark: the whole row wears a pale wash
+ * of the accent (`.agent-row.is-managed`), and the tooltip says it in words.
+ */
+function AgentMarks({
+  orchestration,
+}: {
+  readonly orchestration: AgentOrchestrationWire | undefined;
+}) {
+  const marks: GlyphName[] = [
+    ...(orchestration?.waiting === undefined
+      ? []
+      : (["orchestratorWaiting"] as const)),
+    ...(orchestration?.needsAction === undefined
+      ? []
+      : (["orchestratorNeedsAction"] as const)),
+    ...(orchestration?.kept === undefined
+      ? []
+      : (["orchestratorKept"] as const)),
+  ];
+  if (marks.length === 0) return null;
+  return (
+    <span className="row-agent-marks">
+      {marks.map((name) => (
+        <Glyph
+          key={name}
+          name={name}
+          className={`row-agent-mark${name === "orchestratorNeedsAction" ? " is-needs-action" : ""}`}
+        />
+      ))}
+    </span>
   );
 }
 

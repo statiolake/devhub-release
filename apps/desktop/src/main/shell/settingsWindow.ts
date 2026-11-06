@@ -18,6 +18,8 @@
 
 import { randomUUID } from "node:crypto";
 import { electron } from "../electron.js";
+import { supervisePage } from "./pageRecovery.js";
+import { isQuitting } from "./shellWindow.js";
 import { WINDOW_TITLES } from "../../ipc/windowTitles.js";
 import {
 	SETTINGS_CHANNELS,
@@ -163,6 +165,7 @@ export function openSettingsWindow(): void {
 		},
 	});
 	void window.loadURL(`${SHELL_ORIGIN}/settings.html`);
+	supervisePage(window.webContents, "settings", isQuitting);
 	window.once("ready-to-show", () => {
 		window?.show();
 	});
@@ -213,6 +216,7 @@ function toWireConfig(config: Config): SettingsConfigWire {
 			noticeSeconds: config.general.notice_seconds,
 			terminalIdleSeconds: config.general.terminal_idle_seconds,
 			workbenchDiscardMinutes: config.general.workbench_discard_minutes,
+			workbenchFreeze: config.general.workbench_freeze,
 		},
 		runtimes: {
 			shell: config.runtimes.shell,
@@ -250,7 +254,7 @@ function toWireConfig(config: Config): SettingsConfigWire {
 			initPrompt: config.orchestrator.init_prompt,
 			events: config.orchestrator.events,
 			usageThresholds: config.orchestrator.usage_thresholds,
-			waitReminderInterval: config.orchestrator.wait_reminder_interval,
+			deliveryInterval: config.orchestrator.delivery_interval,
 			githubProjects: config.orchestrator.github.projects,
 			githubInterval: config.orchestrator.github.interval,
 			timers: config.orchestrator.timers,
@@ -369,6 +373,7 @@ function fromWireConfig(wire: SettingsConfigWire): Config {
 			notice_seconds: wire.general.noticeSeconds,
 			terminal_idle_seconds: wire.general.terminalIdleSeconds,
 			workbench_discard_minutes: wire.general.workbenchDiscardMinutes,
+			workbench_freeze: wire.general.workbenchFreeze,
 		},
 		runtimes: {
 			shell: wire.runtimes.shell,
@@ -406,7 +411,7 @@ function fromWireConfig(wire: SettingsConfigWire): Config {
 			init_prompt: wire.orchestrator.initPrompt,
 			events: wire.orchestrator.events,
 			usage_thresholds: wire.orchestrator.usageThresholds,
-			wait_reminder_interval: wire.orchestrator.waitReminderInterval,
+			delivery_interval: wire.orchestrator.deliveryInterval,
 			github: {
 				projects: wire.orchestrator.githubProjects,
 				interval: wire.orchestrator.githubInterval,

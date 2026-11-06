@@ -36,8 +36,12 @@
  *   `lost` for the round to show, and `reattach` — once a round — follows the
  *   journal again from where it stopped, with the same adapter.
  * - The adapter could not read a line (`ProtocolMismatch`, or a
- *   `TranscriptInvariantError` from its own fold). That is version skew and
- *   nothing retries it: the conversation turns `broken` and takes no input.
+ *   `TranscriptInvariantError` from its own fold) and threw. Claude's adapter
+ *   never does for a line the CLI printed: it skips what it cannot follow,
+ *   says so once per kind, and goes on (`ClaudeAdapter.received`), and an
+ *   event that does not fold here is skipped the same way (`#take`). What
+ *   still throws (an adapter that does not step past, a line of DevHub's own)
+ *   turns the conversation `broken`, and it takes no input.
  *
  * Anything else is a broken assumption of DevHub's own — a host that could
  * not even be opened, a bug — and it is not turned into either. It stops the
@@ -155,6 +159,8 @@ export interface ConversationHost {
 	/** Have the host stop the CLI and wait in its place, `mark` in the journal. */
 	sleep(mark: readonly string[]): Promise<void>;
 	sentLog(): Promise<readonly SentRecord[]>;
+	/** The journal's length now, in bytes; absent: not known (a replay is not told apart). */
+	journalSize?(): Promise<number>;
 }
 
 /** The line the host puts in the journal where it stopped the CLI to sleep. */
@@ -172,6 +178,7 @@ export interface HostOnLink {
 	write(line: string, afterOffset: number): Promise<void>;
 	restart(cli: RestartedCli, mark: readonly string[]): Promise<void>;
 	sentLog(): Promise<readonly SentRecord[]>;
+	journalSize(): Promise<number>;
 }
 
 /**
@@ -189,6 +196,7 @@ export function hostOn(
 		restart: (session, mark) => link.restart(cliOn(session), mark),
 		sleep: (mark) => link.restart(SLEEPER, mark),
 		sentLog: () => link.sentLog(),
+		journalSize: () => link.journalSize(),
 	};
 }
 
@@ -212,6 +220,7 @@ export function openedLater(
 		restart: async (args, mark) => (await host()).restart(args, mark),
 		sleep: async (mark) => (await host()).sleep(mark),
 		sentLog: async () => (await host()).sentLog(),
+		journalSize: async () => (await host()).journalSize?.() ?? 0,
 	};
 }
 
@@ -223,6 +232,11 @@ export interface ConversationReading {
 	readonly crashed: Error | undefined;
 	/** When DevHub will compact the idle conversation to beat its cache's expiry, if it will. */
 	readonly autoCompactAt?: number | undefined;
+	/**
+	 * The journal an earlier DevHub read is being read again (attaching after a
+	 * restart of DevHub): what it shows is the past, not work happening now.
+	 */
+	readonly restoring?: boolean;
 }
 
 /** An event as the page receives it: numbered, so a gap is visible. */
@@ -257,6 +271,11 @@ export class AgentConversation {
 	 * demands again is not written again. -1 is "it never wrote".
 	 */
 	#answeredUpTo = -1;
+	/**
+	 * Attaching again (an earlier DevHub wrote to this host): the journal's
+	 * length then. Until it is read that far, the conversation is restoring.
+	 */
+	#restoringUntil = 0;
 	#turnstile: Promise<unknown> = Promise.resolve();
 
 	#cancel = new CancellationToken();
@@ -264,6 +283,8 @@ export class AgentConversation {
 	#attached = false;
 	#lost: HostLinkFailure | undefined;
 	#crashed: Error | undefined;
+	/** The kinds of event already said not to fold (`#take`), each said once. */
+	readonly #oddities = new Set<string>();
 	#rewind: PendingRewind | undefined;
 	/** Whether the Agent was idle after the last event: becoming idle writes a held message. */
 	#idle = false;
@@ -330,6 +351,7 @@ export class AgentConversation {
 			lost: this.#lost,
 			crashed: this.#crashed,
 			autoCompactAt: this.#cacheKeeper.dueAt(),
+			...(this.#offset < this.#restoringUntil ? { restoring: true } : {}),
 		};
 	}
 
@@ -933,6 +955,7 @@ export class AgentConversation {
 					);
 					if (this.#replay.length === 0)
 						await this.#write(this.#adapter.opening());
+					else this.#restoringUntil = (await this.#host.journalSize?.()) ?? 0;
 					this.#feedSentUpTo(this.#offset);
 					this.#attached = true;
 				});
@@ -1014,7 +1037,23 @@ export class AgentConversation {
 	}
 
 	#take(step: AdapterStep): void {
-		for (const event of step.events) this.#apply(event);
+		for (const event of step.events) {
+			try {
+				this.#apply(event);
+			} catch (error: unknown) {
+				// The adapter folded this event into its own transcript already,
+				// so it fits the conversation as the CLI tells it; what it does
+				// not fit is something DevHub added here (a held message, a
+				// state of its own). One event that does not fold is skipped —
+				// said once per kind — and the conversation goes on.
+				if (!(error instanceof TranscriptInvariantError)) throw error;
+				if (this.#oddities.has(event.type)) continue;
+				this.#oddities.add(event.type);
+				console.warn(
+					`[devhub] a GUI Agent's conversation skipped a "${event.type}" event that does not fold into its transcript: ${error.message}`,
+				);
+			}
+		}
 	}
 
 	#apply(event: ConversationEvent): void {

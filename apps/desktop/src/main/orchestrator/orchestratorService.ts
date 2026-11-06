@@ -17,23 +17,21 @@
  * is told to the orchestrator (`escalation.human_direct`), since what was
  * said may answer or change it.
  *
- * 停滞 is worked out here from live state (`#stalledNow`): an escalation in
- * 対応中 that none of its agents is working on (status `working` or
- * `background`, not stopping) for longer than `STALLED_GRACE_MS`, told once per stretch
- * (`escalation.stalled`). A stretch starts at the latest of: its last entry,
+ * 停滞 is worked out here from live state (`#stalledNow`), for the board
+ * only: an escalation in 対応中 that none of its agents is working on
+ * (status `working` or `background`, not stopping) for longer than
+ * `STALLED_GRACE_MS`. A stretch starts at the latest of: its last entry,
  * the last time one of its agents was seen working, the orchestrator's
- * reading of the answer (`acknowledge`), this service's first reading. An
- * answer the orchestrator has not read yet is not 停滞:
- * `escalation_answered` already says it, and the clock starts once it is
- * read. `escalation_answered` carries the answer itself, so its delivery is
- * the reading (`#deliveredRead`), unless the answer was too long to carry
- * whole: then `escalation show` is, as it always also is.
+ * reading of the answer (`acknowledge`), this service's first reading.
+ * `escalation_answered` carries the answer itself, so its delivery is the
+ * reading (`#deliveredRead`).
  *
- * 待機中 (`escalation wait`): a waiting escalation whose time (`dueAt`) has
- * come is told once per wait (`escalation.wait_due`), and every
- * `[orchestrator] wait_reminder_interval` all of them are, as one line
- * (`escalation.waiting_reminder`; nothing when none waits). An agent of one
- * going working takes it out of 待機中 as it does out of 要回答.
+ * The invariant (`invariant.ts`) is read here on every projection, and
+ * every delivery carries its subjects that need action then (`standing`:
+ * `needs_action`, the kept ones left out). 待機中 (`escalation wait`): a
+ * waiting escalation that may be ready is said (`waiting.changed`) when its
+ * subjects' facts moved, and once per wait when its time (`dueAt`) came. An
+ * agent of one going working takes it out of 待機中 as it does out of 要回答.
  *
  * A maintenance turn (`isMaintenanceTurn`: a `/compact`, DevHub's keep-warm
  * one before the prompt cache goes cold or the person's) is not work: every
@@ -44,8 +42,10 @@
  */
 
 import type {
+	AgentOrchestrationWire,
 	EscalationWire,
 	OrchestratorBoardWire,
+	OrchestratorNextDeliveryWire,
 } from "../../ipc/contract.js";
 import {
 	board,
@@ -65,17 +65,29 @@ import {
 import type { OrchestratorConfig } from "../../model/orchestratorSettings.js";
 import { workStatus } from "../../model/conversation.js";
 import { agentAtWork } from "../../model/domain.js";
-import { parseInterval } from "../../model/orchestratorSettings.js";
 import type { EscalationStore } from "./escalationStore.js";
 import {
-	cappedWords,
 	customTypeProblem,
 	EventDispatcher,
+	breachWords,
 	eventJson,
-	type EventItem,
 	type EventLogEntry,
 	type OrchestratorEvent,
 } from "./events.js";
+import {
+	InvariantWatch,
+	readInvariant,
+	type AgentStanding,
+	type InvariantAgent,
+	type PullFacts,
+	type ItemFacts,
+	findItem,
+	itemToken,
+	type ItemStanding,
+	type KeptAgent,
+	type NeedsActionView,
+} from "./invariant.js";
+import type { KeptStore } from "./keptFile.js";
 import { OrchestratorTimers } from "./timers.js";
 import {
 	usageThresholdRelevant,
@@ -110,17 +122,22 @@ export interface OrchestratorServicePorts {
 	/** The board moved: push it. */
 	readonly publish: (board: OrchestratorBoardWire) => void;
 	/**
-	 * The pause moved: the sources that cost something follow it. On a resume
-	 * the promise is awaited before the held events go (a catch-up poll).
+	 * The pause moved: the sources that cost something follow it. A resume
+	 * delivers at once; what their catch-up finds goes with the next delivery.
 	 */
-	readonly paused?: (paused: boolean) => Promise<void> | void;
+	readonly paused?: (paused: boolean) => void;
 	/** How GitHub polling stands, for the board's header. */
 	readonly github?: () => OrchestratorBoardWire["github"];
 	/**
-	 * Whether the Issue of a pending `github.unattended` still is unattended
-	 * (open, mine, no agent linked). Absent: it always is.
+	 * What the invariant is read off (`invariant.ts`): the registered
+	 * Projects' items (undefined while not known in full) and every agent but
+	 * the orchestrator. Absent: no invariant is held
+	 * (tests).
 	 */
-	readonly githubUnattended?: (item: EventItem) => boolean;
+	readonly invariant?: () => {
+		readonly items: readonly ItemFacts[] | undefined;
+		readonly agents: readonly InvariantAgent[];
+	};
 	/**
 	 * The person's last message to `agentId`, read off its conversation: its
 	 * cursor (`agent read --since`) and its text. Undefined when it has none.
@@ -147,6 +164,8 @@ export interface OrchestratorServicePorts {
 		cli: string,
 		window: string,
 	) => UsageWindowNow | undefined;
+	/** Where `agent keep`'s keepings are kept across restarts; absent: memory. */
+	readonly kept?: KeptStore;
 	readonly now?: () => number;
 	readonly setTimer?: (ms: number, run: () => void) => { cancel(): void };
 	readonly log?: (line: string) => void;
@@ -156,6 +175,102 @@ export interface OrchestratorServicePorts {
 export interface PersonMessage {
 	readonly since?: string;
 	readonly text?: string;
+}
+
+/** An item, as `status` gives it. */
+export interface StatusItem {
+	readonly kind: "issue" | "pr";
+	/** `issue=acme/app#123`, `pr=acme/app#9`: as a line names it. */
+	readonly ref: string;
+	readonly url?: string;
+	readonly title?: string;
+	readonly state: "open" | "closed" | "merged";
+	readonly assigned: boolean;
+	/** Open and assigned to the viewer: held to the invariant. */
+	readonly inPopulation: boolean;
+	/** Its lane on each watched Project it is on. */
+	readonly projects: readonly {
+		readonly project: string;
+		readonly lane: string | null;
+	}[];
+	/** Its pull request (its own, or the one closing the Issue). */
+	readonly pull?: PullFacts;
+}
+
+/** An agent, as `status` gives it. */
+export interface StatusAgent {
+	readonly id: string;
+	readonly name: string;
+	readonly ws: string;
+	readonly workspaceId: string;
+	/** working, background, waiting, idle, error, unknown, stopping. */
+	readonly status: string;
+	readonly managed: boolean;
+	/** The item URL its meta `issue=` links it to. */
+	readonly linked?: string;
+	/** The clause it fails, when it does. */
+	readonly needsAction?: string;
+	readonly kept?: { readonly note: string; readonly at: number };
+}
+
+export interface StatusEscalation {
+	readonly id: number;
+	readonly title: string;
+	readonly state: string;
+	readonly trigger?: string;
+	readonly dueAt?: number;
+}
+
+export interface StatusNeedsAction {
+	readonly clause: string;
+	readonly line: string;
+	readonly since: number;
+	readonly kept?: { readonly note: string; readonly at: number };
+}
+
+/** One subject's whole state now: what `devhub --tell status` prints. */
+export type SubjectStatus =
+	| {
+			readonly subject: "item";
+			readonly item: StatusItem;
+			readonly needsAction?: StatusNeedsAction;
+			readonly agents: readonly StatusAgent[];
+			readonly escalations: readonly StatusEscalation[];
+	  }
+	| {
+			readonly subject: "agent";
+			readonly agent: StatusAgent;
+			readonly item?: StatusItem;
+			readonly needsAction?: StatusNeedsAction;
+			readonly waiting?: {
+				readonly escalationId: number;
+				readonly trigger: string;
+			};
+			readonly escalations: readonly StatusEscalation[];
+	  };
+
+function statusItem(item: ItemStanding): StatusItem {
+	const facts = item.facts;
+	return {
+		kind: facts.kind,
+		ref: itemToken(facts.kind, facts.item),
+		...(facts.item.url === undefined ? {} : { url: facts.item.url }),
+		...(facts.item.title === undefined ? {} : { title: facts.item.title }),
+		state: facts.state,
+		assigned: facts.assignedToMe,
+		inPopulation: item.inPopulation,
+		projects: facts.projects,
+		...(facts.pull === undefined ? {} : { pull: facts.pull }),
+	};
+}
+
+function needsActionOf(view: NeedsActionView): StatusNeedsAction {
+	return {
+		clause: view.clause,
+		line: view.line,
+		since: view.since,
+		...(view.kept === undefined ? {} : { kept: view.kept }),
+	};
 }
 
 /** How many closed escalations the board carries for its history. */
@@ -196,11 +311,12 @@ export class OrchestratorService {
 	readonly #workedAt = new Map<number, { at: number; working: boolean }>();
 	/** Per escalation, how many entries the orchestrator has read, and when. */
 	readonly #read = new Map<number, { entries: number; at: number }>();
-	/** `escalationId@since`, once told: one event per stalled stretch. */
-	readonly #stalledTold = new Set<string>();
-	/** `escalationId@waitSince`, once told: one `wait_due` per wait. */
+	/** `escalationId@waitSince`, once told: one `due` per wait. */
 	readonly #dueTold = new Set<string>();
-	#reminder: { cancel(): void } | undefined;
+	/** The invariant's subjects, their time, and the agents kept as they are. */
+	readonly #invariant: InvariantWatch;
+	/** The agents the invariant was last read with. */
+	#invariantAgents: readonly InvariantAgent[] = [];
 
 	constructor(private readonly ports: OrchestratorServicePorts) {
 		this.events = new EventDispatcher({
@@ -211,6 +327,7 @@ export class OrchestratorService {
 			},
 			...(ports.busy === undefined ? {} : { busy: ports.busy }),
 			relevant: (event) => this.#relevant(event),
+			standing: () => this.#invariant.due(),
 			delivered: (events) => {
 				this.#deliveredRead(events);
 			},
@@ -232,8 +349,17 @@ export class OrchestratorService {
 			setTimer: ports.setTimer ?? (() => ({ cancel: () => undefined })),
 		});
 		this.timers.sync();
-		this.#scheduleReminder();
+		this.#invariant = new InvariantWatch({
+			dispatch: (event) => {
+				this.events.dispatch(event);
+			},
+			now: () => this.#now(),
+			...(ports.kept === undefined ? {} : { kept: ports.kept }),
+		});
+		// An escalation linked, parked or closed changes what the invariant
+		// reads (`escalationAbout`): read it again, not on the next tick.
 		ports.store.onChange(() => {
+			this.#watchInvariant();
 			this.publish();
 		});
 	}
@@ -274,54 +400,17 @@ export class OrchestratorService {
 
 	/**
 	 * Whether a pending event still needs the orchestrator, by live state,
-	 * just before it goes: an escalation no longer stalled, a turn
-	 * whose agent is working again (or gone), a question or a permission
-	 * prompt no longer waiting, an answer to an escalation since closed —
-	 * these have been seen to already.
+	 * just before it goes: a wait no longer waiting, a window reset — these
+	 * need nothing any more.
 	 */
 	#relevant(event: OrchestratorEvent): boolean {
-		const agent = (id: string) => this.#agents().find((one) => one.id === id);
 		switch (event.type) {
-			case "agent.turn_ended": {
-				const live = agent(event.agent.id);
-				// At work again — working, or background (`agentAtWork`) — it is
-				// not done after all; its real end will be said.
-				return live !== undefined && !agentAtWork(live.status);
-			}
-			case "agent.asked":
-			case "agent.permission_requested":
-				return agent(event.agent.id)?.status === "waiting";
-			case "agent.started":
-				return agent(event.agent.id) !== undefined;
-			case "escalation.wait_due": {
+			case "waiting.changed": {
 				const one = this.ports.store
 					.all()
 					.find((escalation) => escalation.id === event.escalationId);
 				return one !== undefined && currentWait(one)?.at === event.waitSince;
 			}
-			case "escalation.waiting_reminder":
-				return this.ports.store
-					.all()
-					.some(
-						(one) =>
-							currentWait(one) !== undefined &&
-							event.waiting.some((item) => item.escalationId === one.id),
-					);
-			case "escalation.stalled":
-				return this.#stalledNow(this.#now()).some(
-					(one) =>
-						one.escalation.id === event.escalationId &&
-						one.since === event.since,
-				);
-			case "escalation_answered":
-			case "escalation.human_direct": {
-				const one = this.ports.store
-					.all()
-					.find((escalation) => escalation.id === event.escalationId);
-				return one !== undefined && one.closed === undefined;
-			}
-			case "github.unattended":
-				return this.ports.githubUnattended?.(event.item) ?? true;
 			case "usage.threshold":
 				return usageThresholdRelevant(
 					event,
@@ -404,8 +493,11 @@ export class OrchestratorService {
 		return this.ports.store.resume(id, note, this.#now());
 	}
 
-	link(id: number, agentId: string): Escalation {
-		return this.ports.store.link(id, agentId, this.#now());
+	link(
+		id: number,
+		more: { readonly agentId?: string; readonly links?: readonly string[] },
+	): Escalation {
+		return this.ports.store.link(id, more, this.#now());
 	}
 
 	/** The id `raise` will give the next one: its pictures' folder is named for it. */
@@ -473,7 +565,7 @@ export class OrchestratorService {
 	 * set it going, `resumed` for anything else), and stays out until the
 	 * orchestrator asks again. Only the person's words are told (`escalation.
 	 * human_direct`, for every open escalation about the agent): anything
-	 * else the orchestrator caused, or hears of as `agent.turn_ended`.
+	 * else the orchestrator caused itself.
 	 */
 	#watchWorking(agents: readonly LiveAgent[], now: number): void {
 		const before = new Map(this.#status);
@@ -553,8 +645,8 @@ export class OrchestratorService {
 		this.#startedAt ??= now;
 		this.#watchWorking(agents, now);
 		this.#watchStalled(agents, now);
-		this.#announceStalled(now);
 		this.#announceDue(now);
+		this.#watchInvariant();
 		this.#schedule(now);
 		// The orchestrator's status may have moved: what waits for it may go.
 		this.events.flush();
@@ -566,13 +658,17 @@ export class OrchestratorService {
 	 * the status it was last seen with (`workStatus`).
 	 */
 	#agents(): readonly LiveAgent[] {
-		return this.ports
-			.agents()
-			.map((agent) =>
-				agent.maintenance === true
-					? { ...agent, status: workStatus(agent, this.#status.get(agent.id)) }
-					: agent,
-			);
+		return this.ports.agents().map((agent) =>
+			agent.maintenance === true
+				? {
+						...agent,
+						// Never seen before it (a restart of DevHub, a resumed
+						// session): not known, so going on from it is not going
+						// back to work.
+						status: workStatus(agent, this.#status.get(agent.id) ?? "unknown"),
+					}
+				: agent,
+		);
 	}
 
 	#lanes() {
@@ -612,7 +708,6 @@ export class OrchestratorService {
 		for (const event of events) {
 			if (event.type !== "escalation_answered") continue;
 			if (event.readThrough === undefined) continue;
-			if (cappedWords(event.answers ?? []).truncated) continue;
 			if (orchestrator !== undefined)
 				this.ports.acknowledged?.(
 					orchestrator,
@@ -651,24 +746,6 @@ export class OrchestratorService {
 			if (!open.has(id)) this.#workedAt.delete(id);
 	}
 
-	/**
-	 * 停滞 now: every 対応中 escalation none of whose agents is working, past
-	 * the grace, whose last answer (if that is its last entry) the
-	 * orchestrator has read. With since when.
-	 */
-	#stalledNow(
-		now: number,
-	): readonly { readonly escalation: Escalation; readonly since: number }[] {
-		const agents = this.#agents();
-		const out: { escalation: Escalation; since: number }[] = [];
-		for (const one of this.ports.store.all()) {
-			const since = this.#stalledSince(one, agents);
-			if (since !== undefined && now - since >= this.#graceMs)
-				out.push({ escalation: one, since });
-		}
-		return out;
-	}
-
 	/** When `one` started standing still, or undefined while it does not. */
 	#stalledSince(
 		one: Escalation,
@@ -689,28 +766,6 @@ export class OrchestratorService {
 		);
 	}
 
-	#announceStalled(now: number): void {
-		if (this.orchestratorAgentId === undefined) return;
-		const names = new Map(this.ports.agents().map((one) => [one.id, one.name]));
-		for (const { escalation, since } of this.#stalledNow(now)) {
-			const key = `${String(escalation.id)}@${String(since)}`;
-			if (this.#stalledTold.has(key)) continue;
-			this.#stalledTold.add(key);
-			this.events.dispatch({
-				type: "escalation.stalled",
-				escalationId: escalation.id,
-				title: escalation.title,
-				agents: escalation.agents
-					.filter((id) => id !== this.ports.store.orchestratorAgentId)
-					.map((id) => {
-						const name = names.get(id);
-						return name === undefined ? { id } : { id, name };
-					}),
-				since,
-			});
-		}
-	}
-
 	// --- 待機中: parked on an outside condition --------------------------------------
 
 	/** Every waiting escalation whose time has come is told, once per wait. */
@@ -723,57 +778,174 @@ export class OrchestratorService {
 			if (this.#dueTold.has(key)) continue;
 			this.#dueTold.add(key);
 			this.events.dispatch({
-				type: "escalation.wait_due",
+				type: "waiting.changed",
 				escalationId: one.id,
-				title: one.title,
-				trigger: wait.markdown,
-				dueAt: wait.dueAt,
+				reasons: ["due"],
 				waitSince: wait.at,
 			});
 		}
 	}
 
-	/**
-	 * `escalation.waiting_reminder`: every 待機中 escalation and its trigger,
-	 * as one line. Nothing when none waits, or no orchestrator runs.
-	 * The reminder timer calls it every `wait_reminder_interval`.
-	 */
-	remindWaiting(): void {
-		if (this.orchestratorAgentId === undefined) return;
-		const waiting = board(this.ports.store.all()).waiting.map((one) => {
-			const wait = currentWait(one)!;
-			return {
-				escalationId: one.id,
-				title: one.title,
-				trigger: wait.markdown,
-				...(wait.dueAt === undefined ? {} : { dueAt: wait.dueAt }),
-			};
-		});
-		if (waiting.length === 0) return;
-		this.events.dispatch({ type: "escalation.waiting_reminder", waiting });
-	}
-
-	/** The settings moved: `wait_reminder_interval` counts from now. */
+	/** The settings moved: what is read and delivered follows them now. */
 	settingsChanged(): void {
-		const ms = parseInterval(this.ports.settings().wait_reminder_interval);
-		if (ms === this.#reminderMs) return;
-		this.#scheduleReminder();
+		this.observe();
 	}
 
-	#reminderMs: number | undefined;
+	// --- the invariant -----------------------------------------------------------
 
-	#scheduleReminder(): void {
-		this.#reminder?.cancel();
-		this.#reminder = undefined;
-		const setTimer = this.ports.setTimer;
-		if (setTimer === undefined) return;
-		const ms =
-			parseInterval(this.ports.settings().wait_reminder_interval) ?? 3_600_000;
-		this.#reminderMs = ms;
-		this.#reminder = setTimer(Math.max(ms, 60_000), () => {
-			this.#reminder = undefined;
-			this.remindWaiting();
-			this.#scheduleReminder();
+	/** Read the invariant now, and say what has come of it. */
+	#watchInvariant(): void {
+		const source = this.ports.invariant?.();
+		if (source === undefined) return;
+		const orchestrator = this.ports.store.orchestratorAgentId;
+		// A maintenance turn is not work: the status before it (`#agents`).
+		const statuses = new Map(this.#agents().map((one) => [one.id, one.status]));
+		this.#invariantAgents = source.agents
+			.filter((one) => one.id !== orchestrator)
+			.map((one) => ({
+				...one,
+				status: statuses.get(one.id) ?? one.status,
+			}));
+		const reading = readInvariant({
+			items: source.items,
+			agents: this.#invariantAgents,
+			escalations: this.ports.store
+				.all()
+				.filter(isOpen)
+				.map((one) => ({
+					id: one.id,
+					title: one.title,
+					state: escalationState(one),
+					links: one.links,
+					agents: one.agents,
+					...(one.workspaceId === undefined
+						? {}
+						: { workspaceId: one.workspaceId }),
+					...(currentWait(one) === undefined
+						? {}
+						: {
+								trigger: currentWait(one)!.markdown,
+								waitSince: currentWait(one)!.at,
+							}),
+				})),
+		});
+		this.#invariant.observe(reading, this.orchestratorAgentId !== undefined);
+	}
+
+	/**
+	 * `agent keep A --note`: leave a managed agent that needs action as it is, for
+	 * the reason given, until its facts change.
+	 */
+	keep(agentId: string, note: string): KeptAgent {
+		this.observe();
+		const kept = this.#invariant.keep(agentId, note);
+		this.publish();
+		return kept;
+	}
+
+	/** `agent keep A --clear`: whether it was being kept. */
+	unkeep(agentId: string): boolean {
+		const was = this.#invariant.unkeep(agentId);
+		this.observe();
+		return was;
+	}
+
+	/** How an agent stands against the invariant, and whether it is kept. */
+	standing(
+		agentId: string,
+	): (AgentStanding & { readonly kept?: KeptAgent }) | undefined {
+		const standing = this.#invariant.standing(agentId);
+		if (standing === undefined) return undefined;
+		const kept = this.#invariant.kept(agentId);
+		return kept === undefined ? standing : { ...standing, kept };
+	}
+
+	/** Every subject that needs action now. */
+	needsAction(): readonly NeedsActionView[] {
+		return this.#invariant.needsAction();
+	}
+
+	/**
+	 * `devhub --tell status`: the whole state of one subject now — an item
+	 * (its URL, or `owner/repo#N`) or an agent — as far as DevHub knows it:
+	 * the item's state, assignment, lanes and pull request (review decision,
+	 * unresolved conversations, checks), the agents linked to it and how each
+	 * stands, the escalations about it, the clause it fails and since when,
+	 * and `agent keep`'s note. Undefined when DevHub has read no such item
+	 * (or has no such agent).
+	 */
+	status(
+		target: { readonly item: string } | { readonly agentId: string },
+	): SubjectStatus | undefined {
+		this.observe();
+		const reading = this.#invariant.reading;
+		if ("item" in target) {
+			const item = findItem(reading, target.item);
+			if (item === undefined) return undefined;
+			const view = this.#invariant.view(`item ${item.key}`);
+			return {
+				subject: "item",
+				item: statusItem(item),
+				...(view === undefined ? {} : { needsAction: needsActionOf(view) }),
+				agents: item.agents.flatMap((id) => {
+					const agent = this.#statusAgent(id);
+					return agent === undefined ? [] : [agent];
+				}),
+				escalations: this.#statusEscalations(item.escalations),
+			};
+		}
+		const agent = this.#statusAgent(target.agentId);
+		if (agent === undefined) return undefined;
+		const standing = this.#invariant.standing(target.agentId);
+		const view = this.#invariant.view(`agent ${target.agentId}`);
+		const item =
+			standing?.item?.item.url === undefined
+				? undefined
+				: findItem(reading, standing.item.item.url);
+		return {
+			subject: "agent",
+			agent,
+			...(item === undefined ? {} : { item: statusItem(item) }),
+			...(view === undefined ? {} : { needsAction: needsActionOf(view) }),
+			...(standing?.waiting === undefined ? {} : { waiting: standing.waiting }),
+			escalations: this.#statusEscalations(standing?.escalations ?? []),
+		};
+	}
+
+	#statusAgent(id: string): StatusAgent | undefined {
+		const agent = this.#invariantAgents.find((one) => one.id === id);
+		if (agent === undefined) return undefined;
+		const standing = this.#invariant.standing(id);
+		const kept = this.#invariant.kept(id);
+		return {
+			id: agent.id,
+			name: agent.name,
+			ws: agent.ws,
+			workspaceId: agent.workspaceId,
+			status: agent.stopping ? "stopping" : agent.status,
+			managed: agent.managed,
+			...(agent.issue === undefined ? {} : { linked: agent.issue }),
+			...(standing?.breach === undefined
+				? {}
+				: { needsAction: breachWords(standing.breach) }),
+			...(kept === undefined ? {} : { kept: { note: kept.note, at: kept.at } }),
+		};
+	}
+
+	#statusEscalations(ids: readonly number[]): StatusEscalation[] {
+		return ids.flatMap((id) => {
+			const one = this.ports.store.get(id);
+			if (one === undefined) return [];
+			const wait = currentWait(one);
+			return [
+				{
+					id: one.id,
+					title: one.title,
+					state: escalationState(one),
+					...(wait === undefined ? {} : { trigger: wait.markdown }),
+					...(wait?.dueAt === undefined ? {} : { dueAt: wait.dueAt }),
+				},
+			];
 		});
 	}
 
@@ -882,13 +1054,50 @@ export class OrchestratorService {
 			},
 			paused: this.events.paused,
 			held: this.events.held().length,
+			nextDelivery: this.#nextDelivery(),
 			github: this.ports.github?.() ?? { state: "idle" },
+			needsAction: this.#invariant.needsAction(),
+			agentStates: this.#agentStates(),
 			needsAnswer: lanes.needsAnswer.map(escalation),
 			inProgress: lanes.inProgress.map(escalation),
 			waiting: lanes.waiting.map(escalation),
 			closed: lanes.closed.slice(0, CLOSED_SHOWN).map(escalation),
 			graceMs: this.#graceMs,
 		};
+	}
+
+	/** The Events switch's hover card: what the next delivery would send. */
+	#nextDelivery(): OrchestratorNextDeliveryWire {
+		const preview = this.events.preview();
+		return {
+			human: preview.human,
+			...(preview.batch === undefined ? {} : { batch: preview.batch }),
+			lines: preview.events.length,
+			more: preview.more,
+			...(preview.when === undefined ? {} : { when: preview.when }),
+		};
+	}
+
+	/** What each agent's row shows of the orchestration. */
+	#agentStates(): Record<string, AgentOrchestrationWire> {
+		const out: Record<string, AgentOrchestrationWire> = {};
+		for (const agent of this.ports.agents()) {
+			const standing = this.#invariant.standing(agent.id);
+			const kept = this.#invariant.kept(agent.id);
+			const breach = standing?.breach;
+			const needsAction = breach !== undefined && kept === undefined;
+			const state: AgentOrchestrationWire = {
+				...(standing?.waiting === undefined
+					? {}
+					: { waiting: standing.waiting }),
+				...(needsAction ? { needsAction: breachWords(breach) } : {}),
+				...(kept === undefined
+					? {}
+					: { kept: { note: kept.note, at: kept.at } }),
+			};
+			if (Object.keys(state).length > 0) out[agent.id] = state;
+		}
+		return out;
 	}
 
 	/** Every escalation, closed ones included, for `--tell`. */
@@ -915,7 +1124,6 @@ export class OrchestratorService {
 
 	dispose(): void {
 		this.#timer?.cancel();
-		this.#reminder?.cancel();
 		this.events.dispose();
 		this.timers.stop();
 	}

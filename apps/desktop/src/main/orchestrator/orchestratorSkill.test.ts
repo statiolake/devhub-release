@@ -10,7 +10,8 @@ import {
 	devhubSkillPaths,
 	withDevhubSkill,
 } from "../agent/devhubSkill.js";
-import { EVENT_TYPES } from "./events.js";
+import { EVENT_TYPES, eventLine } from "./events.js";
+import { ORCHESTRATOR_CHARTER } from "./orchestratorCharter.js";
 import {
 	codexOrchestratorInstructions,
 	isOrchestratorAgent,
@@ -54,7 +55,7 @@ describe("the /devhub-orchestrator skill", () => {
 		});
 	});
 
-	it("gives the orchestrator's Claude a second --add-dir, after /devhub's, once", () => {
+	it("gives the orchestrator's Claude a second --add-dir, after /devhub's, and DevHub's charter, once", () => {
 		const profile = { kind: "claude" as const, args: ["--model", "opus"] };
 		const both = withOrchestratorSkill(withDevhubSkill(profile, devhub), skill);
 		expect(both.args).toEqual([
@@ -62,8 +63,54 @@ describe("the /devhub-orchestrator skill", () => {
 			"opus",
 			`--add-dir=${devhub.root}`,
 			`--add-dir=${skill.root}`,
+			"--append-system-prompt",
+			ORCHESTRATOR_CHARTER,
 		]);
-		expect(withOrchestratorSkill(both, skill).args).toHaveLength(4);
+		expect(withOrchestratorSkill(both, skill)).toBe(both);
+	});
+
+	it("keeps the profile's own appended prompt, before the charter", () => {
+		for (const args of [
+			["--append-system-prompt", "日本語で"],
+			["--append-system-prompt=日本語で"],
+		]) {
+			const made = withOrchestratorSkill(
+				{ kind: "claude" as const, args },
+				skill,
+			);
+			expect(made.args).toEqual([
+				`--add-dir=${skill.root}`,
+				"--append-system-prompt",
+				`日本語で\n\n${ORCHESTRATOR_CHARTER}`,
+			]);
+		}
+	});
+
+	it("states DevHub's charter: the role, no hands-on work, the router, the invariant, the conventions", () => {
+		for (const word of [
+			"close / merge まで進める",
+			"実作業を一切しない",
+			"振り分けのためだけ",
+			'subagent_type: "fork"',
+			"通常のサブエージェント",
+			"decisions.md",
+			"母集団",
+			"devhub --tell --json status",
+			"agent keep",
+			"--managed",
+			"meta issue=",
+			"parent=",
+			"決して承認しない",
+			"回答を書かない",
+			"focus は頼まれたときだけ",
+			"usage.threshold",
+		])
+			expect({ word, found: ORCHESTRATOR_CHARTER.includes(word) }).toEqual({
+				word,
+				found: true,
+			});
+		// The guide to make-progress leaves it to the charter.
+		expect(orchestratorSkillText(devhub.cli)).not.toContain("心構え");
 	});
 
 	it("leaves an ordinary agent's argv and Codex instructions as /devhub has them", () => {
@@ -94,6 +141,9 @@ describe("the /devhub-orchestrator skill", () => {
 			].join("\n\n"),
 		);
 		expect(codexOrchestratorInstructions(skill)).toContain(skill.skillFile);
+		expect(
+			codexOrchestratorInstructions(skill).startsWith(ORCHESTRATOR_CHARTER),
+		).toBe(true);
 		expect(codexOrchestratorInstructions(skill)).toContain(
 			"/devhub-orchestrator",
 		);
@@ -157,17 +207,18 @@ describe("the /devhub-orchestrator skill", () => {
 		for (const word of [
 			"要回答",
 			"対応中",
-			"escalation.stalled",
+			"待機中",
 			"{EVENT}",
 			"{EVENT_JSON}",
 			"init",
 			"escalation_answered",
-			"github.lane_changed",
-			"github.pr_merged",
-			"workspace.issue_assigned",
-			"agent.turn_ended",
-			"agent.asked",
-			"agent.permission_requested",
+			"needs_action",
+			"--json status",
+			"waiting.changed",
+			"pr=",
+			"fork",
+			"delivery_interval",
+			"agent keep",
 			"timer.elapsed",
 			"custom.",
 			"orchestrator events",
@@ -204,7 +255,7 @@ describe("the /devhub-orchestrator skill's event table", () => {
 		const named = [
 			...text.matchAll(/`((?:github|workspace|agent|timer|usage)\.[a-z_]+)`/gu),
 		].map((match) => match[1]!);
-		expect(named.length).toBeGreaterThan(20);
+		expect(named.length).toBeGreaterThanOrEqual(2);
 		for (const type of named)
 			expect({
 				type,
@@ -213,9 +264,27 @@ describe("the /devhub-orchestrator skill's event table", () => {
 	});
 
 	it("shows lines in the format DevHub writes them", () => {
-		expect(text).toContain(
-			"[agent.turn_ended] agent=a1b2c3d4 (API fix) ws=login-fix since=e39 — 「テストを追加しました。残りは…」",
-		);
+		const item = { repo: "acme/app", number: 9 };
+		for (const event of [
+			{
+				type: "needs_action",
+				subject: { kind: "pr", item },
+				breach: { clause: "no_agent" },
+			},
+			{
+				type: "needs_action",
+				subject: { kind: "agent", agent: { id: "c3d4e5f6", name: "調査" } },
+				ws: "docs",
+				breach: { clause: "outside_population", outside: "no_item" },
+			},
+			{
+				type: "waiting.changed",
+				escalationId: 15,
+				reasons: ["due"],
+				waitSince: 0,
+			},
+		] as const)
+			expect(text).toContain(eventLine(event, 0));
 	});
 });
 

@@ -41,6 +41,7 @@ import {
 import { EscalationStore } from "../../orchestrator/escalationStore.js";
 import type { UsageReport } from "../../shell/usageLimits.js";
 import { OrchestratorService } from "../../orchestrator/orchestratorService.js";
+import type { ItemFacts } from "../../orchestrator/invariant.js";
 import { DEFAULT_ORCHESTRATOR } from "../../../model/orchestratorSettings.js";
 
 function agent(overrides: Partial<TellAgent> = {}): TellAgent {
@@ -58,6 +59,7 @@ function agent(overrides: Partial<TellAgent> = {}): TellAgent {
 		failure: undefined,
 		promptCache: undefined,
 		meta: {},
+		managed: false,
 		...overrides,
 	};
 }
@@ -216,7 +218,26 @@ class FakePorts implements TellPorts {
 	delivered: [string, string][] = [];
 	/** What the board's header says of GitHub polling. */
 	github: OrchestratorBoardWire["github"] = { state: "idle" };
+	/** What the invariant reads: the items GitHub gave, undefined until read. */
+	items: ItemFacts[] | undefined = undefined;
 	readonly service = new OrchestratorService({
+		invariant: () => ({
+			items: this.items,
+			agents: this.spaces.flatMap((space) =>
+				space.agents.map((one) => ({
+					id: one.id,
+					name: one.name,
+					ws: space.name,
+					workspaceId: space.id,
+					managed: one.managed,
+					status: one.status,
+					stopping: one.controlState !== "running",
+					...(one.meta["issue"] === undefined
+						? {}
+						: { issue: one.meta["issue"] }),
+				})),
+			),
+		}),
 		store: EscalationStore.inMemory(),
 		agents: () =>
 			this.spaces.flatMap((space) =>
@@ -288,6 +309,10 @@ class FakePorts implements TellPorts {
 			this.focusedOrchestrator = true;
 			return Promise.resolve();
 		},
+		standing: (agentId) => this.service.standing(agentId),
+		status: (target) => this.service.status(target),
+		keep: (agentId, note) => this.service.keep(agentId, note),
+		unkeep: (agentId) => this.service.unkeep(agentId),
 	};
 	constructor() {
 		this.conversations.set("aaaa1111-0000", new FakeConversation());
@@ -375,6 +400,17 @@ class FakePorts implements TellPorts {
 		this.calls.push(`reset-name ${agentId}`);
 		return Promise.resolve();
 	}
+	setAgentManaged(agentId: string, managed: boolean) {
+		this.calls.push(`managed ${agentId} ${String(managed)}`);
+		this.spaces = this.spaces.map((space) => ({
+			...space,
+			agents: space.agents.map((one) =>
+				one.id === agentId ? { ...one, managed } : one,
+			),
+		}));
+		return Promise.resolve();
+	}
+
 	setAgentMeta(agentId: string, key: string, value: string | undefined) {
 		this.calls.push(`meta ${agentId} ${key} ${value ?? "<unset>"}`);
 		this.spaces = this.spaces.map((space) => ({
@@ -809,11 +845,17 @@ describe("devhub --tell, in the app", () => {
 				"--workspace is required: app (w1), scratch (scratch-id) (see devhub --tell workspaces)",
 				"--profile is required: claude, codex, cursor (see devhub --tell profiles)",
 				"--gui or --tui is required: --gui, --tui (see devhub --tell profiles)",
+				"--managed or --unmanaged is required: --managed puts the agent under the orchestrator's management (it is held to the invariant and its state is reported), --unmanaged leaves it the person's",
 			].join("\n"),
 		);
 		await expect(
 			service.run(
-				{ verb: "agent-new", workspace: "w1", profile: "claude" },
+				{
+					verb: "agent-new",
+					workspace: "w1",
+					profile: "claude",
+					managed: false,
+				},
 				coordinator,
 			),
 		).rejects.toThrow(
@@ -826,6 +868,7 @@ describe("devhub --tell, in the app", () => {
 					workspace: "w1",
 					profile: "cursor",
 					presentation: "gui",
+					managed: false,
 				},
 				coordinator,
 			),
@@ -854,18 +897,21 @@ describe("devhub --tell, in the app", () => {
 				name: "API",
 				prompt: "fix the API",
 				presentation: "gui",
+				managed: true,
 			},
 			coordinator,
 		);
 		expect(ports.calls).toEqual([
 			"create w1 codex gui",
 			"rename new-agent API",
+			"managed new-agent true",
 		]);
 		expect(ports.queued).toEqual([["new-agent", "fix the API"]]);
 		expect(answer.data).toEqual({
 			agentId: "new-agent",
 			workspaceId: "w1",
 			profile: "codex",
+			managed: true,
 		});
 	});
 
@@ -901,6 +947,7 @@ describe("devhub --tell, in the app", () => {
 				presentation: "gui",
 				action: "issue_assignment",
 				prompt: "only the backend",
+				managed: false,
 			},
 			coordinator,
 		);
@@ -1674,12 +1721,14 @@ describe("workspace PR and review facts", () => {
 			number: 12,
 			title: "Fix login",
 			state: "open" as const,
+			projects: [{ project: "Team", status: "In Review" }],
 		},
 		pullRequest: {
 			number: 34,
 			url: "https://github.com/o/r/pull/34",
 			title: "Fix the login",
 			state: "draft" as const,
+			review: "changes_requested" as const,
 			conversations: { unresolved: 3, uncounted: 0 },
 			checks: { state: "failing" as const, total: 10, failing: 2, pending: 1 },
 		},
@@ -1690,6 +1739,7 @@ describe("workspace PR and review facts", () => {
 			title: "Fix login",
 			url: "https://github.com/o/r/issues/12",
 			state: "open",
+			projects: [{ project: "Team", lane: "In Review" }],
 		},
 		pullRequest: {
 			number: 34,
@@ -1697,6 +1747,7 @@ describe("workspace PR and review facts", () => {
 			url: "https://github.com/o/r/pull/34",
 			state: "open",
 			draft: true,
+			review: "changes_requested",
 		},
 		conversations: { unresolved: 3, uncounted: 0 },
 		checks: {
@@ -1802,7 +1853,9 @@ describe("workspace PR and review facts", () => {
 				"app (w1)  /src/app  [selected]",
 				"branch: 12-fix",
 				"Issue #12 (open): Fix login  https://github.com/o/r/issues/12",
+				"lane: In Review (Team)",
 				"pull request #34 (draft): Fix the login  https://github.com/o/r/pull/34",
+				"review decision: changes_requested",
 				"review: 3 unresolved conversations",
 				"CI: failing - 2 failing, 1 pending, 7 passed or skipped, of 10",
 				"as of: 2026-11-04T10:00:00.000Z",
@@ -2185,6 +2238,7 @@ describe("agent status", () => {
 			profile: "claude",
 			presentation: "gui",
 			meta: {},
+			managed: false,
 			workspace: { id: "w1", name: "app", root: "/src/app" },
 			status: "waiting",
 			statusSince: "1970-01-01T00:01:30.000Z",
@@ -2216,6 +2270,7 @@ describe("agent status", () => {
 				misses: 1,
 				autoCompactAt: null,
 			},
+			invariant: null,
 		});
 		expect(answer.message.split("\n")).toEqual([
 			"Claude 1 (aaaa1111-0000)  claude/gui, profile claude, in app (/src/app)",
@@ -2639,13 +2694,38 @@ describe("sessions and agent resume", () => {
 		]);
 		const unset = await viaSocket(
 			service,
-			["session", "meta", "c1aa-0001", "--profile", "claude", "unset", "issue"],
+			[
+				"session",
+				"meta",
+				"c1aa-0001",
+				"--profile",
+				"claude",
+				"unset",
+				"status",
+			],
 			self,
 		);
 		expect(unset.data).toMatchObject({
 			session: "c1aa-0001",
-			meta: { parent: "orch-1", status: "needs review" },
+			meta: { parent: "orch-1", issue: "12" },
 		});
+		// The item linkage is set by hand only as an item URL.
+		await expect(
+			viaSocket(
+				service,
+				[
+					"session",
+					"meta",
+					"c1aa-0001",
+					"--profile",
+					"claude",
+					"set",
+					"issue",
+					"12",
+				],
+				self,
+			),
+		).rejects.toThrow(/issue= links the agent to an item: it takes the URL/u);
 		const list = await viaSocket(
 			service,
 			["session", "meta", "x1dd-0001"],
@@ -3118,6 +3198,7 @@ const FULL_ASSIGN = [
 	"--profile",
 	"claude",
 	"--tui",
+	"--managed",
 	"--action",
 	"issue_assignment",
 	"--meta",
@@ -3203,12 +3284,13 @@ describe("no --tell call opens a picker", () => {
 			action: "issue_assignment",
 		});
 		expect(ports.calls.slice(1)).toEqual([
+			"managed issue-agent true",
 			"meta issue-agent parent bbbb2222-0000",
 			"meta issue-agent role implementer",
 		]);
 		// --action none: no action, and so nothing to send.
 		ports.calls = [];
-		const none = FULL_ASSIGN.slice(0, 10).concat(["--action", "none"]);
+		const none = FULL_ASSIGN.slice(0, 11).concat(["--action", "none"]);
 		await viaSocket(service, none, coordinator);
 		const bare = JSON.parse(
 			ports.calls[0]!.slice("assign ".length),
@@ -3230,6 +3312,7 @@ describe("no --tell call opens a picker", () => {
 				"--branch <name> or --root is required: --branch NAME works in a worktree of NAME (made if need be), --root in the clone itself (with --branch, switched to NAME; without, as it is)",
 				"--profile is required: claude, codex, cursor (see devhub --tell profiles)",
 				"--gui or --tui is required: --gui, --tui (see devhub --tell profiles)",
+				"--managed or --unmanaged is required: --managed puts the agent under the orchestrator's management (it is held to the invariant and its state is reported), --unmanaged leaves it the person's",
 				"--action is required: issue_assignment, review, none (see devhub --tell issue actions; none tells the agent nothing)",
 			].join("\n"),
 		);
@@ -3253,6 +3336,7 @@ describe("no --tell call opens a picker", () => {
 				without("--action"),
 				/^--action is required: issue_assignment, review, none/u,
 			],
+			[without("--managed", 0), /^--managed or --unmanaged is required/u],
 		] as const) {
 			await expect(viaSocket(service, line, coordinator)).rejects.toThrow(said);
 		}
@@ -3269,7 +3353,7 @@ describe("no --tell call opens a picker", () => {
 		expect(ports.calls).toEqual([]);
 		// --root alone is a choice: the clone as it is.
 		await viaSocket(service, [...without("--branch"), "--root"], coordinator);
-		expect(ports.calls).toHaveLength(3);
+		expect(ports.calls).toHaveLength(4);
 		expect(ports.calls[0]).toContain('"place":"root"');
 		expect(ports.calls[0]).not.toContain('"branch"');
 		expect(ports.queued).toEqual([]);
@@ -3507,7 +3591,7 @@ describe("agent rename and agent meta", () => {
 		);
 		await viaSocket(
 			service,
-			["agent", "meta", "aaaa", "set", "issue", "123"],
+			["agent", "meta", "aaaa", "set", "ticket", "123"],
 			coordinator,
 		);
 		const listed = await viaSocket(
@@ -3515,14 +3599,14 @@ describe("agent rename and agent meta", () => {
 			["agent", "meta", "aaaa"],
 			coordinator,
 		);
-		expect(listed.message).toBe("role=code reviewer\nissue=123");
+		expect(listed.message).toBe("role=code reviewer\nticket=123");
 		expect(listed.data).toEqual({
 			agentId: "aaaa1111-0000",
-			meta: { role: "code reviewer", issue: "123" },
+			meta: { role: "code reviewer", ticket: "123" },
 		});
 		const filtered = await viaSocket(
 			service,
-			["--json", "agents", "--meta", "issue=123"],
+			["--json", "agents", "--meta", "ticket=123"],
 			coordinator,
 		);
 		const rows = (
@@ -3531,24 +3615,124 @@ describe("agent rename and agent meta", () => {
 		expect(rows.map((row) => row.id)).toEqual(["aaaa1111-0000"]);
 		expect(rows[0]!.state.meta).toEqual({
 			role: "code reviewer",
-			issue: "123",
+			ticket: "123",
 		});
 		const status = await viaSocket(
 			service,
 			["agent", "status", "aaaa"],
 			coordinator,
 		);
-		expect(status.message).toContain("meta      role=code reviewer issue=123");
+		expect(status.message).toContain("meta      role=code reviewer ticket=123");
+		await viaSocket(
+			service,
+			["agent", "meta", "aaaa", "unset", "ticket"],
+			coordinator,
+		);
+		expect(
+			(
+				await viaSocket(
+					service,
+					["agents", "--meta", "ticket=123"],
+					coordinator,
+				)
+			).message,
+		).toBe("No agent carries ticket=123.");
+		expect(ports.calls).toContain("meta aaaa1111-0000 ticket <unset>");
+	});
+
+	it("takes the item linkage by hand only as an item URL, and keeps only an agent that needs action", async () => {
+		const { service, ports } = setup();
+		await viaSocket(
+			service,
+			[
+				"agent",
+				"meta",
+				"aaaa",
+				"set",
+				"issue",
+				"https://github.com/o/r/issues/1",
+			],
+			coordinator,
+		);
+		await viaSocket(
+			service,
+			[
+				"agent",
+				"meta",
+				"aaaa",
+				"set",
+				"issue",
+				"https://github.com/o/r/pull/2",
+			],
+			coordinator,
+		);
 		await viaSocket(
 			service,
 			["agent", "meta", "aaaa", "unset", "issue"],
 			coordinator,
 		);
-		expect(
-			(await viaSocket(service, ["agents", "--meta", "issue=123"], coordinator))
-				.message,
-		).toBe("No agent carries issue=123.");
-		expect(ports.calls).toContain("meta aaaa1111-0000 issue <unset>");
+		expect(ports.calls.filter((call) => call.startsWith("meta "))).toHaveLength(
+			3,
+		);
+		ports.calls.length = 0;
+		for (const line of [
+			["agent", "meta", "aaaa", "set", "issue", "1"],
+			["agent", "meta", "aaaa", "set", "issue", "o/r#1"],
+			[
+				"agent",
+				"new",
+				"--workspace",
+				"w1",
+				"--profile",
+				"claude",
+				"--gui",
+				"--managed",
+				"--meta",
+				"issue=1",
+			],
+		])
+			await expect(viaSocket(service, line, coordinator)).rejects.toThrow(
+				/issue= links the agent to an item: it takes the URL/u,
+			);
+		expect(ports.calls).toEqual([]);
+		await expect(
+			viaSocket(
+				service,
+				["agent", "keep", "aaaa", "--note", "続ける"],
+				coordinator,
+			),
+		).rejects.toThrow(/does not need action/u);
+		const cleared = await viaSocket(
+			service,
+			["agent", "keep", "aaaa", "--clear"],
+			coordinator,
+		);
+		expect(cleared.message).toContain("was not kept");
+	});
+
+	it("puts an agent under the orchestrator's management and takes it out, never the orchestrator", async () => {
+		const { service, ports } = setup();
+		const managed = await viaSocket(
+			service,
+			["agent", "manage", "Claude 1"],
+			coordinator,
+		);
+		expect(managed.data).toEqual({ agentId: "aaaa1111-0000", managed: true });
+		const status = await viaSocket(
+			service,
+			["agent", "status", "Claude 1"],
+			coordinator,
+		);
+		expect(status.message).toContain(
+			"managed   yes: under the orchestrator's management",
+		);
+		const listed = await viaSocket(service, ["agents"], coordinator);
+		expect(listed.message).toMatch(/aaaa1111-0000 .* managed/u);
+		await viaSocket(service, ["agent", "unmanage", "Claude 1"], coordinator);
+		expect(ports.calls).toEqual([
+			"managed aaaa1111-0000 true",
+			"managed aaaa1111-0000 false",
+		]);
 	});
 
 	it("tags a new agent with --meta, and refuses a key or value it cannot keep", async () => {
@@ -3563,6 +3747,7 @@ describe("agent rename and agent meta", () => {
 				"--profile",
 				"claude",
 				"--gui",
+				"--unmanaged",
 				"--meta",
 				"parent=bbbb2222-0000",
 			],
@@ -4339,6 +4524,7 @@ describe("the Orchestrator row from the command line", () => {
 				"events",
 				"focus",
 				"hold",
+				"keep",
 				"link",
 				"pause",
 				"raise",
@@ -4346,8 +4532,11 @@ describe("the Orchestrator row from the command line", () => {
 				"resume",
 				"resumeWait",
 				"setTimer",
+				"standing",
+				"status",
 				"start",
 				"timers",
+				"unkeep",
 				"wait",
 			].sort(),
 		);
@@ -4488,7 +4677,7 @@ describe("the Orchestrator row from the command line", () => {
 		);
 		expect(ports.calls).toEqual(["orchestrator-start /srv/o claude"]);
 		expect(ports.delivered[0]?.[1]).toBe(
-			"このイベントが発生したのでハンドリングしてください。[init] — オーケストレーターが起動しました。devhub --tell board で現状を確認",
+			'DevHub からの通知です (対象ごとに 1 行)。各行をそれぞれバックグラウンドの fork サブエージェント (Agent ツールの subagent_type: "fork") に渡して処理し、すぐに戻ってください。\n[init] — オーケストレーターが起動しました。devhub --tell board で現状を確認',
 		);
 		await expect(
 			viaSocket(
@@ -4513,37 +4702,100 @@ describe("the Orchestrator row from the command line", () => {
 		expect(status.data).toMatchObject({ agentId: ORCHESTRATOR });
 	});
 
-	it("lists the unattended Issues on the board, counts each GitHub board in status, and says why events said nothing", async () => {
+	it("gives one subject's whole state in one call: an item, or an agent", async () => {
 		const { service, ports } = orchestrated();
-		const idle = await viaSocket(service, ["board"], undefined);
-		expect(idle.data).toMatchObject({ unattendedIssues: null });
-		ports.github = {
-			state: "active",
-			boards: [
-				{ ref: "acme/7", title: "Team", items: 42, assigned: 5, unattended: 1 },
-				{ ref: "me/2" },
-			],
-			unattended: [
-				{
-					repo: "acme/app",
-					number: 200,
-					title: "検索の改善",
-					url: "https://github.com/acme/app/issues/200",
-					project: "acme/7",
-					lane: "Todo",
+		const PR = "https://github.com/acme/app/pull/9";
+		ports.items = [
+			{
+				item: { repo: "acme/app", number: 9, title: "設定画面", url: PR },
+				kind: "pr",
+				state: "open",
+				assignedToMe: true,
+				projects: [{ project: "acme/7", lane: "Review" }],
+				pull: {
+					number: 9,
+					url: PR,
+					state: "open",
+					review: "changes_requested",
+					unresolved: 2,
+					checks: "failing",
 				},
-			],
-			notes: [
-				"#123 (acme/app): no github.unattended, linked to agent=aaaa1111",
+			},
+		];
+		const lonely = await viaSocket(
+			service,
+			["--json", "status", "acme/app#9"],
+			undefined,
+		);
+		expect(lonely.data).toMatchObject({
+			subject: "item",
+			item: {
+				kind: "pr",
+				ref: "pr=acme/app#9",
+				state: "open",
+				assigned: true,
+				inPopulation: true,
+				projects: [{ project: "acme/7", lane: "Review" }],
+				pullRequest: { review: "changes_requested", unresolved: 2 },
+			},
+			needsAction: { clause: "no_agent" },
+			agents: [],
+		});
+		const worker = ports.spaces[0]!.agents[0]!;
+		ports.spaces[0] = {
+			...ports.spaces[0]!,
+			agents: [
+				{ ...worker, status: "idle", managed: true, meta: { issue: PR } },
 			],
 		};
-		const board = await viaSocket(service, ["board"], undefined);
-		expect(board.message).toContain(
-			"  #200  検索の改善  acme/app  lane=Todo  https://github.com/acme/app/issues/200",
+		const linked = await viaSocket(
+			service,
+			["--json", "status", PR],
+			undefined,
 		);
-		expect(board.data).toMatchObject({
-			unattendedIssues: [{ number: 200, lane: "Todo" }],
+		expect(linked.data).toMatchObject({
+			needsAction: { clause: "idle_no_escalation" },
+			agents: [
+				{
+					id: worker.id,
+					status: "idle",
+					managed: true,
+					needsAction: "idle_no_escalation",
+				},
+			],
 		});
+		const byAgent = await viaSocket(
+			service,
+			["status", worker.id.slice(0, 4)],
+			undefined,
+		);
+		expect(byAgent.data).toMatchObject({
+			subject: "agent",
+			agent: { id: worker.id, linked: PR },
+			item: { ref: "pr=acme/app#9" },
+			workspace: { issue: null },
+			needsAction: { clause: "idle_no_escalation" },
+		});
+		expect(byAgent.message).toContain(
+			"pr=acme/app#9「設定画面」  open, assigned to me, in the population",
+		);
+		await expect(
+			viaSocket(service, ["status", "acme/app#404"], undefined),
+		).rejects.toThrow(
+			/has not read acme\/app#404: the registered Projects have not been read \(yet\)\..*GitHub polling:/u,
+		);
+	});
+
+	it("lists what needs action on the board, and counts my items in status", async () => {
+		const { service, ports } = orchestrated();
+		const empty = await viaSocket(service, ["board"], undefined);
+		expect(empty.data).toMatchObject({ needsAction: [] });
+		expect(empty.message).toContain("needs action (0):");
+		ports.github = {
+			state: "active",
+			assigned: 5,
+			boards: [{ ref: "acme/7", title: "Team" }, { ref: "me/2" }],
+		};
 		const status = await viaSocket(
 			service,
 			["orchestrator", "status"],
@@ -4551,52 +4803,67 @@ describe("the Orchestrator row from the command line", () => {
 		);
 		expect(status.message).toContain("GitHub polling: active");
 		expect(status.message).toContain(
-			"  acme/7 (Team): 42 items, 5 assigned to me, 1 unattended",
+			"GitHub polling: active, 5 open items assigned to me on the Projects, Projects acme/7 me/2",
 		);
-		expect(status.message).toContain("  me/2: not read yet");
-		const events = await viaSocket(
+		ports.github = {
+			state: "active",
+			boards: [{ ref: "acme/7" }],
+			reading: "searching the open items assigned to me, page 2",
+			lastAt: Date.UTC(2026, 10, 5, 3, 0, 0),
+			lastOutcome: "failed",
+			nextAt: Date.UTC(2026, 10, 5, 3, 3, 0),
+			problem: "Project acme/7: Resource protected by SAML enforcement.",
+			problemAt: Date.UTC(2026, 10, 5, 3, 0, 0),
+		};
+		const failing = await viaSocket(
 			service,
-			["orchestrator", "events"],
+			["orchestrator", "status"],
 			undefined,
 		);
-		expect(events.message).toContain(
-			"  #123 (acme/app): no github.unattended, linked to agent=aaaa1111",
+		expect(failing.message).toContain(
+			"GitHub polling: active, the population is not known yet: searching the open items assigned to me, page 2, Projects acme/7, last poll 2026-11-05T03:00:00.000Z (failed: Project acme/7: Resource protected by SAML enforcement.), next poll 2026-11-05T03:03:00.000Z, last error (since 2026-11-05T03:00:00.000Z): Project acme/7: Resource protected by SAML enforcement.",
+		);
+		// A request out, or the next right after it: never a next poll before the last.
+		ports.github = {
+			state: "active",
+			boards: [{ ref: "acme/7" }],
+			lastAt: Date.UTC(2026, 10, 5, 3, 0, 0),
+			lastOutcome: "in_flight",
+			nextAt: Date.UTC(2026, 10, 5, 2, 59, 0),
+		};
+		const out = await viaSocket(service, ["orchestrator", "status"], undefined);
+		expect(out.message).toContain(
+			"last poll 2026-11-05T03:00:00.000Z (in flight), next poll right after this one",
 		);
 	});
 
-	it("pauses events and delivers the held ones, in order, as one message on resume", async () => {
+	it("pauses events and delivers the held ones on resume: the person's words each alone, the rest as one", async () => {
 		const { service, ports } = orchestrated();
 		ports.delivered = [];
 		await viaSocket(service, ["orchestrator", "pause"], undefined);
 		ports.service.raise({ title: "one", markdown: "x" });
-		ports.service.raise({ title: "two", markdown: "x" });
 		ports.service.answer(1, "a");
-		ports.service.answer(2, "b");
+		ports.service.emit("custom.deploy", "staging");
+		ports.service.emit("custom.build", "done");
 		expect(ports.delivered).toEqual([]);
-		expect(ports.service.wire()).toMatchObject({ paused: true, held: 2 });
+		expect(ports.service.wire()).toMatchObject({ paused: true, held: 3 });
 		const resumed = await viaSocket(
 			service,
 			["orchestrator", "resume"],
 			undefined,
 		);
-		expect(resumed.data).toMatchObject({ delivered: 2 });
-		expect(ports.delivered).toHaveLength(1);
-		expect(
-			[...(ports.delivered[0]?.[1] ?? "").matchAll(/esc=(\d)/gu)].map(
-				(match) => match[1],
-			),
-		).toEqual(["1", "2"]);
+		expect(resumed.data).toMatchObject({ delivered: 3 });
+		expect(ports.delivered.map(([, text]) => text)).toEqual([
+			"esc=1「one」 への人の回答:\na",
+			expect.stringMatching(/\[custom\.deploy\][^]*\[custom\.build\]/u),
+		]);
 	});
 
 	it("lists recent events with what came of them, as lines or as data", async () => {
 		const { service, ports } = orchestrated();
 		ports.service.raise({ title: "決めて", markdown: "A?" });
 		ports.service.answer(1, "A");
-		// The default filter leaves agent.started out, and says so.
-		ports.service.events.dispatch({
-			type: "agent.started",
-			agent: { id: "aaaa1111-0000" },
-		});
+		ports.service.emit("custom.deploy", "staging");
 		const listed = await viaSocket(
 			service,
 			["orchestrator", "events", "--last", "2"],
@@ -4605,9 +4872,7 @@ describe("the Orchestrator row from the command line", () => {
 		expect(listed.message).toMatch(
 			/delivered +\[escalation_answered\] esc=1「決めて」/u,
 		);
-		expect(listed.message).toMatch(
-			/filtered +\[agent\.started\] agent=aaaa1111/u,
-		);
+		expect(listed.message).toMatch(/\[custom\.deploy\] — staging/u);
 		expect(listed.message).not.toContain("[init]");
 		const parsed = parseTellArguments(["orchestrator", "events", "--json"]);
 		expect(parsed).toMatchObject({
@@ -4621,7 +4886,7 @@ describe("the Orchestrator row from the command line", () => {
 		expect(data.events.map((one) => [one.type, one.fate])).toEqual([
 			["init", "delivered"],
 			["escalation_answered", "delivered"],
-			["agent.started", "filtered"],
+			["custom.deploy", "pending"],
 		]);
 		expect(data.events[1]?.event).toMatchObject({
 			type: "escalation_answered",
@@ -4669,7 +4934,7 @@ describe("the Orchestrator row from the command line", () => {
 		expect(ports.service.events.held()).toHaveLength(1);
 		await viaSocket(service, ["orchestrator", "resume"], undefined);
 		expect(ports.delivered.map(([, text]) => text)).toEqual([
-			"このイベントが発生したのでハンドリングしてください。[custom.deploy] — staging OK",
+			'DevHub からの通知です (対象ごとに 1 行)。各行をそれぞれバックグラウンドの fork サブエージェント (Agent ツールの subagent_type: "fork") に渡して処理し、すぐに戻ってください。\n[custom.deploy] — staging OK',
 		]);
 		for (const bad of [
 			["orchestrator", "emit", "--type", "deploy", "--text", "x"],
@@ -4963,6 +5228,7 @@ describe("the orchestrator's workspace, by name", () => {
 				"--profile",
 				"codex",
 				"--gui",
+				"--unmanaged",
 			],
 			coordinator,
 		);

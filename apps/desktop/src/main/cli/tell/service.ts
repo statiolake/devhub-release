@@ -27,6 +27,12 @@ import type {
 import type { UsageReport } from "../../shell/usageLimits.js";
 import { usageJson, usageText } from "./usage.js";
 import { ORCHESTRATOR_CANNOT_CLOSE } from "./windowActs.js";
+import { ISSUE_LINK_KEY } from "../../orchestrator/invariant.js";
+import { breachWords, type Breach } from "../../orchestrator/events.js";
+import type {
+	StatusItem,
+	SubjectStatus,
+} from "../../orchestrator/orchestratorService.js";
 import {
 	DEVHUB_LINK_FORMS,
 	formatDevhubLink,
@@ -36,6 +42,7 @@ import {
 	type DevhubLink,
 } from "../../../model/devhubLink.js";
 import { dueWords } from "../../../model/escalations.js";
+import { pollTimes } from "../../../model/orchestratorSettings.js";
 import {
 	TELL_USAGE,
 	type AgentWaitUntil,
@@ -65,6 +72,8 @@ export interface TellAgent {
 	readonly promptCache: PromptCache | undefined;
 	/** Its own key/value pairs (`model/agentMeta.ts`). */
 	readonly meta: Readonly<Record<string, string>>;
+	/** Under the orchestrator's management (`Agent.managed`). */
+	readonly managed: boolean;
 }
 
 /** An agent profile, as the agent picker offers it. */
@@ -121,6 +130,11 @@ export interface TellReview {
 		readonly title: string;
 		readonly url: string;
 		readonly state: "open" | "closed";
+		/** The Projects boards it is on and its lane (Status) on each. */
+		readonly projects: readonly {
+			readonly project: string;
+			readonly lane: string | null;
+		}[];
 	} | null;
 	/** The pull request out from the branch (the live one, if several). */
 	readonly pullRequest: {
@@ -129,6 +143,12 @@ export interface TellReview {
 		readonly url: string;
 		readonly state: "open" | "closed" | "merged";
 		readonly draft: boolean;
+		/** GitHub's review decision; `none` when it has none. */
+		readonly review:
+			| "approved"
+			| "changes_requested"
+			| "review_required"
+			| "none";
 	} | null;
 	/**
 	 * Its review conversations nobody has resolved. `uncounted`: threads past
@@ -180,6 +200,10 @@ export function tellReview(
 						title: issue.title,
 						url: issue.url,
 						state: issue.state,
+						projects: (issue.projects ?? []).map((one) => ({
+							project: one.project,
+							lane: one.status ?? null,
+						})),
 					},
 		pullRequest:
 			pullRequest === undefined
@@ -190,6 +214,7 @@ export function tellReview(
 						url: pullRequest.url,
 						state: pullRequest.state === "draft" ? "open" : pullRequest.state,
 						draft: pullRequest.state === "draft",
+						review: pullRequest.review ?? "none",
 					},
 		conversations:
 			pullRequest === undefined ? null : { ...pullRequest.conversations },
@@ -409,6 +434,8 @@ export interface TellPorts {
 	renameAgent(agentId: string, name: string): Promise<void>;
 	/** Back to the label DevHub gives it (`reset_agent_name`). */
 	resetAgentName(agentId: string): Promise<void>;
+	/** Put an agent under the orchestrator's management, or take it out. */
+	setAgentManaged(agentId: string, managed: boolean): Promise<void>;
 	/** Set (or, with undefined, remove) one of an agent's own pairs. */
 	setAgentMeta(
 		agentId: string,
@@ -607,13 +634,17 @@ export interface TellOrchestratorPorts {
 	wait(id: number, trigger: string, dueAt: number | undefined): EscalationWire;
 	/** Off its wait, to in_progress (`escalation resume`). */
 	resumeWait(id: number, note: string | undefined): EscalationWire;
-	link(id: number, agentId: string): EscalationWire;
+	/** More it is about (`escalation link`): an agent, links. */
+	link(
+		id: number,
+		more: { readonly agentId?: string; readonly links?: readonly string[] },
+	): EscalationWire;
 	/** Ranked again by the orchestrator. Not an answer: it writes no entry. */
 	rank(id: number, rank: TellEscalationRank): EscalationWire;
 	/**
 	 * The orchestrator has been shown escalation `id`'s first `entries`
 	 * entries (`escalation show`): an answer among them is read, and 停滞
-	 * (`escalation.stalled`) may start counting.
+	 * (on the board) may start counting.
 	 */
 	acknowledge?(id: number, entries: number): void;
 	/** `[orchestrator] root`, for a refusal that names it. */
@@ -625,8 +656,8 @@ export interface TellOrchestratorPorts {
 		readonly prompt: string | undefined;
 	}): Promise<string>;
 	pause(): void;
-	/** How many held lines went out (after the suspended sources caught up). */
-	resume(): Promise<number>;
+	/** How many held lines went out: at once, the sources catching up alongside. */
+	resume(): number;
 	/** The last `last` events, oldest first, each with what came of it. */
 	events(last: number): readonly TellEventEntry[];
 	/** A `custom.*` event, as any source dispatches one. */
@@ -638,6 +669,34 @@ export interface TellOrchestratorPorts {
 	clearTimer(name: string): boolean;
 	/** Show the Orchestrator screen: the one focus this family has. */
 	focus(): Promise<void>;
+	/** How an agent stands against the invariant (`orchestrator/invariant.ts`). */
+	standing(agentId: string): TellStanding | undefined;
+	/**
+	 * `status`: one subject's whole state now — an item (URL or
+	 * `owner/repo#N`) or an agent. Undefined when DevHub has not read it.
+	 */
+	status(
+		target: { readonly item: string } | { readonly agentId: string },
+	): SubjectStatus | undefined;
+	/** `agent keep A --note`: leave an agent that needs action as it is, for `note`. */
+	keep(
+		agentId: string,
+		note: string,
+	): { readonly note: string; readonly at: number };
+	/** `agent keep A --clear`: whether it was being kept. */
+	unkeep(agentId: string): boolean;
+}
+
+/** An agent's standing against the invariant, as `agent status` reads it. */
+export interface TellStanding {
+	readonly settled: boolean;
+	/** The clause it fails (managed agents), as `needs_action` says it. */
+	readonly breach?: Breach;
+	readonly waiting?: {
+		readonly escalationId: number;
+		readonly trigger: string;
+	};
+	readonly kept?: { readonly note: string; readonly at: number };
 }
 
 /** One event in the orchestrator's log (`orchestrator events`). */
@@ -648,7 +707,7 @@ export interface TellEventEntry {
 	readonly type: string;
 	/**
 	 * delivered, pending, filtered, coalesced (into `into`), dropped-stale,
-	 * repeat, overflow, dropped, self.
+	 * overflow, dropped.
 	 */
 	readonly fate: string;
 	/** What `{EVENT}` holds for it. */
@@ -931,6 +990,23 @@ export interface TellAgentStatus {
 	readonly presentation: "gui" | "tui";
 	/** Its own key/value pairs; `{}` when it has none. */
 	readonly meta: Readonly<Record<string, string>>;
+	/** Under the orchestrator's management (`agent manage`, `--managed`). */
+	readonly managed: boolean;
+	/**
+	 * How it stands against the invariant: settled or not, the clause it
+	 * fails as its `needs_action` line says it, the 待機中 escalation it is
+	 * one of the agents of, and `agent keep`'s note. Null while no
+	 * orchestrator service reads it. Its whole state: `status`.
+	 */
+	readonly invariant: {
+		readonly settled: boolean;
+		readonly needsAction: string | null;
+		readonly waiting: {
+			readonly escalationId: number;
+			readonly trigger: string;
+		} | null;
+		readonly kept: { readonly note: string; readonly at: string } | null;
+	} | null;
 	readonly workspace: {
 		readonly id: string;
 		readonly name: string;
@@ -1026,6 +1102,10 @@ export class TellService {
 				return this.rename(command.agent, command.name);
 			case "agent-meta":
 				return this.meta(command);
+			case "agent-manage":
+				return this.manage(command.agent, command.managed);
+			case "agent-keep":
+				return this.keep(command.agent, command.note);
 			case "agent-new":
 				return this.newAgent(command);
 			case "issue-assign":
@@ -1096,6 +1176,8 @@ export class TellService {
 			}
 			case "board":
 				return this.board();
+			case "status":
+				return this.subjectStatus(command.ref);
 			case "escalation-new":
 				return this.raise(command);
 			case "escalation-ask":
@@ -1115,7 +1197,7 @@ export class TellService {
 					command.at,
 				);
 				return {
-					message: `#${String(waiting.id)} 「${waiting.title}」 waits on: ${command.trigger.trim()}${command.at === undefined ? "" : ` (escalation.wait_due at ${new Date(command.at).toISOString()})`}. 'escalation resume', 'ask' or 'close' takes it off.`,
+					message: `#${String(waiting.id)} 「${waiting.title}」 waits on: ${command.trigger.trim()}${command.at === undefined ? "" : ` (waiting.changed, due, at ${new Date(command.at).toISOString()})`}. 'escalation resume', 'ask' or 'close' takes it off.`,
 					data: waiting,
 				};
 			}
@@ -1130,7 +1212,7 @@ export class TellService {
 				};
 			}
 			case "escalation-link":
-				return this.linkEscalation(command.id, command.agent);
+				return this.linkEscalation(command);
 			case "escalation-rank":
 				return this.rankEscalation(command);
 			case "orchestrator-start":
@@ -1145,11 +1227,11 @@ export class TellService {
 				this.ports.orchestrator.pause();
 				return {
 					message:
-						"The orchestrator's events are paused: each is held (one line per subject), GitHub polling is suspended, and 'orchestrator resume' catches up and delivers them as one message.",
+						"The orchestrator's events are paused: each is held (one line per subject), GitHub polling is suspended, and 'orchestrator resume' delivers them at once, as one message.",
 					data: { paused: true },
 				};
 			case "orchestrator-resume": {
-				const delivered = await this.ports.orchestrator.resume();
+				const delivered = this.ports.orchestrator.resume();
 				return {
 					message: `The orchestrator's events are delivered again${delivered === 0 ? "" : `; ${String(delivered)} held line(s) went out as one message`}.`,
 					data: { paused: false, delivered },
@@ -1241,7 +1323,7 @@ export class TellService {
 				const wait = one.entries.at(-1);
 				return `  #${String(one.id)}  ${one.title}  waiting on: ${wait?.markdown ?? ""}${wait?.dueAt === undefined ? "" : `  [${new Date(wait.dueAt).toISOString()}, ${dueWords(wait.dueAt, now)}]`}`;
 			}),
-			...unattendedLines(board),
+			...needsActionLines(board, now),
 		];
 		return {
 			message: lines.join("\n"),
@@ -1253,8 +1335,7 @@ export class TellService {
 				inProgress: board.inProgress,
 				waiting: board.waiting,
 				graceMs: board.graceMs,
-				// null: GitHub is not polled, so nobody knows.
-				unattendedIssues: board.github.unattended ?? null,
+				needsAction: board.needsAction,
 			},
 		};
 	}
@@ -1412,11 +1493,22 @@ export class TellService {
 		};
 	}
 
-	private linkEscalation(id: number, name: string): TellAnswer {
-		const agent = this.agent(name);
-		const linked = this.ports.orchestrator.link(id, agent.id);
+	private linkEscalation(
+		command: Extract<TellCommand, { verb: "escalation-link" }>,
+	): TellAnswer {
+		const agent =
+			command.agent === undefined ? undefined : this.agent(command.agent);
+		const links = command.links ?? [];
+		const linked = this.ports.orchestrator.link(command.id, {
+			...(agent === undefined ? {} : { agentId: agent.id }),
+			...(links.length === 0 ? {} : { links }),
+		});
+		const what = [
+			...(agent === undefined ? [] : [`${agent.name} (${agent.id})`]),
+			...links,
+		].join(", ");
 		return {
-			message: `#${String(linked.id)} is about ${agent.name} (${agent.id}) too.`,
+			message: `#${String(linked.id)} is about ${what} too.`,
 			data: linked,
 		};
 	}
@@ -1453,10 +1545,8 @@ export class TellService {
 
 	private orchestratorEvents(last: number): TellAnswer {
 		const entries = this.ports.orchestrator.events(last);
-		// Why the last GitHub look said nothing of some cards.
-		const notes = this.ports.orchestrator.board().github.notes ?? [];
 		return {
-			message: [
+			message:
 				entries.length === 0
 					? "No events yet."
 					: entries
@@ -1465,14 +1555,7 @@ export class TellService {
 									`${String(entry.seq).padStart(4)} ${new Date(entry.at).toISOString().slice(11, 19)} ${entry.fate.padEnd(9)} ${entry.line}${entry.into === undefined ? "" : ` (→ ${String(entry.into)})`}`,
 							)
 							.join("\n"),
-				...(notes.length === 0
-					? []
-					: [
-							"GitHub, the last look: not said, and why",
-							...notes.map((note) => `  ${note}`),
-						]),
-			].join("\n"),
-			data: { events: entries, githubNotes: notes },
+			data: { events: entries },
 		};
 	}
 
@@ -1511,7 +1594,6 @@ export class TellService {
 				`needs answer ${String(counts.needsAnswer)}, in progress ${String(counts.inProgress)}, waiting ${String(counts.waiting)}`,
 				`events: ${board.paused ? "paused" : "delivered"}${board.held > 0 ? ` (${String(board.held)} pending)` : ""}`,
 				githubPollingLine(board),
-				...githubBoardLines(board),
 			].join("\n"),
 			data: {
 				agentId: agent?.id ?? null,
@@ -1733,6 +1815,53 @@ export class TellService {
 		);
 	}
 
+	/**
+	 * `status <item|agent>`: one subject's whole state now, as one call — an
+	 * item's state, assignment, lanes and pull request, the agents linked to
+	 * it and how each stands, the escalations about it, the clause it fails
+	 * and `agent keep`'s note; for an agent, all of that of its item, and its
+	 * Workspace's facts as the Sidebar's tooltip has them.
+	 */
+	private subjectStatus(ref: string): TellAnswer {
+		const now = this.clock.now();
+		const isItem =
+			/^https?:\/\//iu.test(ref.trim()) ||
+			/^[\w.-]+\/[\w.-]+#\d+$/u.test(ref.trim());
+		if (isItem) {
+			const found = this.ports.orchestrator.status({ item: ref });
+			if (found === undefined) {
+				// Say why here, with what GitHub polling says now: "see another
+				// command" left the person guessing whether the item is off the
+				// Projects or the Projects were never read.
+				const github = this.ports.orchestrator.board().github;
+				const why =
+					github.assigned === undefined
+						? "the registered Projects have not been read (yet)"
+						: `it is not an open item of the registered Projects (${String(github.assigned)} assigned to me there)`;
+				throw new Error(
+					`DevHub has not read ${ref}: ${why}. Only the Issues and pull requests on [orchestrator.github] projects are read, while an orchestrator runs. ${githubPollingLine(this.ports.orchestrator.board())}`,
+				);
+			}
+			return {
+				message: subjectText(found, undefined, now),
+				data: subjectJson(found, undefined),
+			};
+		}
+		const agent = this.agent(ref);
+		const found = this.ports.orchestrator.status({ agentId: agent.id });
+		if (found === undefined)
+			throw new Error(
+				`${agent.name} (${agent.id}) is not read by the orchestrator's invariant (the orchestrator agent itself never is, and nothing is read before DevHub has started).`,
+			);
+		const workspace = this.ports
+			.workspaces()
+			.find((one) => one.agents.some((each) => each.id === agent.id));
+		return {
+			message: subjectText(found, workspace?.review, now),
+			data: subjectJson(found, workspace?.review ?? null),
+		};
+	}
+
 	private agent(name: string): TellAgent {
 		const all = this.ports
 			.workspaces()
@@ -1819,13 +1948,13 @@ export class TellService {
 				? []
 				: [`worktree of: ${workspace.worktreeOf}`]),
 			review.issue !== null
-				? `Issue #${String(review.issue.number)} (${review.issue.state}): ${review.issue.title}  ${review.issue.url}`
+				? `Issue #${String(review.issue.number)} (${review.issue.state}): ${review.issue.title}  ${review.issue.url}${review.issue.projects.length === 0 ? "" : `\nlane: ${review.issue.projects.map((one) => `${one.lane ?? "none"} (${one.project})`).join(", ")}`}`
 				: review.pendingIssue !== null
 					? `Issue #${String(review.pendingIssue)}: GitHub has not answered yet`
 					: "Issue: none",
 			review.pullRequest === null
 				? "pull request: none"
-				: `pull request #${String(review.pullRequest.number)} (${review.pullRequest.draft ? "draft" : review.pullRequest.state}): ${review.pullRequest.title}  ${review.pullRequest.url}`,
+				: `pull request #${String(review.pullRequest.number)} (${review.pullRequest.draft ? "draft" : review.pullRequest.state}): ${review.pullRequest.title}  ${review.pullRequest.url}\nreview decision: ${review.pullRequest.review}`,
 			...(review.conversations === null
 				? []
 				: [`review: ${conversationsText(review.conversations)}`]),
@@ -1991,6 +2120,7 @@ export class TellService {
 					: `ctx ${String(state.context.percent)}%`,
 				state.failure === null ? undefined : "failed",
 				`in ${row.workspace}`,
+				row.managed ? "managed" : undefined,
 				metaWords(row.meta),
 				row.activity === undefined ? undefined : `— ${row.activity}`,
 			]
@@ -2094,6 +2224,7 @@ export class TellService {
 	private async meta(
 		command: Extract<TellCommand, { verb: "agent-meta" }>,
 	): Promise<TellAnswer> {
+		if (command.op === "set") checkLinkMeta(command.key, command.value);
 		const agent = this.agent(command.agent);
 		if (command.op !== "list" && command.key !== undefined)
 			await this.ports.setAgentMeta(
@@ -2116,6 +2247,61 @@ export class TellService {
 		};
 	}
 
+	/** `agent manage` / `agent unmanage`. Never the orchestrator itself. */
+	private async manage(name: string, managed: boolean): Promise<TellAnswer> {
+		const agent = this.agent(name);
+		if (
+			managed &&
+			agent.id === this.ports.orchestrator.board().orchestratorAgentId
+		)
+			throw new Error(
+				"the orchestrator is never under its own management: it manages the others.",
+			);
+		await this.ports.setAgentManaged(agent.id, managed);
+		return {
+			message: managed
+				? `${agent.name} (${agent.id}) is under the orchestrator's management.`
+				: `${agent.name} (${agent.id}) is no longer under the orchestrator's management.`,
+			data: { agentId: agent.id, managed },
+		};
+	}
+
+	/**
+	 * `agent keep A --note TEXT`: an unsettled managed agent left as it is,
+	 * for the reason given, until its facts change; `--clear` ends it.
+	 */
+	private keep(name: string, note: string | undefined): TellAnswer {
+		const agent = this.agent(name);
+		if (note === undefined) {
+			const was = this.ports.orchestrator.unkeep(agent.id);
+			return {
+				message: was
+					? `${agent.name} (${agent.id}) is no longer kept: it is said again while it needs action.`
+					: `${agent.name} (${agent.id}) was not kept.`,
+				data: { agentId: agent.id, kept: null },
+			};
+		}
+		const kept = this.ports.orchestrator.keep(agent.id, note);
+		return {
+			message: `${agent.name} (${agent.id}) is kept as it is (${note}): not said again until its facts change.`,
+			data: {
+				agentId: agent.id,
+				kept: { note: kept.note, at: new Date(kept.at).toISOString() },
+			},
+		};
+	}
+
+	/** `--managed|--unmanaged`, which must be given; else a line in `missing`. */
+	private requiredManaged(
+		managed: boolean | undefined,
+		missing: string[],
+	): void {
+		if (managed === undefined)
+			missing.push(
+				"--managed or --unmanaged is required: --managed puts the agent under the orchestrator's management (it is held to the invariant and its state is reported), --unmanaged leaves it the person's",
+			);
+	}
+
 	/** Every `--meta` pair onto a new agent, in order. */
 	private async tag(
 		agentId: string,
@@ -2132,6 +2318,7 @@ export class TellService {
 		// first of a list, because an agent calling this must get the same
 		// thing whatever the person's settings say. Checked before anything is
 		// done, so a refusal changes nothing.
+		for (const pair of command.meta ?? []) checkLinkMeta(pair.key, pair.value);
 		const missing: string[] = [];
 		if (command.workspace === undefined)
 			missing.push(
@@ -2139,6 +2326,7 @@ export class TellService {
 			);
 		const profile = this.requiredProfile(command.profile, missing);
 		this.requiredMode(profile, command.presentation, missing);
+		this.requiredManaged(command.managed, missing);
 		refuseMissing(missing);
 		const workspace = this.workspace(command.workspace!);
 		const agentId = await this.ports.createAgent(
@@ -2148,12 +2336,19 @@ export class TellService {
 		);
 		if (command.name !== undefined)
 			await this.ports.renameAgent(agentId, command.name);
+		if (command.managed === true)
+			await this.ports.setAgentManaged(agentId, true);
 		await this.tag(agentId, command.meta);
 		if (command.prompt !== undefined)
 			this.ports.queueText(agentId, command.prompt);
 		return {
 			message: `Agent ${agentId} (${profile!.id}, ${command.presentation!.toUpperCase()}) is starting in ${workspace.root}${command.prompt === undefined ? "" : "; it is told the prompt once it is ready"}.`,
-			data: { agentId, workspaceId: workspace.id, profile: profile!.id },
+			data: {
+				agentId,
+				workspaceId: workspace.id,
+				profile: profile!.id,
+				managed: command.managed === true,
+			},
 		};
 	}
 
@@ -2162,6 +2357,7 @@ export class TellService {
 	): Promise<TellAnswer> {
 		// As `agent new`: every choice the window would make from settings or
 		// from the first row is an argument, all checked before anything runs.
+		for (const pair of command.meta ?? []) checkLinkMeta(pair.key, pair.value);
 		const missing: string[] = [];
 		if (command.repo === undefined)
 			missing.push(
@@ -2181,6 +2377,7 @@ export class TellService {
 				command.meta === undefined ? undefined : "--meta",
 				command.prompt === undefined ? undefined : "--prompt",
 				command.name === undefined ? undefined : "--name",
+				command.managed === undefined ? undefined : "--managed/--unmanaged",
 			].filter((flag) => flag !== undefined);
 			if (extra.length > 0)
 				missing.push(
@@ -2189,6 +2386,7 @@ export class TellService {
 		} else {
 			profile = this.requiredProfile(command.profile, missing);
 			this.requiredMode(profile, command.presentation, missing);
+			this.requiredManaged(command.managed, missing);
 			const actions = this.ports.issueActions();
 			const choices = [...actions.map((one) => one.id), NO_ACTION].join(", ");
 			if (command.action === undefined)
@@ -2219,6 +2417,8 @@ export class TellService {
 			...(command.name === undefined ? {} : { name: command.name.trim() }),
 			offline: command.offline === true,
 		});
+		if (assigned.agentId !== undefined && command.managed === true)
+			await this.ports.setAgentManaged(assigned.agentId, true);
 		if (assigned.agentId !== undefined)
 			await this.tag(assigned.agentId, command.meta);
 		if (command.prompt !== undefined && assigned.agentId !== undefined)
@@ -2753,6 +2953,7 @@ export class TellService {
 			profile: agent.profileId,
 			presentation: agent.presentation,
 			meta: agent.meta,
+			managed: agent.managed,
 			workspace: {
 				id: workspace.id,
 				name: workspace.scratch ? "Scratch" : workspace.name,
@@ -2810,6 +3011,7 @@ export class TellService {
 							misses: cache.misses,
 							autoCompactAt: iso(cache.autoCompactAt),
 						},
+			invariant: invariantOf(this.ports.orchestrator.standing(agent.id)),
 		};
 	}
 
@@ -3085,6 +3287,7 @@ export class TellService {
 					title: session.title,
 					agentName: session.agentName ?? null,
 					meta: session.meta ?? {},
+					managed: session.managed === true,
 					liveAgentId: session.liveAgentId ?? null,
 					updatedAt: iso(session.updatedAt),
 					cwd: session.cwd ?? null,
@@ -3125,6 +3328,9 @@ export class TellService {
 		const name = command.name ?? session.agentName;
 		if (name !== undefined) await this.ports.renameAgent(agentId, name);
 		const meta = session.meta ?? {};
+		// So does being under the orchestrator's management.
+		if (session.managed === true)
+			await this.ports.setAgentManaged(agentId, true);
 		await this.tag(
 			agentId,
 			Object.entries(meta).map(([key, value]) => ({ key, value })),
@@ -3147,6 +3353,7 @@ export class TellService {
 				root,
 				name: name ?? null,
 				meta,
+				managed: session.managed === true,
 			},
 		};
 	}
@@ -3312,6 +3519,7 @@ export class TellService {
 			command.session,
 			command.profile,
 		);
+		if (command.op === "set") checkLinkMeta(command.key, command.value);
 		if (command.op !== "list" && session.liveAgentId !== undefined)
 			throw new Error(
 				`session ${session.id} is agent ${session.liveAgentId}'s, running now: use 'agent meta ${session.liveAgentId}'.`,
@@ -3661,6 +3869,7 @@ function sessionLine(
 		session.liveAgentId === undefined
 			? undefined
 			: `running in agent ${session.liveAgentId}`,
+		session.managed === true ? "managed" : undefined,
 		metaWords(session.meta ?? {}),
 	]
 		.filter((part) => part !== undefined)
@@ -3814,6 +4023,26 @@ function statusLines(state: TellAgentStatus, now: number): string[] {
 	return [
 		`${state.name} (${state.agentId})  ${state.kind}/${state.presentation}, profile ${state.profile}, in ${state.workspace.name} (${state.workspace.root})`,
 		`status    ${state.status}${since}${state.turn === null ? "" : `, turn ${state.turn}`}${state.control === "running" ? "" : `, ${state.control}`}`,
+		...(state.managed
+			? ["managed   yes: under the orchestrator's management"]
+			: []),
+		...(state.invariant === null
+			? []
+			: [
+					...(state.invariant.needsAction === null
+						? []
+						: [`needs     action: ${state.invariant.needsAction}`]),
+					...(state.invariant.waiting === null
+						? []
+						: [
+								`waiting   in esc=${String(state.invariant.waiting.escalationId)}: ${state.invariant.waiting.trigger}`,
+							]),
+					...(state.invariant.kept === null
+						? []
+						: [
+								`kept      ${state.invariant.kept.note} (since ${state.invariant.kept.at})`,
+							]),
+				]),
 		...(Object.keys(state.meta).length === 0
 			? []
 			: [`meta      ${metaWords(state.meta) ?? ""}`]),
@@ -4403,63 +4632,240 @@ export function answeredBy(
 
 /** `orchestrator status`'s GitHub line: polling, suspended by the pause, or idle and why. */
 function githubPollingLine(board: OrchestratorBoardWire): string {
-	const { state, lastAt, nextAt, rateLimit, boards, problem } = board.github;
+	const { state, rateLimit, boards, assigned, problem, problemAt, reading } =
+		board.github;
+	const { last, next } = pollTimes(board.github);
 	const why =
 		state === "suspended"
 			? " (events paused: GitHub is not polled)"
 			: state === "idle"
 				? board.orchestratorAgentId === undefined
 					? " (no orchestrator)"
-					: " (no [orchestrator.github] projects)"
+					: " (no [orchestrator.github] projects: the population is empty)"
 				: "";
 	return [
 		`GitHub polling: ${state}${why}`,
+		...(assigned !== undefined
+			? [`${String(assigned)} open items assigned to me on the Projects`]
+			: state === "idle"
+				? []
+				: [
+						`the population is not known yet${reading === undefined ? "" : `: ${reading}`}`,
+					]),
 		...(boards === undefined || boards.length === 0
 			? []
-			: [`boards ${boards.map((one) => one.ref).join(" ")}`]),
-		...(lastAt === undefined ? [] : [`last ${new Date(lastAt).toISOString()}`]),
-		...(nextAt === undefined ? [] : [`next ${new Date(nextAt).toISOString()}`]),
+			: [`Projects ${boards.map((one) => one.ref).join(" ")}`]),
+		...(last === undefined
+			? []
+			: [
+					`last poll ${new Date(last.at).toISOString()} (${last.outcome === "failed" && problem !== undefined ? `failed: ${problem}` : last.outcome})`,
+				]),
+		...(next === undefined
+			? []
+			: [
+					`next poll ${typeof next === "number" ? new Date(next).toISOString() : next}`,
+				]),
 		...(rateLimit === undefined
 			? []
 			: [
 					`rate limit ${String(rateLimit.remaining)}/${String(rateLimit.limit)} left`,
 				]),
-		...(problem === undefined ? [] : [problem]),
+		...(problem === undefined
+			? []
+			: [
+					`last error${problemAt === undefined ? "" : ` (since ${new Date(problemAt).toISOString()})`}: ${problem}`,
+				]),
 	].join(", ");
 }
 
-/**
- * Each board's last full pass, counted: `acme/7 (Team): 42 items, 5 assigned
- * to me, 2 unattended`; `not read yet` before the first.
- */
-function githubBoardLines(board: OrchestratorBoardWire): string[] {
-	if (board.github.state === "idle") return [];
-	return (board.github.boards ?? []).map(
-		(one) =>
-			`  ${one.ref}${one.title === undefined ? "" : ` (${one.title})`}: ${
-				one.items === undefined
-					? "not read yet"
-					: `${String(one.items)} items, ${String(one.assigned ?? 0)} assigned to me, ${String(one.unattended ?? 0)} unattended`
-			}`,
-	);
+/** An item as `status --json` carries it: every field there, null when unknown. */
+function itemJson(item: StatusItem): Record<string, unknown> {
+	return {
+		kind: item.kind,
+		ref: item.ref,
+		url: item.url ?? null,
+		title: item.title ?? null,
+		state: item.state,
+		assigned: item.assigned,
+		inPopulation: item.inPopulation,
+		projects: item.projects,
+		pullRequest:
+			item.pull === undefined
+				? null
+				: {
+						number: item.pull.number,
+						url: item.pull.url ?? null,
+						state: item.pull.state,
+						review: item.pull.review,
+						unresolved: item.pull.unresolved,
+						checks: item.pull.checks,
+					},
+	};
 }
 
-/** `board`'s GitHub part: the Issues of mine no agent is on (`github.unattended`). */
-function unattendedLines(board: OrchestratorBoardWire): string[] {
-	const list = board.github.unattended;
-	if (list === undefined) return [];
+/** `status --json`: one stable shape for an item and for an agent. */
+function subjectJson(
+	found: SubjectStatus,
+	workspace: TellReview | null | undefined,
+): Record<string, unknown> {
+	const needsAction =
+		found.needsAction === undefined
+			? null
+			: {
+					clause: found.needsAction.clause,
+					line: found.needsAction.line,
+					since: iso(found.needsAction.since),
+				};
+	const agentJson = (
+		agent: (typeof found & { subject: "agent" })["agent"],
+	) => ({
+		id: agent.id,
+		name: agent.name,
+		ws: agent.ws,
+		workspaceId: agent.workspaceId,
+		status: agent.status,
+		managed: agent.managed,
+		linked: agent.linked ?? null,
+		needsAction: agent.needsAction ?? null,
+		kept:
+			agent.kept === undefined
+				? null
+				: { note: agent.kept.note, at: iso(agent.kept.at) },
+	});
+	const escalations = found.escalations.map((one) => ({
+		id: one.id,
+		title: one.title,
+		state: one.state,
+		trigger: one.trigger ?? null,
+		dueAt: iso(one.dueAt),
+	}));
+	if (found.subject === "item")
+		return {
+			subject: "item",
+			item: itemJson(found.item),
+			needsAction,
+			agents: found.agents.map(agentJson),
+			escalations,
+		};
+	return {
+		subject: "agent",
+		agent: agentJson(found.agent),
+		item: found.item === undefined ? null : itemJson(found.item),
+		workspace: workspace ?? null,
+		needsAction,
+		waiting: found.waiting ?? null,
+		escalations,
+	};
+}
+
+function itemLines(item: StatusItem): string[] {
+	const pull = item.pull;
 	return [
-		`unattended Issues (${String(list.length)}, assigned to me, open, no agent):`,
-		...list.map(
-			(one) =>
-				`  #${String(one.number)}  ${one.title ?? ""}  ${one.repo}  lane=${one.lane ?? "(none)"}${one.url === undefined ? "" : `  ${one.url}`}`,
-		),
-		...(list.length === 0
+		`${item.ref}${item.title === undefined ? "" : `「${item.title}」`}  ${item.state}, ${item.assigned ? "assigned to me" : "not assigned to me"}, ${item.inPopulation ? "in the population" : "outside the population"}${item.url === undefined ? "" : `  ${item.url}`}`,
+		`  lanes      ${item.projects.length === 0 ? "-" : item.projects.map((one) => `${one.project} ${one.lane ?? "(none)"}`).join(", ")}`,
+		`  pull req.  ${pull === undefined ? "none" : `#${String(pull.number)} ${pull.state}, review ${pull.review}, unresolved ${String(pull.unresolved)}, checks ${pull.checks}`}`,
+	];
+}
+
+/** `status`, as text: the same facts as `--json`. */
+function subjectText(
+	found: SubjectStatus,
+	workspace: TellReview | undefined,
+	now: number,
+): string {
+	const needs =
+		found.needsAction === undefined
+			? "needs action: no"
+			: `needs action: ${found.needsAction.clause} (for ${span(now - found.needsAction.since)})`;
+	const agentLine = (agent: (typeof found & { subject: "agent" })["agent"]) =>
+		`${agent.name} (${agent.id}) ws=${agent.ws} ${agent.status}${agent.managed ? ", managed" : ""}${agent.needsAction === undefined ? "" : `, needs action: ${agent.needsAction}`}${agent.kept === undefined ? "" : `, kept: ${agent.kept.note}`}`;
+	const escalations =
+		found.escalations.length === 0
+			? ["escalations: none"]
+			: [
+					"escalations:",
+					...found.escalations.map(
+						(one) =>
+							`  #${String(one.id)} ${one.title}  ${one.state}${one.trigger === undefined ? "" : `  waiting on: ${one.trigger}`}${one.dueAt === undefined ? "" : ` [${new Date(one.dueAt).toISOString()}]`}`,
+					),
+				];
+	if (found.subject === "item")
+		return [
+			...itemLines(found.item),
+			needs,
+			found.agents.length === 0 ? "agents: none linked" : "agents:",
+			...found.agents.map((agent) => `  ${agentLine(agent)}`),
+			...escalations,
+		].join("\n");
+	const review = workspace;
+	return [
+		agentLine(found.agent),
+		`linked to ${found.agent.linked ?? "no item"}`,
+		...(found.item === undefined ? [] : itemLines(found.item)),
+		...(review === undefined
 			? []
 			: [
-					"Give each an agent ('issue assign … --meta issue=N'), or raise an escalation.",
+					`workspace  issue ${review.issue === null ? "none" : `#${String(review.issue.number)} ${review.issue.state}`}, pull request ${review.pullRequest === null ? "none" : `#${String(review.pullRequest.number)} ${review.pullRequest.draft ? "draft" : review.pullRequest.state}, review ${review.pullRequest.review}`}, unresolved ${review.conversations === null ? "-" : String(review.conversations.unresolved)}, checks ${review.checks === null ? "none" : review.checks.state}`,
 				]),
+		needs,
+		...(found.waiting === undefined
+			? []
+			: [
+					`waiting in esc=${String(found.waiting.escalationId)}: ${found.waiting.trigger}`,
+				]),
+		...escalations,
+	].join("\n");
+}
+
+/** `board`'s invariant part: every subject that needs action now, and why. */
+function needsActionLines(board: OrchestratorBoardWire, now: number): string[] {
+	const list = board.needsAction;
+	return [
+		`needs action (${String(list.length)}):`,
+		...list.map(
+			(one) =>
+				`  ${one.line}  [${span(now - one.since)}${one.kept === undefined ? "" : `, kept: ${one.kept.note}`}]`,
+		),
 	];
+}
+
+/**
+ * The item linkage (`issue=`), set by hand as `issue assign` writes it: the
+ * URL of an Issue or a pull request, which is what the invariant compares.
+ */
+function checkLinkMeta(
+	key: string | undefined,
+	value: string | undefined,
+): void {
+	if (key !== ISSUE_LINK_KEY) return;
+	if (
+		!/^https:\/\/github\.com\/[\w.-]+\/[\w.-]+\/(?:issues|pull)\/\d+\/?$/u.test(
+			value?.trim() ?? "",
+		)
+	)
+		throw new Error(
+			`${ISSUE_LINK_KEY}= links the agent to an item: it takes the URL of an Issue or a pull request (https://github.com/OWNER/REPO/issues/N or …/pull/N), as 'issue assign' writes it; got ${JSON.stringify(value ?? "")}.`,
+		);
+}
+
+/** `agent status`'s `invariant`, from the service's standing. */
+function invariantOf(
+	standing: TellStanding | undefined,
+): TellAgentStatus["invariant"] {
+	if (standing === undefined) return null;
+	return {
+		settled: standing.settled,
+		needsAction:
+			standing.breach === undefined ? null : breachWords(standing.breach),
+		waiting: standing.waiting ?? null,
+		kept:
+			standing.kept === undefined
+				? null
+				: {
+						note: standing.kept.note,
+						at: new Date(standing.kept.at).toISOString(),
+					},
+	};
 }
 
 /** The ranking a command gives, as the port takes it. */

@@ -14,9 +14,9 @@
  * happens to be current.
  */
 
-import { parseProjectRef } from "../../model/orchestratorSettings.js";
 import { APP_ROOT } from "./appRoot.js";
 import { processGroupAnchor } from "./processGroupAnchor.js";
+import { hungUpAt } from "./quitTrace.js";
 import { randomUUID } from "node:crypto";
 import { realpathSync } from "node:fs";
 import { writeFile } from "node:fs/promises";
@@ -60,6 +60,8 @@ const REH_COMMIT = rehCommit({
 /** And the directory it is installed under over there, `<commit>-<identity>`. */
 const REH_INSTALL_KEY = rehInstallKey(REH_COMMIT, devhubProduct.serverIdentity);
 import { activityCounters, COUNTER } from "../diagnostics/counters.js";
+import { noteMainActivity } from "../diagnostics/eventLoopLag.js";
+import { SaveCoalescer } from "./saveCoalescer.js";
 import { PaneActivityTracker } from "../terminal/paneActivity.js";
 import {
 	FailureOnce,
@@ -149,7 +151,6 @@ import type {
 } from "../cli/protocol.js";
 import { workspaceRootFor } from "../cli/resolve.js";
 import { isDevhubLink } from "../../model/devhubLink.js";
-import { escalationState } from "../../model/escalations.js";
 import { fileSelection } from "../agent/conversation/pathLinks.js";
 import {
 	routeAgentOpen,
@@ -312,6 +313,8 @@ import {
 	SocketTrafficSampler,
 	WorkbenchFreezer,
 	WorkbenchSensors,
+	foreignPids,
+	sharedRendererFolders,
 	systemProcessDeps,
 	windowUtilitiesOf,
 	type WorkbenchPids,
@@ -376,13 +379,13 @@ import {
 	watchRoot,
 } from "../orchestrator/orchestratorFiles.js";
 import { workspaceToken } from "../orchestrator/events.js";
+import { GitHubItemSource } from "../orchestrator/githubItems.js";
+import { KeptFile } from "../orchestrator/keptFile.js";
 import {
-	AgentEventSource,
-	WorkspaceEventSource,
-} from "../orchestrator/liveEvents.js";
-import { GitHubEventSource } from "../orchestrator/githubEvents.js";
-import type { LinkWorkspace } from "../orchestrator/unattended.js";
-import { GitHubSnapshotFile } from "../orchestrator/githubSnapshot.js";
+	ISSUE_LINK_KEY,
+	type InvariantAgent,
+	type PullFacts,
+} from "../orchestrator/invariant.js";
 import { registerConversationIpc } from "./conversationIpc.js";
 import {
 	MICROPHONE_SETTINGS_URL,
@@ -708,6 +711,13 @@ function rehBundleDirectory(): string {
  * two answer `isDestroyed`. The third keeps the `WebContents` object, so a
  * check that asked only that question said yes about a dead process.
  */
+/** Every WebContents in DevHub that is not destroyed: pages, workbenches, the rest. */
+function liveContents(): Electron.WebContents[] {
+	return electron.webContents
+		.getAllWebContents()
+		.filter((contents) => !contents.isDestroyed());
+}
+
 function isLiveWorkbench(view: WorkbenchView): boolean {
 	return !view.isDestroyed() && !view.webContents.isCrashed();
 }
@@ -1332,8 +1342,8 @@ export class AppController {
 					(workspace) => workspace.agents,
 				),
 			sessionOf: (agentId) => this.sessionAtClose(parseAgentId(agentId)),
-			restore: (agentId, meta) => {
-				this.restoreSessionMeta(parseAgentId(agentId), meta);
+			restore: (agentId, meta, managed) => {
+				this.restoreSessionMeta(parseAgentId(agentId), meta, managed);
 			},
 		});
 		if (sessionMeta.refused !== undefined) {
@@ -1988,8 +1998,8 @@ export class AppController {
 			snapshot: () => this.chordSnapshot(),
 			selectContext: (context, presentation, focus) => {
 				// Going somewhere shows it: a frozen workbench is thawed, one not
-				// started yet starts, a discarded one shows its placeholder until
-				// somebody asks (`workbenchPlan.ts`).
+				// started or discarded shows its placeholder until somebody asks
+				// (`workbenchPlan.ts`).
 				this.arrive(
 					intentFromWire({
 						type: "select_context",
@@ -2126,6 +2136,9 @@ export class AppController {
 			closeWorkspace: (workspaceId) => {
 				this.placeKeyboardOnSurface();
 				this.closeWorkspaceOrWorktree(workspaceId);
+			},
+			stopEditor: (workspaceId) => {
+				this.stopWorkbench(workspaceId);
 			},
 			reopenClosed: () => {
 				this.placeKeyboardOnSurface();
@@ -3273,13 +3286,23 @@ export class AppController {
 		);
 	}
 
-	/** Set `meta`'s pairs on an Agent, after this save (each is an intent). */
+	/**
+	 * Set `meta`'s pairs and the managed flag on an Agent, after this save
+	 * (each is an intent).
+	 */
 	private restoreSessionMeta(
 		agentId: AgentId,
 		meta: Readonly<Record<string, string>>,
+		managed: boolean,
 	): void {
 		queueMicrotask(() => {
 			void (async () => {
+				if (managed)
+					await this.dispatchAwaiting({
+						type: "set_agent_managed",
+						agentId,
+						managed: true,
+					});
 				for (const [key, value] of Object.entries(meta)) {
 					await this.dispatchAwaiting({
 						type: "set_agent_meta",
@@ -3402,8 +3425,9 @@ export class AppController {
 		const kind = agent?.profile.kind;
 		if (agent === undefined) return;
 		if (kind !== "claude" && kind !== "codex") return;
-		const meta = this.sessionMeta.resumedIn(agent, session);
-		if (meta !== undefined) this.restoreSessionMeta(agentId, meta);
+		const kept = this.sessionMeta.resumedIn(agent, session);
+		if (kept !== undefined)
+			this.restoreSessionMeta(agentId, kept.meta, kept.managed);
 		if (agent.named) return;
 		const name = this.givenSessionName(kind, session);
 		if (name === undefined) return;
@@ -4168,6 +4192,7 @@ export class AppController {
 			return;
 		}
 		this.terminalActivityFailures.succeeded(machine);
+		noteMainActivity(`terminal activity round on ${machine}`);
 		let tracker = this.paneTrackers.get(machine);
 		if (tracker === undefined) {
 			tracker = new PaneActivityTracker();
@@ -4288,7 +4313,7 @@ export class AppController {
 		this.stopWatchingWake?.();
 		this.scratch.stop();
 		this.repositoryStatus.stop();
-		this.githubEvents.stop();
+		this.githubItems.stop();
 		this.usageReaders?.stop();
 		// Quitting detaches clients and leaves every session — an Agent's as
 		// much as a terminal's. That is the point of putting them on the same
@@ -4343,8 +4368,9 @@ export class AppController {
 									workbench: {
 										state,
 										// What the lifecycle would refuse anyway, not offered:
-										// a far one, or the one on screen.
+										// a far one, the one on screen, or any with freezing off.
 										sleepable:
+											this.config.general.workbench_freeze &&
 											phase.kind === "running" &&
 											workspace.location.kind === "local" &&
 											workspace.editor.kind === "host" &&
@@ -5034,8 +5060,8 @@ export class AppController {
 			this.publishCondition(REPOSITORY_STATUS_CONDITION, status.diagnostic);
 			// Review comments arriving and CI failing are news from here.
 			this.runAutomaticActions();
-			// A branch now names an Issue (or no longer does): github.unattended.
-			this.githubEvents.reconsider();
+			// A pull request moved: the invariant's facts may have.
+			this.orchestrator?.observe();
 			const after = this.orderedWorkspaceIds();
 			if (before.join("\0") !== after.join("\0")) {
 				this.send(CHANNELS.snapshotChanged, this.snapshot());
@@ -5404,6 +5430,7 @@ export class AppController {
 					}
 				}
 				if (latest) {
+					noteMainActivity("snapshot publish");
 					this.send(CHANNELS.snapshotChanged, latest);
 					this.projectionChanged();
 					this.tellMemory.observe(
@@ -5487,6 +5514,7 @@ export class AppController {
 				await this.inspect(effect.token, effect.workspaceId);
 				return;
 			case "launch_agent":
+				noteMainActivity("agent launch");
 				await this.launchAgent(
 					effect.token,
 					effect.workspaceId,
@@ -5540,29 +5568,41 @@ export class AppController {
 		return `${this.stateStore.path}: ${failureText(error)}`;
 	}
 
-	private async persist(token: OperationToken): Promise<void> {
-		try {
-			// The Agents DevHub started with were seen before anybody could
-			// start one on a named session: they are not given a name back.
-			this.sweptAgents ??= new Map(
+	/**
+	 * The model's saves, one running and one waiting at most: a burst of
+	 * revisions (a busy Agent round) is one save after the one in progress,
+	 * not one save each. See `saveCoalescer.ts`.
+	 */
+	private readonly persistSaves = new SaveCoalescer(() => this.persistNow());
+
+	private async persistNow(): Promise<void> {
+		noteMainActivity("state save");
+		// The Agents DevHub started with were seen before anybody could
+		// start one on a named session: they are not given a name back.
+		this.sweptAgents ??= new Map(
+			this.state.workspaces.flatMap((workspace) =>
+				workspace.agents.map(
+					(agent) => [parseAgentId(agent.agent_id), undefined] as const,
+				),
+			),
+		);
+		if (!this.sessionMetaSeeded) {
+			this.sessionMetaSeeded = true;
+			this.sessionMeta.seed(
 				this.state.workspaces.flatMap((workspace) =>
-					workspace.agents.map(
-						(agent) => [parseAgentId(agent.agent_id), undefined] as const,
-					),
+					workspace.agents.map((agent) => agent.agent_id),
 				),
 			);
-			if (!this.sessionMetaSeeded) {
-				this.sessionMetaSeeded = true;
-				this.sessionMeta.seed(
-					this.state.workspaces.flatMap((workspace) =>
-						workspace.agents.map((agent) => agent.agent_id),
-					),
-				);
-			}
-			this.state = applySnapshot(this.state, this.coordinator.snapshot());
-			this.sweepSessionNames();
-			this.sessionMeta.sweep();
-			await this.saveState();
+		}
+		this.state = applySnapshot(this.state, this.coordinator.snapshot());
+		this.sweepSessionNames();
+		this.sessionMeta.sweep();
+		await this.saveState();
+	}
+
+	private async persist(token: OperationToken): Promise<void> {
+		try {
+			await this.persistSaves.request();
 		} catch (error) {
 			// A save that did not happen is reported as degraded, so the model can
 			// roll back a close that depended on it rather than believing it landed
@@ -6315,6 +6355,7 @@ export class AppController {
 		// round. Whether it is enough of an answer to take a notice down is
 		// `machineConditions`' decision and nobody else's.
 		this.machineConditions.succeeded(asked);
+		noteMainActivity(`agent round on ${asked}`);
 		if (agentId === undefined) {
 			this.accept({ type: "agents_reconciled", token, reconciliation });
 			return;
@@ -7225,6 +7266,29 @@ export class AppController {
 	/** The folder the next plan is asked to freeze (the Task Manager's Sleep). */
 	private workbenchFreeze: string | undefined;
 
+	/** The folder the next plan is asked to stop (`Cmd+Q Shift+E`). */
+	private workbenchStop: string | undefined;
+
+	/**
+	 * `Cmd+Q Shift+E`: the next plan is asked to stop this Workspace's
+	 * workbench — discarded as a long frozen one is, shown or not
+	 * (`workbenchPlan.ts`, `stopRefusal`), its slot back to the placeholder
+	 * Enter starts it from. A stop that does not happen is said.
+	 */
+	private stopWorkbench(workspaceId: string): void {
+		const folder = this.coordinator.model.workspace(
+			workspaceId as WorkspaceId,
+		)?.key;
+		if (folder === undefined) return;
+		this.workbenchStop = folder;
+		this.reconcileWorkbenches();
+	}
+
+	/** A person's stop that did not happen, and why: said, as a notice. */
+	private reportNotStopped(reason: string): void {
+		this.publishError(withDetail(errorWireAt("editor_not_stopped"), reason));
+	}
+
 	/**
 	 * DevHub's requests waiting on a workbench, by folder: `start` ones need it
 	 * running (`LifecycleInput.requests`), `thaw` ones need it not frozen
@@ -7241,8 +7305,8 @@ export class AppController {
 	 *
 	 * The request is a fact of the plan that follows at once: a frozen
 	 * workbench is thawed there and then (synchronously, before `work`), and
-	 * with `start` a discarded or not yet started one is started — ahead of
-	 * any background start — and waited for. Nothing can freeze it while the
+	 * with `start` a discarded or not yet started one is started and waited
+	 * for. Nothing can freeze it while the
 	 * request stands; when it is done, the plan decides again from what is true
 	 * then. `thaw` is for what only makes sense of a workbench that runs —
 	 * asking a close's questions — and starts nothing.
@@ -7337,28 +7401,39 @@ export class AppController {
 		this.workbenchAsk = undefined;
 		const freeze = this.workbenchFreeze;
 		this.workbenchFreeze = undefined;
+		const stop = this.workbenchStop;
+		this.workbenchStop = undefined;
 		const minutes = this.config.general.workbench_discard_minutes;
-		// Two workbench views in one renderer process (Chromium's grouping):
-		// stopping it for one would stop the other.
-		const renderers = new Map<number, string[]>();
+		// A workbench whose renderer process also hosts any other contents —
+		// another workbench, or one of DevHub's own pages (Chromium decides the
+		// grouping): stopping it for the workbench would stop the rest with it.
+		const folderOfContents = new Map<number, string>();
 		for (const [folder, viewId] of shell.editorBindings()) {
 			const view = shell.getViewById(viewId);
 			if (!view || !isLiveWorkbench(view)) continue;
-			const pid = view.webContents.getOSProcessId();
-			renderers.set(pid, [...(renderers.get(pid) ?? []), folder]);
+			folderOfContents.set(view.webContents.id, folder);
 		}
+		const sharedRenderers = sharedRendererFolders(
+			liveContents().map((contents) => {
+				const folder = folderOfContents.get(contents.id);
+				return {
+					pid: contents.getOSProcessId(),
+					...(folder === undefined ? {} : { folder }),
+				};
+			}),
+		);
 		return this.workbenches.plan({
 			now,
 			// Every Workspace whose folder is there (asking for one that is gone
 			// is what put VS Code's "path does not exist" box on screen), in
-			// the model's order — the background starts' order after recency.
+			// the model's order.
 			wanted: model.workspaces
 				.filter((workspace) => workspace.state.kind !== "unavailable")
 				.map((workspace) => ({
 					folder: workspace.key,
 					surfaceKey: `workspace-editor:${workspace.id}`,
-					// Not SSH or a dev container: out of freezing, discarding and
-					// background starts for now (`docs/window-and-pages.md`).
+					// Not SSH or a dev container: out of freezing and discarding
+					// for now (`docs/window-and-pages.md`).
 					freezable:
 						workspace.location.kind === "local" &&
 						workspace.editor.kind === "host",
@@ -7380,13 +7455,14 @@ export class AppController {
 				}),
 			],
 			discardAfterMs: minutes > 0 ? minutes * 60_000 : 0,
+			freezing: this.config.general.workbench_freeze,
 			requests: [...this.workbenchHolds.start.keys()],
 			holds: [...this.workbenchHolds.thaw.keys()],
-			sharedRenderers: [...renderers.values()]
-				.filter((folders) => folders.length > 1)
-				.flat(),
+			sharedRenderers,
+			stopped: this.freezer.frozenFolders(),
 			...(ask === undefined ? {} : { ask }),
 			...(freeze === undefined ? {} : { freeze }),
+			...(stop === undefined ? {} : { stop }),
 		});
 	}
 
@@ -7438,8 +7514,11 @@ export class AppController {
 			case "report-gave-up":
 				this.reportEditorGaveUp(effect.folder, effect.reason, effect.attempt);
 				break;
+			case "report-not-stopped":
+				this.reportNotStopped(effect.reason);
+				break;
 			case "open":
-				this.openWorkbench(effect.folder, effect.background);
+				this.openWorkbench(effect.folder);
 				break;
 			case "probe":
 				void this.probeWorkbench(effect.folder);
@@ -7448,7 +7527,7 @@ export class AppController {
 				this.freezeWorkbench(effect.folder);
 				break;
 			case "discard":
-				void this.discardWorkbench(effect.folder);
+				void this.discardWorkbench(effect.folder, effect.stop);
 				break;
 		}
 	}
@@ -7479,7 +7558,7 @@ export class AppController {
 	 * (`workbenchReady`); the phase is what says the open is in flight, so a
 	 * second plan never starts a second one.
 	 */
-	private openWorkbench(folder: string, background: boolean): void {
+	private openWorkbench(folder: string): void {
 		const attempt = withDeadline(
 			this.openEditorView(folder),
 			EDITOR_OPEN_TIMEOUT_MS,
@@ -7493,11 +7572,6 @@ export class AppController {
 				this.workbenchOpens.delete(folder);
 			}
 			if (failure === undefined) {
-				if (background) {
-					console.log(
-						`[devhub] workbench '${folder}' opened in the background`,
-					);
-				}
 				this.reconcileWorkbenches();
 				// A view no longer puts itself on screen when it is created, so
 				// its arrival is a moment to ask the arrangement again.
@@ -7538,6 +7612,16 @@ export class AppController {
 			// `extension-host [<window id>]`, `file-watcher [<window id>]`,
 			// and a workbench's window id is its view's id.
 			windowUtilities: windowUtilitiesOf(UtilityProcess.getAll(), view.id),
+			// Whatever else main knows to be running something that is not
+			// this workbench: never stopped (`foreignPids`).
+			foreign: foreignPids({
+				main: process.pid,
+				parent: process.ppid,
+				electron: electron.app.getAppMetrics(),
+				otherContents: liveContents()
+					.filter((contents) => contents.id !== view.webContents.id)
+					.map((contents) => contents.getOSProcessId()),
+			}),
 		};
 	}
 
@@ -7589,6 +7673,14 @@ export class AppController {
 			if (!processGroupAnchor().anchored()) {
 				throw new Error("DevHub's process group is not anchored");
 			}
+			// Hung up already: the group was orphaned with something stopped in
+			// it in spite of the anchor, and the kernel's SIGHUP ended every
+			// renderer of the window. Another freeze would only do it again.
+			if (hungUpAt() !== undefined) {
+				throw new Error(
+					"DevHub's process group was hung up in this run (SIGHUP) — freezing is off until DevHub restarts",
+				);
+			}
 			view.setFrozen(true);
 			void this.freezer
 				.freeze(folder, this.workbenchPids(view))
@@ -7615,23 +7707,26 @@ export class AppController {
 	}
 
 	/**
-	 * The `discard` effect: close one frozen workbench, keeping the frame it
-	 * shows for the page to stand in for it.
+	 * The `discard` effect: close one frozen workbench — or, for a person's
+	 * stop (`stop`, `Cmd+Q Shift+E`), one running or frozen, shown or not —
+	 * keeping the frame it shows for the page to stand in for it.
 	 *
 	 * It is thawed first, since a window that is to unload has to run. Each
 	 * way it may not go is one log line and an answer to the lifecycle, which
-	 * keeps it running (and so, hidden, frozen again soon): DevHub is
-	 * quitting, the editor is not running, somebody showed or asked for it
-	 * meanwhile (`mayDiscard`, asked at the last moment), it says it would
-	 * lose unsaved editors (hot exit off; no answer is a reason too), or the
-	 * unload was vetoed. Otherwise it is unloaded as VS Code unloads every
-	 * window on Cmd+Q (`UnloadReason.QUIT`: unsaved editors backed up, storage
-	 * written, extensions deactivated), and its view destroyed by the plan.
+	 * keeps it running (and so, hidden, frozen again soon) — and, for a stop,
+	 * a notice saying why: DevHub is quitting, the editor is not running,
+	 * somebody showed (not for a stop) or asked for it meanwhile
+	 * (`mayDiscard`, asked at the last moment), it says it would lose unsaved
+	 * editors (hot exit off; no answer is a reason too), or the unload was
+	 * vetoed. Otherwise it is unloaded as VS Code unloads every window on
+	 * Cmd+Q (`UnloadReason.QUIT`: unsaved editors backed up, storage written,
+	 * extensions deactivated), and its view destroyed by the plan.
 	 */
-	private async discardWorkbench(folder: string): Promise<void> {
+	private async discardWorkbench(folder: string, stop: boolean): Promise<void> {
 		this.thawWorkbench(folder);
 		const skip = (reason: string) => {
 			this.workbenches.discardSkipped(folder, reason, Date.now());
+			if (stop) this.reportNotStopped(reason);
 			this.reconcileWorkbenches();
 		};
 		const workspace = this.workspaceForEditorKey(folder);
@@ -7804,8 +7899,8 @@ export class AppController {
 	 */
 	noteLocation(location: WorkspaceLocation): void {
 		// A workbench DevHub is building itself — the lifecycle starting one
-		// for every Workspace, today's Scratch at midnight among them, or a
-		// discarded one again — is not a request to open anything: the Workspace is already in
+		// that was asked for, or a discarded one again — is not a request to
+		// open anything: the Workspace is already in
 		// the model, and "opening" it again would select it, moving the person
 		// off whatever they were in. Only a place VS Code asked for on its own
 		// is news.
@@ -7821,8 +7916,8 @@ export class AppController {
 	}
 
 	/**
-	 * `noteLocation`'s open, and then — once it has settled, so the selection
-	 * it makes is in place — the editor view and the ask that go with it.
+	 * `noteLocation`'s open. Like every other open it starts no workbench: the
+	 * Workspace is selected with its placeholder, and Enter starts it.
 	 */
 	private async openedByVsCode(location: WorkspaceLocation): Promise<void> {
 		await this.dispatchAwaiting({
@@ -7831,8 +7926,6 @@ export class AppController {
 				relocatedOnSameMachine(location, location.path),
 			),
 		});
-		// VS Code asked for it to be open: a discarded one starts again.
-		this.askForWorkbench(locationKey(location), "opened");
 	}
 
 	/**
@@ -7887,7 +7980,6 @@ export class AppController {
 			if (!openBefore.has(workspaceId)) this.placeBelow(workspaceId, anchor);
 		}
 		if (withAgent === undefined) {
-			if (opening === "explicit") this.openedOnPurpose(location);
 			await this.syncEditorView();
 			return outcomeWire(
 				opened,
@@ -7962,20 +8054,6 @@ export class AppController {
 		if (open === undefined)
 			throw new Error(`opening ${location.path} made no workspace`);
 		return open.id;
-	}
-
-	/**
-	 * A Workspace somebody opened on purpose: its editor starts or wakes now
-	 * if it is what the Workspace shows (the lifecycle ignores the ask when
-	 * the editor area shows the terminal). It is already a place in the
-	 * history: the open said `reason: "explicit"`.
-	 */
-	private openedOnPurpose(location: RequestedWorkspaceLocation): void {
-		const workspace = this.coordinator.model.workspace(
-			this.openedWorkspaceId(location),
-		);
-		if (workspace === undefined) return;
-		this.askForWorkbench(workspace.key, "opened");
 	}
 
 	/**
@@ -9485,26 +9563,19 @@ export class AppController {
 		const { store, refused } = EscalationStore.load(
 			join(userDataPath, "devhub", "escalations.json"),
 		);
-		this.githubSnapshots = new GitHubSnapshotFile(
-			join(userDataPath, "devhub", "orchestrator-github.json"),
-			{
-				setTimer: (ms, run) => {
-					const timer = setTimeout(run, ms);
-					return { cancel: () => clearTimeout(timer) };
-				},
-				log: (line) => console.log(line),
-			},
-		);
 		if (refused !== undefined) {
 			console.error(`[devhub] ${refused}`);
 			this.publishError(errorWire(new Error(refused)));
 		}
-		// An escalation started or stopped waiting: github.unattended may move.
-		store.onChange(() => {
-			this.githubEvents.reconsider();
-		});
+		// `agent keep`'s keepings, across restarts.
+		const kept = new KeptFile(
+			join(userDataPath, "devhub", "orchestrator-kept.json"),
+			undefined,
+			(line) => console.error(line),
+		);
 		this.orchestrator = new OrchestratorService({
 			store,
+			kept,
 			agents: () => this.liveAgents(),
 			settings: () => this.config.orchestrator,
 			startProblem: () => this.orchestratorStartProblem(),
@@ -9521,8 +9592,11 @@ export class AppController {
 						"[devhub] an orchestrator event could not be queued: the agents are not running yet",
 					);
 			},
-			// Mid-turn, on a question, or still holding something of ours: the
-			// events wait, and go out together once it can take them.
+			// In a foreground turn, or still holding something of ours: a batch
+			// waits, and goes out once it can take it. Its own background work
+			// (shells, tasks, subagents: `background`) holds nothing — the
+			// router is never blocked by the subagents it started — and the
+			// person's words never wait for this at all.
 			busy: (agentId) => {
 				const agent = this.coordinator
 					.snapshot()
@@ -9530,45 +9604,32 @@ export class AppController {
 					.find((one) => one.id === agentId);
 				return (
 					agent !== undefined &&
-					(agent.status === "working" ||
-						agent.status === "waiting" ||
-						agent.injection.queued > 0)
+					(agent.status === "working" || agent.injection.queued > 0)
 				);
 			},
+			invariant: () => ({
+				items: this.githubItems.items(),
+				agents: this.invariantAgents(),
+			}),
 			publish: (board) => {
 				this.send(CHANNELS.orchestratorBoardChanged, board);
 				// The escalation being read may have been retitled.
 				this.refreshWindowTitle();
 			},
-			// A paused orchestrator costs no GitHub quota: polling is suspended,
-			// and a resume waits for its catch-up poll before it delivers.
+			// A paused orchestrator costs no GitHub quota: polling is suspended.
+			// A resume polls at once, and delivers without waiting for it.
 			paused: (paused) => {
 				this.followGitHub(paused);
-				return paused ? undefined : this.githubEvents.caughtUp();
 			},
-			githubUnattended: (item) => this.githubEvents.stillUnattended(item),
 			github: () => {
-				const state = this.githubEvents.state();
-				const counted = new Map(state.boards.map((one) => [one.ref, one]));
-				const boards = this.config.orchestrator.github.projects
-					.filter((ref) => parseProjectRef(ref) !== undefined)
-					.map((ref) => {
-						const one = counted.get(ref);
-						return {
-							ref,
-							...(one?.title === undefined ? {} : { title: one.title }),
-							...(one === undefined || !one.read
-								? {}
-								: {
-										items: one.items,
-										assigned: one.assigned,
-										unattended: one.unattended,
-									}),
-						};
-					});
+				const state = this.githubItems.state();
+				const boards = state.projects;
 				return {
 					state: state.mode,
 					...(state.lastAt === undefined ? {} : { lastAt: state.lastAt }),
+					...(state.lastOutcome === undefined
+						? {}
+						: { lastOutcome: state.lastOutcome }),
 					...(state.nextAt === undefined || state.mode !== "active"
 						? {}
 						: { nextAt: state.nextAt }),
@@ -9581,23 +9642,13 @@ export class AppController {
 									resetAt: state.rateLimit.resetAt,
 								},
 							}),
+					...(state.assigned === undefined ? {} : { assigned: state.assigned }),
 					...(boards.length === 0 ? {} : { boards }),
-					...(state.mode === "idle"
-						? {}
-						: {
-								unattended: state.unattended.map((one) => ({
-									repo: one.item.repo,
-									number: one.item.number,
-									...(one.item.title === undefined
-										? {}
-										: { title: one.item.title }),
-									...(one.item.url === undefined ? {} : { url: one.item.url }),
-									project: one.project,
-									lane: one.lane,
-								})),
-								notes: state.notes,
-							}),
 					...(state.problem === undefined ? {} : { problem: state.problem }),
+					...(state.problemAt === undefined
+						? {}
+						: { problemAt: state.problemAt }),
+					...(state.reading === undefined ? {} : { reading: state.reading }),
 				};
 			},
 			setTimer: (ms, run) => {
@@ -9631,6 +9682,10 @@ export class AppController {
 				);
 			},
 		});
+		if (kept.refused !== undefined) {
+			console.error(`[devhub] ${kept.refused}`);
+			this.publishError(errorWire(new Error(kept.refused)));
+		}
 		this.syncOrchestrator();
 	}
 
@@ -9697,34 +9752,20 @@ export class AppController {
 		this.observeLiveEvents();
 	}
 
-	/** `workspace.*` and `agent.*` events, read off the projection. */
-	private readonly workspaceEvents = new WorkspaceEventSource((event) => {
-		this.orchestrator?.events.dispatch(event);
-	});
-	private readonly agentEvents = new AgentEventSource({
-		dispatch: (event) => {
-			this.orchestrator?.events.dispatch(event);
-		},
-		conversation: (agentId) => this.tellPorts().conversation(agentId),
-		setTimer: (ms, run) => {
-			const timer = setTimeout(run, ms);
-			return { cancel: () => clearTimeout(timer) };
-		},
-	});
-
 	/**
-	 * Feed the Workspace and Agent sources the projection, while there is an
-	 * orchestrator to tell. Without one they forget, so the first projection
-	 * after a start is their baseline rather than a flood. The orchestrator's
-	 * own Workspace and agent are left out: it is never told about itself.
+	 * The items the invariant is read off — every open Issue or pull request
+	 * assigned to the viewer, and the ones agents are linked to — polled
+	 * while an orchestrator runs. Shares the Workspace watcher's token and
+	 * client.
 	 */
-	/**
-	 * `github.*` events: the configured Projects boards, polled while an
-	 * orchestrator runs. Shares the Workspace watcher's token, client and
-	 * pull requests (the `ws=` and `agent=` of an event).
-	 */
-	private readonly githubEvents = new GitHubEventSource({
+	private readonly githubItems = new GitHubItemSource({
 		settings: () => this.config.orchestrator.github,
+		// Read by URL when the search does not give them: why such an agent's
+		// item is outside the population.
+		linked: () =>
+			this.invariantAgents().flatMap((agent) =>
+				agent.managed && agent.issue !== undefined ? [agent.issue] : [],
+			),
 		token: async () => {
 			const credentials = await readGitHubToken(this.launchEnvironment);
 			return credentials.kind === "token"
@@ -9737,28 +9778,8 @@ export class AppController {
 					};
 		},
 		post: postGraphQl,
-		dispatch: (event) => {
-			this.orchestrator?.events.dispatch(event);
-		},
-		where: (url) => this.githubWhere(url),
-		links: () => this.githubLinks(),
-		// An Issue a 待機中 escalation is about is being handled.
-		escalations: () =>
-			(this.orchestrator?.open() ?? []).map((one) => ({
-				id: one.id,
-				state: escalationState(one),
-				links: one.links,
-				agents: one.agents,
-				...(one.workspaceId === undefined
-					? {}
-					: { workspaceId: one.workspaceId }),
-			})),
-		// `<userData>/devhub/orchestrator-github.json`, once the profile is known.
-		snapshots: {
-			load: () => this.githubSnapshots?.load(),
-			save: (snapshot) => this.githubSnapshots?.save(snapshot),
-			flush: () => this.githubSnapshots?.flush(),
-		},
+		// What the invariant reads may have moved.
+		polled: () => this.orchestrator?.observe(),
 		changed: () => this.orchestrator?.publish(),
 		setTimer: (ms, run) => {
 			const timer = setTimeout(run, ms);
@@ -9767,8 +9788,6 @@ export class AppController {
 		log: (line) => console.log(line),
 	});
 
-	private githubSnapshots: GitHubSnapshotFile | undefined;
-
 	/**
 	 * GitHub polling follows the orchestrator: active while one runs,
 	 * suspended while its events are paused, idle (forgotten) without one.
@@ -9776,165 +9795,60 @@ export class AppController {
 	private followGitHub(
 		paused = this.orchestrator?.events.paused ?? false,
 	): void {
-		this.githubEvents.follow(
+		this.githubItems.follow(
 			this.orchestrator?.orchestratorAgentId !== undefined,
 			paused,
 		);
 	}
 
 	/**
-	 * The open Workspaces as `github.unattended`'s link check reads them
-	 * (`unattended.ts`): the Issue each one's branch names, and its agents,
-	 * the orchestrator left out.
+	 * Every agent as the invariant reads it (`invariant.ts`): managed or not,
+	 * its status, the Issue its meta `issue=` links it to, and its
+	 * Workspace's pull request as the Sidebar has it.
 	 */
-	private githubLinks(): readonly LinkWorkspace[] {
+	private invariantAgents(): readonly InvariantAgent[] {
 		const snapshot = this.coordinator.snapshot();
-		const orchestrator = this.orchestrator?.orchestratorAgentId;
-		return snapshot.workspaces.map((workspace) => {
+		return snapshot.workspaces.flatMap((workspace) => {
 			const row = this.lastRepositoryStatus.workspaces.find(
 				(one) => one.workspaceId === workspace.id,
 			);
-			const repo = row?.issueRepository;
-			const number =
-				row?.branch === undefined
+			const pr = row?.pullRequest;
+			const pull: PullFacts | undefined =
+				pr === undefined
 					? undefined
-					: issueNumberFromBranch(row.branch);
-			return {
-				ws:
-					workspace.id === snapshot.scratchWorkspaceId
-						? "scratch"
-						: workspaceToken(workspace.label, workspace.id),
-				id: workspace.id,
-				label: workspace.label,
-				issueUrls: [
-					...(number === undefined || repo === undefined
-						? []
-						: [
-								`https://github.com/${repo.owner}/${repo.repository}/issues/${String(number)}`,
-							]),
-					...(row?.issue === undefined ? [] : [row.issue.url]),
-				],
-				...(repo === undefined
+					: {
+							number: pr.number,
+							url: pr.url,
+							state: pr.state,
+							review: pr.review ?? "none",
+							unresolved: pr.conversations.unresolved,
+							checks: pr.checks?.state ?? "none",
+						};
+			const ws =
+				workspace.id === snapshot.scratchWorkspaceId
+					? "scratch"
+					: workspaceToken(workspace.label, workspace.id);
+			return workspace.agents.map((agent) => ({
+				id: agent.id,
+				name: agent.displayName,
+				ws,
+				workspaceId: workspace.id,
+				workspaceLabel: workspace.label,
+				managed: agent.managed === true,
+				// A maintenance turn is read at the status before it (the service).
+				status: agent.status,
+				stopping: agent.controlState.kind !== "running",
+				...(agent.meta?.[ISSUE_LINK_KEY] === undefined
 					? {}
-					: { repo: `${repo.owner}/${repo.repository}` }),
-				agents: workspace.agents
-					.filter((agent) => agent.id !== orchestrator)
-					.map((agent) => ({
-						id: agent.id,
-						name: agent.displayName,
-						live: agent.controlState.kind === "running",
-						meta: agent.meta ?? {},
-					})),
-			};
+					: { issue: agent.meta[ISSUE_LINK_KEY] }),
+				...(pull === undefined ? {} : { pull }),
+			}));
 		});
 	}
 
-	/** The Workspace (and its agent) the Sidebar shows an Issue's or pull request's work in. */
-	private githubWhere(
-		url: string | undefined,
-	): { ws?: string; agent?: { id: string; name: string } } | undefined {
-		if (url === undefined) return undefined;
-		const row = this.lastRepositoryStatus.workspaces.find(
-			(one) => one.pullRequest?.url === url || one.issue?.url === url,
-		);
-		if (row === undefined) return undefined;
-		const snapshot = this.coordinator.snapshot();
-		const workspace = snapshot.workspaces.find(
-			(one) => one.id === row.workspaceId,
-		);
-		if (workspace === undefined) return undefined;
-		const orchestrator = this.orchestrator?.orchestratorAgentId;
-		const agent = workspace.agents.find((one) => one.id !== orchestrator);
-		return {
-			ws:
-				workspace.id === snapshot.scratchWorkspaceId
-					? "scratch"
-					: workspaceToken(workspace.label, workspace.id),
-			...(agent === undefined
-				? {}
-				: { agent: { id: agent.id, name: agent.displayName } }),
-		};
-	}
-
+	/** GitHub polling follows the orchestrator, read off every projection. */
 	private observeLiveEvents(): void {
-		const orchestrator = this.orchestrator?.orchestratorAgentId;
 		this.followGitHub();
-		// An agent came or went, a branch moved: who is unattended may have.
-		this.githubEvents.reconsider();
-		if (orchestrator === undefined) {
-			this.workspaceEvents.reset();
-			this.agentEvents.reset();
-			return;
-		}
-		const snapshot = this.coordinator.snapshot();
-		const wsOf = (workspace: (typeof snapshot.workspaces)[number]) =>
-			workspace.id === snapshot.scratchWorkspaceId
-				? "scratch"
-				: workspaceToken(workspace.label, workspace.id);
-		const spaces = snapshot.workspaces.filter(
-			(workspace) =>
-				!workspace.agents.some((agent) => agent.id === orchestrator),
-		);
-		this.workspaceEvents.observe(
-			spaces.map((workspace) => {
-				const repository = this.lastRepositoryStatus.workspaces.find(
-					(row) => row.workspaceId === workspace.id,
-				);
-				const pr = repository?.pullRequest;
-				const agent = workspace.agents[0];
-				const repo = repository?.issueRepository;
-				return {
-					id: workspace.id,
-					ws: wsOf(workspace),
-					root: workspace.root,
-					...(repository?.branch === undefined
-						? {}
-						: { branch: repository.branch }),
-					...(pr === undefined
-						? {}
-						: {
-								pullRequest: {
-									repo:
-										repo === undefined
-											? ""
-											: `${repo.owner}/${repo.repository}`,
-									number: pr.number,
-									title: pr.title,
-									url: pr.url,
-								},
-							}),
-					...(agent === undefined
-						? {}
-						: { agent: { id: agent.id, name: agent.displayName } }),
-				};
-			}),
-		);
-		this.agentEvents.observe(
-			snapshot.workspaces.flatMap((workspace) =>
-				workspace.agents
-					.filter((agent) => agent.id !== orchestrator)
-					.map((agent) => ({
-						id: agent.id,
-						name: agent.displayName,
-						ws: wsOf(workspace),
-						status: agent.status,
-						...(agent.failure === undefined
-							? {}
-							: {
-									failure:
-										agent.failure.detail === undefined
-											? agent.failure.code
-											: `${agent.failure.code}: ${agent.failure.detail}`,
-								}),
-						profile: agent.profileId,
-						gui: agent.presentation === "gui",
-						...(agent.activity === undefined
-							? {}
-							: { activity: agent.activity }),
-						...(agent.maintenance === true ? { maintenance: true } : {}),
-					})),
-			),
-		);
 	}
 
 	/** Why the window's Start cannot start one now; undefined when it can. */
@@ -10058,6 +9972,10 @@ export class AppController {
 			// (`CHANNELS.answerEscalation`), and only there.
 			orchestrator: {
 				board: () => orchestrator().wire(),
+				standing: (agentId) => orchestrator().standing(agentId),
+				status: (target) => orchestrator().status(target),
+				keep: (agentId, note) => orchestrator().keep(agentId, note),
+				unkeep: (agentId) => orchestrator().unkeep(agentId),
 				escalations: () => orchestrator().allWires(),
 				acknowledge: (id, entries) => {
 					orchestrator().acknowledge(id, entries);
@@ -10115,8 +10033,8 @@ export class AppController {
 					),
 				resumeWait: (id, note) =>
 					orchestrator().toWire(orchestrator().resume(id, note)),
-				link: (id, agentId) =>
-					orchestrator().toWire(orchestrator().link(id, agentId)),
+				link: (id, more) =>
+					orchestrator().toWire(orchestrator().link(id, more)),
 				rank: (id, rank) =>
 					orchestrator().toWire(orchestrator().rank(id, rank)),
 				configuredRoot: () => this.config.orchestrator.root,
@@ -10241,6 +10159,13 @@ export class AppController {
 				await this.dispatchAwaiting({
 					type: "reset_agent_name",
 					agentId: parseAgentId(agentId),
+				});
+			},
+			setAgentManaged: async (agentId, managed) => {
+				await this.dispatchAwaiting({
+					type: "set_agent_managed",
+					agentId: parseAgentId(agentId),
+					managed,
 				});
 			},
 			setAgentMeta: async (agentId, key, value) => {
@@ -10740,6 +10665,7 @@ export class AppController {
 							: { code: agent.failure.code, detail: agent.failure.detail },
 					promptCache: agent.promptCache,
 					meta: agent.meta ?? {},
+					managed: agent.managed === true,
 				})),
 			};
 		});
@@ -10965,8 +10891,7 @@ export class AppController {
 		// folder is Scratch from now on; the old one stays as an ordinary row.
 		// Not caught here: a failure goes to the main process's root.
 		void this.scratch.settingsAccepted(config.scratch.daily);
-		// `[[orchestrator.timers]]`, `wait_reminder_interval` and
-		// `[orchestrator.github]` move with them.
+		// `[[orchestrator.timers]]` and `[orchestrator.github]` move with them.
 		this.orchestrator?.timers.sync();
 		this.orchestrator?.settingsChanged();
 		this.followGitHub();
@@ -10993,9 +10918,10 @@ export class AppController {
 		// `[agents] auto_compact_*` is read when a conversation changes; an
 		// idle one would not notice the setting turned on until too late.
 		this.agentWiring?.conversations.registry.reconsiderCacheKeeping();
-		// `general.workbench_discard_minutes` is read by a plan, and its
-		// deadline set by one: without a plan now, a frozen workbench kept the
-		// old discard deadline until something else happened to plan.
+		// `general.workbench_discard_minutes` and `workbench_freeze` are read
+		// by a plan, and its deadline set by one: without a plan now, a frozen
+		// workbench kept the old discard deadline until something else
+		// happened to plan, and one frozen when freezing turned off stayed so.
 		this.reconcileWorkbenches();
 	}
 
@@ -11256,27 +11182,18 @@ export class AppController {
 				agentId: named.id,
 				displayName: name,
 			});
+		// The item linkage, the one rule (`orchestrator/invariant.ts`): the
+		// agent an Issue or a pull request is assigned to is linked to it by
+		// its meta `issue=` (the item's URL, either kind), written here and
+		// nowhere else.
+		if (named !== undefined)
+			await this.dispatchAwaiting({
+				type: "set_agent_meta",
+				agentId: named.id,
+				key: ISSUE_LINK_KEY,
+				value: `https://github.com/${item.owner}/${item.repository}/${item.kind === "pull" ? "pull" : "issues"}/${String(item.number)}`,
+			});
 		this.queueIssuePrompt(agentsBefore, item, request.actionId, how);
-		// DevHub's own Issue assignment, said to the orchestrator.
-		const assigned = started();
-		const opened = this.coordinator
-			.snapshot()
-			.workspaces.find((workspace) => workspace.id === workspaceId);
-		this.orchestrator?.events.dispatch({
-			type: "workspace.issue_assigned",
-			ws:
-				opened === undefined
-					? workspaceId
-					: workspaceToken(opened.label, opened.id),
-			issue: {
-				repo: `${item.owner}/${item.repository}`,
-				number: item.number,
-				url: request.issueUrl,
-			},
-			...(assigned === undefined
-				? {}
-				: { agent: { id: assigned.id, name: assigned.displayName } }),
-		});
 		if (!quiet) await this.syncEditorView();
 		return outcomeWire(
 			settled,
@@ -11933,12 +11850,12 @@ export class AppController {
 			this.orchestratorView = parsed;
 			this.refreshWindowTitle();
 		});
-		handle(CHANNELS.setOrchestratorPaused, async (_event, paused: unknown) => {
+		handle(CHANNELS.setOrchestratorPaused, (_event, paused: unknown) => {
 			if (typeof paused !== "boolean")
 				throw namedFailure(new Error("paused is true or false"));
 			const events = this.requireOrchestrator().events;
 			if (paused) events.pause();
-			else await events.resume();
+			else events.resume();
 		});
 		// The Files tab: the orchestrator's folder, read-only and confined to
 		// it (`orchestrator/orchestratorFiles.ts`).

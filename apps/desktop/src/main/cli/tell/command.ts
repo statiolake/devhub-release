@@ -125,6 +125,23 @@ export type TellCommand =
 			readonly prompt?: string;
 			readonly presentation?: "gui" | "tui";
 			readonly meta?: readonly AgentMetaPair[];
+			/** `--managed` / `--unmanaged`: required, refused when missing. */
+			readonly managed?: boolean;
+	  }
+	| {
+			/**
+			 * `agent keep <a> --note <text>`: a managed agent that needs action, left as
+			 * it is, for the reason given; `--clear` (no note) ends that.
+			 */
+			readonly verb: "agent-keep";
+			readonly agent: string;
+			readonly note?: string;
+	  }
+	| {
+			/** `agent manage` / `agent unmanage`: the orchestrator's managed flag. */
+			readonly verb: "agent-manage";
+			readonly agent: string;
+			readonly managed: boolean;
 	  }
 	| {
 			readonly verb: "issue-assign";
@@ -145,6 +162,8 @@ export type TellCommand =
 			readonly editorOnly: boolean;
 			readonly presentation?: "gui" | "tui";
 			readonly meta?: readonly AgentMetaPair[];
+			/** `--managed` / `--unmanaged`: required unless --editor-only. */
+			readonly managed?: boolean;
 			/** The agent's name from the start, as `agent new --name`. */
 			readonly name?: string;
 			/**
@@ -350,7 +369,10 @@ export type TellCommand =
 	| {
 			readonly verb: "escalation-link";
 			readonly id: number;
-			readonly agent: string;
+			/** Another agent it is about (`--agent`). */
+			readonly agent?: string;
+			/** More links it is about (`--link`, repeatable). */
+			readonly links?: readonly string[];
 	  }
 	| {
 			/** Ranked again, as things change: only what is given moves. */
@@ -362,6 +384,8 @@ export type TellCommand =
 	  }
 	/** The lanes. */
 	| { readonly verb: "board" }
+	/** One subject's whole state now: an item (URL, `owner/repo#N`) or an agent. */
+	| { readonly verb: "status"; readonly ref: string }
 	| {
 			readonly verb: "orchestrator-start";
 			/** Required: the folder it runs in (the window reads orchestrator.root). */
@@ -440,8 +464,9 @@ workspaces
                                    CI (--json: the row tooltip's facts under
                                    "github", null when unknown, and fetchedAt)
   workspace status <w>             one workspace in detail: branch, worktree,
-                                   Issue (number, title, state, url), pull
-                                   request (and draft), unresolved
+                                   Issue (number, title, state, url, its
+                                   Projects lanes), pull request (draft,
+                                   review decision), unresolved
                                    conversations, CI counts, and as of when
   workspace open <path> [--worktree <branch>]
                                    open a folder as a workspace (Cmd+Q f);
@@ -485,12 +510,33 @@ agents
                                    last activity, open questions and
                                    permission prompts, entries you have not
                                    read and the cursor, context use, prompt
-                                   cache, and why it stopped or broke
-  agent new --workspace <w> --profile <p> --gui|--tui      (all required)
+                                   cache, why it stopped or broke, whether
+                                   it is managed, and how it stands against
+                                   the invariant (settled, or the clause it
+                                   fails, the 待機中 escalation it is on,
+                                   agent keep's note); its whole state:
+                                   'status <a>'
+  agent new --workspace <w> --profile <p> --gui|--tui --managed|--unmanaged
             [--name <n>] [--prompt <text>|-] [--meta KEY=VALUE]...
                                    start an agent (Cmd+Q c) and, with
                                    --prompt, tell it something once it is up
-                                   (without: an idle agent)
+                                   (without: an idle agent). --managed puts
+                                   it under the orchestrator's management
+                                   (its state is the orchestrator's to keep
+                                   settled); --unmanaged leaves it out, as
+                                   the window's New Agent does
+  agent manage <a>                 put an agent under the orchestrator's
+  agent unmanage <a>               management, or take it out (kept across
+                                   restarts and resumes; shown in 'agents',
+                                   'agent status' and the row)
+  agent keep <a> --note <text>     leave a managed agent that needs action as
+  agent keep <a> --clear           it is, for the reason given: it is not said
+                                   again ('needs_action') until its state
+                                   changes (its status, its item, its PR).
+                                   Shown in
+                                   'agent status', 'board' and the row's
+                                   tooltip; kept across restarts; --clear
+                                   ends it
   agent rename <a> <name>          the row menu's Rename...: the name the
   agent rename <a> --clear         Sidebar, the pane and the resume lists
                                    show (--clear: back to DevHub's label)
@@ -595,6 +641,7 @@ issues
                                    label and its wording
   issue assign <url> --repo <path> --branch <name>|--root
                --profile <p> --gui|--tui --action <id>|none
+               --managed|--unmanaged
                [--name <n>] [--prompt <text>|-] [--meta KEY=VALUE]...
                [--offline]                           (all but [] required)
   issue assign <url> --repo <path> --branch <name>|--root --editor-only
@@ -608,6 +655,10 @@ issues
                                    --action none tells the agent nothing;
                                    otherwise the action's wording is sent as
                                    its first message (no review sheet).
+                                   --managed / --unmanaged as 'agent new'.
+                                   The agent is linked to the item (meta
+                                   issue=<its URL>, an Issue's or a pull
+                                   request's alike).
                                    --editor-only opens the editor and
                                    starts no agent. --name gives the agent
                                    its name from the start, as 'agent new
@@ -686,10 +737,25 @@ orchestrator (the Orchestrator row: the board, escalations, events)
   board                            the lanes as data: needs_answer (oldest
                                    first), in_progress (how long since the
                                    answer, 停滞 marked), waiting (each
-                                   trigger and time, soonest first); while
-                                   GitHub is polled, the unattended Issues
-                                   (assigned to me, open, no agent on them:
-                                   --json unattendedIssues)
+                                   trigger and time, soonest first), and
+                                   what breaks the invariant now: each item
+                                   (Issue or PR) or managed agent that needs
+                                   action, and the clause it fails (--json
+                                   needsAction)
+  status <item|agent>              one subject's whole state, as one call:
+                                   an item (its URL, or owner/repo#N: an
+                                   Issue's or a PR's) — its state, whether
+                                   it is assigned to me and in the
+                                   population, its lane on each watched
+                                   Project, its pull request (state, review
+                                   decision, unresolved conversations,
+                                   checks), the agents linked to it and how
+                                   each stands, the escalations about it,
+                                   the clause it fails and since when; or an
+                                   agent (id, prefix or name) — the same of
+                                   its item, its Workspace's facts as the
+                                   Sidebar's tooltip has them, its 待機中
+                                   escalation and agent keep's note
   escalation new --title <t> --body <text>|- [--agent <a>]...
                  [--link <url>]... [--option <text>]... [--workspace <w>]
                  [--priority high|normal|low] [--effort quick|normal|deep]
@@ -722,14 +788,17 @@ orchestrator (the Orchestrator row: the board, escalations, events)
                                    condition, written in words (a date,
                                    someone's reply, a deploy); --at (ISO,
                                    like 2026-11-10T09:00) when it is a time:
-                                   escalation.wait_due comes then
+                                   waiting.changed (due) comes then
   escalation resume <id> [--note <text>]
                                    off its wait, to in_progress
   escalation rank <id> [--priority high|normal|low]
                  [--effort quick|normal|deep] [--rank-note <text>]
                                    rank it again as things change (a
                                    --rank-note of "" takes the note away)
-  escalation link <id> --agent <a> another agent it is about
+  escalation link <id> [--agent <a>] [--link <url>]...
+                                   more it is about, after it was raised:
+                                   another agent, and links (https: or
+                                   devhub:, as escalation new --link)
                                    (the person answers in DevHub only: no
                                    command writes an answer)
   orchestrator start --root <path> --profile <p> --gui|--tui [--prompt <text>|-]
@@ -739,15 +808,15 @@ orchestrator (the Orchestrator row: the board, escalations, events)
                                    (or --prompt). Refused while one runs
   orchestrator status              its agent, state, lane counts, whether
                                    its events are paused, and each GitHub
-                                   board's items, assigned to me, unattended
+                                   board's items and assigned to me
   orchestrator stop | restart      Stop Agent / Restart Session on it
-  orchestrator pause | resume      hold its events / deliver the held ones,
-                                   in order, as one message
+  orchestrator pause | resume      hold its events / deliver the held ones:
+                                   the person's words each alone, then the
+                                   rest as one message
   orchestrator events [--last <n>] the recent events, one line each, and what
                                    came of them: delivered, pending, filtered,
-                                   coalesced, dropped (default 20; --json: data),
-                                   then why the last GitHub look said nothing
-                                   of some cards (baseline, has an agent, …)
+                                   coalesced, dropped-stale, dropped
+                                   (default 20; --json: data)
   orchestrator emit --type custom.<name> --text <text>|-
                                    send a custom event, through the same
                                    filter and coalescing as DevHub's own
@@ -868,6 +937,15 @@ function presentation(flags: Flags): "gui" | "tui" | undefined {
 	if (gui && tui)
 		throw new Refusal("--gui and --tui ask for different things.");
 	return gui ? "gui" : tui ? "tui" : undefined;
+}
+
+/** `--managed` / `--unmanaged`: true, false, or undefined when neither is given. */
+function managedFlag(flags: Flags): boolean | undefined {
+	const managed = flags.switches.has("--managed");
+	const unmanaged = flags.switches.has("--unmanaged");
+	if (managed && unmanaged)
+		throw new Refusal("--managed and --unmanaged ask for different things.");
+	return managed ? true : unmanaged ? false : undefined;
 }
 
 /** Every `--meta KEY=VALUE`, checked; a key given twice is refused. */
@@ -1091,6 +1169,8 @@ function parseVerb(args: readonly string[]): TellCommand {
 					"--gui",
 					"--tui",
 					"--offline",
+					"--managed",
+					"--unmanaged",
 				],
 			});
 			const [url] = positionals(flags, ["<url>"]);
@@ -1106,6 +1186,7 @@ function parseVerb(args: readonly string[]): TellCommand {
 				presentation: presentation(flags),
 				meta: metaPairs(flags),
 				name: one(flags, "--name"),
+				managed: managedFlag(flags),
 			};
 			return {
 				verb: "issue-assign",
@@ -1138,6 +1219,12 @@ function parseVerb(args: readonly string[]): TellCommand {
 		case "board":
 			positionals(readFlags(args.slice(1), NO_FLAGS), []);
 			return { verb: "board" };
+		case "status": {
+			const [ref] = positionals(readFlags(args.slice(1), NO_FLAGS), [
+				"<item|agent>",
+			]);
+			return { verb: "status", ref: ref! };
+		}
 		case "usage": {
 			const flags = readFlags(args.slice(1), {
 				values: [],
@@ -1393,11 +1480,23 @@ function parseEscalation(
 			};
 		}
 		case "link": {
-			const flags = readFlags(rest, { values: ["--agent"], switches: [] });
+			const flags = readFlags(rest, {
+				values: ["--agent", "--link"],
+				switches: [],
+			});
 			const [id] = positionals(flags, ["<id>"]);
 			const agent = one(flags, "--agent");
-			if (agent === undefined) throw new Refusal("--agent is required.");
-			return { verb: "escalation-link", id: escalationId(id), agent };
+			const links = flags.values.get("--link") ?? [];
+			if (agent === undefined && links.length === 0)
+				throw new Refusal(
+					"escalation link takes --agent <a>, one or more --link <url>, or both.",
+				);
+			return {
+				verb: "escalation-link",
+				id: escalationId(id),
+				...(agent === undefined ? {} : { agent }),
+				...(links.length === 0 ? {} : { links }),
+			};
 		}
 		case "answer":
 			throw new Refusal(
@@ -1531,7 +1630,7 @@ function parseAgent(
 		case "new": {
 			const flags = readFlags(rest, {
 				values: ["--workspace", "--profile", "--name", "--prompt", "--meta"],
-				switches: ["--gui", "--tui"],
+				switches: ["--gui", "--tui", "--managed", "--unmanaged"],
 			});
 			positionals(flags, []);
 			return {
@@ -1543,8 +1642,34 @@ function parseAgent(
 					prompt: one(flags, "--prompt"),
 					presentation: presentation(flags),
 					meta: metaPairs(flags),
+					managed: managedFlag(flags),
 				}),
 			};
+		}
+		case "keep": {
+			const flags = readFlags(rest, {
+				values: ["--note"],
+				switches: ["--clear"],
+			});
+			const [agent] = positionals(flags, ["<agent>"]);
+			const note = one(flags, "--note");
+			const clear = flags.switches.has("--clear");
+			if (clear === (note !== undefined))
+				throw new Refusal(
+					"agent keep takes --note <text> (why it is left as it is) or --clear.",
+				);
+			if (note !== undefined && note.trim().length === 0)
+				throw new Refusal("--note needs the reason.");
+			return {
+				verb: "agent-keep",
+				agent: agent!,
+				...(note === undefined ? {} : { note: note.trim() }),
+			};
+		}
+		case "manage":
+		case "unmanage": {
+			const [agent] = positionals(readFlags(rest, NO_FLAGS), ["<agent>"]);
+			return { verb: "agent-manage", agent: agent!, managed: sub === "manage" };
 		}
 		case "rename": {
 			const flags = readFlags(rest, { values: [], switches: ["--clear"] });
@@ -1758,7 +1883,7 @@ function parseAgent(
 		}
 		default:
 			throw new Refusal(
-				"agent takes: new, read, send, interrupt, requests, answer, wait, status, stop, restart, resume, rename, meta.",
+				"agent takes: new, read, send, interrupt, requests, answer, wait, status, stop, restart, resume, rename, meta, manage, unmanage, keep.",
 			);
 	}
 }
@@ -1888,6 +2013,16 @@ function optionalPresentation(record: Record<string, unknown>): {
 	if (value !== "gui" && value !== "tui")
 		throw new Error("a tell command's presentation must be gui or tui");
 	return { presentation: value };
+}
+
+function optionalManaged(record: Record<string, unknown>): {
+	managed?: boolean;
+} {
+	const value = record["managed"];
+	if (value === undefined) return {};
+	if (typeof value !== "boolean")
+		throw new Error("a tell command's managed must be a boolean");
+	return { managed: value };
 }
 
 function optionalStart(record: Record<string, unknown>): {
@@ -2093,7 +2228,23 @@ export function tellCommandFrom(value: unknown): TellCommand {
 				...optionalText(record, "prompt"),
 				...optionalPresentation(record),
 				...optionalMeta(record),
+				...optionalManaged(record),
 			};
+		case "agent-keep":
+			return {
+				verb: "agent-keep",
+				agent: text(record, "agent"),
+				...optionalText(record, "note"),
+			};
+		case "agent-manage": {
+			if (typeof record["managed"] !== "boolean")
+				throw new Error("a tell command's managed must be a boolean");
+			return {
+				verb: "agent-manage",
+				agent: text(record, "agent"),
+				managed: record["managed"],
+			};
+		}
 		case "issue-assign": {
 			const place = record["place"];
 			if (place !== "worktree" && place !== "root")
@@ -2115,6 +2266,7 @@ export function tellCommandFrom(value: unknown): TellCommand {
 				...optionalPresentation(record),
 				...optionalStart(record),
 				...optionalMeta(record),
+				...optionalManaged(record),
 				...optionalText(record, "name"),
 				...(record["offline"] === undefined
 					? {}
@@ -2277,6 +2429,8 @@ export function tellCommandFrom(value: unknown): TellCommand {
 				focus: record["focus"],
 			};
 		}
+		case "status":
+			return { verb: "status", ref: text(record, "ref") };
 		case "board":
 		case "orchestrator-status":
 		case "orchestrator-stop":
@@ -2358,7 +2512,12 @@ export function tellCommandFrom(value: unknown): TellCommand {
 			return {
 				verb: "escalation-link",
 				id: integer(record["id"], "id", 1, 999_999_999),
-				agent: text(record, "agent"),
+				...(record["agent"] === undefined
+					? {}
+					: { agent: text(record, "agent") }),
+				...(record["links"] === undefined
+					? {}
+					: { links: textList(record, "links") }),
 			};
 		case "escalation-rank":
 			return {

@@ -107,6 +107,8 @@ export interface SettingsGeneralWire {
 	readonly terminalIdleSeconds: number;
 	/** `general.workbench_discard_minutes`. */
 	readonly workbenchDiscardMinutes: number;
+	/** `general.workbench_freeze`. */
+	readonly workbenchFreeze: boolean;
 }
 
 export interface SettingsRuntimeConfigWire {
@@ -207,8 +209,8 @@ export interface SettingsConfigWire {
 		readonly events: readonly string[];
 		/** Percents at which `usage.threshold` fires (`80, 95`); empty: never. */
 		readonly usageThresholds: readonly number[];
-		/** How often 待機中 escalations are reminded (`1h`). */
-		readonly waitReminderInterval: string;
+		/** The most often a batch goes, and so how often needs_action is said again (`5m`). */
+		readonly deliveryInterval: string;
 		/** `[orchestrator.github]`. */
 		readonly githubProjects: readonly string[];
 		readonly githubInterval: string;
