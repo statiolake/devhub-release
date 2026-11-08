@@ -2,11 +2,11 @@
  * A GUI Agent's pane: its conversation, attached and drawn.
  *
  * The counterpart of `TerminalSurface`'s attachment. It asks main for the
- * conversation once, folds every event after it with the same `applyEvent`
- * main folded them with, and hands the result to `ConversationSurface`, which
- * draws and does nothing else. The calls the surface makes go to the bridge,
- * already bound to this one Agent, and a call that fails goes to the page's
- * root like every other failure on the page.
+ * conversation once, folds every event after it with the same fold main
+ * folded them with (`TranscriptFold`), and hands the result to
+ * `ConversationSurface`, which draws and does nothing else. The calls the
+ * surface makes go to the bridge, already bound to this one Agent, and a call
+ * that fails goes to the page's root like every other failure on the page.
  */
 
 import { useCallback, useEffect, useMemo, useRef, useState } from "react";
@@ -20,7 +20,7 @@ import type {
 import type { FileRange } from "../../ipc/conversation";
 import {
   EMPTY_TRANSCRIPT,
-  applyEvent,
+  TranscriptFold,
   type ConversationEvent,
   type RequestAnswer,
   type EntryId,
@@ -39,6 +39,7 @@ import {
 } from "../components/shell/SessionPicker";
 import { useAgents } from "./AgentsContext";
 import { devhub } from "./client";
+import { perfProbe } from "../perfProbe";
 
 export function ConversationPane({
   agentId,
@@ -66,6 +67,7 @@ export function ConversationPane({
   const { transcript, draft, inserted } = useConversation(
     agentId,
     reportFailure,
+    hidden,
   );
   // Not declared as `ConversationActions`: that interface grows with the
   // surface (the composer, the header), and what this pane binds is every
@@ -153,8 +155,12 @@ export function ConversationPane({
       preview: (session, cwd) => bridge.previewSession(agentId, session, cwd),
     };
   }, [agentId]);
-  return (
-    <>
+  // The same element while none of its props changed, so React does not
+  // render the conversation again when only the page around it did: the
+  // Agents page renders every pane for each snapshot of the app, and a long
+  // transcript's render was most of the page's time, hidden or not.
+  const surface = useMemo(
+    () => (
       <ConversationSurface
         transcript={transcript}
         actions={actions}
@@ -165,6 +171,21 @@ export function ConversationPane({
         inserted={inserted}
         issueRepository={issueRepository}
       />
+    ),
+    [
+      transcript,
+      actions,
+      appearance,
+      hidden,
+      label,
+      draft,
+      inserted,
+      issueRepository,
+    ],
+  );
+  return (
+    <>
+      {surface}
       {/* `/mcp`: the Agent's MCP servers, and what can be done about each. */}
       {managingMcp && !hidden ? (
         <McpPanel
@@ -261,10 +282,19 @@ export function useLiveFailure(
  * at most once per animation frame: a streaming answer sends a delta per
  * token, and drawing each of them would redraw the transcript many times
  * inside one frame for a picture only the last of them is on.
+ *
+ * **A hidden pane draws nothing.** Every Agent's pane is mounted in this one
+ * page, and the terminals of the other Agents are drawn by the same renderer:
+ * two GUI Agents streaming behind a terminal Agent kept it redrawing their
+ * transcripts every frame, and the keys typed in the terminal waited a second
+ * and more for it (docs/process-model.md). So while the pane is hidden the
+ * fold goes on and nothing is published; coming on screen publishes what the
+ * fold holds then, in the same render.
  */
 function useConversation(
   agentId: string,
   reportFailure: (error: unknown) => void,
+  hidden: boolean,
 ): {
   readonly transcript: Transcript;
   readonly draft: string | undefined;
@@ -273,6 +303,14 @@ function useConversation(
   const [transcript, setTranscript] = useState<Transcript>(EMPTY_TRANSCRIPT);
   const [draft, setDraft] = useState<string | undefined>(undefined);
   const [inserted, setInserted] = useState<readonly ComposerInsertion[]>([]);
+  /** Bumped when the engine holding the conversation is replaced: attached afresh. */
+  const [attachments, setAttachments] = useState(0);
+  const hiddenRef = useRef(hidden);
+  const publishRef = useRef<() => void>(() => undefined);
+  useEffect(() => {
+    hiddenRef.current = hidden;
+    if (!hidden) publishRef.current();
+  }, [hidden]);
   useEffect(() => {
     const bridge = devhub();
     let insertions = 0;
@@ -283,16 +321,28 @@ function useConversation(
         ...texts.map((text) => ({ id: ++insertions, text })),
       ]);
     };
-    let current: { transcript: Transcript; revision: number } | undefined;
+    /**
+     * The fold of the attachment and every event since: changed in place
+     * between frames, its snapshot what React is handed (`TranscriptFold`).
+     */
+    let current: { fold: TranscriptFold; revision: number } | undefined;
     let broken = false;
     let frame: number | undefined;
+    /** The transcript last handed to React, so coming on screen redraws only what changed. */
+    let drawn: Transcript | undefined;
+    const draw = () => {
+      if (current === undefined || current.fold.current === drawn) return;
+      drawn = current.fold.snapshot();
+      setTranscript(drawn);
+    };
     const publish = () => {
-      if (frame !== undefined) return;
+      if (frame !== undefined || hiddenRef.current) return;
       frame = requestAnimationFrame(() => {
         frame = undefined;
-        if (current !== undefined) setTranscript(current.transcript);
+        draw();
       });
     };
+    publishRef.current = draw;
     const early: [number, ConversationEvent][] = [];
     const earlyInserts: string[] = [];
     const fold = (revision: number, event: ConversationEvent) => {
@@ -308,10 +358,9 @@ function useConversation(
             `the conversation of Agent ${agentId} skipped from event ${current.revision} to ${revision}`,
           );
         }
-        current = {
-          transcript: applyEvent(current.transcript, event),
-          revision,
-        };
+        current.fold.apply(event);
+        current.revision = revision;
+        perfProbe("conversation-event", agentId);
       } catch (error: unknown) {
         // What is drawn stops where it was still true.
         broken = true;
@@ -322,14 +371,25 @@ function useConversation(
     };
     let attached = true;
     bridge.conversation
-      .attach(agentId, fold, (text) => {
-        // After the ones main held for the attachment, which were earlier.
-        if (current === undefined) earlyInserts.push(text);
-        else if (attached) insert([text]);
-      })
+      .attach(
+        agentId,
+        fold,
+        (text) => {
+          // After the ones main held for the attachment, which were earlier.
+          if (current === undefined) earlyInserts.push(text);
+          else if (attached) insert([text]);
+        },
+        () => {
+          if (attached) setAttachments((count) => count + 1);
+        },
+      )
       .then((attachment) => {
         if (!attached) return;
-        current = attachment;
+        current = {
+          fold: new TranscriptFold(attachment.transcript),
+          revision: attachment.revision,
+        };
+        drawn = attachment.transcript;
         setTranscript(attachment.transcript);
         setDraft(attachment.draft);
         insert([...attachment.inserted, ...earlyInserts.splice(0)]);
@@ -342,10 +402,11 @@ function useConversation(
       attached = false;
       broken = true;
       if (frame !== undefined) cancelAnimationFrame(frame);
+      publishRef.current = () => undefined;
       // A detach that fails has nothing left to tell: the Agent may already
       // be gone, and main lets go of the page's attachments by itself.
       bridge.conversation.detach(agentId).catch(() => undefined);
     };
-  }, [agentId, reportFailure]);
+  }, [agentId, reportFailure, attachments]);
   return { transcript, draft, inserted };
 }

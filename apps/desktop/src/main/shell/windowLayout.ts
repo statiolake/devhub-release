@@ -148,8 +148,8 @@ export type SurfaceArrangement =
 			readonly kind: "editor";
 			readonly editorKey: string;
 			readonly hidden?: true;
-			/** The editor area shows the Workspace's terminal, not its workbench. */
-			readonly view?: "terminal";
+			/** The editor area is the Workspace's terminal (`general.editor = "neovim"`), not a workbench. */
+			readonly view?: "neovim";
 	  }
 	/** A workbench and an Agent's pane, split at `ratio` of the area. */
 	| {
@@ -158,8 +158,8 @@ export type SurfaceArrangement =
 			readonly ratio: number;
 			/** Being rebuilt: its rectangle is the page's until it has loaded. */
 			readonly hidden?: true;
-			/** The editor area shows the Workspace's terminal, not its workbench. */
-			readonly view?: "terminal";
+			/** The editor area is the Workspace's terminal (`general.editor = "neovim"`), not a workbench. */
+			readonly view?: "neovim";
 	  }
 	/** An Agent over the whole area: the workbenches stay built, none shown. */
 	| { readonly kind: "agent" }
@@ -213,6 +213,18 @@ export interface LayoutState {
 	 * `model/agentTerminal.ts`.
 	 */
 	readonly terminal?: { readonly terminalId: string; readonly share: number };
+	/**
+	 * The Agent on screen is a GUI Agent, whose conversation the
+	 * Conversations view draws rather than the Agents view: over the Agents'
+	 * whole rectangle (`whole`), or right of the Orchestrator's board, which
+	 * the Agents view goes on drawing (`beside-board`). Absent, the Agents
+	 * view is the Agent's: a terminal Agent, the board alone, or none.
+	 *
+	 * Two renderers, so that a conversation being drawn — a long transcript
+	 * is seconds of a renderer's thread — never holds the terminal Agents'
+	 * keys (docs/process-model.md, phase 6).
+	 */
+	readonly conversation?: "whole" | "beside-board";
 }
 
 /** Whether the questions layer covers the window or one workbench. */
@@ -239,14 +251,14 @@ export interface LayoutInput {
 	 */
 	readonly terminals?: readonly string[];
 	/**
-	 * The editor area's terminal view: every Workspace terminal that has a
-	 * view, by its Workspace's editor key. Drawn exactly where the workbench
+	 * The Neovim editor: every Workspace's terminal page (its editor area)
+	 * that has a view, by its Workspace's editor key. Drawn exactly where the workbench
 	 * is — the whole content area, or a split's left half — when the
 	 * arrangement says the editor area shows the terminal (`view`), and never
-	 * with the same Workspace's workbench. See `docs/terminal-mode.md`.
+	 * with the same Workspace's workbench. See `docs/neovim-editor.md`.
 	 * Optional so that every caller from before it still reads; absent is none.
 	 */
-	readonly editorTerminals?: readonly string[];
+	readonly neovims?: readonly string[];
 }
 
 /**
@@ -302,6 +314,8 @@ export type ChildIdentity =
 	| { readonly kind: "shell" }
 	| { readonly kind: "sidebar" }
 	| { readonly kind: "agents" }
+	/** The GUI Agents' conversations, laid where the Agents view is. */
+	| { readonly kind: "conversations" }
 	| { readonly kind: "editor"; readonly editorKey: string }
 	/** A view VS Code attached to a workbench — see `AttachedPlacement`. */
 	| {
@@ -311,8 +325,11 @@ export type ChildIdentity =
 	  }
 	/** An Agent's terminal, with its Agent — see `model/agentTerminal.ts`. */
 	| { readonly kind: "terminal"; readonly terminalId: string }
-	/** The editor area's terminal view: a Workspace's own tmux session. */
-	| { readonly kind: "editorTerminal"; readonly editorKey: string }
+	/**
+	 * The Neovim editor's area for a Workspace: its terminal page, the
+	 * Neovims over its panes placed with it (`docs/neovim-editor.md`).
+	 */
+	| { readonly kind: "neovim"; readonly editorKey: string }
 	| { readonly kind: "toasts" }
 	| { readonly kind: "picker" }
 	| { readonly kind: "tooltip" };
@@ -622,6 +639,29 @@ export function agentsRect(
 	);
 }
 
+/**
+ * How wide the Orchestrator's board is in an Agents view `width` wide: its
+ * `width: clamp(380px, 46%, 720px)` in `shell/agents/orchestrator.css`,
+ * which this has to say the same as.
+ */
+export function orchestratorBoardWidth(width: number): number {
+	return Math.round(Math.min(720, Math.max(380, width * 0.46)));
+}
+
+/**
+ * The rectangle the Conversations view is laid into: the Agents' own, or
+ * the part of it right of the Orchestrator's board.
+ */
+export function conversationsRect(
+	windowSize: LayoutSize,
+	state: LayoutState,
+): LayoutRect {
+	const agents = agentsRect(windowSize, state);
+	if (state.conversation !== "beside-board") return agents;
+	const board = Math.min(agents.width, orchestratorBoardWidth(agents.width));
+	return { ...agents, x: agents.x + board, width: agents.width - board };
+}
+
 /** A split's whole right half: the Agent, and its terminal under it if any. */
 function splitAgentHalf(
 	windowSize: LayoutSize,
@@ -837,45 +877,45 @@ export function onScreenEditor(input: LayoutInput): string | undefined {
 	const surface = input.state.surface;
 	if (surface.kind !== "editor" && surface.kind !== "split") return undefined;
 	return surface.hidden !== true &&
-		surface.view !== "terminal" &&
+		surface.view !== "neovim" &&
 		input.editors.includes(surface.editorKey)
 		? surface.editorKey
 		: undefined;
 }
 
 /**
- * Which Workspace terminal is in the editor area, if any: the arrangement
- * says the editor area shows the terminal (`view`). A question the
+ * Which Workspace's terminal is in the editor area, if any: the
+ * arrangement says the editor area is the Neovim editor's (`view`). A question the
  * Workspace's own workbench is asking outranks it, as it outranks the
  * arrangement for `onScreenEditor`: the workbench is drawn so that what it
  * asks is seen against what it is about.
  */
-export function onScreenEditorTerminal(input: LayoutInput): string | undefined {
+export function onScreenNeovim(input: LayoutInput): string | undefined {
 	const surface = input.state.surface;
 	if (surface.kind !== "editor" && surface.kind !== "split") return undefined;
-	if (surface.view !== "terminal") return undefined;
+	if (surface.view !== "neovim") return undefined;
 	if (
 		input.asking === surface.editorKey &&
 		input.editors.includes(input.asking)
 	)
 		return undefined;
 	return surface.hidden !== true &&
-		(input.editorTerminals ?? []).includes(surface.editorKey)
+		(input.neovims ?? []).includes(surface.editorKey)
 		? surface.editorKey
 		: undefined;
 }
 
 /**
  * What is in the editor area as a child the keyboard can go to: the
- * workbench on screen, or the Workspace terminal the editor area shows.
+ * workbench on screen, or the terminal page the Neovim editor's area shows.
  */
 function editorChild(input: LayoutInput): ChildIdentity | undefined {
 	const editorKey = onScreenEditor(input);
 	if (editorKey !== undefined) return { kind: "editor", editorKey };
-	const terminalKey = onScreenEditorTerminal(input);
+	const terminalKey = onScreenNeovim(input);
 	return terminalKey === undefined
 		? undefined
-		: { kind: "editorTerminal", editorKey: terminalKey };
+		: { kind: "neovim", editorKey: terminalKey };
 }
 
 /**
@@ -906,7 +946,9 @@ export function keyboardChild(input: LayoutInput): ChildIdentity {
 		if (editor !== undefined && input.state.surface.kind !== "agent") {
 			return editor;
 		}
-		return agentsVisible(input.state) ? { kind: "agents" } : { kind: "shell" };
+		return agentsVisible(input.state)
+			? agentChild(input.state)
+			: { kind: "shell" };
 	}
 	if (input.state.keyboard === "agents") {
 		// Only where there is one to type into. An Agent's view is drawn for an
@@ -914,9 +956,18 @@ export function keyboardChild(input: LayoutInput): ChildIdentity {
 		// the keys to a view that is not in the window is the invisible-focus
 		// bug this whole redesign exists to end — so anything else falls to
 		// the window's own page, which is always there.
-		return agentsVisible(input.state) ? { kind: "agents" } : { kind: "shell" };
+		return agentsVisible(input.state)
+			? agentChild(input.state)
+			: { kind: "shell" };
 	}
 	return editorChild(input) ?? { kind: "shell" };
+}
+
+/** Which of the two views the Agent on screen is drawn in. */
+function agentChild(state: LayoutState): ChildIdentity {
+	return state.conversation === undefined
+		? { kind: "agents" }
+		: { kind: "conversations" };
 }
 
 /** Whether an Agent is drawn at all: over the content area, or beside it. */
@@ -1071,22 +1122,22 @@ export function windowLayout(input: LayoutInput): readonly LayoutChild[] {
 			visible: child.visible,
 		});
 	}
-	// The editor area's terminal views, in the workbenches' place and for
+	// The Neovim editor's terminal pages, in the workbenches' place and for
 	// their reasons: every one sized whether or not it is drawn, the one on
 	// screen last. When one is drawn no workbench is (the arrangement shows
 	// one or the other), so nothing above is ever under it on screen.
-	const onScreenTerminal = onScreenEditorTerminal(input);
-	for (const editorKey of input.editorTerminals ?? []) {
-		if (editorKey === onScreenTerminal) continue;
+	const onScreenNeovimKey = onScreenNeovim(input);
+	for (const editorKey of input.neovims ?? []) {
+		if (editorKey === onScreenNeovimKey) continue;
 		children.push({
-			identity: { kind: "editorTerminal", editorKey },
+			identity: { kind: "neovim", editorKey },
 			rect: editorRect,
 			visible: false,
 		});
 	}
-	if (onScreenTerminal !== undefined) {
+	if (onScreenNeovimKey !== undefined) {
 		children.push({
-			identity: { kind: "editorTerminal", editorKey: onScreenTerminal },
+			identity: { kind: "neovim", editorKey: onScreenNeovimKey },
 			rect: editorRect,
 			visible: true,
 		});
@@ -1095,10 +1146,21 @@ export function windowLayout(input: LayoutInput): readonly LayoutChild[] {
 	// exactly when a workbench is not — or beside one, which is what a split
 	// is — so "one of {the Agents, a workbench} is on the content area" is a
 	// property of this list rather than a rule somebody has to keep.
+	//
+	// Two views: the Agents view draws the terminal Agents and the
+	// Orchestrator's board, the Conversations view the GUI Agents. Both are
+	// always sized; the one with the Agent on screen is drawn — and both for
+	// the Orchestrator with a GUI Agent, the conversation right of the board
+	// and so above the Agents view.
 	children.push({
 		identity: { kind: "agents" },
 		rect: agentsRect(windowSize, state),
-		visible: agentsVisible(state),
+		visible: agentsVisible(state) && state.conversation !== "whole",
+	});
+	children.push({
+		identity: { kind: "conversations" },
+		rect: conversationsRect(windowSize, state),
+		visible: agentsVisible(state) && state.conversation !== undefined,
 	});
 	// Every Agent terminal that has a view: the one on screen at the right,
 	// and every other one hidden at the content area's size, so that coming
@@ -1193,7 +1255,7 @@ export function sameIdentity(
 	if (left.kind === "terminal" && right.kind === "terminal") {
 		return left.terminalId === right.terminalId;
 	}
-	if (left.kind === "editorTerminal" && right.kind === "editorTerminal") {
+	if (left.kind === "neovim" && right.kind === "neovim") {
 		return left.editorKey === right.editorKey;
 	}
 	return true;

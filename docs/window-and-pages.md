@@ -105,23 +105,25 @@ says so, because the next page is the one that will not know.
 
 ## The pages, and what each of them may say
 
-Nine entries, nine preloads, nine bridges. There is no `?window=` role and
+Ten entries, ten preloads, ten bridges. There is no `?window=` role and
 no runtime question about which page this is: **which page this is, is which
 file main loaded.** (An Agent terminal's page is loaded once per terminal;
 the fragment, `pane.html#<id>`, names which terminal — an instance, not a
 role.)
 
-| Page                  | Entry               | What it draws                                                                                                   | What it may ask for                                                                                                                                                                                                                                                                            |
-| --------------------- | ------------------- | --------------------------------------------------------------------------------------------------------------- | ---------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
-| the window's own page | `index.html`        | the title bar, the drag strip, the three states in which there is no child view to show, the seam of a split    | the projection, the appearance, the window's name, the workbench area, `openModal`, `closeWorkspace`, `chooseWorkspaceFolder`, `openSettings`, `previewLayout`                                                                                                                                 |
-| the Sidebar           | `sidebar.html`      | the leading column: workspaces and their agents, the rail, the row menu, the drag-reorder, the resize handle    | the projection, the appearance, the agent profiles, the repository status, its own rectangle, `menuCommand`, `openModal`, `closeWorkspace`, `openExternalUrl`, `previewLayout`, `focusSurface`, `showContextMenu`, `showTooltip`, `hideTooltip`, `releaseTooltip`                              |
-| the Agents            | `agents.html`       | every running Agent's pane, all mounted, the selected one not hidden: a terminal, or a GUI Agent's conversation | the projection, the appearance, the repository status, the agent actions, the terminal transport, the conversation transport (`conversation`), `openModal`, `openExternalUrl`, `writeClipboard`                                                                                                |
-| an Agent's terminal   | `pane.html`         | an Agent's own terminal, on the right: a terminal surface and nothing else, no header                           | the projection, the appearance, the terminal transport, `openExternalUrl`, `writeClipboard`                                                                                                                                                                                                    |
-| the notices           | `toasts.html`       | what the application has to say, over whatever is on screen, and the notice center                              | `nativeError`, `appCondition`, `actionStarted`, `menuCommand`, `noticeSettings`, `reportListening`, `reportNoticeRetired`, `reportToastsSize`, `retryApp`, `openSettings`, `focusSurface`                                                                                                      |
-| the tooltip           | `tooltip.html`      | one box with a row's facts in it, over whatever is on screen; its GitHub pages are links                        | `tooltipText` in; `tooltipSize`, `tooltipPointer`, `openExternalUrl` (GitHub pages only) and `writeClipboard` (a row's paths) out. **Nothing else** — in particular not the anchor or the side, which are the owner's.                                                                         |
-| the questions         | `picker.html`       | every sheet DevHub stops on, over every workbench                                                               | `modalsChanged` **(only here)**, the projection, the appearance (for the monospace family alone), the agent profiles and actions, a folder's earlier Agent sessions and their previews, every way of opening a Workspace, the two ends of a reviewed message, the worktree close, `closeModal` |
-| Settings              | `settings.html`     | its own window                                                                                                  | `SETTINGS_CHANNELS` in full, plus the failure contract every page has                                                                                                                                                                                                                          |
-| Task Manager          | `task-manager.html` | its own window: what each Workspace, workbench and Agent costs ([task-manager.md](task-manager.md))             | `TASK_MANAGER_CHANNELS` in full, plus the failure contract every page has                                                                                                                                                                                                                      |
+| Page                  | Entry                | What it draws                                                                                                              | What it may ask for                                                                                                                                                                                                                                                                            |
+| --------------------- | -------------------- | -------------------------------------------------------------------------------------------------------------------------- | ---------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
+| the window's own page | `index.html`         | the title bar, the drag strip, the three states in which there is no child view to show, the seam of a split               | the projection, the appearance, the window's name, the workbench area, `openModal`, `closeWorkspace`, `chooseWorkspaceFolder`, `openSettings`, `previewLayout`                                                                                                                                 |
+| the Sidebar           | `sidebar.html`       | the leading column: workspaces and their agents, the rail, the row menu, the drag-reorder, the resize handle               | the projection, the appearance, the agent profiles, the repository status, its own rectangle, `menuCommand`, `openModal`, `closeWorkspace`, `openExternalUrl`, `previewLayout`, `focusSurface`, `showContextMenu`, `showTooltip`, `hideTooltip`, `releaseTooltip`                              |
+| the Agents            | `agents.html`        | every running terminal Agent's pane, all mounted, the selected one not hidden, and the Orchestrator's board                | the projection, the appearance, the repository status, the agent actions, the terminal transport, the conversation transport (`conversation`), `openModal`, `openExternalUrl`, `writeClipboard`                                                                                                |
+| the Conversations     | `conversations.html` | every running GUI Agent's conversation, the same way, in the Agents' rectangle (right of the board for a GUI Orchestrator) | as the Agents (the same preload)                                                                                                                                                                                                                                                               |
+| a terminal            | `pane.html`          | an Agent's own terminal, on the right; or a Workspace's, as its editor area (`editor = "neovim"`): a terminal surface only | the projection, the appearance, the terminal transport, `openExternalUrl`, `writeClipboard`                                                                                                                                                                                                    |
+| a Neovim              | `neovim.html`        | a Neovim drawn from its UI protocol exactly over its terminal pane (`general.editor = "neovim"`)                           | the projection, the appearance, `neovim` (attach, calls, GUI windows), `openExternalUrl` — [neovim-editor.md](neovim-editor.md)                                                                                                                                                                |
+| the notices           | `toasts.html`        | what the application has to say, over whatever is on screen, and the notice center                                         | `nativeError`, `appCondition`, `actionStarted`, `menuCommand`, `noticeSettings`, `reportListening`, `reportNoticeRetired`, `reportToastsSize`, `retryApp`, `openSettings`, `focusSurface`                                                                                                      |
+| the tooltip           | `tooltip.html`       | one box with a row's facts in it, over whatever is on screen; its GitHub pages are links                                   | `tooltipText` in; `tooltipSize`, `tooltipPointer`, `openExternalUrl` (GitHub pages only) and `writeClipboard` (a row's paths) out. **Nothing else** — in particular not the anchor or the side, which are the owner's.                                                                         |
+| the questions         | `picker.html`        | every sheet DevHub stops on, over every workbench                                                                          | `modalsChanged` **(only here)**, the projection, the appearance (for the monospace family alone), the agent profiles and actions, a folder's earlier Agent sessions and their previews, every way of opening a Workspace, the two ends of a reviewed message, the worktree close, `closeModal` |
+| Settings              | `settings.html`      | its own window                                                                                                             | `SETTINGS_CHANNELS` in full, plus the failure contract every page has                                                                                                                                                                                                                          |
+| Task Manager          | `task-manager.html`  | its own window: what each Workspace, workbench and Agent costs ([task-manager.md](task-manager.md))                        | `TASK_MANAGER_CHANNELS` in full, plus the failure contract every page has                                                                                                                                                                                                                      |
 
 Every one of them also has `raiseFailure` and `onTheme`, which is what "a
 DevHub page" means.
@@ -369,7 +371,7 @@ There are three kinds of thing main says, not two. A _projection_ describes the
 model and goes to every page that draws from it. A _failure_ is an event and
 goes to the one page that draws failures. A _palette_ is neither: it is how
 everything in the window is painted, and it goes to every page DevHub draws
-chrome on — which is all nine (every terminal pane among them, and the
+chrome on — which is all ten (every terminal pane among them, and the
 Settings and Task Manager windows, which are told by their own windows'
 `apply…Palette`).
 
@@ -953,9 +955,10 @@ picker. Every command there has an id, a label, a category (`Navigate`, `View`,
 `Category: Label` with the chords actually in effect at its right end, so a
 rebound key reads as the person's own. A command may be palette only — no
 default key — when it already has a gesture elsewhere or is rare:
-`focus_sidebar`, `open_log`, `open_recently_closed`, `preview_color_theme`
-and `open_task_manager` are today
-(`PALETTE_ONLY_COMMANDS`).
+`focus_sidebar`, `open_log`, `open_recently_closed`, `preview_color_theme`,
+`open_task_manager` and `install_cli` (**DevHub: Install 'devhub' command in
+PATH**, the launcher from `main/cli/install.ts`, whichever editor the Workspace
+has) are today (`PALETTE_ONLY_COMMANDS`).
 `navigate_back` and `navigate_forward` are `Cmd+Q H` / `Cmd+Q L` (Vim's left and
 right): `Cmd+[` / `Cmd+]` still work unprefixed on DevHub's own pages, but over a
 workbench the brackets belong to VS Code, and as chords they already belong to
@@ -1082,8 +1085,8 @@ selection passes over it — so Back skips what `Cmd+Q N`/`P` only flicked past:
 | Back and Forward themselves (the arrows, keys, side buttons, swipes)                                                                                                                                                                                                                                                                                                                  | no                    |
 
 "In it" means its views: a workbench (and what it hosts), the Agents' page (a
-GUI conversation or a TUI's xterm) and a terminal pane (`pane.html`, the
-Workspace's terminal view included) — `isDestinationSurface` in
+GUI conversation or a TUI's xterm) and a terminal pane (`pane.html`) and the Neovim
+editor (`neovim.html`) — `isDestinationSurface` in
 `historyKeys.ts`. The Sidebar is choosing where to go, not being somewhere, and
 the window's own page holds the title bar's arrows, so neither counts; nor do
 the modals, the notices, the tooltip, Settings or a Web Inspector. Main sees
@@ -1392,6 +1395,21 @@ included):
   has settled, on the probe that settled it. A probe answered after the person
   came back freezes nothing: the decision is made from the facts as they are
   when the answer lands. A busy one is probed again every 15 s.
+- **A hidden workbench gives back its TextMate worker.** The worker's
+  Oniguruma heap is a WebAssembly memory that grows to what the largest file
+  it tokenized needed (70 MB resident after ~460 KB of TypeScript) and never
+  shrinks. The renderer ends the worker when it answers the probe of a hidden
+  workbench (once per hiding, so before the freeze), and every 30 s while its
+  page stays hidden if the worker has sent nothing for 30 s (freezing off, or
+  something keeping it awake); never while the page is shown
+  (`devhubActivity/browser/hiddenTokenizerWorker.ts`,
+  `patches/vscode/0015-textmate-worker-can-be-released.patch`). Models keep
+  their tokens; each binds to a new worker, which tokenizes it from scratch,
+  when it next needs one — an edit, an editor opening it, lines it is asked
+  for — and one the old worker had not finished binds again as soon as the
+  page is shown. The main thread's own Oniguruma heap (~40 MB after large
+  files) stays: `vscode-oniguruma` loads its WebAssembly once per page and
+  every grammar holds scanners in it.
 - **Discard after a while.** Frozen for `general.workbench_discard_minutes`
   (default 60, `0` never), it is thawed and closed as VS Code unloads every
   window on Cmd+Q (`UnloadReason.QUIT`: unsaved editors backed up by hot exit,

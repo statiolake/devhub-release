@@ -99,6 +99,8 @@ vi.mock("@xterm/xterm", () => {
     }
 
     focus() {}
+
+    clearSelection() {}
   }
 
   return { Terminal: MockTerminal };
@@ -273,6 +275,32 @@ describe("TerminalSurface lifecycle", () => {
     ).toHaveAttribute("aria-label", "Scratch terminal input");
   });
 
+  it("makes no emulator and attaches nothing until it is first shown", async () => {
+    const harness = clientHarness();
+    const view = render(
+      <TerminalSurface
+        surfaceKey="workspace-terminal:00000000-0000-4000-8000-00000000005c"
+        surfaceLabel="Scratch"
+        client={harness.client}
+        hidden
+      />,
+    );
+    await act(async () => {
+      await new Promise((resolve) => setTimeout(resolve, 50));
+    });
+    expect(mocks.terminals).toHaveLength(0);
+    expect(harness.client.attach).not.toHaveBeenCalled();
+    view.rerender(
+      <TerminalSurface
+        surfaceKey="workspace-terminal:00000000-0000-4000-8000-00000000005c"
+        surfaceLabel="Scratch"
+        client={harness.client}
+      />,
+    );
+    await waitFor(() => expect(harness.client.attach).toHaveBeenCalledTimes(1));
+    expect(mocks.terminals).toHaveLength(1);
+  });
+
   it("keeps a pooled surface off the resize path until it is on screen", async () => {
     // A pooled surface sits under `display: none`, where the fit addon has no
     // box to measure and would fall back to 80x24. Sending that would resize
@@ -283,11 +311,18 @@ describe("TerminalSurface lifecycle", () => {
         surfaceKey="workspace-terminal:00000000-0000-4000-8000-00000000005c"
         surfaceLabel="Scratch"
         client={harness.client}
-        hidden
       />,
     );
     await waitFor(() => expect(harness.client.attach).toHaveBeenCalledTimes(1));
     await waitFor(() => expect(harness.client.resize).toHaveBeenCalledTimes(1));
+    view.rerender(
+      <TerminalSurface
+        surfaceKey="workspace-terminal:00000000-0000-4000-8000-00000000005c"
+        surfaceLabel="Scratch"
+        client={harness.client}
+        hidden
+      />,
+    );
     const attachResizes = (harness.client.resize as ReturnType<typeof vi.fn>)
       .mock.calls.length;
     act(() => mocks.observers[0]?.trigger());
@@ -808,6 +843,77 @@ describe("TerminalSurface lifecycle", () => {
   });
 });
 
+describe("TerminalSurface when its pty host ends", () => {
+  const KEY = "workspace-terminal:00000000-0000-4000-8000-00000000005c";
+  const lost = (id: string, sequence: number) =>
+    raw(4, {
+      ...fixture.errorMetadata,
+      attachmentId: id,
+      sequence,
+      error: new TerminalFailure("host_restarted").toWire(),
+    });
+
+  it("says it is reconnecting and attaches again on its own", async () => {
+    const harness = clientHarness();
+    render(
+      <TerminalSurface
+        surfaceKey={KEY}
+        surfaceLabel="Scratch"
+        client={harness.client}
+      />,
+    );
+    await waitFor(() => expect(harness.client.resize).toHaveBeenCalledTimes(1));
+    act(() => harness.handlers[0](lost(harness.receipts[0].attachmentId, 1)));
+    expect(screen.getByText("Reconnecting…")).toBeInTheDocument();
+    expect(screen.queryByRole("button", { name: "Retry" })).toBeNull();
+    await waitFor(() => expect(harness.client.attach).toHaveBeenCalledTimes(2));
+    await waitFor(() => expect(harness.client.resize).toHaveBeenCalledTimes(2));
+    expect(screen.queryByText("Reconnecting…")).toBeNull();
+    expect(screen.queryByRole("button", { name: "Retry" })).toBeNull();
+  });
+
+  it("attaches again when the attach itself was refused as host_restarted", async () => {
+    const harness = clientHarness();
+    const first = harness.client.attach;
+    let refused = false;
+    harness.client.attach = vi.fn(async (request, onFrame) => {
+      if (!refused) {
+        refused = true;
+        throw new TerminalFailure("host_restarted");
+      }
+      return first(request, onFrame);
+    });
+    render(
+      <TerminalSurface
+        surfaceKey={KEY}
+        surfaceLabel="Scratch"
+        client={harness.client}
+      />,
+    );
+    await waitFor(() => expect(harness.client.attach).toHaveBeenCalledTimes(2));
+    await waitFor(() => expect(harness.client.resize).toHaveBeenCalledTimes(1));
+    expect(screen.queryByRole("button", { name: "Retry" })).toBeNull();
+  });
+
+  it("still shows any other failure, with Retry", async () => {
+    const harness = clientHarness();
+    harness.client.attach = vi.fn(async () => {
+      throw new TerminalFailure("pty_unavailable");
+    });
+    render(
+      <TerminalSurface
+        surfaceKey={KEY}
+        surfaceLabel="Scratch"
+        client={harness.client}
+      />,
+    );
+    await waitFor(() =>
+      expect(screen.getByRole("button", { name: "Retry" })).toBeInTheDocument(),
+    );
+    expect(harness.client.attach).toHaveBeenCalledTimes(1);
+  });
+});
+
 describe("TerminalSurface coming on screen disconnected", () => {
   const KEY = "workspace-terminal:00000000-0000-4000-8000-00000000005c";
 
@@ -844,12 +950,24 @@ describe("TerminalSurface coming on screen disconnected", () => {
     });
   }
 
+  /**
+   * A pooled surface that has been on screen once and is hidden now: one
+   * that was never shown has not attached at all, so has nothing to retry.
+   */
+  async function shownThenHidden(client: TerminalClient) {
+    const view = render(surface(client, false));
+    await waitFor(() => expect(client.attach).toHaveBeenCalledTimes(1));
+    await settle();
+    view.rerender(surface(client, true));
+    return view;
+  }
+
   it("reconnects on its own, once, when it is shown", async () => {
     // A pooled Agent whose attach failed while nobody was looking at it. The
     // person selecting it is asking to use it, so it tries again — once. That
     // try failing is the same pane as before: the error, and Retry.
     const harness = failingHarness(2);
-    const view = render(surface(harness.client, true));
+    const view = await shownThenHidden(harness.client);
     await waitFor(() =>
       expect(screen.getByRole("button", { name: "Retry" })).toBeInTheDocument(),
     );
@@ -891,7 +1009,7 @@ describe("TerminalSurface coming on screen disconnected", () => {
 
   it("is simply connected when the one try succeeds", async () => {
     const harness = failingHarness(1);
-    const view = render(surface(harness.client, true));
+    const view = await shownThenHidden(harness.client);
     await waitFor(() =>
       expect(screen.getByRole("button", { name: "Retry" })).toBeInTheDocument(),
     );
@@ -909,11 +1027,154 @@ describe("TerminalSurface coming on screen disconnected", () => {
 
   it("leaves a connected pane alone when it is shown", async () => {
     const harness = clientHarness();
-    const view = render(surface(harness.client, true));
+    const view = await shownThenHidden(harness.client);
     await waitFor(() => expect(harness.client.resize).toHaveBeenCalled());
     view.rerender(surface(harness.client, false));
     await settle();
     expect(harness.client.attach).toHaveBeenCalledTimes(1);
     expect(harness.client.detach).not.toHaveBeenCalled();
+  });
+});
+
+describe("TerminalSurface off screen", () => {
+  const KEY = "workspace-terminal:00000000-0000-4000-8000-00000000005c";
+
+  function surface(client: TerminalClient, hidden: boolean) {
+    return (
+      <TerminalSurface
+        surfaceKey={KEY}
+        surfaceLabel="Scratch"
+        client={client}
+        hidden={hidden}
+      />
+    );
+  }
+
+  function frame(id: string, sequence: number, text: string | Uint8Array) {
+    return output(
+      id,
+      sequence,
+      typeof text === "string" ? new TextEncoder().encode(text) : text,
+    );
+  }
+
+  async function connectedThenHidden() {
+    const harness = clientHarness();
+    const view = render(surface(harness.client, false));
+    await waitFor(() => expect(harness.client.resize).toHaveBeenCalledTimes(1));
+    view.rerender(surface(harness.client, true));
+    return { harness, view };
+  }
+
+  it("acknowledges what arrives while hidden without drawing it, and draws it, in order, when shown", async () => {
+    const { harness, view } = await connectedThenHidden();
+    const id = harness.receipts[0].attachmentId;
+    act(() => harness.handlers[0](frame(id, 1, "one ")));
+    act(() => harness.handlers[0](frame(id, 2, "two")));
+    expect(mocks.terminals[0].writes).toEqual([]);
+    await waitFor(() =>
+      expect(harness.client.acknowledge).toHaveBeenLastCalledWith(
+        expect.objectContaining({ sequence: 2, attachmentId: id }),
+      ),
+    );
+
+    view.rerender(surface(harness.client, false));
+    act(() => harness.handlers[0](frame(id, 3, " three")));
+    expect(mocks.terminals[0].writes).toEqual(["one ", "two", " three"]);
+    // The stream was drawn whole, so the client it came from is kept.
+    expect(harness.client.attach).toHaveBeenCalledTimes(1);
+    expect(harness.client.detach).not.toHaveBeenCalled();
+  });
+
+  it("lets its client go once more arrives while hidden than it keeps, and reads nothing more of it", async () => {
+    const { harness } = await connectedThenHidden();
+    const id = harness.receipts[0].attachmentId;
+    const chunk = new Uint8Array(32 * 1024).fill(0x79);
+    // Four frames of the largest size main sends are what is kept.
+    for (let sequence = 1; sequence <= 4; sequence += 1) {
+      act(() => harness.handlers[0](frame(id, sequence, chunk)));
+    }
+    await waitFor(() =>
+      expect(harness.client.acknowledge).toHaveBeenLastCalledWith(
+        expect.objectContaining({ sequence: 4, attachmentId: id }),
+      ),
+    );
+    expect(harness.client.detach).not.toHaveBeenCalled();
+    act(() => harness.handlers[0](frame(id, 5, chunk)));
+    expect(harness.client.detach).toHaveBeenCalledWith(
+      expect.objectContaining({ attachmentId: id }),
+    );
+    // What the client still had on the way is passed over, not acknowledged.
+    act(() => harness.handlers[0](frame(id, 6, chunk)));
+    await act(async () => {
+      await new Promise((resolve) => setTimeout(resolve, 20));
+    });
+    expect(harness.client.acknowledge).not.toHaveBeenCalledWith(
+      expect.objectContaining({ sequence: 5 }),
+    );
+    expect(harness.client.acknowledge).not.toHaveBeenCalledWith(
+      expect.objectContaining({ sequence: 6 }),
+    );
+    // Nor is its end: the pane still shows what it drew, and is connected.
+    act(() =>
+      harness.handlers[0](
+        raw(3, {
+          ...fixture.exited,
+          attachmentId: id,
+          sequence: 7,
+          reason: "detached",
+        }),
+      ),
+    );
+    expect(harness.client.attach).toHaveBeenCalledTimes(1);
+    expect(screen.queryByRole("alert")).not.toBeInTheDocument();
+    expect(screen.queryByText(/disconnected/i)).not.toBeInTheDocument();
+    expect(mocks.terminals[0].writes).toEqual([]);
+  });
+
+  it("attaches a new client when it is shown after more than it keeps, without saying it is connecting, and the keys typed meanwhile reach it", async () => {
+    const { harness, view } = await connectedThenHidden();
+    const id = harness.receipts[0].attachmentId;
+    // Five frames of the largest size main sends: more than is kept.
+    const chunk = new Uint8Array(32 * 1024).fill(0x79);
+    for (let sequence = 1; sequence <= 5; sequence += 1) {
+      act(() => harness.handlers[0](frame(id, sequence, chunk)));
+    }
+    expect(mocks.terminals[0].writes).toEqual([]);
+    let release: (() => void) | undefined;
+    const attach = harness.client.attach;
+    harness.client.attach = vi.fn(async (request, onFrame) => {
+      await new Promise<void>((resolve) => {
+        release = resolve;
+      });
+      return attach(request, onFrame);
+    });
+
+    view.rerender(surface(harness.client, false));
+    await waitFor(() => expect(harness.client.attach).toHaveBeenCalledTimes(1));
+    expect(harness.client.detach).toHaveBeenCalledWith(
+      expect.objectContaining({ attachmentId: id }),
+    );
+    expect(screen.queryByText("Connecting…")).not.toBeInTheDocument();
+    mocks.terminals[0].emitData("k");
+    expect(harness.client.input).not.toHaveBeenCalled();
+    act(() => release?.());
+    await waitFor(() => expect(harness.client.input).toHaveBeenCalledTimes(1));
+    expect(harness.client.input).toHaveBeenCalledWith(
+      expect.objectContaining({
+        attachmentId: harness.receipts[1].attachmentId,
+        inputSequence: 1,
+        bytes: [0x6b],
+      }),
+    );
+    // The client it replaced was streaming: what it had on the way arrives
+    // on the same channel after the new one started, and is not drawn.
+    act(() => harness.handlers[1](frame(id, 6, "stale")));
+    await act(async () => {
+      await new Promise((resolve) => setTimeout(resolve, 20));
+    });
+    expect(screen.queryByRole("alert")).not.toBeInTheDocument();
+    // Nothing of what was missed is drawn: the new client draws the screen.
+    expect(mocks.terminals[0].writes).toEqual([]);
   });
 });

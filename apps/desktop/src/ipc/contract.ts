@@ -11,6 +11,7 @@
  * are unchanged, so the App Shell components are the same components.
  */
 
+import type { DevhubNeovimApi } from "./neovim.js";
 import type { ShellPalette } from "./palette.js";
 import type { DevhubTerminalApi } from "./terminal.js";
 import type { ConversationApi, FileRange } from "./conversation.js";
@@ -1588,7 +1589,11 @@ export interface ShellPageBridge
 	 */
 	getWindowTitle(): Promise<string>;
 	onWindowTitle(listener: (title: string) => void): () => void;
-	/** Where main has laid the workbench, so the page leaves that hole. */
+	/**
+	 * Where main has laid the workbench, so the page leaves that hole: the
+	 * rectangle as it is now, asked of main as the page starts listening, and
+	 * then each time it moves. Main says it only when it moves.
+	 */
 	onWorkbenchArea(listener: (area: WorkbenchAreaWire) => void): () => void;
 	onEditorPlaceholder(
 		listener: (event: EditorPlaceholderEvent) => void,
@@ -1687,7 +1692,8 @@ export interface SidebarBridge
 	focusSurface(): Promise<void>;
 	/**
 	 * Where main has laid this view, so a row can say where it is in the
-	 * window. See `SidebarAreaWire` — the origin is the owner's number.
+	 * window. See `SidebarAreaWire` — the origin is the owner's number. As
+	 * `onWorkbenchArea`: the rectangle as it is now, then each move.
 	 */
 	onSidebarArea(listener: (area: SidebarAreaWire) => void): () => void;
 	/**
@@ -1887,11 +1893,13 @@ export interface TerminalSurfaceBridge {
 }
 
 /**
- * One Agent's terminal pane — `pane.html`, one view per Agent terminal, the
- * terminal named by the page's fragment (`pane.html#<id>`).
+ * One terminal pane — `pane.html`, one view per Agent terminal, the
+ * terminal named by the page's fragment (`pane.html#<id>`), and with
+ * `general.editor = "neovim"` one per Workspace whose editor area it is
+ * (`pane.html#ws:<workspace id>`, its `ws-` session).
  *
  * The page is a terminal surface on that session and nothing else: no header,
- * no buttons. It reads the projection for its Agent's name and the appearance
+ * no buttons. It reads the projection for its name and the appearance
  * for its font, like the Agents page, and asks nothing of its own; closing is
  * main's (`Cmd+Q X`, the shell exiting, `--tell terminal close`).
  */
@@ -1899,7 +1907,40 @@ export interface PaneBridge
 	extends PageBridge,
 		ProjectionBridge,
 		AppearanceBridge,
-		TerminalSurfaceBridge {}
+		TerminalSurfaceBridge {
+	/**
+	 * Where the terminal's emulator draws its cells, in the page's CSS
+	 * pixels: what a Neovim drawn over one of its panes is placed from
+	 * (`main/editor/terminalNeovims.ts`).
+	 */
+	reportTerminalScreen(terminalId: string, screen: TerminalScreenWire): void;
+}
+
+/** `PaneBridge.reportTerminalScreen`'s rectangle. */
+export interface TerminalScreenWire {
+	readonly x: number;
+	readonly y: number;
+	readonly width: number;
+	readonly height: number;
+}
+
+/**
+ * A Neovim DevHub draws — `neovim.html`, one view per Neovim over a terminal
+ * pane (`general.editor = "neovim"`), named by the page's fragment
+ * (`neovim.html#tnv:<n>`, `main/editor/terminalNeovims.ts`).
+ *
+ * It draws Neovim's UI protocol itself (`shell/neovim/`) and sends back what
+ * the person did as Neovim API calls (`neovim`, `ipc/neovim.ts`). It reads
+ * the projection and the appearance for the font and the Option key, and
+ * opens a link a GUI layer was clicked on.
+ */
+export interface NeovimBridge
+	extends PageBridge,
+		ProjectionBridge,
+		AppearanceBridge {
+	openExternalUrl(url: string): Promise<void>;
+	readonly neovim: DevhubNeovimApi;
+}
 
 /** `general.notice_seconds`, the one setting the notices page reads. */
 export interface NoticeSettingsWire {
@@ -2292,6 +2333,10 @@ export const CHANNELS = {
 	getSnapshot: "devhub:get-snapshot",
 	getAppearance: "devhub:get-appearance",
 	getWindowTitle: "devhub:get-window-title",
+	/** The workbench's rectangle as it is now: what `workbenchAreaChanged` last said. */
+	getWorkbenchArea: "devhub:get-workbench-area",
+	/** The Sidebar's rectangle as it is now: what `sidebarAreaChanged` last said. */
+	getSidebarArea: "devhub:get-sidebar-area",
 	getAgentProfiles: "devhub:get-agent-profiles",
 	dispatch: "devhub:dispatch",
 	replay: "devhub:replay",
@@ -2350,6 +2395,7 @@ export const CHANNELS = {
 	openSettings: "devhub:open-settings",
 	openMicrophoneSettings: "devhub:open-microphone-settings",
 	openExternalUrl: "devhub:open-external-url",
+	reportTerminalScreen: "devhub:report-terminal-screen",
 	writeClipboard: "devhub:write-clipboard",
 	writeClipboardImage: "devhub:write-clipboard-image",
 	writeClipboardRich: "devhub:write-clipboard-rich",

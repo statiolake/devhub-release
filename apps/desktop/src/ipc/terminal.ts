@@ -75,6 +75,7 @@ export type TerminalErrorCode =
 	| "workspace_closing"
 	| "workspace_root_missing"
 	| "workspace_root_inaccessible"
+	| "host_restarted"
 	| "internal";
 
 export interface TerminalError {
@@ -103,6 +104,7 @@ const ERROR_SUMMARIES: Readonly<Record<TerminalErrorCode, string>> = {
 	workspace_closing: "This workspace is closing.",
 	workspace_root_missing: "The workspace folder no longer exists.",
 	workspace_root_inaccessible: "The workspace folder cannot be read.",
+	host_restarted: "The terminal host restarted. Reconnecting.",
 	internal: "The terminal runtime could not complete the request.",
 };
 
@@ -287,7 +289,25 @@ export const TERMINAL_CHANNELS = {
 	acknowledge: "devhub:terminal:acknowledge",
 	detach: "devhub:terminal:detach",
 	frame: "devhub:terminal:frame",
+	/**
+	 * Main → page: the page's `MessagePort` to the pty host of a generation
+	 * (`main/ptyHost/`). A client the host runs sends its frames and takes its
+	 * input, resizes and acks there; attach and detach stay main's.
+	 */
+	port: "devhub:terminal:port",
+	/** Main → page: the pty host of a generation ended; its clients are gone. */
+	restarted: "devhub:terminal:restarted",
 } as const;
+
+/**
+ * What main answers an attach with: the result, and for a client the pty host
+ * runs, the generation of the host whose port carries it. The preload makes a
+ * `TerminalResult` of it for the page.
+ */
+export interface TerminalAttachReply {
+	readonly result: TerminalResult<TerminalAttachReceipt>;
+	readonly hosted?: number;
+}
 
 /**
  * What a terminal request replies.
@@ -395,6 +415,25 @@ export function paneTerminalSurfaceKey(terminalId: string): string {
 /** The surface key for a workspace's terminal, from its workspace id. */
 export function workspaceTerminalSurfaceKey(workspaceId: string): string {
 	return `${WORKSPACE_TERMINAL_SURFACE_PREFIX}${workspaceId}`;
+}
+
+/**
+ * What a Workspace's terminal page (`pane.html#ws:<id>`) is called where an
+ * Agent's terminal is called by its id: the page's fragment, and the
+ * terminal the Neovims over its panes belong to (`editor = "neovim"`, the
+ * editor area). Its surface is `workspaceTerminalSurfaceKey`.
+ */
+export const WORKSPACE_TERMINAL_PAGE_PREFIX = "ws:";
+
+export function workspaceTerminalPageId(workspaceId: string): string {
+	return `${WORKSPACE_TERMINAL_PAGE_PREFIX}${workspaceId}`;
+}
+
+/** The Workspace a terminal page id names, or `undefined` for an Agent's terminal. */
+export function workspaceOfTerminalPage(id: string): string | undefined {
+	return id.startsWith(WORKSPACE_TERMINAL_PAGE_PREFIX)
+		? id.slice(WORKSPACE_TERMINAL_PAGE_PREFIX.length)
+		: undefined;
 }
 
 /** The surface key for an Agent, from its Agent id. */
@@ -860,20 +899,38 @@ export function decodeTerminalFrame(value: unknown): TerminalFrame {
 	throw new Error("unknown terminal frame type");
 }
 
-/** Enforce one attachment identity and a contiguous sequence after decoding. */
+/**
+ * Enforce one attachment identity and a contiguous sequence after decoding.
+ *
+ * `retired` names attachments the surface has let go of on the same channel.
+ * Their frames can still be on the way when the next attach starts — a
+ * client streaming when it is replaced has frames in flight, and its end
+ * after them — and they are not this attachment's to judge: `push` answers
+ * `undefined` for them, whenever they come.
+ */
 export class TerminalFrameDecoder {
 	private attachment?: string;
 	private expectedSequence = 0;
 	private started = false;
 	private terminal = false;
 
+	constructor(
+		private readonly retired: (attachmentId: string) => boolean = () => false,
+	) {}
+
 	get attachmentId(): string | undefined {
 		return this.attachment;
 	}
 
-	push(value: unknown): TerminalFrame {
-		if (this.terminal) throw new Error("terminal frame arrived after exit");
+	push(value: unknown): TerminalFrame | undefined {
 		const frame = decodeTerminalFrame(value);
+		if (
+			frame.attachmentId !== this.attachment &&
+			this.retired(frame.attachmentId)
+		) {
+			return undefined;
+		}
+		if (this.terminal) throw new Error("terminal frame arrived after exit");
 		if (this.attachment === undefined) this.attachment = frame.attachmentId;
 		if (frame.attachmentId !== this.attachment) {
 			throw new Error("attachment identity changed");

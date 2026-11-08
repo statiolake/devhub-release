@@ -3,6 +3,7 @@ import "./terminal.css";
 import { useColorScheme } from "../appearance";
 import { Failure, Waiting } from "../components/shell/SurfaceState";
 import { openXtermSession, type XtermSession } from "../surfaces/xtermSession";
+import { perfProbe } from "../perfProbe";
 import {
   activePalette,
   terminalSurfaceStyle,
@@ -54,9 +55,32 @@ export interface TerminalSurfaceProps {
    * while the person was typing into the Agent beside it — for a screen
    * nobody was looking at. tmux keeps that screen, and the attach that comes
    * with the first show draws it as it is then.
+   *
+   * A surface that has been on screen and is hidden again keeps its client
+   * attached and acknowledges every frame as it arrives, so tmux is never held
+   * back, but does not hand the frames to xterm: parsing a stream nobody sees
+   * was most of this page's thread with four Agents streaming
+   * (docs/process-model.md, phase 6). Coming back draws what was missed —
+   * the frames themselves while they are few (`HIDDEN_TAIL_BYTES`), else an
+   * attach of a new client, which tmux draws from scratch. Once there is
+   * more than that, the client it has is no use to it, and it lets it go
+   * there and then: tmux stops drawing for it, the pty host stops reading
+   * it, and this page stops receiving and acknowledging its frames (phase
+   * 6d). The program in the pane is not held back by it either way; tmux
+   * keeps its screen and history for the client attached on reveal.
    */
   readonly hidden?: boolean;
+  /**
+   * A session that ended (its last window closed, a detach) is attached
+   * again at once — made again — instead of the pane saying it
+   * disconnected: a Workspace's terminal is a place, not a process. Once
+   * every few seconds at most, so a shell that cannot start is still said.
+   */
+  readonly reattachOnExit?: boolean;
 }
+
+/** How soon after one reattach on exit another is refused. */
+const REATTACH_ON_EXIT_MS = 3_000;
 
 type ConnectionState = "connecting" | "connected" | "disconnected";
 
@@ -79,7 +103,27 @@ const DETACHABLE_ERROR = "The terminal connection is unavailable.";
  */
 const HANDSHAKE_SILENCE_MS = 5_000;
 const MAX_HANDSHAKE_BUFFER_FRAMES = 8;
+/**
+ * How long after its pty host ended a surface attaches again. The tmux
+ * session is intact (tmux owns the shell), so the next attach finds it; the
+ * pause lets the detach of the lost client be answered first.
+ */
+const HOST_RESTART_REATTACH_MS = 250;
 const MAX_HANDSHAKE_BUFFER_BYTES = 256 * 1024;
+/**
+ * How much of what a hidden surface was sent it keeps, to draw when it is
+ * shown again.
+ *
+ * Under this, coming back writes the frames it missed, in order, which is the
+ * exact stream and costs one parse of at most this much (a few ms). Over it,
+ * the client is let go, and coming back attaches a new one instead: tmux
+ * starts that client's terminal from nothing — the modes, the cursor, the
+ * whole screen — so nothing that was skipped can be missing from it, and the
+ * cost is one screen however much was missed. The bytes a busy TUI sends
+ * while it sits in the background for a while, or one screen of a stream,
+ * fit; a build log does not.
+ */
+const HIDDEN_TAIL_BYTES = 128 * 1024;
 
 function requestFor(
   surfaceKey: string,
@@ -140,6 +184,7 @@ export function TerminalSurface({
   client,
   hideTitle = false,
   hidden = false,
+  reattachOnExit = false,
 }: TerminalSurfaceProps) {
   const hostRef = useRef<HTMLDivElement>(null);
   // One client per mounted surface: its channel id is what makes a frame this
@@ -147,15 +192,26 @@ export function TerminalSurface({
   const boundClient = useMemo(() => client ?? createTerminalClient(), [client]);
   const clientRef = useRef(boundClient);
   const sessionRef = useRef<XtermSession | null>(null);
-  const controllerRef = useRef<{ retry: () => void } | null>(null);
+  const controllerRef = useRef<{
+    retry: () => void;
+    /** Off screen: frames are acknowledged and not drawn. */
+    park: () => void;
+    /** On screen again: draw what was missed. */
+    reveal: () => void;
+  } | null>(null);
   const hiddenRef = useRef(hidden);
   const [connection, setConnection] = useState<ConnectionState>("connecting");
+  // Connecting again because the pty host the client was in ended, not for
+  // the first time: the spinner says so.
+  const [reconnecting, setReconnecting] = useState(false);
   const [error, setError] = useState<string>();
   const connectionRef = useRef(connection);
   // Once true, stays true: see `hidden`.
   const [shown, setShown] = useState(!hidden);
   if (!hidden && !shown) setShown(true);
 
+  const reattachRef = useRef({ wanted: reattachOnExit, last: 0 });
+  reattachRef.current.wanted = reattachOnExit;
   clientRef.current = boundClient;
   hiddenRef.current = hidden;
   connectionRef.current = connection;
@@ -194,6 +250,24 @@ export function TerminalSurface({
           failed: boolean;
         }
       | undefined;
+    /**
+     * Off screen since the last `reveal`. Its own flag rather than
+     * `hiddenRef`, which a render changes before the effect that reveals the
+     * surface runs: a frame in between would be drawn ahead of the ones it
+     * follows.
+     */
+    let parked = hiddenRef.current;
+    /** What arrived while parked, in order, while it is under the bound. */
+    let missed: Uint8Array[] = [];
+    let missedBytes = 0;
+    /** More arrived while parked than `missed` keeps. */
+    let missedTooMuch = false;
+    /**
+     * Keys typed while a reveal attaches a new client: the pane is on screen
+     * and looks connected, so they are the person's, and they go to the new
+     * client once it is there. `undefined` outside such an attach.
+     */
+    let heldInput: string[] | undefined;
     let session: XtermSession;
     try {
       session = openXtermSession(host, {
@@ -231,12 +305,33 @@ export function TerminalSurface({
       void clientRef.current.detach(detachRequest(surfaceKey, targetReceipt));
     };
 
+    let reattachingFor: number | undefined;
     const fail = (serial: number, failure: unknown) => {
       if (disposed || serial !== attachSerial) return;
       if (inputQueue?.serial === serial) inputQueue.failed = true;
+      if (receipt && !receiptDetached) detachExact(receipt);
+      // The pty host that ran this client ended. The session is tmux's and
+      // still there, so this is not a failure to show: the surface says it
+      // is reconnecting and attaches again, once per client lost. A host
+      // that keeps ending is given up on by main, and the next attach is
+      // then a client in main.
+      if (
+        failure instanceof TerminalFailure &&
+        failure.code === "host_restarted"
+      ) {
+        if (reattachingFor === serial) return;
+        reattachingFor = serial;
+        setConnection("connecting");
+        setReconnecting(true);
+        setError(undefined);
+        setTimeout(() => {
+          if (!disposed && serial === attachSerial) void attach();
+        }, HOST_RESTART_REATTACH_MS);
+        return;
+      }
+      setReconnecting(false);
       setConnection("disconnected");
       setError(terminalErrorSummary(failure));
-      if (receipt && !receiptDetached) detachExact(receipt);
     };
 
     const sendResize = async (
@@ -263,14 +358,29 @@ export function TerminalSurface({
       });
     };
 
-    const attach = async () => {
+    /**
+     * Attach a client, in place of the one there is.
+     *
+     * `quiet` is a reveal's: the pane is on screen showing what it last drew,
+     * so it says nothing about connecting — the new client's first frame
+     * replaces that screen — and keys typed meanwhile wait for the client.
+     */
+    const attach = async ({ quiet = false }: { quiet?: boolean } = {}) => {
       const serial = ++attachSerial;
+      // A new client's terminal is drawn by tmux from nothing, so whatever an
+      // earlier one sent while parked is moot.
+      missed = [];
+      missedBytes = 0;
+      missedTooMuch = false;
+      heldInput = quiet ? [] : undefined;
       const previousReceipt = receipt;
       if (previousReceipt && !receiptDetached) detachExact(previousReceipt);
       receipt = undefined;
       receiptDetached = false;
       inputQueue = undefined;
-      const decoder = new TerminalFrameDecoder();
+      const decoder = new TerminalFrameDecoder((id) =>
+        detachedAttachmentIds.has(id),
+      );
       let started: StartedFrame | undefined;
       let returnedReceipt: TerminalReceipt | undefined;
       let channelFailure: unknown;
@@ -314,7 +424,7 @@ export function TerminalSurface({
         }, HANDSHAKE_SILENCE_MS);
       };
 
-      setConnection("connecting");
+      if (!quiet) setConnection("connecting");
       setError(undefined);
       session.remeasure();
 
@@ -325,8 +435,38 @@ export function TerminalSurface({
         if (frame.attachmentId !== frameReceipt.attachmentId) {
           throw new Error("terminal frame attachment identity changed");
         }
+        // A client this surface let go of (one parked with more than it
+        // keeps): what it still sends, its end included, is not news.
+        if (detachedAttachmentIds.has(frame.attachmentId)) return;
         if (frame.type === "output") {
+          if (parked) {
+            // Acknowledged now, not drawn: tmux is not held back by a view
+            // nobody is looking at. Kept to draw on reveal while it is small.
+            if (missedBytes + frame.bytes.byteLength > HIDDEN_TAIL_BYTES) {
+              // Too much to draw from: the reveal attaches a new client, so
+              // this one is let go now rather than read for nothing until
+              // then. What it still has on the way is passed over.
+              missedTooMuch = true;
+              missed = [];
+              missedBytes = 0;
+              detachExact(frameReceipt);
+              return;
+            }
+            missed.push(frame.bytes);
+            missedBytes += frame.bytes.byteLength;
+            void clientRef.current
+              .acknowledge({
+                schemaVersion: TERMINAL_PROTOCOL_VERSION,
+                surfaceKey,
+                attachmentId: frame.attachmentId,
+                targetGeneration: frameReceipt.targetGeneration,
+                sequence: frame.sequence,
+              })
+              .catch((ackError: unknown) => fail(serial, ackError));
+            return;
+          }
           terminal.write(frame.bytes, () => {
+            perfProbe("terminal-output", { surfaceKey, bytes: frame.bytes });
             if (
               disposed ||
               serial !== attachSerial ||
@@ -353,6 +493,15 @@ export function TerminalSurface({
             summary: frame.error.summary,
           });
         } else if (frame.type === "exited") {
+          const reattach = reattachRef.current;
+          const now = Date.now();
+          if (reattach.wanted && now - reattach.last > REATTACH_ON_EXIT_MS) {
+            reattach.last = now;
+            detachExact(frameReceipt);
+            setConnection("connecting");
+            queueMicrotask(() => controllerRef.current?.retry());
+            return;
+          }
           setConnection("disconnected");
           setError("The terminal session disconnected. Retry to reconnect.");
           detachExact(frameReceipt);
@@ -366,6 +515,7 @@ export function TerminalSurface({
         if (handshakeTimer !== undefined) armHandshakeWatchdog();
         try {
           const frame = decoder.push(value);
+          if (frame === undefined) return;
           if (frame.type === "started") {
             started = frame;
             if (returnedReceipt) {
@@ -449,7 +599,11 @@ export function TerminalSurface({
           tail: Promise.resolve(),
           failed: false,
         };
+        const held = heldInput ?? [];
+        heldInput = undefined;
+        for (const data of held) sendInput(data);
         setConnection("connected");
+        setReconnecting(false);
         await sendResize(returnedReceipt, session.geometry, serial);
       } catch (attachError: unknown) {
         clearHandshakeWatchdog();
@@ -457,11 +611,12 @@ export function TerminalSurface({
         // rejected it, or after a replacement/unmount. Always release exactly
         // that returned opaque handle; stale channels are ignored by serial.
         if (returnedReceipt) detachExact(returnedReceipt);
+        if (serial === attachSerial) heldInput = undefined;
         fail(serial, attachError);
       }
     };
 
-    const dataDisposable = terminal.onData((data) => {
+    const sendInput = (data: string) => {
       const queue = inputQueue;
       const currentReceipt = receipt;
       if (
@@ -503,6 +658,14 @@ export function TerminalSurface({
           })
           .catch((inputError: unknown) => fail(queue.serial, inputError));
       }
+    };
+
+    const dataDisposable = terminal.onData((data) => {
+      if (heldInput !== undefined) {
+        heldInput.push(data);
+        return;
+      }
+      sendInput(data);
     });
 
     const focusTerminal = () => terminal.focus();
@@ -513,6 +676,28 @@ export function TerminalSurface({
     controllerRef.current = {
       retry() {
         void attach();
+      },
+      park() {
+        parked = true;
+      },
+      reveal() {
+        if (!parked) return;
+        parked = false;
+        // A pane that is disconnected is retried by the caller, and that
+        // attach draws everything.
+        if (connectionRef.current === "disconnected") return;
+        if (missedTooMuch) {
+          terminal.clearSelection();
+          void attach({ quiet: true });
+          return;
+        }
+        for (const bytes of missed) {
+          terminal.write(bytes, () => {
+            perfProbe("terminal-output", { surfaceKey, bytes });
+          });
+        }
+        missed = [];
+        missedBytes = 0;
       },
     };
 
@@ -535,9 +720,14 @@ export function TerminalSurface({
   }, [surfaceKey, shown]);
 
   useEffect(() => {
+    if (hidden) {
+      controllerRef.current?.park();
+      return;
+    }
+    // What arrived while it was off screen, drawn before anything newer.
+    controllerRef.current?.reveal();
     // Coming back on screen is the first moment the host has a real box, so
     // the size the pane missed while it was pooled is sent now.
-    if (hidden) return;
     sessionRef.current?.remeasure();
     // Selecting a surface is a request to type into it, whether it is being
     // attached for the first time or coming back out of the pool.
@@ -587,7 +777,9 @@ export function TerminalSurface({
         aria-label={`${surfaceLabel} terminal`}
         tabIndex={0}
       />
-      {connection === "connecting" && <Waiting label="Connecting…" />}
+      {connection === "connecting" && (
+        <Waiting label={reconnecting ? "Reconnecting…" : "Connecting…"} />
+      )}
       {connection === "disconnected" && (
         <Failure
           summary="The terminal session is not connected."

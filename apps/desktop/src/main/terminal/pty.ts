@@ -15,7 +15,7 @@
  * native module present.
  */
 
-import { createRequire } from "node:module";
+import { requireFromSubmodule } from "../submoduleRequire.js";
 
 /** The parts of node-pty's surface DevHub uses. */
 interface NodePtyProcess {
@@ -60,13 +60,7 @@ let cached: NodePtyModule | undefined;
  * caller surfaces it.
  */
 export function nodePty(): NodePtyModule {
-	if (cached) return cached;
-	const requireHere = createRequire(import.meta.url);
-	// Resolve *from* the submodule's package.json, so node-pty's own
-	// dependencies come from `vscode/node_modules` as well.
-	const submodule = requireHere.resolve("code-oss-dev/package.json");
-	const requireFromSubmodule = createRequire(submodule);
-	cached = requireFromSubmodule("node-pty") as NodePtyModule;
+	cached ??= requireFromSubmodule("node-pty") as NodePtyModule;
 	return cached;
 }
 
@@ -101,6 +95,21 @@ export interface Pty {
 }
 
 export type PtyFactory = (launch: PtyLaunch) => Pty;
+
+/**
+ * What a machine would open on *this* machine for a PTY of its own, said
+ * without opening it: the program and its environment as `openPty` takes them,
+ * and what to give back once the PTY has ended (an SSH session slot).
+ *
+ * This is how a terminal client is started somewhere other than the process
+ * that asked for it — the pty host (`main/ptyHost/`) — while the machine's own
+ * rules for starting one stay the machine's (`Runtime.ptyPlan`).
+ */
+export interface PtyPlan {
+	readonly launch: PtyLaunch;
+	/** Called once, when the PTY has ended or was never opened. Idempotent. */
+	ended(): void;
+}
 
 /**
  * The environment the tmux client starts with.

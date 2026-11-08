@@ -33,7 +33,7 @@ import { basename, join } from "node:path";
 import { activityCounters, COUNTER } from "../diagnostics/counters.js";
 import { RollingTally } from "../diagnostics/rollingTally.js";
 import { runBounded } from "../terminal/command.js";
-import { openPty, type Pty } from "../terminal/pty.js";
+import { openPty, type Pty, type PtyPlan } from "../terminal/pty.js";
 import { gitDirectoryOf } from "./gitDirectory.js";
 import { openByteStream } from "./byteStream.js";
 import { resolveExecutable } from "../shell/runtimes.js";
@@ -266,6 +266,11 @@ export class LocalRuntime implements Runtime {
 		return openPty(request);
 	}
 
+	/** Here a PTY is the program itself, and nothing is held for it. */
+	ptyPlan(request: PtyRequest): PtyPlan {
+		return { launch: request, ended: () => undefined };
+	}
+
 	spawnStream(request: StreamRequest): ByteStream {
 		const file = request.argv[0];
 		if (file === undefined) {
@@ -281,6 +286,7 @@ export class LocalRuntime implements Runtime {
 					env: request.env ?? {},
 				}),
 			request.cancel,
+			request.to,
 		);
 	}
 
@@ -466,6 +472,11 @@ export class LocalRuntime implements Runtime {
 	/** Already here: the port on this Mac is the port. See `Runtime.forwardLoopbackPort`. */
 	forwardLoopbackPort(_port: number): Promise<LoopbackForward> {
 		return Promise.resolve({ to: undefined, close: () => Promise.resolve() });
+	}
+
+	/** Already here: the socket is its own path. See `Runtime.forwardUnixSocket`. */
+	forwardUnixSocket(remotePath: string, _localPath: string): Promise<string> {
+		return Promise.resolve(remotePath);
 	}
 
 	/** Already here. See `Runtime.commandFromHere`. */

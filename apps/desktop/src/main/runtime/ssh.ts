@@ -30,7 +30,7 @@
 
 import { Buffer } from "node:buffer";
 import { createHash } from "node:crypto";
-import { mkdir } from "node:fs/promises";
+import { mkdir, rm } from "node:fs/promises";
 import { createServer, connect, type Socket } from "node:net";
 import { homedir } from "node:os";
 import { join } from "node:path";
@@ -48,7 +48,12 @@ import {
 	type CommandOutput,
 } from "../terminal/command.js";
 import { CancellationToken, portFailure } from "../terminal/ports.js";
-import { openPty, type Pty, type PtyFactory } from "../terminal/pty.js";
+import {
+	openPty,
+	type Pty,
+	type PtyFactory,
+	type PtyPlan,
+} from "../terminal/pty.js";
 import {
 	REMOTE_REPOSITORY_FOCUS_REFRESH_MIN_INTERVAL_MS,
 	remoteReconcileIntervalMs,
@@ -477,6 +482,20 @@ interface HeldForward {
 	readonly remotePath: string;
 }
 
+/**
+ * The `-L` spec that forwards a unix socket on the host to one here. Both
+ * ends are paths, so no port is chosen and nothing listens on TCP.
+ */
+export function unixSocketForwardSpec(
+	localPath: string,
+	remotePath: string,
+): string {
+	if (localPath.includes(":") || remotePath.includes(":")) {
+		throw new Error("a forwarded socket path cannot contain ':'");
+	}
+	return `${localPath}:${remotePath}`;
+}
+
 /** How long a probe of a local forward waits before calling it dead. */
 const FORWARD_PROBE_MS = 3000;
 
@@ -522,7 +541,12 @@ export class SshRuntime
 		this.#controlDirectory = options.controlDirectory;
 		this.#sshPath = options.sshPath ?? "ssh";
 		this.#ptyFactory = options.ptyFactory ?? openPty;
-		this.#localEnvironment = options.localEnvironment ?? process.env;
+		// A copy, once: main's `process.env` is a host object, slow to read
+		// whole and refused by a utility process's `postMessage`, and every
+		// command and pty for this host carries it to the process host or the
+		// pty host. Taken when the host is first reached, which is after the
+		// login environment was adopted into it (`startRuntimes`).
+		this.#localEnvironment = options.localEnvironment ?? { ...process.env };
 		this.#deliveries = { tmux: options.tmux, bash: options.bash };
 		this.#freePort = options.freePort ?? freeLocalPort;
 		if (!fitsControlPath(this.#controlDirectory)) {
@@ -682,6 +706,18 @@ export class SshRuntime
 	 * tmux refuses to attach.
 	 */
 	spawnPty(request: PtyRequest): Pty {
+		const plan = this.ptyPlan(request);
+		const pty = this.#ptyFactory(plan.launch);
+		pty.onExit(() => plan.ended());
+		return pty;
+	}
+
+	/**
+	 * The ssh client `spawnPty` opens, said rather than opened, for a PTY
+	 * opened in the pty host. Its session slot is taken now and given back by
+	 * `ended`, as `spawnPty` gives it back when its PTY exits.
+	 */
+	ptyPlan(request: PtyRequest): PtyPlan {
 		const login = this.login;
 		if (login === undefined) {
 			throw new Error(
@@ -698,26 +734,28 @@ export class SshRuntime
 		// A pty holds a session for as long as it is open, so it holds a slot
 		// for as long as it is open. It takes one without waiting — see
 		// `MuxSessions` — because a person pressed a key and an exec did not.
+		// Idempotent already (`MuxSessions`), as `PtyPlan.ended` must be.
 		const release = this.#sessions.take();
-		const pty = this.#ptyFactory({
-			file: this.#sshPath,
-			args: [
-				...sshOptionArgv(this.#controlDirectory),
-				"-tt",
-				this.#host,
-				"--",
-				script,
-			],
-			// The ssh client runs here; the remote `cd` is in the script.
-			cwd: homedir(),
-			cols: request.cols,
-			rows: request.rows,
-			pixelWidth: request.pixelWidth,
-			pixelHeight: request.pixelHeight,
-			env: this.#localEnvironment,
-		});
-		pty.onExit(release);
-		return pty;
+		return {
+			launch: {
+				file: this.#sshPath,
+				args: [
+					...sshOptionArgv(this.#controlDirectory),
+					"-tt",
+					this.#host,
+					"--",
+					script,
+				],
+				// The ssh client runs here; the remote `cd` is in the script.
+				cwd: homedir(),
+				cols: request.cols,
+				rows: request.rows,
+				pixelWidth: request.pixelWidth,
+				pixelHeight: request.pixelHeight,
+				env: this.#localEnvironment,
+			},
+			ended: release,
+		};
 	}
 
 	/**
@@ -785,6 +823,31 @@ export class SshRuntime
 				}
 			},
 		};
+	}
+
+	/**
+	 * A unix socket on this host, as a unix socket here: `ssh -O forward -L
+	 * <local>:<remote>` on the master that is already up. Cancel-first, as
+	 * `#forward` is, and the local file removed first: ssh will not bind over
+	 * a socket file a previous forward left. See `Runtime.forwardUnixSocket`.
+	 */
+	async forwardUnixSocket(
+		remotePath: string,
+		localPath: string,
+	): Promise<string> {
+		await this.#ensureControlDirectory();
+		const spec = unixSocketForwardSpec(localPath, remotePath);
+		await this.#mux("cancel", "-L", spec);
+		await rm(localPath, { force: true });
+		const forwarded = await this.#mux("forward", "-L", spec);
+		if (forwarded.code !== 0) {
+			const said = lastLine(forwarded.stderr.toString("utf8"));
+			this.lastFailure = said;
+			throw new Error(
+				`DevHub could not forward ${remotePath} on ${this.#host} to this Mac: ${said}`,
+			);
+		}
+		return localPath;
 	}
 
 	/**

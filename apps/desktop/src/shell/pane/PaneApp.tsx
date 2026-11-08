@@ -1,6 +1,10 @@
 /**
- * One Agent's terminal pane: a terminal surface on that terminal's tmux
- * session, filling the view. No header, no close button, no focus mark.
+ * One terminal pane: a terminal surface on a tmux session, filling the view.
+ * No header, no close button, no focus mark. Either an Agent's terminal
+ * (`pane.html#<terminal id>`, its `tm-` session), or — with
+ * `[general] editor = "neovim"` — a Workspace's editor area
+ * (`pane.html#ws:<workspace id>`, its `ws-` session), which is attached again
+ * by itself when its session ends: a Workspace's terminal is a place.
  *
  * # Where this view is
  *
@@ -21,18 +25,9 @@
  *
  * A person who wants a second shell splits inside it with tmux's own keys;
  * DevHub draws one terminal pane.
- *
- * # The editor area's terminal view
- *
- * The same page is the editor area while it shows the Workspace's terminal
- * rather than its VS Code editor (`docs/terminal-mode.md`): a fragment of
- * `workspace:<id>` names a Workspace instead of an Agent terminal, and the
- * surface is that Workspace's own tmux session (`workspace-terminal:<id>`) —
- * the session the workbench's DevHub terminal tabs attach to. One terminal
- * surface for both, not a second implementation.
  */
 
-import { useMemo } from "react";
+import { useCallback, useMemo } from "react";
 import { devhub } from "./client";
 import {
   useAppearance,
@@ -47,11 +42,11 @@ import type {
 } from "../../ipc/appShell";
 import {
   paneTerminalSurfaceKey,
+  workspaceOfTerminalPage,
   workspaceTerminalSurfaceKey,
 } from "../../ipc/terminal";
-
-/** The fragment that names a Workspace's editor-area terminal. */
-const WORKSPACE_FRAGMENT = "workspace:";
+import type { TerminalScreenWire } from "../../ipc/contract";
+import { useTerminalScreenReport } from "./screenReport";
 
 export function PaneApp({ terminalId }: { readonly terminalId: string }) {
   const bridge = useMemo(() => devhub(), []);
@@ -60,41 +55,43 @@ export function PaneApp({ terminalId }: { readonly terminalId: string }) {
   // from a dispatch here, is the picker's to draw.
   const { state, attempt } = useProjection(bridge, reportFailure, () => {});
   const appearance = useAppearance(bridge, reportFailure, attempt);
+  useTerminalScreenReport(
+    useCallback(
+      (screen: TerminalScreenWire) => {
+        bridge.reportTerminalScreen(terminalId, screen);
+      },
+      [bridge, terminalId],
+    ),
+  );
   if (state.status !== "ready") return null;
-  if (terminalId.startsWith(WORKSPACE_FRAGMENT)) {
-    const workspaceId = terminalId.slice(WORKSPACE_FRAGMENT.length);
-    const workspace = state.snapshot.workspaces.find(
-      (candidate) => candidate.id === workspaceId,
-    );
-    // Like an Agent terminal's: main takes the view away once its Workspace
-    // is gone from the model.
-    if (!workspace) return null;
-    return (
-      <div className="app-shell pane-page">
-        <div className="pane-body">
-          <TerminalSurface
-            surfaceKey={workspaceTerminalSurfaceKey(workspaceId)}
-            surfaceLabel={`${workspace.label} terminal`}
-            appearance={appearance}
-            hideTitle
-          />
-        </div>
-      </div>
-    );
-  }
-  const found = findTerminal(state.snapshot, terminalId);
+  const workspaceId = workspaceOfTerminalPage(terminalId);
+  const workspace =
+    workspaceId === undefined
+      ? undefined
+      : state.snapshot.workspaces.find((one) => one.id === workspaceId);
+  const found =
+    workspaceId === undefined
+      ? findTerminal(state.snapshot, terminalId)
+      : undefined;
   // The pane outlives its terminal by at most one projection: main takes the
   // view away once the terminal is gone from the model.
-  if (!found) return null;
-  const name = `${found.agent.displayName}'s terminal`;
+  if (!found && !workspace) return null;
+  const name = found
+    ? `${found.agent.displayName}'s terminal`
+    : `${workspace?.label ?? "Workspace"} terminal`;
   return (
     <div className="app-shell pane-page">
       <div className="pane-body">
         <TerminalSurface
-          surfaceKey={paneTerminalSurfaceKey(terminalId)}
+          surfaceKey={
+            workspaceId === undefined
+              ? paneTerminalSurfaceKey(terminalId)
+              : workspaceTerminalSurfaceKey(workspaceId)
+          }
           surfaceLabel={name}
           appearance={appearance}
           hideTitle
+          reattachOnExit={workspaceId !== undefined}
         />
       </div>
     </div>

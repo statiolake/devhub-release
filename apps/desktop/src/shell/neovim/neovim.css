@@ -1,0 +1,891 @@
+/*
+ * The Neovim editor page. The grids are Neovim's colours; everything DevHub
+ * draws around them — the tab strip, the command line, the completion menu,
+ * the status — wears DevHub's own tokens.
+ */
+
+/*
+ * Symbols Nerd Font Mono (Nerd Fonts 3.5.1, MIT and the icon sets' own
+ * licences: distribution/licenses/Nerd-Fonts-Symbols-Only.txt), for the Nerd
+ * Font icons only — the private-use areas and the IEC power symbols — so it
+ * can come first in every stack here (`ICON_FAMILY` in painter.ts) without
+ * touching any other character of `guifont`.
+ */
+@font-face {
+  font-family: "DevHub Nerd Symbols";
+  src: url("./fonts/SymbolsNerdFontMono-Regular.ttf") format("truetype");
+  font-display: block;
+  unicode-range: U+23FB-23FE, U+2B58, U+E000-F8FF, U+F0000-FFFFD;
+}
+
+.neovim-page {
+  width: 100%;
+  height: 100%;
+  background: var(--surface);
+  /* The tab strip and anything else in the page's own face: icons first. */
+  font-family:
+    "DevHub Nerd Symbols",
+    -apple-system,
+    BlinkMacSystemFont,
+    "SF Pro Text",
+    sans-serif;
+}
+
+.neovim-surface {
+  position: relative;
+  display: flex;
+  flex-direction: column;
+  width: 100%;
+  height: 100%;
+}
+
+.nvim-host {
+  position: relative;
+  flex: 1;
+  min-height: 0;
+  overflow: hidden;
+  cursor: text;
+}
+
+.nvim-grids {
+  position: absolute;
+  inset: 0;
+  font-variant-ligatures: none;
+}
+
+.nvim-grid {
+  position: absolute;
+  image-rendering: auto;
+}
+
+/* A window scrolling in pixels (smoothScroll.ts): its text area, in which
+   its canvas and the ghost of its last view move by transforms only. */
+.nvim-scroll-port {
+  position: absolute;
+  overflow: hidden;
+}
+
+.nvim-scroll-port > .nvim-grid {
+  will-change: transform;
+}
+
+/*
+ * Floats: one shadow per panel of them (`floats.ts`: floats edge to edge
+ * are one panel, a float alone is one too), under the union of their
+ * outlines, with DevHub's hairline unless every member draws a border of
+ * lines itself; the canvases round only the panel's outer corners.
+ */
+.nvim-float-shadow {
+  position: absolute;
+  left: 0;
+  top: 0;
+  pointer-events: none;
+  filter: drop-shadow(
+      0 0 0.6px color-mix(in srgb, var(--primary) 30%, transparent)
+    )
+    drop-shadow(0 6px 10px rgb(0 0 0 / 22%));
+}
+
+.nvim-float-shadow.nvim-float-shadow-lined {
+  filter: drop-shadow(0 6px 10px rgb(0 0 0 / 20%));
+}
+
+.nvim-float-shadow.nvim-float-shadow-none {
+  filter: none;
+}
+
+.nvim-float-shadow > div {
+  position: absolute;
+}
+
+/*
+ * A framed float's title or footer (`frame.ts`): a label on its line, the
+ * line broken around it.
+ */
+.nvim-float-frames {
+  position: absolute;
+  left: 0;
+  top: 0;
+  pointer-events: none;
+}
+
+.nvim-float-frames > div {
+  position: absolute;
+}
+
+.nvim-frame-labels {
+  position: absolute;
+  left: 0;
+  top: 0;
+  pointer-events: none;
+}
+
+.nvim-frame-labels > .nvim-frame-label {
+  position: absolute;
+  box-sizing: border-box;
+  white-space: pre;
+  text-align: center;
+  overflow: hidden;
+}
+
+.nvim-cursor {
+  position: absolute;
+  pointer-events: none;
+  overflow: hidden;
+  white-space: pre;
+  text-align: center;
+  font: inherit;
+}
+
+.nvim-cursor-glide {
+  transition:
+    left 70ms cubic-bezier(0.2, 0.8, 0.2, 1),
+    top 70ms cubic-bezier(0.2, 0.8, 0.2, 1);
+}
+
+.nvim-cursor-unfocused {
+  background: transparent !important;
+  color: transparent !important;
+  outline: 1px solid currentColor;
+  outline-color: var(--secondary);
+  outline-offset: -1px;
+}
+
+.nvim-cursor-unfocused-thin,
+.nvim-cmdline-caret-unfocused {
+  opacity: 0.4;
+}
+
+/* The IME's preedit: a canvas the painter draws as it draws the grid. */
+.nvim-preedit {
+  position: absolute;
+  z-index: 300;
+  pointer-events: none;
+}
+
+/* Where the IME's candidate window opens; nothing of it is seen. */
+.nvim-input {
+  position: absolute;
+  z-index: -1;
+  width: 1px;
+  padding: 0;
+  border: 0;
+  margin: 0;
+  overflow: hidden;
+  resize: none;
+  white-space: pre;
+  opacity: 0;
+  caret-color: transparent;
+  outline: none;
+}
+
+.nvim-tabline {
+  display: flex;
+  flex: none;
+  height: 31px;
+  padding: 0 8px;
+  /* The strip's bottom line is its ground's last pixel row, so the current
+     tab, the editor's ground, covers it and joins the editor. */
+  background: linear-gradient(to top, var(--line-soft) 1px, var(--chrome) 1px);
+}
+
+.nvim-tabline-tabs {
+  display: flex;
+  flex: 1;
+  min-width: 0;
+  gap: 2px;
+  align-items: stretch;
+  overflow-x: auto;
+  scrollbar-width: none;
+}
+
+/* More tabs beyond an edge: that edge fades out (TabStrip.tsx). */
+.nvim-tabline-more-left {
+  mask-image: linear-gradient(to right, transparent, black 28px);
+}
+
+.nvim-tabline-more-right {
+  mask-image: linear-gradient(to left, transparent, black 28px);
+}
+
+.nvim-tabline-more-left.nvim-tabline-more-right {
+  mask-image: linear-gradient(
+    to right,
+    transparent,
+    black 28px,
+    black calc(100% - 28px),
+    transparent
+  );
+}
+
+.nvim-tab {
+  flex: none;
+  max-width: 220px;
+  padding: 0 12px;
+  border: 0;
+  margin-top: 4px;
+  background: transparent;
+  color: var(--secondary);
+  font: inherit;
+  font-size: 12px;
+  white-space: nowrap;
+  text-overflow: ellipsis;
+  overflow: hidden;
+}
+
+.nvim-tab:hover {
+  background: var(--wash);
+  color: var(--primary);
+}
+
+/* The current tab is the editor's own ground, joined to it as an editor's
+   tab is: over the strip's bottom line, with a hairline each side. */
+.nvim-tab-current,
+.nvim-tab-current:hover {
+  background: var(--nvim-editor-ground, var(--surface));
+  color: var(--primary);
+}
+
+.nvim-cmdline {
+  position: absolute;
+  z-index: 400;
+  box-sizing: border-box;
+  border-radius: 10px;
+  background: var(--raised, var(--surface));
+  color: var(--primary);
+  box-shadow:
+    0 0 0 1px var(--line),
+    0 12px 32px rgb(0 0 0 / 30%);
+  /* The grid's own font is set on the element (`fontOf`); this is the
+     token the rule stands on until it is. */
+  font-family: "DevHub Nerd Symbols", var(--font-mono);
+  text-autospace: no-autospace;
+  text-spacing-trim: space-all;
+  font-variant-ligatures: none;
+  white-space: pre-wrap;
+  word-break: break-all;
+  animation: nvim-arrive 120ms cubic-bezier(0.2, 0.8, 0.2, 1);
+}
+
+.nvim-cmdline-block {
+  opacity: 0.8;
+}
+
+.nvim-cmdline-row {
+  display: flex;
+}
+
+/* `firstc` or an `input()` prompt, on whole cells as Neovim's own command
+   line has it: the text starts where a plugin told `g:ui_cmdline_pos`
+   expects it. */
+.nvim-cmdline-firstc {
+  flex: none;
+  min-width: var(--nvim-cell);
+  overflow: hidden;
+  color: var(--accent);
+  font-weight: 600;
+}
+
+/* The text on cells (`cmdline.ts`): each character on the cells Neovim
+   gives it, the caret on the cursor's. */
+.nvim-cmdline-text {
+  position: relative;
+  flex: 1;
+}
+
+.nvim-cmdline-cell {
+  position: absolute;
+  text-align: center;
+  white-space: pre;
+}
+
+.nvim-cmdline-special {
+  color: var(--accent);
+}
+
+.nvim-cmdline-caret {
+  position: absolute;
+  pointer-events: none;
+  overflow: hidden;
+  white-space: pre;
+  text-align: center;
+  background: var(--accent);
+}
+
+.nvim-cmdline-caret-block {
+  color: var(--raised, var(--surface));
+}
+
+/* An IME composing in the bar: its preedit carries the caret. */
+.nvim-composing .nvim-cmdline-caret {
+  visibility: hidden;
+}
+
+/*
+ * The completion menu (`ext_popupmenu`): a popup in the floats' radius
+ * (6 px, `FLOAT_RADIUS`), its rows the editor's line. The selection is a
+ * band inset half the radius (3 px) and rounded by the rest (3 px), so its
+ * corners are concentric with the menu's. Side padding makes one cell from
+ * the menu's edge to the mark; a cell between the mark and the word.
+ */
+.nvim-pum {
+  --nvim-pum-inset: 3px;
+
+  position: absolute;
+  z-index: 450;
+  box-sizing: border-box;
+  min-width: calc(var(--nvim-cell) * 20);
+  max-width: 480px;
+  max-height: 280px;
+  padding: var(--nvim-pum-inset);
+  overflow-y: auto;
+  border-radius: 6px;
+  background: var(--raised, var(--surface));
+  color: var(--primary);
+  box-shadow:
+    0 0 0 1px var(--line),
+    0 8px 24px rgb(0 0 0 / 24%);
+  text-autospace: no-autospace;
+  text-spacing-trim: space-all;
+  font-variant-ligatures: none;
+  scrollbar-width: thin;
+  animation: nvim-arrive 90ms cubic-bezier(0.2, 0.8, 0.2, 1);
+}
+
+.nvim-pum-item {
+  display: flex;
+  align-items: baseline;
+  height: var(--nvim-row);
+  padding: 0 calc(var(--nvim-cell) - var(--nvim-pum-inset));
+  border-radius: calc(6px - var(--nvim-pum-inset));
+  white-space: nowrap;
+}
+
+.nvim-pum-selected {
+  background: var(--nvim-pum-sel-bg, var(--selection));
+  color: var(--nvim-pum-sel-fg, inherit);
+}
+
+/* The kind's mark: a cap-height square on the baseline, centred on its
+   cell, a cell before the word (an empty cell when there is no kind). */
+.nvim-pum-mark {
+  flex: none;
+  width: 1cap;
+  height: 1cap;
+  margin: 0 calc(var(--nvim-cell) * 1.5 - 0.5cap) 0
+    calc(var(--nvim-cell) * 0.5 - 0.5cap);
+  overflow: visible;
+}
+
+.nvim-pum-word {
+  flex: 1;
+  min-width: 0;
+  overflow: hidden;
+  text-overflow: ellipsis;
+}
+
+/* Labels about the word, in the UI face a step under the editor's size:
+   the kind's name (`PmenuKind`) and the item's source (`PmenuExtra`). */
+.nvim-pum-kind,
+.nvim-pum-menu {
+  flex: none;
+  margin-left: calc(var(--nvim-cell) * 2);
+  font-family:
+    "DevHub Nerd Symbols",
+    -apple-system,
+    BlinkMacSystemFont,
+    "SF Pro Text",
+    sans-serif;
+  font-size: var(--nvim-label-size);
+}
+
+.nvim-pum-kind {
+  color: var(--nvim-pum-kind, var(--nvim-pum-muted, var(--tertiary)));
+}
+
+.nvim-pum-menu {
+  margin-left: var(--nvim-cell);
+  color: var(--nvim-pum-extra, var(--nvim-pum-muted, var(--tertiary)));
+}
+
+.nvim-pum-selected .nvim-pum-kind {
+  color: var(--nvim-pum-kind-sel, var(--nvim-pum-kind, inherit));
+}
+
+.nvim-pum-selected .nvim-pum-menu {
+  color: var(--nvim-pum-extra-sel, var(--nvim-pum-extra, inherit));
+}
+
+.nvim-gui-window {
+  position: absolute;
+  display: flex;
+  overflow: hidden;
+  box-shadow: inset 0 0 0 1px var(--line-soft);
+}
+
+.nvim-gui-current {
+  box-shadow: inset 0 0 0 1px var(--accent);
+}
+
+/* A GUI buffer's second window: where its content is, said quietly. */
+.nvim-gui-elsewhere {
+  align-items: center;
+  justify-content: center;
+  color: var(--tertiary);
+  font-size: 12px;
+}
+
+.nvim-gui-elsewhere > span {
+  flex: none;
+}
+
+.nvim-gui-window iframe {
+  flex: 1;
+  border: 0;
+  background: transparent;
+}
+
+.nvim-gui-window > * {
+  flex: 1;
+  min-width: 0;
+}
+
+.nvim-status {
+  position: absolute;
+  inset: 0;
+  z-index: 500;
+  display: flex;
+  flex-direction: column;
+  gap: 12px;
+  align-items: center;
+  justify-content: center;
+  color: var(--secondary);
+  pointer-events: none;
+}
+
+.nvim-status-failed {
+  background: var(--surface);
+  color: var(--primary);
+  pointer-events: auto;
+}
+
+.nvim-status-failed p {
+  max-width: 520px;
+  margin: 0;
+  text-align: center;
+  white-space: pre-wrap;
+}
+
+@keyframes nvim-arrive {
+  from {
+    opacity: 0;
+    transform: translate(var(--nvim-arrive-x, 0), -4px);
+  }
+}
+
+@media (prefers-reduced-motion: reduce) {
+  .nvim-cmdline,
+  .nvim-pum {
+    animation: none;
+  }
+
+  .nvim-cursor-glide {
+    transition: none;
+  }
+}
+
+/* devhub_gui.notify, in fidget's spirit (`Toasts`): quiet lines at the
+   bottom right on the editor's line pitch, in the UI face at the editor's
+   size, in the scheme's own tones; no card and no edge. */
+.nvim-toasts {
+  --nvim-toast-ground-c: var(
+    --nvim-toast-ground,
+    var(--nvim-editor-ground, var(--surface))
+  );
+  --nvim-toast-ink: var(--nvim-toast-fg, var(--primary));
+  --nvim-toast-msg: var(
+    --nvim-toast-muted,
+    color-mix(in srgb, var(--nvim-toast-ink) 60%, transparent)
+  );
+  /* A title: the message's tone 62 % of the way toward the ground. */
+  --nvim-toast-sec: color-mix(
+    in srgb,
+    var(--nvim-toast-msg) 38%,
+    var(--nvim-toast-ground-c)
+  );
+
+  position: absolute;
+  right: 12px;
+  z-index: 600;
+  max-width: min(520px, calc(100% - 24px));
+  pointer-events: none;
+  font-family: inherit;
+  font-size: 12px;
+  line-height: var(--nvim-line, 18px);
+  font-weight: 400;
+}
+
+/* The backdrop (`veil.ts`): the code under the lines, blurred by a pixel
+   (the fine detail that competes with the letters) and tinted 45 % toward
+   the editor's ground, in the lines' own shape. Under empty ground it
+   changes nothing. */
+.nvim-toast-veil {
+  position: absolute;
+  visibility: hidden;
+  background: color-mix(in srgb, var(--nvim-toast-ground-c) 45%, transparent);
+  backdrop-filter: blur(1px);
+  mask-repeat: no-repeat;
+  mask-size: 100% 100%;
+}
+
+.nvim-toast-stack {
+  position: relative;
+  display: flex;
+  flex-direction: column;
+  align-items: flex-end;
+}
+
+.nvim-toast-group {
+  display: grid;
+  grid-template-rows: 1fr;
+  justify-items: end;
+  min-width: 0;
+  max-width: 100%;
+  transition:
+    opacity 600ms ease-in,
+    grid-template-rows 300ms ease-in-out 600ms;
+}
+
+.nvim-toast-group-body {
+  display: flex;
+  flex-direction: column;
+  align-items: flex-end;
+  min-height: 0;
+  min-width: 0;
+  max-width: 100%;
+  overflow: hidden;
+}
+
+/* Sources apart by half a line: grouping by space alone. */
+.nvim-toast-group + .nvim-toast-group > .nvim-toast-group-body {
+  padding-top: calc(var(--nvim-line, 18px) / 2);
+}
+
+/* Every line of it is leaving: the group goes as one, then its gap. */
+.nvim-toast-group-leaving {
+  grid-template-rows: 0fr;
+  opacity: 0;
+}
+
+.nvim-toast-source {
+  max-width: 100%;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+  color: var(--nvim-toast-ink);
+  animation: nvim-toast-enter 240ms ease-out;
+}
+
+/* A line comes in by fading while the lines above move up by its height
+   (the same curve: no jolt); it leaves by fading slowly, and only then
+   does its gap close. */
+.nvim-toast {
+  display: grid;
+  grid-template-rows: 1fr;
+  min-width: 0;
+  max-width: 100%;
+  pointer-events: auto;
+  animation: nvim-toast-enter 240ms ease-out;
+  transition:
+    opacity 600ms ease-in,
+    grid-template-rows 300ms ease-in-out 600ms;
+}
+
+.nvim-toast-updated {
+  animation: none;
+}
+
+.nvim-toast-leaving {
+  grid-template-rows: 0fr;
+  opacity: 0;
+}
+
+.nvim-toast-group-leaving .nvim-toast-leaving {
+  grid-template-rows: 1fr;
+  opacity: 1;
+}
+
+@keyframes nvim-toast-enter {
+  from {
+    grid-template-rows: 0fr;
+    opacity: 0;
+  }
+}
+
+.nvim-toast-line {
+  display: flex;
+  justify-content: flex-end;
+  min-height: 0;
+  overflow: hidden;
+}
+
+.nvim-toast-text {
+  display: inline-flex;
+  align-items: baseline;
+  min-width: 0;
+  max-width: 100%;
+  color: var(--nvim-toast-msg);
+}
+
+.nvim-toast-msg {
+  flex: 0 1 auto;
+  min-width: 0;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+/* A warning or an error: its message takes the diagnostic's colour,
+   65 % into the message's tone. Nothing is added. */
+.nvim-toast-warn .nvim-toast-text {
+  color: color-mix(
+    in srgb,
+    var(--nvim-toast-warn, #d9a23a) 65%,
+    var(--nvim-toast-msg)
+  );
+}
+
+.nvim-toast-error .nvim-toast-text {
+  color: color-mix(
+    in srgb,
+    var(--nvim-toast-error, #e0565b) 65%,
+    var(--nvim-toast-msg)
+  );
+}
+
+.nvim-toast-debug .nvim-toast-text {
+  color: var(--nvim-toast-sec);
+}
+
+/* The title follows the message (fidget's "message  title"). */
+.nvim-toast-title {
+  flex: none;
+  margin-left: 0.4em;
+  color: var(--nvim-toast-sec);
+  white-space: nowrap;
+}
+
+/* Progress, in a cap-high box half an em after the text. */
+.nvim-toast-mark {
+  flex: none;
+  align-self: baseline;
+  width: 1cap;
+  height: 1cap;
+  margin-left: 0.5em;
+  overflow: visible;
+}
+
+.nvim-toast-track,
+.nvim-toast-arc {
+  fill: none;
+  stroke: var(--nvim-toast-msg);
+  stroke-width: 1.4;
+  stroke-linecap: round;
+}
+
+.nvim-toast-track {
+  stroke-opacity: 0.25;
+}
+
+.nvim-toast-turning {
+  transform-origin: 5px 5px;
+  animation: nvim-toast-turn 1.2s linear infinite;
+}
+
+@keyframes nvim-toast-turn {
+  to {
+    transform: rotate(360deg);
+  }
+}
+
+.nvim-toast-check {
+  stroke: var(--nvim-toast-ok, #6cc485);
+  animation: nvim-toast-done 200ms ease-out;
+}
+
+@keyframes nvim-toast-done {
+  from {
+    opacity: 0;
+  }
+}
+
+/* Reduced motion: fades only, and a still arc. */
+@media (prefers-reduced-motion: reduce) {
+  .nvim-toast,
+  .nvim-toast-source {
+    animation-name: nvim-toast-fade;
+  }
+
+  .nvim-toast,
+  .nvim-toast-group {
+    transition: opacity 600ms ease-in;
+  }
+
+  .nvim-toast-turning {
+    animation: none;
+  }
+}
+
+@keyframes nvim-toast-fade {
+  from {
+    opacity: 0;
+  }
+}
+
+/* devhub_gui.image: an image in the virt_lines rows of an extmark. */
+.nvim-inline-image {
+  position: absolute;
+  overflow: hidden;
+  pointer-events: none;
+}
+
+.nvim-inline-image img {
+  display: block;
+  max-width: 100%;
+  object-fit: contain;
+  object-position: left top;
+  border-radius: 6px;
+}
+
+/*
+ * A popup (gui.popup, a hover): DevHub's own, at a buffer position. As wide
+ * and tall as its content, up to its maximum (then it scrolls, with a fade
+ * at the clipped edge); tight, even spacing; the floats' frame.
+ */
+.nvim-popup {
+  position: absolute;
+  z-index: 300;
+  box-sizing: border-box;
+  width: max-content;
+  overflow: hidden;
+  border-radius: 6px;
+  box-shadow:
+    0 0 0 1px color-mix(in srgb, var(--primary) 12%, transparent),
+    0 8px 24px rgb(0 0 0 / 24%);
+  font:
+    13px/1.45 "DevHub Nerd Symbols",
+    system-ui,
+    sans-serif;
+}
+
+/* It has the keys: j/k scroll it, q closes it. */
+.nvim-popup-focused {
+  box-shadow:
+    0 0 0 1px var(--nvim-ring),
+    0 8px 24px rgb(0 0 0 / 24%);
+}
+
+.nvim-popup-scroll {
+  height: 100%;
+  overflow: hidden auto;
+}
+
+.nvim-popup-body {
+  box-sizing: border-box;
+  width: max-content;
+  padding: 6px 10px;
+  overflow-wrap: anywhere;
+}
+
+.nvim-popup-fade {
+  position: absolute;
+  left: 0;
+  right: 0;
+  height: 16px;
+  pointer-events: none;
+}
+
+.nvim-popup-fade-top {
+  top: 0;
+  background: linear-gradient(var(--nvim-ground), transparent);
+}
+
+.nvim-popup-fade-bottom {
+  bottom: 0;
+  background: linear-gradient(transparent, var(--nvim-ground));
+}
+
+.nvim-popup .nvc-markdown p,
+.nvim-popup .nvc-markdown ul,
+.nvim-popup .nvc-markdown ol,
+.nvim-popup .nvc-markdown pre,
+.nvim-popup .nvc-markdown blockquote {
+  margin: 0 0 6px;
+}
+
+.nvim-popup .nvc-markdown h1,
+.nvim-popup .nvc-markdown h2,
+.nvim-popup .nvc-markdown h3,
+.nvim-popup .nvc-markdown h4 {
+  margin: 8px 0 3px;
+  font-size: 13px;
+  font-weight: 600;
+}
+
+.nvim-popup .nvc-markdown > :first-child {
+  margin-top: 0;
+}
+
+.nvim-popup .nvc-markdown > :last-child {
+  margin-bottom: 0;
+}
+
+.nvim-popup .nvc-markdown hr {
+  margin: 6px 0;
+  border: 0;
+  border-top: 1px solid color-mix(in srgb, currentcolor 18%, transparent);
+}
+
+.nvim-popup .nvc-markdown a {
+  color: var(--accent);
+}
+
+/* Code in the grid's face (the guifont), as in the buffer. */
+.nvim-popup .nvc-markdown code {
+  font-family: var(--nvim-grid-font);
+}
+
+.nvim-popup .nvim-rich-code {
+  padding: 5px 8px;
+  border-radius: 5px;
+  font-size: 12px;
+}
+
+.nvim-popup .nvim-rich-code code {
+  padding: 0;
+  border-radius: 0;
+  background: none;
+}
+
+/* A popup that is only a code block (a signature): the popup is the block. */
+.nvim-popup .nvc-markdown > .nvim-rich-code:only-child {
+  margin: 0;
+  padding: 0;
+  border: 0;
+  background: none;
+}
+
+.nvim-rich-code {
+  margin: 2px 0 6px;
+  padding: 6px 8px;
+  border-radius: 6px;
+  white-space: pre-wrap;
+  overflow-wrap: anywhere;
+  line-height: 1.4;
+  background: color-mix(in srgb, currentcolor 7%, transparent);
+}
+
+.nvim-rich-code code {
+  padding: 0;
+  background: none;
+}

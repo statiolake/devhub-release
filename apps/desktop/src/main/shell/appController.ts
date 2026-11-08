@@ -271,6 +271,7 @@ import {
 	shellWindow,
 	shellWindowIfCreated,
 	type ContentFocus,
+	type ShellWindow,
 } from "./shellWindow.js";
 import type { KeyboardHalf, SurfaceArrangement } from "./windowLayout.js";
 import {
@@ -346,6 +347,7 @@ import {
 	socketName,
 	workspaceTarget,
 	type TerminalPreflight,
+	type WorkspaceTerminalTarget,
 } from "../terminal/ports.js";
 import {
 	enclosingRoot,
@@ -363,7 +365,19 @@ import {
 } from "./loginEnvironment.js";
 import { cliWithWindowTerminal } from "../services/windowTerminal.js";
 import { OperationDeadline } from "../terminal/command.js";
-import { wireAgents, type AgentWiring } from "./agentWiring.js";
+import {
+	cacheKeepSettingsOf,
+	limitResumeSettingsOf,
+	wireAgents,
+	type AgentWiring,
+} from "./agentWiring.js";
+import { EngineClient, electronEngineLauncher } from "../agentEngine/client.js";
+import { enginePagePorts } from "../agentEngine/pagePorts.js";
+import { PtyHostClient, electronPtyHostLauncher } from "../ptyHost/client.js";
+import {
+	NeovimHostClient,
+	electronNeovimHostLauncher,
+} from "../neovimHost/client.js";
 import { EscalationStore } from "../orchestrator/escalationStore.js";
 import {
 	OrchestratorService,
@@ -557,7 +571,7 @@ import {
 	issueNumberFromBranch,
 	parseGitHubItemUrl,
 } from "../../model/github.js";
-import { requestId } from "../../model/conversation.js";
+import { requestId, type Usage } from "../../model/conversation.js";
 import type { GitHubItem } from "../../model/github.js";
 import { issuePromptReview, toDomainProfile } from "./issueAssignment.js";
 import {
@@ -595,7 +609,11 @@ import {
 	writeOrchestratorSkill,
 	type OrchestratorSkill,
 } from "../orchestrator/orchestratorSkill.js";
-import { launcherScript } from "../cli/install.js";
+import {
+	installLauncher,
+	launcherScript,
+	type InstallRequest,
+} from "../cli/install.js";
 import { launchCommandFor } from "../cli/launch.js";
 import type { TellCommand } from "../cli/tell/command.js";
 import {
@@ -641,7 +659,24 @@ import {
 } from "./inputSourceHelper.js";
 import type { Landing } from "./chords.js";
 import { ManagedNeovims, socketDirectoryFor } from "../editor/managedNeovim.js";
-import { resolveExecutable } from "./runtimes.js";
+import { NeovimEditors } from "../editor/neovimEditors.js";
+import type { TerminalNeovims } from "../editor/terminalNeovims.js";
+import {
+	overlayTerminals,
+	wireTerminalNeovims,
+} from "../editor/terminalNeovimWiring.js";
+import { editorForOpen, neovimOpenOf } from "../editor/neovimOpen.js";
+import { workspaceTerminalPageId } from "../../ipc/terminal.js";
+import {
+	neovimMissingMessage,
+	remoteNeovimSockets,
+} from "../editor/neovimMachines.js";
+import {
+	NEOVIM_CHANNELS,
+	type NeovimAttachRequest,
+	type NeovimCall,
+	type NeovimGuiMessage,
+} from "../../ipc/neovim.js";
 import { listenForCloseRequests } from "./workbenchCloseRequests.js";
 import { describeChordKey } from "../../model/chordKeys.js";
 import {
@@ -684,6 +719,28 @@ const PAGE_NAMES: Readonly<Record<string, string>> = {
 	toasts: "Notices page",
 	picker: "Questions page",
 };
+
+/**
+ * The `devhub` launcher this DevHub writes (`cli/install.ts`): the one the
+ * install command puts on the PATH and the one the `/devhub` skill names.
+ *
+ * The binary running this process is the app's own Electron, in a checkout and
+ * in a bundle alike, and it is what the launcher runs the CLI with as Node. How
+ * this DevHub is started is written down by the DevHub that is running: a
+ * bundle the Finder can open, or the checkout's own dev.sh (`cli/launch.ts`).
+ */
+function launcherRequest(userDataPath: string): InstallRequest {
+	return {
+		execPath: process.execPath,
+		cliScript: join(APP_ROOT, "out", "main", "cli", "devhubCliEntry.js"),
+		socketPath: controlSocketPath(userDataPath),
+		commandName: activeProfile().cliCommandName,
+		profile: activeProfile().profile,
+		launchCommand: launchCommandFor(APP_ROOT),
+		home: homedir(),
+		pathValue: process.env["PATH"] ?? "",
+	};
+}
 
 /**
  * Where the remote extension host tarballs are.
@@ -1027,6 +1084,19 @@ export class AppController {
 	 * `editor/managedNeovim.ts`.
 	 */
 	private managedNeovims: ManagedNeovims | undefined;
+	/** The Neovim editor's UIs, over the managed Neovims (`neovimEditors.ts`). */
+	private neovimEditors: NeovimEditors | undefined;
+	/** Neovims run in Agent terminals, drawn over their panes (`terminalNeovims.ts`). */
+	private terminalNeovims: TerminalNeovims | undefined;
+	/** `general.neovim_terminal_overlay` as the overlays were last told it. */
+	private terminalNeovimsOn = false;
+	/** Where a host's Neovim socket is forwarded to, here. */
+	private neovimForwards = "";
+	/**
+	 * The Workspaces whose Neovim page has been shown since the editor became
+	 * Neovim: each keeps its page, hidden, while another is on screen.
+	 */
+	private readonly neovimShown = new Set<string>();
 	/** Theme: Preview… (`themePreview.ts`). */
 	private readonly themePreview = new ThemePreview({
 		theme: () => shellThemeIfInstalled(),
@@ -1050,6 +1120,22 @@ export class AppController {
 		TerminalLauncherStatus
 	>();
 	private agentWiring: AgentWiring | undefined;
+	/**
+	 * Where the GUI Agents' conversations run (`agentEngine/`): a utility
+	 * process. `DEVHUB_CONVERSATIONS_IN_MAIN=1` runs them in main instead.
+	 */
+	private conversationEngine: EngineClient | undefined;
+	/**
+	 * Where the terminal surfaces' tmux clients run (`ptyHost/`): a utility
+	 * process the pages reach over ports of their own.
+	 * `DEVHUB_TERMINALS_IN_MAIN=1` runs them in main instead.
+	 */
+	private ptyHost: PtyHostClient | undefined;
+	/**
+	 * Where the Neovim editors' UIs run (`neovimHost/`): a utility process,
+	 * the pages over ports. `DEVHUB_NEOVIM_IN_MAIN=1` runs them in main.
+	 */
+	private neovimHost: NeovimHostClient | undefined;
 	/** The Agents page's conversations, once registered: where words for a composer go. */
 	private conversationIpc: ConversationIpc | undefined;
 	/** "Send to Agent…" from the editors. See `sendToAgent.ts`. */
@@ -1301,6 +1387,14 @@ export class AppController {
 		shellWindow().onTitleChanged(() => {
 			this.refreshWindowTitle();
 		});
+		// The window's size is the one input to the rectangles that is not
+		// the model's, and a resize is no projection: said only from one,
+		// they stayed where they were until the model next moved, and the
+		// window's page drew its states and the split's seam against the
+		// window's old size.
+		shellWindow().window.on("resize", () => {
+			this.publishAreas(shellWindow());
+		});
 		// A click into one of the content area's views is the person choosing
 		// that pane; the model is told, so the chords start from it.
 		shellWindow().onContentFocused((pane) => {
@@ -1483,7 +1577,12 @@ export class AppController {
 		// machine, so it is asked on that machine, once, when its adapter is
 		// built (`terminalRuntimes.ts`) — and the Settings window asks its own
 		// for this Mac, which is what that window is about.
+		this.ptyHost =
+			process.env["DEVHUB_TERMINALS_IN_MAIN"] === "1"
+				? undefined
+				: new PtyHostClient({ launch: electronPtyHostLauncher });
 		this.terminalsWiring = wireTerminals({
+			...(this.ptyHost === undefined ? {} : { ptyHost: this.ptyHost }),
 			settings: this.settings,
 			effectiveSocketName: this.state.tmux.effective_socket_name,
 			// One tmux config, in DevHub's own config directory, beside
@@ -1499,6 +1598,48 @@ export class AppController {
 		});
 		const terminalRuntimes = this.terminalsWiring.runtimes;
 		this.managedNeovims = this.createManagedNeovims(userDataPath);
+		const clipboard = {
+			read: () => Promise.resolve(electron.clipboard.readText()),
+			write: (text: string) => {
+				electron.clipboard.writeText(text);
+			},
+		};
+		this.neovimHost =
+			process.env["DEVHUB_NEOVIM_IN_MAIN"] === "1"
+				? undefined
+				: new NeovimHostClient({
+						launch: electronNeovimHostLauncher,
+						clipboard,
+					});
+		this.terminalNeovims = wireTerminalNeovims({
+			tmuxOf: async (machine) => {
+				const runtime = await terminalRuntimes.for(runtimeById(machine));
+				if (!runtime.adapterAvailable) {
+					throw new Error(runtime.unavailableReason ?? "no tmux");
+				}
+				return runtime;
+			},
+			runtimeById,
+			forwardDirectory: this.neovimForwards,
+			shell: () => shellWindowIfCreated(),
+			theme: () => themePublicationIfInstalled()?.current(),
+			// Which Neovim the Workspace's terminal shows is in the title.
+			changed: () => {
+				this.refreshWindowTitle();
+			},
+		});
+		this.neovimEditors = new NeovimEditors({
+			overlays: this.terminalNeovims,
+			neovims: this.managedNeovims,
+			clipboard,
+			...(this.neovimHost === undefined ? {} : { host: this.neovimHost }),
+			log: (line) => {
+				console.error(line);
+			},
+			onBuffer: () => {
+				this.refreshWindowTitle();
+			},
+		});
 		// The theme, before any tmux server is brought up: a server is started
 		// with it, and told again on every change after (`themePublication.ts`).
 		this.publishTerminalTheme();
@@ -1512,7 +1653,19 @@ export class AppController {
 		const skill = this.writeAgentSkill(userDataPath);
 		const orchestratorSkill = this.writeOrchestratorSkill(userDataPath);
 		this.startOrchestratorService(userDataPath);
+		const engine =
+			process.env["DEVHUB_CONVERSATIONS_IN_MAIN"] === "1"
+				? undefined
+				: new EngineClient({
+						launch: electronEngineLauncher,
+						settings: () => ({
+							limitResume: limitResumeSettingsOf(this.settings.config),
+							cacheKeep: cacheKeepSettingsOf(this.settings.config),
+						}),
+					});
+		this.conversationEngine = engine;
 		this.agentWiring = wireAgents({
+			...(engine === undefined ? {} : { engine }),
 			// This Mac's skill is written at startup; another machine's is
 			// written there with its `devhub` command, when its terminal
 			// launcher is installed (`RemoteShellRuntime.terminalLauncher`).
@@ -1548,7 +1701,10 @@ export class AppController {
 		// this build has one, and macOS's microphone permission.
 		registerVoiceIpc({
 			ipcMain: electron.ipcMain,
-			agentsPage: () => shellWindow().agents.contents(),
+			pages: () => [
+				shellWindow().conversations.contents(),
+				shellWindow().agents.contents(),
+			],
 			install: locateWhisper(whisperCandidates(APP_ROOT, process.env)),
 			microphone: {
 				status: () =>
@@ -1568,6 +1724,8 @@ export class AppController {
 				},
 			},
 			drafts: this.drafts,
+			...(engine === undefined ? {} : { pagePorts: enginePagePorts(engine) }),
+			conversationsPage: () => shellWindow().conversations.contents(),
 			agentsPage: () => shellWindow().agents.contents(),
 			// A continue of an Agent that is not idle is a question first
 			// (`Coordinator.askAbout`), and the button that asked cannot draw
@@ -1639,13 +1797,15 @@ export class AppController {
 		});
 		// The Sidebar's usage-limits readout, from what the GUI Agents report
 		// as well as from the background readers (`startUsageReaders`).
-		this.agentWiring.conversations.registry.onEvent(
-			usageLimitsListener(
-				this.usageLimits,
-				(agentId) => this.coordinator.model.agent(agentId)?.profile.kind,
-				(limits) => this.usageLimitsChanged(limits),
-			),
+		const usageLimits = usageLimitsListener(
+			this.usageLimits,
+			(agentId) => this.coordinator.model.agent(agentId)?.profile.kind,
+			(limits) => this.usageLimitsChanged(limits),
 		);
+		const usageOf = (agentId: AgentId, usage: Usage) =>
+			usageLimits(agentId, 0, { type: "usage", usage });
+		this.agentWiring.conversations.registry.onUsage(usageOf);
+		engine?.onUsage(usageOf);
 		// Everything restored from the state file describes the previous run,
 		// and the sessions on the socket are what is left of it. Nothing has to
 		// be told which session belongs where: each carries its own workspace
@@ -1706,18 +1866,61 @@ export class AppController {
 	}
 
 	/**
-	 * The managed Neovims of the terminal view, on this Mac's tmux. Built at
-	 * once — it costs nothing until a jump asks — and asked only for a
-	 * Workspace whose editor area shows its terminal (`opensInNeovim`).
+	 * The current file of the Neovim the selected Workspace's terminal shows
+	 * (its active pane's), for the title.
+	 */
+	private neovimTitleElement(
+		selection: ReturnType<AppController["snapshot"]>["selection"],
+	): string | undefined {
+		const context = selection.context;
+		if (context.kind !== "workspace") return undefined;
+		const key = this.terminalNeovims?.shownOverlay(
+			workspaceTerminalPageId(context.workspaceId),
+		);
+		return key === undefined ? undefined : this.neovimEditors?.bufferName(key);
+	}
+
+	/** Whether Workspaces' editor areas are their Neovim (`general.editor`). */
+	private editorIsNeovim(): boolean {
+		return this.config.general.editor === "neovim";
+	}
+
+	/**
+	 * Where a Workspace's Neovim runs: its own machine. A dev container is
+	 * not one yet (`docs/neovim-editor.md`, "Limitations").
+	 */
+	private neovimTarget(workspaceId: string): WorkspaceTerminalTarget {
+		const workspace = this.coordinator.model.workspace(
+			parseWorkspaceId(workspaceId),
+		);
+		if (!workspace) throw new Error("That Workspace is not open.");
+		if (workspace.editor.kind !== "host") {
+			throw new Error(
+				`The Neovim editor does not run in a dev container yet. Reopen ${workspace.root} on its own machine, or set [general] editor = "vscode".`,
+			);
+		}
+		return {
+			machine: runtimeIdFor(workspace.location),
+			workspaceId: workspace.id,
+			root: workspace.root,
+		};
+	}
+
+	/**
+	 * The managed Neovims: the Neovim editor's headless servers, one per
+	 * Workspace, kept by the tmux of the Workspace's machine. Built at once —
+	 * it costs nothing until a Workspace's Neovim page attaches or a file is
+	 * opened into one.
 	 */
 	private createManagedNeovims(userDataPath: string): ManagedNeovims {
-		const local = async () => {
+		const tmuxOf = async (machine: RuntimeId) => {
 			const wiring = this.terminalsWiring;
 			if (!wiring) throw new Error("the terminal runtime is not running");
-			const runtime = await wiring.local();
+			const runtime = await wiring.runtimes.for(runtimeById(machine));
 			if (!runtime.adapterAvailable) {
 				throw new Error(
-					runtime.unavailableReason ?? "there is no tmux on this Mac",
+					runtime.unavailableReason ??
+						`there is no tmux${runtimeById(machine).where}`,
 				);
 			}
 			return runtime;
@@ -1736,34 +1939,45 @@ export class AppController {
 		} catch (error: unknown) {
 			socketProblem = failureText(error);
 		}
+		const forwards = join(socketDirectory, "forwarded");
+		this.neovimForwards = forwards;
 		return new ManagedNeovims({
 			panes: {
 				open: async (target, argv) =>
-					(await local()).openEditorWindow(target, argv),
-				state: async (target, paneId) =>
-					(await local()).editorPaneState(target, paneId),
-				activate: async (target, paneId) => {
-					await (await local()).activateEditorPane(target, paneId);
+					(await tmuxOf(target.machine)).openEditorWindow(target, argv),
+				show: async (target, paneId, socketPath) => {
+					await (
+						await tmuxOf(target.machine)
+					).showEditorPane(target, paneId, socketPath);
 				},
+				state: async (target, paneId) =>
+					(await tmuxOf(target.machine)).editorPaneState(target, paneId),
 				kill: async (target, paneId) => {
-					await (await local()).killEditorPane(target, paneId);
+					await (await tmuxOf(target.machine)).killEditorPane(target, paneId);
 				},
 			},
-			// The person's own `nvim`, on the login PATH DevHub imported: the
-			// same lookup `runtimes.*` gets, so DevHub and a shell inside it
-			// cannot disagree about which Neovim there is.
-			nvim: async () => {
-				if (socketProblem !== undefined) throw new Error(socketProblem);
-				const resolved = await resolveExecutable(
+			// The person's own `nvim` on the Workspace's machine: on this Mac,
+			// on the login PATH DevHub imported (the lookup `runtimes.*` gets);
+			// on a host, `command -v` under its login environment.
+			nvim: async (target) => {
+				if (target.machine === "local" && socketProblem !== undefined) {
+					throw new Error(socketProblem);
+				}
+				const runtime = runtimeById(target.machine);
+				const resolved = await runtime.resolveProgram(
 					"nvim",
 					this.launchEnvironment.PATH ?? "",
 				);
 				if (resolved.kind === "unavailable") {
-					throw new Error(this.executableMissingMessage(resolved));
+					throw new Error(neovimMissingMessage(target.machine, resolved));
 				}
 				return resolved.value;
 			},
 			socketDirectory,
+			remoteSockets: async (target) => {
+				const runtime = runtimeById(target.machine);
+				return remoteNeovimSockets(runtime, forwards);
+			},
 			onExit: (workspaceId) => {
 				console.log(`[devhub] the managed Neovim of ${workspaceId} ended`);
 			},
@@ -1784,19 +1998,7 @@ export class AppController {
 	private writeAgentSkill(userDataPath: string): DevhubSkill | undefined {
 		const skill = devhubSkillPaths(userDataPath);
 		try {
-			writeDevhubSkill(
-				skill,
-				launcherScript({
-					execPath: process.execPath,
-					cliScript: join(APP_ROOT, "out", "main", "cli", "devhubCliEntry.js"),
-					socketPath: controlSocketPath(userDataPath),
-					commandName: activeProfile().cliCommandName,
-					profile: activeProfile().profile,
-					launchCommand: launchCommandFor(APP_ROOT),
-					home: homedir(),
-					pathValue: process.env["PATH"] ?? "",
-				}),
-			);
+			writeDevhubSkill(skill, launcherScript(launcherRequest(userDataPath)));
 			return skill;
 		} catch (error) {
 			console.error(
@@ -1957,6 +2159,48 @@ export class AppController {
 				`${file}: ${failure}`,
 			),
 		);
+	}
+
+	/**
+	 * `DevHub: Install 'devhub' command in PATH`: write the launcher
+	 * (`cli/install.ts`) and say where it went, or why it went nowhere.
+	 *
+	 * DevHub's own command rather than a workbench's, because the launcher is
+	 * DevHub's and a Workspace whose editor is Neovim has no workbench to run a
+	 * command in. The answer is a message box, the way VS Code answers its own
+	 * "Shell Command: Install 'code' command in PATH": it is the one sentence
+	 * the person asked for, and it may tell them to change their PATH.
+	 */
+	private async installCli(): Promise<void> {
+		const userDataPath = this.userDataPath;
+		if (userDataPath === undefined) return;
+		let message: string;
+		try {
+			message = installLauncher(launcherRequest(userDataPath)).message;
+		} catch (error) {
+			this.publishError(
+				withDetail(
+					withSummary(
+						errorWireAt("native_unavailable"),
+						`The '${activeProfile().cliCommandName}' command could not be installed.`,
+					),
+					failureText(error),
+				),
+			);
+			return;
+		}
+		console.log(`[devhub] cli: ${message}`);
+		const options: Electron.MessageBoxOptions = {
+			type: "info",
+			message: `Install '${activeProfile().cliCommandName}' command in PATH`,
+			detail: message,
+			buttons: ["OK"],
+			noLink: true,
+		};
+		const shell = shellWindowIfCreated();
+		await (shell
+			? electron.dialog.showMessageBox(shell.window, options)
+			: electron.dialog.showMessageBox(options));
 	}
 
 	/**
@@ -2142,6 +2386,13 @@ export class AppController {
 				this.closeWorkspaceOrWorktree(workspaceId);
 			},
 			stopEditor: (workspaceId) => {
+				// The Neovim editor is the Workspace's terminal: nothing to stop.
+				if (this.editorIsNeovim()) {
+					this.reportNotStopped(
+						"the Neovim editor is the Workspace's terminal, which keeps running; quit a Neovim in it with :q",
+					);
+					return;
+				}
 				this.stopWorkbench(workspaceId);
 			},
 			reopenClosed: () => {
@@ -2182,6 +2433,9 @@ export class AppController {
 			},
 			openTaskManager: () => {
 				openTaskManagerWindow();
+			},
+			installCli: () => {
+				void this.installCli().catch(report);
 			},
 			navigateHistory: (direction) => this.navigateHistory(direction),
 			openCommandPalette: () => {
@@ -2230,7 +2484,12 @@ export class AppController {
 	private installHistoryGestures(): void {
 		const shell = shellWindowIfCreated();
 		if (!shell) return;
-		const ownButtons = ["/agents.html", "/sidebar.html", "/pane.html"];
+		const ownButtons = [
+			"/agents.html",
+			"/conversations.html",
+			"/sidebar.html",
+			"/pane.html",
+		];
 		shell.window.on("app-command", (_event, command) => {
 			const direction = appCommandDirection(command);
 			if (direction === undefined) return;
@@ -4101,6 +4360,59 @@ export class AppController {
 
 	//#endregion
 
+	/**
+	 * Tell the Neovims over terminal panes which terminals there are — every
+	 * Agent's, and every Workspace's whose terminal has a page — and which
+	 * are on screen, and whether the editor is Neovim (`general.editor`).
+	 * Turned to VS Code, the overlays there are stay until their Neovims exit,
+	 * and each machine's server is told, so a `nvim` started from then on is
+	 * the TUI.
+	 */
+	private syncTerminalNeovims(
+		shell: ReturnType<typeof shellWindow>,
+		workspaceTerminals: readonly string[],
+		onScreen: readonly string[],
+	): void {
+		const overlays = this.terminalNeovims;
+		if (overlays === undefined) return;
+		shell.setTerminalNeovimHooks(overlays);
+		const on = this.editorIsNeovim();
+		if (this.terminalNeovimsOn && !on) {
+			void this.terminalsWiring?.runtimes
+				.live()
+				.then((adapters) =>
+					Promise.allSettled(
+						adapters.map((adapter) => adapter.clearNeovimOverlay()),
+					),
+				);
+		}
+		this.terminalNeovimsOn = on;
+		overlays.setEnabled(on);
+		const workspaces = workspaceTerminals.flatMap((workspaceId) => {
+			try {
+				const target = this.neovimTarget(workspaceId);
+				return [
+					{
+						terminalId: workspaceTerminalPageId(workspaceId),
+						machine: target.machine,
+						workspace: target,
+					},
+				];
+			} catch {
+				return [];
+			}
+		});
+		overlays.setTerminals(
+			[
+				...overlayTerminals(this.coordinator.model.agentTerminals(), (one) =>
+					this.machineOfAgent(one.agentId),
+				),
+				...workspaces,
+			],
+			new Set(onScreen),
+		);
+	}
+
 	/** The machine one Agent runs on: its Workspace's. */
 	private machineOfAgent(
 		agentId: ReturnType<typeof parseAgentId>,
@@ -4323,9 +4635,16 @@ export class AppController {
 		// much as a terminal's. That is the point of putting them on the same
 		// runtime: coming back finds the same work still running.
 		this.terminalsWiring?.service.dispose();
+		this.ptyHost?.dispose();
 		// The managed Neovims too: they run on in tmux, and the next DevHub
-		// adopts them by their sockets.
+		// adopts them by their sockets. Their UIs' connections go first.
+		this.neovimEditors?.dispose();
+		this.terminalNeovims?.dispose();
+		this.neovimHost?.dispose();
 		this.managedNeovims?.dispose();
+		// The conversations stop being followed; their hosts run on in tmux,
+		// and the next DevHub replays them from their journals.
+		this.conversationEngine?.dispose();
 	}
 
 	//#endregion
@@ -4625,8 +4944,26 @@ export class AppController {
 		} satisfies NoticeSettingsWire);
 	}
 
+	/**
+	 * The projection, to every page that draws from it — unless it says what
+	 * the last one said, its revision aside. A revision moves with changes
+	 * the projection does not show, and six pages each decoding and drawing
+	 * the same picture again is the whole of what sending it would do. A
+	 * page that missed it asks (`getSnapshot`), as every page does when it
+	 * starts.
+	 */
+	private sendSnapshot(snapshot: AppSnapshotWire): void {
+		const content = JSON.stringify({ ...snapshot, revision: 0 });
+		if (content === this.snapshotSent) return;
+		this.snapshotSent = content;
+		this.send(CHANNELS.snapshotChanged, snapshot);
+	}
+
+	/** What the last snapshot sent said, as JSON with its revision cleared. */
+	private snapshotSent: string | undefined;
+
 	private publishSnapshot(): void {
-		this.send(CHANNELS.snapshotChanged, this.snapshot());
+		this.sendSnapshot(this.snapshot());
 		this.projectionChanged();
 	}
 
@@ -4719,20 +5056,23 @@ export class AppController {
 		const title = shellTitleFor({
 			selection: snapshot.selection,
 			workspaces: snapshot.workspaces,
-			editorElement: editorElement(
-				shell.revealedTitle(),
-				vscodeProduct.nameLong,
-			),
+			editorElement: this.editorIsNeovim()
+				? this.neovimTitleElement(snapshot.selection)
+				: editorElement(shell.revealedTitle(), vscodeProduct.nameLong),
 			orchestratorWorkspaceId: snapshot.orchestratorWorkspaceId,
 			orchestratorView: this.orchestratorTitleView(),
 			repositories: this.lastRepositoryStatus.workspaces,
 		});
+		// Asked for on every projection; said only when it moved.
+		if (shell.window.getTitle() === title) return;
 		shell.window.setTitle(title);
 		// The same string, once, to both places that show it. DevHub's own
 		// title bar is drawn by the page, and a page that composed the name a
 		// second time would be a window whose bar and whose Mission Control
-		// entry could disagree — about the very thing a title is for.
-		this.send(CHANNELS.windowTitleChanged, title);
+		// entry could disagree — about the very thing a title is for. The
+		// window's own page is the one that letters it; one that has just
+		// started reads it (`getWindowTitle`).
+		shell.window.webContents.send(CHANNELS.windowTitleChanged, title);
 	}
 
 	/**
@@ -4765,9 +5105,24 @@ export class AppController {
 			layout.kind === "workbench" || layout.kind === "split"
 				? this.editorKeyForSurfaceKey(layout.editorKey)
 				: undefined;
+		// The Neovim editor: the Workspace's terminal is its editor area, its
+		// page made the first time it is shown and kept while the setting
+		// holds, with every Neovim in it drawn over its pane.
+		const neovim = this.editorIsNeovim();
+		if (neovim && editorKey !== undefined) this.neovimShown.add(editorKey);
+		if (!neovim) this.neovimShown.clear();
+		const neovimPages = this.coordinator.model.workspaces.flatMap(
+			(workspace) =>
+				this.neovimShown.has(workspace.key)
+					? [{ editorKey: workspace.key, workspaceId: workspace.id }]
+					: [],
+		);
+		shell.syncEditorTerminals(neovimPages);
+		const view = neovim ? { view: "neovim" as const } : {};
 		// Its phase, as the page draws it: anything standing in for the
 		// workbench means the workbench itself is not what is in the area.
 		const restarting =
+			!neovim &&
 			editorKey !== undefined &&
 			this.workbenches.placeholder(editorKey) !== undefined;
 		// Nothing is drawn in the content area until the model is ready, and a
@@ -4788,8 +5143,9 @@ export class AppController {
 									editorKey,
 									ratio: snapshot.splitRatio,
 									...hidden,
+									...view,
 								}
-							: { kind: "editor", editorKey, ...hidden };
+							: { kind: "editor", editorKey, ...hidden, ...view };
 		// Both panes of a split are drawn; which of them holds the keyboard is
 		// which half is selected. An Agent selected `beside` is the Agent half
 		// in front, and the workspace selected `beside` is the editor half.
@@ -4817,6 +5173,42 @@ export class AppController {
 		shell.syncTerminalViews(
 			model.agentTerminals().map((one) => one.terminalId),
 		);
+		const editorWorkspace =
+			neovim && editorKey !== undefined && surface.kind !== "none"
+				? neovimPages.find((page) => page.editorKey === editorKey)?.workspaceId
+				: undefined;
+		this.syncTerminalNeovims(
+			shell,
+			neovimPages.map((page) => page.workspaceId),
+			[
+				...(terminal === undefined ? [] : [terminal.terminalId]),
+				...(editorWorkspace === undefined
+					? []
+					: [workspaceTerminalPageId(editorWorkspace)]),
+			],
+		);
+		// A GUI Agent on screen is drawn by the Conversations view, the rest
+		// by the Agents view (`LayoutState.conversation`); the Orchestrator's
+		// board stays the Agents view's, left of its GUI Agent's conversation.
+		const shownKey =
+			layout.kind === "agent" ||
+			layout.kind === "split" ||
+			layout.kind === "orchestrator"
+				? layout.agentKey
+				: undefined;
+		const shownGui =
+			shownKey !== undefined &&
+			snapshot.workspaces.some((workspace) =>
+				workspace.agents.some(
+					(agent) =>
+						`agent:${agent.id}` === shownKey && agent.presentation === "gui",
+				),
+			);
+		const conversation = !shownGui
+			? undefined
+			: layout.kind === "orchestrator"
+				? ("beside-board" as const)
+				: ("whole" as const);
 		const paneFocus = model.paneFocus;
 		const keyboard: KeyboardHalf = this.keyboardInSidebar
 			? "sidebar"
@@ -4846,12 +5238,32 @@ export class AppController {
 					: surface,
 			keyboard,
 			...(terminal === undefined ? {} : { terminal }),
+			...(conversation === undefined ? {} : { conversation }),
 		});
+		this.publishAreas(shell);
+	}
+
+	/**
+	 * Where the workbench and the Sidebar are laid, to the pages that draw
+	 * against them.
+	 */
+	private publishAreas(shell: ShellWindow): void {
 		// The page draws its own states in the same rectangle the workbench is
 		// laid into, and the split's seam is where that rectangle ends. It is
 		// given the number rather than asked for it, so there is no
 		// arrangement in which the two can disagree about where the seam is.
-		this.send(CHANNELS.workbenchAreaChanged, shell.workbenchArea());
+		//
+		// To the window's own page and to no other, and only when it moved:
+		// this runs on every projection, which is several times a second while
+		// an Agent works, and the rectangle is the same nearly every time. A
+		// page that has just started asks for it (`getWorkbenchArea`), so
+		// nothing depends on it being said again.
+		const workbench = shell.workbenchArea();
+		const workbenchKey = JSON.stringify(workbench);
+		if (workbenchKey !== this.workbenchAreaSent) {
+			this.workbenchAreaSent = workbenchKey;
+			shell.window.webContents.send(CHANNELS.workbenchAreaChanged, workbench);
+		}
 		// And the Sidebar is told its own, for one reason: a row has to be
 		// able to say where it is *in the window*, so that its tooltip is
 		// placed against the window rather than against the column it is in.
@@ -4859,9 +5271,18 @@ export class AppController {
 		// column's width is the model's — which is why it is the rectangle and
 		// not just the origin: a row scrolled half out of the column has half
 		// an anchor, and a tooltip pointing at the invisible half points at
-		// nothing.
-		this.send(CHANNELS.sidebarAreaChanged, shell.sidebarArea());
+		// nothing. To the Sidebar alone, when it moved, as above.
+		const sidebar = shell.sidebarArea();
+		const sidebarKey = JSON.stringify(sidebar);
+		if (sidebarKey !== this.sidebarAreaSent) {
+			this.sidebarAreaSent = sidebarKey;
+			shell.sidebar.contents()?.send(CHANNELS.sidebarAreaChanged, sidebar);
+		}
 	}
+
+	/** The last workbench and Sidebar rectangles said, as JSON: see `publishAreas`. */
+	private workbenchAreaSent: string | undefined;
+	private sidebarAreaSent: string | undefined;
 
 	/**
 	 * A drag in progress, in the page's own hand.
@@ -5068,7 +5489,7 @@ export class AppController {
 			this.orchestrator?.observe();
 			const after = this.orderedWorkspaceIds();
 			if (before.join("\0") !== after.join("\0")) {
-				this.send(CHANNELS.snapshotChanged, this.snapshot());
+				this.sendSnapshot(this.snapshot());
 			}
 		},
 	});
@@ -5435,7 +5856,7 @@ export class AppController {
 				}
 				if (latest) {
 					noteMainActivity("snapshot publish");
-					this.send(CHANNELS.snapshotChanged, latest);
+					this.sendSnapshot(latest);
 					this.projectionChanged();
 					this.tellMemory.observe(
 						latest.workspaces.flatMap((workspace) => workspace.agents),
@@ -7431,8 +7852,13 @@ export class AppController {
 			// Every Workspace whose folder is there (asking for one that is gone
 			// is what put VS Code's "path does not exist" box on screen), in
 			// the model's order.
+			// With the Neovim editor no Workspace wants one: none is started,
+			// and one running when the setting changed is closed.
 			wanted: model.workspaces
-				.filter((workspace) => workspace.state.kind !== "unavailable")
+				.filter(
+					(workspace) =>
+						workspace.state.kind !== "unavailable" && !this.editorIsNeovim(),
+				)
 				.map((workspace) => ({
 					folder: workspace.key,
 					surfaceKey: `workspace-editor:${workspace.id}`,
@@ -7858,13 +8284,17 @@ export class AppController {
 		});
 	}
 
-	/** A closing Workspace's managed Neovim, if it has one on this Mac. */
+	/** A closing Workspace's managed Neovim, if it has one. */
 	private async closeManagedNeovim(
 		workspace: Workspace | undefined,
 	): Promise<void> {
-		if (workspace === undefined || workspace.location.kind !== "local") return;
-		await this.managedNeovims?.close({
-			machine: "local",
+		if (workspace === undefined) return;
+		this.neovimShown.delete(workspace.key);
+		// A host is only asked about a Neovim the editor could have started
+		// there: with VS Code, closing a remote Workspace touches no socket.
+		if (workspace.location.kind !== "local" && !this.editorIsNeovim()) return;
+		await this.neovimEditors?.close({
+			machine: runtimeIdFor(workspace.location),
 			workspaceId: workspace.id,
 			root: workspace.root,
 		});
@@ -8917,8 +9347,13 @@ export class AppController {
 		reason?: "explicit",
 	): Promise<string> {
 		if (destination.kind === "scratch") {
-			openFileInWorkbench(
-				await this.scratchWorkbench(),
+			// The workbench's start selects Scratch; the Neovim editor has none.
+			if (this.editorIsNeovim()) {
+				await this.dispatchAwaiting({ type: "new_window" });
+			}
+			await this.openInEditor(
+				this.scratchWorkspace(),
+				async () => this.scratchWorkbench(),
 				machine,
 				target,
 				position,
@@ -8961,13 +9396,14 @@ export class AppController {
 			presentation: besideAgent ? "beside" : "full",
 			...(reason === undefined ? {} : { reason }),
 		});
-		openFileInWorkbench(
+		await this.openInEditor(
+			workspace,
 			// The view is filed under the Workspace's key, not its root. For a
 			// local folder those are the same string; for one on a host the key
 			// carries the machine, and asking for the bare path finds nothing —
 			// which reached the person as "the workbench for <path> is not
 			// running" about a window that was on screen.
-			await this.selectedWorkbench(workspace.key),
+			() => this.selectedWorkbench(workspace.key),
 			machine,
 			target,
 			position,
@@ -8982,6 +9418,43 @@ export class AppController {
 			? `, beside the Agent ${besideAgent.displayName}`
 			: "";
 		return `${target.path}${at(position)} is open in the workspace at ${root}${beside}: ${because(destination.reason)}`;
+	}
+
+	/**
+	 * Hand a file to the Workspace's editor: its workbench, or — with
+	 * `general.editor = "neovim"` — its Neovim, `:drop`ped there over RPC
+	 * (started first if it is not running). The one place an open is
+	 * branched on the editor kind.
+	 */
+	private async openInEditor(
+		workspace: Workspace,
+		workbench: () => Promise<ICodeWindow>,
+		machine: RuntimeId,
+		target: ResolvedPath,
+		position: FileSelection | undefined,
+		waitMarkerPath: string | undefined,
+	): Promise<void> {
+		if (editorForOpen(this.config.general.editor) === "neovim") {
+			const editors = this.neovimEditors;
+			if (!editors)
+				throw new Error("DevHub's Neovim editor is not running yet.");
+			await editors.open(
+				this.neovimTarget(workspace.id),
+				neovimOpenOf(target, position, waitMarkerPath),
+			);
+			// Its `devhub-nvim` window is the one the terminal shows now: the
+			// keys go to the Neovim drawn over it, whoever had them.
+			this.terminalNeovims?.reclaim(workspaceTerminalPageId(workspace.id));
+			shellWindow().focusSurface();
+			return;
+		}
+		openFileInWorkbench(
+			await workbench(),
+			machine,
+			target,
+			position,
+			waitMarkerPath,
+		);
 	}
 
 	/**
@@ -9126,6 +9599,11 @@ export class AppController {
 				contents: shell.agents.contents(),
 				name: "agents",
 				present: shell.agents.isVisible(),
+			},
+			{
+				contents: shell.conversations.contents(),
+				name: "conversations",
+				present: shell.conversations.isVisible(),
 			},
 			{
 				contents: shell.toasts.contents(),
@@ -10199,28 +10677,42 @@ export class AppController {
 				)
 					return undefined;
 				const conversation = await this.agentWiring.conversations.of(agent.id);
+				// Read once and again after each thing done to it: the transcript
+				// is the conversation engine's, and a read is a request there.
+				let { transcript } = await conversation.snapshot();
+				const reread = async () => {
+					({ transcript } = await conversation.snapshot());
+				};
 				return {
-					entries: () => conversation.snapshot().transcript.entries,
-					requests: () => conversation.snapshot().transcript.requests,
+					entries: () => transcript.entries,
+					requests: () => transcript.requests,
 					turn: () => {
-						const state = conversation.snapshot().transcript.state;
+						const { state } = transcript;
 						return state.phase === "ready" ? state.turn : state.phase;
 					},
 					failure: () => {
-						const state = conversation.snapshot().transcript.state;
+						const { state } = transcript;
 						return state.phase === "broken"
 							? `${state.failure.code}: ${state.failure.detail}`
 							: undefined;
 					},
-					usage: () => conversation.snapshot().transcript.usage,
-					submit: (text) => conversation.submit(text, []),
-					interrupt: () => conversation.command({ kind: "interrupt" }),
-					answer: (request, answer) =>
-						conversation.command({
+					usage: () => transcript.usage,
+					submit: async (text) => {
+						await conversation.submit(text, []);
+						await reread();
+					},
+					interrupt: async () => {
+						await conversation.command({ kind: "interrupt" });
+						await reread();
+					},
+					answer: async (request, answer) => {
+						await conversation.command({
 							kind: "answer",
 							request: requestId(request),
 							answer,
-						}),
+						});
+						await reread();
+					},
 				};
 			},
 			commands: () => {
@@ -10921,6 +11413,7 @@ export class AppController {
 		this.publishActions();
 		// `[agents] auto_compact_*` is read when a conversation changes; an
 		// idle one would not notice the setting turned on until too late.
+		this.conversationEngine?.settingsChanged();
 		this.agentWiring?.conversations.registry.reconsiderCacheKeeping();
 		// `general.workbench_discard_minutes` and `workbench_freeze` are read
 		// by a plan, and its deadline set by one: without a plan now, a frozen
@@ -11375,6 +11868,49 @@ export class AppController {
 		const handle = electron.ipcMain.handle.bind(electron.ipcMain);
 		const receive = electron.ipcMain.on.bind(electron.ipcMain);
 
+		// The Neovim editor's page: attach, then calls in order, unanswered.
+		handle(NEOVIM_CHANNELS.attach, (event, request: NeovimAttachRequest) => {
+			const editors = this.neovimEditors;
+			if (!editors) return { ok: false, message: "DevHub is still starting." };
+			return editors.attach(event.sender, request);
+		});
+		receive(NEOVIM_CHANNELS.call, (_event, call: NeovimCall) => {
+			this.neovimEditors?.call(call);
+		});
+		// An Agent terminal's page, saying where its emulator draws: what a
+		// Neovim over one of its panes is placed from.
+		receive(
+			CHANNELS.reportTerminalScreen,
+			(event, terminalId: unknown, screen: unknown) => {
+				if (typeof terminalId !== "string") return;
+				const rect = screen as Partial<Record<string, unknown>> | null;
+				const numbers = ["x", "y", "width", "height"].map((field) =>
+					rect === null || typeof rect !== "object" ? NaN : rect[field],
+				);
+				if (!numbers.every((n) => typeof n === "number" && Number.isFinite(n)))
+					return;
+				const [x, y, width, height] = numbers as number[];
+				this.terminalNeovims?.screen(terminalId, {
+					x: x ?? 0,
+					y: y ?? 0,
+					width: width ?? 0,
+					height: height ?? 0,
+					zoom: event.sender.getZoomFactor(),
+				});
+			},
+		);
+		handle(
+			NEOVIM_CHANNELS.request,
+			(_event, call: NeovimCall) =>
+				this.neovimEditors?.request(call) ?? {
+					ok: false,
+					message: "not started",
+				},
+		);
+		receive(NEOVIM_CHANNELS.guiMessage, (_event, message: NeovimGuiMessage) => {
+			this.neovimEditors?.guiMessage(message);
+		});
+
 		// "Send to Agent…" from an editor: the workbench that sent it is the
 		// Workspace it is about (`sendToAgent.ts`).
 		receive(SEND_TO_AGENT_CHANNEL, (event, payload: unknown) => {
@@ -11388,17 +11924,15 @@ export class AppController {
 			});
 		});
 
-		handle(CHANNELS.getSnapshot, () => {
-			// A page asking for the world is also a page that has just started
-			// and has none of the pushes yet. The rectangle the owner leaves
-			// for a workbench is one of those, and the window's own page draws
-			// nothing at all until it has one — deliberately, because a guessed
-			// rectangle is the page having an opinion about the layout. So it
-			// is said again here, where "a page has just started" is a fact
-			// main can see.
-			this.publishLayoutState();
-			return this.snapshot();
-		});
+		handle(CHANNELS.getSnapshot, () => this.snapshot());
+		// A page that has just started has none of the pushes yet, and main
+		// says a rectangle only when it moves (`publishLayoutState`). The
+		// window's own page draws nothing at all until it has one —
+		// deliberately, because a guessed rectangle is the page having an
+		// opinion about the layout — so each page asks for its own as it
+		// starts listening (`onWorkbenchArea`, `onSidebarArea`).
+		handle(CHANNELS.getWorkbenchArea, () => shellWindow().workbenchArea());
+		handle(CHANNELS.getSidebarArea, () => shellWindow().sidebarArea());
 		handle(CHANNELS.getAppearance, () => this.appearance());
 		// Read back off the window rather than composed again: this is the
 		// name the OS is showing, which is the only thing the bar may letter.

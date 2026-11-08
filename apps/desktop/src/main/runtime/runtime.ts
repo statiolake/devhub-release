@@ -27,7 +27,8 @@ import type { Buffer } from "node:buffer";
 import { createHash } from "node:crypto";
 import type { OperationDeadline } from "../terminal/command.js";
 import type { CancellationToken } from "../terminal/ports.js";
-import type { Pty, PtyLaunch } from "../terminal/pty.js";
+import type { Pty, PtyLaunch, PtyPlan } from "../terminal/pty.js";
+import type { StreamSink } from "../terminal/streamRun.js";
 import type { SettingsResolvedRuntimeWire } from "../../ipc/settings.js";
 import type { ContainerHostId, RuntimeId } from "../../model/domain.js";
 import { errorWireAt, NamedFailure, withDetail } from "../../model/wire.js";
@@ -134,6 +135,14 @@ export interface StreamRequest {
 	readonly env?: Readonly<Record<string, string | undefined>>;
 	/** Cancelling it is `kill()`. */
 	readonly cancel: CancellationToken;
+	/**
+	 * Where the bytes go instead of `stdout`, which then yields none: one end
+	 * of a port whose other end is the process that reads them, so that the
+	 * process that asked for the stream never touches them (a remote Agent's
+	 * journal, read by the conversation engine). `ended` still says how the
+	 * program ended, here.
+	 */
+	readonly to?: StreamSink;
 }
 
 /** How a stream's program ended, and the end of what it said on stderr. */
@@ -492,6 +501,12 @@ export interface Runtime {
 	exec(request: ExecRequest): Promise<ExecResult>;
 	spawnPty(request: PtyRequest): Pty;
 	/**
+	 * What `spawnPty` would open, on this Mac, without opening it — for a PTY
+	 * opened in another process (the pty host). Absent, or `undefined`: this
+	 * machine's PTYs are opened only by `spawnPty`, in the process that asks.
+	 */
+	ptyPlan?(request: PtyRequest): PtyPlan | undefined;
+	/**
 	 * A long-lived program on this machine, over pipes. See `ByteStream`.
 	 *
 	 * Synchronous like `spawnPty`, and for the same reason the stream is an
@@ -635,6 +650,16 @@ export interface Runtime {
 	 * cannot be bound here.
 	 */
 	forwardLoopbackPort(port: number): Promise<LoopbackForward>;
+
+	/**
+	 * A unix socket on this machine, reachable from this Mac: the path to
+	 * connect to here. On this Mac it is the same path; on a host it is
+	 * `ssh -O forward -L <here>:<there>` on the host's master, `here` being
+	 * `localPath` (its stale file removed first). Held until the master goes;
+	 * asked again after a reconnect. The Neovim editor's socket is the one
+	 * caller (`editor/neovimMachines.ts`).
+	 */
+	forwardUnixSocket(remotePath: string, localPath: string): Promise<string>;
 
 	readonly cadence: RuntimeCadence;
 	/**

@@ -97,9 +97,8 @@
  */
 
 import {
-	EMPTY_TRANSCRIPT,
 	TranscriptInvariantError,
-	applyEvent,
+	TranscriptFold,
 	pendingId,
 	rewindTargets,
 	withProcessEnded,
@@ -107,6 +106,7 @@ import {
 	type EntryId,
 	type ImageRef,
 	type McpSignIn,
+	type McpState,
 	type PendingId,
 	type PendingMessage,
 	type RewindOutcome,
@@ -114,6 +114,10 @@ import {
 } from "../../../model/conversation.js";
 import { CancellationToken } from "../../terminal/ports.js";
 import { ConversationRefused, ConversationStopped } from "./failures.js";
+import {
+	observeConversation,
+	type ConversationObservation,
+} from "./reading.js";
 import {
 	AUTO_COMPACT_COMMAND,
 	CACHE_KEEP_OFF,
@@ -224,6 +228,19 @@ export function openedLater(
 	};
 }
 
+/**
+ * What the rest of DevHub reads of a conversation between its events: the
+ * round's observation (`observeConversation`), the session its CLI named, and
+ * its MCP servers (what a sign-in is offered for). Small, plain data, the same
+ * while the conversation says the same: it crosses from the conversation
+ * engine to main when it changes, where the transcript does not.
+ */
+export interface ConversationFacts {
+	readonly observation: ConversationObservation;
+	readonly sessionId: string | undefined;
+	readonly mcpServers: McpState["servers"];
+}
+
 export interface ConversationReading {
 	readonly transcript: Transcript;
 	/** Why the journal is not being followed now, if it is not. */
@@ -259,7 +276,16 @@ export class AgentConversation {
 	readonly #adapter: ProtocolAdapter;
 	readonly #publish: ConversationPublish;
 
-	#transcript: Transcript = EMPTY_TRANSCRIPT;
+	/**
+	 * DevHub's fold: the adapter's events, one at a time, and DevHub's own
+	 * (`pending`, `mcp-sign-in`, `limit-resume`). It is not the adapter's
+	 * fold read back: what watches the conversation here — an edit's rewind,
+	 * the held message, the usage-limit and cache keepers — looks at it after
+	 * each event of a step, not only after the step, and DevHub's own events
+	 * fold only here. Each fold costs the same small amount per event
+	 * (`TranscriptFold`), however long the conversation.
+	 */
+	readonly #fold = new TranscriptFold();
 	#revision = 0;
 	/** The journal, consumed up to here. */
 	#offset = 0;
@@ -327,6 +353,11 @@ export class AgentConversation {
 		);
 	}
 
+	/** The transcript now, to read at once, never to keep (`TranscriptFold.current`). */
+	get #transcript(): Transcript {
+		return this.#fold.current;
+	}
+
 	/** Start following the host. Once; `reattach` is how it starts again. */
 	start(): void {
 		if (this.#following !== undefined)
@@ -347,7 +378,7 @@ export class AgentConversation {
 
 	reading(): ConversationReading {
 		return {
-			transcript: this.#transcript,
+			transcript: this.#fold.snapshot(),
 			lost: this.#lost,
 			crashed: this.#crashed,
 			autoCompactAt: this.#cacheKeeper.dueAt(),
@@ -355,9 +386,25 @@ export class AgentConversation {
 		};
 	}
 
+	/** What main reads of the conversation now (`ConversationFacts`); nothing of it is kept here. */
+	facts(): ConversationFacts {
+		const transcript = this.#transcript;
+		return {
+			observation: observeConversation({
+				transcript,
+				lost: this.#lost,
+				crashed: this.#crashed,
+				autoCompactAt: this.#cacheKeeper.dueAt(),
+				...(this.#offset < this.#restoringUntil ? { restoring: true } : {}),
+			}),
+			sessionId: transcript.session.sessionId,
+			mcpServers: transcript.mcp.servers,
+		};
+	}
+
 	/** The page's starting point: everything up to `revision`; events after it follow. */
 	snapshot(): { readonly transcript: Transcript; readonly revision: number } {
-		return { transcript: this.#transcript, revision: this.#revision };
+		return { transcript: this.#fold.snapshot(), revision: this.#revision };
 	}
 
 	/**
@@ -390,9 +437,7 @@ export class AgentConversation {
 			);
 		});
 		await rewound.over;
-		return this.#transcript.entries.some((entry) => entry.id === message)
-			? "refused"
-			: "rewound";
+		return this.#fold.entry(message) !== undefined ? "refused" : "rewound";
 	}
 
 	/**
@@ -1057,7 +1102,7 @@ export class AgentConversation {
 	}
 
 	#apply(event: ConversationEvent): void {
-		this.#transcript = applyEvent(this.#transcript, event);
+		this.#fold.apply(event);
 		this.#revision += 1;
 		this.#publish(this.#revision, event);
 		this.#watchRewind();

@@ -11,7 +11,9 @@
  * each entry is `content-visibility: auto`, so the browser skips laying out
  * and painting what is off screen, while Cmd+F, a drag selection and a copy
  * still reach every word of it and the scroll is the browser's own, pixel for
- * pixel. See `conversation.css`.
+ * pixel. See `conversation.css`. The top-level entries are drawn in chunks
+ * (`entryChunks.tsx`), so what an entry added costs does not grow with the
+ * transcript.
  *
  * Around the transcript: the header (usage, the way out to a terminal) above
  * it, and below it a line naming the requests still waiting and the composer
@@ -60,10 +62,11 @@ import {
 import {
   CompactingView,
   EntryTreeContext,
-  EntryView,
+  useEntryTreeStore,
   LimitResumeView,
   SendingView,
 } from "./EntryView";
+import { ChunkedEntries } from "./entryChunks";
 import { FindBar, type FindBarHandle } from "./FindBar";
 import { entryTree, NO_ENTRIES, type EntryTree } from "./entryTree";
 import { markScrollIntent, useFollowScroll } from "./followScroll";
@@ -74,6 +77,7 @@ import { PathLinks, PathLinksProvider } from "./pathLinks";
 import { QueuedMessages, usePendingEdits } from "./QueuedMessages";
 import { ArrowDownIcon, ArrowUpIcon } from "./icons";
 import { SEND_KEY } from "./messageKeys";
+import { perfProbe } from "../perfProbe";
 import { RequestCard } from "./RequestCard";
 import type { SettingPickerHandle } from "./SettingPickers";
 import {
@@ -117,6 +121,8 @@ interface Reveal {
 
 /** The terminal's text size when the page has no appearance yet. */
 const DEFAULT_FONT_SIZE = 13;
+
+const NO_TARGETS: ReadonlySet<EntryId> = new Set();
 
 /**
  * The conversation's text size, a step larger than the terminal's.
@@ -166,6 +172,8 @@ export function ConversationSurface({
     previousTree.current = next;
     return next;
   }, [transcript]);
+  // What the tool calls read their children from (`EntryTreeContext`).
+  const treeStore = useEntryTreeStore(tree);
 
   // The conversation's file links (`pathLinks.tsx`): asked about in batches,
   // remembered for as long as the surface is mounted, and a word that named
@@ -179,7 +187,7 @@ export function ConversationSurface({
     [transcript.entries],
   );
   useEffect(() => {
-    pathLinks.forgetAbsent();
+    pathLinks.askAgainAbsent();
   }, [pathLinks, turnsEnded]);
 
   const surface = useRef<HTMLElement>(null);
@@ -197,6 +205,9 @@ export function ConversationSurface({
     revision: transcript,
   });
   useFreshEntries(content, transcript);
+  useLayoutEffect(() => {
+    if (!hidden) perfProbe("conversation-committed", transcript);
+  }, [hidden, transcript]);
   useNoReplayOnShow(surface, hidden, maximized?.id);
 
   const composer = useRef<HTMLTextAreaElement>(null);
@@ -216,7 +227,18 @@ export function ConversationSurface({
 
   // A rewound message's words go back to the composer, each rewind once.
   const [restored, setRestored] = useState<UserEntry | undefined>(undefined);
-  const targets = useMemo(() => rewindTargets(transcript), [transcript]);
+  // The same set while it holds the same messages: it is in a context every
+  // message of the transcript is under, and a new one each frame had React
+  // look through all of them for its readers.
+  const previousTargets = useRef<ReadonlySet<EntryId>>(NO_TARGETS);
+  const targets = useMemo(() => {
+    const next = rewindTargets(transcript);
+    const before = previousTargets.current;
+    if (next.size === before.size && [...next].every((id) => before.has(id)))
+      return before;
+    previousTargets.current = next;
+    return next;
+  }, [transcript]);
   const rewindMessage = useMemo(
     () => ({
       targets,
@@ -441,7 +463,7 @@ export function ConversationSurface({
             <SkillWordsProvider commands={transcript.session.commands}>
               <PathLinksProvider value={pathLinks}>
                 <IssueRepositoryProvider value={issueRepository}>
-                  <EntryTreeContext.Provider value={tree}>
+                  <EntryTreeContext.Provider value={treeStore}>
                     <SubagentLayoutProvider value={subagents}>
                       <section
                         ref={surface}
@@ -479,13 +501,7 @@ export function ConversationSurface({
                                   className="conversation-transcript conversation-selectable"
                                   ref={content}
                                 >
-                                  {topLevel.map((entry) => (
-                                    <EntryView
-                                      key={entry.id}
-                                      entry={entry}
-                                      depth={0}
-                                    />
-                                  ))}
+                                  <ChunkedEntries entries={topLevel} />
                                   {transcript.sending.map((message) => (
                                     <SendingView
                                       key={message.id}

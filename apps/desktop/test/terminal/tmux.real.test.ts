@@ -49,7 +49,7 @@ import {
   HostLink,
   type JournalLine,
 } from "../../src/main/agent/conversation/hostLink";
-import type { ConversationReading } from "../../src/main/agent/conversation/conversation";
+import type { ConversationFacts } from "../../src/main/agent/conversation/conversation";
 import { localRuntime } from "../../src/main/runtime/registry";
 import { AppModel } from "../../src/model/appModel";
 import {
@@ -147,6 +147,10 @@ function fixture(
     readonly host?: Runtime;
     readonly paneBinDirectory?: string;
     readonly themeEnvironment?: () => Readonly<Record<string, string>>;
+    readonly neovimShim?: {
+      readonly directory: string;
+      readonly wanted: () => boolean;
+    };
   },
 ): Fixture {
   sequence += 1;
@@ -182,6 +186,9 @@ function fixture(
     ...(options?.themeEnvironment === undefined
       ? {}
       : { themeEnvironment: options.themeEnvironment }),
+    ...(options?.neovimShim === undefined
+      ? {}
+      : { neovimShim: options.neovimShim }),
   });
   const created = {
     home,
@@ -605,6 +612,67 @@ describe.skipIf(TMUX === undefined)(
       expect(sessions.some((session) => isMarked(session, test.home))).toBe(
         true,
       );
+    });
+
+    it("keeps a program in a hidden window of a workspace's session, and reads its pane back", async () => {
+      const test = fixture("editorwindow");
+      mkdirSync(join(test.home, "workspace"), { recursive: true });
+      const root = realpathSync(join(test.home, "workspace"));
+      const target = {
+        machine: "local" as const,
+        workspaceId: "00000000-0000-4000-8000-000000000043",
+        root,
+      };
+      const paneId = await test.runtime.openEditorWindow(target, [
+        "sleep",
+        "600",
+      ]);
+      expect(paneId).toMatch(/^%[0-9]+$/u);
+      expect(await test.runtime.editorPaneState(target, paneId)).toBe("alive");
+      await test.runtime.killEditorPane(target, paneId);
+      expect(await test.runtime.editorPaneState(target, paneId)).toBe("gone");
+    });
+
+    it("gives a session made before DevHub's nvim was wanted its PATH and zsh's ZDOTDIR", async () => {
+      let wanted = false;
+      // In the fixture's home, which exists once the fixture does.
+      let shim = "";
+      const test = fixture("shimlate", undefined, {
+        neovimShim: {
+          get directory() {
+            return shim;
+          },
+          wanted: () => wanted,
+        },
+      });
+      shim = join(test.home, "shim");
+      mkdirSync(join(test.home, "workspace"), { recursive: true });
+      const root = realpathSync(join(test.home, "workspace"));
+      const target = workspaceTarget(
+        "local",
+        "00000000-0000-4000-8000-000000000043",
+        root,
+      );
+      await test.runtime.ensure(target);
+      const session = `ws-${workspaceDigest(root).slice(0, 20)}`;
+      expect(sessionEnvironment(test.socket, session, "DEVHUB_NVIM_SHIM")).toBe(
+        undefined,
+      );
+
+      // The setting is turned on, or a newer DevHub meets the old session:
+      // a pane made in it from now on (tmux's own new-window among them)
+      // has the shim first.
+      wanted = true;
+      await test.runtime.ensure(target);
+      expect(sessionEnvironment(test.socket, session, "DEVHUB_NVIM_SHIM")).toBe(
+        shim,
+      );
+      expect(sessionEnvironment(test.socket, session, "ZDOTDIR")).toBe(
+        join(shim, "zsh"),
+      );
+      expect(
+        sessionEnvironment(test.socket, session, "PATH")?.split(":")[0],
+      ).toBe(shim);
     });
 
     it("creates and closes a workspace session by its own digest name", async () => {
@@ -2411,7 +2479,7 @@ describe.skipIf(TMUX === undefined)(
     async function roundsUntil(
       one: ReturnType<typeof devhub>,
       status: string,
-      also: (reading: ConversationReading) => boolean = () => true,
+      also: (facts: ConversationFacts) => boolean = () => true,
     ) {
       let last: unknown;
       for (let round = 0; round < 60; round += 1) {
@@ -2421,7 +2489,7 @@ describe.skipIf(TMUX === undefined)(
         );
         if (
           (last as { status?: string } | undefined)?.status === status &&
-          also((await one.wiring.conversations.of(AGENT)).reading())
+          also((await one.wiring.conversations.of(AGENT)).facts())
         ) {
           return last;
         }
@@ -2439,8 +2507,8 @@ describe.skipIf(TMUX === undefined)(
      * — the line that names the session, and the last one — come after it, in
      * the journal the round may be reading while they are written.
      */
-    function sessionNamed(reading: ConversationReading): boolean {
-      return reading.transcript.session.sessionId === SESSION;
+    function sessionNamed(facts: ConversationFacts): boolean {
+      return facts.sessionId === SESSION;
     }
 
     async function launchedGui(label: string) {
@@ -2474,7 +2542,9 @@ describe.skipIf(TMUX === undefined)(
     it("finds its conversation again from the journal, and reads as it did", async () => {
       const { test, home, model, first } = await launchedGui("gui-restart");
       await roundsUntil(first, "idle", sessionNamed);
-      const before = (await first.wiring.conversations.of(AGENT)).snapshot();
+      const before = await (
+        await first.wiring.conversations.of(AGENT)
+      ).snapshot();
 
       // DevHub goes: its conversation stops following, the host keeps running.
       await first.wiring.conversations.registry.close(AGENT);
@@ -2484,7 +2554,9 @@ describe.skipIf(TMUX === undefined)(
       const second = devhub(model, test.runtime, machineAt(home));
       const reading = await roundsUntil(second, "idle", sessionNamed);
       expect(reading).toMatchObject({ status: "idle", failure: undefined });
-      const after = (await second.wiring.conversations.of(AGENT)).snapshot();
+      const after = await (
+        await second.wiring.conversations.of(AGENT)
+      ).snapshot();
       expect(after.transcript).toEqual(before.transcript);
       // It was not greeted a second time: the greeting, and the one
       // question about its MCP servers the greeting's answer asked.

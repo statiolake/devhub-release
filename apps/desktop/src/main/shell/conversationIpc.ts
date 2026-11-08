@@ -9,7 +9,7 @@
 import type { IpcMain, IpcMainInvokeEvent, WebContents } from "electron";
 import {
 	CONVERSATION_CHANNELS,
-	type ConversationAttachment,
+	type ConversationAttachReply,
 	type ConversationCommandWire,
 	type EmbedFileWire,
 } from "../../ipc/conversation.js";
@@ -17,6 +17,7 @@ import {
 	attachedImages,
 	entryId,
 	pendingId,
+	type ConversationEvent,
 	type ImageRef,
 	type PendingId,
 	type RewindOutcome,
@@ -36,10 +37,21 @@ import type { PastSessionWire } from "../../ipc/contract.js";
 
 export interface ConversationIpcOptions {
 	readonly ipcMain: IpcMain;
+	/** When the queued events are sent: after this turn of the loop (`setImmediate`); tests pass their own. */
+	readonly defer?: (send: () => void) => void;
 	readonly conversations: GuiConversations;
 	/** Each GUI Agent's unsent draft, handed out with the attachment and kept as the page reports it. */
 	readonly drafts: AgentDrafts;
-	/** The Agents page, the one page that draws conversations, once it exists. */
+	/**
+	 * The Conversations page, the one page that draws conversations, once it
+	 * exists: what attaches, and is sent their events and words.
+	 */
+	readonly conversationsPage: () => WebContents | undefined;
+	/**
+	 * The Agents page, which asks about GUI Agents too without drawing them —
+	 * a terminal Agent carried on in the GUI, a file an Orchestrator's
+	 * escalation links to.
+	 */
 	readonly agentsPage: () => WebContents | undefined;
 	/** Ask the model to carry an Agent on in the other presentation, resuming this session. */
 	readonly continueIn: (
@@ -101,6 +113,21 @@ export interface ConversationIpcOptions {
 	readonly personSent?: (agentId: AgentId) => void;
 	/** The app's one conversion of a failure into what crosses IPC. */
 	readonly fail: (error: unknown) => Error;
+	/**
+	 * The pages' ports to the conversation engine (`agentEngine/pagePorts.ts`),
+	 * for the conversations it runs (`ConversationHandle.pagePort`).
+	 */
+	readonly pagePorts?: PagePorts;
+}
+
+/** Each page's port to the conversation engine, handed out as `attach` needs one. */
+export interface PagePorts {
+	/** The engine generation `page` has a port to, handed out now if it has none to this one. */
+	portFor(page: WebContents): number;
+	/** The page went away: its port is let go of. */
+	gone(page: WebContents): void;
+	/** The engine was replaced: pages attach again. */
+	onReplaced(listener: () => void): void;
 }
 
 /** What the rest of main reaches of the Agents page's conversations. */
@@ -136,6 +163,7 @@ export function registerConversationIpc(
 		const gone = () => {
 			for (const agentId of attached) letGoOfEdits(agentId);
 			attached.clear();
+			options.pagePorts?.gone(page);
 		};
 		page.once("destroyed", gone);
 		page.on("render-process-gone", gone);
@@ -144,19 +172,40 @@ export function registerConversationIpc(
 		});
 	};
 
-	options.conversations.registry.onEvent((agentId, revision, event) => {
-		if (!attached.has(agentId)) return;
-		const page = options.agentsPage();
+	/**
+	 * The events not yet sent, sent together once this turn of the loop is
+	 * over (`ConversationEventBatch`). Order is kept: one queue for every
+	 * Agent. An attachment's answer can overtake the events queued before it
+	 * was read; each of those is already in the snapshot it answered with, and
+	 * the page drops it by its revision.
+	 */
+	let queued: [AgentId, number, ConversationEvent][] = [];
+	const flush = () => {
+		const batch = queued;
+		queued = [];
+		const page = options.conversationsPage();
 		// A page that went away took its attachments with it; the one that
 		// replaces it attaches afresh.
 		if (page === undefined || page.isDestroyed()) {
 			attached.clear();
 			return;
 		}
-		page.send(CONVERSATION_CHANNELS.event, agentId, revision, event);
+		page.send(CONVERSATION_CHANNELS.events, batch);
+	};
+	options.conversations.registry.onEvent((agentId, revision, event) => {
+		if (!attached.has(agentId)) return;
+		if (queued.length === 0) (options.defer ?? setImmediate)(flush);
+		queued.push([agentId, revision, event]);
 	});
 
-	/** Every request: from the Agents page, about an Agent, or refused in the app's own shape. */
+	// A new engine replayed every conversation: the page attaches afresh.
+	options.pagePorts?.onReplaced(() => {
+		const page = options.conversationsPage();
+		if (page === undefined || page.isDestroyed()) return;
+		page.send(CONVERSATION_CHANNELS.restarted);
+	});
+
+	/** Every request: from the Conversations or the Agents page, about an Agent, or refused in the app's own shape. */
 	const handle = <T>(
 		channel: string,
 		work: (agentId: AgentId, ...rest: unknown[]) => Promise<T> | T,
@@ -169,12 +218,13 @@ export function registerConversationIpc(
 				...rest: unknown[]
 			) => {
 				try {
+					const from = event.sender;
 					if (
-						options.agentsPage() === undefined ||
-						event.sender !== options.agentsPage()
+						from !== options.conversationsPage() &&
+						from !== options.agentsPage()
 					) {
 						throw new Error(
-							"only the Agents page reaches the GUI Agents' conversations",
+							"only the Conversations and Agents pages reach the GUI Agents' conversations",
 						);
 					}
 					if (typeof agentId !== "string")
@@ -188,10 +238,10 @@ export function registerConversationIpc(
 
 	handle(
 		CONVERSATION_CHANNELS.attach,
-		async (agentId): Promise<ConversationAttachment> => {
-			const page = options.agentsPage();
+		async (agentId): Promise<ConversationAttachReply> => {
+			const page = options.conversationsPage();
 			if (page === undefined)
-				throw new Error("the Agents page went away while it attached");
+				throw new Error("the Conversations page went away while it attached");
 			watch(page);
 			const conversation = await options.conversations.of(agentId);
 			// Subscribed before the snapshot is taken, so no event can fall between
@@ -199,11 +249,11 @@ export function registerConversationIpc(
 			attached.add(agentId);
 			const inserted = held.get(agentId) ?? [];
 			held.delete(agentId);
-			return {
-				...conversation.snapshot(),
-				draft: options.drafts.get(agentId),
-				inserted,
-			};
+			const draft = options.drafts.get(agentId);
+			if (conversation.pagePort && options.pagePorts !== undefined) {
+				return { port: options.pagePorts.portFor(page), draft, inserted };
+			}
+			return { ...(await conversation.snapshot()), draft, inserted };
 		},
 	);
 
@@ -363,7 +413,7 @@ export function registerConversationIpc(
 
 	return {
 		insert(agentId, text) {
-			const page = options.agentsPage();
+			const page = options.conversationsPage();
 			if (attached.has(agentId) && page !== undefined && !page.isDestroyed()) {
 				page.send(CONVERSATION_CHANNELS.insert, agentId, text);
 				return;

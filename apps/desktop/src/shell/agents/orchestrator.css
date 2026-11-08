@@ -18,6 +18,9 @@
   --nav-duration: 220ms;
   display: flex;
   overflow: hidden;
+  /* Main lays a GUI Orchestrator's conversation right of this, in a view of
+     its own: `orchestratorBoardWidth` in `main/shell/windowLayout.ts` says
+     the same width. */
   width: clamp(380px, 46%, 720px);
   min-width: 0;
   height: 100%;
@@ -152,6 +155,8 @@
   font-size: 10.5px;
   overflow: auto;
   white-space: pre-wrap;
+  text-autospace: no-autospace;
+  text-spacing-trim: space-all;
 }
 
 /* GitHub: one word and a dot; the card under it says the rest. */

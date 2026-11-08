@@ -101,6 +101,8 @@ function world() {
 	/** Who is listening on each socket path. */
 	const listening = new Map<string, FakeServer>();
 	const log: string[] = [];
+	/** Each window shown, as `<pane> <socket>`. */
+	const shown: string[] = [];
 	let next = 1;
 	let failStart = false;
 	let nvim: string | undefined = "/opt/homebrew/bin/nvim";
@@ -108,7 +110,12 @@ function world() {
 	const editorPanes: EditorPanes = {
 		open: (target, argv) => {
 			const paneId = `%${String(next++)}`;
-			log.push(`open ${target.workspaceId} ${argv.join(" ")} -> ${paneId}`);
+			// The keeper: `sh -c <script> devhub-nvim <nvim and its arguments>`.
+			expect(argv.slice(0, 2)).toEqual(["sh", "-c"]);
+			expect(argv[3]).toBe("devhub-nvim");
+			log.push(
+				`open ${target.workspaceId} ${argv.slice(4).join(" ")} -> ${paneId}`,
+			);
 			if (failStart) {
 				panes.set(paneId, "dead");
 				return Promise.resolve(paneId);
@@ -119,11 +126,11 @@ function world() {
 			listening.set(socket, new FakeServer(paneId));
 			return Promise.resolve(paneId);
 		},
-		state: (_target, paneId) => Promise.resolve(panes.get(paneId) ?? "gone"),
-		activate: (_target, paneId) => {
-			log.push(`activate ${paneId}`);
+		show: (_target, paneId, socketPath) => {
+			shown.push(`${paneId} ${socketPath}`);
 			return Promise.resolve();
 		},
+		state: (_target, paneId) => Promise.resolve(panes.get(paneId) ?? "gone"),
 		kill: (_target, paneId) => {
 			log.push(`kill ${paneId}`);
 			panes.delete(paneId);
@@ -172,6 +179,7 @@ function world() {
 		files,
 		listening,
 		log,
+		shown,
 		make,
 		server: () => listening.get(SOCKET),
 		failNextStart: () => {
@@ -184,7 +192,7 @@ function world() {
 }
 
 describe("the first jump into a Workspace", () => {
-	it("starts Neovim in a new window of its session, brings it forward, and opens the file", async () => {
+	it("starts a headless Neovim in its session's devhub-nvim window, opens the file and shows the window", async () => {
 		const w = world();
 		const neovims = w.make();
 		const result = await neovims.open(WORKSPACE, {
@@ -194,11 +202,14 @@ describe("the first jump into a Workspace", () => {
 		});
 		expect(result).toEqual({ started: true });
 		expect(w.log).toEqual([
-			`open ${WORKSPACE.workspaceId} /opt/homebrew/bin/nvim --listen ${SOCKET} -> %1`,
-			"activate %1",
+			`open ${WORKSPACE.workspaceId} /opt/homebrew/bin/nvim --headless --listen ${SOCKET} -> %1`,
 		]);
 		expect(w.server()?.opens()).toEqual([["/src/widget/a b.ts", 12, 4, null]]);
 		expect(neovims.paneOf(WORKSPACE.workspaceId)).toBe("%1");
+		// After the file is in it: the overlay over that pane draws it.
+		expect(w.shown).toEqual([`%1 ${SOCKET}`]);
+		await neovims.open(WORKSPACE, { path: "/src/widget/b.ts" });
+		expect(w.shown).toEqual([`%1 ${SOCKET}`, `%1 ${SOCKET}`]);
 	});
 
 	it("says which nvim is missing, and starts nothing", async () => {
@@ -239,7 +250,7 @@ describe("the first jump into a Workspace", () => {
 });
 
 describe("a jump while that Neovim is alive", () => {
-	it("goes to it, and brings its pane forward again", async () => {
+	it("goes to it, and starts nothing", async () => {
 		const w = world();
 		const neovims = w.make();
 		await neovims.open(WORKSPACE, { path: "/src/widget/a.ts" });
@@ -249,7 +260,7 @@ describe("a jump while that Neovim is alive", () => {
 			line: 3,
 		});
 		expect(result).toEqual({ started: false });
-		expect(w.log).toEqual(["activate %1"]);
+		expect(w.log).toEqual([]);
 		expect(w.server()?.opens()[1]).toEqual(["/src/widget/b.ts", 3, null, null]);
 	});
 
@@ -282,7 +293,7 @@ describe("a jump after that Neovim has gone", () => {
 		w.panes.delete("%1");
 		w.listening.get(SOCKET)?.exit();
 		w.listening.delete(SOCKET);
-		await Promise.resolve();
+		await new Promise((resolve) => setTimeout(resolve, 0));
 		// Heard at once: the socket and the wait marker it held are cleaned up
 		// without waiting for the next jump.
 		expect(neovims.paneOf(WORKSPACE.workspaceId)).toBeUndefined();
@@ -290,8 +301,25 @@ describe("a jump after that Neovim has gone", () => {
 		const result = await neovims.open(WORKSPACE, { path: "/src/widget/b.ts" });
 		expect(result).toEqual({ started: true });
 		expect(w.log.filter((line) => line.startsWith("open"))).toEqual([
-			`open ${WORKSPACE.workspaceId} /opt/homebrew/bin/nvim --listen ${SOCKET} -> %2`,
+			`open ${WORKSPACE.workspaceId} /opt/homebrew/bin/nvim --headless --listen ${SOCKET} -> %2`,
 		]);
+	});
+
+	it("keeps a running one whose connection only dropped, and adopts it again", async () => {
+		const w = world();
+		const neovims = w.make();
+		await neovims.open(WORKSPACE, { path: "/src/widget/a.ts" });
+		w.log.length = 0;
+		// An SSH host's master went away: this connection closed, while the
+		// Neovim goes on listening in its pane.
+		w.server()?.exit();
+		w.listening.set(SOCKET, new FakeServer("%1"));
+		await new Promise((resolve) => setTimeout(resolve, 0));
+		expect(w.files.has(SOCKET)).toBe(true);
+		const result = await neovims.open(WORKSPACE, { path: "/src/widget/b.ts" });
+		expect(result).toEqual({ started: false });
+		expect(w.log).toEqual([]);
+		expect(neovims.paneOf(WORKSPACE.workspaceId)).toBe("%1");
 	});
 
 	it("does not trust a connection whose pane has gone", async () => {
@@ -333,7 +361,7 @@ describe("a DevHub that restarted under a running Neovim", () => {
 		const neovims = w.make();
 		const result = await neovims.open(WORKSPACE, { path: "/src/widget/a.ts" });
 		expect(result).toEqual({ started: false });
-		expect(w.log).toEqual(["activate %7"]);
+		expect(w.log).toEqual([]);
 		expect(neovims.paneOf(WORKSPACE.workspaceId)).toBe("%7");
 	});
 

@@ -131,6 +131,11 @@ asked for or connected to, and discarded after a long while frozen. Files
 DevHub is asked to open go to the Workspace's workbench. See
 [`docs/terminal-mode.md`](docs/terminal-mode.md) and
 [`docs/window-and-pages.md`](docs/window-and-pages.md), "What it costs".
+With `[general] editor = "neovim"` the editor area is the Workspace's terminal
+instead, and every Neovim in it is DevHub's own GUI drawn over its tmux pane —
+Neovim's UI protocol drawn natively, with GUI windows that live inside Neovim
+windows; no workbench is started. See
+[`docs/neovim-editor.md`](docs/neovim-editor.md).
 
 **Agents** — an Agent is a tmux session, with no runtime in between. It lives
 on DevHub's own tmux socket, carries DevHub's own markers, and is attached by
@@ -183,9 +188,10 @@ kinds of thing, and each has a rule:
 
 DevHub's own integration ships as a built-in extension,
 [`extensions/devhub-bridge`](extensions/devhub-bridge), so that its workbench
-defaults are in effect and cannot be uninstalled. It carries the workbench
-defaults and the `devhub.installCli` palette command, and nothing else: the
-websocket protocol it once spoke to a web-era editor server is gone.
+defaults are in effect and cannot be uninstalled. It is those defaults, in its
+manifest, and nothing else: the websocket protocol it once spoke to a web-era
+editor server is gone, and the command that installs `devhub` is DevHub's own
+(below).
 
 GitHub Copilot is built in too, but only completions and Next Edit Suggestions.
 Chat stays off. [`extensions/devhub-copilot`](extensions/devhub-copilot) runs
@@ -213,7 +219,9 @@ transition and why a hidden one stays up or a discard was called off — is also
 
 ## The `devhub` command
 
-`DevHub: Install 'devhub' command in PATH` writes a launcher that talks to the
+**DevHub: Install 'devhub' command in PATH**, in DevHub's command palette
+(`Cmd+Q :`, `install_cli`) whichever editor the Workspace has, writes a
+launcher that talks to the
 running app over a unix socket in its user-data directory: `/usr/local/bin/devhub`,
 or `~/.local/bin/devhub` when `/usr/local/bin` is not writable (a profile's own
 DevHub installs `devhub-<profile>`). Run the command again after moving or
@@ -520,6 +528,10 @@ workbench_discard_minutes = 60  # a Workspace's editor that is not on screen is
                             # reopens where it was, unsaved editors included (hot
                             # exit), on Enter. Agents and tmux stay. Never SSH or
                             # dev container editors. 0: never closed.
+editor = "vscode"           # the editor area: "vscode" (each Workspace's own VS
+                            # Code) or "neovim" (DevHub's GUI for a headless Neovim
+                            # on the Workspace's machine). Applies at once.
+                            # Settings > General. See docs/neovim-editor.md.
 
 [appearance]
 theme_dark = "Dark 2026"    # the VS Code colour theme DevHub wears in the dark

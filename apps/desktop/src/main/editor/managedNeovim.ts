@@ -1,14 +1,18 @@
 /**
- * The Neovim DevHub manages for each Workspace, for its terminal view.
+ * The Neovim DevHub manages for each Workspace: where files DevHub opens go.
  *
- * A file jump — a conversation's file link, `devhub <file>`, Finder's Open
- * With — needs an editor DevHub can address. While a Workspace's editor area
- * shows its terminal, that is no workbench, so DevHub keeps one Neovim server
- * per Workspace of its own: a
- * new tmux window in the Workspace's `ws-` session running `nvim --listen
- * <socket>`, opened on the first jump and reused while it lives. It is
- * separate from any Neovim the person runs in the same session; two of them is
- * fine. See `docs/terminal-mode.md`.
+ * With `[general] editor = "neovim"` a Workspace's editor area is its
+ * terminal (its `ws-` tmux session, `docs/neovim-editor.md`), and
+ * `devhub <file>`, a conversation's file link and Send to Agent's reference
+ * open in this: `nvim --headless --listen <socket>` on the Workspace's
+ * machine, in the session's one `devhub-nvim` window, made when it is not
+ * there. Each open selects that window and names the socket on its pane
+ * (`EditorPanes.show`), and the terminal draws DevHub's GUI over the pane
+ * as it does over any `nvim` (`terminalNeovims.ts`); the pane itself draws
+ * nothing. tmux keeps it across a DevHub restart and an SSH connection
+ * dropping, as it keeps an Agent. It is never a Neovim the person started
+ * in a terminal, and never one of those is used for an open: a `git commit`
+ * waiting on its editor gets no other file.
  *
  * # What is true, and how it is found out
  *
@@ -41,6 +45,7 @@ import { mkdir, rm, stat } from "node:fs/promises";
 import { join } from "node:path";
 import type { WorkspaceTerminalTarget } from "../terminal/ports.js";
 import { NeovimClient, type NeovimRpc } from "./neovimRpc.js";
+import { NVIM_STATE_VARIABLE, followRestartSh } from "./neovimRestart.js";
 import {
 	themeEnvironment,
 	type PublishedTheme,
@@ -56,10 +61,17 @@ export interface EditorPanes {
 		target: WorkspaceTerminalTarget,
 		argv: readonly string[],
 	): Promise<string>;
+	/**
+	 * Make the pane's window the one the session shows, the pane active, and
+	 * name its Neovim's socket (on its machine) for the overlay.
+	 */
+	show(
+		target: WorkspaceTerminalTarget,
+		paneId: string,
+		socketPath: string,
+	): Promise<void>;
 	/** Whether `paneId` is one of this Workspace's panes, and running. */
 	state(target: WorkspaceTerminalTarget, paneId: string): Promise<PaneState>;
-	/** Bring the pane's window and the pane to the front of its session. */
-	activate(target: WorkspaceTerminalTarget, paneId: string): Promise<void>;
 	kill(target: WorkspaceTerminalTarget, paneId: string): Promise<void>;
 }
 
@@ -101,14 +113,32 @@ export interface NeovimOpen {
 	readonly waitMarkerPath?: string;
 }
 
+/**
+ * Where one machine's Neovim sockets are, and how to reach one from here.
+ * On this Mac the socket is connected to directly; on an SSH host `reach`
+ * forwards it over the host's ControlMaster first (`Runtime.forwardUnixSocket`)
+ * and answers the forward's socket, here.
+ */
+export interface NeovimSockets {
+	/** A directory on that machine only this user can enter. */
+	readonly directory: string;
+	readonly files: NeovimFiles;
+	/** A socket on this Mac that reaches the one at `socketPath` there. */
+	readonly reach: (socketPath: string) => Promise<string>;
+}
+
 export interface ManagedNeovimOptions {
 	readonly panes: EditorPanes;
-	/** The `nvim` to start, resolved; rejects with the sentence to show. */
-	readonly nvim: () => Promise<string>;
-	/** Where the sockets go: DevHub's own, `0700`. See `socketDirectoryFor`. */
+	/** The `nvim` to start on the target's machine; rejects with the sentence to show. */
+	readonly nvim: (target: WorkspaceTerminalTarget) => Promise<string>;
+	/** This Mac's socket directory: DevHub's own, `0700`. See `socketDirectoryFor`. */
 	readonly socketDirectory: string;
 	readonly connect?: (socketPath: string) => Promise<NeovimRpc>;
 	readonly files?: NeovimFiles;
+	/** Another machine's sockets; this Mac's are the three fields above. */
+	readonly remoteSockets?: (
+		target: WorkspaceTerminalTarget,
+	) => Promise<NeovimSockets>;
 	/** How long a new Neovim has to open its socket. */
 	readonly startTimeoutMs?: number;
 	/** How often the socket is tried while it starts. */
@@ -126,9 +156,17 @@ export interface ManagedNeovimOptions {
 }
 
 interface ServerRecord {
+	readonly target: WorkspaceTerminalTarget;
+	/** On the server's machine. */
 	readonly socketPath: string;
+	/** That machine's disk, for its socket; wait markers are this Mac's. */
+	readonly files: NeovimFiles;
 	/** Absent for a server adopted whose pane could not be named. */
 	readonly paneId: string | undefined;
+	/** On this Mac: `socketPath`, or the forward of a host's. The UI connects here too. */
+	readonly localPath: string;
+	/** Which server this is, among every one this DevHub has known. */
+	readonly serial: number;
 	readonly client: NeovimRpc;
 	readonly waitMarkers: Set<string>;
 }
@@ -201,6 +239,37 @@ end
 const PANE_LUA = "return vim.env.TMUX_PANE";
 
 /**
+ * What the keeper pane runs: a headless Neovim on the socket, with the
+ * person's own config. `DEVHUB_NEOVIM_GUI=1` is there from the first line of
+ * their config, so it can tell DevHub's GUI from a terminal before any UI has
+ * attached (`g:devhub_gui` is set on attach, `neovimUi.ts`). A `sh` keeps the
+ * pane while it runs and, after a `:restart` (0.12), while the server that
+ * took over runs (`neovimRestart.ts`): the pane is the Neovim's until the
+ * last of them ends.
+ */
+export function neovimArgv(nvim: string, socketPath: string): string[] {
+	return [
+		"sh",
+		"-c",
+		KEEPER_SH,
+		"devhub-nvim",
+		nvim,
+		"--headless",
+		"--listen",
+		socketPath,
+	];
+}
+
+const KEEPER_SH = `state=$(mktemp -d "\${TMPDIR:-/tmp}/devhub-nvim.XXXXXX") || state=/nonexistent
+DEVHUB_NEOVIM_GUI=1 ${NVIM_STATE_VARIABLE}=$state "$@" &
+pid=$!
+wait "$pid"
+status=$?
+${followRestartSh()}
+rm -rf "$state"
+exit "$status"`;
+
+/**
  * Tell a Neovim the theme DevHub wears. `g:devhub_theme` is its name — what
  * `[appearance] theme_dark` / `theme_light` say — with `g:devhub_theme_kind`
  * (`dark`, `light`, `hc`), `g:devhub_theme_background` (`dark` / `light`) and
@@ -238,6 +307,7 @@ export class ManagedNeovims {
 	private readonly connect: (socketPath: string) => Promise<NeovimRpc>;
 	private readonly startTimeoutMs: number;
 	private readonly pollMs: number;
+	private nextSerial = 1;
 
 	constructor(private readonly options: ManagedNeovimOptions) {
 		this.panes = options.panes;
@@ -250,6 +320,19 @@ export class ManagedNeovims {
 
 	socketPath(workspaceId: string): string {
 		return join(this.options.socketDirectory, neovimSocketName(workspaceId));
+	}
+
+	private async sockets(
+		target: WorkspaceTerminalTarget,
+	): Promise<NeovimSockets> {
+		if (target.machine !== "local" && this.options.remoteSockets) {
+			return this.options.remoteSockets(target);
+		}
+		return {
+			directory: this.options.socketDirectory,
+			files: this.files,
+			reach: (socketPath) => Promise.resolve(socketPath),
+		};
 	}
 
 	/** The pane a Workspace's managed Neovim is in, while one is known. */
@@ -271,9 +354,9 @@ export class ManagedNeovims {
 	}
 
 	/**
-	 * Open a file in the Workspace's managed Neovim, starting one in a new
-	 * window of its session if there is none alive, and bring its pane to the
-	 * front. Answers whether a new Neovim was started.
+	 * Open a file in the Workspace's managed Neovim, starting one if there is
+	 * none alive, and show its window. Answers whether a new Neovim was
+	 * started.
 	 */
 	open(
 		target: WorkspaceTerminalTarget,
@@ -281,9 +364,6 @@ export class ManagedNeovims {
 	): Promise<{ readonly started: boolean }> {
 		return this.serially(target.workspaceId, async () => {
 			const { record, started } = await this.server(target);
-			if (record.paneId !== undefined) {
-				await this.panes.activate(target, record.paneId);
-			}
 			if (file.waitMarkerPath !== undefined) {
 				record.waitMarkers.add(file.waitMarkerPath);
 			}
@@ -297,6 +377,11 @@ export class ManagedNeovims {
 					file.waitMarkerPath ?? null,
 				],
 			]);
+			// One adopted whose pane could not be named is still opened in,
+			// and only not brought to the front.
+			if (record.paneId !== undefined) {
+				await this.panes.show(target, record.paneId, record.socketPath);
+			}
 			return { started };
 		});
 	}
@@ -317,7 +402,10 @@ export class ManagedNeovims {
 				await this.panes.kill(target, record.paneId).catch(() => undefined);
 			}
 			await this.forget(target.workspaceId, record);
-			await this.files.remove(this.socketPath(target.workspaceId));
+			const sockets = await this.sockets(target);
+			await sockets.files.remove(
+				join(sockets.directory, neovimSocketName(target.workspaceId)),
+			);
 		});
 	}
 
@@ -382,14 +470,20 @@ export class ManagedNeovims {
 	private async adopt(
 		target: WorkspaceTerminalTarget,
 	): Promise<ServerRecord | undefined> {
-		const socketPath = this.socketPath(target.workspaceId);
-		if (!(await this.files.exists(socketPath))) return undefined;
+		const sockets = await this.sockets(target);
+		const socketPath = join(
+			sockets.directory,
+			neovimSocketName(target.workspaceId),
+		);
+		if (!(await sockets.files.exists(socketPath))) return undefined;
 		let client: NeovimRpc;
+		let localPath: string;
 		try {
-			client = await this.connect(socketPath);
+			localPath = await sockets.reach(socketPath);
+			client = await this.connect(localPath);
 		} catch (error) {
 			if (!isRefused(error)) throw error;
-			await this.files.remove(socketPath);
+			await sockets.files.remove(socketPath);
 			return undefined;
 		}
 		let paneId: string | undefined;
@@ -399,7 +493,7 @@ export class ManagedNeovims {
 				typeof answer === "string" && answer.length > 0 ? answer : undefined;
 		} catch {
 			client.close();
-			await this.files.remove(socketPath);
+			await sockets.files.remove(socketPath);
 			return undefined;
 		}
 		// A server on DevHub's socket is DevHub's by construction; one whose
@@ -412,31 +506,40 @@ export class ManagedNeovims {
 			paneId = undefined;
 		}
 		return this.remember(target.workspaceId, {
+			target,
 			socketPath,
+			files: sockets.files,
 			paneId,
+			localPath,
+			serial: this.nextSerial++,
 			client,
 			waitMarkers: new Set(),
 		});
 	}
 
 	private async start(target: WorkspaceTerminalTarget): Promise<ServerRecord> {
-		const socketPath = this.socketPath(target.workspaceId);
-		await this.files.ensurePrivateDirectory(this.options.socketDirectory);
-		await this.files.remove(socketPath);
-		const nvim = await this.options.nvim();
-		const paneId = await this.panes.open(target, [
-			nvim,
-			"--listen",
-			socketPath,
-		]);
+		const sockets = await this.sockets(target);
+		const socketPath = join(
+			sockets.directory,
+			neovimSocketName(target.workspaceId),
+		);
+		const nvim = await this.options.nvim(target);
+		await sockets.files.ensurePrivateDirectory(sockets.directory);
+		await sockets.files.remove(socketPath);
+		const paneId = await this.panes.open(target, neovimArgv(nvim, socketPath));
 		const deadline = Date.now() + this.startTimeoutMs;
 		for (;;) {
-			if (await this.files.exists(socketPath)) {
+			if (await sockets.files.exists(socketPath)) {
 				try {
-					const client = await this.connect(socketPath);
+					const localPath = await sockets.reach(socketPath);
+					const client = await this.connect(localPath);
 					return this.remember(target.workspaceId, {
+						target,
 						socketPath,
+						files: sockets.files,
 						paneId,
+						localPath,
+						serial: this.nextSerial++,
 						client,
 						waitMarkers: new Set(),
 					});
@@ -483,14 +586,36 @@ export class ManagedNeovims {
 		// `g:devhub_theme` is there from the first jump.
 		void this.tellTheme(workspaceId, record);
 		record.client.onClose(() => {
-			// The server ended — `:q`, its pane killed, a crash. Forgotten now,
-			// so the next jump starts one rather than asking a dead socket.
+			// The connection ended. Forgotten now, so the next jump connects
+			// again rather than asking a closed one.
 			if (this.records.get(workspaceId) !== record) return;
 			this.records.delete(workspaceId);
-			void this.cleanUp(record);
-			this.options.onExit?.(workspaceId);
+			void this.connectionClosed(workspaceId, record);
 		});
 		return record;
+	}
+
+	/**
+	 * A closed connection is the server ending — `:q`, its pane killed, a
+	 * crash — or only the way to it: an SSH host's master went away and
+	 * took the forward with it, while the Neovim went on running in the
+	 * host's tmux. Only an ended server's socket is removed; a live one is
+	 * left for the next attach to adopt, as it is after a DevHub restart.
+	 * A pane that cannot be asked about (the host unreachable) counts as
+	 * alive: removing the socket of a running Neovim orphans it.
+	 */
+	private async connectionClosed(
+		workspaceId: string,
+		record: ServerRecord,
+	): Promise<void> {
+		if (record.paneId !== undefined) {
+			const state = await this.panes
+				.state(record.target, record.paneId)
+				.catch(() => "alive" as const);
+			if (state === "alive") return;
+		}
+		await this.cleanUp(record);
+		this.options.onExit?.(workspaceId);
 	}
 
 	private async forget(
@@ -508,7 +633,7 @@ export class ManagedNeovims {
 	/** Its socket and every wait marker it held: nothing waits on a dead editor. */
 	private async cleanUp(record: ServerRecord): Promise<void> {
 		await Promise.all([
-			this.files.remove(record.socketPath).catch(() => undefined),
+			record.files.remove(record.socketPath).catch(() => undefined),
 			...[...record.waitMarkers].map((marker) =>
 				this.files.remove(marker).catch(() => undefined),
 			),
