@@ -10,7 +10,7 @@
  */
 
 import { frameGeometry, insideRounded } from "./frame";
-import { underFrames } from "./floats";
+import { frameCuts, inFrameCells } from "./floats";
 import type { GridBox } from "./redraw";
 
 export interface CellMetrics {
@@ -33,31 +33,34 @@ export function hitTest(
 ): MouseTarget {
   const row = Math.max(0, Math.floor(y / cell.height));
   const col = Math.max(0, Math.floor(x / cell.width));
-  const hidden = underFrames(boxes);
+  const cuts = frameCuts(boxes);
   for (let i = boxes.length - 1; i >= 0; i -= 1) {
     const box = boxes[i];
     if (box === undefined || box.grid === 1) continue;
-    // Not drawn: behind framed floats, which are the panel's edge.
-    if (hidden.has(box.grid)) continue;
+    // Cut by framed floats above it: in their cells it is drawn only
+    // inside their lines, where they take the click themselves.
+    const cut = cuts.get(box.grid);
+    if (cut !== undefined && inFrameCells(cut, row, col)) continue;
+    // Rows by the pointer's place, not its screen row: a panel may be
+    // drawn half a row off Neovim's (`clearCursorRow`).
+    const at = Math.floor(y / cell.height - box.row);
     if (box.frame) {
       if (insideFrame(box, boxes, cell, x, y)) {
         return {
           grid: box.grid,
-          row: Math.min(box.height - 1, Math.max(0, row - box.row)),
+          row: Math.min(box.height - 1, Math.max(0, at)),
           col: Math.min(box.width - 1, Math.max(0, col - box.col)),
         };
       }
       continue;
     }
-    // A float's left-out blank border is not there: a click falls through.
-    const crop = box.crop;
     if (
-      row >= box.row + (crop?.top ?? 0) &&
-      row < box.row + box.height - (crop?.bottom ?? 0) &&
-      col >= box.col + (crop?.left ?? 0) &&
-      col < box.col + box.width - (crop?.right ?? 0)
+      at >= 0 &&
+      at < box.height &&
+      col >= box.col &&
+      col < box.col + box.width
     ) {
-      return { grid: box.grid, row: row - box.row, col: col - box.col };
+      return { grid: box.grid, row: at, col: col - box.col };
     }
   }
   return { grid: 1, row, col };
@@ -78,7 +81,7 @@ function insideFrame(
 ): boolean {
   const frame = box.frame;
   if (!frame) return false;
-  const g = frameGeometry(frame, box, cell, 1, 12.5);
+  const g = frameGeometry(frame.margins, box, cell, 1, 0);
   const near = (d: number) => d >= -1 && d <= 1;
   const overlap = (a0: number, a1: number, b0: number, b1: number) =>
     Math.max(a0, b0) < Math.min(a1, b1);
@@ -182,17 +185,7 @@ export class WheelAccumulator {
   }
 }
 
-/** How many columns and rows fit in a box of this many pixels. */
-export function gridSizeFor(
-  width: number,
-  height: number,
-  cell: CellMetrics,
-): { cols: number; rows: number } {
-  return {
-    cols: Math.max(10, Math.floor(width / cell.width)),
-    rows: Math.max(3, Math.floor(height / cell.height)),
-  };
-}
+export { gridSizeFor } from "./gridSize";
 
 /** A window border a drag resizes: its line, in grid 1's cells. */
 export interface Sash {

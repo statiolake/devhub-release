@@ -3,37 +3,28 @@
  * Lua, the cursor it places, the `--wait` marker it deletes, and the
  * connection closing being Neovim's exit.
  *
- * Skipped where there is no Neovim. `DEVHUB_TEST_NVIM` names one that is not
- * on the PATH — a release tarball unpacked somewhere, for instance.
+ * DevHub's own Neovim (`testNeovim.ts`).
  */
 
 import { spawn, type ChildProcess } from "node:child_process";
-import { existsSync, rmSync, writeFileSync } from "node:fs";
-import { delimiter, join } from "node:path";
+import { existsSync, mkdirSync, rmSync, writeFileSync } from "node:fs";
+import { join } from "node:path";
 import { afterEach, describe, expect, it } from "vitest";
 import { OPEN_FILE_LUA, PUBLISH_THEME_LUA } from "./managedNeovim.js";
 import {
-	ResolvedColorTheme,
+	ThemeCatalog,
+	completeTheme,
 	terminalPaletteOfTheme,
-} from "../../model/colorTheme.js";
+} from "../../model/themes/theme.js";
 import {
 	publishedThemeOf,
 	themeEnvironment,
 } from "../../model/publishedTheme.js";
 import { NeovimClient } from "./neovimRpc.js";
 import { makeScratchDir, makeSocketDir } from "../../model/testScratch.js";
+import { TEST_NVIM } from "./testNeovim.js";
 
-function findNvim(): string | undefined {
-	const named = process.env.DEVHUB_TEST_NVIM;
-	if (named !== undefined && named.length > 0) return named;
-	for (const directory of (process.env.PATH ?? "").split(delimiter)) {
-		const candidate = join(directory, "nvim");
-		if (directory.length > 0 && existsSync(candidate)) return candidate;
-	}
-	return undefined;
-}
-
-const NVIM = findNvim();
+const NVIM = TEST_NVIM;
 const children: ChildProcess[] = [];
 const directories: string[] = [];
 
@@ -131,12 +122,8 @@ describe.skipIf(NVIM === undefined)("a real Neovim", () => {
 
 	it("is told the theme: g:devhub_theme, the environment, and User DevhubTheme with it", async () => {
 		const { client } = await startNvim();
-		const resolved = new ResolvedColorTheme({
-			settingsId: "Nord",
-			label: "Nord",
-			type: "dark",
-			colors: { "terminal.background": "#2e3440" },
-		});
+		const resolved = new ThemeCatalog().find("Nord");
+		if (!resolved) throw new Error("no Nord");
 		const theme = publishedThemeOf({
 			theme: resolved,
 			terminal: terminalPaletteOfTheme(resolved),
@@ -171,6 +158,164 @@ describe.skipIf(NVIM === undefined)("a real Neovim", () => {
 				[],
 			]),
 		).toBe(true);
+		client.close();
+	});
+
+	const told = (name: string) => {
+		const theme = new ThemeCatalog().find(name);
+		if (!theme) throw new Error(`no ${name}`);
+		const published = publishedThemeOf({
+			theme,
+			terminal: terminalPaletteOfTheme(theme),
+			temporary: false,
+		});
+		return [published, themeEnvironment(published, undefined)] as const;
+	};
+	const hl = async (client: NeovimClient, name: string) =>
+		(await client.request("nvim_exec_lua", [
+			`local h = vim.api.nvim_get_hl(0, { name = ..., link = false })
+			return { fg = h.fg and string.format("#%06x", h.fg), bg = h.bg and string.format("#%06x", h.bg) }`,
+			[name],
+		])) as { fg?: string; bg?: string };
+
+	it("wears DevHub's colorscheme, follows a change, and runs ColorScheme for the person's tweaks", async () => {
+		const { client } = await startNvim();
+		await client.request("nvim_exec_lua", [
+			`vim.api.nvim_create_autocmd("ColorScheme", { callback = function(event)
+				vim.g.schemes = (vim.g.schemes or "") .. event.match .. ";"
+			end })`,
+			[],
+		]);
+		const nord = told("Nord");
+		await client.request("nvim_exec_lua", [PUBLISH_THEME_LUA, nord]);
+		expect(await client.request("nvim_get_var", ["colors_name"])).toBe(
+			"devhub",
+		);
+		expect((await hl(client, "Normal")).bg).toBe("#2e3440");
+		// Linked through Keyword to Statement, the theme's magenta.
+		expect((await hl(client, "@keyword")).fg).toBe(
+			nord[0].neovim.highlights["Statement"]?.fg,
+		);
+		expect(
+			await client.request("nvim_get_option_value", ["background", {}]),
+		).toBe("dark");
+		await client.request("nvim_exec_lua", [
+			PUBLISH_THEME_LUA,
+			told("Catppuccin Latte"),
+		]);
+		expect((await hl(client, "Normal")).bg).toBe("#eff1f5");
+		expect(
+			await client.request("nvim_get_option_value", ["background", {}]),
+		).toBe("light");
+		expect(await client.request("nvim_get_var", ["schemes"])).toBe(
+			"devhub;devhub;",
+		);
+		client.close();
+	});
+
+	it("wears a theme's own colorscheme where it is installed, else the generated one, said once", async () => {
+		const { client } = await startNvim();
+		// A plugin on the runtimepath with a colorscheme, as lazy.nvim puts one
+		// there when :colorscheme asks for it.
+		const plugin = makeScratchDir("nvim-colors");
+		directories.push(plugin);
+		mkdirSync(join(plugin, "colors"));
+		writeFileSync(
+			join(plugin, "colors", "devhub-test-own.lua"),
+			`vim.cmd("highlight clear")
+			vim.api.nvim_set_hl(0, "Normal", { fg = "#010203", bg = "#fefdfc" })
+			vim.g.colors_name = "devhub-test-own"`,
+		);
+		await client.request("nvim_exec_lua", [
+			`vim.opt.runtimepath:append(...)
+			vim.api.nvim_create_autocmd("ColorScheme", { callback = function(event)
+				vim.g.schemes = (vim.g.schemes or "") .. event.match .. ";"
+			end })
+			vim.notify = function(message) vim.g.said = (vim.g.said or "") .. message .. "\\n" end`,
+			[plugin],
+		]);
+		const own = (name: string, colorscheme: string) => {
+			const theme = completeTheme({
+				name,
+				background: "#ffffff",
+				foreground: "#202020",
+				palette: Array.from({ length: 16 }, () => "#808080"),
+				neovimColorscheme: colorscheme,
+				neovimPlugin: "someone/colors.nvim",
+			});
+			const published = publishedThemeOf({
+				theme,
+				terminal: terminalPaletteOfTheme(theme),
+				temporary: false,
+			});
+			return [published, themeEnvironment(published, undefined)] as const;
+		};
+		const flush = () => client.request("nvim_exec_lua", ["return 1", []]);
+		await client.request("nvim_exec_lua", [
+			PUBLISH_THEME_LUA,
+			own("Mine", "devhub-test-own"),
+		]);
+		expect(await client.request("nvim_get_var", ["colors_name"])).toBe(
+			"devhub-test-own",
+		);
+		expect((await hl(client, "Normal")).bg).toBe("#fefdfc");
+		expect(
+			await client.request("nvim_get_option_value", ["background", {}]),
+		).toBe("light");
+		// Told again: already worn, nothing redone.
+		await client.request("nvim_exec_lua", [
+			PUBLISH_THEME_LUA,
+			own("Mine", "devhub-test-own"),
+		]);
+		// A theme without one: the generated colorscheme, over DevHub's own pick.
+		await client.request("nvim_exec_lua", [PUBLISH_THEME_LUA, told("Nord")]);
+		expect(await client.request("nvim_get_var", ["colors_name"])).toBe(
+			"devhub",
+		);
+		expect((await hl(client, "Normal")).bg).toBe("#2e3440");
+		// One that is not installed: the generated one, and a hint, once.
+		await client.request("nvim_exec_lua", [
+			PUBLISH_THEME_LUA,
+			own("Absent", "devhub-test-absent"),
+		]);
+		await client.request("nvim_exec_lua", [PUBLISH_THEME_LUA, told("Nord")]);
+		await client.request("nvim_exec_lua", [
+			PUBLISH_THEME_LUA,
+			own("Absent", "devhub-test-absent"),
+		]);
+		await flush();
+		expect(await client.request("nvim_get_var", ["colors_name"])).toBe(
+			"devhub",
+		);
+		expect((await hl(client, "Normal")).bg).toBe("#ffffff");
+		const said = (await client.request("nvim_get_var", ["said"])) as string;
+		expect(said.split("\n").filter((line) => line.length > 0)).toEqual([
+			"DevHub: Absent is meant to be worn as the colorscheme devhub-test-absent (someone/colors.nvim). Install it to wear it; until then DevHub's generated colours are worn.",
+		]);
+		// And back to the installed one, live.
+		await client.request("nvim_exec_lua", [
+			PUBLISH_THEME_LUA,
+			own("Mine", "devhub-test-own"),
+		]);
+		expect(await client.request("nvim_get_var", ["colors_name"])).toBe(
+			"devhub-test-own",
+		);
+		expect(await client.request("nvim_get_var", ["schemes"])).toBe(
+			"devhub-test-own;devhub;devhub;devhub;devhub;devhub-test-own;",
+		);
+		client.close();
+	});
+
+	it("leaves a colorscheme the person chose alone", async () => {
+		const { client } = await startNvim();
+		await client.request("nvim_command", ["colorscheme habamax"]);
+		const before = await hl(client, "Normal");
+		await client.request("nvim_exec_lua", [PUBLISH_THEME_LUA, told("Nord")]);
+		expect(await client.request("nvim_get_var", ["colors_name"])).toBe(
+			"habamax",
+		);
+		expect(await hl(client, "Normal")).toEqual(before);
+		expect(await client.request("nvim_get_var", ["devhub_theme"])).toBe("Nord");
 		client.close();
 	});
 });

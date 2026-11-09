@@ -1,6 +1,6 @@
 /**
  * The page's side of `layers.ts`: views painted over their windows, cards in
- * the rows their extmarks reserve, line decorations, and popups.
+ * the rows their extmarks reserve, and popups.
  *
  * Neovim keeps the state and the keys. A view's focused item is the line
  * Neovim's cursor is on; the view scrolls (in pixels, its own way: items are
@@ -29,8 +29,6 @@ import {
   type HlTable,
 } from "./components";
 import type {
-  DecoContent,
-  DecoPlace,
   InlineContent,
   Layers,
   PopupContent,
@@ -40,6 +38,8 @@ import type {
   ViewPlace,
 } from "./layers";
 import { placePopup, popupMaxWidth, popupScrollTop } from "./popup";
+import type { OverPart } from "./painter";
+import { createPortal } from "react-dom";
 import type { GridBox } from "./redraw";
 
 interface Cell {
@@ -64,6 +64,11 @@ export interface LayerHost {
   readonly refocus: () => void;
   /** Move what rides the windows' text to it (`riders.ts`). */
   readonly ride: () => void;
+  /**
+   * The element what lies over a grid goes in: its own clip, in its
+   * stacking order (`GridPainter.over`).
+   */
+  readonly over: (grid: number, part: OverPart) => HTMLElement;
 }
 
 /** Riders laid out again: placed on the text before the frame is drawn. */
@@ -112,14 +117,10 @@ export function GuiViews({
         const content = layers.views.get(place.id);
         const box = host.boxes.find((b) => b.win === place.win);
         if (!content || !box) return null;
-        return (
-          <GuiView
-            key={`${String(place.id)}:${String(place.win)}`}
-            content={content}
-            place={place}
-            box={box}
-            host={host}
-          />
+        return createPortal(
+          <GuiView content={content} place={place} box={box} host={host} />,
+          host.over(box.grid, "covers"),
+          `${String(place.id)}:${String(place.win)}`,
         );
       })}
     </>
@@ -185,7 +186,6 @@ function GuiView({
     top: box.row * cell.height,
     width: box.width * cell.width,
     height: box.height * cell.height,
-    zIndex: box.z + 2,
     background: rgbCss(theme.bg),
     color: rgbCss(theme.fg),
     ["--nvim-ring" as string]: ring,
@@ -259,6 +259,11 @@ function GuiView({
                 click(item.line, null);
               }}
             >
+              {item.heading ? (
+                <div className="nvim-view-heading">
+                  <ComponentTree node={item.heading} theme={theme} />
+                </div>
+              ) : null}
               {item.node ? (
                 <ComponentTree
                   node={item.node}
@@ -334,9 +339,8 @@ export function InlineCards({
     // One window measures; another of a different width only paints.
     const measures = !measured.has(place.id);
     measured.add(place.id);
-    return (
+    return createPortal(
       <div
-        key={`${String(place.id)}:${String(place.win)}`}
         className="nvim-inline-slot"
         data-ride-win={place.win}
         data-ride-base={place.base}
@@ -345,7 +349,6 @@ export function InlineCards({
           top: (box.row + place.row) * cell.height,
           width: place.width * cell.width,
           height: place.rows * cell.height,
-          zIndex: box.z + 1,
         }}
       >
         <InlineCard
@@ -380,7 +383,9 @@ export function InlineCards({
             host.refocus();
           }}
         />
-      </div>
+      </div>,
+      host.over(box.grid, "riders"),
+      `${String(place.id)}:${String(place.win)}`,
     );
   });
   const ahead = layers.measureInlines.map((m) => {
@@ -471,106 +476,6 @@ function InlineCard({
       }}
     >
       <ComponentTree node={content.node} theme={theme} />
-    </div>
-  );
-}
-
-/** Line decorations: a dimmed, a highlighted range, or a tag beside it. */
-export function LineDecorations({
-  layers,
-  host,
-}: {
-  readonly layers: Layers;
-  readonly host: LayerHost;
-}) {
-  useRide(host);
-  const { cell } = host;
-  return (
-    <>
-      {layers.placedDecos.map((place, index) => {
-        const content = layers.decos.get(place.id);
-        const box = host.boxes.find((b) => b.win === place.win);
-        if (!content || !box) return null;
-        return (
-          <Decoration
-            key={`${String(place.id)}:${String(place.win)}:${String(index)}`}
-            content={content}
-            host={host}
-            place={place}
-            style={{
-              left: (box.col + place.col) * cell.width,
-              top: (box.row + place.row) * cell.height,
-              width: place.width * cell.width,
-              height: place.rows * cell.height,
-              zIndex: box.z + 1,
-            }}
-          />
-        );
-      })}
-    </>
-  );
-}
-
-function Decoration({
-  content,
-  host,
-  place,
-  style,
-}: {
-  readonly content: DecoContent;
-  readonly host: LayerHost;
-  readonly place: DecoPlace;
-  readonly style: CSSProperties;
-}) {
-  const ride = { "data-ride-win": place.win, "data-ride-base": place.base };
-  const normal = content.hl.get("Normal");
-  const bg = normal?.bg ?? host.defaults.background;
-  const color =
-    fgOf(content.hl, content.group) ??
-    fgOf(content.hl, "DiagnosticWarn") ??
-    rgbCss(host.defaults.foreground);
-  const tag =
-    content.tag !== undefined ? (
-      <span
-        className="nvim-deco-tag"
-        style={{
-          color: rgbCss(bg),
-          background: color,
-          lineHeight: `${String(host.cell.height - 6)}px`,
-        }}
-      >
-        {content.tag}
-      </span>
-    ) : null;
-  if (content.style === "dim") {
-    return (
-      <div
-        className="nvim-deco nvim-deco-dim"
-        {...ride}
-        style={{ ...style, background: rgbCss(bg, 0.55) }}
-      >
-        {tag}
-      </div>
-    );
-  }
-  if (content.style === "tag") {
-    return (
-      <div className="nvim-deco" {...ride} style={style}>
-        {tag}
-      </div>
-    );
-  }
-  return (
-    <div
-      className="nvim-deco nvim-deco-highlight"
-      {...ride}
-      style={{
-        ...style,
-        background: `color-mix(in srgb, ${color} 10%, transparent)`,
-        borderLeftColor: color,
-      }}
-    >
-      {tag}
     </div>
   );
 }

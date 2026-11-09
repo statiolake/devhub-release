@@ -1,5 +1,5 @@
 #!/usr/bin/env python3
-"""Build the tmux DevHub installs on a machine it works on.
+"""Build the tmux DevHub runs: the one it installs on a host, and the one in the app.
 
 DevHub runs every terminal and every Agent inside tmux on the machine the
 Workspace lives on — see docs/remote-ssh.md, "Agents and terminals on the
@@ -52,11 +52,14 @@ There is no cross-building: each target is built on a runner of its own
 architecture, as the REH is, and this script refuses a target that is not the
 machine it is running on rather than emit something it cannot execute.
 
-`darwin-arm64` is a self-test of this script's logic and nothing more. macOS
-has no static libc and Apple does not ship crt0.o, so the binary that comes out
-links dynamically against libSystem and must not be published. It exists so
-that someone on a Mac can find out that the tarball layout, the terminfo step
-and the version pins are right without waiting for a runner.
+`darwin-arm64` is the tmux inside DevHub.app, and is never published: hosts
+are Linux. macOS has no static libc and Apple does not ship crt0.o, so it links
+dynamically against libSystem — and against nothing else: libevent and ncurses
+are linked in as on Linux, and `verify` refuses a binary that loads any library
+from outside the OS. `apps/desktop/scripts/fetch-tmux.mjs` builds it on the Mac
+that builds the app, and unpacks it into `out/tmux` as it unpacks the published
+Linux tarball there for a Linux run: one build, one set of pins, for every tmux
+DevHub runs (`apps/desktop/src/main/terminal/bundledTmux.ts`).
 
 ## Terminfo travels with it
 
@@ -80,6 +83,8 @@ import shutil
 import subprocess
 import sys
 import tarfile
+import time
+import urllib.error
 import urllib.request
 from collections.abc import Iterable
 from dataclasses import dataclass
@@ -88,9 +93,9 @@ from typing import Protocol
 
 REPO_ROOT = Path(__file__).resolve().parent.parent
 
-# What DevHub publishes, and the one target that is only ever a self-test. The
-# two Linux pairs are what people SSH into; see the module docstring for why
-# darwin-arm64 cannot be published from here.
+# What DevHub publishes, and the one target only the app carries. The two
+# Linux pairs are what people SSH into (and what a Linux run of the app
+# bundles); see the module docstring for why darwin-arm64 is not published.
 TARGETS = ("linux-x64", "linux-arm64", "darwin-arm64")
 PUBLISHED_TARGETS = ("linux-x64", "linux-arm64")
 
@@ -205,11 +210,15 @@ TERMINFO_ENTRIES = (
 )
 
 
+# The macOS the darwin-arm64 tmux is built for: Electron's own minimum.
+MACOSX_DEPLOYMENT_TARGET = "12.0"
+
+
 def tarball_name(os_name: str, arch: str, version: str) -> str:
 	"""What the app's download URL resolves to for this target.
 
 	The same statement as `tmuxDownloadUrlTemplate` in
-	`apps/desktop/product-overrides.json`, written twice —
+	`apps/desktop/product.json`, written twice —
 	`build_tmux_test.py` checks that the two agree, because nothing at runtime
 	does.
 	"""
@@ -219,9 +228,8 @@ def tarball_name(os_name: str, arch: str, version: str) -> str:
 def release_tag(version: str) -> str:
 	"""The release that holds every architecture's tarball for this tmux.
 
-	Named after the tmux version rather than after a date or DevHub's commit,
-	for the reason `reh-<commit>` is named after the submodule's: the artefact
-	is a function of that version alone, the URL the app resolves has that
+	Named after the tmux version rather than after a date or DevHub's commit:
+	the artefact is a function of that version alone, the URL the app resolves has that
 	version in it, and a release that never moves is a download an app built
 	months ago still finds.
 	"""
@@ -266,6 +274,36 @@ def compiler(os_name: str) -> str:
 	return musl
 
 
+DOWNLOAD_ATTEMPTS = 6
+
+
+def download(url: str, wait=time.sleep, opener=urllib.request.urlopen) -> bytes:
+	"""The body of `url`, asked again when the server could not answer now.
+
+	ftp.gnu.org and GitHub's release downloads answer 502, 503 or 504 now and
+	then; one such answer failed a CI job that builds these from source. A
+	5xx or a network error is asked again, five times more, twice as late
+	each time: about a minute in all, as one spell of 504s outlasted 14 s.
+	Any other answer is final. `fetch` checks what comes back against its
+	pin, so asking again can never hand on different bytes.
+	"""
+	for attempt in range(1, DOWNLOAD_ATTEMPTS + 1):
+		try:
+			with opener(url) as response:
+				return response.read()
+		except urllib.error.HTTPError as error:
+			if error.code < 500 or attempt == DOWNLOAD_ATTEMPTS:
+				raise
+			said = f"answered {error.code}"
+		except urllib.error.URLError as error:
+			if attempt == DOWNLOAD_ATTEMPTS:
+				raise
+			said = f"could not be reached ({error.reason})"
+		print(f"  {url} {said}; asking again")
+		wait(2 * 2 ** (attempt - 1))
+	raise AssertionError("unreachable")
+
+
 def fetch(source: Pinned, cache: Path) -> Path:
 	"""Download one pinned archive, or reuse the one already verified.
 
@@ -277,8 +315,7 @@ def fetch(source: Pinned, cache: Path) -> Path:
 	archive = cache / source.archive
 	if not archive.exists():
 		print(f"  downloading {source.archive}")
-		with urllib.request.urlopen(source.url) as response:
-			archive.write_bytes(response.read())
+		archive.write_bytes(download(source.url))
 
 	digest = hashlib.sha256(archive.read_bytes()).hexdigest()
 	if digest != source.sha256:
@@ -298,8 +335,38 @@ def unpack(archive: Path, into: Path) -> Path:
 	"""Unpack one upstream archive and return its single directory."""
 	into.mkdir(parents=True, exist_ok=True)
 	with tarfile.open(archive) as tar:
-		tar.extractall(into, filter="data")
+		safe_extractall(tar, into)
 	return into / archive.name.removesuffix(".tar.gz")
+
+
+def safe_extractall(tar: tarfile.TarFile, into: Path) -> None:
+	"""Extract `tar` into `into`, refusing anything that would land outside it.
+
+	Python's `filter="data"` does this, but only from 3.12 (and some 3.8-3.11
+	patch releases); macOS's own `/usr/bin/python3` (3.9) lacks it, and that
+	is the python a Mac build finds. Where it exists it is used; elsewhere the
+	same checks are made here: no absolute or `..` paths, no device files, and
+	no link pointing outside the tree.
+	"""
+	if hasattr(tarfile, "data_filter"):
+		tar.extractall(into, filter="data")
+		return
+	root = into.resolve()
+
+	def inside(path: Path) -> bool:
+		return path == root or root in path.parents
+
+	for member in tar.getmembers():
+		target = (root / member.name).resolve()
+		if Path(member.name).is_absolute() or not inside(target):
+			raise RuntimeError(f"archive member escapes the tree: {member.name}")
+		if member.isdev() or member.isfifo():
+			raise RuntimeError(f"archive member is a device or fifo: {member.name}")
+		if member.issym() or member.islnk():
+			base = target.parent if member.issym() else root
+			if Path(member.linkname).is_absolute() or not inside((base / member.linkname).resolve()):
+				raise RuntimeError(f"archive link escapes the tree: {member.name} -> {member.linkname}")
+	tar.extractall(into)
 
 
 def run(command: list[str], cwd: Path, env: dict[str, str]) -> None:
@@ -329,6 +396,11 @@ def build_env(os_name: str, prefix: Path) -> dict[str, str]:
 	env["PKG_CONFIG_LIBDIR"] = str(prefix / "lib" / "pkgconfig")
 	env["CPPFLAGS"] = f"-I{prefix / 'include'}"
 	env["LDFLAGS"] = f"-L{prefix / 'lib'}"
+	if os_name == "darwin":
+		# The oldest macOS the app runs on (Electron's floor), not the build
+		# machine's: a binary built on this year's macOS otherwise refuses an
+		# older one.
+		env["MACOSX_DEPLOYMENT_TARGET"] = MACOSX_DEPLOYMENT_TARGET
 	return env
 
 
@@ -405,7 +477,7 @@ def build_tmux(tree: Path, prefix: Path, env: dict[str, str], static: bool) -> P
 
 	`--enable-static` is tmux's own flag for `-static`, and it is passed only
 	where a static libc exists. On macOS it is absent and the result is a
-	dynamic binary — a self-test, never a release; see `verify`.
+	dynamic binary — the app's, never a release; see `verify`.
 	"""
 	# `--disable-jemalloc` is not optional in the sense of being a preference:
 	# tmux's configure refuses to continue without one of the two, and a
@@ -525,10 +597,34 @@ def check_static(binary: Path, os_name: str) -> None:
 				"on, which is the one thing this build exists to avoid."
 			)
 	else:
+		check_system_only(binary)
 		print(
 			f"  NOT PUBLISHABLE: a {os_name} build links dynamically against the "
-			f"system libraries. This tarball is a self-test of {binary.name}'s "
-			"build script and must not be uploaded to a release."
+			"system libraries. It is for the app bundle (fetch-tmux.mjs) and must "
+			"not be uploaded to a release, which is for hosts."
+		)
+
+
+def check_system_only(binary: Path) -> None:
+	"""Refuse a macOS binary that loads a library from outside the OS.
+
+	libevent and ncurses are linked in; a Homebrew `libevent` found by a
+	configure would make a tmux that works on the Mac that built it and on no
+	other.
+	"""
+	listed = subprocess.run(
+		["otool", "-L", str(binary)], capture_output=True, text=True, check=True
+	).stdout.splitlines()[1:]
+	foreign = [
+		line.strip()
+		for line in listed
+		if line.strip() and not line.strip().startswith(("/usr/lib/", "/System/"))
+	]
+	if foreign:
+		raise SystemExit(
+			f"{binary} loads libraries from outside macOS:\n  "
+			+ "\n  ".join(foreign)
+			+ "\nIt would run only on the Mac that built it."
 		)
 
 

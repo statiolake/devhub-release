@@ -1,5 +1,5 @@
 import { describe, expect, it } from "vitest";
-import { bandGround, drawnRect, floatClusters, touching } from "./floats";
+import { clearCursorRow, floatClusters, touching } from "./floats";
 import type { GridBox } from "./redraw";
 
 const float = (
@@ -69,18 +69,7 @@ describe("floats that make one panel", () => {
     });
   });
 
-  it("use what is drawn of a float: a left-out blank border is not there", () => {
-    const solid = float(4, 2, 2, 12, 5, {
-      crop: { top: 1, right: 1, bottom: 1, left: 1 },
-    });
-    expect(drawnRect(solid)).toEqual({ row: 3, col: 3, width: 10, height: 3 });
-    // Two cells from the next one once the border is left out: apart.
-    expect(
-      floatClusters([solid, float(5, 3, 15, 5, 3)]).map((c) => c.key),
-    ).toEqual(["4", "5"]);
-  });
-
-  it("lose DevHub's hairline only when every member draws its own border", () => {
+  it("know when every member has a border of its own", () => {
     const lined = { lined: true };
     expect(
       floatClusters([
@@ -95,35 +84,26 @@ describe("floats that make one panel", () => {
   });
 });
 
-describe("a float's selected row as a band", () => {
-  // Rows of a float 6 wide: "n" its ground, "s" the selection, "t" a title.
-  const grounds = (rows: readonly string[]) => (r: number, c: number) => {
-    const g = rows[r]?.[c];
-    return g === undefined ? undefined : g.charCodeAt(0);
-  };
-  const rows = (list: readonly string[]) => ({ top: 0, bottom: list.length });
-
-  it("is a row in another ground between rows of the float's", () => {
-    const list = ["nnnnnn", "ssssss", "nnnnnn", "nnnnnn"];
-    expect(bandGround(rows(list), 0, 5, 1, grounds(list))).toBe(110);
+describe("a panel next to the cursor's row", () => {
+  it("moves half a row off it when a float without a border touches it", () => {
+    // blink's menu under the line being typed, its scrollbar beside it.
+    const menu = float(4, 6, 10, 20, 5);
+    const bar = float(5, 6, 30, 1, 5);
+    const boxes = clearCursorRow([menu, bar], 5);
+    expect(boxes.map((b) => b.row)).toEqual([6.5, 6.5]);
+    // Above the cursor: up.
+    expect(clearCursorRow([float(4, 1, 10, 20, 4)], 5)[0]?.row).toBe(0.5);
   });
 
-  it("is the first row too, with the float's ground under it", () => {
-    const list = ["ssssss", "nnnnnn", "nnnnnn"];
-    expect(bandGround(rows(list), 0, 5, 0, grounds(list))).toBe(110);
-  });
-
-  it("is the selected one of two rows", () => {
-    const list = ["ssssss", "nnnnnn"];
-    expect(bandGround(rows(list), 0, 5, 0, grounds(list))).toBe(110);
-  });
-
-  it("is not the title row above a selected first item", () => {
-    // A picker's list: its kept title row in the float's ground, the first
-    // item selected under it. The title is not a band cut out of the
-    // selection.
-    const list = ["nnnnnn", "ssssss", "nnnnnn", "nnnnnn", "nnnnnn"];
-    expect(bandGround(rows(list), 0, 5, 0, grounds(list))).toBeUndefined();
-    expect(bandGround(rows(list), 0, 5, 1, grounds(list))).toBe(110);
+  it("stays where Neovim put it otherwise", () => {
+    expect(clearCursorRow([float(4, 8, 10, 20, 5)], 5)[0]?.row).toBe(8);
+    const margins = { top: 1, right: 1, bottom: 1, left: 1 };
+    const framed = float(4, 6, 10, 20, 5, {
+      lined: true,
+      frame: { margins, sides: {}, corners: {}, labels: [] },
+    });
+    // A border's line is in its cells: nothing to clear.
+    expect(clearCursorRow([framed], 5)[0]?.row).toBe(6);
+    expect(clearCursorRow([float(4, 6, 10, 20, 5)], undefined)[0]?.row).toBe(6);
   });
 });

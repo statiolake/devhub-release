@@ -57,27 +57,19 @@ import type { Pty } from "../terminal/pty.js";
 import {
 	remoteTerminalPaths,
 	remoteCliScript,
-	terminalLauncherScript,
 	type RemoteTerminalPaths,
 } from "../terminal/launcher.js";
 import type { SettingsResolvedRuntimeWire } from "../../ipc/settings.js";
 import { gitDirectoryOf } from "./gitDirectory.js";
 import { openByteStream, type StreamLaunch } from "./byteStream.js";
 import {
-	isPermanent,
+	GLIBC_VERSION_PROBE,
 	LIBC_PROBE,
+	neovimHostRefusal,
+	parseGlibcVersion,
 	parseLibc,
-	permanent,
-	rehTargetFor,
-	remoteServerPaths,
-	serverInstalledScript,
-	sourceBuildRefusal,
-	unpackServerScript,
-	unsupportedServerPlatform,
 	type Libc,
-	type RehDelivery,
-	type RemoteServerPaths,
-} from "./remoteServer.js";
+} from "./libc.js";
 import { shellQuote } from "./quote.js";
 import {
 	NO_USER_TMUX_CONFIG,
@@ -91,12 +83,13 @@ import {
 	type FileKind,
 	type PtyRequest,
 	type RuntimeCadence,
-	type ShellMachineId,
 	type RuntimeReading,
 	type StreamEnd,
 	type StreamRequest,
 	type TerminalLauncher,
 	type TerminalLauncherSpec,
+	type NeovimProgram,
+	type RuntimeId,
 	type TmuxProgram,
 	type UserTmuxConfig,
 	type Watcher,
@@ -106,13 +99,7 @@ import {
 	type HostTool,
 	type ToolDelivery,
 } from "./toolDelivery.js";
-import {
-	agentShellProbe,
-	claudeShellDecision,
-	needsDeliveredBash,
-	parseAgentShellProbe,
-	type DeliveredBash,
-} from "./agentShell.js";
+import { deliveredClaudeShell, type DeliveredBash } from "./agentShell.js";
 
 /**
  * The prefix every message composed into a remote script carries.
@@ -362,16 +349,11 @@ export function unsupportedPlatformFailure(
 	machine: string,
 	uname: string,
 ): NamedFailure {
-	// Permanent: an architecture is not a thing that changes while a workbench
-	// waits, so a resolve that retried this would retry it five times and then
-	// say the same sentence.
-	return permanent(
-		new NamedFailure(
-			withSummary(
-				errorWireAt("workspace_unavailable"),
-				`DevHub supports Linux and macOS hosts, and ${machine} reports ` +
-					`${uname.length === 0 ? "nothing" : uname}.`,
-			),
+	return new NamedFailure(
+		withSummary(
+			errorWireAt("workspace_unavailable"),
+			`DevHub supports Linux and macOS hosts, and ${machine} reports ` +
+				`${uname.length === 0 ? "nothing" : uname}.`,
 		),
 	);
 }
@@ -395,7 +377,7 @@ export class LoginEnvironmentUnreadable extends NamedFailure {
  * are one line each. What it gets is the other twenty-odd, written once.
  */
 export abstract class RemoteShellRuntime {
-	abstract readonly id: ShellMachineId;
+	abstract readonly id: RuntimeId;
 	abstract readonly where: string;
 	abstract readonly cadence: RuntimeCadence;
 	abstract reading(): RuntimeReading;
@@ -474,8 +456,7 @@ export abstract class RemoteShellRuntime {
 	#launcher: Promise<TerminalLauncher> | undefined;
 	#tmux: Promise<TmuxProgram> | undefined;
 	#bash: Promise<string> | undefined;
-	/** The bash or zsh this machine was found to have; see `probeAgentShell`. */
-	#agentShell: string | undefined;
+	#nvim: Promise<string> | undefined;
 
 	/**
 	 * `$HOME` on that machine, and the check that it is a machine DevHub speaks.
@@ -702,8 +683,8 @@ export abstract class RemoteShellRuntime {
 	/**
 	 * The tmux DevHub put on this machine, put there now if it is not already.
 	 *
-	 * `runtimes.tmux` is not consulted and the far machine's own tmux is never
-	 * used. That is a decision and not an oversight: tmux's control output — the
+	 * The far machine's own tmux is never used, as this machine's PATH's is
+	 * not here (`bundledTmux.ts`). That is a decision and not an oversight: tmux's control output — the
 	 * `list-sessions` format, `capture-pane -e`, `display-message -p` — differs
 	 * between versions in ways that surface as an Agent whose output is subtly
 	 * wrong rather than as an error, and this adapter is written against one
@@ -723,13 +704,7 @@ export abstract class RemoteShellRuntime {
 	 * `bin/tmux -V` answers is an install that has happened, whether this DevHub
 	 * did it, an older one did, or somebody unpacked the tarball by hand.
 	 */
-	async tmuxProgram(
-		// `runtimes.tmux` and this machine's PATH, both deliberately unread:
-		// which tmux runs on a far machine is not a thing a person configures per
-		// machine, and the search path here names nothing there.
-		_configured?: string,
-		_searchPath?: string,
-	): Promise<TmuxProgram> {
+	async tmuxProgram(): Promise<TmuxProgram> {
 		// Outside the catch below: a missing delivery is not something the next
 		// window should retry, and reporting it as "tmux is unavailable on that
 		// machine" would send whoever reads it to look at the machine.
@@ -755,67 +730,14 @@ export abstract class RemoteShellRuntime {
 	}
 
 	/**
-	 * The environment a Claude Agent on this machine adds to its own, for the
-	 * shell Claude Code insists on (`agentShell.ts`).
-	 *
-	 * Empty when the machine has a bash or a zsh. When it has neither, DevHub's
-	 * own bash — delivered like tmux, under `~/.devhub-server/bash/<version>` —
-	 * as `CLAUDE_CODE_SHELL` and `SHELL`, for that Agent's process only. When
-	 * that bash cannot be had either, a throw whose sentence names the machine,
-	 * the reason and what to install, so the Agent's start fails with that
-	 * rather than with Claude Code's own "No suitable shell found".
+	 * The environment a Claude Agent on this machine adds to its own: DevHub's
+	 * own bash — delivered like tmux, under `~/.devhub-server/bash/<version>`
+	 * — as `CLAUDE_CODE_SHELL`, for that Agent's process only,
+	 * whatever shells the host has (`agentShell.ts`). When that bash cannot
+	 * be had, a throw whose sentence names the machine and the reason.
 	 */
 	async claudeShell(): Promise<Readonly<Record<string, string>>> {
-		const found = await this.probeAgentShell();
-		let delivered: DeliveredBash | undefined;
-		if (needsDeliveredBash(found)) delivered = await this.#deliveredBash();
-		const decision = claudeShellDecision(this.machineName, found, delivered);
-		switch (decision.kind) {
-			case "host":
-				return {};
-			case "delivered":
-				return decision.environment;
-			case "refused":
-				throw new Error(decision.message);
-		}
-	}
-
-	/**
-	 * The bash or zsh Claude Code would find on this machine by itself, or
-	 * `undefined` for none.
-	 *
-	 * Asked under the login environment, because `$SHELL` and `PATH` are what
-	 * the CLI reads and the login environment is what it runs in. A shell that
-	 * was found is remembered for the life of this runtime: it is one round
-	 * trip, and a machine does not lose its bash. "None" is not remembered, so
-	 * a person who installs one (`opkg install bash`) has it used at the next
-	 * Agent's start rather than at the next DevHub's.
-	 *
-	 * Protected so that a test can stand in a machine with neither: the one
-	 * this suite runs on always has one.
-	 */
-	protected async probeAgentShell(): Promise<string | undefined> {
-		if (this.#agentShell !== undefined) return this.#agentShell;
-		const { login } = await this.describeRemote();
-		const result = await this.run({
-			argv: ["/bin/sh", "-c", agentShellProbe()],
-			env: login,
-			deadline: OperationDeadline.in(PROBE_TIMEOUT_MS),
-			cancel: new CancellationToken(),
-			limits: PROBE_LIMITS,
-		});
-		// The probe always exits 0, so anything else is the connection's
-		// failure — and taking it for "no shell" would install a bash on a
-		// machine that has one.
-		if (result.code !== 0) {
-			throw new Error(
-				`DevHub could not ask ${this.machineName} which shells it has: ` +
-					lastLine(result.stderr.toString("utf8")),
-			);
-		}
-		const found = parseAgentShellProbe(result.stdout.toString("utf8"));
-		this.#agentShell = found;
-		return found;
+		return deliveredClaudeShell(this.machineName, await this.#deliveredBash());
 	}
 
 	/** DevHub's bash on this machine, installed once; tried again after a failure. */
@@ -830,6 +752,47 @@ export abstract class RemoteShellRuntime {
 			this.#bash = undefined;
 			return { kind: "failed", reason: describeFailure(failure) };
 		}
+	}
+
+	/**
+	 * DevHub's Neovim on this machine: Neovim's own release archive, delivered
+	 * like tmux under `~/.devhub-server/nvim/<version>` and run by its full
+	 * path (it finds its runtime beside itself).
+	 *
+	 * The archive is built against glibc 2.34, so a musl machine, an older
+	 * glibc and a machine with no archive pinned are refused by name before
+	 * anything is sent (`neovimHostRefusal`), as the Node of the `devhub`
+	 * command is on musl. None falls back to a Neovim the host has: DevHub is
+	 * written against 0.12.
+	 */
+	async neovimProgram(): Promise<NeovimProgram> {
+		const delivery = this.delivery("nvim");
+		this.#nvim ??= this.#installNeovim(delivery);
+		try {
+			return { kind: "resolved", path: await this.#nvim };
+		} catch (failure: unknown) {
+			this.#nvim = undefined;
+			return { kind: "unavailable", reason: describeFailure(failure) };
+		}
+	}
+
+	async #installNeovim(delivery: ToolDelivery): Promise<string> {
+		const { platform, architecture } = await this.describeRemote();
+		const linux = platform === "Linux";
+		const refusal = neovimHostRefusal({
+			machine: this.machineName,
+			platform,
+			architecture,
+			libc: linux ? await this.#libc() : "unknown",
+			glibc: linux
+				? parseGlibcVersion(
+						(await this.sh(GLIBC_VERSION_PROBE)).stdout.toString("utf8"),
+					)
+				: undefined,
+			version: delivery.version,
+		});
+		if (refusal !== undefined) throw new Error(refusal);
+		return (await this.#installTool(delivery)).program;
 	}
 
 	/**
@@ -872,6 +835,23 @@ export abstract class RemoteShellRuntime {
 			);
 		}
 		const staging = `${directory}.unpacking`;
+		if (tarball.format === "binary") {
+			await this.#installBinary(
+				tool,
+				version,
+				tarball.bytes,
+				staging,
+				directory,
+			);
+			if (!(await answers())) {
+				throw new Error(
+					`DevHub wrote ${program} on ${this.machineName}, but ` +
+						`${program} ${toolVersionArgument(tool)} did not answer — ` +
+						`the binary cannot run on that machine (${target})`,
+				);
+			}
+			return { directory, program };
+		}
 		const unpacked = posix.join(staging, tarball.topLevelDirectory);
 		// `tar` reading a stream from stdin, into a directory of its own, and a
 		// rename at the end. Not `--strip-components`, which is GNU's and
@@ -907,86 +887,38 @@ export abstract class RemoteShellRuntime {
 	}
 
 	/**
-	 * The remote extension host this DevHub carries, installed here — and
-	 * where.
-	 *
-	 * One install for every kind of machine, an SSH host's and a dev
-	 * container's alike, because every step of it is a question asked over
-	 * `sh` and a stream on its stdin, which is what both of them have:
-	 *
-	 * 1. Is the server for this DevHub's key already here and finished? Then
-	 *    nothing is read and nothing is sent. The key names DevHub's patches as
-	 *    well as its VS Code (`rehInstallKey`), so "already here" cannot be a
-	 *    server some other DevHub built from other patches.
-	 * 2. Which server does this machine need — Linux, its architecture, and its
-	 *    C library (`LIBC_PROBE`). A machine DevHub carries no server for is
-	 *    refused here, by name, before a hundred megabytes go anywhere.
-	 * 3. The tarball, out of this DevHub's own bundle, checked against the
-	 *    hash its statement gives.
-	 * 4. Unpacked over there from stdin, its `node` run once on that machine,
-	 *    and only then moved into place (`unpackServerScript`).
-	 *
-	 * The far machine never reaches the network. That is the point: it may
-	 * have no route out at all, and DevHub already reaches it.
+	 * A tool that is one static file (the app's own `devhub`): written to
+	 * `bin/<tool>` from a stream on stdin, through the same staging directory
+	 * and rename as an unpack, so a dropped connection never leaves half a
+	 * binary behind the name that means "installed".
 	 */
-	protected async installRemoteServer(
-		delivery: RehDelivery,
-	): Promise<RemoteServerPaths> {
-		const key = delivery.installKey;
-		// Permanent for as long as this DevHub is running: a build that states no
-		// key cannot be given one, so there is nothing a later attempt would find.
-		if (key === undefined) {
-			throw permanent(new Error(sourceBuildRefusal(this.machineName)));
-		}
-		const { home, platform, architecture } = await this.describeRemote();
-		const paths = remoteServerPaths({
-			home,
-			dataFolderName: delivery.dataFolderName,
-			applicationName: delivery.applicationName,
-			key,
-		});
-		const present = await this.sh(serverInstalledScript(paths));
-		if (present.code === 0) return paths;
-		const machine = {
-			system: platform,
-			architecture,
-			libc: platform === "Linux" ? await this.#libc() : undefined,
-		};
-		const target = rehTargetFor(machine);
-		if (target === undefined) {
-			throw permanent(
-				new Error(unsupportedServerPlatform(this.machineName, machine)),
-			);
-		}
-		let tarball;
-		try {
-			tarball = await delivery.tarball(target);
-		} catch (failure: unknown) {
-			// The delivery knows whether what refused is going to go on refusing
-			// (a server this DevHub does not carry: permanent), and that opinion
-			// has to survive being wrapped in a sentence that names the machine.
-			const wrapped = new Error(
-				`DevHub could not install the remote extension host on ` +
-					`${this.machineName} (${target}): ${describeFailure(failure)}`,
-				{ cause: failure },
-			);
-			throw isPermanent(failure) ? permanent(wrapped) : wrapped;
-		}
-		const unpack = await this.sh(
-			unpackServerScript(paths, tarball.topLevelDirectory, tarball.sha256),
-			{ stdin: tarball.bytes, timeoutMs: INSTALL_TIMEOUT_MS },
+	async #installBinary(
+		tool: HostTool,
+		version: string,
+		bytes: Uint8Array,
+		staging: string,
+		directory: string,
+	): Promise<void> {
+		const binary = posix.join(staging, "bin", tool);
+		const written = await this.sh(
+			[
+				`rm -rf -- ${shellQuote(staging)} ${shellQuote(directory)}`,
+				`mkdir -p -- ${shellQuote(posix.dirname(binary))} || exit 1`,
+				`cat > ${shellQuote(binary)} || exit 1`,
+				`chmod 755 ${shellQuote(binary)} || exit 1`,
+				`mkdir -p -- ${shellQuote(posix.dirname(directory))} || exit 1`,
+				`exec mv -- ${shellQuote(staging)} ${shellQuote(directory)}`,
+			].join("\n"),
+			{ stdin: bytes, timeoutMs: INSTALL_TIMEOUT_MS },
 		);
-		if (unpack.code !== 0) {
+		if (written.code !== 0) {
 			throw new Error(
-				`DevHub could not install the remote extension host (${target}) into ` +
-					`${paths.install} on ${this.machineName}: ` +
-					`${lastLine(unpack.stderr.toString("utf8"))}`,
+				`DevHub could not write ${tool} ${version} into ${directory} ` +
+					`on ${this.machineName}: ${lastLine(written.stderr.toString("utf8"))}`,
 			);
 		}
-		return paths;
 	}
 
-	/** Which C library this (Linux) machine runs against, asked once. */
 	#libcAnswer: Promise<Libc> | undefined;
 	#libc(): Promise<Libc> {
 		const pending = (this.#libcAnswer ??= this.sh(LIBC_PROBE).then((result) =>
@@ -1253,7 +1185,7 @@ export abstract class RemoteShellRuntime {
 				`cd -- ${shellQuote(gitDirectory)} 2>/dev/null || { echo gone; exit 0; }`,
 				`{ printf 'HEAD '; cat HEAD 2>/dev/null; printf '\\npacked-refs ';`,
 				`  cat packed-refs 2>/dev/null; printf '\\n';`,
-				`  find refs -type f -exec sh -c 'for f do printf "%s " "$f"; cat -- "$f"; done' sh {} + 2>/dev/null;`,
+				`  find refs -type f -exec /bin/sh -c 'for f do printf "%s " "$f"; cat -- "$f"; done' sh {} + 2>/dev/null;`,
 				`} | cksum`,
 			].join("\n"),
 		);
@@ -1262,30 +1194,19 @@ export abstract class RemoteShellRuntime {
 	}
 
 	/**
-	 * The `devhub-terminal` a workbench *on that machine* runs, installed once.
+	 * DevHub's own programs on that machine — the `devhub` command and the
+	 * `/devhub` skill naming it — installed once, with the socket the command
+	 * talks to made answerable over there by `publishControlSocket`. So there
+	 * is one protocol and one answering side.
 	 *
-	 * The problem this solves, stated exactly: a remote window's pty host runs on
-	 * the far machine, so the profile's `path` is a path over there, and the
-	 * process it starts can reach neither DevHub's launcher nor DevHub's control
-	 * socket. Both halves are carried across rather than reinvented — the
-	 * launcher script is `terminalLauncherScript`, the same text, with the far
-	 * machine's own paths in it, and the socket is DevHub's own, made answerable
-	 * over there by `publishControlSocket`. So there is one protocol and one
-	 * answering side, and "a terminal is a session DevHub named" is one sentence
-	 * rather than two implementations that agree for now.
-	 *
-	 * The Node that runs it is the REH's own (`~/<serverDataFolderName>/bin/
-	 * <key>/node`). It is the one Node a machine with a workbench on it is
-	 * certain to have, it is the same server the client connects to, and it needs no
-	 * probing — a `command -v node` would find whatever a login shell happened
-	 * to have on its PATH, which is a different Node on every machine and none at
-	 * all on some.
-	 *
-	 * The program is one bundled file (`readTerminalEntryBundle`), so this is
-	 * three writes at the first window on a machine, once per DevHub start, on a
-	 * connection that is already multiplexed. It is written as a file rather
-	 * than inlined into a remote shell command because that would put the
-	 * program's text into the remote shell's argv where `ps` reads it.
+	 * The command is this app's own static Go binary for that platform
+	 * (`ToolDelivery` `devhub`, from `out/cli`, under
+	 * `~/<serverDataFolderName>/devhub/<version>`), so nothing over there
+	 * needs a Node, glibc or anything else to run it (`docs/devhub-cli.md`).
+	 * What goes on a pane's PATH is a shim beside it that names the socket
+	 * and the machine and `exec`s it: two facts the binary cannot discover,
+	 * written into a file rather than exported, because `DEVHUB_*` is a
+	 * family a terminal is not supposed to inherit.
 	 */
 	async terminalLauncher(
 		spec: TerminalLauncherSpec,
@@ -1297,55 +1218,21 @@ export abstract class RemoteShellRuntime {
 	async #installLauncher(
 		spec: TerminalLauncherSpec,
 	): Promise<TerminalLauncher> {
-		if (spec.serverInstallKey === undefined) {
-			throw new Error(
-				`this DevHub states no commit or no server identity for the remote extension host — a packaged build's product.json states both, and apps/desktop/scripts/dev.sh writes both for a source run — so there is no ${spec.serverDataFolderName} directory on ${this.machineName} it can name, which is the same reason it can open no workbench there`,
-			);
-		}
+		const { program } = await this.#installTool(this.delivery("devhub"));
 		const paths = remoteTerminalPaths({
 			home: await this.home(),
-			serverDataFolderName: spec.serverDataFolderName,
-			serverInstallKey: spec.serverInstallKey,
 			controlSocketPath: spec.controlSocketPath,
-			entryName: spec.entryName,
-			cliEntryName: spec.cliEntryName,
 		});
 		// 0700, like the control directory on this Mac and for the same reason:
 		// what is under it is a path to a socket that runs commands as this user.
 		const made = await this.sh(
-			`mkdir -p -- ${shellQuote(paths.entryRoot)} ${shellQuote(paths.cliBinDirectory)} && chmod 700 ${shellQuote(paths.directory)} ${shellQuote(paths.entryRoot)} ${shellQuote(paths.cliBinDirectory)}`,
+			`mkdir -p -- ${shellQuote(paths.cliBinDirectory)} && chmod 700 ${shellQuote(paths.directory)} ${shellQuote(paths.cliBinDirectory)}`,
 		);
 		if (made.code !== 0) throw this.fileError(paths.directory, made);
-		await this.writeTextFile(paths.entry, spec.entryText, 0o600);
-		// The bundle is an ES module and none of DevHub's `package.json`
-		// travels with it, so without this Node reads it as CommonJS and the
-		// first `import` is a syntax error.
-		await this.writeTextFile(
-			`${paths.entryRoot}/package.json`,
-			`${JSON.stringify({ type: "module" }, null, "\t")}\n`,
-			0o600,
-		);
-		await this.writeTextFile(
-			paths.launcher,
-			terminalLauncherScript({
-				execPath: paths.node,
-				entryScript: paths.entry,
-				socketPath: paths.socket,
-				machine: this.id,
-			}),
-			0o755,
-		);
-		// The `devhub` command, beside the asking program and run by the same
-		// Node, over the same socket. Two files rather than one because they
-		// are two programs — the launcher prints an argv and exits, `devhub`
-		// opens a file and may wait for it — and bundling them together would
-		// be one program with two entry points and a flag to choose.
-		await this.writeTextFile(paths.cliEntry, spec.cliText, 0o600);
 		await this.writeTextFile(
 			paths.cli,
 			remoteCliScript({
-				execPath: paths.node,
-				cliScript: paths.cliEntry,
+				execPath: program,
 				socketPath: paths.socket,
 				machine: this.id,
 			}),
@@ -1353,7 +1240,6 @@ export abstract class RemoteShellRuntime {
 		);
 		const skill = await this.#installSkill(paths, spec);
 		return {
-			path: paths.launcher,
 			unreachable: await this.publishControlSocket(
 				paths.socket,
 				spec.controlSocketPath,

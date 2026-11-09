@@ -1,41 +1,18 @@
-# The editor area: a Workspace's VS Code workbench
+# The editor area: a Workspace's terminal
 
-Every Workspace's editor area is its own VS Code workbench — a patched VS Code
-1.141 window per Workspace, with its own extension host. There is no other view
-and nothing to switch: `[general] default_view`, the per-Workspace remembered
-view and the `Cmd+Q E` terminal/editor toggle are gone. `Cmd+Q E` is
-`focus_editor` again ("Show the editor", `model/commands.ts`): it selects the
-Workspace (or Scratch) and puts the keyboard in its workbench, from an Agent,
-its terminal or the Sidebar.
-
-How a workbench is started, frozen, thawed and discarded — and what that costs
-— is `docs/window-and-pages.md`, "What it costs". In short: none starts until
-it is asked for — Enter (or Start) on its editor area's "Editor not running"
-placeholder, or a file DevHub is asked to open in it — and `Cmd+Q Shift+E`
-stops it again; one that is not on screen is frozen (SIGSTOP) unless it is in
-use, and discarded after `general.workbench_discard_minutes` frozen —
-unless `general.workbench_freeze = false`, which freezes (and so discards)
-nothing.
-
-SSH Workspaces' editors are their VS Code workbench on the host, and a dev
-container Workspace's is its workbench in the container, as before. Remote
-workbenches are excluded from freezing and discarding for now.
-
-## The other editor: Neovim
-
-With `[general] editor = "neovim"` the editor area is the Workspace's
-terminal instead of a workbench: its `ws-` tmux session in a terminal page
-(`pane.html#ws:<workspace id>`), which is what DevHub lands on at startup and
-when a Workspace is opened or selected. Every Neovim in it — `nvim` typed in
-a pane, `git commit`'s, and the `devhub-nvim` window files DevHub opens go
-to — is DevHub's GUI drawn over its pane; see
-[`neovim-editor.md`](neovim-editor.md). There is no separate Neovim editor
-page, no placeholder and nothing to start or stop: `Cmd+Q E` puts the keys
-in the terminal (or the Neovim over its active pane), and `Cmd+Q Shift+E`
-says there is nothing to stop. A session whose last window closed is made and
-attached again at once. Since the terminal is the editor area, Neovim offers
-no terminal of DevHub's inside it (`:DevhubTerminal` is gone); Neovim's own
+Every Workspace's editor area is its terminal: its `ws-` tmux session in a
+terminal page (`pane.html#ws:<workspace id>`), which is what DevHub lands on
+at startup and when a Workspace is opened or selected. Every Neovim in it —
+`nvim` typed in a pane, `git commit`'s, and the `devhub-nvim` window files
+DevHub opens go to — is DevHub's GUI drawn over its pane; see
+[`neovim-editor.md`](neovim-editor.md). There is no separate editor page, no
+placeholder and nothing to start or stop: `Cmd+Q E` (`focus_editor`) puts the
+keys in the terminal (or the Neovim over its active pane). A session whose
+last window closed is made and attached again at once. Neovim's own
 `:terminal` is drawn as any other window's grid.
+
+(It used to be a VS Code workbench per Workspace; that went with VS Code,
+`docs/without-vscode.md`.)
 
 ## The Option key
 
@@ -65,6 +42,21 @@ followed from its own keydown and keyup, since a letter's keydown does not say
 which Option is held; one already held when the terminal took focus counts as
 up until it is pressed again. A refused value is `invalid_mac_option_is_meta`.
 
+In tmux control mode, and in the Neovim editor and its overlays, nothing
+encodes for DevHub: a Meta chord is named by its physical key (`code`), read
+through the keyboard layout (`shell/surfaces/baseKeys.ts`: what each key
+typed without Option, learned from plain keydowns, else Chromium's
+`navigator.keyboard.getLayoutMap()`, else US), never by `key`, which is the
+Option character (`≈`, `å`, `∫`, a dead key's `Dead`). So the left Option+X
+is `M-x` to tmux and `<M-x>` to Neovim, Option+Shift+X `M-X`, Option+E
+`M-e`, Option+Up `M-Up`, and on JIS Option+@ `M-@` and Option+¥ `M-\`
+(`M-|` with Shift). A non-letter whose Shift the layout has not shown yet is
+the key and Shift (`M-S-2`). Option+Left and Right are `M-b` and `M-f`,
+Cmd+Left, Right and Backspace `C-a`, `C-e` and `C-u`, Ghostty's bindings as
+in the xterm.js terminal. A key the terminal page hands to a Neovim overlay
+(`forwardedKey`) carries its physical key, and the left Option if it is
+held, which the overlay would not otherwise have seen go down.
+
 A Meta key sends only its `ESC` sequence. Option+N, E, U, I and `` ` `` are dead
 keys on a US layout, and macOS starts their composition before the page sees
 the key, so cancelling the keydown is not enough: the next key would commit
@@ -72,13 +64,10 @@ the mark (Option+N then Option+P used to add `˜π` after `ESC n ESC p`). A
 composition that starts on a Meta key is therefore kept from xterm and its
 text dropped (`shell/surfaces/xtermSession.ts`); one that starts on any other
 key — the right Option under `"left"`, every Option under `false`, an IME — is
-untouched, so Option+E then e is still `é`.
-
-VS Code's integrated terminal is not covered: it reads
-`terminal.integrated.macOptionIsMeta` (a boolean; no left-only choice), and
-DevHub writes no terminal settings into the workbench (see
-`main/workbenchDefaults.ts`). Nor is the editor: VS Code dispatches `alt+…`
-keybindings by key code, so they work with Option on a Mac regardless.
+untouched, so Option+E then e is still `é`. The control-mode terminal and the
+Neovim editor do the same (`MetaComposition` in `optionKey.ts`), and send the
+keys typed while that composition is dropped by their physical key: Option+N
+then Option+P is `M-n`, `M-p`; Option+N then n is `M-n`, `n`.
 
 ```toml
 [terminal]
@@ -103,7 +92,7 @@ DevHub restarts and SSH reconnects. The pane draws nothing (the Neovim is
 headless); DevHub draws it, over that pane, like any Neovim in a terminal.
 
 Then DevHub selects the Workspace (beside the asking Agent, for a conversation
-link, exactly as the VS Code routing does), opens the file over RPC, and
+link), opens the file over RPC, and
 shows the window: one tmux queue names the socket on the pane
 (`@devhub-nvim`, which is what the overlay reads), `select-window`s it and
 `select-pane`s it (`showEditorPaneArgs`). The keyboard goes to the Neovim
@@ -171,9 +160,7 @@ early — with "Neovim exited before it opened its socket" — if the pane has
 already gone, which is what a broken config that `:cq`s looks like.
 
 **Closing a Workspace** kills the managed pane and unlinks the socket, in the
-close's `editor` step, after its workbench (if it has one) has agreed to
-close. Its
-unsaved buffers are protected the way any running program in the Workspace's
+close's `editor` step. Its unsaved buffers are protected the way any running program in the Workspace's
 session is: the close confirmation counts a pane running something other than
 the shell as busy work, so the person is asked first. **Quitting DevHub** only
 closes the RPC connections; Neovim keeps running in tmux and is adopted on the
@@ -188,41 +175,758 @@ the jump is refused — not a pane that flashes and closes.
 
 ## File-open routing
 
-The rule that picks _which Workspace_ is unchanged (`routeOpen`,
-`routeAgentOpen`); with `general.editor = "neovim"` the file goes to that
-Workspace's `devhub-nvim` window, shown in its terminal
-(`AppController.openInEditor`; Scratch is selected first, as a workbench's
-start would), and otherwise to its workbench
-(`AppController.openRouted`), through the lifecycle (`holdWorkbench`): a frozen
-workbench is thawed and a discarded or not yet started one started before the
-file reaches it — a file is the one ask besides Enter that starts a workbench;
-`devhub <folder>` only selects the Workspace. Scratch is a Workspace like any
-other.
+The rule that picks _which Workspace_ is `routeOpen` (`routeAgentOpen` for a
+link from an Agent); the file goes to that Workspace's `devhub-nvim` window,
+shown in its terminal (`AppController.openInEditor`; Scratch is selected
+first). `devhub <folder>` only selects the Workspace. Scratch is a Workspace
+like any other.
 
-| Entrance                                          | Where it opens                                     |
-| ------------------------------------------------- | -------------------------------------------------- |
-| `devhub <file>` on this Mac                       | the containing Workspace's workbench, or Scratch's |
-| `devhub -g <file>:<line>:<col>`                   | caret at the position                              |
-| `devhub --wait <file>`                            | `filesToWait`                                      |
-| `devhub <folder>`                                 | the Workspace selected, its workbench not started  |
-| Conversation file link, Send to Agent's reference | split beside the Agent, workbench in front         |
-| Finder Open With / Dock drop / `open -a`          | via `openFromCli`, as above                        |
-| `devhub` on an SSH host, an SSH Workspace         | that Workspace's remote workbench                  |
-| `devhub` in a dev container                       | the window attached to that container              |
-| VS Code's own open (`openInBrowserWindow`)        | DevHub's Workspace / Scratch rule                  |
+| Entrance                                  | Where it opens                                  |
+| ----------------------------------------- | ----------------------------------------------- |
+| `devhub <file>` on this Mac               | the containing Workspace's Neovim, or Scratch's |
+| `devhub -g <file>:<line>:<col>`           | caret at the position                           |
+| `devhub --wait <file>`                    | `filesToWait`                                   |
+| `devhub <folder>`                         | the Workspace selected                          |
+| Conversation file link                    | split beside the Agent, the editor in front     |
+| Finder Open With / Dock drop / `open -a`  | via `openFromCli`, as above                     |
+| `devhub` on an SSH host, an SSH Workspace | that Workspace's Neovim, on its host            |
 
 ## Theme
 
-The chrome and the terminal palette come from the VS Code colour theme
-DevHub's own settings name (`appearance.theme_dark` / `appearance.theme_light`,
-read by `colorThemeCatalog.ts` and `shellTheme.ts` from the extensions on
-disk), not from a workbench's report. That source never needed a workbench —
-it paints the window from a cold start and with every workbench frozen or
-discarded — and DevHub's own terminals (Agent panes and their terminals) wear
-the same `terminal_theme` (the theme's terminal colours by default, or the
-configured palettes).
+The chrome and the terminal palette come from the colour theme DevHub's own
+settings select (`[appearance] theme`, a built-in theme or a `[themes.<name>]`
+of the file's; see [themes.md](themes.md)). It paints the window from a cold
+start, and DevHub's own terminals (Agent panes and their terminals) wear the
+theme's own colours.
 
 The programs inside the terminal are told the theme too — `DEVHUB_THEME`,
 `DEVHUB_FZF_COLORS` and the rest in every new pane's environment, a
 `theme.json` that is rewritten on every change, and `User DevhubTheme` in the
 managed Neovim — see `docs/window-and-pages.md`, "Terminal programs".
+
+## DevHub's tmux
+
+Every tmux DevHub starts or runs is its own: tmux 3.7c
+(`product.json`'s `tmuxVersion`), built by `scripts/build_tmux.py` and never
+looked up on the PATH, as Neovim is (`main/terminal/bundledTmux.ts`). Here it
+is inside the app (`out/tmux`, unpacked by `build:tmux`: the published static
+Linux tarball, or the darwin-arm64 build on a Mac, which packaging signs); on
+an SSH host it is the same build delivered under
+`~/.devhub-server/tmux/<version>` (`docs/remote-ssh.md`). The server, every
+command sent to it, the control clients, the `devhub --tell` handle and the
+`tmux` a pane runs are that binary. There is no `runtimes.tmux` any more (a
+retired key: it is ignored, with a notice) and no accepted range of versions:
+tmux 3.4 escapes the C0 separators DevHub frames its listings with, and
+Ubuntu's 3.4 leaves the control-mode terminal blank, so a tmux DevHub did not
+choose is not one it runs.
+
+**A pane's `tmux`.** The pane's own commands, a binding's `run-shell 'tmux
+…'`, a `copy-pipe "tmux load-buffer -w -"` and a popup's `tmux move-pane`
+(the person's `bind m`) run whatever `tmux` the PATH has, and a client of
+another version is a client of another protocol to DevHub's server. So the
+directory DevHub's `nvim` is in (`ensureNeovimShim`) also holds a `tmux`
+(`paneTmuxScript`): `exec <DevHub's tmux> "$@"`, by its absolute path on
+that machine. It is first on every pane's PATH (`panePath`, stated on the
+client, so the server's global environment — what `run-shell` and
+`copy-pipe` jobs get — has it too), zsh's hook keeps it first through the
+person's startup files, once after `.zshenv` for a `zsh -c` and before every
+prompt (`neovimShimZshenv`), and a popup is given the PATH and that hook's
+variables from tmux's environment (`#openPopup`). On a host that is the
+delivered binary ahead of the host's own tmux: checked against a local sshd
+with Ubuntu's 3.4 first on the host's PATH, `command -v tmux` in a pane named
+the shim and `tmux -V` said 3.7c.
+
+**A server an older DevHub started.** A tmux server keeps its own version
+whatever client talks to it — format expansion and control mode are the
+server's — so a server an earlier DevHub started with the PATH's tmux
+(Homebrew's, Ubuntu's 3.4) is still that tmux under the bundled client. Each
+runtime asks the running server `#{version}` once per socket
+(`ensureVersion`); one that is not DevHub's version is refused as
+`runtime_incompatible`, with a sentence naming the socket, both versions and
+the command that stops it. DevHub does not stop it itself: its sessions may be
+running Agents, which are the person's to end. Once it is gone, DevHub starts
+its own on the same socket and reopens the Workspaces' sessions as after a
+reboot. No server, or one that will not answer, is not a mismatch (the
+marker probe judges the latter). The same rule meets a future bump of the
+pinned version: the server of the previous one is refused until it is
+stopped.
+
+## The terminal in tmux control mode (in progress)
+
+DevHub's terminals are moving from one xterm.js per tmux _client_ (tmux
+draws the whole window, status line and pane borders included, into one
+grid) to **tmux control mode** (`tmux -C`, the protocol iTerm2's integration
+uses): one control client per session, DevHub keeps a terminal engine per
+_pane_, fed by that pane's `%output`, and draws every pane itself with the
+Neovim editor's cell painter (`shell/neovim/painter.ts`). Panes, borders,
+the status line and the window tabs become DevHub's; tmux keeps the
+sessions, the processes, the layout and the key bindings.
+
+What tmux does not draw for a control client — `display-popup`,
+`display-menu`, `command-prompt` / `confirm-before`, choose-tree and copy
+mode — DevHub draws itself (phase 3). The spike that settled the
+architecture measured, with four panes streaming, 0.14 MB/s to the page
+against 3.3 MB/s (tmux repaints side-by-side panes whole for a normal
+client), the tmux server at 7.4% CPU against 19.1%, and key-to-echo p99 of
+8.5 ms against 20.6 ms beside a streaming pane.
+
+### The engine: libghostty-vt
+
+The per-pane engine is **libghostty-vt** 1.0.0 (Ghostty's terminal core,
+MIT, compiled to wasm32), not headless xterm.js. Both were measured on the
+same inputs, under Electron 43's V8 (`ELECTRON_RUN_AS_NODE`), 200×50 panes,
+on a 4-core Linux machine at load ~1. Each engine produces what the painter
+takes — per dirty row, each cell's text (a grapheme whole, `""` for a wide
+character's right half) and an interned style id, and the cursor — so the
+read cost is DevHub's real one, not a library's best case.
+
+|                                                                                                                                        | xterm.js 6.0.0 headless                                                   | libghostty-vt 1.0.0 (ReleaseFast, `simd128`) |
+| -------------------------------------------------------------------------------------------------------------------------------------- | ------------------------------------------------------------------------- | -------------------------------------------- |
+| parse, colored `ls -lR` log (13.6 MB)                                                                                                  | 68 MB/s                                                                   | 45 MB/s                                      |
+| parse, full-screen truecolor TUI redraws (16 MB)                                                                                       | 92 MB/s                                                                   | 53 MB/s                                      |
+| parse, CJK / emoji / combining text (8 MB)                                                                                             | 48 MB/s                                                                   | 34 MB/s                                      |
+| the same three with a frame read every 256 KiB                                                                                         | 59 / 60 / 47 MB/s                                                         | 39 / 27 / 26 MB/s                            |
+| read a whole 200×50 viewport for the painter                                                                                           | 1.15 ms p50, 2.4 p99                                                      | 2.8 ms p50, 7.0 p99                          |
+| one echoed key: write + read its dirty row                                                                                             | 9.5 µs p50, 95 µs p99                                                     | 27 µs p50, 140 µs p99                        |
+| memory per pane, 10 000 lines of scrollback                                                                                            | 30.6 MiB RSS                                                              | 16.0 MiB RSS                                 |
+| start-up                                                                                                                               | 11 ms to load the module                                                  | 7.5 ms to compile, instantiate and check it  |
+| **cell widths that agree with tmux 3.7c** (20 graphemes: CJK, emoji with skin tones, ZWJ families, flags, VS16, combining marks, ZWSP) | **14–16 of 20** in every mode (default, `unicode11`, `unicode-graphemes`) | **20 of 20**                                 |
+
+A first round ran on the only wasm reachable then (npm's
+`@gkoreli/ghostty-vt-js` 0.6.0: a pre-1.0 snapshot, ReleaseSmall): the
+official ReleaseFast build parses the TUI stream twice as fast (26 → 53
+MB/s) and the CJK text 1.4 times as fast, and the width agreement and the
+memory are the same.
+
+Why libghostty-vt, in the order that decided it:
+
+1. **The grid has to be tmux's.** In control mode the engine does not
+   decide where text goes — tmux does, and the program (zsh, Neovim, an
+   Agent's TUI) moves its cursor by tmux's arithmetic. An engine that counts
+   a skin-toned emoji, a ZWJ family or a flag differently from tmux puts
+   every character after it in the wrong column, and the line stays wrong
+   until it is redrawn. tmux 3.7 clusters graphemes the way Ghostty's mode
+   2027 does; xterm.js disagrees on 4–6 of 20 common sequences in every
+   unicode mode it has. DevHub turns mode 2027 on in every pane's engine (it
+   is how tmux behaves whatever the program asks). DevHub's tmux is built
+   without utf8proc (`scripts/build_tmux.py`), so on macOS tmux takes the
+   base widths from libc's `wcwidth`; where macOS and Ghostty's tables
+   differ, tmux's `codepoint-widths` is the lever, set by DevHub, so the
+   two still agree.
+2. **What DevHub needs is in its API, not behind internals.** Dirty rows
+   come from its render state (xterm.js has them only through
+   `_core._inputHandler`); OSC 8 hyperlinks are readable per cell; semantic
+   prompts (OSC 133) are tracked and `select_output` selects one command's
+   output — the prefix+y / Y copy in the person's tmux.conf; selection
+   gestures (word, line, between) are the library's; the mouse encoder
+   follows the pane's modes; snapshots serialise a pane's whole state.
+   With xterm.js headless every one of those is DevHub code or a private
+   field.
+3. **Half the memory per pane.** It matters with many panes and long
+   scrollback.
+4. **Speed is enough.** xterm.js parses 1.3–1.7 times faster and reads a
+   viewport in less time, and that is what libghostty-vt costs. It stays
+   within budget: a full viewport is 2.8 ms of a 60 Hz frame's 16.7, an echo
+   27 µs against milliseconds of tmux round trip, and parsing runs off the
+   page (phase 2 runs the engines beside the control client, not in the
+   renderer). A pane's output in control mode is the program's own bytes,
+   not tmux repainting a whole client, so the rates above are far beyond
+   what a pane produces outside a `cat` of a large file.
+
+What it costs: DevHub owns a small binding over a C ABI (pointers, a wasm
+memory that grows and never shrinks — a closed pane's memory is reused by
+the next one, not returned), and the wasm is a build artefact, not a
+JavaScript package that updates itself. The binding reads the library's
+own `ghostty_type_json()` (every struct's layout) and `ghostty_build_info`
+(version, features) at load, so an ABI that moved is a refusal at start,
+not wrong colours.
+
+Not deciding factors: key encoding (in control mode keys reach the program
+through `send-keys`, which tmux encodes for the pane — Kitty keyboard
+included); Kitty graphics (not in a freestanding wasm build, and only
+reachable through tmux's `allow-passthrough` in any case); reflow (tmux reflows; DevHub resyncs a
+resized pane with `capture-pane`); search (not in the 1.0 ABI; DevHub's
+copy mode searches the pane's text itself).
+
+### Where the wasm comes from
+
+`scripts/build_libghostty_vt.py` builds it from Ghostty's `vt-1.0.0` tag
+(commit `0fa3d577`, checked after the shallow clone) with the Zig the tag's
+`build.zig.zon` requires (0.17.0, from PyPI's `ziglang`): `-Demit-lib-vt
+-Dtarget=wasm32-freestanding -Doptimize=ReleaseFast -Dstrip=true`. The
+wasm target's default CPU enables `simd128` (`src/build/Config.zig`;
+`ghostty_build_info`'s SIMD flag is false because it describes Ghostty's
+C++ SIMD dependencies, which do not build for wasm). Dependencies are
+downloaded by the script, hashed by `zig fetch` and compared with the hash
+Ghostty's manifests name, unpacked by that hash and given to `zig build
+--system` with an empty cache, the offline route PACKAGING-LIBGHOSTTY.md
+documents; Zig's own fetcher is not used, since it could not speak through
+the proxy of the machine this was built on. The result is 1.26 MB.
+
+The module is committed (`apps/desktop/vendor/libghostty-vt/`, with
+`BUILD.json`: tag, commit, Zig, flags, sha256, which a test checks), not
+downloaded at build time the way tmux and bash are fetched onto SSH hosts
+(`product-overrides.json`): those are per-platform binaries a DevHub
+installs on another machine at run time; this is one file, the same
+everywhere, that every build needs, small enough to keep in the tree, and
+reproduced byte for byte by the script. `build:native` copies it into
+`out/vt/`, which the packaged app carries.
+
+### The font, once
+
+Every pane is drawn by the painter Neovim's grids use — the same font
+measurement, the same baseline (`alphabetic`, where the font puts it), the
+same box drawing, block and Powerline glyphs and Nerd Font icons — and in
+the same cell (`shell/neovim/cellFont.ts`): `[appearance]
+terminal_font_family`, `terminal_font_size` and `terminal_line_height` make
+the panes' cell and every Neovim DevHub draws over them, so a Neovim's rows
+are the pane's rows (see `neovim-editor.md` for a `guifont` or `linespace`
+of the person's). An edited setting or a zoom reaches the panes at once:
+they are drawn again in the new cell and tmux is told their new size.
+
+The row is xterm.js': the font's line box on whole device pixels, times
+the line height, floored, with the extra shared above and below the box
+(`cellMetrics`). Measured under Xvfb at `devicePixelRatio` 2 with Source
+Code Pro 12 and a line height of 1.1, from screenshots, in device pixels:
+
+|                            | row | capitals: above / below | `gjpy`: above / below |
+| -------------------------- | --- | ----------------------- | --------------------- |
+| xterm.js (WebGL)           | 33  | 12 / 5                  | 10 / 0                |
+| this painter, before       | 32  | 7 / 9                   | 5 / 3                 |
+| Neovim over a pane, before | 34  | 8 / 10                  | 6 / 4                 |
+| panes and Neovim now       | 33  | 8 / 9                   | 6 / 3                 |
+
+The glyphs themselves were the same size in all three (capitals 16 device
+pixels, the advance 7 px). The row was not: the line height used to become
+a `linespace` of `round(12 × 0.1)` = 1 css pixel (2 device pixels where
+xterm.js gives 3), so every line was half a pixel closer, and the dotfiles'
+`linespace = 2` made the Neovim over a pane a pixel taller than the pane's
+rows. The text sat 2.5 px higher than in xterm.js because xterm.js' atlas
+draws with `textBaseline = "ideographic"` at the box's bottom, about 0.17
+em under the font's own baseline for Source Code Pro (2 px at 12 px; 2.45
+at 15): its descenders touched the row below. Here the capitals are
+centred in the row.
+
+### The setting, while both paths exist
+
+`[terminal] tmux_control_mode = true` selects the control-mode terminal;
+the xterm.js path stays the default until the new one does everything the
+old one does. It reaches the pages with the appearance
+(`terminalTmuxControlMode`); a surface reads it when it attaches and asks
+main for a control client (`mode: "control"` on the attach). Main runs that
+client only in the pty host — the attach argv with `-C`, on pipes, and over
+SSH with `ssh -T` rather than `-tt`, since a terminal would echo the
+commands and cut them at its line length — and refuses it where the host is
+not available. Written to `settings.toml` only when on.
+
+### The surface
+
+With the key on, every terminal surface — a Workspace's, an Agent's — is
+`shell/terminal/control/ControlTerminalSurface.tsx`; `TerminalSurface`
+picks it by the setting and mounts the other one when it changes.
+
+- **Drawing.** Each pane of the shown window is a grid of the Neovim
+  editor's `GridPainter` at the rectangle tmux's layout gives it
+  (`paneGrids.ts`): the pane's dirty rows from its engine, its styles as
+  highlights (faint ink is mixed half way to its ground, hidden ink is its
+  ground). Between panes tmux leaves one cell; a hairline runs down its
+  middle, traced cell by cell over the gaps so lines meet where a line ends
+  on another (a T) and where four panes meet (a +). With more than one pane
+  shown, the active one is outlined by the separators on its sides
+  (`paneOutlines`): those stretches are drawn 2 px in the colour
+  `pane-active-border-style` gives it (60% on the ground), expanded at that
+  pane, and not drawn again as hairlines; tmux's default is green, yellow
+  in a mode and red while the panes are synchronized. Each stretch runs on
+  to the middle of the gap at the pane's corner, so the corners are square
+  and the hairlines that continue past them (a T, a +) start there. Square,
+  not rounded: a separator that goes on past a corner passes through the
+  corner's point, so a rounded outline left a hairline stub beside its
+  curve. A side on the window's edge has no separator and no outline, as in
+  tmux. While `synchronize-panes` is on (`pane_synchronized`), every pane
+  that takes the keys is outlined too, the others dashed: what is typed
+  reaches all of them, which tmux's own border never showed. Hairlines and
+  outlines are opaque mixes on the ground, so a crossing is not darker.
+  The theme's colours are sent to the engines (the 16 ANSI colours, the
+  cube and the greys), and its foreground and background are the painter's
+  defaults. Each pane is an opaque canvas: text on a canvas with alpha is
+  set grayscale (on macOS without CoreText's font smoothing, thinner and
+  lighter than xterm.js', which draws its glyphs on their ground); see
+  `painter.ts`.
+- **Cursor.** The active pane's cursor takes the program's shape
+  (`DECSCUSR`) and colour (OSC 12, until OSC 112), else the theme's
+  `cursor`; a block holds its character painted as the row paints it
+  (`paintCursorCell`, the Neovim editor's), in the theme's `cursor_text`,
+  as Ghostty and xterm.js draw it. Without the keyboard it is a hollow
+  block. (It was a `difference` blend of `cursor` over the text: neither
+  colour showed, a dark cursor on a light ground came out light grey.)
+- **Keys.** By tmux's names (`controlKeys.ts`), so the prefix and the
+  bindings are tmux's; Option is Meta per `mac_option_is_meta`, by the
+  physical key through the layout (`TerminalKeys`; "The Option key" above). Text an IME commits, and a dead key's character, go to the
+  active pane as bytes, once per commit; while an IME composes, its preedit
+  is drawn at the cursor, underlined, each character on the cells it will
+  take (`neovim/ime.ts` and the painter's `paintPreedit`, as in the Neovim
+  editor), and the IME's candidates open after it; a paste is bracketed when the pane's program asked.
+  Keys typed while a client is being attached are held for it.
+- **Mouse.** A click selects its pane; a pane whose program asked for SGR
+  mouse reports gets presses, releases and the wheel. Scrolling back
+  through history is copy mode's (phase 3).
+- **Connection.** As the xterm.js surface (b73a4f71): a session that ended
+  is made again every time, and said to be disconnected only when one made
+  again ends within 3 s with nothing typed (a key or a paste, not the
+  stream); Retry and every connect put the keys in the terminal when it is
+  on screen and nothing outside it has them. A surface never shown is not
+  attached; a hidden one tells its client, which stops sending rows. An
+  attach refused as stale (`stale_target`: a newer attach for the same
+  terminal, the page's clients released as it loaded, a provider operation
+  cancelled under it) while the surface still wants a client is made again
+  by itself, up to three times (`retriesAttach`): it used to stop at "The
+  terminal target is stale." until Retry was clicked.
+- **The window tabs** (`WindowStrip.tsx`, its look `tabs.css` alone; the
+  phase 4 mock A, "a pill in the pond"): no line under the panes, 4px of
+  space; the active window a faint pill (foreground 10%) with its name bold,
+  the rest at 55%; the index a keycap; names in the UI font. Everything is
+  tmux's, as data (`ptyHost/control/statusLine.ts`), never painted cells:
+  each window's `window-status-format` (`-current-format` for the active one)
+  expanded per window, a leading `#I` cut out as the keycap and the padding
+  trimmed, `#[...]` kept as the runs' styles; `window-status-current-style`
+  (the person's `bold`) as the tab's; `window_bell_flag` a dot in the
+  theme's red (or the colour `window-status-bell-style` names),
+  `window_activity_flag` a dot in the ink, `window_zoomed_flag` a corner
+  mark; `status-left` / `status-right` at the ends; `status-justify` and
+  `status-position` (top puts the line above the panes) place it, `status
+off` hides it. A `refresh-client -B` subscription to every window (`@*`)
+  and one to the status line keep it: tmux checks once a second and sends
+  only a change, which carries what `%window-*` notifications do not
+  (`pane_current_command`, a bell). When the tabs do not fit, the inactive
+  ones farthest from the active one fold to their keycap, which keeps its
+  dot on its shoulder; past that, the row fades at its ends with the active
+  one in view. Windows are chosen with tmux's keys; a click selects one too
+  (as tmux's own status line does) and keeps the keys in the terminal, and a
+  right-click opens tmux's window menu. Checked in the app with the
+  person's tmux.conf, Min Light and Min Dark: five windows and a split, a
+  bell and activity arriving live, a zoom, 370 px wide, a theme switch, and
+  `status-position top` / `status-justify left` / a `status-right` set live.
+- **Neovim over a pane** (`docs/neovim-editor.md`, "Neovim in a terminal"):
+  the page says where each pane is drawn and what it is
+  (`reportTerminalPanes`), and the overlay is placed from that, with no
+  polling. It reaches the boundary beside its pane as the pane's ground
+  does (each shown pane's `reach`), Neovim's ground between its grid and
+  the line (`docs/rendering-layers.md`, "Chrome painted into a grid
+  canvas"). Checked in the app with the person's Neovim config and
+  tmux.conf: `nvim` in a pane, a split and a zoom from the overlay, another
+  window hiding it, `C-q C-q` reaching Neovim, a click beside it and a key
+  that takes the keys back, `git commit`, `devhub -g` into the
+  `devhub-nvim` window and `:restart` there. From the socket named to the
+  UI attached: 370 ms, most of it the overlay's page starting.
+
+- **An SSH host** (checked against a local sshd, DevHub's tmux 3.7c
+  installed on the host as it is for any host): the control client runs as
+  `ssh -T <host> -- … tmux -C attach-session`, typing and splits as here, a
+  `nvim` on the host drawn over its pane through the forwarded socket. With
+  the connection killed on the host's side, the surface attaches a new
+  control client by itself, and the Neovim's overlay comes back with it: a
+  new client name in the page's report is the connection back, so a pane
+  whose UI ended with the old one is tried again. Seen on the way: a host
+  whose non-interactive shell has no UTF-8 locale (no `AcceptEnv LANG`)
+  gets tmux's answers with DevHub's field and record separators turned into
+  `_`, and every listing fails as "an unterminated record"; macOS's
+  `SendEnv LANG LC_*` and Debian's `AcceptEnv` make that rare, but it is
+  not DevHub's to rely on, so every tmux DevHub runs is told UTF-8 with
+  `-u` (both paths, here and on hosts).
+
+Measured in the app (Xvfb, the person's tmux.conf, zsh, a busy 4-core
+machine at load 6): key to paint p50 6.3 ms, p90 9.0 ms, max 17.3 ms over 40
+keys (keydown to the painter's first glyph after it).
+
+### The two paths, side by side
+
+Measured on one machine in one run of the app (Xvfb, software compositing,
+4 cores at load 0.4–1.5, the person's tmux.conf, zsh, one Workspace terminal
+192×60), switching `tmux_control_mode` between runs. Key to paint is the
+keydown in the terminal's page to the first draw after it: the painter's
+first canvas call, or xterm.js' rows changing (its DOM renderer: WebGL is not
+available under Xvfb, so the old path's WebGL renderer is not what this
+measures). "Streaming" is three panes beside the typing one, each writing 500
+lines of 100 columns a second; CPU is per process kind over 20 s, in % of
+one core. Throughput is `cat` of a 29.7 MB, 300 000-line file until the
+shell's next command runs.
+
+|                                                          | xterm.js path                  | control mode                                 |
+| -------------------------------------------------------- | ------------------------------ | -------------------------------------------- |
+| key to paint, idle (60 keys)                             | p50 7.5, p90 13.3, p99 19.9 ms | p50 6.2–6.4, p90 7.2–12.1, p99 18.0–20.6 ms  |
+| key to paint beside 3 streaming panes (120 keys)         | p50 7.4, p90 14.9, p99 21.2 ms | p50 6.1–6.8, p90 15.8–17.6, p99 21.7–22.4 ms |
+| CPU while streaming: renderers                           | 29.9–30.4%                     | 17.3–18.6%                                   |
+| … GPU process (compositing)                              | 9.0–9.2%                       | 36.0–39.5%                                   |
+| … pty host / tmux server / main                          | 4.8 / 2.4–2.6 / 2.7–2.9%       | 5.5–5.7 / 1.3 / 2.0–2.1%                     |
+| `cat` 29.7 MB                                            | 1.06–1.10 s                    | 1.74–1.85 s                                  |
+| CPU during the `cat` (first 8 s): pty host / tmux server | 6.0–6.9 / 13.1–13.9%           | 16.5–18.2 / 15.4–16.9%                       |
+
+What it says: keys reach the screen as fast or faster in control mode, and
+the page's own work under streaming is down by 40%; tmux does less (it no
+longer redraws a client's whole window). Against that, every frame the
+painter draws is a canvas the compositor uploads, and in software that is
+the GPU process's 36–40% of a core; a `cat` of a large file takes 0.7 s
+longer, the time the pty host's engine spends parsing it (the engine reads
+every byte; xterm.js' path drops what tmux coalesced away).
+
+**Throughput, profiled (phase 3).** A `cat` of 21.9 MB (300 000 lines) into a
+192×60 pane, timed headless (Node, the pty host's code, a real tmux 3.7c
+control client) from the command to the line after it in the engine: 1.15–
+1.25 s. The floor is tmux's own: a control client that only reads its
+`%output` and parses nothing takes 0.84–0.89 s. A CPU profile of the rest
+put two things in the engine's binding on top: `resetEnds`, a byte-by-byte
+JavaScript scan of every chunk for `ESC c` and `DECRST 2027` (0.2 s), and the
+`memory.buffer` getter that `views()` called on every row and style read to
+see whether wasm memory had grown (0.12 s, plus its garbage). Now the scan
+jumps between ESCs with `indexOf`, and growth is seen as the old view's
+buffer being detached (length 0): 0.85–0.94 s, tmux's floor. The libghostty
+parse itself was 0.08 s of it; dropping a flood and reading the pane back
+with `capture-pane` instead was tried and gained nothing, so it is not done.
+In the app, the remaining difference to xterm.js' path is the pty host
+process sharing the machine with the renderer and the GPU process; it is to
+be measured again on the Mac. The GPU process's 36–40 % is compositing the
+painter's canvas every frame under Xvfb's software compositing; it is not
+cheap to change here, and with the Mac's GPU compositing it is to be
+measured before anything is changed.
+
+### Next (phase 2 still open)
+
+- The painter's frames cost the compositor more than xterm.js' DOM rows
+  under Xvfb (below); to be measured again on the person's Mac, where
+  xterm.js draws with WebGL and both composite on the GPU, before the
+  xterm.js path is deleted.
+- `faint` is drawn mixed, not with a font weight.
+
+### Handoff: where phases 3 and 4 start
+
+**State (phase 3 done but for what is listed below; next is phase 4).**
+Everything tmux does not draw for a control client is now DevHub's (below,
+"What waits on a control client"): `display-popup` (with `-e`, `-b none`
+and the mouse), `command-prompt`/`confirm-before`, `display-menu` and the
+right-click menus, `choose-tree`/`find-window`/`display-panes`, and copy
+mode with the person's copy-mode-vi table, search, prefix+y / Y and the
+clipboard. Each look is one CSS module of tokens after the mock
+(`popup.css`, `prompt.css`, `menu.css`, `chooser.css`, `copyMode.css`). The
+pattern every piece follows: DevHub draws and edits, tmux decides — formats
+are expanded by `display-message -p`, a prompt's answer is typed into tmux's
+own prompt (the binding rerun with `-b`), any other command text is run
+through `confirm-before -b … ; send-keys y` so it answers once, a binding
+DevHub draws arrives whole as `KeyRoute.own` and `#dispatch` decides what it
+is. Still refused: `choose-buffer`, `choose-client`, `customize-mode`, and a
+binding that holds a waiting command beside others (not one command, not an
+`if-shell -F`).
+
+Open, in order:
+
+- **Phase 4**: the tabs are done (mock A, above, "The window tabs");
+  deleting the xterm.js path, the pty clients of the pty host and the
+  `tmux_control_mode` key together is next.
+- **The GPU process's compositing** (36–40 % under Xvfb) and the in-app
+  `cat` time are to be measured on the Mac (see "Throughput, profiled").
+- Smaller: a drag or double-click selection in copy mode (tmux takes the
+  position from a mouse event a control client cannot send), the mock's
+  0.4 s flash on a prompt-mark copy, choose-tree's tags, sort and `-F`, the `#{mouse_word}` items of
+  the pane menu.
+- `pnpm install` writing `node-pty: set this to true or false` into
+  `pnpm-workspace.yaml`: checked on main with pnpm 11.20.0 and an empty
+  store — a fresh install writes nothing since 0bbbc5c2 (`allowBuilds:
+node-pty: false` is pnpm 11's format); without that line it writes the
+  placeholder. A checkout from before 0bbbc5c2 still does.
+
+- **Popups.** A popup's command runs as the popup's pane's: `$TMUX_PANE`
+  and "the current pane" are the pane that opened it, which is what the
+  person's `bind m` (`tmux move-pane` with no `-s`) relies on. Settled by
+  experiment (tmux 3.7c, a server of its own): run in a temporary window or
+  a session of its own, the command's tty is that pane's, and tmux takes
+  the pane whose tty a client is on as "the current pane" before
+  `$TMUX_PANE` — `list-windows` listed the popup's session and
+  `move-pane -t :2` failed, `TMUX_PANE` overridden or not. Run in a pty of
+  DevHub's own, which is no pane's, with the opener's `TMUX` and
+  `TMUX_PANE` in its environment — what tmux's own popup job is — tmux
+  falls back to `$TMUX_PANE`: `list-windows` listed the opener's windows
+  and `move-pane -t :2` moved the opener. So the pty host runs the popup's
+  command itself (on a host, in a pty there: `ssh -tt`), in the opener's
+  directory (`-d`, else `pane_current_path`), and the page draws it as a
+  float with an engine of its own. The guard (`keyGuard.ts`) already knows
+  which binding was pressed and its command; that is where a popup would
+  be started instead of refused. The look is mocked (`phase3/mock.html` in
+  the work's scratch area, sent for review) and waits for the person.
+- **Menus, prompts, confirm-before.** The binding's command is known at
+  the guard; DevHub draws the menu or prompt (mock first, Japanese
+  annotations) and runs the chosen item, or the prompt's template with
+  `%%` filled, as a command of the control client.
+- **Choose-tree / w / s.** `list-sessions`, `list-windows -a` and
+  `list-panes -a` give the tree; DevHub draws it and runs `switch-client`
+  / `select-window` / `select-pane`.
+- **Copy mode.** DevHub-side, on the engine's scrollback (each pane keeps
+  2000 lines; `capture-pane -S -` gives the rest). The person's
+  copy-mode-vi table (`list-keys -T copy-mode-vi`) says what each key does;
+  the libghostty-vt selection API (word, line, `select_output` by OSC 133
+  marks) carries the y / Y copies. `%paste-buffer-changed` is where a
+  copy that tmux made (`copy-pipe`, `load-buffer -w`) reaches the system
+  clipboard.
+- **Tabs (phase 4).** Done: "The window tabs", above. Next, delete the
+  xterm.js path, the pty clients of the pty host and the
+  `tmux_control_mode` key together.
+
+### What waits on a control client, until DevHub draws it
+
+A control client cannot answer what tmux would draw for a normal one, and
+some of it waits on the client: a `display-popup` holds the client's
+command queue until its command exits (an fzf popup nobody can see never
+does), `display-menu` and `display-panes` take the next key, and a
+`command-prompt` or `confirm-before` waits for an answer typed into a prompt
+that is never shown; every command DevHub sends after it waits too. Copy
+mode and the choosers do not wait, but take every key into a mode nobody
+sees.
+
+Phase 3 replaces this piece by piece. **`display-popup` is DevHub's now**
+(`main/ptyHost/control/popup.ts`): a binding that is one `display-popup`
+(as `list-keys` writes it, parsed by `tmuxCommand.ts`) is not sent; the
+pty host opens a pty of its own on the terminal's machine (`OpenSpec.popupLaunch`:
+`sh -c POPUP_SCRIPT`, planned by the machine as the control client is, so
+`ssh -tt` on a host) and runs the command there as tmux runs a popup's job:
+the opener's directory (`-d`, else `pane_current_path`), `TMUX` and
+`TMUX_PANE`, the session's `PATH` (else the server's), `default-shell -c`.
+`-w`/`-h`/`-x`/`-y` are placed against the client's size as tmux does
+(`C`, cells, percentages; `-y` is the last line), `-T` and `-d` are expanded
+by tmux, `-E`/`-EE` close it on exit, without them a key closes it once its
+command has exited, and `-B` drops the border. Its screen is an engine of
+its own (no scrollback); the page draws it as a float over the panes
+(`paneGrids.ts`, grid 1, z 50) in a frame whose look is `popup.css` alone,
+and while it is open every key is its, the prefix too. Checked in the app:
+the person's `bind m` (fzf over `tmux list-windows`, then `tmux move-pane
+-t :N`) listed the opener's windows and moved the opener; on an SSH host the
+popup ran on the host with the opener as `TMUX_PANE`. A Neovim drawn over a
+pane stays drawn under a popup (below, "Over a Neovim").
+`-e NAME=value` is put in the command's environment as tmux does (unexpanded;
+sent as `printf` escapes of `export` lines, so a value holds anything);
+`-b none` is no border, as `-B`; tmux's other border line styles and the
+`-s`/`-S` colours describe tmux's border characters, and DevHub's frame is
+`popup.css`'s, so they change nothing. While a popup is open the mouse is its
+as the keys are: a press, release or wheel inside it is reported to its
+program when the program asked (SGR), and nothing reaches the panes. Seen on
+the way:
+a host's pane found the host's own `tmux` on its PATH, not DevHub's (on the
+test host a 3.4, which cannot talk to the 3.7c server), in a popup and in a
+pane alike; a pane's `tmux` is now DevHub's ("DevHub's tmux", above).
+
+**Asked from a shell.** A command typed in a pane (`tmux display-popup
+-E htop`), a popup's (`tmux command-prompt`), a `run-shell` job's or a
+program's (`fzf --tmux` opens its list with `display-popup`) is not a key:
+tmux drew it for its current client, which is DevHub's control client,
+for nobody, and the shell waited on it for ever (a `command-prompt` from a
+popup's shell also left an invisible prompt taking the client's keys). So
+the pane's `tmux` (`paneTmuxScript`) hands DevHub what tmux would draw and
+wait on — a popup, a prompt, a menu, a chooser, `display-panes` — when the
+client it would draw on is a control client: a `display-message` to it of
+the words in hex and the pane it was asked from (`TMUX_RUN_MARK`; tmux
+expands a message with `strftime` too, so nothing in it may hold a `%`),
+which the client opens as it opens a binding's, a popup on the asking
+pane unless `-t` names one. It signals `wait-for -S devhub-ack-<id>` at
+once, and `devhub-done-<id>` once a popup has closed or anything else is
+open; the shell waits on that as tmux would have it wait on the popup. A
+command no DevHub takes within three seconds is tmux's own after all.
+Checked in the app with the person's tmux.conf: `tmux display-popup -E
+zsh` typed in a pane opens DevHub's popup over the Neovim beside it, and
+`tmux command-prompt` typed in that popup's shell opens the prompt line
+over the popup (a popup 100% tall, the prompt drawn across its bottom
+edge), typing into the prompt and renaming the window.
+
+**`command-prompt` and `confirm-before` are DevHub's too**
+(`main/ptyHost/control/prompt.ts`), a binding that is one of them and
+nothing else. tmux keeps a prompt's buffer on the client and says nothing of
+it to a control client, so the line is edited in the pty host by tmux's own
+rules, `status_prompt_key` and `status_prompt_translate_key` ported key for
+key (the `status-keys` emacs table and the vi one with its two modes,
+`word-separators`, `C-w`/`C-y`, `C-t`, `C-v`, Tab completion of commands,
+aliases, options and layouts), and the page draws it as one line over the
+panes' last row (`prompt.css`), where tmux draws its prompt. The prompt and
+its `-I` input are expanded by tmux against the active pane
+(`display-message -p`); Up/Down walk tmux's history of the prompt's `-T`
+type (`show-prompt-history`). What the answer _means_ is left to tmux: the
+binding is run as written with `-b` (so it does not hold the client's queue)
+and the answer typed into tmux's own prompt on the same command line —
+`send-keys -K C-u`, the answer with `-l`, `Enter`, once per `-p` prompt; for
+`-1`, `-k`, `confirm-before` the key itself, for `-N` the digits and the key
+that ended them. tmux fills the template (`%%`, `%1`, `-F`), adds the answer
+to its history and runs it, exactly as for a key typed into its status line;
+a `#` or `%` typed stays literal, since nothing is re-expanded. An
+incremental prompt (`-i`) is tmux's from its start, each key typed into it as
+it is typed here. What is typed at the bare `:` prompt is looked at first as
+a key's binding is: a popup or a prompt is DevHub's, a command that would
+wait is refused. An error from the command, and a `display-message` to the
+client, are said in the notice, where tmux would put them in its status
+line. Tab completes as tmux's `status_prompt_complete` does: commands and
+aliases, past the first word options and layouts, a `-t`/`-s` word (and the
+`target` prompts) to sessions (`name:`) and then that session's windows,
+`window-target` to the session's window indexes (`list-windows -a`, read as
+the prompt opens). Where tmux would open its menu — several matches and no
+longer common prefix, at most its last ten — DevHub draws it in the
+completion menu the Neovim editor uses (`shell/completion/`, one look across
+DevHub: the words in the terminal's face over the word they complete, the
+kind as a mark and tmux's name for it, a window's name beside it), and it
+takes the keys as tmux's does (`menu_key_cb` with `MENU_TAB`): Tab and Down
+move down and Tab past the last closes it, BTab and Up move up, a digit or
+Enter puts the item in, BSpace, Escape and `q` close it; any other key does
+nothing while it is open. A click puts an item in too.
+
+**`display-menu` is DevHub's** (`main/ptyHost/control/menu.ts`), a binding
+that is one, or one `if-shell -F` that holds one (tmux's right-click binding
+on a pane is `if -F -t= '#{||:#{mouse_any_flag},…}' {…} { display-menu … }`:
+tmux decides the format at its target with `display-message -p`, and DevHub
+takes the arm). The title, every item's name and its command are expanded by
+tmux against the menu's target pane, as `menu_add_item` expands them (with
+`%` doubled, since `display-message` runs `strftime` first and
+`format_single` does not); items are kept as tmux keeps them (no item whose
+name expands to nothing, `-name` shown and not chosen, no separator first or
+twice); the keys are `menu_key_cb`'s (an item's key, Up/Down and `k`/`j`,
+Home/End and `g`/`G`, PPage/NPage, Enter, Escape/`q`/`C-c`/`C-g`); `-x`/`-y`
+are placed by `cmd_display_menu_get_pos`'s rules (`C`, `P`, `R`, `M`, numbers,
+`#{popup_*}`), except that `W`/`S` name tmux's status line, which is DevHub's
+window strip below the panes: `-x W` is over the window's tab, `-y W`/`S` the
+panes' foot. The page draws it as a float in the popup's frame
+(`menu.css`), keys right-aligned without tmux's brackets, the chosen item in
+the selection colour; a click on an item chooses it, a click outside closes
+it, and nothing needs the mouse. A right-click that the pane's program does
+not take runs tmux's `MouseDown3Pane` with the click as its mouse (`-t =` is
+that pane, `-x M -y M` the cell), and one on a window's tab its
+`MouseDown3Status`. The chosen item's command is tmux's: one that would wait
+(a prompt in the window menu's Rename) is DevHub's again, the rest is run as
+text by `confirm-before -b -c y <command>` and a typed `y` — tmux parses and
+runs it as a binding's, on the client's queue with no state, and it answers
+once whatever the command holds. tmux runs an item with the menu's target as
+the current pane; a control client's commands have its active one, so the
+target is selected first when it is another (a right-click on another pane):
+the one difference, chosen over an item acting on the wrong pane. Items that
+read the mouse's word or line (`#{mouse_word}`) expand to nothing, since a
+format DevHub asks tmux for has no mouse event, and are left out as tmux
+leaves out any empty item.
+
+**`choose-tree`, `find-window` and `display-panes` are DevHub's**
+(`main/ptyHost/control/chooser.ts`). The picker is drawn in DevHub's quick
+pick's look (`ChooserSheet.tsx`, the parts `Picker` is drawn from;
+`docs/native-picker.md`): its header band (one row, a title band) and
+search field (two) over the top three rows (`CHOOSER_HEAD_ROWS`), the filter typed shown in the field, the tree on the left
+(sessions, windows and panes as `list-sessions`/`list-windows -a`/`list-panes
+-a` give them, each line in tmux's choose-tree format, `-f` applied by tmux
+to the panes, `-s`/`-w` collapsing as tmux does, the client's own session
+and window open), and on the right the chosen item's pane, read with
+`capture-pane -e` into an engine of its own every 500 ms while it is chosen
+and drawn by the painter (grid 0). What is typed filters it at once
+(`find-window`'s match is where the filter starts): a letter cannot be both
+a filter character and a command, so tmux's choose-mode letters move to
+their named or Ctrl keys — Up/Down and `C-p`/`C-n`, Left/Right to close and
+open (Left on a closed item goes to its parent, as tmux), PPage/NPage,
+Home/End, Enter, Escape/`C-c`/`C-g`, `C-x` for `x` (kill, asked first on the
+prompt line with tmux's wording), Backspace and `C-u` for the filter.
+Enter runs the binding's template (`switch-client -Zt '%%'` by default) with
+`%%` filled by a port of tmux's `cmd_template_replace` and the target named
+as `window_tree_get_target` names it. Tags, sort orders and `-F`/`-K`
+formats are not drawn. `display-panes` draws each shown pane's index large
+in its middle for `-d` or `display-panes-time`; a digit runs its template
+(`select-pane -t '%%'`), any other key closes it.
+
+**Copy mode is tmux's, drawn by DevHub in place on the pane**
+(`main/ptyHost/control/copyMode.ts`, `copyMode.css`). A pane in copy mode or
+view mode is no longer taken out of it: while the active pane is in one, a
+key is looked up in the mode's table (`copy-mode-vi` with `mode-keys vi`) as
+tmux does, so the person's table is what runs — `v`, `y`'s `copy-pipe`,
+`g g` through `copy-mode-vi-g`, the search prompts (`/`, `?`: a `-T search`
+prompt, asked at the foot of its pane and as wide), prefix+y / Y's
+`previous-prompt -o` on tmux's own OSC 133 marks. After every key or
+command, DevHub reads the mode's state from tmux's formats (`scroll_position`,
+`copy_position`, `copy_cursor_*`, `selection_*`, `rectangle_toggle`,
+`selection_mode`, `pane_search_string`, and `copy-mode-position-format`
+expanded by tmux for the badge) and the rows it shows with `capture-pane -M`
+(the mode's own frozen copy) from `-scroll_position`; they go into an engine
+of the pane's size drawn in place of the pane's, with the copy cursor as a
+block. Why tmux's lines and not the engine's scrollback: the engine keeps
+2000 lines and tmux `history-limit` (100 000 in the person's tmux.conf), and
+copy mode's view is tmux's (its frozen copy, its line under the cursor), so
+reading the shown rows from tmux is exact at any depth for one capture per
+move. The selection is drawn as `screen_check_selection` takes it
+(inclusive, whole rows between, a rectangle, whole lines) in the theme's
+selection colour, Neovim's Visual; a search's matches in half of it; tmux's
+`[n/m]` is a small badge at the pane's top right and a thin bar shows where
+the view is in the history. A copy reaches the system clipboard as tmux's
+`set-clipboard` would send it to a terminal: on `%paste-buffer-changed`, with
+`set-clipboard` not `off`, the buffer is written through main
+(`writeClipboard`) — so does a script's `set-buffer`, which tmux itself would
+not send. The wheel over a pane whose program does not take it runs tmux's
+`WheelUpPane`/`WheelDownPane` (into copy mode, then the mode table's
+`scroll-up`), aimed at that pane. Not drawn: a drag or double-click
+selection (tmux reads the mouse's position from the mouse event, which a
+command from a control client has not got), line numbers
+(`copy-mode-line-numbers`), the 0.4 s flash the mock shows on a prompt-mark
+copy.
+
+**Over a Neovim.** A Neovim drawn over a pane (`docs/neovim-editor.md`,
+"Neovim in a terminal") is a view of its own above the terminal's page, so
+whatever the page draws over the panes would be under it. While a popup, a
+prompt (`:`, `,`, a `confirm-before`), a menu, the picker or `display-panes`
+is open, the page says so (`covered` in its panes' report) and main puts the
+page above that terminal's Neovims (`ShellWindow.placeOverlays`), which stay
+shown and live under it: the page leaves their panes clear — no canvas, and
+its ground (`.control-backdrop`) with a hole there — so each Neovim shows
+through, under the prompt line, a menu, the popup's scrim. Main tells the
+page which panes have a Neovim shown and whether it is above them
+(`PaneBridge.onTerminalOverlaid`); the page says it is covered only once the
+frame with the holes is drawn, and keeps them after it closes until main
+has put it back under, so neither way is there a frame of the bare pane.
+While covered the keys are the page's (tmux's prompt, menu, popup), not the
+Neovim's; when it closes they go back to the Neovim if its pane is the
+active one. Copy mode is not a cover: a pane in copy mode shows tmux's
+copy-mode view of that pane and its Neovim is hidden (only that pane; one in
+copy mode beside it changes nothing), since what copy mode copies is tmux's
+— the pane's history, the shell's output before `nvim` — and the Neovim's
+text is copied in Neovim. Checked in the app with the person's tmux.conf and
+Neovim config: `C-q :`, `C-q ,`, `C-q W`, `C-q <`, `C-q w`, `bind m`, copy
+mode in the Neovim's pane and beside it; recorded at 60 fps while each opened
+and closed, no frame without the Neovim.
+
+What DevHub does not draw yet is not let do that
+(`main/ptyHost/control/keyGuard.ts`):
+
+- DevHub keeps its own copy of where tmux is in its key tables, from the
+  bindings `list-keys` gives (read at attach, and again while a prefix waits
+  if they are more than 5 s old), the prefix and `prefix2`, `repeat-time`,
+  repeats and `switch-client -T`. The prefix is held until the key after it
+  says which binding it is; a binding whose command waits on the client
+  (the commands above, their aliases, inside an `if-shell` too) is not sent,
+  and the page says so quietly ("C-q m: display-popup is not available in
+  control mode yet"). A table tmux was already in is reset. Keys typed
+  before the bindings were first read wait for them.
+- A key bound to nothing in the root table is the pane's, and goes to it
+  as itself (`send-keys` without `-K`, `KeyRoute.pane`): tmux would only
+  hand it on, and through `-K` it is lost when the pane asked for
+  modifyOtherKeys mode 2 (`CSI > 4 ; 2 m`, Neovim's TUI) and `extended-keys`
+  is on — the key keeps tmux's `KEYC_SENT` flag, misses the plain-byte path
+  and the extended form has no modifier to write (3.4 and 3.7c alike). Only
+  modified keys (`C-c`) reached a Neovim TUI in such a pane before.
+- A pane left in a mode other than copy or view mode (a buffer or client
+  chooser, customize mode) once the binding that entered
+  it has finished — 250 ms after its last mode change, since tmux says so
+  while the binding still runs — is taken out of it (`copy-mode -q`), and
+  that is said. prefix+y / Y, which enter copy mode, select by the prompt
+  marks and `copy-pipe-and-cancel` in one binding, are done by then and are
+  untouched.
+
+A popup's command run in a temporary split or window would run as that
+pane's, not the opener's (see the handoff above): it is to run in a pty of
+DevHub's own.
+
+### Phases
+
+1. **Engine** — done (above).
+2. **Control-mode core** behind the setting: one control client per
+   session in a utility process, the panes' layout, an engine per pane fed
+   by `%output`, flow control (`pause-after`, resync by `capture-pane`), the
+   painter drawing each pane with native borders, keys through `send-keys`
+   (prefix, the IME, the mouse), hidden panes not drawn, the Neovim overlay
+   on exact pane rectangles, SSH hosts.
+3. **What tmux does not draw for control clients**: popups (the command in
+   a pane DevHub shows as a float), menus, prompts, choose-tree, copy mode
+   with the person's copy-mode-vi bindings and the prompt-mark copy.
+4. **The status line as DevHub's tabs**, then control mode as the only
+   terminal: the xterm.js path and the setting deleted.

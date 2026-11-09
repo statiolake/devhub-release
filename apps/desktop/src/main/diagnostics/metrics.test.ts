@@ -56,10 +56,10 @@ describe("metricsReport", () => {
 		});
 
 		expect(report.processes.map((one) => one.pid)).toEqual([7, 1]);
-		expect(report.processes[0]?.workbench).toEqual(
+		expect(report.processes[0]?.view).toEqual(
 			view(7, 42, "workspace:one", true),
 		);
-		expect(report.processes[1]?.workbench).toBeUndefined();
+		expect(report.processes[1]?.view).toBeUndefined();
 	});
 
 	it("orders processes by CPU so the heaviest is the first line read", () => {
@@ -107,7 +107,7 @@ describe("metricsReport", () => {
 			roundsLastMinute: noRounds,
 			runtimes: [],
 		});
-		expect(report.processes[0]?.workbench?.surfaceKey).toBe("workspace:shown");
+		expect(report.processes[0]?.view?.surfaceKey).toBe("workspace:shown");
 	});
 
 	it("carries the counters and the moment the reading was taken", () => {
@@ -239,7 +239,7 @@ describe("what a round costs on each machine", () => {
 // could not be installed showed in one log line and in the terminal tab of
 // each window that wanted it, which is exactly where nobody was looking when
 // the packaged app opened every window without one.
-describe("whether each machine has a terminal launcher", () => {
+describe("whether each machine has a devhub command", () => {
 	it("says where it is, per machine, installed or not", () => {
 		const report = metricsReport({
 			takenAt: 0,
@@ -259,13 +259,11 @@ describe("whether each machine has a terminal launcher", () => {
 				{
 					machine: "local",
 					installed: true,
-					path: "/data/devhub/devhub/devhub-terminal",
 					reason: undefined,
 				},
 				{
 					machine: "ssh:build-box.example.com",
 					installed: false,
-					path: undefined,
 					reason: "the bundle is not there",
 				},
 			],
@@ -275,13 +273,11 @@ describe("whether each machine has a terminal launcher", () => {
 			{
 				machine: "local",
 				installed: true,
-				path: "/data/devhub/devhub/devhub-terminal",
 				reason: undefined,
 			},
 			{
 				machine: "ssh:build-box.example.com",
 				installed: false,
-				path: undefined,
 				reason: "the bundle is not there",
 			},
 		]);

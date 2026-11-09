@@ -16,6 +16,8 @@
  */
 
 import { MsgpackExt, decode } from "./msgpack.js";
+import { DECOR_LUA } from "./neovimDecor.js";
+import { MESSAGES_LUA } from "./neovimMessages.js";
 import { LAYERS_LUA } from "./neovimGuiLayers.js";
 import { RESTART_STATE_LUA } from "./neovimRestart.js";
 import type { NeovimRpc } from "./neovimRpc.js";
@@ -23,7 +25,7 @@ import type { NeovimRpc } from "./neovimRpc.js";
 /** What the GUI hears from its Neovim (`neovimUiSessions.ts` sends it on). */
 export interface NeovimUiSink {
 	redraw(batches: readonly unknown[]): void;
-	/** `require('devhub_gui').open{…}`, a window change, or a close. */
+	/** `require('devhub_gui').webview{…}`, a window change, or a close. */
 	guiWindows(
 		windows: readonly GuiWindowReport[],
 		current: number,
@@ -37,7 +39,7 @@ export interface NeovimUiSink {
 	/**
 	 * A one-way GUI event from `devhub_gui`: a toast (`notify`), an image and
 	 * where it is (`image`, `place`, `image_clear`), the GUI layers' events
-	 * (views, cards, decorations, popups).
+	 * (views, cards, popups).
 	 */
 	guiEvent?(kind: string, payload: unknown): void;
 }
@@ -72,13 +74,22 @@ export interface GuiOpenReport {
 	readonly title: string;
 	readonly html?: string;
 	readonly url?: string;
+	/** Whose the keys are while it is current (`gui.webview`'s `keyboard`). */
+	readonly keyboard: GuiKeyboard;
 }
 
 /**
- * What the attach asks for. `ext_messages` stays off: in 0.9 it is
- * experimental and takes the grid's own message area away, so Neovim keeps
- * drawing messages in the grid (its message grid, `msg_set_pos`).
- * `ext_hlstate` names the groups each highlight is made of, so the page
+ * `"neovim"`: Neovim's, as in normal mode, a field taking them in insert
+ * mode. `"content"`: the page's, `<C-w>` giving them back.
+ */
+export type GuiKeyboard = "neovim" | "content";
+
+/**
+ * What the attach asks for. `ext_messages`: Neovim's messages, prompts and
+ * mode come as events and DevHub draws them (`shell/neovim/messages.ts`):
+ * ordinary messages in the notifications' corner, long output in the pager,
+ * prompts in the command line's box; `MESSAGES_LUA` keeps the person's
+ * `cmdheight`, which the attach would set to 0. `ext_hlstate` names the groups each highlight is made of, so the page
  * knows a selection, a pill or a diff's filler by name, not by colour.
  */
 export function uiAttachOptions(): Record<string, boolean> {
@@ -90,7 +101,7 @@ export function uiAttachOptions(): Record<string, boolean> {
 		ext_popupmenu: true,
 		ext_cmdline: true,
 		ext_tabline: true,
-		ext_messages: false,
+		ext_messages: true,
 	};
 }
 
@@ -109,7 +120,9 @@ export function uiAttachOptions(): Record<string, boolean> {
  *   ordinary window or float; DevHub paints its web content over that
  *   window's grid, so `:vsplit`, `<C-w>` moves, `:close`, `:only` and tab
  *   pages are Neovim's own. Which windows show one, and which window is
- *   current, is reported on every window event.
+ *   current, is reported on every window event. Its keys are Neovim's (its
+ *   lines are the page's focusable elements, the cursor line the focused
+ *   one, a field insert mode) unless it asks for `keyboard = "content"`.
  */
 export const SETUP_LUA = String.raw`
 local chan = ...
@@ -170,11 +183,15 @@ M._next = M._next or 0
 
 --- Every GUI window still open, told again (a new DevHub, a reloaded page).
 function M._replay()
+  -- The field that had the keys went with the old page.
+  if M._editing then vim.cmd("stopinsert") end
   for _, open in pairs(M._open) do vim.rpcnotify(M._chan, "devhub_gui_open", open) end
   M._report()
   vim.rpcnotify(M._chan, "devhub_buffer", vim.api.nvim_buf_get_name(0), vim.bo.buftype)
   for id, image in pairs(M._images or {}) do M._event("image", { id = id, src = image.src }) end
   if M._place then vim.schedule(M._place) end
+  -- In the command-line window (q:): the new page frames it too.
+  if M._cmdwin_report then M._cmdwin_report() end
   -- Attached: what the config asked for before (devhub.nvim's gui queue).
   vim.api.nvim_exec_autocmds("User", { pattern = "DevhubGui", modeline = false })
 end
@@ -220,11 +237,24 @@ vim.api.nvim_create_autocmd({ "WinEnter", "WinNew", "WinClosed", "BufWinEnter", 
   callback = function() vim.schedule(report) end,
 })
 
---- Open a GUI window: { html = "...", url = "...", title = "...",
---- win = "vsplit" | "split" | "float" | "tab" | "current" }.
---- Answers its handle, for send() and on_message().
-function M.open(opts)
+--- A webview: web content in a Neovim window, { html = "...", url = "...",
+--- title = "...", win = "vsplit" | "split" | "float" | "tab" | "current",
+--- keyboard = "neovim" | "content" }.
+--- keyboard: whose the keys are while the window is current. "neovim" (an
+--- html page's default): Neovim's, as in normal mode, the buffer's lines
+--- being the page's focusable elements and a field taking them in insert
+--- mode. "content" (a url page's, which has no bridge to Neovim): the page's,
+--- <C-w> giving them back. Answers its handle: :send(message),
+--- :on_message(fn) (the page's devhub.send), :close().
+function M.webview(opts)
   opts = opts or {}
+  local keyboard = opts.keyboard or (opts.url and "content" or "neovim")
+  if keyboard ~= "neovim" and keyboard ~= "content" then
+    error("devhub gui.webview: keyboard is 'neovim' or 'content'")
+  end
+  if keyboard == "neovim" and opts.url then
+    error("devhub gui.webview: a url page cannot tell Neovim what it holds; it takes keyboard = 'content'")
+  end
   M._next = M._next + 1
   local id = M._next
   local buf = vim.api.nvim_create_buf(false, true)
@@ -254,35 +284,34 @@ function M.open(opts)
                                foldcolumn = "0", list = false, cursorline = false, spell = false }) do
     pcall(function() vim.wo[win][option] = value end)
   end
-  local handle = { id = id, buf = buf }
-  M._open[id] = { id = id, title = opts.title or "", html = opts.html, url = opts.url }
+  local handle = { id = id, buf = buf, win = win }
+  --- Send the page a message (any value msgpack can carry).
+  function handle.send(_, message)
+    vim.rpcnotify(M._chan, "devhub_gui_send", id, message)
+  end
+  --- fn(message) for every message the page posts with devhub.send().
+  function handle.on_message(_, fn)
+    M._handlers[id] = fn
+  end
+  function handle.close()
+    if vim.api.nvim_buf_is_valid(buf) then vim.api.nvim_buf_delete(buf, { force = true }) end
+  end
+  M._open[id] = { id = id, title = opts.title or "", html = opts.html, url = opts.url, keyboard = keyboard }
+  if keyboard == "neovim" then M._keyboard(id, buf) end
   vim.rpcnotify(M._chan, "devhub_gui_open", M._open[id])
   vim.api.nvim_create_autocmd("BufWipeout", {
     group = group, buffer = buf, once = true,
     callback = function()
       M._handlers[id] = nil
       M._open[id] = nil
+      M._pages[id] = nil
+      if M._editing == id then M._editing = nil end
       vim.rpcnotify(M._chan, "devhub_gui_close", id)
       vim.schedule(report)
     end,
   })
   vim.schedule(report)
   return handle
-end
-
---- Send a GUI window's page a message (any value msgpack can carry).
-function M.send(handle, message)
-  vim.rpcnotify(M._chan, "devhub_gui_send", handle.id or handle, message)
-end
-
---- Call fn(message) for every message the page posts with devhub.send().
-function M.on_message(handle, fn)
-  M._handlers[handle.id or handle] = fn
-end
-
-function M.close(handle)
-  local buf = handle.buf
-  if buf and vim.api.nvim_buf_is_valid(buf) then vim.api.nvim_buf_delete(buf, { force = true }) end
 end
 
 function M._receive(id, message)
@@ -296,6 +325,239 @@ local function gui_event(kind, payload)
 end
 M._event = gui_event
 
+-- vim.ui.select and vim.ui.input in DevHub's quick pick (docs/native-picker.md):
+-- the question goes to the page, the person answers in DevHub's own picker
+-- (its keys: typing filters, arrows, Return, Escape), and the callback runs
+-- with the answer. Neovim does not wait on it (no rpcrequest): the editor
+-- stays live behind the sheet and the caller goes on from its callback.
+-- devhub.nvim's setup{ quick_pick = true } makes vim.ui.select/input these.
+M._quick = M._quick or {}
+M._quick_seq = M._quick_seq or 0
+local function quick_ask(payload, done)
+  M._quick_seq = M._quick_seq + 1
+  local id = M._quick_seq
+  M._quick[id] = done
+  payload.id = id
+  gui_event("quick_pick", payload)
+end
+
+function M._quick_pick_done(id, answer)
+  local done = M._quick[id]
+  M._quick[id] = nil
+  if done then vim.schedule(function() done(answer) end) end
+end
+
+local function question(prompt, fallback)
+  local text = type(prompt) == "string" and vim.trim(prompt) or ""
+  text = text:gsub("[:%s]+$", "")
+  return text ~= "" and text or fallback
+end
+
+--- vim.ui.select's contract: on_choice(item, idx), or (nil, nil) when cancelled.
+function M.select(items, opts, on_choice)
+  opts = opts or {}
+  local format = opts.format_item or tostring
+  local rows = {}
+  for i, item in ipairs(items or {}) do
+    local ok, label = pcall(format, item)
+    rows[i] = { label = (tostring(ok and label or item):gsub("\n", " ")) }
+  end
+  if #rows == 0 then
+    vim.schedule(function() on_choice(nil, nil) end)
+    return
+  end
+  quick_ask({ title = "Neovim", question = question(opts.prompt, "Select one"), rows = rows },
+    function(answer)
+      local i = type(answer) == "number" and answer >= 0 and answer + 1 or nil
+      if i and items[i] ~= nil then on_choice(items[i], i) else on_choice(nil, nil) end
+    end)
+end
+
+--- vim.ui.input's contract: on_confirm(text), or nil when cancelled.
+function M.input(opts, on_confirm)
+  opts = opts or {}
+  quick_ask({ title = "Neovim", question = question(opts.prompt, "Type a line"),
+    input = { default = opts.default or "" } },
+    function(answer)
+      if type(answer) == "string" then on_confirm(answer) else on_confirm(nil) end
+    end)
+end
+
+-- A GUI window's keyboard (keyboard = "neovim"). Neovim is the modal engine:
+-- while the window is current and no field in it has the keys, they are
+-- Neovim's, as in normal mode. The buffer's lines are the page's focusable
+-- elements, one per line in document order (the page tells them,
+-- _gui_items), and the cursor line is the focused one — gui.view's model —
+-- so j/k, counts, /, gg/G, marks, :, <C-w> and the person's maps are
+-- Neovim's own and the page only rings the element. <CR> activates it (a
+-- click) or enters it if it is a field; i/a (the caret where it was), I
+-- (start), A (end) enter a field: Neovim goes to insert mode and the keys go
+-- to the field; <Esc> there is Neovim's <Esc>, and leaving insert mode, by
+-- whatever means, gives the keys back.
+M._pages = M._pages or {}
+
+--- The window that shows a GUI buffer: the current one, else the first.
+local function gui_win(buf)
+  local current = vim.api.nvim_get_current_win()
+  if vim.api.nvim_win_get_buf(current) == buf then return current end
+  return vim.fn.win_findbuf(buf)[1]
+end
+
+--- The focused element's index (0-based), -1 for none.
+local function focus_index(page)
+  local win = gui_win(page.buf)
+  if not win then return -1 end
+  local lnum = vim.api.nvim_win_get_cursor(win)[1]
+  return lnum <= #page.items and lnum - 1 or -1
+end
+
+--- What the page is told: { id, action = "focus" | "activate" | "edit" |
+--- "leave" | "key", index, ring = the cursor's colour, caret, lhs }.
+local function control(id, action, extra)
+  local page = M._pages[id]
+  if not page then return end
+  local ok, hl = pcall(vim.api.nvim_get_hl, 0, { name = "Cursor", link = false })
+  local rgb = ok and type(hl) == "table" and (hl.bg or hl.fg) or nil
+  local payload = { id = id, action = action, index = focus_index(page),
+    ring = rgb and string.format("#%06x", rgb) or nil }
+  for key, value in pairs(extra or {}) do payload[key] = value end
+  gui_event("gui_keys", payload)
+end
+
+--- Into the focused field: insert mode, the keys the field's. The buffer is
+--- modifiable only meanwhile (Neovim enters no insert mode in one that is
+--- not), with no undo, and a key that still reaches Neovim is undone.
+local function edit(id, caret)
+  local page = M._pages[id]
+  if not page then return end
+  local item = page.items[focus_index(page) + 1]
+  if not item or not item.editable then return end
+  M._editing = id
+  vim.bo[page.buf].modifiable = true
+  vim.cmd("startinsert")
+  control(id, "edit", { caret = caret })
+end
+
+local function render(page)
+  local lines = {}
+  for _, item in ipairs(page.items) do table.insert(lines, item.label) end
+  if #lines == 0 then lines = { "" } end
+  local modifiable = vim.bo[page.buf].modifiable
+  vim.bo[page.buf].modifiable = true
+  vim.api.nvim_buf_set_lines(page.buf, 0, -1, false, lines)
+  vim.bo[page.buf].modifiable = modifiable
+  vim.bo[page.buf].modified = false
+end
+
+--- The maps the window always has, then the page's own (devhub.keys).
+local function keymaps(id, page)
+  local function map(lhs, fn, desc)
+    vim.keymap.set("n", lhs, fn, { buffer = page.buf, desc = "DevHub GUI: " .. desc })
+  end
+  map("<CR>", function()
+    local item = page.items[focus_index(page) + 1]
+    if item and item.editable then edit(id, "keep") elseif item then control(id, "activate") end
+  end, "activate the focused element")
+  map("i", function() edit(id, "keep") end, "type into the focused field")
+  map("a", function() edit(id, "keep") end, "type into the focused field")
+  map("I", function() edit(id, "start") end, "type at the focused field's start")
+  map("A", function() edit(id, "end") end, "type at the focused field's end")
+  for _, lhs in ipairs(page.declared) do
+    map(lhs, function() control(id, "key", { lhs = lhs }) end, "the page's " .. lhs)
+  end
+end
+
+--- The window's maps and autocmds; again at every attach, since the
+--- autocmds' group starts empty then.
+local function watch(id, page)
+  local buf = page.buf
+  keymaps(id, page)
+  vim.api.nvim_create_autocmd("CursorMoved", {
+    group = group, buffer = buf, callback = function() control(id, "focus") end,
+  })
+  -- A click in another window while in the field: that window gets the
+  -- cursor in normal mode, as leaving a field leaves its typing.
+  vim.api.nvim_create_autocmd("WinLeave", {
+    group = group, buffer = buf,
+    callback = function() if M._editing == id then vim.cmd("stopinsert") end end,
+  })
+  vim.api.nvim_create_autocmd("TextChangedI", {
+    group = group, buffer = buf, callback = function() render(page) end,
+  })
+end
+
+function M._keyboard(id, buf)
+  local page = { buf = buf, items = {}, declared = {} }
+  M._pages[id] = page
+  vim.bo[buf].modifiable = false
+  vim.bo[buf].undolevels = -1
+  watch(id, page)
+end
+
+for id, page in pairs(M._pages) do
+  if vim.api.nvim_buf_is_valid(page.buf) then watch(id, page) else M._pages[id] = nil end
+end
+
+-- Leaving insert mode while in a field — <Esc> in it, <C-c>, a stopinsert —
+-- gives the keyboard back. ModeChanged, since <C-c> runs no InsertLeave.
+vim.api.nvim_create_autocmd("ModeChanged", {
+  group = group,
+  callback = function()
+    local id = M._editing
+    if not id or vim.v.event.new_mode:sub(1, 1) == "i" then return end
+    M._editing = nil
+    local page = M._pages[id]
+    if page and vim.api.nvim_buf_is_valid(page.buf) then vim.bo[page.buf].modifiable = false end
+    control(id, "leave")
+  end,
+})
+
+--- The page's focusable elements: { { label, editable }, … }.
+function M._gui_items(id, items)
+  local page = M._pages[id]
+  if not page or not vim.api.nvim_buf_is_valid(page.buf) then return end
+  page.items = {}
+  for _, item in ipairs(type(items) == "table" and items or {}) do
+    local label = type(item) == "table" and type(item.label) == "string" and item.label or ""
+    table.insert(page.items, { label = (label:gsub("%c", " ")), editable = item.editable == true })
+  end
+  render(page)
+  control(id, "focus")
+end
+
+--- The page moved its focus (a click, <Tab> in a field): the cursor follows,
+--- and the mode with it — insert in a field, normal elsewhere.
+function M._gui_focused(id, index)
+  local page = M._pages[id]
+  if not page or type(index) ~= "number" then return end
+  local item = page.items[index + 1]
+  local win = gui_win(page.buf)
+  if item and win then vim.api.nvim_win_set_cursor(win, { index + 1, 0 }) end
+  if item and item.editable then
+    if M._editing ~= id and win == vim.api.nvim_get_current_win() then
+      M._editing = id
+      vim.bo[page.buf].modifiable = true
+      vim.cmd("startinsert")
+      control(id, "edit", { caret = "keep" })
+    end
+  elseif M._editing == id then
+    vim.cmd("stopinsert")
+  end
+end
+
+--- The page's own keys (devhub.keys{ lhs = fn }): buffer-local maps that
+--- tell it which was pressed.
+function M._gui_declare(id, list)
+  local page = M._pages[id]
+  if not page or not vim.api.nvim_buf_is_valid(page.buf) then return end
+  for _, lhs in ipairs(page.declared) do pcall(vim.keymap.del, "n", lhs, { buffer = page.buf }) end
+  page.declared = {}
+  for _, lhs in ipairs(type(list) == "table" and list or {}) do
+    if type(lhs) == "string" and lhs ~= "" then table.insert(page.declared, lhs) end
+  end
+  keymaps(id, page)
+end
+
 local LEVELS = { [0] = "debug", [1] = "debug", [2] = "info", [3] = "warn", [4] = "error" }
 
 --- A notification, fidget-like (bottom right, grouped by source, fading):
@@ -308,7 +570,7 @@ function M.notify(opts)
   local level = opts.level
   if type(level) == "number" then level = LEVELS[level] or "info" end
   if level ~= "debug" and level ~= "warn" and level ~= "error" then level = "info" end
-  gui_event("notify", {
+  local payload = {
     title = opts.title and tostring(opts.title) or "",
     msg = tostring(opts.msg or opts.body or ""),
     level = level,
@@ -318,7 +580,46 @@ function M.notify(opts)
     progress = (opts.progress == true or opts.percent ~= nil) or nil,
     percent = type(opts.percent) == "number" and opts.percent or nil,
     done = opts.done == true or nil,
+  }
+  M._remember(payload)
+  gui_event("notify", payload)
+end
+
+-- The notifications shown, oldest first, at most HISTORY_MAX: the toasts
+-- fade, this is where they can be read again. Work in progress is kept
+-- only once it is done (its ticks are not news); a key shown again
+-- replaces its entry and moves it to the end. Kept across attaches.
+local HISTORY_MAX = 200
+M._history = M._history or {}
+
+function M._remember(n)
+  if n.progress and not n.done then return end
+  if n.msg == "" and n.title == "" then return end
+  local list = M._history
+  if n.key then
+    for i = #list, 1, -1 do
+      if list[i].key == n.key then table.remove(list, i) break end
+    end
+  end
+  table.insert(list, {
+    time = os.time(),
+    group = n.group or (n.title ~= "" and n.title or nil),
+    title = n.title,
+    msg = n.msg,
+    level = n.level,
+    key = n.key,
   })
+  while #list > HISTORY_MAX do table.remove(list, 1) end
+end
+
+--- The notifications shown so far, oldest first: { time = os.time(), group,
+--- title, msg, level = "debug" | "info" | "warn" | "error", key }, copies.
+function M.history()
+  return vim.deepcopy(M._history)
+end
+
+function M.clear_history()
+  M._history = {}
 end
 
 -- Decorations DevHub paints over a window's text area, anchored to Neovim
@@ -347,7 +648,6 @@ function M.image(buf, line, src, opts)
     if not file then error("devhub gui.image: cannot read " .. path) end
     local bytes = file:read("*a")
     file:close()
-    if not vim.base64 then error("devhub gui.image: needs Neovim 0.10 or later") end
     local mime = MIME[(path:match("%.(%w+)$") or ""):lower()] or "image/png"
     data = "data:" .. mime .. ";base64," .. vim.base64.encode(bytes)
   end
@@ -377,7 +677,7 @@ end
 --- window's height from the window. Beyond the window too: the page shows
 --- up to a window above or below Neovim's view while it scrolls in pixels
 --- (Neovim a line or more ahead), and what is there must be placed. Off
---- the window the rows are counted with nvim_win_text_height (0.10+) from
+--- the window the rows are counted with nvim_win_text_height from
 --- topline's first row; a line's fill (diff filler, virt_lines above it
 --- and below the line before) is above it, as Neovim counts it.
 function M._line_rows(win, info, lnum)
@@ -562,7 +862,9 @@ function M._demo_image()
   return path
 end
 
---- :DevhubGuiDemo: a GUI window whose buttons drive the window beside it.
+--- :DevhubGuiDemo: a GUI window whose buttons drive the window beside it,
+--- and a field that filters them: its keys are Neovim's (j/k, <CR>, :,
+--- <C-w>), i types into the field and <Esc> leaves it.
 vim.api.nvim_create_user_command("DevhubGuiDemo", function()
   local source = vim.api.nvim_get_current_win()
   local buf = vim.api.nvim_win_get_buf(source)
@@ -575,9 +877,9 @@ vim.api.nvim_create_user_command("DevhubGuiDemo", function()
       or line:match("^%s*fn%s+([%w_]+)") or line:match("^#+%s+(.+)")
     if fn and #outline < 200 then table.insert(outline, { line = i, name = fn }) end
   end
-  local handle = M.open({ title = "Outline", win = "vsplit", html = M.demo_html })
+  local handle = M.webview({ title = "Outline", win = "vsplit", html = M.demo_html })
   vim.cmd("vertical resize 40")
-  M.on_message(handle, function(msg)
+  handle:on_message(function(msg)
     if type(msg) ~= "table" then return end
     if msg.kind == "jump" and vim.api.nvim_win_is_valid(source) then
       vim.api.nvim_win_set_cursor(source, { msg.line, 0 })
@@ -585,7 +887,7 @@ vim.api.nvim_create_user_command("DevhubGuiDemo", function()
     elseif msg.kind == "command" then
       vim.cmd(msg.command)
     elseif msg.kind == "ready" then
-      M.send(handle, { kind = "outline", file = vim.fn.fnamemodify(name, ":t"), lines = lines, items = outline })
+      handle:send({ kind = "outline", file = vim.fn.fnamemodify(name, ":t"), lines = lines, items = outline })
     end
   end)
 end, { desc = "Open DevHub's GUI-window demo beside the current window" })
@@ -596,27 +898,43 @@ body{font:13px -apple-system,system-ui,sans-serif;margin:0;padding:12px;color:va
 h1{font-size:13px;margin:0 0 8px;opacity:.7;font-weight:600;letter-spacing:.04em;text-transform:uppercase}
 button{display:block;width:100%;text-align:left;border:0;border-radius:6px;padding:5px 8px;margin:1px 0;
   background:transparent;color:inherit;font:inherit;cursor:pointer}
-button:hover,button:focus{background:rgba(127,127,127,.18);outline:none}
+button:hover,[data-devhub-focus]{background:rgba(127,127,127,.18)}
+input{box-sizing:border-box;width:100%;margin:0 0 8px;padding:5px 8px;border-radius:6px;font:inherit;color:inherit;
+  border:1px solid rgba(127,127,127,.35);background:transparent}
+input:focus{outline:none;border-color:var(--devhub-ring,currentColor)}
 .ln{opacity:.5;float:right;font-variant-numeric:tabular-nums}
 .bar{display:flex;gap:6px;margin:0 0 10px}.bar button{background:rgba(127,127,127,.16);text-align:center}
+.hint{opacity:.5;font-size:11px;margin:10px 0 0}
 </style><h1 id="title">Outline</h1>
 <div class="bar"><button id="top">gg</button><button id="bottom">G</button><button id="write">:write</button></div>
-<div id="items"></div><script>
+<input id="filter" placeholder="Filter" aria-label="Filter">
+<div id="items"></div>
+<p class="hint">j/k move · &lt;CR&gt; runs · i types in Filter, &lt;Esc&gt; leaves · X clears it</p><script>
 const $ = (id) => document.getElementById(id);
 $("top").onclick = () => devhub.send({kind:"command", command:"wincmd p | normal! gg"});
 $("bottom").onclick = () => devhub.send({kind:"command", command:"wincmd p | normal! G"});
 $("write").onclick = () => devhub.send({kind:"command", command:"wincmd p | write"});
-devhub.onMessage((msg) => {
-  if (msg.kind !== "outline") return;
-  $("title").textContent = msg.file + " — " + msg.lines + " lines";
+let outline = [];
+const draw = () => {
+  const words = $("filter").value.toLowerCase();
   const box = $("items"); box.textContent = "";
-  for (const item of msg.items) {
+  for (const item of outline) {
+    if (words && !item.name.toLowerCase().includes(words)) continue;
     const b = document.createElement("button");
     b.innerHTML = "<span class=ln></span>"; b.firstChild.textContent = item.line;
     b.append(item.name);
     b.onclick = () => devhub.send({kind:"jump", line:item.line});
     box.append(b);
   }
+};
+$("filter").oninput = draw;
+// A key of the page's own: Neovim maps it on this window's buffer.
+devhub.keys({ X: () => { $("filter").value = ""; draw(); } });
+devhub.onMessage((msg) => {
+  if (msg.kind !== "outline") return;
+  $("title").textContent = msg.file + " — " + msg.lines + " lines";
+  outline = msg.items;
+  draw();
 });
 devhub.send({kind:"ready"});
 </script>
@@ -663,7 +981,6 @@ const HANDLE_EVENTS = new Set([
 	"win_viewport",
 	"win_extmark",
 	"tabline_update",
-	"msg_set_pos",
 ]);
 
 function withPlainHandles(batches: readonly unknown[]): unknown[] {
@@ -712,6 +1029,41 @@ export function clipboardPaste(text: string): [string[], string] {
 	if (normal.endsWith("\n")) return [normal.slice(0, -1).split("\n"), "V"];
 	return [normal.split("\n"), "v"];
 }
+
+/**
+ * Each tab's window sizes, as `winrestcmd()` gives them in that tab: a
+ * list of `{ window, command }`, the window one of the tab's own (not a
+ * float), for `LAYOUT_RESTORE_LUA`.
+ */
+const LAYOUT_SAVE_LUA = `
+local saved = {}
+for _, tab in ipairs(vim.api.nvim_list_tabpages()) do
+  for _, win in ipairs(vim.api.nvim_tabpage_list_wins(tab)) do
+    if vim.api.nvim_win_get_config(win).relative == "" then
+      local cmd = vim.api.nvim_win_call(win, vim.fn.winrestcmd)
+      table.insert(saved, { win, cmd })
+      break
+    end
+  end
+end
+return saved
+`;
+
+/**
+ * `LAYOUT_SAVE_LUA`'s sizes put back, each tab's in that tab. Twice, as
+ * `:help winrestcmd()` asks: a window grown first can hold back the next.
+ */
+const LAYOUT_RESTORE_LUA = `
+for _, entry in ipairs(...) do
+  local win, cmd = entry[1], entry[2]
+  if vim.api.nvim_win_is_valid(win) then
+    pcall(vim.api.nvim_win_call, win, function()
+      vim.cmd(cmd)
+      vim.cmd(cmd)
+    end)
+  end
+end
+`;
 
 /** `g:clipboard`'s copy, as the text this Mac's clipboard gets. */
 export function clipboardCopy(
@@ -776,15 +1128,26 @@ export class NeovimUi {
 			this.attached = false;
 		}
 		await this.client.request("nvim_exec_lua", [SETUP_LUA, [channel]]);
-		// What a pane's program needs to follow a `:restart` (0.12).
+		// What a pane's program needs to follow a `:restart`.
 		await this.client.request("nvim_exec_lua", [RESTART_STATE_LUA, []]);
-		// Views, inline cards and decorations (`gui.view`, `gui.inline`,
-		// `gui.decorate`): the same module, grown by its own file.
+		// Views (framed or not), inline cards and popups (`gui.view`,
+		// `gui.inline`, `gui.popup`): the same module, grown by its own file.
 		await this.client.request("nvim_exec_lua", [LAYERS_LUA, []]);
+		// Where virtual text and folds' text are, for a proportional face.
+		await this.client.request("nvim_exec_lua", [DECOR_LUA, []]);
+		// Messages: cmdheight held through the attach, the pager, `q:`.
+		await this.client.request("nvim_exec_lua", [MESSAGES_LUA, []]);
 		// A Neovim that had a multigrid UI before (DevHub restarted, the page
 		// reloaded) keeps its window grids and believes the new UI has them
 		// too, so it would send only what changes from here. A moment attached
 		// without multigrid frees them; the real attach then gets every cell.
+		// That moment is at half the size, and Neovim fits every tab's windows
+		// into it: growing back spreads the rows anew (a split's upper window
+		// left one row tall), so each tab's sizes are kept here and put back
+		// once attached (`LAYOUT_SAVE_LUA`).
+		const layout = await this.client
+			.request("nvim_exec_lua", [LAYOUT_SAVE_LUA, []])
+			.catch(() => undefined);
 		this.priming = true;
 		try {
 			// At another size, so every window moves or resizes and is placed
@@ -799,6 +1162,11 @@ export class NeovimUi {
 		} finally {
 			this.priming = false;
 		}
+		// The person's cmdheight, held through the attach that zeroes it.
+		await this.client.request("nvim_exec_lua", [
+			"local M = package.loaded['devhub_gui']; if M and M._before_attach then M._before_attach() end",
+			[],
+		]);
 		await this.client.request("nvim_ui_attach", [
 			Math.max(1, Math.floor(cols)),
 			Math.max(1, Math.floor(rows)),
@@ -809,10 +1177,17 @@ export class NeovimUi {
 		// told again: the page knew none of them.
 		await this.client
 			.request("nvim_exec_lua", [
-				"local M = package.loaded['devhub_gui']; if M and M._replay then M._replay() end",
+				"local M = package.loaded['devhub_gui']; if M and M._keep_cmdheight then M._keep_cmdheight() end; if M and M._replay then M._replay() end",
 				[],
 			])
 			.catch(() => undefined);
+		// The sizes the priming attach spread, put back once the command line
+		// has its height again.
+		if (layout !== undefined) {
+			await this.client
+				.request("nvim_exec_lua", [LAYOUT_RESTORE_LUA, [layout]])
+				.catch(() => undefined);
+		}
 		return { version };
 	}
 
@@ -884,6 +1259,7 @@ export class NeovimUi {
 					title: typeof open["title"] === "string" ? open["title"] : "",
 					...(typeof open["html"] === "string" ? { html: open["html"] } : {}),
 					...(typeof open["url"] === "string" ? { url: open["url"] } : {}),
+					keyboard: open["keyboard"] === "content" ? "content" : "neovim",
 				});
 				return;
 			}

@@ -10,10 +10,7 @@
   display: flex;
   flex-direction: column;
   overflow: hidden;
-  font:
-    13px / 1.45 "DevHub Nerd Symbols",
-    system-ui,
-    sans-serif;
+  font: var(--nvim-ui-size, 12px) / 1.45 var(--nvim-ui-font);
 }
 
 .nvim-view-scroll {
@@ -53,6 +50,12 @@
     0 6px 18px rgb(0 0 0 / 22%);
 }
 
+.nvim-view-heading {
+  margin: 4px 0 2px;
+  white-space: nowrap;
+  overflow: hidden;
+}
+
 .nvim-view-plain {
   display: block;
   font-family: var(--nvim-grid-font);
@@ -69,7 +72,7 @@
   padding: 6px 12px;
   border-top: 1px solid color-mix(in srgb, currentcolor 12%, transparent);
   color: var(--nvim-muted);
-  font-size: 11.5px;
+  font-size: var(--nvim-label-size, 11px);
 }
 
 .nvim-view-key {
@@ -97,10 +100,7 @@
   left: 0;
   right: 14px;
   padding: 4px 0;
-  font:
-    13px / 1.45 "DevHub Nerd Symbols",
-    system-ui,
-    sans-serif;
+  font: var(--nvim-ui-size, 12px) / 1.45 var(--nvim-ui-font);
 }
 
 .nvim-inline-card [data-action] {
@@ -111,29 +111,6 @@
   box-shadow:
     0 0 0 1.5px var(--nvim-ring),
     0 6px 18px rgb(0 0 0 / 25%);
-}
-
-.nvim-deco {
-  position: absolute;
-  pointer-events: none;
-  box-sizing: border-box;
-}
-
-.nvim-deco-highlight {
-  border-left: 2px solid transparent;
-}
-
-.nvim-deco-tag {
-  position: absolute;
-  top: 3px;
-  right: 12px;
-  padding: 0 8px;
-  border-radius: 999px;
-  font:
-    600 11.5px "DevHub Nerd Symbols",
-    system-ui,
-    sans-serif;
-  white-space: nowrap;
 }
 
 /* The components. */
@@ -195,7 +172,7 @@
 .nvc-upper {
   text-transform: uppercase;
   letter-spacing: 0.08em;
-  font-size: 10.5px;
+  font-size: var(--nvim-small-size, 10px);
   font-weight: 600;
 }
 
@@ -223,15 +200,16 @@
   padding-left: 18px;
 }
 
+/* Code at the grid's size, as in the buffer (its face: `--nvim-grid-font`). */
 .nvc-markdown code {
-  font-size: 0.88em;
+  font-size: var(--nvim-font-size, 12px);
   padding: 1px 5px;
   border-radius: 4px;
   background: color-mix(in srgb, currentcolor 11%, transparent);
 }
 
 .nvc-markdown .nvim-rich-code {
-  font-size: 12px;
+  font-size: var(--nvim-font-size, 12px);
   border: 1px solid color-mix(in srgb, currentcolor 10%, transparent);
 }
 
@@ -245,7 +223,7 @@
   display: inline-block;
   padding: 0 7px;
   border-radius: 5px;
-  font-size: 11.5px;
+  font-size: var(--nvim-label-size, 11px);
   font-weight: 600;
   line-height: 18px;
   white-space: nowrap;
@@ -257,7 +235,7 @@
   text-align: center;
   border-radius: 999px;
   padding: 0 6px;
-  font-size: 11px;
+  font-size: var(--nvim-label-size, 11px);
   line-height: 17px;
 }
 
@@ -269,7 +247,7 @@
   border-radius: 4px;
   border: 1px solid color-mix(in srgb, currentcolor 25%, transparent);
   background: color-mix(in srgb, currentcolor 8%, transparent);
-  font-size: 10.5px;
+  font-size: var(--nvim-small-size, 10px);
   line-height: 16px;
   text-align: center;
 }
@@ -283,7 +261,7 @@
   border-radius: 6px;
   border: 1px solid color-mix(in srgb, currentcolor 22%, transparent);
   background: color-mix(in srgb, currentcolor 7%, transparent);
-  font-size: 12.5px;
+  font-size: var(--nvim-ui-size, 12px);
   font-weight: 600;
   line-height: 20px;
   white-space: nowrap;
@@ -397,7 +375,7 @@
 .nvc-chart-legend {
   display: flex;
   gap: 10px;
-  font-size: 11px;
+  font-size: var(--nvim-label-size, 11px);
   color: var(--nvim-muted);
 }
 

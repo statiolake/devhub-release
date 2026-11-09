@@ -232,8 +232,8 @@ export interface AgentTerminalWire {
 	readonly open: boolean;
 }
 /**
- * No colour scheme here: the shell chrome takes its colours from the active
- * VS Code theme, so "light or dark" is already answered by the theme the
+ * No colour scheme here: the shell chrome takes its colours from the colour
+ * theme DevHub wears, so "light or dark" is already answered by the theme the
  * person chose. This carried a `colorScheme` that was the constant `"light"`
  * however the app was actually painted — a field the page could read, believe
  * and be wrong about.
@@ -267,6 +267,12 @@ export interface AppAppearanceWire {
 	 * moments — when a terminal is built, and live whenever settings change.
 	 */
 	readonly terminalMacOptionIsMeta: boolean | "left";
+	/**
+	 * `[terminal] tmux_control_mode`: a terminal surface attaches a tmux
+	 * control client and draws its panes (`docs/terminal-mode.md`). Read when
+	 * a surface attaches; a change applies at its next attach.
+	 */
+	readonly terminalTmuxControlMode: boolean;
 }
 /** `open_microphone_settings` opens System Settings at Privacy & Security → Microphone. */
 export type AppErrorActionWire =
@@ -300,27 +306,17 @@ export type AppErrorCodeWire =
 	 * failure behind the same identity.
 	 */
 	| "file_not_found"
-	| "editor_provider_missing"
-	| "editor_port_unavailable"
 	| "editor_unavailable"
-	/** A workbench died unasked and DevHub is building it again. */
-	| "editor_restarting"
 	/** It kept dying, so DevHub stopped building it again. */
 	| "editor_restart_exhausted"
 	/**
-	 * `Cmd+Q Shift+E` did not stop the Workspace's VS Code: it is starting or
-	 * remote, DevHub needs it, it would lose unsaved editors (hot exit off),
-	 * or its unload was vetoed. The detail says which; it keeps running.
-	 */
-	| "editor_not_stopped"
-	/**
-	 * The colour theme `[appearance] theme_dark` / `theme_light` names could
-	 * not be found among the installed themes, or its file could not be read
-	 * (`main/shell/shellTheme.ts`).
+	 * A theme `[appearance] theme` names is neither built in nor one of the
+	 * file's `[themes.*]` (`main/shell/shellTheme.ts`), or Theme: Preview…
+	 * could not wear the one under its cursor.
 	 *
 	 * Its own code because the consequence is a fallback and not a failed
-	 * action: DevHub and its workbenches wear VS Code's default theme for that
-	 * half instead. Said once per name.
+	 * action: DevHub wears its own theme for that half instead. Said once per
+	 * name.
 	 */
 	| "color_theme_unavailable"
 	/** The Agent Surface has no live channel to its Agent. */
@@ -377,12 +373,6 @@ export type AppErrorCodeWire =
 	| "file_unreadable"
 	/** GitHub did not give DevHub what it asked for (`GitHubUnavailable`). */
 	| "github_unavailable"
-	/**
-	 * A Workspace's dev container could not be used: `devcontainer up` failed
-	 * or answered in a shape DevHub does not read, or two containers carry
-	 * the definition's labels.
-	 */
-	| "dev_container_unusable"
 	/** An agent action's wording is empty, so there is nothing to send. */
 	| "agent_action_empty"
 	/** A request DevHub accepted never reached an answer. */
@@ -396,37 +386,6 @@ export type AppErrorCodeWire =
 	 * something that may be days old is the person's decision, not DevHub's.
 	 */
 	| "git_fetch_failed"
-	/**
-	 * The workbench's own `User/settings.json` could not be parsed, so DevHub
-	 * did not touch it — and the settings it writes there are not in it.
-	 *
-	 * Its own code because it is the one failure whose consequence is a
-	 * *missing* feature rather than a failed action: everything still works
-	 * except the things that settings file was carrying, and the reader needs
-	 * to be told which ones and where to go and fix it.
-	 */
-	| "workbench_settings_unreadable"
-	/**
-	 * A window opened on a machine whose `devhub-terminal` could not be put
-	 * there, so that window has no DevHub terminal.
-	 *
-	 * Its own code because, like the settings file, the consequence is a
-	 * *missing* feature rather than a failed action: the folder is open and
-	 * editable, and the one thing that is not there is the thing nobody would
-	 * think to check until they pressed Ctrl+` and got a bare shell.
-	 */
-	| "terminal_launcher_unavailable"
-	/**
-	 * The `devhub` command inside a dev container (and the control-socket relay
-	 * it talks through) could not be installed, so `devhub` run in there does
-	 * not reach DevHub.
-	 *
-	 * Not `terminal_launcher_unavailable`: an attached window's DevHub terminal
-	 * runs on the Workspace's own machine and does not depend on anything in
-	 * the container, so a failure in there is a fact about the container's
-	 * command, not about the window's terminal.
-	 */
-	| "dev_container_command_unavailable"
 	/**
 	 * A workspace was closed while its machine was unreachable, so the sessions
 	 * on that machine are still running.
@@ -467,12 +426,6 @@ export type AppErrorCodeWire =
 	 */
 	| "state_migrated"
 	/**
-	 * A dev container DevHub started could not be stopped when the editor
-	 * left it, as its definition's `shutdownAction` says it should be. The
-	 * editor moved anyway; the container is still running.
-	 */
-	| "dev_container_not_stopped"
-	/**
 	 * A chord could not put an ASCII-capable input source in place, so with an
 	 * input method on, a chord's second key goes to the input method instead
 	 * (`main/shell/chordInputSource.ts`).
@@ -511,14 +464,7 @@ export type AppErrorCodeWire =
 	 * gone, its session cannot be resumed, its machine did not answer. The
 	 * detail says which and what became of the entry (`model/recentlyClosed.ts`).
 	 */
-	| "closed_not_reopened"
-	/**
-	 * "Send to Agent…" could not put the editor's selection in the Agent
-	 * asked for (`main/shell/sendToAgent.ts`): the editor is no Workspace's,
-	 * there was nothing to send, or the terminal Agent is asking a question
-	 * its keys would answer. The detail says which; nothing was typed.
-	 */
-	| "send_to_agent_refused";
+	| "closed_not_reopened";
 
 /**
  * The sentence each failure is shown as.
@@ -544,15 +490,11 @@ export const APP_ERROR_SUMMARY: Readonly<Record<AppErrorCodeWire, string>> = {
 	native_unavailable: "The native app shell is unavailable.",
 	settings_refused: "DevHub could not use its settings file.",
 	file_not_found: "File not found.",
-	editor_provider_missing: "Visual Studio Code was not found.",
-	editor_port_unavailable: "The editor's port is already in use.",
 	editor_unavailable: "The editor could not start.",
-	editor_restarting: "The workbench stopped unexpectedly and is restarting.",
 	editor_restart_exhausted:
 		"The workbench kept stopping and will not be restarted again.",
-	editor_not_stopped: "The editor was not stopped.",
 	color_theme_unavailable:
-		"The colour theme named in DevHub's settings is not available, so VS Code's default theme is worn instead.",
+		"The colour theme named in DevHub's settings is not available, so DevHub's own theme is worn instead.",
 	agent_not_connected: "The agent surface is not connected.",
 	agent_exited: "The agent has exited.",
 	agent_runtime_unavailable: "The agent runtime is unavailable.",
@@ -568,15 +510,8 @@ export const APP_ERROR_SUMMARY: Readonly<Record<AppErrorCodeWire, string>> = {
 	operation_cancelled: "The request was cancelled.",
 	file_unreadable: "DevHub could not read a file or folder it needs.",
 	github_unavailable: "DevHub could not get this from GitHub.",
-	dev_container_unusable: "DevHub could not use this dev container.",
 	agent_action_empty: "This agent action has nothing to send.",
 	git_fetch_failed: "The latest changes could not be fetched from the remote.",
-	workbench_settings_unreadable:
-		"The editor's settings file is not valid JSON.",
-	terminal_launcher_unavailable:
-		"This window has no DevHub terminal: its launcher could not be installed.",
-	dev_container_command_unavailable:
-		"The devhub command does not work inside this dev container.",
 	// It names no host, because the detail does: one workspace's close can
 	// leave things behind on exactly one machine, and which one is the fact
 	// worth carrying rather than repeating in two places.
@@ -592,8 +527,6 @@ export const APP_ERROR_SUMMARY: Readonly<Record<AppErrorCodeWire, string>> = {
 	terminal_socket_path_too_long: "The terminal socket path is too long.",
 	terminal_socket_unusable: "DevHub cannot use the terminal socket.",
 	state_migrated: "DevHub updated its saved Workspaces for this version.",
-	dev_container_not_stopped:
-		"A dev container DevHub started is still running: it could not be stopped.",
 	input_source_unavailable:
 		"Chords cannot switch the keyboard out of an input method: DevHub could not change the input source.",
 	usage_unreadable:
@@ -603,7 +536,6 @@ export const APP_ERROR_SUMMARY: Readonly<Record<AppErrorCodeWire, string>> = {
 	terminal_needs_agent_view:
 		"The terminal is shown with its Agent. Switch to the Agent (Cmd+Q Cmd+J) or split (Cmd+Q Z), then Cmd+Q V.",
 	closed_not_reopened: "DevHub could not bring back what was closed.",
-	send_to_agent_refused: "The selection was not put in the Agent's input box.",
 };
 export type AppErrorModuleWire =
 	| "app"
@@ -965,13 +897,13 @@ export type SmartButtonsSpotWire =
 /**
  * The content area, for this selection.
  *
- * A workbench alone for a Workspace (Scratch is one); that workbench with an
- * Agent's pane beside it when an Agent is selected; nothing at all when the
+ * A Workspace's editor alone (Scratch is one); that editor with an Agent's
+ * pane beside it when an Agent is selected; nothing at all when the
  * Workspace cannot be shown, in which case the workspace's own `state` is
  * what says why.
  */
 export type LayoutWire =
-	| { readonly kind: "workbench"; readonly editorKey: string }
+	| { readonly kind: "editor"; readonly editorKey: string }
 	/** An Agent on its own, over the whole content area. */
 	| { readonly kind: "agent"; readonly agentKey: string }
 	| {
@@ -1127,8 +1059,8 @@ export interface TerminalPaletteWire {
 	readonly foreground: string;
 	readonly selectionBackground: string;
 	/**
-	 * Absent when the VS Code theme leaves `terminal.selectionForeground`
-	 * unset: a selected cell keeps its own colour, as it does in VS Code.
+	 * Absent when the theme leaves the selection's foreground unset: a
+	 * selected cell keeps its own colour.
 	 */
 	readonly selectionForeground: string | undefined;
 }
@@ -1197,28 +1129,12 @@ export type WorkspaceLocationWire =
 	| { readonly kind: "local" }
 	| { readonly kind: "ssh"; readonly host: string };
 
-/**
- * Where a Workspace's editor is attached, as the page is told it: for the
- * quiet mark a row wears when its editor is in a dev container.
- *
- * `label` names the definition when the folder has more than one layout to
- * choose from (`.devcontainer/<label>/devcontainer.json`), and is absent for
- * the folder's default one. The container id is deliberately not here: it
- * changes on every rebuild, and a row that re-rendered because of that would
- * be flickering at something the person did not do.
- */
-export type EditorAttachmentWire =
-	| { readonly kind: "host" }
-	| { readonly kind: "devContainer"; readonly label?: string };
-
 export interface WorkspaceWire {
 	readonly agents: readonly AgentWire[];
 	readonly canCreateAgent: boolean;
 	readonly id: string;
 	readonly label: string;
 	readonly location: WorkspaceLocationWire;
-	/** Where its editor is attached. */
-	readonly editor: EditorAttachmentWire;
 	/** The folder's path, whichever machine it is on. */
 	readonly root: string;
 	/**

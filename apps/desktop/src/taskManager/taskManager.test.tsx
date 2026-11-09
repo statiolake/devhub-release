@@ -82,12 +82,9 @@ const SNAPSHOT: TaskSnapshotWire = {
       workspaceId: "w1",
       actions: ["reveal"],
       children: [
-        row("workbench:w1", "VS Code", 2000, 50, {
-          kind: "workbench",
-          state: "running",
-          workspaceId: "w1",
-          actions: ["sleep", "reveal"],
-          children: [ANALYZER, row("pid:120", "Renderer", 200, 2)],
+        row("terminal:w1", "Terminal", 2000, 50, {
+          kind: "group",
+          children: [ANALYZER, row("pid:120", "zsh", 200, 2)],
         }),
         row("agent:a1", "Fix the build", 200, 5, {
           kind: "agent",
@@ -104,7 +101,6 @@ function client(): TaskManagerApi & {
 } {
   return {
     snapshot: vi.fn(() => Promise.resolve(SNAPSHOT)),
-    sleepWorkbench: vi.fn(() => Promise.resolve()),
     stopAgent: vi.fn(() => Promise.resolve()),
     reveal: vi.fn(() => Promise.resolve()),
     kill: vi.fn(() => Promise.resolve(true)),
@@ -159,9 +155,9 @@ describe("the table", () => {
       .map((one) => one.querySelector(".tm-label")?.textContent);
     expect(names).toEqual([
       "widget",
-      "VS Code",
+      "Terminal",
       "rust-analyzer",
-      "Renderer",
+      "zsh",
       "Fix the build",
       "DevHub",
     ]);
@@ -194,10 +190,10 @@ describe("the table", () => {
   });
 
   it("folds a row the person closed, and sorts by CPU when asked", () => {
-    const toggled = new Set(["workbench:w1"]);
+    const toggled = new Set(["terminal:w1"]);
     expect(
       visibleRows(SNAPSHOT.rows, "cpu", toggled).map((one) => one.row.label),
-    ).toEqual(["widget", "VS Code", "Fix the build", "DevHub"]);
+    ).toEqual(["widget", "Terminal", "Fix the build", "DevHub"]);
   });
 
   it("asks again while visible, one request at a time", async () => {
@@ -233,8 +229,6 @@ describe("what a row does", () => {
   it("hands each action to main", async () => {
     const api = client();
     const grid = await shown(api);
-    fireEvent.click(within(grid).getByRole("button", { name: "Sleep" }));
-    expect(api.sleepWorkbench).toHaveBeenCalledWith("w1");
     fireEvent.click(within(grid).getByRole("button", { name: "Stop" }));
     expect(api.stopAgent).toHaveBeenCalledWith("a1");
     fireEvent.click(within(grid).getAllByRole("button", { name: "Show" })[0]!);
@@ -255,9 +249,9 @@ describe("what a row does", () => {
 
   it("says why an action was refused", async () => {
     const api = client();
-    api.sleepWorkbench.mockRejectedValueOnce(new Error("it is on screen"));
+    api.stopAgent.mockRejectedValueOnce(new Error("it is on screen"));
     const grid = await shown(api);
-    fireEvent.click(within(grid).getByRole("button", { name: "Sleep" }));
+    fireEvent.click(within(grid).getByRole("button", { name: "Stop" }));
     expect(await screen.findByRole("status")).toHaveTextContent(
       "it is on screen",
     );

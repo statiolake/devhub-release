@@ -4,10 +4,10 @@
  * edge to edge; each wearing its own frame and shadow shows the seams. So
  * floats whose rectangles touch or overlap (edge to edge, or a cell apart),
  * at about the same `zindex`, are one cluster: the painter draws one shadow
- * under the cluster's outline (and DevHub's hairline when no member draws a
- * border of its own), rounds only the cluster's outer corners, fills a
- * one-cell seam between members with their ground, and draws no frame per
- * member. A float alone is a cluster of one.
+ * under the cluster's outline, rounds only the cluster's outer corners,
+ * fills a one-cell seam between members without a border with their
+ * ground, and draws the line between two members with borders once
+ * (`framePieces`). A float alone is a cluster of one.
  */
 
 import type { Corner, FrameGeometry, Side } from "./frame";
@@ -29,7 +29,7 @@ export interface FloatCorners {
 
 export interface FloatMember {
   readonly grid: number;
-  /** What is drawn of it: its box without a left-out blank border. */
+  /** Its box, border included. */
   readonly rect: CellRect;
   /** Its corners that are the cluster's outer corners: rounded. */
   readonly corners: FloatCorners;
@@ -46,7 +46,7 @@ export interface FloatCluster {
   readonly key: string;
   /** The lowest member's: the shadow goes under all of them. */
   readonly z: number;
-  /** Every member draws a border of lines: no hairline of DevHub's. */
+  /** Every member has a border of its own. */
   readonly lined: boolean;
   readonly members: readonly FloatMember[];
   /** One-cell seams between members, filled with their ground. */
@@ -56,15 +56,9 @@ export interface FloatCluster {
 /** Floats whose zindex differ by more than this are not one panel. */
 const Z_TOLERANCE = 5;
 
-/** The box as drawn: without its left-out blank border. */
-export function drawnRect(box: GridBox): CellRect {
-  const c = box.crop;
-  return {
-    row: box.row + (c?.top ?? 0),
-    col: box.col + (c?.left ?? 0),
-    width: box.width - (c?.left ?? 0) - (c?.right ?? 0),
-    height: box.height - (c?.top ?? 0) - (c?.bottom ?? 0),
-  };
+/** A box's cells, border included. */
+function cellsOf(box: GridBox): CellRect {
+  return { row: box.row, col: box.col, width: box.width, height: box.height };
 }
 
 /** The cells between two ranges: negative when they overlap. */
@@ -143,11 +137,20 @@ export function outerCorners(
   };
 }
 
+function inside(a: CellRect, b: CellRect): boolean {
+  return (
+    a.row >= b.row &&
+    a.col >= b.col &&
+    a.row + a.height <= b.row + b.height &&
+    a.col + a.width <= b.col + b.width
+  );
+}
+
 /** The floats among `boxes`, grouped into the panels they make. */
 export function floatClusters(boxes: readonly GridBox[]): FloatCluster[] {
   const floats = boxes
     .filter((b) => b.float)
-    .map((box) => ({ box, rect: drawnRect(box) }))
+    .map((box) => ({ box, rect: cellsOf(box) }))
     .filter((f) => f.rect.width > 0 && f.rect.height > 0);
   // Union-find over the floats that touch.
   const parent = floats.map((_, i) => i);
@@ -172,7 +175,11 @@ export function floatClusters(boxes: readonly GridBox[]): FloatCluster[] {
   });
   return [...groups.values()].map((list) => {
     const members = list.map(({ box, rect }) => {
-      const others = list.filter((o) => o.box !== box).map((o) => o.rect);
+      // A member inside this one (a picker's list in its root box) does
+      // not make its corner inner: the box's corner is the panel's.
+      const others = list
+        .filter((o) => o.box !== box && !inside(o.rect, rect))
+        .map((o) => o.rect);
       return {
         grid: box.grid,
         rect,
@@ -200,12 +207,20 @@ export function floatClusters(boxes: readonly GridBox[]): FloatCluster[] {
   });
 }
 
-/** A member of a panel whose border is a frame (`frame.ts`). */
+/**
+ * A member of a panel in a frame (`frame.ts`): its border's, or, without a
+ * border, the padding DevHub puts round its cells.
+ */
 export interface FramedMember {
   readonly grid: number;
   /** Its whole box, border included, in cells. */
   readonly rect: CellRect;
   readonly geometry: FrameGeometry;
+  /**
+   * False for a float without a border: where it meets another member
+   * there is no line, the two grounds meet (a cell between them filled).
+   */
+  readonly ruled?: boolean;
 }
 
 /**
@@ -222,6 +237,8 @@ export interface FramePiece {
   readonly radii: Readonly<Record<Corner, number>>;
   readonly draw: Readonly<Record<Side, boolean>>;
 }
+
+const SIDE_LIST = ["top", "right", "bottom", "left"] as const;
 
 const OPPOSITE: Readonly<Record<Side, Side>> = {
   top: "bottom",
@@ -288,9 +305,10 @@ function lineMiddle(m: FramedMember, side: Side): number {
 
 /**
  * The framed members of a panel as what to draw of each. An edge two
- * members share is drawn by one: the one whose side the other covers whole
- * (the left or upper one when each covers the other's), so a list beside a
- * preview, or an input over a list, shows one line between them.
+ * members with borders share is drawn by one: the one whose side the other
+ * covers whole (the left or upper one when each covers the other's), so a
+ * list beside a preview, or an input over a list, shows one line between
+ * them. A member without a border draws no line where it meets another.
  */
 export function framePieces(
   members: readonly FramedMember[],
@@ -310,14 +328,21 @@ export function framePieces(
   );
   const drawOf = (m: FramedMember) =>
     draws.get(m) ?? { top: false, right: false, bottom: false, left: false };
+  const ruled = members.filter((m) => m.ruled !== false);
   for (const m of members) {
+    if (m.ruled !== false) continue;
+    for (const side of SIDE_LIST) {
+      if (across(m, side, members).length > 0) drawOf(m)[side] = false;
+    }
+  }
+  for (const m of ruled) {
     for (const side of ["right", "bottom"] as const) {
-      const others = across(m, side, members);
+      const others = across(m, side, ruled);
       if (others.length === 0) continue;
       const back = OPPOSITE[side];
       const mine = covered(m, side, others);
       const theirs = others.map((o) =>
-        covered(o, back, across(o, back, members)),
+        covered(o, back, across(o, back, ruled)),
       );
       if (drawOf(m)[side] && (!mine || theirs.every(Boolean))) {
         // This side's line runs along all of theirs that it covers.
@@ -332,7 +357,7 @@ export function framePieces(
   return members.map((m) => {
     const g = m.geometry;
     const edges = { left: g.x, right: g.x + g.w, top: g.y, bottom: g.y + g.h };
-    for (const side of ["top", "right", "bottom", "left"] as const) {
+    for (const side of SIDE_LIST) {
       const others = across(m, side, members);
       if (others.length === 0) continue;
       const back = OPPOSITE[side];
@@ -366,79 +391,173 @@ export function framePieces(
 }
 
 /**
- * Borderless floats whose every cell is under framed floats above them: a
- * picker's root box (snacks' layout window, `border = 'none'`) exactly
- * behind its framed list and preview. Drawn, it would fill the half cell
- * outside their lines the frames leave open; so it is not drawn, and a
- * click there goes to what is behind, as outside any frame.
+ * Borderless floats that are the box of a panel of framed floats above
+ * them, each with those framed floats: a picker's root box (snacks' layout
+ * window, `border = 'none'`) behind its framed list and preview — a float
+ * inside the rectangle the framed floats over it span. A framed float is
+ * cut at its lines, the half cell outside them left open; the box under it
+ * is drawn, clipped by that cut (`cutClip`), so what is under the panel
+ * shows there and a click there goes to it, as outside any frame. A float
+ * past that rectangle (a backdrop's tint over the whole screen, a hover
+ * under the picker) is not its box: it is what is under the panel.
  */
-export function underFrames(boxes: readonly GridBox[]): Set<number> {
-  const out = new Set<number>();
+export function frameCuts(
+  boxes: readonly GridBox[],
+): Map<number, readonly GridBox[]> {
+  const out = new Map<number, readonly GridBox[]>();
   const framed = boxes.filter((b) => b.float && b.frame !== undefined);
   if (framed.length === 0) return out;
   for (const box of boxes) {
     if (!box.float || box.frame || box.lined) continue;
-    const above = framed.filter((f) => f.z > box.z);
+    const r: CellRect = box;
+    if (r.width <= 0 || r.height <= 0) continue;
+    const above = framed.filter(
+      (f) =>
+        f.z > box.z &&
+        f.row < r.row + r.height &&
+        f.row + f.height > r.row &&
+        f.col < r.col + r.width &&
+        f.col + f.width > r.col,
+    );
     if (above.length === 0) continue;
-    const r = drawnRect(box);
-    let all = r.width > 0 && r.height > 0;
-    for (let row = r.row; all && row < r.row + r.height; row += 1) {
-      for (let col = r.col; all && col < r.col + r.width; col += 1) {
-        all = above.some(
-          (f) =>
-            row >= f.row &&
-            row < f.row + f.height &&
-            col >= f.col &&
-            col < f.col + f.width,
-        );
-      }
+    const top = Math.min(...above.map((f) => f.row));
+    const left = Math.min(...above.map((f) => f.col));
+    const bottom = Math.max(...above.map((f) => f.row + f.height));
+    const right = Math.max(...above.map((f) => f.col + f.width));
+    if (
+      r.row >= top &&
+      r.col >= left &&
+      r.row + r.height <= bottom &&
+      r.col + r.width <= right
+    ) {
+      out.set(box.grid, above);
     }
-    if (all) out.add(box.grid);
   }
   return out;
 }
 
-/**
- * Whether `row` of a float is a band (a menu's or a picker's selected row):
- * every cell of it from `first` to `last` has a ground other than the
- * float's own, and so do neither of its neighbours. The float's own ground
- * is the commonest along its first column (the row aside), so a row whose only neighbour is
- * the selection (a title kept above a list whose first item is selected) is
- * not taken for a band cut out of it. Answers the ground around the band.
- */
-export function bandGround(
-  rows: { readonly top: number; readonly bottom: number },
-  first: number,
-  last: number,
+/** Whether a cell is in a framed float's cells: its cut, outside its lines. */
+export function inFrameCells(
+  above: readonly GridBox[],
   row: number,
-  bgAt: (row: number, col: number) => number | undefined,
-): number | undefined {
-  if (last <= first) return undefined;
-  const neighbours = [row - 1, row + 1].filter(
-    (r) => r >= rows.top && r < rows.bottom,
+  col: number,
+): boolean {
+  return above.some(
+    (f) =>
+      row >= f.row &&
+      row < f.row + f.height &&
+      col >= f.col &&
+      col < f.col + f.width,
   );
-  if (neighbours.length === 0) return undefined;
-  const tally = new Map<number, number>();
-  for (let r = rows.top; r < rows.bottom; r += 1) {
-    if (r === row) continue;
-    const bg = bgAt(r, first);
-    if (bg !== undefined) tally.set(bg, (tally.get(bg) ?? 0) + 1);
+}
+
+/** A framed float's shape inside its lines (`framePieces`), in CSS pixels. */
+export interface FrameShape {
+  readonly x: number;
+  readonly y: number;
+  readonly w: number;
+  readonly h: number;
+  readonly radii: Readonly<Record<Corner, number>>;
+}
+
+/**
+ * The clip of a float under framed ones (`frameCuts`), as a CSS
+ * `clip-path`, in the coordinates of an element at `origin`: its cells
+ * outside the framed floats' cells, and inside those the framed floats'
+ * shapes — never the half cell outside a frame's line. The parts do not
+ * overlap, so the path's union is theirs. A framed float without a shape
+ * known leaves its cells uncut.
+ */
+export function cutClip(
+  box: GridBox,
+  above: readonly GridBox[],
+  shapes: ReadonlyMap<number, FrameShape>,
+  cell: { readonly width: number; readonly height: number },
+  origin: { readonly x: number; readonly y: number },
+): string {
+  const r: CellRect = box;
+  const cutters = above.filter((f) => shapes.has(f.grid));
+  const parts: string[] = [];
+  const n = (v: number) => String(Math.round(v * 1000) / 1000);
+  const rect = (x: number, y: number, w: number, h: number) =>
+    `M${n(x - origin.x)} ${n(y - origin.y)}h${n(w)}v${n(h)}h${n(-w)}Z`;
+  for (let row = r.row; row < r.row + r.height; row += 1) {
+    let start: number | undefined;
+    for (let col = r.col; col <= r.col + r.width; col += 1) {
+      const open = col < r.col + r.width && !inFrameCells(cutters, row, col);
+      if (open && start === undefined) start = col;
+      if (!open && start !== undefined) {
+        parts.push(
+          rect(
+            start * cell.width,
+            row * cell.height,
+            (col - start) * cell.width,
+            cell.height,
+          ),
+        );
+        start = undefined;
+      }
+    }
   }
-  let ground: number | undefined;
-  let most = 0;
-  for (const [bg, count] of tally) {
-    if (count > most) [ground, most] = [bg, count];
+  for (const f of cutters) {
+    const s = shapes.get(f.grid);
+    if (!s) continue;
+    const { tl, tr, br, bl } = s.radii;
+    const x = s.x - origin.x;
+    const y = s.y - origin.y;
+    // A corner without a radius is where the line before it ends.
+    const arc = (rad: number, ex: number, ey: number) =>
+      rad > 0 ? `A${n(rad)} ${n(rad)} 0 0 1 ${n(ex)} ${n(ey)}` : "";
+    parts.push(
+      `M${n(x + tl)} ${n(y)}L${n(x + s.w - tr)} ${n(y)}${arc(tr, x + s.w, y + tr)}` +
+        `L${n(x + s.w)} ${n(y + s.h - br)}${arc(br, x + s.w - br, y + s.h)}` +
+        `L${n(x + bl)} ${n(y + s.h)}${arc(bl, x, y + s.h - bl)}` +
+        `L${n(x)} ${n(y + tl)}${arc(tl, x + tl, y)}Z`,
+    );
   }
-  if (ground === undefined) return undefined;
-  if (
-    neighbours.some(
-      (r) => bgAt(r, first) !== ground || bgAt(r, last) !== ground,
-    )
-  )
-    return undefined;
-  for (let c = first; c <= last; c += 1) {
-    const bg = bgAt(row, c);
-    if (bg === undefined || bg === ground) return undefined;
+  return `path("${parts.join("")}")`;
+}
+
+/**
+ * The boxes with a panel moved half a row off the cursor's row, where a
+ * float without a border in it is next to that row (a completion menu
+ * under the line being typed, a signature above it): such a float's
+ * padding is half a cell outside its cells (`frameGeometry`), and on the
+ * cursor's row it would cover the text being typed. The whole panel moves
+ * (a menu's scrollbar floats with it); Neovim's cells do not, and a click
+ * is read back by the pixel (`mouse.ts`). `cursorRow` is in grid 1's rows.
+ */
+export function clearCursorRow(
+  boxes: readonly GridBox[],
+  cursorRow: number | undefined,
+): GridBox[] {
+  if (cursorRow === undefined) return [...boxes];
+  const cuts = frameCuts(boxes);
+  const padded = (b: GridBox) =>
+    b.frame === undefined &&
+    b.lined !== true &&
+    b.bare !== true &&
+    b.width > 1 &&
+    !cuts.has(b.grid);
+  const byGrid = new Map(boxes.map((b) => [b.grid, b]));
+  const shift = new Map<number, number>();
+  for (const cluster of floatClusters(boxes.filter((b) => b.bare !== true))) {
+    const members = cluster.members.flatMap((m) => byGrid.get(m.grid) ?? []);
+    const pads = members.filter(padded);
+    if (pads.length === 0) continue;
+    const top = Math.min(...members.map((b) => b.row));
+    const bottom = Math.max(...members.map((b) => b.row + b.height));
+    const by =
+      top > cursorRow && pads.some((b) => b.row === cursorRow + 1)
+        ? 0.5
+        : bottom <= cursorRow &&
+            pads.some((b) => b.row + b.height === cursorRow)
+          ? -0.5
+          : 0;
+    if (by !== 0) for (const b of members) shift.set(b.grid, by);
   }
-  return ground;
+  return boxes.map((b) => {
+    const by = shift.get(b.grid);
+    return by === undefined ? b : { ...b, row: b.row + by };
+  });
 }

@@ -1,22 +1,30 @@
 /**
  * The programs DevHub puts on a machine, fetched here and never there.
  *
- * Two of them, by one mechanism:
+ * By one mechanism, from two kinds of source — a pinned release
+ * (`ReleaseToolDelivery`, below) or the app itself (`BundledToolDelivery`,
+ * `bundledTool.ts`):
  *
  * - **tmux.** DevHub runs every terminal and every Agent inside tmux on the
  *   machine the Workspace lives on, and it runs *its own* tmux there — never
  *   one it found. tmux's control output differs between versions in ways that
  *   surface as an Agent whose output is subtly wrong rather than as an error
  *   (`docs/remote-ssh.md`, `scripts/build_tmux.py`).
- * - **bash**, for Claude Code only, and only where the host has neither bash
- *   nor zsh. Claude Code refuses to start without one of the two — busybox `sh`
- *   is not accepted — and the host this exists for, a Synology NAS with no
- *   package manager and no sudo, has neither (`scripts/build_bash.py`,
- *   `agentShell.ts`).
+ * - **bash**, the shell every Claude Agent on the host runs in
+ *   (`CLAUDE_CODE_SHELL`), whatever bash or zsh the host has of its own:
+ *   DevHub runs only what it carries or delivers (`scripts/build_bash.py`,
+ *   `agentShell.ts`, `docs/bundled-binaries.md`).
+ * - **devhub**, the `devhub` command a host's panes and Agents run (`cli/`,
+ *   Go, `docs/devhub-cli.md`): from inside the app, built with it, so a
+ *   host holds the command of the DevHub that connects to it.
+ * - **nvim**, the Neovim DevHub draws (`docs/neovim-editor.md`, "Which
+ *   Neovim"): Neovim's own release archive, the same version this Mac runs
+ *   from inside the app.
  *
  * "Install it" is not an instruction the owner of such a host can follow, so
- * DevHub publishes each as one static tarball per platform on a release of
- * this repository and installs it the same way.
+ * DevHub publishes tmux and bash as one static tarball per platform on a
+ * release of this repository, takes Node and Neovim from their upstream
+ * releases, and installs all four the same way, pinned by sha256.
  *
  * **This Mac fetches; the host receives.** The tarball is downloaded here, over
  * this DevHub's own network, and handed to the host as bytes on the stdin of a
@@ -37,7 +45,7 @@ import { mkdir, readFile, rename, writeFile } from "node:fs/promises";
 import { join } from "node:path";
 
 /** What DevHub delivers. The name is the binary's and the tarball's. */
-export type HostTool = "tmux" | "bash";
+export type HostTool = "tmux" | "bash" | "nvim" | "devhub";
 
 /** Where one tool comes from, as far as a `Runtime` is concerned. */
 export interface ToolDelivery {
@@ -59,6 +67,12 @@ export interface ToolDelivery {
 
 export interface ToolTarball {
 	readonly bytes: Uint8Array;
+	/**
+	 * Absent: a `.tar.gz` holding `topLevelDirectory`. `"binary"`: the
+	 * program itself, one static file, which the install writes to
+	 * `bin/<tool>` (the app's own `devhub`, `bundledTool.ts`).
+	 */
+	readonly format?: "binary";
 	/**
 	 * The single directory inside the archive.
 	 *
@@ -97,8 +111,10 @@ export interface ReleaseToolDeliveryOptions {
 }
 
 /**
- * The three names a URL template takes, substituted here and nowhere else:
- * `${<tool>Version}` (`${tmuxVersion}`, `${bashVersion}`), `${os}`, `${arch}`.
+ * The names a URL template takes, substituted here and nowhere else:
+ * `${<tool>Version}` (`${tmuxVersion}`, `${bashVersion}`), `${os}`, `${arch}`,
+ * and `${nvimPlatform}`, the platform as Neovim's release spells it
+ * (`neovimReleasePlatform`).
  *
  * `${version}` and `${commit}` mean VS Code's version and commit in VS Code's
  * own `serverDownloadUrlTemplate`, so these templates deliberately do not
@@ -114,7 +130,18 @@ export function toolDownloadUrl(
 	return template
 		.replaceAll(`\${${tool}Version}`, version)
 		.replaceAll("${os}", os)
-		.replaceAll("${arch}", arch);
+		.replaceAll("${arch}", arch)
+		.replaceAll("${nvimPlatform}", neovimReleasePlatform(platform));
+}
+
+/**
+ * A platform as Neovim's release archives name it: `linux-x64` is
+ * `linux-x86_64`, `darwin-arm64` is `macos-arm64` (`nvim-<this>.tar.gz`, whose
+ * one directory is `nvim-<this>`).
+ */
+export function neovimReleasePlatform(platform: string): string {
+	const [os = "", arch = ""] = platform.split("-");
+	return `${os === "darwin" ? "macos" : os}-${arch === "x64" ? "x86_64" : arch}`;
 }
 
 /**
@@ -133,11 +160,17 @@ export function toolInstallDirectory(
 	return `${serverDataFolderName}/${tool}`;
 }
 
-/** The single directory inside a tool's tarball for one platform. */
+/**
+ * The single directory inside a tool's tarball for one platform: DevHub's
+ * own builds name it after the tool and the platform, and Neovim's names it
+ * after its own spelling of the platform.
+ */
 export function toolTopLevelDirectory(
 	tool: HostTool,
 	platform: string,
+	_version: string,
 ): string {
+	if (tool === "nvim") return `nvim-${neovimReleasePlatform(platform)}`;
 	return `devhub-${tool}-${platform}`;
 }
 
@@ -157,7 +190,16 @@ export function toolTarballName(
  * one (no answer means what came out cannot run there).
  */
 export function toolVersionArgument(tool: HostTool): string {
-	return tool === "tmux" ? "-V" : "--version";
+	switch (tool) {
+		case "tmux":
+			return "-V";
+		// `devhub --version` asks the running DevHub over its socket, which a
+		// host may not have yet; `--help` answers from the binary alone.
+		case "devhub":
+			return "--help";
+		default:
+			return "--version";
+	}
 }
 
 export class ReleaseToolDelivery implements ToolDelivery {
@@ -251,7 +293,11 @@ export class ReleaseToolDelivery implements ToolDelivery {
 			// `Buffer` and `fetch` does not, and a caller that could be handed
 			// either is a caller that will one day be right about only one.
 			bytes: new Uint8Array(bytes),
-			topLevelDirectory: toolTopLevelDirectory(this.tool, platform),
+			topLevelDirectory: toolTopLevelDirectory(
+				this.tool,
+				platform,
+				this.version,
+			),
 			verifiedSha256: pinned,
 		};
 	}

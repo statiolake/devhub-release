@@ -4,8 +4,6 @@ import { join } from "node:path";
 import { describe, expect, it } from "vitest";
 import {
 	adoptLoginEnvironment,
-	containerCommandUnavailable,
-	windowTerminalLauncher,
 	launchEnvironment,
 	loginEnvironmentSummary,
 	resolveLoginEnvironment,
@@ -278,105 +276,46 @@ describe("launchEnvironment", () => {
 	});
 });
 
-describe("what one window is told its DevHub terminal is", () => {
-	// One answer per window, and it travels as a field of the window
-	// configuration. It used to travel as a `DEVHUB_TERMINAL` entry in
-	// `userEnv` and never arrived — VS Code's preload assigns `userEnv` onto a
-	// copy of the sandboxed renderer's environment snapshot, so every window
-	// read null while its own configuration held the right path.
-	it("names the launcher of the machine that window is on", () => {
-		expect(
-			windowTerminalLauncher({
-				path: "/home/there/.devhub/terminal/devhub-terminal",
-				unreachable: undefined,
-				binDirectory: undefined,
-			}),
-		).toBe("/home/there/.devhub/terminal/devhub-terminal");
-	});
-
-	it("says 'none' when the launcher cannot reach DevHub", () => {
-		// Undefined, and undefined is safe here in a way it was not in an
-		// environment: a field the window is not given is a field nothing else
-		// can have already answered, so there is no inherited path to fall
-		// back onto.
-		expect(
-			windowTerminalLauncher({
-				path: "/home/there/.devhub/terminal/devhub-terminal",
-				unreachable: "the control socket could not be forwarded",
-				binDirectory: undefined,
-			}),
-		).toBeUndefined();
-	});
-
-	it("says 'none' when there is no launcher at all", () => {
-		expect(windowTerminalLauncher(undefined)).toBeUndefined();
-	});
-});
-
-describe("a dev container whose devhub command could not be installed", () => {
-	// The window's DevHub terminal is this Mac's launcher, so a failure in the
-	// container must not be said as "this window has no DevHub terminal".
-	const reason =
-		"DevHub's control socket could not be published in the dev container for /w: " +
-		"This DevHub has no remote extension host for linux-arm64";
-
-	it("is said as the container's devhub command, not as a missing terminal", () => {
-		const error = containerCommandUnavailable(reason);
-		expect(error.code).toBe("dev_container_command_unavailable");
-		expect(error.code).not.toBe("terminal_launcher_unavailable");
-		expect(error.summary).toMatch(/devhub command/);
-		expect(error.summary).not.toMatch(/terminal/i);
-	});
-
-	it("carries the runtime's sentence as it is, naming the container once", () => {
-		const error = containerCommandUnavailable(reason);
-		expect(error.detail).toBe(reason);
-		expect(error.detail?.split("dev container for /w").length).toBe(2);
-	});
-});
-
 /**
- * The tmux the cases below configure: a name launchd's PATH does not reach.
- * On a Mac that is `tmux` itself (it lives under Homebrew), but a Linux
- * machine has it in /usr/bin, so the cases name a tool no system directory has.
+ * The program the cases below configure: a name launchd's PATH does not
+ * reach, which no system directory has.
  */
 const ABSENT_TOOL = "devhub-absent-tool";
 
 describe("runtime resolution in the imported environment", () => {
 	const runtimes = {
 		shell: "/bin/sh",
-		git: "git",
-		tmux: ABSENT_TOOL,
+		git: ABSENT_TOOL,
 		tmux_socket_name: "devhub",
 		tmux_args: [],
 	};
 
 	it("names the executable and the directories it looked in", async () => {
 		const resolved = await resolveRuntimes(runtimes, LAUNCHD_PATH);
-		expect(resolved.tmux.kind).toBe("unavailable");
-		if (resolved.tmux.kind !== "unavailable") return;
-		expect(runtimeUnavailableMessage(resolved.tmux)).toBe(
+		expect(resolved.git.kind).toBe("unavailable");
+		if (resolved.git.kind !== "unavailable") return;
+		expect(runtimeUnavailableMessage(resolved.git)).toBe(
 			`DevHub could not find '${ABSENT_TOOL}' on PATH (looked in: /usr/bin, /bin, /usr/sbin, /sbin).`,
 		);
 	});
 
 	it("names the path a configured path pointed at", async () => {
 		const resolved = await resolveRuntimes(
-			{ ...runtimes, tmux: "/opt/nothing/bin/tmux" },
+			{ ...runtimes, git: "/opt/nothing/bin/git" },
 			LAUNCHD_PATH,
 		);
-		expect(resolved.tmux.kind).toBe("unavailable");
-		if (resolved.tmux.kind !== "unavailable") return;
-		expect(runtimeUnavailableMessage(resolved.tmux)).toBe(
-			"DevHub could not find /opt/nothing/bin/tmux.",
+		expect(resolved.git.kind).toBe("unavailable");
+		if (resolved.git.kind !== "unavailable") return;
+		expect(runtimeUnavailableMessage(resolved.git)).toBe(
+			"DevHub could not find /opt/nothing/bin/git.",
 		);
 	});
 
 	it("says so when there is no PATH to search at all", async () => {
 		const resolved = await resolveRuntimes(runtimes, "");
-		expect(resolved.tmux.kind).toBe("unavailable");
-		if (resolved.tmux.kind !== "unavailable") return;
-		expect(runtimeUnavailableMessage(resolved.tmux)).toBe(
+		expect(resolved.git.kind).toBe("unavailable");
+		if (resolved.git.kind !== "unavailable") return;
+		expect(runtimeUnavailableMessage(resolved.git)).toBe(
 			`DevHub could not find '${ABSENT_TOOL}' on PATH (PATH is empty).`,
 		);
 	});
@@ -387,22 +326,21 @@ describe("runtime resolution in the imported environment", () => {
 		writeFileSync(tool, "#!/bin/sh\nexit 0\n");
 		chmodSync(tool, 0o755);
 
-		expect((await resolveRuntimes(runtimes, LAUNCHD_PATH)).tmux.kind).toBe(
+		expect((await resolveRuntimes(runtimes, LAUNCHD_PATH)).git.kind).toBe(
 			"unavailable",
 		);
 		const imported = await resolveRuntimes(
 			runtimes,
 			`${directory}:${LAUNCHD_PATH}`,
 		);
-		expect(imported.tmux).toEqual({ kind: "absolute_path", value: tool });
+		expect(imported.git).toEqual({ kind: "absolute_path", value: tool });
 	});
 });
 
 describe("why an executable could not be found", () => {
 	const runtimes = {
 		shell: "/bin/sh",
-		git: "git",
-		tmux: ABSENT_TOOL,
+		git: ABSENT_TOOL,
 		tmux_socket_name: "devhub",
 		tmux_args: [],
 	};
@@ -416,14 +354,14 @@ describe("why an executable could not be found", () => {
 	 */
 	it("names the failed import as the reason the PATH was short", async () => {
 		const resolved = await resolveRuntimes(runtimes, LAUNCHD_PATH);
-		expect(resolved.tmux.kind).toBe("unavailable");
-		if (resolved.tmux.kind !== "unavailable") return;
+		expect(resolved.git.kind).toBe("unavailable");
+		if (resolved.git.kind !== "unavailable") return;
 		const timedOut = loginEnvironmentSummary({
 			kind: "failed",
 			shell: "/bin/zsh",
 			reason: "it did not answer within 10 seconds.",
 		});
-		const message = executableMissingMessage(resolved.tmux, timedOut);
+		const message = executableMissingMessage(resolved.git, timedOut);
 		// Both facts, in one sentence: what was not found, and why not.
 		expect(message).toContain(`could not find '${ABSENT_TOOL}' on PATH`);
 		expect(message).toContain("/bin/zsh");
@@ -473,9 +411,9 @@ describe("why an executable could not be found", () => {
 
 	it("says only what it knows when the import is not the reason", async () => {
 		const resolved = await resolveRuntimes(runtimes, LAUNCHD_PATH);
-		if (resolved.tmux.kind !== "unavailable") return;
-		expect(executableMissingMessage(resolved.tmux, undefined)).toBe(
-			runtimeUnavailableMessage(resolved.tmux),
+		if (resolved.git.kind !== "unavailable") return;
+		expect(executableMissingMessage(resolved.git, undefined)).toBe(
+			runtimeUnavailableMessage(resolved.git),
 		);
 	});
 });

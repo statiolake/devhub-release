@@ -31,15 +31,11 @@ import {
 	type SettingsSaveRequestWire,
 	type SettingsSnapshotWire,
 	type SettingsSocketPreflightWire,
-	type SettingsOpenVsxThemeWire,
-	type SettingsThemeOutcomeWire,
-	type SettingsThemeSearchWire,
 	type SettingsThemesWire,
 } from "../../ipc/settings.js";
 import {
 	ConfigError,
 	type Config,
-	type EditorKind,
 	type WorkspaceSource,
 } from "../../model/config.js";
 import { resolveRuntimes, runtimeHealth } from "./runtimes.js";
@@ -78,15 +74,12 @@ interface SettingsHost {
 	preflightSocket(socketName: string): Promise<SettingsSocketPreflightWire>;
 	/** Move DevHub's terminal sessions onto that socket, or fail loudly. */
 	changeSocket(socketName: string): Promise<void>;
-	/** The colour themes and DevHub's library; see `themeSettings.ts`. */
+	/** The colour themes; see `themeSettings.ts`. */
 	readonly themes?: SettingsThemesHost;
 }
 
 export interface SettingsThemesHost {
 	themes(): Promise<SettingsThemesWire>;
-	search(query: string): Promise<SettingsThemeSearchWire>;
-	install(theme: SettingsOpenVsxThemeWire): Promise<SettingsThemeOutcomeWire>;
-	uninstall(id: string): Promise<SettingsThemeOutcomeWire>;
 	preview(): void;
 	/** Reload: a theme worn for the session only goes, as with a save. */
 	revertTemporary(): void;
@@ -216,21 +209,16 @@ function toWireConfig(config: Config): SettingsConfigWire {
 			notifySound: config.general.notify_sound,
 			noticeSeconds: config.general.notice_seconds,
 			terminalIdleSeconds: config.general.terminal_idle_seconds,
-			workbenchDiscardMinutes: config.general.workbench_discard_minutes,
-			workbenchFreeze: config.general.workbench_freeze,
-			editor: config.general.editor,
 		},
 		runtimes: {
 			shell: config.runtimes.shell,
 			git: config.runtimes.git,
-			tmux: config.runtimes.tmux,
 			tmuxSocketName: config.runtimes.tmux_socket_name,
 			tmuxArgs: [...config.runtimes.tmux_args],
 		},
 		appearance: {
 			mode: config.appearance.mode,
-			themeDark: config.appearance.themeDark,
-			themeLight: config.appearance.themeLight,
+			theme: config.appearance.theme,
 			sidebarDensity: config.appearance.sidebarDensity,
 			titleBar: config.appearance.titleBar,
 			terminalFontFamily: config.appearance.terminalFontFamily,
@@ -238,9 +226,15 @@ function toWireConfig(config: Config): SettingsConfigWire {
 			terminalLineHeight: config.appearance.terminalLineHeight,
 			terminalScrollSensitivity: config.appearance.terminalScrollSensitivity,
 			terminalMargin: config.appearance.terminalMargin,
-			terminalTheme: config.appearance.terminalTheme,
 		},
-		terminal: { macOptionIsMeta: config.terminal.macOptionIsMeta },
+		themes: config.themes.map((theme) => ({
+			...theme,
+			palette: [...theme.palette],
+		})),
+		terminal: {
+			macOptionIsMeta: config.terminal.macOptionIsMeta,
+			tmuxControlMode: config.terminal.tmuxControlMode,
+		},
 		keybindings: {
 			prefix: config.keybindings.prefix,
 			chords: { ...config.keybindings.chords },
@@ -374,22 +368,16 @@ function fromWireConfig(wire: SettingsConfigWire): Config {
 			notify_sound: wire.general.notifySound,
 			notice_seconds: wire.general.noticeSeconds,
 			terminal_idle_seconds: wire.general.terminalIdleSeconds,
-			workbench_discard_minutes: wire.general.workbenchDiscardMinutes,
-			workbench_freeze: wire.general.workbenchFreeze,
-			// Checked by `validateConfig` on the save, like every other value.
-			editor: wire.general.editor as EditorKind,
 		},
 		runtimes: {
 			shell: wire.runtimes.shell,
 			git: wire.runtimes.git,
-			tmux: wire.runtimes.tmux,
 			tmux_socket_name: wire.runtimes.tmuxSocketName,
 			tmux_args: [...wire.runtimes.tmuxArgs],
 		},
 		appearance: {
 			mode: wire.appearance.mode,
-			themeDark: wire.appearance.themeDark,
-			themeLight: wire.appearance.themeLight,
+			theme: wire.appearance.theme,
 			sidebarDensity: wire.appearance.sidebarDensity,
 			titleBar: wire.appearance.titleBar,
 			terminalFontFamily: wire.appearance.terminalFontFamily,
@@ -397,9 +385,15 @@ function fromWireConfig(wire: SettingsConfigWire): Config {
 			terminalLineHeight: wire.appearance.terminalLineHeight,
 			terminalScrollSensitivity: wire.appearance.terminalScrollSensitivity,
 			terminalMargin: wire.appearance.terminalMargin,
-			terminalTheme: wire.appearance.terminalTheme,
 		},
-		terminal: { macOptionIsMeta: wire.terminal.macOptionIsMeta },
+		themes: wire.themes.map((theme) => ({
+			...theme,
+			palette: [...theme.palette],
+		})),
+		terminal: {
+			macOptionIsMeta: wire.terminal.macOptionIsMeta,
+			tmuxControlMode: wire.terminal.tmuxControlMode === true,
+		},
 		keybindings: {
 			prefix: wire.keybindings.prefix,
 			chords: { ...wire.keybindings.chords },
@@ -668,16 +662,6 @@ function registerIpc(): void {
 	});
 
 	handle(SETTINGS_CHANNELS.themes, () => requireThemes().themes());
-	handle(SETTINGS_CHANNELS.searchThemes, (_event, query: unknown) =>
-		requireThemes().search(typeof query === "string" ? query : ""),
-	);
-	handle(
-		SETTINGS_CHANNELS.installTheme,
-		(_event, theme: SettingsOpenVsxThemeWire) => requireThemes().install(theme),
-	);
-	handle(SETTINGS_CHANNELS.uninstallTheme, (_event, id: unknown) =>
-		requireThemes().uninstall(String(id)),
-	);
 	handle(SETTINGS_CHANNELS.previewThemes, () => {
 		requireThemes().preview();
 	});

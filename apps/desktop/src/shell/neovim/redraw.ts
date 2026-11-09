@@ -2,7 +2,8 @@
  * Neovim's UI protocol, folded into a state the painter draws.
  *
  * DevHub attaches to a headless Neovim as its only UI with `ext_linegrid`,
- * `ext_multigrid`, `ext_popupmenu`, `ext_cmdline` and `ext_tabline`
+ * `ext_multigrid`, `ext_popupmenu`, `ext_cmdline`, `ext_messages` and
+ * `ext_tabline`
  * (`docs/neovim-editor.md`). Every `redraw` notification is a list of
  * batches, `[name, ...argument tuples]`; `applyRedraw` folds one into
  * `NeovimUiState` and says what changed, and nothing else in the page reads
@@ -76,11 +77,6 @@ export type GridPlacement =
       readonly anchorCol: number;
       readonly focusable: boolean;
       readonly zindex: number;
-    }
-  | {
-      readonly kind: "message";
-      readonly row: number;
-      readonly scrolled: boolean;
     };
 
 export interface WindowState {
@@ -155,6 +151,41 @@ export interface CmdlineLevel {
   special?: { readonly char: string; readonly shift: boolean };
 }
 
+/**
+ * A message's text (`ext_messages`): each chunk's highlight (`attr`, as the
+ * grids' ids), its text, and its highlight group's id (`hl_id`), which Lua
+ * turns back into a group for the pager's buffer.
+ */
+export interface MsgChunk {
+  readonly attr: number;
+  readonly text: string;
+  readonly hl: number;
+}
+
+/** A message, as `msg_show` says it. */
+export interface MsgShow {
+  readonly kind: string;
+  readonly content: readonly MsgChunk[];
+  readonly replaceLast: boolean;
+  readonly history: boolean;
+  readonly append: boolean;
+  /** Neovim's id: a message with the same one replaces it. */
+  readonly id: string;
+  /** `"typed_cmd"`: the person typed the command that said it. */
+  readonly trigger: string;
+}
+
+/** What `ext_messages` said since the page last took it (`takeMessages`). */
+export type MessageEvent =
+  | { readonly type: "show"; readonly msg: MsgShow }
+  | {
+      readonly type: "history";
+      readonly entries: readonly {
+        readonly kind: string;
+        readonly content: readonly MsgChunk[];
+      }[];
+    };
+
 export interface TabState {
   readonly tab: number;
   readonly name: string;
@@ -165,13 +196,11 @@ export interface NeovimUiState {
   /** Which window each grid is, as `win_pos` and `win_viewport` say. */
   readonly gridWins: Map<number, number>;
   /**
-   * 0.10+ `win_viewport_margins`, by grid: the cells around a window's text
+   * `win_viewport_margins`, by grid: the cells around a window's text
    * area — a float's border, a winbar. (It can come before the window's
    * position.)
    */
   readonly margins: Map<number, Margins>;
-  /** Neovim says how far each window scrolled (0.10+ `scroll_delta`). */
-  scrollDeltas: boolean;
   /**
    * Each float's `title` and `footer`, by window handle, as
    * `nvim_win_get_config` answered (the page asks when a border holds text):
@@ -199,6 +228,25 @@ export interface NeovimUiState {
   /** The command lines on screen, by level (nested ones are `<C-r>=`). */
   cmdline: CmdlineLevel[];
   cmdlineBlock: Chunks[] | undefined;
+  /**
+   * The command line last entered (`firstc` and text), not abandoned: what
+   * names the output it printed (`:ls`) in the pager.
+   */
+  lastCommand: string | undefined;
+  /**
+   * The messages that ask before a prompt (`confirm`: `confirm()`,
+   * `inputlist()`, the swap file's question, `z=`) and any said with them,
+   * line by line: shown over the prompt's command line until it is answered.
+   */
+  prompt: (readonly MsgChunk[])[] | undefined;
+  /** The search just entered (`search_cmd`) and its count, as Neovim echoes them. */
+  searchEcho: { text: string; count: string } | undefined;
+  /** `msg_showmode` (`-- INSERT --`, recording), `msg_showcmd`, `msg_ruler`. */
+  showmode: readonly MsgChunk[];
+  showcmd: readonly MsgChunk[];
+  ruler: readonly MsgChunk[];
+  /** Messages for the page to route (`messages.ts`), oldest first. */
+  messages: MessageEvent[];
   tabline: { current: number; tabs: readonly TabState[] } | undefined;
 }
 
@@ -212,12 +260,30 @@ export interface RedrawChanges {
   layout: boolean;
   popupmenu: boolean;
   cmdline: boolean;
+  /** A message came, or the band's mode, showcmd, ruler or search echo changed. */
+  messages: boolean;
   tabline: boolean;
   options: boolean;
   /** A `flush` arrived: what is in the state is a frame to draw. */
   flushed: boolean;
   /** Screen rows each window grid scrolled (`win_viewport`'s scroll_delta). */
   readonly scrolled: Map<number, number>;
+  /**
+   * Each grid's `grid_scroll` region and rows since the last paint, or
+   * `null` when it had more than one (`painter.ts` slides lines a `dd` or
+   * an `o` moved, when the window itself did not scroll).
+   */
+  readonly moved: Map<number, LinesMoved | null>;
+}
+
+/** A `grid_scroll`: the region's rows and columns, and how far it moved. */
+export interface LinesMoved {
+  readonly top: number;
+  readonly bot: number;
+  readonly left: number;
+  readonly right: number;
+  /** Up when positive (lines deleted above the region's end), as Neovim says. */
+  readonly rows: number;
 }
 
 export function emptyChanges(): RedrawChanges {
@@ -228,10 +294,12 @@ export function emptyChanges(): RedrawChanges {
     layout: false,
     popupmenu: false,
     cmdline: false,
+    messages: false,
     tabline: false,
     options: false,
     flushed: false,
     scrolled: new Map(),
+    moved: new Map(),
   };
 }
 
@@ -242,7 +310,6 @@ export function initialUiState(
     grids: new Map(),
     gridWins: new Map(),
     margins: new Map(),
-    scrollDeltas: false,
     floatLabels: new Map(),
     windows: new Map(),
     hl: new Map(),
@@ -259,6 +326,13 @@ export function initialUiState(
     popupmenu: undefined,
     cmdline: [],
     cmdlineBlock: undefined,
+    lastCommand: undefined,
+    prompt: undefined,
+    searchEcho: undefined,
+    showmode: [],
+    showcmd: [],
+    ruler: [],
+    messages: [],
     tabline: undefined,
   };
 }
@@ -371,6 +445,85 @@ function chunksOf(value: unknown): Chunks {
   });
 }
 
+function msgChunksOf(value: unknown): MsgChunk[] {
+  if (!Array.isArray(value)) return [];
+  return value.map((chunk) => {
+    const c = Array.isArray(chunk) ? chunk : [];
+    return { attr: num(c[0]), text: str(c[1]), hl: num(c[2]) };
+  });
+}
+
+/** A message's text, its chunks joined. */
+export function msgText(content: readonly MsgChunk[]): string {
+  return content.map((c) => c.text).join("");
+}
+
+/** Chunks split at their newlines: a message's lines. */
+export function msgLines(content: readonly MsgChunk[]): MsgChunk[][] {
+  const lines: MsgChunk[][] = [[]];
+  for (const chunk of content) {
+    const parts = chunk.text.split("\n");
+    parts.forEach((part, index) => {
+      if (index > 0) lines.push([]);
+      if (part !== "") lines.at(-1)?.push({ ...chunk, text: part });
+    });
+  }
+  return lines;
+}
+
+/** `[2/5]` out of a `search_count` message (`/foo   [2/5]`). */
+function searchCountOf(content: readonly MsgChunk[]): string {
+  return /\[[^\]]*\]\s*$/.exec(msgText(content))?.[0].trim() ?? "";
+}
+
+function msgShow(
+  state: NeovimUiState,
+  changes: RedrawChanges,
+  args: readonly unknown[],
+): void {
+  const msg: MsgShow = {
+    kind: str(args[0]),
+    content: msgChunksOf(args[1]),
+    replaceLast: args[2] === true,
+    history: args[3] === true,
+    append: args[4] === true,
+    id: typeof args[5] === "number" ? String(args[5]) : str(args[5]),
+    trigger: str(args[6]),
+  };
+  changes.messages = true;
+  switch (msg.kind) {
+    case "confirm": {
+      // What was said with it (the swap file's E325) is its heading: one
+      // screen of Neovim's, shown together over the prompt.
+      const said = state.messages.flatMap((m) =>
+        m.type === "show" && m.msg.kind !== "empty" ? [m.msg] : [],
+      );
+      state.messages = state.messages.filter((m) => m.type !== "show");
+      state.prompt = [...said, msg].flatMap((m) => msgLines(m.content));
+      return;
+    }
+    case "search_cmd":
+      state.searchEcho = { text: msgText(msg.content).trimEnd(), count: "" };
+      return;
+    case "search_count":
+      state.searchEcho = {
+        text:
+          state.searchEcho?.text ??
+          msgText(msg.content)
+            .replace(/\[[^\]]*\]\s*$/, "")
+            .trimEnd(),
+        count: searchCountOf(msg.content),
+      };
+      return;
+    case "empty":
+      // `:echo ""`: what shares the command line's rows is cleared.
+      state.searchEcho = undefined;
+      return;
+    default:
+      state.messages.push({ type: "show", msg });
+  }
+}
+
 function gridOrNew(state: NeovimUiState, id: number): Grid {
   let grid = state.grids.get(id);
   if (!grid) {
@@ -421,6 +574,10 @@ function gridScroll(
   const right = Math.min(num(args[4]), grid.width);
   const rows = num(args[5]);
   if (rows === 0) return;
+  changes.moved.set(
+    grid.id,
+    changes.moved.has(grid.id) ? null : { top, bot, left, right, rows },
+  );
   const w = grid.width;
   const copyRow = (to: number, from: number) => {
     for (let col = left; col < right; col += 1) {
@@ -486,6 +643,7 @@ function applyEvent(
       changes.layout = true;
       changes.popupmenu = true;
       changes.cmdline = true;
+      changes.messages = true;
       changes.tabline = true;
       changes.options = true;
       return;
@@ -595,17 +753,6 @@ function applyEvent(
       changes.layout = true;
       return;
     }
-    case "msg_set_pos": {
-      const grid = num(args[0]);
-      gridOrNew(state, grid);
-      setWindow(state, grid, {
-        kind: "message",
-        row: num(args[1]),
-        scrolled: args[2] === true,
-      });
-      changes.layout = true;
-      return;
-    }
     case "win_viewport": {
       state.gridWins.set(num(args[0]), num(args[1]));
       const window = state.windows.get(num(args[0]));
@@ -617,9 +764,7 @@ function applyEvent(
         curcol: num(args[5]),
         lineCount: num(args[6]),
       };
-      // 0.10+: how many screen rows the view scrolled, for a GUI that
-      // animates it (0.9 sends none).
-      if (args.length > 7) state.scrollDeltas = true;
+      // How many screen rows the view scrolled, for a GUI that animates it.
       const delta = num(args[7]);
       if (delta !== 0) {
         const grid = num(args[0]);
@@ -725,7 +870,10 @@ function applyEvent(
         ...state.cmdline.filter((one) => one.level < level),
         shown,
       ];
+      // A new command line is typed where the last search was echoed.
+      if (shown.prompt === "") state.searchEcho = undefined;
       changes.cmdline = true;
+      changes.messages = true;
       return;
     }
     case "cmdline_pos": {
@@ -741,12 +889,19 @@ function applyEvent(
       return;
     }
     case "cmdline_hide": {
-      // 0.9 sends no level; 0.10 sends it. Without one, the innermost goes.
-      const level = args.length > 0 ? num(args[0]) : undefined;
-      state.cmdline =
-        level === undefined
-          ? state.cmdline.slice(0, -1)
-          : state.cmdline.filter((one) => one.level < level);
+      const level = num(args[0], 1);
+      const aborted = args[1] === true;
+      const hidden = state.cmdline.find((one) => one.level === level);
+      if (hidden && !aborted && hidden.prompt === "" && hidden.firstc !== "") {
+        state.lastCommand =
+          hidden.firstc + hidden.content.map(([, text]) => text).join("");
+      }
+      state.cmdline = state.cmdline.filter((one) => one.level < level);
+      // A prompt is answered (or abandoned) when its command line goes.
+      if (state.cmdline.length === 0 && state.prompt) {
+        state.prompt = undefined;
+        changes.messages = true;
+      }
       changes.cmdline = true;
       return;
     }
@@ -764,6 +919,40 @@ function applyEvent(
       state.cmdlineBlock = undefined;
       changes.cmdline = true;
       return;
+    case "msg_show":
+      msgShow(state, changes, args);
+      return;
+    case "msg_clear":
+      // The screen was cleared: what shares the command line's rows goes.
+      // Notifications fade by themselves; a prompt waiting stays.
+      state.searchEcho = undefined;
+      if (state.cmdline.length === 0) state.prompt = undefined;
+      changes.messages = true;
+      return;
+    case "msg_showmode":
+      state.showmode = msgChunksOf(args[0]);
+      changes.messages = true;
+      return;
+    case "msg_showcmd":
+      state.showcmd = msgChunksOf(args[0]);
+      changes.messages = true;
+      return;
+    case "msg_ruler":
+      state.ruler = msgChunksOf(args[0]);
+      changes.messages = true;
+      return;
+    case "msg_history_show": {
+      const entries = Array.isArray(args[0]) ? (args[0] as unknown[]) : [];
+      state.messages.push({
+        type: "history",
+        entries: entries.map((entry) => {
+          const e = Array.isArray(entry) ? entry : [];
+          return { kind: str(e[0]), content: msgChunksOf(e[1]) };
+        }),
+      });
+      changes.messages = true;
+      return;
+    }
     case "tabline_update": {
       const tabs = Array.isArray(args[1]) ? (args[1] as unknown[]) : [];
       state.tabline = {
@@ -842,36 +1031,35 @@ export interface GridBox {
   readonly z: number;
   readonly float: boolean;
   readonly win: number | undefined;
-  /**
-   * A float's border is blank cells (`'solid'`, a table of spaces): they
-   * are left out — the float shows its text area where Neovim put it, in
-   * DevHub's own frame, as with no border — and a click there falls through.
-   */
-  readonly crop?: Margins;
-  /** A float with a border of lines: no frame of DevHub's. */
+  /** A float with a border of its own: no padding of DevHub's round it. */
   readonly lined?: boolean;
   /**
-   * That border as a frame (`frame.ts`): the canvas is the text area, the
-   * lines and labels are DevHub's, cut at the line. Without it, a border of
-   * lines is drawn cell for cell.
+   * That border as a frame (`frame.ts`), whatever its cells are (blank,
+   * lines, a table of characters): the canvas is the text area, DevHub's
+   * one rounded line goes through the middle of the border's cells, its
+   * title and footer cells on it. Without it (text in a side, a border
+   * wider than a cell), the border is drawn cell for cell.
    */
   readonly frame?: FloatFrame;
   /** Its border holds text its known `title` / `footer` do not explain. */
   readonly wantsLabels?: boolean;
+  /**
+   * A float its page frames itself (a tmux popup, the chooser's preview):
+   * drawn as its cells, with no panel of DevHub's round it.
+   */
+  readonly bare?: boolean;
 }
 
 /**
- * How a float's border shows: `crop` when its cells are blank (but for rows
- * of text above or below, which are kept), `frame` when it is lines,
- * `lined` when it draws something else, neither without one (or before
- * 0.10, which does not say).
+ * How a float's border shows: `frame` when its cells make one (any
+ * character, a `title` and `footer` on it), `lined` when they draw
+ * something else, neither without one.
  */
 export function floatBorder(
   grid: Grid,
   margins: Margins | undefined,
   labels?: FloatLabels,
 ): {
-  crop?: Margins;
   lined?: boolean;
   frame?: FloatFrame;
   wantsLabels?: boolean;
@@ -881,35 +1069,8 @@ export function floatBorder(
   if (top + right + bottom + left === 0) return {};
   if (top + bottom >= grid.height || left + right >= grid.width)
     return { lined: true };
-  const blank = (row: number, from: number, to: number) => {
-    for (let col = from; col < to; col += 1) {
-      const ch = grid.chars[row * grid.width + col] ?? "";
-      if (ch !== "" && ch !== " ") return false;
-    }
-    return true;
-  };
-  // The edges only: this runs on every paint.
-  let sides = true;
-  for (let row = 0; row < grid.height && sides; row += 1) {
-    sides = blank(row, 0, left) && blank(row, grid.width - right, grid.width);
-  }
-  let keepTop = top;
-  while (keepTop > 0 && blank(top - keepTop, 0, grid.width)) keepTop -= 1;
-  let keepBottom = bottom;
-  while (
-    keepBottom > 0 &&
-    blank(grid.height - bottom + keepBottom - 1, 0, grid.width)
-  )
-    keepBottom -= 1;
-  if (sides && keepTop === 0 && keepBottom === 0) return { crop: margins };
   const seen = analyzeFrame(grid, margins, labels);
   if (seen.frame) return { lined: true, frame: seen.frame };
-  // A blank border with a title or footer (`'solid'` and a `title`): the
-  // blank is left out, the rows with text kept, a header in DevHub's frame.
-  if (sides && left + right > 0)
-    return {
-      crop: { top: top - keepTop, right, bottom: bottom - keepBottom, left },
-    };
   return seen.labels ? { lined: true, wantsLabels: true } : { lined: true };
 }
 
@@ -951,17 +1112,6 @@ export function layoutGrids(state: NeovimUiState): GridBox[] {
         z: 1,
         float: false,
         win: p.win,
-      };
-    } else if (p.kind === "message") {
-      box = {
-        grid: window.grid,
-        row: p.row,
-        col: 0,
-        width: grid.width,
-        height: grid.height,
-        z: 200,
-        float: false,
-        win: undefined,
       };
     } else {
       const anchorWindow = state.windows.get(p.anchorGrid);

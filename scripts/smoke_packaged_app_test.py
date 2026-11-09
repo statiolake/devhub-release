@@ -15,6 +15,8 @@ mechanism, so each is asserted separately.
 
 from __future__ import annotations
 
+import hashlib
+
 import subprocess
 import sys
 import tempfile
@@ -24,11 +26,11 @@ from pathlib import Path
 
 from smoke_packaged_app import (
 	SMOKE_PROFILE,
+	check_app_layout,
 	launch_command,
+	outlives,
 	source_launch_command,
 	user_data_directory,
-	wait_for_workbench,
-	workbench_loaded,
 )
 
 
@@ -65,9 +67,6 @@ class Launch(unittest.TestCase):
 		self.assertIn(str(user_data), self.argv)
 		self.assertEqual(self.argv[self.argv.index("--user-data-dir") + 1], str(user_data))
 
-	def test_extensions_are_installed_into_the_throwaway_state(self) -> None:
-		extensions = Path(self.argv[self.argv.index("--extensions-dir") + 1])
-		self.assertTrue(extensions.is_relative_to(self.state))
 
 
 class SourceLaunch(unittest.TestCase):
@@ -93,28 +92,12 @@ class SourceLaunch(unittest.TestCase):
 		for name in ("HOME", "XDG_CONFIG_HOME", "TMUX_TMPDIR"):
 			self.assertTrue(Path(self.environment[name]).is_relative_to(self.state), name)
 
-	def test_builds_no_remote_extension_host(self) -> None:
-		self.assertEqual(self.environment["DEVHUB_SKIP_REH_BUILD"], "1")
+	def test_keeps_the_path(self) -> None:
 		self.assertEqual(self.environment["PATH"], "/usr/bin")
 
 
-LOADED = "[devhub] workbench view 1000007: its page has finished loading\n"
-
-
-class AfterTheReply(unittest.TestCase):
-	"""The app has to outlive its first workbench, not just answer the socket.
-
-	On Electron 43 the main process crashed as the first workbench view
-	committed its navigation, about a second after the socket had answered, so
-	a reply alone passed a bundle that could not start.
-	"""
-
-	def setUp(self) -> None:
-		self.directory = tempfile.TemporaryDirectory()
-		self.log = Path(self.directory.name) / "app.log"
-
-	def tearDown(self) -> None:
-		self.directory.cleanup()
+class AfterTheOpen(unittest.TestCase):
+	"""The app has to outlive the file it opened, not just answer the socket."""
 
 	def start(self, script: str) -> subprocess.Popen:
 		process = subprocess.Popen([sys.executable, "-I", "-c", script])
@@ -122,33 +105,96 @@ class AfterTheReply(unittest.TestCase):
 		self.addCleanup(process.kill)
 		return process
 
-	def test_recognises_the_line_a_loaded_workbench_prints(self) -> None:
-		self.assertTrue(workbench_loaded("noise\n" + LOADED))
-		self.assertFalse(workbench_loaded("[devhub] workbench view 1000007 created — 1 view(s) in the shell\n"))
+	def test_passes_when_the_app_keeps_running(self) -> None:
+		self.assertIsNone(outlives(self.start("import time; time.sleep(30)"), settle=0.5))
 
-	def test_passes_when_the_app_outlives_a_loaded_workbench(self) -> None:
-		self.log.write_text(LOADED)
-		process = self.start("import time; time.sleep(30)")
-		self.assertIsNone(wait_for_workbench(process, self.log, time.monotonic() + 10, settle=0.5))
+	def test_fails_when_the_app_dies_meanwhile(self) -> None:
+		problem = outlives(self.start("import time; time.sleep(0.2)"), settle=3)
+		self.assertIn("exited after opening the file", problem or "")
 
-	def test_fails_when_the_app_dies_before_a_workbench_loads(self) -> None:
-		self.log.write_text("[devhub] workbench view 1000007 created — 1 view(s) in the shell\n")
-		process = self.start("import os, signal; os.kill(os.getpid(), signal.SIGSEGV)")
-		problem = wait_for_workbench(process, self.log, time.monotonic() + 10, settle=0.5)
-		self.assertIsNotNone(problem)
-		self.assertIn("before any workbench loaded", problem or "")
 
-	def test_fails_when_the_app_dies_during_the_settle_period(self) -> None:
-		self.log.write_text(LOADED)
-		process = self.start("import time; time.sleep(0.3)")
-		problem = wait_for_workbench(process, self.log, time.monotonic() + 10, settle=5)
-		self.assertIn("after a workbench loaded", problem or "")
+class AppLayout(unittest.TestCase):
+	"""What `Resources/app` must hold before the app is worth starting."""
 
-	def test_fails_when_no_workbench_loads_in_time(self) -> None:
-		self.log.write_text("")
-		process = self.start("import time; time.sleep(30)")
-		problem = wait_for_workbench(process, self.log, time.monotonic() + 0.5, settle=0.5)
-		self.assertIn("in time", problem or "")
+	def setUp(self) -> None:
+		self.directory = tempfile.TemporaryDirectory()
+		self.app = Path(self.directory.name)
+
+	def tearDown(self) -> None:
+		self.directory.cleanup()
+
+	def write(self, relative: str, text: str = "x") -> None:
+		path = self.app / relative
+		path.parent.mkdir(parents=True, exist_ok=True)
+		path.write_text(text)
+
+	def lay_out(self) -> None:
+		self.write("package.json", '{"main": "out/main/main.js"}')
+		self.write("product.json", '{"commit": "abc"}')
+		for relative in (
+			"out/main/main.js",
+			"out/vt/ghostty-vt.wasm",
+			"dist/shell/index.html",
+			"node_modules/node-pty/prebuilds/linux-x64/pty.node",
+			"out/nvim/share/nvim/runtime/filetype.lua",
+		):
+			self.write(relative)
+		self.write("out/nvim/bin/nvim", "#!/bin/sh\n")
+		(self.app / "out/nvim/bin/nvim").chmod(0o755)
+		self.write("out/bash/bin/bash", "#!/bin/sh\n")
+		(self.app / "out/bash/bin/bash").chmod(0o755)
+		self.write("out/tmux/bin/tmux", "#!/bin/sh\n")
+		(self.app / "out/tmux/bin/tmux").chmod(0o755)
+		self.write("out/tmux/terminfo/t/tmux-256color")
+		sums = []
+		for name in ("darwin-arm64", "linux-x64", "linux-arm64"):
+			binary = self.app / "out" / "cli" / name / "devhub"
+			self.write(f"out/cli/{name}/devhub", f"devhub for {name}")
+			binary.chmod(0o755)
+			sums.append(f"{hashlib.sha256(binary.read_bytes()).hexdigest()}  {name}/devhub")
+		self.write("out/cli/SHA256SUMS", "\n".join(sums) + "\n")
+
+	def test_a_whole_layout_passes(self) -> None:
+		self.lay_out()
+		self.assertEqual(check_app_layout(self.app, "linux-x64"), [])
+
+	def test_names_a_devhub_that_is_missing_or_not_the_build_s(self) -> None:
+		self.lay_out()
+		(self.app / "out/cli/linux-arm64/devhub").unlink()
+		(self.app / "out/cli/linux-x64/devhub").write_text("changed")
+		faults = check_app_layout(self.app, "linux-x64")
+		self.assertTrue(any("linux-arm64/devhub is missing" in fault for fault in faults))
+		self.assertTrue(any("linux-x64/devhub does not match" in fault for fault in faults))
+
+	def test_names_a_missing_wasm_and_a_missing_prebuild(self) -> None:
+		self.lay_out()
+		(self.app / "out/vt/ghostty-vt.wasm").unlink()
+		faults = check_app_layout(self.app, "darwin-arm64")
+		self.assertTrue(any("ghostty-vt.wasm" in fault for fault in faults))
+		self.assertTrue(any("darwin-arm64" in fault for fault in faults))
+
+	def test_names_a_missing_neovim(self) -> None:
+		self.lay_out()
+		(self.app / "out/nvim/bin/nvim").unlink()
+		faults = check_app_layout(self.app, "linux-x64")
+		self.assertTrue(any("out/nvim/bin/nvim" in fault for fault in faults))
+
+	def test_names_a_missing_bash(self) -> None:
+		self.lay_out()
+		(self.app / "out/bash/bin/bash").unlink()
+		faults = check_app_layout(self.app, "linux-x64")
+		self.assertTrue(any("out/bash/bin/bash" in fault for fault in faults))
+
+	def test_names_a_missing_tmux(self) -> None:
+		self.lay_out()
+		(self.app / "out/tmux/bin/tmux").unlink()
+		faults = check_app_layout(self.app, "linux-x64")
+		self.assertTrue(any("out/tmux/bin/tmux" in fault for fault in faults))
+
+	def test_names_a_build_that_states_no_commit(self) -> None:
+		self.lay_out()
+		self.write("product.json", "{}")
+		self.assertTrue(any("commit" in fault for fault in check_app_layout(self.app, "linux-x64")))
 
 
 if __name__ == "__main__":

@@ -17,16 +17,13 @@ import {
   DomainErrorCode,
   surfaceKeyName,
   abbreviateHome,
-  devContainerConfigLabel,
   agentPresentation as parseAgentPresentation,
   presentationsFor,
   type AgentFailureCode,
   type AgentProfile,
   type AgentControlState,
-  type EditorAttachment,
   type WorkspaceClose,
   type WorkspaceLocation,
-  type WorkspaceRoot,
   type CloseInspectionProjection,
   type ResourceInspection,
   type UnsavedEditorsInspection,
@@ -93,7 +90,6 @@ import {
   type ReplayWire,
   type LayoutWire,
   type WorkspaceLocationWire,
-  type EditorAttachmentWire,
   type WorkspaceStateWire,
   type WorkspaceWire,
   type TerminalPaletteWire,
@@ -107,11 +103,8 @@ import {
   isMacOptionIsMeta,
   type MacOptionIsMeta,
 } from "./macOption.js";
-import {
-  defaultTerminalPalettes,
-  TERMINAL_THEME_VSCODE,
-  type TerminalThemeConfig,
-} from "./terminalPalettes.js";
+import { builtinThemes, terminalPaletteOfTheme } from "./themes/theme.js";
+import { DEFAULT_DARK_THEME, DEFAULT_LIGHT_THEME } from "./themes/selection.js";
 import type { CoordinatorReplay } from "./coordinator.js";
 
 /** A projection that cannot be represented on the wire is a bug, not a state. */
@@ -135,27 +128,22 @@ function paletteWire(palette: TerminalPaletteWire): TerminalPaletteWire {
 }
 
 /**
- * The palettes an Agent pane wears, from the setting and the colour theme.
- *
- * Following the theme, the theme's terminal colours are the pane's colours
- * whichever scheme the page is in — they are the colours of the one theme
- * DevHub is wearing, and that theme is what decides the scheme. Without a
- * theme to read (a controller built in a test) the built-in palettes stand
- * in. Palettes the person named win outright.
+ * The palettes a terminal wears: the colour theme DevHub wears, whichever
+ * scheme the page is in — that theme is what decides the scheme. Without a
+ * theme (a controller built in a test) DevHub's own two stand in.
  */
 export function terminalThemeWire(
-  theme: TerminalThemeConfig,
-  fromVsCode: TerminalPaletteWire | undefined,
+  worn: TerminalPaletteWire | undefined,
 ): TerminalThemeWire {
-  const palettes: { light: TerminalPaletteWire; dark: TerminalPaletteWire } =
-    theme !== TERMINAL_THEME_VSCODE
-      ? theme
-      : fromVsCode
-        ? { light: fromVsCode, dark: fromVsCode }
-        : defaultTerminalPalettes();
+  if (worn) return { light: paletteWire(worn), dark: paletteWire(worn) };
+  const named = (name: string): TerminalPaletteWire => {
+    const theme = builtinThemes().find((one) => one.name === name);
+    if (!theme) throw new SnapshotWireError(`no built-in theme ${name}`);
+    return terminalPaletteOfTheme(theme);
+  };
   return {
-    light: paletteWire(palettes.light),
-    dark: paletteWire(palettes.dark),
+    light: named(DEFAULT_LIGHT_THEME),
+    dark: named(DEFAULT_DARK_THEME),
   };
 }
 
@@ -184,8 +172,9 @@ export function terminalPaletteIsValid(palette: TerminalPaletteWire): boolean {
 export function appearanceWire(
   config: AppearanceConfig,
   sequence: number,
-  vsCodeTerminal: TerminalPaletteWire | undefined,
+  terminal: TerminalPaletteWire | undefined,
   macOptionIsMeta: MacOptionIsMeta = DEFAULT_MAC_OPTION_IS_META,
+  tmuxControlMode = false,
 ): AppAppearanceWire {
   const wire: AppAppearanceWire = {
     sequence,
@@ -197,8 +186,9 @@ export function appearanceWire(
     terminalLineHeight: config.terminalLineHeight,
     terminalScrollSensitivity: config.terminalScrollSensitivity,
     terminalMargin: config.terminalMargin,
-    terminalTheme: terminalThemeWire(config.terminalTheme, vsCodeTerminal),
+    terminalTheme: terminalThemeWire(terminal),
     terminalMacOptionIsMeta: macOptionIsMeta,
+    terminalTmuxControlMode: tmuxControlMode,
   };
   validateAppearanceWire(wire);
   return wire;
@@ -222,6 +212,7 @@ function validateAppearanceWire(wire: AppAppearanceWire): void {
     wire.terminalScrollSensitivity > 20 ||
     wire.terminalMargin > 64 ||
     !isMacOptionIsMeta(wire.terminalMacOptionIsMeta) ||
+    typeof wire.terminalTmuxControlMode !== "boolean" ||
     !terminalPaletteIsValid(wire.terminalTheme.light) ||
     !terminalPaletteIsValid(wire.terminalTheme.dark)
   ) {
@@ -266,8 +257,8 @@ function presentationFrom(split: boolean | undefined): SurfacePresentation {
 
 function layoutWire(layout: SurfaceLayout): LayoutWire {
   switch (layout.kind) {
-    case "workbench":
-      return { kind: "workbench", editorKey: surfaceKeyName(layout.editor) };
+    case "editor":
+      return { kind: "editor", editorKey: surfaceKeyName(layout.editor) };
     case "agent":
       return { kind: "agent", agentKey: surfaceKeyName(layout.agent) };
     case "split":
@@ -316,23 +307,6 @@ function workspaceLocationWire(
       return { kind: "local" };
     case "ssh":
       return { kind: "ssh", host: location.host };
-  }
-}
-
-/** Where the editor is attached, variant for variant. */
-function editorAttachmentWire(
-  root: WorkspaceRoot,
-  editor: EditorAttachment,
-): EditorAttachmentWire {
-  switch (editor.kind) {
-    case "host":
-      return { kind: "host" };
-    case "devContainer": {
-      const label = devContainerConfigLabel(root, editor.configPath);
-      return label === undefined
-        ? { kind: "devContainer" }
-        : { kind: "devContainer", label };
-    }
   }
 }
 
@@ -515,7 +489,6 @@ export function snapshotWire(
     id: workspace.id,
     label: workspace.label,
     location: workspaceLocationWire(workspace.location),
-    editor: editorAttachmentWire(workspace.root, workspace.editor),
     root: workspace.root,
     displayRoot: abbreviateHome(workspace.root, homeOf(workspace.location)),
     key: workspace.key,
@@ -772,12 +745,8 @@ function defaultErrorModule(code: AppErrorCodeWire): AppErrorModuleWire {
     case "settings_refused":
       return "config";
     case "file_not_found":
-    case "editor_provider_missing":
-    case "editor_port_unavailable":
     case "editor_unavailable":
-    case "editor_restarting":
     case "editor_restart_exhausted":
-    case "editor_not_stopped":
       return "editor";
     case "agent_not_connected":
     case "agent_exited":
@@ -788,9 +757,7 @@ function defaultErrorModule(code: AppErrorCodeWire): AppErrorModuleWire {
     case "conversation_stopped":
     case "sessions_unreadable":
     case "usage_unreadable":
-    case "send_to_agent_refused":
       return "agent";
-    case "terminal_launcher_unavailable":
     case "terminal_needs_agent":
     case "terminal_needs_agent_view":
     case "workspace_sessions_left_running":
@@ -833,9 +800,6 @@ export function errorWireAt(
     code === "terminal_needs_agent_view" ||
     // Pressing the chord again is the retry, and it goes further back.
     code === "closed_not_reopened" ||
-    code === "send_to_agent_refused" ||
-    // Pressing the chord again is the retry, once what kept it is gone.
-    code === "editor_not_stopped" ||
     // Trying again opens the same missing file.
     code === "file_not_found"
       ? []
@@ -844,8 +808,6 @@ export function errorWireAt(
         ? ["open_settings"]
         : code === "native_unavailable" ||
             code === "persistence_degraded" ||
-            code === "editor_provider_missing" ||
-            code === "editor_port_unavailable" ||
             code === "editor_unavailable" ||
             code === "editor_restart_exhausted"
           ? ["retry", "open_settings"]

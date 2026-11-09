@@ -359,6 +359,53 @@
   --radius-card: 12px;
   --radius-pill: 999px;
 
+  /* Floating surfaces over a grid of cells (the person's pick, 「接地」;
+   * docs/neovim-editor.md, "Floating surfaces"): DevHub's own — `gui.popup`,
+   * the completion menu, the command line's box and the messages pager,
+   * and tmux's popup, menu, chooser and prompt completion. One set, so no
+   * two surfaces on one screen disagree. Neovim's floats and clusters take
+   * only the radius and the shadow: their content is drawn as Neovim sends
+   * it, in a frame half a cell from it.
+   *
+   *   radius  4px  a quarter of a row: it ends inside the padding (4px
+   *                block, a cell inline; half a cell round a Neovim float),
+   *                so a corner never reaches text and reads as a part's
+   *                corner, not a blob's.
+   *   band    2px  a selected row's band is inset 2px and rounded 2px:
+   *                concentric with the 4px corner (2 + 2).
+   *   pad     4px  block padding inside a DevHub surface's line.
+   *   shadow       close and grounded — offset ≤ 2px, spread ≤ 6px, gone
+   *                within a third of a row: the panel is put down on the
+   *                page, not lifted off it. The same at every size. Black,
+   *                stronger in Dark, where a light shadow cannot be seen.
+   *   arrive       a fade only: something that comes and goes with every
+   *                key does not travel.
+   *   header       a title's or a filter's band is one row tall, the
+   *                cell's height, its text in the UI's face a size under
+   *                the cells' (11px) so it sits inside the row with room
+   *                above and below; a title semibold, a filter's prompt
+   *                regular. One set for every band (a popup's and a menu's
+   *                title, the chooser's filter, and the picker the
+   *                chooser, `vim.ui.select` and snacks will share).
+   *
+   * Colours are the page's, from the theme's own groups: `--float-ground`
+   * (`NormalFloat`), `--float-ink`, `--float-line` (`FloatBorder`, a 1px
+   * line), `--float-band` (a title's band: `StatusLine`'s ground). A tmux
+   * surface derives them from the terminal's colours (`popup.css`). */
+  --float-radius: 4px;
+  --float-band-inset: 2px;
+  --float-pad-block: 4px;
+  --float-shadow-near: light-dark(rgb(0 0 0 / 10%), rgb(0 0 0 / 40%));
+  --float-shadow-far: light-dark(rgb(0 0 0 / 6%), rgb(0 0 0 / 24%));
+  --float-shadow:
+    0 1px 2px var(--float-shadow-near), 0 2px 6px var(--float-shadow-far);
+  /* The same shadow for a union of shapes (a panel of floats). */
+  --float-shadow-filter: drop-shadow(0 1px 2px var(--float-shadow-near))
+    drop-shadow(0 2px 6px var(--float-shadow-far));
+  --float-arrive: float-arrive var(--motion-fast) var(--ease-enter);
+  --float-header-font-size: 11px;
+  --float-header-font-weight: 600;
+
   /* Motion: state changes are shown, never performed — nothing here runs
    * long enough to wait on.
    *
@@ -839,6 +886,13 @@ a {
   text-underline-offset: 2px;
 }
 
+/* A theme changing: the new colours land in one frame (`applyPalette`). */
+:root[data-recoloring] *,
+:root[data-recoloring] *::before,
+:root[data-recoloring] *::after {
+  transition: none !important;
+}
+
 :focus-visible {
   outline: 2px solid var(--focus-ring);
   outline-offset: 2px;
@@ -848,6 +902,12 @@ a {
    in the page's ink, a little wider under the pointer: the native bar with
    its gutter reads as a document's, not a panel's. The thumb is drawn inside
    a transparent border, which is what widens on hover.
+
+   Styled, the bar is never an overlay — on the Mac too it takes its 10px —
+   so a list that grows past its box narrowed by that much the moment it
+   did, and everything in it moved sideways and could wrap anew. Every list
+   that may grow keeps the bar's room whether or not it scrolls
+   (`scrollbar-gutter: stable`; docs/motion.md).
 
    A terminal's is xterm's own, drawn by xterm (it keeps its theme), so its
    subtree is left alone. The workbench is a page of its own and never sees
@@ -881,6 +941,16 @@ a {
     var(--primary) var(--ink-scrollbar-hover),
     transparent
   );
+}
+
+/* A strip that scrolls sideways and shows what lies beyond an edge by
+   fading it (the Neovim tab strip) draws no bar at all. */
+.scrollbar-none {
+  scrollbar-width: none;
+}
+
+.scrollbar-none::-webkit-scrollbar {
+  display: none;
 }
 
 /* Reduce Motion: nothing moves.
@@ -924,5 +994,12 @@ a {
     transition-duration: 0.01ms !important;
     animation-duration: 0.01ms !important;
     animation-iteration-count: 1 !important;
+  }
+}
+
+/* A floating surface arriving (`--float-arrive`): it fades in where it is. */
+@keyframes float-arrive {
+  from {
+    opacity: 0;
   }
 }

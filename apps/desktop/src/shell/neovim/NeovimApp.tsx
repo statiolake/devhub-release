@@ -12,12 +12,13 @@
  * the completion menu, the command line, the tab line — are widgets here,
  * in DevHub's own chrome.
  *
- * **GUI windows** follow the same rule. `require('devhub_gui').open{…}`
+ * **GUI windows** follow the same rule. `require('devhub_gui').webview{…}`
  * opens an ordinary Neovim window on a scratch buffer, and this page paints
  * web content exactly over that window's grid: `:vsplit`, `<C-w>` moves,
  * `:close`, `:only` and tab pages move it, because they move the window.
- * When the cursor enters it, the keyboard goes into it; `<C-w>` gives the
- * keyboard back to Neovim, which reads the rest of the window command.
+ * Its keys are Neovim's, as in normal mode, until a field in it takes them
+ * in insert mode (`guiFrame.ts`); a `keyboard = "content"` page has them
+ * whenever its window is current, and `<C-w>` gives them back.
  *
  * # Its contract with main
  *
@@ -28,38 +29,54 @@
  */
 
 import { useCallback, useEffect, useMemo, useRef, useState } from "react";
+import { createPortal } from "react-dom";
 import { devhub } from "./client";
 import {
   useAppearance,
   useProjection,
   useRaiseFailure,
 } from "../model/pageModel";
+import { decorOf } from "./decor";
 import { NeovimEditor } from "./editor";
-import { cmdlinePlace, cmdlineUiPos, popupmenuPlace } from "./place";
+import { terminalCellFont } from "./cellFont";
+import { cmdlineUiPos, popupmenuPlace } from "./place";
 import {
   currentModeInfo,
+  msgText,
   type Chunks,
+  type CmdlineLevel,
   type GridBox,
+  type MsgChunk,
   type NeovimUiState,
 } from "./redraw";
-import { cmdlineLayout, textCells } from "./cmdline";
-import { ICON_FAMILY, cssColor, fontOf, resolveColors } from "./painter";
-import { familyOf, kindOf, markPath, type Kind } from "./kinds";
+import { cmdlineLayout, cmdlineLead, textCells } from "./cmdline";
+import { routeMessages } from "./messages";
+import {
+  ICON_FAMILY,
+  cssColor,
+  fontOf,
+  resolveColors,
+  uiTypeScale,
+} from "./painter";
+import { CompletionMenu } from "../completion/CompletionMenu";
 import { TabStrip } from "./TabStrip";
 import { InlineImages, Toasts } from "./DecorationViews";
-import {
-  GuiViews,
-  InlineCards,
-  LineDecorations,
-  Popups,
-  type LayerHost,
-} from "./LayerViews";
+import { GuiViews, InlineCards, Popups, type LayerHost } from "./LayerViews";
+import { GuiFrames } from "./FramedView";
 import {
   LAYER_EVENTS,
   NO_LAYERS,
   applyLayerEvent,
   type Layers,
 } from "./layers";
+import {
+  guiControlOf,
+  guiDocument,
+  guiItemsOf,
+  keysIntoFrame,
+  strayKeys,
+  type GuiKeyboard,
+} from "./guiFrame";
 import {
   NO_DECORATIONS,
   applyGuiEvent,
@@ -69,6 +86,7 @@ import {
 import type {
   NeovimGuiWindowWire,
   NeovimGuiWindowsWire,
+  NeovimPlacement,
 } from "../../ipc/neovim";
 import type { AppAppearance } from "../../ipc/appShell";
 
@@ -91,6 +109,7 @@ interface GuiContent {
   readonly title: string;
   readonly html?: string;
   readonly url?: string;
+  readonly keyboard: GuiKeyboard;
 }
 
 /** `workspaceId` is the overlay's key, the id every Neovim call names. */
@@ -121,6 +140,55 @@ function NeovimSurface({
     kind: "connecting",
   });
   const [generation, setGeneration] = useState(0);
+  const surfaceRef = useRef<HTMLDivElement>(null);
+  // Whether the view is on its pane (`NeovimPlacement`) and the grid's
+  // cell is the person's font's (`appearance`): until both, the grid the
+  // view holds is no pane's, and a UI attached at it would have Neovim
+  // reshape its windows. What waits to attach until then.
+  const placed = useRef({
+    view: false,
+    font: false,
+    ready: false,
+    waiting: new Set<() => void>(),
+  });
+  const release = useCallback(() => {
+    const p = placed.current;
+    if (p.ready || !p.view || !p.font) return;
+    p.ready = true;
+    const waiting = [...p.waiting];
+    p.waiting.clear();
+    for (const go of waiting) go();
+  }, []);
+  useEffect(() => {
+    let target: NeovimPlacement | undefined;
+    const check = () => {
+      if (target === undefined) return;
+      if (
+        Math.abs(window.innerWidth - target.width) >= 1 ||
+        Math.abs(window.innerHeight - target.height) >= 1
+      )
+        return;
+      placed.current.view = true;
+      release();
+    };
+    const off = bridge.neovim.onPlaced((placement) => {
+      target = placement;
+      // Over a tmux pane, the view reaches the boundary beside it: this
+      // much of it is past the pane's cells, Neovim's ground. Set here, not
+      // by a render, so the grid is fitted inside it at the attach.
+      const surface = surfaceRef.current;
+      if (surface) {
+        const { top, right, bottom, left } = placement.inset;
+        surface.style.padding = `${String(top)}px ${String(right)}px ${String(bottom)}px ${String(left)}px`;
+      }
+      check();
+    });
+    window.addEventListener("resize", check);
+    return () => {
+      off();
+      window.removeEventListener("resize", check);
+    };
+  }, [bridge, release]);
   const [, setTick] = useState(0);
   const [guiContent, setGuiContent] = useState<ReadonlyMap<number, GuiContent>>(
     new Map(),
@@ -132,12 +200,13 @@ function NeovimSurface({
   const [decorations, setDecorations] = useState<Decorations>(NO_DECORATIONS);
   const [layers, setLayers] = useState<Layers>(NO_LAYERS);
   const frames = useRef(new Map<number, HTMLIFrameElement>());
+  /** The GUI window whose field has the keys (Lua's `edit`, until `leave`). */
+  const [editing, setEditing] = useState<number | undefined>(undefined);
   const reconnectAttempt = useRef(0);
 
   const settings = useMemo(
     () => ({
-      monoFamily: appearance?.terminalFontFamily ?? "",
-      fontSize: appearance?.terminalFontSize ?? 13,
+      font: terminalCellFont(appearance),
       macOptionIsMeta: appearance?.terminalMacOptionIsMeta ?? false,
     }),
     [appearance],
@@ -171,6 +240,39 @@ function NeovimSurface({
       editor;
     const unsubscribe = editor.subscribe(() => {
       setTick((tick) => tick + 1);
+      // Neovim's messages: to the corner, or the pager (`messages.ts`).
+      const events = editor.takeMessages();
+      if (events.length === 0) return;
+      const routed = routeMessages(events, editor.state.lastCommand, (attr) =>
+        editor.state.hl.get(attr),
+      );
+      if (routed.toasts.length > 0) {
+        setDecorations((before) =>
+          routed.toasts.reduce(
+            (state, toast) =>
+              applyGuiEvent(state, "notify", {
+                group: "Neovim",
+                msg: toast.msg,
+                level: toast.level,
+                key: toast.key,
+              }),
+            before,
+          ),
+        );
+      }
+      if (routed.pager) {
+        const { source, title, lines } = routed.pager;
+        call("nvim_exec_lua", [
+          "local M = package.loaded['devhub_gui']; if M and M._pager_show then M._pager_show(...) end",
+          [
+            {
+              source,
+              title,
+              lines: lines.map((line) => line.map((c) => [c.text, c.hl])),
+            },
+          ],
+        ]);
+      }
     });
     const offRedraw = bridge.neovim.onRedraw((id, batches) => {
       if (id === workspaceId) editor.redraw(batches);
@@ -190,6 +292,7 @@ function NeovimSurface({
             next.set(wire.id, {
               id: wire.id,
               title: wire.title,
+              keyboard: wire.keyboard,
               ...(wire.content.kind === "html"
                 ? { html: wire.content.html }
                 : {}),
@@ -216,6 +319,46 @@ function NeovimSurface({
       // scrolled when the placement came, not when it is drawn.
       const scrolled = editor.scrolledRows();
       const rowsOf = (win: number) => scrolled.get(win) ?? 0;
+      if (event.kind === "quick_pick") {
+        // vim.ui.select / vim.ui.input: put to the person in DevHub's quick
+        // pick; Lua's callback runs with the answer (docs/native-picker.md).
+        const asked = event.payload as { id?: unknown } | null;
+        const id = asked?.id;
+        if (typeof id !== "number") return;
+        void bridge.neovim
+          .quickPick(asked as never)
+          .catch(() => -1)
+          .then((answer) => {
+            call("nvim_exec_lua", [
+              "local M = package.loaded['devhub_gui']; if M and M._quick_pick_done then M._quick_pick_done(...) end",
+              [id, answer],
+            ]);
+            editor.focus();
+          });
+        return;
+      }
+      if (event.kind === "decor") {
+        // Where virtual text and folds' text are: set in the UI face.
+        editor.setDecor(decorOf(event.payload));
+        return;
+      }
+      if (event.kind === "gui_keys") {
+        // Lua's word on a GUI window's focus: the page rings, presses or
+        // enters the element; a field entered takes the keys, and gives
+        // them back when Neovim leaves insert mode.
+        const control = guiControlOf(event.payload);
+        if (!control) return;
+        const frame = frames.current.get(control.id);
+        if (control.action === "edit") {
+          setEditing(control.id);
+          frame?.focus();
+        } else if (control.action === "leave") {
+          setEditing((before) => (before === control.id ? undefined : before));
+          editor.focus();
+        }
+        frame?.contentWindow?.postMessage({ devhubControl: control }, "*");
+        return;
+      }
       if (event.kind === "theme") {
         // A window's fillchars changed: what the painter keeps is asked again.
         editor.refreshTheme();
@@ -234,29 +377,37 @@ function NeovimSurface({
     setDecorations(NO_DECORATIONS);
     setLayers(NO_LAYERS);
     let cancelled = false;
-    const size = editor.fit();
-    void bridge.neovim
-      .attach({ workspaceId, cols: size.cols, rows: size.rows })
-      .then((result) => {
-        if (cancelled) return;
-        if (!result.ok) {
-          // While reconnecting by itself, a refused attach (the host still
-          // unreachable) is one more attempt, until they run out.
-          const again = reconnectAttempt.current > 0;
-          setConnection({
-            kind: "failed",
-            message: result.message,
-            reconnect: again,
-          });
-          return;
-        }
-        reconnectAttempt.current = 0;
-        editor.attached(size);
-        setConnection({ kind: "attached", version: result.version });
-        editor.focus();
-      });
+    const attach = () => {
+      if (cancelled) return;
+      const size = editor.fit();
+      void bridge.neovim
+        .attach({ workspaceId, cols: size.cols, rows: size.rows })
+        .then((result) => {
+          if (cancelled) return;
+          if (!result.ok) {
+            // While reconnecting by itself, a refused attach (the host still
+            // unreachable) is one more attempt, until they run out.
+            const again = reconnectAttempt.current > 0;
+            setConnection({
+              kind: "failed",
+              message: result.message,
+              reconnect: again,
+            });
+            return;
+          }
+          reconnectAttempt.current = 0;
+          editor.attached(size);
+          setConnection({ kind: "attached", version: result.version });
+          editor.focus();
+        });
+    };
+    // Once the view is on its pane, at its size (`NeovimPlacement`).
+    const place = placed.current;
+    if (place.ready) attach();
+    else place.waiting.add(attach);
     return () => {
       cancelled = true;
+      place.waiting.delete(attach);
       unsubscribe();
       offRedraw();
       offEnded();
@@ -271,7 +422,11 @@ function NeovimSurface({
 
   useEffect(() => {
     editorRef.current?.updateSettings(settings);
-  }, [settings]);
+    // The person's font is the grid's now: a waiting attach may go.
+    if (appearance === undefined) return;
+    placed.current.font = true;
+    release();
+  }, [settings, appearance, release]);
 
   // An SSH drop: attach again by itself, a few times, further apart.
   const autoReconnect =
@@ -298,11 +453,64 @@ function NeovimSurface({
     const onMessage = (event: MessageEvent) => {
       for (const [id, frame] of frames.current) {
         if (frame.contentWindow !== event.source) continue;
+        if (event.data === null || typeof event.data !== "object") return;
         const data = event.data as {
           devhubSend?: unknown;
           devhubKey?: string;
           devhubFocus?: boolean;
+          index?: unknown;
+          editable?: unknown;
+          devhubFocused?: unknown;
+          devhubItems?: unknown;
+          devhubDeclare?: unknown;
+          devhubStray?: unknown;
         };
+        const lua = (fn: string, ...args: unknown[]) => {
+          bridge.neovim.call({
+            workspaceId,
+            method: "nvim_exec_lua",
+            params: [
+              "local M = package.loaded['devhub_gui']; local fn = ...; if M and M[fn] then M[fn](select(2, ...)) end",
+              [fn, id, ...args],
+            ],
+          });
+        };
+        const items = guiItemsOf(data.devhubItems);
+        if (items) {
+          lua("_gui_items", items);
+          const current = guiWindowsRef.current;
+          frame.contentWindow?.postMessage(
+            {
+              devhubCurrent: current.windows.some(
+                (w) => w.id === id && w.win === current.current,
+              ),
+            },
+            "*",
+          );
+        }
+        if (Array.isArray(data.devhubDeclare)) {
+          lua(
+            "_gui_declare",
+            data.devhubDeclare.filter((k) => typeof k === "string"),
+          );
+        }
+        if (typeof data.devhubFocused === "number") {
+          lua("_gui_focused", data.devhubFocused);
+        }
+        if ("devhubStray" in data) {
+          const keys = strayKeys(
+            data.devhubStray,
+            settingsRef.current.macOptionIsMeta === true,
+          );
+          if (keys !== undefined) {
+            bridge.neovim.call({
+              workspaceId,
+              method: "nvim_input",
+              params: [keys],
+            });
+          }
+          editorRef.current?.focus();
+        }
         if ("devhubSend" in data) {
           bridge.neovim.guiMessage({
             workspaceId,
@@ -329,6 +537,14 @@ function NeovimSurface({
               params: [win],
             });
           }
+          // A click is the focus moving too: on a field, into it (insert
+          // mode); elsewhere the keys stay, or come back, Neovim's.
+          if (guiContentRef.current.get(id)?.keyboard === "neovim") {
+            if (typeof data.index === "number" && data.index >= 0) {
+              lua("_gui_focused", data.index);
+            }
+            if (data.editable !== true) editorRef.current?.focus();
+          }
         }
       }
     };
@@ -339,22 +555,67 @@ function NeovimSurface({
   }, [bridge, workspaceId]);
   const guiWindowsRef = useRef(guiWindows);
   guiWindowsRef.current = guiWindows;
+  const guiContentRef = useRef(guiContent);
+  guiContentRef.current = guiContent;
+
+  // A page with no bridge (a url) says nothing of a click: its frame taking
+  // the focus says it, and its window becomes Neovim's current one.
+  useEffect(() => {
+    const onBlur = () => {
+      window.setTimeout(() => {
+        for (const [id, frame] of frames.current) {
+          if (document.activeElement !== frame) continue;
+          const { windows, current } = guiWindowsRef.current;
+          const win = windows.find((w) => w.id === id)?.win;
+          if (win !== undefined && win !== current) {
+            bridge.neovim.call({
+              workspaceId,
+              method: "nvim_set_current_win",
+              params: [win],
+            });
+          }
+        }
+      }, 0);
+    };
+    window.addEventListener("blur", onBlur);
+    return () => {
+      window.removeEventListener("blur", onBlur);
+    };
+  }, [bridge, workspaceId]);
 
   const editor = editorRef.current;
   const nvim = editor?.state;
 
-  // Keyboard into the GUI window Neovim's cursor is in; back out otherwise.
+  // Keyboard into the current GUI window's frame only while it is the
+  // frame's (a "content" page, or a field Lua entered); Neovim's otherwise.
   const currentGui = guiWindows.windows.find(
     (w) => w.win === guiWindows.current,
   );
+  const currentKeyboard = currentGui && guiContent.get(currentGui.id)?.keyboard;
+  const intoFrame =
+    currentGui !== undefined &&
+    keysIntoFrame(currentKeyboard, editing === currentGui.id);
   useEffect(() => {
     if (!editor) return;
-    if (currentGui === undefined) {
+    if (!intoFrame || currentGui === undefined) {
       if (document.activeElement !== editor.input) editor.focus();
       return;
     }
     frames.current.get(currentGui.id)?.focus();
-  }, [editor, currentGui, guiContent]);
+  }, [editor, currentGui, intoFrame]);
+  // A field whose window is no longer current has lost the keys (Lua
+  // stopped insert mode); the ring shows only in the current window.
+  useEffect(() => {
+    if (editing !== undefined && currentGui?.id !== editing) {
+      setEditing(undefined);
+    }
+    for (const [id, frame] of frames.current) {
+      frame.contentWindow?.postMessage(
+        { devhubCurrent: currentGui?.id === id },
+        "*",
+      );
+    }
+  }, [currentGui, editing]);
 
   const send = useCallback(
     (method: string, params: readonly unknown[]) => {
@@ -364,16 +625,17 @@ function NeovimSurface({
   );
 
   const cell = editor?.cellMetrics();
-  // Where the command line bar is, for plugins that draw beside it.
-  const [posRow, posCol] =
-    editor && cell
-      ? cmdlineUiPos(cmdlinePlace(editor.gridSize().cols, cell.width))
-      : [0, 0];
+  // Where the command line is, for plugins that draw beside it.
+  const [posRow, posCol] = editor
+    ? cmdlineUiPos(editor.cmdlinePlace())
+    : [0, 0];
   const attached = connection.kind === "attached";
+  const screen = editor?.state.grids.has(1) === true;
   useEffect(() => {
-    if (!attached || posRow === 0) return;
+    // Not before grid 1 is there: the rows are counted from it.
+    if (!attached || posRow === 0 || !screen) return;
     send("nvim_set_var", ["ui_cmdline_pos", [posRow, posCol]]);
-  }, [attached, send, posRow, posCol]);
+  }, [attached, send, posRow, posCol, screen]);
 
   // Where each GUI buffer's content is drawn when it is in several windows:
   // the current window if it is one of them, else the first.
@@ -398,11 +660,12 @@ function NeovimSurface({
   const showTabs = tabs !== undefined && tabs.tabs.length > 1;
   const boxes = editor?.gridBoxes() ?? [];
   const fontFamily = editor?.font().family;
+  const fontSize = editor?.font().size;
   const ride = useCallback(() => {
     editorRef.current?.placeRiders();
   }, []);
   const layerHost: LayerHost | undefined =
-    nvim && cell
+    nvim && cell && editor
       ? {
           cell,
           boxes,
@@ -419,11 +682,13 @@ function NeovimSurface({
             editor?.focus();
           },
           ride,
+          over: (grid, part) => editor.over(grid, part),
         }
       : undefined;
 
   return (
     <div
+      ref={surfaceRef}
       className="neovim-surface"
       style={
         nvim
@@ -431,6 +696,10 @@ function NeovimSurface({
               ["--nvim-editor-ground" as string]: cssColor(
                 nvim.defaults.background,
               ),
+              // The type scale of everything DevHub sets in the UI face
+              // (`neovim.css`): from the grid's size, so a larger terminal
+              // font makes the hovers, toasts, labels and code larger too.
+              ...(fontSize !== undefined ? uiTypeScale(fontSize) : {}),
             }
           : undefined
       }
@@ -446,7 +715,7 @@ function NeovimSurface({
         />
       ) : null}
       <div className="nvim-host" ref={hostRef} aria-label="Neovim">
-        {nvim && cell
+        {nvim && cell && editor
           ? guiWindowsInPaintOrder(guiWindows.windows, primaryWindow).map(
               ({ id, win }) => {
                 const box = boxes.find((b) => b.win === win);
@@ -456,16 +725,14 @@ function NeovimSurface({
                   // The same GUI buffer in a second window: its content lives
                   // in one place (one page), so this one
                   // says where, and a click takes the cursor there.
-                  return (
+                  return createPortal(
                     <div
-                      key={`${String(id)}:${String(win)}`}
                       className="nvim-gui-window nvim-gui-elsewhere"
                       style={{
                         left: box.col * cell.width,
                         top: box.row * cell.height,
                         width: box.width * cell.width,
                         height: box.height * cell.height,
-                        zIndex: box.z + 1,
                         background: cssColor(nvim.defaults.background),
                       }}
                       onMouseDown={(event) => {
@@ -477,7 +744,9 @@ function NeovimSurface({
                         {content.title || "GUI window"} is shown in another
                         window
                       </span>
-                    </div>
+                    </div>,
+                    editor.over(box.grid, "covers"),
+                    `${String(id)}:${String(win)}`,
                   );
                 }
                 // Inside a float's border: those cells are Neovim's to draw.
@@ -491,13 +760,14 @@ function NeovimSurface({
                   top: (box.row + inset) * cell.height,
                   width: (box.width - 2 * inset) * cell.width,
                   height: (box.height - 2 * inset) * cell.height,
-                  zIndex: box.z + 1,
                   background: cssColor(nvim.defaults.background),
                 };
                 const current = win === guiWindows.current;
-                return (
+                // In its window's clip: a cover, over the cursor
+                // (`PART_Z`). The clip stays while the grid does, so
+                // the iframe is never moved (which would load it again).
+                return createPortal(
                   <div
-                    key={id}
                     data-gui-id={id}
                     className={[
                       "nvim-gui-window",
@@ -532,10 +802,19 @@ function NeovimSurface({
                       {...(content.url !== undefined
                         ? { src: content.url }
                         : {
-                            srcDoc: guiDocument(content.html ?? "", nvim),
+                            srcDoc: guiDocument(
+                              content.html ?? "",
+                              {
+                                fg: cssColor(nvim.defaults.foreground),
+                                bg: cssColor(nvim.defaults.background),
+                              },
+                              content.keyboard,
+                            ),
                           })}
                     />
-                  </div>
+                  </div>,
+                  editor.over(box.grid, "covers"),
+                  String(id),
                 );
               },
             )
@@ -547,12 +826,13 @@ function NeovimSurface({
               boxes={boxes}
               cell={cell}
               ride={ride}
+              over={(grid, part) => editor.over(grid, part)}
             />
             {layerHost ? (
               <>
-                <LineDecorations layers={layers} host={layerHost} />
                 <InlineCards layers={layers} host={layerHost} />
                 <GuiViews layers={layers} host={layerHost} />
+                <GuiFrames layers={layers} host={layerHost} />
                 <Popups
                   layers={layers}
                   host={layerHost}
@@ -560,7 +840,13 @@ function NeovimSurface({
                 />
               </>
             ) : null}
-            <Cmdline state={nvim} editor={editor} />
+            <CmdwinFrame editor={editor} cmdwin={decorations.cmdwin} />
+            <CmdlineBand state={nvim} editor={editor} />
+            <Cmdline
+              state={nvim}
+              editor={editor}
+              typingCount={decorations.typingCount}
+            />
             <Popupmenu state={nvim} editor={editor} send={send} />
           </>
         ) : null}
@@ -568,7 +854,7 @@ function NeovimSurface({
       <Toasts
         toasts={decorations.toasts}
         dismiss={dismiss}
-        bottom={toastBottom(editor, boxes)}
+        bottom={toastBottom(editor, boxes, decorations.pager)}
         right={toastRight(editor, boxes)}
         surface={editor?.surface()}
         cell={editor?.cellMetrics()}
@@ -614,49 +900,6 @@ function guiWindowsInPaintOrder(
   return [...first, ...rest];
 }
 
-/** The GUI window's page: the person's HTML, with `devhub` to talk to Lua. */
-function guiDocument(html: string, state: NeovimUiState): string {
-  const fg = cssColor(state.defaults.foreground);
-  const bg = cssColor(state.defaults.background);
-  const prelude = `<style>:root{--fg:${fg};--bg:${bg};color-scheme:dark light}html,body{color:var(--fg);background:var(--bg)}</style><script>
-(() => {
-  const listeners = [];
-  window.devhub = {
-    send: (message) => parent.postMessage({ devhubSend: message }, "*"),
-    onMessage: (fn) => listeners.push(fn),
-  };
-  addEventListener("message", (event) => {
-    if (event.source !== parent || !event.data || !("devhubGui" in event.data)) return;
-    for (const fn of listeners) fn(event.data.devhubGui);
-  });
-  addEventListener("keydown", (event) => {
-    if (event.ctrlKey && (event.key === "w" || event.key === "W")) {
-      event.preventDefault();
-      parent.postMessage({ devhubKey: "<C-w>" }, "*");
-      return;
-    }
-    // The Mac's editing keys reach this page as keys (DevHub's menu leaves
-    // them to the Neovim editor): answered here, on this page's selection.
-    if (event.metaKey && !event.ctrlKey && !event.altKey) {
-      const k = event.key.toLowerCase();
-      const command = k === "c" ? "copy" : k === "x" ? "cut" : k === "a" ? "selectAll"
-        : k === "z" ? (event.shiftKey ? "redo" : "undo") : undefined;
-      if (command) {
-        event.preventDefault();
-        document.execCommand(command);
-      }
-    }
-  }, true);
-  addEventListener("pointerdown", () => parent.postMessage({ devhubFocus: true }, "*"), true);
-})();
-</script>`;
-  return prelude + html;
-}
-
-/** The command line bar's padding around its cells, as `neovim.css` rounds it. */
-const CMDLINE_PAD_X = 12;
-const CMDLINE_PAD_Y = 8;
-
 function ChunkSpans({
   chunks,
   state,
@@ -686,36 +929,89 @@ function ChunkSpans({
   );
 }
 
+/** A message's chunks as a command line's (`[attr, text]`). */
+function chunksOfMsg(line: readonly MsgChunk[]): Chunks {
+  return line.map((c) => [c.attr, c.text] as const);
+}
+
 /**
- * `ext_cmdline`: a palette-like bar near the top, the cursor in it. It sits
- * on whole cells in the grid's own font (`cmdlinePlace`), its text laid out
- * cell by cell as Neovim's own command line would hold it (`cmdlineLayout`),
- * so what plugins draw beside the command line — told where it is by
- * `g:ui_cmdline_pos` — lines up with its text, and the caret and an IME's
- * preedit sit on the cell `cmdline_pos` names.
+ * The badge before the text: `:` for a command, `/` `?` for a search, `=`
+ * for an expression — the one mark that says what is typed, in a box that
+ * is otherwise the same for all — or a prompt's own words.
+ */
+function CmdlineLead({
+  line,
+  cell,
+  x,
+}: {
+  readonly line: CmdlineLevel | undefined;
+  readonly cell: { readonly width: number; readonly height: number };
+  readonly x: number;
+}) {
+  if (!line) return null;
+  if (line.firstc !== "") {
+    return (
+      <span
+        className="nvim-cmdline-badge"
+        style={{ left: x, width: textCells(line.firstc) * cell.width }}
+      >
+        {line.firstc}
+      </span>
+    );
+  }
+  // On cells, as the typed text: page text in the grid's face still runs
+  // wider than Neovim's cells, and a prompt is read with its answer.
+  const layout = cmdlineLayout(
+    { content: [[0, line.prompt]], pos: 0, indent: 0 },
+    cmdlineLead(line, 1000),
+  );
+  return (
+    <>
+      {layout.cells.map((c, index) => (
+        <span
+          key={index}
+          className="nvim-cmdline-cell nvim-cmdline-prompt"
+          style={{
+            left: x + c.col * cell.width,
+            top: c.row * cell.height,
+            width: c.cells * cell.width,
+          }}
+        >
+          {c.ch}
+        </span>
+      ))}
+    </>
+  );
+}
+
+/**
+ * `ext_cmdline` and its prompts, in one bordered box at the bottom
+ * (`cmdlinePlace`; the person's pick, mock 2): `:` and `/` share the box,
+ * the search count at its right edge; a prompt (`confirm()`, `inputlist()`,
+ * the swap file's question, `:s///c`) shows its question over its line,
+ * answered with the keys as Neovim reads them. Its text sits on whole
+ * cells in the grid's own font, laid out as Neovim's own command line
+ * would hold it (`cmdlineLayout`), so what plugins draw beside it — told
+ * where it is by `g:ui_cmdline_pos` — lines up with its text, and the
+ * caret and an IME's preedit sit on the cell `cmdline_pos` names.
  */
 function Cmdline({
   state,
   editor,
+  typingCount,
 }: {
   readonly state: NeovimUiState;
   readonly editor: NeovimEditor;
+  readonly typingCount: string;
 }) {
   const line = state.cmdline.at(-1);
-  if (!line && !state.cmdlineBlock) return null;
-  const block = state.cmdlineBlock ?? [];
+  if (!line && !state.cmdlineBlock && !state.prompt) return null;
   const cell = editor.cellMetrics();
   const font = editor.font();
-  const place = cmdlinePlace(editor.gridSize().cols, cell.width);
-  const style: React.CSSProperties = {
-    left: place.col * cell.width - CMDLINE_PAD_X,
-    top: place.row * cell.height - CMDLINE_PAD_Y,
-    width: place.cols * cell.width + 2 * CMDLINE_PAD_X,
-    padding: `${String(CMDLINE_PAD_Y)}px ${String(CMDLINE_PAD_X)}px`,
-    font: fontOf(font),
-    lineHeight: `${String(cell.height)}px`,
-    ["--nvim-cell" as string]: `${String(cell.width)}px`,
-  };
+  const place = editor.cmdlinePlace();
+  const rows = editor.cmdlineRows(place.cols);
+  const inside = place.left + 1;
+  const searching = line?.firstc === "/" || line?.firstc === "?";
   const label =
     line?.firstc === ":"
       ? "Command"
@@ -725,30 +1021,250 @@ function Cmdline({
           ? "Search backward"
           : line?.firstc === "="
             ? "Expression"
-            : line?.prompt
-              ? "Input"
+            : state.prompt || line?.prompt
+              ? "Prompt"
               : "Command";
+  const gridCols = editor.gridSize().cols;
   return (
     <div
-      className="nvim-cmdline"
+      className={
+        editor.paintTheme().cmdheight === 0
+          ? "nvim-cmdline nvim-cmdline-floating"
+          : "nvim-cmdline"
+      }
       role="dialog"
       aria-label={label}
-      style={style}
+      style={{
+        left: place.left,
+        top: place.top,
+        width: place.width,
+        height: place.height,
+        font: fontOf(font),
+        lineHeight: `${String(cell.height)}px`,
+        ["--nvim-cell" as string]: `${String(cell.width)}px`,
+        ["--nvim-label-size" as string]: `${String(font.size - 1)}px`,
+      }}
     >
-      {block.map((chunks, index) => (
-        <div key={index} className="nvim-cmdline-block">
-          <ChunkSpans chunks={chunks} state={state} />
+      <div
+        className="nvim-cmdline-content"
+        style={{ top: place.padY, height: place.rows * cell.height }}
+      >
+        <div className="nvim-cmdline-stack">
+          {(state.prompt ?? []).map((msg, index) => (
+            <div
+              key={`p${String(index)}`}
+              className="nvim-cmdline-message"
+              style={{
+                marginLeft: cell.width - inside,
+                width: (gridCols - 3) * cell.width,
+                // A blank line of the question is a row, as Neovim shows it.
+                minHeight: cell.height,
+              }}
+            >
+              <ChunkSpans chunks={chunksOfMsg(msg)} state={state} />
+            </div>
+          ))}
+          {(state.cmdlineBlock ?? []).map((chunks, index) => (
+            <div
+              key={`b${String(index)}`}
+              className="nvim-cmdline-block"
+              style={{ marginLeft: place.col * cell.width - inside }}
+            >
+              <ChunkSpans chunks={chunks} state={state} />
+            </div>
+          ))}
+          {line ? (
+            <div
+              className="nvim-cmdline-row"
+              style={{ height: rows.text * cell.height }}
+            >
+              <CmdlineLead line={line} cell={cell} x={cell.width - inside} />
+              <CmdlineRow
+                line={line}
+                state={state}
+                cell={cell}
+                cols={place.cols}
+                x={place.col * cell.width - inside}
+                focused={editor.hasKeyboard()}
+              />
+            </div>
+          ) : null}
         </div>
-      ))}
-      {line ? (
-        <CmdlineRow
-          line={line}
-          state={state}
-          cell={cell}
-          cols={place.cols}
-          focused={editor.hasKeyboard()}
-        />
+      </div>
+      {searching && typingCount !== "" ? (
+        <span className="nvim-cmdline-count">{countLabel(typingCount)}</span>
       ) : null}
+    </div>
+  );
+}
+
+/** `3/12` as the box shows it: `3 / 12`. */
+function countLabel(count: string): string {
+  return count.replace(/^\[|\]$/g, "").replace("/", " / ");
+}
+
+/**
+ * The rows `cmdheight` keeps, while nothing is typed: Neovim's own line
+ * there, quietly. Left, the mode (`-- INSERT --`, recording) or, with no
+ * mode to say, the search just entered, where it was typed (the person's
+ * pick: the echo in the same place); right, the search count, `showcmd`
+ * and the ruler, dimmer — counts and keys being typed, glanced at. No
+ * box: it is not being typed into. With `cmdheight=0` there are no rows:
+ * only the search echo is shown, in the box over the status line, for a
+ * few seconds (Neovim draws nothing there either).
+ */
+function CmdlineBand({
+  state,
+  editor,
+}: {
+  readonly state: NeovimUiState;
+  readonly editor: NeovimEditor;
+}) {
+  const echo = state.searchEcho;
+  const [shownEcho, setShownEcho] = useState(echo);
+  const cmdheight = editor.paintTheme().cmdheight;
+  useEffect(() => {
+    setShownEcho(echo);
+    if (!echo || cmdheight > 0) return;
+    const timer = window.setTimeout(() => {
+      setShownEcho(undefined);
+    }, ECHO_MS);
+    return () => {
+      window.clearTimeout(timer);
+    };
+  }, [echo, cmdheight]);
+  if (state.cmdline.length > 0 || state.prompt || state.cmdlineBlock)
+    return null;
+  const mode = state.showmode;
+  const right = [...state.showcmd, ...state.ruler];
+  const searchShown = cmdheight > 0 ? echo : shownEcho;
+  const showEcho = searchShown !== undefined && msgText(mode).trim() === "";
+  if (cmdheight === 0 && !showEcho) return null;
+  if (!showEcho && mode.length === 0 && right.length === 0) return null;
+  const cell = editor.cellMetrics();
+  const font = editor.font();
+  const place = editor.cmdlinePlace();
+  const inside = place.left + 1;
+  const firstc = showEcho ? searchShown.text.slice(0, 1) : "";
+  return (
+    <div
+      className={
+        cmdheight > 0
+          ? "nvim-cmdline nvim-cmdline-band"
+          : "nvim-cmdline nvim-cmdline-floating"
+      }
+      aria-live="polite"
+      style={{
+        left: place.left,
+        top: place.top,
+        width: place.width,
+        height: place.height,
+        font: fontOf(font),
+        lineHeight: `${String(cell.height)}px`,
+        ["--nvim-cell" as string]: `${String(cell.width)}px`,
+        ["--nvim-label-size" as string]: `${String(font.size - 1)}px`,
+      }}
+    >
+      <div
+        className="nvim-cmdline-content"
+        style={{ top: place.padY, height: cell.height }}
+      >
+        {showEcho ? (
+          <>
+            <span
+              className="nvim-cmdline-badge"
+              style={{ left: cell.width - inside, width: cell.width }}
+            >
+              {firstc}
+            </span>
+            <span
+              className="nvim-cmdline-echo"
+              style={{ left: place.col * cell.width - inside }}
+            >
+              {searchShown.text.slice(1)}
+            </span>
+          </>
+        ) : (
+          <span
+            className="nvim-cmdline-echo"
+            style={{ left: cell.width - inside }}
+          >
+            <ChunkSpans chunks={chunksOfMsg(mode)} state={state} />
+          </span>
+        )}
+      </div>
+      <span className="nvim-cmdline-count">
+        {showEcho && searchShown.count !== ""
+          ? countLabel(searchShown.count)
+          : ""}
+        {right.length > 0 && cmdheight > 0 ? (
+          <span className="nvim-cmdline-status">{msgText(right).trim()}</span>
+        ) : null}
+      </span>
+    </div>
+  );
+}
+
+/** How long the search echo stays with `cmdheight=0`, where no row keeps it. */
+const ECHO_MS = 4000;
+
+/**
+ * The command-line window (`q:`, `q/`) as the command line's box grown
+ * upward (mock 2): the same edges and hairline, a header naming it where
+ * the status line above it was, and its own status line and the rows
+ * under it covered by the box. The lines inside are Neovim's window,
+ * untouched: where it is, its cursor and its clicks stay Neovim's; only a
+ * frame is added round it.
+ */
+function CmdwinFrame({
+  editor,
+  cmdwin,
+}: {
+  readonly editor: NeovimEditor;
+  readonly cmdwin: { readonly win: number; readonly type: string } | undefined;
+}) {
+  if (!cmdwin) return null;
+  const box = editor.gridBoxes().find((b) => !b.float && b.win === cmdwin.win);
+  if (!box) return null;
+  const cell = editor.cellMetrics();
+  const font = editor.font();
+  const place = editor.cmdlinePlace();
+  const top = Math.max(0, box.row - 1) * cell.height;
+  const textBottom = (box.row + box.height) * cell.height;
+  const bottom = Math.max(textBottom + cell.height, place.top + place.height);
+  const name =
+    cmdwin.type === ":"
+      ? "Command history"
+      : cmdwin.type === "/" || cmdwin.type === "?"
+        ? "Search history"
+        : "History";
+  return (
+    <div
+      className="nvim-cmdwin"
+      aria-label={name}
+      style={{
+        left: place.left,
+        top,
+        width: place.width,
+        height: bottom - top,
+        ["--nvim-label-size" as string]: `${String(font.size - 1)}px`,
+      }}
+    >
+      <div className="nvim-cmdwin-header" style={{ height: cell.height }}>
+        <span className="nvim-cmdline-badge nvim-cmdwin-badge">
+          {cmdwin.type}
+        </span>
+        <span className="nvim-cmdwin-title">
+          {name} (q{cmdwin.type})
+        </span>
+        <span className="nvim-cmdwin-keys">
+          <kbd>Enter</kbd> run <kbd>Ctrl-C</kbd> close
+        </span>
+      </div>
+      <div
+        className="nvim-cmdwin-foot"
+        style={{ top: textBottom - top, bottom: 0 }}
+      />
     </div>
   );
 }
@@ -759,6 +1275,7 @@ function CmdlineRow({
   focused,
   cell,
   cols,
+  x,
 }: {
   readonly line: NeovimUiState["cmdline"][number];
   readonly state: NeovimUiState;
@@ -766,10 +1283,10 @@ function CmdlineRow({
   readonly focused: boolean;
   readonly cell: { readonly width: number; readonly height: number };
   readonly cols: number;
+  /** Where the text's first cell is, from the box's inside left edge. */
+  readonly x: number;
 }) {
-  const lead = line.firstc || line.prompt || "";
-  const leadCells = Math.min(cols - 1, Math.max(1, textCells(lead)));
-  const layout = cmdlineLayout(line, cols - leadCells);
+  const layout = cmdlineLayout(line, cols);
   const mode = currentModeInfo(state);
   const caretRef = useRef<HTMLSpanElement>(null);
   // Another view has the keyboard: a steady, faint caret, as the grid's.
@@ -831,69 +1348,34 @@ function CmdlineRow({
       : undefined;
   };
   return (
-    <div className="nvim-cmdline-row">
-      <span
-        className="nvim-cmdline-firstc"
-        style={{ width: leadCells * cell.width }}
-      >
-        {lead}
-      </span>
-      <span
-        className="nvim-cmdline-text"
-        style={{ height: layout.rows * cell.height }}
-      >
-        {layout.cells.map((c, index) => (
-          <span
-            key={index}
-            className={
-              c.special
-                ? "nvim-cmdline-cell nvim-cmdline-special"
-                : "nvim-cmdline-cell"
-            }
-            style={{
-              left: c.col * cell.width,
-              top: c.row * cell.height,
-              width: c.cells * cell.width,
-              color: textColor(c.hl),
-            }}
-          >
-            {c.ch}
-          </span>
-        ))}
+    <>
+      {layout.cells.map((c, index) => (
         <span
-          ref={caretRef}
-          className={`nvim-cmdline-caret nvim-cmdline-caret-${shape}${focused ? "" : " nvim-cmdline-caret-unfocused"}`}
-          style={caretStyle}
-          aria-hidden="true"
+          key={index}
+          className={
+            c.special
+              ? "nvim-cmdline-cell nvim-cmdline-special"
+              : "nvim-cmdline-cell"
+          }
+          style={{
+            left: x + c.col * cell.width,
+            top: c.row * cell.height,
+            width: c.cells * cell.width,
+            color: textColor(c.hl),
+          }}
         >
-          {shape === "block" ? (under?.ch ?? "") : ""}
+          {c.ch}
         </span>
+      ))}
+      <span
+        ref={caretRef}
+        className={`nvim-cmdline-caret nvim-cmdline-caret-${shape}${focused ? "" : " nvim-cmdline-caret-unfocused"}`}
+        style={{ ...caretStyle, left: x + layout.caret.col * cell.width }}
+        aria-hidden="true"
+      >
+        {shape === "block" ? (under?.ch ?? "") : ""}
       </span>
-    </div>
-  );
-}
-
-/** A completion kind's mark (`kinds.ts`): a cap-height square on the baseline. */
-function KindMark({
-  kind,
-  color,
-}: {
-  readonly kind: Kind | undefined;
-  readonly color: string | undefined;
-}) {
-  if (!kind) return <span className="nvim-pum-mark" />;
-  const mark = markPath(familyOf(kind), 10);
-  return (
-    <svg className="nvim-pum-mark" viewBox="0 0 10 10" aria-hidden="true">
-      <path
-        d={mark.d}
-        fill={mark.fill ? color : "none"}
-        stroke={mark.fill ? "none" : color}
-        strokeWidth={mark.stroke}
-        strokeLinecap="round"
-        strokeLinejoin="round"
-      />
-    </svg>
+    </>
   );
 }
 
@@ -916,12 +1398,6 @@ function Popupmenu({
   readonly send: (method: string, params: readonly unknown[]) => void;
 }) {
   const menu = state.popupmenu;
-  const listRef = useRef<HTMLDivElement>(null);
-  useEffect(() => {
-    const list = listRef.current;
-    const selected = list?.querySelector<HTMLElement>(".nvim-pum-selected");
-    selected?.scrollIntoView({ block: "nearest" });
-  }, [menu?.selected, menu]);
   if (!menu || menu.items.length === 0) return null;
   const cell = editor.cellMetrics();
   const font = editor.font();
@@ -931,17 +1407,22 @@ function Popupmenu({
     v === undefined ? undefined : cssColor(v);
   const command = menu.grid === -1;
   const box = editor.gridBoxes().find((b) => b.grid === menu.grid);
-  const bar = cmdlinePlace(editor.gridSize().cols, cell.width);
+  const bar = editor.cmdlinePlace();
   // The words start three cells in (padding, mark, gap): the menu goes
   // that far left of its anchor, so a candidate sits over the word it
   // completes.
   const lead = 3 * cell.width;
   const style: React.CSSProperties = {
     ...(command
-      ? {
-          left: (bar.col + menu.col) * cell.width - lead,
-          top: (bar.row + 1) * cell.height + CMDLINE_PAD_Y + 4,
-        }
+      ? // Over the command line's box, its candidates over the word they
+        // complete (`menu.col` counts `firstc`, a cell before the text).
+        popupmenuPlace(
+          { ...editor.areaSize(), height: bar.top },
+          bar.top,
+          (bar.col - 1 + menu.col) * cell.width - lead,
+          cell.height,
+          menu.items.length,
+        )
       : popupmenuPlace(
           editor.areaSize(),
           ((box?.row ?? 0) + menu.row) * cell.height,
@@ -951,72 +1432,47 @@ function Popupmenu({
         )),
     font: fontOf(font),
     lineHeight: `${String(cell.height)}px`,
-    ["--nvim-cell" as string]: `${String(cell.width)}px`,
-    ["--nvim-row" as string]: `${String(cell.height)}px`,
-    ["--nvim-label-size" as string]: `${String(font.size - 1)}px`,
+    ["--completion-cell" as string]: `${String(cell.width)}px`,
+    ["--completion-row" as string]: `${String(cell.height)}px`,
+    ["--completion-label-size" as string]: `${String(font.size - 1)}px`,
     ...(colours?.bg !== undefined ? { background: css(colours.bg) } : {}),
     ...(colours?.fg !== undefined ? { color: css(colours.fg) } : {}),
     ...(colours?.selBg !== undefined
-      ? { ["--nvim-pum-sel-bg" as string]: css(colours.selBg) }
+      ? { ["--completion-sel-bg" as string]: css(colours.selBg) }
       : {}),
     ...(colours?.selFg !== undefined
-      ? { ["--nvim-pum-sel-fg" as string]: css(colours.selFg) }
+      ? { ["--completion-sel-fg" as string]: css(colours.selFg) }
       : {}),
     ...(colours?.kind !== undefined
-      ? { ["--nvim-pum-kind" as string]: css(colours.kind) }
+      ? { ["--completion-kind" as string]: css(colours.kind) }
       : {}),
     ...(colours?.extra !== undefined
-      ? { ["--nvim-pum-extra" as string]: css(colours.extra) }
+      ? { ["--completion-extra" as string]: css(colours.extra) }
       : {}),
     ...(colours?.kindSel !== undefined
-      ? { ["--nvim-pum-kind-sel" as string]: css(colours.kindSel) }
+      ? { ["--completion-kind-sel" as string]: css(colours.kindSel) }
       : {}),
     ...(colours?.extraSel !== undefined
-      ? { ["--nvim-pum-extra-sel" as string]: css(colours.extraSel) }
+      ? { ["--completion-extra-sel" as string]: css(colours.extraSel) }
       : {}),
     ...(theme.surface?.muted !== undefined
-      ? { ["--nvim-pum-muted" as string]: css(theme.surface.muted) }
+      ? { ["--completion-muted" as string]: css(theme.surface.muted) }
       : {}),
   };
   return (
-    <div
-      className="nvim-pum"
+    <CompletionMenu
+      items={menu.items.map((item) => ({
+        word: item.word,
+        kind: item.kind,
+        extra: item.menu,
+      }))}
+      selected={menu.selected}
       style={style}
-      role="listbox"
-      ref={listRef}
-      onMouseDown={(event) => {
-        event.preventDefault();
+      kindColour={(kind) => css(theme.kinds?.colours.get(kind))}
+      onChoose={(index) => {
+        send("nvim_select_popupmenu_item", [index, true, false, {}]);
       }}
-    >
-      {menu.items.map((item, index) => {
-        const kind = kindOf(item.kind);
-        const kindColour = kind ? theme.kinds?.colours.get(kind) : undefined;
-        return (
-          <div
-            key={index}
-            role="option"
-            aria-selected={index === menu.selected}
-            className={
-              index === menu.selected
-                ? "nvim-pum-item nvim-pum-selected"
-                : "nvim-pum-item"
-            }
-            onMouseDown={() => {
-              send("nvim_select_popupmenu_item", [index, true, false, {}]);
-            }}
-          >
-            <KindMark kind={kind} color={css(kindColour) ?? "currentcolor"} />
-            <span className="nvim-pum-word">{item.word}</span>
-            {kind || item.kind.trim() !== "" ? (
-              <span className="nvim-pum-kind">{kind ?? item.kind.trim()}</span>
-            ) : null}
-            {item.menu ? (
-              <span className="nvim-pum-menu">{item.menu}</span>
-            ) : null}
-          </div>
-        );
-      })}
-    </div>
+    />
   );
 }
 
@@ -1028,18 +1484,26 @@ function Popupmenu({
 function toastBottom(
   editor: NeovimEditor | null,
   boxes: readonly GridBox[],
+  pager: number | undefined,
 ): number {
   if (!editor) return 12;
   const cell = editor.cellMetrics();
   const windows = boxes.filter((b) => !b.float && b.win !== undefined);
   if (windows.length === 0) return 12;
   // The status line is the row under the lowest window: clear of its top,
-  // and of messages risen over the windows (a prompt stays readable).
-  const lowest = Math.min(
-    Math.max(...windows.map((b) => b.row + b.height)),
-    editor.messagePanelRow() ?? Number.POSITIVE_INFINITY,
-  );
-  return Math.max(0, editor.areaSize().height - lowest * cell.height);
+  // and of the command line's box when it rises over the windows (a
+  // prompt is never under a notification).
+  const status =
+    Math.max(...windows.map((b) => b.row + b.height)) * cell.height;
+  const state = editor.state;
+  const box =
+    state.cmdline.length > 0 || state.prompt !== undefined
+      ? editor.cmdlinePlace().top
+      : Number.POSITIVE_INFINITY;
+  // And of the pager, which covers the windows' bottom while it is open.
+  const paged = boxes.find((b) => b.float && b.win === pager);
+  const above = paged ? paged.row * cell.height : Number.POSITIVE_INFINITY;
+  return Math.max(0, editor.areaSize().height - Math.min(status, box, above));
 }
 
 /**

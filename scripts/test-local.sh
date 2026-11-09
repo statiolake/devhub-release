@@ -3,7 +3,7 @@
 # Linux included — so a change is iterated on here and CI is only the final
 # check after pushing. `pnpm test:local` runs it.
 #
-#   scripts/test-local.sh                    provision (once, cached), then every stage
+#   scripts/test-local.sh                    provision (seconds once done), then every stage
 #   scripts/test-local.sh vitest pty         just those stages (provisioning is skipped
 #                                            unless named)
 #   scripts/test-local.sh --no-provision     every stage, assuming a provisioned tree
@@ -11,26 +11,28 @@
 #   --stop                                   stop at the first failing stage
 #
 # Stages, and the CI job each one stands for:
-#   provision   system packages (Linux: Xvfb, Electron's libraries, tmux), the
-#               unprivileged test user (under root), `pnpm install`,
-#               scripts/provision-vscode.sh --for dev (the submodule at its
-#               pinned commit, patches and overlay, VS Code's npm ci, vscode/out,
-#               Electron, the built-in extensions) and the desktop build. Stamped
-#               and idempotent: a second run is seconds. Not the app bundle:
+#   provision   system packages (Linux: Xvfb, Electron's libraries), the
+#               unprivileged test user (under root), `pnpm install`, npm's
+#               Electron (scripts/electron-path.sh) and the desktop build,
+#               which fetches the Neovim and the tmux DevHub bundles into
+#               out/nvim and out/tmux (on a Mac it builds that tmux, once)
+#               and needs Go, for the devhub command in cli/.
+#               Idempotent: a second run is seconds. Not the app bundle:
 #               packaging (scripts/build-app.sh) is macOS-only.
 #   fmt         pnpm run fmt                                       checks
 #   lint        pnpm run lint                                      checks
-#   extensions  bridge:check, remote:check, copilot:check          checks
-#   typecheck   pnpm run typecheck (the desktop's main included)   test-desktop
+#   typecheck   pnpm run typecheck (the desktop's main included)   checks
 #   vitest      @devhub/desktop vitest                             test-desktop
 #   pty         @devhub/desktop test:pty (node-pty under Electron) test-desktop
-#   scripts     pnpm run test:scripts (+ darwin_bundle_test on macOS) checks, test-desktop
-#   overlay     patches/vscode-overlay's tests: its extensions' node --test
-#               suites, and its src/ tests in VS Code's own Electron test
-#               runner (devhubVim, modal input, …). Not in CI.
+#               Both run their real-Neovim and real-tmux tests on the
+#               bundled Neovim and tmux (out/nvim and out/tmux, `build:nvim`
+#               and `build:tmux`), never the machine's own.
+#   scripts     pnpm run test:scripts                              checks
+#   cli         pnpm run test:cli (gofmt, go vet, go test in cli/) checks
 #   app         the app smoke test (scripts/smoke_packaged_app.py). On macOS
-#               against dist/DevHub.app when one is built, else — and always on
-#               Linux — against a source run (dev.sh) under xvfb-run.  test-app
+#               against dist/DevHub.app when one is built; on Linux against
+#               the packaged layout (package-nightly.py --layout-only) under
+#               xvfb-run, which also loads its node-pty and its wasm.  test-app
 #
 # Under root, the test stages run as the unprivileged user `devhub-test`
 # (created by `provision`): tests that make a directory unwritable and expect a
@@ -38,13 +40,13 @@
 # machine would disagree. Only the scratch directories those tests write are
 # handed to that user. DEVHUB_TEST_USER=root keeps everything as root.
 #
-# Free disk is reported at the end with what provisioning keeps.
+# Free disk is reported at the end with what the install keeps.
 set -uo pipefail
 
 REPO_ROOT="$(cd "$(dirname "${BASH_SOURCE[0]}")/.." && pwd)"
 cd "$REPO_ROOT"
 OS="$(uname -s)"
-ALL_STAGES=(provision fmt lint extensions typecheck vitest pty scripts overlay app)
+ALL_STAGES=(provision fmt lint typecheck vitest pty scripts cli app)
 
 STOP=0
 NO_PROVISION=0
@@ -87,7 +89,6 @@ TEST_WRITABLE=(
 	apps/desktop/node_modules/.vite
 	apps/desktop/node_modules/.vite-temp
 	apps/desktop/out/test-terminal
-	vscode/.build/crashes
 )
 
 prepare_test_user() {
@@ -121,14 +122,9 @@ prepare_test_user() {
 	fi
 }
 
-# The tmux the terminal tests run on Linux; see provision_tmux.
-TMUX_VERSION="$(cd scripts && python3 -c 'from build_tmux import TMUX; print(TMUX.version)')"
-TEST_TMUX="$REPO_ROOT/tmux-build/release/$TMUX_VERSION/bin/tmux"
-
-# What every test stage runs with: DevHub's tmux where it was provisioned, and
-# a UTF-8 locale (tmux renders what it cannot encode as `_`; CI's runners have
-# one, a container's POSIX default is not one).
-if [ -x "$TEST_TMUX" ]; then export DEVHUB_TEST_TMUX="$TEST_TMUX"; fi
+# What every test stage runs with: a UTF-8 locale (tmux renders what it
+# cannot encode as `_`; CI's runners have one, a container's POSIX default is
+# not one).
 if [ "$OS" = Linux ]; then
 	case "${LC_ALL:-${LC_CTYPE:-${LANG:-}}}" in
 		*UTF-8* | *utf8* | *UTF8* | *utf-8*) ;;
@@ -247,17 +243,18 @@ run_stage() {
 }
 
 # --- provision --------------------------------------------------------------
-# Electron's runtime libraries, Xvfb, and what the tests start (tmux, ssh,
-# lsof, git). Debian/Ubuntu package names; only installed when missing.
+# Electron's runtime libraries, Xvfb, and what the tests start (ssh, lsof,
+# git). Not tmux: the tests and the app run DevHub's own (out/tmux).
+# Debian/Ubuntu package names; only installed when missing.
 LINUX_PACKAGES=(
-	xvfb xauth tmux openssh-client lsof git curl ca-certificates build-essential python3
+	xvfb xauth openssh-client lsof git curl ca-certificates build-essential python3
 	libgtk-3-0t64 libnss3 libasound2t64 libgbm1 libxss1 libxtst6 libxkbfile1 libsecret-1-0
 	libdrm2 libxdamage1 libxrandr2 libxcomposite1 libatk-bridge2.0-0t64 libcups2t64 libkrb5-3
 )
 
 provision_system() {
 	[ "$OS" = Linux ] || return 0
-	command -v dpkg-query >/dev/null || { echo "not Debian/Ubuntu: install Xvfb, xauth, tmux and Electron's libraries yourself"; return 0; }
+	command -v dpkg-query >/dev/null || { echo "not Debian/Ubuntu: install Xvfb, xauth and Electron's libraries yourself"; return 0; }
 	local missing=() package resolved
 	for package in "${LINUX_PACKAGES[@]}"; do
 		resolved="$package"
@@ -288,94 +285,45 @@ provision_test_user() {
 	fi
 }
 
-# The tmux the terminal tests run. They take the machine's own (the macOS
-# runner's is Homebrew's, which is current); Ubuntu 24.04's 3.4 escapes the
-# control characters DevHub frames tmux's listings with, so on Linux the tests
-# get the tmux DevHub itself publishes and installs on Linux hosts
-# (scripts/build_tmux.py, release tmux-<version>), through DEVHUB_TEST_TMUX.
-
-provision_tmux() {
-	[ "$OS" = Linux ] || return 0
-	if [ -x "$TEST_TMUX" ]; then
-		echo "tmux for the tests: $("$TEST_TMUX" -V) at ${TEST_TMUX#"$REPO_ROOT"/}"
-		return 0
-	fi
-	local arch tarball url
-	case "$(uname -m)" in x86_64) arch=x64 ;; aarch64 | arm64) arch=arm64 ;; *) echo "no published tmux for $(uname -m)" >&2; return 1 ;; esac
-	tarball="$(cd scripts && python3 -c "from build_tmux import tarball_name; print(tarball_name('linux', '$arch', '$TMUX_VERSION'))")"
-	url="https://github.com/statiolake/devhub/releases/download/tmux-$TMUX_VERSION/$tarball"
-	mkdir -p "$(dirname "$(dirname "$TEST_TMUX")")"
-	curl -fsSL "$url" | tar -xz --strip-components 1 -C "$(dirname "$(dirname "$TEST_TMUX")")"
-	echo "tmux for the tests: $("$TEST_TMUX" -V), from $url"
-}
-
 provision() {
 	set -e
 	provision_system
 	provision_test_user
-	provision_tmux
-	# node-gyp's Electron headers, where electronjs.org is unreachable; see the
-	# script. `ensure` makes node-gyp keep headers it already has instead of
-	# downloading them again (and deleting them when that fails).
-	scripts/electron-headers-fallback.sh
-	export npm_config_ensure=true
 	pnpm install --frozen-lockfile
-	if [ -z "${GITHUB_TOKEN:-}" ] && command -v gh >/dev/null; then
-		GITHUB_TOKEN="$(gh auth token 2>/dev/null || true)"
-		export GITHUB_TOKEN
-	fi
-	scripts/provision-vscode.sh --for dev
+	echo "electron: $(apps/desktop/scripts/electron-path.sh)"
+	# The build compiles the devhub command (cli/, Go); go.mod states the
+	# version, and GOTOOLCHAIN fetches it when the installed Go is older.
+	command -v go >/dev/null || { echo "Go is not installed: the build needs it for cli/ (https://go.dev/dl/)" >&2; return 1; }
+	echo "go: $(go version)"
 	pnpm --filter @devhub/desktop build
 	set +e
 }
 
 # --- the stages -------------------------------------------------------------
-stage_extensions() {
-	pnpm run bridge:check && pnpm run remote:check && pnpm run copilot:check
-}
-
 stage_vitest() {
 	prepare_test_user || return 1
-	(cd apps/desktop && pnpm run build:terminal) || return 1
+	(cd apps/desktop && pnpm run build:nvim && pnpm run build:bash && pnpm run build:tmux) || return 1
 	(cd apps/desktop && as_test_user node_modules/.bin/vitest run)
 }
 
 stage_pty() {
 	prepare_test_user || return 1
+	(cd apps/desktop && pnpm run build:nvim && pnpm run build:bash && pnpm run build:tmux) || return 1
 	(cd apps/desktop && as_test_user test/terminal/run-under-electron.sh)
 }
 
 stage_scripts() {
 	prepare_test_user || return 1
-	as_test_user python3 -m unittest discover -s scripts -p '*_test.py' || return 1
-	if [ "$OS" = Darwin ]; then
-		(cd scripts && python3 -m unittest darwin_bundle_test)
-	else
-		echo "darwin_bundle_test: macOS-only (it reads the Electron app bundle); CI's macOS job runs it"
-	fi
+	as_test_user python3 -m unittest discover -s scripts -p '*_test.py'
 }
 
-# The overlay's VS Code unit tests: its extensions' node --test suites, and
-# every *.test.ts under patches/vscode-overlay/src, run from vscode/out by VS
-# Code's Electron test runner (vscode/scripts/test.sh), under Xvfb on Linux.
-# One runner per file, the way they are run while developing them: a file
-# that loads a workbench contribution registers its keybindings for the whole
-# process, and another file's census of the default keybindings would see them.
-stage_overlay() {
-	local status=0 f files=() extra=() runner=(vscode/scripts/test.sh)
-	node --test vscode/extensions/devhub-*/test/*.test.js || status=1
-	while IFS= read -r f; do files+=("${f#patches/vscode-overlay/}"); done \
-		< <(find patches/vscode-overlay/src -name '*.test.ts' | LC_ALL=C sort)
-	if [ "$OS" = Linux ]; then
-		runner=(xvfb-run -a -s "-screen 0 1280x1024x24" vscode/scripts/test.sh)
-		# Chromium refuses to run as root with its sandbox on.
-		[ "$(id -u)" = 0 ] && extra+=(--no-sandbox)
-	fi
-	for f in "${files[@]}"; do
-		echo "--- $f"
-		VSCODE_SKIP_PRELAUNCH=1 "${runner[@]}" --run "$f" "${extra[@]}" || { status=1; echo "FAILED: $f"; }
-	done
-	return $status
+# The `devhub` command (cli/, Go): gofmt, vet and its tests, as the test
+# user, with a Go cache of that user's own.
+stage_cli() {
+	prepare_test_user || return 1
+	(cd cli && test -z "$(gofmt -l .)") || { (cd cli && gofmt -l .); return 1; }
+	(cd cli && as_test_user env GOCACHE="${TEST_HOME:-$HOME}/.cache/go-build" GOPATH="${TEST_HOME:-$HOME}/go" go vet ./...) || return 1
+	(cd cli && as_test_user env GOCACHE="${TEST_HOME:-$HOME}/.cache/go-build" GOPATH="${TEST_HOME:-$HOME}/go" go test -count=1 ./...)
 }
 
 stage_app() {
@@ -383,13 +331,15 @@ stage_app() {
 		scripts/smoke_packaged_app.py dist/DevHub.app
 		return
 	fi
-	local build="$LOG_DIR/app-build.log"
+	local build="$LOG_DIR/app-build.log" layout="$REPO_ROOT/.spike/test-local/app-layout"
 	pnpm --filter @devhub/desktop build >"$build" 2>&1 || { tail -40 "$build"; return 1; }
 	if [ "$OS" = Linux ]; then
+		# The packaged app's own tree, run by npm's Electron.
+		scripts/package-nightly.py --layout-only "$layout" >>"$build" 2>&1 || { tail -40 "$build"; return 1; }
 		local args=()
 		# Chromium refuses to run as root with its sandbox on.
 		[ "$(id -u)" = 0 ] && args+=(--electron-arg=--no-sandbox)
-		xvfb-run -a -s "-screen 0 1280x1024x24" scripts/smoke_packaged_app.py --source "${args[@]}"
+		xvfb-run -a -s "-screen 0 1280x1024x24" scripts/smoke_packaged_app.py --layout "$layout" "${args[@]}"
 	else
 		scripts/smoke_packaged_app.py --source
 	fi
@@ -399,11 +349,8 @@ summarize() {
 	local total=$((SECONDS - STARTED_ALL)) line
 	printf '\n\033[1m==> summary\033[0m  (%dm%02ds; logs in %s)\n' $((total / 60)) $((total % 60)) "${LOG_DIR#"$REPO_ROOT"/}"
 	for line in "${RESULTS[@]}"; do echo "  $line"; done
-	echo "  disk: $(df -h "$REPO_ROOT" | awk 'NR==2 {print $4 " free of " $2}'); provisioned:"
-	du -sh vscode/node_modules vscode/out vscode/.build vscode-toolchain 2>/dev/null | sed 's/^/    /'
-	echo "  nested VS Code installs (build/, extensions/*, remote/, test/*): $(
-		find vscode -mindepth 2 -maxdepth 4 -name node_modules -type d -not -path 'vscode/node_modules/*' -prune -print0 2>/dev/null \
-			| du -csh --files0-from=- 2>/dev/null | tail -1 | cut -f1)"
+	echo "  disk: $(df -h "$REPO_ROOT" | awk 'NR==2 {print $4 " free of " $2}'); installed:"
+	du -sh node_modules apps/desktop/node_modules "$(dirname "$(dirname "$(apps/desktop/scripts/electron-path.sh 2>/dev/null)")")" 2>/dev/null | sed 's/^/    /'
 }
 
 for stage in "${STAGES[@]}"; do
@@ -411,12 +358,11 @@ for stage in "${STAGES[@]}"; do
 		provision) run_stage provision provision ;;
 		fmt) run_stage fmt pnpm run fmt ;;
 		lint) run_stage lint pnpm run lint ;;
-		extensions) run_stage extensions stage_extensions ;;
 		typecheck) run_stage typecheck pnpm run typecheck ;;
 		vitest) run_stage vitest stage_vitest ;;
 		pty) run_stage pty stage_pty ;;
 		scripts) run_stage scripts stage_scripts ;;
-		overlay) run_stage overlay stage_overlay ;;
+		cli) run_stage cli stage_cli ;;
 		app) run_stage app stage_app ;;
 	esac
 done

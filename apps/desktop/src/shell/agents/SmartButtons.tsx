@@ -59,6 +59,7 @@ import {
   useState,
   type CSSProperties,
 } from "react";
+import { flushSync } from "react-dom";
 import type { AgentWire } from "../../ipc/appShell";
 import type {
   AgentActionTriggerWire,
@@ -359,10 +360,20 @@ export function SmartButtons({
     agent.presentation === "gui" &&
     (spotNow === undefined ||
       (isAnchoredSpot(spotNow) && spotNow.anchored === "top"));
-  const reserve =
+  //
+  // The room is held, not followed: once the stack has stood on the
+  // composer, its room stays at the most it has taken until the person moves
+  // the stack off. Lines leave when a turn starts and come back when it ends;
+  // a reserve that went with them took the transcript's end down under a
+  // followed conversation as the turn began and back up as it ended — the
+  // whole transcript moving twice a turn for buttons that were not there.
+  const held = useRef(0);
+  const measuredReserve =
     onComposer && present.length > 0 && metrics !== undefined
       ? Math.ceil(metrics.box.height + SPACING.gui.gap)
       : 0;
+  held.current = onComposer ? Math.max(held.current, measuredReserve) : 0;
+  const reserve = held.current;
   useLayoutEffect(() => {
     const surface = own.current?.parentElement?.querySelector<HTMLElement>(
       `[data-surface-key="agent:${agent.id}"]`,
@@ -783,7 +794,11 @@ function useMetrics(
       });
     };
     measure();
-    const observer = new ResizeObserver(measure);
+    // A resize is answered in the frame it is laid out in: set as an
+    // ordinary update, the box was placed a frame after the composer moved,
+    // and while a window was dragged wider it trailed the composer's edge by
+    // up to 8px, frame after frame (docs/motion.md).
+    const observer = new ResizeObserver(() => flushSync(measure));
     for (const each of [pane, box, anchor]) {
       if (each) observer.observe(each);
     }

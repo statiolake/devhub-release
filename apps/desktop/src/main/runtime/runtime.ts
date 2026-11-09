@@ -30,20 +30,10 @@ import type { CancellationToken } from "../terminal/ports.js";
 import type { Pty, PtyLaunch, PtyPlan } from "../terminal/pty.js";
 import type { StreamSink } from "../terminal/streamRun.js";
 import type { SettingsResolvedRuntimeWire } from "../../ipc/settings.js";
-import type { ContainerHostId, RuntimeId } from "../../model/domain.js";
+import type { RuntimeId } from "../../model/domain.js";
 import { errorWireAt, NamedFailure, withDetail } from "../../model/wire.js";
 
 export type { RuntimeId } from "../../model/domain.js";
-
-/**
- * Anything DevHub shells into: a machine a Workspace is on, or a dev container
- * a Workspace's editor is attached to.
- *
- * Wider than `RuntimeId` on purpose, and used only where both really are the
- * same thing — a `devhub --metrics` reading, the machine a generated launcher
- * says it is asking from. A `Runtime` is always a `RuntimeId`.
- */
-export type ShellMachineId = RuntimeId | ContainerHostId;
 
 /**
  * What an answer bigger than its cap means.
@@ -256,7 +246,7 @@ export interface RuntimeCadence {
  * runtime too, and reads as it should — one machine, connected, no latency.
  */
 export interface RuntimeReading {
-	readonly id: ShellMachineId;
+	readonly id: RuntimeId;
 	readonly connected: boolean;
 	/** The ssh ControlMaster's pid, when there is one. */
 	readonly masterPid: number | undefined;
@@ -296,40 +286,14 @@ export interface RuntimeReading {
 }
 
 /**
- * What a machine needs in order to have a `devhub-terminal` on it.
- *
- * The integrated terminal of a workbench runs where the workbench's pty host
- * runs, and for an ssh window that is the far machine. So the launcher is not
- * one file on this Mac any more: it is one per machine, and this is everything
- * a machine that has none needs to be given in order to grow one — the script
- * DevHub already wrote for itself (which is the whole answer when the machine
- * *is* this one), the socket the answer comes back over, and the two facts a
- * far machine cannot discover: which files make up the asking program, and
- * which commit's REH is installed there to run them.
+ * What a machine DevHub does not run on needs in order to have DevHub's
+ * `devhub` command and the `/devhub` skill (`RemoteShellRuntime.terminalLauncher`):
+ * the socket the command talks to, and the skill's text. The command itself
+ * is the runtime's `devhub` delivery.
  */
 export interface TerminalLauncherSpec {
-	/** The launcher DevHub wrote at startup, for the machine it is running on. */
-	readonly localLauncherPath: string;
 	/** DevHub's control socket, on the machine DevHub is running on. */
 	readonly controlSocketPath: string;
-	/**
-	 * The asking program: one self-contained file, as text.
-	 *
-	 * One file rather than a graph of compiled modules, because a graph has to
-	 * be discovered and the discovery is what broke — see
-	 * `readTerminalEntryBundle`. The build bundles it, so a machine that is to
-	 * run it needs this and a Node and nothing else.
-	 */
-	readonly entryText: string;
-	/** What to call it over there. */
-	readonly entryName: string;
-	/**
-	 * The `devhub` command itself, bundled the same way and for the same
-	 * reason, so that a pane on a host can open a file in the window it belongs
-	 * to. See `remoteCliScript`.
-	 */
-	readonly cliText: string;
-	readonly cliEntryName: string;
 	/**
 	 * The `/devhub` skill's SKILL.md, given the path of the `devhub` command
 	 * it should tell an Agent to run (`agent/devhubSkill.ts`). Written beside
@@ -337,34 +301,27 @@ export interface TerminalLauncherSpec {
 	 * there has the skill too. Absent: no skill is written.
 	 */
 	readonly skillText?: ((cli: string) => string) | undefined;
-	/** `product.json`'s `serverDataFolderName`: where the REH lives over there. */
-	readonly serverDataFolderName: string;
-	/**
-	 * The directory the REH this DevHub installs is under —
-	 * `<commit>-<identity>`, `rehInstallKey` — so a source run states it too.
-	 *
-	 * `undefined` only for a DevHub that states no key, which is also a
-	 * DevHub that can open no remote workbench at all, so the refusal is the
-	 * same fact said once.
-	 */
-	readonly serverInstallKey: string | undefined;
 }
 
 /**
  * The tmux one machine runs, and the environment it needs to run in.
  *
- * It is a method on the seam and not a `resolveProgram` at the caller because
- * the two machines answer it differently *in kind*, and the difference is a
- * policy rather than a lookup: this Mac uses the tmux the person installed
- * (`runtimes.tmux`), and a host uses the one DevHub put there. A caller that
- * had to choose between those would be a caller asking which machine it was
- * talking to — the one question this interface exists to stop being asked.
+ * Always DevHub's own, never one found on the PATH, and the same version on
+ * every machine (`product.json`'s `tmuxVersion`): on this machine the one
+ * inside the app (`out/tmux`, `terminal/bundledTmux.ts`), on a host the same
+ * build delivered under `~/.devhub-server/tmux/<version>`. DevHub reads tmux's
+ * answers as a protocol, and those differ between versions (tmux 3.4 escapes
+ * the separators DevHub frames its listings with; its control mode leaves
+ * DevHub's terminal blank), so a tmux DevHub did not choose is not one it
+ * runs. It is still a method on the seam because only a host has to be given
+ * one first.
  *
  * `environment` is what the resolved binary needs in order to be the tmux it
  * is: a shipped tmux carries its own compiled terminfo, and `TERMINFO` is how
- * it is told to read that and not the host's — which on a bare appliance is
- * not there at all. Locally there is nothing to add, and the empty record says
- * so rather than the absence of a field.
+ * a host's is told to read that — a bare appliance has no database at all.
+ * This machine has its own terminal's database, which the bundled tmux reads
+ * (`/usr/share/terminfo`, built in), and the empty record says so rather than
+ * the absence of a field.
  */
 export type TmuxProgram =
 	| {
@@ -372,6 +329,21 @@ export type TmuxProgram =
 			readonly path: string;
 			readonly environment: Readonly<Record<string, string>>;
 	  }
+	| { readonly kind: "unavailable"; readonly reason: string };
+
+/**
+ * The Neovim DevHub runs on one machine — the managed `devhub-nvim` window's,
+ * a pane's `nvim` (the shim's) — as an absolute path there.
+ *
+ * Always DevHub's own, never one found on the PATH: on this Mac the one inside
+ * the app (`out/nvim`, `editor/bundledNeovim.ts`), on a host the same release
+ * delivered like tmux (`~/.devhub-server/nvim/<version>`). DevHub is written
+ * against one Neovim, 0.12, and a person's own `nvim` is whatever version
+ * their package manager had. `unavailable` carries the sentence to show: a
+ * build without one, a musl host, a glibc older than the release needs.
+ */
+export type NeovimProgram =
+	| { readonly kind: "resolved"; readonly path: string }
 	| { readonly kind: "unavailable"; readonly reason: string };
 
 /**
@@ -406,18 +378,15 @@ export function userTmuxConfigDigest(text: string): string {
 	return createHash("sha256").update(text, "utf8").digest("hex").slice(0, 32);
 }
 
-/** A machine's `devhub-terminal`, and whether it can reach DevHub. */
+/** A machine's `devhub` command, and whether it can reach DevHub. */
 export interface TerminalLauncher {
-	/** The path a workbench on that machine names as its terminal profile. */
-	readonly path: string;
 	/**
-	 * `undefined` when the launcher can reach DevHub's control socket; the
+	 * `undefined` when the command can reach DevHub's control socket; the
 	 * sentence saying why it cannot, otherwise.
 	 *
-	 * Not a throw, because a window that cannot have a DevHub terminal is still
-	 * a window a person asked for, and not a silence either: the launcher run
-	 * from that window says the same thing in the terminal tab, and this says it
-	 * in the log and in `devhub --metrics`.
+	 * Not a throw, because a machine whose panes cannot reach DevHub is still
+	 * a machine a person works on, and not a silence either: this says it in
+	 * the log and in `devhub --metrics`.
 	 */
 	readonly unreachable: string | undefined;
 	/**
@@ -544,16 +513,23 @@ export interface Runtime {
 	 * The tmux this machine's adapter runs, installed on it if that is what
 	 * this machine needs. Idempotent: one install per machine per DevHub start.
 	 */
-	tmuxProgram(configured: string, searchPath: string): Promise<TmuxProgram>;
+	tmuxProgram(): Promise<TmuxProgram>;
+
+	/**
+	 * DevHub's Neovim on this machine, installed on it if that is what this
+	 * machine needs (`NeovimProgram`). Idempotent like `tmuxProgram`; an
+	 * unavailable answer is asked again next time.
+	 */
+	neovimProgram(): Promise<NeovimProgram>;
 
 	/**
 	 * What a Claude Agent started on this machine adds to its environment for
-	 * the shell Claude Code insists on — bash or zsh (`agentShell.ts`).
-	 *
-	 * Empty where the machine has one, which is this Mac always. On a host with
-	 * neither, DevHub's own delivered bash as `CLAUDE_CODE_SHELL` and `SHELL`,
-	 * for that Agent's process alone. Rejects, with a sentence naming the
-	 * machine, the reason and the fix, when there is no shell to be had.
+	 * the shell Claude Code runs its Bash tool in: DevHub's own bash as
+	 * `CLAUDE_CODE_SHELL`, for that Agent's process alone — the
+	 * one in the app here (`bundledBash.ts`), the delivered one on a host
+	 * (`agentShell.ts`). Never a bash or zsh found on the machine
+	 * (`docs/bundled-binaries.md`). Rejects, with a sentence naming the
+	 * machine, the reason and the fix, when DevHub's bash cannot be had.
 	 */
 	claudeShell(): Promise<Readonly<Record<string, string>>>;
 
@@ -620,8 +596,8 @@ export interface Runtime {
 	watchGitDirectory(worktree: string, onChange: () => void): Promise<Watcher>;
 
 	/**
-	 * The `devhub-terminal` a workbench on this machine runs, installed if need
-	 * be. Idempotent: one install per machine per DevHub start.
+	 * DevHub's `devhub` command on this machine, installed if need be.
+	 * Idempotent: one install per machine per DevHub start.
 	 */
 	terminalLauncher(spec: TerminalLauncherSpec): Promise<TerminalLauncher>;
 

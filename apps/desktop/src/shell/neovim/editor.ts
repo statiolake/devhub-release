@@ -16,21 +16,26 @@ import {
   gridRowText,
   initialUiState,
   layoutGrids,
+  msgText,
   placeUnplacedWindows,
   type GridBox,
+  type MessageEvent,
   type NeovimUiState,
   type RedrawChanges,
 } from "./redraw";
+import { clearCursorRow } from "./floats";
 import {
   GridPainter,
   ICON_FAMILY,
   cssColor,
+  floatLook,
   fontOf,
   rgbOfCss,
-  parseGuifont,
   resolveColors,
   type FontSpec,
+  type OverPart,
 } from "./painter";
+import { neovimCellFont } from "./cellFont";
 import { escapeInputText, keyToNeovim } from "./keys";
 import { floatLabelsOf } from "./frame";
 import {
@@ -40,8 +45,9 @@ import {
   type PaintTheme,
   type Surface,
 } from "./chrome";
-import { cmdlineLayout, textCells } from "./cmdline";
-import { cmdlinePlace } from "./place";
+import { cmdlineLayout, cmdlineLead, wrappedRows } from "./cmdline";
+import type { Decor } from "./decor";
+import { cmdlinePlace, type CmdlinePlace } from "./place";
 import { SCROLL_LUA, replied, type ScrollRequest } from "./smoothScroll";
 import { rideAnchor, rideArea, rideStyle, type BufposAnchor } from "./riders";
 
@@ -62,8 +68,10 @@ import {
   type MouseTarget,
   type Sash,
 } from "./mouse";
-import { OptionKeys } from "../surfaces/optionKey";
+import { MetaComposition, OptionKeys } from "../surfaces/optionKey";
+import { BaseKeys, layoutMapSource } from "../surfaces/baseKeys";
 import type { MacOptionIsMeta } from "../../model/macOption";
+import { WindowMotion } from "./windowMotion";
 
 /** DevHub's theme, for a Neovim that sets no colours of its own. */
 function themeColors(): {
@@ -86,22 +94,35 @@ export interface NeovimPort {
 }
 
 export interface EditorSettings {
-  /** DevHub's own monospace, used unless `guifont` says otherwise. */
-  readonly monoFamily: string;
-  readonly fontSize: number;
+  /**
+   * The terminal panes' font (`cellFont.ts`), used unless `guifont` or
+   * `linespace` say otherwise.
+   */
+  readonly font: FontSpec;
   readonly macOptionIsMeta: MacOptionIsMeta;
 }
 
 /** How long the cursor's blink takes to fade out or in. */
 const BLINK_FADE_MS = 120;
+/** A cursor's glide from cell to cell (`glideCursor`). */
+const CURSOR_GLIDE_MS = 70;
 
 export class NeovimEditor {
   readonly state: NeovimUiState = initialUiState(themeColors());
   private pending: RedrawChanges = emptyChanges();
   private frame = 0;
   private readonly painter: GridPainter;
+  /** The windows moving as their layout changes (docs/pane-motion.md). */
+  private readonly windowMotion: WindowMotion;
   private readonly gridLayer: HTMLDivElement;
+  private readonly band: HTMLDivElement;
   private readonly cursor: HTMLDivElement;
+  /** Where the cursor was last placed, shown (`glideCursor`). */
+  private cursorAt: { x: number; y: number } | undefined;
+  /** Its glide under way, if any. */
+  private cursorGlide: Animation | undefined;
+  /** The character under a block cursor, painted as the grid paints it. */
+  private readonly cursorCell: HTMLCanvasElement;
   private readonly preedit: HTMLCanvasElement;
   readonly input: HTMLTextAreaElement;
   private ime: ImeState = IDLE;
@@ -119,7 +140,10 @@ export class NeovimEditor {
   private readonly labelsAsked = new Map<number, string>();
   private readonly listeners = new Set<() => void>();
   private dragging: { button: string; target: MouseTarget } | undefined;
-  private dropComposition = false;
+  /** A Meta dead key's composition, dropped (`surfaces/optionKey.ts`). */
+  private readonly metaComposition = new MetaComposition();
+  /** What each physical key types without Option, for Meta chords. */
+  private readonly baseKeys = new BaseKeys();
   private readonly observer: ResizeObserver;
   private disposed = false;
   /**
@@ -152,6 +176,8 @@ export class NeovimEditor {
     this.gridLayer.className = "nvim-grids";
     this.cursor = document.createElement("div");
     this.cursor.className = "nvim-cursor";
+    this.cursorCell = document.createElement("canvas");
+    this.cursor.append(this.cursorCell);
     this.preedit = document.createElement("canvas");
     this.preedit.className = "nvim-preedit";
     this.input = document.createElement("textarea");
@@ -164,9 +190,16 @@ export class NeovimEditor {
     // follows then sits at the end of the preedit, as the overlay draws it.
     this.input.setAttribute("wrap", "off");
     this.input.setAttribute("aria-label", "Neovim");
-    this.gridLayer.append(this.cursor, this.preedit, this.input);
-    host.append(this.gridLayer);
+    this.gridLayer.append(this.cursor, this.input);
+    // The editor's band holds the grids and what the page lays over them;
+    // the preedit is a band of its own over DevHub's command line
+    // (`neovim.css`, the bands).
+    this.band = document.createElement("div");
+    this.band.className = "nvim-editor";
+    this.band.append(this.gridLayer);
+    host.append(this.band, this.preedit);
     this.painter = new GridPainter(this.gridLayer, this.fontSpec());
+    this.windowMotion = new WindowMotion(this.painter, this.gridLayer);
     this.gridLayer.style.font = fontOf(this.painter.fontSpec());
     this.input.style.font = this.gridLayer.style.font;
     this.bindInput();
@@ -177,6 +210,15 @@ export class NeovimEditor {
     this.watchDevicePixelRatio();
     this.watchFonts();
     this.watchViewFocus();
+  }
+
+  /**
+   * Where what the page lays over `grid` as `part` goes (`GridPainter.over`):
+   * in the editor's band, in the grid's own clip, at the grid's stacking
+   * order.
+   */
+  over(grid: number, part: OverPart): HTMLElement {
+    return this.painter.over(grid, part);
   }
 
   /**
@@ -291,6 +333,70 @@ export class NeovimEditor {
     return this.size.cols > 0 ? this.size : this.fit();
   }
 
+  /**
+   * Where the command line is now (`cmdlinePlace`): its box at the bottom,
+   * as tall as what it holds — a prompt's question, a block, the text.
+   */
+  cmdlinePlace(): CmdlinePlace {
+    const size = this.gridSize();
+    const screen = this.state.grids.get(1);
+    const gridCols = screen?.width ?? size.cols;
+    const gridRows = screen?.height ?? size.rows;
+    const cmdheight = this.paintTheme().cmdheight;
+    const line = this.state.cmdline.at(-1);
+    const room = {
+      gridCols,
+      gridRows,
+      cell: this.painter.cell(),
+      cmdheight,
+      statusRow: this.statusRow(gridRows, cmdheight),
+      lead: line ? cmdlineLead(line, gridCols) : 1,
+    };
+    const first = cmdlinePlace(room);
+    return cmdlinePlace({ ...room, rows: this.cmdlineRows(first.cols).total });
+  }
+
+  /**
+   * The command line box's rows: a prompt's question (`confirm`), wrapped
+   * at the box's width; a `cmdline_block`'s lines; the text, wrapped.
+   */
+  cmdlineRows(cols: number): {
+    prompt: number;
+    block: number;
+    text: number;
+    total: number;
+  } {
+    const gridCols = this.state.grids.get(1)?.width ?? this.gridSize().cols;
+    const prompt = (this.state.prompt ?? []).reduce(
+      (n, line) => n + wrappedRows(msgText(line), gridCols - 3),
+      0,
+    );
+    const block = this.state.cmdlineBlock?.length ?? 0;
+    const line = this.state.cmdline.at(-1);
+    const text = line ? cmdlineLayout(line, cols).rows : 1;
+    return { prompt, block, text, total: prompt + block + text };
+  }
+
+  /**
+   * The row under the lowest window (its status line, or the band under
+   * it): where a box with no rows of its own (`cmdheight=0`) sits.
+   */
+  private statusRow(gridRows: number, cmdheight: number): number {
+    let lowest = 0;
+    for (const box of this.boxes) {
+      if (!box.float && box.win !== undefined)
+        lowest = Math.max(lowest, box.row + box.height);
+    }
+    return lowest > 0 ? lowest : Math.max(1, gridRows - cmdheight - 1);
+  }
+
+  /** Messages for the page to route (`messages.ts`): taken, once. */
+  takeMessages(): MessageEvent[] {
+    const taken = this.state.messages;
+    this.state.messages = [];
+    return taken;
+  }
+
   /** The font the grids are painted in. */
   font(): FontSpec {
     return this.painter.fontSpec();
@@ -298,18 +404,6 @@ export class NeovimEditor {
 
   gridBoxes(): readonly GridBox[] {
     return this.boxes;
-  }
-
-  /**
-   * The row messages scrolled up over the windows start at (`:ls`, a
-   * hit-enter prompt), or `undefined` while they keep to their own rows.
-   */
-  messagePanelRow(): number | undefined {
-    for (const box of this.boxes) {
-      const p = this.state.windows.get(box.grid)?.placement;
-      if (p?.kind === "message" && p.scrolled) return box.row;
-    }
-    return undefined;
   }
 
   /** What the colorscheme says beyond the grid (`chrome.ts`). */
@@ -368,17 +462,16 @@ export class NeovimEditor {
     window.clearTimeout(this.themeTimer);
     if (this.frame !== 0) cancelAnimationFrame(this.frame);
     if (this.scrollTick !== 0) cancelAnimationFrame(this.scrollTick);
-    this.gridLayer.remove();
+    this.windowMotion.dispose();
+    this.band.remove();
+    this.preedit.remove();
   }
 
   private fontSpec(): FontSpec {
-    const guifont = parseGuifont(this.state?.options.get("guifont"));
-    const linespace = this.state?.options.get("linespace");
-    return {
-      family: guifont?.family ?? this.settings.monoFamily,
-      size: guifont?.size ?? this.settings.fontSize,
-      linespace: typeof linespace === "number" ? linespace : 2,
-    };
+    return neovimCellFont(this.settings.font, {
+      guifont: this.state?.options.get("guifont"),
+      linespace: this.state?.options.get("linespace"),
+    });
   }
 
   private applyFont(): void {
@@ -397,12 +490,42 @@ export class NeovimEditor {
     if (changes.options) this.applyFont();
     // `cmdheight` is asked with them: it moves when the layout does.
     if (changes.colors || changes.layout) this.askTheme();
-    this.boxes = layoutGrids(this.state);
+    // A panel next to the cursor's row is moved half a row off it, so a
+    // borderless float's padding never covers what is typed
+    // (`clearCursorRow`).
+    const laid = layoutGrids(this.state);
+    const at = laid.find((b) => b.grid === this.state.cursor.grid);
+    this.boxes = clearCursorRow(
+      laid,
+      at === undefined ? undefined : at.row + this.state.cursor.row,
+    );
     this.host.style.background = cssColor(this.state.defaults.background);
-    this.painter.paint(this.state, changes, this.boxes, forceAll);
+    const theme = this.paintTheme();
+    // The floating surfaces' colours (`tokens.css`), for what DevHub draws
+    // over the editor in them: the command line's box, `gui.popup`, the
+    // completion menu.
+    const look = floatLook(theme, this.state.defaults);
+    this.host.style.setProperty("--float-ground", cssColor(look.ground));
+    this.host.style.setProperty("--float-ink", cssColor(look.ink));
+    this.host.style.setProperty("--float-line", cssColor(look.line));
+    this.host.style.setProperty("--float-band", cssColor(look.band));
+    this.host.style.setProperty(
+      "--float-cell",
+      `${String(this.painter.cell().width)}px`,
+    );
+    this.windowMotion.paint(this.state, this.boxes, {
+      now: performance.now(),
+      cmdheight: theme.cmdheight,
+      // A border dragged follows the pointer at once.
+      immediate: this.sashDragged,
+      separator: cssColor(theme.separator ?? this.state.defaults.foreground),
+      draw: () => {
+        this.painter.paint(this.state, changes, this.boxes, forceAll);
+      },
+    });
     this.askFloatLabels();
     this.askFloatAnchors();
-    this.placeCursor();
+    this.placeCursor(changes.scrolled.has(this.state.cursor.grid));
     this.scrollFrame();
     for (const listener of this.listeners) listener();
   }
@@ -477,25 +600,15 @@ export class NeovimEditor {
 
   /**
    * The cursor rides with its window's text while that scrolls in pixels
-   * (a transform, so it does not glide behind it), hidden while its row is
-   * outside the window's text area.
+   * (a transform, so it does not glide behind it); its grid's clip cuts it
+   * where the text area ends.
    */
   private placeCursorScroll(): void {
-    const { grid, row } = this.state.cursor;
+    const { grid } = this.state.cursor;
     const off = this.painter.scrollOffset(grid);
     const ride = off === 0 ? this.painter.floatShift(grid) : -off;
     this.cursor.style.transform =
       ride === 0 ? "" : `translateY(${String(ride)}px)`;
-    const box = this.boxes.find((b) => b.grid === grid);
-    const m = this.state.margins.get(grid);
-    const ch = this.painter.cell().height;
-    const y = row * ch - off;
-    const shown =
-      off === 0 ||
-      !box ||
-      (y >= (m?.top ?? 0) * ch - 0.5 &&
-        y + ch <= (box.height - (m?.bottom ?? 0)) * ch + 0.5);
-    this.cursor.style.visibility = shown ? "" : "hidden";
   }
 
   /**
@@ -543,14 +656,7 @@ export class NeovimEditor {
             ch,
             area,
           )
-        : rideArea(
-            parseFloat(el.style.top),
-            parseFloat(el.style.height),
-            rows,
-            off,
-            ch,
-            area,
-          );
+        : rideArea(rows, off, ch);
       Object.assign(el.style, rideStyle(ride));
     }
   }
@@ -563,6 +669,28 @@ export class NeovimEditor {
    */
   refreshTheme(): void {
     this.askTheme();
+  }
+
+  /**
+   * Where each window's decorations are (Lua's `decor` event): the rows of
+   * the windows whose changed are painted again on the next frame.
+   */
+  setDecor(decor: Decor): void {
+    const changed = new Set(this.painter.setDecor(decor));
+    if (changed.size === 0) return;
+    for (const box of this.boxes) {
+      if (box.win === undefined || !changed.has(box.win)) continue;
+      const grid = this.state.grids.get(box.grid);
+      if (!grid) continue;
+      for (let row = 0; row < grid.height; row += 1) grid.dirty.add(row);
+      this.pending.grids.add(box.grid);
+    }
+    if (this.frame === 0) {
+      this.frame = requestAnimationFrame(() => {
+        this.frame = 0;
+        this.paint();
+      });
+    }
   }
 
   private askTheme(): void {
@@ -741,7 +869,8 @@ export class NeovimEditor {
     return this.cursorBox();
   }
 
-  private placeCursor(): void {
+  /** `scrolled`: Neovim scrolled the cursor's window in this redraw. */
+  private placeCursor(scrolled = false): void {
     const at = this.cursorBox();
     const cell = this.painter.cell();
     const mode = currentModeInfo(this.state);
@@ -754,10 +883,16 @@ export class NeovimEditor {
     this.cursor.style.display = hidden ? "none" : "";
     if (at === undefined) return;
     const { grid, row, col } = this.state.cursor;
+    // Moves glide, briefly — not in Insert mode, where it would trail the
+    // typing, nor under reduced motion. Never across a scroll: the text
+    // moves at once (or rides the display's offset, a transform), and a
+    // cursor gliding to its new row meanwhile would be rows off its cell,
+    // so it goes with the text instead; a glide under way stops where it
+    // is going (`glideCursor`).
+    const scrolling = scrolled || this.painter.scrollView(grid) !== undefined;
+    const glides = !this.state.mode.name.startsWith("insert") && !scrolling;
     const g = this.state.grids.get(grid);
-    const index = g ? row * g.width + col : -1;
-    const char = g && index >= 0 ? (g.chars[index] ?? " ") : " ";
-    const wide = g !== undefined && g.chars[index + 1] === "";
+    const wide = g !== undefined && g.chars[row * g.width + col + 1] === "";
     const attr =
       mode && mode.attrId > 0 ? this.state.hl.get(mode.attrId) : undefined;
     const colors =
@@ -776,8 +911,6 @@ export class NeovimEditor {
     const s = this.cursor.style;
     s.left = `${String(at.x)}px`;
     s.background = cssColor(colors.bg);
-    s.color = cssColor(colors.fg);
-    s.lineHeight = `${String(cell.height)}px`;
     const focused = this.hasKeyboard();
     // Without the keyboard: a block is hollow, a bar or an underline faint.
     this.cursor.classList.toggle(
@@ -792,34 +925,42 @@ export class NeovimEditor {
       s.top = `${String(at.y)}px`;
       s.width = `${String(Math.max(1, Math.round(cell.width * pct)))}px`;
       s.height = `${String(cell.height)}px`;
-      this.cursor.textContent = "";
     } else if (shape === "horizontal") {
       const h = Math.max(1, Math.round(cell.height * pct));
       s.top = `${String(at.y + cell.height - h)}px`;
       s.width = `${String(width)}px`;
       s.height = `${String(h)}px`;
-      this.cursor.textContent = "";
     } else {
       s.top = `${String(at.y)}px`;
       s.width = `${String(width)}px`;
       s.height = `${String(cell.height)}px`;
-      this.cursor.textContent = char === "" ? " " : char;
+      // Its character as the grid draws it, not as text in the page: the
+      // page's line box rounds the font's ascent and descent its own way,
+      // half a pixel off the painter's baseline, and knows nothing of the
+      // cell's bold or italic, its wide cells or box drawing.
+      this.painter.paintCursorCell(
+        this.cursorCell,
+        this.state,
+        this.state.cursor,
+        colors.fg,
+        colors.bg,
+      );
     }
+    this.cursorCell.style.display = shape === "block" ? "" : "none";
     this.placeBlink(
       focused ? (mode?.blinkon ?? 0) : 0,
       mode?.blinkoff ?? 0,
       mode?.blinkwait ?? 0,
       `${String(at.x)},${String(at.y)},${this.state.mode.name},${String(focused)}`,
     );
-    // Moves glide, briefly — not in Insert mode, where it would trail the
-    // typing — and the stylesheet drops it for reduced motion.
-    this.cursor.classList.toggle(
-      "nvim-cursor-glide",
-      !this.state.mode.name.startsWith("insert"),
-    );
-    this.cursor.style.zIndex = String(
-      (this.boxes.find((b) => b.grid === grid)?.z ?? 0) + 1,
-    );
+    // In its grid's own clip: over what rides the text and under what
+    // covers the cells (`PART_Z`), cut by the grid's text area as the
+    // text is, also while that scrolls in pixels.
+    const parent = this.boxes.some((b) => b.grid === grid)
+      ? this.painter.over(grid, "cursor")
+      : this.gridLayer;
+    if (this.cursor.parentElement !== parent) parent.append(this.cursor);
+    this.glideCursor(glides);
     // The IME's candidate window opens at the textarea: keep it on the
     // cursor — the command line's, while the bar is up.
     const ime = this.cmdlineCaret() ?? at;
@@ -830,6 +971,65 @@ export class NeovimEditor {
   }
 
   /**
+   * The cursor is placed at its cell at once (`left`/`top`, the layout at
+   * rest) and shown gliding there from where it was seen: a `translate`
+   * from that difference to nothing, so it ends on its cell to the pixel
+   * and nothing is laid out frame by frame (docs/motion.md). Where it was
+   * seen is its last place plus how far a glide under way still had it;
+   * `glides` false stops one under way where it is going. The scroll's
+   * ride is the `transform`, apart (`placeCursorScroll`).
+   */
+  private glideCursor(glides: boolean): void {
+    const s = this.cursor.style;
+    const to = { x: parseFloat(s.left) || 0, y: parseFloat(s.top) || 0 };
+    // Hidden (busy, the command line up), it is seen nowhere: it comes
+    // back at its cell.
+    const from =
+      this.cursor.style.display === "none" ? undefined : this.cursorAt;
+    this.cursorAt = this.cursor.style.display === "none" ? undefined : to;
+    const running = this.cursorGlide;
+    // Placed again where it is going (a redraw, a blink): the glide goes on.
+    if (
+      glides &&
+      running !== undefined &&
+      from !== undefined &&
+      from.x === to.x &&
+      from.y === to.y
+    )
+      return;
+    let seen = from;
+    if (running !== undefined && from !== undefined) {
+      const [dx = 0, dy = 0] = getComputedStyle(this.cursor)
+        .translate.split(" ")
+        .map((v) => parseFloat(v) || 0);
+      seen = { x: from.x + dx, y: from.y + dy };
+    }
+    running?.cancel();
+    this.cursorGlide = undefined;
+    if (
+      !glides ||
+      seen === undefined ||
+      typeof this.cursor.animate !== "function" ||
+      matchMedia("(prefers-reduced-motion: reduce)").matches
+    )
+      return;
+    const dx = seen.x - to.x;
+    const dy = seen.y - to.y;
+    if (dx === 0 && dy === 0) return;
+    const glide = this.cursor.animate(
+      [
+        { translate: `${String(dx)}px ${String(dy)}px` },
+        { translate: "0px 0px" },
+      ],
+      { duration: CURSOR_GLIDE_MS, easing: "cubic-bezier(0.2, 0.8, 0.2, 1)" },
+    );
+    this.cursorGlide = glide;
+    glide.onfinish = () => {
+      if (this.cursorGlide === glide) this.cursorGlide = undefined;
+    };
+  }
+
+  /**
    * Where the command line's cursor is, in the page's pixels, while the bar
    * is up: the cell `cmdlineLayout` puts it on, as the bar draws it.
    */
@@ -837,16 +1037,14 @@ export class NeovimEditor {
     const line = this.state.cmdline.at(-1);
     if (!line) return undefined;
     const cell = this.painter.cell();
-    const place = cmdlinePlace(this.gridSize().cols, cell.width);
-    const lead = Math.min(
-      place.cols - 1,
-      Math.max(1, textCells(line.firstc || line.prompt || "")),
-    );
-    const { caret } = cmdlineLayout(line, place.cols - lead);
-    const above = this.state.cmdlineBlock?.length ?? 0;
+    const place = this.cmdlinePlace();
+    const { caret } = cmdlineLayout(line, place.cols);
+    const rows = this.cmdlineRows(place.cols);
+    // What does not fit is cut from the top: the text stays in view.
+    const above = rows.prompt + rows.block - (rows.total - place.rows);
     return {
-      x: (place.col + lead + caret.col) * cell.width,
-      y: (place.row + above + caret.row) * cell.height,
+      x: (place.col + caret.col) * cell.width,
+      y: place.textTop + (above + caret.row) * cell.height,
     };
   }
 
@@ -861,7 +1059,7 @@ export class NeovimEditor {
     const cell = this.painter.cell();
     // Cell by cell, as the grid will hold it once committed.
     const layout = preeditLayout(text);
-    // In the bar, in the bar's colours and over it.
+    // In the command line's box, in its colours and over it.
     const style = bar ? getComputedStyle(document.documentElement) : undefined;
     const fg = style
       ? rgbOfCss(style.getPropertyValue("--primary"))
@@ -876,7 +1074,6 @@ export class NeovimEditor {
       fg ?? this.state.defaults.foreground,
       bg ?? this.state.defaults.background,
     );
-    this.preedit.style.zIndex = bar ? "401" : "";
     this.preedit.style.left = `${String(at.x)}px`;
     this.preedit.style.top = `${String(at.y)}px`;
     // The textarea's caret — where the IME opens its candidates — after the
@@ -898,15 +1095,22 @@ export class NeovimEditor {
   }
 
   private imeEvent(event: ImeEvent): void {
+    if (event.type === "reset") {
+      this.metaComposition.reset();
+    } else if (this.metaComposition.drops(event.type)) {
+      // A Meta key's composition: nothing of it is drawn or sent, and the
+      // textarea is emptied once it is over, which drops the mark.
+      if (event.type === "compositionend") {
+        setTimeout(() => {
+          if (!this.metaComposition.active) this.input.value = "";
+        }, 0);
+      }
+      return;
+    }
     const step = imeStep(this.ime, event);
     this.ime = step.state;
     if (step.commit !== undefined) {
-      if (this.dropComposition) {
-        this.dropComposition = false;
-      } else if (
-        event.type === "input" &&
-        event.inputType === "insertFromPaste"
-      ) {
+      if (event.type === "input" && event.inputType === "insertFromPaste") {
         this.port.call("nvim_paste", [step.commit, true, -1]);
       } else {
         this.send(escapeInputText(step.commit));
@@ -918,26 +1122,48 @@ export class NeovimEditor {
 
   private bindInput(): void {
     const input = this.input;
+    void this.baseKeys.loadLayout(layoutMapSource());
+    // Option as Meta is by the physical key (`surfaces/baseKeys.ts`) and is
+    // decided before the composition check: Chromium may hand an Option
+    // chord to the input method (a dead key: `key` "Dead", keyCode 229) and
+    // it is still Meta. A composition such a key starts is dropped, and the
+    // keys typed during it are sent here by their physical key.
     input.addEventListener("keydown", (event) => {
       const meta = this.optionKeys.isMeta(this.settings.macOptionIsMeta, event);
-      if (event.isComposing || this.ime.composing) return;
+      const optionMeta = meta && event.altKey;
+      const dropping = this.metaComposition.active;
+      if (!optionMeta && !dropping) {
+        this.baseKeys.learn(event);
+        if (event.isComposing || this.ime.composing || event.keyCode === 229) {
+          this.metaComposition.keydown(false);
+          return;
+        }
+      }
+      // An IME's composition in flight keeps every key, Option's too.
+      if (
+        optionMeta &&
+        !dropping &&
+        (event.isComposing || this.ime.composing)
+      ) {
+        return;
+      }
+      this.metaComposition.keydown(optionMeta);
       // Cmd+V is the menu's Paste, which arrives as an `input` and is
       // handed to `nvim_paste`; Cmd+Q and the chords never get here.
       if (event.metaKey && (event.key === "v" || event.key === "V")) return;
-      const keys = keyToNeovim(event, meta);
-      if (keys === undefined) {
-        // A Meta key whose Option is also a dead key starts a composition
-        // macOS cannot be told not to start: its text is dropped.
-        if (meta && event.altKey) this.dropComposition = true;
-        return;
+      let keys = keyToNeovim(event, meta, this.baseKeys);
+      if (keys === undefined && dropping && !optionMeta) {
+        // A plain key while a Meta dead key's mark is dropped: macOS has
+        // composed it (`ñ`), so it is the physical key's own character.
+        const text = this.baseKeys.base(event.code, event.shiftKey);
+        if (text !== undefined) keys = escapeInputText(text);
       }
+      if (keys === undefined) return;
       event.preventDefault();
-      if (meta) this.dropComposition = true;
       this.send(keys);
     });
     input.addEventListener("keyup", (event) => {
       this.optionKeys.isMeta(this.settings.macOptionIsMeta, event);
-      if (!event.altKey) this.dropComposition = false;
     });
     input.addEventListener("compositionstart", () => {
       this.imeEvent({ type: "compositionstart" });
@@ -976,6 +1202,8 @@ export class NeovimEditor {
       else if (event.inputType === "historyRedo") menuKey(event, "<D-Z>");
     });
     input.addEventListener("focus", () => {
+      // The input source may have changed while the keys were elsewhere.
+      void this.baseKeys.loadLayout(layoutMapSource());
       this.syncFocus();
     });
     input.addEventListener("blur", () => {
@@ -1030,10 +1258,37 @@ export class NeovimEditor {
         at.col,
       ]);
     };
-    // A GUI window and a popup are DevHub's: their own clicks and wheel.
+    // A GUI window, a view (framed or not), a card and a popup are DevHub's: their
+    // own clicks and wheel (all but the popup are in the grids' layer, in
+    // their window's clip).
     const ownedByGui = (event: Event) =>
-      (event.target as HTMLElement).closest(".nvim-gui-window, .nvim-popup") !==
-      null;
+      (event.target as HTMLElement).closest(
+        ".nvim-gui-window, .nvim-popup, .nvim-view, .nvim-inline-card, .nvim-view-frame",
+      ) !== null || forwardedToFrame(event);
+    // A framed view (gui.view{ frame }) lies over its float, under the levels
+    // of the floats above it (its preview's): a level takes the event, so it
+    // is handed to the frame's element under the pointer, unless a grid is
+    // drawn there first (the preview's cells are Neovim's).
+    const forwardedToFrame = (event: Event): boolean => {
+      if (!(event instanceof MouseEvent) || event.isTrusted === false)
+        return false;
+      for (const el of document.elementsFromPoint(
+        event.clientX,
+        event.clientY,
+      )) {
+        if (el instanceof HTMLCanvasElement) return false;
+        if (el.closest(".nvim-view-frame")) {
+          const copy =
+            event instanceof WheelEvent
+              ? new WheelEvent(event.type, event)
+              : new MouseEvent(event.type, event);
+          el.dispatchEvent(copy);
+          event.preventDefault();
+          return true;
+        }
+      }
+      return false;
+    };
     layer.addEventListener("mousedown", (event) => {
       if (ownedByGui(event)) return;
       event.preventDefault();

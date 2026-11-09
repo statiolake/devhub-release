@@ -20,15 +20,9 @@ import {
 	type ControlOpenRequest,
 	type ControlRequest,
 	type ControlResponse,
-	type DevContainerConfigsAnswer,
-	type ReattachTargetWire,
-	type RebuildWire,
-	type RemoteEndpointAnswer,
-	type TerminalProfileAnswer,
-	type WindowFolderWire,
 } from "./protocol.js";
-import type { PortsConfiguration } from "../runtime/portForward.js";
 import type { TellCommand } from "./tell/command.js";
+import { tellFromWords } from "./tell/request.js";
 
 /** Longer than any request DevHub sends; short enough that nothing accumulates. */
 const MAX_REQUEST_BYTES = 64 * 1024;
@@ -53,13 +47,6 @@ export interface ControlHandlers {
 		args: readonly string[],
 		cwd: string,
 	): Promise<string>;
-	installExtensions(
-		targets: readonly string[],
-		force: boolean,
-		cwd: string,
-	): Promise<string>;
-	uninstallExtensions(ids: readonly string[], force: boolean): Promise<string>;
-	listExtensions(showVersions: boolean): Promise<string>;
 	version(): Promise<string>;
 	/** One reading of the app's own cost, as JSON. */
 	metrics(): Promise<string>;
@@ -70,71 +57,7 @@ export interface ControlHandlers {
 		machine?: string | undefined,
 		as?: string | undefined,
 	): Promise<{ readonly message: string; readonly data: unknown }>;
-	/**
-	 * The command line the workbench rooted at `root` — or the folderless one,
-	 * for `null` — starts its integrated terminal with.
-	 *
-	 * `machine` is the `RuntimeId` of the computer that `root` is a path on, so
-	 * that a path is matched against the Workspaces that are actually on it.
-	 */
-	/**
-	 * A port on this Mac reaching `host:port` on `machine`, open until
-	 * `close` — which the server calls when the asking connection goes away.
-	 */
-	forwardPort(
-		machine: string,
-		host: string,
-		port: number,
-		localPort: number | undefined,
-		requireLocalPort: boolean,
-	): Promise<{ readonly localPort: number; close(): void }>;
-	/** What `machine`'s dev container definition says about ports. */
-	devContainerPorts(machine: string): Promise<PortsConfiguration>;
-	terminalProfile(
-		machine: string,
-		root: string | null,
-		workspace: string | undefined,
-	): Promise<TerminalProfileAnswer>;
-	/**
-	 * Where a workbench on `machine` connects, and with what token.
-	 *
-	 * It answers rather than throws, and that is the one thing about this
-	 * handler that is not like the others. Every other request here fails into
-	 * one shape — a sentence — because there is one thing to do with a failed
-	 * `devhub open`. A failed resolve has *two*, and VS Code picks between them
-	 * from the error class the extension throws: a `TemporarilyNotAvailable` is
-	 * retried by both of its loops, a `NotAvailable` makes it give up at once.
-	 * Whether asking again could help is known where the failure happened and
-	 * nowhere else — a host that is asleep against a host that is not a machine
-	 * DevHub supports — so it travels with the failure instead of being guessed
-	 * at from its wording downstream.
-	 */
-	resolveRemote(machine: string, attempt: number): Promise<RemoteResolution>;
-	/** Which definitions a window's Workspace has; see `DevContainerConfigsAnswer`. */
-	devContainerConfigs(
-		window: WindowFolderWire,
-	): Promise<DevContainerConfigsAnswer>;
-	/**
-	 * Where the build log is of the container the window's Workspace's
-	 * folder makes from the definition `configPath`.
-	 */
-	devContainerBuildLog(
-		window: WindowFolderWire,
-		configPath: string,
-	): Promise<string>;
-	/** Move a window's editor; resolves once the new workbench is open. */
-	reattachEditor(
-		window: WindowFolderWire,
-		to: ReattachTargetWire,
-		rebuild?: RebuildWire,
-	): Promise<void>;
 }
-
-/** What `resolveRemote` answers: an endpoint, or a refusal that says whether
- * it is worth asking again. */
-export type RemoteResolution =
-	| { readonly ok: true; readonly remote: RemoteEndpointAnswer }
-	| { readonly ok: false; readonly message: string; readonly retry: boolean };
 
 export interface ControlServer {
 	readonly socketPath: string;
@@ -226,25 +149,7 @@ function serve(socket: Socket, handlers: ControlHandlers): void {
 		if (newline < 0) return;
 		const line = buffer.slice(0, newline);
 		buffer = "";
-		let release: (() => void) | undefined;
-		void answerControlRequest(line, handlers, (close) => {
-			release = close;
-		}).then((response) => {
-			if (release === undefined || !response.ok) {
-				answer(response);
-				return;
-			}
-			// Held: the answer is written and the connection kept, and the
-			// forward ends when the connection does.
-			const close = release;
-			answered = true;
-			if (socket.destroyed) {
-				close();
-				return;
-			}
-			socket.once("close", close);
-			socket.write(`${JSON.stringify(response)}\n`);
-		});
+		void answerControlRequest(line, handlers).then(answer);
 	});
 	socket.on("error", (error) => {
 		// A client that vanished is not DevHub's failure to report; anything
@@ -268,7 +173,6 @@ function serve(socket: Socket, handlers: ControlHandlers): void {
 export async function answerControlRequest(
 	line: string,
 	handlers: ControlHandlers,
-	hold?: (close: () => void) => void,
 ): Promise<ControlResponse> {
 	let request: ControlRequest;
 	try {
@@ -303,149 +207,65 @@ export async function answerControlRequest(
 						request.cwd,
 					),
 				};
-			case "install-extensions":
-				return {
-					ok: true,
-					message: await handlers.installExtensions(
-						request.targets,
-						request.force,
-						request.cwd,
-					),
-				};
-			case "uninstall-extensions":
-				return {
-					ok: true,
-					message: await handlers.uninstallExtensions(
-						request.ids,
-						request.force,
-					),
-				};
-			case "list-extensions":
-				return {
-					ok: true,
-					message: await handlers.listExtensions(request.showVersions),
-				};
 			case "version":
 				return { ok: true, message: await handlers.version() };
 			case "metrics":
 				return { ok: true, message: await handlers.metrics() };
-			case "tell": {
-				const answer = await handlers.tell(
-					request.command,
-					request.origin,
-					request.machine,
-					request.as,
-				);
-				return { ok: true, message: answer.message, data: answer.data };
-			}
-			case "resolve-remote": {
-				// Caught here rather than by the `catch` below, because that one
-				// produces a failure with no `retry` on it — which the resolver
-				// reads as "permanent" and VS Code acts on by giving up. A
-				// failure DevHub did not anticipate is the one case where it has
-				// no opinion, and the safer of the two answers is the one that
-				// lets the workbench try again: a resolve that keeps failing
-				// stops on VS Code's own attempt limit, where a resolve that
-				// wrongly gave up needs the window reopening by hand.
-				let resolution: RemoteResolution;
-				try {
-					resolution = await handlers.resolveRemote(
-						request.machine,
-						request.attempt,
-					);
-				} catch (error) {
-					return { ok: false, message: failureText(error), retry: true };
-				}
-				return resolution.ok
-					? {
-							ok: true,
-							// The sentence is for a log and for whoever sends this
-							// by hand; the endpoint is the answer.
-							message: `127.0.0.1:${String(resolution.remote.port)}`,
-							remote: resolution.remote,
-						}
-					: {
-							ok: false,
-							message: resolution.message,
-							retry: resolution.retry,
-						};
-			}
-			case "dev-container-configs": {
-				const devContainers = await handlers.devContainerConfigs(
-					request.window,
-				);
-				return {
-					ok: true,
-					message: devContainers.configs
-						.map((config) => config.path)
-						.join("\n"),
-					devContainers,
-				};
-			}
-			case "dev-container-build-log": {
-				const buildLog = await handlers.devContainerBuildLog(
-					request.window,
-					request.configPath,
-				);
-				return { ok: true, message: buildLog, buildLog };
-			}
-			case "reattach-editor":
-				await handlers.reattachEditor(
-					request.window,
-					request.to,
-					request.rebuild,
-				);
-				return { ok: true, message: "reattached" };
-			case "forward-port": {
-				// Only over a connection that can be held: a forward nobody
-				// could close would outlive the window that asked for it.
-				if (hold === undefined) {
-					return {
-						ok: false,
-						message: "a port forward needs a connection that stays open",
-					};
-				}
-				const forward = await handlers.forwardPort(
-					request.machine,
-					request.host,
-					request.port,
-					request.localPort,
-					request.requireLocalPort === true,
-				);
-				hold(() => forward.close());
-				return {
-					ok: true,
-					message: `127.0.0.1:${String(forward.localPort)}`,
-					forward: { localPort: forward.localPort },
-				};
-			}
-			case "dev-container-ports": {
-				const ports = await handlers.devContainerPorts(request.machine);
-				return {
-					ok: true,
-					message: ports.forwardPorts
-						.map((entry) => `${entry.host}:${String(entry.port)}`)
-						.join("\n"),
-					ports,
-				};
-			}
-			case "terminal-profile": {
-				const profile = await handlers.terminalProfile(
-					request.machine,
-					request.root,
-					request.workspace,
-				);
-				return {
-					ok: true,
-					// The sentence is for a log and for a person who sends this
-					// request by hand; the profile is the answer.
-					message: `${profile.file} ${profile.args.join(" ")}`,
-					profile,
-				};
-			}
+			case "tell":
+				return await answerTell(request, handlers);
 		}
 	} catch (error) {
 		return { ok: false, message: failureText(error) };
+	}
+}
+
+/**
+ * `devhub --tell`'s words, parsed here and run.
+ *
+ * What the command does with each answer is in the answer: `usage` is a
+ * refusal of the command line (exit 2), `stdin` asks for what is piped in,
+ * and `json` says which of `message` and `data` to print — including for a
+ * failure of the operation itself, which is why that is caught here rather
+ * than by the caller's catch.
+ */
+async function answerTell(
+	request: Extract<ControlRequest, { kind: "tell" }>,
+	handlers: ControlHandlers,
+): Promise<ControlResponse> {
+	const words = tellFromWords(
+		request.argv,
+		request.cwd,
+		request.home,
+		request.stdin,
+	);
+	switch (words.kind) {
+		case "invalid":
+			return { ok: false, message: words.message, usage: true };
+		case "help":
+			return { ok: true, message: words.usage };
+		case "needs-stdin":
+			return {
+				ok: false,
+				message: "'-' reads the text from what is piped in.",
+				stdin: true,
+			};
+		case "tell":
+			try {
+				const answer = await handlers.tell(
+					words.command,
+					request.origin,
+					request.machine,
+					words.as,
+				);
+				return {
+					ok: true,
+					message: answer.message,
+					data: answer.data,
+					json: words.json,
+				};
+			} catch (error) {
+				return { ok: false, message: failureText(error), json: words.json };
+			}
 	}
 }
 
@@ -455,8 +275,8 @@ export async function answerControlRequest(
  *
  * A typed command is the person's next operation, exactly as a click in the
  * window is, and it retires what their last one left on screen by the same
- * rule. A ping, a `--wait` ending, and a workbench asking for its host or its
- * terminal are nobody's next operation, and neither is a `tell`, which is
+ * rule. A ping and a `--wait` ending are nobody's next operation, and neither
+ * is a `tell`, which is
  * mostly an Agent asking. Total, so a new request is a compile error here
  * until somebody says which it is.
  */
@@ -465,23 +285,12 @@ function typedByPerson(request: ControlRequest): boolean {
 		case "activate":
 		case "open":
 		case "add-agent":
-		case "install-extensions":
-		case "uninstall-extensions":
-		case "list-extensions":
 		case "version":
 		case "metrics":
 			return true;
 		case "ping":
 		case "wait-ended":
 		case "tell":
-		case "resolve-remote":
-		case "forward-port":
-		case "dev-container-ports":
-		case "terminal-profile":
-		case "dev-container-configs":
-		case "dev-container-build-log":
 			return false;
-		case "reattach-editor":
-			return true;
 	}
 }

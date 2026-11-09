@@ -78,7 +78,6 @@ function workspace(
 		id,
 		label: id,
 		location: { kind: "local" },
-		editor: { kind: "host" },
 		root: `/workspaces/${id}`,
 		displayRoot: `/workspaces/${id}`,
 		key: `/workspaces/${id}`,
@@ -115,7 +114,7 @@ function snapshotOf({
 	return {
 		editorHost: { status: "ready" },
 		layout: {
-			kind: "workbench",
+			kind: "editor",
 			editorKey: `workspace-editor:${SCRATCH_ID}`,
 		},
 		readiness: "ready",
@@ -427,10 +426,7 @@ describe("the tab cycle", () => {
 });
 
 describe("the two halves of a workspace", () => {
-	it("goes from an Agent back to its workspace, into its terminal", () => {
-		// The one selection that says where the keyboard goes inside the
-		// workbench: somebody leaving an Agent *for* the editor is going to
-		// the editor's shell.
+	it("goes from an Agent back to its workspace", () => {
 		expect(
 			run(
 				"toggle_workspace_agent",
@@ -439,40 +435,7 @@ describe("the two halves of a workspace", () => {
 					context: { kind: "agent", agentId: "b2" },
 				}),
 			),
-		).toEqual({
-			...selects({ kind: "workspace", workspaceId: "two" }),
-			focus: "editor",
-		});
-	});
-
-	it("carries no such intent the other way, or from anywhere else", () => {
-		// Every other way of choosing the same workbench leaves the keyboard
-		// where that editor last had it.
-		for (const effect of [
-			run(
-				"toggle_workspace_agent",
-				snapshotOf({
-					workspaces: [two],
-					context: { kind: "workspace", workspaceId: "two" },
-				}),
-			),
-			run(
-				"focus_editor",
-				snapshotOf({
-					workspaces: [two],
-					context: { kind: "agent", agentId: "b2" },
-				}),
-			),
-			run(
-				"next_workspace",
-				snapshotOf({
-					workspaces: [two],
-					context: { kind: "agent", agentId: "b2" },
-				}),
-			),
-		]) {
-			expect(effect).not.toHaveProperty("focus");
-		}
+		).toEqual(selects({ kind: "workspace", workspaceId: "two" }));
 	});
 
 	it("goes from the workspace back to the Agent it was last in", () => {
@@ -654,11 +617,10 @@ describe("the layout toggles", () => {
 					context: { kind: "agent", agentId: "b1" },
 				}),
 			),
-		).toEqual({ kind: "toggle-place", place: "scratch", focus: "editor" });
+		).toEqual({ kind: "toggle-place", place: "scratch" });
 		expect(run("toggle_scratch", snapshotOf())).toEqual({
 			kind: "toggle-place",
 			place: "scratch",
-			focus: "editor",
 		});
 	});
 
@@ -668,7 +630,6 @@ describe("the layout toggles", () => {
 		const expected = {
 			kind: "toggle-place",
 			place: "orchestrator",
-			focus: "editor",
 		};
 		expect(
 			run(
@@ -825,22 +786,6 @@ describe("the commands that act on what is selected", () => {
 		});
 		expect(run("close_workspace", snapshotOf())).toBeUndefined();
 	});
-
-	it("stops the selected Workspace's editor, from its row, its Agent or Scratch", () => {
-		// Whether there is one running to stop is the lifecycle's to answer.
-		expect(run("stop_editor", inTwo)).toEqual({
-			kind: "stop-editor",
-			workspaceId: "two",
-		});
-		expect(run("stop_editor", onAgent)).toEqual({
-			kind: "stop-editor",
-			workspaceId: "two",
-		});
-		expect(run("stop_editor", snapshotOf())).toEqual({
-			kind: "stop-editor",
-			workspaceId: SCRATCH_ID,
-		});
-	});
 });
 
 describe("the commands that need nothing at all", () => {
@@ -955,9 +900,7 @@ describe("the default table", () => {
 
 	it("keeps the case rule: lower acts inside, upper reaches further", () => {
 		expect(press("c", "KeyC")).toBe("add_agent");
-		// `e` shows the editor; `E` stops it — not a key hit by missing Shift.
 		expect(press("e", "KeyE")).toBe("focus_editor");
-		expect(press("E", "KeyE", { shift: true })).toBe("stop_editor");
 		expect(press("W", "KeyW", { shift: true })).toBe("close_workspace");
 		// Unshifted `w` is not a row: closing a workspace is not a key you can
 		// hit by missing Shift.

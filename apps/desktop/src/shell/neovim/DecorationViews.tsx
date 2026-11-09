@@ -24,6 +24,8 @@ import { markPieces, type MdMark } from "./components";
 import type { GridBox } from "./redraw";
 import { toastGroups, type Decorations, type Toast } from "./decorations";
 import { veilMargin, veilMask, veilSigma, type VeilLine } from "./veil";
+import type { OverPart } from "./painter";
+import { createPortal } from "react-dom";
 
 interface Cell {
   readonly width: number;
@@ -200,10 +202,11 @@ function surfaceStyle(surface: Surface | undefined): Record<string, string> {
 }
 
 /**
- * A line's time ends with its fade (600 ms, slow enough to go unnoticed)
- * and then its gap closing (300 ms): nothing moves while its text shows.
+ * A line's time ends with its fade (600 ms, slow enough to go unnoticed),
+ * in place; its room closes once, when it is gone: nothing moves while its
+ * text shows, and nothing moves frame by frame after it.
  */
-const LEAVE_MS = 900;
+const LEAVE_MS = 600;
 
 function ToastView({
   toast,
@@ -317,12 +320,15 @@ export function InlineImages({
   boxes,
   cell,
   ride,
+  over,
 }: {
   readonly decorations: Decorations;
   readonly boxes: readonly GridBox[];
   readonly cell: Cell;
   /** Move them to their text (`riders.ts`) once laid out. */
   readonly ride: () => void;
+  /** The element a grid's riders go in, its own clip. */
+  readonly over: (grid: number, part: OverPart) => HTMLElement;
 }) {
   useLayoutEffect(ride);
   return (
@@ -331,9 +337,8 @@ export function InlineImages({
         const src = decorations.images.get(place.id);
         const box = boxes.find((b) => b.win === place.win);
         if (src === undefined || !box) return null;
-        return (
+        return createPortal(
           <div
-            key={`${String(place.id)}:${String(place.win)}`}
             className="nvim-inline-image"
             data-ride-win={place.win}
             data-ride-base={place.base}
@@ -342,7 +347,6 @@ export function InlineImages({
               top: (box.row + place.row) * cell.height,
               width: place.width * cell.width,
               height: place.rows * cell.height,
-              zIndex: box.z + 1,
             }}
           >
             <img
@@ -351,7 +355,9 @@ export function InlineImages({
               draggable={false}
               style={{ height: place.rows * cell.height }}
             />
-          </div>
+          </div>,
+          over(box.grid, "riders"),
+          `${String(place.id)}:${String(place.win)}`,
         );
       })}
     </>

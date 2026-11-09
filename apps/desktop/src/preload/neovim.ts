@@ -31,6 +31,7 @@ import {
 	type NeovimGuiWindowWire,
 	type NeovimGuiWindowsWire,
 	type NeovimHostToPage,
+	type NeovimPlacement,
 	type NeovimPageEvent,
 	type NeovimRequestResult,
 	type PageToNeovimHost,
@@ -96,6 +97,14 @@ ipcRenderer.on(NEOVIM_CHANNELS.guiSend, (_event, message: NeovimGuiMessage) => {
 });
 ipcRenderer.on(NEOVIM_CHANNELS.guiEvent, (_event, event: NeovimGuiEvent) => {
 	emit({ type: "gui-event", event });
+});
+
+// Kept from before the page listens: main says it as the view is placed.
+let placement: NeovimPlacement | undefined;
+const placedListeners = new Set<(placement: NeovimPlacement) => void>();
+ipcRenderer.on(NEOVIM_CHANNELS.placed, (_event, said: NeovimPlacement) => {
+	placement = said;
+	for (const listener of placedListeners) listener(said);
 });
 
 /** The port to the Neovim host, and which host it is. */
@@ -222,12 +231,23 @@ const neovim: DevhubNeovimApi = {
 		on("gui-event", (event) => {
 			listener(event.event);
 		}),
+	onPlaced: (listener) => {
+		placedListeners.add(listener);
+		if (placement !== undefined) listener(placement);
+		return () => {
+			placedListeners.delete(listener);
+		};
+	},
 	guiMessage: (message) => {
 		const port = portFor(message.workspaceId);
 		if (port === undefined)
 			ipcRenderer.send(NEOVIM_CHANNELS.guiMessage, message);
 		else toHost(port, { type: "gui-message", message });
 	},
+	quickPick: (request) =>
+		ipcRenderer.invoke(NEOVIM_CHANNELS.quickPick, request) as Promise<
+			number | string
+		>,
 };
 
 const api: NeovimBridge = {

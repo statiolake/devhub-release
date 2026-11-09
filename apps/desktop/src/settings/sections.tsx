@@ -28,7 +28,7 @@
  * answer, and every value is applied where it is typed.
  */
 
-import { ThemeLibrary, type ThemesClient } from "./ThemeLibrary";
+import { ThemePreviewRow, type ThemesClient } from "./ThemePreviewRow";
 import { useState } from "react";
 import { runtimeUnavailableMessage } from "../ipc/settings";
 import type {
@@ -84,10 +84,7 @@ import {
   usageThresholdsProblem,
 } from "../model/orchestratorSettings";
 import { resumeMessageProblem } from "../model/conversation";
-import {
-  defaultTerminalPalettes,
-  TERMINAL_THEME_VSCODE,
-} from "../model/terminalPalettes";
+import { parseThemeSelection } from "../model/themes/selection";
 import { presentationsFor } from "../model/domain";
 import {
   ACTION_VARIABLES,
@@ -175,7 +172,7 @@ export function GeneralSection({
       <Group heading="Environment" note={runtime.loginEnvironment}>
         <SwitchRow
           label="Login shell"
-          help="Use your login shell's environment for everything DevHub runs — the editor and its extensions as well as terminals and agents. Takes effect the next time DevHub starts."
+          help="Use your login shell's environment for everything DevHub runs — terminals, Neovim and agents. Takes effect the next time DevHub starts."
           checked={config.general.importLoginEnvironment}
           onChange={(importLoginEnvironment) => {
             update({
@@ -251,98 +248,32 @@ export function GeneralSection({
       </Group>
 
       <Group
-        heading="Editors"
-        note="Each Workspace's editor area is its own VS Code editor. None starts until you ask: press Enter (or click Start) in its editor area, and stop it again with Cmd+Q Shift+E. An editor that is not on screen is frozen at once: its processes are paused, so the Mac can compress or swap out their memory, and it resumes instantly, as it was, when you show it again or something connects to it. An editor that is debugging, running a task, running a command in one of its terminals, or talking over the network is not frozen. SSH and dev container editors are never frozen. Agents and terminal sessions keep running throughout."
-      >
-        <Row
-          label="Editor"
-          help="VS Code gives each Workspace its own VS Code editor. Neovim makes each Workspace's editor area its terminal, with no VS Code started: nvim typed in any DevHub terminal (or run by git commit and $EDITOR) is your Neovim drawn in DevHub's GUI over its pane, and files DevHub opens go to the Workspace's devhub-nvim window. Switching applies at once. Default VS Code."
-        >
-          <Popup
-            label="Editor"
-            value={config.general.editor}
-            options={[
-              ["vscode", "VS Code"],
-              ["neovim", "Neovim"],
-            ]}
-            onChange={(editor) => {
-              update({ ...config, general: { ...config.general, editor } });
-            }}
-          />
-        </Row>
-        <SwitchRow
-          label="Freeze hidden editors"
-          help="Off, no editor is ever frozen — not when hidden, not by the Task Manager's Sleep — so none is discarded either, and one frozen now resumes at once. Editors then keep using CPU and memory while hidden. Default on."
-          checked={config.general.workbenchFreeze}
-          onChange={(workbenchFreeze) => {
-            update({
-              ...config,
-              general: { ...config.general, workbenchFreeze },
-            });
-          }}
-        />
-        <Row
-          label="Discard after (minutes)"
-          help="How long an editor may stay frozen before it is closed to free its memory entirely. It reopens where it was, unsaved changes included, when you press Enter on it. 0 never closes one. With freezing off nothing is frozen, so nothing is closed. Default 60."
-        >
-          <NumberField
-            label="Discard after (minutes)"
-            value={config.general.workbenchDiscardMinutes}
-            min={0}
-            max={10_080}
-            unit="min"
-            onCommit={(workbenchDiscardMinutes) => {
-              update({
-                ...config,
-                general: { ...config.general, workbenchDiscardMinutes },
-              });
-            }}
-          />
-        </Row>
-      </Group>
-
-      <Group
         heading="Appearance"
-        note="DevHub wears the VS Code colour theme named here — its window, its Agent panes and every editor alike: each editor is told to wear the same theme, so a theme chosen in an editor's own picker does not stick. Mode decides which of the two applies; Light and Dark tell the system DevHub is in that appearance."
+        note="DevHub wears the colour theme named here — its window, its terminals and the Neovims it draws. Mode decides which half of a light/dark pair applies; Light and Dark tell the system DevHub is in that appearance."
       >
         <Row
-          label="Dark theme"
-          help="A VS Code colour theme, by the name VS Code's theme picker shows or its id (what `workbench.colorTheme` says) — a built-in one or one from an installed extension. A name DevHub cannot find falls back to VS Code's default, and DevHub says so."
+          label="Theme"
+          help="A built-in theme's name (Preview lists them all), or one of your own as a [themes.<name>] table in settings.toml. light:<name>,dark:<name> wears one for each appearance. A name DevHub cannot find falls back to DevHub's own, and DevHub says so."
         >
           <TextField
-            label="Dark colour theme"
-            value={config.appearance.themeDark}
-            placeholder="Dark 2026"
-            validate={(next) =>
-              next.trim() === "" ? "Name a colour theme." : undefined
-            }
-            onCommit={(themeDark) => {
+            label="Colour theme"
+            value={config.appearance.theme}
+            placeholder="light:DevHub Light,dark:DevHub Dark"
+            validate={(next) => {
+              const parsed = parseThemeSelection(next);
+              return "problem" in parsed
+                ? `Name a theme, or light:<name>,dark:<name>: ${parsed.problem}.`
+                : undefined;
+            }}
+            onCommit={(theme) => {
               update({
                 ...config,
-                appearance: { ...config.appearance, themeDark },
+                appearance: { ...config.appearance, theme: theme.trim() },
               });
             }}
           />
         </Row>
-        <Row
-          label="Light theme"
-          help="The theme for the light appearance, named the same way."
-        >
-          <TextField
-            label="Light colour theme"
-            value={config.appearance.themeLight}
-            placeholder="Light 2026"
-            validate={(next) =>
-              next.trim() === "" ? "Name a colour theme." : undefined
-            }
-            onCommit={(themeLight) => {
-              update({
-                ...config,
-                appearance: { ...config.appearance, themeLight },
-              });
-            }}
-          />
-        </Row>
+        {themes ? <ThemePreviewRow client={themes} /> : null}
         <Row label="Mode" help="Auto follows the system appearance.">
           <Popup
             label="Appearance mode"
@@ -380,22 +311,6 @@ export function GeneralSection({
           />
         </Row>
       </Group>
-      {themes ? (
-        <ThemeLibrary
-          client={themes}
-          nameTheme={(half, name) => {
-            update({
-              ...config,
-              appearance: {
-                ...config.appearance,
-                ...(half === "dark"
-                  ? { themeDark: name }
-                  : { themeLight: name }),
-              },
-            });
-          }}
-        />
-      ) : null}
 
       <Group heading="Agents">
         <Row
@@ -856,7 +771,7 @@ export function GeneralSection({
 
       <Group
         heading="Agent panes"
-        note="The workbench's own terminal is styled by the workbench's settings, not by these: DevHub's terminals are the integrated terminal now, and an Agent's pane is the one text surface DevHub still draws itself. The font family is also DevHub's one monospace face: a GUI Agent's code, diffs and command output, and every other fixed-width line in DevHub's own windows, are set in it."
+        note="DevHub's terminals and the Neovims it draws over them are set in this. The font family is also DevHub's one monospace face: a GUI Agent's code, diffs and command output, and every other fixed-width line in DevHub's own windows, are set in it."
       >
         <Row label="Font">
           <TextField
@@ -892,7 +807,7 @@ export function GeneralSection({
         </Row>
         <Row
           label="Line height"
-          help="Multiplies the row height above the font's own line box. The extra space is shared around the font's bounding box, which already carries its slack above the capitals and none below the descenders, so raising this adds far more room above a line than below it."
+          help="Multiplies the row height above the font's own line box, in the panes and in every Neovim DevHub draws over them (unless its config sets linespace). The extra space is shared above and below the line."
         >
           <NumberField
             label="Agent pane line height"
@@ -922,38 +837,6 @@ export function GeneralSection({
               update({
                 ...config,
                 appearance: { ...config.appearance, terminalScrollSensitivity },
-              });
-            }}
-          />
-        </Row>
-        <Row
-          label="Colours"
-          help="Following the colour theme, a pane takes the theme's terminal colours — those VS Code's own terminal would have under it — and changes with it. Palettes are the light and dark tables under [appearance.terminal_theme] in settings.toml, starting from DevHub's own."
-        >
-          <Popup
-            label="Agent pane colours"
-            value={
-              config.appearance.terminalTheme === TERMINAL_THEME_VSCODE
-                ? "vscode"
-                : "palettes"
-            }
-            options={[
-              ["vscode", "Follow the colour theme"],
-              ["palettes", "Palettes in settings.toml"],
-            ]}
-            onChange={(choice) => {
-              // Palettes already there stay: only a switch from the theme starts
-              // from the built-in ones.
-              const current = config.appearance.terminalTheme;
-              const terminalTheme =
-                choice === "vscode"
-                  ? TERMINAL_THEME_VSCODE
-                  : current === TERMINAL_THEME_VSCODE
-                    ? defaultTerminalPalettes()
-                    : current;
-              update({
-                ...config,
-                appearance: { ...config.appearance, terminalTheme },
               });
             }}
           />
@@ -1791,7 +1674,7 @@ export function TerminalSection({
 
       <Group
         heading="Keys"
-        note="DevHub's own terminals: the Workspace terminal, pane terminals and Agent panes. VS Code's integrated terminal has its own setting, terminal.integrated.macOptionIsMeta."
+        note="DevHub's terminals: the Workspace terminal, pane terminals and Agent panes."
       >
         <Row
           label="Option key"
@@ -1869,7 +1752,6 @@ export function AdvancedSection({
   const fields = [
     ["shell", "Shell"],
     ["git", "Git"],
-    ["tmux", "tmux"],
   ] as const;
 
   return (
@@ -1898,6 +1780,16 @@ export function AdvancedSection({
             />
           </Row>
         ))}
+        {/*
+          Not a setting: DevHub runs its own tmux, inside the app, never one
+          from the PATH (the same one an SSH host is given).
+        */}
+        <Row
+          label="tmux"
+          help="DevHub's own, inside the app; the tmux on your PATH is not used."
+        >
+          <ResolvedValue value={runtime.resolved.tmux} />
+        </Row>
       </Group>
 
       <Group heading="Diagnostics">

@@ -10,7 +10,6 @@ import { topLevelElements } from "./chunkElements";
 import type { ConversationActions } from "./ConversationContext";
 import type { IssueRepository } from "./issueLinks";
 import { ConversationSurface } from "./ConversationSurface";
-import type { ComposerInsertion } from "./Composer";
 
 /** jsdom lays nothing out, so there is nothing for it to observe. */
 export function installResizeObserver(): void {
@@ -78,7 +77,6 @@ export function draw(
   /** The Agent's Workspace's GitHub repository, if it has one. */
   issueRepository?: IssueRepository,
 ) {
-  let inserted: readonly ComposerInsertion[] = [];
   const surface = (
     next: Transcript,
     nextHidden: boolean,
@@ -91,7 +89,6 @@ export function draw(
       hidden={nextHidden}
       label="Agent 1"
       savedDraft={nextDraft}
-      inserted={inserted}
       issueRepository={issueRepository}
     />
   );
@@ -112,11 +109,6 @@ export function draw(
       draft = next;
       view.rerender(surface(current, currentHidden, draft));
     },
-    /** Main putting words in the composer ("Send to Agent…"). */
-    insert(text: string) {
-      inserted = [...inserted, { id: inserted.length + 1, text }];
-      view.rerender(surface(current, currentHidden, draft));
-    },
   };
 }
 
@@ -132,7 +124,10 @@ export function entry(id: string): HTMLElement {
 export function topLevel(): HTMLElement[] {
   const transcript = document.querySelector(".conversation-transcript");
   if (!transcript) throw new Error("no transcript is drawn");
-  return [...topLevelElements(transcript)];
+  // The activity line's room, kept while no turn runs, is not a line.
+  return [...topLevelElements(transcript)].filter(
+    (element) => !element.classList.contains("conversation-activity-slot"),
+  );
 }
 
 /** A setting's picker in the composer's toolbar, by the word it is named with. */

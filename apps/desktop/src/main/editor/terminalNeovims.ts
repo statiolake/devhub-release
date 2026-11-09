@@ -44,6 +44,22 @@
  * terminal; a key typed there that tmux would only hand to the pane under the
  * overlay (whose Neovim does not read its tty) goes to the overlay instead.
  * DevHub's own chords are caught before any of this, on every page.
+ *
+ * # In tmux control mode
+ *
+ * A terminal in control mode (`docs/terminal-mode.md`) draws its panes
+ * itself, from the layout tmux pushes, so its page knows each pane's
+ * rectangle exactly and says it (`controlPanes`): where the panes' cells
+ * start, a cell's size, the shown window's panes, every pane's window, mode
+ * and `@devhub-nvim`, the client and the prefixes. Nothing is polled; the
+ * overlay moves with the panes as they are painted. The sockets the page
+ * names are only a hint: each change of them is a reading of tmux here, and
+ * only a socket that reading confirms is attached to. The prefix typed in
+ * the overlay is handed to the terminal's page as the keystroke it was, since
+ * that page's control client keeps its own place in tmux's key tables
+ * (`ptyHost/control/keyGuard.ts`); a prompt or a chooser is DevHub's to draw
+ * there (or refused), so every key after the prefix gives the keys back once
+ * its binding has run.
  */
 
 import type { RuntimeId } from "../runtime/runtime.js";
@@ -62,6 +78,21 @@ export interface TerminalNeovimPane {
 	readonly inMode: boolean;
 	/** `@devhub-nvim`: the socket its `nvim` listens on, on its machine. */
 	readonly socket: string;
+	/**
+	 * How far past its cells the overlay may reach, in the terminal page's
+	 * CSS pixels per side: to the boundary beside it, as the pane's ground
+	 * does (control mode's `paneReach`). None when polled: a TUI's border
+	 * is a character in a cell.
+	 */
+	readonly reach?: PaneReach;
+}
+
+/** CSS pixels per side (`TerminalNeovimPane.reach`, `OverlayRect.inset`). */
+export interface PaneReach {
+	readonly left: number;
+	readonly top: number;
+	readonly right: number;
+	readonly bottom: number;
 }
 
 /** DevHub's tmux client on the session. */
@@ -183,6 +214,12 @@ export interface OverlayRect {
 	readonly y: number;
 	readonly width: number;
 	readonly height: number;
+	/**
+	 * How much of the rectangle, per side, is past the pane's cells (its
+	 * reach to the boundary): the page draws its grid inside it, Neovim's
+	 * ground in it. None when the rectangle is the cells'.
+	 */
+	readonly inset?: PaneReach;
 }
 
 /** Whether tmux is showing this pane to DevHub's client. */
@@ -222,13 +259,258 @@ export function overlayRect(
 	const right = Math.round(originX + (pane.left + pane.width) * cellWidth);
 	const bottom = Math.round(originY + (row + pane.height) * cellHeight);
 	if (right <= left || bottom <= top) return undefined;
-	return { x: left, y: top, width: right - left, height: bottom - top };
+	const cells = { x: left, y: top, width: right - left, height: bottom - top };
+	const reach = pane.reach;
+	if (reach === undefined) return cells;
+	// Out to the boundary, on whole pixels short of it: the line stays the
+	// terminal page's, and what is left of the gap is under a pixel.
+	const zoom = screen.zoom;
+	const out = {
+		left: Math.ceil(originX + pane.left * cellWidth - reach.left * zoom),
+		top: Math.ceil(originY + row * cellHeight - reach.top * zoom),
+		right: Math.floor(
+			originX + (pane.left + pane.width) * cellWidth + reach.right * zoom,
+		),
+		bottom: Math.floor(
+			originY + (row + pane.height) * cellHeight + reach.bottom * zoom,
+		),
+	};
+	const inset = {
+		left: Math.max(0, left - out.left),
+		top: Math.max(0, top - out.top),
+		right: Math.max(0, out.right - right),
+		bottom: Math.max(0, out.bottom - bottom),
+	};
+	if (inset.left + inset.top + inset.right + inset.bottom === 0) return cells;
+	return {
+		x: left - inset.left,
+		y: top - inset.top,
+		width: right - left + inset.left + inset.right,
+		height: bottom - top + inset.top + inset.bottom,
+		inset,
+	};
+}
+
+/**
+ * Where an overlay's view goes in the window, its terminal's view being at
+ * `terminal`: on its pane (`shown`, `views`), inside the terminal's view.
+ * While tmux does not show the pane (another window, a zoomed sibling, copy
+ * mode) the view is hidden at the pane's last place: the pane keeps its
+ * size in tmux, and the page sizes Neovim's grid from its view, so a hidden
+ * view the terminal's size would make the Neovim that size until its pane
+ * is shown again. One never shown yet is put over the whole terminal.
+ */
+export function overlayBounds(
+	terminal: OverlayRect,
+	shown: OverlayRect | undefined,
+	last: OverlayRect | undefined,
+): OverlayRect {
+	if (shown !== undefined) {
+		return {
+			x: terminal.x + shown.x,
+			y: terminal.y + shown.y,
+			width: Math.min(shown.width, terminal.width - shown.x),
+			height: Math.min(shown.height, terminal.height - shown.y),
+		};
+	}
+	if (last !== undefined) {
+		return {
+			x: terminal.x + last.x,
+			y: terminal.y + last.y,
+			width: last.width,
+			height: last.height,
+		};
+	}
+	return terminal;
+}
+
+/**
+ * A control-mode terminal's panes, as its page draws them (`controlPanes`),
+ * in the page's CSS pixels and in cells.
+ */
+export interface ControlPanes {
+	/** Where the panes' cell (0, 0) is drawn, and a cell's size. */
+	readonly x: number;
+	readonly y: number;
+	readonly cellWidth: number;
+	readonly cellHeight: number;
+	readonly cols: number;
+	readonly rows: number;
+	readonly zoom: number;
+	readonly client: string;
+	readonly prefixes: readonly string[];
+	/** The shown window's panes, at their rectangles (a zoomed pane alone). */
+	readonly shown: readonly {
+		readonly pane: number;
+		readonly x: number;
+		readonly y: number;
+		readonly width: number;
+		readonly height: number;
+		readonly active: boolean;
+		readonly reach?: PaneReach;
+	}[];
+	/** Every pane of the session. */
+	readonly panes: readonly {
+		readonly pane: number;
+		readonly inMode: boolean;
+		readonly socket: string;
+	}[];
+	/**
+	 * What DevHub draws over the panes is open (a popup, a prompt, a menu,
+	 * the picker): the page has the keys, and is put above the overlays.
+	 */
+	readonly covered: boolean;
+}
+
+const MAX_PANES = 1024;
+
+/**
+ * A page's report of its panes, checked: numbers that are numbers, at most
+ * `MAX_PANES` of each list; anything else is no report.
+ */
+export function parseControlPanes(
+	value: unknown,
+	zoom: number,
+): ControlPanes | undefined {
+	if (typeof value !== "object" || value === null) return undefined;
+	const v = value as Record<string, unknown>;
+	const finite = (n: unknown): n is number =>
+		typeof n === "number" && Number.isFinite(n);
+	const cell = (n: unknown): n is number =>
+		typeof n === "number" && Number.isInteger(n) && n >= 0 && n <= 100_000;
+	if (
+		![v.x, v.y, v.cellWidth, v.cellHeight].every(finite) ||
+		!cell(v.cols) ||
+		!cell(v.rows) ||
+		typeof v.client !== "string" ||
+		!Array.isArray(v.prefixes) ||
+		!v.prefixes.every((p) => typeof p === "string" && p.length < 64) ||
+		!Array.isArray(v.shown) ||
+		!Array.isArray(v.panes) ||
+		typeof v.covered !== "boolean" ||
+		v.shown.length > MAX_PANES ||
+		v.panes.length > MAX_PANES
+	)
+		return undefined;
+	const shown: ControlPanes["shown"][number][] = [];
+	for (const item of v.shown as unknown[]) {
+		const b = item as Record<string, unknown> | null;
+		if (
+			b === null ||
+			typeof b !== "object" ||
+			![b.pane, b.x, b.y, b.width, b.height].every(cell) ||
+			typeof b.active !== "boolean"
+		)
+			return undefined;
+		const r = b.reach as Record<string, unknown> | null | undefined;
+		const reach =
+			r !== null &&
+			typeof r === "object" &&
+			[r.left, r.top, r.right, r.bottom].every(
+				(v) => finite(v) && (v as number) >= 0 && (v as number) < 1000,
+			)
+				? {
+						left: r.left as number,
+						top: r.top as number,
+						right: r.right as number,
+						bottom: r.bottom as number,
+					}
+				: undefined;
+		shown.push({
+			pane: b.pane as number,
+			x: b.x as number,
+			y: b.y as number,
+			width: b.width as number,
+			height: b.height as number,
+			active: b.active,
+			...(reach !== undefined ? { reach } : {}),
+		});
+	}
+	const panes: ControlPanes["panes"][number][] = [];
+	for (const item of v.panes as unknown[]) {
+		const p = item as Record<string, unknown> | null;
+		if (
+			p === null ||
+			typeof p !== "object" ||
+			!cell(p.pane) ||
+			typeof p.inMode !== "boolean" ||
+			typeof p.socket !== "string"
+		)
+			return undefined;
+		panes.push({ pane: p.pane, inMode: p.inMode, socket: p.socket });
+	}
+	return {
+		x: v.x as number,
+		y: v.y as number,
+		cellWidth: v.cellWidth as number,
+		cellHeight: v.cellHeight as number,
+		cols: v.cols,
+		rows: v.rows,
+		zoom,
+		client: v.client,
+		prefixes: v.prefixes as string[],
+		shown,
+		panes,
+		covered: v.covered,
+	};
+}
+
+/**
+ * A control-mode page's panes as a reading, with the sockets a reading of
+ * tmux confirmed (`confirmed`, by pane id) in place of the page's hints.
+ */
+export function controlReading(
+	panes: ControlPanes,
+	confirmed: ReadonlyMap<string, string>,
+): { reading: TerminalNeovimReading; screen: TerminalScreen } {
+	const shown = new Map(panes.shown.map((box) => [box.pane, box]));
+	return {
+		reading: {
+			panes: panes.panes.map((pane) => {
+				const paneId = `%${String(pane.pane)}`;
+				const box = shown.get(pane.pane);
+				return {
+					paneId,
+					windowActive: box !== undefined,
+					paneActive: box?.active ?? false,
+					zoomed: false,
+					left: box?.x ?? 0,
+					top: box?.y ?? 0,
+					width: box?.width ?? 0,
+					height: box?.height ?? 0,
+					inMode: pane.inMode,
+					socket: confirmed.get(paneId) ?? "",
+					...(box?.reach !== undefined ? { reach: box.reach } : {}),
+				};
+			}),
+			client:
+				panes.client === ""
+					? undefined
+					: {
+							name: panes.client,
+							width: panes.cols,
+							height: panes.rows,
+							keyTable: "root",
+							statusTop: 0,
+							prefixes: panes.prefixes,
+						},
+		},
+		screen: {
+			x: panes.x,
+			y: panes.y,
+			width: panes.cols * panes.cellWidth,
+			height: panes.rows * panes.cellHeight,
+			zoom: panes.zoom,
+		},
+	};
 }
 
 /** A key as Electron's `before-input-event` has it. */
 export interface KeyInput {
 	readonly type: string;
 	readonly key: string;
+	/** The physical key (`KeyX`, `AltLeft`). */
+	readonly code?: string;
 	readonly control: boolean;
 	readonly alt: boolean;
 	readonly shift: boolean;
@@ -286,15 +568,63 @@ const FORWARDED_NAMES: Record<string, string> = {
 	" ": "Space",
 };
 
+/** The US-layout key Electron's `sendInputEvent` names for a `code`. */
+function usKeyOfCode(code: string): string | undefined {
+	const letter = /^Key([A-Z])$/.exec(code);
+	if (letter !== null) return letter[1].toLowerCase();
+	const digit = /^Digit([0-9])$/.exec(code);
+	if (digit !== null) return digit[1];
+	const punctuation: Record<string, string> = {
+		Minus: "-",
+		Equal: "=",
+		BracketLeft: "[",
+		BracketRight: "]",
+		Backslash: "\\",
+		Semicolon: ";",
+		Quote: "'",
+		Comma: ",",
+		Period: ".",
+		Slash: "/",
+		Backquote: "`",
+		Space: "Space",
+	};
+	return punctuation[code];
+}
+
+/**
+ * Whether the left Option is down, followed from the key events of one web
+ * contents (`code` `AltLeft`), for `forwardedKey`.
+ */
+export class LeftOption {
+	private down = false;
+
+	note(input: KeyInput): boolean {
+		if (input.code === "AltLeft") {
+			this.down = input.type !== "keyUp";
+		}
+		if (!input.alt) this.down = false;
+		return this.down;
+	}
+}
+
 /**
  * The keystroke a terminal took, as input events to send the overlay that
  * takes the keys from it: a key down, its character, a key up. A key with no
  * name Electron can send is not sent — the overlay has the keys from the
  * next one on.
  */
-export function forwardedKey(input: KeyInput): Electron.KeyboardInputEvent[] {
+export function forwardedKey(
+	input: KeyInput,
+	leftOption = false,
+): Electron.KeyboardInputEvent[] {
+	// An Option chord's `key` is what Option made of it (`≈`), which names no
+	// physical key: the key itself is sent, by its US name, so the overlay
+	// reads its `code` and the layout (`shell/surfaces/baseKeys.ts`).
+	const physical =
+		input.alt && input.code !== undefined ? usKeyOfCode(input.code) : undefined;
 	const keyCode =
 		FORWARDED_NAMES[input.key] ??
+		physical ??
 		([...input.key].length === 1 ? input.key : undefined);
 	if (keyCode === undefined) return [];
 	const modifiers: Electron.KeyboardInputEvent["modifiers"] = [];
@@ -302,9 +632,19 @@ export function forwardedKey(input: KeyInput): Electron.KeyboardInputEvent[] {
 	if (input.control) modifiers.push("control");
 	if (input.alt) modifiers.push("alt");
 	if (input.meta) modifiers.push("meta");
-	const events: Electron.KeyboardInputEvent[] = [
-		{ type: "keyDown", keyCode, modifiers },
-	];
+	const events: Electron.KeyboardInputEvent[] = [];
+	// The left Option is held, and the overlay never saw it go down: it is
+	// told (`AltLeft`), so `mac_option_is_meta = "left"` reads this chord and
+	// the ones after it as Meta. Its key up is the real one, which the
+	// overlay, focused from here on, sees.
+	if (input.alt && leftOption) {
+		events.push({
+			type: "keyDown",
+			keyCode: "Alt",
+			modifiers: ["alt", "left"],
+		});
+	}
+	events.push({ type: "keyDown", keyCode, modifiers });
 	if (
 		[...input.key].length === 1 &&
 		!input.control &&
@@ -381,6 +721,15 @@ export interface TerminalNeovimsOptions {
 	readonly settleMs?: number;
 }
 
+/**
+ * A control-mode terminal's overlaid panes (tmux pane numbers) and whether
+ * its page is above them: `TerminalOverlaidWire` in `ipc/contract.ts`.
+ */
+export interface OverlaidPanes {
+	readonly panes: readonly number[];
+	readonly raised: boolean;
+}
+
 /** One overlay, as the window draws it. */
 export interface OverlayView {
 	/** `neovim.html#<key>`: the page attaches as this id. */
@@ -408,7 +757,12 @@ interface Overlay {
 }
 
 type Lend =
-	| { readonly kind: "prefix"; readonly armed: boolean }
+	| {
+			readonly kind: "prefix";
+			readonly armed: boolean;
+			/** Handed to a control-mode page, whose own input event is not news. */
+			readonly handed?: boolean;
+	  }
 	| { readonly kind: "interactive" }
 	| { readonly kind: "user" };
 
@@ -422,6 +776,19 @@ interface Watch {
 	lend: Lend | undefined;
 	/** The overlay's pane was active and shown at the last reading. */
 	activeShown: boolean;
+	/** `overlaid` as last said to the window. */
+	overlaid: string;
+	/**
+	 * In control mode: the page's panes, and the sockets the last reading of
+	 * tmux confirmed. Absent: the page is xterm.js, and tmux is polled.
+	 */
+	control:
+		| {
+				panes: ControlPanes;
+				hints: string;
+				confirmed: Map<string, string>;
+		  }
+		| undefined;
 	readonly overlays: Map<string, Overlay>;
 }
 
@@ -440,6 +807,8 @@ export class TerminalNeovims {
 	 * started again in a new pane listens on the same socket path.
 	 */
 	private readonly dead = new Set<string>();
+	/** Control-mode pages that spoke before their terminal was known. */
+	private readonly earlyControl = new Map<string, ControlPanes>();
 	private serial = 1;
 	private disposed = false;
 	/** `[general] editor = "neovim"`: off, no new overlay is made. */
@@ -489,9 +858,14 @@ export class TerminalNeovims {
 					reading$: false,
 					lend: undefined,
 					activeShown: false,
+					overlaid: "",
+					control: undefined,
 					overlays: new Map(),
 				};
 				this.watches.set(terminal.terminalId, watch);
+				const early = this.earlyControl.get(terminal.terminalId);
+				this.earlyControl.delete(terminal.terminalId);
+				if (early !== undefined) this.controlPanes(terminal.terminalId, early);
 			}
 			watch.terminal = terminal;
 			const shown = onScreen.has(terminal.terminalId);
@@ -514,6 +888,63 @@ export class TerminalNeovims {
 		if (watch.onScreen) this.schedule(watch, 0);
 	}
 
+	/**
+	 * A control-mode terminal's page, saying where its panes are drawn and
+	 * what each is (see the file's comment); `undefined`: it is not a
+	 * control-mode page any more, and tmux is polled again.
+	 */
+	controlPanes(terminalId: string, panes: ControlPanes | undefined): void {
+		const watch = this.watches.get(terminalId);
+		if (watch === undefined) {
+			// The page can say it before main has heard of the terminal.
+			if (panes === undefined) this.earlyControl.delete(terminalId);
+			else this.earlyControl.set(terminalId, panes);
+			return;
+		}
+		if (panes === undefined) {
+			if (watch.control === undefined) return;
+			watch.control = undefined;
+			if (watch.onScreen) this.schedule(watch, 0);
+			return;
+		}
+		this.stop(watch);
+		const hints = JSON.stringify(
+			panes.panes.map((pane) => [pane.pane, pane.socket]),
+		);
+		const first = watch.control === undefined;
+		// A control client attached again (an SSH host's connection came
+		// back): a Neovim whose UI ended with the old connection is tried
+		// again, as at a DevHub open (`reclaim`).
+		if (
+			panes.client !== "" &&
+			watch.control !== undefined &&
+			panes.client !== watch.control.panes.client
+		) {
+			for (const pane of watch.reading?.panes ?? []) {
+				this.dead.delete(deadKey(pane.paneId, pane.socket));
+			}
+			watch.control.hints = "";
+		}
+		// Until tmux is read for it, the sockets the last reading found
+		// stand: a pane's overlay is not ended and made again (a second page,
+		// a second UI) for a page that started speaking for its terminal.
+		const control = (watch.control ??= {
+			panes,
+			hints: "",
+			confirmed: new Map(
+				(watch.reading?.panes ?? [])
+					.filter((pane) => pane.socket !== "")
+					.map((pane) => [pane.paneId, pane.socket]),
+			),
+		});
+		control.panes = panes;
+		this.applyControl(watch);
+		if (first || hints !== control.hints) {
+			control.hints = hints;
+			void this.confirm(watch);
+		}
+	}
+
 	/** Every overlay, for the window. */
 	views(): readonly OverlayView[] {
 		const views: OverlayView[] = [];
@@ -529,10 +960,33 @@ export class TerminalNeovims {
 		return views;
 	}
 
+	/**
+	 * In control mode, the panes whose overlay is shown, and whether the
+	 * terminal's page is to be above them: while what DevHub draws over the
+	 * panes is open, it is drawn over the Neovims too, and the page leaves
+	 * those panes clear (`TerminalOverlaidWire`).
+	 */
+	overlaid(terminalId: string): OverlaidPanes {
+		const watch = this.watches.get(terminalId);
+		if (watch?.control === undefined) return { panes: [], raised: false };
+		const panes: number[] = [];
+		for (const overlay of watch.overlays.values()) {
+			if (this.rectOf(watch, overlay) === undefined) continue;
+			panes.push(Number(overlay.paneId.slice(1)));
+		}
+		panes.sort((a, b) => a - b);
+		return {
+			panes,
+			raised: watch.control.panes.covered && panes.length > 0,
+		};
+	}
+
 	/** The overlay the terminal's keys go to now, if any. */
 	keyboardOverlay(terminalId: string): string | undefined {
 		const watch = this.watches.get(terminalId);
 		if (watch === undefined || watch.lend !== undefined) return undefined;
+		// A prompt, a menu, a popup or the picker has them: tmux's.
+		if (watch.control?.panes.covered === true) return undefined;
 		const overlay = this.activeOverlay(watch);
 		return overlay?.attached === true ? overlay.key : undefined;
 	}
@@ -561,7 +1015,8 @@ export class TerminalNeovims {
 		}
 		watch.lend = undefined;
 		this.options.changed();
-		if (watch.onScreen) this.schedule(watch, 0);
+		if (watch.control !== undefined) void this.confirm(watch);
+		else if (watch.onScreen) this.schedule(watch, 0);
 	}
 
 	/** Where an overlay's page attaches: the socket, reached from here. */
@@ -611,7 +1066,8 @@ export class TerminalNeovims {
 			watch.lend = undefined;
 		}
 		this.options.changed();
-		if (watch?.onScreen === true) this.schedule(watch, 0);
+		if (watch?.control !== undefined) this.applyControl(watch);
+		else if (watch?.onScreen === true) this.schedule(watch, 0);
 	}
 
 	/** The overlay's page took the keyboard (a click into it). */
@@ -630,7 +1086,7 @@ export class TerminalNeovims {
 				.selectPane(watch.terminal, overlay.paneId)
 				.catch(() => undefined)
 				.then(() => {
-					this.schedule(watch, 0);
+					if (watch.control === undefined) this.schedule(watch, 0);
 				});
 		} else if (lent) {
 			this.options.changed();
@@ -648,9 +1104,11 @@ export class TerminalNeovims {
 
 	/**
 	 * A key typed in the overlay: `prefix` when it is tmux's prefix, which
-	 * the terminal is to take (the client is put in the prefix table here).
+	 * the terminal is to take (the client is put in the prefix table here);
+	 * `hand`, in control mode, when the terminal's page is to be given the
+	 * keystroke itself (its control client keeps its own key tables).
 	 */
-	overlayKey(key: string, input: KeyInput): "prefix" | "pass" {
+	overlayKey(key: string, input: KeyInput): "prefix" | "hand" | "pass" {
 		if (input.type !== "keyDown") return "pass";
 		const overlay = this.byKey.get(key);
 		const watch =
@@ -661,6 +1119,11 @@ export class TerminalNeovims {
 		if (watch === undefined || client === undefined) return "pass";
 		if (!client.prefixes.some((prefix) => isTmuxKey(prefix, input))) {
 			return "pass";
+		}
+		if (watch.control !== undefined) {
+			watch.lend = { kind: "prefix", armed: true, handed: true };
+			this.options.changed();
+			return "hand";
 		}
 		watch.lend = { kind: "prefix", armed: true };
 		void this.options.ports
@@ -680,21 +1143,36 @@ export class TerminalNeovims {
 		if (["Shift", "Control", "Alt", "Meta"].includes(input.key)) return "pass";
 		const watch = this.watches.get(terminalId);
 		if (watch === undefined) return "pass";
+		// What is drawn over the panes takes every key while it is open.
+		if (watch.control?.panes.covered === true) return "pass";
 		const overlay = this.activeOverlay(watch);
 		const client = watch.reading?.client;
 		if (overlay?.attached !== true || client === undefined) return "pass";
 		const lend = watch.lend;
-		if (client.prefixes.some((prefix) => isTmuxKey(prefix, input))) {
+		// The prefix the overlay handed this page, arriving.
+		if (
+			lend?.kind === "prefix" &&
+			lend.handed === true &&
+			client.prefixes.some((prefix) => isTmuxKey(prefix, input))
+		) {
 			watch.lend = { kind: "prefix", armed: true };
 			return "pass";
 		}
+		// The key after the prefix, the prefix again (`send-prefix`) included.
 		if (lend?.kind === "prefix" && lend.armed) {
-			if (INTERACTIVE_AFTER_PREFIX.has(input.key)) {
+			if (
+				watch.control === undefined &&
+				INTERACTIVE_AFTER_PREFIX.has(input.key)
+			) {
 				watch.lend = { kind: "interactive" };
 			} else {
 				watch.lend = { kind: "prefix", armed: false };
 				this.settle(watch);
 			}
+			return "pass";
+		}
+		if (client.prefixes.some((prefix) => isTmuxKey(prefix, input))) {
+			watch.lend = { kind: "prefix", armed: true };
 			return "pass";
 		}
 		if (lend?.kind === "interactive") {
@@ -745,7 +1223,9 @@ export class TerminalNeovims {
 		setTimeout(() => {
 			if (watch.lend === undefined || watch.lend.kind === "user") return;
 			watch.lend = { kind: "user" };
-			void this.poll(watch).then(() => {
+			const read =
+				watch.control === undefined ? this.poll(watch) : Promise.resolve();
+			void read.then(() => {
 				if (watch.lend?.kind !== "user") return;
 				if (watch.reading?.client?.keyTable !== "root") return;
 				if (this.activeOverlay(watch) === undefined) return;
@@ -761,7 +1241,7 @@ export class TerminalNeovims {
 	}
 
 	private schedule(watch: Watch, delayMs: number): void {
-		if (this.disposed || !watch.onScreen) return;
+		if (this.disposed || !watch.onScreen || watch.control !== undefined) return;
 		this.stop(watch);
 		watch.timer = setTimeout(() => {
 			watch.timer = undefined;
@@ -789,6 +1269,45 @@ export class TerminalNeovims {
 			watch.reading$ = false;
 		}
 		if (reading === undefined || this.disposed) return;
+		this.apply(watch, reading);
+	}
+
+	/**
+	 * Read tmux for a control-mode terminal's sockets (and state the
+	 * overlay's server option on the way): what its page names is a hint.
+	 */
+	private async confirm(watch: Watch): Promise<void> {
+		let reading: TerminalNeovimReading | undefined;
+		try {
+			reading = await this.options.ports.read(watch.terminal, this.enabled);
+		} catch {
+			reading = undefined;
+		}
+		const control = watch.control;
+		if (reading === undefined || control === undefined || this.disposed) return;
+		control.confirmed = new Map(
+			reading.panes
+				.filter((pane) => pane.socket !== "")
+				.map((pane) => [pane.paneId, pane.socket]),
+		);
+		this.applyControl(watch);
+	}
+
+	private applyControl(watch: Watch): void {
+		const control = watch.control;
+		if (control === undefined || this.disposed) return;
+		const { reading, screen } = controlReading(
+			control.panes,
+			control.confirmed,
+		);
+		this.apply(watch, reading, screen);
+	}
+
+	private apply(
+		watch: Watch,
+		reading: TerminalNeovimReading,
+		screen?: TerminalScreen,
+	): void {
 		const before = JSON.stringify(
 			this.views().filter(
 				(view) => view.terminalId === watch.terminal.terminalId,
@@ -796,6 +1315,10 @@ export class TerminalNeovims {
 		);
 		const keysBefore = this.keyboardOverlay(watch.terminal.terminalId);
 		watch.reading = reading;
+		if (screen !== undefined) {
+			watch.screen = screen;
+			this.screens.set(watch.terminal.terminalId, screen);
+		}
 		let changed = false;
 		const live = new Map(reading.panes.map((pane) => [pane.paneId, pane]));
 		for (const [paneId, overlay] of [...watch.overlays]) {
@@ -834,6 +1357,9 @@ export class TerminalNeovims {
 			watch.lend = undefined;
 		}
 		watch.activeShown = activeShown;
+		// Said apart from the views: the page's `covered` comes with the
+		// reading that is applied here, after the panes were stored.
+		const overlaid = JSON.stringify(this.overlaid(watch.terminal.terminalId));
 		const after = JSON.stringify(
 			this.views().filter(
 				(view) => view.terminalId === watch.terminal.terminalId,
@@ -842,9 +1368,11 @@ export class TerminalNeovims {
 		if (
 			changed ||
 			before !== after ||
-			keysBefore !== this.keyboardOverlay(watch.terminal.terminalId)
+			keysBefore !== this.keyboardOverlay(watch.terminal.terminalId) ||
+			overlaid !== watch.overlaid
 		) {
 			this.options.changed();
 		}
+		watch.overlaid = overlaid;
 	}
 }

@@ -8,13 +8,12 @@
  * a new window at the session's next index running the program directly, not
  * selected, and the pane id printed.
  *
- * The Neovim half is skipped where there is no Neovim; `DEVHUB_TEST_NVIM`
- * names one that is not on the PATH.
+ * The Neovim half runs DevHub's own Neovim (`testNeovim.ts`).
  */
 
 import { execFileSync } from "node:child_process";
 import { existsSync, rmSync, writeFileSync } from "node:fs";
-import { delimiter, join } from "node:path";
+import { join } from "node:path";
 import { afterEach, describe, expect, it } from "vitest";
 import {
   editorWindowArgs,
@@ -26,6 +25,7 @@ import {
 } from "../../src/main/editor/managedNeovim";
 import { makeScratchDir, makeSocketDir } from "../../src/model/testScratch";
 import { TMUX, killTmuxServer } from "../tmuxSockets";
+import { TEST_NVIM } from "../../src/main/editor/testNeovim";
 
 let sequence = 0;
 const sockets: string[] = [];
@@ -84,6 +84,24 @@ function panes(tmux: (args: readonly string[]) => string): PaneRow[] {
     });
 }
 
+/**
+ * The pane's row once it runs its program. Straight after `new-window` its
+ * process can still be tmux's own fork, not yet the program (on macOS it
+ * often is, and `pane_current_command` says `tmux`), so it is read until it
+ * is something else, for up to five seconds.
+ */
+function started(
+  tmux: (args: readonly string[]) => string,
+  paneId: string,
+): PaneRow | undefined {
+  const until = Date.now() + 5_000;
+  for (;;) {
+    const row = panes(tmux).find((pane) => pane.paneId === paneId);
+    if (row?.command !== "tmux" || Date.now() > until) return row;
+    Atomics.wait(new Int32Array(new SharedArrayBuffer(4)), 0, 0, 50);
+  }
+}
+
 describe.skipIf(TMUX === undefined)(
   "terminal mode's tmux commands, for real",
   () => {
@@ -95,7 +113,7 @@ describe.skipIf(TMUX === undefined)(
         editorWindowArgs(session, root, ["sleep", "600"]),
       ).trim();
       expect(paneId).toMatch(/^%[0-9]+$/u);
-      const row = panes(tmux).find((pane) => pane.paneId === paneId);
+      const row = started(tmux, paneId);
       expect(row).toMatchObject({
         windowIndex: 1,
         windowActive: false,
@@ -113,24 +131,12 @@ describe.skipIf(TMUX === undefined)(
       const paneId = tmux(
         editorWindowArgs(session, "/", ["sh", "-c", "sleep 600", "--listen"]),
       ).trim();
-      expect(
-        panes(tmux).find((pane) => pane.paneId === paneId)?.command,
-      ).toMatch(/sh|sleep/u);
+      expect(started(tmux, paneId)?.command).toMatch(/sh|sleep/u);
     });
   },
 );
 
-function findNvim(): string | undefined {
-  const named = process.env.DEVHUB_TEST_NVIM;
-  if (named !== undefined && named.length > 0) return named;
-  for (const directory of (process.env.PATH ?? "").split(delimiter)) {
-    const candidate = join(directory, "nvim");
-    if (directory.length > 0 && existsSync(candidate)) return candidate;
-  }
-  return undefined;
-}
-
-const NVIM = findNvim();
+const NVIM = TEST_NVIM;
 
 /** `EditorPanes` over a bare tmux server: the runtime's commands, unmarked. */
 function barePanes(

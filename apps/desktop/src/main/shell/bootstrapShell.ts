@@ -1,15 +1,12 @@
 /**
- * Bring up the App Shell before the first workbench asks for a window.
- *
- * Ordering matters and is the whole reason this is a separate step: the shim
- * turns `new BrowserWindow(workbench options)` into a view *inside* the shell,
- * so the shell has to exist first.
+ * Bring up the App Shell: the settings, the theme, the window, the controller
+ * and its runtimes, the control socket, and the quit path — in that order,
+ * which is load-bearing at every step (see below). `main.ts` calls it once,
+ * on `ready`.
  */
 
-import { readFileSync, mkdirSync, writeFileSync } from "node:fs";
 import { homedir } from "node:os";
-import { dirname, join } from "node:path";
-import type { NativeParsedArgs } from "code-oss-dev/out/vs/platform/environment/common/argv.js";
+import { join } from "node:path";
 import { APP_ROOT } from "./appRoot.js";
 import { createAppController } from "./appController.js";
 import { installMainFailureRoot } from "./mainFailureRoot.js";
@@ -20,21 +17,7 @@ import {
 	ThemePublication,
 } from "./themePublication.js";
 import { themeFilePath } from "../../model/publishedTheme.js";
-import { themeTypeOfUiTheme } from "../../model/colorTheme.js";
-import { ThemeLibrary, themeLibraryDirectory } from "./themeLibrary.js";
-import { OpenVsxClient } from "./openVsx.js";
 import { themeSettings } from "./themeSettings.js";
-import { tmpdir } from "node:os";
-import {
-	findColorTheme,
-	listColorThemes,
-	loadColorTheme,
-	type ExtensionRoots,
-} from "./colorThemeCatalog.js";
-import {
-	managedSettingsOf,
-	WorkbenchManagedSettings,
-} from "./workbenchManagedSettings.js";
 import {
 	registerShellPageProtocol,
 	SHELL_ORIGIN,
@@ -60,123 +43,21 @@ import {
 import { commandOf } from "./taskManagerReading.js";
 import { refreshMenu } from "./menu.js";
 import { startControlServer } from "../cli/controlServer.js";
-import { processGroupAnchor } from "./processGroupAnchor.js";
 import { controlSocketPath } from "../cli/protocol.js";
-import {
-	installTerminalLauncher,
-	terminalLauncherPath,
-} from "../terminal/launcher.js";
-import {
-	workbenchSettingsPlan,
-	type SettingsProblem,
-} from "../workbenchDefaults.js";
 import { activeProfile } from "../../model/profile.js";
-import { colorThemeNamesOf, titleBarModeOf } from "../../model/config.js";
+import {
+	customThemesOf,
+	themeSelectionOf,
+	titleBarModeOf,
+} from "../../model/config.js";
 import { RunningSettings } from "./runningSettings.js";
-import type { AppErrorWire } from "../../ipc/appShell.js";
 import { errorWireAt, withDetail } from "../../model/wire.js";
 import { answerFinderOpens, finderOpen } from "./openFromFinder.js";
-import {
-	forwardRemotePort,
-	remotePortsConfiguration,
-	resolveRemoteEndpoint,
-} from "./resolveRemote.js";
 
 /** How long a quit waits for the runtimes to let go before leaving anyway. */
 const SHUTDOWN_DEADLINE_MS = 3_000;
 
-/**
- * Write the settings DevHub cannot contribute as defaults; see the module.
- *
- * A file that would not parse is the one outcome that is neither written nor
- * thrown: it is returned, so the caller can say so on screen once there is a
- * screen. Startup carries on without it — the workbench reads the same file
- * with the same parser and has its own answer for it, and an editor that will
- * not open is a far worse thing to do to somebody about a stray comma than a
- * terminal profile that is missing until they fix it.
- */
-function ensureWorkbenchDefaults(
-	userDataPath: string,
-): SettingsProblem | undefined {
-	const file = join(userDataPath, "User", "settings.json");
-
-	let existing: string | undefined;
-	try {
-		existing = readFileSync(file, "utf8");
-	} catch (error) {
-		if ((error as NodeJS.ErrnoException).code !== "ENOENT") {
-			throw error;
-		}
-		existing = undefined;
-	}
-
-	const plan = workbenchSettingsPlan(existing);
-	if (plan.kind === "unreadable") {
-		console.error(
-			`[devhub] ${file}:${String(plan.problem.line)}:${String(plan.problem.column)} is not valid JSON; workbench defaults not written`,
-		);
-		return plan.problem;
-	}
-	if (plan.kind === "answered") return undefined;
-
-	mkdirSync(dirname(file), { recursive: true });
-	writeFileSync(file, plan.text);
-	console.log(`[devhub] wrote workbench defaults: ${plan.keys.join(", ")}`);
-	return undefined;
-}
-
-/** What a broken `User/settings.json` says on screen, and where it is. */
-function unreadableSettingsError(
-	userDataPath: string,
-	problem: SettingsProblem,
-): AppErrorWire {
-	const file = join(userDataPath, "User", "settings.json");
-	return withDetail(
-		errorWireAt("workbench_settings_unreadable"),
-		`${file}, line ${String(problem.line)}, column ${String(problem.column)}. DevHub left the file alone, so the defaults it writes there are missing until the file is valid.`,
-	);
-}
-
-export async function bootstrapShell(
-	userDataPath: string,
-	cliArgs: NativeParsedArgs,
-	extensionRoots: ExtensionRoots,
-): Promise<void> {
-	// First, so that it holds before the first background workbench is frozen:
-	// a freeze waits for it (`processGroupAnchor.ts`).
-	processGroupAnchor();
-	// The terminal launcher for this machine, written before any window exists
-	// because the local `Runtime` does not install one — it hands back the path
-	// this line wrote. See `terminal/launcher.ts` and `runtime/local.ts`.
-	//
-	// Its path is deliberately *not* put into `process.env`. It used to be, so
-	// that every process descending from this one read it; but a workbench
-	// window on another machine descends from this one too, and inherited this
-	// Mac's launcher — a path that host has never heard of — whenever its own
-	// could not be named. One question with two answerers is the bug, so there
-	// is now one answerer: `AppController.openEditorView` tells each window
-	// which launcher is its own, and a window it cannot tell is told so
-	// explicitly. See `loginEnvironment.windowTerminalLauncher`.
-	installTerminalLauncher(terminalLauncherPath(userDataPath), {
-		// The binary running this process is the app's own Electron, in a
-		// checkout and in a bundle alike — the same fact the `devhub` CLI's
-		// launcher is written with.
-		execPath: process.execPath,
-		entryScript: join(
-			APP_ROOT,
-			"out",
-			"main",
-			"terminal",
-			"devhubTerminalEntry.js",
-		),
-		socketPath: controlSocketPath(userDataPath),
-		// This launcher is the one for the machine DevHub is running on. A
-		// window on another machine gets another launcher, written there,
-		// naming that machine — see `Runtime.terminalLauncher`.
-		machine: "local",
-	});
-	const settingsProblem = ensureWorkbenchDefaults(userDataPath);
-
+export async function bootstrapShell(userDataPath: string): Promise<void> {
 	// The settings DevHub runs on, loaded before anything is made from them:
 	// the window is made with `appearance.title_bar` and in the colour theme
 	// they name, and everything after asks the same object
@@ -186,20 +67,13 @@ export async function bootstrapShell(
 	const titleBar = titleBarModeOf(settings.config);
 
 	// The colour theme comes first, before the page is servable and before the
-	// window exists, because both are created wearing it. It is the theme
-	// DevHub's own settings name, read here from the extensions VS Code would
-	// find it in — so the window, the pages and the Agent panes start in it
-	// whether or not any workbench ever comes up.
+	// window exists, because both are created wearing it: the theme DevHub's
+	// own settings select (`model/themes/theme.ts`).
 	//
 	// Which of the two is the appearance's answer, so the appearance the
 	// settings ask for is applied first; the controller applies it again on
 	// every change.
 	appearanceMode().apply(settings.config.appearance.mode);
-	// DevHub's own theme library is a third place themes are found in.
-	const roots: ExtensionRoots = {
-		...extensionRoots,
-		devhub: themeLibraryDirectory(userDataPath),
-	};
 	// What the programs in DevHub's terminals are told about the theme
 	// (`themePublication.ts`); the controller publishes into it.
 	installThemePublication(
@@ -214,29 +88,9 @@ export async function bootstrapShell(
 	);
 	installShellTheme(
 		new ShellTheme(
-			() => {
-				const themes = listColorThemes(roots);
-				return (name) => {
-					const entry = findColorTheme(themes, name);
-					return entry && loadColorTheme(entry);
-				};
-			},
 			() => electron.nativeTheme.shouldUseDarkColors,
-			colorThemeNamesOf(settings.config),
-			() =>
-				listColorThemes(roots).map((entry) => ({
-					name: entry.settingsId,
-					label: entry.label,
-					type: themeTypeOfUiTheme(entry.uiTheme),
-					extension: entry.extension,
-					source:
-						roots.devhub !== undefined && entry.path.startsWith(roots.devhub)
-							? "devhub"
-							: roots.builtin !== undefined &&
-								  entry.path.startsWith(roots.builtin)
-								? "builtin"
-								: "extension",
-				})),
+			themeSelectionOf(settings.config),
+			customThemesOf(settings.config),
 		),
 	);
 	const palette = shellTheme().palette();
@@ -245,13 +99,6 @@ export async function bootstrapShell(
 	electron.nativeTheme.on("updated", () => {
 		shellTheme().appearanceChanged();
 	});
-	// Every workbench wears the same theme: it asks as it starts and is told
-	// again when the theme changes. See `workbenchManagedSettings.ts`.
-	const managedSettings = new WorkbenchManagedSettings(() =>
-		managedSettingsOf(shellTheme().workbenchThemes()),
-	);
-	managedSettings.listen(electron.ipcMain);
-
 	// One preload per page, in one directory, named after the page. Which
 	// preload a page is loaded with is what decides what that page can spell:
 	// see `ipc/contract.ts` for the bridges and `scripts/build-preloads.mjs`
@@ -280,16 +127,11 @@ export async function bootstrapShell(
 	// The GPU process going, and waking up: every page repaints. The pages'
 	// own renderers are watched where each page is made (`supervisePage`).
 	installRendererRecovery(isQuitting);
-	const controller = await createAppController(userDataPath, cliArgs, settings);
+	const controller = await createAppController(userDataPath, settings);
 	// From here main has somewhere to put a failure nobody caught. Installed as
 	// early as there is a controller to publish through, because everything
 	// after this line is a thing that can fail.
 	installMainFailureRoot(controller);
-	if (settingsProblem) {
-		controller.noteStartupFailure(
-			unreadableSettingsError(userDataPath, settingsProblem),
-		);
-	}
 	shellTheme().onDidChange(() => {
 		const next = shellTheme().palette();
 		shellWindowIfCreated()?.applyPalette(next);
@@ -299,7 +141,6 @@ export async function bootstrapShell(
 		// The Agent panes' colours are part of the appearance, so every pane
 		// learns them the way it learns an edited setting.
 		controller.publishAppearance();
-		managedSettings.changed();
 	});
 	for (const problem of shellTheme().takeProblems()) {
 		controller.noteStartupFailure(
@@ -347,39 +188,10 @@ export async function bootstrapShell(
 		waitEnded: (waitMarkerPath) => controller.waitEndedFromCli(waitMarkerPath),
 		addAgent: (profileId, args, cwd) =>
 			controller.addAgentFromCli(profileId, args, cwd),
-		installExtensions: (targets, force, cwd) =>
-			controller.installExtensionsFromCli(targets, force, cwd),
-		uninstallExtensions: (ids, force) =>
-			controller.uninstallExtensionsFromCli(ids, force),
-		listExtensions: (showVersions) =>
-			controller.listExtensionsFromCli(showVersions),
 		version: () => controller.versionFromCli(),
 		metrics: () => controller.metricsFromCli(),
 		tell: (command, origin, machine, as) =>
 			controller.tellFromCli(command, origin, machine, as),
-		terminalProfile: (machine, root, workspace) =>
-			controller.terminalProfileFor(machine, root, workspace),
-		// Not on the controller: resolving an authority needs the runtime
-		// registry and the REH delivery and nothing about windows, workspaces or
-		// the model. See `resolveRemote.ts`.
-		resolveRemote: (machine, attempt) =>
-			resolveRemoteEndpoint(machine, attempt),
-		// The resolver's `tunnelFactory`, for the same reason. See
-		// `runtime/portForward.ts`.
-		forwardPort: (machine, host, port, localPort, requireLocalPort) =>
-			forwardRemotePort(machine, host, port, localPort, requireLocalPort),
-		devContainerPorts: (machine) => remotePortsConfiguration(machine),
-		// A workbench's own dev container commands: see `extensions/devhub-remote`.
-		devContainerConfigs: (window) =>
-			controller.devContainerConfigsForWindow(window),
-		devContainerBuildLog: (window, configPath) =>
-			controller.devContainerBuildLogForWindow(window, configPath),
-		reattachEditor: (window, to, rebuild) =>
-			controller.reattachEditorFromWindow(
-				window,
-				"kind" in to ? { kind: "host" } : { configPath: to.configPath },
-				rebuild,
-			),
 	});
 
 	// macOS: the dock icon brings the shell back after its window was hidden.
@@ -463,18 +275,6 @@ export async function bootstrapShell(
 		changeSocket: (name) => controller.changeTerminalSocket(name),
 		themes: themeSettings({
 			theme: shellTheme,
-			library: new ThemeLibrary(themeLibraryDirectory(userDataPath), tmpdir()),
-			// Electron's network stack: the system's proxy and certificates.
-			openVsx: new OpenVsxClient((url, init) => electron.net.fetch(url, init)),
-			workbench: () =>
-				Promise.resolve({
-					installVsix: async (path: string) => {
-						await controller.installExtensionsFromCli([path], true, homedir());
-					},
-					uninstall: async (id: string) => {
-						await controller.uninstallExtensionsFromCli([id], true);
-					},
-				}),
 			preview: () => {
 				controller.openThemePreview();
 			},
@@ -485,9 +285,6 @@ export async function bootstrapShell(
 		preloadPath: join(preloadDirectory, "taskManager.js"),
 		snapshot: () => controller.taskManagerSnapshot(),
 		commandOf,
-		sleepWorkbench: (workspaceId) => {
-			controller.sleepWorkbenchFromTaskManager(workspaceId);
-		},
 		stopAgent: (agentId) => {
 			controller.stopAgentFromTaskManager(agentId);
 		},

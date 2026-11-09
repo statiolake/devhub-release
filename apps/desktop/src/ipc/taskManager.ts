@@ -3,8 +3,8 @@
  *
  * The page asks for a snapshot while it is visible, about every two seconds,
  * and draws it; everything it can do to what it shows is one request here,
- * carried out by main through the same path the rest of DevHub uses (Sleep is
- * the workbench lifecycle's freeze, Stop is an Agent's stop). See
+ * carried out by main through the same path the rest of DevHub uses (Stop is
+ * an Agent's stop). See
  * `docs/task-manager.md`.
  */
 
@@ -13,7 +13,6 @@ export type MemoryPressureWire = "normal" | "warning" | "critical" | "unknown";
 
 export const TASK_MANAGER_CHANNELS = {
 	snapshot: "devhub-task-manager:snapshot",
-	sleepWorkbench: "devhub-task-manager:sleep-workbench",
 	stopAgent: "devhub-task-manager:stop-agent",
 	reveal: "devhub-task-manager:reveal",
 	kill: "devhub-task-manager:kill",
@@ -21,20 +20,8 @@ export const TASK_MANAGER_CHANNELS = {
 	close: "devhub-task-manager:close",
 } as const;
 
-/** Where a Workspace's workbench is in its life, in the words a row shows. */
-export type WorkbenchStateWire =
-	| "running"
-	| "starting"
-	| "frozen"
-	| "discarding"
-	| "discarded"
-	| "not started"
-	| "restarting"
-	| "failed";
-
 export type TaskRowKind =
 	| "workspace"
-	| "workbench"
 	| "agent"
 	| "group"
 	| "process"
@@ -43,7 +30,7 @@ export type TaskRowKind =
 	| "other";
 
 /** What a row offers. Main decides; the page only draws what it is given. */
-export type TaskActionWire = "sleep" | "stop" | "reveal" | "kill";
+export type TaskActionWire = "stop" | "reveal" | "kill";
 
 export interface TaskRowWire {
 	/** Stable across refreshes, so a collapsed row stays collapsed. */
@@ -63,8 +50,6 @@ export interface TaskRowWire {
 	readonly residentBytes: number;
 	readonly cpuPercent: number;
 	readonly processCount: number;
-	/** A workbench row's state. */
-	readonly state?: WorkbenchStateWire;
 	readonly actions: readonly TaskActionWire[];
 	readonly workspaceId?: string;
 	readonly agentId?: string;
@@ -131,7 +116,6 @@ export type TaskRevealWire =
 /** `window.devhubTaskManager`, as the preload builds it. */
 export interface TaskManagerApi {
 	snapshot(): Promise<TaskSnapshotWire>;
-	sleepWorkbench(workspaceId: string): Promise<void>;
 	stopAgent(agentId: string): Promise<void>;
 	reveal(target: TaskRevealWire): Promise<void>;
 	/** Asks first, natively; `false` when the person said no. */

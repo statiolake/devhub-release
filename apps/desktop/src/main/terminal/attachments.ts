@@ -52,6 +52,7 @@
  * so once the ledger says an attach is current, nothing can interleave with it.
  */
 
+import { POPUP_SCRIPT } from "../ptyHost/control/popup.js";
 import {
 	MAX_INPUT_SEQUENCE,
 	MAX_OUTPUT_BUFFER_BYTES,
@@ -158,6 +159,12 @@ export interface AttachContext {
 	readonly plan?: (launch: PtyLaunch) => PtyPlan | undefined;
 	/** Where the page is reached from the pty host; absent: frames go to `sink`. */
 	readonly route?: HostedRoute;
+	/**
+	 * A tmux control client (`tmux -C`, `docs/terminal-mode.md`): it runs in
+	 * the pty host, on pipes, and the page draws its panes. Never in this
+	 * process: without the host it is refused.
+	 */
+	readonly control?: boolean;
 }
 
 /**
@@ -652,6 +659,13 @@ export interface HostedRoute {
 export interface HostedOpen extends PtyAttachmentSpec {
 	readonly route: HostedRoute;
 	readonly launch: PtyLaunch;
+	/** A tmux control client: `launch` is run on pipes and drawn by the page. */
+	readonly control?: boolean;
+	/**
+	 * A control client's popups: `POPUP_SCRIPT` in a pty on the same machine
+	 * (`ptyHost/control/popup.ts`), opened once per `display-popup`.
+	 */
+	readonly popupLaunch?: PtyLaunch;
 }
 
 /**
@@ -894,7 +908,8 @@ export class AttachmentManager {
 	private launchOf(context: AttachContext): PtyLaunch {
 		return {
 			file: context.file,
-			args: context.args,
+			args: context.control === true ? controlArgv(context.args) : context.args,
+			...(context.control === true ? { pipes: true } : {}),
 			cwd: context.cwd,
 			cols: context.size.cols,
 			rows: context.size.rows,
@@ -902,6 +917,28 @@ export class AttachmentManager {
 			pixelHeight: context.size.pixelHeight,
 			env: { ...context.environment },
 		};
+	}
+
+	/**
+	 * What a control client's popups are opened as: `sh -c POPUP_SCRIPT` on
+	 * the client's machine, said by the machine as it says the client. A
+	 * popup's SSH session is short and one at a time; its slot is not held.
+	 */
+	private popupLaunchOf(context: AttachContext): PtyLaunch | undefined {
+		try {
+			const plan = context.plan?.({
+				...this.launchOf(context),
+				file: "/bin/sh",
+				args: ["-c", POPUP_SCRIPT],
+				pipes: undefined,
+			});
+			plan?.ended();
+			if (plan === undefined) return undefined;
+			const { pipes: _pipes, ...launch } = plan.launch;
+			return launch;
+		} catch {
+			return undefined;
+		}
 	}
 
 	private finished(entry: LedgerEntry, reason: ExitReason): void {
@@ -988,6 +1025,8 @@ export class AttachmentManager {
 			route === undefined ||
 			context.plan === undefined
 		) {
+			if (context.control === true)
+				throw new TerminalFailure("pty_unavailable");
 			return this.attach(permit, context);
 		}
 		if (!this.isCurrent(permit)) throw new TerminalFailure("stale_target");
@@ -999,7 +1038,13 @@ export class AttachmentManager {
 			// so, in the shape every failure to open one takes.
 			plan = undefined;
 		}
-		if (plan === undefined) return this.attach(permit, context);
+		if (plan === undefined) {
+			if (context.control === true)
+				throw new TerminalFailure("pty_unavailable");
+			return this.attach(permit, context);
+		}
+		const popupLaunch =
+			context.control === true ? this.popupLaunchOf(context) : undefined;
 		this.replaceSurface(context.surfaceKey);
 		const id = this.nextId();
 		const targetGeneration = this.nextGeneration();
@@ -1024,6 +1069,8 @@ export class AttachmentManager {
 				size: context.size,
 				route,
 				launch: plan.launch,
+				...(context.control === true ? { control: true } : {}),
+				...(popupLaunch === undefined ? {} : { popupLaunch }),
 			});
 		} catch (failure: unknown) {
 			entry.ended("childExited");
@@ -1147,4 +1194,14 @@ export class AttachmentManager {
 		this.generation = generation >= MAX_TARGET_GENERATION ? 1 : generation + 1;
 		return generation;
 	}
+}
+
+/**
+ * The attach argv as a control client's: `-C` before `attach-session`, the
+ * rest (the socket, the config, the exact session) as it was.
+ */
+export function controlArgv(args: readonly string[]): readonly string[] {
+	const at = args.indexOf("attach-session");
+	if (at < 0) throw new TerminalFailure("invalid_request");
+	return [...args.slice(0, at), "-C", ...args.slice(at)];
 }

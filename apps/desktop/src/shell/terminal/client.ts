@@ -24,6 +24,7 @@ import {
   type TerminalResizeRequest,
   type TerminalResult,
 } from "../../ipc/terminal";
+import type { ControlRequest } from "../../ipc/terminalControl";
 
 export type {
   TerminalAckRequest,
@@ -50,6 +51,8 @@ export interface TerminalClient {
   resize(request: TerminalResizeRequest): Promise<void>;
   acknowledge(request: TerminalAckRequest): Promise<void>;
   detach(request: TerminalDetachRequest): Promise<void>;
+  /** A request to a control client (`control/`); only for one in the pty host. */
+  control(request: ControlRequest): Promise<void>;
 }
 
 /**
@@ -96,6 +99,9 @@ export function createTerminalClient(
     async detach(request) {
       unwrap(await transport.detach(channelId, request));
     },
+    async control(request) {
+      unwrap(await transport.control(channelId, request));
+    },
   };
 }
 
@@ -122,6 +128,23 @@ export function terminalInputChunks(
   }
   return chunks;
 }
+
+/**
+ * Whether a failed attach is to be made again by itself: one refused as
+ * stale (`stale_target`: a newer attach for the same terminal, the page's
+ * own clients released as it loaded, a provider operation cancelled under
+ * it) while its surface still wants a client is no reason to stop and ask
+ * for a Retry — the terminal is there. A few times, then the error stands.
+ */
+export function retriesAttach(error: unknown, attempts: number): boolean {
+  return (
+    error instanceof TerminalFailure &&
+    error.code === "stale_target" &&
+    attempts < STALE_RETRIES
+  );
+}
+
+export const STALE_RETRIES = 3;
 
 /**
  * The sentence a caught terminal failure is drawn as.

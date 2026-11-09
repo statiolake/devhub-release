@@ -2,50 +2,34 @@
  * One reading of what DevHub is costing, as JSON.
  *
  * Electron knows the CPU and memory of every process in the app but calls a
- * workbench renderer nothing more than "renderer"; DevHub knows which
- * workspace each renderer is and whether the person is looking at it, but
- * knows nothing about CPU. Neither half answers "is the workbench I cannot see
- * still burning a core" — joining them is the whole point of this file, and
+ * renderer nothing more than "renderer"; DevHub knows which of its pages each
+ * renderer is and whether the person is looking at it, but knows nothing about
+ * CPU. Neither half answers "is the page I cannot see still burning a core" —
+ * joining them is the whole point of this file, and
  * the join is a pure function so it can be tested without an app.
  */
 
 import type { CountersReading } from "./counters.js";
 import type { TitleBarMode } from "../../model/config.js";
-import type {
-	RuntimeId,
-	RuntimeReading,
-	ShellMachineId,
-} from "../runtime/runtime.js";
+import type { RuntimeId, RuntimeReading } from "../runtime/runtime.js";
 import type { NoticesReading } from "./notices.js";
 import type { WorkspaceRepositoryRound } from "./rounds.js";
 
 /**
- * What DevHub knows about one of its own renderers.
- *
- * Both kinds: a workbench, and one of DevHub's own chrome pages. It used to be
- * workbenches only, which was the right shape while the window held one page
- * and N workbenches — a reading then named everything it could. The window is
- * becoming a tree of child views, one per region, so a reading that could not
- * name them would answer "did splitting the pages cost anything" with a list
- * of anonymous renderers.
+ * What DevHub knows about one of its own renderers: one of its pages. The
+ * window is a tree of child views, one per region, so a reading that could
+ * not name them would answer "did splitting the pages cost anything" with a
+ * list of anonymous renderers.
  */
 export interface ViewIdentity {
 	/** The OS process the renderer runs in. This is what joins it to a metric. */
 	readonly pid: number;
 	/** The `webContents` id, which is how the rest of DevHub names a view. */
 	readonly id: number;
+	/** What this view is showing: `chrome:<name>` for one of DevHub's pages. */
+	readonly surfaceKey: string;
 	/**
-	 * What this view is showing: a workspace's surface key for a workbench, or
-	 * `chrome:<name>` for one of DevHub's own pages. `undefined` is a workbench
-	 * the model has no surface for — one being torn down, or one not yet
-	 * adopted.
-	 */
-	readonly surfaceKey: string | undefined;
-	/**
-	 * Whether this view is on screen.
-	 *
-	 * For a workbench that is "the one the person is looking at", and at most
-	 * one is. For a chrome child it is "in the window's child list" — which for
+	 * Whether this view is on screen: "in the window's child list" — which for
 	 * `toasts` and `picker` is a fact that follows what they have to draw, and
 	 * is the one thing worth reading back about them: a layer that is present
 	 * with nothing on it is a rectangle taking clicks for no reason.
@@ -68,8 +52,8 @@ export interface ProcessReading {
 	readonly name: string | undefined;
 	readonly cpuPercent: number;
 	readonly memoryKb: number;
-	/** Present only for a process DevHub recognises as one of its workbenches. */
-	readonly workbench: ViewIdentity | undefined;
+	/** Present only for a process DevHub recognises as one of its pages. */
+	readonly view: ViewIdentity | undefined;
 }
 
 /** The main process's own CPU time, as the OS has charged it. */
@@ -143,17 +127,14 @@ export interface MetricsReport {
 	 */
 	readonly runtimes: readonly RuntimeCostReading[];
 	/**
-	 * Whether each machine has a DevHub terminal launcher on it, and where.
+	 * Whether each machine has DevHub's `devhub` command on it.
 	 *
-	 * A machine whose launcher could not be installed still gets its windows —
-	 * a folder somebody can edit is worth more than no folder — so the only
-	 * places that failure showed were one line in a log and one sentence in a
-	 * terminal tab, per window. "This DevHub has no terminals, and here is the
-	 * sentence saying why" is a fact about DevHub, and this is where facts
-	 * about DevHub are read.
+	 * A machine whose command could not be installed is still worked on, so
+	 * the only other place that failure shows is a line in a log. This is
+	 * where facts about DevHub are read.
 	 *
-	 * One entry per machine a window has been opened on; a machine nothing has
-	 * asked for is simply absent, which is a different answer from failed.
+	 * One entry per machine that has been asked; a machine nothing has asked
+	 * for is simply absent, which is a different answer from failed.
 	 */
 	readonly terminalLauncher: readonly TerminalLauncherStatus[];
 	/**
@@ -196,15 +177,13 @@ export interface MetricsReport {
 	readonly notices: NoticesReading;
 }
 
-/** One machine's answer to "is there a `devhub-terminal` on it". */
+/** One machine's answer to "is there a `devhub` command on it". */
 export interface TerminalLauncherStatus {
 	readonly machine: RuntimeId;
 	readonly installed: boolean;
-	/** Where it is, when it is. */
-	readonly path: string | undefined;
 	/**
 	 * Why it is not there, or — with `installed` — why it cannot reach DevHub's
-	 * control socket, which is a launcher that will run and then say so.
+	 * control socket, which is a command that will run and then say so.
 	 */
 	readonly reason: string | undefined;
 }
@@ -253,7 +232,7 @@ export interface MetricsInput {
 	readonly repositoryRounds: readonly WorkspaceRepositoryRound[];
 	readonly notices: NoticesReading;
 	/** Reconcile rounds in the last minute, by machine. See `rounds.ts`. */
-	readonly roundsLastMinute: (id: ShellMachineId) => number;
+	readonly roundsLastMinute: (id: RuntimeId) => number;
 }
 
 /**
@@ -281,7 +260,7 @@ export function metricsReport(input: MetricsInput): MetricsReport {
 			name: metric.name,
 			cpuPercent: metric.cpu.percentCPUUsage,
 			memoryKb: metric.memory.workingSetSize,
-			workbench: byPid.get(metric.pid),
+			view: byPid.get(metric.pid),
 		}))
 		.sort((left, right) => right.cpuPercent - left.cpuPercent);
 	return {

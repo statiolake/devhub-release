@@ -35,13 +35,17 @@ import { RollingTally } from "../diagnostics/rollingTally.js";
 import { runBounded } from "../terminal/command.js";
 import { openPty, type Pty, type PtyPlan } from "../terminal/pty.js";
 import { gitDirectoryOf } from "./gitDirectory.js";
+import { bundledBash, bundledBashMissing } from "./bundledBash.js";
+import { claudeShellEnvironment } from "./agentShell.js";
 import { openByteStream } from "./byteStream.js";
 import { resolveExecutable } from "../shell/runtimes.js";
 import { launchEnvironment } from "../shell/loginEnvironment.js";
 import {
-	runtimeUnavailableMessage,
-	type SettingsResolvedRuntimeWire,
-} from "../../ipc/settings.js";
+	bundledNeovim,
+	bundledNeovimMissing,
+} from "../editor/bundledNeovim.js";
+import { bundledTmux, bundledTmuxMissing } from "../terminal/bundledTmux.js";
+import { type SettingsResolvedRuntimeWire } from "../../ipc/settings.js";
 import {
 	NO_USER_TMUX_CONFIG,
 	RuntimeFileError,
@@ -61,6 +65,7 @@ import {
 	type StreamRequest,
 	type TerminalLauncher,
 	type TerminalLauncherSpec,
+	type NeovimProgram,
 	type TmuxProgram,
 	type UserTmuxConfig,
 	type Watcher,
@@ -174,41 +179,42 @@ export class LocalRuntime implements Runtime {
 	}
 
 	/**
-	 * This machine's own tmux, which is the person's and not DevHub's.
-	 *
-	 * The asymmetry with a host is deliberate, and it is the whole of the
-	 * difference: on a host DevHub installs a tmux it published and ignores
-	 * whatever is there, because the host is a machine nobody administers for
-	 * this purpose and a version DevHub did not choose produces an Agent whose
-	 * output is subtly wrong. Here, the tmux is one the person installed, keeps
-	 * up to date, has a config for and may well be sitting in right now —
-	 * `runtimes.tmux` is the setting that names it, and replacing it with a
-	 * binary DevHub unpacked into their home directory would be DevHub deciding
-	 * something about their own machine that is theirs to decide.
-	 *
-	 * So there is nothing to install and nothing to add to the environment: the
-	 * terminfo this tmux reads is the one the rest of their terminal reads.
+	 * The tmux inside the app (`terminal/bundledTmux.ts`), never the PATH's —
+	 * as on a host, where DevHub delivers the same version and ignores the
+	 * host's. Nothing to install and nothing to add to the environment: the
+	 * terminfo it reads is this machine's own.
 	 */
-	async tmuxProgram(
-		configured: string,
-		searchPath: string,
-	): Promise<TmuxProgram> {
-		const resolved = await this.resolveProgram(configured, searchPath);
-		if (resolved.kind === "unavailable") {
-			return {
-				kind: "unavailable",
-				reason: runtimeUnavailableMessage(resolved),
-			};
-		}
-		return { kind: "resolved", path: resolved.value, environment: {} };
+	tmuxProgram(): Promise<TmuxProgram> {
+		const path = bundledTmux();
+		return Promise.resolve(
+			path === undefined
+				? { kind: "unavailable", reason: bundledTmuxMissing() }
+				: { kind: "resolved", path, environment: {} },
+		);
+	}
+
+	/** The Neovim inside the app (`editor/bundledNeovim.ts`), never the PATH's. */
+	neovimProgram(): Promise<NeovimProgram> {
+		const path = bundledNeovim();
+		return Promise.resolve(
+			path === undefined
+				? { kind: "unavailable", reason: bundledNeovimMissing() }
+				: { kind: "resolved", path },
+		);
 	}
 
 	/**
-	 * Nothing: this Mac has zsh, and Claude Code finds it by itself. A person's
-	 * own `SHELL` is theirs, and DevHub has no shell of its own here to offer.
+	 * DevHub's own bash (`out/bash`, `bundledBash.ts`) as `CLAUDE_CODE_SHELL`,
+	 * for the Agent's process alone (`agentShell.ts`): Claude Code runs its Bash
+	 * tool in the bash DevHub carries, never in whatever bash or zsh the PATH
+	 * happens to have (`docs/bundled-binaries.md`). The person's own login
+	 * shell, tmux's `default-shell` and every terminal keep theirs.
 	 */
 	claudeShell(): Promise<Readonly<Record<string, string>>> {
-		return Promise.resolve({});
+		const bash = bundledBash();
+		if (bash === undefined)
+			return Promise.reject(new Error(bundledBashMissing()));
+		return Promise.resolve(claudeShellEnvironment(bash));
 	}
 
 	/**
@@ -449,21 +455,17 @@ export class LocalRuntime implements Runtime {
 	}
 
 	/**
-	 * The launcher DevHub already wrote for itself, at startup.
-	 *
-	 * Nothing is installed here and nothing is forwarded: this machine is the
-	 * one the control socket is bound on, and `bootstrapShell` wrote the script
-	 * that names it before any window existed. The remote arm does the work; the
-	 * seam is what lets a caller ask both the same question.
+	 * Nothing to install: this machine is the one the control socket is bound
+	 * on. The remote arm does the work; the seam is what lets a caller ask both
+	 * the same question.
 	 */
 	async terminalLauncher(
-		spec: TerminalLauncherSpec,
+		_spec: TerminalLauncherSpec,
 	): Promise<TerminalLauncher> {
 		// No bin directory: `devhub` on this machine is the launcher the person
 		// installed on their own PATH, and DevHub does not get to put another
 		// one in front of it.
 		return {
-			path: spec.localLauncherPath,
 			unreachable: undefined,
 			binDirectory: undefined,
 		};

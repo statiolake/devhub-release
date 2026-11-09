@@ -17,10 +17,12 @@
 
 /**
  * DevHub's own redraw event, not Neovim's: put in the redraw stream where a
- * UI starts over on the server a `:restart` started (0.12), so the page
+ * UI starts over on the server a `:restart` started, so the page
  * forgets the old server's screen in order with the new one's first events
  * (`main/editor/neovimUiSessions.ts`, `shell/neovim/redraw.ts`).
  */
+import type { QuickPickRequestWire } from "./contract.js";
+
 export const NEOVIM_RESTARTED_EVENT = "devhub_restarted";
 
 export const NEOVIM_CHANNELS = {
@@ -48,7 +50,43 @@ export const NEOVIM_CHANNELS = {
 	port: "devhub:neovim:port",
 	/** main → page: the Neovim host of this generation ended; its port is dead. */
 	restarted: "devhub:neovim:restarted",
+	/** main → page: its view is on its pane, and how (`NeovimPlacement`). */
+	placed: "devhub:neovim:placed",
+	/**
+	 * page → main: a Neovim's `vim.ui.select` / `vim.ui.input`, put to the
+	 * person in DevHub's quick pick; answered with the index or the text, -1
+	 * when cancelled (`docs/native-picker.md`).
+	 */
+	quickPick: "devhub:neovim:quick-pick",
 } as const;
+
+/**
+ * A Neovim over a tmux pane reaches the boundary beside the pane, as the
+ * pane's ground does (`docs/rendering-layers.md`, "Panes and boundaries"):
+ * this much of its view, in pixels per side, is past the pane's cells. The
+ * page draws its grid inside it and Neovim's ground in it.
+ */
+export interface NeovimInset {
+	readonly left: number;
+	readonly top: number;
+	readonly right: number;
+	readonly bottom: number;
+}
+
+/**
+ * An overlay's view is on its pane (shown there, or hidden where it was
+ * last shown): until main says so, the view's size is no pane's — not yet
+ * placed, or over the whole terminal — and a UI attached at it, or a grid
+ * resized to it, would make Neovim reshape its windows to fit, which
+ * growing back does not undo (a split's upper window left one row tall).
+ * So the page attaches, and asks for a size, only once placed.
+ */
+export interface NeovimPlacement {
+	/** The view's size: the page is placed once its own is this. */
+	readonly width: number;
+	readonly height: number;
+	readonly inset: NeovimInset;
+}
 
 /** What the page asks for when it attaches. */
 export interface NeovimAttachRequest {
@@ -89,7 +127,7 @@ export type NeovimRequestResult =
 
 /**
  * A GUI window: web content DevHub paints over a Neovim window's grid
- * (`require('devhub_gui').open{…}`). Neovim owns where it is; this only says
+ * (`require('devhub_gui').webview{…}`). Neovim owns where it is; this only says
  * what is in it.
  */
 export interface NeovimGuiWindowWire {
@@ -100,6 +138,11 @@ export interface NeovimGuiWindowWire {
 	readonly content:
 		| { readonly kind: "html"; readonly html: string }
 		| { readonly kind: "url"; readonly url: string };
+	/**
+	 * Whose the keys are while it is current: `"neovim"`'s as in normal
+	 * mode (a field takes them in insert mode), or the `"content"`'s.
+	 */
+	readonly keyboard: "neovim" | "content";
 	/** `false`: the window was closed and this GUI window with it. */
 	readonly open: boolean;
 }
@@ -205,4 +248,11 @@ export interface DevhubNeovimApi {
 	onGuiSend(listener: (message: NeovimGuiMessage) => void): () => void;
 	onGuiEvent(listener: (event: NeovimGuiEvent) => void): () => void;
 	guiMessage(message: NeovimGuiMessage): void;
+	/**
+	 * The view's placement on its pane, as main last said it (if it has),
+	 * then each change. None until the view is on its pane.
+	 */
+	onPlaced(listener: (placement: NeovimPlacement) => void): () => void;
+	/** A Neovim's question in DevHub's quick pick; the answer, or -1. */
+	quickPick(request: QuickPickRequestWire): Promise<number | string>;
 }

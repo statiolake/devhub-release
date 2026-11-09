@@ -1,10 +1,9 @@
 /**
  * The Neovim DevHub manages for each Workspace: where files DevHub opens go.
  *
- * With `[general] editor = "neovim"` a Workspace's editor area is its
- * terminal (its `ws-` tmux session, `docs/neovim-editor.md`), and
- * `devhub <file>`, a conversation's file link and Send to Agent's reference
- * open in this: `nvim --headless --listen <socket>` on the Workspace's
+ * A Workspace's editor area is its terminal (its `ws-` tmux session,
+ * `docs/neovim-editor.md`), and `devhub <file>` and a conversation's file
+ * link open in this: `nvim --headless --listen <socket>` on the Workspace's
  * machine, in the session's one `devhub-nvim` window, made when it is not
  * there. Each open selects that window and names the socket on its pane
  * (`EditorPanes.show`), and the terminal draws DevHub's GUI over the pane
@@ -129,7 +128,7 @@ export interface NeovimSockets {
 
 export interface ManagedNeovimOptions {
 	readonly panes: EditorPanes;
-	/** The `nvim` to start on the target's machine; rejects with the sentence to show. */
+	/** DevHub's `nvim` on the target's machine; rejects with the sentence to show. */
 	readonly nvim: (target: WorkspaceTerminalTarget) => Promise<string>;
 	/** This Mac's socket directory: DevHub's own, `0700`. See `socketDirectoryFor`. */
 	readonly socketDirectory: string;
@@ -239,17 +238,17 @@ end
 const PANE_LUA = "return vim.env.TMUX_PANE";
 
 /**
- * What the keeper pane runs: a headless Neovim on the socket, with the
- * person's own config. `DEVHUB_NEOVIM_GUI=1` is there from the first line of
+ * What the keeper pane runs: DevHub's Neovim (`Runtime.neovimProgram`),
+ * headless on the socket, with the person's own config. `DEVHUB_NEOVIM_GUI=1` is there from the first line of
  * their config, so it can tell DevHub's GUI from a terminal before any UI has
  * attached (`g:devhub_gui` is set on attach, `neovimUi.ts`). A `sh` keeps the
- * pane while it runs and, after a `:restart` (0.12), while the server that
+ * pane while it runs and, after a `:restart`, while the server that
  * took over runs (`neovimRestart.ts`): the pane is the Neovim's until the
  * last of them ends.
  */
 export function neovimArgv(nvim: string, socketPath: string): string[] {
 	return [
-		"sh",
+		"/bin/sh",
 		"-c",
 		KEEPER_SH,
 		"devhub-nvim",
@@ -260,7 +259,8 @@ export function neovimArgv(nvim: string, socketPath: string): string[] {
 	];
 }
 
-const KEEPER_SH = `state=$(mktemp -d "\${TMPDIR:-/tmp}/devhub-nvim.XXXXXX") || state=/nonexistent
+const KEEPER_SH = `unset VIMRUNTIME VIM
+state=$(mktemp -d "\${TMPDIR:-/tmp}/devhub-nvim.XXXXXX") || state=/nonexistent
 DEVHUB_NEOVIM_GUI=1 ${NVIM_STATE_VARIABLE}=$state "$@" &
 pid=$!
 wait "$pid"
@@ -270,14 +270,36 @@ rm -rf "$state"
 exit "$status"`;
 
 /**
- * Tell a Neovim the theme DevHub wears. `g:devhub_theme` is its name — what
- * `[appearance] theme_dark` / `theme_light` say — with `g:devhub_theme_kind`
- * (`dark`, `light`, `hc`), `g:devhub_theme_background` (`dark` / `light`) and
- * the whole published value in `g:devhub_theme_info`; the `DEVHUB_*`
+ * Tell a Neovim the theme DevHub wears, and dress it in DevHub's colorscheme.
+ *
+ * `g:devhub_theme` is the theme's name — what `[appearance] theme` selects —
+ * with `g:devhub_theme_kind` (`dark`, `light`), `g:devhub_theme_background`
+ * and the whole published value in `g:devhub_theme_info`; the `DEVHUB_*`
  * variables a new pane would get are updated in its environment, so a
  * `:terminal` or a job started from it sees them too. Then `User DevhubTheme`
- * fires with the value as its `data`. Nothing else: which colorscheme that
- * means is the person's config's to say (`docs/window-and-pages.md`).
+ * fires with the value as its `data`.
+ *
+ * Then the theme is worn — **unless the person's config chose another
+ * colorscheme**: with `g:colors_name` set to anything but `devhub` or the
+ * colorscheme DevHub itself put on (`g:devhub_colorscheme`), nothing more is
+ * done, so a `:colorscheme` of their own always wins.
+ *
+ * - A theme with a Neovim colorscheme of its own (`theme.neovim.colorscheme`,
+ *   `model/themes/neovimPlugins.ts` or a custom theme's `neovim_colorscheme`)
+ *   is worn as that: `background` from the theme, then `:colorscheme <name>`
+ *   — which lazy.nvim answers by loading a `lazy = true` plugin that has it.
+ *   Nothing is redone when it is already worn.
+ * - Otherwise, or when `:colorscheme` cannot find it, the colorscheme
+ *   generated from the theme (`theme.neovim.highlights`,
+ *   `model/themes/neovimColorscheme.ts`) is applied as `devhub`, the way a
+ *   colorscheme file applies itself (`highlight clear`, `background`, every
+ *   group, `g:terminal_color_*`, `g:colors_name`). A colorscheme that was not
+ *   found is said once per Neovim, quietly, with the plugin to install.
+ *
+ * Either way it ends with the `ColorScheme` event, so the person's
+ * `ColorScheme` autocommands adjust it as they would any other. After `User
+ * DevhubTheme`, so a plugin that recolours on that event (devhub.nvim) is
+ * drawn over rather than drawing over DevHub's.
  */
 export const PUBLISH_THEME_LUA = `
 local theme, env = ...
@@ -287,6 +309,41 @@ vim.g.devhub_theme_background = theme.background
 vim.g.devhub_theme_info = theme
 for name, value in pairs(env) do vim.env[name] = value end
 vim.api.nvim_exec_autocmds("User", { pattern = "DevhubTheme", modeline = false, data = theme })
+local scheme = theme.neovim
+local chosen = vim.g.colors_name
+if type(scheme) ~= "table" then return end
+if chosen ~= nil and chosen ~= "devhub" and chosen ~= vim.g.devhub_colorscheme then return end
+local own = scheme.colorscheme
+if type(own) == "string" and own ~= "" then
+  if chosen == own and vim.o.background == scheme.background then return end
+  -- Before it, so a colorscheme that sets its own terminal colours wins.
+  for index, color in ipairs(scheme.terminal) do vim.g["terminal_color_" .. (index - 1)] = color end
+  -- Unset first: setting 'background' while a colorscheme is named reloads it.
+  vim.g.colors_name = nil
+  vim.o.background = scheme.background
+  if pcall(vim.cmd.colorscheme, own) then
+    vim.g.devhub_colorscheme = own
+    return
+  end
+  local said = vim.g.devhub_colorscheme_missing or ""
+  if not said:find("|" .. own .. "|", 1, true) then
+    vim.g.devhub_colorscheme_missing = said .. "|" .. own .. "|"
+    local plugin = type(scheme.plugin) == "string" and scheme.plugin or "a plugin that has it"
+    vim.schedule(function()
+      vim.notify(string.format("DevHub: %s is meant to be worn as the colorscheme %s (%s). Install it to wear it; until then DevHub's generated colours are worn.", theme.name, own, plugin), vim.log.levels.INFO)
+    end)
+  end
+end
+vim.g.devhub_colorscheme = nil
+-- Unset first: setting 'background' while a colorscheme is named reloads it.
+vim.g.colors_name = nil
+vim.cmd("highlight clear")
+if vim.fn.exists("syntax_on") == 1 then vim.cmd("syntax reset") end
+vim.o.background = scheme.background
+for name, spec in pairs(scheme.highlights) do vim.api.nvim_set_hl(0, name, spec) end
+for index, color in ipairs(scheme.terminal) do vim.g["terminal_color_" .. (index - 1)] = color end
+vim.g.colors_name = "devhub"
+vim.api.nvim_exec_autocmds("ColorScheme", { pattern = "devhub", modeline = false })
 `;
 
 function isRefused(error: unknown): boolean {

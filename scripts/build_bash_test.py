@@ -37,7 +37,7 @@ from build_bash import (
 	top_level_dir,
 )
 from build_tmux import PUBLISHED_TARGETS, pack
-from product_metadata import PRODUCT_OVERRIDES
+from product_metadata import PRODUCT as PRODUCT_OVERRIDES
 
 REPO_ROOT = Path(__file__).resolve().parent.parent
 TEMPLATE = PRODUCT_OVERRIDES["bashDownloadUrlTemplate"]
@@ -77,7 +77,7 @@ class DownloadTemplate(unittest.TestCase):
 		self.assertEqual(PRODUCT_OVERRIDES["bashVersion"], VERSION)
 
 	def test_the_template_is_stated_in_the_file_the_app_reads(self) -> None:
-		path = REPO_ROOT / "apps" / "desktop" / "product-overrides.json"
+		path = REPO_ROOT / "apps" / "desktop" / "product.json"
 		self.assertEqual(json.loads(path.read_text())["bashDownloadUrlTemplate"], TEMPLATE)
 
 
@@ -145,6 +145,12 @@ class Commands(unittest.TestCase):
 		self.assertEqual(env["PKG_CONFIG_LIBDIR"], "/p/lib/pkgconfig")
 		for leaked in ("TERM", "TERMINFO", "TERMINFO_DIRS"):
 			self.assertNotIn(leaked, env)
+
+	def test_darwin_termcap_defines_what_readline_leaves_to_it(self) -> None:
+		# BC and UP are only declared by bash's termcap on Apple unless
+		# `__private_extern__` is spelled away; the Linux build needs nothing.
+		self.assertIn("-D__private_extern__=", bash_env("darwin", Path("/p"))["CPPFLAGS"].split())
+		self.assertIn("-I/p/include", bash_env("darwin", Path("/p"))["CPPFLAGS"].split())
 
 	def test_patches_apply_from_the_tree_root_once(self) -> None:
 		self.assertEqual(

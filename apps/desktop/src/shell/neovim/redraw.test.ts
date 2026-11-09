@@ -16,6 +16,24 @@ const rows = (id: number, state = initialUiState()) => {
 };
 
 describe("the redraw reducer", () => {
+  it("records a grid_scroll's region for the slide, and gives up on a second", () => {
+    const state = initialUiState();
+    applyRedraw(state, [["grid_resize", [2, 10, 10]]]);
+    const one = applyRedraw(state, [["grid_scroll", [2, 3, 10, 0, 10, 1, 0]]]);
+    expect(one.moved.get(2)).toEqual({
+      top: 3,
+      bot: 10,
+      left: 0,
+      right: 10,
+      rows: 1,
+    });
+    const two = applyRedraw(state, [
+      ["grid_scroll", [2, 3, 10, 0, 10, 1, 0]],
+      ["grid_scroll", [2, 0, 10, 0, 10, -2, 0]],
+    ]);
+    expect(two.moved.get(2)).toBeNull();
+  });
+
   it("forgets the old server's screen when a :restart's server attaches, keeping its colours", () => {
     const state = initialUiState();
     applyRedraw(state, [
@@ -121,11 +139,6 @@ describe("the redraw reducer", () => {
       ["win_viewport", [2, 1000, 4, 26, 5, 0, 200, 1]],
     ]);
     expect(changes.scrolled.get(2)).toBe(4);
-    // 0.9 sends no scroll_delta: nothing to glide.
-    const old = applyRedraw(state, [
-      ["win_viewport", [2, 1000, 9, 31, 9, 0, 200]],
-    ]);
-    expect(old.scrolled.size).toBe(0);
   });
 
   it("keeps a float that would run past the screen's edge on it", () => {
@@ -140,7 +153,7 @@ describe("the redraw reducer", () => {
     expect([float?.row, float?.col]).toEqual([18, 50]);
   });
 
-  it("leaves out a float's blank border and keeps a border of lines", () => {
+  it("frames a float's border, blank or lines, and draws text in a side as cells", () => {
     const state = initialUiState();
     applyRedraw(state, [
       ["grid_resize", [1, 80, 24], [4, 6, 3], [5, 6, 3]],
@@ -157,16 +170,14 @@ describe("the redraw reducer", () => {
     ]);
     const boxes = layoutGrids(state);
     const solid = boxes.find((b) => b.grid === 4);
-    expect(solid?.crop).toEqual({ top: 1, right: 1, bottom: 1, left: 1 });
-    expect(solid?.lined).toBeUndefined();
-    // Where Neovim put it: the text area stays in its place.
+    // One frame for both (`frame.ts`), cut half a cell from the text.
+    expect(solid?.frame?.sides.top?.glyph).toBe(" ");
+    // Where Neovim put it: the box stays in its place.
     expect([solid?.row, solid?.col, solid?.width]).toEqual([2, 2, 6]);
     const rounded = boxes.find((b) => b.grid === 5);
-    expect(rounded?.crop).toBeUndefined();
     expect(rounded?.lined).toBe(true);
-    // Drawn as DevHub's frame, cut at its lines (`frame.ts`).
     expect(rounded?.frame?.corners.tl).toBe("╭");
-    // No border (or 0.9, which does not say): neither.
+    // No border: neither.
     expect(floatBorder(state.grids.get(4)!, undefined)).toEqual({});
     expect(
       floatBorder(state.grids.get(4)!, {
@@ -176,21 +187,20 @@ describe("the redraw reducer", () => {
         left: 0,
       }),
     ).toEqual({});
-    // A title in a blank border: its row is kept, the rest left out.
+    // A title in a blank border: drawn as cells until its config says it.
     applyRedraw(state, [["grid_line", [4, 0, 1, [["T"]], false]]]);
-    expect(layoutGrids(state).find((b) => b.grid === 4)?.crop).toEqual({
-      top: 0,
-      right: 1,
-      bottom: 1,
-      left: 1,
+    expect(layoutGrids(state).find((b) => b.grid === 4)).toMatchObject({
+      lined: true,
+      wantsLabels: true,
     });
-    // A winbar is text in the top margin of a float without a border: kept.
+    // Text in a side is drawn as Neovim drew it.
+    applyRedraw(state, [["grid_line", [4, 1, 0, [["x"]], false]]]);
     expect(
       floatBorder(state.grids.get(4)!, {
-        top: 1,
-        right: 0,
-        bottom: 0,
-        left: 0,
+        top: 0,
+        right: 1,
+        bottom: 1,
+        left: 1,
       }),
     ).toEqual({ lined: true });
   });
@@ -216,6 +226,110 @@ describe("the redraw reducer", () => {
       ["grid_destroy", [2]],
     ]);
     expect(state.windows.size).toBe(0);
+  });
+
+  it("keeps a prompt's question, with what was said with it, until it is answered", () => {
+    const state = initialUiState();
+    // The swap file's question, as 0.12 says it: an error, the question,
+    // then the prompt's command line.
+    applyRedraw(state, [
+      [
+        "msg_show",
+        [
+          "emsg",
+          [[25, "E325: ATTENTION", 6]],
+          false,
+          true,
+          false,
+          1,
+          "typed_cmd",
+        ],
+      ],
+      [
+        "msg_show",
+        [
+          "confirm",
+          [[16, "Found a swap file\nmodified: YES", 10]],
+          false,
+          false,
+          false,
+          2,
+          "typed_cmd",
+        ],
+      ],
+      [
+        "cmdline_show",
+        [[[0, "", 0]], 0, "", "[O]pen Read-Only, (E)dit anyway: ", 0, 1, 10],
+      ],
+    ]);
+    expect(
+      state.prompt?.map((line) => line.map((c) => c.text).join("")),
+    ).toEqual(["E325: ATTENTION", "Found a swap file", "modified: YES"]);
+    // Not a notification as well.
+    expect(state.messages).toEqual([]);
+    applyRedraw(state, [["cmdline_hide", [1, false]]]);
+    expect(state.prompt).toBeUndefined();
+  });
+
+  it("echoes a search and its count, and names the command a list came from", () => {
+    const state = initialUiState();
+    applyRedraw(state, [
+      ["cmdline_show", [[[0, "ls", 0]], 2, ":", "", 0, 1, 0]],
+      ["cmdline_hide", [1, false]],
+      [
+        "msg_show",
+        [
+          "list_cmd",
+          [[0, '  1 %a  "a.txt"', 0]],
+          false,
+          false,
+          false,
+          3,
+          "typed_cmd",
+        ],
+      ],
+    ]);
+    expect(state.lastCommand).toBe(":ls");
+    expect(state.messages).toHaveLength(1);
+    applyRedraw(state, [
+      [
+        "msg_show",
+        ["search_cmd", [[0, "/foo       ", 0]], false, false, false, 4, ""],
+      ],
+      [
+        "msg_show",
+        ["search_count", [[0, "/foo   [2/5]", 0]], true, false, false, 5, ""],
+      ],
+    ]);
+    expect(state.searchEcho).toEqual({ text: "/foo", count: "[2/5]" });
+    // An abandoned command line names nothing; a new one clears the echo.
+    applyRedraw(state, [
+      ["cmdline_show", [[[0, "x", 0]], 1, ":", "", 0, 1, 0]],
+      ["cmdline_hide", [1, true]],
+    ]);
+    expect(state.lastCommand).toBe(":ls");
+    expect(state.searchEcho).toBeUndefined();
+  });
+
+  it("keeps the mode, showcmd and the ruler, and the :messages history", () => {
+    const state = initialUiState();
+    applyRedraw(state, [
+      ["msg_showmode", [[[15, "-- INSERT --", 11]]]],
+      ["msg_showcmd", [[[0, "2d", 0]]]],
+      ["msg_history_show", [[["echomsg", [[0, "hi", 0]], false]], false]],
+    ]);
+    expect(state.showmode.map((c) => c.text)).toEqual(["-- INSERT --"]);
+    expect(state.showcmd.map((c) => c.text)).toEqual(["2d"]);
+    expect(state.messages).toEqual([
+      {
+        type: "history",
+        entries: [
+          { kind: "echomsg", content: [{ attr: 0, text: "hi", hl: 0 }] },
+        ],
+      },
+    ]);
+    applyRedraw(state, [["msg_showmode", [[]]]]);
+    expect(state.showmode).toEqual([]);
   });
 
   it("follows the popupmenu, the command line and the tab line", () => {
@@ -289,7 +403,7 @@ describe("the redraw reducer", () => {
     });
     applyRedraw(state, [
       ["popupmenu_hide", []],
-      ["cmdline_hide", []],
+      ["cmdline_hide", [1, false]],
     ]);
     expect(state.popupmenu).toBeUndefined();
     expect(state.cmdline).toEqual([]);

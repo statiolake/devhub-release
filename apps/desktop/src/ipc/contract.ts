@@ -1005,6 +1005,13 @@ export interface WorkbenchAreaWire {
  * to clip its anchor to it: a row scrolled half out of the column has half a
  * rectangle, and a tooltip pointing at the invisible half points at nothing.
  */
+/** What `settleLayout` asks: answer `token` once drawn at this size. */
+export interface SettleLayoutWire {
+	readonly token: number;
+	readonly width: number;
+	readonly height: number;
+}
+
 export interface SidebarAreaWire {
 	readonly x: number;
 	readonly y: number;
@@ -1448,12 +1455,15 @@ export interface WorkspaceOpeningBridge {
 	 * Open `branch` of the repository at `place` as a Workspace: its worktree
 	 * when it has one (focused when it is open already), else a worktree made
 	 * for it — a remote-only branch as a local branch tracking it — placed
-	 * under the selection's Workspace. A refusal (a folder in the way, git's
-	 * own) is thrown with its reason.
+	 * under the selection's Workspace. `create`: a branch that is nowhere yet
+	 * is started from the remote's default branch (the New Branch row: work
+	 * with no Issue yet); without it, that is refused. A refusal (a folder in
+	 * the way, git's own) is thrown with its reason.
 	 */
 	openBranchWorkspace(
 		place: WorkspacePlaceWire,
 		branch: string,
+		create: boolean,
 		withAgent?: AgentLaunchWire,
 	): Promise<AppOutcome>;
 
@@ -1595,24 +1605,6 @@ export interface ShellPageBridge
 	 * then each time it moves. Main says it only when it moves.
 	 */
 	onWorkbenchArea(listener: (area: WorkbenchAreaWire) => void): () => void;
-	onEditorPlaceholder(
-		listener: (event: EditorPlaceholderEvent) => void,
-	): () => void;
-	/**
-	 * Say every placeholder standing now again, to this page, over
-	 * `onEditorPlaceholder`. A page asks once it listens: main says a
-	 * placeholder only when it changes, and the ones decided before the page
-	 * was listening (every not started Workspace, at launch) would otherwise
-	 * never reach it.
-	 */
-	replayEditorPlaceholders(): Promise<void>;
-	/**
-	 * Wake (or start) the workbench whose placeholder stands in this editor
-	 * slot (`workspace-editor:<id>`): Enter or a click on "Sleeping — press
-	 * Enter to wake". The one way the page asks for one; nothing wakes on its
-	 * own (`docs/window-and-pages.md`).
-	 */
-	wakeEditor(surfaceKey: string): Promise<void>;
 	/**
 	 * Put a modal on screen. Resolves to the id that closes it again.
 	 *
@@ -1661,17 +1653,6 @@ export interface SidebarBridge
 	openModal(request: ModalRequest): Promise<string>;
 	/** Get rid of a workspace, whatever kind. **The one path**; see above. */
 	closeWorkspace(workspaceId: string): Promise<void>;
-	/**
-	 * Reopen a Workspace's editor on its own machine, out of the dev container
-	 * it is attached to: the row's way out when that editor cannot open.
-	 */
-	reopenEditorLocally(workspaceId: string): Promise<void>;
-	/**
-	 * Reopen a Workspace's editor in the dev container it is attached to,
-	 * building the container first when it has not been built: the row's way
-	 * back in when that editor could not open.
-	 */
-	reopenEditorInContainer(workspaceId: string): Promise<void>;
 	/**
 	 * Carry an Agent on in its other presentation, resuming its session: a GUI
 	 * Agent in a terminal, a terminal Claude or Codex Agent in the GUI. The
@@ -1914,6 +1895,69 @@ export interface PaneBridge
 	 * (`main/editor/terminalNeovims.ts`).
 	 */
 	reportTerminalScreen(terminalId: string, screen: TerminalScreenWire): void;
+	/**
+	 * In tmux control mode, where the terminal's panes are drawn and what
+	 * each is; `null` once the page is not a control-mode one
+	 * (`main/editor/terminalNeovims.ts`, "In tmux control mode").
+	 */
+	reportTerminalPanes(
+		terminalId: string,
+		panes: TerminalPanesWire | null,
+	): void;
+	/**
+	 * In tmux control mode, which of the terminal's panes have a Neovim drawn
+	 * over them, and whether this page is raised above those Neovims: as it
+	 * stands, then each change (`TerminalOverlaidWire`).
+	 */
+	onTerminalOverlaid(
+		terminalId: string,
+		listener: (overlaid: TerminalOverlaidWire) => void,
+	): () => void;
+}
+
+/**
+ * `PaneBridge.onTerminalOverlaid`. What DevHub draws over the panes (a popup,
+ * a prompt, a menu, the picker) has to be over a Neovim drawn over one too,
+ * and that Neovim is a view above the page: so while one is open main puts
+ * the page above the Neovims (`raised`), and the page leaves those panes
+ * clear for the Neovim under it to show through (`docs/terminal-mode.md`).
+ */
+export interface TerminalOverlaidWire {
+	/** tmux pane numbers (`%N`'s N) whose Neovim is shown. */
+	readonly panes: readonly number[];
+	readonly raised: boolean;
+}
+
+/** `PaneBridge.reportTerminalPanes`: CSS pixels and cells. */
+export interface TerminalPanesWire {
+	readonly x: number;
+	readonly y: number;
+	readonly cellWidth: number;
+	readonly cellHeight: number;
+	readonly cols: number;
+	readonly rows: number;
+	readonly client: string;
+	readonly prefixes: readonly string[];
+	readonly shown: readonly {
+		readonly pane: number;
+		readonly x: number;
+		readonly y: number;
+		readonly width: number;
+		readonly height: number;
+		readonly active: boolean;
+	}[];
+	readonly panes: readonly {
+		readonly pane: number;
+		readonly inMode: boolean;
+		readonly socket: string;
+	}[];
+	/**
+	 * Something DevHub draws over the panes is open (a popup, a prompt, a
+	 * menu, the picker, `display-panes`), and the page has left the
+	 * overlaid panes clear: it has the keys, and it is to be put above the
+	 * Neovims drawn over them.
+	 */
+	readonly covered: boolean;
 }
 
 /** `PaneBridge.reportTerminalScreen`'s rectangle. */
@@ -2122,7 +2166,7 @@ export interface PickerBridge
 	 * `response` is the button a workbench's own question was answered with;
 	 * every other modal has nothing to answer and passes nothing.
 	 */
-	closeModal(id: string, response?: number): Promise<void>;
+	closeModal(id: string, response?: number | string): Promise<void>;
 	/**
 	 * The wording, as the person settled on it. Nothing is sent by this call.
 	 *
@@ -2341,9 +2385,7 @@ export const CHANNELS = {
 	dispatch: "devhub:dispatch",
 	replay: "devhub:replay",
 	chooseWorkspaceFolder: "devhub:choose-workspace-folder",
-	wakeEditor: "devhub:wake-editor",
 	/** Every standing editor placeholder, said again to the page that asks. */
-	replayEditorPlaceholders: "devhub:replay-editor-placeholders",
 	startWorkspacePicker: "devhub:start-workspace-picker",
 	cancelWorkspacePicker: "devhub:cancel-workspace-picker",
 	selectWorkspacePicker: "devhub:select-workspace-picker",
@@ -2379,8 +2421,6 @@ export const CHANNELS = {
 	projectDefaultDirectory: "devhub:project-default-directory",
 	listSshHosts: "devhub:list-ssh-hosts",
 	openSshWorkspace: "devhub:open-ssh-workspace",
-	reopenEditorLocally: "devhub:reopen-editor-locally",
-	reopenEditorInContainer: "devhub:reopen-editor-in-container",
 	continueAgent: "devhub:continue-agent",
 	cloneParentDirectories: "devhub:clone-parent-directories",
 	githubLogin: "devhub:github-login",
@@ -2396,6 +2436,9 @@ export const CHANNELS = {
 	openMicrophoneSettings: "devhub:open-microphone-settings",
 	openExternalUrl: "devhub:open-external-url",
 	reportTerminalScreen: "devhub:report-terminal-screen",
+	reportTerminalPanes: "devhub:report-terminal-panes",
+	terminalOverlaid: "devhub:terminal-overlaid",
+	askTerminalOverlaid: "devhub:ask-terminal-overlaid",
 	writeClipboard: "devhub:write-clipboard",
 	writeClipboardImage: "devhub:write-clipboard-image",
 	writeClipboardRich: "devhub:write-clipboard-rich",
@@ -2456,6 +2499,14 @@ export const CHANNELS = {
 	tooltipText: "devhub:tooltip-text",
 	/** The `tooltip` page saying how big the box it drew came out. */
 	tooltipSize: "devhub:tooltip-size",
+	/**
+	 * Main asking a content page to say when it has drawn at the size its
+	 * view is about to have (`SettleLayoutWire`); the view waits off the
+	 * window until it has (`ShellWindow.staged`).
+	 */
+	settleLayout: "devhub:settle-layout",
+	/** A page saying it has drawn at the size `settleLayout` named. */
+	layoutSettled: "devhub:layout-settled",
 	/** "Try Again" on a notice, on its way to the page that owns the boot. */
 	retryApp: "devhub:retry-app",
 	/** A page telling main that a notice has left the screen, and why. */
@@ -2474,7 +2525,6 @@ export const CHANNELS = {
 	/** The set of open modals, pushed to the `picker` page whenever it moves. */
 	modalsChanged: "devhub:modals-changed",
 	/** A workbench died unasked and is being built again in the same slot. */
-	editorPlaceholder: "devhub:editor-placeholder",
 	/** The branch, Issue and pull request each workspace is working on. */
 	repositoryStatusChanged: "devhub:repository-status-changed",
 	/** Claude's and Codex's rate limits, when a GUI Agent reports a change. */
@@ -2520,6 +2570,28 @@ export interface CommandPaletteRowWire {
 	readonly recent: boolean;
 }
 
+/** One row of a quick pick a program asked for (Neovim's `vim.ui.select`). */
+export interface QuickPickRowWire {
+	readonly label: string;
+	/** The second line, dimmer: what the program said about the row. */
+	readonly detail?: string;
+}
+
+/**
+ * A question a program asked DevHub to put to the person in its own quick
+ * pick (`docs/native-picker.md`): Neovim's `vim.ui.select` (rows; the answer
+ * is the index chosen) or `vim.ui.input` (no rows; the answer is the text).
+ */
+export interface QuickPickRequestWire {
+	/** Who is asking: drawn as the title ("Neovim"). */
+	readonly title: string;
+	/** The program's prompt, as the question under the title. */
+	readonly question: string;
+	readonly rows: readonly QuickPickRowWire[];
+	/** `vim.ui.input`: a line to type, starting with `default`. */
+	readonly input?: { readonly default: string };
+}
+
 /** One row of Theme: Preview…: a theme that can be worn. */
 export interface ThemePreviewRowWire {
 	/** What the settings name it by — what is previewed and chosen. */
@@ -2535,17 +2607,6 @@ export interface RecentlyClosedRowWire {
 	readonly title: string;
 	/** What came with it, and how long ago: `2 Agents · closed 5 min ago`. */
 	readonly detail: string;
-}
-
-/**
- * One row of "Send to Agent…"'s list (`main/shell/sendToAgent.ts`): one of
- * the Workspace's Agents, or a profile to start a new one from.
- */
-export interface SendToAgentRowWire {
-	readonly label: string;
-	/** Its profile, presentation and status; for a New row, what it starts. */
-	readonly detail: string;
-	readonly kind: "agent" | "new";
 }
 
 export type ModalRequest =
@@ -2612,6 +2673,12 @@ export type ModalRequest =
 			readonly rows: readonly CommandPaletteRowWire[];
 	  }
 	/**
+	 * A program's question in the quick pick: Neovim's `vim.ui.select` and
+	 * `vim.ui.input`. Closes with the row's index (a select) or the text (an
+	 * input) as its response; Escape answers -1.
+	 */
+	| ({ readonly kind: "quick-pick" } & QuickPickRequestWire)
+	/**
 	 * What `Cmd+Q Shift+T` would reopen, newest first, as a list to choose
 	 * from. Closes with the chosen row's index, as the palette does; main
 	 * reopens that entry (`model/recentlyClosed.ts`).
@@ -2631,15 +2698,6 @@ export type ModalRequest =
 			readonly rows: readonly ThemePreviewRowWire[];
 			/** The row of the theme worn when it opened. */
 			readonly current: number;
-	  }
-	/**
-	 * "Send to Agent…" from an editor: which of its Workspace's Agents, or a
-	 * new one from which profile, gets the selection. Closes with the index
-	 * of the row chosen, as the command palette does.
-	 */
-	| {
-			readonly kind: "send-to-agent";
-			readonly rows: readonly SendToAgentRowWire[];
 	  }
 	| {
 			/**
@@ -2671,72 +2729,11 @@ export type ModalRequest =
 			 * is about. See `ConfirmationPurposeWire`.
 			 */
 			readonly purpose: ConfirmationPurposeWire;
-	  }
-	| WorkbenchDialogRequest;
+	  };
 
 export interface OpenModal {
 	readonly id: string;
 	readonly request: ModalRequest;
-}
-
-/**
- * What stands in an editor's slot while its workbench is not there.
- *
- * The selection does not move when a workbench dies, sleeps or wakes — the
- * Editor activity stays selected and the workbench comes back in its own
- * slot — so the page has to be able to say *that*, rather than showing an
- * empty pane or claiming a view is on screen that no longer exists.
- *
- * It is the workbench's lifecycle phase as the page needs it
- * (`main/shell/workbenchLifecycle.ts`, `placeholderOf`), re-sent whenever it
- * changes; no `placeholder` means the workbench is itself again.
- */
-export interface EditorPlaceholderEvent {
-	readonly surfaceKey: string;
-	readonly placeholder?: EditorPlaceholderWire;
-}
-
-/**
- * `starting`: being started (at launch, in the background, or because it was
- * shown or asked for). `restarting`: being rebuilt after a failure.
- * `discarded`: closed after being frozen a while, with the frame it left as a
- * data URL ("" when none could be taken); it waits for Enter or a click
- * (`wakeEditor`). `waking`: discarded and starting again, the frame still up.
- * A frozen workbench has none: it is thawed the moment it is shown.
- */
-export type EditorPlaceholderWire =
-	| { readonly kind: "starting" }
-	| { readonly kind: "restarting" }
-	| { readonly kind: "discarded"; readonly frame: string }
-	| { readonly kind: "waking"; readonly frame: string };
-
-/**
- * A question a workbench asked, for the page to draw.
- *
- * VS Code raises these through Electron, which would make them a sheet across
- * DevHub's whole window — a workbench's question presented as if the
- * application were asking it, with everything else frozen behind it. It is one
- * workbench's business, so DevHub draws it over that workbench instead and the
- * rest of the app stays usable while it stands.
- */
-export interface WorkbenchDialogRequest {
-	readonly kind: "workbench-dialog";
-	/**
-	 * The editor surface this question belongs to.
-	 *
-	 * It is drawn inside that workbench's own rectangle and nowhere else: the
-	 * question is about one editor, so it is modal to one editor. Everything
-	 * outside — the sidebar, the other workspaces, the terminal — stays live,
-	 * because main sizes the overlay view to that workbench's rectangle and the
-	 * rest of the window is not covered at all.
-	 */
-	readonly surfaceKey: string;
-	readonly message: string;
-	readonly detail?: string;
-	readonly buttons: readonly string[];
-	readonly defaultId: number;
-	readonly cancelId: number;
-	readonly tone: "none" | "info" | "warning" | "error" | "question";
 }
 
 /**

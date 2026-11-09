@@ -11,12 +11,8 @@
  *   `ri_resident_size`), on Linux each DevHub process's `/proc/<pid>/status`
  *   (`VmRSS + VmSwap`, `VmRSS`); `ps`'s resident set for both where neither
  *   can be read;
- * - `app.getAppMetrics()` for which processes are Electron's own, with VS
- *   Code's own names for the utility processes it started
- *   (`UtilityProcess.getAll()`), which is what says which extension host is
- *   which workbench's: `extension-host [<window id>]` and `file-watcher
- *   [<window id>]`, and a workbench's window id is its view's id
- *   (`WorkbenchView.id`);
+ * - `app.getAppMetrics()` for which processes are Electron's own, named by
+ *   the `serviceName` each utility process was started with;
  * - one tmux client for every marked pane's pid and every client's
  *   (`TmuxTerminalRuntime.processPanes`);
  * - the system's memory (`systemMemory.ts`).
@@ -24,14 +20,12 @@
  * Every process those commands are while they run is left out
  * (`TaskTreeInput.ignore`): a reading is not DevHub's cost.
  *
- * Only this Mac's processes: a workbench on an ssh host or in a container
- * has its renderer here and everything else there, and only the renderer is
- * shown.
+ * Only this Mac's processes: what a Workspace on an ssh host runs there is
+ * not shown.
  */
 
 import { execFile } from "node:child_process";
 import { access, readFile } from "node:fs/promises";
-import { UtilityProcess } from "code-oss-dev/out/vs/platform/utilityProcess/electron-main/utilityProcess.js";
 import { electron } from "../electron.js";
 import type { TaskSnapshotWire } from "../../ipc/taskManager.js";
 import {
@@ -48,7 +42,6 @@ import {
 	buildTaskTree,
 	type ElectronProcess,
 	type TaskWorkspace,
-	utilitiesByWindow,
 } from "../diagnostics/taskTree.js";
 import type { ProcessPanes } from "../terminal/tmux.js";
 import { nativeHelperPath } from "./appRoot.js";
@@ -133,13 +126,8 @@ async function readProcStatuses(
 }
 
 export interface TaskReadingSources {
-	/** The model's Workspaces, in the Sidebar's order, with view ids. */
-	workspaces(): readonly (Omit<TaskWorkspace, "workbench"> & {
-		readonly workbench?: Omit<
-			NonNullable<TaskWorkspace["workbench"]>,
-			"utilities"
-		> & { readonly viewId: number };
-	})[];
+	/** The model's Workspaces, in the Sidebar's order. */
+	workspaces(): readonly TaskWorkspace[];
 	/** DevHub's own pages, by renderer pid. */
 	pages(): readonly { readonly pid: number; readonly name: string }[];
 	/** This Mac's tmux, or nothing to say when it is not up. */
@@ -156,8 +144,8 @@ export async function takeTaskReading(
 	const spawned = new Set<number>();
 	const output = outputOf(spawned);
 	const [stat, args, footprints, system, tmux] = await Promise.all([
-		output("ps", PS_STAT_ARGUMENTS),
-		output("ps", PS_ARGS_ARGUMENTS),
+		output("/bin/ps", PS_STAT_ARGUMENTS),
+		output("/bin/ps", PS_ARGS_ARGUMENTS),
 		readFootprints(output),
 		readSystemMemory({
 			platform: process.platform,
@@ -177,15 +165,12 @@ export async function takeTaskReading(
 			return NO_TMUX;
 		}),
 	]);
-	const utilities = UtilityProcess.getAll();
-	const names = new Map(utilities.map((one) => [one.pid, one.name]));
-	const windowUtilities = utilitiesByWindow(utilities);
 	const electronProcesses: ElectronProcess[] = electron.app
 		.getAppMetrics()
 		.map((metric) => ({
 			pid: metric.pid,
 			type: metric.type,
-			name: names.get(metric.pid) ?? metric.name ?? metric.serviceName,
+			name: metric.name ?? metric.serviceName,
 		}));
 	const processes = parseProcessTables(stat, args);
 	// The tmux client `processPanes` runs is this reading too; it is started
@@ -218,19 +203,7 @@ export async function takeTaskReading(
 		ignore: spawned,
 		electron: electronProcesses,
 		pages: sources.pages(),
-		workspaces: sources.workspaces().map(({ workbench, ...workspace }) => ({
-			...workspace,
-			...(workbench === undefined
-				? {}
-				: {
-						workbench: {
-							state: workbench.state,
-							sleepable: workbench.sleepable,
-							renderers: workbench.renderers,
-							utilities: windowUtilities.get(workbench.viewId) ?? [],
-						},
-					}),
-		})),
+		workspaces: sources.workspaces(),
 		tmux,
 	});
 	return { ...tree, system };
@@ -240,7 +213,7 @@ export async function takeTaskReading(
 export async function commandOf(pid: number): Promise<string | undefined> {
 	try {
 		const args = (
-			await outputOf(new Set())("ps", ["-o", "args=", "-p", String(pid)])
+			await outputOf(new Set())("/bin/ps", ["-o", "args=", "-p", String(pid)])
 		).trim();
 		return args.length > 0 ? args : undefined;
 	} catch {

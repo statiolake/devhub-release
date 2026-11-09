@@ -36,7 +36,6 @@ import {
   type CloseInspection,
   type DiagnosticCode,
   type DisplayPath,
-  type EditorAttachment,
   type NavigationContext,
   type RepositoryId,
   type Repository,
@@ -232,10 +231,6 @@ export interface WorkspaceSnapshot {
   readonly selectedPath: DisplayPath;
   /** What makes this Workspace this one. See `locationKey`. */
   readonly key: string;
-  /** Where its editor is attached. See `EditorAttachment`. */
-  readonly editor: EditorAttachment;
-  /** See `Workspace.startedContainer`. */
-  readonly startedContainer: string | undefined;
   readonly repositoryId: RepositoryId | undefined;
   readonly state: WorkspaceState;
   /** What its close has to say. See `WorkspaceClose`. */
@@ -830,42 +825,6 @@ export class AppModel {
     return true;
   }
 
-  /**
-   * Attach a Workspace's editor somewhere else. See `Workspace.attachEditor`.
-   *
-   * An unknown Workspace is a failure, not a no-op: main asks this after it has
-   * brought a container up and closed a workbench for this id, and an id that
-   * is not here any more means the Workspace was closed in between — which the
-   * caller has to hear about rather than believe the editor moved.
-   */
-  attachEditor(workspaceId: WorkspaceId, editor: EditorAttachment): boolean {
-    const workspace = this.workspace(workspaceId);
-    if (!workspace) {
-      fail(DomainErrorCode.UnknownWorkspace);
-    }
-    if (!workspace.attachEditor(editor)) {
-      return false;
-    }
-    this.bumpRevision();
-    return true;
-  }
-
-  /** See `Workspace.noteStartedContainer`. */
-  noteEditorContainerStarted(
-    workspaceId: WorkspaceId,
-    containerId: string,
-  ): boolean {
-    const workspace = this.workspace(workspaceId);
-    if (!workspace) {
-      fail(DomainErrorCode.UnknownWorkspace);
-    }
-    if (!workspace.noteStartedContainer(containerId)) {
-      return false;
-    }
-    this.bumpRevision();
-    return true;
-  }
-
   /** Restoring is setting, minus the revision bump on an unchanged value. */
   restoreWorkspaceOrder(order: readonly WorkspaceId[]): boolean {
     return this.setWorkspaceOrder(order);
@@ -1318,7 +1277,7 @@ export class AppModel {
   isWorkspaceVisible(id: WorkspaceId): boolean {
     if (!this.windowFocusedValue) return false;
     const layout = this.resolveLayout(this.selectionValue);
-    if (layout.kind !== "workbench" && layout.kind !== "split") return false;
+    if (layout.kind !== "editor" && layout.kind !== "split") return false;
     return (
       layout.editor.kind === "workspace-editor" &&
       layout.editor.workspaceId === id
@@ -1985,7 +1944,7 @@ export class AppModel {
           agent: { kind: "agent", agentId: paired },
         };
       }
-      return { kind: "workbench", editor };
+      return { kind: "editor", editor };
     }
 
     const agent = this.agent(context.agentId);
@@ -2352,8 +2311,6 @@ export class AppModel {
       location: workspace.location,
       root: workspace.root,
       key: workspace.key,
-      editor: workspace.editor,
-      startedContainer: workspace.startedContainer,
       selectedPath: workspace.selectedPath,
       repositoryId: workspace.repositoryId,
       state: workspace.state,
