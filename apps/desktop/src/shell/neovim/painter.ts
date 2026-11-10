@@ -32,34 +32,38 @@ import type {
 import type { CellMetrics } from "./mouse";
 import { pinnedRows, type BufposAnchor, type FloatRef } from "./riders";
 import { strokesFor, type Stroke, type StrokeKind } from "./strokes";
-import { boxArms, fitIcon, glyphKind, glyphShapes, type Shape } from "./glyphs";
-import { familyOf, markPath, type KindFamily } from "./kinds";
 import {
-  foldLineOf,
-  placeDecor,
-  wordsOf,
-  type Decor,
-  type FoldLine,
-} from "./decor";
+  boxArms,
+  glyphKind,
+  glyphShapes,
+  placeIcon,
+  type GlyphBox,
+  type Shape,
+} from "./glyphs";
+import { familyOf, markPath, type KindFamily } from "./kinds";
+import { placeDecor, wordsOf, type Decor } from "./decor";
 import {
   floatClusters,
   cutClip,
   frameCuts,
+  scrollbarLine,
+  withRightLine,
   framePieces,
   type FloatCorners,
   type FramedMember,
+  type EdgeRoom,
   type FrameShape,
 } from "./floats";
 import {
   NO_THEME,
   fillChosen,
-  fillerStart,
   floatScrollbars,
   boundariesOf,
+  paneRect,
+  rowBleed,
   isEndOfBuffer,
   sameTheme,
   windowGround,
-  type Boundary,
   type PaintTheme,
 } from "./chrome";
 import {
@@ -75,8 +79,13 @@ import {
 } from "./smoothScroll";
 import {
   SIDES,
+  distinctGround,
+  frameBands,
   frameGeometry,
+  lineWidth,
   labelBox,
+  labelFillsSide,
+  labelTab,
   type FrameLabel,
   type FrameSide,
   type Side,
@@ -118,6 +127,34 @@ const FALLBACK_FAMILY = `Menlo, "SF Mono", Monaco, "DejaVu Sans Mono", monospace
  * whatever `guifont` says — a Nerd Font installed or not.
  */
 export const ICON_FAMILY = `"DevHub Nerd Symbols"`;
+
+/**
+ * An icon's design box for `placeIcon`: Symbols Nerd Font Mono draws every
+ * icon in its em square (advance 1 em, ascent 0.8 em, descent 0.2 em), so an
+ * icon whose advance is the em is in it and gets that square; any other
+ * font's icon gets its own ink.
+ */
+export function iconBox(
+  m: Pick<
+    TextMetrics,
+    | "width"
+    | "actualBoundingBoxLeft"
+    | "actualBoundingBoxRight"
+    | "actualBoundingBoxAscent"
+    | "actualBoundingBoxDescent"
+  >,
+  size: number,
+): GlyphBox {
+  if (Math.abs(m.width - size) <= size * 0.02) {
+    return { left: 0, right: size, ascent: size * 0.8, descent: size * 0.2 };
+  }
+  return {
+    left: m.actualBoundingBoxLeft,
+    right: m.actualBoundingBoxRight,
+    ascent: m.actualBoundingBoxAscent,
+    descent: m.actualBoundingBoxDescent,
+  };
+}
 
 /** `guifont` (`Fira Code,Menlo:h13`) as a CSS family list and a size. */
 /**
@@ -318,24 +355,44 @@ interface GridCanvas {
   readonly ctx: CanvasRenderingContext2D;
   width: number;
   height: number;
-  /** The border it was sized without (`cropOf`). */
+  /** The border it was sized without (`cropOf`), and its bleed. */
   crop?: string;
+  /** How far the canvas reaches past the grid's cells (`Bleed`). */
+  bleed: Bleed;
   /** Made without an alpha channel: not blending (`gridBlends`). */
   readonly opaque: boolean;
 }
 
 const NO_CROP = { top: 0, right: 0, bottom: 0, left: 0 } as const;
 
-/** A diff filler's hatching: pixels between its diagonals. */
-const FILLER_STEP = 6;
+/** How far past an editor's grid 1 its ground reaches (`setReach`), in CSS pixels. */
+export interface Reach {
+  readonly left: number;
+  readonly right: number;
+  readonly top: number;
+  readonly bottom: number;
+}
 
-/** A selection's or search match's corners (`chrome.ts`). */
+export const NO_REACH: Reach = { left: 0, right: 0, top: 0, bottom: 0 };
 
 /**
- * How far a closed fold's line fill fades out (`paintFoldLine`): about a
- * dozen cells, the same in a window of any width.
+ * How far a grid's canvas reaches past its cells on each side, in CSS
+ * pixels: the half cell of a boundary beside it (or the editor's reach),
+ * where each of its rows goes on in the ground of its cell on that edge —
+ * a current line, a diff line, a status line, a sidebar's own ground run
+ * right up to the hairline. Above its first row and below its last (grid
+ * 1's only), the row's grounds go on up or down.
  */
-const FOLD_FADE = 260;
+export interface Bleed {
+  readonly l: number;
+  readonly r: number;
+  readonly t: number;
+  readonly b: number;
+}
+
+const NO_BLEED: Bleed = { l: 0, r: 0, t: 0, b: 0 };
+
+/** A selection's or search match's corners (`chrome.ts`). */
 
 /**
  * How long lines a `dd`, `p` or `o` moved take to slide into place
@@ -451,8 +508,32 @@ export interface MotionGroup {
   readonly edges: HTMLDivElement;
 }
 
+/** A motion group's elements, empty (`GridPainter.motionGroup`). */
+function makeMotionGroup(): MotionGroup {
+  const make = (className: string) => {
+    const el = document.createElement("div");
+    el.className = className;
+    return el;
+  };
+  const group = {
+    outer: make("nvim-motion"),
+    clipA: make("nvim-motion-clip"),
+    clipB: make("nvim-motion-clip"),
+    content: make("nvim-motion-content"),
+    edges: make("nvim-motion-edges"),
+  };
+  group.clipB.append(group.content);
+  group.clipA.append(group.clipB);
+  group.outer.append(group.clipA, group.edges);
+  return group;
+}
+
 /** What the page lays over a grid, in that grid's clip (`GridPainter.over`). */
-export type OverPart = "riders" | "cursor" | "covers";
+/**
+ * `shadow` is under the grid and not cut by it: what a page draws round a
+ * bare float it frames itself (a framed view's shadow).
+ */
+export type OverPart = "shadow" | "riders" | "cursor" | "covers";
 
 /** A grid's clip for one `OverPart`, and the element its content goes in. */
 interface OverClip {
@@ -461,6 +542,12 @@ interface OverClip {
   readonly grid: number;
   readonly part: OverPart;
 }
+
+/**
+ * A label's tab when its title keeps the float's ground: the title's ink
+ * this many percent over the frame's ground, a faint tint either scheme.
+ */
+const TAB_TINT = 12;
 
 /** One ground under a panel of floats (`placeClusters`). */
 interface Piece {
@@ -480,11 +567,22 @@ interface Piece {
   readonly z?: number;
 }
 
-/** A title or footer on a frame's line: its cells, as Neovim sent them. */
+/**
+ * A title or footer inside its frame: its cells, as Neovim sent them, and
+ * the tab behind them (`labelTab`).
+ */
 interface Label {
   readonly x: number;
   readonly w: number;
   readonly cy: number;
+  readonly tab?: {
+    readonly x: number;
+    readonly y: number;
+    readonly w: number;
+    readonly h: number;
+    readonly radius: number;
+    readonly background: string;
+  };
   readonly runs: readonly {
     text: string;
     cells: number;
@@ -518,6 +616,15 @@ export class GridPainter {
   private readonly levels = new Map<number, HTMLDivElement>();
   /** Each grid's pane while it moves (`motionGroup`), by grid. */
   private readonly motion = new Map<number, MotionGroup>();
+  /**
+   * Floats carried by their anchor window's motion (`carryFloats`): each
+   * carrier's group and level, by its key, and each float's carrier.
+   */
+  private readonly carriers = new Map<
+    string,
+    { readonly group: MotionGroup; readonly z: number }
+  >();
+  private readonly carried = new Map<number, string>();
   /** Where each part of a grid's was put, to move it into its group and back. */
   private readonly parts = new Map<
     HTMLElement,
@@ -529,6 +636,12 @@ export class GridPainter {
   private lastMargins: NeovimUiState["margins"] = new Map();
   /** Each window grid's pixel scrolling, by grid. */
   private readonly scrolls = new Map<number, ScrollSlot>();
+  /**
+   * Grids that are not Neovim's windows but scroll the same way when their
+   * owner says by how many rows (`RedrawChanges.scrolled`): tmux's panes in
+   * copy mode, with the glide each one's shift takes.
+   */
+  private readonly shiftedGrids = new Map<number, number>();
   /** One shadow per panel of floats (`floats.ts`), by what it looks like. */
   private readonly clusters = new Map<
     string,
@@ -576,9 +689,28 @@ export class GridPainter {
     end: number;
     align: "left" | "right";
   }[] = [];
-  /** Grid 1's columns between windows side by side (`boundariesOf`). */
-  private boundaries: readonly Boundary[] = [];
-  private boundariesKey = "";
+  /**
+   * Grid 1's cells the boundaries between windows run through
+   * (`boundariesOf`), by index: not drawn as cells; `vgaps`, those a line
+   * runs down, are grounded half and half by the cells beside them.
+   */
+  private gaps: ReadonlySet<number> = new Set();
+  private vgaps: ReadonlySet<number> = new Set();
+  private gapsKey = "";
+  /**
+   * How far past grid 1 the editor's ground reaches on each side, in CSS
+   * pixels: the half cells of a tmux pane's border its Neovim takes
+   * (`setReach`). Grid 1 and the windows on that side continue their rows
+   * into it.
+   */
+  private reach: Reach = NO_REACH;
+  /**
+   * How far each window's canvas reaches past its cells (`placePanes`), and
+   * each grid laid out by someone else (`setGridReach`): into the half cell
+   * of the boundary beside it, where its rows go on in their own grounds.
+   */
+  private readonly bleeds = new Map<number, Bleed>();
+  private gridReach: ReadonlyMap<number, Bleed> = new Map();
   /** Each window's pane, by grid; the boundaries' hairlines and stubs. */
   private readonly panes = new Map<number, HTMLDivElement>();
   private chrome: HTMLDivElement[] = [];
@@ -588,7 +720,7 @@ export class GridPainter {
   private chromeKey = "";
   /** The window the cursor was last in, for `NormalNC`. */
   private currentWin: number | undefined;
-  /** The row's cells whose glyph is not drawn (`~`, a filler's `-`). */
+  /** The row's cells whose glyph is not drawn (`~`, a boundary's column, a decoration's words). */
   private readonly skip = new Set<number>();
   private dpr: number;
   /** The editor face's cap height: a kind mark's size. */
@@ -600,13 +732,11 @@ export class GridPainter {
     cells: number;
     attr: HlAttr | undefined;
     fg: number;
-    spill: boolean;
+    /** Centred across its cells (a sign), not on the first. */
+    centre: boolean;
   }[] = [];
-  /** Icons' ink boxes, by font and character. */
-  private readonly inks = new Map<
-    string,
-    { left: number; right: number; ascent: number; descent: number }
-  >();
+  /** Icons' design boxes, by font and character (`iconBox`). */
+  private readonly inks = new Map<string, GlyphBox>();
 
   constructor(
     private readonly root: HTMLElement,
@@ -698,6 +828,16 @@ export class GridPainter {
   }
 
   /**
+   * The element of stacking order `z`, for what its owner places in it and
+   * moves by transforms of its own — a Neovim drawn in a tmux pane, which
+   * is never moved from one parent to another (an iframe in it would load
+   * again) and stacks among the panes' motion groups by the same z.
+   */
+  levelElement(z: number): HTMLElement {
+    return this.level(z);
+  }
+
+  /**
    * `el` as part `part` of level `z`, moved there if it was elsewhere; a
    * part of `grid`'s while that grid's pane moves, in its motion group
    * (`motionGroup`) instead, in the same order.
@@ -708,7 +848,10 @@ export class GridPainter {
     part: keyof typeof PART_Z,
     grid?: number,
   ): void {
-    const group = grid === undefined ? undefined : this.motion.get(grid);
+    const group =
+      grid === undefined
+        ? undefined
+        : (this.motion.get(grid) ?? this.carrierOf(grid, z));
     const parent = group?.content ?? this.level(z);
     if (group !== undefined && group.outer.parentElement !== this.level(z))
       this.level(z).append(group.outer);
@@ -729,21 +872,7 @@ export class GridPainter {
   motionGroup(grid: number, z: number): MotionGroup {
     let group = this.motion.get(grid);
     if (group === undefined) {
-      const make = (className: string) => {
-        const el = document.createElement("div");
-        el.className = className;
-        return el;
-      };
-      group = {
-        outer: make("nvim-motion"),
-        clipA: make("nvim-motion-clip"),
-        clipB: make("nvim-motion-clip"),
-        content: make("nvim-motion-content"),
-        edges: make("nvim-motion-edges"),
-      };
-      group.clipB.append(group.content);
-      group.clipA.append(group.clipB);
-      group.outer.append(group.clipA, group.edges);
+      group = makeMotionGroup();
       this.motion.set(grid, group);
       this.level(z).append(group.outer);
       for (const [el, at] of this.parts) {
@@ -755,11 +884,52 @@ export class GridPainter {
     return group;
   }
 
+  /**
+   * Floats anchored to a moving window (`relative='win'`, at a position
+   * in it or at its text) carried by that window's motion
+   * (`WindowMotion`): their parts — canvas, panel, frame, labels, what the
+   * page lays over them — in one group of their own in their level `z`,
+   * moved by the same transforms on the same clock as their window's
+   * content. It cuts nothing but the surface: the window's clip does not
+   * cut them, and they stack in their level as at rest. `key` names the
+   * carrier (a window and a level); let go at the transition's end
+   * (`endMotion`).
+   */
+  carryFloats(key: string, z: number, floats: readonly number[]): MotionGroup {
+    let carrier = this.carriers.get(key);
+    if (carrier === undefined) {
+      carrier = { group: makeMotionGroup(), z };
+      carrier.group.outer.classList.add("nvim-motion-floats");
+      this.carriers.set(key, carrier);
+      this.level(z).append(carrier.group.outer);
+    }
+    const mine = new Set(floats);
+    for (const grid of floats) this.carried.set(grid, key);
+    for (const [el, at] of this.parts) {
+      if (!el.isConnected) this.parts.delete(el);
+      else if (mine.has(at.grid) && el.parentElement === this.levels.get(at.z))
+        this.put(el, at.z, at.part, at.grid);
+    }
+    return carrier.group;
+  }
+
+  /** The group a float's part at level `z` is carried in, if it is. */
+  private carrierOf(grid: number, z: number): MotionGroup | undefined {
+    const key = this.carried.get(grid);
+    const carrier = key === undefined ? undefined : this.carriers.get(key);
+    return carrier?.z === z ? carrier.group : undefined;
+  }
+
   /** Every pane at rest: the parts back in their levels, the groups gone. */
   endMotion(): void {
-    if (this.motion.size === 0) return;
-    const groups = [...this.motion.values()];
+    if (this.motion.size === 0 && this.carriers.size === 0) return;
+    const groups = [
+      ...this.motion.values(),
+      ...[...this.carriers.values()].map((c) => c.group),
+    ];
     this.motion.clear();
+    this.carriers.clear();
+    this.carried.clear();
     for (const [el, at] of this.parts) {
       if (!el.isConnected) this.parts.delete(el);
       else if (groups.some((g) => el.parentElement === g.content))
@@ -781,12 +951,15 @@ export class GridPainter {
     const entry = this.canvases.get(grid);
     if (entry === undefined || entry.width < 0) return undefined;
     const source = entry.canvas;
-    const r = region ?? {
+    const { bleed } = entry;
+    // In the grid's own pixels: its bleed left out.
+    const given = region ?? {
       x: 0,
       y: 0,
-      w: parseFloat(source.style.width),
-      h: parseFloat(source.style.height),
+      w: parseFloat(source.style.width) - bleed.l - bleed.r,
+      h: parseFloat(source.style.height) - bleed.t - bleed.b,
     };
+    const r = { ...given, x: given.x + bleed.l, y: given.y + bleed.t };
     const d = this.dpr;
     const copy = document.createElement("canvas");
     copy.width = Math.max(1, Math.round(r.w * d));
@@ -891,7 +1064,7 @@ export class GridPainter {
     let bottom = box.height;
     let left = 0;
     let right = box.width;
-    if (entry.part !== "covers") {
+    if (entry.part !== "covers" && entry.part !== "shadow") {
       // The text area: a window's without its winbar, a float's without
       // its border (Neovim's margins count it) or blank border.
       const crop = cropOf(box);
@@ -983,7 +1156,7 @@ export class GridPainter {
         canvas.className = "nvim-grid";
         const ctx = canvas.getContext("2d", { alpha: !opaque });
         if (!ctx) continue;
-        entry = { canvas, ctx, width: -1, height: -1, opaque };
+        entry = { canvas, ctx, width: -1, height: -1, opaque, bleed: NO_BLEED };
         this.canvases.set(box.grid, entry);
         fresh = true;
       }
@@ -997,10 +1170,11 @@ export class GridPainter {
       // A float's blank border is left out: the canvas is its text area,
       // where Neovim put it (`paintRow` draws the grid shifted by it).
       const crop = cropOf(box);
-      const cropKey = `${String(crop.top)},${String(crop.right)},${String(crop.bottom)},${String(crop.left)}`;
+      const bleed = this.bleedOf(box);
+      const cropKey = `${String(crop.top)},${String(crop.right)},${String(crop.bottom)},${String(crop.left)}:${String(bleed.l)},${String(bleed.r)},${String(bleed.t)},${String(bleed.b)}`;
       canvas.style.display = "";
-      canvas.style.left = `${String((box.col + crop.left) * this.metrics.width)}px`;
-      canvas.style.top = `${String((box.row + crop.top) * this.metrics.height)}px`;
+      canvas.style.left = `${String((box.col + crop.left) * this.metrics.width - bleed.l)}px`;
+      canvas.style.top = `${String((box.row + crop.top) * this.metrics.height - bleed.t)}px`;
       canvas.classList.toggle("nvim-float", box.float);
       canvas.classList.toggle("nvim-framed", box.frame !== undefined);
       // A menu's scrollbar drawn as floats: the thumb a thin rounded bar
@@ -1042,8 +1216,14 @@ export class GridPainter {
         fresh ||
         forceAll
       ) {
-        const w = (grid.width - crop.left - crop.right) * this.metrics.width;
-        const h = (grid.height - crop.top - crop.bottom) * this.metrics.height;
+        const w =
+          (grid.width - crop.left - crop.right) * this.metrics.width +
+          bleed.l +
+          bleed.r;
+        const h =
+          (grid.height - crop.top - crop.bottom) * this.metrics.height +
+          bleed.t +
+          bleed.b;
         canvas.width = Math.max(1, Math.ceil(w * this.dpr));
         canvas.height = Math.max(1, Math.ceil(h * this.dpr));
         canvas.style.width = `${String(w)}px`;
@@ -1051,6 +1231,7 @@ export class GridPainter {
         entry.width = grid.width;
         entry.height = grid.height;
         entry.crop = cropKey;
+        entry.bleed = bleed;
         fresh = true;
       }
       const scrolled = changes.scrolled.get(box.grid) ?? 0;
@@ -1119,6 +1300,7 @@ export class GridPainter {
    * message grid's), with Neovim saying how far it scrolls.
    */
   private smoothable(state: NeovimUiState, box: GridBox): boolean {
+    if (this.shiftedGrids.has(box.grid)) return true;
     return (
       !box.float &&
       box.grid !== 1 &&
@@ -1164,6 +1346,12 @@ export class GridPainter {
     const text = this.textRows(state, box);
     this.takeGhost(slot, entry, text);
     shifted(slot.view, rows, ch, (text.bottom - text.top) * ch, now);
+    const glide = this.shiftedGrids.get(box.grid);
+    if (glide !== undefined && slot.view.ease) {
+      // Seen from the frame it lands in: the whole glide is drawn.
+      slot.view.ease = { from: slot.view.off, start: now };
+      slot.view.easeMs = glide;
+    }
   }
 
   /** What the window shows now, drawn into its ghost (`scrolledBy`). */
@@ -1263,7 +1451,7 @@ export class GridPainter {
       canvas.before(port);
       port.append(canvas);
     }
-    const left = `${String(box.col * cw)}px`;
+    const left = `${String(box.col * cw - entry.bleed.l)}px`;
     const top = `${String(box.row * ch)}px`;
     port.dataset.left = left;
     port.dataset.top = top;
@@ -1322,7 +1510,7 @@ export class GridPainter {
       pin.height = canvas.height;
     }
     pin.style.display = "";
-    pin.style.left = `${String(box.col * this.metrics.width)}px`;
+    pin.style.left = `${String(box.col * this.metrics.width - entry.bleed.l)}px`;
     pin.style.top = `${String(box.row * this.metrics.height)}px`;
     pin.style.width = canvas.style.width;
     pin.style.height = canvas.style.height;
@@ -1366,8 +1554,30 @@ export class GridPainter {
       slot = { view: newScrollView() };
       this.scrolls.set(grid, slot);
     }
-    wheeled(slot.view, dy, performance.now());
+    wheeled(
+      slot.view,
+      dy,
+      performance.now(),
+      this.metrics.height,
+      !matchMedia("(prefers-reduced-motion: reduce)").matches,
+    );
     return true;
+  }
+
+  /**
+   * Grids (not Neovim's windows) whose scrolls the owner says, and how long
+   * each one's shift glides (`shiftedGrids`).
+   */
+  setShiftedGrids(grids: ReadonlyMap<number, number>): void {
+    for (const grid of this.shiftedGrids.keys())
+      if (!grids.has(grid)) this.dropScroll(grid);
+    this.shiftedGrids.clear();
+    for (const [grid, ms] of grids) this.shiftedGrids.set(grid, ms);
+  }
+
+  /** Whether any grid's display is away from its grid (moving, or held). */
+  get scrolling(): boolean {
+    return this.scrolls.size > 0;
   }
 
   /** The display of a window grid that scrolls in pixels, if it does. */
@@ -1394,6 +1604,11 @@ export class GridPainter {
   /** The floats (by window) that are at a buffer position (`bufpos`). */
   setBufposFloats(wins: ReadonlyMap<number, BufposAnchor>): void {
     this.bufposFloats = wins;
+  }
+
+  /** Whether window `win` is a float at a buffer position (`bufpos`). */
+  atBufpos(win: number): boolean {
+    return this.bufposFloats.has(win);
   }
 
   /** How far a float riding its anchor's text is moved (`rideFloats`). */
@@ -1530,54 +1745,159 @@ export class GridPainter {
   }
 
   /**
+   * How far past grid 1 the editor's ground reaches (a tmux pane's half
+   * border cells, `placeNeovims`); answers whether it changed.
+   */
+  setReach(reach: Reach): boolean {
+    const r = this.reach;
+    if (
+      r.left === reach.left &&
+      r.right === reach.right &&
+      r.top === reach.top &&
+      r.bottom === reach.bottom
+    )
+      return false;
+    this.reach = reach;
+    return true;
+  }
+
+  /**
+   * How far past grid 1 a float's frame may be drawn, in cells
+   * (`clearEdges`): the reach, less the frame's line — none at the
+   * editor's own edge, where it is cut.
+   */
+  edgeRoom(): EdgeRoom {
+    const { width: cw, height: ch } = this.metrics;
+    const line = lineWidth(this.dpr);
+    const r = this.reach;
+    const room = (px: number, cell: number) =>
+      cell > 0 ? Math.max(0, px - line) / cell : 0;
+    return {
+      left: room(r.left, cw),
+      right: room(r.right, cw),
+      top: room(r.top, ch),
+      bottom: room(r.bottom, ch),
+    };
+  }
+
+  /**
+   * How far each grid laid out by someone else (tmux's panes) reaches past
+   * its cells: to the hairline on each side (`Bleed`, sideways only).
+   */
+  setGridReach(reach: ReadonlyMap<number, Bleed>): void {
+    this.gridReach = reach;
+  }
+
+  /** How far `box`'s canvas reaches past its cells (`Bleed`). */
+  private bleedOf(box: GridBox): Bleed {
+    if (box.float) return NO_BLEED;
+    if (box.grid === 1) {
+      const r = this.reach;
+      return { l: r.left, r: r.right, t: r.top, b: r.bottom };
+    }
+    return (
+      this.bleeds.get(box.grid) ?? this.gridReach.get(box.grid) ?? NO_BLEED
+    );
+  }
+
+  /** A row's grounds continued into its canvas's bleed (`rowBleed`). */
+  private paintBleed(
+    ctx: CanvasRenderingContext2D,
+    state: NeovimUiState,
+    grid: {
+      readonly width: number;
+      readonly height: number;
+      readonly hls: ArrayLike<number>;
+    },
+    row: number,
+    bleed: Bleed,
+  ): void {
+    if (bleed.l <= 0 && bleed.r <= 0 && bleed.t <= 0 && bleed.b <= 0) return;
+    const base = row * grid.width;
+    for (const r of rowBleed(
+      grid.width,
+      grid.height,
+      row,
+      this.metrics,
+      bleed,
+    )) {
+      const attr = state.hl.get(grid.hls[base + r.col] ?? 0);
+      ctx.fillStyle = cssColor(resolveColors(attr, state.defaults).bg);
+      ctx.fillRect(r.x, r.y, r.w, r.h);
+    }
+  }
+
+  /**
    * The windows as panes with a boundary between them, as a GUI shows them
-   * (VS Code, Zed), not a TUI's separator column drawn in cells: each
-   * window's pane is an element under its grid, in its own ground (its
-   * `Normal`, or `NormalNC` when not current, as its highlights state them),
-   * reaching half into the column a boundary has beside it; the boundary is
-   * a hairline element on the edge they share, in `WinSeparator`'s colour,
-   * over the windows' level. All from the windows' places, sizes and
-   * highlights: grid 1's cells in the column are not drawn (`paintRow`), and
-   * nothing a window scrolls or redraws touches them. A status line drawn
-   * as a line beside a boundary meets it (a stub to the hairline).
+   * (VS Code, Zed), not a TUI's separator cells: each region (a window and
+   * its status line, `boundariesOf`) meets its neighbour at one hairline,
+   * in `WinSeparator`'s colour, on the middle of the gap cells Neovim keeps
+   * between them, over the windows' level. Each window's pane is an
+   * element under its grid in its own ground (its `Normal`, or `NormalNC`
+   * when not current, as its highlights state them) reaching exactly half
+   * into each gap beside it — and out to the editor's reach on its edges
+   * (`setReach`) — and its canvas reaches as far sideways (`Bleed`), each
+   * row going on in its own edge cell's ground, so nothing but the
+   * hairline divides two regions. All from the windows' places, sizes and
+   * highlights: grid 1's cells in the gaps are not drawn as cells
+   * (`paintRow`), and nothing a window scrolls or redraws touches them. A
+   * status line drawn as a line (`─`, a person's `stl:`) beside a boundary
+   * meets it (a stub to the hairline), and a boundary ending on its
+   * junction (`┴`) ends on that line.
    */
   private placePanes(state: NeovimUiState, boxes: readonly GridBox[]): void {
     const base = state.grids.get(1);
-    const { boundaries, panes } = boundariesOf(
+    const W = base?.width ?? 0;
+    const H = base?.height ?? 0;
+    const { lines, panes, gaps, vgaps } = boundariesOf(
       boxes,
-      base?.width ?? 0,
-      base?.height ?? 0,
+      W,
+      H,
+      this.theme.laststatus ?? 2,
     );
     // Grid 1's rows a boundary leaves or reaches are painted again (their
     // cells in it are not drawn).
-    const key = JSON.stringify(boundaries);
-    if (key !== this.boundariesKey) {
+    const key = [...gaps].join(",");
+    if (key !== this.gapsKey) {
       const dirty = base?.dirty;
-      for (const b of [...this.boundaries, ...boundaries])
-        for (let row = b.top; row < b.bottom; row += 1) dirty?.add(row);
-      this.boundaries = boundaries;
-      this.boundariesKey = key;
+      if (W > 0)
+        for (const i of [...this.gaps, ...gaps]) dirty?.add(Math.floor(i / W));
+      this.gaps = gaps;
+      this.vgaps = vgaps;
+      this.gapsKey = key;
     }
     const cursorWin = state.gridWins.get(state.cursor.grid);
     if (cursorWin !== undefined) this.currentWin = cursorWin;
     const { width: cw, height: ch } = this.metrics;
-    // The hairline in a column: where grid 1 draws a `│` there (the same
-    // shapes as its `┴` below it), so they meet.
-    const line = (col: number) => {
+    const dpr = this.dpr;
+    const reach = this.reach;
+    // The hairline down a column, across a row: where grid 1 draws a `│`
+    // or a `─` there (the shapes of its `┴` and its status lines'), so
+    // they meet.
+    const vertical = (col: number) => {
       const shape = glyphShapes(
         "│",
         { x: col * cw, y: 0, w: cw, h: ch },
-        this.dpr,
+        dpr,
         this.font.size,
       )?.find((p) => p.kind === "rect");
-      const w = shape?.kind === "rect" ? shape.w : 1 / this.dpr;
-      const x =
-        shape?.kind === "rect"
-          ? shape.x
-          : Math.round((col + 0.5) * cw * this.dpr) / this.dpr;
-      return { x, w };
+      return shape?.kind === "rect"
+        ? { x: shape.x, w: shape.w }
+        : { x: Math.round((col + 0.5) * cw * dpr) / dpr, w: 1 / dpr };
+    };
+    const horizontal = (row: number) => {
+      const shape = glyphShapes(
+        "─",
+        { x: 0, y: row * ch, w: cw, h: ch },
+        dpr,
+        this.font.size,
+      )?.find((p) => p.kind === "rect");
+      return shape?.kind === "rect"
+        ? { y: shape.y, h: shape.h }
+        : { y: Math.round((row + 0.5) * ch * dpr) / dpr, h: 1 / dpr };
     };
     const onScreen = new Set<number>();
+    this.bleeds.clear();
     for (const pane of panes) {
       const box = boxes.find((b) => b.grid === pane.grid);
       if (!box) continue;
@@ -1589,22 +1909,25 @@ export class GridPainter {
         this.panes.set(pane.grid, el);
       }
       this.put(el, box.z, "pane", pane.grid);
-      // Exactly half the column on each side, so the edges of windows
-      // split across and down line up whatever is beside them.
-      const half = (col: number) =>
-        Math.round((col + 0.5) * cw * this.dpr) / this.dpr;
-      const left = pane.left ? half(box.col - 1) : box.col * cw;
-      const right = pane.right
-        ? half(box.col + box.width)
-        : (box.col + box.width) * cw;
+      const { left, right, top, bottom } = paneRect(
+        pane,
+        box,
+        { width: W, height: H },
+        this.metrics,
+        dpr,
+        reach,
+      );
+      const end = box.col + box.width;
       el.style.left = `${String(left)}px`;
-      el.style.top = `${String(box.row * ch)}px`;
+      el.style.top = `${String(top)}px`;
       el.style.width = `${String(right - left)}px`;
-      el.style.height = `${String(box.height * ch)}px`;
+      el.style.height = `${String(bottom - top)}px`;
       const ground =
         windowGround(this.theme, pane.win, pane.win === this.currentWin) ??
         state.defaults.background;
       el.style.background = cssColor(ground);
+      const bleed = { l: box.col * cw - left, r: right - end * cw, t: 0, b: 0 };
+      if (bleed.l > 0 || bleed.r > 0) this.bleeds.set(pane.grid, bleed);
     }
     for (const [grid, el] of this.panes) {
       if (onScreen.has(grid)) continue;
@@ -1626,36 +1949,74 @@ export class GridPainter {
           b.col <= col &&
           col < b.col + b.width,
       );
-    for (const b of boundaries) {
-      const { x, w } = line(b.col);
-      pieces.push({
-        x,
-        y: b.top * ch,
-        w,
-        h: (b.bottom - b.top) * ch,
-        c: colour,
-      });
-      if (!base) continue;
-      for (let row = b.top; row < b.bottom; row += 1) {
+    const armsAt = (row: number, col: number) =>
+      base && row >= 0 && row < H && col >= 0 && col < W && !inWindow(row, col)
+        ? boxArms(base.chars[row * W + col] ?? "")
+        : undefined;
+    for (const line of lines) {
+      let from = line.vertical ? line.y : line.x;
+      let to = from + line.length;
+      if (line.vertical) {
+        // Ending on a junction a status line draws (`┴`, `┬`): on its line.
+        const last = armsAt(Math.ceil(to) - 1, line.x);
+        if (Number.isInteger(to) && last && last.s === 0 && last.n !== 0)
+          to -= 0.5;
+        const first = armsAt(Math.floor(from), line.x);
+        if (Number.isInteger(from) && first && first.n === 0 && first.s !== 0)
+          from += 0.5;
+        const { x, w } = vertical(line.x);
+        const y0 = Number.isInteger(from)
+          ? from === 0
+            ? -reach.top
+            : from * ch
+          : horizontal(Math.floor(from)).y;
+        const y1 = Number.isInteger(to)
+          ? to >= H
+            ? H * ch + reach.bottom
+            : to * ch
+          : (() => {
+              const h = horizontal(Math.floor(to));
+              return h.y + h.h;
+            })();
+        pieces.push({ x, y: y0, w, h: y1 - y0, c: colour });
+      } else {
+        const { y, h } = horizontal(line.y);
+        const x0 = Number.isInteger(from)
+          ? from === 0
+            ? -reach.left
+            : from * cw
+          : vertical(Math.floor(from)).x;
+        const x1 = Number.isInteger(to)
+          ? to >= W
+            ? W * cw + reach.right
+            : to * cw
+          : (() => {
+              const v = vertical(Math.floor(to));
+              return v.x + v.w;
+            })();
+        pieces.push({ x: x0, y, w: x1 - x0, h, c: colour });
+      }
+      if (!base || !line.vertical) continue;
+      const { x, w } = vertical(line.x);
+      for (let row = Math.floor(from); row < Math.ceil(to); row += 1) {
         for (const dc of [-1, 1]) {
-          const col = b.col + dc;
-          if (col < 0 || col >= base.width || inWindow(row, col)) continue;
-          const i = row * base.width + col;
-          const arms = boxArms(base.chars[i] ?? "");
+          const col = line.x + dc;
+          const arms = armsAt(row, col);
           if (!arms || arms.e === 0 || arms.w === 0 || arms.n !== 0) continue;
           const shape = glyphShapes(
             "─",
             { x: col * cw, y: row * ch, w: cw, h: ch },
-            this.dpr,
+            dpr,
             this.font.size,
           )?.find((p) => p.kind === "rect");
           if (shape?.kind !== "rect") continue;
-          const from = dc < 0 ? col * cw + cw : x + w;
-          const to = dc < 0 ? x : col * cw;
+          const i = row * W + col;
+          const start = dc < 0 ? col * cw + cw : x + w;
+          const stop = dc < 0 ? x : col * cw;
           pieces.push({
-            x: Math.min(from, to),
+            x: Math.min(start, stop),
             y: shape.y,
-            w: Math.abs(to - from),
+            w: Math.abs(stop - start),
             h: shape.h,
             c: resolveColors(state.hl.get(base.hls[i] ?? 0), state.defaults).fg,
           });
@@ -1767,20 +2128,6 @@ export class GridPainter {
     ctx.fillRect(0, 0, cells * cw, ch);
     if (!inside) return;
     ctx.translate(-col * cw, 0);
-    // On a closed fold (its first cell is the cursor's): the chevron, as
-    // the row draws it, not the `+` of the marker under it.
-    const win = state.gridWins.get(cursor.grid);
-    const spans = win === undefined ? undefined : this.decor.get(win);
-    const fold = spans
-      ? foldLineOf(
-          { chars: grid.chars, base, width: grid.width },
-          spans.filter((span) => span.row === row),
-        )
-      : undefined;
-    if (fold && col >= fold.start) {
-      if (col === fold.chevron) this.paintChevron(ctx, col * cw, 0, false, fg);
-      return;
-    }
     this.skip.clear();
     this.icons.length = 0;
     this.paintRun(
@@ -1799,7 +2146,15 @@ export class GridPainter {
     );
     for (const icon of this.icons) {
       ctx.fillStyle = cssColor(icon.fg);
-      this.paintIcon(ctx, icon.c, icon.x, 0, icon.cells, icon.attr, icon.spill);
+      this.paintIcon(
+        ctx,
+        icon.c,
+        icon.x,
+        0,
+        icon.cells,
+        icon.attr,
+        icon.centre,
+      );
     }
     this.icons.length = 0;
   }
@@ -1899,16 +2254,36 @@ export class GridPainter {
     // its cluster or another, is clipped by theirs (`cutClip`).
     const panels = floatClusters(shown).map((cluster) => {
       const framed: (FramedMember & { box: GridBox })[] = [];
+      // A menu's scrollbar beside it is in its frame: the line along the
+      // scrollbar's outer edge (`scrollbarLine`).
+      const bars = cluster.members
+        .filter((m) => scrollbars.has(m.grid))
+        .map((m) => m.rect);
       for (const m of cluster.members) {
         const box = byGrid.get(m.grid);
         const margins = box ? marginsOf(box) : undefined;
         if (!box || !margins) continue;
+        const geometry = frameGeometry(
+          margins,
+          box,
+          this.metrics,
+          this.dpr,
+          radius,
+          box.frame ? frameBands(box.frame) : {},
+        );
+        const barEdge = scrollbarLine(m.rect, bars);
         framed.push({
           grid: m.grid,
           rect: m.rect,
           box,
           ruled: box.frame !== undefined,
-          geometry: frameGeometry(margins, box, this.metrics, this.dpr, radius),
+          labelled: Object.fromEntries(
+            (box.frame?.labels ?? []).map((l) => [l.side, true]),
+          ),
+          geometry:
+            barEdge === undefined
+              ? geometry
+              : withRightLine(geometry, barEdge * cw, this.dpr),
         });
       }
       const framedPieces = framePieces(framed, this.dpr);
@@ -1922,9 +2297,19 @@ export class GridPainter {
       const geometries = new Map(framed.map((f) => [f.grid, f]));
       // The others' grounds, for the shadow: a box cut by the frames over
       // it (`cutClip`), a border drawn cell for cell.
+      const inFrame = (grid: number) =>
+        scrollbars.has(grid) &&
+        framed.some((f) => {
+          const bar = byGrid.get(grid);
+          return (
+            bar !== undefined && scrollbarLine(f.rect, [bar]) !== undefined
+          );
+        });
       for (const m of cluster.members) {
         const box = byGrid.get(m.grid);
         if (!box || geometries.has(m.grid) || blendOf(m.grid) > 0) continue;
+        // A scrollbar in its menu's frame: that frame's ground is under it.
+        if (inFrame(m.grid)) continue;
         const x = m.rect.col * cw;
         const y = m.rect.row * ch;
         const cut = cuts.get(box.grid);
@@ -1983,11 +2368,34 @@ export class GridPainter {
           ...(blend > 0 ? { hole: this.textArea(member.box, piece) } : {}),
         });
         for (const label of frame?.labels ?? []) {
+          if (!frame) break;
+          // A tab behind the text, unless the label is its side's band (a
+          // pager's header): the title's own ground where it chose one (a
+          // pill), else its ink 12 % over the ground.
+          const tab = labelFillsSide(label, frame, member.box.width)
+            ? undefined
+            : labelTab(
+                label,
+                member.box,
+                member.geometry,
+                this.metrics,
+                this.dpr,
+                radius,
+              );
+          const ink = label.runs.find((r) => r.text.trim() !== "");
+          const own = label.runs.find(
+            (r) =>
+              r.text.trim() !== "" && distinctGround(colors(r.hl).bg, ground),
+          );
+          const tabGround = own
+            ? colors(own.hl).bg
+            : mixColors(ground, colors(ink?.hl ?? 0).fg, TAB_TINT);
           labels.push(
             this.label(
               state,
               label,
-              labelBox(label, member.box, member.geometry, this.metrics),
+              labelBox(label, member.box, this.metrics),
+              tab ? { ...tab, ground: tabGround, frame: ground } : undefined,
             ),
           );
         }
@@ -2028,6 +2436,10 @@ export class GridPainter {
       // A framed member's ground and line at its own zindex, under its
       // canvas but over a lower member's (a picker's box under its list):
       // one element per zindex, in that zindex's level.
+      // Each part tagged with a member at its zindex, so it goes with the
+      // floats when a window's motion carries them (`carryFloats`).
+      const memberAt = (z: number) =>
+        cluster.members.find((m) => byGrid.get(m.grid)?.z === z)?.grid;
       const frames = new Map<number, HTMLDivElement>();
       for (const part of pieces) {
         el.append(pieceOf(part, false));
@@ -2036,7 +2448,7 @@ export class GridPainter {
         if (!layer) {
           layer = document.createElement("div");
           layer.className = "nvim-float-frames";
-          this.put(layer, part.z, "frames");
+          this.put(layer, part.z, "frames", memberAt(part.z));
           frames.set(part.z, layer);
         }
         layer.append(pieceOf(part, true));
@@ -2052,6 +2464,18 @@ export class GridPainter {
         labels.length > 0 ? document.createElement("div") : undefined;
       if (over) over.className = "nvim-frame-labels";
       for (const label of labels) {
+        if (label.tab) {
+          const t = label.tab;
+          const tab = document.createElement("div");
+          tab.className = "nvim-frame-label-tab";
+          tab.style.left = px(t.x);
+          tab.style.top = px(t.y);
+          tab.style.width = px(t.w);
+          tab.style.height = px(t.h);
+          tab.style.borderRadius = px(t.radius);
+          tab.style.background = t.background;
+          over?.append(tab);
+        }
         const tag = document.createElement("div");
         tag.className = "nvim-frame-label";
         tag.style.left = px(label.x);
@@ -2074,13 +2498,13 @@ export class GridPainter {
       }
       // Under the members' canvases, by part, not by place in the page;
       // the labels over every member.
-      this.put(el, cluster.z, "shadow");
-      if (over)
-        this.put(
-          over,
-          Math.max(...cluster.members.map((m) => byGrid.get(m.grid)?.z ?? 0)),
-          "labels",
+      this.put(el, cluster.z, "shadow", memberAt(cluster.z));
+      if (over) {
+        const top = Math.max(
+          ...cluster.members.map((m) => byGrid.get(m.grid)?.z ?? 0),
         );
+        this.put(over, top, "labels", memberAt(top));
+      }
       this.clusters.set(key, {
         ground: el,
         frames: [...frames.values()],
@@ -2148,23 +2572,55 @@ export class GridPainter {
     return mixColors(ground, look.ink, 18);
   }
 
-  /** A title or footer's cells, in their highlights, at `at`. */
+  /**
+   * A title or footer's cells, in their highlights, at `at`, on `tab`. On a
+   * tab a cell's ground shows only where it is neither the frame's nor the
+   * tab's (a second pill in one title); a band's cells keep theirs.
+   */
   private label(
     state: NeovimUiState,
     label: FrameLabel,
     at: { x: number; w: number; cy: number },
+    tab:
+      | {
+          x: number;
+          y: number;
+          w: number;
+          h: number;
+          radius: number;
+          /** The tab's ground, and the frame's round it. */
+          ground: number;
+          frame: number;
+        }
+      | undefined,
   ): Label {
     const colors = (hl: number) =>
       resolveColors(hl ? state.hl.get(hl) : undefined, state.defaults);
+    const own = (bg: number) =>
+      tab === undefined || (bg !== tab.ground && bg !== tab.frame);
     return {
       x: at.x,
       w: at.w,
       cy: at.cy,
+      ...(tab
+        ? {
+            tab: {
+              x: tab.x,
+              y: tab.y,
+              w: tab.w,
+              h: tab.h,
+              radius: tab.radius,
+              background: cssColor(tab.ground),
+            },
+          }
+        : {}),
       runs: label.runs.map((run) => ({
         text: run.text,
         cells: run.cells,
         color: cssColor(colors(run.hl).fg),
-        background: cssColor(colors(run.hl).bg),
+        background: own(colors(run.hl).bg)
+          ? cssColor(colors(run.hl).bg)
+          : "transparent",
         font: fontOf(this.font, state.hl.get(run.hl)),
       })),
     };
@@ -2201,15 +2657,17 @@ export class GridPainter {
     const { width: cw, height: ch, baseline } = this.metrics;
     const crop = cropOf(box);
     if (row < crop.top || row >= grid.height - crop.bottom) return;
+    const { bleed } = entry;
     ctx.setTransform(
       this.dpr,
       0,
       0,
       this.dpr,
-      -crop.left * cw * this.dpr,
-      -crop.top * ch * this.dpr,
+      (bleed.l - crop.left * cw) * this.dpr,
+      (bleed.t - crop.top * ch) * this.dpr,
     );
     const y = row * ch;
+    this.paintBleed(ctx, state, grid, row, bleed);
     ctx.save();
     ctx.beginPath();
     ctx.rect(0, y, grid.width * cw, ch);
@@ -2232,12 +2690,32 @@ export class GridPainter {
       this.paintGround(ctx, state, box, grid.chars, base, run, y);
     }
     this.skip.clear();
-    // Grid 1's cells in a boundary's column are the panes' and the
-    // hairline's (`placePanes`): not drawn.
+    // Grid 1's cells a boundary runs through are the panes' and the
+    // hairline's (`placePanes`): not drawn as cells. One a line runs down
+    // is grounded half and half, each half as the cell beside it (a status
+    // line's, where the windows' panes do not reach), so each region's
+    // ground goes on to the line.
     if (box.grid === 1)
-      for (const b of this.boundaries)
-        if (b.top <= row && row < b.bottom) this.skip.add(b.col);
-    if (!box.float && box.grid !== 1) this.paintFiller(ctx, state, box, row, y);
+      for (let c = 0; c < grid.width; c += 1) {
+        const i = base + c;
+        if (!this.gaps.has(i)) continue;
+        this.skip.add(c);
+        if (!this.vgaps.has(i)) continue;
+        const mid = Math.round((c + 0.5) * cw * this.dpr) / this.dpr;
+        const side = (at: number) =>
+          cssColor(
+            resolveColors(
+              state.hl.get(
+                grid.hls[base + Math.max(0, Math.min(grid.width - 1, at))] ?? 0,
+              ),
+              state.defaults,
+            ).bg,
+          );
+        ctx.fillStyle = side(c - 1);
+        ctx.fillRect(c * cw, y, mid - c * cw, ch);
+        ctx.fillStyle = side(c + 1);
+        ctx.fillRect(mid, y, (c + 1) * cw - mid, ch);
+      }
     if (
       !box.float &&
       box.grid !== 1 &&
@@ -2251,23 +2729,17 @@ export class GridPainter {
     ) {
       this.skip.add(0);
     }
-    // Decorations (virtual text, a fold's text) found where Lua says they
-    // are: their words are set in the UI face after the row's text, inside
-    // their cells (`decor.ts`), so the cells' own glyphs are not drawn.
+    // Decorations (Neovim's own virtual text) found where Lua says they are:
+    // their words are set in the UI face after the row's text, inside their
+    // cells (`decor.ts`), so the cells' own glyphs are not drawn.
     this.words.length = 0;
     const spans =
       box.win === undefined || box.float
         ? undefined
         : this.decor.get(box.win)?.filter((span) => span.row === row);
     const cells = { chars: grid.chars, base, width: grid.width };
-    // A closed fold is the fold's from its marker to the window's edge.
-    const fold = spans ? foldLineOf(cells, spans) : undefined;
-    if (fold) {
-      for (let col = fold.start; col < grid.width; col += 1) this.skip.add(col);
-    }
     if (spans && spans.length > 0) {
-      const others = spans.filter((span) => span.kind !== "fold");
-      for (const place of placeDecor(cells, others)) {
+      for (const place of placeDecor(cells, spans)) {
         const words = wordsOf(cells, place);
         if (!words) continue;
         this.words.push({ ...words, align: place.align });
@@ -2275,13 +2747,6 @@ export class GridPainter {
           this.skip.add(col);
       }
     }
-    // The fold column's open and closed marks as chevrons (mock 3), only
-    // where the config shows a fold column; its `|` levels are not drawn.
-    const marks =
-      !box.float && box.grid !== 1
-        ? this.foldColumnMarks(state, grid, base)
-        : [];
-    for (const mark of marks) this.skip.add(mark.col);
     for (const run of runs) {
       this.paintRun(
         ctx,
@@ -2309,19 +2774,19 @@ export class GridPainter {
         continue;
       }
       ctx.fillStyle = cssColor(icon.fg);
-      this.paintIcon(ctx, icon.c, icon.x, y, icon.cells, icon.attr, icon.spill);
+      this.paintIcon(
+        ctx,
+        icon.c,
+        icon.x,
+        y,
+        icon.cells,
+        icon.attr,
+        icon.centre,
+      );
     }
     this.icons.length = 0;
     for (const words of this.words) {
       this.paintWords(ctx, state, grid, base, words, y, baseline);
-    }
-    if (fold) this.paintFoldLine(ctx, state, grid, base, fold, y, baseline);
-    for (const mark of marks) {
-      const fg = resolveColors(
-        state.hl.get(grid.hls[base + mark.col] ?? 0),
-        state.defaults,
-      ).fg;
-      this.paintChevron(ctx, mark.col * cw, y, mark.open, fg);
     }
     this.words.length = 0;
     ctx.restore();
@@ -2414,8 +2879,9 @@ export class GridPainter {
     if (Math.abs(moved.rows) > Math.max(1, Math.floor(box.height / 3))) return;
     if (matchMedia("(prefers-reduced-motion: reduce)").matches) return;
     const { width: cw, height: ch } = this.metrics;
-    const x = moved.left * cw;
-    const y = moved.top * ch;
+    // In the canvas's pixels (its bleed before the cells).
+    const x = moved.left * cw + entry.bleed.l;
+    const y = moved.top * ch + entry.bleed.t;
     const w = (moved.right - moved.left) * cw;
     const h = (moved.bot - moved.top) * ch;
     if (w <= 0 || h <= 0) return;
@@ -2476,185 +2942,8 @@ export class GridPainter {
     this.slides.delete(grid);
   }
 
-  /**
-   * The fold column's marks on this row: its cells in `FoldColumn` whose
-   * character is Neovim's default `+` (closed) or `-` (open). A person's own
-   * `foldclose:`/`foldopen:` is theirs; `|` and `│`, the levels between,
-   * are left blank (they ruled a line down the column that says nothing a
-   * chevron does not).
-   */
-  private foldColumnMarks(
-    state: NeovimUiState,
-    grid: {
-      readonly chars: readonly string[];
-      readonly hls: ArrayLike<number>;
-      readonly width: number;
-    },
-    base: number,
-  ): { col: number; open: boolean | undefined }[] {
-    const out: { col: number; open: boolean | undefined }[] = [];
-    for (let col = 0; col < Math.min(grid.width, 12); col += 1) {
-      if (!this.hasGroup(state, grid.hls[base + col] ?? 0, "FoldColumn"))
-        continue;
-      const c = grid.chars[base + col];
-      if (c === "+") out.push({ col, open: false });
-      else if (c === "-") out.push({ col, open: true });
-      else if (c === "|" || c === "│") out.push({ col, open: undefined });
-    }
-    return out;
-  }
-
-  /**
-   * A chevron in a cell: `›` closed, `⌄` open (`undefined`: nothing), two
-   * strokes as thick as box drawing's line, so it is the same mark at any
-   * font: drawn, not a glyph that each face shapes its own way.
-   */
-  private paintChevron(
-    ctx: CanvasRenderingContext2D,
-    x: number,
-    y: number,
-    open: boolean | undefined,
-    fg: number,
-  ): void {
-    if (open === undefined) return;
-    const { width: cw, height: ch } = this.metrics;
-    const cx = x + cw / 2;
-    const cy = y + ch / 2;
-    const s = Math.max(2, Math.min(cw, this.font.size) * 0.22);
-    ctx.save();
-    ctx.strokeStyle = cssColor(fg);
-    ctx.lineWidth = Math.max(1, this.font.size / 11);
-    ctx.lineCap = "round";
-    ctx.lineJoin = "round";
-    ctx.beginPath();
-    if (open) {
-      ctx.moveTo(cx - s, cy - s / 2);
-      ctx.lineTo(cx, cy + s / 2);
-      ctx.lineTo(cx + s, cy - s / 2);
-    } else {
-      ctx.moveTo(cx - s / 2, cy - s);
-      ctx.lineTo(cx + s / 2, cy);
-      ctx.lineTo(cx - s / 2, cy + s);
-    }
-    ctx.stroke();
-    ctx.restore();
-  }
-
-  /**
-   * A closed fold's line (mock 3): `›` where its marker's level puts it
-   * (two cells a level: depth by place, as the marker's dashes counted it),
-   * its words in the UI face, how many lines it holds dimmer and a step
-   * smaller right after them — counted, not a heading — and the fill as
-   * one hairline fading out over about a dozen cells (`FOLD_FADE`): it
-   * leads into the lines folded without ruling a line across the editor.
-   * The ground is the cells' (`Folded`, the cursor line's), as Neovim says;
-   * the cursor and a click are on the cells as before.
-   */
-  private paintFoldLine(
-    ctx: CanvasRenderingContext2D,
-    state: NeovimUiState,
-    grid: { readonly hls: ArrayLike<number>; readonly width: number },
-    base: number,
-    fold: FoldLine,
-    y: number,
-    baseline: number,
-  ): void {
-    const { width: cw, height: ch } = this.metrics;
-    const attr = state.hl.get(grid.hls[base + fold.start] ?? 0);
-    const colors = resolveColors(attr, state.defaults);
-    const right = grid.width * cw;
-    this.paintChevron(ctx, fold.chevron * cw, y, false, colors.fg);
-    ctx.save();
-    ctx.letterSpacing = "0px";
-    ctx.textBaseline = "alphabetic";
-    let x = (fold.chevron + 1.5) * cw;
-    ctx.font = this.wordsFont(attr, Math.max(1, this.font.size - 1));
-    const words = ctx.measureText(fold.words).width;
-    const room = Math.max(0, right - x - 4 * cw);
-    const scale = words > room && words > 0 ? room / words : 1;
-    ctx.fillStyle = cssColor(colors.fg);
-    ctx.save();
-    ctx.translate(x, 0);
-    ctx.scale(scale, 1);
-    ctx.fillText(fold.words, 0, y + baseline);
-    ctx.restore();
-    x += words * scale;
-    const dim = cssColor(mixColors(colors.fg, colors.bg, 45));
-    if (fold.count !== undefined) {
-      ctx.font = this.wordsFont(undefined, Math.max(1, this.font.size - 2));
-      const label = `${String(fold.count)} line${fold.count === 1 ? "" : "s"}`;
-      x += cw * 0.8;
-      if (x + ctx.measureText(label).width < right) {
-        ctx.fillStyle = dim;
-        ctx.fillText(label, x, y + baseline);
-        x += ctx.measureText(label).width;
-      }
-    }
-    ctx.restore();
-    // The fill: box drawing's own line (its thickness and place).
-    const shapes = glyphShapes(
-      "─",
-      { x: 0, y, w: cw, h: ch },
-      this.dpr,
-      this.font.size,
-    );
-    const line = shapes?.find((shape) => shape.kind === "rect");
-    const x0 = x + cw;
-    const x1 = Math.min(right, x0 + FOLD_FADE);
-    if (!line || line.kind !== "rect" || x1 <= x0) return;
-    const fade = ctx.createLinearGradient(x0, 0, x1, 0);
-    fade.addColorStop(0, cssColor(colors.fg, 0.45));
-    fade.addColorStop(1, cssColor(colors.fg, 0));
-    ctx.fillStyle = fade;
-    ctx.fillRect(x0, line.y, x1 - x0, line.h);
-  }
-
   private wordsFont(attr: HlAttr | undefined, size: number): string {
     return `${attr?.italic === true ? "italic " : ""}${attr?.bold === true ? "bold " : ""}${String(size)}px ${ICON_FAMILY}, ${UI_FAMILY}`;
-  }
-
-  /**
-   * A diff's filler row (`-` in `DiffDelete`, the default `diff:`) as a
-   * hatched band, as GUI diff views mark lines that are not there: thin
-   * diagonals in its foreground, continuous from row to row.
-   */
-  private paintFiller(
-    ctx: CanvasRenderingContext2D,
-    state: NeovimUiState,
-    box: GridBox,
-    row: number,
-    y: number,
-  ): void {
-    const grid = state.grids.get(box.grid);
-    if (!grid || fillChosen(this.theme, box.win, "diff")) return;
-    const base = row * grid.width;
-    const colors = (col: number) =>
-      resolveColors(state.hl.get(grid.hls[base + col] ?? 0), state.defaults);
-    const start = fillerStart(grid.chars, base, grid.width, (col) =>
-      this.hasGroup(state, grid.hls[base + col] ?? 0, "DiffDelete"),
-    );
-    if (start === undefined) return;
-    const { width: cw, height: ch } = this.metrics;
-    const x0 = start * cw;
-    const x1 = grid.width * cw;
-    ctx.save();
-    ctx.beginPath();
-    ctx.rect(x0, y, x1 - x0, ch);
-    ctx.clip();
-    ctx.strokeStyle = cssColor(colors(grid.width - 1).fg);
-    ctx.globalAlpha = 0.3;
-    ctx.lineWidth = 1;
-    ctx.beginPath();
-    const step = FILLER_STEP;
-    // Lines x + y = k·step, so they run on across rows of the grid.
-    const first = Math.floor((x0 + y) / step) * step;
-    for (let k = first; k <= x1 + y + ch + step; k += step) {
-      ctx.moveTo(k - y, y);
-      ctx.lineTo(k - y - ch, y + ch);
-    }
-    ctx.stroke();
-    ctx.restore();
-    for (let col = start; col < grid.width; col += 1) this.skip.add(col);
   }
 
   /** Whether a highlight is made of `group` (`ext_hlstate`). */
@@ -2699,10 +2988,9 @@ export class GridPainter {
   }
 
   /**
-   * A Nerd Font icon in the bundled symbols font first, fitted to its cell
-   * — two when Neovim says it is wide — and centred on the text box, so an
-   * icon from a font of other metrics neither spills into its neighbour nor
-   * sits off the baseline.
+   * A Nerd Font icon in the bundled symbols font first, put in its cells —
+   * two when Neovim says it is wide or a blank follows it — as Ghostty puts
+   * it (`placeIcon`): the same for the editor and the terminal panes.
    */
   private paintIcon(
     ctx: CanvasRenderingContext2D,
@@ -2711,35 +2999,44 @@ export class GridPainter {
     y: number,
     cells: number,
     attr: HlAttr | undefined,
-    spill = false,
+    centre = false,
   ): void {
-    const { width: cw, textHeight, textTop } = this.metrics;
+    const { width: cw, height: ch, textHeight, textTop } = this.metrics;
+    const capHeight = this.capHeightOf(ctx);
     const font = fontOf(this.font, attr);
     ctx.font = font;
     ctx.letterSpacing = "0px";
     const key = `${font}\u0000${c}`;
-    let ink = this.inks.get(key);
-    if (!ink) {
-      const m = ctx.measureText(c);
-      ink = {
-        left: m.actualBoundingBoxLeft,
-        right: m.actualBoundingBoxRight,
-        ascent: m.actualBoundingBoxAscent,
-        descent: m.actualBoundingBoxDescent,
-      };
-      this.inks.set(key, ink);
+    let box = this.inks.get(key);
+    if (!box) {
+      box = iconBox(ctx.measureText(c), this.font.size);
+      this.inks.set(key, box);
     }
-    const box = { w: cells * cw, h: textHeight };
-    const fit = fitIcon(ink, box, cells > 1);
+    const at = placeIcon(c.codePointAt(0) ?? 0, box, {
+      x,
+      y,
+      cellWidth: cw,
+      cellHeight: ch,
+      cells,
+      faceTop: textTop,
+      faceHeight: textHeight,
+      capHeight,
+      align: centre ? "centre" : "first",
+    });
     ctx.save();
-    // An icon spilling into the blank after it starts on its own cell and
-    // takes only the room it needs, so the gap before the text stays.
-    const width = (ink.left + ink.right) * fit.scale;
-    const cx = spill ? x + Math.max(cw / 2, width / 2) : x + box.w / 2;
-    ctx.translate(cx, y + textTop + textHeight / 2);
-    ctx.scale(fit.scale, fit.scale);
-    ctx.fillText(c, fit.dx, fit.dy);
+    ctx.translate(at.x, at.y);
+    ctx.scale(at.sx, at.sy);
+    ctx.fillText(c, 0, 0);
     ctx.restore();
+  }
+
+  /** The grid font's capital height, measured once per font. */
+  private capHeightOf(ctx: CanvasRenderingContext2D): number {
+    if (this.capHeight === 0) {
+      ctx.font = fontOf(this.font, undefined);
+      this.capHeight = ctx.measureText("H").actualBoundingBoxAscent;
+    }
+    return this.capHeight;
   }
 
   /** Fonts arrived (the icon font, a `guifont`): icon fits are measured again. */
@@ -2761,11 +3058,7 @@ export class GridPainter {
     fg: number,
   ): void {
     const { width: cw, baseline } = this.metrics;
-    if (this.capHeight === 0) {
-      ctx.font = fontOf(this.font, undefined);
-      this.capHeight = ctx.measureText("H").actualBoundingBoxAscent;
-    }
-    const size = this.capHeight;
+    const size = this.capHeightOf(ctx);
     const mark = markPath(family, size);
     ctx.save();
     ctx.translate(x + (cw - size) / 2, y + baseline - size);
@@ -2889,7 +3182,8 @@ export class GridPainter {
         kind === undefined &&
         c.length === 1 &&
         c.charCodeAt(0) < 0x2e80 &&
-        !wide;
+        !wide &&
+        !(c !== " " && signPadded(state, chars, hls, base, col, rowWidth));
       if (simple) {
         if (text.length === 0) textStart = col;
         text += c;
@@ -2909,11 +3203,13 @@ export class GridPainter {
           this.paintShapes(ctx, shapes, fg);
         } else if (kind === "icon") {
           // An icon followed by a blank cell of the same background gets
-          // both cells, as kitty and WezTerm give it: nvim-web-devicons,
-          // lualine and the completion menus all put a space after their
-          // icons, and a Mono icon squeezed into one cell is half the size
-          // the Nerd Font draws it.
+          // both cells, as Ghostty, kitty and WezTerm give it:
+          // nvim-web-devicons, lualine and the completion menus all put a
+          // space after their icons, and a Mono icon squeezed into one cell
+          // is half the size the Nerd Font draws it. A sign's blank is its
+          // own second cell: it is centred across the two.
           const next = base + col + 1;
+          const sign = signPadded(state, chars, hls, base, col, rowWidth);
           const roomy =
             !wide &&
             col + 1 < rowWidth &&
@@ -2924,13 +3220,19 @@ export class GridPainter {
             c,
             x: col * cw,
             cells: roomy ? 2 : cells,
-            spill: roomy,
             attr,
             fg,
+            centre: sign && roomy,
           });
         } else if (c.trim().length > 0) {
+          // A sign's text (`E`, `●`) centred on its two cells, as an
+          // icon sign is; anything else on its own cell.
+          const shift =
+            cells === 1 && signPadded(state, chars, hls, base, col, rowWidth)
+              ? cw / 2
+              : 0;
           ctx.letterSpacing = "0px";
-          ctx.fillText(c, col * cw, y + baseline);
+          ctx.fillText(c, col * cw + shift, y + baseline);
           ctx.letterSpacing = `${String(cw - this.metrics.advance)}px`;
         }
         textStart = col + 1;
@@ -2970,4 +3272,30 @@ export class GridPainter {
       }
     }
   }
+}
+
+/**
+ * Whether the cell at `col` is a sign whose second cell is its padding: in
+ * the sign column (`SignColumn`, or `CursorLineSign` on the cursor's line,
+ * as `ext_hlstate` names it) and followed by a blank of the same highlight.
+ * Neovim gives every sign two cells, a one-cell sign's text padded with a
+ * space; a sign is centred across both, not drawn in the first.
+ */
+export function signPadded(
+  state: NeovimUiState,
+  chars: readonly string[],
+  hls: ArrayLike<number>,
+  base: number,
+  col: number,
+  rowWidth: number,
+): boolean {
+  if (col + 1 >= rowWidth || chars[base + col + 1] !== " ") return false;
+  const hl = hls[base + col] ?? 0;
+  if (hls[base + col + 1] !== hl) return false;
+  const groups = state.hl.get(hl)?.groups;
+  return (
+    groups !== undefined &&
+    (groups.includes("SignColumn") || groups.includes("CursorLineSign")) &&
+    !groups.includes("FoldColumn")
+  );
 }

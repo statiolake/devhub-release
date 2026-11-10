@@ -15,6 +15,7 @@ import {
   classify,
   placeGroup,
   rowShift,
+  switchesForward,
   type Change,
   type Place,
   type Rect,
@@ -73,6 +74,8 @@ export interface Shown {
   readonly cols: number;
   readonly rows: number;
   readonly window: number | undefined;
+  /** The session's windows in the tab bar's order (by index). */
+  readonly order: readonly number[];
   readonly zoomed: boolean;
   readonly panes: readonly PaneBox[];
   /** The rows of each pane whose size changes, as text (`rowShift`). */
@@ -141,18 +144,29 @@ export function waitingFor(
   return out;
 }
 
+/** A view's windows in the tab bar's order: by index. */
+export function windowOrder(view: {
+  readonly windows: readonly { id: number; index: number }[];
+}): number[] {
+  return [...view.windows].sort((a, b) => a.index - b.index).map((w) => w.id);
+}
+
 /**
- * What a change from `before` to the view now is: a window switch (the
- * new window's index past the old one's is forward), a zoom or unzoom, a
- * few cells' resize step, or a structural change; `undefined` for none.
+ * What a change from `before` to the view now is: a window switch (forward
+ * when the new window is after the old one in the tab bar's order,
+ * `switchesForward`), a zoom or unzoom, a few cells' resize step, or a
+ * structural change; `undefined` for none.
  */
 export function changeOf(before: Shown, view: ControlView): Change | undefined {
   if (before.window !== view.window) {
-    const index = (id: number | undefined) =>
-      view.windows.find((w) => w.id === id)?.index ?? 0;
     return {
       kind: "switch",
-      forward: index(view.window) > index(before.window),
+      forward: switchesForward(
+        before.window,
+        view.window,
+        before.order,
+        windowOrder(view),
+      ),
     };
   }
   const zoomed = zoomedOf(view);
@@ -245,7 +259,8 @@ export interface Moving {
  * two clips to its rectangle, its content to its origin, the lines on its
  * edges along them. `size` is the surface's, the clips' own size; `ground`
  * the panes' ground colour; `extent` the window's cells' (a side on its
- * edge has no line).
+ * edge has no line). A pane with a group of its own in `own` (a Neovim
+ * drawn in it, `PaneNeovims`) is moved there instead, with that ground.
  */
 export function applyMotion(
   painter: GridPainter,
@@ -257,20 +272,26 @@ export function applyMotion(
   size: { readonly width: number; readonly height: number },
   ground: string,
   extent: { readonly width: number; readonly height: number },
+  own: ReadonlyMap<
+    number,
+    { readonly group: MotionGroup; readonly ground: string }
+  > = new Map(),
 ): Map<number, Place> {
   const at = transition.at(now, dpr);
   for (const [pane, place] of at) {
     const track = transition.tracks.get(pane);
     const m = moving.get(pane);
     if (track === undefined || m === undefined) continue;
-    const group = painter.motionGroup(gridOf(pane), CONTROL_Z.panes);
+    const mine = own.get(pane);
+    const group =
+      mine?.group ?? painter.motionGroup(gridOf(pane), CONTROL_Z.panes);
     placeGroup(
       group,
       place,
       track.layer,
       { x: m.box.x * cell.width, y: m.box.y * cell.height },
       size,
-      ground,
+      mine?.ground ?? ground,
     );
     edgesOf(group, place.rect, extent, m.active);
   }

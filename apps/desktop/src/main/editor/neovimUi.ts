@@ -20,7 +20,12 @@ import { DECOR_LUA } from "./neovimDecor.js";
 import { MESSAGES_LUA } from "./neovimMessages.js";
 import { LAYERS_LUA } from "./neovimGuiLayers.js";
 import { RESTART_STATE_LUA } from "./neovimRestart.js";
-import type { NeovimRpc } from "./neovimRpc.js";
+import {
+	LAYOUT_RESTORE_LUA,
+	LAYOUT_SAVE_LUA,
+	SESSION_LUA,
+} from "./neovimSession.js";
+import { NeovimRpcError, type NeovimRpc } from "./neovimRpc.js";
 
 /** What the GUI hears from its Neovim (`neovimUiSessions.ts` sends it on). */
 export interface NeovimUiSink {
@@ -106,6 +111,17 @@ export function uiAttachOptions(): Record<string, boolean> {
 }
 
 /**
+ * Whether this attach is the Neovim's first UI (`NeovimUi.attachFirst`): it
+ * is still starting — an `--embed` Neovim waits for its first UI before it
+ * reads the config — and no attach of DevHub's has come while it did (a page
+ * that loaded again meanwhile attaches as to a Neovim that had a UI).
+ */
+export const FIRST_UI_LUA = `
+local M = package.loaded["devhub_gui"]
+return vim.v.vim_did_enter == 0 and not (M and M._attached_first_ui)
+`;
+
+/**
  * Run on the server at every attach, with this connection's channel id.
  *
  * - `g:devhub_gui` (and `$DEVHUB_NEOVIM_GUI` from the start) say DevHub's
@@ -132,12 +148,12 @@ vim.g.devhub_gui_channel = chan
 vim.g.clipboard = {
   name = "devhub",
   copy = {
-    ["+"] = function(lines, regtype) vim.rpcnotify(chan, "devhub_clipboard_set", lines, regtype) end,
-    ["*"] = function(lines, regtype) vim.rpcnotify(chan, "devhub_clipboard_set", lines, regtype) end,
+    ["+"] = function(lines, regtype) package.loaded["devhub_gui"]._notify("devhub_clipboard_set", lines, regtype) end,
+    ["*"] = function(lines, regtype) package.loaded["devhub_gui"]._notify("devhub_clipboard_set", lines, regtype) end,
   },
   paste = {
-    ["+"] = function() return vim.rpcrequest(chan, "devhub_clipboard_get") end,
-    ["*"] = function() return vim.rpcrequest(chan, "devhub_clipboard_get") end,
+    ["+"] = function() return package.loaded["devhub_gui"]._request("devhub_clipboard_get") end,
+    ["*"] = function() return package.loaded["devhub_gui"]._request("devhub_clipboard_get") end,
   },
   cache_enabled = 0,
 }
@@ -177,6 +193,32 @@ map_unless_mapped("i", "<D-s>", "<Esc><Cmd>write<CR>")
 local M = package.loaded["devhub_gui"] or {}
 package.loaded["devhub_gui"] = M
 M._chan = chan
+
+-- DevHub's UI goes (DevHub quit or restarted, its page went) while this
+-- Neovim runs on: what it would be told is dropped until a UI attaches again
+-- (SETUP_LUA then names the new channel), not sent to the old channel, which
+-- says "Invalid channel" in :messages from every scheduled report.
+local function gone(to)
+  return vim.tbl_isempty(vim.api.nvim_get_chan_info(to))
+end
+--- A notification to DevHub's UI, or nothing while none is attached.
+function M._notify(method, ...)
+  local to = M._chan
+  if not to then return end
+  local ok, err = pcall(vim.rpcnotify, to, method, ...)
+  if ok then return end
+  if gone(to) then
+    if M._chan == to then M._chan = nil end
+    return
+  end
+  error(err, 0)
+end
+--- A request to DevHub's UI (the clipboard's paste); an error with none.
+function M._request(method, ...)
+  local to = M._chan
+  if not to or gone(to) then error("DevHub's GUI is not attached", 0) end
+  return vim.rpcrequest(to, method, ...)
+end
 M._handlers = M._handlers or {}
 M._open = M._open or {}
 M._next = M._next or 0
@@ -185,9 +227,9 @@ M._next = M._next or 0
 function M._replay()
   -- The field that had the keys went with the old page.
   if M._editing then vim.cmd("stopinsert") end
-  for _, open in pairs(M._open) do vim.rpcnotify(M._chan, "devhub_gui_open", open) end
+  for _, open in pairs(M._open) do M._notify("devhub_gui_open", open) end
   M._report()
-  vim.rpcnotify(M._chan, "devhub_buffer", vim.api.nvim_buf_get_name(0), vim.bo.buftype)
+  M._notify("devhub_buffer", vim.api.nvim_buf_get_name(0), vim.bo.buftype)
   for id, image in pairs(M._images or {}) do M._event("image", { id = id, src = image.src }) end
   if M._place then vim.schedule(M._place) end
   -- In the command-line window (q:): the new page frames it too.
@@ -218,7 +260,7 @@ local function report()
         width = vim.api.nvim_win_get_width(win), height = vim.api.nvim_win_get_height(win) })
     end
   end
-  vim.rpcnotify(M._chan, "devhub_gui_windows", list, vim.api.nvim_get_current_win(), layout)
+  M._notify("devhub_gui_windows", list, vim.api.nvim_get_current_win(), layout)
 end
 M._report = report
 
@@ -228,7 +270,7 @@ vim.api.nvim_create_autocmd({ "BufEnter", "BufFilePost", "WinEnter" }, {
   group = group,
   callback = function()
     vim.schedule(function()
-      vim.rpcnotify(M._chan, "devhub_buffer", vim.api.nvim_buf_get_name(0), vim.bo.buftype)
+      M._notify("devhub_buffer", vim.api.nvim_buf_get_name(0), vim.bo.buftype)
     end)
   end,
 })
@@ -287,7 +329,7 @@ function M.webview(opts)
   local handle = { id = id, buf = buf, win = win }
   --- Send the page a message (any value msgpack can carry).
   function handle.send(_, message)
-    vim.rpcnotify(M._chan, "devhub_gui_send", id, message)
+    M._notify("devhub_gui_send", id, message)
   end
   --- fn(message) for every message the page posts with devhub.send().
   function handle.on_message(_, fn)
@@ -298,7 +340,7 @@ function M.webview(opts)
   end
   M._open[id] = { id = id, title = opts.title or "", html = opts.html, url = opts.url, keyboard = keyboard }
   if keyboard == "neovim" then M._keyboard(id, buf) end
-  vim.rpcnotify(M._chan, "devhub_gui_open", M._open[id])
+  M._notify("devhub_gui_open", M._open[id])
   vim.api.nvim_create_autocmd("BufWipeout", {
     group = group, buffer = buf, once = true,
     callback = function()
@@ -306,7 +348,7 @@ function M.webview(opts)
       M._open[id] = nil
       M._pages[id] = nil
       if M._editing == id then M._editing = nil end
-      vim.rpcnotify(M._chan, "devhub_gui_close", id)
+      M._notify("devhub_gui_close", id)
       vim.schedule(report)
     end,
   })
@@ -321,7 +363,7 @@ end
 
 --- One-way GUI events (a toast, an image, a layer), on one method.
 local function gui_event(kind, payload)
-  vim.rpcnotify(M._chan, "devhub_gui_event", kind, payload)
+  M._notify("devhub_gui_event", kind, payload)
 end
 M._event = gui_event
 
@@ -895,7 +937,7 @@ end, { desc = "Open DevHub's GUI-window demo beside the current window" })
 M.demo_html = [==[
 <!doctype html><meta charset="utf-8"><style>
 body{font:13px -apple-system,system-ui,sans-serif;margin:0;padding:12px;color:var(--fg,#ddd);background:transparent}
-h1{font-size:13px;margin:0 0 8px;opacity:.7;font-weight:600;letter-spacing:.04em;text-transform:uppercase}
+h1{font-size:13px;margin:0 0 8px;opacity:.7;font-weight:600}
 button{display:block;width:100%;text-align:left;border:0;border-radius:6px;padding:5px 8px;margin:1px 0;
   background:transparent;color:inherit;font:inherit;cursor:pointer}
 button:hover,[data-devhub-focus]{background:rgba(127,127,127,.18)}
@@ -909,7 +951,7 @@ input:focus{outline:none;border-color:var(--devhub-ring,currentColor)}
 <div class="bar"><button id="top">gg</button><button id="bottom">G</button><button id="write">:write</button></div>
 <input id="filter" placeholder="Filter" aria-label="Filter">
 <div id="items"></div>
-<p class="hint">j/k move · &lt;CR&gt; runs · i types in Filter, &lt;Esc&gt; leaves · X clears it</p><script>
+<p class="hint">j/k move · ↩ runs · i types in Filter, ⎋ leaves · X clears it</p><script>
 const $ = (id) => document.getElementById(id);
 $("top").onclick = () => devhub.send({kind:"command", command:"wincmd p | normal! gg"});
 $("bottom").onclick = () => devhub.send({kind:"command", command:"wincmd p | normal! G"});
@@ -1030,41 +1072,6 @@ export function clipboardPaste(text: string): [string[], string] {
 	return [normal.split("\n"), "v"];
 }
 
-/**
- * Each tab's window sizes, as `winrestcmd()` gives them in that tab: a
- * list of `{ window, command }`, the window one of the tab's own (not a
- * float), for `LAYOUT_RESTORE_LUA`.
- */
-const LAYOUT_SAVE_LUA = `
-local saved = {}
-for _, tab in ipairs(vim.api.nvim_list_tabpages()) do
-  for _, win in ipairs(vim.api.nvim_tabpage_list_wins(tab)) do
-    if vim.api.nvim_win_get_config(win).relative == "" then
-      local cmd = vim.api.nvim_win_call(win, vim.fn.winrestcmd)
-      table.insert(saved, { win, cmd })
-      break
-    end
-  end
-end
-return saved
-`;
-
-/**
- * `LAYOUT_SAVE_LUA`'s sizes put back, each tab's in that tab. Twice, as
- * `:help winrestcmd()` asks: a window grown first can hold back the next.
- */
-const LAYOUT_RESTORE_LUA = `
-for _, entry in ipairs(...) do
-  local win, cmd = entry[1], entry[2]
-  if vim.api.nvim_win_is_valid(win) then
-    pcall(vim.api.nvim_win_call, win, function()
-      vim.cmd(cmd)
-      vim.cmd(cmd)
-    end)
-  end
-end
-`;
-
 /** `g:clipboard`'s copy, as the text this Mac's clipboard gets. */
 export function clipboardCopy(
 	lines: readonly unknown[],
@@ -1127,16 +1134,28 @@ export class NeovimUi {
 			await this.client.request("nvim_ui_detach", []).catch(() => undefined);
 			this.attached = false;
 		}
-		await this.client.request("nvim_exec_lua", [SETUP_LUA, [channel]]);
-		// What a pane's program needs to follow a `:restart`.
-		await this.client.request("nvim_exec_lua", [RESTART_STATE_LUA, []]);
-		// Views (framed or not), inline cards and popups (`gui.view`,
-		// `gui.inline`, `gui.popup`): the same module, grown by its own file.
-		await this.client.request("nvim_exec_lua", [LAYERS_LUA, []]);
-		// Where virtual text and folds' text are, for a proportional face.
-		await this.client.request("nvim_exec_lua", [DECOR_LUA, []]);
-		// Messages: cmdheight held through the attach, the pager, `q:`.
-		await this.client.request("nvim_exec_lua", [MESSAGES_LUA, []]);
+		// DevHub's Lua, in one request (`atomically`): each part runs only
+		// once the one before it has, as when they were asked one by one, but
+		// without a round trip each — over SSH, each a round trip to the host.
+		const setup = await this.atomically([
+			["nvim_exec_lua", [SETUP_LUA, [channel]]],
+			// What a pane's program needs to follow a `:restart`.
+			["nvim_exec_lua", [RESTART_STATE_LUA, []]],
+			// DevHub's own windows kept out of a session (`neovimSession.ts`).
+			["nvim_exec_lua", [SESSION_LUA, []]],
+			// Views (framed or not), inline cards and popups (`gui.view`,
+			// `gui.inline`, `gui.popup`): the same module, grown by its own file.
+			["nvim_exec_lua", [LAYERS_LUA, []]],
+			// Where virtual text and folds' text are, for a proportional face.
+			["nvim_exec_lua", [DECOR_LUA, []]],
+			// Messages: cmdheight held through the attach, the pager, `q:`.
+			["nvim_exec_lua", [MESSAGES_LUA, []]],
+			["nvim_exec_lua", [FIRST_UI_LUA, []]],
+		]);
+		if (setup[6] === true) {
+			await this.attachFirst(cols, rows);
+			return { version };
+		}
 		// A Neovim that had a multigrid UI before (DevHub restarted, the page
 		// reloaded) keeps its window grids and believes the new UI has them
 		// too, so it would send only what changes from here. A moment attached
@@ -1173,14 +1192,7 @@ export class NeovimUi {
 			uiAttachOptions(),
 		]);
 		this.attached = true;
-		// The GUI windows already open (a DevHub restart, a page reload) are
-		// told again: the page knew none of them.
-		await this.client
-			.request("nvim_exec_lua", [
-				"local M = package.loaded['devhub_gui']; if M and M._keep_cmdheight then M._keep_cmdheight() end; if M and M._replay then M._replay() end",
-				[],
-			])
-			.catch(() => undefined);
+		await this.afterAttach();
 		// The sizes the priming attach spread, put back once the command line
 		// has its height again.
 		if (layout !== undefined) {
@@ -1189,6 +1201,79 @@ export class NeovimUi {
 				.catch(() => undefined);
 		}
 		return { version };
+	}
+
+	/**
+	 * The first UI a Neovim has: an `--embed` one (a pane's `nvim`, a
+	 * `:restart`'s new server) waits for it before it reads the config or
+	 * opens a file, and has no window grids a UI before left. So it is
+	 * attached once, at its size, with no priming attach: the config runs
+	 * and the windows are laid out at the size they are drawn at, and
+	 * Neovim's first screen is the page's first frame. The attach zeroes
+	 * `cmdheight` before the config is read, so it is put back in the same
+	 * request (`_attached_first`, before Neovim goes on to the config), and
+	 * the value the config leaves is the person's, read once Neovim has
+	 * started (`_keep_cmdheight`, or at `VimEnter` when Neovim answered that
+	 * while the config waited on something).
+	 */
+	private async attachFirst(cols: number, rows: number): Promise<void> {
+		await this.atomically([
+			[
+				"nvim_exec_lua",
+				[
+					"local M = package.loaded['devhub_gui']; if M and M._before_attach then M._before_attach() end",
+					[],
+				],
+			],
+			[
+				"nvim_ui_attach",
+				[
+					Math.max(1, Math.floor(cols)),
+					Math.max(1, Math.floor(rows)),
+					uiAttachOptions(),
+				],
+			],
+			[
+				"nvim_exec_lua",
+				[
+					"local M = package.loaded['devhub_gui']; if M and M._attached_first then M._attached_first() end",
+					[],
+				],
+			],
+		]);
+		this.attached = true;
+		await this.afterAttach();
+	}
+
+	/** Once attached: cmdheight the person's again, the GUI windows told again. */
+	private async afterAttach(): Promise<void> {
+		// The GUI windows already open (a DevHub restart, a page reload) are
+		// told again: the page knew none of them.
+		await this.client
+			.request("nvim_exec_lua", [
+				"local M = package.loaded['devhub_gui']; if M and M._keep_cmdheight then M._keep_cmdheight() end; if M and M._replay then M._replay() end",
+				[],
+			])
+			.catch(() => undefined);
+	}
+
+	/**
+	 * `calls` as one `nvim_call_atomic`: run in order, each only if the ones
+	 * before it succeeded, and nothing else in between. Their results, or the
+	 * failure of the first that failed, as a request of it would have said.
+	 */
+	private async atomically(
+		calls: readonly (readonly [string, readonly unknown[]])[],
+	): Promise<readonly unknown[]> {
+		const answer = (await this.client.request("nvim_call_atomic", [
+			calls.map(([method, params]) => [method, [...params]]),
+		])) as [unknown[], [number, number, string] | null] | undefined;
+		const failed = answer?.[1];
+		if (Array.isArray(failed)) {
+			const method = calls[failed[0]]?.[0] ?? "nvim_call_atomic";
+			throw new NeovimRpcError(method, [failed[1], failed[2]]);
+		}
+		return answer?.[0] ?? [];
 	}
 
 	/** A call from the page, in order and unanswered. */

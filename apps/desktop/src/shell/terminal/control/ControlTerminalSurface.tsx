@@ -11,13 +11,15 @@ import { useColorScheme } from "../../appearance";
 import { Failure, Waiting } from "../../components/shell/SurfaceState";
 import {
   GridPainter,
+  PART_Z,
   cssColor,
   mixColors,
   rgbOfCss,
   type FontSpec,
 } from "../../neovim/painter";
 import { terminalCellFont } from "../../neovim/cellFont";
-import { emptyChanges } from "../../neovim/redraw";
+import { emptyChanges, type GridBox } from "../../neovim/redraw";
+import { GLIDE_MS } from "../../neovim/smoothScroll";
 import {
   IDLE,
   imeStep,
@@ -38,10 +40,11 @@ import {
   type TerminalReceipt,
 } from "../client";
 import { TERMINAL_PROTOCOL_VERSION } from "../../../ipc/terminal";
-import type {
-  TerminalOverlaidWire,
-  TerminalPanesWire,
-} from "../../../ipc/contract";
+import type { TerminalPanesWire } from "../../../ipc/contract";
+import { inNeovim, type PaneNeovim } from "../../pane/PaneNeovims";
+import type { NeovimHandle } from "../../neovim/NeovimApp";
+import { UnpaintedNeovims } from "./neovimPaints";
+import type { MotionGroup } from "../../neovim/painter";
 import type {
   ControlToPage,
   PageToControl,
@@ -50,6 +53,7 @@ import type {
   StatusLine,
 } from "../../../ipc/terminalControl";
 import { pasteBytes, sgrMouse, TerminalKeys } from "./controlKeys";
+import { WheelLines } from "../../neovim/wheelLines";
 import { surfaceBridge } from "../surfaceBridge";
 import "./copyMode.css";
 import {
@@ -59,7 +63,6 @@ import {
   gridOf,
   POPUP_GRID,
   paneOutlines,
-  paneReach,
   plainBorders,
   newControlView,
   paneAt,
@@ -77,11 +80,13 @@ import {
   paneUnder,
   restPlace,
   waitingFor,
+  windowOrder,
   zoomedOf,
   type Moving,
   type Shown,
 } from "./controlMotion";
 import {
+  placeGroup,
   plan,
   reducedMotion,
   type Place,
@@ -119,9 +124,22 @@ const REATTACH_ON_EXIT_MS = 3_000;
  * (`waitingFor`) before it is drawn with what has come.
  */
 const COMMIT_WAIT_MS = 100;
+
+/**
+ * How long a Neovim main says is gone is kept on a pane tmux still shows:
+ * its UI can end before tmux's word that its pane closed is here (`exec
+ * nvim`, then `:q`: by some 20 ms), and that close moves with the Neovim's
+ * last picture (`keepsGone`). A pane that stays (`:q` back to its shell)
+ * shows its tty this much later.
+ */
+const GONE_WAIT_MS = 150;
 /** Resize steps closer than this are a held key's: placed at once. */
 const STEP_REPEAT_MS = 250;
 const NOTICE_MS = 4_000;
+/** Copy mode's bar starts this far down its pane: under the badge (18px at 4px) and a gap. */
+const COPY_TRACK_TOP = 4 + 18 + 4;
+/** A notice fades out over this long, in place (`control.css`). */
+const NOTICE_LEAVE_MS = 600;
 
 type Connection = "connecting" | "connected" | "disconnected";
 
@@ -213,7 +231,7 @@ export function ControlTerminalSurface({
   hidden = false,
   reattachOnExit = false,
   onControlPanes,
-  overlaid,
+  neovims,
 }: TerminalSurfaceProps) {
   const hostRef = useRef<HTMLDivElement>(null);
   const boundClient = useMemo(() => client ?? createTerminalClient(), [client]);
@@ -223,6 +241,7 @@ export function ControlTerminalSurface({
   const [connection, setConnection] = useState<Connection>("connecting");
   const [error, setError] = useState<string | undefined>();
   const [notice, setNotice] = useState<string | undefined>();
+  const [noticeLeaving, setNoticeLeaving] = useState(false);
   const [tabs, setTabs] = useState<ControlView["windows"]>([]);
   const [status, setStatus] = useState<StatusLine | undefined>();
   const [promptMenu, setPromptMenu] = useState<PromptMenu | undefined>();
@@ -237,7 +256,6 @@ export function ControlTerminalSurface({
     completePrompt(index: number): void;
     windowMenu(id: number, x: number): void;
     focus(): void;
-    overlaid(o: TerminalOverlaidWire | undefined): void;
   } | null>(null);
   const live = useRef({
     hidden,
@@ -245,7 +263,7 @@ export function ControlTerminalSurface({
     appearance,
     colors,
     onControlPanes,
-    overlaid,
+    neovims,
   });
   live.current = {
     hidden,
@@ -253,7 +271,7 @@ export function ControlTerminalSurface({
     appearance,
     colors,
     onControlPanes,
-    overlaid,
+    neovims,
   };
 
   useEffect(() => {
@@ -291,11 +309,6 @@ export function ControlTerminalSurface({
     const preedit = document.createElement("canvas");
     preedit.className = "control-preedit";
     preedit.hidden = true;
-    // The terminal's ground, drawn here rather than by the page's boxes so
-    // that it can leave a Neovim's pane clear (`drawHoles`).
-    const backdrop = document.createElement("div");
-    backdrop.className = "control-backdrop";
-    shell?.prepend(backdrop);
     const input = document.createElement("textarea");
     input.className = "control-input";
     input.setAttribute("aria-label", `${surfaceLabel} terminal input`);
@@ -369,36 +382,22 @@ export function ControlTerminalSurface({
     /** A boundary being dragged: steps follow the pointer at once. */
     let dragging = false;
 
-    // Where the panes are drawn and what each is, for a Neovim DevHub draws
-    // over one (`main/editor/terminalNeovims.ts`): said when it changes.
-    const reachOf = (pane: PaneBox) =>
-      paneReach(pane, view.panes, paneOutlines(view.panes), cell());
+    // What the panes are, for the Neovims DevHub draws in them
+    // (`main/editor/terminalNeovims.ts`): said when it changes.
     const report = () => {
       const tell = live.current.onControlPanes;
       if (tell === undefined) return;
-      const at = grids.getBoundingClientRect();
-      const { width, height } = cell();
       const connected = receipt !== undefined;
       const panes: TerminalPanesWire = {
-        x: at.x,
-        y: at.y,
-        cellWidth: width,
-        cellHeight: height,
-        cols: view.cols,
-        rows: view.rows,
         client: connected ? view.client : "",
         prefixes: view.prefixes,
-        // Each with how far past its cells a Neovim over it may reach:
-        // to the boundary beside it (`paneReach`), as its ground does.
         shown: connected
-          ? view.panes.map((p) => ({ ...p, reach: reachOf(p) }))
+          ? view.panes.map((p) => ({ pane: p.pane, active: p.active }))
           : [],
         panes: view.sessionPanes,
         // What DevHub draws over the panes (a popup, a prompt, a menu, the
-        // picker) is to be over a Neovim drawn over one too: main puts this
-        // page above the Neovims while it is open. Said once the frame
-        // that leaves their panes clear has been drawn (`paint`).
-        covered: connected && coverSaid,
+        // chooser) has the keys while it is open, over a Neovim too.
+        covered: connected && covered(),
       };
       const key = JSON.stringify(panes);
       if (key === reported) return;
@@ -407,66 +406,174 @@ export function ControlTerminalSurface({
     };
 
     let wasCovered = false;
-    let coverSaid = false;
-    let coverWaits = false;
     const covered = () =>
       view.popup !== undefined ||
       view.prompt !== undefined ||
       view.menu !== undefined ||
       view.chooser !== undefined ||
       view.numbers !== undefined;
-    /**
-     * The panes a Neovim is drawn over (main's word, `TerminalOverlaidWire`)
-     * that are left clear, so that it shows through this page while the page
-     * is above it: while something covers the panes, and until main has put
-     * the page back under the Neovims. Under them, a clear pane is never
-     * seen; a pane in a mode is tmux's to draw (copy mode), not Neovim's.
-     */
-    const holes = (): PaneBox[] => {
-      const o = live.current.overlaid;
-      if (o === undefined || o.panes.length === 0) return [];
-      if (!covered() && !o.raised) return [];
+
+    // The Neovims drawn in the panes (`PaneNeovims`): each in a group of
+    // its own among the panes' level, the shape of a pane's motion group
+    // (`GridPainter.motionGroup`) and moved by the same transforms, so it
+    // goes with its pane; at rest that group is its pane's ground (in
+    // Neovim's own colour, out to the boundary) with the Neovim on the
+    // pane's cells. Its element is never moved to another parent.
+    const neovimGroups = new Map<string, MotionGroup>();
+    const neovimGroup = (entry: PaneNeovim): MotionGroup => {
+      let group = neovimGroups.get(entry.key);
+      if (group === undefined) {
+        const make = (className: string) => {
+          const el = document.createElement("div");
+          el.className = className;
+          return el;
+        };
+        group = {
+          outer: make("nvim-motion control-neovim"),
+          clipA: make("nvim-motion-clip"),
+          clipB: make("nvim-motion-clip"),
+          content: make("nvim-motion-content"),
+          edges: make("nvim-motion-edges"),
+        };
+        group.clipB.append(group.content);
+        group.clipA.append(group.clipB);
+        group.outer.append(group.clipA, group.edges);
+        neovimGroups.set(entry.key, group);
+      }
+      const level = painter.levelElement(CONTROL_Z.panes);
+      if (group.outer.parentElement !== level) level.append(group.outer);
+      if (entry.element.parentElement !== group.content)
+        group.content.append(entry.element);
+      return group;
+    };
+    /** The Neovims shown in the window's panes, by tmux pane. */
+    const neovimPanes = (): Map<number, PaneNeovim> => {
+      const out = new Map<number, PaneNeovim>();
       const inMode = new Set(
         view.sessionPanes.filter((p) => p.inMode).map((p) => p.pane),
       );
-      return view.panes.filter(
-        (box) => o.panes.includes(box.pane) && !inMode.has(box.pane),
-      );
-    };
-    let holesDrawn = "";
-    /**
-     * The terminal's ground with the holes cut out, and the page's own
-     * boxes clear (`overlaid-holes` in `control.css`), in whole pixels inside
-     * the Neovim's view (main rounds its edges to the nearest pixel).
-     */
-    const drawHoles = (cut: readonly PaneBox[]) => {
-      const { width, height } = cell();
-      const at = grids.getBoundingClientRect();
-      const base = shell?.getBoundingClientRect() ?? at;
-      const rects = cut.map((box) => {
-        // The Neovim's view reaches the boundary, as the pane's ground.
-        const reach = reachOf(box);
-        const left = Math.ceil(at.x + box.x * width - reach.left - base.x);
-        const top = Math.ceil(at.y + box.y * height - reach.top - base.y);
-        const right = Math.floor(
-          at.x + (box.x + box.width) * width + reach.right - base.x,
-        );
-        const bottom = Math.floor(
-          at.y + (box.y + box.height) * height + reach.bottom - base.y,
-        );
-        return `M${String(left)} ${String(top)}H${String(right)}V${String(bottom)}H${String(left)}Z`;
-      });
-      const key = rects.join("");
-      if (key === holesDrawn) return;
-      holesDrawn = key;
-      if (rects.length === 0) {
-        backdrop.style.clipPath = "";
-        delete document.documentElement.dataset.overlaidHoles;
-        return;
+      for (const entry of live.current.neovims?.list() ?? []) {
+        if (inMode.has(entry.pane)) continue;
+        if (!view.panes.some((p) => p.pane === entry.pane)) continue;
+        // A gone one kept on its pane gives way to a new one there.
+        if (entry.goneAt !== undefined && out.has(entry.pane)) continue;
+        out.set(entry.pane, entry);
       }
-      backdrop.style.clipPath = `path(evenodd, "M-99999 -99999H99999V99999H-99999Z${key}")`;
-      document.documentElement.dataset.overlaidHoles = "true";
+      return out;
     };
+    /**
+     * Whether a Neovim main says is gone stays, as its pane's last picture
+     * (`PaneNeovims.keepGone`): while its pane leaves in a transition, or
+     * a close tmux said is held for its commit or about to start moving;
+     * on a pane tmux still shows, a moment for tmux's word of its close.
+     */
+    let goneTimer: ReturnType<typeof setTimeout> | undefined;
+    const keepsGone = (entry: PaneNeovim): boolean => {
+      if (disposed) return false;
+      if (motion?.transition.tracks.get(entry.pane)?.role === "gone")
+        return true;
+      const held = (gate?.messages ?? []).some(
+        (m) =>
+          m.kind === "layout" && !m.panes.some((p) => p.pane === entry.pane),
+      );
+      if (held || commit !== undefined) return true;
+      if (!view.panes.some((p) => p.pane === entry.pane)) return false;
+      const waited = performance.now() - (entry.goneAt ?? 0);
+      if (waited >= GONE_WAIT_MS) return false;
+      goneTimer ??= setTimeout(
+        () => {
+          goneTimer = undefined;
+          live.current.neovims?.release();
+        },
+        GONE_WAIT_MS - waited + 1,
+      );
+      return true;
+    };
+    const neovimGround = (entry: PaneNeovim) =>
+      cssColor(entry.handle?.background() ?? view.state.defaults.background);
+    /** Asked for a committed layout, not drawn at it yet (`UnpaintedNeovims`). */
+    const unpaintedNeovims = new UnpaintedNeovims<NeovimHandle>();
+    /** Each moving pane's Neovim group, for `applyMotion`. */
+    const neovimMotion = () => {
+      const out = new Map<number, { group: MotionGroup; ground: string }>();
+      for (const entry of live.current.neovims?.list() ?? []) {
+        if (motion?.moving.has(entry.pane) !== true) continue;
+        out.set(entry.pane, {
+          group: neovimGroup(entry),
+          ground: neovimGround(entry),
+        });
+      }
+      return out;
+    };
+    /**
+     * Every Neovim where its pane rests, or hidden (its pane in another
+     * window, zoomed away, in a mode) at the size it last had: its pane
+     * keeps its size in tmux, and Neovim its grid. One whose pane is moving
+     * is the transition's (`applyMotion`).
+     */
+    const placeNeovims = () => {
+      const registry = live.current.neovims;
+      registry?.release();
+      const list = registry?.list() ?? [];
+      const keep = new Set(list.map((entry) => entry.key));
+      for (const [key, group] of neovimGroups) {
+        if (keep.has(key)) continue;
+        group.outer.remove();
+        neovimGroups.delete(key);
+      }
+      const shownNeovims = neovimPanes();
+      const { width, height } = cell();
+      const dpr = window.devicePixelRatio || 1;
+      const size = { width: grids.clientWidth, height: grids.clientHeight };
+      for (const entry of list) {
+        const group = neovimGroup(entry);
+        const moving =
+          motion?.moving.has(entry.pane) === true &&
+          motion.transition.tracks.has(entry.pane);
+        const box =
+          shownNeovims.get(entry.pane) === undefined
+            ? undefined
+            : view.panes.find((p) => p.pane === entry.pane);
+        if (box === undefined && !moving) {
+          group.outer.style.visibility = "hidden";
+          continue;
+        }
+        group.outer.style.visibility = "";
+        if (box === undefined) continue;
+        const el = entry.element;
+        el.style.position = "absolute";
+        el.style.left = `${String(box.x * width)}px`;
+        el.style.top = `${String(box.y * height)}px`;
+        // At the pane's first cell, where its motion group puts the pane;
+        // still at its old size while it shows its old picture, for the
+        // motion's first frame (`unpaintedNeovims`).
+        if (unpaintedNeovims.has(entry.key)) continue;
+        el.style.width = `${String(box.width * width)}px`;
+        el.style.height = `${String(box.height * height)}px`;
+        // Its rows go on into the half border cells its ground takes, to
+        // the hairline (docs/rendering-layers.md, "Panes and boundaries").
+        const rest = restPlace(box, view.cols, view.rows, cell(), dpr).rect;
+        entry.handle?.setReach({
+          left: box.x * width - rest.left,
+          right: rest.right - (box.x + box.width) * width,
+          top: box.y * height - rest.top,
+          bottom: rest.bottom - (box.y + box.height) * height,
+        });
+        if (!moving) {
+          placeGroup(
+            group,
+            restPlace(box, view.cols, view.rows, cell(), dpr),
+            PART_Z.grid,
+            { x: box.x * width, y: box.y * height },
+            size,
+            neovimGround(entry),
+          );
+          group.edges.replaceChildren();
+        }
+        registry?.setPlaced(entry.key, true);
+      }
+    };
+
     const cell = () => painter.cell();
     const measure = () => {
       const rect = host.getBoundingClientRect();
@@ -516,17 +623,31 @@ export function ControlTerminalSurface({
         commit = undefined;
         startMotion(before, now);
       }
+      // A motion starting in this frame draws the old places: the held
+      // Neovims keep their old picture for it (`unpaintedNeovims`).
+      const startsHere = motion?.transition.t0 === now;
       const merged = changes.reduce((a, b) => {
         for (const g of b.grids) a.grids.add(g);
         a.layout ||= b.layout;
         a.cursor ||= b.cursor;
+        if (a !== b)
+          for (const [g, rows] of b.scrolled)
+            a.scrolled.set(g, (a.scrolled.get(g) ?? 0) + rows);
         return a;
       });
       const { width, height } = cell();
-      const cut = holes();
-      const clear = new Set(cut.map((box) => gridOf(box.pane)));
+      // A pane with a Neovim in it is the Neovim's (`placeNeovims`): its
+      // tty's grid, ground and cursor are not drawn.
+      const inNeovims = neovimPanes();
+      const clear = new Set([...inNeovims.keys()].map((pane) => gridOf(pane)));
+      // A gone pane that held a Neovim leaves as the Neovim's last picture
+      // (`keepsGone`), not its tty's.
+      const heldNeovims = new Set(
+        (live.current.neovims?.list() ?? []).map((entry) => entry.pane),
+      );
       const gone = [...(motion?.moving.values() ?? [])]
         .filter((m) => motion?.transition.tracks.get(m.pane)?.role === "gone")
+        .filter((m) => !heldNeovims.has(m.pane))
         .filter((m) => view.state.grids.has(gridOf(m.pane)));
       const boxes = [
         ...paneBoxes(view).filter((box) => !clear.has(box.grid)),
@@ -541,8 +662,44 @@ export function ControlTerminalSurface({
           win: undefined,
         })),
       ];
+      // A pane's copy mode scrolled (`copyShift`): its new view slides in
+      // from where the old one was, the old one's rows leaving at the
+      // other edge (`smoothScroll.ts`, as a Neovim window's). Not while
+      // panes move: their groups hold the grids.
+      painter.setShiftedGrids(
+        motion === undefined
+          ? new Map(
+              view.panes
+                .filter((p) => !clear.has(gridOf(p.pane)))
+                .map((p) => [gridOf(p.pane), GLIDE_MS] as const),
+            )
+          : new Map(),
+      );
+      // Each pane's rows go on sideways into the half border cells its
+      // ground takes, to the hairline: a coloured row (a TUI's bar, a
+      // prompt's band) meets the line, not a strip of the default ground.
+      {
+        const dpr = window.devicePixelRatio || 1;
+        painter.setGridReach(
+          new Map(
+            view.panes.map((p) => {
+              const r = restPlace(p, view.cols, view.rows, cell(), dpr).rect;
+              return [
+                gridOf(p.pane),
+                {
+                  l: p.x * width - r.left,
+                  r: r.right - (p.x + p.width) * width,
+                  t: 0,
+                  b: 0,
+                },
+              ] as const;
+            }),
+          ),
+        );
+      }
       painter.paint(view.state, merged, boxes, merged.layout);
-      drawHoles(cut);
+      shownBoxes = boxes;
+      if (painter.scrolling) requestScrollTick();
       // tmux's panes as panes with a boundary between them, as the Neovim
       // editor's windows are (docs/rendering-layers.md, "Panes and
       // boundaries"): each pane's ground reaches exactly half into the
@@ -705,7 +862,7 @@ export function ControlTerminalSurface({
         pane === undefined ||
         at === undefined ||
         !at.visible ||
-        cut.some((box) => box.pane === pane.pane) ||
+        inNeovims.has(pane.pane) ||
         view.prompt !== undefined ||
         view.menu !== undefined ||
         view.chooser !== undefined
@@ -749,7 +906,10 @@ export function ControlTerminalSurface({
       // While its pane moves the cursor is in the pane's content, which
       // carries it; at rest it is over the panes, as ever.
       const home =
-        motion !== undefined && popup === undefined && pane !== undefined
+        motion !== undefined &&
+        popup === undefined &&
+        pane !== undefined &&
+        !inNeovims.has(pane.pane)
           ? painter.motionGroup(gridOf(pane.pane), CONTROL_Z.panes).content
           : host;
       if (cursor.parentElement !== home) {
@@ -767,29 +927,18 @@ export function ControlTerminalSurface({
           motion.size,
           cssColor(view.state.defaults.background),
           { width: view.cols * width, height: view.rows * height },
+          neovimMotion(),
         );
         requestTick();
       }
+      if (!unpaintedNeovims.painted(startsHere, placeNeovims)) placeNeovims();
       if (ime.preedit !== "") placePreedit();
       if (lastSeq > ackedSeq) {
         ackedSeq = lastSeq;
         send({ kind: "ack", seq: lastSeq });
       }
-      // What covers the panes is said when it changes: an opening once this
-      // frame, which leaves the Neovims' panes clear, has been drawn, so
-      // that main never puts the page above them before; a closing at once
-      // (the panes stay clear until main has put the page back under them).
+      // What covers the panes is said when it changes: it has the keys.
       const coveredNow = covered();
-      if (!coveredNow) coverSaid = false;
-      else if (!coverSaid && !coverWaits) {
-        coverWaits = true;
-        requestAnimationFrame(() => {
-          coverWaits = false;
-          if (disposed) return;
-          coverSaid = covered();
-          report();
-        });
-      }
       if (merged.layout || coveredNow !== wasCovered) report();
       wasCovered = coveredNow;
     };
@@ -798,7 +947,11 @@ export function ControlTerminalSurface({
     const shownNow = (next: readonly PaneBox[]): Shown => {
       const text = new Map<number, string[]>();
       const pictures = new Map<number, HTMLCanvasElement>();
+      const inNeovims = neovimPanes();
       for (const p of view.panes) {
+        // A Neovim's content is glued to its pane's first cell: its tty's
+        // text says nothing of it.
+        if (inNeovims.has(p.pane)) continue;
         const to = next.find((n) => n.pane === p.pane);
         if (
           to === undefined ||
@@ -814,6 +967,7 @@ export function ControlTerminalSurface({
         cols: view.cols,
         rows: view.rows,
         window: view.window,
+        order: windowOrder(view),
         zoomed: zoomedOf(view),
         panes: view.panes,
         text,
@@ -833,12 +987,7 @@ export function ControlTerminalSurface({
       );
     };
     const motionAllowed = () =>
-      !reducedMotion() &&
-      !live.current.hidden &&
-      receipt !== undefined &&
-      // A Neovim over a pane is a view of its own, which this page cannot
-      // move: its window's layout is placed at once (docs/pane-motion.md).
-      (live.current.overlaid?.panes.length ?? 0) === 0;
+      !reducedMotion() && !live.current.hidden && receipt !== undefined;
     /** Panes at rest: the transition dropped, the resting path places them. */
     const stopMotion = () => {
       if (motion === undefined) return;
@@ -898,7 +1047,9 @@ export function ControlTerminalSurface({
           active: box.active && track.role !== "gone",
         });
       }
-      // Groups again from this commit's panes, in this same frame.
+      // Groups again from this commit's panes, in this same frame; a copy
+      // mode's glide ends where it was going.
+      painter.setShiftedGrids(new Map());
       painter.endMotion();
       for (const [pane, picture] of before.pictures) {
         const box = view.panes.find((p) => p.pane === pane);
@@ -918,6 +1069,19 @@ export function ControlTerminalSurface({
         last: shown,
       };
     };
+    // The panes' copy-mode glides, a frame at a time until they rest.
+    let shownBoxes: readonly GridBox[] = [];
+    let scrollTickRequested = false;
+    const requestScrollTick = () => {
+      if (scrollTickRequested) return;
+      scrollTickRequested = true;
+      requestAnimationFrame(() => {
+        scrollTickRequested = false;
+        if (disposed || motion !== undefined) return;
+        if (painter.scrollFrame(view.state, shownBoxes, () => undefined))
+          requestScrollTick();
+      });
+    };
     const requestTick = () => {
       if (tickRequested) return;
       tickRequested = true;
@@ -926,6 +1090,9 @@ export function ControlTerminalSurface({
     const tick = (stamp: number) => {
       tickRequested = false;
       if (disposed || motion === undefined) return;
+      // The first frame that has moved: the held Neovims' new pictures, at
+      // their new sizes, with it.
+      unpaintedNeovims.ticked(placeNeovims);
       if (motion.transition.done(stamp)) {
         // The last frame is the resting one, drawn by the resting path.
         stopMotion();
@@ -943,6 +1110,7 @@ export function ControlTerminalSurface({
         motion.size,
         cssColor(view.state.defaults.background),
         { width: view.cols * cell().width, height: view.rows * cell().height },
+        neovimMotion(),
       );
       requestTick();
     };
@@ -999,13 +1167,13 @@ export function ControlTerminalSurface({
         // Tab's menu takes the keys, as tmux's does.
         hint.append(
           "choose ",
-          kbd("Tab"),
+          kbd("⇥"),
           kbd("↑"),
           kbd("↓"),
           " · put in ",
-          kbd("Enter"),
+          kbd("↩"),
           " · close ",
-          kbd("Esc"),
+          kbd("⎋"),
         );
       } else if (!prompt.confirm) {
         // What tmux's keys do here, the vi table's in its command mode.
@@ -1014,9 +1182,9 @@ export function ControlTerminalSurface({
           kbd("↑"),
           kbd("↓"),
           " · run ",
-          kbd("Enter"),
+          kbd("↩"),
           " · cancel ",
-          ...(prompt.vi ? [kbd("Esc"), " ", kbd("q")] : [kbd("Esc")]),
+          ...(prompt.vi ? [kbd("⎋"), " ", kbd("q")] : [kbd("⎋")]),
         );
       }
       promptLine.replaceChildren(line, hint);
@@ -1169,13 +1337,18 @@ export function ControlTerminalSurface({
           badge.style.right = `${String((view.cols - box.x - box.width) * width + 4)}px`;
           badge.style.top = `${String(box.y * height + 4)}px`;
           const out: HTMLElement[] = [badge];
-          if (copy.history > 0) {
-            const whole = box.height * height;
+          // The bar is a picture of where the view is, and the badge says it
+          // in numbers. A history shorter than the pane makes a thumb over
+          // half its track, whose place does not read; then the badge alone.
+          // The track starts under the badge, so the two never touch.
+          if (copy.history >= box.height) {
+            const whole = box.height * height - COPY_TRACK_TOP - 4;
             const bar = Math.max(
               12,
               (whole * box.height) / (copy.history + box.height),
             );
             const top =
+              COPY_TRACK_TOP +
               ((copy.history - copy.scroll) / copy.history) * (whole - bar);
             const thumb = document.createElement("div");
             thumb.className = "control-copy-scroll";
@@ -1257,8 +1430,13 @@ export function ControlTerminalSurface({
 
     const say = (text: string) => {
       setNotice(text);
+      setNoticeLeaving(false);
       if (noticeTimer !== undefined) clearTimeout(noticeTimer);
-      noticeTimer = setTimeout(() => setNotice(undefined), NOTICE_MS);
+      // It fades in place, then is gone (docs/motion.md).
+      noticeTimer = setTimeout(() => {
+        setNoticeLeaving(true);
+        noticeTimer = setTimeout(() => setNotice(undefined), NOTICE_LEAVE_MS);
+      }, NOTICE_MS);
     };
 
     const focusIfUnclaimed = () => {
@@ -1289,6 +1467,7 @@ export function ControlTerminalSurface({
           clearTimeout(gate.timer);
           gate = undefined;
         }
+        unpaintedNeovims.resume();
         const ended = receipt;
         receipt = undefined;
         const lived = typed || Date.now() - connectedAt >= REATTACH_ON_EXIT_MS;
@@ -1308,8 +1487,8 @@ export function ControlTerminalSurface({
       }
       if (gate !== undefined) {
         gate.messages.push(message);
-        if (waitingFor(view, gate.messages, gate.before.window).size === 0)
-          release();
+        if (message.kind === "layout") askNeovims(gate.messages);
+        if (gateOpen()) release();
         return;
       }
       if (
@@ -1326,8 +1505,8 @@ export function ControlTerminalSurface({
           before: shownNow(message.panes),
           timer: setTimeout(release, COMMIT_WAIT_MS),
         };
-        if (waitingFor(view, gate.messages, gate.before.window).size === 0)
-          release();
+        askNeovims(gate.messages);
+        if (gateOpen()) release();
         return;
       }
       apply(message);
@@ -1340,11 +1519,59 @@ export function ControlTerminalSurface({
       }
       schedule(applyControl(view, message));
     };
+    /**
+     * A Neovim in a pane the held layout resizes is asked for its new grid
+     * now (`NeovimHandle.resizeFor`), and the commit waits for it as for a
+     * tty's new picture: its content and its pane's edges start moving
+     * together. What each was asked, by its key.
+     */
+    const askedNeovims = new Map<string, { cols: number; rows: number }>();
+    const neovimFlushed = () => {
+      if (!disposed && gate !== undefined && gateOpen()) release();
+    };
+    const askNeovims = (messages: readonly ControlToPage[]) => {
+      let layout: Extract<ControlToPage, { kind: "layout" }> | undefined;
+      for (const m of messages) if (m.kind === "layout") layout = m;
+      if (layout === undefined) return;
+      const { width, height } = cell();
+      for (const p of layout.panes) {
+        const entry = live.current.neovims?.onPane(p.pane);
+        const handle = entry?.handle;
+        const asked = handle?.resizeFor(
+          p.width * width,
+          p.height * height,
+          neovimFlushed,
+        );
+        if (entry === undefined || handle === undefined || asked === undefined)
+          continue;
+        askedNeovims.set(entry.key, asked);
+        unpaintedNeovims.add(entry.key, handle);
+      }
+    };
+    const neovimsWaiting = () => {
+      for (const [key, asked] of askedNeovims) {
+        const drawn = live.current.neovims
+          ?.list()
+          .find((entry) => entry.key === key)
+          ?.handle?.drawnSize();
+        if (
+          drawn !== undefined &&
+          (drawn.cols !== asked.cols || drawn.rows !== asked.rows)
+        )
+          return true;
+      }
+      return false;
+    };
+    const gateOpen = () =>
+      gate !== undefined &&
+      waitingFor(view, gate.messages, gate.before.window).size === 0 &&
+      !neovimsWaiting();
     /** The held layout and what came with it, drawn as one commit. */
     const release = () => {
       const held = gate;
       if (held === undefined) return;
       gate = undefined;
+      askedNeovims.clear();
       clearTimeout(held.timer);
       for (const message of held.messages) apply(message);
       commit = held.before;
@@ -1640,6 +1867,8 @@ export function ControlTerminalSurface({
       return true;
     };
     const onMouseDown = (event: MouseEvent) => {
+      // A Neovim in a pane takes its own presses (`editor.ts`).
+      if (inNeovim(event.target)) return;
       const hit = mouseFor(event);
       event.preventDefault();
       input.focus();
@@ -1671,6 +1900,7 @@ export function ControlTerminalSurface({
     // Bytes for a pane; the popup's (pane -1) go with none, which is its.
     const target = (pane: number) => (pane < 0 ? {} : { pane });
     const onMouseUp = (event: MouseEvent) => {
+      if (inNeovim(event.target)) return;
       const hit = mouseFor(event);
       if (hit?.reports)
         send({
@@ -1679,28 +1909,51 @@ export function ControlTerminalSurface({
           bytes: sgrMouse(event.button, hit.x, hit.y, true),
         });
     };
+    // The wheel in lines (`WheelLines`: a tick is at least one, no pixel
+    // lost), one movement per pane.
+    const wheelLines = new WheelLines();
+    let wheelPane: number | undefined;
     const onWheel = (event: WheelEvent) => {
+      if (inNeovim(event.target)) return;
       const hit = mouseFor(event);
       if (hit === undefined) return;
       event.preventDefault();
+      if (event.deltaY === 0) return;
+      if (wheelPane !== hit.pane.pane) wheelLines.reset();
+      wheelPane = hit.pane.pane;
+      const rows = hit.pane.height > 0 ? hit.pane.height : view.rows;
+      const lines = wheelLines.lines(
+        event.deltaY,
+        event.deltaMode,
+        cell().height,
+        Math.max(1, rows),
+        event.timeStamp,
+      );
+      // At most a screen's worth for one event: a flick is many events.
+      const n = Math.min(Math.abs(lines), Math.max(1, rows));
+      if (n === 0) return;
+      const up = lines < 0;
       // The wheel over a program that does not take it is tmux's
-      // (WheelUpPane: into copy mode, and scrolling in it).
+      // (WheelUpPane: into copy mode, and scrolling in it), one binding's
+      // turn per line.
       if (!hit.reports) {
-        if (event.deltaY === 0 || hit.pane.pane < 0) return;
-        send({
-          kind: "mouse",
-          key: event.deltaY < 0 ? "WheelUpPane" : "WheelDownPane",
-          pane: hit.pane.pane,
-          x: hit.pane.x + hit.x,
-          y: hit.pane.y + hit.y,
-        });
+        if (hit.pane.pane < 0) return;
+        for (let i = 0; i < n; i += 1)
+          send({
+            kind: "mouse",
+            key: up ? "WheelUpPane" : "WheelDownPane",
+            pane: hit.pane.pane,
+            x: hit.pane.x + hit.x,
+            y: hit.pane.y + hit.y,
+          });
         return;
       }
-      send({
-        kind: "bytes",
-        ...target(hit.pane.pane),
-        bytes: sgrMouse(event.deltaY < 0 ? 64 : 65, hit.x, hit.y, false),
-      });
+      // A program that takes the mouse gets a wheel report per line; it
+      // scrolls by its own steps, in its own redraws.
+      const one = sgrMouse(up ? 64 : 65, hit.x, hit.y, false);
+      const bytes = new Uint8Array(one.length * n);
+      for (let i = 0; i < n; i += 1) bytes.set(one, i * one.length);
+      send({ kind: "bytes", ...target(hit.pane.pane), bytes });
     };
 
     input.addEventListener("keydown", onKeyDown);
@@ -1719,9 +1972,43 @@ export function ControlTerminalSurface({
     grids.addEventListener("mousedown", onMouseDown);
     grids.addEventListener("mouseup", onMouseUp);
     grids.addEventListener("wheel", onWheel, { passive: false });
-    const focusInput = () => input.focus();
+    const focusInput = (event: MouseEvent) => {
+      if (!inNeovim(event.target)) input.focus();
+    };
     host.addEventListener("click", focusInput);
     const noContextMenu = (event: Event) => event.preventDefault();
+    // The Neovims in the panes: placed again as they come, go or draw at a
+    // new size or ground, and a held layout let go once they have drawn at
+    // its sizes. They borrow the terminal's keys for tmux's prefix.
+    const offNeovims = live.current.neovims?.subscribe(() => {
+      if (disposed) return;
+      if (gate !== undefined && gateOpen()) release();
+      schedule({ ...emptyChanges(), cursor: true });
+    });
+    live.current.neovims?.keepGone(keepsGone);
+    live.current.neovims?.lendTerminal({
+      focus: () => {
+        input.focus();
+      },
+      typeKey: (stroke) => {
+        const setting =
+          live.current.appearance?.terminalMacOptionIsMeta ?? false;
+        const key = terminalKeys.keydown(
+          new KeyboardEvent("keydown", {
+            key: stroke.key,
+            code: stroke.code,
+            ctrlKey: stroke.control,
+            altKey: stroke.alt,
+            shiftKey: stroke.shift,
+            metaKey: stroke.meta,
+          }),
+          setting,
+        );
+        if (key === undefined) return;
+        markTyped();
+        send({ kind: "keys", keys: [key] });
+      },
+    });
     host.addEventListener("contextmenu", noContextMenu);
 
     const refit = () => {
@@ -1788,10 +2075,6 @@ export function ControlTerminalSurface({
       focus() {
         input.focus();
       },
-      overlaid() {
-        // Read through `live`; the panes are drawn again with it.
-        schedule({ ...emptyChanges(), layout: true, cursor: true });
-      },
     };
 
     void attach();
@@ -1802,8 +2085,15 @@ export function ControlTerminalSurface({
       serial += 1;
       observer.disconnect();
       if (gate !== undefined) clearTimeout(gate.timer);
+      unpaintedNeovims.resume();
       if (noticeTimer !== undefined) clearTimeout(noticeTimer);
       host.removeEventListener("click", focusInput);
+      offNeovims?.();
+      live.current.neovims?.lendTerminal(undefined);
+      clearTimeout(goneTimer);
+      live.current.neovims?.keepGone(undefined);
+      for (const group of neovimGroups.values()) group.outer.remove();
+      neovimGroups.clear();
       host.removeEventListener("contextmenu", noContextMenu);
       host.removeEventListener("mousedown", onMenuMouseDown, true);
       host.removeEventListener("mousedown", onChooserMouseDown, true);
@@ -1817,8 +2107,6 @@ export function ControlTerminalSurface({
       live.current.onControlPanes?.(null);
       controllerRef.current = null;
       host.replaceChildren();
-      backdrop.remove();
-      delete document.documentElement.dataset.overlaidHoles;
     };
     // The surface key and the client are the mount's identity; the rest is
     // read through `live`.
@@ -1831,10 +2119,6 @@ export function ControlTerminalSurface({
   useEffect(() => {
     controllerRef.current?.colors(colors);
   }, [colors]);
-
-  useEffect(() => {
-    controllerRef.current?.overlaid(overlaid);
-  }, [overlaid]);
 
   const fontFamily = appearance?.terminalFontFamily;
   const fontSize = appearance?.terminalFontSize;
@@ -1865,11 +2149,12 @@ export function ControlTerminalSurface({
                 "--terminal-foreground": palette.foreground,
                 // A bell is said in the theme's red (ANSI 1).
                 "--terminal-ansi-red": palette.ansi[1],
-                // The active pane's outline: tmux's pane-active-border-style.
-                "--control-active-border": cssOfStatusColor(
-                  status?.activeBorder ?? { index: 2 },
-                  colors.palette,
-                ),
+                // The active pane's outline: tmux's pane-active-border-style
+                // where it says something, else the theme's accent.
+                "--control-active-border":
+                  status?.activeBorder !== undefined
+                    ? cssOfStatusColor(status.activeBorder, colors.palette)
+                    : "var(--accent)",
                 "--terminal-selection": palette.selectionBackground,
                 color: palette.foreground,
               }
@@ -1928,7 +2213,12 @@ export function ControlTerminalSurface({
         onMenu={(id, x) => controllerRef.current?.windowMenu(id, x)}
       />
       {notice !== undefined && (
-        <div className="control-notice" role="status">
+        <div
+          key={notice}
+          className="control-notice"
+          data-leaving={noticeLeaving}
+          role="status"
+        >
           {notice}
         </div>
       )}

@@ -5,7 +5,9 @@
  */
 
 import {
+  createContext,
   useCallback,
+  useContext,
   useEffect,
   useLayoutEffect,
   useRef,
@@ -15,6 +17,7 @@ import {
 } from "react";
 import type { Components } from "react-markdown";
 import {
+  colouringNow,
   grammarFor,
   highlight,
   type Colouring,
@@ -95,6 +98,7 @@ export function Toasts({
       const stack = stackRef.current;
       const veil = veilRef.current;
       if (!stack || !veil) return;
+      coverGroups(stack);
       const origin = veil.getBoundingClientRect();
       const lines: VeilLine[] = [];
       for (const el of stack.querySelectorAll<HTMLElement>(
@@ -173,6 +177,66 @@ export function Toasts({
       </div>
     </div>
   );
+}
+
+/**
+ * What covers the notifications: the floats over their level — a picker, a
+ * hover, a plugin's window, its frame — as boxes in the page.
+ */
+function coversOver(ambient: HTMLElement): DOMRect[] {
+  const z = Number(ambient.dataset.z ?? "0");
+  const out: DOMRect[] = [];
+  for (const level of ambient.parentElement?.children ?? []) {
+    if (!(level instanceof HTMLElement) || level === ambient) continue;
+    if (!level.classList.contains("nvim-level")) continue;
+    if (Number(level.dataset.z ?? "0") <= z) continue;
+    for (const el of level.querySelectorAll<HTMLElement>(
+      ".nvim-grid.nvim-float, .nvim-view-frame, .nvim-float-shadow > *",
+    )) {
+      const r = el.getBoundingClientRect();
+      if (r.width > 0 && r.height > 0) out.push(r);
+    }
+  }
+  return out;
+}
+
+/**
+ * A float over the corner covers the notifications in it, as fidget's
+ * window is under a picker; but a notification here is drawn by lines, and
+ * a float's edge cut through one mid-word ("…が1件失敗しました"). So a
+ * source whose lines a float's box reaches gives way whole — it fades,
+ * its source's name and all, and comes back when the float is gone — and
+ * nothing is ever sliced. The others stay where they are.
+ */
+function coverGroups(stack: HTMLElement): void {
+  const ambient = stack.closest<HTMLElement>(".nvim-ambient");
+  const covers = ambient ? coversOver(ambient) : [];
+  for (const group of stack.querySelectorAll<HTMLElement>(
+    ".nvim-toast-group",
+  )) {
+    let covered = false;
+    if (covers.length > 0) {
+      for (const el of group.querySelectorAll<HTMLElement>(
+        ".nvim-toast-source, .nvim-toast",
+      )) {
+        const r = el.getBoundingClientRect();
+        if (
+          covers.some(
+            (c) =>
+              r.left < c.right &&
+              c.left < r.right &&
+              r.top < c.bottom &&
+              c.top < r.bottom,
+          )
+        ) {
+          covered = true;
+          break;
+        }
+      }
+    }
+    const want = covered ? "true" : "false";
+    if (group.dataset.covered !== want) group.dataset.covered = want;
+  }
 }
 
 /** A notification as it is now: an update is a new line, its time anew. */
@@ -451,6 +515,22 @@ export function markdownComponents(
   };
 }
 
+/**
+ * Told of a code block drawn plain because its grammar is still loading (the
+ * first block of a language), with the promise of its colouring: a popup
+ * holds its first frame for it, so it opens coloured (`Popup`).
+ */
+export const ColouringWait = createContext<
+  ((coloured: Promise<unknown>) => void) | undefined
+>(undefined);
+
+/**
+ * Fenced code in its language's colours. The colouring is made in the render
+ * itself (`colouringNow`), so a block drawn again, or mounted anew, is
+ * coloured in its first frame. Only while
+ * its grammar is still loading is it drawn plain, and drawn again coloured
+ * once it has.
+ */
 export function HighlightedCode({
   code,
   language,
@@ -463,20 +543,27 @@ export function HighlightedCode({
   readonly marks?: readonly LineMark[];
 }) {
   const grammar = grammarFor(language);
-  const [colouring, setColouring] = useState<Colouring | undefined>();
-  useEffect(() => {
-    if (grammar === undefined) return undefined;
+  // The colouring itself is kept by `highlight`; this state only says that
+  // one has arrived, so the block draws again to show it.
+  const [, setColoured] = useState<Colouring | undefined>();
+  const colouring =
+    grammar === undefined ? undefined : colouringNow(code, grammar);
+  const wait = useContext(ColouringWait);
+  // A layout effect: a popup hears of the wait before its first paint.
+  useLayoutEffect(() => {
+    if (grammar === undefined || colouring !== undefined) return undefined;
     let live = true;
-    highlight(code, grammar).then(
+    const coloured = highlight(code, grammar).then(
       (result) => {
-        if (live) setColouring(result);
+        if (live) setColoured(result);
       },
       () => undefined,
     );
+    wait?.(coloured);
     return () => {
       live = false;
     };
-  }, [code, grammar]);
+  }, [code, grammar, colouring, wait]);
   const lines: readonly (readonly { text: string; colour?: string }[])[] =
     colouring
       ? colouring.map((line) =>

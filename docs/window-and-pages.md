@@ -107,8 +107,7 @@ role.)
 | the Sidebar           | `sidebar.html`       | the leading column: workspaces and their agents, the rail, the row menu, the drag-reorder, the resize handle               | the projection, the appearance, the agent profiles, the repository status, its own rectangle, `menuCommand`, `openModal`, `closeWorkspace`, `openExternalUrl`, `previewLayout`, `focusSurface`, `showContextMenu`, `showTooltip`, `hideTooltip`, `releaseTooltip`                              |
 | the Agents            | `agents.html`        | every running terminal Agent's pane, all mounted, the selected one not hidden, and the Orchestrator's board                | the projection, the appearance, the repository status, the agent actions, the terminal transport, the conversation transport (`conversation`), `openModal`, `openExternalUrl`, `writeClipboard`                                                                                                |
 | the Conversations     | `conversations.html` | every running GUI Agent's conversation, the same way, in the Agents' rectangle (right of the board for a GUI Orchestrator) | as the Agents (the same preload)                                                                                                                                                                                                                                                               |
-| a terminal            | `pane.html`          | an Agent's own terminal, on the right; or a Workspace's, as its editor area (`editor = "neovim"`): a terminal surface only | the projection, the appearance, the terminal transport, `openExternalUrl`, `writeClipboard`                                                                                                                                                                                                    |
-| a Neovim              | `neovim.html`        | a Neovim drawn from its UI protocol exactly over its terminal pane (`general.editor = "neovim"`)                           | the projection, the appearance, `neovim` (attach, calls, GUI windows), `openExternalUrl` — [neovim-editor.md](neovim-editor.md)                                                                                                                                                                |
+| a terminal            | `pane.html`          | an Agent's own terminal, on the right; or a Workspace's, as its editor area (`editor = "neovim"`): a terminal surface, and every Neovim DevHub draws in one of its panes | the projection, the appearance, the terminal transport, `neovim` (attach, calls, GUI windows: [neovim-editor.md](neovim-editor.md)), the Neovims over its panes and their keys, `openExternalUrl`, `writeClipboard` |
 | the notices           | `toasts.html`        | what the application has to say, over whatever is on screen, and the notice center                                         | `nativeError`, `appCondition`, `actionStarted`, `menuCommand`, `noticeSettings`, `reportListening`, `reportNoticeRetired`, `reportToastsSize`, `retryApp`, `openSettings`, `focusSurface`                                                                                                      |
 | the tooltip           | `tooltip.html`       | one box with a row's facts in it, over whatever is on screen; its GitHub pages are links                                   | `tooltipText` in; `tooltipSize`, `tooltipPointer`, `openExternalUrl` (GitHub pages only) and `writeClipboard` (a row's paths) out. **Nothing else** — in particular not the anchor or the side, which are the owner's.                                                                         |
 | the questions         | `picker.html`        | every sheet DevHub stops on, over every view                                                                               | `modalsChanged` **(only here)**, the projection, the appearance (for the monospace family alone), the agent profiles and actions, a folder's earlier Agent sessions and their previews, every way of opening a Workspace, the two ends of a reviewed message, the worktree close, `closeModal` |
@@ -178,12 +177,25 @@ draws the board in the left part of its own rectangle beside the orchestrator
 agent's pane from the same pool — so it adds no view, no z-order and no
 keyboard rule. See [`orchestrator.md`](orchestrator.md).
 
+A GUI orchestrator is the one exception: its conversation is the
+Conversations page's, laid right of the board and so above the Agents view
+(`conversation: "beside-board"`). A picture, page or deck opened large from
+the board (`Lightbox.tsx`) is drawn in the Agents page over its whole view,
+and would open under that conversation, which no z-index inside a page can
+lift it over. So while one is open the board tells main
+(`previewLayout({ agentsOverlay })`, `shell/conversation/lightboxLayer.ts`)
+and the Agents view is moved to just under the layers, as the floating
+Sidebar is; the page is transparent where it draws nothing, so the
+conversation shows through its scrim. A reload of the page ends it. The
+Conversations page needs nothing of the kind: no view is laid over it.
+
 **The Orchestrator row is also a Workspace's row**, in the Sidebar, the way
 Scratch's row is Scratch's Workspace's: the orchestrator's folder is not
 drawn as an ordinary row (`sidebarWorkspaces` hands it out as `orchestrator`,
 apart from `scratch` and `rows`), and its Agents other than the orchestrator
-are the row's children, drawn by the same `AgentTree` every Workspace's
-Agents are. A child selected is an ordinary Agent selection — its pane, full
+are the row's children, with the Workspaces the orchestrator opened
+(`managed`, by `Workspace.openedBy`), grouped by lane
+(`docs/orchestrator.md`, "The orchestrator's work in the Sidebar"). A child selected is an ordinary Agent selection — its pane, full
 or beside the root's editor. The root's editor itself is that Workspace
 selected, and the content area is its editor as for Scratch; the
 Orchestrator row stays highlighted, and its right-click **Show Editor** is
@@ -213,8 +225,9 @@ same. So are the Orchestrator row's: that row is its Workspace's row (the
 orchestrator's folder, `docs/orchestrator.md`), so closing its last helper
 lands on the row itself — the board, not the orchestrator agent drawn as a
 pane. A Workspace is held by the Sidebar, so closing one lands on the next
-row as drawn — the Orchestrator row's Workspace, Scratch, each Workspace
-followed by its Agents, the same list `Cmd+Q N` and `]` walk — which is the next Workspace's row, because its
+row as drawn — the Orchestrator row's Workspace, the Workspaces the
+orchestrator opened, Scratch, each Workspace followed by its Agents
+(`sidebarOrder`), the same list `Cmd+Q N` and `]` walk — which is the next Workspace's row, because its
 own Agents are removed first by the Agent rule; when it was drawn last, the
 row above it. The rule is one method, `AppModel.repairSelection`, handed the
 rows of what held the removed row and run by every removal: an Agent stopped
@@ -862,8 +875,8 @@ selection passes over it — so Back skips what `Cmd+Q N`/`P` only flicked past:
 | Back and Forward themselves (the arrows, keys, side buttons, swipes)                                                                                                                                                                                                                                                                                                                  | no                    |
 
 "In it" means its views: the Agents' page (a
-GUI conversation or a TUI's xterm) and a terminal pane (`pane.html`) and the Neovim
-editor (`neovim.html`) — `isDestinationSurface` in
+GUI conversation or a TUI's xterm) and a terminal pane (`pane.html`, the Neovim
+editor's too) — `isDestinationSurface` in
 `historyKeys.ts`. The Sidebar is choosing where to go, not being somewhere, and
 the window's own page holds the title bar's arrows, so neither counts; nor do
 the modals, the notices, the tooltip, Settings or a Web Inspector. Main sees
@@ -913,7 +926,9 @@ mouse still work.
 There is no ring drawn around the window. A DOM overlay in the window's own
 page is behind every child view, which is to say hidden exactly when there
 is something to say — so an unread Agent is announced by the _window_: a Dock
-badge, and a critical bounce while DevHub is not in front. See
+badge (on Linux, the launcher's count where the desktop shows one), and only
+that. The Dock does not bounce and the window does not flash, in front or
+not: the person found a bounce for every finished turn too noisy. See
 `main/shell/windowAttention.ts`.
 
 ## Drag regions belong to the window's own page
@@ -1035,6 +1050,14 @@ Two things follow from it, and neither is a number of its own:
 The band is the same in both chromes: with `shown` it is the bar, with `hidden`
 the Sidebar's view starts under it and `.window-drag-strip` fills it. Full
 screen changes nothing here; macOS hides the lights and the bar stays drawn.
+
+On Linux a window also carries Electron's menu bar, which GTK paints in its
+own theme's colours whatever DevHub's appearance is (a white bar over a Dark
+window; `nativeTheme.themeSource` does not reach it). So the main, Settings
+and Task Manager windows hide it until Alt is pressed (`autoHideMenuBar`,
+`main/shell/menuBar.ts`): the keyboard still reaches every menu, and every
+command in it is in the command palette as well. macOS has no bar in the
+window, and nothing is set there.
 
 ## What it costs
 

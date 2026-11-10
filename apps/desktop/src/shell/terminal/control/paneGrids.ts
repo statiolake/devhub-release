@@ -20,6 +20,7 @@ import type {
   WindowInfo,
 } from "../../../ipc/terminalControl";
 import { mixColors } from "../../neovim/painter";
+import { borders as traceBorders, type BorderLine } from "../../neovim/chrome";
 import {
   emptyChanges,
   initialUiState,
@@ -110,6 +111,13 @@ export interface ControlView {
     number,
     Omit<Extract<ControlToPage, { kind: "copy-mode" }>, "kind" | "pane">
   >;
+  /**
+   * The rows a pane's copy mode scrolled (down positive) whose picture has
+   * not come yet: the next frame of the pane is its new view, and goes
+   * with them to the painter (`RedrawChanges.scrolled`), which slides it in
+   * from where the old one was (`smoothScroll.ts`).
+   */
+  readonly copyShift: Map<number, number>;
   /** Cells of a grid drawn in another look (a selection), and their own hl. */
   readonly overrides: Map<number, Map<number, number>>;
   /** The selection's colour (Neovim's Visual, the theme's selection). */
@@ -143,6 +151,7 @@ export function newControlView(fallback: {
     chooser: undefined,
     numbers: undefined,
     copy: new Map(),
+    copyShift: new Map(),
     overrides: new Map(),
     selection: mixColors(fallback.foreground, fallback.background, 25),
     modes: new Map(),
@@ -241,6 +250,18 @@ function applyFrame(
   }
 }
 
+/**
+ * The rows a copy mode's view moved down between two of its states: its
+ * top line's place in the history (`history - scroll`) moved by that much.
+ * Output arriving meanwhile grows both and moves nothing.
+ */
+export function copyScrolled(
+  before: { readonly scroll: number; readonly history: number },
+  after: { readonly scroll: number; readonly history: number },
+): number {
+  return after.history - after.scroll - (before.history - before.scroll);
+}
+
 /** Fold one message into the view; what the painter has to redraw. */
 export function applyControl(
   view: ControlView,
@@ -264,6 +285,11 @@ export function applyControl(
     case "pane": {
       const { pane, frame } = message;
       applyFrame(view, String(pane), gridOf(pane), frame, changes);
+      const shift = view.copyShift.get(pane);
+      if (shift !== undefined && frame.full) {
+        view.copyShift.delete(pane);
+        changes.scrolled.set(gridOf(pane), shift);
+      }
       if (view.copy.has(pane)) drawCopy(view, pane);
       view.cursors.set(pane, frame.cursor);
       view.modes.set(pane, message.modes);
@@ -351,18 +377,36 @@ export function applyControl(
       return changes;
     case "copy-mode": {
       const { kind: _, pane, ...copy } = message;
+      const before = view.copy.get(pane);
       view.copy.set(pane, copy);
+      // Entering, the pane was at the foot of its history: the mode may be
+      // read only after the wheel that entered it has scrolled it too.
+      const rows = copyScrolled(before ?? { ...copy, scroll: 0 }, copy);
+      if (rows !== 0) {
+        // Drawn with the new view's picture, which comes next.
+        view.copyShift.set(pane, (view.copyShift.get(pane) ?? 0) + rows);
+        return changes;
+      }
       drawCopy(view, pane);
       changes.grids.add(gridOf(pane));
       changes.cursor = true;
       return changes;
     }
-    case "copy-mode-closed":
+    case "copy-mode-closed": {
+      // Left by scrolling to the end (`copy-mode -e`), or by a key: the
+      // live screen is the bottom of the history, `scroll` rows down.
+      const before = view.copy.get(message.pane);
+      if (before !== undefined && before.scroll > 0)
+        view.copyShift.set(
+          message.pane,
+          (view.copyShift.get(message.pane) ?? 0) + before.scroll,
+        );
       view.copy.delete(message.pane);
       undraw(view, gridOf(message.pane));
       changes.grids.add(gridOf(message.pane));
       changes.cursor = true;
       return changes;
+    }
     case "notice":
     case "clipboard":
     case "ended":
@@ -512,91 +556,14 @@ export function paneAt(
 
 /**
  * The lines between panes: tmux leaves one cell between neighbours, and
- * DevHub draws a hairline down its middle instead of a character border.
- * Traced cell by cell over the gaps, so lines meet: a gap cell beside a pane
- * carries a line through it (down it beside a pane to its left or right,
- * across it beside one above or below), and every gap cell reaches half a
- * cell towards a neighbour whose line runs towards it — where a line ends on
- * another (a T) and where four panes meet (a +), the lines join. In cells:
- * `x`/`y` where it starts (on the gap cell's middle line), `length` how far
- * it runs; halves are cells too.
+ * DevHub draws a hairline down its middle instead of a character border,
+ * joined where lines meet (`borders`, shared with Neovim's windows).
  */
 export function borders(panes: readonly PaneBox[]): BorderLine[] {
-  if (panes.length < 2) return [];
-  const cols = Math.max(...panes.map((p) => p.x + p.width));
-  const rows = Math.max(...panes.map((p) => p.y + p.height));
-  const pane = new Uint8Array(cols * rows);
-  for (const p of panes)
-    for (let y = p.y; y < p.y + p.height; y++)
-      pane.fill(1, y * cols + p.x, y * cols + p.x + p.width);
-  const inside = (x: number, y: number) =>
-    x >= 0 && y >= 0 && x < cols && y < rows;
-  const isPane = (x: number, y: number) =>
-    inside(x, y) && pane[y * cols + x] === 1;
-  const isGap = (x: number, y: number) =>
-    inside(x, y) && pane[y * cols + x] === 0;
-  // A line down the cell (beside a pane left or right), across it (above or below).
-  const down = (x: number, y: number) =>
-    isGap(x, y) && (isPane(x - 1, y) || isPane(x + 1, y));
-  const across = (x: number, y: number) =>
-    isGap(x, y) && (isPane(x, y - 1) || isPane(x, y + 1));
-  // Each column's and row's covered half-cells, as runs to merge.
-  const vertical = new Map<number, [number, number][]>();
-  const horizontal = new Map<number, [number, number][]>();
-  const add = (
-    map: Map<number, [number, number][]>,
-    at: number,
-    from: number,
-    to: number,
-  ) => {
-    const list = map.get(at) ?? [];
-    list.push([from, to]);
-    map.set(at, list);
-  };
-  for (let y = 0; y < rows; y++) {
-    for (let x = 0; x < cols; x++) {
-      if (!isGap(x, y)) continue;
-      if (down(x, y)) add(vertical, x, y, y + 1);
-      if (across(x, y)) add(horizontal, y, x, x + 1);
-      if (down(x, y - 1)) add(vertical, x, y, y + 0.5);
-      if (down(x, y + 1)) add(vertical, x, y + 0.5, y + 1);
-      if (across(x - 1, y)) add(horizontal, y, x, x + 0.5);
-      if (across(x + 1, y)) add(horizontal, y, x + 0.5, x + 1);
-    }
-  }
-  const lines: BorderLine[] = [];
-  const merge = (map: Map<number, [number, number][]>, isVertical: boolean) => {
-    for (const [at, runs] of [...map].sort((a, b) => a[0] - b[0])) {
-      runs.sort((a, b) => a[0] - b[0]);
-      let [start, end] = runs[0];
-      const flush = () =>
-        lines.push(
-          isVertical
-            ? { vertical: true, x: at, y: start, length: end - start }
-            : { vertical: false, x: start, y: at, length: end - start },
-        );
-      for (const [from, to] of runs.slice(1)) {
-        if (from <= end) end = Math.max(end, to);
-        else {
-          flush();
-          [start, end] = [from, to];
-        }
-      }
-      flush();
-    }
-  };
-  merge(vertical, true);
-  merge(horizontal, false);
-  return lines;
+  return traceBorders(panes);
 }
 
-/** A line between panes (`borders`), in cells of the window. */
-export interface BorderLine {
-  readonly vertical: boolean;
-  readonly x: number;
-  readonly y: number;
-  readonly length: number;
-}
+export type { BorderLine };
 
 /** A piece of a pane's outline (`paneOutlines`): the active pane's or not. */
 export interface OutlineLine extends BorderLine {
@@ -701,10 +668,9 @@ export function plainBorders(
 /**
  * Where a boundary line in tmux's border cell `at` lies across, in CSS
  * pixels from the panes' first cell: centred on the cell's middle, `thick`
- * wide (a 1px hairline, a 2px outline). On whole CSS pixels, not only
- * device pixels: a Neovim over the pane beside it is a view, placed on
- * whole pixels, and reaches exactly to the line (`paneReach`). A half
- * pixel off the middle at most; the panes' grounds end under the line.
+ * wide (a 1px hairline, a 2px outline). On whole CSS pixels, a half
+ * pixel off the middle at most; the panes' grounds (a Neovim's in its pane
+ * among them) end under the line.
  */
 export function boundaryLine(
   at: number,
@@ -713,67 +679,4 @@ export function boundaryLine(
 ): readonly [number, number] {
   const from = Math.round((at + 0.5) * size - thick / 2);
   return [from, from + thick];
-}
-
-/** How far past its cells a pane may be covered, in CSS pixels per side. */
-export interface PaneReach {
-  readonly left: number;
-  readonly top: number;
-  readonly right: number;
-  readonly bottom: number;
-}
-
-/**
- * How far past its cells what is drawn over a pane (a Neovim, a view of
- * its own) may reach without covering the boundary beside it: to the near
- * edge of the line in tmux's border cell (`boundaryLine`), a 1px hairline
- * or, where an outline runs along that side (`paneOutlines`), a `thick`
- * one. Nothing on a side at the window's edge.
- */
-export function paneReach(
-  pane: PaneBox,
-  panes: readonly PaneBox[],
-  outlines: readonly BorderLine[],
-  cell: { readonly width: number; readonly height: number },
-  thick = 2,
-): PaneReach {
-  const cols = Math.max(...panes.map((p) => p.x + p.width));
-  const rows = Math.max(...panes.map((p) => p.y + p.height));
-  /** The line in border cell `at`, along cells `from`–`to`: its two edges. */
-  const line = (
-    vertical: boolean,
-    at: number,
-    from: number,
-    to: number,
-    size: number,
-  ): readonly [number, number] => {
-    const outlined = outlines.some((o) => {
-      if (o.vertical !== vertical || (vertical ? o.x : o.y) !== at)
-        return false;
-      const start = vertical ? o.y : o.x;
-      return start < to && start + o.length > from;
-    });
-    return boundaryLine(at, size, outlined ? thick : 1);
-  };
-  const { width: w, height: h } = cell;
-  const right = pane.x + pane.width;
-  const bottom = pane.y + pane.height;
-  return {
-    left:
-      pane.x > 0
-        ? Math.max(0, pane.x * w - line(true, pane.x - 1, pane.y, bottom, w)[1])
-        : 0,
-    right:
-      right < cols
-        ? Math.max(0, line(true, right, pane.y, bottom, w)[0] - right * w)
-        : 0,
-    top:
-      pane.y > 0
-        ? Math.max(0, pane.y * h - line(false, pane.y - 1, pane.x, right, h)[1])
-        : 0,
-    bottom:
-      bottom < rows
-        ? Math.max(0, line(false, bottom, pane.x, right, h)[0] - bottom * h)
-        : 0,
-  };
 }

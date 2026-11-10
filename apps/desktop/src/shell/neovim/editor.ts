@@ -11,6 +11,7 @@
 
 import {
   applyRedraw,
+  claimFloats,
   currentModeInfo,
   emptyChanges,
   gridRowText,
@@ -23,9 +24,10 @@ import {
   type NeovimUiState,
   type RedrawChanges,
 } from "./redraw";
-import { clearCursorRow } from "./floats";
+import { clearCursorRow, clearEdges } from "./floats";
 import {
   GridPainter,
+  type Reach,
   ICON_FAMILY,
   cssColor,
   floatLook,
@@ -50,6 +52,8 @@ import type { Decor } from "./decor";
 import { cmdlinePlace, type CmdlinePlace } from "./place";
 import { SCROLL_LUA, replied, type ScrollRequest } from "./smoothScroll";
 import { rideAnchor, rideArea, rideStyle, type BufposAnchor } from "./riders";
+import { PaintHold } from "./paintHold";
+import { LabelAsks } from "./labelAsks";
 
 import {
   IDLE,
@@ -107,6 +111,15 @@ const BLINK_FADE_MS = 120;
 /** A cursor's glide from cell to cell (`glideCursor`). */
 const CURSOR_GLIDE_MS = 70;
 
+/**
+ * The stacking order of ambient status (notifications) among the grids':
+ * a float's is 100 + its zindex and a window's 1, so this is a float at
+ * zindex 45 — fidget's — over every window and under every float at
+ * Neovim's default zindex (50) or above: a picker, a hover, a plugin's
+ * window covers a notification, never the other way round.
+ */
+export const AMBIENT_Z = 100 + 45;
+
 export class NeovimEditor {
   readonly state: NeovimUiState = initialUiState(themeColors());
   private pending: RedrawChanges = emptyChanges();
@@ -136,8 +149,10 @@ export class NeovimEditor {
    * buffer position (`false`: not, or not known yet).
    */
   private readonly anchorsAsked = new Map<number, BufposAnchor | false>();
-  /** The border text each float's labels were last asked for, by window. */
-  private readonly labelsAsked = new Map<number, string>();
+  /** The labels asked for floats whose border holds text (`LabelAsks`). */
+  private readonly labelAsks = new LabelAsks();
+  /** A paint waits for a new float's labels: whether it was a full one. */
+  private labelsPaint: { force: boolean } | undefined;
   private readonly listeners = new Set<() => void>();
   private dragging: { button: string; target: MouseTarget } | undefined;
   /** A Meta dead key's composition, dropped (`surfaces/optionKey.ts`). */
@@ -211,6 +226,27 @@ export class NeovimEditor {
     this.watchFonts();
     this.watchViewFocus();
   }
+
+  /**
+   * The element ambient status is drawn in (the notifications, `Toasts`):
+   * a level of the editor's band at `AMBIENT_Z`, over the windows and under
+   * the floats — what the person is working in covers it, as fidget's own
+   * window (zindex 45) is under a picker's (docs/rendering-layers.md,
+   * "Bands").
+   */
+  ambient(): HTMLElement {
+    if (!this.ambientLevel) {
+      const el = document.createElement("div");
+      el.className = "nvim-level nvim-ambient";
+      el.style.zIndex = String(AMBIENT_Z);
+      el.dataset.z = String(AMBIENT_Z);
+      this.gridLayer.append(el);
+      this.ambientLevel = el;
+    }
+    return this.ambientLevel;
+  }
+
+  private ambientLevel: HTMLDivElement | undefined;
 
   /**
    * Where what the page lays over `grid` as `part` goes (`GridPainter.over`):
@@ -406,6 +442,28 @@ export class NeovimEditor {
     return this.boxes;
   }
 
+  /** The windows a page draws the chrome of (`claimFloats`). */
+  private claimed: ReadonlySet<number> = new Set();
+
+  /**
+   * Claim the floats of these windows for the page (a framed view's): the
+   * painter draws them bare, as their cells, from the next paint.
+   */
+  claimWindows(wins: ReadonlySet<number>): void {
+    const same =
+      wins.size === this.claimed.size &&
+      [...wins].every((w) => this.claimed.has(w));
+    if (same) return;
+    this.claimed = new Set(wins);
+    this.pending.layout = true;
+    if (this.frame === 0) {
+      this.frame = requestAnimationFrame(() => {
+        this.frame = 0;
+        this.paint();
+      });
+    }
+  }
+
   /** What the colorscheme says beyond the grid (`chrome.ts`). */
   paintTheme(): PaintTheme {
     return this.painter.paintTheme();
@@ -422,11 +480,118 @@ export class NeovimEditor {
   }
 
   focus(): void {
+    if (!this.keys) return;
     this.input.focus({ preventScroll: true });
+  }
+
+  /**
+   * Whether this Neovim has its terminal page's keys (main's word,
+   * `TerminalNeovimsWire.keys`): the page holds the terminal and every
+   * Neovim over its panes, so a Neovim that focuses itself — an attach, an
+   * answered question — must not take them from the terminal or another
+   * Neovim. A press into it is the person's word, and gives them to it.
+   */
+  setKeys(keys: boolean): void {
+    this.keys = keys;
+  }
+
+  private keys = true;
+
+  /**
+   * Ask Neovim for the grid a view `width` by `height` holds, before the
+   * view is that size: its pane is about to be, and moves to it with the
+   * picture Neovim draws at it (docs/pane-motion.md). The size asked, or
+   * nothing before the attach.
+   */
+  resizeFor(
+    width: number,
+    height: number,
+    flushed: () => void,
+  ): { cols: number; rows: number } | undefined {
+    if (this.size.cols === 0) return undefined;
+    const next = gridSizeFor(width, height, this.painter.cell());
+    if (next.cols !== this.size.cols || next.rows !== this.size.rows) {
+      this.size = next;
+      this.hold.hold(flushed);
+      this.port.call("nvim_ui_try_resize", [next.cols, next.rows]);
+    } else if (this.hold.holding) {
+      this.hold.hold(flushed);
+    }
+    return next;
+  }
+
+  /**
+   * What Neovim flushes for a resize asked for a held layout (`resizeFor`)
+   * is drawn only when the page says (`resumePaint`), in the first frame
+   * its pane has moved (`PaintHold`).
+   */
+  private readonly hold = new PaintHold();
+
+  /**
+   * Draw now what came while held (`resizeFor`): called in the frame the
+   * page shows it in, with its pane's place and size for that frame.
+   */
+  resumePaint(): void {
+    const waiting = this.hold.release();
+    if (waiting === undefined || this.disposed) return;
+    if (this.frame !== 0) {
+      cancelAnimationFrame(this.frame);
+      this.frame = 0;
+    }
+    this.paint(waiting.force);
+  }
+
+  /** Grid 1 as Neovim last drew it, or nothing yet. */
+  drawnSize(): { cols: number; rows: number } | undefined {
+    const grid = this.state.grids.get(1);
+    return grid === undefined
+      ? undefined
+      : { cols: grid.width, rows: grid.height };
+  }
+
+  /**
+   * A keystroke the page's terminal had, typed here: the key that gives
+   * this Neovim the keys, which tmux would have handed to its pane. As the
+   * textarea would read it, with plain text as text; `leftOption`, the left
+   * Option is held, which this one never saw go down.
+   */
+  typeKey(stroke: {
+    readonly key: string;
+    readonly code: string;
+    readonly control: boolean;
+    readonly alt: boolean;
+    readonly shift: boolean;
+    readonly meta: boolean;
+    readonly leftOption: boolean;
+  }): void {
+    const setting = this.settings.macOptionIsMeta;
+    if (stroke.alt && stroke.leftOption) {
+      this.optionKeys.isMeta(setting, {
+        type: "keydown",
+        code: "AltLeft",
+        altKey: true,
+      });
+    }
+    const event = {
+      type: "keydown",
+      key: stroke.key,
+      code: stroke.code,
+      ctrlKey: stroke.control,
+      altKey: stroke.alt,
+      shiftKey: stroke.shift,
+      metaKey: stroke.meta,
+      isComposing: false,
+    };
+    const meta = this.optionKeys.isMeta(setting, event);
+    const keys =
+      keyToNeovim(event, meta, this.baseKeys) ??
+      ([...stroke.key].length === 1 ? escapeInputText(stroke.key) : undefined);
+    if (keys !== undefined) this.send(keys);
   }
 
   redraw(batches: readonly unknown[]): void {
     applyRedraw(this.state, batches, this.pending);
+    if (this.pending.flushed) this.hold.flushed();
     if (this.pending.flushed && this.frame === 0) {
       this.frame = requestAnimationFrame(() => {
         this.frame = 0;
@@ -447,7 +612,6 @@ export class NeovimEditor {
     }
   }
 
-  /** The pointer is over another grid: its fold column's chevrons show. */
   /** Neovim went away: what is drawn stays, nothing is sent. */
   reset(): void {
     this.wheel.reset();
@@ -465,6 +629,14 @@ export class NeovimEditor {
     this.windowMotion.dispose();
     this.band.remove();
     this.preedit.remove();
+  }
+
+  /**
+   * How far past grid 1 its ground reaches, in CSS pixels (a tmux pane's
+   * half border cells: `GridPainter.setReach`).
+   */
+  setReach(reach: Reach): void {
+    if (this.painter.setReach(reach)) this.paint(true);
   }
 
   private fontSpec(): FontSpec {
@@ -485,6 +657,20 @@ export class NeovimEditor {
 
   private paint(forceAll = false): void {
     if (this.disposed) return;
+    if (this.hold.defer(forceAll)) return;
+    const laid = claimFloats(layoutGrids(this.state), this.claimed);
+    // A float opening with text in its border is drawn once its labels
+    // are known, its final frame from its first frame (`LabelAsks`).
+    if (this.askFloatLabels(laid)) {
+      this.labelsPaint = {
+        force: forceAll || this.labelsPaint?.force === true,
+      };
+      return;
+    }
+    if (this.labelsPaint !== undefined) {
+      forceAll ||= this.labelsPaint.force;
+      this.labelsPaint = undefined;
+    }
     const changes = this.pending;
     this.pending = emptyChanges();
     if (changes.options) this.applyFont();
@@ -493,12 +679,17 @@ export class NeovimEditor {
     // A panel next to the cursor's row is moved half a row off it, so a
     // borderless float's padding never covers what is typed
     // (`clearCursorRow`).
-    const laid = layoutGrids(this.state);
+    // And a cell in from the editor's edge, where its padding would
+    // be cut (`clearEdges`).
     const at = laid.find((b) => b.grid === this.state.cursor.grid);
-    this.boxes = clearCursorRow(
+    const grid1 = this.state.grids.get(1);
+    const offRow = clearCursorRow(
       laid,
       at === undefined ? undefined : at.row + this.state.cursor.row,
     );
+    this.boxes = grid1
+      ? clearEdges(offRow, grid1, this.painter.edgeRoom())
+      : offRow;
     this.host.style.background = cssColor(this.state.defaults.background);
     const theme = this.paintTheme();
     // The floating surfaces' colours (`tokens.css`), for what DevHub draws
@@ -523,7 +714,6 @@ export class NeovimEditor {
         this.painter.paint(this.state, changes, this.boxes, forceAll);
       },
     });
-    this.askFloatLabels();
     this.askFloatAnchors();
     this.placeCursor(changes.scrolled.has(this.state.cursor.grid));
     this.scrollFrame();
@@ -715,42 +905,45 @@ export class NeovimEditor {
    * `footer`, from `nvim_win_get_config`, are what let that text be drawn
    * as a label on the line (`frame.ts`); until they are known, or when the
    * text is not theirs, the border is drawn cell for cell. Asked again only
-   * when the border's text changes.
+   * when the border's text changes. Whether the paint of `boxes` waits: a
+   * float among them has never had its answer (`LabelAsks`), and is drawn
+   * with it, when it comes.
    */
-  private askFloatLabels(): void {
+  private askFloatLabels(boxes: readonly GridBox[]): boolean {
     const request = this.port.request?.bind(this.port);
-    if (!request) return;
-    const open = new Set<number>();
-    for (const box of this.boxes) {
-      if (!box.float || box.win === undefined || box.lined !== true) continue;
-      open.add(box.win);
-      if (box.wantsLabels !== true) continue;
+    if (!request) return false;
+    const { ask, waiting } = this.labelAsks.need(boxes, (box) => {
       const grid = this.state.grids.get(box.grid);
-      if (!grid) continue;
-      const text = `${gridRowText(grid, 0)}\n${gridRowText(grid, grid.height - 1)}`;
-      if (this.labelsAsked.get(box.win) === text) continue;
-      this.labelsAsked.set(box.win, text);
-      const win = box.win;
+      return grid === undefined
+        ? undefined
+        : `${gridRowText(grid, 0)}\n${gridRowText(grid, grid.height - 1)}`;
+    });
+    const repaint = () => {
+      this.pending.layout = true;
+      if (this.frame === 0) {
+        this.frame = requestAnimationFrame(() => {
+          this.frame = 0;
+          this.paint();
+        });
+      }
+    };
+    for (const { win } of ask) {
       request("nvim_win_get_config", [win]).then(
         (config) => {
           if (this.disposed) return;
           this.state.floatLabels.set(win, floatLabelsOf(config));
-          this.pending.layout = true;
-          if (this.frame === 0) {
-            this.frame = requestAnimationFrame(() => {
-              this.frame = 0;
-              this.paint();
-            });
-          }
+          this.labelAsks.answer(win);
+          repaint();
         },
         () => {
           // Closed meanwhile, or no such window: drawn cell for cell.
+          if (this.disposed) return;
+          this.labelAsks.answer(win);
+          repaint();
         },
       );
     }
-    for (const win of this.labelsAsked.keys()) {
-      if (!open.has(win)) this.labelsAsked.delete(win);
-    }
+    return waiting;
   }
 
   /**
@@ -1258,12 +1451,12 @@ export class NeovimEditor {
         at.col,
       ]);
     };
-    // A GUI window, a view (framed or not), a card and a popup are DevHub's: their
-    // own clicks and wheel (all but the popup are in the grids' layer, in
-    // their window's clip).
+    // A GUI window, a view (framed or not), a card, a popup and the
+    // notifications are DevHub's: their own clicks and wheel (all but the
+    // popup are in the grids' layer).
     const ownedByGui = (event: Event) =>
       (event.target as HTMLElement).closest(
-        ".nvim-gui-window, .nvim-popup, .nvim-view, .nvim-inline-card, .nvim-view-frame",
+        ".nvim-gui-window, .nvim-popup, .nvim-view, .nvim-inline-card, .nvim-view-frame, .nvim-toasts",
       ) !== null || forwardedToFrame(event);
     // A framed view (gui.view{ frame }) lies over its float, under the levels
     // of the floats above it (its preview's): a level takes the event, so it

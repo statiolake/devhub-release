@@ -41,8 +41,12 @@ body {
   flex-direction: column;
   height: 100%;
   /* Wide enough for the longest label this window has. Labels are nouns —
-     "Density", "Line height", "Identifier" — precisely so this column can stay
-     narrow and every control can sit next to the word that names it. */
+     "Density", "Line height", "Identifier", "Notice timeout" — precisely so
+     this column can stay narrow and every control can sit next to the word
+     that names it. A label that wanted a sentence ("Hide DevHub's notices
+     after (seconds)", three lines here) names the setting instead and leaves
+     the sentence to the help under its control; a unit is the field's, beside
+     it, not the label's. */
   --sf-label-width: 132px;
   --sf-list-width: 224px;
 }
@@ -234,11 +238,13 @@ body {
   /* The control is 22px tall and the label is a line of 13px text, so the two
      only look aligned when the label is nudged onto the control's baseline. */
   padding-top: 3px;
+  min-width: 0;
   text-align: right;
   color: var(--primary);
-  /* The column is sized for the longest label; a label that would still wrap
-     is a label that is too long, not a row that is two lines tall. */
-  white-space: nowrap;
+  /* The column is sized for a noun, and a longer label wraps under itself
+     inside it, balanced, rather than running out of the column's left edge
+     and being cut there ("hen an Agent needs me"). */
+  text-wrap: balance;
 }
 
 .sf-value {

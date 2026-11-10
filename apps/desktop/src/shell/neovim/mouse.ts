@@ -9,7 +9,8 @@
  * trackpad scroll moves by lines and a fast one does not lose any.
  */
 
-import { frameGeometry, insideRounded } from "./frame";
+import { WheelLines } from "./wheelLines";
+import { frameBands, frameGeometry, insideRounded } from "./frame";
 import { frameCuts, inFrameCells } from "./floats";
 import type { GridBox } from "./redraw";
 
@@ -41,26 +42,23 @@ export function hitTest(
     // inside their lines, where they take the click themselves.
     const cut = cuts.get(box.grid);
     if (cut !== undefined && inFrameCells(cut, row, col)) continue;
-    // Rows by the pointer's place, not its screen row: a panel may be
-    // drawn half a row off Neovim's (`clearCursorRow`).
+    // Rows and columns by the pointer's place, not its screen cell: a
+    // panel may be drawn half a cell off Neovim's (`clearCursorRow`,
+    // `clearEdges`).
     const at = Math.floor(y / cell.height - box.row);
+    const across = Math.floor(x / cell.width - box.col);
     if (box.frame) {
       if (insideFrame(box, boxes, cell, x, y)) {
         return {
           grid: box.grid,
           row: Math.min(box.height - 1, Math.max(0, at)),
-          col: Math.min(box.width - 1, Math.max(0, col - box.col)),
+          col: Math.min(box.width - 1, Math.max(0, across)),
         };
       }
       continue;
     }
-    if (
-      at >= 0 &&
-      at < box.height &&
-      col >= box.col &&
-      col < box.col + box.width
-    ) {
-      return { grid: box.grid, row: at, col: col - box.col };
+    if (at >= 0 && at < box.height && across >= 0 && across < box.width) {
+      return { grid: box.grid, row: at, col: across };
     }
   }
   return { grid: 1, row, col };
@@ -81,7 +79,7 @@ function insideFrame(
 ): boolean {
   const frame = box.frame;
   if (!frame) return false;
-  const g = frameGeometry(frame.margins, box, cell, 1, 0);
+  const g = frameGeometry(frame.margins, box, cell, 1, 0, frameBands(frame));
   const near = (d: number) => d >= -1 && d <= 1;
   const overlap = (a0: number, a1: number, b0: number, b1: number) =>
     Math.max(a0, b0) < Math.min(a1, b1);
@@ -147,11 +145,13 @@ export function mouseButton(
 
 export type WheelStep = "up" | "down" | "left" | "right";
 
-/** Pixels in, line steps out, the remainder kept. */
+/**
+ * Pixels in, line steps out, the remainder kept: each axis by
+ * `WheelLines`' rule (a tick is at least a step, no pixel lost).
+ */
 export class WheelAccumulator {
-  private x = 0;
-  private y = 0;
-  private mode = 0;
+  private readonly x = new WheelLines();
+  private readonly y = new WheelLines();
 
   /** `deltaMode` 1 is lines already (a mouse wheel on some systems). */
   steps(
@@ -159,29 +159,20 @@ export class WheelAccumulator {
     deltaY: number,
     deltaMode: number,
     cell: CellMetrics,
+    now = performance.now(),
   ): WheelStep[] {
-    // A remainder in pixels means nothing in lines, and the other way round.
-    if (deltaMode !== this.mode) this.reset();
-    this.mode = deltaMode;
-    const lineX = deltaMode === 1 ? 1 : cell.width;
-    const lineY = deltaMode === 1 ? 1 : cell.height;
-    this.x += deltaX;
-    this.y += deltaY;
     const out: WheelStep[] = [];
-    while (Math.abs(this.y) >= lineY) {
-      out.push(this.y > 0 ? "down" : "up");
-      this.y -= Math.sign(this.y) * lineY;
-    }
-    while (Math.abs(this.x) >= lineX) {
-      out.push(this.x > 0 ? "right" : "left");
-      this.x -= Math.sign(this.x) * lineX;
-    }
+    const ny = this.y.lines(deltaY, deltaMode, cell.height, 1, now);
+    for (let i = 0; i < Math.abs(ny); i += 1) out.push(ny > 0 ? "down" : "up");
+    const nx = this.x.lines(deltaX, deltaMode, cell.width, 1, now);
+    for (let i = 0; i < Math.abs(nx); i += 1)
+      out.push(nx > 0 ? "right" : "left");
     return out;
   }
 
   reset(): void {
-    this.x = 0;
-    this.y = 0;
+    this.x.reset();
+    this.y.reset();
   }
 }
 

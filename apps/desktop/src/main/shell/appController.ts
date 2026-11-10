@@ -73,6 +73,7 @@ import {
 	type CloseDiagnosticWire,
 	type NoticeRetiredWire,
 	type ReplayWire,
+	sidebarOrder,
 	sidebarWorkspaces,
 } from "../../ipc/appShell.js";
 import { placeWorkspaceBelow } from "../../model/workspaceOrder.js";
@@ -123,6 +124,7 @@ import {
 	type CloseInspectionInputs,
 	type Workspace,
 	type WorkspaceId,
+	type WorkspaceOpener,
 	type WorkspaceLocation,
 } from "../../model/domain.js";
 import { readSshHosts } from "./sshHosts.js";
@@ -254,6 +256,8 @@ import {
 	NeovimHostClient,
 	electronNeovimHostLauncher,
 } from "../neovimHost/client.js";
+import { bundledNeovim } from "../editor/bundledNeovim.js";
+import { whenIdleAfterLaunch } from "./launchIdle.js";
 import { EscalationStore } from "../orchestrator/escalationStore.js";
 import {
 	OrchestratorService,
@@ -518,6 +522,7 @@ import { ManagedNeovims, socketDirectoryFor } from "../editor/managedNeovim.js";
 import { NeovimEditors } from "../editor/neovimEditors.js";
 import {
 	parseControlPanes,
+	terminalIdOfPaneUrl,
 	type TerminalNeovims,
 } from "../editor/terminalNeovims.js";
 import {
@@ -988,6 +993,12 @@ export class AppController {
 			this.sidebarOverlay = false;
 			this.publishLayoutState();
 		});
+		// The same for the Agents page and what it had open large.
+		shellWindow().onAgentsRestarted(() => {
+			if (!this.agentsOverlay) return;
+			this.agentsOverlay = false;
+			this.publishLayoutState();
+		});
 		// Loaded before any page exists, so a file that would not read is said
 		// with the other startup failures. Pruned to the Agents the model has:
 		// a draft goes when its Agent does.
@@ -1185,6 +1196,18 @@ export class AppController {
 			// Which Neovim the Workspace's terminal shows is in the title.
 			changed: () => {
 				this.refreshWindowTitle();
+				// A Neovim to draw: the host its UI runs in, started while its
+				// page mounts it (`NeovimHostClient.prepare`).
+				const neovims = this.terminalNeovims;
+				if (
+					neovims
+						?.terminals()
+						.some((id) => neovims.neovims(id).overlays.length > 0) === true
+				)
+					this.neovimHost?.prepare();
+			},
+			gone: (key) => {
+				this.neovimEditors?.letGoOf(key);
 			},
 		});
 		this.neovimEditors = new NeovimEditors({
@@ -1857,6 +1880,13 @@ export class AppController {
 				// re-renders narrower and the rectangle it reports for the
 				// workbench is the freed width. Nothing here lays anything out.
 				this.dispatchOwn({ type: "toggle_sidebar" });
+			},
+			neovimHasKeys: (surfaceUrl) => {
+				const terminalId = terminalIdOfPaneUrl(surfaceUrl);
+				return (
+					terminalId !== undefined &&
+					this.terminalNeovims?.keyboardOverlay(terminalId) !== undefined
+				);
 			},
 			terminalZoom: (direction) => {
 				// A question that is up holds the keyboard, so this is all but
@@ -2745,10 +2775,6 @@ export class AppController {
 	}
 
 	windowFocusChanged(focused: boolean): void {
-		// Whether the window is in front decides how loudly an unread Agent is
-		// announced — a badge either way, a Dock bounce only while the person
-		// is somewhere else. See `windowAttention.ts`.
-		this.attention.windowFocusChanged(focused);
 		this.shellFocused = focused;
 		// Coming back to the window is a reason to look at the repositories
 		// again, and the trigger DevHub was missing: a person leaves for a
@@ -3941,6 +3967,7 @@ export class AppController {
 		// adopts them by their sockets. Their UIs' connections go first.
 		this.neovimEditors?.dispose();
 		this.terminalNeovims?.dispose();
+		this.cancelNeovimHostIdle?.();
 		this.neovimHost?.dispose();
 		this.managedNeovims?.dispose();
 		// The conversations stop being followed; their hosts run on in tmux,
@@ -3959,14 +3986,10 @@ export class AppController {
 	 */
 	taskManagerSnapshot(): Promise<TaskSnapshotWire> {
 		const shell = shellWindow();
-		const { orchestrator, scratch, rows } = sidebarWorkspaces(this.snapshot());
+		const ordered = sidebarOrder(sidebarWorkspaces(this.snapshot()));
 		return takeTaskReading({
 			workspaces: () =>
-				[
-					...(orchestrator === undefined ? [] : [orchestrator]),
-					scratch,
-					...rows,
-				].map((workspace) => {
+				ordered.map((workspace) => {
 					return {
 						id: workspace.id,
 						label: workspace.label,
@@ -4483,6 +4506,7 @@ export class AppController {
 				keyboard,
 				...(terminal === undefined ? {} : { terminal }),
 				...(conversation === undefined ? {} : { conversation }),
+				...(this.agentsOverlay ? { agentsOverlay: true } : {}),
 			},
 			{ live },
 		);
@@ -4547,6 +4571,12 @@ export class AppController {
 	 * preview, and for the same reason: see `LayoutPreviewWire.sidebarOverlay`.
 	 */
 	private sidebarOverlay = false;
+	/**
+	 * Whether the Agents page has a picture opened large over its view, which
+	 * then goes over the conversation beside the board. The page's to say:
+	 * see `LayoutPreviewWire.agentsOverlay`.
+	 */
+	private agentsOverlay = false;
 	private splitRatioPreview: number | undefined;
 	/** The divider between the Agent and its terminal, being dragged. */
 	private terminalSharePreview: number | undefined;
@@ -4645,6 +4675,30 @@ export class AppController {
 
 	/** The background readers of each CLI's plan limits, once started. */
 	private usageReaders: { stop(): void } | undefined;
+
+	/**
+	 * Start the Neovim host once DevHub is idle after launch — the window
+	 * shown, its first paint done, main quiet (`launchIdle.ts`) — so the
+	 * first `nvim` does not pay for the host's start; the price is one idle
+	 * process. A Neovim named before then starts it as it always did
+	 * (`NeovimHostClient.prepare`), and this then starts nothing; a host that
+	 * ends is started again by the next Neovim, never from here.
+	 */
+	startNeovimHostWhenIdle(): void {
+		const host = this.neovimHost;
+		// No host (`DEVHUB_NEOVIM_IN_MAIN=1`), or no Neovim on this Mac (a
+		// checkout without `build:nvim`): nothing to start ahead of time; a
+		// host's Neovim still starts it when it is named.
+		if (host === undefined || bundledNeovim() === undefined) return;
+		shellWindowIfCreated()?.onceShown(() => {
+			this.cancelNeovimHostIdle = whenIdleAfterLaunch(() => {
+				this.cancelNeovimHostIdle = undefined;
+				host.startAtIdle();
+			});
+		});
+	}
+
+	private cancelNeovimHostIdle: (() => void) | undefined;
 
 	/**
 	 * Start reading each CLI's plan limits in the background, once the window
@@ -6467,6 +6521,8 @@ export class AppController {
 	private async openFolderUnfocused(
 		location: RequestedWorkspaceLocation,
 		placement: WorkspacePlacement = "automatic",
+		/** The orchestrator's side asked: see `Workspace.openedBy`. */
+		openedBy?: WorkspaceOpener,
 	): Promise<WorkspaceId> {
 		const anchor =
 			placement === "below-selection" ? this.placementAnchor() : undefined;
@@ -6477,6 +6533,7 @@ export class AppController {
 			type: "open_folder",
 			location,
 			focus: "none",
+			...(openedBy === undefined ? {} : { openedBy }),
 		});
 		const sameMachine = (workspace: Workspace): boolean =>
 			workspace.location.kind === location.kind &&
@@ -8040,7 +8097,7 @@ export class AppController {
 						label: action.display_name,
 						template: action.template,
 					})),
-			openWorkspace: async (path, machine, worktree) => {
+			openWorkspace: async (path, machine, worktree, openedBy) => {
 				const place: WorkspacePlaceWire = machine.startsWith("ssh:")
 					? { kind: "ssh", host: machine.slice("ssh:".length), path }
 					: { kind: "local", path };
@@ -8064,8 +8121,13 @@ export class AppController {
 					};
 				}
 				// An Agent asking (`devhub --tell workspace open`), not a person: in
-				// the Sidebar, and nothing selected, shown or focused.
-				return this.openFolderUnfocused(requestedLocation(target));
+				// the Sidebar, and nothing selected, shown or focused — under the
+				// Orchestrator row when the orchestrator's side asked.
+				return this.openFolderUnfocused(
+					requestedLocation(target),
+					"automatic",
+					openedBy,
+				);
 			},
 			createAgent: async (workspaceId, profileId, presentation) => {
 				const before = this.modelAgentIds();
@@ -8649,7 +8711,11 @@ export class AppController {
 		if (request.editorOnly) {
 			// The folder in the Sidebar, as `workspace open` puts it there.
 			return {
-				workspaceId: await this.openFolderUnfocused(requestedLocation(folder)),
+				workspaceId: await this.openFolderUnfocused(
+					requestedLocation(folder),
+					"automatic",
+					request.openedBy,
+				),
 				agentId: undefined,
 				origin,
 			};
@@ -8688,6 +8754,9 @@ export class AppController {
 			{
 				review: false,
 				focus: "none",
+				...(request.openedBy === undefined
+					? {}
+					: { openedBy: request.openedBy }),
 			},
 		);
 		const agent = this.coordinator.model.workspaces
@@ -8696,7 +8765,11 @@ export class AppController {
 		return {
 			workspaceId:
 				agent?.workspaceId ??
-				(await this.openFolderUnfocused(requestedLocation(folder))),
+				(await this.openFolderUnfocused(
+					requestedLocation(folder),
+					"automatic",
+					request.openedBy,
+				)),
 			agentId: agent?.id,
 			origin,
 		};
@@ -9027,7 +9100,11 @@ export class AppController {
 		const quiet = how.focus === "none";
 		let workspaceId: WorkspaceId;
 		if (quiet) {
-			workspaceId = await this.openFolderUnfocused(opening);
+			workspaceId = await this.openFolderUnfocused(
+				opening,
+				"automatic",
+				how.openedBy,
+			);
 		} else {
 			await this.openFolder(opening, undefined, "automatic", "for-agent");
 			workspaceId = this.openedWorkspaceId(opening);
@@ -9238,48 +9315,31 @@ export class AppController {
 		receive(NEOVIM_CHANNELS.call, (_event, call: NeovimCall) => {
 			this.neovimEditors?.call(call);
 		});
-		// An Agent terminal's page, saying where its emulator draws: what a
-		// Neovim over one of its panes is placed from.
-		receive(
-			CHANNELS.reportTerminalScreen,
-			(event, terminalId: unknown, screen: unknown) => {
-				if (typeof terminalId !== "string") return;
-				const rect = screen as Partial<Record<string, unknown>> | null;
-				const numbers = ["x", "y", "width", "height"].map((field) =>
-					rect === null || typeof rect !== "object" ? NaN : rect[field],
-				);
-				if (!numbers.every((n) => typeof n === "number" && Number.isFinite(n)))
-					return;
-				const [x, y, width, height] = numbers as number[];
-				this.terminalNeovims?.screen(terminalId, {
-					x: x ?? 0,
-					y: y ?? 0,
-					width: width ?? 0,
-					height: height ?? 0,
-					zoom: event.sender.getZoomFactor(),
-				});
-			},
-		);
-		// The same page in tmux control mode: its panes, exactly.
+		// A terminal's page in tmux control mode: what its panes are.
 		receive(
 			CHANNELS.reportTerminalPanes,
-			(event, terminalId: unknown, panes: unknown) => {
+			(_event, terminalId: unknown, panes: unknown) => {
 				if (typeof terminalId !== "string") return;
-				const parsed =
-					panes === null
-						? undefined
-						: parseControlPanes(panes, event.sender.getZoomFactor());
+				const parsed = panes === null ? undefined : parseControlPanes(panes);
 				if (panes !== null && parsed === undefined) return;
 				this.terminalNeovims?.controlPanes(terminalId, parsed);
 			},
 		);
-		// The same page, asking which of its panes have a Neovim over them
-		// as it starts listening (`PaneBridge.onTerminalOverlaid`); each
-		// change is pushed by the window as it places the page.
-		handle(CHANNELS.askTerminalOverlaid, (_event, terminalId: unknown) =>
-			typeof terminalId === "string" && this.terminalNeovims !== undefined
-				? this.terminalNeovims.overlaid(terminalId)
-				: { panes: [], raised: false },
+		// The same page, asking for the Neovims over its panes as it starts
+		// listening (`PaneBridge.onTerminalNeovims`); each change is pushed.
+		handle(CHANNELS.askTerminalNeovims, (_event, terminalId: unknown) =>
+			typeof terminalId === "string"
+				? shellWindow().neovimsOf(terminalId)
+				: { overlays: [] },
+		);
+		// A press in it: into one of its Neovims, or the terminal beside.
+		receive(
+			CHANNELS.reportNeovimPointer,
+			(_event, terminalId: unknown, key: unknown) => {
+				if (typeof terminalId !== "string") return;
+				if (key !== null && typeof key !== "string") return;
+				shellWindow().neovimPointer(terminalId, key);
+			},
 		);
 		handle(
 			NEOVIM_CHANNELS.request,
@@ -9949,6 +10009,9 @@ export class AppController {
 			if (preview.sidebarOverlay !== undefined) {
 				this.sidebarOverlay = preview.sidebarOverlay === true;
 			}
+			if (preview.agentsOverlay !== undefined) {
+				this.agentsOverlay = preview.agentsOverlay === true;
+			}
 			if (preview.splitRatio !== undefined) {
 				this.splitRatioPreview = preview.splitRatio ?? undefined;
 			}
@@ -10122,6 +10185,8 @@ interface IssuePromptHow {
 	readonly review?: boolean;
 	/** `"none"` from `devhub --tell`: nothing is selected, shown or focused. */
 	readonly focus?: IntentFocus;
+	/** The orchestrator's side asked: a folder it opens is its (`openedBy`). */
+	readonly openedBy?: WorkspaceOpener;
 }
 
 let current: AppController | undefined;

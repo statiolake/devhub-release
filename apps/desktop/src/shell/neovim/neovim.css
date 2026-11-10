@@ -38,12 +38,13 @@
    * band is one stacking context, so nothing in a band, whatever its own
    * z-index, is drawn over a band above it or under one below it.
    *
-   * Over the editor (`.nvim-host`), in the surface: the toasts, then the
-   * status (starting, failed), which stands for the whole editor.
+   * Over the editor (`.nvim-host`), in the surface: the status (starting,
+   * failed), which stands for the whole editor. The notifications are not
+   * a band: they are ambient status, drawn among the grids under the
+   * floats (`NeovimEditor.ambient`).
    */
   --nvim-band-host: 0;
-  --nvim-band-toasts: 1;
-  --nvim-band-status: 2;
+  --nvim-band-status: 1;
   /*
    * In `.nvim-host`: the editor first — Neovim's composition, the grids at
    * their stacking orders (grid 1, the windows, each float at 100 + its
@@ -81,7 +82,11 @@
   z-index: var(--nvim-band-host);
   flex: 1;
   min-height: 0;
-  overflow: hidden;
+  /* Cut at its edges, but for the half border cells of a tmux pane its
+     rows go on into (`GridPainter.setReach`): its pane's own clip cuts
+     there. */
+  overflow: clip;
+  overflow-clip-margin: var(--nvim-reach-clip, 0px);
   cursor: text;
 }
 
@@ -212,7 +217,8 @@
 
 /*
  * A framed float's title or footer (`frame.ts`): its cells as Neovim sent
- * them, in the grid's face, on its line — the line broken under them.
+ * them, in the grid's face, inside the frame, centred on their row (the
+ * line along the row's outer edge, unbroken), on a small rounded tab.
  */
 .nvim-frame-labels {
   position: absolute;
@@ -226,6 +232,10 @@
   display: flex;
   white-space: pre;
   overflow: hidden;
+}
+
+.nvim-frame-labels > .nvim-frame-label-tab {
+  position: absolute;
 }
 
 .nvim-frame-label > span {
@@ -287,7 +297,14 @@
   display: flex;
   flex: none;
   height: 31px;
-  padding: 0 8px;
+  padding: var(--nvim-reach-top, 0px) calc(8px + var(--nvim-reach-right, 0px)) 0
+    calc(8px + var(--nvim-reach-left, 0px));
+  /* Out to the boundary of a tmux pane it is in, as grid 1's rows are
+     (`GridPainter.setReach`): its ground runs to the hairline. */
+  margin: calc(-1 * var(--nvim-reach-top, 0px))
+    calc(-1 * var(--nvim-reach-right, 0px)) 0
+    calc(-1 * var(--nvim-reach-left, 0px));
+  box-sizing: content-box;
   /* The strip's bottom line is its ground's last pixel row, so the current
      tab, the editor's ground, covers it and joins the editor. */
   background: linear-gradient(to top, var(--line-soft) 1px, var(--chrome) 1px);
@@ -416,22 +433,15 @@
   position: relative;
 }
 
-/* `:`, `/`, `?`, `=`: a small chip on its cell, the one mark that differs. */
+/* `:`, `/`, `?`, `=`: plain text on its cell, the box's ink a little dimmed —
+   the one mark that differs, at the inset of everything else in the box. */
 .nvim-cmdline-badge {
   position: absolute;
   top: 0;
   box-sizing: border-box;
   text-align: center;
-  color: var(--secondary, var(--primary));
-}
-
-.nvim-cmdline-badge::before {
-  content: "";
-  position: absolute;
-  inset: 3px -3px;
-  z-index: -1;
-  border-radius: 4px;
-  background: var(--wash, rgb(127 127 127 / 14%));
+  color: inherit;
+  opacity: 0.6;
 }
 
 /* A prompt's own words (`[Y]es, (N)o: `), as Neovim colours a question. */
@@ -637,10 +647,10 @@
 
   position: absolute;
   right: 12px;
-  z-index: var(--nvim-band-toasts);
   max-width: min(520px, calc(100% - 24px));
   pointer-events: none;
-  font-family: inherit;
+  /* Among the grids, which set the grid's font: the UI face, by name. */
+  font-family: var(--nvim-ui-font);
   font-size: var(--nvim-ui-size, 12px);
   line-height: var(--nvim-line, 18px);
   font-weight: 400;
@@ -682,6 +692,17 @@
   min-width: 0;
   max-width: 100%;
   overflow: hidden;
+}
+
+/* A float over it covers a source whole (`coverGroups`): it fades in
+   place, nothing sliced at the float's edge, and takes no clicks there. */
+.nvim-toast-group[data-covered="true"] {
+  opacity: 0;
+  transition-duration: var(--motion-fast, 120ms);
+}
+
+.nvim-toast-group[data-covered="true"] .nvim-toast {
+  pointer-events: none;
 }
 
 /* Sources apart by half a line: grouping by space alone. */
@@ -1025,6 +1046,11 @@
 
 :where(.nvim-clip-inner > *) {
   pointer-events: auto;
+}
+
+/* Under a grid and not cut by it: a page's shadow round a bare float. */
+.nvim-clip-shadow {
+  overflow: visible;
 }
 
 /* A window's pane and the boundary between panes (`placePanes`): a GUI's

@@ -146,6 +146,29 @@ export class NeovimHostClient {
 		return !this.#disposed && !this.#gaveUp;
 	}
 
+	/**
+	 * A UI is about to attach (a Neovim was named in a pane): the host is
+	 * started now, while the page mounts its surface, rather than by that
+	 * attach — starting it was most of the first attach's wait after DevHub
+	 * opened. Nothing if it runs, or was given up on.
+	 */
+	prepare(): void {
+		if (this.available) this.#hostNow();
+	}
+
+	/**
+	 * DevHub is idle after launch (`AppController.startNeovimHostWhenIdle`):
+	 * the host is started now, so the first `nvim` does not wait on it. Only
+	 * the first host: nothing if one was ever started — by a Neovim named
+	 * before idle (`prepare`), or one that has since ended, which the next
+	 * Neovim starts again, as it would without this. True if it started one.
+	 */
+	startAtIdle(): boolean {
+		if (!this.available || this.#generation > 0) return false;
+		this.#hostNow();
+		return true;
+	}
+
 	listen(listener: NeovimHostListener): void {
 		this.#listener = listener;
 	}

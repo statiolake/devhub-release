@@ -27,6 +27,7 @@ type FrameContent = ViewFrame & {
 };
 import type { LayerHost } from "./LayerViews";
 import { charOffsetOfByte } from "./redraw";
+import { formatKeys } from "../../model/keyNotation";
 
 /** A row's height: a line and a third, so rows read as rows, not cells. */
 export function frameRowHeight(cellHeight: number): number {
@@ -296,7 +297,7 @@ function FrameParts({
         <div className="nvim-view-frame-keys" style={px(parts.keys)}>
           {content.keys.map(([key, label], index) => (
             <span key={index} className="nvim-view-frame-key">
-              <kbd className="nvc-kbd">{key}</kbd>
+              <kbd className="nvc-kbd">{formatKeys(key)}</kbd>
               <span>{label}</span>
             </span>
           ))}
@@ -304,10 +305,33 @@ function FrameParts({
       ) : null}
     </div>
   );
-  return createPortal(
-    panel,
-    host.over(frameGrid, "covers"),
-    `frame:${String(place.id)}`,
+  // The frame's windows are bare (`claimFloats`): its line and shadow are
+  // the page's, under the grids round the frame float, so the preview's
+  // cells over the frame never hide them.
+  const edge = (
+    <div
+      className="nvim-view-frame-edge"
+      style={{
+        left: frameAt.col * cell.width,
+        top: frameAt.row * cell.height,
+        width: frame.width * cell.width,
+        height: frame.height * cell.height,
+      }}
+    />
+  );
+  return (
+    <>
+      {createPortal(
+        edge,
+        host.over(frameGrid, "shadow"),
+        `frame-edge:${String(place.id)}`,
+      )}
+      {createPortal(
+        panel,
+        host.over(frameGrid, "covers"),
+        `frame:${String(place.id)}`,
+      )}
+    </>
   );
 }
 

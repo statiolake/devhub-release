@@ -651,15 +651,18 @@
   letter-spacing: 0.02em;
 }
 
-/* A folding lane's heading: the whole row is the button, the chevron left. */
+/* A folding lane's heading: the whole row is the button, the chevron left.
+   The chevron hangs in the margin, outside the column the lanes' dots and
+   names stand in, so a folding lane's dot is where every other lane's is. */
 .orchestrator-lane-fold {
+  position: relative;
   display: flex;
   height: 100%;
   flex: 1;
   align-items: center;
   gap: 7px;
-  margin: 0 calc(-1 * var(--space-2));
-  padding: 0 var(--space-2);
+  margin: 0 calc(-1 * var(--space-2)) 0 -14px;
+  padding: 0 var(--space-2) 0 14px;
   border: 0;
   border-radius: var(--radius-control);
   background: transparent;
@@ -674,9 +677,11 @@
 }
 
 .orchestrator-lane-chevron {
+  position: absolute;
+  top: calc(50% - 5px);
+  left: 2px;
   width: 10px;
   height: 10px;
-  margin-left: -3px;
   fill: none;
   stroke: currentColor;
   stroke-width: 1.4;
@@ -737,7 +742,9 @@
 }
 
 /* One escalation: a row with a second line, like a Sidebar row with its
-   branch. The lane's ink is a two-pixel rule at its leading edge. */
+   branch. Its lane is said by the lane's heading (its dot, its name), not by
+   a coloured rule at the row's leading edge: DevHub draws no side stripes
+   on rounded rows. */
 .orchestrator-card {
   position: relative;
   display: flex;
@@ -745,25 +752,13 @@
   flex-direction: column;
   gap: 2px;
   box-sizing: border-box;
-  padding: 6px var(--space-2) 6px 14px;
+  padding: 6px var(--space-2);
   border: 0;
   border-radius: var(--radius-row);
   background: transparent;
   color: inherit;
   font: inherit;
   text-align: left;
-}
-
-.orchestrator-card::before {
-  position: absolute;
-  top: 7px;
-  bottom: 7px;
-  left: 4px;
-  width: 2px;
-  border-radius: 1px;
-  background: var(--lane-ink);
-  content: "";
-  opacity: 0.7;
 }
 
 .orchestrator-card:hover {
@@ -862,9 +857,21 @@
   color: var(--primary);
 }
 
+/* A chip that leads somewhere — an agent, a Workspace, a link — is one look
+   whatever it leads to: a hairline pill on no ground. They stand side by
+   side in an escalation's header, and an agent outlined beside a Workspace
+   filled read as two kinds of thing; they are one. What state an agent is
+   in is its mark alone, and what a chip leads to is its glyph. */
 .orchestrator-chip.is-link {
   height: 20px;
   padding: 0 8px;
+  background: transparent;
+  box-shadow: inset 0 0 0 1px var(--line-soft);
+}
+
+/* A `devhub:` link among them is the same chip. */
+.orchestrator-reading-refs .devhub-link:not(:hover) {
+  background: transparent;
 }
 
 .orchestrator-chip.is-link:hover:not(:disabled) {

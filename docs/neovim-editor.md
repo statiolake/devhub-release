@@ -30,7 +30,8 @@ reach the new shell. `:q` ends a Neovim.
 ## Architecture
 
 ```
- neovim.html#tnv:<n> (one per pane)      Neovim host (utility process)     the Workspace's machine
+ pane.html (a terminal's page;           Neovim host (utility process)     the Workspace's machine
+  a Neovim per pane, tnv:<n>)
  ┌───────────────────────────────┐ port ┌──────────────────────────┐      ┌──────────────────────────┐
  │ redraw.ts  (pure reducer)     │◀─────│ NeovimUiSessions         │◀─────│ nvim --headless --listen │
  │ painter.ts (a canvas per grid)│redraw│  NeovimUi (attach,       │ rpc  │   in its devhub-nvim     │
@@ -49,9 +50,18 @@ connection per server for its lifecycle (it closing is Neovim having
 exited), the file jumps and the theme; the UI opens a second one to the
 same socket (on an SSH host, the same forward) and runs in the Neovim host
 (`main/neovimHost/`), which sends every redraw to the page over the page's
-`MessagePort` and takes its calls back on it. Main answers the attach (which
+`MessagePort` and takes its calls back on it. That page is the terminal's
+own (`pane.html`): it holds the terminal and each Neovim over one of its
+panes, every UI on it named by its overlay's key on the one port. Main answers the attach (which
 Neovim, which socket), hands the port out, and answers the clipboard, which a
-utility process has none of. A host that ends is restarted and the pages
+utility process has none of. The host is started once DevHub is idle
+after launch — the window shown, every page's first paint done, main's
+event loop quiet (`shell/launchIdle.ts`, `NeovimHostClient.startAtIdle`) —
+so the first `nvim` finds it running; a Neovim named in a pane before then
+starts it at once (`prepare`, as the overlay appears), and the idle start
+then starts nothing. A build with no Neovim of its own (`out/nvim`) or
+`DEVHUB_NEOVIM_IN_MAIN=1` starts none at idle. A host that ends is started
+again by the next attach, not eagerly, and the pages
 reconnect by themselves; after three ends in a minute, or with
 `DEVHUB_NEOVIM_IN_MAIN=1`, the same code (`editor/neovimUiSessions.ts`) runs
 in main and the page's calls and redraws are IPC (`docs/process-model.md`,
@@ -79,9 +89,9 @@ Neither is ever used for the other's job: an open never goes to a Neovim the
 person started (a `git commit` waiting on its editor gets no other file),
 and `nvim` in a pane never reuses the `devhub-nvim` one.
 
-Each is drawn by a `neovim.html#tnv:<n>` page over its pane
-(`main/editor/terminalNeovims.ts`), with its own UI connection to the socket
-(below).
+Each is drawn in its pane by that terminal's own page
+(`shell/pane/PaneNeovims.tsx`, `main/editor/terminalNeovims.ts`), with its
+own UI connection to the socket (below).
 
 - **This Mac**: the socket is in DevHub's own `0700` directory and is
   connected to directly.
@@ -149,8 +159,7 @@ DevHub's runs the person's own as before.
 `ext_multigrid`, `ext_hlstate`, `ext_popupmenu`, `ext_cmdline`,
 `ext_messages` and `ext_tabline`. `ext_hlstate` only adds the groups each highlight is made of
 (`hl_attr_define`'s info: `ui_name`, `hi_name`); the page keeps them on the
-highlight and knows a diff's filler and the
-end-of-buffer `~` by name, not by colour.
+highlight and knows the end-of-buffer `~` by name, not by colour.
 `ext_messages` hands DevHub Neovim's messages, prompts, mode and ruler as
 events, and DevHub draws them (Messages, below); Neovim 0.12 has no
 hit-enter prompt for such a UI and asks every question through the command
@@ -179,25 +188,54 @@ it runs a Lua snippet (`SETUP_LUA`) that:
 - defines the `devhub_gui` Lua module, `:DevhubGuiDemo` and
   `:DevhubImageDemo`; once attached it fires `User DevhubGui`.
 
+**The first attach** is a Neovim's first UI: an `--embed` Neovim (a pane's
+`nvim`, the new server of a `:restart`) waits for it before it reads the
+config or opens a file. It is attached to once, at its pane's size: the
+config runs and the windows are laid out at the size they are drawn at, and
+Neovim's first screen is the page's first frame. The setup above is one
+request (`nvim_call_atomic`: in order, each part only after the one before
+it succeeded, one round trip, which over SSH is one to the host).
+
 **Attaching again** (a reloaded page, a restarted DevHub) needs care: Neovim
 keeps its window grids and assumes a new multigrid UI has them too. So the
 attach is preceded by a moment attached without multigrid (at another size),
 which frees them, and a window Neovim does not place again is placed from the
 layout Lua reports. That moment fits every tab's windows into the other size,
 and growing back spreads the rows anew, so each tab's sizes are kept before it
-(`winrestcmd()`) and put back once attached. The page attaches only once its
-view is on its pane, at the pane's size (main's `devhub:neovim:placed`): a
-view not yet placed, or over the whole terminal, is no pane's size, and a UI
-attached at it reshapes the windows the same way. A page that loads again
-lets go of its old UI and its port to the Neovim host, which died with its
-old document, and attaches anew. A Neovim stopped at a prompt is let out of
-it first.
+(`winrestcmd()`) and put back once attached, scaled to the rows and columns
+there are now and with the person's `cmdheight` put back after: `:resize` at
+the old, smaller size (an `--embed` Neovim's first 80x24) would give the
+difference to the command line, not the windows. A Neovim attaches only once
+the terminal surface has put its element on its pane, at the pane's size
+(`placed`): an element not yet placed is no pane's size, and a UI attached at
+it reshapes the windows the same way. A page that loads again lets go of its
+old UIs and its port to the Neovim host, which died with its old document,
+and each Neovim on it attaches anew. A Neovim stopped at a prompt is let out
+of it first.
 
 ### The page
 
-`shell/neovim/`. What every layer of it is held to — its own element, clip,
-z-order and opaque canvas — and where the code still falls short:
-`docs/rendering-layers.md`.
+`shell/neovim/`, mounted by the terminal's page (`NeovimSurface`, one per
+Neovim, in `shell/pane/PaneNeovims.tsx`). What every layer of it is held to —
+its own element, clip, z-order and opaque canvas — and where the code still
+falls short: `docs/rendering-layers.md`.
+
+**Its failures are its own.** It shares the terminal's renderer with the
+terminal and the other Neovims there, where it had a renderer of its own.
+What is per Neovim stays per Neovim. Its UI's end (Neovim exited, the host
+restarted, an SSH drop) is shown in its pane, with Retry or a reconnect by
+itself. A redraw it cannot apply is caught, and that Neovim starts over
+with a new attach. A render that throws is caught by its pane's error
+boundary, which offers Retry. Its UI runs in the Neovim host, as before, so
+a Neovim whose RPC dies or floods takes down the host at most, never the
+page. Every Neovim then reconnects. Checked in the app: a pane's Neovim
+killed (`kill -9`) leaves its pane to the shell and the other Neovim and the
+terminal as they were; the Neovim host killed, both Neovims reconnect and
+take keys. What is not isolated any more is the renderer process itself:
+a crash of the terminal's renderer (out of memory, a GPU fault) takes its
+Neovims with it. The page is reloaded (`supervisePage`), its Neovims attach
+again, and the Neovims themselves run on in tmux. That trade was taken for
+one layer model and pane motion.
 
 - `redraw.ts` — the pure reducer: `grid_resize/line/clear/destroy/scroll`,
   `grid_cursor_goto`, `win_pos/win_float_pos/win_hide/win_close`,
@@ -219,18 +257,50 @@ z-order and opaque canvas — and where the code still falls short:
   `'double'`, a table of characters) the frame is one 1px rounded line
   half a cell from its text, the ground between them the border's own
   (`frame.ts`, `GridBox.frame`). Neovim says where a border is with
-  `win_viewport_margins`; its line goes through the middle of the border's
-  cells, nothing of them outside it drawn — the windows behind show there,
+  `win_viewport_margins`; its line is centred on the middle of the border's
+  cells, across and down, on whole device pixels rounded to the nearest
+  (`lineSpan`: no floor or ceil, so no ratio or row height moves it one
+  way); nothing of the cells outside it drawn — the windows behind show there,
   and a click there goes to them. A float without a border is padded as
   much outside its cells; a panel where such a float is next to the
   cursor's row (a completion menu under the line being typed) is drawn
   half a row off it, so the padding never covers what is typed
-  (`clearCursorRow`; a click is read back by the pixel). The `title` and
-  `footer` are the cells Neovim put in the border, its blanks too, on the
-  line where Neovim put them (`title_pos`/`footer_pos`), the line broken
-  under them: the page asks `nvim_win_get_config` when a border holds
-  text, and until the config explains that text (or when it does not)
-  the float is drawn cell for cell, as Neovim drew it. A border wider than
+  (`clearCursorRow`; a click is read back by the pixel). Floats are over
+  the windows: a window's boundary inside the editor never cuts a frame.
+  The editor's own edge does (its clip, or a tmux pane's border past its
+  half cell), so a panel whose frame would go past it — a cmdline menu at
+  column 0, a float on the first or last row or column — is drawn a whole
+  cell in from that edge, its line through the middle of the edge cell as
+  a bordered float's is, its text still on whole cells (`clearEdges`; a
+  panel that cannot clear both edges of an axis, or was moved off the
+  cursor's row, stays on that axis). The `title` and
+  `footer` are the cells Neovim put in the border, its blanks too, in the
+  columns Neovim put them (`title_pos`/`footer_pos`), inside the frame:
+  a side with one is a band (`frameBands`), its line moved to the outer
+  edge of the label's row, unbroken, the text centred on the row — nothing
+  of it over what is behind the float (a title on the line, half above
+  it, sat on the editor's text, a box of its ground sticking out of the
+  frame; the person chose this from three mocks: a legend breaking the
+  line, a halo, this). Behind the text a small rounded tab (`labelTab`):
+  the text's ink, its own blanks left out, and half a cell each side,
+  across; down, its row inside the line, 1px from the line and from the
+  row's inner edge, centred on the text; rounded as the floats' corner,
+  on whole device pixels. Its ground is the title's own where it chose
+  one (a pill: a ground more than 12 of 255 in luminance off the frame's,
+  `distinctGround`), else the title's ink 12 % over the frame's ground — a
+  faint tint, the same in light and dark, even when `FloatTitle`'s ground
+  is the float's (DevHub's scheme's). A label across its whole side (the
+  `:messages` pager's header and footer) is a band with no tab, its cells
+  drawn in their grounds. The other sides' lines stay half a cell out,
+  so a titled side has a row more inside the line. The page asks
+  `nvim_win_get_config` when a border holds
+  text, and when the config does not explain that text the float is
+  drawn cell for cell, as Neovim drew it. A float that opens with text in
+  its border is drawn once its answer has come (`LabelAsks`: the flush
+  that opens it waits for it, every float of a panel together), so its
+  first frame is its final one, not the cell-for-cell frame snapping to
+  the line a moment later; a later change of that text is asked again and
+  drawn as it comes, so a float never waits on itself twice. A border wider than
   a cell or with text in a side is drawn as Neovim says, with only a
   shadow: never two frames (`floatBorder`). Floats edge to edge (or a
   cell apart) at about the same `zindex` are one panel — a picker's input,
@@ -238,9 +308,14 @@ z-order and opaque canvas — and where the code still falls short:
   union of their frames (an element of grounds per cluster, under the
   canvases, with the floats' `drop-shadow`), only the panel's outer
   corners rounded; a float alone is a panel of one, and one with
-  `winblend` gets none. Members with borders meet half way between their
-  lines and the edge they share is drawn once (`framePieces`); members
-  without one meet ground to ground, a one-cell seam between them filled
+  `winblend` gets none. The edge members with borders share is drawn once
+  (`framePieces`), the two border cells that touch fused into one line:
+  where the one that holds a title or footer there has it, along that
+  row's outer edge (a list's title under the input is in the row under
+  the line between them, the preview's title beside it), else at the middle of
+  the two cells together — the edge they share, leaning to neither side
+  — on the nearest whole device pixel, each member's ground meeting the
+  line from its side; members without one meet ground to ground, a one-cell seam between them filled
   with their ground. A borderless float inside the rectangle the framed
   floats over it span (a picker's root box) has no frame of its own and
   is clipped by them (`frameCuts`, `cutClip`): drawn where no frame is
@@ -298,53 +373,71 @@ z-order and opaque canvas — and where the code still falls short:
     points only (the private-use areas and the IEC power symbols), first in
     the font stack of the grids, the command line, the completion menu, the
     tab strip, toasts and popups — it answers for icons and nothing
-    else. An icon is fitted to its cell (two when Neovim says it is wide)
-    and centred on the text; one followed by a blank cell of the same
-    background may spill into it at up to the Nerd Font's own size, as
-    kitty and WezTerm draw them, since devicons, lualine and completion
-    menus all put a space after their icons. A completion kind that starts
+    else. An icon is put in its cells as Ghostty puts the Nerd Font icons
+    (`placeIcon`, its `fit_cover1` and `center1`; the editor's grids and
+    the terminal panes alike): the font's em square, which every icon of
+    the Mono font is drawn in, scaled to one cell across and the patcher's
+    icon height alone, or to the face's height across two cells when
+    Neovim says it is wide or a blank cell of the same background follows
+    it (devicons, lualine and completion menus all put a space after their
+    icons); centred on the first cell, or from its left edge when wider,
+    and centred down on the face, which is centred in the row. A sign's
+    two cells are the sign column's (`SignColumn`, `CursorLineSign` in
+    `ext_hlstate`'s names): a sign is centred across both, an icon or a
+    letter. Powerline Extra separators (U+E0C0–E0D7) are stretched to the
+    whole cell. A completion kind that starts
     with an icon (lspkind) shows that icon in the popup menu.
   - Selections and search matches are their highlight's own fill, square
     and continuous: the whole cell, `linespace` included, with no seam
     between cells or rows (a terminal's grid shows one).
-  - Windows side by side are panes with a boundary between them, as VS
-    Code and Zed show editor groups — not a separator column drawn in
-    cells, which is a TUI's artefact of the cell grid (`boundariesOf`,
-    `placePanes`; docs/rendering-layers.md, "Panes and boundaries"). Each
-    window's pane is an element under its grid in its own ground (its
-    `Normal`, or `NormalNC` when it is not current, through its
-    `winhighlight`: `windowGround`), reaching exactly half into the
-    column beside it, so the edges of windows split across and down line
-    up; the boundary is a hairline element on the shared edge in
-    `WinSeparator`'s colour. All from the windows' places and highlights:
-    grid 1's cells in the column are not drawn, and nothing a window
-    scrolls or redraws touches them. A status line drawn as a line (`─`, a
-    person's `stl:`) beside a boundary meets it; where the boundary ends on
-    a status line, that line's own junction (`┴`) is drawn by grid 1 on the
-    same pixels. Earlier rounds painted the column into grid 1's canvas
-    with each half in the commonest colour of the window beside it, which
-    a diff hunk scrolling past flipped, and read grid 1's stale cells under
-    a window for the stubs (a stray tick left over from an earlier split).
+  - Windows are panes with a boundary between them, as VS Code and Zed
+    show editor groups — not separator cells, a TUI's artefact of the
+    cell grid (`boundariesOf`, `placePanes`; docs/rendering-layers.md,
+    "Panes and boundaries", has the rule). A window and its status line
+    (`laststatus` 1 or 2) are one region; regions meet at one hairline in
+    `WinSeparator`'s ink on the middle of the gap cells, joined at T and +
+    junctions, and each region's ground goes on to it: the window's rows
+    continue sideways in their own edge cells' grounds (its `Normal` or
+    `NormalNC` through `winhighlight`, a current line, a diff line), its
+    pane in its own ground above and below. With `laststatus` 0 or 3,
+    stacked windows meet at a hairline across the separator row. A status
+    line drawn as a line (`─`, a person's `stl:`) beside a boundary meets
+    it, and a boundary ending on its junction (`┴`) ends on its line. In a
+    tmux pane, the editor's rows, its windows' and its tab strip reach
+    into the pane's half border cells to tmux's line. Earlier rounds
+    painted the column into grid 1's canvas with each half in the
+    commonest colour of the window beside it, which a diff hunk scrolling
+    past flipped; then each pane in its `Normal` alone, which left a
+    half-cell strip of it beside a current line, a sidebar's own ground,
+    a sign column, a status line's label, and (in a tmux pane) beside the
+    tab strip and every row on the pane's edge.
   - The `~` past the end of a buffer (in `EndOfBuffer`) is not drawn while
     the window's `fillchars` has no `eob:` of the person's
     (`isEndOfBuffer`); a `:setlocal fillchars` is seen at once
     (`OptionSet`, and on `FileType`/`BufWinEnter` when a window's differs).
-  - A diff's filler rows (the default `diff:` `-`) are hatched: thin
-    diagonals in the foreground, continuous from row to row.
+  - Diff mode is what Neovim draws, cell for cell: `DiffAdd`,
+    `DiffChange`, `DiffText` and `DiffDelete` where Neovim puts them
+    (`DiffChange` to the window's edge, as Neovim extends it), and a
+    filler row's `fillchars` `diff:` character (`-` by default) as text.
+    How a changed line and its changed text look is the colorscheme's.
   - A menu's scrollbar made of one-column floats (blink.cmp, nvim-cmp) on
-    a menu's right edge is an overlay scrollbar: the gutter not drawn, the
-    thumb a thin bar.
-  - Status lines, winbars, the fold column, indent guides and
+    a menu's right edge is an overlay scrollbar inside the menu's frame:
+    its column is the frame's right padding, the line along its outer edge
+    (`scrollbarLine`), the gutter not drawn, the thumb a thin bar in the
+    padding — not a strip half outside the frame with the line through
+    the thumb.
+  - Status lines, winbars, folds (a closed fold's `foldtext` and its
+    `fold:` fill, the fold column's marks), indent guides and
     `MatchParen` are what Neovim and the person's config say, cell for
     cell; only the glyphs a terminal approximates are drawn as what they
     mean (box drawing, blocks and Powerline separators as geometry,
     continuous across `linespace`).
   - Decorations in a proportional face (`decor.ts`,
     `main/editor/neovimDecor.ts`): virtual text at the end of a line
-    (diagnostics, git blame), right-aligned and inline (inlay hints),
-    virtual lines, and a closed fold's text are not the buffer's content,
-    so their words are set in the UI face a step under the editor's size,
-    as the completion menu's labels are: words about the code, not code.
+    (diagnostics, git blame), right-aligned and inline (inlay hints), and
+    virtual lines are not the buffer's content, so their words are set in
+    the UI face a step under the editor's size, as the completion menu's
+    labels are: words about the code, not code.
     Does Neovim drawing them on cells make them drift? No, as long as they
     stay inside their cells. Neovim lays them out in cells, and everything
     after them — the buffer text after an inlay hint, the cursor, a
@@ -354,10 +447,9 @@ z-order and opaque canvas — and where the code still falls short:
     wider (rare) is set narrower to fit, never past them. What cells cannot
     say is _which_ cells are virtual: `grid_line` does not tell. So Lua
     says: after every redraw that drew a window, the extmarks in its
-    visible lines (`nvim_buf_get_extmarks` with details) and its closed
-    folds (`foldclosed`, `foldtextresult`) are placed with `screenpos` and
-    sent as rows and columns of the window's grid with their text (only
-    when they changed). The page sets one only where the grid holds exactly
+    visible lines (`nvim_buf_get_extmarks` with details) are placed with
+    `screenpos` and sent as rows and columns of the window's grid with
+    their text (only when they changed). The page sets one only where the grid holds exactly
     that text there now — a few cells off is looked for, nearest first,
     since a character typed before a hint moves it before Lua speaks
     again — and anything else is cells as before: a guess is never drawn.
@@ -369,25 +461,13 @@ z-order and opaque canvas — and where the code still falls short:
       any other (`: i32`, `-> T`) to the code before, the slack after,
       where reading goes on. Right-aligned text keeps to the window's
       edge. The rest starts where Neovim starts it.
-    - A closed fold is its own row (mock 3, the person's pick): from its
-      marker to the window's edge the cells are the fold's, drawn as `›`
-      where the marker's level puts it (two cells a level: depth by
-      place, as the dashes counted it), the words in the UI face, how many
-      lines it holds dimmer and a step smaller right after them (counted,
-      not a heading, so no badge), and the fill as a fading hairline
-      (below). With Neovim's own `foldtext` Lua sends the count and the
-      words without the `+--  N lines:` lead and the fold marker (the
-      marker is folding's mechanism, not words to read); a person's
-      `foldtext` is their words as they are, with no count. The cursor
-      stays on the marker's first cell, as Neovim keeps it, and shows the
-      `›` there; clicks are on the cells as before.
     - Left as cells: `overlay` and `virt_text_win_col` text (put on the
       buffer's own columns — indent guides, tables, concealed markup —
-      it only works on cells), `virt_lines_above`, and a fold whose
-      `foldtext` is empty (the line itself, content).
+      it only works on cells), `virt_lines_above`, and a closed fold's
+      line (its `foldtext`, as Neovim draws it).
     - Left as cells too: every plugin's virtual text and lines. Only
       Neovim's own standard features (namespaces `nvim.*`: diagnostics'
-      virtual text and lines, LSP inlay hints and code lenses), folds and
+      virtual text and lines, LSP inlay hints and code lenses) and
       DevHub's own (`devhub*`) are set in the UI face: they are what
       DevHub restyles on purpose. A plugin's (an inline diff's deleted
       lines, a blame line, a hunk preview) is its content, shown as it
@@ -396,17 +476,6 @@ z-order and opaque canvas — and where the code still falls short:
       often as right.
     - Wide characters take their two cells in the match; a CJK word in a
       proportional face is about as wide as its cells.
-  - A closed fold's fill, whatever its `fold:` character, is one hairline
-    fading out over about a dozen cells (260 px; mock C1 of round 6, and
-    mock 3): it says the row goes on into the lines it stands for, without
-    ruling a line across the editor that reads as a separator, and a row
-    of `·` says the same thing louder. Box drawing's own line (its
-    thickness and place), in the fold's colour at 45 %.
-  - The fold column, only where the config shows one: Neovim's default
-    marks as chevrons, `⌄` for an open fold and `›` for a closed one, the
-    fold line's own mark; its `|` levels are left blank. Drawn, two strokes
-    as thick as box drawing's line, not a glyph each face shapes its own
-    way. A person's `foldopen:`/`foldclose:` is theirs.
   - The underline family and strikethrough (`strokes.ts`) are drawn as type
     is: as thick as the face asks, on whole device pixels under the
     baseline; undercurl a true wave whose phase is the row's (runs side by
@@ -533,12 +602,14 @@ z-order and opaque canvas — and where the code still falls short:
   column between windows side by side, the row between a window and the
   one under it) gives the pointer `col-resize`/`row-resize`, nothing more.
   Keys: `<C-w><`, `<C-w>>`, `<C-w>+`, `<C-w>-`, `<C-w>=`.
-- Resize: the view's size over the cell size, `nvim_ui_try_resize`.
+- Resize: its element's size over the cell size, `nvim_ui_try_resize`.
 - Focus: `nvim_ui_set_focus` (FocusGained/FocusLost), told once per
   change. The editor has the keyboard when its textarea is focused _and_
-  its view has the keys (`document.hasFocus()`, followed on the window's
-  `focus`/`blur`): a page keeps its focused element while the Sidebar, an
-  Agent or a terminal view has them. Without it the block cursor is
+  its terminal's page has the keys (`document.hasFocus()`, followed on the
+  window's `focus`/`blur`): a page keeps its focused element while the
+  Sidebar, an Agent or another view has them. Within the page, the terminal
+  or another Neovim having the keys is the textarea not focused. A Neovim
+  focuses itself only while it has them (`NeovimEditor.setKeys`). Without it the block cursor is
   hollow, a bar or underline (and the command line's caret) faint and
   steady.
 - Widgets in DevHub's chrome: the completion menu at its anchor cell (flipped
@@ -565,8 +636,9 @@ z-order and opaque canvas — and where the code still falls short:
   at the bottom, in one bordered box for `:`, `/`, `?`, `=`, an `input()`
   and a prompt alike. The bottom is Neovim's promise that what is typed,
   the answer to it, the mode and the ruler are in one place; one box for
-  all keeps that place and shape whatever is typed, and only the badge
-  before the text (`:`, `/`) differs. The box is a floating surface
+  all keeps that place and shape whatever is typed, and only the mark
+  before the text (`:`, `/`) differs: plain text, the box's ink a little
+  dimmed, no chip around it, at the inset of the rest of the box. The box is a floating surface
   ("Floating surfaces"): `NormalFloat`'s ground and ink, `FloatBorder`'s
   1px line and the floats' corner — the material of the completion menu
   that opens over it — enough to tell typed text from the windows' text
@@ -625,7 +697,7 @@ A Neovim float:
 - half a cell of padding between the line and the text, in the border's
   ground (without a border, the float's own, outside its cells);
 - its content as-is: monospace cells, a title or footer the cells Neovim
-  put in the border, on the line; no header band, no UI-font title, no
+  put in the border, inside the line on a faint tab; no header band, no UI-font title, no
   rounded selection band, nothing grown into a blank border;
 - the line's colour is the border's `FloatBorder` ink where it names one,
   else the float's ground 18 % toward its ink (a config that links
@@ -713,9 +785,12 @@ the prompt and the band, `main/editor/neovimMessages.ts` is the Lua).
   (`:pwd`, `:set ts?`) is a notification instead: not worth a window.
 - **`cmdheight`** — Neovim sets it to 0 when a UI takes `ext_messages`
   (and to 1 when it goes). The rows a config keeps are the person's, so
-  the value is read just before that attach (a pane's `--embed` Neovim has
-  read its config by then, not before the first attach) and put back; one
-  the person sets while DevHub is attached is kept for the next attach.
+  the value is read just before that attach and put back; one the person
+  sets while DevHub is attached is kept for the next attach. A pane's
+  `--embed` Neovim reads its config only after its first attach: there it
+  is put back in the same request as the attach, before the config runs,
+  and what the config leaves is read once Neovim has started (no
+  `OptionSet` fires while it starts).
 - `ui2` stays off: it takes `ext_cmdline` and the messages itself and the
   command line would no longer be DevHub's.
 
@@ -894,8 +969,8 @@ owns the state, the layout and the keys; DevHub only paints, and what it
 paints is **data**. A config describes content as declarative components
 (`shell/neovim/components.ts`: types, the checks a payload passes, and the
 layout decisions, pure and unit-tested; `ComponentView.tsx` draws them):
-`stack`/`hstack` (gap, padding, alignment, a raised `card`, a left `accent`
-bar, a ground, an indent), `text` runs, `markdown` (GFM, fenced code
+`stack`/`hstack` (gap, padding, alignment, a raised `card`, an `accent`
+ring (its edge in the accent's colour; no side stripe), a ground, an indent), `text` runs, `markdown` (GFM, fenced code
 coloured by the conversation view's highlighter, links opened in the
 browser), `badge`, `kbd`, `button`, a tri-state `checkbox`, `progress`, a
 Nerd Font `icon`, an `avatar`, `spacer`/`divider`, `sparkline`, a small line
@@ -958,7 +1033,12 @@ local list = gui.view{ buf = lbuf, win = lwin, keys = { { '↩', 'open' } },    
   leaves the keys where they are, the wheel `on_scroll(rows)`, and
   `on_rows(rows)` says how many items fit (the plugin's page size). Every
   key is still a buffer-local map in the query or the list. A hidden float
-  is never drawn, so Lua works its place out from its config. snacks is
+  is never drawn, so Lua works its place out from its config. The frame's
+  windows are claimed for the page (`claimFloats`): the painter draws
+  their cells bare, with none of a float's frame, padding or shadow, and
+  the frame draws its own line and shadow round the frame float (a
+  `shadow` part under its grid, not cut by it), so the preview's cells
+  never cover the title above them or the hint row. snacks is
   drawn this way by
   [snacks-ui.devhub](https://github.com/statiolake/snacks-ui.devhub),
   outside devhub.nvim (`native-picker.md`).
@@ -1069,7 +1149,7 @@ Neovim, inside a DevHub GUI Neovim (`$DEVHUB_NEOVIM_GUI`), with stdin
 or stdout not a terminal, for non-editing arguments (`--headless`, `-es`,
 `--remote*`, `--version`, `-`…), and when no UI attached within ten seconds
 (the terminal is not on screen, DevHub not running while its tmux server
-still says the overlay is on, the overlay page or the socket forward
+still says the overlay is on, the terminal's page or the socket forward
 failing): then the waiting Neovim, which has read no config and opened no
 file yet, is killed, one dim line in the pane says DevHub did not draw it
 (it stays in the scrollback; `DEVHUB_NVIM_DEBUG=1` says every other reason
@@ -1088,49 +1168,65 @@ forwarded like the managed Neovim's (`ssh -O forward`). The `devhub-nvim`
 window's pane names its Neovim's socket in the same option, which is all it
 takes for it to be drawn the same way. The server option
 `@devhub-nvim-overlay` says the editor is Neovim, so switching to VS Code
-reaches panes that already have the shim. While the script waits, tmux's
-`pane_current_command` would say `sh`, which DevHub counts as an idle shell;
-every pane reading DevHub makes says `nvim` for a pane with `@devhub-nvim`
-instead, so closing the terminal still asks first.
+reaches panes that already have the shim. Once it is to draw the Neovim the
+script runs the rest of itself under DevHub's Neovim as `nvim -l`
+(`NVIM_LAUNCH_LUA`), which waits on it and exits with its status: the pane's
+foreground process is then `nvim`, not `sh`, so tmux names the window after
+it (`pane_current_command` is the job's leader: `/proc/<pid>/cmdline` on
+Linux, `p_comm` on macOS; a window read `sh:demo` before). The launcher
+ignores Ctrl-C and Ctrl-\ as the script does, and once the script has run
+the TUI instead it stops itself when the TUI suspends, so `:suspend` and `fg`
+work. Every pane reading DevHub makes says `nvim` for a pane with
+`@devhub-nvim` as well, so closing the terminal still asks first.
 
-**Where the overlay goes** (`main/editor/terminalNeovims.ts`). While a
-terminal is on screen — a Workspace's in the editor area (`pane.html#ws:<id>`,
-its `ws-` session), an Agent's beside it (`tm-`), both at once in a split —
-its session is read every 150 ms (400 ms on a host):
-each pane's cells, which window and pane are active, zoom, modes, the socket
-option, and DevHub's client's size, key table, prefix and status line. tmux
-pushes none of a window switch, a zoom, `swap-pane` or a resize to anyone
-but the client, and one `list-panes` and one `list-clients` read all of it.
-The terminal page reports where xterm's screen is (`shell/pane/screenReport.ts`);
-the client's size in cells divides it, so the overlay is the pane's exact
-rectangle in the terminal view, a `neovim.html#tnv:<n>` view placed right
-above it (`ShellWindow.syncTerminalNeovims`). It is hidden while tmux does
-not show the pane: another window, a zoomed sibling, copy mode or a chooser.
-In control mode what DevHub draws over the panes (a popup, a prompt, a menu,
-the picker) is drawn over the Neovim, which stays shown under it
-(`docs/terminal-mode.md`, "Over a Neovim"), and copy mode hides only the
-Neovim of the pane in it.
-A terminal not on screen is not read; its overlays keep their pages, hidden.
+**Where the overlay goes** (`main/editor/terminalNeovims.ts`,
+`shell/pane/PaneNeovims.tsx`). In the terminal's own page, in its pane. Main
+says each terminal's page which of its panes have a Neovim, whether tmux
+shows each, and which has the keys (`PaneBridge.onTerminalNeovims`); the
+page mounts a `NeovimSurface` for each, in an element of its own that the
+terminal surface places. In control mode (below) that element is the pane's
+content, and moves with it; one main says is gone stays as its pane's last
+picture until its pane's close has moved (`docs/pane-motion.md`, "A closing
+pane's Neovim leaves as its last picture"). Without control mode, while a terminal is on
+screen — a Workspace's in the editor area (`pane.html#ws:<id>`, its `ws-`
+session), an Agent's beside it (`tm-`), both at once in a split — its
+session is read every 150 ms (400 ms on a host): each pane's cells, which
+window and pane are active, zoom, modes, the socket option, and DevHub's
+client's size, key table, prefix and status line. tmux pushes none of a
+window switch, a zoom, `swap-pane` or a resize to anyone but the client, and
+one `list-panes` and one `list-clients` read all of it. Main says the pane's
+cells and the client's size, and the page puts the element over those cells
+of xterm's screen (`shell/terminal/PolledNeovims.tsx`). It is hidden while
+tmux does not show the pane: another window, a zoomed sibling, copy mode or a
+chooser. In control mode what DevHub draws over the panes (a popup, a
+prompt, a menu, the chooser) is over the Neovim by the panes' stacking
+table, and the Neovim stays shown under it (`docs/terminal-mode.md`, "Over a
+Neovim"). Copy mode hides only the Neovim of the pane in it. A terminal not
+on screen is not read; its Neovims stay mounted in its page, hidden.
 
-**Its size is its pane's.** The page asks Neovim for the grid its view holds
-(`nvim_ui_try_resize`), so the view is the pane: hidden, it stays at the
-pane's last place, not the terminal's (tmux keeps a hidden pane's size), and a
-view a pixel short of its pane's cells — the edges are put on whole pixels,
-and a Retina cell is 16.5 px — still holds them (`gridSize.ts`). Neovim draws
-every UI at the smallest one's size, so a page that goes (its overlay ended,
-its terminal closed) takes its UI with it (`NeovimEditors`); a UI left behind
-held the Neovim at that page's last size, which no pane growing could undo.
-A page that starts speaking for its terminal in control mode keeps the
-overlays the last reading of tmux found, rather than ending and making them
-again.
+**Its size is its pane's.** The Neovim asks for the grid its element holds
+(`nvim_ui_try_resize`), and the element is the pane's cells. Hidden, it stays
+at the pane's last size, never `display: none`, since tmux keeps a hidden
+pane's size. An element a pixel short of its pane's cells — over xterm.js
+the edges are put on whole pixels, and a Retina cell is 16.5 px — still holds
+them (`gridSize.ts`). A tmux layout that resizes the pane asks the Neovim for
+its new grid before the pane moves, and the move waits for it
+(`docs/pane-motion.md`). Neovim draws every UI at the smallest one's size, so
+an overlay that goes lets its UI go (`TerminalNeovimsOptions.gone`,
+`NeovimEditors.letGoOf`), and so does a page that goes (its terminal closed).
+A UI left behind held the Neovim at its last size, which no pane growing
+could undo. A page that starts speaking for its terminal in control mode
+keeps the overlays the last reading of tmux found, rather than ending and
+making them again.
 
 In tmux control mode (`[terminal] tmux_control_mode`, `docs/terminal-mode.md`)
 nothing is polled: the terminal's page draws each pane at the rectangle tmux's
-layout gives it, so it says those rectangles itself whenever they change
-(`PaneBridge.reportTerminalPanes`) — where the panes' first cell is, a cell's
-size, the shown window's panes, and every pane's window, mode and
-`@devhub-nvim` — and the overlay moves in the same frame as the panes it sits
-on (a split, a zoom, a window switch). The pty host's control client hears a
+layout gives it, and the Neovim in a pane is that pane's content
+(`placeNeovims`), moved by the same transforms as the pane on a split, a
+close, a zoom or a window switch (`docs/pane-motion.md`). What the page says
+is what each pane is (`PaneBridge.reportTerminalPanes`: the shown window's
+panes, the active one, every pane's mode and `@devhub-nvim`, the client and
+its prefixes, and whether something it draws over the panes has the keys). The pty host's control client hears a
 mode change from tmux at once (`%pane-mode-changed`) and `@devhub-nvim`
 through a subscription (`refresh-client -B`, which tmux checks once a
 second); DevHub's `nvim` also writes an OSC tmux does not know
@@ -1145,11 +1241,20 @@ waiting on a terminal's Neovim gets no other file.
 
 **The keyboard.** The overlay has the keys whenever its terminal would and
 its pane is tmux's active pane, shown. DevHub's chords are caught first, as on
-every page. The tmux prefix typed in it is tmux's: DevHub puts its client in
+every page. The terminal and its Neovims are one page, so the keys reach it
+whichever has them. Main keeps whose they are, reads each key in the page's
+`before-input-event`, and pushes the page which Neovim has them
+(`TerminalNeovimsWire.keys`). The page moves its focus to that Neovim's
+input, or to the terminal's. A key main takes on the way in — one that gives
+a Neovim the keys, or tmux's prefix typed in one — is typed by the page where
+it was meant (`onTerminalNeovimKey`, `NeovimEditor.typeKey`, the surface's
+`typeKey`). A press reports where the person put the keys
+(`reportNeovimPointer`). On that page Cmd+A/C/X/Z are Neovim's while a
+Neovim has the keys (`ChordHost.neovimHasKeys`). The tmux prefix typed in it is tmux's: DevHub puts its client in
 the prefix table (`switch-client -T prefix`) and the terminal takes the next
 key; once that binding ran (a zoom, a pane switch, a window switch), the keys
 come back if the overlaid pane is still the active one. In control mode the
-prefix is handed to the terminal's page as the keystroke it was, since that
+prefix is typed into the terminal surface as the keystroke it was, since that
 page's control client keeps its own place in tmux's key tables
 (`keyGuard.ts`). A binding that opens
 a prompt or a chooser (`:`, `[`, `w`, `s`, `,`…) keeps them in the terminal
@@ -1175,14 +1280,14 @@ and modifyOtherKeys (honoured with `extended-keys on`), and reads every
 encoding tmux answers with: legacy bytes, CSI u (`extended-keys-format
 csi-u`), xterm's `CSI 27;m;c~`, cursor and function keys with modifiers, ESC
 before a key as Alt. It is the shim's own doing, so it works the same on an
-SSH host, and nothing comes twice: keys typed in the overlay go over RPC, and
-a key the terminal page would hand to the pane is taken from the page. When
+SSH host, and nothing comes twice: keys typed in the Neovim go over RPC, and
+a key the terminal would hand to the pane is taken from it. When
 the Neovim exits the shim ends the reader and gives the tty and tmux's modes
 back before it exits with the Neovim's status.
 
 Limits: DevHub's terminals only (an Agent's own pane, `ag-`, gets the TUI);
 without tmux control mode nothing drawn by tmux over a pane
-(`display-popup`, `display-menu`) shows over an overlay; a binding of the person's own that opens a prompt is not
+(`display-popup`, `display-menu`) shows over a Neovim, and nothing moves; a binding of the person's own that opens a prompt is not
 known as one; in bash or fish, a startup file that puts another `nvim`'s
 directory in front of the PATH shadows the shim.
 
@@ -1211,9 +1316,9 @@ follows it wherever a Neovim lives, and nothing on screen leaves:
   server's grids, windows and highlights (keeping its colours) in order
   with the new server's first events: the old frame stays until the new
   server's first `flush`, so there is no blank frame, no shell and no TUI
-  between. The overlay, its pane, its placement and the keys are not
-  touched; main hears nothing (no `ended`). The old server's GUI windows
-  are closed on the page.
+  between. The Neovim, its pane, its place and the keys are not touched;
+  main hears nothing (no `ended`). The old server's GUI windows
+  are closed.
 - _The pane_ (`neovimRestart.ts`): the new server is the old one's child,
   not the pane's, so whatever waited on the old one would see it exit 0 —
   the shim would give the pane back to the shell and `git commit` would go
@@ -1226,6 +1331,32 @@ follows it wherever a Neovim lives, and nothing on screen leaves:
   the first server exits, the program waits on each restarted server by
   its pid and ends with the last one's status: `:restart` then `:wq` in a
   `git commit` makes the commit, `:cq 3` after a restart is status 3.
+- _DevHub's own windows_ (`neovimSession.ts`): `:restart` writes a
+  session with the person's 'sessionoptions'. With `blank` in it, a GUI
+  window (`gui.webview`, `devhub://<title>/<id>`) or the pager was saved as
+  an empty window: the session came back with a dead Outline in it,
+  squeezed to a column or three, and current when the cursor had been in
+  it. After any session is written (`SessionWritePost`) DevHub appends what
+  to do once it is sourced: close the windows that were DevHub's, their
+  room to the windows beside them (not evened out by 'equalalways'), and
+  make current the window edited before (`wincmd p`) if the current one
+  was DevHub's. At every attach a `devhub://` window with no GUI window
+  behind it (a session written before) is closed the same way.
+- _The sizes_: the new server sources the session once a UI is attached
+  (it is now attached to once, at its size, as any first UI; it used to be
+  a priming attach at half the size), so the sizes saved
+  before that attach were of the server's one first window, and put back
+  after it they gave that window every column but one (a two-window
+  session came back 132 and 1 wide). An attach now puts back a tab's sizes
+  only over the windows it saved. The session DevHub appended to also
+  carries each window's size and the screen's; once it has loaded, at the
+  real attach, back at that screen size, every window is put back at its
+  size exactly (the windows that took a closed GUI window's room with that
+  room); at any other size the sizes it loaded at are scaled. A Neovim
+  still starting when DevHub attaches (`nvim -o a b`) has its windows'
+  sizes scaled the same way from `VimEnter`. Scaling counts a window's
+  status line or separator as a cell that does not grow. `cmdheight` stays
+  the person's through all of it (`_keep_cmdheight`).
 - A `devhub-nvim` Neovim that restarted is adopted again by its socket at
   the next open, as after a DevHub restart (its `$TMUX_PANE` is the
   keeper's, inherited).
@@ -1277,6 +1408,37 @@ editor half); `Cmd+Q O` between the halves; resize; switching Workspaces;
 `exit` in a session's last shell (attached again); a DevHub restart (the
 `devhub-nvim` Neovim adopted, its unsaved edit drawn).
 
+Drawn in the terminal's page (DevHub run under Xvfb at 2×, the dotfiles'
+settings with control mode, tmux.conf and Neovim config). These were checked:
+
+- the `devhub-nvim` window's Neovim and a `nvim` typed in a pane, side by
+  side in one tmux window, each with its own UI, the keys moving between
+  them with tmux's pane moves;
+- typing; the prefix (`C-q z`) from a Neovim and the keys coming back;
+- the command line and its completion menu;
+- a snacks picker (framed) and `vim.ui.select` through it;
+- fidget's and `vim.notify`'s notifications;
+- `:DevhubGuiDemo`'s GUI window;
+- `:restart`, followed with the pane, the place and the keys kept; with
+  `:DevhubGuiDemo`'s Outline open and current beside a split: no Outline
+  after it, the window edited before current, every size as it was, the
+  Outline's columns to the window beside it, and the same after a second
+  `:restart` (`neovimSession.real.test.ts` too);
+- `cmdheight` (2) after the first attach (`nvim -o`: 19 and 18 rows), a
+  DevHub restart, `:restart`, a tmux split below the pane and its close,
+  and a zoom and unzoom: it stayed 2 each time, the windows' rows given and
+  taken by the windows (a pane made shorter takes them from the last
+  window, as Neovim does, and growing back gives them to it);
+- a window resize;
+- a DevHub restart (both Neovims attached again);
+- the Neovim host killed (both reconnect);
+- one pane's Neovim killed (its pane back to the shell, the rest untouched);
+- without control mode, the Neovim placed over its pane's cells of the
+  xterm.js screen.
+
+Not checked again: an IME's preedit (Xvfb has none; its code is unchanged,
+in the same textarea) and SSH hosts.
+
 ## Limitations
 
 - Dev containers: refused with a sentence.
@@ -1306,7 +1468,7 @@ editor half); `Cmd+Q O` between the halves; resize; switching Workspaces;
   parameter); one on prose is not drawn. A plain text float's (a
   diagnostic's) are carried.
 - No semantic styling of diagnostics yet (`ext_hlstate` names the groups,
-  only fillers and `~` use them).
+  only `~` and a few chrome groups use them).
 - A GUI buffer shown in two windows has its content (one page) in one of
   them — the current window when it is one, else the
   first — and the other says where it is; a click there moves the cursor in.
@@ -1343,8 +1505,9 @@ across DevHub:
   candidate lies over the word it completes.
 - _Kinds_ are vector marks (`kinds.ts`), not Nerd Font glyphs or letters:
   eight shapes for LSP's twenty-five kinds — `∧` a callable (an action),
-  `●` a value, `○` a variable (a place a value goes), `□` a field (a slot
-  of a structure), `■` a type (the structure), `–` a keyword, `◇` a
+  `●` a value, `○` a variable (a place a value goes), `⊔` a field (a slot
+  of a structure: a tray, open at the top, since a hollow square is what
+  a missing glyph looks like), `■` a type (the structure), `–` a keyword, `◇` a
   module, `⋯` a snippet (text with gaps), `=` text. Eight are learnt at a
   glance; a glyph per kind at cap height is a puzzle. A mark is a cap
   height square on the baseline, as tall as the capitals beside it, its
@@ -1372,8 +1535,8 @@ across DevHub:
 buttons — the person preferred it to a flat band with quiet key hints).
 Round 7 took away the coloured, thicker stripe on its left: the state is
 the label in its header (and in the panel's list), so the stripe said it
-twice and broke the card's one border. No other DevHub card drew one; a
-plugin's own `ui.card{ accent = … }` still can.
+twice and broke the card's one border. No DevHub surface draws one; a
+plugin's own `ui.card{ accent = … }` rings the card in its colour instead.
 
 **Toward a GUI editor: what still looks like a terminal.**
 
@@ -1394,8 +1557,7 @@ reason. A matter of taste is mocked first and the person picks.
 
 - Do: draw what cells only approximate as what it means — a separator as
   a true line between two grounds, a selection as a continuous fill with
-  no seam between cells, `~` past the end left out, a diff's filler
-  hatched, box drawing and Powerline glyphs as crisp geometry, a float's
+  no seam between cells, `~` past the end left out, box drawing and Powerline glyphs as crisp geometry, a float's
   border as a line with the editor showing through its gaps, underlines
   and undercurl as a typesetter strokes them. Proper vertical centring and
   bar height in status lines.
@@ -1558,25 +1720,23 @@ ENTER`) — done (round 9): `ext_messages` on, Neovim 0.12 only, which asks
    picked the corner for ordinary messages, the pager for long output and
    the command line's box for prompts (Messages). `ui2` stays off: it and
    DevHub's `ext_cmdline` exclude each other.
-7. _Sign, number and fold columns_ — fold chevrons (rounds 2–3 drew the
-   fold column's `-`/`+` as chevrons, an open fold's only on hover; taken
-   back in round 5 as an invention; back in round 9, mock 3, the person's
-   pick): `⌄` and `›` always, never on hover alone (nothing only the mouse
-   finds), and only where `foldcolumn` shows a column. Signs and numbers
-   as Neovim draws them.
+7. _Sign, number and fold columns_ — as Neovim draws them, cells. Rounds
+   2–3 drew the fold column's `-`/`+` as chevrons (an open fold's only on
+   hover), taken back in round 5 as an invention; round 9 brought them
+   back (`⌄`/`›`, mock 3) with a closed fold's line as `›`, its words in
+   the UI face, a dim line count and a fading hairline. Taken back again:
+   a fold's line is its `foldtext` and `fold:` fill, and the fold column
+   its marks, as the person's config has Neovim draw them.
 8. ~~_Indent guides_~~ — round 3 redrew any guide plugin's character as
    one light line at the cell's left edge; taken back in round 5. A guide
    is the plugin's own character where its config draws it; box-drawing
    characters are continuous across `linespace` as all box drawing is.
 9. ~~_Diagnostic virtual text and inlay hints as pills_~~ — taken back in
    round 5: square, as the highlight says.
-10. _Diff filler lines_ — done: a row that is, from some column on, only
-    `-` in `DiffDelete`'s ground (the default `diff:`) is a hatched band
-    of thin diagonals in its foreground, continuous from row to row, as
-    GUI diff views mark lines the other side has. A person's `diff:` is
-    kept. Folds are `›`, their words and a dim count (round 9, mock 3);
-    a person's own `foldtext` is their words, set in the UI face as they
-    are ("Decorations in a proportional face").
+10. ~~_Diff filler lines_~~ — a row that was, from some column on, only
+    `-` in `DiffDelete`'s ground was drawn as a hatched band of thin
+    diagonals. Taken back: a filler row is Neovim's `diff:` character in
+    `DiffDelete`, as every diff line is what Neovim says.
 11. _The block cursor and its cell_ — done: the block is square (round 5; its
     rounded corners were taken back), it still shows the character in the
     cursor's foreground, and the blink (`guicursor`'s) fades in and out

@@ -9,7 +9,7 @@
  */
 
 import { spawn, type ChildProcess } from "node:child_process";
-import { existsSync, rmSync } from "node:fs";
+import { existsSync, rmSync, writeFileSync } from "node:fs";
 import { join } from "node:path";
 import { afterEach, describe, expect, it } from "vitest";
 import { NeovimClient } from "./neovimRpc.js";
@@ -263,6 +263,243 @@ describe.skipIf(NVIM === undefined)("DevHub as a real Neovim's UI", () => {
 			expect(await ui.request("nvim_exec_lua", [widths, []])).toEqual(
 				widthsBefore,
 			);
+			client.close();
+		},
+	);
+
+	it(
+		"gives a Neovim that grew at the attach its rows in the windows, not the command line",
+		{ timeout: 15_000 },
+		async () => {
+			// An `--embed` Neovim before its first UI: 24 rows, the person's
+			// cmdheight 2. The attach is taller: the window takes the rows.
+			const client = await startNvim();
+			await client.request("nvim_exec_lua", ["vim.o.cmdheight = 2", []]);
+			const ui = new NeovimUi(client, {
+				read: () => Promise.resolve(""),
+				write: () => undefined,
+			});
+			const sink: NeovimUiSink = {
+				redraw: () => undefined,
+				guiWindows: () => undefined,
+				guiOpen: () => undefined,
+				guiClose: () => undefined,
+				guiSend: () => undefined,
+			};
+			await ui.attach(sink, 60, 40);
+			const sizes = `return { vim.o.lines, vim.o.cmdheight, vim.api.nvim_win_get_height(0) }`;
+			// lines, cmdheight, the window (a status line under it).
+			expect(await ui.request("nvim_exec_lua", [sizes, []])).toEqual([
+				40, 2, 37,
+			]);
+			// A split, attached again at another size: still the person's
+			// cmdheight, the windows sharing the rest in the same proportion.
+			await ui.request("nvim_exec_lua", ["vim.cmd('split | resize 9')", []]);
+			client.close();
+			const again = await NeovimClient.connect(lastSocket);
+			const ui2 = new NeovimUi(again, {
+				read: () => Promise.resolve(""),
+				write: () => undefined,
+			});
+			await ui2.attach(sink, 60, 60);
+			const split = `return { vim.o.lines, vim.o.cmdheight, unpack(vim.tbl_map(vim.api.nvim_win_get_height, vim.api.nvim_tabpage_list_wins(0))) }`;
+			const [lines, cmdheight, upper, lower] = (await ui2.request(
+				"nvim_exec_lua",
+				[split, []],
+			)) as number[];
+			expect([lines, cmdheight]).toEqual([60, 2]);
+			// Two status lines under the two windows.
+			expect(upper! + lower! + 2 + cmdheight!).toBe(60);
+			expect(upper).toBeGreaterThan(9);
+			expect(upper).toBeLessThan(lower! / 2);
+			again.close();
+		},
+	);
+
+	it(
+		"attaches once to an --embed Neovim waiting for its first UI: the config runs at the real size, its cmdheight kept",
+		{ timeout: 15_000 },
+		async () => {
+			const scratch = makeSocketDir("nvim-first");
+			directories.push(scratch);
+			const socket = join(scratch, "n.sock");
+			const file = join(scratch, "text.txt");
+			writeFileSync(file, "first line of the file\nsecond\n");
+			const start = async (config: string) => {
+				const init = join(scratch, `init-${String(children.length)}.lua`);
+				writeFileSync(init, config);
+				rmSync(socket, { force: true });
+				// The shim's way (`terminalNeovimShim.ts`): `--embed --listen`,
+				// its stdin a pipe nothing writes to.
+				const child = spawn(
+					NVIM as string,
+					["--embed", "--listen", socket, "-u", init, "-i", "NONE", "-n", file],
+					{ stdio: ["pipe", "ignore", "ignore"] },
+				);
+				children.push(child);
+				for (
+					let attempt = 0;
+					attempt < 200 && !existsSync(socket);
+					attempt += 1
+				)
+					await new Promise((resolve) => setTimeout(resolve, 25));
+				const client = await NeovimClient.connect(socket);
+				const asked: string[] = [];
+				const request = client.request.bind(client);
+				client.request = (method, params) => {
+					asked.push(
+						method === "nvim_call_atomic"
+							? (params[0] as [string][]).map(([m]) => m).join("+")
+							: method,
+					);
+					return request(method, params);
+				};
+				const state = initialUiState();
+				const ui = new NeovimUi(client, {
+					read: () => Promise.resolve(""),
+					write: () => undefined,
+				});
+				const sink: NeovimUiSink = {
+					redraw: (batches) => {
+						applyRedraw(state, batches);
+					},
+					guiWindows: () => undefined,
+					guiOpen: () => undefined,
+					guiClose: () => undefined,
+					guiSend: () => undefined,
+				};
+				await ui.attach(sink, 60, 40);
+				return { client, ui, asked, state, sink };
+			};
+			const sizes = `return { vim.o.lines, vim.o.columns, vim.o.cmdheight, vim.api.nvim_win_get_height(0), vim.g.config_saw }`;
+
+			// The config sees the real size; its cmdheight 2 stays.
+			const first = await start(
+				"vim.o.cmdheight = 2\nvim.g.config_saw = vim.o.columns .. 'x' .. vim.o.lines",
+			);
+			const attaches = first.asked.filter((m) => m.includes("nvim_ui_attach"));
+			expect(attaches).toEqual(["nvim_exec_lua+nvim_ui_attach+nvim_exec_lua"]);
+			expect(first.asked).not.toContain("nvim_ui_detach");
+			expect(await first.ui.request("nvim_exec_lua", [sizes, []])).toEqual([
+				40,
+				60,
+				2,
+				37,
+				"60x40",
+			]);
+			// Neovim's first screen came to this UI: the file in its window.
+			const text = [...first.state.grids.values()].some((grid) =>
+				gridRowText(grid, 0).startsWith("first line of the file"),
+			);
+			expect(text).toBe(true);
+			// Attached again (a page that loaded again): still the person's 2.
+			first.client.close();
+			const again = await NeovimClient.connect(socket);
+			const ui2 = new NeovimUi(again, {
+				read: () => Promise.resolve(""),
+				write: () => undefined,
+			});
+			await ui2.attach(first.sink, 60, 30);
+			expect(await ui2.request("nvim_exec_lua", [sizes, []])).toEqual([
+				30,
+				60,
+				2,
+				27,
+				"60x40",
+			]);
+			again.close();
+
+			// A config that leaves cmdheight alone: Neovim's 1, not the 0 the
+			// attach set before the config ran.
+			const plain = await start("vim.g.config_saw = 'plain'");
+			expect(await plain.ui.request("nvim_exec_lua", [sizes, []])).toEqual([
+				40,
+				60,
+				1,
+				38,
+				"plain",
+			]);
+			plain.client.close();
+
+			// A config that waits before it sets cmdheight: Neovim answers
+			// DevHub's request after the attach while it waits, and the value
+			// the config sets after is still the person's.
+			const waits = await start(
+				"vim.wait(300, function() return false end)\nvim.o.cmdheight = 3\nvim.g.config_saw = 'waited'",
+			);
+			// (The attach may be answered while it waits too: started is after.)
+			while ((await waits.ui.request("nvim_get_vvar", ["vim_did_enter"])) !== 1)
+				await new Promise((resolve) => setTimeout(resolve, 25));
+			expect(await waits.ui.request("nvim_exec_lua", [sizes, []])).toEqual([
+				40,
+				60,
+				3,
+				36,
+				"waited",
+			]);
+			waits.client.close();
+			const later = await NeovimClient.connect(socket);
+			const ui3 = new NeovimUi(later, {
+				read: () => Promise.resolve(""),
+				write: () => undefined,
+			});
+			await ui3.attach(waits.sink, 60, 30);
+			expect(
+				(await ui3.request("nvim_exec_lua", [sizes, []])) as unknown[],
+			).toEqual([30, 60, 3, 26, "waited"]);
+			later.close();
+		},
+	);
+
+	it(
+		"drops what it would tell a UI whose channel has gone, and tells the next UI",
+		{ timeout: 15_000 },
+		async () => {
+			const h = await attached(60, 20);
+			// DevHub quits: its channel closes, the Neovim runs on.
+			h.ui.client.close();
+			const other = await NeovimClient.connect(lastSocket);
+			await other.request("nvim_exec_lua", [
+				`local M = package.loaded.devhub_gui
+				vim.cmd("messages clear")
+				-- What a window event or a timer does while no UI is there.
+				M._schedule_place()
+				vim.schedule(function() M._event("notify", { msg = "x" }) end)
+				vim.schedule(M._report)`,
+				[],
+			]);
+			await new Promise((resolve) => setTimeout(resolve, 200));
+			const messages = (await other.request("nvim_exec_lua", [
+				'return vim.fn.execute("messages") .. vim.v.errmsg',
+				[],
+			])) as string;
+			expect(messages).not.toContain("Invalid channel");
+			other.close();
+			// A new DevHub attaches: it is told what happens from then on.
+			const client = await NeovimClient.connect(lastSocket);
+			const events: string[] = [];
+			const ui = new NeovimUi(client, {
+				read: () => Promise.resolve(""),
+				write: () => undefined,
+			});
+			await ui.attach(
+				{
+					redraw: () => undefined,
+					guiWindows: () => undefined,
+					guiOpen: () => undefined,
+					guiClose: () => undefined,
+					guiSend: () => undefined,
+					guiEvent: (kind) => events.push(kind),
+				},
+				60,
+				20,
+			);
+			await ui.request("nvim_exec_lua", [
+				'package.loaded.devhub_gui._event("notify", { msg = "y" })',
+				[],
+			]);
+			await new Promise((resolve) => setTimeout(resolve, 100));
+			expect(events).toContain("notify");
 			client.close();
 		},
 	);
@@ -979,6 +1216,8 @@ describe.skipIf(NVIM === undefined)("DevHub as a real Neovim's UI", () => {
 			"the query in Insert mode",
 		);
 		const placed = frames()[0] as Record<string, Record<string, unknown>>;
+		// Its windows, claimed for the page: frame, list, query, preview.
+		expect((frames()[0] as { wins: number[] }).wins).toHaveLength(4);
 		expect(placed["frame"]).toMatchObject({
 			row: 2,
 			col: 4,

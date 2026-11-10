@@ -55,7 +55,9 @@ durations and curves:
 | a small control popping in (Stop, the way back to the end, a check) | `--motion-slower` 320 ms                        | `--ease-pop`      | from `--motion-scale-pop`                                             |
 | something leaving                                                   | `--motion-exit` 140 ms                          | `--ease-exit`     | fades, half a rise, in place                                          |
 | a change of place (FLIP glide)                                      | 240 ms (`GLIDE_MS`)                             | `--ease-standard` | `translate()` only                                                    |
+| a transcript following an entry that arrived (`followGlide.ts`)     | 167 ms (`FOLLOW_GLIDE_MS`)                      | WinUI's point to point `(0.55, 0.55, 0, 1)` | the transcript's `translateY()` only                  |
 | a disclosure opening or closing                                     | `--motion-slow`                                 | `--ease-standard` | its own block size                                                    |
+| a scroll by the wheel in a terminal or Neovim ("Scrolling")             | 120 ms (`GLIDE_MS`); a key's scroll in Neovim 90 ms (`EASE_MS`) | ease-out cubic `1 - (1 - t)³` | the content's `translateY()` only |
 | panes and Neovim windows as their layout changes (`docs/pane-motion.md`) | 167 ms (zoom 250, a key's step 83, a drag 0; a window or tab switch WinUI's slide, 300 ms) | WinUI's point to point `(0.55, 0.55, 0, 1)` (`paneMotion.ts`) | `translate()` of nested clips and content, `opacity` |
 
 Repeating motion (the activity dots, a spinner) is what something is doing
@@ -63,6 +65,85 @@ now; it is the only motion with no end, and it stops under Reduce Motion.
 
 A theme change is not a motion: the new colours land in one frame
 (`applyPalette` turns transitions off while the variables change).
+
+## Scrolling
+
+What the person said: scrolling with the wheel caught, and looked as if
+the content were being rewritten. Two rules, on the terminal's panes and
+Neovim's windows alike:
+
+1. **Every wheel tick scrolls at least one line, and no pixel is lost**
+   (`shell/neovim/wheelLines.ts`). A mouse notch is a few pixels on a Mac
+   (4 for a slow turn), 120 on Linux, and a trackpad's first event of a
+   swipe one or two: an event that starts a movement — the first after a
+   pause of 50 ms (`TICK_GAP_MS`), or the first the other way — is a tick,
+   and moves a whole line however small it is. Inside a movement the
+   pixels add up and every whole line is given as it is reached; the line
+   a tick took ahead of its pixels is paid back by the pixels after it, so
+   a swipe moves by exactly the lines its pixels make. 50 ms is the gap
+   that tells them apart: a trackpad (momentum included) sends an event
+   every frame, 8–17 ms; a slowly turned wheel sends its notches 60 ms and
+   more apart.
+2. **What moves glides, and only by a transform, ending on the program's
+   own picture.** The program (tmux, Neovim) scrolls by whole lines in its
+   own grid; DevHub draws the new grid moved back by the rows it scrolled
+   and lets it go to rest, with the old picture (a "ghost") under it
+   bringing in the rows from the edge, so no row is ever blank while it
+   slides (`smoothScroll.ts`, `GridPainter`). Its last frame is the grid as
+   the program drew it.
+
+**Timings.** A tick's line, and every scroll of a tmux pane's copy mode,
+glide in **120 ms on an ease-out cubic** (`GLIDE_MS`). That is VS Code's
+smooth wheel scroll (125 ms), on the curve a scroll decelerates by: it is
+half way in 25 ms and 90% in 65 ms, so a tick answers in the frame it
+lands in and settles with no visible stop; anything slower reads as the
+content lagging the hand. Ticks in quick succession each start from where
+the content is drawn, so a turned wheel is one continuous motion. A key's
+scroll in Neovim (`<C-d>`, `zz`, a search) eases in 90 ms (`EASE_MS`),
+as before. A trackpad is followed pixel for pixel, never animated: the
+content is under the finger, and momentum is the trackpad's own.
+
+**Per surface.**
+
+- **Neovim's windows** (the GUI, and a Neovim in a tmux pane): the display
+  follows the trackpad in pixels with Neovim led a line ahead (as built
+  earlier); a tick now goes to a whole line at least one past where the
+  display was going and glides there, Neovim asked for that line and no
+  further (a single notch used to lead Neovim up to a window ahead, and
+  the display jumped to it). Neovim's own `win_viewport` `scroll_delta`
+  moves the content (`shifted`), so what DevHub draws is always what
+  Neovim scrolled. Outside Normal mode, or with a mapped wheel, the
+  wheel is Neovim's own `<ScrollWheelUp/Down>` per line of pixels, by the
+  same rule.
+- **tmux, a shell's history (copy mode):** one WheelUpPane/WheelDownPane
+  binding turn per line, the person's own binding (`-N 1` is a line). The
+  tick that puts the pane into copy mode scrolls it too (tmux's
+  `copy-mode -e` alone only enters). Lines that come while the last ones
+  are being scrolled are merged into one `send-keys -X -N n` when the
+  binding is a plain scroll (`scaledWheel`), so a flick does not queue a
+  round trip per line. The page knows how far the mode scrolled from its
+  state (`history - scroll`, `copyScrolled`) and slides the next picture in
+  from there (`copyShift`); leaving copy mode by scrolling to the end
+  slides down to the live screen.
+- **tmux, a program that takes the mouse** (less `--mouse`, htop, a Neovim
+  TUI): a wheel report per line, by the same rule, so a tick is at least
+  one. It is not smooth, and cannot be: DevHub only forwards the wheel;
+  the program decides how far to scroll and redraws its screen as text,
+  and nothing says by how many rows it moved (guessing it from the rows
+  would slide a screen that changed for another reason). The step is the
+  program's own.
+
+**Reduce Motion:** a tick lands on its line at once, and a tmux pane's
+scroll is drawn at once; a trackpad is still followed, which is the
+person's own hand, not an animation.
+
+Measured on Xvfb at deviceScaleFactor 2, 60 fps screen captures, the
+content's offset frame by frame: a 4 px tick in Neovim moved 4 px and
+went back to where it was (no line) before, and over a shell's history
+nothing moved at all (the wheel's binding never reached the pane: its
+`if-shell` arm aimed at `=` was run outside a mouse event); after, a 4 px
+tick is one line in both, gliding 8, 27, 30, 32, 33 px (dpr 2) and
+resting; a 120 px notch is 7 lines in one glide, never back.
 
 ## Start and end equal the layout
 
@@ -79,8 +160,17 @@ running glide is not mistaken for the layout. One that was elsewhere is
 translated back to where it was _seen_ (its last place plus how far a glide
 still running had it) and let go. A change mid-glide therefore starts from
 exactly where the element is drawn, and every glide ends on the layout.
-Name leaves, never their containers, or a child glides twice. The
-Orchestrator board uses it for its cards and lane headings.
+What arrives comes into a place that is clear: while rows are still gliding
+out of its slot to make room for it, it is not drawn (opacity 0, held by the
+arrival's delay), and it rises in once the last of them has landed — so in no
+frame is a new row over one still passing through. Name leaves, never their
+containers, or a child glides twice. The
+Orchestrator board uses it for its cards and lane headings, and the Sidebar
+for its rows when the Orchestrator row's group changes shape (a lane
+change, an arrival, a fold): `cause` says which commits may move things
+(every commit is still measured), and `dimBeyond` dips a row that passes
+over others to faint on the way (`docs/orchestrator.md`, "The
+orchestrator's work in the Sidebar").
 
 Anything positioned from a measurement (the Smart Buttons on the
 composer) is placed in the frame the measurement changes in — a
@@ -117,6 +207,57 @@ each way before; after, no frame shows a view off its place, and the
 content area is empty for 2–4 frames. The same holds over a split and the
 Orchestrator's board.
 
+## Following new entries
+
+Each entry that arrives in a conversation — a message, a Bash command, a
+tool call, an answer, a request — comes in from below, and the transcript
+following it is shown moving, not jumping. Two motions, one per cause, each
+with a deliberate curve:
+
+- **The entry appears**: `conversation-rise-in`, the arrival every DevHub
+  card and notice makes — it fades in from nothing while rising
+  `--motion-rise` and growing from `--motion-scale-in`, on `--ease-enter`
+  over `--motion-slow` (240 ms). An arrival decelerates: it is fastest when
+  it is least visible and settles gently, so the eye lands on it at rest.
+  Only entries `useFreshEntries` marks rise in: output arriving, a few at a
+  time, never a history loading; and the mark is put on the element once,
+  so text streaming into an entry afterwards never starts it again.
+- **The transcript follows it** (only while it is following the end): the
+  scroll position is set to the end at once — the real `scrollTop`, so the
+  person's next scroll, find and "at the bottom" read the true layout — and
+  the transcript is drawn translated back down by exactly how far the
+  scroll moved, then let go to `none` (FLIP, `followGlide.ts`). The motion
+  is a change of place, so it is the one DevHub's panes make
+  (`docs/pane-motion.md`): WinUI's point to point curve, 167 ms. It starts
+  at speed, so the follow reads as the lines being pushed up by what
+  arrived rather than a pause and a scroll, and stops hard on the layout
+  with no overshoot. It is shorter than the fade, so the entry is in its
+  place while it is still finishing appearing; together the entry slides up
+  from under the composer and fades in.
+
+The rules that keep it exact:
+
+- **Interrupted, it starts where it is drawn.** Entries arriving in quick
+  succession each start a new glide from the transform the running one has
+  at that moment (read off the computed style) plus the new scroll
+  distance, and every glide ends on `none`. Nothing jitters, nothing warps,
+  and the end is the layout to the pixel.
+- **Not following, nothing moves.** A transcript the person has scrolled up
+  in is held by scroll anchoring as before; what arrives rises in at the
+  end, out of view, and "New output" says so.
+- **Streaming is followed by the scroll alone.** An answer growing token by
+  token is not an arrival; the end is followed as it was, under any glide
+  still running.
+- **The glide never lengthens the scroll.** A translated box counts towards
+  its scroller's overflow, so the transcript sits in `.conversation-follow`,
+  which clips its block overflow (`overflow-y: clip`, not a scroll
+  container): what the glide moves past the end is under the composer.
+- **A jump is a jump.** The way back to the end, a send from far up, a pane
+  shown again: any running glide ends on the layout first, and nothing
+  that arrived while the pane was set aside glides when it is shown.
+- **Reduce Motion:** the tokens take the rise and scale to nothing, so an
+  entry only fades, and the follow is the jump it always was.
+
 ## Reserved space for late content
 
 What will appear later has its room already, at its final size:
@@ -126,9 +267,12 @@ What will appear later has its room already, at its final size:
   echo takes its place without moving anything.
 - **What comes and goes with a state keeps its room.** The activity line's
   room is kept while no turn runs (`conversation-activity-slot`); the
-  composer's footer row keeps a line for the context readout; the Smart
-  Buttons' reserve under the transcript is held while the stack stands on
-  the composer, not followed as its lines leave and return.
+  composer's footer row keeps a line for the context readout.
+- **What floats keeps no room.** The Smart Buttons on the composer and the
+  way back to the end float over the transcript's last lines; the
+  transcript ends right above the composer. (A reserve for the buttons,
+  held at the most they had ever taken, was a gap at the foot of every
+  conversation, and was removed.)
 - **A row's parts are there from the row's first frame.** An answer's
   Copy row is drawn with its first block of text, empty or not.
 - **Images have a size before they are decoded.** A thumbnail is a fixed
@@ -155,7 +299,18 @@ What will appear later has its room already, at its final size:
 - **A scrollbar never takes room it did not have.** DevHub's scrollbars are
   styled, so never overlays, on the Mac too: every list that can grow
   keeps the bar's gutter (`scrollbar-gutter: stable`; `both-edges` where
-  the column is centred).
+  the column is centred). Content never sits under a bar: where there is
+  no room to keep for one — compact mode's rail, one 26px entry in a 40px
+  pane — no bar is drawn and the pointer grows the rail into the floating
+  Sidebar, which has its gutter (`tokens.css`; guarded in
+  `scrollbars.test.ts`). Two written exceptions, both menus whose rows
+  are bands inset alike on both sides, where a kept gutter would be a
+  strip down the right that every row stops short of: tmux's menus
+  (`menu.css`), whose items are fixed while one is open, so it never
+  grows past its height; and the completion menu (`completionMenu.css`),
+  which can, but only past sixteen candidates — then its column narrows
+  by the bar once, a cost taken so that the menu seen most is symmetric
+  every other time.
 - **Skeletons equal the content.** A loading state is the height of what
   loads into it, or the place is empty until the content is ready.
 
@@ -165,7 +320,9 @@ A transcript follows its end while it is at the end, and stays exactly
 where it is otherwise (`followScroll.ts`). Scrolled up, the browser's own
 `overflow-anchor` keeps the line being read still while things above it
 change; following, the end is the anchor and `overflow-anchor` is off. New
-output is followed only by the scroll, never by moving entries. Anything
+output is followed by the scroll, shown as one glide of the whole transcript
+when an entry arrived ("Following new entries"); entries never move
+relative to one another. Anything
 that changes the transcript's length without new output (a reserve, a
 status line) must not change it at all — see the reserved-space rules —
 because a followed transcript moves by every pixel of it.
@@ -189,8 +346,11 @@ because a followed transcript moves by every pixel of it.
   completion stylesheets are held to it too: the Neovim cursor glides by a
   `translate` from where it was seen to its cell (`glideCursor`), never
   across a scroll; a notification line rises and fades in at its full
-  height and fades out in place; the completion and tmux menus keep their
-  bar's gutter. Panes moving as a layout changes are
+  height and fades out in place. The same test holds the gutter rule's
+  completion-menu exception to its place: `scrollbar-gutter: auto`, the
+  declaration that gives the gutter up on purpose, is written in
+  `completionMenu.css` and nowhere else, and `scrollbars.test.ts` lists
+  the menu as the one growing list that gives its gutter up. Panes moving as a layout changes are
   `docs/pane-motion.md`'s, held by `paneMotion.test.ts`,
   `controlMotion.test.ts` and `windowMotion.test.ts`: every transition
   ends on the resting placement exactly.
@@ -207,6 +367,11 @@ because a followed transcript moves by every pixel of it.
   drawn, then lands at that size; a drag is followed at once.
 - `apps/desktop/src/shell/agents/orchestratorScreen.test.tsx`: the answer
   composer keeps its quick replies' row while there are none.
+- `apps/desktop/src/shell/conversation/followGlide.test.tsx`: following an
+  entry that arrived glides from where the transcript was seen to `none`,
+  on the point to point curve; an interrupted glide starts from the drawn
+  offset plus the new distance; streaming growth, a transcript scrolled up
+  and Reduce Motion do not glide.
 - `apps/desktop/src/shell/conversation/stability.test.tsx`: the "sending"
   bubble has its echo's structure (so its height), an answer's Copy row is
   there from its first block, the activity line's room is kept, and Copy

@@ -16,7 +16,7 @@ computation was off by one something else broke:
 - borders garbled while a window scrolled (a scroll blit crossing the
   separator's cells);
 - the Neovim overlay hidden under tmux prompts (one view cleared to make
-  room for another);
+  room for another, while the Neovim was a view of its own);
 - the glyph under the cursor a pixel off (page text, not the row's painter);
 - a transparent canvas turning subpixel antialiasing off;
 - a separator's colour borrowed from the highlights scrolling past beside it
@@ -57,7 +57,9 @@ What follows the rule in code:
   DevHub surface in a band of its own (below), not a decoration of
   Neovim's grid.
 - `GridPainter.over(grid, part)`: what the page lays over a grid — riders,
-  the cursor, covers — is in a clip of that grid's own in its level
+  the cursor, covers — is in a clip of that grid's own in its level (and
+  `shadow`, under the grid and not cut by it: a page's line and shadow
+  round a bare float it frames itself, a framed view's)
   (`overflow: hidden` at the grid's text area: a window's without its
   winbar, a float's without its border; a cover's, the whole grid). React
   renders into it by a portal; its content keeps the editor's coordinates
@@ -65,7 +67,7 @@ What follows the rule in code:
 - Bands (`neovim.css`, `--nvim-band-*`): the editor is stacked in bands,
   each one stacking context, so nothing in one is drawn over a band above
   it, whatever its own z-index. `.nvim-host` is a band of the surface,
-  under the toasts and the status. A guard test (`bands.test.ts`) holds
+  under the status. A guard test (`bands.test.ts`) holds
   the order and fails on a numeric z-index in `neovim.css`. Inside the
   host, bottom to top:
   - **editor** (`.nvim-editor`, made by `NeovimEditor`): Neovim's
@@ -73,6 +75,12 @@ What follows the rule in code:
     (riders, the cursor, GUI windows and views, in its
     clip). A float's 100 + zindex orders it among the grids and nothing
     else: which-key at 1000 is still under every band above.
+    The notifications (`gui.notify`, `Toasts`) are a level of this band at
+    `AMBIENT_Z` (100 + 45, fidget's zindex): over the windows, under every
+    float at Neovim's default zindex or above. A notification is ambient
+    status; it yields to what the person is working in — a picker, a
+    hover, a plugin's window — as fidget's own window does, rather than
+    being drawn over a picker's rows as a band over the floats would.
   - **popup**: `gui.popup` (hovers, LSP floats). Asked for by a key and
     closed by the next cursor move, so a float must not hide what was just
     asked to be read.
@@ -84,21 +92,76 @@ What follows the rule in code:
     it completes.
   - **preedit**: the IME's composition, at the cursor or in the command
     line: the text going in is over everything that could cover it.
-- Panes and boundaries (`chrome.ts` `boundariesOf`, `painter.ts`
-  `placePanes`): Neovim keeps a cell column between windows side by side,
-  and a TUI can only draw a `│` in it; a GUI shows panes with an edge
-  between them (VS Code's editor groups, Zed's panes). Each window's pane
-  is an element under its grid (`PART_Z.pane`) in the window's own ground
-  as its highlights state it (`Normal`, `NormalNC` when not current, through
-  `winhighlight`), reaching exactly half into the column on each side —
-  not some pixels of padding — so the edges of windows split across and
-  down line up whatever their neighbours. The boundary is one hairline
-  element on the shared edge (`PART_Z.boundary`), in `WinSeparator`'s
-  colour, worked out from the windows' places and sizes. Grid 1's cells in
-  the column are not drawn. A status line row is the horizontal bar: a
-  boundary ending on it meets its `┴` (grid 1 draws it on the same
-  pixels), and a status line drawn as a line beside a boundary runs into
-  it (a stub element).
+- Panes and boundaries (`chrome.ts` `boundariesOf`, `paneRect`,
+  `rowBleed`; `painter.ts` `placePanes`; tmux's in
+  `ControlTerminalSurface.tsx`): Neovim keeps a cell between windows (a
+  column side by side, a row stacked when there is no status line) and
+  tmux one between panes, and a TUI can only draw a `│` or `─` in it; a
+  GUI shows two regions meeting at an edge (VS Code's editor groups, Zed's
+  panes). The rule, for both:
+  - **A region is what the person reads as one thing.** A tmux pane; a
+    Neovim window together with its status line when `laststatus` is 1 or
+    2 (the status line is the window's footer, as an editor group's tab
+    bar is its header). So stacked windows with their own status lines
+    meet at the status line, which divides them as the person's
+    colorscheme draws it (a band, or a line with `stl:`), with no
+    hairline added; side by side, the line between them runs down beside
+    the status lines' row too. With `laststatus` 0 or 3 there is no
+    window status line, and stacked windows meet at a hairline across
+    the separator row, as side by side ones do. The tab line, a global
+    status line and the command line are no region's: the lines stop at
+    them.
+  - **Each region's ground goes on to the line.** The gap cell is split
+    exactly in half, on device pixels, so edges split across and down
+    line up. On its side each region continues as itself: a window's
+    canvas reaches into the half column (`Bleed`) and each of its rows
+    goes on in the ground of its edge cell — its `Normal` or `NormalNC`
+    (through `winhighlight`), a sign column's, a current line's, a diff
+    line's, a winbar's — so a sidebar in its own ground, a current line
+    or a status line's label meets the line with no strip of another
+    colour. Above and below a window (the half row of a separator row),
+    its pane element is in the window's own ground (`windowGround`); a
+    window's text scrolls along its rows, not across them. Grid 1's gap
+    cells are not drawn as cells: one a line runs down (beside the status
+    lines) is grounded half and half by the cells either side of it. A
+    tmux pane's rows go on the same way (`setGridReach`), its ground is
+    the pane's default background, and a Neovim in a tmux pane reaches
+    into the pane's half border cells on every side (`setReach`): grid 1
+    continues its first and last rows up and down and its edge cells
+    sideways, its windows on that edge their rows, and the tab strip its
+    ground (`neovim.css`, `--nvim-reach-*`).
+  - **One hairline on the shared edge.** One element per line,
+    `PART_Z.boundary` over the windows' level (tmux's
+    `CONTROL_Z.borders`), traced over the gap cells (`borders`, shared by
+    both): lines join at a T (one ends on the other's middle) and cross
+    at a +, so no junction has a gap. Neovim's is in `WinSeparator`'s ink
+    on the pixels grid 1 draws a `│` or `─` on (one CSS pixel at the
+    usual sizes, on whole device pixels), so a status line drawn as a
+    line meets it (a stub to the hairline), and a line that ends on the
+    status line's junction (`┴`) ends on that line. A line on grid 1's
+    edge runs on to the editor's reach, to meet tmux's line. tmux's is
+    one CSS pixel on whole device pixels, centred on the gap cell; the
+    active pane's (and synchronized panes') outline is that stretch of it
+    recoloured and two pixels thick, so it too sits where the regions
+    meet.
+  - Everything from the regions' places, sizes and highlights, never from
+    what is drawn in the gaps; nothing a window scrolls or redraws
+    touches the lines. While panes move each draws the lines on its own
+    edges (`docs/pane-motion.md`); the shared ones are placed again at
+    rest.
+- One page, one layer model: a Neovim DevHub draws in a tmux pane is in
+  the terminal's own page (`shell/pane/PaneNeovims.tsx`), not a view of
+  its own over it. The control surface puts it in the panes' level
+  (`CONTROL_Z.panes`), in a group of its own the shape of a pane's motion
+  group (`placeNeovims`). Its clips cut its pane's ground, which is in
+  Neovim's colour. So it stacks as the pane it is: over the panes' grounds
+  and under the hairlines and outlines (`CONTROL_Z.borders`), the chooser,
+  `display-panes`, a popup, a menu and the prompt. Inside it, its own
+  editor stacks as above: its levels at Neovim's z, notifications at
+  `AMBIENT_Z` under the floats, and its bands (popup, cmdwin, cmdline,
+  menu, preedit) over its editor and inside its pane. Several Neovims, in
+  one window or across windows and surfaces, are each their own such
+  group, element, painter and UI.
 - `gridBlends` (`painter.ts`): a leaf canvas has alpha only while one of its
   cells blends (`winblend`); every other grid, floats and tmux popups
   included, is opaque.
@@ -179,12 +242,14 @@ Lines are at a7ea595f, the commit the audit started from. Status: **fixed**
 
 - `ControlTerminalSurface.tsx:359-400` (`holes`, `drawHoles`) and main's
   `ShellWindow.placeOverlays`: while a prompt, menu, popup or chooser is
-  open, the terminal page is raised over the Neovim views and cuts holes in
-  its own ground where they are. The Neovim is a separate WebContentsView,
-  which the page's CSS cannot stack, so this is the only way across two
-  views; it is the remedy for the overlay hidden under tmux prompts and is
-  checked frame by frame (`terminal-mode.md`, "Over a Neovim"). **Kept**
-  until the Neovim is drawn in the terminal's page.
+  open, the terminal page was raised over the Neovim views and cut holes
+  in its own ground where they were. The Neovim was a separate
+  WebContentsView, which the page's CSS cannot stack, so this was the only
+  way across two views. **Fixed** ("Neovim over a tmux pane: drawn in the
+  terminal's page, moving with its pane"): the Neovim is in the page, in
+  its pane's place in the stacking table (above, "One page, one layer
+  model"). The holes, the raise, the backdrop and the overlay views are
+  gone.
 - `painter.ts:583-588` (`underFrames`): a borderless float wholly behind
   framed ones (a picker's root box) is not drawn, because its ground would
   show in the framed floats' cut-away border cells. **Fixed** ("Neovim
@@ -232,21 +297,19 @@ Lines are at a7ea595f, the commit the audit started from. Status: **fixed**
   zoomed pane has no boundary. A Neovim overlay on a pane was the pane's
   cells only (`overlayRect`), so where Neovim's ground differs from the
   terminal's a strip of the terminal's showed between the overlay and the
-  boundary (half a cell less half the line). **Fixed** ("Neovim over a
-  tmux pane: its view reaches the boundary"): the page reports each
-  shown pane's reach (`paneReach`: to the near edge of the line beside
-  it, the outline's where one runs along that side), `overlayRect` puts
-  the view out to it on whole pixels and says how much of the view is
-  past the cells (`inset`, the `devhub:neovim:inset` message), and the
-  Neovim page draws its grid inside that, its ground in it; the holes
-  cut while the page is raised reach as far. The lines are on whole CSS
-  pixels (`boundaryLine`, a half pixel off the middle at most) so a view
-  on whole pixels meets them exactly. Checked in the app at 2x with
-  Neovim's ground set apart from the terminal's: the overlay meets the
-  active pane's outline and the hairline with no pixel between, beside
-  and under it, on the left and the right of the window. Left: a side
-  that is a neighbour's outline for part of its length and a hairline
-  for the rest stops at the outline, a pixel short of the hairline.
+  boundary (half a cell less half the line). **Fixed** first with a reach
+  for the view (`paneReach`, `inset`), which left one case: a side that
+  was a neighbour's outline for part of its length and a hairline for the
+  rest stopped at the outline, a pixel short of the hairline. **Fixed**
+  since by drawing the Neovim in the page: its pane's ground is the clip
+  of its group, placed exactly as every pane's ground is (`restPlace`, to
+  the middle of tmux's border cell), in Neovim's colour, and the hairlines
+  and outlines are drawn over it as over any pane. `paneReach`, `inset`
+  and the view are gone. Checked in the app at 2x with Neovim's `Normal`
+  set apart from the terminal's (`#ffe0e0` on white), the Neovim pane
+  beside a pane split across. Its ground meets the 1px hairline along the
+  upper neighbour and the 2px active outline along the lower one with no
+  pixel between, on the same side.
 
 ### Colour sampling from neighbours
 
@@ -271,9 +334,8 @@ Lines are at a7ea595f, the commit the audit started from. Status: **fixed**
   which Chromium snaps per edge, so a 2 px outline can come out 3 or 5
   device pixels. **Fixed** (with the control surface's panes above): the
   label's left and top, the hairlines' and outlines' edges and the panes'
-  grounds are snapped with `Math.round(v × dpr) / dpr`; since the overlay
-  reaches the boundary, the hairlines and outlines across are on whole
-  CSS pixels (`boundaryLine`).
+  grounds are snapped with `Math.round(v × dpr) / dpr`; the hairlines and
+  outlines across are on whole CSS pixels (`boundaryLine`).
 - Canvases, scroll offsets (`smoothScroll.ts` `snap`) and slides are on
   whole device pixels.
 
@@ -294,7 +356,10 @@ Lines are at a7ea595f, the commit the audit started from. Status: **fixed**
 5. ~~The control surface's z table~~ fixed: `CONTROL_Z`.
 6. ~~Device-pixel snapping of labels, hairlines and outlines~~ fixed.
 7. ~~A Neovim overlay on a tmux pane reaching the pane's boundary, its
-   grid inset by half a cell~~ fixed: `paneReach`, `inset`.
+   grid inset by half a cell~~ fixed: drawn in the terminal's page, its
+   pane's ground in its colour.
+8. ~~The Neovim over a tmux pane a view of its own, the page raised over it
+   with holes~~ fixed: one page, one layer model.
 
 Seen while checking the above, not layering bugs but on the same path:
 
@@ -304,8 +369,8 @@ Seen while checking the above, not layering bugs but on the same path:
   difference. **Fixed** ("Neovim editor: windows keep their sizes through
   a reattach"): two attaches at another size did it — the priming attach
   at half the size (its sizes are now kept and put back), and a page that
-  attached before its view was on its pane (it now waits for main's
-  `placed`). Checked in the app: a split at 32 and 8 rows through three
+  attached before its view was on its pane (it now waits until the
+  terminal surface has put its element on its pane, `placed`). Checked in the app: a split at 32 and 8 rows through three
   restarts, 32 and 8 each time (31 and 8 became 17 and 22 before).
 - A Neovim page reloaded (DevTools) stays blank: it does not attach
   again. **Fixed** ("Neovim editor: a reloaded page attaches again"): it

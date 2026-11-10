@@ -1,7 +1,11 @@
 /**
- * A Neovim drawn by DevHub over its terminal pane: one page per overlay
- * (`neovim.html#tnv:<n>`, `main/editor/terminalNeovims.ts`), whether the
- * Neovim was typed in a pane or is a Workspace's `devhub-nvim` one.
+ * A Neovim drawn by DevHub in its terminal pane: one surface per overlay
+ * (`tnv:<n>`, `main/editor/terminalNeovims.ts`), whether the Neovim was
+ * typed in a pane or is a Workspace's `devhub-nvim` one, mounted by the
+ * terminal's own page (`shell/pane/PaneNeovims.tsx`) in the pane's place
+ * among the panes' layers — so it moves with its pane, and tmux's popups,
+ * prompts and menus stack over it (docs/rendering-layers.md). The page
+ * may hold several; each is its own UI, by its key.
  *
  * # What is Neovim's and what is DevHub's
  *
@@ -22,24 +26,27 @@
  *
  * # Its contract with main
  *
- * - **reads**: the appearance (the monospace font and the Option key).
- * - **asks**: `neovim.attach` once mounted, then `neovim.call` for every
- *   key, click, scroll and resize.
+ * - **reads**: the appearance (the monospace font and the Option key),
+ *   handed down by the terminal's page.
+ * - **asks**: `neovim.attach` once its pane has placed it, then
+ *   `neovim.call` for every key, click, scroll and resize.
  * - **is pushed**: `redraw`, `ended`, GUI windows and their messages.
+ *
+ * # Its failures are its own
+ *
+ * It shares its page with the terminal and the other Neovims. Its UI's end
+ * (Neovim gone, the host restarted) is shown in its pane, with Retry; a
+ * redraw it cannot apply resets it and attaches again; a render that throws
+ * is caught by its pane's boundary (`PaneNeovims`). None of them reaches the
+ * terminal or another Neovim.
  */
 
 import { useCallback, useEffect, useMemo, useRef, useState } from "react";
-import { createPortal } from "react-dom";
-import { devhub } from "./client";
-import {
-  useAppearance,
-  useProjection,
-  useRaiseFailure,
-} from "../model/pageModel";
+import { createPortal, flushSync } from "react-dom";
 import { decorOf } from "./decor";
 import { NeovimEditor } from "./editor";
 import { terminalCellFont } from "./cellFont";
-import { cmdlineUiPos, popupmenuPlace } from "./place";
+import { cmdlineMenuPlace, cmdlineUiPos, popupmenuPlace } from "./place";
 import {
   currentModeInfo,
   msgText,
@@ -57,6 +64,8 @@ import {
   fontOf,
   resolveColors,
   uiTypeScale,
+  NO_REACH,
+  type Reach,
 } from "./painter";
 import { CompletionMenu } from "../completion/CompletionMenu";
 import { TabStrip } from "./TabStrip";
@@ -84,10 +93,11 @@ import {
   type Decorations,
 } from "./decorations";
 import type {
+  DevhubNeovimApi,
   NeovimGuiWindowWire,
   NeovimGuiWindowsWire,
-  NeovimPlacement,
 } from "../../ipc/neovim";
+import type { TerminalNeovimKeyWire } from "../../ipc/contract";
 import type { AppAppearance } from "../../ipc/appShell";
 
 type Connection =
@@ -112,39 +122,79 @@ interface GuiContent {
   readonly keyboard: GuiKeyboard;
 }
 
-/** `workspaceId` is the overlay's key, the id every Neovim call names. */
-export function NeovimApp({ workspaceId }: { readonly workspaceId: string }) {
-  const bridge = useMemo(() => devhub(), []);
-  const reportFailure = useRaiseFailure(bridge);
-  const { state, attempt } = useProjection(bridge, reportFailure, () => {});
-  const appearance = useAppearance(bridge, reportFailure, attempt);
-  if (state.status !== "ready") return null;
-  return (
-    <div className="app-shell neovim-page">
-      <NeovimSurface workspaceId={workspaceId} appearance={appearance} />
-    </div>
-  );
+/** What a Neovim surface needs of its page's bridge. */
+export interface NeovimSurfaceBridge {
+  readonly neovim: DevhubNeovimApi;
+  openExternalUrl(url: string): Promise<void>;
 }
 
-function NeovimSurface({
+/** What the page that places a Neovim asks of it (`PaneNeovims`). */
+export interface NeovimHandle {
+  /**
+   * Ask for the grid a view this size holds, for a held layout: what it
+   * flushes is drawn only at `resumePaint`, and `flushed` hears each flush
+   * (`NeovimEditor.resizeFor`).
+   */
+  resizeFor(
+    width: number,
+    height: number,
+    flushed: () => void,
+  ): { cols: number; rows: number } | undefined;
+  /** Its pane has moved off the old place: draw what came, now. */
+  resumePaint(): void;
+  /** Grid 1 as Neovim last drew it. */
+  drawnSize(): { cols: number; rows: number } | undefined;
+  /** Neovim's default background: its pane's ground. */
+  background(): number | undefined;
+  /**
+   * How far past its cells its ground reaches, in CSS pixels: the half
+   * border cells of its tmux pane, which its rows go on into
+   * (`GridPainter.setReach`).
+   */
+  setReach(reach: Reach): void;
+  /** A keystroke main took for it (`TerminalNeovimKeyWire`). */
+  typeKey(key: TerminalNeovimKeyWire): void;
+  /** Whether the page's focus is in it (its textarea or a GUI window). */
+  focused(): boolean;
+}
+
+/**
+ * One Neovim, drawn. `workspaceId` is the overlay's key, the id every
+ * Neovim call names. `placed`: its element is on its pane at the pane's
+ * size (shown there, or hidden where it last was) — until then the size
+ * it has is no pane's, and a UI attached at it would make Neovim reshape
+ * its windows to fit, which growing back does not undo (a split's upper
+ * window left one row tall). `keys`: it has the page's keys.
+ */
+export function NeovimSurface({
   workspaceId,
   appearance,
+  bridge,
+  placed: onPane,
+  keys,
+  handle,
+  changed,
 }: {
   readonly workspaceId: string;
   readonly appearance: AppAppearance | undefined;
+  readonly bridge: NeovimSurfaceBridge;
+  readonly placed: boolean;
+  readonly keys: boolean;
+  /** Told its handle once its editor is made, and `null` when it goes. */
+  readonly handle: (handle: NeovimHandle | null) => void;
+  /** Told when what its handle answers may have changed. */
+  readonly changed: () => void;
 }) {
-  const bridge = useMemo(() => devhub(), []);
   const hostRef = useRef<HTMLDivElement>(null);
   const editorRef = useRef<NeovimEditor | null>(null);
   const [connection, setConnection] = useState<Connection>({
     kind: "connecting",
   });
   const [generation, setGeneration] = useState(0);
-  const surfaceRef = useRef<HTMLDivElement>(null);
-  // Whether the view is on its pane (`NeovimPlacement`) and the grid's
-  // cell is the person's font's (`appearance`): until both, the grid the
-  // view holds is no pane's, and a UI attached at it would have Neovim
-  // reshape its windows. What waits to attach until then.
+  // Whether the element is on its pane (`placed`) and the grid's cell is
+  // the person's font's (`appearance`): until both, a UI attached at the
+  // grid it holds would have Neovim reshape its windows. What waits to
+  // attach until then.
   const placed = useRef({
     view: false,
     font: false,
@@ -160,36 +210,18 @@ function NeovimSurface({
     for (const go of waiting) go();
   }, []);
   useEffect(() => {
-    let target: NeovimPlacement | undefined;
-    const check = () => {
-      if (target === undefined) return;
-      if (
-        Math.abs(window.innerWidth - target.width) >= 1 ||
-        Math.abs(window.innerHeight - target.height) >= 1
-      )
-        return;
-      placed.current.view = true;
-      release();
-    };
-    const off = bridge.neovim.onPlaced((placement) => {
-      target = placement;
-      // Over a tmux pane, the view reaches the boundary beside it: this
-      // much of it is past the pane's cells, Neovim's ground. Set here, not
-      // by a render, so the grid is fitted inside it at the attach.
-      const surface = surfaceRef.current;
-      if (surface) {
-        const { top, right, bottom, left } = placement.inset;
-        surface.style.padding = `${String(top)}px ${String(right)}px ${String(bottom)}px ${String(left)}px`;
-      }
-      check();
-    });
-    window.addEventListener("resize", check);
-    return () => {
-      off();
-      window.removeEventListener("resize", check);
-    };
-  }, [bridge, release]);
+    if (!onPane) return;
+    placed.current.view = true;
+    release();
+  }, [onPane, release]);
+  const keysRef = useRef(keys);
+  keysRef.current = keys;
+  const changedRef = useRef(changed);
+  changedRef.current = changed;
+  const handleRef = useRef(handle);
+  handleRef.current = handle;
   const [, setTick] = useState(0);
+  const [reach, setReach] = useState<Reach>(NO_REACH);
   const [guiContent, setGuiContent] = useState<ReadonlyMap<number, GuiContent>>(
     new Map(),
   );
@@ -235,11 +267,61 @@ function NeovimSurface({
       settingsRef.current,
     );
     editorRef.current = editor;
-    // For DevTools: the state the page is drawing.
-    (window as unknown as { neovimEditor?: NeovimEditor }).neovimEditor =
-      editor;
+    editor.setKeys(keysRef.current);
+    // For DevTools: the state each Neovim on the page is drawing, by key.
+    const debug = window as unknown as {
+      neovimEditors?: Record<string, NeovimEditor>;
+    };
+    (debug.neovimEditors ??= {})[workspaceId] = editor;
+    handleRef.current({
+      resizeFor: (width, height, flushed) =>
+        editor.resizeFor(width, height, flushed),
+      // What React draws from the paint (the corner's notifications, the
+      // command line, menus) is committed with it, in the same frame.
+      resumePaint: () => {
+        flushSync(() => {
+          editor.resumePaint();
+        });
+      },
+      drawnSize: () => editor.drawnSize(),
+      background: () =>
+        editor.state.grids.has(1)
+          ? editor.state.defaults.background
+          : undefined,
+      typeKey: (key) => {
+        editor.typeKey(key);
+      },
+      setReach: (next) => {
+        setReach((now) =>
+          now.left === next.left &&
+          now.right === next.right &&
+          now.top === next.top &&
+          now.bottom === next.bottom
+            ? now
+            : next,
+        );
+      },
+      focused: () => {
+        const active = document.activeElement;
+        return (
+          active !== null &&
+          (active === editor.input ||
+            [...frames.current.values()].includes(active as HTMLIFrameElement))
+        );
+      },
+    });
+    // What the pane is placed from: grid 1's size and Neovim's ground.
+    let told = "";
     const unsubscribe = editor.subscribe(() => {
       setTick((tick) => tick + 1);
+      const size = editor.drawnSize();
+      const now = `${String(size?.cols)}x${String(size?.rows)}:${String(
+        editor.state.grids.has(1) ? editor.state.defaults.background : "",
+      )}`;
+      if (now !== told) {
+        told = now;
+        changedRef.current();
+      }
       // Neovim's messages: to the corner, or the pager (`messages.ts`).
       const events = editor.takeMessages();
       if (events.length === 0) return;
@@ -275,7 +357,24 @@ function NeovimSurface({
       }
     });
     const offRedraw = bridge.neovim.onRedraw((id, batches) => {
-      if (id === workspaceId) editor.redraw(batches);
+      if (id !== workspaceId) return;
+      try {
+        editor.redraw(batches);
+      } catch (error) {
+        // A redraw this page cannot apply: this Neovim starts over (its
+        // screen from a new attach), and nothing else on the page is
+        // touched.
+        console.error(
+          `[devhub] the Neovim ${workspaceId} could not draw`,
+          error,
+        );
+        editor.reset();
+        setConnection({
+          kind: "failed",
+          message: "DevHub could not draw this Neovim. Reconnecting…",
+          reconnect: true,
+        });
+      }
     });
     const offEnded = bridge.neovim.onEnded((id, reason, reconnect) => {
       if (id !== workspaceId) return;
@@ -338,7 +437,7 @@ function NeovimSurface({
         return;
       }
       if (event.kind === "decor") {
-        // Where virtual text and folds' text are: set in the UI face.
+        // Where Neovim's own virtual text is: set in the UI face.
         editor.setDecor(decorOf(event.payload));
         return;
       }
@@ -351,7 +450,7 @@ function NeovimSurface({
         const frame = frames.current.get(control.id);
         if (control.action === "edit") {
           setEditing(control.id);
-          frame?.focus();
+          if (keysRef.current) frame?.focus();
         } else if (control.action === "leave") {
           setEditing((before) => (before === control.id ? undefined : before));
           editor.focus();
@@ -401,7 +500,7 @@ function NeovimSurface({
           editor.focus();
         });
     };
-    // Once the view is on its pane, at its size (`NeovimPlacement`).
+    // Once its element is on its pane, at the pane's size (`placed`).
     const place = placed.current;
     if (place.ready) attach();
     else place.waiting.add(attach);
@@ -417,6 +516,9 @@ function NeovimSurface({
       offEvent();
       editor.dispose();
       editorRef.current = null;
+      if (debug.neovimEditors?.[workspaceId] === editor)
+        delete debug.neovimEditors[workspaceId];
+      handleRef.current(null);
     };
   }, [bridge, workspaceId, generation]);
 
@@ -427,6 +529,13 @@ function NeovimSurface({
     placed.current.font = true;
     release();
   }, [settings, appearance, release]);
+
+  // A framed view's windows are drawn bare: the frame is the view's chrome.
+  useEffect(() => {
+    editorRef.current?.claimWindows(
+      new Set(layers.placedFrames.flatMap((frame) => frame.wins)),
+    );
+  }, [layers.placedFrames]);
 
   // An SSH drop: attach again by itself, a few times, further apart.
   const autoReconnect =
@@ -597,12 +706,16 @@ function NeovimSurface({
     keysIntoFrame(currentKeyboard, editing === currentGui.id);
   useEffect(() => {
     if (!editor) return;
+    editor.setKeys(keys);
+    // Without the keys it leaves the page's focus alone: the terminal or
+    // another Neovim has it (`PaneNeovims` moves it).
+    if (!keys) return;
     if (!intoFrame || currentGui === undefined) {
       if (document.activeElement !== editor.input) editor.focus();
       return;
     }
     frames.current.get(currentGui.id)?.focus();
-  }, [editor, currentGui, intoFrame]);
+  }, [editor, currentGui, intoFrame, keys]);
   // A field whose window is no longer current has lost the keys (Lua
   // stopped insert mode); the ring shows only in the current window.
   useEffect(() => {
@@ -658,6 +771,11 @@ function NeovimSurface({
 
   const tabs = nvim?.tabline;
   const showTabs = tabs !== undefined && tabs.tabs.length > 1;
+  // Grid 1's reach: the tab strip, when it is shown, is what takes the
+  // half cell above (its own ground, `neovim.css`).
+  useEffect(() => {
+    editor?.setReach(showTabs ? { ...reach, top: 0 } : reach);
+  }, [editor, reach, showTabs]);
   const boxes = editor?.gridBoxes() ?? [];
   const fontFamily = editor?.font().family;
   const fontSize = editor?.font().size;
@@ -688,7 +806,6 @@ function NeovimSurface({
 
   return (
     <div
-      ref={surfaceRef}
       className="neovim-surface"
       style={
         nvim
@@ -696,6 +813,14 @@ function NeovimSurface({
               ["--nvim-editor-ground" as string]: cssColor(
                 nvim.defaults.background,
               ),
+              // A tmux pane's half border cells it reaches into (`setReach`).
+              ["--nvim-reach-left" as string]: `${String(reach.left)}px`,
+              ["--nvim-reach-right" as string]: `${String(reach.right)}px`,
+              ["--nvim-reach-top" as string]: `${String(reach.top)}px`,
+              ["--nvim-reach-bottom" as string]: `${String(reach.bottom)}px`,
+              ["--nvim-reach-clip" as string]: `${String(
+                Math.max(reach.left, reach.right, reach.top, reach.bottom),
+              )}px`,
               // The type scale of everything DevHub sets in the UI face
               // (`neovim.css`): from the grid's size, so a larger terminal
               // font makes the hovers, toasts, labels and code larger too.
@@ -851,15 +976,22 @@ function NeovimSurface({
           </>
         ) : null}
       </div>
-      <Toasts
-        toasts={decorations.toasts}
-        dismiss={dismiss}
-        bottom={toastBottom(editor, boxes, decorations.pager)}
-        right={toastRight(editor, boxes)}
-        surface={editor?.surface()}
-        cell={editor?.cellMetrics()}
-        fontSize={editor?.font().size}
-      />
+      {editor
+        ? // Ambient status: over the windows, under every float
+          // (`NeovimEditor.ambient`).
+          createPortal(
+            <Toasts
+              toasts={decorations.toasts}
+              dismiss={dismiss}
+              bottom={toastBottom(editor, boxes, decorations.pager)}
+              right={toastRight(editor, boxes)}
+              surface={editor.surface()}
+              cell={editor.cellMetrics()}
+              fontSize={editor.font().size}
+            />,
+            editor.ambient(),
+          )
+        : null}
       {connection.kind === "connecting" ? (
         <div className="nvim-status">Starting Neovim…</div>
       ) : null}
@@ -935,9 +1067,10 @@ function chunksOfMsg(line: readonly MsgChunk[]): Chunks {
 }
 
 /**
- * The badge before the text: `:` for a command, `/` `?` for a search, `=`
+ * The mark before the text: `:` for a command, `/` `?` for a search, `=`
  * for an expression — the one mark that says what is typed, in a box that
- * is otherwise the same for all — or a prompt's own words.
+ * is otherwise the same for all; plain text, no chip around it, at the
+ * box's inset (`neovim.css`) — or a prompt's own words.
  */
 function CmdlineLead({
   line,
@@ -1258,7 +1391,7 @@ function CmdwinFrame({
           {name} (q{cmdwin.type})
         </span>
         <span className="nvim-cmdwin-keys">
-          <kbd>Enter</kbd> run <kbd>Ctrl-C</kbd> close
+          <kbd>↩</kbd> run <kbd>⌃C</kbd> close
         </span>
       </div>
       <div
@@ -1414,11 +1547,12 @@ function Popupmenu({
   const lead = 3 * cell.width;
   const style: React.CSSProperties = {
     ...(command
-      ? // Over the command line's box, its candidates over the word they
-        // complete (`menu.col` counts `firstc`, a cell before the text).
-        popupmenuPlace(
-          { ...editor.areaSize(), height: bar.top },
-          bar.top,
+      ? // Against the command line's box, never over it, its candidates
+        // over the word they complete (`menu.col` counts `firstc`, a cell
+        // before the text).
+        cmdlineMenuPlace(
+          editor.areaSize(),
+          bar,
           (bar.col - 1 + menu.col) * cell.width - lead,
           cell.height,
           menu.items.length,
