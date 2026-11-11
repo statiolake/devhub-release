@@ -120,7 +120,7 @@ orchestrator's folder.
    › ● 待機中           1
  Scratch
  dotfiles  main
-   └ ◌ Claude                   (the person's: a managed agent here keeps its wash)
+   └ ◌ Claude                   (the person's)
  notes  main
 ```
 
@@ -132,40 +132,59 @@ the Sidebar is the person's places, as before.
 
 - **its helpers**: the agents in the orchestrator's own folder, the
   orchestrator agent itself apart (it is the row);
-- **the Workspaces the orchestrator opened** — by provenance, not by who is
-  in them. When the orchestrator's side opens a folder that was not open —
-  `devhub --tell workspace open` (a worktree included, `issue=pending` work
-  included) or `issue assign`, asked by the orchestrator agent or by an agent
-  it manages — the Workspace records it (`Workspace.openedBy`,
-  `"orchestrator"`; the `open_folder` intent's `openedBy`, set by
-  `tell/service.ts` `openedBy()` and applied by the coordinator only to a
-  Workspace that open adds). It is kept with the Workspace in `state.json`
-  (`opened_by`; an older DevHub ignores the key) and never taken away.
+- **the managed Workspaces.** *Managed* is one flag, said of agents and of
+  Workspaces alike (`Agent.managed`, `Workspace.managed`): the
+  orchestrator's work is in it. There is no second notion — "opened by the
+  orchestrator" is the same thing, and is how most Workspaces come to be
+  managed. A Workspace is managed
+  - when the orchestrator's side opens a folder that was not open —
+    `devhub --tell workspace open` (a worktree included, `issue=pending`
+    work included) or `issue assign`, asked by the orchestrator agent or by
+    an agent it manages (the `open_folder` intent's `managed`, applied by
+    the coordinator only to a Workspace that open adds);
+  - when an agent in it is put under management — `agent new --managed`,
+    `issue assign --managed`, `agent manage`, a managed session resumed
+    there (`AppModel.setAgentManaged`);
+  - by `workspace manage W`, or the row's **Manage with Orchestrator**
+    (right-click, or `Cmd+Q Shift+M` with the row or one of its agents
+    selected; also in the palette, `Cmd+Q :`).
+
+  `workspace unmanage W` and **Stop Managing** (the same right-click and
+  key on a managed Workspace) take it out, **and its agents with it**: a
+  Workspace holding a managed agent is managed, so leaving them managed would
+  leave it where it was. Scratch and the Orchestrator row's own Workspace are
+  rows of their own and never managed. The flag is kept with the Workspace in
+  `state.json` (`managed`; an older DevHub ignores the key). A file written
+  before Workspaces had the flag needs no migration: a Workspace in it
+  holding a managed agent is read as managed (`hydrateModel`), so the
+  orchestrator's existing worktrees are under the row at once. The
+  `opened_by` key a short-lived DevHub wrote is dropped on load.
 
 What that means:
 
-- **A Workspace the person opened is never moved**, whatever its agents are:
-  opening a folder that is already open does not record anything, and a
-  managed agent in the person's Workspace stays there with its wash
+- **A Workspace nobody put under management stays where it is**, among the
+  person's rows: opening a folder that is already open marks nothing. Only
+  Scratch's managed agents stay outside the group, with their wash
   (`.agent-row.is-managed`, "Managed agents" below).
-- **A Workspace the orchestrator opened stays under the Orchestrator row
-  while it is open** — when its last agent closes, and when the person starts
-  an agent of their own in it. It is the orchestrator's piece of work, which
-  the person has stepped into; it leaves when it is closed (the
-  orchestrator's `workspace close`, or the person's). With no agents left it
-  is in 完了 (below).
+- **A managed Workspace stays under the Orchestrator row while it is open**
+  — when its last managed agent closes or is taken out of management
+  (`agent unmanage` leaves the Workspace as it is), and when the person
+  starts an agent of their own in it. It is the orchestrator's piece of work,
+  which the person has stepped into; it leaves when it is closed (the
+  orchestrator's `workspace close`, or the person's) or when it is
+  unmanaged. With no agents left it is in 完了 (below).
 
 **Which lane.** The board's lanes in the board's order, with 要対応 — the
 invariant's needs action, which the board lists above its lanes — after
 要回答. An item is in the first that holds of it:
 
-| lane   | when                                                                                                                       | heading                     |
-| ------ | -------------------------------------------------------------------------------------------------------------------------- | --------------------------- |
-| 要回答 | an open escalation about it is 要回答                                                                                      | accent dot                  |
-| 要対応 | one of its agents breaks the invariant (`agentStates.needsAction`)                                                         | the needs-action mark       |
-| 対応中 | an escalation about it is 対応中, or one of its agents is at work (working, background, on a prompt, still being read)    | the working dot             |
-| 待機中 | an escalation about it is 待機中, or one of its agents is stopped and fine (on a 待機中 escalation, or `agent keep`)      | the idle dot                |
-| 完了   | nothing about it is open: no agent left, or its agents idle with nothing waiting on them (their escalation closed)        | tertiary dot                |
+| lane   | when                                                                                                                   | heading               |
+| ------ | ---------------------------------------------------------------------------------------------------------------------- | --------------------- |
+| 要回答 | an open escalation about it is 要回答                                                                                  | accent dot            |
+| 要対応 | one of its agents breaks the invariant (`agentStates.needsAction`)                                                     | the needs-action mark |
+| 対応中 | an escalation about it is 対応中, or one of its agents is at work (working, background, on a prompt, still being read) | the working dot       |
+| 待機中 | an escalation about it is 待機中, or one of its agents is stopped and fine (on a 待機中 escalation, or `agent keep`)   | the idle dot          |
+| 完了   | nothing about it is open: no agent left, or its agents idle with nothing waiting on them (their escalation closed)     | tertiary dot          |
 
 An escalation is about an item when its `workspaceId` is the item's
 Workspace or one of its agents is the item's. 完了 is the board's word for the
@@ -179,8 +198,27 @@ Folded, the Orchestrator row shows how many items it holds, quiet, before
 the badge; the badge (要回答) never folds. The disclosure is the row's own
 mark: under the pointer or the keyboard the orchestrator glyph turns into a
 chevron, which folds the group. With nothing under it the row is exactly the
-row it was: no disclosure, no count, not expandable. The collapsed rail draws
-the row alone, its mark carrying the badge.
+row it was: no disclosure, no count, not expandable.
+
+**In the rail.** Compact mode's rail draws the group row for row, so every
+row stands at the same y in the rail as in the Sidebar it grows into under
+the pointer (and as in the docked column): a hand that went for a row in the
+rail finds it under it once the rail has grown. The Orchestrator row is its
+mark, carrying the badge. A heading is quiet, because it is not somewhere to
+go: its lane's colour as a small dot on a hairline across the column ("the
+rows below are this lane"), a ring when the lane is folded, 要対応's
+needs-action mark small on the line. An item is its mark, as a top-level row
+is in the rail: an agent's status mark (spinner, check, unread dot), a
+Workspace's icon; the orchestrator's own marks (⏳, △) are its heading's to
+say there, as a top-level agent's are its tooltip's. Every one has the same
+tooltip, the same click and the same keys as in the Sidebar (a heading folds
+its lane; →/← fold and walk; a click on a heading leaves the floating
+Sidebar open). Folds are the same state in both, so a folded lane or a
+folded group is the one row in both, and a lane change glides in the rail as
+it does expanded. `orchestratorLanes.test.tsx` ("the rail and the expanded
+Sidebar") holds the rows and the stylesheets to it: the same rows in the same
+boxes for every fold, and no rail-only rule that says anything vertical of a
+row's boxes.
 
 **What an item is.** A helper is its agent's row. A Workspace with one agent
 — almost every worktree the orchestrator makes — is drawn as that agent's
@@ -239,8 +277,8 @@ orchestrator when work cannot go on without one. It is a **thread**:
 ```text
 { id, title, entries: [{ role: orchestrator|human, markdown, at, options?,
                           kind?: direct|resumed|held|wait, agent?, dueAt? }],
-  agents: [agent ids], workspaceId?, links: [urls], createdAt, updatedAt,
-  closed?: { at, note? } }
+  agents: [agent ids], workspaceId?, links: [urls], linkLabels?: {url: label},
+  createdAt, updatedAt, closed?: { at, note? } }
 ```
 
 Its state is **read off the thread** (`model/escalations.ts`), never stored,
@@ -357,21 +395,58 @@ Workspace or the orchestrator's folder are taken (symlinks followed), at most
 file that is not there, refuses the command with the reason. Code spans and
 fences are left alone.
 
+### Attachments: screenshots from anywhere
+
+`--attach FILE[=CAPTION]` on `escalation new` and `escalation ask` (any
+number; PNG, JPEG, GIF, WebP or SVG, checked by their bytes; 10 MB each,
+25 MB a command) attaches a picture **on the machine the `devhub` command
+runs on** — an SSH host or a container as well as this Mac. The command
+reads it there and sends its bytes with the request (the `files` round trip,
+`docs/devhub-cli.md`), so nothing in the app reads another machine's disk.
+Each is copied into the escalation's folder and the entry ends with a
+`## 添付` section: each picture under its caption (or its name), drawn by the
+thread's renderer and opened large by the lightbox on a click; `escalation
+show` lists them. The card shows the first picture of its latest question —
+an attachment, or an image the body named — as a thumbnail at its right
+(`firstPicture`, read with `readEscalationEmbed`).
+
+**From a worker.** The orchestrator never does hands-on work, so the
+screenshot is a worker's. `devhub --tell attachment add FILE[=CAPTION]...`
+keeps it in a shared store, `<userData>/devhub/attachments/<id>/`, and
+prints an id (`att-1a2b3c4d`, kept 14 days); the worker puts the id in its
+report, and the orchestrator attaches it with `--attach att-1a2b3c4d` (a
+caption given there replaces the stored one)
+(`main/orchestrator/attachments.ts`). _Why a store by id, not workers
+attaching to escalations_: the worker usually takes the screenshot before
+the escalation exists, and the orchestrator is the one writing it, so a
+handle that outlives the worker's turn (and its worktree) and that any
+`--tell` can name is the simplest thing that works in both orders; the
+escalation stays one author's, written whole. _Why the bytes go over the
+socket_: a worker on a host has its file on the host; the command is the
+one thing that runs there and can read it. The `/devhub` skill tells every
+agent how.
+
 ### Links: `devhub:`
+
+A `--link` can say what it is: `--link URL=LABEL` (or `'URL LABEL'`, needed
+when the URL has a `?`: a query's `=` is the URL's). The label is kept by
+the link (`linkLabels`) and drawn on its chip, with the short form
+(`PR pay#1234`) beside it. `escalation link` takes labels too, and relabels
+a link already there.
 
 An escalation (and any agent, in chat) links to places inside DevHub the way
 it links to a web page: in `--link`, or as a Markdown link in a body or an
 answer. The syntax is `model/devhubLink.ts`'s, each segment percent-encoded
 as a URI component (`/` in a path excepted, `:` in a path as `%3A`):
 
-| link                                               | goes to                                                                |
-| -------------------------------------------------- | ---------------------------------------------------------------------- |
-| `devhub:agent/<id or 4+ prefix>`                   | the agent (`select_context`)                                           |
-| `devhub:workspace/<id or name>`                    | the workspace (`select_context`)                                       |
-| `devhub:file/<path without its leading />[:L[:C]]` | the file, in the editor of the open workspace whose folder holds it    |
-| `devhub:escalation/<id>`                           | the Orchestrator row, with the escalation open                         |
-| `devhub:orchestrator`                              | the Orchestrator row                                                   |
-| `devhub:session/<session id>`                      | the agent running that session (resuming one stays `/resume`)          |
+| link                                               | goes to                                                             |
+| -------------------------------------------------- | ------------------------------------------------------------------- |
+| `devhub:agent/<id or 4+ prefix>`                   | the agent (`select_context`)                                        |
+| `devhub:workspace/<id or name>`                    | the workspace (`select_context`)                                    |
+| `devhub:file/<path without its leading />[:L[:C]]` | the file, in the editor of the open workspace whose folder holds it |
+| `devhub:escalation/<id>`                           | the Orchestrator row, with the escalation open                      |
+| `devhub:orchestrator`                              | the Orchestrator row                                                |
+| `devhub:session/<session id>`                      | the agent running that session (resuming one stays `/resume`)       |
 
 For example `devhub:agent/3f2a9c1e`, `devhub:workspace/login-fix`,
 `devhub:file/Users/me/app/src/a%20b.ts:12:3`, `devhub:escalation/12`, and in
@@ -392,10 +467,39 @@ a hairline pill, unlike an underlined link out. A click is an explicit move
 (`reason: "explicit"`, a place in Back and Forward at once) through the
 intents the window has — `select_context`, the open-file routing
 (`openLinkedFile`, which opens only a file inside the workspace named), the
-board's own reading view — and never reaches the system browser (main's
+board's reading view, as one move that selects the row with the escalation
+open (`show_orchestrator_view`), so the link is one entry — and never reaches the system browser (main's
 `openExternalUrl` refuses a `devhub:` URL). A link whose target is gone is
 its text with a quiet 見つかりません, never a broken navigation. External
 http(s) links open in the browser as before.
+
+### Writing an escalation: it stands on its own
+
+The person reads escalations, not the orchestrator's chat (the charter's 6),
+and reads each one cold: someone seeing it for the first time must be able
+to judge it from it alone. "Can I merge PR 1234?" assumes every bit of
+context it leaves out. So the body has named sections
+(`model/escalationBrief.ts`):
+
+| section               | what                                                                      | required        |
+| --------------------- | ------------------------------------------------------------------------- | --------------- |
+| `## 背景`             | what this is about, for a newcomer                                        |                 |
+| `## やったこと`       | what was done and found                                                   |                 |
+| `## 決めてほしいこと` | the one decision or confirmation, as a question, with its options         | `new` and `ask` |
+| `## 人に聞く理由`     | why the orchestrator holds it instead of deciding it                      | `new`           |
+| `## 推奨`             | the recommended choice, and why                                           |                 |
+| `## 確認方法`         | a URL to try, screenshots (`--attach`), PR and Issue URLs, a diff summary |                 |
+
+**It is enforced, not only stated.** `escalation new` (not `--wait`, which
+asks nothing yet) and `escalation ask` refuse, with every problem at once
+and the template: a body without `## 決めてほしいこと` (also read as
+確認してほしいこと, 判断してほしいこと, Decision needed; any heading level,
+not inside code); a first question without `## 人に聞く理由` (自分で決めない
+理由, Why I'm asking); a `#12`, `PR 1234` or `Issue 56` in the body that no
+URL in it or in `--link` points at (`/pull/1234`, `/issues/56`,
+`devhub:escalation/12`); and a title that refers to anything by number —
+the title says the decision in words, the number is a chip. The card shows
+the decision's first line in place of the body's first line.
 
 ### Ranking
 
@@ -415,6 +519,8 @@ cannot write one.
 
 ### The board
 
+- **依頼** — the person's requests from the header's + (see "Requests"),
+  there only while there are any: 送信待ち, 受付待ち, 登録済み.
 - **要回答** — ranked: priority first (high, normal, low), then effort
   (quick, normal, deep), then oldest question first, with how long it has
   waited. A ticket asked again after an answer carries 追加の質問.
@@ -430,8 +536,8 @@ the chips on a card (選択肢 3, 優先, 停滞) and each lane's empty line
 (対応中のものはありません。) — because the lane names are the CLI's own
 vocabulary (`待機中`, `--tell board`), and a lane called 対応中 that says
 "Nothing in progress." under itself is two voices in one place. The header's
-Events switch and GitHub pill keep their names: they name a setting
-(`[orchestrator] events`) and a service, not something the board says.
++, mode control (Full · Saving · Off) and GitHub pill keep English names: they
+name a setting and a service, not something the board says.
 
 An escalation's chips — its agents, its Workspace, its links — are all one
 look, a hairline pill on no ground: each is a link to somewhere, and that is
@@ -473,10 +579,12 @@ as it was and the unsent answer still in the composer (per escalation), and
 on the Files tab the same folders open (`shell/agents/orchestratorMemory.ts`).
 It is shown in place, without sliding in again. An escalation that has left
 the board, or was closed since (one already closed when it was read from
-完了 stays), lands on the board instead; so does a file that is gone. The
-escalation is not a place in Back and Forward of its own: history stays the
-selection's (`docs/window-and-pages.md`), and the Orchestrator place
-restores what it was showing. This is kept for the session only; a restart
+完了 stays), lands on the board instead; so does a file that is gone. An
+escalation open, or a file, is a place in Back and Forward of its own:
+opening one is an entry, Back from it is the board (or the tree) as it was
+left — its scroll and folded lanes included — and its ‹ is "up to the board",
+which is Back when it was opened from that board
+(`docs/window-and-pages.md`, Back and Forward). This is kept for the session only; a restart
 starts on the board.
 
 ### ファイル: the orchestrator's folder
@@ -543,6 +651,41 @@ It is a mark for the person only — a quiet 停滞 chip on the card,
 board` — and no event: its idle managed agents are `needs_action` (below), which
 is what the orchestrator hears.
 
+### May be stale: DevHub's own re-check
+
+Nothing used to check whether an open escalation still matches reality —
+only the dispatcher's `dropped-stale` for a pending line. Now DevHub marks
+an open escalation **may be stale** by itself, with no tokens, from what it
+already reads (`main/orchestrator/staleness.ts`, worked out on every reading
+of the invariant and before each triage):
+
+| reason                                 | read off                                                                                                                                                                                                  |
+| -------------------------------------- | --------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
+| a linked pull request merged or closed | a link of it (or the item one of its agents is linked to) is a pull request DevHub has read — GitHub's items, or an agent's Workspace pull request — and it is merged or closed                           |
+| a linked Issue closed                  | the same, for an Issue                                                                                                                                                                                    |
+| a linked agent gone                    | one of its agents no longer exists                                                                                                                                                                        |
+| a linked agent in another lane         | one of its agents is, in the Sidebar's lanes (`agentLaneIds`), somewhere other than the escalation (要回答, 対応中, 待機中): stopped with nothing settling it (要対応), done (完了), asked something else |
+| superseded                             | a newer open escalation is about the same subject: a link to the same Issue or pull request, an agent linked to the same item, or — with no item — the same agent                                         |
+
+- **Where the items come from.** The GitHub poll reads by URL the items
+  managed agents are linked to; the open escalations' Issue and pull request
+  links are read the same way now (`escalationItemLinks`, in the same
+  request), so a merged one is seen within a poll.
+- **Shown quietly.** A `古いかも` chip on the board card, with the reasons in
+  a quiet line under it and in the chip's tooltip; the reasons under the
+  title in the escalation's own view; `mayBeStale` (since when, the reasons)
+  on its `EscalationWire`; `may be stale: …` under it in `devhub --tell
+board` and in `escalation show`. It only marks: the escalation is not
+  changed, and no event is sent for it.
+- **Every triage re-checks.** The `triage` line is followed by one indented
+  line per open escalation — `esc=12「…」 対応中 — 古いかも: PR acme/pay#12
+はマージ済み` — and asks the orchestrator to confirm each still holds and
+  to update it (`escalation ask` / `link`), close it with a note, or keep it
+  (charter section 7). **Rule of thumb:** one already marked when the last
+  triage went says `(前回の triage から: この triage で解決する)` and is to
+  be resolved in that triage — updated or closed, or kept with the reason
+  written down (`memo set esc=N`).
+
 ## Managed agents
 
 Every agent carries one flag: **managed by the orchestrator** or not
@@ -558,13 +701,20 @@ agent itself never is. The flag is set where the agent starts:
 - What a person starts in the window — New Agent (`Cmd+Q c`), the Assign
   Issue sheet — is not managed.
 
+The same flag is said of Workspaces (`workspace manage W` / `workspace
+unmanage W`, the row's Manage with Orchestrator / Stop Managing): an agent
+put under management puts its Workspace there too, and that is what draws
+the Workspace under the Orchestrator row ("The orchestrator's work in the
+Sidebar", above). `workspaces` says `managed`.
+
 It is kept with the agent in `state.json`, and under its CLI session in
 `session-meta.json` with its metadata, so a restart, `agent resume`, Reopen
 Closed and `/resume` keep it. `agents` and `sessions` say `managed`,
 `agent status` (and `--json` `managed`) too.
 
-**In the Sidebar**, a managed Agent's row in a Workspace the person opened
-wears a pale wash of the accent —
+**In the Sidebar**, a managed Agent's row outside the Orchestrator row's
+group — in Scratch, which is never managed itself — wears a pale wash of the
+accent —
 the orchestrator's colour — over its whole width (`.agent-row.is-managed`,
 `--managed-tint`, light and dark), so the agents the person started
 themselves are the plain rows at a glance; hover still shows through it and a
@@ -686,7 +836,7 @@ unmanaged like every agent the window starts.
   makes nothing up: `workspace open --worktree` takes any branch, as the
   picker's branch rows always did. It is checked out if it exists (here or
   on a remote) and otherwise started from `origin`'s default branch, as an
-  Issue's is. *Why*: the caller knows what the work is, and a name made from
+  Issue's is. _Why_: the caller knows what the work is, and a name made from
   it is what `git branch`, the Sidebar row and a later pull request show; a
   generated `investigate-<date>-…` would be a second naming rule for the
   window, the CLI and its Go port to share, and git refuses a duplicate
@@ -694,7 +844,7 @@ unmanaged like every agent the window starts.
 - **The folder is `<repo>_<branch>`** (`branchWorktreeDirectory`, `/` and
   other awkward characters as `-`), beside the Issues' `<repo>_<N>`. A
   branch whose name carries an Issue number (`feature/123-x`, `#123`) is
-  that Issue's work and goes in `<repo>_123`, as before. *Why*: the folder
+  that Issue's work and goes in `<repo>_123`, as before. _Why_: the folder
   rule already existed for the picker's branch rows; reusing it keeps one
   rule, and a name with no number can never land in an Issue's folder.
 - **`issue=pending`** is the one value of the link key that is not a URL
@@ -704,21 +854,21 @@ unmanaged like every agent the window starts.
   it is not a stray to be closed. When it stops with nothing settling it, it
   is `idle_no_escalation`, as any managed agent, and the orchestrator's next
   step is the Issue: have the agent file it and link it, or raise an
-  escalation with the draft for the person. *Why a value of `issue=` and not
-  a new flag or key*: linking the Issue later is then the one call the
+  escalation with the draft for the person. _Why a value of `issue=` and not
+  a new flag or key_: linking the Issue later is then the one call the
   linkage rule already has (`agent meta A set issue <URL>` replaces it), so
   "pending" and "linked" can never both be set or both be stale, and every
   place that keeps metadata (restarts, resumes, `session meta`) keeps it
   with no new code. DevHub reads it as no item — it is never fetched from
-  GitHub as a URL. *Why not unmanaged by default*: an agent the orchestrator
+  GitHub as a URL. _Why not unmanaged by default_: an agent the orchestrator
   starts is the orchestrator's to watch; unmanaged it would leave no trace
   when it stopped. An unmanaged agent (the window's) is left out anyway.
 - **Linked later**, it is an ordinary item's agent: the Issue just filed
   and not on a registered Project yet is `outside_population
-  (not_in_project)` until it is put on one and assigned — which is the
+(not_in_project)` until it is put on one and assigned — which is the
   person's workflow, said the usual way. Escalations about the agent become
   about the item with it (they are "about" an item through its agents).
-- **The branch is not renamed when the Issue is linked.** *Why*: the agent
+- **The branch is not renamed when the Issue is linked.** _Why_: the agent
   is working in it — its shell, its CLI session's folder, maybe a pushed
   branch with a pull request — and the folder cannot follow a rename
   without moving the agent; the Orchestrator links by `issue=`, never by
@@ -801,6 +951,8 @@ work, with its own tools (`gh`), not by the orchestrator.
 | `needs_action`            | an item of the population, or a managed agent, breaks the invariant: on every delivery while it does (every `delivery_interval`), unless it is kept (`agent keep`, until its state changes) | `[needs_action] issue=acme/web#123 ws=web — no_agent`, `[needs_action] agent=ab12cd34 (API fix) ws=web — idle_no_escalation`, `[needs_action] agent=… — outside_population (closed)` |
 | `waiting.changed`         | a 待機中 escalation may be ready: what it is about changed (`subjects_changed`), or its `--at` came (`due`, once per wait)                                                                  | `[waiting.changed] esc=12 — subjects_changed`, `[waiting.changed] esc=15 — due`                                                                                                      |
 | `usage.threshold`         | a plan window's use crossed one of `usage_thresholds` upward (once per threshold per window period; dropped if the window reset first)                                                      | `[usage.threshold] cli=claude window=5-hour pct=82 resets=19:20 — 5時間枠が80%を超えました`                                                                                          |
+| `triage`                  | time to rank the open work again, and re-check the open escalations (listed under it, the maybe-stale ones with why): every 30 minutes in full, every hour in saving (see "Triage")         | `[triage] — 優先度の見直し: …` and, on the lines under it, `  esc=12「…」 対応中 — 古いかも: PR acme/pay#12 はマージ済み`                                                            |
+| `request`                 | the person sent a request from the board's +. Sent at once, as its own message: the person's words                                                                                          | `req=3 人からの依頼 (…):` and, on the next line, what they wrote                                                                                                                     |
 | `timer.elapsed`           | a `[[orchestrator.timers]]` timer, or one `orchestrator timer set` made                                                                                                                     | `[timer.elapsed] sweep`                                                                                                                                                              |
 | `custom.*`                | `devhub --tell orchestrator emit --type custom.NAME --text …`                                                                                                                               | `[custom.deploy] — staging に deploy 完了`                                                                                                                                           |
 
@@ -866,6 +1018,10 @@ A message whose text could not be read says so and where to read it
   `{EVENT_JSON}` the same as JSON when the template has it; `init_prompt`
   for a batch carrying `init`. The first batch after a quiet spell goes at
   once (after a 300 ms window).
+- **Timers and waits' times go on time** (`[[orchestrator.timers]]`, a
+  `timer set` timer, a wait's `--at`): each as a message of its own when it comes, not with a
+  batch and not held by the interval (see "Saving: state changes and
+  nudges"); only off holds them.
 - **Held only by a foreground turn**: the orchestrator `working`, or a
   message of ours still queued for it (`busy` in the controller). Its own
   background work — shells, tasks, subagents it started (`background`) — does
@@ -881,22 +1037,23 @@ A message whose text could not be read says so and where to read it
   minutes by default; one that settled in between is on none. A delivery
   with nothing to carry is not sent. `orchestrator events` logs each line
   as it goes (`delivered`).
-- **Paused** (`orchestrator pause`, the board's Events switch off): everything
+- **Paused** (the mode **off**: `orchestrator mode off` or `pause`, the board's Off): everything
   is held, the person's words too, and GitHub is not polled; pausing sends
-  nothing. **Resuming delivers at once** (`orchestrator resume`, the switch
-  on): the person's held words, each alone, then what is pending and the
+  nothing. **Turning on delivers at once** (full or saving: `orchestrator
+mode full`, `resume`, the board's Full or Saving): the person's held words, each alone, then what is pending and the
   `needs_action` lines that stand now as one message — also when nothing
   was pending but some subject needs action — whatever the interval, the
   orchestrator's turn or the pickup wait; the interval then counts from
   that delivery. GitHub polls again at once (the rate limit permitting),
   alongside rather than before: the standing lines are read off the last
   reading, and what the catch-up poll finds goes with the next delivery.
-- **The preview** (hover or focus the Events switch, or the pending count):
+- **The preview** (hover or focus the mode control, or the pending count):
   a card with exactly what the next delivery would send now — the person's
   held words, each as its own message, then the batch as `event_prompt`
   renders it (pending lines, stale ones left out, then the standing
   `needs_action` lines, kept ones left out) — and when it goes: now, at the
-  interval's end, when the orchestrator's turn ends, or not while paused;
+  interval's end, when the orchestrator's turn ends, when saving holds every
+  line `saving: N reminders wait for the next triage`, or not while off;
   "Nothing to send" when nothing would. Main composes it with the delivery's
   own `composeDelivery` (`EventDispatcher.preview`, on the board as
   `nextDelivery`), reading only: nothing is marked delivered, logged or
@@ -904,6 +1061,353 @@ A message whose text could not be read says so and where to read it
 - **Kept in a log**: `orchestrator events` lists the last ones and what came
   of each (`delivered`, `pending`, `filtered`, `coalesced` into which,
   `dropped-stale`, `overflow`, `dropped` with no orchestrator).
+
+### Modes: full, saving, off
+
+The board header's **Full · Saving · Off** control (a radio group: one tab
+stop, the arrows choose), the command palette's **Orchestrator: Full**,
+**Orchestrator: Saving (fewer nudges)** and **Orchestrator: Off**
+(`orchestrator_full`, `orchestrator_saving`, `orchestrator_off`; palette only,
+rebindable like every command) and `devhub --tell orchestrator mode
+[full|saving|off]` all set the same mode (`main/orchestrator/mode.ts`).
+`orchestrator pause` and `resume` are kept: they are `mode off` and `mode
+full`. The Sidebar row's tooltip names the mode; the header shows `auto`
+beside it when saving came by itself, and its card says why.
+
+| mode       | what is delivered                                                                                                                                                                                                                                                                                                |
+| ---------- | ---------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
+| **full**   | everything, as described above: a batch at most every `delivery_interval`, each carrying every `needs_action` subject again (what "on" was)                                                                                                                                                                      |
+| **saving** | the same, more rarely: at most every **3 ×** `delivery_interval` (`SAVING_INTERVAL_FACTOR`). **State changes** about the work always go; **nudges** go only when high, and while 2 or more tasks are in progress only about those tasks (below). The person's words, requests, `init` and `triage` go as in full |
+| **off**    | nothing: everything is held, the person's words too, and GitHub is not polled (what "off" was)                                                                                                                                                                                                                   |
+
+- **A batch** is the pending lines and the standing `needs_action` lines,
+  the message that has the orchestrator act on its agents (or itself). In
+  saving each line is a **state change** or a **nudge** (the next section),
+  and only the nudges are throttled. The person's words are not batches and
+  go at once in saving too.
+- **Why 3 ×.** Every delivery is one orchestrator turn — reading the batch,
+  handing each line to a subagent — and the nag puts an unresolved subject on
+  every one, so the interval is what it spends while things stand still.
+  Three times the interval cuts that by two thirds and still says what
+  happened to the work within a quarter of an hour at the default 5m (3
+  minutes at 1m): nothing waits long enough to be forgotten, and an agent
+  that stopped is picked up within that. Four times would leave it unsaid for
+  20 minutes, a sizeable piece of a 5-hour window.
+- **A task in progress** is an item under the Orchestrator row in its
+  **対応中** lane — the number the Sidebar's 対応中 heading shows (an
+  escalation about it 対応中, or one of its agents at work: working,
+  background, on a prompt, still being read). Main reads it with the
+  Sidebar's own rule (`ipc/orchestratorLanes.ts`: `inProgressCount`, and
+  `inProgressAgentIds` for whose agents they are), so the rule and the
+  heading cannot disagree.
+- **Nothing else changes.** GitHub is polled at its own interval in full and
+  saving alike (it costs GitHub quota, not tokens), timers fire as set, and
+  no line is dropped: held lines wait, one per subject, and go with the next
+  triage or with full. Nothing beyond the interval and the gate was added
+  to saving.
+- **Off at every launch.** The mode is not written anywhere — not
+  `state.json`, not `escalations.json` — so DevHub always starts off: an
+  orchestrator agent restored with its session costs nothing until the
+  person turns it on. The pause was never persisted either, so nothing kept
+  across launches had to stay. **Start Orchestrator** (the window's, or
+  `orchestrator start`) turns an off one to full — starting one is asking it
+  to work — and leaves full or saving as they are. The control works with no
+  orchestrator running.
+
+### Saving: state changes and nudges
+
+Saving is there to spend fewer tokens on reminders, never to leave the work
+waiting on the orchestrator. So it tells two kinds of line apart
+(`main/orchestrator/mode.ts`: `SAVING_CLASSES`, `savingClassOf`,
+`savingHolds`), and throttles only the second:
+
+- **On time** — an explicit timer and a wait's time: the person's
+  `[[orchestrator.timers]]` (what they have the orchestrator do on a clock,
+  such as reading Slack), a timer the orchestrator set (`orchestrator timer
+  set`, "re-read the thread in 30 minutes"), and the time it gave a 待機中
+  escalation
+  (`escalation wait --at`). **Sent at its time, alone** — its one line in `event_prompt`
+  as a message of its own, like the person's words: never batched, never
+  held by the interval, the pickup wait, the priority gate or the tasks in
+  progress, in full and saving alike (`onTime`). What the orchestrator
+  wakes for often touches other people (a Slack thread, someone's
+  question), so a late wake-up has consequences outside DevHub. Only off
+  holds it (below).
+
+- **A state change** — something happened to work in progress, or to work
+  waiting on the orchestrator: an agent finished its turn or stopped, is on
+  a prompt (a question, a permission), errored; its item's pull request was
+  merged or closed, got a review, its checks failed or passed; a 待機中
+  escalation's subjects moved. **Always delivered** in
+  saving, with the next batch at saving's interval, whatever the subject's
+  priority and however many tasks are in progress.
+- **A nudge** — a reminder or chatter: a subject said again with nothing new
+  about it ("still idle"), an item nobody has started, the usage readout,
+  `custom.*`. **Goes only when its subject is ranked high**; the rest
+  waits, one line per subject, for the next triage (hourly in saving) or for
+  full.
+- **Never held** — the person's words, their requests, `init` and
+  `triage`, as in full. A batch carrying `init` or `triage` takes everything
+  pending and standing with it, so the orchestrator ranks with the whole
+  picture.
+
+Every kind of line the dispatcher handles, explicitly:
+
+| kind                                     | class        | what it is                                                                                                                                                               |
+| ---------------------------------------- | ------------ | ------------------------------------------------------------------------------------------------------------------------------------------------------------------------ |
+| `escalation_answered`                    | never held   | the person's answer                                                                                                                                                      |
+| `escalation.human_direct`                | never held   | the person wrote to an escalation's agent                                                                                                                                |
+| `request`                                | never held   | the person's request from the board's +                                                                                                                                  |
+| `init`                                   | never held   | the orchestrator started                                                                                                                                                 |
+| `triage`                                 | never held   | time to rank the open work; takes everything with it                                                                                                                     |
+| `needs_action` agent (any clause)        | state change | a managed agent newly needing action, or whose state moved since its line last went: stopped, on a prompt, errored, its item or pull request moved, its escalation moved |
+| `needs_action` item `idle_no_escalation` | state change | an item whose agents have all stopped, newly or with its state moved                                                                                                     |
+| `needs_action` item `no_agent`           | nudge        | an item nobody has started: new work                                                                                                                                     |
+| `needs_action` said again                | nudge        | any `needs_action` subject standing as it stood when its line last went (the nag)                                                                                        |
+| `waiting.changed` `subjects_changed`     | state change | what a 待機中 escalation is about moved (CI, a review, a merge, its agents)                                                                                              |
+| `waiting.changed` `due`                  | on time      | the time the orchestrator set for a 待機中 escalation (`escalation wait --at`) came; with `subjects_changed` folded in, still on time                                    |
+| `timer.elapsed` from `timer set`         | on time      | a timer the orchestrator set itself (`source: "session"`): its own wake-up                                                                                               |
+| `timer.elapsed` from the settings        | on time      | one of the person's `[[orchestrator.timers]]`: what they set the orchestrator to do on a clock (reading Slack, which affects other people)                                |
+| `usage.threshold`                        | nudge        | the plan's use: status                                                                                                                                                   |
+| `custom.*`                               | nudge        | what a script says: not DevHub's to judge                                                                                                                                |
+
+- **Said again.** A `needs_action` line is standing, not an event, so what
+  is new about it is read off its state: since when its subject has needed
+  action, its clause and its facts (its agents' status, its item's and pull
+  request's state, review, unresolved count and checks, its escalations;
+  `InvariantWatch.print`). The dispatcher remembers each subject's state as
+  its line last went; the same state again is a nudge, a moved one (an agent
+  that stopped again, checks that failed) a state change. A subject that
+  settled is forgotten, so its next breach is new.
+- **Two or more tasks in progress.** The intent is not to pile new work on an
+  orchestrator that already has its hands full. So while
+  `SAVING_BUSY_TASKS` (2) or more tasks are in progress, saving also holds
+  the nudges about **other** work — starting an item, pushing an agent that
+  is not one of the tasks in progress — high ones included. A nudge about a
+  task in progress (an agent of a 対応中 item, an item one of them is on, an
+  escalation 対応中 or about one of them) goes when high, as with fewer. What
+  the in-progress agents themselves do is a state change and is never held:
+  an agent in progress that stops is delivered with the next batch, so it
+  does not sit waiting for the orchestrator.
+- **The preview** shows only what would go; with nothing to send and lines
+  waiting it says `saving: N reminders wait for the next triage`.
+- **Off holds the wake-ups too.** Off holds everything: a timer keeps
+  firing while off, and its `timer.elapsed` waits pending (one line per
+  timer: a timer that fired several times is one line), as does a wait's
+  `due`; turning on sends them with the rest, in the one batch. A wake-up
+  that came while off is late by as long as it was off.
+
+**The automatic switch.** While the mode is **full** and any plan window of
+the usage readout — Claude's 5-hour or weekly, Codex's when it is read —
+stands at `[orchestrator] saving_threshold` (default 80) or more in its
+current period, the mode becomes **saving** by itself, and a quiet notice
+says why (`Orchestrator switched to saving: Claude's 5-hour window is at 82%
+(saving_threshold 80%). …`): a condition toast that hides by itself and
+stays in the notice center, taken down when that saving ends.
+
+- **Back to full** when every window is under the threshold again — it
+  reset, or reads below — **only if saving was entered automatically**. A
+  saving the person chose stays saving. A reading whose reset time has
+  passed is the last period's and counts as under; DevHub also looks once
+  at the window's reset, in case the readers are slow to say so.
+- **Never out of off**, up or down: off is the person's.
+- **The person's choice wins.** Choosing full while an automatic saving is
+  in force holds full until every window is under again (the next crossing,
+  after a reset, switches again). Choosing saving by hand makes it the
+  person's: it no longer returns to full on a reset. Turning on as full
+  from off while a window is over is saving at once, with the notice — as
+  it would have been, had it been full when the window crossed.
+- **Why a setting.** The other percents the orchestrator reads off the
+  readout are settings (`usage_thresholds`), so this one is too:
+  `saving_threshold`, a whole percent from 1 to 100, in Settings ▸ General ▸
+  Orchestrator, validated with every other setting; left unset it is 80
+  and not written. `100` switches only on a full window.
+
+### Triage: priorities
+
+DevHub asks the orchestrator, on a schedule, to rank its open work again,
+and keeps the ranking where DevHub reads it (`main/orchestrator/triage.ts`).
+
+- **The ask** is a `triage` event: `[triage] — 優先度の見直し: …`, every
+  **30 minutes in full** and **every hour in saving**, counted from the last
+  one — or from when the mode went on, or the orchestrator started (its
+  `init` already has it read the board). Never while off. A triage is the
+  heaviest turn the orchestrator takes (it reads the board and ranks
+  everything), so it is a few times rarer than the nag; twice an hour keeps
+  the ranking about as fresh as the work it ranks (agents' turns, reviews,
+  CI) changes. In saving it is also how long a line that is not high may
+  wait, and an hour is a fifth of the 5-hour window. `orchestrator priority`
+  says when the last went and the next is due.
+- **The re-check.** Under the `triage` line, one line per open escalation,
+  the ones DevHub marks as maybe stale with why: the orchestrator confirms
+  each, and updates, closes or keeps it (see "May be stale: DevHub's own
+  re-check").
+- **The ranking** is `high`, `normal` or `low` per subject, recorded with
+  `devhub --tell orchestrator priority set SUBJECT LEVEL [--note WHY]`, the
+  subject named as its event line names it: `esc=12`, `issue=OWNER/REPO#N`,
+  `pr=OWNER/REPO#N`, `agent=ID` (a unique prefix will do), `req=N`. An
+  escalation's priority **is** its rank (`escalation rank --priority`, the
+  board's 優先 chip and the 要回答 order), so it has one place; every
+  other subject's is kept in `orchestrator-priorities.json` (per profile,
+  across restarts, the newest 500). `priority list` (or `--json`) gives them
+  all, `priority clear` takes one back. The board shows them calmly: an
+  escalation's 優先 chip and order as before, a request's 優先 chip, an
+  agent's in its Sidebar tooltip (`priority: high`), and each `needsAction`
+  subject's in `board --json`.
+- **In saving, only high nudges go.** State changes go whatever their
+  priority ("Saving: state changes and nudges"); a nudge goes only when its
+  subject is ranked **high** — an escalation, an item, an agent or a request
+  whose priority is `high`. Every other nudge — about a subject ranked
+  normal or low, one not ranked yet, and nudges about no subject (timers,
+  the usage readout, `custom.*`) — stays pending, one line per subject as
+  always, and goes with the next batch that carries `triage` (a triage takes
+  everything pending and every standing `needs_action` line with it, so the
+  orchestrator ranks with the whole picture), or as soon as the mode is
+  full. **High** is the level, not a count: the charter asks the
+  orchestrator to keep it for what makes the person or other work wait (a
+  person waiting on an answer, a deadline, production, an item blocking
+  others), and to keep it to about three. The person's words, requests,
+  `init` and `triage` are never held by it, a triage not even with two or
+  more tasks in progress.
+
+### Requests: the board's +
+
+The **+** in the board's header (or `Cmd+Q +`, "Orchestrator: New
+Request…" in the palette, which shows the screen first) opens a small
+composer under the header — the conversation's box — for asking the
+orchestrator for something, such as a task to file. ⌘Return (or 送信)
+sends it, Esc closes it and gives the keyboard back to the +.
+
+- **It is the person's words**: a `request` event, delivered at once as its
+  own message (`req=3 人からの依頼 (…):` and, on the next line, the text as
+  typed), like an answer — held only while the mode is off, and never by
+  saving's gates. One sent with no orchestrator running waits for one, and
+  goes once it starts, as do the ones kept from before a
+  restart.
+- **It is on the board at once**, in a **依頼** lane above 要回答 (there only
+  while there are requests): **送信待ち** while off (or with no
+  orchestrator), **受付待ち** once
+  delivered, **登録済み** with where it went once the orchestrator files it
+  as a task (an Issue, an agent's work, an escalation) and says so with
+  `devhub --tell orchestrator request done N --note "<where>"`. The heading
+  counts the open ones; the last three filed stay under them.
+- Kept in `orchestrator-requests.json` across restarts; `orchestrator
+request list` lists them. It is a request rather than a task item of its
+  own: the orchestrator already files work as Issues and agents, and a
+  second kind of task would be a second board to keep in step.
+
+### Resuming the agent that did the work
+
+Work comes back: a pull request gets review comments, CI fails after a
+merge, the person answers a question the work stopped on. The agent that did
+it has the context — its conversation, its folder, its branch — so it is
+that agent the orchestrator brings back, not a new one
+(`main/orchestrator/work.ts`).
+
+**What existed before.** Every piece of resuming was there, but nothing tied
+it to a piece of work: `devhub --tell agent resume <session>` went on with a
+CLI session by its id in a new GUI agent (its folder or worktree opened, its
+name, metadata and managed flag given back from `session-meta.json`);
+`sessions --meta issue=<URL>` found sessions by the link their stopped agent
+had — but only among each CLI's newest listed sessions, of one folder (or
+`--all`, on the caller's machine), and nothing said which agent or which
+folder or host that was. Stopping an agent (`agent stop`, the row's Stop)
+closes it: the window keeps it only on the Reopen Closed stack (20 entries,
+the person's closes only).
+
+**The record.** DevHub now keeps, per subject, the managed Claude and Codex
+agents that worked on it, after they stop and across restarts
+(`<userData>/devhub/orchestrator-work.json`): each agent's id, name, profile,
+machine (`local` or `ssh:<host>`), folder, branch, the CLI sessions it ran
+(newest last) and when it was last seen and stopped. It is written on every
+save of the state (`observeWork`, from the agents open, with the session the
+session-meta keeper knows each runs) and at a close, with the session asked
+for then (`workClosed`); an agent gone from the window is marked stopped. An
+agent that goes on with a recorded session (`agent resume`, Reopen Closed,
+`/resume`) takes its entry's place under its new id — the same conversation
+is the same agent.
+
+**The subject** is the triage's key, one for everything the orchestrator
+keeps (`main/orchestrator/subjects.ts`): the item an agent's meta `issue=`
+links it to (`item OWNER/REPO#N`, said `issue=` or `pr=`), else, for a
+managed agent with no item yet (`issue=pending`), `agent <id>`. Work that is
+linked later, or resumed under a new id while it has no item, moves to its
+new subject, and its memo with it. On the command line the subject is named
+as the event lines name it (`issue=OWNER/REPO#N`, `pr=…`, `agent=ID`,
+`esc=N`, `req=N`), or by the item's URL, or `OWNER/REPO#N`, or `ws=<w>` (the
+work recorded in that Workspace's folder, or of its agents).
+
+**The verb.** `devhub --tell agent resume <subject|agent> [--prompt TEXT|-]`
+brings back the subject's latest recorded agent — or a recorded agent by its
+id, a 4+ prefix or its name — on its latest session, in its own folder on its
+own machine (an SSH host's included; a worktree that is gone is checked out
+again, as for a session), through the existing resume path: a GUI agent, its
+name, metadata and management given back. `--prompt` is its first message.
+A session id still works as before. When it cannot, it says so and does
+nothing, and the charter tells the orchestrator to start a new agent then:
+no record of an agent for the subject; the agent is open now (nothing to
+resume: `agent send`); it stopped before its CLI named a session; it ran a
+CLI DevHub cannot resume, or a profile that is gone; its CLI no longer has
+the session in that folder.
+
+**On the board and in the Sidebar.** A managed Workspace whose agent was
+stopped is in 完了 under the Orchestrator row, as before; its row now says
+quietly that its agent can be resumed (再開可) and, in its tooltip, which
+agent, the command, and the memo. The board lists the same
+work in its **作業** lane (below).
+
+### Memos
+
+The orchestrator keeps one short note per subject: what it means to do next
+with that piece of work (`main/orchestrator/memos.ts`). It is there because,
+busy with everything else, the orchestrator tends to forget what it meant to
+have an agent do next; it writes the note when it sets the work aside or
+hands it off, and the note comes back to it wherever it lists or shows that
+work.
+
+```sh
+devhub --tell memo set issue=acme/app#128 "CI が通ったら、人にレビュー依頼を出させる"
+devhub --tell memo list                         # every note, newest first, and the recorded work
+devhub --tell memo clear issue=acme/app#128
+```
+
+- **One note, plain text** (light Markdown at most), up to 500 characters:
+  the refusal says to keep it to the next step. `memo set` replaces it
+  (`-` reads it from stdin); the note keeps only when it was last set.
+  `agent=ID` of an agent whose work is linked to an item notes on the item:
+  one note per piece of work.
+- **It flows in where the orchestrator lists or shows the work:**
+  `board` puts each note under the line of its subject (an escalation's —
+  its own, else its first linked item's —, a needs-action item's or
+  agent's, a resumable work's) and lists the rest after; `board --json` —
+  what a triage reads — carries every note in `memos` (`subject`, `text`,
+  `at`); `memo list`; `status <item|agent>`, `agent status` (and each row
+  of `agents --json`), `escalation show` and `orchestrator request list`
+  each end with their subject's note, and carry it as `memo` in `--json`.
+- **Not on every delivered line.** The note is not appended to the event
+  lines: the charter has the subagent that handles a line read the
+  subject's `status` (or `escalation show`) first, which carries it, and a
+  triage reads `board`; a suffix on every line would repeat the same note
+  in each delivery and push the line itself out of sight.
+- **Passed to the agent that picks the work up.** `agent resume`,
+  `issue assign` and `agent new --meta issue=<URL>` with `--prompt` put the
+  subject's note after the prompt, whole.
+- **The person reads it on the board**, read-only, as light Markdown: under
+  an escalation's thread (its own note, else its linked items', else its
+  agents' work's), and in the **作業** lane — between 待機中 and 完了, there
+  only while it has something, folding like them — one card per subject
+  with a note or a stopped, resumable agent: the subject, its agent (実行中,
+  or 停止 … · 再開できる) and the note.
+- **Kept** in `<userData>/devhub/orchestrator-memos.json`, and pruned: an
+  item's note 7 days after the item was first read closed or merged; an
+  escalation's 7 days after it closed, a request's 7 days after it was filed,
+  at once when either is gone from its store; an `agent=` note 30 days after
+  it was set once no open agent and no work record has that id; any note
+  not set for 180 days; at most 300 subjects (the least recently set go).
+  A file of the earlier format (a log of entries per subject) loads as each
+  subject's latest entry. The work records go the same way: 7 days after
+  their item was read done, 180 days unseen, at most 300, 5 agents each, 10
+  sessions each.
 
 ### The sources
 
@@ -987,6 +1491,7 @@ event_prompt = "/make-progress {EVENT}"   # absent: DevHub's default (below)
 # events = ["*", "!timer.*"]       # which types reach it (default: all)
 usage_thresholds = [80, 95]      # usage.threshold at these percents of a plan window (the default); [] never
 delivery_interval = "5m"         # a batch at most this often (the default; at least 10s), each saying every needs_action subject again; the person's words go at once
+saving_threshold = 80            # full switches to saving at this percent of any plan window (the default; 1–100), and back after it resets
 
 [orchestrator.github]
 projects = ["my-org/7"]          # Projects (v2) boards, OWNER/NUMBER: their open items assigned to me are the population; none: it is empty
@@ -1025,25 +1530,33 @@ setting.
 devhub --tell board [--json]                         # 要回答, 対応中 (停滞 marked), 待機中, and what needs action now, as data
 devhub --tell [--json] status ITEM|A                 # one subject's whole state: an item (owner/repo#N or URL) or an agent
 devhub --tell agent manage A | agent unmanage A     # under the orchestrator's management, or not
+devhub --tell workspace manage W | workspace unmanage W   # a workspace, the same flag (unmanage: its agents too)
 devhub --tell agent keep A --note TEXT | --clear    # leave a managed agent that needs action as it is, for a reason, until its state changes
 devhub --tell --json agent status A                 # managed, invariant (settled or the clause, 待機中 escalation, kept)
 devhub --tell --json workspace status W             # branch, Issue (state, lanes), PR (state, draft, review decision), conversations, checks
-devhub --tell escalation new --title T --body -|TEXT [--agent A]... [--link URL]... [--option TEXT]... [--workspace W]
-                         [--priority high|normal|low] [--effort quick|normal|deep] [--rank-note TEXT]
+devhub --tell escalation new --title T --body -|TEXT [--agent A]... [--link URL[=LABEL]]... [--option TEXT]... [--workspace W]
+                         [--attach FILE|att-ID[=CAPTION]]... [--priority high|normal|low] [--effort quick|normal|deep] [--rank-note TEXT]
 devhub --tell escalation rank ID [--priority P] [--effort E] [--rank-note TEXT]   # re-rank; "" clears the note
-devhub --tell escalation ask ID --body -|TEXT [--option TEXT]... [--link URL]...   # back to 要回答
+devhub --tell escalation ask ID --body -|TEXT [--option TEXT]... [--link URL[=LABEL]]... [--attach FILE|att-ID[=CAPTION]]...   # back to 要回答
+devhub --tell attachment add FILE[=CAPTION]...      # a worker hands pictures over: an id each, for --attach
 devhub --tell link agent A | workspace W | file PATH[:L[:C]] | escalation ID | orchestrator | session S   # a devhub: link
 devhub --tell escalation show ID [--json]           # the thread (acknowledges the answer)
 devhub --tell escalation list [--state needs_answer|in_progress|waiting|closed] [--json]
 devhub --tell escalation close ID [--note TEXT]
-devhub --tell escalation link ID [--agent A] [--link URL]...   # more it is about, after it was raised
+devhub --tell escalation link ID [--agent A] [--link URL[=LABEL]]...   # more it is about, after it was raised
 devhub --tell escalation hold ID [--note TEXT]      # park it in 対応中 (not an answer)
 devhub --tell escalation wait ID --trigger TEXT [--at DATETIME]   # park it in 待機中 on an outside condition
 devhub --tell escalation resume ID [--note TEXT]    # off its wait, to 対応中
 devhub --tell orchestrator start --root PATH --profile P --gui|--tui [--prompt -|TEXT]
-devhub --tell orchestrator status [--json]          # its agent, state, lane counts, pause, GitHub polling
+devhub --tell orchestrator status [--json]          # its agent, state, lane counts, mode, GitHub polling
 devhub --tell orchestrator stop | restart           # Stop Agent / Restart Session on it
-devhub --tell orchestrator pause | resume          # pause suspends GitHub polling; resume delivers at once, as one message
+devhub --tell orchestrator mode [full|saving|off]   # the mode, or choose one (off at every launch; see "Modes")
+devhub --tell orchestrator priority set SUBJECT high|normal|low [--note WHY]   # triage: esc=N, issue=/pr=OWNER/REPO#N, agent=ID, req=N
+devhub --tell orchestrator priority [list] | clear SUBJECT   # the ranking, the last and next triage
+devhub --tell orchestrator request list | done N [--note WHERE]   # the person's requests (the board's +)
+devhub --tell agent resume SUBJECT|AGENT [--prompt -|TEXT]   # bring back the agent that did the work, on its conversation (see "Resuming")
+devhub --tell memo set SUBJECT -|TEXT | list | clear SUBJECT   # a subject's one note (what is next), every note (with the recorded work), take it away
+devhub --tell orchestrator pause | resume          # mode off (GitHub polling suspended) / mode full (delivers at once, as one message)
 devhub --tell orchestrator events [--last N] [--json]   # recent events and what came of them
 devhub --tell orchestrator emit --type custom.NAME --text TEXT|-
 devhub --tell orchestrator timer list | set NAME INTERVAL | clear NAME   # for this session
@@ -1115,11 +1628,30 @@ skill says (`main/orchestrator/orchestratorCharter.ts`, in Japanese):
 5. **DevHub's conventions**: the item linkage rule (meta `issue=`, an
    Issue's or a pull request's URL, by `issue assign`, never by hand; work
    with no Issue yet: `workspace open --worktree` and `agent new --meta
-   issue=pending`, linked once the Issue is filed), `--managed` (and `--meta parent=<its id>`) on
+issue=pending`, linked once the Issue is filed), `--managed` (and `--meta parent=<its id>`) on
    every agent it starts, never approving a permission prompt, never writing
    the person's answer, never taking the screen (`focus` only when asked),
    and holding back on new agents when a plan window runs high
    (`usage.threshold`, `devhub --tell usage`).
+6. **The person reads escalations, not the chat**: everything that needs
+   them goes in an escalation, and each one stands on its own for a
+   first-time reader — the sections of "Writing an escalation", full
+   URLs with a line of what each is, screenshots by `--attach` (a worker's
+   by `attachment add` and its id), the title reviewed before raising
+   (specific, understandable without context, the decision in words), and a
+   short bad and good example.
+
+7. **Triage and requests** (see "Triage: priorities" and "Requests").
+8. **The same work, the same agent; a note of what is next**: to go on
+   with something already worked on (review feedback, a CI failure, a
+   follow-up, an answer), resume the agent that did it — `agent resume
+   <subject> --prompt …` — rather than start a new one; start a new one
+   only for new work, or when `agent resume` says it cannot (no record, no
+   session, the session gone, the profile gone). When setting work aside
+   or handing it off, write in a line or a few what it will do next with
+   it (`memo set`); the note shows in board, memo list, status and
+   escalation show. Always give a resumed or new agent a `--prompt`, which
+   carries the note to it.
 
 How it is given: Claude (terminal and GUI) gets it appended to the system
 prompt — `--append-system-prompt`, after the profile's own, which is kept
@@ -1177,26 +1709,37 @@ writes the skill into `root`, and tells you the settings lines.
 
 ## A recommended escalation template
 
-Not enforced — a starting point for the orchestrator's own skill. Escalate
+The sections are DevHub's (see "Writing an escalation"; two are required);
+the rest is a starting point for the orchestrator's own skill. Escalate
 only what needs a person's decision or permission, after the read-only
 investigation (code, Notion, Slack) is done; when the facts are not enough,
 send an agent to dig further instead. Write in the person's language, for an
-engineer who does not know the system, the domain or the code, and make it
-self-contained: code snippets, formulas, diagrams (Mermaid, SVG) and tables
-render as they do in a chat answer.
+engineer who does not know the system, the domain or the code: code
+snippets, formulas, diagrams (Mermaid, SVG) and tables render as they do in
+a chat answer.
 
 ```markdown
 ## 背景 — what this is about, for someone new to it
 
-## 現状 — what has been done and found (with the evidence)
+## やったこと — what has been done and found
 
-## 決めてほしいこと — the one decision, stated as a question
+## 決めてほしいこと — the one decision, stated as a question, with its options
 
-## 選択肢 — each with pros, cons; and the recommendation, with why
+## 人に聞く理由 — why the orchestrator does not decide it itself
 
-## 回答の後 — what the orchestrator will have the agents do
+## 推奨 — the recommended option, and why
 
-## 参考 — PRs, Issues, documents, runbooks
+## 確認方法 — a URL to try, screenshots (--attach), PRs and Issues as full URLs, a diff summary
+
+## 回答の後 — what the orchestrator will have the agents do (optional)
+```
+
+```sh
+devhub --tell escalation new \
+    --title "決済リトライのタイムアウトを 30 秒→60 秒にする修正をマージしてよいか" \
+    --body - --agent A --option "マージする" --option "見送る" \
+    --link "https://github.com/acme/pay/pull/1234=タイムアウト延長の PR" \
+    --attach att-1a2b3c4d --attach out/staging.png=staging での再試行
 ```
 
 Add `--option` for each choice so the person can answer with one click; free

@@ -82,6 +82,7 @@ import {
 	type PullFacts,
 	type ItemFacts,
 	findItem,
+	issueUrlKey,
 	itemToken,
 	type ItemStanding,
 	type KeptAgent,
@@ -89,6 +90,57 @@ import {
 } from "./invariant.js";
 import type { KeptStore } from "./keptFile.js";
 import { OrchestratorTimers } from "./timers.js";
+import {
+	LAUNCH_MODE,
+	OrchestratorModeControl,
+	usageOver,
+	type ModeChange,
+	type OrchestratorMode,
+	type UsageOver,
+} from "./mode.js";
+import type { LaneBoard, LaneId } from "../../ipc/orchestratorLanes.js";
+import {
+	staleReasons,
+	staleWords,
+	type StaleItem,
+	type StaleReason,
+} from "./staleness.js";
+import type { TriageEscalation } from "./events.js";
+import {
+	PriorityBook,
+	nextTriageAt,
+	subjectKey,
+	type Priority,
+	type PriorityEntry,
+	type PriorityStorage,
+	type SubjectRef,
+} from "./triage.js";
+import {
+	RequestBook,
+	type PersonRequest,
+	type RequestStorage,
+} from "./requests.js";
+import type {
+	OrchestratorMemoWire,
+	OrchestratorWorkWire,
+	UsageLimitsWire,
+} from "../../ipc/contract.js";
+import { MemoBook, type Memo, type MemoStorage } from "./memos.js";
+import {
+	WorkBook,
+	workSubjectOf,
+	type LiveWorkAgent,
+	type WorkAgent,
+	type WorkRecord,
+	type WorkStorage,
+} from "./work.js";
+import {
+	itemKey,
+	itemOfUrl,
+	normalSubject,
+	readSubject,
+	subjectToken,
+} from "./subjects.js";
 import {
 	usageThresholdRelevant,
 	type UsageWindowNow,
@@ -164,6 +216,46 @@ export interface OrchestratorServicePorts {
 		cli: string,
 		window: string,
 	) => UsageWindowNow | undefined;
+	/**
+	 * The mode it starts in (`mode.ts`). Absent: `LAUNCH_MODE`, off — what
+	 * every launch of DevHub starts in.
+	 */
+	readonly mode?: OrchestratorMode;
+	/**
+	 * How many tasks are in progress, read off the board's lanes as the
+	 * Sidebar reads them (`inProgressCount`). Absent: none.
+	 */
+	readonly inProgress?: (board: LaneBoard) => number;
+	/**
+	 * The agents of the tasks in progress — of the items in the Sidebar's
+	 * 対応中 lane (`inProgressAgentIds`) — for saving's "the work in
+	 * progress is never held". Absent: none.
+	 */
+	readonly inProgressAgents?: (board: LaneBoard) => ReadonlySet<string>;
+	/**
+	 * Each agent under the Orchestrator row and the lane its item is in
+	 * (`agentLaneIds`): an escalation's agent in another lane may make it
+	 * stale (`staleness.ts`). Absent: none is there.
+	 */
+	readonly agentLanes?: (board: LaneBoard) => ReadonlyMap<string, LaneId>;
+	/** The mode moved: by the person, or by the usage readout. */
+	readonly modeChanged?: (
+		change: ModeChange,
+		auto: UsageOver | undefined,
+	) => void;
+	/** Where the triage's priorities are kept across restarts; absent: memory. */
+	readonly priorities?: PriorityStorage;
+	/** Where the person's requests are kept across restarts; absent: memory. */
+	readonly requests?: RequestStorage;
+	/** Where the memos are kept across restarts (`memos.ts`); absent: memory. */
+	readonly memos?: MemoStorage;
+	/** Where who-worked-on-what is kept across restarts (`work.ts`); absent: memory. */
+	readonly work?: WorkStorage;
+	/** The open Workspace at `folder` on `machine`, for the board's work rows. */
+	readonly workspaceAt?: (
+		machine: string,
+		folder: string,
+	) => string | undefined;
 	/** Where `agent keep`'s keepings are kept across restarts; absent: memory. */
 	readonly kept?: KeptStore;
 	readonly now?: () => number;
@@ -319,9 +411,44 @@ export class OrchestratorService {
 	readonly #invariant: InvariantWatch;
 	/** The agents the invariant was last read with. */
 	#invariantAgents: readonly InvariantAgent[] = [];
+	/** Full, saving or off, and why saving when it was automatic. */
+	readonly #mode: OrchestratorModeControl;
+	/** The usage readout as last seen, for the automatic switch. */
+	#usage: UsageLimitsWire = { clis: [] };
+	/** A look at the readout when the window that made saving resets. */
+	#resetTimer: { cancel(): void } | undefined;
+	/** The orchestrator's ranking of the open work (`triage.ts`). */
+	readonly #priorities: PriorityBook;
+	/** The person's requests (`requests.ts`). */
+	readonly #requests: RequestBook;
+	/** The memos, per subject (`memos.ts`). */
+	readonly #memos: MemoBook;
+	/** Who worked on what, and their sessions (`work.ts`). */
+	readonly #work: WorkBook;
+	/** The requests handed to the dispatcher this run (held or delivered). */
+	readonly #queuedRequests = new Set<number>();
+	/** What the next triage is counted from: the last, or the mode going on. */
+	#triageAnchor: number | undefined;
+	/** When the last `triage` went out to the orchestrator. */
+	#triagedAt: number | undefined;
+	/** The open escalations that may be stale, since when, and why. */
+	#stale = new Map<
+		number,
+		{ readonly since: number; readonly reasons: readonly StaleReason[] }
+	>();
 
 	constructor(private readonly ports: OrchestratorServicePorts) {
+		this.#mode = new OrchestratorModeControl(ports.mode ?? LAUNCH_MODE);
+		this.#priorities = new PriorityBook(ports.priorities);
+		this.#requests = new RequestBook(ports.requests);
+		this.#memos = new MemoBook(ports.memos);
+		this.#work = new WorkBook(ports.work);
 		this.events = new EventDispatcher({
+			high: (subject) => this.#isHigh(subject),
+			mode: this.#mode.mode,
+			inProgress: () => this.ports.inProgress?.(this.#laneBoard()) ?? 0,
+			inProgressSubject: (subject) => this.#inProgressSubject(subject),
+			statePrint: (event) => this.#invariant.print(event),
 			orchestrator: () => this.orchestratorAgentId,
 			settings: () => this.ports.settings(),
 			deliver: (agentId, text) => {
@@ -436,13 +563,656 @@ export class OrchestratorService {
 		this.#graceMs = ms;
 	}
 
+	// --- the mode: full, saving, off --------------------------------------------
+
+	get mode(): OrchestratorMode {
+		return this.#mode.mode;
+	}
+
+	/** Why saving is in force, when the usage readout switched it on. */
+	get autoSaving(): UsageOver | undefined {
+		return this.#mode.auto;
+	}
+
+	/**
+	 * The person chose `mode` (the board, the palette, `orchestrator mode`).
+	 * How many held lines went out, turning it on.
+	 */
+	setMode(mode: OrchestratorMode): number {
+		const changes = this.#mode.choose(mode, this.#over());
+		return this.#apply(changes);
+	}
+
+	// --- triage: priorities ------------------------------------------------------
+
+	/** A subject's priority now: an escalation's own, else the book's. */
+	priorityOf(subject: string): Priority | undefined {
+		const esc = /^esc (\d+)$/u.exec(subject);
+		if (esc !== null)
+			return this.ports.store.all().find((one) => one.id === Number(esc[1]))
+				?.priority;
+		return this.#priorities.get(subject)?.priority;
+	}
+
+	/**
+	 * Whether a line's subject is one of the tasks in progress: an agent of
+	 * a 対応中 item, an item one of those agents is linked to, an escalation
+	 * 対応中 or one of whose agents is one of those.
+	 */
+	#inProgressSubject(subject: string): boolean {
+		const agents = this.ports.inProgressAgents?.(this.#laneBoard());
+		if (agents === undefined) return false;
+		const match = /^(agent|item|esc) (.+)$/u.exec(subject);
+		if (match === null) return false;
+		const [, kind, rest] = match as unknown as [string, string, string];
+		if (kind === "agent") return agents.has(rest);
+		if (kind === "item")
+			return (
+				findItem(this.#invariant.reading, rest)?.agents.some((id) =>
+					agents.has(id),
+				) ?? false
+			);
+		const one = this.ports.store
+			.all()
+			.find((escalation) => String(escalation.id) === rest);
+		return (
+			one !== undefined &&
+			(escalationState(one) === "in_progress" ||
+				one.agents.some((id) => agents.has(id)))
+		);
+	}
+
+	#isHigh(subject: string): boolean {
+		return this.priorityOf(subject) === "high";
+	}
+
+	/**
+	 * `orchestrator priority set`: an escalation's is its rank; every other
+	 * subject's is kept in the book. An agent is named by its full id.
+	 */
+	setPriority(ref: SubjectRef, priority: Priority, note?: string): string {
+		if (ref.kind === "esc") {
+			this.rank(ref.id, { priority });
+			this.publish();
+			return `esc ${String(ref.id)}`;
+		}
+		if (ref.kind === "req" && this.#requests.get(ref.id) === undefined)
+			throw new Error(
+				`there is no request #${String(ref.id)}. Run 'devhub --tell orchestrator request list'.`,
+			);
+		const key = subjectKey(ref);
+		this.#priorities.set(key, {
+			priority,
+			at: this.#now(),
+			...(note === undefined || note === "" ? {} : { note }),
+		});
+		// A line now high may go in saving.
+		this.events.flush();
+		this.publish();
+		return key;
+	}
+
+	clearPriority(ref: Exclude<SubjectRef, { kind: "esc" }>): boolean {
+		const had = this.#priorities.clear(subjectKey(ref));
+		if (had) this.publish();
+		return had;
+	}
+
+	/** Every recorded priority, the escalations' included, newest first. */
+	priorities(): readonly (PriorityEntry & { readonly subject: string })[] {
+		const escalations = this.ports.store
+			.all()
+			.filter(isOpen)
+			.map((one) => ({
+				subject: `esc ${String(one.id)}`,
+				priority: one.priority ?? "normal",
+				at: one.updatedAt,
+			}));
+		const kept = [...this.#priorities.all()].map(([subject, entry]) => ({
+			subject,
+			...entry,
+		}));
+		return [...kept.reverse(), ...escalations];
+	}
+
+	get triagedAt(): number | undefined {
+		return this.#triagedAt;
+	}
+
+	/** When the next triage is due; undefined while off or with no orchestrator. */
+	get nextTriageAt(): number | undefined {
+		if (this.orchestratorAgentId === undefined) return undefined;
+		return nextTriageAt(this.#mode.mode, this.#triageAnchor);
+	}
+
+	/** Its time came: ask the orchestrator to rank the open work again. */
+	#announceTriage(now: number): void {
+		const due = this.nextTriageAt;
+		if (due === undefined || due > now) return;
+		this.#triageAnchor = now;
+		this.#observeStale();
+		const previous = this.#triagedAt;
+		const escalations: TriageEscalation[] = this.ports.store
+			.all()
+			.filter(isOpen)
+			.map((one) => {
+				const stale = this.#stale.get(one.id);
+				return {
+					id: one.id,
+					title: one.title,
+					state: escalationState(one) as TriageEscalation["state"],
+					...(stale === undefined
+						? {}
+						: {
+								stale: stale.reasons.map(staleWords),
+								...(previous !== undefined && stale.since <= previous
+									? { overdue: true }
+									: {}),
+							}),
+				};
+			});
+		this.events.dispatch({
+			type: "triage",
+			...(escalations.length === 0 ? {} : { escalations }),
+		});
+	}
+
+	// --- memos and the work agents did -------------------------------------------
+
+	/**
+	 * A subject as the command line names it, made a key: `issue=` / `pr=`
+	 * / a URL / `OWNER/REPO#N` (an item), `esc=N` and `req=N` (which must
+	 * exist), `agent=ID` (a unique prefix of an agent open now or recorded;
+	 * an agent whose work is an item's is that item), or `ws=W` (the work of
+	 * that Workspace: `workspace`, resolved by the caller).
+	 */
+	resolveSubject(
+		text: string,
+		workspace?: {
+			readonly machine: string;
+			readonly folder: string;
+			readonly agentIds: readonly string[];
+		},
+	): { readonly key: string; readonly token: string } {
+		const typed = readSubject(text);
+		if (typed === undefined)
+			throw new Error(
+				`a subject is issue=OWNER/REPO#N, pr=OWNER/REPO#N (or the item's URL), agent=ID, esc=N, req=N or ws=W, as the event lines name it; not ${JSON.stringify(text)}.`,
+			);
+		const made = (key: string) => ({ key, token: this.subjectTokenOf(key) });
+		switch (typed.kind) {
+			case "item":
+				return {
+					key: typed.key,
+					token: subjectToken(
+						typed.key,
+						typed.itemKind ?? this.#itemKindOf(typed.key),
+					),
+				};
+			case "esc": {
+				const id = Number(typed.key.slice(4));
+				if (!this.ports.store.all().some((one) => one.id === id))
+					throw new Error(
+						`there is no escalation #${String(id)}. Run 'devhub --tell escalation list'.`,
+					);
+				return made(typed.key);
+			}
+			case "req": {
+				const id = Number(typed.key.slice(4));
+				if (this.#requests.get(id) === undefined)
+					throw new Error(
+						`there is no request #${String(id)}. Run 'devhub --tell orchestrator request list'.`,
+					);
+				return made(typed.key);
+			}
+			case "agent":
+				return made(this.#agentWorkKey(this.#agentIdOf(typed.id)));
+			case "ws": {
+				if (workspace === undefined)
+					throw new Error(`ws=${typed.workspace}: no such workspace.`);
+				for (const agentId of workspace.agentIds) {
+					const key = this.#agentWorkKey(agentId);
+					if (this.#work.get(key) !== undefined || this.#memos.get(key))
+						return made(key);
+				}
+				const recorded = this.#work
+					.all()
+					.find((record) =>
+						record.agents.some(
+							(agent) =>
+								agent.machine === workspace.machine &&
+								stripSlash(agent.folder) === stripSlash(workspace.folder),
+						),
+					);
+				if (recorded !== undefined) return made(recorded.subject);
+				const first = workspace.agentIds[0];
+				if (first !== undefined) return made(this.#agentWorkKey(first));
+				throw new Error(
+					`ws=${typed.workspace} has no agent and no recorded work: name the subject (issue=…, agent=…).`,
+				);
+			}
+		}
+	}
+
+	/** `issue=…` or `pr=…` for an item key, as far as DevHub knows which. */
+	subjectTokenOf(key: string): string {
+		return subjectToken(key, this.#itemKindOf(key));
+	}
+
+	#itemKindOf(key: string): "issue" | "pr" | undefined {
+		if (!key.startsWith("item ")) return undefined;
+		const recorded = this.#work.get(key)?.itemKind;
+		if (recorded !== undefined) return recorded;
+		const ref = key.slice(5);
+		const facts = this.ports
+			.invariant?.()
+			.items?.find(
+				(one) =>
+					`${one.item.repo}#${String(one.item.number)}`.toLowerCase() === ref,
+			);
+		return facts?.kind;
+	}
+
+	/** An agent's full id, from an id or a unique prefix, open now or recorded. */
+	#agentIdOf(text: string): string {
+		const ids = new Set<string>();
+		for (const agent of this.ports.agents())
+			if (agent.id === text || agent.id.startsWith(text)) ids.add(agent.id);
+		for (const record of this.#work.all())
+			for (const agent of record.agents)
+				if (agent.agentId === text || agent.agentId.startsWith(text))
+					ids.add(agent.agentId);
+		for (const memo of this.#memos.all())
+			if (memo.subject.startsWith("agent ")) {
+				const id = memo.subject.slice(6);
+				if (id === text || id.startsWith(text)) ids.add(id);
+			}
+		if (ids.has(text)) return text;
+		if (ids.size === 1 && text.length >= 4) return [...ids][0]!;
+		throw new Error(
+			ids.size === 0
+				? `no agent is ${text}, open or recorded. Run 'devhub --tell agents' or 'devhub --tell memo list'.`
+				: ids.size > 1
+					? `${text} names ${String(ids.size)} agents: give more of the id.`
+					: `give at least 4 characters of the agent's id, not ${JSON.stringify(text)}.`,
+		);
+	}
+
+	/** The subject an agent's work is kept under: its item, else itself. */
+	#agentWorkKey(agentId: string): string {
+		const live = this.#invariantSource()?.agents.find(
+			(one) => one.id === agentId,
+		);
+		if (live !== undefined)
+			return normalSubject(
+				workSubjectOf({
+					agentId,
+					...(live.issue === undefined ? {} : { issue: live.issue }),
+				}).subject,
+			);
+		return normalSubject(
+			this.#work.byAgent(agentId)?.record.subject ?? `agent ${agentId}`,
+		);
+	}
+
+	#invariantSource() {
+		return this.ports.invariant?.();
+	}
+
+	memo(key: string): Memo | undefined {
+		return this.#memos.get(key);
+	}
+
+	memos(): readonly Memo[] {
+		return this.#memos.all();
+	}
+
+	setMemo(key: string, text: string): Memo {
+		const memo = this.#memos.set(key, text, this.#now());
+		this.publish();
+		return memo;
+	}
+
+	clearMemo(key: string): boolean {
+		const had = this.#memos.clear(key);
+		if (had) this.publish();
+		return had;
+	}
+
+	/**
+	 * The note that goes with `subject` where it is shown: its own; an
+	 * agent's, its work's (its item's); an escalation's, its own or that of
+	 * the first item it links. Undefined: there is none.
+	 */
+	memoAbout(subject: string): Memo | undefined {
+		const key = normalSubject(subject);
+		const own = this.#memos.get(key);
+		if (own !== undefined) return own;
+		if (key.startsWith("agent "))
+			return this.#memos.get(this.#agentWorkKey(key.slice(6)));
+		const esc = /^esc (\d+)$/u.exec(key);
+		if (esc !== null) {
+			const one = this.ports.store.all().find((e) => e.id === Number(esc[1]));
+			for (const link of one?.links ?? []) {
+				const item = itemOfUrl(link);
+				const memo =
+					item === undefined ? undefined : this.#memos.get(itemKey(item.ref));
+				if (memo !== undefined) return memo;
+			}
+		}
+		return undefined;
+	}
+
+	/**
+	 * The managed agents open now (every save of the state): recorded under
+	 * their work's subject; the memos follow a subject that moved; both
+	 * stores pruned.
+	 */
+	observeWork(live: readonly LiveWorkAgent[]): void {
+		const now = this.#now();
+		const moves = this.#work.observe(live, now);
+		this.#afterWork(moves, now);
+	}
+
+	/** An agent closed, with the session it was asked for at its close. */
+	workClosed(agent: LiveWorkAgent): void {
+		const now = this.#now();
+		this.#afterWork(this.#work.closed(agent, now), now);
+	}
+
+	#afterWork(
+		moves: readonly { from: string; to: string }[],
+		now: number,
+	): void {
+		for (const move of moves) this.#memos.rename(move.from, move.to);
+		this.#pruneStores(now);
+		this.publish();
+	}
+
+	#pruneStores(now: number): void {
+		const items = this.#invariantSource()?.items;
+		const itemDone = (key: string): number | undefined => {
+			if (items === undefined) return undefined;
+			const facts = items.find(
+				(one) =>
+					`item ${one.item.repo}#${String(one.item.number)}`.toLowerCase() ===
+					key,
+			);
+			return facts !== undefined && facts.state !== "open" ? now : undefined;
+		};
+		this.#work.prune(itemDone, now);
+		const liveIds = new Set(this.ports.agents().map((one) => one.id));
+		this.#memos.prune(
+			{
+				doneAt: (key) => {
+					const esc = /^esc (\d+)$/u.exec(key);
+					if (esc !== null)
+						return this.ports.store
+							.all()
+							.find((one) => one.id === Number(esc[1]))?.closed?.at;
+					const req = /^req (\d+)$/u.exec(key);
+					if (req !== null)
+						return this.#requests.get(Number(req[1]))?.filed?.at;
+					return itemDone(key);
+				},
+				gone: (key) => {
+					const esc = /^esc (\d+)$/u.exec(key);
+					if (esc !== null)
+						return !this.ports.store
+							.all()
+							.some((one) => one.id === Number(esc[1]));
+					const req = /^req (\d+)$/u.exec(key);
+					return (
+						req !== null && this.#requests.get(Number(req[1])) === undefined
+					);
+				},
+				agentKnown: (key) => {
+					const id = key.slice(6);
+					return (
+						liveIds.has(id) ||
+						this.#work.get(key) !== undefined ||
+						this.#work.byAgent(id) !== undefined
+					);
+				},
+			},
+			now,
+		);
+	}
+
+	/** Every work record, most recently seen first. */
+	workRecords(): readonly WorkRecord[] {
+		return this.#work.all();
+	}
+
+	/**
+	 * The agent `agent resume <subject|agent>` brings back: the latest of
+	 * the subject's recorded agents (`text` a subject), or the recorded agent
+	 * `text` names (its id, a 4+ prefix, or its name). Undefined: `text`
+	 * names neither (it may be a session id). `live` is the agent running
+	 * that conversation now, when one is.
+	 */
+	resumeTarget(
+		text: string,
+		workspace?: {
+			readonly machine: string;
+			readonly folder: string;
+			readonly agentIds: readonly string[];
+		},
+	):
+		| {
+				readonly key: string;
+				readonly token: string;
+				readonly record: WorkRecord;
+				readonly agent: WorkAgent;
+				readonly live?: string;
+		  }
+		| undefined {
+		const liveIds = new Set(this.ports.agents().map((one) => one.id));
+		const answer = (record: WorkRecord, agent: WorkAgent) => ({
+			key: normalSubject(record.subject),
+			token: this.subjectTokenOf(normalSubject(record.subject)),
+			record,
+			agent,
+			...(liveIds.has(agent.agentId) ? { live: agent.agentId } : {}),
+		});
+		const typed = readSubject(text);
+		if (typed !== undefined && typed.kind !== "agent") {
+			if (typed.kind === "esc" || typed.kind === "req") return undefined;
+			const { key } = this.resolveSubject(text, workspace);
+			const record = this.#work.get(key);
+			const agent = record?.agents.at(-1);
+			if (record === undefined || agent === undefined)
+				throw new Error(
+					`DevHub has no record of an agent that worked on ${this.subjectTokenOf(key)}: start a new one (issue assign / agent new), or resume a session by its id ('devhub --tell sessions --all').`,
+				);
+			return answer(record, agent);
+		}
+		const id = typed?.kind === "agent" ? typed.id : text;
+		const matches: { record: WorkRecord; agent: WorkAgent }[] = [];
+		for (const record of this.#work.all())
+			for (const agent of record.agents)
+				if (
+					agent.agentId === id ||
+					(id.length >= 4 && agent.agentId.startsWith(id)) ||
+					agent.name === id
+				)
+					matches.push({ record, agent });
+		if (matches.length === 0) {
+			if (typed?.kind === "agent")
+				throw new Error(
+					`DevHub has no record of agent ${id}'s work. Run 'devhub --tell memo list' (its WORK lines) or 'devhub --tell sessions --all'.`,
+				);
+			return undefined;
+		}
+		if (new Set(matches.map((one) => one.agent.agentId)).size > 1)
+			throw new Error(
+				`${JSON.stringify(id)} names more than one recorded agent: ${matches.map((one) => `${one.agent.agentId} (${one.agent.name})`).join(", ")}.`,
+			);
+		return answer(matches[0]!.record, matches[0]!.agent);
+	}
+
+	#memoWires(): readonly OrchestratorMemoWire[] {
+		return this.#memos.all().map((memo) => ({
+			subject: memo.subject,
+			token: this.subjectTokenOf(memo.subject),
+			text: memo.text,
+			at: memo.at,
+		}));
+	}
+
+	#workWires(): readonly OrchestratorWorkWire[] {
+		const liveIds = new Set(this.ports.agents().map((one) => one.id));
+		return this.#work.all().map((record) => ({
+			subject: record.subject,
+			token: this.subjectTokenOf(normalSubject(record.subject)),
+			...(record.url === undefined ? {} : { url: record.url }),
+			agents: record.agents.map((agent) => {
+				const workspaceId = this.ports.workspaceAt?.(
+					agent.machine,
+					agent.folder,
+				);
+				return {
+					agentId: agent.agentId,
+					name: agent.name,
+					profileId: agent.profileId,
+					kind: agent.kind,
+					machine: agent.machine,
+					folder: agent.folder,
+					...(agent.branch === undefined ? {} : { branch: agent.branch }),
+					...(agent.sessions.at(-1) === undefined
+						? {}
+						: { session: agent.sessions.at(-1)! }),
+					live: liveIds.has(agent.agentId),
+					resumable:
+						!liveIds.has(agent.agentId) &&
+						agent.sessions.length > 0 &&
+						(agent.kind === "claude" || agent.kind === "codex"),
+					...(agent.stoppedAt === undefined
+						? {}
+						: { stoppedAt: agent.stoppedAt }),
+					...(workspaceId === undefined ? {} : { workspaceId }),
+				};
+			}),
+		}));
+	}
+
+	// --- the person's requests ---------------------------------------------------
+
+	/** The person's request, from the board's +: kept, and delivered as their words. */
+	request(text: string): PersonRequest {
+		const made = this.#requests.add(text, this.#now());
+		this.#dispatchRequest(made);
+		this.publish();
+		return made;
+	}
+
+	/**
+	 * A request to the dispatcher: delivered at once, or held while off.
+	 * With no orchestrator running there is nobody to hold it for, so it is
+	 * not queued, and goes when one is started (`#releaseRequests`).
+	 */
+	#dispatchRequest(request: PersonRequest): void {
+		const entry = this.events.dispatch({
+			type: "request",
+			requestId: request.id,
+			text: request.text,
+		});
+		if (entry.fate !== "dropped") this.#queuedRequests.add(request.id);
+	}
+
+	/**
+	 * The requests waiting for an orchestrator (sent with none running, or
+	 * kept from before a restart): to the dispatcher, now there is one.
+	 */
+	#releaseRequests(): void {
+		if (this.orchestratorAgentId === undefined) return;
+		for (const one of this.#requests.open())
+			if (one.state === "held" && !this.#queuedRequests.has(one.id))
+				this.#dispatchRequest(one);
+	}
+
+	/** `orchestrator request done`: filed as a task, and where. */
+	fileRequest(id: number, note: string | undefined): PersonRequest {
+		const filed = this.#requests.file(id, this.#now(), note);
+		this.publish();
+		return filed;
+	}
+
+	requests(): readonly PersonRequest[] {
+		return this.#requests.all();
+	}
+
+	/** The usage readout moved: the automatic switch follows it. */
+	observeUsage(limits: UsageLimitsWire): void {
+		this.#usage = limits;
+		this.#observeMode();
+	}
+
+	#over(): UsageOver | undefined {
+		return usageOver(
+			this.#usage,
+			this.ports.settings().saving_threshold,
+			this.#now(),
+		);
+	}
+
+	#observeMode(): void {
+		const change = this.#mode.observe(this.#over());
+		this.#apply(change === undefined ? [] : [change]);
+	}
+
+	#apply(changes: readonly ModeChange[]): number {
+		let delivered = 0;
+		for (const change of changes) {
+			// On from off: the next triage counts from now (the turn-on's
+			// delivery has the orchestrator look at the board already).
+			if (change.from === "off") this.#triageAnchor = this.#now();
+			delivered += this.events.setMode(change.to);
+			this.ports.log?.(
+				`[devhub] orchestrator mode ${change.from} → ${change.to} (${change.by === "person" ? "chosen" : change.to === "saving" ? "usage over saving_threshold" : "usage back under"})`,
+			);
+		}
+		this.#armReset();
+		// Full and saving triage at different intervals.
+		if (changes.length > 0) this.#schedule(this.#now());
+		if (changes.length > 0) {
+			const last = changes.at(-1)!;
+			this.ports.modeChanged?.(last, this.#mode.auto);
+			this.publish();
+		}
+		return delivered;
+	}
+
+	/**
+	 * Saving entered automatically comes back to full when its window resets;
+	 * the readers will say so, and in case they are slow, a look at the reset.
+	 */
+	#armReset(): void {
+		this.#resetTimer?.cancel();
+		this.#resetTimer = undefined;
+		const at = this.#mode.auto?.resetsAt;
+		const setTimer = this.ports.setTimer;
+		if (at === undefined || setTimer === undefined) return;
+		this.#resetTimer = setTimer(
+			Math.max(1_000, at - this.#now() + 1_000),
+			() => {
+				this.#resetTimer = undefined;
+				this.#observeMode();
+			},
+		);
+	}
+
 	// --- the orchestrator ----------------------------------------------------
 
 	/** Assign the orchestrator agent, and tell it it has started. */
 	assign(agentId: string, initPrompt?: string): void {
 		this.ports.store.setOrchestrator(agentId);
+		// `init` reads the board: the first triage is an interval away.
+		this.#triageAnchor = this.#now();
 		if (initPrompt !== undefined) this.ports.deliver(agentId, initPrompt);
 		else this.events.dispatch({ type: "init" });
+		// Requests sent while none ran: after init, each as the person's words.
+		this.#releaseRequests();
 	}
 
 	release(): void {
@@ -463,8 +1233,16 @@ export class OrchestratorService {
 		markdown: string,
 		options: readonly string[] | undefined,
 		links: readonly string[] = [],
+		linkLabels?: Readonly<Record<string, string>>,
 	): Escalation {
-		return this.ports.store.ask(id, markdown, options, this.#now(), links);
+		return this.ports.store.ask(
+			id,
+			markdown,
+			options,
+			this.#now(),
+			links,
+			linkLabels,
+		);
 	}
 
 	close(id: number, note: string | undefined): Escalation {
@@ -497,7 +1275,11 @@ export class OrchestratorService {
 
 	link(
 		id: number,
-		more: { readonly agentId?: string; readonly links?: readonly string[] },
+		more: {
+			readonly agentId?: string;
+			readonly links?: readonly string[];
+			readonly linkLabels?: Readonly<Record<string, string>>;
+		},
 	): Escalation {
 		return this.ports.store.link(id, more, this.#now());
 	}
@@ -648,6 +1430,9 @@ export class OrchestratorService {
 		this.#watchWorking(agents, now);
 		this.#watchStalled(agents, now);
 		this.#announceDue(now);
+		this.#announceTriage(now);
+		// An orchestrator restored with DevHub picks up the requests kept.
+		this.#releaseRequests();
 		this.#watchInvariant();
 		this.#schedule(now);
 		// The orchestrator's status may have moved: what waits for it may go.
@@ -708,6 +1493,16 @@ export class OrchestratorService {
 		const orchestrator = this.orchestratorAgentId;
 		let moved = false;
 		for (const event of events) {
+			if (event.type === "request") {
+				this.#requests.sent(event.requestId, this.#now());
+				moved = true;
+				continue;
+			}
+			if (event.type === "triage") {
+				this.#triagedAt = this.#now();
+				moved = true;
+				continue;
+			}
 			if (event.type !== "escalation_answered") continue;
 			if (event.readThrough === undefined) continue;
 			if (orchestrator !== undefined)
@@ -790,6 +1585,8 @@ export class OrchestratorService {
 
 	/** The settings moved: what is read and delivered follows them now. */
 	settingsChanged(): void {
+		// `saving_threshold` may have moved.
+		this.#observeMode();
 		this.observe();
 	}
 
@@ -832,6 +1629,106 @@ export class OrchestratorService {
 				})),
 		});
 		this.#invariant.observe(reading, this.orchestratorAgentId !== undefined);
+		this.#observeStale();
+	}
+
+	// --- may be stale ---------------------------------------------------------------
+
+	/**
+	 * Mark the open escalations that may no longer match reality
+	 * (`staleness.ts`), from what DevHub already reads: the items of the last
+	 * GitHub reading and the agents' Workspace pull requests, the agents and
+	 * their lanes, the other open escalations. Keeps since when each has been
+	 * marked; one no longer marked is forgotten.
+	 */
+	#observeStale(): void {
+		const reading = this.#invariant.reading;
+		const items = new Map<string, StaleItem>();
+		for (const agent of this.#invariantAgents) {
+			const pull = agent.pull;
+			if (pull?.url === undefined) continue;
+			const repo = /github\.com\/([^/]+\/[^/]+)\/pull\//u.exec(pull.url)?.[1];
+			items.set(issueUrlKey(pull.url), {
+				kind: "pr",
+				state:
+					pull.state === "merged" || pull.state === "closed"
+						? pull.state
+						: "open",
+				ref: `${repo ?? ""}#${String(pull.number)}`,
+			});
+		}
+		for (const [key, one] of reading.items)
+			items.set(key, {
+				kind: one.facts.kind,
+				state: one.facts.state,
+				ref: `${one.facts.item.repo}#${String(one.facts.item.number)}`,
+			});
+		const live = new Map(this.ports.agents().map((one) => [one.id, one]));
+		const issues = new Map(
+			this.#invariantAgents.map((one) => [one.id, one.issue]),
+		);
+		const lanes =
+			this.ports.agentLanes?.(this.#laneBoard()) ?? new Map<string, LaneId>();
+		const open = this.ports.store
+			.all()
+			.filter(isOpen)
+			.map((one) => ({
+				id: one.id,
+				state: escalationState(one) as Exclude<
+					ReturnType<typeof escalationState>,
+					"closed"
+				>,
+				links: one.links,
+				agents: one.agents,
+			}));
+		const now = this.#now();
+		const next = new Map<
+			number,
+			{ readonly since: number; readonly reasons: readonly StaleReason[] }
+		>();
+		for (const one of open) {
+			const reasons = staleReasons(one, {
+				item: (key) => items.get(key),
+				agent: (id) => {
+					const agent = live.get(id);
+					if (agent === undefined) return undefined;
+					const issue = issues.get(id);
+					const lane = lanes.get(id);
+					return {
+						name: agent.name,
+						...(issue === undefined ? {} : { issue }),
+						...(lane === undefined ? {} : { lane }),
+					};
+				},
+				open,
+			});
+			if (reasons.length === 0) continue;
+			next.set(one.id, {
+				since: this.#stale.get(one.id)?.since ?? now,
+				reasons,
+			});
+		}
+		this.#stale = next;
+	}
+
+	/**
+	 * The item URLs the open escalations link (Issues and pull requests on
+	 * GitHub): read by URL with the items agents are linked to, so a merged
+	 * or closed one is seen (`staleness.ts`).
+	 */
+	escalationItemLinks(): readonly string[] {
+		return this.ports.store
+			.all()
+			.filter(isOpen)
+			.flatMap((one) =>
+				one.links.flatMap((link) => {
+					const item =
+						/^https:\/\/github\.com\/[^/]+\/[^/]+\/(?:issues|pull)\/\d+/u.exec(
+							link.trim(),
+						);
+					return item === null ? [] : [item[0]];
+				}),
+			);
 	}
 
 	/**
@@ -968,6 +1865,7 @@ export class OrchestratorService {
 			...all
 				.map((one) => currentWait(one)?.dueAt)
 				.filter((at): at is number => at !== undefined),
+			...(this.nextTriageAt === undefined ? [] : [this.nextTriageAt]),
 		]
 			.map((at) => at - now)
 			.filter((ms) => ms > 0);
@@ -985,6 +1883,7 @@ export class OrchestratorService {
 	/** One escalation as the board and `--tell` carry it. */
 	toWire(one: Escalation): EscalationWire {
 		const stalled = this.#stalledSince(one, this.#agents());
+		const maybeStale = this.#stale.get(one.id);
 		const agents = new Map(
 			this.ports.agents().map((agent) => [agent.id, agent]),
 		);
@@ -1016,6 +1915,7 @@ export class OrchestratorService {
 				? {}
 				: { workspaceId: one.workspaceId }),
 			links: one.links,
+			...(one.linkLabels === undefined ? {} : { linkLabels: one.linkLabels }),
 			createdAt: one.createdAt,
 			updatedAt: one.updatedAt,
 			stateSince: stateSince(one),
@@ -1026,12 +1926,32 @@ export class OrchestratorService {
 			...(stalled === undefined || this.#now() - stalled < this.#graceMs
 				? {}
 				: { stalledSince: stalled }),
+			...(maybeStale === undefined || !isOpen(one)
+				? {}
+				: {
+						mayBeStale: {
+							since: maybeStale.since,
+							reasons: maybeStale.reasons.map(staleWords),
+						},
+					}),
 		};
 	}
 
 	/** Every escalation, closed ones included, as `--tell` lists them. */
 	allWires(): readonly EscalationWire[] {
 		return this.ports.store.all().map((one) => this.toWire(one));
+	}
+
+	/** The board's lanes alone: what `inProgress` is read off. */
+	#laneBoard(): LaneBoard {
+		const lanes = this.#lanes();
+		const escalation = (one: Escalation) => this.toWire(one);
+		return {
+			needsAnswer: lanes.needsAnswer.map(escalation),
+			inProgress: lanes.inProgress.map(escalation),
+			waiting: lanes.waiting.map(escalation),
+			agentStates: this.#agentStates(),
+		};
 	}
 
 	wire(): OrchestratorBoardWire {
@@ -1056,11 +1976,48 @@ export class OrchestratorService {
 				...(problem === undefined ? {} : { problem }),
 			},
 			paused: this.events.paused,
+			mode: this.#mode.mode,
+			...(this.#mode.auto === undefined ? {} : { autoSaving: this.#mode.auto }),
+			inProgressTasks: this.ports.inProgress?.(this.#laneBoard()) ?? 0,
 			held: this.events.held().length,
 			nextDelivery: this.#nextDelivery(),
 			github: this.ports.github?.() ?? { state: "idle" },
-			needsAction: this.#invariant.needsAction(),
+			needsAction: this.#invariant.needsAction().map((view) => {
+				const priority = this.priorityOf(view.subject);
+				return priority === undefined ? view : { ...view, priority };
+			}),
+			requests: [
+				...this.#requests.open(),
+				...this.#requests
+					.all()
+					.filter((one) => one.state === "filed")
+					.slice(-3)
+					.reverse(),
+			].map((one) => ({
+				id: one.id,
+				text: one.text,
+				at: one.at,
+				state: one.state,
+				...(one.filed === undefined ? {} : { filed: one.filed }),
+				...(this.priorityOf(`req ${String(one.id)}`) === undefined
+					? {}
+					: { priority: this.priorityOf(`req ${String(one.id)}`)! }),
+			})),
+			agentPriorities: Object.fromEntries(
+				this.ports.agents().flatMap((agent) => {
+					const priority = this.priorityOf(`agent ${agent.id}`);
+					return priority === undefined ? [] : [[agent.id, priority]];
+				}),
+			),
+			triage: {
+				...(this.#triagedAt === undefined ? {} : { lastAt: this.#triagedAt }),
+				...(this.nextTriageAt === undefined
+					? {}
+					: { nextAt: this.nextTriageAt }),
+			},
 			agentStates: this.#agentStates(),
+			memos: this.#memoWires(),
+			work: this.#workWires(),
 			needsAnswer: lanes.needsAnswer.map(escalation),
 			inProgress: lanes.inProgress.map(escalation),
 			waiting: lanes.waiting.map(escalation),
@@ -1069,7 +2026,7 @@ export class OrchestratorService {
 		};
 	}
 
-	/** The Events switch's hover card: what the next delivery would send. */
+	/** The mode control's hover card: what the next delivery would send. */
 	#nextDelivery(): OrchestratorNextDeliveryWire {
 		const preview = this.events.preview();
 		return {
@@ -1127,7 +2084,12 @@ export class OrchestratorService {
 
 	dispose(): void {
 		this.#timer?.cancel();
+		this.#resetTimer?.cancel();
 		this.events.dispose();
 		this.timers.stop();
 	}
+}
+
+function stripSlash(path: string): string {
+	return path.length > 1 ? path.replace(/\/+$/u, "") : path;
 }

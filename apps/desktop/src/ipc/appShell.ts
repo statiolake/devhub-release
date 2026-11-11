@@ -267,12 +267,6 @@ export interface AppAppearanceWire {
 	 * moments — when a terminal is built, and live whenever settings change.
 	 */
 	readonly terminalMacOptionIsMeta: boolean | "left";
-	/**
-	 * `[terminal] tmux_control_mode`: a terminal surface attaches a tmux
-	 * control client and draws its panes (`docs/terminal-mode.md`). Read when
-	 * a surface attaches; a change applies at its next attach.
-	 */
-	readonly terminalTmuxControlMode: boolean;
 }
 /** `open_microphone_settings` opens System Settings at Privacy & Security → Microphone. */
 export type AppErrorActionWire =
@@ -448,6 +442,14 @@ export type AppErrorCodeWire =
 	 */
 	| "usage_unreadable"
 	/**
+	 * Your Neovim setup could not be brought to an SSH host in full
+	 * (`main/runtime/carryHost.ts`): the sync failed, or it worked and the
+	 * host lacks something — a language server, a tool, a plugin's own build
+	 * step that failed there. Its own code because the editor still runs
+	 * there; what is said is what is missing. Said once per sync.
+	 */
+	| "neovim_config_incomplete"
+	/**
 	 * `Cmd+Q V` on a Workspace with no Agent: a terminal is an Agent's own
 	 * (`model/agentTerminal.ts`), so there is none to show. Said, so the chord
 	 * is not a key that silently did nothing.
@@ -529,6 +531,8 @@ export const APP_ERROR_SUMMARY: Readonly<Record<AppErrorCodeWire, string>> = {
 	state_migrated: "DevHub updated its saved Workspaces for this version.",
 	input_source_unavailable:
 		"Chords cannot switch the keyboard out of an input method: DevHub could not change the input source.",
+	neovim_config_incomplete:
+		"Your Neovim config is on the host, but something is missing there.",
 	usage_unreadable:
 		"DevHub could not read a CLI's usage limits. It tries again at the next reading.",
 	terminal_needs_agent:
@@ -621,6 +625,33 @@ export interface AppErrorWire {
 	 */
 	readonly reported?: true;
 }
+/**
+ * What the Orchestrator screen's left pane shows, as a place in Back and
+ * Forward: the board, the Files tab's tree, an escalation read over the
+ * board, or a file read over the tree. Part of a history entry whenever the
+ * Orchestrator row is selected (`model/orchestratorView.ts`).
+ */
+export type OrchestratorPlaceWire =
+	| { readonly kind: "board" }
+	| { readonly kind: "files" }
+	| { readonly kind: "escalation"; readonly id: number }
+	| { readonly kind: "file"; readonly path: string };
+
+/**
+ * The model's word on the Orchestrator pane, in the snapshot.
+ *
+ * `seq` moves only when the *model* moved the pane — Back or Forward onto an
+ * entry with another view, a `devhub:escalation` link — never for what the
+ * pane said it drew itself, so the pane follows `seq`, not `view`, and a
+ * report of its own never comes back to it as an order. `arrived` says
+ * which way, for the stack's motion: back slides in from the leading edge.
+ */
+export interface OrchestratorViewStateWire {
+	readonly view: OrchestratorPlaceWire;
+	readonly seq: number;
+	readonly arrived: "back" | "forward" | "open";
+}
+
 export type AppIntentWire =
 	| {
 			readonly context: ContextWire;
@@ -654,6 +685,24 @@ export type AppIntentWire =
 			readonly type: "navigate_history";
 			readonly direction: "back" | "forward";
 	  }
+	/**
+	 * The Orchestrator pane shows `view`, selecting the Orchestrator row if it
+	 * is not. `reason: "explicit"` is a navigation — a card opened, a
+	 * `devhub:escalation` link, a file opened — and pushes an entry; absent
+	 * writes the entry in place (a tab, an escalation that left the board).
+	 * `drawn` says the pane already shows it, so `seq` does not move.
+	 */
+	| {
+			readonly type: "show_orchestrator_view";
+			readonly view: OrchestratorPlaceWire;
+			readonly reason?: "explicit";
+			readonly drawn?: boolean;
+	  }
+	/**
+	 * An escalation's (or a file's) own way back to the board (or the tree):
+	 * Back, when Back leads there; otherwise a navigation there.
+	 */
+	| { readonly type: "leave_orchestrator_view"; readonly drawn?: boolean }
 	/**
 	 * Where the top-level rows go, whole, as the person just arranged them.
 	 *
@@ -736,6 +785,15 @@ export type AppIntentWire =
 			readonly key: string;
 			readonly value?: string;
 			readonly type: "set_agent_meta";
+	  }
+	/**
+	 * Under the orchestrator's management, or not (`WorkspaceWire.managed`):
+	 * the Sidebar's Manage with Orchestrator and Stop Managing.
+	 */
+	| {
+			readonly workspaceId: string;
+			readonly managed: boolean;
+			readonly type: "set_workspace_managed";
 	  }
 	| {
 			readonly agentId: string;
@@ -866,6 +924,15 @@ export interface AppSnapshotWire {
 		readonly canGoBack: boolean;
 		readonly canGoForward: boolean;
 	};
+	/**
+	 * The history entry on screen, when the place on screen is one: what a
+	 * page files per-entry state under (the board's scroll, its folded
+	 * lanes), as a browser keeps scroll per entry. Absent for a place only
+	 * passed through, and in fixtures.
+	 */
+	readonly historyEntry?: number;
+	/** The Orchestrator pane, as the model has it (`OrchestratorViewStateWire`). */
+	readonly orchestratorView?: OrchestratorViewStateWire;
 	/**
 	 * How many closed Agents and Workspaces `Cmd+Q Shift+T` could reopen
 	 * (`model/recentlyClosed.ts`). Main's, so only main's own snapshot for the
@@ -1182,11 +1249,11 @@ export interface WorkspaceWire {
 	 */
 	readonly lastAgentId?: string;
 	/**
-	 * `"orchestrator"`: the orchestrator's side opened it (`Workspace.openedBy`),
-	 * so the Sidebar draws it under the Orchestrator row, in its lane, and it
-	 * takes no digit. Absent for a folder the person opened.
+	 * Under the orchestrator's management (`Workspace.managed`, the same flag
+	 * as `AgentWire.managed`), so the Sidebar draws it under the Orchestrator
+	 * row, in its lane, and it takes no digit. Absent is not.
 	 */
-	readonly openedBy?: "orchestrator";
+	readonly managed?: true;
 	/**
 	 * What the Workspace's own terminals are doing, in an Agent's terms:
 	 * `working` while a command runs in any of its tmux panes, and `unread`
@@ -1273,7 +1340,7 @@ export function workspaceById(
  * Workspaces is a broken snapshot, and it throws.
  */
 export function sidebarWorkspaces<
-	W extends { readonly id: string; readonly openedBy?: string | undefined },
+	W extends { readonly id: string; readonly managed?: boolean | undefined },
 >(snapshot: {
 	readonly workspaces: readonly W[];
 	readonly scratchWorkspaceId: string;
@@ -1283,7 +1350,7 @@ export function sidebarWorkspaces<
 	/** The Orchestrator row's Workspace, drawn as that row, above Scratch. */
 	readonly orchestrator: W | undefined;
 	/**
-	 * The Workspaces the orchestrator's side opened (`openedBy`), in the
+	 * The Workspaces the orchestrator manages (`managed`), in the
 	 * order they arrive in: drawn under the Orchestrator row, in their lanes
 	 * (`orchestratorLanes.ts`), never among `rows`.
 	 */
@@ -1313,8 +1380,8 @@ export function sidebarWorkspaces<
 	return {
 		scratch,
 		orchestrator,
-		managed: rest.filter((workspace) => workspace.openedBy === "orchestrator"),
-		rows: rest.filter((workspace) => workspace.openedBy !== "orchestrator"),
+		managed: rest.filter((workspace) => workspace.managed === true),
+		rows: rest.filter((workspace) => workspace.managed !== true),
 	};
 }
 

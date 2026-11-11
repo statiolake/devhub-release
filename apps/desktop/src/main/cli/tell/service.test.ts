@@ -41,9 +41,20 @@ import {
 } from "./service.js";
 import { EscalationStore } from "../../orchestrator/escalationStore.js";
 import type { UsageReport } from "../../shell/usageLimits.js";
+import { parseSubject } from "../../orchestrator/triage.js";
 import { OrchestratorService } from "../../orchestrator/orchestratorService.js";
 import { issueLinkOf, type ItemFacts } from "../../orchestrator/invariant.js";
 import { DEFAULT_ORCHESTRATOR } from "../../../model/orchestratorSettings.js";
+import { mkdtempSync } from "node:fs";
+import { tmpdir } from "node:os";
+import { join } from "node:path";
+import {
+	AttachmentStore,
+	type AttachmentFile,
+} from "../../orchestrator/attachments.js";
+
+/** A body that stands on its own as far as the command line checks. */
+const BRIEF = "## 決めてほしいこと\n?\n\n## 人に聞く理由\n?";
 
 function agent(overrides: Partial<TellAgent> = {}): TellAgent {
 	return {
@@ -256,22 +267,50 @@ class FakePorts implements TellPorts {
 		publish: () => undefined,
 		github: () => this.github,
 		now: () => this.clock.now,
+		// Tests start on; a launch starts off (`mode.ts`).
+		mode: "full",
 	});
 	focusedOrchestrator = false;
+	/** What each raise and ask attached, as the ports were handed it. */
+	readonly attached: (readonly AttachmentFile[])[] = [];
+	readonly attachmentStore = new AttachmentStore(
+		mkdtempSync(join(tmpdir(), "devhub-attachments-")),
+	);
+	readonly attachments: NonNullable<TellPorts["attachments"]> = {
+		add: (files) => this.attachmentStore.add(files, this.clock.now),
+		read: (id) => this.attachmentStore.read(id),
+	};
 	readonly orchestrator: TellPorts["orchestrator"] = {
 		board: () => this.service.wire(),
+		resolveSubject: (text, workspace) =>
+			this.service.resolveSubject(text, workspace),
+		subjectToken: (key) => this.service.subjectTokenOf(key),
+		memo: (key) => this.service.memo(key),
+		memos: () => this.service.memos(),
+		setMemo: (key, text) => this.service.setMemo(key, text),
+		clearMemo: (key) => this.service.clearMemo(key),
+		memoAbout: (subject) => this.service.memoAbout(subject),
+		workRecords: () => this.service.workRecords(),
+		resumeTarget: (text, workspace) =>
+			this.service.resumeTarget(text, workspace),
 		escalations: () => this.service.allWires(),
-		raise: (request) =>
-			this.service.toWire(
+		raise: (request) => {
+			this.attached.push(request.attachments ?? []);
+			return this.service.toWire(
 				this.service.raise({
 					...request,
 					...(request.workspaceId === undefined
 						? {}
 						: { workspaceId: request.workspaceId }),
 				}),
-			),
-		ask: (id, markdown, options, links) =>
-			this.service.toWire(this.service.ask(id, markdown, options, links)),
+			);
+		},
+		ask: (id, markdown, options, links, more) => {
+			this.attached.push(more?.attachments ?? []);
+			return this.service.toWire(
+				this.service.ask(id, markdown, options, links, more?.linkLabels),
+			);
+		},
 		close: (id, note) => this.service.toWire(this.service.close(id, note)),
 		hold: (id, note) => this.service.toWire(this.service.hold(id, note)),
 		wait: (id, trigger, dueAt) =>
@@ -295,9 +334,30 @@ class FakePorts implements TellPorts {
 			return Promise.resolve("bbbb2222-0000");
 		},
 		pause: () => {
-			this.service.events.pause();
+			this.service.setMode("off");
 		},
-		resume: () => this.service.events.resume(),
+		resume: () => this.service.setMode("full"),
+		mode: () => ({
+			mode: this.service.mode,
+			...(this.service.autoSaving === undefined
+				? {}
+				: { auto: this.service.autoSaving }),
+		}),
+		setMode: (mode) => this.service.setMode(mode),
+		setPriority: (subject, priority, note) => {
+			const ref = parseSubject(subject);
+			if (ref === undefined) throw new Error(`not a subject: ${subject}`);
+			return this.service.setPriority(ref, priority, note);
+		},
+		clearPriority: (subject) => {
+			const ref = parseSubject(subject);
+			if (ref === undefined || ref.kind === "esc")
+				throw new Error(`not a subject: ${subject}`);
+			return this.service.clearPriority(ref);
+		},
+		priorities: () => ({ entries: this.service.priorities() }),
+		requests: () => this.service.requests(),
+		fileRequest: (id, note) => this.service.fileRequest(id, note),
 		events: (last) => this.service.eventLog(last),
 		emit: (type, text) => this.service.emit(type, text),
 		timers: () => this.service.timers.list(),
@@ -427,12 +487,19 @@ class FakePorts implements TellPorts {
 		path: string,
 		machine: string,
 		worktree?: string,
-		openedBy?: "orchestrator",
+		managed?: true,
 	) {
 		this.calls.push(
-			`open ${path} ${machine} ${worktree ?? "-"}${openedBy === undefined ? "" : ` by ${openedBy}`}`,
+			`open ${path} ${machine} ${worktree ?? "-"}${managed === true ? " managed" : ""}`,
 		);
 		return Promise.resolve("w1");
+	}
+	setWorkspaceManaged(workspaceId: string, managed: boolean) {
+		this.calls.push(`workspace-managed ${workspaceId} ${String(managed)}`);
+		this.spaces = this.spaces.map((space) =>
+			space.id === workspaceId ? { ...space, managed } : space,
+		);
+		return Promise.resolve();
 	}
 	createAgent(workspaceId: string, profileId: string, presentation?: string) {
 		this.calls.push(
@@ -892,7 +959,7 @@ describe("devhub --tell, in the app", () => {
 		expect(answer.data).toEqual({ workspaceId: "w1", root: "/src/app" });
 	});
 
-	it("opens a workspace as the orchestrator's when its side asks, the person's otherwise", async () => {
+	it("opens a workspace managed when the orchestrator's side asks, unmanaged otherwise", async () => {
 		const { service, ports } = setup();
 		const helper = "local\tscratch\tbbbb2222-0000";
 		await service.run(
@@ -908,8 +975,36 @@ describe("devhub --tell, in the app", () => {
 		expect(ports.calls).toEqual([
 			"open /src/a local -",
 			"managed bbbb2222-0000 true",
-			"open /src/b local - by orchestrator",
+			"open /src/b local - managed",
 			"open /src/c local -",
+		]);
+	});
+
+	it("puts a workspace under the orchestrator's management and takes it out, never Scratch", async () => {
+		const { service, ports } = setup();
+		const managed = await service.run(
+			{ verb: "workspace-manage", workspace: "w1", managed: true },
+			undefined,
+		);
+		expect(managed.message).toBe(
+			"app (w1) is under the orchestrator's management.",
+		);
+		expect(managed.data).toEqual({ workspaceId: "w1", managed: true });
+		const listed = await service.run({ verb: "workspaces" }, undefined);
+		expect(listed.message).toContain("managed");
+		await service.run(
+			{ verb: "workspace-manage", workspace: "w1", managed: false },
+			undefined,
+		);
+		await expect(
+			service.run(
+				{ verb: "workspace-manage", workspace: "scratch-id", managed: true },
+				undefined,
+			),
+		).rejects.toThrow("Scratch is a row of its own");
+		expect(ports.calls).toEqual([
+			"workspace-managed w1 true",
+			"workspace-managed w1 false",
 		]);
 	});
 
@@ -2275,6 +2370,7 @@ describe("agent status", () => {
 			status: "waiting",
 			statusSince: "1970-01-01T00:01:30.000Z",
 			lastActivityAt: "1970-01-01T00:01:30.000Z",
+			memo: null,
 			activity: "Running tests",
 			turn: "running",
 			control: "running",
@@ -4250,7 +4346,7 @@ describe("the Orchestrator row from the command line", () => {
 				"--title",
 				"本番DBのマイグレーション",
 				"--body",
-				"実行してよいですか?",
+				`${BRIEF}\n実行してよいですか?`,
 				"--agent",
 				"Claude 1",
 				"--option",
@@ -4269,7 +4365,7 @@ describe("the Orchestrator row from the command line", () => {
 		ports.service.answer(1, "実行してよい");
 		const again = await viaSocket(
 			service,
-			["escalation", "ask", "#1", "--body", "staging も?"],
+			["escalation", "ask", "#1", "--body", "## 決めてほしいこと\nstaging も?"],
 			coordinator,
 		);
 		expect(again.data).toMatchObject({ state: "needs_answer" });
@@ -4302,11 +4398,135 @@ describe("the Orchestrator row from the command line", () => {
 		).toMatchObject({ escalations: [{ id: 1, state: "closed" }] });
 	});
 
+	it("refuses an escalation that does not stand on its own, saying every problem and how to fix it", async () => {
+		const { service, ports } = orchestrated();
+		const raise = (title: string, body: string, ...more: string[]) =>
+			viaSocket(
+				service,
+				["escalation", "new", "--title", title, "--body", body, ...more],
+				coordinator,
+			);
+		await expect(
+			raise("PR 1234 をマージしてよいか", "いいですか?"),
+		).rejects.toThrow(
+			/stand on its own[\s\S]*title refers to PR 1234 by number[\s\S]*no '## 決めてほしいこと'[\s\S]*no '## 人に聞く理由'[\s\S]*## 背景/u,
+		);
+		await expect(
+			raise("決済リトライの延長", `${BRIEF}\n#1234 の修正です`),
+		).rejects.toThrow(/refers to #1234 by number alone/u);
+		// The URL, in --link or in the body, makes the number a full reference.
+		await raise(
+			"決済リトライの延長",
+			`${BRIEF}\n#1234 の修正です`,
+			"--link",
+			"https://github.com/acme/app/pull/1234=決済リトライの延長",
+		);
+		await raise(
+			"決済リトライの延長",
+			`${BRIEF}\n[PR 1234](https://github.com/acme/app/pull/1234) の修正`,
+		);
+		// A wait asks nothing yet: no decision is required of it.
+		await raise(
+			"staging の deploy 待ち",
+			"deploy の後に確認する",
+			"--wait",
+			"deploy 後",
+		);
+		// A follow-up needs its decision, not the reason again.
+		await expect(
+			viaSocket(
+				service,
+				["escalation", "ask", "1", "--body", "どう?"],
+				coordinator,
+			),
+		).rejects.toThrow(/no '## 決めてほしいこと'/u);
+		expect(ports.service.escalations()).toHaveLength(3);
+		expect(ports.service.escalations()[0]!.linkLabels).toEqual({
+			"https://github.com/acme/app/pull/1234": "決済リトライの延長",
+		});
+	});
+
+	it("attaches pictures the command sent and ones a worker put in the store, and refuses what is not one", async () => {
+		const { service, ports } = orchestrated();
+		const png = Buffer.from([
+			0x89, 0x50, 0x4e, 0x47, 0x0d, 0x0a, 0x1a, 0x0a, 1,
+		]);
+		const send = (argv: readonly string[], files: Record<string, string>) => {
+			const words = tellFromWords(
+				argv,
+				"/srv/app",
+				"/home/d",
+				undefined,
+				files,
+			);
+			if (words.kind !== "tell") throw new Error(JSON.stringify(words));
+			return service.run(words.command, coordinator);
+		};
+		// A worker on a host hands one over: it gets an id.
+		const added = await send(
+			["attachment", "add", "out/shot.png=修正後のログイン画面"],
+			{
+				"/srv/app/out/shot.png": png.toString("base64"),
+			},
+		);
+		const id = (added.data as { attachments: { id: string }[] }).attachments[0]!
+			.id;
+		expect(id).toMatch(/^att-[0-9a-f]{8}$/u);
+		expect(added.message).toContain(`--attach ${id}`);
+		// The orchestrator attaches it, and a file of its own.
+		const made = await send(
+			[
+				"escalation",
+				"new",
+				"--title",
+				"ログイン画面の新デザインを出してよいか",
+				"--body",
+				BRIEF,
+				"--attach",
+				id,
+				"--attach",
+				"before.png=修正前",
+			],
+			{ "/srv/app/before.png": png.toString("base64") },
+		);
+		expect(made.message).toContain("2 pictures attached");
+		expect(
+			ports.attached
+				.at(-1)!
+				.map((one) => [one.name, one.caption, one.bytes.length]),
+		).toEqual([
+			["shot.png", "修正後のログイン画面", png.length],
+			["before.png", "修正前", png.length],
+		]);
+		await expect(
+			send(["attachment", "add", "notes.txt"], {
+				"/srv/app/notes.txt": "aGk=",
+			}),
+		).rejects.toThrow(/notes.txt is not a picture/u);
+		await expect(
+			send(["attachment", "add", "fake.png"], { "/srv/app/fake.png": "aGk=" }),
+		).rejects.toThrow(/its bytes are not one/u);
+		await expect(
+			send(
+				[
+					"escalation",
+					"ask",
+					"1",
+					"--body",
+					"## 決めてほしいこと\nx",
+					"--attach",
+					"att-00000000",
+				],
+				{},
+			),
+		).rejects.toThrow(/there is no attachment att-00000000/u);
+	});
+
 	it("waits on a condition: the trigger is required, --at is a time, resume and the board", async () => {
 		const { service, ports } = orchestrated();
 		await viaSocket(
 			service,
-			["escalation", "new", "--title", "返事待ち", "--body", "?"],
+			["escalation", "new", "--title", "返事待ち", "--body", BRIEF],
 			coordinator,
 		);
 		expect(() =>
@@ -4351,7 +4571,7 @@ describe("the Orchestrator row from the command line", () => {
 		expect(() =>
 			viaSocket(
 				service,
-				["escalation", "new", "--title", "t", "--body", "b", "--at", at],
+				["escalation", "new", "--title", "t", "--body", BRIEF, "--at", at],
 				coordinator,
 			),
 		).toThrow(/--at goes with --wait/u);
@@ -4399,7 +4619,7 @@ describe("the Orchestrator row from the command line", () => {
 		const { service, ports } = orchestrated();
 		await viaSocket(
 			service,
-			["escalation", "new", "--title", "調査", "--body", "?"],
+			["escalation", "new", "--title", "調査", "--body", BRIEF],
 			coordinator,
 		);
 		const held = await viaSocket(
@@ -4439,7 +4659,7 @@ describe("the Orchestrator row from the command line", () => {
 		).toMatchObject({ state: "in_progress" });
 		await viaSocket(
 			service,
-			["escalation", "ask", "1", "--body", "結論は?"],
+			["escalation", "ask", "1", "--body", "## 決めてほしいこと\n結論は?"],
 			coordinator,
 		);
 		expect(ports.service.escalations()[0]!.entries.at(-1)?.role).toBe(
@@ -4455,7 +4675,7 @@ describe("the Orchestrator row from the command line", () => {
 		const raise = (title: string, ...rank: string[]) =>
 			viaSocket(
 				service,
-				["escalation", "new", "--title", title, "--body", "?", ...rank],
+				["escalation", "new", "--title", title, "--body", BRIEF, ...rank],
 				coordinator,
 			);
 		const first = await raise("ふつう");
@@ -4555,28 +4775,44 @@ describe("the Orchestrator row from the command line", () => {
 				"acknowledge",
 				"ask",
 				"board",
+				"clearMemo",
+				"clearPriority",
 				"clearTimer",
 				"close",
 				"configuredRoot",
 				"emit",
 				"escalations",
 				"events",
+				"fileRequest",
 				"focus",
 				"hold",
 				"keep",
 				"link",
+				"memo",
+				"memoAbout",
+				"memos",
+				"mode",
 				"pause",
+				"priorities",
 				"raise",
 				"rank",
+				"requests",
+				"resolveSubject",
 				"resume",
+				"resumeTarget",
 				"resumeWait",
+				"setMemo",
+				"setMode",
+				"setPriority",
 				"setTimer",
 				"standing",
-				"status",
 				"start",
+				"status",
+				"subjectToken",
 				"timers",
 				"unkeep",
 				"wait",
+				"workRecords",
 			].sort(),
 		);
 		// Nothing a tell command can carry reaches a human entry.
@@ -4818,6 +5054,20 @@ describe("the Orchestrator row from the command line", () => {
 		expect(byAgent.message).toContain(
 			"pr=acme/app#9「設定画面」  open, assigned to me, in the population",
 		);
+		expect(byAgent.data).toMatchObject({ memo: null });
+		// The subject's note goes with it, the item's and its agent's alike.
+		ports.service.setMemo("item acme/app#9", "指摘 2 件を直させる");
+		const noted = await viaSocket(service, ["--json", "status", PR], undefined);
+		expect(noted.message).toMatch(
+			/\nmemo \(pr=acme\/app#9, \d+\/\d+ \d\d:\d\d\): 指摘 2 件を直させる$/u,
+		);
+		expect(noted.data).toMatchObject({
+			memo: { subject: "pr=acme/app#9", text: "指摘 2 件を直させる" },
+		});
+		expect(
+			(await viaSocket(service, ["status", worker.id], undefined)).message,
+		).toContain("memo (pr=acme/app#9, ");
+		ports.service.clearMemo("item acme/app#9");
 		// Work whose Issue is still to be filed: no item, and none missing.
 		ports.spaces[0] = {
 			...ports.spaces[0]!,
@@ -5092,7 +5342,7 @@ describe("devhub: links from the command line", () => {
 		const { service } = orchestrated();
 		await viaSocket(
 			service,
-			["escalation", "new", "--title", "t", "--body", "b"],
+			["escalation", "new", "--title", "t", "--body", BRIEF],
 			coordinator,
 		);
 		const link = async (...argv: string[]) =>
@@ -5134,7 +5384,7 @@ describe("devhub: links from the command line", () => {
 				"--title",
 				"t",
 				"--body",
-				"See [the file](devhub:file/src/app/src/main.ts:4).",
+				`${BRIEF}\nSee [the file](devhub:file/src/app/src/main.ts:4).`,
 				"--link",
 				"devhub:agent/aaaa",
 				"--link",
@@ -5155,7 +5405,7 @@ describe("devhub: links from the command line", () => {
 				"ask",
 				"1",
 				"--body",
-				"b",
+				"## 決めてほしいこと\nb",
 				"--link",
 				"devhub:workspace/app",
 			],
@@ -5167,7 +5417,7 @@ describe("devhub: links from the command line", () => {
 		const refused = (argv: string[]) =>
 			viaSocket(
 				service,
-				["escalation", "new", "--title", "x", "--body", "b", ...argv],
+				["escalation", "new", "--title", "x", "--body", BRIEF, ...argv],
 				coordinator,
 			);
 		// An invalid scheme: the valid forms are listed.
@@ -5187,7 +5437,7 @@ describe("devhub: links from the command line", () => {
 					"--title",
 					"x",
 					"--body",
-					"[gone](devhub:escalation/42)",
+					`${BRIEF}\n[gone](devhub:escalation/42)`,
 				],
 				coordinator,
 			),
@@ -5200,7 +5450,7 @@ describe("devhub: links from the command line", () => {
 					"ask",
 					"1",
 					"--body",
-					"b",
+					"## 決めてほしいこと\nb",
 					"--link",
 					"devhub:file/etc/x",
 				],
@@ -5310,5 +5560,235 @@ describe("the orchestrator's workspace, by name", () => {
 			viaSocket(service, ["workspace", "close", "orchestrator"], undefined),
 		).rejects.toThrow(/orchestrator's workspace cannot be closed/u);
 		expect(ports.calls.some((call) => call.startsWith("close"))).toBe(false);
+	});
+});
+
+describe("memos and resuming the agent that did the work", () => {
+	const ISSUE = "https://github.com/acme/app/issues/128";
+	const live = {
+		agentId: "dddd4444-0000",
+		name: "128 login fix",
+		named: true,
+		profileId: "claude",
+		kind: "claude",
+		presentation: "gui" as const,
+		machine: "local",
+		folder: "/src/app_128",
+		branch: "128-fix",
+		issue: ISSUE,
+		session: "c1aa-0001",
+	};
+
+	it("sets, lists and clears a subject's one note, by any of its names", async () => {
+		const { service } = setup();
+		await viaSocket(
+			service,
+			["memo", "set", "issue=acme/app#128", "指摘 2 件を直させる"],
+			self,
+		);
+		const set = await viaSocket(
+			service,
+			["--json", "memo", "set", ISSUE, "CI が通ったら人にレビューを頼む"],
+			self,
+		);
+		expect(set.data).toMatchObject({
+			subject: "issue=acme/app#128",
+			key: "item acme/app#128",
+			text: "CI が通ったら人にレビューを頼む",
+		});
+		const listed = await viaSocket(service, ["memo", "list"], self);
+		expect(listed.message).toMatch(
+			/memos \(1, newest first\):\n {2}issue=acme\/app#128 {2}\d+\/\d+ \d\d:\d\d {2}CI が通ったら人にレビューを頼む\n/u,
+		);
+		expect(
+			(
+				(await viaSocket(service, ["--json", "memo", "list"], self)).data as {
+					memos: unknown[];
+				}
+			).memos,
+		).toEqual([
+			expect.objectContaining({
+				subject: "issue=acme/app#128",
+				text: "CI が通ったら人にレビューを頼む",
+			}),
+		]);
+		await expect(
+			viaSocket(
+				service,
+				["memo", "set", "acme/app#128", "x".repeat(501)],
+				self,
+			),
+		).rejects.toThrow(/keep it to 500: what you will do next/u);
+		expect(
+			(await viaSocket(service, ["memo", "clear", "issue=acme/app#128"], self))
+				.message,
+		).toBe("issue=acme/app#128: its note is cleared.");
+		await expect(
+			viaSocket(service, ["memo", "set", "esc=99", "x"], self),
+		).rejects.toThrow(/no escalation #99/);
+		await expect(
+			viaSocket(service, ["memo", "set", "nonsense", "x"], self),
+		).rejects.toThrow(/a subject is/);
+	});
+
+	it("notes an agent's work under the item it is linked to", async () => {
+		const { service, ports } = setup();
+		withAgent(ports, "aaaa1111-0000", { meta: { issue: ISSUE } });
+		const answer = await viaSocket(
+			service,
+			["memo", "set", "agent=aaaa1111", "x"],
+			self,
+		);
+		expect(answer.message).toMatch(/^issue=acme\/app#128: noted\./u);
+	});
+
+	it("shows the note in board (under its line, the rest after), its --json, agent status and escalation show", async () => {
+		const { service, ports } = setup();
+		ports.service.observeWork([live]);
+		ports.service.observeWork([]);
+		ports.service.setMemo(
+			"item acme/app#128",
+			"指摘を直させてから人にレビューを頼む",
+		);
+		ports.service.raise({
+			title: "決めて",
+			markdown: "A or B?",
+			links: [ISSUE],
+		});
+		const board = await viaSocket(service, ["board"], self);
+		// Under the escalation that links the item, and under its resumable work.
+		expect(board.message).toMatch(
+			/ {2}#1 {2}決めて .*\n {6}memo \(issue=acme\/app#128, \d+\/\d+ \d\d:\d\d\): 指摘を直させてから人にレビューを頼む\n/u,
+		);
+		expect(board.message).toMatch(
+			/ {2}issue=acme\/app#128 {2}128 login fix \(dddd4444\)\n {6}memo \(issue=acme\/app#128/u,
+		);
+		expect(board.message).not.toContain("more, newest first");
+		const json = await viaSocket(service, ["--json", "board"], self);
+		expect(json.data).toMatchObject({
+			memos: [
+				{
+					subject: "issue=acme/app#128",
+					text: "指摘を直させてから人にレビューを頼む",
+				},
+			],
+			resumable: [{ subject: "issue=acme/app#128", agentId: "dddd4444-0000" }],
+		});
+		const shown = await viaSocket(
+			service,
+			["--json", "escalation", "show", "1"],
+			self,
+		);
+		expect(shown.message).toContain("memo (issue=acme/app#128, ");
+		expect(shown.data).toMatchObject({
+			memo: {
+				subject: "issue=acme/app#128",
+				text: "指摘を直させてから人にレビューを頼む",
+			},
+		});
+		// An agent shows its item's note.
+		withAgent(ports, "aaaa1111-0000", { meta: { issue: ISSUE } });
+		const status = await viaSocket(
+			service,
+			["--json", "agent", "status", "aaaa"],
+			self,
+		);
+		expect(status.message).toMatch(
+			/\nmemo {6}issue=acme\/app#128, \d+\/\d+ \d\d:\d\d: 指摘を直させてから人にレビューを頼む$/u,
+		);
+		expect(status.data).toMatchObject({
+			memo: { subject: "issue=acme/app#128" },
+		});
+		// A note whose subject is on none of the board's lines is listed after.
+		ports.service.setMemo("agent zzzz9999", "起票させる");
+		expect((await viaSocket(service, ["board"], self)).message).toMatch(
+			/memos \(1 more, newest first: what you meant to do next\):\n {2}agent=zzzz9999 {2}\d+\/\d+ \d\d:\d\d {2}起票させる$/u,
+		);
+	});
+
+	it("resumes a subject's agent on its latest session, in its folder, with the memo after the prompt", async () => {
+		const { service, ports } = setup();
+		ports.service.observeWork([live]);
+		ports.service.observeWork([]);
+		ports.service.setMemo("item acme/app#128", "指摘 2 件を直させる");
+		ports.paths.set("/src/app_128", "directory");
+		ports.pastIn.set("here /src/app_128 claude", [
+			{ ...PAST.claude![0]!, cwd: "/src/app_128" },
+		]);
+		const answer = await viaSocket(
+			service,
+			[
+				"--json",
+				"agent",
+				"resume",
+				"issue=acme/app#128",
+				"--prompt",
+				"指摘に対応して",
+			],
+			self,
+		);
+		expect(ports.calls).toContain(
+			"resume-in local:/src/app_128 claude c1aa-0001",
+		);
+		expect(answer.data).toMatchObject({
+			agentId: "resumed-agent",
+			subject: "issue=acme/app#128",
+			was: "dddd4444-0000",
+			memo: "指摘 2 件を直させる",
+		});
+		const [to, text] = ports.queued.at(-1)!;
+		expect(to).toBe("resumed-agent");
+		expect(text).toMatch(
+			/^指摘に対応して\n\n---\nDevHub より: この作業 \(issue=acme\/app#128\) のオーケストレーターのメモ \(\d+\/\d+ \d\d:\d\d\):\n指摘 2 件を直させる$/u,
+		);
+	});
+
+	it("names the agent by its id or name too, and says when there is nothing to resume", async () => {
+		const { service, ports } = setup();
+		ports.service.observeWork([{ ...live, agentId: "aaaa1111-0000" }]);
+		// Open now: nothing to resume.
+		const open = await viaSocket(
+			service,
+			["agent", "resume", "issue=acme/app#128"],
+			self,
+		);
+		expect(open.message).toMatch(/is open now: nothing to resume/u);
+		ports.service.observeWork([live]);
+		ports.service.observeWork([]);
+		ports.paths.set("/src/app_128", "directory");
+		// The session gone from the CLI: refused, with what to do instead.
+		await expect(
+			viaSocket(service, ["agent", "resume", "128 login fix"], self),
+		).rejects.toThrow(/no longer has it there .* Start a new agent/su);
+		await expect(
+			viaSocket(service, ["agent", "resume", "issue=acme/app#999"], self),
+		).rejects.toThrow(
+			/no record of an agent that worked on issue=acme\/app#999: start a new one/u,
+		);
+		expect(ports.calls.filter((call) => call.startsWith("resume"))).toEqual([]);
+	});
+
+	it("gives a new agent for a subject its memo with the prompt", async () => {
+		const { service, ports } = setup();
+		ports.service.setMemo("item acme/app#128", "前回: 再試行で直すと決めた");
+		await viaSocket(
+			service,
+			[
+				"agent",
+				"new",
+				"--workspace",
+				"w1",
+				"--profile",
+				"claude",
+				"--gui",
+				"--managed",
+				"--meta",
+				`issue=${ISSUE}`,
+				"--prompt",
+				"始めて",
+			],
+			self,
+		);
+		expect(ports.queued.at(-1)![1]).toContain("前回: 再試行で直すと決めた");
 	});
 });

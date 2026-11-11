@@ -256,7 +256,19 @@ function WorkspaceRow({
   // and as the lines the tooltip page draws behind the row's own marks. Two
   // compositions of the same facts is how a row comes to name its Issue to one
   // reader and not the other, with neither able to tell.
-  const facts = workspaceRowFacts(workspace, repository);
+  // A managed Workspace whose agent is stopped (完了): the agent that did
+  // its work, which can be brought back with its conversation, and the
+  // memo of that work — said in the tooltip, and as a quiet mark.
+  const resumeBoard =
+    (useSidebar() as Partial<SidebarValue>).board ?? EMPTY_BOARD;
+  const resumable =
+    underOrchestrator && rowAgents.length === 0
+      ? resumableWorkAt(resumeBoard, workspace.id)
+      : undefined;
+  const facts = [
+    ...workspaceRowFacts(workspace, repository),
+    ...(resumable === undefined ? [] : resumable.facts),
+  ];
   const issue = repository?.issue;
   const description = describe(facts);
   const collapsed = snapshot.sidebar.collapsed;
@@ -412,6 +424,11 @@ function WorkspaceRow({
                 unread={terminals.unread}
                 subject="Terminal"
               />
+            </span>
+          )}
+          {collapsed || resumable === undefined ? null : (
+            <span className="row-resumable" aria-hidden="true">
+              再開可
             </span>
           )}
           {collapsed ? null : <WorkspaceMarks repository={repository} />}
@@ -608,9 +625,12 @@ function AgentRowItem({
   const dispatch = useSidebarDispatch();
   const selectRow = useSelectRow();
   // What the orchestration says of each Agent (a Sidebar with no board: none).
-  const agentStates =
-    ((useSidebar() as Partial<SidebarValue>).board ?? EMPTY_BOARD)
-      .agentStates ?? {};
+  const sidebarBoard =
+    (useSidebar() as Partial<SidebarValue>).board ?? EMPTY_BOARD;
+  const agentStates = sidebarBoard.agentStates ?? {};
+  // The last triage's priority (`orchestrator priority set`), said in the
+  // tooltip only: the row stays as calm as it was.
+  const agentPriority = sidebarBoard.agentPriorities?.[agent.id];
   const selectedAgentId =
     snapshot.selection.context.kind === "agent"
       ? snapshot.selection.context.agentId
@@ -716,6 +736,9 @@ function AgentRowItem({
         // it is anchored on.
         data-tooltip-lines={JSON.stringify([
           ...tooltipLines(agentTooltipFacts(agent, agentStates[agent.id])),
+          ...(agentPriority === undefined
+            ? []
+            : tooltipLines([{ text: `priority: ${agentPriority}` }])),
           ...(merged?.tooltip ?? []),
         ])}
         // The prompt cache's line is a countdown, composed when the
@@ -1174,8 +1197,11 @@ function OrchestratorRow({
     .find((one) => one.id === snapshot.orchestratorAgentId);
   const waiting = board.needsAnswer.length;
   const total = groups.reduce((sum, group) => sum + group.items.length, 0);
-  // The rail draws the row alone, as it always has: its mark and the badge.
-  const hasGroup = total > 0 && !collapsed;
+  // The rail draws the group as well, row for row: the same lanes, folded
+  // the same way, each heading a quiet mark and each item its mark, so that
+  // every row stands at the same height in the rail as in the Sidebar it
+  // grows into. A row the pointer was going for stays under it as it grows.
+  const hasGroup = total > 0;
   const open = hasGroup && !folds.group;
   const facts = [
     "Orchestrator",
@@ -1186,7 +1212,8 @@ function OrchestratorRow({
     ...(board.inProgress.length > 0
       ? [`${String(board.inProgress.length)} in progress`]
       : []),
-    ...(board.paused ? ["events paused"] : []),
+    // The mode, always: off at every launch, so its absence would hide it.
+    `mode: ${board.mode ?? "off"}${board.autoSaving === undefined ? "" : " (by itself: usage over the saving threshold)"}`,
     ...(total > 0 ? [`${String(total)} under it`] : []),
   ];
   return (
@@ -1441,7 +1468,7 @@ function LaneHeading({
 }
 
 /**
- * A Workspace the orchestrator opened, in its lane.
+ * A Workspace the orchestrator manages, in its lane.
  *
  * With one Agent it is one row — that Agent's, with what the Workspace is
  * about (`#128`, `PR #517`) quiet after its words, and the Workspace's own
@@ -1478,6 +1505,7 @@ function ManagedWorkspaceItem({
   readonly reorder: Reorder;
 }) {
   const selectRow = useSelectRow();
+  const dispatch = useSidebarDispatch();
   const identity = rowIdentity(workspace, snapshot.scratchWorkspaceId);
   const closing = workspace.close.kind === "running";
   const agents = workspace.agents.filter(
@@ -1550,6 +1578,7 @@ function ManagedWorkspaceItem({
             close: onCloseWorkspace,
             deletesWorktree,
             fixed: false,
+            dispatch,
           }),
         ],
       }}
@@ -1865,12 +1894,13 @@ export function Sidebar({ snapshot }: SidebarProps) {
       openRowMenu(
         workspaceMenuItems(workspace, {
           close: closeWorkspaceRow,
+          dispatch: dispatchIntent,
           ...menu,
         }),
         at,
       );
     },
-    [closeWorkspaceRow],
+    [closeWorkspaceRow, dispatchIntent],
   );
 
   const resize = useCallback(
@@ -2010,7 +2040,11 @@ export function Sidebar({ snapshot }: SidebarProps) {
       // card goes, the way a browser's tab bar folds away after a tab is
       // picked.
       onClickCapture={(event) => {
-        if ((event.target as Element).closest("[data-tree-item-id]") !== null) {
+        // A lane's heading folds its lane and goes nowhere: the card stays.
+        const item = (event.target as Element).closest<HTMLElement>(
+          "[data-tree-item-id]",
+        );
+        if (item !== null && !item.dataset["treeItemId"]?.startsWith("lane:")) {
           overlay.dismiss();
         }
       }}
@@ -2320,4 +2354,36 @@ export function Sidebar({ snapshot }: SidebarProps) {
       <RowTooltip generation={overlay.generation} />
     </aside>
   );
+}
+
+/**
+ * The stopped agent whose work was done in `workspaceId` and can be resumed
+ * (`OrchestratorWorkWire`), as the Workspace row's tooltip says it, with
+ * its memo (the note of what is next). Undefined: none.
+ */
+function resumableWorkAt(
+  board: SidebarValue["board"],
+  workspaceId: string,
+): { readonly facts: readonly { readonly text: string }[] } | undefined {
+  for (const work of board.work ?? []) {
+    const last = work.agents.at(-1);
+    if (last?.workspaceId !== workspaceId || !last.resumable) continue;
+    const memo = board.memos?.find((one) => one.subject === work.subject);
+    const latest = memo?.text.replace(/\s+/gu, " ").trim();
+    return {
+      facts: [
+        {
+          text: `Resumable: ${last.name} (devhub --tell agent resume ${work.token})`,
+        },
+        ...(latest === undefined
+          ? []
+          : [
+              {
+                text: `Memo: ${latest.length <= 120 ? latest : `${latest.slice(0, 119)}…`}`,
+              },
+            ]),
+      ],
+    };
+  }
+  return undefined;
 }

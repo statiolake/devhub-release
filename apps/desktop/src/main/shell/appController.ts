@@ -18,8 +18,8 @@ import { APP_ROOT } from "./appRoot.js";
 import { randomUUID } from "node:crypto";
 import { realpathSync } from "node:fs";
 import { writeFile } from "node:fs/promises";
-import { homedir, tmpdir, userInfo } from "node:os";
-import { dirname, join, posix } from "node:path";
+import { homedir, hostname, tmpdir, userInfo } from "node:os";
+import { basename, dirname, join, posix } from "node:path";
 import { devhubProduct } from "../product.js";
 import { activityCounters, COUNTER } from "../diagnostics/counters.js";
 import { noteMainActivity } from "../diagnostics/eventLoopLag.js";
@@ -124,7 +124,6 @@ import {
 	type CloseInspectionInputs,
 	type Workspace,
 	type WorkspaceId,
-	type WorkspaceOpener,
 	type WorkspaceLocation,
 } from "../../model/domain.js";
 import { readSshHosts } from "./sshHosts.js";
@@ -217,6 +216,8 @@ import { AgentNotifier, type AgentNotification } from "./agentNotifications.js";
  * replaced or retracted by the next look and by nothing else.
  */
 const REPOSITORY_STATUS_CONDITION = "repository_status";
+/** The Orchestrator in saving because a plan window is over `saving_threshold`. */
+const ORCHESTRATOR_SAVING_CONDITION = "orchestrator_saving";
 import { crash, isInvariantViolation } from "./invariant.js";
 import { InvariantViolation } from "../../model/invariant.js";
 import { HostLinkFailure } from "../agent/conversation/hostLink.js";
@@ -257,6 +258,7 @@ import {
 	electronNeovimHostLauncher,
 } from "../neovimHost/client.js";
 import { bundledNeovim } from "../editor/bundledNeovim.js";
+import { NeovimConfigSource, type CarryReport } from "../runtime/carryHost.js";
 import { whenIdleAfterLaunch } from "./launchIdle.js";
 import { EscalationStore } from "../orchestrator/escalationStore.js";
 import {
@@ -268,6 +270,12 @@ import {
 	expandOrchestratorRoot,
 } from "../orchestrator/root.js";
 import { importEscalationFiles } from "../orchestrator/escalationFiles.js";
+import {
+	AttachmentStore,
+	withAttachmentsSection,
+	writeEscalationAttachments,
+	type AttachmentFile,
+} from "../orchestrator/attachments.js";
 import {
 	insideRoot,
 	listFolder,
@@ -309,6 +317,20 @@ import {
 	UsageThresholdWatch,
 	usageWindowOf,
 } from "../orchestrator/usageThresholds.js";
+import { isOrchestratorMode, savingNotice } from "../orchestrator/mode.js";
+import {
+	PriorityFile,
+	parseSubject,
+	type SubjectRef,
+} from "../orchestrator/triage.js";
+import { MAX_REQUEST_LENGTH, RequestFile } from "../orchestrator/requests.js";
+import { MemoFile } from "../orchestrator/memos.js";
+import { WorkFile, type LiveWorkAgent } from "../orchestrator/work.js";
+import {
+	agentLaneIds,
+	inProgressAgentIds,
+	inProgressCount,
+} from "../../ipc/orchestratorLanes.js";
 import { agentHostFiles } from "../agent/conversation/hostCommand.js";
 import { AgentReconcilers, type ReconcileHost } from "./agentReconciler.js";
 import { AppConditions } from "./appConditions.js";
@@ -325,7 +347,7 @@ import {
 	setRuntimeProfile,
 } from "../runtime/registry.js";
 import {
-	ReleaseToolDelivery,
+	bundledHostTool,
 	toolInstallDirectory,
 	type HostTool,
 } from "../runtime/toolDelivery.js";
@@ -519,8 +541,10 @@ import {
 	inputSourceHelperPath,
 } from "./inputSourceHelper.js";
 import { ManagedNeovims, socketDirectoryFor } from "../editor/managedNeovim.js";
-import { NeovimEditors } from "../editor/neovimEditors.js";
+import { NeovimEditors, type NeovimPage } from "../editor/neovimEditors.js";
 import {
+	isClientKeyName,
+	MAX_UNTYPED_KEYS,
 	parseControlPanes,
 	terminalIdOfPaneUrl,
 	type TerminalNeovims,
@@ -530,7 +554,10 @@ import {
 	wireTerminalNeovims,
 } from "../editor/terminalNeovimWiring.js";
 import { neovimOpenOf } from "../editor/neovimOpen.js";
-import { workspaceTerminalPageId } from "../../ipc/terminal.js";
+import {
+	terminalIdOfSurface,
+	workspaceTerminalPageId,
+} from "../../ipc/terminal.js";
 import {
 	neovimMissingMessage,
 	remoteNeovimSockets,
@@ -784,9 +811,9 @@ export class AppController {
 	 */
 	private conversationEngine: EngineClient | undefined;
 	/**
-	 * Where the terminal surfaces' tmux clients run (`ptyHost/`): a utility
-	 * process the pages reach over ports of their own.
-	 * `DEVHUB_TERMINALS_IN_MAIN=1` runs them in main instead.
+	 * Where the terminal surfaces' tmux control clients run (`ptyHost/`): a
+	 * utility process the pages reach over ports of their own. The only
+	 * place they run; "Restart Terminals" starts it afresh (`restart`).
 	 */
 	private ptyHost: PtyHostClient | undefined;
 	/**
@@ -973,6 +1000,13 @@ export class AppController {
 		this.coordinator = new AppCoordinator(model, (snapshot) =>
 			drawnWorkspaceOrder(snapshot, this.repositoryOf),
 		);
+		// An escalation deleted from the board is a place that has gone: Back
+		// and Forward step over it, as they do a closed Agent.
+		model.setOrchestratorViewExists(
+			(view) =>
+				view.kind !== "escalation" ||
+				this.orchestrator?.escalation(view.id) !== undefined,
+		);
 		// The window's size is the one input to the rectangles that is not
 		// the model's, and a resize is no projection: said only from one,
 		// they stayed where they were until the model next moved, and the
@@ -1144,12 +1178,9 @@ export class AppController {
 		// machine, so it is asked on that machine, once, when its adapter is
 		// built (`terminalRuntimes.ts`) — and the Settings window asks its own
 		// for this Mac, which is what that window is about.
-		this.ptyHost =
-			process.env["DEVHUB_TERMINALS_IN_MAIN"] === "1"
-				? undefined
-				: new PtyHostClient({ launch: electronPtyHostLauncher });
+		this.ptyHost = new PtyHostClient({ launch: electronPtyHostLauncher });
 		this.terminalsWiring = wireTerminals({
-			...(this.ptyHost === undefined ? {} : { ptyHost: this.ptyHost }),
+			ptyHost: this.ptyHost,
 			settings: this.settings,
 			effectiveSocketName: this.state.tmux.effective_socket_name,
 			// One tmux config, in DevHub's own config directory, beside
@@ -1212,6 +1243,7 @@ export class AppController {
 		});
 		this.neovimEditors = new NeovimEditors({
 			overlays: this.terminalNeovims,
+			background: () => themePublicationIfInstalled()?.current()?.background,
 			neovims: this.managedNeovims,
 			clipboard,
 			...(this.neovimHost === undefined ? {} : { host: this.neovimHost }),
@@ -1221,6 +1253,27 @@ export class AppController {
 			onBuffer: () => {
 				this.refreshWindowTitle();
 			},
+		});
+		// A control client in the pty host read a pane's socket from tmux (on
+		// the OSC the pane's `nvim` writes): the overlay is made from that, and
+		// its UI attached at the pane's size from here, while the page mounts
+		// it (`NeovimEditors.preattach`) — not after the page has reported its
+		// panes, main has read tmux again and the page has placed the surface.
+		this.ptyHost?.onNeovimSocket((said) => {
+			const terminalId = terminalIdOfSurface(said.surfaceKey);
+			if (terminalId === undefined) return;
+			const key = this.terminalNeovims?.paneSocket(
+				terminalId,
+				`%${String(said.pane)}`,
+				said.socket,
+			);
+			if (key === undefined || said.cols <= 0 || said.rows <= 0) return;
+			// The page the pty host draws that terminal in: a `WebContents`.
+			this.neovimEditors?.preattach(said.page as unknown as NeovimPage, {
+				workspaceId: key,
+				cols: said.cols,
+				rows: said.rows,
+			});
 		});
 		// The theme, before any tmux server is brought up: a server is started
 		// with it, and told again on every change after (`themePublication.ts`).
@@ -1803,12 +1856,13 @@ export class AppController {
 		};
 		const chordHost: ChordHost = {
 			snapshot: () => this.chordSnapshot(),
-			selectContext: (context, presentation) => {
+			selectContext: (context, presentation, reason) => {
 				this.arrive(
 					intentFromWire({
 						type: "select_context",
 						context,
 						...(presentation === "beside" ? { split: true } : {}),
+						...(reason === undefined ? {} : { reason }),
 					}),
 				);
 			},
@@ -1863,6 +1917,16 @@ export class AppController {
 				// door: a chord is another way to raise a command DevHub has.
 				this.dispatchOwn(
 					intentFromWire({ type: "mark_agent_unread", agentId }),
+				);
+			},
+			setWorkspaceManaged: (workspaceId, managed) => {
+				// The row menu's Manage with Orchestrator / Stop Managing.
+				this.dispatchOwn(
+					intentFromWire({
+						type: "set_workspace_managed",
+						workspaceId,
+						managed,
+					}),
 				);
 			},
 			focusSidebar: () => {
@@ -1988,6 +2052,27 @@ export class AppController {
 			},
 			installCli: () => {
 				void this.installCli().catch(report);
+			},
+			restartTerminals: () => {
+				this.terminalsWiring?.service.restart();
+			},
+			setOrchestratorMode: (mode) => {
+				this.orchestrator?.setMode(mode);
+			},
+			// The screen first (a deliberate move, as the row's click is),
+			// then the composer on it.
+			openOrchestratorRequest: () => {
+				void this.dispatchAwaiting(
+					intentFromWire({
+						type: "select_context",
+						context: { kind: "orchestrator" },
+						reason: "explicit",
+					}),
+				)
+					.then(() => {
+						this.send(CHANNELS.openOrchestratorRequest, undefined);
+					})
+					.catch(report);
 			},
 			navigateHistory: (direction) => this.navigateHistory(direction),
 			openCommandPalette: () => {
@@ -2468,7 +2553,7 @@ export class AppController {
 			this.recentCommands,
 			row.commandId,
 		);
-		runCommand(host, row.commandId);
+		runCommand(host, row.commandId, "explicit");
 	}
 
 	/**
@@ -3315,6 +3400,15 @@ export class AppController {
 		}
 		// And its metadata, for 'sessions --meta' and whoever goes on with it.
 		this.sessionMeta.closed(agent, session);
+		// And the work it did, with the session to bring it back on.
+		const closing = this.liveWorkAgents().find(
+			(one) => one.agentId === agentId,
+		);
+		if (closing !== undefined)
+			this.orchestrator?.workClosed({
+				...closing,
+				...(session === undefined ? {} : { session }),
+			});
 		return {
 			profile_id: agent.profile.id,
 			profile_kind: agent.profile.kind,
@@ -4163,7 +4257,6 @@ export class AppController {
 			// without a theme (in a test) has DevHub's own.
 			shellThemeIfInstalled()?.terminalPalette(),
 			config.terminal.macOptionIsMeta,
-			config.terminal.tmuxControlMode,
 		);
 	}
 
@@ -4671,6 +4764,8 @@ export class AppController {
 	private usageLimitsChanged(limits: UsageLimitsWire): void {
 		this.send(CHANNELS.usageLimitsChanged, limits);
 		this.usageThresholds.observe(limits);
+		// Full switches to saving over `saving_threshold`, and back.
+		this.orchestrator?.observeUsage(limits);
 	}
 
 	/** The background readers of each CLI's plan limits, once started. */
@@ -4687,7 +4782,7 @@ export class AppController {
 	startNeovimHostWhenIdle(): void {
 		const host = this.neovimHost;
 		// No host (`DEVHUB_NEOVIM_IN_MAIN=1`), or no Neovim on this Mac (a
-		// checkout without `build:nvim`): nothing to start ahead of time; a
+		// checkout without `build:binaries`): nothing to start ahead of time; a
 		// host's Neovim still starts it when it is named.
 		if (host === undefined || bundledNeovim() === undefined) return;
 		shellWindowIfCreated()?.onceShown(() => {
@@ -4826,6 +4921,19 @@ export class AppController {
 	 * would then record the rate main *allowed* rather than the rate something
 	 * published at. The second number is the whole point of the journal.
 	 */
+	/**
+	 * A sync of the Neovim setup to a host ended (`runtime/carryHost.ts`):
+	 * logged always; a notice when something is missing there or it failed.
+	 * The carried Neovim says the same once, with `vim.notify`.
+	 */
+	neovimConfigCarried(report: CarryReport): void {
+		console.log(`[devhub] Neovim config on ${report.machine}: ${report.text}`);
+		if (report.level !== "warning") return;
+		this.publishError(
+			withSummary(errorWireAt("neovim_config_incomplete"), report.text),
+		);
+	}
+
 	private publishError(
 		error: AppErrorWire,
 		/**
@@ -5316,6 +5424,8 @@ export class AppController {
 		this.state = applySnapshot(this.state, this.coordinator.snapshot());
 		this.sweepSessionNames();
 		this.sessionMeta.sweep();
+		// Who works on what, under which session: kept past the agent.
+		this.orchestrator?.observeWork(this.liveWorkAgents());
 		await this.saveState();
 	}
 
@@ -6521,8 +6631,8 @@ export class AppController {
 	private async openFolderUnfocused(
 		location: RequestedWorkspaceLocation,
 		placement: WorkspacePlacement = "automatic",
-		/** The orchestrator's side asked: see `Workspace.openedBy`. */
-		openedBy?: WorkspaceOpener,
+		/** The orchestrator's side asked: see `Workspace.managed`. */
+		managed?: true,
 	): Promise<WorkspaceId> {
 		const anchor =
 			placement === "below-selection" ? this.placementAnchor() : undefined;
@@ -6533,7 +6643,7 @@ export class AppController {
 			type: "open_folder",
 			location,
 			focus: "none",
-			...(openedBy === undefined ? {} : { openedBy }),
+			...(managed === undefined ? {} : { managed }),
 		});
 		const sameMachine = (workspace: Workspace): boolean =>
 			workspace.location.kind === location.kind &&
@@ -7412,19 +7522,27 @@ export class AppController {
 		id: number,
 		workspaceId: string | undefined,
 		agents: readonly string[],
+		attachments: readonly AttachmentFile[] = [],
 	): string {
 		if (this.userDataPath === undefined) return markdown;
 		const roots = this.coordinator.model.workspaces
 			.filter((one) => one.location.kind === "local")
 			.map((one) => one.root as string);
 		const orchestratorRoot = this.orchestratorFilesRoot();
-		return importEscalationFiles(markdown, {
-			storeRoot: join(this.userDataPath, "devhub", "escalations"),
+		const storeRoot = join(this.userDataPath, "devhub", "escalations");
+		const imported = importEscalationFiles(markdown, {
+			storeRoot,
 			id,
 			baseDir: this.escalationBase(workspaceId, agents),
 			allowedRoots:
 				orchestratorRoot === undefined ? roots : [...roots, orchestratorRoot],
 		}).markdown;
+		// `--attach`: the bytes the command sent, from whichever machine it
+		// ran on, under the body (`orchestrator/attachments.ts`).
+		return withAttachmentsSection(
+			imported,
+			writeEscalationAttachments(join(storeRoot, String(id)), attachments),
+		);
 	}
 
 	/** The watch on the Files tab's folder: one, on the root last listed. */
@@ -7567,12 +7685,55 @@ export class AppController {
 			undefined,
 			(line) => console.error(line),
 		);
+		// The triage's priorities and the person's requests, across restarts.
+		const priorities = new PriorityFile(
+			join(userDataPath, "devhub", "orchestrator-priorities.json"),
+			(line) => console.error(line),
+		);
+		const requests = new RequestFile(
+			join(userDataPath, "devhub", "orchestrator-requests.json"),
+			(line) => console.error(line),
+		);
+		// The memos, and who worked on what (and on which session), across restarts.
+		const memos = new MemoFile(
+			join(userDataPath, "devhub", "orchestrator-memos.json"),
+			(line) => console.error(line),
+		);
+		const work = new WorkFile(
+			join(userDataPath, "devhub", "orchestrator-work.json"),
+			(line) => console.error(line),
+		);
 		this.orchestrator = new OrchestratorService({
 			store,
 			kept,
+			priorities,
+			requests,
+			memos,
+			work,
+			workspaceAt: (machine, folder) =>
+				this.tellWorkspaces().find(
+					(one) =>
+						one.machine === machine &&
+						one.root.replace(/\/+$/u, "") === folder.replace(/\/+$/u, ""),
+				)?.id,
 			agents: () => this.liveAgents(),
 			settings: () => this.config.orchestrator,
 			startProblem: () => this.orchestratorStartProblem(),
+			// No `mode`: off, as every launch starts (`mode.ts`).
+			// Saving's gate: the Sidebar's 対応中, read by the Sidebar's rule.
+			inProgress: (board) => inProgressCount(this.snapshot(), board),
+			inProgressAgents: (board) => inProgressAgentIds(this.snapshot(), board),
+			agentLanes: (board) => agentLaneIds(this.snapshot(), board),
+			// An automatic switch says why, quietly: a notice that hides by
+			// itself and stays in the notice center, taken down when saving
+			// ends or the person chooses.
+			modeChanged: (change, auto) => {
+				const notice = savingNotice(change);
+				this.publishCondition(
+					ORCHESTRATOR_SAVING_CONDITION,
+					auto === undefined ? undefined : notice,
+				);
+			},
 			usageWindow: (cli, window) =>
 				usageWindowOf(this.usageLimits.wire(), cli, window),
 			deliver: (agentId, text) => {
@@ -7609,6 +7770,8 @@ export class AppController {
 				this.send(CHANNELS.orchestratorBoardChanged, board);
 				// The escalation being read may have been retitled.
 				this.refreshWindowTitle();
+				// An escalation gone from it may be all Back had left to go to.
+				this.sendSnapshot(this.snapshot());
 			},
 			// A paused orchestrator costs no GitHub quota: polling is suspended.
 			// A resume polls at once, and delivers without waiting for it.
@@ -7676,6 +7839,17 @@ export class AppController {
 				);
 			},
 		});
+		this.orchestrator.observeUsage(this.usageLimits.wire());
+		for (const refused of [
+			priorities.refused,
+			requests.refused,
+			memos.refused,
+			work.refused,
+		])
+			if (refused !== undefined) {
+				console.error(`[devhub] ${refused}`);
+				this.publishError(errorWire(new Error(refused)));
+			}
 		if (kept.refused !== undefined) {
 			console.error(`[devhub] ${kept.refused}`);
 			this.publishError(errorWire(new Error(kept.refused)));
@@ -7683,10 +7857,71 @@ export class AppController {
 		this.syncOrchestrator();
 	}
 
+	/**
+	 * `orchestrator priority set|clear`'s subject, as an event line names it:
+	 * an agent by its full id or a unique prefix.
+	 */
+	private resolvePrioritySubject(text: string): SubjectRef {
+		const ref = parseSubject(text);
+		if (ref === undefined)
+			throw new Error(
+				`a subject is esc=ID, issue=OWNER/REPO#N, pr=OWNER/REPO#N, agent=ID or req=ID, as the event lines name it; not ${JSON.stringify(text)}.`,
+			);
+		if (ref.kind !== "agent") return ref;
+		const ids = this.coordinator.model.workspaces
+			.flatMap((workspace) => workspace.agents)
+			.map((agent) => String(agent.id))
+			.filter((id) => id === ref.id || id.startsWith(ref.id));
+		if (ids.length !== 1)
+			throw new Error(
+				ids.length === 0
+					? `no agent is ${ref.id}. Run 'devhub --tell agents'.`
+					: `${ref.id} names ${String(ids.length)} agents: give more of the id.`,
+			);
+		return { kind: "agent", id: ids[0]! };
+	}
+
 	private requireOrchestrator(): OrchestratorService {
 		if (this.orchestrator === undefined)
 			throw new Error("DevHub has not finished starting.");
 		return this.orchestrator;
+	}
+
+	/**
+	 * The managed agents of Claude and Codex open now, as the work record
+	 * reads them (`orchestrator/work.ts`): where they run, and the session
+	 * the session-meta keeper knows each runs.
+	 */
+	private liveWorkAgents(): readonly LiveWorkAgent[] {
+		const orchestrator = this.orchestrator?.orchestratorAgentId;
+		return this.coordinator.model.workspaces.flatMap((workspace) => {
+			const branch = this.lastRepositoryStatus.workspaces.find(
+				(one) => one.workspaceId === workspace.id,
+			)?.branch;
+			const location = workspace.location;
+			return workspace.agents.flatMap((agent): LiveWorkAgent[] => {
+				if (agent.managed !== true || agent.id === orchestrator) return [];
+				const kind = agent.profile.kind;
+				if (kind !== "claude" && kind !== "codex") return [];
+				const session = this.sessionMeta.sessionKnown(agent.id);
+				const issue = agent.meta?.[ISSUE_LINK_KEY];
+				return [
+					{
+						agentId: agent.id,
+						name: agent.displayName,
+						named: agent.named,
+						profileId: agent.profile.id,
+						kind,
+						presentation: agent.presentation === "gui" ? "gui" : "tui",
+						machine: location.kind === "ssh" ? `ssh:${location.host}` : "local",
+						folder: location.path,
+						...(branch === undefined ? {} : { branch }),
+						...(issue === undefined ? {} : { issue }),
+						...(session === undefined ? {} : { session }),
+					},
+				];
+			});
+		});
 	}
 
 	/** Every agent, as the board reads it. */
@@ -7756,10 +7991,14 @@ export class AppController {
 		settings: () => this.config.orchestrator.github,
 		// Read by URL when the search does not give them: why such an agent's
 		// item is outside the population.
-		linked: () =>
-			this.invariantAgents().flatMap((agent) =>
+		linked: () => [
+			...this.invariantAgents().flatMap((agent) =>
 				agent.managed && agent.issue !== undefined ? [agent.issue] : [],
 			),
+			// The open escalations' Issues and pull requests: a merged or
+			// closed one marks the escalation as maybe stale.
+			...(this.orchestrator?.escalationItemLinks() ?? []),
+		],
 		token: async () => {
 			const credentials = await readGitHubToken(this.launchEnvironment);
 			return credentials.kind === "token"
@@ -7919,6 +8158,9 @@ export class AppController {
 				request.presentation,
 			);
 			await ports.setAgentMeta(agentId, "role", "orchestrator");
+			// Starting one is asking it to work: off (as at launch) turns on,
+			// as full; a mode already on is kept.
+			if (service.mode === "off") service.setMode("full");
 			service.assign(agentId, request.prompt);
 			this.syncOrchestrator();
 			return agentId;
@@ -7963,12 +8205,37 @@ export class AppController {
 			workspaces: () => this.tellWorkspaces(),
 			// No answer here, on purpose: the person answers in the window
 			// (`CHANNELS.answerEscalation`), and only there.
+			...(this.userDataPath === undefined
+				? {}
+				: {
+						attachments: (() => {
+							const store = new AttachmentStore(
+								join(this.userDataPath, "devhub", "attachments"),
+							);
+							return {
+								add: (files: readonly AttachmentFile[]) =>
+									store.add(files, Date.now()),
+								read: (id: string) => store.read(id),
+							};
+						})(),
+					}),
 			orchestrator: {
 				board: () => orchestrator().wire(),
 				standing: (agentId) => orchestrator().standing(agentId),
 				status: (target) => orchestrator().status(target),
 				keep: (agentId, note) => orchestrator().keep(agentId, note),
 				unkeep: (agentId) => orchestrator().unkeep(agentId),
+				resolveSubject: (text, workspace) =>
+					orchestrator().resolveSubject(text, workspace),
+				subjectToken: (key) => orchestrator().subjectTokenOf(key),
+				memo: (key) => orchestrator().memo(key),
+				memos: () => orchestrator().memos(),
+				setMemo: (key, text) => orchestrator().setMemo(key, text),
+				clearMemo: (key) => orchestrator().clearMemo(key),
+				memoAbout: (subject) => orchestrator().memoAbout(subject),
+				workRecords: () => orchestrator().workRecords(),
+				resumeTarget: (text, workspace) =>
+					orchestrator().resumeTarget(text, workspace),
 				escalations: () => orchestrator().allWires(),
 				acknowledge: (id, entries) => {
 					orchestrator().acknowledge(id, entries);
@@ -7982,10 +8249,14 @@ export class AppController {
 								orchestrator().nextEscalationId(),
 								request.workspaceId,
 								request.agents,
+								request.attachments,
 							),
 							options: request.options,
 							agents: request.agents,
 							links: request.links,
+							...(request.linkLabels === undefined
+								? {}
+								: { linkLabels: request.linkLabels }),
 							...(request.workspaceId === undefined
 								? {}
 								: { workspaceId: request.workspaceId }),
@@ -7993,7 +8264,7 @@ export class AppController {
 							...(request.wait === undefined ? {} : { wait: request.wait }),
 						}),
 					),
-				ask: (id, markdown, options, links) => {
+				ask: (id, markdown, options, links, more) => {
 					const one = orchestrator()
 						.allWires()
 						.find((escalation) => escalation.id === id);
@@ -8007,9 +8278,11 @@ export class AppController {
 										id,
 										one.workspaceId,
 										one.agents.map((agent) => agent.agentId),
+										more?.attachments,
 									),
 							options,
-							...(links === undefined ? [] : [links]),
+							links ?? [],
+							more?.linkLabels,
 						),
 					);
 				},
@@ -8033,9 +8306,39 @@ export class AppController {
 				configuredRoot: () => this.config.orchestrator.root,
 				start: (request) => this.startOrchestrator(request),
 				pause: () => {
-					orchestrator().events.pause();
+					orchestrator().setMode("off");
 				},
-				resume: () => orchestrator().events.resume(),
+				resume: () => orchestrator().setMode("full"),
+				mode: () => ({
+					mode: orchestrator().mode,
+					...(orchestrator().autoSaving === undefined
+						? {}
+						: { auto: orchestrator().autoSaving! }),
+				}),
+				setMode: (mode) => orchestrator().setMode(mode),
+				setPriority: (subject, priority, note) => {
+					const ref = this.resolvePrioritySubject(subject);
+					return orchestrator().setPriority(ref, priority, note);
+				},
+				clearPriority: (subject) => {
+					const ref = this.resolvePrioritySubject(subject);
+					if (ref.kind === "esc")
+						throw new Error(
+							"an escalation's priority is its rank: 'escalation rank ID --priority normal'.",
+						);
+					return orchestrator().clearPriority(ref);
+				},
+				priorities: () => ({
+					entries: orchestrator().priorities(),
+					...(orchestrator().triagedAt === undefined
+						? {}
+						: { triagedAt: orchestrator().triagedAt! }),
+					...(orchestrator().nextTriageAt === undefined
+						? {}
+						: { nextTriageAt: orchestrator().nextTriageAt! }),
+				}),
+				requests: () => orchestrator().requests(),
+				fileRequest: (id, note) => orchestrator().fileRequest(id, note),
 				events: (last) => orchestrator().eventLog(last),
 				emit: (type, text) => orchestrator().emit(type, text),
 				timers: () => orchestrator().timers.list(),
@@ -8097,7 +8400,7 @@ export class AppController {
 						label: action.display_name,
 						template: action.template,
 					})),
-			openWorkspace: async (path, machine, worktree, openedBy) => {
+			openWorkspace: async (path, machine, worktree, managed) => {
 				const place: WorkspacePlaceWire = machine.startsWith("ssh:")
 					? { kind: "ssh", host: machine.slice("ssh:".length), path }
 					: { kind: "local", path };
@@ -8122,11 +8425,11 @@ export class AppController {
 				}
 				// An Agent asking (`devhub --tell workspace open`), not a person: in
 				// the Sidebar, and nothing selected, shown or focused — under the
-				// Orchestrator row when the orchestrator's side asked.
+				// Orchestrator row (managed) when the orchestrator's side asked.
 				return this.openFolderUnfocused(
 					requestedLocation(target),
 					"automatic",
-					openedBy,
+					managed,
 				);
 			},
 			createAgent: async (workspaceId, profileId, presentation) => {
@@ -8164,6 +8467,13 @@ export class AppController {
 				await this.dispatchAwaiting({
 					type: "set_agent_managed",
 					agentId: parseAgentId(agentId),
+					managed,
+				});
+			},
+			setWorkspaceManaged: async (workspaceId, managed) => {
+				await this.dispatchAwaiting({
+					type: "set_workspace_managed",
+					workspaceId: this.workspaceIdOf(workspaceId),
 					managed,
 				});
 			},
@@ -8635,6 +8945,7 @@ export class AppController {
 						: "local",
 				scratch: workspace.id === snapshot.scratchWorkspaceId,
 				orchestrator: workspace.id === snapshot.orchestratorWorkspaceId,
+				managed: workspace.managed,
 				selected: workspace.id === selected,
 				branch: repository?.branch,
 				worktreeOf:
@@ -8714,7 +9025,7 @@ export class AppController {
 				workspaceId: await this.openFolderUnfocused(
 					requestedLocation(folder),
 					"automatic",
-					request.openedBy,
+					request.managed,
 				),
 				agentId: undefined,
 				origin,
@@ -8754,9 +9065,7 @@ export class AppController {
 			{
 				review: false,
 				focus: "none",
-				...(request.openedBy === undefined
-					? {}
-					: { openedBy: request.openedBy }),
+				...(request.managed === undefined ? {} : { managed: request.managed }),
 			},
 		);
 		const agent = this.coordinator.model.workspaces
@@ -8768,7 +9077,7 @@ export class AppController {
 				(await this.openFolderUnfocused(
 					requestedLocation(folder),
 					"automatic",
-					request.openedBy,
+					request.managed,
 				)),
 			agentId: agent?.id,
 			origin,
@@ -9103,7 +9412,7 @@ export class AppController {
 			workspaceId = await this.openFolderUnfocused(
 				opening,
 				"automatic",
-				how.openedBy,
+				how.managed,
 			);
 		} else {
 			await this.openFolder(opening, undefined, "automatic", "for-agent");
@@ -9315,7 +9624,7 @@ export class AppController {
 		receive(NEOVIM_CHANNELS.call, (_event, call: NeovimCall) => {
 			this.neovimEditors?.call(call);
 		});
-		// A terminal's page in tmux control mode: what its panes are.
+		// A terminal's page: what its panes are.
 		receive(
 			CHANNELS.reportTerminalPanes,
 			(_event, terminalId: unknown, panes: unknown) => {
@@ -9331,6 +9640,20 @@ export class AppController {
 			typeof terminalId === "string"
 				? shellWindow().neovimsOf(terminalId)
 				: { overlays: [] },
+		);
+		// Its terminal could not type the prefix it was handed: tmux's, by
+		// another way (`TerminalNeovims.untyped`).
+		receive(
+			CHANNELS.reportUntypedTerminalKeys,
+			(_event, terminalId: unknown, keys: unknown) => {
+				if (typeof terminalId !== "string" || !Array.isArray(keys)) return;
+				if (keys.length === 0 || keys.length > MAX_UNTYPED_KEYS) return;
+				if (
+					!keys.every((key) => typeof key === "string" && isClientKeyName(key))
+				)
+					return;
+				void this.terminalNeovims?.untyped(terminalId, keys as string[]);
+			},
 		);
 		// A press in it: into one of its Neovims, or the terminal beside.
 		receive(
@@ -9787,12 +10110,21 @@ export class AppController {
 			this.orchestratorView = parsed;
 			this.refreshWindowTitle();
 		});
-		handle(CHANNELS.setOrchestratorPaused, (_event, paused: unknown) => {
-			if (typeof paused !== "boolean")
-				throw namedFailure(new Error("paused is true or false"));
-			const events = this.requireOrchestrator().events;
-			if (paused) events.pause();
-			else events.resume();
+		handle(CHANNELS.setOrchestratorMode, (_event, mode: unknown) => {
+			if (!isOrchestratorMode(mode))
+				throw namedFailure(new Error("mode is full, saving or off"));
+			this.requireOrchestrator().setMode(mode);
+		});
+		handle(CHANNELS.sendOrchestratorRequest, (_event, text: unknown) => {
+			if (
+				typeof text !== "string" ||
+				text.trim() === "" ||
+				text.length > MAX_REQUEST_LENGTH
+			)
+				throw namedFailure(
+					new Error("a request is some text, at most 20,000 characters"),
+				);
+			this.requireOrchestrator().request(text.trim());
 		});
 		// The Files tab: the orchestrator's folder, read-only and confined to
 		// it (`orchestrator/orchestratorFiles.ts`).
@@ -10185,36 +10517,40 @@ interface IssuePromptHow {
 	readonly review?: boolean;
 	/** `"none"` from `devhub --tell`: nothing is selected, shown or focused. */
 	readonly focus?: IntentFocus;
-	/** The orchestrator's side asked: a folder it opens is its (`openedBy`). */
-	readonly openedBy?: WorkspaceOpener;
+	/** The orchestrator's side asked: a folder it opens is managed. */
+	readonly managed?: true;
 }
 
 let current: AppController | undefined;
 
-/** One of the tools DevHub installs on a host, from `product.json`'s pins. */
-function hostToolDelivery(
-	tool: HostTool,
+/**
+ * This Mac's Neovim setup, for the SSH hosts DevHub draws a Neovim on
+ * (`runtime/carryHost.ts`): asked of DevHub's own Neovim here, watched, and
+ * named in a host's manifest by this machine and profile.
+ */
+function neovimConfigSource(
 	userDataPath: string,
-): ReleaseToolDelivery {
-	const product = devhubProduct() as unknown as Readonly<
-		Record<string, unknown>
-	>;
-	const text = (key: string) => {
-		const value = product[key];
-		return typeof value === "string" ? value : "";
-	};
-	const pins = product[`${tool}DownloadSha256`];
-	return new ReleaseToolDelivery({
-		tool,
-		version: text(`${tool}Version`),
-		directory: toolInstallDirectory(devhubProduct().serverDataFolderName, tool),
-		urlTemplate: text(`${tool}DownloadUrlTemplate`),
-		sha256:
-			typeof pins === "object" && pins !== null
-				? (pins as Readonly<Record<string, string>>)
-				: {},
-		cacheDirectory: join(userDataPath, tool),
+	report: (report: CarryReport) => void,
+): NeovimConfigSource {
+	return new NeovimConfigSource({
+		nvim: () => bundledNeovim(),
+		environment: () => process.env,
+		source: `${hostname()} (${basename(dirname(userDataPath))})`,
+		watch: true,
+		report,
 	});
+}
+
+/**
+ * One of the tools DevHub installs on a host, from the app's own
+ * `out/host-tools` (`scripts/fetch-binaries.mjs`): nothing is downloaded.
+ */
+function hostToolDelivery(tool: HostTool) {
+	return bundledHostTool(
+		tool,
+		toolInstallDirectory(devhubProduct().serverDataFolderName, tool),
+		join(APP_ROOT, "out", "host-tools"),
+	);
 }
 
 export async function createAppController(
@@ -10233,16 +10569,25 @@ export async function createAppController(
 	setRuntimeProfile({
 		userDataDirectory: userDataPath,
 		home: homedir(),
-		// Where the tmux, the bash and the `devhub` DevHub puts on a host come
-		// from: `product.json`'s pinned releases, and this app's own build.
-		// Facts about the build, not things a person configures — and read
-		// here for the same reason the profile is passed in at all.
-		tmux: hostToolDelivery("tmux", userDataPath),
-		// The bash a host with neither bash nor zsh is given for Claude Code.
-		bash: hostToolDelivery("bash", userDataPath),
-		// The Neovim DevHub draws there: the release this Mac runs from inside
-		// the app (`editor/bundledNeovim.ts`), for that host's platform.
-		nvim: hostToolDelivery("nvim", userDataPath),
+		// Where the tmux, the bash, the Neovim and the `devhub` DevHub puts on
+		// a host come from: the app itself, which carries every Linux
+		// architecture's. Facts about the build, not things a person
+		// configures — and read here for the same reason the profile is
+		// passed in at all.
+		tmux: hostToolDelivery("tmux"),
+		// The bash Claude Code runs in there.
+		bash: hostToolDelivery("bash"),
+		// The Neovim DevHub draws there: the version this Mac runs
+		// (`editor/bundledNeovim.ts`), for that host's platform.
+		nvim: hostToolDelivery("nvim"),
+		// The tools appended to the carried Neovim's PATH on a host, and your
+		// Neovim setup from this Mac (`docs/remote-neovim-config.md`).
+		rg: hostToolDelivery("rg"),
+		fd: hostToolDelivery("fd"),
+		node: hostToolDelivery("node"),
+		neovimConfig: neovimConfigSource(userDataPath, (report) =>
+			current?.neovimConfigCarried(report),
+		),
 		// The `devhub` command, from this app's own build of it.
 		devhub: bundledToolDelivery(
 			"devhub",

@@ -132,6 +132,12 @@ export type ChordEffect =
 			readonly context: NavigationContext;
 			/** Only an Agent has two; absent means the plain, full one. */
 			readonly presentation?: SurfacePresentationWire;
+			/**
+			 * `"explicit"`: a jump to a place named by the key — `Cmd+Q 0`–`9` —
+			 * which is a place in Back and Forward at once, as a link is.
+			 * Absent is stepping (`Cmd+Q N`/`P`): passing over places.
+			 */
+			readonly reason?: "explicit";
 	  }
 	/** Side by side already: move the keyboard rather than the selection. */
 	| { readonly kind: "swap-split-focus" }
@@ -190,6 +196,12 @@ export type ChordEffect =
 	| { readonly kind: "restart-agent"; readonly agentId: string }
 	/** Close it, and delete the worktree if that is what it is. */
 	| { readonly kind: "close-workspace"; readonly workspaceId: string }
+	/** Put it under the orchestrator's management, or take it out. */
+	| {
+			readonly kind: "set-workspace-managed";
+			readonly workspaceId: string;
+			readonly managed: boolean;
+	  }
 	/**
 	 * Stop this Workspace's VS Code (`Cmd+Q Shift+E`): closed as a long frozen
 	 * one is discarded, back to the placeholder Enter starts it from.
@@ -221,6 +233,14 @@ export type ChordEffect =
 	| { readonly kind: "open-task-manager" }
 	/** Put the `devhub` launcher on the PATH (`cli/install.ts`). */
 	| { readonly kind: "install-cli" }
+	| { readonly kind: "restart-terminals" }
+	/** The Orchestrator screen, with its request composer open. */
+	| { readonly kind: "orchestrator-request" }
+	/** The Orchestrator's mode, as the person chooses it. */
+	| {
+			readonly kind: "orchestrator-mode";
+			readonly mode: "full" | "saving" | "off";
+	  }
 	/** Every command, by name: the registry as a picker. */
 	| { readonly kind: "open-command-palette" }
 	/** Back or Forward through the places the window has shown. */
@@ -403,7 +423,9 @@ export function resolveChord(
 		const entries = sidebarEntries(snapshot);
 		// `ordinal` is the digit as typed: 0 is Scratch, 1 the first workspace.
 		const entry = entries[definition.ordinal ?? 0];
-		return entry ? { kind: "select-context", context: entry } : undefined;
+		return entry
+			? { kind: "select-context", context: entry, reason: "explicit" }
+			: undefined;
 	}
 
 	switch (commandId) {
@@ -460,6 +482,21 @@ export function resolveChord(
 		case "close_workspace":
 			return closeWorkspace(snapshot, workspace);
 
+		case "toggle_workspace_managed":
+			// The rule the row menu reads (`workspaceMenuItems`): Scratch and
+			// the Orchestrator row's own are rows of their own.
+			if (
+				!workspace ||
+				workspace.id === snapshot.scratchWorkspaceId ||
+				workspace.id === snapshot.orchestratorWorkspaceId
+			)
+				return undefined;
+			return {
+				kind: "set-workspace-managed",
+				workspaceId: workspace.id,
+				managed: workspace.managed !== true,
+			};
+
 		case "reopen_closed":
 		case "open_recently_closed":
 			// Main keeps the stack; a snapshot that does not say how long it is
@@ -501,6 +538,17 @@ export function resolveChord(
 
 		case "install_cli":
 			return { kind: "install-cli" };
+
+		case "restart_terminals":
+			return { kind: "restart-terminals" };
+		case "orchestrator_request":
+			return { kind: "orchestrator-request" };
+		case "orchestrator_full":
+			return { kind: "orchestrator-mode", mode: "full" };
+		case "orchestrator_saving":
+			return { kind: "orchestrator-mode", mode: "saving" };
+		case "orchestrator_off":
+			return { kind: "orchestrator-mode", mode: "off" };
 
 		case "show_chord_help":
 			return { kind: "open-chord-help" };

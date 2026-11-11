@@ -71,33 +71,77 @@
 }
 
 .orchestrator-board-tools {
+  position: relative;
   display: flex;
   flex: none;
   align-items: center;
   gap: var(--space-2);
 }
 
-.orchestrator-pause {
+/* Full · Saving · Off: the tabs' quiet segments, in a hairline tray. The
+   chosen one is the tabs' strong wash with a small dot in its mode's ink —
+   the accent working, the waiting ink saving, the tertiary resting. */
+.orchestrator-mode {
   display: inline-flex;
   height: 22px;
   align-items: center;
-  gap: 6px;
+  gap: 1px;
+  padding: 1px;
+  border: 1px solid var(--line-strong);
+  border-radius: var(--radius-control);
+}
+
+.orchestrator-mode-option {
+  display: inline-flex;
+  height: 18px;
+  align-items: center;
+  gap: 5px;
   padding: 0 8px;
   border: 0;
-  border-radius: var(--radius-control);
+  border-radius: calc(var(--radius-control) - 2px);
   background: transparent;
   color: var(--secondary);
   font: inherit;
   font-size: 11px;
+  transition: background-color var(--motion-fast) var(--ease-standard);
 }
 
-.orchestrator-pause:hover:not(:disabled) {
+.orchestrator-mode-option:hover {
   background: var(--wash);
   color: var(--primary);
 }
 
-.orchestrator-pause:disabled {
-  color: var(--disabled-ink);
+.orchestrator-mode-option[aria-checked="true"] {
+  background: var(--wash-strong);
+  color: var(--primary);
+  font-weight: 600;
+}
+
+.orchestrator-mode-option:focus-visible {
+  outline: 2px solid var(--focus-ring);
+  outline-offset: 1px;
+}
+
+.orchestrator-mode-dot {
+  width: 6px;
+  height: 6px;
+  border-radius: 50%;
+  background: var(--accent);
+}
+
+.orchestrator-mode-option[data-mode="saving"] .orchestrator-mode-dot {
+  background: var(--waiting);
+}
+
+.orchestrator-mode-option[data-mode="off"] .orchestrator-mode-dot {
+  background: var(--tertiary);
+}
+
+/* Saving entered by the usage readout: said, quietly; the card says why. */
+.orchestrator-mode-auto {
+  color: var(--tertiary);
+  font-size: 11px;
+  white-space: nowrap;
 }
 
 /* How many events wait for the orchestrator (paused, or mid-turn). */
@@ -111,10 +155,12 @@
   white-space: nowrap;
 }
 
-/* The Events switch and the pending count: the card under them is the
-   next delivery, as it would go now. */
+/* The mode control and the pending count: the card under them is the
+   next delivery, as it would go now. It hangs from the tools' right edge,
+   not the control's: the control sits left of the GitHub pill, and a card
+   as wide as the delivery's text hung from it ran past the pane's left
+   edge. */
 .orchestrator-delivery-wrap {
-  position: relative;
   display: inline-flex;
   align-items: center;
   gap: var(--space-2);
@@ -299,42 +345,6 @@
   overflow-wrap: anywhere;
 }
 
-/* A small switch, the Mac's: on is the accent, paused is the waiting ink. */
-.orchestrator-pause-track {
-  position: relative;
-  width: 22px;
-  height: 12px;
-  border-radius: var(--radius-pill);
-  background: var(--accent);
-  transition: background-color var(--motion-fast) var(--ease-standard);
-}
-
-/* The knob slides on its transform, never its place (docs/motion.md). */
-.orchestrator-pause-knob {
-  position: absolute;
-  top: 1px;
-  left: 1px;
-  width: 10px;
-  height: 10px;
-  border-radius: 50%;
-  background: var(--accent-ink);
-  transform: translateX(10px);
-  transition: transform var(--motion-fast) var(--ease-standard);
-}
-
-.orchestrator-pause[aria-checked="false"] .orchestrator-pause-track {
-  background: var(--line-strong);
-}
-
-.orchestrator-pause[aria-checked="false"] .orchestrator-pause-knob {
-  transform: none;
-  background: var(--surface);
-}
-
-.orchestrator-pause[aria-checked="false"] {
-  color: var(--waiting);
-}
-
 /* ------------------------------------------------------------- the stack */
 
 /*
@@ -389,6 +399,88 @@
   box-shadow:
     -1px 0 0 var(--line-soft),
     -10px 0 24px var(--shadow-soft);
+}
+
+/*
+ * Back and Forward run the same stack by direction, as a browser's pages do:
+ * what Back brings comes in from the leading edge. Back onto an escalation
+ * (the board was reached from it by its own ‹) pushes it in from the left
+ * while the board drifts right; Forward onto the board pops the escalation
+ * off to the left. Same layers, same duration, transform and opacity only.
+ */
+@media (prefers-reduced-motion: no-preference) {
+  .orchestrator-stage[data-arrived="back"][data-nav="push"]
+    > [data-layer="under"] {
+    animation-name: orchestrator-board-out-back;
+  }
+
+  .orchestrator-stage[data-arrived="back"][data-nav="push"]
+    > [data-layer="over"] {
+    animation-name: orchestrator-reading-in-back;
+  }
+
+  .orchestrator-stage[data-arrived="forward"][data-nav="pop"]
+    > [data-layer="under"] {
+    animation-name: orchestrator-board-in-forward;
+  }
+
+  .orchestrator-stage[data-arrived="forward"][data-nav="pop"]
+    > [data-layer="over"] {
+    animation-name: orchestrator-reading-out-forward;
+  }
+}
+
+.orchestrator-stage[data-arrived="back"][data-nav] > [data-layer="over"],
+.orchestrator-stage[data-arrived="forward"][data-nav] > [data-layer="over"] {
+  box-shadow:
+    1px 0 0 var(--line-soft),
+    10px 0 24px var(--shadow-soft);
+}
+
+@keyframes orchestrator-board-out-back {
+  from {
+    opacity: 1;
+    transform: translateX(0);
+    visibility: visible;
+  }
+
+  to {
+    opacity: 0;
+    transform: translateX(24%);
+    visibility: hidden;
+  }
+}
+
+@keyframes orchestrator-board-in-forward {
+  from {
+    opacity: 0;
+    transform: translateX(24%);
+  }
+
+  to {
+    opacity: 1;
+    transform: translateX(0);
+  }
+}
+
+@keyframes orchestrator-reading-in-back {
+  from {
+    transform: translateX(-100%);
+  }
+
+  to {
+    transform: translateX(0);
+  }
+}
+
+@keyframes orchestrator-reading-out-forward {
+  from {
+    transform: translateX(0);
+  }
+
+  to {
+    transform: translateX(-100%);
+  }
 }
 
 @keyframes orchestrator-board-out {
@@ -622,6 +714,10 @@
   margin-top: var(--space-3);
 }
 
+.orchestrator-lane[data-tone="request"] {
+  --lane-ink: var(--secondary);
+}
+
 .orchestrator-lane[data-tone="ask"] {
   --lane-ink: var(--accent);
 }
@@ -632,6 +728,10 @@
 
 .orchestrator-lane[data-tone="waiting"] {
   --lane-ink: var(--status-idle);
+}
+
+.orchestrator-lane[data-tone="work"] {
+  --lane-ink: var(--secondary);
 }
 
 .orchestrator-lane[data-tone="closed"] {
@@ -763,6 +863,31 @@
 
 .orchestrator-card:hover {
   background: var(--wash);
+}
+
+/* The first picture kept with it, at the card's right: what to look at. */
+.orchestrator-card.has-picture {
+  padding-right: calc(var(--space-2) + 64px);
+}
+
+.orchestrator-card-picture {
+  position: absolute;
+  top: 7px;
+  right: var(--space-2);
+  overflow: hidden;
+  width: 56px;
+  height: 38px;
+  border-radius: 4px;
+  background: var(--wash);
+  box-shadow: inset 0 0 0 0.5px var(--line-strong);
+}
+
+.orchestrator-card-picture img {
+  display: block;
+  width: 100%;
+  height: 100%;
+  object-fit: cover;
+  object-position: top left;
 }
 
 .orchestrator-card:focus-visible {
@@ -1218,6 +1343,26 @@
   color: var(--secondary);
 }
 
+/* May be stale (`staleness.ts`): as quiet as 停滞, the reasons beside it. */
+.orchestrator-chip.is-stale {
+  background: color-mix(in srgb, var(--tertiary) 14%, transparent);
+  color: var(--secondary);
+}
+
+.orchestrator-reading-stale {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 6px;
+  align-items: baseline;
+  margin: 4px 0 0;
+  color: var(--secondary);
+  font-size: 12px;
+}
+
+.orchestrator-reading-stale-note {
+  color: var(--tertiary);
+}
+
 /* Why it is ranked so, in a quiet line under the card. */
 .orchestrator-card-why {
   overflow: hidden;
@@ -1240,4 +1385,204 @@
   flex: none;
   fill: currentColor;
   opacity: 0.8;
+}
+
+/* ------------------------------------------------------------- requests */
+
+/* The header's +: the tabs' quiet square, the mark alone. */
+.orchestrator-request-wrap {
+  display: inline-flex;
+}
+
+.orchestrator-request-button {
+  display: inline-grid;
+  width: 22px;
+  height: 22px;
+  place-items: center;
+  padding: 0;
+  border: 0;
+  border-radius: var(--radius-control);
+  background: transparent;
+  color: var(--secondary);
+}
+
+.orchestrator-request-button svg {
+  width: 12px;
+  height: 12px;
+  fill: none;
+  stroke: currentcolor;
+  stroke-linecap: round;
+  stroke-width: 1.4;
+}
+
+.orchestrator-request-button:hover,
+.orchestrator-request-button[aria-expanded="true"] {
+  background: var(--wash);
+  color: var(--primary);
+}
+
+.orchestrator-request-button:focus-visible {
+  outline: 2px solid var(--focus-ring);
+  outline-offset: 1px;
+}
+
+/* The composer: the conversation's box on the GitHub card's raised ground,
+   hung from the tools' right edge (as the delivery card is), at a width a
+   sentence or two fits. */
+.orchestrator-request-composer {
+  position: absolute;
+  z-index: 25;
+  top: 100%;
+  right: 0;
+  box-sizing: border-box;
+  width: 380px;
+  max-width: calc(100vw - 32px);
+  padding: var(--space-2);
+  border: 1px solid var(--line-strong);
+  border-radius: 8px;
+  margin-top: 4px;
+  background: var(--chrome-raised, var(--chrome));
+  box-shadow: var(--shadow-raised);
+  color: var(--primary);
+  font-size: 12px;
+  animation: orchestrator-fade-in var(--motion-fast) var(--ease-standard) both;
+}
+
+@media (prefers-reduced-motion: reduce) {
+  .orchestrator-request-composer {
+    animation: none;
+  }
+}
+
+.orchestrator-request-hint {
+  margin: 0 0 var(--space-2);
+  color: var(--secondary);
+  font-size: 11px;
+}
+
+.orchestrator-request-box {
+  border-radius: 10px;
+  cursor: text;
+}
+
+.orchestrator-request-input {
+  width: 100%;
+  min-height: 4.65em;
+  max-height: 200px;
+  font-size: 13px;
+}
+
+.orchestrator-request-actions {
+  display: flex;
+  align-items: center;
+  gap: var(--space-2);
+  margin-top: var(--space-2);
+}
+
+.orchestrator-request-keys {
+  flex: 1;
+  color: var(--tertiary);
+  font-size: 11px;
+}
+
+.orchestrator-request-cancel,
+.orchestrator-request-send {
+  height: 22px;
+  padding: 0 10px;
+  border: 0;
+  border-radius: var(--radius-control);
+  font: inherit;
+  font-size: 12px;
+}
+
+.orchestrator-request-cancel {
+  background: transparent;
+  color: var(--secondary);
+}
+
+.orchestrator-request-cancel:hover {
+  background: var(--wash);
+  color: var(--primary);
+}
+
+.orchestrator-request-send {
+  background: var(--accent);
+  color: var(--accent-ink);
+  font-weight: 600;
+}
+
+.orchestrator-request-send:disabled {
+  background: var(--wash);
+  color: var(--disabled-ink);
+}
+
+.orchestrator-request-cancel:focus-visible,
+.orchestrator-request-send:focus-visible {
+  outline: 2px solid var(--focus-ring);
+  outline-offset: 1px;
+}
+
+/* A request on the board: not a link anywhere, so no hover wash. */
+.orchestrator-request-card:hover {
+  background: transparent;
+}
+
+.orchestrator-request-card[data-state="filed"] .orchestrator-card-title {
+  color: var(--secondary);
+}
+
+.orchestrator-request-note {
+  overflow: hidden;
+  color: var(--tertiary);
+  font-size: 11px;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+/* ------------------------------------------------------------- memos */
+
+/* A 作業 card's note, and an escalation's under its thread: read-only,
+   quieter than the thread itself. */
+.orchestrator-work-card:hover {
+  background: transparent;
+}
+
+.orchestrator-work-memo {
+  margin-top: 4px;
+  padding: 4px var(--space-2);
+  border-radius: 6px;
+  background: var(--wash);
+  color: var(--secondary);
+  font-size: 12px;
+  overflow-wrap: anywhere;
+}
+
+.orchestrator-work-memo p,
+.orchestrator-memos .orchestrator-memo p {
+  margin: 0;
+}
+
+.orchestrator-memos {
+  margin-top: var(--space-4);
+  padding-top: var(--space-3);
+  border-top: 0.5px solid var(--line-strong);
+}
+
+.orchestrator-memos-heading {
+  display: flex;
+  gap: var(--space-2);
+  align-items: baseline;
+  margin: 0 0 var(--space-2);
+  color: var(--secondary);
+  font-size: 11px;
+  font-weight: 600;
+}
+
+.orchestrator-memos-subject {
+  color: var(--tertiary);
+  font-weight: 400;
+}
+
+.orchestrator-chip[data-resumable="true"] {
+  color: var(--status-idle);
 }

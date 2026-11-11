@@ -58,6 +58,22 @@ export interface AgentMetaPair {
 	readonly value: string;
 }
 
+/**
+ * One `--attach PATH[=CAPTION]` or `--attach att-ID[=CAPTION]`: a picture
+ * on the machine the command runs on, made absolute where it was typed and
+ * read there (`path`, until the command sends it: `file`), or one a worker
+ * put in the shared store (`stored`, `attachment add`).
+ */
+export type TellAttachment =
+	| { readonly kind: "path"; readonly path: string; readonly caption?: string }
+	| {
+			readonly kind: "file";
+			readonly path: string;
+			readonly base64: string;
+			readonly caption?: string;
+	  }
+	| { readonly kind: "stored"; readonly id: string; readonly caption?: string };
+
 export type TellCommand =
 	| { readonly verb: "help" }
 	/**
@@ -91,6 +107,12 @@ export type TellCommand =
 	  }
 	/** One Workspace with its Issue, pull request, review and CI facts. */
 	| { readonly verb: "workspace-status"; readonly workspace: string }
+	/** `workspace manage` / `workspace unmanage`: the orchestrator's managed flag. */
+	| {
+			readonly verb: "workspace-manage";
+			readonly workspace: string;
+			readonly managed: boolean;
+	  }
 	| {
 			readonly verb: "agents";
 			readonly workspace?: string;
@@ -259,9 +281,15 @@ export type TellCommand =
 			readonly value?: string;
 	  }
 	| {
-			/** One of them, gone on with in a new GUI Agent. */
+			/**
+			 * One of them, gone on with in a new GUI Agent — or the recorded
+			 * agent of a subject (`issue=…`, `pr=…`, a URL, `ws=…`) or by its
+			 * id or name (`orchestrator/work.ts`), on its latest session.
+			 */
 			readonly verb: "agent-resume";
 			readonly session: string;
+			/** Sent as its first message once it is back (`-`: stdin). */
+			readonly prompt?: string;
 			readonly workspace?: string;
 			/** The folder it is looked up (and resumed) in, open or not. */
 			readonly folder?: string;
@@ -316,6 +344,10 @@ export type TellCommand =
 			readonly body: string;
 			readonly agents: readonly string[];
 			readonly links: readonly string[];
+			/** `--link URL=LABEL`: what each link is, in a line, by its URL as given. */
+			readonly linkLabels?: Readonly<Record<string, string>>;
+			/** `--attach`: pictures drawn under the body (`## 添付`). */
+			readonly attachments?: readonly TellAttachment[];
 			readonly options: readonly string[];
 			readonly workspace?: string;
 			/** The orchestrator's ranking (`docs/orchestrator.md`). */
@@ -335,8 +367,18 @@ export type TellCommand =
 			readonly options: readonly string[];
 			/** More links it is about (`--link`); absent: none. */
 			readonly links?: readonly string[];
+			readonly linkLabels?: Readonly<Record<string, string>>;
+			readonly attachments?: readonly TellAttachment[];
 	  }
 	| { readonly verb: "escalation-show"; readonly id: number }
+	| {
+			/**
+			 * A worker hands pictures over: kept in the shared store, each
+			 * under an id it passes on (`--attach att-…`).
+			 */
+			readonly verb: "attachment-add";
+			readonly attachments: readonly TellAttachment[];
+	  }
 	| {
 			readonly verb: "escalation-list";
 			readonly state?: "needs_answer" | "in_progress" | "waiting" | "closed";
@@ -373,6 +415,7 @@ export type TellCommand =
 			readonly agent?: string;
 			/** More links it is about (`--link`, repeatable). */
 			readonly links?: readonly string[];
+			readonly linkLabels?: Readonly<Record<string, string>>;
 	  }
 	| {
 			/** Ranked again, as things change: only what is given moves. */
@@ -398,9 +441,42 @@ export type TellCommand =
 	| { readonly verb: "orchestrator-status" }
 	| { readonly verb: "orchestrator-stop" }
 	| { readonly verb: "orchestrator-restart" }
-	/** Hold the orchestrator's events; resume delivers them, in order. */
+	/** Off (pause) or full (resume): `orchestrator mode` with a name. */
 	| { readonly verb: "orchestrator-pause" }
 	| { readonly verb: "orchestrator-resume" }
+	/** Triage: a subject's priority, set, cleared or listed. */
+	| {
+			readonly verb: "orchestrator-priority-set";
+			readonly subject: string;
+			readonly priority: "high" | "normal" | "low";
+			readonly note?: string;
+	  }
+	| { readonly verb: "orchestrator-priority-clear"; readonly subject: string }
+	| { readonly verb: "orchestrator-priority-list" }
+	/**
+	 * The memos (`orchestrator/memos.ts`): one note per subject, as the
+	 * triage names it (`issue=`, `pr=`, `agent=`, `esc=`, `req=`, an item's
+	 * URL, `ws=`).
+	 */
+	| {
+			readonly verb: "memo-set";
+			readonly subject: string;
+			readonly text: string;
+	  }
+	| { readonly verb: "memo-clear"; readonly subject: string }
+	| { readonly verb: "memo-list" }
+	/** The person's requests (the board's +): listed, or marked filed. */
+	| { readonly verb: "orchestrator-request-list" }
+	| {
+			readonly verb: "orchestrator-request-done";
+			readonly id: number;
+			readonly note?: string;
+	  }
+	/** The mode (full, saving, off), or choose one. */
+	| {
+			readonly verb: "orchestrator-mode";
+			readonly mode?: "full" | "saving" | "off";
+	  }
 	/** The recent events: delivered, pending, filtered, coalesced, dropped. */
 	| {
 			readonly verb: "orchestrator-events";
@@ -480,6 +556,12 @@ workspaces
                                    with no Issue yet) in <repo>_<branch>.
                                    Without it, <path> itself: nothing here
                                    reads a setting
+  workspace manage <w>             put a workspace under the orchestrator's
+  workspace unmanage <w>           management (the Sidebar draws it under the
+                                   Orchestrator row), or take it and its
+                                   agents out. A folder the orchestrator opens
+                                   for its work, and one an agent is put under
+                                   management in, is managed already
   workspace close <w> [--worktree keep|remove] [--agents stop]
                       [--terminals close] [--discard-unsaved]
                                    Close Workspace, as the window does. Each
@@ -625,9 +707,21 @@ agents
                                    Kept for the 500 most recently changed
                                    sessions, 180 days each
   agent resume <session> [--workspace <w> | --folder <path>] [--profile <p>]
-               [--name <n>]
-                                   go on with one in a new GUI agent, as the
-                                   picker does. Where it opens is the
+               [--name <n>] [--prompt <text>|-]
+  agent resume <subject|agent> [--prompt <text>|-]
+                                   bring back the agent that worked on a
+                                   subject (issue=OWNER/REPO#N, pr=…, the
+                                   item's URL, ws=<w>, agent=ID) or a stopped
+                                   agent by its id or name, on its latest
+                                   session, in its folder (an SSH host's
+                                   too), with its name, metadata and
+                                   management; --prompt is its first message,
+                                   with the subject's memo (its note) after it.
+                                   Refused, saying so, when DevHub has no
+                                   such record or the session cannot be
+                                   resumed (start a new agent then).
+                                   The session form: go on with one in a new
+                                   GUI agent, as the picker does. Where it opens is the
                                    session's own: its folder, or its
                                    worktree (opened, or checked out again);
                                    a folder that is not open is opened as a
@@ -763,24 +857,42 @@ orchestrator (the Orchestrator row: the board, escalations, events)
                                    agent (id, prefix or name) — the same of
                                    its item, its Workspace's facts as the
                                    Sidebar's tooltip has them, its 待機中
-                                   escalation and agent keep's note
+                                   escalation and agent keep's note; and
+                                   its memo (the orchestrator's note)
   escalation new --title <t> --body <text>|- [--agent <a>]...
-                 [--link <url>]... [--option <text>]... [--workspace <w>]
+                 [--link <url>[=<label>]]... [--attach <file>|<att-id>[=<caption>]]...
+                 [--option <text>]... [--workspace <w>]
                  [--priority high|normal|low] [--effort quick|normal|deep]
                  [--rank-note <text>] [--wait <trigger> [--at <datetime>]]
-                                   raise one for the person (Markdown: code,
-                                   math, mermaid, svg - as the chat renders);
-                                   needs_answer is sorted by priority, then
-                                   effort (quick first), then age. A --link
-                                   is an http(s) URL or a devhub: link
-                                   ('link' makes one); a devhub: link, there
-                                   or in the body, must name what is open.
-                                   With --wait it starts in waiting: nothing
-                                   is asked of the person yet
-  escalation ask <id> --body <text>|- [--option <text>]... [--link <url>]...
+                                   raise one for the person, who reads it
+                                   cold (Markdown: code, math, mermaid, svg -
+                                   as the chat renders). The body needs a
+                                   '## 決めてほしいこと' and a '## 人に聞く理由'
+                                   section, and no PR/Issue by number alone;
+                                   the title says the decision in words, no
+                                   numbers. needs_answer is sorted by
+                                   priority, then effort (quick first), then
+                                   age. A --link is an http(s) URL or a
+                                   devhub: link ('link' makes one), with what
+                                   it is after '=' (or a space, when the URL
+                                   has a '?'); a devhub: link must name what
+                                   is open. --attach: a PNG, JPEG, GIF, WebP
+                                   or SVG on the machine you run this on, or
+                                   an id from 'attachment add'; drawn under
+                                   the body. With --wait it starts in
+                                   waiting: nothing is asked of the person yet
+  escalation ask <id> --body <text>|- [--option <text>]...
+                 [--link <url>[=<label>]]... [--attach <file>|<att-id>[=<caption>]]...
                                    a follow-up question on the same ticket;
-                                   back to needs_answer
-  escalation show <id>             the thread, the person's answers included
+                                   back to needs_answer (the body needs its
+                                   '## 決めてほしいこと')
+  attachment add <file>[=<caption>]...
+                                   hand pictures (screenshots) to the
+                                   orchestrator: kept 14 days, each under an
+                                   id (att-1a2b3c4d) to put in your report;
+                                   it attaches them with --attach <id>
+  escalation show <id>             the thread, the person's answers included,
+                                   and its memo (or its item's)
                                    (this is what acknowledges an answer for
                                    'agent wait --any')
   escalation list [--state needs_answer|in_progress|waiting|closed]
@@ -803,7 +915,7 @@ orchestrator (the Orchestrator row: the board, escalations, events)
                  [--effort quick|normal|deep] [--rank-note <text>]
                                    rank it again as things change (a
                                    --rank-note of "" takes the note away)
-  escalation link <id> [--agent <a>] [--link <url>]...
+  escalation link <id> [--agent <a>] [--link <url>[=<label>]]...
                                    more it is about, after it was raised:
                                    another agent, and links (https: or
                                    devhub:, as escalation new --link)
@@ -818,9 +930,41 @@ orchestrator (the Orchestrator row: the board, escalations, events)
                                    its events are paused, and each GitHub
                                    board's items and assigned to me
   orchestrator stop | restart      Stop Agent / Restart Session on it
-  orchestrator pause | resume      hold its events / deliver the held ones:
-                                   the person's words each alone, then the
-                                   rest as one message
+  orchestrator mode [full|saving|off]
+                                   the mode, or choose one: full delivers
+                                   every delivery_interval; saving 3x as
+                                   rarely, and nothing while 2+ tasks are in
+                                   progress; off holds everything (every
+                                   launch starts off). Full switches to saving
+                                   by itself at saving_threshold (80%) of a
+                                   plan window, and back when it resets
+  orchestrator priority set <subject> high|normal|low [--note <text>]
+                                   triage: rank a subject as its event line
+                                   names it (esc=12, issue=OWNER/REPO#N,
+                                   pr=OWNER/REPO#N, agent=ID, req=N); in
+                                   saving only lines about high ones go
+  orchestrator priority [list] | clear <subject>
+                                   the priorities, the last and next triage
+  memo set <subject> <text>|-      the subject's one note (issue=OWNER/REPO#N,
+                                   pr=…, the item's URL, agent=ID, esc=N,
+                                   req=N, ws=<w>): what you will do next
+                                   with it, in a line or a few (500
+                                   characters at most); replaces the one
+                                   before. It shows in board, memo list,
+                                   status and escalation show, and goes
+                                   with agent resume / issue assign / agent
+                                   new --prompt. An agent whose work is an
+                                   item's notes on the item
+  memo list                        every note, newest first; and the
+                                   recorded work: each subject's agents,
+                                   live or resumable
+  memo clear <subject>             take the note away
+  orchestrator request list | done <id> [--note <where>]
+                                   the person's requests (the board's +):
+                                   done says where it was filed as a task
+  orchestrator pause | resume      mode off / mode full: turning on delivers
+                                   the held ones at once, the person's words
+                                   each alone, then the rest as one message
   orchestrator events [--last <n>] the recent events, one line each, and what
                                    came of them: delivered, pending, filtered,
                                    coalesced, dropped-stale, dropped
@@ -1097,8 +1241,18 @@ function parseVerb(args: readonly string[]): TellCommand {
 				return { verb: "workspace-status", workspace: workspace! };
 			}
 			if (sub === "close") return parseWorkspaceClose(rest);
+			if (sub === "manage" || sub === "unmanage") {
+				const [workspace] = positionals(readFlags(rest, NO_FLAGS), ["<w>"]);
+				return {
+					verb: "workspace-manage",
+					workspace: workspace!,
+					managed: sub === "manage",
+				};
+			}
 			if (sub !== "open")
-				throw new Refusal("workspace takes: open, close, status.");
+				throw new Refusal(
+					"workspace takes: open, close, status, manage, unmanage.",
+				);
 			const flags = readFlags(rest, { values: ["--worktree"], switches: [] });
 			const [path] = positionals(flags, ["<path>"]);
 			const worktree = one(flags, "--worktree");
@@ -1245,8 +1399,25 @@ function parseVerb(args: readonly string[]): TellCommand {
 		}
 		case "escalation":
 			return parseEscalation(sub, rest);
+		case "attachment": {
+			if (sub !== "add")
+				throw new Refusal("attachment takes: add <file>[=<caption>]...");
+			const files = readFlags(rest, NO_FLAGS).positional;
+			if (files.length === 0)
+				throw new Refusal(
+					"missing <file>: attachment add shot.png[=caption]...",
+				);
+			const attachments = files.map(attachmentOf);
+			if (attachments.some((one) => one.kind === "stored"))
+				throw new Refusal(
+					"attachment add takes files; an att- id is already in the store: pass it on as it is.",
+				);
+			return { verb: "attachment-add", attachments };
+		}
 		case "orchestrator":
 			return parseOrchestrator(sub, rest);
+		case "memo":
+			return parseMemo(sub, rest);
 		case "notify": {
 			const words = args.slice(1);
 			if (words.length === 0) throw new Refusal("missing <text>.");
@@ -1345,6 +1516,75 @@ function escalationId(text: string | undefined): number {
 	return id;
 }
 
+/**
+ * `--link URL`, `--link URL=LABEL` and `--link 'URL LABEL'`: a URL has no
+ * space in it, so the first space ends it; an `=` before that ends it when
+ * no `?` comes before it (a query's `=` is the URL's own: label such a URL
+ * with a space). The label may hold spaces and `=` of its own.
+ */
+export function splitLink(value: string): {
+	readonly url: string;
+	readonly label?: string;
+} {
+	const trimmed = value.trim();
+	const space = trimmed.search(/\s/u);
+	const query = trimmed.indexOf("?");
+	const equals = trimmed.indexOf("=");
+	// The URL ends at the first space, or at an `=` before that with no `?`
+	// before it, whichever comes first: a label may have spaces of its own.
+	const url = space < 0 ? trimmed : trimmed.slice(0, space);
+	const at =
+		equals > 0 &&
+		(space < 0 || equals < space) &&
+		(query < 0 || query > url.length || equals < query)
+			? equals
+			: space;
+	if (at < 0) return { url: trimmed };
+	const label = trimmed
+		.slice(at + 1)
+		.trim()
+		.replace(/^=\s*/u, "");
+	return label === ""
+		? { url: trimmed.slice(0, at) }
+		: { url: trimmed.slice(0, at), label };
+}
+
+function linkFlags(flags: Flags): {
+	readonly links: readonly string[];
+	readonly linkLabels?: Readonly<Record<string, string>>;
+} {
+	const links: string[] = [];
+	const labels: Record<string, string> = {};
+	for (const value of flags.values.get("--link") ?? []) {
+		const { url, label } = splitLink(value);
+		links.push(url);
+		if (label !== undefined) labels[url] = label;
+	}
+	return Object.keys(labels).length === 0
+		? { links }
+		: { links, linkLabels: labels };
+}
+
+/** `PATH[=CAPTION]` or `att-ID[=CAPTION]`, as typed (paths made absolute later). */
+export function attachmentOf(value: string): TellAttachment {
+	const equals = value.indexOf("=");
+	const target = equals < 0 ? value : value.slice(0, equals);
+	const caption = equals < 0 ? undefined : value.slice(equals + 1).trim();
+	if (target.trim() === "")
+		throw new Refusal("--attach needs a file: --attach shot.png[=caption].");
+	const extra = caption === undefined || caption === "" ? {} : { caption };
+	return /^att-[0-9a-f]{8}$/u.test(target)
+		? { kind: "stored", id: target, ...extra }
+		: { kind: "path", path: target, ...extra };
+}
+
+function attachFlags(flags: Flags): {
+	readonly attachments?: readonly TellAttachment[];
+} {
+	const all = (flags.values.get("--attach") ?? []).map(attachmentOf);
+	return all.length === 0 ? {} : { attachments: all };
+}
+
 function parseEscalation(
 	sub: string | undefined,
 	rest: readonly string[],
@@ -1364,6 +1604,7 @@ function parseEscalation(
 					"--rank-note",
 					"--wait",
 					"--at",
+					"--attach",
 				],
 				switches: [],
 			});
@@ -1385,8 +1626,9 @@ function parseEscalation(
 				title,
 				body,
 				agents: flags.values.get("--agent") ?? [],
-				links: flags.values.get("--link") ?? [],
+				...linkFlags(flags),
 				options: flags.values.get("--option") ?? [],
+				...attachFlags(flags),
 				...defined({ workspace: one(flags, "--workspace") }),
 				...rankFlags(flags),
 				...defined({ wait, at: atFlag(flags) }),
@@ -1434,20 +1676,22 @@ function parseEscalation(
 		}
 		case "ask": {
 			const flags = readFlags(rest, {
-				values: ["--body", "--option", "--link"],
+				values: ["--body", "--option", "--link", "--attach"],
 				switches: [],
 			});
 			const [id] = positionals(flags, ["<id>"]);
 			const body = one(flags, "--body");
 			if (body === undefined)
 				throw new Refusal("--body is required (Markdown, or - for stdin).");
-			const links = flags.values.get("--link") ?? [];
+			const { links, linkLabels } = linkFlags(flags);
 			return {
 				verb: "escalation-ask",
 				id: escalationId(id),
 				body,
 				options: flags.values.get("--option") ?? [],
 				...(links.length === 0 ? {} : { links }),
+				...(linkLabels === undefined ? {} : { linkLabels }),
+				...attachFlags(flags),
 			};
 		}
 		case "show": {
@@ -1494,7 +1738,7 @@ function parseEscalation(
 			});
 			const [id] = positionals(flags, ["<id>"]);
 			const agent = one(flags, "--agent");
-			const links = flags.values.get("--link") ?? [];
+			const { links, linkLabels } = linkFlags(flags);
 			if (agent === undefined && links.length === 0)
 				throw new Refusal(
 					"escalation link takes --agent <a>, one or more --link <url>, or both.",
@@ -1504,6 +1748,7 @@ function parseEscalation(
 				id: escalationId(id),
 				...(agent === undefined ? {} : { agent }),
 				...(links.length === 0 ? {} : { links }),
+				...(linkLabels === undefined ? {} : { linkLabels }),
 			};
 		}
 		case "answer":
@@ -1513,6 +1758,35 @@ function parseEscalation(
 		default:
 			throw new Refusal(
 				"escalation takes: new, ask, show, list, close, hold, wait, resume, link, rank.",
+			);
+	}
+}
+
+function parseMemo(
+	sub: string | undefined,
+	rest: readonly string[],
+): TellCommand {
+	switch (sub) {
+		case "set": {
+			const [subject, ...words] = readFlags(rest, NO_FLAGS).positional;
+			if (subject === undefined) throw new Refusal("missing <subject>.");
+			if (words.length === 0)
+				throw new Refusal("missing <text> (or - for stdin).");
+			const text = words.join(" ");
+			if (text.trim().length === 0) throw new Refusal("the note is empty.");
+			return { verb: "memo-set", subject, text };
+		}
+		case "clear": {
+			const [subject] = positionals(readFlags(rest, NO_FLAGS), ["<subject>"]);
+			return { verb: "memo-clear", subject: subject! };
+		}
+		case "list":
+		case undefined:
+			positionals(readFlags(rest, NO_FLAGS), []);
+			return { verb: "memo-list" };
+		default:
+			throw new Refusal(
+				"memo takes: set, list, clear. A subject has one note: memo set replaces it.",
 			);
 	}
 }
@@ -1545,6 +1819,78 @@ function parseOrchestrator(
 		case "resume":
 			positionals(readFlags(rest, NO_FLAGS), []);
 			return { verb: `orchestrator-${sub}` };
+		case "priority": {
+			const [action = "list", ...more] = rest;
+			switch (action) {
+				case "list":
+					positionals(readFlags(more, NO_FLAGS), []);
+					return { verb: "orchestrator-priority-list" };
+				case "clear": {
+					const [subject] = positionals(readFlags(more, NO_FLAGS), [
+						"<subject>",
+					]);
+					return { verb: "orchestrator-priority-clear", subject: subject! };
+				}
+				case "set": {
+					const flags = readFlags(more, { values: ["--note"], switches: [] });
+					const [subject, priority] = positionals(flags, [
+						"<subject>",
+						"<priority>",
+					]);
+					if (
+						priority !== "high" &&
+						priority !== "normal" &&
+						priority !== "low"
+					)
+						throw new Refusal(
+							`a priority is high, normal or low, not ${JSON.stringify(priority)}.`,
+						);
+					const note = one(flags, "--note");
+					return {
+						verb: "orchestrator-priority-set",
+						subject: subject!,
+						priority,
+						...(note === undefined ? {} : { note }),
+					};
+				}
+				default:
+					throw new Refusal("orchestrator priority takes: list, set, clear.");
+			}
+		}
+		case "request": {
+			const [action = "list", ...more] = rest;
+			switch (action) {
+				case "list":
+					positionals(readFlags(more, NO_FLAGS), []);
+					return { verb: "orchestrator-request-list" };
+				case "done": {
+					const flags = readFlags(more, { values: ["--note"], switches: [] });
+					const [id] = positionals(flags, ["<id>"]);
+					if (!/^\d+$/u.test(id!))
+						throw new Refusal(
+							`a request id is a number, not ${JSON.stringify(id)}.`,
+						);
+					const note = one(flags, "--note");
+					return {
+						verb: "orchestrator-request-done",
+						id: Number(id),
+						...(note === undefined ? {} : { note }),
+					};
+				}
+				default:
+					throw new Refusal("orchestrator request takes: list, done.");
+			}
+		}
+		case "mode": {
+			const [mode, ...more] = rest;
+			positionals(readFlags(more, NO_FLAGS), []);
+			if (mode === undefined) return { verb: "orchestrator-mode" };
+			if (mode !== "full" && mode !== "saving" && mode !== "off")
+				throw new Refusal(
+					`orchestrator mode takes full, saving or off, not ${JSON.stringify(mode)}.`,
+				);
+			return { verb: "orchestrator-mode", mode };
+		}
 		case "events": {
 			const flags = readFlags(rest, {
 				values: ["--last"],
@@ -1607,7 +1953,7 @@ function parseOrchestrator(
 		}
 		default:
 			throw new Refusal(
-				"orchestrator takes: start, status, stop, restart, pause, resume, events, emit, timer.",
+				"orchestrator takes: start, status, stop, restart, mode, priority, request, pause, resume, events, emit, timer.",
 			);
 	}
 }
@@ -1764,10 +2110,10 @@ function parseAgent(
 		}
 		case "resume": {
 			const flags = readFlags(rest, {
-				values: ["--workspace", "--folder", "--profile", "--name"],
+				values: ["--workspace", "--folder", "--profile", "--name", "--prompt"],
 				switches: [],
 			});
-			const [session] = positionals(flags, ["<session>"]);
+			const [session] = positionals(flags, ["<session|agent|subject>"]);
 			return {
 				verb: "agent-resume",
 				session: session!,
@@ -1775,6 +2121,7 @@ function parseAgent(
 					...oneWhere(flags, false),
 					profile: one(flags, "--profile"),
 					name: one(flags, "--name"),
+					prompt: one(flags, "--prompt"),
 				}),
 			};
 		}

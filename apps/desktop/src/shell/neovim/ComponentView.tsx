@@ -9,7 +9,9 @@
 import {
   createContext,
   useContext,
+  useLayoutEffect,
   useMemo,
+  useRef,
   type CSSProperties,
   type ReactNode,
 } from "react";
@@ -25,8 +27,10 @@ import {
   type HlTable,
   type Run,
   type Size,
+  type StackNode,
 } from "./components";
 import { formatKeys } from "../../model/keyNotation";
+import { formatPosition, modeLabel } from "./statusline";
 
 export interface ComponentTheme {
   readonly hl: HlTable;
@@ -38,6 +42,23 @@ export interface ComponentTheme {
   readonly mono: string;
   readonly openLink: (url: string) => void;
   readonly onAction: (action: number) => void;
+  /**
+   * What the slots show (`SlotNode`), from Neovim's redraw: a footer's
+   * window's cursor, the mode, the pending command. None: blank.
+   */
+  readonly slots?: Slots | undefined;
+}
+
+export interface Slots {
+  readonly position?:
+    | {
+        readonly curline: number;
+        readonly curcol: number;
+        readonly lineCount: number;
+      }
+    | undefined;
+  readonly mode?: string | undefined;
+  readonly showcmd?: string | undefined;
 }
 
 const Theme = createContext<ComponentTheme | undefined>(undefined);
@@ -78,9 +99,10 @@ function bgOf(hl: HlTable, name: string | undefined): string | undefined {
   return rgb !== undefined ? rgbCss(rgb) : undefined;
 }
 
-function runStyle(attrs: HlAttrs | undefined): CSSProperties {
+function runStyle(attrs: HlAttrs | undefined, ink = false): CSSProperties {
   if (!attrs) return {};
   const fg = attrs.reverse === true ? attrs.bg : attrs.fg;
+  if (ink) return fg !== undefined ? { color: rgbCss(fg) } : {};
   return {
     ...(fg !== undefined ? { color: rgbCss(fg) } : {}),
     ...(attrs.bold === true ? { fontWeight: 600 } : {}),
@@ -189,7 +211,11 @@ function MarkdownView({
 function Node({ node }: { readonly node: ComponentNode }): ReactNode {
   const theme = useTheme();
   const { hl } = theme;
-  const extra = clickable(node.action, theme.onAction);
+  const extra = {
+    ...clickable(node.action, theme.onAction),
+    // the node a popup lines up with its anchor's column (`popupAnchorX`)
+    ...(node.anchor === true ? { "data-anchor": "" } : {}),
+  };
   const grow: CSSProperties =
     node.grow === true ? { flex: "1 1 0", minWidth: 0 } : {};
   const title = node.tip !== undefined ? { title: node.tip } : {};
@@ -213,6 +239,7 @@ function Node({ node }: { readonly node: ComponentNode }): ReactNode {
         // stripe down one side of a rounded box.
         ...(accent ? ({ "--nvc-accent": accent } as CSSProperties) : {}),
         ...(ground ? { background: ground } : {}),
+        ...(node.round === true ? { borderRadius: 4 } : {}),
       };
       const className = [
         node.type === "stack" ? "nvc-stack" : "nvc-hstack",
@@ -223,6 +250,19 @@ function Node({ node }: { readonly node: ComponentNode }): ReactNode {
       ]
         .filter(Boolean)
         .join(" ");
+      if (
+        node.type === "stack" &&
+        (node.band !== undefined || node.pane !== undefined)
+      )
+        return (
+          <Column
+            node={node}
+            className={className}
+            style={style}
+            band={bgOf(hl, node.band)}
+            attrs={{ ...title, ...extra }}
+          />
+        );
       return (
         <div className={className} style={style} {...title} {...extra}>
           {node.children.map((child, index) => (
@@ -234,7 +274,10 @@ function Node({ node }: { readonly node: ComponentNode }): ReactNode {
     case "text": {
       const style: CSSProperties = {
         ...grow,
-        ...runStyle(node.hl !== undefined ? hl.get(node.hl) : undefined),
+        ...runStyle(
+          node.hl !== undefined ? hl.get(node.hl) : undefined,
+          node.ink === true,
+        ),
         ...(node.size ? { fontSize: FONT_SIZE[node.size] } : {}),
         ...(node.bold === true ? { fontWeight: 600 } : {}),
       };
@@ -262,7 +305,7 @@ function Node({ node }: { readonly node: ComponentNode }): ReactNode {
       const ground = bgOf(hl, node.hl);
       return (
         <span
-          className={`nvc-badge${node.pill === true ? " nvc-pill" : ""}${node.mono === true ? " nvc-mono" : ""}`}
+          className={`nvc-badge${node.pill === true ? " nvc-pill" : ""}${node.mono === true ? " nvc-mono" : ""}${node.size === "sm" || node.size === "xs" ? ` nvc-badge-${node.size}` : ""}`}
           style={{
             ...grow,
             color,
@@ -520,6 +563,50 @@ function Node({ node }: { readonly node: ComponentNode }): ReactNode {
         </span>
       );
     }
+    case "line":
+      return (
+        <span
+          className="nvc-line"
+          style={{
+            ...(node.grow === true ? { flex: "1 1 0" } : {}),
+            ...({
+              "--nvc-line":
+                fgOf(hl, node.hl) ?? fgOf(hl, "WinSeparator") ?? "currentColor",
+            } as CSSProperties),
+          }}
+          {...title}
+          {...extra}
+        />
+      );
+    case "slot": {
+      const slots = theme.slots;
+      const value =
+        node.slot === "position"
+          ? slots?.position
+            ? formatPosition(node.format, slots.position)
+            : ""
+          : node.slot === "mode"
+            ? slots?.mode !== undefined
+              ? modeLabel(slots.mode)
+              : ""
+            : (slots?.showcmd ?? "");
+      return (
+        <span
+          className={`nvc-text nvc-slot nvc-slot-${node.slot}`}
+          style={{
+            ...grow,
+            ...runStyle(
+              node.hl !== undefined ? hl.get(node.hl) : undefined,
+              node.ink === true,
+            ),
+          }}
+          {...title}
+          {...extra}
+        >
+          {value}
+        </span>
+      );
+    }
     case "image":
       return (
         <img
@@ -535,6 +622,112 @@ function Node({ node }: { readonly node: ComponentNode }): ReactNode {
         />
       );
   }
+}
+
+/**
+ * A column that is a list (`band`: one band behind the selected child,
+ * moved to the next selection by transform only — placed at once when it
+ * appears, gliding from one row to the next after) or a pane (`pane`: it
+ * scrolls inside past `maxHeight`, back to the top when its content
+ * changes; its popup's `scroll(by, pane)` finds it by `data-pane`).
+ */
+function Column({
+  node,
+  className,
+  style,
+  band,
+  attrs,
+}: {
+  readonly node: StackNode;
+  readonly className: string;
+  readonly style: CSSProperties;
+  readonly band: string | undefined;
+  readonly attrs: Record<string, unknown>;
+}) {
+  const box = useRef<HTMLDivElement>(null);
+  const bandRef = useRef<HTMLDivElement>(null);
+  const hidden = useRef(true);
+  const banded = node.band !== undefined;
+  const selected = node.selected ?? 0;
+  useLayoutEffect(() => {
+    const el = box.current;
+    const b = bandRef.current;
+    if (!el || !b) return;
+    // the band is the first child; the selected one is after it
+    const row = selected > 0 ? el.children[selected] : undefined;
+    if (!(row instanceof HTMLElement)) {
+      b.style.opacity = "0";
+      hidden.current = true;
+      return;
+    }
+    // The row's own top and height, unrounded (rows are fractions of a
+    // pixel tall: offsetTop would drift the band off them by up to half),
+    // in the list's units (an arriving popup is scaled).
+    const list = el.getBoundingClientRect();
+    const at = row.getBoundingClientRect();
+    const k = el.offsetWidth > 0 ? list.width / el.offsetWidth : 1;
+    const place = `translateY(${String((at.top - list.top) / k)}px)`;
+    b.style.height = `${String(at.height / k)}px`;
+    if (hidden.current) {
+      // appears in place: no glide from where it last was
+      b.classList.remove("nvc-band-live");
+      b.style.transform = place;
+      void b.offsetWidth;
+      b.classList.add("nvc-band-live");
+      b.style.opacity = "1";
+      hidden.current = false;
+    } else {
+      b.style.transform = place;
+    }
+  });
+  // A pane's content changed (another item's documentation): from its top.
+  const content = useMemo(
+    () => (node.pane !== undefined ? JSON.stringify(node.children) : ""),
+    [node.pane, node.children],
+  );
+  useLayoutEffect(() => {
+    if (box.current && node.pane !== undefined) box.current.scrollTop = 0;
+  }, [content, node.pane]);
+  return (
+    <div
+      ref={box}
+      className={`${className}${banded ? " nvc-banded" : ""}${node.pane !== undefined ? " nvc-pane" : ""}`}
+      style={{
+        ...style,
+        // Where it is a popup's (`.nvim-popup .nvc-banded`), it reaches out
+        // to the popup's band inset by `--nvc-bleed` on each side and pads
+        // its content back in by as much: the band and the pane's edge come
+        // out, its rows stay where they were.
+        padding: `${String(node.pad?.[0] ?? 0)}px calc(${String(node.pad?.[1] ?? 0)}px + var(--nvc-bleed, 0px))`,
+        // A popup short of room takes it from its pane first
+        // (`--nvim-pane-cut`, `LayerViews.tsx`), down to three lines.
+        ...(node.maxHeight !== undefined
+          ? {
+              maxHeight: `max(min(${String(node.maxHeight)}px, 3lh), calc(${String(node.maxHeight)}px - var(--nvim-pane-cut, 0px)))`,
+            }
+          : {}),
+      }}
+      {...(node.pane !== undefined
+        ? {
+            "data-pane": node.pane,
+            "data-pane-max": node.maxHeight ?? "",
+          }
+        : {})}
+      {...attrs}
+    >
+      {banded ? (
+        <div
+          ref={bandRef}
+          className="nvc-band"
+          style={band !== undefined ? { background: band } : {}}
+          aria-hidden
+        />
+      ) : null}
+      {node.children.map((child, index) => (
+        <Node key={index} node={child} />
+      ))}
+    </div>
+  );
 }
 
 function RunView({ run }: { readonly run: Run }) {

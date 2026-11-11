@@ -1,5 +1,12 @@
 import { execFileSync, spawn } from "node:child_process";
-import { mkdirSync, mkdtempSync, readFileSync, writeFileSync } from "node:fs";
+import {
+  chmodSync,
+  copyFileSync,
+  mkdirSync,
+  mkdtempSync,
+  readFileSync,
+  writeFileSync,
+} from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { fileURLToPath } from "node:url";
@@ -12,8 +19,12 @@ import {
   type ControlToPage,
 } from "../../src/main/ptyHost/control/controlClient";
 import { TEST_NVIM } from "../../src/main/editor/testNeovim";
+import { TEST_DEVHUB } from "../../src/main/cli/testDevhub";
 import {
-  neovimShimScript,
+  NVIM_SHIM_FACTS_FILE,
+  NVIM_SHIM_KEYS_FILE,
+  neovimShimFacts,
+  neovimShimKeys,
   paneTmuxScript,
 } from "../../src/main/editor/terminalNeovimShim";
 import type { PopupPty } from "../../src/main/ptyHost/control/popup";
@@ -78,8 +89,18 @@ function controlProcess(socket: string, session: string): ControlProcess {
   };
 }
 
-/** The page's view: the last layout and each pane's rows as text. */
+/**
+ * The page's view: the last layout and each pane's rows as text.
+ *
+ * It acks each pane frame once it has it, as the pane page does once it has
+ * painted one (`ControlTerminalSurface`): the client keeps at most four
+ * frames unacked in flight and posts none after that, so a page that never
+ * acked saw the first four frames of a case and nothing more. A shell whose
+ * output came in three frames rather than one, as it does on a loaded
+ * machine, left the case no frame for the copy mode it then drew.
+ */
 function page() {
+  let painter: ControlClient | undefined;
   const screens = new Map<number, string[]>();
   let layout: Extract<ControlToPage, { kind: "layout" }> | undefined;
   let ended: string | undefined;
@@ -110,6 +131,8 @@ function page() {
     else if (message.kind === "ended") ended = message.reason;
     else if (message.kind === "notice") notices.push(message.text);
     else if (message.kind === "pane") {
+      const seq = message.seq;
+      queueMicrotask(() => painter?.receive({ kind: "ack", seq }));
       framesSinceCopy += 1;
       const rows = screens.get(message.pane) ?? [];
       for (const row of message.frame.dirty)
@@ -120,6 +143,10 @@ function page() {
   };
   return {
     post,
+    /** The client whose frames this page acks. */
+    paints(client: ControlClient) {
+      painter = client;
+    },
     screens,
     notices,
     get layout() {
@@ -187,6 +214,7 @@ describe.skipIf(TMUX === undefined)("a tmux control client", () => {
       post: view.post,
       ended: () => undefined,
     });
+    view.paints(client);
     // What was on screen before the client attached is read by capture-pane.
     const first = await until(
       "the first pane",
@@ -247,6 +275,7 @@ describe.skipIf(TMUX === undefined)("a tmux control client", () => {
       post: view.post,
       ended: () => undefined,
     });
+    view.paints(client);
     await until("the pane", () => view.layout?.panes[0]?.pane);
     // tmux's own `,`: the input is the window's name, expanded by tmux.
     client.receive({ kind: "keys", keys: ["C-q", ","] });
@@ -332,6 +361,7 @@ describe.skipIf(TMUX === undefined)("a tmux control client", () => {
       ended: () => undefined,
       popup,
     });
+    view.paints(client);
     const first = await until("the pane", () => view.layout?.panes[0]?.pane);
     // A pane's `tmux` (`paneTmuxScript`), run as the pane's shell runs it.
     const bin = mkdtempSync(join(tmpdir(), "devhub-pane-tmux-"));
@@ -414,6 +444,7 @@ describe.skipIf(TMUX === undefined)("a tmux control client", () => {
       post: view.post,
       ended: () => undefined,
     });
+    view.paints(client);
     await until("two panes", () => view.layout?.panes.length === 2);
     const [top, bottom] = view.layout?.panes ?? [];
     expect(bottom.active).toBe(true);
@@ -474,6 +505,7 @@ describe.skipIf(TMUX === undefined)("a tmux control client", () => {
       post: view.post,
       ended: () => undefined,
     });
+    view.paints(client);
     await until("two panes", () => view.layout?.panes.length === 2);
     const [top] = view.layout?.panes ?? [];
     client.receive({ kind: "keys", keys: ["C-q", "w"] });
@@ -515,6 +547,7 @@ describe.skipIf(TMUX === undefined)("a tmux control client", () => {
       post: view.post,
       ended: () => undefined,
     });
+    view.paints(client);
     const pane = await until("the pane", () => view.layout?.panes[0]?.pane);
     await until("the output", () =>
       view.screens.get(pane)?.some((row) => row === "60"),
@@ -589,6 +622,7 @@ describe.skipIf(TMUX === undefined)("a tmux control client", () => {
       post: view.post,
       ended: () => undefined,
     });
+    view.paints(client);
     const pane = await until("the pane", () => view.layout?.panes[0]?.pane);
     await until("the output", () =>
       view.screens.get(pane)?.some((row) => row === "100"),
@@ -630,6 +664,7 @@ describe.skipIf(TMUX === undefined)("a tmux control client", () => {
       },
       ended: () => undefined,
     });
+    view.paints(client);
     const home = await until("the window", () => view.layout?.window);
     // Before the current one (renumbering it), then after it.
     tmux(socket, "new-window", "-b", "-t", "n:", "sh");
@@ -669,6 +704,7 @@ describe.skipIf(TMUX === undefined)("a tmux control client", () => {
       post: view.post,
       ended: () => undefined,
     });
+    view.paints(client);
     const pane = await until("the pane", () => view.layout?.panes[0]?.pane);
     // A buffer chooser is said, not run, and so is a popup with no pty to
     // run it in (`ControlClientOptions.popup`): the client answers on.
@@ -724,6 +760,7 @@ describe.skipIf(TMUX === undefined)("a tmux control client", () => {
         post: view.post,
         ended: () => undefined,
       });
+      view.paints(client);
       await until("the pane", () => view.layout?.panes[0]?.pane);
       tmux(
         socket,
@@ -773,10 +810,11 @@ describe.skipIf(TMUX === undefined)("a tmux control client", () => {
     20000,
   );
 
-  // The shim (`terminalNeovimShim.ts`) in a DevHub pane with no DevHub to
-  // draw its Neovim: after the wait it says so and runs the TUI, which takes
-  // the keys typed in the terminal and ends with the editor's status.
-  it.skipIf(TEST_NVIM === undefined)(
+  // DevHub's `nvim` (`terminalNeovimShim.ts`, `cli/nvim.go`) in a DevHub
+  // pane with no DevHub to draw its Neovim: after the wait it says so and
+  // runs the TUI, which takes the keys typed in the terminal and ends with
+  // the editor's status.
+  it.skipIf(TEST_NVIM === undefined || TEST_DEVHUB === undefined)(
     "falls back to a Neovim TUI that takes the keys when no UI attaches",
     async () => {
       const socket = `devhub-shim-${String(process.pid)}`;
@@ -784,15 +822,20 @@ describe.skipIf(TMUX === undefined)("a tmux control client", () => {
       const directory = mkdtempSync(join(tmpdir(), "devhub-shim-"));
       const bin = join(directory, "bin");
       mkdirSync(bin);
+      copyFileSync(TEST_DEVHUB ?? "", join(bin, "nvim"));
+      chmodSync(join(bin, "nvim"), 0o755);
+      writeFileSync(join(bin, NVIM_SHIM_KEYS_FILE), neovimShimKeys());
       writeFileSync(
-        join(bin, "nvim"),
-        neovimShimScript({
-          nvim: TEST_NVIM ?? "",
-          tmux: TMUX ?? "tmux",
-          sessionPrefixes: ["ws-"],
-          uiWaitTenths: 5,
-        }),
-        { mode: 0o755 },
+        join(bin, NVIM_SHIM_FACTS_FILE),
+        neovimShimFacts(
+          {
+            nvim: TEST_NVIM ?? "",
+            tmux: TMUX ?? "tmux",
+            sessionPrefixes: ["ws-"],
+            uiWaitTenths: 5,
+          },
+          bin,
+        ),
       );
       const file = join(directory, "note.txt");
       tmux(
@@ -818,14 +861,20 @@ describe.skipIf(TMUX === undefined)("a tmux control client", () => {
         "Enter",
       );
       const view = page();
+      const named: string[] = [];
       const client = new ControlClient({
         process: controlProcess(socket, "ws-fallback"),
         vt: lib,
         cols: 100,
         rows: 24,
         post: view.post,
+        // What it read of the pane's socket, as the pty host tells main.
+        socket: (_pane, said) => {
+          if (said !== "") named.push(said);
+        },
         ended: () => undefined,
       });
+      view.paints(client);
       const pane = await until("the pane", () => view.layout?.panes[0]?.pane);
       await until("the prompt", () =>
         view.screens.get(pane)?.some((row) => row === "$"),
@@ -847,8 +896,8 @@ describe.skipIf(TMUX === undefined)("a tmux control client", () => {
         type(
           `clear; printf '\\033[3J'; nvim --clean -n -i NONE ${file}; echo "status=$?"\r`,
         );
-        // While it waits for DevHub's UI the pane's program is `nvim`, not
-        // the script's `sh`: the window is named after it.
+        // While it waits for DevHub's UI the pane's program is `nvim`: the
+        // window is named after it.
         await until(
           "the socket named",
           () =>
@@ -867,6 +916,9 @@ describe.skipIf(TMUX === undefined)("a tmux control client", () => {
             "#{pane_current_command}",
           ),
         ).toBe("nvim\n");
+        // The control client read it from tmux, on the OSC the `nvim` wrote.
+        await until("the socket told", () => named.length > 0, 4000);
+        named.length = 0;
         await until(
           "the TUI",
           () =>

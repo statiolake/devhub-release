@@ -38,12 +38,7 @@ import type {
 	RuntimeId,
 	UserTmuxConfig,
 } from "../runtime/runtime.js";
-import {
-	terminalEnvironment,
-	type Pty,
-	type PtyLaunch,
-	type PtyPlan,
-} from "./pty.js";
+import { terminalEnvironment, type PtyLaunch, type PtyPlan } from "./pty.js";
 import { createHash, randomBytes } from "node:crypto";
 import { tmpdir } from "node:os";
 import { isAbsolute, join } from "node:path";
@@ -102,18 +97,20 @@ import { agentTerminalSessionName } from "../../model/agentTerminal.js";
 import {
 	NVIM_OVERLAY_OPTION,
 	NVIM_SOCKET_OPTION,
-	NVIM_UI_OPTION,
+	NVIM_SHIM_FACTS_FILE,
+	NVIM_SHIM_KEYS_FILE,
 	NVIM_SHIM_VARIABLE,
 	NVIM_SHIM_ZSH_DIRECTORY,
+	INSTALL_NEOVIM_SHIM_SH,
 	paneTmuxScript,
 	USER_ZDOTDIR_VARIABLE,
-	neovimShimScript,
+	neovimShimFacts,
+	neovimShimKeys,
 	neovimShimZshenv,
 } from "../editor/terminalNeovimShim.js";
 import {
-	CLIENT_FORMAT as NEOVIM_CLIENT_FORMAT,
-	CLIENT_LINE_MARK,
-	PANE_FORMAT as NEOVIM_PANE_FORMAT,
+	isClientKeyName,
+	SOCKET_FORMAT as NEOVIM_SOCKET_FORMAT,
 } from "../editor/terminalNeovims.js";
 
 const PROTOCOL_OPTION = "@devhub-protocol";
@@ -369,8 +366,9 @@ function bootstrapConfig(
 	const names = Object.keys(sessionEnvironment).sort();
 	return [
 		'source-file -q "$DEVHUB_USER_TMUX_CONFIG"',
-		// Every client this server will ever have is an xterm.js in DevHub's own
-		// window, and xterm.js renders 24-bit colour. Saying so once, on the server,
+		// Every client this server will ever have is a control client DevHub
+		// draws itself, and its panes' engines render 24-bit colour. Saying so
+		// once, on the server,
 		// is what makes a pane's programs emit 24-bit sequences instead of asking
 		// terminfo and quantising to 256 — the visible symptom being a colour ramp
 		// that comes out in bands.
@@ -1599,6 +1597,12 @@ export interface TmuxOutput extends CommandOutput {
 	refusal(): PortFailure;
 }
 
+/**
+ * A tmux client's name as `#{client_name}` gives it: a control client's
+ * `client-<pid>`, or a tty's path.
+ */
+const CLIENT_NAME = /^[A-Za-z0-9_./-]{1,128}$/u;
+
 /** A tmux pane id, which is the only target DevHub addresses a pane by. */
 const PANE_ID = /^%[0-9]+$/u;
 
@@ -1753,19 +1757,12 @@ export class TmuxTerminalRuntime {
 	}
 
 	/**
-	 * A PTY on the machine tmux is on.
-	 *
-	 * The attaching client has to run where the server is — a `tmux -L devhub
-	 * attach` on this Mac reaches nothing across a network — so the client is
-	 * opened through the same `Runtime` every other tmux command goes through,
-	 * and the ssh hop, where there is one, is that runtime's business and not
+	 * What a client of this server is started as, said for the pty host to
+	 * start (`Runtime.ptyPlan`): the client has to run where the server is — a
+	 * `tmux -L devhub attach` on this Mac reaches nothing across a network —
+	 * so the ssh hop, where there is one, is that runtime's business and not
 	 * the attachment logic's.
 	 */
-	spawnPty(launch: PtyLaunch): Pty {
-		return this.host.spawnPty(launch);
-	}
-
-	/** What `spawnPty` would open here, for the pty host to open (`Runtime.ptyPlan`). */
 	ptyPlan(launch: PtyLaunch): PtyPlan | undefined {
 		return this.host.ptyPlan?.(launch);
 	}
@@ -4004,15 +4001,53 @@ export class TmuxTerminalRuntime {
 					this.neovimShimWritten = undefined;
 					return false;
 				}
+				// The `nvim` is the `devhub` command, copied (`cli/nvim.go`); its
+				// facts and its tty reader beside it, written first, so a copy is
+				// never there without them.
+				const devhub = await this.host.devhubProgram();
+				if (devhub.kind === "unavailable") {
+					console.error(
+						`[devhub] DevHub's nvim is not on panes${this.where}: ${devhub.reason}`,
+					);
+					await this.host.removeTree(join(shim.directory, "nvim"));
+					this.neovimShimWritten = undefined;
+					return false;
+				}
 				await this.host.writeTextFile(
-					join(shim.directory, "nvim"),
-					neovimShimScript({
-						nvim: nvim.path,
-						tmux: this.tmuxPath(),
-						sessionPrefixes: [terminalSessionName(""), "ws-"],
-					}),
-					0o755,
+					join(shim.directory, NVIM_SHIM_KEYS_FILE),
+					neovimShimKeys(),
+					0o644,
 				);
+				await this.host.writeTextFile(
+					join(shim.directory, NVIM_SHIM_FACTS_FILE),
+					neovimShimFacts(
+						{
+							nvim: nvim.path,
+							tmux: this.tmuxPath(),
+							sessionPrefixes: [terminalSessionName(""), "ws-"],
+						},
+						shim.directory,
+					),
+					0o644,
+				);
+				const copied = await this.host.exec({
+					argv: [
+						"/bin/sh",
+						"-c",
+						INSTALL_NEOVIM_SHIM_SH,
+						"sh",
+						devhub.path,
+						shim.directory,
+					],
+					deadline: OperationDeadline.in(this.timeoutMs),
+					cancel: new CancellationToken(),
+					limits: TMUX_LIMITS,
+				});
+				if (copied.code !== 0) {
+					throw new Error(
+						`${devhub.path} could not be copied to ${join(shim.directory, "nvim")}: ${copied.stderr.toString("utf8").trim()}`,
+					);
+				}
 				return true;
 			} catch (failure: unknown) {
 				console.error(
@@ -4028,10 +4063,10 @@ export class TmuxTerminalRuntime {
 	/**
 	 * One reading of a terminal's session for the Neovims drawn over its
 	 * panes (`editor/terminalNeovims.ts`): an Agent terminal's `tm-`
-	 * session, by its id, or a Workspace's `ws-` one. Every pane, then
-	 * DevHub's client, marked. The overlay's server option is stated in the
-	 * same queue, so a server started since is told too. `undefined`: no
-	 * such session (yet, or any more).
+	 * session, by its id, or a Workspace's `ws-` one. Every pane's id and
+	 * `@devhub-nvim`. The overlay's server option is stated in the same
+	 * queue, so a server started since is told too. `undefined`: no such
+	 * session (yet, or any more).
 	 */
 	async terminalNeovimReading(
 		terminal:
@@ -4061,13 +4096,7 @@ export class TmuxTerminalRuntime {
 					"-t",
 					session,
 					"-F",
-					NEOVIM_PANE_FORMAT,
-					";",
-					"list-clients",
-					"-t",
-					session,
-					"-F",
-					`${CLIENT_LINE_MARK}${NEOVIM_CLIENT_FORMAT}`,
+					NEOVIM_SOCKET_FORMAT,
 				],
 				this.contextHome,
 				cancel,
@@ -4129,27 +4158,56 @@ export class TmuxTerminalRuntime {
 	}
 
 	/**
-	 * What the overlays ask of tmux: tell a pane's `nvim` its UI is attached,
-	 * make a pane the active one, put DevHub's client in the prefix table.
-	 * Every target is a pane id or a client name a reading just gave.
+	 * What an overlay asks of tmux: make its pane the active one (a click
+	 * into a Neovim on another pane). The target is a pane id a reading gave.
 	 */
-	async terminalNeovimCommand(
-		command:
-			| { readonly kind: "claim"; readonly paneId: string }
-			| { readonly kind: "select"; readonly paneId: string }
-			| { readonly kind: "prefix"; readonly client: string },
+	async selectNeovimPane(
+		paneId: string,
 		cancel = new CancellationToken(),
 	): Promise<void> {
-		const target = command.kind === "prefix" ? command.client : command.paneId;
-		if (command.kind !== "prefix" && !PANE_ID.test(target)) {
+		if (!PANE_ID.test(paneId)) throw portFailure("failed");
+		const args = ["select-pane", "-t", paneId];
+		const release = await this.gate.acquireOperation(cancel);
+		try {
+			const output = await this.runTmux(
+				this.socket(),
+				args,
+				this.contextHome,
+				cancel,
+				OperationDeadline.in(this.timeoutMs),
+			);
+			if (!output.success) throw output.refusal();
+		} finally {
+			release();
+		}
+	}
+
+	/**
+	 * Keys through a client's key tables, as that client would send them
+	 * (`send-keys -K -c`): tmux's prefix typed in a Neovim drawn over a pane,
+	 * which its terminal's page could not type itself
+	 * (`TerminalNeovims.untyped`). The client is DevHub's control client on
+	 * the session, as its page names it; the keys are tmux key names.
+	 */
+	async typeClientKeys(
+		client: string,
+		keys: readonly string[],
+		cancel = new CancellationToken(),
+	): Promise<void> {
+		if (!CLIENT_NAME.test(client) || !keys.every(isClientKeyName)) {
 			throw portFailure("failed");
 		}
-		const args =
-			command.kind === "claim"
-				? ["set-option", "-p", "-t", target, NVIM_UI_OPTION, "1"]
-				: command.kind === "select"
-					? ["select-pane", "-t", target]
-					: ["switch-client", "-c", target, "-T", "prefix"];
+		// A lone `;` ends a tmux command: escaped, it is the key.
+		const args = [
+			"send-keys",
+			"-K",
+			"-c",
+			client,
+			"--",
+			...keys.map((key) =>
+				key.endsWith(";") ? `${key.slice(0, -1)}\\;` : key,
+			),
+		];
 		const release = await this.gate.acquireOperation(cancel);
 		try {
 			const output = await this.runTmux(

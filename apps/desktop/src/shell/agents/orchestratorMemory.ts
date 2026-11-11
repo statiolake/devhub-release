@@ -10,9 +10,10 @@
  * starts on the board. Only the tab is also kept in `sessionStorage`, so it
  * survives a reload of the page as it did before.
  *
- * Back and Forward stay the selection's (`docs/window-and-pages.md`): the
- * escalation is not a place of its own in the app's history, it is what the
- * Orchestrator place was showing, restored with it.
+ * An escalation or a file open here is a place of its own in Back and
+ * Forward (`orchestratorHistory.ts`, `docs/window-and-pages.md`): the model
+ * keeps which one each entry showed, and this memory is what the pane draws
+ * from when no snapshot says otherwise.
  */
 
 import type { OrchestratorViewWire } from "../../ipc/contract";
@@ -31,7 +32,7 @@ export interface ThreadScroll {
 export interface OrchestratorMemory {
   tab: BoardTab | undefined;
   /** The lanes folded shut: 待機中 and 完了 fold, and both start shut. */
-  folded: { waiting: boolean; closed: boolean };
+  folded: { waiting: boolean; work?: boolean; closed: boolean };
   /** The escalation open over the board, and whether it was closed then. */
   escalation: { readonly id: number; readonly closed: boolean } | undefined;
   /** The file open over the tree, and the folders expanded under it. */

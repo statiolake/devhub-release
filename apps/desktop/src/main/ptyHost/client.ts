@@ -3,21 +3,25 @@
  * each page's port to it, and the ledger's view of it (`HostedPtys`).
  *
  * Main resolves which tmux session a surface attaches to and keeps who owns
- * which client (`terminal/attachments.ts`); the host opens the client's PTY
- * and runs its data path with the page directly. A page gets a
- * `MessagePort` to the host the first time it attaches a client there
- * (`TERMINAL_CHANNELS.port`), one per page per host; its frames, input,
- * resizes and acks never pass main.
+ * which client (`terminal/attachments.ts`); the host runs the control client
+ * and its data path with the page directly. A page gets a `MessagePort` to
+ * the host the first time it attaches a client there
+ * (`TERMINAL_CHANNELS.port`), one per page per host; what the client and the
+ * page say to each other never passes main.
  *
- * **When the host is gone.** Its clients end with it — the tmux clients lose
- * their PTYs and exit; the sessions are the tmux server's and are not
- * touched. A start it had not answered fails as `host_restarted`, every
+ * **When the host is gone.** Its clients end with it — the kernel ends each
+ * control client with the host that started it (`devhub-exec-clean
+ * --die-with`, `ptyHost/entry.ts`), as its pipes closing alone did not
+ * always; the sessions are the tmux server's and are not touched. A start it had not answered fails as `host_restarted`, every
  * client it held is ended in the ledger, and every page that had a port to it
  * is told (`TERMINAL_CHANNELS.restarted`), so its surfaces show that they are
  * reconnecting and attach again; the next start starts a new host. A host
- * that keeps dying is given up on, as the process host and the conversation
- * engine are: after `MAX_RESTARTS` exits within a minute, clients start in
- * main from then on (`available` is false), and that is said once.
+ * that keeps dying is given up on: after `MAX_RESTARTS` exits within a
+ * minute no new one is started (`available` is false), attaches are refused
+ * as `pty_unavailable`, and that is said once. There is no other place for a
+ * terminal to run, so the person is offered "Restart Terminals"
+ * (`restart`), which forgets those exits and starts a new host for the
+ * surfaces to attach to again.
  */
 
 import { join } from "node:path";
@@ -91,6 +95,16 @@ export function electronPtyHostLauncher(): PtyHostProcess {
 	};
 }
 
+/** What `onNeovimSocket` is told. */
+export type NeovimSocketListener = (said: {
+	readonly surfaceKey: string;
+	readonly page: HostedPage;
+	readonly pane: number;
+	readonly socket: string;
+	readonly cols: number;
+	readonly rows: number;
+}) => void;
+
 export interface PtyHostClientOptions {
 	readonly launch: PtyHostLauncher;
 	/** A new pair of entangled ports; Electron's `MessageChannelMain` in DevHub. */
@@ -123,6 +137,7 @@ export class PtyHostClient implements HostedPtys {
 	/** Every client the host of this generation was asked to start and has not ended. */
 	readonly #clients = new Set<string>();
 	readonly #ended = new Set<(id: string, reason: ExitReason) => void>();
+	readonly #sockets = new Set<NeovimSocketListener>();
 	#nextRequest = 1;
 	#nextPage = 1;
 
@@ -136,6 +151,15 @@ export class PtyHostClient implements HostedPtys {
 
 	get generation(): number {
 		return this.#generation;
+	}
+
+	/**
+	 * A control client in the host read a pane's `@devhub-nvim` from tmux:
+	 * the surface and the page it draws (`FromPtyHost` `nvim-socket`).
+	 */
+	onNeovimSocket(listener: NeovimSocketListener): () => void {
+		this.#sockets.add(listener);
+		return () => this.#sockets.delete(listener);
 	}
 
 	/** A client the host held has ended, as the host said or because it did. */
@@ -187,6 +211,24 @@ export class PtyHostClient implements HostedPtys {
 				);
 				return;
 			}
+			case "nvim-socket": {
+				const generation = this.#generation;
+				const page = [...this.#ports.entries()].find(
+					([, port]) =>
+						port.generation === generation && port.page === message.page,
+				)?.[0];
+				if (page === undefined || page.isDestroyed()) return;
+				for (const listener of this.#sockets)
+					listener({
+						surfaceKey: message.surfaceKey,
+						page,
+						pane: message.pane,
+						socket: message.socket,
+						cols: message.cols,
+						rows: message.rows,
+					});
+				return;
+			}
 			case "ended":
 				if (!this.#clients.delete(message.id)) return;
 				for (const listener of this.#ended)
@@ -195,7 +237,12 @@ export class PtyHostClient implements HostedPtys {
 		}
 	}
 
-	#lost(code: number): void {
+	/**
+	 * A host's end: its requests and clients fail, its pages are told.
+	 * `counted`: an end of its own, towards giving up; a restart the person
+	 * asked for is not one.
+	 */
+	#lost(code: number | "restart", counted = true): void {
 		const generation = this.#generation;
 		this.#host = undefined;
 		const pending = [...this.#pending.values()];
@@ -214,7 +261,7 @@ export class PtyHostClient implements HostedPtys {
 			if (port.generation !== generation || page.isDestroyed()) continue;
 			page.send(TERMINAL_CHANNELS.restarted, { generation });
 		}
-		if (this.#disposed) return;
+		if (this.#disposed || !counted) return;
 		const at = (this.#options.now ?? Date.now)();
 		this.#exits.push(at);
 		while (
@@ -229,7 +276,7 @@ export class PtyHostClient implements HostedPtys {
 		if (this.#exits.length >= MAX_RESTARTS) {
 			this.#gaveUp = true;
 			this.#log(
-				`[devhub] pty host ended ${String(this.#exits.length)} times in a minute; terminal clients start in main from now on`,
+				`[devhub] pty host ended ${String(this.#exits.length)} times in a minute; no new one is started until the terminals are restarted`,
 			);
 		}
 	}
@@ -292,7 +339,6 @@ export class PtyHostClient implements HostedPtys {
 					...(spec.popupLaunch === undefined
 						? {}
 						: { popupLaunch: spec.popupLaunch }),
-					...(spec.control === true ? { control: true } : {}),
 				},
 			});
 		});
@@ -311,6 +357,24 @@ export class PtyHostClient implements HostedPtys {
 		if (known.generation === this.#generation) {
 			this.#host?.postMessage({ type: "page-gone", page: known.page });
 		}
+	}
+
+	/**
+	 * "Restart Terminals": whatever host there is ends (its clients with it,
+	 * each page told as for any end), its past ends are forgotten, and the
+	 * next attach starts a new one. The tmux sessions are untouched: the
+	 * surfaces attach to them again, as after a host that ended by itself.
+	 */
+	restart(): void {
+		if (this.#disposed) return;
+		this.#exits.length = 0;
+		this.#gaveUp = false;
+		const running = this.#host;
+		if (running === undefined) return;
+		this.#log("[devhub] pty host restarted on request");
+		// Its own exit, after this, is not news: `#host` is not it any more.
+		this.#lost("restart", false);
+		running.kill();
 	}
 
 	/** Quit: the host goes, and its clients with it; the sessions stay. */

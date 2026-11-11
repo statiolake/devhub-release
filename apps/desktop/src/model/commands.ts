@@ -51,6 +51,7 @@
  * | `Cmd+Q Z`                   | `toggle_split`            |
  * | `Cmd+Q Shift+J`             | `toggle_scratch`          |
  * | `Cmd+Q Shift+O`             | `toggle_orchestrator`     |
+ * | `Cmd+Q +`                   | `orchestrator_request`    |
  * | `Cmd+Q O`                   | `swap_split_focus`        |
  * | `Cmd+Q V`                   | `toggle_terminal`         |
  * | `Cmd+Q E`                   | `focus_editor`            |
@@ -64,6 +65,7 @@
  * | `Cmd+Q X`                   | `close_selection`         |
  * | `Cmd+Q Shift+R`             | `restart_agent`           |
  * | `Cmd+Q Shift+W`             | `close_workspace`         |
+ * | `Cmd+Q Shift+M`             | `toggle_workspace_managed` |
  * | `Cmd+Q Shift+T`             | `reopen_closed`           |
  * | (palette only)              | `open_recently_closed`    |
  * | `Cmd+Q R`                   | `refresh_repositories`    |
@@ -75,6 +77,8 @@
  * | (palette only)              | `preview_color_theme`     |
  * | (palette only)              | `open_task_manager`       |
  * | (palette only)              | `install_cli`             |
+ * | (palette only)              | `restart_terminals`       |
+ * | (palette only)              | `orchestrator_full` / `orchestrator_saving` / `orchestrator_off` |
  * | `Cmd+Q ?`                   | `show_chord_help`         |
  * | `Cmd+Q :`                   | `open_command_palette`    |
  * | `Cmd+Q H` / `L`              | `navigate_back` / `navigate_forward` |
@@ -328,14 +332,16 @@
  * cannot be on a key and missing from the palette. A command may also be
  * *palette only* — no default key — when it already has a gesture somewhere
  * else and a chord for it would take a key some other command wants — or is
- * rare enough not to be worth a key. Six are today, and
+ * rare enough not to be worth a key. Ten are today, and
  * `PALETTE_ONLY_COMMANDS` names them so that a command cannot lose its key by
  * accident: `focus_sidebar`, whose `S` was taken for a while and is left
  * unbound now (a click on a row is its other gesture), `open_log`, which
  * is for the moment something went wrong, `open_recently_closed`, the
  * picker over what `Cmd+Q Shift+T` reopens one at a time,
  * `preview_color_theme`, `open_task_manager`, which is for the moment
- * the Mac is slow, and `install_cli`, which is run once per install. (Back and Forward were
+ * the Mac is slow, `install_cli`, which is run once per install,
+ * `restart_terminals`, which is for terminals that have stopped, and the
+ * Orchestrator's three modes, which the board header also sets. (Back and Forward were
  * once palette only too; they are `Cmd+Q H` / `L` now, see below.)
  * `:` is matched as the
  * character, so it is Shift+; on a US layout and the unshifted key beside L on
@@ -417,6 +423,7 @@ export type CommandId =
   | "close_selection"
   | "restart_agent"
   | "close_workspace"
+  | "toggle_workspace_managed"
   | "reopen_closed"
   | "open_recently_closed"
   | "open_issue_picker"
@@ -431,6 +438,11 @@ export type CommandId =
   | "preview_color_theme"
   | "open_task_manager"
   | "install_cli"
+  | "restart_terminals"
+  | "orchestrator_request"
+  | "orchestrator_full"
+  | "orchestrator_saving"
+  | "orchestrator_off"
   | "show_chord_help"
   | "open_command_palette"
   | "navigate_back"
@@ -446,6 +458,7 @@ export type CommandCategory =
   | "Workspace"
   | "Agent"
   | "Terminal"
+  | "Orchestrator"
   | "DevHub";
 
 /**
@@ -747,6 +760,16 @@ export const COMMANDS: readonly CommandDefinition[] = [
     defaultKeys: ["W"],
   },
   {
+    // The row menu's Manage with Orchestrator / Stop Managing: the managed
+    // flag (`Workspace.managed`), set or cleared. Never Scratch or the
+    // Orchestrator row's own Workspace.
+    id: "toggle_workspace_managed",
+    label: "Manage this workspace with the Orchestrator, or stop managing it",
+    needs: "workspace",
+    category: "Workspace",
+    defaultKeys: ["M"],
+  },
+  {
     // The browser's Cmd+Shift+T: the newest entry of what was closed, and the
     // one before it on the next press. See `model/recentlyClosed.ts`.
     id: "reopen_closed",
@@ -841,6 +864,52 @@ export const COMMANDS: readonly CommandDefinition[] = [
     defaultKeys: [],
   },
   {
+    // The pty host started afresh and every terminal attached again
+    // (`TerminalService.restart`); the tmux sessions are untouched. For
+    // terminals that stopped (the host kept ending and was given up on),
+    // where it is also the failure's own action. Palette only: see
+    // `PALETTE_ONLY_COMMANDS`.
+    id: "restart_terminals",
+    label: "Restart Terminals",
+    needs: "nothing",
+    category: "DevHub",
+    defaultKeys: [],
+  },
+  {
+    // The board's +: a request to the orchestrator, in a small composer on
+    // the Orchestrator screen (`main/orchestrator/requests.ts`). `+`, the
+    // button's own mark; it goes to the screen first.
+    id: "orchestrator_request",
+    label: "New Request…",
+    needs: "nothing",
+    category: "Orchestrator",
+    defaultKeys: ["+"],
+  },
+  {
+    // The Orchestrator's mode (`main/orchestrator/mode.ts`), the board
+    // header's three-way control by name. Palette only: see
+    // `PALETTE_ONLY_COMMANDS`.
+    id: "orchestrator_full",
+    label: "Full",
+    needs: "nothing",
+    category: "Orchestrator",
+    defaultKeys: [],
+  },
+  {
+    id: "orchestrator_saving",
+    label: "Saving (fewer nudges)",
+    needs: "nothing",
+    category: "Orchestrator",
+    defaultKeys: [],
+  },
+  {
+    id: "orchestrator_off",
+    label: "Off",
+    needs: "nothing",
+    category: "Orchestrator",
+    defaultKeys: [],
+  },
+  {
     id: "show_chord_help",
     label: "Keyboard shortcuts",
     needs: "nothing",
@@ -893,6 +962,10 @@ export const PALETTE_ONLY_COMMANDS: ReadonlySet<CommandId> = new Set([
   "preview_color_theme",
   "open_task_manager",
   "install_cli",
+  "restart_terminals",
+  "orchestrator_full",
+  "orchestrator_saving",
+  "orchestrator_off",
 ]);
 
 const BY_ID = new Map<string, CommandDefinition>(

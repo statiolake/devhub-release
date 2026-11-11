@@ -145,6 +145,11 @@ function selects(context: NavigationContext) {
 	return { kind: "select-context", context };
 }
 
+/** `Cmd+Q 0`–`9`: a jump to the place the digit names, a place in history. */
+function jumps(context: NavigationContext) {
+	return { kind: "select-context", context, reason: "explicit" };
+}
+
 /** `Cmd+Q N/P`: a selection like any other — it wakes nothing. */
 function passes(context: NavigationContext) {
 	return selects(context);
@@ -154,9 +159,9 @@ describe("the workspace cycle", () => {
 	const snapshot = snapshotOf({ workspaces: [one, two] });
 
 	it("counts Scratch as entry 0 and the workspaces from 1", () => {
-		expect(run("select_entry_0", snapshot)).toEqual(selects(SCRATCH));
+		expect(run("select_entry_0", snapshot)).toEqual(jumps(SCRATCH));
 		expect(run("select_entry_2", snapshot)).toEqual(
-			selects({ kind: "workspace", workspaceId: "two" }),
+			jumps({ kind: "workspace", workspaceId: "two" }),
 		);
 	});
 
@@ -788,6 +793,39 @@ describe("the commands that act on what is selected", () => {
 	});
 });
 
+describe("Manage with Orchestrator, by the keyboard and the palette", () => {
+	it("sets the managed flag on the selected workspace, clears it on a managed one, and does nothing on Scratch or the Orchestrator's own", () => {
+		const onTwo = snapshotOf({
+			workspaces: [one, two],
+			context: { kind: "agent", agentId: "b1" },
+		});
+		expect(run("toggle_workspace_managed", onTwo)).toEqual({
+			kind: "set-workspace-managed",
+			workspaceId: "two",
+			managed: true,
+		});
+		const managed = snapshotOf({
+			workspaces: [one, { ...two, managed: true }],
+			context: { kind: "workspace", workspaceId: "two" },
+		});
+		expect(run("toggle_workspace_managed", managed)).toEqual({
+			kind: "set-workspace-managed",
+			workspaceId: "two",
+			managed: false,
+		});
+		expect(run("toggle_workspace_managed", snapshotOf())).toBeUndefined();
+		expect(
+			run("toggle_workspace_managed", {
+				...snapshotOf({
+					workspaces: [one],
+					context: { kind: "workspace", workspaceId: "one" },
+				}),
+				orchestratorWorkspaceId: "one",
+			}),
+		).toBeUndefined();
+	});
+});
+
 describe("the commands that need nothing at all", () => {
 	it("opens the pickers, the settings and the help", () => {
 		const nothing = snapshotOf();
@@ -812,6 +850,9 @@ describe("the commands that need nothing at all", () => {
 			kind: "open-task-manager",
 		});
 		expect(run("install_cli", nothing)).toEqual({ kind: "install-cli" });
+		expect(run("restart_terminals", nothing)).toEqual({
+			kind: "restart-terminals",
+		});
 		expect(run("focus_sidebar", nothing)).toEqual({ kind: "focus-sidebar" });
 		// Both directions, unconditionally: the model holds which way round it
 		// is, so there is nothing here to decide and nothing to gate on.
@@ -895,7 +936,9 @@ describe("the default table", () => {
 		expect(press("u", "KeyU")).toBe("mark_agent_unread");
 		expect(press("d", "KeyD")).toBe("dismiss_alert");
 		expect(press("m", "KeyM")).toBe("show_notifications");
-		expect(press("M", "KeyM", { shift: true })).toBeUndefined();
+		expect(press("M", "KeyM", { shift: true })).toBe(
+			"toggle_workspace_managed",
+		);
 	});
 
 	it("keeps the case rule: lower acts inside, upper reaches further", () => {
@@ -1084,11 +1127,11 @@ describe("the order every cycle walks", () => {
 	it("names the rows a digit selects in the same order", () => {
 		const snapshot = projected();
 		expect(run("select_entry_1", snapshot)).toEqual(
-			selects({ kind: "workspace", workspaceId: ALPHA }),
+			jumps({ kind: "workspace", workspaceId: ALPHA }),
 		);
 		// The workspace with no Agents is still an entry, and still visited.
 		expect(run("select_entry_2", snapshot)).toEqual(
-			selects({ kind: "workspace", workspaceId: MIDDLE }),
+			jumps({ kind: "workspace", workspaceId: MIDDLE }),
 		);
 	});
 });
@@ -1337,7 +1380,7 @@ describe("the Orchestrator row's Workspace", () => {
 
 	it("gives it no digit: 1 is still the first ordinary row", () => {
 		expect(run("select_entry_1", withOrchestrator(SCRATCH))).toEqual(
-			selects({ kind: "workspace", workspaceId: "one" }),
+			jumps({ kind: "workspace", workspaceId: "one" }),
 		);
 	});
 

@@ -55,7 +55,7 @@ describe("devhub --tell's arguments", () => {
 			told("workspace", "open", ".", "--worktree", "12-fix-login"),
 		).toEqual({ verb: "workspace-open", path: ".", worktree: "12-fix-login" });
 		expect(refusal("workspace", "remove", ".")).toBe(
-			"workspace takes: open, close, status.",
+			"workspace takes: open, close, status, manage, unmanage.",
 		);
 		expect(refusal("workspace", "open")).toContain("<path>");
 	});
@@ -90,6 +90,17 @@ describe("devhub --tell's arguments", () => {
 			workspace: "w1",
 		});
 		expect(refusal("workspace", "status")).toBe("missing <w>.");
+		expect(told("workspace", "manage", "w1")).toEqual({
+			verb: "workspace-manage",
+			workspace: "w1",
+			managed: true,
+		});
+		expect(told("workspace", "unmanage", "w1")).toEqual({
+			verb: "workspace-manage",
+			workspace: "w1",
+			managed: false,
+		});
+		expect(refusal("workspace", "manage")).toBe("missing <w>.");
 	});
 
 	it("reads agent new without a workspace, for the asking pane's", () => {
@@ -452,7 +463,7 @@ describe("devhub --tell's orchestration commands", () => {
 			workspace: "w1",
 			name: "API",
 		});
-		expect(refusal("agent", "resume")).toMatch(/<session>/);
+		expect(refusal("agent", "resume")).toMatch(/<session\|agent\|subject>/);
 		expect(refusal("sessions", "--limit", "0")).toMatch(/from 1/);
 	});
 
@@ -550,5 +561,49 @@ describe("devhub --tell escalation link", () => {
 		expect(refusal("escalation", "link", "12")).toContain(
 			"--agent <a>, one or more --link <url>, or both",
 		);
+	});
+});
+
+describe("devhub --tell memo, and agent resume by subject", () => {
+	it("reads the memo verbs: set, list, clear", () => {
+		expect(
+			told("memo", "set", "issue=acme/app#1", "直させる", "次", "に"),
+		).toEqual({
+			verb: "memo-set",
+			subject: "issue=acme/app#1",
+			text: "直させる 次 に",
+		});
+		expect(told("memo", "set", "agent=ab12", "-")).toEqual({
+			verb: "memo-set",
+			subject: "agent=ab12",
+			text: "-",
+		});
+		expect(told("memo", "clear", "req=2")).toEqual({
+			verb: "memo-clear",
+			subject: "req=2",
+		});
+		expect(told("memo")).toEqual({ verb: "memo-list" });
+		expect(told("memo", "list")).toEqual({ verb: "memo-list" });
+		expect(refusal("memo", "set", "issue=acme/app#1")).toMatch(
+			/missing <text>/,
+		);
+		expect(refusal("memo", "set", "issue=acme/app#1", " ")).toMatch(
+			/the note is empty/,
+		);
+		expect(refusal("memo", "clear")).toMatch(/<subject>/);
+		for (const gone of ["add", "edit", "show"])
+			expect(refusal("memo", gone, "esc=3", "x")).toMatch(
+				/memo takes: set, list, clear\. A subject has one note/,
+			);
+	});
+
+	it("takes a subject and a prompt on agent resume", () => {
+		expect(
+			told("agent", "resume", "issue=acme/app#1", "--prompt", "指摘に対応して"),
+		).toEqual({
+			verb: "agent-resume",
+			session: "issue=acme/app#1",
+			prompt: "指摘に対応して",
+		});
 	});
 });

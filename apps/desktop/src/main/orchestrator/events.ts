@@ -19,6 +19,10 @@
  *    a usage window, a custom type and text). A newer statement about a
  *    pending subject replaces the older one (`merge`):
  *    a line says how the subject stands now, not what happened to it;
+ * 3a. sends **the orchestrator's own wake-ups** (`onTime`: a `timer set`
+ *    timer, a wait's `due`) at once, each its one line as a message of its
+ *    own — not batched, not held by the interval or saving; only a pause
+ *    holds them;
  * 4. just before delivery, drops what no longer needs attention (`relevant`:
  *    a wait no longer waiting, a usage window reset) as `dropped-stale`;
  * 5. delivers everything pending, and **the invariant's `needs_action`
@@ -35,7 +39,17 @@
  *    any does (the nag) — and a subject that settled in between is on none.
  *    A delivery with nothing to carry is not sent.
  *
- * **Paused** holds everything, the person's words too, and the sources that
+ * **The mode** (`mode.ts`): `full` is all of the above; `saving` makes the
+ * interval `SAVING_INTERVAL_FACTOR` times as long and sorts each line into a
+ * state change or a nudge (`savingClassOf`): state changes go with every
+ * batch; a nudge only when its subject is ranked high and — while
+ * `inProgress` is `SAVING_BUSY_TASKS` or more — about a task in progress
+ * (`savingHolds`). A `needs_action` line standing as it stood when it last
+ * went (`statePrint`) is said again: a nudge. A batch carrying `init` or
+ * `triage` takes everything; the person's words are never batches. `off` is
+ * the pause below.
+ *
+ * **Paused** (`off`) holds everything, the person's words too, and the sources that
  * cost something (GitHub) are suspended (`paused`); `resume` sends at once
  * the person's words, then everything else — pending and standing — as one
  * message, whatever the interval, the orchestrator's turn or the pickup
@@ -57,6 +71,13 @@
  * `dispatch` where it happens. See `docs/orchestrator.md`, "Events".
  */
 
+import {
+	SAVING_INTERVAL_FACTOR,
+	onTime,
+	savingClassOf,
+	savingHolds,
+	type OrchestratorMode,
+} from "./mode.js";
 import {
 	EVENT_JSON_PLACEHOLDER,
 	EVENT_PLACEHOLDER,
@@ -150,6 +171,12 @@ export type OrchestratorEvent =
 			readonly type: "timer.elapsed";
 			readonly name: string;
 			readonly interval: string;
+			/**
+			 * `session`: the orchestrator set it (`orchestrator timer set`).
+			 * `settings` (or absent): one of the person's
+			 * `[[orchestrator.timers]]`. Either is sent on time (`onTime`).
+			 */
+			readonly source?: "settings" | "session";
 	  }
 	/**
 	 * A plan window's use crossed `threshold` upward (`[orchestrator]
@@ -168,9 +195,62 @@ export type OrchestratorEvent =
 			/** Epoch ms; absent when the CLI does not say. */
 			readonly resetsAt?: number;
 	  }
+	/**
+	 * Time to rank the open work again (`triage.ts`): every escalation, item,
+	 * managed agent and request, each `high`, `normal` or `low`, recorded
+	 * with `orchestrator priority set` — and to re-check every open
+	 * escalation (`escalations`), the ones DevHub marks as maybe stale with
+	 * why (`staleness.ts`).
+	 */
+	| {
+			readonly type: "triage";
+			/** The open escalations as the triage was asked; absent: none. */
+			readonly escalations?: readonly TriageEscalation[];
+	  }
+	/**
+	 * The person's request, from the Orchestrator screen's +: their words,
+	 * delivered at once as their own message (`isHumanInput`). The
+	 * orchestrator files it as a task and marks it `orchestrator request done`.
+	 */
+	| {
+			readonly type: "request";
+			readonly requestId: number;
+			readonly text: string;
+	  }
 	| { readonly type: `custom.${string}`; readonly text: string };
 
 export type OrchestratorEventType = OrchestratorEvent["type"];
+
+/** An open escalation, as a `triage` lists it for the re-check. */
+export interface TriageEscalation {
+	readonly id: number;
+	readonly title: string;
+	readonly state: "needs_answer" | "in_progress" | "waiting";
+	/** Why it may be stale (`staleWords`); absent: nothing seen. */
+	readonly stale?: readonly string[];
+	/**
+	 * Marked stale already when the last triage went: to be resolved in this
+	 * one (updated, closed, or kept with a reason).
+	 */
+	readonly overdue?: boolean;
+}
+
+const TRIAGE_STATE_WORDS: Record<TriageEscalation["state"], string> = {
+	needs_answer: "要回答",
+	in_progress: "対応中",
+	waiting: "待機中",
+};
+
+/** A triage's re-check list: one indented line per open escalation. */
+function triageLines(event: Extract<OrchestratorEvent, { type: "triage" }>) {
+	return (event.escalations ?? []).map((one) => {
+		const stale =
+			one.stale === undefined || one.stale.length === 0
+				? ""
+				: ` — 古いかも: ${one.stale.join("; ")}${one.overdue === true ? " (前回の triage から: この triage で解決する)" : ""}`;
+		return `  esc=${String(one.id)}${title(one.title)} ${TRIAGE_STATE_WORDS[one.state]}${stale}`;
+	});
+}
 
 /**
  * The invariant's clause a subject fails (`invariant.ts`), as a short code:
@@ -216,6 +296,8 @@ export const EVENT_TYPES = [
 	"waiting.changed",
 	"timer.elapsed",
 	"usage.threshold",
+	"triage",
+	"request",
 	"custom.*",
 ] as const;
 
@@ -227,7 +309,7 @@ export function customTypeProblem(type: string): boolean {
 /** An event that carries the person's own words. */
 export type HumanInputEvent = Extract<
 	OrchestratorEvent,
-	{ type: "escalation_answered" | "escalation.human_direct" }
+	{ type: "escalation_answered" | "escalation.human_direct" | "request" }
 >;
 
 /** The person's own words: sent at once, as they typed them. */
@@ -236,7 +318,8 @@ export function isHumanInput(
 ): event is HumanInputEvent {
 	return (
 		event.type === "escalation_answered" ||
-		event.type === "escalation.human_direct"
+		event.type === "escalation.human_direct" ||
+		event.type === "request"
 	);
 }
 
@@ -316,7 +399,14 @@ export function eventLine(event: OrchestratorEvent, now: number): string {
 		...(parts.url === undefined ? [] : [parts.url]),
 	]
 		.filter((part) => part.length > 0)
-		.join(" ");
+		.join(" ")
+		.concat(
+			event.type === "triage"
+				? triageLines(event)
+						.map((line) => `\n${line}`)
+						.join("")
+				: "",
+		);
 }
 
 function needsActionParts(
@@ -385,6 +475,19 @@ function linePartsOf(event: OrchestratorEvent, now: number): LineParts {
 			};
 		case "timer.elapsed":
 			return { head: [event.name] };
+		case "triage":
+			return {
+				head: [],
+				summary:
+					(event.escalations ?? []).length === 0
+						? "優先度の見直し: devhub --tell --json board で開いている仕事 (エスカレーション、要対応のアイテムとエージェント、依頼) を見て、それぞれ devhub --tell orchestrator priority set <対象> high|normal|low"
+						: "優先度の見直し: devhub --tell --json board で開いている仕事 (エスカレーション、要対応のアイテムとエージェント、依頼) を見て、それぞれ devhub --tell orchestrator priority set <対象> high|normal|low。あわせて下の開いているエスカレーションがまだ成り立つか確かめ、それぞれ今の状態に更新する (escalation ask / link)、メモを付けて閉じる (escalation close --note)、そのままにする、のどれかにする",
+			};
+		case "request":
+			return {
+				head: [`req=${String(event.requestId)}`],
+				summary: excerpt(event.text, 200),
+			};
 		case "usage.threshold":
 			return {
 				head: [
@@ -431,12 +534,11 @@ export function humanMessage(
 }
 
 /** The messages one human event goes as: one per piece of their words. */
-export function humanMessages(
-	event: Extract<
-		OrchestratorEvent,
-		{ type: "escalation_answered" | "escalation.human_direct" }
-	>,
-): string[] {
+export function humanMessages(event: HumanInputEvent): string[] {
+	if (event.type === "request")
+		return [
+			`req=${String(event.requestId)} 人からの依頼 (タスクとして登録し、devhub --tell orchestrator request done ${String(event.requestId)} --note "<登録先>" で受付済みにしてください):\n${event.text}`,
+		];
 	const pieces =
 		event.type === "escalation_answered"
 			? (event.answers ?? [])
@@ -464,6 +566,10 @@ export function subjectOf(event: OrchestratorEvent): string {
 		case "escalation.human_direct":
 		case "waiting.changed":
 			return `esc ${String(event.escalationId)}`;
+		case "triage":
+			return "triage";
+		case "request":
+			return `req ${String(event.requestId)}`;
 		case "needs_action":
 			return event.subject.kind !== "agent"
 				? `item ${prKey(event.subject.item)}`
@@ -574,6 +680,33 @@ export interface EventDelivery {
 	 */
 	readonly paused?: (paused: boolean) => void;
 	/**
+	 * How many tasks are in progress now (the Sidebar's 対応中 heading): in
+	 * saving, while it is `SAVING_BUSY_TASKS` or more, the nudges about other
+	 * work wait. Absent: none.
+	 */
+	readonly inProgress?: () => number;
+	/**
+	 * Whether a line's subject (`subjectOf`) is one of the tasks in progress
+	 * (an agent of a 対応中 item, an item one of them is on, an escalation
+	 * 対応中 or about one of them). Absent: none is.
+	 */
+	readonly inProgressSubject?: (subject: string) => boolean;
+	/**
+	 * Whether a line's subject (`subjectOf`) is ranked high now
+	 * (`triage.ts`): in saving a nudge goes only then, until a batch carries
+	 * `triage`. Absent: every subject is.
+	 */
+	readonly high?: (subject: string, event: OrchestratorEvent) => boolean;
+	/**
+	 * A standing `needs_action` line's state as DevHub reads it — since when
+	 * it has needed action, its clause, its facts — to tell a line with
+	 * something new (a state change) from one said again as it stood (a
+	 * nudge). Undefined, or absent: every standing line is new.
+	 */
+	readonly statePrint?: (event: OrchestratorEvent) => string | undefined;
+	/** The mode it starts in. Absent: `full` (tests); main starts `off`. */
+	readonly mode?: OrchestratorMode;
+	/**
 	 * What every delivery carries besides what is pending, read just before
 	 * it goes: the invariant's `needs_action` lines (`InvariantWatch.due`).
 	 * While there are any, a delivery is made every `delivery_interval`.
@@ -595,7 +728,7 @@ interface PendingLine {
 }
 
 export class EventDispatcher {
-	#paused = false;
+	#mode: OrchestratorMode;
 	/** Pending, one line per subject, in the order the subjects came up. */
 	readonly #lines: PendingLine[] = [];
 	/** The person's words, held by a pause. */
@@ -607,15 +740,24 @@ export class EventDispatcher {
 	#awaiting: { readonly at: number; sawBusy: boolean } | undefined;
 	/** When the last batch went: the next waits `delivery_interval`. */
 	#lastBatchAt: number | undefined;
+	/** Each standing subject's `statePrint` when its line last went. */
+	readonly #said = new Map<string, string>();
 
-	constructor(private readonly delivery: EventDelivery) {}
+	constructor(private readonly delivery: EventDelivery) {
+		this.#mode = delivery.mode ?? "full";
+	}
 
 	#now(): number {
 		return (this.delivery.now ?? Date.now)();
 	}
 
+	/** Off: everything is held. */
 	get paused(): boolean {
-		return this.#paused;
+		return this.#mode === "off";
+	}
+
+	get mode(): OrchestratorMode {
+		return this.#mode;
 	}
 
 	/** What is pending: the person's held words, then one event per subject. */
@@ -659,7 +801,7 @@ export class EventDispatcher {
 			return entry;
 		}
 		if (isHumanInput(event)) {
-			if (this.#paused) this.#human.push(entry);
+			if (this.paused) this.#human.push(entry);
 			else this.#sendHuman(orchestrator, entry);
 			this.delivery.changed?.();
 			return entry;
@@ -678,9 +820,44 @@ export class EventDispatcher {
 			);
 			line.entry = entry;
 		}
+		// The orchestrator's own wake-up: at its time, alone, in any mode on.
+		if (!this.paused && onTime(entry.event)) {
+			this.#sendOnTime(orchestrator, subject);
+			this.delivery.changed?.();
+			return entry;
+		}
 		this.delivery.changed?.();
 		this.#schedule(BATCH_WINDOW_MS);
 		return entry;
+	}
+
+	/**
+	 * A wake-up the orchestrator set (`onTime`): sent now as its own message
+	 * (`event_prompt` around its one line), not batched, not held by the
+	 * interval, the pickup wait or saving — like the person's words, queued
+	 * for the orchestrator and taken when its turn ends. Re-read first: a
+	 * wait that is no longer 待機中 is dropped-stale. The batch's interval
+	 * is not moved by it.
+	 */
+	#sendOnTime(agentId: string, subject: string): void {
+		const line = this.#lines.find((one) => one.subject === subject);
+		if (line === undefined) return;
+		this.#lines.splice(this.#lines.indexOf(line), 1);
+		const now = this.#now();
+		const entry = line.entry;
+		if (this.delivery.relevant?.(entry.event) === false) {
+			entry.fate = "dropped-stale";
+			entry.reason = "no longer needs attention";
+			entry.settledAt = now;
+			return;
+		}
+		this.delivery.deliver(
+			agentId,
+			eventsMessage([entry.event], this.delivery.settings(), now),
+		);
+		entry.fate = "delivered";
+		entry.settledAt = now;
+		this.delivery.delivered?.([entry.event]);
 	}
 
 	/** The person's words, now, as messages of their own. */
@@ -694,22 +871,42 @@ export class EventDispatcher {
 		this.delivery.delivered?.([event]);
 	}
 
+	/** Off: hold everything. */
 	pause(): void {
-		if (this.#paused) return;
-		this.#paused = true;
-		this.delivery.paused?.(true);
-		this.delivery.changed?.();
+		this.setMode("off");
+	}
+
+	/** On, as full: see `setMode`. How many lines went out. */
+	resume(): number {
+		return this.setMode("full");
 	}
 
 	/**
-	 * Stop holding, and deliver at once: the person's held words, then what
-	 * is pending and what needs action now as one message — no batch window,
-	 * interval, pickup wait or turn to wait for: the person asked for them.
-	 * The interval counts from this delivery. How many lines went out.
+	 * Go to `mode`. Into off: hold everything. Out of off: stop holding, and
+	 * deliver at once — the person's held words, then what is pending and
+	 * what needs action now as one message, with no batch window, interval,
+	 * pickup wait or turn to wait for: the person asked for them (in saving,
+	 * the nudges it holds still wait). The
+	 * interval counts from this delivery. Between full and saving: the
+	 * interval and the gate change, and what waits is looked at again now.
+	 * How many lines went out.
 	 */
-	resume(): number {
-		if (!this.#paused) return 0;
-		this.#paused = false;
+	setMode(mode: OrchestratorMode): number {
+		const from = this.#mode;
+		if (from === mode) return 0;
+		this.#mode = mode;
+		if (mode === "off") {
+			this.#timer?.cancel();
+			this.#timer = undefined;
+			this.delivery.paused?.(true);
+			this.delivery.changed?.();
+			return 0;
+		}
+		if (from !== "off") {
+			this.#flush(false);
+			this.delivery.changed?.();
+			return 0;
+		}
 		this.delivery.paused?.(false);
 		const count = this.#lines.length + this.#human.length;
 		this.#releaseHuman();
@@ -745,8 +942,61 @@ export class EventDispatcher {
 		}
 	}
 
+	/** `delivery_interval`, made longer in saving. */
 	#intervalMs(): number {
-		return parseInterval(this.delivery.settings().delivery_interval) ?? 0;
+		const base = parseInterval(this.delivery.settings().delivery_interval) ?? 0;
+		return this.#mode === "saving" ? base * SAVING_INTERVAL_FACTOR : base;
+	}
+
+	/**
+	 * Saving's gate: which lines go now (`savingHolds`) — none of it outside
+	 * saving, or in a batch carrying `init` or `triage` (which takes
+	 * everything with it).
+	 */
+	#savingGate():
+		| ((subject: string, event: OrchestratorEvent) => boolean)
+		| undefined {
+		if (this.#mode !== "saving") return undefined;
+		if (
+			this.#lines.some(
+				(line) =>
+					line.entry.event.type === "init" ||
+					line.entry.event.type === "triage",
+			)
+		)
+			return undefined;
+		const tasks = this.delivery.inProgress?.() ?? 0;
+		const high = this.delivery.high;
+		return (subject, event) =>
+			savingHolds({
+				class: savingClassOf(event, this.#saidAgain(subject, event)),
+				high: high === undefined || high(subject, event),
+				inProgress: this.delivery.inProgressSubject?.(subject) ?? false,
+				tasks,
+			}) === undefined;
+	}
+
+	/** A standing line whose subject stands as it did when it last went. */
+	#saidAgain(subject: string, event: OrchestratorEvent): boolean {
+		if (event.type !== "needs_action") return false;
+		const print = this.delivery.statePrint?.(event);
+		return print !== undefined && this.#said.get(subject) === print;
+	}
+
+	/** The standing lines that went: what each said is what it stood as. */
+	#markSaid(events: readonly OrchestratorEvent[]): void {
+		for (const event of events) {
+			if (event.type !== "needs_action") continue;
+			const print = this.delivery.statePrint?.(event);
+			if (print !== undefined) this.#said.set(subjectOf(event), print);
+		}
+	}
+
+	/** Forget what was said of a subject that no longer stands. */
+	#forgetSettled(standing: readonly OrchestratorEvent[]): void {
+		const now = new Set(standing.map(subjectOf));
+		for (const subject of [...this.#said.keys()])
+			if (!now.has(subject)) this.#said.delete(subject);
 	}
 
 	/** The `needs_action` lines a delivery now would carry. */
@@ -784,7 +1034,7 @@ export class EventDispatcher {
 	#flush(force: boolean): number {
 		this.#timer?.cancel();
 		this.#timer = undefined;
-		if (this.#paused) return 0;
+		if (this.paused) return 0;
 		if (this.#human.length > 0) this.#releaseHuman();
 		const agentId = this.delivery.orchestrator();
 		if (agentId === undefined) {
@@ -793,7 +1043,9 @@ export class EventDispatcher {
 			this.delivery.changed?.();
 			return 0;
 		}
-		if (this.#lines.length === 0 && this.#standing().length === 0) return 0;
+		const standingNow = this.#standing();
+		this.#forgetSettled(standingNow);
+		if (this.#lines.length === 0 && standingNow.length === 0) return 0;
 		const now = this.#now();
 		const hold = force ? undefined : this.#hold(agentId, now);
 		if (hold !== undefined) {
@@ -803,13 +1055,23 @@ export class EventDispatcher {
 			return 0;
 		}
 		this.#dropStale(now);
-		const standing = this.#standing();
-		if (this.#lines.length === 0 && standing.length === 0) {
+		// Saving: state changes go; a nudge only when high (and, with two or
+		// more tasks in progress, about one of them). The rest waits for the
+		// next triage (or full), one line per subject.
+		const goes = this.#savingGate();
+		const standing = this.#standing().filter(
+			(event) => goes === undefined || goes(subjectOf(event), event),
+		);
+		const going = this.#lines.filter(
+			(line) => goes === undefined || goes(line.subject, line.entry.event),
+		);
+		if (going.length === 0 && standing.length === 0) {
 			this.delivery.changed?.();
 			return 0;
 		}
+		for (const line of going) this.#lines.splice(this.#lines.indexOf(line), 1);
 		const lines = [
-			...this.#lines.splice(0),
+			...going,
 			...standing.map((event) => this.#logged(event, now)),
 		];
 		const plan = composeDelivery(
@@ -834,6 +1096,7 @@ export class EventDispatcher {
 			this.delivery.busy === undefined
 				? undefined
 				: { at: now, sawBusy: false };
+		this.#markSaid(sent.map((line) => line.entry.event));
 		this.delivery.delivered?.(sent.map((line) => line.entry.event));
 		this.delivery.changed?.();
 		// Still needing action at the next delivery: it is said again then.
@@ -880,23 +1143,35 @@ export class EventDispatcher {
 	preview(): DeliveryPreview {
 		const now = this.#now();
 		const stale = new Set(this.#stale());
+		const goes = this.#savingGate();
+		const waiting = [
+			...this.#lines
+				.filter((line) => !stale.has(line))
+				.map((line) => ({ subject: line.subject, event: line.entry.event })),
+			...this.#standing().map((event) => ({
+				subject: subjectOf(event),
+				event,
+			})),
+		];
+		const going = waiting.filter(
+			(one) => goes === undefined || goes(one.subject, one.event),
+		);
+		const held = waiting.length - going.length;
 		const plan = composeDelivery(
 			this.#human.flatMap((entry) =>
 				isHumanInput(entry.event) ? [entry.event] : [],
 			),
-			[
-				...this.#lines
-					.filter((line) => !stale.has(line))
-					.map((line) => line.entry.event),
-				...this.#standing(),
-			],
+			going.map((one) => one.event),
 			this.delivery.settings(),
 			now,
 		);
 		const agentId = this.delivery.orchestrator();
 		if (agentId === undefined) return { ...plan, when: { kind: "nobody" } };
-		if (this.#paused) return { ...plan, when: { kind: "paused" } };
-		if (plan.batch === undefined) return plan;
+		if (this.paused) return { ...plan, when: { kind: "paused" } };
+		if (plan.batch === undefined)
+			return held === 0
+				? plan
+				: { ...plan, when: { kind: "saving_held", lines: held } };
 		const hold = this.#hold(agentId, now);
 		return {
 			...plan,
@@ -959,13 +1234,19 @@ export interface DeliveryPlan {
 /**
  * When the next delivery goes: now (or within the batch window), at the
  * interval's end, when the orchestrator has taken the last message or ended
- * its turn, not while paused, never with no orchestrator.
+ * its turn, not while paused, not before the next triage when saving holds
+ * every line, never with no orchestrator.
  */
 export type DeliveryWhen =
 	| { readonly kind: "now" }
 	| { readonly kind: "at"; readonly at: number }
 	| { readonly kind: "after_turn" }
 	| { readonly kind: "paused" }
+	/**
+	 * Saving, with nothing to send now: `lines` nudges wait for the next
+	 * triage (or full).
+	 */
+	| { readonly kind: "saving_held"; readonly lines: number }
 	| { readonly kind: "nobody" };
 
 /** `preview()`: the plan, and when it goes (absent: nothing to send). */

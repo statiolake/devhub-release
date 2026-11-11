@@ -117,10 +117,13 @@ function host(zoomActs = true) {
 	const chordHost: ChordHost = {
 		snapshot: () => SNAPSHOT,
 		selectContext: record("selectContext"),
+		setOrchestratorMode: record("setOrchestratorMode"),
+		openOrchestratorRequest: record("openOrchestratorRequest"),
 		interacted: (url) => {
 			interactions.push(url);
 		},
 		swapSplitFocus: record("swapSplitFocus"),
+		setWorkspaceManaged: record("setWorkspaceManaged"),
 		cyclePaneFocus: record("cyclePaneFocus"),
 		toggleTerminal: record("toggleTerminal"),
 		terminalNeedsAgent: record("terminalNeedsAgent"),
@@ -159,6 +162,7 @@ function host(zoomActs = true) {
 		previewColorTheme: record("previewColorTheme"),
 		openTaskManager: record("openTaskManager"),
 		installCli: record("installCli"),
+		restartTerminals: record("restartTerminals"),
 		openCommandPalette: record("openCommandPalette"),
 	};
 	return { calls, chordHost, interactions };

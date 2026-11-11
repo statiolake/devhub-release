@@ -50,6 +50,7 @@ import {
   isTerminalShare,
 } from "./agentTerminal.js";
 import { copySpot, isSmartButtonsSpot } from "./smartButtons.js";
+import { orchestratorPlace } from "./orchestratorView.js";
 import { groupKeyFor, orderWorkspaces } from "./workspaceOrder.js";
 import {
   MAX_TERMINAL_FONT_SIZE,
@@ -175,7 +176,6 @@ export function appearanceWire(
   sequence: number,
   terminal: TerminalPaletteWire | undefined,
   macOptionIsMeta: MacOptionIsMeta = DEFAULT_MAC_OPTION_IS_META,
-  tmuxControlMode = false,
 ): AppAppearanceWire {
   const wire: AppAppearanceWire = {
     sequence,
@@ -189,7 +189,6 @@ export function appearanceWire(
     terminalMargin: config.terminalMargin,
     terminalTheme: terminalThemeWire(terminal),
     terminalMacOptionIsMeta: macOptionIsMeta,
-    terminalTmuxControlMode: tmuxControlMode,
   };
   validateAppearanceWire(wire);
   return wire;
@@ -213,7 +212,6 @@ function validateAppearanceWire(wire: AppAppearanceWire): void {
     wire.terminalScrollSensitivity > 20 ||
     wire.terminalMargin > 64 ||
     !isMacOptionIsMeta(wire.terminalMacOptionIsMeta) ||
-    typeof wire.terminalTmuxControlMode !== "boolean" ||
     !terminalPaletteIsValid(wire.terminalTheme.light) ||
     !terminalPaletteIsValid(wire.terminalTheme.dark)
   ) {
@@ -499,9 +497,7 @@ export function snapshotWire(
     ...(workspace.lastAgentId === undefined
       ? {}
       : { lastAgentId: workspace.lastAgentId }),
-    ...(workspace.openedBy === undefined
-      ? {}
-      : { openedBy: workspace.openedBy }),
+    ...(workspace.managed ? { managed: true as const } : {}),
     ...(workspace.terminals.status === "idle" &&
     workspace.terminals.unread === undefined
       ? {}
@@ -548,6 +544,10 @@ export function snapshotWire(
       canGoBack: snapshot.history.canGoBack,
       canGoForward: snapshot.history.canGoForward,
     },
+    ...(snapshot.historyEntry === undefined
+      ? {}
+      : { historyEntry: snapshot.historyEntry }),
+    orchestratorView: snapshot.orchestratorView,
   };
   if (
     wire.sidebar.width < SIDEBAR_MIN_WIDTH ||
@@ -748,6 +748,7 @@ function defaultErrorModule(code: AppErrorCodeWire): AppErrorModuleWire {
     case "file_not_found":
     case "editor_unavailable":
     case "editor_restart_exhausted":
+    case "neovim_config_incomplete":
       return "editor";
     case "agent_not_connected":
     case "agent_exited":
@@ -797,6 +798,7 @@ export function errorWireAt(
     code === "state_migrated" ||
     code === "input_source_unavailable" ||
     code === "usage_unreadable" ||
+    code === "neovim_config_incomplete" ||
     code === "terminal_needs_agent" ||
     code === "terminal_needs_agent_view" ||
     // Pressing the chord again is the retry, and it goes further back.
@@ -1147,6 +1149,25 @@ export function intentFromWire(wire: AppIntentWire): UserIntent {
         invalid();
       }
       return { type: "navigate_history", direction: wire.direction };
+    case "show_orchestrator_view": {
+      const view = orchestratorPlace(wire.view);
+      if (view === undefined) invalid();
+      if (wire.drawn !== undefined && typeof wire.drawn !== "boolean")
+        invalid();
+      return {
+        type: "show_orchestrator_view",
+        view,
+        ...(wire.reason === "explicit" ? { reason: wire.reason } : {}),
+        ...(wire.drawn === true ? { drawn: true } : {}),
+      };
+    }
+    case "leave_orchestrator_view":
+      if (wire.drawn !== undefined && typeof wire.drawn !== "boolean")
+        invalid();
+      return {
+        type: "leave_orchestrator_view",
+        ...(wire.drawn === true ? { drawn: true } : {}),
+      };
     case "reorder_workspaces":
       if (!Array.isArray(wire.order)) invalid();
       return {
@@ -1240,6 +1261,13 @@ export function intentFromWire(wire: AppIntentWire): UserIntent {
         ...(value === undefined ? {} : { value }),
       };
     }
+    case "set_workspace_managed":
+      if (typeof wire.managed !== "boolean") invalid();
+      return {
+        type: "set_workspace_managed",
+        workspaceId: tryParse(() => parseWorkspaceId(wire.workspaceId)),
+        managed: wire.managed,
+      };
     case "set_automatic_action": {
       const actionId = wire.actionId;
       if (

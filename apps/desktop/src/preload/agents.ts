@@ -12,6 +12,7 @@ import {
 	type AgentsBridge,
 	type ContextMenuRequestWire,
 	type OrchestratorFileWire,
+	type OrchestratorModeWire,
 	type OrchestratorFolderWire,
 	type OrchestratorViewWire,
 	type RichClipboardWire,
@@ -52,8 +53,14 @@ const api: AgentsBridge = {
 		) as Promise<void>,
 	startOrchestrator: () =>
 		ipcRenderer.invoke(CHANNELS.startOrchestrator) as Promise<void>,
-	setOrchestratorPaused: (paused: boolean) =>
-		ipcRenderer.invoke(CHANNELS.setOrchestratorPaused, paused) as Promise<void>,
+	setOrchestratorMode: (mode: OrchestratorModeWire) =>
+		ipcRenderer.invoke(CHANNELS.setOrchestratorMode, mode) as Promise<void>,
+	sendOrchestratorRequest: (text: string) =>
+		ipcRenderer.invoke(CHANNELS.sendOrchestratorRequest, text) as Promise<void>,
+	onOpenOrchestratorRequest: (listener) =>
+		on<void>(CHANNELS.openOrchestratorRequest, () => {
+			listener();
+		}),
 	reportOrchestratorView: (view: OrchestratorViewWire) => {
 		ipcRenderer.send(CHANNELS.reportOrchestratorView, view);
 	},

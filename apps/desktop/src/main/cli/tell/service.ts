@@ -42,6 +42,18 @@ import {
 	type DevhubLink,
 } from "../../../model/devhubLink.js";
 import { dueWords } from "../../../model/escalations.js";
+import { briefProblems } from "../../../model/escalationBrief.js";
+import {
+	AttachmentError,
+	checkAttachments,
+	type AttachmentFile,
+	type StoredAttachment,
+} from "../../orchestrator/attachments.js";
+import type { TellAttachment } from "./command.js";
+import type { Memo } from "../../orchestrator/memos.js";
+import { memoClock, memoLine } from "../../orchestrator/memos.js";
+import type { WorkAgent, WorkRecord } from "../../orchestrator/work.js";
+import { itemKey, itemOfUrl } from "../../orchestrator/subjects.js";
 import { pollTimes } from "../../../model/orchestratorSettings.js";
 import {
 	TELL_USAGE,
@@ -104,6 +116,8 @@ export interface TellWorkspace {
 	readonly scratch: boolean;
 	/** The Orchestrator row's Workspace (addressed as "orchestrator"). */
 	readonly orchestrator?: boolean;
+	/** Under the orchestrator's management (`Workspace.managed`). */
+	readonly managed?: boolean;
 	readonly selected: boolean;
 	readonly branch: string | undefined;
 	/** The main checkout, when this workspace is a worktree of one. */
@@ -305,10 +319,10 @@ export interface IssueAssignRequest {
 	 */
 	readonly offline: boolean;
 	/**
-	 * The orchestrator's side asked (`TellService.openedBy`): a folder this
-	 * opens is drawn under the Orchestrator row (`Workspace.openedBy`).
+	 * The orchestrator's side asked (`TellService.callerIsOrchestratorSide`):
+	 * a folder this opens is managed (`Workspace.managed`).
 	 */
-	readonly openedBy?: "orchestrator";
+	readonly managed?: true;
 }
 
 /**
@@ -402,6 +416,14 @@ export interface TellPorts {
 	workspaces(): readonly TellWorkspace[];
 	/** The Orchestrator row: board, escalations, events. */
 	readonly orchestrator: TellOrchestratorPorts;
+	/**
+	 * The shared store of pictures a worker hands over (`attachment add`),
+	 * by id (`orchestrator/attachments.ts`). Absent: nothing keeps them.
+	 */
+	readonly attachments?: {
+		add(files: readonly AttachmentFile[]): readonly StoredAttachment[];
+		read(id: string): AttachmentFile;
+	};
 	/** The agent profiles, in the agent picker's order: the first is the default. */
 	profiles(): readonly TellProfile[];
 	/**
@@ -423,15 +445,15 @@ export interface TellPorts {
 	/** The enabled Issue actions, in Assign Issue's order. */
 	issueActions(): readonly TellIssueAction[];
 	/**
-	 * Open (or select) the folder; answers the workspace's id. `openedBy`:
-	 * the orchestrator's side asked, so a folder this adds is its
-	 * (`Workspace.openedBy`); one open already is left as it is.
+	 * Open (or select) the folder; answers the workspace's id. `managed`:
+	 * the orchestrator's side asked, so a folder this adds is managed
+	 * (`Workspace.managed`); one open already is left as it is.
 	 */
 	openWorkspace(
 		path: string,
 		machine: string,
 		worktree?: string,
-		openedBy?: "orchestrator",
+		managed?: true,
 	): Promise<string>;
 	/** Start an Agent; answers its id. */
 	createAgent(
@@ -442,8 +464,16 @@ export interface TellPorts {
 	renameAgent(agentId: string, name: string): Promise<void>;
 	/** Back to the label DevHub gives it (`reset_agent_name`). */
 	resetAgentName(agentId: string): Promise<void>;
-	/** Put an agent under the orchestrator's management, or take it out. */
+	/**
+	 * Put an agent under the orchestrator's management, or take it out. Put
+	 * under it, its workspace is too (`AppModel.setAgentManaged`).
+	 */
 	setAgentManaged(agentId: string, managed: boolean): Promise<void>;
+	/**
+	 * Put a workspace under the orchestrator's management, or take it out
+	 * (and its agents with it: `AppModel.setWorkspaceManaged`).
+	 */
+	setWorkspaceManaged(workspaceId: string, managed: boolean): Promise<void>;
 	/** Set (or, with undefined, remove) one of an agent's own pairs. */
 	setAgentMeta(
 		agentId: string,
@@ -598,6 +628,10 @@ export interface TellNewEscalation {
 	readonly options: readonly string[];
 	readonly agents: readonly string[];
 	readonly links: readonly string[];
+	/** What each link is, by the link as checked. */
+	readonly linkLabels?: Readonly<Record<string, string>>;
+	/** `--attach`: drawn under the body, in its `## 添付`. */
+	readonly attachments?: readonly AttachmentFile[];
 	readonly workspaceId: string | undefined;
 	readonly rank: TellEscalationRank;
 	/** Born waiting (`--wait`, `--at`). */
@@ -631,6 +665,10 @@ export interface TellOrchestratorPorts {
 		markdown: string,
 		options: readonly string[],
 		links?: readonly string[],
+		more?: {
+			readonly linkLabels?: Readonly<Record<string, string>>;
+			readonly attachments?: readonly AttachmentFile[];
+		},
 	): EscalationWire;
 	close(id: number, note: string | undefined): EscalationWire;
 	/**
@@ -645,7 +683,11 @@ export interface TellOrchestratorPorts {
 	/** More it is about (`escalation link`): an agent, links. */
 	link(
 		id: number,
-		more: { readonly agentId?: string; readonly links?: readonly string[] },
+		more: {
+			readonly agentId?: string;
+			readonly links?: readonly string[];
+			readonly linkLabels?: Readonly<Record<string, string>>;
+		},
 	): EscalationWire;
 	/** Ranked again by the orchestrator. Not an answer: it writes no entry. */
 	rank(id: number, rank: TellEscalationRank): EscalationWire;
@@ -663,9 +705,45 @@ export interface TellOrchestratorPorts {
 		readonly presentation: "gui" | "tui";
 		readonly prompt: string | undefined;
 	}): Promise<string>;
+	/** Mode off. */
 	pause(): void;
-	/** How many held lines went out: at once, the sources catching up alongside. */
+	/** Mode full. How many held lines went out: at once, the sources catching up alongside. */
 	resume(): number;
+	/** The mode, and the window that made it saving when that was automatic. */
+	mode(): {
+		readonly mode: "full" | "saving" | "off";
+		readonly auto?: {
+			readonly cli: string;
+			readonly window: string;
+			readonly usedPercent: number;
+			readonly threshold: number;
+			readonly resetsAt?: number;
+		};
+	};
+	/** The person chooses a mode. How many held lines went out. */
+	setMode(mode: "full" | "saving" | "off"): number;
+	/** Triage: a subject's priority (`esc=12`, `agent=ab12`, …); its key. */
+	setPriority(
+		subject: string,
+		priority: "high" | "normal" | "low",
+		note: string | undefined,
+	): string;
+	clearPriority(subject: string): boolean;
+	/** Every priority set, newest first, and the triage's times. */
+	priorities(): {
+		readonly entries: readonly {
+			readonly subject: string;
+			readonly priority: "high" | "normal" | "low";
+			readonly at: number;
+			readonly note?: string;
+		}[];
+		readonly triagedAt?: number;
+		readonly nextTriageAt?: number;
+	};
+	/** The person's requests, oldest first. */
+	requests(): readonly TellRequest[];
+	/** Filed as a task, and where. */
+	fileRequest(id: number, note: string | undefined): TellRequest;
 	/** The last `last` events, oldest first, each with what came of it. */
 	events(last: number): readonly TellEventEntry[];
 	/** A `custom.*` event, as any source dispatches one. */
@@ -693,6 +771,53 @@ export interface TellOrchestratorPorts {
 	): { readonly note: string; readonly at: number };
 	/** `agent keep A --clear`: whether it was being kept. */
 	unkeep(agentId: string): boolean;
+	/**
+	 * A subject as typed (`issue=…`, `agent=…`, `esc=…`, a URL, …) made the
+	 * stores' key (`orchestrator/subjects.ts`); `ws=` arrives resolved to its
+	 * workspace. Absent: no memos here.
+	 */
+	resolveSubject?(text: string, workspace?: TellSubjectPlace): TellSubject;
+	/** A key as the command line names it: `issue=…` / `pr=…`, `agent=…`. */
+	subjectToken?(key: string): string;
+	memo?(key: string): Memo | undefined;
+	memos?(): readonly Memo[];
+	/** `memo set`: the subject's one note is now `text`. */
+	setMemo?(key: string, text: string): Memo;
+	clearMemo?(key: string): boolean;
+	/**
+	 * The note shown with a subject (a key, `esc N`, `agent <id>`, `item
+	 * …`): its own, an agent's work's, an escalation's linked item's.
+	 */
+	memoAbout?(subject: string): Memo | undefined;
+	/** Who worked on what, most recently seen first (`orchestrator/work.ts`). */
+	workRecords?(): readonly WorkRecord[];
+	/**
+	 * The recorded agent `agent resume <subject|agent>` names; undefined
+	 * when the text names no subject and no recorded agent (a session id).
+	 */
+	resumeTarget?(
+		text: string,
+		workspace?: TellSubjectPlace,
+	): TellResumeTarget | undefined;
+}
+
+/** A Workspace a `ws=` subject names: where its work is looked up. */
+export interface TellSubjectPlace {
+	readonly machine: string;
+	readonly folder: string;
+	readonly agentIds: readonly string[];
+}
+
+export interface TellSubject {
+	readonly key: string;
+	readonly token: string;
+}
+
+export interface TellResumeTarget extends TellSubject {
+	readonly record: WorkRecord;
+	readonly agent: WorkAgent;
+	/** The agent running that conversation now. */
+	readonly live?: string;
 }
 
 /** An agent's standing against the invariant, as `agent status` reads it. */
@@ -723,6 +848,16 @@ export interface TellEventEntry {
 	readonly into?: number;
 	/** The event's fields, as `{EVENT_JSON}` carries them. */
 	readonly event: Record<string, unknown>;
+}
+
+/** A request the person sent from the board's +. */
+export interface TellRequest {
+	readonly id: number;
+	readonly text: string;
+	readonly at: number;
+	readonly state: "held" | "sent" | "filed";
+	readonly sentAt?: number;
+	readonly filed?: { readonly at: number; readonly note?: string };
 }
 
 export interface TellTimer {
@@ -1064,6 +1199,15 @@ export interface TellAgentStatus {
 		readonly misses: number;
 		readonly autoCompactAt: string | null;
 	} | null;
+	/**
+	 * The orchestrator's note on its work (its item's, else its own):
+	 * what is next with it. Null: none.
+	 */
+	readonly memo: {
+		readonly subject: string;
+		readonly text: string;
+		readonly at: string;
+	} | null;
 }
 
 export class TellService {
@@ -1100,6 +1244,8 @@ export class TellService {
 				return this.closeWorkspace(command);
 			case "workspace-status":
 				return this.workspaceStatus(command.workspace);
+			case "workspace-manage":
+				return this.manageWorkspace(command.workspace, command.managed);
 			case "agents":
 				return this.listAgents(command.workspace, command.meta);
 			case "profiles":
@@ -1150,7 +1296,13 @@ export class TellService {
 			case "sessions":
 				return this.sessions(command);
 			case "agent-resume":
-				return this.resume(command);
+				return this.resumeAny(command);
+			case "memo-set":
+				return this.setMemo(command);
+			case "memo-clear":
+				return this.clearMemo(command.subject);
+			case "memo-list":
+				return this.listMemos();
 			case "session-meta":
 				return this.sessionMeta(command);
 			case "commands":
@@ -1192,6 +1344,8 @@ export class TellService {
 				return this.askAgain(command);
 			case "escalation-show":
 				return this.showEscalation(command.id);
+			case "attachment-add":
+				return this.addAttachments(command.attachments);
 			case "escalation-list":
 				return this.listEscalations(command.state);
 			case "escalation-close":
@@ -1235,14 +1389,101 @@ export class TellService {
 				this.ports.orchestrator.pause();
 				return {
 					message:
-						"The orchestrator's events are paused: each is held (one line per subject), GitHub polling is suspended, and 'orchestrator resume' delivers them at once, as one message.",
-					data: { paused: true },
+						"The orchestrator is off: its events are held (one line per subject), GitHub polling is suspended, and 'orchestrator mode full' (or saving, or resume) delivers them at once, as one message.",
+					data: { paused: true, mode: "off" },
 				};
+			case "orchestrator-priority-set": {
+				const key = this.ports.orchestrator.setPriority(
+					command.subject,
+					command.priority,
+					command.note,
+				);
+				return {
+					message: `${command.subject}: ${command.priority}${command.note === undefined ? "" : ` (${command.note})`}`,
+					data: { subject: key, priority: command.priority },
+				};
+			}
+			case "orchestrator-priority-clear": {
+				const had = this.ports.orchestrator.clearPriority(command.subject);
+				return {
+					message: had
+						? `${command.subject}: no priority now`
+						: `${command.subject} had no priority`,
+					data: { cleared: had },
+				};
+			}
+			case "orchestrator-priority-list": {
+				const list = this.ports.orchestrator.priorities();
+				const clock = (at: number | undefined) =>
+					at === undefined ? "never" : new Date(at).toISOString();
+				return {
+					message: [
+						`last triage: ${clock(list.triagedAt)}; next: ${list.nextTriageAt === undefined ? "none (off, or no orchestrator)" : clock(list.nextTriageAt)}`,
+						...list.entries.map(
+							(one) =>
+								`  ${one.priority.padEnd(6)} ${one.subject}${one.note === undefined ? "" : `  ${one.note}`}`,
+						),
+					].join("\n"),
+					data: list,
+				};
+			}
+			case "orchestrator-request-list": {
+				const list = this.ports.orchestrator.requests();
+				const memoOf = (id: number) =>
+					this.ports.orchestrator.memoAbout?.(`req ${String(id)}`);
+				return {
+					message:
+						list.length === 0
+							? "No requests."
+							: list
+									.flatMap((one) => {
+										const memo = memoOf(one.id);
+										return [
+											`req=${String(one.id)}  ${one.state}${one.filed?.note === undefined ? "" : ` (${one.filed.note})`}  ${one.text.replace(/\s+/gu, " ").slice(0, 100)}`,
+											...(memo === undefined
+												? []
+												: [`      ${this.memoText(memo)}`]),
+										];
+									})
+									.join("\n"),
+					data: {
+						requests: list.map((one) => ({
+							...one,
+							memo: this.memoData(memoOf(one.id)),
+						})),
+					},
+				};
+			}
+			case "orchestrator-request-done": {
+				const filed = this.ports.orchestrator.fileRequest(
+					command.id,
+					command.note,
+				);
+				return {
+					message: `req=${String(filed.id)} is filed${filed.filed?.note === undefined ? "" : `: ${filed.filed.note}`}.`,
+					data: filed,
+				};
+			}
+			case "orchestrator-mode": {
+				if (command.mode === undefined) {
+					const now = this.ports.orchestrator.mode();
+					return {
+						message: modeLine(now.mode, now.auto),
+						data: { mode: now.mode, auto: now.auto ?? null },
+					};
+				}
+				const delivered = this.ports.orchestrator.setMode(command.mode);
+				const now = this.ports.orchestrator.mode();
+				return {
+					message: `${modeLine(now.mode, now.auto)}${delivered === 0 ? "" : `\n${String(delivered)} held line(s) went out as one message.`}`,
+					data: { mode: now.mode, auto: now.auto ?? null, delivered },
+				};
+			}
 			case "orchestrator-resume": {
 				const delivered = this.ports.orchestrator.resume();
 				return {
 					message: `The orchestrator's events are delivered again${delivered === 0 ? "" : `; ${String(delivered)} held line(s) went out as one message`}.`,
-					data: { paused: false, delivered },
+					data: { paused: false, mode: "full", delivered },
 				};
 			}
 			case "orchestrator-events":
@@ -1292,20 +1533,20 @@ export class TellService {
 	}
 
 	/**
-	 * Who a folder this command opens is opened by (`Workspace.openedBy`):
-	 * the orchestrator, when the caller is the orchestrator agent or an agent
-	 * it manages (a helper it started, `--managed`) — its side of the work;
-	 * nobody in particular (the person) for any other caller.
+	 * Whether the caller is the orchestrator's side: the orchestrator agent,
+	 * or an agent it manages (a helper it started, `--managed`). A folder it
+	 * opens for its work is managed (`Workspace.managed`); any other caller's
+	 * is not.
 	 */
-	private openedBy(): "orchestrator" | undefined {
-		if (this.callerIsOrchestrator()) return "orchestrator";
+	private callerIsOrchestratorSide(): boolean {
+		if (this.callerIsOrchestrator()) return true;
 		const id = this.caller?.agentId;
-		if (id === undefined || this.caller?.paneless === true) return undefined;
+		if (id === undefined || this.caller?.paneless === true) return false;
 		const agent = this.ports
 			.workspaces()
 			.flatMap((workspace) => workspace.agents)
 			.find((one) => one.id === id);
-		return agent?.managed === true ? "orchestrator" : undefined;
+		return agent?.managed === true;
 	}
 
 	/** Whether the caller is the orchestrator agent itself. */
@@ -1331,36 +1572,102 @@ export class TellService {
 	private board(): TellAnswer {
 		const board = this.ports.orchestrator.board();
 		const now = this.clock.now();
+		// The triage's context: every note (what the orchestrator meant to
+		// do next), and the work whose agent is stopped and can be brought
+		// back. In the text, a note goes under the line of its subject; the
+		// rest are listed after.
+		const memos = (board.memos ?? []).map((memo) => ({
+			subject: memo.token,
+			text: memo.text,
+			at: new Date(memo.at).toISOString(),
+		}));
+		const shown = new Set<string>();
+		const noteUnder = (subject: string): string[] => {
+			const memo = this.ports.orchestrator.memoAbout?.(subject);
+			if (memo === undefined) return [];
+			shown.add(memo.subject);
+			return [`      ${this.memoText(memo)}`];
+		};
+		const resumable = (board.work ?? []).flatMap((work) => {
+			const last = work.agents.at(-1);
+			return last === undefined || !last.resumable
+				? []
+				: [
+						{
+							subject: work.token,
+							key: work.subject,
+							agentId: last.agentId,
+							name: last.name,
+							machine: last.machine,
+							folder: last.folder,
+							...(last.stoppedAt === undefined
+								? {}
+								: { stoppedAt: new Date(last.stoppedAt).toISOString() }),
+						},
+					];
+		});
+		// DevHub's own reading that an escalation may no longer hold.
+		const staleUnder = (one: EscalationWire): string[] =>
+			one.mayBeStale === undefined
+				? []
+				: [`    may be stale: ${one.mayBeStale.reasons.join("; ")}`];
 		const lines = [
-			`orchestrator: ${board.orchestratorAgentId ?? "none"}${board.paused ? `  (events paused, ${String(board.held)} held)` : ""}`,
+			`orchestrator: ${board.orchestratorAgentId ?? "none"}  (mode ${board.mode ?? "off"}${board.held > 0 ? `, ${String(board.held)} held` : ""})`,
 			`needs answer (${String(board.needsAnswer.length)}, priority then effort then age):`,
-			...board.needsAnswer.map(
-				(one) =>
-					`  #${String(one.id)}  ${one.title}  waiting ${span(now - one.stateSince)}  [${rankText(one)}]${agentsText(one)}`,
-			),
+			...board.needsAnswer.flatMap((one) => [
+				`  #${String(one.id)}  ${one.title}  waiting ${span(now - one.stateSince)}  [${rankText(one)}]${agentsText(one)}`,
+				...staleUnder(one),
+				...noteUnder(`esc ${String(one.id)}`),
+			]),
 			`in progress (${String(board.inProgress.length)}):`,
-			...board.inProgress.map(
-				(one) =>
-					`  #${String(one.id)}  ${one.title}  answered ${span(now - one.stateSince)} ago${agentsText(one)}${one.stalledSince === undefined ? "" : `  [停滞 ${span(now - one.stalledSince)}: no agent is working on it]`}`,
-			),
+			...board.inProgress.flatMap((one) => [
+				`  #${String(one.id)}  ${one.title}  answered ${span(now - one.stateSince)} ago${agentsText(one)}${one.stalledSince === undefined ? "" : `  [停滞 ${span(now - one.stalledSince)}: no agent is working on it]`}`,
+				...staleUnder(one),
+				...noteUnder(`esc ${String(one.id)}`),
+			]),
 			`waiting (${String(board.waiting.length)}, soonest first):`,
-			...board.waiting.map((one) => {
+			...board.waiting.flatMap((one) => {
 				const wait = one.entries.at(-1);
-				return `  #${String(one.id)}  ${one.title}  waiting on: ${wait?.markdown ?? ""}${wait?.dueAt === undefined ? "" : `  [${new Date(wait.dueAt).toISOString()}, ${dueWords(wait.dueAt, now)}]`}`;
+				return [
+					`  #${String(one.id)}  ${one.title}  waiting on: ${wait?.markdown ?? ""}${wait?.dueAt === undefined ? "" : `  [${new Date(wait.dueAt).toISOString()}, ${dueWords(wait.dueAt, now)}]`}`,
+					...staleUnder(one),
+					...noteUnder(`esc ${String(one.id)}`),
+				];
 			}),
-			...needsActionLines(board, now),
+			...needsActionLines(board, now, noteUnder),
+			...(resumable.length === 0
+				? []
+				: [
+						`resumable (${String(resumable.length)}: stopped agents whose work can go on, devhub --tell agent resume <subject>):`,
+						...resumable.flatMap((one) => [
+							`  ${one.subject}  ${one.name} (${one.agentId.slice(0, 8)}${one.machine === "local" ? "" : `, ${one.machine}`})`,
+							...noteUnder(one.key),
+						]),
+					]),
 		];
+		const rest = (board.memos ?? []).filter((memo) => !shown.has(memo.subject));
+		if (rest.length > 0)
+			lines.push(
+				`memos (${String(rest.length)} more, newest first: what you meant to do next):`,
+				...rest.map(
+					(memo) =>
+						`  ${memo.token}  ${memoClock(memo.at)}  ${memo.text.replace(/\s+/gu, " ").trim()}`,
+				),
+			);
 		return {
 			message: lines.join("\n"),
 			data: {
 				orchestratorAgentId: board.orchestratorAgentId ?? null,
 				paused: board.paused,
+				mode: board.mode ?? "off",
 				held: board.held,
 				needsAnswer: board.needsAnswer,
 				inProgress: board.inProgress,
 				waiting: board.waiting,
 				graceMs: board.graceMs,
 				needsAction: board.needsAction,
+				memos,
+				resumable: resumable.map(({ key: _, ...one }) => one),
 			},
 		};
 	}
@@ -1368,18 +1675,28 @@ export class TellService {
 	private async raise(
 		command: Extract<TellCommand, { verb: "escalation-new" }>,
 	): Promise<TellAnswer> {
+		refuseBrief({
+			title: command.title,
+			body: command.body,
+			links: command.links,
+			asks: command.wait === undefined,
+			first: command.wait === undefined,
+		});
 		const agents = command.agents.map((name) => this.agent(name).id);
 		const workspaceId =
 			command.workspace === undefined
 				? undefined
 				: this.workspace(command.workspace).id;
 		const links = await this.checkedLinks(command.links, command.body);
+		const attachments = this.attachedFiles(command.attachments);
 		const made = this.ports.orchestrator.raise({
 			title: command.title,
 			markdown: command.body,
 			options: command.options,
 			agents,
 			links,
+			...labelsFor(command.links, links, command.linkLabels),
+			...(attachments.length === 0 ? {} : { attachments }),
 			workspaceId,
 			rank: rankOf(command),
 			...(command.wait === undefined
@@ -1398,9 +1715,10 @@ export class TellService {
 		);
 		return {
 			message:
-				made.state === "waiting"
+				(made.state === "waiting"
 					? `Raised #${String(made.id)} 「${made.title}」 in waiting: nothing is asked of the person yet.`
-					: `Raised #${String(made.id)} 「${made.title}」: it waits for the person's answer (needs_answer).`,
+					: `Raised #${String(made.id)} 「${made.title}」: it waits for the person's answer (needs_answer).`) +
+				attachedWords(attachments),
 			data: made,
 		};
 	}
@@ -1408,15 +1726,27 @@ export class TellService {
 	private async askAgain(
 		command: Extract<TellCommand, { verb: "escalation-ask" }>,
 	): Promise<TellAnswer> {
+		refuseBrief({
+			body: command.body,
+			links: [...(command.links ?? []), ...this.escalation(command.id).links],
+			asks: true,
+			first: false,
+		});
 		const links = await this.checkedLinks(command.links ?? [], command.body);
+		const attachments = this.attachedFiles(command.attachments);
+		const more = {
+			...labelsFor(command.links ?? [], links, command.linkLabels),
+			...(attachments.length === 0 ? {} : { attachments }),
+		};
 		const asked =
-			links.length === 0
+			links.length === 0 && Object.keys(more).length === 0
 				? this.ports.orchestrator.ask(command.id, command.body, command.options)
 				: this.ports.orchestrator.ask(
 						command.id,
 						command.body,
 						command.options,
 						links,
+						more,
 					);
 		this.memory.markEscalation(
 			callerKey(this.caller),
@@ -1424,8 +1754,64 @@ export class TellService {
 			asked.entries.length,
 		);
 		return {
-			message: `Asked again on #${String(asked.id)}: it waits for the person's answer (needs_answer).`,
+			message:
+				`Asked again on #${String(asked.id)}: it waits for the person's answer (needs_answer).` +
+				attachedWords(attachments),
 			data: asked,
+		};
+	}
+
+	/**
+	 * `--attach`'s pictures, bytes in hand: those the command sent, and those
+	 * a worker put in the shared store, by id. Checked here, so a refusal
+	 * comes before anything is written.
+	 */
+	private attachedFiles(
+		all: readonly TellAttachment[] | undefined,
+	): readonly AttachmentFile[] {
+		const files = (all ?? []).map((one): AttachmentFile => {
+			switch (one.kind) {
+				case "file":
+					return {
+						name: posixBasename(one.path),
+						bytes: Buffer.from(one.base64, "base64"),
+						...(one.caption === undefined ? {} : { caption: one.caption }),
+					};
+				case "stored": {
+					const store = this.ports.attachments;
+					if (store === undefined)
+						throw new AttachmentError("this DevHub keeps no attachments.");
+					const kept = store.read(one.id);
+					const caption = one.caption ?? kept.caption;
+					return {
+						name: kept.name,
+						bytes: kept.bytes,
+						...(caption === undefined ? {} : { caption }),
+					};
+				}
+				case "path":
+					// The command sends the bytes before the words get here.
+					throw new AttachmentError(`${one.path} was not sent.`);
+			}
+		});
+		checkAttachments(files);
+		return files;
+	}
+
+	private addAttachments(all: readonly TellAttachment[]): TellAnswer {
+		const store = this.ports.attachments;
+		if (store === undefined)
+			throw new AttachmentError("this DevHub keeps no attachments.");
+		const kept = store.add(this.attachedFiles(all));
+		return {
+			message: [
+				...kept.map(
+					(one) =>
+						`${one.id}  ${one.name}${one.caption === undefined ? "" : `  「${one.caption}」`}`,
+				),
+				`Kept 14 days. Put the id${kept.length === 1 ? "" : "s"} in your report: the orchestrator attaches ${kept.length === 1 ? "it" : "them"} to an escalation with --attach ${kept[0]!.id}.`,
+			].join("\n"),
+			data: { attachments: kept },
 		};
 	}
 
@@ -1436,6 +1822,7 @@ export class TellService {
 		this.memory.markEscalation(callerKey(this.caller), id, one.entries.length);
 		if (this.callerIsOrchestrator())
 			this.ports.orchestrator.acknowledge?.(id, one.entries.length);
+		const memo = this.ports.orchestrator.memoAbout?.(`esc ${String(id)}`);
 		const lines = [
 			`#${String(one.id)} ${one.title}  [${one.state}]`,
 			`rank: ${rankText(one)}`,
@@ -1445,6 +1832,12 @@ export class TellService {
 						`agents: ${one.agents.map((agent) => `${agent.name ?? "(gone)"} (${agent.agentId})`).join(", ")}`,
 					]),
 			...(one.links.length === 0 ? [] : [`links: ${one.links.join(" ")}`]),
+			...(one.mayBeStale === undefined
+				? []
+				: [
+						`may be stale (DevHub's reading, since ${new Date(one.mayBeStale.since).toISOString()}): ${one.mayBeStale.reasons.join("; ")} — update it (escalation ask / link), close it with a note, or keep it`,
+					]),
+			...(memo === undefined ? [] : [this.memoText(memo)]),
 			...one.entries.flatMap((entry) =>
 				entry.kind !== undefined
 					? ["", noteLine(entry)]
@@ -1466,7 +1859,10 @@ export class TellService {
 						`--- closed ${new Date(one.closed.at).toISOString()}${one.closed.note === undefined ? "" : `: ${one.closed.note}`}`,
 					]),
 		];
-		return { message: lines.join("\n"), data: one };
+		return {
+			message: lines.join("\n"),
+			data: { ...one, memo: this.memoData(memo) },
+		};
 	}
 
 	private listEscalations(
@@ -1527,6 +1923,7 @@ export class TellService {
 		const linked = this.ports.orchestrator.link(command.id, {
 			...(agent === undefined ? {} : { agentId: agent.id }),
 			...(links.length === 0 ? {} : { links }),
+			...labelsFor(links, links, command.linkLabels),
 		});
 		const what = [
 			...(agent === undefined ? [] : [`${agent.name} (${agent.id})`]),
@@ -1617,7 +2014,7 @@ export class TellService {
 					? "No orchestrator is running."
 					: `orchestrator: ${agent.name} (${agent.id}), ${agent.status}${agent.presentation === "gui" ? "" : ", terminal"}`,
 				`needs answer ${String(counts.needsAnswer)}, in progress ${String(counts.inProgress)}, waiting ${String(counts.waiting)}`,
-				`events: ${board.paused ? "paused" : "delivered"}${board.held > 0 ? ` (${String(board.held)} pending)` : ""}`,
+				`${modeLine(board.mode ?? "off", board.autoSaving)}${board.held > 0 ? ` (${String(board.held)} pending)` : ""}`,
 				githubPollingLine(board),
 			].join("\n"),
 			data: {
@@ -1626,6 +2023,9 @@ export class TellService {
 				presentation: agent?.presentation ?? null,
 				counts,
 				paused: board.paused,
+				mode: board.mode ?? "off",
+				autoSaving: board.autoSaving ?? null,
+				inProgressTasks: board.inProgressTasks ?? 0,
 				held: board.held,
 				github: board.github,
 				root: this.ports.orchestrator.configuredRoot() ?? null,
@@ -1867,9 +2267,13 @@ export class TellService {
 					`DevHub has not read ${ref}: ${why}. Only the Issues and pull requests on [orchestrator.github] projects are read, while an orchestrator runs. ${githubPollingLine(this.ports.orchestrator.board())}`,
 				);
 			}
+			const memo = this.itemMemo(ref);
 			return {
-				message: subjectText(found, undefined, now),
-				data: subjectJson(found, undefined),
+				message: withMemoLine(
+					subjectText(found, undefined, now),
+					memo && this.memoText(memo),
+				),
+				data: { ...subjectJson(found, undefined), memo: this.memoData(memo) },
 			};
 		}
 		const agent = this.agent(ref);
@@ -1881,9 +2285,16 @@ export class TellService {
 		const workspace = this.ports
 			.workspaces()
 			.find((one) => one.agents.some((each) => each.id === agent.id));
+		const memo = this.ports.orchestrator.memoAbout?.(`agent ${agent.id}`);
 		return {
-			message: subjectText(found, workspace?.review, now),
-			data: subjectJson(found, workspace?.review ?? null),
+			message: withMemoLine(
+				subjectText(found, workspace?.review, now),
+				memo && this.memoText(memo),
+			),
+			data: {
+				...subjectJson(found, workspace?.review ?? null),
+				memo: this.memoData(memo),
+			},
 		};
 	}
 
@@ -1948,6 +2359,11 @@ export class TellService {
 					? undefined
 					: `worktree of ${workspace.worktreeOf}`,
 				...reviewFacts(workspace),
+				// The Orchestrator row's own folder is a row of its own: its
+				// helpers may have marked it, and it is not under itself.
+				workspace.managed === true && workspace.orchestrator !== true
+					? "managed"
+					: undefined,
 				`${String(workspace.agents.length)} agent${workspace.agents.length === 1 ? "" : "s"}`,
 			].filter((fact) => fact !== undefined);
 			return `${workspace.selected ? "*" : " "} ${workspace.id}  ${workspace.scratch ? "Scratch" : workspace.name}  ${workspace.root}  (${facts.join(", ")})`;
@@ -1956,6 +2372,29 @@ export class TellService {
 			message:
 				lines.length === 0 ? "No workspaces are open." : lines.join("\n"),
 			data: { workspaces: workspaces.map(workspaceRow) },
+		};
+	}
+
+	/**
+	 * `workspace manage` / `workspace unmanage`: the same flag as `agent
+	 * manage`, said of a folder. Unmanaging takes its agents out too. Never
+	 * Scratch or the Orchestrator row's own: they are rows of their own.
+	 */
+	private async manageWorkspace(
+		name: string,
+		managed: boolean,
+	): Promise<TellAnswer> {
+		const workspace = this.workspace(name);
+		if (workspace.scratch || workspace.orchestrator === true)
+			throw new Error(
+				`${workspace.scratch ? "Scratch" : "the orchestrator's own workspace"} is a row of its own, never under the orchestrator's management.`,
+			);
+		await this.ports.setWorkspaceManaged(workspace.id, managed);
+		return {
+			message: managed
+				? `${workspace.name} (${workspace.id}) is under the orchestrator's management.`
+				: `${workspace.name} (${workspace.id}) and its agents are no longer under the orchestrator's management.`,
+			data: { workspaceId: workspace.id, managed },
 		};
 	}
 
@@ -2083,7 +2522,7 @@ export class TellService {
 			path,
 			machine,
 			worktree,
-			this.openedBy(),
+			this.callerIsOrchestratorSide() ? true : undefined,
 		);
 		const workspace = this.ports.workspaces().find((each) => each.id === id);
 		return {
@@ -2366,8 +2805,20 @@ export class TellService {
 		if (command.managed === true)
 			await this.ports.setAgentManaged(agentId, true);
 		await this.tag(agentId, command.meta);
-		if (command.prompt !== undefined)
-			this.ports.queueText(agentId, command.prompt);
+		if (command.prompt !== undefined) {
+			// A new agent for work that has a memo is given it with its prompt.
+			const url = command.meta?.find(
+				(pair) => pair.key === ISSUE_LINK_KEY,
+			)?.value;
+			const item = url === undefined ? undefined : itemOfUrl(url);
+			this.ports.queueText(
+				agentId,
+				this.withMemo(
+					command.prompt,
+					item === undefined ? undefined : itemKey(item.ref),
+				),
+			);
+		}
 		return {
 			message: `Agent ${agentId} (${profile!.id}, ${command.presentation!.toUpperCase()}) is starting in ${workspace.root}${command.prompt === undefined ? "" : "; it is told the prompt once it is ready"}.`,
 			data: {
@@ -2443,14 +2894,22 @@ export class TellService {
 			presentation: command.presentation,
 			...(command.name === undefined ? {} : { name: command.name.trim() }),
 			offline: command.offline === true,
-			...(this.openedBy() === undefined ? {} : { openedBy: "orchestrator" }),
+			...(this.callerIsOrchestratorSide() ? { managed: true as const } : {}),
 		});
 		if (assigned.agentId !== undefined && command.managed === true)
 			await this.ports.setAgentManaged(assigned.agentId, true);
 		if (assigned.agentId !== undefined)
 			await this.tag(assigned.agentId, command.meta);
-		if (command.prompt !== undefined && assigned.agentId !== undefined)
-			this.ports.queueText(assigned.agentId, command.prompt);
+		if (command.prompt !== undefined && assigned.agentId !== undefined) {
+			const item = itemOfUrl(command.url);
+			this.ports.queueText(
+				assigned.agentId,
+				this.withMemo(
+					command.prompt,
+					item === undefined ? undefined : itemKey(item.ref),
+				),
+			);
+		}
 		const workspace = this.ports
 			.workspaces()
 			.find((each) => each.id === assigned.workspaceId);
@@ -2974,7 +3433,18 @@ export class TellService {
 		const cache = agent.promptCache ?? usage?.promptCache;
 		const tokens = usage?.contextTokens;
 		const window = usage?.contextWindow;
+		const memo = this.ports.orchestrator.memoAbout?.(`agent ${agent.id}`);
 		return {
+			memo:
+				memo === undefined
+					? null
+					: {
+							subject:
+								this.ports.orchestrator.subjectToken?.(memo.subject) ??
+								memo.subject,
+							text: memo.text,
+							at: new Date(memo.at).toISOString(),
+						},
 			agentId: agent.id,
 			name: agent.name,
 			kind: agent.kind,
@@ -3335,6 +3805,16 @@ export class TellService {
 		command: Extract<TellCommand, { verb: "agent-resume" }>,
 	): Promise<TellAnswer> {
 		const { where, profile, session } = await this.sessionToResume(command);
+		return this.resumeFound(command, where, profile, session);
+	}
+
+	/** Go on with `session`, listed `where`, as `profile`: the new agent's answer. */
+	private async resumeFound(
+		command: Extract<TellCommand, { verb: "agent-resume" }>,
+		where: SessionsWhere,
+		profile: string,
+		session: TellPastSession,
+	): Promise<TellAnswer> {
 		// Two profiles of one kind both list the session (the listing shows it
 		// once, under the first): which one goes on with it is the caller's.
 		if (command.profile === undefined) {
@@ -3533,6 +4013,264 @@ export class TellService {
 			}
 		}
 		return [...found].map(([root, worktree]) => ({ root, worktree }));
+	}
+
+	// --- memos and resuming the agent that did the work ---------------------------
+
+	/** The memo and work ports, or why this DevHub has none. */
+	private memoPorts(): Required<
+		Pick<
+			TellOrchestratorPorts,
+			| "resolveSubject"
+			| "subjectToken"
+			| "memo"
+			| "memos"
+			| "setMemo"
+			| "clearMemo"
+			| "workRecords"
+			| "resumeTarget"
+		>
+	> {
+		const o = this.ports.orchestrator;
+		if (
+			o.resolveSubject === undefined ||
+			o.subjectToken === undefined ||
+			o.memo === undefined ||
+			o.memos === undefined ||
+			o.setMemo === undefined ||
+			o.clearMemo === undefined ||
+			o.workRecords === undefined ||
+			o.resumeTarget === undefined
+		)
+			throw new Error("this DevHub keeps no memos.");
+		return o as never;
+	}
+
+	/** `ws=W`'s workspace, for the subject's lookup; undefined for any other text. */
+	private subjectPlace(text: string): TellSubjectPlace | undefined {
+		const match = /^ws=(.+)$/u.exec(text.trim());
+		if (match === null) return undefined;
+		const workspace = this.workspace(match[1]!);
+		return {
+			machine: workspace.machine,
+			folder: workspace.root,
+			agentIds: workspace.agents.map((agent) => agent.id),
+		};
+	}
+
+	private subject(text: string): TellSubject {
+		return this.memoPorts().resolveSubject(text, this.subjectPlace(text));
+	}
+
+	/** A note as a line says it: `memo (issue=…, 11/11 10:02): …`. */
+	private memoText(memo: Memo): string {
+		const token =
+			this.ports.orchestrator.subjectToken?.(memo.subject) ?? memo.subject;
+		return `memo (${token}, ${memoClock(memo.at)}): ${memoLine(memo)}`;
+	}
+
+	/** A note as `--json` carries it; null for none. */
+	private memoData(memo: Memo | undefined): Record<string, unknown> | null {
+		if (memo === undefined) return null;
+		return memoJson(
+			this.ports.orchestrator.subjectToken?.(memo.subject) ?? memo.subject,
+			memo,
+		);
+	}
+
+	/** The note `status <item>` shows: the item's, as `ref` names it. */
+	private itemMemo(ref: string): Memo | undefined {
+		const o = this.ports.orchestrator;
+		if (o.resolveSubject === undefined || o.memoAbout === undefined)
+			return undefined;
+		try {
+			return o.memoAbout(o.resolveSubject(ref).key);
+		} catch {
+			return undefined;
+		}
+	}
+
+	private setMemo(
+		command: Extract<TellCommand, { verb: "memo-set" }>,
+	): TellAnswer {
+		const ports = this.memoPorts();
+		const subject = this.subject(command.subject);
+		const memo = ports.setMemo(subject.key, command.text);
+		return {
+			message: `${subject.token}: noted. It shows in board, memo list and status (or escalation show), and goes with the --prompt of agent resume / issue assign / agent new.`,
+			data: memoJson(subject.token, memo),
+		};
+	}
+
+	private clearMemo(text: string): TellAnswer {
+		const subject = this.subject(text);
+		const had = this.memoPorts().clearMemo(subject.key);
+		return {
+			message: had
+				? `${subject.token}: its note is cleared.`
+				: `${subject.token} had no note.`,
+			data: { subject: subject.token, cleared: had },
+		};
+	}
+
+	private listMemos(): TellAnswer {
+		const ports = this.memoPorts();
+		const memos = ports.memos();
+		const work = ports.workRecords();
+		const token = (key: string) => ports.subjectToken(key);
+		const live = new Set(
+			this.ports
+				.workspaces()
+				.flatMap((workspace) => workspace.agents)
+				.map((agent) => agent.id),
+		);
+		return {
+			message: [
+				`memos (${String(memos.length)}, newest first):`,
+				...memos.map(
+					(memo) =>
+						`  ${token(memo.subject)}  ${memoClock(memo.at)}  ${memoLine(memo)}`,
+				),
+				`work (${String(work.length)}, the agent resume <subject> brings back is the last):`,
+				...work.map(
+					(record) =>
+						`  ${token(record.subject)}  ${record.agents
+							.map(
+								(agent) =>
+									`${agent.name} ${agent.agentId.slice(0, 8)} ${live.has(agent.agentId) ? "live" : agent.sessions.length === 0 ? "stopped, no session" : `stopped${agent.stoppedAt === undefined ? "" : ` ${memoClock(agent.stoppedAt)}`}, resumable`}${agent.machine === "local" ? "" : ` on ${agent.machine}`}`,
+							)
+							.join("; ")}`,
+				),
+			].join("\n"),
+			data: {
+				memos: memos.map((memo) => memoJson(token(memo.subject), memo)),
+				work: work.map((record) => ({
+					subject: token(record.subject),
+					key: record.subject,
+					url: record.url ?? null,
+					agents: record.agents.map((agent) => ({
+						...agent,
+						live: live.has(agent.agentId),
+					})),
+				})),
+			},
+		};
+	}
+
+	/**
+	 * `prompt` with the subject's note after it, when it has one: what the
+	 * orchestrator meant to do next, so the agent picking the work up has it.
+	 */
+	private withMemo(prompt: string, key: string | undefined): string {
+		if (key === undefined) return prompt;
+		const o = this.ports.orchestrator;
+		const memo = o.memo?.(key);
+		if (memo === undefined) return prompt;
+		const token = o.subjectToken?.(key) ?? key;
+		return `${prompt}\n\n---\nDevHub より: この作業 (${token}) のオーケストレーターのメモ (${memoClock(memo.at)}):\n${memo.text}`;
+	}
+
+	/**
+	 * `agent resume`: the recorded agent of a subject, or a recorded agent
+	 * by id or name, on its latest session in its own folder; else a
+	 * session by its id, as before.
+	 */
+	private async resumeAny(
+		command: Extract<TellCommand, { verb: "agent-resume" }>,
+	): Promise<TellAnswer> {
+		const o = this.ports.orchestrator;
+		const place =
+			command.workspace === undefined && command.folder === undefined
+				? this.subjectPlace(command.session)
+				: undefined;
+		const target =
+			command.workspace === undefined && command.folder === undefined
+				? o.resumeTarget?.(command.session, place)
+				: undefined;
+		if (target === undefined) {
+			const answer = await this.resume(command);
+			const data = answer.data as {
+				agentId: string;
+				meta: Record<string, string>;
+			};
+			if (command.prompt !== undefined) {
+				const url = data.meta[ISSUE_LINK_KEY];
+				const item = url === undefined ? undefined : itemOfUrl(url);
+				this.ports.queueText(
+					data.agentId,
+					this.withMemo(
+						command.prompt,
+						item === undefined ? undefined : itemKey(item.ref),
+					),
+				);
+			}
+			return answer;
+		}
+		if (target.live !== undefined)
+			return {
+				message: `${target.token}'s agent ${target.agent.name} (${target.live}) is open now: nothing to resume — talk to it with 'devhub --tell agent send ${target.live.slice(0, 8)} …'.`,
+				data: {
+					agentId: target.live,
+					subject: target.token,
+					alreadyRunning: true,
+				},
+			};
+		const agent = target.agent;
+		const session = agent.sessions.at(-1);
+		if (session === undefined)
+			throw new Error(
+				`${target.token}'s agent ${agent.name} (${agent.agentId}) stopped before its CLI named a session, so there is no conversation to go on with: start a new agent for it.`,
+			);
+		if (agent.kind !== "claude" && agent.kind !== "codex")
+			throw new Error(
+				`${target.token}'s agent ${agent.name} ran ${agent.kind}, whose sessions DevHub cannot resume: start a new agent for it.`,
+			);
+		if (!this.ports.profiles().some((one) => one.id === agent.profileId))
+			throw new Error(
+				`${target.token}'s agent ${agent.name} ran the profile '${agent.profileId}', which is no longer configured: start a new agent for it, or resume session ${session} with --profile.`,
+			);
+		const where = await this.workPlace(agent);
+		const { sessions } = await this.pastSessions(where, agent.profileId);
+		const listed = sessions.find((one) => one.session.id === session);
+		if (listed === undefined)
+			throw new Error(
+				`${target.token}'s agent ${agent.name} ran session ${session} in ${agent.folder}${agent.machine === "local" ? "" : ` on ${agent.machine}`}, and its CLI no longer has it there (deleted, or pruned): there is no conversation to go on with. Start a new agent for it.`,
+			);
+		const answer = await this.resumeFound(
+			{ ...command, session, profile: agent.profileId },
+			where,
+			agent.profileId,
+			listed.session,
+		);
+		const data = answer.data as { agentId: string };
+		if (command.name === undefined && agent.named === true)
+			await this.ports.renameAgent(data.agentId, agent.name);
+		if (command.prompt !== undefined)
+			this.ports.queueText(
+				data.agentId,
+				this.withMemo(command.prompt, target.key),
+			);
+		const memo = o.memo?.(target.key);
+		return {
+			message: `${answer.message}\nIt is ${target.token}'s agent ${agent.name} (was ${agent.agentId}), back on its conversation.${command.prompt === undefined ? "" : memo === undefined ? " It is told the prompt once it is ready." : " It is told the prompt, with the subject's note, once it is ready."}`,
+			data: {
+				...(answer.data as object),
+				subject: target.token,
+				was: agent.agentId,
+				memo: memo === undefined ? null : memo.text,
+			},
+		};
+	}
+
+	/** Where a recorded agent's folder is to be resumed in: open, there, or gone. */
+	private async workPlace(agent: WorkAgent): Promise<SessionsWhere> {
+		const open = this.openAt(agent.folder, agent.machine);
+		if (open !== undefined) return { kind: "workspace", workspace: open };
+		return {
+			kind: "folder",
+			root: stripSlashes(agent.folder),
+			machine: agent.machine,
+		};
 	}
 
 	/** `session meta`: a session's pairs, kept past its agent; set or unset one. */
@@ -4106,6 +4844,11 @@ function statusLines(state: TellAgentStatus, now: number): string[] {
 					`cache     ${cache.cold === null ? "no cached prefix" : cache.cold ? "cold" : `warm until ${cache.expiresAt ?? "-"}`} (TTL ${String(cache.ttlSeconds)}s)${cache.hitRatio === null ? "" : `, hit ${String(Math.round(cache.hitRatio * 100))}%`}, ${String(cache.misses)} miss(es)${cache.autoCompactAt === null ? "" : `, compacted at ${cache.autoCompactAt}`}`,
 				]),
 		...(state.failure === null ? [] : [`failure   ${state.failure}`]),
+		...(state.memo === null
+			? []
+			: [
+					`memo      ${state.memo.subject}, ${memoClock(Date.parse(state.memo.at))}: ${state.memo.text.replace(/\s+/gu, " ")}`,
+				]),
 	];
 }
 
@@ -4659,6 +5402,23 @@ export function answeredBy(
 }
 
 /** `orchestrator status`'s GitHub line: polling, suspended by the pause, or idle and why. */
+/** The mode in words: what it does, and why when saving was automatic. */
+function modeLine(
+	mode: "full" | "saving" | "off",
+	auto: OrchestratorBoardWire["autoSaving"],
+): string {
+	switch (mode) {
+		case "full":
+			return "mode: full (a delivery at most every delivery_interval)";
+		case "off":
+			return "mode: off (everything held, GitHub not polled; every launch starts off)";
+		case "saving":
+			return auto === undefined
+				? "mode: saving (chosen): deliveries 3x as rare, reminders only when high"
+				: `mode: saving (automatic: ${auto.cli} ${auto.window} at ${String(Math.round(auto.usedPercent))}%, saving_threshold ${String(auto.threshold)}%): deliveries 3x as rare, reminders only when high; back to full when it resets`;
+	}
+}
+
 function githubPollingLine(board: OrchestratorBoardWire): string {
 	const { state, rateLimit, boards, assigned, problem, problemAt, reading } =
 		board.github;
@@ -4847,14 +5607,18 @@ function subjectText(
 }
 
 /** `board`'s invariant part: every subject that needs action now, and why. */
-function needsActionLines(board: OrchestratorBoardWire, now: number): string[] {
+function needsActionLines(
+	board: OrchestratorBoardWire,
+	now: number,
+	noteUnder: (subject: string) => readonly string[] = () => [],
+): string[] {
 	const list = board.needsAction;
 	return [
 		`needs action (${String(list.length)}):`,
-		...list.map(
-			(one) =>
-				`  ${one.line}  [${span(now - one.since)}${one.kept === undefined ? "" : `, kept: ${one.kept.note}`}]`,
-		),
+		...list.flatMap((one) => [
+			`  ${one.line}  [${span(now - one.since)}${one.kept === undefined ? "" : `, kept: ${one.kept.note}`}]`,
+			...noteUnder(one.subject),
+		]),
 	];
 }
 
@@ -4933,4 +5697,60 @@ function noteLine(entry: EscalationWire["entries"][number]): string {
 		default:
 			return `--- held in in_progress by the orchestrator, ${at}${note}`;
 	}
+}
+
+/**
+ * Refuse an escalation that does not stand on its own for the person, who
+ * reads it with no context (`model/escalationBrief.ts`): every problem at
+ * once, each with how to fix it, and the template.
+ */
+function refuseBrief(request: Parameters<typeof briefProblems>[0]): void {
+	const problems = briefProblems(request);
+	if (problems.length === 0) return;
+	throw new Error(
+		[
+			"the person reads escalations, not your chat, and sees this one cold: it must stand on its own.",
+			...problems.map((one) => `  - ${one}`),
+			"A body that does: '## 背景' (what this is, for a newcomer) / '## やったこと' / '## 決めてほしいこと' (the question, its options) / '## 人に聞く理由' / '## 推奨' / '## 確認方法' (a URL to try, screenshots with --attach, PR and Issue URLs).",
+		].join("\n"),
+	);
+}
+
+/** The labels given, keyed by each link as it was checked. */
+function labelsFor(
+	given: readonly string[],
+	checked: readonly string[],
+	labels: Readonly<Record<string, string>> | undefined,
+): { readonly linkLabels?: Readonly<Record<string, string>> } {
+	if (labels === undefined) return {};
+	const out: Record<string, string> = {};
+	given.forEach((link, index) => {
+		const label = labels[link];
+		if (label !== undefined) out[checked[index] ?? link] = label;
+	});
+	return Object.keys(out).length === 0 ? {} : { linkLabels: out };
+}
+
+function attachedWords(files: readonly AttachmentFile[]): string {
+	return files.length === 0
+		? ""
+		: ` ${String(files.length)} picture${files.length === 1 ? "" : "s"} attached (## 添付).`;
+}
+
+function posixBasename(path: string): string {
+	return path.slice(path.lastIndexOf("/") + 1);
+}
+
+function memoJson(token: string, memo: Memo): Record<string, unknown> {
+	return {
+		subject: token,
+		key: memo.subject,
+		text: memo.text,
+		at: new Date(memo.at).toISOString(),
+	};
+}
+
+/** `status`'s text with its subject's note at the end, when there is one. */
+function withMemoLine(text: string, memo: string | undefined): string {
+	return memo === undefined ? text : `${text}\n${memo}`;
 }

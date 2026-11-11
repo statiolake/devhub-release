@@ -545,6 +545,10 @@ export interface NeedsActionWire {
 	readonly kind: "issue" | "pr" | "agent";
 	/** `item <url>` or `agent <id>`. */
 	readonly key: string;
+	/** The dispatcher's subject: `item owner/repo#N`, `agent <id>`. */
+	readonly subject: string;
+	/** The last triage's priority for it (`orchestrator priority set`). */
+	readonly priority?: "high" | "normal" | "low";
 	/** Its words, as `needs_action` says them (without the `[type]`). */
 	readonly line: string;
 	/** The clause it fails: `no_agent`, `outside_population (closed)`. */
@@ -603,6 +607,8 @@ export interface EscalationWire {
 	readonly agents: readonly BoardAgentRefWire[];
 	readonly workspaceId?: string;
 	readonly links: readonly string[];
+	/** What a link is, in a line (`--link URL=LABEL`), by the link. */
+	readonly linkLabels?: Readonly<Record<string, string>>;
 	readonly createdAt: number;
 	readonly updatedAt: number;
 	/** Since when it has been in `state`: the last entry, or the close. */
@@ -622,6 +628,16 @@ export interface EscalationWire {
 	 * than the grace (marked on the board). Absent otherwise.
 	 */
 	readonly stalledSince?: number;
+	/**
+	 * May no longer match reality, as DevHub sees it (`staleness.ts`): a
+	 * linked pull request merged or closed, a linked Issue closed, an agent
+	 * gone or in another lane, a newer escalation about the same subject.
+	 * Since when, and why, in words. Open ones only; absent otherwise.
+	 */
+	readonly mayBeStale?: {
+		readonly since: number;
+		readonly reasons: readonly string[];
+	};
 }
 
 /**
@@ -639,20 +655,77 @@ export interface OrchestratorNextDeliveryWire {
 	/**
 	 * `now` (within the batch window), `at` the interval's end,
 	 * `after_turn` once the orchestrator takes it, `paused` until resumed,
-	 * `nobody` with no orchestrator. Absent: nothing to send.
+	 * `saving_held` when saving holds every line (nudges waiting for the
+	 * next triage), `nobody` with no orchestrator. Absent: nothing to send.
 	 */
 	readonly when?:
 		| { readonly kind: "now" }
 		| { readonly kind: "at"; readonly at: number }
 		| { readonly kind: "after_turn" }
 		| { readonly kind: "paused" }
+		| { readonly kind: "saving_held"; readonly lines: number }
 		| { readonly kind: "nobody" };
 }
+
+/**
+ * A request the person sent the orchestrator from the board's +
+ * (`main/orchestrator/requests.ts`): `held` while off, `sent` once
+ * delivered, `filed` once the orchestrator said where it filed it.
+ */
+export interface OrchestratorRequestWire {
+	readonly id: number;
+	readonly text: string;
+	readonly at: number;
+	readonly state: "held" | "sent" | "filed";
+	readonly filed?: { readonly at: number; readonly note?: string };
+	readonly priority?: "high" | "normal" | "low";
+}
+
+/** The Orchestrator's mode, as the board and the commands say it. */
+export type OrchestratorModeWire = "full" | "saving" | "off";
 
 /**
  * The Orchestrator screen's board: the three lanes, the orchestrator, and
  * whether its events are paused. Pushed whenever any of it moves.
  */
+/** One subject's memo — its one note, the next step — as the board shows it. */
+export interface OrchestratorMemoWire {
+	/** The key: `item OWNER/REPO#N`, `agent <id>`, `esc N`, `req N`. */
+	readonly subject: string;
+	/** As the command line names it: `issue=acme/app#12`, `agent=…`. */
+	readonly token: string;
+	/** Plain text, light Markdown at most. */
+	readonly text: string;
+	/** When it was last set. */
+	readonly at: number;
+}
+
+/** One subject's work: the agents that did it, as the board shows them. */
+export interface OrchestratorWorkWire {
+	readonly subject: string;
+	readonly token: string;
+	readonly url?: string;
+	/** Oldest first; the last is the one `agent resume <subject>` brings back. */
+	readonly agents: readonly {
+		readonly agentId: string;
+		readonly name: string;
+		readonly profileId: string;
+		readonly kind: string;
+		readonly machine: string;
+		readonly folder: string;
+		readonly branch?: string;
+		/** The CLI session it last ran. */
+		readonly session?: string;
+		/** Open in the window now. */
+		readonly live: boolean;
+		/** Stopped, with a Claude or Codex session to go on with. */
+		readonly resumable: boolean;
+		readonly stoppedAt?: number;
+		/** The open Workspace at its folder, if one is. */
+		readonly workspaceId?: string;
+	}[];
+}
+
 export interface OrchestratorBoardWire {
 	readonly revision: number;
 	/** The orchestrator agent, while one is assigned. */
@@ -667,15 +740,53 @@ export interface OrchestratorBoardWire {
 		readonly presentation?: "gui" | "tui";
 		readonly problem?: string;
 	};
-	/** Events are held, not delivered, until resumed. */
+	/** Events are held, not delivered, until resumed: `mode` is off. */
 	readonly paused: boolean;
+	/**
+	 * Full, saving or off (`main/orchestrator/mode.ts`). Off at every
+	 * launch; absent reads as off.
+	 */
+	readonly mode?: OrchestratorModeWire;
+	/**
+	 * Saving entered by the usage readout: the window at or over
+	 * `saving_threshold`, and when it resets. Absent when the person chose
+	 * the mode, or it is not saving.
+	 */
+	readonly autoSaving?: {
+		readonly cli: string;
+		readonly window: string;
+		readonly usedPercent: number;
+		readonly threshold: number;
+		readonly resetsAt?: number;
+	};
+	/** The tasks in progress (the Sidebar's 対応中): saving's gate reads it. */
+	readonly inProgressTasks?: number;
+	/** The person's requests: open ones oldest first, then the last few filed. */
+	readonly requests?: readonly OrchestratorRequestWire[];
+	/** The last triage's priority of each agent that has one, by agent id. */
+	readonly agentPriorities?: Readonly<
+		Record<string, "high" | "normal" | "low">
+	>;
+	/**
+	 * The orchestrator's memos, one note per subject
+	 * (`main/orchestrator/memos.ts`), most recently set first: read-only on
+	 * the board.
+	 */
+	readonly memos?: readonly OrchestratorMemoWire[];
+	/**
+	 * Who worked on what (`main/orchestrator/work.ts`), most recently seen
+	 * first: each subject's agents, live or stopped and resumable.
+	 */
+	readonly work?: readonly OrchestratorWorkWire[];
+	/** When the last triage went to the orchestrator, and when the next is due. */
+	readonly triage?: { readonly lastAt?: number; readonly nextAt?: number };
 	/**
 	 * Events pending: held by the pause, or waiting for the orchestrator to
 	 * finish its turn (they then go out together, as one message).
 	 */
 	readonly held: number;
 	/**
-	 * What the next delivery would send now, for the Events switch's hover
+	 * What the next delivery would send now, for the mode control's hover
 	 * card. Always set by main; absent reads as nothing to send.
 	 */
 	readonly nextDelivery?: OrchestratorNextDeliveryWire;
@@ -759,7 +870,8 @@ export interface OrchestratorBoardWire {
 export const EMPTY_BOARD: OrchestratorBoardWire = {
 	revision: 0,
 	start: {},
-	paused: false,
+	paused: true,
+	mode: "off",
 	held: 0,
 	github: { state: "idle" },
 	needsAction: [],
@@ -860,8 +972,12 @@ export interface OrchestratorActionsBridge {
 	answerEscalation(id: number, markdown: string): Promise<void>;
 	/** Start the orchestrator from `[orchestrator]`, as the board's button does. */
 	startOrchestrator(): Promise<void>;
-	/** Hold the orchestrator's events (true), or deliver them again (false). */
-	setOrchestratorPaused(paused: boolean): Promise<void>;
+	/** Full, saving or off (`main/orchestrator/mode.ts`): the person's choice. */
+	setOrchestratorMode(mode: OrchestratorModeWire): Promise<void>;
+	/** The board's +: a request to the orchestrator, in the person's words. */
+	sendOrchestratorRequest(text: string): Promise<void>;
+	/** `Cmd+Q +` / the palette: open the board's request composer. */
+	onOpenOrchestratorRequest(listener: () => void): () => void;
 	/**
 	 * What the left pane is showing, for the window's title: main names the
 	 * window (`main/shell/shellTitle.ts`), so the page says only which
@@ -1810,8 +1926,8 @@ export interface AgentsBridge
 	 *
 	 * A terminal surface's OSC 52 writes come through here rather than through
 	 * `navigator.clipboard`: the browser API is gated on the document being
-	 * focused, and the write arrives from a PTY at a moment nobody chose. See
-	 * `clipboardProvider` in `shell/surfaces/xtermSession.ts`.
+	 * focused, and the write arrives from tmux at a moment nobody chose
+	 * (`ControlToPage` `clipboard`).
 	 */
 	writeClipboard(text: string): Promise<void>;
 	/**
@@ -1902,11 +2018,10 @@ export interface PaneBridge
 		AppearanceBridge,
 		TerminalSurfaceBridge {
 	/**
-	 * In tmux control mode, what the terminal's panes are — the shown
-	 * window's, which is active, every pane's mode and `@devhub-nvim` — for
-	 * the Neovims drawn over them; `null` once the page is not a
-	 * control-mode one (`main/editor/terminalNeovims.ts`, "In tmux control
-	 * mode"). Where a pane is drawn is the page's own business.
+	 * What the terminal's panes are — the shown window's, which is active,
+	 * every pane's mode and `@devhub-nvim` — for the Neovims drawn over them;
+	 * `null` once the surface goes (`main/editor/terminalNeovims.ts`, "Where
+	 * an overlay goes"). Where a pane is drawn is the page's own business.
 	 */
 	reportTerminalPanes(
 		terminalId: string,
@@ -1928,6 +2043,14 @@ export interface PaneBridge
 	onTerminalNeovimKey(
 		listener: (key: TerminalNeovimKeyWire) => void,
 	): () => void;
+	/**
+	 * Keys main handed this page for its terminal (tmux's prefix typed in a
+	 * Neovim, and the key after it) that its terminal surface could not
+	 * type: none was there, or it was not attached. As tmux names them; main
+	 * sends them through DevHub's control client on the session, or says
+	 * they were lost and gives the keys back to the Neovim.
+	 */
+	reportUntypedTerminalKeys(terminalId: string, keys: readonly string[]): void;
 	/**
 	 * A press in the page: into an overlay's Neovim (its key), or into the
 	 * terminal beside it (`null`). The keys go where the person put them.
@@ -1955,18 +2078,6 @@ export interface TerminalNeovimWire {
 	readonly pane: number;
 	/** tmux shows the pane: its window, not a zoomed sibling, not in a mode. */
 	readonly shown: boolean;
-	/**
-	 * Without control mode (tmux polled): the pane's cells in the client's
-	 * screen, whose size is `cols` by `rows`.
-	 */
-	readonly cells?: {
-		readonly x: number;
-		readonly y: number;
-		readonly width: number;
-		readonly height: number;
-		readonly cols: number;
-		readonly rows: number;
-	};
 }
 
 /** `PaneBridge.onTerminalNeovimKey`: a keystroke as `before-input-event` had it. */
@@ -2425,7 +2536,9 @@ export const CHANNELS = {
 	getOrchestratorBoard: "devhub:get-orchestrator-board",
 	answerEscalation: "devhub:answer-escalation",
 	startOrchestrator: "devhub:start-orchestrator",
-	setOrchestratorPaused: "devhub:set-orchestrator-paused",
+	setOrchestratorMode: "devhub:set-orchestrator-mode",
+	sendOrchestratorRequest: "devhub:send-orchestrator-request",
+	openOrchestratorRequest: "devhub:open-orchestrator-request",
 	reportOrchestratorView: "devhub:report-orchestrator-view",
 	listOrchestratorFolder: "devhub:list-orchestrator-folder",
 	readOrchestratorFile: "devhub:read-orchestrator-file",
@@ -2457,6 +2570,7 @@ export const CHANNELS = {
 	terminalNeovims: "devhub:terminal-neovims",
 	askTerminalNeovims: "devhub:ask-terminal-neovims",
 	terminalNeovimKey: "devhub:terminal-neovim-key",
+	reportUntypedTerminalKeys: "devhub:report-untyped-terminal-keys",
 	reportNeovimPointer: "devhub:report-neovim-pointer",
 	writeClipboard: "devhub:write-clipboard",
 	writeClipboardImage: "devhub:write-clipboard-image",

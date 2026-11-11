@@ -54,8 +54,18 @@ describe("the orchestrator's timers", () => {
 		]);
 		time.advance(150_000);
 		expect(fired).toEqual([
-			{ type: "timer.elapsed", name: "tick", interval: "1m" },
-			{ type: "timer.elapsed", name: "tick", interval: "1m" },
+			{
+				type: "timer.elapsed",
+				name: "tick",
+				interval: "1m",
+				source: "settings",
+			},
+			{
+				type: "timer.elapsed",
+				name: "tick",
+				interval: "1m",
+				source: "settings",
+			},
 		]);
 	});
 
@@ -96,9 +106,57 @@ describe("the orchestrator's timers", () => {
 		]);
 	});
 
-	it("keep at most one pending event each", () => {
+	it("say a timer the orchestrator set as its own (source session), sent on time", () => {
+		const { time, fired, timers } = world([]);
+		timers.set("slack", "30m");
+		time.advance(30 * 60_000);
+		expect(fired).toEqual([
+			{
+				type: "timer.elapsed",
+				name: "slack",
+				interval: "30m",
+				source: "session",
+			},
+		]);
+	});
+
+	it("are sent each on time, alone, the settings' and the session's alike, even mid-turn and in saving", () => {
+		const time = clock();
+		const sent: string[] = [];
+		const dispatcher = new EventDispatcher({
+			mode: "saving",
+			orchestrator: () => "orch",
+			settings: () => ({
+				event_prompt: "{EVENT}",
+				init_prompt: undefined,
+				events: ["*"],
+				delivery_interval: "5m",
+			}),
+			deliver: (_agent, text) => sent.push(text),
+			busy: () => true,
+			high: () => false,
+		});
+		const timers = new OrchestratorTimers({
+			defaults: () => [{ name: "slack", interval: "1m" }],
+			dispatch: (event) => dispatcher.dispatch(event),
+			now: time.now,
+			setTimer: time.setTimer,
+		});
+		timers.sync();
+		timers.set("thread", "2m");
+		time.advance(120_000);
+		expect([...sent].sort()).toEqual([
+			"[timer.elapsed] slack",
+			"[timer.elapsed] slack",
+			"[timer.elapsed] thread",
+		]);
+		expect(dispatcher.held()).toEqual([]);
+	});
+
+	it("keep at most one pending event each while off", () => {
 		const time = clock();
 		const dispatcher = new EventDispatcher({
+			mode: "off",
 			orchestrator: () => "orch",
 			settings: () => ({
 				event_prompt: "{EVENT}",
@@ -121,8 +179,18 @@ describe("the orchestrator's timers", () => {
 		timers.sync();
 		time.advance(100_000);
 		expect(dispatcher.held()).toEqual([
-			{ type: "timer.elapsed", name: "tick", interval: "10s" },
-			{ type: "timer.elapsed", name: "sweep", interval: "20s" },
+			{
+				type: "timer.elapsed",
+				name: "tick",
+				interval: "10s",
+				source: "settings",
+			},
+			{
+				type: "timer.elapsed",
+				name: "sweep",
+				interval: "20s",
+				source: "settings",
+			},
 		]);
 	});
 });

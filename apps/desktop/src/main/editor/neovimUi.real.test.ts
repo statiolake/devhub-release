@@ -325,7 +325,7 @@ describe.skipIf(NVIM === undefined)("DevHub as a real Neovim's UI", () => {
 			const socket = join(scratch, "n.sock");
 			const file = join(scratch, "text.txt");
 			writeFileSync(file, "first line of the file\nsecond\n");
-			const start = async (config: string) => {
+			const start = async (config: string, background?: "light") => {
 				const init = join(scratch, `init-${String(children.length)}.lua`);
 				writeFileSync(init, config);
 				rmSync(socket, { force: true });
@@ -368,7 +368,7 @@ describe.skipIf(NVIM === undefined)("DevHub as a real Neovim's UI", () => {
 					guiClose: () => undefined,
 					guiSend: () => undefined,
 				};
-				await ui.attach(sink, 60, 40);
+				await ui.attach(sink, 60, 40, background);
 				return { client, ui, asked, state, sink };
 			};
 			const sizes = `return { vim.o.lines, vim.o.columns, vim.o.cmdheight, vim.api.nvim_win_get_height(0), vim.g.config_saw }`;
@@ -378,7 +378,11 @@ describe.skipIf(NVIM === undefined)("DevHub as a real Neovim's UI", () => {
 				"vim.o.cmdheight = 2\nvim.g.config_saw = vim.o.columns .. 'x' .. vim.o.lines",
 			);
 			const attaches = first.asked.filter((m) => m.includes("nvim_ui_attach"));
-			expect(attaches).toEqual(["nvim_exec_lua+nvim_ui_attach+nvim_exec_lua"]);
+			// One request: DevHub's setup, then the attach.
+			expect(attaches).toHaveLength(1);
+			expect(attaches[0]).toMatch(
+				/^(nvim_exec_lua\+){9}nvim_ui_attach\+nvim_exec_lua$/,
+			);
 			expect(first.asked).not.toContain("nvim_ui_detach");
 			expect(await first.ui.request("nvim_exec_lua", [sizes, []])).toEqual([
 				40,
@@ -448,6 +452,96 @@ describe.skipIf(NVIM === undefined)("DevHub as a real Neovim's UI", () => {
 				(await ui3.request("nvim_exec_lua", [sizes, []])) as unknown[],
 			).toEqual([30, 60, 3, 26, "waited"]);
 			later.close();
+			// The theme's background, before the config, as a TUI's terminal's.
+			const light = await start(
+				"vim.g.config_saw_background = vim.o.background",
+				"light",
+			);
+			expect(
+				await light.ui.request("nvim_exec_lua", [
+					"return vim.g.config_saw_background",
+					[],
+				]),
+			).toBe("light");
+			light.client.close();
+		},
+	);
+
+	it(
+		"attaches a channel once when two attaches race on it (main's preattach and the page's own): the second joins the first, at its size",
+		{ timeout: 15_000 },
+		async () => {
+			const scratch = makeSocketDir("nvim-race");
+			directories.push(scratch);
+			const socket = join(scratch, "n.sock");
+			const sink: NeovimUiSink = {
+				redraw: () => undefined,
+				guiWindows: () => undefined,
+				guiOpen: () => undefined,
+				guiClose: () => undefined,
+				guiSend: () => undefined,
+			};
+			const connect = async () => {
+				for (let attempt = 0; attempt < 200; attempt += 1) {
+					if (existsSync(socket)) {
+						try {
+							return await NeovimClient.connect(socket);
+						} catch {
+							// Not listening yet.
+						}
+					}
+					await new Promise((resolve) => setTimeout(resolve, 25));
+				}
+				throw new Error("nvim did not open its socket");
+			};
+			const race = async () => {
+				const client = await connect();
+				const attaches: string[] = [];
+				const request = client.request.bind(client);
+				client.request = (method, params) => {
+					if (
+						method === "nvim_ui_attach" ||
+						(method === "nvim_call_atomic" &&
+							(params[0] as [string][]).some(([m]) => m === "nvim_ui_attach"))
+					)
+						attaches.push(method);
+					return request(method, params);
+				};
+				const ui = new NeovimUi(client, {
+					read: () => Promise.resolve(""),
+					write: () => undefined,
+				});
+				// Both asked at once, as main's and the page's are.
+				const answers = await Promise.allSettled([
+					ui.attach(sink, 60, 30),
+					ui.attach(sink, 70, 32),
+				]);
+				const sizes = (await ui.request("nvim_exec_lua", [
+					"return { #vim.api.nvim_list_uis(), vim.o.columns, vim.o.lines }",
+					[],
+				])) as number[];
+				client.close();
+				return { answers: answers.map((a) => a.status), sizes, attaches };
+			};
+
+			// A pane's `nvim`, waiting for its first UI.
+			const embedded = spawn(
+				NVIM as string,
+				["--embed", "--listen", socket, "--clean", "-i", "NONE", "-n"],
+				{ stdio: ["pipe", "ignore", "ignore"] },
+			);
+			children.push(embedded);
+			const first = await race();
+			expect(first.answers).toEqual(["fulfilled", "fulfilled"]);
+			// The first UI attached in the setup's one request, and no other.
+			expect(first.attaches).toEqual(["nvim_call_atomic"]);
+			expect(first.sizes).toEqual([1, 70, 32]);
+
+			// The same Neovim, its UI gone (DevHub restarted): the priming
+			// attach's way, raced the same.
+			const again = await race();
+			expect(again.answers).toEqual(["fulfilled", "fulfilled"]);
+			expect(again.sizes).toEqual([1, 70, 32]);
 		},
 	);
 
@@ -982,6 +1076,117 @@ describe.skipIf(NVIM === undefined)("DevHub as a real Neovim's UI", () => {
 		expect(
 			await h.ui.request("nvim_exec_lua", ["return _G.pop2.is_open()", []]),
 		).toBe(false);
+		h.ui.client.close();
+	});
+
+	it("moves a popup's list selection by index, and scrolls a pane inside it", async () => {
+		const h = await attached(60, 20);
+		const waitFor = async (check: () => boolean, what: string) => {
+			const deadline = Date.now() + 3_000;
+			while (!check()) {
+				if (Date.now() > deadline)
+					throw new Error(`timed out waiting for ${what}`);
+				await new Promise((resolve) => setTimeout(resolve, 20));
+			}
+		};
+		const all = (kind: string) => h.gui.events.filter((e) => e.kind === kind);
+		const last = (kind: string) =>
+			all(kind).at(-1)?.payload as Record<string, unknown> | undefined;
+		const lua = (code: string) => h.ui.request("nvim_exec_lua", [code, []]);
+		await lua(`_G.list = { type = 'stack', band = 'PmenuSel', selected = 1,
+				{ type = 'text', text = 'a', anchor = true }, { type = 'text', text = 'b' } }
+			_G.pop = require('devhub_gui').popup{ min_width = 36, close_on = {},
+				component = { type = 'stack', _G.list, { type = 'stack', pane = 'doc', max_height = 120,
+					{ type = 'markdown', text = 'doc' } } } }`);
+		await waitFor(() => last("popup") !== undefined, "the popup");
+		expect(last("popup")).toMatchObject({
+			min_width: 36,
+			node: {
+				children: [
+					{ band: "PmenuSel", selected: 1, children: [{ anchor: true }, {}] },
+					{ pane: "doc", max_height: 120 },
+				],
+			},
+		});
+		expect(
+			(last("popup")?.["hl"] as Record<string, unknown>)["PmenuSel"],
+		).toBeDefined();
+		const sent = all("popup").length;
+		// The selection alone: its index, not the tree.
+		await lua("_G.pop:select(2)");
+		await waitFor(() => last("popup_select") !== undefined, "the selection");
+		expect(last("popup_select")).toMatchObject({ n: 2 });
+		expect(all("popup").length).toBe(sent);
+		// Kept in the tree, so a tree sent again (a replay) says the same.
+		expect(await lua("return _G.list.selected")).toBe(2);
+		await lua("_G.pop:select(0)");
+		await waitFor(() => last("popup_select")?.["n"] === 0, "no selection");
+		expect(await lua("return _G.list.selected")).toBe(null);
+		// A pane's content alone: not the tree.
+		await lua(
+			"_G.pop:pane('doc', { type = 'markdown', text = 'other', hl = 'Title' })",
+		);
+		await waitFor(() => last("popup_pane") !== undefined, "the pane");
+		expect(last("popup_pane")).toMatchObject({
+			pane: "doc",
+			children: [{ type: "markdown", text: "other" }],
+		});
+		expect(
+			(last("popup_pane")?.["hl"] as Record<string, unknown>)["Title"],
+		).toBeDefined();
+		expect(all("popup").length).toBe(sent);
+		await lua("_G.pop:scroll(4, 'doc')");
+		await waitFor(() => last("popup_scroll") !== undefined, "the scroll");
+		expect(last("popup_scroll")).toMatchObject({
+			by: "line",
+			n: 4,
+			pane: "doc",
+		});
+		await lua("_G.pop:scroll('-page')");
+		await waitFor(
+			() => last("popup_scroll")?.["by"] === "page",
+			"the popup's scroll",
+		);
+		expect(last("popup_scroll")?.["pane"]).toBeUndefined();
+		h.ui.client.close();
+	});
+
+	it("keeps a popup where it was when text goes in at its anchor", async () => {
+		const h = await attached(60, 20);
+		const waitFor = async (check: () => boolean, what: string) => {
+			const deadline = Date.now() + 3_000;
+			while (!check()) {
+				if (Date.now() > deadline)
+					throw new Error(`timed out waiting for ${what}`);
+				await new Promise((resolve) => setTimeout(resolve, 20));
+			}
+		};
+		const layers = () => h.gui.events.filter((e) => e.kind === "layers");
+		const popups = (): Record<string, unknown>[] => {
+			const v = (layers().at(-1)?.payload as Record<string, unknown>)?.[
+				"popups"
+			];
+			return Array.isArray(v) ? (v as Record<string, unknown>[]) : [];
+		};
+		const lua = (code: string) => h.ui.request("nvim_exec_lua", [code, []]);
+		await lua(`vim.api.nvim_buf_set_lines(0, 0, -1, false, { 'alpha', 'beta gamma' })
+			vim.api.nvim_win_set_cursor(0, { 2, 5 })
+			_G.pop = require('devhub_gui').popup{ component = { type = 'markdown', text = 'hover' }, close_on = {} }`);
+		await waitFor(() => popups().length === 1, "the popup placed");
+		expect(popups()[0]).toMatchObject({ row: 1, col: 5 });
+		// Text put in at the anchor, as a completion's preview is: the
+		// anchor stays before it, so the popup does not jump right.
+		const before = layers().length;
+		await lua(`vim.api.nvim_buf_set_text(0, 1, 5, 1, 5, { 'pre' })
+			require('devhub_gui')._schedule_place()`);
+		await waitFor(() => layers().length > before, "placed again");
+		expect(
+			await h.ui.request("nvim_exec_lua", [
+				"return vim.api.nvim_buf_get_lines(0, 1, 2, false)[1]",
+				[],
+			]),
+		).toBe("beta pregamma");
+		expect(popups()[0]).toMatchObject({ row: 1, col: 5 });
 		h.ui.client.close();
 	});
 

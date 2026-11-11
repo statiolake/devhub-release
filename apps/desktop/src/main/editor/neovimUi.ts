@@ -19,13 +19,19 @@ import { MsgpackExt, decode } from "./msgpack.js";
 import { DECOR_LUA } from "./neovimDecor.js";
 import { MESSAGES_LUA } from "./neovimMessages.js";
 import { LAYERS_LUA } from "./neovimGuiLayers.js";
-import { RESTART_STATE_LUA } from "./neovimRestart.js";
+import { STATUSLINE_LUA } from "./neovimStatusline.js";
+import { NVIM_STATE_VARIABLE, RESTART_STATE_LUA } from "./neovimRestart.js";
 import {
 	LAYOUT_RESTORE_LUA,
 	LAYOUT_SAVE_LUA,
 	SESSION_LUA,
 } from "./neovimSession.js";
 import { NeovimRpcError, type NeovimRpc } from "./neovimRpc.js";
+import {
+	SETUP_LUA_CODE,
+	type LuaChunk,
+	type SetupLua,
+} from "./neovimBytecode.js";
 
 /** What the GUI hears from its Neovim (`neovimUiSessions.ts` sends it on). */
 export interface NeovimUiSink {
@@ -111,15 +117,91 @@ export function uiAttachOptions(): Record<string, boolean> {
 }
 
 /**
- * Whether this attach is the Neovim's first UI (`NeovimUi.attachFirst`): it
+ * What tells the program keeping a pane's Neovim (the pane's `nvim`,
+ * `cli/nvim.go`) that DevHub's UI is attached: `ui` in the directory named
+ * in the server's environment (`DEVHUB_NVIM_STATE`, `neovimRestart.ts`). Run
+ * once the attach is answered — after the Neovim has started, as the requests
+ * after an `--embed` Neovim's first attach are — so that program starts its
+ * tty reader (`terminalNeovimTtyKeys.ts`) when Neovim has the keys, and
+ * stops waiting to run the TUI instead.
+ */
+export const UI_ATTACHED_LUA = `
+do
+  local state = vim.env.${NVIM_STATE_VARIABLE}
+  if state and state ~= "" and vim.fn.isdirectory(state) == 1 then
+    pcall(vim.fn.writefile, {}, state .. "/ui")
+  end
+end
+`;
+
+/** What `FIRST_UI_LUA` fails with when the attach is not a Neovim's first UI. */
+const NOT_FIRST_UI = "devhub: not the first UI";
+
+/**
+ * Whether this attach is the Neovim's first UI (`firstAttach`): it
  * is still starting — an `--embed` Neovim waits for its first UI before it
  * reads the config — and no attach of DevHub's has come while it did (a page
  * that loaded again meanwhile attaches as to a Neovim that had a UI).
  */
 export const FIRST_UI_LUA = `
 local M = package.loaded["devhub_gui"]
-return vim.v.vim_did_enter == 0 and not (M and M._attached_first_ui)
+if vim.v.vim_did_enter ~= 0 or (M and M._attached_first_ui) then
+  error("${NOT_FIRST_UI}")
+end
 `;
+
+/**
+ * The first UI a Neovim has: an `--embed` one (a pane's `nvim`, a
+ * `:restart`'s new server) waits for it before it reads the config or
+ * opens a file, and has no window grids a UI before left. So it is
+ * attached once, at its size, with no priming attach: the config runs and
+ * the windows are laid out at the size they are drawn at, and Neovim's
+ * first screen is the page's first frame. The attach zeroes `cmdheight`
+ * before the config is read, so it is put back in the same request
+ * (`_attached_first`, before Neovim goes on to the config), and the value
+ * the config leaves is the person's, read once Neovim has started
+ * (`_keep_cmdheight`, or at `VimEnter` when Neovim answered that while the
+ * config waited on something), and `background` is the theme's (above). These calls follow the setup and
+ * `FIRST_UI_LUA` in its request.
+ */
+function firstAttach(
+	cols: number,
+	rows: number,
+	background: "dark" | "light" | undefined,
+): readonly (readonly [string, readonly unknown[]])[] {
+	return [
+		// The `background` DevHub's theme has, before the config: a TUI's
+		// Neovim asks its terminal for it at the same point, and a config that
+		// names no colorscheme (`--clean`) would otherwise draw its first
+		// screen dark, and light only once DevHub's theme is told after it
+		// started. The person's config sets its own over it.
+		...(background === undefined
+			? []
+			: ([["nvim_set_option_value", ["background", background, {}]]] as const)),
+		[
+			"nvim_exec_lua",
+			[
+				"local M = package.loaded['devhub_gui']; if M and M._before_attach then M._before_attach() end",
+				[],
+			],
+		],
+		[
+			"nvim_ui_attach",
+			[
+				Math.max(1, Math.floor(cols)),
+				Math.max(1, Math.floor(rows)),
+				uiAttachOptions(),
+			],
+		],
+		[
+			"nvim_exec_lua",
+			[
+				"local M = package.loaded['devhub_gui']; if M and M._attached_first then M._attached_first() end",
+				[],
+			],
+		],
+	];
+}
 
 /**
  * Run on the server at every attach, with this connection's channel id.
@@ -1087,8 +1169,64 @@ export interface NeovimUiAttach {
 	readonly version: string;
 }
 
+/**
+ * DevHub's Lua, run in this order at every attach (`SETUP_LUA` with the
+ * channel, the rest with nothing) before the first UI's check. The build
+ * compiles each to bytecode (`neovimBytecode.ts`, `build:nvim-lua`).
+ */
+export const SETUP_CHUNKS: readonly LuaChunk[] = [
+	{ name: "setup", lua: SETUP_LUA },
+	// What a pane's program needs to follow a `:restart`.
+	{ name: "restart", lua: RESTART_STATE_LUA },
+	// DevHub's own windows kept out of a session (`neovimSession.ts`).
+	{ name: "session", lua: SESSION_LUA },
+	// Views (framed or not), inline cards and popups (`gui.view`,
+	// `gui.inline`, `gui.popup`): the same module, grown by its own file.
+	{ name: "layers", lua: LAYERS_LUA },
+	// Each window's footer in its status line row (`gui.statusline`).
+	{ name: "statusline", lua: STATUSLINE_LUA },
+	// Where virtual text and folds' text are, for a proportional face.
+	{ name: "decor", lua: DECOR_LUA },
+	// Messages: cmdheight held through the attach, the pager, `q:`.
+	{ name: "messages", lua: MESSAGES_LUA },
+];
+
+/** A call of an `nvim_call_atomic` failed: which one, by its index. */
+class AtomicCallError extends NeovimRpcError {
+	constructor(
+		method: string,
+		detail: unknown,
+		readonly index: number,
+	) {
+		super(method, detail);
+	}
+}
+
+/** What Neovim says to an `nvim_ui_attach` on a channel that has a UI. */
+const ALREADY_ATTACHED = "UI already attached";
+
+function alreadyAttached(error: unknown): boolean {
+	return (
+		error instanceof NeovimRpcError && error.message.includes(ALREADY_ATTACHED)
+	);
+}
+
 export class NeovimUi {
+	/**
+	 * Whether this channel is attached as a UI. This is its one owner:
+	 * nothing else on this connection calls `nvim_ui_attach`, and an attach
+	 * asked while one runs joins it (`attaching`) — Neovim refuses a second
+	 * `nvim_ui_attach` on a channel that has a UI.
+	 */
 	private attached = false;
+	/** The attach running now, which an attach asked meanwhile joins. */
+	private attaching:
+		| {
+				readonly done: Promise<NeovimUiAttach>;
+				cols: number;
+				rows: number;
+		  }
+		| undefined;
 	/** Attached a moment only to free stale grids: nothing it says is drawn. */
 	private priming = false;
 	private sink: NeovimUiSink | undefined;
@@ -1098,6 +1236,8 @@ export class NeovimUi {
 			notify(method: string, params: readonly unknown[]): void;
 		},
 		private readonly clipboard: NeovimClipboard,
+		/** What DevHub's chunks are sent as (`neovimBytecode.ts`). */
+		private readonly setupLua: SetupLua = SETUP_LUA_CODE,
 	) {
 		client.onNotification?.((method, params) => {
 			this.notified(method, params);
@@ -1105,24 +1245,87 @@ export class NeovimUi {
 		client.onRequest?.((method, params) => this.requested(method, params));
 	}
 
-	/** Attach (again) as the UI, the page at `sink` hearing what it draws. */
+	/**
+	 * Attach (again) as the UI, the page at `sink` hearing what it draws.
+	 *
+	 * Asked while an attach runs (main attached a pane's Neovim as the
+	 * control client named it, and the page asked too), it joins that one
+	 * instead of attaching again — Neovim would refuse the second
+	 * `nvim_ui_attach` on the channel ("UI already attached"), and the page
+	 * stay blank — and the UI is then resized to this size, `sink` hearing
+	 * what it draws from here. Only an attach asked once the last one is
+	 * done attaches anew (a page that started over).
+	 */
 	async attach(
 		sink: NeovimUiSink,
 		cols: number,
 		rows: number,
+		background?: "dark" | "light",
+	): Promise<NeovimUiAttach> {
+		for (;;) {
+			const running = this.attaching;
+			if (running === undefined) break;
+			this.sink = sink;
+			const joined = await running.done.then(
+				(attach) => attach,
+				() => undefined,
+			);
+			// It failed: the next to come attaches anew, the rest join that.
+			if (joined === undefined || !this.attached) continue;
+			if (running.cols !== cols || running.rows !== rows) {
+				running.cols = cols;
+				running.rows = rows;
+				await this.client
+					.request("nvim_ui_try_resize", [
+						Math.max(1, Math.floor(cols)),
+						Math.max(1, Math.floor(rows)),
+					])
+					.catch(() => undefined);
+			}
+			return joined;
+		}
+		const attaching = {
+			done: this.attachNow(sink, cols, rows, background),
+			cols,
+			rows,
+		};
+		this.attaching = attaching;
+		try {
+			return await attaching.done;
+		} finally {
+			if (this.attaching === attaching) this.attaching = undefined;
+		}
+	}
+
+	private async attachNow(
+		sink: NeovimUiSink,
+		cols: number,
+		rows: number,
+		background?: "dark" | "light",
 	): Promise<NeovimUiAttach> {
 		this.sink = sink;
-		const info = (await this.client.request("nvim_get_api_info", [])) as [
-			number,
-			{ version?: { major?: number; minor?: number; patch?: number } },
+		// Both answered at once, even while Neovim is starting (fast calls):
+		// one round trip, not two (over SSH, each one to the host).
+		const [info, firstMode] = (await Promise.all([
+			this.client.request("nvim_get_api_info", []),
+			this.client.request("nvim_get_mode", []),
+		])) as [
+			[
+				number,
+				{ version?: { major?: number; minor?: number; patch?: number } },
+			],
+			{ readonly blocking?: boolean } | undefined,
 		];
 		const channel = info[0];
 		// A Neovim at a prompt (hit-enter, more, confirm) answers nothing but
 		// fast calls until it is dismissed, and nothing is attached to see it.
 		for (let attempt = 0; attempt < 3; attempt += 1) {
-			const mode = (await this.client.request("nvim_get_mode", [])) as
-				| { readonly blocking?: boolean }
-				| undefined;
+			const mode =
+				attempt === 0
+					? firstMode
+					: ((await this.client.request("nvim_get_mode", [])) as
+							| { readonly blocking?: boolean }
+							| undefined);
 			if (mode?.blocking !== true) break;
 			await this.client.request("nvim_input", ["<Esc>"]);
 			await new Promise((resolve) => setTimeout(resolve, 30));
@@ -1137,23 +1340,60 @@ export class NeovimUi {
 		// DevHub's Lua, in one request (`atomically`): each part runs only
 		// once the one before it has, as when they were asked one by one, but
 		// without a round trip each — over SSH, each a round trip to the host.
-		const setup = await this.atomically([
-			["nvim_exec_lua", [SETUP_LUA, [channel]]],
-			// What a pane's program needs to follow a `:restart`.
-			["nvim_exec_lua", [RESTART_STATE_LUA, []]],
-			// DevHub's own windows kept out of a session (`neovimSession.ts`).
-			["nvim_exec_lua", [SESSION_LUA, []]],
-			// Views (framed or not), inline cards and popups (`gui.view`,
-			// `gui.inline`, `gui.popup`): the same module, grown by its own file.
-			["nvim_exec_lua", [LAYERS_LUA, []]],
-			// Where virtual text and folds' text are, for a proportional face.
-			["nvim_exec_lua", [DECOR_LUA, []]],
-			// Messages: cmdheight held through the attach, the pager, `q:`.
-			["nvim_exec_lua", [MESSAGES_LUA, []]],
+		// A Neovim's first UI is attached in the same request
+		// (`attachFirst`): the check before it fails for any other, which
+		// ends the request there.
+		// Each chunk is sent as the bytecode the build compiled it to, where
+		// there is one for this Neovim (`neovimBytecode.ts`): Neovim loads it
+		// without compiling the source again.
+		const setupCalls = (
+			code: (lua: string) => string | Uint8Array,
+		): readonly (readonly [string, readonly unknown[]])[] => [
+			...SETUP_CHUNKS.map(
+				(chunk, index) =>
+					[
+						"nvim_exec_lua",
+						[code(chunk.lua), index === 0 ? [channel] : []],
+					] as const,
+			),
 			["nvim_exec_lua", [FIRST_UI_LUA, []]],
-		]);
-		if (setup[6] === true) {
-			await this.attachFirst(cols, rows);
+			...firstAttach(cols, rows, background),
+		];
+		const notFirst = (error: unknown) => {
+			if (
+				error instanceof NeovimRpcError &&
+				error.message.includes(NOT_FIRST_UI)
+			)
+				return undefined;
+			// A call after the attach failed (DevHub's Lua once attached):
+			// the channel has its UI all the same, and is not left believed
+			// unattached — the next attach would be refused.
+			const attachAt = calls.findIndex(
+				([method]) => method === "nvim_ui_attach",
+			);
+			if (error instanceof AtomicCallError && error.index > attachAt) {
+				this.attached = true;
+			}
+			throw error;
+		};
+		let calls = setupCalls((lua) => this.setupLua.code(lua, version));
+		const setup = await this.atomically(calls).catch((error: unknown) => {
+			// A chunk sent as bytecode failed (a Neovim whose LuaJIT does
+			// not take it): the chunks before it ran, and every chunk is
+			// run again at each attach anyway, so all of them go again as
+			// source, and this Neovim version is sent source from now on.
+			const failed = calls[error instanceof AtomicCallError ? error.index : -1];
+			if (failed?.[1][0] instanceof Uint8Array) {
+				this.setupLua.bytecodeRefused(version);
+				calls = setupCalls((lua) => lua);
+				return this.atomically(calls).catch(notFirst);
+			}
+			return notFirst(error);
+		});
+		// Every call answered: the attach in it happened.
+		if (setup?.length === calls.length) {
+			this.attached = true;
+			await this.afterAttach();
 			return { version };
 		}
 		// A Neovim that had a multigrid UI before (DevHub restarted, the page
@@ -1171,11 +1411,11 @@ export class NeovimUi {
 		try {
 			// At another size, so every window moves or resizes and is placed
 			// again (`win_pos`) at the real attach: an unmoved one would not be.
-			await this.client.request("nvim_ui_attach", [
+			await this.uiAttach(
 				Math.max(20, Math.floor(cols / 2)),
 				Math.max(6, Math.floor(rows / 2)),
 				{ rgb: true, ext_linegrid: true },
-			]);
+			);
 			await this.client.request("nvim_command", ["redraw!"]);
 			await this.client.request("nvim_ui_detach", []);
 		} finally {
@@ -1186,11 +1426,11 @@ export class NeovimUi {
 			"local M = package.loaded['devhub_gui']; if M and M._before_attach then M._before_attach() end",
 			[],
 		]);
-		await this.client.request("nvim_ui_attach", [
+		await this.uiAttach(
 			Math.max(1, Math.floor(cols)),
 			Math.max(1, Math.floor(rows)),
 			uiAttachOptions(),
-		]);
+		);
 		this.attached = true;
 		await this.afterAttach();
 		// The sizes the priming attach spread, put back once the command line
@@ -1216,42 +1456,36 @@ export class NeovimUi {
 	 * started (`_keep_cmdheight`, or at `VimEnter` when Neovim answered that
 	 * while the config waited on something).
 	 */
-	private async attachFirst(cols: number, rows: number): Promise<void> {
-		await this.atomically([
-			[
-				"nvim_exec_lua",
-				[
-					"local M = package.loaded['devhub_gui']; if M and M._before_attach then M._before_attach() end",
-					[],
-				],
-			],
-			[
-				"nvim_ui_attach",
-				[
-					Math.max(1, Math.floor(cols)),
-					Math.max(1, Math.floor(rows)),
-					uiAttachOptions(),
-				],
-			],
-			[
-				"nvim_exec_lua",
-				[
-					"local M = package.loaded['devhub_gui']; if M and M._attached_first then M._attached_first() end",
-					[],
-				],
-			],
-		]);
-		this.attached = true;
-		await this.afterAttach();
+
+	/**
+	 * `nvim_ui_attach` outside the setup's request. A channel Neovim says
+	 * has a UI already (one this UI did not know it had) is detached first
+	 * and attached again: a refused attach would leave the page blank.
+	 */
+	private async uiAttach(
+		cols: number,
+		rows: number,
+		options: Record<string, unknown>,
+	): Promise<void> {
+		try {
+			await this.client.request("nvim_ui_attach", [cols, rows, options]);
+		} catch (error) {
+			if (!alreadyAttached(error)) throw error;
+			await this.client.request("nvim_ui_detach", []);
+			await this.client.request("nvim_ui_attach", [cols, rows, options]);
+		}
 	}
 
-	/** Once attached: cmdheight the person's again, the GUI windows told again. */
+	/**
+	 * Once attached: cmdheight the person's again, the GUI windows told
+	 * again, and the pane's `nvim` told its UI is here (`UI_ATTACHED_LUA`).
+	 */
 	private async afterAttach(): Promise<void> {
 		// The GUI windows already open (a DevHub restart, a page reload) are
 		// told again: the page knew none of them.
 		await this.client
 			.request("nvim_exec_lua", [
-				"local M = package.loaded['devhub_gui']; if M and M._keep_cmdheight then M._keep_cmdheight() end; if M and M._replay then M._replay() end",
+				`local M = package.loaded['devhub_gui']; if M and M._keep_cmdheight then M._keep_cmdheight() end; if M and M._replay then M._replay() end\n${UI_ATTACHED_LUA}`,
 				[],
 			])
 			.catch(() => undefined);
@@ -1271,7 +1505,7 @@ export class NeovimUi {
 		const failed = answer?.[1];
 		if (Array.isArray(failed)) {
 			const method = calls[failed[0]]?.[0] ?? "nvim_call_atomic";
-			throw new NeovimRpcError(method, [failed[1], failed[2]]);
+			throw new AtomicCallError(method, [failed[1], failed[2]], failed[0]);
 		}
 		return answer?.[0] ?? [];
 	}

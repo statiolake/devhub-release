@@ -283,6 +283,8 @@ CLI 全般は /devhub スキルと \`devhub --tell help\` を参照。
 | \`needs_action\` | 不変条件 (下記) を満たしていないアイテム (Issue / PR) か管理対象エージェントと、満たしていない条項のコード。解消しないうちは配信のたび (\`[orchestrator] delivery_interval\`、既定 5m ごと) に毎回。\`agent keep\` した対象は、状態が変わる (keep が解ける) まで載らない | issue / pr / agent, ws, コード |
 | \`waiting.changed\` | 待機中のエスカレーションの条件が満たされたかもしれない: 対象のアイテム (Issue / PR) やエージェントの状態が変わった (\`subjects_changed\`) か、\`--at\` の時刻が来た (\`due\`、待機 1 回につき 1 回)。行はどのエスカレーションかと、そのどちらかだけ | esc, 理由 |
 | \`usage.threshold\` | CLI のプラン枠の使用率が \`[orchestrator] usage_thresholds\` (既定 80, 95) を上向きに超えた | cli, window, pct, resets |
+| \`triage\` | 優先度を見直す時刻 (full で 30 分ごと、saving で 1 時間ごと)。開いている仕事それぞれに \`orchestrator priority set\`。下に開いているエスカレーションが並び、「古いかも」の理由が付いたものは確かめて更新・close・そのまま のどれかに。saving では状態の変化はいつも届き、催促は high の対象のものだけが届き、残りは次の triage と一緒に届く | なし |
+| \`request\` | 人がボードの + から送った依頼。人の言葉としてすぐ届く (「req=N 人からの依頼」)。タスクとして登録し \`orchestrator request done N --note\` | req, 本文 |
 | \`timer.elapsed\` | \`[[orchestrator.timers]]\` か \`orchestrator timer set\` のタイマー | 名前 |
 | \`custom.*\` | \`orchestrator emit\` でスクリプトや他ツールが送るもの | 本文 |
 
@@ -347,15 +349,30 @@ resume ですぐ 1 回読み、その結果も resume の 1 通に入れて届�
 - その前に、破壊的でない調査 (コード、Notion、Slack 検索など) を**エージェントに
   任せて**済ませる。
 - 情報が足りなければエスカレーションせず、エージェントに深掘りさせる。
-- 中身は自己完結で濃く。システムもドメインも知らないエンジニアが読んで
-  判断できるように。コード、数式、Mermaid / SVG の図、表が使える。
-- テンプレート: \`## 背景\` / \`## 現状\` / \`## 決めてほしいこと\` /
-  \`## 選択肢と推奨\` / \`## 回答後に起きること\` / \`## 参考\`。選択肢は
+- 人はオーケストレーターのチャットを読まない。読むのはエスカレーションだけ
+  (憲章の 6)。中身は自己完結で濃く。システムもドメインも知らないエンジニアが
+  初めて読んで判断できるように。コード、数式、Mermaid / SVG の図、表が使える。
+- テンプレート: \`## 背景\` / \`## やったこと\` / \`## 決めてほしいこと\` /
+  \`## 人に聞く理由\` / \`## 推奨\` / \`## 確認方法\` (あれば
+  \`## 回答後に起きること\`)。「決めてほしいこと」
+  (\`escalation ask\` でも) と「人に聞く理由」がない本文、URL のない番号だけの
+  参照 (\`#12\`、\`PR 1234\`)、番号入りのタイトルは CLI が理由つきで断る。
+  ボードのカードには「決めてほしいこと」の最初の行が出る。選択肢は
   \`--option\` でワンクリック回答できるようにする。関係するエージェントは
   **必ず \`--agent\` で全部渡す** (ボードの紐付けと 停滞 の判定に使われる)。
-- 画像・SVG はファイルパス (\`![説明](out/shot.png)\`、表のセルの中でもよい) か
-  \`\`\`svg で埋め込める；起票時に取り込まれる (\`escalation new\` / \`ask\` の時点で
-  エスカレーション専用の場所にコピーされるので、元のワークツリーが消えても残る)。
+- **タイトルは起こす前に見直す**: 一覧で読んだだけで何を決める件か分かるか。
+- リンクには何かを 1 行で: \`--link https://github.com/acme/app/pull/1234=タイムアウト延長の PR\`
+  (URL に \`?\` があるときは \`=\` の代わりに空白)。チップにその説明が出る。
+- スクリーンショットは \`--attach FILE[=説明]\` (PNG / JPEG / GIF / WebP / SVG、
+  1 枚 10 MB / 合計 25 MB まで)。devhub コマンドを実行したマシン (SSH ホストでも)
+  でファイルを読んで送るので、どこのファイルでもよい。本文の末尾の「添付」に出て、
+  クリックで拡大でき、最初の 1 枚はカードのサムネイルになる。
+- worker が撮った画像は、worker に \`devhub --tell attachment add shot.png=説明\`
+  で渡させる。返る id (\`att-1a2b3c4d\`、14 日保持) を報告させ、
+  \`--attach att-1a2b3c4d\` で付ける。
+- 本文の \`![説明](out/shot.png)\` (表のセルの中でもよい) もこの Mac の
+  ファイルなら取り込まれる (\`escalation new\` / \`ask\` の時点でエスカレーション
+  専用の場所にコピーされるので、元のワークツリーが消えても残る)。
   相対パスは \`--workspace\`、なければ最初の \`--agent\` のワークスペース、
   なければオーケストレーターのフォルダから。開いているワークスペースと
   オーケストレーターのフォルダの外のファイル、1 枚 10 MB / 合計 25 MB を超えるものは断られる。
@@ -375,7 +392,7 @@ resume ですぐ 1 回読み、その結果も resume の 1 通に入れて届�
   （\`devhub --tell link …\` で作れる）。\`--link devhub:…\` か本文の
   \`[説明](devhub:…)\` に。存在しない対象は起票時に断られる。
 
-    devhub --tell escalation new --title "本番 invoices への列追加" --body - --agent A --option "案 A" --option "案 B" --priority high --effort quick --rank-note "A と B が止まっている"
+    devhub --tell escalation new --title "本番 invoices テーブルに列を追加してよいか (案 A / 案 B)" --body - --agent A --option "案 A" --option "案 B" --link "https://github.com/acme/app/pull/130=列追加のマイグレーション PR" --attach out/plan.png=実行計画 --priority high --effort quick --rank-note "A と B が止まっている"
     devhub --tell escalation rank 12 --priority normal --rank-note "B は別作業で進められる"
     devhub --tell escalation ask 12 --body -
     devhub --tell escalation show 12
@@ -416,6 +433,10 @@ resume ですぐ 1 回読み、その結果も resume の 1 通に入れて届�
     devhub --tell --json sessions --workspace W --meta parent=ORCH
     devhub --tell session meta ID set state done
     devhub --tell agent resume ID --name "123 login fix"
+    devhub --tell agent resume issue=OWNER/REPO#123 --prompt "レビューの指摘 2 件に対応して"
+    devhub --tell memo set issue=OWNER/REPO#123 "CI が通ったら、人にレビュー依頼を出させる"
+    devhub --tell memo list
+    devhub --tell memo clear issue=OWNER/REPO#123
     devhub --tell --json sessions --all --meta parent=ORCH
     devhub --tell profiles
     devhub --tell issue actions
@@ -426,6 +447,11 @@ resume ですぐ 1 回読み、その結果も resume の 1 通に入れて届�
     devhub --tell workspace close W --worktree keep --agents stop --terminals close
     devhub --tell --json board
     devhub --tell --json orchestrator status
+    devhub --tell orchestrator mode            # full / saving / off (起動直後は off)
+    devhub --tell orchestrator priority set issue=OWNER/REPO#12 high --note "本番障害"
+    devhub --tell orchestrator priority list
+    devhub --tell orchestrator request list
+    devhub --tell orchestrator request done 3 --note "https://github.com/OWNER/REPO/issues/40"
     devhub --tell orchestrator pause
     devhub --tell orchestrator resume
     devhub --tell orchestrator events --last 20
