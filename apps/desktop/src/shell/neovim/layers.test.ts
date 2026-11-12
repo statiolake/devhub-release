@@ -1,5 +1,5 @@
 import { describe, expect, it } from "vitest";
-import { NO_LAYERS, applyLayerEvent } from "./layers";
+import { NO_LAYERS, applyLayerEvent, frameClaims } from "./layers";
 
 describe("buffer-backed GUI layers on the page", () => {
   it("keeps a view's items by line, plain lines as their text, and its keys", () => {
@@ -21,6 +21,44 @@ describe("buffer-backed GUI layers on the page", () => {
     expect(view?.keys).toEqual([["j/k", "move"]]);
     expect(view?.hl.get("Normal")).toMatchObject({ fg: 1, bg: 2 });
     expect(applyLayerEvent(state, "view_clear", { id: 3 }).views.size).toBe(0);
+  });
+
+  it("keeps a tree view's depths, sticky items, indent and row height", () => {
+    const state = applyLayerEvent(NO_LAYERS, "view", {
+      id: 4,
+      indent: 16,
+      row_height: 22,
+      items: [
+        { line: 1, text: "root", depth: 0, sticky: true },
+        { line: 2, text: "src", depth: 1 },
+        { line: 3, text: "deep", depth: 900 },
+        { line: 4, text: "bad", depth: -1 },
+      ],
+    });
+    const view = state.views.get(4);
+    expect(view?.indent).toBe(16);
+    expect(view?.rowHeight).toBe(22);
+    expect(view?.items.map((i) => [i.line, i.depth, i.sticky])).toEqual([
+      [1, 0, true],
+      [2, 1, undefined],
+      [3, 64, undefined],
+      [4, undefined, undefined],
+    ]);
+    const plain = applyLayerEvent(NO_LAYERS, "view", { id: 5, items: [] });
+    expect(plain.views.get(5)?.indent).toBeUndefined();
+  });
+
+  it("keeps a view's visual lines from its place", () => {
+    const state = applyLayerEvent(NO_LAYERS, "layers", {
+      views: [
+        { id: 3, win: 1000, cursor: 4, current: true, visual: [2, 4] },
+        { id: 4, win: 1001, cursor: 1, current: false, visual: [3, 1] },
+      ],
+    });
+    expect(state.placedViews).toEqual([
+      { id: 3, win: 1000, cursor: 4, current: true, visual: [2, 4] },
+      { id: 4, win: 1001, cursor: 1, current: false },
+    ]);
   });
 
   it("keeps a card only with a node", () => {
@@ -91,10 +129,13 @@ describe("buffer-backed GUI layers on the page", () => {
       popups: [
         { id: 4, win: 1000, row: 3, base: 0, col: 7, focused: true },
         { id: 5 },
+        // on the command line: the byte it lines up with
+        { id: 6, cmdline: 4, focused: false },
       ],
     });
     expect(state.placedPopups).toEqual([
       { id: 4, win: 1000, row: 3, base: 0, col: 7, focused: true },
+      { id: 6, win: 0, row: 0, col: 0, base: 0, cmdline: 4, focused: false },
     ]);
     state = applyLayerEvent(state, "popup_scroll", {
       id: 4,
@@ -259,5 +300,32 @@ describe("buffer-backed GUI layers on the page", () => {
         preview,
       },
     ]);
+  });
+
+  it("keeps the last settled seq, and the windows the frames claim", () => {
+    const placed = applyLayerEvent(NO_LAYERS, "layers", {
+      frames: [
+        {
+          id: 1,
+          win: 1006,
+          wins: [1006, 1007, 1008, 1009],
+          frame: { row: 1, col: 7, width: 54, height: 25, top: 0 },
+          list: { row: 3, col: 7, width: 30, height: 22, top: 0, cursor: 1 },
+        },
+      ],
+    });
+    expect(frameClaims(placed.placedFrames)).toEqual(
+      new Map([
+        [1006, 1006],
+        [1007, 1006],
+        [1008, 1006],
+        [1009, 1006],
+      ]),
+    );
+    const settled = applyLayerEvent(placed, "settled", { seq: 7 });
+    expect(settled.settled).toBe(7);
+    // An older answer, or none, changes nothing.
+    expect(applyLayerEvent(settled, "settled", { seq: 5 })).toBe(settled);
+    expect(applyLayerEvent(settled, "settled", {})).toBe(settled);
   });
 });

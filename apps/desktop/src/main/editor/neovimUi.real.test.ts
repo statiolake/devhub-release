@@ -1151,6 +1151,66 @@ describe.skipIf(NVIM === undefined)("DevHub as a real Neovim's UI", () => {
 		h.ui.client.close();
 	});
 
+	it("puts a popup against the command line's box, and closes it with the command line", async () => {
+		const h = await attached(60, 20);
+		const waitFor = async (check: () => boolean, what: string) => {
+			const deadline = Date.now() + 3_000;
+			while (!check()) {
+				if (Date.now() > deadline)
+					throw new Error(`timed out waiting for ${what}`);
+				await new Promise((resolve) => setTimeout(resolve, 20));
+			}
+		};
+		const all = (kind: string) => h.gui.events.filter((e) => e.kind === kind);
+		const last = (kind: string) =>
+			all(kind).at(-1)?.payload as Record<string, unknown> | undefined;
+		const popups = (): Record<string, unknown>[] => {
+			const v = last("layers")?.["popups"];
+			return Array.isArray(v) ? (v as Record<string, unknown>[]) : [];
+		};
+		const lua = (code: string) => h.ui.request("nvim_exec_lua", [code, []]);
+		expect(await lua("return require('devhub_gui').popup_cmdline")).toBe(true);
+		// No command line: nothing to stand on.
+		expect(
+			await lua(
+				"return require('devhub_gui').popup{ anchor = 'cmdline', component = { type = 'text', text = 'x' } } == nil",
+			),
+		).toBe(true);
+		await h.ui.request("nvim_input", [":echo abcdef"]);
+		await waitFor(() => h.state.cmdline.length > 0, "the command line");
+		await lua(`_G.closed = 0
+			_G.cp = require('devhub_gui').popup{ anchor = { cmdline = 5 }, close_on = {},
+				component = { type = 'text', text = 'abcdef', anchor = true },
+				on_close = function() _G.closed = _G.closed + 1 end }
+			_G.cp:focus()`);
+		await waitFor(() => popups().length === 1, "the popup placed");
+		// The byte it is lined up with; the page knows where the box is.
+		expect(popups()[0]).toMatchObject({ cmdline: 5, focused: false });
+		expect(popups()[0]?.["win"]).toBeUndefined();
+		// Up from the command line, as Neovim's wildmenu.
+		expect(last("popup")).toMatchObject({ placement: "above" });
+		// Past the text: its end.
+		await lua(
+			"_G.far = require('devhub_gui').popup{ anchor = { cmdline = 99 }, placement = 'below', close_on = {}, component = { type = 'text', text = 'y' } }",
+		);
+		await waitFor(() => popups().length === 2, "the second placed");
+		expect(popups().map((p) => p["cmdline"])).toEqual(
+			expect.arrayContaining([5, 11]),
+		);
+		expect(last("popup")).toMatchObject({ placement: "below" });
+		// Typing keeps it; leaving the command line closes both.
+		await h.ui.request("nvim_input", ["g"]);
+		await new Promise((resolve) => setTimeout(resolve, 100));
+		expect(all("popup_clear")).toHaveLength(0);
+		await h.ui.request("nvim_input", ["<Esc>"]);
+		await waitFor(() => all("popup_clear").length === 2, "closed");
+		expect(await lua("return { _G.closed, _G.cp:is_open() }")).toEqual([
+			1,
+			false,
+		]);
+		h.ui.client.close();
+	});
+
 	it("keeps a popup where it was when text goes in at its anchor", async () => {
 		const h = await attached(60, 20);
 		const waitFor = async (check: () => boolean, what: string) => {
@@ -1279,6 +1339,61 @@ describe.skipIf(NVIM === undefined)("DevHub as a real Neovim's UI", () => {
 				"ONE",
 			"the edit",
 		);
+		// A double click reaches the view's on_click as two clicks.
+		await h.ui.request("nvim_exec_lua", [
+			"local M = require('devhub_gui'); local id, win = ...; M._layers_click('view', id, win, 3, nil, 2)",
+			[view.id, placed.win],
+		]);
+		expect(
+			await h.ui.request("nvim_exec_lua", ["return _G.clicked", []]),
+		).toEqual(["badge2", "item2", "item3"]);
+		// Visual mode over it: the lines selected go with its place.
+		await h.ui.request("nvim_input", ["ggVj"]);
+		await waitFor(() => {
+			const v = list(last("layers")?.["views"])[0] as
+				| { visual?: unknown }
+				| undefined;
+			return JSON.stringify(v?.visual) === "[1,2]";
+		}, "the visual lines");
+		await h.ui.request("nvim_input", ["<Esc>"]);
+		await waitFor(
+			() =>
+				(list(last("layers")?.["views"])[0] as { visual?: unknown })?.visual ===
+				undefined,
+			"no visual lines after it",
+		);
+		// A tree: an item's depth and stickiness, the view's indent and row
+		// height go to the page.
+		await h.ui.request("nvim_exec_lua", [
+			`local gui = require('devhub_gui')
+			local buf = vim.api.nvim_create_buf(false, true)
+			vim.api.nvim_buf_set_lines(buf, 0, -1, false, { 'root', 'src', 'a.ts' })
+			_G.tree = gui.view{ buf = buf, win = 'vsplit', indent = 16, row_height = 22,
+				items = function(lnum, line)
+					return { node = { type = 'text', text = line }, depth = math.max(lnum - 2, 0), sticky = lnum == 1 }
+				end }`,
+			[],
+		]);
+		await waitFor(
+			() => (last("view") as { indent?: number } | undefined)?.indent === 16,
+			"the tree view",
+		);
+		const tree = last("view") as {
+			row_height: number;
+			items: { line: number; depth?: number; sticky?: boolean }[];
+		};
+		expect(tree.row_height).toBe(22);
+		expect(tree.items.map((i) => [i.line, i.depth, i.sticky ?? false])).toEqual(
+			[
+				[1, 0, true],
+				[2, 0, false],
+				[3, 1, false],
+			],
+		);
+		await h.ui.request("nvim_exec_lua", [
+			"_G.tree:close(); vim.cmd('close')",
+			[],
+		]);
 
 		// An inline card under line 2 of a fresh window: two rows at first, as
 		// many as the page measures after.
@@ -1400,6 +1515,26 @@ describe.skipIf(NVIM === undefined)("DevHub as a real Neovim's UI", () => {
 			[],
 		]);
 		await waitFor(() => frames().length === 1, "the frame placed");
+		// The page asks to settle the floats it has not drawn: Lua sends
+		// where everything is, the frame's windows claimed, then `settled`
+		// with the page's seq, in that order on the stream the redraws use.
+		const before = h.gui.events.length;
+		await h.ui.request("nvim_exec_lua", [
+			"require('devhub_gui')._settle(...)",
+			[41],
+		]);
+		await waitFor(
+			() => h.gui.events.slice(before).some((e) => e.kind === "settled"),
+			"settled",
+		);
+		const after = h.gui.events.slice(before);
+		const settledAt = after.findIndex((e) => e.kind === "settled");
+		expect(after[settledAt]?.payload).toEqual({ seq: 41 });
+		const placedBefore = after
+			.slice(0, settledAt)
+			.filter((e) => e.kind === "layers")
+			.at(-1)?.payload as { frames?: { wins: number[] }[] } | undefined;
+		expect(placedBefore?.frames?.[0]?.wins).toHaveLength(4);
 		const view = last("view") as {
 			id: number;
 			items: unknown[];

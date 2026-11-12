@@ -44,6 +44,7 @@ import type { OverPart } from "./painter";
 import { createPortal } from "react-dom";
 import type { GridBox } from "./redraw";
 import { formatKeys } from "../../model/keyNotation";
+import { activeGuide, bandPart, guideX } from "./viewTree";
 
 interface Cell {
   readonly width: number;
@@ -54,6 +55,12 @@ interface Cell {
 export interface LayerHost {
   readonly cell: Cell;
   readonly boxes: readonly GridBox[];
+  /**
+   * A float's box as Neovim has laid it out now, drawn yet or not: a frame
+   * is committed with the paint that draws its windows (`claimWindows`),
+   * so it cannot wait for that paint's boxes.
+   */
+  readonly laidOut: (win: number) => GridBox | undefined;
   /** The grid's font family, for `mono` and icons. */
   readonly mono: string;
   readonly defaults: {
@@ -162,16 +169,23 @@ function GuiView({
     });
   };
 
-  // Keep the focused item in sight, moving as little as possible.
+  // Keep the focused item in sight, moving as little as possible — below
+  // the sticky items held at the top (a sticky one is always in sight).
   useLayoutEffect(() => {
     const el = scroller.current;
     if (!el) return;
-    const item = boxes()[focusedRef.current];
-    if (!item) return;
+    const all = boxes();
+    const index = focusedRef.current;
+    const item = all[index];
+    if (!item || content.items[index]?.sticky === true) return;
+    let inset = 0;
+    content.items.forEach((it, i) => {
+      if (it.sticky === true && i < index) inset += all[i]?.height ?? 0;
+    });
     el.scrollTop = revealScroll(
       el.scrollTop,
-      el.clientHeight,
-      item.top,
+      Math.max(0, el.clientHeight - inset),
+      item.top - inset,
       item.height,
     );
   });
@@ -179,10 +193,22 @@ function GuiView({
   const theme = themeFor(host, content.hl, () => undefined);
   const ring = ringColor(content.hl, theme.fg);
   const cursorLine = content.hl.get("CursorLine")?.bg;
-  const click = (line: number, action: number | null) => {
-    host.lua("_layers_click", ["view", content.id, place.win, line, action]);
+  const click = (line: number, action: number | null, clicks = 1) => {
+    host.lua("_layers_click", [
+      "view",
+      content.id,
+      place.win,
+      line,
+      action,
+      clicks,
+    ]);
     host.refocus();
   };
+  const indent = content.indent;
+  const guide =
+    indent !== undefined ? activeGuide(content.items, focused) : undefined;
+  const visual = place.visual;
+  const lines = content.items.map((item) => item.line);
 
   const style: CSSProperties = {
     left: box.col * cell.width,
@@ -200,6 +226,12 @@ function GuiView({
         : `color-mix(in srgb, ${rgbCss(theme.fg)} 8%, transparent)`,
     ["--nvim-muted" as string]:
       fgOf(content.hl, "Comment") ?? rgbCss(theme.fg, 0.55),
+    ["--nvim-visual" as string]: (() => {
+      const v = content.hl.get("Visual")?.bg;
+      return v !== undefined
+        ? rgbCss(v)
+        : `color-mix(in srgb, ${rgbCss(theme.fg)} 16%, transparent)`;
+    })(),
   };
   return (
     <div
@@ -246,6 +278,18 @@ function GuiView({
             item.node !== undefined &&
             (item.node.type === "stack" || item.node.type === "hstack") &&
             item.node.card === true;
+          const depth = indent !== undefined ? (item.depth ?? 0) : 0;
+          const band = bandPart(lines, index, visual);
+          const itemStyle: CSSProperties = {
+            ...(indent !== undefined
+              ? {
+                  paddingLeft: `calc(var(--nvim-view-pad) + ${String(depth * indent)}px)`,
+                }
+              : {}),
+            ...(content.rowHeight !== undefined
+              ? { minHeight: content.rowHeight }
+              : {}),
+          };
           return (
             <div
               key={item.line}
@@ -253,15 +297,39 @@ function GuiView({
                 "nvim-view-item",
                 index === focused ? "nvim-view-focused" : "",
                 isCard ? "nvim-view-card" : "",
+                band !== undefined
+                  ? `nvim-view-selected nvim-view-band-${band}`
+                  : "",
+                item.sticky === true ? "nvim-view-sticky" : "",
+                content.rowHeight !== undefined ? "nvim-view-row" : "",
               ]
                 .filter(Boolean)
                 .join(" ")}
+              style={itemStyle}
               data-line={item.line}
               onMouseDown={(event) => {
                 event.preventDefault();
-                click(item.line, null);
+                click(item.line, null, event.detail > 1 ? 2 : 1);
               }}
             >
+              {indent !== undefined
+                ? Array.from({ length: depth }, (_, level) => (
+                    <span
+                      key={`g${String(level)}`}
+                      className={
+                        guide !== undefined &&
+                        guide.level === level &&
+                        index >= guide.from &&
+                        index <= guide.to
+                          ? "nvim-view-guide nvim-view-guide-active"
+                          : "nvim-view-guide"
+                      }
+                      style={{
+                        left: `calc(var(--nvim-view-pad) + ${String(guideX(level, indent))}px)`,
+                      }}
+                    />
+                  ))
+                : null}
               {item.heading ? (
                 <div className="nvim-view-heading">
                   <ComponentTree node={item.heading} theme={theme} />
@@ -491,30 +559,60 @@ function InlineCard({
  * scrolls; taller content scrolls inside, with a fade at the clipped edge.
  * Neovim keeps the keys: a focused popup scrolls as Lua asks (j/k, <C-d>,
  * gg/G: `popupScrolls`); the wheel scrolls it here.
+ *
+ * A popup anchored to the command line (`anchor = 'cmdline'`) stands on
+ * DevHub's command-line box instead of a cell: above it (or under it), never
+ * over it — the box, its padding and line are its anchor's "cell" — its
+ * anchored node over the cell of the text's byte it names, following the
+ * box as it moves or grows; not drawn while no command line is shown.
  */
 export function Popups({
   layers,
   host,
   area,
+  cmdline,
 }: {
   readonly layers: Layers;
   readonly host: LayerHost;
   /** The editor's size, in pixels. */
   readonly area: { readonly width: number; readonly height: number };
+  /**
+   * The command line's box (editor pixels) and where a byte of its text
+   * is across, while one is shown.
+   */
+  readonly cmdline?: CmdlineAnchor | undefined;
 }) {
   useRide(host);
+  const { cell } = host;
   return (
     <>
       {layers.placedPopups.map((place) => {
         const content = layers.popups.get(place.id);
-        const box = host.boxes.find((b) => b.win === place.win);
-        if (!content || !box) return null;
+        if (!content) return null;
+        let anchor: PopupAnchor;
+        if (place.cmdline !== undefined) {
+          if (!cmdline) return null;
+          anchor = {
+            x: cmdline.x(place.cmdline),
+            y: cmdline.top,
+            height: cmdline.height,
+          };
+        } else {
+          const box = host.boxes.find((b) => b.win === place.win);
+          if (!box) return null;
+          anchor = {
+            x: (box.col + place.col) * cell.width,
+            y: (box.row + place.row) * cell.height,
+            height: cell.height,
+            ride: { win: place.win, base: place.base },
+          };
+        }
         return (
           <Popup
             key={place.id}
             content={content}
             place={place}
-            box={box}
+            anchor={anchor}
             host={host}
             area={area}
             scroll={layers.popupScrolls.get(place.id)}
@@ -523,6 +621,26 @@ export function Popups({
       })}
     </>
   );
+}
+
+/** The command line's box, for a popup anchored to it. */
+export interface CmdlineAnchor {
+  /** The box's top and height, in the editor's pixels. */
+  readonly top: number;
+  readonly height: number;
+  /** Where the cell of the text's byte `byte` (0-based) starts across. */
+  readonly x: (byte: number) => number;
+}
+
+/**
+ * What a popup stands on, in the editor's pixels: a cell (`height` the
+ * cell's, riding its window's text) or the command line's box.
+ */
+interface PopupAnchor {
+  readonly x: number;
+  readonly y: number;
+  readonly height: number;
+  readonly ride?: { readonly win: number; readonly base: number };
 }
 
 /**
@@ -574,14 +692,14 @@ export const POPUP_COLOURING_HOLD_MS = 400;
 function Popup({
   content,
   place,
-  box,
+  anchor,
   host,
   area,
   scroll,
 }: {
   readonly content: PopupContent;
   readonly place: PopupPlace;
-  readonly box: GridBox;
+  readonly anchor: PopupAnchor;
   readonly host: LayerHost;
   readonly area: { readonly width: number; readonly height: number };
   readonly scroll: PopupScroll | undefined;
@@ -674,14 +792,11 @@ function Popup({
     content.minWidth !== undefined
       ? Math.min(content.minWidth * cell.width, maxWidth)
       : undefined;
-  const anchorY = (box.row + place.row) * cell.height;
+  const anchorY = anchor.y;
   const layout = size
     ? placePopup({
-        anchor: {
-          x: (box.col + place.col) * cell.width - anchorDx,
-          y: anchorY,
-        },
-        cellHeight: cell.height,
+        anchor: { x: anchor.x - anchorDx, y: anchorY },
+        cellHeight: anchor.height,
         size,
         area,
         placement: content.placement,
@@ -707,9 +822,13 @@ function Popup({
     <div
       ref={root}
       className={`nvim-popup${place.focused ? " nvim-popup-focused" : ""}`}
-      data-ride-win={place.win}
-      data-ride-base={place.base}
-      data-ride-cut={`anchor:${String(anchorY - (layout?.top ?? 0))}`}
+      data-ride-win={anchor.ride?.win}
+      data-ride-base={anchor.ride?.base}
+      data-ride-cut={
+        anchor.ride
+          ? `anchor:${String(anchorY - (layout?.top ?? 0))}`
+          : undefined
+      }
       style={{
         left: layout?.left ?? 0,
         top: layout?.top ?? 0,

@@ -60,7 +60,12 @@ function agent(controlState: AgentControlState): AgentSnapshot {
   return {
     id: "11111111-1111-4111-8111-111111111111",
     workspaceId: "22222222-2222-4222-8222-222222222222",
-    profile: { id: "claude", kind: "claude", displayName: "Claude" },
+    profile: {
+      id: "claude",
+      kind: "claude",
+      displayName: "Claude",
+      args: [],
+    },
     profileId: "claude",
     profileKind: "claude",
     profileDisplayName: "Claude",
@@ -527,6 +532,34 @@ describe("how an Agent is shown, across the wire", () => {
     ]);
   });
 
+  it("says the model a Claude Agent's arguments name, and none when they name none", () => {
+    const base = agent({ kind: "running" });
+    const shown = snapshotWire(
+      snapshotOf([
+        workspace({ kind: "available" }, [
+          {
+            ...base,
+            profile: {
+              ...base.profile,
+              args: ["--model", "haiku"],
+            } as unknown as AgentSnapshot["profile"],
+          },
+        ]),
+      ]),
+      "ready",
+      () => undefined,
+      () => undefined,
+    );
+    expect(shown.workspaces[0]!.agents[0]!.model).toBe("haiku");
+    const none = snapshotWire(
+      snapshotOf([workspace({ kind: "available" }, [base])]),
+      "ready",
+      () => undefined,
+      () => undefined,
+    );
+    expect(none.workspaces[0]!.agents[0]).not.toHaveProperty("model");
+  });
+
   it("says how each Agent was launched", () => {
     const shown = snapshotWire(
       snapshotOf([
@@ -841,13 +874,13 @@ describe("the Orchestrator pane's intents", () => {
     expect(
       intentFromWire({
         type: "show_orchestrator_view",
-        view: { kind: "escalation", id: 3 },
+        view: { kind: "task", id: 3 },
         reason: "explicit",
         drawn: true,
       }),
     ).toEqual({
       type: "show_orchestrator_view",
-      view: { kind: "escalation", id: 3 },
+      view: { kind: "task", id: 3 },
       reason: "explicit",
       drawn: true,
     });
@@ -864,8 +897,8 @@ describe("the Orchestrator pane's intents", () => {
 
   it("refuses a view that names nothing", () => {
     for (const view of [
-      { kind: "escalation", id: 0 },
-      { kind: "escalation", id: 1.5 },
+      { kind: "task", id: 0 },
+      { kind: "task", id: 1.5 },
       { kind: "file", path: "" },
       { kind: "tab" },
     ])

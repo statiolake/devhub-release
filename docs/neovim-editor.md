@@ -1069,6 +1069,8 @@ local menu = gui.popup{ anchor = { buf, lnum, col }, min_width = 36, close_on = 
       ui.hstack{ ui.badge('f', { size = 'sm' }), ui.text('useState', { anchor = true, mono = true }) } },
     ui.stack{ pane = 'doc', max_height = 240, ui.md(doc) } } }
 menu:select(2); menu:pane('doc', ui.md(other)); menu:scroll(4, 'doc') -- the index; a pane alone
+local wild = gui.popup{ anchor = { cmdline = vim.fn.getcmdpos() - 1 }, close_on = {}, -- on the command line's box
+  component = ui.stack{ ui.stack{ band = 'PmenuSel', ui.text('restart', { anchor = true }) } } }
 local list = gui.view{ buf = lbuf, win = lwin, keys = { { '↩', 'open' } },            -- a framed view: a picker
   items = function(lnum, line) return ui.text(line) end,                             -- or { node, heading }
   on_click = function(lnum, clicks) end, on_scroll = function(rows) end, on_rows = function(rows) end,
@@ -1088,7 +1090,21 @@ local list = gui.view{ buf = lbuf, win = lwin, keys = { { '↩', 'open' } },    
   the wheel scrolls the list and moves the cursor to the nearest item in
   sight when its item leaves (`wheelFocus`). An edit to the buffer
   (`on_lines`) or `view:update()` draws it again; `keys` is a hint line at
-  the bottom. A view covers its window's grid, cursor included.
+  the bottom. A view covers its window's grid, cursor included. A click's
+  count goes to `on_click(lnum, clicks)` (2 for a double click). Visual
+  mode in its window draws the lines selected as one band in `Visual`'s
+  ground, rounded only at its ends (`bandPart`), the focus's ring inside
+  it: the place carries them (`visual`), for a plugin whose keys work on a
+  range.
+- **A tree** (`gui.view{ indent = px, row_height = px }`) — the same view,
+  its items `{ node, depth }`: DevHub indents each by its depth and draws
+  the guides down the rows, one hairline per level, the focused row's
+  level stronger over the run of its siblings (`viewTree.ts`); an item
+  with `sticky = true` stays at the top while the rows scroll under it,
+  and the focus is kept in sight below it; `row_height` is each item's
+  least height, its content centred (a dense list). The plugin keeps the
+  tree — DevHub knows only depths — so a file tree's plugin (nvim-tree,
+  through `nvim-tree-ui.devhub`) keeps its own keys and actions.
 - **A framed view** (`gui.view{ frame = … }`) — the same view drawn in a
   frame over a float instead of over its window: a picker's frontend,
   whoever's picker it is. The plugin lays out Neovim windows and DevHub
@@ -1109,7 +1125,21 @@ local list = gui.view{ buf = lbuf, win = lwin, keys = { { '↩', 'open' } },    
   their cells bare, with none of a float's frame, padding or shadow, and
   the frame draws its own line and shadow round the frame float (a
   `shadow` part under its grid, not cut by it), so the preview's cells
-  never cover the title above them or the hint row. snacks is
+  never cover the title above them or the hint row. That line is round at
+  the corners, where it bends in over the frame float's cells: the page's
+  panel is as round, and the painter cuts each claimed window's cells at
+  the frame float's rounded shape (`claimedShape`), or their square
+  corners would cover the line's arc there. A plugin shows its windows
+  before it makes them a view (and may flush them first), so the redraw
+  that shows a float can come before any word of its view: a float the
+  page has not drawn yet waits (`ClaimAsks`) until Lua has settled it
+  (`_settle`, run once Neovim is done with that tick: the placements, then
+  `settled`, on the redraws' stream), at most `SETTLE_WAIT_MS`. A framed
+  view's floats are drawn bare from their first frame, in the same frame
+  as the page's frame round them (the claim is taken as the frame is
+  committed, and painted at once); every float has one owner from the
+  start. A plugin that declares its view in a later tick than it shows
+  its windows is drawn as it was until then. snacks is
   drawn this way by
   [snacks-ui.devhub](https://github.com/statiolake/snacks-ui.devhub),
   outside devhub.nvim (`native-picker.md`).
@@ -1157,16 +1187,38 @@ local list = gui.view{ buf = lbuf, win = lwin, keys = { { '↩', 'open' } },    
   `handle:scroll(by, 'name')` scrolls it instead of the popup (a menu's
   documentation, under a list that stays). A popup with no room for all of
   itself takes the room from its pane first (`--nvim-pane-cut`, down to
-  three lines), so the list stays whole. In a popup the list's band is
-  inset `--float-band-inset` from the line on all four sides — the first
-  row's above, the last row's below, both sides alike — and rounded by the
-  rest of the corner, as the completion menu's; the list and a pane reach
-  out to that inset and pad their content back in (`--nvc-bleed`,
-  `neovim.css`), so the band's and the pane's edges line up and the words
-  stay a cell in. `min_width` (cells) keeps the popup from narrowing when
-  a part goes. A node with `anchor = true` (the first) is lined up with the
-  anchor's column: the popup moves left by the node's offset from its edge
-  (`anchorOffset`), so a menu's words start under the word being typed.
+  three lines), so the list stays whole. A popup holding a list has
+  everything in it inset `--float-band-inset` from the line on all four
+  sides alike (`neovim.css`), so the band is — the first row's above, the
+  last row's below, both sides — rounded by the rest of the corner, as the
+  completion menu's, and the band's and a pane's edges line up. DevHub adds
+  no cell across: how far the text is past that is each part's own `pad`
+  (a row's, a pane's), across as down, so a menu that pads as much across
+  as down has its text as far from the line on every side (blink-ui.devhub
+  pads 2px: the text 4px in, at the sides as above). `min_width` (cells)
+  keeps the popup from narrowing when a part goes. A node with
+  `anchor = true` (the first) is lined up with the anchor's column: the
+  popup moves left by the node's offset from its edge (`anchorOffset`), so
+  a menu's words start under the word being typed.
+
+  A popup may stand on the **command line** instead: `anchor = 'cmdline'`,
+  or `{ cmdline = col }` with `col` a 0-based byte of the command line's
+  text (`getcmdline()`; `getcmdpos() - 1`, or where a completion's word
+  starts). DevHub draws the command line itself (`ext_cmdline`, in its box:
+  `cmdlinePlace`), so the popup's "cell" is the whole box, its padding and
+  line included: it goes above the box (`placement = 'below'` puts it
+  under), or on the other side when that has the room and this one does
+  not, and is never over it (`placePopup` with the box's top and height).
+  Its anchored node is over the cell that byte is drawn on (`cmdline.ts`'s
+  `cmdlineByteCell`, the layout the box draws its text with: wide
+  characters, the indent). Neovim sends only the byte (`layers`' entry
+  `{ id, cmdline = col }`); the page puts it against the box where it is
+  now, so it follows the box as it moves or grows (a wrapped line, a
+  prompt) and is not drawn while no command line is shown. It closes when
+  the command line does (`CmdlineLeave`); `close_on` defaults to nothing,
+  and it has no keys to be given (`:focus()` does nothing: the command line
+  has them). Outside a command line `gui.popup` answers nil. blink-ui.devhub
+  draws blink.cmp's command-line menu this way.
   `ui.badge(text, { size = 'sm' })` is a badge as tall as a dense row's
   text.
 

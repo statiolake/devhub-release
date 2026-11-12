@@ -32,6 +32,10 @@ export interface ViewItem {
   /** Drawn above the item, not an item (a file's name over its matches). */
   readonly heading?: ComponentNode | undefined;
   readonly text: string;
+  /** In a tree (`ViewContent.indent`), how deep the row is: 0 at the top. */
+  readonly depth?: number | undefined;
+  /** Held at the top while the items scroll under it (a tree's root). */
+  readonly sticky?: boolean | undefined;
 }
 
 export interface ViewContent {
@@ -42,6 +46,13 @@ export interface ViewContent {
   readonly keys: readonly (readonly [string, string])[];
   /** Drawn in a frame over a float rather than over its windows. */
   readonly frame?: ViewFrame | undefined;
+  /**
+   * A tree: pixels per level of an item's `depth`. Each item is indented by
+   * its depth and the guides run down the rows, one per level.
+   */
+  readonly indent?: number | undefined;
+  /** Every item at least this tall (pixels), its content centred: a dense list. */
+  readonly rowHeight?: number | undefined;
 }
 
 export interface InlineContent {
@@ -57,6 +68,8 @@ export interface ViewPlace {
   /** The cursor's line in that window: the focused item. */
   readonly cursor: number;
   readonly current: boolean;
+  /** Visual mode in that window: the first and last lines selected. */
+  readonly visual?: readonly [number, number] | undefined;
 }
 
 /**
@@ -98,10 +111,16 @@ export interface PopupContent {
   readonly maxHeight: number | undefined;
 }
 
-/** A popup's anchor: its cell, from its window's top-left. */
+/**
+ * A popup's anchor: its cell, from its window's top-left — or, for one
+ * anchored to the command line (`anchor = 'cmdline'`), the byte of the
+ * command line's text it is lined up with (`cmdline`; `win`, `row` and
+ * `col` are then 0): the page knows where the box and that byte's cell are.
+ */
 export interface PopupPlace {
   readonly id: number;
   readonly win: number;
+  readonly cmdline?: number;
   readonly row: number;
   /** As an inline card's (`riders.ts`). */
   readonly base: number;
@@ -170,6 +189,12 @@ export interface Layers {
   readonly placedPopups: readonly PopupPlace[];
   readonly popupScrolls: ReadonlyMap<number, PopupScroll>;
   readonly placedFrames: readonly FramePlace[];
+  /**
+   * The last `settled` seq Lua answered (`_settle`): the placements
+   * here are those of Neovim's state after the floats the page asked about
+   * were shown (`ClaimAsks`).
+   */
+  readonly settled: number;
 }
 
 export const NO_LAYERS: Layers = {
@@ -182,6 +207,7 @@ export const NO_LAYERS: Layers = {
   placedPopups: [],
   popupScrolls: new Map(),
   placedFrames: [],
+  settled: 0,
 };
 
 /** The events this reducer takes. */
@@ -196,6 +222,7 @@ export const LAYER_EVENTS: ReadonlySet<string> = new Set([
   "popup_select",
   "popup_pane",
   "layers",
+  "settled",
 ]);
 
 type Rec = Readonly<Record<string, unknown>>;
@@ -209,6 +236,11 @@ function rec(value: unknown): Rec | undefined {
 function int(r: Rec, key: string): number | undefined {
   const v = r[key];
   return typeof v === "number" && Number.isInteger(v) ? v : undefined;
+}
+
+function num(r: Rec, key: string): number | undefined {
+  const v = r[key];
+  return typeof v === "number" && Number.isFinite(v) ? v : undefined;
 }
 
 function ints<K extends string>(
@@ -231,6 +263,7 @@ function without<T>(map: ReadonlyMap<number, T>, id: number): Map<number, T> {
 }
 
 const MAX_ITEMS = 5000;
+const MAX_DEPTH = 64;
 
 function viewContent(id: number, p: Rec): ViewContent {
   const items = luaList(p["items"])
@@ -241,20 +274,33 @@ function viewContent(id: number, p: Rec): ViewContent {
       if (!r || line === undefined || line < 1) return [];
       const text = typeof r["text"] === "string" ? r["text"] : "";
       const heading = parseNode(r["heading"]);
+      const depth = int(r, "depth");
       return [
         {
           line,
           node: parseNode(r["node"]),
           text,
           ...(heading ? { heading } : {}),
+          ...(depth !== undefined && depth >= 0
+            ? { depth: Math.min(depth, MAX_DEPTH) }
+            : {}),
+          ...(r["sticky"] === true ? { sticky: true } : {}),
         },
       ];
     })
     .sort((a, b) => a.line - b.line);
   const frame = viewFrame(p["frame"]);
+  const indent = num(p, "indent");
+  const rowHeight = num(p, "row_height");
   return {
     id,
     items,
+    ...(indent !== undefined && indent > 0
+      ? { indent: Math.min(indent, 64) }
+      : {}),
+    ...(rowHeight !== undefined && rowHeight > 0
+      ? { rowHeight: Math.min(rowHeight, 200) }
+      : {}),
     hl: parseHlTable(p["hl"]),
     keys: keyList(p["keys"]),
     ...(frame ? { frame } : {}),
@@ -288,6 +334,20 @@ function frameRect(value: unknown): FrameRect | undefined {
   const r = rec(value);
   const n = r ? ints(r, RECT_KEYS) : undefined;
   return n && n.width > 0 && n.height > 0 ? n : undefined;
+}
+
+/**
+ * The windows the placed frames claim for the page, each with the window of
+ * the float its frame is round (`claimFloats`).
+ */
+export function frameClaims(
+  frames: readonly FramePlace[],
+): ReadonlyMap<number, number> {
+  return new Map(
+    frames.flatMap((frame) =>
+      frame.wins.map((win) => [win, frame.win] as const),
+    ),
+  );
 }
 
 function framePlace(value: unknown): FramePlace[] {
@@ -341,6 +401,12 @@ export function applyLayerEvent(
   if (!p) return state;
   const id = int(p, "id");
   switch (kind) {
+    case "settled": {
+      const seq = int(p, "seq");
+      return seq === undefined || seq <= state.settled
+        ? state
+        : { ...state, settled: seq };
+    }
     case "view":
       if (id === undefined) return state;
       return {
@@ -459,7 +525,24 @@ export function applyLayerEvent(
         placedViews: luaList(p["views"]).flatMap((v) => {
           const r = rec(v);
           const n = r ? ints(r, ["id", "win", "cursor"] as const) : undefined;
-          return r && n ? [{ ...n, current: r["current"] === true }] : [];
+          if (!r || !n) return [];
+          const [from, to] = luaList(r["visual"]);
+          const visual =
+            typeof from === "number" &&
+            typeof to === "number" &&
+            Number.isInteger(from) &&
+            Number.isInteger(to) &&
+            from >= 1 &&
+            to >= from
+              ? ([from, to] as const)
+              : undefined;
+          return [
+            {
+              ...n,
+              current: r["current"] === true,
+              ...(visual ? { visual } : {}),
+            },
+          ];
         }),
         placedInlines: luaList(p["inlines"]).flatMap((v) => {
           const r = rec(v);
@@ -474,8 +557,22 @@ export function applyLayerEvent(
           const n = r ? ints(r, ["id", "width", "full"] as const) : undefined;
           return n && n.width > 0 ? [n] : [];
         }),
-        placedPopups: luaList(p["popups"]).flatMap((v) => {
+        placedPopups: luaList(p["popups"]).flatMap((v): PopupPlace[] => {
           const r = rec(v);
+          const id = r ? int(r, "id") : undefined;
+          const byte = r ? int(r, "cmdline") : undefined;
+          if (id !== undefined && byte !== undefined)
+            return [
+              {
+                id,
+                win: 0,
+                row: 0,
+                col: 0,
+                base: 0,
+                cmdline: Math.max(0, byte),
+                focused: false,
+              },
+            ];
           const n = r
             ? ints(r, ["id", "win", "row", "col"] as const)
             : undefined;

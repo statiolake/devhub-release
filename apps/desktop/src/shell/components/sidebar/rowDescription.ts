@@ -15,6 +15,7 @@ import {
   projectsTooltip,
 } from "../../../model/projectStatus";
 import { agentLeadingText } from "../../../model/domain";
+import { TASK_STATUS_WORDS } from "../../../model/tasks";
 import { statusLabel } from "./status";
 import { isGitHubPage } from "../../githubPage";
 import { unreadShows } from "./StatusMark";
@@ -74,6 +75,21 @@ export interface RowFact {
   readonly qualifierCopy?: string;
   /** How that path is written in the qualifier: the button follows it. */
   readonly qualifierCopyAfter?: string;
+}
+
+/**
+ * The model an Agent was started on when its launch chose it over its
+ * profile's own (`--model`, `model/agentModel.ts`); undefined when it runs
+ * the profile's. The row's quiet badge: a model is worth a word only where
+ * it is not the one its profile would have given it.
+ */
+export function chosenModel(
+  agent: Pick<AgentSnapshot, "model">,
+  profile: { readonly model?: string } | undefined,
+): string | undefined {
+  return agent.model === undefined || agent.model === profile?.model
+    ? undefined
+    : agent.model;
 }
 
 /** A URL as a tooltip link, when it is a GitHub page; nothing otherwise. */
@@ -720,6 +736,8 @@ export function agentRowDescription(
 export function agentTooltipFacts(
   agent: AgentSnapshot,
   orchestration?: AgentOrchestrationWire,
+  /** The model it was given over its profile's own (`chosenModel`). */
+  model?: string,
 ): RowFact[] {
   const unread = unreadShows(agent.status, agent.unread);
   return said([
@@ -731,6 +749,9 @@ export function agentTooltipFacts(
     agent.named === true && agent.activity !== undefined
       ? { text: agent.activity, style: "muted" }
       : undefined,
+    model === undefined
+      ? undefined
+      : { text: `Model: ${model}`, style: "muted" },
     agent.managed === true
       ? {
           icon: "orchestrator",
@@ -738,13 +759,16 @@ export function agentTooltipFacts(
           style: "muted",
         }
       : undefined,
-    // What the orchestration says of it: parked on a 待機中 escalation (and
-    // what it waits on), needing action (and the clause it fails), kept as it is (and why).
-    orchestration?.waiting === undefined
+    // What the orchestration says of it: the task it is bound to (and its
+    // status), and needing action (and the clause it fails).
+    orchestration?.task === undefined
       ? undefined
       : {
-          icon: "orchestratorWaiting",
-          text: `Waiting (#${String(orchestration.waiting.escalationId)}): ${orchestration.waiting.trigger}`,
+          icon:
+            orchestration.task.status === "waiting"
+              ? "orchestratorWaiting"
+              : "orchestrator",
+          text: `Task #${String(orchestration.task.id)} (${TASK_STATUS_WORDS[orchestration.task.status]}): ${orchestration.task.title}`,
           style: "muted",
         },
     orchestration?.needsAction === undefined
@@ -753,13 +777,6 @@ export function agentTooltipFacts(
           icon: "orchestratorNeedsAction",
           text: `Needs action: ${orchestration.needsAction}`,
           tone: "waiting",
-        },
-    orchestration?.kept === undefined
-      ? undefined
-      : {
-          icon: "orchestratorKept",
-          text: `Kept as it is: ${orchestration.kept.note}`,
-          style: "muted",
         },
     // Its own key/value pairs (`model/agentMeta.ts`), quietly, one a line:
     // somebody's notes about the Agent, never the row's business.
