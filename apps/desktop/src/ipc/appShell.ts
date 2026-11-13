@@ -477,7 +477,14 @@ export type AppErrorCodeWire =
 	 * gone, its session cannot be resumed, its machine did not answer. The
 	 * detail says which and what became of the entry (`model/recentlyClosed.ts`).
 	 */
-	| "closed_not_reopened";
+	| "closed_not_reopened"
+	/**
+	 * A `devhub:` link opened from outside DevHub — Slack, Notes, a browser
+	 * (`main/shell/openFromUrl.ts`) — leads nowhere: it does not read as a
+	 * link, or names nothing open, or an Agent that is gone. The detail says
+	 * which, in one sentence.
+	 */
+	| "link_unavailable";
 
 /**
  * The sentence each failure is shown as.
@@ -551,6 +558,7 @@ export const APP_ERROR_SUMMARY: Readonly<Record<AppErrorCodeWire, string>> = {
 	terminal_needs_agent_view:
 		"The terminal is shown with its Agent. Switch to the Agent (Cmd+Q Cmd+J) or split (Cmd+Q Z), then Cmd+Q V.",
 	closed_not_reopened: "DevHub could not bring back what was closed.",
+	link_unavailable: "DevHub のリンクを開けませんでした。",
 };
 export type AppErrorModuleWire =
 	| "app"
@@ -638,15 +646,15 @@ export interface AppErrorWire {
 }
 /**
  * What the Orchestrator screen's left pane shows, as a place in Back and
- * Forward: the board, the Files tab's tree, a task read over the
- * board, or a file read over the tree. Part of a history entry whenever the
+ * Forward: the board, a task read over the board, or the Terminal tab.
+ * Part of a history entry whenever the
  * Orchestrator row is selected (`model/orchestratorView.ts`).
  */
 export type OrchestratorPlaceWire =
 	| { readonly kind: "board" }
-	| { readonly kind: "files" }
 	| { readonly kind: "task"; readonly id: number }
-	| { readonly kind: "file"; readonly path: string };
+	/** The Terminal tab: the Orchestrator row's Workspace's terminal. */
+	| { readonly kind: "terminal" };
 
 /**
  * The model's word on the Orchestrator pane, in the snapshot.
@@ -710,7 +718,7 @@ export type AppIntentWire =
 			readonly drawn?: boolean;
 	  }
 	/**
-	 * A task's (or a file's) own way back to the board (or the tree):
+	 * A task's own way back to the board:
 	 * Back, when Back leads there; otherwise a navigation there.
 	 */
 	| { readonly type: "leave_orchestrator_view"; readonly drawn?: boolean }
@@ -796,6 +804,17 @@ export type AppIntentWire =
 			readonly key: string;
 			readonly value?: string;
 			readonly type: "set_agent_meta";
+	  }
+	/**
+	 * Under the orchestrator's management, or not (`AgentWire.managed`): an
+	 * Agent row's Manage with Orchestrator and Stop Managing. Main tells the
+	 * orchestrator (`agent_managed`, `agent_unmanaged`); never the
+	 * orchestrator itself.
+	 */
+	| {
+			readonly agentId: string;
+			readonly managed: boolean;
+			readonly type: "set_agent_managed";
 	  }
 	/**
 	 * Under the orchestrator's management, or not (`WorkspaceWire.managed`):

@@ -43,14 +43,17 @@ afterEach(() => {
 
 let lastSocket = "";
 
-async function startNvim(): Promise<NeovimClient> {
+async function startNvim(
+	env: NodeJS.ProcessEnv = process.env,
+	extra: readonly string[] = [],
+): Promise<NeovimClient> {
 	const sockets = makeSocketDir("nvim-ui");
 	directories.push(sockets);
 	const socket = join(sockets, "n.sock");
 	const child = spawn(
 		NVIM as string,
-		["--headless", "--clean", "--listen", socket],
-		{ stdio: "ignore" },
+		["--headless", "--clean", ...extra, "--listen", socket],
+		{ stdio: "ignore", env },
 	);
 	children.push(child);
 	for (let attempt = 0; attempt < 200; attempt += 1) {
@@ -1556,6 +1559,23 @@ describe.skipIf(NVIM === undefined)("DevHub as a real Neovim's UI", () => {
 			"the query in Insert mode",
 		);
 		const placed = frames()[0] as Record<string, Record<string, unknown>>;
+		// Visual mode in the query: its bytes selected, first and last ("ö" is
+		// two bytes: "cö" is bytes 0 to 1, the last character starting at 1).
+		await h.ui.request("nvim_input", ["<Esc>0vl"]);
+		const query = () =>
+			frames()[0]?.["query"] as
+				| { visual?: number[]; insert?: boolean; caret?: number }
+				| undefined;
+		await waitFor(
+			() => query()?.visual !== undefined,
+			"the query's Visual bytes",
+		);
+		expect(query()).toMatchObject({ visual: [0, 1], insert: false, caret: 1 });
+		await h.ui.request("nvim_input", ["<Esc>A"]);
+		await waitFor(
+			() => query()?.insert === true && query()?.visual === undefined,
+			"the query in Insert mode again",
+		);
 		// Its windows, claimed for the page: frame, list, query, preview.
 		expect((frames()[0] as { wins: number[] }).wins).toHaveLength(4);
 		expect(placed["frame"]).toMatchObject({
@@ -1643,5 +1663,52 @@ describe.skipIf(NVIM === undefined)("DevHub as a real Neovim's UI", () => {
 		expect(texts.some((t) => t.includes("plugin words"))).toBe(false);
 		expect(texts.some((t) => t.includes("deleted line"))).toBe(false);
 		h.ui.client.close();
+	});
+});
+
+describe.skipIf(NVIM === undefined)("an attach for a pane's Neovim", () => {
+	const sink: NeovimUiSink = {
+		redraw: () => undefined,
+		guiWindows: () => undefined,
+		guiOpen: () => undefined,
+		guiClose: () => undefined,
+		guiSend: () => undefined,
+		guiEvent: () => undefined,
+	};
+	const clipboard = { read: () => Promise.resolve(""), write: () => undefined };
+
+	it("is refused by a Neovim on that socket that is not its pane's, before any UI is attached", async () => {
+		// The Workspace's next Neovim, on the same socket path, in a new pane.
+		const client = await startNvim({ ...process.env, TMUX_PANE: "%8" });
+		const ui = new NeovimUi(client, clipboard);
+		await expect(ui.attach(sink, 60, 20, undefined, "%7")).rejects.toThrow(
+			/not the Neovim of its pane: %7, not %8/,
+		);
+		expect(await client.request("nvim_list_uis", [])).toEqual([]);
+		expect(
+			await client.request("nvim_exec_lua", [
+				"return package.loaded['devhub_gui'] ~= nil",
+				[],
+			]),
+		).toBe(false);
+	});
+
+	it("waits for a Neovim still running its config as long as it is told to", async () => {
+		// A config that holds Neovim past a request's usual 5 s: it answers
+		// nothing, fast calls included, until it is done.
+		const client = await startNvim({ ...process.env, TMUX_PANE: "%7" }, [
+			"--cmd",
+			"lua vim.uv.sleep(6500)",
+		]);
+		const ui = new NeovimUi(client, clipboard);
+		await ui.attach(sink, 60, 20, undefined, "%7", 20_000);
+		expect(await client.request("nvim_list_uis", [])).toHaveLength(1);
+	}, 20_000);
+
+	it("attaches to its own pane's Neovim", async () => {
+		const client = await startNvim({ ...process.env, TMUX_PANE: "%7" });
+		const ui = new NeovimUi(client, clipboard);
+		await ui.attach(sink, 60, 20, undefined, "%7");
+		expect(await client.request("nvim_list_uis", [])).toHaveLength(1);
 	});
 });

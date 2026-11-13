@@ -211,17 +211,49 @@ CLI 全般は /devhub スキルと \`devhub --tell help\` を参照。
   \`{EVENT}\` はイベントの行 (下の形式)。\`{EVENT_JSON}\` は同じ内容の JSON 配列で、
   テンプレートに書いたときだけ作られる (スクリプト向けの逃げ道。普段は不要)。
   設定の反映は \`devhub --tell orchestrator restart\` で。
+- **スキルの呼び出しは文脈ごとに 1 回。** CLI は \`/make-progress\` が届くたびに
+  SKILL.md の全文を会話に展開する。だから \`event_prompt\` (\`init_prompt\` も) が
+  スキルの呼び出しで始まるとき、DevHub が呼び出しを送るのは、起動後の最初の配信、
+  コンパクションの後の最初の配信、別のセッションに移った後の最初の配信、\`init\` を含む配信だけ。
+  ほかの配信では呼び出しの代わりに
+  「(DevHub: /make-progress スキルはこの文脈に展開済みなので、今回は呼び出していません。…)」
+  の 1 行が付き、行はそのまま続く (端末の Agent では文脈が読めないので毎回呼び出す)。
+  make-progress は、その 1 行を受けても文脈にある手順どおりに処理できるように書く
+  (「呼ばれるたびに読み直す」前提を置かない)。SKILL.md は短く保ち、長い playbook や例は
+  同じフォルダの別ファイル (例 \`playbook.md\`) に分けて、要るときにだけ読ませる。
 
 ## 2. DevHub が make-progress に渡すもの
 
 - **人の言葉はそのまま、すぐ届く。** エスカレーションへの回答 (\`escalation_answered\`)、
-  質問が開いているタスクのエージェントに人が会話欄で直接送ったメッセージ (\`task.human_direct\`)、
+  受け持ちのエージェント (管理対象か、開いたタスクに紐づくもの) に人が会話欄で直接送ったメッセージ
+  (\`task.human_direct\`。続けて送ったものは 1 通にまとまり、後ろに「整理してください」が付く)、
   ボードの + からの依頼 (\`request\`) は、待たずに (ターン中でも)、それぞれ **1 通のユーザーメッセージ**
   として届く。1 行目に DevHub がどのタスクかを書き
   (\`task=7「…」 esc=12「…」 への人の回答:\` / \`task=7「…」 agent=a1b2c3d4 に人が直接送ったメッセージ:\` /
   \`task=9「…」 人からの依頼 (…):\`)、2 行目からは人が打った文字そのまま (引用もテンプレートもなし)。
   \`event_prompt\` は通らない。届いた回答は既読扱い (\`agent wait --any\` も未読として返さない)。
   make-progress は、メッセージがこの形で始まったら人の言葉として扱うよう書いておく。
+- **人がエージェントを渡した / 取り戻したときも、単独ですぐ届く。** 人が DevHub の画面
+  (エージェントの行のメニューの Manage with Orchestrator / Stop Managing、\`Cmd+Q Shift+M\`)
+  で既存のエージェントをオーケストレーターの管理下に移すと \`agent_managed\`、外すと
+  \`agent_unmanaged\` が 1 通のメッセージとして届く (\`event_prompt\` は通らない。saving でも待たない)。
+  1 行目は \`人がエージェント agent=a1b2c3d4 (名前, ws=web, branch=fix/login) をあなたの管理下に移しました。devhub:agent/<id>\`
+  (外したときは \`… をあなたの管理から外しました。人が自分で進めます。…\`)、2 行目に状態・人からの最後の依頼・
+  紐づくタスク、3 行目にすること。移されたら引き取る: 合う開いたタスクがあれば \`task bind\`、なければ
+  \`task new\` → \`task bind\` し、次の一手を決める。外されたら以後そのエージェントには送らず再開もせず、
+  紐づくタスクがあれば \`task unbind\` してそのタスクの扱いを決める。off でも saving でもすぐ届く
+  (人の操作だから)。オーケストレーターがいないときは、移したものは届かず次の起動で \`no_task\` として載り、
+  外したものは起動を待つ。
+  \`agent manage\` (CLI) では届かない (オーケストレーター自身の操作だから)。
+- **人の操作はどのモードでもすぐ届く。** エスカレーションへの回答、エージェントへの直接の指示、
+  ボードの + からの依頼、エージェントを渡した / 取り戻した — 人が画面でしたことは、full・saving・off の
+  どれでも待たずに単独で届く。
+- **もう要らないかもしれないタスクも、どのモードでも届く** (\`task.obsolete\`)。タスクがリンクした Issue が
+  クローズされた、PR がマージ / クローズされたのを DevHub が見たとき (前に開いているのを見たものだけ、
+  閉じるたびに 1 回)。full と saving では次の束に (間引かれない)、off では単独ですぐ。off のあいだも
+  DevHub は開いているタスクがリンクした Issue / PR だけを 20 分に 1 回読む (検索も Project も読まない)。
+  届いたら確かめて、終わっていれば \`task done N --note\` (開いた質問も一緒に取り下げられる)、質問だけ
+  要らなくなったなら \`escalation withdraw\`、まだ要るなら理由をメモに。
 - **それ以外は束ねて、\`[orchestrator] delivery_interval\` (既定 5m) に 1 回まで** 届く。
   1 回の配信 = 1 メッセージ (\`event_prompt\` の \`{EVENT}\`)。
 - **配信は履歴ではない。いま対応が要るものの一覧で、対象ごとに 1 行**
@@ -247,6 +279,7 @@ CLI 全般は /devhub スキルと \`devhub --tell help\` を参照。
       [needs_action] agent=c3d4e5f6 (調査) ws=docs — no_task
       [task.changed] task=12 — subjects_changed
       [task.changed] task=15 — due
+      [task.obsolete] task=7「ログイン修正」 — もう要らないかもしれません: Issue acme/app#123 がクローズされた (リンクしたものはすべて閉じた)。…
       [timer.elapsed] sweep
       [usage.threshold] cli=claude window=5-hour pct=82 resets=19:20 — 5時間枠が80%を超えました
 
@@ -276,12 +309,15 @@ CLI 全般は /devhub スキルと \`devhub --tell help\` を参照。
 | --- | --- | --- |
 | \`init\` | オーケストレーターが起動 / 再起動した (整合性チェックの合図) | - |
 | \`escalation_answered\` | 人がエスカレーションに回答した (エスカレーションは閉じ、タスクは処理中へ)。人の言葉として単独ですぐ届く (上記) | task, esc |
-| \`task.human_direct\` | 質問が開いているタスクのエージェントと、人がその会話欄で直接やりとりし、エージェントが動き出した (質問は開いたまま)。人の言葉として単独ですぐ届く | task, agent |
+| \`task.human_direct\` | 人が受け持ちのエージェント (管理対象か、開いたタスクに紐づくもの。質問が開いていなくても) に会話欄で直接指示し、エージェントが動き出した。続けて送ったもの (10 秒以内、最長 30 秒) は 1 通にまとまる。人の言葉として単独ですぐ届き (off でも)、後ろに整理のしかた (質問を escalation resolve で閉じる、記録、タスクを合わせる、ほかのエージェント、送り直さない) が付く | task (なければ agent), agent |
 | \`needs_action\` | 不変条件 (下記) を満たしていないタスク、タスクのないアイテム (Issue / PR) か管理対象エージェントと、満たしていない条項のコード。解消しないうちは配信のたび (\`[orchestrator] delivery_interval\`、既定 5m ごと) に毎回 | task / issue / pr / agent, ws, コード |
 | \`task.changed\` | 待機のタスクが動けるかもしれない: リンクしたアイテム (Issue / PR) や紐づくエージェントの状態が変わった (\`subjects_changed\`) か、\`--check-at\` の時刻が来た (\`due\`、時刻 1 つにつき 1 回)。行はどのタスクかと、そのどちらかだけ | task, 理由 |
 | \`usage.threshold\` | CLI のプラン枠の使用率が \`[orchestrator] usage_thresholds\` (既定 80, 95) を上向きに超えた | cli, window, pct, resets |
 | \`triage\` | 見直しの時刻 (full で 30 分ごと、saving で 1 時間ごと)。下に開いているタスクが並び、それぞれ \`task edit T --priority\` で付け直す。「古いかも」の理由が付いたものは task done・付け直し・メモに理由、のどれかに。saving では状態の変化はいつも届き、催促は high のタスクのものだけが届き、残りは次の triage と一緒に届く | なし |
-| \`request\` | 人がボードの + から送った依頼。DevHub が待機のタスクにし、人の言葉としてすぐ届く (「task=N … 人からの依頼」)。題名を整え、リンクとエージェントで進める | task, 本文 |
+| \`task.obsolete\` | 開いているタスクがリンクした Issue がクローズされた / PR がマージかクローズされた (開いているのを見たものが閉じたとき、1 回)。どのモードでも届く (off では単独ですぐ)。確かめて task done か、質問だけ withdraw か、要る理由をメモに | task, 何が閉じたか, 開いた質問 |
+| \`agent_managed\` | 人が DevHub の画面で既存のエージェントをオーケストレーターの管理下に移した。人の操作として単独ですぐ届く (上記。off でも)。引き取る: task bind か task new → task bind、そして次の一手 | agent, ws, branch, 状態, 依頼, task |
+| \`agent_unmanaged\` | 人がエージェントを管理から外した (人が自分で進める)。単独ですぐ届く (off でも。オーケストレーターがいなければ起動を待つ)。以後送らず再開もせず、紐づくタスクは task unbind | agent, ws, task |
+| \`request\` | 人がボードの + から送った依頼。DevHub が待機のタスクにし、人の言葉としてすぐ届く (「task=N … 人からの依頼」。off でも)。題名を整え、リンクとエージェントで進める | task, 本文 |
 | \`timer.elapsed\` | \`[[orchestrator.timers]]\` か \`orchestrator timer set\` のタイマー | 名前 |
 | \`custom.*\` | \`orchestrator emit\` でスクリプトや他ツールが送るもの | 本文 |
 
@@ -331,7 +367,9 @@ resume ですぐ 1 回読み、その結果も resume の 1 通に入れて届�
 
 - エスカレーションは**人への 1 つの質問と、その 1 つの回答**。必ずタスクに属する
   (\`escalation new --task T\`)。答えが来たら閉じる。追加で聞くことは**新しいエスカレーション**。
-  もう要らなくなった質問は \`escalation withdraw ID --note "<理由>"\`。
+  もう要らなくなった質問は \`escalation withdraw ID --note "<理由>"\`。人がエージェントに直接指示して決まった
+  質問は \`escalation resolve ID --note "人が agent=… に直接指示: <要点>"\` (人が答えたものとして閉じる。
+  言葉は DevHub が読んだ人の言葉。DevHub がその指示を届けていなければ断られる)。
 - 聞くのは**取り消せない・壊す・外に届く**判断と、人にしか決められないことだけ (憲章の 7):
   データやブランチの削除、force-push や履歴の書き換え、他の人に届くマージ・リリース・デプロイ、
   人へのメッセージ、お金がかかること。**あとで直せる判断** (設計・実装の選び方、命名、作業の順番) は
@@ -382,6 +420,7 @@ resume ですぐ 1 回読み、その結果も resume の 1 通に入れて届�
     devhub --tell escalation show 12
     devhub --tell escalation list --task 7
     devhub --tell escalation withdraw 12 --note "仕様が変わり不要になった"
+    devhub --tell escalation resolve 12 --note "人が agent=a1b2c3d4 に直接指示: staging だけで進める"
     devhub --tell link file src/app.ts:12
 
 ## 5. make-progress から使う CLI (抜粋)
@@ -445,6 +484,8 @@ resume ですぐ 1 回読み、その結果も resume の 1 通に入れて届�
     devhub --tell notify "A が権限確認で止まっています"
     devhub --tell usage
     devhub --tell --json usage
+    devhub --tell usage --by task                     # 今の 5 時間枠で、どのタスクがトークンをどれだけ使ったか
+    devhub --tell usage --by agent --since today --cache weighted
 
 \`orchestrator timer set / clear\` はこのセッションだけ有効 (既定は
 \`[[orchestrator.timers]]\`)。\`emit\` は既定のフィルタと畳み込みをそのまま通る。
@@ -507,9 +548,11 @@ resume ですぐ 1 回読み、その結果も resume の 1 通に入れて届�
     agent resume task=N) で伝える。タスクは処理中に戻っている。決定を decisions.md に追記。
     まだ聞くことがあれば、同じタスクに新しい escalation new。
 
-    ## 人がエージェントに直接送ったメッセージ (「task=N … に人が直接送ったメッセージ:」)
-    開いている質問の答えになっていれば escalation withdraw (理由に要点) して進める。
-    答えになっていなければ質問はそのまま待つ。
+    ## 人がエージェントに直接送ったメッセージ (「… agent=… に人が直接送ったメッセージ:」)
+    人の判断。後ろの「整理してください」に沿う: 開いている質問に答えていれば escalation resolve ID
+    --note "人が agent=… に直接指示: <要点>" (答えていなければ開いたまま)、決定を decisions.md とメモの
+    「決めたこと」に、メモ・状態を指示に合わせ、タスクがなければ bind か task new、食い違うほかの
+    エージェントは止めるか指示し直す。そのエージェントには送り直さない。
 
     ## 人からの依頼 (「task=N … 人からの依頼:」)
     task edit で題名を整え、Issue があれば task link、エージェントを agent new --task / issue assign --task で始める。
@@ -538,6 +581,10 @@ resume ですぐ 1 回読み、その結果も resume の 1 通に入れて届�
     ## task.changed (— due / — subjects_changed)
     task show で待っている条件を確かめる (review=approved になった、日付が来た、Slack の返事は自分のツールで)。
     満たされていれば task status N in_progress → 担当エージェントに再開を指示。時刻だけでは何も決めない。
+
+    ## task.obsolete (もう要らないかもしれない)
+    status task=N で確かめる。終わっていれば task done N --note "<結果>"。質問だけ要らなくなったなら
+    escalation withdraw ID --note "<理由>"。まだ要るなら理由を task edit N --memo に。
 
     ## timer.elapsed
     棚卸し: board の要対応を確認。

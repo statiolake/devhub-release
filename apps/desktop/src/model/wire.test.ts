@@ -823,6 +823,26 @@ describe("an Agent's terminal, across the wire", () => {
     ).toEqual({ type: "reset_agent_name", agentId: AG });
   });
 
+  it("takes an Agent row's Manage with Orchestrator / Stop Managing, and refuses a flag that is not one", () => {
+    const manage = (managed: unknown) =>
+      intentFromWire({
+        type: "set_agent_managed",
+        agentId: AG,
+        managed,
+      } as AppIntentWire);
+    expect(manage(true)).toEqual({
+      type: "set_agent_managed",
+      agentId: AG,
+      managed: true,
+    });
+    expect(manage(false)).toEqual({
+      type: "set_agent_managed",
+      agentId: AG,
+      managed: false,
+    });
+    expect(() => manage("yes")).toThrow(InvalidIntent);
+  });
+
   it("takes the divider's resize, and refuses a share it could not be", () => {
     const resize = (share: unknown) =>
       intentFromWire({
@@ -887,9 +907,9 @@ describe("the Orchestrator pane's intents", () => {
     expect(
       intentFromWire({
         type: "show_orchestrator_view",
-        view: { kind: "files" },
+        view: { kind: "terminal" },
       }),
-    ).toEqual({ type: "show_orchestrator_view", view: { kind: "files" } });
+    ).toEqual({ type: "show_orchestrator_view", view: { kind: "terminal" } });
     expect(intentFromWire({ type: "leave_orchestrator_view" })).toEqual({
       type: "leave_orchestrator_view",
     });
@@ -899,7 +919,8 @@ describe("the Orchestrator pane's intents", () => {
     for (const view of [
       { kind: "task", id: 0 },
       { kind: "task", id: 1.5 },
-      { kind: "file", path: "" },
+      { kind: "files" },
+      { kind: "file", path: "decisions.md" },
       { kind: "tab" },
     ])
       expect(() =>

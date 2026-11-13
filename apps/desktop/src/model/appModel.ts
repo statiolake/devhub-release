@@ -206,6 +206,8 @@ export interface AgentSnapshot {
   readonly promptCache: PromptCache | undefined;
   /** The turn running is upkeep, not work (`isMaintenanceTurn`). */
   readonly maintenance?: boolean;
+  /** Which context a message sent now lands in (`contextKey`); GUI only. */
+  readonly contextKey?: string;
   readonly injection: AgentInjection;
   /** The actions ticked as automatic for it. */
   readonly automaticActions: readonly string[];
@@ -754,8 +756,8 @@ export class AppModel {
    * with it.
    *
    * `"explicit"` is going there — a card opened, a `devhub:escalation` link,
-   * a file opened — and records the place at once, as a click on a Sidebar
-   * row does, so Back from it is wherever the person was. Absent is the pane
+   * a file sent to the Terminal tab — and records the place at once, as a
+   * click on a Sidebar row does, so Back from it is wherever the person was. Absent is the pane
    * changing under the same place (a tab chosen, an escalation that left the
    * board): the entry on screen is written over, as `replaceState` does, and
    * nothing is selected that was not.
@@ -799,8 +801,7 @@ export class AppModel {
   }
 
   /**
-   * An escalation's own way back to the board — its ‹, Esc, an answer sent
-   * — or a file's back to the tree.
+   * An escalation's own way back to the board — its ‹, Esc, an answer sent.
    *
    * It means "up to the page under". When Back leads to exactly that page
    * (the escalation was opened from this board) it *is* Back, so Forward
@@ -1584,6 +1585,10 @@ export class AppModel {
       ) {
         this.bumpRevision();
       }
+      // Read by main only (the orchestrator's deliveries): no revision.
+      this.requireAgent(observation.agentId).setContextKey(
+        observation.contextKey,
+      );
       this.setAgentInjection(observation.agentId, observation.injection);
       this.setAgentRuntimeHealth(
         observation.agentId,
@@ -2545,6 +2550,9 @@ export class AppModel {
         activity: agent.activity,
         promptCache: agent.promptCache,
         ...(agent.maintenance ? { maintenance: true } : {}),
+        ...(agent.contextKey === undefined
+          ? {}
+          : { contextKey: agent.contextKey }),
         injection: agent.injection,
         automaticActions: agent.automaticActions,
         failure: agent.failure,

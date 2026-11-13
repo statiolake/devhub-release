@@ -13,8 +13,12 @@
  *    its own whose text is what they typed, under one line naming the
  *    task (`humanMessage`) — never inside an event line or the
  *    `event_prompt` template, so the orchestrator reads it as the person's
- *    own input. Nothing holds them, off included (`isAnswer`); with no
- *    orchestrator running they wait for one. A request waits while off;
+ *    own input. They are what the person did (`by_person`, `mode.ts`), and
+ *    nothing holds them in any mode, off included. With no orchestrator
+ *    running the answers wait for one, and so does an agent the person
+ *    took back (`agent_unmanaged`); a request is kept by the task store
+ *    (`#releaseRequests`); an agent handed over (`agent_managed`) is
+ *    dropped — the next start's board says it (`no_task`);
  * 3. keeps the rest **pending** as action items, not a history: **one line
  *    per subject** (`subjectOf`: a task, an item, an agent, a timer,
  *    a usage window, a custom type and text). A newer statement about a
@@ -51,16 +55,29 @@
  * `triage` takes everything; the person's words are never batches. `off` is
  * the pause below.
  *
- * **Paused** (`off`) holds everything but the person's answers
- * (`escalation_answered`, `task.human_direct`: they go as in full),
- * the person's requests included, and the sources that cost something
- * (GitHub) are suspended (`paused`). The timers are off too: a
+ * **Paused** (`off`) holds everything but what the person did (above: as
+ * in full) and a task that may no longer be needed (`task.obsolete`: at
+ * once, alone, as an `onTime` line goes — `goesWhileOff`), and the sources
+ * that cost something (GitHub) are suspended (`paused`) but for a read of
+ * the items the open tasks link now and then (`OFF_LINKED_INTERVAL_MS`).
+ * The timers are off too: a
  * `timer.elapsed`, or a task's `due`, that comes while off is dropped
- * (`dropped`, reason `off`), never sent later. `resume` sends at once the
- * held requests, then everything else — pending and standing — as one
+ * (`dropped`, reason `off`), never sent later. `resume` sends at once
+ * everything held — pending and standing — as one
  * message, whatever the interval, the orchestrator's turn or the pickup
  * wait; the interval counts from there. The sources start again alongside:
  * what their catch-up finds goes with the next delivery.
+ *
+ * A template that invokes a skill (`/make-progress {EVENT}`) has the CLI
+ * expand that skill's whole text into the conversation each time it is
+ * sent: Claude Code writes a SKILL.md in full on every `/name`, Codex reads
+ * the file again. So the invocation goes once per context — the first
+ * batch after the orchestrator starts, after each compaction, and in
+ * another session (`contextKey`, read through `context`) — and every other
+ * batch carries a one-line pointer in its place (`skillPointer`), with the
+ * lines as before. A batch carrying `init` always invokes it. Where the
+ * context cannot be read (a terminal orchestrator), every batch does, as
+ * before.
  *
  * What the next delivery would send is `preview()`: the same composition
  * (`composeDelivery`) a delivery makes, read off the same state, with
@@ -80,6 +97,7 @@
 
 import {
 	SAVING_INTERVAL_FACTOR,
+	goesWhileOff,
 	onTime,
 	savingClassOf,
 	savingHolds,
@@ -138,19 +156,29 @@ export type OrchestratorEvent =
 			readonly answers?: readonly HumanWords[];
 	  }
 	/**
-	 * The person talked directly, from its own composer, to an agent of a
-	 * task with an open question, and it took that up (went working). The
-	 * question stays open; what was said may answer it, or change it.
+	 * The person talked directly, from its own composer, to an agent the
+	 * orchestrator is responsible for — a managed one, or one bound to an
+	 * open task — and it took that up (went working). A burst to the same
+	 * agent is one event (`DIRECT_QUIET_MS`), its messages in order. The
+	 * person's decision: the orchestrator tidies its bookkeeping around it
+	 * (`directTidyLines`) — an open question it settles is closed with
+	 * `escalation resolve`, never left open, never withdrawn.
 	 */
-	| {
-			readonly type: "task.human_direct";
-			readonly task: EventTask;
-			readonly agent: EventAgent;
-			/** `agent read --since`: the person's message. */
-			readonly since?: string;
-			/** What they said; absent when it could not be read. */
-			readonly messages?: readonly HumanWords[];
-	  }
+	| HumanDirectEvent
+	/**
+	 * The person handed an agent over to the orchestrator from DevHub's
+	 * window (the row menu's Manage with Orchestrator, `Cmd+Q Shift+M`):
+	 * the orchestrator adopts it — binds it to a task, or makes one — and
+	 * decides its next step. Its own message, at once (`humanMessages`).
+	 */
+	| AgentHandover<"agent_managed">
+	/**
+	 * The person took an agent back from the orchestrator (Stop Managing):
+	 * it is theirs again — not to be sent to or resumed, its task binding
+	 * undone. Its own message, at once; while off, or with no orchestrator,
+	 * it waits for one.
+	 */
+	| AgentHandover<"agent_unmanaged">
 	/**
 	 * A subject that breaks the invariant (`invariant.ts`): an open task,
 	 * an item of the population with no task, or a managed agent with no
@@ -178,6 +206,21 @@ export type OrchestratorEvent =
 			readonly reasons: readonly WaitingReason[];
 			/** The `--check-at` it was given, for `due`. */
 			readonly checkAt?: number;
+	  }
+	/**
+	 * An open task may no longer be needed: an Issue it links closed, or a
+	 * pull request it links merged or closed — seen happen (`allDone`: every
+	 * item it links is closed or merged now). Once per item closing. Never
+	 * held: off included (`obsolete`). Dropped before it goes if the task is
+	 * done by then.
+	 */
+	| {
+			readonly type: "task.obsolete";
+			readonly task: EventTask;
+			readonly reasons: readonly ObsoleteReason[];
+			readonly allDone: boolean;
+			/** Its questions open now: withdrawn with `task done`, or alone. */
+			readonly escalations?: readonly EventEscalation[];
 	  }
 	| {
 			readonly type: "timer.elapsed";
@@ -230,6 +273,73 @@ export type OrchestratorEvent =
 	| { readonly type: `custom.${string}`; readonly text: string };
 
 export type OrchestratorEventType = OrchestratorEvent["type"];
+
+/**
+ * An agent the person handed to the orchestrator or took back
+ * (`agent_managed`, `agent_unmanaged`): who it is and where, and what it was
+ * doing — enough to adopt it, or let go of it, without a call first.
+ */
+export interface AgentHandover<T extends "agent_managed" | "agent_unmanaged"> {
+	readonly type: T;
+	readonly agent: EventAgent;
+	/** Its Workspace as `ws=` names it (`workspaceToken`). */
+	readonly ws: string;
+	/** Its Workspace's branch, when it is a repository. */
+	readonly branch?: string;
+	/** working, background, waiting, idle, error, unknown, stopping. */
+	readonly status: string;
+	/** The open task it is bound to, when it is. */
+	readonly task?: EventTask;
+	/** The person's last message to it (`excerpt`), when it has one. */
+	readonly request?: string;
+}
+
+/** `agent_managed` or `agent_unmanaged`. */
+export type AgentHandoverEvent =
+	| AgentHandover<"agent_managed">
+	| AgentHandover<"agent_unmanaged">;
+
+/** The person handed an agent over, or took it back. */
+export function isHandover(
+	event: OrchestratorEvent,
+): event is AgentHandoverEvent {
+	return event.type === "agent_managed" || event.type === "agent_unmanaged";
+}
+
+/** Why a task may no longer be needed (`staleness.ts`'s reasons). */
+export interface ObsoleteReason {
+	readonly kind: "pr_merged" | "pr_closed" | "issue_closed";
+	/** `acme/app#9`. */
+	readonly ref: string;
+}
+
+const OBSOLETE_WORDS: Record<ObsoleteReason["kind"], string> = {
+	pr_merged: "PR {ref} がマージされた",
+	pr_closed: "PR {ref} がクローズされた",
+	issue_closed: "Issue {ref} がクローズされた",
+};
+
+/** An escalation, as an event names it. */
+export interface EventEscalation {
+	readonly id: number;
+	readonly title: string;
+}
+
+/** `task.human_direct`: see `OrchestratorEvent`. */
+export interface HumanDirectEvent {
+	readonly type: "task.human_direct";
+	/** The open task the agent is bound to; absent: it is on none (managed). */
+	readonly task?: EventTask;
+	readonly agent: EventAgent;
+	/** `agent read --since`: the first of the person's messages. */
+	readonly since?: string;
+	/** What they said, in order; absent when it could not be read. */
+	readonly messages?: readonly HumanWords[];
+	/** The task's questions open when it was said. */
+	readonly escalations?: readonly EventEscalation[];
+	/** The task's other bound agents, which the instruction may conflict with. */
+	readonly others?: readonly EventAgent[];
+}
 
 /** An open task, as a `triage` lists it for the re-check. */
 export interface TriageTask {
@@ -292,10 +402,13 @@ export const EVENT_TYPES = [
 	"task.human_direct",
 	"needs_action",
 	"task.changed",
+	"task.obsolete",
 	"timer.elapsed",
 	"usage.threshold",
 	"triage",
 	"request",
+	"agent_managed",
+	"agent_unmanaged",
 	"custom.*",
 ] as const;
 
@@ -304,32 +417,51 @@ export function customTypeProblem(type: string): boolean {
 	return !/^custom\.[a-z0-9][a-z0-9_-]{0,39}$/u.test(type);
 }
 
-/** An event that carries the person's own words. */
-export type HumanInputEvent = Extract<
-	OrchestratorEvent,
-	{ type: "escalation_answered" | "task.human_direct" | "request" }
->;
+/**
+ * An event that carries the person's own words, or their own act: a
+ * message of its own, at once.
+ */
+export type HumanInputEvent =
+	| Extract<
+			OrchestratorEvent,
+			{ type: "escalation_answered" | "task.human_direct" | "request" }
+	  >
+	| AgentHandoverEvent;
 
-/** The person's own words: sent at once, as they typed them. */
+/**
+ * The person's own words (sent as they typed them), or their own act — an
+ * agent handed over or taken back: sent at once, as a message of its own.
+ */
 export function isHumanInput(
 	event: OrchestratorEvent,
 ): event is HumanInputEvent {
 	return (
 		event.type === "escalation_answered" ||
 		event.type === "task.human_direct" ||
-		event.type === "request"
+		event.type === "request" ||
+		isHandover(event)
 	);
 }
 
 /**
- * The person's answer to an escalation, or their words to an agent of a
- * task waiting on them: delivered in every mode, off included — someone
- * answered, so the work they unblock goes on.
+ * The person's answer to an escalation, or their words to an agent: what
+ * waits for an orchestrator to start when there is none
+ * (`waitsForOrchestrator`).
  */
 export function isAnswer(event: OrchestratorEvent): boolean {
 	return (
 		event.type === "escalation_answered" || event.type === "task.human_direct"
 	);
+}
+
+/**
+ * What waits for an orchestrator to start when there is none: the person's
+ * answers, and an agent taken back from it — which must reach it before it
+ * resumes that agent. An agent handed over does not wait: the next start's
+ * board says it (`no_task`).
+ */
+export function waitsForOrchestrator(event: OrchestratorEvent): boolean {
+	return isAnswer(event) || event.type === "agent_unmanaged";
 }
 
 /**
@@ -494,7 +626,7 @@ function linePartsOf(event: OrchestratorEvent, now: number): LineParts {
 		case "task.human_direct":
 			return {
 				head: [
-					taskToken(event.task),
+					...(event.task === undefined ? [] : [taskToken(event.task)]),
 					agentToken(event.agent),
 					...(event.since === undefined ? [] : [`since=${event.since}`]),
 				],
@@ -507,6 +639,8 @@ function linePartsOf(event: OrchestratorEvent, now: number): LineParts {
 				head: [`task=${String(event.taskId)}`],
 				summary: event.reasons.join(", "),
 			};
+		case "task.obsolete":
+			return { head: [taskToken(event.task)], summary: obsoleteWords(event) };
 		case "timer.elapsed":
 			return { head: [event.name] };
 		case "triage":
@@ -521,6 +655,19 @@ function linePartsOf(event: OrchestratorEvent, now: number): LineParts {
 			return {
 				head: [taskToken(event.task)],
 				summary: excerpt(event.text, 200),
+			};
+		case "agent_managed":
+		case "agent_unmanaged":
+			return {
+				head: [
+					agentToken(event.agent),
+					`ws=${event.ws}`,
+					...(event.task === undefined ? [] : [taskToken(event.task)]),
+				],
+				summary:
+					event.type === "agent_managed"
+						? "人が管理下に移しました"
+						: "人が管理から外しました",
 			};
 		case "usage.threshold":
 			return {
@@ -540,6 +687,27 @@ function linePartsOf(event: OrchestratorEvent, now: number): LineParts {
 }
 
 /**
+ * What a `task.obsolete` line says: what closed, and what to do — verify,
+ * then close the task (or only its question), or say why it is still
+ * needed.
+ */
+export function obsoleteWords(
+	event: Extract<OrchestratorEvent, { type: "task.obsolete" }>,
+): string {
+	const id = String(event.task.id);
+	const what = event.reasons
+		.map((one) => OBSOLETE_WORDS[one.kind].replace("{ref}", one.ref))
+		.join("、");
+	const escalations = event.escalations ?? [];
+	const all = event.allDone ? " (リンクしたものはすべて閉じた)" : "";
+	const withdraw =
+		escalations.length === 0
+			? ""
+			: `、質問 ${escalations.map((one) => `esc=${String(one.id)}`).join(" ")} だけが要らなくなったなら escalation withdraw <ID> --note "<理由>"`;
+	return `もう要らないかもしれません: ${what}${all}。devhub --tell --json status task=${id} で確かめ、終わっていれば devhub --tell task done ${id} --note "<結果>" (開いた質問は一緒に取り下げられる)${withdraw}、まだ要るならその理由を task edit ${id} --memo に書く`;
+}
+
+/**
  * The message the person's words go as: one line naming the task (and the
  * escalation, or the agent), then their text exactly as typed — unquoted,
  * unwrapped, no template around it.
@@ -551,8 +719,8 @@ export function humanMessage(
 	>,
 	piece: HumanWords | undefined,
 ): string {
-	const task = taskToken(event.task);
 	if (event.type === "escalation_answered") {
+		const task = taskToken(event.task);
 		const esc = `esc=${String(event.escalationId)}${title(event.title)}`;
 		const option =
 			piece?.option === undefined
@@ -562,22 +730,126 @@ export function humanMessage(
 			? `${task} ${esc} に人が回答しました (devhub --tell escalation show ${String(event.escalationId)} で読む)`
 			: `${task} ${esc} への人の回答${option}:\n${piece.text}`;
 	}
+	return directMessage(event);
+}
+
+/**
+ * The message a `task.human_direct` goes as: one line naming the task (if
+ * any) and the agent, the person's words exactly as typed — several, in
+ * the order sent, each under its number — and, after a blank line, what the
+ * orchestrator tidies up (`directTidyLines`).
+ */
+export function directMessage(event: HumanDirectEvent): string {
 	const agent = shortId(event.agent.id);
-	return piece === undefined
-		? `${task} agent=${agent} に人が直接話しかけました (devhub --tell agent read ${agent}${event.since === undefined ? "" : ` --since ${event.since}`} で読む)`
-		: `${task} agent=${agent} に人が直接送ったメッセージ:\n${piece.text}`;
+	const where =
+		event.task === undefined
+			? `agent=${agent}`
+			: `${taskToken(event.task)} agent=${agent}`;
+	const messages = event.messages ?? [];
+	const words =
+		messages.length === 0
+			? [
+					`${where} に人が直接話しかけました (devhub --tell agent read ${agent}${event.since === undefined ? "" : ` --since ${event.since}`} で読む)`,
+				]
+			: messages.length === 1
+				? [`${where} に人が直接送ったメッセージ:`, messages[0]!.text]
+				: [
+						`${where} に人が直接送ったメッセージ (${String(messages.length)} 通、送った順):`,
+						...messages.flatMap((one, index) => [
+							`[${String(index + 1)}]`,
+							one.text,
+						]),
+					];
+	return [...words, "", ...directTidyLines(event)].join("\n");
+}
+
+/**
+ * What the orchestrator does with an instruction the person gave an agent
+ * directly: it is the person's decision, the agent has it already, and the
+ * bookkeeping around it — the open question, the task, the other agents —
+ * is brought in line with it.
+ */
+export function directTidyLines(event: HumanDirectEvent): string[] {
+	const agent = shortId(event.agent.id);
+	const head = `整理してください (人の判断です。agent=${agent} には届いているので、同じ指示を送り直さない):`;
+	if (event.task === undefined)
+		return [
+			head,
+			`- このエージェントはどのタスクにも紐づいていません: devhub --tell agent read ${agent} で中身を確かめ、合う開いたタスクがあれば task bind <タスク> ${agent}、なければ task new --title … --status in_progress で作って task bind する`,
+			"- 人の判断として記録する: そのタスクのメモの「決めたこと」(task edit --memo) に、ほかの仕事にも効くなら decisions.md にも",
+			"- その指示がほかのタスクやエージェントの作業と食い違うなら、そちらを止めるか指示し直す",
+		];
+	const id = String(event.task.id);
+	const escalations = event.escalations ?? [];
+	const others = event.others ?? [];
+	return [
+		head,
+		...escalations.map(
+			(one) =>
+				`- 開いている質問 esc=${String(one.id)}${title(one.title)}: この指示が答えている・覆しているなら devhub --tell escalation resolve ${String(one.id)} --note "人が agent=${agent} に直接指示: <要点>" で閉じる (取り下げない)。関係なければ開いたまま`,
+		),
+		`- 人の判断として記録する: task edit ${id} --memo の「決めたこと」に (エスカレーションへの回答と同じ扱い)、ほかの仕事にも効くなら decisions.md にも`,
+		`- タスクを指示に合わせる: メモの次にすること、状態 (task status ${id} …)、方針が変わったなら題名 (task edit ${id} --title) とリンク`,
+		others.length === 0
+			? "- 同じタスクのほかのエージェントはいません"
+			: `- 同じタスクのほかのエージェント (${others.map(agentToken).join(", ")}) の作業がこの指示と食い違うなら、止めるか指示し直す`,
+	];
+}
+
+/**
+ * The message an agent handed over (`agent_managed`) or taken back
+ * (`agent_unmanaged`) goes as: who and where it is, its link, what it was
+ * doing, and what the orchestrator does now.
+ */
+export function handoverMessage(event: AgentHandoverEvent): string {
+	const agent = shortId(event.agent.id);
+	const where = [
+		...(event.agent.name === undefined ? [] : [excerpt(event.agent.name, 40)]),
+		`ws=${event.ws}`,
+		...(event.branch === undefined ? [] : [`branch=${event.branch}`]),
+	].join(", ");
+	const who = `エージェント agent=${agent} (${where})`;
+	const link = `devhub:agent/${event.agent.id}`;
+	const request =
+		event.request === undefined || event.request.length === 0
+			? "人からの依頼は読めません"
+			: `人からの最後の依頼:「${excerpt(event.request, 200)}」`;
+	const task =
+		event.task === undefined
+			? undefined
+			: `${taskToken(event.task)} に紐づいています`;
+	if (event.type === "agent_managed") {
+		const adopt =
+			event.task === undefined
+				? `引き取ってください: 中身を devhub --tell agent read ${agent} で確かめ、合う開いたタスクがあれば devhub --tell task bind <タスク> ${agent}、なければ devhub --tell task new --title … --status in_progress で作って task bind ${agent} し、次の一手を決める。`
+				: `引き取ってください: 中身を devhub --tell agent read ${agent} で確かめ、そのタスクのまま進めるか (合わなければ別のタスクに task bind し直す)、次の一手を決める。`;
+		return [
+			`人が${who} をあなたの管理下に移しました。${link}`,
+			`状態: ${event.status}。${request}。${task ?? "どのタスクにも紐づいていません"}。`,
+			adopt,
+		].join("\n");
+	}
+	const release =
+		event.task === undefined
+			? "このエージェントにはもう送らず、再開もしないでください。追うのをやめるだけです。"
+			: `このエージェントにはもう送らず、再開もしないでください。devhub --tell task unbind ${String(event.task.id)} ${agent} で外し、そのタスクは続けるか (別のエージェントで)、待機にするか、終わっていれば task done かを決める。`;
+	return [
+		`人が${who} をあなたの管理から外しました。人が自分で進めます。${link}`,
+		`状態: ${event.status}。${task ?? "どのタスクにも紐づいていません"}。`,
+		release,
+	].join("\n");
 }
 
 /** The messages one human event goes as: one per piece of their words. */
 export function humanMessages(event: HumanInputEvent): string[] {
+	if (isHandover(event)) return [handoverMessage(event)];
 	if (event.type === "request")
 		return [
 			`${taskToken(event.task)} 人からの依頼 (この依頼からタスクを作りました。devhub --tell task edit ${String(event.task.id)} で題名を整え、task link / エージェントの割り当てで進めてください):\n${event.text}`,
 		];
-	const pieces =
-		event.type === "escalation_answered"
-			? (event.answers ?? [])
-			: (event.messages ?? []);
+	// A burst of direct messages is one message: the words, then the tidy-up.
+	if (event.type === "task.human_direct") return [directMessage(event)];
+	const pieces = event.answers ?? [];
 	return pieces.length === 0
 		? [humanMessage(event, undefined)]
 		: pieces.map((piece) => humanMessage(event, piece));
@@ -597,12 +869,21 @@ export function subjectOf(event: OrchestratorEvent): string {
 	switch (event.type) {
 		case "init":
 			return "init";
-		case "escalation_answered":
 		case "task.human_direct":
+			return event.task === undefined
+				? `agent ${event.agent.id}`
+				: `task ${String(event.task.id)}`;
+		case "escalation_answered":
 		case "request":
 			return `task ${String(event.task.id)}`;
+		case "agent_managed":
+		case "agent_unmanaged":
+			return `agent ${event.agent.id}`;
 		case "task.changed":
 			return `task ${String(event.taskId)}`;
+		// Its own subject: a 待機 task's task.changed must not replace it.
+		case "task.obsolete":
+			return `obsolete ${String(event.task.id)}`;
 		case "triage":
 			return "triage";
 		case "needs_action":
@@ -641,6 +922,20 @@ export function merge(
 			reasons: (["due", "subjects_changed"] as const).filter(
 				(one) => older.reasons.includes(one) || newer.reasons.includes(one),
 			),
+		};
+	// The same task: every item that closed is said.
+	if (older.type === "task.obsolete" && newer.type === "task.obsolete")
+		return {
+			...newer,
+			reasons: [
+				...older.reasons.filter(
+					(one) =>
+						!newer.reasons.some(
+							(other) => other.ref === one.ref && other.kind === one.kind,
+						),
+				),
+				...newer.reasons,
+			],
 		};
 	return newer;
 }
@@ -699,6 +994,12 @@ export interface EventDelivery {
 	};
 	/** Queue `text` for `agentId` as the person's message (held mid-turn). */
 	readonly deliver: (agentId: string, text: string) => void;
+	/**
+	 * Which context a message sent to `agentId` now lands in (`contextKey`):
+	 * a skill the template invokes goes once per key. Undefined, or absent:
+	 * unknown, and every batch invokes it.
+	 */
+	readonly context?: (agentId: string) => string | undefined;
 	/**
 	 * Whether `agentId` cannot take a batch now: in a foreground turn, or
 	 * something of ours is still queued for it. Absent: it always can.
@@ -780,6 +1081,8 @@ export class EventDispatcher {
 	#lastBatchAt: number | undefined;
 	/** Each standing subject's `statePrint` when its line last went. */
 	readonly #said = new Map<string, string>();
+	/** The skills a batch invoked in the context `key` (agent and `context`). */
+	#expanded: { readonly key: string; readonly skills: Set<string> } | undefined;
 
 	constructor(private readonly delivery: EventDelivery) {
 		this.#mode = delivery.mode ?? "full";
@@ -827,8 +1130,9 @@ export class EventDispatcher {
 		if (this.#log.length > EVENT_LOG_SIZE)
 			this.#log.splice(0, this.#log.length - EVENT_LOG_SIZE);
 		const orchestrator = this.delivery.orchestrator();
-		// An answer waits for an orchestrator to start; the rest has nobody.
-		if (orchestrator === undefined && !isAnswer(event)) {
+		// An answer (or an agent taken back) waits for an orchestrator to
+		// start; the rest has nobody.
+		if (orchestrator === undefined && !waitsForOrchestrator(event)) {
 			entry.fate = "dropped";
 			this.delivery.log?.(
 				`[devhub] orchestrator event ${event.type} dropped: no orchestrator is assigned`,
@@ -839,9 +1143,9 @@ export class EventDispatcher {
 			entry.fate = "filtered";
 			return entry;
 		}
+		// What the person did: at once, in every mode (`by_person`).
 		if (isHumanInput(event)) {
-			if (orchestrator === undefined || this.#waits(event))
-				this.#human.push(entry);
+			if (orchestrator === undefined) this.#human.push(entry);
 			else this.#sendHuman(orchestrator, entry);
 			this.delivery.changed?.();
 			return entry;
@@ -875,7 +1179,12 @@ export class EventDispatcher {
 			line.entry = entry;
 		}
 		// The orchestrator's own wake-up: at its time, alone, in any mode on.
-		if (!this.paused && onTime(entry.event)) {
+		// While off, a task that may no longer be needed goes alone too.
+		if (
+			this.paused
+				? goesWhileOff(entry.event) === "at_once"
+				: onTime(entry.event)
+		) {
 			this.#sendOnTime(orchestrator, subject);
 			this.delivery.changed?.();
 			return entry;
@@ -905,18 +1214,17 @@ export class EventDispatcher {
 			entry.settledAt = now;
 			return;
 		}
+		const settings = this.delivery.settings();
 		this.delivery.deliver(
 			agentId,
-			eventsMessage([entry.event], this.delivery.settings(), now),
+			eventsMessage([entry.event], settings, now, {
+				expanded: this.#expandedIn(agentId),
+			}),
 		);
+		this.#invoked(agentId, [entry.event], settings);
 		entry.fate = "delivered";
 		entry.settledAt = now;
 		this.delivery.delivered?.([entry.event]);
-	}
-
-	/** Whether the person's words wait now: a request, while off. */
-	#waits(event: OrchestratorEvent): boolean {
-		return this.paused && !isAnswer(event);
 	}
 
 	/** The person's words, now, as messages of their own. */
@@ -986,8 +1294,17 @@ export class EventDispatcher {
 		if (agentId === undefined) return 0;
 		let sent = 0;
 		for (const entry of [...this.#human]) {
-			if (this.#waits(entry.event)) continue;
 			this.#human.splice(this.#human.indexOf(entry), 1);
+			// An agent taken back, then handed over again while it waited.
+			if (
+				isHandover(entry.event) &&
+				this.delivery.relevant?.(entry.event) === false
+			) {
+				entry.fate = "dropped-stale";
+				entry.reason = "no longer needs attention";
+				entry.settledAt = this.#now();
+				continue;
+			}
 			this.#sendHuman(agentId, entry);
 			sent += 1;
 		}
@@ -1146,15 +1463,20 @@ export class EventDispatcher {
 			...going,
 			...standing.map((event) => this.#logged(event, now)),
 		];
+		const settings = this.delivery.settings();
 		const plan = composeDelivery(
 			[],
 			lines.map((line) => line.entry.event),
-			this.delivery.settings(),
+			settings,
 			now,
+			this.#expandedIn(agentId),
 		);
 		const sent = lines.slice(0, plan.events.length);
 		const over = lines.slice(plan.events.length);
-		if (plan.batch !== undefined) this.delivery.deliver(agentId, plan.batch);
+		if (plan.batch !== undefined) {
+			this.delivery.deliver(agentId, plan.batch);
+			this.#invoked(agentId, plan.events, settings);
+		}
 		for (const line of sent) {
 			line.entry.fate = "delivered";
 			line.entry.settledAt = now;
@@ -1174,6 +1496,34 @@ export class EventDispatcher {
 		// Still needing action at the next delivery: it is said again then.
 		if (standing.length > 0) this.#retry(Math.max(1_000, this.#intervalMs()));
 		return standing.length;
+	}
+
+	/** The context a message to `agentId` lands in now; undefined: unknown. */
+	#contextOf(agentId: string): string | undefined {
+		const context = this.delivery.context?.(agentId);
+		return context === undefined ? undefined : `${agentId}\u0000${context}`;
+	}
+
+	/** The skills already invoked in the context a message lands in now. */
+	#expandedIn(agentId: string): ReadonlySet<string> {
+		const key = this.#contextOf(agentId);
+		return key !== undefined && this.#expanded?.key === key
+			? this.#expanded.skills
+			: NONE_EXPANDED;
+	}
+
+	/** A batch of `events` went: the skill its template invokes is in that context now. */
+	#invoked(
+		agentId: string,
+		events: readonly OrchestratorEvent[],
+		prompts: EventPrompts,
+	): void {
+		const key = this.#contextOf(agentId);
+		const skill = invokedSkill(templateFor(events, prompts));
+		if (key === undefined || skill === undefined) return;
+		if (this.#expanded?.key !== key)
+			this.#expanded = { key, skills: new Set() };
+		this.#expanded.skills.add(skill);
 	}
 
 	/**
@@ -1236,6 +1586,10 @@ export class EventDispatcher {
 			going.map((one) => one.event),
 			this.delivery.settings(),
 			now,
+			(() => {
+				const id = this.delivery.orchestrator();
+				return id === undefined ? NONE_EXPANDED : this.#expandedIn(id);
+			})(),
 		);
 		const agentId = this.delivery.orchestrator();
 		if (agentId === undefined) return { ...plan, when: { kind: "nobody" } };
@@ -1335,11 +1689,9 @@ export interface DeliveryPreview extends DeliveryPlan {
 export function composeDelivery(
 	human: readonly HumanInputEvent[],
 	lines: readonly OrchestratorEvent[],
-	prompts: {
-		readonly event_prompt: string;
-		readonly init_prompt: string | undefined;
-	},
+	prompts: EventPrompts,
 	now: number,
+	expanded: ReadonlySet<string> = NONE_EXPANDED,
 ): DeliveryPlan {
 	const events = lines.slice(0, MAX_DELIVERY_LINES);
 	const more = lines.length - events.length;
@@ -1349,29 +1701,66 @@ export function composeDelivery(
 		more,
 		...(events.length === 0
 			? {}
-			: { batch: eventsMessage(events, prompts, now, { more }) }),
+			: { batch: eventsMessage(events, prompts, now, { more, expanded }) }),
 	};
+}
+
+/** The two templates a batch is sent through. */
+export interface EventPrompts {
+	readonly event_prompt: string;
+	readonly init_prompt: string | undefined;
+}
+
+const NONE_EXPANDED: ReadonlySet<string> = new Set();
+
+/**
+ * A template's leading skill invocation — `/make-progress …`, or Codex's
+ * `$make-progress …` — as its name; undefined when it starts with text.
+ */
+const SKILL_INVOCATION = /^\s*[/$]([A-Za-z0-9][\w.:-]*)(?=\s|$)/u;
+
+export function invokedSkill(template: string): string | undefined {
+	return SKILL_INVOCATION.exec(template)?.[1];
+}
+
+/** What a batch says in place of `/name` when the skill is in the context already. */
+export function skillPointer(skill: string): string {
+	return `(DevHub: /${skill} スキルはこの文脈に展開済みなので、今回は呼び出していません。その手順どおりに次の行を処理してください。手順が文脈に見当たらなければ /${skill} の SKILL.md を読み直してください。)`;
+}
+
+/** The template a batch of `events` goes through: `init_prompt` when it carries `init` (and one is set). */
+export function templateFor(
+	events: readonly OrchestratorEvent[],
+	prompts: EventPrompts,
+): string {
+	return prompts.init_prompt !== undefined &&
+		events.some((event) => event.type === "init")
+		? prompts.init_prompt
+		: prompts.event_prompt;
 }
 
 /**
  * The message a batch is sent as: `init_prompt` when it carries `init` (and
  * one is set), else `event_prompt`; `{EVENT}` the lines, one per subject,
- * `{EVENT_JSON}` — only when the template names it — the array.
+ * `{EVENT_JSON}` — only when the template names it — the array. A template
+ * that invokes a skill already `expanded` in the context has the invocation
+ * replaced by `skillPointer` — never in a batch carrying `init`.
  */
 export function eventsMessage(
 	events: readonly OrchestratorEvent[],
-	prompts: {
-		readonly event_prompt: string;
-		readonly init_prompt: string | undefined;
-	},
+	prompts: EventPrompts,
 	now: number,
-	options: { readonly more?: number } = {},
+	options: {
+		readonly more?: number;
+		readonly expanded?: ReadonlySet<string>;
+	} = {},
 ): string {
-	const template =
-		prompts.init_prompt !== undefined &&
+	const template = shortened(
+		templateFor(events, prompts),
 		events.some((event) => event.type === "init")
-			? prompts.init_prompt
-			: prompts.event_prompt;
+			? NONE_EXPANDED
+			: (options.expanded ?? NONE_EXPANDED),
+	);
 	const more = options.more ?? 0;
 	const text = [
 		...events.map((event) => eventLine(event, now)),
@@ -1381,6 +1770,16 @@ export function eventsMessage(
 		? JSON.stringify(events.map(eventJson))
 		: undefined;
 	return renderEventPrompt(template, text, json);
+}
+
+/** `template` with its skill invocation replaced by the pointer, when that skill is `expanded`. */
+function shortened(template: string, expanded: ReadonlySet<string>): string {
+	const match = SKILL_INVOCATION.exec(template);
+	if (match === null || !expanded.has(match[1]!)) return template;
+	const rest = template.slice(match[0].length).replace(/^[ \t]+/u, "");
+	return rest === ""
+		? skillPointer(match[1]!)
+		: `${skillPointer(match[1]!)}\n${rest}`;
 }
 
 export { EVENT_JSON_PLACEHOLDER, EVENT_PLACEHOLDER };

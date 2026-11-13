@@ -81,6 +81,40 @@ Two kinds of Neovim, drawn the same way:
   itself draws nothing (the Neovim is headless). tmux keeps it across a
   DevHub restart and an SSH connection dropping, and the next DevHub adopts
   it by its socket, a digest of the Workspace id.
+
+  An open always ends with a Neovim drawn, or says why not:
+  - The window is shown first, then the file is asked of Neovim, so what
+    holds Neovim up — its config still running (a Neovim started for the
+    open is waited for up to a minute), a swap file's question — is on
+    screen. The overlay's own attach waits on the same minute
+    (`ManagedNeovims.startupDeadline`, `NeovimUiTarget.startupWaitMs`), so
+    "Starting Neovim…" stays until Neovim draws. A running Neovim that does
+    not answer is said in the CLI.
+  - A Neovim that cannot be started — no Neovim for the machine, one that
+    exits before or just after it listens, one whose config does not finish
+    within the minute (it is stopped) — is said in the CLI and in the
+    Workspace's `devhub-nvim` window, in Japanese: what happened, how to see
+    why (run DevHub's nvim in a terminal), and the last 20 lines of its
+    stderr, which the keeper writes beside its socket
+    (`neovimStderrPath`). Enter closes that window; the next start does too.
+  - A Neovim that ends while the open is at it (`:q` typed as `devhub
+    <file>` came, a crash, its window killed) says so by its connection
+    closing; the open starts a new one and goes there. The old one's
+    cleanup runs in the opens' queue and never unlinks the socket of the
+    Neovim started after it.
+  - The socket path is the Workspace's, so it is only a name: an overlay's
+    UI attach first checks that the Neovim on it has the overlay's pane as
+    its `$TMUX_PANE` (`PANE_CHECK_LUA`, in the attach's one request). An
+    attach for a pane that has gone is refused by the Neovim started after
+    it, instead of attaching a second, ghost UI to it.
+  - The terminal's session made twice at once (the page making its ended
+    session again, or `devhub <folder>` then `devhub <file>`, while the open
+    makes it for its window) is one session: the create that loses finds the
+    session with its identity and goes on (`ensureSyncOnSocket`).
+  - The terminal's page is told to attach again after every open
+    (`TERMINAL_CHANNELS.revived`): a surface left "not connected" (an SSH
+    drop, a session that ended twice quickly) draws the Neovim the open
+    went to, as its Retry would.
 - **A `nvim` run in a pane**, by DevHub's shim (Neovim in a terminal):
   DevHub's Neovim, with the person's config, as that pane's foreground
   program.
@@ -651,8 +685,11 @@ one layer model and pane motion.
   pixels (above); sideways, with a modifier or over anything else, pixels
   accumulated into line steps. A border a drag resizes (`sashAt`: the
   column between windows side by side, the row between a window and the
-  one under it) gives the pointer `col-resize`/`row-resize`, nothing more.
+  one under it) gives the pointer `col-resize`/`row-resize` and is lit as
+  VS Code's sash; dragged, the band is at the pointer at once and Neovim's
+  layout lands under it a round trip later (`placeSashBand`).
   Keys: `<C-w><`, `<C-w>>`, `<C-w>+`, `<C-w>-`, `<C-w>=`.
+- The pointer, at once (below, "The pointer").
 - Resize: its element's size over the cell size, `nvim_ui_try_resize`.
 - Focus: `nvim_ui_set_focus` (FocusGained/FocusLost), told once per
   change. The editor has the keyboard when its textarea is focused _and_
@@ -728,6 +765,66 @@ one layer model and pane motion.
   before the text, so a candidate sits over the word it completes.
 - Floats are kept on the screen as Neovim's own compositor keeps them: one
   that would run past the right or bottom edge is moved in.
+
+### The pointer
+
+Every press, drag and wheel turn is Neovim's (or tmux's), and its answer
+comes back as a redraw: a round trip, an SSH link's latency included. What
+the pointer does is therefore shown on the page first, where the page can
+say what Neovim will do, and Neovim's redraw then confirms it; Neovim owns
+the state and always wins (`provisional.ts`). A guess is made against what
+Neovim showed when the pointer acted and stands while Neovim still shows
+that (in a drag, or a cell the pointer went over before); the moment
+Neovim shows anything else it is Neovim's — unseen when it agrees, at once
+when it does not — and after 600 ms with no answer the guess is taken back.
+
+- **A click's caret** is at the clicked cell in the frame the button goes
+  down (`clickCaret.ts`): on a character of a window's text, a space
+  between two, past the line's end (its last character; after it in Insert
+  mode), on an empty line. Where the cells may not be the buffer's
+  characters one for one — the gutter, virtual text and inlay hints,
+  concealed and `list` characters, a closed fold, a diff's filler, past
+  the buffer, a line's leading blanks (a tab's cursor stands at its end),
+  a winbar — there is no guess. A drag's caret (Visual's end) follows the
+  pointer the same way. A cursor the pointer moved does not glide.
+- **Visual's band in a drag** is drawn from the press to the pointer in
+  the frame it moves (`dragBand.ts`): charwise, each line's newline
+  included, in `Visual`'s colours over each cell's own ink, as highlight
+  overrides on the grid's cells that are given back before each redraw is
+  taken in, and only on cells Neovim does not show as Visual yet — where
+  Neovim has caught up, its own cells are drawn. Measured pixel for pixel,
+  the band before Neovim's answer and Neovim's after it are one picture.
+  Under the same rules as the caret, and not across a full row whose next
+  row has no line number (it may wrap).
+- **A list's row** (a view, a framed list, a popup list's clickable row:
+  blink-ui's menu) is focused at once when pressed, and lit faintly under
+  the pointer. A popup node's `on_click(line, clicks)` is told a double
+  click's second press. A view draws only the rows in sight and a screen
+  either side (`viewWindow.ts`), so a long tree costs no hit test or
+  render per row.
+- **A window border** (and a tmux pane boundary) is lit under the pointer
+  and, dragged, its band follows the pointer at once.
+- **Moves go one a frame** (`PerFrame`): a drag's cells and a boundary's
+  steps, the first of a frame at once, then only the newest, so a fast hand
+  over a slow link never queues stale moves. The wheel's lines are merged
+  by the terminal's host while one turn runs, and Neovim's wheel is
+  pixel scrolling (above), which asks Neovim for lines ahead of the
+  display.
+- **Pointer shapes**: the I-beam over text (Neovim's and the terminal's),
+  the arrow over what DevHub draws over it (views, popups, footers, the
+  tab line), the hand over a terminal link, resize arrows over a border.
+
+What still waits for Neovim: a wheel's first tick from rest (there is no
+row beyond the window to show until Neovim draws it), a band that shrinks
+(Neovim's wider one stays until it answers), a double or triple click's
+word or line, the statusline and the
+current window's look after a focus click, and anything a plugin does on a
+click. The visual-stability suite's `pointer` scenario
+(`test/stability/pointer.mjs`, `docs/visual-stability.md`) times each case
+in the real app under Xvfb, at each CPU rate, and over a slow link with
+`DEVHUB_NEOVIM_DELAY_MS` (the Neovim host reaches every Neovim through a
+socket that holds each chunk), and fails when what should be at once is
+not.
 
 ### Floating surfaces
 
@@ -1101,10 +1198,16 @@ local list = gui.view{ buf = lbuf, win = lwin, keys = { { '↩', 'open' } },    
   the guides down the rows, one hairline per level, the focused row's
   level stronger over the run of its siblings (`viewTree.ts`); an item
   with `sticky = true` stays at the top while the rows scroll under it,
-  and the focus is kept in sight below it; `row_height` is each item's
+  opaque in the view's own ground over the view's padding and its
+  margins (the focus and Visual's band drawn over that ground), so no row
+  shows round it or through it, and the focus is kept in sight below it; `row_height` is each item's
   least height, its content centred (a dense list). The plugin keeps the
   tree — DevHub knows only depths — so a file tree's plugin (nvim-tree,
-  through `nvim-tree-ui.devhub`) keeps its own keys and actions.
+  through `nvim-tree-ui.devhub`) keeps its own keys and actions. A window
+  that becomes a view is never drawn in its cells first: a window the page
+  has not drawn yet waits for Lua to settle it, a split as a float does
+  (`ClaimAsks`, below), and the view is placed where the window is laid
+  out, so the window and the view over it are one frame.
 - **A framed view** (`gui.view{ frame = … }`) — the same view drawn in a
   frame over a float instead of over its window: a picker's frontend,
   whoever's picker it is. The plugin lays out Neovim windows and DevHub
@@ -1112,7 +1215,10 @@ local list = gui.view{ buf = lbuf, win = lwin, keys = { { '↩', 'open' } },    
   `frameParts`): the view's items in the cells of the window showing its
   buffer (hidden: `hide = true`), whose cursor line is the focus; a
   header on the **query** window's rows — `title`, the query window's first
-  line as a field with the caret at its cursor while it is in Insert mode,
+  line as a field with Neovim's cursor at its cursor while the query window
+  is current, in the mode's `guicursor` shape (a bar in Insert mode, a
+  block in Normal mode, an underline in Replace mode) and its Visual
+  selection, nothing while the keys are in the list or the preview,
   `status`; the **preview**, a window drawn as cells, with its title on the
   row above it; and `keys` as the hint row, on the frame's last row. Items
   are a line and a third tall; `{ node, heading }` items put a heading
@@ -1131,8 +1237,8 @@ local list = gui.view{ buf = lbuf, win = lwin, keys = { { '↩', 'open' } },    
   the frame float's rounded shape (`claimedShape`), or their square
   corners would cover the line's arc there. A plugin shows its windows
   before it makes them a view (and may flush them first), so the redraw
-  that shows a float can come before any word of its view: a float the
-  page has not drawn yet waits (`ClaimAsks`) until Lua has settled it
+  that shows a float can come before any word of its view: a window the
+  page has not drawn yet — a float or a split — waits (`ClaimAsks`) until Lua has settled it
   (`_settle`, run once Neovim is done with that tick: the placements, then
   `settled`, on the redraws' stream), at most `SETTLE_WAIT_MS`. A framed
   view's floats are drawn bare from their first frame, in the same frame

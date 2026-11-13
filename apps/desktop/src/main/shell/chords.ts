@@ -38,6 +38,7 @@ import { chordKeyId, type ChordKey } from "../../model/chordKeys.js";
 import { pairedAgentId } from "../../model/appModel.js";
 import type { TogglePlace } from "../../model/intents.js";
 import { moveAgent, moveWorkspace } from "../../model/workspaceOrder.js";
+import { formatDevhubLink } from "../../model/devhubLink.js";
 import {
 	commandById,
 	defaultBindings,
@@ -202,6 +203,12 @@ export type ChordEffect =
 			readonly workspaceId: string;
 			readonly managed: boolean;
 	  }
+	/** Hand the Agent to the orchestrator, or take it back. */
+	| {
+			readonly kind: "set-agent-managed";
+			readonly agentId: string;
+			readonly managed: boolean;
+	  }
 	/**
 	 * Stop this Workspace's VS Code (`Cmd+Q Shift+E`): closed as a long frozen
 	 * one is discarded, back to the placeholder Enter starts it from.
@@ -236,6 +243,8 @@ export type ChordEffect =
 	| { readonly kind: "restart-terminals" }
 	/** The Orchestrator screen, with its request composer open. */
 	| { readonly kind: "orchestrator-request" }
+	/** The Orchestrator screen's Terminal tab, its editor: `Cmd+Q E` there. */
+	| { readonly kind: "orchestrator-terminal" }
 	/** The Orchestrator's mode, as the person chooses it. */
 	| {
 			readonly kind: "orchestrator-mode";
@@ -247,6 +256,15 @@ export type ChordEffect =
 	| {
 			readonly kind: "navigate-history";
 			readonly direction: "back" | "forward";
+	  }
+	/**
+	 * A `devhub:` link to what is selected, on the clipboard: canonical, or
+	 * as Markdown with the place's name (`model/devhubLink.ts`).
+	 */
+	| {
+			readonly kind: "copy-link";
+			readonly link: string;
+			readonly markdown: boolean;
 	  };
 
 /**
@@ -317,6 +335,35 @@ function selectedWorkspace(
 			: context.kind === "agent" &&
 				workspace.agents.some((agent) => agent.id === context.agentId),
 	);
+}
+
+/**
+ * The link `Cmd+Q Y` copies: the selected Agent, the selected Workspace, or
+ * on the Orchestrator row the task open over its board, else the row. Not
+ * Scratch: it is today's folder, and a link to it would name another one
+ * tomorrow.
+ */
+export function copyLinkOf(snapshot: AppSnapshotWire): string | undefined {
+	const context = snapshot.selection.context;
+	switch (context.kind) {
+		case "agent":
+			return formatDevhubLink({ kind: "agent", agent: context.agentId });
+		case "workspace":
+			return context.workspaceId === snapshot.scratchWorkspaceId
+				? undefined
+				: formatDevhubLink({
+						kind: "workspace",
+						workspace: context.workspaceId,
+					});
+		case "orchestrator": {
+			const view = snapshot.orchestratorView?.view;
+			return formatDevhubLink(
+				view?.kind === "task"
+					? { kind: "task", id: view.id }
+					: { kind: "orchestrator" },
+			);
+		}
+	}
 }
 
 /** The terminal pane with the keyboard, when it is the one on screen. */
@@ -483,6 +530,17 @@ export function resolveChord(
 			return closeWorkspace(snapshot, workspace);
 
 		case "toggle_workspace_managed":
+			// The small thing if you are standing on one, as Close is: the
+			// selected Agent (`agentMenuItems`' rule: never the orchestrator),
+			// else its Workspace.
+			if (agent) {
+				if (agent.id === snapshot.orchestratorAgentId) return undefined;
+				return {
+					kind: "set-agent-managed",
+					agentId: agent.id,
+					managed: agent.managed !== true,
+				};
+			}
 			// The rule the row menu reads (`workspaceMenuItems`): Scratch and
 			// the Orchestrator row's own are rows of their own.
 			if (
@@ -556,6 +614,18 @@ export function resolveChord(
 		case "open_command_palette":
 			return { kind: "open-command-palette" };
 
+		case "copy_link":
+		case "copy_markdown_link": {
+			const link = copyLinkOf(snapshot);
+			return link === undefined
+				? undefined
+				: {
+						kind: "copy-link",
+						link,
+						markdown: commandId === "copy_markdown_link",
+					};
+		}
+
 		case "navigate_back":
 		case "navigate_forward": {
 			// A snapshot from before history existed says nothing, and then
@@ -571,6 +641,10 @@ export function resolveChord(
 		}
 
 		case "focus_editor":
+			// The Orchestrator row's editor is its Terminal tab: the row's
+			// Workspace's terminal, where its `devhub-nvim` window is.
+			if (snapshot.selection.context.kind === "orchestrator")
+				return { kind: "orchestrator-terminal" };
 			// What "focused" means for DevHub's content area is what is selected:
 			// the selection decides the layout, and `ShellWindow.focusSurface` puts
 			// the keyboard wherever the layout put the surface. So this selects the

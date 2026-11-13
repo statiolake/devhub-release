@@ -68,11 +68,16 @@ import {
   hitTest,
   mouseButton,
   mouseModifiers,
+  pointerShape,
   sashAt,
   type MouseTarget,
   type Sash,
   GUI_OWNED,
 } from "./mouse";
+import { clickMode, predictClick, type Cell as GridCell } from "./clickCaret";
+import { dragBand } from "./dragBand";
+import { PerFrame } from "./perFrame";
+import { Provisional, PROVISIONAL_TTL_MS } from "./provisional";
 import { MetaComposition, OptionKeys } from "../surfaces/optionKey";
 import { BaseKeys, layoutMapSource } from "../surfaces/baseKeys";
 import type { MacOptionIsMeta } from "../../model/macOption";
@@ -101,9 +106,9 @@ function themeColors(): {
 
 /** What the editor needs from the page: Neovim API calls. */
 /**
- * How long a float not drawn yet waits for Lua to settle it (`ClaimAsks`)
+ * How long a window not drawn yet waits for Lua to settle it (`ClaimAsks`)
  * before it is drawn as it is: an answer is a round trip, Neovim answers
- * once the tick that showed the float is done.
+ * once the tick that showed the window is done.
  */
 export const SETTLE_WAIT_MS = 250;
 
@@ -124,6 +129,12 @@ export interface EditorSettings {
 
 /** How long the cursor's blink takes to fade out or in. */
 const BLINK_FADE_MS = 120;
+/**
+ * Highlight ids of Visual's band drawn ahead of Neovim (`drawBand`): each
+ * cell's own id plus this, out of the range Neovim gives out.
+ */
+const BAND_HL = 0x40000000;
+
 /** A cursor's glide from cell to cell (`glideCursor`). */
 const CURSOR_GLIDE_MS = 70;
 
@@ -135,6 +146,12 @@ const CURSOR_GLIDE_MS = 70;
  * window covers a notification, never the other way round.
  */
 export const AMBIENT_Z = 100 + 45;
+
+/**
+ * A window border's sash (`placeSashBand`): over the windows' grids (1)
+ * and under every float (100 + its zindex), whose cells it does not cut.
+ */
+export const SASH_Z = 99;
 
 export class NeovimEditor {
   readonly state: NeovimUiState = initialUiState(themeColors());
@@ -191,6 +208,33 @@ export class NeovimEditor {
   private labelsPaint: { force: boolean } | undefined;
   private readonly listeners = new Set<() => void>();
   private dragging: { button: string; target: MouseTarget } | undefined;
+  /**
+   * The caret where a click or a drag put it, before Neovim says so
+   * (`clickCaret.ts`, `provisional.ts`): Neovim's cursor wins as soon as
+   * it moves.
+   */
+  private readonly caretGuess = new Provisional<GridCell>(
+    (a, b) => a.grid === b.grid && a.row === b.row && a.col === b.col,
+  );
+  private caretTimer = 0;
+  /**
+   * Visual's band in a drag, drawn ahead of Neovim (`dragBand.ts`): from
+   * the press to the pointer; kept after the release until Neovim's cursor
+   * has caught up with the caret (or the guess ran out).
+   */
+  private visualBand:
+    | {
+        readonly grid: number;
+        readonly from: MouseTarget;
+        to: MouseTarget;
+        until: number;
+      }
+    | undefined;
+  /** The cells the band is drawn over, by grid: Neovim's highlight there. */
+  private readonly banded = new Map<number, Map<number, number>>();
+  private bandTimer = 0;
+  /** When the pointer last moved the caret: a move it makes does not glide. */
+  private pointerMoved = -Infinity;
   /** A Meta dead key's composition, dropped (`surfaces/optionKey.ts`). */
   private readonly metaComposition = new MetaComposition();
   /** What each physical key types without Option, for Meta chords. */
@@ -203,6 +247,13 @@ export class NeovimEditor {
    */
   private sashOn: Sash | undefined;
   private sashDragged = false;
+  /**
+   * The border's band, lit under the pointer as VS Code's sash is and, while
+   * dragged, at the pointer at once: Neovim's layout follows a round trip
+   * later and lands under it.
+   */
+  private readonly sashBand: HTMLDivElement;
+  private sashTimer = 0;
   /** A pending ask for the colorscheme's groups (`askTheme`). */
   private themeTimer = 0;
   private blink: Animation | undefined;
@@ -244,7 +295,10 @@ export class NeovimEditor {
     // follows then sits at the end of the preedit, as the overlay draws it.
     this.input.setAttribute("wrap", "off");
     this.input.setAttribute("aria-label", "Neovim");
-    this.gridLayer.append(this.cursor, this.input);
+    this.sashBand = document.createElement("div");
+    this.sashBand.className = "nvim-sash";
+    this.sashBand.style.zIndex = String(SASH_Z);
+    this.gridLayer.append(this.cursor, this.input, this.sashBand);
     // The editor's band holds the grids and what the page lays over them;
     // the preedit is a band of its own over DevHub's command line
     // (`neovim.css`, the bands).
@@ -481,9 +535,23 @@ export class NeovimEditor {
     return this.boxes;
   }
 
-  /** Window `win`'s float as Neovim has laid it out, drawn yet or not. */
+  /**
+   * Window `win` as Neovim has laid it out, drawn yet or not: what covers
+   * it is committed with the paint that draws it (`claimWindows`).
+   */
   laidOut(win: number): GridBox | undefined {
-    return layoutGrids(this.state).find((b) => b.float && b.win === win);
+    return layoutGrids(this.state).find((b) => b.win === win);
+  }
+
+  /**
+   * Window `win` where the page should draw what covers it: as laid out,
+   * or, closed in Neovim's layout but still on screen (the paint that
+   * draws it closed has not come, or waits), where it was painted. A
+   * picker's frame stayed only while its window was laid out, and went a
+   * frame before the windows it frames.
+   */
+  shownAt(win: number): GridBox | undefined {
+    return this.laidOut(win) ?? this.painter.paintedBox(win);
   }
 
   /**
@@ -641,13 +709,144 @@ export class NeovimEditor {
     if (keys !== undefined) this.send(keys);
   }
 
+  /**
+   * How a frame's paint runs: the page commits what React draws from it
+   * (the footers' trees, the command line, menus) inside it — `flushSync`,
+   * as `resumePaint` does — so they land in the frame the canvases do. A
+   * plain state update after the paint was committed a task later: a file
+   * opened showed its text under the last file's name for a frame.
+   */
+  private commit: (paint: () => void) => void = (paint) => {
+    paint();
+  };
+
+  setCommit(commit: (paint: () => void) => void): void {
+    this.commit = commit;
+  }
+
+  /**
+   * Run `apply` (a change of the page's own state) in the commit of the
+   * paint of Neovim's next flush, so what it draws lands in that frame: a
+   * popup closed on the command line goes with the command line Neovim is
+   * about to hide. At most `capMs` later when no flush comes.
+   */
+  withNextFlush(apply: () => void, capMs: number): void {
+    this.atFlush.push(apply);
+    window.clearTimeout(this.atFlushTimer);
+    this.atFlushTimer = window.setTimeout(() => {
+      this.runAtFlush();
+    }, capMs);
+  }
+
+  private atFlush: (() => void)[] = [];
+  private atFlushTimer = 0;
+  /** What `withNextFlush` holds once its flush has come: for the paint. */
+  private atPaint: (() => void)[] = [];
+
+  private runAtFlush(): void {
+    window.clearTimeout(this.atFlushTimer);
+    const apply = this.atFlush.splice(0);
+    if (apply.length === 0) return;
+    this.commit(() => {
+      for (const fn of apply) fn();
+    });
+  }
+
+  /**
+   * The page's own taking-in of what Lua placed (`NeovimApp`), called at
+   * the start of every paint, in its commit, with the windows of the
+   * layout being painted and whether Lua is being asked to settle.
+   */
+  setPlacements(
+    take: (open: ReadonlySet<number>, regathering: boolean) => void,
+  ): void {
+    this.takePlacements = take;
+  }
+
+  private takePlacements: (
+    open: ReadonlySet<number>,
+    regathering: boolean,
+  ) => void = () => {};
+
+  /** Lua placed something: taken in by the next paint. */
+  placementsCame(): void {
+    if (this.frame !== 0) return;
+    this.frame = requestAnimationFrame(() => {
+      this.frame = 0;
+      this.commit(() => {
+        this.paint();
+      });
+    });
+  }
+
+  /**
+   * Run `apply` (the page putting on a new theme) in the commit of the
+   * paint of the flush in which Neovim's default colours change — Neovim
+   * recolouring for the same theme — so the page and the editor change in
+   * one frame. At most `capMs` later: a Neovim in a colorscheme of the
+   * person's own does not recolour. Several wait in order.
+   */
+  withRecolour(apply: () => void, capMs: number): void {
+    window.clearTimeout(this.recolourTimer);
+    this.recolours.push(apply);
+    this.recolourTimer = window.setTimeout(() => {
+      const waiting = this.recolours.splice(0);
+      this.recoloured = false;
+      if (waiting.length > 0)
+        this.commit(() => {
+          for (const fn of waiting) fn();
+        });
+    }, capMs);
+  }
+
+  /** What waits for Neovim to recolour (`withRecolour`), in order. */
+  private readonly recolours: (() => void)[] = [];
+  private recolourTimer = 0;
+  /** The defaults changed since `withRecolour`, and their flush has not come. */
+  private recoloured = false;
+
+  /** A footer that waits for the flush it was made for (`setStatusline`). */
+  private statuslineAtFlush: Statusline | undefined;
+
   redraw(batches: readonly unknown[]): void {
+    // Neovim's cells under the band are Neovim's again while its redraw is
+    // taken in (a scroll moves them, a line rewrites them); the band is
+    // drawn again over what it then shows, where it does not show Visual.
+    const banded = this.banded.size > 0;
+    if (banded) this.unband();
+    const defaults = this.state.defaults;
     applyRedraw(this.state, batches, this.pending);
+    if (
+      this.state.defaults !== defaults &&
+      (this.state.defaults.background !== defaults.background ||
+        this.state.defaults.foreground !== defaults.foreground)
+    ) {
+      // A colorscheme changed: its grounds are asked at once, and the
+      // paint waits for them (`themeWaiting`).
+      this.askThemeNow();
+      if (this.recolours.length > 0) this.recoloured = true;
+    }
+    if (this.pending.flushed && this.recoloured) {
+      window.clearTimeout(this.recolourTimer);
+      this.atPaint.push(...this.recolours.splice(0));
+      this.recoloured = false;
+    }
+    if (this.visualBand !== undefined || banded) this.drawBand();
+    if (this.pending.flushed && this.atFlush.length > 0) {
+      window.clearTimeout(this.atFlushTimer);
+      this.atPaint.push(...this.atFlush.splice(0));
+    }
+    if (this.pending.flushed && this.statuslineAtFlush !== undefined) {
+      this.painter.setStatusline(this.statuslineAtFlush);
+      this.statuslineAtFlush = undefined;
+    }
     if (this.pending.flushed) this.hold.flushed();
     if (this.pending.flushed && this.frame === 0) {
       this.frame = requestAnimationFrame(() => {
         this.frame = 0;
-        this.paint();
+        this.commit(() => {
+          this.paint();
+        });
       });
     }
   }
@@ -659,7 +858,9 @@ export class NeovimEditor {
     if (this.frame === 0) {
       this.frame = requestAnimationFrame(() => {
         this.frame = 0;
-        this.paint();
+        this.commit(() => {
+          this.paint();
+        });
       });
     }
   }
@@ -679,6 +880,9 @@ export class NeovimEditor {
     if (this.frame !== 0) cancelAnimationFrame(this.frame);
     if (this.scrollTick !== 0) cancelAnimationFrame(this.scrollTick);
     this.windowMotion.dispose();
+    clearTimeout(this.caretTimer);
+    clearTimeout(this.sashTimer);
+    clearTimeout(this.bandTimer);
     this.band.remove();
     this.preedit.remove();
   }
@@ -710,7 +914,19 @@ export class NeovimEditor {
   private paint(forceAll = false): void {
     if (this.disposed) return;
     if (this.hold.defer(forceAll)) return;
-    const laid = claimFloats(layoutGrids(this.state), this.claimed);
+    // What Lua placed, taken in now (`setPlacements`): the page's frames
+    // commit with this paint, and claim again with a paint in this task.
+    const grids = layoutGrids(this.state);
+    // Open: laid out now, or still on screen from the last paint (a paint
+    // that waits leaves them there).
+    this.takePlacements(
+      new Set([
+        ...grids.flatMap((b) => (b.win === undefined ? [] : [b.win])),
+        ...this.painter.paintedWins(),
+      ]),
+      this.claimAsks.regathering(),
+    );
+    const laid = claimFloats(grids, this.claimed);
     // A float not drawn yet waits for Lua to say whether a page claims it
     // (`ClaimAsks`): drawn once, by its one owner, from its first frame.
     const claims = this.askClaims(laid);
@@ -723,6 +939,11 @@ export class NeovimEditor {
       };
       return;
     }
+    // A colorscheme's grounds not known yet: the cells in the new colours
+    // and the grounds round them in the old were a frame of neither.
+    if (this.themeWaiting) return;
+    // What waited for this flush (`withNextFlush`), in the same commit.
+    for (const fn of this.atPaint.splice(0)) fn();
     if (this.labelsPaint !== undefined) {
       forceAll ||= this.labelsPaint.force;
       this.labelsPaint = undefined;
@@ -839,7 +1060,7 @@ export class NeovimEditor {
    * where the text area ends.
    */
   private placeCursorScroll(): void {
-    const { grid } = this.state.cursor;
+    const { grid } = this.shownCursor();
     const off = this.painter.scrollOffset(grid);
     const ride = off === 0 ? this.painter.floatShift(grid) : -off;
     this.cursor.style.transform =
@@ -909,13 +1130,23 @@ export class NeovimEditor {
   /**
    * What Lua says each status line row shows (its `statusline` event):
    * grid 1 is drawn no more, each row is a footer (`placeFooters`).
+   * `withFlush`: Lua made it in the redraw it is about to flush (it comes
+   * just ahead of that flush), so it is drawn with the flush — the new
+   * file's name with the new file's text, in one frame.
    */
-  setStatusline(statusline: Statusline): void {
+  setStatusline(statusline: Statusline, withFlush = false): void {
+    if (withFlush) {
+      this.statuslineAtFlush = statusline;
+      return;
+    }
+    this.statuslineAtFlush = undefined;
     if (!this.painter.setStatusline(statusline)) return;
     if (this.frame === 0) {
       this.frame = requestAnimationFrame(() => {
         this.frame = 0;
-        this.paint();
+        this.commit(() => {
+          this.paint();
+        });
       });
     }
   }
@@ -946,10 +1177,53 @@ export class NeovimEditor {
     if (this.frame === 0) {
       this.frame = requestAnimationFrame(() => {
         this.frame = 0;
-        this.paint();
+        this.commit(() => {
+          this.paint();
+        });
       });
     }
   }
+
+  /** A colorscheme's grounds are asked for, and the paint waits for them. */
+  private themeWaiting = false;
+
+  /**
+   * Ask the paint theme now, not in 120 ms (`askTheme`), and hold the
+   * paint until it answers: Neovim recoloured (its default colours
+   * changed), and the windows' grounds, the separators and the floats'
+   * frames are the theme's. At most SETTLE_WAIT_MS.
+   */
+  private askThemeNow(): void {
+    const request = this.port.request?.bind(this.port);
+    if (!request) return;
+    this.themeWaiting = true;
+    const asked = ++this.themeAsks;
+    const done = (theme: PaintTheme | undefined) => {
+      if (this.disposed || asked !== this.themeAsks || !this.themeWaiting)
+        return;
+      this.themeWaiting = false;
+      if (theme !== undefined) this.painter.setTheme(theme);
+      // Everything again, in the new colours and on the new grounds.
+      if (this.frame !== 0) cancelAnimationFrame(this.frame);
+      this.frame = 0;
+      this.commit(() => {
+        this.paint(true);
+      });
+    };
+    window.setTimeout(() => {
+      done(undefined);
+    }, SETTLE_WAIT_MS);
+    request("nvim_exec_lua", [THEME_LUA, [THEME_GROUPS]]).then(
+      (answer) => {
+        done(themeOf(answer));
+      },
+      () => {
+        done(undefined);
+      },
+    );
+  }
+
+  private themeAsks = 0;
 
   private askTheme(): void {
     const request = this.port.request?.bind(this.port);
@@ -978,10 +1252,10 @@ export class NeovimEditor {
    * with it, when it comes.
    */
   /**
-   * Ask Lua to settle the floats not drawn yet (`ClaimAsks`); whether a
+   * Ask Lua to settle the windows not drawn yet (`ClaimAsks`); whether a
    * paint waits for it. The answer comes as Lua's placements and then
    * `settled`, through the page (`claimWindows`); with no Lua to answer,
-   * the floats are drawn as they are.
+   * the windows are drawn as they are.
    */
   private askClaims(boxes: readonly GridBox[]): boolean {
     const request = this.port.request?.bind(this.port);
@@ -995,7 +1269,7 @@ export class NeovimEditor {
         this.claimWindows(this.claimed, seq);
       };
       // A Neovim busy in the tick that showed them (a long job flushing
-      // as it goes) answers late: the floats are drawn as they are then.
+      // as it goes) answers late: the windows are drawn as they are then.
       window.setTimeout(unanswered, SETTLE_WAIT_MS);
       request("nvim_exec_lua", [
         "local M = package.loaded['devhub_gui']; if M and M._settle then M._settle(...) return true end return false",
@@ -1021,7 +1295,9 @@ export class NeovimEditor {
       if (this.frame === 0) {
         this.frame = requestAnimationFrame(() => {
           this.frame = 0;
-          this.paint();
+          this.commit(() => {
+            this.paint();
+          });
         });
       }
     };
@@ -1096,6 +1372,153 @@ export class NeovimEditor {
     this.painter.setBufposFloats(anchors);
   }
 
+  /** The cursor as shown: Neovim's, or where the pointer just put it. */
+  private shownCursor(): GridCell {
+    return this.caretGuess.shown(this.state.cursor, performance.now());
+  }
+
+  /**
+   * A click or a drag at `at` (a window's cell): the caret is put where
+   * Neovim will put it, when the cells say plainly where that is
+   * (`predictClick`), and stays there until Neovim's cursor moves — to
+   * the same cell, unseen, or to its own, which is shown at once.
+   */
+  private guessCaret(at: MouseTarget): void {
+    this.pointerMoved = performance.now();
+    const mode = clickMode(this.state.mode.name);
+    const box = this.boxes.find((b) => b.grid === at.grid);
+    const grid = this.state.grids.get(at.grid);
+    if (
+      mode === undefined ||
+      box === undefined ||
+      box.float ||
+      at.grid === 1 ||
+      grid === undefined ||
+      this.state.busy ||
+      this.state.cmdline.length > 0
+    )
+      return;
+    const cell = predictClick(
+      grid,
+      this.state.hl,
+      this.state.margins.get(at.grid),
+      at,
+      mode,
+    );
+    if (cell === undefined) return;
+    const now = performance.now();
+    this.caretGuess.predict(
+      cell,
+      { ...this.state.cursor },
+      now,
+      PROVISIONAL_TTL_MS,
+    );
+    if (!this.caretGuess.pending) return;
+    this.placeCursor();
+    // Neovim never moved: its own cursor comes back when the guess ends.
+    clearTimeout(this.caretTimer);
+    this.caretTimer = window.setTimeout(() => {
+      if (!this.disposed) this.placeCursor();
+    }, PROVISIONAL_TTL_MS + 1);
+  }
+
+  /**
+   * The sash's band over `sash`, moved to grid 1's cell `to` while dragged
+   * (along its own axis only), or hidden.
+   */
+  private placeSashBand(
+    sash: Sash | undefined,
+    to: MouseTarget | undefined,
+  ): void {
+    const band = this.sashBand;
+    band.classList.toggle("nvim-sash-on", sash !== undefined);
+    band.classList.toggle("nvim-sash-dragged", to !== undefined);
+    if (sash === undefined) return;
+    const cell = this.painter.cell();
+    const s = band.style;
+    if (sash.dir === "col") {
+      const col = to?.col ?? sash.col;
+      s.left = `${String((col + 0.5) * cell.width - 2)}px`;
+      s.top = `${String(sash.row * cell.height)}px`;
+      s.width = "4px";
+      s.height = `${String(sash.length * cell.height)}px`;
+    } else {
+      const row = to?.row ?? sash.row;
+      s.left = `${String(sash.col * cell.width)}px`;
+      s.top = `${String(row * cell.height - 2)}px`;
+      s.width = `${String(sash.length * cell.width)}px`;
+      s.height = "4px";
+    }
+  }
+
+  /** The band's cells given back to Neovim's highlights. */
+  private unband(): void {
+    for (const [id, cells] of this.banded) {
+      const grid = this.state.grids.get(id);
+      if (grid === undefined) continue;
+      for (const [cell, hl] of cells) {
+        if (grid.hls[cell] !== BAND_HL + hl) continue;
+        grid.hls[cell] = hl;
+        grid.dirty.add(Math.floor(cell / grid.width));
+      }
+      this.pending.grids.add(id);
+    }
+    this.banded.clear();
+  }
+
+  /**
+   * Visual's band over the drag's cells that Neovim does not show as
+   * Visual yet, in Visual's colours over each cell's own ink, as Neovim
+   * combines them: where Neovim has caught up, its own cells are drawn,
+   * never the band over them. Ended once Neovim's caret is where the
+   * pointer left it (or the guess ran out).
+   */
+  private drawBand(): void {
+    const band = this.visualBand;
+    if (band === undefined) return;
+    if (
+      band.until > 0 &&
+      (!this.caretGuess.pending || performance.now() > band.until)
+    ) {
+      this.visualBand = undefined;
+      return;
+    }
+    const visual = this.painter.paintTheme().visual;
+    const grid = this.state.grids.get(band.grid);
+    if (visual === undefined || grid === undefined) return;
+    const spans = dragBand(
+      grid,
+      this.state.hl,
+      this.state.margins.get(band.grid),
+      band.from,
+      band.to,
+    );
+    if (spans === undefined) return;
+    const cells = new Map<number, number>();
+    for (const { row, col0, col1 } of spans) {
+      for (let col = col0; col <= col1 && col < grid.width; col += 1) {
+        const cell = row * grid.width + col;
+        const own = grid.hls[cell] ?? 0;
+        const attr = this.state.hl.get(own) ?? {};
+        if (attr.groups?.some((g) => g === "Visual" || g === "VisualNOS"))
+          continue;
+        if (!this.state.hl.has(BAND_HL + own))
+          this.state.hl.set(BAND_HL + own, {
+            ...attr,
+            reverse: false,
+            background: visual.bg,
+            ...(visual.fg !== undefined ? { foreground: visual.fg } : {}),
+          });
+        cells.set(cell, own);
+        grid.hls[cell] = BAND_HL + own;
+        grid.dirty.add(row);
+      }
+    }
+    if (cells.size === 0) return;
+    this.banded.set(band.grid, cells);
+    this.pending.grids.add(band.grid);
+  }
+
   /** The pointer over a border a drag at grid 1's `at` would resize. */
   private placeSash(at: MouseTarget | undefined): void {
     const sash =
@@ -1104,13 +1527,13 @@ export class NeovimEditor {
         : undefined;
     if (!sash && this.sashDragged) return;
     this.sashOn = sash;
+    this.placeSashBand(sash, undefined);
     const cursor = sash
       ? sash.dir === "col"
         ? "col-resize"
         : "row-resize"
       : "";
-    if (this.gridLayer.style.cursor !== cursor)
-      this.gridLayer.style.cursor = cursor;
+    pointerShape(this.gridLayer, cursor);
   }
 
   /**
@@ -1145,7 +1568,7 @@ export class NeovimEditor {
   }
 
   private cursorBox(): { x: number; y: number } | undefined {
-    const { grid, row, col } = this.state.cursor;
+    const { grid, row, col } = this.shownCursor();
     const box = this.boxes.find((b) => b.grid === grid);
     if (!box) return undefined;
     const cell = this.painter.cell();
@@ -1173,15 +1596,19 @@ export class NeovimEditor {
       this.ime.preedit.length > 0;
     this.cursor.style.display = hidden ? "none" : "";
     if (at === undefined) return;
-    const { grid, row, col } = this.state.cursor;
+    const { grid, row, col } = this.shownCursor();
     // Moves glide, briefly — not in Insert mode, where it would trail the
     // typing, nor under reduced motion. Never across a scroll: the text
     // moves at once (or rides the display's offset, a transform), and a
     // cursor gliding to its new row meanwhile would be rows off its cell,
     // so it goes with the text instead; a glide under way stops where it
-    // is going (`glideCursor`).
+    // is going (`glideCursor`). Nor where the pointer put it: it is at the
+    // pointer at once, as a click's caret is in any editor.
     const scrolling = scrolled || this.painter.scrollView(grid) !== undefined;
-    const glides = !this.state.mode.name.startsWith("insert") && !scrolling;
+    const glides =
+      !this.state.mode.name.startsWith("insert") &&
+      !scrolling &&
+      performance.now() - this.pointerMoved > PROVISIONAL_TTL_MS;
     const g = this.state.grids.get(grid);
     const wide = g !== undefined && g.chars[row * g.width + col + 1] === "";
     const attr =
@@ -1334,7 +1761,7 @@ export class NeovimEditor {
    */
   private paintInk(colors: { readonly fg: number; readonly bg: number }): void {
     const s = this.cursor.style;
-    const { grid: gridId } = this.state.cursor;
+    const { grid: gridId } = this.shownCursor();
     const box = this.boxes.find((b) => b.grid === gridId);
     const grid = this.state.grids.get(gridId);
     const cell = this.painter.cell();
@@ -1699,6 +2126,9 @@ export class NeovimEditor {
     const forwardedToFrame = (event: Event): boolean => {
       if (!(event instanceof MouseEvent) || event.isTrusted === false)
         return false;
+      // Hit-testing every element under the pointer is the costliest part
+      // of a move over a page with a long list: only with a frame to find.
+      if (document.querySelector(".nvim-view-frame") === null) return false;
       for (const el of document.elementsFromPoint(
         event.clientX,
         event.clientY,
@@ -1724,8 +2154,34 @@ export class NeovimEditor {
       if (!button || !this.state.mouse) return;
       const at = target(event);
       this.dragging = { button, target: at };
+      // The border under the press, not the last one hovered: a press need
+      // not come after a move (a wheel turned, the window raised).
+      this.placeSash(at);
       this.sashDragged = this.sashOn !== undefined;
       mouse(button, "press", event, at);
+      // A plain click's caret, at once (a double click selects a word: its
+      // caret is Neovim's to say).
+      if (
+        button === "left" &&
+        !this.sashDragged &&
+        event.detail <= 1 &&
+        mouseModifiers(event) === ""
+      ) {
+        this.guessCaret(at);
+        const box = this.boxes.find((b) => b.grid === at.grid);
+        this.unband();
+        window.clearTimeout(this.bandTimer);
+        this.visualBand =
+          clickMode(this.state.mode.name) === "normal" &&
+          at.grid !== 1 &&
+          box !== undefined &&
+          !box.float
+            ? { grid: at.grid, from: at, to: at, until: 0 }
+            : undefined;
+      } else {
+        this.unband();
+        this.visualBand = undefined;
+      }
     });
     layer.addEventListener("mousemove", (event) => {
       const at = ownedByGui(event) ? undefined : target(event);
@@ -1733,6 +2189,15 @@ export class NeovimEditor {
     });
     layer.addEventListener("mouseleave", () => {
       if (!this.sashDragged) this.placeSash(undefined);
+    });
+    // A drag's moves, one a frame at most (`PerFrame`): a fast hand over a
+    // slow link sends what is under it now, not every cell it went over.
+    const drags = new PerFrame<{
+      readonly button: string;
+      readonly event: MouseEvent;
+      readonly at: MouseTarget;
+    }>(({ button, event, at }) => {
+      mouse(button, "drag", event, at);
     });
     window.addEventListener("mousemove", (event) => {
       const drag = this.dragging;
@@ -1744,15 +2209,46 @@ export class NeovimEditor {
       const same = at.grid === drag.target.grid ? at : drag.target;
       if (same.row === drag.target.row && same.col === drag.target.col) return;
       drag.target = same;
-      mouse(drag.button, "drag", event, same);
+      drags.push({ button: drag.button, event, at: same });
+      // The border dragged is at the pointer at once; Neovim's layout lands
+      // under it (`placeSashBand`).
+      if (this.sashDragged) this.placeSashBand(this.sashOn, same);
+      // Visual's end follows the pointer: the caret is there at once.
+      if (drag.button === "left" && !this.sashDragged && same.grid !== 1)
+        this.guessCaret(same);
+      // And Visual's band reaches it at once (`drawBand`).
+      if (this.visualBand !== undefined && same.grid === this.visualBand.grid) {
+        this.visualBand.to = same;
+        this.unband();
+        this.drawBand();
+        this.paint();
+      }
     });
     window.addEventListener("mouseup", (event) => {
       const drag = this.dragging;
       if (!drag) return;
+      drags.flush();
       this.dragging = undefined;
+      // The band stays until Neovim's caret has caught up, then is Neovim's.
+      if (this.visualBand !== undefined) {
+        this.visualBand.until = performance.now() + PROVISIONAL_TTL_MS;
+        window.clearTimeout(this.bandTimer);
+        this.bandTimer = window.setTimeout(() => {
+          if (this.disposed || this.visualBand === undefined) return;
+          this.unband();
+          this.drawBand();
+          this.paint();
+        }, PROVISIONAL_TTL_MS + 1);
+      }
       if (this.sashDragged) {
         this.sashDragged = false;
-        this.placeSash(target(event));
+        // The band stays where it was let go while Neovim's layout comes;
+        // then it is the pointer's again, over the border as it is.
+        const at = target(event);
+        window.clearTimeout(this.sashTimer);
+        this.sashTimer = window.setTimeout(() => {
+          if (!this.disposed && !this.dragging) this.placeSash(at);
+        }, PROVISIONAL_TTL_MS);
       }
       mouse(
         drag.button,

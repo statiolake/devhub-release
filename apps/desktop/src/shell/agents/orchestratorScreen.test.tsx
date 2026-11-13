@@ -38,6 +38,10 @@ const answerEscalation = vi.fn(() => Promise.resolve());
 /** The files an escalation's thread may draw, by absolute path. */
 const FILES: Record<string, Uint8Array> = {
   "/w/payments/out/shot.png": new Uint8Array([137, 80, 78, 71]),
+  "/w/wt/src/auth/login.ts": new Uint8Array(),
+  "/w/payments/src/auth/retry.ts": new Uint8Array(),
+  // In no open Workspace: the Orchestrator's own Neovim opens it.
+  "/elsewhere/notes/plan.md": new Uint8Array(),
   "/abs/flow.svg": new TextEncoder().encode(
     '<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 10 10"/>',
   ),
@@ -59,7 +63,19 @@ const readEscalationEmbed = vi.fn((path: string) =>
   ),
 );
 const reportOrchestratorView = vi.fn();
+/** The native menu: dismissed, unless a test says what is chosen. */
+const showContextMenu = vi.fn(
+  (_request: unknown): Promise<string | undefined> =>
+    Promise.resolve(undefined),
+);
+const copyText = vi.fn((_text: string) => Promise.resolve());
+const openLinkedFile = vi.fn(() => Promise.resolve());
+const openOrchestratorFile = vi.fn(() => Promise.resolve());
 window.devhub = {
+  showContextMenu,
+  copyText,
+  openLinkedFile,
+  openOrchestratorFile,
   answerEscalation,
   reportOrchestratorView,
   setOrchestratorPaused: vi.fn(() => Promise.resolve()),
@@ -102,6 +118,9 @@ function paneShape(element: HTMLElement): string {
 }
 
 const NOW = Date.now();
+
+/** Where a Workspace of these tests is: this Mac. */
+const LOCAL = { kind: "local" } as const;
 
 const BOARD: OrchestratorBoardWire = {
   ...EMPTY_BOARD,
@@ -508,7 +527,14 @@ describe("a question's pictures", () => {
           },
         ],
       },
-      [{ id: "w-pay", root: "/w/payments", agents: [{ id: "a1" }] }],
+      [
+        {
+          id: "w-pay",
+          root: "/w/payments",
+          location: { kind: "local" },
+          agents: [{ id: "a1" }],
+        },
+      ],
     );
     fireEvent.click(
       screen.getByRole("button", { name: /本番マイグレーション/u }),
@@ -533,8 +559,8 @@ describe("a question's pictures", () => {
   it("takes relative paths from its latest open agent's workspace, else the orchestrator's folder", () => {
     const one = BOARD.answer[0]!;
     const workspaces = [
-      { id: "w1", root: "/w/one", agents: [{ id: "b2" }] },
-      { id: "w2", root: "/w/two", agents: [{ id: "a1" }] },
+      { id: "w1", root: "/w/one", location: LOCAL, agents: [{ id: "b2" }] },
+      { id: "w2", root: "/w/two", location: LOCAL, agents: [{ id: "a1" }] },
     ] as unknown as AppSnapshot["workspaces"];
     expect(taskBase(one, workspaces, "/orch")).toBe("/w/two");
     expect(
@@ -572,6 +598,201 @@ describe("the task's priority on the board", () => {
     const progress = screen.getByRole("region", { name: "処理中" });
     expect(within(progress).queryByText("優先")).toBeNull();
     expect(within(progress).queryByText("低")).toBeNull();
+  });
+});
+
+describe("a question, drawn as the conversation draws a message", () => {
+  const ESC = "/u/devhub/escalations/9";
+  const markdown = [
+    "## 決めてほしいこと",
+    "",
+    "`src/auth/login.ts:42` と `src/auth/retry.ts` の retry を3回にするか決める。",
+    "",
+    "## 添付",
+    "",
+    "**staging での再試行** — *retry.png*",
+    "",
+    `![staging での再試行](<${ESC}/a1-retry.png>)`,
+    "",
+    "*backoff.png*",
+    "",
+    `![backoff.png](<${ESC}/a2-backoff.png>)`,
+  ].join("\n");
+  const TASK = askingTask(9, {
+    title: "ログインの retry 方針",
+    agents: [
+      {
+        agentId: "a1",
+        name: "login-fix",
+        live: true,
+        resumable: false,
+        // Its worktree: a path is looked for there first, then in its
+        // Workspace's folder.
+        folder: "/w/wt",
+      },
+    ],
+    escalations: [
+      questionWire({ id: 9, taskId: 9, question: { markdown, at: NOW } }),
+    ],
+  });
+  const WORKSPACES = [
+    {
+      id: "w-pay",
+      label: "payments",
+      root: "/w/payments",
+      location: LOCAL,
+      agents: [{ id: "a1" }],
+    },
+  ];
+
+  function open() {
+    FILES[`${ESC}/a1-retry.png`] = new Uint8Array([137, 80, 78, 71]);
+    FILES[`${ESC}/a2-backoff.png`] = new Uint8Array([137, 80, 78, 71]);
+    motion(true);
+    mount({ ...BOARD, answer: [TASK] }, WORKSPACES);
+    fireEvent.click(document.querySelector<HTMLElement>('[data-task-id="9"]')!);
+    return document.querySelector<HTMLElement>(".orchestrator-thread")!;
+  }
+
+  it("is typeset as the conversation is: the CJK–Latin spacing on the thread, the quick replies and the answer", () => {
+    const thread = open();
+    expect(thread).toHaveClass("conversation-typeset");
+    expect(thread.querySelector(".orchestrator-options")).not.toBeNull();
+    expect(thread.querySelector("textarea")).not.toBeNull();
+  });
+
+  it("draws its attachments as a message's: a row of thumbnails under their captions, not a 添付 section", async () => {
+    const thread = open();
+    const row = await within(thread).findByRole("group", { name: "添付" });
+    await waitFor(() => {
+      expect(
+        row.querySelectorAll(".conversation-image > summary img"),
+      ).toHaveLength(2);
+    });
+    expect(
+      [...row.querySelectorAll(".conversation-image > summary img")].map(
+        (img) => img.getAttribute("alt"),
+      ),
+    ).toEqual(["staging での再試行", "backoff.png"]);
+    expect(row.querySelector(".conversation-image-caption")).toHaveTextContent(
+      "staging での再試行",
+    );
+    expect(within(thread).queryByRole("heading", { name: "添付" })).toBeNull();
+    // Nothing mouse-only: the thumbnail is a summary (Return opens it), and
+    // Shift+F10 on it puts its menu up.
+    const thumbnail = row.querySelector<HTMLElement>(
+      ".conversation-image > summary",
+    )!;
+    fireEvent.keyDown(thumbnail, { key: "F10", shiftKey: true });
+    expect(showContextMenu).toHaveBeenCalledWith(
+      expect.objectContaining({
+        items: [
+          { id: "open", label: "Open" },
+          { id: "copy-image", label: "Copy Image" },
+          { id: "save-image", label: "Save Image…" },
+        ],
+      }),
+    );
+  });
+
+  it("links a path found in any of the task's folders, opens it in the Workspace that holds it, and copies it from its menu", async () => {
+    const thread = open();
+    const inWorktree = await within(thread).findByTitle(
+      "Open /w/wt/src/auth/login.ts:42 in the editor",
+    );
+    const inWorkspace = await within(thread).findByTitle(
+      "Open /w/payments/src/auth/retry.ts in the editor",
+    );
+    expect(resolveEscalationPaths).toHaveBeenCalledWith("/w/wt", [
+      "src/auth/login.ts",
+      "src/auth/retry.ts",
+    ]);
+    expect(resolveEscalationPaths).toHaveBeenCalledWith("/w/payments", [
+      "src/auth/retry.ts",
+    ]);
+    fireEvent.click(inWorkspace);
+    expect(openLinkedFile).toHaveBeenCalledWith(
+      "w-pay",
+      "/w/payments/src/auth/retry.ts",
+      undefined,
+    );
+    showContextMenu.mockResolvedValueOnce("copy-link");
+    fireEvent.contextMenu(inWorktree, { clientX: 10, clientY: 20 });
+    await waitFor(() => {
+      expect(copyText).toHaveBeenCalledWith(
+        "devhub:file/w/wt/src/auth/login.ts:42",
+      );
+    });
+    expect(showContextMenu).toHaveBeenCalledWith({
+      items: [
+        { id: "open", label: "Open" },
+        { id: "copy-path", label: "Copy Path" },
+        { id: "copy-link", label: "Copy Link" },
+      ],
+      at: { x: 10, y: 20 },
+    });
+    // ⌘C on the focused link, nothing selected: its path.
+    fireEvent.keyDown(inWorktree, { key: "c", metaKey: true });
+    await waitFor(() => {
+      expect(copyText).toHaveBeenCalledWith("/w/wt/src/auth/login.ts");
+    });
+  });
+
+  it("opens a path in no open Workspace in the Orchestrator's own Neovim, in its Terminal tab", async () => {
+    motion(true);
+    const task = askingTask(11, {
+      title: "計画の見直し",
+      agents: [],
+      escalations: [
+        questionWire({
+          id: 11,
+          taskId: 11,
+          question: {
+            markdown: "`/elsewhere/notes/plan.md` を読んで決める。",
+            at: NOW,
+          },
+        }),
+      ],
+    });
+    mount({ ...BOARD, answer: [task] }, WORKSPACES);
+    fireEvent.click(
+      document.querySelector<HTMLElement>('[data-task-id="11"]')!,
+    );
+    fireEvent.click(
+      await screen.findByTitle("Open /elsewhere/notes/plan.md in the editor"),
+    );
+    expect(openOrchestratorFile).toHaveBeenCalledWith(
+      "/elsewhere/notes/plan.md",
+      undefined,
+    );
+    expect(openLinkedFile).not.toHaveBeenCalled();
+  });
+
+  it("gives a URL chip the conversation's link menu", async () => {
+    motion(true);
+    mount(
+      {
+        ...BOARD,
+        answer: [{ ...TASK, links: ["https://github.com/acme/app/pull/12"] }],
+      },
+      WORKSPACES,
+    );
+    fireEvent.click(document.querySelector<HTMLElement>('[data-task-id="9"]')!);
+    showContextMenu.mockResolvedValueOnce("copy-link");
+    fireEvent.contextMenu(
+      screen.getByTitle("https://github.com/acme/app/pull/12"),
+    );
+    await waitFor(() => {
+      expect(copyText).toHaveBeenCalledWith(
+        "https://github.com/acme/app/pull/12",
+      );
+    });
+    expect(showContextMenu.mock.calls[0]![0]).toMatchObject({
+      items: [
+        { id: "open", label: "Open in Browser" },
+        { id: "copy-link", label: "Copy Link" },
+      ],
+    });
   });
 });
 
@@ -813,7 +1034,10 @@ describe("opening an escalation and going back", () => {
  * `orchestratorView` and `historyEntry` are set by the test as the model
  * would set them, and every intent the pane sends is recorded.
  */
-function mountWithModel(board: OrchestratorBoardWire = BOARD) {
+function mountWithModel(
+  board: OrchestratorBoardWire = BOARD,
+  orchestrator?: { readonly id: string; readonly root: string },
+) {
   const dispatch = vi.fn().mockResolvedValue(undefined);
   let state: NonNullable<AppSnapshot["orchestratorView"]> = {
     view: { kind: "board" },
@@ -830,7 +1054,18 @@ function mountWithModel(board: OrchestratorBoardWire = BOARD) {
       <OrchestratorBoard
         snapshot={
           {
-            workspaces: [],
+            workspaces:
+              orchestrator === undefined
+                ? []
+                : [
+                    {
+                      ...orchestrator,
+                      label: "Orchestrator",
+                      location: LOCAL,
+                      agents: [],
+                    },
+                  ],
+            orchestratorWorkspaceId: orchestrator?.id,
             orchestratorView: state,
             historyEntry: entry,
           } as unknown as AppSnapshot
@@ -1041,6 +1276,115 @@ describe("the board in Back and Forward", () => {
     fireEvent.scroll(lanes);
     model.move({ kind: "board" }, "back", 1);
     expect(lanes.scrollTop).toBe(120);
+  });
+});
+
+describe("the Terminal tab", () => {
+  const ORCH_WS = { id: "w-orch", root: "/Users/me/orchestrator" };
+
+  function tab(name: string): HTMLElement {
+    return screen.getByRole("tab", { name });
+  }
+
+  it("is the tab behind the board, and there is no Files tab", () => {
+    mount();
+    expect(screen.getAllByRole("tab").map((one) => one.textContent)).toEqual([
+      "ボード",
+      "ターミナル",
+    ]);
+    expect(screen.queryByRole("tab", { name: /ファイル/u })).toBeNull();
+    expect(tab("ボード")).toHaveAttribute("aria-selected", "true");
+  });
+
+  it("is chosen with a click, as the same place on another page: the entry on screen written over", () => {
+    motion(true);
+    const model = mountWithModel(BOARD, ORCH_WS);
+    fireEvent.click(tab("ターミナル"));
+    expect(tab("ターミナル")).toHaveAttribute("aria-selected", "true");
+    const panel = screen.getByRole("tabpanel");
+    expect(panel).toHaveAttribute("id", "orchestrator-panel-terminal");
+    // The hole main lays the Workspace's terminal page into, and what it
+    // says until that view is over it.
+    expect(panel).toHaveAttribute("data-workspace-id", "w-orch");
+    expect(panel).toHaveTextContent("/Users/me/orchestrator");
+    expect(document.querySelector(".orchestrator-lanes")).toBeNull();
+    expect(model.said()).toEqual([
+      {
+        type: "show_orchestrator_view",
+        view: { kind: "terminal" },
+        drawn: true,
+      },
+    ]);
+    fireEvent.click(tab("ボード"));
+    expect(document.querySelector(".orchestrator-lanes")).not.toBeNull();
+    expect(model.said().at(-1)).toEqual({
+      type: "show_orchestrator_view",
+      view: { kind: "board" },
+      drawn: true,
+    });
+  });
+
+  it("says it is opening the folder while the Orchestrator row has no Workspace", () => {
+    mountWithModel();
+    fireEvent.click(tab("ターミナル"));
+    expect(screen.getByRole("tabpanel")).toHaveTextContent(
+      "オーケストレータのフォルダを開いています",
+    );
+  });
+
+  it("is one tab stop, the arrows, Home and End moving the choice and the focus", () => {
+    motion(true);
+    const model = mountWithModel(BOARD, ORCH_WS);
+    expect(tab("ボード")).toHaveAttribute("tabindex", "0");
+    expect(tab("ターミナル")).toHaveAttribute("tabindex", "-1");
+    tab("ボード").focus();
+    fireEvent.keyDown(tab("ボード"), { key: "ArrowRight" });
+    expect(tab("ターミナル")).toHaveAttribute("aria-selected", "true");
+    expect(tab("ターミナル")).toHaveFocus();
+    expect(tab("ターミナル")).toHaveAttribute("tabindex", "0");
+    fireEvent.keyDown(tab("ターミナル"), { key: "ArrowRight" });
+    expect(tab("ボード")).toHaveAttribute("aria-selected", "true");
+    fireEvent.keyDown(tab("ボード"), { key: "End" });
+    expect(tab("ターミナル")).toHaveAttribute("aria-selected", "true");
+    fireEvent.keyDown(tab("ターミナル"), { key: "Home" });
+    expect(tab("ボード")).toHaveAttribute("aria-selected", "true");
+    fireEvent.keyDown(tab("ボード"), { key: "ArrowLeft" });
+    expect(tab("ターミナル")).toHaveAttribute("aria-selected", "true");
+    expect(model.said().map((one) => (one as { view?: unknown }).view)).toEqual(
+      [
+        { kind: "terminal" },
+        { kind: "board" },
+        { kind: "terminal" },
+        { kind: "board" },
+        { kind: "terminal" },
+      ],
+    );
+  });
+
+  it("follows Back and Forward across the switch: onto the Terminal tab, and back to the task it left", () => {
+    motion(true);
+    const model = mountWithModel(BOARD, ORCH_WS);
+    fireEvent.click(
+      screen.getByRole("button", { name: /本番マイグレーション/u }),
+    );
+    model.settle({ kind: "task", id: 1 }, 2);
+    // Forward (or a file sent to the tab) onto the Terminal tab.
+    model.move({ kind: "terminal" }, "forward", 3);
+    expect(tab("ターミナル")).toHaveAttribute("aria-selected", "true");
+    expect(screen.getByRole("tabpanel")).toHaveAttribute(
+      "id",
+      "orchestrator-panel-terminal",
+    );
+    // Back: the board, with the task open over it, as the entry left it.
+    model.move({ kind: "task", id: 1 }, "back", 2);
+    expect(tab("ボード")).toHaveAttribute("aria-selected", "true");
+    expect(
+      screen.getByRole("textbox", { name: "Your answer to #1" }),
+    ).toBeVisible();
+    // Neither move was the pane's to report.
+    expect(
+      model.said().filter((one) => one.type === "show_orchestrator_view"),
+    ).toHaveLength(1);
   });
 });
 
@@ -1316,19 +1660,13 @@ describe("leaving the Orchestrator screen and coming back", () => {
 
   it("restores the tab", () => {
     motion(true);
-    window.devhub = {
-      ...(window.devhub as object),
-      listOrchestratorFolder: () =>
-        Promise.resolve({ root: "/o", path: "", entries: [] }),
-      onOrchestratorFilesChanged: () => () => undefined,
-    } as unknown as typeof window.devhub;
     const screenNow = mountScreen();
-    fireEvent.click(screen.getByRole("tab", { name: /ファイル/u }));
+    fireEvent.click(screen.getByRole("tab", { name: "ターミナル" }));
     screenNow.leave();
     // Not only `sessionStorage`: the page's own memory for the session.
     window.sessionStorage.clear();
     screenNow.back();
-    expect(screen.getByRole("tab", { name: /ファイル/u })).toHaveAttribute(
+    expect(screen.getByRole("tab", { name: "ターミナル" })).toHaveAttribute(
       "aria-selected",
       "true",
     );
@@ -1341,9 +1679,10 @@ describe("going to a Workspace from a task", () => {
       id: "w-pay",
       label: "payments",
       root: "/w/payments",
+      location: LOCAL,
       agents: [{ id: "a1" }],
     },
-    { id: "w-ops", label: "ops", root: "/w/ops", agents: [] },
+    { id: "w-ops", label: "ops", root: "/w/ops", location: LOCAL, agents: [] },
   ];
 
   it("offers each agent's Workspace — a stopped one's by its folder's — by name with a folder, no tooltip", () => {

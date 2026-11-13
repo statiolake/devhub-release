@@ -138,6 +138,11 @@ export interface ChordHost {
 	markAgentUnread(agentId: string): void;
 	/** Manage with Orchestrator / Stop Managing (`set_workspace_managed`). */
 	setWorkspaceManaged(workspaceId: string, managed: boolean): void;
+	/**
+	 * The same for the selected Agent (`set_agent_managed`): the person
+	 * handing it to the orchestrator, which is told, or taking it back.
+	 */
+	setAgentManaged(agentId: string, managed: boolean): void;
 	/** Put away whichever failure the window in front is showing. */
 	dismissAlert(): void;
 	/** Open or close the notice center, with the keyboard in it. */
@@ -165,6 +170,11 @@ export interface ChordHost {
 	 * a question is up, and a declined key travels on untouched.
 	 */
 	navigateHistory(direction: NavigationDirection): boolean;
+	/**
+	 * Put a `devhub:` link on the clipboard, canonical or as Markdown, and
+	 * say so — the row menu's Copy Link, by key.
+	 */
+	copyLink(link: string, markdown: boolean): void;
 	/** Stop this Agent, asking first exactly as the row's own close does. */
 	closeAgent(agentId: string): void;
 	/** Restart this Agent's session, asking first exactly as the row menu's Restart Session does. */
@@ -202,6 +212,8 @@ export interface ChordHost {
 	openOrchestratorRequest(): void;
 	/** The Orchestrator's mode: the person's choice. */
 	setOrchestratorMode(mode: "full" | "saving" | "off"): void;
+	/** The Orchestrator screen's Terminal tab, the keys in it. */
+	showOrchestratorTerminal(): void;
 	/** Every command, by name — `Cmd+Q :`. */
 	openCommandPalette(): void;
 }
@@ -333,6 +345,9 @@ function perform(
 		case "set-workspace-managed":
 			host.setWorkspaceManaged(effect.workspaceId, effect.managed);
 			return;
+		case "set-agent-managed":
+			host.setAgentManaged(effect.agentId, effect.managed);
+			return;
 		case "reopen-closed":
 			host.reopenClosed();
 			return;
@@ -372,11 +387,17 @@ function perform(
 		case "orchestrator-mode":
 			host.setOrchestratorMode(effect.mode);
 			return;
+		case "orchestrator-terminal":
+			host.showOrchestratorTerminal();
+			return;
 		case "open-command-palette":
 			host.openCommandPalette();
 			return;
 		case "navigate-history":
 			host.navigateHistory(effect.direction);
+			return;
+		case "copy-link":
+			host.copyLink(effect.link, effect.markdown);
 			return;
 	}
 }

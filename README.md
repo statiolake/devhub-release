@@ -251,6 +251,7 @@ devhub --tell agent resume SESSION [--workspace W | --folder PATH] [--profile P]
 devhub --tell commands | run <command-id>             # the command palette
 devhub --tell focus A|W | notify TEXT
 devhub --tell usage [--json]                          # each CLI's plan limits as the Sidebar shows them: per window % and reset, or no plan limits; last read and why not since (never reads itself)
+devhub --tell usage --by agent|task|workspace|role|model [--since window|today|week|7d|12h|DATE] [--until DATE] [--cache raw|weighted] [--json]   # who used how many tokens, from the transcripts: raw, or weighted by list price with the hit rate and an estimated cost
 devhub --tell orchestrator events [--last N] [--json]  # the orchestrator's recent events, one line each: delivered, pending, filtered, coalesced, dropped-stale
 devhub --tell orchestrator emit --type custom.NAME --text TEXT|-   # a custom event, through the same filter and coalescing
 devhub --tell orchestrator timer list | set NAME INTERVAL | clear NAME   # its timers (timer.elapsed), changed for this session
@@ -332,7 +333,12 @@ unmanage A` takes it out). Only a managed agent's state is the
 orchestrator's to hear of and keep settled (`docs/orchestrator.md`,
 "Managed agents"): it is bound to a task, and said as `no_task` when it is
 on none; an agent the person starts in the window — New Agent,
-Assign Issue — is not, and the orchestrator agent itself never is. The flag
+Assign Issue — is not, and the orchestrator agent itself never is. The
+person hands an existing one over from its row's **Manage with
+Orchestrator** (or `Cmd+Q Shift+M` on the selected agent), and the
+orchestrator is told at once to adopt it — bind it to a task, or make one —
+and **Stop Managing** tells it to let go (`agent_managed`,
+`agent_unmanaged`). The flag
 is a field of the agent, kept in `state.json` and under its CLI session in
 `session-meta.json` like its metadata, so a restart or a resume keeps it.
 `agents`, `agent status` and `sessions` say `managed`, and the Agent row

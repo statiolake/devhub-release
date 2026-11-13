@@ -12,8 +12,11 @@
  */
 
 import {
+  memo,
   useCallback,
+  useEffect,
   useLayoutEffect,
+  useMemo,
   useRef,
   useState,
   type CSSProperties,
@@ -37,8 +40,11 @@ import type {
   PopupPlace,
   PopupScroll,
   ViewContent,
+  ViewItem,
   ViewPlace,
 } from "./layers";
+import { PROVISIONAL_TTL_MS } from "./provisional";
+import { drawnRows, viewLayout, viewPieces } from "./viewWindow";
 import { placePopup, popupMaxWidth, popupScrollTop } from "./popup";
 import type { OverPart } from "./painter";
 import { createPortal } from "react-dom";
@@ -51,6 +57,22 @@ interface Cell {
   readonly height: number;
 }
 
+/**
+ * How Neovim's cursor looks in the mode it is in (`guicursor`, from
+ * `mode_info_set`): a caret the page draws for a window it shows itself
+ * (a framed view's query) looks as the grid's cursor would.
+ */
+export interface CaretLook {
+  readonly shape: "block" | "horizontal" | "vertical";
+  /** Of the cell, for a bar or an underline. */
+  readonly percentage: number;
+  readonly blinkon: number;
+  readonly blinkoff: number;
+  readonly blinkwait: number;
+  /** The mode's highlight, when it has one: else the text reversed. */
+  readonly colors?: { readonly bg: number; readonly fg: number };
+}
+
 /** What the layers need from the page. */
 export interface LayerHost {
   readonly cell: Cell;
@@ -61,6 +83,8 @@ export interface LayerHost {
    * so it cannot wait for that paint's boxes.
    */
   readonly laidOut: (win: number) => GridBox | undefined;
+  /** The cursor's look in Neovim's current mode. */
+  readonly caret: CaretLook | undefined;
   /** The grid's font family, for `mono` and icons. */
   readonly mono: string;
   readonly defaults: {
@@ -91,7 +115,7 @@ function useRide(host: LayerHost): void {
 function themeFor(
   host: LayerHost,
   hl: HlTable,
-  onAction: (action: number) => void,
+  onAction: (action: number, clicks: number) => void,
 ): ComponentTheme {
   const normal = hl.get("Normal");
   const fg = normal?.fg ?? host.defaults.foreground;
@@ -125,7 +149,13 @@ export function GuiViews({
     <>
       {layers.placedViews.map((place) => {
         const content = layers.views.get(place.id);
-        const box = host.boxes.find((b) => b.win === place.win);
+        // Where its window is drawn; a window not drawn yet, where it is
+        // laid out: it waited for its view and is drawn with the view over
+        // it in one frame (`ClaimAsks`), so the view cannot wait for that
+        // paint's boxes.
+        const box =
+          host.boxes.find((b) => b.win === place.win) ??
+          host.laidOut(place.win);
         if (!content || !box) return null;
         return createPortal(
           <GuiView content={content} place={place} box={box} host={host} />,
@@ -152,32 +182,111 @@ function GuiView({
   const scroller = useRef<HTMLDivElement>(null);
   const placeRef = useRef(place);
   placeRef.current = place;
+  const hostRef = useRef(host);
+  hostRef.current = host;
+  // A row pressed is focused at once, before Neovim moves its cursor there
+  // (`provisional.ts`): while Neovim's cursor is still where it was, up to
+  // a slow link's round trip; then Neovim's line, whatever it is.
+  const [pressed, setPressed] = useState<
+    { readonly line: number; readonly base: number } | undefined
+  >(undefined);
+  useEffect(() => {
+    if (pressed === undefined) return;
+    if (pressed.base !== place.cursor) {
+      setPressed(undefined);
+      return;
+    }
+    const timer = setTimeout(() => {
+      setPressed(undefined);
+    }, PROVISIONAL_TTL_MS);
+    return () => {
+      clearTimeout(timer);
+    };
+  }, [pressed, place.cursor]);
+  const cursorLine =
+    pressed !== undefined && pressed.base === place.cursor
+      ? pressed.line
+      : place.cursor;
   // The focused item: the cursor's line, or the last item above it.
   let focused = -1;
   content.items.forEach((item, index) => {
-    if (item.line <= place.cursor) focused = index;
+    if (item.line <= cursorLine) focused = index;
   });
   const focusedRef = useRef(focused);
   focusedRef.current = focused;
 
+  // Only the rows in sight (and a screen's worth either side, the sticky
+  // and the focused ones) are drawn (`viewWindow.ts`); the others are
+  // spacers of their heights, measured once drawn.
+  const measured = useRef(new Map<number, number>());
+  const [measures, setMeasures] = useState(0);
+  const [scrollTop, setScrollTop] = useState(0);
+  const [viewport, setViewport] = useState(box.height * cell.height);
+  const padTop = useRef(4);
+  const lines = content.items.map((item) => item.line);
+  const layout = viewLayout(
+    lines,
+    measured.current,
+    content.rowHeight,
+    padTop.current,
+  );
+  const layoutRef = useRef(layout);
+  layoutRef.current = layout;
   const boxes = (): { top: number; height: number }[] => {
-    const el = scroller.current;
-    if (!el) return [];
-    return Array.from(el.children, (child) => {
-      const item = child as HTMLElement;
-      return { top: item.offsetTop, height: item.offsetHeight };
-    });
+    const { tops, heights } = layoutRef.current;
+    return tops.map((top, i) => ({ top, height: heights[i] ?? 0 }));
   };
-
-  // Keep the focused item in sight, moving as little as possible — below
-  // the sticky items held at the top (a sticky one is always in sight).
+  const drawn = drawnRows(
+    layout,
+    scrollTop,
+    viewport,
+    viewport,
+    content.items.map((item) => item.sticky === true),
+    focused,
+  );
+  const pieces = viewPieces(layout, drawn, padTop.current);
+  // The drawn rows' heights, before the frame is painted: a row drawn for
+  // the first time (or drawn anew) that is not as tall as guessed moves
+  // the rows after it in this same frame, never in a next one. After every
+  // render (what is drawn changed); each update only on a change.
+  // eslint-disable-next-line react-hooks/exhaustive-deps -- every render, guarded
   useLayoutEffect(() => {
     const el = scroller.current;
     if (!el) return;
-    const all = boxes();
+    let changed = false;
+    const pad = parseFloat(getComputedStyle(el).paddingTop) || 0;
+    if (pad !== padTop.current) {
+      padTop.current = pad;
+      changed = true;
+    }
+    for (const child of el.children) {
+      const row = child as HTMLElement;
+      const line = Number(row.dataset["line"]);
+      if (!Number.isFinite(line) || row.dataset["line"] === undefined) continue;
+      const h = row.getBoundingClientRect().height;
+      const known = measured.current.get(line);
+      if (known === undefined || Math.abs(known - h) > 0.25) {
+        measured.current.set(line, h);
+        changed = true;
+      }
+    }
+    if (el.clientHeight !== viewport) setViewport(el.clientHeight);
+    if (el.scrollTop !== scrollTop) setScrollTop(el.scrollTop);
+    if (changed) setMeasures((n) => n + 1);
+  });
+
+  // Keep the focused item in sight, moving as little as possible — below
+  // the sticky items held at the top (a sticky one is always in sight).
+  // Only when what decides it changed: a view of a thousand rows is not
+  // measured again for every redraw of the windows beside it.
+  useLayoutEffect(() => {
+    const el = scroller.current;
+    if (!el) return;
     const index = focusedRef.current;
+    if (content.items[index]?.sticky === true) return;
+    const all = boxes();
     const item = all[index];
-    if (!item || content.items[index]?.sticky === true) return;
+    if (!item) return;
     let inset = 0;
     content.items.forEach((it, i) => {
       if (it.sticky === true && i < index) inset += all[i]?.height ?? 0;
@@ -188,27 +297,45 @@ function GuiView({
       item.top - inset,
       item.height,
     );
-  });
+    setScrollTop(el.scrollTop);
+  }, [focused, content, box.width, box.height, cell.height, measures]);
 
-  const theme = themeFor(host, content.hl, () => undefined);
+  const theme = useMemo(
+    () => themeFor(host, content.hl, () => undefined),
+    // eslint-disable-next-line react-hooks/exhaustive-deps -- what `themeFor` reads of the host
+    [content.hl, host.mono, host.defaults, host.openLink],
+  );
   const ring = ringColor(content.hl, theme.fg);
-  const cursorLine = content.hl.get("CursorLine")?.bg;
-  const click = (line: number, action: number | null, clicks = 1) => {
-    host.lua("_layers_click", [
-      "view",
-      content.id,
-      place.win,
-      line,
-      action,
-      clicks,
-    ]);
-    host.refocus();
-  };
+  const cursorLine_ = content.hl.get("CursorLine")?.bg;
   const indent = content.indent;
   const guide =
     indent !== undefined ? activeGuide(content.items, focused) : undefined;
   const visual = place.visual;
-  const lines = content.items.map((item) => item.line);
+  // The rows' callbacks stay the same function from render to render, so a
+  // row whose own look did not change is not rendered again (`ViewRow`).
+  const click = useCallback(
+    (line: number, action: number | null, clicks = 1) => {
+      const at = placeRef.current;
+      hostRef.current.lua("_layers_click", [
+        "view",
+        content.id,
+        at.win,
+        line,
+        action,
+        clicks,
+      ]);
+      hostRef.current.refocus();
+    },
+    [content.id],
+  );
+  const press = useCallback(
+    (line: number, clicks: number) => {
+      const base = placeRef.current.cursor;
+      setPressed(line === base ? undefined : { line, base });
+      click(line, null, clicks);
+    },
+    [click],
+  );
 
   const style: CSSProperties = {
     left: box.col * cell.width,
@@ -221,8 +348,8 @@ function GuiView({
     ["--nvim-ground" as string]: rgbCss(theme.bg),
     ["--nvim-grid-font" as string]: host.mono,
     ["--nvim-cursorline" as string]:
-      cursorLine !== undefined
-        ? rgbCss(cursorLine)
+      cursorLine_ !== undefined
+        ? rgbCss(cursorLine_)
         : `color-mix(in srgb, ${rgbCss(theme.fg)} 8%, transparent)`,
     ["--nvim-muted" as string]:
       fgOf(content.hl, "Comment") ?? rgbCss(theme.fg, 0.55),
@@ -255,6 +382,7 @@ function GuiView({
           height,
           el.clientHeight,
         );
+        setScrollTop(el.scrollTop);
         const next = wheelFocus(
           items,
           focusedRef.current,
@@ -272,85 +400,44 @@ function GuiView({
         }
       }}
     >
-      <div className="nvim-view-scroll" ref={scroller}>
-        {content.items.map((item, index) => {
-          const isCard =
-            item.node !== undefined &&
-            (item.node.type === "stack" || item.node.type === "hstack") &&
-            item.node.card === true;
-          const depth = indent !== undefined ? (item.depth ?? 0) : 0;
-          const band = bandPart(lines, index, visual);
-          const itemStyle: CSSProperties = {
-            ...(indent !== undefined
-              ? {
-                  paddingLeft: `calc(var(--nvim-view-pad) + ${String(depth * indent)}px)`,
-                }
-              : {}),
-            ...(content.rowHeight !== undefined
-              ? { minHeight: content.rowHeight }
-              : {}),
-          };
+      <div
+        className="nvim-view-scroll"
+        ref={scroller}
+        onScroll={(event) => {
+          setScrollTop(event.currentTarget.scrollTop);
+        }}
+      >
+        {pieces.map((piece) => {
+          if (piece.kind === "gap")
+            return (
+              <div
+                key={piece.key}
+                className="nvim-view-gap"
+                style={{ height: piece.height }}
+                aria-hidden
+              />
+            );
+          const index = piece.index;
+          const item = content.items[index];
+          if (item === undefined) return null;
           return (
-            <div
+            <ViewRow
               key={item.line}
-              className={[
-                "nvim-view-item",
-                index === focused ? "nvim-view-focused" : "",
-                isCard ? "nvim-view-card" : "",
-                band !== undefined
-                  ? `nvim-view-selected nvim-view-band-${band}`
-                  : "",
-                item.sticky === true ? "nvim-view-sticky" : "",
-                content.rowHeight !== undefined ? "nvim-view-row" : "",
-              ]
-                .filter(Boolean)
-                .join(" ")}
-              style={itemStyle}
-              data-line={item.line}
-              onMouseDown={(event) => {
-                event.preventDefault();
-                click(item.line, null, event.detail > 1 ? 2 : 1);
-              }}
-            >
-              {indent !== undefined
-                ? Array.from({ length: depth }, (_, level) => (
-                    <span
-                      key={`g${String(level)}`}
-                      className={
-                        guide !== undefined &&
-                        guide.level === level &&
-                        index >= guide.from &&
-                        index <= guide.to
-                          ? "nvim-view-guide nvim-view-guide-active"
-                          : "nvim-view-guide"
-                      }
-                      style={{
-                        left: `calc(var(--nvim-view-pad) + ${String(guideX(level, indent))}px)`,
-                      }}
-                    />
-                  ))
-                : null}
-              {item.heading ? (
-                <div className="nvim-view-heading">
-                  <ComponentTree node={item.heading} theme={theme} />
-                </div>
-              ) : null}
-              {item.node ? (
-                <ComponentTree
-                  node={item.node}
-                  theme={{
-                    ...theme,
-                    onAction: (action) => {
-                      click(item.line, action);
-                    },
-                  }}
-                />
-              ) : (
-                <span className="nvim-view-plain">
-                  {item.text === "" ? " " : item.text}
-                </span>
-              )}
-            </div>
+              item={item}
+              focused={index === focused}
+              band={bandPart(lines, index, visual)}
+              depth={indent !== undefined ? (item.depth ?? 0) : 0}
+              indent={indent}
+              activeGuide={
+                guide !== undefined && index >= guide.from && index <= guide.to
+                  ? guide.level
+                  : -1
+              }
+              rowHeight={content.rowHeight}
+              theme={theme}
+              press={press}
+              click={click}
+            />
           );
         })}
       </div>
@@ -372,6 +459,107 @@ function GuiView({
     </div>
   );
 }
+
+/**
+ * One item of a view. Rendered again only when its own look changes (its
+ * item, focus, Visual band or guide), not for every redraw: a tree of a
+ * thousand rows would otherwise be built again at every wheel step in the
+ * window beside it.
+ */
+const ViewRow = memo(function ViewRow({
+  item,
+  focused,
+  band,
+  depth,
+  indent,
+  activeGuide: active,
+  rowHeight,
+  theme,
+  press,
+  click,
+}: {
+  readonly item: ViewItem;
+  readonly focused: boolean;
+  readonly band: ReturnType<typeof bandPart>;
+  readonly depth: number;
+  readonly indent: number | undefined;
+  /** The level whose guide is drawn stronger on this row, or -1. */
+  readonly activeGuide: number;
+  readonly rowHeight: number | undefined;
+  readonly theme: ComponentTheme;
+  readonly press: (line: number, clicks: number) => void;
+  readonly click: (line: number, action: number | null) => void;
+}) {
+  const isCard =
+    item.node !== undefined &&
+    (item.node.type === "stack" || item.node.type === "hstack") &&
+    item.node.card === true;
+  const itemStyle: CSSProperties = {
+    ...(indent !== undefined
+      ? {
+          paddingLeft: `calc(var(--nvim-view-pad) + ${String(depth * indent)}px)`,
+        }
+      : {}),
+    ...(rowHeight !== undefined ? { minHeight: rowHeight } : {}),
+  };
+  const nodeTheme = useMemo(
+    () => ({
+      ...theme,
+      onAction: (action: number) => {
+        click(item.line, action);
+      },
+    }),
+    [theme, click, item.line],
+  );
+  return (
+    <div
+      className={[
+        "nvim-view-item",
+        focused ? "nvim-view-focused" : "",
+        isCard ? "nvim-view-card" : "",
+        band !== undefined ? `nvim-view-selected nvim-view-band-${band}` : "",
+        item.sticky === true ? "nvim-view-sticky" : "",
+        rowHeight !== undefined ? "nvim-view-row" : "",
+      ]
+        .filter(Boolean)
+        .join(" ")}
+      style={itemStyle}
+      data-line={item.line}
+      onMouseDown={(event) => {
+        event.preventDefault();
+        press(item.line, event.detail > 1 ? 2 : 1);
+      }}
+    >
+      {indent !== undefined
+        ? Array.from({ length: depth }, (_, level) => (
+            <span
+              key={`g${String(level)}`}
+              className={
+                level === active
+                  ? "nvim-view-guide nvim-view-guide-active"
+                  : "nvim-view-guide"
+              }
+              style={{
+                left: `calc(var(--nvim-view-pad) + ${String(guideX(level, indent))}px)`,
+              }}
+            />
+          ))
+        : null}
+      {item.heading ? (
+        <div className="nvim-view-heading">
+          <ComponentTree node={item.heading} theme={theme} />
+        </div>
+      ) : null}
+      {item.node ? (
+        <ComponentTree node={item.node} theme={nodeTheme} />
+      ) : (
+        <span className="nvim-view-plain">
+          {item.text === "" ? " " : item.text}
+        </span>
+      )}
+    </div>
+  );
+});
 
 /**
  * Inline cards. The rows were reserved by Lua; the card is measured here at
@@ -810,8 +998,9 @@ function Popup({
   useLayoutEffect(() => {
     if (visible) shown.current = true;
   }, [visible]);
-  const theme = themeFor(host, content.hl, (action) => {
-    host.lua("_layers_click", ["popup", place.id, null, null, action]);
+  const theme = themeFor(host, content.hl, (action, clicks) => {
+    // The clicks tell a double click's second press (blink-ui accepts on it).
+    host.lua("_layers_click", ["popup", place.id, null, null, action, clicks]);
     host.refocus();
   });
   // A popup wears the floats' colours.

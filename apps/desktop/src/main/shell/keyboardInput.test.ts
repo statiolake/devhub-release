@@ -118,12 +118,14 @@ function host(zoomActs = true) {
 		snapshot: () => SNAPSHOT,
 		selectContext: record("selectContext"),
 		setOrchestratorMode: record("setOrchestratorMode"),
+		showOrchestratorTerminal: record("showOrchestratorTerminal"),
 		openOrchestratorRequest: record("openOrchestratorRequest"),
 		interacted: (url) => {
 			interactions.push(url);
 		},
 		swapSplitFocus: record("swapSplitFocus"),
 		setWorkspaceManaged: record("setWorkspaceManaged"),
+		setAgentManaged: record("setAgentManaged"),
 		cyclePaneFocus: record("cyclePaneFocus"),
 		toggleTerminal: record("toggleTerminal"),
 		terminalNeedsAgent: record("terminalNeedsAgent"),
@@ -164,6 +166,7 @@ function host(zoomActs = true) {
 		installCli: record("installCli"),
 		restartTerminals: record("restartTerminals"),
 		openCommandPalette: record("openCommandPalette"),
+		copyLink: record("copyLink"),
 	};
 	return { calls, chordHost, interactions };
 }

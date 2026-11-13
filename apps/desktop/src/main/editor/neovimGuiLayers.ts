@@ -835,6 +835,17 @@ local function place_frame(view, current)
     q.caret = vim.api.nvim_win_get_cursor(f.query_win)[2]
     q.current = current == f.query_win
     q.insert = q.current and vim.fn.mode():sub(1, 1) == "i"
+    -- Visual mode in it: the bytes selected on its line, first and last
+    -- (a line's whole text for V and a block).
+    local mode = q.current and vim.fn.mode() or ""
+    if mode == "v" or mode == "V" or mode == "\22" then
+      local a, b = vim.fn.col("v") - 1, q.caret
+      if mode == "v" then
+        q.visual = { math.min(a, b), math.max(a, b) }
+      elseif #q.text > 0 then
+        q.visual = { 0, #q.text - 1 }
+      end
+    end
     entry.query = q
   end
   if f.preview_win and vim.api.nvim_win_is_valid(f.preview_win) then
@@ -1005,7 +1016,7 @@ function M._settle(seq)
 end
 
 --- A click on the page: the cursor goes to the item (or the card's line) in
---- that window, then the node's on_click (or the view's) runs.
+--- that window, then the node's on_click(line, clicks) (or the view's) runs.
 function M._layers_click(kind, id, win, line, action, clicks)
   local owner = kind == "view" and M._views[id] or kind == "popup" and M._popups[id] or M._inlines[id]
   if not owner then return end
@@ -1020,7 +1031,7 @@ function M._layers_click(kind, id, win, line, action, clicks)
   local fn = type(action) == "number" and (M._actions[kind .. ":" .. id] or {})[action] or nil
   local ok, err = true, nil
   if fn then
-    ok, err = pcall(fn, line)
+    ok, err = pcall(fn, line, clicks or 1)
   elseif kind == "view" and owner.on_click then
     ok, err = pcall(owner.on_click, line, clicks or 1)
   end

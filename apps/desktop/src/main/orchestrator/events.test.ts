@@ -7,8 +7,11 @@ import {
 	eventLine,
 	eventsMessage,
 	humanMessages,
+	invokedSkill,
+	skillPointer,
 	merge,
 	shortId,
+	subjectOf,
 	workspaceToken,
 	type OrchestratorEvent,
 } from "./events.js";
@@ -50,6 +53,8 @@ function world(
 		interval?: string;
 		relevant?: (event: OrchestratorEvent) => boolean;
 		standing?: () => readonly OrchestratorEvent[];
+		orchestrator?: () => string | undefined;
+		context?: () => string | undefined;
 	} = {},
 ) {
 	const sent: string[] = [];
@@ -57,7 +62,7 @@ function world(
 	const state = { busy: options.busy ?? false, now: 1_000_000 };
 	const timers: { at: number; run: () => void }[] = [];
 	const dispatcher = new EventDispatcher({
-		orchestrator: () => ORCH,
+		orchestrator: options.orchestrator ?? (() => ORCH),
 		settings: () => ({
 			event_prompt: options.event_prompt ?? "handle: {EVENT}",
 			init_prompt: options.init_prompt,
@@ -71,6 +76,9 @@ function world(
 			delivered.push(...events);
 		},
 		busy: () => state.busy,
+		...(options.context === undefined
+			? {}
+			: { context: () => options.context?.() }),
 		...(options.relevant === undefined ? {} : { relevant: options.relevant }),
 		...(options.standing === undefined ? {} : { standing: options.standing }),
 		now: () => state.now,
@@ -207,8 +215,57 @@ describe("the person's words", () => {
 				messages: [{ text: "月曜の朝に流して" }],
 			}),
 		).toEqual([
-			"task=7「ログイン修正」 agent=a1b2c3d4 に人が直接送ったメッセージ:\n月曜の朝に流して",
+			[
+				"task=7「ログイン修正」 agent=a1b2c3d4 に人が直接送ったメッセージ:",
+				"月曜の朝に流して",
+				"",
+				"整理してください (人の判断です。agent=a1b2c3d4 には届いているので、同じ指示を送り直さない):",
+				"- 人の判断として記録する: task edit 7 --memo の「決めたこと」に (エスカレーションへの回答と同じ扱い)、ほかの仕事にも効くなら decisions.md にも",
+				"- タスクを指示に合わせる: メモの次にすること、状態 (task status 7 …)、方針が変わったなら題名 (task edit 7 --title) とリンク",
+				"- 同じタスクのほかのエージェントはいません",
+			].join("\n"),
 		]);
+	});
+
+	it("to an agent directly: a burst is one message, in order, then what to tidy up", () => {
+		const [message] = humanMessages({
+			type: "task.human_direct",
+			task: TASK,
+			agent: AGENT,
+			since: "e39",
+			messages: [{ text: "staging だけで" }, { text: "あ、本番は来週" }],
+			escalations: [{ id: 12, title: "本番DB" }],
+			others: [{ id: "e5f6a7b8-0000-4000-8000-000000000000", name: "UI" }],
+		});
+		expect(message!.split("\n")).toEqual([
+			"task=7「ログイン修正」 agent=a1b2c3d4 に人が直接送ったメッセージ (2 通、送った順):",
+			"[1]",
+			"staging だけで",
+			"[2]",
+			"あ、本番は来週",
+			"",
+			"整理してください (人の判断です。agent=a1b2c3d4 には届いているので、同じ指示を送り直さない):",
+			'- 開いている質問 esc=12「本番DB」: この指示が答えている・覆しているなら devhub --tell escalation resolve 12 --note "人が agent=a1b2c3d4 に直接指示: <要点>" で閉じる (取り下げない)。関係なければ開いたまま',
+			"- 人の判断として記録する: task edit 7 --memo の「決めたこと」に (エスカレーションへの回答と同じ扱い)、ほかの仕事にも効くなら decisions.md にも",
+			"- タスクを指示に合わせる: メモの次にすること、状態 (task status 7 …)、方針が変わったなら題名 (task edit 7 --title) とリンク",
+			"- 同じタスクのほかのエージェント (agent=e5f6a7b8 (UI)) の作業がこの指示と食い違うなら、止めるか指示し直す",
+		]);
+	});
+
+	it("to an agent on no task: it is bound or given a task, keyed on the agent", () => {
+		const event = {
+			type: "task.human_direct" as const,
+			agent: AGENT,
+			messages: [{ text: "README を直して" }],
+		};
+		expect(subjectOf(event)).toBe(`agent ${AGENT.id}`);
+		const lines = humanMessages(event)[0]!.split("\n");
+		expect(lines.slice(0, 2)).toEqual([
+			"agent=a1b2c3d4 に人が直接送ったメッセージ:",
+			"README を直して",
+		]);
+		expect(lines[4]).toContain("どのタスクにも紐づいていません");
+		expect(lines[4]).toContain("task bind <タスク> a1b2c3d4");
 	});
 
 	it("are sent at once, whatever is pending or busy, and never in the template", () => {
@@ -230,7 +287,7 @@ describe("the person's words", () => {
 		expect(dispatcher.held()).toHaveLength(1);
 	});
 
-	it("go while off, each alone, as in full; a request is held, and goes first on resume", async () => {
+	it("go while off, each alone, as in full — a request too; the rest waits for resume", async () => {
 		const { dispatcher, sent } = world();
 		dispatcher.pause();
 		dispatcher.dispatch(needsActionIssue());
@@ -251,10 +308,10 @@ describe("the person's words", () => {
 		expect(sent).toEqual([
 			"task=7「ログイン修正」 esc=3「t」 への人の回答:\n一つ目",
 			"task=7「ログイン修正」 esc=3「t」 への人の回答:\n二つ目",
+			expect.stringMatching(/^task=4「依頼」 人からの依頼 .*\n依頼$/u),
 		]);
 		await dispatcher.resume();
-		expect(sent.slice(2)).toEqual([
-			expect.stringMatching(/^task=4「依頼」 人からの依頼 .*\n依頼$/u),
+		expect(sent.slice(3)).toEqual([
 			expect.stringContaining("[needs_action] issue=acme/app#123"),
 		]);
 	});
@@ -505,36 +562,44 @@ describe("the preview", () => {
 		expect(dispatcher.preview()).toEqual({ human: [], events: [], more: 0 });
 	});
 
-	it("while paused: the person's held requests each alone, then the batch, as resume sends them", () => {
+	it("while paused: the person's acts went already; the batch waits, as resume sends it", () => {
 		const { dispatcher, sent } = world({
 			standing: () => [needsActionIssue()],
 		});
 		dispatcher.pause();
 		dispatcher.dispatch(answer("一つ目"));
-		expect(sent).toEqual([
-			"task=7「ログイン修正」 esc=3「t」 への人の回答:\n一つ目",
-		]);
-		sent.length = 0;
 		dispatcher.dispatch({
 			type: "request",
 			task: { id: 1, title: "依頼" },
 			text: "一つ目",
 		});
-		dispatcher.dispatch({
-			type: "request",
-			task: { id: 2, title: "依頼" },
-			text: "二つ目",
-		});
+		expect(sent).toEqual([
+			"task=7「ログイン修正」 esc=3「t」 への人の回答:\n一つ目",
+			expect.stringMatching(/^task=1「依頼」 .*\n一つ目$/u),
+		]);
+		sent.length = 0;
 		dispatcher.dispatch({ type: "custom.x", text: "y" });
 		const preview = dispatcher.preview();
 		expect(preview.when).toEqual({ kind: "paused" });
-		expect(preview.human).toEqual([
-			expect.stringMatching(/^task=1「依頼」 .*\n一つ目$/u),
-			expect.stringMatching(/^task=2「依頼」 .*\n二つ目$/u),
-		]);
+		expect(preview.human).toEqual([]);
 		expect(sent).toEqual([]);
 		dispatcher.resume();
-		expect(sent).toEqual([...preview.human, preview.batch]);
+		expect(sent).toEqual([preview.batch]);
+	});
+
+	it("with no orchestrator: the person's answers each alone first, then the batch, once one runs", () => {
+		const running: { id?: string } = {};
+		const { dispatcher, sent } = world({ orchestrator: () => running.id });
+		dispatcher.dispatch(answer("一つ目"));
+		dispatcher.dispatch(answer("二つ目"));
+		expect(dispatcher.preview().when).toEqual({ kind: "nobody" });
+		expect(dispatcher.preview().human).toHaveLength(2);
+		running.id = ORCH;
+		dispatcher.flush();
+		expect(sent).toEqual([
+			"task=7「ログイン修正」 esc=3「t」 への人の回答:\n一つ目",
+			"task=7「ログイン修正」 esc=3「t」 への人の回答:\n二つ目",
+		]);
 	});
 
 	it("is composed by the delivery's own composer, cut at the cap", () => {
@@ -554,6 +619,117 @@ describe("the preview", () => {
 		expect(plan.events).toHaveLength(MAX_DELIVERY_LINES);
 		expect(plan.more).toBe(2);
 		expect(plan.batch?.split("\n").at(-1)).toMatch(/ほか 2 件/u);
+	});
+});
+
+describe("a skill the template invokes", () => {
+	const POINTER = skillPointer("make-progress");
+	function skilled(init_prompt?: string) {
+		const context = { key: "s1:0" as string | undefined };
+		const one = world({
+			event_prompt: "/make-progress {EVENT}",
+			...(init_prompt === undefined ? {} : { init_prompt }),
+			interval: "10s",
+			context: () => context.key,
+		});
+		/** One batch, past the interval and the pickup wait. */
+		const batch = (text: string) => {
+			one.dispatcher.dispatch({ type: "custom.t", text });
+			for (let waited = 0; waited < 62_000; waited += 2_000) one.advance(2_000);
+			return one.sent.at(-1);
+		};
+		return { ...one, context, batch };
+	}
+
+	it("is named by the template's first word", () => {
+		expect(invokedSkill("/make-progress {EVENT}")).toBe("make-progress");
+		expect(invokedSkill("  $make-progress\n{EVENT}")).toBe("make-progress");
+		expect(invokedSkill("handle: {EVENT}")).toBeUndefined();
+		expect(invokedSkill("/{EVENT}")).toBeUndefined();
+	});
+
+	it("goes in full once per context: at start, then a pointer with the lines", () => {
+		const { dispatcher, sent, advance, batch } = skilled();
+		dispatcher.dispatch({ type: "init" });
+		advance(300);
+		expect(sent[0]).toMatch(/^\/make-progress \[init\]/u);
+		expect(batch("a")).toBe(`${POINTER}\n[custom.t] — a`);
+		expect(batch("b")).toBe(`${POINTER}\n[custom.t] — b`);
+	});
+
+	it("goes in full again on the first batch after a compaction, and once only", () => {
+		const { context, batch } = skilled();
+		expect(batch("a")).toBe("/make-progress [custom.t] — a");
+		expect(batch("b")).toBe(`${POINTER}\n[custom.t] — b`);
+		context.key = "s1:1";
+		expect(batch("c")).toBe("/make-progress [custom.t] — c");
+		expect(batch("d")).toBe(`${POINTER}\n[custom.t] — d`);
+	});
+
+	it("is not used up by a /compact that runs between batches", () => {
+		// The key moves when the /compact starts (`contextKey`) and holds once
+		// its compaction is written: one full batch, the first one after it.
+		const { context, batch } = skilled();
+		expect(batch("a")).toBe("/make-progress [custom.t] — a");
+		context.key = "s1:1"; // the /compact is running
+		expect(batch("b")).toBe("/make-progress [custom.t] — b");
+		// written, ended: still s1:1
+		expect(batch("c")).toBe(`${POINTER}\n[custom.t] — c`);
+	});
+
+	it("goes in full in another session, and with every init", () => {
+		const { dispatcher, sent, advance, context, batch } = skilled();
+		expect(batch("a")).toBe("/make-progress [custom.t] — a");
+		context.key = "s2:0";
+		expect(batch("b")).toBe("/make-progress [custom.t] — b");
+		dispatcher.dispatch({ type: "init" });
+		for (let waited = 0; waited < 62_000; waited += 2_000) advance(2_000);
+		expect(sent.at(-1)).toMatch(/^\/make-progress \[init\]/u);
+	});
+
+	it("tells init_prompt's skill and event_prompt's apart", () => {
+		const { dispatcher, sent, advance, batch } = skilled(
+			"/start-orchestrating {EVENT}",
+		);
+		dispatcher.dispatch({ type: "init" });
+		advance(300);
+		expect(sent[0]).toMatch(/^\/start-orchestrating /u);
+		expect(batch("a")).toBe("/make-progress [custom.t] — a");
+		expect(batch("b")).toBe(`${POINTER}\n[custom.t] — b`);
+	});
+
+	it("goes in full every time where the context cannot be read", () => {
+		const { context, batch } = skilled();
+		context.key = undefined;
+		expect(batch("a")).toBe("/make-progress [custom.t] — a");
+		expect(batch("b")).toBe("/make-progress [custom.t] — b");
+	});
+
+	it("is a fresh start for a new dispatcher (a restart of DevHub)", () => {
+		const first = skilled();
+		expect(first.batch("a")).toBe("/make-progress [custom.t] — a");
+		expect(first.batch("b")).toBe(`${POINTER}\n[custom.t] — b`);
+		const again = skilled();
+		expect(again.batch("c")).toBe("/make-progress [custom.t] — c");
+	});
+
+	it("is previewed as it would go", () => {
+		const { dispatcher, batch } = skilled();
+		batch("a");
+		dispatcher.dispatch({ type: "custom.t", text: "b" });
+		expect(dispatcher.preview().batch).toBe(`${POINTER}\n[custom.t] — b`);
+	});
+
+	it("leaves a template that invokes nothing as it was", () => {
+		const { dispatcher, sent, advance } = world({
+			interval: "10s",
+			context: () => "s1:0",
+		});
+		dispatcher.dispatch({ type: "custom.t", text: "a" });
+		advance(300);
+		dispatcher.dispatch({ type: "custom.t", text: "b" });
+		for (let waited = 0; waited < 62_000; waited += 2_000) advance(2_000);
+		expect(sent).toEqual(["handle: [custom.t] — a", "handle: [custom.t] — b"]);
 	});
 });
 
@@ -601,5 +777,99 @@ describe("turning events on", () => {
 		dispatcher.pause();
 		dispatcher.flush();
 		expect(sent).toEqual([]);
+	});
+});
+
+describe("an agent the person hands over, or takes back", () => {
+	const handed: OrchestratorEvent = {
+		type: "agent_managed",
+		agent: AGENT,
+		ws: "web",
+		branch: "fix/login",
+		status: "idle",
+		request: "ログインの 500 を直して",
+	};
+	const taken: OrchestratorEvent = {
+		type: "agent_unmanaged",
+		agent: AGENT,
+		ws: "web",
+		branch: "fix/login",
+		status: "working",
+		task: TASK,
+	};
+
+	it("says who and where it is, its link, what it was doing, and to adopt it", () => {
+		const [text] = humanMessages(handed as never);
+		expect(text).toBe(
+			[
+				`人がエージェント agent=a1b2c3d4 (API fix, ws=web, branch=fix/login) をあなたの管理下に移しました。devhub:agent/${AGENT.id}`,
+				"状態: idle。人からの最後の依頼:「ログインの 500 を直して」。どのタスクにも紐づいていません。",
+				"引き取ってください: 中身を devhub --tell agent read a1b2c3d4 で確かめ、合う開いたタスクがあれば devhub --tell task bind <タスク> a1b2c3d4、なければ devhub --tell task new --title … --status in_progress で作って task bind a1b2c3d4 し、次の一手を決める。",
+			].join("\n"),
+		);
+		const [bound] = humanMessages({ ...handed, task: TASK } as never);
+		expect(bound).toContain("task=7「ログイン修正」 に紐づいています");
+		expect(bound).toContain("そのタスクのまま進めるか");
+	});
+
+	it("tells it to let go of one taken back: not to resume it, and to unbind its task", () => {
+		const [text] = humanMessages(taken as never);
+		expect(text).toContain(
+			"人がエージェント agent=a1b2c3d4 (API fix, ws=web, branch=fix/login) をあなたの管理から外しました。人が自分で進めます。",
+		);
+		expect(text).toContain(`devhub:agent/${AGENT.id}`);
+		expect(text).toContain("再開もしないでください");
+		expect(text).toContain("devhub --tell task unbind 7 a1b2c3d4");
+		expect(eventLine(taken, 0)).toBe(
+			"[agent_unmanaged] agent=a1b2c3d4 (API fix) ws=web task=7「ログイン修正」 — 人が管理から外しました",
+		);
+	});
+
+	it("goes at once as its own message, in full and in saving, never in a batch", () => {
+		const { dispatcher, sent } = world({ busy: true });
+		dispatcher.dispatch(handed);
+		expect(sent).toHaveLength(1);
+		expect(sent[0]).not.toContain("handle:");
+		dispatcher.setMode("saving");
+		dispatcher.dispatch(taken);
+		expect(sent).toHaveLength(2);
+		expect(sent[1]).toContain("管理から外しました");
+	});
+
+	it("while off: both go at once, as in full (what the person did)", () => {
+		const { dispatcher, sent } = world({ busy: true });
+		dispatcher.pause();
+		expect(dispatcher.dispatch(handed).fate).toBe("delivered");
+		expect(dispatcher.dispatch(taken).fate).toBe("delivered");
+		expect(sent).toHaveLength(2);
+		expect(sent[0]).toContain("管理下に移しました");
+		expect(sent[1]).toContain("管理から外しました");
+	});
+
+	it("with no orchestrator: one handed over has nobody, one taken back waits for one", () => {
+		const running: { id?: string } = {};
+		const { dispatcher, sent } = world({ orchestrator: () => running.id });
+		expect(dispatcher.dispatch(handed).fate).toBe("dropped");
+		dispatcher.dispatch(taken);
+		expect(sent).toEqual([]);
+		running.id = ORCH;
+		dispatcher.flush();
+		expect(sent).toHaveLength(1);
+		expect(sent[0]).toContain("管理から外しました");
+	});
+
+	it("drops one taken back that was handed over again while it waited for an orchestrator", () => {
+		let managed = false;
+		const running: { id?: string } = {};
+		const { dispatcher, sent } = world({
+			orchestrator: () => running.id,
+			relevant: (event) => event.type !== "agent_unmanaged" || !managed,
+		});
+		const entry = dispatcher.dispatch(taken);
+		managed = true;
+		running.id = ORCH;
+		dispatcher.flush();
+		expect(sent).toEqual([]);
+		expect(entry.fate).toBe("dropped-stale");
 	});
 });

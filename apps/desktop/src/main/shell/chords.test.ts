@@ -689,6 +689,12 @@ describe("the layout toggles", () => {
 		).toEqual(selects({ kind: "workspace", workspaceId: "two" }));
 		expect(run("focus_editor", snapshotOf())).toEqual(selects(SCRATCH));
 	});
+
+	it("shows the Orchestrator row's editor as its Terminal tab", () => {
+		expect(
+			run("focus_editor", snapshotOf({ context: { kind: "orchestrator" } })),
+		).toEqual({ kind: "orchestrator-terminal" });
+	});
 });
 
 describe("the commands that act on what is selected", () => {
@@ -794,10 +800,46 @@ describe("the commands that act on what is selected", () => {
 });
 
 describe("Manage with Orchestrator, by the keyboard and the palette", () => {
+	it("hands the selected Agent to the Orchestrator, takes a managed one back, and never the Orchestrator itself", () => {
+		const onB1 = snapshotOf({
+			workspaces: [one, two],
+			context: { kind: "agent", agentId: "b1" },
+		});
+		expect(run("toggle_workspace_managed", onB1)).toEqual({
+			kind: "set-agent-managed",
+			agentId: "b1",
+			managed: true,
+		});
+		const managed = snapshotOf({
+			workspaces: [
+				one,
+				{
+					...two,
+					managed: true,
+					agents: two.agents.map((agent) =>
+						agent.id === "b1" ? { ...agent, managed: true as const } : agent,
+					),
+				},
+			],
+			context: { kind: "agent", agentId: "b1" },
+		});
+		expect(run("toggle_workspace_managed", managed)).toEqual({
+			kind: "set-agent-managed",
+			agentId: "b1",
+			managed: false,
+		});
+		expect(
+			run("toggle_workspace_managed", {
+				...onB1,
+				orchestratorAgentId: "b1",
+			}),
+		).toBeUndefined();
+	});
+
 	it("sets the managed flag on the selected workspace, clears it on a managed one, and does nothing on Scratch or the Orchestrator's own", () => {
 		const onTwo = snapshotOf({
 			workspaces: [one, two],
-			context: { kind: "agent", agentId: "b1" },
+			context: { kind: "workspace", workspaceId: "two" },
 		});
 		expect(run("toggle_workspace_managed", onTwo)).toEqual({
 			kind: "set-workspace-managed",
@@ -1397,5 +1439,53 @@ describe("the Orchestrator row's Workspace", () => {
 				withOrchestrator({ kind: "agent", agentId: "helper" }),
 			),
 		).toBeUndefined();
+	});
+});
+
+describe("Cmd+Q Y: a link to what is selected", () => {
+	it("copies the selected Agent's link, canonical or as Markdown", () => {
+		const snapshot = snapshotOf({
+			workspaces: [one],
+			context: { kind: "agent", agentId: "a1" },
+		});
+		expect(run("copy_link", snapshot)).toEqual({
+			kind: "copy-link",
+			link: "devhub:agent/a1",
+			markdown: false,
+		});
+		expect(run("copy_markdown_link", snapshot)).toEqual({
+			kind: "copy-link",
+			link: "devhub:agent/a1",
+			markdown: true,
+		});
+	});
+
+	it("copies a Workspace's link, and nothing on Scratch, whose folder is today's", () => {
+		expect(
+			run(
+				"copy_link",
+				snapshotOf({
+					workspaces: [one],
+					context: { kind: "workspace", workspaceId: "one" },
+				}),
+			),
+		).toMatchObject({ link: "devhub:workspace/one" });
+		expect(run("copy_link", snapshotOf())).toBeUndefined();
+	});
+
+	it("copies the task open on the Orchestrator row, else the row", () => {
+		const orchestrator = snapshotOf({ context: { kind: "orchestrator" } });
+		expect(run("copy_link", orchestrator)).toMatchObject({
+			link: "devhub:orchestrator",
+		});
+		expect(
+			run("copy_link", {
+				...orchestrator,
+				orchestratorView: {
+					view: { kind: "task", id: 12 },
+					seq: 1,
+				} as never,
+			}),
+		).toMatchObject({ link: "devhub:task/12" });
 	});
 });

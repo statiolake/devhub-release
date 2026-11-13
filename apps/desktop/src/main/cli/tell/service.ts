@@ -27,9 +27,18 @@ import type {
 } from "../../../ipc/contract.js";
 import type { UsageReport } from "../../shell/usageLimits.js";
 import { usageJson, usageText } from "./usage.js";
+import { tokensJson, tokensText } from "./tokens.js";
+import type {
+	TokenQueryWire,
+	TokenReportWire,
+} from "../../../ipc/tokenUsage.js";
 import { ORCHESTRATOR_CANNOT_CLOSE } from "./windowActs.js";
 import { ISSUE_LINK_KEY, itemLinkKey } from "../../orchestrator/invariant.js";
-import { breachWords, type Breach } from "../../orchestrator/events.js";
+import {
+	breachWords,
+	shortId as shortAgent,
+	type Breach,
+} from "../../orchestrator/events.js";
 import type {
 	StatusItem,
 	SubjectStatus,
@@ -540,6 +549,11 @@ export interface TellPorts {
 	 * last seen (`usageLimits.ts`). Reads nothing from a CLI.
 	 */
 	usage(): UsageReport;
+	/**
+	 * Who used how many tokens (`main/tokenUsage/`), after a reading of the
+	 * transcripts — SSH hosts' included, read now.
+	 */
+	tokens?(query: TokenQueryWire): Promise<TokenReportWire>;
 	/** An Agent's own terminal, read live. */
 	agentTerminal(agentId: string): Promise<TellTerminal>;
 	/**
@@ -708,6 +722,16 @@ export interface TellOrchestratorPorts {
 	escalations(): readonly EscalationWire[];
 	raise(request: TellNewEscalation): EscalationWire;
 	withdraw(id: number, note: string | undefined): EscalationWire;
+	/**
+	 * The person settled it directly, by what they told an agent of its task
+	 * (`escalation resolve`): closed as answered with their words. Refused
+	 * when DevHub told no such instruction. Absent: refused.
+	 */
+	resolve?(
+		id: number,
+		note: string | undefined,
+		agent: string | undefined,
+	): EscalationWire;
 	/**
 	 * The orchestrator has been shown escalation `id` with its answer
 	 * (`escalation show`, `task show`): `agent wait --any` stops owing it.
@@ -1288,6 +1312,8 @@ export class TellService {
 					data: usageJson(report, now),
 				};
 			}
+			case "usage-tokens":
+				return this.tokens(command);
 			case "board":
 				return this.board();
 			case "status":
@@ -1308,6 +1334,16 @@ export class TellService {
 				return {
 					message: `Withdrew #${String(withdrawn.id)} 「${withdrawn.title}」 (task=${String(withdrawn.taskId)}).`,
 					data: withdrawn,
+				};
+			}
+			case "escalation-resolve": {
+				const resolve = this.ports.orchestrator.resolve;
+				if (resolve === undefined)
+					throw new Error("escalation resolve is not available here.");
+				const resolved = resolve(command.id, command.note, command.agent);
+				return {
+					message: `Resolved #${String(resolved.id)} 「${resolved.title}」 (task=${String(resolved.taskId)}) with the person's direct instruction to agent=${shortAgent(resolved.answer?.direct?.agentId ?? "")}: answered by the person, not withdrawn.`,
+					data: resolved,
 				};
 			}
 			case "task-new":
@@ -1505,6 +1541,30 @@ export class TellService {
 		);
 		if (bound.length === 1) return bound[0]!.agentId;
 		return this.agent(name).id;
+	}
+
+	/** `usage --by …`: the token report, as a table or the whole of it. */
+	private async tokens(
+		command: Extract<TellCommand, { verb: "usage-tokens" }>,
+	): Promise<TellAnswer> {
+		if (this.ports.tokens === undefined)
+			throw new Error("this DevHub does not read token usage.");
+		const now = this.clock.now();
+		const { since } = command;
+		const query: TokenQueryWire =
+			"range" in since
+				? { range: since.range, by: command.by }
+				: {
+						range: "custom",
+						by: command.by,
+						from: "agoMs" in since ? now - since.agoMs : since.at,
+						...(command.until === undefined ? {} : { to: command.until }),
+					};
+		const report = await this.ports.tokens(query);
+		return {
+			message: tokensText(report, command.cache, now),
+			data: tokensJson(report, command.cache),
+		};
 	}
 
 	private board(): TellAnswer {
@@ -5530,7 +5590,9 @@ function escalationLines(one: EscalationWire): string[] {
 		...(one.answer === undefined
 			? []
 			: [
-					`--- the person's answer, ${new Date(one.answer.at).toISOString()}${one.answer.option === undefined ? "" : ` (option ${JSON.stringify(one.answer.option)})`}`,
+					one.answer.direct === undefined
+						? `--- the person's answer, ${new Date(one.answer.at).toISOString()}${one.answer.option === undefined ? "" : ` (option ${JSON.stringify(one.answer.option)})`}`
+						: `--- settled by the person directly, ${new Date(one.answer.at).toISOString()}: what they told agent=${shortAgent(one.answer.direct.agentId)}${one.answer.direct.note === undefined ? "" : ` (${one.answer.direct.note})`}`,
 					one.answer.markdown,
 				]),
 		...(one.withdrawn === undefined

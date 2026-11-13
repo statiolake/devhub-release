@@ -352,6 +352,7 @@ answer in DevHub - only there; no command answers one:
     devhub --tell escalation new --task 12 --title T --body - [--link URL=WHAT] [--attach FILE=CAPTION] [--option TEXT]  # one question; body on stdin
     devhub --tell escalation show 12                # the question, and the person's answer
     devhub --tell escalation withdraw 12 [--note TEXT] # the question no longer stands
+    devhub --tell escalation resolve 12 [--note TEXT]  # the person settled it by telling an agent directly
     devhub --tell --json board                      # 回答待ち, 処理中, 待機, and what needs action
 
 The person reads escalations, not your chat, and each one cold: its body needs \`## 決めてほしいこと\` (the decision) and \`## 人に聞く理由\` (why you hold it: what cannot be undone, destroys or reaches others, or why it is the person's own; 「念のため」 is refused), every PR/Issue its full URL, and a title that says the decision in words (the command refuses otherwise). Each one is answered alone — the person may not know the task, its history or past questions — so restate the background, give the options with what each leads to and your recommendation, and never point at 前回 / 上記タスク (the command warns). A follow-up question is a new escalation on the same task. What can be corrected later (a design, a name, the order of work) is not asked: decide it, note it in the task's memo, and show the result: work with a deliverable ends in a review (\`escalation new --review\`, 「この成果物で完了としてよいか」, 完了 / 直してほしい) with its evidence — screenshots, real output, test results, full PR/commit URLs, how to try it, known limits.
@@ -460,6 +461,7 @@ workspace's editor terminals can be brought — never an agent's pane.
     devhub --tell focus A             # select an agent (or a workspace W) in DevHub
     devhub --tell notify "Agent X finished the migration"
     devhub --tell usage               # each CLI's plan limits (5-hour, 7-day %, resets), as the Sidebar shows them
+    devhub --tell usage --by agent    # who used how many tokens in the current 5-hour window (--since today|week|7d|12h, --cache weighted)
 
 If a command fails, its message says why; fix the arguments rather than
 retrying the same thing.

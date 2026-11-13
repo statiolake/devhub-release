@@ -53,7 +53,8 @@ import { createPortal, flushSync } from "react-dom";
 import { Footers } from "./FooterViews";
 import { applyStatuslineEvent, NO_STATUSLINE } from "./statusline";
 import { decorOf } from "./decor";
-import { NeovimEditor } from "./editor";
+import { NeovimEditor, SETTLE_WAIT_MS } from "./editor";
+import { setPaletteGate } from "../appearance";
 import { terminalCellFont } from "./cellFont";
 import { cmdlineMenuPlace, cmdlineUiPos, popupmenuPlace } from "./place";
 import {
@@ -88,6 +89,7 @@ import {
   GuiViews,
   InlineCards,
   Popups,
+  type CaretLook,
   type CmdlineAnchor,
   type LayerHost,
 } from "./LayerViews";
@@ -288,6 +290,12 @@ export function NeovimSurface({
       settingsRef.current,
     );
     editorRef.current = editor;
+    recolouring.add(editor);
+    setPaletteGate(paletteWithNeovims);
+    // What React draws from a paint is committed with it, in its frame.
+    editor.setCommit((paint) => {
+      flushSync(paint);
+    });
     editor.setKeys(keysRef.current);
     // For DevTools: the state each Neovim on the page is drawing, by key.
     const debug = window as unknown as {
@@ -434,6 +442,51 @@ export function NeovimSurface({
         ?.contentWindow?.postMessage({ devhubGui: message.message }, "*");
     });
     let statusline = NO_STATUSLINE;
+    /**
+     * What Lua places (`LAYER_EVENTS`) is taken in at one point: the start
+     * of the editor's paint, in its commit (`takePlacements`), so the page's
+     * frames and the windows they claim land in one frame. Rules, each a
+     * fact about what is on screen, not a delay:
+     * - while Lua is asked to settle (`regathering`), nothing until its
+     *   `settled` is among them: the frame's new layout and its windows
+     *   are drawn together (a picker's preview toggled);
+     * - an event that lets go of a frame whose windows are still in the
+     *   layout being painted waits for the paint that draws them closed
+     *   (Lua says so as they close, before Neovim flushes the close);
+     * - nothing waits longer than SETTLE_WAIT_MS (a letting-go,
+     *   LETTING_GO_CAP_MS).
+     */
+    let placements: { kind: string; payload: unknown; at: number }[] = [];
+    let layersNow = NO_LAYERS;
+    editor.setPlacements((open, regathering) => {
+      if (placements.length === 0) return;
+      const now = performance.now();
+      const overdue = now - placements[0]!.at > SETTLE_WAIT_MS;
+      if (
+        regathering &&
+        !overdue &&
+        !placements.some((p) => p.kind === "settled")
+      )
+        return;
+      const scrolled = editor.scrolledRows();
+      const rowsOf = (win: number) => scrolled.get(win) ?? 0;
+      let state = layersNow;
+      let taken = 0;
+      for (const p of placements) {
+        const next = applyLayerEvent(state, p.kind, p.payload, rowsOf);
+        const kept = drawnFrameWins(next);
+        const lettingGo = [...drawnFrameWins(state)].some(
+          (win) => !kept.has(win) && open.has(win),
+        );
+        if (lettingGo && now - p.at <= LETTING_GO_CAP_MS) break;
+        state = next;
+        taken += 1;
+      }
+      if (taken === 0) return;
+      placements = placements.slice(taken);
+      layersNow = state;
+      setLayers(state);
+    });
     const offEvent = bridge.neovim.onGuiEvent((event) => {
       if (event.workspaceId !== workspaceId) return;
       // Where Lua placed something is counted from the rows its window had
@@ -489,13 +542,33 @@ export function NeovimSurface({
         // What each status line row shows: drawn in it by the painter
         // (`placeFooters`) and, for a tree, by `Footers`.
         statusline = applyStatuslineEvent(statusline, event.payload);
-        editor.setStatusline(statusline);
+        // Made in the redraw Neovim is about to flush: drawn with it.
+        const withFlush =
+          (event.payload as { flush?: unknown } | null)?.flush === true;
+        editor.setStatusline(statusline, withFlush);
+        return;
+      }
+      if (event.kind === "popup_clear" && editor.state.cmdline.length > 0) {
+        // A popup closed while the command line is up closes with the
+        // flush that follows: blink's command-line menu closes on
+        // CmdlineLeave, before Neovim flushes the command line's hide, and
+        // went a frame before it.
+        const payload = event.payload;
+        editor.withNextFlush(() => {
+          setLayers((before) =>
+            applyLayerEvent(before, "popup_clear", payload, rowsOf),
+          );
+        }, POPUP_CLEAR_CAP_MS);
         return;
       }
       if (LAYER_EVENTS.has(event.kind)) {
-        setLayers((before) =>
-          applyLayerEvent(before, event.kind, event.payload, rowsOf),
-        );
+        // Taken in by the editor's paint (`setPlacements`, above).
+        placements.push({
+          kind: event.kind,
+          payload: event.payload,
+          at: performance.now(),
+        });
+        editor.placementsCame();
         return;
       }
       setDecorations((before) =>
@@ -504,6 +577,7 @@ export function NeovimSurface({
     });
     setDecorations(NO_DECORATIONS);
     setLayers(NO_LAYERS);
+    layersNow = NO_LAYERS;
     // Grid 1 is not drawn: every status line row is Neovim's cells until
     // Lua says otherwise.
     editor.setStatusline(statusline);
@@ -552,6 +626,7 @@ export function NeovimSurface({
       offWindows();
       offSend();
       offEvent();
+      recolouring.delete(editor);
       editor.dispose();
       editorRef.current = null;
       if (debug.neovimEditors?.[workspaceId] === editor)
@@ -830,7 +905,8 @@ export function NeovimSurface({
       ? {
           cell,
           boxes,
-          laidOut: (win) => editor.laidOut(win),
+          laidOut: (win) => editor.shownAt(win),
+          caret: caretLook(nvim),
           mono: `${ICON_FAMILY}, ${fontFamily ? `${fontFamily}, ` : ""}monospace`,
           defaults: nvim.defaults,
           lua: (fn, args) => {
@@ -1312,11 +1388,64 @@ function countLabel(count: string): string {
  * there, quietly. Left, the mode (`-- INSERT --`, recording) or, with no
  * mode to say, the search just entered, where it was typed (the person's
  * pick: the echo in the same place); right, the search count, `showcmd`
- * and the ruler, dimmer — counts and keys being typed, glanced at. No
+ * and the ruler, dimmer — counts and keys being typed, glanced at (but
+ * `showcmd` alone opens no band: the footer's slot has it). No
  * box: it is not being typed into. With `cmdheight=0` there are no rows:
  * only the search echo is shown, in the box over the status line, for a
  * few seconds (Neovim draws nothing there either).
  */
+/** The windows of the frames the page draws: placed, with their view. */
+function drawnFrameWins(layers: Layers): Set<number> {
+  return new Set(
+    layers.placedFrames.flatMap((place) =>
+      layers.views.get(place.id)?.frame ? place.wins : [],
+    ),
+  );
+}
+
+/**
+ * How long a framed view let go waits for its windows to be drawn closed,
+ * at most: Lua said they are closing, so it is short in practice; this is
+ * for a Neovim that never flushes the close.
+ */
+const LETTING_GO_CAP_MS = 1000;
+
+/** The Neovims drawn on this page, which a new theme waits for. */
+const recolouring = new Set<NeovimEditor>();
+
+/**
+ * How long a new theme waits for the Neovims to recolour at most: a Neovim
+ * in a colorscheme of the person's own never does.
+ */
+const RECOLOUR_CAP_MS = 400;
+
+/**
+ * The page's palette goes on with its Neovims' new colours, in the commit
+ * of the paint of the last of them to recolour (`withRecolour`), so the
+ * chrome and the editors change in one frame.
+ */
+function paletteWithNeovims(apply: () => void): void {
+  const editors = [...recolouring];
+  if (editors.length === 0) {
+    apply();
+    return;
+  }
+  let left = editors.length;
+  for (const editor of editors) {
+    editor.withRecolour(() => {
+      left -= 1;
+      if (left === 0) apply();
+    }, RECOLOUR_CAP_MS);
+  }
+}
+
+/**
+ * How long a popup closed on the command line waits for Neovim's flush at
+ * most (`withNextFlush`): one is all but certain to follow, as the command
+ * line is leaving or changing; this is only for a Neovim that says nothing.
+ */
+const POPUP_CLEAR_CAP_MS = 250;
+
 function CmdlineBand({
   state,
   editor,
@@ -1344,7 +1473,12 @@ function CmdlineBand({
   const searchShown = cmdheight > 0 ? echo : shownEcho;
   const showEcho = searchShown !== undefined && msgText(mode).trim() === "";
   if (cmdheight === 0 && !showEcho) return null;
-  if (!showEcho && mode.length === 0 && right.length === 0) return null;
+  // `showcmd` alone does not bring the band up: it is the keys of the
+  // command running, flushed while it runs (`<C-d>` in a view that redraws
+  // as it scrolls showed a box with ^D for a frame), and the footer has it
+  // in its slot. The band says it when it is up for the mode, the ruler or
+  // a search.
+  if (!showEcho && mode.length === 0 && state.ruler.length === 0) return null;
   const cell = editor.cellMetrics();
   const font = editor.font();
   const place = editor.cmdlinePlace();
@@ -1725,4 +1859,23 @@ function toastRight(
   if (windows.length === 0) return cell.width;
   const edge = Math.max(...windows.map((b) => b.col + b.width));
   return Math.max(0, editor.areaSize().width - edge * cell.width) + cell.width;
+}
+
+/** The cursor's look in Neovim's current mode (`guicursor`). */
+function caretLook(state: NeovimUiState): CaretLook | undefined {
+  const mode = currentModeInfo(state);
+  if (!mode) return undefined;
+  const attr = mode.attrId > 0 ? state.hl.get(mode.attrId) : undefined;
+  const colors =
+    attr && (attr.background !== undefined || attr.foreground !== undefined)
+      ? resolveColors(attr, state.defaults)
+      : undefined;
+  return {
+    shape: mode.cursorShape,
+    percentage: mode.cellPercentage,
+    blinkon: mode.blinkon,
+    blinkoff: mode.blinkoff,
+    blinkwait: mode.blinkwait,
+    ...(colors ? { colors: { bg: colors.bg, fg: colors.fg } } : {}),
+  };
 }

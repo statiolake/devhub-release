@@ -589,6 +589,15 @@ export interface EscalationWire {
 		readonly markdown: string;
 		readonly at: number;
 		readonly option?: string;
+		/**
+		 * Settled by the person directly, by what they told `agentId` of
+		 * the task (`escalation resolve`): `markdown` is their words.
+		 */
+		readonly direct?: {
+			readonly agentId: string;
+			readonly sentAt: number;
+			readonly note?: string;
+		};
 	};
 	readonly withdrawn?: { readonly at: number; readonly note?: string };
 	readonly links: readonly string[];
@@ -837,57 +846,18 @@ export interface OrchestratorBoardBridge {
 	): () => void;
 }
 
-/** One entry of a folder in the orchestrator's root, for the Files tab. */
-export interface OrchestratorFileEntryWire {
-	readonly name: string;
-	/** From the root, `/`-separated: `decisions.md`, `.claude/skills`. */
-	readonly path: string;
-	readonly kind: "directory" | "file";
-}
-
-/** A folder in the orchestrator's root, listed (noise and ignored left out). */
-export interface OrchestratorFolderWire {
-	/** The root, absolute; absent while none is set or it is not there. */
-	readonly root?: string;
-	/** The folder, from the root; `""` is the root itself. */
-	readonly path: string;
-	/** Folders first, then files, each by name. */
-	readonly entries: readonly OrchestratorFileEntryWire[];
-	/** Why there is nothing to list, in a sentence. */
-	readonly problem?: string;
-}
-
 /**
- * A file in the orchestrator's root, read for the Files tab. Markdown and
- * other text carry `text`; an image (SVG included) a `data:` URL; a file
- * too large or not text carries neither.
+ * The Orchestrator's own Neovim, in its Terminal tab: the editor of the
+ * Orchestrator row's Workspace (`docs/orchestrator.md`).
  */
-export interface OrchestratorFileWire {
-	readonly path: string;
-	readonly kind: "markdown" | "text" | "image" | "binary" | "too_large";
-	readonly size: number;
-	/** Last written (ms since the epoch): what "changed" is measured against. */
-	readonly modifiedAt: number;
-	readonly text?: string;
-	/** For `text`: the highlighter's language, from the extension. */
-	readonly language?: string;
-	readonly dataUrl?: string;
-}
-
-/**
- * The orchestrator's folder, read-only: list, read, and be told when it
- * changes. Every path is from the root and stays inside it — `..`, absolute
- * paths and symlinks that lead out are refused in main.
- */
-export interface OrchestratorFilesBridge {
-	listOrchestratorFolder(path: string): Promise<OrchestratorFolderWire>;
-	readOrchestratorFile(path: string): Promise<OrchestratorFileWire>;
-	/** Open the file in the workbench of the Workspace it belongs to. */
-	openOrchestratorFile(path: string): Promise<void>;
-	/** The paths (from the root) that changed, a moment after they did. */
-	onOrchestratorFilesChanged(
-		listener: (paths: readonly string[]) => void,
-	): () => void;
+export interface OrchestratorTerminalBridge {
+	/**
+	 * Open an absolute path on this Mac — a file in no open Workspace — in
+	 * the `devhub-nvim` window of the Orchestrator's Workspace, and show it
+	 * in the Terminal tab. The folder is opened (unselected) first when no
+	 * Workspace is the Orchestrator row's yet.
+	 */
+	openOrchestratorFile(path: string, range?: FileRange): Promise<void>;
 }
 
 /**
@@ -927,19 +897,18 @@ export interface OrchestratorActionsBridge {
 	/**
 	 * What the left pane is showing, for the window's title: main names the
 	 * window (`main/shell/shellTitle.ts`), so the page says only which
-	 * task or file — an id or a path, never a body.
+	 * task — an id, never a body.
 	 */
 	reportOrchestratorView(view: OrchestratorViewWire): void;
 }
 
 /**
- * What the Orchestrator screen's left pane shows: the board (or the Files
- * tab's tree), a task read over the board, or a file over the tree.
+ * What the Orchestrator screen's left pane shows, for the window's title:
+ * the board (or the Terminal tab), or a task read over the board.
  */
 export type OrchestratorViewWire =
 	| { readonly kind: "board" }
-	| { readonly kind: "task"; readonly id: number }
-	| { readonly kind: "file"; readonly path: string };
+	| { readonly kind: "task"; readonly id: number };
 
 /**
  * What the page has put in the content area.
@@ -1074,6 +1043,14 @@ export interface WorkbenchAreaWire {
  * to clip its anchor to it: a row scrolled half out of the column has half a
  * rectangle, and a tooltip pointing at the invisible half points at nothing.
  */
+/**
+ * How long a content view waits off the window for its page to draw at its
+ * new size before main puts it in its place anyway (`ShellWindow.staged`):
+ * a page that is busy, or not there, is not waited on for longer than a
+ * glance. The page knows it too, so it knows when it is on screen again.
+ */
+export const LAYOUT_SETTLE_TIMEOUT_MS = 200;
+
 /** What `settleLayout` asks: answer `token` once drawn at this size. */
 export interface SettleLayoutWire {
 	readonly token: number;
@@ -1766,6 +1743,13 @@ export interface SidebarBridge
 	 */
 	showContextMenu(request: ContextMenuRequestWire): Promise<string | undefined>;
 	/**
+	 * The row menu's Copy Link / Copy Markdown Link: a
+	 * `devhub:` link to a row (`model/devhubLink.ts`) on this Mac's clipboard,
+	 * canonical or as `[name](devhub:…)`, and a short notice saying so. Main
+	 * writes it and names the place, as `Cmd+Q Y` does for the selection.
+	 */
+	copyDevhubLink(link: string, markdown: boolean): Promise<void>;
+	/**
 	 * Raise a tooltip over the window, about a row in this column.
 	 *
 	 * The Sidebar used to draw its own, which is why the rail had none: a box
@@ -1845,6 +1829,18 @@ export interface DevhubLinksBridge {
 	): Promise<void>;
 	/** The open Agent running `session` (an id or a 4+ prefix), or `null`. */
 	devhubSessionAgent(session: string): Promise<string | null>;
+	/**
+	 * A link's menu's Copy Link / Copy Markdown Link on a `devhub:` chip
+	 * (`shell/conversation/linkMenu.ts`): as the Sidebar's row menu copies one
+	 * (`SidebarBridge.copyDevhubLink`), with the same notice.
+	 */
+	copyDevhubLink(link: string, markdown: boolean): Promise<void>;
+	/**
+	 * A link's menu's Copy Link or Copy Path on a URL, a file path or a
+	 * picture's: `text` on this Mac's clipboard as it is, and the same short
+	 * notice saying so that Copy Link shows.
+	 */
+	copyText(text: string): Promise<void>;
 }
 
 /** Every Agent, in one view — `agents.html`. */
@@ -1857,7 +1853,7 @@ export interface AgentsBridge
 		AgentActionsBridge,
 		OrchestratorBoardBridge,
 		OrchestratorActionsBridge,
-		OrchestratorFilesBridge,
+		OrchestratorTerminalBridge,
 		EscalationEmbedsBridge {
 	/** Put a modal on screen — an injection to review. */
 	openModal(request: ModalRequest): Promise<string>;
@@ -2486,8 +2482,6 @@ export const CHANNELS = {
 	sendOrchestratorRequest: "devhub:send-orchestrator-request",
 	openOrchestratorRequest: "devhub:open-orchestrator-request",
 	reportOrchestratorView: "devhub:report-orchestrator-view",
-	listOrchestratorFolder: "devhub:list-orchestrator-folder",
-	readOrchestratorFile: "devhub:read-orchestrator-file",
 	openOrchestratorFile: "devhub:open-orchestrator-file",
 	openLinkedFile: "devhub:open-linked-file",
 	devhubSessionAgent: "devhub:devhub-session-agent",
@@ -2566,6 +2560,8 @@ export const CHANNELS = {
 	chordArmedChanged: "devhub:chord-armed-changed",
 	/** A row's context menu, put up by main as a native menu. */
 	showContextMenu: "devhub:show-context-menu",
+	copyDevhubLink: "devhub:copy-devhub-link",
+	copyText: "devhub:copy-text",
 	/** The Sidebar asking for a tooltip over the window, about one of its rows. */
 	showTooltip: "devhub:show-tooltip",
 	/** The Sidebar taking it down again, at once. */
@@ -2610,8 +2606,6 @@ export const CHANNELS = {
 	usageLimitsChanged: "devhub:usage-limits-changed",
 	/** The Orchestrator board moved: an escalation, the pause. */
 	orchestratorBoardChanged: "devhub:orchestrator-board-changed",
-	/** Something in the orchestrator's folder was written (debounced). */
-	orchestratorFilesChanged: "devhub:orchestrator-files-changed",
 } as const;
 
 /**

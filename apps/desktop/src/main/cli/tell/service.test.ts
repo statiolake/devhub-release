@@ -41,6 +41,11 @@ import {
 } from "./service.js";
 import { TaskStore } from "../../orchestrator/taskStore.js";
 import type { UsageReport } from "../../shell/usageLimits.js";
+import type {
+	TokenQueryWire,
+	TokenReportWire,
+} from "../../../ipc/tokenUsage.js";
+import { fixtureReport } from "./tokensTestKit.js";
 import {
 	OrchestratorService,
 	escalationWire,
@@ -315,6 +320,8 @@ class FakePorts implements TellPorts {
 			return escalationWire(this.service.raise(request));
 		},
 		withdraw: (id, note) => escalationWire(this.service.withdraw(id, note)),
+		resolve: (id, note, agent) =>
+			escalationWire(this.service.resolve(id, note, agent)),
 		acknowledge: (id) => {
 			this.service.acknowledge(id);
 		},
@@ -542,6 +549,13 @@ class FakePorts implements TellPorts {
 	usage(): UsageReport {
 		this.calls.push("usage");
 		return this.usageReport;
+	}
+	/** What `usage --by` asked for, and answers with. */
+	tokenQueries: TokenQueryWire[] = [];
+	tokenReport: TokenReportWire = fixtureReport();
+	tokens(query: TokenQueryWire): Promise<TokenReportWire> {
+		this.tokenQueries.push(query);
+		return Promise.resolve(this.tokenReport);
 	}
 	/** Each Agent's terminal session, by Agent id, with its tmux panes. */
 	terminals = new Map<string, TellTerminalPane[]>();
@@ -4496,6 +4510,29 @@ describe("the Orchestrator row from the command line", () => {
 				)
 			).data,
 		).toMatchObject({ escalations: [{ id: 2, state: "withdrawn" }] });
+		// resolve closes one with the person's direct words, only when told.
+		await viaSocket(
+			service,
+			[
+				"escalation",
+				"new",
+				"--task",
+				"1",
+				"--title",
+				"本番も",
+				"--body",
+				BRIEF,
+			],
+			coordinator,
+		);
+		await expect(
+			viaSocket(
+				service,
+				["escalation", "resolve", "3", "--note", "n"],
+				coordinator,
+			),
+		).rejects.toThrow(/no direct instruction from the person/u);
+		expect(ports.service.escalation(3)?.answer).toBeUndefined();
 		// The verbs of a thread are gone, each saying where its job went.
 		for (const verb of [
 			"ask",
@@ -4698,6 +4735,9 @@ describe("the Orchestrator row from the command line", () => {
 				"newTask",
 				"pause",
 				"raise",
+				// Closes one with the person's own words to an agent, as DevHub
+				// read them: the command carries an id and a note, never words.
+				"resolve",
 				"resume",
 				"resumeTarget",
 				"setMode",
@@ -4979,7 +5019,7 @@ describe("the Orchestrator row from the command line", () => {
 		);
 	});
 
-	it("pauses events and delivers the held ones on resume: a request alone, the rest as one; an answer goes while paused", async () => {
+	it("pauses events and delivers the held ones on resume as one; an answer and a request go while paused", async () => {
 		const { service, ports } = orchestrated();
 		ports.delivered = [];
 		await viaSocket(service, ["orchestrator", "pause"], undefined);
@@ -4991,19 +5031,22 @@ describe("the Orchestrator row from the command line", () => {
 		]);
 		ports.delivered = [];
 		ports.service.request("b");
+		expect(ports.delivered.map(([, text]) => text)).toEqual([
+			expect.stringMatching(/^task=2「b」 人からの依頼 .*\nb$/u),
+		]);
+		ports.delivered = [];
 		ports.service.emit("custom.deploy", "staging");
 		ports.service.emit("custom.build", "done");
 		expect(ports.delivered).toEqual([]);
-		expect(ports.service.wire()).toMatchObject({ paused: true, held: 3 });
+		expect(ports.service.wire()).toMatchObject({ paused: true, held: 2 });
 		const resumed = await viaSocket(
 			service,
 			["orchestrator", "resume"],
 			undefined,
 		);
 		// The answer set task 1 処理中 with no agent: its needs_action rides along.
-		expect(resumed.data).toMatchObject({ delivered: 4 });
+		expect(resumed.data).toMatchObject({ delivered: 3 });
 		expect(ports.delivered.map(([, text]) => text)).toEqual([
-			expect.stringMatching(/^task=2「b」 人からの依頼 .*\nb$/u),
 			expect.stringMatching(
 				/\[custom\.deploy\][^]*\[custom\.build\][^]*\[needs_action\] task=1「仕事」 — no_agent/u,
 			),
@@ -5380,6 +5423,28 @@ describe("devhub --tell usage", () => {
 				{ cli: "codex", plan: "no_plan_limits", windows: [], problem: null },
 			],
 		});
+	});
+});
+
+describe("devhub --tell usage --by", () => {
+	it("asks for the range it names, and answers the table and the report", async () => {
+		const { ports, service, advance } = setup();
+		advance(10 * 3_600_000);
+		const answer = await viaSocket(
+			service,
+			["usage", "--by", "model", "--since", "3h", "--cache", "weighted"],
+			coordinator,
+		);
+		expect(ports.tokenQueries).toEqual([
+			{ range: "custom", by: "model", from: 7 * 3_600_000 },
+		]);
+		expect(answer.message).toMatch(/est\. cost/u);
+		expect(answer.data).toMatchObject({ schema: 1, cache: "weighted" });
+		await viaSocket(service, ["usage", "--by", "task"], coordinator);
+		expect(ports.tokenQueries[1]).toEqual({ range: "window5h", by: "task" });
+		// The limits are still what `usage` alone says.
+		await viaSocket(service, ["usage"], coordinator);
+		expect(ports.tokenQueries).toHaveLength(2);
 	});
 });
 

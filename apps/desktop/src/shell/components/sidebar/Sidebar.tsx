@@ -1243,15 +1243,16 @@ function OrchestratorRow({
                     {
                       id: "show-editor",
                       label: "Show Editor",
+                      // The folder's editor is the board's Terminal tab, as
+                      // `Cmd+Q E` on the row: the person stays on the
+                      // Orchestrator screen.
                       run: () => {
                         selectRow(
                           { detail: 1 },
                           {
-                            type: "select_context",
-                            context: {
-                              kind: "workspace",
-                              workspaceId: workspace.id,
-                            },
+                            type: "show_orchestrator_view",
+                            view: { kind: "terminal" },
+                            reason: "explicit",
                           },
                         );
                       },
@@ -1858,7 +1859,13 @@ export function Sidebar({ snapshot }: SidebarProps) {
     void devhub().openModal({ kind: "agent-rename", agentId: agent.id });
   }, []);
 
-  const { continueAgent } = useSidebar();
+  const { continueAgent, reportFailure } = useSidebar();
+  const copyRowLink = useCallback(
+    (link: string, markdown: boolean) => {
+      void devhub().copyDevhubLink(link, markdown).catch(reportFailure);
+    },
+    [reportFailure],
+  );
 
   /**
    * The row's context menu: a native menu over the window (`rowMenu.ts`), so
@@ -1872,15 +1879,28 @@ export function Sidebar({ snapshot }: SidebarProps) {
     ) => {
       openRowMenu(
         [
-          ...agentMenuItems(agent, dispatchIntent, openRename, (each) => {
-            continueAgent(each.id);
-          }),
+          ...agentMenuItems(
+            agent,
+            dispatchIntent,
+            openRename,
+            (each) => {
+              continueAgent(each.id);
+            },
+            copyRowLink,
+            snapshot.orchestratorAgentId,
+          ),
           ...more,
         ],
         at,
       );
     },
-    [continueAgent, dispatchIntent, openRename],
+    [
+      continueAgent,
+      copyRowLink,
+      dispatchIntent,
+      openRename,
+      snapshot.orchestratorAgentId,
+    ],
   );
   const openWorkspaceMenu = useCallback(
     (
@@ -1892,12 +1912,13 @@ export function Sidebar({ snapshot }: SidebarProps) {
         workspaceMenuItems(workspace, {
           close: closeWorkspaceRow,
           dispatch: dispatchIntent,
+          copyLink: copyRowLink,
           ...menu,
         }),
         at,
       );
     },
-    [closeWorkspaceRow, dispatchIntent],
+    [closeWorkspaceRow, copyRowLink, dispatchIntent],
   );
 
   const resize = useCallback(

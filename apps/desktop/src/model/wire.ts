@@ -813,6 +813,9 @@ export function errorWireAt(
     code === "terminal_needs_agent_view" ||
     // Pressing the chord again is the retry, and it goes further back.
     code === "closed_not_reopened" ||
+    // The link is the person's to open again; trying again here leads to
+    // the same nowhere.
+    code === "link_unavailable" ||
     // Trying again opens the same missing file.
     code === "file_not_found"
       ? []
@@ -1271,6 +1274,13 @@ export function intentFromWire(wire: AppIntentWire): UserIntent {
         ...(value === undefined ? {} : { value }),
       };
     }
+    case "set_agent_managed":
+      if (typeof wire.managed !== "boolean") invalid();
+      return {
+        type: "set_agent_managed",
+        agentId: tryParse(() => parseAgentId(wire.agentId)),
+        managed: wire.managed,
+      };
     case "set_workspace_managed":
       if (typeof wire.managed !== "boolean") invalid();
       return {

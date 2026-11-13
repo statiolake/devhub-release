@@ -87,7 +87,15 @@
      there. */
   overflow: clip;
   overflow-clip-margin: var(--nvim-reach-clip, 0px);
-  cursor: text;
+}
+
+/* The I-beam over the cells, Neovim's and a terminal's (they are drawn by
+   the same painter), and only over them: what DevHub draws over the text
+   (views, popups, cards, frames, footers, the tab line) keeps the page's
+   arrow (`tokens.css`). A border under the pointer (`placeSash`) or a link
+   (`ControlTerminalSurface.tsx`) sets its own through `--nvim-pointer`. */
+.nvim-grid {
+  cursor: var(--nvim-pointer, text);
 }
 
 /* The editor band (`NeovimEditor`): the grids and what rides them. */
@@ -108,6 +116,18 @@
 .nvim-level {
   position: absolute;
   inset: 0;
+}
+
+/* A level is the whole editor's size and its own parts are where they are
+   drawn: the level itself lets the pointer through to what is under it
+   (a float's level over the windows' text, which would otherwise take
+   their I-beam and their rows' hover), its parts take it. */
+.nvim-level {
+  pointer-events: none;
+}
+
+:where(.nvim-level) > * {
+  pointer-events: auto;
 }
 
 /* The notifications' level is over every other: it lets the pointer
@@ -254,6 +274,27 @@
   position: absolute;
   pointer-events: none;
   overflow: hidden;
+}
+
+/* A window border a drag resizes (`placeSashBand`), lit as VS Code's sash:
+   under the pointer after a moment, and while dragged at the pointer at
+   once, ahead of Neovim's layout, which lands under it. Over the windows,
+   under the floats (`SASH_Z`). */
+.nvim-sash {
+  position: absolute;
+  pointer-events: none;
+  background: var(--accent);
+  opacity: 0;
+  transition: opacity var(--motion-fast, 120ms) ease;
+}
+
+.nvim-sash-on {
+  opacity: 1;
+  transition-delay: 250ms;
+}
+
+.nvim-sash-dragged {
+  transition: none;
 }
 
 /* The text under the cursor, in its colours (`cursorInk.ts`): a canvas of

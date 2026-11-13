@@ -95,7 +95,24 @@ import type { FileSelection } from "../cli/fileSelection.js";
 import { WaitSelectionReturns } from "../cli/waitReturn.js";
 import type { ControlOpenRequest, ControlPosition } from "../cli/protocol.js";
 import { workspaceRootFor } from "../cli/resolve.js";
-import { isDevhubLink } from "../../model/devhubLink.js";
+import {
+	formatDevhubLink,
+	isDevhubLink,
+	linkToTarget,
+	markdownDevhubLink,
+	parseDevhubLink,
+	parseExternalDevhubUrl,
+	resolveDevhubLink,
+	targetName,
+	type DevhubLink,
+	type DevhubLinkKind,
+	type LinkPlaces,
+} from "../../model/devhubLink.js";
+import {
+	linkPlaces,
+	navigateLink,
+	type LinkNavigationPorts,
+} from "../../model/devhubLinkNavigation.js";
 import { fileSelection } from "../agent/conversation/pathLinks.js";
 import {
 	routeAgentOpen,
@@ -218,6 +235,34 @@ import { AgentNotifier, type AgentNotification } from "./agentNotifications.js";
 const REPOSITORY_STATUS_CONDITION = "repository_status";
 /** The Orchestrator in saving because a plan window is over `saving_threshold`. */
 const ORCHESTRATOR_SAVING_CONDITION = "orchestrator_saving";
+/**
+ * Copy Link's notice: a condition, so it is the quiet kind and one
+ * slot — copying again replaces it — taken down after `LINK_COPIED_MS`.
+ */
+const LINK_COPIED_CONDITION = "link_copied";
+const LINK_COPIED_MS = 3_000;
+
+/** Why a link from outside names nothing open, by what it names. */
+const LINK_NOT_FOUND: Readonly<Record<DevhubLinkKind, string>> = {
+	agent: "このエージェントは開いていません。",
+	workspace: "このワークスペースは開いていません。",
+	file: "このファイルを含むワークスペースが開いていません。",
+	task: "このタスクはありません。",
+	escalation: "このエスカレーションはありません。",
+	orchestrator: "Orchestrator がありません。",
+	session: "このセッションを実行しているエージェントはありません。",
+};
+
+/** A link from outside that leads nowhere: one notice, and why. */
+function linkUnavailable(detail: string): NamedFailure {
+	return new NamedFailure(withDetail(errorWireAt("link_unavailable"), detail));
+}
+
+/** A URL as a notice quotes it: whole, unless it is very long. */
+function shortened(url: string): string {
+	const one = url.trim();
+	return one.length <= 200 ? one : `${one.slice(0, 200)}…`;
+}
 import { crash, isInvariantViolation } from "./invariant.js";
 import { InvariantViolation } from "../../model/invariant.js";
 import { HostLinkFailure } from "../agent/conversation/hostLink.js";
@@ -277,14 +322,6 @@ import {
 	writeEscalationAttachments,
 	type AttachmentFile,
 } from "../orchestrator/attachments.js";
-import {
-	insideRoot,
-	listFolder,
-	OrchestratorFileError,
-	readRootFile,
-	rootProblem,
-	watchRoot,
-} from "../orchestrator/orchestratorFiles.js";
 import { workspaceToken } from "../orchestrator/events.js";
 import { GitHubItemSource } from "../orchestrator/githubItems.js";
 import {
@@ -372,9 +409,12 @@ import {
 	agentEntriesOf,
 	closedEntryDetail,
 	closedEntryLabel,
+	aliasedAgent,
+	closedAgentLink,
 	closeRemembers,
 	placeKey,
 	placeLabel,
+	rememberAlias,
 	rememberClosed,
 	restoreEntry,
 	resumableSession,
@@ -548,6 +588,7 @@ import {
 } from "../editor/terminalNeovimWiring.js";
 import { neovimOpenOf } from "../editor/neovimOpen.js";
 import {
+	TERMINAL_CHANNELS,
 	terminalIdOfSurface,
 	workspaceTerminalPageId,
 } from "../../ipc/terminal.js";
@@ -582,6 +623,13 @@ import {
 	taskManagerWindowIsFocused,
 } from "./taskManagerWindow.js";
 import { takeTaskReading } from "./taskManagerReading.js";
+import {
+	startTokenUsage,
+	type TokenUsage,
+} from "../tokenUsage/tokenUsageWiring.js";
+import type { TokenReportContext } from "../tokenUsage/tokenUsageService.js";
+import type { SessionOwner } from "../../model/tokenReport.js";
+import type { TokenQueryWire, TokenReportWire } from "../../ipc/tokenUsage.js";
 import {
 	modelKindProblem,
 	modelOf,
@@ -805,6 +853,8 @@ export class AppController {
 		TerminalLauncherStatus
 	>();
 	private agentWiring: AgentWiring | undefined;
+	/** Who used how many tokens (`main/tokenUsage/`); from `startRuntimes`. */
+	private tokenUsage: TokenUsage | undefined;
 	/**
 	 * Where the GUI Agents' conversations run (`agentEngine/`): a utility
 	 * process. `DEVHUB_CONVERSATIONS_IN_MAIN=1` runs them in main instead.
@@ -1290,6 +1340,7 @@ export class AppController {
 		const skill = this.writeAgentSkill(userDataPath);
 		const orchestratorSkill = this.writeOrchestratorSkill(userDataPath);
 		this.startOrchestratorService(userDataPath);
+		this.tokenUsage = this.startTokenUsage(userDataPath);
 		const engine =
 			process.env["DEVHUB_CONVERSATIONS_IN_MAIN"] === "1"
 				? undefined
@@ -1959,6 +2010,13 @@ export class AppController {
 					intentFromWire({ type: "mark_agent_unread", agentId }),
 				);
 			},
+			setAgentManaged: (agentId, managed) => {
+				// An Agent row menu's Manage with Orchestrator / Stop Managing:
+				// the person's act, so the orchestrator is told.
+				void this.handAgentOver(parseAgentId(agentId), managed).catch(
+					() => undefined,
+				);
+			},
 			setWorkspaceManaged: (workspaceId, managed) => {
 				// The row menu's Manage with Orchestrator / Stop Managing.
 				this.dispatchOwn(
@@ -2099,6 +2157,10 @@ export class AppController {
 			setOrchestratorMode: (mode) => {
 				this.orchestrator?.setMode(mode);
 			},
+			showOrchestratorTerminal: () => {
+				this.keyboardInSidebar = false;
+				void this.showOrchestratorTerminal().catch(report);
+			},
 			// The screen first (a deliberate move, as the row's click is),
 			// then the composer on it.
 			openOrchestratorRequest: () => {
@@ -2115,6 +2177,13 @@ export class AppController {
 					.catch(report);
 			},
 			navigateHistory: (direction) => this.navigateHistory(direction),
+			copyLink: (link, markdown) => {
+				try {
+					this.copyDevhubLink(link, markdown);
+				} catch (error: unknown) {
+					report(error);
+				}
+			},
 			openCommandPalette: () => {
 				void this.openCommandPalette(chordHost);
 			},
@@ -2479,6 +2548,15 @@ export class AppController {
 	 */
 	private paneFocused(pane: ContentFocus): void {
 		const model = this.coordinator.model;
+		// A click into the Terminal tab, or out of it into the board or the
+		// orchestrator's pane: where the keys stay while the tab is shown.
+		if (this.boardTerminalKeys !== undefined && pane.kind !== "terminal") {
+			const keys = pane.kind === "editor";
+			if (keys !== this.boardTerminalKeys) {
+				this.boardTerminalKeys = keys;
+				this.publishLayoutState();
+			}
+		}
 		if (pane.kind === "terminal") {
 			if (model.paneFocus === pane.terminalId) return;
 			this.dispatchOwn({
@@ -3459,6 +3537,8 @@ export class AppController {
 			...(agent.named ? { named: true } : {}),
 			presentation: agent.presentation,
 			...(session === undefined ? {} : { session }),
+			// What a `devhub:agent` link names it by, to reopen it from one.
+			agent_id: agentId,
 		};
 	}
 
@@ -3847,7 +3927,31 @@ export class AppController {
 				displayName: agent.display_name,
 			});
 		}
+		// A link to the closed one leads to this one from now on.
+		if (agent.agent_id !== undefined)
+			this.rememberAgentAlias(agent.agent_id, created.id);
 		return created.id;
+	}
+
+	/**
+	 * `from` came back as `to` (`model/recentlyClosed.ts`, `agent_aliases`).
+	 * Saved now rather than with the next close: the person may follow the
+	 * link they reopened it by before anything else is saved.
+	 */
+	private rememberAgentAlias(from: string, to: string): void {
+		this.state.agent_aliases = rememberAlias(
+			this.state.agent_aliases,
+			from,
+			to,
+		);
+		void this.saveState().catch((error: unknown) => {
+			this.publishError(
+				withDetail(
+					errorWireAt("persistence_degraded"),
+					this.persistenceReason(error),
+				),
+			);
+		});
 	}
 
 	//#endregion
@@ -4095,6 +4199,7 @@ export class AppController {
 		this.repositoryStatus.stop();
 		this.githubItems.stop();
 		this.usageReaders?.stop();
+		await this.tokenUsage?.save().catch(() => undefined);
 		// Quitting detaches clients and leaves every session — an Agent's as
 		// much as a terminal's. That is the point of putting them on the same
 		// runtime: coming back finds the same work still running.
@@ -4173,6 +4278,157 @@ export class AppController {
 	stopAgentFromTaskManager(agentId: string): void {
 		this.bringToFront();
 		this.requestCloseAgent(agentId);
+	}
+
+	/**
+	 * Who used how many tokens (`main/tokenUsage/`): the Task Manager's
+	 * Tokens tab, and `devhub --tell usage --by …`.
+	 */
+	tokenReport(
+		query: TokenQueryWire,
+		options?: { readonly remote?: "due" | "now"; readonly deadlineMs?: number },
+	): Promise<TokenReportWire> {
+		const usage = this.tokenUsage;
+		if (usage === undefined)
+			return Promise.reject(
+				new Error("token usage is read once DevHub has started"),
+			);
+		return usage.report(query, options);
+	}
+
+	private startTokenUsage(userDataPath: string): TokenUsage {
+		const labels = () => this.workspaceLabels();
+		const roleOf = (agentId: string, managed: boolean): SessionOwner["role"] =>
+			agentId === this.orchestrator?.orchestratorAgentId
+				? "orchestrator"
+				: managed
+					? "worker"
+					: "unmanaged";
+		return startTokenUsage({
+			userDataPath,
+			profiles: () => this.config.agentProfiles,
+			machines: () => {
+				const machines = new Map<string, Runtime>([
+					[
+						"local",
+						runtimeFor(workspaceLocation({ kind: "local", path: homedir() })),
+					],
+				]);
+				for (const workspace of this.coordinator.model.workspaces) {
+					const id = runtimeIdFor(workspace.location);
+					if (machines.has(id)) continue;
+					try {
+						machines.set(id, runtimeFor(workspace.location));
+					} catch {
+						// Its runtime is not up yet: read at a later reading.
+					}
+				}
+				return [...machines].map(([id, runtime]) => ({ id, runtime }));
+			},
+			agents: () => {
+				const named = labels();
+				return this.coordinator.model.workspaces.flatMap((workspace) =>
+					workspace.agents.flatMap((agent) => {
+						const cli = agent.profile.kind;
+						if (cli !== "claude" && cli !== "codex") return [];
+						return [
+							{
+								id: agent.id,
+								cli,
+								owner: {
+									agentId: agent.id,
+									name: agent.displayName,
+									profile: agent.profile.displayName,
+									machine: runtimeIdFor(workspace.location),
+									workspaceId: workspace.id,
+									workspaceLabel:
+										named.get(workspace.id) ?? basename(workspace.root),
+									role: roleOf(agent.id, agent.managed),
+								} satisfies SessionOwner,
+							},
+						];
+					}),
+				);
+			},
+			sessionOf: (agentId) => this.sessionAtClose(parseAgentId(agentId)),
+			context: () => this.tokenReportContext(),
+		});
+	}
+
+	/** Each Workspace's name, as the Sidebar says it. */
+	private workspaceLabels(): ReadonlyMap<string, string> {
+		return new Map(
+			this.snapshot().workspaces.map(
+				(workspace) => [workspace.id, workspace.label] as const,
+			),
+		);
+	}
+
+	/** What a token report needs of the app besides the index. */
+	private tokenReportContext(): TokenReportContext {
+		const tasks = this.orchestrator?.tasks() ?? [];
+		const orchestratorId = this.orchestrator?.orchestratorAgentId;
+		const named = this.workspaceLabels();
+		const claude = this.usageLimits
+			.report()
+			.clis.find((one) => one.cli === "claude");
+		const resetOf = (minutes: number, name: string) =>
+			claude?.windows?.find(
+				(window) =>
+					window.durationMinutes === minutes || window.window === name,
+			)?.resetsAt;
+		const fiveHour = resetOf(300, "5-hour");
+		const week = resetOf(7 * 24 * 60, "7-day");
+		return {
+			tasks: tasks.map((task) => ({
+				id: task.id,
+				title: task.title,
+				...(task.done === undefined ? {} : { done: true }),
+				agents: task.agents.map((entry) => ({
+					agentId: entry.agentId,
+					sessions: entry.sessions,
+					boundAt: entry.boundAt,
+					...(entry.stoppedAt === undefined
+						? {}
+						: { stoppedAt: entry.stoppedAt }),
+				})),
+			})),
+			workspaces: this.coordinator.model.workspaces.map((workspace) => ({
+				id: workspace.id,
+				label: named.get(workspace.id) ?? basename(workspace.root),
+				machine: runtimeIdFor(workspace.location),
+				root: workspace.root,
+			})),
+			windows: {
+				...(fiveHour === undefined ? {} : { fiveHourResetsAt: fiveHour }),
+				...(week === undefined ? {} : { weekResetsAt: week }),
+			},
+			// A session no Agent was seen running: a task's binding recorded
+			// it, or DevHub wrote its Agent's metadata down.
+			ownerOf: (machine, cli, session) => {
+				for (const task of tasks)
+					for (const entry of task.agents)
+						if (
+							entry.sessions.includes(session) &&
+							(entry.machine ?? "local") === machine
+						)
+							return {
+								agentId: entry.agentId,
+								name: entry.name,
+								machine,
+								role:
+									entry.agentId === orchestratorId ? "orchestrator" : "worker",
+							};
+				if (cli !== "claude" && cli !== "codex") return undefined;
+				const record = this.sessionMeta.index.of(cli, session);
+				if (record?.name === undefined) return undefined;
+				return {
+					name: record.name,
+					machine,
+					role: record.managed === true ? "worker" : "unmanaged",
+				};
+			},
+		};
 	}
 
 	/** The Task Manager's Reveal: select it, and bring the window forward. */
@@ -4517,6 +4773,11 @@ export class AppController {
 		// time it is shown and kept, with every Neovim in it drawn over its
 		// pane.
 		if (editorKey !== undefined) this.neovimShown.add(editorKey);
+		// The Orchestrator's Terminal tab: its Workspace's editor area, laid
+		// over the board's body (`LayoutState.boardTerminal`), made the first
+		// time the tab is shown and kept the same way.
+		const boardTerminalKey = this.boardTerminalKey(snapshot);
+		if (boardTerminalKey !== undefined) this.neovimShown.add(boardTerminalKey);
 		const neovimPages = this.coordinator.model.workspaces.flatMap(
 			(workspace) =>
 				this.neovimShown.has(workspace.key)
@@ -4565,10 +4826,17 @@ export class AppController {
 		shell.syncTerminalViews(
 			model.agentTerminals().map((one) => one.terminalId),
 		);
+		const shownEditorKey =
+			surface.kind === "none"
+				? undefined
+				: surface.kind === "agent"
+					? boardTerminalKey
+					: editorKey;
 		const editorWorkspace =
-			editorKey !== undefined && surface.kind !== "none"
-				? neovimPages.find((page) => page.editorKey === editorKey)?.workspaceId
-				: undefined;
+			shownEditorKey === undefined
+				? undefined
+				: neovimPages.find((page) => page.editorKey === shownEditorKey)
+						?.workspaceId;
 		this.syncTerminalNeovims(
 			shell,
 			neovimPages.map((page) => page.workspaceId),
@@ -4602,13 +4870,22 @@ export class AppController {
 				? ("beside-board" as const)
 				: ("whole" as const);
 		const paneFocus = model.paneFocus;
+		// On the Terminal tab the keys are the terminal's from the moment it
+		// is chosen until the person clicks into the board or the
+		// orchestrator's pane (`paneFocused`).
+		const onBoardTerminal =
+			surface.kind === "agent" && boardTerminalKey !== undefined;
+		if (!onBoardTerminal) this.boardTerminalKeys = undefined;
+		else if (this.boardTerminalKeys === undefined)
+			this.boardTerminalKeys = true;
 		const keyboard: KeyboardHalf = this.keyboardInSidebar
 			? "sidebar"
 			: paneFocus !== undefined
 				? { terminal: paneFocus }
 				: surface.kind === "editor" ||
 					  (surface.kind === "split" &&
-							snapshot.selection.context.kind !== "agent")
+							snapshot.selection.context.kind !== "agent") ||
+					  (onBoardTerminal && this.boardTerminalKeys === true)
 					? "editor"
 					: "agents";
 		// While a divider is being dragged the views follow the pointer as
@@ -4642,10 +4919,87 @@ export class AppController {
 				...(terminal === undefined ? {} : { terminal }),
 				...(conversation === undefined ? {} : { conversation }),
 				...(this.agentsOverlay ? { agentsOverlay: true } : {}),
+				...(onBoardTerminal ? { boardTerminal: boardTerminalKey } : {}),
 			},
 			{ live },
 		);
 		this.publishAreas(shell);
+	}
+
+	/**
+	 * Whether the keys are the Terminal tab's while it is on screen:
+	 * undefined while it is not, so choosing it again starts in it.
+	 */
+	private boardTerminalKeys: boolean | undefined;
+
+	/**
+	 * The Workspace whose editor area the Orchestrator's Terminal tab shows,
+	 * by its editor key, while the tab is on screen: the Orchestrator row's
+	 * own Workspace (`AppModel.orchestratorWorkspaceId`) — the one whose
+	 * `ws-` session holds the `devhub-nvim` window that `devhub <file>` in
+	 * the orchestrator's folder opens in. None open yet: the folder is opened
+	 * for it, unselected, and the tab waits (`openOrchestratorWorkspace`).
+	 */
+	private boardTerminalKey(snapshot: AppSnapshotWire): string | undefined {
+		if (snapshot.readiness !== "ready") return undefined;
+		if (snapshot.layout.kind !== "orchestrator") return undefined;
+		const model = this.coordinator.model;
+		if (model.orchestratorView.kind !== "terminal") {
+			this.orchestratorWorkspaceRefused = undefined;
+			return undefined;
+		}
+		const id = model.orchestratorWorkspaceId;
+		const workspace =
+			id === undefined
+				? undefined
+				: model.workspaces.find((one) => one.id === id);
+		if (workspace === undefined) {
+			void this.openOrchestratorWorkspace().catch(() => undefined);
+			return undefined;
+		}
+		return workspace.key;
+	}
+
+	/** The open in flight, so asking twice opens once. */
+	private orchestratorWorkspaceOpening: Promise<WorkspaceId> | undefined;
+	/** A root that would not open: not tried again until the tab is left. */
+	private orchestratorWorkspaceRefused: string | undefined;
+
+	/**
+	 * The Orchestrator row's Workspace, opened (unselected) at the
+	 * orchestrator's folder when none is open — the folder made if it is the
+	 * setting's and missing, as the window's Start makes it. It is the
+	 * Workspace the row is anyway (`AppModel.orchestratorWorkspaceId`), so its
+	 * `ws-` session is the orchestrator's own and lives as long as tmux does.
+	 */
+	private async openOrchestratorWorkspace(): Promise<WorkspaceId> {
+		const model = this.coordinator.model;
+		const open = model.orchestratorWorkspaceId;
+		if (open !== undefined) return open;
+		if (this.orchestratorWorkspaceOpening !== undefined)
+			return this.orchestratorWorkspaceOpening;
+		const root =
+			this.orchestratorFolder() ??
+			expandOrchestratorRoot(this.config.orchestrator.root);
+		if (this.orchestratorWorkspaceRefused === root)
+			throw new Error(`the orchestrator's folder ${root} would not open`);
+		const opening = (async () => {
+			const path = ensureOrchestratorRoot(root, { create: true });
+			return this.openFolderUnfocused(
+				requestedLocation({ kind: "local", path }),
+			);
+		})();
+		this.orchestratorWorkspaceOpening = opening;
+		try {
+			return await opening;
+		} catch (error: unknown) {
+			this.orchestratorWorkspaceRefused = root;
+			this.publishError(errorWire(error));
+			throw error;
+		} finally {
+			this.orchestratorWorkspaceOpening = undefined;
+			this.publishLayoutState();
+		}
 	}
 
 	/**
@@ -6886,6 +7240,176 @@ export class AppController {
 	}
 
 	/**
+	 * Copy Link (`Cmd+Q Y`, the row menu): the `devhub:` link to a
+	 * place on this Mac's clipboard — canonical, by id, so it goes on naming
+	 * the same place, or as Markdown with the place's name — and a short
+	 * notice saying what was copied. The notice is a quiet one (a condition
+	 * that takes itself down: `LINK_COPIED_MS`), not a failure.
+	 */
+	copyDevhubLink(text: string, markdown: boolean): void {
+		const parsed = parseDevhubLink(text);
+		if (!parsed.ok)
+			throw new Error(`${text} is not a devhub: link: ${parsed.problem}`);
+		const found = resolveDevhubLink(parsed.link, this.devhubLinkPlaces());
+		const link = found.found ? linkToTarget(found.target) : parsed.link;
+		const copied = markdown
+			? markdownDevhubLink(found.found ? targetName(found.target) : "", link)
+			: formatDevhubLink(link);
+		this.copyText(copied);
+	}
+
+	/**
+	 * `text` on this Mac's clipboard as it is, and Copy Link's notice saying
+	 * so: a link's menu's Copy Link or Copy Path on a URL or a file
+	 * (`shell/conversation/linkMenu.ts`), and `copyDevhubLink`'s copy.
+	 */
+	copyText(text: string): void {
+		electron.clipboard.writeText(text);
+		clearTimeout(this.linkCopiedTimer);
+		this.publishCondition(LINK_COPIED_CONDITION, undefined);
+		this.publishCondition(LINK_COPIED_CONDITION, `コピーしました: ${text}`);
+		this.linkCopiedTimer = setTimeout(() => {
+			this.publishCondition(LINK_COPIED_CONDITION, undefined);
+		}, LINK_COPIED_MS);
+	}
+
+	private linkCopiedTimer: ReturnType<typeof setTimeout> | undefined;
+
+	/** What a link is resolved against in main: the projection and the board. */
+	private devhubLinkPlaces(): LinkPlaces {
+		return linkPlaces(
+			this.snapshot(),
+			this.orchestrator?.wire() ?? EMPTY_BOARD,
+		);
+	}
+
+	/** The moves a link makes, through main's own dispatch: the page's, here. */
+	private linkNavigationPorts(): LinkNavigationPorts {
+		return {
+			dispatch: async (intent) => {
+				await this.dispatchAwaiting(intentFromWire(intent));
+				return undefined;
+			},
+			openLinkedFile: (workspaceId, path, range) =>
+				this.openLinkedFile(workspaceId, path, range),
+			sessionAgent: async (session) =>
+				(await this.agentRunningSession(session)) ?? null,
+		};
+	}
+
+	/**
+	 * A `devhub:` link the system handed DevHub — a click in Slack, Notes or
+	 * a browser, `open devhub:agent/…` (`main/shell/openFromUrl.ts`).
+	 *
+	 * The window comes to the front, then the link is followed the way a
+	 * chip in DevHub is (`model/devhubLinkNavigation.ts`): the same intents,
+	 * as an explicit move, so Back returns to where the window was. A link
+	 * to an Agent that has been closed reopens it, resuming its session, when
+	 * it can be (`openClosedAgentLink`). Anything else that leads nowhere is
+	 * one notice, `link_unavailable`, saying why.
+	 */
+	async openDevhubUrl(url: string): Promise<void> {
+		this.personStartedAction();
+		this.bringToFront();
+		const parsed = parseExternalDevhubUrl(url);
+		if (!parsed.ok)
+			throw linkUnavailable(
+				`${shortened(url)} は DevHub のリンクとして読めません: ${parsed.problem}`,
+			);
+		const link = parsed.link;
+		const places = this.devhubLinkPlaces();
+		const found = resolveDevhubLink(link, places);
+		if (found.found) {
+			await this.followLink(link, () =>
+				navigateLink(found.target, this.linkNavigationPorts()),
+			);
+			return;
+		}
+		if (link.kind === "agent") {
+			await this.openClosedAgentLink(link, places);
+			return;
+		}
+		throw linkUnavailable(
+			`${formatDevhubLink(link)}: ${LINK_NOT_FOUND[link.kind]}`,
+		);
+	}
+
+	/** A move a link makes, its failure said as the link's. */
+	private async followLink(
+		link: DevhubLink,
+		move: () => Promise<void>,
+	): Promise<void> {
+		try {
+			await move();
+		} catch (error: unknown) {
+			if (error instanceof NamedFailure) throw error;
+			throw linkUnavailable(`${formatDevhubLink(link)}: ${failureText(error)}`);
+		}
+	}
+
+	/**
+	 * `devhub:agent/<id>` naming no open Agent.
+	 *
+	 * An Agent reopened since the link was written came back under a new id
+	 * (`agent_aliases`): that one is selected. One that is closed and on
+	 * Recently Closed is reopened at once, resuming its session — what the
+	 * link asks for, and undone by closing it again — through the same
+	 * reopen `Cmd+Q Shift+T` makes (`reopenEntry`), which says what it could
+	 * not bring back; then it is selected. One closed with its Workspace
+	 * brings the Workspace back, which is undoing that close. One that cannot
+	 * be resumed, or that DevHub no longer remembers, is said to be gone.
+	 */
+	private async openClosedAgentLink(
+		link: Extract<DevhubLink, { kind: "agent" }>,
+		places: LinkPlaces,
+	): Promise<void> {
+		const ports = this.linkNavigationPorts();
+		const selectIfOpen = async (id: string | undefined): Promise<boolean> => {
+			if (id === undefined) return false;
+			const open = resolveDevhubLink({ kind: "agent", agent: id }, places);
+			if (!open.found) return false;
+			await this.followLink(link, () => navigateLink(open.target, ports));
+			return true;
+		};
+		const decided = closedAgentLink(link.agent, {
+			aliases: this.state.agent_aliases,
+			stack: this.state.recently_closed,
+			isOpen: (id) =>
+				this.coordinator.model.agent(parseAgentId(id)) !== undefined,
+		});
+		if (decided.kind === "successor") {
+			await selectIfOpen(decided.agentId);
+			return;
+		}
+		if (decided.kind === "gone")
+			throw linkUnavailable(`${formatDevhubLink(link)}: ${decided.why}`);
+		// Its session may be open already, in an Agent resumed by hand.
+		if (await selectIfOpen(await this.agentRunningSession(decided.session)))
+			return;
+		const { entry, agent: closed } = decided;
+		await this.queueReopen(() =>
+			this.state.recently_closed.includes(entry) ? entry : undefined,
+		);
+		// The reopen said what went wrong, if anything did; what came back is
+		// selected, as the link asked.
+		const back = aliasedAgent(
+			this.state.agent_aliases,
+			closed.agent_id ?? link.agent,
+		);
+		if (
+			back !== undefined &&
+			this.coordinator.model.agent(parseAgentId(back)) !== undefined
+		)
+			await this.dispatchAwaiting(
+				intentFromWire({
+					type: "select_context",
+					context: { kind: "agent", agentId: back },
+					reason: "explicit",
+				}),
+			);
+	}
+
+	/**
 	 * `devhub`, with nothing after it.
 	 *
 	 * There is nothing to open and nothing to choose, so nothing is chosen: the
@@ -7154,10 +7678,21 @@ export class AppController {
 		// the editor is what this open is handing the person to type in. Two
 		// ordinary selections, and no second notion of "arrangement" for the
 		// layout to be reconciled with; see `model/appModel.ts`.
+		// The orchestrator agent's own pane is the Orchestrator screen's: its
+		// opens go to the Terminal tab beside it, not to a split.
 		const besideAgent =
-			destination.reason === "origin-agent"
+			destination.reason === "origin-agent" &&
+			!this.isOrchestratorAgent(destination.agentId)
 				? this.runningAgent(destination.agentId)
 				: undefined;
+		// The Orchestrator row's Workspace shows its editor in the board's
+		// Terminal tab, which is where `devhub <file>` in its folder — from
+		// the tab's own shell, the orchestrator, a link on the board — lands:
+		// the screen stays the Orchestrator's. A helper's pane asking still
+		// gets the split, as any Agent's does.
+		const onBoard =
+			besideAgent === undefined &&
+			workspace.id === this.coordinator.model.orchestratorWorkspaceId;
 		if (besideAgent) {
 			await this.dispatchAwaiting({
 				type: "select_context",
@@ -7165,12 +7700,14 @@ export class AppController {
 				presentation: "beside",
 			});
 		}
-		await this.dispatchAwaiting({
-			type: "select_context",
-			context: { kind: "workspace", workspaceId: workspace.id },
-			presentation: besideAgent ? "beside" : "full",
-			...(reason === undefined ? {} : { reason }),
-		});
+		if (onBoard) await this.showOrchestratorTerminal(reason);
+		else
+			await this.dispatchAwaiting({
+				type: "select_context",
+				context: { kind: "workspace", workspaceId: workspace.id },
+				presentation: besideAgent ? "beside" : "full",
+				...(reason === undefined ? {} : { reason }),
+			});
 		await this.openInEditor(workspace, target, position, waitMarkerPath);
 		this.rememberWaitReturn(waitMarkerPath, before);
 		this.bringToFront();
@@ -7179,7 +7716,9 @@ export class AppController {
 		// it is the one place they will see why it happened.
 		const beside = besideAgent
 			? `, beside the Agent ${besideAgent.displayName}`
-			: "";
+			: onBoard
+				? ", in the Orchestrator's Terminal tab"
+				: "";
 		return `${target.path}${at(position)} is open in the workspace at ${root}${beside}: ${because(destination.reason)}`;
 	}
 
@@ -7195,14 +7734,37 @@ export class AppController {
 	): Promise<void> {
 		const editors = this.neovimEditors;
 		if (!editors) throw new Error("DevHub's Neovim editor is not running yet.");
-		await editors.open(
-			this.neovimTarget(workspace.id),
-			neovimOpenOf(target, position, waitMarkerPath),
-		);
-		// Its `devhub-nvim` window is the one the terminal shows now: the keys
-		// go to the Neovim drawn over it, whoever had them.
-		this.terminalNeovims?.reclaim(workspaceTerminalPageId(workspace.id));
+		try {
+			await editors.open(
+				this.neovimTarget(workspace.id),
+				neovimOpenOf(target, position, waitMarkerPath),
+			);
+		} finally {
+			// Its `devhub-nvim` window is the one the terminal shows now: the
+			// keys go to the Neovim drawn over it, whoever had them. So too
+			// when the file could not be opened in it (Neovim still starting,
+			// or at a prompt): the window was shown, and what is drawn there
+			// is what says why.
+			const terminalId = workspaceTerminalPageId(workspace.id);
+			this.terminalNeovims?.reclaim(terminalId);
+			this.reattachTerminal(terminalId);
+		}
 		shellWindow().focusSurface();
+	}
+
+	/**
+	 * A file was opened into this terminal: a surface there that has no
+	 * client — its session ended twice in a row, an SSH connection dropped
+	 * under it, an attach refused — attaches again, as its Retry would
+	 * (`TERMINAL_CHANNELS.revived`). The Neovim the open went to is drawn by
+	 * that surface; left "not connected", the jump would show nothing.
+	 */
+	private reattachTerminal(terminalId: string): void {
+		for (const page of electron.webContents.getAllWebContents()) {
+			if (page.isDestroyed()) continue;
+			if (terminalIdOfPaneUrl(page.getURL()) !== terminalId) continue;
+			page.send(TERMINAL_CHANNELS.revived);
+		}
 	}
 
 	/**
@@ -7542,10 +8104,10 @@ export class AppController {
 	}
 
 	/**
-	 * The folder the Files tab shows: the running orchestrator's Workspace,
-	 * else `[orchestrator] root` — the folder it would start in.
+	 * The orchestrator's folder on this Mac: the running orchestrator's
+	 * Workspace, else `[orchestrator] root` — the folder it would start in.
 	 */
-	private orchestratorFilesRoot(): string | undefined {
+	private orchestratorFolder(): string | undefined {
 		const agentId = this.orchestrator?.orchestratorAgentId;
 		const workspace =
 			agentId === undefined
@@ -7557,13 +8119,6 @@ export class AppController {
 		return root === undefined ? undefined : expandOrchestratorRoot(root);
 	}
 
-	private requireOrchestratorFilesRoot(): string {
-		const root = this.orchestratorFilesRoot();
-		if (root === undefined)
-			throw new OrchestratorFileError("No orchestrator folder is set.");
-		return root;
-	}
-
 	/**
 	 * What an escalation's relative paths are relative to: its workspace,
 	 * else its first agent's, else the orchestrator's folder.
@@ -7573,7 +8128,7 @@ export class AppController {
 		const workspace = agents
 			.map((id) => model.workspaceForAgent(parseAgentId(id)))
 			.find((one) => one !== undefined && one.location.kind === "local");
-		return workspace?.root ?? this.orchestratorFilesRoot();
+		return workspace?.root ?? this.orchestratorFolder();
 	}
 
 	/**
@@ -7591,7 +8146,7 @@ export class AppController {
 		const roots = this.coordinator.model.workspaces
 			.filter((one) => one.location.kind === "local")
 			.map((one) => one.root as string);
-		const orchestratorRoot = this.orchestratorFilesRoot();
+		const orchestratorRoot = this.orchestratorFolder();
 		const storeRoot = join(this.userDataPath, "devhub", "escalations");
 		const imported = importEscalationFiles(markdown, {
 			storeRoot,
@@ -7608,28 +8163,6 @@ export class AppController {
 		);
 	}
 
-	/** The watch on the Files tab's folder: one, on the root last listed. */
-	private orchestratorFilesWatch:
-		| { readonly root: string; readonly stop: () => void }
-		| undefined;
-
-	private watchOrchestratorFiles(root: string): void {
-		if (this.orchestratorFilesWatch?.root === root) return;
-		this.orchestratorFilesWatch?.stop();
-		this.orchestratorFilesWatch = {
-			root,
-			stop: watchRoot(root, (paths) => {
-				this.send(CHANNELS.orchestratorFilesChanged, paths);
-			}),
-		};
-	}
-
-	/**
-	 * "エディタで開く": the file opened the way \`devhub <file>\` opens it — in
-	 * the Workspace that contains it (the root's own row), its workbench woken
-	 * as usual and switched to. The person asked for it, so the Workspace is a
-	 * place in Back and Forward at once (\`NavigationReason\`).
-	 */
 	/**
 	 * A `devhub:file` link, clicked (`model/devhubLink.ts`): the file, on the
 	 * machine of the Workspace the page found holding it, opened in that
@@ -7701,37 +8234,68 @@ export class AppController {
 		return prefixed.length === 1 ? prefixed[0]!.id : undefined;
 	}
 
-	private async openOrchestratorFile(path: unknown): Promise<void> {
+	/**
+	 * A file an escalation names that no open Workspace holds: opened in the
+	 * Orchestrator's own Neovim — the `devhub-nvim` window of the Orchestrator
+	 * row's Workspace, opened first (unselected) when there is none — and
+	 * shown in the board's Terminal tab, as a deliberate move (a place in
+	 * Back and Forward at once). On this Mac only: an escalation's paths are
+	 * resolved here.
+	 */
+	private async openOrchestratorFile(
+		path: unknown,
+		range: unknown,
+	): Promise<void> {
 		this.personStartedAction();
-		const root = this.requireOrchestratorFilesRoot();
-		const absolute = await insideRoot(root, path);
+		if (typeof path !== "string" || !path.startsWith("/"))
+			throw new Error(`${JSON.stringify(path)} is not a file to open`);
 		const machine = runtimeMachine("local");
-		const target = await canonicalise(runtimeById(machine), absolute);
-		if (!target.exists || target.isDirectory)
-			throw fileNotFound(absolute, `${absolute} is not a file to open.`);
-		let destination = routeOpen(
-			target.path,
-			machine,
-			this.routableWorkspaces(),
-		);
-		// The folder is not open (no orchestrator has run, or its Workspace
-		// was never opened): open it, unselected, as the Orchestrator row's
-		// Workspace, and open the file there rather than in Scratch.
-		if (destination.kind === "scratch") {
-			await this.openFolderUnfocused(
-				requestedLocation({ kind: "local", path: root }),
+		const target = await canonicalise(runtimeById(machine), path);
+		if (!target.exists)
+			throw fileNotFound(path, `It is not there${runtimeById(machine).where}.`);
+		if (target.isDirectory)
+			throw fileNotFound(
+				target.path,
+				`${target.path} is a folder, not a file to open.`,
 			);
-			destination = routeOpen(target.path, machine, this.routableWorkspaces());
-		}
-		await this.openRouted(
-			destination,
-			machine,
-			target,
-			undefined,
-			undefined,
-			this.coordinator.model.selection,
-			"explicit",
+		const workspaceId = await this.openOrchestratorWorkspace();
+		const workspace = this.coordinator.model.workspaces.find(
+			(one) => one.id === workspaceId,
 		);
+		if (workspace === undefined)
+			throw new Error("the orchestrator's folder is no longer open");
+		await this.showOrchestratorTerminal("explicit");
+		await this.openInEditor(workspace, target, fileSelection(range), undefined);
+		this.bringToFront();
+	}
+
+	/**
+	 * The Orchestrator screen on its Terminal tab, the keys in it: a file
+	 * sent there (`explicit`, a place of its own), or `Cmd+Q E` on the row
+	 * (the tab chosen, written over the entry on screen as a click is).
+	 */
+	private async showOrchestratorTerminal(reason?: "explicit"): Promise<void> {
+		this.boardTerminalKeys = true;
+		// A view said without `explicit` only writes over the entry on the
+		// row, and selects nothing: the row is selected first.
+		if (
+			reason === undefined &&
+			this.coordinator.model.selection.context.kind !== "orchestrator"
+		)
+			await this.dispatchAwaiting(
+				intentFromWire({
+					type: "select_context",
+					context: { kind: "orchestrator" },
+				}),
+			);
+		await this.dispatchAwaiting(
+			intentFromWire({
+				type: "show_orchestrator_view",
+				view: { kind: "terminal" },
+				...(reason === undefined ? {} : { reason }),
+			}),
+		);
+		this.publishLayoutState();
 	}
 
 	private startOrchestratorService(userDataPath: string): void {
@@ -7855,6 +8419,18 @@ export class AppController {
 					? { since: last.id, text: last.text }
 					: undefined;
 			},
+			// A burst of them, in order, from the one that started it on.
+			personMessages: async (agentId, from) => {
+				const conversation = await this.tellPorts().conversation(agentId);
+				const entries = conversation?.entries() ?? [];
+				const start = entries.findIndex((one) => one.id === from);
+				return (start < 0 ? entries.slice(-1) : entries.slice(start)).flatMap(
+					(one) =>
+						one.kind === "user" && one.origin === "person"
+							? [{ since: one.id, text: one.text }]
+							: [],
+				);
+			},
 			// An answer delivered in its event is read: `agent wait --any`
 			// (the orchestrator's `TellMemory`) stops reporting it.
 			acknowledged: (agentId, id) => {
@@ -7927,6 +8503,9 @@ export class AppController {
 				status: agent.status,
 				stopping: agent.controlState.kind !== "running",
 				...(agent.maintenance === true ? { maintenance: true } : {}),
+				...(agent.contextKey === undefined
+					? {}
+					: { contextKey: agent.contextKey }),
 			})),
 		);
 	}
@@ -8275,6 +8854,8 @@ export class AppController {
 				},
 				withdraw: (id, note) =>
 					escalationWire(orchestrator().withdraw(id, note)),
+				resolve: (id, note, agent) =>
+					escalationWire(orchestrator().resolve(id, note, agent)),
 				triage: () => ({
 					...(orchestrator().triagedAt === undefined
 						? {}
@@ -8554,6 +9135,8 @@ export class AppController {
 					),
 			sessionAgent: (session) => this.agentRunningSession(session),
 			usage: () => this.usageLimits.report(),
+			tokens: (query) =>
+				this.tokenReport(query, { remote: "now", deadlineMs: 20_000 }),
 			notify: (text) => {
 				const { Notification } = electron;
 				if (!Notification.isSupported())
@@ -9227,6 +9810,58 @@ export class AppController {
 	 * main says so. `dispatchOwn` deliberately does not, because DevHub raising
 	 * its own intent is not the person starting an action.
 	 */
+	/**
+	 * The person handing an Agent over to the orchestrator, or taking it back,
+	 * from the window: an Agent row's Manage with Orchestrator / Stop
+	 * Managing, `Cmd+Q Shift+M` on the selected Agent. The flag moves
+	 * (`set_agent_managed`: its Workspace goes under management with it), and
+	 * the orchestrator is told so it adopts the Agent — or lets go of it
+	 * (`OrchestratorService.handedOver`). `agent manage` is the
+	 * orchestrator's own word and tells it nothing. Never the orchestrator
+	 * itself; a press that changes nothing tells nothing.
+	 */
+	private async handAgentOver(
+		agentId: AgentId,
+		managed: boolean,
+	): Promise<IntentOutcome> {
+		if (managed && agentId === this.orchestrator?.orchestratorAgentId)
+			throw namedFailure(
+				new Error(
+					"The Orchestrator is never under its own management: it manages the others.",
+				),
+			);
+		const before = this.agentManaged(agentId);
+		const settled = await this.dispatchAwaiting({
+			type: "set_agent_managed",
+			agentId,
+			managed,
+		});
+		if (before !== undefined && before !== managed) {
+			const workspaceId = this.coordinator.model.workspaces.find((workspace) =>
+				workspace.agents.some((agent) => agent.id === agentId),
+			)?.id;
+			const branch = this.lastRepositoryStatus.workspaces.find(
+				(one) => one.workspaceId === workspaceId,
+			)?.branch;
+			void this.orchestrator
+				?.handedOver(agentId, managed, branch ?? undefined)
+				.catch((error: unknown) => {
+					console.warn(
+						`[devhub] the orchestrator could not be told about Agent ${agentId}: ${failureText(error)}`,
+					);
+				});
+		}
+		return settled;
+	}
+
+	/** Whether an open Agent is managed now; undefined when it is not open. */
+	private agentManaged(agentId: AgentId): boolean | undefined {
+		for (const workspace of this.coordinator.model.workspaces)
+			for (const agent of workspace.agents)
+				if (agent.id === agentId) return agent.managed === true;
+		return undefined;
+	}
+
 	personStartedAction(): void {
 		this.sendToDisplay(CHANNELS.actionStarted, undefined);
 	}
@@ -9238,7 +9873,10 @@ export class AppController {
 		} catch (error) {
 			throw namedFailure(error);
 		}
-		const settled = await this.dispatchAwaiting(intent);
+		const settled =
+			intent.type === "set_agent_managed"
+				? await this.handAgentOver(intent.agentId, intent.managed)
+				: await this.dispatchAwaiting(intent);
 
 		// Selecting the Editor activity is the moment its view has to exist. It is
 		// done here rather than in the model because a view is an effect on the
@@ -10113,30 +10751,6 @@ export class AppController {
 				);
 			this.requireOrchestrator().request(text.trim());
 		});
-		// The Files tab: the orchestrator's folder, read-only and confined to
-		// it (`orchestrator/orchestratorFiles.ts`).
-		handle(CHANNELS.listOrchestratorFolder, async (_event, path: unknown) => {
-			const root = this.orchestratorFilesRoot();
-			const problem = await rootProblem(root);
-			if (root === undefined || problem !== undefined)
-				return { path: "", entries: [], problem };
-			this.watchOrchestratorFiles(root);
-			try {
-				return await listFolder(root, typeof path === "string" ? path : "");
-			} catch (error: unknown) {
-				throw namedFailure(error);
-			}
-		});
-		handle(CHANNELS.readOrchestratorFile, async (_event, path: unknown) => {
-			try {
-				return await readRootFile(
-					this.requireOrchestratorFilesRoot(),
-					String(path),
-				);
-			} catch (error: unknown) {
-				throw namedFailure(error);
-			}
-		});
 		// An escalation's embeds: the conversation's own readers, on this Mac
 		// (its pictures are copied here when it is raised: `escalationFiles.ts`).
 		handle(
@@ -10162,13 +10776,16 @@ export class AppController {
 		handle(CHANNELS.escalationEmbedSignature, (_event, path: unknown) =>
 			embedSignature(runtimeById("local"), path),
 		);
-		handle(CHANNELS.openOrchestratorFile, async (_event, path: unknown) => {
-			try {
-				await this.openOrchestratorFile(path);
-			} catch (error: unknown) {
-				throw namedFailure(error);
-			}
-		});
+		handle(
+			CHANNELS.openOrchestratorFile,
+			async (_event, path: unknown, range: unknown) => {
+				try {
+					await this.openOrchestratorFile(path, range);
+				} catch (error: unknown) {
+					throw namedFailure(error);
+				}
+			},
+		);
 		handle(CHANNELS.getUsageLimits, () => this.usageLimits.wire());
 
 		// Destructive. `force` says the page already asked and was told to go
@@ -10416,6 +11033,21 @@ export class AppController {
 				);
 			},
 		);
+		// The row menu's Copy Link: written and said here, as the chord's.
+		handle(
+			CHANNELS.copyDevhubLink,
+			(_event, link: unknown, markdown: unknown) => {
+				if (typeof link !== "string")
+					throw new Error(`${String(link)} is not a devhub: link`);
+				this.copyDevhubLink(link, markdown === true);
+			},
+		);
+		// A link's menu's Copy Link / Copy Path: written and said the same way.
+		handle(CHANNELS.copyText, (_event, text: unknown) => {
+			if (typeof text !== "string")
+				throw new Error(`${String(text)} is not text to copy`);
+			this.copyText(text);
+		});
 		receive(CHANNELS.showTooltip, (_event, request: TooltipRequestWire) => {
 			shellWindow().tooltip.show(request);
 		});
