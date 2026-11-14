@@ -9,6 +9,7 @@
  * through `subscribe`.
  */
 
+import { startupMark } from "../startupMarks";
 import {
   applyRedraw,
   claimFloats,
@@ -23,6 +24,7 @@ import {
   type MessageEvent,
   type NeovimUiState,
   type RedrawChanges,
+  takeFlushed,
 } from "./redraw";
 import {
   GridPainter,
@@ -78,6 +80,18 @@ import { clickMode, predictClick, type Cell as GridCell } from "./clickCaret";
 import { dragBand } from "./dragBand";
 import { PerFrame } from "./perFrame";
 import { Provisional, PROVISIONAL_TTL_MS } from "./provisional";
+import {
+  MOUSE_MOVE_FEED_LUA,
+  ModifierMoves,
+  forwardsMoves,
+  inSpans,
+  overlayAttr,
+  overlayEventOf,
+  sameOverlay,
+  spanCells,
+  type MoveSend,
+  type Overlay,
+} from "./overlay";
 import { MetaComposition, OptionKeys } from "../surfaces/optionKey";
 import { BaseKeys, layoutMapSource } from "../surfaces/baseKeys";
 import type { MacOptionIsMeta } from "../../model/macOption";
@@ -134,6 +148,14 @@ const BLINK_FADE_MS = 120;
  * cell's own id plus this, out of the range Neovim gives out.
  */
 const BAND_HL = 0x40000000;
+/**
+ * The same for a cell overlay (`gui.overlay`, `drawOverlays`): each cell's
+ * own id plus this, plus `OVERLAY_SLOT` for each overlay drawn before it.
+ */
+const OVERLAY_HL = 0x20000000;
+const OVERLAY_SLOT = 0x01000000;
+/** At most this many overlays at once (their ids stay under `BAND_HL`). */
+const OVERLAY_MAX = 16;
 
 /** A cursor's glide from cell to cell (`glideCursor`). */
 const CURSOR_GLIDE_MS = 70;
@@ -153,7 +175,17 @@ export const AMBIENT_Z = 100 + 45;
  */
 export const SASH_Z = 99;
 
+let editorSerial = 0;
+
 export class NeovimEditor {
+  /** This editor's stages as `performance` marks (`startupMarks.ts`). */
+  private readonly stage = (() => {
+    const serial = ++editorSerial;
+    return (name: string) => {
+      startupMark(`nvim:${String(serial)}:${name}`);
+    };
+  })();
+
   readonly state: NeovimUiState = initialUiState(themeColors());
   private pending: RedrawChanges = emptyChanges();
   private frame = 0;
@@ -207,7 +239,9 @@ export class NeovimEditor {
   /** A paint waits for a new float's labels: whether it was a full one. */
   private labelsPaint: { force: boolean } | undefined;
   private readonly listeners = new Set<() => void>();
-  private dragging: { button: string; target: MouseTarget } | undefined;
+  private dragging:
+    | { button: string; target: MouseTarget; readonly plain: boolean }
+    | undefined;
   /**
    * The caret where a click or a drag put it, before Neovim says so
    * (`clickCaret.ts`, `provisional.ts`): Neovim's cursor wins as soon as
@@ -233,6 +267,41 @@ export class NeovimEditor {
   /** The cells the band is drawn over, by grid: Neovim's highlight there. */
   private readonly banded = new Map<number, Map<number, number>>();
   private bandTimer = 0;
+  /**
+   * Cell overlays (`gui.overlay`, `overlay.ts`), by id, in the order they
+   * came; with the modifiers held when a `held` one came.
+   */
+  private readonly overlays = new Map<
+    string,
+    { readonly overlay: Overlay; readonly heldWith: string }
+  >();
+  /**
+   * Where each overlay is drawn: its grid, each cell's own highlight and
+   * what the cell showed then (it stands while the cells show the same).
+   */
+  private readonly overlaid = new Map<
+    string,
+    {
+      readonly grid: number;
+      readonly cells: Map<number, number>;
+      readonly text: Map<number, string>;
+    }
+  >();
+  /** The pointer's shape but for an overlay's: a border's, or the I-beam. */
+  private shapeBelow = "";
+  /** The window cell under the pointer, while it is over the grids. */
+  private pointerCell: MouseTarget | undefined;
+  /** The modifiers held now, as the last key or pointer event said. */
+  private heldModifiers = "";
+  /** Neovim's side of modifier moves (`overlay.ts`). */
+  private readonly modifierMoves = new ModifierMoves();
+  /** Modifier moves, one a frame at most. */
+  private readonly moves: PerFrame<{
+    readonly at: MouseTarget;
+    readonly modifiers: string;
+    readonly again?: boolean;
+  }>;
+  private stopWatchingModifier: () => void = () => {};
   /** When the pointer last moved the caret: a move it makes does not glide. */
   private pointerMoved = -Infinity;
   /** A Meta dead key's composition, dropped (`surfaces/optionKey.ts`). */
@@ -310,7 +379,11 @@ export class NeovimEditor {
     this.windowMotion = new WindowMotion(this.painter, this.gridLayer);
     this.gridLayer.style.font = fontOf(this.painter.fontSpec());
     this.input.style.font = this.gridLayer.style.font;
+    this.moves = new PerFrame(({ at, modifiers, again }) => {
+      this.sendMove(this.modifierMoves.move(at, modifiers, again === true));
+    });
     this.bindInput();
+    this.watchModifier();
     this.observer = new ResizeObserver(() => {
       this.resize();
     });
@@ -437,6 +510,7 @@ export class NeovimEditor {
   }
 
   attached(size: { cols: number; rows: number }): void {
+    this.stage("attached");
     this.size = size;
     // The view may have been laid out while the attach was in flight.
     this.resize();
@@ -808,22 +882,56 @@ export class NeovimEditor {
   /** A footer that waits for the flush it was made for (`setStatusline`). */
   private statuslineAtFlush: Statusline | undefined;
 
+  /**
+   * What Neovim sent since its last `flush`: the start of a redraw it has
+   * not finished (a long one comes in several notifications, and only the
+   * last says flush). Taken in with its flush, never before: a frame
+   * painted from it showed a scroll whose rows had not come yet — the
+   * grid moved up, the rows it left blank, one with only its line number
+   * (rapid <C-d> in the stability suite's coherence check).
+   */
+  private unflushed: readonly unknown[] = [];
+  private flushes = 0;
+
+  /**
+   * How many of Neovim's flushes have been taken in: what Lua said before
+   * a flush is about that flush or a later one (`NeovimApp`'s placements).
+   */
+  flushCount(): number {
+    return this.flushes;
+  }
+
   redraw(batches: readonly unknown[]): void {
+    const { flushed, rest } = takeFlushed(this.unflushed, batches);
+    this.unflushed = rest;
+    if (flushed.length > 0) this.redrawFlushed(flushed);
+  }
+
+  private redrawFlushed(batches: readonly unknown[]): void {
     // Neovim's cells under the band are Neovim's again while its redraw is
     // taken in (a scroll moves them, a line rewrites them); the band is
     // drawn again over what it then shows, where it does not show Visual.
+    // (An overlay not drawn yet, its window's grid not there, is drawn too.)
+    const overlaid = this.overlays.size > 0;
+    if (this.overlaid.size > 0) this.unoverlay();
     const banded = this.banded.size > 0;
     if (banded) this.unband();
     const defaults = this.state.defaults;
+    this.stage("first-redraw");
     applyRedraw(this.state, batches, this.pending);
+    if (this.pending.flushed) {
+      this.stage("first-flush");
+      this.flushes += 1;
+    }
     if (
       this.state.defaults !== defaults &&
       (this.state.defaults.background !== defaults.background ||
         this.state.defaults.foreground !== defaults.foreground)
     ) {
-      // A colorscheme changed: its grounds are asked at once, and the
-      // paint waits for them (`themeWaiting`).
-      this.askThemeNow();
+      // A colorscheme changed: its grounds are what Lua pushed before
+      // this redraw (`offerTheme`), taken in at its flush; with none, they
+      // are asked at once, and the paint waits for them (`themeWaiting`).
+      if (this.offeredTheme === undefined) this.askThemeNow();
       if (this.recolours.length > 0) this.recoloured = true;
     }
     if (this.pending.flushed && this.recoloured) {
@@ -832,6 +940,9 @@ export class NeovimEditor {
       this.recoloured = false;
     }
     if (this.visualBand !== undefined || banded) this.drawBand();
+    // An overlay stands while its cells show what they showed; a redraw
+    // that rewrote or moved them takes it (`overlayStands`).
+    if (overlaid) this.redrawOverlays();
     if (this.pending.flushed && this.atFlush.length > 0) {
       window.clearTimeout(this.atFlushTimer);
       this.atPaint.push(...this.atFlush.splice(0));
@@ -840,15 +951,40 @@ export class NeovimEditor {
       this.painter.setStatusline(this.statuslineAtFlush);
       this.statuslineAtFlush = undefined;
     }
+    // The theme Lua pushed before this flush's redraw: its grounds with
+    // its cells, in the paint that follows.
+    let themed = false;
+    if (this.pending.flushed && this.offeredTheme !== undefined) {
+      const offered = this.offeredTheme;
+      this.offeredTheme = undefined;
+      // A recolour Neovim flushed in parts (the defaults first, the
+      // groups after) has been waiting since its first part: it ends
+      // with this flush, the one the push came before — its last.
+      if (this.themeWaiting && this.themeAnswer !== undefined)
+        this.themeAnswer(offered);
+      else themed = this.painter.setTheme(offered);
+    }
     if (this.pending.flushed) this.hold.flushed();
-    if (this.pending.flushed && this.frame === 0) {
+    if (this.pending.flushed && (this.frame === 0 || themed)) {
+      if (this.frame !== 0) cancelAnimationFrame(this.frame);
       this.frame = requestAnimationFrame(() => {
         this.frame = 0;
         this.commit(() => {
-          this.paint();
+          this.paint(themed);
         });
       });
     }
+  }
+
+  /**
+   * The paint theme as Lua pushed it (`PAINT_THEME_EVENT`, at the attach
+   * and at each `ColorScheme`): before the redraw it goes with, which takes
+   * it in at its flush — a paint waiting on its question then too, not now:
+   * the cells of that flush are the ones the theme is of.
+   */
+  offerTheme(theme: PaintTheme): void {
+    if (this.disposed) return;
+    this.offeredTheme = theme;
   }
 
   /** Where Lua says the windows are: places grids Neovim did not. */
@@ -868,6 +1004,7 @@ export class NeovimEditor {
   /** Neovim went away: what is drawn stays, nothing is sent. */
   reset(): void {
     this.wheel.reset();
+    this.unflushed = [];
   }
 
   dispose(): void {
@@ -876,6 +1013,7 @@ export class NeovimEditor {
     this.stopWatchingDpr();
     this.stopWatchingFonts();
     this.stopWatchingViewFocus();
+    this.stopWatchingModifier();
     window.clearTimeout(this.themeTimer);
     if (this.frame !== 0) cancelAnimationFrame(this.frame);
     if (this.scrollTick !== 0) cancelAnimationFrame(this.scrollTick);
@@ -913,6 +1051,7 @@ export class NeovimEditor {
 
   private paint(forceAll = false): void {
     if (this.disposed) return;
+    this.stage("paint-asked");
     if (this.hold.defer(forceAll)) return;
     // What Lua placed, taken in now (`setPlacements`): the page's frames
     // commit with this paint, and claim again with a paint in this task.
@@ -934,6 +1073,7 @@ export class NeovimEditor {
     // are known, its final frame from its first frame (`LabelAsks`).
     const labels = this.askFloatLabels(laid);
     if (claims || labels) {
+      this.stage(claims ? "waits-claims" : "waits-labels");
       this.labelsPaint = {
         force: forceAll || this.labelsPaint?.force === true,
       };
@@ -941,7 +1081,10 @@ export class NeovimEditor {
     }
     // A colorscheme's grounds not known yet: the cells in the new colours
     // and the grounds round them in the old were a frame of neither.
-    if (this.themeWaiting) return;
+    if (this.themeWaiting) {
+      this.stage("waits-theme");
+      return;
+    }
     // What waited for this flush (`withNextFlush`), in the same commit.
     for (const fn of this.atPaint.splice(0)) fn();
     if (this.labelsPaint !== undefined) {
@@ -980,6 +1123,7 @@ export class NeovimEditor {
         this.painter.paint(this.state, changes, this.boxes, forceAll);
       },
     });
+    if (this.boxes.length > 0) this.stage("first-paint");
     this.askFloatAnchors();
     this.placeCursor(changes.scrolled.has(this.state.cursor.grid));
     this.scrollFrame();
@@ -1032,6 +1176,7 @@ export class NeovimEditor {
         request.exact,
         view.reach.lo / this.painter.cell().height,
         view.reach.hi / this.painter.cell().height,
+        request.toward ?? 0,
       ],
     ]).then(
       (answer) => {
@@ -1186,6 +1331,10 @@ export class NeovimEditor {
 
   /** A colorscheme's grounds are asked for, and the paint waits for them. */
   private themeWaiting = false;
+  /** What ends the wait (`askThemeNow`), while it waits. */
+  private themeAnswer: ((theme: PaintTheme) => void) | undefined;
+  /** Pushed by Lua, for the flush it goes with (`offerTheme`). */
+  private offeredTheme: PaintTheme | undefined;
 
   /**
    * Ask the paint theme now, not in 120 ms (`askTheme`), and hold the
@@ -1202,6 +1351,7 @@ export class NeovimEditor {
       if (this.disposed || asked !== this.themeAsks || !this.themeWaiting)
         return;
       this.themeWaiting = false;
+      this.themeAnswer = undefined;
       if (theme !== undefined) this.painter.setTheme(theme);
       // Everything again, in the new colours and on the new grounds.
       if (this.frame !== 0) cancelAnimationFrame(this.frame);
@@ -1210,6 +1360,9 @@ export class NeovimEditor {
         this.paint(true);
       });
     };
+    // Lua's push answers it as well as the question, at its flush
+    // (`offerTheme`).
+    this.themeAnswer = done;
     window.setTimeout(() => {
       done(undefined);
     }, SETTLE_WAIT_MS);
@@ -1528,12 +1681,238 @@ export class NeovimEditor {
     if (!sash && this.sashDragged) return;
     this.sashOn = sash;
     this.placeSashBand(sash, undefined);
-    const cursor = sash
+    this.shapeBelow = sash
       ? sash.dir === "col"
         ? "col-resize"
         : "row-resize"
       : "";
-    pointerShape(this.gridLayer, cursor);
+    this.placePointerShape();
+  }
+
+  /** An overlay's shape over its cells, else what is below (`placeSash`). */
+  private placePointerShape(): void {
+    pointerShape(this.gridLayer, this.overlayShape() ?? this.shapeBelow);
+  }
+
+  /** The shape of the newest overlay with one under the pointer. */
+  private overlayShape(): string | undefined {
+    const at = this.pointerCell;
+    if (at === undefined) return undefined;
+    let shape: string | undefined;
+    for (const [id, { overlay }] of this.overlays) {
+      if (overlay.pointer === undefined) continue;
+      if (this.overlaid.get(id)?.grid !== at.grid) continue;
+      if (inSpans(overlay.spans, at.row, at.col)) shape = overlay.pointer;
+    }
+    return shape;
+  }
+
+  /**
+   * The modifier keys, wherever the keys are (the terminal, a field,
+   * another pane): they go down and up with the pointer still, and that is
+   * a move for Neovim (`overlay.ts`). The window losing focus lets them
+   * go, as their keyup never comes.
+   */
+  private watchModifier(): void {
+    const key = (event: KeyboardEvent) => {
+      if (this.disposed) return;
+      if (
+        event.key !== "Alt" &&
+        event.key !== "Meta" &&
+        event.key !== "Control" &&
+        event.key !== "Shift"
+      )
+        return;
+      this.modifiersNow(mouseModifiers(event));
+    };
+    const blur = () => {
+      this.modifiersNow("");
+    };
+    window.addEventListener("keydown", key, true);
+    window.addEventListener("keyup", key, true);
+    window.addEventListener("blur", blur);
+    this.stopWatchingModifier = () => {
+      window.removeEventListener("keydown", key, true);
+      window.removeEventListener("keyup", key, true);
+      window.removeEventListener("blur", blur);
+    };
+  }
+
+  /**
+   * The modifiers held now (a key or a pointer event said): `held`
+   * overlays that came with others go at once, in this event's frame, and
+   * the pointer over the grids is a move with them for Neovim.
+   */
+  private modifiersNow(modifiers: string): void {
+    if (modifiers === this.heldModifiers) return;
+    this.heldModifiers = modifiers;
+    let gone = false;
+    for (const [id, { overlay, heldWith }] of this.overlays) {
+      if (!overlay.held || heldWith === modifiers) continue;
+      this.overlays.delete(id);
+      gone = true;
+    }
+    if (gone) this.repaintOverlays();
+    if (this.pointerCell !== undefined && !this.dragging)
+      this.moves.push({ at: this.pointerCell, modifiers });
+  }
+
+  /** A modifier move, as `ModifierMoves` says to send it. */
+  private sendMove(send: MoveSend): void {
+    if (send === undefined) return;
+    if (send.via === "feed") {
+      this.port.call("nvim_exec_lua", [MOUSE_MOVE_FEED_LUA, [send.key]]);
+      return;
+    }
+    const { at, modifiers } = send;
+    this.port.call("nvim_input_mouse", [
+      "move",
+      "",
+      modifiers,
+      at.grid,
+      at.row,
+      at.col,
+    ]);
+  }
+
+  /**
+   * The `overlay` GUI event (`gui.overlay`): a window's cells drawn with a
+   * highlight over their own, or that taken away — at once, in this
+   * event's frame. A `held` one that comes when no modifier is held (it
+   * was answered after they went up) is not drawn.
+   */
+  setOverlay(payload: unknown): void {
+    const event = overlayEventOf(payload);
+    if (event === undefined) return;
+    if (event.kind === "clear") {
+      if (!this.overlays.delete(event.id)) return;
+    } else {
+      const { overlay } = event;
+      const before = this.overlays.get(overlay.id);
+      if (overlay.held && !forwardsMoves(this.heldModifiers)) {
+        if (before === undefined) return;
+        this.overlays.delete(overlay.id);
+      } else {
+        if (
+          before !== undefined &&
+          sameOverlay(before.overlay, overlay) &&
+          this.overlaid.has(overlay.id)
+        )
+          return;
+        if (before === undefined && this.overlays.size >= OVERLAY_MAX) return;
+        // Moved to the end: drawn over the ones before it.
+        this.overlays.delete(overlay.id);
+        this.overlays.set(overlay.id, {
+          overlay,
+          heldWith: this.heldModifiers,
+        });
+      }
+    }
+    this.repaintOverlays();
+  }
+
+  /** The overlays drawn again as they are now, and painted. */
+  private repaintOverlays(): void {
+    this.unoverlay();
+    this.drawOverlays();
+    this.placePointerShape();
+    this.paint();
+  }
+
+  /** The overlays' cells given back to Neovim's highlights. */
+  private unoverlay(): void {
+    for (const { grid: id, cells } of this.overlaid.values()) {
+      const grid = this.state.grids.get(id);
+      if (grid === undefined) continue;
+      for (const [cell, hl] of cells) {
+        const now = grid.hls[cell] ?? 0;
+        if (now < OVERLAY_HL || now >= BAND_HL) continue;
+        grid.hls[cell] = hl;
+        grid.dirty.add(Math.floor(cell / grid.width));
+      }
+      this.pending.grids.add(id);
+    }
+    this.overlaid.clear();
+  }
+
+  /** Whether an overlay's cells still show what they did when drawn. */
+  private overlayStands(id: string): boolean {
+    const drawn = this.overlaid.get(id);
+    if (drawn === undefined) return false;
+    const grid = this.state.grids.get(drawn.grid);
+    if (grid === undefined) return false;
+    for (const [cell, text] of drawn.text) {
+      if (grid.chars[cell] !== text) return false;
+    }
+    return true;
+  }
+
+  /**
+   * After a redraw is taken in: the overlays whose cells still show what
+   * they did are drawn again; the others go, and with the modifiers still
+   * held the pointer's move is said again, as the text moved under it.
+   */
+  private redrawOverlays(): void {
+    let gone = false;
+    for (const id of [...this.overlays.keys()]) {
+      if (this.overlayStands(id)) continue;
+      const { overlay } = this.overlays.get(id)!;
+      this.overlays.delete(id);
+      if (overlay.held) gone = true;
+    }
+    // Given back before the redraw was taken in: drawn again over it.
+    this.overlaid.clear();
+    this.drawOverlays();
+    this.placePointerShape();
+    if (gone && this.pointerCell !== undefined && !this.dragging)
+      this.moves.push({
+        at: this.pointerCell,
+        modifiers: this.heldModifiers,
+        again: true,
+      });
+  }
+
+  /**
+   * Each overlay over its cells: each cell's own colours with the
+   * overlay's highlight over them (`overlayAttr`), as Neovim would draw a
+   * highlight there, in a highlight id of its own.
+   */
+  private drawOverlays(): void {
+    let slot = 0;
+    for (const [id, { overlay }] of this.overlays) {
+      const base = OVERLAY_HL + slot * OVERLAY_SLOT;
+      slot += 1;
+      const gridId = [...this.state.gridWins].find(
+        ([, win]) => win === overlay.win,
+      )?.[0];
+      const grid =
+        gridId === undefined ? undefined : this.state.grids.get(gridId);
+      if (gridId === undefined || grid === undefined) continue;
+      const cells = new Map<number, number>();
+      const text = new Map<number, string>();
+      const made = new Set<number>();
+      for (const cell of spanCells(grid.width, grid.height, overlay.spans)) {
+        let own = grid.hls[cell] ?? 0;
+        // Under another overlay: the cell's own, from that one.
+        for (const drawn of this.overlaid.values())
+          if (drawn.grid === gridId && drawn.cells.has(cell))
+            own = drawn.cells.get(cell)!;
+        if (own >= OVERLAY_SLOT) continue;
+        if (!made.has(own)) {
+          made.add(own);
+          this.state.hl.set(
+            base + own,
+            overlayAttr(this.state.hl.get(own) ?? {}, overlay.style),
+          );
+        }
+        cells.set(cell, own);
+        text.set(cell, grid.chars[cell] ?? "");
+        grid.hls[cell] = base + own;
+        grid.dirty.add(Math.floor(cell / grid.width));
+      }
+      this.overlaid.set(id, { grid: gridId, cells, text });
+      if (cells.size > 0) this.pending.grids.add(gridId);
+    }
   }
 
   /**
@@ -2112,6 +2491,9 @@ export class NeovimEditor {
         at.row,
         at.col,
       ]);
+      // Neovim compares a move with the last press, drag or release (not
+      // the wheel): `ModifierMoves`.
+      if (button !== "wheel") this.modifierMoves.mouse(at);
     };
     // A GUI window, a view (framed or not), a card, a popup and the
     // notifications are DevHub's: their own clicks and wheel (all but the
@@ -2153,7 +2535,11 @@ export class NeovimEditor {
       const button = mouseButton(event.button);
       if (!button || !this.state.mouse) return;
       const at = target(event);
-      this.dragging = { button, target: at };
+      // With a modifier the press is Neovim's to say (a mapping of
+      // <A-LeftMouse> may do anything): no caret is guessed, now or as
+      // it drags.
+      const plain = mouseModifiers(event) === "";
+      this.dragging = { button, target: at, plain };
       // The border under the press, not the last one hovered: a press need
       // not come after a move (a wheel turned, the window raised).
       this.placeSash(at);
@@ -2165,7 +2551,7 @@ export class NeovimEditor {
         button === "left" &&
         !this.sashDragged &&
         event.detail <= 1 &&
-        mouseModifiers(event) === ""
+        plain
       ) {
         this.guessCaret(at);
         const box = this.boxes.find((b) => b.grid === at.grid);
@@ -2185,9 +2571,20 @@ export class NeovimEditor {
     });
     layer.addEventListener("mousemove", (event) => {
       const at = ownedByGui(event) ? undefined : target(event);
-      if (!this.dragging) this.placeSash(at);
+      if (!this.dragging) {
+        this.pointerCell = this.state.mouse ? at : undefined;
+        const modifiers = mouseModifiers(event);
+        // With Ctrl, Alt or Cmd held the move is Neovim's, for mappings of
+        // <A-MouseMove> and the like (`overlay.ts`); a plain one is not
+        // sent, but for the one that tells it they went up.
+        if (this.pointerCell !== undefined)
+          this.moves.push({ at: this.pointerCell, modifiers });
+        this.modifiersNow(modifiers);
+        this.placeSash(at);
+      }
     });
     layer.addEventListener("mouseleave", () => {
+      this.pointerCell = undefined;
       if (!this.sashDragged) this.placeSash(undefined);
     });
     // A drag's moves, one a frame at most (`PerFrame`): a fast hand over a
@@ -2214,7 +2611,12 @@ export class NeovimEditor {
       // under it (`placeSashBand`).
       if (this.sashDragged) this.placeSashBand(this.sashOn, same);
       // Visual's end follows the pointer: the caret is there at once.
-      if (drag.button === "left" && !this.sashDragged && same.grid !== 1)
+      if (
+        drag.button === "left" &&
+        drag.plain &&
+        !this.sashDragged &&
+        same.grid !== 1
+      )
         this.guessCaret(same);
       // And Visual's band reaches it at once (`drawBand`).
       if (this.visualBand !== undefined && same.grid === this.visualBand.grid) {

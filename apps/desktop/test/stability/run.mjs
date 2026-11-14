@@ -18,14 +18,15 @@
 import { execFileSync } from "node:child_process";
 import { mkdirSync, mkdtempSync, rmSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
-import { join } from "node:path";
+import { join, resolve } from "node:path";
+import { fileURLToPath } from "node:url";
 import { startApp } from "./app.mjs";
 import { capture, motionAt } from "./capture.mjs";
 import { connect, targets } from "./cdp.mjs";
 import { fetchPlugins } from "./fetchPlugins.mjs";
 import { check } from "./invariants.mjs";
 import { checkMotion } from "./motionInvariants.mjs";
-import { decodePng, regionDigest } from "./pixels.mjs";
+import { decodePng, regionDigest, rowDigests } from "./pixels.mjs";
 import { press as pressKey, type as typeText } from "./keys.mjs";
 import { checkRegions } from "./pixels.mjs";
 import { readFileSync } from "node:fs";
@@ -42,6 +43,74 @@ const NO_CARETS = `(() => { let s = document.getElementById("__stability_nocaret
 const CARETS = `document.getElementById("__stability_nocaret")?.remove()`;
 
 /**
+ * Every picture of a scroll is made of rows the window draws at rest: the
+ * text moves by whole device pixels, the canvas and the ghost meet without
+ * a seam, so each pixel row of the text area, in every screencast frame,
+ * is a row of some picture of the file at rest. A row that is not is torn
+ * (half one line, half another) or garbage. The pictures at rest are taken
+ * after the step, the window brought to each page of `lines` in turn;
+ * carets are hidden throughout (they blink). coherent: { expr, around }:
+ * the text area (an expression giving [x, y, w, h] in CSS px), and how many
+ * lines beyond where the step started and ended the scroll may have shown.
+ */
+async function coherence(ctx, client, coherent, from, shots) {
+  const dpr = await client.eval("devicePixelRatio");
+  const css = await client.eval(coherent.expr);
+  if (!css) return undefined;
+  const rect = css.map((v) => Math.round(v * dpr));
+  const now = Number(ctx.nvimExpr("line('w0')").trim());
+  const height = Number(ctx.nvimExpr("winheight(0)").trim());
+  const last = Number(ctx.nvimExpr("line('$')").trim());
+  const view = ctx.nvimExpr("json_encode(winsaveview())").trim();
+  const lo = Math.max(1, Math.min(from, now) - (coherent.around ?? height));
+  const hi = Math.min(last, Math.max(from, now) + (coherent.around ?? height));
+  const known = new Set();
+  const rest = [];
+  // A page at a time, each a jump (no easing): every line is in one.
+  for (let top = lo; top <= hi; top += Math.max(1, height)) {
+    // The cursor with it, or Neovim moves the view back to the cursor.
+    // An expression's changes are not drawn until something redraws.
+    ctx.nvimExpr(
+      `execute('call winrestview({"topline": ${String(top)}, "lnum": ${String(top)}, "col": 0}) | redraw')`,
+    );
+    const shown = Number(ctx.nvimExpr("line('w0')").trim());
+    // Drawn there, at rest: no scroll of the display left.
+    await ctx.waitIn(
+      "pane",
+      `Object.values(window.neovimEditors ?? {}).some((ed) => { const g = ed.state.cursor.grid; const v = ed.painter.scrollView(g); return ed.state.windows.get(g)?.viewport?.topline === ${String(shown - 1)} && (!v || (v.off === 0 && v.ghost === undefined)); })`,
+      5000,
+    );
+    await ctx.settle("pane", 250);
+    const r = await client.send("Page.captureScreenshot", { format: "png" });
+    const png = Buffer.from(r.data, "base64");
+    rest.push(png);
+    for (const row of rowDigests(decodePng(png), rect)) known.add(row);
+  }
+  ctx.nvimExpr(
+    `execute('call winrestview(json_decode(''${view.replace(/'/g, "''")}'')) | redraw')`,
+  );
+  await ctx.settle("pane", 250);
+  const torn = [];
+  shots.forEach((shot, i) => {
+    const rows = rowDigests(decodePng(shot.png), rect);
+    const strange = rows.flatMap((row, y) => (known.has(row) ? [] : [y]));
+    if (strange.length > 0)
+      torn.push({ i, n: strange.length, first: strange[0] });
+  });
+  if (torn.length === 0) return undefined;
+  return {
+    pictures: rest,
+    message: `${String(torn.length)} of ${String(shots.length)} pictures have pixel rows the window draws at rest nowhere (rect ${JSON.stringify(rect)}): ${torn
+      .slice(0, 6)
+      .map(
+        (t) =>
+          `screencast frame ${String(t.i)}, ${String(t.n)} rows from row ${String(t.first)}`,
+      )
+      .join("; ")}`,
+  };
+}
+
+/**
  * Settled after motion, the picture is what a fresh full redraw draws:
  * Neovim's whole screen sent again (:redraw!) and painted anew. A
  * difference is something the motion left behind (a stale row, a ghost, a
@@ -53,26 +122,38 @@ async function freshRedraw(ctx, client, selector) {
     await ctx.settle("pane", 300);
     const shot = async () => {
       const r = await client.send("Page.captureScreenshot", { format: "png" });
-      return decodePng(Buffer.from(r.data, "base64"));
+      const png = Buffer.from(r.data, "base64");
+      return { png, image: decodePng(png) };
     };
+    // Not the message rows under the last status line: :redraw! clears
+    // them in Neovim itself (Insert's "-- INSERT --" is not said again
+    // until the mode changes), whatever draws its screen.
     const rect = await client.eval(
-      `(() => { const e = document.querySelector(${JSON.stringify(selector)}); if (!e) return null; const b = e.getBoundingClientRect(); return [b.x, b.y, b.width, b.height].map(Math.round); })()`,
+      `(() => { const e = document.querySelector(${JSON.stringify(selector)}); if (!e) return null; const b = e.getBoundingClientRect(); const f = [...e.querySelectorAll(".nvim-footer")].pop(); const bottom = f ? Math.min(b.bottom, f.getBoundingClientRect().bottom) : b.bottom; return [b.x, b.y, b.width, bottom - b.y].map(Math.round); })()`,
     );
     if (!rect) return undefined;
-    const before = regionDigest(await shot(), rect);
+    const settled = await shot();
+    const before = regionDigest(settled.image, rect);
     ctx.nvimExpr("execute('redraw!')");
     await ctx.settle("pane", 400);
-    const after = regionDigest(await shot(), rect);
+    const fresh = await shot();
+    const after = regionDigest(fresh.image, rect);
     return before === after
       ? undefined
-      : `the settled picture of ${selector} differs from a fresh full redraw (${before} vs ${after})`;
+      : {
+          message: `the settled picture of ${selector} differs from a fresh full redraw (${before} vs ${after})`,
+          pictures: { settled: settled.png, fresh: fresh.png },
+        };
   } finally {
     await client.eval(CARETS);
   }
 }
 import { appDir, makeProfile, writeSettings } from "./profile.mjs";
 import { runPointer } from "./pointer.mjs";
+import { describe as describeStartup, runStartup } from "./startup.mjs";
 import { SCENARIOS, editorAtRest } from "./scenarios.mjs";
+import { MOTION_SCENARIOS } from "./scenariosMotion.mjs";
+import { VIEW_CLOSE_SCENARIOS } from "./scenariosViewClose.mjs";
 
 // Pages by name. `pane` is the terminal page of the Workspace on screen (each
 // Workspace has its own; the others are hidden).
@@ -99,6 +180,7 @@ function parseArgs(argv) {
     else if (arg === "--keep") args.keep = true;
     else if (arg === "--hold") args.hold = true;
     else if (arg === "--neovim-delay") args.neovimDelay = Number(argv[++i]);
+    else if (arg === "--scale") args.scale = Number(argv[++i]);
     else if (arg === "--port") args.port = Number(argv[++i]);
     else throw new Error(`unknown argument ${arg}`);
   }
@@ -121,6 +203,7 @@ async function main() {
   const paths = makeProfile(root, plugins);
   const app = await startApp(paths, {
     neovimDelayMs: args.neovimDelay,
+    scale: args.scale,
     port: args.port,
     logPath: join(artifacts, "app.log"),
   });
@@ -138,9 +221,11 @@ async function main() {
         process.once("SIGINT", resolve).once("SIGTERM", resolve),
       );
     }
-    const scenarios = SCENARIOS.filter(
-      (s) => !args.only || args.only.includes(s.name),
-    );
+    const scenarios = [
+      ...SCENARIOS,
+      ...MOTION_SCENARIOS,
+      ...VIEW_CLOSE_SCENARIOS,
+    ].filter((s) => !args.only || args.only.includes(s.name));
     for (const scenario of scenarios) {
       for (const rate of args.rates) {
         const scenarioStarted = Date.now();
@@ -199,6 +284,18 @@ async function main() {
     for (const client of pages.values()) client.close();
     app.stop();
     if (!args.keep) rmSync(root, { recursive: true, force: true });
+  }
+  // How long each first frame takes (`startup.mjs`): a scenario of its own,
+  // on DevHubs of its own, after this one has gone.
+  if (!args.only || args.only.includes("startup")) {
+    for (const result of await runStartup({
+      rates: args.rates,
+      artifacts,
+      plugins,
+    })) {
+      results.push(result);
+      console.log(describeStartup(result));
+    }
   }
   const failed = results.filter((r) => !r.ok);
   const knownCount = results.filter((r) => r.ok && r.known?.length).length;
@@ -279,27 +376,58 @@ async function runStep(ctx, scenario, step, rate, artifacts) {
     );
   }
   let recorded;
+  let coherentFrom;
+  let restPictures;
+  if (step.coherent) {
+    await sessions[0].client.eval(NO_CARETS);
+    coherentFrom = Number(ctx.nvimExpr("line('w0')").trim());
+  }
   try {
     recorded = await capture(sessions, () => step.act(ctx), {
       rate,
       quietMs: step.quietMs ?? 600,
       waitFor: step.waitFor,
+      screencast: step.screencast ?? true,
     });
   } catch (error) {
     return fail(`the step failed to run: ${error.message}`);
   }
   const problems = [];
+  if (step.coherent) {
+    try {
+      const problem = await coherence(
+        ctx,
+        sessions[0].client,
+        step.coherent,
+        coherentFrom,
+        recorded[0].shots,
+      );
+      if (problem) {
+        problems.push(`${pages[0].page}: [torn] ${problem.message}`);
+        restPictures = problem.pictures;
+      }
+    } finally {
+      await sessions[0].client.eval(CARETS);
+    }
+  }
   let frameCount = 0;
   let shotCount = 0;
   const failedPages = [];
   let motionSamples;
+  let stalePictures;
   if (motionClient) {
     motionSamples = await motionClient.eval("window.__motion.take()");
-    for (const v of checkMotion(motionSamples, step.motion.spec ?? {}))
+    for (const v of checkMotion(motionSamples, {
+      ...step.motion.spec,
+      rate,
+    }))
       problems.push(`${pages[0].page}: [${v.rule}] ${v.message}`);
     if (step.motion.fresh) {
       const problem = await freshRedraw(ctx, motionClient, step.motion.fresh);
-      if (problem) problems.push(`${pages[0].page}: [stale] ${problem}`);
+      if (problem) {
+        problems.push(`${pages[0].page}: [stale] ${problem.message}`);
+        stalePictures = problem.pictures;
+      }
     }
   }
   for (const [index, entry] of pages.entries()) {
@@ -319,14 +447,23 @@ async function runStep(ctx, scenario, step, rate, artifacts) {
     const rects = wanted
       .map((region, i) => ({
         name: region.name,
+        still: region.still === true,
         rect: (region.from === "before"
           ? before[i]
           : (after[i] ?? before[i])) ?? [0, 0, 0, 0],
       }))
       .filter((region) => region.rect[2] > 0 && region.rect[3] > 0);
     if (!step.live) {
-      for (const v of checkRegions(page.shots, rects, (rect) =>
-        motionAt(page.frames, rect),
+      // The screencast is in device pixels; regions and the recorder's
+      // boxes in CSS pixels.
+      const dpr = await sessions[index].client.eval("devicePixelRatio");
+      const device = (r) => r.map((v) => v * dpr);
+      const scaled = rects.map((r) => ({ ...r, rect: device(r.rect) }));
+      for (const v of checkRegions(page.shots, scaled, (rect) =>
+        motionAt(
+          page.frames,
+          rect.map((v) => v / dpr),
+        ),
       ))
         own.push(`[${v.rule}] ${v.message}`);
     }
@@ -360,15 +497,22 @@ async function runStep(ctx, scenario, step, rate, artifacts) {
       );
     });
   }
-  if (motionSamples && problems.length > 0) {
+  if (motionSamples && process.env.DEVHUB_STABILITY_TRACE) {
+    // Every step's frames, passing or not: the motion itself, to look at.
     const dir = join(artifacts, scenario.name, `${step.name}-${rate}x`);
     mkdirSync(dir, { recursive: true });
-    writeFileSync(
-      join(dir, "motion.json"),
-      JSON.stringify(motionSamples, null, 1),
-    );
+    writeFileSync(join(dir, "trace.json"), JSON.stringify(motionSamples));
+  }
+  if ((motionSamples || step.coherent) && problems.length > 0) {
+    const dir = join(artifacts, scenario.name, `${step.name}-${rate}x`);
+    mkdirSync(dir, { recursive: true });
+    if (motionSamples)
+      writeFileSync(
+        join(dir, "motion.json"),
+        JSON.stringify(motionSamples, null, 1),
+      );
     if (failedPages.length === 0) {
-      // The pictures too, when only the motion rules failed.
+      // The pictures too, when only the motion or coherence rules failed.
       const page = recorded[0];
       writeFileSync(
         join(dir, "frames.json"),
@@ -384,7 +528,25 @@ async function runStep(ctx, scenario, step, rate, artifacts) {
         );
       });
     }
+    // A stale picture: what was settled, and what a fresh redraw drew.
+    for (const [name, png] of Object.entries(stalePictures ?? {}))
+      writeFileSync(join(dir, `stale-${name}.png`), png);
+    // A torn picture: the pictures at rest its rows were looked for in.
+    (restPictures ?? []).forEach((png, i) =>
+      writeFileSync(join(dir, `rest-${String(i).padStart(2, "0")}.png`), png),
+    );
     writeFileSync(join(dir, "violations.txt"), `${problems.join("\n")}\n`);
+  }
+  // What the step checks of the settled page itself (`check(ctx, recorded)`:
+  // a list of problems; `recorded` each page's frames and pictures), after
+  // the recording's rules.
+  if (step.check) {
+    try {
+      for (const problem of await step.check(ctx, recorded))
+        problems.push(problem);
+    } catch (error) {
+      problems.push(`the step's check failed: ${error.message}`);
+    }
   }
   // A known fault (step.known: [{ match, why, owner }]) is reported, every
   // time it shows, but does not fail the run; only the problems it matches
@@ -415,7 +577,12 @@ async function runStep(ctx, scenario, step, rate, artifacts) {
 
 async function resolveRegions(client, regions) {
   if (!regions?.length) return [];
-  return client.eval(`(${JSON.stringify(regions.map((r) => r.selector))}).map((s) => {
+  // A region is an element (`selector`), the viewport, or a page
+  // expression answering [x, y, w, h] (`expr`: rows no element covers).
+  const exprs = regions.map((r) => r.expr ?? null);
+  return client.eval(`(${JSON.stringify(regions.map((r) => r.selector ?? null))}).map((s, i) => {
+    const expr = ${JSON.stringify(exprs)}[i];
+    if (expr) { const r = (0, eval)(expr); return r ? r.map(Math.round) : null; }
     if (s === "viewport") return [0, 0, innerWidth, innerHeight];
     const el = document.querySelector(s);
     if (!el) return null;
@@ -438,6 +605,15 @@ function makeContext(app, paths, pages) {
       .toString()
       .trim()
       .split("\n")[0];
+  // X's focus on the window, which no window manager gives it here: a
+  // click or a key through X goes nowhere useful before.
+  const focusWindow = (id) => {
+    try {
+      execFileSync("xdotool", ["windowfocus", "--sync", id]);
+    } catch {
+      // it has it already
+    }
+  };
   let baseSize;
   let luaChunks = 0;
   const visiblePane = async () => {
@@ -489,6 +665,47 @@ function makeContext(app, paths, pages) {
         page,
         `document.querySelector(${JSON.stringify(selector)})?.focus()`,
       );
+    },
+    /**
+     * A click the way a person's arrives: through X into the window, so
+     * main sees the view under it take the keyboard (`webContents` focus),
+     * which a CDP click into one page never shows it. `at`: "centre", or
+     * "corner" (2 px inside the element's top-left). Every view sits at the
+     * window's bottom edge, the Sidebar at its left and a content view at
+     * its right: its place is the window's page's size less its own.
+     */
+    async realClick(page, selector, text, at = "centre") {
+      const box = await ctx.evalIn(
+        page,
+        `(() => {
+        const el = [...document.querySelectorAll(${JSON.stringify(selector)})].find((e) => ${JSON.stringify(text ?? null)} === null || e.textContent.includes(${JSON.stringify(text ?? "")}));
+        if (!el) return null;
+        const b = el.getBoundingClientRect();
+        return [b.x, b.y, b.width, b.height, innerWidth, innerHeight];
+      })()`,
+      );
+      if (!box) throw new Error(`${page}: no ${selector} with "${text}"`);
+      const [w, h] = await ctx.evalIn("index", "[innerWidth, innerHeight]");
+      const [x, y, width, height, viewWidth, viewHeight] = box;
+      const point =
+        at === "corner" ? [x + 2, y + 2] : [x + width / 2, y + height / 2];
+      const id = windowId();
+      focusWindow(id);
+      execFileSync("xdotool", [
+        "mousemove",
+        "--window",
+        id,
+        String(Math.round((page === "sidebar" ? 0 : w - viewWidth) + point[0])),
+        String(Math.round(h - viewHeight + point[1])),
+      ]);
+      await sleep(80);
+      execFileSync("xdotool", ["click", "1"]);
+    },
+    /** Text typed through X into whatever has the keyboard, then Return. */
+    async realTypeLine(text) {
+      focusWindow(windowId());
+      execFileSync("xdotool", ["type", "--delay", "30", text]);
+      execFileSync("xdotool", ["key", "Return"]);
     },
     /** Where the element is: its centre, or nothing. */
     async centre(page, selector, text) {
@@ -545,6 +762,39 @@ function makeContext(app, paths, pages) {
         });
         if (gapMs > 0) await sleep(gapMs);
       }
+    },
+    /**
+     * A wheel gesture by its own deltas (px, down positive), one every
+     * `gapMs` on the page's own clock — a trackpad's flick and its momentum,
+     * decaying, as no burst of equal notches is. Made in the page: a CDP
+     * event waits for the page to take the one before, so under load a
+     * flick sent from here comes 60 ms an event, every one a tick. What is
+     * due while the page is busy comes as one event, as Chromium coalesces
+     * a wheel's events.
+     */
+    async wheelDeltas(page, selector, deltas, gapMs) {
+      const at = await ctx.centre(page, selector, undefined);
+      if (!at) throw new Error(`${page}: no ${selector} to wheel over`);
+      await ctx.evalIn(
+        page,
+        `new Promise((done) => {
+        const deltas = ${JSON.stringify(deltas)};
+        const [x, y] = ${JSON.stringify(at)};
+        const el = document.elementFromPoint(x, y);
+        const start = performance.now();
+        let sent = 0;
+        const send = () => {
+          const due = Math.min(deltas.length, Math.floor((performance.now() - start) / ${gapMs}) + 1);
+          let deltaY = 0;
+          for (; sent < due; sent++) deltaY += deltas[sent];
+          if (deltaY !== 0)
+            el.dispatchEvent(new WheelEvent("wheel", { deltaY, deltaMode: 0, clientX: x, clientY: y, bubbles: true, cancelable: true }));
+          if (sent < deltas.length) setTimeout(send, Math.max(0, start + sent * ${gapMs} - performance.now()));
+          else done(true);
+        };
+        send();
+      })`,
+      );
     },
     async clickAt(page, x, y) {
       const client = await ctx.page(page);
@@ -686,4 +936,11 @@ function makeContext(app, paths, pages) {
   return ctx;
 }
 
-await main();
+// Run as the suite; imported (chaos.mjs) for its context and checks.
+if (
+  process.argv[1] &&
+  resolve(process.argv[1]) === fileURLToPath(import.meta.url)
+)
+  await main();
+
+export { makeContext, freshRedraw, coherence, NO_CARETS, CARETS, PAGES };

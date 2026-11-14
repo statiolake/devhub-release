@@ -9,6 +9,7 @@
  * that fails goes to the page's root like every other failure on the page.
  */
 
+import { startupMark } from "../startupMarks";
 import { useCallback, useEffect, useMemo, useRef, useState } from "react";
 import type { AppAppearance } from "../../ipc/appShell";
 import type {
@@ -101,6 +102,8 @@ export function ConversationPane({
       interrupt: () => bridge.conversation.interrupt(agentId),
       cancelLimitResume: () => bridge.conversation.cancelLimitResume(agentId),
       stopTask: (task: string) => bridge.conversation.stopTask(agentId, task),
+      runInBackground: (call: EntryId | undefined) =>
+        bridge.conversation.runInBackground(agentId, call),
       answer: (request: RequestId, answer: RequestAnswer) =>
         bridge.conversation.answer(agentId, request, answer),
       setSetting: (setting: "model" | "effort" | "mode", id: string) =>
@@ -335,6 +338,7 @@ function useConversation(
         current.fold.apply(event);
         current.revision = revision;
         perfProbe("conversation-event", agentId);
+        startupMark("conversation:first-event");
       } catch (error: unknown) {
         // What is drawn stops where it was still true.
         broken = true;

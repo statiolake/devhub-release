@@ -41,6 +41,9 @@
  * terminal or another Neovim.
  */
 
+import { PAINT_THEME_EVENT } from "../../ipc/neovimPaintTheme";
+import { themeOf } from "./chrome";
+import { startupMark } from "../startupMarks";
 import {
   useCallback,
   useEffect,
@@ -73,6 +76,7 @@ import {
   textCells,
 } from "./cmdline";
 import { routeMessages } from "./messages";
+import { NativePrompts, promptIsNative } from "./PromptViews";
 import {
   ICON_FAMILY,
   cssColor,
@@ -94,6 +98,7 @@ import {
   type LayerHost,
 } from "./LayerViews";
 import { GuiFrames } from "./FramedView";
+import { GuiDocuments } from "./DocumentViews";
 import {
   LAYER_EVENTS,
   NO_LAYERS,
@@ -120,7 +125,11 @@ import type {
   NeovimGuiWindowWire,
   NeovimGuiWindowsWire,
 } from "../../ipc/neovim";
-import type { TerminalNeovimKeyWire } from "../../ipc/contract";
+import type {
+  ContextMenuRequestWire,
+  TerminalNeovimKeyWire,
+} from "../../ipc/contract";
+import { menuPoint, menuWire, parseMenuRequest } from "./menu";
 import type { AppAppearance } from "../../ipc/appShell";
 
 type Connection =
@@ -149,6 +158,13 @@ interface GuiContent {
 export interface NeovimSurfaceBridge {
   readonly neovim: DevhubNeovimApi;
   openExternalUrl(url: string): Promise<void>;
+  /** A native menu over the window (a link's, in a `gui.document`; `gui.menu`): the id chosen. */
+  showContextMenu?(
+    request: ContextMenuRequestWire,
+  ): Promise<string | undefined>;
+  writeClipboard?(text: string): Promise<void>;
+  /** Copy text with DevHub's "copied" notice. */
+  copyText?(text: string): Promise<void>;
 }
 
 /** What the page that places a Neovim asks of it (`PaneNeovims`). */
@@ -453,10 +469,22 @@ export function NeovimSurface({
      * - an event that lets go of a frame whose windows are still in the
      *   layout being painted waits for the paint that draws them closed
      *   (Lua says so as they close, before Neovim flushes the close);
+     * - an event that takes a view or a document off a window still in
+     *   the layout being painted waits for Neovim's next flush: a window
+     *   that closes is drawn closed by it — the view is on it until then,
+     *   and leaves with it, copied into its pane's motion
+     *   (`WindowMotion`) — and a window that stays shows its new buffer
+     *   in it;
      * - nothing waits longer than SETTLE_WAIT_MS (a letting-go,
      *   LETTING_GO_CAP_MS).
      */
-    let placements: { kind: string; payload: unknown; at: number }[] = [];
+    let placements: {
+      kind: string;
+      payload: unknown;
+      at: number;
+      /** Neovim's flushes taken in when it came (`flushCount`). */
+      flushes: number;
+    }[] = [];
     let layersNow = NO_LAYERS;
     editor.setPlacements((open, regathering) => {
       if (placements.length === 0) return;
@@ -479,6 +507,16 @@ export function NeovimSurface({
           (win) => !kept.has(win) && open.has(win),
         );
         if (lettingGo && now - p.at <= LETTING_GO_CAP_MS) break;
+        const covered = coveredWins(next);
+        const uncovering = [...coveredWins(state)].some(
+          (win) => !covered.has(win) && open.has(win),
+        );
+        if (
+          uncovering &&
+          editor.flushCount() === p.flushes &&
+          now - p.at <= LETTING_GO_CAP_MS
+        )
+          break;
         state = next;
         taken += 1;
       }
@@ -493,6 +531,11 @@ export function NeovimSurface({
       // scrolled when the placement came, not when it is drawn.
       const scrolled = editor.scrolledRows();
       const rowsOf = (win: number) => scrolled.get(win) ?? 0;
+      if (event.kind === PAINT_THEME_EVENT) {
+        // The paint theme, pushed by Lua before the redraw it goes with.
+        editor.offerTheme(themeOf(event.payload));
+        return;
+      }
       if (event.kind === "quick_pick") {
         // vim.ui.select / vim.ui.input: put to the person in DevHub's quick
         // pick; Lua's callback runs with the answer (docs/native-picker.md).
@@ -509,6 +552,49 @@ export function NeovimSurface({
             ]);
             editor.focus();
           });
+        return;
+      }
+      if (event.kind === "overlay") {
+        // gui.overlay: a highlight over a window's cells, drawn by the page
+        // over Neovim's (`overlay.ts`), with its pointer shape.
+        editor.setOverlay(event.payload);
+        return;
+      }
+      if (event.kind === "menu") {
+        // gui.menu, a view's right-click or <S-F10>: a native menu, as the
+        // Sidebar's and the links' are; Lua runs what is chosen (`menu.ts`).
+        const request = parseMenuRequest(event.payload);
+        if (!request) return;
+        const done = (chosen: string | undefined) => {
+          call("nvim_exec_lua", [
+            "local M = package.loaded['devhub_gui']; if M and M._menu_done then M._menu_done(...) end",
+            [request.id, chosen ?? null],
+          ]);
+          editor.focus();
+        };
+        const show = bridge.showContextMenu?.bind(bridge);
+        const items = menuWire(request.items);
+        if (!show || items.length === 0) {
+          done(undefined);
+          return;
+        }
+        const root = hostRef.current;
+        const rect = root?.getBoundingClientRect();
+        const at = menuPoint(
+          request,
+          (view, win, line) =>
+            root
+              ?.querySelector(
+                `.nvim-view[data-view="${String(view)}"][data-win="${String(win)}"] .nvim-view-item[data-line="${String(line)}"]`,
+              )
+              ?.getBoundingClientRect(),
+          rect
+            ? { left: rect.left, top: rect.top, cell: editor.cellMetrics() }
+            : undefined,
+        );
+        void show({ items, at: { x: Math.round(at.x), y: Math.round(at.y) } })
+          .catch(() => undefined)
+          .then(done);
         return;
       }
       if (event.kind === "decor") {
@@ -567,6 +653,7 @@ export function NeovimSurface({
           kind: event.kind,
           payload: event.payload,
           at: performance.now(),
+          flushes: editor.flushCount(),
         });
         editor.placementsCame();
         return;
@@ -585,6 +672,7 @@ export function NeovimSurface({
     const attach = () => {
       if (cancelled) return;
       const size = editor.fit();
+      startupMark(`nvim-attach:${workspaceId}`);
       void bridge.neovim
         .attach({ workspaceId, cols: size.cols, rows: size.rows })
         .then((result) => {
@@ -908,6 +996,7 @@ export function NeovimSurface({
           laidOut: (win) => editor.shownAt(win),
           caret: caretLook(nvim),
           mono: `${ICON_FAMILY}, ${fontFamily ? `${fontFamily}, ` : ""}monospace`,
+          fontSize,
           defaults: nvim.defaults,
           lua: (fn, args) => {
             send("nvim_exec_lua", [
@@ -919,6 +1008,19 @@ export function NeovimSurface({
           refocus: () => {
             editor?.focus();
           },
+          request: async (fn, args) => {
+            const answer = await bridge.neovim.request({
+              workspaceId,
+              method: "nvim_exec_lua",
+              params: [
+                "local M = package.loaded['devhub_gui']; local fn = ...; if M and M[fn] then return M[fn](select(2, ...)) end",
+                [fn, ...args],
+              ],
+            });
+            if (!answer.ok) throw new Error(answer.message);
+            return answer.value;
+          },
+          bridge,
           ride,
           over: (grid, part) => editor.over(grid, part),
         }
@@ -1090,6 +1192,7 @@ export function NeovimSurface({
               <>
                 <InlineCards layers={layers} host={layerHost} />
                 <GuiViews layers={layers} host={layerHost} />
+                <GuiDocuments layers={layers} host={layerHost} />
                 <GuiFrames layers={layers} host={layerHost} />
                 <Popups
                   layers={layers}
@@ -1120,6 +1223,7 @@ export function NeovimSurface({
               typingCount={decorations.typingCount}
             />
             <Popupmenu state={nvim} editor={editor} send={send} />
+            <NativePrompts state={nvim} editor={editor} send={send} />
           </>
         ) : null}
       </div>
@@ -1267,9 +1371,9 @@ function CmdlineLead({
 /**
  * `ext_cmdline` and its prompts, in one bordered box at the bottom
  * (`cmdlinePlace`; the person's pick, mock 2): `:` and `/` share the box,
- * the search count at its right edge; a prompt (`confirm()`, `inputlist()`,
- * the swap file's question, `:s///c`) shows its question over its line,
- * answered with the keys as Neovim reads them. Its text sits on whole
+ * the search count at its right edge; an `input()` prompt shows its words
+ * before its line. Neovim's own prompts (`confirm()`, `inputlist()`, the
+ * swap file's question, `:s///c`) are drawn natively (`PromptViews.tsx`). Its text sits on whole
  * cells in the grid's own font, laid out as Neovim's own command line
  * would hold it (`cmdlineLayout`), so what plugins draw beside it — told
  * where it is by `g:ui_cmdline_pos` — lines up with its text, and the
@@ -1286,6 +1390,8 @@ function Cmdline({
 }) {
   const line = state.cmdline.at(-1);
   if (!line && !state.cmdlineBlock && !state.prompt) return null;
+  // A prompt of Neovim's is drawn natively (`PromptViews.tsx`), never here.
+  if (promptIsNative(state)) return null;
   const cell = editor.cellMetrics();
   const font = editor.font();
   const place = editor.cmdlinePlace();
@@ -1403,6 +1509,18 @@ function drawnFrameWins(layers: Layers): Set<number> {
   );
 }
 
+/** The windows a view or a document covers: placed, with its content. */
+function coveredWins(layers: Layers): Set<number> {
+  return new Set([
+    ...layers.placedViews.flatMap((place) =>
+      layers.views.get(place.id) ? [place.win] : [],
+    ),
+    ...layers.placedDocuments.flatMap((place) =>
+      layers.documents.get(place.id) ? [place.win] : [],
+    ),
+  ]);
+}
+
 /**
  * How long a framed view let go waits for its windows to be drawn closed,
  * at most: Lua said they are closing, so it is short in practice; this is
@@ -1466,7 +1584,11 @@ function CmdlineBand({
       window.clearTimeout(timer);
     };
   }, [echo, cmdheight]);
-  if (state.cmdline.length > 0 || state.prompt || state.cmdlineBlock)
+  // Under a prompt drawn natively the band stays what it was.
+  if (
+    !promptIsNative(state) &&
+    (state.cmdline.length > 0 || state.prompt || state.cmdlineBlock)
+  )
     return null;
   const mode = state.showmode;
   const right = [...state.showcmd, ...state.ruler];
@@ -1836,7 +1958,8 @@ function toastBottom(
     Math.max(...windows.map((b) => b.row + b.height)) * cell.height;
   const state = editor.state;
   const box =
-    state.cmdline.length > 0 || state.prompt !== undefined
+    (state.cmdline.length > 0 || state.prompt !== undefined) &&
+    !promptIsNative(state)
       ? editor.cmdlinePlace().top
       : Number.POSITIVE_INFINITY;
   // And of the pager, which covers the windows' bottom while it is open.

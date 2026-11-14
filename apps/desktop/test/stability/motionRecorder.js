@@ -15,6 +15,8 @@
 // grid it is over.
 // Per scroller (`watch.scrollers`, selectors, a conversation's transcript):
 // its scrollTop and its children's boxes in content coordinates.
+// Each wheel event the page gets is a sample of its own, `{ t, wheel }` (its
+// deltaY): when the gesture's input ended, for the landing rule.
 // eslint-disable-next-line @typescript-eslint/no-unused-expressions
 (function install(watch) {
   const prior = window.__motion;
@@ -105,10 +107,23 @@
         const b = k.getBoundingClientRect();
         return [half(b.top - base), half(b.height)];
       });
+      // A declared motion inside it (the transcript's follow glide, an
+      // arrival rising in): its items' places are that path, not the layout.
+      const moving = document.getAnimations().some((a) => {
+        if (a.playState !== "running") return false;
+        const timing = a.effect?.getComputedTiming?.();
+        if (timing && timing.iterations === Infinity) return false;
+        const target = a.effect?.target;
+        return (
+          target instanceof Element &&
+          (el.contains(target) || target.contains(el))
+        );
+      });
       out[s.name] = {
         scrollTop: half(el.scrollTop),
         box: box(el),
         items: kids,
+        moving,
       };
     }
     return out;
@@ -135,13 +150,23 @@
     requestAnimationFrame(tick);
   }
   requestAnimationFrame(tick);
+  const onWheel = (e) => {
+    if (running)
+      samples.push({
+        t: performance.timeOrigin + e.timeStamp,
+        wheel: e.deltaY,
+      });
+  };
+  window.addEventListener("wheel", onWheel, { capture: true, passive: true });
 
   window.__motion = {
     stop() {
       running = false;
+      window.removeEventListener("wheel", onWheel, { capture: true });
     },
     take() {
       running = false;
+      window.removeEventListener("wheel", onWheel, { capture: true });
       return samples;
     },
   };

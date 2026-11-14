@@ -107,12 +107,24 @@ export function checkRegions(shots, regions, motion) {
     const moving = motion(region.rect);
     const runs = [];
     decoded.forEach((shot, index) => {
-      if (moving(shot.t)) return;
+      if (!region.still && moving(shot.t)) return;
       const value = regionDigest(shot.image, region.rect);
       const tail = runs[runs.length - 1];
       if (tail && tail.value === value) return;
       runs.push({ value, index });
     });
+    // A still region (rows nothing in the step may change: the command
+    // line's below a window that scrolls) shows one picture throughout.
+    if (region.still && runs.length > 1) {
+      out.push({
+        rule: "changed",
+        key: region.name,
+        message: `region ${region.name} @${region.rect.join(",")} should not change in this step and showed ${runs.length} pictures (screencast frames ${runs.map((r) => r.index).join(", ")})`,
+        frames: [],
+        shots: runs.map((r) => r.index),
+      });
+      continue;
+    }
     if (runs.length > 2) {
       out.push({
         rule: "picture",
@@ -122,6 +134,70 @@ export function checkRegions(shots, regions, motion) {
         shots: runs.map((r) => r.index),
       });
     }
+  }
+  return out;
+}
+
+/**
+ * A digest of each pixel row of `image` inside `rect` ([x, y, w, h], device
+ * px), top to bottom: what the coherence check (`coherent` in run.mjs)
+ * compares row by row.
+ */
+export function rowDigests(image, rect) {
+  const [rx, ry, rw, rh] = rect.map(Math.round);
+  const x0 = Math.max(0, rx);
+  const x1 = Math.min(image.width, rx + rw);
+  const out = [];
+  for (let y = Math.max(0, ry); y < Math.min(image.height, ry + rh); y++) {
+    let h = 0x811c9dc5;
+    for (let x = x0; x < x1; x++) {
+      const o = (y * image.width + x) * 4;
+      h ^= image.data[o] | (image.data[o + 1] << 8) | (image.data[o + 2] << 16);
+      h = Math.imul(h, 0x01000193) >>> 0;
+    }
+    out.push(h.toString(16));
+  }
+  return out;
+}
+
+// The view-close check (scenariosViewClose.mjs): column bands, and how
+// near a channel is to count as the same colour or as another.
+const BAND = 16; // device px wide
+const NEAR = 10; // a channel this close is the same colour
+const FAR = 40; // a channel this far is another colour
+
+const at = (image, x, y) => (y * image.width + x) * 4;
+const diff = (a, oa, b, ob) =>
+  Math.max(
+    Math.abs(a.data[oa] - b.data[ob]),
+    Math.abs(a.data[oa + 1] - b.data[ob + 1]),
+    Math.abs(a.data[oa + 2] - b.data[ob + 2]),
+  );
+
+/**
+ * The column bands of `rect` in which `frame` shows the cells: of the
+ * pixels where `cells` differs from both `view` and `behind`, at least
+ * half as `cells` has them (and at least `min` of them).
+ */
+export function cellBands(frame, refs, rect, min = 40) {
+  const { view, cells, behind } = refs;
+  const [rx, ry, rw, rh] = rect;
+  const x1 = Math.min(rx + rw, frame.width, cells.width);
+  const y1 = Math.min(ry + rh, frame.height, cells.height);
+  const out = [];
+  for (let bx = Math.max(0, rx); bx < x1; bx += BAND) {
+    let own = 0;
+    let shown = 0;
+    for (let y = Math.max(0, ry); y < y1; y++) {
+      for (let x = bx; x < Math.min(bx + BAND, x1); x++) {
+        const o = at(cells, x, y);
+        if (diff(cells, o, view, o) < FAR || diff(cells, o, behind, o) < FAR)
+          continue;
+        own += 1;
+        if (diff(frame, at(frame, x, y), cells, o) <= NEAR) shown += 1;
+      }
+    }
+    if (own >= min && shown * 2 >= own) out.push({ x: bx, own, shown });
   }
   return out;
 }

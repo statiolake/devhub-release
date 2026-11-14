@@ -308,6 +308,40 @@ that cannot has its button greyed, the tooltip saying why:
   stopped with the experimental `thread/backgroundTerminals/terminate`, which
   DevHub does not use; those are not listed anyway.
 
+**Run in Background.** While the turn waits on a call's work that the CLI
+can move — a Bash command running in the foreground, a subagent run in the
+foreground — the call's row offers _Run in Background_ at its right: a
+button, so Tab reaches it and Return or Space presses it. There is no key for
+it: Ctrl+B is the composer's own (back a character, on a Mac), as it was.
+Moved, the call returns at once and the turn goes
+on; the work is then what any work set going in the background is: the call
+runs while it runs and says _In the background_, the task is in the list
+under the composer (opened from there, stopped from there), and its end is a
+quiet line under the call. Nothing is moved on DevHub's say-so, and a CLI that refuses says so
+in an error notice (_background_tasks was refused: …_). Which work can move is
+the adapter's to say (`Transcript.foregroundTasks`):
+
+- Claude: the work the CLI has made a foreground task of its own —
+  `task_started` with `is_backgrounded: false` and the call's `tool_use_id`,
+  which it prints for a foreground Bash command once it has run 2 s, and for
+  a subagent registered in the foreground — until the CLI says it moved
+  (`task_updated` with `patch.is_backgrounded: true`) or ended (a
+  notification), or the call returns. It is moved with the Agent SDK's
+  `backgroundTasks(toolUseId?)`, the control request
+  `{subtype: "background_tasks", tool_use_id}`, answered `{backgrounded}`.
+  (Without `tool_use_id` it moves every foreground task, as Ctrl+B in the
+  CLI's terminal does; DevHub always names the call.) The call's result then says _Command was moved to the
+  background (ID: …)_ and names its `backgroundTaskId`. One named after it
+  returned is `backgrounded: false`: _Nothing was moved to the background:
+  the call had already returned._ A session with background tasks disabled
+  (`CLAUDE_CODE_DISABLE_BACKGROUND_TASKS`) refuses: _Background tasks are
+  disabled in this session._ The command goes on where it was: it is not
+  started again.
+- Codex: nothing is offered. app-server has no request that detaches a
+  running command, and needs none: with unified exec a command's call returns
+  after its `yield_time_ms` (30 s at most) and the command goes on as a
+  background terminal by itself.
+
 Each task in the opened list says how long it has run, ticking, as the CLI
 says it (_45s_, _3m 12s_, _1h 5m_). The start is the time the CLI itself
 wrote on the call that started the task, so a replay after a DevHub restart

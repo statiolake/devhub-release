@@ -31,6 +31,7 @@ import type {
 } from "./redraw";
 import type { CellMetrics } from "./mouse";
 import type { CellSpan } from "./cursorInk";
+import { domPicture } from "./domPicture";
 import { pinnedRows, type BufposAnchor, type FloatRef } from "./riders";
 import { strokesFor, type Stroke, type StrokeKind } from "./strokes";
 import {
@@ -44,10 +45,10 @@ import {
 import { placeDecor, wordsOf, type Decor } from "./decor";
 import {
   floatClusters,
-  claimedShape,
+  cellClip,
+  type CellClips,
   cutClip,
   frameCuts,
-  hugClip,
   insideLines,
   scrollbarLine,
   withRightLine,
@@ -572,6 +573,21 @@ function makeMotionGroup(): MotionGroup {
  */
 export type OverPart = "shadow" | "riders" | "cursor" | "covers";
 
+/**
+ * The shape of a grid's clip for `part`, at `origin` (where the clip is):
+ * the cursor's cut as the grid's cells are (`cellClip`); the rest only by
+ * the clip's own box.
+ */
+export function overClip(
+  part: OverPart,
+  box: GridBox,
+  clips: CellClips | undefined,
+  origin: { readonly x: number; readonly y: number },
+): string {
+  if (part !== "cursor" || clips === undefined) return "";
+  return cellClip(box, clips, origin);
+}
+
 /** A grid's clip for one `OverPart`, and the element its content goes in. */
 interface OverClip {
   readonly clip: HTMLDivElement;
@@ -670,6 +686,8 @@ export class GridPainter {
   /** Each grid's clips for what the page lays over it, by grid and part. */
   private readonly overs = new Map<string, OverClip>();
   private lastBoxes: readonly GridBox[] = [];
+  /** What cut the grids' cells at the last paint (`cellClip`). */
+  private cellClips: CellClips | undefined;
 
   /** Window `win`'s box as last painted, while it is on screen. */
   paintedBox(win: number): GridBox | undefined {
@@ -1069,6 +1087,29 @@ export class GridPainter {
     return copy;
   }
 
+  /**
+   * A copy of what the page lays over a grid as drawn now — its views, a
+   * framed view's chrome and shadow, its riders (`over`), each clip where
+   * it is, in the surface's pixels: with its grid's `picture`, the window
+   * as it was on screen, for a window that goes (`WindowMotion`). The
+   * page's own elements are its trees' (React's), which let go of them as
+   * the window closes, so they are copied, never carried off. The cursor
+   * is not copied: a window that goes has none.
+   */
+  overPictures(grid: number): HTMLElement[] {
+    const out: HTMLElement[] = [];
+    for (const entry of this.overs.values()) {
+      if (entry.grid !== grid || entry.part === "cursor") continue;
+      if (!entry.clip.isConnected || entry.clip.style.display === "none")
+        continue;
+      if (entry.inner.childElementCount === 0) continue;
+      const copy = domPicture(entry.clip);
+      copy.classList.add("nvim-over-picture");
+      out.push(copy);
+    }
+    return out;
+  }
+
   /** How wide a boundary between windows is drawn (`placePanes`). */
   hairline(): number {
     const { width: cw, height: ch } = this.metrics;
@@ -1175,6 +1216,10 @@ export class GridPainter {
     clip.style.height = `${String((bottom - top) * ch)}px`;
     inner.style.left = `${String(-x)}px`;
     inner.style.top = `${String(-y)}px`;
+    // The cursor (and the click's caret, which is it) is cut where the
+    // grid's text is: by the same shape, from the same source (`cellClip`),
+    // so in a corner cell it never covers the frame's line or its arc.
+    clip.style.clipPath = overClip(entry.part, box, this.cellClips, { x, y });
   }
 
   /** Levels nothing is drawn in any more. */
@@ -1224,6 +1269,15 @@ export class GridPainter {
     const hugs = new Map<number, FrameShape>();
     const scrollbars = floatScrollbars(state, shown);
     this.placeClusters(state, shown, cuts, shapes, hugs, scrollbars);
+    const clips: CellClips = {
+      boxes: shown,
+      cuts,
+      shapes,
+      hugs,
+      cell: this.metrics,
+      radius: this.floatRadius(),
+    };
+    this.cellClips = clips;
     const footers = this.footersOn ? this.layoutFooters(state, shown) : [];
     this.placePanes(state, shown);
     let grid1Painted = false;
@@ -1278,36 +1332,16 @@ export class GridPainter {
       // in the middle of its cell, the gutter left to the menu's ground,
       // as an overlay scrollbar.
       const part = scrollbars.get(box.grid);
-      const cut = cuts.get(box.grid);
-      const hug = hugs.get(box.grid);
-      // A framed view's window: cut at its page's rounded frame.
-      const claimed = claimedShape(
-        box,
-        shown,
-        this.metrics,
-        this.floatRadius(),
-      );
+      // Cut as its frame cuts its cells (`cellClip`), as the cursor is.
       canvas.style.clipPath =
         part === "thumb"
           ? this.thumbClip()
           : part === "gutter"
             ? "inset(50%)"
-            : cut !== undefined
-              ? cutClip(box, cut, shapes, this.metrics, {
-                  x: (box.col + crop.left) * this.metrics.width,
-                  y: (box.row + crop.top) * this.metrics.height,
-                })
-              : hug !== undefined
-                ? hugClip(hug, {
-                    x: (box.col + crop.left) * this.metrics.width,
-                    y: (box.row + crop.top) * this.metrics.height,
-                  })
-                : claimed !== undefined
-                  ? hugClip(claimed, {
-                      x: (box.col + crop.left) * this.metrics.width - bleed.l,
-                      y: (box.row + crop.top) * this.metrics.height - bleed.t,
-                    })
-                  : "";
+            : cellClip(box, clips, {
+                x: (box.col + crop.left) * this.metrics.width - bleed.l,
+                y: (box.row + crop.top) * this.metrics.height - bleed.t,
+              });
       // A blank blended float (a picker's or a dialog's backdrop) is one
       // tint over everything: a layer of its colour, no bitmap to paint.
       const backdrop = box.float ? this.backdropOf(state, box) : undefined;
@@ -1324,23 +1358,34 @@ export class GridPainter {
         continue;
       }
       if (entry.width === -2) canvas.style.background = "";
+      // Made again only when its size changes: the grid's, its crop, or its
+      // pixels (a font, a device pixel ratio). A repaint of everything (a
+      // theme, a font that loaded) repaints its rows and keeps it — and
+      // keeps a smooth scroll under way: made again, the scroll was
+      // dropped and the display jumped to wherever Neovim was, lines ahead
+      // of it (1500 px at once, lines appended while the wheel turned).
+      const w =
+        (grid.width - crop.left - crop.right) * this.metrics.width +
+        bleed.l +
+        bleed.r;
+      const h =
+        (grid.height - crop.top - crop.bottom) * this.metrics.height +
+        bleed.t +
+        bleed.b;
+      const pw = Math.max(1, Math.ceil(w * this.dpr));
+      const ph = Math.max(1, Math.ceil(h * this.dpr));
       if (
         entry.width !== grid.width ||
         entry.height !== grid.height ||
         entry.crop !== cropKey ||
-        fresh ||
-        forceAll
+        canvas.width !== pw ||
+        canvas.height !== ph ||
+        canvas.style.width !== `${String(w)}px` ||
+        canvas.style.height !== `${String(h)}px` ||
+        fresh
       ) {
-        const w =
-          (grid.width - crop.left - crop.right) * this.metrics.width +
-          bleed.l +
-          bleed.r;
-        const h =
-          (grid.height - crop.top - crop.bottom) * this.metrics.height +
-          bleed.t +
-          bleed.b;
-        canvas.width = Math.max(1, Math.ceil(w * this.dpr));
-        canvas.height = Math.max(1, Math.ceil(h * this.dpr));
+        canvas.width = pw;
+        canvas.height = ph;
         canvas.style.width = `${String(w)}px`;
         canvas.style.height = `${String(h)}px`;
         entry.width = grid.width;
@@ -1747,7 +1792,13 @@ export class GridPainter {
       }
       slot.ghost = into;
     }
-    if (into.parentElement !== canvas.parentElement) canvas.before(into);
+    if (into.parentElement !== canvas.parentElement) {
+      // Beside the canvas, hidden, until `placeScroll` has it in the port:
+      // never a frame of it outside the text area.
+      if (!canvas.parentElement?.classList.contains("nvim-scroll-port"))
+        into.style.display = "none";
+      canvas.before(into);
+    }
   }
 
   /** Forget a grid's pixel scrolling: its canvas shows Neovim's grid as it is. */
@@ -1801,6 +1852,14 @@ export class GridPainter {
       canvas.before(port);
       port.append(canvas);
     }
+    // The ghost is the window's last view: it is in the port, under the
+    // canvas, cut where the text area is. Taken (`takeGhost`) before the
+    // canvas was moved into a new port, it was left beside it, in the
+    // level, unclipped: the old view sliding down for <C-u> was drawn over
+    // the status line and the command line's rows, and sliding up for
+    // <C-d> over what is above the window.
+    if (slot.ghost && slot.ghost.parentElement !== port)
+      canvas.before(slot.ghost);
     const left = `${String(box.col * cw - entry.bleed.l)}px`;
     const top = `${String(box.row * ch)}px`;
     port.dataset.left = left;

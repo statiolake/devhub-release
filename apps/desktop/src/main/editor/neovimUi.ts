@@ -15,10 +15,16 @@
  * waits on them. See `docs/neovim-editor.md`.
  */
 
+import {
+	PAINT_THEME_EVENT,
+	PAINT_THEME_FUNCTION_LUA,
+} from "../../ipc/neovimPaintTheme.js";
+import { startupTrace } from "../diagnostics/startupTrace.js";
 import { MsgpackExt, decode } from "./msgpack.js";
 import { DECOR_LUA } from "./neovimDecor.js";
 import { MESSAGES_LUA } from "./neovimMessages.js";
 import { LAYERS_LUA } from "./neovimGuiLayers.js";
+import { DOCUMENT_LUA } from "./neovimDocument.js";
 import { STATUSLINE_LUA } from "./neovimStatusline.js";
 import { NVIM_STATE_VARIABLE, RESTART_STATE_LUA } from "./neovimRestart.js";
 import {
@@ -469,6 +475,49 @@ local function gui_event(kind, payload)
   M._notify("devhub_gui_event", kind, payload)
 end
 M._event = gui_event
+
+-- gui.overlay{ id, win, spans = { { row, col0, col1 }, ... }, hl, pointer, held }:
+-- a highlight DevHub draws over a window's grid cells (0-based, the
+-- window's own), over their own highlights and with no redraw (the page's
+-- overlay.ts). hl is a group's name or nvim_get_hl's attributes (fg, bg,
+-- sp, underline, ...); pointer a CSS cursor over the cells ("pointer");
+-- held: drawn only while the modifier keys held when it comes stay held.
+-- The same id again replaces it; { id } alone takes it away.
+function M.overlay(opts)
+  if type(opts) ~= "table" or type(opts.id) ~= "string" then
+    error("gui.overlay: { id = string, ... }", 2)
+  end
+  local hl = opts.hl
+  if type(hl) == "string" then
+    hl = vim.api.nvim_get_hl(0, { name = hl, link = false })
+  end
+  gui_event("overlay", {
+    id = opts.id,
+    win = opts.win,
+    spans = opts.spans,
+    hl = hl,
+    pointer = opts.pointer,
+    held = opts.held == true,
+  })
+end
+
+-- The paint theme, pushed (src/ipc/neovimPaintTheme.ts): now, before this
+-- UI's first redraw, and at each ColorScheme, before the redraw that shows
+-- it, so the page paints a colorscheme's cells on its grounds without
+-- asking Neovim for them first. Last of the ColorScheme autocommands at
+-- the time (the config's ran first), as the page's own question was.
+do
+${PAINT_THEME_FUNCTION_LUA}
+  local function push_paint_theme()
+    local ok, theme = pcall(paint_theme, paint_theme_groups)
+    if ok then M._event("${PAINT_THEME_EVENT}", theme) end
+  end
+  vim.api.nvim_create_autocmd("ColorScheme", {
+    group = vim.api.nvim_create_augroup("devhub_gui_paint_theme", { clear = true }),
+    callback = push_paint_theme,
+  })
+  push_paint_theme()
+end
 
 -- vim.ui.select and vim.ui.input in DevHub's quick pick (docs/native-picker.md):
 -- the question goes to the page, the person answers in DevHub's own picker
@@ -1204,6 +1253,8 @@ export const SETUP_CHUNKS: readonly LuaChunk[] = [
 	// Views (framed or not), inline cards and popups (`gui.view`,
 	// `gui.inline`, `gui.popup`): the same module, grown by its own file.
 	{ name: "layers", lua: LAYERS_LUA },
+	// Documents DevHub renders over a window (`gui.document`).
+	{ name: "document", lua: DOCUMENT_LUA },
 	// Each window's footer in its status line row (`gui.statusline`).
 	{ name: "statusline", lua: STATUSLINE_LUA },
 	// Where virtual text and folds' text are, for a proportional face.
@@ -1357,6 +1408,8 @@ export class NeovimUi {
 		pane: string | undefined,
 	): Promise<NeovimUiAttach> {
 		this.sink = sink;
+		this.tracedRedraw = false;
+		startupTrace("nvim-ui:attach");
 		// Both answered at once, even while Neovim is starting (fast calls):
 		// one round trip, not two (over SSH, each one to the host).
 		const [info, firstMode] = (await Promise.all([
@@ -1370,6 +1423,7 @@ export class NeovimUi {
 			{ readonly blocking?: boolean } | undefined,
 		];
 		const channel = info[0];
+		startupTrace("nvim-ui:api-info");
 		// A Neovim at a prompt (hit-enter, more, confirm) answers nothing but
 		// fast calls until it is dismissed, and nothing is attached to see it.
 		for (let attempt = 0; attempt < 3; attempt += 1) {
@@ -1449,7 +1503,9 @@ export class NeovimUi {
 		// Every call answered: the attach in it happened.
 		if (setup?.length === calls.length) {
 			this.attached = true;
+			startupTrace("nvim-ui:first-attach-done");
 			await this.afterAttach();
+			startupTrace("nvim-ui:after-attach");
 			return { version };
 		}
 		// A Neovim that had a multigrid UI before (DevHub restarted, the page
@@ -1581,12 +1637,18 @@ export class NeovimUi {
 		]);
 	}
 
+	private tracedRedraw = false;
+
 	private notified(method: string, params: readonly unknown[]): void {
 		const sink = this.sink;
 		if (sink === undefined) return;
 		switch (method) {
 			case "redraw":
 				if (this.priming) return;
+				if (!this.tracedRedraw) {
+					this.tracedRedraw = true;
+					startupTrace("nvim-ui:first-redraw");
+				}
 				sink.redraw(withPlainHandles(params));
 				return;
 			case "devhub_clipboard_set":

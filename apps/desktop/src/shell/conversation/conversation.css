@@ -827,6 +827,17 @@
   margin-bottom: 0;
 }
 
+/* A picture from the web in a document that draws none (`gui.document`
+   without remote_images): its words in a quiet frame, where it would be. */
+.conversation-remote-image {
+  display: inline-block;
+  padding: 0.1em 0.5em;
+  border: 1px dashed var(--line);
+  border-radius: var(--radius-control);
+  color: var(--secondary);
+  font-size: 0.9em;
+}
+
 .conversation-markdown :is(p, ul, ol, blockquote, .conversation-table-block) {
   margin: 0.75em 0;
 }
@@ -1605,6 +1616,29 @@ span.conversation-picture-box > img {
   margin-left: auto;
   color: var(--tertiary);
   font-size: 0.8em;
+}
+
+/* While the turn waits on a call's work: one quiet text button at the row's
+   right, where its status would be. */
+.conversation-tool-run-in-background {
+  flex: none;
+  order: 3;
+  margin-left: auto;
+  padding: 1px 6px;
+  border: 1px solid var(--line-soft);
+  border-radius: var(--radius-control);
+  background: transparent;
+  color: var(--secondary);
+  font: inherit;
+  font-size: 0.8em;
+}
+
+.conversation-tool-run-in-background:hover {
+  color: var(--primary);
+}
+
+.conversation-tool-status + .conversation-tool-run-in-background {
+  margin-left: var(--space-2);
 }
 
 .conversation-tool-entry:is([data-status="failed"], [data-status="denied"])

@@ -6,6 +6,7 @@
 // underlines are the cells', their signs too), inline virtual text (as an
 // LSP's inlay hints are), folds; and a float at a buffer position (as a hover
 // is), which DevHub carries with its line.
+import { closeSync, openSync, writeSync } from "node:fs";
 import { NEOVIM_MOTION, NEOVIM_ROLES } from "./scenarios.mjs";
 
 const pane = {
@@ -78,10 +79,157 @@ vim.api.nvim_open_win(buf, false, { relative = 'win', win = vim.api.nvim_get_cur
   row = 1, col = 0, width = 40, height = 3, border = 'rounded', style = 'minimal' })
 `;
 
+// A gui.document's drawing: one scroller, its blocks its items. Each
+// frame it moves one way and its blocks keep their places in it (no torn
+// or in-between frame); the source window follows it, a line at a time.
+const DOC = ".nvim-document-scroll";
+const preview = () => ({
+  anchors: [],
+  scrollers: [{ name: "preview", selector: DOC, items: "[data-source-line]" }],
+  fresh: ".nvim-editor",
+  spec: { kept: ["preview"], oneWay: ["preview"] },
+});
+
+/** At rest, the source window's top line is the line the preview has at its top. */
+async function aligned(ctx) {
+  const said = ctx
+    .nvimExpr(
+      'luaeval(\'(function() local g = require("devhub_gui"); local _, d = next(g._documents); local src = vim.fn.win_findbuf(vim.fn.bufnr("docs/preview.md"))[1]; return (d and d.view and d.view.top or -1) .. " " .. (src and vim.fn.line("w0", src) or -1) end)()\')',
+    )
+    .trim();
+  const [preview, source] = said.split(" ").map(Number);
+  return preview > 0 && preview === source
+    ? []
+    : [
+        `the preview's top is source line ${preview}, the source window's is ${source}`,
+      ];
+}
+
 const wheelOver = (ctx, notches, delta, gapMs) =>
   ctx.wheel("pane", ".nvim-editor", notches, delta, gapMs);
 
-export const MOTION_SCENARIOS = [
+/**
+ * A trackpad's flick: `first` px a frame, its momentum decaying by `decay`
+ * a frame (as a Mac's does, fractional deltas at its tail) until under a
+ * quarter pixel — about a second of events.
+ */
+const flick = (first, decay = 0.92) => {
+  const deltas = [];
+  for (let d = first; Math.abs(d) >= 0.25; d *= decay)
+    deltas.push(Math.round(d * 100) / 100);
+  return deltas;
+};
+
+const flickOver = (ctx, first, decay) =>
+  ctx.wheelDeltas("pane", ".nvim-editor", flick(first, decay), 16);
+
+/** A wrapped buffer: lines of one to four rows, folds among them. */
+const WRAPPED = `
+vim.cmd('silent! only | enew')
+vim.bo.buftype = 'nofile'
+vim.wo.wrap = true
+vim.wo.number = true
+vim.wo.foldmethod = 'manual'
+local width = vim.api.nvim_win_get_width(0)
+local lines = {}
+for i = 1, 600 do
+  local rows = (i % 5 == 0) and 3 or ((i % 3 == 0) and 2 or 1)
+  local text = 'wrapped ' .. i .. ' '
+  lines[i] = text .. string.rep(string.char(97 + i % 26), math.max(1, (rows - 1) * width + 10 - #text))
+end
+vim.api.nvim_buf_set_lines(0, 0, -1, false, lines)
+vim.cmd('normal! zE')
+for start = 50, 560, 70 do vim.cmd(start .. ',' .. (start + 6) .. 'fold') end
+vim.cmd('normal! gg0')
+`;
+
+const MOTION = [
+  {
+    name: "wheel-landing",
+    description:
+      "the end of a wheel gesture: a flick's momentum, a mouse's notches, a slow drag, and flicks into the buffer's ends, each landing on a row as part of its own deceleration (no correction after it)",
+    ...pane,
+    setup: longFile,
+    steps: [
+      {
+        name: "flick-down",
+        act: (ctx) => flickOver(ctx, 37),
+        motion: motion({ landing: true }),
+        screencast: false,
+        quietMs: 1500,
+      },
+      {
+        name: "flick-up",
+        act: (ctx) => flickOver(ctx, -30),
+        motion: motion({ landing: true }),
+        screencast: false,
+        quietMs: 1500,
+      },
+      {
+        name: "notches-down",
+        act: (ctx) =>
+          ctx.wheelDeltas("pane", ".nvim-editor", Array(6).fill(100), 35),
+        motion: motion({ landing: true }),
+        screencast: false,
+        quietMs: 1500,
+      },
+      {
+        name: "slow-down",
+        act: (ctx) =>
+          ctx.wheelDeltas("pane", ".nvim-editor", Array(40).fill(1.5), 16),
+        motion: motion({ landing: true }),
+        screencast: false,
+        quietMs: 1500,
+      },
+      {
+        name: "flick-into-bottom",
+        prep: (ctx) =>
+          ctx.nvimExpr(
+            "winrestview({'topline': line('$') - winheight(0) - 12})",
+          ),
+        act: (ctx) => flickOver(ctx, 30),
+        motion: motion({ landing: true }),
+        screencast: false,
+        quietMs: 1500,
+      },
+      {
+        name: "flick-into-top",
+        prep: (ctx) => ctx.nvimExpr("winrestview({'topline': 14})"),
+        act: (ctx) => flickOver(ctx, -30),
+        motion: motion({ landing: true }),
+        screencast: false,
+        quietMs: 1500,
+      },
+    ],
+  },
+  {
+    name: "wheel-landing-wrap",
+    description:
+      "flicks over wrapped lines and folds, where a row is not a line's start: the landing is on the line Neovim can rest on",
+    ...pane,
+    setup: async (ctx) => {
+      await ctx.focus("pane");
+      ctx.nvimSend("<C-\\><C-n><Esc>");
+      ctx.lua(WRAPPED);
+      await ctx.settle("pane");
+    },
+    steps: [
+      {
+        name: "flick-down",
+        act: (ctx) => flickOver(ctx, 37),
+        motion: motion({ landing: "wrapped" }),
+        screencast: false,
+        quietMs: 1500,
+      },
+      {
+        name: "flick-up",
+        act: (ctx) => flickOver(ctx, -24),
+        motion: motion({ landing: "wrapped" }),
+        screencast: false,
+        quietMs: 1500,
+      },
+    ],
+  },
   {
     name: "scroll",
     description:
@@ -379,6 +527,8 @@ export const MOTION_SCENARIOS = [
         name: "stream-while-scrolled-back",
         prep: async (ctx) => {
           const target = `${ctx.alphaSession()}:0`;
+          // Out of any mode a run before left it in.
+          ctx.app.tmux("copy-mode", "-q", "-t", target);
           ctx.app.tmux("send-keys", "-t", target, "clear; seq 1 400", "Enter");
           await new Promise((r) => setTimeout(r, 800));
           ctx.app.tmux("copy-mode", "-t", target);
@@ -386,15 +536,27 @@ export const MOTION_SCENARIOS = [
           await ctx.settle("pane", 600);
         },
         act: async (ctx) => {
-          const target = `${ctx.alphaSession()}:0`;
-          ctx.app.tmux(
-            "run-shell",
-            "-b",
-            "-t",
-            target,
-            "for i in $(seq 1 200); do echo stream $i; sleep 0.005; done",
-          );
-          await new Promise((r) => setTimeout(r, 1500));
+          // Output written to the pane's terminal, as a program in it
+          // would (run-shell's output is a view of its own, over the pane).
+          const tty = ctx.app
+            .tmux(
+              "display",
+              "-p",
+              "-t",
+              `${ctx.alphaSession()}:0`,
+              "#{pane_tty}",
+            )
+            .trim();
+          const fd = openSync(tty, "w");
+          try {
+            for (let i = 1; i <= 200; i += 1) {
+              writeSync(fd, `stream ${String(i)}\r\n`);
+              await new Promise((r) => setTimeout(r, 5));
+            }
+          } finally {
+            closeSync(fd);
+          }
+          await new Promise((r) => setTimeout(r, 500));
         },
         // Scrolled back, the view does not move while output comes.
         regions: [{ name: "terminal", selector: ".terminal-surface" }],
@@ -409,6 +571,7 @@ export const MOTION_SCENARIOS = [
       },
     ],
     teardown: async (ctx) => {
+      ctx.app.tmux("copy-mode", "-q", "-t", `${ctx.alphaSession()}:0`);
       ctx.app.tmux(
         "send-keys",
         "-t",
@@ -441,6 +604,112 @@ export const MOTION_SCENARIOS = [
         motion: motion({ monotonic: false }),
       },
     ],
+  },
+  {
+    name: "document-preview",
+    description:
+      "a Markdown preview (gui.document, markdown-preview.devhub) of a long file of uneven blocks: wheel bursts and keys in the preview, the source leading, each settling with the two aligned; and a selection dragged in its text",
+    ...pane,
+    setup: async (ctx) => {
+      await ctx.focus("pane");
+      ctx.nvimSend("<C-\\><C-n><Esc>");
+      ctx.nvimExpr(
+        "execute('silent! only | silent! tabonly | silent! NvimTreeClose | silent! edit! docs/preview.md | MarkdownPreview')",
+      );
+      await ctx.waitIn(
+        "pane",
+        "document.querySelectorAll('.nvim-document-scroll [data-source-line]').length > 40 && !!document.querySelector('.nvim-document img')",
+      );
+      await ctx.settle("pane", 400);
+    },
+    steps: [
+      {
+        name: "wheel-fast-down",
+        act: (ctx) => ctx.wheel("pane", DOC, 14, 120, 16),
+        motion: preview(),
+        check: aligned,
+      },
+      {
+        name: "wheel-slow-up",
+        act: (ctx) => ctx.wheel("pane", DOC, 6, -120, 120),
+        motion: preview(),
+        check: aligned,
+      },
+      {
+        name: "keys-in-preview",
+        prep: (ctx) => ctx.nvimSend("<C-w>l"),
+        act: async (ctx) => {
+          await ctx.press("pane", "C-d");
+          await new Promise((r) => setTimeout(r, 40));
+          await ctx.press("pane", "C-d");
+        },
+        motion: preview(),
+        check: aligned,
+      },
+      {
+        name: "G-in-preview",
+        act: (ctx) => ctx.press("pane", "S-G"),
+        motion: preview(),
+        check: aligned,
+      },
+      {
+        name: "source-leads",
+        prep: (ctx) => ctx.nvimSend("<C-w>h40Gzt"),
+        act: async (ctx) => {
+          await ctx.press("pane", "C-d");
+          await new Promise((r) => setTimeout(r, 40));
+          await ctx.press("pane", "C-d");
+        },
+        motion: preview(),
+        check: aligned,
+      },
+      {
+        name: "selection-drag",
+        prep: (ctx) => ctx.nvimSend("1Gzt"),
+        act: async (ctx) => {
+          const at = await ctx.centre(
+            "pane",
+            ".nvim-document p",
+            "Prose of section 1",
+          );
+          if (!at) throw new Error("no paragraph to select in");
+          const client = await ctx.page("pane");
+          const mouse = (type, x, y, buttons) =>
+            client.send("Input.dispatchMouseEvent", {
+              type,
+              x,
+              y,
+              button: "left",
+              buttons,
+              clickCount: 1,
+            });
+          const [x, y] = at;
+          await mouse("mouseMoved", x - 200, y - 20, 0);
+          await mouse("mousePressed", x - 200, y - 20, 1);
+          for (let k = 1; k <= 8; k++)
+            await mouse("mouseMoved", x - 200 + k * 50, y - 20 + k * 5, 1);
+          await mouse("mouseReleased", x + 200, y + 20, 0);
+        },
+        spec: { only: [] },
+        check: async (ctx) => {
+          const problems = [];
+          const text = await ctx.evalIn("pane", "getSelection().toString()");
+          if (!String(text).includes("paragraph long enough"))
+            problems.push(
+              `the drag selected ${JSON.stringify(text)}, not the paragraph's text`,
+            );
+          const mode = ctx.nvimExpr("mode()").trim();
+          if (mode !== "n")
+            problems.push(`the drag reached Neovim: mode ${mode}`);
+          ctx.nvimSend("<Esc>");
+          await ctx.evalIn("pane", "getSelection().removeAllRanges(), 1");
+          return problems;
+        },
+      },
+    ],
+    teardown: (ctx) => {
+      ctx.nvimExpr("execute('silent! MarkdownPreviewStop | silent! only')");
+    },
   },
   {
     name: "conversation-scroll",
@@ -520,3 +789,17 @@ export const MOTION_SCENARIOS = [
     teardown: (ctx) => ctx.clickText("sidebar", ".sidebar-row", "alpha"),
   },
 ];
+
+/**
+ * A step in motion changes what it draws every frame by design: it is held
+ * to the motion invariants (`motion`) and the per-frame rules, not to the
+ * discrete steps' one change, unless it says otherwise.
+ */
+export const MOTION_SCENARIOS = MOTION.map((scenario) => ({
+  ...scenario,
+  steps: scenario.steps.map((step) =>
+    step.motion && step.spec === undefined
+      ? { ...step, spec: { only: [] } }
+      : step,
+  ),
+}));

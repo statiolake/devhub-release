@@ -14,6 +14,8 @@
  * happens to be current.
  */
 
+import { startupTrace } from "../diagnostics/startupTrace.js";
+import { afterFirstTerminal } from "./launchMilestones.js";
 import { APP_ROOT } from "./appRoot.js";
 import { randomUUID } from "node:crypto";
 import { realpathSync } from "node:fs";
@@ -54,6 +56,7 @@ import {
 	type ModalRequest,
 	type RepositoryStatusWire,
 	EMPTY_BOARD,
+	type OrchestratorFocusHalfWire,
 	type OrchestratorViewWire,
 	type ContextMenuRequestWire,
 	type TooltipRequestWire,
@@ -212,6 +215,10 @@ import {
 	type ShellWindow,
 } from "./shellWindow.js";
 import type { KeyboardHalf, SurfaceArrangement } from "./windowLayout.js";
+import {
+	BoardTerminalKeys,
+	orchestratorFocusMove,
+} from "./boardTerminalKeys.js";
 import {
 	agentTerminalSessionName,
 	clampTerminalShare,
@@ -775,6 +782,9 @@ interface PendingRequest {
 	readonly timer: ReturnType<typeof setTimeout>;
 }
 
+/** The longest the startup sweep waits for the first terminal (`launchMilestones.ts`). */
+const SWEEP_WAIT_MS = 3_000;
+
 export class AppController {
 	private readonly coordinator: AppCoordinator;
 	private cursor = 0;
@@ -1183,7 +1193,15 @@ export class AppController {
 	 * because an Agent *is* a tmux session — there is one socket, one marker
 	 * protocol and one client for both.
 	 */
-	async startRuntimes(userDataPath: string): Promise<void> {
+	/**
+	 * `loginEnvironment`: the login shell already asked (`bootstrapShell`
+	 * starts it as soon as the settings are read, so the shell's start-up
+	 * runs while the controller is built); asked here when not given.
+	 */
+	async startRuntimes(
+		userDataPath: string,
+		loginEnvironment?: Promise<LoginEnvironment>,
+	): Promise<void> {
 		this.userDataPath = userDataPath;
 		const config = this.config;
 		// On a state file that has never existed, the configured socket *is* the
@@ -1214,9 +1232,12 @@ export class AppController {
 		// the terminals and agents launched with it would not find their tools
 		// either. One environment, one resolution: what
 		// DevHub can find and what a shell inside it can find cannot disagree.
-		this.loginEnvironment = await resolveLoginEnvironment({
-			enabled: config.general.import_login_environment,
-		});
+		startupTrace("main:login-env-wait");
+		this.loginEnvironment = await (loginEnvironment ??
+			resolveLoginEnvironment({
+				enabled: config.general.import_login_environment,
+			}));
+		startupTrace("main:login-env");
 		// It lands in DevHub's own process, which is what makes "one
 		// environment" true of VS Code's side as well: the workbench windows,
 		// the extension host and the `git` an extension runs are children of
@@ -1231,6 +1252,9 @@ export class AppController {
 		// built (`terminalRuntimes.ts`) — and the Settings window asks its own
 		// for this Mac, which is what that window is about.
 		this.ptyHost = new PtyHostClient({ launch: electronPtyHostLauncher });
+		// Started now, while the pages load: every launch with a Workspace
+		// open attaches a terminal through it first thing.
+		this.ptyHost.warm();
 		this.terminalsWiring = wireTerminals({
 			ptyHost: this.ptyHost,
 			settings: this.settings,
@@ -1579,11 +1603,29 @@ export class AppController {
 		// Before the sweep, not after: a machine that answers is one this run
 		// owns sessions on, and a crash between the sweep and the first save
 		// must not be what makes DevHub forget where they are.
+		startupTrace("main:wired");
 		await this.saveState();
 		this.stopHearingReconnections = onRuntimeConnected((machine) => {
 			this.sessionSweeper?.machineCameBack(machine);
 		});
-		await this.sessionSweeper.sweepAll();
+		// The sweep is on nobody's way to a window, and the pages wait for
+		// `startRuntimes`: it runs on while they load. It only closes what
+		// nothing accounts for, so a terminal attaching meanwhile (to its
+		// Workspace's session) is never what it closes; and on a launch that
+		// remembers an SSH host it asks that host too, which is a connection.
+		// It asks the same tmux server the first terminal does, so it waits
+		// for that terminal to be drawn (`launchMilestones.ts`).
+		const sweeper = this.sessionSweeper;
+		afterFirstTerminal(() => {
+			void sweeper.sweepAll().then(
+				() => {
+					startupTrace("main:swept");
+				},
+				(error: unknown) => {
+					console.error("[devhub] sweep: failed at startup", error);
+				},
+			);
+		}, SWEEP_WAIT_MS);
 		this.agentReconcilers.follow(this.agentHosts());
 		this.terminalActivity.follow(this.terminalHosts());
 		this.repositoryStatus.start();
@@ -1658,11 +1700,12 @@ export class AppController {
 			panes: {
 				open: async (target, argv) =>
 					(await tmuxOf(target.machine)).openEditorWindow(target, argv),
-				show: async (target, paneId, socketPath) => {
-					await (
-						await tmuxOf(target.machine)
-					).showEditorPane(target, paneId, socketPath);
-				},
+				show: async (target, paneId, socketPath) =>
+					(await tmuxOf(target.machine)).showEditorPane(
+						target,
+						paneId,
+						socketPath,
+					),
 				state: async (target, paneId) =>
 					(await tmuxOf(target.machine)).editorPaneState(target, paneId),
 				kill: async (target, paneId) => {
@@ -2161,6 +2204,9 @@ export class AppController {
 				this.keyboardInSidebar = false;
 				void this.showOrchestratorTerminal().catch(report);
 			},
+			swapOrchestratorFocus: () => {
+				this.swapOrchestratorFocus();
+			},
 			// The screen first (a deliberate move, as the row's click is),
 			// then the composer on it.
 			openOrchestratorRequest: () => {
@@ -2550,13 +2596,7 @@ export class AppController {
 		const model = this.coordinator.model;
 		// A click into the Terminal tab, or out of it into the board or the
 		// orchestrator's pane: where the keys stay while the tab is shown.
-		if (this.boardTerminalKeys !== undefined && pane.kind !== "terminal") {
-			const keys = pane.kind === "editor";
-			if (keys !== this.boardTerminalKeys) {
-				this.boardTerminalKeys = keys;
-				this.publishLayoutState();
-			}
-		}
+		if (this.boardTerminalKeys.focused(pane.kind)) this.publishLayoutState();
 		if (pane.kind === "terminal") {
 			if (model.paneFocus === pane.terminalId) return;
 			this.dispatchOwn({
@@ -4875,9 +4915,7 @@ export class AppController {
 		// orchestrator's pane (`paneFocused`).
 		const onBoardTerminal =
 			surface.kind === "agent" && boardTerminalKey !== undefined;
-		if (!onBoardTerminal) this.boardTerminalKeys = undefined;
-		else if (this.boardTerminalKeys === undefined)
-			this.boardTerminalKeys = true;
+		this.boardTerminalKeys.shown(onBoardTerminal);
 		const keyboard: KeyboardHalf = this.keyboardInSidebar
 			? "sidebar"
 			: paneFocus !== undefined
@@ -4885,7 +4923,7 @@ export class AppController {
 				: surface.kind === "editor" ||
 					  (surface.kind === "split" &&
 							snapshot.selection.context.kind !== "agent") ||
-					  (onBoardTerminal && this.boardTerminalKeys === true)
+					  (onBoardTerminal && this.boardTerminalKeys.inTerminal)
 					? "editor"
 					: "agents";
 		// While a divider is being dragged the views follow the pointer as
@@ -4926,11 +4964,8 @@ export class AppController {
 		this.publishAreas(shell);
 	}
 
-	/**
-	 * Whether the keys are the Terminal tab's while it is on screen:
-	 * undefined while it is not, so choosing it again starts in it.
-	 */
-	private boardTerminalKeys: boolean | undefined;
+	/** Whether the keys are the Terminal tab's while it is on screen. */
+	private readonly boardTerminalKeys = new BoardTerminalKeys();
 
 	/**
 	 * The Workspace whose editor area the Orchestrator's Terminal tab shows,
@@ -8270,12 +8305,59 @@ export class AppController {
 	}
 
 	/**
+	 * `Cmd+Q O` on the Orchestrator row, as tmux's `prefix o`: the keys to
+	 * the other of the screen's two halves. The conversation is the
+	 * orchestrator agent's pane — a GUI one's composer, in the Conversations
+	 * view; a TUI one's terminal, in the Agents view. The board is the
+	 * board, or, while the Terminal tab is shown, that tab's terminal, put
+	 * there as choosing the tab puts them (`BoardTerminalKeys`). From the
+	 * Sidebar it is the other half from the one the screen has.
+	 *
+	 * Main knows which half has them in every case but one: a TUI
+	 * orchestrator's pane and the board are one page, whose own focus says
+	 * which, so the page is asked for the other (`toggle`,
+	 * `shell/agents/orchestratorFocus.ts`) — and with the Terminal tab shown
+	 * it chooses the tab, which comes back here as the tab's click does.
+	 */
+	private swapOrchestratorFocus(): void {
+		if (this.coordinator.model.selection.context.kind !== "orchestrator")
+			return;
+		const window = shellWindow();
+		const state = window.layoutState();
+		const gui = state.conversation === "beside-board";
+		const boardTerminal = state.boardTerminal !== undefined;
+		this.keyboardInSidebar = false;
+		const move = orchestratorFocusMove({
+			inBoardTerminal: this.boardTerminalKeys.inTerminal,
+			boardTerminalShown: boardTerminal,
+			gui,
+			keysOnBoard: window.keysOnBoard(),
+		});
+		if (move === "conversation") {
+			// Out of the Terminal tab's terminal, if that had them.
+			this.boardTerminalKeys.focused("agents");
+			window.chooseBoardKeys(false);
+		} else if (move === "board-terminal") {
+			this.boardTerminalKeys.chosen();
+		} else if (move === "board") {
+			window.chooseBoardKeys(true);
+		}
+		this.publishLayoutState();
+		window.focusSurface();
+		// The Terminal tab's terminal is a page of its own and needs no word.
+		if (move !== "board-terminal") {
+			const half: OrchestratorFocusHalfWire = move;
+			this.send(CHANNELS.focusOrchestratorHalf, half);
+		}
+	}
+
+	/**
 	 * The Orchestrator screen on its Terminal tab, the keys in it: a file
 	 * sent there (`explicit`, a place of its own), or `Cmd+Q E` on the row
 	 * (the tab chosen, written over the entry on screen as a click is).
 	 */
 	private async showOrchestratorTerminal(reason?: "explicit"): Promise<void> {
-		this.boardTerminalKeys = true;
+		this.boardTerminalKeys.chosen();
 		// A view said without `explicit` only writes over the entry on the
 		// row, and selects nothing: the row is selected first.
 		if (
@@ -9873,10 +9955,31 @@ export class AppController {
 		} catch (error) {
 			throw namedFailure(error);
 		}
+		// The Orchestrator's Terminal tab chosen — its tab, the selected one
+		// clicked again, the row's Show Editor — is the keys put in it, as
+		// `Cmd+Q E` puts them, whatever had them: the Sidebar, or the board,
+		// which the press on the tab itself (in the board's header) has just
+		// made theirs (`paneFocused`). Only the first show used to: after a
+		// click in the header, choosing the tab left them in the board.
+		const choseBoardTerminal =
+			intent.type === "show_orchestrator_view" &&
+			intent.view.kind === "terminal";
+		if (choseBoardTerminal) {
+			this.keyboardInSidebar = false;
+			this.boardTerminalKeys.chosen();
+		}
 		const settled =
 			intent.type === "set_agent_managed"
 				? await this.handAgentOver(intent.agentId, intent.managed)
 				: await this.dispatchAwaiting(intent);
+		if (choseBoardTerminal) {
+			// Again: the press's own focus may have come in meanwhile.
+			this.boardTerminalKeys.chosen();
+			this.publishLayoutState();
+			// Placed even when the arrangement already said so: the press
+			// that chose the tab put the keyboard in the board's page.
+			shellWindow().focusSurface();
+		}
 
 		// Selecting the Editor activity is the moment its view has to exist. It is
 		// done here rather than in the model because a view is an effect on the

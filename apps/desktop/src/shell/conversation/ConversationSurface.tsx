@@ -22,7 +22,8 @@
  * transcript's place says what the pane is for. Beside the conversation, when
  * the pane is wide, a column of subagents; in its place, a subagent the
  * person maximized (`SubagentPanes`). Esc and Ctrl+C stop a running turn from anywhere in the
- * pane, as they do in a terminal Agent; being shown puts the keyboard in the
+ * pane, as they do in a terminal Agent (Ctrl+B is the composer's own: what the
+ * turn waits on goes to the background from its call's row); being shown puts the keyboard in the
  * composer, as being shown puts it in a terminal Agent's xterm. Cmd+F opens
  * the find bar (`FindBar`), and F3 / Shift+F3 step through its matches from
  * anywhere in the pane while it is open. "Anywhere in the pane" includes the
@@ -32,6 +33,7 @@
  * the chords after it never reach here — main takes them first.
  */
 
+import { startupMark } from "../startupMarks";
 import {
   useCallback,
   useEffect,
@@ -205,7 +207,10 @@ export function ConversationSurface({
     arrivals,
   });
   useLayoutEffect(() => {
-    if (!hidden) perfProbe("conversation-committed", transcript);
+    if (!hidden) {
+      perfProbe("conversation-committed", transcript);
+      startupMark("conversation:first-commit");
+    }
   }, [hidden, transcript]);
   useNoReplayOnShow(surface, hidden, maximized?.id);
 

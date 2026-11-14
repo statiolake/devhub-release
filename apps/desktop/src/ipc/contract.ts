@@ -701,6 +701,12 @@ export interface OrchestratorNextDeliveryWire {
 export type OrchestratorModeWire = "full" | "saving" | "off";
 
 /**
+ * Where `Cmd+Q O` puts the keys in a page of the Orchestrator screen: its
+ * board, its conversation, or the other of the two (`toggle`).
+ */
+export type OrchestratorFocusHalfWire = "board" | "conversation" | "toggle";
+
+/**
  * The Orchestrator screen's board: the tasks by status, the orchestrator,
  * and its mode. Pushed whenever any of it moves.
  */
@@ -895,6 +901,16 @@ export interface OrchestratorActionsBridge {
 	/** `Cmd+Q +` / the palette: open the board's request composer. */
 	onOpenOrchestratorRequest(listener: () => void): () => void;
 	/**
+	 * `Cmd+Q O` on the Orchestrator row: where in this page the keys go —
+	 * the board, the orchestrator agent's pane (its composer, or its TUI
+	 * terminal), or (`toggle`, the TUI page, where both are drawn) the other
+	 * of the two from where the page's focus is. See
+	 * `shell/agents/orchestratorFocus.ts`.
+	 */
+	onFocusOrchestratorHalf(
+		listener: (half: OrchestratorFocusHalfWire) => void,
+	): () => void;
+	/**
 	 * What the left pane is showing, for the window's title: main names the
 	 * window (`main/shell/shellTitle.ts`), so the page says only which
 	 * task — an id, never a body.
@@ -1087,6 +1103,16 @@ export interface ContextMenuItemWire {
 	readonly label: string;
 	/** Draw a separator above this item (the destructive ones stand apart). */
 	readonly separatorBefore?: true;
+	/** Shown greyed, and cannot be chosen. */
+	readonly enabled?: false;
+	/**
+	 * The key that does the same, as an Electron accelerator (`Ctrl+V`,
+	 * `Shift+R`), shown in the menu's key column. Display only: the page
+	 * keeps its keys.
+	 */
+	readonly accelerator?: string;
+	/** Items under this one; it is not chosen itself. */
+	readonly submenu?: readonly ContextMenuItemWire[];
 }
 
 /**
@@ -1960,6 +1986,15 @@ export interface PaneBridge
 		AppearanceBridge,
 		TerminalSurfaceBridge {
 	/**
+	 * Put a Neovim's menu up over the window, as a native menu (a link's
+	 * right-click in a `gui.document`; `gui.menu`, a view's
+	 * `on_context_menu`). Resolves to the id chosen, or
+	 * `undefined`. `at` is in this page's coordinates.
+	 */
+	showContextMenu(request: ContextMenuRequestWire): Promise<string | undefined>;
+	/** Copy text, with DevHub's "copied" notice (a link menu's Copy Link). */
+	copyText(text: string): Promise<void>;
+	/**
 	 * What the terminal's panes are — the shown window's, which is active,
 	 * every pane's mode and `@devhub-nvim` — for the Neovims drawn over them;
 	 * `null` once the surface goes (`main/editor/terminalNeovims.ts`, "Where
@@ -2481,6 +2516,7 @@ export const CHANNELS = {
 	setOrchestratorMode: "devhub:set-orchestrator-mode",
 	sendOrchestratorRequest: "devhub:send-orchestrator-request",
 	openOrchestratorRequest: "devhub:open-orchestrator-request",
+	focusOrchestratorHalf: "devhub:focus-orchestrator-half",
 	reportOrchestratorView: "devhub:report-orchestrator-view",
 	openOrchestratorFile: "devhub:open-orchestrator-file",
 	openLinkedFile: "devhub:open-linked-file",

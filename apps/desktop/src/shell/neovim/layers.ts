@@ -23,6 +23,12 @@ import {
   type ComponentNode,
   type HlTable,
 } from "./components";
+import {
+  DOCUMENT_EVENTS,
+  NO_DOCUMENTS,
+  applyDocumentEvent,
+  type DocumentLayers,
+} from "./documents";
 
 export interface ViewItem {
   /** The buffer line (1-based) the item is. */
@@ -53,6 +59,15 @@ export interface ViewContent {
   readonly indent?: number | undefined;
   /** Every item at least this tall (pixels), its content centred: a dense list. */
   readonly rowHeight?: number | undefined;
+  /** It has a menu (`on_context_menu`): a right-click on an item puts it up. */
+  readonly menu?: true | undefined;
+  /** A row above the items that is not one (a list's title), unframed. */
+  readonly header?: ComponentNode | undefined;
+  /**
+   * Each heading held at the top while the items under it (to the next
+   * heading) scroll, pushed up by the next (`pinnedHeading`).
+   */
+  readonly stickyHeadings?: true | undefined;
 }
 
 export interface InlineContent {
@@ -144,6 +159,8 @@ export interface ViewFrame {
   readonly status: ComponentNode | undefined;
   readonly previewTitle: ComponentNode | undefined;
   readonly placeholder: string | undefined;
+  /** At the hint row's right end: buttons (a composer's send, cancel). */
+  readonly actions?: ComponentNode | undefined;
 }
 
 export interface FrameRect {
@@ -182,9 +199,14 @@ export interface FramePlace {
       })
     | undefined;
   readonly preview: (FrameRect & { readonly win: number }) | undefined;
+  /**
+   * A frame round an editable window (`gui.frame`): `list` is that
+   * window, drawn as Neovim's cells, not rows.
+   */
+  readonly editor?: boolean;
 }
 
-export interface Layers {
+export interface Layers extends DocumentLayers {
   readonly views: ReadonlyMap<number, ViewContent>;
   readonly inlines: ReadonlyMap<number, InlineContent>;
   readonly placedViews: readonly ViewPlace[];
@@ -213,6 +235,7 @@ export const NO_LAYERS: Layers = {
   popupScrolls: new Map(),
   placedFrames: [],
   settled: 0,
+  ...NO_DOCUMENTS,
 };
 
 /** The events this reducer takes. */
@@ -228,6 +251,8 @@ export const LAYER_EVENTS: ReadonlySet<string> = new Set([
   "popup_pane",
   "layers",
   "settled",
+  // `gui.document` (`documents.ts`)
+  ...DOCUMENT_EVENTS,
 ]);
 
 type Rec = Readonly<Record<string, unknown>>;
@@ -295,6 +320,7 @@ function viewContent(id: number, p: Rec): ViewContent {
     })
     .sort((a, b) => a.line - b.line);
   const frame = viewFrame(p["frame"]);
+  const header = parseNode(p["header"]);
   const indent = num(p, "indent");
   const rowHeight = num(p, "row_height");
   return {
@@ -309,6 +335,9 @@ function viewContent(id: number, p: Rec): ViewContent {
     hl: parseHlTable(p["hl"]),
     keys: keyList(p["keys"]),
     ...(frame ? { frame } : {}),
+    ...(p["menu"] === true ? { menu: true as const } : {}),
+    ...(header ? { header } : {}),
+    ...(p["sticky_headings"] === true ? { stickyHeadings: true as const } : {}),
   };
 }
 
@@ -328,6 +357,7 @@ function viewFrame(value: unknown): ViewFrame | undefined {
     title: parseNode(f["title"]),
     status: parseNode(f["status"]),
     previewTitle: parseNode(f["preview_title"]),
+    actions: parseNode(f["actions"]),
     placeholder:
       typeof f["placeholder"] === "string" ? f["placeholder"] : undefined,
   };
@@ -404,6 +434,7 @@ function framePlace(value: unknown): FramePlace[] {
           : undefined,
       preview:
         pvRect && pvWin !== undefined ? { ...pvRect, win: pvWin } : undefined,
+      ...(r["editor"] === true ? { editor: true } : {}),
     },
   ];
 }
@@ -602,6 +633,6 @@ export function applyLayerEvent(
         placedFrames: luaList(p["frames"]).flatMap(framePlace),
       };
     default:
-      return state;
+      return applyDocumentEvent(state, kind, payload);
   }
 }

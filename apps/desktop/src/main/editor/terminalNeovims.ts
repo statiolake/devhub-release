@@ -42,6 +42,8 @@
  * every page.
  */
 
+import { startupTrace } from "../diagnostics/startupTrace.js";
+import { terminalShown } from "../shell/launchMilestones.js";
 import type { RuntimeId } from "../runtime/runtime.js";
 import type { WorkspaceTerminalTarget } from "../terminal/ports.js";
 
@@ -487,6 +489,8 @@ export class TerminalNeovims {
 	 * they are until a page speaks for the terminal again.
 	 */
 	controlPanes(terminalId: string, panes: ControlPanes | undefined): void {
+		// A terminal's page says what its panes are once it has drawn them.
+		if (panes !== undefined && panes.panes.length > 0) terminalShown();
 		const watch = this.watches.get(terminalId);
 		if (watch === undefined) {
 			// The page can say it before main has heard of the terminal.
@@ -528,7 +532,24 @@ export class TerminalNeovims {
 					.map((pane) => [pane.paneId, pane.socket]),
 			),
 		});
+		const wasCovered = control.panes.covered;
 		control.panes = panes;
+		// Something tmux's prefix opened covers the panes (display-panes, a
+		// prompt, a menu, the chooser): the key after the prefix was typed,
+		// whichever way it reached tmux (the page's own handing of it is not
+		// seen here as a key). The prefix is done: its keys come back once
+		// what covers the panes has gone. Left armed, they never came back:
+		// the keys typed after display-panes' numbers went to tmux, not to
+		// the Neovim (the stability suite's chaos, prefix q then Escape).
+		if (
+			!wasCovered &&
+			panes.covered &&
+			watch.lend?.kind === "prefix" &&
+			watch.lend.armed
+		) {
+			watch.lend = { kind: "prefix", armed: false };
+			this.settle(watch);
+		}
 		this.applyControl(watch);
 		// A hint that says what is confirmed already (a control client read
 		// it, `paneSocket`) needs no reading.
@@ -555,6 +576,7 @@ export class TerminalNeovims {
 		paneId: string,
 		socket: string,
 	): string | undefined {
+		startupTrace(`overlay:pane-socket ${paneId}`);
 		const watch = this.watches.get(terminalId);
 		const control = watch?.control;
 		if (watch === undefined || control === undefined || this.disposed)
@@ -849,11 +871,13 @@ export class TerminalNeovims {
 		this.readings += 1;
 		const started = this.readings;
 		let sockets: ReadonlyMap<string, string> | undefined;
+		startupTrace("overlay:confirm");
 		try {
 			sockets = await this.options.ports.read(watch.terminal, this.enabled);
 		} catch {
 			sockets = undefined;
 		}
+		startupTrace("overlay:confirmed");
 		const control = watch.control;
 		if (sockets === undefined || control === undefined || this.disposed) return;
 		control.confirmed = new Map(
@@ -907,6 +931,7 @@ export class TerminalNeovims {
 				attached: false,
 			};
 			this.serial += 1;
+			startupTrace(`overlay:new ${overlay.key}`);
 			watch.overlays.set(pane.paneId, overlay);
 			this.byKey.set(overlay.key, overlay);
 			changed = true;

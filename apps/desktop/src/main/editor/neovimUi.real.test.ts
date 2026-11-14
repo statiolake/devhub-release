@@ -15,6 +15,7 @@ import { afterEach, describe, expect, it } from "vitest";
 import { NeovimClient } from "./neovimRpc.js";
 import {
 	NeovimUi,
+	SETUP_CHUNKS,
 	type NeovimUiSink,
 	type WindowLayoutReport,
 } from "./neovimUi.js";
@@ -28,6 +29,7 @@ import {
 	type NeovimUiState,
 } from "../../shell/neovim/redraw.js";
 import { floatLabelsOf } from "../../shell/neovim/frame.js";
+import { PAINT_THEME_EVENT } from "../../ipc/neovimPaintTheme.js";
 import { TEST_NVIM } from "./testNeovim.js";
 
 const NVIM = TEST_NVIM;
@@ -384,7 +386,10 @@ describe.skipIf(NVIM === undefined)("DevHub as a real Neovim's UI", () => {
 			// One request: DevHub's setup, then the attach.
 			expect(attaches).toHaveLength(1);
 			expect(attaches[0]).toMatch(
-				/^(nvim_exec_lua\+){9}nvim_ui_attach\+nvim_exec_lua$/,
+				// each of DevHub's chunks, the first-UI check, _before_attach, then the attach
+				new RegExp(
+					`^(nvim_exec_lua\\+){${String(SETUP_CHUNKS.length + 2)}}nvim_ui_attach\\+nvim_exec_lua$`,
+				),
 			);
 			expect(first.asked).not.toContain("nvim_ui_detach");
 			expect(await first.ui.request("nvim_exec_lua", [sizes, []])).toEqual([
@@ -907,6 +912,62 @@ describe.skipIf(NVIM === undefined)("DevHub as a real Neovim's UI", () => {
 		h.ui.client.close();
 	});
 
+	it("pushes its paint theme before the first redraw, and at a ColorScheme before the redraw that shows it", async () => {
+		const client = await startNvim();
+		/** The pushed themes' Normal grounds and the flushes, in the order they came. */
+		const order: string[] = [];
+		const state = initialUiState();
+		const sink: NeovimUiSink = {
+			redraw: (batches) => {
+				if (applyRedraw(state, batches).flushed)
+					order.push(`flush ${String(state.defaults.background)}`);
+			},
+			guiWindows: () => undefined,
+			guiOpen: () => undefined,
+			guiClose: () => undefined,
+			guiSend: () => undefined,
+			guiEvent: (kind, payload) => {
+				if (kind !== PAINT_THEME_EVENT) return;
+				const bg = (
+					payload as { groups?: { Normal?: { bg?: number } } } | undefined
+				)?.groups?.Normal?.bg;
+				order.push(`theme ${String(bg)}`);
+			},
+		};
+		const ui = new NeovimUi(client, {
+			read: () => Promise.resolve(""),
+			write: () => undefined,
+		});
+		await ui.attach(sink, 60, 20);
+		const waitFor = async (check: () => boolean, what: string) => {
+			const deadline = Date.now() + 5_000;
+			while (!check()) {
+				if (Date.now() > deadline)
+					throw new Error(`timed out waiting for ${what}: ${order.join(", ")}`);
+				await new Promise((resolve) => setTimeout(resolve, 20));
+			}
+		};
+		await waitFor(() => order.some((o) => o.startsWith("flush")), "a flush");
+		// The attach's: before any flush.
+		expect(order[0]).toMatch(/^theme /u);
+		order.length = 0;
+		await ui.request("nvim_exec_lua", [
+			"vim.cmd('highlight Normal guibg=#102030 guifg=#e0e0e0'); vim.api.nvim_exec_autocmds('ColorScheme', {})",
+			[],
+		]);
+		const ground = String(0x102030);
+		await waitFor(
+			() => order.includes(`flush ${ground}`),
+			"the recoloured flush",
+		);
+		// Pushed with the new grounds, ahead of the flush that shows them.
+		expect(order.indexOf(`theme ${ground}`)).toBeGreaterThanOrEqual(0);
+		expect(order.indexOf(`theme ${ground}`)).toBeLessThan(
+			order.indexOf(`flush ${ground}`),
+		);
+		ui.client.close();
+	});
+
 	it("sends toasts, and places an image where its windows show it", async () => {
 		const h = await attached(60, 20);
 		const hasBase64 = (await h.ui.request("nvim_exec_lua", [
@@ -1250,6 +1311,116 @@ describe.skipIf(NVIM === undefined)("DevHub as a real Neovim's UI", () => {
 			]),
 		).toBe("beta pregamma");
 		expect(popups()[0]).toMatchObject({ row: 1, col: 5 });
+		h.ui.client.close();
+	});
+
+	it("puts a view's menu up for a right-click and <S-F10>, and runs what is chosen", async () => {
+		const h = await attached(60, 20);
+		const waitFor = async (check: () => boolean, what: string) => {
+			const deadline = Date.now() + 3_000;
+			while (!check()) {
+				if (Date.now() > deadline)
+					throw new Error(`timed out waiting for ${what}`);
+				await new Promise((resolve) => setTimeout(resolve, 20));
+			}
+		};
+		const menus = () =>
+			h.gui.events
+				.filter((e) => e.kind === "menu")
+				.map((e) => e.payload as Record<string, unknown>);
+		const lua = (code: string, args: unknown[] = []) =>
+			h.ui.request("nvim_exec_lua", [code, args]);
+		await lua(`local gui = require('devhub_gui')
+			local buf = vim.api.nvim_create_buf(false, true)
+			vim.api.nvim_buf_set_lines(buf, 0, -1, false, { 'one', 'two', 'three' })
+			_G.chosen = {}
+			_G.asked = {}
+			_G.view = gui.view{ buf = buf, win = 'vsplit',
+				on_context_menu = function(lnum)
+					table.insert(_G.asked, lnum)
+					if lnum == 3 then return nil end
+					return {
+						{ label = 'Open', accelerator = '<CR>', on_select = function() table.insert(_G.chosen, 'open' .. lnum) end },
+						{ label = 'Gone', enabled = false },
+						{ separator = true },
+						{ label = 'More', submenu = { { label = 'Deep', accelerator = 'gy' } } },
+					}
+				end }
+			_G.win = vim.api.nvim_get_current_win()`);
+		const view = (await lua("return _G.view.id")) as number;
+		const win = (await lua("return _G.win")) as number;
+		await waitFor(
+			() =>
+				h.gui.events.some(
+					(e) =>
+						e.kind === "view" &&
+						(e.payload as { menu?: unknown }).menu === true,
+				),
+			"the view, said to have a menu",
+		);
+		// A right-click on line 2: the cursor goes there, the menu is put up
+		// at the pointer with the items as data.
+		await lua("require('devhub_gui')._view_menu(...)", [view, win, 2, 40, 50]);
+		await waitFor(() => menus().length === 1, "the menu");
+		const menu = menus()[0] as {
+			id: number;
+			items: unknown;
+			at: unknown;
+			line: number;
+			view: number;
+		};
+		expect(menu).toMatchObject({ line: 2, view, at: { x: 40, y: 50 } });
+		expect(menu.items).toEqual([
+			{ id: "1", label: "Open", enabled: true, keys: "<CR>" },
+			{ label: "Gone", enabled: false, id: "2" },
+			{ separator: true },
+			{
+				label: "More",
+				enabled: true,
+				submenu: [{ id: "3", label: "Deep", enabled: true, keys: "gy" }],
+			},
+		]);
+		expect(await lua("return vim.api.nvim_win_get_cursor(0)[1]")).toBe(2);
+		await lua("require('devhub_gui')._menu_done(...)", [menu.id, "1"]);
+		expect(await lua("return _G.chosen")).toEqual(["open2"]);
+		// Answered once: a second answer for it does nothing.
+		await lua("require('devhub_gui')._menu_done(...)", [menu.id, "1"]);
+		expect(await lua("return _G.chosen")).toEqual(["open2"]);
+		// The keyboard: <S-F10> on the cursor's item, under it (no pointer).
+		await lua("vim.api.nvim_win_set_cursor(0, { 1, 0 })");
+		await h.ui.request("nvim_input", ["<S-F10>"]);
+		await waitFor(() => menus().length === 2, "the keyboard's menu");
+		const keyed = menus()[1] as { id: number; line: number; at?: unknown };
+		expect(keyed.line).toBe(1);
+		expect(keyed.at).toBeUndefined();
+		await lua("require('devhub_gui')._menu_done(...)", [keyed.id, null]);
+		expect(await lua("return _G.chosen")).toEqual(["open2"]);
+		// An item with nothing to offer puts nothing up.
+		await lua("vim.api.nvim_win_set_cursor(0, { 3, 0 })");
+		await h.ui.request("nvim_input", ["<S-F10>"]);
+		await new Promise((resolve) => setTimeout(resolve, 200));
+		expect(await lua("return _G.asked")).toEqual([2, 1, 3]);
+		expect(menus()).toHaveLength(2);
+		// A standalone menu: items checked, on_select(item, index).
+		await lua(`_G.picked = nil
+			require('devhub_gui').menu{ items = { { label = 'A' }, '-', { label = 'B' } },
+				on_select = function(item, i) _G.picked = item.label .. i end }`);
+		await waitFor(() => menus().length === 3, "the standalone menu");
+		await lua("require('devhub_gui')._menu_done(...)", [
+			(menus()[2] as { id: number }).id,
+			"2",
+		]);
+		expect(await lua("return _G.picked")).toBe("B2");
+		expect(
+			await lua(
+				"return (select(2, pcall(require('devhub_gui').menu, { items = { { label = 1 } } })))",
+			),
+		).toMatch(/items\[1\]\.label must be a string/);
+		// The view gone: its <S-F10> with it.
+		await lua("_G.view:close()");
+		expect(
+			await lua("return vim.fn.maparg('<S-F10>', 'n', false, true).buffer"),
+		).toBeNull();
 		h.ui.client.close();
 	});
 
@@ -1628,6 +1799,115 @@ describe.skipIf(NVIM === undefined)("DevHub as a real Neovim's UI", () => {
 			"the status",
 		);
 		await h.ui.request("nvim_exec_lua", ["_G.view:close()", []]);
+		await waitFor(() => last("view_clear") !== undefined, "closed");
+		await waitFor(() => frames().length === 0, "unplaced");
+		h.ui.client.close();
+	}, 20_000);
+
+	it("frames an editable window: its cells the body, the title band above, the hints and buttons below", async () => {
+		const h = await attached(80, 24);
+		const waitFor = async (check: () => boolean, what: string) => {
+			const deadline = Date.now() + 3_000;
+			while (!check()) {
+				if (Date.now() > deadline)
+					throw new Error(`timed out waiting for ${what}`);
+				await new Promise((resolve) => setTimeout(resolve, 20));
+			}
+		};
+		const last = (kind: string) =>
+			h.gui.events.filter((e) => e.kind === kind).at(-1)?.payload as
+				| Record<string, unknown>
+				| undefined;
+		const frames = () =>
+			(last("layers")?.["frames"] ?? []) as Record<string, unknown>[];
+		// A composer: a body over a blank float a row taller each way, one
+		// cell in, with the body current in Insert mode.
+		await h.ui.request("nvim_exec_lua", [
+			`local gui = require('devhub_gui')
+			local frame = vim.api.nvim_open_win(vim.api.nvim_create_buf(false, true), false,
+				{ relative = 'editor', row = 3, col = 4, width = 42, height = 10, style = 'minimal', focusable = false, zindex = 60 })
+			local bbuf = vim.api.nvim_create_buf(false, true)
+			vim.api.nvim_buf_set_lines(bbuf, 0, -1, false, { 'first', 'second' })
+			local body = vim.api.nvim_open_win(bbuf, true,
+				{ relative = 'editor', row = 5, col = 5, width = 40, height = 6, style = 'minimal', zindex = 61 })
+			_G.sent = 0
+			_G.composer = gui.frame{ win = frame, body = body,
+				title = { type = 'text', text = 'Comment' },
+				keys = { { '<C-s>', 'send' } },
+				actions = { type = 'button', text = 'Send', on_click = function() _G.sent = _G.sent + 1 end } }
+			_G.frame_win, _G.body_win = frame, body
+			vim.cmd('startinsert!')`,
+			[],
+		]);
+		await waitFor(() => frames().length === 1, "the frame placed");
+		const view = last("view") as {
+			id: number;
+			items: unknown[];
+			keys: unknown;
+			frame: {
+				title?: { text?: string };
+				actions?: { text?: string };
+				editor?: boolean;
+			};
+		};
+		// No items: the body's lines are its cells, not rows.
+		expect(view.items).toEqual([]);
+		expect(view.keys).toEqual([["<C-s>", "send"]]);
+		expect(view.frame).toMatchObject({
+			title: { text: "Comment" },
+			actions: { text: "Send" },
+			editor: true,
+		});
+		const placed = frames()[0] as Record<string, unknown>;
+		expect(placed["editor"]).toBe(true);
+		expect(placed["frame"]).toMatchObject({
+			row: 3,
+			col: 4,
+			width: 42,
+			height: 10,
+		});
+		expect(placed["list"]).toMatchObject({
+			row: 5,
+			col: 5,
+			width: 40,
+			height: 6,
+			current: true,
+		});
+		// Its windows, claimed for the page: the frame and the body.
+		expect((placed as { wins: number[] }).wins).toHaveLength(2);
+		// Typing is Neovim's: the body's buffer changes, no view is sent for it.
+		const views = h.gui.events.filter((e) => e.kind === "view").length;
+		await h.ui.request("nvim_input", ["typed"]);
+		await waitFor(() => frames()[0] !== placed, "placed again");
+		expect(
+			await h.ui.request("nvim_exec_lua", [
+				"return vim.api.nvim_buf_get_lines(vim.api.nvim_win_get_buf(_G.body_win), 0, -1, false)",
+				[],
+			]),
+		).toEqual(["firsttyped", "second"]);
+		expect(h.gui.events.filter((e) => e.kind === "view").length).toBe(views);
+		// A button's click runs its Lua; the parts change by :frame.
+		const action = (view.frame.actions as { action?: number }).action;
+		await h.ui.request("nvim_exec_lua", [
+			"require('devhub_gui')._frame_action(...)",
+			[view.id, action],
+		]);
+		expect(await h.ui.request("nvim_exec_lua", ["return _G.sent", []])).toBe(1);
+		await h.ui.request("nvim_exec_lua", [
+			"_G.composer:frame{ status = { type = 'text', text = 'draft' } }",
+			[],
+		]);
+		await waitFor(
+			() =>
+				(last("view")?.["frame"] as { status?: { text?: string } } | undefined)
+					?.status?.text === "draft",
+			"the status",
+		);
+		// Closing the frame's float ends it.
+		await h.ui.request("nvim_exec_lua", [
+			"vim.api.nvim_win_close(_G.body_win, true); vim.api.nvim_win_close(_G.frame_win, true)",
+			[],
+		]);
 		await waitFor(() => last("view_clear") !== undefined, "closed");
 		await waitFor(() => frames().length === 0, "unplaced");
 		h.ui.client.close();

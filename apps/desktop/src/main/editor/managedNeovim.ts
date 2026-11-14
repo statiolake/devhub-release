@@ -39,6 +39,7 @@
  * tested with fakes and the tmux half against a real server separately.
  */
 
+import { startupTrace } from "../diagnostics/startupTrace.js";
 import { createHash } from "node:crypto";
 import { mkdir, rm, stat } from "node:fs/promises";
 import { join } from "node:path";
@@ -66,13 +67,16 @@ export interface EditorPanes {
 	): Promise<string>;
 	/**
 	 * Make the pane's window the one the session shows, the pane active, and
-	 * name its Neovim's socket (on its machine) for the overlay.
+	 * name its Neovim's socket (on its machine) for the overlay — only if its
+	 * program is running. Answers the pane's state as read for it, which is
+	 * how a jump learns its Neovim's pane went (one tmux command, over SSH
+	 * one round trip, and not a `state` before it).
 	 */
 	show(
 		target: WorkspaceTerminalTarget,
 		paneId: string,
 		socketPath: string,
-	): Promise<void>;
+	): Promise<PaneState>;
 	/** Whether `paneId` is one of this Workspace's panes, and running. */
 	state(target: WorkspaceTerminalTarget, paneId: string): Promise<PaneState>;
 	kill(target: WorkspaceTerminalTarget, paneId: string): Promise<void>;
@@ -193,6 +197,13 @@ interface ServerRecord {
  * `message` for the CLI and the link, and `window` for the Workspace's
  * `devhub-nvim` window (`failureArgv`), which shows it in place of Neovim.
  */
+/** A jump's show found its Neovim's pane not running. */
+class PaneNotRunning extends Error {
+	constructor(readonly state: Exclude<PaneState, "alive">) {
+		super(`Neovim's pane is ${state}`);
+	}
+}
+
 export class NeovimStartFailure extends Error {
 	constructor(
 		message: string,
@@ -437,6 +448,9 @@ function isRefused(error: unknown): boolean {
 	return code === "ECONNREFUSED" || code === "ENOENT" || code === "ENOTSOCK";
 }
 
+/** How often a local Neovim's socket is looked for while it starts. */
+const LOCAL_SOCKET_POLL_MS = 5;
+
 function delay(ms: number): Promise<void> {
 	return new Promise((resolve) => setTimeout(resolve, ms));
 }
@@ -580,6 +594,13 @@ export class ManagedNeovims {
 					await this.openIn(target, record, file, started);
 					return { started };
 				} catch (error) {
+					if (error instanceof PaneNotRunning && !started) {
+						// Found ended at the show: put away as `server` would
+						// have, and the jump goes on to the next one.
+						await this.retire(target, record, error.state);
+						if (ended >= MAX_ENDED_PER_JUMP) throw error;
+						continue;
+					}
 					// Only its end. A Neovim started for this jump that ends
 					// is said, not started for ever; one found running may be
 					// on its way out (`:q` typed as the jump came: adopted
@@ -612,7 +633,14 @@ export class ManagedNeovims {
 		// One adopted whose pane could not be named is still opened in, and
 		// only not brought to the front.
 		if (record.paneId !== undefined) {
-			await this.panes.show(target, record.paneId, record.socketPath);
+			const pane = await this.panes.show(
+				target,
+				record.paneId,
+				record.socketPath,
+			);
+			// Its pane's state is read here, not before (`server`): one that
+			// is not running is a Neovim that ended.
+			if (pane !== "alive") throw new PaneNotRunning(pane);
 		}
 		if (file.waitMarkerPath !== undefined) {
 			record.waitMarkers.add(file.waitMarkerPath);
@@ -623,8 +651,11 @@ export class ManagedNeovims {
 				? Math.max(1, record.startingUntil - Date.now())
 				: undefined;
 		try {
-			await this.leaveBlockingPrompt(record.client, timeoutMs);
-			await record.client.request(
+			// The open is sent with the mode's question, not after its answer:
+			// `nvim_get_mode` is answered at once even at a prompt, and the open
+			// is queued behind the prompt until the `<Esc>` that leaves it. One
+			// round trip, which over SSH is one to the host.
+			const opened = record.client.request(
 				"nvim_exec_lua",
 				[
 					OPEN_FILE_LUA,
@@ -637,6 +668,10 @@ export class ManagedNeovims {
 				],
 				{ timeoutMs },
 			);
+			// Its failure is the open's to say, below, after the prompt's.
+			opened.catch(() => undefined);
+			await this.leaveBlockingPrompt(record.client, timeoutMs);
+			await opened;
 		} catch (error) {
 			if (!(error instanceof NeovimRequestTimeout) || record.client.closed)
 				throw error;
@@ -712,19 +747,32 @@ export class ManagedNeovims {
 	): Promise<{ readonly record: ServerRecord; readonly started: boolean }> {
 		const known = this.records.get(target.workspaceId);
 		if (known !== undefined) {
-			if (await this.isAlive(target, known)) {
-				return { record: known, started: false };
-			}
-			if (known.paneId !== undefined) {
-				// A pane left dead by `remain-on-exit` would sit in the
-				// person's window list for ever.
-				await this.panes.kill(target, known.paneId).catch(() => undefined);
-			}
-			await this.forget(target.workspaceId, known);
+			// Its pane is not asked after here: the show that follows reads it
+			// (`openIn`), and a pane that went is put away then.
+			if (!known.client.closed) return { record: known, started: false };
+			await this.retire(
+				target,
+				known,
+				known.paneId === undefined ? "gone" : "dead",
+			);
 		}
 		const adopted = await this.adopt(target);
 		if (adopted !== undefined) return { record: adopted, started: false };
 		return { record: await this.start(target), started: true };
+	}
+
+	/** A Neovim found ended: its pane, if one is left, and its record go. */
+	private async retire(
+		target: WorkspaceTerminalTarget,
+		record: ServerRecord,
+		pane: PaneState,
+	): Promise<void> {
+		if (record.paneId !== undefined && pane !== "gone") {
+			// A pane left dead by `remain-on-exit` would sit in the
+			// person's window list for ever.
+			await this.panes.kill(target, record.paneId).catch(() => undefined);
+		}
+		await this.forget(target.workspaceId, record);
 	}
 
 	private async isAlive(
@@ -812,7 +860,9 @@ export class ManagedNeovims {
 		await sockets.files.ensurePrivateDirectory(sockets.directory);
 		await sockets.files.remove(socketPath);
 		const stderrPath = neovimStderrPath(socketPath);
+		startupTrace("managed-nvim:spawn");
 		const paneId = await this.panes.open(target, neovimArgv(nvim, socketPath));
+		startupTrace("managed-nvim:window-opened");
 		// A window that said the last start failed goes once this one is up.
 		const failed = this.failurePanes.get(target.workspaceId);
 		if (failed !== undefined) {
@@ -820,11 +870,21 @@ export class ManagedNeovims {
 			await this.panes.kill(target, failed).catch(() => undefined);
 		}
 		const deadline = Date.now() + this.startTimeoutMs;
+		// Neovim listens within a few ms of starting, before its config: a
+		// local socket is looked for every `LOCAL_SOCKET_POLL_MS`, and the
+		// pane (a tmux command) asked after only every `pollMs`. A host's is
+		// a command on the host each time, so it waits `pollMs` between.
+		const socketPollMs =
+			target.machine === "local"
+				? Math.min(this.pollMs, LOCAL_SOCKET_POLL_MS)
+				: this.pollMs;
+		let paneCheckAt = Date.now() + this.pollMs;
 		for (;;) {
 			if (await sockets.files.exists(socketPath)) {
 				try {
 					const localPath = await sockets.reach(socketPath);
 					const client = await this.connect(localPath);
+					startupTrace("managed-nvim:connected");
 					return this.remember(target.workspaceId, {
 						target,
 						socketPath,
@@ -841,6 +901,11 @@ export class ManagedNeovims {
 					if (!isRefused(error)) throw error;
 				}
 			}
+			if (Date.now() < paneCheckAt && Date.now() < deadline) {
+				await delay(socketPollMs);
+				continue;
+			}
+			paneCheckAt = Date.now() + this.pollMs;
 			if ((await this.panes.state(target, paneId)) !== "alive") {
 				throw new NeovimStartFailure(
 					`Neovim (${nvim}) exited before it opened its socket. Run it in a terminal to see why — a configuration error is the usual reason.`,
@@ -857,7 +922,7 @@ export class ManagedNeovims {
 					stderrPath,
 				);
 			}
-			await delay(this.pollMs);
+			await delay(socketPollMs);
 		}
 	}
 

@@ -333,7 +333,11 @@ one layer model and pane motion.
   DevHub adds no padding of its own: a float without a border (or a side
   without one) has its line along its cells' outer edge, inside them, its
   text and a full-width selection band reaching the line, its canvas cut
-  inside the line so the corners are round (`hugClip`). Nothing of a frame
+  inside the line so the corners are round (`hugClip`). The cursor in its
+  cells is cut by the same shape, from the same source (`cellClip`: a
+  float's frame, a framed view's, the framed floats over a picker's box),
+  so in a corner cell the line and its arc stay whole; a window in a split
+  is cut by nothing but its text area. Nothing of a frame
   is outside its float's cells, so a float is never moved off where Neovim
   put it: not off the cursor's row, not in from the editor's edge (a
   cmdline menu at column 0 has its line on the column's first pixels).
@@ -615,7 +619,17 @@ one layer model and pane motion.
   Neovim is brought back to the nearest line boundary (a wrapped line's
   start, not a row inside it; inside a line taller than the window, the
   nearest row) and the display eases onto
-  it, so what is shown is Neovim's grid again, exactly. A scroll Neovim
+  it, so what is shown is Neovim's grid again, exactly. A gesture that
+  moved by its pixels lands instead of stopping and then settling
+  (`docs/motion.md`, "Landing"): once its input ends, or while a flick's
+  momentum dies away, the row past where it will stop is picked the way
+  it goes, Neovim is asked for exactly that row (the settling request,
+  sent early) and the display eases onto it from its own speed; where
+  Neovim rests further on (a wrapped line), the landing goes on to there —
+  in the same motion when its answer comes in time, else, the display at
+  rest by then, as a second, slow one (the rest of that line, 1–2 px a
+  frame: DevHub does not know where a wrapped line starts before Neovim
+  says). A scroll Neovim
   makes itself (`<C-d>`, `<C-f>`, `zz`, `j` past the edge, a search) eases
   from the old view to the new in 90 ms, already under way on the first
   frame drawn (keys are never held); a jump of a window or more (`G`) is
@@ -812,7 +826,8 @@ when it does not — and after 600 ms with no answer the guess is taken back.
   display.
 - **Pointer shapes**: the I-beam over text (Neovim's and the terminal's),
   the arrow over what DevHub draws over it (views, popups, footers, the
-  tab line), the hand over a terminal link, resize arrows over a border.
+  tab line), the hand over a terminal link, resize arrows over a border,
+  and whatever Lua names over a `gui.overlay`'s cells (below).
 
 What still waits for Neovim: a wheel's first tick from rest (there is no
 row beyond the window to show until Neovim draws it), a band that shrinks
@@ -825,6 +840,102 @@ in the real app under Xvfb, at each CPU rate, and over a slow link with
 `DEVHUB_NEOVIM_DELAY_MS` (the Neovim host reaches every Neovim through a
 socket that holds each chunk), and fails when what should be at once is
 not.
+
+### Modifiers and the pointer: `<A-MouseMove>` and `gui.overlay`
+
+Neovim owns the mouse's meaning here as it does the keys': DevHub has no
+setting for it and decides nothing about a modifier-click or a modifier
+hover. It only carries them (`overlay.ts`):
+
+- **Clicks with a modifier are Neovim's**, as every click is:
+  `nvim_input_mouse("left", "press", "A", …)` is `<A-LeftMouse>`, for
+  Neovim's own meaning or any mapping of it. The caret DevHub guesses for a
+  click (and for its drag) is a plain click's only: with a modifier held a
+  mapping may do anything.
+- **Moves go with Ctrl, Alt or Cmd held**, one a frame at most (`PerFrame`):
+  `nvim_input_mouse("move", "", "A", grid, row, col)`, which Neovim 0.12
+  delivers as `<A-MouseMove>` (`<M-MouseMove>`, the same key) to Normal and
+  Insert mode mappings whether `'mousemoveevent'` is on or not. Plain moves
+  (and Shift alone, which is typing) are not sent: Neovim would take every
+  one as a key (`CursorHold`'s timer, `vim.on_key`) for nothing. A move
+  that comes while Neovim waits for the rest of a command (`d`, a count,
+  `<Leader>…`) is dropped by Neovim and does not break it.
+- **The modifiers changing with the pointer still** (going down, coming up,
+  the window losing focus) is a move too, with the new set; going up, one
+  plain `<MouseMove>`, so a mapping's state can end, and then nothing until
+  one is held again. Neovim has no key-up event; this is how it hears one.
+  Neovim drops a move to the cell of its last mouse event whatever the
+  modifiers (`check_multiclick` in `os/input.c`), so at that cell the move
+  is fed as the key itself (`nvim_feedkeys(vim.keycode("<MouseMove>"),
+  "mt")`), at the mouse position Neovim already has.
+- **`gui.overlay`** (the injected `devhub_gui`; devhub.nvim's facade):
+  `{ id, win, spans = { { row, col0, col1 } }, hl, pointer, held }` draws a
+  highlight (a group's name or `nvim_get_hl`'s attributes) over a window's
+  grid cells, over their own highlights — the same overrides as Visual's
+  band in a drag, given back before each redraw is taken in and drawn again
+  after it while the cells show what they did — so it costs the buffer
+  nothing and Neovim redraws nothing. `pointer` is the cursor over its
+  cells (the hand). `held` ties it to the modifiers held when it comes: it
+  goes in the frame they change, before Neovim hears of it; one that comes
+  with none held is not drawn. A redraw that rewrites its cells takes it
+  away, and with the modifiers still held the pointer's move is said again
+  (the text moved under it). `{ id }` alone takes it away.
+
+### Go to definition with the pointer
+
+VS Code's Cmd-hover and Cmd-click, as two Neovim mappings devhub.nvim makes
+in DevHub's GUI at the first `LspAttach` (Normal and Insert mode, unless the
+key is mapped already; `vim.g.devhub_definition_links = false` for none):
+
+```lua
+vim.keymap.set({ 'n', 'i' }, '<A-LeftMouse>', require('devhub.definition').click)
+vim.keymap.set({ 'n', 'i' }, '<A-MouseMove>', require('devhub.definition').hover)
+```
+
+Another modifier is a mapping of your own (`<D-LeftMouse>`,
+`<D-MouseMove>`); DevHub knows nothing of either.
+
+- **Held over a symbol that has a definition**, it is drawn as a link:
+  `hover()` maps `getmousepos()`'s screen cell to the buffer with
+  `screenpos()` (wrap, closed folds, inline virtual text and horizontal
+  scrolling as Neovim lays them out; a concealed character is checked
+  against what the screen shows), takes the `iskeyword` word there and asks
+  `textDocument/definition` of every client of the buffer that has it
+  (`vim.lsp.buf_request_all`). One request at a time: the next word cancels
+  the one in flight. Answers are kept by `changedtick` and word, so going
+  back and forth over a line asks each word once. A symbol with one is
+  drawn with `gui.overlay`: underlined in `@markup.link`'s ink (else
+  `Underlined`'s), the hand, `held` — so it is gone in the frame the
+  modifier goes up, the round trip to Neovim notwithstanding. Any other key
+  takes it away in Lua too (`vim.on_key`): the plain `<MouseMove>` of the
+  modifier going up, a key, a click, the wheel. Over SSH that is a round
+  trip a move, only while the modifier is held.
+- **A click on such a symbol** is the jump: `click()` puts the cursor on
+  the symbol and runs `vim.lsp.buf.definition()`, so the jump is the one
+  typed there: the jumplist (`<C-o>` comes back to the symbol), the tag
+  stack, the quickfix list for several results, another file in the same
+  window. The press's drag and release are dropped (`vim.on_key`), so no
+  Visual starts from the symbol while the jump is on its way. An answer
+  still coming is waited for (500 ms at most). A config whose own
+  definition key runs something else (a picker's `lsp_definitions`) names
+  it with devhub.nvim's `setup { definition_jump = function(ctx) … end }`:
+  it is run instead, with the cursor already on the symbol, so the click
+  and the key are one action.
+- **Everywhere else the click is Neovim's**: no LSP client with
+  definitions, not a word, a word with no definition, a turned-off
+  `vim.g.devhub_definition_links` — `click()` feeds the press again without
+  mappings, so it is what Neovim does with it unmapped (with Alt, a
+  blockwise Visual start under the default `mousemodel`). Visual mode,
+  Operator-pending and the command line are not mapped at all.
+- Nothing is mouse-only: `<C-]>` (with the LSP's `tagfunc`) and your own
+  mappings of `vim.lsp.buf.definition()` stay as they are.
+
+The `pointer` scenario of the visual-stability suite times it against a fake
+server (`fixture/fake-lsp.mjs`): the link after Alt goes down and after a
+move with Alt held (reported), the hand over it, the link gone in the frame
+Alt goes up, and an Alt-click that lands on the definition in Normal mode
+with `<C-o>` back. devhub.nvim's own tests drive the mappings headlessly
+with `nvim_input_mouse` over RPC.
 
 ### Floating surfaces
 
@@ -923,15 +1034,42 @@ the prompt and the band, `main/editor/neovimMessages.ts` is the Lua).
   Any message said again while it shows is that line again, its fade
   started over; a progress message (`:w`'s) is updated under its id.
 - **Prompts** — on 0.12 every question comes as a `confirm` message and a
-  prompt on the command line (`confirm()`, `inputlist()`, `z=`, the swap
-  file's question with its E325 heading said just before it), or as the
-  prompt alone (`:s///c`). The question is shown in the command line's box
-  over its prompt, the box grown upward to hold it (cut from the top if
-  the editor is shorter), and answered with the keys as Neovim reads them.
-  It goes when the prompt's command line does, answered or abandoned: a
-  prompt can be neither lost (it is where the person types) nor stuck (the
-  keys are Neovim's, not a dialog's), and a notification never covers it
-  (the corner rises above the box).
+  prompt on the command line (`confirm()`, `:confirm`, `inputlist()`, `z=`,
+  the swap file's question with its E325 heading said just before it), or
+  as the prompt alone (`:s///c`, `replace with … (y)es/(n)o/…`); the
+  `confirm_sub` and `return_prompt` kinds are gone, and there is no
+  hit-enter prompt (a long message is a notification or the pager, whose
+  `<CR>` closes it as hit-enter did). DevHub draws them natively
+  (`shell/neovim/prompts.ts` reads them, `PromptViews.tsx` draws them),
+  never as the command line's text:
+  - `confirm()`, `:confirm`, E325, `inputlist()` and `z=` are a
+    confirmation sheet hanging from the editor's top, in the quick pick's
+    parts (`PickerParts`, as tmux's chooser): the question's first line its
+    title, the rest under it in the grid's face as Neovim laid it out, one
+    row per answer — its accelerator underlined, its key at the row's end,
+    the default (Neovim's `[X]`) the selected row with `↩`. The answers are
+    parsed from Neovim's rendered prompt (`(D)elete, [C]ancel: `).
+    `inputlist()`'s numbered lines are its rows, the number typed so far in
+    the sheet's field and its row selected. In a short editor the words
+    scroll and the answers stay (`.picker.is-confirmation`, as every DevHub
+    confirmation).
+  - `:s///c` is a bar of one row under the match it asks about (the cell
+    Neovim draws with `IncSearch`; over it at the editor's foot): the
+    replacement and Yes, No, All, Quit, Last with their keys. `^E` and `^Y`
+    stay keys only.
+
+  Neovim owns the answer. The keys reach it as always (the editor keeps
+  the keyboard: a click on the sheet does not take it), and a click on an
+  answer sends that answer's key with `nvim_input` (`<C-u>N<CR>` for an
+  `inputlist()` item); the row clicked shows as taken until Neovim answers.
+  The sheet goes when Neovim's command line does, never on the click. The
+  `confirm` message comes a flush before its prompt: in between nothing is
+  drawn, so the sheet appears once, whole. Between two of `:s///c`'s
+  questions Neovim hides its command line for a flush; the bar is held
+  (`SUBSTITUTE_HOLD_MS`) and moves to the next match instead of blinking.
+  An `input()` prompt stays the command line's. The stability suite's
+  `prompt` scenario checks the sheet and the bar come and go in one change
+  and that the box never shows a prompt's raw text.
 - **Long output** — what a command was asked to print (`list_cmd`: `:ls`,
   `:map`, `:set all`; `:!cmd`'s output; a typed command's output of three
   lines or more; `:messages` and `g<`) opens in the pager: a Neovim buffer
@@ -1193,6 +1331,38 @@ local list = gui.view{ buf = lbuf, win = lwin, keys = { { '↩', 'open' } },    
   ground, rounded only at its ends (`bandPart`), the focus's ring inside
   it: the place carries them (`visual`), for a plugin whose keys work on a
   range.
+- **Headings, a header and marks** — an item `{ node, heading }` has a
+  heading above it that is not an item: drawn outside the item's focus
+  and band (the row is the two, measured together, `.nvim-view-entry`),
+  a press on it a press on its item. `sticky_headings = true` holds each
+  heading at the top while the items under it, to the next heading,
+  scroll, the next heading pushing it up as it arrives (`pinnedHeading`,
+  `.nvim-view-pinned`); the focus is kept in sight below it, and the
+  wheel's focus is taken from the rows it does not cover. `header` (a
+  component, or a function Lua asks at every draw) is a row above the
+  items that is not one, a list's title (`.nvim-view-header`). A text
+  run with `mark = true` is drawn on its group's ground as a rounded
+  chip, as a code mark is: a search's match. devhub.nvim draws the
+  quickfix and location-list windows this way (`lua/devhub/qf.lua`):
+  Neovim keeps the window, the buffer and the keys; the rows are made
+  from `getqflist`, a heading per file, so line N is still item N.
+- **A menu** (`gui.view{ on_context_menu = function(lnum) return items end }`,
+  or `gui.menu{ items, on_select?, win?, line? }` on its own) — a native
+  menu, put up by main as the Sidebar's row menus and the conversation's
+  link menus are (`main/shell/contextMenu.ts`). An item is
+  `{ label, enabled?, accelerator?, submenu?, on_select? }` or
+  `{ separator = true }`; only labels and ids cross, and
+  `_menu_done(id, chosen)` runs the Lua of the item chosen. A right-click
+  on a view's row focuses it at once (`provisional.ts`), moves the cursor
+  there and puts the menu up at the pointer (`_view_menu`); it is no
+  click. The keyboard's way is Neovim's: in a view's buffer `devhub_gui`
+  maps `<S-F10>` (unless the buffer maps it itself) to
+  `gui.context_menu()`, the cursor's item's menu under its row; the menu
+  key is sent as `<S-F10>` (`keys.ts`). An `accelerator` is keys as Vim
+  writes them: one key (`a`, `R`, `<C-v>`, `<CR>`) is shown in the menu's
+  key column (display only, `registerAccelerator: false`), a sequence
+  (`gy`) after the label in brackets, as VS Code does for a chord
+  (`shell/neovim/menu.ts`).
 - **A tree** (`gui.view{ indent = px, row_height = px }`) — the same view,
   its items `{ node, depth }`: DevHub indents each by its depth and draws
   the guides down the rows, one hairline per level, the focused row's
@@ -1249,6 +1419,22 @@ local list = gui.view{ buf = lbuf, win = lwin, keys = { { '↩', 'open' } },    
   drawn this way by
   [snacks-ui.devhub](https://github.com/statiolake/snacks-ui.devhub),
   outside devhub.nvim (`native-picker.md`).
+- **A frame round an editable window** (`gui.frame{ win, body, title,
+  status, keys, actions }`) — the framed view's frame round a window you
+  write in instead of a list: a composer's frontend, whoever's composer it
+  is. The **body** stays Neovim's cells, edited as any window (its modes,
+  motions, undo, maps); the page draws the header on the frame float's rows
+  above it (`title`, `status`), and the hint row on every row below it
+  (`keys`, then `actions` at its right end: buttons whose `on_click` runs in
+  Lua and does what a key does — nothing is the pointer's only). The view
+  has no items (`render_view` sends none, and an edit sends nothing: the
+  body's cells are its content); `place_frame` sends the body as its
+  `list` with `editor`, and its windows are claimed as any frame's, so the
+  body and the blank float under it are drawn bare from their first frame,
+  in the frame's line and shadow. The plugin lays the windows out — DevHub
+  adds no padding — and closes the frame's float with the body, in the same
+  tick. vscode-review-relay's comment composer is drawn this way by
+  [review-relay-ui.devhub](https://github.com/statiolake/review-relay-ui.devhub).
 - **`gui.inline`** — a card under a line, in the rows an extmark's
   `virt_lines` reserve (the image plumbing, again on every scroll, fold,
   edit and window change). The page measures the card at the width it is
@@ -1358,6 +1544,105 @@ for instance, makes each thread a `gui.inline` card under its lines and its
 panel a `gui.view`, with the card's buttons naming the buffer-local keys
 that do the same.
 
+### Documents
+
+`gui.document` is a document DevHub renders beside a Neovim window: a
+Markdown preview, whoever's (markdown-preview.devhub is one). It is drawn by
+the renderer the conversation and the Orchestrator draw with
+(`shell/conversation/Markdown.tsx`'s `MarkdownDocument`): GFM tables, task
+lists, fenced code in Shiki's colours, KaTeX math, Mermaid diagrams and the
+other fence previews, the `conversation-typeset` typesetting and the link
+menus — all of it bundled and pinned, nothing fetched.
+
+```lua
+local doc = gui.document{ text = text, format = 'markdown', base = dir, split = 'right',
+  title = 'README.md', remote_images = false, scroll = { line = 1 },
+  on_link = function(link) end,         -- { path, line?, col?, href }: true when handled
+  on_close = function(doc) end,
+  on_view = function(doc, view) end,    -- the person scrolled it: { top, bottom }
+  on_source_click = function(doc, pos) end } -- an Alt-click: { line, col? } in the source
+doc:update(text, base?); doc:scroll_to(line); doc:view(); doc:close(); doc:is_open()
+```
+
+- **The window is Neovim's.** It is an ordinary split (`nvim_open_win{
+  split }`, beside the current window, which keeps the keys unless `enter`)
+  on a scratch buffer (`filetype=devhub_document`) that holds the text line
+  for line, so `/` and `:42` work in it; `:close`, `<C-w>` moves and
+  layouts move it. The Lua is `main/editor/neovimDocument.ts`
+  (`DOCUMENT_LUA`), after `LAYERS_LUA`; its placement is a `documents`
+  event sent with every `layers` one.
+- **Scrolling is the one state the page keeps**, in pixels: the drawing is
+  taller or shorter than the text, so a source line is not a row. The
+  renderer tags each block with the source line it starts at
+  (`MarkdownDocument{ sourceLines }`, `data-source-line`), and
+  `shell/neovim/documents.ts` turns a line into a height and back,
+  interpolated within a block. The window's keys (buffer maps: `j`/`k`,
+  `<C-d>`/`<C-u>`, `<C-f>`/`<C-b>`, `<Space>`, `gg`/`G`) ask the page for a
+  scroll (`document_scroll`); `doc:scroll_to(line)` asks for a line at the
+  top; the wheel scrolls it on the page. Every scroll moves as a window's
+  smooth scroll does (`shell/neovim/documentMotion.ts`, with
+  `smoothScroll.ts`'s `EASE_MS`, `GLIDE_MS` and ease): a key's or a
+  followed line eases from where the drawing is shown (a new one mid-way
+  turns without a jump; one further than a screen slides its last screen
+  in), the wheel is pixel for pixel with a tick a line at least
+  (`wheelLines.ts`'s rule), Reduce Motion places it at once. Each frame the
+  page says back which source lines are in sight (`_document_view`), and
+  the window's view follows; with it goes who moved it: the person (a key
+  in the window, the wheel, a heading link), which `on_view` hears — a
+  source that follows the preview — or a follow (`scroll_to`, its window
+  moved by Neovim), which it does not, so a source and its preview never
+  chase each other's frames. A `scroll_to` of the line already at the top
+  does not move the drawing, and a top the page itself said
+  (`documents`' `told`) is not followed back. When Neovim moves the
+  window's top itself (a search), the drawing eases there. The page
+  reflows around the line at the top: a picture or a diagram arriving does
+  not move what is being read.
+- **The mouse is the drawing's** (`GUI_OWNED`'s `.nvim-document`): nothing
+  of a press, a drag or the wheel goes to Neovim. A drag selects its text
+  (a double click a word, a triple click a paragraph); ⌘C, the Edit menu's
+  Copy and the right-click menu's Copy copy it through `copyText`, with
+  DevHub's notice; Esc or a click elsewhere lets it go. While text is
+  selected the keyboard is the drawing's (focusing Neovim's field drops a
+  selection in Chromium); any other key lets it go and is handed to
+  Neovim. A plain click makes the window current and gives the keys back.
+  A click on a link follows it, but not the click that ends a drag. An
+  Alt-click is the source's (SyncTeX's inverse search): the block under it
+  gives the line, and the word under it, found again in the source from
+  there (`sourcePlace`; in code, the drawn line and column), the column;
+  `_document_source_click` hands it to `on_source_click`, or puts the
+  document window's cursor there. Selecting with `v`/`V` in the window is
+  not done: Visual mode there would select the hidden source lines, not
+  the drawing.
+- **Links.** `<Tab>`/`<S-Tab>` move a focus between the links of the source
+  (Lua reads them off the lines: `[…](…)`, `<…>`, bare URLs), from the top
+  of what is in sight; the page rings that link (`data-href`, the link's
+  target as written) and `<CR>` has it clicked (`document_activate`). A
+  click and `<CR>` do the same: a URL opens in the browser, with the link
+  menu on a right-click (the pane's `showContextMenu`); a `#fragment`
+  scrolls to the heading GitHub's anchor names; a link to a file is looked
+  for relative to `base` (`_document_resolve`) and opened in Neovim
+  (`_document_open`: `on_link` first, else `:edit` in the window the
+  document was opened from, at `#L12`'s line). `<Esc>` goes back to that
+  window; `q` closes the document.
+- **Files are read by Neovim, on its machine.** A picture
+  (`![](img/a.png)`), an embedded Markdown or SVG file and a path in the
+  prose are found and read by Lua (`_document_resolve`, `_document_read`,
+  `_document_signature`, as requests from the page) relative to `base` —
+  the same on an SSH host, where the file is. A picture from the web is a
+  placeholder naming its host unless the document asks for them
+  (`remote_images = true`, `RemoteImagesContext`): opening a file is not a
+  request to fetch what it names, and a preview that reaches the network on
+  every keystroke would say where you are and what you read.
+- **Its chunk is loaded when first needed.** `DocumentViews.tsx` is on the
+  pane page from the start; `DocumentPane.tsx` (the renderer, KaTeX, Shiki)
+  is its own chunk, so a pane that never shows a document does not load it.
+- Gaps: the drawing is sent whole on every update (a diff would save little:
+  the renderer parses the whole document anyway); a math block written
+  `$$…$$` on one line is drawn as inline math (the conversation's
+  `normalizeMath`, which turns it into a block, is not applied: it adds
+  lines, and lines are what the scroll maps); a link to `other.md#heading`
+  opens the file at its top.
+
 ### Status lines
 
 DevHub does not draw grid 1, the cells Neovim draws round its windows: its
@@ -1379,14 +1664,22 @@ in the injected `devhub_gui`, so it always matches the page):
 
 1. The config registered `gui.statusline(fn)` and `fn(win, ctx)` answered a
    component tree: that tree.
-2. Else the window has a `statusline` of its own (window-local: the
+2. Else a plugin gave the window's buffer a footer of its own
+   (`gui.footer(buf, footer)`, `statusline_buffer`: a tree, `false` for an
+   empty footer, or `fn(win, current)`): that, over the window's own
+   `statusline`. It is for a view that draws its window natively —
+   devhub.nvim's quickfix window, whose title row already says what the qf
+   ftplugin's statusline would say again in cells. The option is not
+   touched, so letting go (`nil`, or the buffer wiped) draws the window's
+   own statusline again.
+3. Else the window has a `statusline` of its own (window-local: the
    quickfix ftplugin's, a person's, a window picker's hints): Neovim's cells
    of that row, as Neovim drew them. A local value that is the global one
    again (a picker puts back what it read) is none of its own.
-3. Else the global `statusline` is Neovim's default (empty, or the
+4. Else the global `statusline` is Neovim's default (empty, or the
    option's default value — 0.12's is an expression): DevHub's default
    footer.
-4. Else (a global `statusline` of the person's or a plugin's — lualine):
+5. Else (a global `statusline` of the person's or a plugin's — lualine):
    Neovim's cells, as before, unless the config chooses the default footer
    (`gui.statusline('default')`, `vim.g.devhub_statusline = 'default'`).
    `'cells'` chooses cells everywhere.
@@ -1397,7 +1690,7 @@ pills made of a person's status line), and a row is drawn natively only
 when the person's own config says how (`gui.statusline`) or there is no
 design of theirs at all (Neovim's default). A window's own status line is
 always the window's owner's: cells. With no devhub.nvim, or an older one on
-an SSH host that has no `gui.statusline`, rules 2–4 hold.
+an SSH host that has no `gui.statusline`, rules 3–5 hold.
 
 **The trees** are made in Lua and sent as a `statusline` event (`{
 laststatus, current, wins = { [win] = entry }, keep }`: only the windows
