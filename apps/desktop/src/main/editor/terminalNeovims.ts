@@ -42,6 +42,8 @@
  * every page.
  */
 
+import { mainKeyTrace } from "../diagnostics/mainKeyTrace.js";
+import { traceKeyName } from "../../model/keyTrace.js";
 import { startupTrace } from "../diagnostics/startupTrace.js";
 import { terminalShown } from "../shell/launchMilestones.js";
 import type { RuntimeId } from "../runtime/runtime.js";
@@ -378,6 +380,8 @@ type Lend =
 interface Watch {
 	terminal: OverlayTerminal;
 	onScreen: boolean;
+	/** Who had the keys when the trace last said (`mainKeyTrace`). */
+	tracedKeys?: string;
 	reading: TerminalNeovimReading | undefined;
 	lend: Lend | undefined;
 	/** The overlay's pane was active and shown at the last reading. */
@@ -748,6 +752,10 @@ export class TerminalNeovims {
 			return "pass";
 		}
 		watch.lend = { kind: "prefix", armed: true };
+		mainKeyTrace.add(
+			"main",
+			`${key}: tmux's prefix in the Neovim, handed to the terminal`,
+		);
 		this.changed();
 		return "hand";
 	}
@@ -804,6 +812,10 @@ export class TerminalNeovims {
 		// The key after the prefix, the prefix again (`send-prefix`) included.
 		if (lend?.kind === "prefix" && lend.armed) {
 			watch.lend = { kind: "prefix", armed: false };
+			mainKeyTrace.add(
+				"main",
+				`${terminalId}: ${traceKeyName(input.key)} after the prefix, to tmux`,
+			);
 			this.settle(watch);
 			return "pass";
 		}
@@ -813,12 +825,26 @@ export class TerminalNeovims {
 		}
 		if (lend?.kind === "prefix") return "pass";
 		watch.lend = undefined;
+		mainKeyTrace.add(
+			"main",
+			`${terminalId}: ${traceKeyName(input.key)} typed in the terminal's page, to the overlay ${overlay.key}`,
+		);
 		this.changed();
 		return "redirect";
 	}
 
 	/** Told to the window: each terminal's `neovims` as it is now. */
 	private changed(): void {
+		for (const [terminalId, watch] of this.watches) {
+			const keys = this.keyboardOverlay(terminalId) ?? "the terminal";
+			if (keys !== watch.tracedKeys) {
+				watch.tracedKeys = keys;
+				mainKeyTrace.add(
+					"main",
+					`${terminalId}: keys to ${keys} (lend ${JSON.stringify(watch.lend ?? null)}, covered ${String(watch.control?.panes.covered ?? false)}, on screen ${String(watch.onScreen)})`,
+				);
+			}
+		}
 		for (const [terminalId, watch] of this.watches)
 			watch.said = JSON.stringify(this.neovims(terminalId));
 		this.options.changed();

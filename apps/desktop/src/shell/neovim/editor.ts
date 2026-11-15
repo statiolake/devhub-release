@@ -9,6 +9,8 @@
  * through `subscribe`.
  */
 
+import { pageKeyTrace } from "../keyTrace";
+import { traceKeyName } from "../../model/keyTrace";
 import { startupMark } from "../startupMarks";
 import {
   applyRedraw,
@@ -51,7 +53,7 @@ import {
 import { cmdlineLayout, cmdlineLead, wrappedRows } from "./cmdline";
 import type { Decor } from "./decor";
 import { cmdlinePlace, type CmdlinePlace } from "./place";
-import { SCROLL_LUA, replied, type ScrollRequest } from "./smoothScroll";
+import { SCROLL_LUA, heard, replied, type ScrollRequest } from "./smoothScroll";
 import { rideAnchor, rideArea, rideStyle, type BufposAnchor } from "./riders";
 import { PaintHold } from "./paintHold";
 import { LabelAsks } from "./labelAsks";
@@ -1165,6 +1167,7 @@ export class NeovimEditor {
     }
     const at =
       this.wheelAt?.grid === grid ? this.wheelAt : { grid, row: 0, col: 0 };
+    const seq = view.seq;
     ask("nvim_exec_lua", [
       SCROLL_LUA,
       [
@@ -1180,8 +1183,20 @@ export class NeovimEditor {
       ],
     ]).then(
       (answer) => {
-        const [code, bound] = Array.isArray(answer) ? answer : [];
-        replied(view, typeof code === "number" ? code : 0, performance.now());
+        const [code, bound, went, rests] = Array.isArray(answer) ? answer : [];
+        const now = performance.now();
+        if (typeof went === "number")
+          heard(
+            view,
+            went,
+            rests === true || Array.isArray(rests)
+              ? (rests as true | number[])
+              : undefined,
+            this.painter.cell().height,
+            now,
+            seq,
+          );
+        replied(view, typeof code === "number" ? code : 0, now, seq);
         // The windows `scrollbind` moves with it follow its display.
         const wins = new Set(Array.isArray(bound) ? bound : []);
         this.painter.setFollowers(
@@ -1193,7 +1208,7 @@ export class NeovimEditor {
         this.scrollFrame();
       },
       () => {
-        replied(view, 0, performance.now());
+        replied(view, 0, performance.now(), seq);
         this.scrollFrame();
       },
     );
@@ -2343,7 +2358,13 @@ export class NeovimEditor {
     }
     const step = imeStep(this.ime, event);
     this.ime = step.state;
+    if (event.type !== "input" && event.type !== "compositionupdate")
+      pageKeyTrace.add("page", `neovim ${event.type}`);
     if (step.commit !== undefined) {
+      pageKeyTrace.add(
+        "page",
+        `neovim text (${String([...step.commit].length)} characters) → nvim_input`,
+      );
       if (event.type === "input" && event.inputType === "insertFromPaste") {
         this.port.call("nvim_paste", [step.commit, true, -1]);
       } else {
@@ -2392,6 +2413,10 @@ export class NeovimEditor {
         const text = this.baseKeys.base(event.code, event.shiftKey);
         if (text !== undefined) keys = escapeInputText(text);
       }
+      pageKeyTrace.add(
+        "page",
+        `neovim keydown ${traceKeyName(event.key)}${event.isComposing ? " composing" : ""}${event.keyCode === 229 ? " 229" : ""} → ${keys === undefined ? "not sent" : traceKeyName(keys)}${document.activeElement === input ? "" : " (focus elsewhere)"}`,
+      );
       if (keys === undefined) return;
       event.preventDefault();
       this.send(keys);

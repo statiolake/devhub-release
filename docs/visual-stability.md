@@ -130,10 +130,7 @@ items' places in its content.
   0.12 px/ms), and never sets off again once it has stood still (100 ms,
   or three of its frames): no stop followed by a correction onto a row.
   The recorder keeps each wheel event the page gets (`{ t, wheel }`) for
-  it. `landing: "wrapped"` (over wrapped lines) lets the stand be: the row
-  Neovim can rest on there is known only from its answer, and a landing
-  at rest by then goes on to it, at most as fast as the rule allows. At
-  6x a frame takes 50–300 ms and Neovim's rows come frames late,
+  it. At 6x a frame takes 50–300 ms and Neovim's rows come frames late,
   so it is not held there. `DEVHUB_STABILITY_TRACE=1` keeps every motion
   step's frames (`trace.json`), passing or not.
 - **oneWay**: a scroller (a `gui.document`'s drawing) moves one way for

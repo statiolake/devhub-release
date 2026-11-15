@@ -544,6 +544,8 @@ export interface TellPorts {
 	/** The agent running `session` (an id, or a unique prefix of one), if one is. */
 	sessionAgent?(session: string): Promise<string | undefined>;
 	notify(text: string): void;
+	/** The last keys and where each went, every process's ring merged. */
+	keyTrace?(): Promise<string>;
 	/**
 	 * The Sidebar's usage readout as it stands, each window with when it was
 	 * last seen (`usageLimits.ts`). Reads nothing from a CLI.
@@ -1291,6 +1293,11 @@ export class TellService {
 				return this.focus(command.target);
 			case "link":
 				return this.makeLink(command);
+			case "debug-keys": {
+				const text =
+					(await this.ports.keyTrace?.()) ?? "No key trace in this DevHub.";
+				return { message: text, data: { trace: text } };
+			}
 			case "notify":
 				this.ports.notify(command.text);
 				return { message: "Shown in DevHub.", data: { ok: true } };

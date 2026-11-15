@@ -624,12 +624,15 @@ one layer model and pane motion.
   (`docs/motion.md`, "Landing"): once its input ends, or while a flick's
   momentum dies away, the row past where it will stop is picked the way
   it goes, Neovim is asked for exactly that row (the settling request,
-  sent early) and the display eases onto it from its own speed; where
-  Neovim rests further on (a wrapped line), the landing goes on to there —
-  in the same motion when its answer comes in time, else, the display at
-  rest by then, as a second, slow one (the rest of that line, 1–2 px a
-  frame: DevHub does not know where a wrapped line starts before Neovim
-  says). A scroll Neovim
+  sent early) and the display eases onto it from its own speed. The row
+  is one Neovim can rest on: every answer says, besides how far the view
+  went, the rows near it it can rest on (`SCROLL_LUA`'s `rests`: a line's
+  start — not a wrapped line's other rows, a closed fold one row — each
+  filler or virtual row, every row of a line taller than the window, all
+  of them with `smoothscroll`), so over wrapped prose the landing aims at
+  a screen line's start from the first and Neovim lands exactly there;
+  should it not (the buffer's end), its answer says where it went before
+  its redraw comes, and the landing goes on to there in its one motion. A scroll Neovim
   makes itself (`<C-d>`, `<C-f>`, `zz`, `j` past the edge, a search) eases
   from the old view to the new in 90 ms, already under way on the first
   frame drawn (keys are never held); a jump of a window or more (`G`) is

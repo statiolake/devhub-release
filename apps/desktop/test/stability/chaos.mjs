@@ -704,6 +704,7 @@ async function runAction(ctx, step) {
 async function runPlan(ctx, steps, rate, dir, meta) {
   const log = [];
   const logOffset = { value: 0 };
+  let stuck = {};
   const metrics = [];
   const bursts = [...new Set(steps.map((s) => s.burst))];
   const t0 = Date.now();
@@ -711,7 +712,7 @@ async function runPlan(ctx, steps, rate, dir, meta) {
   // Each focus move on the editor's page, with the code that made it.
   await ctx.evalIn(
     "pane",
-    `(() => { if (window.__chaosFocusOn) return; window.__chaosFocusOn = true; window.__chaosFocus = []; document.addEventListener("focusin", (e) => { window.__chaosFocus.push({ t: Math.round(performance.now()), to: e.target.tagName + "." + e.target.className, stack: (new Error().stack ?? "").split("\\n").slice(2, 9).map((l) => l.trim()).join(" | ") }); if (window.__chaosFocus.length > 20) window.__chaosFocus.shift(); }, true); document.addEventListener("pointerdown", (e) => { window.__chaosFocus.push({ t: Math.round(performance.now()), press: e.target.tagName + "." + e.target.className, at: [e.clientX, e.clientY], alt: e.altKey, neovim: !!e.target.closest?.("[data-devhub-neovim-pane], .pane-neovim") }); }, true); })()`,
+    `(() => { if (window.__chaosFocusOn) return; window.__chaosFocusOn = true; window.__chaosFocus = []; document.addEventListener("focusin", (e) => { window.__chaosFocus.push({ t: Math.round(performance.now()), to: e.target.tagName + "." + e.target.className, stack: (new Error().stack ?? "").split("\\n").slice(2, 9).map((l) => l.trim()).join(" | ") }); if (window.__chaosFocus.length > 20) window.__chaosFocus.shift(); }, true); document.addEventListener("pointerdown", (e) => { window.__chaosFocus.push({ t: Math.round(performance.now()), press: e.target.tagName + "." + e.target.className, at: [e.clientX, e.clientY], alt: e.altKey, trusted: e.isTrusted, type: e.pointerType, button: e.button, screen: [e.screenX, e.screenY], neovim: !!e.target.closest?.("[data-devhub-neovim-pane], .pane-neovim") }); }, true); })()`,
   );
   // The keyboard to the editor, by a person's click.
   await ctx.realClick("sidebar", ".sidebar-row", "alpha");
@@ -791,6 +792,18 @@ async function runPlan(ctx, steps, rate, dir, meta) {
         { rate, quietMs: 600, timeoutMs: 30_000 },
       );
     } catch (error) {
+      // What was on screen when it stuck.
+      try {
+        const shot = await timed(
+          (await ctx.page("pane")).send("Page.captureScreenshot", {
+            format: "png",
+          }),
+          "the editor's page",
+        );
+        stuck = { stuck: Buffer.from(shot.data, "base64") };
+      } catch {
+        // no picture to keep
+      }
       return fail(
         `[liveness] the burst did not finish: ${error.message.split("\n")[0]}`,
         burst,
@@ -837,7 +850,7 @@ async function runPlan(ctx, steps, rate, dir, meta) {
       [problem],
       undefined,
       [],
-      {},
+      stuck,
       ctx,
     );
     return { failed: true, burst, problems: [problem], metrics };

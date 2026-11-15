@@ -147,6 +147,11 @@ export interface ScrollView {
     | undefined;
   /** The gesture has landed: nothing more is asked of Neovim for it. */
   landed: boolean;
+  /**
+   * It landed a flick's momentum: the last of it is let go (`wheeled`),
+   * and the view is kept until the wheel rests (`isActive`).
+   */
+  flung: boolean;
   /** The wheel's fastest in this gesture (`speed`), and when. */
   peak: { speed: number; at: number };
   /** Reduce Motion: the wheel's own movement only, no landing. */
@@ -154,6 +159,19 @@ export interface ScrollView {
   /** How fast the display moves (px/ms, smoothed over frames), from where it was last frame. */
   vel: number;
   seen: { off: number; at: number } | undefined;
+  /**
+   * The places Neovim's view can rest on near it (`SCROLL_LUA`'s answer:
+   * a line's start, not a wrapped line's other rows), in pixels as `off`
+   * is measured, ascending, and the span they were told for; undefined:
+   * every row, or not known.
+   */
+  rests: { at: number[]; lo: number; hi: number } | undefined;
+  /**
+   * The requests asked so far: an answer names its own (`seq` as it was
+   * asked), so one that comes after its scroll was drawn and the next
+   * request went is not taken for that one's.
+   */
+  seq: number;
 }
 
 export function newScrollView(): ScrollView {
@@ -177,10 +195,13 @@ export function newScrollView(): ScrollView {
     reach: { lo: 0, hi: 0 },
     land: undefined,
     landed: false,
+    flung: false,
     peak: { speed: 0, at: 0 },
     calm: false,
     vel: 0,
     seen: undefined,
+    rests: undefined,
+    seq: 0,
   };
 }
 
@@ -191,7 +212,8 @@ export function isActive(view: ScrollView): boolean {
     view.want !== 0 ||
     view.ghost !== undefined ||
     view.pending !== 0 ||
-    view.land !== undefined
+    view.land !== undefined ||
+    view.flung
   );
 }
 
@@ -225,6 +247,12 @@ export function shifted(
   if (view.glide) view.glide = { ...view.glide, from: view.glide.from - d };
   view.reach = { lo: view.reach.lo - d, hi: view.reach.hi - d };
   if (view.seen) view.seen = { ...view.seen, off: view.seen.off - d };
+  if (view.rests && led) {
+    const { at, lo, hi } = view.rests;
+    view.rests = { at: at.map((r) => r - d), lo: lo - d, hi: hi - d };
+  } else {
+    view.rests = undefined;
+  }
   const landing = view.land;
   if (landing && led) {
     landing.curve = moved(landing.curve, -d);
@@ -326,8 +354,10 @@ export function wheeled(
     move -= view.dir * paid;
   }
   // The last of a flick's momentum, after it landed past where it takes
-  // the wheel: it stays landed, nothing to ask.
-  if (landed && move === 0) {
+  // the wheel, or its last few pixels past the row it landed on: it stays
+  // landed, nothing to ask — a dying momentum does not set off again for
+  // a row of its own.
+  if (landed && (move === 0 || (view.flung && tail))) {
     view.landed = true;
     return;
   }
@@ -367,13 +397,66 @@ function owe(view: ScrollView): void {
 }
 
 /**
+ * What a request's answer says besides its code (`SCROLL_LUA`): the rows
+ * Neovim's view went (`went`), and the rows it can rest on near it, from its
+ * new top (`rests`; true: every row). Heard before `replied`. Until its
+ * scroll is drawn, the display is measured from the view before it: what
+ * is told is moved by `went`. A landing whose row Neovim could not rest on
+ * (a wrapped line) knows now where Neovim is, and goes on to there at once
+ * — before the redraw, still in its one motion.
+ */
+export function heard(
+  view: ScrollView,
+  went: number,
+  rests: readonly number[] | true | undefined,
+  rowHeight: number,
+  now: number,
+  seq = view.seq,
+): void {
+  // Its scroll not drawn yet: measured from the view before it.
+  const ahead = view.pending !== 0 && seq === view.seq;
+  const base = ahead ? went * rowHeight : 0;
+  if (rests === true) view.rests = undefined;
+  else if (rests && rests.length > 0) {
+    const at = rests.map((r) => base + r * rowHeight).sort((a, b) => a - b);
+    view.rests = { at, lo: at[0]!, hi: at.at(-1)! };
+  }
+  const landing = view.land;
+  if (landing?.asking && ahead && landing.curve.to !== base) {
+    landing.curve = retarget(landing.curve, base, now);
+    landing.asked = base;
+  }
+}
+
+/** The first place Neovim's view can rest on at or past `x` going `dir`, if known there. */
+function restAhead(
+  view: ScrollView,
+  x: number,
+  dir: number,
+): number | undefined {
+  const rests = view.rests;
+  if (!rests || dir === 0 || x < rests.lo || x > rests.hi) return undefined;
+  const at = rests.at;
+  if (dir > 0) return at.find((r) => r >= x - 1e-6);
+  for (let i = at.length - 1; i >= 0; i -= 1)
+    if (at[i]! <= x + 1e-6) return at[i];
+  return undefined;
+}
+
+/**
  * A request answered (`SCROLL_LUA`'s code): 1 scrolled (its redraw is on
  * the way), 0 could not (an end of the buffer), 2 Neovim's own wheel sent
  * (it may not scroll), -1 nothing sent (a settling request Neovim cannot
  * take: the display eases where it is).
  */
-export function replied(view: ScrollView, code: number, now: number): void {
-  if (view.pending === 0) return;
+export function replied(
+  view: ScrollView,
+  code: number,
+  now: number,
+  seq = view.seq,
+): void {
+  // Its scroll was drawn and another request went since: nothing to hear.
+  if (view.pending === 0 || seq !== view.seq) return;
   const landing = view.land;
   if (landing?.asking && code !== 1 && code !== 2) {
     // Neovim could not go where the landing was going (the buffer's end, or
@@ -454,11 +537,11 @@ function landingRow(
 ): number {
   const dir = view.dir;
   const wheel = view.want + dir * ((momentum ? tailOf(view) : 0) - view.credit);
-  let to = aheadOf(
-    dir > 0 ? Math.max(wheel, view.off) : Math.min(wheel, view.off),
-    rowHeight,
-    dir,
-  );
+  const past = dir > 0 ? Math.max(wheel, view.off) : Math.min(wheel, view.off);
+  // Where Neovim can rest (a line's start over wrapped lines), else a row.
+  let to =
+    restAhead(view, aheadOf(past, rowHeight, dir), dir) ??
+    aheadOf(past, rowHeight, dir);
   if (view.stuck === dir && dir * to > 0) to = 0;
   return dir * (to - view.off) < 0 ? view.off : to;
 }
@@ -532,6 +615,7 @@ function landFrame(
   if (!at.done) return undefined;
   view.land = undefined;
   view.landed = true;
+  view.flung = landing.momentum;
   owe(view);
   if (Math.abs(view.off) < 0.5) {
     view.off = 0;
@@ -550,6 +634,8 @@ function advance(
 ): ScrollRequest | undefined {
   const snap = (v: number) => Math.round(v * dpr) / dpr;
   if (view.pending !== 0 && now > view.deadline) view.pending = 0;
+  // A landed flick is kept (its last events let go) until the wheel rests.
+  if (view.flung && now - view.wheelAt >= WHEEL_IDLE_MS) view.flung = false;
   const { lo, hi } = coverage(view);
   // Still catching up with a flick that went past what Neovim has drawn.
   const behind = view.stuck !== view.dir && (view.want < lo || view.want > hi);
@@ -666,6 +752,7 @@ function ask(view: ScrollView, rows: number, now: number): ScrollRequest {
   view.pending = Math.sign(rows);
   view.pendingAt = now;
   view.deadline = Infinity;
+  view.seq += 1;
   return { rows, exact: false };
 }
 
@@ -679,9 +766,11 @@ function ask(view: ScrollView, rows: number, now: number): ScrollRequest {
  * request: Neovim to the line nearest the display). Anywhere else —
  * Insert, Visual, a terminal, a mapped wheel, `mouse` off — Neovim's own
  * wheel at the pointer, unless only the settling request would go. Answers
- * `{ code, bound }`: code 1 (scrolled), 0 (could not: an end of the
- * buffer), 2 (the wheel was sent; its scroll shows in the redraw) or -1
- * (nothing sent); bound, the other windows `scrollbind` moves with it.
+ * `{ code, bound, went, rests }`: code 1 (scrolled), 0 (could not: an end
+ * of the buffer), 2 (the wheel was sent; its scroll shows in the redraw)
+ * or -1 (nothing sent); bound, the other windows `scrollbind` moves with
+ * it; in Normal mode, the rows the view went and the rows near it, from
+ * its new top, it can rest on (`heard`).
  *
  * The cursor ends where Neovim's own wheel leaves it: on its line, unless
  * the view left it behind (then the nearest line in view, `scrolloff`
@@ -705,7 +794,7 @@ if m.mode == 'n' and not m.blocking and vim.o.mouse ~= ''
   and vim.api.nvim_win_is_valid(win) and vim.fn.maparg(key, 'n') == '' then
   local G = package.loaded['devhub_gui'] or {}
   G._wheel = G._wheel or {}
-  local changed = false
+  local changed, went, rests = false, 0, nil
   vim.api.nvim_win_call(win, function()
     local a = vim.fn.winsaveview()
     local kept = G._wheel[win]
@@ -849,8 +938,50 @@ if m.mode == 'n' and not m.blocking and vim.o.mouse ~= ''
     end
     local c = vim.fn.winsaveview()
     G._wheel[win] = { line = kept.line, curswant = kept.curswant, lnum = c.lnum, col = c.col }
+    -- How far the view went, and the rows it can rest on near it: from
+    -- its top, two windows each way, as <C-e>/<C-y> leave it — a line's
+    -- start (a wrapped line's rows are not, a closed fold is one row),
+    -- each filler or virtual row above a line, and every row of a line
+    -- taller than the window (or everywhere with 'smoothscroll': true).
+    went = moved(a, c)
+    if vim.wo.smoothscroll then
+      rests = true
+    else
+      rests = {}
+      local h = vim.api.nvim_win_get_height(0)
+      local span = 2 * h
+      local function block(l)
+        local s, e = l, l
+        local fs = vim.fn.foldclosed(l)
+        if fs ~= -1 then s, e = fs, vim.fn.foldclosedend(l) end
+        local all = vim.api.nvim_win_text_height(0, { start_row = s - 1, end_row = e - 1 }).all
+        local fill = vim.api.nvim_win_text_height(0, { start_row = s - 1, end_row = s - 1 }).fill
+        return s, e, all, fill
+      end
+      local function add(start, all, fill)
+        for i = 0, fill do rests[#rests + 1] = start + i end
+        if all - fill >= h - 1 then
+          for i = fill + 1, all - 1 do rests[#rests + 1] = start + i end
+        end
+      end
+      local s0 = block(c.topline)
+      local top = -into(c)
+      local l, r = s0, top
+      while l <= last and r <= span do
+        local _, e, all, fill = block(l)
+        add(r, all, fill)
+        r, l = r + all, e + 1
+      end
+      l, r = s0 - 1, top
+      while l >= 1 and r > -span do
+        local s, _, all, fill = block(l)
+        r = r - all
+        add(r, all, fill)
+        l = s - 1
+      end
+    end
   end)
-  return { changed and 1 or 0, bound }
+  return { changed and 1 or 0, bound, went, rests }
 end
 if exact_only then return { -1, bound } end
 vim.api.nvim_input_mouse('wheel', n > 0 and 'down' or 'up', '', grid, row, col)

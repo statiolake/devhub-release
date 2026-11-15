@@ -196,25 +196,6 @@ describe("a wheel gesture's landing", () => {
     expect(found.map((v) => v.rule)).toEqual(["corrected"]);
   });
 
-  it("over wrapped lines lets a stand be, not a faster step", () => {
-    const stand = [
-      wheel(0),
-      at(0, 0),
-      wheel(16),
-      at(16, -1),
-      at(172, -2),
-      at(188, -3),
-    ];
-    expect(checkMotion(stand, { landing: true }).map((v) => v.rule)).toEqual([
-      "corrected",
-    ]);
-    expect(checkMotion(stand, { landing: "wrapped" })).toEqual([]);
-    const fast = [wheel(0), at(0, 0), wheel(16), at(16, -1), at(48, -20)];
-    expect(
-      checkMotion(fast, { landing: "wrapped" }).map((v) => v.rule),
-    ).toEqual(["corrected"]);
-  });
-
   it("is held unthrottled only", () => {
     const frames = [wheel(0), at(0, 0), wheel(16), at(16, -1), at(172, -40)];
     expect(checkMotion(frames, { landing: true }).map((v) => v.rule)).toEqual([

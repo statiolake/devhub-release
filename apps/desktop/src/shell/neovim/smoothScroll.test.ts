@@ -2,6 +2,7 @@ import { describe, expect, it } from "vitest";
 import { landMaxMs } from "../landing";
 import {
   restLines,
+  heard,
   EASE_MS,
   GLIDE_MS,
   LAND_GAP_MS,
@@ -140,6 +141,27 @@ describe("pixel scrolling", () => {
     expect(step(view, 410, CH, ROWS, 2)).toBeUndefined();
     wheeled(view, 5, 470);
     expect(step(view, 470, CH, ROWS, 2)).toBeDefined();
+  });
+
+  it("hears an answer for its own request, not the one asked after it", () => {
+    // A request's scroll drawn before its answer came, and the next one
+    // asked meanwhile: the late answer's rows to rest on are measured from
+    // the view as drawn, and its code is not taken for the next one's.
+    const view = newScrollView();
+    wheeled(view, 5, 0);
+    const first = step(view, 0, CH, ROWS, 2)!;
+    const seq = view.seq;
+    shifted(view, first.rows, CH, TEXT, 10);
+    wheeled(view, 40, 16);
+    expect(step(view, 16, CH, ROWS, 2)).toBeDefined();
+    heard(view, first.rows, [0, 2, 3], CH, 20, seq);
+    expect(view.rests?.at).toEqual([0, 40, 60]);
+    replied(view, 0, 20, seq);
+    expect(view.pending).toBe(1);
+    expect(view.stuck).toBe(0);
+    // Its own answer, its scroll not drawn yet: from the view before it.
+    heard(view, 3, [0, 1], CH, 30);
+    expect(view.rests?.at).toEqual([60, 80]);
   });
 
   it("asks for as much as a flick needs, less than a window at a time", () => {
@@ -317,17 +339,29 @@ describe("a wheel tick", () => {
  */
 function glide(
   events: readonly (readonly [number, number])[],
-  options: { heights?: readonly number[]; last?: number; rtt?: number } = {},
+  options: {
+    heights?: readonly number[];
+    last?: number;
+    rtt?: number;
+    /** Whether the answers say where the view can rest (`heard`). */
+    rests?: boolean;
+    /** The line the view starts at. */
+    from?: number;
+  } = {},
 ) {
   const { heights = [], last = 100_000, rtt = 30 } = options;
-  const view = newScrollView();
+  let view = newScrollView();
   const height = (line: number) => heights[line] ?? 1;
   // Topline as a line, and as rows from the top.
-  let line = 0;
+  let line = options.from ?? 0;
   let top = 0;
+  for (let l = 0; l < line; l += 1) top += height(l);
+  const start = top;
   // The rows Neovim's scrolls have shown so far.
   let shown = 0;
-  let answer: { at: number; rows: number; code: number } | undefined;
+  let answer:
+    | { at: number; rows: number; code: number; rests: number[] }
+    | undefined;
   const seen: { t: number; at: number }[] = [];
   const queue = [...events];
   const scroll = (n: number, exact: boolean, toward: number) => {
@@ -343,13 +377,19 @@ function glide(
     return Math.sign(n) * done;
   };
   let inputEnd = 0;
+  // Exact requests Neovim could not land on as asked (a wrapped line's row).
+  let misses = 0;
   for (let now = 0; now < 4000; now += 16) {
     while (queue.length > 0 && queue[0]![1] <= now) {
       const [dy, at] = queue.shift()!;
+      // The painter lets an inactive view go: the next event starts anew.
+      if (!isActive(view)) view = newScrollView();
       wheeled(view, dy, at, CH);
       inputEnd = at;
     }
     if (answer && answer.at <= now) {
+      if (options.rests !== false)
+        heard(view, answer.rows, answer.rests, CH, now);
       replied(view, answer.code, now);
       if (answer.rows !== 0) shifted(view, answer.rows, CH, TEXT, now);
       shown += answer.rows;
@@ -358,13 +398,18 @@ function glide(
     const request = step(view, now, CH, ROWS, 2);
     if (request) {
       const rows = scroll(request.rows, request.exact, request.toward ?? 0);
-      answer = { at: now + rtt, rows, code: rows !== 0 ? 1 : 0 };
+      if (request.exact && rows !== request.rows) misses += 1;
+      // The rows the view can rest on near its new top: lines' starts.
+      const rests: number[] = [];
+      for (let l = 0, r = 0; r <= top + 2 * ROWS; r += height(l), l += 1)
+        if (r >= top - 2 * ROWS) rests.push(r - top);
+      answer = { at: now + rtt, rows, code: rows !== 0 ? 1 : 0, rests };
     }
-    seen.push({ t: now, at: shown * CH + view.off });
+    seen.push({ t: now, at: start * CH + shown * CH + view.off });
     if (queue.length === 0 && !answer && !isActive(view))
-      return { seen, top, rest: now, inputEnd, view };
+      return { seen, top, rest: now, inputEnd, view, misses };
   }
-  return { seen, top, rest: Infinity, inputEnd, view };
+  return { seen, top, rest: Infinity, inputEnd, view, misses };
 }
 
 /** A trackpad's flick: `first` px a frame, its momentum decaying by `decay` a frame. */
@@ -489,6 +534,25 @@ describe("a gesture's landing", () => {
     ).toBe(true);
   });
 
+  it("lets the last pixels of a flick it landed go, not a row of their own", () => {
+    // Landed on the wheel's own place (nothing owed), its momentum's last
+    // events still come: a few pixels past the row, not a new landing a
+    // row on.
+    const view = newScrollView();
+    view.dir = 1;
+    view.wheelAt = 0;
+    view.speed = 0.05;
+    view.peak = { speed: 2, at: -500 };
+    view.landed = true;
+    view.flung = true;
+    view.settled = true;
+    for (let at = 16; at <= 160; at += 16) {
+      wheeled(view, 0.5, at, CH);
+      expect(step(view, at, CH, ROWS, 2)).toBeUndefined();
+      expect(view.off).toBe(0);
+    }
+  });
+
   it("takes a momentum's late small events as the momentum, not a tick", () => {
     // A busy page: the tail's events 80 ms apart. Each would be a tick and
     // a line's glide; while the momentum lands they go on landing it.
@@ -544,24 +608,40 @@ describe("a gesture's landing", () => {
     expect(monotonic(seen, 1)).toBe(true);
   });
 
-  it("over wrapped lines lands on a line's start, still in one motion", () => {
-    // Lines of one, two and three rows: Neovim rests only at their starts.
-    const heights = Array.from({ length: 400 }, (_, i) =>
+  it("over wrapped lines lands on a line's start, known up front, in one motion", () => {
+    // Lines of one, two and three rows: Neovim rests only at their starts,
+    // which each answer tells (`heard`): the landing aims at one from the
+    // start, and Neovim lands exactly where it is asked, however late it
+    // answers.
+    const heights = Array.from({ length: 600 }, (_, i) =>
       i % 5 === 0 ? 3 : i % 3 === 0 ? 2 : 1,
     );
     const starts = new Set<number>();
     for (let i = 0, r = 0; i < heights.length; r += heights[i]!, i += 1)
       starts.add(r);
-    for (const first of [37, 29, 23]) {
-      const { seen, top, inputEnd } = glide(flick(first), { heights });
-      const end = seen.at(-1)!.at;
-      expect(starts.has(end / CH)).toBe(true);
-      expect(top * CH).toBe(end);
-      expect(monotonic(seen, 1)).toBe(true);
-      const { restarted, jump } = ending(seen, inputEnd);
-      expect(restarted).toBe(false);
-      expect(jump).toBeLessThanOrEqual(2);
-    }
+    let blind = 0;
+    for (const rtt of [30, 120])
+      for (const first of [37, 33, 29, 26, 23, 19, 15, -15, -23, -37]) {
+        const run = (rests: boolean) =>
+          glide(flick(first), { heights, rtt, rests, from: 300 });
+        const { seen, top, inputEnd, misses } = run(true);
+        const end = seen.at(-1)!.at;
+        const what = `${first} px a frame, ${rtt} ms away`;
+        expect(starts.has(end / CH), what).toBe(true);
+        expect(top * CH, what).toBe(end);
+        expect(misses, what).toBe(0);
+        expect(monotonic(seen, Math.sign(first)), what).toBe(true);
+        // Over a slow link the display also waits for rows while it follows
+        // the wheel (as on flat text): its ending is held at 30 ms.
+        if (rtt === 30) {
+          const { restarted, jump } = ending(seen, inputEnd);
+          expect(restarted, what).toBe(false);
+          expect(jump, what).toBeLessThanOrEqual(1);
+        }
+        blind += run(false).misses;
+      }
+    // Not told where it can rest, it asks for rows Neovim cannot land on.
+    expect(blind).toBeGreaterThan(0);
   });
 
   it("into the end of the buffer lands where it ends, no further and no bounce", () => {

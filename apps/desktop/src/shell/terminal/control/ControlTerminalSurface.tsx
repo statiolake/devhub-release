@@ -1,4 +1,6 @@
 import { startupMark } from "../../startupMarks";
+import { pageKeyTrace } from "../../keyTrace";
+import { traceKeyName } from "../../../model/keyTrace";
 import { useEffect, useMemo, useRef, useState } from "react";
 import "../../neovim/neovim.css";
 import "../terminal.css";
@@ -1857,6 +1859,10 @@ export function ControlTerminalSurface({
       }
       const setting = live.current.appearance?.terminalMacOptionIsMeta ?? false;
       const key = terminalKeys.keydown(event, setting);
+      pageKeyTrace.add(
+        "page",
+        `terminal keydown ${traceKeyName(event.key)}${event.isComposing ? " composing" : ""}${event.keyCode === 229 ? " 229" : ""} → ${key === undefined ? "not sent" : traceKeyName(key)}${document.activeElement === input ? "" : " (focus elsewhere)"}`,
+      );
       if (key === undefined) return;
       event.preventDefault();
       // A key for the program puts DevHub's selection away.
@@ -1905,6 +1911,11 @@ export function ControlTerminalSurface({
       )}px`;
     };
     const onIme = (event: ImeEvent) => {
+      if (event.type !== "input" && event.type !== "compositionupdate")
+        pageKeyTrace.add(
+          "page",
+          `terminal ${event.type}${ime.composing ? " (was composing)" : ""}`,
+        );
       if (event.type !== "reset" && terminalKeys.drops(event.type)) {
         // A Meta key's composition: nothing of it is drawn or sent, and the
         // textarea is emptied once it is over, which drops the mark.

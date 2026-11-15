@@ -29,6 +29,8 @@
  * is not on screen.
  */
 
+import { traceKeyName } from "../../../model/keyTrace.js";
+import { hostKeyTrace, traceWords } from "../keyTrace.js";
 import {
 	CHOOSER_HEAD_ROWS,
 	NVIM_NAMED_OSC,
@@ -170,6 +172,26 @@ export interface ControlClientOptions {
 }
 
 const MAX_UNACKED = 4;
+
+/**
+ * `work`'s end, whether it succeeded or failed, then `release`: the keys
+ * held while a binding is worked out (`#hold`) go on whatever became of it.
+ * Released only on success, a binding that threw left every key typed after
+ * it held, and the terminal took no key again.
+ */
+export async function releaseAfter(
+	work: Promise<void>,
+	failed: (error: unknown) => void,
+	release: () => void,
+): Promise<void> {
+	try {
+		await work;
+	} catch (error) {
+		failed(error);
+	} finally {
+		release();
+	}
+}
 /** How long a binding that enters a mode has to leave it by itself. */
 const MODE_SETTLE_MS = 250;
 const NODE_TIMERS = {
@@ -399,9 +421,19 @@ export class ControlClient {
 		if (this.#ended) return;
 		switch (message.kind) {
 			case "keys":
+				hostKeyTrace.add(
+					"pty-host",
+					`${this.#clientName} keys ${message.keys.map(traceKeyName).join(" ")} → ${this.#keyHolder()}`,
+				);
 				this.#keys(message.keys);
+				if (this.#router.holdingPrefix)
+					hostKeyTrace.add("pty-host", `${this.#clientName} prefix held`);
 				return;
 			case "bytes": {
+				hostKeyTrace.add(
+					"pty-host",
+					`${this.#clientName} text (${String(message.bytes.length)} bytes) → ${message.pane === undefined ? this.#keyHolder() : "a pane"}`,
+				);
 				if (message.pane === undefined && this.#promptText(message.bytes))
 					return;
 				if (this.#popup !== undefined && message.pane === undefined) {
@@ -1195,18 +1227,49 @@ export class ControlClient {
 	}
 
 	/** Hold the keys typed while `work` runs; then they go where they now go. */
+	/** Which of the client's holders takes a key now (`#keys`), for the trace. */
+	#keyHolder(): string {
+		if (this.#keysBeforeBindings !== undefined)
+			return "held: bindings not read";
+		if (this.#popupOpening !== undefined) return "held: popup opening";
+		if (this.#opening !== undefined) return "held: a binding worked out";
+		if (this.#numbers !== undefined) return "display-panes";
+		if (this.#chooser !== undefined) return "chooser";
+		if (this.#menu !== undefined) return "menu";
+		if (this.#prompt !== undefined) return "prompt";
+		if (this.#popup !== undefined) return "popup";
+		return this.#router.holdingPrefix ? "the prefix's key" : "tmux";
+	}
+
+	#bindingFailed(error: unknown): void {
+		hostKeyTrace.add("pty-host", `binding failed: ${String(error)}`);
+		this.#o.post({
+			kind: "notice",
+			text: `A tmux binding DevHub ran failed: ${error instanceof Error ? error.message : String(error)}`,
+		});
+	}
+
 	async #hold(rest: readonly string[], work: Promise<void>): Promise<void> {
 		if (this.#opening !== undefined) {
 			// Held already: the outer hold replays them all.
 			this.#opening.push(...rest);
-			await work;
+			await releaseAfter(
+				work,
+				(error) => this.#bindingFailed(error),
+				() => {},
+			);
 			return;
 		}
 		this.#opening = [...rest];
-		await work;
-		const waiting = this.#opening;
-		this.#opening = undefined;
-		this.#replayOpening(waiting);
+		await releaseAfter(
+			work,
+			(error) => this.#bindingFailed(error),
+			() => {
+				const waiting = this.#opening ?? [];
+				this.#opening = undefined;
+				this.#replayOpening(waiting);
+			},
+		);
 	}
 
 	/**
@@ -2297,16 +2360,25 @@ export class ControlClient {
 		words: readonly string[],
 		answered?: () => void,
 	): Promise<{ ok: boolean; lines: readonly string[] }> {
-		if (this.#ended) return Promise.resolve({ ok: false, lines: [] });
+		if (this.#ended) {
+			if (words[0] === "send-keys")
+				hostKeyTrace.add("pty-host", `ended, not sent: ${traceWords(words)}`);
+			return Promise.resolve({ ok: false, lines: [] });
+		}
+		const traced = words[0] === "send-keys" || words[0] === "switch-client";
+		if (traced) hostKeyTrace.add("pty-host", `→ tmux ${traceWords(words)}`);
 		return new Promise((resolve) => {
-			this.#replies.push(
-				answered === undefined
-					? resolve
-					: (reply) => {
-							answered();
-							resolve(reply);
-						},
-			);
+			this.#replies.push((reply) => {
+				if (traced || !reply.ok)
+					hostKeyTrace.add(
+						"tmux",
+						reply.ok
+							? `%end ${traceWords(words).slice(0, 40)}`
+							: `%error ${traceWords(words).slice(0, 60)}: ${reply.lines.join(" ").slice(0, 160)}`,
+					);
+				answered?.();
+				resolve(reply);
+			});
 			try {
 				this.#o.process.write(`${commandLine(words)}\n`);
 			} catch {

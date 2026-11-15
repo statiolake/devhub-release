@@ -15,6 +15,7 @@ import type {
 	TerminalSize,
 } from "../../ipc/terminal.js";
 import type { PtyLaunch } from "../terminal/pty.js";
+import type { KeyTraceEntry } from "../../model/keyTrace.js";
 import type { ControlToPage } from "../../ipc/terminalControl.js";
 
 /** One client to start: its identity, its page, and what to run. */
@@ -35,6 +36,8 @@ export interface OpenSpec {
 }
 
 export type ToPtyHost =
+	/** The host's key trace (`keyTrace.ts`), answered with `key-trace`. */
+	| { readonly type: "key-trace"; readonly rid: number }
 	/** A page's port, transferred with this message; `viewLabel` owns what it opens. */
 	| { readonly type: "page"; readonly page: number; readonly viewLabel: string }
 	| { readonly type: "page-gone"; readonly page: number }
@@ -46,6 +49,11 @@ export type ToPtyHost =
 	  };
 
 export type FromPtyHost =
+	| {
+			readonly type: "key-trace";
+			readonly rid: number;
+			readonly entries: readonly KeyTraceEntry[];
+	  }
 	| { readonly type: "opened"; readonly rid: number }
 	| {
 			readonly type: "open-failed";

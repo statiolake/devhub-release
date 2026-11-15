@@ -24,6 +24,12 @@ describe("devhub --tell's arguments", () => {
 		expect(told("help")).toEqual({ verb: "help" });
 	});
 
+	it("reads debug keys", () => {
+		expect(told("debug", "keys")).toEqual({ verb: "debug-keys" });
+		expect(refusal("debug", "mouse")).toContain("debug takes keys");
+		expect(TELL_USAGE).toContain("debug keys");
+	});
+
 	it("takes --json before the subcommand", () => {
 		expect(parseTellArguments(["--json", "agents"])).toEqual({
 			kind: "tell",

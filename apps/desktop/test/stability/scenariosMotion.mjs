@@ -217,14 +217,14 @@ const MOTION = [
       {
         name: "flick-down",
         act: (ctx) => flickOver(ctx, 37),
-        motion: motion({ landing: "wrapped" }),
+        motion: motion({ landing: true }),
         screencast: false,
         quietMs: 1500,
       },
       {
         name: "flick-up",
         act: (ctx) => flickOver(ctx, -24),
-        motion: motion({ landing: "wrapped" }),
+        motion: motion({ landing: true }),
         screencast: false,
         quietMs: 1500,
       },

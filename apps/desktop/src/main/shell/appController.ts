@@ -14,6 +14,8 @@
  * happens to be current.
  */
 
+import { mainKeyTrace } from "../diagnostics/mainKeyTrace.js";
+import { formatKeyTrace, type KeyTraceEntry } from "../../model/keyTrace.js";
 import { startupTrace } from "../diagnostics/startupTrace.js";
 import { afterFirstTerminal } from "./launchMilestones.js";
 import { APP_ROOT } from "./appRoot.js";
@@ -875,6 +877,35 @@ export class AppController {
 	 * utility process the pages reach over ports of their own. The only
 	 * place they run; "Restart Terminals" starts it afresh (`restart`).
 	 */
+	/**
+	 * The last keys and where each went (`devhub --tell debug keys`): every
+	 * page's ring, the pty host's and main's, merged by time.
+	 */
+	async keyTrace(): Promise<string> {
+		const entries: KeyTraceEntry[] = [...mainKeyTrace.entries()];
+		entries.push(...((await this.ptyHost?.keyTrace()) ?? []));
+		for (const contents of electron.webContents.getAllWebContents()) {
+			if (contents.isDestroyed()) continue;
+			const url = contents.getURL();
+			const label = url.replace(/^.*\/shell\//, "").replace(/#.*$/, "");
+			try {
+				const got = (await Promise.race([
+					contents.executeJavaScript(
+						"window.__devhubKeyTrace ? window.__devhubKeyTrace() : []",
+					),
+					new Promise((resolve) => setTimeout(() => resolve([]), 1000)),
+				])) as KeyTraceEntry[];
+				for (const e of got) entries.push({ ...e, at: `${e.at}:${label}` });
+			} catch {
+				// a page that cannot answer has nothing to add
+			}
+		}
+		const text = formatKeyTrace(entries);
+		return text === ""
+			? "No keys typed yet."
+			: `The last keys and where each went (oldest first; printable keys are not named):\n${text}`;
+	}
+
 	private ptyHost: PtyHostClient | undefined;
 	/**
 	 * Where the Neovim editors' UIs run (`neovimHost/`): a utility process,
@@ -9217,6 +9248,7 @@ export class AppController {
 					),
 			sessionAgent: (session) => this.agentRunningSession(session),
 			usage: () => this.usageLimits.report(),
+			keyTrace: () => this.keyTrace(),
 			tokens: (query) =>
 				this.tokenReport(query, { remote: "now", deadlineMs: 20_000 }),
 			notify: (text) => {

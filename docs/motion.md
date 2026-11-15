@@ -113,10 +113,11 @@ flick's momentum dies away (under 0.3 px/ms from three times that,
 picked the way it goes, never back, and the content eases onto it from
 the speed it has (`shell/landing.ts`: a Hermite curve leaving at that
 speed and arriving at rest, only slowing; 80–600 ms by distance and
-speed). New input mid-way takes it on without a jump; Neovim is asked for
-exactly that row, and where Neovim can only rest further on (a wrapped
-line's start, the buffer's end) the landing goes on to there in the same
-motion. A tick's glide is not touched: it already ends on its line; a
+speed). New input mid-way takes it on without a jump. The row is one
+Neovim can rest on — over wrapped lines a line's start, told by Neovim's
+answers before it is needed — and Neovim is asked for exactly it; where
+it still cannot go (the buffer's end) its answer says where it went, and
+the landing goes on to there in the same motion. A tick's glide is not touched: it already ends on its line; a
 landing's last few-pixel events, however late a busy page takes them,
 are its gesture still, not ticks.
 

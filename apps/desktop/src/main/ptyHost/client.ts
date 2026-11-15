@@ -24,6 +24,7 @@
  * surfaces to attach to again.
  */
 
+import type { KeyTraceEntry } from "../../model/keyTrace.js";
 import { startupTrace } from "../diagnostics/startupTrace.js";
 import { join } from "node:path";
 import {
@@ -198,8 +199,37 @@ export class PtyHostClient implements HostedPtys {
 		return started;
 	}
 
+	readonly #traces = new Map<
+		number,
+		(entries: readonly KeyTraceEntry[]) => void
+	>();
+
+	/** The pty host's key trace (`keyTrace.ts`); none when it is not running. */
+	keyTrace(timeoutMs = 2000): Promise<readonly KeyTraceEntry[]> {
+		const host = this.#host;
+		if (host === undefined) return Promise.resolve([]);
+		const rid = this.#nextRequest++;
+		return new Promise((resolve) => {
+			const timer = setTimeout(() => {
+				this.#traces.delete(rid);
+				resolve([]);
+			}, timeoutMs);
+			this.#traces.set(rid, (entries) => {
+				clearTimeout(timer);
+				resolve(entries);
+			});
+			host.postMessage({ type: "key-trace", rid });
+		});
+	}
+
 	#receive(message: FromPtyHost): void {
 		switch (message.type) {
+			case "key-trace": {
+				const done = this.#traces.get(message.rid);
+				this.#traces.delete(message.rid);
+				done?.(message.entries);
+				return;
+			}
 			case "opened": {
 				const pending = this.#pending.get(message.rid);
 				this.#pending.delete(message.rid);

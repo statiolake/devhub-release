@@ -14,6 +14,7 @@
  * port it came in on, so a page can only reach the clients it was given.
  */
 
+import { hostKeyTrace } from "./keyTrace.js";
 import { TerminalFailure, type TerminalResult } from "../../ipc/terminal.js";
 import type { PtyFactory, PtyLaunch } from "../terminal/pty.js";
 import {
@@ -101,6 +102,13 @@ export class PtyHost {
 				return;
 			case "stop":
 				this.#controls.get(message.id)?.client.stop();
+				return;
+			case "key-trace":
+				this.#options.post({
+					type: "key-trace",
+					rid: message.rid,
+					entries: hostKeyTrace.entries(),
+				});
 				return;
 		}
 	}

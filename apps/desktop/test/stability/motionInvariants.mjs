@@ -17,10 +17,7 @@
 //              caught up with it) the display never moves faster than it
 //              was going then (by more than LAND_SLACK), and never sets off
 //              again once it has stood still (LAND_STILL_MS, or three of its
-//              frames) — no stop followed by a correction onto a row.
-//              "wrapped": over wrapped lines, where the row Neovim can rest
-//              on is known only from its answer, the stand is let be (a
-//              landing at rest by then goes on to it, as slowly as it must)
+//              frames) — no stop followed by a correction onto a row
 //   kept       a scroller's items (a conversation's entries) keep their place
 //              in its content once there; only the last may grow
 //   oneWay     a scroller (a gui.document's drawing) moves one way for one
@@ -273,11 +270,7 @@ export function checkMotion(samples, spec = {}) {
         if (p.t <= end) continue;
         const moved = Math.abs(p.origin - last.origin);
         if (moved === 0) continue;
-        if (
-          spec.landing !== "wrapped" &&
-          moved > TOL &&
-          p.t - Math.max(last.t, end) >= still
-        ) {
+        if (moved > TOL && p.t - Math.max(last.t, end) >= still) {
           say(
             "corrected",
             key,

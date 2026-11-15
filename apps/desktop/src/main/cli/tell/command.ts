@@ -338,6 +338,12 @@ export type TellCommand =
 	 */
 	| { readonly verb: "usage"; readonly json?: true }
 	/**
+	 * The last keys and where each went (`model/keyTrace.ts`): the page's,
+	 * the pty host's and main's rings, merged — for the moment keys stop
+	 * reaching a terminal.
+	 */
+	| { readonly verb: "debug-keys" }
+	/**
 	 * Who used how many tokens (`tokens.ts`): `usage` with `--by`, `--since`,
 	 * `--until`, `--cache` or `--tokens`.
 	 */
@@ -841,6 +847,10 @@ app
   focus <agent|workspace|orchestrator>
                                    select it in DevHub ('orchestrator': the
                                    Orchestrator screen)
+  debug keys                       the last keys typed and where each went
+                                   (the page, the pty host, tmux's replies,
+                                   main) - run it when keys stop reaching a
+                                   terminal; keys are named, text is not kept
   notify <text>                    show a notification in DevHub
   link agent <a> | workspace <w> | file <path>[:line[:col]] | task <t>
        | escalation <id> | orchestrator | session <session>
@@ -1410,6 +1420,12 @@ function parseVerb(args: readonly string[]): TellCommand {
 		case "board":
 			positionals(readFlags(args.slice(1), NO_FLAGS), []);
 			return { verb: "board" };
+		case "debug": {
+			const [what] = positionals(readFlags(args.slice(1), NO_FLAGS), ["keys"]);
+			if (what !== "keys")
+				throw new Refusal(`debug takes keys; not ${String(what)}.`);
+			return { verb: "debug-keys" };
+		}
 		case "status": {
 			const [ref] = positionals(readFlags(args.slice(1), NO_FLAGS), [
 				"<task|item|agent>",

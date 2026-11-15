@@ -566,6 +566,20 @@ Measured in the app (Xvfb, the person's tmux.conf, zsh, a busy 4-core
 machine at load 6): key to paint p50 6.3 ms, p90 9.0 ms, max 17.3 ms over 40
 keys (keydown to the painter's first glyph after it).
 
+### When keys stop reaching a terminal
+
+`devhub --tell debug keys` prints the last keys and where each went, from
+three rings merged by time (`model/keyTrace.ts`): the page's (each keydown a
+terminal or a Neovim took or let go, composition and blur), the pty host's
+(the holder a key waited in — bindings not read yet, a popup opening, a
+binding being worked out, display-panes, a chooser, a menu, a prompt, a
+popup, the prefix — the `send-keys` line sent and tmux's `%end` or
+`%error`) and main's (each change of who has a terminal's keys: a Neovim
+overlay or the terminal, and why). Keys are named (`C-b`, `Enter`); a
+printable key is kept as `printable` and text by its length, so a dump never
+holds what was typed. Run it the moment keys stop working and send it with
+the report.
+
 ### Against the xterm.js path it replaced
 
 What decided that control mode could be the only terminal. Measured on one
