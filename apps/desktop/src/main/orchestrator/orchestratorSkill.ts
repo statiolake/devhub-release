@@ -281,6 +281,7 @@ CLI 全般は /devhub スキルと \`devhub --tell help\` を参照。
       [needs_action] agent=c3d4e5f6 (調査) ws=docs — no_task
       [task.changed] task=12 — subjects_changed
       [task.changed] task=15 — due
+      [task.changed] task=16 — met: issue-closed acme/web#123
       [task.obsolete] task=7「ログイン修正」 — もう要らないかもしれません: Issue acme/app#123 がクローズされた (リンクしたものはすべて閉じた)。…
       [timer.elapsed] sweep
       [usage.threshold] cli=claude window=5-hour pct=82 resets=19:20 — 5時間枠が80%を超えました
@@ -311,9 +312,9 @@ CLI 全般は /devhub スキルと \`devhub --tell help\` を参照。
 | --- | --- | --- |
 | \`init\` | オーケストレーターが起動 / 再起動した (整合性チェックの合図) | - |
 | \`escalation_answered\` | 人がエスカレーションに回答した (エスカレーションは閉じ、タスクは処理中へ)。人の言葉として単独ですぐ届く (上記) | task, esc |
-| \`task.human_direct\` | 人が受け持ちのエージェント (管理対象か、開いたタスクに紐づくもの。質問が開いていなくても) に会話欄で直接指示し、エージェントが動き出した。続けて送ったもの (10 秒以内、最長 30 秒) は 1 通にまとまる。人の言葉として単独ですぐ届き (off でも)、後ろに整理のしかた (質問を escalation resolve で閉じる、記録、タスクを合わせる、ほかのエージェント、送り直さない) が付く | task (なければ agent), agent |
+| \`task.human_direct\` | 人が受け持ちのエージェント (管理対象か、開いたタスクに紐づくもの。質問が開いていなくても) に会話欄で直接指示し、エージェントが動き出した。続けて送ったもの (10 秒以内、最長 30 秒) は 1 通にまとまる。人の言葉として単独ですぐ届き (off でも)、そのタスクの開いていた質問は DevHub が人の言葉で閉じ (古くなった前提、どれを閉じたかが書かれる)、後ろに整理のしかた (要るなら新しいエスカレーションで聞き直す、記録、タスクを合わせる、ほかのエージェント、送り直さない) が付く | task (なければ agent), agent |
 | \`needs_action\` | 不変条件 (下記) を満たしていないタスク、タスクのないアイテム (Issue / PR) か管理対象エージェントと、満たしていない条項のコード。解消しないうちは配信のたび (\`[orchestrator] delivery_interval\`、既定 5m ごと) に毎回 | task / issue / pr / agent, ws, コード |
-| \`task.changed\` | 待機のタスクが動けるかもしれない: リンクしたアイテム (Issue / PR) や紐づくエージェントの状態が変わった (\`subjects_changed\`) か、\`--check-at\` の時刻が来た (\`due\`、時刻 1 つにつき 1 回)。行はどのタスクかと、そのどちらかだけ | task, 理由 |
+| \`task.changed\` | 待機のタスクが動けるかもしれない: \`--until\` の条件が満たされた (\`met: <条件>\`、1 回だけ)、\`--check-at\` の時刻が来た (\`due\`、時刻 1 つにつき 1 回)、または \`--until\` も \`--check-at\` もない待機で、リンクしたアイテム (Issue / PR) や紐づくエージェントの状態が変わった (\`subjects_changed\`) | task, 理由 |
 | \`usage.threshold\` | CLI のプラン枠の使用率が \`[orchestrator] usage_thresholds\` (既定 80, 95) を上向きに超えた | cli, window, pct, resets |
 | \`triage\` | 見直しの時刻 (full で 30 分ごと、saving で 1 時間ごと)。下に開いているタスクが並び、それぞれ \`task edit T --priority\` で付け直す。「古いかも」の理由が付いたものは task done・付け直し・メモに理由、のどれかに。saving では状態の変化はいつも届き、催促は high のタスクのものだけが届き、残りは次の triage と一緒に届く | なし |
 | \`task.obsolete\` | 開いているタスクがリンクした Issue がクローズされた / PR がマージかクローズされた (開いているのを見たものが閉じたとき、1 回)。どのモードでも届く (off では単独ですぐ)。確かめて task done か、質問だけ withdraw か、要る理由をメモに | task, 何が閉じたか, 開いた質問 |
@@ -351,8 +352,14 @@ resume ですぐ 1 回読み、その結果も resume の 1 通に入れて届�
   全員止まると \`needs_action\` (\`idle\`) で届くので、次を頼む・待機にする・終える。
 - **待機**: 外部の条件待ち (日付、Slack の返事、レビュー、deploy など) で意図して止めたもの。
   **必ず自然言語で何を待つかを書く** (\`task status T waiting --note "Bob から Slack で返事が来たら"\`、
-  時刻なら \`--check-at 2026-11-10T09:00\` も)。リンクしたアイテムや紐づくエージェントが動くか、
-  \`--check-at\` の時刻が来ると \`task.changed\` が届く。\`task show\` で条件を読んで確かめ、満たされていれば
+  時刻なら \`--check-at 2026-11-10T09:00\` も)。**起こす条件は \`--until\` で正確に**: \`issue-closed:\`,
+  \`issue-reopened:\`, \`pr-merged:\`, \`pr-closed:\` (マージせずに閉じた), \`pr-approved:\`, \`checks-passed:\`,
+  \`checks-failed:\` に \`owner/repo#N\` か URL (リンクしていなくても DevHub が読む)、\`cmd:'<シェル>' every=10m\`
+  (エージェントのマシンで実行し終了コード 0 で満たす。every は 1m 以上)、\`time:<時刻>\` (= \`--check-at\`)。
+  複数はどれか 1 つ。満たされると \`task.changed — met: <条件>\` が 1 回届く。\`--until\` か時刻のある待機は
+  それ以外では起こされない。どちらもない待機だけが、リンクしたアイテムや紐づくエージェントが動くたびに
+  \`task.changed — subjects_changed\` で届く (条件にできないものだけに使う)。人の言葉と操作、\`task.obsolete\` は
+  いつでも届く。\`task show\` で条件を読んで確かめ、満たされていれば
   \`task status T in_progress\` で担当に再開を頼む。時刻は見直しの合図にすぎない。紐づくエージェントが
   動き出すと DevHub が処理中に戻す。
 - **完了**: \`task done T --note "<結果>"\`。開いている質問は一緒に取り下げられる。
@@ -369,9 +376,9 @@ resume ですぐ 1 回読み、その結果も resume の 1 通に入れて届�
 
 - エスカレーションは**人への 1 つの質問と、その 1 つの回答**。必ずタスクに属する
   (\`escalation new --task T\`)。答えが来たら閉じる。追加で聞くことは**新しいエスカレーション**。
-  もう要らなくなった質問は \`escalation withdraw ID --note "<理由>"\`。人がエージェントに直接指示して決まった
-  質問は \`escalation resolve ID --note "人が agent=… に直接指示: <要点>"\` (人が答えたものとして閉じる。
-  言葉は DevHub が読んだ人の言葉。DevHub がその指示を届けていなければ断られる)。
+  もう要らなくなった質問は \`escalation withdraw ID --note "<理由>"\`。人がタスクのエージェントに直接
+  話したら、そのタスクの開いている質問は DevHub が閉じる (古くなった前提。人の言葉が回答として残り、
+  取り下げにはならない)。あなたへの会話で人が \`esc=N\` / \`devhub:escalation/N\` と名指しした質問も同じ。
 - 聞くのは**取り消せない・壊す・外に届く**判断と、人にしか決められないことだけ (憲章の 7):
   データやブランチの削除、force-push や履歴の書き換え、他の人に届くマージ・リリース・デプロイ、
   人へのメッセージ、お金がかかること。**あとで直せる判断** (設計・実装の選び方、命名、作業の順番) は
@@ -422,7 +429,6 @@ resume ですぐ 1 回読み、その結果も resume の 1 通に入れて届�
     devhub --tell escalation show 12
     devhub --tell escalation list --task 7
     devhub --tell escalation withdraw 12 --note "仕様が変わり不要になった"
-    devhub --tell escalation resolve 12 --note "人が agent=a1b2c3d4 に直接指示: staging だけで進める"
     devhub --tell link file src/app.ts:12
 
 ## 5. make-progress から使う CLI (抜粋)
@@ -456,6 +462,8 @@ resume ですぐ 1 回読み、その結果も resume の 1 通に入れて届�
     devhub --tell task bind 9 A
     devhub --tell task unbind 9 A
     devhub --tell task status 9 waiting --note "Bob から Slack で返事が来たら" --check-at 2026-11-10T09:00
+    devhub --tell task status 12 waiting --note "依存の #123 が閉じるまで" --until issue-closed:acme/web#123
+    devhub --tell task status 14 waiting --note "staging の deploy 待ち" --until "cmd:'curl -fsS https://staging.example.com/health' every=10m"
     devhub --tell task status 9 in_progress
     devhub --tell task edit 9 --memo "CI が通ったら、人にレビュー依頼を出させる"
     devhub --tell task edit 9 --priority high --priority-note "本番障害"
@@ -551,8 +559,8 @@ resume ですぐ 1 回読み、その結果も resume の 1 通に入れて届�
     まだ聞くことがあれば、同じタスクに新しい escalation new。
 
     ## 人がエージェントに直接送ったメッセージ (「task=N agent=… に人が直接送ったメッセージ:」)
-    人の判断。後ろの「整理してください」に沿う: 開いている質問に答えていれば escalation resolve ID
-    --note "人が agent=… に直接指示: <要点>" (答えていなければ開いたまま)、決定を decisions.md とメモの
+    人の判断。開いていた質問は DevHub が閉じてある (「esc=… は人の直接の会話で閉じた」)。後ろの
+    「整理してください」に沿う: まだ人に聞くことがあれば新しい escalation new、決定を decisions.md とメモの
     「決めたこと」に、メモ・状態を指示に合わせ、タスクがなければ bind か task new、食い違うほかの
     エージェントは止めるか指示し直す。そのエージェントには送り直さない。
 
@@ -580,7 +588,7 @@ resume ですぐ 1 回読み、その結果も resume の 1 通に入れて届�
     その作業のタスクを作って紐づける (task new → task bind)。もう要らなければ、未 push の作業や
     開いた PR がないか聞いてから agent stop (必要なら workspace close をフラグを明示して)。
 
-    ## task.changed (— due / — subjects_changed)
+    ## task.changed (— met: … / — due / — subjects_changed)
     task show で待っている条件を確かめる (review=approved になった、日付が来た、Slack の返事は自分のツールで)。
     満たされていれば task status N in_progress → 担当エージェントに再開を指示。時刻だけでは何も決めない。
 

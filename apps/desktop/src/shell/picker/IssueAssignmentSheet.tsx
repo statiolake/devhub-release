@@ -423,6 +423,11 @@ function originStep(
  * is already checked out is offered in the folder git says holds it, whatever
  * that folder is called.
  *
+ * The rows that make a branch (2 and 4) are listed last, after the three that
+ * do not, and are never the row the sheet opens on (`PickerItem.creates`), as
+ * in the Open Workspace picker: Return on the default must not cut a branch.
+ * They are still an arrow away — Up from the top reaches the last of them.
+ *
  * The first is the default when there is one, because a person assigning a pull
  * request has already decided what to work on and it is not a new branch. It is
  * absent when there is no such branch — most Issues — and when there is one this
@@ -572,6 +577,7 @@ function folderRows(
       label: `Create ${wip} in a new worktree`,
       detail: `New branch from the default branch, in ${besideRoot(root, worktreeDirectory(root, work, wip))}`,
       searchText: `new branch worktree ${wip}`,
+      creates: true,
     });
   }
   if (existing !== undefined && checkedOutAt === root) {
@@ -595,6 +601,7 @@ function folderRows(
       label: `Create ${wip} in the root checkout`,
       detail: `New branch from the default branch, switched to in ${root}`,
       searchText: `new branch root switch ${wip} ${root}`,
+      creates: true,
     });
   }
   if (!(existing !== undefined && checkedOutAt === root)) {

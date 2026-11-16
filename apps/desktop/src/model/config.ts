@@ -516,6 +516,18 @@ export interface AppearanceConfig {
    */
   readonly terminalLineHeight: number;
   /**
+   * `[appearance] terminal_font_thicken`: draw the grid's glyphs bolder, as
+   * Ghostty's `font-thicken` does on macOS. Off by default.
+   *
+   * Ghostty asks CoreText for font smoothing (stem darkening), which widens
+   * every stroke by a fraction of a device pixel. Chromium's canvas does not
+   * expose that, so the painter strokes each run of text in its own colour
+   * over the fill (`THICKEN_DEVICE_PX`); the DOM text that is set in the
+   * grid's face beside it takes a `-webkit-text-stroke` of the same width.
+   * It never changes a cell's metrics: only the ink inside the cell.
+   */
+  readonly terminalFontThicken: boolean;
+  /**
    * How far one notch of the wheel, or one flick of the trackpad, scrolls an
    * Agent pane.
    *
@@ -676,6 +688,7 @@ export function defaultAppearance(): AppearanceConfig {
     terminalFontFamily: DEFAULT_FONT_FAMILY,
     terminalFontSize: 13,
     terminalLineHeight: 1,
+    terminalFontThicken: false,
     terminalScrollSensitivity: 3,
     sidebarDensity: "compact",
     terminalMargin: 4,
@@ -1359,6 +1372,7 @@ function validateAppearance(appearance: AppearanceConfig): void {
     !Number.isFinite(appearance.terminalLineHeight) ||
     appearance.terminalLineHeight < 1 ||
     appearance.terminalLineHeight > 2 ||
+    typeof appearance.terminalFontThicken !== "boolean" ||
     !Number.isFinite(appearance.terminalScrollSensitivity) ||
     appearance.terminalScrollSensitivity < 0.1 ||
     appearance.terminalScrollSensitivity > 20 ||
@@ -2184,6 +2198,7 @@ export function interpretConfig(document: unknown): Config {
       "terminal_font_family",
       "terminal_font_size",
       "terminal_line_height",
+      "terminal_font_thicken",
       "terminal_scroll_sensitivity",
       "sidebar_density",
       "terminal_margin",
@@ -2309,6 +2324,12 @@ export function interpretConfig(document: unknown): Config {
         "terminal_line_height",
         "appearance",
         1,
+      ),
+      terminalFontThicken: optionalBoolean(
+        appearanceTable,
+        "terminal_font_thicken",
+        "appearance",
+        false,
       ),
       terminalScrollSensitivity: optionalNumber(
         appearanceTable,
@@ -2543,6 +2564,7 @@ export function configDocument(config: Config): Record<string, TomlValue> {
       terminal_font_family: config.appearance.terminalFontFamily,
       terminal_font_size: config.appearance.terminalFontSize,
       terminal_line_height: config.appearance.terminalLineHeight,
+      terminal_font_thicken: config.appearance.terminalFontThicken,
       terminal_scroll_sensitivity: config.appearance.terminalScrollSensitivity,
       sidebar_density: config.appearance.sidebarDensity,
       terminal_margin: config.appearance.terminalMargin,

@@ -48,6 +48,17 @@ describe("cell metrics", () => {
 });
 
 describe("the cell font", () => {
+  it("is thickened for the panes and every Neovim when the appearance says", () => {
+    expect(TERMINAL.thicken).toBeUndefined();
+    const thick = terminalCellFont({ terminalFontThicken: true });
+    expect(thick.thicken).toBe(true);
+    expect(neovimCellFont(thick, { guifont: "Menlo:h14" })).toMatchObject({
+      size: 14,
+      thicken: true,
+    });
+    expect(neovimCellFont(TERMINAL, {}).thicken).toBeUndefined();
+  });
+
   it("is the terminal's for the panes, families normalised as CSS", () => {
     expect(TERMINAL).toEqual({
       family: `"Source Code Pro", "Hiragino Sans W3", ui-monospace, SFMono-Regular, "SF Mono", Menlo, monospace`,

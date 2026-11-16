@@ -105,14 +105,14 @@ orchestrator's folder.
   (`main/shell/shellTitle.ts`; the page reports only a task id or a
   file path, `reportOrchestratorView`, and main composes the title):
 
-  | Showing                            | Title                                                                   |
-  | ---------------------------------- | ----------------------------------------------------------------------- |
-  | the board, or the Terminal tab     | `Orchestrator — DevHub`                                                 |
-  | a task                             | `payments · 本番DBマイグレーション承認 — Orchestrator — DevHub`         |
-  | a task, Workspace on an Issue      | `payments #123 · 本番DBマイグレーション承認 — Orchestrator — DevHub`    |
-  | a task, Workspace on a PR          | `payments PR #130 · 本番DBマイグレーション承認 — Orchestrator — DevHub` |
-  | a task with no agent               | `本番DBマイグレーション承認 — Orchestrator — DevHub`                    |
-  | a helper agent under the row       | as any Agent: `helper — Orchestrator — DevHub`                          |
+  | Showing                        | Title                                                                   |
+  | ------------------------------ | ----------------------------------------------------------------------- |
+  | the board, or the Terminal tab | `Orchestrator — DevHub`                                                 |
+  | a task                         | `payments · 本番DBマイグレーション承認 — Orchestrator — DevHub`         |
+  | a task, Workspace on an Issue  | `payments #123 · 本番DBマイグレーション承認 — Orchestrator — DevHub`    |
+  | a task, Workspace on a PR      | `payments PR #130 · 本番DBマイグレーション承認 — Orchestrator — DevHub` |
+  | a task with no agent           | `本番DBマイグレーション承認 — Orchestrator — DevHub`                    |
+  | a helper agent under the row   | as any Agent: `helper — Orchestrator — DevHub`                          |
 
   The Workspace is that of the task's first open bound agent (by its usual
   label; not the Orchestrator's own), so the time lands on that project. That Workspace carries its Issue as everywhere else in the title
@@ -320,12 +320,12 @@ is, what it is about, who works on it and what is next.
 
 **Its status** is one of three while it is open, plus done:
 
-| status   | stored as                             | when                                                                                         |
-| -------- | ------------------------------------- | -------------------------------------------------------------------------------------------- |
-| 回答待ち | — (derived: never stored)             | an escalation on it is open. The stored status cannot disagree with the questions it has     |
-| 処理中   | `in_progress`                         | the orchestrator or its agents are on it                                                     |
-| 待機     | `waiting`, with `waitNote`, `checkAt` | parked on purpose: what it waits for in words, and maybe a time to look again (`--check-at`) |
-| 完了     | `done`                                | completed                                                                                    |
+| status   | stored as                                                 | when                                                                                                                           |
+| -------- | --------------------------------------------------------- | ------------------------------------------------------------------------------------------------------------------------------ |
+| 回答待ち | — (derived: never stored)                                 | an escalation on it is open. The stored status cannot disagree with the questions it has                                       |
+| 処理中   | `in_progress`                                             | the orchestrator or its agents are on it                                                                                       |
+| 待機     | `waiting`, with `waitNote`, `checkAt`, `until`, `wakeMet` | parked on purpose: what it waits for in words, maybe a time to look again (`--check-at`), and what wakes it (`--until`, below) |
+| 完了     | `done`                                                    | completed                                                                                                                      |
 
 The orchestrator sets 待機 and 処理中 itself (`task status T
 waiting|in_progress`). DevHub moves the stored status in exactly two
@@ -383,9 +383,9 @@ An escalation is **one question and its answer**, on one task (`model/escalation
   withdrawn?: { at, note? } }
 ```
 
-It is `open` until the person answers it (`answered`: in the window, or
-directly to an agent of its task, which `escalation resolve ID [--note]`
-records as `answer.direct` — below) or the orchestrator takes it back
+It is `open` until the person answers it (`answered`: in the window, or by
+talking directly to an agent of its task, which DevHub records as
+`answer.direct` — below) or the orchestrator takes it back
 (`withdrawn`, `escalation withdraw ID [--note]`, or the task done). An answered or withdrawn one is never asked again: **a follow-up is a
 new escalation** on the same task. Answered and withdrawn ones are kept, in
 `orchestrator-tasks.json`, for the orchestrator (`escalation show` /
@@ -398,9 +398,9 @@ may have more than one open; each is answered on its own.
 one door (`answerEscalation` on the Agents page's bridge); no `devhub --tell`
 command and no `TellPorts` member can write an answer, and
 `escalation answer` is refused by name. `service.test.ts` holds both. The
-one port that closes a question as answered, `resolve`, carries no words:
-it closes it with what the person told an agent directly, as DevHub read
-it (below).
+only other way a question closes as answered is DevHub's own, with the
+person's words to an agent of its task (below): no command reaches it
+(`escalation resolve` is refused by name too).
 
 **When the person writes to an agent directly.** When the person's own
 composer sets working an agent the orchestrator is responsible for — a
@@ -409,10 +409,13 @@ is open — the orchestrator is told (`task.human_direct`, with what they
 wrote). It is the person's decision, given past the orchestrator, and the
 message says what to tidy up (`directTidyLines`):
 
-- **The escalation.** If it answers or overrides an open question on that
-  task, the orchestrator closes it with `escalation resolve ID --note "人が
-agent=… に直接指示: …"` — never `withdraw`, which would say the
-  orchestrator took it back.
+- **The escalations: DevHub closes them.** Every open escalation of the
+  agent's task is closed at once (when the burst below is told), without
+  waiting for the orchestrator: the person talked past it, so it is taken
+  as stale. The message says which (`- esc=12, esc=15 は人の直接の会話で閉じた
+(古くなった前提。…)。まだ人に決めてもらうことがあれば、… 新しい escalation
+new --task 7 で聞き直す`): a question that still needs the person is a new,
+  self-contained escalation.
 - **The task.** Its memo (the next step) and status follow the instruction;
   if the direction changed, its title and links too.
 - **An agent with no task** (a managed one) is bound to the open task it
@@ -434,21 +437,27 @@ the one that started the burst on, so messages queued into one turn are
 all there; each is told once). Then it goes as the person's words always
 do: at once, as its own message, never held — off and saving included.
 
-**`escalation resolve`: settled by the person directly.** It closes an open
-escalation as **answered** — by the person, with their own words — not as
-withdrawn: `answer.markdown` is what they told the agent, as DevHub read it
-off that agent's conversation, and `answer.direct` says so (`agentId`, its
-`sentAt`, the orchestrator's `note`). The command carries an id, `--note`
-and `--agent` (which agent's instruction, when several), never words, and it
-is refused unless DevHub told the orchestrator a `task.human_direct` with
-words since the question was asked — on that task, or to an agent bound to
-it now — in this run (`OrchestratorService.resolve`, at most the last 50
-kept). So the orchestrator still cannot write an answer: it can only point
-at one the person gave. Its task goes 処理中, as an answer leaves it. The
-board shows the escalation closed (state `answered`); `escalation show`
-heads it `settled by the person directly … what they told agent=…`; and an
+**Settled by the person directly.** Such an escalation is closed as
+**answered** — by the person, with their own words — never as withdrawn
+(`resolveEscalation`, `OrchestratorService.#closeDirectly`):
+`answer.markdown` is what they told the agent, as DevHub read it off that
+agent's conversation (when it could not be read, where to read it:
+`agent read A --since E`), and `answer.direct` says so (`agentId`, its
+`sentAt`, `note: 人の直接の会話で閉じた (古くなった前提)`). An agent is on one
+open task (binding moves it), so the questions closed are that task's only.
+Its task goes 処理中, as an answer leaves it, and the escalations leave the
+board as answered ones do (state `answered`); `escalation show` heads one
+`settled by the person directly … what they told agent=…`. The
+orchestrator's `agent wait --any` does not owe them: the message says it. An
 answer kept before `direct` existed reads exactly as it did, so the decision
 memory (`escalation list --state answered`, decisions.md) reads both alike.
+
+**The person writing to the orchestrator itself** closes only the
+escalations their words name explicitly — `esc=12` or `devhub:escalation/12`
+(`escalationsNamed`; a bare `#12` is as likely an Issue) — the same way,
+with `agentId` the orchestrator's, and tells nothing (it has their words
+already). Anything else written to it closes nothing: there is no clear set
+of related questions.
 
 **A maintenance turn is not work.** A turn that only compacts the
 conversation — DevHub's keep-warm `/compact` just before the prompt cache
@@ -833,21 +842,69 @@ away, and its files open in the one Neovim there is.
 
 Some work waits on something outside DevHub — a date, a reply on Slack, a
 deploy, a review. The orchestrator parks such a task with `task status T
-waiting --note TEXT [--check-at DATETIME]` (or makes it parked, `task new …
---status waiting --note …`). The note says in natural language what it
-waits for, so whoever reads it later can check it; `--check-at` adds a time
-to look again.
+waiting --note TEXT [--until COND]... [--check-at DATETIME]` (or makes it
+parked, `task new … --status waiting --note … [--until COND]...`). The note
+says in natural language what it waits for, so whoever reads it later can
+check it; `--check-at` adds a time to look again; **`--until` says what
+wakes it**, so DevHub can see it happen (`model/waitConditions.ts`):
+
+| condition                             | met when                                                                                                                                            |
+| ------------------------------------- | --------------------------------------------------------------------------------------------------------------------------------------------------- |
+| `issue-closed:<owner/repo#N\|URL>`    | the Issue (or pull request) is closed or merged                                                                                                     |
+| `issue-reopened:…`                    | it is open                                                                                                                                          |
+| `pr-merged:…` / `pr-closed:…`         | the pull request is merged / closed without merging                                                                                                 |
+| `pr-approved:…`                       | its review decision is APPROVED                                                                                                                     |
+| `checks-passed:…` / `checks-failed:…` | its head commit's checks rolled up passing / failing                                                                                                |
+| `cmd:'<shell>' [every=10m]`           | the command exits 0: run on the task's last agent's machine and folder (else here), every `every` (at least 1m, default 10m, each run at most 60 s) |
+| `time:<datetime>`                     | the same as `--check-at` (one time per wait: not both)                                                                                              |
+
+- **Any of**, at most 8: the first one met wakes the task, **once** —
+  `[task.changed] task=12 — met: issue-closed acme/web#123` — and is kept
+  as `wakeMet` (across restarts: it is not said again). A condition already
+  true when it is given is met at once. A new `task status` (or the task
+  going 処理中 or done) replaces the conditions and what was met.
+- **Only what it names wakes it.** A wait with `--until`, or with only a
+  `--check-at`, is **not** woken by whatever else its links and agents do
+  (`subjects_changed` is not said for it: `wokenBySubjects`) — a wait for a
+  date is not woken by a lane moving. Only a wait with neither keeps
+  `subjects_changed`, for what no condition can name (a reply on Slack).
+  `--until` is not required: that wait is still the honest one when nothing
+  observable says it is over; the charter has the orchestrator name
+  conditions whenever it can.
+- **The items are read** by the GitHub poll as a task's links are
+  (`taskItemLinks` adds them while the wait is not met), linked to the task
+  or not — no extra search — and from the agents' Workspace pull requests.
+  While off, the linked-item read every 20 minutes covers them (state only:
+  a review or checks condition is seen once the mode is on).
+- **Commands** run on their own timers, only while an orchestrator is
+  assigned, one run at a time each: stopped — the timer cancelled, a run
+  under way killed — when the task is done, its wait changes, it is met, or
+  DevHub shuts down (`#syncCommands`, `dispose`). An exit that is not 0, a
+  timeout or a failure to start is "not yet".
+- **What always reaches the orchestrator anyway**: the person's words and
+  acts (answers, direct instructions, requests, an agent handed over or
+  taken back) and `task.obsolete` for the task's own links — the person
+  outranks the wait. When the item a condition names is the one
+  `task.obsolete` says just closed, that line says it: one line, not two.
+  A bound agent going to work still moves it to 処理中.
+- **The board** shows them on the 待機 card after the note, short and in
+  Japanese (「#123 が閉じたら / 「curl …」が成功したら」, `✓` on the one met;
+  the words in the tooltip); `task show` says `wakes on (any of): …
+[met]`, and `--json` / the board carry `until` (`words`, `short`,
+  `condition`, `met`) and `wakeMet`.
 
 One event says a 待機 task may be ready, `task.changed`, and its line says
-which task and which of two things happened, nothing more:
+which task and which of these happened, nothing more:
 
-- `— subjects_changed` — what it is about changed: its linked items (their
-  state, lanes, pull request, review decision, conversations, checks) or its
+- `— met: <condition>` — one of its `--until` conditions was met, once.
+- `— subjects_changed` — for a wait with neither `--until` nor
+  `--check-at`: what it is about changed, its linked items (their state,
+  lanes, pull request, review decision, conversations, checks) or its
   agents' (see "The invariant"). Its first look says nothing.
 - `— due` — once per wait, when `--check-at` has passed (a restart says it
   again for a wait still past due).
 
-Both of one wait pending are one line (`— due, subjects_changed`). It is
+What of one wait is pending is one line (`— due, met: …`). It is
 dropped before delivery when the task has left 待機, or waits anew. On
 each, the orchestrator reads the task (`task show`), checks the condition
 (with its own tools for Slack and the like) and resumes it (`task status T
@@ -1040,7 +1097,11 @@ devhub --tell task link 12 https://github.com/acme/app/issues/130
 In the window, the Open Workspace picker (`Cmd+Q f`) offers what is typed as
 a **New Branch** row beside the repository's branches: the branch, started
 from the default, in a worktree of its own; `⌘↵` starts an agent there too,
-unmanaged like every agent the window starts.
+unmanaged like every agent the window starts. The row is always the **last**
+one — after the branches, the folders and New Project…/Clone Project…/SSH/
+Other… — and never the one the sheet starts on, so Return after typing part
+of a branch's name opens that branch rather than cutting a new one; `↑` from
+the top row reaches it.
 
 - **The branch is named by whoever starts the work**, whole, and DevHub
   makes nothing up: `workspace open --worktree` takes any branch, as the
@@ -1125,21 +1186,21 @@ work, with its own tools (`gh`), not by the orchestrator.
 
 ### The event types
 
-| type                  | when                                                                                                                                                                           | example                                                                                                                                                                                   |
-| --------------------- | ------------------------------------------------------------------------------------------------------------------------------------------------------------------------------ | ----------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
-| `init`                | the orchestrator has just started (or restarted)                                                                                                                               | `[init] — オーケストレーターが起動しました。devhub --tell board で現状を確認`                                                                                                             |
-| `escalation_answered` | the person answered an escalation (its task → 処理中). Sent at once, as its own message: the person's words                                                                    | `esc=12 「承認する」`: the id and the words, nothing else (the task and the question: `escalation show 12`)                                                                               |
-| `task.human_direct`   | the person wrote from its own composer to a managed agent, or one bound to an open task, and it went working. A burst is one; sent as its own message, with what to tidy up    | `task=7 agent=a1b2c3d4 に人が直接送ったメッセージ:`, what they wrote, then `整理してください (人の判断です。…):` and its lines                                                            |
-| `needs_action`        | a task, a managed agent or an item of the population breaks the invariant: on every delivery while it does (every `delivery_interval`)                                         | `[needs_action] task=7「本番DB移行」 ws=web — idle`, `[needs_action] agent=ab12cd34 (API fix) ws=web — no_task`, `[needs_action] issue=acme/web#123 — no_task`                            |
-| `task.changed`        | a 待機 task may be ready: what it is about changed (`subjects_changed`), or its `--check-at` came (`due`, once per wait)                                                       | `[task.changed] task=12「リリース日」 — subjects_changed`, `[task.changed] task=15「…」 — due`                                                                                            |
-| `task.obsolete`       | an Issue an open task links closed, or a pull request it links merged or closed — seen happen (once per item closing). Never held: off included, alone                         | `[task.obsolete] task=7「ログイン修正」 — もう要らないかもしれません: Issue acme/web#123 がクローズされた (リンクしたものはすべて閉じた)。devhub --tell --json status task=7 で確かめ、…` |
-| `usage.threshold`     | a plan window's use crossed one of `usage_thresholds` upward (once per threshold per window period; dropped if the window reset first)                                         | `[usage.threshold] cli=claude window=5-hour pct=82 resets=19:20 — 5時間枠が80%を超えました`                                                                                               |
-| `triage`              | time to rank the open tasks again and re-check them (listed under it, the maybe-stale ones with why): every 30 minutes in full, every hour in saving (see "Triage")            | `[triage] — 見直し: …` and, on the lines under it, `  task=12「…」 処理中 — 古いかも: PR acme/pay#12 はマージ済み`                                                                        |
-| `request`             | the person sent a request from the board's + (it is a 待機 task already). Sent at once, as its own message: the person's words                                                 | `task=3 人からの依頼 (…):` and, on the next line, what they wrote                                                                                                                         |
-| `agent_managed`       | the person handed an existing agent to the orchestrator from the window (Manage with Orchestrator, `Cmd+Q Shift+M`). Sent at once, as its own message, in every mode (off too) | `人がエージェント agent=a1b2c3d4 (API fix, ws=web, branch=fix/login) をあなたの管理下に移しました。devhub:agent/…` and its status, last request, task, what to do                         |
-| `agent_unmanaged`     | the person took it back (Stop Managing). Sent at once, as its own message, in every mode; waits with no orchestrator                                                           | `人がエージェント agent=a1b2c3d4 (…) をあなたの管理から外しました。人が自分で進めます。…` and `task unbind` for its task                                                                  |
-| `timer.elapsed`       | a `[[orchestrator.timers]]` timer, or one `orchestrator timer set` made                                                                                                        | `[timer.elapsed] sweep`                                                                                                                                                                   |
-| `custom.*`            | `devhub --tell orchestrator emit --type custom.NAME --text …`                                                                                                                  | `[custom.deploy] — staging に deploy 完了`                                                                                                                                                |
+| type                  | when                                                                                                                                                                                                       | example                                                                                                                                                                                   |
+| --------------------- | ---------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- | ----------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
+| `init`                | the orchestrator has just started (or restarted)                                                                                                                                                           | `[init] — オーケストレーターが起動しました。devhub --tell board で現状を確認`                                                                                                             |
+| `escalation_answered` | the person answered an escalation (its task → 処理中). Sent at once, as its own message: the person's words                                                                                                | `esc=12 「承認する」`: the id and the words, nothing else (the task and the question: `escalation show 12`)                                                                               |
+| `task.human_direct`   | the person wrote from its own composer to a managed agent, or one bound to an open task, and it went working. A burst is one; sent as its own message, with what to tidy up                                | `task=7 agent=a1b2c3d4 に人が直接送ったメッセージ:`, what they wrote, then `整理してください (人の判断です。…):` and its lines                                                            |
+| `needs_action`        | a task, a managed agent or an item of the population breaks the invariant: on every delivery while it does (every `delivery_interval`)                                                                     | `[needs_action] task=7「本番DB移行」 ws=web — idle`, `[needs_action] agent=ab12cd34 (API fix) ws=web — no_task`, `[needs_action] issue=acme/web#123 — no_task`                            |
+| `task.changed`        | a 待機 task may be ready: one of its `--until` conditions was met (`met: …`, once), its `--check-at` came (`due`, once per wait), or — a wait with neither — what it is about changed (`subjects_changed`) | `[task.changed] task=12 — met: issue-closed acme/web#123`, `[task.changed] task=15 — due`, `[task.changed] task=9 — subjects_changed`                                                     |
+| `task.obsolete`       | an Issue an open task links closed, or a pull request it links merged or closed — seen happen (once per item closing). Never held: off included, alone                                                     | `[task.obsolete] task=7「ログイン修正」 — もう要らないかもしれません: Issue acme/web#123 がクローズされた (リンクしたものはすべて閉じた)。devhub --tell --json status task=7 で確かめ、…` |
+| `usage.threshold`     | a plan window's use crossed one of `usage_thresholds` upward (once per threshold per window period; dropped if the window reset first)                                                                     | `[usage.threshold] cli=claude window=5-hour pct=82 resets=19:20 — 5時間枠が80%を超えました`                                                                                               |
+| `triage`              | time to rank the open tasks again and re-check them (listed under it, the maybe-stale ones with why): every 30 minutes in full, every hour in saving (see "Triage")                                        | `[triage] — 見直し: …` and, on the lines under it, `  task=12「…」 処理中 — 古いかも: PR acme/pay#12 はマージ済み`                                                                        |
+| `request`             | the person sent a request from the board's + (it is a 待機 task already). Sent at once, as its own message: the person's words                                                                             | `task=3 人からの依頼 (…):` and, on the next line, what they wrote                                                                                                                         |
+| `agent_managed`       | the person handed an existing agent to the orchestrator from the window (Manage with Orchestrator, `Cmd+Q Shift+M`). Sent at once, as its own message, in every mode (off too)                             | `人がエージェント agent=a1b2c3d4 (API fix, ws=web, branch=fix/login) をあなたの管理下に移しました。devhub:agent/…` and its status, last request, task, what to do                         |
+| `agent_unmanaged`     | the person took it back (Stop Managing). Sent at once, as its own message, in every mode; waits with no orchestrator                                                                                       | `人がエージェント agent=a1b2c3d4 (…) をあなたの管理から外しました。人が自分で進めます。…` and `task unbind` for its task                                                                  |
+| `timer.elapsed`       | a `[[orchestrator.timers]]` timer, or one `orchestrator timer set` made                                                                                                                                    | `[timer.elapsed] sweep`                                                                                                                                                                   |
+| `custom.*`            | `devhub --tell orchestrator emit --type custom.NAME --text …`                                                                                                                                              | `[custom.deploy] — staging に deploy 完了`                                                                                                                                                |
 
 The `needs_action` codes: a task's `no_agent` or `idle` (`task=` names it
 by its number and title, `ws=` its first agent's Workspace); a managed
@@ -1380,6 +1441,7 @@ Every kind of line the dispatcher handles, explicitly:
 | `needs_action` said again          | nudge        | any `needs_action` subject standing as it stood when its line last went (the nag)                                                                                                               |
 | `task.changed` `subjects_changed`  | state change | what a 待機 task is about moved (CI, a review, a merge, its agents)                                                                                                                             |
 | `task.changed` `due`               | on time      | the time the orchestrator gave a 待機 task (`--check-at`) came; with `subjects_changed` folded in, still on time                                                                                |
+| `task.changed` `met`               | state change | one of a 待機 task's `--until` conditions was met: what it waited for happened (said once; held while off, never dropped)                                                                       |
 | `timer.elapsed` from `timer set`   | on time      | a timer the orchestrator set itself (`source: "session"`): its own wake-up                                                                                                                      |
 | `timer.elapsed` from the settings  | on time      | one of the person's `[[orchestrator.timers]]`: what they set the orchestrator to do on a clock (reading Slack, which affects other people)                                                      |
 | `usage.threshold`                  | nudge        | the plan's use: status                                                                                                                                                                          |
@@ -1766,10 +1828,10 @@ setting.
 ```sh
 devhub --tell board [--json]                         # 回答待ち (the open question first), 処理中, 待機, and what needs action now, as data
 devhub --tell [--json] status task=T|ITEM|A          # one subject's whole state: a task, an item (owner/repo#N or URL) or an agent
-devhub --tell task new --title T [--link URL[=LABEL]]... [--status waiting|in_progress] [--note TEXT] [--check-at DATETIME]
+devhub --tell task new --title T [--link URL[=LABEL]]... [--status waiting|in_progress] [--note TEXT] [--check-at DATETIME] [--until COND]...
                        [--memo TEXT] [--priority high|normal|low]   # one piece of work; starts 待機 unless --status says so
 devhub --tell task edit T [--title T] [--memo -|TEXT | --clear-memo] [--priority P] [--priority-note WHY]
-devhub --tell task status T waiting|in_progress [--note TEXT] [--check-at DATETIME]   # 待機 with what it waits for, or 処理中
+devhub --tell task status T waiting|in_progress [--note TEXT] [--check-at DATETIME] [--until COND]...   # 待機 with what it waits for (and what wakes it), or 処理中
 devhub --tell task link T URL[=LABEL]... | task unlink T URL...   # what it is about
 devhub --tell task bind T A... | task unbind T A    # its agents (an agent is on one open task)
 devhub --tell task done T [--note TEXT]             # completed; an open question on it is withdrawn
@@ -1786,7 +1848,6 @@ devhub --tell escalation new --task T --title T --body -|TEXT [--link URL[=LABEL
 devhub --tell escalation show ID [--json]           # the question and its answer (acknowledges the answer)
 devhub --tell escalation list [--state open|answered|withdrawn] [--task T] [--json]
 devhub --tell escalation withdraw ID [--note TEXT]  # the question no longer stands
-devhub --tell escalation resolve ID [--note TEXT] [--agent A]  # the person settled it by telling an agent directly
 devhub --tell attachment add FILE[=CAPTION]...      # a worker hands pictures over: an id each, for --attach
 devhub --tell link agent A | workspace W | file PATH[:L[:C]] | task T | escalation ID | orchestrator | session S   # a devhub: link
 devhub --tell agent resume task=T|AGENT [--prompt -|TEXT] [--model M]   # bring back the task's agent, on its conversation (see "Resuming")

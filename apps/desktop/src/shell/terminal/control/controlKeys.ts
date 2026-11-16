@@ -283,15 +283,6 @@ function optionEvent(type: string, event: KeyLike): OptionKeyEvent {
   };
 }
 
-/** A paste for a pane: bracketed when its program asked (`DECSET 2004`). */
-export function pasteBytes(text: string, bracketed: boolean): Uint8Array {
-  // A terminal paste ends lines with CR, as typed Return does.
-  const body = text.replace(/\r?\n/g, "\r");
-  return new TextEncoder().encode(
-    bracketed ? `\x1b[200~${body}\x1b[201~` : body,
-  );
-}
-
 /** An SGR mouse report (`DECSET 1006`): 1-based cell, `M` press, `m` release. */
 export function sgrMouse(
   button: number,

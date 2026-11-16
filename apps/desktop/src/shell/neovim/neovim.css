@@ -1320,3 +1320,63 @@
   right: 0;
   pointer-events: none;
 }
+
+/*
+ * Text in the grid's face that DevHub sets in the page — the command line,
+ * the completion menu's words, a framed picker's query and plain rows, a
+ * view's plain and mono rows (the quickfix's code), code in hovers and
+ * prompts — set as the grid's canvases set theirs:
+ *
+ * - Font smoothing as the canvas has it. The page is `antialiased`
+ *   (`tokens.css`), which on macOS turns CoreText's smoothing off; an opaque
+ *   grid canvas has it on (`painter.ts`, the top), so the same face beside it
+ *   in the DOM read thinner. The UI face keeps the page's.
+ * - With `[appearance] terminal_font_thicken`, the canvas's thicken stroke
+ *   (`thickenWidth`, `--nvim-grid-thicken`, 0 when off), in the text's own
+ *   colour: `-webkit-text-stroke` strokes the outline as `strokeText` does.
+ */
+.neovim-surface
+  :is(
+    .nvim-cmdline,
+    .nvim-cmdline-status,
+    .completion-menu-word,
+    .nvim-view-frame-field,
+    .nvim-view-frame-plain,
+    .nvim-view-plain,
+    .nvim-prompt-body,
+    .nvim-prompt-bar-question code,
+    .nvc-mono,
+    .nvc-markdown code
+  ) {
+  -webkit-font-smoothing: auto;
+  -webkit-text-stroke-width: var(--nvim-grid-thicken, 0px);
+}
+
+/* The UI face's label inside the command line keeps the page's text (its
+   showcmd and ruler, `.nvim-cmdline-status`, are in the grid's face). */
+.neovim-surface .nvim-cmdline-count {
+  -webkit-font-smoothing: antialiased;
+  -webkit-text-stroke-width: 0;
+}
+
+/*
+ * With `[appearance] terminal_font_thicken` (`.neovim-thicken`, NeovimApp),
+ * the UI face's text in the Neovim's native parts — nvim-tree-ui's rows, a
+ * picker's rows and headers, the quickfix's headings and messages, confirm
+ * sheets and prompts, footers, `gui.document`'s prose, menus, the command
+ * line's count — takes CoreText's smoothing as the grid's text does: the
+ * weight of a native macOS app's text, not the page's thinner
+ * `antialiased`. Every element under the surface inherits it; nothing under
+ * it sets the page's own again but the count above, which is let go here.
+ *
+ * Smoothing only, no stroke: the grid's 0.5 device px on an 11–13 px
+ * proportional face fills its counters and blurs its joins (a light stroke
+ * reads as a smeared semibold beside the system's own text), while smoothing
+ * is the face's own hinted weight. The decorations' words the grid's canvas
+ * sets in the UI face (`paintWords`) are already smoothed there (an opaque
+ * canvas) and so match this text unstroked.
+ */
+.neovim-surface.neovim-thicken,
+.neovim-surface.neovim-thicken .nvim-cmdline-count {
+  -webkit-font-smoothing: auto;
+}

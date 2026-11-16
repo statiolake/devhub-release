@@ -150,6 +150,30 @@ async function rawPromptCheck(ctx) {
   return raw ? [`the command line's box drew a prompt's raw text: ${raw}`] : [];
 }
 
+/**
+ * A framed view, its hint row first, never lies on the command line's rows:
+ * the band there says the mode (`-- INSERT --`), the ruler and the messages,
+ * and a terminal Neovim keeps a float under them out of those rows. Found
+ * by hand: a picker as tall as the editor (snacks' vertical preset, its
+ * min_height of 30 rows) drew its hint row under "-- INSERT --".
+ */
+const FRAME_OFF_CMDLINE = `(() => {
+  const box = (e) => { const b = e.getBoundingClientRect(); return { e, top: b.top, bottom: b.bottom, left: b.left, right: b.right }; };
+  const bands = [...document.querySelectorAll(".nvim-cmdline")].map(box).filter((b) => b.bottom > b.top);
+  const parts = [...document.querySelectorAll(".nvim-view-frame-keys, .nvim-view-frame-edge")].map(box);
+  const out = [];
+  for (const p of parts)
+    for (const b of bands)
+      if (p.top < b.bottom - 0.5 && b.top < p.bottom - 0.5 && p.left < b.right && b.left < p.right)
+        out.push(p.e.className + " (" + Math.round(p.top) + "-" + Math.round(p.bottom) + ") over the command line's band (" + Math.round(b.top) + "-" + Math.round(b.bottom) + ": " + JSON.stringify((b.e.textContent ?? "").trim()) + ")");
+  return { out, parts: parts.length, bands: bands.length };
+})()`;
+
+async function frameOffCmdline(ctx) {
+  const { out } = await ctx.evalIn("pane", FRAME_OFF_CMDLINE);
+  return out;
+}
+
 /** A Neovim float with a rounded border and a title (B′), or two whose borders meet. */
 const FLOAT_LUA = (fused) => `
 local function open(row, col, title)
@@ -386,7 +410,276 @@ async function quickfixDrawn(ctx, nr, idx) {
   return problems;
 }
 
+let clickTyped = 0;
+
+/**
+ * The editor opened by a `devhub:file` link in a conversation (the fake
+ * agent says the link back), in a session where its window is the only one.
+ */
+async function openByConversationLink(ctx) {
+  const file = `${ctx.paths.workspaceA}/src/core/core0.ts`;
+  const link = ".conversation-markdown .devhub-link:not(.is-missing)";
+  // The terminal's page has drawn many frames of this client first, as one
+  // in use has: a count kept past it is ahead of a new client's frames.
+  const shell = `${ctx.alphaSession()}:0`;
+  ctx.app.tmux("select-window", "-t", shell);
+  ctx.app.tmux(
+    "send-keys",
+    "-t",
+    shell,
+    "for i in $(seq 1 150); do echo $i; sleep 0.01; done; clear",
+    "Enter",
+  );
+  await new Promise((resolve) => setTimeout(resolve, 4000));
+  if (!ctx.state.linkAgent) {
+    ctx.cli(["--agent", "fake"]);
+    ctx.state.linkAgent = true;
+    await ctx.waitIn(
+      "conversations",
+      "!!document.querySelector('.conversation-composer-input')",
+      15_000,
+    );
+    await ctx.focusSelector("conversations", ".conversation-composer-input");
+    await (
+      await ctx.page("conversations")
+    ).send("Input.insertText", { text: `open [core](devhub:file${file}:3)` });
+    await ctx.press("conversations", "D-Enter");
+    await ctx.waitIn(
+      "conversations",
+      `!!document.querySelector(${JSON.stringify(link)})`,
+      15_000,
+    );
+  } else {
+    await ctx.realClick("sidebar", ".sidebar-row", "Fake");
+    await ctx.waitIn(
+      "conversations",
+      `document.visibilityState === "visible" && !!document.querySelector(${JSON.stringify(link)})`,
+      15_000,
+    );
+  }
+  await ctx.realClick("conversations", link);
+  const deadline = Date.now() + 30_000;
+  for (;;) {
+    try {
+      if (ctx.nvimExpr("expand('%:t')").trim() === "core0.ts") break;
+    } catch {
+      // not up yet
+    }
+    if (Date.now() > deadline)
+      throw new Error("the link never opened the file in the editor");
+    await new Promise((resolve) => setTimeout(resolve, 100));
+  }
+  await ctx.waitIn(
+    "pane",
+    "!!document.querySelector('.nvim-editor canvas')",
+    30_000,
+  );
+  // The editor's window the session's only one: its :q ends the session,
+  // and the terminal attaches anew to the one made in its place.
+  const session = ctx.alphaSession();
+  for (const line of ctx.app
+    .tmux("list-windows", "-t", session, "-F", "#{window_id} #{window_name}")
+    .trim()
+    .split("\n"))
+    if (!line.endsWith(" devhub-nvim"))
+      ctx.app.tmux("kill-window", "-t", line.split(" ")[0]);
+  return session;
+}
+
+/**
+ * Whether the terminal page draws anything in the box ([x0, y0, x1, y1], as
+ * fractions of the page) other than the ground at its bottom-left corner.
+ */
+async function drawsIn(ctx, [fx0, fy0, fx1, fy1]) {
+  const client = await ctx.page("pane");
+  const shot = await client.send("Page.captureScreenshot", { format: "png" });
+  const image = decodePng(Buffer.from(shot.data, "base64"));
+  const at = (x, y) => {
+    const o = (y * image.width + x) * 4;
+    return image.data[o] | (image.data[o + 1] << 8) | (image.data[o + 2] << 16);
+  };
+  const [x0, x1] = [fx0, fx1].map((f) => Math.round(f * image.width));
+  const [y0, y1] = [fy0, fy1].map((f) => Math.round(f * image.height));
+  const ground = at(x0 + 2, y1 - 2);
+  for (let y = y0; y < y1; y += 2)
+    for (let x = x0; x < x1; x += 2) if (at(x, y) !== ground) return true;
+  return false;
+}
+
+/** A Neovim's file opened anew: `:qa!`, then `devhub <file>` starts another. */
+async function reopenNeovim(ctx) {
+  ctx.nvimSend("<C-\\><C-n>:qa!<CR>");
+  await new Promise((resolve) => setTimeout(resolve, 500));
+  ctx.cli(["src/core/core0.ts"]);
+  const deadline = Date.now() + 30_000;
+  for (;;) {
+    try {
+      if (ctx.nvimExpr("expand('%:t')").trim() === "core0.ts") break;
+    } catch {
+      // not up yet
+    }
+    if (Date.now() > deadline) throw new Error("the Neovim never came back");
+    await new Promise((resolve) => setTimeout(resolve, 100));
+  }
+  // Drawn: what a person clicks into, while the page's own attach may still
+  // be on its way (main attached it at its pane's size first).
+  await ctx.waitIn(
+    "pane",
+    "!!document.querySelector('.nvim-editor canvas')",
+    30_000,
+  );
+}
+
 export const SCENARIOS = [
+  {
+    name: "click-then-type",
+    description:
+      "a Neovim opened anew, clicked into and typed in at once — the click and every key reach it, the page's attach still on its way over a slow link (run with --neovim-delay 150)",
+    ...neovim,
+    steps: [
+      {
+        name: "after-reopen",
+        // In the act, not the prep: a prep is let settle, and the page's
+        // attach with it.
+        act: async (ctx) => {
+          await reopenNeovim(ctx);
+          ctx.state.clickTyped = `clicktype${String(++clickTyped)}`;
+          await ctx.realClick("pane", ".nvim-editor");
+          await ctx.press("pane", "O");
+          await ctx.type("pane", ctx.state.clickTyped);
+          await ctx.press("pane", "Escape");
+        },
+        spec: { only: [] },
+        check: async (ctx) => {
+          const want = ctx.state.clickTyped;
+          const deadline = Date.now() + 10_000;
+          for (;;) {
+            const line = ctx
+              .nvimExpr(
+                `luaeval('(function(t) for _, l in ipairs(vim.api.nvim_buf_get_lines(0, 0, -1, false)) do if vim.endswith(l, t) then return 1 end end return 0 end)(_A)', ${JSON.stringify(want)})`,
+              )
+              .trim();
+            if (line === "1") return [];
+            if (Date.now() > deadline)
+              return [
+                `"${want}", typed right after the click, is not in the buffer: keys were lost while the page attached`,
+              ];
+            await new Promise((resolve) => setTimeout(resolve, 200));
+          }
+        },
+      },
+    ],
+    teardown: (ctx) =>
+      ctx.nvimExpr("execute('silent! edit! src/core/core0.ts')"),
+  },
+
+  {
+    name: "link-quit-type",
+    description:
+      "the editor opened by a conversation's file link, :q, then typing in the terminal: what is typed is drawn — the terminal attached anew to its session made again acknowledges the new client's frames (it once kept the old count, and drew nothing after four frames while the keys still reached tmux)",
+    ...neovim,
+    steps: [
+      {
+        name: "quit-then-type",
+        act: async (ctx) => {
+          ctx.state.linkSession = await openByConversationLink(ctx);
+          await ctx.realClick("pane", ".nvim-editor");
+          await ctx.realTypeLine(":q");
+        },
+        spec: { only: [] },
+        check: async (ctx) => {
+          const problems = [];
+          const session = ctx.state.linkSession;
+          const screen = () => {
+            try {
+              return ctx.app.tmux("capture-pane", "-p", "-t", session);
+            } catch {
+              return "";
+            }
+          };
+          const wait = async (what, test, ms) => {
+            const deadline = Date.now() + ms;
+            for (;;) {
+              if (await test()) return Date.now() - (deadline - ms);
+              if (Date.now() > deadline) {
+                problems.push(what);
+                return undefined;
+              }
+              await new Promise((resolve) => setTimeout(resolve, 100));
+            }
+          };
+          // The shell back, under the terminal's own keys.
+          await wait(
+            "after :q the terminal never had the keys back",
+            async () =>
+              /control-input/.test(
+                await ctx.evalIn(
+                  "pane",
+                  "document.activeElement?.className ?? ''",
+                ),
+              ),
+            10_000,
+          );
+          // Many frames' worth of rows, then cleared: the page must draw the
+          // clear, not stop at the rows of its first few frames.
+          await ctx.realTypeLine("seq 1 40");
+          await wait(
+            "seq 1 40, typed after :q, never reached the shell",
+            () => screen().includes("\n40\n"),
+            5_000,
+          );
+          await wait(
+            "seq 1 40 reached the shell after :q but is not drawn: the terminal shows the rows it had",
+            () => drawsIn(ctx, [0, 0.3, 0.5, 0.6]),
+            800,
+          );
+          await ctx.realTypeLine("clear");
+          await wait(
+            "clear, typed after :q, never reached the shell",
+            () => !screen().includes("\n40\n"),
+            5_000,
+          );
+          // Under the pty host's own bound on a page that does not
+          // acknowledge (ACK_STALL_MS, 1 s): drawn as it comes.
+          await wait(
+            "what was typed after :q reached the shell but is not drawn: the terminal shows the rows it had",
+            async () => !(await drawsIn(ctx, [0, 0.08, 0.5, 0.6])),
+            800,
+          );
+          // A new pane beside it: its prompt is drawn too.
+          ctx.app.tmux("split-window", "-h", "-t", session);
+          await wait(
+            "a pane split after :q is never drawn: no prompt in it",
+            () => drawsIn(ctx, [0.52, 0, 0.95, 0.04]),
+            900,
+          );
+          return problems;
+        },
+      },
+    ],
+    teardown: async (ctx) => {
+      // The session as the other scenarios have it: one shell pane.
+      try {
+        ctx.app.tmux("kill-pane", "-a", "-t", `${ctx.state.linkSession}:0.0`);
+      } catch {
+        // already one
+      }
+      ctx.cli(["src/core/core0.ts"]);
+      const deadline = Date.now() + 30_000;
+      for (;;) {
+        try {
+          if (ctx.nvimExpr("expand('%:t')").trim() === "core0.ts") break;
+        } catch {
+          // not up yet
+        }
+        if (Date.now() > deadline)
+          throw new Error("the editor never came back");
+        await new Promise((resolve) => setTimeout(resolve, 100));
+      }
+      await ctx.realClick("sidebar", ".sidebar-row", "alpha");
+    },
+  },
+
   {
     name: "scroll-burst",
     description:
@@ -447,6 +740,7 @@ export const SCENARIOS = [
           },
         ],
         act: (ctx) => ctx.press("pane", "C-p"),
+        check: frameOffCmdline,
         regions: [{ name: "picker", selector: ".nvim-view-frame-edge" }],
         spec: floatSpec,
       },
@@ -460,6 +754,7 @@ export const SCENARIOS = [
           },
         ],
         act: (ctx) => ctx.press("pane", "F4"),
+        check: frameOffCmdline,
         regions: [{ name: "picker", selector: ".nvim-view-frame-edge" }],
         spec: floatSpec,
       },
@@ -474,6 +769,7 @@ export const SCENARIOS = [
           },
         ],
         act: (ctx) => ctx.press("pane", "F4"),
+        check: frameOffCmdline,
         regions: [{ name: "picker", selector: ".nvim-view-frame-edge" }],
         spec: floatSpec,
       },
@@ -488,6 +784,7 @@ export const SCENARIOS = [
             [0, 0],
           ]),
         live: true,
+        check: frameOffCmdline,
         spec: {
           ...floatSpec,
           contain: [
@@ -500,11 +797,45 @@ export const SCENARIOS = [
       {
         name: "query-normal",
         act: (ctx) => ctx.press("pane", "Escape"),
+        check: frameOffCmdline,
         regions: [{ name: "picker", selector: ".nvim-view-frame-edge" }],
         spec: floatSpec,
       },
       {
         name: "close",
+        act: (ctx) => ctx.press("pane", "Escape"),
+        regions: [
+          { name: "picker", selector: ".nvim-view-frame-edge", from: "before" },
+        ],
+        spec: floatSpec,
+      },
+      {
+        // A picker as tall as the editor or taller (snacks' vertical
+        // preset asks 30 rows at least): laid out above the command line's
+        // rows, its hint row clear of "-- INSERT --".
+        name: "open-tall",
+        known: [
+          {
+            match:
+              /^pane: \[(picture\] region picker|intermediate\] grid#\d+ took)/,
+            owner: "outside",
+            why: "snacks.nvim shows the preview's float and fills its buffer in a later tick: Neovim flushes the empty preview, then the file (now and then, either rate)",
+          },
+        ],
+        act: (ctx) => ctx.press("pane", "F10"),
+        regions: [{ name: "picker", selector: ".nvim-view-frame-edge" }],
+        check: frameOffCmdline,
+        spec: floatSpec,
+      },
+      {
+        name: "tall-normal",
+        act: (ctx) => ctx.press("pane", "Escape"),
+        check: frameOffCmdline,
+        regions: [{ name: "picker", selector: ".nvim-view-frame-edge" }],
+        spec: floatSpec,
+      },
+      {
+        name: "close-tall",
         act: (ctx) => ctx.press("pane", "Escape"),
         regions: [
           { name: "picker", selector: ".nvim-view-frame-edge", from: "before" },

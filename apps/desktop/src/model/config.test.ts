@@ -102,6 +102,24 @@ describe("parsing", () => {
     expect(defaultConfig().appearance.terminalLineHeight).toBe(1);
   });
 
+  it("reads terminal_font_thicken, off unless it is said, and keeps it", () => {
+    expect(parseConfig(MINIMAL).appearance.terminalFontThicken).toBe(false);
+    expect(defaultConfig().appearance.terminalFontThicken).toBe(false);
+    const on = parseConfig(
+      "version = 1\n[appearance]\nterminal_font_thicken = true\n",
+    );
+    expect(on.appearance.terminalFontThicken).toBe(true);
+    expect(configToToml(on)).toContain("terminal_font_thicken = true");
+    expect(parseConfig(configToToml(on))).toEqual(on);
+    expect(
+      codeOf(() =>
+        parseConfig(
+          'version = 1\n[appearance]\nterminal_font_thicken = "yes"\n',
+        ),
+      ),
+    ).toBe("invalid_type");
+  });
+
   it("offers the three agents DevHub knows how to start", () => {
     expect(
       defaultConfig().agentProfiles.map((profile) => [

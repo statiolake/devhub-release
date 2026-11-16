@@ -177,6 +177,7 @@ sizes through xdotool, the `devhub` command, the pane's tty):
 | `wheel` | 3-30 wheel notches either way, 0-80 ms apart |
 | `key-scroll` | `<C-d>` `<C-u>` `<C-f>` `<C-y>` `gg` `G` `zz` `n` `N`, up to 20, 0-60 ms apart (not `<C-b>`: tmux's prefix in the profile) |
 | `type` | `o`/`O` and a line of words typed in Insert mode, blink's menu coming and going, then Escape |
+| `paste` | `o`, then a multi-line paste (2-8 indented lines, LF or CRLF) as the editor's textarea gets Cmd+V, then Escape: the last line must be in a buffer verbatim |
 | `cmdline` | `:` and a few characters, then Escape, Tab Escape or Enter |
 | `picker` | `<C-p>`, a query, `<C-g>` Live twice, the preview toggled, the selection moved, closed |
 | `tree` | nvim-tree opened or focused, moved in, folders expanded, a row clicked, its right-click menu, closed |
@@ -265,7 +266,7 @@ and screencast pictures).
 
 | scenario | steps |
 | --- | --- |
-| `picker` | snacks picker open, preview off, preview on, the window resized with it open (live), query to Normal, close |
+| `picker` | snacks picker open, preview off, preview on, the window resized with it open (live), query to Normal, close; then one taller than the editor (F10: the vertical preset, min_height 1000) opened, to Normal, closed. `check`: no frame, its hint row first, lies on the command line's band (`-- INSERT --`, the ruler) |
 | `composer` | a composer framed round its editable window (`gui.frame`, as `review-relay-ui.devhub` frames vscode-review-relay's) opened with `<F5>`, typed in, sent with `<C-s>`, opened again, to Normal mode, cancelled with `q`: never the bare float or a frame without its body |
 | `tree` | nvim-tree open (a split: its pane motion declared), a folder expanded, `<C-d>` under the sticky header, collapsed, closed |
 | `view-close` | a view's window going and coming with its pane motion: nvim-tree opened with F2, closed with `q`, toggled four times 60 ms apart; the snacks picker closed; a `gui.document` Markdown preview closed with `q`. `check`: no screencast picture shows the buffer's cells where the view is (`cellBands`): against three pictures at rest — the view, the view hidden (its cells), the window gone — a column band whose cells-only pixels are mostly the cells' fails |
@@ -283,7 +284,7 @@ and screencast pictures).
 | `theme` | dark to light and back (the editor and the Sidebar recorded) |
 | `scroll-burst` | 20 `<C-d>`, 20 `<C-u>`, and the two alternating, 33 ms apart (a held key), `cmdheight=2`, `scrolloff=0`: the command line's rows still, every picture coherent |
 | `scroll` | the wheel slow and fast, down and up, in a long decorated file; `<C-d>`, `<C-u>`, `G`, `gg`, `zz`, `n`, the `scrolloff` edge (motion) |
-| `wheel-landing` | a trackpad's flick and its momentum down and up, a mouse's notches, a slow drag, flicks into the buffer's bottom and top: monotonic, landed, at rest on Neovim's line (gestures made in the page on its own clock, `ctx.wheelDeltas`; no screencast) |
+| `wheel-landing` | a trackpad's flick and its momentum down and up, a mouse's notches, a slow drag, a Mac's momentum coming 100 and 150 ms after the finger lifts (uneven gaps), a hard-spun wheel's free spin, flicks into the buffer's bottom and top: monotonic, landed, at rest on Neovim's line (gestures made in the page on its own clock, `ctx.wheelDeltas`, `ctx.wheelTimed`; no screencast) |
 | `wheel-landing-wrap` | flicks down and up over wrapped lines and folds, where a row is not a line's start (landed) |
 | `scroll-changing` | lines appended and the file rewritten while the wheel turns; diagnostics coming mid-scroll (motion) |
 | `hover-scroll` | the wheel past a hover float and back (aligned) |
@@ -296,6 +297,7 @@ and screencast pictures).
 | `resize-mid-scroll` | the window resized live while the wheel scrolls |
 | `document-preview` | a Markdown preview (`gui.document`, markdown-preview.devhub) of a long file of uneven blocks: wheel bursts and keys in it, the source leading, and a selection dragged in its text (oneWay, kept; at rest the source's top line is the preview's) |
 | `conversation-scroll` | a GUI Agent's answer streaming while the transcript is wheeled up and down (kept) |
+| `click-then-type` | a Neovim opened anew (`:qa!`, `devhub <file>`), clicked into and typed in at once: the click and every key reach it while the page's attach is still on its way. Run with `--neovim-delay 150` (the nightly does): before `attachHold.ts`, every key typed in that second was lost |
 | `pointer` | not recorded but timed (`pointer.mjs`): the pointer's answers, from the input event to the first frame that shows them — a click's caret, a click into another window, a tree row's focus and hover, a window border and a pane boundary dragged, a terminal selection and Visual's band dragged, a completion row clicked, the pointer's shapes; each within two frames of the rate (34 ms at 1x), Neovim's wheel from rest reported (`docs/neovim-editor.md`, "The pointer"); go to definition against a fake language server (`fixture/fake-lsp.mjs`): the link after Alt goes down and after a move with it held (timed), the hand over it, the link gone in the frame Alt goes up, an Alt-click on the definition in Normal mode with `<C-o>` back (`docs/neovim-editor.md`, "Go to definition with the pointer") |
 | `startup` | not recorded but timed (`startup.mjs`), on DevHubs of its own: from an action to its first correct frame, stage by stage — DevHub launched with a Workspace open, `devhub <folder>`, a Workspace's row clicked, `nvim README.md` typed in a terminal (twice), `devhub <file>` cold and warm, the snacks picker and nvim-tree opened (first, lazily loaded, and again), a GUI Agent's conversation. The stages are main's (`DEVHUB_STARTUP_TRACE=1`: `main/diagnostics/startupTrace.ts`) and the pages' (`performance` marks, `shell/startupMarks.ts`) on one clock; all of it lands in `startup.json`. Thresholds only on the figures that hold still from run to run. `node test/stability/startup.mjs --slow machine` (Linux, root) runs the whole app in a cgroup with 1/rate of the CPU instead of throttling the pages; `--config <dir> --lazy <dir>` runs it on a person's own Neovim config |
 

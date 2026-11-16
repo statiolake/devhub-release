@@ -158,6 +158,38 @@ export const ACTIONS = [
     },
   },
   {
+    name: "paste",
+    // A multi-line Cmd+V in Insert mode, as the editor's textarea gets it
+    // (a `paste` event, which the editor hands to nvim_paste): the lines go
+    // in verbatim, indent and all, never as keys. The last is checked.
+    hand: "keys",
+    weight: 3,
+    gen: (r, tag) => {
+      const line = () =>
+        Array.from({ length: r.int(1, 6) }, () => r.pick(WORDS)).join(" ");
+      const lines = Array.from(
+        { length: r.int(2, 8) },
+        (_, i) =>
+          `${" ".repeat(r.pick([0, 2, 4, 8]))}${tag} ${String(i)} ${line()}`,
+      );
+      return { text: lines.join(r.pick(["\n", "\r\n"])), last: lines.at(-1) };
+    },
+    run: async (ctx, p) => {
+      await escapes(ctx);
+      const editable = async () =>
+        (await ctx.rpc("&modifiable && &buftype ==# ''")).trim() === "1";
+      if (!(await editable())) await ctx.rpc("execute('wincmd p')");
+      if (!(await editable())) return {};
+      await keys(ctx, ["o"]);
+      const client = await ctx.page("pane");
+      await client.eval(
+        `(() => { const data = new DataTransfer(); data.setData("text/plain", ${JSON.stringify(p.text)}); document.activeElement?.dispatchEvent(new ClipboardEvent("paste", { clipboardData: data, bubbles: true, cancelable: true })); })()`,
+      );
+      await keys(ctx, ["Escape"]);
+      return { typed: p.last };
+    },
+  },
+  {
     name: "cmdline",
     hand: "keys",
     weight: 6,

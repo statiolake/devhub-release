@@ -74,6 +74,7 @@ export function testConfig(
       terminalFontFamily: "SF Mono",
       terminalFontSize: 13,
       terminalLineHeight: 1.2,
+      terminalFontThicken: false,
       terminalScrollSensitivity: 3,
       terminalMargin: 4,
     },

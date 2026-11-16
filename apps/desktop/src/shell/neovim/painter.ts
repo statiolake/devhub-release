@@ -113,6 +113,31 @@ export interface FontSpec {
    * person's config sets one; `lineHeight` is then not used.
    */
   readonly linespace?: number;
+  /**
+   * Glyphs drawn bolder (`[appearance] terminal_font_thicken`, Ghostty's
+   * `font-thicken`): each run of text is stroked in its own colour over its
+   * fill, `thickenWidth` wide. Ink only — the cell, the baseline, the cursor,
+   * the underlines and the box-drawing, block and Powerline shapes
+   * (`glyphShapes`, geometry on device pixels, as Ghostty's sprites are not
+   * thickened either) are the same either way.
+   */
+  readonly thicken?: boolean;
+}
+
+/**
+ * The thicken stroke, in device pixels: a stroke widens every edge by half
+ * of it, so a stem is this much wider. CoreText's font smoothing, which
+ * Ghostty's `font-thicken` turns on, dilates a glyph by about this at the
+ * sizes a terminal is set in; a whole device pixel is a bold face.
+ */
+export const THICKEN_DEVICE_PX = 0.5;
+
+/** The thicken stroke's width in CSS pixels at `dpr`, or 0 when off. */
+export function thickenWidth(
+  thicken: boolean | undefined,
+  dpr: number,
+): number {
+  return thicken === true ? THICKEN_DEVICE_PX / Math.max(1, dpr) : 0;
 }
 
 export interface Metrics extends CellMetrics {
@@ -860,7 +885,8 @@ export class GridPainter {
       font.family === this.font.family &&
       font.size === this.font.size &&
       font.lineHeight === this.font.lineHeight &&
-      font.linespace === this.font.linespace
+      font.linespace === this.font.linespace &&
+      (font.thicken === true) === (this.font.thicken === true)
     ) {
       return false;
     }
@@ -2615,7 +2641,7 @@ export class GridPainter {
     ctx.font = fontOf(this.font);
     ctx.textBaseline = "alphabetic";
     ctx.letterSpacing = "0px";
-    for (const c of layout.chars) ctx.fillText(c.ch, c.col * cw, baseline);
+    for (const c of layout.chars) this.ink(ctx, c.ch, c.col * cw, baseline);
     ctx.strokeStyle = cssColor(fg);
     ctx.lineWidth = 1;
     const uy = baseline + 2.5;
@@ -3497,8 +3523,31 @@ export class GridPainter {
     ctx.save();
     ctx.translate(at.x, at.y);
     ctx.scale(at.sx, at.sy);
-    ctx.fillText(c, 0, 0);
+    this.ink(ctx, c, 0, 0, Math.sqrt(Math.abs(at.sx * at.sy)) || 1);
     ctx.restore();
+  }
+
+  /**
+   * Text in the grid's face, in the current fill: filled, and with
+   * `thicken` stroked over in the same colour (`thickenWidth`; `scale` is
+   * the transform's, which the stroke's width would otherwise take too).
+   * The stroke's join is round: a miter would spike at a glyph's corners.
+   */
+  private ink(
+    ctx: CanvasRenderingContext2D,
+    text: string,
+    x: number,
+    y: number,
+    scale = 1,
+  ): void {
+    ctx.fillText(text, x, y);
+    const width = thickenWidth(this.font.thicken, this.dpr);
+    if (width === 0) return;
+    ctx.strokeStyle = ctx.fillStyle;
+    ctx.lineWidth = width / scale;
+    ctx.lineJoin = "round";
+    ctx.strokeText(text, x, y);
+    ctx.lineJoin = "miter";
   }
 
   /** The grid font's capital height, measured once per font. */
@@ -3605,7 +3654,7 @@ export class GridPainter {
     let textStart = start;
     const flush = () => {
       if (text.trim().length > 0)
-        ctx.fillText(text, textStart * cw, y + baseline);
+        this.ink(ctx, text, textStart * cw, y + baseline);
       text = "";
     };
     for (let col = start; col < end; col += 1) {
@@ -3672,7 +3721,7 @@ export class GridPainter {
               ? cw / 2
               : 0;
           ctx.letterSpacing = "0px";
-          ctx.fillText(c, col * cw + shift, y + baseline);
+          this.ink(ctx, c, col * cw + shift, y + baseline);
           ctx.letterSpacing = `${String(cw - this.metrics.advance)}px`;
         }
         textStart = col + 1;

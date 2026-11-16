@@ -155,6 +155,7 @@ export type SavingKind =
 	| "needs_action said again"
 	| "task.changed subjects_changed"
 	| "task.changed due"
+	| "task.changed met"
 	| "task.obsolete"
 	| "timer.elapsed timer set"
 	| "timer.elapsed settings"
@@ -179,6 +180,9 @@ export type SavingKind =
  *   review, a merge, its agents): work waiting on the orchestrator.
  *   `task.changed due`: the time the orchestrator gave it to look again
  *   (`task status --check-at`) came — its own wake-up, on time.
+ * - `task.changed met`: one of a 待機 task's `--until` conditions was met:
+ *   what it waited for happened, a state change (held while off, never
+ *   dropped: it is said once).
  * - `task.obsolete`: an open task whose linked Issue closed or pull request
  *   merged or closed, seen happen: it may be done (`obsolete`).
  * - `escalation_answered`, `task.human_direct`, `request`, `agent_managed`,
@@ -206,6 +210,7 @@ export const SAVING_CLASSES: Readonly<Record<SavingKind, SavingClass>> = {
 	"needs_action said again": "nudge",
 	"task.changed subjects_changed": "state_change",
 	"task.changed due": "on_time",
+	"task.changed met": "state_change",
 	"timer.elapsed timer set": "on_time",
 	"timer.elapsed settings": "on_time",
 	"usage.threshold": "nudge",
@@ -243,7 +248,9 @@ export function savingKindOf(
 		case "task.changed":
 			return event.reasons.includes("due")
 				? "task.changed due"
-				: "task.changed subjects_changed";
+				: event.reasons.includes("met")
+					? "task.changed met"
+					: "task.changed subjects_changed";
 		default:
 			return "custom.*";
 	}

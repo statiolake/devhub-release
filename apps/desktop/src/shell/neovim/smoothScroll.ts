@@ -76,11 +76,33 @@ export const LAND_GAP_MS = 40;
  */
 export const LAND_SPEED = 0.3;
 
-/** Under this (px) an event during a momentum's landing is its momentum, however late. */
+/** Under this (px) an event is a momentum's last, or a slow drag's: not a momentum (re)starting. */
 const TAIL_PX = 3;
 
+/**
+ * How long after a gesture's last event one the same way is still that
+ * gesture: a Mac's momentum starts tens of ms to more than 100 ms after the
+ * finger lifts (and a wheel's free spin sends its last notches further and
+ * further apart), and comes on with gaps of its own. Neither a tick nor a
+ * new gesture: it goes on with the motion under way (`wheeled`).
+ */
+export const RESUME_MS = 250;
+
+/**
+ * A gesture of fine events (a trackpad, a Mac's accelerated or smooth
+ * wheel: under this many px each, smoothed) stopping at speed is a finger
+ * lifted, its momentum to come: its landing coasts on this long at the
+ * speed it had (`COAST_MS`), so it is still moving when the momentum comes
+ * and takes it on. A Linux notch is 120 px: its bursts do not coast.
+ */
+const FINE_PX = 50;
+export const COAST_MS = 40;
+
+/** How long the wheel's rate is read over (ms). */
+const RATE_MS = 64;
+
 /** How long a flick's momentum is taken to last, at most and at least (ms). */
-const TAIL_MS = { lo: 60, hi: 400 };
+const TAIL_MS = { lo: 60, hi: 200 };
 
 /**
  * How long a request Neovim answered may stay unseen before another may
@@ -152,7 +174,20 @@ export interface ScrollView {
    * and the view is kept until the wheel rests (`isActive`).
    */
   flung: boolean;
-  /** The wheel's fastest in this gesture (`speed`), and when. */
+  /**
+   * The gesture moved by its pixels (its last event no tick) less than
+   * `RESUME_MS` ago: an event the same way goes on with it. Keeps the view
+   * (`isActive`) until then.
+   */
+  open: boolean;
+  /** How big its events are (px, smoothed): fine, or a Linux notch's. */
+  size: number;
+  /** The wheel's rate (px/ms) over its last `RATE_MS`, and those events. */
+  rate: number;
+  recent: { at: number; px: number }[];
+  /** Its rate over the last three `RATE_MS`, for how fast it dies (`tailOf`). */
+  rates: { at: number; rate: number }[];
+  /** The wheel's fastest in this gesture (`rate`), and when. */
   peak: { speed: number; at: number };
   /** Reduce Motion: the wheel's own movement only, no landing. */
   calm: boolean;
@@ -196,7 +231,12 @@ export function newScrollView(): ScrollView {
     land: undefined,
     landed: false,
     flung: false,
+    open: false,
+    size: 0,
     peak: { speed: 0, at: 0 },
+    rate: 0,
+    recent: [],
+    rates: [],
     calm: false,
     vel: 0,
     seen: undefined,
@@ -213,7 +253,8 @@ export function isActive(view: ScrollView): boolean {
     view.ghost !== undefined ||
     view.pending !== 0 ||
     view.land !== undefined ||
-    view.flung
+    view.flung ||
+    view.open
   );
 }
 
@@ -258,12 +299,8 @@ export function shifted(
     landing.curve = moved(landing.curve, -d);
     if (landing.asked !== undefined) landing.asked -= d;
     if (landing.asking && Math.sign(rows) === view.pending) {
-      // Neovim is where it could be: past the row on a wrapped line, short
-      // of it at the buffer's end. The landing goes on to there.
       landing.asking = false;
-      landing.asked = 0;
-      if (landing.curve.to !== 0)
-        landing.curve = retarget(landing.curve, 0, now);
+      neovimAt(landing, 0, view.dir, now);
     }
   } else if (landing) {
     view.land = undefined;
@@ -309,37 +346,57 @@ export function wheeled(
 ): void {
   if (dy === 0) return;
   const dt = now - view.wheelAt;
-  const fresh = dt > WHEEL_IDLE_MS;
-  // A landing takes its last small events late (a busy page) as the
-  // gesture still, not a tick: a notch is a few pixels or more.
-  const tail =
-    (view.land?.momentum === true || view.landed) &&
-    Math.sign(dy) === view.dir &&
-    Math.abs(dy) < TAIL_PX &&
-    dt <= WHEEL_IDLE_MS;
+  // The gesture under way goes on: its momentum after a pause, however
+  // late within `RESUME_MS` and however big — not a tick, not a new one.
+  const resume = view.open && Math.sign(dy) === view.dir && dt <= RESUME_MS;
+  const fresh = dt > WHEEL_IDLE_MS && !resume;
   const tick =
     rowHeight !== undefined &&
     rowHeight > 0 &&
-    !tail &&
+    !resume &&
     (dt > TICK_GAP_MS || Math.sign(dy) !== view.dir);
   const same = !fresh && Math.sign(dy) === view.dir;
+  view.size = same ? 0.7 * view.size + 0.3 * Math.abs(dy) : Math.abs(dy);
+  view.open = !tick;
   if (tick || !same) view.credit = 0;
   if (fresh) view.reach = { lo: view.off, hi: view.off };
   // A gesture's first event came a frame after it began, as far as is known.
   const speed = Math.abs(dy) / Math.max(8, fresh ? FRAME_MS : dt);
   view.speed = same ? 0.5 * view.speed + 0.5 * speed : speed;
-  if (!same || view.speed > view.peak.speed)
-    view.peak = { speed: view.speed, at: now };
+  // Its rate over the last `RATE_MS`: a momentum's uneven gaps (a frame
+  // taking two events, or none) make each event's own speed swing.
+  if (!same) view.recent = [];
+  view.recent.push({ at: now, px: Math.abs(dy) });
+  while (view.recent.length > 0 && view.recent[0]!.at <= now - RATE_MS)
+    view.recent.shift();
+  // Over what of the window the gesture has had (its first event a frame).
+  view.rate =
+    view.recent.reduce((sum, e) => sum + e.px, 0) /
+    Math.min(RATE_MS, now - view.recent[0]!.at + FRAME_MS);
+  if (!same) view.rates = [];
+  view.rates.push({ at: now, rate: view.rate });
+  while (view.rates.length > 1 && view.rates[0]!.at < now - 3 * RATE_MS)
+    view.rates.shift();
+  if (!same || view.rate > view.peak.speed)
+    view.peak = { speed: view.rate, at: now };
+  // A momentum after a pause is a motion of its own to die away: how
+  // fast it dies (`tailOf`) is told from its own peak.
+  if (resume && dt >= LAND_GAP_MS && !view.land?.momentum) {
+    view.peak = { speed: view.rate, at: now };
+    view.rates = [{ at: now, rate: view.rate }];
+  }
   view.wheelAt = now;
   view.dir = Math.sign(dy);
   view.calm = !glide;
   const landed = view.landed && same && !tick;
   view.landed = false;
   if (view.land) {
-    // A flick's momentum still coming: the landing goes on (`step` takes
-    // it further if it must). Anything else — a new push, a tick, the other
-    // way — takes over from where the display is.
-    if (same && !tick && view.land.momentum && speed < 1.5 * LAND_SPEED) {
+    // A flick's momentum still coming, or come after a pause: the landing
+    // goes on (`step` takes it further, from its speed). A slow drag's few
+    // pixels after a stop, a tick, the other way take over from where the
+    // display is.
+    if (same && !tick && (view.land.momentum || Math.abs(dy) >= TAIL_PX)) {
+      view.land.momentum = true;
       view.want += dy;
       return;
     }
@@ -357,8 +414,31 @@ export function wheeled(
   // the wheel, or its last few pixels past the row it landed on: it stays
   // landed, nothing to ask — a dying momentum does not set off again for
   // a row of its own.
-  if (landed && (move === 0 || (view.flung && tail))) {
+  if (
+    landed &&
+    (move === 0 || (view.flung && resume && Math.abs(dy) < TAIL_PX))
+  ) {
     view.landed = true;
+    return;
+  }
+  // A momentum that comes after the display stood or landed: the display
+  // goes on from where it is, from its speed, on a landing's curve that
+  // takes the momentum on — not jumping to its pixels' speed at once, the
+  // second scroll a Mac's late momentum made.
+  if (
+    resume &&
+    rowHeight !== undefined &&
+    Math.abs(dy) >= TAIL_PX &&
+    (landed || dt >= LAND_GAP_MS)
+  ) {
+    view.want += move;
+    view.land = {
+      curve: land(view.off, view.vel, view.off, now),
+      momentum: true,
+      asking: false,
+    };
+    view.ease = undefined;
+    view.settled = true;
     return;
   }
   if (tick && rowHeight !== undefined) {
@@ -422,10 +502,30 @@ export function heard(
     view.rests = { at, lo: at[0]!, hi: at.at(-1)! };
   }
   const landing = view.land;
-  if (landing?.asking && ahead && landing.curve.to !== base) {
-    landing.curve = retarget(landing.curve, base, now);
-    landing.asked = base;
+  if (landing?.asking && ahead) neovimAt(landing, base, view.dir, now);
+}
+
+/**
+ * Neovim's view is at `at` for the landing's request: where it could be —
+ * past the row on a wrapped line, short of it at the buffer's end — and
+ * the landing goes on to there; unless the landing went on further while
+ * the request was out (more momentum), and asks again.
+ */
+function neovimAt(
+  landing: NonNullable<ScrollView["land"]>,
+  at: number,
+  dir: number,
+  now: number,
+): void {
+  if (
+    landing.asked !== undefined &&
+    dir * (landing.curve.to - landing.asked) > 0
+  ) {
+    landing.asked = undefined;
+    return;
   }
+  landing.asked = at;
+  if (landing.curve.to !== at) landing.curve = retarget(landing.curve, at, now);
 }
 
 /** The first place Neovim's view can rest on at or past `x` going `dir`, if known there. */
@@ -519,10 +619,17 @@ export function step(
 
 /** How much further a flick's momentum is to take the wheel (px), from how it has died away so far. */
 function tailOf(view: ScrollView): number {
-  const { speed, at } = view.peak;
-  if (view.speed <= 0 || speed <= view.speed) return 0;
-  const tau = (view.wheelAt - at) / Math.log(speed / view.speed);
-  return view.speed * Math.min(TAIL_MS.hi, Math.max(TAIL_MS.lo, tau));
+  // How fast its rate has been dying: over the last `RATE_MS` to three of
+  // them. Not clearly dying (or not known yet), it is taken to end soon —
+  // further on is found as it comes (`landFrame`), never gone past.
+  const then = view.rates[0];
+  if (view.rate <= 0 || !then) return 0;
+  const span = view.wheelAt - then.at;
+  const ratio = then.rate / view.rate;
+  const tau =
+    span >= RATE_MS && ratio > 1.05 ? span / Math.log(ratio) : TAIL_MS.lo;
+  // The rate is a trailing mean (it lags the dying momentum): short of it.
+  return 0.7 * view.rate * Math.min(TAIL_MS.hi, Math.max(TAIL_MS.lo, tau));
 }
 
 /**
@@ -534,9 +641,11 @@ function landingRow(
   view: ScrollView,
   rowHeight: number,
   momentum: boolean,
+  coast = 0,
 ): number {
   const dir = view.dir;
-  const wheel = view.want + dir * ((momentum ? tailOf(view) : 0) - view.credit);
+  const wheel =
+    view.want + dir * ((momentum ? tailOf(view) : 0) + coast - view.credit);
   const past = dir > 0 ? Math.max(wheel, view.off) : Math.min(wheel, view.off);
   // Where Neovim can rest (a line's start over wrapped lines), else a row.
   let to =
@@ -559,7 +668,7 @@ function landsNow(view: ScrollView, now: number): boolean | undefined {
   )
     return undefined;
   if (now - view.wheelAt >= LAND_GAP_MS) return false;
-  if (view.speed < LAND_SPEED && view.peak.speed >= 3 * LAND_SPEED) return true;
+  if (view.rate < LAND_SPEED && view.peak.speed >= 3 * LAND_SPEED) return true;
   return undefined;
 }
 
@@ -568,6 +677,7 @@ function landFrame(
   view: ScrollView,
   now: number,
   rowHeight: number,
+  textRows: number,
   snap: (v: number) => number,
 ): ScrollRequest | undefined {
   const landing = view.land;
@@ -579,12 +689,13 @@ function landFrame(
     landing.asked = 0;
     if (landing.curve.to !== 0) landing.curve = retarget(landing.curve, 0, now);
   }
-  if (landing.momentum && !landing.asking) {
-    // The momentum went on further than was thought: it lands further on.
+  if (landing.momentum) {
+    // The momentum went on further than was thought: it lands further on
+    // (asked for once the request out, if one is, is answered).
     const to = landingRow(view, rowHeight, true);
     if (view.dir * (to - landing.curve.to) > 0) {
       landing.curve = retarget(landing.curve, to, now);
-      landing.asked = undefined;
+      if (!landing.asking) landing.asked = undefined;
     }
   }
   let at = landingAt(landing.curve, now);
@@ -607,6 +718,13 @@ function landFrame(
     // (only exactly, the way the display goes).
     landing.asked = landing.curve.to;
     const rows = Math.round(landing.curve.to / rowHeight);
+    // Less than a window at a time (so the ghost and the canvas meet): a
+    // momentum taken on far ahead is asked for on the way.
+    const most = Math.max(1, textRows - 2);
+    if (Math.abs(rows) > most) {
+      landing.asked = undefined;
+      return ask(view, Math.sign(rows) * most, now);
+    }
     if (rows !== 0) {
       landing.asking = true;
       return { ...ask(view, rows, now), exact: true, toward: view.dir };
@@ -636,6 +754,7 @@ function advance(
   if (view.pending !== 0 && now > view.deadline) view.pending = 0;
   // A landed flick is kept (its last events let go) until the wheel rests.
   if (view.flung && now - view.wheelAt >= WHEEL_IDLE_MS) view.flung = false;
+  if (view.open && now - view.wheelAt > RESUME_MS) view.open = false;
   const { lo, hi } = coverage(view);
   // Still catching up with a flick that went past what Neovim has drawn.
   const behind = view.stuck !== view.dir && (view.want < lo || view.want > hi);
@@ -643,20 +762,31 @@ function advance(
   const momentum = landsNow(view, now);
   if (momentum !== undefined) {
     view.settled = true;
+    // Fine events stopping at speed: a finger lifted, its momentum to
+    // come (`COAST_MS`).
+    // At the wheel's speed (the display's, a frame taking in what came,
+    // is uneven), a third of the window at most.
+    const coast =
+      !momentum && view.size < FINE_PX && view.dir * view.vel > LAND_SPEED
+        ? Math.min(
+            Math.min(view.speed, Math.abs(view.vel)) * COAST_MS,
+            (textRows * rowHeight) / 3,
+          )
+        : 0;
     // From the frame before, where the display is: this frame already
     // moves on, at the speed it had.
     view.land = {
       curve: land(
         view.off,
         view.vel,
-        landingRow(view, rowHeight, momentum),
+        landingRow(view, rowHeight, momentum, coast),
         Math.min(now, Math.max(now - FRAME_MS, view.seen?.at ?? now)),
       ),
       momentum,
       asking: false,
     };
   }
-  if (view.land) return landFrame(view, now, rowHeight, snap);
+  if (view.land) return landFrame(view, now, rowHeight, textRows, snap);
   if (
     !view.landed &&
     (now - view.wheelAt < WHEEL_IDLE_MS || behind || view.glide)

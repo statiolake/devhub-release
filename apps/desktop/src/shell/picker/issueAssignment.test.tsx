@@ -548,11 +548,48 @@ describe("assigning an Issue", () => {
 
     expect(screen.queryByText(/no longer exists|on neither/u)).toBeNull();
     expect(screen.queryByText("Nothing to choose from.")).toBeNull();
+    // The rows that cut a branch come last, so Return on the sheet as it
+    // opens takes the one that does not.
     expect(rowTitles()).toEqual([
+      "Open the root checkout as it is",
       "Create feature/3-wip in a new worktree",
       "Create feature/3-wip in the root checkout",
-      "Open the root checkout as it is",
     ]);
+    expect(screen.getAllByRole("option")[0]).toHaveAttribute(
+      "aria-selected",
+      "true",
+    );
+  });
+
+  it("never opens on a row that makes a branch, and still reaches one by the arrows", async () => {
+    const { prepareIssueFolder } = mount({
+      assignmentBranch: vi.fn().mockResolvedValue({
+        branch: "feature/3-wip",
+        reachable: false,
+      }),
+    } as unknown as Partial<PickerValue>);
+
+    await answer("Assign Issue", "https://github.com/example/widget/issues/3");
+    const sheet = await screen.findByRole("dialog", {
+      name: /Where to work on/u,
+    });
+    const selected = () =>
+      screen
+        .getAllByRole("option")
+        .find((row) => row.getAttribute("aria-selected") === "true")
+        ?.querySelector(".mac-list-title")?.textContent;
+    expect(selected()).toBe("Open the root checkout as it is");
+    // Up from the top wraps to the last row; Down from there to the first.
+    fireEvent.keyDown(sheet, { key: "ArrowUp" });
+    expect(selected()).toBe("Create feature/3-wip in the root checkout");
+    fireEvent.keyDown(sheet, { key: "ArrowUp" });
+    expect(selected()).toBe("Create feature/3-wip in a new worktree");
+    fireEvent.keyDown(sheet, { key: "Enter" });
+    await vi.waitFor(() => {
+      expect(prepareIssueFolder).toHaveBeenCalledWith(
+        expect.objectContaining({ branch: "feature/3-wip" }),
+      );
+    });
   });
 
   it("makes no branch when the work stays in the root checkout", async () => {
@@ -815,17 +852,18 @@ describe("assigning an Issue", () => {
     await screen.findByRole("dialog", { name: /Where to work on/u });
 
     expect(rowTitles()).toEqual([
-      "Create feature/128-wip in a new worktree",
       "Open feature/128-tidy in the root checkout",
+      "Create feature/128-wip in a new worktree",
       "Create feature/128-wip in the root checkout",
     ]);
   });
 
-  it("orders the five answers: worktrees first, then the root checkout", async () => {
+  it("orders the five answers: the existing ones, worktree first, then the new branches", async () => {
     // Read top to bottom that is the order the decision is considered in, and
     // the branch this work already has leads, because a person whose Issue has a
     // branch has decided what to work on and it is not a new branch — so it is
-    // also what Return takes on a sheet nobody has typed into.
+    // also what Return takes on a sheet nobody has typed into. The two rows
+    // that cut a branch trail the rest, so Return never takes one by default.
     mount({
       assignmentBranch: vi
         .fn()
@@ -837,10 +875,10 @@ describe("assigning an Issue", () => {
 
     expect(rowTitles()).toEqual([
       "Open alice/fix-the-crash in a new worktree",
-      "Create feature/128-wip in a new worktree",
       "Open alice/fix-the-crash in the root checkout",
-      "Create feature/128-wip in the root checkout",
       "Open the root checkout as it is",
+      "Create feature/128-wip in a new worktree",
+      "Create feature/128-wip in the root checkout",
     ]);
     // Every row is an answer rather than a name to search among, so they are
     // all pinned and typing narrows nothing away: there is no list here that a

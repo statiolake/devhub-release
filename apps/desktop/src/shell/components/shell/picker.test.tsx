@@ -375,6 +375,77 @@ describe("the picker", () => {
     expect(shown().at(-1)).toBe("Use what I typed");
   });
 
+  it("lists a row that makes a branch last, however well the query matches it", () => {
+    // The New Branch row is the very name typed, so the scorer ranks it above
+    // every row the typing only begins — and the top row is the one Return
+    // takes. It trails the candidates and the pinned rows alike.
+    const branch = {
+      id: "new-branch",
+      label: "co",
+      searchText: "co",
+      creates: true,
+    };
+    renderPicker({
+      items: [branch, ...ITEMS],
+      pinned: [{ id: "new", label: "New Project…" }],
+    });
+    const shown = () =>
+      screen.getAllByRole("option").map((row) => row.textContent);
+    const selected = () =>
+      screen
+        .getAllByRole("option")
+        .find((row) => row.getAttribute("aria-selected") === "true")
+        ?.textContent;
+
+    // Nothing typed: after the pinned rows and the candidates.
+    expect(shown()).toEqual(["New Project…", "Claude", "Codex", "co"]);
+    expect(selected()).toBe("New Project…");
+
+    fireEvent.change(screen.getByRole("textbox"), { target: { value: "co" } });
+    expect(shown()).toEqual(["Codex", "New Project…", "co"]);
+    expect(selected()).toBe("Codex");
+  });
+
+  it("does not open on a row that makes a branch while there is any other", () => {
+    const { onChoose } = renderPicker({
+      items: [{ id: "new-branch", label: "zzz", creates: true }],
+      pinned: [{ id: "new", label: "New Project…" }],
+    });
+    fireEvent.change(screen.getByRole("textbox"), { target: { value: "zzz" } });
+    expect(screen.getAllByRole("option").map((row) => row.textContent)).toEqual(
+      ["New Project…", "zzz"],
+    );
+    fireEvent.keyDown(screen.getByRole("dialog"), { key: "Enter" });
+    expect(onChoose).toHaveBeenCalledWith(
+      expect.objectContaining({ id: "new" }),
+    );
+  });
+
+  it("reaches a row that makes a branch by the arrows, and by Return when it is the only row", () => {
+    const first = renderPicker({
+      items: [
+        ...ITEMS,
+        { id: "new-branch", label: "New Branch", creates: true },
+      ],
+    });
+    const dialog = screen.getByRole("dialog");
+    // Up from the top wraps to the last row, which is where it is.
+    fireEvent.keyDown(dialog, { key: "ArrowUp" });
+    fireEvent.keyDown(dialog, { key: "Enter" });
+    expect(first.onChoose).toHaveBeenCalledWith(
+      expect.objectContaining({ id: "new-branch" }),
+    );
+    cleanup();
+
+    const only = renderPicker({
+      items: [{ id: "new-branch", label: "New Branch", creates: true }],
+    });
+    fireEvent.keyDown(screen.getByRole("dialog"), { key: "Enter" });
+    expect(only.onChoose).toHaveBeenCalledWith(
+      expect.objectContaining({ id: "new-branch" }),
+    );
+  });
+
   it("stops listening once a row is taken", () => {
     // A choice is not instant — the caller clones, or makes a worktree — and
     // the sheet used to stand there live for that second or two. Return twice

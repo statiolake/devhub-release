@@ -5,6 +5,7 @@ import {
 	layoutPanes,
 	parseLayout,
 	quoteArg,
+	quoteData,
 	unescapeOutput,
 	type ControlEvent,
 } from "./tmuxControl.js";
@@ -169,5 +170,15 @@ describe("tmux control mode", () => {
 		expect(commandLine(["send-keys", "-t", "%1", "x y"])).toBe(
 			"send-keys -t %1 'x y'",
 		);
+	});
+
+	it("quotes data, line breaks and control characters included, as one line", () => {
+		expect(quoteData("a\nb")).toBe('"a\\nb"');
+		expect(quoteData('$HOME "x" \\')).toBe('"\\$HOME \\"x\\" \\\\"');
+		expect(quoteData("\r\t\x1b[200~\x01\x7f\0")).toBe(
+			'"\\r\\t\\e[200~\\001\\177"',
+		);
+		expect(quoteData("日本 #{x} ~;")).toBe('"日本 #{x} ~;"');
+		expect(quoteData("a\nb\r")).not.toMatch(/[\r\n]/);
 	});
 });

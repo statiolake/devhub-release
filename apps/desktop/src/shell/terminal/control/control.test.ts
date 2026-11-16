@@ -1,5 +1,5 @@
 import { describe, expect, it } from "vitest";
-import { pasteBytes, sgrMouse, tmuxKey, type KeyLike } from "./controlKeys";
+import { sgrMouse, tmuxKey, type KeyLike } from "./controlKeys";
 import {
   applyControl,
   copyScrolled,
@@ -59,9 +59,7 @@ describe("keys by tmux's names", () => {
     expect(tmuxKey(key("Process"), false)).toBeUndefined();
   });
 
-  it("brackets a paste for a program that asked, and reports the mouse in SGR", () => {
-    expect(dec(pasteBytes("a\nb", true))).toBe("\x1b[200~a\rb\x1b[201~");
-    expect(dec(pasteBytes("a\r\nb", false))).toBe("a\rb");
+  it("reports the mouse in SGR", () => {
     expect(dec(sgrMouse(0, 4, 2, false))).toBe("\x1b[<0;5;3M");
     expect(dec(sgrMouse(64, 0, 0, true))).toBe("\x1b[<64;1;1m");
   });

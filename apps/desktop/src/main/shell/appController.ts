@@ -8533,6 +8533,25 @@ export class AppController {
 					: undefined;
 			},
 			// A burst of them, in order, from the one that started it on.
+			// A 待機 task's cmd: condition, on its agent's machine (or here).
+			runWaitCommand: ({ command, machine, folder, timeoutMs }) => {
+				const cancel = new CancellationToken();
+				const id: RuntimeId =
+					machine === "local" || machine?.startsWith("ssh:") === true
+						? (machine as RuntimeId)
+						: "local";
+				const exit = runtimeById(id)
+					.exec({
+						argv: ["/bin/sh", "-c", command],
+						...(folder === undefined ? {} : { cwd: folder }),
+						deadline: OperationDeadline.in(timeoutMs),
+						cancel,
+						limits: WAIT_COMMAND_LIMITS,
+					})
+					.then((result) => result.code)
+					.catch(() => null);
+				return { exit, cancel: () => cancel.cancel() };
+			},
 			personMessages: async (agentId, from) => {
 				const conversation = await this.tellPorts().conversation(agentId);
 				const entries = conversation?.entries() ?? [];
@@ -8967,8 +8986,6 @@ export class AppController {
 				},
 				withdraw: (id, note) =>
 					escalationWire(orchestrator().withdraw(id, note)),
-				resolve: (id, note, agent) =>
-					escalationWire(orchestrator().resolve(id, note, agent)),
 				triage: () => ({
 					...(orchestrator().triagedAt === undefined
 						? {}
@@ -11487,3 +11504,10 @@ function workspacePlaceOf(workspace: Workspace): WorkspacePlaceWire {
 		? { kind: "ssh", host: location.host, path: location.path }
 		: { kind: "local", path: location.path };
 }
+
+/** A wait's command: only whether it exited 0 is read. */
+const WAIT_COMMAND_LIMITS = {
+	stdoutBytes: 16 * 1024,
+	stderrBytes: 16 * 1024,
+	overflow: { kind: "truncate" },
+} as const;

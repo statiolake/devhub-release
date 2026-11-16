@@ -83,6 +83,7 @@ import {
   fontOf,
   resolveColors,
   uiTypeScale,
+  thickenWidth,
   NO_REACH,
   type Reach,
 } from "./painter";
@@ -985,6 +986,7 @@ export function NeovimSurface({
   const boxes = editor?.gridBoxes() ?? [];
   const fontFamily = editor?.font().family;
   const fontSize = editor?.font().size;
+  const thicken = editor?.font().thicken;
   const ride = useCallback(() => {
     editorRef.current?.placeRiders();
   }, []);
@@ -1041,7 +1043,12 @@ export function NeovimSurface({
 
   return (
     <div
-      className="neovim-surface"
+      // Thickened (`[appearance] terminal_font_thicken`): the UI face's text
+      // in every native part takes CoreText's smoothing too (`neovim.css`,
+      // "Thicken").
+      className={
+        thicken === true ? "neovim-surface neovim-thicken" : "neovim-surface"
+      }
       style={
         nvim
           ? {
@@ -1060,6 +1067,11 @@ export function NeovimSurface({
               // (`neovim.css`): from the grid's size, so a larger terminal
               // font makes the hovers, toasts, labels and code larger too.
               ...(fontSize !== undefined ? uiTypeScale(fontSize) : {}),
+              // The grid's thicken, for what DevHub sets in the grid's face
+              // in the page (`neovim.css`, "Thicken"): the canvas's stroke.
+              ["--nvim-grid-thicken" as string]: `${String(
+                thickenWidth(thicken, window.devicePixelRatio || 1),
+              )}px`,
             }
           : undefined
       }

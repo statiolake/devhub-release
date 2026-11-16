@@ -18,8 +18,9 @@
  * - `answer` (回答待ち) **derived**: not done and an escalation on it is
  *   open — the stored status cannot disagree with the questions it has;
  * - else the stored one: `in_progress` (処理中) or `waiting` (待機, parked
- *   on purpose, with what it waits for in words and maybe a time to look
- *   again: `waitNote`, `checkAt`).
+ *   on purpose, with what it waits for in words, maybe a time to look
+ *   again and what wakes it: `waitNote`, `checkAt`, `until` —
+ *   `model/waitConditions.ts` — and the condition met, `wakeMet`).
  *
  * The person's answer sets the stored status to `in_progress` (the answer
  * is work to carry out); a bound agent going to work moves a `waiting` one
@@ -30,6 +31,12 @@
  * Pure: no clock (every operation is handed `now`), no I/O.
  */
 
+import {
+  WAIT_CONDITIONS_MAX,
+  conditionsFrom,
+  sameCondition,
+  type WaitCondition,
+} from "./waitConditions.js";
 import {
   EscalationError,
   checkLink,
@@ -116,6 +123,14 @@ export interface Task {
   readonly waitNote?: string;
   /** `waiting`: when to look again (ms since the epoch). Never decides. */
   readonly checkAt?: number;
+  /**
+   * `waiting`: what wakes it (`--until`, any of: `model/waitConditions.ts`).
+   * With some, or with only a `checkAt`, nothing else about its subjects
+   * wakes it (`subjects_changed` is not said).
+   */
+  readonly until?: readonly WaitCondition[];
+  /** `waiting`: the condition met, once, and when (it woke the task). */
+  readonly wakeMet?: { readonly condition: string; readonly at: number };
   /** Issues, pull requests, anything: `https://` or `devhub:` links. */
   readonly links: readonly string[];
   readonly linkLabels?: Readonly<Record<string, string>>;
@@ -218,33 +233,69 @@ export interface NewTask {
   readonly status?: StoredTaskStatus;
   readonly waitNote?: string;
   readonly checkAt?: number;
+  readonly until?: readonly WaitCondition[];
   readonly memo?: string;
   readonly priority?: TaskPriority;
   readonly priorityNote?: string;
   readonly request?: string;
 }
 
+/** What a 待機 is given: its note, a time to look again, what wakes it. */
+export interface TaskWait {
+  readonly note?: string;
+  readonly checkAt?: number;
+  readonly until?: readonly WaitCondition[];
+}
+
 function withStatus(
   task: Task,
   status: StoredTaskStatus,
-  wait: { readonly note?: string; readonly checkAt?: number },
+  wait: TaskWait,
 ): Task {
-  const { waitNote: _note, checkAt: _at, ...rest } = task;
+  const {
+    waitNote: _note,
+    checkAt: _at,
+    until: _until,
+    wakeMet: _met,
+    ...rest
+  } = task;
   if (status === "in_progress") {
     if (wait.note !== undefined && wait.note.trim() !== "")
       refuse("--note is what a 待機 task waits for; 処理中 takes none.");
     if (wait.checkAt !== undefined)
       refuse("--check-at is for a 待機 task; 処理中 takes none.");
+    if (wait.until !== undefined && wait.until.length > 0)
+      refuse("--until is what wakes a 待機 task; 処理中 takes none.");
     return { ...rest, status };
   }
   const note = checkWaitNote(wait.note);
   const checkAt = checkCheckAt(wait.checkAt);
+  const until = checkUntil(wait.until);
   return {
     ...rest,
     status,
     ...(note === undefined ? {} : { waitNote: note }),
     ...(checkAt === undefined ? {} : { checkAt }),
+    ...(until.length === 0 ? {} : { until }),
   };
+}
+
+/** The conditions, each once, at most `WAIT_CONDITIONS_MAX`. */
+function checkUntil(
+  until: readonly WaitCondition[] | undefined,
+): readonly WaitCondition[] {
+  const kept: WaitCondition[] = [];
+  for (const one of until ?? [])
+    if (!kept.some((other) => sameCondition(one, other))) kept.push(one);
+  if (kept.length > WAIT_CONDITIONS_MAX)
+    refuse(`a wait takes at most ${String(WAIT_CONDITIONS_MAX)} --until.`);
+  return kept;
+}
+
+/** A 待機 task's condition was met: noted, once (it is not met again). */
+export function wakeMet(task: Task, condition: string, now: number): Task {
+  if (task.status !== "waiting" || task.wakeMet !== undefined) return task;
+  return { ...task, wakeMet: { condition, at: now } };
 }
 
 function withPriority(
@@ -296,6 +347,7 @@ export function createTask(id: number, request: NewTask, now: number): Task {
     withStatus(base, request.status ?? "waiting", {
       ...(request.waitNote === undefined ? {} : { note: request.waitNote }),
       ...(request.checkAt === undefined ? {} : { checkAt: request.checkAt }),
+      ...(request.until === undefined ? {} : { until: request.until }),
     }),
     request.priority,
     request.priorityNote,
@@ -337,7 +389,7 @@ export function editTask(task: Task, edit: TaskEdit, now: number): Task {
 export function setTaskStatus(
   task: Task,
   status: StoredTaskStatus,
-  wait: { readonly note?: string; readonly checkAt?: number },
+  wait: TaskWait,
   now: number,
 ): Task {
   openOnly(task);
@@ -579,6 +631,7 @@ function taskFrom(value: unknown, index: number): Task {
     ...(typeof value["checkAt"] === "number" && status === "waiting"
       ? { checkAt: value["checkAt"] }
       : {}),
+    ...untilFrom(value, status),
     ...checkLinks(
       strings(value["links"], `${where}'s links`),
       labelsFrom(value["linkLabels"], where),
@@ -679,4 +732,22 @@ export function parseTaskId(text: string): number | undefined {
   if (match === null) return undefined;
   const id = Number(match[1]);
   return id >= 1 ? id : undefined;
+}
+
+/** A wait's conditions and what was met, read back (a 待機 one's only). */
+function untilFrom(
+  value: Record<string, unknown>,
+  status: StoredTaskStatus,
+): Pick<Task, "until" | "wakeMet"> {
+  if (status !== "waiting") return {};
+  const until = conditionsFrom(value["until"]);
+  const met = value["wakeMet"];
+  return {
+    ...(until.length === 0 ? {} : { until }),
+    ...(isRecord(met) &&
+    typeof met["condition"] === "string" &&
+    typeof met["at"] === "number"
+      ? { wakeMet: { condition: met["condition"], at: met["at"] } }
+      : {}),
+  };
 }

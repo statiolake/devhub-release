@@ -117,9 +117,44 @@ speed). New input mid-way takes it on without a jump. The row is one
 Neovim can rest on — over wrapped lines a line's start, told by Neovim's
 answers before it is needed — and Neovim is asked for exactly it; where
 it still cannot go (the buffer's end) its answer says where it went, and
-the landing goes on to there in the same motion. A tick's glide is not touched: it already ends on its line; a
-landing's last few-pixel events, however late a busy page takes them,
-are its gesture still, not ticks.
+the landing goes on to there in the same motion. A tick's glide is not
+touched: it already ends on its line.
+
+**A Mac's late momentum.** The person: a hard wheel spin scrolled fast,
+settled, then the rest scrolled again. A Mac's trackpad (and a Magic
+Mouse, or a wheel the OS or a tool smooths) sends its momentum after the
+finger lifts, tens of ms to more than 100 ms later, then decaying for a
+second or two with uneven gaps; a free-spinning wheel sends its last
+notches further and further apart. The landing had already begun (40 ms
+without an event) or ended, and the momentum's first event was a tick —
+a line's glide and then its pixels: a second scroll (in a simulation of
+a 150 ms pause, the display stood 64 ms, then went 20–42 px a frame; a
+spin's late notches were a line's glide each). Electron cannot say which
+events are momentum: its `input-event` gives a wheel event as a mouse
+event (no deltas, no phase; Electron 43, `blink_converter.cc`), and the
+page's `WheelEvent` has none. So the stream itself tells it:
+
+- An event the same way within 250 ms of the last (`RESUME_MS`) of a
+  gesture that moved by its pixels is that gesture still: never a tick,
+  never a new gesture. Into a landing under way it goes as momentum —
+  the landing goes further on, from the speed it has; after the display
+  landed or stood, a landing takes it on from where and how fast the
+  display is, on the curve, not at the momentum's own speed at once.
+- Fine events (under 50 px each, smoothed: a trackpad, a Mac's wheel;
+  not a Linux notch's 120) stopping at speed are a finger lifted: the
+  landing coasts on about 40 ms at the wheel's speed (`COAST_MS`, a third
+  of the window at most), so it is still moving when the momentum comes.
+- How much momentum is still to come is read from its rate over the
+  last 64 ms and how fast that has been dying, short of it rather than
+  past (a mean lags): what comes after takes it further, never back.
+- A single notch is a tick as before; so is each of a slowly turned
+  wheel's (its last event a tick, nothing goes on).
+
+To see what a Mac sends: in DevHub's Developer Tools console,
+`localStorage.setItem("devhub.wheelLog", "1")`, scroll, then
+`copy(JSON.stringify(__devhubWheelLog))` (`shell/neovim/wheelLog.ts`:
+each event's time, deltas and deltaMode, and what the display made of
+it).
 
 **Per surface.**
 

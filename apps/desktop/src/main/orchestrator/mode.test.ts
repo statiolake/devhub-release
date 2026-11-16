@@ -384,6 +384,12 @@ const EVERY_KIND: Record<
 		reasons: ["subjects_changed"],
 	},
 	"task.changed due": { type: "task.changed", taskId: 6, reasons: ["due"] },
+	"task.changed met": {
+		type: "task.changed",
+		taskId: 8,
+		reasons: ["met"],
+		met: "issue-closed acme/web#123",
+	},
 	"task.obsolete": {
 		type: "task.obsolete",
 		task: { id: 7, title: "移行" },
@@ -479,6 +485,8 @@ describe("every class in every mode", () => {
 			"needs_action task": ["batch", "batch", "held"],
 			"needs_action agent no_task": ["batch", "batch", "held"],
 			"task.changed subjects_changed": ["batch", "batch", "held"],
+			// A wait's own condition met: a state change, never dropped.
+			"task.changed met": ["batch", "batch", "held"],
 			"needs_action item no_task": ["batch", "held", "held"],
 			"usage.threshold": ["batch", "held", "held"],
 			"custom.*": ["batch", "held", "held"],
@@ -515,6 +523,7 @@ describe("saving: state changes and nudges", () => {
 			"needs_action said again": "nudge",
 			"task.changed subjects_changed": "state_change",
 			"task.changed due": "on_time",
+			"task.changed met": "state_change",
 			"timer.elapsed timer set": "on_time",
 			"timer.elapsed settings": "on_time",
 			"usage.threshold": "nudge",

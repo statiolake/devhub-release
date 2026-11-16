@@ -925,11 +925,23 @@ function TaskCard({
           </span>
         ))}
         {task.status === "waiting" &&
-        (task.waitNote !== undefined || task.checkAt !== undefined) ? (
+        (task.waitNote !== undefined ||
+          task.checkAt !== undefined ||
+          task.until !== undefined) ? (
           <span className="orchestrator-card-trigger">
             <span className="orchestrator-card-trigger-text">
               {task.waitNote ?? "待機"}
             </span>
+            {task.until === undefined ? null : (
+              <span
+                className="orchestrator-card-due"
+                title={task.until.map((one) => one.words).join("\n")}
+              >
+                {task.until
+                  .map((one) => `${one.met === true ? "✓ " : ""}${one.short}`)
+                  .join(" / ")}
+              </span>
+            )}
             {task.checkAt === undefined ? null : (
               <span className="orchestrator-card-due">
                 {clockText(task.checkAt)} · {dueWords(task.checkAt, now)}
@@ -1223,10 +1235,15 @@ function TaskView({
         aria-label={`#${String(task.id)} ${task.title}`}
       >
         {task.status === "waiting" &&
-        (task.waitNote !== undefined || task.checkAt !== undefined) ? (
+        (task.waitNote !== undefined ||
+          task.checkAt !== undefined ||
+          task.until !== undefined) ? (
           <div className="orchestrator-task-wait">
             <span className="orchestrator-task-label">待機</span>
             {task.waitNote ?? ""}
+            {task.until === undefined
+              ? ""
+              : ` (${task.until.map((one) => `${one.met === true ? "✓ " : ""}${one.short}`).join(" / ")})`}
             {task.checkAt === undefined
               ? ""
               : ` (${clockText(task.checkAt)} · ${dueWords(task.checkAt, now)} に見直す)`}

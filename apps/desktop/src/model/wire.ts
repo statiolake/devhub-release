@@ -186,6 +186,7 @@ export function appearanceWire(
     terminalFontFamily: config.terminalFontFamily,
     terminalFontSize: config.terminalFontSize,
     terminalLineHeight: config.terminalLineHeight,
+    terminalFontThicken: config.terminalFontThicken,
     terminalScrollSensitivity: config.terminalScrollSensitivity,
     terminalMargin: config.terminalMargin,
     terminalTheme: terminalThemeWire(terminal),
@@ -208,6 +209,7 @@ function validateAppearanceWire(wire: AppAppearanceWire): void {
     !Number.isFinite(wire.terminalLineHeight) ||
     wire.terminalLineHeight < 1 ||
     wire.terminalLineHeight > 2 ||
+    typeof wire.terminalFontThicken !== "boolean" ||
     !Number.isFinite(wire.terminalScrollSensitivity) ||
     wire.terminalScrollSensitivity < 0.1 ||
     wire.terminalScrollSensitivity > 20 ||

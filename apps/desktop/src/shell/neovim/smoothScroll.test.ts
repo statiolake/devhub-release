@@ -4,6 +4,7 @@ import {
   restLines,
   heard,
   EASE_MS,
+  COAST_MS,
   GLIDE_MS,
   LAND_GAP_MS,
   WHEEL_IDLE_MS,
@@ -545,6 +546,7 @@ describe("a gesture's landing", () => {
     view.peak = { speed: 2, at: -500 };
     view.landed = true;
     view.flung = true;
+    view.open = true;
     view.settled = true;
     for (let at = 16; at <= 160; at += 16) {
       wheeled(view, 0.5, at, CH);
@@ -662,15 +664,31 @@ describe("a gesture's landing", () => {
     expect(Math.min(...seen.map((s) => s.at))).toBe(0);
   });
 
-  it("of a burst that stops at once eases onto the next row, not back", () => {
-    const events = Array.from({ length: 10 }, (_, i) => [13, i * 16] as const);
+  it("of a burst of notches that stops at once eases onto the next row, not back", () => {
+    // Linux notches (120 px): no momentum comes after them, none is waited
+    // for.
+    const events = Array.from({ length: 4 }, (_, i) => [120, i * 16] as const);
     const { seen, top, rest, inputEnd } = glide(events);
     const end = seen.at(-1)!.at;
-    expect(end).toBe(7 * CH);
+    expect(end).toBe(24 * CH);
     expect(top * CH).toBe(end);
     expect(monotonic(seen, 1)).toBe(true);
     expect(ending(seen, inputEnd).restarted).toBe(false);
     expect(rest - inputEnd).toBeLessThan(LAND_GAP_MS + landMaxMs(CH) + 100);
+  });
+
+  it("of fine events that stop at speed coasts on a little, for the momentum to come", () => {
+    // 13 px a frame (0.8 px/ms), stopped: a finger lifted. It goes on
+    // about COAST_MS at that speed, to a row.
+    const events = Array.from({ length: 10 }, (_, i) => [13, i * 16] as const);
+    const { seen, top, inputEnd } = glide(events);
+    const end = seen.at(-1)!.at;
+    const input = 130 + CH; // and the first tick's line
+    expect(end).toBeGreaterThan(input);
+    expect(end).toBeLessThanOrEqual(input + 0.85 * COAST_MS + CH);
+    expect(top * CH).toBe(end);
+    expect(monotonic(seen, 1)).toBe(true);
+    expect(ending(seen, inputEnd).restarted).toBe(false);
   });
 
   it("gives way to the wheel mid-landing, from where the display is", () => {
@@ -691,5 +709,130 @@ describe("a gesture's landing", () => {
     const { seen, top } = glide([[4, 0]]);
     expect(top).toBe(1);
     expect(seen.at(-1)!.at).toBe(CH);
+  });
+});
+
+function seeded(seed: number) {
+  let s = seed;
+  return () => (s = (s * 16807) % 2147483647) / 2147483647;
+}
+
+/**
+ * A Mac trackpad's swipe: the finger's contact speeding up, the pause when
+ * it lifts (`gap` ms), then the momentum the OS makes, decaying by `decay`
+ * every 16 ms, its events 8 to 50 ms apart.
+ */
+function macSwipe(gap: number, decay: number, seed: number) {
+  const events: [number, number][] = [];
+  let t = 0;
+  for (const d of [3, 8, 14, 20, 26, 30, 32, 30]) {
+    events.push([d, t]);
+    t += 16;
+  }
+  t += gap - 16;
+  const random = seeded(seed);
+  for (let d = 30; d >= 0.25; ) {
+    events.push([Math.round(d * 100) / 100, t]);
+    const dt = 8 + Math.floor(random() * 42);
+    d *= decay ** (dt / 16);
+    t += dt;
+  }
+  return events;
+}
+
+/** A hard spin of an accelerating wheel, and its free spin's last notches further and further apart. */
+function wheelSpin() {
+  const events: [number, number][] = [];
+  let t = 0;
+  for (const d of [4, 10, 24, 48, 72, 80, 60, 36]) {
+    events.push([d, t]);
+    t += 18;
+  }
+  for (const [d, gap] of [
+    [12, 40],
+    [8, 60],
+    [6, 90],
+    [4, 130],
+    [4, 170],
+  ] as const) {
+    t += gap;
+    events.push([d, t]);
+  }
+  return events;
+}
+
+/**
+ * The second scroll: once the display has slowed to a stop (three frames
+ * under 2 px), the most it moves in a frame after.
+ */
+function again(seen: readonly { at: number }[]): number {
+  let slow = 0;
+  let settled = false;
+  let most = 0;
+  for (let i = 1; i < seen.length; i += 1) {
+    const d = Math.abs(seen[i]!.at - seen[i - 1]!.at);
+    if (settled) most = Math.max(most, d);
+    else {
+      slow = d < 2 ? slow + 1 : 0;
+      settled = slow >= 3;
+    }
+  }
+  return most;
+}
+
+describe("a Mac's late momentum", () => {
+  it("is taken on by the motion under way: no settling, then a second scroll", () => {
+    // Before: the display landed in the lift's pause (or stood), then the
+    // momentum's first events moved it again — a tick's line and its
+    // pixels, 20–45 px a frame after a stop.
+    for (const gap of [30, 60, 100, 150])
+      for (const decay of [0.9, 0.95])
+        for (const seed of [1, 7, 42]) {
+          const events = macSwipe(gap, decay, seed * gap);
+          const { seen, top } = glide(events, { from: 50 });
+          const what = `a ${gap} ms pause, ${decay} a frame, seed ${seed}`;
+          const end = seen.at(-1)!.at;
+          expect(top * CH, what).toBe(end);
+          expect(end % CH, what).toBe(0);
+          expect(monotonic(seen, 1), what).toBe(true);
+          expect(again(seen), what).toBeLessThanOrEqual(6);
+          // As far as the wheel went and a coast at most: not a scroll of
+          // its own.
+          const input = events.reduce((sum, [d]) => sum + d, 0);
+          expect(end - seen[0]!.at, what).toBeLessThanOrEqual(
+            input + COAST_MS * 2 + 3 * CH,
+          );
+        }
+  });
+
+  it("over a slow link too", () => {
+    for (const gap of [60, 150]) {
+      const { seen, top } = glide(macSwipe(gap, 0.92, 3), {
+        from: 50,
+        rtt: 150,
+      });
+      expect(top * CH).toBe(seen.at(-1)!.at);
+      expect(monotonic(seen, 1)).toBe(true);
+    }
+  });
+
+  it("of a hard-spun wheel takes its free spin's last notches as the spin, not lines of their own", () => {
+    // Before: each late notch (40–170 ms apart) was a tick, a line's glide
+    // after the spin had settled.
+    const events = wheelSpin();
+    const { seen, top } = glide(events, { from: 50 });
+    expect(top * CH).toBe(seen.at(-1)!.at);
+    expect(monotonic(seen, 1)).toBe(true);
+    expect(again(seen)).toBeLessThanOrEqual(2);
+  });
+
+  it("leaves a notch alone, and each of a slowly turned wheel's a line", () => {
+    expect(glide([[4, 0]]).seen.at(-1)!.at).toBe(CH);
+    const { seen } = glide([
+      [4, 0],
+      [4, 120],
+      [4, 240],
+    ]);
+    expect(seen.at(-1)!.at).toBe(3 * CH);
   });
 });

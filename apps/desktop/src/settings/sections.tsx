@@ -867,6 +867,17 @@ export function GeneralSection({
             }}
           />
         </Row>
+        <SwitchRow
+          label="Thicken text"
+          help="Draws the panes' and Neovim's text a little bolder, as Ghostty's font-thicken does. The cells stay the same size."
+          checked={config.appearance.terminalFontThicken}
+          onChange={(terminalFontThicken) => {
+            update({
+              ...config,
+              appearance: { ...config.appearance, terminalFontThicken },
+            });
+          }}
+        />
         <Row
           label="Scroll speed"
           help="Multiplies wheel and trackpad scrolling in Agent panes, both when the Agent is reading the mouse and in DevHub's own scrollback."

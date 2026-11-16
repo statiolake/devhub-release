@@ -160,9 +160,9 @@ export type OrchestratorEvent =
 	 * orchestrator is responsible for — a managed one, or one bound to an
 	 * open task — and it took that up (went working). A burst to the same
 	 * agent is one event (`DIRECT_QUIET_MS`), its messages in order. The
-	 * person's decision: the orchestrator tidies its bookkeeping around it
-	 * (`directTidyLines`) — an open question it settles is closed with
-	 * `escalation resolve`, never left open, never withdrawn.
+	 * person's decision. DevHub has closed the task's open questions with it
+	 * (`closed`: taken as stale, answered with the person's words), and the
+	 * orchestrator tidies the rest of its bookkeeping (`directTidyLines`).
 	 */
 	| HumanDirectEvent
 	/**
@@ -196,9 +196,11 @@ export type OrchestratorEvent =
 	  }
 	/**
 	 * A 待機 task may be ready: what it is about moved (its linked items,
-	 * its agents: `subjects_changed`), or the time it was given to look
-	 * again came (`due`, once per time). Which of the two, nothing more.
-	 * Dropped before it goes if the task is no longer 待機.
+	 * its agents: `subjects_changed` — only for a wait with neither
+	 * `--until` nor `--check-at`), the time it was given to look again came
+	 * (`due`, once per time), or one of its `--until` conditions was met
+	 * (`met`, once: `met` says which). Dropped before it goes if the task is
+	 * no longer 待機.
 	 */
 	| {
 			readonly type: "task.changed";
@@ -206,6 +208,8 @@ export type OrchestratorEvent =
 			readonly reasons: readonly WaitingReason[];
 			/** The `--check-at` it was given, for `due`. */
 			readonly checkAt?: number;
+			/** The condition met, as a line says it, for `met`. */
+			readonly met?: string;
 	  }
 	/**
 	 * An open task may no longer be needed: an Issue it links closed, or a
@@ -335,8 +339,12 @@ export interface HumanDirectEvent {
 	readonly since?: string;
 	/** What they said, in order; absent when it could not be read. */
 	readonly messages?: readonly HumanWords[];
-	/** The task's questions open when it was said. */
-	readonly escalations?: readonly EventEscalation[];
+	/**
+	 * The task's questions DevHub closed with it: the person talked past
+	 * them, so they are taken as stale (`resolveEscalation`, answered with
+	 * the person's words, never withdrawn).
+	 */
+	readonly closed?: readonly EventEscalation[];
 	/** The task's other bound agents, which the instruction may conflict with. */
 	readonly others?: readonly EventAgent[];
 }
@@ -393,7 +401,7 @@ export function breachWords(breach: Breach): string {
 }
 
 /** Why a 待機 task may be ready, as `task.changed` says it. */
-export type WaitingReason = "subjects_changed" | "due";
+export type WaitingReason = "subjects_changed" | "due" | "met";
 
 /** Every type DevHub itself emits (`custom.*` is the open family). */
 export const EVENT_TYPES = [
@@ -637,7 +645,13 @@ function linePartsOf(event: OrchestratorEvent, now: number): LineParts {
 		case "task.changed":
 			return {
 				head: [`task=${String(event.taskId)}`],
-				summary: event.reasons.join(", "),
+				summary: event.reasons
+					.map((one) =>
+						one === "met" && event.met !== undefined
+							? `met: ${event.met}`
+							: one,
+					)
+					.join(", "),
 			};
 		case "task.obsolete":
 			return { head: [taskToken(event.task)], summary: obsoleteWords(event) };
@@ -783,14 +797,15 @@ export function directTidyLines(event: HumanDirectEvent): string[] {
 			"- その指示がほかのタスクやエージェントの作業と食い違うなら、そちらを止めるか指示し直す",
 		];
 	const id = String(event.task.id);
-	const escalations = event.escalations ?? [];
+	const closed = event.closed ?? [];
 	const others = event.others ?? [];
 	return [
 		head,
-		...escalations.map(
-			(one) =>
-				`- 開いている質問 esc=${String(one.id)}${title(one.title)}: この指示が答えている・覆しているなら devhub --tell escalation resolve ${String(one.id)} --note "人が agent=${agent} に直接指示: <要点>" で閉じる (取り下げない)。関係なければ開いたまま`,
-		),
+		...(closed.length === 0
+			? []
+			: [
+					`- ${closed.map((one) => `esc=${String(one.id)}`).join(", ")} は人の直接の会話で閉じた (古くなった前提。人の言葉が回答として残る)。まだ人に決めてもらうことがあれば、それだけで読める新しい escalation new --task ${id} で聞き直す`,
+				]),
 		`- 人の判断として記録する: task edit ${id} --memo の「決めたこと」に (エスカレーションへの回答と同じ扱い)、ほかの仕事にも効くなら decisions.md にも`,
 		`- タスクを指示に合わせる: メモの次にすること、状態 (task status ${id} …)、方針が変わったなら題名 (task edit ${id} --title) とリンク`,
 		others.length === 0
@@ -922,7 +937,10 @@ export function merge(
 			...(older.checkAt === undefined || newer.checkAt !== undefined
 				? {}
 				: { checkAt: older.checkAt }),
-			reasons: (["due", "subjects_changed"] as const).filter(
+			...(older.met === undefined || newer.met !== undefined
+				? {}
+				: { met: older.met }),
+			reasons: (["due", "met", "subjects_changed"] as const).filter(
 				(one) => older.reasons.includes(one) || newer.reasons.includes(one),
 			),
 		};

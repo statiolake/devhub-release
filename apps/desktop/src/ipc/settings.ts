@@ -62,6 +62,7 @@ export interface SettingsAppearanceWire {
 	readonly terminalFontFamily: string;
 	readonly terminalFontSize: number;
 	readonly terminalLineHeight: number;
+	readonly terminalFontThicken: boolean;
 	readonly terminalScrollSensitivity: number;
 	/**
 	 * Carried verbatim rather than edited everywhere: a save rebuilds the whole

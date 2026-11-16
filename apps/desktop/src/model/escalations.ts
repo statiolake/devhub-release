@@ -49,11 +49,10 @@ export interface EscalationAnswer {
   /** The quick reply it is, when the person picked one. */
   readonly option?: string;
   /**
-   * Settled by the person directly, not in the window: they told an agent
-   * of the task what to do (`task.human_direct`), and the orchestrator
-   * closed the question with it (`escalation resolve`). `markdown` is then
-   * what they wrote to that agent, as DevHub read it; `note` is the
-   * orchestrator's line on how it settles the question.
+   * Settled by the person directly, not in the window: they talked to an
+   * agent of the task (`task.human_direct`), or named the question to the
+   * orchestrator (`esc=N`), and DevHub closed it as stale. `markdown` is
+   * then what they wrote, as DevHub read it; `note` says how it was closed.
    */
   readonly direct?: EscalationDirect;
 }
@@ -294,9 +293,9 @@ export function answerEscalation(
  * The person settled it directly: what they told an agent of its task
  * (`words`, as DevHub read it off that agent's conversation) answers or
  * overrides the question. Closes it as answered — by the person, with their
- * own words — never as withdrawn. Reached by `escalation resolve`, and only
- * for an instruction DevHub saw the person give (`OrchestratorService`
- * checks); the orchestrator writes the note, never the words.
+ * own words — never as withdrawn. DevHub's own, when it sees the person
+ * talk to an agent of the task (`OrchestratorService`); no command reaches
+ * it.
  */
 export function resolveEscalation(
   escalation: Escalation,

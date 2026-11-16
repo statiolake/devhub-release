@@ -22,6 +22,8 @@
  * dropped by tmux; DevHub continues it and reads its state again. Towards
  * the page, at most `MAX_UNACKED` frames are in flight; a page that is behind
  * gets the rows that are dirty when it catches up, not every frame between.
+ * One that acknowledges nothing for `ACK_STALL_MS` is sent to again, and the
+ * stall is put in the key trace (`devhub --tell debug keys`).
  *
  * **Hidden panes.** A pane that is not shown (another window, a zoomed
  * sibling) keeps being fed, so it is current when it is shown, but none of
@@ -120,6 +122,7 @@ import {
 	layoutPanes,
 	parseId,
 	parseLayout,
+	quoteData,
 	type ControlEvent,
 	type LayoutNode,
 	type TmuxId,
@@ -174,6 +177,13 @@ export interface ControlClientOptions {
 const MAX_UNACKED = 4;
 
 /**
+ * How long frames wait on a page's ack before they are sent on regardless:
+ * a page that lost count (or stopped drawing) would otherwise get nothing
+ * more, and the terminal show nothing new while its keys still reach tmux.
+ */
+export const ACK_STALL_MS = 1000;
+
+/**
  * `work`'s end, whether it succeeded or failed, then `release`: the keys
  * held while a binding is worked out (`#hold`) go on whatever became of it.
  * Released only on success, a binding that threw left every key typed after
@@ -204,6 +214,14 @@ const PANE_FACTS = "devhub-pane";
 const PANE_FACTS_FORMAT = `#{pane_in_mode}${FIELD}#{pane_mode}${FIELD}#{pane_synchronized}${FIELD}#{@devhub-nvim}`;
 /** The modes DevHub draws on the pane (`copyMode.ts`): window-copy's two. */
 const COPY_MODES = new Set(["copy-mode", "view-mode"]);
+
+/**
+ * The tmux buffers a paste goes through (`#paste`) are named with this, and
+ * are not the clipboard's: their `%paste-buffer-changed` is not copied.
+ */
+export const PASTE_BUFFER_PREFIX = "devhub-paste-";
+/** A paste's text is loaded into its buffer this many characters at a time. */
+export const PASTE_CHUNK = 64 * 1024;
 const NAMED = new TextEncoder().encode(NVIM_NAMED_OSC);
 
 /** A rectangle in cells of the window. */
@@ -327,6 +345,8 @@ export class ControlClient {
 	#visible = true;
 	#seq = 0;
 	#acked = 0;
+	/** Frames held for a page's ack: a wait bounded by `ACK_STALL_MS`. */
+	#ackStall: unknown;
 	#flushTimer: unknown;
 	#refreshing = false;
 	#refreshAgain = false;
@@ -445,6 +465,13 @@ export class ControlClient {
 				this.#sendBytes(pane, message.bytes);
 				return;
 			}
+			case "paste":
+				hostKeyTrace.add(
+					"pty-host",
+					`${this.#clientName} paste (${String(message.text.length)} characters) → ${this.#keyHolder()}`,
+				);
+				this.#paste(message.text);
+				return;
 			case "resize":
 				this.#resize(message.cols, message.rows);
 				return;
@@ -517,6 +544,7 @@ export class ControlClient {
 				return;
 			case "ack":
 				this.#acked = Math.max(this.#acked, message.seq);
+				this.#clearAckStall();
 				this.#schedule();
 				return;
 			case "colors":
@@ -743,9 +771,8 @@ export class ControlClient {
 				return;
 			case "other":
 				if (event.line.startsWith("%paste-buffer-changed ")) {
-					void this.#clipboard(
-						event.line.slice("%paste-buffer-changed ".length),
-					);
+					const name = event.line.slice("%paste-buffer-changed ".length);
+					if (!name.startsWith(PASTE_BUFFER_PREFIX)) void this.#clipboard(name);
 					return;
 				}
 				if (event.line.trim() !== "" && !event.line.startsWith("%"))
@@ -2359,6 +2386,7 @@ export class ControlClient {
 	#command(
 		words: readonly string[],
 		answered?: () => void,
+		data?: string,
 	): Promise<{ ok: boolean; lines: readonly string[] }> {
 		if (this.#ended) {
 			if (words[0] === "send-keys")
@@ -2380,7 +2408,10 @@ export class ControlClient {
 				resolve(reply);
 			});
 			try {
-				this.#o.process.write(`${commandLine(words)}\n`);
+				const line = commandLine(words);
+				this.#o.process.write(
+					data === undefined ? `${line}\n` : `${line} ${quoteData(data)}\n`,
+				);
 			} catch {
 				this.#replies.pop();
 				resolve({ ok: false, lines: [] });
@@ -2835,6 +2866,95 @@ export class ControlClient {
 		}
 	}
 
+	/**
+	 * A paste, as a terminal's (`docs/terminal-mode.md`, "Paste"): to the
+	 * prompt or chooser open, else the popup, else the active pane through a
+	 * tmux buffer — `set-buffer`, then `paste-buffer -p -d`, as tmux's own
+	 * `]` pastes. tmux brackets it (`ESC [200~ … ESC [201~`) if, and only if,
+	 * the pane's program asked (`DECSET 2004`), turns each line feed into a
+	 * carriage return (no `-r`), and deletes the buffer once it is pasted, so
+	 * nothing pasted is left in `list-buffers`.
+	 *
+	 * Every command is written at once, in order, so a key typed after the
+	 * paste reaches the pane after it, never inside it. A long paste is
+	 * loaded `PASTE_CHUNK` characters at a time (`set-buffer -a`), each line
+	 * one command of bounded length, between which tmux answers the client's
+	 * other commands as they come.
+	 */
+	#paste(text: string): void {
+		if (text.length === 0) return;
+		if (
+			this.#opening !== undefined ||
+			this.#chooser !== undefined ||
+			this.#prompt !== undefined
+		) {
+			this.#promptText(new TextEncoder().encode(text));
+			return;
+		}
+		if (this.#popup !== undefined) {
+			this.#popup.paste(text);
+			return;
+		}
+		const pane = this.#activePane();
+		if (pane === undefined) return;
+		// CRLF is one line break; tmux makes each LF the CR a Return types.
+		const body = text.replace(/\r\n/g, "\n");
+		const name = `${PASTE_BUFFER_PREFIX}${String(process.pid)}-${String(++this.#pastes)}`;
+		for (let at = 0, first = true; at < body.length; first = false) {
+			let end = Math.min(at + PASTE_CHUNK, body.length);
+			// Never half a surrogate pair in a chunk.
+			const last = body.charCodeAt(end - 1);
+			if (end < body.length && last >= 0xd800 && last <= 0xdbff) end += 1;
+			void this.#command(
+				["set-buffer", ...(first ? [] : ["-a"]), "-b", name, "--"],
+				undefined,
+				body.slice(at, end),
+			);
+			at = end;
+		}
+		// `synchronize-panes` types into each of the window's panes; so does
+		// a paste, as tmux pastes a terminal's into them all.
+		const targets =
+			this.#panes.get(pane)?.synchronized === true
+				? this.#synchronizedWith(pane)
+				: [pane];
+		targets.forEach((target, i) => {
+			const final = i === targets.length - 1;
+			void this.#command([
+				"paste-buffer",
+				"-p",
+				...(final ? ["-d"] : []),
+				"-b",
+				name,
+				"-t",
+				`%${String(target)}`,
+			]).then((reply) => {
+				// The pane went before the paste reached it: the buffer goes too.
+				if (final && !reply.ok)
+					void this.#command(["delete-buffer", "-b", name]);
+			});
+		});
+	}
+
+	#pastes = 0;
+
+	/** The active window's panes with `synchronize-panes`, this one last. */
+	#synchronizedWith(pane: TmuxId): TmuxId[] {
+		const window =
+			this.#activeWindow !== undefined
+				? this.#windows.get(this.#activeWindow)
+				: undefined;
+		const others =
+			window?.layout === undefined
+				? []
+				: layoutPanes(window.layout)
+						.map((box) => box.pane)
+						.filter(
+							(id) => id !== pane && this.#panes.get(id)?.synchronized === true,
+						);
+		return [...others, pane];
+	}
+
 	#shownPanes(): PaneBox[] {
 		const window =
 			this.#activeWindow !== undefined
@@ -2953,7 +3073,10 @@ export class ControlClient {
 				this.#o.post({ kind: "chooser-preview", id: chooser.id, frame });
 		}
 		for (const box of this.#shownPanes()) {
-			if (this.#seq - this.#acked >= MAX_UNACKED) return;
+			if (this.#seq - this.#acked >= MAX_UNACKED) {
+				this.#awaitAck();
+				return;
+			}
 			const pane = this.#panes.get(box.pane);
 			if (pane === undefined || pane.syncing || !(pane.dirty || pane.all))
 				continue;
@@ -2978,9 +3101,45 @@ export class ControlClient {
 		}
 	}
 
+	#timers(): NonNullable<ControlClientOptions["timers"]> {
+		return (
+			this.#o.timers ?? {
+				set: (fn: () => void, ms: number) => setTimeout(fn, ms),
+				clear: (h: unknown) => clearTimeout(h as NodeJS.Timeout),
+			}
+		);
+	}
+
+	/**
+	 * Frames wait on the page's ack — for at most `ACK_STALL_MS`: then the
+	 * page is taken to have them, said in the key trace, and sent the rows
+	 * dirty since.
+	 */
+	#awaitAck(): void {
+		if (this.#ackStall !== undefined || this.#ended) return;
+		const waitingFor = this.#seq;
+		this.#ackStall = this.#timers().set(() => {
+			this.#ackStall = undefined;
+			if (this.#ended || this.#acked >= waitingFor) return;
+			hostKeyTrace.add(
+				"pty-host",
+				`${this.#clientName} the page acknowledged no frame for ${String(ACK_STALL_MS)} ms (${String(this.#seq - this.#acked)} in flight): sending on`,
+			);
+			this.#acked = this.#seq;
+			this.#schedule();
+		}, ACK_STALL_MS);
+	}
+
+	#clearAckStall(): void {
+		if (this.#ackStall === undefined) return;
+		this.#timers().clear(this.#ackStall);
+		this.#ackStall = undefined;
+	}
+
 	#end(reason: string): void {
 		if (this.#ended) return;
 		this.#ended = true;
+		this.#clearAckStall();
 		if (this.#flushTimer !== undefined) {
 			const timers = this.#o.timers ?? {
 				set: () => undefined,

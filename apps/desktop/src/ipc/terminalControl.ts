@@ -408,6 +408,11 @@ export type PageToControl =
 			readonly pane?: number;
 			readonly bytes: Uint8Array;
 	  }
+	/**
+	 * A paste (Cmd+V, the Edit menu's Paste): the client pastes it as a
+	 * terminal does, through a tmux buffer (`ControlClient.#paste`).
+	 */
+	| { readonly kind: "paste"; readonly text: string }
 	| { readonly kind: "resize"; readonly cols: number; readonly rows: number }
 	| { readonly kind: "select-pane"; readonly pane: number }
 	/** A boundary dragged: the pane before it, to this many cells across or down. */
@@ -482,6 +487,8 @@ export interface ControlRequest {
 const MAX_KEYS = 256;
 const MAX_KEY_LENGTH = 64;
 const MAX_BYTES = 1 << 20;
+/** The longest paste, in UTF-16 code units: 16 MiB of text. */
+const MAX_PASTE = 16 << 20;
 
 function record(value: unknown): Record<string, unknown> {
 	if (typeof value !== "object" || value === null || Array.isArray(value)) {
@@ -543,6 +550,12 @@ export function validateControlRequest(value: unknown): ControlRequest {
 				bytes: m.bytes,
 				...(m.pane === undefined ? {} : { pane: count(m.pane) }),
 			};
+			break;
+		}
+		case "paste": {
+			if (typeof m.text !== "string" || m.text.length > MAX_PASTE)
+				throw new TerminalFailure("invalid_request");
+			message = { kind: "paste", text: m.text };
 			break;
 		}
 		case "resize":

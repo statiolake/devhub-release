@@ -54,6 +54,7 @@ import { cmdlineLayout, cmdlineLead, wrappedRows } from "./cmdline";
 import type { Decor } from "./decor";
 import { cmdlinePlace, type CmdlinePlace } from "./place";
 import { SCROLL_LUA, heard, replied, type ScrollRequest } from "./smoothScroll";
+import { wheelLog } from "./wheelLog";
 import { rideAnchor, rideArea, rideStyle, type BufposAnchor } from "./riders";
 import { PaintHold } from "./paintHold";
 import { LabelAsks } from "./labelAsks";
@@ -66,6 +67,7 @@ import {
   type ImeEvent,
   type ImeState,
 } from "./ime";
+import { pastePhases } from "./paste";
 import {
   WheelAccumulator,
   gridSizeFor,
@@ -616,7 +618,9 @@ export class NeovimEditor {
    * it is committed with the paint that draws it (`claimWindows`).
    */
   laidOut(win: number): GridBox | undefined {
-    return layoutGrids(this.state).find((b) => b.win === win);
+    return layoutGrids(this.state, this.paintTheme().cmdheight).find(
+      (b) => b.win === win,
+    );
   }
 
   /**
@@ -1057,7 +1061,7 @@ export class NeovimEditor {
     if (this.hold.defer(forceAll)) return;
     // What Lua placed, taken in now (`setPlacements`): the page's frames
     // commit with this paint, and claim again with a paint in this task.
-    const grids = layoutGrids(this.state);
+    const grids = layoutGrids(this.state, this.paintTheme().cmdheight);
     // Open: laid out now, or still on screen from the last paint (a paint
     // that waits leaves them there).
     this.takePlacements(
@@ -2366,6 +2370,8 @@ export class NeovimEditor {
         `neovim text (${String([...step.commit].length)} characters) → nvim_input`,
       );
       if (event.type === "input" && event.inputType === "insertFromPaste") {
+        // A paste the `paste` listener did not take (it takes every one it
+        // is shown): still Neovim's paste, never keys.
         this.port.call("nvim_paste", [step.commit, true, -1]);
       } else {
         this.send(escapeInputText(step.commit));
@@ -2403,7 +2409,7 @@ export class NeovimEditor {
         return;
       }
       this.metaComposition.keydown(optionMeta);
-      // Cmd+V is the menu's Paste, which arrives as an `input` and is
+      // Cmd+V is the menu's Paste, which arrives as a `paste` event and is
       // handed to `nvim_paste`; Cmd+Q and the chords never get here.
       if (event.metaKey && (event.key === "v" || event.key === "V")) return;
       let keys = keyToNeovim(event, meta, this.baseKeys);
@@ -2450,6 +2456,20 @@ export class NeovimEditor {
       event.preventDefault();
       this.send(keys);
     };
+    // Paste (Cmd+V, which is the menu's, and the menu clicked): the text
+    // goes to `nvim_paste`, never into the textarea and never as keys, so
+    // Neovim pastes it as one undoable change in any mode (`vim.paste`).
+    input.addEventListener("paste", (event) => {
+      const text = event.clipboardData?.getData("text/plain") ?? "";
+      event.preventDefault();
+      if (text.length === 0) return;
+      pageKeyTrace.add(
+        "page",
+        `neovim paste (${String(text.length)} characters) → nvim_paste`,
+      );
+      for (const [chunk, phase] of pastePhases(text))
+        this.port.call("nvim_paste", [chunk, true, phase]);
+    });
     input.addEventListener("copy", (event) => {
       menuKey(event, "<D-c>");
     });
@@ -2712,6 +2732,23 @@ export class NeovimEditor {
           this.wheelAt = at;
           this.scrollFrame();
         }
+        const view = box ? this.painter.scrollView(box.grid) : undefined;
+        wheelLog({
+          t: Math.round(event.timeStamp * 10) / 10,
+          dy: event.deltaY,
+          dx: event.deltaX,
+          mode: event.deltaMode,
+          pixels,
+          ...(view && {
+            off: view.off,
+            want: Math.round(view.want * 10) / 10,
+            land: view.land
+              ? { to: view.land.curve.to, momentum: view.land.momentum }
+              : null,
+            landed: view.landed,
+            open: view.open,
+          }),
+        });
         for (const step of this.wheel.steps(
           event.deltaX,
           pixels ? 0 : event.deltaY,

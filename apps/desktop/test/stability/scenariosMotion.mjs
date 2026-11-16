@@ -120,6 +120,48 @@ const flick = (first, decay = 0.92) => {
   return deltas;
 };
 
+/**
+ * A Mac trackpad's swipe: the finger's contact speeding up, the pause when
+ * it lifts (`gap` ms), then the momentum the OS makes, decaying by `decay`
+ * every 16 ms, its events 8 to 50 ms apart (a fixed sequence). As
+ * `[deltaY, ms]`.
+ */
+const macSwipe = (gap, decay = 0.92) => {
+  const events = [];
+  let t = 0;
+  for (const d of [3, 8, 14, 20, 26, 30, 32, 30]) {
+    events.push([d, t]);
+    t += 16;
+  }
+  t += gap - 16;
+  let seed = 7;
+  for (let d = 30; d >= 0.25; ) {
+    events.push([Math.round(d * 100) / 100, t]);
+    seed = (seed * 16807) % 2147483647;
+    const dt = 8 + Math.floor((seed / 2147483647) * 42);
+    d *= decay ** (dt / 16);
+    t += dt;
+  }
+  return events;
+};
+
+/** A hard spin of an accelerating wheel, and its free spin's last notches further and further apart. */
+const WHEEL_SPIN = [
+  [4, 0],
+  [10, 18],
+  [24, 36],
+  [48, 54],
+  [72, 72],
+  [80, 90],
+  [60, 108],
+  [36, 126],
+  [12, 166],
+  [8, 226],
+  [6, 316],
+  [4, 446],
+  [4, 616],
+];
+
 const flickOver = (ctx, first, decay) =>
   ctx.wheelDeltas("pane", ".nvim-editor", flick(first, decay), 16);
 
@@ -147,7 +189,7 @@ const MOTION = [
   {
     name: "wheel-landing",
     description:
-      "the end of a wheel gesture: a flick's momentum, a mouse's notches, a slow drag, and flicks into the buffer's ends, each landing on a row as part of its own deceleration (no correction after it)",
+      "the end of a wheel gesture: a flick's momentum, a mouse's notches, a slow drag, a Mac's momentum coming 100 and 150 ms after the finger lifts, a hard-spun wheel's free spin, and flicks into the buffer's ends, each landing on a row as part of its own deceleration (no correction, no second scroll after it)",
     ...pane,
     setup: longFile,
     steps: [
@@ -177,6 +219,28 @@ const MOTION = [
         name: "slow-down",
         act: (ctx) =>
           ctx.wheelDeltas("pane", ".nvim-editor", Array(40).fill(1.5), 16),
+        motion: motion({ landing: true }),
+        screencast: false,
+        quietMs: 1500,
+      },
+      {
+        name: "mac-momentum-late",
+        act: (ctx) => ctx.wheelTimed("pane", ".nvim-editor", macSwipe(100)),
+        motion: motion({ landing: true }),
+        screencast: false,
+        quietMs: 1500,
+      },
+      {
+        name: "mac-momentum-later",
+        act: (ctx) =>
+          ctx.wheelTimed("pane", ".nvim-editor", macSwipe(150, 0.95)),
+        motion: motion({ landing: true }),
+        screencast: false,
+        quietMs: 1500,
+      },
+      {
+        name: "wheel-spin",
+        act: (ctx) => ctx.wheelTimed("pane", ".nvim-editor", WHEEL_SPIN),
         motion: motion({ landing: true }),
         screencast: false,
         quietMs: 1500,

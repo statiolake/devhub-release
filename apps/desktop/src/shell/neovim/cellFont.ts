@@ -1,7 +1,8 @@
 /**
  * The one font of DevHub's cell grids: terminal panes and every Neovim DevHub
  * draws are set in `[appearance] terminal_font_family`, `terminal_font_size`
- * and `terminal_line_height`, so a Neovim drawn over a pane has the pane's
+ * and `terminal_line_height` (and drawn bolder with `terminal_font_thicken`),
+ * so a Neovim drawn over a pane has the pane's
  * cells exactly and its rows line up with the terminal's around it.
  *
  * A Neovim whose config says otherwise wins for that Neovim: a `guifont`
@@ -22,6 +23,7 @@ export interface TerminalFontSettings {
   readonly terminalFontFamily?: string | undefined;
   readonly terminalFontSize?: number | undefined;
   readonly terminalLineHeight?: number | undefined;
+  readonly terminalFontThicken?: boolean | undefined;
 }
 
 /** `model/config.ts`' defaults, for a page that has no appearance yet. */
@@ -36,6 +38,7 @@ export function terminalCellFont(
     family: terminalFontStack(appearance?.terminalFontFamily),
     size: appearance?.terminalFontSize ?? DEFAULT_SIZE,
     lineHeight: appearance?.terminalLineHeight ?? DEFAULT_LINE_HEIGHT,
+    ...(appearance?.terminalFontThicken === true ? { thicken: true } : {}),
   };
 }
 
@@ -70,6 +73,8 @@ export function neovimCellFont(
     family: guifont?.family ?? terminal.family,
     size: guifont?.size ?? terminal.size,
     lineHeight: terminal.lineHeight,
+    // DevHub's, whatever the guifont: Neovim has no option that says it.
+    ...(terminal.thicken === true ? { thicken: true } : {}),
     ...(linespace !== undefined ? { linespace } : {}),
   };
 }

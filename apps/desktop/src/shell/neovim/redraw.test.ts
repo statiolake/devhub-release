@@ -230,6 +230,32 @@ describe("the redraw reducer", () => {
     expect(state.windows.size).toBe(0);
   });
 
+  it("keeps a float under the messages above the command line's rows, as Neovim's compositor does", () => {
+    const state = initialUiState();
+    applyRedraw(state, [
+      ["grid_resize", [1, 80, 24], [4, 10, 3], [5, 10, 3], [6, 20, 30]],
+      // At the bottom row, a float under the messages and one over them.
+      ["win_float_pos", [4, 1001, "NW", 1, 22, 0, true, 50]],
+      ["win_float_pos", [5, 1002, "NW", 1, 22, 20, true, 250]],
+      // Taller than the screen: at the top, as Neovim puts it.
+      ["win_float_pos", [6, 1003, "NW", 1, 0, 40, true, 50]],
+    ]);
+    const rows = (cmdheight?: number) =>
+      layoutGrids(state, cmdheight).flatMap((b) =>
+        b.float ? [[b.grid, b.row]] : [],
+      );
+    expect(rows()).toEqual([
+      [4, 21],
+      [6, 0],
+      [5, 21],
+    ]);
+    expect(rows(2)).toEqual([
+      [4, 19],
+      [6, 0],
+      [5, 21],
+    ]);
+  });
+
   it("keeps a prompt's question, with what was said with it, until it is answered", () => {
     const state = initialUiState();
     // The swap file's question, as 0.12 says it: an error, the question,

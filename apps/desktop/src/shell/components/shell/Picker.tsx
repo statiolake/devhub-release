@@ -136,6 +136,20 @@ export interface PickerItem {
    * leads — this orders rows the scorer cannot tell apart, never overrules it.
    */
   readonly worktree?: boolean;
+  /**
+   * The row makes a branch — "New Branch", "Create feature/128-wip in a new
+   * worktree" — rather than naming somewhere that already is.
+   *
+   * It goes last, after every other row, pinned or not and however well the
+   * query matches it, and so it is never the row the list opens on or the
+   * row a keystroke resets the selection to while there is any other. The
+   * New Branch row is the very name typed, so the scorer ranks it above
+   * every branch the typing only begins — and a row that leads the list is
+   * the row Return takes, which made "type a little, press Return" cut a
+   * branch nobody asked for. Last, it is still one arrow (Up, from the top)
+   * away, and still the row Return takes when it is the only one.
+   */
+  readonly creates?: boolean;
 }
 
 /**
@@ -223,7 +237,8 @@ export interface PickerProps {
    * because that is the menu of what one can do here; last once something is,
    * because then the list is an answer to a question and these are not part of
    * the answer. In every other respect they are rows — the arrows reach them,
-   * Return takes them, the caller tells them apart by their id.
+   * Return takes them, the caller tells them apart by their id. The one row
+   * that comes after them is one that makes a branch (`PickerItem.creates`).
    */
   readonly pinned?: readonly PickerItem[];
   /** A source is still answering. Shown as a spinner, never as an empty list. */
@@ -397,10 +412,18 @@ export function Picker({
    * about what "the row you are on" means.
    */
   const rows = useMemo(() => {
-    if (query.length > 0) return [...ranked, ...pinned];
-    // Nothing typed: the pinned rows are the menu of what one can do here, and
-    // a row that means "what was typed" is not one of them yet.
-    return [...pinned.filter((item) => !item.needsQuery), ...ranked];
+    const ordered =
+      query.length > 0
+        ? [...ranked, ...pinned]
+        : // Nothing typed: the pinned rows are the menu of what one can do
+          // here, and a row that means "what was typed" is not one of them yet.
+          [...pinned.filter((item) => !item.needsQuery), ...ranked];
+    // A row that makes a branch trails all of them (`PickerItem.creates`),
+    // each such row keeping its place among the others.
+    return [
+      ...ordered.filter((item) => item.creates !== true),
+      ...ordered.filter((item) => item.creates === true),
+    ];
   }, [pinned, query.length, ranked]);
 
   const focusField = useCallback(() => {

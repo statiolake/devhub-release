@@ -268,6 +268,8 @@ export interface AppAppearanceWire {
 	readonly terminalFontFamily: string;
 	readonly terminalFontSize: number;
 	readonly terminalLineHeight: number;
+	/** `[appearance] terminal_font_thicken`. See `AppearanceConfig`. */
+	readonly terminalFontThicken: boolean;
 	/** A multiplier on wheel and trackpad scrolling. See `AppearanceConfig`. */
 	readonly terminalScrollSensitivity: number;
 	readonly terminalMargin: number;

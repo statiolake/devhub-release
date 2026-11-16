@@ -4,7 +4,8 @@
 // message it is sent is answered with one streamed paragraph — the message
 // opened, its text grown by a delta every STEP ms (a word or two each, some
 // of them starting a new line or a list item), then the whole message and the
-// turn's result. The shapes are those of
+// turn's result. A `devhub:` Markdown link in the message is said back at
+// the answer's end, so a scenario has a link to click. The shapes are those of
 // src/main/agent/conversation/fixtures/claude-permission-turn.ndjson.
 import { createInterface } from "node:readline";
 
@@ -55,8 +56,16 @@ const ANSWER = [
   "doing.",
 ];
 
+/** The answer to `text`: ANSWER, then the `devhub:` links it names. */
+function answerTo(text) {
+  const links = text.match(/\[[^\]]*\]\(devhub:[^)\s]+\)/g) ?? [];
+  return links.length === 0
+    ? ANSWER
+    : [...ANSWER, "\n\nSee ", ...links.map((link) => `${link} `)];
+}
+
 let turnNo = 0;
-async function turn() {
+async function turn(answer) {
   const id = `msg_${++turnNo}`;
   await sleep(STEP);
   event({
@@ -74,7 +83,7 @@ async function turn() {
     index: 0,
     content_block: { type: "text", text: "" },
   });
-  for (const piece of ANSWER) {
+  for (const piece of answer) {
     await sleep(STEP);
     event({
       type: "content_block_delta",
@@ -90,7 +99,7 @@ async function turn() {
       type: "message",
       role: "assistant",
       model: "fake",
-      content: [{ type: "text", text: ANSWER.join("") }],
+      content: [{ type: "text", text: answer.join("") }],
     },
     parent_tool_use_id: null,
     session_id: SESSION,
@@ -109,7 +118,7 @@ async function turn() {
     duration_ms: 1000,
     duration_api_ms: 900,
     num_turns: 1,
-    result: ANSWER.join(""),
+    result: answer.join(""),
     session_id: SESSION,
     total_cost_usd: 0,
     usage: {
@@ -176,6 +185,7 @@ createInterface({ input: process.stdin }).on("line", (line) => {
       uuid: uuid(),
       isReplay: true,
     });
-    queue = queue.then(turn);
+    const answer = answerTo(text);
+    queue = queue.then(() => turn(answer));
   }
 });

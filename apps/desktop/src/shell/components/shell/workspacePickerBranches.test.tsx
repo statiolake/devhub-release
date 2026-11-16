@@ -130,6 +130,7 @@ describe("the workspace picker's branches", () => {
     expect(row?.id).toBe("devhub:new-branch:investigate-api-500s");
     expect(row?.label).toBe("investigate-api-500s");
     expect(row?.accessory?.(false)).toBe("New Branch");
+    expect(row?.creates).toBe(true);
     // A branch that is there is its own row; a name with a space is none.
     expect(newBranchItem(LIST, "release/2.0")).toBeUndefined();
     expect(newBranchItem(LIST, "two words")).toBeUndefined();
@@ -144,6 +145,61 @@ describe("the workspace picker's branches", () => {
       target: { value: "investigate-api-500s" },
     });
     fireEvent.click(await screen.findByRole("option", { name: /New Branch/u }));
+    await waitFor(() => {
+      expect(openBranchWorkspace).toHaveBeenCalledWith(
+        PLACE,
+        "investigate-api-500s",
+        true,
+        undefined,
+      );
+    });
+  });
+
+  it("lists New Branch last, below the branches and the actions, and never starts on it", async () => {
+    const { openBranchWorkspace } = mount();
+    await screen.findByRole("option", { name: /release\/2\.0/u });
+    const titles = () =>
+      screen
+        .getAllByRole("option")
+        .map((row) => row.querySelector(".mac-list-title")?.textContent);
+    const selected = () =>
+      screen
+        .getAllByRole("option")
+        .find((row) => row.getAttribute("aria-selected") === "true")
+        ?.querySelector(".mac-list-title")?.textContent;
+
+    // "release" is the start of release/2.0 and, exactly, a branch that is
+    // not there yet: the exact match is the better score, and still comes last.
+    fireEvent.change(screen.getByRole("textbox"), {
+      target: { value: "release" },
+    });
+    // The New Branch row follows the sheet's search, a beat after the key.
+    await screen.findByRole("option", { name: /New Branch/u });
+    expect(titles()[0]).toBe("release/2.0");
+    expect(titles().at(-1)).toBe("release");
+    expect(screen.getAllByRole("option").at(-1)).toHaveTextContent(
+      "New Branch",
+    );
+    expect(selected()).toBe("release/2.0");
+
+    // A name nothing matches: the actions lead, and Return takes the first.
+    fireEvent.change(screen.getByRole("textbox"), {
+      target: { value: "investigate-api-500s" },
+    });
+    await screen.findByRole("option", { name: /investigate-api-500s/u });
+    expect(titles()).toEqual([
+      "New Project…",
+      "Clone Project…",
+      "SSH: Connect…",
+      "Other…",
+      "investigate-api-500s",
+    ]);
+    expect(selected()).toBe("New Project…");
+
+    // Up from the top is New Branch, and Return there makes it.
+    fireEvent.keyDown(screen.getByRole("dialog"), { key: "ArrowUp" });
+    expect(selected()).toBe("investigate-api-500s");
+    fireEvent.keyDown(screen.getByRole("dialog"), { key: "Enter" });
     await waitFor(() => {
       expect(openBranchWorkspace).toHaveBeenCalledWith(
         PLACE,

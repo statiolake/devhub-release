@@ -9,6 +9,7 @@
  * person, and as data for `--json`.
  */
 
+import type { WaitCondition } from "../../../model/waitConditions.js";
 import type {
 	PendingRequest,
 	PromptCache,
@@ -678,6 +679,7 @@ export interface TellNewTask {
 	readonly status?: "waiting" | "in_progress";
 	readonly waitNote?: string;
 	readonly checkAt?: number;
+	readonly until?: readonly WaitCondition[];
 	readonly memo?: string;
 	readonly priority?: "high" | "normal" | "low";
 }
@@ -708,7 +710,11 @@ export interface TellOrchestratorPorts {
 	setTaskStatus(
 		id: number,
 		status: "waiting" | "in_progress",
-		wait: { readonly note?: string; readonly checkAt?: number },
+		wait: {
+			readonly note?: string;
+			readonly checkAt?: number;
+			readonly until?: readonly WaitCondition[];
+		},
 	): TaskWire;
 	linkTask(
 		id: number,
@@ -724,16 +730,6 @@ export interface TellOrchestratorPorts {
 	escalations(): readonly EscalationWire[];
 	raise(request: TellNewEscalation): EscalationWire;
 	withdraw(id: number, note: string | undefined): EscalationWire;
-	/**
-	 * The person settled it directly, by what they told an agent of its task
-	 * (`escalation resolve`): closed as answered with their words. Refused
-	 * when DevHub told no such instruction. Absent: refused.
-	 */
-	resolve?(
-		id: number,
-		note: string | undefined,
-		agent: string | undefined,
-	): EscalationWire;
 	/**
 	 * The orchestrator has been shown escalation `id` with its answer
 	 * (`escalation show`, `task show`): `agent wait --any` stops owing it.
@@ -1343,16 +1339,6 @@ export class TellService {
 					data: withdrawn,
 				};
 			}
-			case "escalation-resolve": {
-				const resolve = this.ports.orchestrator.resolve;
-				if (resolve === undefined)
-					throw new Error("escalation resolve is not available here.");
-				const resolved = resolve(command.id, command.note, command.agent);
-				return {
-					message: `Resolved #${String(resolved.id)} 「${resolved.title}」 (task=${String(resolved.taskId)}) with the person's direct instruction to agent=${shortAgent(resolved.answer?.direct?.agentId ?? "")}: answered by the person, not withdrawn.`,
-					data: resolved,
-				};
-			}
 			case "task-new":
 				return this.newTask(command);
 			case "task-edit":
@@ -1633,6 +1619,7 @@ export class TellService {
 			...(command.status === undefined ? {} : { status: command.status }),
 			...(command.note === undefined ? {} : { waitNote: command.note }),
 			...(command.checkAt === undefined ? {} : { checkAt: command.checkAt }),
+			...(command.until === undefined ? {} : { until: command.until }),
 			...(command.memo === undefined ? {} : { memo: command.memo }),
 			...(command.priority === undefined ? {} : { priority: command.priority }),
 		});
@@ -1671,6 +1658,7 @@ export class TellService {
 			{
 				...(command.note === undefined ? {} : { note: command.note }),
 				...(command.checkAt === undefined ? {} : { checkAt: command.checkAt }),
+				...(command.until === undefined ? {} : { until: command.until }),
 			},
 		);
 		const open = task.escalations.filter((one) => one.state === "open");
@@ -5560,6 +5548,11 @@ function taskDetailLines(task: TaskWire, now: number): string[] {
 						`waits for: ${task.waitNote ?? "(no note)"}${task.checkAt === undefined ? "" : `  [check at ${new Date(task.checkAt).toISOString()}${task.checkAt <= now ? ", passed" : ""}]`}`,
 					]
 			: []),
+		...(task.until === undefined
+			? []
+			: [
+					`wakes on (any of): ${task.until.map((one) => `${one.words}${one.met === true ? " [met]" : ""}`).join("; ")}`,
+				]),
 		...(task.memo === undefined ? [] : [memoLineOf(task.memo)]),
 		...(task.priorityNote === undefined
 			? []

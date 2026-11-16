@@ -244,6 +244,19 @@ export class PopupJob {
 		this.#o.pty.write(bytes);
 	}
 
+	/**
+	 * A paste, as a terminal's: each line break a CR, and bracketed if its
+	 * program asked (`DECSET 2004`), by the popup's own screen.
+	 */
+	paste(text: string): void {
+		if (this.#exited) return;
+		const body = text.replace(/\r?\n/g, "\r");
+		const bracketed = this.#o.vt.mode(2004);
+		this.#o.pty.write(
+			new TextEncoder().encode(bracketed ? `\x1b[200~${body}\x1b[201~` : body),
+		);
+	}
+
 	/** Every row next time: it was hidden, or the page asked again. */
 	redraw(): void {
 		this.#all = true;

@@ -1637,7 +1637,13 @@ sessions DevHub can list, so they have their New row only.
   only once the agent is chosen. Its agent list also has a **Just open the
   editor** row, after the New rows (so Return still starts the first
   profile): it opens the folder as the selected Workspace with its editor, and
-  starts no agent and sends no Issue prompt. Once the person picks a row of "Where to work
+  starts no agent and sends no Issue prompt. In "Where to work on
+  owner/repo#128" the rows that create `feature/128-wip` (in a new worktree,
+  or in the root checkout) come last, after the existing branch's rows and
+  "Open the root checkout as it is", so Return on the sheet as it opens never
+  cuts a branch; `↑` from the top reaches them. This is the rule of every
+  DevHub picker: a row that makes a branch is listed last and is never the
+  default while any other row is there. Once the person picks a row of "Where to work
   on owner/repo#128", DevHub does the folder work and nothing else: it creates
   the worktree, or takes the worktree that branch is already checked out in,
   or the root checkout as it stands. A new worktree is named for the Issue,

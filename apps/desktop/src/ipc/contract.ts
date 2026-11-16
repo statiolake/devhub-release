@@ -11,6 +11,7 @@
  * are unchanged, so the App Shell components are the same components.
  */
 
+import type { WaitCondition } from "../model/waitConditions.js";
 import type { DevhubNeovimApi } from "./neovim.js";
 import type { ShellPalette } from "./palette.js";
 import type { DevhubTerminalApi } from "./terminal.js";
@@ -590,8 +591,8 @@ export interface EscalationWire {
 		readonly at: number;
 		readonly option?: string;
 		/**
-		 * Settled by the person directly, by what they told `agentId` of
-		 * the task (`escalation resolve`): `markdown` is their words.
+		 * Settled by the person directly, by what they told `agentId`
+		 * (`task.human_direct`): `markdown` is their words.
 		 */
 		readonly direct?: {
 			readonly agentId: string;
@@ -639,6 +640,19 @@ export interface TaskWire {
 	/** 待機: what it waits for, and when to look again. */
 	readonly waitNote?: string;
 	readonly checkAt?: number;
+	/**
+	 * 待機: what wakes it (`--until`, any of), each as a line says it
+	 * (`issue-closed acme/web#123`) and as the card does (「#123 が閉じたら」).
+	 */
+	readonly until?: readonly {
+		readonly words: string;
+		readonly short: string;
+		readonly condition: WaitCondition;
+		/** The one met: it woke the task. */
+		readonly met?: boolean;
+	}[];
+	/** 待機: the condition met, and when. */
+	readonly wakeMet?: { readonly condition: string; readonly at: number };
 	readonly links: readonly string[];
 	readonly linkLabels?: Readonly<Record<string, string>>;
 	/** Oldest first; the last is the one `agent resume task=N` brings back. */

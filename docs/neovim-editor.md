@@ -690,7 +690,17 @@ one layer model and pane motion.
   Fullwidth) — so committing moves nothing. The textarea (a pixel wide, one
   unwrapped line, its caret at its left edge) sits after the preedit's last
   cell, so the candidate window opens under the end of the preedit.
-  Paste (Cmd+V, the menu) goes to `nvim_paste`.
+  Paste (Cmd+V, the menu) goes to `nvim_paste`: the textarea's `paste`
+  event, its text never inserted into the textarea nor sent as keys
+  (`nvim_input`). Up to 64 Ki characters it is one call (phase -1); a longer
+  one streams in phases 1, 2…, 3 (`paste.ts`, `pastePhases`; no chunk ends
+  inside a CR LF or a surrogate pair), which Neovim pastes as one change and
+  draws between. So `vim.paste` (and a person's override of it) does the
+  pasting in every mode: Insert takes the lines verbatim, as one undo step,
+  whatever `autoindent`/`smartindent`/`cindent` say; Normal puts them at the
+  cursor; the command line takes the first line only; Terminal mode sends
+  them to the job as a bracketed paste. The same holds in a Neovim DevHub
+  draws over a terminal pane (`PaneNeovims`), which is this editor.
 - `mouse.ts` — `nvim_input_mouse` with the grid under the pointer (floats
   first; a framed float only inside its lines, which toward a float edge to
   edge with it go on to its cells' edge), drags kept on the press's grid
@@ -781,7 +791,13 @@ one layer model and pane motion.
   rows before it, ends at the box's top; the column is `firstc`'s, a cell
   before the text, so a candidate sits over the word it completes.
 - Floats are kept on the screen as Neovim's own compositor keeps them: one
-  that would run past the right or bottom edge is moved in.
+  that would run past the right or bottom edge is moved in, and one under
+  the messages (zindex below 200) is kept above the command line's
+  `cmdheight` rows, where the band says the mode and the messages
+  (`above_ch` in Neovim's `window.c`). Under ext_multigrid Neovim does not
+  shorten a float taller than the rows above the command line, as it does
+  in a terminal; a plugin that lays a framed view out against `lines`
+  keeps it in `lines - cmdheight` itself (snacks-ui.devhub does).
 
 ### The pointer
 

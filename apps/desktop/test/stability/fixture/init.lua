@@ -31,6 +31,11 @@ require('snacks').setup {
 }
 require('snacks-ui').setup { enabled = true }
 vim.keymap.set('n', '<C-p>', function() Snacks.picker.files() end)
+-- A picker taller than the editor (the vertical preset's min_height raised):
+-- it must stay above the command line's rows.
+vim.keymap.set('n', '<F10>', function()
+  Snacks.picker.files { layout = { preset = 'vertical', layout = { min_height = 1000 } } }
+end)
 
 require('blink.cmp').setup {
   fuzzy = { implementation = 'lua' },

@@ -19,6 +19,11 @@
  */
 
 import {
+	WaitConditionError,
+	parseWaitCondition,
+	type WaitCondition,
+} from "../../../model/waitConditions.js";
+import {
 	metaKeyProblem,
 	metaValueProblem,
 	parseMetaPair,
@@ -412,17 +417,6 @@ export type TellCommand =
 			readonly id: number;
 			readonly note?: string;
 	  }
-	| {
-			/**
-			 * The person settled it directly (`task.human_direct`): closed as
-			 * answered with their words, with the orchestrator's note.
-			 */
-			readonly verb: "escalation-resolve";
-			readonly id: number;
-			readonly note?: string;
-			/** Which agent's instruction, when several were told. */
-			readonly agent?: string;
-	  }
 	// --- tasks (`model/tasks.ts`) -------------------------------------------
 	| {
 			readonly verb: "task-new";
@@ -431,8 +425,10 @@ export type TellCommand =
 			readonly linkLabels?: Readonly<Record<string, string>>;
 			readonly status?: "waiting" | "in_progress";
 			readonly note?: string;
-			/** `--check-at`: ms since the epoch. */
+			/** `--check-at` (or `--until time:`): ms since the epoch. */
 			readonly checkAt?: number;
+			/** `--until`: what wakes the wait (`model/waitConditions.ts`). */
+			readonly until?: readonly WaitCondition[];
 			readonly memo?: string;
 			readonly priority?: "high" | "normal" | "low";
 	  }
@@ -451,6 +447,7 @@ export type TellCommand =
 			readonly status: "waiting" | "in_progress";
 			readonly note?: string;
 			readonly checkAt?: number;
+			readonly until?: readonly WaitCondition[];
 	  }
 	| {
 			readonly verb: "task-link";
@@ -896,7 +893,8 @@ orchestrator (the Orchestrator row: tasks, escalations, events)
                                    clause it fails
   task new --title <t> [--link <url>[=<label>]]...
            [--status waiting|in_progress] [--note <what it waits for>]
-           [--check-at <datetime>] [--memo <text>] [--priority high|normal|low]
+           [--check-at <datetime>] [--until <cond>]... [--memo <text>]
+           [--priority high|normal|low]
                                    a task: one piece of work. Links are
                                    0..n Issues, PRs or other URLs (none yet
                                    is fine: a task to file an Issue). Starts
@@ -909,12 +907,21 @@ orchestrator (the Orchestrator row: tasks, escalations, events)
                                    (in saving only nudges about high tasks
                                    go)
   task status <t> waiting|in_progress [--note <what it waits for>]
-                                   [--check-at <datetime>]
+                                   [--check-at <datetime>] [--until <cond>]...
                                    待機 (parked, with what it waits for in
                                    words, and maybe a time to look again:
                                    task.changed due then; it decides
                                    nothing) or 処理中. 回答待ち is an open
-                                   escalation, done is 'task done'
+                                   escalation, done is 'task done'.
+                                   --until (any of; the first met wakes it
+                                   once: task.changed met): issue-closed:,
+                                   issue-reopened:, pr-merged:, pr-closed:,
+                                   pr-approved:, checks-passed:,
+                                   checks-failed: <owner/repo#N|URL>;
+                                   cmd:'<shell>' [every=10m] (exit 0, at
+                                   least every=1m); time:<datetime> (=
+                                   --check-at). With --until or a time,
+                                   nothing else about its links wakes it
   task link <t> <url>[=<label>]... | task unlink <t> <url>...
                                    what it is about: an Issue, a PR, …
   task bind <t> <a>... | task unbind <t> <a>
@@ -971,14 +978,6 @@ orchestrator (the Orchestrator row: tasks, escalations, events)
                                    the question no longer stands: take it
                                    back (the person answers in DevHub only:
                                    no command writes an answer)
-  escalation resolve <id> [--note <how>] [--agent <a>]
-                                   the person settled it directly: what
-                                   they told an agent of its task
-                                   (task.human_direct) answers or overrides
-                                   it. Closed as answered by the person,
-                                   with their words as DevHub read them
-                                   (refused when no such instruction was
-                                   told); --note: how it settles it
   orchestrator start --root <path> --profile <p> --gui|--tui [--prompt <text>|-]
                                    (all but [] required) open <path> as a
                                    workspace, start the orchestrator agent in
@@ -1578,6 +1577,48 @@ function atFlag(flags: Flags, name = "--check-at"): number | undefined {
 	return ms;
 }
 
+/**
+ * `--check-at` and each `--until` (any of): the conditions, and the one
+ * time — `--check-at` or `--until time:`, not both. A condition that does
+ * not read is refused with the kinds it takes.
+ */
+function waitFlags(flags: Flags): {
+	readonly checkAt?: number;
+	readonly until?: readonly WaitCondition[];
+} {
+	let checkAt = atFlag(flags);
+	const until: WaitCondition[] = [];
+	for (const text of flags.values.get("--until") ?? []) {
+		let read: ReturnType<typeof parseWaitCondition>;
+		try {
+			read = parseWaitCondition(text, (time) => {
+				const ms = /^\d{4}-\d{2}-\d{2}/u.test(time)
+					? Date.parse(time)
+					: Number.NaN;
+				if (!Number.isFinite(ms))
+					throw new Refusal(
+						`--until time: takes an ISO date and time, like 2026-11-10T09:00, not ${JSON.stringify(time)}.`,
+					);
+				return ms;
+			});
+		} catch (error) {
+			if (error instanceof WaitConditionError) throw new Refusal(error.message);
+			throw error;
+		}
+		if ("checkAt" in read) {
+			if (checkAt !== undefined)
+				throw new Refusal(
+					"a wait has one time: --check-at, or --until time:, not both.",
+				);
+			checkAt = read.checkAt;
+		} else until.push(read.condition);
+	}
+	return {
+		...(checkAt === undefined ? {} : { checkAt }),
+		...(until.length === 0 ? {} : { until }),
+	};
+}
+
 /** `#12`, `12`, `E12` or `esc=12`. */
 function escalationId(text: string | undefined): number {
 	const match = /^(?:#|e|E|esc=)?(\d{1,9})$/u.exec((text ?? "").trim());
@@ -1754,24 +1795,13 @@ function parseEscalation(
 				...defined({ note: one(flags, "--note") }),
 			};
 		}
-		case "resolve": {
-			const flags = readFlags(rest, {
-				values: ["--note", "--agent"],
-				switches: [],
-			});
-			const [id] = positionals(flags, ["<id>"]);
-			return {
-				verb: "escalation-resolve",
-				id: escalationId(id),
-				...defined({
-					note: one(flags, "--note"),
-					agent: one(flags, "--agent"),
-				}),
-			};
-		}
 		case "answer":
 			throw new Refusal(
 				"an escalation is answered by the person, in DevHub's window, and by no command.",
+			);
+		case "resolve":
+			throw new Refusal(
+				"escalation resolve is gone: when the person talks to an agent of a task directly, DevHub closes the task's open questions itself (task.human_direct says which). A question that still needs the person is a new escalation (escalation new --task T).",
 			);
 		case "ask":
 		case "close":
@@ -1784,9 +1814,7 @@ function parseEscalation(
 				`escalation ${sub} is gone: an escalation is one question and its answer. A follow-up is a new one on the same task (escalation new --task T); one that no longer stands is withdrawn (escalation withdraw ID); waiting, links and priority are the task's (task status / task link / task edit).`,
 			);
 		default:
-			throw new Refusal(
-				"escalation takes: new, show, list, withdraw, resolve.",
-			);
+			throw new Refusal("escalation takes: new, show, list, withdraw.");
 	}
 }
 
@@ -1805,6 +1833,7 @@ function parseTask(
 					"--status",
 					"--note",
 					"--check-at",
+					"--until",
 					"--memo",
 					"--priority",
 				],
@@ -1820,10 +1849,10 @@ function parseTask(
 				...defined({
 					status: oneOf(flags, "--status", ["waiting", "in_progress"] as const),
 					note: one(flags, "--note"),
-					checkAt: atFlag(flags),
 					memo: one(flags, "--memo"),
 					priority: oneOf(flags, "--priority", PRIORITY_VALUES),
 				}),
+				...waitFlags(flags),
 			};
 		}
 		case "edit": {
@@ -1849,7 +1878,7 @@ function parseTask(
 		}
 		case "status": {
 			const flags = readFlags(rest, {
-				values: ["--note", "--check-at"],
+				values: ["--note", "--check-at", "--until"],
 				switches: [],
 			});
 			const [id, status] = positionals(flags, ["<task>", "<status>"]);
@@ -1861,7 +1890,8 @@ function parseTask(
 				verb: "task-status",
 				id: taskId(id),
 				status,
-				...defined({ note: one(flags, "--note"), checkAt: atFlag(flags) }),
+				...defined({ note: one(flags, "--note") }),
+				...waitFlags(flags),
 			};
 		}
 		case "link": {

@@ -8,12 +8,12 @@
  */
 
 import { spawn, spawnSync, type ChildProcess } from "node:child_process";
-import { rmSync } from "node:fs";
+import { readFileSync, rmSync } from "node:fs";
 import { join } from "node:path";
 import { afterAll, beforeAll, describe, expect, it } from "vitest";
 import { makeSocketDir } from "../../../model/testScratch.js";
 import { bundledTmux } from "../../terminal/bundledTmux.js";
-import { commandLine } from "./tmuxControl.js";
+import { commandLine, quoteData } from "./tmuxControl.js";
 
 const TMUX = bundledTmux();
 
@@ -198,6 +198,29 @@ describe.skipIf(TMUX === undefined)("keys sent to a real tmux", () => {
 		}
 		expect(refused).toEqual([]);
 	}, 120_000);
+
+	it("loads any text into a buffer as it is, through quoteData (a paste's set-buffer)", async () => {
+		const text = [
+			...Array.from({ length: 0x80 - 1 }, (_, i) => String.fromCharCode(i + 1)),
+			"\n$HOME ${X} \\e '\"' #{pane_id} ~ ; \\",
+			...WIDE,
+		].join("");
+		const set = await control.send(
+			`${commandLine(["set-buffer", "-b", "devhub-paste-t", "--"])} ${quoteData(text)}`,
+		);
+		expect(set.ok).toBe(true);
+		const more = await control.send(
+			`${commandLine(["set-buffer", "-a", "-b", "devhub-paste-t", "--"])} ${quoteData("\r\nend")}`,
+		);
+		expect(more.ok).toBe(true);
+		const file = join(dir, "buffer");
+		const saved = await control.send(
+			commandLine(["save-buffer", "-b", "devhub-paste-t", file]),
+		);
+		expect(saved.ok).toBe(true);
+		expect(readFileSync(file, "utf8")).toBe(`${text}\r\nend`);
+		await control.send(commandLine(["delete-buffer", "-b", "devhub-paste-t"]));
+	});
 
 	it("keeps answering each command in order after one is refused", async () => {
 		const bad = await control.send("no-such-command");

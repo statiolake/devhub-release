@@ -253,7 +253,10 @@ describe("the person's words", () => {
 			agent: AGENT,
 			since: "e39",
 			messages: [{ text: "staging だけで" }, { text: "あ、本番は来週" }],
-			escalations: [{ id: 12, title: "本番DB" }],
+			closed: [
+				{ id: 12, title: "本番DB" },
+				{ id: 15, title: "staging" },
+			],
 			others: [{ id: "e5f6a7b8-0000-4000-8000-000000000000", name: "UI" }],
 		});
 		expect(message!.split("\n")).toEqual([
@@ -264,7 +267,7 @@ describe("the person's words", () => {
 			"あ、本番は来週",
 			"",
 			"整理してください (人の判断です。agent=a1b2c3d4 には届いているので、同じ指示を送り直さない):",
-			'- 開いている質問 esc=12「本番DB」: この指示が答えている・覆しているなら devhub --tell escalation resolve 12 --note "人が agent=a1b2c3d4 に直接指示: <要点>" で閉じる (取り下げない)。関係なければ開いたまま',
+			"- esc=12, esc=15 は人の直接の会話で閉じた (古くなった前提。人の言葉が回答として残る)。まだ人に決めてもらうことがあれば、それだけで読める新しい escalation new --task 7 で聞き直す",
 			"- 人の判断として記録する: task edit 7 --memo の「決めたこと」に (エスカレーションへの回答と同じ扱い)、ほかの仕事にも効くなら decisions.md にも",
 			"- タスクを指示に合わせる: メモの次にすること、状態 (task status 7 …)、方針が変わったなら題名 (task edit 7 --title) とリンク",
 			"- 同じタスクのほかのエージェント (agent=e5f6a7b8 (UI)) の作業がこの指示と食い違うなら、止めるか指示し直す",

@@ -134,6 +134,12 @@ export function branchItems(
  * default, in `{repo}_{branch}` (or the Issue's folder, when the name carries
  * an Issue number). Offered only when the name is not a branch already (that
  * one is its own row) and could be one (no spaces).
+ *
+ * It is the last row of the sheet — after the branches, the folders and the
+ * pinned actions — and never the one the selection starts on
+ * (`PickerItem.creates`). Being the name typed, it is what the scorer ranks
+ * first, and first is what Return takes: typing part of a branch's name and
+ * pressing Return used to cut a new branch named for the fragment.
  */
 export function newBranchItem(
   list: BranchListWire | undefined,
@@ -155,6 +161,7 @@ export function newBranchItem(
     glyph: <BranchGlyph />,
     accessory: () => "New Branch",
     worktree: true,
+    creates: true,
   };
 }
 

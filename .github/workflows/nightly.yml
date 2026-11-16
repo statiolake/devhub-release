@@ -204,6 +204,14 @@ jobs:
           DEVHUB_STABILITY_ARTIFACTS: ${{ github.workspace }}/.spike/stability
         run: apps/desktop/test/stability/run.sh
 
+      # Over a slow link to Neovim (150 ms each round trip, an SSH host's):
+      # the keys typed right after a click into a Neovim being attached.
+      - name: Visual stability, slow link
+        if: always()
+        env:
+          DEVHUB_STABILITY_ARTIFACTS: ${{ github.workspace }}/.spike/stability/slow
+        run: apps/desktop/test/stability/run.sh --only click-then-type --neovim-delay 150
+
       - name: Keep what it recorded
         if: always()
         uses: actions/upload-artifact@v4

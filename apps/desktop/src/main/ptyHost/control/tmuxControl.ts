@@ -238,6 +238,31 @@ export function quoteArg(arg: string): string {
 	return `'${arg.replace(/'/g, `'\\''`)}'`;
 }
 
+/**
+ * Any text as one tmux command-line argument, line breaks and control
+ * characters included: double-quoted, with the escapes tmux's parser reads
+ * there (`\n`, `\r`, `\t`, `\e`, octal `\ooo`), and `"`, `\` and `$` (which
+ * would expand a variable) escaped. For data — a paste's `set-buffer` — that
+ * `quoteArg` refuses. A NUL cannot be in a tmux string and is dropped.
+ */
+export function quoteData(text: string): string {
+	let out = '"';
+	for (let i = 0; i < text.length; i++) {
+		const c = text[i]!;
+		const code = text.charCodeAt(i);
+		if (c === '"' || c === "\\" || c === "$") out += `\\${c}`;
+		else if (c === "\n") out += "\\n";
+		else if (c === "\r") out += "\\r";
+		else if (c === "\t") out += "\\t";
+		else if (c === "\x1b") out += "\\e";
+		else if (code === 0) continue;
+		else if (code < 0x20 || code === 0x7f)
+			out += `\\${code.toString(8).padStart(3, "0")}`;
+		else out += c;
+	}
+	return `${out}"`;
+}
+
 /** One command line: words quoted, `;`-free. */
 export function commandLine(words: readonly string[]): string {
 	return words.map(quoteArg).join(" ");

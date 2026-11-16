@@ -773,23 +773,35 @@ function makeContext(app, paths, pages) {
      * a wheel's events.
      */
     async wheelDeltas(page, selector, deltas, gapMs) {
+      await ctx.wheelTimed(
+        page,
+        selector,
+        deltas.map((d, i) => [d, i * gapMs]),
+      );
+    },
+    /**
+     * A wheel gesture by its own events, `[deltaY, ms from its start]`: a
+     * Mac's swipe with the pause before its momentum and the momentum's
+     * uneven gaps. Made in the page on its own clock, as `wheelDeltas`.
+     */
+    async wheelTimed(page, selector, events) {
       const at = await ctx.centre(page, selector, undefined);
       if (!at) throw new Error(`${page}: no ${selector} to wheel over`);
       await ctx.evalIn(
         page,
         `new Promise((done) => {
-        const deltas = ${JSON.stringify(deltas)};
+        const events = ${JSON.stringify(events)};
         const [x, y] = ${JSON.stringify(at)};
         const el = document.elementFromPoint(x, y);
         const start = performance.now();
         let sent = 0;
         const send = () => {
-          const due = Math.min(deltas.length, Math.floor((performance.now() - start) / ${gapMs}) + 1);
+          const now = performance.now() - start;
           let deltaY = 0;
-          for (; sent < due; sent++) deltaY += deltas[sent];
+          for (; sent < events.length && events[sent][1] <= now; sent++) deltaY += events[sent][0];
           if (deltaY !== 0)
             el.dispatchEvent(new WheelEvent("wheel", { deltaY, deltaMode: 0, clientX: x, clientY: y, bubbles: true, cancelable: true }));
-          if (sent < deltas.length) setTimeout(send, Math.max(0, start + sent * ${gapMs} - performance.now()));
+          if (sent < events.length) setTimeout(send, Math.max(0, start + events[sent][1] - performance.now()));
           else done(true);
         };
         send();

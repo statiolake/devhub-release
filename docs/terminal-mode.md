@@ -390,6 +390,24 @@ are the pane's rows (see `neovim-editor.md` for a `guifont` or `linespace`
 of the person's). An edited setting or a zoom reaches the panes at once:
 they are drawn again in the new cell and tmux is told their new size.
 
+`[appearance] terminal_font_thicken = true` (Settings > Agent panes, "Thicken
+text"; off by default) draws the panes' and every Neovim's glyphs bolder, as
+Ghostty's `font-thicken` does with CoreText's font smoothing: each run of text
+is stroked in its own colour over its fill, half a device pixel wide
+(`THICKEN_DEVICE_PX`, `painter.ts`). Only the ink changes: the cell, the
+baseline, the cursor, the underlines, selection and Visual, and the box
+drawing, block and Powerline shapes (drawn as geometry, as Ghostty's sprites
+are not thickened either) are the same either way. What the Neovim page sets
+in the grid's face in the DOM — the command line, the completion menu's words,
+a framed picker's query and rows, a view's mono rows, code in hovers — takes a
+`-webkit-text-stroke` of the same width (`--nvim-grid-thicken`, `neovim.css`).
+The UI face's text in the Neovim's native parts (nvim-tree-ui, a picker's rows
+and headers, the quickfix's headings, confirm sheets and prompts, footers,
+`gui.document`'s prose, menus) takes CoreText's smoothing instead of the page's
+`antialiased` (`.neovim-thicken`), and no stroke: on an 11–13 px proportional
+face half a device pixel reads as a smeared semibold at 1x. The rest of the
+app keeps the page's.
+
 The row is xterm.js': the font's line box on whole device pixels, times
 the line height, floored, with the extra shared above and below the box
 (`cellMetrics`). Measured under Xvfb at `devicePixelRatio` 2 with Source
@@ -491,7 +509,7 @@ its name for the pages that mount one).
   active pane as bytes, once per commit; while an IME composes, its preedit
   is drawn at the cursor, underlined, each character on the cells it will
   take (`neovim/ime.ts` and the painter's `paintPreedit`, as in the Neovim
-  editor), and the IME's candidates open after it; a paste is bracketed when the pane's program asked.
+  editor), and the IME's candidates open after it. A paste is a terminal's: "Paste", below.
   Keys typed while a client is being attached are held for it.
 - **Mouse.** A click selects its pane; a pane whose program asked for SGR
   mouse reports gets presses, releases, drags (1002/1003) and the wheel.
@@ -566,6 +584,46 @@ Measured in the app (Xvfb, the person's tmux.conf, zsh, a busy 4-core
 machine at load 6): key to paint p50 6.3 ms, p90 9.0 ms, max 17.3 ms over 40
 keys (keydown to the painter's first glyph after it).
 
+### Paste
+
+Cmd+V and the Edit menu's Paste are one command (`editingCommands.ts`): a
+`paste` event on the surface's textarea, whose text the page sends as it is
+(`{ kind: "paste", text }`, up to 16 MiB). The pty host's client
+(`ControlClient.#paste`) pastes it as tmux pastes its own `]`:
+
+- **The tmux buffer.** `set-buffer -b devhub-paste-<pid>-<n> -- "…"`, the
+  text double-quoted with tmux's escapes (`quoteData`: `\n`, `\e`, octal,
+  `$` escaped), 64 Ki characters a line (`set-buffer -a` after the first),
+  then `paste-buffer -p -d -b … -t %<pane>`. All of it is written at once,
+  in order, so a key typed after the paste reaches the pane after it; tmux
+  answers the client's other commands between the chunks (a 1 MB paste is
+  pasted whole, in one bracket, while the page goes on being drawn). `-d`
+  deletes the buffer once pasted, and a paste that failed (the pane went)
+  deletes it after: nothing pasted lingers in `list-buffers`. A
+  `devhub-paste-` buffer is never copied to the clipboard
+  (`%paste-buffer-changed`, below).
+- **Bracketed paste.** `-p`: tmux sends `ESC [200~ … ESC [201~` around it if,
+  and only if, the pane's program asked (`DECSET 2004`) by tmux's own record
+  of the pane, as a terminal does. A shell with bracketed paste runs nothing
+  until Return; Claude Code's and Codex's TUIs take the text as one paste;
+  a Neovim in the pane (its TUI, or the one DevHub draws, whose tty keys
+  read it, `terminalNeovimTtyKeys.ts`) gets one `nvim_paste`.
+- **Line breaks.** CR LF is one break; tmux turns each LF into the CR that
+  Return types (no `-r`). tmux (3.5 on) shows any other control character
+  pasted as `^X`, so pasted text cannot end a bracket early or drive the
+  program with an escape sequence.
+- **synchronize-panes**: the paste goes to each of the window's panes that
+  has it, as typing does.
+- **A prompt, a chooser or a popup** open takes the paste instead, as it
+  takes keys: a prompt its text up to the first line break; a popup bytes
+  to its pty, bracketed by the popup's own screen's 2004.
+
+Before, the page wrapped the markers itself by its own engine's 2004 and sent
+the paste as `send-keys -H` hex, 1 KiB a command: a paste over 1 MiB was
+refused at the IPC, a pane whose engine had not caught up was pasted
+unbracketed, and a tmux prompt over a bracketing pane got nothing (its text
+stopped at the ESC).
+
 ### When keys stop reaching a terminal
 
 `devhub --tell debug keys` prints the last keys and where each went, from
@@ -579,6 +637,23 @@ overlay or the terminal, and why). Keys are named (`C-b`, `Enter`); a
 printable key is kept as `printable` and text by its length, so a dump never
 holds what was typed. Run it the moment keys stop working and send it with
 the report.
+
+### When typing reaches tmux but nothing new is drawn
+
+The pty host sends a page at most four pane frames it has not acknowledged
+(`MAX_UNACKED`, `controlClient.ts`); the page acknowledges each frame it
+draws (`shell/terminal/control/frameAcks.ts`). Each control client numbers
+its frames from 1, so the page counts afresh at every attach: a count kept
+from the last client was ahead of every frame of a new one — a session ended
+by a Neovim's `:q` and made again, the pty host restarted, an SSH host
+reconnected — and nothing was acknowledged again. The terminal drew its
+first few frames, then nothing (a character typed, then no more; a new
+split never showed its prompt), while every key and binding still reached
+tmux. An ack owed while no client is attached is sent once one is, and one
+is sent even when drawing a frame throws. The pty host waits on a page's
+ack for at most `ACK_STALL_MS` (1 s), then sends on, and says so in the key
+trace (`… acknowledged no frame for 1000 ms … sending on`): such a line in
+`devhub --tell debug keys` is the page losing count.
 
 ### Against the xterm.js path it replaced
 

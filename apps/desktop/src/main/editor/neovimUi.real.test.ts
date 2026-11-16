@@ -31,6 +31,7 @@ import {
 import { floatLabelsOf } from "../../shell/neovim/frame.js";
 import { PAINT_THEME_EVENT } from "../../ipc/neovimPaintTheme.js";
 import { TEST_NVIM } from "./testNeovim.js";
+import { pastePhases } from "../../shell/neovim/paste.js";
 
 const NVIM = TEST_NVIM;
 const children: ChildProcess[] = [];
@@ -679,6 +680,73 @@ describe.skipIf(NVIM === undefined)("DevHub as a real Neovim's UI", () => {
 			"the paste",
 		);
 		h.ui.client.close();
+	});
+
+	describe("a paste, as the editor hands it to nvim_paste (pastePhases)", () => {
+		const paste = (h: Harness, text: string) => {
+			for (const [chunk, phase] of pastePhases(text))
+				h.ui.call("nvim_paste", [chunk, true, phase]);
+		};
+		const lines = async (h: Harness) =>
+			(await h.ui.request("nvim_buf_get_lines", [0, 0, -1, false])) as string[];
+
+		it("goes into Insert mode verbatim, whatever the indent options, as one undo step", async () => {
+			const h = await attached();
+			await h.ui.request("nvim_exec_lua", [
+				"vim.bo.autoindent = true; vim.bo.smartindent = true; vim.bo.cindent = true; vim.bo.shiftwidth = 4",
+				[],
+			]);
+			const text = "if (x) {\n\ty = 1;\n  }\n        deep\r\nend";
+			h.ui.call("nvim_input", ["i"]);
+			paste(h, text);
+			expect(await lines(h)).toEqual([
+				"if (x) {",
+				"\ty = 1;",
+				"  }",
+				"        deep",
+				"end",
+			]);
+			expect(
+				(await h.ui.request("nvim_get_mode", [])) as { mode: string },
+			).toMatchObject({ mode: "i" });
+			h.ui.call("nvim_input", ["<Esc>u"]);
+			expect(await lines(h)).toEqual([""]);
+			h.ui.client.close();
+		});
+
+		it("takes a 1 MB paste in phases, as one undo step, without stalling", async () => {
+			const h = await attached();
+			const line = "0123456789".repeat(10);
+			const text = Array.from({ length: 10_000 }, () => line).join("\n");
+			expect(pastePhases(text).length).toBeGreaterThan(10);
+			const started = Date.now();
+			h.ui.call("nvim_input", ["i"]);
+			paste(h, text);
+			const got = await lines(h);
+			expect(Date.now() - started).toBeLessThan(10_000);
+			expect(got.length).toBe(10_000);
+			expect(got.every((l) => l === line)).toBe(true);
+			h.ui.call("nvim_input", ["<Esc>u"]);
+			expect(await lines(h)).toEqual([""]);
+			h.ui.client.close();
+		}, 20_000);
+
+		it("puts only the first line into the command line, as Neovim does", async () => {
+			const h = await attached();
+			h.ui.call("nvim_input", [":"]);
+			await h.until((s) => s.cmdline.length === 1, "the command line");
+			paste(h, "let g:pasted = 1\nlet g:second = 1");
+			await h.until(
+				(s) =>
+					s.cmdline[0]?.content.map((c) => c[1]).join("") ===
+					"let g:pasted = 1",
+				"the first line in the command line",
+			);
+			h.ui.call("nvim_input", ["<CR>"]);
+			expect(await h.ui.request("nvim_eval", ["g:pasted"])).toBe(1);
+			expect(await h.ui.request("nvim_eval", ["exists('g:second')"])).toBe(0);
+			h.ui.client.close();
+		});
 	});
 
 	it("opens a GUI window as an ordinary split, reports it, and hears its page", async () => {

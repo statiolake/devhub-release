@@ -13,7 +13,9 @@ import { fileURLToPath } from "node:url";
 import { afterEach, beforeAll, describe, expect, it } from "vitest";
 import { TMUX, killTmuxServer } from "../tmuxSockets";
 import { LibGhosttyVt } from "../../src/main/ptyHost/vt/libghosttyVt";
+import { hostKeyTrace } from "../../src/main/ptyHost/keyTrace";
 import {
+  ACK_STALL_MS,
   ControlClient,
   type ControlProcess,
   type ControlToPage,
@@ -261,6 +263,58 @@ describe.skipIf(TMUX === undefined)("a tmux control client", () => {
     client.stop();
     await until("the end", () => view.ended);
   }, 20000);
+  it("sends on to a page that stopped acknowledging, after ACK_STALL_MS", async () => {
+    // A page that lost count of the frames (a reattach that kept the last
+    // client's count) acknowledges none: the client must not wait on it
+    // for ever, or the terminal shows nothing new while its keys still
+    // reach tmux.
+    const socket = `devhub-control-stall-${String(process.pid)}`;
+    sockets.push(socket);
+    tmux(socket, "new-session", "-d", "-s", "s1", "-x", "80", "-y", "24", "sh");
+    tmux(socket, "send-keys", "-t", "s1", "PS1='$ '; clear", "Enter");
+    await new Promise((resolve) => setTimeout(resolve, 200));
+    const view = page();
+    let frames = 0;
+    const client = new ControlClient({
+      process: controlProcess(socket, "s1"),
+      vt: lib,
+      cols: 80,
+      rows: 24,
+      post: (message) => {
+        if (message.kind === "pane") frames += 1;
+        view.post(message);
+      },
+      ended: () => undefined,
+    });
+    // `view.paints` is never called: nothing is acknowledged.
+    const first = await until(
+      "the first pane",
+      () => view.layout?.panes[0]?.pane,
+    );
+    for (let i = 1; i <= 8; i++) {
+      client.receive({
+        kind: "bytes",
+        bytes: new TextEncoder().encode(`echo stall-${String(i)}\r`),
+      });
+      await new Promise((resolve) => setTimeout(resolve, 40));
+    }
+    await new Promise((resolve) => setTimeout(resolve, 200));
+    // Held at the frames in flight: the last echo is not shown yet.
+    expect(frames).toBeLessThanOrEqual(4);
+    expect(view.screens.get(first)?.includes("stall-8")).toBe(false);
+    await until(
+      "the rows after the stall",
+      () => view.screens.get(first)?.includes("stall-8"),
+      ACK_STALL_MS + 2000,
+    );
+    expect(
+      hostKeyTrace
+        .entries()
+        .some((e) => e.text.includes("acknowledged no frame")),
+    ).toBe(true);
+    client.stop();
+  });
+
   it("asks a command-prompt and a confirm-before, and tmux runs the answer", async () => {
     const socket = `devhub-prompt-${String(process.pid)}`;
     sockets.push(socket);
@@ -798,8 +852,7 @@ describe.skipIf(TMUX === undefined)("a tmux control client", () => {
     // The tty's echo, then cat's copy: the line twice, exactly as typed.
     await until(
       "the characters as typed",
-      () =>
-        view.screens.get(pane)?.filter((row) => row === typed).length === 2,
+      () => view.screens.get(pane)?.filter((row) => row === typed).length === 2,
     );
     // Option as Meta: ESC then `$`, which the tty echoes as `^[$`.
     await key("M-$");
@@ -1042,4 +1095,184 @@ describe.skipIf(TMUX === undefined)("a tmux control client", () => {
     },
     30000,
   );
+
+  describe("a paste, as a terminal pastes (paste-buffer -p -d)", () => {
+    /** A pane whose program writes what it reads to a file; `bracketed` asks for 2004. */
+    async function catPane(name: string, bracketed: boolean) {
+      const socket = `devhub-paste-${name}-${String(process.pid)}`;
+      sockets.push(socket);
+      const dir = mkdtempSync(join(tmpdir(), "devhub-paste-"));
+      const file = join(dir, "got");
+      writeFileSync(file, "");
+      const program = `stty raw -echo; ${bracketed ? "printf '\\033[?2004h'; " : ""}exec cat > '${file}'`;
+      tmux(
+        socket,
+        "new-session",
+        "-d",
+        "-s",
+        "p",
+        "-x",
+        "80",
+        "-y",
+        "24",
+        program,
+      );
+      const view = page();
+      const client = new ControlClient({
+        process: controlProcess(socket, "p"),
+        vt: lib,
+        cols: 80,
+        rows: 24,
+        post: view.post,
+        ended: () => undefined,
+      });
+      view.paints(client);
+      await until("the pane", () => view.layout?.panes[0]?.pane);
+      // The program has asked for bracketed paste (or not) before the paste.
+      await new Promise((resolve) => setTimeout(resolve, 200));
+      const got = () => readFileSync(file, "latin1");
+      return { socket, client, view, got };
+    }
+
+    it("is bracketed for a program that asked (DECSET 2004), line feeds as CRs, the buffer gone after", async () => {
+      const { socket, client, got } = await catPane("on", true);
+      client.receive({ kind: "paste", text: "echo one\necho two\r\n\tlast" });
+      // A key typed after the paste reaches the pane after it.
+      client.receive({ kind: "bytes", bytes: new TextEncoder().encode("Z") });
+      await until("the paste", () => got().endsWith("Z"));
+      expect(got()).toBe("\x1b[200~echo one\recho two\r\tlast\x1b[201~Z");
+      expect(tmux(socket, "list-buffers")).toBe("");
+      client.stop();
+    });
+
+    it("is plain text for a program that did not ask", async () => {
+      const { socket, client, got } = await catPane("off", false);
+      client.receive({ kind: "paste", text: 'a\nb $HOME "q" \\ \x1b[A' });
+      await until("the paste", () => got().endsWith("[A"));
+      // tmux (3.5 on) shows a pasted control character as `^X`, tab and
+      // line breaks aside: a pasted ESC drives nothing, nor ends a bracket.
+      expect(got()).toBe('a\rb $HOME "q" \\ ^[[A');
+      expect(tmux(socket, "list-buffers")).toBe("");
+      client.stop();
+    });
+
+    it("takes 1 MB in chunks without stalling the client, in one bracket", async () => {
+      const { socket, client, view, got } = await catPane("large", true);
+      const line = "0123456789".repeat(10);
+      const text = Array.from({ length: 10_000 }, () => line).join("\n");
+      const started = Date.now();
+      client.receive({ kind: "paste", text });
+      // The client answers the page meanwhile: a resize is still drawn.
+      client.receive({ kind: "resize", cols: 70, rows: 20 });
+      await until("the resize", () => view.layout?.cols === 70, 10_000);
+      await until("the paste", () => got().endsWith("\x1b[201~"), 15_000);
+      expect(Date.now() - started).toBeLessThan(15_000);
+      const body = got();
+      expect(body.startsWith("\x1b[200~")).toBe(true);
+      expect(body.split("\x1b[200~").length).toBe(2);
+      expect(body.slice(6, -6)).toBe(text.replace(/\n/g, "\r"));
+      expect(tmux(socket, "list-buffers")).toBe("");
+      client.stop();
+    }, 30_000);
+
+    it("does not run a shell's lines early when it brackets pastes", async () => {
+      const socket = `devhub-paste-bash-${String(process.pid)}`;
+      sockets.push(socket);
+      tmux(
+        socket,
+        "new-session",
+        "-d",
+        "-s",
+        "b",
+        "-x",
+        "80",
+        "-y",
+        "24",
+        "bash --norc --noprofile -i",
+      );
+      tmux(
+        socket,
+        "send-keys",
+        "-t",
+        "b",
+        "PS1='$ '; bind 'set enable-bracketed-paste on'; clear",
+        "Enter",
+      );
+      await new Promise((resolve) => setTimeout(resolve, 300));
+      const view = page();
+      const client = new ControlClient({
+        process: controlProcess(socket, "b"),
+        vt: lib,
+        cols: 80,
+        rows: 24,
+        post: view.post,
+        ended: () => undefined,
+      });
+      view.paints(client);
+      const pane = await until("the pane", () => view.layout?.panes[0]?.pane);
+      await until("the prompt", () => view.screens.get(pane)?.[0] === "$");
+      client.receive({
+        kind: "paste",
+        text: "echo run-$((1+1))\necho run-$((2+2))\n",
+      });
+      await until("the pasted lines", () =>
+        view.screens
+          .get(pane)
+          ?.some((row) => row.includes("echo run-$((2+2))")),
+      );
+      await new Promise((resolve) => setTimeout(resolve, 300));
+      const rows = () => view.screens.get(pane) ?? [];
+      expect(rows().some((row) => row === "run-2" || row === "run-4")).toBe(
+        false,
+      );
+      // Return runs them, both.
+      client.receive({ kind: "keys", keys: ["Enter"] });
+      await until(
+        "both lines run",
+        () => rows().includes("run-2") && rows().includes("run-4"),
+      );
+      client.stop();
+    });
+
+    it("goes to each pane of a window with synchronize-panes, as typing does", async () => {
+      const { socket, client, view, got } = await catPane("sync", false);
+      const other = join(mkdtempSync(join(tmpdir(), "devhub-paste-")), "got");
+      writeFileSync(other, "");
+      tmux(
+        socket,
+        "split-window",
+        "-t",
+        "p",
+        `stty raw -echo; exec cat > '${other}'`,
+      );
+      tmux(socket, "set", "-w", "-t", "p", "synchronize-panes", "on");
+      await until("two panes", () => view.layout?.panes.length === 2);
+      await until("both synchronized", () =>
+        view.layout?.panes.every((pane) => pane.synchronized),
+      );
+      client.receive({ kind: "paste", text: "x\ny" });
+      await until(
+        "both pastes",
+        () => got() === "x\ry" && readFileSync(other, "latin1") === "x\ry",
+      );
+      expect(tmux(socket, "list-buffers")).toBe("");
+      client.stop();
+    });
+
+    it("goes to a tmux prompt open over a bracketing pane as its text", async () => {
+      const { client, view } = await catPane("prompt", true);
+      client.receive({ kind: "keys", keys: ["C-q", ":"] });
+      await until("the command prompt", () => view.prompt?.prompt === ":");
+      client.receive({
+        kind: "paste",
+        text: "rename-window pasted\nsecond line",
+      });
+      client.receive({ kind: "keys", keys: ["Enter"] });
+      await until(
+        "the rename",
+        () => view.layout?.windows[0]?.name === "pasted",
+      );
+      client.stop();
+    });
+  });
 });

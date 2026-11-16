@@ -1,8 +1,13 @@
 import { describe, expect, it } from "vitest";
 import { DEFAULT_ORCHESTRATOR } from "../../model/orchestratorSettings.js";
 import { TaskStore } from "./taskStore.js";
+import type { WaitCondition } from "../../model/waitConditions.js";
 import type { InvariantAgent, ItemFacts } from "./invariant.js";
-import { OrchestratorService, type LiveAgent } from "./orchestratorService.js";
+import {
+	OrchestratorService,
+	escalationsNamed,
+	type LiveAgent,
+} from "./orchestratorService.js";
 
 const ORCH = "orch-0000";
 const WORKER = "a1b2c3d4-0000-4000-8000-000000000000";
@@ -28,8 +33,18 @@ function world(
 		conversation?: { since: string; text: string }[];
 		/** The orchestrator's context (`contextKey`); absent: unknown. */
 		context?: string;
+		/** The store it starts on (a restart); absent: a new one. */
+		store?: TaskStore;
 	} = {},
 ) {
+	/** The wait commands run, each until the test settles it. */
+	const commands: {
+		command: string;
+		machine?: string;
+		folder?: string;
+		cancelled: boolean;
+		settle: (code: number | null) => void;
+	}[] = [];
 	const pending: { at: number; run: () => void; live: boolean }[] = [];
 	const clock = { now: 1_000_000 };
 	const sent: string[] = [];
@@ -52,7 +67,7 @@ function world(
 		managed: new Set<string>(options.managed === true ? [WORKER] : []),
 		links: new Map<string, string>(),
 	};
-	const store = TaskStore.inMemory();
+	const store = options.store ?? TaskStore.inMemory();
 	const cursor = options.cursor ?? { value: "e39" };
 	// The last of the conversation is the person's last message, when given.
 	const last = () => options.conversation?.at(-1);
@@ -103,6 +118,27 @@ function world(
 						return at >= 0 ? all.slice(at) : all.slice(-1);
 					},
 				}),
+		runWaitCommand: ({ command, machine, folder }) => {
+			let settle: (code: number | null) => void = () => undefined;
+			const exit = new Promise<number | null>((done) => {
+				settle = done;
+			});
+			const run = {
+				command,
+				...(machine === undefined ? {} : { machine }),
+				...(folder === undefined ? {} : { folder }),
+				cancelled: false,
+				settle: (code: number | null) => settle(code),
+			};
+			commands.push(run);
+			return {
+				exit,
+				cancel: () => {
+					run.cancelled = true;
+					settle(null);
+				},
+			};
+		},
 		...(options.timers === true
 			? {
 					setTimer: (ms: number, run: () => void) => {
@@ -168,6 +204,8 @@ function world(
 		of,
 		invariant,
 		agents,
+		commands,
+		pending,
 	};
 }
 
@@ -349,7 +387,7 @@ describe("the person's words", () => {
 		expect(run.sent).toEqual(["esc=1 「はい」"]);
 	});
 
-	it("to an agent of a task with an open question, from its own composer, are told; the question stays open", async () => {
+	it("to an agent of a task with an open question, from its own composer, are told, and close the question as stale", async () => {
 		const run = world({
 			cursor: { value: "e39", text: "やっぱり staging だけで" },
 		});
@@ -367,9 +405,14 @@ describe("the person's words", () => {
 		expect(run.sent[0]).toMatch(
 			/^task=1 agent=a1b2c3d4 に人が直接送ったメッセージ:\nやっぱり staging だけで\n\n整理してください/u,
 		);
-		expect(run.sent[0]).toContain("devhub --tell escalation resolve 1 --note");
-		expect(run.service.escalation(one.id)?.answer).toBeUndefined();
-		expect(run.service.statusOf(run.service.task(task.id)!)).toBe("answer");
+		expect(run.sent[0]).toContain("esc=1 は人の直接の会話で閉じた");
+		expect(run.sent[0]).not.toContain("escalation resolve");
+		expect(run.service.escalation(one.id)?.answer?.markdown).toBe(
+			"やっぱり staging だけで",
+		);
+		expect(run.service.statusOf(run.service.task(task.id)!)).toBe(
+			"in_progress",
+		);
 	});
 
 	it("are not told for a maintenance turn, or for an agent the orchestrator set going", async () => {
@@ -383,6 +426,10 @@ describe("the person's words", () => {
 		run.status(WORKER, "working");
 		await tick();
 		expect(run.of("task.human_direct")).toEqual([]);
+		// Not the person's words: the question stays open.
+		expect(
+			run.service.escalations().every((one) => one.answer === undefined),
+		).toBe(true);
 	});
 });
 
@@ -507,63 +554,155 @@ describe("the person's direct instructions (task.human_direct)", () => {
 	});
 });
 
-describe("escalation resolve: a question the person settled directly", () => {
-	async function told() {
+describe("the person's direct words close the task's questions", () => {
+	const direct = (run: ReturnType<typeof world>) =>
+		run.of("task.human_direct").map((entry) => entry.event);
+
+	it("closes every open one of the agent's task at once, as answered by the person — never withdrawn — and the board shows them gone", async () => {
 		const run = world({
 			cursor: { value: "e9", text: "staging だけで進めて" },
 		});
 		const task = run.service.newTask({ title: "移行" });
+		const other = run.service.newTask({ title: "別件" });
 		run.service.bindTask(task.id, [WORKER]);
-		const one = run.service.raise({
-			taskId: task.id,
-			title: "本番も流すか",
-			markdown: BODY,
-		});
-		run.clock.now += 1_000;
+		const raise = (taskId: number, title: string) =>
+			run.service.raise({ taskId, title, markdown: BODY });
+		const one = raise(task.id, "本番も流すか");
+		const two = raise(task.id, "いつ流すか");
+		const elsewhere = raise(other.id, "別の質問");
 		run.service.personSent(WORKER);
 		run.status(WORKER, "working");
 		await tick();
-		return { run, task, one };
-	}
+		for (const id of [one.id, two.id]) {
+			const closed = run.service.escalation(id)!;
+			expect(closed.withdrawn).toBeUndefined();
+			expect(closed.answer).toMatchObject({
+				markdown: "staging だけで進めて",
+				direct: {
+					agentId: WORKER,
+					note: "人の直接の会話で閉じた (古くなった前提)",
+				},
+			});
+		}
+		// Another task's question is not this agent's.
+		expect(run.service.escalation(elsewhere.id)?.answer).toBeUndefined();
+		expect(direct(run)[0]).toMatchObject({
+			closed: [
+				{ id: one.id, title: "本番も流すか" },
+				{ id: two.id, title: "いつ流すか" },
+			],
+		});
+		expect(run.sent[0]).toContain("esc=1, esc=2 は人の直接の会話で閉じた");
+		const board = run.service.wire();
+		expect(board.answer.map((card) => card.id)).toEqual([other.id]);
+		const card = board.inProgress.find((one) => one.id === task.id)!;
+		expect(card.escalations.map((one) => one.state)).toEqual([
+			"answered",
+			"answered",
+		]);
+		// Told in the message: not owed to agent wait --any.
+		expect(run.read).toEqual([
+			[ORCH, one.id],
+			[ORCH, two.id],
+		]);
+	});
 
-	it("is refused with no direct instruction told since it was asked", () => {
-		const run = world();
+	it("closes only the questions of the task the agent is on now (an agent is on one open task: binding moves it)", async () => {
+		const run = world({ cursor: { value: "e9", text: "こっちを先に" } });
+		const first = run.service.newTask({ title: "一" });
+		const second = run.service.newTask({ title: "二" });
+		run.service.bindTask(first.id, [WORKER]);
+		run.service.bindTask(second.id, [WORKER]);
+		const left = run.service.raise({
+			taskId: first.id,
+			title: "a",
+			markdown: BODY,
+		});
+		const now = run.service.raise({
+			taskId: second.id,
+			title: "b",
+			markdown: BODY,
+		});
+		run.service.personSent(WORKER);
+		run.status(WORKER, "working");
+		await tick();
+		expect(run.service.escalation(left.id)?.answer).toBeUndefined();
+		expect(run.service.escalation(now.id)?.answer?.direct?.agentId).toBe(
+			WORKER,
+		);
+	});
+
+	it("closes them in saving and off too, the message going at once", async () => {
+		for (const mode of ["saving", "off"] as const) {
+			const run = world({ cursor: { value: "e1", text: "止めて" } });
+			const task = run.service.newTask({ title: "移行" });
+			run.service.bindTask(task.id, [WORKER]);
+			const one = run.service.raise({
+				taskId: task.id,
+				title: "q",
+				markdown: BODY,
+			});
+			run.service.setMode(mode);
+			run.sent.length = 0;
+			run.service.personSent(WORKER);
+			run.status(WORKER, "working");
+			await tick();
+			expect(run.service.escalation(one.id)?.answer?.direct).toBeDefined();
+			expect(run.sent).toHaveLength(1);
+			expect(run.sent[0]).toContain("esc=1 は人の直接の会話で閉じた");
+		}
+	});
+
+	it("keeps where to read the words when they could not be read", async () => {
+		const run = world({ cursor: { value: "e4" } });
 		const task = run.service.newTask({ title: "移行" });
+		run.service.bindTask(task.id, [WORKER]);
 		const one = run.service.raise({
 			taskId: task.id,
 			title: "q",
 			markdown: BODY,
 		});
-		expect(() => run.service.resolve(one.id, "n")).toThrow(
-			/no direct instruction from the person/u,
+		run.service.personSent(WORKER);
+		run.status(WORKER, "working");
+		await tick();
+		expect(run.service.escalation(one.id)?.answer?.markdown).toBe(
+			"(人が agent=a1b2c3d4 に直接話しかけました。言葉は devhub --tell agent read a1b2c3d4 --since e4 で読む)",
 		);
-		expect(run.service.escalation(one.id)?.answer).toBeUndefined();
 	});
 
-	it("closes it as answered by the person, with their words and the note — not withdrawn — and the board shows it closed", async () => {
-		const { run, task, one } = await told();
-		const resolved = run.service.resolve(
-			one.id,
-			"人が agent=a1b2c3d4 に直接指示: staging のみ",
-		);
-		expect(resolved.withdrawn).toBeUndefined();
-		expect(resolved.answer).toMatchObject({
-			markdown: "staging だけで進めて",
-			direct: {
-				agentId: WORKER,
-				note: "人が agent=a1b2c3d4 に直接指示: staging のみ",
+	it("to the orchestrator itself: closes only the questions the words name (esc=N, devhub:escalation/N), and tells nothing", async () => {
+		const run = world({
+			cursor: {
+				value: "o1",
+				text: "esc=1 は B で。devhub:escalation/3 も要らない。#2 は別",
 			},
 		});
-		const board = run.service.wire();
-		expect(board.answer).toEqual([]);
-		const card = board.inProgress.find((one) => one.id === task.id)!;
-		expect(card.status).toBe("in_progress");
-		expect(card.escalations.find((one) => one.id === resolved.id)?.state).toBe(
-			"answered",
+		const task = run.service.newTask({ title: "移行" });
+		const ids = ["a", "b", "c"].map(
+			(title) =>
+				run.service.raise({ taskId: task.id, title, markdown: BODY }).id,
 		);
-		expect(() => run.service.resolve(one.id, "again")).toThrow(
-			/answered already/u,
-		);
+		run.sent.length = 0;
+		run.service.personSent(ORCH);
+		run.status(ORCH, "working");
+		await tick();
+		expect(
+			ids.map((id) => run.service.escalation(id)?.answer?.markdown),
+		).toEqual([
+			"esc=1 は B で。devhub:escalation/3 も要らない。#2 は別",
+			undefined,
+			"esc=1 は B で。devhub:escalation/3 も要らない。#2 は別",
+		]);
+		expect(run.service.escalation(1)?.answer?.direct?.agentId).toBe(ORCH);
+		expect(direct(run)).toEqual([]);
+		expect(run.sent).toEqual([]);
+	});
+
+	it("reads the escalations named in the words", () => {
+		expect(
+			escalationsNamed("esc=12 と devhub:escalation/7、esc=12 も"),
+		).toEqual([12, 7]);
+		expect(escalationsNamed("#12 issue=acme/app#3 xesc=4")).toEqual([]);
 	});
 });
 
@@ -603,6 +742,278 @@ describe("a task that may no longer be needed (task.obsolete)", () => {
 		run.later(1_000);
 		run.later(1_000);
 		expect(run.of("task.obsolete")).toEqual([]);
+	});
+});
+
+describe("待機 with --until: only what it names wakes it", () => {
+	const WEB = "https://github.com/acme/app/issues/77";
+	const waitFor = (run: ReturnType<typeof world>, until: WaitCondition[]) => {
+		const task = run.service.newTask({ title: "依存待ち", links: [ISSUE_URL] });
+		run.service.setTaskStatus(task.id, "waiting", { note: "#77 待ち", until });
+		return task;
+	};
+	const changed = (run: ReturnType<typeof world>) =>
+		run.of("task.changed").map((entry) => entry.event);
+
+	it("wakes once when an item it names closes — read though the task does not link it — and says which", () => {
+		const run = world({
+			items: [
+				issue(),
+				issue({ item: { repo: "acme/app", number: 77, url: WEB } }),
+			],
+		});
+		const task = waitFor(run, [{ kind: "issue-closed", item: WEB }]);
+		expect(run.service.taskItemLinks()).toEqual([ISSUE_URL, WEB]);
+		run.later(1_000);
+		expect(changed(run)).toEqual([]);
+		run.invariant.items = [
+			issue(),
+			issue({
+				item: { repo: "acme/app", number: 77, url: WEB },
+				state: "closed",
+			}),
+		];
+		run.later(1_000);
+		run.later(70_000);
+		expect(changed(run)).toEqual([
+			{
+				type: "task.changed",
+				taskId: task.id,
+				reasons: ["met"],
+				met: "issue-closed acme/app#77",
+			},
+		]);
+		expect(run.sent.join("\n")).toContain(
+			`[task.changed] task=${String(task.id)} — met: issue-closed acme/app#77`,
+		);
+		const wire = run.service.taskWire(run.service.task(task.id)!);
+		expect(wire.until).toEqual([
+			{
+				words: "issue-closed acme/app#77",
+				short: "#77 が閉じたら",
+				condition: { kind: "issue-closed", item: WEB },
+				met: true,
+			},
+		]);
+		// Met: no longer read for it.
+		expect(run.service.taskItemLinks()).toEqual([ISSUE_URL]);
+	});
+
+	it("is not woken by what else its links do, nor is a time-only wait; a plain wait still is", () => {
+		const run = world({ items: [issue()] });
+		const conditioned = waitFor(run, [
+			{ kind: "pr-merged", item: "https://github.com/acme/app/pull/9" },
+		]);
+		const timed = run.service.newTask({
+			title: "日付待ち",
+			links: [ISSUE_URL],
+		});
+		run.service.setTaskStatus(timed.id, "waiting", {
+			note: "11/20",
+			checkAt: run.clock.now + 86_400_000,
+		});
+		const plain = run.service.newTask({
+			title: "ただ待つ",
+			links: [ISSUE_URL],
+		});
+		run.service.setTaskStatus(plain.id, "waiting", { note: "何か" });
+		run.later(1_000);
+		run.invariant.items = [
+			issue({ projects: [{ project: "acme/7", lane: "Done" }] }),
+		];
+		run.later(1_000);
+		expect(
+			changed(run).map((one) => one.type === "task.changed" && one.taskId),
+		).toEqual([plain.id]);
+		expect(conditioned.id).not.toBe(timed.id);
+	});
+
+	it("reads a pull request's review and checks, and a reopened Issue", () => {
+		const PR = "https://github.com/acme/app/pull/9";
+		const pr = (patch: Partial<NonNullable<ItemFacts["pull"]>>): ItemFacts =>
+			issue({
+				item: { repo: "acme/app", number: 9, url: PR },
+				kind: "pr",
+				pull: {
+					number: 9,
+					url: PR,
+					state: "open",
+					review: "review_required",
+					unresolved: 0,
+					checks: "pending",
+					...patch,
+				},
+			});
+		const run = world({ items: [pr({})] });
+		const approved = waitFor(run, [{ kind: "pr-approved", item: PR }]);
+		const passed = waitFor(run, [{ kind: "checks-passed", item: PR }]);
+		run.later(1_000);
+		run.invariant.items = [pr({ review: "approved" })];
+		run.later(1_000);
+		expect(
+			changed(run).map((one) => one.type === "task.changed" && one.met),
+		).toEqual(["pr-approved acme/app#9"]);
+		run.invariant.items = [pr({ review: "approved", checks: "passing" })];
+		run.later(1_000);
+		expect(run.service.task(passed.id)?.wakeMet?.condition).toBe(
+			"checks-passed acme/app#9",
+		);
+		expect(run.service.task(approved.id)?.wakeMet?.condition).toBe(
+			"pr-approved acme/app#9",
+		);
+	});
+
+	it("says it once when the item it names is the one task.obsolete says closed", () => {
+		const run = world({ items: [issue()] });
+		const task = run.service.newTask({ title: "API整理", links: [ISSUE_URL] });
+		run.service.setTaskStatus(task.id, "waiting", {
+			note: "#123 待ち",
+			until: [{ kind: "issue-closed", item: ISSUE_URL }],
+		});
+		run.later(1_000);
+		run.invariant.items = [issue({ state: "closed" })];
+		run.later(1_000);
+		expect(run.of("task.obsolete")).toHaveLength(1);
+		expect(changed(run)).toEqual([]);
+		expect(run.service.task(task.id)?.wakeMet?.condition).toBe(
+			"issue-closed acme/app#123",
+		);
+	});
+
+	it("still lets the person's words through: a direct instruction to its agent goes at once", async () => {
+		const run = world({ cursor: { value: "e1", text: "もう待たなくていい" } });
+		const task = waitFor(run, [{ kind: "issue-closed", item: WEB }]);
+		run.service.bindTask(task.id, [WORKER]);
+		run.sent.length = 0;
+		run.service.personSent(WORKER);
+		run.status(WORKER, "working");
+		await tick();
+		expect(run.sent[0]).toMatch(
+			/に人が直接送ったメッセージ:\nもう待たなくていい/u,
+		);
+	});
+
+	it("keeps what was met across a restart: it is not said again", () => {
+		const store = TaskStore.inMemory();
+		const first = world({ store, items: [issue({ state: "closed" })] });
+		const task = first.service.newTask({ title: "t" });
+		first.service.setTaskStatus(task.id, "waiting", {
+			until: [{ kind: "issue-closed", item: ISSUE_URL }],
+		});
+		first.later(1_000);
+		expect(first.of("task.changed")).toHaveLength(1);
+		first.service.dispose();
+		const again = world({ store, items: [issue({ state: "closed" })] });
+		again.later(1_000);
+		expect(again.of("task.changed")).toEqual([]);
+		expect(again.service.task(task.id)?.wakeMet).toBeDefined();
+	});
+
+	it("holds a met condition while off and delivers it on turning on; saving sends it with the batch", () => {
+		for (const mode of ["off", "saving"] as const) {
+			const run = world({ items: [issue()] });
+			const task = waitFor(run, [{ kind: "issue-closed", item: ISSUE_URL }]);
+			run.later(1_000);
+			run.service.setMode(mode);
+			run.sent.length = 0;
+			run.invariant.items = [issue({ state: "closed" })];
+			run.later(1_000);
+			run.later(60 * 60_000);
+			const said = () => run.sent.join("\n").includes("met: issue-closed");
+			// task.obsolete names the closing (it links #123): the met line is that one.
+			expect(run.service.task(task.id)?.wakeMet).toBeDefined();
+			expect(said()).toBe(false);
+		}
+		const run = world({
+			items: [issue({ item: { repo: "acme/app", number: 77, url: WEB } })],
+		});
+		const task = waitFor(run, [{ kind: "issue-closed", item: WEB }]);
+		run.later(1_000);
+		run.service.setMode("off");
+		run.sent.length = 0;
+		run.invariant.items = [
+			issue({
+				item: { repo: "acme/app", number: 77, url: WEB },
+				state: "closed",
+			}),
+		];
+		run.later(1_000);
+		expect(run.sent).toEqual([]);
+		expect(
+			run.service.events.held().some((one) => one.type === "task.changed"),
+		).toBe(true);
+		run.service.setMode("full");
+		expect(run.sent.join("\n")).toContain(
+			`task=${String(task.id)} — met: issue-closed acme/app#77`,
+		);
+	});
+});
+
+describe("待機 with --until cmd:", () => {
+	const cmd = (command: string, everyMs = 60_000): WaitCondition => ({
+		kind: "cmd",
+		command,
+		everyMs,
+	});
+
+	it("runs every interval on its agent's machine, again on a failure, and wakes once on exit 0", async () => {
+		const run = world({ timers: true });
+		const task = run.service.newTask({ title: "deploy 待ち" });
+		run.service.setTaskStatus(task.id, "waiting", {
+			note: "deploy",
+			until: [cmd("curl -fsS https://x/health")],
+		});
+		expect(run.service.commandsRunning).toBe(1);
+		expect(run.commands).toEqual([]);
+		run.pass(60_000);
+		expect(run.commands.map((one) => one.command)).toEqual([
+			"curl -fsS https://x/health",
+		]);
+		run.commands[0]!.settle(7);
+		await tick();
+		run.pass(60_000);
+		expect(run.commands).toHaveLength(2);
+		run.commands[1]!.settle(0);
+		await tick();
+		expect(run.service.task(task.id)?.wakeMet?.condition).toBe(
+			"cmd 'curl -fsS https://x/health' every=1m",
+		);
+		run.later(1_000);
+		expect(
+			run
+				.of("task.changed")
+				.map((entry) => entry.event.type === "task.changed" && entry.event.met),
+		).toEqual(["cmd 'curl -fsS https://x/health' every=1m"]);
+		expect(run.service.commandsRunning).toBe(0);
+		run.pass(10 * 60_000);
+		expect(run.commands).toHaveLength(2);
+	});
+
+	it("is stopped — its run killed, its timer gone — when the task is done or its wait changes, and on dispose", async () => {
+		const run = world({ timers: true });
+		const done = run.service.newTask({ title: "a" });
+		const moved = run.service.newTask({ title: "b" });
+		const kept = run.service.newTask({ title: "c" });
+		for (const id of [done.id, moved.id, kept.id])
+			run.service.setTaskStatus(id, "waiting", {
+				until: [cmd(`check ${String(id)}`)],
+			});
+		expect(run.service.commandsRunning).toBe(3);
+		run.pass(60_000);
+		expect(run.commands).toHaveLength(3);
+		run.service.completeTask(done.id, "済み");
+		run.service.setTaskStatus(moved.id, "in_progress", {});
+		run.service.observe();
+		expect(run.commands.map((one) => one.cancelled)).toEqual([
+			true,
+			true,
+			false,
+		]);
+		expect(run.service.commandsRunning).toBe(1);
+		run.service.dispose();
+		expect(run.commands[2]!.cancelled).toBe(true);
+		expect(run.service.commandsRunning).toBe(0);
+		expect(run.pending.filter((one) => one.live).length).toBe(0);
 	});
 });
 

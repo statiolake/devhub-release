@@ -672,26 +672,99 @@ describe("devhub --tell task", () => {
 		expect(
 			told("escalation", "list", "--state", "answered", "--task", "2"),
 		).toEqual({ verb: "escalation-list", state: "answered", task: 2 });
+		// Gone: DevHub closes a task's questions itself on the person's words.
+		expect(refusal("escalation", "resolve", "4")).toMatch(
+			/escalation resolve is gone: .*DevHub closes the task's open questions itself/u,
+		);
+	});
+});
+
+describe("devhub --tell task status … --until", () => {
+	it("takes any number of conditions (any of), a time as --check-at", () => {
 		expect(
 			told(
-				"escalation",
-				"resolve",
-				"esc=4",
+				"task",
+				"status",
+				"3",
+				"waiting",
 				"--note",
-				"人が agent=a1b2c3d4 に直接指示: staging のみ",
-				"--agent",
-				"a1b2c3d4",
+				"#123 と deploy を待つ",
+				"--until",
+				"issue-closed:acme/web#123",
+				"--until",
+				"cmd:'curl -fsS https://x/health' every=10m",
+				"--until",
+				"time:2026-11-20T09:00",
 			),
 		).toEqual({
-			verb: "escalation-resolve",
-			id: 4,
-			note: "人が agent=a1b2c3d4 に直接指示: staging のみ",
-			agent: "a1b2c3d4",
+			verb: "task-status",
+			id: 3,
+			status: "waiting",
+			note: "#123 と deploy を待つ",
+			checkAt: Date.parse("2026-11-20T09:00"),
+			until: [
+				{
+					kind: "issue-closed",
+					item: "https://github.com/acme/web/issues/123",
+				},
+				{
+					kind: "cmd",
+					command: "curl -fsS https://x/health",
+					everyMs: 600_000,
+				},
+			],
 		});
-		expect(told("escalation", "resolve", "4")).toEqual({
-			verb: "escalation-resolve",
-			id: 4,
+		expect(
+			told(
+				"task",
+				"new",
+				"--title",
+				"t",
+				"--status",
+				"waiting",
+				"--until",
+				"pr-merged:https://github.com/acme/web/pull/9",
+			),
+		).toMatchObject({
+			verb: "task-new",
+			until: [
+				{ kind: "pr-merged", item: "https://github.com/acme/web/pull/9" },
+			],
 		});
+	});
+
+	it("refuses an unknown kind with the list, a bad item, a short interval, two times", () => {
+		expect(
+			refusal("task", "status", "3", "waiting", "--until", "deployed:x"),
+		).toMatch(/It takes issue-closed:, .*cmd:/u);
+		expect(
+			refusal("task", "status", "3", "waiting", "--until", "issue-closed:#12"),
+		).toMatch(/not an Issue or a pull request/u);
+		expect(
+			refusal(
+				"task",
+				"status",
+				"3",
+				"waiting",
+				"--until",
+				"cmd:true every=10s",
+			),
+		).toMatch(/at least 1m/u);
+		expect(
+			refusal(
+				"task",
+				"status",
+				"3",
+				"waiting",
+				"--check-at",
+				"2026-11-20",
+				"--until",
+				"time:2026-11-21",
+			),
+		).toMatch(/one time/u);
+		expect(
+			refusal("task", "status", "3", "waiting", "--until", "time:soon"),
+		).toMatch(/ISO date/u);
 	});
 });
 

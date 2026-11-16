@@ -20,6 +20,7 @@
  */
 
 import { ipcRenderer } from "electron";
+import { AttachHold } from "./attachHold.js";
 import {
 	NEOVIM_CHANNELS,
 	type DevhubNeovimApi,
@@ -179,50 +180,82 @@ function toHost(port: MessagePort, message: PageToNeovimHost): void {
 	port.postMessage(message);
 }
 
+/** Calls and requests made while an attach is answered (`attachHold.ts`). */
+const attaching = new AttachHold();
+
+async function attachNow(
+	request: Parameters<DevhubNeovimApi["attach"]>[0],
+): ReturnType<DevhubNeovimApi["attach"]> {
+	// The surface listens now: what came before it, then the rest.
+	asked.add(request.workspaceId);
+	const waiting = early.get(request.workspaceId);
+	early.delete(request.workspaceId);
+	for (const event of waiting ?? []) emit(event);
+	const reply = (await ipcRenderer.invoke(
+		NEOVIM_CHANNELS.attach,
+		request,
+	)) as NeovimAttachReply;
+	if (!reply.ok) return reply;
+	if (reply.hosted !== undefined) {
+		hosted.set(request.workspaceId, reply.hosted);
+	}
+	return {
+		ok: true,
+		version: reply.version,
+		where: reply.where,
+		...(reply.cols === undefined || reply.rows === undefined
+			? {}
+			: { cols: reply.cols, rows: reply.rows }),
+	};
+}
+
+function requestNow(call: NeovimCall): Promise<NeovimRequestResult> {
+	if (hosted.has(call.workspaceId)) {
+		const port = portFor(call.workspaceId);
+		if (port === undefined) return Promise.resolve(HOST_ENDED);
+		const rid = nextRequest++;
+		return new Promise<NeovimRequestResult>((resolve) => {
+			replies.set(rid, resolve);
+			toHost(port, { type: "request", rid, call });
+		});
+	}
+	return ipcRenderer.invoke(
+		NEOVIM_CHANNELS.request,
+		call,
+	) as Promise<NeovimRequestResult>;
+}
+
 export const neovimApi: DevhubNeovimApi = {
 	attach: async (request) => {
 		hosted.delete(request.workspaceId);
-		// The surface listens now: what came before it, then the rest.
-		asked.add(request.workspaceId);
-		const waiting = early.get(request.workspaceId);
-		early.delete(request.workspaceId);
-		for (const event of waiting ?? []) emit(event);
-		const reply = (await ipcRenderer.invoke(
-			NEOVIM_CHANNELS.attach,
-			request,
-		)) as NeovimAttachReply;
-		if (!reply.ok) return reply;
-		if (reply.hosted !== undefined) {
-			hosted.set(request.workspaceId, reply.hosted);
+		// What the page asks meanwhile waits for the answer (`attachHold.ts`).
+		const answered = attaching.begin(request.workspaceId);
+		try {
+			return await attachNow(request);
+		} finally {
+			answered();
 		}
-		return {
-			ok: true,
-			version: reply.version,
-			where: reply.where,
-			...(reply.cols === undefined || reply.rows === undefined
-				? {}
-				: { cols: reply.cols, rows: reply.rows }),
-		};
 	},
 	call: (call: NeovimCall) => {
+		if (attaching.hold(call.workspaceId, () => neovimApi.call(call))) return;
 		const port = portFor(call.workspaceId);
 		if (port === undefined) ipcRenderer.send(NEOVIM_CHANNELS.call, call);
 		else toHost(port, { type: "call", call });
 	},
 	request: (call) => {
-		if (hosted.has(call.workspaceId)) {
-			const port = portFor(call.workspaceId);
-			if (port === undefined) return Promise.resolve(HOST_ENDED);
-			const rid = nextRequest++;
-			return new Promise<NeovimRequestResult>((resolve) => {
-				replies.set(rid, resolve);
-				toHost(port, { type: "request", rid, call });
-			});
-		}
-		return ipcRenderer.invoke(
-			NEOVIM_CHANNELS.request,
-			call,
-		) as Promise<NeovimRequestResult>;
+		let resolveHeld:
+			| ((result: Promise<NeovimRequestResult>) => void)
+			| undefined;
+		const held = new Promise<NeovimRequestResult>((resolve) => {
+			resolveHeld = resolve;
+		});
+		if (
+			attaching.hold(call.workspaceId, () =>
+				resolveHeld?.(neovimApi.request(call)),
+			)
+		)
+			return held;
+		return requestNow(call);
 	},
 	onRedraw: (listener) =>
 		on("redraw", (event) => {

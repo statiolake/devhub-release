@@ -51,6 +51,12 @@ describe("control-mode requests", () => {
 		expect(
 			validateControlRequest({
 				...identity,
+				message: { kind: "paste", text: "a\nb" },
+			}).message,
+		).toEqual({ kind: "paste", text: "a\nb" });
+		expect(
+			validateControlRequest({
+				...identity,
 				message: { kind: "resize", cols: 120, rows: 40 },
 			}).message,
 		).toEqual({
@@ -72,6 +78,8 @@ describe("control-mode requests", () => {
 			{ kind: "keys", keys: ["a\nkill-server"] },
 			{ kind: "keys", keys: "C-b" },
 			{ kind: "bytes", bytes: [1, 2] },
+			{ kind: "paste", text: 3 },
+			{ kind: "paste", text: "x".repeat((16 << 20) + 1) },
 			{ kind: "resize", cols: -1, rows: 2 },
 			{ kind: "resize-pane", pane: 3, vertical: "yes", cells: 3 },
 			{ kind: "resize-pane", pane: 3, vertical: true, cells: 1.5 },

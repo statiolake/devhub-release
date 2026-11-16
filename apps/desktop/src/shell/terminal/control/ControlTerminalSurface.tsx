@@ -49,6 +49,7 @@ import {
 import type { TerminalPanesWire } from "../../../ipc/contract";
 import { inNeovim, type PaneNeovim } from "../../pane/PaneNeovims";
 import type { NeovimHandle } from "../../neovim/NeovimApp";
+import { FrameAcks } from "./frameAcks";
 import { UnpaintedNeovims } from "./neovimPaints";
 import type { MotionGroup } from "../../neovim/painter";
 import type {
@@ -58,7 +59,7 @@ import type {
   StatusColor,
   StatusLine,
 } from "../../../ipc/terminalControl";
-import { pasteBytes, sgrMouse, TerminalKeys } from "./controlKeys";
+import { sgrMouse, TerminalKeys } from "./controlKeys";
 import {
   MOUSE_KEYS,
   extendTo,
@@ -420,8 +421,7 @@ export function ControlTerminalSurface({
     let held: PageToControl[] | undefined;
     let pendingChanges: ReturnType<typeof applyControl>[] = [];
     let frameRequested = false;
-    let lastSeq = 0;
-    let ackedSeq = 0;
+    const acks = new FrameAcks();
     let noticeTimer: ReturnType<typeof setTimeout> | undefined;
     let size = { cols: 0, rows: 0 };
     let reported = "";
@@ -693,7 +693,9 @@ export function ControlTerminalSurface({
       if (r === undefined) {
         if (
           held !== undefined &&
-          (message.kind === "keys" || message.kind === "bytes")
+          (message.kind === "keys" ||
+            message.kind === "bytes" ||
+            message.kind === "paste")
         ) {
           held.push(message);
         }
@@ -712,9 +714,26 @@ export function ControlTerminalSurface({
     const activePane = (): PaneBox | undefined =>
       view.panes.find((p) => p.active);
 
+    /** The frames drawn, acknowledged to the pty host (`FrameAcks`). */
+    const ackDrawn = () => {
+      const seq = acks.drawn(receipt !== undefined);
+      if (seq !== undefined) send({ kind: "ack", seq });
+    };
+    /**
+     * A frame: drawn, then acknowledged, however the drawing ended. A frame
+     * that throws is not drawn, but the next one can be; left unacknowledged,
+     * there would be none.
+     */
     const paint = (stamp?: number) => {
       frameRequested = false;
       if (disposed) return;
+      try {
+        drawFrame(stamp);
+      } finally {
+        ackDrawn();
+      }
+    };
+    const drawFrame = (stamp?: number) => {
       const changes = pendingChanges;
       pendingChanges = [];
       if (changes.length === 0) return;
@@ -1063,10 +1082,6 @@ export function ControlTerminalSurface({
       }
       if (!unpaintedNeovims.painted(startsHere, placeNeovims)) placeNeovims();
       if (ime.preedit !== "") placePreedit();
-      if (lastSeq > ackedSeq) {
-        ackedSeq = lastSeq;
-        send({ kind: "ack", seq: lastSeq });
-      }
       // What covers the panes is said when it changes: it has the keys.
       const coveredNow = covered();
       if (merged.layout || coveredNow !== wasCovered) report();
@@ -1682,7 +1697,7 @@ export function ControlTerminalSurface({
       apply(message);
     };
     const apply = (message: ControlToPage) => {
-      if (message.kind === "pane") lastSeq = Math.max(lastSeq, message.seq);
+      if (message.kind === "pane") acks.received(message.seq);
       if (message.kind === "layout") {
         setTabs(message.windows);
         setStatus(message.status);
@@ -1777,6 +1792,8 @@ export function ControlTerminalSurface({
       const previous = receipt;
       receipt = undefined;
       if (previous !== undefined) void detach(previous);
+      // Each client numbers its frames from 1 (`FrameAcks`).
+      acks.reset();
       setConnection("connecting");
       size = measure();
       startupMark("terminal:attach");
@@ -1799,6 +1816,8 @@ export function ControlTerminalSurface({
         }
         receipt = answer;
         startupMark("terminal:attached");
+        // Frames it sent and this page drew while its answer was on the way.
+        ackDrawn();
         staleRetries = 0;
         connectedAt = Date.now();
         setConnection("connected");
@@ -1958,11 +1977,9 @@ export function ControlTerminalSurface({
       event.preventDefault();
       if (text.length === 0) return;
       markTyped();
-      const pane = activePane();
-      const bracketed =
-        pane !== undefined &&
-        view.modes.get(pane.pane)?.bracketedPaste === true;
-      send({ kind: "bytes", bytes: pasteBytes(text, bracketed) });
+      // The pty host pastes it as a terminal does, through a tmux buffer:
+      // bracketed by tmux when the program asked (`ControlClient.#paste`).
+      send({ kind: "paste", text });
     };
 
     // The mouse: a click selects its pane; a pane whose program asked for the
@@ -2923,14 +2940,16 @@ export function ControlTerminalSurface({
   const fontFamily = appearance?.terminalFontFamily;
   const fontSize = appearance?.terminalFontSize;
   const lineHeight = appearance?.terminalLineHeight;
+  const thicken = appearance?.terminalFontThicken;
   const cellFont = useMemo(
     () =>
       terminalCellFont({
         terminalFontFamily: fontFamily,
         terminalFontSize: fontSize,
         terminalLineHeight: lineHeight,
+        terminalFontThicken: thicken,
       }),
-    [fontFamily, fontSize, lineHeight],
+    [fontFamily, fontSize, lineHeight, thicken],
   );
   useEffect(() => {
     controllerRef.current?.font(cellFont);

@@ -52,11 +52,13 @@ import {
 	tasksFromJson,
 	unbindAgent,
 	unlinkTask,
+	wakeMet,
 	type LiveTaskAgent,
 	type NewTask,
 	type StoredTaskStatus,
 	type Task,
 	type TaskEdit,
+	type TaskWait,
 	type TasksFile,
 } from "../../model/tasks.js";
 import { migrateOldFiles, type OldFiles } from "../../model/taskMigration.js";
@@ -287,12 +289,19 @@ export class TaskStore {
 	setStatus(
 		id: number,
 		status: StoredTaskStatus,
-		wait: { readonly note?: string; readonly checkAt?: number },
+		wait: TaskWait,
 		now: number,
 	): Task {
 		return this.#replace(
 			setTaskStatus(this.requireTask(id), status, wait, now),
 		);
+	}
+
+	/** A 待機 task's `--until` condition met: noted once (`wakeMet`). */
+	wakeMet(id: number, condition: string, now: number): Task {
+		const task = this.requireTask(id);
+		const next = wakeMet(task, condition, now);
+		return next === task ? task : this.#replace(next);
 	}
 
 	link(

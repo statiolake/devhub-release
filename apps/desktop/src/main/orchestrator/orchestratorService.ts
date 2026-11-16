@@ -38,7 +38,6 @@ import type {
 	UsageLimitsWire,
 } from "../../ipc/contract.js";
 import {
-	EscalationError,
 	escalationState,
 	isOpen,
 	type Escalation,
@@ -54,6 +53,7 @@ import {
 	type Task,
 	type TaskAgent,
 	type TaskEdit,
+	type TaskWait,
 	type TaskStatus,
 } from "../../model/tasks.js";
 import type { OrchestratorConfig } from "../../model/orchestratorSettings.js";
@@ -63,6 +63,8 @@ import {
 	customTypeProblem,
 	EventDispatcher,
 	breachWords,
+	shortId,
+	type EventEscalation,
 	eventJson,
 	type EventLogEntry,
 	type OrchestratorEvent,
@@ -98,6 +100,14 @@ import {
 	type StaleReason,
 } from "./staleness.js";
 import { nextTriageAt } from "./triage.js";
+import {
+	CMD_TIMEOUT_MS,
+	conditionShort,
+	conditionWords,
+	itemConditionMet,
+	type WaitCondition,
+	type WaitItemFacts,
+} from "../../model/waitConditions.js";
 import {
 	usageThresholdRelevant,
 	type UsageWindowNow,
@@ -184,6 +194,18 @@ export interface OrchestratorServicePorts {
 		cli: string,
 		window: string,
 	) => UsageWindowNow | undefined;
+	/**
+	 * Run a 待機 task's `cmd:` condition once, on `machine` (`local`,
+	 * `ssh:<host>`; absent: this one) in `folder`, at most `timeoutMs`: its
+	 * exit code (null: it did not exit — timed out, killed, could not
+	 * start). `cancel` stops it. Absent: `cmd:` conditions never run.
+	 */
+	readonly runWaitCommand?: (request: {
+		readonly command: string;
+		readonly machine?: string;
+		readonly folder?: string;
+		readonly timeoutMs: number;
+	}) => { readonly exit: Promise<number | null>; cancel(): void };
 	/** The mode it starts in (`mode.ts`). Absent: `LAUNCH_MODE`, off. */
 	readonly mode?: OrchestratorMode;
 	/** The mode moved: by the person, or by the usage readout. */
@@ -216,18 +238,19 @@ export interface PersonMessage {
  */
 export const DIRECT_QUIET_MS = 10_000;
 export const DIRECT_BURST_MS = 30_000;
-/** How many direct instructions are kept for `escalation resolve`. */
-const INSTRUCTIONS_KEPT = 50;
 
-/** A direct instruction told to the orchestrator (`task.human_direct`). */
-export interface DirectInstruction {
-	readonly agentId: string;
-	/** The open task the agent was on when it was told. */
-	readonly taskId?: number;
-	/** When DevHub saw the first of it taken up. */
-	readonly sentAt: number;
-	/** What the person wrote, in order. */
-	readonly texts: readonly string[];
+/**
+ * The escalations the person's words to the orchestrator itself name
+ * explicitly: `esc=12`, `devhub:escalation/12`. Nothing else is taken as a
+ * reference (a bare `#12` is as likely an Issue).
+ */
+export function escalationsNamed(text: string): number[] {
+	const ids = new Set<number>();
+	for (const match of text.matchAll(
+		/(?:\besc=|devhub:escalation\/)(\d{1,9})(?!\d)/gu,
+	))
+		ids.add(Number(match[1]));
+	return [...ids];
 }
 
 /** An item, as `status` gives it. */
@@ -384,11 +407,6 @@ export class OrchestratorService {
 	>();
 	/** The last of the person's messages told, per agent (its entry id). */
 	readonly #toldUpTo = new Map<string, string>();
-	/**
-	 * The person's direct instructions told this run, newest last: what
-	 * `escalation resolve` may close a question with.
-	 */
-	#instructions: DirectInstruction[] = [];
 	/** Each agent's status at the last projection: what moved to working. */
 	readonly #status = new Map<string, string>();
 	#revision = 0;
@@ -423,6 +441,18 @@ export class OrchestratorService {
 	 * one seen closing (closed, merged) is a `task.obsolete`, once.
 	 */
 	readonly #seenOpen = new Map<number, Set<string>>();
+	/**
+	 * The `cmd:` conditions running, by `taskId␀command␀every`: the timer to
+	 * its next run, and the run under way. Brought in line with the tasks on
+	 * every projection (`#syncCommands`), stopped with `dispose`.
+	 */
+	readonly #commands = new Map<
+		string,
+		{
+			timer: { cancel(): void } | undefined;
+			run: { cancel(): void } | undefined;
+		}
+	>();
 
 	constructor(private readonly ports: OrchestratorServicePorts) {
 		this.#mode = new OrchestratorModeControl(ports.mode ?? LAUNCH_MODE);
@@ -465,6 +495,12 @@ export class OrchestratorService {
 		this.timers.sync();
 		this.#invariant = new InvariantWatch({
 			dispatch: (event) => {
+				// A wait that says what wakes it (`--until`, or a time) is not
+				// woken by whatever else its links do.
+				if (event.type === "task.changed") {
+					const task = this.#store().task(event.taskId);
+					if (task !== undefined && !wokenBySubjects(task)) return;
+				}
 				this.events.dispatch(event);
 			},
 			now: () => this.#now(),
@@ -675,11 +711,7 @@ export class OrchestratorService {
 		return task;
 	}
 
-	setTaskStatus(
-		id: number,
-		status: StoredTaskStatus,
-		wait: { readonly note?: string; readonly checkAt?: number },
-	): Task {
+	setTaskStatus(id: number, status: StoredTaskStatus, wait: TaskWait): Task {
 		const task = this.#store().setStatus(id, status, wait, this.#now());
 		// Parked on a time: the timer looks for it.
 		this.observe();
@@ -959,50 +991,6 @@ export class OrchestratorService {
 		return this.#store().withdraw(id, note, this.#now());
 	}
 
-	/**
-	 * `escalation resolve`: the person settled escalation `id` directly, by
-	 * what they told an agent of its task. Closed as answered with their
-	 * words (`resolveEscalation`), never withdrawn; its task 処理中. Refused
-	 * unless DevHub told the orchestrator such an instruction
-	 * (`task.human_direct`) since the question was asked — on that task, or
-	 * to an agent bound to it now: the orchestrator closes a question with
-	 * the person's words, never with its own. `agentId` picks one when there
-	 * are several (the latest otherwise).
-	 */
-	resolve(id: number, note: string | undefined, agentId?: string): Escalation {
-		const escalation = this.#store().escalation(id);
-		if (escalation === undefined)
-			throw new EscalationError(`there is no escalation #${String(id)}.`);
-		const task = this.#store().task(escalation.taskId);
-		const bound = new Set((task?.agents ?? []).map((one) => one.agentId));
-		const candidates = this.#instructions.filter(
-			(one) =>
-				one.sentAt >= escalation.createdAt &&
-				one.texts.length > 0 &&
-				(one.taskId === escalation.taskId || bound.has(one.agentId)) &&
-				(agentId === undefined ||
-					one.agentId === agentId ||
-					one.agentId.startsWith(agentId)),
-		);
-		const instruction = candidates.at(-1);
-		if (instruction === undefined)
-			throw new EscalationError(
-				`#${String(id)} has no direct instruction from the person to settle it: resolve closes a question with what the person told an agent of task=${String(escalation.taskId)} directly (a task.human_direct since it was asked, this run). A question that no longer stands for another reason is withdrawn (escalation withdraw ${String(id)} --note …).`,
-			);
-		const resolved = this.#store().resolve(
-			id,
-			{
-				words: instruction.texts.join("\n\n"),
-				agentId: instruction.agentId,
-				sentAt: instruction.sentAt,
-				...(note === undefined ? {} : { note }),
-			},
-			this.#now(),
-		);
-		this.publish();
-		return resolved;
-	}
-
 	escalation(id: number): Escalation | undefined {
 		return this.#store().escalation(id);
 	}
@@ -1087,7 +1075,12 @@ export class OrchestratorService {
 	}
 
 	#startedWorking(agent: LiveAgent, byPerson: boolean, now: number): void {
-		if (agent.id === this.#store().orchestratorAgentId) return;
+		// The person's words to the orchestrator: only the questions they
+		// name are closed (`escalationsNamed`); nothing is told.
+		if (agent.id === this.#store().orchestratorAgentId) {
+			if (byPerson) this.#gatherDirect(agent.id, now);
+			return;
+		}
 		const task = this.#store().taskOfAgent(agent.id);
 		if (task !== undefined) this.#store().agentWorking(agent.id, now);
 		// The orchestrator's own: bound to an open task, or managed.
@@ -1161,36 +1154,43 @@ export class OrchestratorService {
 			told === undefined || at < 0 ? (read ?? []) : (read ?? []).slice(at + 1);
 		const last = messages.findLast((one) => one.since !== undefined)?.since;
 		if (last !== undefined) this.#toldUpTo.set(agentId, last);
-		const live = this.ports.agents().find((one) => one.id === agentId);
-		const task = this.#store().taskOfAgent(agentId);
-		if (task === undefined && !this.#managed(agentId)) return;
-		const names = new Map(this.ports.agents().map((one) => [one.id, one.name]));
 		const texts = messages
 			.map((one) => one.text ?? "")
 			.filter((text) => text.trim().length > 0);
 		const since = messages.find((one) => one.since !== undefined)?.since;
-		const escalations =
+		if (agentId === this.#store().orchestratorAgentId) {
+			const named = new Set(texts.flatMap(escalationsNamed));
+			const ids = this.#store()
+				.escalations()
+				.filter((one) => named.has(one.id) && isOpen(one))
+				.map((one) => one.id);
+			this.#closeDirectly(ids, agentId, sentAt, texts, since);
+			return;
+		}
+		const live = this.ports.agents().find((one) => one.id === agentId);
+		const task = this.#store().taskOfAgent(agentId);
+		if (task === undefined && !this.#managed(agentId)) return;
+		const names = new Map(this.ports.agents().map((one) => [one.id, one.name]));
+		// The person talked past them: the task's open questions are stale.
+		const closed =
 			task === undefined
 				? []
-				: this.#store()
-						.escalations()
-						.filter((one) => one.taskId === task.id && isOpen(one))
-						.map((one) => ({ id: one.id, title: one.title }));
+				: this.#closeDirectly(
+						this.#store()
+							.escalations()
+							.filter((one) => one.taskId === task.id && isOpen(one))
+							.map((one) => one.id),
+						agentId,
+						sentAt,
+						texts,
+						since,
+					);
 		const others =
 			task === undefined
 				? []
 				: task.agents
 						.filter((one) => one.agentId !== agentId && names.has(one.agentId))
 						.map((one) => ({ id: one.agentId, name: names.get(one.agentId)! }));
-		this.#instructions = [
-			...this.#instructions,
-			{
-				agentId,
-				...(task === undefined ? {} : { taskId: task.id }),
-				sentAt,
-				texts,
-			},
-		].slice(-INSTRUCTIONS_KEPT);
 		this.events.dispatch({
 			type: "task.human_direct",
 			...(task === undefined
@@ -1204,9 +1204,56 @@ export class OrchestratorService {
 			...(texts.length === 0
 				? {}
 				: { messages: texts.map((text) => ({ text })) }),
-			...(escalations.length === 0 ? {} : { escalations }),
+			...(closed.length === 0 ? {} : { closed }),
 			...(others.length === 0 ? {} : { others }),
 		});
+	}
+
+	/**
+	 * Close escalations `ids` as settled by the person directly
+	 * (`resolveEscalation`: answered, with their words to `agentId`, never
+	 * withdrawn); each's task goes 処理中, as an answer leaves it. Their
+	 * words unread, the answer says where to read them. The ones closed.
+	 */
+	#closeDirectly(
+		ids: readonly number[],
+		agentId: string,
+		sentAt: number,
+		texts: readonly string[],
+		since: string | undefined,
+	): EventEscalation[] {
+		const agent = shortId(agentId);
+		const words =
+			texts.length > 0
+				? texts.join("\n\n")
+				: `(人が agent=${agent} に直接話しかけました。言葉は devhub --tell agent read ${agent}${since === undefined ? "" : ` --since ${since}`} で読む)`;
+		const closed: EventEscalation[] = [];
+		for (const id of ids) {
+			try {
+				const one = this.#store().resolve(
+					id,
+					{
+						words,
+						agentId,
+						sentAt,
+						note: "人の直接の会話で閉じた (古くなった前提)",
+					},
+					this.#now(),
+				);
+				closed.push({ id: one.id, title: one.title });
+			} catch {
+				// Closed meanwhile (answered in the window, withdrawn): as it is.
+			}
+		}
+		if (closed.length > 0) {
+			const orchestrator = this.orchestratorAgentId;
+			// Told in the message itself: not owed to `agent wait --any`.
+			if (orchestrator !== undefined)
+				for (const one of closed)
+					this.ports.acknowledged?.(orchestrator, one.id);
+			this.publish();
+		}
+		return closed;
 	}
 
 	// --- live state ------------------------------------------------------------
@@ -1221,6 +1268,7 @@ export class OrchestratorService {
 		// An orchestrator restored with DevHub picks up the requests kept.
 		this.#releaseRequests();
 		this.#watchInvariant();
+		this.#syncCommands();
 		this.#schedule(now);
 		// The orchestrator's status may have moved: what waits for it may go.
 		this.events.flush();
@@ -1392,10 +1440,12 @@ export class OrchestratorService {
 			{ readonly since: number; readonly reasons: readonly StaleReason[] }
 		>();
 		const open = new Set<number>();
+		const facts = this.#waitFacts();
 		for (const task of this.#store().tasks()) {
 			if (task.done !== undefined) continue;
 			open.add(task.id);
-			this.#watchObsolete(task, items);
+			const obsolete = this.#watchObsolete(task, items);
+			this.#watchConditions(task, facts, obsolete);
 			const reasons = staleReasons(task.links, (key) => items.get(key));
 			if (reasons.length === 0) continue;
 			next.set(task.id, {
@@ -1414,10 +1464,14 @@ export class OrchestratorService {
 	 * that was closed when first read says nothing here: the triage's
 	 * may-be-stale mark has it.
 	 */
-	#watchObsolete(task: Task, items: ReadonlyMap<string, StaleItem>): void {
+	#watchObsolete(
+		task: Task,
+		items: ReadonlyMap<string, StaleItem>,
+	): ReadonlySet<string> {
 		const seen = this.#seenOpen.get(task.id) ?? new Set<string>();
 		this.#seenOpen.set(task.id, seen);
 		const closed: StaleItem[] = [];
+		const closedKeys = new Set<string>();
 		let known = 0;
 		let stillOpen = 0;
 		const keys = new Set<string>();
@@ -1431,10 +1485,13 @@ export class OrchestratorService {
 			if (item.state === "open") {
 				stillOpen += 1;
 				seen.add(key);
-			} else if (seen.delete(key)) closed.push(item);
+			} else if (seen.delete(key)) {
+				closed.push(item);
+				closedKeys.add(key);
+			}
 		}
 		for (const key of [...seen]) if (!keys.has(key)) seen.delete(key);
-		if (closed.length === 0) return;
+		if (closed.length === 0) return new Set();
 		const escalations = this.#store()
 			.escalationsOf(task.id)
 			.filter(isOpen)
@@ -1454,6 +1511,159 @@ export class OrchestratorService {
 			allDone: stillOpen === 0 && known === keys.size,
 			...(escalations.length === 0 ? {} : { escalations }),
 		});
+		return closedKeys;
+	}
+
+	/**
+	 * What the `--until` item conditions read: every item DevHub has read —
+	 * the GitHub poll's (its pull request's review and checks with it) and
+	 * the agents' Workspace pull requests — by URL key.
+	 */
+	#waitFacts(): Map<string, WaitItemFacts> {
+		const facts = new Map<string, WaitItemFacts>();
+		const pullFacts = (pull: PullFacts): WaitItemFacts => ({
+			state:
+				pull.state === "merged" || pull.state === "closed"
+					? pull.state
+					: "open",
+			review: pull.review,
+			checks: pull.checks,
+		});
+		for (const agent of this.#invariantAgents)
+			if (agent.pull?.url !== undefined)
+				facts.set(issueUrlKey(agent.pull.url), pullFacts(agent.pull));
+		for (const [key, one] of this.#invariant.reading.items)
+			facts.set(
+				key,
+				one.facts.kind === "pr" && one.facts.pull !== undefined
+					? { ...pullFacts(one.facts.pull), state: one.facts.state }
+					: { state: one.facts.state },
+			);
+		return facts;
+	}
+
+	/**
+	 * A 待機 task's `--until` item conditions, read: the first one met wakes
+	 * it, once (`task.changed met`, kept as `wakeMet` across restarts).
+	 * When the item it is about just closed as a linked item too
+	 * (`obsolete`), that line says it: one line, not two.
+	 */
+	#watchConditions(
+		task: Task,
+		facts: ReadonlyMap<string, WaitItemFacts>,
+		obsolete: ReadonlySet<string>,
+	): void {
+		if (task.status !== "waiting" || task.wakeMet !== undefined) return;
+		for (const condition of task.until ?? []) {
+			if (condition.kind === "cmd") continue;
+			const key = issueUrlKey(condition.item);
+			if (!itemConditionMet(condition.kind, facts.get(key))) continue;
+			this.#met(task, condition, !obsolete.has(key));
+			return;
+		}
+	}
+
+	/** `condition` of 待機 `task` was met: noted, and said unless `quiet`. */
+	#met(task: Task, condition: WaitCondition, say: boolean): void {
+		const words = conditionWords(condition);
+		this.#store().wakeMet(task.id, words, this.#now());
+		this.#stopCommands(task.id);
+		if (say)
+			this.events.dispatch({
+				type: "task.changed",
+				taskId: task.id,
+				reasons: ["met"],
+				met: words,
+			});
+	}
+
+	/**
+	 * The `cmd:` conditions of the 待機 tasks not met yet, each run every
+	 * `every` while an orchestrator is assigned — on the machine and in the
+	 * folder of the task's last agent, else here — met on exit 0. One that
+	 * no longer stands (the task done, its status or conditions changed,
+	 * met) is stopped: its timer cancelled, a run under way killed.
+	 */
+	#syncCommands(): void {
+		const run = this.ports.runWaitCommand;
+		const setTimer = this.ports.setTimer;
+		const wanted = new Map<
+			string,
+			{ task: Task; condition: WaitCondition & { kind: "cmd" } }
+		>();
+		if (
+			run !== undefined &&
+			setTimer !== undefined &&
+			this.orchestratorAgentId !== undefined
+		)
+			for (const task of this.#store().tasks()) {
+				if (task.done !== undefined || task.status !== "waiting") continue;
+				if (task.wakeMet !== undefined) continue;
+				for (const condition of task.until ?? [])
+					if (condition.kind === "cmd")
+						wanted.set(commandKey(task.id, condition), { task, condition });
+			}
+		for (const [key, entry] of [...this.#commands])
+			if (!wanted.has(key)) {
+				entry.timer?.cancel();
+				entry.run?.cancel();
+				this.#commands.delete(key);
+			}
+		for (const [key, { task, condition }] of wanted) {
+			if (this.#commands.has(key)) continue;
+			const entry: {
+				timer: { cancel(): void } | undefined;
+				run: { cancel(): void } | undefined;
+			} = { timer: undefined, run: undefined };
+			this.#commands.set(key, entry);
+			const arm = () => {
+				entry.timer = setTimer!(condition.everyMs, () => {
+					entry.timer = undefined;
+					if (this.#commands.get(key) !== entry) return;
+					const agent = task.agents.at(-1);
+					const started = run!({
+						command: condition.command,
+						...(agent?.machine === undefined ? {} : { machine: agent.machine }),
+						...(agent?.folder === undefined ? {} : { folder: agent.folder }),
+						timeoutMs: CMD_TIMEOUT_MS,
+					});
+					entry.run = started;
+					void started.exit
+						.catch(() => null)
+						.then((code) => {
+							entry.run = undefined;
+							if (this.#commands.get(key) !== entry) return;
+							const now = this.#store().task(task.id);
+							if (
+								code === 0 &&
+								now !== undefined &&
+								now.wakeMet === undefined
+							) {
+								this.#met(now, condition, true);
+								this.publish();
+								return;
+							}
+							arm();
+						});
+				});
+			};
+			arm();
+		}
+	}
+
+	/** Stop the `cmd:` conditions of task `id`. */
+	#stopCommands(id: number): void {
+		for (const [key, entry] of [...this.#commands])
+			if (key.startsWith(`${String(id)}\0`)) {
+				entry.timer?.cancel();
+				entry.run?.cancel();
+				this.#commands.delete(key);
+			}
+	}
+
+	/** How many `cmd:` conditions are running (timers or runs): for tests. */
+	get commandsRunning(): number {
+		return this.#commands.size;
 	}
 
 	/**
@@ -1462,18 +1672,27 @@ export class OrchestratorService {
 	 * is seen and a 待機 task waiting on it hears of it.
 	 */
 	taskItemLinks(): readonly string[] {
-		return this.#store()
+		const open = this.#store()
 			.tasks()
-			.filter((one) => one.done === undefined)
-			.flatMap((one) =>
-				one.links.flatMap((link) => {
-					const item =
-						/^https:\/\/github\.com\/[^/]+\/[^/]+\/(?:issues|pull)\/\d+/u.exec(
-							link.trim(),
-						);
-					return item === null ? [] : [item[0]];
-				}),
-			);
+			.filter((one) => one.done === undefined);
+		const links = open.flatMap((one) =>
+			one.links.flatMap((link) => {
+				const item =
+					/^https:\/\/github\.com\/[^/]+\/[^/]+\/(?:issues|pull)\/\d+/u.exec(
+						link.trim(),
+					);
+				return item === null ? [] : [item[0]];
+			}),
+		);
+		// What a 待機 task's --until is about is read the same way, linked or not.
+		const watched = open.flatMap((one) =>
+			one.status === "waiting" && one.wakeMet === undefined
+				? (one.until ?? []).flatMap((condition) =>
+						condition.kind === "cmd" ? [] : [condition.item],
+					)
+				: [],
+		);
+		return [...new Set([...links, ...watched])];
 	}
 
 	/** How an agent stands against the invariant. */
@@ -1640,6 +1859,20 @@ export class OrchestratorService {
 			status: this.statusOf(task),
 			...(task.waitNote === undefined ? {} : { waitNote: task.waitNote }),
 			...(task.checkAt === undefined ? {} : { checkAt: task.checkAt }),
+			...(task.until === undefined
+				? {}
+				: {
+						until: task.until.map((condition) => {
+							const words = conditionWords(condition);
+							return {
+								words,
+								short: conditionShort(condition),
+								condition,
+								...(task.wakeMet?.condition === words ? { met: true } : {}),
+							};
+						}),
+					}),
+			...(task.wakeMet === undefined ? {} : { wakeMet: task.wakeMet }),
 			links: task.links,
 			...(task.linkLabels === undefined ? {} : { linkLabels: task.linkLabels }),
 			agents,
@@ -1787,6 +2020,11 @@ export class OrchestratorService {
 	}
 
 	dispose(): void {
+		for (const entry of this.#commands.values()) {
+			entry.timer?.cancel();
+			entry.run?.cancel();
+		}
+		this.#commands.clear();
 		for (const burst of this.#bursts.values()) burst.timer?.cancel();
 		this.#bursts.clear();
 		this.#timer?.cancel();
@@ -1794,4 +2032,21 @@ export class OrchestratorService {
 		this.events.dispose();
 		this.timers.stop();
 	}
+}
+
+/**
+ * Whether what a 待機 task's links and agents do wakes it
+ * (`subjects_changed`): only a wait that says nothing of what wakes it —
+ * no `--until`, no `--check-at`. One that waits for a time, or for named
+ * conditions, wakes for those alone.
+ */
+export function wokenBySubjects(task: Task): boolean {
+	return (task.until ?? []).length === 0 && task.checkAt === undefined;
+}
+
+function commandKey(
+	taskId: number,
+	condition: WaitCondition & { kind: "cmd" },
+): string {
+	return `${String(taskId)}\0${condition.command}\0${String(condition.everyMs)}`;
 }

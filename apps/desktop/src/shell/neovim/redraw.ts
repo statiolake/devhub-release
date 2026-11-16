@@ -1182,8 +1182,10 @@ export function floatBorder(
  * Where every grid on screen goes, in grid 1's cells, lowest first. A float
  * is placed against its anchor grid's own box, which is placed first; a
  * hidden window and one whose anchor is not on screen are not on screen.
+ * `cmdheight`: the command line's rows at grid 1's bottom, which a float
+ * under the messages is kept above, as Neovim's compositor keeps it.
  */
-export function layoutGrids(state: NeovimUiState): GridBox[] {
+export function layoutGrids(state: NeovimUiState, cmdheight = 0): GridBox[] {
   const boxes = new Map<number, GridBox>();
   const base = state.grids.get(1);
   if (base) {
@@ -1231,10 +1233,13 @@ export function layoutGrids(state: NeovimUiState): GridBox[] {
       if (p.anchor === "NE" || p.anchor === "SE") col -= grid.width;
       if (p.anchor === "SW" || p.anchor === "SE") row -= grid.height;
       // Kept on the screen, as Neovim's own compositor keeps a float that
-      // would run past an edge (a hover near the right, a menu at the bottom).
+      // would run past an edge (a hover near the right, a menu at the bottom),
+      // and above the command line's rows unless it is drawn over the
+      // messages (zindex 200 and up: `above_ch` in Neovim's window.c).
       const screen = boxes.get(1);
       if (screen) {
-        row = Math.min(row, screen.height - grid.height);
+        const aboveCh = p.zindex < MESSAGES_ZINDEX ? cmdheight : 0;
+        row = Math.min(row, screen.height - grid.height - aboveCh);
         col = Math.min(col, screen.width - grid.width);
       }
       box = {
@@ -1259,6 +1264,9 @@ export function layoutGrids(state: NeovimUiState): GridBox[] {
   for (const window of state.windows.values()) place(window, 0);
   return [...boxes.values()].sort((a, b) => a.z - b.z);
 }
+
+/** Neovim's `kZIndexMessages`: floats under it stay off the command line's rows. */
+const MESSAGES_ZINDEX = 200;
 
 /** The text of one row of a grid, for tests and the accessibility tree. */
 export function gridRowText(grid: Grid, row: number): string {
