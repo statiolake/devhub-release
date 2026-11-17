@@ -99,6 +99,9 @@ func devhubMain(argv []string, env map[string]string, start time.Time) int {
 
 // Run is the whole `devhub` command.
 func Run(argv []string, env map[string]string, io_ IO, processEnv []string) int {
+	if isClipboardCommand(argv) {
+		return RunClipboard(argv[1:], env, io_)
+	}
 	command := ParseArguments(argv)
 	switch command.Kind {
 	case KindUsage:

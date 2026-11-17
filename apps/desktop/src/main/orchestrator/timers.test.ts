@@ -134,7 +134,6 @@ describe("the orchestrator's timers", () => {
 			}),
 			deliver: (_agent, text) => sent.push(text),
 			busy: () => true,
-			high: () => false,
 		});
 		const timers = new OrchestratorTimers({
 			defaults: () => [{ name: "slack", interval: "1m" }],

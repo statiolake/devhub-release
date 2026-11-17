@@ -64,6 +64,7 @@
  *   Agent's pane because that is where its subject is.
  */
 
+import { useCallback, useEffect, useState } from "react";
 import type { AgentPresentationWire } from "../../ipc/appShell";
 import { AgentsProvider } from "./AgentsContext";
 import { useAgents } from "./AgentsContext";
@@ -71,6 +72,8 @@ import { AgentPane } from "./AgentPane";
 import { AgentsDevhubLinks } from "./devhubLinks";
 import { OrchestratorBoard, OrchestratorStart } from "./OrchestratorScreen";
 import { onConversationsPage, useOrchestratorFocus } from "./orchestratorFocus";
+import { ForkGroup, ForkPaneHeader } from "./OrchestratorForks";
+import { devhub } from "./client";
 import "./orchestrator.css";
 
 export function AgentsApp() {
@@ -107,7 +110,20 @@ function Panes({
 }: {
   readonly presentation: AgentPresentationWire;
 }) {
-  const { state, appearance, board } = useAgents();
+  const { state, appearance, board, reportFailure } = useAgents();
+  /**
+   * The fork of the orchestrator whose transcript fills the Orchestrator's
+   * pane (`OrchestratorForks`): this page's own, as a maximized subagent is
+   * its pane's. Undefined: the orchestrator's conversation.
+   */
+  const [openFork, setOpenFork] = useState<string | undefined>(undefined);
+  const back = useCallback(() => setOpenFork(undefined), []);
+  const layoutKind =
+    state.status === "ready" ? state.snapshot.layout.kind : undefined;
+  // Away from the Orchestrator row and back is its conversation again.
+  useEffect(() => {
+    if (layoutKind !== "orchestrator") setOpenFork(undefined);
+  }, [layoutKind]);
   // `Cmd+Q O` to a GUI orchestrator's conversation, which is this page's
   // when it is the Conversations page; the Agents page's board answers it
   // there (`OrchestratorBoard`).
@@ -132,6 +148,18 @@ function Panes({
   // is this page's; a GUI orchestrator agent's pane is the Conversations
   // page's, which main lays right of the board.
   const orchestrator = layout.kind === "orchestrator" && presentation === "tui";
+  // The Conversations page's half of the Orchestrator row: the orchestrator's
+  // conversation, and its forks under its composer.
+  const forkPane =
+    layout.kind === "orchestrator" &&
+    presentation === "gui" &&
+    openFork !== undefined &&
+    state.snapshot.workspaces.some((workspace) =>
+      workspace.agents.some((agent) => agent.id === openFork),
+    )
+      ? openFork
+      : undefined;
+  const forks = board.forks ?? [];
   return (
     <div
       className="app-shell agents-page"
@@ -139,11 +167,30 @@ function Panes({
     >
       {orchestrator ? <OrchestratorBoard snapshot={state.snapshot} /> : null}
       <div className="agents-main">
+        {forkPane === undefined ? null : (
+          <ForkPaneHeader
+            fork={forks.find((one) => one.agentId === forkPane)}
+            back={back}
+          />
+        )}
         <AgentPane
           snapshot={state.snapshot}
           appearance={appearance}
-          activeKey={activeKey}
+          activeKey={forkPane === undefined ? activeKey : `agent:${forkPane}`}
           presentation={presentation}
+          footerExtra={(agentId) =>
+            presentation === "gui" &&
+            agentId === board.orchestratorAgentId &&
+            forks.length > 0 ? (
+              <ForkGroup
+                forks={forks}
+                openFork={setOpenFork}
+                routeFork={(key) => {
+                  void devhub().routeOrchestratorFork(key).catch(reportFailure);
+                }}
+              />
+            ) : undefined
+          }
         />
         {orchestrator && activeKey === undefined ? (
           <OrchestratorStart board={board} />

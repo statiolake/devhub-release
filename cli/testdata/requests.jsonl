@@ -10,3 +10,5 @@
 {"kind":"tell","cwd":"/srv/app","home":"/home/u","machine":"ssh:box","origin":"ssh:box\tw1\tA1","argv":["attachment","add","shot.png"],"files":{"/srv/app/shot.png":"iVBORw0KGgo="}}
 {"kind":"wait-ended","waitMarkerPath":"/tmp/devhub-wait-0a/marker"}
 {"kind":"ping"}
+{"kind":"clipboard","machine":"ssh:box","op":"copy","text":"yanked\n"}
+{"kind":"clipboard","op":"paste"}

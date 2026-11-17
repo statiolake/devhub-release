@@ -141,6 +141,7 @@ Every place DevHub starts a program at runtime, with its category:
 | Neovim: the keeper's `nvim --headless --listen`, the shim's `nvim --embed`, the shim's tty-key reader `nvim -l` | `managedNeovim.ts`, `cli/nvim.go`, `terminalNeovimTtyKeys.ts` | bundled/delivered, by absolute path (`nvim-shim.json`) |
 | tmux, the server and every client (node-pty, `tmux -C`, bounded commands) | `terminal/tmux.ts`, `ptyHost/`, `surfaces.ts` | bundled (`terminal/bundledTmux.ts`) / delivered, by absolute path |
 | a pane's `tmux` (typed, a binding's `run-shell`, `copy-pipe`, a popup's) | `paneTmuxScript`, beside the `nvim` shim and first on every pane's PATH | bundled/delivered, by absolute path (`docs/terminal-mode.md`, "DevHub's tmux") |
+| a pane's `pbcopy`, `pbpaste`, `xclip`, `xsel`, `wl-copy`, `wl-paste` | `clipboardShimScript`, beside the `nvim` shim | the `devhub` command by path (`devhub clipboard --as`); on this Mac a real tool further down the PATH (macOS's `pbcopy`) is run instead (`docs/clipboard.md`) |
 | the `devhub` command | the launcher (`cli/install.ts`), a host's shim (`terminal/launcher.ts`); copied as a pane's `nvim` (`terminalNeovimShim.ts`) | bundled/delivered |
 | `devhub-exec-clean`, `devhub-footprint`, `devhub-input-source`, `devhub-whisper{,-server}` | `cleanSpawn.ts`, `taskManagerReading.ts`, `inputSourceHelper.ts`, `voice/` | bundled |
 

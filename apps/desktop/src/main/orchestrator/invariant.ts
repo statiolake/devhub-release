@@ -1,13 +1,14 @@
 /**
  * The invariant DevHub holds the orchestrator to, and the subjects that
- * break it: what `needs_action` and `task.changed` say
- * (`docs/orchestrator.md`, "The invariant").
+ * break it: what `needs_action` says (`docs/orchestrator.md`, "The
+ * invariant").
  *
  * Everything is said about **tasks** (`model/tasks.ts`). Every open task
  * is, in exactly one way, settled:
  *
  * - 回答待ち: an escalation on it is open — waiting for the person;
- * - 待機: parked by the orchestrator on purpose, with what it waits for;
+ * - 待機: waiting in the plan — a predecessor is not satisfied yet (derived:
+ *   it is never the waiter that is nudged, but what it waits on, below);
  * - 処理中 and one of its bound agents at work (`working` or `background`,
  *   not stopping; a maintenance turn is not work).
  *
@@ -26,11 +27,14 @@
  *   agent the person started is on (meta `issue=` naming it, an unmanaged
  *   agent) is the person's own, and left out.
  *
+ * **The plan** adds its own subjects (`PlanNeed`, read by the service off
+ * `model/plan.ts`): a task that is unplaced, a deadline behind or past, a
+ * scope conflict, and the deepest stalled node of a chain of waiting.
+ *
  * A line names the subject and the clause, never its state: the state is
- * `devhub --tell task show` / `status`. The state still matters here, as
- * `facts`: saving tells a line with something new from one said again by
- * them, and a 待機 task whose facts move — its linked items (state, pull
- * request, review, checks), its agents — is said as `task.changed`.
+ * `devhub --tell task show` / `status`. A subject is said on its edges
+ * (`edge`: entering, its clause changing — `events.ts`), not while it
+ * stands.
  */
 
 import { agentAtWork } from "../../model/domain.js";
@@ -45,7 +49,17 @@ import {
 	type EventItem,
 	type EventTask,
 	type OrchestratorEvent,
+	type PlanSubject,
 } from "./events.js";
+
+/** A node of the plan that needs the orchestrator, as the service reads it. */
+export interface PlanNeed {
+	/** Its own line: `t12 unplaced`, `t3~t5 scope_conflict`. */
+	readonly key: string;
+	readonly node: string;
+	readonly title?: string;
+	readonly breach: Breach;
+}
 
 /**
  * The meta key `issue assign` (and Assign Issue) writes with the item an
@@ -133,26 +147,23 @@ export interface InvariantInput {
 	readonly agents: readonly InvariantAgent[];
 	/** The open tasks. */
 	readonly tasks: readonly InvariantTask[];
+	/** The plan's subjects (`PlanNeed`). */
+	readonly plan?: readonly PlanNeed[];
 }
 
 /** One subject that breaks the invariant now. */
 export interface NeedsActionSubject {
-	/** `task <id>`, `item <url key>` or `agent <id>`. */
+	/** `task <id>`, `item <url key>`, `agent <id>` or `plan <key>`. */
 	readonly key: string;
-	readonly kind: "task" | "issue" | "pr" | "agent";
+	readonly kind: "task" | "issue" | "pr" | "agent" | "plan";
 	readonly task?: EventTask;
+	readonly plan?: PlanSubject;
 	readonly item?: EventItem;
 	readonly agent?: EventAgent;
 	readonly ws?: string;
 	/** The clause it fails: what its line says. */
 	readonly breach: Breach;
-	/** Its state, `key=value`: not said, but a change is new. */
-	readonly facts: readonly string[];
-}
-
-/** A 待機 task and the facts of what it is about. */
-export interface WaitingTask {
-	readonly taskId: number;
+	/** Its state, `key=value`: not said, and not an edge (`edge`). */
 	readonly facts: readonly string[];
 }
 
@@ -180,7 +191,6 @@ export interface ItemStanding {
 
 export interface InvariantReading {
 	readonly needsAction: readonly NeedsActionSubject[];
-	readonly waiting: readonly WaitingTask[];
 	readonly agents: ReadonlyMap<string, AgentStanding>;
 	/** Every item read, by its URL key. */
 	readonly items: ReadonlyMap<string, ItemStanding>;
@@ -289,14 +299,11 @@ export function readInvariant(input: InvariantInput): InvariantReading {
 		`esc=${task.escalations.length === 0 ? "none" : task.escalations.join(",")}`,
 	];
 	// The tasks.
-	const waiting: WaitingTask[] = [];
 	for (const task of tasks) {
 		const on = task.agents.flatMap((id) => {
 			const agent = agentById.get(id);
 			return agent === undefined ? [] : [agent];
 		});
-		if (task.status === "waiting")
-			waiting.push({ taskId: task.id, facts: facts(task, on) });
 		if (task.status !== "in_progress" || on.some(atWork)) continue;
 		const breach: Breach = { clause: on.length === 0 ? "no_agent" : "idle" };
 		taskBreaches.set(task.id, breach);
@@ -368,9 +375,22 @@ export function readInvariant(input: InvariantInput): InvariantReading {
 			],
 		});
 	}
+	// The plan's.
+	for (const need of input.plan ?? [])
+		needsAction.push({
+			key: `plan ${need.key}`,
+			kind: "plan",
+			plan: {
+				kind: "plan",
+				node: need.node,
+				...(need.title === undefined ? {} : { title: need.title }),
+				key: need.key,
+			},
+			breach: need.breach,
+			facts: [],
+		});
 	return {
 		needsAction,
-		waiting,
 		agents: standings,
 		items: itemStandings,
 		tasks: taskBreaches,
@@ -404,7 +424,7 @@ export interface NeedsActionView {
 	readonly key: string;
 	/** The dispatcher's subject for it (`subjectOf`). */
 	readonly subject: string;
-	readonly kind: "task" | "issue" | "pr" | "agent";
+	readonly kind: "task" | "issue" | "pr" | "agent" | "plan";
 	/** Its words, as its `needs_action` line has them, without the `[type]`. */
 	readonly line: string;
 	/** The clause it fails: `idle`, `no_task`. */
@@ -427,7 +447,9 @@ function eventOf(subject: NeedsActionSubject): OrchestratorEvent {
 				? { kind: "task", task: subject.task! }
 				: subject.kind === "agent"
 					? { kind: "agent", agent: subject.agent! }
-					: { kind: subject.kind, item: subject.item! },
+					: subject.kind === "plan"
+						? subject.plan!
+						: { kind: subject.kind, item: subject.item! },
 		...(subject.ws === undefined ? {} : { ws: subject.ws }),
 		breach: subject.breach,
 	};
@@ -436,11 +458,8 @@ function eventOf(subject: NeedsActionSubject): OrchestratorEvent {
 export class InvariantWatch {
 	/** Since when each subject has needed action (for `status` and the board). */
 	readonly #since = new Map<string, number>();
-	/** Each 待機 task's facts as last seen. */
-	readonly #waiting = new Map<number, string>();
 	#reading: InvariantReading = {
 		needsAction: [],
-		waiting: [],
 		agents: new Map(),
 		items: new Map(),
 		tasks: new Map(),
@@ -453,11 +472,8 @@ export class InvariantWatch {
 		return this.#reading;
 	}
 
-	/**
-	 * A new reading: each 待機 task whose facts moved is said. `speak`
-	 * false: nothing is said (no orchestrator).
-	 */
-	observe(reading: InvariantReading, speak: boolean): void {
+	/** A new reading: since when each subject has stood. */
+	observe(reading: InvariantReading): void {
 		const now = this.ports.now();
 		this.#reading = reading;
 		const keys = new Set(reading.needsAction.map((one) => one.key));
@@ -465,21 +481,6 @@ export class InvariantWatch {
 			if (!keys.has(key)) this.#since.delete(key);
 		for (const subject of reading.needsAction)
 			if (!this.#since.has(subject.key)) this.#since.set(subject.key, now);
-		const open = new Set(reading.waiting.map((one) => one.taskId));
-		for (const id of [...this.#waiting.keys()])
-			if (!open.has(id)) this.#waiting.delete(id);
-		for (const one of reading.waiting) {
-			const facts = one.facts.join(" ");
-			const before = this.#waiting.get(one.taskId);
-			this.#waiting.set(one.taskId, facts);
-			// The first look is where it stands: nothing has moved yet.
-			if (!speak || before === undefined || before === facts) continue;
-			this.ports.dispatch({
-				type: "task.changed",
-				taskId: one.taskId,
-				reasons: ["subjects_changed"],
-			});
-		}
 	}
 
 	/** What a delivery says of the invariant: one `needs_action` per subject. */
@@ -488,23 +489,20 @@ export class InvariantWatch {
 	}
 
 	/**
-	 * A `needs_action` line's state, for saving to tell a line with
-	 * something new from one said again (`EventDelivery.statePrint`): since
-	 * when its subject has needed action, its clause and its facts.
+	 * A `needs_action` line's edge (`EventDelivery.edgeKey`): since when its
+	 * subject has needed action, and its clause. A new one is said; the same
+	 * one again is not (the facts under it — an agent's status, a pull
+	 * request's checks — are `status`'s, not a reason to say it again).
 	 * Undefined: the subject does not need action now.
 	 */
-	print(event: OrchestratorEvent): string | undefined {
+	edge(event: OrchestratorEvent): string | undefined {
 		if (event.type !== "needs_action") return undefined;
 		const subject = subjectOf(event);
 		const one = this.#reading.needsAction.find(
 			(candidate) => subjectOf(eventOf(candidate)) === subject,
 		);
 		if (one === undefined) return undefined;
-		return [
-			String(this.#since.get(one.key) ?? 0),
-			breachWords(one.breach),
-			...one.facts,
-		].join(" ");
+		return `${String(this.#since.get(one.key) ?? 0)} ${breachWords(one.breach)}`;
 	}
 
 	/** How an agent stands, as of the last reading. */

@@ -1,6 +1,7 @@
 /**
  * The Orchestrator pane in Back and Forward: the hooks that keep its stack —
- * the board with a task over it, and the Terminal tab beside it — and the
+ * the questions or the plan's diagram with a task over either, and the
+ * Terminal tab beside them — and the
  * window's history the same thing.
  *
  * The model holds the history (`model/navigationHistory.ts`); an entry on
@@ -16,16 +17,16 @@
  *
  * - the person opens a card (a click, Enter, a link in a thread):
  *   a navigation, one entry;
- * - its own ‹, Esc, or an answer sent: "up to the board" — Back when Back
- *   leads to the board it was opened from, else a navigation to the board
+ * - its own ‹, Esc, or an answer sent: "up to the page" — Back when Back
+ *   leads to the page it was opened from, else a navigation to that page
  *   (`AppModel.leaveOrchestratorView`);
  * - a task that left the board while it was read, a tab chosen: the
  *   entry on screen written over, as `replaceState` does.
  *
  * And per entry, as a browser keeps scroll and form state per entry, the
- * board's scroll and its folded lanes (`useEntryState`): Back to an entry
+ * page's scroll (`useEntryState`): Back to an entry
  * puts them back as that entry left them; a new entry starts from how the
- * board is now.
+ * page is now.
  */
 
 import {
@@ -54,9 +55,18 @@ export function modelView(
   return snapshot?.orchestratorView;
 }
 
-/** The tab a view is on. */
+/** The tab a view is on: a task, the page it was opened from. */
 export function tabOfView(view: OrchestratorPlaceWire): BoardTab {
-  return view.kind === "terminal" ? "terminal" : "board";
+  switch (view.kind) {
+    case "terminal":
+      return "terminal";
+    case "graph":
+      return "graph";
+    case "task":
+      return view.from === "graph" ? "graph" : "board";
+    case "board":
+      return "board";
+  }
 }
 
 /** The tab the screen opens on: the model's view's, else the one remembered. */
@@ -68,9 +78,21 @@ export function initialTab(snapshot: AppSnapshot | undefined): BoardTab {
 /** What the pane shows on `tab`, read off its memory. */
 export function paneViewOn(tab: BoardTab): OrchestratorPlaceWire {
   if (tab === "terminal") return { kind: "terminal" };
-  return memory.task === undefined
-    ? { kind: "board" }
-    : { kind: "task", id: memory.task.id };
+  const page: OrchestratorPlaceWire =
+    tab === "graph" ? { kind: "graph" } : { kind: "board" };
+  return memory.task === undefined || memory.task.from !== tab
+    ? page
+    : taskView(memory.task.id, tab);
+}
+
+/** A task as a view, opened from `from`. */
+export function taskView(
+  id: number,
+  from: "board" | "graph",
+): OrchestratorPlaceWire {
+  return from === "graph"
+    ? { kind: "task", id, from: "graph" }
+    : { kind: "task", id };
 }
 
 /**
@@ -176,10 +198,9 @@ export function useStackHistory<T>({
   return { open, close, drop };
 }
 
-/** How the board looked at one entry. */
+/** How a page looked at one entry: how far it was scrolled. */
 interface BoardEntryState {
   readonly top: number;
-  readonly folded: { readonly waiting: boolean; readonly closed: boolean };
 }
 
 const boardEntries = new Map<number, BoardEntryState>();
@@ -190,70 +211,37 @@ export function forgetEntryStates(): void {
 }
 
 /**
- * The board's scroll and folded lanes, per history entry.
+ * A page's scroll (the questions, the diagram), per history entry.
  *
  * Written while the entry is on screen, under its id; read back when an
  * entry that has some comes on screen again — Back, Forward, the pane
  * mounting on it. An entry with nothing written yet (a new navigation)
- * takes the board as it is. Only the board's own: a task's view
- * keeps its scroll per task (`orchestratorMemory.ts`).
+ * takes the page as it is. Only the page's own: a task's view keeps its
+ * scroll per task (`orchestratorMemory.ts`).
  */
 export function useEntryState(
   entry: number | undefined,
-  lanes: RefObject<HTMLElement | null>,
-  folded: BoardEntryState["folded"],
-  setFolded: (folded: BoardEntryState["folded"]) => void,
+  page: RefObject<HTMLElement | null>,
 ): void {
-  const pendingTop = useRef<number | undefined>(undefined);
-  const latestFolded = useRef(folded);
-  latestFolded.current = folded;
-  // An entry comes on screen: put back what it had, or file what is here.
+  // An entry comes on screen: put back where it was, or file where it is.
   useLayoutEffect(() => {
     if (entry === undefined) return;
     const saved = boardEntries.get(entry);
     if (saved === undefined) {
-      boardEntries.set(entry, {
-        top: lanes.current?.scrollTop ?? 0,
-        folded: latestFolded.current,
-      });
+      boardEntries.set(entry, { top: page.current?.scrollTop ?? 0 });
       return;
     }
-    const was = latestFolded.current;
-    if (
-      saved.folded.waiting !== was.waiting ||
-      saved.folded.closed !== was.closed
-    ) {
-      memory.folded = { ...saved.folded };
-      setFolded(saved.folded);
-      // Scrolled once the lanes are laid out folded as they were.
-      pendingTop.current = saved.top;
-      return;
-    }
-    if (lanes.current) lanes.current.scrollTop = saved.top;
-  }, [entry, lanes, setFolded]);
-  useLayoutEffect(() => {
-    if (pendingTop.current === undefined) return;
-    if (lanes.current) lanes.current.scrollTop = pendingTop.current;
-    pendingTop.current = undefined;
-  }, [folded, lanes]);
-  // What changes while it is on screen is written under it.
+    if (page.current) page.current.scrollTop = saved.top;
+  }, [entry, page]);
   useEffect(() => {
-    if (entry === undefined) return;
-    const saved = boardEntries.get(entry);
-    boardEntries.set(entry, { top: saved?.top ?? 0, folded });
-  }, [entry, folded]);
-  useEffect(() => {
-    const element = lanes.current;
+    const element = page.current;
     if (!element || entry === undefined) return;
     const onScroll = () => {
-      boardEntries.set(entry, {
-        top: element.scrollTop,
-        folded: latestFolded.current,
-      });
+      boardEntries.set(entry, { top: element.scrollTop });
     };
     element.addEventListener("scroll", onScroll, { passive: true });
     return () => {
       element.removeEventListener("scroll", onScroll);
     };
-  }, [entry, lanes]);
+  }, [entry, page]);
 }

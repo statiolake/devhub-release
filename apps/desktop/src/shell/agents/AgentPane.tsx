@@ -1,4 +1,4 @@
-import { useMemo } from "react";
+import { useMemo, type ReactNode } from "react";
 import type { AppAppearance, AppSnapshot } from "../../ipc/appShell";
 import { runningAgentSurfaces } from "../components/shell/surfacePool";
 import { AgentFailure } from "./AgentFailure";
@@ -6,6 +6,7 @@ import { TerminalSurface } from "../terminal/TerminalSurface";
 import { InjectionStatus } from "../components/shell/InjectionStatus";
 import { SmartButtons } from "./SmartButtons";
 import { ConversationPane } from "./ConversationPane";
+import { ComposerFooterExtra } from "../conversation/BackgroundTasks";
 import type { AgentPresentationWire, AgentWire } from "../../ipc/appShell";
 
 /**
@@ -26,6 +27,7 @@ export function AgentPane({
   appearance,
   activeKey,
   presentation,
+  footerExtra,
 }: {
   readonly snapshot: AppSnapshot;
   readonly appearance: AppAppearance | undefined;
@@ -42,6 +44,11 @@ export function AgentPane({
    * (`main/shell/windowLayout.ts`, `LayoutState.conversation`).
    */
   readonly presentation: AgentPresentationWire;
+  /**
+   * What a GUI Agent's composer footer carries besides its background tasks,
+   * by Agent (the Orchestrator's forks): undefined for none.
+   */
+  readonly footerExtra?: (agentId: string) => ReactNode;
 }) {
   const pool = useMemo(
     () =>
@@ -73,14 +80,18 @@ export function AgentPane({
               surface the pane is. Everything around it — the pool, the
               failure drawn over it, the Smart Buttons — is the same pane. */}
           {surface.presentation === "gui" ? (
-            <ConversationPane
-              agentId={surface.agentId}
-              workspaceId={surface.workspaceId}
-              label={surface.label}
-              cli={cliName(snapshot, surface.agentId)}
-              appearance={appearance}
-              hidden={surface.key !== activeKey}
-            />
+            <ComposerFooterExtra.Provider
+              value={footerExtra?.(surface.agentId) ?? null}
+            >
+              <ConversationPane
+                agentId={surface.agentId}
+                workspaceId={surface.workspaceId}
+                label={surface.label}
+                cli={cliName(snapshot, surface.agentId)}
+                appearance={appearance}
+                hidden={surface.key !== activeKey}
+              />
+            </ComposerFooterExtra.Provider>
           ) : (
             <TerminalSurface
               surfaceKey={surface.key}

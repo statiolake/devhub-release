@@ -12,13 +12,19 @@
  *
  * **From before tasks.** When there is no tasks file yet, the files of the
  * escalation-only design beside it (`escalations.json`, the work records,
- * memos, priorities and requests) are converted once
- * (`model/taskMigration.ts`), the new file written, and the old ones moved
- * aside as `<name>.migrated`.
+ * memos and requests) are converted once (`model/taskMigration.ts`), the
+ * new file written, and the old ones moved aside as `<name>.migrated` (the
+ * priorities' file too, unread: tasks have no priority).
  *
- * Every change goes through the pure operations in `model/tasks.ts` and
- * `model/escalations.ts`; this class numbers, keeps the rules that span
- * tasks (an agent is bound to one open task at most), writes and tells.
+ * **From version 1.** A file of the design before the plan (a stored
+ * status, waits with `--until`) is converted once on load
+ * (`migrateTasksV1`): written as version 2, the old one moved aside as
+ * `orchestrator-tasks.json.v1.migrated`.
+ *
+ * Every change goes through the pure operations in `model/tasks.ts`,
+ * `model/plan.ts`, `model/escalations.ts` and `model/escalationRules.ts`;
+ * this class numbers, keeps the rules that span tasks (an agent is bound
+ * to one open task at most), writes and tells.
  */
 
 import {
@@ -31,9 +37,7 @@ import {
 import { dirname, join } from "node:path";
 import {
 	EscalationError,
-	answerEscalation,
-	createEscalation,
-	isOpen,
+	isPending,
 	resolveEscalation,
 	withdrawEscalation,
 	type Escalation,
@@ -48,20 +52,70 @@ import {
 	editTask,
 	linkTask,
 	observedAgent,
-	setTaskStatus,
+	planOf,
+	setDeadline,
 	tasksFromJson,
 	unbindAgent,
 	unlinkTask,
-	wakeMet,
+	withEdges,
+	withoutEdges,
 	type LiveTaskAgent,
 	type NewTask,
-	type StoredTaskStatus,
 	type Task,
 	type TaskEdit,
-	type TaskWait,
 	type TasksFile,
 } from "../../model/tasks.js";
-import { migrateOldFiles, type OldFiles } from "../../model/taskMigration.js";
+import {
+	migrateOldFiles,
+	migrateTasksV1,
+	type OldFiles,
+} from "../../model/taskMigration.js";
+import {
+	GATE_CONDITIONS_MAX,
+	GateConditionError,
+	type GateCondition,
+	type Satisfier,
+} from "../../model/gateConditions.js";
+import {
+	PlanError,
+	gateRef,
+	isTaskRef,
+	refId,
+	taskRef,
+	type Gate,
+	type NodeRef,
+	type PlanEdge,
+} from "../../model/plan.js";
+import {
+	activateWaiting,
+	answerInFile,
+	raiseEscalation,
+	type AnswerOutcome,
+	type BranchHeads,
+	type RaiseOptions,
+} from "../../model/escalationRules.js";
+
+/** A task as `task new` asks for one: with its place in the plan. */
+export interface NewPlannedTask extends NewTask {
+	/** It comes after these (`--after`). */
+	readonly after?: readonly NodeRef[];
+	/** These come after it (`--before`). */
+	readonly before?: readonly NodeRef[];
+	/** Its own deadline (`--deadline`), epoch ms. */
+	readonly deadline?: number;
+}
+
+/** A gate as `task gate new` asks for one. */
+export interface NewGate {
+	readonly conditions: readonly GateCondition[];
+	readonly by: Satisfier | undefined;
+	/** The nodes it holds (at least one). */
+	readonly before: readonly NodeRef[];
+	readonly after?: readonly NodeRef[];
+	readonly note?: string;
+	readonly expectMs?: number;
+	readonly expectAt?: number;
+}
 
 export interface TaskStoreIo {
 	readonly exists: (path: string) => boolean;
@@ -89,12 +143,17 @@ export const OLD_FILES: Readonly<Record<keyof OldFiles, string>> = {
 	escalations: "escalations.json",
 	work: "orchestrator-work.json",
 	memos: "orchestrator-memos.json",
-	priorities: "orchestrator-priorities.json",
 	requests: "orchestrator-requests.json",
 };
 
-/** `agent keep`'s file: nothing reads it now; moved aside with the rest. */
-const RETIRED_FILES = ["orchestrator-kept.json"];
+/**
+ * `agent keep`'s file and the priorities': nothing reads them now; moved
+ * aside with the rest.
+ */
+const RETIRED_FILES = [
+	"orchestrator-kept.json",
+	"orchestrator-priorities.json",
+];
 
 export class TaskStore {
 	#file: TasksFile;
@@ -132,10 +191,33 @@ export class TaskStore {
 		const path = join(folder, TASKS_FILE);
 		if (!io.exists(path)) return TaskStore.#migrate(folder, path, io, now);
 		try {
-			const file = tasksFromJson(JSON.parse(io.read(path)));
+			const parsed: unknown = JSON.parse(io.read(path));
+			if (
+				typeof parsed === "object" &&
+				parsed !== null &&
+				(parsed as Record<string, unknown>)["version"] === 1
+			) {
+				const converted = migrateTasksV1(parsed, now);
+				const aside = `${path}.v1.migrated`;
+				io.moveAside(path, aside);
+				const store = new TaskStore(path, io, converted.file);
+				store.#commit(converted.file);
+				return {
+					store,
+					refused: undefined,
+					migrated: `the tasks file was converted to the plan (version 2): no stored status, ${String(converted.gates)} gates and ${String(converted.edges)} edges made from the 待機 tasks' waits; the old file was moved aside as ${aside}.`,
+				};
+			}
+			const file = tasksFromJson(parsed);
 			return { store: new TaskStore(path, io, file), refused: undefined };
 		} catch (error: unknown) {
-			if (!(error instanceof SyntaxError || error instanceof EscalationError))
+			if (
+				!(
+					error instanceof SyntaxError ||
+					error instanceof EscalationError ||
+					error instanceof PlanError
+				)
+			)
 				throw error;
 			const aside = `${path}.corrupt`;
 			io.moveAside(path, aside);
@@ -191,7 +273,7 @@ export class TaskStore {
 				unread.length === 0
 					? undefined
 					: `${unread.join(", ")} could not be read and was left out of the conversion to tasks (moved aside as .migrated).`,
-			migrated: `the orchestrator's escalations, work records, memos, priorities and requests were converted to ${String(file.tasks.length)} tasks (${String(open)} open) and ${String(file.escalations.length)} escalations; the old files were moved aside as .migrated.`,
+			migrated: `the orchestrator's escalations, work records, memos and requests were converted to ${String(file.tasks.length)} tasks (${String(open)} open) and ${String(file.escalations.length)} escalations; the old files were moved aside as .migrated.`,
 		};
 	}
 
@@ -246,6 +328,11 @@ export class TaskStore {
 		);
 	}
 
+	/** The id the next task gets. */
+	get nextTaskId(): number {
+		return this.#file.nextTask;
+	}
+
 	get nextEscalationId(): number {
 		return this.#file.nextEscalation;
 	}
@@ -262,6 +349,28 @@ export class TaskStore {
 		);
 	}
 
+	/** When the last review went to the orchestrator (`TasksFile.reviewedAt`). */
+	get reviewedAt(): number | undefined {
+		return this.#file.reviewedAt;
+	}
+
+	setReviewedAt(at: number): void {
+		if (at === this.#file.reviewedAt) return;
+		this.#commit({ ...this.#file, reviewedAt: at });
+	}
+
+	/** The `task.obsolete` notices told (`TasksFile.obsoleteTold`). */
+	get obsoleteTold(): Readonly<Record<string, readonly string[]>> {
+		return this.#file.obsoleteTold ?? {};
+	}
+
+	setObsoleteTold(told: Readonly<Record<string, readonly string[]>>): void {
+		const { obsoleteTold: _old, ...rest } = this.#file;
+		this.#commit(
+			Object.keys(told).length === 0 ? rest : { ...rest, obsoleteTold: told },
+		);
+	}
+
 	/** Called after every change, once it is on disk. */
 	onChange(listener: () => void): () => void {
 		this.#listeners.add(listener);
@@ -272,36 +381,278 @@ export class TaskStore {
 
 	// --- tasks -------------------------------------------------------------------
 
-	createTask(request: NewTask, now: number): Task {
-		const made = createTask(this.#file.nextTask, request, now);
-		this.#commit({
+	/** The file as it stands: what the plan and the rules read. */
+	get file(): TasksFile {
+		return this.#file;
+	}
+
+	/**
+	 * A new task, placed in the plan: after `after`, before `before` (an
+	 * edge that would close a cycle refuses the whole), with its deadline,
+	 * whose denominators are frozen now.
+	 */
+	createTask(request: NewPlannedTask, now: number): Task {
+		const id = this.#file.nextTask;
+		for (const one of request.integrates ?? []) this.requireTask(one);
+		const made = createTask(id, request, now);
+		let file: TasksFile = {
 			...this.#file,
-			nextTask: this.#file.nextTask + 1,
+			nextTask: id + 1,
 			tasks: [...this.#file.tasks, made],
-		});
-		return made;
+		};
+		file = withEdges(
+			file,
+			[
+				...(request.after ?? []).map((from) => ({ from, to: taskRef(id) })),
+				...(request.before ?? []).map((to) => ({ from: taskRef(id), to })),
+			],
+			now,
+		);
+		if (request.deadline !== undefined)
+			file = deadlineIn(file, id, request.deadline, now);
+		this.#commit(file);
+		return this.requireTask(id);
 	}
 
 	edit(id: number, edit: TaskEdit, now: number): Task {
 		return this.#replace(editTask(this.requireTask(id), edit, now));
 	}
 
-	setStatus(
-		id: number,
-		status: StoredTaskStatus,
-		wait: TaskWait,
-		now: number,
-	): Task {
-		return this.#replace(
-			setTaskStatus(this.requireTask(id), status, wait, now),
+	/** Its own deadline, set now (`W0`, `R0` frozen), or taken away. */
+	setDeadline(id: number, at: number | undefined, now: number): Task {
+		this.requireTask(id);
+		this.#commit(
+			at === undefined
+				? {
+						...this.#file,
+						tasks: this.#file.tasks.map((one) =>
+							one.id === id ? setDeadline(one, undefined, now) : one,
+						),
+					}
+				: deadlineIn(this.#file, id, at, now),
 		);
+		return this.requireTask(id);
 	}
 
-	/** A 待機 task's `--until` condition met: noted once (`wakeMet`). */
-	wakeMet(id: number, condition: string, now: number): Task {
-		const task = this.requireTask(id);
-		const next = wakeMet(task, condition, now);
-		return next === task ? task : this.#replace(next);
+	/** DevHub raised escalation `escalation` for task `id`'s deadline passing. */
+	markDeadlineEscalated(id: number, escalation: number): void {
+		const task = this.task(id);
+		if (task?.deadline === undefined) return;
+		this.#replace({
+			...task,
+			deadline: { ...task.deadline, escalated: escalation },
+		});
+	}
+
+	/** Edges added (`to` after `from`): refused whole on a cycle. */
+	addEdges(edges: readonly PlanEdge[], now: number): void {
+		this.#commit(withEdges(this.#file, edges, now));
+	}
+
+	removeEdges(edges: readonly PlanEdge[], now: number): void {
+		this.#commit(withoutEdges(this.#file, edges, now));
+	}
+
+	// --- gates -------------------------------------------------------------------
+
+	gates(): readonly Gate[] {
+		return this.#file.gates;
+	}
+
+	gate(id: number): Gate | undefined {
+		return this.#file.gates.find((one) => one.id === id);
+	}
+
+	requireGate(id: number): Gate {
+		const found = this.gate(id);
+		if (found === undefined)
+			throw new PlanError(
+				`there is no gate=${String(id)}. Run 'devhub --tell task plan'.`,
+			);
+		return found;
+	}
+
+	/**
+	 * A gate, before `before` (and after `after`): refused with no
+	 * satisfier (a gate of times alone is the clock's), with nothing it
+	 * holds, or on a cycle.
+	 */
+	createGate(request: NewGate, now: number): Gate {
+		const conditions = request.conditions;
+		if (conditions.length === 0)
+			throw new GateConditionError(
+				"a gate needs what it waits for: --until <condition> (issue-closed:, pr-merged:, checks-passed:, cmd:, time:, external:).",
+			);
+		if (conditions.length > GATE_CONDITIONS_MAX)
+			throw new GateConditionError(
+				`a gate takes at most ${String(GATE_CONDITIONS_MAX)} --until (any of).`,
+			);
+		const timesOnly = conditions.every((one) => one.kind === "time");
+		const by: Satisfier | undefined =
+			request.by ?? (timesOnly ? { kind: "clock" } : undefined);
+		if (by === undefined)
+			throw new GateConditionError(
+				"a gate names who satisfies it: --by agent=<id>, --by task=<t>, or a party outside DevHub (--by 'human: review', --by 'upstream maintainer'). Nobody driving it is what leaves work waiting for ever.",
+			);
+		if (by.kind === "clock" && !timesOnly)
+			throw new GateConditionError(
+				"--by clock is for a gate of times alone: name who makes the rest true.",
+			);
+		if (by.kind === "task") this.requireTask(by.task);
+		if (request.before.length === 0)
+			throw new GateConditionError(
+				"a gate holds something: --before <task> (the work that waits for it).",
+			);
+		const id = this.#file.nextGate;
+		const gate: Gate = {
+			id,
+			conditions,
+			by,
+			...(request.note === undefined || request.note.trim() === ""
+				? {}
+				: { note: request.note.trim().slice(0, 500) }),
+			...(request.expectMs === undefined ? {} : { expectMs: request.expectMs }),
+			...(request.expectAt === undefined ? {} : { expectAt: request.expectAt }),
+			createdAt: now,
+		};
+		const file = withEdges(
+			{ ...this.#file, nextGate: id + 1, gates: [...this.#file.gates, gate] },
+			[
+				...(request.after ?? []).map((from) => ({ from, to: gateRef(id) })),
+				...request.before.map((to) => ({ from: gateRef(id), to })),
+			],
+			now,
+		);
+		this.#commit(file);
+		return gate;
+	}
+
+	/** A gate met, once (latched): how, in words. Unchanged when met already. */
+	gateMet(id: number, how: string, now: number): Gate {
+		const gate = this.requireGate(id);
+		if (gate.satisfied !== undefined) return gate;
+		const met: Gate = { ...gate, satisfied: { at: now, how } };
+		this.#commit({
+			...this.#file,
+			gates: this.#file.gates.map((one) => (one.id === id ? met : one)),
+			// What waits on it moved: counted.
+			tasks: this.#file.tasks.map((one) =>
+				this.#file.edges.some(
+					(edge) => edge.from === gateRef(id) && edge.to === taskRef(one.id),
+				)
+					? { ...one, rev: one.rev + 1, updatedAt: now }
+					: one,
+			),
+		});
+		return met;
+	}
+
+	/** Who satisfies it, or when it is expected, changed. */
+	editGate(
+		id: number,
+		edit: {
+			readonly by?: Satisfier;
+			readonly expectMs?: number;
+			readonly expectAt?: number;
+			readonly note?: string;
+		},
+	): Gate {
+		const gate = this.requireGate(id);
+		if (edit.by?.kind === "task") this.requireTask(edit.by.task);
+		const { migrated: _migrated, expectMs: _ms, expectAt: _at, ...rest } = gate;
+		const next: Gate = {
+			...(edit.by === undefined ? gate : rest),
+			...(edit.by === undefined ? {} : { by: edit.by }),
+			...(edit.expectMs === undefined && edit.expectAt === undefined
+				? {
+						...(gate.expectMs === undefined ? {} : { expectMs: gate.expectMs }),
+						...(gate.expectAt === undefined ? {} : { expectAt: gate.expectAt }),
+					}
+				: {
+						...(edit.expectMs === undefined ? {} : { expectMs: edit.expectMs }),
+						...(edit.expectAt === undefined ? {} : { expectAt: edit.expectAt }),
+					}),
+			...(edit.note === undefined ? {} : { note: edit.note }),
+		};
+		this.#commit({
+			...this.#file,
+			gates: this.#file.gates.map((one) => (one.id === id ? next : one)),
+		});
+		return next;
+	}
+
+	/** A gate taken out of the plan, with its edges. */
+	removeGate(id: number, now: number): void {
+		this.requireGate(id);
+		const ref = gateRef(id);
+		const touched = new Set(
+			this.#file.edges
+				.filter((edge) => edge.from === ref || edge.to === ref)
+				.flatMap((edge) => [edge.from, edge.to])
+				.filter(isTaskRef)
+				.map(refId),
+		);
+		this.#commit({
+			...this.#file,
+			gates: this.#file.gates.filter((one) => one.id !== id),
+			edges: this.#file.edges.filter(
+				(edge) => edge.from !== ref && edge.to !== ref,
+			),
+			tasks: this.#file.tasks.map((one) =>
+				touched.has(one.id)
+					? { ...one, rev: one.rev + 1, updatedAt: now }
+					: one,
+			),
+		});
+	}
+
+	/**
+	 * A merge conflict between tasks `a` and `b`, reported: an integration
+	 * task, owned by `owner` (bound to it), that brings their changes
+	 * together. It comes after whichever of them is done (its change landed)
+	 * and before whichever is open (it cannot land until the conflict is
+	 * resolved); with both open, before both.
+	 */
+	integrate(
+		request: {
+			readonly a: number;
+			readonly b: number;
+			readonly scopes: readonly string[];
+			readonly owner?: { readonly agentId: string; readonly name: string };
+			readonly note?: string;
+		},
+		now: number,
+	): Task {
+		const a = this.requireTask(request.a);
+		const b = this.requireTask(request.b);
+		if (a.id === b.id)
+			throw new PlanError("a merge conflict is between two tasks.");
+		const scopes =
+			request.scopes.length > 0
+				? request.scopes
+				: [...new Set([...(a.scope ?? []), ...(b.scope ?? [])])];
+		const sides = [a, b];
+		const made = this.createTask(
+			{
+				title: `統合: #${String(a.id)} と #${String(b.id)} のマージ衝突`,
+				scope: scopes,
+				integrates: [a.id, b.id],
+				...(request.owner === undefined
+					? {}
+					: { owner: request.owner.agentId }),
+				...(request.note === undefined ? {} : { memo: request.note }),
+				after: sides
+					.filter((one) => one.done !== undefined)
+					.map((one) => taskRef(one.id)),
+				before: sides
+					.filter((one) => one.done === undefined)
+					.map((one) => taskRef(one.id)),
+			},
+			now,
+		);
+		return request.owner === undefined
+			? made
+			: this.bind(made.id, [request.owner], now);
 	}
 
 	link(
@@ -349,21 +700,26 @@ export class TaskStore {
 	}
 
 	/**
-	 * `task done`: completed. A question still open on it no longer stands:
-	 * it is withdrawn with the completion, never left waiting on a task that
-	 * is over.
+	 * `task done`: completed. A question still pending on it no longer
+	 * stands: it is withdrawn with the completion, never left waiting on a
+	 * task that is over.
 	 */
 	complete(id: number, note: string | undefined, now: number): Task {
 		const done = completeTask(this.requireTask(id), note, now);
-		this.#commit({
-			...this.#file,
-			tasks: this.#file.tasks.map((one) => (one.id === id ? done : one)),
-			escalations: this.#file.escalations.map((one) =>
-				one.taskId === id && isOpen(one)
-					? withdrawEscalation(one, "タスク完了で取り下げ", now)
-					: one,
+		this.#commit(
+			activateWaiting(
+				{
+					...this.#file,
+					tasks: this.#file.tasks.map((one) => (one.id === id ? done : one)),
+					escalations: this.#file.escalations.map((one) =>
+						one.taskId === id && isPending(one)
+							? withdrawEscalation(one, "タスク完了で取り下げ", now)
+							: one,
+					),
+				},
+				now,
 			),
-		});
+		);
 		return done;
 	}
 
@@ -373,16 +729,6 @@ export class TaskStore {
 		if (task?.request === undefined || task.request.sentAt !== undefined)
 			return;
 		this.#replace({ ...task, request: { ...task.request, sentAt: now } });
-	}
-
-	/**
-	 * DevHub's bookkeeping: a bound agent went to work, so a 待機 task is
-	 * 処理中 again (its wait is over; nothing is decided by it).
-	 */
-	agentWorking(agentId: string, now: number): Task | undefined {
-		const task = this.taskOfAgent(agentId);
-		if (task === undefined || task.status !== "waiting") return undefined;
-		return this.#replace(setTaskStatus(task, "in_progress", {}, now));
 	}
 
 	/**
@@ -425,75 +771,76 @@ export class TaskStore {
 
 	// --- escalations ---------------------------------------------------------------
 
-	raise(request: NewEscalation, now: number): Escalation {
-		const task = this.requireTask(request.taskId);
-		if (task.done !== undefined)
-			throw new EscalationError(
-				`task #${String(task.id)} is done: an escalation is about open work.`,
-			);
-		const made = createEscalation(this.#file.nextEscalation, request, now);
-		this.#commit({
-			...this.#file,
-			nextEscalation: this.#file.nextEscalation + 1,
-			escalations: [...this.#file.escalations, made],
-		});
-		return made;
+	/** Registered by the rules (`escalationRules.ts`): refused when it would break them. */
+	raise(
+		request: NewEscalation,
+		now: number,
+		options: RaiseOptions = {},
+	): Escalation {
+		const { file, escalation } = raiseEscalation(
+			this.#file,
+			request,
+			now,
+			options,
+		);
+		this.#commit(file);
+		return escalation;
 	}
 
 	/**
 	 * The person's answer. Reached from the window's bridge, and nothing
-	 * else. Its task goes 処理中: the answer is work to carry out.
+	 * else. "Yes" is checked against its premise and carried out
+	 * (`answerInFile`); one already closed changes nothing.
 	 */
-	answer(id: number, markdown: string, now: number): Escalation {
-		return this.#settle(
-			answerEscalation(this.requireEscalation(id), markdown, now),
-			now,
-		);
+	answer(
+		id: number,
+		markdown: string,
+		now: number,
+		heads: BranchHeads = () => undefined,
+	): { readonly escalation: Escalation; readonly outcome: AnswerOutcome } {
+		const result = answerInFile(this.#file, id, markdown, now, heads);
+		if (result.outcome.kind !== "unchanged") this.#commit(result.file);
+		return { escalation: result.escalation, outcome: result.outcome };
 	}
 
 	/**
 	 * Settled by the person directly (`resolveEscalation`): closed as
-	 * answered, with their words to the agent, and its task 処理中 as an
-	 * answer leaves it. The service checks the instruction was theirs.
+	 * answered, with their words to the agent. The service checks the
+	 * instruction was theirs.
 	 */
 	resolve(
 		id: number,
 		direct: Parameters<typeof resolveEscalation>[1],
 		now: number,
 	): Escalation {
-		return this.#settle(
-			resolveEscalation(this.requireEscalation(id), direct, now),
-			now,
+		const answered = resolveEscalation(this.requireEscalation(id), direct, now);
+		this.#commit(
+			activateWaiting(
+				{
+					...this.#file,
+					escalations: this.#file.escalations.map((one) =>
+						one.id === id ? answered : one,
+					),
+				},
+				now,
+			),
 		);
-	}
-
-	#settle(answered: Escalation, now: number): Escalation {
-		const id = answered.id;
-		const task = this.task(answered.taskId);
-		this.#commit({
-			...this.#file,
-			escalations: this.#file.escalations.map((one) =>
-				one.id === id ? answered : one,
-			),
-			tasks: this.#file.tasks.map((one) =>
-				one.id === task?.id && one.done === undefined
-					? one.status === "in_progress"
-						? { ...one, updatedAt: now }
-						: setTaskStatus(one, "in_progress", {}, now)
-					: one,
-			),
-		});
 		return answered;
 	}
 
 	withdraw(id: number, note: string | undefined, now: number): Escalation {
 		const withdrawn = withdrawEscalation(this.requireEscalation(id), note, now);
-		this.#commit({
-			...this.#file,
-			escalations: this.#file.escalations.map((one) =>
-				one.id === id ? withdrawn : one,
+		this.#commit(
+			activateWaiting(
+				{
+					...this.#file,
+					escalations: this.#file.escalations.map((one) =>
+						one.id === id ? withdrawn : one,
+					),
+				},
+				now,
 			),
-		});
+		);
 		return withdrawn;
 	}
 
@@ -512,4 +859,25 @@ export class TaskStore {
 		this.#file = next;
 		for (const listener of this.#listeners) listener();
 	}
+}
+
+/** Task `id`'s deadline set to `at` now, its `W0` the plan's weight now. */
+function deadlineIn(
+	file: TasksFile,
+	id: number,
+	at: number,
+	now: number,
+): TasksFile {
+	if (!Number.isFinite(at)) throw new PlanError("--deadline is not a time.");
+	if (at <= now)
+		throw new PlanError(
+			"--deadline is in the past: a deadline is for work still ahead.",
+		);
+	const weight0 = planOf(file).weightNow(id, now);
+	return {
+		...file,
+		tasks: file.tasks.map((one) =>
+			one.id === id ? setDeadline(one, { at, setAt: now, weight0 }, now) : one,
+		),
+	};
 }

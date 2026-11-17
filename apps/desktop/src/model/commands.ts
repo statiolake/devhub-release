@@ -917,7 +917,7 @@ export const COMMANDS: readonly CommandDefinition[] = [
   },
   {
     id: "orchestrator_saving",
-    label: "Saving (fewer nudges)",
+    label: "Saving (coalesced deliveries)",
     needs: "nothing",
     category: "Orchestrator",
     defaultKeys: [],

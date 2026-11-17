@@ -142,6 +142,35 @@ describe("[orchestrator] settings", () => {
     ).not.toHaveProperty("delivery_interval");
   });
 
+  it("reads needs_action_reminder (6h) and review_interval (24h), each off or an hour to a week, and does not write the defaults", () => {
+    const config = interpretConfig({});
+    expect(config.orchestrator.needs_action_reminder).toBe("6h");
+    expect(config.orchestrator.review_interval).toBe("24h");
+    expect(
+      configDocument(defaultConfig())["orchestrator"] ?? {},
+    ).not.toHaveProperty("review_interval");
+    const read = interpretConfig({
+      orchestrator: { needs_action_reminder: "off", review_interval: "12h" },
+    }).orchestrator;
+    expect(read.needs_action_reminder).toBe("off");
+    expect(read.review_interval).toBe("12h");
+    expect(
+      configDocument({ ...defaultConfig(), orchestrator: read })[
+        "orchestrator"
+      ],
+    ).toMatchObject({ needs_action_reminder: "off", review_interval: "12h" });
+    for (const key of ["needs_action_reminder", "review_interval"] as const) {
+      for (const bad of ["30m", "8d", "soon", "1"])
+        expect(
+          orchestratorProblem({ ...DEFAULT_ORCHESTRATOR, [key]: bad }),
+        ).toBe(key);
+      for (const good of ["off", "1h", "6h", "168h"])
+        expect(
+          orchestratorProblem({ ...DEFAULT_ORCHESTRATOR, [key]: good }),
+        ).toBeUndefined();
+    }
+  });
+
   it("loads a retired wait_reminder_interval, reminder_interval and retired event patterns, leaves them out, and says so", () => {
     const document = {
       orchestrator: {

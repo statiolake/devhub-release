@@ -12,11 +12,15 @@
  *
  * Everything the orchestrator is told is about a **task** (`model/tasks.ts`):
  * the invariant (`invariant.ts`) is read here on every projection, and
- * every delivery carries the subjects that need action then (`standing`); a
- * 待機 task whose subjects' facts moved is said (`task.changed`), and once
- * per time when its `--check-at` came. An agent bound to a 待機 task going
- * to work moves it to 処理中 (`TaskStore.agentWorking`): DevHub's
- * bookkeeping, never a decision. When the person writes from an agent's
+ * every delivery carries the subjects that need action then (`standing`).
+ * **The plan** (`model/plan.ts`) is read here too: a task's 待機 is derived
+ * from it, a gate is met when DevHub sees its condition hold (an item's
+ * state, a command's exit, a time) and a task it frees is said
+ * (`task.runnable`); its nudges — unplaced, behind, a scope conflict, the
+ * deepest stalled node — are `needs_action` subjects, and one timer is
+ * armed for the next moment any of it can change by time alone (a
+ * deadline's crossing, a stall, a time gate). A deadline that passes is an
+ * escalation to the person. When the person writes from an agent's
  * own composer (`personSent`) to an agent the orchestrator is responsible
  * for — a managed one, or one bound to an open task — the orchestrator is
  * told (`task.human_direct`, a burst gathered into one): it is the person's
@@ -32,32 +36,48 @@ import type {
 	AgentOrchestrationWire,
 	EscalationWire,
 	OrchestratorBoardWire,
+	GateWire,
 	OrchestratorNextDeliveryWire,
+	PlanNodeWire,
 	TaskAgentWire,
+	TaskPlanWire,
 	TaskWire,
 	UsageLimitsWire,
 } from "../../ipc/contract.js";
 import {
 	escalationState,
 	isOpen,
+	isPending,
 	type Escalation,
 	type NewEscalation,
 } from "../../model/escalations.js";
 import {
-	byPriority,
-	priorityOf,
+	planOf,
 	taskStatus,
 	type LiveTaskAgent,
-	type NewTask,
-	type StoredTaskStatus,
 	type Task,
 	type TaskAgent,
 	type TaskEdit,
-	type TaskWait,
 	type TaskStatus,
 } from "../../model/tasks.js";
+import {
+	Plan,
+	gateRef,
+	isTaskRef,
+	refId,
+	refWords,
+	taskRef,
+	type Gate,
+	type NodeRef,
+	type PlanEdge,
+	type TaskActivity,
+} from "../../model/plan.js";
+import type { BranchHeads } from "../../model/escalationRules.js";
+import type { PlanNeed } from "./invariant.js";
+import type { NewGate, NewPlannedTask } from "./taskStore.js";
 import type { OrchestratorConfig } from "../../model/orchestratorSettings.js";
 import { workStatus } from "../../model/conversation.js";
+import { agentAtWork } from "../../model/domain.js";
 import type { TaskStore } from "./taskStore.js";
 import {
 	customTypeProblem,
@@ -99,15 +119,19 @@ import {
 	type StaleItem,
 	type StaleReason,
 } from "./staleness.js";
-import { nextTriageAt } from "./triage.js";
+import { nextReviewAt, reviewIntervalMs } from "./triage.js";
+import { ForkPool, type ForkPorts, type ForkView } from "./forks.js";
 import {
 	CMD_TIMEOUT_MS,
 	conditionShort,
 	conditionWords,
 	itemConditionMet,
-	type WaitCondition,
-	type WaitItemFacts,
-} from "../../model/waitConditions.js";
+	isPerson,
+	satisfierWords,
+	type GateCondition,
+	type GateItemFacts,
+	type Satisfier,
+} from "../../model/gateConditions.js";
 import {
 	usageThresholdRelevant,
 	type UsageWindowNow,
@@ -195,7 +219,7 @@ export interface OrchestratorServicePorts {
 		window: string,
 	) => UsageWindowNow | undefined;
 	/**
-	 * Run a 待機 task's `cmd:` condition once, on `machine` (`local`,
+	 * Run a gate's `cmd:` condition once, on `machine` (`local`,
 	 * `ssh:<host>`; absent: this one) in `folder`, at most `timeoutMs`: its
 	 * exit code (null: it did not exit — timed out, killed, could not
 	 * start). `cancel` stops it. Absent: `cmd:` conditions never run.
@@ -218,6 +242,25 @@ export interface OrchestratorServicePorts {
 		machine: string,
 		folder: string,
 	) => string | undefined;
+	/**
+	 * How DevHub forks the orchestrator's session for each delivery
+	 * (`forks.ts`, `[orchestrator] fork_deliveries`): start, read and close
+	 * a fork's agent. Absent: every delivery goes to the orchestrator itself.
+	 */
+	readonly forks?: Pick<
+		ForkPorts,
+		"problem" | "start" | "finished" | "close" | "activity"
+	>;
+	/**
+	 * The heads of the branches escalations rest on (`--branch NAME@SHA`),
+	 * read when "yes" arrives: by name, in the folder of task `taskId`'s
+	 * agents. Absent: none can be read, and a "yes" resting on a branch is
+	 * not carried out.
+	 */
+	readonly branchHeads?: (
+		taskId: number,
+		branches: readonly string[],
+	) => Promise<Readonly<Record<string, string>>>;
 	readonly now?: () => number;
 	readonly setTimer?: (ms: number, run: () => void) => { cancel(): void };
 	readonly log?: (line: string) => void;
@@ -356,16 +399,6 @@ export interface EventLogView {
 	readonly event: Record<string, unknown>;
 }
 
-/** A task's `--check-at` dropped because it came while off. */
-export interface ExpiredWake {
-	readonly taskId: number;
-	readonly title: string;
-	/** The `--check-at` it was given. */
-	readonly checkAt: number;
-	/** When DevHub saw it come, while off. */
-	readonly droppedAt: number;
-}
-
 /** A task's escalation as the board carries it. */
 export function escalationWire(one: Escalation): EscalationWire {
 	return {
@@ -373,6 +406,10 @@ export function escalationWire(one: Escalation): EscalationWire {
 		taskId: one.taskId,
 		title: one.title,
 		state: escalationState(one),
+		...(one.recommendation === undefined
+			? {}
+			: { recommendation: one.recommendation }),
+		...(one.after === undefined ? {} : { after: one.after }),
 		question: one.question,
 		...(one.answer === undefined ? {} : { answer: one.answer }),
 		...(one.withdrawn === undefined ? {} : { withdrawn: one.withdrawn }),
@@ -411,10 +448,12 @@ export class OrchestratorService {
 	readonly #status = new Map<string, string>();
 	#revision = 0;
 	#timer: { cancel(): void } | undefined;
-	/** `taskId@checkAt`, once told: one `due` per time. */
-	readonly #dueTold = new Set<string>();
-	/** The check-back times that came while off, per task (`expiredWhileOff`). */
-	readonly #expired = new Map<number, ExpiredWake>();
+	/** The open tasks waiting in the plan at the last look (undefined: none yet). */
+	#waitingSeen: Set<number> | undefined;
+	/** When an agent of each open task was last seen at work. */
+	readonly #lastWork = new Map<number, number>();
+	/** The plan's nudges as last read (`#planNeeds`). */
+	#planNeeds: readonly PlanNeed[] = [];
 	/** The invariant's subjects and their time. */
 	readonly #invariant: InvariantWatch;
 	/** The agents the invariant was last read with. */
@@ -427,10 +466,13 @@ export class OrchestratorService {
 	#resetTimer: { cancel(): void } | undefined;
 	/** The requests handed to the dispatcher this run (held or delivered). */
 	readonly #queuedRequests = new Set<number>();
-	/** What the next triage is counted from: the last, or the mode going on. */
-	#triageAnchor: number | undefined;
-	/** When the last `triage` went out to the orchestrator. */
-	#triagedAt: number | undefined;
+	/**
+	 * When the orchestrator was started this run (its `init` reads the
+	 * board): the next review counts from it, or from the last review.
+	 */
+	#startedAt: number | undefined;
+	/** When the review was last asked for (dispatched): asked once. */
+	#reviewAskedAt: number | undefined;
 	/** The open tasks that may be stale, since when, and why. */
 	#stale = new Map<
 		number,
@@ -442,9 +484,19 @@ export class OrchestratorService {
 	 */
 	readonly #seenOpen = new Map<number, Set<string>>();
 	/**
-	 * The `cmd:` conditions running, by `taskId␀command␀every`: the timer to
-	 * its next run, and the run under way. Brought in line with the tasks on
-	 * every projection (`#syncCommands`), stopped with `dispose`.
+	 * The closed items each open task links that its `task.obsolete` has
+	 * said, as `<URL key> <closed|merged>`: each closing is said once — one
+	 * closed when first read too (`firstRead`) — and one that opens again is
+	 * forgotten, so its next closing is said. Kept in the tasks file
+	 * (`obsoleteTold`), so a restart does not say it again; read from it on
+	 * the first look.
+	 */
+	#obsoleteTold: Map<number, Set<string>> | undefined;
+	/**
+	 * The gates' `cmd:` conditions running, by `gateId␀command␀every`: the
+	 * timer to its next run, and the run under way. Brought in line with the
+	 * open gates on every projection (`#syncCommands`), stopped with
+	 * `dispose`.
 	 */
 	readonly #commands = new Map<
 		string,
@@ -454,14 +506,34 @@ export class OrchestratorService {
 		}
 	>();
 
+	/** The forks of the orchestrator's session, one per delivery (`forks.ts`). */
+	readonly #forks: ForkPool | undefined;
+
 	constructor(private readonly ports: OrchestratorServicePorts) {
 		this.#mode = new OrchestratorModeControl(ports.mode ?? LAUNCH_MODE);
+		const forks = ports.forks;
+		this.#forks =
+			forks === undefined
+				? undefined
+				: new ForkPool({
+						...forks,
+						enabled: () => this.ports.settings().fork_deliveries,
+						busy: (agentId) => this.ports.busy?.(agentId) ?? false,
+						deliver: (agentId, text) => {
+							this.ports.deliver(agentId, text);
+						},
+						now: () => this.#now(),
+						...(ports.log === undefined ? {} : { log: ports.log }),
+						...(ports.setTimer === undefined
+							? {}
+							: { setTimer: ports.setTimer }),
+						changed: () => {
+							this.publish();
+						},
+					});
 		this.events = new EventDispatcher({
-			high: (subject) => this.#isHigh(subject),
 			mode: this.#mode.mode,
-			inProgress: () => this.#inProgressTasks().length,
-			inProgressSubject: (subject) => this.#inProgressSubject(subject),
-			statePrint: (event) => this.#invariant.print(event),
+			edgeKey: (event) => this.#invariant.edge(event),
 			orchestrator: () => this.orchestratorAgentId,
 			settings: () => this.ports.settings(),
 			context: (agentId) =>
@@ -469,6 +541,8 @@ export class OrchestratorService {
 			deliver: (agentId, text) => {
 				this.ports.deliver(agentId, text);
 			},
+			forward: (agentId, texts, events) =>
+				this.#forks?.offer(agentId, { texts, events }) ?? false,
 			...(ports.busy === undefined ? {} : { busy: ports.busy }),
 			relevant: (event) => this.#relevant(event),
 			standing: () => this.#invariant.due(),
@@ -495,12 +569,6 @@ export class OrchestratorService {
 		this.timers.sync();
 		this.#invariant = new InvariantWatch({
 			dispatch: (event) => {
-				// A wait that says what wakes it (`--until`, or a time) is not
-				// woken by whatever else its links do.
-				if (event.type === "task.changed") {
-					const task = this.#store().task(event.taskId);
-					if (task !== undefined && !wokenBySubjects(task)) return;
-				}
 				this.events.dispatch(event);
 			},
 			now: () => this.#now(),
@@ -509,6 +577,8 @@ export class OrchestratorService {
 		// reads: read it again, not on the next tick.
 		ports.store.onChange(() => {
 			this.#watchInvariant();
+			// The graph moved: the plan's next moment is armed again.
+			this.#schedule(this.#now());
 			this.publish();
 		});
 	}
@@ -558,9 +628,13 @@ export class OrchestratorService {
 	 */
 	#relevant(event: OrchestratorEvent): boolean {
 		switch (event.type) {
-			case "task.changed": {
-				const task = this.#store().task(event.taskId);
-				return task !== undefined && this.statusOf(task) === "waiting";
+			case "task.runnable": {
+				const task = this.#store().task(event.task.id);
+				return (
+					task !== undefined &&
+					task.done === undefined &&
+					this.plan().taskState(task.id) === "runnable"
+				);
 			}
 			case "task.obsolete": {
 				const task = this.#store().task(event.task.id);
@@ -658,29 +732,18 @@ export class OrchestratorService {
 
 	// --- tasks ---------------------------------------------------------------------
 
-	/** A task's status as the board files it: 回答待ち derived. */
+	/** The plan as the file holds it now (`model/plan.ts`). */
+	plan(): Plan {
+		return planOf(this.#store().file);
+	}
+
+	/** A task's status as the board files it: 回答待ち and 待機 derived. */
 	statusOf(task: Task): TaskStatus {
-		return taskStatus(task, this.#store().escalationsOf(task.id));
-	}
-
-	#inProgressTasks(): readonly Task[] {
-		return this.#store()
-			.tasks()
-			.filter((one) => this.statusOf(one) === "in_progress");
-	}
-
-	/** Whether a line's subject is a task in progress (処理中). */
-	#inProgressSubject(subject: string): boolean {
-		const match = /^task (\d+)$/u.exec(subject);
-		if (match === null) return false;
-		const task = this.#store().task(Number(match[1]));
-		return task !== undefined && this.statusOf(task) === "in_progress";
-	}
-
-	#isHigh(subject: string): boolean {
-		const match = /^task (\d+)$/u.exec(subject);
-		if (match === null) return false;
-		return this.#store().task(Number(match[1]))?.priority === "high";
+		return taskStatus(
+			task,
+			this.#store().escalationsOf(task.id),
+			task.done === undefined && this.plan().taskState(task.id) === "waiting",
+		);
 	}
 
 	tasks(): readonly Task[] {
@@ -700,22 +763,137 @@ export class OrchestratorService {
 		return this.#store().taskOfAgent(agentId);
 	}
 
-	newTask(request: NewTask): Task {
+	/**
+	 * The orchestrator dispatches only runnable tasks: refused, naming what
+	 * it waits for, when task `id` is waiting in the plan.
+	 */
+	requireRunnable(id: number): Task {
+		const task = this.#store().requireTask(id);
+		const plan = this.plan();
+		if (task.done !== undefined || plan.taskState(id) !== "waiting")
+			return task;
+		const pending = plan
+			.pending(taskRef(id))
+			.map((ref) => this.#nodeWords(plan, ref));
+		throw new Error(
+			`task #${String(id)} is waiting in the plan, on ${pending.join(", ")}: only a runnable task is dispatched. Drive what it waits on (devhub --tell task plan), or change the plan (task after ${String(id)} … --remove).`,
+		);
+	}
+
+	/** `task=7「…」`, `gate=3 (#123 が閉じたら, by upstream maintainer)`. */
+	#nodeWords(plan: Plan, ref: NodeRef): string {
+		if (isTaskRef(ref))
+			return `task=${String(refId(ref))}「${plan.title(ref)}」`;
+		const gate = plan.gate(refId(ref));
+		return gate === undefined
+			? refWords(ref)
+			: `gate=${String(gate.id)} (${gate.conditions.map(conditionShort).join(" / ")}, by ${satisfierWords(gate.by)})`;
+	}
+
+	newTask(request: NewPlannedTask): Task {
 		return this.#store().createTask(request, this.#now());
 	}
 
 	editTask(id: number, edit: TaskEdit): Task {
-		const task = this.#store().edit(id, edit, this.#now());
-		// A task made high may let a nudge about it go in saving.
-		if (edit.priority !== undefined) this.events.flush();
-		return task;
+		return this.#store().edit(id, edit, this.#now());
 	}
 
-	setTaskStatus(id: number, status: StoredTaskStatus, wait: TaskWait): Task {
-		const task = this.#store().setStatus(id, status, wait, this.#now());
-		// Parked on a time: the timer looks for it.
+	/** Its own deadline set now (its denominators frozen), or taken away. */
+	setDeadline(id: number, at: number | undefined): Task {
+		return this.#store().setDeadline(id, at, this.#now());
+	}
+
+	/** Edges added: `to` after `from`. */
+	addEdges(edges: readonly PlanEdge[]): void {
+		this.#store().addEdges(edges, this.#now());
+	}
+
+	removeEdges(edges: readonly PlanEdge[]): void {
+		this.#store().removeEdges(edges, this.#now());
+	}
+
+	gates(): readonly Gate[] {
+		return this.#store().gates();
+	}
+
+	newGate(request: NewGate): Gate {
+		const gate = this.#store().createGate(request, this.#now());
+		// A condition already true is met at once.
 		this.observe();
-		return task;
+		return this.#store().gate(gate.id) ?? gate;
+	}
+
+	/** `task gate pass`: the orchestrator says the gate's condition came. */
+	passGate(id: number, note: string | undefined): Gate {
+		const how = `passed by the orchestrator${note === undefined || note.trim() === "" ? "" : `: ${note.trim().slice(0, 300)}`}`;
+		const met = this.#store().gateMet(id, how, this.#now());
+		this.#stopCommands(id);
+		return met;
+	}
+
+	editGate(id: number, edit: Parameters<TaskStore["editGate"]>[1]): Gate {
+		return this.#store().editGate(id, edit);
+	}
+
+	removeGate(id: number): void {
+		this.#stopCommands(id);
+		this.#store().removeGate(id, this.#now());
+	}
+
+	/**
+	 * A merge conflict between tasks `a` and `b`, reported: an integration
+	 * task, owned by `owner` (by full id; else the live agent of the open
+	 * one), so the person never resolves merges (`TaskStore.integrate`).
+	 */
+	integrate(request: {
+		readonly a: number;
+		readonly b: number;
+		readonly scopes: readonly string[];
+		readonly owner?: string;
+		readonly note?: string;
+	}): Task {
+		const names = new Map(this.ports.agents().map((one) => [one.id, one.name]));
+		const open = [request.b, request.a]
+			.map((id) => this.#store().requireTask(id))
+			.filter((one) => one.done === undefined);
+		const owner =
+			request.owner ??
+			open
+				.flatMap((one) => [...one.agents].reverse())
+				.find((agent) => names.has(agent.agentId))?.agentId;
+		const made = this.#store().integrate(
+			{
+				a: request.a,
+				b: request.b,
+				scopes: request.scopes,
+				...(owner === undefined
+					? {}
+					: {
+							owner: {
+								agentId: owner,
+								name: names.get(owner) ?? owner.slice(0, 8),
+							},
+						}),
+				...(request.note === undefined ? {} : { note: request.note }),
+			},
+			this.#now(),
+		);
+		const titled = (id: number) => ({
+			id,
+			title: this.#store().task(id)?.title ?? "",
+		});
+		this.events.dispatch({
+			type: "task.integration",
+			task: { id: made.id, title: made.title },
+			between: [titled(request.a), titled(request.b)],
+			...(owner === undefined
+				? {}
+				: {
+						owner: { id: owner, name: names.get(owner) ?? owner.slice(0, 8) },
+					}),
+			scopes: made.scope ?? [],
+		});
+		return made;
 	}
 
 	linkTask(
@@ -749,7 +927,10 @@ export class OrchestratorService {
 	}
 
 	completeTask(id: number, note: string | undefined): Task {
-		return this.#store().complete(id, note, this.#now());
+		const done = this.#store().complete(id, note, this.#now());
+		// What waits on it may be runnable now.
+		this.observe();
+		return done;
 	}
 
 	/**
@@ -812,7 +993,7 @@ export class OrchestratorService {
 	// --- the person's requests ---------------------------------------------------
 
 	/**
-	 * The person's request, from the board's +: a 待機 task made with their
+	 * The person's request, from the board's +: a task made with their
 	 * words (its title their first line), and the words delivered at once as
 	 * theirs — held while off, or until an orchestrator runs.
 	 */
@@ -881,16 +1062,15 @@ export class OrchestratorService {
 	#apply(changes: readonly ModeChange[]): number {
 		let delivered = 0;
 		for (const change of changes) {
-			// On from off: the next triage counts from now (the turn-on's
-			// delivery has the orchestrator look at the board already).
-			if (change.from === "off") this.#triageAnchor = this.#now();
+			// A review that came due while off goes with the turn-on's delivery.
+			if (change.from === "off") this.#announceTriage(this.#now());
 			delivered += this.events.setMode(change.to);
 			this.ports.log?.(
 				`[devhub] orchestrator mode ${change.from} → ${change.to} (${change.by === "person" ? "chosen" : change.to === "saving" ? "usage over saving_threshold" : "usage back under"})`,
 			);
 		}
 		this.#armReset();
-		// Full and saving triage at different intervals.
+		// A review due while off goes now that it is on.
 		if (changes.length > 0) this.#schedule(this.#now());
 		if (changes.length > 0) {
 			const last = changes.at(-1)!;
@@ -919,25 +1099,41 @@ export class OrchestratorService {
 		);
 	}
 
-	// --- triage ------------------------------------------------------------------
+	// --- the review (triage) -------------------------------------------------------
 
+	/** When the last review went to the orchestrator (kept across launches). */
 	get triagedAt(): number | undefined {
-		return this.#triagedAt;
+		return this.#store().reviewedAt;
 	}
 
-	/** When the next triage is due; undefined while off or with no orchestrator. */
+	/**
+	 * When the next review is due (`triage.ts`): `review_interval` after the
+	 * last review, the orchestrator's start or the last ask, whichever is
+	 * latest. Undefined while off, with the review off, or with no
+	 * orchestrator.
+	 */
 	get nextTriageAt(): number | undefined {
 		if (this.orchestratorAgentId === undefined) return undefined;
-		return nextTriageAt(this.#mode.mode, this.#triageAnchor);
+		const anchors = [
+			this.#store().reviewedAt,
+			this.#startedAt,
+			this.#reviewAskedAt,
+		].filter((at): at is number => at !== undefined);
+		return nextReviewAt(
+			this.#mode.mode,
+			anchors.length === 0 ? undefined : Math.max(...anchors),
+			reviewIntervalMs(this.ports.settings().review_interval),
+			this.#now(),
+		);
 	}
 
 	/** Its time came: ask the orchestrator to look at every open task again. */
 	#announceTriage(now: number): void {
 		const due = this.nextTriageAt;
 		if (due === undefined || due > now) return;
-		this.#triageAnchor = now;
+		this.#reviewAskedAt = now;
 		this.#observeStale();
-		const previous = this.#triagedAt;
+		const previous = this.#store().reviewedAt;
 		const tasks: TriageTask[] = this.#store()
 			.tasks()
 			.filter((one) => one.done === undefined)
@@ -947,7 +1143,6 @@ export class OrchestratorService {
 					id: one.id,
 					title: one.title,
 					status: this.statusOf(one) as TriageTask["status"],
-					...(one.priority === undefined ? {} : { priority: one.priority }),
 					...(stale === undefined
 						? {}
 						: {
@@ -969,8 +1164,8 @@ export class OrchestratorService {
 	/** Assign the orchestrator agent, and tell it it has started. */
 	assign(agentId: string, initPrompt?: string): void {
 		this.#store().setOrchestrator(agentId);
-		// `init` reads the board: the first triage is an interval away.
-		this.#triageAnchor = this.#now();
+		// `init` reads the board: the first review is an interval away.
+		this.#startedAt = this.#now();
 		if (initPrompt !== undefined) this.ports.deliver(agentId, initPrompt);
 		else this.events.dispatch({ type: "init" });
 		// Requests sent while none ran: after init, each as the person's words.
@@ -979,6 +1174,34 @@ export class OrchestratorService {
 
 	release(): void {
 		this.#store().setOrchestrator(undefined);
+		this.#forks?.release();
+	}
+
+	/**
+	 * The person's "deliver to the router instead" on fork `key` that failed:
+	 * the orchestrator itself is sent its delivery now.
+	 */
+	routeFork(key: string): void {
+		if (this.#forks?.routeFailed(key) !== true)
+			throw new Error(
+				`fork ${key} is not one that failed with its delivery still held`,
+			);
+	}
+
+	/** Whether `agentId` is a fork DevHub made of the orchestrator's session. */
+	isFork(agentId: string): boolean {
+		return this.#forks?.isFork(agentId) ?? false;
+	}
+
+	/** The forks running and waiting, and the summaries the router has not had. */
+	forks(): {
+		readonly forks: readonly ForkView[];
+		readonly pending: readonly string[];
+	} {
+		return {
+			forks: this.#forks?.list() ?? [],
+			pending: this.#forks?.pending ?? [],
+		};
 	}
 
 	// --- escalations ---------------------------------------------------------
@@ -1004,10 +1227,45 @@ export class OrchestratorService {
 		return this.#store().nextEscalationId;
 	}
 
-	/** The person's answer, from the window: closes it, its task 処理中. */
-	answer(id: number, markdown: string): Escalation {
-		const answered = this.#store().answer(id, markdown, this.#now());
+	/**
+	 * The person's answer, from the window. "Yes" is checked against its
+	 * premise — the branch heads read now — and carried out, or, the
+	 * premise moved, withdrawn and said (`escalation_withdrawn`); words are
+	 * the orchestrator's to act on. An answer to one already closed changes
+	 * nothing and tells nothing (`escalationRules.ts`).
+	 */
+	async answer(id: number, markdown: string): Promise<Escalation> {
+		const asked = this.#store().requireEscalation(id);
+		const branches = Object.keys(asked.premise?.branches ?? {});
+		const heads: Readonly<Record<string, string>> =
+			branches.length === 0 || this.ports.branchHeads === undefined
+				? {}
+				: await this.ports
+						.branchHeads(asked.taskId, branches)
+						.catch(() => ({}));
+		const read: BranchHeads = (name) => heads[name];
+		const { escalation: answered, outcome } = this.#store().answer(
+			id,
+			markdown,
+			this.#now(),
+			read,
+		);
+		if (outcome.kind === "unchanged") return answered;
 		const task = this.#store().task(answered.taskId);
+		if (outcome.kind === "stale") {
+			this.events.dispatch({
+				type: "escalation_withdrawn",
+				task: {
+					id: answered.taskId,
+					...(task === undefined ? {} : { title: task.title }),
+				},
+				escalationId: answered.id,
+				title: answered.title,
+				reasons: outcome.reasons,
+			});
+			this.observe();
+			return answered;
+		}
 		const names = new Map(this.ports.agents().map((one) => [one.id, one.name]));
 		this.events.dispatch({
 			type: "escalation_answered",
@@ -1029,7 +1287,18 @@ export class OrchestratorService {
 						: { option: answered.answer.option }),
 				},
 			],
+			...(outcome.kind === "accepted" && answered.recommendation !== undefined
+				? {
+						accepted: {
+							recommendation: answered.recommendation.text,
+							...(outcome.executed === undefined
+								? {}
+								: { executed: outcome.executed }),
+						},
+					}
+				: {}),
 		});
+		this.observe();
 		return answered;
 	}
 
@@ -1047,9 +1316,9 @@ export class OrchestratorService {
 
 	/**
 	 * Every agent that went from waiting (idle, or stopped on a question) to
-	 * working since the last projection: its 待機 task is 処理中 again; and
-	 * when the person's own composer set it going and its task has an open
-	 * question, the orchestrator is told (`task.human_direct`).
+	 * working since the last projection: when the person's own composer set
+	 * it going and its task has an open question, the orchestrator is told
+	 * (`task.human_direct`).
 	 */
 	#watchWorking(agents: readonly LiveAgent[], now: number): void {
 		const before = new Map(this.#status);
@@ -1082,7 +1351,7 @@ export class OrchestratorService {
 			return;
 		}
 		const task = this.#store().taskOfAgent(agent.id);
-		if (task !== undefined) this.#store().agentWorking(agent.id, now);
+		if (task !== undefined) this.#lastWork.set(task.id, now);
 		// The orchestrator's own: bound to an open task, or managed.
 		if (!byPerson || (task === undefined && !this.#managed(agent.id))) return;
 		this.#gatherDirect(agent.id, now);
@@ -1178,7 +1447,7 @@ export class OrchestratorService {
 				: this.#closeDirectly(
 						this.#store()
 							.escalations()
-							.filter((one) => one.taskId === task.id && isOpen(one))
+							.filter((one) => one.taskId === task.id && isPending(one))
 							.map((one) => one.id),
 						agentId,
 						sentAt,
@@ -1263,8 +1532,9 @@ export class OrchestratorService {
 		const now = this.#now();
 		const agents = this.#agents();
 		this.#watchWorking(agents, now);
-		this.#announceDue(now);
+		this.#forks?.observe(agents);
 		this.#announceTriage(now);
+		this.#watchDeadlines(now);
 		// An orchestrator restored with DevHub picks up the requests kept.
 		this.#releaseRequests();
 		this.#watchInvariant();
@@ -1308,7 +1578,7 @@ export class OrchestratorService {
 				continue;
 			}
 			if (event.type === "triage") {
-				this.#triagedAt = this.#now();
+				this.#store().setReviewedAt(this.#now());
 				continue;
 			}
 			if (event.type === "escalation_answered" && orchestrator !== undefined)
@@ -1316,48 +1586,64 @@ export class OrchestratorService {
 		}
 	}
 
-	// --- 待機: parked, maybe with a time to look again ----------------------------
-
-	/** Every 待機 task whose `--check-at` has come is told, once per time. */
-	#announceDue(now: number): void {
-		if (this.orchestratorAgentId === undefined) return;
-		for (const task of this.#store().tasks()) {
-			if (task.checkAt === undefined || task.checkAt > now) continue;
-			if (this.statusOf(task) !== "waiting") continue;
-			const key = `${String(task.id)}@${String(task.checkAt)}`;
-			if (this.#dueTold.has(key)) continue;
-			this.#dueTold.add(key);
-			const entry = this.events.dispatch({
-				type: "task.changed",
-				taskId: task.id,
-				reasons: ["due"],
-				checkAt: task.checkAt,
-			});
-			if (entry.fate === "dropped" && entry.reason === "off")
-				this.#expired.set(task.id, {
-					taskId: task.id,
-					title: task.title,
-					checkAt: task.checkAt,
-					droppedAt: now,
-				});
-		}
-	}
+	// --- the plan's deadlines ------------------------------------------------------
 
 	/**
-	 * The check-back times that came while off and were dropped, for as long
-	 * as the task waits with that time. Oldest first.
+	 * Each deadline that has passed with its task open is an escalation to
+	 * the person, once per deadline: DevHub's own, its recommendation to
+	 * move the deadline to now plus the work left at the pace it was set
+	 * with (reversible: it can be moved again), waiting after any pending
+	 * escalation it overlaps.
 	 */
-	expiredWhileOff(): readonly ExpiredWake[] {
-		for (const [id, one] of [...this.#expired]) {
-			const task = this.#store().task(id);
-			if (
-				task === undefined ||
-				task.checkAt !== one.checkAt ||
-				this.statusOf(task) !== "waiting"
-			)
-				this.#expired.delete(id);
+	#watchDeadlines(now: number): void {
+		const plan = this.plan();
+		for (const task of plan.deadlineRoots()) {
+			const deadline = task.deadline!;
+			if (deadline.at > now || deadline.escalated !== undefined) continue;
+			const remaining = plan.remaining(taskRef(task.id), now);
+			const pace = Math.max(1, Plan.pace(deadline));
+			const next = now + Math.max(3_600_000, Math.ceil(remaining * pace));
+			const when = (at: number) => new Date(at).toISOString();
+			try {
+				const made = this.#store().raise(
+					{
+						taskId: task.id,
+						title: `期限を過ぎた: ${task.title}`.slice(0, 200),
+						markdown: [
+							"## 背景",
+							`task=${String(task.id)}「${task.title}」の期限 ${when(deadline.at)} を過ぎました。残りの作業は見積もりで約 ${String(Math.round(remaining / 3_600_000))} 時間分です。`,
+							"",
+							"## 決めてほしいこと",
+							`期限を ${when(next)} に延ばしてよいか。`,
+							"",
+							"## 人に聞く理由",
+							"期限はあなたが決めたものです。延ばすか、範囲を減らすかはあなたの判断です。",
+							"",
+							"## 推奨",
+							`期限を ${when(next)} にする (同じペースで残りを終える見込み)。あとでまた変えられます。範囲を減らすなら、その指示を書いてください。`,
+						].join("\n"),
+						options: ["延ばす", "範囲を減らす"],
+						links: [],
+						recommendation: {
+							text: `task=${String(task.id)} の期限を ${when(next)} に延ばす`,
+							option: "延ばす",
+							reversible: true,
+							undo: "task deadline でいつでも戻せる",
+							action: { kind: "deadline", task: task.id, at: next },
+						},
+						byDevhub: true,
+					},
+					now,
+					{ autoAfter: true },
+				);
+				this.#store().markDeadlineEscalated(task.id, made.id);
+			} catch (error: unknown) {
+				this.ports.log?.(
+					`[devhub] deadline of task=${String(task.id)} passed; could not ask: ${error instanceof Error ? error.message : String(error)}`,
+				);
+				this.#store().markDeadlineEscalated(task.id, 0);
+			}
 		}
-		return [...this.#expired.values()].sort((a, b) => a.checkAt - b.checkAt);
 	}
 
 	/** The settings moved: what is read and delivered follows them now. */
@@ -1382,9 +1668,17 @@ export class OrchestratorService {
 				...one,
 				status: statuses.get(one.id) ?? one.status,
 			}));
+		const now = this.#now();
+		for (const agent of this.#invariantAgents) {
+			if (agent.stopping || !agentAtWorkStatus(agent.status)) continue;
+			const task = this.#store().taskOfAgent(agent.id);
+			if (task !== undefined) this.#lastWork.set(task.id, now);
+		}
+		this.#planNeeds = this.#readPlan(now);
 		const reading = readInvariant({
 			items: source.items,
 			agents: this.#invariantAgents,
+			plan: this.#planNeeds,
 			tasks: this.#store()
 				.tasks()
 				.filter((one) => one.done === undefined)
@@ -1400,8 +1694,138 @@ export class OrchestratorService {
 						.map((escalation) => escalation.id),
 				})),
 		});
-		this.#invariant.observe(reading, this.orchestratorAgentId !== undefined);
+		this.#invariant.observe(reading);
 		this.#observeStale();
+		this.#watchRunnable();
+	}
+
+	/** What a task's stall is read by (`TaskActivity`). */
+	#activity(id: number): TaskActivity | undefined {
+		const task = this.#store().task(id);
+		if (task === undefined || task.done !== undefined) return undefined;
+		const live = new Set(
+			this.#invariantAgents
+				.filter((one) => !one.stopping && agentAtWorkStatus(one.status))
+				.map((one) => one.id),
+		);
+		return {
+			active: task.agents.some((one) => live.has(one.agentId)),
+			answering: this.#store()
+				.escalationsOf(id)
+				.some((one) => isOpen(one)),
+			lastProgressAt: Math.max(
+				task.createdAt,
+				task.updatedAt,
+				this.#lastWork.get(id) ?? 0,
+				...task.agents.map((one) => one.stoppedAt ?? 0),
+			),
+		};
+	}
+
+	/**
+	 * The plan's nudges now (`model/plan.ts`): each a `needs_action`
+	 * subject of its own, said on its edge and reminded once.
+	 */
+	#readPlan(now: number): PlanNeed[] {
+		const plan = this.plan();
+		const needs: PlanNeed[] = [];
+		const titled = (id: number) => this.#store().task(id)?.title ?? "";
+		const when = (at: number) => new Date(at).toISOString().slice(0, 16);
+		for (const id of plan.unplaced())
+			needs.push({
+				key: `t${String(id)} unplaced`,
+				node: `t${String(id)}`,
+				title: titled(id),
+				breach: {
+					clause: "unplaced",
+					detail: `期限がなく、期限のあるタスクの前にもない。ゴールの前に置く (task before ${String(id)} <ゴール>) か、これがゴールなら期限を付ける (task deadline ${String(id)} <日時>)`,
+				},
+			});
+		for (const root of plan.deadlineRoots()) {
+			const urgency = plan.urgency(root.id, now);
+			if (urgency === undefined) continue;
+			const share = `残りの作業 ${String(Math.round(urgency.workShare * 100))}% に対し残り時間 ${String(Math.round(urgency.timeShare * 100))}%`;
+			const clause = urgency.overdue
+				? "overdue"
+				: urgency.infeasible !== undefined
+					? "late"
+					: urgency.behind
+						? "behind"
+						: undefined;
+			if (clause === undefined) continue;
+			needs.push({
+				key: `t${String(root.id)} deadline`,
+				node: `t${String(root.id)}`,
+				title: root.title,
+				breach: {
+					clause,
+					detail:
+						clause === "overdue"
+							? `期限 ${when(urgency.deadline.at)} を過ぎた (人への escalation を DevHub が出した)`
+							: clause === "late"
+								? `${refWords(urgency.infeasible!)} が開くのが最遅完了より後: このままでは期限 ${when(urgency.deadline.at)} に間に合わない。順序を変える・分ける、または推奨付きの escalation で期限を相談する`
+								: `期限 ${when(urgency.deadline.at)} に遅れそう (${share})。止まっている前段を進める・並行にする・分ける。それでも無理なら推奨付きの escalation で期限を相談する`,
+				},
+			});
+		}
+		for (const conflict of plan.scopeConflicts())
+			needs.push({
+				key: `t${String(conflict.a)}~t${String(conflict.b)} scope_conflict`,
+				node: `t${String(conflict.b)}`,
+				title: titled(conflict.b),
+				breach: {
+					clause: "scope_conflict",
+					detail: `task=${String(conflict.a)} と並行しうるのに同じ範囲 (${conflict.scopes.join(", ")}) を変える。順序を付ける (task after ${String(conflict.b)} ${String(conflict.a)}) か、統合タスクを置く (task new --title … --integrates ${String(conflict.a)},${String(conflict.b)})`,
+				},
+			});
+		for (const root of plan.stalledRoots(now, (id) => this.#activity(id))) {
+			const blocks = root.blocks.map((id) => `task=${String(id)}`).join(",");
+			const gate = isTaskRef(root.ref) ? undefined : plan.gate(refId(root.ref));
+			needs.push({
+				key: `${root.ref} stalled`,
+				node: root.ref,
+				...(isTaskRef(root.ref) ? { title: titled(refId(root.ref)) } : {}),
+				breach: {
+					clause: "stalled",
+					detail:
+						gate === undefined
+							? `${blocks} がこれを待っている (${root.why})。担当を付けて進める (agent new --task ${String(refId(root.ref))} / agent resume task=${String(refId(root.ref))})。待っている側には何もしない`
+							: `${blocks} がこの gate を待っている (${gate.conditions.map(conditionShort).join(" / ")}; by ${satisfierWords(gate.by)}; ${root.why})。${satisfierNudge(gate.by, gate.id)}`,
+				},
+			});
+		}
+		return needs;
+	}
+
+	/**
+	 * Each task that was waiting in the plan and is runnable now is said,
+	 * once per crossing (`task.runnable`), with what its predecessors are.
+	 */
+	#watchRunnable(): void {
+		const plan = this.plan();
+		const waiting = new Set(
+			this.#store()
+				.tasks()
+				.filter((one) => one.done === undefined)
+				.filter((one) => plan.taskState(one.id) === "waiting")
+				.map((one) => one.id),
+		);
+		const before = this.#waitingSeen;
+		this.#waitingSeen = waiting;
+		if (before === undefined) return;
+		for (const id of before) {
+			if (waiting.has(id) || plan.taskState(id) !== "runnable") continue;
+			const task = this.#store().task(id)!;
+			this.events.dispatch({
+				type: "task.runnable",
+				task: { id, title: task.title },
+				via: plan.preds(taskRef(id)).map((ref) => {
+					if (isTaskRef(ref)) return `task=${String(refId(ref))} 完了`;
+					const gate = plan.gate(refId(ref));
+					return `gate=${String(refId(ref))} met${gate?.satisfied === undefined ? "" : ` (${gate.satisfied.how})`}`;
+				}),
+			});
+		}
 	}
 
 	// --- may be stale ---------------------------------------------------------------
@@ -1441,11 +1865,17 @@ export class OrchestratorService {
 		>();
 		const open = new Set<number>();
 		const facts = this.#waitFacts();
+		const kept = this.#store().obsoleteTold;
+		const told = (this.#obsoleteTold ??= new Map(
+			Object.entries(kept).map(([id, entries]) => [
+				Number(id),
+				new Set(entries),
+			]),
+		));
 		for (const task of this.#store().tasks()) {
 			if (task.done !== undefined) continue;
 			open.add(task.id);
-			const obsolete = this.#watchObsolete(task, items);
-			this.#watchConditions(task, facts, obsolete);
+			this.#watchObsolete(task, items);
 			const reasons = staleReasons(task.links, (key) => items.get(key));
 			if (reasons.length === 0) continue;
 			next.set(task.id, {
@@ -1454,24 +1884,40 @@ export class OrchestratorService {
 			});
 		}
 		this.#stale = next;
+		this.#watchGates(facts, now);
 		for (const id of [...this.#seenOpen.keys()])
 			if (!open.has(id)) this.#seenOpen.delete(id);
+		for (const id of [...told.keys()]) if (!open.has(id)) told.delete(id);
+		const record = Object.fromEntries(
+			[...told]
+				.filter(([, entries]) => entries.size > 0)
+				.map(([id, entries]) => [String(id), [...entries].sort()]),
+		);
+		// Written only when it moved (a write re-reads the invariant).
+		if (JSON.stringify(record) !== JSON.stringify(kept))
+			this.#store().setObsoleteTold(record);
 	}
 
 	/**
-	 * `task` may no longer be needed: an item it links, seen open before, is
-	 * closed or merged now (`task.obsolete`, once per item closing). One
-	 * that was closed when first read says nothing here: the triage's
-	 * may-be-stale mark has it.
+	 * `task` may no longer be needed: an item it links is closed or merged
+	 * now (`task.obsolete`, once per item closing). Seen open before, it is
+	 * said at once in every mode; closed already when first read (a new
+	 * link, its first reading; never again after a restart: `obsoleteTold`) it is said once too, as `firstRead`, with the next batch —
+	 * DevHub's may-be-stale mark becomes one event, not a line in every
+	 * triage.
 	 */
-	#watchObsolete(
-		task: Task,
-		items: ReadonlyMap<string, StaleItem>,
-	): ReadonlySet<string> {
+	#watchObsolete(task: Task, items: ReadonlyMap<string, StaleItem>): void {
 		const seen = this.#seenOpen.get(task.id) ?? new Set<string>();
 		this.#seenOpen.set(task.id, seen);
+		const all = this.#obsoleteTold!;
+		const told = all.get(task.id) ?? new Set<string>();
+		all.set(task.id, told);
+		const forget = (key: string) => {
+			for (const entry of [...told])
+				if (entry.startsWith(`${key} `)) told.delete(entry);
+		};
+		let firstRead = true;
 		const closed: StaleItem[] = [];
-		const closedKeys = new Set<string>();
 		let known = 0;
 		let stillOpen = 0;
 		const keys = new Set<string>();
@@ -1485,13 +1931,18 @@ export class OrchestratorService {
 			if (item.state === "open") {
 				stillOpen += 1;
 				seen.add(key);
-			} else if (seen.delete(key)) {
+				forget(key);
+			} else if (!told.has(`${key} ${item.state}`)) {
+				forget(key);
+				told.add(`${key} ${item.state}`);
+				if (seen.delete(key)) firstRead = false;
 				closed.push(item);
-				closedKeys.add(key);
 			}
 		}
 		for (const key of [...seen]) if (!keys.has(key)) seen.delete(key);
-		if (closed.length === 0) return new Set();
+		for (const entry of [...told])
+			if (!keys.has(entry.slice(0, entry.lastIndexOf(" ")))) told.delete(entry);
+		if (closed.length === 0) return;
 		const escalations = this.#store()
 			.escalationsOf(task.id)
 			.filter(isOpen)
@@ -1509,19 +1960,19 @@ export class OrchestratorService {
 				ref: item.ref,
 			})),
 			allDone: stillOpen === 0 && known === keys.size,
+			...(firstRead ? { firstRead: true } : {}),
 			...(escalations.length === 0 ? {} : { escalations }),
 		});
-		return closedKeys;
 	}
 
 	/**
-	 * What the `--until` item conditions read: every item DevHub has read —
+	 * What the gates' item conditions read: every item DevHub has read —
 	 * the GitHub poll's (its pull request's review and checks with it) and
 	 * the agents' Workspace pull requests — by URL key.
 	 */
-	#waitFacts(): Map<string, WaitItemFacts> {
-		const facts = new Map<string, WaitItemFacts>();
-		const pullFacts = (pull: PullFacts): WaitItemFacts => ({
+	#waitFacts(): Map<string, GateItemFacts> {
+		const facts = new Map<string, GateItemFacts>();
+		const pullFacts = (pull: PullFacts): GateItemFacts => ({
 			state:
 				pull.state === "merged" || pull.state === "closed"
 					? pull.state
@@ -1543,73 +1994,71 @@ export class OrchestratorService {
 	}
 
 	/**
-	 * A 待機 task's `--until` item conditions, read: the first one met wakes
-	 * it, once (`task.changed met`, kept as `wakeMet` across restarts).
-	 * When the item it is about just closed as a linked item too
-	 * (`obsolete`), that line says it: one line, not two.
+	 * The open gates' conditions, read: an item's state (an Issue closed
+	 * also when a done task links it: its work is done), a time come. The
+	 * first met satisfies the gate, once (latched); a command is
+	 * `#syncCommands`', a party's word `task gate pass`.
 	 */
-	#watchConditions(
-		task: Task,
-		facts: ReadonlyMap<string, WaitItemFacts>,
-		obsolete: ReadonlySet<string>,
-	): void {
-		if (task.status !== "waiting" || task.wakeMet !== undefined) return;
-		for (const condition of task.until ?? []) {
-			if (condition.kind === "cmd") continue;
-			const key = issueUrlKey(condition.item);
-			if (!itemConditionMet(condition.kind, facts.get(key))) continue;
-			this.#met(task, condition, !obsolete.has(key));
-			return;
+	#watchGates(facts: ReadonlyMap<string, GateItemFacts>, now: number): void {
+		const plan = this.plan();
+		for (const gate of this.#store().gates()) {
+			if (plan.gateState(gate.id) !== "open") continue;
+			const met = gate.conditions.find((condition) =>
+				conditionHolds(condition, facts, now, (key) =>
+					this.#store()
+						.tasks()
+						.find(
+							(one) =>
+								one.done !== undefined &&
+								one.links.some((link) => itemLinkKey(link) === key),
+						),
+				),
+			);
+			if (met === undefined) continue;
+			this.#gateMet(gate.id, conditionWords(met));
 		}
 	}
 
-	/** `condition` of 待機 `task` was met: noted, and said unless `quiet`. */
-	#met(task: Task, condition: WaitCondition, say: boolean): void {
-		const words = conditionWords(condition);
-		this.#store().wakeMet(task.id, words, this.#now());
-		this.#stopCommands(task.id);
-		if (say)
-			this.events.dispatch({
-				type: "task.changed",
-				taskId: task.id,
-				reasons: ["met"],
-				met: words,
-			});
+	/** Gate `id` met by `words`: latched, its commands stopped. */
+	#gateMet(id: number, words: string): void {
+		this.#stopCommands(id);
+		this.#store().gateMet(id, words, this.#now());
 	}
 
 	/**
-	 * The `cmd:` conditions of the 待機 tasks not met yet, each run every
-	 * `every` while an orchestrator is assigned — on the machine and in the
-	 * folder of the task's last agent, else here — met on exit 0. One that
-	 * no longer stands (the task done, its status or conditions changed,
-	 * met) is stopped: its timer cancelled, a run under way killed.
+	 * The `cmd:` conditions of the open gates, each run every `every` while
+	 * an orchestrator is assigned — on the machine and in the folder of the
+	 * gate's satisfier (an agent, or a task's last agent), else here — met
+	 * on exit 0. One that no longer stands (the gate met, removed, no longer
+	 * open) is stopped: its timer cancelled, a run under way killed.
 	 */
 	#syncCommands(): void {
 		const run = this.ports.runWaitCommand;
 		const setTimer = this.ports.setTimer;
 		const wanted = new Map<
 			string,
-			{ task: Task; condition: WaitCondition & { kind: "cmd" } }
+			{ gate: Gate; condition: GateCondition & { kind: "cmd" } }
 		>();
 		if (
 			run !== undefined &&
 			setTimer !== undefined &&
 			this.orchestratorAgentId !== undefined
-		)
-			for (const task of this.#store().tasks()) {
-				if (task.done !== undefined || task.status !== "waiting") continue;
-				if (task.wakeMet !== undefined) continue;
-				for (const condition of task.until ?? [])
+		) {
+			const plan = this.plan();
+			for (const gate of this.#store().gates()) {
+				if (plan.gateState(gate.id) !== "open") continue;
+				for (const condition of gate.conditions)
 					if (condition.kind === "cmd")
-						wanted.set(commandKey(task.id, condition), { task, condition });
+						wanted.set(commandKey(gate.id, condition), { gate, condition });
 			}
+		}
 		for (const [key, entry] of [...this.#commands])
 			if (!wanted.has(key)) {
 				entry.timer?.cancel();
 				entry.run?.cancel();
 				this.#commands.delete(key);
 			}
-		for (const [key, { task, condition }] of wanted) {
+		for (const [key, { gate, condition }] of wanted) {
 			if (this.#commands.has(key)) continue;
 			const entry: {
 				timer: { cancel(): void } | undefined;
@@ -1620,7 +2069,7 @@ export class OrchestratorService {
 				entry.timer = setTimer!(condition.everyMs, () => {
 					entry.timer = undefined;
 					if (this.#commands.get(key) !== entry) return;
-					const agent = task.agents.at(-1);
+					const agent = this.#satisfierAgent(gate.by);
 					const started = run!({
 						command: condition.command,
 						...(agent?.machine === undefined ? {} : { machine: agent.machine }),
@@ -1633,13 +2082,13 @@ export class OrchestratorService {
 						.then((code) => {
 							entry.run = undefined;
 							if (this.#commands.get(key) !== entry) return;
-							const now = this.#store().task(task.id);
+							const now = this.#store().gate(gate.id);
 							if (
 								code === 0 &&
 								now !== undefined &&
-								now.wakeMet === undefined
+								now.satisfied === undefined
 							) {
-								this.#met(now, condition, true);
+								this.#gateMet(gate.id, conditionWords(condition));
 								this.publish();
 								return;
 							}
@@ -1651,7 +2100,18 @@ export class OrchestratorService {
 		}
 	}
 
-	/** Stop the `cmd:` conditions of task `id`. */
+	/** Where a gate's satisfier works: its agent, or its task's last agent. */
+	#satisfierAgent(by: Satisfier): TaskAgent | undefined {
+		if (by.kind === "task") return this.#store().task(by.task)?.agents.at(-1);
+		if (by.kind !== "agent") return undefined;
+		for (const task of [...this.#store().tasks()].reverse()) {
+			const agent = task.agents.find((one) => one.agentId === by.agentId);
+			if (agent !== undefined) return agent;
+		}
+		return undefined;
+	}
+
+	/** Stop the `cmd:` conditions of gate `id`. */
 	#stopCommands(id: number): void {
 		for (const [key, entry] of [...this.#commands])
 			if (key.startsWith(`${String(id)}\0`)) {
@@ -1669,7 +2129,7 @@ export class OrchestratorService {
 	/**
 	 * The item URLs the open tasks link (Issues and pull requests on
 	 * GitHub): read by URL beside the population, so a merged or closed one
-	 * is seen and a 待機 task waiting on it hears of it.
+	 * is seen and a gate waiting on it is met.
 	 */
 	taskItemLinks(): readonly string[] {
 		const open = this.#store()
@@ -1684,14 +2144,15 @@ export class OrchestratorService {
 				return item === null ? [] : [item[0]];
 			}),
 		);
-		// What a 待機 task's --until is about is read the same way, linked or not.
-		const watched = open.flatMap((one) =>
-			one.status === "waiting" && one.wakeMet === undefined
-				? (one.until ?? []).flatMap((condition) =>
-						condition.kind === "cmd" ? [] : [condition.item],
-					)
-				: [],
-		);
+		// What an unmet gate is about is read the same way, linked or not.
+		const watched = this.#store()
+			.gates()
+			.filter((one) => one.satisfied === undefined)
+			.flatMap((one) =>
+				one.conditions.flatMap((condition) =>
+					"item" in condition ? [condition.item] : [],
+				),
+			);
 		return [...new Set([...links, ...watched])];
 	}
 
@@ -1789,25 +2250,48 @@ export class OrchestratorService {
 		};
 	}
 
-	/** Wake when the next task's check-back time or triage is due. */
+	/**
+	 * The next moment the plan can change by time alone — a deadline's
+	 * crossing into behind (`Urgency.at`) or its passing, a node becoming
+	 * stalled, a time gate opening — computed, never polled for.
+	 */
+	planNextAt(now: number): number | undefined {
+		const plan = this.plan();
+		const times: number[] = [];
+		for (const root of plan.deadlineRoots()) {
+			const urgency = plan.urgency(root.id, now);
+			if (urgency?.at !== undefined) times.push(urgency.at);
+			if (root.deadline!.at > now) times.push(root.deadline!.at);
+		}
+		const stall = plan.nextStallAt(now, (id) => this.#activity(id));
+		if (stall !== undefined) times.push(stall);
+		const gate = plan.nextGateTime(now);
+		if (gate !== undefined) times.push(gate);
+		const later = times.filter((at) => at > now);
+		return later.length === 0 ? undefined : Math.min(...later);
+	}
+
+	/**
+	 * One timer: for the plan's next moment or the review, whichever comes
+	 * first. Armed again on every projection, so a change to the graph
+	 * re-arms it.
+	 */
 	#schedule(now: number): void {
 		this.#timer?.cancel();
 		this.#timer = undefined;
 		const setTimer = this.ports.setTimer;
 		if (setTimer === undefined) return;
+		const plan = this.planNextAt(now);
 		const due = [
-			...this.#store()
-				.tasks()
-				.map((one) => (one.done === undefined ? one.checkAt : undefined))
-				.filter((at): at is number => at !== undefined),
+			...(plan === undefined ? [] : [plan]),
 			...(this.nextTriageAt === undefined ? [] : [this.nextTriageAt]),
 		]
 			.map((at) => at - now)
 			.filter((ms) => ms > 0);
 		if (due.length === 0) return;
-		// A far-off time is looked at again within the hour (a timer cannot
-		// wait weeks, and the clock may jump).
-		this.#timer = setTimer(Math.min(...due, 3_600_000) + 50, () => {
+		// A timer waits at most ~24 days (setTimeout's limit): a later moment
+		// is armed for again from there.
+		this.#timer = setTimer(Math.min(...due, 2_000_000_000) + 50, () => {
 			this.#timer = undefined;
 			this.observe();
 		});
@@ -1857,30 +2341,11 @@ export class OrchestratorService {
 			id: task.id,
 			title: task.title,
 			status: this.statusOf(task),
-			...(task.waitNote === undefined ? {} : { waitNote: task.waitNote }),
-			...(task.checkAt === undefined ? {} : { checkAt: task.checkAt }),
-			...(task.until === undefined
-				? {}
-				: {
-						until: task.until.map((condition) => {
-							const words = conditionWords(condition);
-							return {
-								words,
-								short: conditionShort(condition),
-								condition,
-								...(task.wakeMet?.condition === words ? { met: true } : {}),
-							};
-						}),
-					}),
-			...(task.wakeMet === undefined ? {} : { wakeMet: task.wakeMet }),
+			plan: this.#taskPlanWire(task),
 			links: task.links,
 			...(task.linkLabels === undefined ? {} : { linkLabels: task.linkLabels }),
 			agents,
 			...(task.memo === undefined ? {} : { memo: task.memo }),
-			priority: priorityOf(task),
-			...(task.priorityNote === undefined
-				? {}
-				: { priorityNote: task.priorityNote }),
 			...(task.request === undefined ? {} : { request: task.request }),
 			createdAt: task.createdAt,
 			updatedAt: task.updatedAt,
@@ -1900,7 +2365,123 @@ export class OrchestratorService {
 		};
 	}
 
+	/** A task's place in the plan, as the board and `task show` carry it. */
+	#taskPlanWire(task: Task): TaskPlanWire {
+		const plan = this.#planCache ?? this.plan();
+		const ref = taskRef(task.id);
+		const now = this.#now();
+		const latest = (this.#latestCache ??= plan.latestFinish()).get(ref);
+		const risks = new Set<string>();
+		for (const need of this.#planNeeds) {
+			if (
+				need.node !== ref &&
+				!need.key.split(" ")[0]!.split("~").includes(ref)
+			)
+				continue;
+			const clause = need.breach.clause;
+			if (
+				clause === "behind" ||
+				clause === "overdue" ||
+				clause === "late" ||
+				clause === "stalled" ||
+				clause === "scope_conflict" ||
+				clause === "unplaced"
+			)
+				risks.add(clause);
+		}
+		if (
+			task.done === undefined &&
+			latest !== undefined &&
+			latest.at < now &&
+			!risks.has("overdue")
+		)
+			risks.add("overdue");
+		const risk = (
+			["overdue", "late", "behind", "stalled", "scope_conflict"] as const
+		).find((one) => risks.has(one));
+		return {
+			state: plan.taskState(task.id),
+			after: plan.preds(ref).map((one) => this.#nodeWire(plan, one)),
+			before: plan.succs(ref).map((one) => one as string),
+			...(task.estimate === undefined ? {} : { estimate: task.estimate }),
+			...(task.scope === undefined ? {} : { scope: task.scope }),
+			...(task.deadline === undefined ? {} : { deadline: task.deadline }),
+			...(latest === undefined
+				? {}
+				: { latestFinish: { at: latest.at, from: latest.from } }),
+			...(risk === undefined ? {} : { risk }),
+			...(risks.has("unplaced") ? { unplaced: true } : {}),
+			...(task.integrates === undefined ? {} : { integrates: task.integrates }),
+			...(task.owner === undefined ? {} : { owner: task.owner }),
+		};
+	}
+
+	#nodeWire(plan: Plan, ref: NodeRef): PlanNodeWire {
+		if (isTaskRef(ref)) {
+			const task = plan.task(refId(ref));
+			return {
+				ref,
+				kind: "task",
+				satisfied: plan.satisfied(ref),
+				short: `#${String(refId(ref))} の後`,
+				words: `task=${String(refId(ref))}`,
+				...(task === undefined ? {} : { title: task.title }),
+			};
+		}
+		const gate = plan.gate(refId(ref));
+		return {
+			ref,
+			kind: "gate",
+			satisfied: plan.satisfied(ref),
+			short: (gate?.conditions ?? []).map(conditionShort).join(" / "),
+			words: `gate=${String(refId(ref))} ${(gate?.conditions ?? []).map(conditionWords).join("; ")}`,
+			...(gate === undefined ? {} : { by: satisfierWords(gate.by) }),
+		};
+	}
+
+	/** Every gate, as `task plan` and the board carry it. */
+	gateWire(gate: Gate): GateWire {
+		const plan = this.#planCache ?? this.plan();
+		const ref = gateRef(gate.id);
+		const expectAt = plan.expectAt(gate.id);
+		return {
+			id: gate.id,
+			ref,
+			state: plan.gateState(gate.id),
+			conditions: gate.conditions.map((one) => ({
+				words: conditionWords(one),
+				short: conditionShort(one),
+			})),
+			by: satisfierWords(gate.by),
+			...(isPerson(gate.by) ? { byPerson: true } : {}),
+			...(gate.note === undefined ? {} : { note: gate.note }),
+			...(expectAt === undefined ? {} : { expectAt }),
+			...(gate.satisfied === undefined ? {} : { satisfied: gate.satisfied }),
+			after: plan.preds(ref).map((one) => one as string),
+			before: plan.succs(ref).map((one) => one as string),
+			...(this.#planNeeds.some((need) => need.key === `${ref} stalled`)
+				? { stalled: true }
+				: {}),
+			...(gate.migrated === true ? { migrated: true } : {}),
+		};
+	}
+
+	/** Read once per board: the plan, and its latest finishes. */
+	#planCache: Plan | undefined;
+	#latestCache: ReturnType<Plan["latestFinish"]> | undefined;
+
 	wire(): OrchestratorBoardWire {
+		this.#planCache = this.plan();
+		this.#latestCache = undefined;
+		try {
+			return this.#wire();
+		} finally {
+			this.#planCache = undefined;
+			this.#latestCache = undefined;
+		}
+	}
+
+	#wire(): OrchestratorBoardWire {
 		const settings = this.ports.settings();
 		const problem = this.ports.startProblem();
 		const orchestrator = this.orchestratorAgentId;
@@ -1917,17 +2498,17 @@ export class OrchestratorService {
 					.map((one) => one.question.at),
 			);
 		const answer = (byStatus.get("answer") ?? []).sort(
-			(a, b) => byPriority(a, b) || firstOpen(a) - firstOpen(b) || a.id - b.id,
+			(a, b) => firstOpen(a) - firstOpen(b) || a.id - b.id,
 		);
 		const inProgress = (byStatus.get("in_progress") ?? []).sort(
-			(a, b) => byPriority(a, b) || a.updatedAt - b.updatedAt || a.id - b.id,
+			(a, b) => a.updatedAt - b.updatedAt || a.id - b.id,
 		);
+		// 待機: the soonest latest finish first (none after), then the oldest.
+		const latest = (this.#latestCache ??= this.#planCache!.latestFinish());
+		const finish = (task: Task) => latest.get(taskRef(task.id))?.at ?? Infinity;
 		const waiting = (byStatus.get("waiting") ?? []).sort(
 			(a, b) =>
-				(a.checkAt ?? Infinity) - (b.checkAt ?? Infinity) ||
-				byPriority(a, b) ||
-				a.updatedAt - b.updatedAt ||
-				a.id - b.id,
+				finish(a) - finish(b) || a.updatedAt - b.updatedAt || a.id - b.id,
 		);
 		const done = (byStatus.get("done") ?? [])
 			.sort((a, b) => (b.done?.at ?? 0) - (a.done?.at ?? 0) || b.id - a.id)
@@ -1957,16 +2538,33 @@ export class OrchestratorService {
 			github: this.ports.github?.() ?? { state: "idle" },
 			needsAction: this.#invariant.needsAction(),
 			triage: {
-				...(this.#triagedAt === undefined ? {} : { lastAt: this.#triagedAt }),
+				...(this.triagedAt === undefined ? {} : { lastAt: this.triagedAt }),
 				...(this.nextTriageAt === undefined
 					? {}
 					: { nextAt: this.nextTriageAt }),
 			},
 			agentStates: this.#agentStates(),
+			...(this.#forks === undefined ? {} : { forks: this.#forks.list() }),
 			answer: answer.map(wire),
 			inProgress: inProgress.map(wire),
 			waiting: waiting.map(wire),
 			done: done.map(wire),
+			plan: {
+				gates: this.#store()
+					.gates()
+					.filter(
+						(gate) =>
+							gate.satisfied === undefined ||
+							this.#planCache!.succs(gateRef(gate.id)).some(
+								(one) => !this.#planCache!.satisfied(one),
+							),
+					)
+					.map((gate) => this.gateWire(gate)),
+				...(() => {
+					const next = this.planNextAt(this.#now());
+					return next === undefined ? {} : { nextAt: next };
+				})(),
+			},
 		};
 	}
 
@@ -2030,23 +2628,54 @@ export class OrchestratorService {
 		this.#timer?.cancel();
 		this.#resetTimer?.cancel();
 		this.events.dispose();
+		this.#forks?.dispose();
 		this.timers.stop();
 	}
 }
 
-/**
- * Whether what a 待機 task's links and agents do wakes it
- * (`subjects_changed`): only a wait that says nothing of what wakes it —
- * no `--until`, no `--check-at`. One that waits for a time, or for named
- * conditions, wakes for those alone.
- */
-export function wokenBySubjects(task: Task): boolean {
-	return (task.until ?? []).length === 0 && task.checkAt === undefined;
+function commandKey(
+	gateId: number,
+	condition: GateCondition & { kind: "cmd" },
+): string {
+	return `${String(gateId)}\0${condition.command}\0${String(condition.everyMs)}`;
 }
 
-function commandKey(
-	taskId: number,
-	condition: WaitCondition & { kind: "cmd" },
-): string {
-	return `${String(taskId)}\0${condition.command}\0${String(condition.everyMs)}`;
+/** At work, by the one rule (`agentAtWork`). */
+function agentAtWorkStatus(status: string): boolean {
+	return agentAtWork(status);
+}
+
+/**
+ * Whether one of a gate's conditions holds now: an item's state as read
+ * (an Issue closed also when a done task links it), a time come. A command
+ * and a party's word are not read here.
+ */
+function conditionHolds(
+	condition: GateCondition,
+	facts: ReadonlyMap<string, GateItemFacts>,
+	now: number,
+	doneLinking: (key: string) => Task | undefined,
+): boolean {
+	if (condition.kind === "time") return condition.at <= now;
+	if (condition.kind === "cmd" || condition.kind === "external") return false;
+	const key = issueUrlKey(condition.item);
+	if (itemConditionMet(condition.kind, facts.get(key))) return true;
+	return condition.kind === "issue-closed" && doneLinking(key) !== undefined;
+}
+
+/** What a stalled gate's nudge asks, by who satisfies it. */
+function satisfierNudge(by: Satisfier, gate: number): string {
+	const pass = `来ていれば task gate pass ${String(gate)}`;
+	switch (by.kind) {
+		case "task":
+			return `満たすのは task=${String(by.task)}: そちらを進める (待っている側ではなく)。${pass}`;
+		case "agent":
+			return `満たすのは agent=${by.agentId.slice(0, 8)}: そのエージェントに確かめる。${pass}`;
+		case "clock":
+			return "時刻のゲート: 時計が止まっていないか確かめる";
+		case "party":
+			return isPerson(by)
+				? `満たすのは人 (${by.name}): 「はい」で答えられる推奨付きの escalation で聞く。${pass}`
+				: `満たすのは外の人 (${by.name}): 催促するか、計画を変える (別の道を task after で)。${pass}`;
+	}
 }

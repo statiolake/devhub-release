@@ -56,6 +56,13 @@ export interface ControlHandlers {
 	version(): Promise<string>;
 	/** One reading of the app's own cost, as JSON. */
 	metrics(): Promise<string>;
+	/**
+	 * `devhub clipboard copy`: put `text` on this Mac's clipboard. `machine`
+	 * is the asking command's, `undefined` on this Mac.
+	 */
+	clipboardWrite(text: string, machine: string | undefined): Promise<void>;
+	/** `devhub clipboard paste`: this Mac's clipboard, or a refusal (thrown). */
+	clipboardRead(machine: string | undefined): Promise<string>;
 	/** `devhub --tell`: see `tell/service.ts`. */
 	tell(
 		command: TellCommand,
@@ -269,6 +276,16 @@ export async function answerControlRequest(
 				return { ok: true, message: await handlers.metrics() };
 			case "tell":
 				return await answerTell(request, handlers);
+			case "clipboard":
+				if (request.op === "copy") {
+					await handlers.clipboardWrite(request.text ?? "", request.machine);
+					return { ok: true, message: "" };
+				}
+				return {
+					ok: true,
+					message: "",
+					data: { text: await handlers.clipboardRead(request.machine) },
+				};
 		}
 	} catch (error) {
 		return { ok: false, message: failureText(error) };
@@ -354,6 +371,7 @@ function typedByPerson(request: ControlRequest): boolean {
 		case "ping":
 		case "wait-ended":
 		case "tell":
+		case "clipboard":
 			return false;
 	}
 }

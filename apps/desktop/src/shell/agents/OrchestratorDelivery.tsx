@@ -74,8 +74,6 @@ export function deliveryWhenWords(
       return "when the orchestrator has taken the last message";
     case "paused":
       return "off: sent when the mode is turned to full or saving";
-    case "saving_held":
-      return `saving: ${String(when.lines)} ${when.lines === 1 ? "reminder waits" : "reminders wait"} for the next triage`;
     case "nobody":
       return "never: no orchestrator is running";
   }

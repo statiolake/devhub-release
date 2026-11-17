@@ -320,6 +320,7 @@ import {
 	escalationWire,
 	type LiveAgent,
 } from "../orchestrator/orchestratorService.js";
+import { forkActivity, forkArgs, forksSession } from "../orchestrator/forks.js";
 import {
 	ensureOrchestratorRoot,
 	expandOrchestratorRoot,
@@ -503,6 +504,7 @@ import {
 	smartButtonValues,
 } from "../../model/agentActions.js";
 import type { ConfiguredAgentAction } from "../../model/config.js";
+import { MAX_CLIPBOARD_BYTES } from "../cli/protocol.js";
 import { AutomaticActions } from "../../model/automaticActions.js";
 import type { RunningSettings } from "./runningSettings.js";
 import { type ScratchDay, ScratchFollower, scratchDay } from "./scratchDay.js";
@@ -1303,10 +1305,20 @@ export class AppController {
 		});
 		const terminalRuntimes = this.terminalsWiring.runtimes;
 		this.managedNeovims = this.createManagedNeovims(userDataPath);
+		// A Neovim's `+` and `*` (`neovimUi.ts`): a host's Neovim is reached
+		// through a forward in `neovimForwards`, which is how its read is told
+		// from one on this Mac.
 		const clipboard = {
-			read: () => Promise.resolve(electron.clipboard.readText()),
+			read: (socketPath?: string) =>
+				Promise.resolve(
+					this.clipboardText(
+						socketPath !== undefined &&
+							this.neovimForwards !== "" &&
+							socketPath.startsWith(`${this.neovimForwards}/`),
+					),
+				),
 			write: (text: string) => {
-				electron.clipboard.writeText(text);
+				this.writeClipboardText(text);
 			},
 		};
 		this.neovimHost =
@@ -1422,8 +1434,11 @@ export class AppController {
 						)?.skill,
 			// The orchestrator alone, and only here: its root is a folder on
 			// this Mac (`orchestrator start`).
+			// …and its forks (`orchestrator/forks.ts`), so a fork's tools and
+			// system prompt are the orchestrator's: its prompt cache is theirs.
 			orchestratorSkill: (machine, agentId) =>
-				machine === "local" && this.isOrchestratorAgent(agentId)
+				machine === "local" &&
+				(this.isOrchestratorAgent(agentId) || this.isOrchestratorFork(agentId))
 					? orchestratorSkill
 					: undefined,
 			runtimeFor: (machine) => terminalRuntimes.for(runtimeById(machine)),
@@ -7908,6 +7923,56 @@ export class AppController {
 	 * of something else. A source checkout has no commit and says so instead
 	 * of printing a blank line.
 	 */
+	/**
+	 * `devhub clipboard copy`, from this Mac or a host (`machine`), and the
+	 * pane shims that run it (`docs/clipboard.md`).
+	 */
+	clipboardWriteFromCli(
+		text: string,
+		_machine: string | undefined,
+	): Promise<void> {
+		this.writeClipboardText(text);
+		return Promise.resolve();
+	}
+
+	/** `devhub clipboard paste`: refused from a host with the setting off. */
+	clipboardReadFromCli(machine: string | undefined): Promise<string> {
+		return Promise.resolve(
+			this.clipboardText(machine !== undefined && machine !== "local"),
+		);
+	}
+
+	/**
+	 * This Mac's clipboard as text, for a program that asked for it: on a
+	 * host (`remote`) only while `[terminal] remote_clipboard_read` is on, and
+	 * never more than the socket carries (`MAX_CLIPBOARD_BYTES`).
+	 */
+	private clipboardText(remote: boolean): string {
+		if (remote && !this.config.terminal.remoteClipboardRead) {
+			throw new Error(
+				"reading this Mac's clipboard from a host is off ([terminal] remote_clipboard_read = false)",
+			);
+		}
+		const text = electron.clipboard.readText();
+		if (Buffer.byteLength(text, "utf8") > MAX_CLIPBOARD_BYTES) {
+			throw new Error(
+				"this Mac's clipboard is over 16 MiB, so it was not pasted",
+			);
+		}
+		return text;
+	}
+
+	/**
+	 * Put text a program copied on this Mac's clipboard. Text that is there
+	 * already is left as it is, with whatever else the clipboard holds beside
+	 * it (its HTML, a picture): a paste that went round through a tmux buffer
+	 * (`refresh-client -l`, `docs/clipboard.md`) comes back as the same text.
+	 */
+	private writeClipboardText(text: string): void {
+		if (electron.clipboard.readText() === text) return;
+		electron.clipboard.writeText(text);
+	}
+
 	versionFromCli(): Promise<string> {
 		const { version, commit } = devhubProduct();
 		return Promise.resolve(
@@ -8167,6 +8232,217 @@ export class AppController {
 					.find((workspace) => workspace.id === workspaceId)
 					?.agents.map((agent) => agent.id) ?? [],
 		});
+	}
+
+	// --- forks of the orchestrator's session (`orchestrator/forks.ts`) ------
+
+	/** The fork agents DevHub made, while their rows are open. */
+	private readonly orchestratorForkIds = new Set<string>();
+	/**
+	 * While a fork is being created: its Workspace and the agents there were
+	 * before, so the new one is launched with the orchestrator's skill.
+	 */
+	private orchestratorForkStarting:
+		| { readonly workspaceId: string; readonly before: ReadonlySet<string> }
+		| undefined;
+	/** One fork created at a time, so `orchestratorForkStarting` is one fork's. */
+	private orchestratorForkChain: Promise<unknown> = Promise.resolve();
+	/** Each fork's source: the orchestrator's session it was made from. */
+	private readonly orchestratorForkSources = new Map<string, string>();
+
+	/** Whether `agentId` is (or is being started as) a fork of the orchestrator. */
+	private isOrchestratorFork(agentId: string): boolean {
+		if (this.orchestratorForkIds.has(agentId)) return true;
+		const starting = this.orchestratorForkStarting;
+		return (
+			starting !== undefined &&
+			!starting.before.has(agentId) &&
+			this.coordinator.model.workspaces
+				.find((one) => one.id === starting.workspaceId)
+				?.agents.some((agent) => agent.id === agentId) === true
+		);
+	}
+
+	/**
+	 * The session the orchestrator agent runs now: a GUI one's conversation
+	 * says it; a terminal one's is found from its processes.
+	 */
+	private async orchestratorSession(agentId: string): Promise<string> {
+		const wiring = this.agentWiring;
+		const agent = this.cliAgent(agentId);
+		if (wiring === undefined)
+			throw new Error("DevHub's agents are not running yet");
+		if (agent.presentation === "gui") {
+			const { transcript } = await (
+				await wiring.conversations.of(agent.id)
+			).snapshot();
+			const session = transcript.session.sessionId;
+			if (session === undefined)
+				throw new Error("the orchestrator has no session yet");
+			return session;
+		}
+		return wiring.terminalSession(agent.id);
+	}
+
+	/** How the service forks the orchestrator's session for a delivery. */
+	private orchestratorForkPorts(): NonNullable<
+		ConstructorParameters<typeof OrchestratorService>[0]["forks"]
+	> {
+		return {
+			problem: (agentId) => {
+				const agent = this.coordinator.model.agent(parseAgentId(agentId));
+				if (agent === undefined) return "the orchestrator agent is not open";
+				if (agent.profile.kind !== "claude")
+					return `a ${agent.profile.kind} orchestrator has no session DevHub can fork (only Claude's --fork-session)`;
+				const workspace = this.coordinator.model.workspaceForAgent(agent.id);
+				if (workspace?.location.kind !== "local")
+					return "the orchestrator does not run on this Mac";
+				return undefined;
+			},
+			start: (request) => {
+				const started = this.orchestratorForkChain.then(() =>
+					this.startOrchestratorFork(request),
+				);
+				this.orchestratorForkChain = started.catch(() => undefined);
+				return started;
+			},
+			finished: async (forkId) => {
+				const wiring = this.agentWiring;
+				if (wiring === undefined)
+					throw new Error("DevHub's agents are not running");
+				const { transcript } = await (
+					await wiring.conversations.of(parseAgentId(forkId))
+				).snapshot();
+				// A fork never goes on in the session it was made from.
+				const source = this.orchestratorForkSources.get(forkId);
+				if (
+					source !== undefined &&
+					transcript.session.sessionId !== undefined &&
+					transcript.session.sessionId === source
+				)
+					throw new Error(
+						`the fork ran in the orchestrator's own session ${source}, not a copy of it`,
+					);
+				const last = transcript.entries.findLast(
+					(entry) =>
+						entry.kind === "assistant" &&
+						entry.parent === null &&
+						entry.blocks.some((block) => block.kind === "text"),
+				);
+				return last?.kind === "assistant"
+					? last.blocks
+							.flatMap((block) =>
+								block.kind === "text" ? [block.markdown] : [],
+							)
+							.join("\n")
+					: undefined;
+			},
+			// The fork's own turn, as its row says it: the call it runs, else its
+			// last line.
+			activity: async (forkId) => {
+				const wiring = this.agentWiring;
+				if (wiring === undefined) return undefined;
+				const { transcript } = await (
+					await wiring.conversations.of(parseAgentId(forkId))
+				).snapshot();
+				return forkActivity(transcript.entries);
+			},
+			close: (forkId) => {
+				const agent = this.coordinator.model.agent(parseAgentId(forkId));
+				const forget = () => {
+					this.orchestratorForkIds.delete(forkId);
+					this.orchestratorForkSources.delete(forkId);
+				};
+				if (agent === undefined) {
+					forget();
+					return;
+				}
+				void stopAsTheRowDoes(agent, (intent) => this.dispatchAwaiting(intent))
+					.then(forget)
+					.catch((error: unknown) => {
+						console.warn(
+							`[devhub] orchestrator fork ${forkId} could not be closed: ${failureText(error)}`,
+						);
+					});
+			},
+		};
+	}
+
+	/**
+	 * A GUI agent in the orchestrator's Workspace, on its profile and model,
+	 * forking its session (`forkArgs`): labelled, with `text` queued as its
+	 * first message. Its id.
+	 */
+	private async startOrchestratorFork(request: {
+		readonly orchestratorId: string;
+		readonly label: string;
+		readonly text: string;
+	}): Promise<string> {
+		const orchestrator = this.cliAgent(request.orchestratorId);
+		const workspace = this.coordinator.model.workspaceForAgent(orchestrator.id);
+		if (workspace === undefined)
+			throw new Error("the orchestrator's Workspace is not open");
+		const profileId = orchestrator.profile.id;
+		if (profileId === undefined)
+			throw new Error("the orchestrator was not started from a profile");
+		const session = await this.orchestratorSession(orchestrator.id);
+		if (
+			!(await claudeSessionPresent(
+				localRuntime(),
+				orchestrator.profile,
+				workspace.root,
+				session,
+			))
+		)
+			throw new Error(
+				`Claude has no file for the orchestrator's session ${session}`,
+			);
+		const model = this.sessionMeta.modelOf(orchestrator);
+		const args = forkArgs(session);
+		if (!forksSession(args))
+			throw new Error(
+				"the fork's arguments would resume the orchestrator's own session",
+			);
+		const before = this.modelAgentIds();
+		this.orchestratorForkStarting = { workspaceId: workspace.id, before };
+		let forkId: string | undefined;
+		try {
+			await this.dispatchAwaiting({
+				type: "create_agent",
+				workspaceId: workspace.id,
+				profileId,
+				extraArgs: args,
+				presentation: "full",
+				focus: "none",
+				agentPresentation: "gui",
+				...(model === undefined ? {} : { model }),
+			});
+			forkId = this.coordinator.model.workspaces
+				.flatMap((one) => one.agents)
+				.find((agent) => !before.has(agent.id))?.id;
+			if (forkId !== undefined) {
+				this.orchestratorForkIds.add(forkId);
+				this.orchestratorForkSources.set(forkId, session);
+			}
+		} finally {
+			this.orchestratorForkStarting = undefined;
+		}
+		if (forkId === undefined) throw new Error("DevHub did not start the fork");
+		const id = parseAgentId(forkId);
+		await this.dispatchAwaiting({
+			type: "rename_agent",
+			agentId: id,
+			displayName: request.label,
+		});
+		await this.dispatchAwaiting({
+			type: "set_agent_meta",
+			agentId: id,
+			key: "parent",
+			value: orchestrator.id,
+		});
+		if (agents()?.queueInjection(id, request.text, false) === undefined)
+			throw new Error("DevHub's agents are not running");
+		return forkId;
 	}
 
 	/**
@@ -8444,6 +8720,7 @@ export class AppController {
 			},
 			usageWindow: (cli, window) =>
 				usageWindowOf(this.usageLimits.wire(), cli, window),
+			forks: this.orchestratorForkPorts(),
 			deliver: (agentId, text) => {
 				const queued = agents()?.queueInjection(
 					parseAgentId(agentId),
@@ -8551,6 +8828,39 @@ export class AppController {
 					.then((result) => result.code)
 					.catch(() => null);
 				return { exit, cancel: () => cancel.cancel() };
+			},
+			// An escalation's premise: its branches' heads, read with git in
+			// the folder of its task's last agent (or not at all).
+			branchHeads: async (taskId, branches) => {
+				const agent = this.orchestrator?.task(taskId)?.agents.at(-1);
+				if (agent?.folder === undefined) return {};
+				const id: RuntimeId =
+					agent.machine === "local" ||
+					agent.machine?.startsWith("ssh:") === true
+						? (agent.machine as RuntimeId)
+						: "local";
+				const heads: Record<string, string> = {};
+				for (const branch of branches) {
+					const result = await runtimeById(id)
+						.exec({
+							argv: [
+								"git",
+								"rev-parse",
+								"--verify",
+								"--quiet",
+								`${branch}^{commit}`,
+							],
+							cwd: agent.folder,
+							deadline: OperationDeadline.in(10_000),
+							cancel: new CancellationToken(),
+							limits: WAIT_COMMAND_LIMITS,
+						})
+						.catch(() => undefined);
+					const head =
+						result?.code === 0 ? result.stdout.toString("utf8").trim() : "";
+					if (/^[0-9a-f]{40}$/iu.test(head)) heads[branch] = head;
+				}
+				return heads;
 			},
 			personMessages: async (agentId, from) => {
 				const conversation = await this.tellPorts().conversation(agentId);
@@ -8914,6 +9224,7 @@ export class AppController {
 					}),
 			orchestrator: {
 				board: () => orchestrator().wire(),
+				isFork: (agentId) => this.isOrchestratorFork(agentId),
 				standing: (agentId) => orchestrator().standing(agentId),
 				status: (target) => orchestrator().status(target),
 				tasks: () => {
@@ -8928,9 +9239,33 @@ export class AppController {
 					const o = orchestrator();
 					return o.taskWire(o.editTask(id, edit));
 				},
-				setTaskStatus: (id, status, wait) => {
+				setDeadline: (id, at) => {
 					const o = orchestrator();
-					return o.taskWire(o.setTaskStatus(id, status, wait));
+					return o.taskWire(o.setDeadline(id, at));
+				},
+				editEdges: (edges, remove) => {
+					const o = orchestrator();
+					if (remove) o.removeEdges(edges);
+					else o.addEdges(edges);
+				},
+				newGate: (request) => {
+					const o = orchestrator();
+					return o.gateWire(o.newGate(request));
+				},
+				passGate: (id, note) => {
+					const o = orchestrator();
+					return o.gateWire(o.passGate(id, note));
+				},
+				editGate: (id, edit) => {
+					const o = orchestrator();
+					return o.gateWire(o.editGate(id, edit));
+				},
+				removeGate: (id) => {
+					orchestrator().removeGate(id);
+				},
+				integrate: (request) => {
+					const o = orchestrator();
+					return o.taskWire(o.integrate(request));
 				},
 				linkTask: (id, links, labels) => {
 					const o = orchestrator();
@@ -8981,6 +9316,15 @@ export class AppController {
 							...(request.linkLabels === undefined
 								? {}
 								: { linkLabels: request.linkLabels }),
+							recommendation: request.recommendation,
+							...(request.about === undefined ? {} : { about: request.about }),
+							...(request.scopes === undefined
+								? {}
+								: { scopes: request.scopes }),
+							...(request.branches === undefined
+								? {}
+								: { branches: request.branches }),
+							...(request.after === undefined ? {} : { after: request.after }),
 						}),
 					);
 				},
@@ -9010,7 +9354,6 @@ export class AppController {
 				events: (last) => orchestrator().eventLog(last),
 				emit: (type, text) => orchestrator().emit(type, text),
 				timers: () => orchestrator().timers.list(),
-				expiredWhileOff: () => orchestrator().expiredWhileOff(),
 				setTimer: (name, interval) => orchestrator().timers.set(name, interval),
 				clearTimer: (name) => orchestrator().timers.clear(name),
 				// `focus orchestrator`: the one command here that takes the window.
@@ -10862,11 +11205,11 @@ export class AppController {
 		// window's. No `--tell` port reaches `OrchestratorService.answer`.
 		handle(
 			CHANNELS.answerEscalation,
-			(_event, id: unknown, markdown: unknown) => {
+			async (_event, id: unknown, markdown: unknown) => {
 				try {
 					if (typeof id !== "number" || typeof markdown !== "string")
 						throw new Error("an answer names an escalation and has words");
-					this.requireOrchestrator().answer(id, markdown);
+					await this.requireOrchestrator().answer(id, markdown);
 				} catch (error: unknown) {
 					throw namedFailure(error);
 				}
@@ -10886,6 +11229,11 @@ export class AppController {
 			if (parsed === undefined) return;
 			this.orchestratorView = parsed;
 			this.refreshWindowTitle();
+		});
+		handle(CHANNELS.routeOrchestratorFork, (_event, key: unknown) => {
+			if (typeof key !== "string" || !/^fork-\d+$/u.test(key))
+				throw namedFailure(new Error("a fork is named fork-N"));
+			this.requireOrchestrator().routeFork(key);
 		});
 		handle(CHANNELS.setOrchestratorMode, (_event, mode: unknown) => {
 			if (!isOrchestratorMode(mode))
@@ -11058,7 +11406,7 @@ export class AppController {
 		// clipboard API refuses one while the document is unfocused, and tmux
 		// does not wait for the window to be frontmost.
 		handle(CHANNELS.writeClipboard, (_event, text: string) => {
-			electron.clipboard.writeText(text);
+			this.writeClipboardText(text);
 		});
 		handle(CHANNELS.writeClipboardImage, (_event, png: unknown) => {
 			writeClipboardImage(png);

@@ -787,6 +787,25 @@ describe("parsing", () => {
     });
   });
 
+  describe("terminal.remote_clipboard_read", () => {
+    it("is on unless the file says otherwise, and is written back", () => {
+      expect(defaultConfig().terminal.remoteClipboardRead).toBe(true);
+      expect(parseConfig(MINIMAL).terminal.remoteClipboardRead).toBe(true);
+      const off = parseConfig(
+        "version = 1\n[terminal]\nremote_clipboard_read = false\n",
+      );
+      expect(off.terminal.remoteClipboardRead).toBe(false);
+      expect(configToToml(off)).toContain("remote_clipboard_read = false");
+      expect(
+        codeOf(() =>
+          parseConfig(
+            'version = 1\n[terminal]\nremote_clipboard_read = "no"\n',
+          ),
+        ),
+      ).toBe("invalid_type");
+    });
+  });
+
   describe("terminal.mac_option_is_meta", () => {
     it("is off unless the file says otherwise", () => {
       expect(defaultConfig().terminal.macOptionIsMeta).toBe(false);

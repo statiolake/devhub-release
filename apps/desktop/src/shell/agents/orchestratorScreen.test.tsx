@@ -118,6 +118,11 @@ function motion(reduce: boolean) {
   })) as unknown as typeof window.matchMedia;
 }
 
+/** The グラフ tab chosen: the plan's diagram, its task nodes buttons. */
+function toGraph() {
+  fireEvent.click(screen.getByRole("tab", { name: "グラフ" }));
+}
+
 function boardSection(): HTMLElement {
   return screen.getByRole("region", { name: "Orchestrator board" });
 }
@@ -204,53 +209,50 @@ function mount(
 }
 
 describe("the Orchestrator board", () => {
-  it("lays out the tasks by status, the open question on its card, with ages", () => {
+  it("lists the open questions only, each with its task, its decision and its age", () => {
     mount();
-    const ask = screen.getByRole("region", { name: "回答待ち" });
+    const list = screen.getByRole("list", { name: "あなたへの質問" });
+    const items = within(list).getAllByRole("button");
+    expect(items).toHaveLength(1);
+    expect(items[0]).toHaveTextContent("本番マイグレーションの実行承認");
     expect(
-      within(ask).getByText("本番マイグレーションの実行承認"),
-    ).toBeVisible();
-    // The question waiting on the person: the card's first say.
-    expect(ask.querySelector(".orchestrator-card-question")).toHaveTextContent(
-      "列を追加します。",
-    );
-    expect(within(ask).getByText("選択肢 2")).toBeVisible();
-    const progress = screen.getByRole("region", { name: "処理中" });
-    expect(within(progress).getByText("5m")).toBeVisible();
-    expect(progress.querySelector(".orchestrator-card-question")).toBeNull();
+      items[0]!.querySelector(".orchestrator-card-question"),
+    ).toHaveTextContent("列を追加します。");
+    expect(within(items[0]!).getByText("選択肢 2")).toBeVisible();
+    expect(within(items[0]!).getByText("2m")).toBeVisible();
+    // No lanes, no cards of the work in progress, no list of untasked work.
+    expect(screen.queryByRole("region", { name: "処理中" })).toBeNull();
+    expect(screen.queryByText("リトライ方針")).toBeNull();
   });
 
-  it("marks a task nobody is moving, and lists the work with no task apart", () => {
+  it("draws an irreversible question prominently, with its recommendation", () => {
     mount({
       ...BOARD,
-      inProgress: [{ ...BOARD.inProgress[0]!, needsAction: "idle" }],
-      needsAction: [
+      answer: [
         {
-          kind: "agent",
-          key: "agent z",
-          subject: "agent z",
-          line: "agent=zzzz9999 (調査) ws=docs — no_task",
-          clause: "no_task",
-          since: NOW - 60_000,
-        },
-        {
-          kind: "task",
-          key: "task 2",
-          subject: "task 2",
-          line: "task=2「リトライ方針」 — idle",
-          clause: "idle",
-          since: NOW,
+          ...BOARD.answer[0]!,
+          escalations: [
+            {
+              ...BOARD.answer[0]!.escalations[0]!,
+              recommendation: {
+                text: "本番で実行する",
+                option: "実行する",
+                reversible: false,
+              },
+            },
+          ],
         },
       ],
     });
-    const progress = screen.getByRole("region", { name: "処理中" });
-    expect(within(progress).getByLabelText("要対応: idle")).toBeVisible();
-    const untasked = screen.getByRole("region", { name: "タスクなし" });
-    expect(untasked).toHaveTextContent(
-      "agent=zzzz9999 (調査) ws=docs — no_task",
-    );
-    // A task's own flag is on its card, not in the list.
-    expect(untasked).not.toHaveTextContent("リトライ方針");
+    const item = document.querySelector<HTMLElement>("[data-escalation-id]")!;
+    expect(item).toHaveAttribute("data-irreversible", "true");
+    expect(within(item).getByText("元に戻せない")).toBeVisible();
+    expect(within(item).getByText("推奨: 実行する")).toBeVisible();
+  });
+
+  it("says so when nothing is asked", () => {
+    mount({ ...BOARD, answer: [] });
+    expect(screen.getByText(/あなたへの質問はありません/u)).toBeVisible();
   });
 
   it("jumps to an escalation's agent as a deliberate move, for Back and Forward", () => {
@@ -287,6 +289,7 @@ describe("the Orchestrator board", () => {
     // Answered: back on the board.
     expect(document.querySelector(".orchestrator-reading")).toBeNull();
     // An answered question is past: there is nothing to answer again.
+    toGraph();
     fireEvent.click(screen.getByRole("button", { name: /リトライ方針/u }));
     expect(
       screen.queryByRole("textbox", { name: "Your answer to #2" }),
@@ -296,6 +299,7 @@ describe("the Orchestrator board", () => {
   it("shows only the open question: no past ones, no answers", () => {
     motion(true);
     mount();
+    toGraph();
     fireEvent.click(screen.getByRole("button", { name: /リトライ方針/u }));
     const view = document.querySelector(".orchestrator-reading")!;
     // The answered question is kept (the orchestrator reads it), not drawn.
@@ -304,6 +308,7 @@ describe("the Orchestrator board", () => {
     expect(view.querySelector("details")).toBeNull();
     expect(view.querySelectorAll(".orchestrator-question")).toHaveLength(0);
     fireEvent.keyDown(view, { key: "Escape" });
+    // Opened from the diagram: the task asking is a node there too.
     fireEvent.click(
       screen.getByRole("button", { name: /本番マイグレーション/u }),
     );
@@ -334,10 +339,8 @@ describe("the Orchestrator board", () => {
         },
       ],
     });
-    const card = document.querySelector<HTMLElement>('[data-task-id="2"]')!;
-    expect(card).toHaveTextContent("CI が通ったらレビュー依頼");
-    expect(within(card).getByText("Issue")).toBeVisible();
-    fireEvent.click(card);
+    toGraph();
+    fireEvent.click(document.querySelector<HTMLElement>('[data-task-id="2"]')!);
     const view = document.querySelector<HTMLElement>(".orchestrator-reading")!;
     expect(within(view).getByLabelText("Memo")).toHaveTextContent(
       "CI が通ったらレビュー依頼",
@@ -345,47 +348,6 @@ describe("the Orchestrator board", () => {
     expect(
       within(view).getByRole("button", { name: /retry-fix/u }),
     ).toHaveTextContent("停止 · 再開できる");
-  });
-});
-
-describe("folding lanes", () => {
-  const DONE = {
-    ...BOARD.inProgress[0]!,
-    id: 5,
-    title: "終わった件",
-    status: "done" as const,
-    done: { at: NOW },
-  };
-
-  it("puts 完了 under 待機, 完了 folded at first; both fold and unfold", () => {
-    mount({ ...BOARD, done: [DONE] });
-    const regions = screen
-      .getAllByRole("region")
-      .map((one) => one.getAttribute("aria-label"));
-    expect(regions).toEqual([
-      "Orchestrator board",
-      "回答待ち",
-      "処理中",
-      "待機",
-      "完了",
-    ]);
-    const done = screen.getByRole("button", { name: /完了/u });
-    expect(done).toHaveAttribute("aria-expanded", "false");
-    expect(screen.queryByText("終わった件")).toBeNull();
-    fireEvent.click(done);
-    expect(done).toHaveAttribute("aria-expanded", "true");
-    expect(screen.getByText("終わった件")).toBeVisible();
-    const waiting = screen.getByRole("button", { name: /^待機/u });
-    expect(waiting).toHaveAttribute("aria-expanded", "true");
-    expect(screen.getByText("待機しているものはありません。")).toBeVisible();
-    fireEvent.click(waiting);
-    expect(waiting).toHaveAttribute("aria-expanded", "false");
-    expect(screen.queryByText("待機しているものはありません。")).toBeNull();
-  });
-
-  it("has no Closed button in the header any more", () => {
-    mount({ ...BOARD, done: [DONE] });
-    expect(screen.queryByRole("button", { name: /^Closed/u })).toBeNull();
   });
 });
 
@@ -399,19 +361,19 @@ describe("Enter on the board", () => {
     ).toBeVisible();
   });
 
-  it("opens the first of the next lane when 要回答 is empty", () => {
+  it("opens nothing when no question is open", () => {
     motion(false);
     mount({ ...BOARD, answer: [] });
     fireEvent.keyDown(document.body, { key: "Enter" });
-    expect(
-      document.querySelector(".orchestrator-reading")?.textContent,
-    ).toContain("リトライ方針");
+    expect(document.querySelector(".orchestrator-reading")).toBeNull();
   });
 
   it("leaves a focused card's own Enter, and IME confirmation, alone", () => {
     motion(false);
     mount();
-    const second = screen.getByRole("button", { name: /リトライ方針/u });
+    const second = screen.getByRole("button", {
+      name: /本番マイグレーション/u,
+    });
     second.focus();
     fireEvent.keyDown(second, { key: "Enter" });
     // A button's Enter is the browser's click, which jsdom does not draw:
@@ -589,27 +551,6 @@ describe("a question's pictures", () => {
       ),
     ).toBe("/w/one");
     expect(taskBase({ ...one, agents: [] }, workspaces, "/orch")).toBe("/orch");
-  });
-});
-
-describe("the task's priority on the board", () => {
-  it("marks high and low; normal shows nothing", () => {
-    mount({
-      ...BOARD,
-      answer: [
-        { ...BOARD.answer[0]!, priority: "high" },
-        askingTask(4, { title: "ログの保存期間", priority: "low" }),
-      ],
-    });
-    const ask = screen.getByRole("region", { name: "回答待ち" });
-    const [first, second] = [
-      ...ask.querySelectorAll<HTMLElement>(".orchestrator-card"),
-    ];
-    expect(within(first!).getByText("優先")).toBeVisible();
-    expect(within(second!).getByText("低")).toBeVisible();
-    const progress = screen.getByRole("region", { name: "処理中" });
-    expect(within(progress).queryByText("優先")).toBeNull();
-    expect(within(progress).queryByText("低")).toBeNull();
   });
 });
 
@@ -855,44 +796,9 @@ describe("a question that stands on its own", () => {
   });
 });
 
-describe("待機", () => {
-  it("is a lane of its own: what each waits for first, the time and how far off", () => {
-    const due = NOW + 3 * 86_400_000 + 60_000;
-    mount({
-      ...BOARD,
-      waiting: [
-        taskWire({
-          id: 5,
-          title: "待ち 5",
-          status: "waiting",
-          waitNote: "11/10 以降に再開",
-          checkAt: due,
-        }),
-        taskWire({
-          id: 6,
-          title: "待ち 6",
-          status: "waiting",
-          waitNote: "Bob から Slack で返事が来たら",
-        }),
-      ],
-    });
-    const lane = screen.getByRole("region", { name: "待機" });
-    const [first, second] = [
-      ...lane.querySelectorAll<HTMLElement>(".orchestrator-card"),
-    ];
-    expect(within(first!).getByText("11/10 以降に再開")).toBeVisible();
-    expect(first!.querySelector(".orchestrator-card-due")?.textContent).toMatch(
-      /あと 3日$/u,
-    );
-    expect(
-      within(second!).getByText("Bob から Slack で返事が来たら"),
-    ).toBeVisible();
-    expect(second!.querySelector(".orchestrator-card-due")).toBeNull();
-  });
-});
-
 describe("may be stale", () => {
-  it("marks the task's card quietly with DevHub's reasons, and leaves the others alone", () => {
+  it("says DevHub's reasons in the task's own view", () => {
+    motion(true);
     mount({
       ...BOARD,
       inProgress: [
@@ -903,16 +809,13 @@ describe("may be stale", () => {
             reasons: ["PR acme/pay#12 はマージ済み"],
           },
         },
-        { ...BOARD.inProgress[0]!, id: 3, title: "まだ有効" },
       ],
     });
-    const progress = screen.getByRole("region", { name: "処理中" });
-    const [stale, fresh] = [
-      ...progress.querySelectorAll<HTMLElement>(".orchestrator-card"),
-    ];
-    expect(within(stale!).getByText("古いかも")).toBeVisible();
-    expect(stale).toHaveTextContent("古いかも: PR acme/pay#12 はマージ済み");
-    expect(within(fresh!).queryByText("古いかも")).toBeNull();
+    toGraph();
+    fireEvent.click(screen.getByRole("button", { name: /リトライ方針/u }));
+    expect(document.querySelector(".orchestrator-reading")).toHaveTextContent(
+      "PR acme/pay#12 はマージ済み",
+    );
   });
 });
 
@@ -955,7 +858,7 @@ describe("opening an escalation and going back", () => {
     );
     const stage = document.querySelector(".orchestrator-stage");
     expect(stage).toHaveAttribute("data-nav", "push");
-    expect(document.querySelector(".orchestrator-lanes")).toHaveAttribute(
+    expect(document.querySelector(".orchestrator-questions")).toHaveAttribute(
       "aria-hidden",
       "true",
     );
@@ -989,9 +892,9 @@ describe("opening an escalation and going back", () => {
       "idle",
     );
     expect(document.querySelector(".orchestrator-reading")).toBeNull();
-    expect(document.querySelector(".orchestrator-lanes")).not.toHaveAttribute(
-      "aria-hidden",
-    );
+    expect(
+      document.querySelector(".orchestrator-questions"),
+    ).not.toHaveAttribute("aria-hidden");
   });
 
   it("focuses the answer on open, and the opened card on return", () => {
@@ -1015,9 +918,11 @@ describe("opening an escalation and going back", () => {
   it("focuses the view when nothing is asked, and keeps a draft on Esc", () => {
     motion(true);
     mount();
+    toGraph();
     fireEvent.click(screen.getByRole("button", { name: /リトライ方針/u }));
     expect(document.querySelector(".orchestrator-thread")).toHaveFocus();
     fireEvent.click(screen.getByRole("button", { name: "Back to the board" }));
+    fireEvent.click(screen.getByRole("tab", { name: "質問" }));
     fireEvent.click(
       screen.getByRole("button", { name: /本番マイグレーション/u }),
     );
@@ -1246,9 +1151,11 @@ describe("the board in Back and Forward", () => {
       </AgentsValueProvider>
     );
     const { rerender } = render(value(BOARD));
-    fireEvent.click(screen.getByRole("button", { name: /リトライ方針/u }));
+    fireEvent.click(
+      screen.getByRole("button", { name: /本番マイグレーション/u }),
+    );
     dispatch.mockClear();
-    rerender(value({ ...BOARD, inProgress: [] }));
+    rerender(value({ ...BOARD, answer: [] }));
     expect(document.querySelector(".orchestrator-reading")).toBeNull();
     expect(dispatch).toHaveBeenCalledWith({
       type: "show_orchestrator_view",
@@ -1257,30 +1164,12 @@ describe("the board in Back and Forward", () => {
     });
   });
 
-  it("puts the folded lanes back as each entry left them", () => {
-    motion(true);
-    const model = mountWithModel();
-    const done = () => screen.getByRole("button", { name: /完了/u });
-    expect(done()).toHaveAttribute("aria-expanded", "false");
-    // Entry 1: 完了 unfolded there.
-    fireEvent.click(done());
-    expect(done()).toHaveAttribute("aria-expanded", "true");
-    // A new entry (a link, say) starts from the board as it is, then folds.
-    model.move({ kind: "board" }, "open", 2);
-    expect(done()).toHaveAttribute("aria-expanded", "true");
-    fireEvent.click(done());
-    expect(done()).toHaveAttribute("aria-expanded", "false");
-    // Back to entry 1: unfolded, as it was left; Forward: folded again.
-    model.move({ kind: "board" }, "back", 1);
-    expect(done()).toHaveAttribute("aria-expanded", "true");
-    model.move({ kind: "board" }, "forward", 2);
-    expect(done()).toHaveAttribute("aria-expanded", "false");
-  });
-
   it("puts the board's scroll back as each entry left it", () => {
     motion(true);
     const model = mountWithModel();
-    const lanes = document.querySelector<HTMLElement>(".orchestrator-lanes")!;
+    const lanes = document.querySelector<HTMLElement>(
+      ".orchestrator-questions",
+    )!;
     lanes.scrollTop = 120;
     fireEvent.scroll(lanes);
     model.move({ kind: "board" }, "open", 2);
@@ -1298,14 +1187,15 @@ describe("the Terminal tab", () => {
     return screen.getByRole("tab", { name });
   }
 
-  it("is the tab behind the board, and there is no Files tab", () => {
+  it("is the tab between the questions and the diagram, and there is no Files tab", () => {
     mount();
     expect(screen.getAllByRole("tab").map((one) => one.textContent)).toEqual([
-      "ボード",
+      "質問",
       "ターミナル",
+      "グラフ",
     ]);
     expect(screen.queryByRole("tab", { name: /ファイル/u })).toBeNull();
-    expect(tab("ボード")).toHaveAttribute("aria-selected", "true");
+    expect(tab("質問")).toHaveAttribute("aria-selected", "true");
   });
 
   it("is chosen with a click, as the same place on another page: the entry on screen written over", () => {
@@ -1319,7 +1209,7 @@ describe("the Terminal tab", () => {
     // says until that view is over it.
     expect(panel).toHaveAttribute("data-workspace-id", "w-orch");
     expect(panel).toHaveTextContent("/Users/me/orchestrator");
-    expect(document.querySelector(".orchestrator-lanes")).toBeNull();
+    expect(document.querySelector(".orchestrator-questions")).toBeNull();
     expect(model.said()).toEqual([
       {
         type: "show_orchestrator_view",
@@ -1327,8 +1217,8 @@ describe("the Terminal tab", () => {
         drawn: true,
       },
     ]);
-    fireEvent.click(tab("ボード"));
-    expect(document.querySelector(".orchestrator-lanes")).not.toBeNull();
+    fireEvent.click(tab("質問"));
+    expect(document.querySelector(".orchestrator-questions")).not.toBeNull();
     expect(model.said().at(-1)).toEqual({
       type: "show_orchestrator_view",
       view: { kind: "board" },
@@ -1358,8 +1248,8 @@ describe("the Terminal tab", () => {
       },
     ]);
     // The board shown is not chosen again: nothing there to give keys to.
-    fireEvent.click(tab("ボード"));
-    fireEvent.click(tab("ボード"));
+    fireEvent.click(tab("質問"));
+    fireEvent.click(tab("質問"));
     expect(model.said()).toHaveLength(3);
   });
 
@@ -1374,28 +1264,31 @@ describe("the Terminal tab", () => {
   it("is one tab stop, the arrows, Home and End moving the choice and the focus", () => {
     motion(true);
     const model = mountWithModel(BOARD, ORCH_WS);
-    expect(tab("ボード")).toHaveAttribute("tabindex", "0");
+    expect(tab("質問")).toHaveAttribute("tabindex", "0");
     expect(tab("ターミナル")).toHaveAttribute("tabindex", "-1");
-    tab("ボード").focus();
-    fireEvent.keyDown(tab("ボード"), { key: "ArrowRight" });
+    tab("質問").focus();
+    fireEvent.keyDown(tab("質問"), { key: "ArrowRight" });
     expect(tab("ターミナル")).toHaveAttribute("aria-selected", "true");
     expect(tab("ターミナル")).toHaveFocus();
     expect(tab("ターミナル")).toHaveAttribute("tabindex", "0");
     fireEvent.keyDown(tab("ターミナル"), { key: "ArrowRight" });
-    expect(tab("ボード")).toHaveAttribute("aria-selected", "true");
-    fireEvent.keyDown(tab("ボード"), { key: "End" });
-    expect(tab("ターミナル")).toHaveAttribute("aria-selected", "true");
-    fireEvent.keyDown(tab("ターミナル"), { key: "Home" });
-    expect(tab("ボード")).toHaveAttribute("aria-selected", "true");
-    fireEvent.keyDown(tab("ボード"), { key: "ArrowLeft" });
-    expect(tab("ターミナル")).toHaveAttribute("aria-selected", "true");
+    expect(tab("グラフ")).toHaveAttribute("aria-selected", "true");
+    fireEvent.keyDown(tab("グラフ"), { key: "ArrowRight" });
+    expect(tab("質問")).toHaveAttribute("aria-selected", "true");
+    fireEvent.keyDown(tab("質問"), { key: "End" });
+    expect(tab("グラフ")).toHaveAttribute("aria-selected", "true");
+    fireEvent.keyDown(tab("グラフ"), { key: "Home" });
+    expect(tab("質問")).toHaveAttribute("aria-selected", "true");
+    fireEvent.keyDown(tab("質問"), { key: "ArrowLeft" });
+    expect(tab("グラフ")).toHaveAttribute("aria-selected", "true");
     expect(model.said().map((one) => (one as { view?: unknown }).view)).toEqual(
       [
         { kind: "terminal" },
+        { kind: "graph" },
         { kind: "board" },
-        { kind: "terminal" },
+        { kind: "graph" },
         { kind: "board" },
-        { kind: "terminal" },
+        { kind: "graph" },
       ],
     );
   });
@@ -1416,7 +1309,7 @@ describe("the Terminal tab", () => {
     );
     // Back: the board, with the task open over it, as the entry left it.
     model.move({ kind: "task", id: 1 }, "back", 2);
-    expect(tab("ボード")).toHaveAttribute("aria-selected", "true");
+    expect(tab("質問")).toHaveAttribute("aria-selected", "true");
     expect(
       screen.getByRole("textbox", { name: "Your answer to #1" }),
     ).toBeVisible();
@@ -1625,6 +1518,7 @@ describe("leaving the Orchestrator screen and coming back", () => {
   it("reads a question that came while it was away from the top", () => {
     motion(true);
     const screenNow = mountScreen();
+    toGraph();
     fireEvent.click(screen.getByRole("button", { name: /リトライ方針/u }));
     thread().scrollTop = 7;
     fireEvent.scroll(thread());
@@ -1667,34 +1561,17 @@ describe("leaving the Orchestrator screen and coming back", () => {
     };
     screenNow.back(closed);
     expect(document.querySelector(".orchestrator-reading")).toBeNull();
-    expect(screen.getByRole("region", { name: "回答待ち" })).toBeVisible();
+    expect(screen.getByText(/あなたへの質問はありません/u)).toBeVisible();
   });
 
   it("falls back to the board when the task is gone", () => {
     motion(true);
     const screenNow = mountScreen();
+    toGraph();
     fireEvent.click(screen.getByRole("button", { name: /リトライ方針/u }));
     screenNow.leave();
     screenNow.back({ ...BOARD, inProgress: [] });
     expect(document.querySelector(".orchestrator-reading")).toBeNull();
-  });
-
-  it("is back on a done task that was being read from 完了", () => {
-    motion(true);
-    const done = {
-      ...BOARD.inProgress[0]!,
-      id: 5,
-      title: "終わった件",
-      status: "done" as const,
-      done: { at: NOW },
-    };
-    const screenNow = mountScreen({ ...BOARD, done: [done] });
-    fireEvent.click(screen.getByRole("button", { name: /完了/u }));
-    fireEvent.click(screen.getByRole("button", { name: /終わった件/u }));
-    screenNow.leave();
-    screenNow.back();
-    expect(document.querySelector(".orchestrator-reading")).not.toBeNull();
-    expect(screen.getByRole("heading", { name: "終わった件" })).toBeVisible();
   });
 
   it("restores the tab", () => {
@@ -1835,6 +1712,7 @@ describe("what the pane tells main, for the window's title", () => {
   it("says again what the screen came back to", () => {
     motion(true);
     const screenNow = mountScreen();
+    toGraph();
     fireEvent.click(screen.getByRole("button", { name: /リトライ方針/u }));
     screenNow.leave();
     reportOrchestratorView.mockClear();
@@ -1925,5 +1803,98 @@ describe("Cmd+Q O: the conversation and the board", () => {
     // No orchestrator pane on this page: nothing taken from the board.
     say("conversation");
     expect(document.activeElement).toBe(boardSection());
+  });
+});
+
+describe("the グラフ tab", () => {
+  const PLAN: OrchestratorBoardWire = {
+    ...BOARD,
+    waiting: [
+      taskWire({
+        id: 3,
+        title: "リリース",
+        status: "waiting",
+        plan: {
+          state: "waiting",
+          after: [
+            {
+              ref: "t2",
+              kind: "task",
+              satisfied: false,
+              short: "#2 の後",
+              words: "task=2",
+            },
+            {
+              ref: "g1",
+              kind: "gate",
+              satisfied: false,
+              short: "#9",
+              words: "gate=1",
+            },
+          ],
+          before: [],
+          risk: "late",
+        },
+      }),
+    ],
+    plan: {
+      gates: [
+        {
+          id: 1,
+          ref: "g1",
+          state: "open",
+          conditions: [
+            { words: "pr-merged acme/app#9", short: "#9 がマージされたら" },
+          ],
+          by: "upstream maintainer",
+          after: [],
+          before: ["t3"],
+          stalled: true,
+        },
+      ],
+    },
+  };
+
+  it("draws the plan: the roots on top, lines to what waits on them, each node's state and flags", () => {
+    mount(PLAN);
+    toGraph();
+    const node = (name: RegExp) => screen.getByRole("button", { name });
+    expect(node(/#1 本番マイグレーションの実行承認: 回答待ち/u)).toBeVisible();
+    expect(node(/#2 リトライ方針: 実行可/u)).toBeVisible();
+    expect(node(/#3 リリース: 待機、間に合わない/u)).toHaveAttribute(
+      "data-risk",
+      "late",
+    );
+    // A gate is not a place to go: a group, saying who satisfies it.
+    const gate = screen.getByRole("group", {
+      name: /gate 1 #9 がマージされたら: ゲート、停滞/u,
+    });
+    expect(gate).toHaveTextContent("by upstream maintainer");
+    expect(
+      document.querySelectorAll(".orchestrator-graph-edges path"),
+    ).toHaveLength(2);
+    // Done work is gone from it.
+    expect(screen.queryByText("終わった件")).toBeNull();
+  });
+
+  it("opens a node's task as a question opens, a place in Back and Forward that goes back up to the diagram", () => {
+    motion(true);
+    const dispatch = mount(PLAN);
+    toGraph();
+    dispatch.mockClear();
+    fireEvent.click(screen.getByRole("button", { name: /#3 リリース/u }));
+    expect(dispatch).toHaveBeenCalledWith({
+      type: "show_orchestrator_view",
+      view: { kind: "task", id: 3, from: "graph" },
+      reason: "explicit",
+      drawn: true,
+    });
+    expect(screen.getByRole("heading", { name: "リリース" })).toBeVisible();
+    fireEvent.click(screen.getByRole("button", { name: "Back to the board" }));
+    expect(document.querySelector(".orchestrator-graph")).not.toBeNull();
+    // Keyboard-reachable: each task node is a button in the tab order.
+    expect(screen.getByRole("button", { name: /#3 リリース/u }).tabIndex).toBe(
+      0,
+    );
   });
 });

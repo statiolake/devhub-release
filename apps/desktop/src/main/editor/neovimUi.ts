@@ -70,7 +70,12 @@ export interface NeovimUiSink {
  * for it (a utility process has no clipboard of its own).
  */
 export interface NeovimClipboard {
-	read(): Promise<string>;
+	/**
+	 * The text, or a refusal: `[terminal] remote_clipboard_read` off for a
+	 * Neovim on a host, which `socketPath` (the forward of a host's socket,
+	 * or a socket on this Mac) tells main.
+	 */
+	read(socketPath?: string): Promise<string>;
 	write(text: string): void;
 }
 
@@ -257,12 +262,12 @@ vim.g.devhub_gui_channel = chan
 vim.g.clipboard = {
   name = "devhub",
   copy = {
-    ["+"] = function(lines, regtype) package.loaded["devhub_gui"]._notify("devhub_clipboard_set", lines, regtype) end,
-    ["*"] = function(lines, regtype) package.loaded["devhub_gui"]._notify("devhub_clipboard_set", lines, regtype) end,
+    ["+"] = function(lines, regtype) package.loaded["devhub_gui"]._clipboard_copy(lines, regtype) end,
+    ["*"] = function(lines, regtype) package.loaded["devhub_gui"]._clipboard_copy(lines, regtype) end,
   },
   paste = {
-    ["+"] = function() return package.loaded["devhub_gui"]._request("devhub_clipboard_get") end,
-    ["*"] = function() return package.loaded["devhub_gui"]._request("devhub_clipboard_get") end,
+    ["+"] = function() return package.loaded["devhub_gui"]._clipboard_paste() end,
+    ["*"] = function() return package.loaded["devhub_gui"]._clipboard_paste() end,
   },
   cache_enabled = 0,
 }
@@ -327,6 +332,50 @@ function M._request(method, ...)
   local to = M._chan
   if not to or gone(to) then error("DevHub's GUI is not attached", 0) end
   return vim.rpcrequest(to, method, ...)
+end
+
+-- The clipboard. Over this UI's channel while it is attached; once it has
+-- gone (DevHub quit, the page closed, a headless Neovim it left), through
+-- the pane's pbcopy and pbpaste (terminalClipboardShims.ts), which reach the
+-- Mac over DevHub's control socket instead. A copy of over a MiB goes that
+-- way even while attached, in the background: on its own connection — on a
+-- host its own ssh channel — it does not hold the redraws behind it on this
+-- one. The next copy or paste waits for it, so they stay in order.
+local BIG_COPY = 1024 * 1024
+local function clipboard_tool(name)
+  local d = vim.env.DEVHUB_NVIM_SHIM
+  if d and d ~= "" and vim.uv.fs_access(d .. "/" .. name, "X") then return d .. "/" .. name end
+end
+local function attached()
+  return M._chan ~= nil and not gone(M._chan)
+end
+local function settle()
+  local pending = M._copying
+  M._copying = nil
+  if pending then pending:wait() end
+end
+function M._clipboard_copy(lines, regtype)
+  settle()
+  local text = table.concat(lines, "\n")
+  if regtype == "V" and lines[#lines] ~= "" then text = text .. "\n" end
+  local tool = clipboard_tool("pbcopy")
+  if attached() and (#text <= BIG_COPY or not tool) then
+    M._notify("devhub_clipboard_set", lines, regtype)
+  elseif tool then
+    local copying = vim.system({ tool }, { stdin = text })
+    if attached() then M._copying = copying else copying:wait() end
+  end
+end
+function M._clipboard_paste()
+  settle()
+  if attached() then return M._request("devhub_clipboard_get") end
+  local tool = clipboard_tool("pbpaste")
+  if not tool then error("DevHub's GUI is not attached", 0) end
+  local result = vim.system({ tool }, { text = true }):wait()
+  if result.code ~= 0 then error(vim.trim(result.stderr or "") ~= "" and vim.trim(result.stderr) or "pbpaste failed", 0) end
+  local text = (result.stdout or ""):gsub("\r\n", "\n")
+  if text:sub(-1) == "\n" then return { vim.split(text:sub(1, -2), "\n", { plain = true }), "V" } end
+  return { vim.split(text, "\n", { plain = true }), "v" }
 end
 M._handlers = M._handlers or {}
 M._open = M._open or {}

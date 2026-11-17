@@ -1,60 +1,44 @@
 /**
- * Triage (`docs/orchestrator.md`, "Triage: priorities"): on a schedule
- * DevHub asks the orchestrator to look at every open task again — still
- * true? still worth doing? how high? — with the ones DevHub marks as maybe
- * stale (`staleness.ts`) and why, and the orchestrator records each task's
- * priority on the task itself (`devhub --tell task edit T --priority
- * high|normal|low`).
+ * The review (`docs/orchestrator.md`, "Review: the re-check"): DevHub asks
+ * the orchestrator to look at every open task again — still true? still
+ * worth doing? — with the ones DevHub marks as maybe stale
+ * (`staleness.ts`) and why; the orchestrator completes, re-links or keeps
+ * each (with a memo saying why). It goes as a `triage` event.
  *
- * **The schedule.** A `triage` event every `TRIAGE_INTERVAL_MS` in full and
- * `SAVING_TRIAGE_INTERVAL_MS` in saving, counted from the last one (or from
- * when the mode went on: `init` already has the orchestrator read the
- * board). Never while off.
- *
- * **Saving's gate** (`mode.ts`, `SAVING_CLASSES`). In saving a state change
- * about a task goes with every batch whatever its priority; a **nudge** (a
- * subject said again unchanged, an item nobody made a task for, the usage
- * readout, `custom.*`) goes only when its task is ranked **high** — and,
- * while two or more tasks are 処理中, only when it is about one of them.
- * Every other nudge stays pending until a batch carrying `triage` — which
- * takes everything pending and standing with it — or until the mode is
- * full.
+ * **Not on a schedule of its own.** What makes a task need another look is
+ * read by DevHub, with no tokens, and said when it happens: a linked Issue
+ * or pull request closing (`task.obsolete`), an agent stopping or a task
+ * with no agent (`needs_action`, on its edges), a gate met
+ * (`task.runnable`), the plan's nudges. The review is the catch-all for what DevHub cannot see
+ * (work made moot elsewhere, a plan that drifted), so it goes rarely: at
+ * most once per `[orchestrator] review_interval` (default once a day: one
+ * forked turn a day, against the 16 to 48 a day the half-hourly triage
+ * cost), counted from the last review — kept in the tasks file across
+ * launches — or from the orchestrator's start (its `init` has it read the
+ * board). `off`: never. Never while the mode is off; one that came due while
+ * off goes when it turns on.
  */
 
 import type { OrchestratorMode } from "./mode.js";
+import { offOrInterval } from "../../model/orchestratorSettings.js";
 
-/**
- * Full's triage interval. A triage is the heaviest turn the orchestrator
- * takes — it reads the board and every subject's state, and ranks them all —
- * so it is a few times rarer than the nag (5 minutes by default): twice an
- * hour keeps the ranking within half an hour of what happened, which is as
- * often as the work it ranks (agents' turns, reviews, CI) tends to change.
- */
-export const TRIAGE_INTERVAL_MS = 30 * 60_000;
-
-/**
- * Saving's: once an hour. Saving holds every nudge that is not about a
- * high subject until the next triage, so this is also how long a low nudge
- * waits at most; an hour is a fifth of the 5-hour window, and keeps triage itself
- * to a handful of turns per window.
- */
-export const SAVING_TRIAGE_INTERVAL_MS = 60 * 60_000;
-
-export function triageIntervalMs(mode: OrchestratorMode): number | undefined {
-	return mode === "full"
-		? TRIAGE_INTERVAL_MS
-		: mode === "saving"
-			? SAVING_TRIAGE_INTERVAL_MS
-			: undefined;
+/** `review_interval` in ms; undefined: off (or not an interval). */
+export function reviewIntervalMs(setting: string): number | undefined {
+	const ms = offOrInterval(setting);
+	return ms === undefined || ms <= 0 ? undefined : ms;
 }
 
-/** When the next triage is due, counted from `anchor`; never while off. */
-export function nextTriageAt(
+/**
+ * When the next review is due: `anchor` (the last review, or the
+ * orchestrator's start, whichever is later) plus the interval; `anchor`
+ * unknown, now. Never while off, or with the review off.
+ */
+export function nextReviewAt(
 	mode: OrchestratorMode,
 	anchor: number | undefined,
+	intervalMs: number | undefined,
+	now: number,
 ): number | undefined {
-	const interval = triageIntervalMs(mode);
-	return interval === undefined || anchor === undefined
-		? undefined
-		: anchor + interval;
+	if (mode === "off" || intervalMs === undefined) return undefined;
+	return anchor === undefined ? now : anchor + intervalMs;
 }

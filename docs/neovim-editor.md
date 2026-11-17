@@ -210,7 +210,10 @@ it runs a Lua snippet (`SETUP_LUA`) that:
   line of the config); `has('gui_running')` is 1 for an RPC UI already;
 - points `g:clipboard` at DevHub: `+` and `*` are this Mac's clipboard over
   `rpcrequest`/`rpcnotify` on the UI's channel, so a yank on an SSH host lands
-  on the Mac;
+  on the Mac — a copy over 1 MiB, and everything once the GUI has gone,
+  through the pane's `pbcopy`/`pbpaste` instead; and before the attach, the
+  Neovim was started with `--cmd` setting the same provider ahead of the
+  person's init.lua (`docs/clipboard.md`);
 - maps the Mac's editing keys unless the person mapped them: `<D-c>` yanks
   the selection (the line in Normal mode) to `+`, `<D-x>` cuts it, `<D-a>`
   selects all, `<D-z>`/`<D-Z>` undo and redo, `<D-s>` writes, `<D-v>` puts

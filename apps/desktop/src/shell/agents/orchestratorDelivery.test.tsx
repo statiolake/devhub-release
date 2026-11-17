@@ -140,21 +140,6 @@ describe("the mode control's card", () => {
     expect(box).toHaveTextContent("1 line, 3 more counted");
   });
 
-  it("says when saving holds every line for the next triage", () => {
-    mount({
-      mode: "saving",
-      nextDelivery: {
-        human: [],
-        lines: 0,
-        more: 0,
-        when: { kind: "saving_held", lines: 3 },
-      },
-    });
-    expect(card()).toHaveTextContent(
-      "saving: 3 reminders wait for the next triage",
-    );
-  });
-
   it("closes a moment after the pointer leaves, and chooses a mode", () => {
     vi.useFakeTimers();
     mount({ nextDelivery: { human: [], lines: 0, more: 0 } });

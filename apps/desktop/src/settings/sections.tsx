@@ -69,6 +69,11 @@ import {
   ORCHESTRATOR_EVENTS_RULE,
   ORCHESTRATOR_GITHUB_RULE,
   ORCHESTRATOR_DELIVERY_RULE,
+  ORCHESTRATOR_REMINDER_RULE,
+  ORCHESTRATOR_REVIEW_RULE,
+  DEFAULT_NEEDS_ACTION_REMINDER,
+  DEFAULT_REVIEW_INTERVAL,
+  offOrIntervalProblem,
   DEFAULT_DELIVERY_INTERVAL,
   MIN_DELIVERY_INTERVAL_MS,
   ORCHESTRATOR_PROMPT_RULE,
@@ -651,7 +656,7 @@ export function GeneralSection({
         </Row>
         <Row
           label="Delivery interval"
-          help="The most often a batch of events goes to the orchestrator, one line per subject. Each batch says again every subject that still needs action (unless the orchestrator kept it as it is), so this is also how often it is reminded. The person's answers and messages are not batched: they go at once."
+          help="The most often a batch of events goes to the orchestrator, one line per subject: what came up since the last batch. A subject that still needs action is not said again on every batch. The person's answers and messages are not batched: they go at once."
         >
           <TextField
             label="Orchestrator delivery interval"
@@ -680,8 +685,69 @@ export function GeneralSection({
           />
         </Row>
         <Row
+          label="Needs-action reminder"
+          help="A subject that needs action (an idle task, an agent with no task) is told to the orchestrator once, when it starts needing action or its reason changes. If it still stands as it was told after this long, it is said once more. off: never again; the board still shows it."
+        >
+          <TextField
+            label="Orchestrator needs-action reminder"
+            value={
+              config.orchestrator.needsActionReminder ===
+              DEFAULT_NEEDS_ACTION_REMINDER
+                ? ""
+                : config.orchestrator.needsActionReminder
+            }
+            placeholder={DEFAULT_NEEDS_ACTION_REMINDER}
+            mono
+            validate={(next) =>
+              next !== "" && offOrIntervalProblem(next)
+                ? ORCHESTRATOR_REMINDER_RULE
+                : undefined
+            }
+            onCommit={(next) => {
+              update({
+                ...config,
+                orchestrator: {
+                  ...config.orchestrator,
+                  needsActionReminder:
+                    next === "" ? DEFAULT_NEEDS_ACTION_REMINDER : next.trim(),
+                },
+              });
+            }}
+          />
+        </Row>
+        <Row
+          label="Review interval"
+          help="At most this often, the orchestrator is asked to review its open tasks: re-rank them and re-check the ones DevHub marks as maybe stale. Counted from the last review, across launches. off: never; DevHub still tells it at once when a task's linked Issue or pull request closes."
+        >
+          <TextField
+            label="Orchestrator review interval"
+            value={
+              config.orchestrator.reviewInterval === DEFAULT_REVIEW_INTERVAL
+                ? ""
+                : config.orchestrator.reviewInterval
+            }
+            placeholder={DEFAULT_REVIEW_INTERVAL}
+            mono
+            validate={(next) =>
+              next !== "" && offOrIntervalProblem(next)
+                ? ORCHESTRATOR_REVIEW_RULE
+                : undefined
+            }
+            onCommit={(next) => {
+              update({
+                ...config,
+                orchestrator: {
+                  ...config.orchestrator,
+                  reviewInterval:
+                    next === "" ? DEFAULT_REVIEW_INTERVAL : next.trim(),
+                },
+              });
+            }}
+          />
+        </Row>
+        <Row
           label="Saving threshold"
-          help="At or over this percent of a plan window (Claude's 5-hour or weekly), an Orchestrator in full switches to saving by itself: deliveries come a third as often, and reminders that are not high wait for the hourly triage (what happens to the work in progress still comes). It goes back to full when the window resets — unless you chose saving yourself. Off is never left by itself."
+          help="At or over this percent of a plan window (Claude's 5-hour or weekly), an Orchestrator in full switches to saving by itself: deliveries are gathered over three times the delivery interval, so a burst of events costs one turn (nothing is dropped). It goes back to full when the window resets — unless you chose saving yourself. Off is never left by itself."
         >
           <TextField
             label="Orchestrator saving threshold"
@@ -711,6 +777,17 @@ export function GeneralSection({
             }}
           />
         </Row>
+        <SwitchRow
+          label="Fork each delivery"
+          help="DevHub forks the orchestrator's conversation for each delivery — an answer, a direct message, a request, a batch of events — and the fork handles it and ends with a short summary, which the orchestrator receives a few at a time. The orchestrator no longer spends a turn on each delivery just to start a fork. Off: every delivery goes to the orchestrator, which forks it itself. Claude orchestrators only; on by default."
+          checked={config.orchestrator.forkDeliveries}
+          onChange={(forkDeliveries) => {
+            update({
+              ...config,
+              orchestrator: { ...config.orchestrator, forkDeliveries },
+            });
+          }}
+        />
         <Row
           label="GitHub Projects"
           help="The Projects boards whose open Issues and pull requests assigned to you are the orchestrator's population, as OWNER/NUMBER, comma-separated (none: the population is empty). DevHub only reads them."
@@ -1755,6 +1832,23 @@ export function TerminalSection({
             }}
           />
         </Row>
+      </Group>
+
+      <Group
+        heading="Clipboard"
+        note="A copy in a Neovim, a pane's pbcopy, xclip or wl-copy, or a program's OSC 52 goes to this Mac's clipboard, on this Mac and on SSH hosts alike."
+      >
+        <SwitchRow
+          label="Paste from hosts"
+          help="Let programs on SSH hosts read this Mac's clipboard: a paste in a host's Neovim, and pbpaste, xclip -o or devhub clipboard paste there. Any program of your user on that host can then read it. Off, a paste there gets an error, and copies still reach the Mac."
+          checked={config.terminal.remoteClipboardRead}
+          onChange={(remoteClipboardRead) => {
+            update({
+              ...config,
+              terminal: { ...config.terminal, remoteClipboardRead },
+            });
+          }}
+        />
       </Group>
     </Form>
   );

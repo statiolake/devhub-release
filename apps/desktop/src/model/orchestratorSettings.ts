@@ -47,11 +47,23 @@ export interface OrchestratorConfig {
   /**
    * The most often a batch of events goes to the orchestrator: `5m`. The
    * person's words (an answer, a message to a task's agent) are not
-   * batched and go at once. Every delivery carries each `needs_action`
-   * subject that needs action then (not kept), so it is also how often an
-   * unresolved one is said again.
+   * batched and go at once. A batch is what came up since the last one —
+   * the edges: nothing is said again on every batch.
    */
   readonly delivery_interval: string;
+  /**
+   * How long a `needs_action` subject stands as it was told before it is
+   * said once more, as a reminder (`6h`); `off`: never. Once per edge
+   * (entering, its clause changing): never every batch.
+   */
+  readonly needs_action_reminder: string;
+  /**
+   * The review (`triage`: re-check the open tasks, the ones that may be
+   * stale with why): at most this often (`24h`), counted from the last review — kept
+   * across launches — or from the orchestrator's start; `off`: never (the
+   * orchestrator's own `init` and DevHub's stale marks still stand).
+   */
+  readonly review_interval: string;
   /**
    * The percent of a plan window (Claude's 5-hour or weekly, Codex's) at or
    * over which a full Orchestrator switches to saving by itself, and below
@@ -59,6 +71,13 @@ export interface OrchestratorConfig {
    * way goes back to full (`main/orchestrator/mode.ts`). Default 80.
    */
   readonly saving_threshold: number;
+  /**
+   * Whether DevHub forks the orchestrator's session for each delivery — an
+   * event batch, the person's words, an agent handed over — rather than send
+   * it to the orchestrator to hand to a fork subagent
+   * (`main/orchestrator/forks.ts`). Default on.
+   */
+  readonly fork_deliveries: boolean;
   /** `[orchestrator.github]`: the GitHub event source. */
   readonly github: OrchestratorGitHubConfig;
   /** `[[orchestrator.timers]]`: fixed timers, each a `timer.elapsed`. */
@@ -106,11 +125,13 @@ export const RETIRED_EVENT_TYPES: Readonly<Record<string, string>> = {
   "escalation.stalled":
     "an agent stopped with nothing settling it is a `needs_action` subject now",
   "escalation.waiting_reminder":
-    "a 待機 task that may be ready — its `--check-at` came, or what it is about moved — is `task.changed`",
+    "waiting is the plan's now: a task freed when what is before it is satisfied is `task.runnable`",
   "escalation.wait_due":
-    "a 待機 task whose `--check-at` came is `task.changed` (`— due`)",
+    "a time is a gate of the plan now: what it frees is `task.runnable`",
   "waiting.changed":
-    "waiting is a task's now: a 待機 task that may be ready is `task.changed`",
+    "waiting is the plan's now: a task freed when what is before it is satisfied is `task.runnable`",
+  "task.changed":
+    "waiting is the plan's now: a task freed when what is before it is satisfied is `task.runnable`",
   "escalation.human_direct":
     "the person's words to an agent the orchestrator runs are `task.human_direct`",
   "github.assigned":
@@ -174,6 +195,12 @@ export const DEFAULT_SAVING_THRESHOLD = 80;
 
 /** `[orchestrator] delivery_interval` when it is not set. */
 export const DEFAULT_DELIVERY_INTERVAL = "5m";
+/** `[orchestrator] needs_action_reminder` when it is not set. */
+export const DEFAULT_NEEDS_ACTION_REMINDER = "6h";
+/** `[orchestrator] review_interval` when it is not set: once a day. */
+export const DEFAULT_REVIEW_INTERVAL = "24h";
+/** The shortest `needs_action_reminder` / `review_interval` (`off` aside). */
+export const MIN_REMINDER_INTERVAL_MS = 60 * 60_000;
 /** The most often a batch may go. */
 export const MIN_DELIVERY_INTERVAL_MS = 10_000;
 /** The fastest DevHub polls GitHub for events, whatever the settings say. */
@@ -196,7 +223,10 @@ export const DEFAULT_ORCHESTRATOR: OrchestratorConfig = {
   events: DEFAULT_ORCHESTRATOR_EVENTS,
   usage_thresholds: DEFAULT_USAGE_THRESHOLDS,
   delivery_interval: DEFAULT_DELIVERY_INTERVAL,
+  needs_action_reminder: DEFAULT_NEEDS_ACTION_REMINDER,
+  review_interval: DEFAULT_REVIEW_INTERVAL,
   saving_threshold: DEFAULT_SAVING_THRESHOLD,
+  fork_deliveries: true,
   github: { projects: [], interval: DEFAULT_GITHUB_INTERVAL },
   timers: [],
 };
@@ -210,7 +240,10 @@ export const ORCHESTRATOR_KEYS = [
   "events",
   "usage_thresholds",
   "delivery_interval",
+  "needs_action_reminder",
+  "review_interval",
   "saving_threshold",
+  "fork_deliveries",
   "github",
   "timers",
 ] as const;
@@ -240,6 +273,9 @@ export function orchestratorProblem(
     return "usage_thresholds";
   if (intervalProblem(config.delivery_interval, MIN_DELIVERY_INTERVAL_MS))
     return "delivery_interval";
+  if (offOrIntervalProblem(config.needs_action_reminder))
+    return "needs_action_reminder";
+  if (offOrIntervalProblem(config.review_interval)) return "review_interval";
   if (savingThresholdProblem(config.saving_threshold))
     return "saving_threshold";
   if (config.github.projects.some((one) => projectRefProblem(one)))
@@ -427,6 +463,18 @@ export function intervalProblem(text: string, minimumMs: number): boolean {
   return ms === undefined || ms < minimumMs || ms > 7 * 24 * 3_600_000;
 }
 
+/** `needs_action_reminder`, `review_interval`: `off`, or an hour to a week. */
+export function offOrIntervalProblem(text: string): boolean {
+  return (
+    text.trim() !== "off" && intervalProblem(text, MIN_REMINDER_INTERVAL_MS)
+  );
+}
+
+/** An `off`-or-interval setting in ms; undefined: off. */
+export function offOrInterval(text: string): number | undefined {
+  return text.trim() === "off" ? undefined : parseInterval(text);
+}
+
 /** `90s`, `5m`, `1h30m`: an interval as a person writes one. */
 export function formatInterval(ms: number): string {
   if (ms % 1000 !== 0) return `${String(ms)}ms`;
@@ -449,7 +497,13 @@ export const ORCHESTRATOR_EVENTS_RULE =
 
 export const ORCHESTRATOR_GITHUB_RULE = `orchestrator.github.projects lists Projects boards as OWNER/NUMBER (my-org/7); orchestrator.github.interval is like 90s or 2m, at least ${String(MIN_GITHUB_INTERVAL_MS / 1000)}s.`;
 
-export const ORCHESTRATOR_DELIVERY_RULE = `orchestrator.delivery_interval is like 5m or 90s, at least ${String(MIN_DELIVERY_INTERVAL_MS / 1000)}s: the most often a batch of events goes, and so how often a needs_action subject that stays so is said again.`;
+export const ORCHESTRATOR_DELIVERY_RULE = `orchestrator.delivery_interval is like 5m or 90s, at least ${String(MIN_DELIVERY_INTERVAL_MS / 1000)}s: the most often a batch of events goes.`;
+
+export const ORCHESTRATOR_REMINDER_RULE =
+  "orchestrator.needs_action_reminder is off, or like 6h: at least 1h, at most 7 days.";
+
+export const ORCHESTRATOR_REVIEW_RULE =
+  "orchestrator.review_interval is off, or like 24h: at least 1h, at most 7 days.";
 
 export const ORCHESTRATOR_TIMER_RULE = `Each [[orchestrator.timers]] has a name (letters, digits, - and _; each once) and an interval like 5m or 1h, at least ${String(MIN_TIMER_INTERVAL_MS / 1000)}s.`;
 
@@ -547,8 +601,13 @@ export function orchestratorDocument(
     document["usage_thresholds"] = [...config.usage_thresholds];
   if (config.delivery_interval !== DEFAULT_DELIVERY_INTERVAL)
     document["delivery_interval"] = config.delivery_interval;
+  if (config.needs_action_reminder !== DEFAULT_NEEDS_ACTION_REMINDER)
+    document["needs_action_reminder"] = config.needs_action_reminder;
+  if (config.review_interval !== DEFAULT_REVIEW_INTERVAL)
+    document["review_interval"] = config.review_interval;
   if (config.saving_threshold !== DEFAULT_SAVING_THRESHOLD)
     document["saving_threshold"] = config.saving_threshold;
+  if (!config.fork_deliveries) document["fork_deliveries"] = false;
   const github: Record<string, TomlValue> = {};
   if (config.github.projects.length > 0)
     github["projects"] = [...config.github.projects];

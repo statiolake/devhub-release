@@ -221,7 +221,12 @@ export class NeovimUiSessions<P> {
 			socketPath: target.socketPath,
 			pane: target.pane,
 			client,
-			ui: new NeovimUi(client as Notifying, this.options.clipboard),
+			ui: new NeovimUi(client as Notifying, {
+				read: () => this.options.clipboard.read(target.socketPath),
+				write: (text) => {
+					this.options.clipboard.write(text);
+				},
+			}),
 			page,
 			guiWindows: new Map(),
 			cols: target.cols,

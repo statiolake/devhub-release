@@ -648,13 +648,21 @@ export interface AppErrorWire {
 }
 /**
  * What the Orchestrator screen's left pane shows, as a place in Back and
- * Forward: the board, a task read over the board, or the Terminal tab.
+ * Forward: the open questions (`board`), the plan's diagram (`graph`), a
+ * task read over either (`from` says which), or the Terminal tab.
  * Part of a history entry whenever the
  * Orchestrator row is selected (`model/orchestratorView.ts`).
  */
 export type OrchestratorPlaceWire =
 	| { readonly kind: "board" }
-	| { readonly kind: "task"; readonly id: number }
+	/** The グラフ tab: the plan drawn as a diagram. */
+	| { readonly kind: "graph" }
+	| {
+			readonly kind: "task";
+			readonly id: number;
+			/** Opened from the diagram: the page under it; absent: the questions. */
+			readonly from?: "graph";
+	  }
 	/** The Terminal tab: the Orchestrator row's Workspace's terminal. */
 	| { readonly kind: "terminal" };
 

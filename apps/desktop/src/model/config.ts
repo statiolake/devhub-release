@@ -572,6 +572,15 @@ export interface ScratchConfig {
 export interface TerminalConfig {
   /** `[terminal] mac_option_is_meta`. See `model/macOption.ts`. */
   readonly macOptionIsMeta: MacOptionIsMeta;
+  /**
+   * `[terminal] remote_clipboard_read`: whether a program on an SSH host may
+   * read this Mac's clipboard — a `"+p` in a host's Neovim, `devhub
+   * clipboard paste` and the `pbpaste`/`xclip -o` DevHub puts on a host's
+   * panes. On by default, as DevHub's Neovim provider always was; off, every
+   * read from a host is refused and copies still go to the Mac
+   * (`docs/clipboard.md`, "Security").
+   */
+  readonly remoteClipboardRead: boolean;
 }
 
 /**
@@ -827,6 +836,7 @@ export function defaultConfig(): Config {
     themes: [],
     terminal: {
       macOptionIsMeta: DEFAULT_MAC_OPTION_IS_META,
+      remoteClipboardRead: true,
     },
     voice: { enabled: false, model: DEFAULT_VOICE_MODEL },
     keybindings: defaultKeybindings(),
@@ -991,9 +1001,9 @@ const RETIRED_KEYS: Readonly<Record<string, string>> = {
   "appearance.terminal_theme":
     "the terminal wears the theme `appearance.theme` names; for colours of your own, write them as a `[themes.<name>]` table and name it there",
   "orchestrator.wait_reminder_interval":
-    "there is no reminder of waits any more: a 待機 task comes back as `task.changed`, when its `--check-at` time comes or when what it waits on changes; a `needs_action` subject that stays so is on every delivery (`orchestrator.delivery_interval`)",
+    "there is no reminder of waits any more: a task waiting in the plan comes back as `task.runnable` when what is before it is satisfied; a `needs_action` subject is said when it starts needing action, and once more after `orchestrator.needs_action_reminder`",
   "orchestrator.reminder_interval":
-    "there is one cadence: every delivery (`orchestrator.delivery_interval`, 5m by default) carries each `needs_action` subject that needs action then",
+    "a `needs_action` subject is said when it starts needing action or its reason changes, and once more after `orchestrator.needs_action_reminder` (6h by default, or off)",
   "general.workbench":
     "DevHub has no VS Code any more: every Workspace's editor is its Neovim, drawn over its terminal",
   "general.editor":
@@ -2207,7 +2217,11 @@ export function interpretConfig(document: unknown): Config {
   );
 
   const terminalTable = requireTable(table["terminal"] ?? {}, "terminal");
-  checkKeys(terminalTable, ["mac_option_is_meta"], "terminal");
+  checkKeys(
+    terminalTable,
+    ["mac_option_is_meta", "remote_clipboard_read"],
+    "terminal",
+  );
   const macOptionIsMeta =
     terminalTable["mac_option_is_meta"] ?? DEFAULT_MAC_OPTION_IS_META;
   if (!isMacOptionIsMeta(macOptionIsMeta)) {
@@ -2364,7 +2378,15 @@ export function interpretConfig(document: unknown): Config {
       ),
     },
     themes: customThemesFromValue(table["themes"]),
-    terminal: { macOptionIsMeta },
+    terminal: {
+      macOptionIsMeta,
+      remoteClipboardRead: optionalBoolean(
+        terminalTable,
+        "remote_clipboard_read",
+        "terminal",
+        true,
+      ),
+    },
     voice: {
       enabled: optionalBoolean(voiceTable, "enabled", "voice", false),
       model: voiceModel as VoiceModelId,
@@ -2416,11 +2438,29 @@ export function interpretConfig(document: unknown): Config {
         "orchestrator",
         DEFAULT_ORCHESTRATOR.delivery_interval,
       ),
+      needs_action_reminder: optionalString(
+        orchestratorTable,
+        "needs_action_reminder",
+        "orchestrator",
+        DEFAULT_ORCHESTRATOR.needs_action_reminder,
+      ),
+      review_interval: optionalString(
+        orchestratorTable,
+        "review_interval",
+        "orchestrator",
+        DEFAULT_ORCHESTRATOR.review_interval,
+      ),
       saving_threshold: optionalNumber(
         orchestratorTable,
         "saving_threshold",
         "orchestrator",
         DEFAULT_ORCHESTRATOR.saving_threshold,
+      ),
+      fork_deliveries: optionalBoolean(
+        orchestratorTable,
+        "fork_deliveries",
+        "orchestrator",
+        DEFAULT_ORCHESTRATOR.fork_deliveries,
       ),
       github: {
         projects: optionalStringArray(
@@ -2582,6 +2622,7 @@ export function configDocument(config: Config): Record<string, TomlValue> {
         }),
     terminal: {
       mac_option_is_meta: config.terminal.macOptionIsMeta,
+      remote_clipboard_read: config.terminal.remoteClipboardRead,
     },
     voice: {
       enabled: config.voice.enabled,

@@ -1,9 +1,10 @@
 /**
- * The Orchestrator screen's left half: two tabs, ボード (the board of tasks,
- * and a task opened on it, a navigation stack: `navStack.ts`) and ターミナル
- * (the Orchestrator row's Workspace's terminal — its editor, where
- * `devhub <file>` in its folder opens — laid over the tab's body by main,
- * `TerminalPage`).
+ * The Orchestrator screen's left half: three tabs — 質問 (the open questions
+ * to the person, and a task opened from one, a navigation stack:
+ * `navStack.ts`), ターミナル (the Orchestrator row's Workspace's terminal —
+ * its editor, where `devhub <file>` in its folder opens — laid over the
+ * tab's body by main, `TerminalPage`) and グラフ (the plan drawn as a
+ * diagram, `planGraph.ts`, a task opened from a node the same stack).
  *
  * The right half is the orchestrator agent's own pane — an ordinary Agent
  * pane from the pool (`AgentPane`), so its conversation is exactly the one
@@ -11,7 +12,7 @@
  * Orchestrator row lays the Agents view over the whole content area, and the
  * page divides it (`AgentsApp`).
  *
- * The board reads `OrchestratorBoardWire` — the tasks by status — and
+ * The pages read `OrchestratorBoardWire` — the tasks and the plan — and
  * writes one thing: the person's answer to a task's open question
  * (`answerEscalation`), the only door an answer has. A question is drawn with
  * the conversation's own Markdown renderer — code, math, Mermaid, SVG — so
@@ -27,7 +28,6 @@ import {
   useRef,
   useState,
   type KeyboardEvent as ReactKeyboardEvent,
-  type ReactNode,
   type RefObject,
 } from "react";
 import type {
@@ -65,6 +65,7 @@ import {
   modelView,
   paneViewOn,
   tabOfView,
+  taskView,
   useEntryState,
   useFollowModelView,
   useStackHistory,
@@ -72,6 +73,8 @@ import {
 import { DevhubLink } from "../conversation/DevhubLink";
 import { base64Of } from "../conversation/FileEmbed";
 import { isDevhubLink } from "../../model/devhubLink";
+import { YES_REPLY } from "../../model/escalations";
+import { planGraph, type GraphNodeState } from "./planGraph";
 import {
   focusAgentPane,
   focusBoard,
@@ -124,13 +127,14 @@ export function preview(markdown: string): string {
 
 export { NAV_MS } from "./navStack";
 
-/** The left pane's two tabs; the board is the default. */
+/** The left pane's three tabs; the questions are the default. */
 export type { BoardTab } from "./orchestratorMemory";
 
 /** The tabs, in their order on screen. */
 const TABS: readonly { readonly tab: BoardTab; readonly label: string }[] = [
-  { tab: "board", label: "ボード" },
+  { tab: "board", label: "質問" },
   { tab: "terminal", label: "ターミナル" },
+  { tab: "graph", label: "グラフ" },
 ];
 
 export function OrchestratorBoard({
@@ -274,12 +278,6 @@ export function OrchestratorBoard({
               </button>
             ))}
           </div>
-          {tab === "board" ? (
-            <span className="orchestrator-board-counts">
-              {board.answer.length} 回答待ち · {board.inProgress.length} 処理中
-              · {board.waiting.length} 待機
-            </span>
-          ) : null}
         </div>
         <div className="orchestrator-board-tools">
           <RequestButton
@@ -299,14 +297,16 @@ export function OrchestratorBoard({
           />
         </div>
       </header>
-      {tab === "board" ? (
-        <BoardPage
+      {tab === "terminal" ? (
+        <TerminalPage snapshot={snapshot} />
+      ) : (
+        <StackPage
+          key={tab}
+          page={tab}
           pane={section}
           snapshot={snapshot}
           workspaces={snapshot.workspaces}
         />
-      ) : (
-        <TerminalPage snapshot={snapshot} />
       )}
     </section>
   );
@@ -343,18 +343,12 @@ function TerminalPage({ snapshot }: { readonly snapshot: AppSnapshot }) {
   );
 }
 
-/** What on the board glides: the leaves, never what holds them. */
-const BOARD_PARTS =
-  ".orchestrator-lane-heading, .orchestrator-lane-empty, [data-task-id], [data-untasked]";
+/** What on the questions page glides: each question. */
+const QUESTION_PARTS = "[data-escalation-id], .orchestrator-lane-empty";
 
-function boardPartKey(element: HTMLElement): string | undefined {
-  const card = element.dataset["taskId"];
-  if (card !== undefined) return `card:${card}`;
-  const untasked = element.dataset["untasked"];
-  if (untasked !== undefined) return `untasked:${untasked}`;
-  const lane = element.closest<HTMLElement>("[data-tone]")?.dataset["tone"];
-  if (lane === undefined) return undefined;
-  return `${element.className}:${lane}`;
+function questionPartKey(element: HTMLElement): string | undefined {
+  const id = element.dataset["escalationId"];
+  return id === undefined ? "empty" : `esc:${id}`;
 }
 
 /**
@@ -410,8 +404,11 @@ export function taskPlaces(
   };
 }
 
-/** The board under a task, as a view. */
-const BOARD_UNDER = { kind: "board" } as const;
+/** The page under a task, as a view. */
+const UNDER = {
+  board: { kind: "board" },
+  graph: { kind: "graph" },
+} as const;
 
 /**
  * The task the pane was left on, if it is still there to show: the model's
@@ -422,10 +419,12 @@ const BOARD_UNDER = { kind: "board" } as const;
 function restoredTask(
   all: readonly TaskWire[],
   snapshot: AppSnapshot,
+  page: "board" | "graph",
 ): TaskWire | undefined {
   const state = modelView(snapshot);
   if (state !== undefined) {
-    if (state.view.kind !== "task") return undefined;
+    if (state.view.kind !== "task" || tabOfView(state.view) !== page)
+      return undefined;
     const id = state.view.id;
     const found = all.find((one) => one.id === id);
     if (found?.status === "done" && memory.task?.id === id && !memory.task.done)
@@ -433,7 +432,7 @@ function restoredTask(
     return found;
   }
   const left = memory.task;
-  if (left === undefined) return undefined;
+  if (left === undefined || left.from !== page) return undefined;
   const now = all.find((one) => one.id === left.id);
   if (now === undefined || (now.status === "done" && !left.done)) {
     memory.task = undefined;
@@ -482,26 +481,27 @@ function openQuestions(task: TaskWire): readonly EscalationWire[] {
   return task.escalations.filter((one) => one.state === "open");
 }
 
-function BoardPage({
+/**
+ * A page with a task pushed over it: the questions (`board`) or the plan's
+ * diagram (`graph`). Opening a question or a node pushes its task's view
+ * (`TaskView`) — its question and composer, its agents to go to — as a
+ * place in Back and Forward; its ‹, Esc or an answer sent goes back up to
+ * the page it was opened from.
+ */
+function StackPage({
+  page,
   pane,
   snapshot,
   workspaces,
 }: {
+  readonly page: "board" | "graph";
   readonly pane: RefObject<HTMLElement | null>;
   readonly snapshot: AppSnapshot;
   readonly workspaces: AppSnapshot["workspaces"];
 }) {
   const { board, dispatch } = useAgents();
   const now = useNow();
-  const lanes = useRef<HTMLDivElement>(null);
-  const [folded, setFolded] = useState(() => memory.folded);
-  const fold = useCallback((lane: "waiting" | "closed") => {
-    setFolded((value) => {
-      const next = { ...value, [lane]: !value[lane] };
-      memory.folded = next;
-      return next;
-    });
-  }, []);
+  const under = useRef<HTMLDivElement>(null);
   const all = useMemo(
     () => [
       ...board.answer,
@@ -511,18 +511,13 @@ function BoardPage({
     ],
     [board],
   );
-  // The subjects that need a task: agents and items with none.
-  const untasked = useMemo(
-    () => board.needsAction.filter((one) => one.kind !== "task"),
-    [board.needsAction],
-  );
-  // Where the pane was left: that task, again — unless it has gone from the
-  // board, or was done since, and then the board.
-  const [initial] = useState(() => restoredTask(all, snapshot));
+  // Where the pane was left: that task, again — unless it has gone, or was
+  // done since, and then the page.
+  const [initial] = useState(() => restoredTask(all, snapshot, page));
   const stack = useNavStack<TaskWire>(
     pane,
     (task) =>
-      lanes.current?.querySelector<HTMLElement>(
+      under.current?.querySelector<HTMLElement>(
         `[data-task-id="${String(task.id)}"]`,
       ),
     initial,
@@ -530,33 +525,35 @@ function BoardPage({
   const { nav, shown, restored, arrived } = stack;
   // Opened, closed and followed as places in Back and Forward.
   const {
-    open: openCard,
+    open: openTask,
     close,
     drop,
   } = useStackHistory<TaskWire>({
     stack,
     snapshot,
     dispatch,
-    viewOf: (task) => ({ kind: "task", id: task.id }),
-    under: BOARD_UNDER,
+    viewOf: (task) => taskView(task.id, page),
+    under: UNDER[page],
     find: (view) =>
-      view.kind === "task" ? all.find((one) => one.id === view.id) : undefined,
+      view.kind === "task" && tabOfView(view) === page
+        ? all.find((one) => one.id === view.id)
+        : undefined,
   });
-  // The model put the pane on a task that is not there to show: the
-  // board, written over that entry.
+  // The model put the pane on a task that is not there to show: the page,
+  // written over that entry.
   useEffect(() => {
     const said = modelView(snapshot)?.view;
     if (said?.kind === "task" && initial === undefined)
       void dispatch({
         type: "show_orchestrator_view",
-        view: BOARD_UNDER,
+        view: UNDER[page],
         drawn: true,
       }).catch(() => undefined);
     // Once, on mount, against the view it mounted on.
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, []);
-  // The board's scroll and folded lanes, as each entry left them.
-  useEntryState(snapshot.historyEntry, lanes, folded, setFolded);
+  // The page's scroll, as each entry left it.
+  useEntryState(snapshot.historyEntry, under);
   // The task on the page over, as it was when it was opened; the board's
   // own copy of it is read live. It stays through a pop, so the view
   // slides out with what it showed.
@@ -564,7 +561,7 @@ function BoardPage({
     shown === undefined ? undefined : all.find((one) => one.id === shown.id);
   const open = live ?? shown;
   // A task that leaves the board while it is read closes; the entry it was
-  // is written over with the board.
+  // is written over with the page.
   useEffect(() => {
     if (nav === "push" && shown !== undefined && live === undefined) drop();
   }, [nav, shown, live, drop]);
@@ -573,9 +570,11 @@ function BoardPage({
   const openDone = open?.status === "done";
   useEffect(() => {
     memory.task =
-      openId === undefined ? undefined : { id: openId, done: openDone };
+      openId === undefined
+        ? undefined
+        : { id: openId, done: openDone, from: page };
     reportOrchestratorView();
-  }, [openId, openDone]);
+  }, [openId, openDone, page]);
   // Jumping to an agent is a deliberate move: a place in Back and Forward
   // at once, so prefix+h comes back here (`NavigationReason`).
   const focusAgent = useCallback(
@@ -600,17 +599,12 @@ function BoardPage({
     },
     [dispatch],
   );
-  // Whatever changes place on the board glides there — a card re-ranked,
-  // moved to another status, the lanes under one that grew or folded — and
-  // what is new rises in (`glide.ts`).
-  const boardDrawn = useMemo(() => ({ board, folded }), [board, folded]);
-  useGlide(lanes, BOARD_PARTS, boardPartKey, boardDrawn);
-  // Enter on the board, with no card focused, opens the card on top: the
-  // first of 回答待ち, else of the lanes after it. A focused card (a button)
-  // opens itself, and a field or a link keeps its own Enter.
+  // Enter on the questions, with nothing focused, opens the oldest. A
+  // focused question (a button) opens itself, and a field or a link keeps
+  // its own Enter.
   const reading = nav === "push";
   useEffect(() => {
-    if (reading) return undefined;
+    if (reading || page !== "board") return undefined;
     const onKey = (event: KeyboardEvent) => {
       if (
         event.key !== "Enter" ||
@@ -624,41 +618,35 @@ function BoardPage({
         ownsEnter(document.activeElement)
       )
         return;
-      const top = all.find((one) => one.status !== "done");
+      const top = board.answer[0];
       if (top === undefined) return;
       event.preventDefault();
-      openCard(top);
+      openTask(top);
     };
     document.addEventListener("keydown", onKey);
     return () => {
       document.removeEventListener("keydown", onKey);
     };
-  }, [reading, all, pane, openCard]);
-  // Answered, and the task asks nothing more: back to the board, as Esc
-  // goes, with focus on what is next in 回答待ち — the card after this one,
-  // else the first left — or, with none left, on this one, now 処理中. A
-  // task with another open question stays, on that question.
+  }, [reading, page, board.answer, pane, openTask]);
+  // Answered, and the task asks nothing more: back to the page, as Esc
+  // goes, with focus on the next question — the one after this, else the
+  // first left — or, with none left, where this one was. A task with
+  // another open question stays, on that question.
   const answered = useCallback(
     (taskId: number) => {
       const task = all.find((one) => one.id === taskId);
       if (task !== undefined && openQuestions(task).length > 1) return;
+      if (page !== "board") {
+        close(task);
+        return;
+      }
       const rest = board.answer.filter((one) => one.id !== taskId);
       const at = board.answer.findIndex((one) => one.id === taskId);
       const next =
         rest.length === 0 ? task : (rest[Math.max(0, at)] ?? rest[0]);
       close(next);
     },
-    [board.answer, all, close],
-  );
-  const card = (task: TaskWire) => (
-    <TaskCard
-      key={task.id}
-      task={task}
-      now={now}
-      onOpen={() => {
-        openCard(task);
-      }}
-    />
+    [board.answer, all, close, page],
   );
   return (
     <div
@@ -667,93 +655,26 @@ function BoardPage({
       data-arrived={arrived}
       data-restored={restored ? "true" : undefined}
       role="tabpanel"
-      id="orchestrator-panel-board"
-      aria-labelledby="orchestrator-tab-board"
+      id={`orchestrator-panel-${page}`}
+      aria-labelledby={`orchestrator-tab-${page}`}
     >
       <div
-        ref={lanes}
-        className="orchestrator-lanes orchestrator-layer"
+        ref={under}
+        className={`orchestrator-layer ${page === "board" ? "orchestrator-questions" : "orchestrator-graph"}`}
         data-layer="under"
         inert={reading}
         aria-hidden={reading ? true : undefined}
       >
-        <Lane
-          title="回答待ち"
-          hint="A question to you is open on these tasks: the orchestrator waits for your answer before it goes on. Priority first, then the oldest question."
-          tone="ask"
-          count={board.answer.length}
-          empty="回答を待っているものはありません。"
-        >
-          {board.answer.map(card)}
-        </Lane>
-        <Lane
-          title="処理中"
-          hint="In progress: the orchestrator and its agents are working on these. △ marks one nobody is moving."
-          tone="progress"
-          count={board.inProgress.length}
-          empty="処理中のものはありません。"
-        >
-          {board.inProgress.map(card)}
-        </Lane>
-        <Lane
-          title="待機"
-          hint="Parked by the orchestrator, with what each waits for. The soonest check-back first."
-          tone="waiting"
-          count={board.waiting.length}
-          empty="待機しているものはありません。"
-          folded={folded.waiting}
-          onFold={() => {
-            fold("waiting");
-          }}
-        >
-          {board.waiting.map(card)}
-        </Lane>
-        {/* Work going on outside any task: agents and items the orchestrator
-            is asked to give a task. No heading when there is none. */}
-        {untasked.length === 0 ? null : (
-          <Lane
-            title="タスクなし"
-            hint="Needs a task: a managed agent bound to none, or an Issue or PR of yours no task links. The orchestrator is asked to give each one."
-            tone="action"
-            count={untasked.length}
-            empty=""
-          >
-            {untasked.map((one) => (
-              <li key={one.key}>
-                <div
-                  className="orchestrator-card orchestrator-untasked"
-                  data-untasked={one.key}
-                >
-                  <span className="orchestrator-card-head">
-                    <span
-                      className="orchestrator-needs-mark"
-                      aria-hidden="true"
-                    >
-                      △
-                    </span>
-                    <span className="orchestrator-card-title">{one.line}</span>
-                    <span className="orchestrator-card-age">
-                      {span(now - one.since)}
-                    </span>
-                  </span>
-                </div>
-              </li>
-            ))}
-          </Lane>
+        {page === "board" ? (
+          <QuestionList
+            board={board}
+            now={now}
+            under={under}
+            onOpen={openTask}
+          />
+        ) : (
+          <PlanGraphView board={board} now={now} onOpen={openTask} />
         )}
-        <Lane
-          title="完了"
-          hint="Done tasks, most recent first, with what each came to."
-          tone="closed"
-          count={board.done.length}
-          empty="完了したものはまだありません。"
-          folded={folded.closed}
-          onFold={() => {
-            fold("closed");
-          }}
-        >
-          {board.done.map(card)}
-        </Lane>
       </div>
       {open === undefined ? null : (
         <TaskView
@@ -786,231 +707,270 @@ function ownsEnter(element: Element | null): boolean {
 }
 
 /**
- * One lane. A lane given `onFold` folds: its heading is a disclosure button,
- * the chevron on the left, and a folded lane shows only the heading and its
- * count.
+ * The 質問 page: every open question to the person, the oldest first, each
+ * a button that opens its task's view — the question in full, its
+ * composer. Nothing else: the work in progress is the orchestrator's, and
+ * the diagram (グラフ) shows it.
  */
-function Lane({
-  title,
-  hint,
-  tone,
-  count,
-  empty,
-  folded = false,
-  onFold,
-  children,
+function QuestionList({
+  board,
+  now,
+  under,
+  onOpen,
 }: {
-  readonly title: string;
-  readonly hint: string;
-  readonly tone: "ask" | "progress" | "waiting" | "action" | "closed";
-  readonly count: number;
-  readonly empty: string;
-  readonly folded?: boolean;
-  readonly onFold?: () => void;
-  readonly children: ReactNode;
+  readonly board: OrchestratorBoardWire;
+  readonly now: number;
+  readonly under: RefObject<HTMLDivElement | null>;
+  readonly onOpen: (task: TaskWire) => void;
 }) {
-  const heading = (
-    <>
-      <span className="orchestrator-lane-mark" aria-hidden="true" />
-      <span className="orchestrator-lane-title">{title}</span>
-      <span className="orchestrator-lane-count">{count}</span>
-    </>
+  const questions = useMemo(
+    () =>
+      board.answer
+        .flatMap((task) => openQuestions(task).map((one) => ({ task, one })))
+        .sort((a, b) => a.one.question.at - b.one.question.at),
+    [board.answer],
   );
+  // A question answered goes, the rest close up; a new one rises in.
+  useGlide(under, QUESTION_PARTS, questionPartKey, questions);
+  if (questions.length === 0)
+    return (
+      <p className="orchestrator-lane-empty">
+        あなたへの質問はありません。オーケストレーターが聞くことがあると、ここに出ます。
+      </p>
+    );
   return (
-    <section
-      className="orchestrator-lane"
-      data-tone={tone}
-      data-folded={folded ? "true" : undefined}
-      aria-label={title}
-    >
-      <h2 className="orchestrator-lane-heading" title={hint}>
-        {onFold === undefined ? (
-          heading
-        ) : (
-          <button
-            type="button"
-            className="orchestrator-lane-fold"
-            aria-expanded={!folded}
-            onClick={onFold}
-          >
-            <svg
-              className="orchestrator-lane-chevron"
-              viewBox="0 0 10 10"
-              aria-hidden="true"
+    <ul className="orchestrator-cards" aria-label="あなたへの質問">
+      {questions.map(({ task, one }) => {
+        const picture = firstPicture(one);
+        const irreversible = one.recommendation?.reversible === false;
+        return (
+          <li key={one.id}>
+            <button
+              type="button"
+              className={`orchestrator-card orchestrator-question${picture === undefined ? "" : " has-picture"}`}
+              data-task-id={task.id}
+              data-escalation-id={one.id}
+              data-irreversible={irreversible || undefined}
+              onClick={() => {
+                onOpen(task);
+              }}
             >
-              <path d="M3.5 2 L6.5 5 L3.5 8" />
-            </svg>
-            {heading}
-          </button>
-        )}
-      </h2>
-      {folded ? null : count === 0 ? (
-        <p className="orchestrator-lane-empty">{empty}</p>
-      ) : (
-        <ul className="orchestrator-cards">{children}</ul>
-      )}
-    </section>
+              {picture === undefined ? null : <CardPicture path={picture} />}
+              <span className="orchestrator-card-head">
+                <span className="orchestrator-card-id">#{task.id}</span>
+                <span className="orchestrator-card-title">{task.title}</span>
+                <span className="orchestrator-card-age">
+                  {span(now - one.question.at)}
+                </span>
+              </span>
+              <span className="orchestrator-card-question">
+                <span
+                  className="orchestrator-card-question-mark"
+                  aria-hidden="true"
+                >
+                  ?
+                </span>
+                <span className="orchestrator-card-question-text">
+                  {decisionText(one.question.markdown) || one.title}
+                </span>
+              </span>
+              <span className="orchestrator-card-meta">
+                {irreversible ? (
+                  <span className="orchestrator-chip is-irreversible">
+                    元に戻せない
+                  </span>
+                ) : null}
+                {one.recommendation === undefined ? null : (
+                  <span
+                    className="orchestrator-chip"
+                    title={`「はい」で: ${one.recommendation.text}`}
+                  >
+                    推奨: {one.recommendation.option ?? one.recommendation.text}
+                  </span>
+                )}
+                {one.question.options === undefined ? null : (
+                  <span className="orchestrator-chip">
+                    選択肢 {one.question.options.length}
+                  </span>
+                )}
+              </span>
+            </button>
+          </li>
+        );
+      })}
+    </ul>
   );
 }
 
-/** How long the task has stood as it is, as its card says it. */
-function taskAge(task: TaskWire, now: number): string {
-  switch (task.status) {
-    case "answer": {
-      const asked = Math.min(
-        ...openQuestions(task).map((one) => one.question.at),
-      );
-      return span(now - asked);
-    }
-    case "done":
-      return `done ${span(now - (task.done?.at ?? task.updatedAt))} ago`;
-    default:
-      return span(now - task.updatedAt);
-  }
-}
+/** The smallest the diagram is drawn to fit the pane; below it, it scrolls. */
+const MIN_GRAPH_SCALE = 0.55;
 
-function TaskCard({
-  task,
+const NODE_STATE_WORDS: Readonly<Record<GraphNodeState, string>> = {
+  escalation: "回答待ち",
+  working: "作業中",
+  waiting: "待機",
+  runnable: "実行可",
+  gate: "ゲート",
+};
+
+/**
+ * The グラフ page: the plan as a layered diagram (`planGraph.ts`) — the
+ * roots on top, what depends on each below it, lines between. A task node
+ * is a button that opens its task, as a question does; a gate is not a
+ * place, and says who satisfies it.
+ */
+function PlanGraphView({
+  board,
   now,
   onOpen,
 }: {
-  readonly task: TaskWire;
+  readonly board: OrchestratorBoardWire;
   readonly now: number;
-  readonly onOpen: () => void;
+  readonly onOpen: (task: TaskWire) => void;
 }) {
-  const open = task.status !== "done";
-  const questions = openQuestions(task);
-  const picture = questions.map(firstPicture).find((one) => one !== undefined);
+  const graph = useMemo(() => planGraph(board), [board]);
+  // Fitted to the pane's width, down to `MIN_GRAPH_SCALE`; wider than that,
+  // the page scrolls.
+  const frame = useRef<HTMLDivElement>(null);
+  const [room, setRoom] = useState<number | undefined>(undefined);
+  useLayoutEffect(() => {
+    const element = frame.current?.parentElement;
+    if (!element) return undefined;
+    const measure = () => {
+      setRoom(element.clientWidth);
+    };
+    measure();
+    if (typeof ResizeObserver === "undefined") return undefined;
+    const observer = new ResizeObserver(measure);
+    observer.observe(element);
+    return () => {
+      observer.disconnect();
+    };
+  }, []);
+  const scale =
+    room === undefined || room <= 0
+      ? 1
+      : Math.min(1, Math.max(MIN_GRAPH_SCALE, room / graph.width));
+  const tasks = useMemo(
+    () =>
+      new Map(
+        [...board.answer, ...board.inProgress, ...board.waiting].map((one) => [
+          one.id,
+          one,
+        ]),
+      ),
+    [board],
+  );
+  if (graph.nodes.length === 0)
+    return (
+      <p className="orchestrator-lane-empty">
+        開いているタスクはありません。計画はここに図で出ます。
+      </p>
+    );
   return (
-    <li>
-      <button
-        type="button"
-        className={`orchestrator-card${picture === undefined ? "" : " has-picture"}`}
-        data-task-id={task.id}
-        data-needs-action={task.needsAction === undefined ? undefined : "true"}
-        onClick={onOpen}
+    <div
+      ref={frame}
+      className="orchestrator-graph-frame"
+      style={{ width: graph.width * scale, height: graph.height * scale }}
+    >
+      <div
+        className="orchestrator-graph-canvas"
+        style={{
+          width: graph.width,
+          height: graph.height,
+          ...(scale === 1 ? {} : { transform: `scale(${String(scale)})` }),
+        }}
       >
-        {picture === undefined ? null : <CardPicture path={picture} />}
-        <span className="orchestrator-card-head">
-          <span className="orchestrator-card-id">#{task.id}</span>
-          <span className="orchestrator-card-title">{task.title}</span>
-          {task.needsAction === undefined ? null : (
-            <span
-              className="orchestrator-needs-mark"
-              title={`要対応: ${task.needsAction}`}
-              aria-label={`要対応: ${task.needsAction}`}
-            >
-              △
-            </span>
-          )}
-          <span className="orchestrator-card-age">{taskAge(task, now)}</span>
-        </span>
-        {/* The question waiting on the person: the card's first say. */}
-        {questions.map((one) => (
-          <span key={one.id} className="orchestrator-card-question">
-            <span
-              className="orchestrator-card-question-mark"
-              aria-hidden="true"
-            >
-              ?
-            </span>
-            <span className="orchestrator-card-question-text">
-              {decisionText(one.question.markdown) || one.title}
-            </span>
-            {one.question.options === undefined ? null : (
-              <span className="orchestrator-chip">
-                選択肢 {one.question.options.length}
-              </span>
-            )}
-          </span>
-        ))}
-        {task.status === "waiting" &&
-        (task.waitNote !== undefined ||
-          task.checkAt !== undefined ||
-          task.until !== undefined) ? (
-          <span className="orchestrator-card-trigger">
-            <span className="orchestrator-card-trigger-text">
-              {task.waitNote ?? "待機"}
-            </span>
-            {task.until === undefined ? null : (
-              <span
-                className="orchestrator-card-due"
-                title={task.until.map((one) => one.words).join("\n")}
-              >
-                {task.until
-                  .map((one) => `${one.met === true ? "✓ " : ""}${one.short}`)
-                  .join(" / ")}
-              </span>
-            )}
-            {task.checkAt === undefined ? null : (
-              <span className="orchestrator-card-due">
-                {clockText(task.checkAt)} · {dueWords(task.checkAt, now)}
-              </span>
-            )}
-          </span>
-        ) : null}
-        {task.memo === undefined || !open ? null : (
-          <span className="orchestrator-card-memo">{task.memo.text}</span>
-        )}
-        {task.done?.note === undefined ? null : (
-          <span className="orchestrator-card-memo">{task.done.note}</span>
-        )}
-        <span className="orchestrator-card-meta">
-          {open && task.priority === "high" ? (
-            <span className="orchestrator-chip is-priority" data-rank="high">
-              優先
-            </span>
-          ) : null}
-          {open && task.priority === "low" ? (
-            <span className="orchestrator-chip is-priority" data-rank="low">
-              低
-            </span>
-          ) : null}
-          {task.request === undefined ? null : (
-            <span
-              className="orchestrator-chip is-request"
-              title={task.request.text}
-            >
-              {task.request.sentAt === undefined ? "依頼 · 送信待ち" : "依頼"}
-            </span>
-          )}
-          {open && task.mayBeStale !== undefined ? (
-            <span
-              className="orchestrator-chip is-stale"
-              title={`May be stale: ${task.mayBeStale.reasons.join("; ")}`}
-            >
-              古いかも
-            </span>
-          ) : null}
-          {task.links.map((link) => (
-            <span key={link} className="orchestrator-chip is-link-label">
-              {task.linkLabels?.[link] ?? linkLabel(link)}
-            </span>
+        <svg
+          className="orchestrator-graph-edges"
+          width={graph.width}
+          height={graph.height}
+          aria-hidden="true"
+        >
+          {graph.edges.map((edge) => (
+            <path key={`${edge.from}>${edge.to}`} d={edge.path} />
           ))}
-          {task.agents
-            .filter((agent) => agent.live || open)
-            .map((agent) => (
-              <span key={agent.agentId} className="orchestrator-chip is-agent">
-                {agent.status === undefined ? null : (
-                  <StatusMark
-                    status={agent.status as AgentStatus}
-                    unread={undefined}
-                  />
-                )}
-                {agent.name}
-                {agent.model === undefined ? null : (
-                  <span className="orchestrator-chip-sub">{agent.model}</span>
-                )}
+        </svg>
+        {graph.nodes.map((node) => {
+          // Stalled and late are the danger's; behind and unplaced a warning.
+          const flags = [
+            ...(node.stalled ? [{ word: "停滞", tone: "danger" }] : []),
+            ...(node.risk === undefined
+              ? []
+              : [
+                  {
+                    word: RISK_WORDS[node.risk],
+                    tone: node.risk === "behind" ? "warning" : "danger",
+                  },
+                ]),
+            ...(node.unplaced ? [{ word: "未配置", tone: "warning" }] : []),
+          ];
+          const body = (
+            <>
+              <span className="orchestrator-node-head">
+                <span className="orchestrator-node-id">{node.label}</span>
+                <span className="orchestrator-node-state">
+                  {NODE_STATE_WORDS[node.state]}
+                </span>
+                {flags.map((one) => (
+                  <span
+                    key={one.word}
+                    className="orchestrator-node-flag"
+                    data-tone={one.tone}
+                  >
+                    {one.word}
+                  </span>
+                ))}
               </span>
-            ))}
-        </span>
-        {open && task.mayBeStale !== undefined ? (
-          <span className="orchestrator-card-why is-stale">
-            古いかも: {task.mayBeStale.reasons.join("; ")}
-          </span>
-        ) : null}
-      </button>
-    </li>
+              <span className="orchestrator-node-title">{node.title}</span>
+              <span className="orchestrator-node-meta">
+                {node.by === undefined ? "" : `by ${node.by}`}
+                {node.by !== undefined && node.due !== undefined ? " · " : ""}
+                {node.due === undefined
+                  ? ""
+                  : `${node.kind === "gate" ? "予定 " : ""}${clockText(node.due)} · ${dueWords(node.due, now)}`}
+              </span>
+            </>
+          );
+          const style = { left: node.x, top: node.y };
+          const label = `${node.label} ${node.title}: ${[NODE_STATE_WORDS[node.state], ...flags.map((one) => one.word)].join("、")}`;
+          const task =
+            node.taskId === undefined ? undefined : tasks.get(node.taskId);
+          return task === undefined ? (
+            <div
+              key={node.ref}
+              className="orchestrator-node"
+              data-state={node.state}
+              data-stalled={node.stalled || undefined}
+              data-risk={node.risk}
+              style={style}
+              role="group"
+              aria-label={label}
+            >
+              {body}
+            </div>
+          ) : (
+            <button
+              key={node.ref}
+              type="button"
+              className="orchestrator-node"
+              data-task-id={task.id}
+              data-state={node.state}
+              data-stalled={node.stalled || undefined}
+              data-risk={node.risk}
+              data-unplaced={node.unplaced || undefined}
+              style={style}
+              aria-label={label}
+              onClick={() => {
+                onOpen(task);
+              }}
+            >
+              {body}
+            </button>
+          );
+        })}
+      </div>
+    </div>
   );
 }
 
@@ -1157,8 +1117,8 @@ function TaskView({
             {task.mayBeStale.reasons.join("; ")}
             <span className="orchestrator-reading-stale-note">
               {" "}
-              — DevHub が見たところ。次の triage
-              でオーケストレーターが確かめます
+              — DevHub が見たところ。オーケストレーターには task.obsolete
+              で一度伝えます
             </span>
           </p>
         ) : null}
@@ -1234,21 +1194,29 @@ function TaskView({
         }}
         aria-label={`#${String(task.id)} ${task.title}`}
       >
-        {task.status === "waiting" &&
-        (task.waitNote !== undefined ||
-          task.checkAt !== undefined ||
-          task.until !== undefined) ? (
+        {task.plan.state === "waiting" ? (
           <div className="orchestrator-task-wait">
             <span className="orchestrator-task-label">待機</span>
-            {task.waitNote ?? ""}
-            {task.until === undefined
-              ? ""
-              : ` (${task.until.map((one) => `${one.met === true ? "✓ " : ""}${one.short}`).join(" / ")})`}
-            {task.checkAt === undefined
-              ? ""
-              : ` (${clockText(task.checkAt)} · ${dueWords(task.checkAt, now)} に見直す)`}
+            {waitsOn(task)
+              .map(
+                (one) =>
+                  `${one.short}${one.by === undefined ? "" : ` (${one.by})`}`,
+              )
+              .join(" / ")}
           </div>
         ) : null}
+        {deadlineOf(task) === undefined || task.status === "done" ? null : (
+          <div className="orchestrator-task-wait">
+            <span className="orchestrator-task-label">期限</span>
+            {clockText(deadlineOf(task)!)} · {dueWords(deadlineOf(task)!, now)}
+            {task.plan.deadline === undefined
+              ? " (後ろのタスクの期限から)"
+              : ""}
+            {task.plan.risk === undefined
+              ? ""
+              : ` · ${RISK_WORDS[task.plan.risk]}`}
+          </div>
+        )}
         {task.memo === undefined ? null : (
           <div className="orchestrator-memo" aria-label="Memo">
             <span className="orchestrator-task-label">メモ</span>
@@ -1322,7 +1290,7 @@ function TaskView({
         {questions.length === 0 && task.status !== "done" ? (
           <div className="orchestrator-closed-note">
             {task.status === "waiting"
-              ? "待機しているタスクです。オーケストレーターが条件を確かめて再開します。"
+              ? "前のタスクやゲートを待っています。それが済むと実行できるようになります。"
               : "処理中のタスクです。あなたに決めてほしいことがあれば、ここに質問が出ます。"}
           </div>
         ) : null}
@@ -1548,8 +1516,14 @@ function AnswerComposer({
       text,
       setText,
     });
+  // "Yes" takes the recommendation: its option, or a quick reply of its own.
+  const recommended = escalation.recommendation;
   const options =
-    escalation.state === "open" ? (escalation.question.options ?? []) : [];
+    escalation.state !== "open"
+      ? []
+      : recommended !== undefined && recommended.option === undefined
+        ? [YES_REPLY, ...(escalation.question.options ?? [])]
+        : (escalation.question.options ?? []);
   const send = useCallback(
     (words: string) => {
       if (words.trim() === "" || sending) return;
@@ -1618,6 +1592,16 @@ function AnswerComposer({
             key={option}
             type="button"
             className="orchestrator-option"
+            data-recommended={
+              option === YES_REPLY ||
+              option === recommended?.option ||
+              undefined
+            }
+            title={
+              option === YES_REPLY || option === recommended?.option
+                ? `推奨: ${recommended?.text ?? ""}${recommended?.reversible === false ? " (元に戻せない)" : ""}`
+                : undefined
+            }
             disabled={sending}
             onClick={() => {
               send(option);
@@ -1741,3 +1725,24 @@ export function OrchestratorStart({
     </div>
   );
 }
+
+/** What a waiting task waits on: its predecessors not satisfied yet. */
+function waitsOn(task: TaskWire): TaskWire["plan"]["after"] {
+  return task.plan.after.filter((one) => !one.satisfied);
+}
+
+/** Its own deadline, else the latest finish derived from after it. */
+function deadlineOf(task: TaskWire): number | undefined {
+  if (task.status === "done") return undefined;
+  return task.plan.deadline?.at ?? task.plan.latestFinish?.at;
+}
+
+const RISK_WORDS: Readonly<
+  Record<NonNullable<TaskWire["plan"]["risk"]>, string>
+> = {
+  overdue: "期限超過",
+  late: "間に合わない",
+  behind: "遅れ気味",
+  stalled: "停滞",
+  scope_conflict: "範囲衝突",
+};

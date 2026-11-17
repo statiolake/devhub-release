@@ -30,6 +30,9 @@ type Request struct {
 	// tell only: the files the app asked for (an answer's `files`), read
 	// on this machine, each by the absolute path it named, base64.
 	Files map[string]string `json:"files,omitempty"`
+	// clipboard only: "copy" or "paste", and a copy's text.
+	Op   string  `json:"op,omitempty"`
+	Text *string `json:"text,omitempty"`
 }
 
 // Response is protocol.ts's ControlResponse.

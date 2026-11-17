@@ -19,10 +19,12 @@
  */
 
 import {
-	WaitConditionError,
-	parseWaitCondition,
-	type WaitCondition,
-} from "../../../model/waitConditions.js";
+	GateConditionError,
+	duration,
+	parseGateCondition,
+	type GateCondition,
+} from "../../../model/gateConditions.js";
+import { parseNodeRef, type NodeRef } from "../../../model/plan.js";
 import {
 	metaKeyProblem,
 	metaValueProblem,
@@ -396,6 +398,32 @@ export type TellCommand =
 			 * and given its default options here; not stored).
 			 */
 			readonly review?: true;
+			/** `--recommend`: what "yes" does. */
+			readonly recommend?: string;
+			/** `--recommend-option`: the option "yes" is. */
+			readonly recommendOption?: string;
+			/** `--reversible` (true) or `--irreversible` (false): one is required. */
+			readonly reversible?: boolean;
+			readonly undo?: string;
+			/** `--about T`: more tasks it touches. */
+			readonly about?: readonly number[];
+			readonly scopes?: readonly string[];
+			/** `--branch NAME@SHA`. */
+			readonly branches?: readonly string[];
+			/** `--after esc=X`: shown once those are answered. */
+			readonly after?: readonly number[];
+			/** `--action deadline:T=<datetime>` / `after:T=<node>`: DevHub's part of "yes". */
+			readonly action?:
+				| {
+						readonly kind: "deadline";
+						readonly task: number;
+						readonly at: number;
+				  }
+				| {
+						readonly kind: "after";
+						readonly task: number;
+						readonly after: string;
+				  };
 	  }
 	| { readonly verb: "escalation-show"; readonly id: number }
 	| {
@@ -408,7 +436,7 @@ export type TellCommand =
 	  }
 	| {
 			readonly verb: "escalation-list";
-			readonly state?: "open" | "answered" | "withdrawn";
+			readonly state?: "waiting" | "open" | "answered" | "withdrawn";
 			readonly task?: number;
 	  }
 	| {
@@ -423,14 +451,17 @@ export type TellCommand =
 			readonly title: string;
 			readonly links: readonly string[];
 			readonly linkLabels?: Readonly<Record<string, string>>;
-			readonly status?: "waiting" | "in_progress";
-			readonly note?: string;
-			/** `--check-at` (or `--until time:`): ms since the epoch. */
-			readonly checkAt?: number;
-			/** `--until`: what wakes the wait (`model/waitConditions.ts`). */
-			readonly until?: readonly WaitCondition[];
 			readonly memo?: string;
-			readonly priority?: "high" | "normal" | "low";
+			/** `--after A,B`: it comes after these nodes. */
+			readonly after?: readonly NodeRef[];
+			/** `--before C`: these come after it. */
+			readonly before?: readonly NodeRef[];
+			/** `--deadline`: ms since the epoch. */
+			readonly deadline?: number;
+			readonly estimate?: string;
+			readonly scope?: readonly string[];
+			/** `--integrates A,B`: an integration task for these. */
+			readonly integrates?: readonly number[];
 	  }
 	| {
 			readonly verb: "task-edit";
@@ -438,16 +469,58 @@ export type TellCommand =
 			readonly title?: string;
 			/** `""`: the memo taken away; `-`: read from stdin. */
 			readonly memo?: string;
-			readonly priority?: "high" | "normal" | "low";
-			readonly priorityNote?: string;
+			readonly estimate?: string;
+			/** Replaces the scope (`--no-scope`: `[]`). */
+			readonly scope?: readonly string[];
 	  }
 	| {
-			readonly verb: "task-status";
+			/** Its own deadline (`--clear`: taken away). */
+			readonly verb: "task-deadline";
 			readonly id: number;
-			readonly status: "waiting" | "in_progress";
+			readonly at?: number;
+	  }
+	| {
+			/** `task after T A,B`: T after them; `before`: they after T. */
+			readonly verb: "task-after" | "task-before";
+			readonly id: number;
+			readonly refs: readonly NodeRef[];
+			readonly remove?: true;
+	  }
+	| { readonly verb: "task-plan"; readonly all?: true }
+	| {
+			readonly verb: "task-gate-new";
+			readonly before: readonly NodeRef[];
+			readonly after?: readonly NodeRef[];
+			readonly until: readonly GateCondition[];
+			/** `--by`, as given (`agent=` is resolved by the service). */
+			readonly by?: string;
 			readonly note?: string;
-			readonly checkAt?: number;
-			readonly until?: readonly WaitCondition[];
+			readonly expectMs?: number;
+			readonly expectAt?: number;
+	  }
+	| {
+			readonly verb: "task-gate-pass";
+			readonly id: number;
+			readonly note?: string;
+	  }
+	| {
+			readonly verb: "task-gate-edit";
+			readonly id: number;
+			readonly by?: string;
+			readonly note?: string;
+			readonly expectMs?: number;
+			readonly expectAt?: number;
+	  }
+	| { readonly verb: "task-gate-remove"; readonly id: number }
+	| {
+			/** A merge conflict reported: DevHub plans its integration. */
+			readonly verb: "task-conflict";
+			readonly a: number;
+			readonly b: number;
+			readonly scopes: readonly string[];
+			/** The agent who owns the integration (id, prefix or name). */
+			readonly by?: string;
+			readonly note?: string;
 	  }
 	| {
 			readonly verb: "task-link";
@@ -874,9 +947,9 @@ window would ask, the command takes the answer as an argument.
 orchestrator (the Orchestrator row: tasks, escalations, events)
   board                            the tasks by status as data: 回答待ち
                                    (answer: the open question first),
-                                   処理中 (in_progress), 待機 (waiting: what
-                                   each waits for, soonest --check-at
-                                   first), and what breaks the invariant
+                                   処理中 (in_progress: runnable), 待機
+                                   (waiting in the plan: soonest latest
+                                   finish first), and what breaks the invariant
                                    now: each task, item or managed agent
                                    that needs action, and the clause it
                                    fails (--json needsAction)
@@ -884,44 +957,75 @@ orchestrator (the Orchestrator row: tasks, escalations, events)
                                    task (task=12) — its status, links (as
                                    DevHub read them: state, PR, review,
                                    checks), agents and how each stands,
-                                   memo, priority and questions; an item
+                                   memo and questions; an item
                                    (its URL, or owner/repo#N) — its state,
                                    whether it is assigned to me and in the
                                    population, its lanes, its pull request,
                                    the tasks that link it; or an agent (id,
                                    prefix or name) — its task and the
                                    clause it fails
-  task new --title <t> [--link <url>[=<label>]]...
-           [--status waiting|in_progress] [--note <what it waits for>]
-           [--check-at <datetime>] [--until <cond>]... [--memo <text>]
-           [--priority high|normal|low]
-                                   a task: one piece of work. Links are
-                                   0..n Issues, PRs or other URLs (none yet
-                                   is fine: a task to file an Issue). Starts
-                                   in 待機 (waiting) unless --status says so
+  task new --title <t> [--link <url>[=<label>]]... [--memo <text>]
+           [--after <node>,...] [--before <node>,...] [--deadline <datetime>]
+           [--estimate S|M|L] [--scope <path>]... [--integrates <t>,<t>]
+                                   a task: one piece of work, a node of the
+                                   plan. Links are 0..n Issues, PRs or other
+                                   URLs. --after: it waits for these (a task
+                                   12, a gate g3); --before: these wait for
+                                   it. Its status is derived: 待機 while
+                                   something before it is unsatisfied, else
+                                   処理中 (runnable — only those are
+                                   dispatched). --deadline on a goal; the
+                                   tasks before it get a latest finish.
+                                   --estimate: S, M (default), L — half a
+                                   unit, one, two (a unit ~2h of an agent).
+                                   --scope: the paths or areas it changes;
+                                   two unordered tasks on the same paths
+                                   are flagged until an edge or an
+                                   integration task (--integrates) orders
+                                   them. Refused on a cycle
   task edit <t> [--title <t>] [--memo <text>|- | --clear-memo]
-                [--priority high|normal|low] [--priority-note <why>]
+                [--estimate S|M|L] [--scope <path>]... [--no-scope]
                                    retitle it, set its one memo (what you
                                    will do next with it, 500 characters at
-                                   most; replaces the one before), rank it
-                                   (in saving only nudges about high tasks
-                                   go)
-  task status <t> waiting|in_progress [--note <what it waits for>]
-                                   [--check-at <datetime>] [--until <cond>]...
-                                   待機 (parked, with what it waits for in
-                                   words, and maybe a time to look again:
-                                   task.changed due then; it decides
-                                   nothing) or 処理中. 回答待ち is an open
-                                   escalation, done is 'task done'.
-                                   --until (any of; the first met wakes it
-                                   once: task.changed met): issue-closed:,
-                                   issue-reopened:, pr-merged:, pr-closed:,
-                                   pr-approved:, checks-passed:,
-                                   checks-failed: <owner/repo#N|URL>;
-                                   cmd:'<shell>' [every=10m] (exit 0, at
-                                   least every=1m); time:<datetime> (=
-                                   --check-at). With --until or a time,
-                                   nothing else about its links wakes it
+                                   most), its estimate or its scope
+  task deadline <t> <datetime> | --clear
+                                   its own deadline: the share of work left
+                                   and the share of time left are frozen
+                                   now; behind is nudged at the computed
+                                   moment, a deadline past is asked of the
+                                   person
+  task after <t> <node>,... [--remove] | task before <t> <node>,... [--remove]
+                                   edges: <t> after each node (after), or
+                                   each node after <t> (before). Refused on
+                                   a cycle
+  task plan [--all]                the plan as text: each tree of the DAG,
+                                   runnable (▶), waiting (⏸), gates (◇) with
+                                   who satisfies them, deadlines and their
+                                   risk, unplaced tasks, scope conflicts
+                                   and stalled roots (--all: done ones too)
+  task gate new --before <t>,... [--after <node>,...] --until <cond>...
+                --by <who> [--expect <duration|datetime>] [--note <text>]
+                                   a gate: what the work after it waits for,
+                                   any of: issue-closed:, issue-reopened:,
+                                   pr-merged:, pr-closed:, pr-approved:,
+                                   checks-passed:, checks-failed:
+                                   <owner/repo#N|URL>; cmd:'<shell>'
+                                   [every=10m]; time:<datetime>;
+                                   external:'<what>' (only its satisfier
+                                   can say: task gate pass). --by is
+                                   required (a time alone is the clock's):
+                                   agent=<a>, task=<t>, or a party ('human:
+                                   review', 'upstream maintainer'). Past
+                                   --expect (default by kind) it is stalled
+  task gate pass <g> [--note <text>] | task gate edit <g> [--by …] [--expect …]
+  task gate remove <g>
+  task conflict <t> <t> [--scope <path>]... [--by <a>] [--note <text>]
+                                   a merge conflict between two tasks'
+                                   changes: DevHub plans an integration
+                                   task owned by an agent (--by, else the
+                                   open one's), after the one that landed
+                                   and before the open one. Any agent may
+                                   report it; the person never merges
   task link <t> <url>[=<label>]... | task unlink <t> <url>...
                                    what it is about: an Issue, a PR, …
   task bind <t> <a>... | task unbind <t> <a>
@@ -935,6 +1039,9 @@ orchestrator (the Orchestrator row: tasks, escalations, events)
                                    --any')
   task list [--all]                the open tasks (--all: done ones too)
   escalation new --task <t> --title <t> --body <text>|-
+                 --recommend <what yes does> --reversible [--undo <how>] | --irreversible
+                 [--recommend-option <option>] [--action deadline:<t>=<datetime>|after:<t>=<node>]
+                 [--about <t>]... [--scope <path>]... [--branch NAME@SHA]... [--after <esc>]
                  [--link <url>[=<label>]]... [--attach <file>|<att-id>[=<caption>]]...
                  [--option <text>]... [--review]
                                    ask the person one question about a
@@ -964,7 +1071,23 @@ orchestrator (the Orchestrator row: tasks, escalations, events)
                                    from 'attachment add'; drawn under the
                                    body. The task is 回答待ち until the
                                    person answers; wait for the answer. A
-                                   follow-up is a new escalation
+                                   follow-up is a new escalation.
+                                   "Yes" in any order must break nothing:
+                                   --recommend (what "yes" does, safe on
+                                   its own; with none, plan an
+                                   investigation instead) and whether it can
+                                   be undone are required; --action is what
+                                   DevHub carries out itself on "yes". One
+                                   that overlaps an open one (task, scope,
+                                   branch) is refused: alternatives are one
+                                   escalation with --option each, a question
+                                   that depends on another's answer is
+                                   --after esc=X (shown once X is answered).
+                                   An irreversible one overlaps nothing.
+                                   Its premise (the tasks' revisions,
+                                   --branch heads) is checked on "yes": if
+                                   it moved, nothing runs and it is
+                                   withdrawn (escalation_withdrawn)
   attachment add <file>[=<caption>]...
                                    hand pictures (screenshots) to the
                                    orchestrator: kept 14 days, each under an
@@ -973,7 +1096,7 @@ orchestrator (the Orchestrator row: tasks, escalations, events)
   escalation show <id>             the question, and the person's answer
                                    when there is one (this acknowledges it
                                    for 'agent wait --any')
-  escalation list [--state open|answered|withdrawn] [--task <t>]
+  escalation list [--state waiting|open|answered|withdrawn] [--task <t>]
   escalation withdraw <id> [--note <why>]
                                    the question no longer stands: take it
                                    back (the person answers in DevHub only:
@@ -1562,61 +1685,94 @@ function oneOf<T extends string>(
 	return value as T;
 }
 
-/** `--check-at` (or `--at`): an ISO date and time (local unless it says otherwise), as ms. */
-function atFlag(flags: Flags, name = "--check-at"): number | undefined {
-	const value = one(flags, name);
-	if (value === undefined) return undefined;
-	const trimmed = value.trim();
+/** An ISO date and time (local unless it says otherwise), as ms. */
+function isoTime(text: string, name: string): number {
+	const trimmed = text.trim();
 	const ms = /^\d{4}-\d{2}-\d{2}/u.test(trimmed)
 		? Date.parse(trimmed)
 		: Number.NaN;
 	if (!Number.isFinite(ms))
 		throw new Refusal(
-			`${name} takes an ISO date and time, like 2026-11-10T09:00 or 2026-11-10, not ${JSON.stringify(value)}.`,
+			`${name} takes an ISO date and time, like 2026-11-10T09:00 or 2026-11-10, not ${JSON.stringify(text)}.`,
 		);
 	return ms;
 }
 
-/**
- * `--check-at` and each `--until` (any of): the conditions, and the one
- * time — `--check-at` or `--until time:`, not both. A condition that does
- * not read is refused with the kinds it takes.
- */
-function waitFlags(flags: Flags): {
-	readonly checkAt?: number;
-	readonly until?: readonly WaitCondition[];
+function atFlag(flags: Flags, name: string): number | undefined {
+	const value = one(flags, name);
+	return value === undefined ? undefined : isoTime(value, name);
+}
+
+/** `--after A,B` (repeatable): the plan's nodes, `12`/`t12` a task, `g3` a gate. */
+function refsFlag(flags: Flags, name: string): NodeRef[] {
+	return (flags.values.get(name) ?? [])
+		.flatMap((one) => one.split(","))
+		.map((one) => one.trim())
+		.filter((one) => one !== "")
+		.map((one) => nodeRef(one, name));
+}
+
+function nodeRef(text: string, name: string): NodeRef {
+	const ref = parseNodeRef(text);
+	if (ref === undefined)
+		throw new Refusal(
+			`${name} names nodes of the plan: a task (12, task=12) or a gate (g3, gate=3), not ${JSON.stringify(text)}.`,
+		);
+	return ref;
+}
+
+/** `--integrates A,B`, `--about T`: tasks. */
+function tasksFlag(flags: Flags, name: string): number[] {
+	return (flags.values.get(name) ?? [])
+		.flatMap((one) => one.split(","))
+		.map((one) => one.trim())
+		.filter((one) => one !== "")
+		.map((one) => taskId(one));
+}
+
+/** `--expect 3d` (from when it is armed) or `--expect 2026-11-20T09:00`. */
+function expectFlag(flags: Flags): {
+	readonly expectMs?: number;
+	readonly expectAt?: number;
 } {
-	let checkAt = atFlag(flags);
-	const until: WaitCondition[] = [];
-	for (const text of flags.values.get("--until") ?? []) {
-		let read: ReturnType<typeof parseWaitCondition>;
+	const value = one(flags, "--expect");
+	if (value === undefined) return {};
+	const ms = duration(value);
+	if (ms !== undefined) return { expectMs: ms };
+	return { expectAt: isoTime(value, "--expect") };
+}
+
+/** Each `--until` of a gate (any of); refused with the kinds it takes. */
+function gateConditions(flags: Flags): GateCondition[] {
+	return (flags.values.get("--until") ?? []).map((text) => {
 		try {
-			read = parseWaitCondition(text, (time) => {
-				const ms = /^\d{4}-\d{2}-\d{2}/u.test(time)
-					? Date.parse(time)
-					: Number.NaN;
-				if (!Number.isFinite(ms))
-					throw new Refusal(
-						`--until time: takes an ISO date and time, like 2026-11-10T09:00, not ${JSON.stringify(time)}.`,
-					);
-				return ms;
-			});
+			return parseGateCondition(text, (time) => isoTime(time, "--until time:"));
 		} catch (error) {
-			if (error instanceof WaitConditionError) throw new Refusal(error.message);
+			if (error instanceof GateConditionError) throw new Refusal(error.message);
 			throw error;
 		}
-		if ("checkAt" in read) {
-			if (checkAt !== undefined)
-				throw new Refusal(
-					"a wait has one time: --check-at, or --until time:, not both.",
-				);
-			checkAt = read.checkAt;
-		} else until.push(read.condition);
-	}
-	return {
-		...(checkAt === undefined ? {} : { checkAt }),
-		...(until.length === 0 ? {} : { until }),
-	};
+	});
+}
+
+/** `--action deadline:T=<datetime>` or `after:T=<node>`. */
+function actionFlag(
+	flags: Flags,
+): Extract<TellCommand, { verb: "escalation-new" }>["action"] {
+	const value = one(flags, "--action");
+	if (value === undefined) return undefined;
+	const match = /^(deadline|after):([^=]+)=(.+)$/u.exec(value.trim());
+	if (match === null)
+		throw new Refusal(
+			`--action is deadline:<task>=<datetime> (move a deadline) or after:<task>=<node> (order a task after a node), not ${JSON.stringify(value)}.`,
+		);
+	const task = taskId(match[2]);
+	if (match[1] === "deadline")
+		return {
+			kind: "deadline",
+			task,
+			at: isoTime(match[3]!, "--action deadline:"),
+		};
+	return { kind: "after", task, after: nodeRef(match[3]!, "--action after:") };
 }
 
 /** `#12`, `12`, `E12` or `esc=12`. */
@@ -1725,6 +1881,37 @@ function attachFlags(flags: Flags): {
 	return all.length === 0 ? {} : { attachments: all };
 }
 
+/** What "yes" means, and what the question touches (`escalationRules.ts`). */
+function escalationRuleFlags(
+	flags: Flags,
+): Partial<Extract<TellCommand, { verb: "escalation-new" }>> {
+	const reversible = flags.switches.has("--reversible");
+	const irreversible = flags.switches.has("--irreversible");
+	if (reversible && irreversible)
+		throw new Refusal("--reversible or --irreversible: one, not both.");
+	const after = (flags.values.get("--after") ?? [])
+		.flatMap((one) => one.split(","))
+		.filter((one) => one.trim() !== "")
+		.map((one) => escalationId(one));
+	const about = tasksFlag(flags, "--about");
+	const scopes = flags.values.get("--scope") ?? [];
+	const branches = flags.values.get("--branch") ?? [];
+	const action = actionFlag(flags);
+	return {
+		...defined({
+			recommend: one(flags, "--recommend"),
+			recommendOption: one(flags, "--recommend-option"),
+			undo: one(flags, "--undo"),
+		}),
+		...(reversible || irreversible ? { reversible } : {}),
+		...(about.length === 0 ? {} : { about }),
+		...(scopes.length === 0 ? {} : { scopes }),
+		...(branches.length === 0 ? {} : { branches }),
+		...(after.length === 0 ? {} : { after }),
+		...(action === undefined ? {} : { action }),
+	};
+}
+
 function parseEscalation(
 	sub: string | undefined,
 	rest: readonly string[],
@@ -1739,8 +1926,16 @@ function parseEscalation(
 					"--link",
 					"--option",
 					"--attach",
+					"--recommend",
+					"--recommend-option",
+					"--undo",
+					"--about",
+					"--scope",
+					"--branch",
+					"--after",
+					"--action",
 				],
-				switches: ["--review"],
+				switches: ["--review", "--reversible", "--irreversible"],
 			});
 			positionals(flags, []);
 			const task = taskFlag(flags);
@@ -1762,6 +1957,7 @@ function parseEscalation(
 				options: flags.values.get("--option") ?? [],
 				...attachFlags(flags),
 				...(flags.switches.has("--review") ? { review: true as const } : {}),
+				...escalationRuleFlags(flags),
 			};
 		}
 		case "show": {
@@ -1778,6 +1974,7 @@ function parseEscalation(
 				verb: "escalation-list",
 				...defined({
 					state: oneOf(flags, "--state", [
+						"waiting",
 						"open",
 						"answered",
 						"withdrawn",
@@ -1809,16 +2006,13 @@ function parseEscalation(
 		case "wait":
 		case "resume":
 		case "link":
-		case "rank":
 			throw new Refusal(
-				`escalation ${sub} is gone: an escalation is one question and its answer. A follow-up is a new one on the same task (escalation new --task T); one that no longer stands is withdrawn (escalation withdraw ID); waiting, links and priority are the task's (task status / task link / task edit).`,
+				`escalation ${sub} is gone: an escalation is one question and its answer. A follow-up is a new one on the same task (escalation new --task T); one that no longer stands is withdrawn (escalation withdraw ID); waiting is the plan's (task after / task gate new) and links are the task's (task link).`,
 			);
 		default:
 			throw new Refusal("escalation takes: new, show, list, withdraw.");
 	}
 }
-
-const PRIORITY_VALUES = ["high", "normal", "low"] as const;
 
 function parseTask(
 	sub: string | undefined,
@@ -1830,70 +2024,131 @@ function parseTask(
 				values: [
 					"--title",
 					"--link",
-					"--status",
-					"--note",
-					"--check-at",
-					"--until",
 					"--memo",
-					"--priority",
+					"--after",
+					"--before",
+					"--deadline",
+					"--estimate",
+					"--scope",
+					"--integrates",
 				],
 				switches: [],
 			});
 			positionals(flags, []);
 			const title = one(flags, "--title");
 			if (title === undefined) throw new Refusal("--title is required.");
+			const after = refsFlag(flags, "--after");
+			const before = refsFlag(flags, "--before");
+			const scope = flags.values.get("--scope") ?? [];
+			const integrates = tasksFlag(flags, "--integrates");
 			return {
 				verb: "task-new",
 				title,
 				...linkFlags(flags),
 				...defined({
-					status: oneOf(flags, "--status", ["waiting", "in_progress"] as const),
-					note: one(flags, "--note"),
 					memo: one(flags, "--memo"),
-					priority: oneOf(flags, "--priority", PRIORITY_VALUES),
+					deadline: atFlag(flags, "--deadline"),
+					estimate: one(flags, "--estimate"),
 				}),
-				...waitFlags(flags),
+				...(after.length === 0 ? {} : { after }),
+				...(before.length === 0 ? {} : { before }),
+				...(scope.length === 0 ? {} : { scope }),
+				...(integrates.length === 0 ? {} : { integrates }),
 			};
 		}
 		case "edit": {
 			const flags = readFlags(rest, {
-				values: ["--title", "--memo", "--priority", "--priority-note"],
-				switches: ["--clear-memo"],
+				values: ["--title", "--memo", "--estimate", "--scope"],
+				switches: ["--clear-memo", "--no-scope"],
 			});
 			const [id] = positionals(flags, ["<task>"]);
 			const memo = flags.switches.has("--clear-memo")
 				? ""
 				: one(flags, "--memo");
-			const edit = defined({
-				title: one(flags, "--title"),
-				memo,
-				priority: oneOf(flags, "--priority", PRIORITY_VALUES),
-				priorityNote: one(flags, "--priority-note"),
-			});
+			const scopes = flags.values.get("--scope");
+			if (scopes !== undefined && flags.switches.has("--no-scope"))
+				throw new Refusal("--scope or --no-scope, not both.");
+			const edit = {
+				...defined({
+					title: one(flags, "--title"),
+					memo,
+					estimate: one(flags, "--estimate"),
+				}),
+				...(flags.switches.has("--no-scope")
+					? { scope: [] }
+					: scopes === undefined
+						? {}
+						: { scope: scopes }),
+			};
 			if (Object.keys(edit).length === 0)
 				throw new Refusal(
-					"task edit takes --title, --memo <text>|- (or --clear-memo), --priority high|normal|low or --priority-note.",
+					"task edit takes --title, --memo <text>|- (or --clear-memo), --estimate S|M|L, or --scope <path>... (or --no-scope).",
 				);
 			return { verb: "task-edit", id: taskId(id), ...edit };
 		}
-		case "status": {
-			const flags = readFlags(rest, {
-				values: ["--note", "--check-at", "--until"],
-				switches: [],
-			});
-			const [id, status] = positionals(flags, ["<task>", "<status>"]);
-			if (status !== "waiting" && status !== "in_progress")
+		case "deadline": {
+			const flags = readFlags(rest, { values: [], switches: ["--clear"] });
+			const [id, at] = flags.positional;
+			if (
+				id === undefined ||
+				(at === undefined) === !flags.switches.has("--clear")
+			)
 				throw new Refusal(
-					`task status takes waiting (待機) or in_progress (処理中), not ${JSON.stringify(status)}: 回答待ち is an open escalation, and done is 'task done'.`,
+					"task deadline takes <task> <datetime>, or <task> --clear.",
 				);
 			return {
-				verb: "task-status",
+				verb: "task-deadline",
 				id: taskId(id),
-				status,
-				...defined({ note: one(flags, "--note") }),
-				...waitFlags(flags),
+				...(at === undefined ? {} : { at: isoTime(at, "task deadline") }),
 			};
 		}
+		case "after":
+		case "before": {
+			const flags = readFlags(rest, { values: [], switches: ["--remove"] });
+			const [id, ...refs] = flags.positional;
+			if (id === undefined || refs.length === 0)
+				throw new Refusal(
+					sub === "after"
+						? "task after takes <task> <node>[,<node>]... [--remove]: the task comes after each (a task 12, a gate g3)."
+						: "task before takes <task> <node>[,<node>]... [--remove]: each comes after the task.",
+				);
+			return {
+				verb: sub === "after" ? "task-after" : "task-before",
+				id: taskId(id),
+				refs: refs
+					.flatMap((one) => one.split(","))
+					.filter((one) => one.trim() !== "")
+					.map((one) => nodeRef(one, `task ${sub}`)),
+				...(flags.switches.has("--remove") ? { remove: true as const } : {}),
+			};
+		}
+		case "plan": {
+			const flags = readFlags(rest, { values: [], switches: ["--all"] });
+			positionals(flags, []);
+			return flags.switches.has("--all")
+				? { verb: "task-plan", all: true }
+				: { verb: "task-plan" };
+		}
+		case "gate":
+			return parseGate(rest[0], rest.slice(1));
+		case "conflict": {
+			const flags = readFlags(rest, {
+				values: ["--scope", "--by", "--note"],
+				switches: [],
+			});
+			const [a, b] = positionals(flags, ["<task>", "<task>"]);
+			return {
+				verb: "task-conflict",
+				a: taskId(a),
+				b: taskId(b),
+				scopes: flags.values.get("--scope") ?? [],
+				...defined({ by: one(flags, "--by"), note: one(flags, "--note") }),
+			};
+		}
+		case "status":
+			throw new Refusal(
+				"task status is gone: a task's status is derived from the plan. It waits when something before it is not done (task after T <task>) or a gate before it is not met (task gate new --before T …); otherwise it is runnable.",
+			);
 		case "link": {
 			const [id, ...urls] = readFlags(rest, NO_FLAGS).positional;
 			if (urls.length === 0)
@@ -1954,9 +2209,90 @@ function parseTask(
 		}
 		default:
 			throw new Refusal(
-				"task takes: new, edit, status, link, unlink, bind, unbind, done, show, list.",
+				"task takes: new, edit, deadline, after, before, plan, gate, conflict, link, unlink, bind, unbind, done, show, list.",
 			);
 	}
+}
+
+function parseGate(
+	sub: string | undefined,
+	rest: readonly string[],
+): TellCommand {
+	switch (sub) {
+		case "new": {
+			const flags = readFlags(rest, {
+				values: [
+					"--before",
+					"--after",
+					"--until",
+					"--by",
+					"--note",
+					"--expect",
+				],
+				switches: [],
+			});
+			positionals(flags, []);
+			const before = refsFlag(flags, "--before");
+			const after = refsFlag(flags, "--after");
+			const until = gateConditions(flags);
+			if (until.length === 0)
+				throw new Refusal(
+					"task gate new needs --until <condition> (issue-closed:, pr-merged:, pr-approved:, checks-passed:, cmd:, time:, external:).",
+				);
+			if (before.length === 0)
+				throw new Refusal(
+					"task gate new needs --before <task>: the work that waits for it.",
+				);
+			return {
+				verb: "task-gate-new",
+				before,
+				...(after.length === 0 ? {} : { after }),
+				until,
+				...defined({ by: one(flags, "--by"), note: one(flags, "--note") }),
+				...expectFlag(flags),
+			};
+		}
+		case "pass": {
+			const flags = readFlags(rest, { values: ["--note"], switches: [] });
+			const [id] = positionals(flags, ["<gate>"]);
+			return {
+				verb: "task-gate-pass",
+				id: gateId(id),
+				...defined({ note: one(flags, "--note") }),
+			};
+		}
+		case "edit": {
+			const flags = readFlags(rest, {
+				values: ["--by", "--note", "--expect"],
+				switches: [],
+			});
+			const [id] = positionals(flags, ["<gate>"]);
+			const edit = {
+				...defined({ by: one(flags, "--by"), note: one(flags, "--note") }),
+				...expectFlag(flags),
+			};
+			if (Object.keys(edit).length === 0)
+				throw new Refusal("task gate edit takes --by, --expect or --note.");
+			return { verb: "task-gate-edit", id: gateId(id), ...edit };
+		}
+		case "remove": {
+			const [id] = positionals(readFlags(rest, NO_FLAGS), ["<gate>"]);
+			return { verb: "task-gate-remove", id: gateId(id) };
+		}
+		default:
+			throw new Refusal("task gate takes: new, pass, edit, remove.");
+	}
+}
+
+/** `g3`, `gate=3`, `3`. */
+function gateId(text: string | undefined): number {
+	const match = /^(?:g|gate=)?(\d{1,9})$/u.exec((text ?? "").trim());
+	const id = match === null ? 0 : Number(match[1]);
+	if (id < 1)
+		throw new Refusal(
+			`${JSON.stringify(text ?? "")} is not a gate (g3, gate=3).`,
+		);
+	return id;
 }
 
 function parseOrchestrator(
@@ -1987,12 +2323,9 @@ function parseOrchestrator(
 		case "resume":
 			positionals(readFlags(rest, NO_FLAGS), []);
 			return { verb: `orchestrator-${sub}` };
-		case "priority":
 		case "request":
 			throw new Refusal(
-				sub === "priority"
-					? "orchestrator priority is gone: a priority is the task's (task edit T --priority high|normal|low)."
-					: "orchestrator request is gone: the board's + makes a task (task list).",
+				"orchestrator request is gone: the board's + makes a task (task list).",
 			);
 		case "mode": {
 			const [mode, ...more] = rest;
@@ -2066,7 +2399,7 @@ function parseOrchestrator(
 		}
 		default:
 			throw new Refusal(
-				"orchestrator takes: start, status, stop, restart, mode, priority, request, pause, resume, events, emit, timer.",
+				"orchestrator takes: start, status, stop, restart, mode, request, pause, resume, events, emit, timer.",
 			);
 	}
 }

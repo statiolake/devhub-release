@@ -5,38 +5,32 @@
  * work is (a title), what it is about (0..n links: Issues and pull
  * requests by URL, or anything else), which agents work on it (bound, with
  * the CLI sessions they ran, so `agent resume <task>` brings the same
- * agent back), one memo of what is next, a priority, and whether it is
- * done. The orchestrator creates, edits and completes tasks freely
- * (`devhub --tell task …`); the person makes one with the board's +.
- * DevHub's nudges and events are about tasks (`main/orchestrator/`), and
- * the person's decisions are escalations on a task (`model/escalations.ts`).
- * See `docs/orchestrator.md`, "Tasks".
+ * agent back), one memo of what is next, and whether it is done. The
+ * orchestrator creates, edits and completes tasks freely (`devhub --tell
+ * task …`); the person makes one with the board's +. DevHub's nudges and
+ * events are about tasks (`main/orchestrator/`), and the person's
+ * decisions are escalations on a task (`model/escalations.ts`). See
+ * `docs/orchestrator.md`, "Tasks" and "The plan".
  *
- * **Its status** is one of 待機, 処理中, 回答待ち, or done:
+ * **A task is a node of the plan** (`model/plan.ts`): it may come after
+ * other tasks and gates (edges, kept in the file beside the tasks), carry
+ * an estimate (S/M/L), a scope (the paths it changes), a deadline of its
+ * own, and bring other tasks' changes together (`integrates`).
  *
- * - `done` once completed (`task done`);
- * - `answer` (回答待ち) **derived**: not done and an escalation on it is
- *   open — the stored status cannot disagree with the questions it has;
- * - else the stored one: `in_progress` (処理中) or `waiting` (待機, parked
- *   on purpose, with what it waits for in words, maybe a time to look
- *   again and what wakes it: `waitNote`, `checkAt`, `until` —
- *   `model/waitConditions.ts` — and the condition met, `wakeMet`).
+ * **Its status is derived, never set:** `done` once completed; `answer`
+ * (回答待ち) while an escalation on it is open; `waiting` (待機) while a
+ * predecessor in the plan is not satisfied; else `in_progress` (処理中:
+ * runnable). Nothing stores it.
  *
- * The person's answer sets the stored status to `in_progress` (the answer
- * is work to carry out); a bound agent going to work moves a `waiting` one
- * to `in_progress` (`main/orchestrator/taskStore.ts`). Neither a deadline
- * nor `checkAt` ever decides anything: `checkAt` only wakes the
- * orchestrator to look.
+ * **`rev`** counts the changes to what a decision about it rests on — its
+ * title, links, estimate, scope, deadline, edges and completion (not its
+ * memo, its agents or its request): an escalation's premise records it,
+ * and a "yes" is not carried out on a task that moved since
+ * (`model/escalationRules.ts`).
  *
  * Pure: no clock (every operation is handed `now`), no I/O.
  */
 
-import {
-  WAIT_CONDITIONS_MAX,
-  conditionsFrom,
-  sameCondition,
-  type WaitCondition,
-} from "./waitConditions.js";
 import {
   EscalationError,
   checkLink,
@@ -52,8 +46,21 @@ import {
   strings,
   type Escalation,
 } from "./escalations.js";
-
-export type StoredTaskStatus = "waiting" | "in_progress";
+import {
+  ESTIMATES,
+  Plan,
+  checkEdge,
+  isTaskRef,
+  refId,
+  refWords,
+  edgesFrom,
+  gateFrom,
+  normalizeScope,
+  type Deadline,
+  type Estimate,
+  type Gate,
+  type PlanEdge,
+} from "./plan.js";
 
 /** What the board and the CLI say a task is. */
 export type TaskStatus = "answer" | "in_progress" | "waiting" | "done";
@@ -72,19 +79,6 @@ export const TASK_STATUS_WORDS: Readonly<Record<TaskStatus, string>> = {
   waiting: "待機",
   done: "完了",
 };
-
-export type TaskPriority = "high" | "normal" | "low";
-
-export const TASK_PRIORITIES: readonly TaskPriority[] = [
-  "high",
-  "normal",
-  "low",
-];
-
-export function isTaskPriority(value: unknown): value is TaskPriority {
-  return value === "high" || value === "normal" || value === "low";
-}
-
 /**
  * An agent bound to the task, and what it takes to bring it back: kept
  * after it stops and across restarts. The same conversation is the same
@@ -118,19 +112,18 @@ export interface Task {
   /** A small number, shown as `#12` and said `task=12`; never reused. */
   readonly id: number;
   readonly title: string;
-  readonly status: StoredTaskStatus;
-  /** `waiting`: what it waits for, in words. */
-  readonly waitNote?: string;
-  /** `waiting`: when to look again (ms since the epoch). Never decides. */
-  readonly checkAt?: number;
-  /**
-   * `waiting`: what wakes it (`--until`, any of: `model/waitConditions.ts`).
-   * With some, or with only a `checkAt`, nothing else about its subjects
-   * wakes it (`subjects_changed` is not said).
-   */
-  readonly until?: readonly WaitCondition[];
-  /** `waiting`: the condition met, once, and when (it woke the task). */
-  readonly wakeMet?: { readonly condition: string; readonly at: number };
+  /** What a decision about it rests on, counted (see the module). */
+  readonly rev: number;
+  /** S, M or L; absent: M (`model/plan.ts`, weights). */
+  readonly estimate?: Estimate;
+  /** The paths or areas it changes, normalized (`normalizeScope`). */
+  readonly scope?: readonly string[];
+  /** Its own deadline, with the denominators frozen when it was set. */
+  readonly deadline?: Deadline;
+  /** An integration task: the tasks whose changes it brings together. */
+  readonly integrates?: readonly number[];
+  /** Who owns it, when it was made for someone (an integration's agent). */
+  readonly owner?: string;
   /** Issues, pull requests, anything: `https://` or `devhub:` links. */
   readonly links: readonly string[];
   readonly linkLabels?: Readonly<Record<string, string>>;
@@ -138,9 +131,6 @@ export interface Task {
   readonly agents: readonly TaskAgent[];
   /** The one note: what the orchestrator means to do next with it. */
   readonly memo?: { readonly text: string; readonly at: number };
-  /** Absent is `normal`. */
-  readonly priority?: Exclude<TaskPriority, "normal">;
-  readonly priorityNote?: string;
   /** Made from the person's request (the board's +): their words. */
   readonly request?: {
     readonly text: string;
@@ -154,29 +144,28 @@ export interface Task {
 }
 
 export const MEMO_LIMIT = 500;
-export const WAIT_NOTE_LIMIT = 500;
-export const PRIORITY_NOTE_LIMIT = 160;
 export const REQUEST_LIMIT = 20_000;
 export const TASK_AGENTS_MAX = 8;
 export const TASK_SESSIONS_MAX = 10;
+export const SCOPES_MAX = 16;
 
 function refuse(message: string): never {
   throw new EscalationError(message);
 }
 
-/** The status the board files it under (see the module's doc). */
+/**
+ * The status the board files it under (see the module's doc): `waiting`
+ * is the plan's (`Plan.taskState`), handed in.
+ */
 export function taskStatus(
   task: Task,
   escalations: readonly Escalation[],
+  waiting: boolean,
 ): TaskStatus {
   if (task.done !== undefined) return "done";
   if (escalations.some((one) => one.taskId === task.id && isOpen(one)))
     return "answer";
-  return task.status;
-}
-
-export function priorityOf(task: Task): TaskPriority {
-  return task.priority ?? "normal";
+  return waiting ? "waiting" : "in_progress";
 }
 
 // --- checking ---------------------------------------------------------------
@@ -191,36 +180,33 @@ export function checkMemo(text: string): string {
   return trimmed;
 }
 
-function checkWaitNote(note: string | undefined): string | undefined {
-  const trimmed = (note ?? "").trim();
-  if (trimmed === "") return undefined;
-  if (trimmed.length > WAIT_NOTE_LIMIT)
-    refuse(`a wait's note is at most ${String(WAIT_NOTE_LIMIT)} characters.`);
-  return trimmed;
-}
-
-function checkPriorityNote(note: string): string | undefined {
-  const trimmed = note.trim();
-  if (trimmed === "") return undefined;
-  if ([...trimmed].length > PRIORITY_NOTE_LIMIT)
+export function checkEstimate(text: string): Estimate {
+  const upper = text.trim().toUpperCase();
+  if (!(ESTIMATES as readonly string[]).includes(upper))
     refuse(
-      `a priority note is at most ${String(PRIORITY_NOTE_LIMIT)} characters.`,
+      `--estimate is S, M or L (half a unit, one, two: a unit is about two hours of an agent's work), not ${JSON.stringify(text)}.`,
     );
-  // eslint-disable-next-line no-control-regex -- control characters are the point
-  if (/[\u0000-\u001f\u007f]/u.test(trimmed))
-    refuse("a priority note is one line of text.");
-  return trimmed;
+  return upper as Estimate;
 }
 
-function checkCheckAt(at: number | undefined): number | undefined {
-  if (at === undefined) return undefined;
-  if (!Number.isFinite(at)) refuse("--check-at is not a time.");
-  return at;
+/** Each once, normalized, at most `SCOPES_MAX`. */
+export function checkScopes(scopes: readonly string[]): readonly string[] {
+  const kept: string[] = [];
+  for (const one of scopes.map(normalizeScope))
+    if (!kept.includes(one)) kept.push(one);
+  if (kept.length > SCOPES_MAX)
+    refuse(`a task takes at most ${String(SCOPES_MAX)} --scope.`);
+  return kept;
 }
 
 function openOnly(task: Task): void {
   if (task.done !== undefined)
     refuse(`task #${String(task.id)} is done: make a new task for new work.`);
+}
+
+/** What a decision rests on moved: counted (`rev`). */
+export function bumped(task: Task, now: number): Task {
+  return { ...task, rev: task.rev + 1, updatedAt: now };
 }
 
 // --- what can happen to one ---------------------------------------------------
@@ -229,101 +215,25 @@ export interface NewTask {
   readonly title: string;
   readonly links?: readonly string[];
   readonly linkLabels?: Readonly<Record<string, string>>;
-  /** Absent: `waiting` — nothing is happening on it yet. */
-  readonly status?: StoredTaskStatus;
-  readonly waitNote?: string;
-  readonly checkAt?: number;
-  readonly until?: readonly WaitCondition[];
   readonly memo?: string;
-  readonly priority?: TaskPriority;
-  readonly priorityNote?: string;
   readonly request?: string;
-}
-
-/** What a 待機 is given: its note, a time to look again, what wakes it. */
-export interface TaskWait {
-  readonly note?: string;
-  readonly checkAt?: number;
-  readonly until?: readonly WaitCondition[];
-}
-
-function withStatus(
-  task: Task,
-  status: StoredTaskStatus,
-  wait: TaskWait,
-): Task {
-  const {
-    waitNote: _note,
-    checkAt: _at,
-    until: _until,
-    wakeMet: _met,
-    ...rest
-  } = task;
-  if (status === "in_progress") {
-    if (wait.note !== undefined && wait.note.trim() !== "")
-      refuse("--note is what a 待機 task waits for; 処理中 takes none.");
-    if (wait.checkAt !== undefined)
-      refuse("--check-at is for a 待機 task; 処理中 takes none.");
-    if (wait.until !== undefined && wait.until.length > 0)
-      refuse("--until is what wakes a 待機 task; 処理中 takes none.");
-    return { ...rest, status };
-  }
-  const note = checkWaitNote(wait.note);
-  const checkAt = checkCheckAt(wait.checkAt);
-  const until = checkUntil(wait.until);
-  return {
-    ...rest,
-    status,
-    ...(note === undefined ? {} : { waitNote: note }),
-    ...(checkAt === undefined ? {} : { checkAt }),
-    ...(until.length === 0 ? {} : { until }),
-  };
-}
-
-/** The conditions, each once, at most `WAIT_CONDITIONS_MAX`. */
-function checkUntil(
-  until: readonly WaitCondition[] | undefined,
-): readonly WaitCondition[] {
-  const kept: WaitCondition[] = [];
-  for (const one of until ?? [])
-    if (!kept.some((other) => sameCondition(one, other))) kept.push(one);
-  if (kept.length > WAIT_CONDITIONS_MAX)
-    refuse(`a wait takes at most ${String(WAIT_CONDITIONS_MAX)} --until.`);
-  return kept;
-}
-
-/** A 待機 task's condition was met: noted, once (it is not met again). */
-export function wakeMet(task: Task, condition: string, now: number): Task {
-  if (task.status !== "waiting" || task.wakeMet !== undefined) return task;
-  return { ...task, wakeMet: { condition, at: now } };
-}
-
-function withPriority(
-  task: Task,
-  priority: TaskPriority | undefined,
-  note: string | undefined,
-): Task {
-  if (priority === undefined && note === undefined) return task;
-  const { priority: _p, priorityNote: _n, ...rest } = task;
-  const level = priority ?? priorityOf(task);
-  if (!isTaskPriority(level))
-    refuse(
-      `a priority is high, normal or low, not ${JSON.stringify(priority)}.`,
-    );
-  const checked =
-    note === undefined ? task.priorityNote : checkPriorityNote(note);
-  return {
-    ...rest,
-    ...(level === "normal" ? {} : { priority: level }),
-    ...(checked === undefined ? {} : { priorityNote: checked }),
-  };
+  readonly estimate?: Estimate;
+  readonly scope?: readonly string[];
+  readonly integrates?: readonly number[];
+  readonly owner?: string;
 }
 
 export function createTask(id: number, request: NewTask, now: number): Task {
-  const base: Task = {
+  const scope = checkScopes(request.scope ?? []);
+  const integrates = [...new Set(request.integrates ?? [])];
+  return {
     id,
     title: checkTitle(request.title, "a task"),
-    status: "waiting",
+    rev: 1,
+    ...(request.estimate === undefined ? {} : { estimate: request.estimate }),
+    ...(scope.length === 0 ? {} : { scope }),
+    ...(integrates.length === 0 ? {} : { integrates }),
+    ...(request.owner === undefined ? {} : { owner: request.owner }),
     ...checkLinks(request.links ?? [], request.linkLabels),
     agents: [],
     createdAt: now,
@@ -343,37 +253,44 @@ export function createTask(id: number, request: NewTask, now: number): Task {
           },
         }),
   };
-  return withPriority(
-    withStatus(base, request.status ?? "waiting", {
-      ...(request.waitNote === undefined ? {} : { note: request.waitNote }),
-      ...(request.checkAt === undefined ? {} : { checkAt: request.checkAt }),
-      ...(request.until === undefined ? {} : { until: request.until }),
-    }),
-    request.priority,
-    request.priorityNote,
-  );
 }
 
 export interface TaskEdit {
   readonly title?: string;
   /** `""` takes the memo away. */
   readonly memo?: string;
-  readonly priority?: TaskPriority;
-  /** `""` takes the note away. */
-  readonly priorityNote?: string;
+  readonly estimate?: Estimate;
+  /** Replaces the scope; `[]` clears it. */
+  readonly scope?: readonly string[];
 }
 
 export function editTask(task: Task, edit: TaskEdit, now: number): Task {
   if (
     edit.title === undefined &&
     edit.memo === undefined &&
-    edit.priority === undefined &&
-    edit.priorityNote === undefined
+    edit.estimate === undefined &&
+    edit.scope === undefined
   )
-    refuse("task edit gives --title, --memo, --priority or --priority-note.");
+    refuse(
+      "task edit gives --title, --memo, --estimate or --scope (a deadline is task deadline; edges are task after / task before).",
+    );
   let next: Task = task;
-  if (edit.title !== undefined)
-    next = { ...next, title: checkTitle(edit.title, "a task") };
+  let moved = false;
+  if (edit.title !== undefined) {
+    const title = checkTitle(edit.title, "a task");
+    moved ||= title !== task.title;
+    next = { ...next, title };
+  }
+  if (edit.estimate !== undefined) {
+    moved ||= edit.estimate !== task.estimate;
+    next = { ...next, estimate: edit.estimate };
+  }
+  if (edit.scope !== undefined) {
+    const scope = checkScopes(edit.scope);
+    moved ||= JSON.stringify(scope) !== JSON.stringify(task.scope ?? []);
+    const { scope: _scope, ...rest } = next;
+    next = scope.length === 0 ? rest : { ...rest, scope };
+  }
   if (edit.memo !== undefined) {
     const { memo: _memo, ...rest } = next;
     next =
@@ -381,23 +298,18 @@ export function editTask(task: Task, edit: TaskEdit, now: number): Task {
         ? rest
         : { ...rest, memo: { text: checkMemo(edit.memo), at: now } };
   }
-  next = withPriority(next, edit.priority, edit.priorityNote);
-  return { ...next, updatedAt: now };
+  return moved ? bumped(next, now) : { ...next, updatedAt: now };
 }
 
-/** `task status`: 待機 (with what it waits for) or 処理中. */
-export function setTaskStatus(
+/** Its own deadline set (with its frozen denominators), or taken away. */
+export function setDeadline(
   task: Task,
-  status: StoredTaskStatus,
-  wait: TaskWait,
+  deadline: Deadline | undefined,
   now: number,
 ): Task {
   openOnly(task);
-  if (status !== "waiting" && status !== "in_progress")
-    refuse(
-      `a task's status is waiting (待機) or in_progress (処理中), not ${JSON.stringify(status)}; 回答待ち is an open escalation, and done is 'task done'.`,
-    );
-  return { ...withStatus(task, status, wait), updatedAt: now };
+  const { deadline: _old, ...rest } = task;
+  return bumped(deadline === undefined ? rest : { ...rest, deadline }, now);
 }
 
 export function linkTask(
@@ -407,7 +319,7 @@ export function linkTask(
   now: number,
 ): Task {
   if (links.length === 0) refuse("task link names at least one URL.");
-  return { ...task, ...checkLinks(links, labels, task), updatedAt: now };
+  return bumped({ ...task, ...checkLinks(links, labels, task) }, now);
 }
 
 export function unlinkTask(
@@ -424,12 +336,14 @@ export function unlinkTask(
     Object.entries(task.linkLabels ?? {}).filter(([link]) => !gone.has(link)),
   );
   const { linkLabels: _labels, ...rest } = task;
-  return {
-    ...rest,
-    links: kept,
-    ...(Object.keys(labels).length === 0 ? {} : { linkLabels: labels }),
-    updatedAt: now,
-  };
+  return bumped(
+    {
+      ...rest,
+      links: kept,
+      ...(Object.keys(labels).length === 0 ? {} : { linkLabels: labels }),
+    },
+    now,
+  );
 }
 
 /** An agent bound (or bound again: its entry is brought to the end). */
@@ -474,11 +388,13 @@ export function completeTask(
 ): Task {
   openOnly(task);
   const checked = checkNote(note);
-  return {
-    ...task,
-    done: { at: now, ...(checked === undefined ? {} : { note: checked }) },
-    updatedAt: now,
-  };
+  return bumped(
+    {
+      ...task,
+      done: { at: now, ...(checked === undefined ? {} : { note: checked }) },
+    },
+    now,
+  );
 }
 
 /** A managed agent open now, as the store's `observe` reads it. */
@@ -540,19 +456,14 @@ export function observedAgent(
   return same ? entry : { ...next, seenAt: now };
 }
 
-// --- the board ----------------------------------------------------------------
-
-/** 回答待ち's order: priority, then the oldest open question first. */
-export function byPriority(left: Task, right: Task): number {
-  return (
-    TASK_PRIORITIES.indexOf(priorityOf(left)) -
-    TASK_PRIORITIES.indexOf(priorityOf(right))
-  );
-}
-
 // --- on disk ------------------------------------------------------------------
 
-export const TASKS_FILE_VERSION = 1;
+/**
+ * 2: the plan — no stored status, gates and edges beside the tasks. A
+ * version-1 file is converted once on load (`model/taskMigration.ts`,
+ * `migrateTasksV1`).
+ */
+export const TASKS_FILE_VERSION = 2;
 
 export interface TasksFile {
   readonly version: typeof TASKS_FILE_VERSION;
@@ -561,8 +472,25 @@ export interface TasksFile {
   readonly nextEscalation: number;
   /** The agent assigned to the Orchestrator row, when one is. */
   readonly orchestratorAgentId?: string;
+  /**
+   * When the last review (`triage`) went to the orchestrator, epoch ms:
+   * `[orchestrator] review_interval` counts from it, across launches.
+   */
+  readonly reviewedAt?: number;
+  /**
+   * The `task.obsolete` notices told, per open task id: each a linked item's
+   * URL key and the closed state it was told in (`<key> closed`, `<key>
+   * merged`). Kept across launches so a restart does not tell one again;
+   * the item seen open again is forgotten, so its next closing is told.
+   */
+  readonly obsoleteTold?: Readonly<Record<string, readonly string[]>>;
   readonly tasks: readonly Task[];
   readonly escalations: readonly Escalation[];
+  /** The plan's gates (`model/plan.ts`), numbered apart from the tasks. */
+  readonly gates: readonly Gate[];
+  readonly nextGate: number;
+  /** The plan's edges: `to` after `from`. */
+  readonly edges: readonly PlanEdge[];
 }
 
 export const EMPTY_TASKS: TasksFile = {
@@ -571,6 +499,9 @@ export const EMPTY_TASKS: TasksFile = {
   nextEscalation: 1,
   tasks: [],
   escalations: [],
+  gates: [],
+  nextGate: 1,
+  edges: [],
 };
 
 function agentFrom(value: unknown, where: string): TaskAgent {
@@ -613,25 +544,45 @@ function taskFrom(value: unknown, index: number): Task {
   if (typeof id !== "number" || !Number.isInteger(id) || id < 1)
     refuse(`${where}'s id is not a positive whole number.`);
   if (typeof value["title"] !== "string") refuse(`${where} has no title.`);
-  const status = value["status"];
-  if (status !== "waiting" && status !== "in_progress")
-    refuse(`${where}'s status is not waiting or in_progress.`);
   const agents = Array.isArray(value["agents"]) ? value["agents"] : [];
   const memo = value["memo"];
   const request = value["request"];
   const done = value["done"];
-  const priority = value["priority"];
+  const rev = value["rev"];
+  const estimate = value["estimate"];
+  const deadline = value["deadline"];
+  const integrates = Array.isArray(value["integrates"])
+    ? value["integrates"].filter(
+        (one): one is number =>
+          typeof one === "number" && Number.isInteger(one),
+      )
+    : [];
+  const scope = strings(value["scope"], `${where}'s scope`);
   return {
     id,
     title: checkTitle(value["title"], "a task"),
-    status,
-    ...(typeof value["waitNote"] === "string" && status === "waiting"
-      ? { waitNote: value["waitNote"] }
+    rev: typeof rev === "number" && Number.isInteger(rev) && rev >= 1 ? rev : 1,
+    ...((ESTIMATES as readonly unknown[]).includes(estimate)
+      ? { estimate: estimate as Estimate }
       : {}),
-    ...(typeof value["checkAt"] === "number" && status === "waiting"
-      ? { checkAt: value["checkAt"] }
+    ...(scope.length === 0 ? {} : { scope: checkScopes(scope) }),
+    ...(isRecord(deadline) &&
+    typeof deadline["at"] === "number" &&
+    typeof deadline["setAt"] === "number" &&
+    typeof deadline["weight0"] === "number"
+      ? {
+          deadline: {
+            at: deadline["at"],
+            setAt: deadline["setAt"],
+            weight0: deadline["weight0"],
+            ...(typeof deadline["escalated"] === "number"
+              ? { escalated: deadline["escalated"] }
+              : {}),
+          },
+        }
       : {}),
-    ...untilFrom(value, status),
+    ...(integrates.length === 0 ? {} : { integrates }),
+    ...(typeof value["owner"] === "string" ? { owner: value["owner"] } : {}),
     ...checkLinks(
       strings(value["links"], `${where}'s links`),
       labelsFrom(value["linkLabels"], where),
@@ -646,11 +597,6 @@ function taskFrom(value: unknown, index: number): Task {
             at: finiteTime(memo["at"], `${where}'s memo time`),
           },
         }
-      : {}),
-    ...(priority === "high" || priority === "low" ? { priority } : {}),
-    ...(typeof value["priorityNote"] === "string" &&
-    value["priorityNote"] !== ""
-      ? { priorityNote: value["priorityNote"] }
       : {}),
     ...(isRecord(request) && typeof request["text"] === "string"
       ? {
@@ -711,6 +657,36 @@ export function tasksFromJson(value: unknown): TasksFile {
   const orchestrator = value["orchestratorAgentId"];
   if (orchestrator !== undefined && typeof orchestrator !== "string")
     refuse("the tasks file's orchestrator is not an agent id.");
+  const reviewedAt = value["reviewedAt"];
+  const told = value["obsoleteTold"];
+  const obsoleteTold = isRecord(told)
+    ? Object.fromEntries(
+        Object.entries(told).flatMap(([id, entries]) =>
+          Array.isArray(entries) &&
+          entries.every((one): one is string => typeof one === "string") &&
+          entries.length > 0
+            ? [[id, [...entries]]]
+            : [],
+        ),
+      )
+    : {};
+  const gates = Array.isArray(value["gates"])
+    ? value["gates"].flatMap((one: unknown) => {
+        const gate = gateFrom(one);
+        return gate === undefined ? [] : [gate];
+      })
+    : [];
+  const gateIds = new Set(gates.map((one) => one.id));
+  if (gateIds.size !== gates.length)
+    refuse("the tasks file has two gates with one id.");
+  // An edge to a node not there is left out: it says nothing.
+  const edges = edgesFrom(value["edges"]).filter((edge) =>
+    [edge.from, edge.to].every((ref) =>
+      ref.startsWith("t")
+        ? taskIds.has(Number(ref.slice(1)))
+        : gateIds.has(Number(ref.slice(1))),
+    ),
+  );
   return {
     version: TASKS_FILE_VERSION,
     nextTask: nextNumber(value["nextTask"], Math.max(0, ...taskIds)),
@@ -721,8 +697,17 @@ export function tasksFromJson(value: unknown): TasksFile {
     ...(orchestrator === undefined
       ? {}
       : { orchestratorAgentId: orchestrator }),
+    // A time that is not one is left out: the next review is due.
+    ...(typeof reviewedAt === "number" && Number.isFinite(reviewedAt)
+      ? { reviewedAt }
+      : {}),
+    // What is not a list of notices is left out: at worst told once more.
+    ...(Object.keys(obsoleteTold).length === 0 ? {} : { obsoleteTold }),
     tasks,
     escalations,
+    gates,
+    nextGate: nextNumber(value["nextGate"], Math.max(0, ...gateIds)),
+    edges,
   };
 }
 
@@ -734,20 +719,70 @@ export function parseTaskId(text: string): number | undefined {
   return id >= 1 ? id : undefined;
 }
 
-/** A wait's conditions and what was met, read back (a 待機 one's only). */
-function untilFrom(
-  value: Record<string, unknown>,
-  status: StoredTaskStatus,
-): Pick<Task, "until" | "wakeMet"> {
-  if (status !== "waiting") return {};
-  const until = conditionsFrom(value["until"]);
-  const met = value["wakeMet"];
+// --- the plan, on the file ------------------------------------------------------
+
+/** The plan the file holds (`model/plan.ts`). */
+export function planOf(file: TasksFile): Plan {
+  return new Plan({ tasks: file.tasks, gates: file.gates, edges: file.edges });
+}
+
+/** Whether open task `task` is waiting in the file's plan. */
+export function waitingIn(file: TasksFile, task: Task): boolean {
+  return planOf(file).taskState(task.id) === "waiting";
+}
+
+/**
+ * The file with edges `from → to` added (each refused when it names a
+ * node not there or closes a cycle, the earlier ones of the call
+ * included), and every task an edge touches counted as moved (`rev`).
+ */
+export function withEdges(
+  file: TasksFile,
+  edges: readonly PlanEdge[],
+  now: number,
+): TasksFile {
+  let next = file;
+  for (const edge of edges) {
+    if (next.edges.some((one) => one.from === edge.from && one.to === edge.to))
+      continue;
+    checkEdge(planOf(next), edge.from, edge.to);
+    next = touch({ ...next, edges: [...next.edges, edge] }, edge, now);
+  }
+  return next;
+}
+
+/** The file without edges `edges` (refused for one not there). */
+export function withoutEdges(
+  file: TasksFile,
+  edges: readonly PlanEdge[],
+  now: number,
+): TasksFile {
+  let next = file;
+  for (const edge of edges) {
+    if (!next.edges.some((one) => one.from === edge.from && one.to === edge.to))
+      refuse(
+        `${refWords(edge.to)} is not after ${refWords(edge.from)} in the plan.`,
+      );
+    next = touch(
+      {
+        ...next,
+        edges: next.edges.filter(
+          (one) => one.from !== edge.from || one.to !== edge.to,
+        ),
+      },
+      edge,
+      now,
+    );
+  }
+  return next;
+}
+
+function touch(file: TasksFile, edge: PlanEdge, now: number): TasksFile {
+  const ids = new Set(
+    [edge.from, edge.to].filter(isTaskRef).map((ref) => refId(ref)),
+  );
   return {
-    ...(until.length === 0 ? {} : { until }),
-    ...(isRecord(met) &&
-    typeof met["condition"] === "string" &&
-    typeof met["at"] === "number"
-      ? { wakeMet: { condition: met["condition"], at: met["at"] } }
-      : {}),
+    ...file,
+    tasks: file.tasks.map((one) => (ids.has(one.id) ? bumped(one, now) : one)),
   };
 }

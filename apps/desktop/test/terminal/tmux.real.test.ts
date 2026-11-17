@@ -41,6 +41,7 @@ import {
   workspaceDigest,
 } from "../../src/main/terminal/tmux";
 import { AgentSessions } from "../../src/main/agent/sessions";
+import { CLIPBOARD_TOOLS } from "../../src/main/editor/terminalClipboardShims";
 import {
   agentStateDirectory,
   hostSessionCommand,
@@ -151,6 +152,7 @@ function fixture(
       readonly directory: string;
       readonly wanted: () => boolean;
     };
+    readonly controlSocketPath?: string;
   },
 ): Fixture {
   sequence += 1;
@@ -189,6 +191,9 @@ function fixture(
     ...(options?.neovimShim === undefined
       ? {}
       : { neovimShim: options.neovimShim }),
+    ...(options?.controlSocketPath === undefined
+      ? {}
+      : { controlSocketPath: options.controlSocketPath }),
   });
   const created = {
     home,
@@ -524,6 +529,34 @@ describe.skipIf(TMUX === undefined)(
       expect(features.stdout.toString("utf8")).toContain("*:RGB");
     });
 
+    it("starts with set-clipboard on, which the person's config can still turn off", async () => {
+      const show = async (test: ReturnType<typeof fixture>) =>
+        (
+          await test.runtime.runTmux(
+            test.socket,
+            ["show-options", "-sqv", "set-clipboard"],
+            test.home,
+            test.cancel,
+            deadline(test.runtime),
+          )
+        ).stdout
+          .toString("utf8")
+          .trim();
+      // A program's OSC 52 makes a buffer, and so reaches the Mac
+      // (docs/clipboard.md); tmux's own default, external, makes none.
+      const on = fixture("clipboard-on");
+      await on.runtime.ensure(SCRATCH_TARGET);
+      expect(await show(on)).toBe("on");
+      const off = fixture("clipboard-off");
+      mkdirSync(join(off.home, "config"), { recursive: true });
+      writeFileSync(
+        join(off.home, "config", "tmux.conf"),
+        "set -s set-clipboard external\n",
+      );
+      await off.runtime.ensure(SCRATCH_TARGET);
+      expect(await show(off)).toBe("external");
+    });
+
     it("leaves none of its own bootstrap variables in the server's environment", async () => {
       const test = fixture("bootenv");
       await test.runtime.ensure(SCRATCH_TARGET);
@@ -674,6 +707,48 @@ describe.skipIf(TMUX === undefined)(
           root,
         });
       }
+    });
+
+    it("puts the clipboard tools beside DevHub's nvim and tmux, on the Mac's socket here and the host's devhub there", async () => {
+      let shim = "";
+      const here = fixture("cliplocal", undefined, {
+        neovimShim: {
+          get directory() {
+            return shim;
+          },
+          wanted: () => true,
+        },
+        controlSocketPath: "/sock/control.sock",
+      });
+      shim = join(here.home, "shim");
+      await here.runtime.ensure(SCRATCH_TARGET);
+      await here.runtime.ensureNeovimShim();
+      for (const tool of CLIPBOARD_TOOLS) {
+        const script = readFileSync(join(shim, tool), "utf8");
+        expect(script).toContain("DEVHUB_CONTROL_SOCKET='/sock/control.sock'");
+        expect(script).toContain(`clipboard --as ${tool} -- "$@"`);
+      }
+      // The pane's tmux answers refresh-client -l with the Mac's clipboard.
+      expect(readFileSync(join(shim, "tmux"), "utf8")).toContain(
+        `'${join(shim, "pbpaste")}' && printf .`,
+      );
+
+      let hostShim = "";
+      const host = fixture("clipremote", undefined, {
+        neovimShim: {
+          get directory() {
+            return hostShim;
+          },
+          wanted: () => true,
+        },
+        paneBinDirectory: "/home/u/.devhub/terminal/bin-abc",
+      });
+      hostShim = join(host.home, "shim");
+      await host.runtime.ensure(SCRATCH_TARGET);
+      await host.runtime.ensureNeovimShim();
+      expect(readFileSync(join(hostShim, "xclip"), "utf8")).toContain(
+        `exec '/home/u/.devhub/terminal/bin-abc/devhub' clipboard --as xclip -- "$@"`,
+      );
     });
 
     it("gives a session made before DevHub's nvim was wanted its PATH and zsh's ZDOTDIR", async () => {

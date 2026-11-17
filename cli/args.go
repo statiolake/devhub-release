@@ -43,6 +43,13 @@ usage:
                                    workspace, start an agent, hand it an
                                    Issue, read, message and answer agents.
                                    'devhub --tell help' lists them all
+  devhub clipboard copy            put what is piped in on DevHub's Mac's
+                                   clipboard, from a host's pane as from one
+                                   on the Mac
+  devhub clipboard paste           print the Mac's clipboard
+  devhub clipboard --as <tool> [--] <args>
+                                   the same, with the options of pbcopy,
+                                   pbpaste, xclip, xsel, wl-copy or wl-paste
   devhub -h|--help                 show this text
 
 The command talks to DevHub over its control socket. If DevHub is not running

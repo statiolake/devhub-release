@@ -9,9 +9,9 @@ export function taskWire(overrides: Partial<TaskWire> = {}): TaskWire {
     id: 1,
     title: "ログイン画面の 500 エラーを直す",
     status: "in_progress",
+    plan: { state: "runnable", after: [], before: [] },
     links: [],
     agents: [],
-    priority: "normal",
     createdAt: 0,
     updatedAt: 0,
     escalations: [],
@@ -28,6 +28,7 @@ export function questionWire(
     taskId: 1,
     title: "どちらの方法で直すか",
     state: "open",
+    recommendation: { text: "案 A で直す", option: "案 A", reversible: true },
     question: {
       markdown:
         "## 決めてほしいこと\nどちらで直すか\n\n## 人に聞く理由\n挙動が変わる",

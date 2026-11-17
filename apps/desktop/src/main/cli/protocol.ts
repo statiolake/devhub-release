@@ -204,6 +204,20 @@ export type ControlRequest =
 			readonly machine?: string;
 	  }
 	| {
+			/**
+			 * `devhub clipboard copy|paste` (and the `pbcopy`, `xclip`, … DevHub
+			 * puts on a pane's PATH, `docs/clipboard.md`): this Mac's clipboard,
+			 * for a program on whichever machine the command runs. `machine` is
+			 * the asking command's (`DEVHUB_MACHINE`): a paste asked from a host
+			 * is refused when `[terminal] remote_clipboard_read` is off.
+			 */
+			readonly kind: "clipboard";
+			readonly op: "copy" | "paste";
+			/** A copy's text, at most `MAX_CLIPBOARD_BYTES`. */
+			readonly text?: string;
+			readonly machine?: string;
+	  }
+	| {
 			/** An Agent for the workspace the current directory belongs to. */
 			readonly kind: "add-agent";
 			readonly profileId: string;
@@ -316,6 +330,8 @@ export function parseControlRequest(line: string): ControlRequest {
 					? {}
 					: { machine: requireString(record["machine"], "machine") }),
 			};
+		case "clipboard":
+			return clipboardRequest(record);
 		case "add-agent":
 			return {
 				kind: "add-agent",
@@ -326,6 +342,33 @@ export function parseControlRequest(line: string): ControlRequest {
 		default:
 			throw new Error(`unknown control request: ${String(record["kind"])}`);
 	}
+}
+
+/**
+ * The most text the clipboard moves either way over the socket (the command's
+ * `MaxClipboardBytes`), counted in UTF-8 bytes as the command counts it. A
+ * pane's paste has the same limit (`terminalControl.ts`).
+ */
+export const MAX_CLIPBOARD_BYTES = 16 * 1024 * 1024;
+
+function clipboardRequest(
+	record: Record<string, unknown>,
+): Extract<ControlRequest, { kind: "clipboard" }> {
+	const op = record["op"];
+	const machine =
+		record["machine"] === undefined
+			? {}
+			: { machine: requireString(record["machine"], "machine") };
+	if (op === "paste") {
+		if (record["text"] !== undefined)
+			throw new Error("a clipboard paste carries no text");
+		return { kind: "clipboard", op, ...machine };
+	}
+	if (op !== "copy") throw new Error('op must be "copy" or "paste"');
+	const text = requireText(record["text"], "text");
+	if (Buffer.byteLength(text, "utf8") > MAX_CLIPBOARD_BYTES)
+		throw new Error("the text is over 16 MiB, so nothing was copied");
+	return { kind: "clipboard", op, text, ...machine };
 }
 
 function requireString(value: unknown, field: string): string {

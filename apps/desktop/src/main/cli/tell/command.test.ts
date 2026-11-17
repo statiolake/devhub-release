@@ -558,6 +558,9 @@ describe("devhub --tell link", () => {
 			told(
 				"escalation",
 				"new",
+				"--recommend",
+				"推奨どおり",
+				"--reversible",
 				"--task",
 				"2",
 				"--title",
@@ -574,6 +577,8 @@ describe("devhub --tell link", () => {
 			body: "b",
 			options: [],
 			links: ["devhub:orchestrator"],
+			recommend: "推奨どおり",
+			reversible: true,
 		});
 		expect(told("link", "task", "task=7")).toEqual({
 			verb: "link",
@@ -593,36 +598,79 @@ describe("devhub --tell task", () => {
 				"t",
 				"--link",
 				"https://github.com/o/r/issues/1=Issue",
-				"--status",
-				"in_progress",
-				"--priority",
-				"high",
+				"--after",
+				"1,g2",
+				"--before",
+				"task=5",
+				"--deadline",
+				"2026-11-20T18:00",
+				"--estimate",
+				"L",
+				"--scope",
+				"src/a",
+				"--scope",
+				"docs/x.md",
+				"--integrates",
+				"1,2",
 			),
 		).toEqual({
 			verb: "task-new",
 			title: "t",
 			links: ["https://github.com/o/r/issues/1"],
 			linkLabels: { "https://github.com/o/r/issues/1": "Issue" },
-			status: "in_progress",
-			priority: "high",
+			after: ["t1", "g2"],
+			before: ["t5"],
+			deadline: Date.parse("2026-11-20T18:00"),
+			estimate: "L",
+			scope: ["src/a", "docs/x.md"],
+			integrates: [1, 2],
+		});
+		// No manual status: it is the plan's.
+		expect(refusal("task", "new", "--title", "t", "--status", "waiting")).toBe(
+			"--status is not an option here.",
+		);
+		// A task has no priority: the flags are unknown like any other.
+		expect(refusal("task", "new", "--title", "t", "--priority", "high")).toBe(
+			"--priority is not an option here.",
+		);
+		expect(refusal("task", "edit", "3", "--priority-note", "x")).toBe(
+			"--priority-note is not an option here.",
+		);
+		expect(told("task", "after", "3", "1,g2")).toEqual({
+			verb: "task-after",
+			id: 3,
+			refs: ["t1", "g2"],
+		});
+		expect(told("task", "before", "3", "4", "--remove")).toEqual({
+			verb: "task-before",
+			id: 3,
+			refs: ["t4"],
+			remove: true,
+		});
+		expect(told("task", "deadline", "3", "2026-11-10")).toEqual({
+			verb: "task-deadline",
+			id: 3,
+			at: Date.parse("2026-11-10"),
+		});
+		expect(told("task", "deadline", "3", "--clear")).toEqual({
+			verb: "task-deadline",
+			id: 3,
+		});
+		expect(told("task", "plan")).toEqual({ verb: "task-plan" });
+		expect(told("task", "edit", "3", "--estimate", "S", "--no-scope")).toEqual({
+			verb: "task-edit",
+			id: 3,
+			estimate: "S",
+			scope: [],
 		});
 		expect(
-			told(
-				"task",
-				"status",
-				"3",
-				"waiting",
-				"--note",
-				"n",
-				"--check-at",
-				"2026-11-10",
-			),
+			told("task", "conflict", "3", "4", "--scope", "src/x.ts", "--by", "w"),
 		).toEqual({
-			verb: "task-status",
-			id: 3,
-			status: "waiting",
-			note: "n",
-			checkAt: Date.parse("2026-11-10"),
+			verb: "task-conflict",
+			a: 3,
+			b: 4,
+			scopes: ["src/x.ts"],
+			by: "w",
 		});
 		expect(told("task", "edit", "3", "--memo", "-")).toEqual({
 			verb: "task-edit",
@@ -655,12 +703,13 @@ describe("devhub --tell task", () => {
 			all: true,
 		});
 		expect(refusal("task", "edit", "3")).toMatch(/task edit takes/u);
-		expect(refusal("task", "status", "3", "done")).toMatch(/'task done'/u);
+		expect(refusal("task", "status", "3", "done")).toMatch(
+			/task status is gone: a task's status is derived from the plan/u,
+		);
+		expect(refusal("task", "after", "3", "x")).toMatch(/nodes of the plan/u);
 		expect(refusal("task", "new")).toMatch(/--title is required/u);
 		expect(refusal("task", "link", "3")).toMatch(/<url>/u);
-		expect(
-			refusal("task", "status", "3", "waiting", "--check-at", "soon"),
-		).toMatch(/ISO date/u);
+		expect(refusal("task", "deadline", "3", "soon")).toMatch(/ISO date/u);
 	});
 
 	it("reads escalation withdraw and list by task", () => {
@@ -679,29 +728,32 @@ describe("devhub --tell task", () => {
 	});
 });
 
-describe("devhub --tell task status … --until", () => {
-	it("takes any number of conditions (any of), a time as --check-at", () => {
+describe("devhub --tell task gate", () => {
+	it("takes any number of conditions (any of), who satisfies it, and when it is expected", () => {
 		expect(
 			told(
 				"task",
-				"status",
+				"gate",
+				"new",
+				"--before",
 				"3",
-				"waiting",
-				"--note",
-				"#123 と deploy を待つ",
+				"--after",
+				"2",
 				"--until",
 				"issue-closed:acme/web#123",
 				"--until",
 				"cmd:'curl -fsS https://x/health' every=10m",
 				"--until",
 				"time:2026-11-20T09:00",
+				"--by",
+				"upstream maintainer",
+				"--expect",
+				"3d",
 			),
 		).toEqual({
-			verb: "task-status",
-			id: 3,
-			status: "waiting",
-			note: "#123 と deploy を待つ",
-			checkAt: Date.parse("2026-11-20T09:00"),
+			verb: "task-gate-new",
+			before: ["t3"],
+			after: ["t2"],
 			until: [
 				{
 					kind: "issue-closed",
@@ -712,59 +764,43 @@ describe("devhub --tell task status … --until", () => {
 					command: "curl -fsS https://x/health",
 					everyMs: 600_000,
 				},
+				{ kind: "time", at: Date.parse("2026-11-20T09:00") },
 			],
+			by: "upstream maintainer",
+			expectMs: 3 * 86_400_000,
 		});
-		expect(
-			told(
-				"task",
-				"new",
-				"--title",
-				"t",
-				"--status",
-				"waiting",
-				"--until",
-				"pr-merged:https://github.com/acme/web/pull/9",
-			),
-		).toMatchObject({
-			verb: "task-new",
-			until: [
-				{ kind: "pr-merged", item: "https://github.com/acme/web/pull/9" },
-			],
+		expect(told("task", "gate", "pass", "g3", "--note", "来た")).toEqual({
+			verb: "task-gate-pass",
+			id: 3,
+			note: "来た",
+		});
+		expect(told("task", "gate", "edit", "3", "--by", "task=4")).toEqual({
+			verb: "task-gate-edit",
+			id: 3,
+			by: "task=4",
+		});
+		expect(told("task", "gate", "remove", "gate=3")).toEqual({
+			verb: "task-gate-remove",
+			id: 3,
 		});
 	});
 
-	it("refuses an unknown kind with the list, a bad item, a short interval, two times", () => {
+	it("refuses an unknown kind with the list, a bad item, a short interval, a gate that holds nothing", () => {
+		const gate = (...rest: string[]) =>
+			refusal("task", "gate", "new", "--before", "3", ...rest);
+		expect(gate("--until", "deployed:x")).toMatch(
+			/It takes issue-closed:, .*cmd:/u,
+		);
+		expect(gate("--until", "issue-closed:#12")).toMatch(
+			/not an Issue or a pull request/u,
+		);
+		expect(gate("--until", "cmd:true every=10s")).toMatch(/at least 1m/u);
+		expect(gate("--until", "time:soon")).toMatch(/ISO date/u);
+		expect(gate("--until", "task-done:7")).toMatch(/an edge of the plan/u);
+		expect(gate()).toMatch(/needs --until/u);
 		expect(
-			refusal("task", "status", "3", "waiting", "--until", "deployed:x"),
-		).toMatch(/It takes issue-closed:, .*cmd:/u);
-		expect(
-			refusal("task", "status", "3", "waiting", "--until", "issue-closed:#12"),
-		).toMatch(/not an Issue or a pull request/u);
-		expect(
-			refusal(
-				"task",
-				"status",
-				"3",
-				"waiting",
-				"--until",
-				"cmd:true every=10s",
-			),
-		).toMatch(/at least 1m/u);
-		expect(
-			refusal(
-				"task",
-				"status",
-				"3",
-				"waiting",
-				"--check-at",
-				"2026-11-20",
-				"--until",
-				"time:2026-11-21",
-			),
-		).toMatch(/one time/u);
-		expect(
-			refusal("task", "status", "3", "waiting", "--until", "time:soon"),
-		).toMatch(/ISO date/u);
+			refusal("task", "gate", "new", "--until", "issue-closed:acme/web#1"),
+		).toMatch(/needs --before/u);
 	});
 });
 

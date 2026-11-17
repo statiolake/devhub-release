@@ -198,7 +198,7 @@ export class TerminalRuntimes {
 			// rather than reported by the launcher install, so a session created
 			// before the first window on that host still has the right PATH.
 			...(host.id === "local"
-				? {}
+				? { controlSocketPath: this.#options.controlSocketPath }
 				: {
 						paneBinDirectory: remoteCliBinDirectory(
 							home,

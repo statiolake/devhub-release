@@ -186,6 +186,15 @@ attaches to after one `tmux` client instead of a dozen processes, which is
 most of the time between Enter and an editor in a DevHub terminal that a
 plain terminal does not spend.
 
+## As the clipboard
+
+`devhub clipboard copy|paste` (`cli/clipboard.go`) is this Mac's clipboard
+from wherever the command runs, and `devhub clipboard --as <tool>` the same
+with the options of `pbcopy`, `pbpaste`, `xclip`, `xsel`, `wl-copy` and
+`wl-paste`, which DevHub puts on a pane's PATH as scripts that run it. One
+request kind, `clipboard`, 16 MiB each way; it never starts DevHub.
+`docs/clipboard.md`.
+
 ## Timing it
 
 `DEVHUB_TRACE=1` makes the command write, as it exits, one line on stderr

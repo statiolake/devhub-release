@@ -634,6 +634,100 @@ describe.skipIf(TMUX === undefined)("a tmux control client", () => {
     await until("the end", () => view.ended);
   }, 20000);
 
+  /**
+   * A program's OSC 52 — a script's printf, Neovim's own
+   * `vim.ui.clipboard.osc52` — reaches the clipboard: tmux makes a buffer of
+   * it with set-clipboard on (DevHub's server's default, `bootstrapConfig`),
+   * and the buffer is posted.
+   */
+  it("takes a program's OSC 52 to the clipboard", async () => {
+    const socket = `devhub-osc52-${String(process.pid)}`;
+    sockets.push(socket);
+    tmux(socket, "new-session", "-d", "-s", "o", "-x", "80", "-y", "24", "sh");
+    const view = page();
+    const client = new ControlClient({
+      process: controlProcess(socket, "o"),
+      vt: lib,
+      cols: 80,
+      rows: 24,
+      post: view.post,
+      ended: () => undefined,
+    });
+    view.paints(client);
+    await until("the pane", () => view.layout?.panes[0]?.pane);
+    tmux(
+      socket,
+      "send-keys",
+      "-t",
+      "o",
+      `printf '\\033]52;c;%s\\007' "$(printf 'from printf' | base64)"`,
+      "Enter",
+    );
+    await until("printf's copy", () =>
+      view.clipboard.includes("from printf") ? true : undefined,
+    );
+    if (TEST_NVIM !== undefined) {
+      tmux(
+        socket,
+        "send-keys",
+        "-t",
+        "o",
+        `${TEST_NVIM} --clean -c "lua vim.g.clipboard = 'osc52'" -c "call setline(1, 'from nvim')" -c 'normal! "+yy' -c 'qa!'`,
+        "Enter",
+      );
+      await until("Neovim's copy", () =>
+        view.clipboard.some((text) => text.trim() === "from nvim")
+          ? true
+          : undefined,
+      );
+    }
+    client.stop();
+    await until("the end", () => view.ended);
+  }, 20000);
+
+  /**
+   * Neovim's tmux provider pastes with `tmux refresh-client -l && tmux
+   * save-buffer -`: the pane's tmux answers the first with the Mac's
+   * clipboard (its `pbpaste`), as a terminal would.
+   */
+  it("answers a pane's refresh-client -l with the Mac's clipboard", async () => {
+    const socket = `devhub-refresh-${String(process.pid)}`;
+    sockets.push(socket);
+    const bin = mkdtempSync(join(tmpdir(), "devhub-refresh-"));
+    writeFileSync(join(bin, "pbpaste"), "#!/bin/sh\nprintf 'from the Mac'\n");
+    chmodSync(join(bin, "pbpaste"), 0o755);
+    writeFileSync(
+      join(bin, "tmux"),
+      paneTmuxScript(TMUX ?? "tmux", join(bin, "pbpaste")),
+    );
+    chmodSync(join(bin, "tmux"), 0o755);
+    tmux(socket, "new-session", "-d", "-s", "r", "-x", "80", "-y", "24", "sh");
+    const view = page();
+    const client = new ControlClient({
+      process: controlProcess(socket, "r"),
+      vt: lib,
+      cols: 80,
+      rows: 24,
+      post: view.post,
+      ended: () => undefined,
+    });
+    view.paints(client);
+    const pane = await until("the pane", () => view.layout?.panes[0]?.pane);
+    tmux(
+      socket,
+      "send-keys",
+      "-t",
+      "r",
+      `PS1='$ '; clear; PATH=${bin}:$PATH; tmux refresh-client -l && sleep 0.05 && echo "[$(tmux save-buffer -)]"`,
+      "Enter",
+    );
+    await until("the paste", () =>
+      view.screens.get(pane)?.some((row) => row === "[from the Mac]"),
+    );
+    client.stop();
+    await until("the end", () => view.ended);
+  }, 20000);
+
   it("scrolls a shell's history from the first wheel tick, a line a tick", async () => {
     const socket = `devhub-wheel-${String(process.pid)}`;
     sockets.push(socket);

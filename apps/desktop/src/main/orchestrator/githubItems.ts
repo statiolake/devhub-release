@@ -18,7 +18,7 @@
  * The items the open tasks link (`linked`) that the search did not give —
  * closed, merged, not assigned to the viewer — are read by URL
  * (`resource(url:)`, at most `MAX_LINKED_ITEMS` a request), so a task's
- * merged pull request or closed Issue is seen (staleness, `task.changed`).
+ * merged pull request or closed Issue is seen (staleness, a gate met).
  *
  * For each item, its pull request — a pull request item's own, an Issue's
  * the one that closes it (the open one, else the latest) — with the review

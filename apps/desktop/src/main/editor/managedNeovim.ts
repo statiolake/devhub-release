@@ -50,6 +50,7 @@ import {
 	type NeovimRpc,
 } from "./neovimRpc.js";
 import { NVIM_STATE_VARIABLE, followRestartSh } from "./neovimRestart.js";
+import { CLIPBOARD_NEOVIM_CMD } from "./terminalClipboardShims.js";
 import {
 	themeEnvironment,
 	type PublishedTheme,
@@ -347,6 +348,10 @@ export function neovimArgv(nvim: string, socketPath: string): string[] {
 		KEEPER_SH,
 		"devhub-nvim",
 		nvim,
+		// DevHub's clipboard before the person's config reads, as for a
+		// pane's `nvim` (`terminalClipboardShims.ts`).
+		"--cmd",
+		CLIPBOARD_NEOVIM_CMD,
 		"--headless",
 		"--listen",
 		socketPath,

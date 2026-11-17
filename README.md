@@ -131,7 +131,9 @@ conversation itself. See [`docs/agent-gui.md`](docs/agent-gui.md).
 **Terminal** — tmux, DevHub's own: tmux 3.7c inside the app (`out/tmux`,
 the same build an SSH host is given), never the `tmux` on your PATH, which
 DevHub's panes also find first ([`docs/terminal-mode.md`](docs/terminal-mode.md),
-"DevHub's tmux"). One persistent session per Workspace — Scratch is one.
+"DevHub's tmux"). DevHub is the clipboard of what runs in it: a yank in
+Neovim, a `pbcopy` or `xclip` in a host's pane, a program's OSC 52 land on
+this Mac's ([`docs/clipboard.md`](docs/clipboard.md)). One persistent session per Workspace — Scratch is one.
 It is what the Workspace shows, so quitting DevHub does not end it. Each tmux server also has an anchor session
 named `scratch`, which the bootstrap creates with the server so it carries
 DevHub's marker from its first instant; it is not Scratch, nothing accounts
@@ -397,7 +399,7 @@ asks the person, and events DevHub sends it — with `devhub --tell task`,
 `escalation`, `board` and `orchestrator` to drive it. A task is DevHub's
 internal ticket for one piece of work: a title, 0..n links (Issues, pull
 requests, anything), the agents bound to it with their sessions, one memo
-of what is next, a priority, and a status — 待機 (parked, with what it waits
+of what is next, and a status — 待機 (parked, with what it waits
 for), 処理中, or 回答待ち while a question on it is open — until `task done`.
 An escalation is one question to the person on a task, and their answer
 (`escalation new --task T`); a follow-up is a new one, and nothing proceeds
@@ -506,6 +508,9 @@ mac_option_is_meta = false  # macOS Option in DevHub's terminals: false types th
                             # JIS: for \ via Option+¥ use "left" (right Option) or
                             # false.
                             # Settings > Terminal. See docs/terminal-mode.md.
+remote_clipboard_read = true  # programs on SSH hosts may read this Mac's clipboard
+                            # (a host Neovim's "+p, pbpaste, xclip -o there); false
+                            # refuses them, copies still arrive. docs/clipboard.md.
 
 [scratch]
 daily = "~/junk/YYYYMMDD"   # today's Scratch folder, in the date-source tokens

@@ -201,7 +201,14 @@ function sessionArgumentsAt(
 	const withValue = next !== undefined && !next.startsWith("-") ? 2 : 1;
 	switch (kind) {
 		case "claude":
-			if (["--continue", "-c", "--resume-drops-turn"].includes(arg)) return 1;
+			// `--fork-session` picks a new session off the one resumed: a fork
+			// going on with its own session (a restart, a rewind) no longer forks.
+			if (
+				["--continue", "-c", "--resume-drops-turn", "--fork-session"].includes(
+					arg,
+				)
+			)
+				return 1;
 			if (arg.startsWith("--resume=") || arg.startsWith("--resume-session-at="))
 				return 1;
 			if (arg === "--resume" || arg === "-r") return withValue;

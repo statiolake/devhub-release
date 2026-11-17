@@ -47,6 +47,7 @@ const (
 	nvimSocketOption  = "@devhub-nvim"
 	nvimOverlayOption = "@devhub-nvim-overlay"
 	nvimStateVariable = "DEVHUB_NVIM_STATE"
+	nvimShimVariable  = "DEVHUB_NVIM_SHIM"
 	nvimNamedOSC      = "\x1b]6973;devhub-nvim\x07"
 	// How long a restarted server is waited for to say its pid, in tenths
 	// (`NVIM_RESTART_WAIT_TENTHS`).
@@ -65,6 +66,9 @@ type NvimFacts struct {
 	UIWaitTenths int `json:"uiWaitTenths"`
 	// The tty reader (`TTY_KEYS_LUA`), run under `nvim -l` once attached.
 	Keys string `json:"keys"`
+	// Run with --cmd before the person's arguments, before their config:
+	// DevHub's g:clipboard (terminalClipboardShims.ts's CLIPBOARD_NEOVIM_CMD).
+	Cmd []string `json:"cmd"`
 }
 
 // isNvimName says whether this binary was run as DevHub's `nvim`.
@@ -91,20 +95,27 @@ func nvimMain(directory string, args []string) int {
 		return 127
 	}
 	s := &nvimShim{facts: facts, args: args, debug: os.Getenv("DEVHUB_NVIM_DEBUG") != ""}
+	for _, cmd := range facts.Cmd {
+		s.cmds = append(s.cmds, "--cmd", cmd)
+	}
 	// It finds its runtime beside itself; one inherited from another Neovim
-	// is that Neovim's.
+	// is that Neovim's. DEVHUB_NVIM_SHIM is this directory, where the --cmd
+	// finds the clipboard tools, whatever the shell did to it.
 	for _, entry := range os.Environ() {
-		if strings.HasPrefix(entry, "VIMRUNTIME=") || strings.HasPrefix(entry, "VIM=") {
+		if strings.HasPrefix(entry, "VIMRUNTIME=") || strings.HasPrefix(entry, "VIM=") ||
+			strings.HasPrefix(entry, nvimShimVariable+"=") {
 			continue
 		}
 		s.env = append(s.env, entry)
 	}
+	s.env = append(s.env, nvimShimVariable+"="+directory)
 	return s.run()
 }
 
 type nvimShim struct {
 	facts NvimFacts
 	args  []string
+	cmds  []string // --cmd and each of facts.Cmd, ahead of args
 	env   []string
 	debug bool
 	pane  string
@@ -121,7 +132,8 @@ func (s *nvimShim) why(format string, values ...any) {
 // tui is the same Neovim as a TUI, in place of this process.
 func (s *nvimShim) tui() int {
 	signal.Reset(syscall.SIGINT, syscall.SIGQUIT, syscall.SIGTSTP)
-	err := syscall.Exec(s.facts.Nvim, append([]string{s.facts.Nvim}, s.args...), s.env)
+	argv := append(append([]string{s.facts.Nvim}, s.cmds...), s.args...)
+	err := syscall.Exec(s.facts.Nvim, argv, s.env)
 	fmt.Fprintf(os.Stderr, "nvim: %s: %s\n", s.facts.Nvim, err)
 	return 127
 }
@@ -196,7 +208,7 @@ func (s *nvimShim) run() int {
 	claimed := make(chan error, 1)
 	go func() { claimed <- s.nameSocket(socket) }()
 	process, err := os.StartProcess(s.facts.Nvim,
-		append([]string{s.facts.Nvim, "--embed", "--listen", socket}, s.args...),
+		append(append([]string{s.facts.Nvim, "--embed", "--listen", socket}, s.cmds...), s.args...),
 		&os.ProcAttr{
 			Env:   append(append([]string{}, s.env...), "DEVHUB_NEOVIM_GUI=1", nvimStateVariable+"="+dir),
 			Files: []*os.File{input, null, os.Stderr},

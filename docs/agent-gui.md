@@ -983,6 +983,26 @@ only when DevHub already has it — the Workspace's own Issue and pull request,
 from the Sidebar's status — and the URL otherwise. A browser that could not
 be opened is said the way every other failure on the Agents page is.
 
+## The Orchestrator screen
+
+The Orchestrator row's screen is two halves side by side: on the right the
+orchestrator agent's own conversation — this GUI Agent pane, the same as
+every other — and on the left three pages, as tabs (`docs/orchestrator.md`,
+"The screen"):
+
+1. **質問** — the open questions to the person, and only them, oldest first;
+   a click (or Enter) opens the task with the question in full and its
+   composer, drawn by this conversation's renderer.
+2. **ターミナル** — the orchestrator's folder's terminal.
+3. **グラフ** — the plan as a layered diagram: what can be worked on now on
+   top, what depends on each below it, lines between; each node's state
+   (回答待ち, 作業中, 実行可, 待機, a gate with its satisfier) and flags (停滞,
+   遅れ気味, 間に合わない, 期限超過, 未配置) at a glance. A task node opens its
+   task as a question does; done work is not drawn.
+
+It follows the light and dark themes through the same design tokens as the
+conversation, and every card and task node is a button in the tab order.
+
 ## A link's right-click menu
 
 Every link the conversation's renderer draws has a native right-click menu

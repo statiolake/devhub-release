@@ -109,6 +109,10 @@ import {
 	neovimShimZshenv,
 } from "../editor/terminalNeovimShim.js";
 import {
+	CLIPBOARD_TOOLS,
+	clipboardShimScript,
+} from "../editor/terminalClipboardShims.js";
+import {
 	isClientKeyName,
 	SOCKET_FORMAT as NEOVIM_SOCKET_FORMAT,
 } from "../editor/terminalNeovims.js";
@@ -375,6 +379,15 @@ function bootstrapConfig(
 ): string {
 	const names = Object.keys(sessionEnvironment).sort();
 	return [
+		// A copy reaches this Mac's clipboard (`%paste-buffer-changed`,
+		// `controlClient.ts`) only from a buffer, and tmux's default,
+		// `external`, makes none of a program's OSC 52 — Neovim's
+		// `vim.ui.clipboard.osc52`, a TUI's copy, one from inside a container
+		// on a host. So DevHub's server starts with `on`, before the person's
+		// config, which can still say `external` or `off` (`docs/clipboard.md`).
+		// A program's OSC 52 *read* gets tmux's own top buffer
+		// (`get-clipboard buffer`), never the Mac's clipboard.
+		"set -s set-clipboard on",
 		'source-file -q "$DEVHUB_USER_TMUX_CONFIG"',
 		// Every client this server will ever have is a control client DevHub
 		// draws itself, and its panes' engines render 24-bit colour. Saying so
@@ -1446,6 +1459,12 @@ export interface TmuxTerminalRuntimeOptions {
 		readonly directory: string;
 		readonly wanted: () => boolean;
 	};
+	/**
+	 * The control socket DevHub answers on here, for the clipboard tools
+	 * beside the `nvim` on this Mac (`terminalClipboardShims.ts`). On a host
+	 * they run the `devhub` in `paneBinDirectory`, which names its own.
+	 */
+	readonly controlSocketPath?: string;
 	readonly timeoutMs?: number;
 	/** Where the one-shot bootstrap config is written. */
 	readonly bootstrapDirectory?: string;
@@ -1714,6 +1733,7 @@ export class TmuxTerminalRuntime {
 	/** DevHub's `nvim` written on this machine, once (`ensureNeovimShim`). */
 	private neovimShimWritten: Promise<boolean> | undefined;
 	private neovimShimReady = false;
+	private readonly controlSocketPath: string | undefined;
 	/** One in-flight bring-up per socket, shared by concurrent callers. */
 	private readonly serverBootstraps = new Map<SocketName, Promise<Inventory>>();
 	/**
@@ -1763,6 +1783,7 @@ export class TmuxTerminalRuntime {
 		this.host = options.host ?? localRuntime();
 		this.paneBinDirectory = options.paneBinDirectory;
 		this.neovimShim = options.neovimShim;
+		this.controlSocketPath = options.controlSocketPath;
 		this.themeEnvironment = options.themeEnvironment ?? (() => ({}));
 	}
 
@@ -4072,9 +4093,13 @@ export class TmuxTerminalRuntime {
 						neovimShimZshenv(),
 						0o644,
 					);
+					const clipboard = await this.writeClipboardShims(shim.directory);
 					await this.host.writeTextFile(
 						join(shim.directory, "tmux"),
-						paneTmuxScript(this.tmuxPath()),
+						paneTmuxScript(
+							this.tmuxPath(),
+							clipboard ? join(shim.directory, "pbpaste") : undefined,
+						),
 						0o755,
 					);
 					this.neovimShimReady = true;
@@ -4145,6 +4170,50 @@ export class TmuxTerminalRuntime {
 			}
 		})();
 		return this.neovimShimWritten;
+	}
+
+	/**
+	 * The clipboard tools beside DevHub's `nvim` (`terminalClipboardShims.ts`):
+	 * on a host, its `devhub` (`paneBinDirectory`); here, this Mac's `devhub`
+	 * binary on the app's control socket. Whether they were written: a
+	 * machine without the `devhub` command has none, and its panes keep
+	 * whatever tools the machine has.
+	 */
+	private async writeClipboardShims(directory: string): Promise<boolean> {
+		let target: Parameters<typeof clipboardShimScript>[2];
+		if (this.paneBinDirectory !== undefined) {
+			target = {
+				kind: "remote",
+				devhub: join(this.paneBinDirectory, "devhub"),
+			};
+		} else {
+			const devhub =
+				this.controlSocketPath === undefined
+					? undefined
+					: await this.host.devhubProgram();
+			if (
+				devhub === undefined ||
+				devhub.kind === "unavailable" ||
+				this.controlSocketPath === undefined
+			) {
+				for (const tool of CLIPBOARD_TOOLS)
+					await this.host.removeTree(join(directory, tool));
+				return false;
+			}
+			target = {
+				kind: "local",
+				devhub: devhub.path,
+				controlSocket: this.controlSocketPath,
+			};
+		}
+		for (const tool of CLIPBOARD_TOOLS) {
+			await this.host.writeTextFile(
+				join(directory, tool),
+				clipboardShimScript(tool, directory, target),
+				0o755,
+			);
+		}
+		return true;
 	}
 
 	/**

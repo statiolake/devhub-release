@@ -218,14 +218,24 @@ export class NeovimHostClient {
 				return;
 			case "clipboard-read": {
 				const rid = message.rid;
-				const answer = (text: string) => {
+				const answer = (text: string, refused?: string) => {
 					if (host === this.#host) {
-						host.postMessage({ type: "clipboard", rid, text });
+						host.postMessage({
+							type: "clipboard",
+							rid,
+							text,
+							...(refused === undefined ? {} : { refused }),
+						});
 					}
 				};
-				this.#options.clipboard.read().then(answer, () => {
-					answer("");
-				});
+				this.#options.clipboard.read(message.socketPath).then(
+					(text) => {
+						answer(text);
+					},
+					(error: unknown) => {
+						answer("", error instanceof Error ? error.message : String(error));
+					},
+				);
 				return;
 			}
 			case "clipboard-write":

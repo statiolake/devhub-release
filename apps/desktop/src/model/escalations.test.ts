@@ -22,6 +22,11 @@ const asked = () =>
       options: ["承認する", "見送る"],
       links: ["https://github.com/acme/app/pull/9"],
       linkLabels: { "https://github.com/acme/app/pull/9": "移行の PR" },
+      recommendation: {
+        text: "承認する",
+        option: "承認する",
+        reversible: false,
+      },
     },
     100,
   );
@@ -119,13 +124,25 @@ describe("an escalation: one question, one answer", () => {
     const make = (patch: object) =>
       createEscalation(
         1,
-        { taskId: 1, title: "t", markdown: "b", ...patch },
+        {
+          taskId: 1,
+          title: "t",
+          markdown: "b",
+          recommendation: { text: "r", reversible: true },
+          ...patch,
+        },
         0,
       );
     expect(() => make({ title: " " })).toThrow(/needs a title/u);
     expect(() => make({ markdown: "  " })).toThrow(/empty/u);
     expect(() => make({ options: ["a", "a"] })).toThrow(/twice/u);
     expect(() => make({ links: ["ftp://x"] })).toThrow(/http\(s\) URL/u);
+    expect(() => make({ recommendation: undefined })).toThrow(
+      /needs a recommendation .* not ready: plan an investigation/u,
+    );
+    expect(() =>
+      make({ recommendation: { text: "r", option: "z", reversible: true } }),
+    ).toThrow(/is not one of the --option/u);
     expect(() =>
       make({ links: [], linkLabels: { "https://x.test/": "x" } }),
     ).toThrow(/not one of its links/u);

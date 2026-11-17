@@ -296,8 +296,22 @@ class FakePorts implements TellPorts {
 		newTask: (request) => this.service.taskWire(this.service.newTask(request)),
 		editTask: (id, edit) =>
 			this.service.taskWire(this.service.editTask(id, edit)),
-		setTaskStatus: (id, status, wait) =>
-			this.service.taskWire(this.service.setTaskStatus(id, status, wait)),
+		setDeadline: (id, at) =>
+			this.service.taskWire(this.service.setDeadline(id, at)),
+		editEdges: (edges, remove) => {
+			if (remove) this.service.removeEdges(edges);
+			else this.service.addEdges(edges);
+		},
+		newGate: (request) => this.service.gateWire(this.service.newGate(request)),
+		passGate: (id, note) =>
+			this.service.gateWire(this.service.passGate(id, note)),
+		editGate: (id, edit) =>
+			this.service.gateWire(this.service.editGate(id, edit)),
+		removeGate: (id) => {
+			this.service.removeGate(id);
+		},
+		integrate: (request) =>
+			this.service.taskWire(this.service.integrate(request)),
 		linkTask: (id, links, labels) =>
 			this.service.taskWire(this.service.linkTask(id, links, labels)),
 		unlinkTask: (id, links) =>
@@ -344,7 +358,6 @@ class FakePorts implements TellPorts {
 		events: (last) => this.service.eventLog(last),
 		emit: (type, text) => this.service.emit(type, text),
 		timers: () => this.service.timers.list(),
-		expiredWhileOff: () => this.service.expiredWhileOff(),
 		setTimer: (name, interval) => this.service.timers.set(name, interval),
 		clearTimer: (name) => this.service.timers.clear(name),
 		focus: () => {
@@ -4320,6 +4333,188 @@ describe("a request of several questions, answered in one call", () => {
 });
 
 describe("the Orchestrator row from the command line", () => {
+	it("plans tasks as a DAG: --after, gates with their satisfier, deadlines, and task plan as text", async () => {
+		const { service, ports } = orchestrated();
+		const run = (args: string[]) => viaSocket(service, args, coordinator);
+		await run([
+			"task",
+			"new",
+			"--title",
+			"API を先に",
+			"--estimate",
+			"L",
+			"--scope",
+			"src/api/",
+		]);
+		const ui = await run([
+			"task",
+			"new",
+			"--title",
+			"UI を後で",
+			"--after",
+			"1",
+			"--deadline",
+			"2099-01-01T09:00",
+			"--scope",
+			"src/ui",
+		]);
+		expect(ui.message).toContain(
+			"Made task=2 待機 「UI を後で」. It waits in the plan",
+		);
+		expect(ui.message).toContain("after: task=1「API を先に」");
+		// A gate needs who satisfies it.
+		await expect(
+			run([
+				"task",
+				"gate",
+				"new",
+				"--before",
+				"2",
+				"--until",
+				"pr-merged:acme/app#9",
+			]),
+		).rejects.toThrow(/a gate names who satisfies it/u);
+		const gate = await run([
+			"task",
+			"gate",
+			"new",
+			"--before",
+			"2",
+			"--until",
+			"pr-merged:acme/app#9",
+			"--by",
+			"upstream maintainer",
+		]);
+		expect(gate.message).toBe(
+			"Made gate=1 open (pr-merged acme/app#9) by upstream maintainer → t2.",
+		);
+		// A cycle is refused when the edge is registered.
+		await expect(run(["task", "after", "1", "2"])).rejects.toThrow(
+			/task=1 after task=2 makes a cycle: task=1 → task=2 → task=1/u,
+		);
+		const shown = (await run(["task", "show", "2"])).message;
+		expect(shown).toContain(
+			"plan: waiting on task=1, gate=1 pr-merged acme/app#9",
+		);
+		expect(shown).toContain("deadline: ");
+		const first = (await run(["task", "show", "1"])).message;
+		expect(first).toContain("latest finish: ");
+		const plan = (await run(["task", "plan"])).message;
+		expect(plan.split("\n").slice(0, 3)).toEqual([
+			expect.stringMatching(/^⏸ task=2 待機 「UI を後で」 ⏰ /u),
+			expect.stringMatching(
+				/^ {2}▶ task=1 処理中 「API を先に」 \[L\] \(遅くとも /u,
+			),
+			expect.stringMatching(
+				/^ {2}◇ gate=1 open 「#9 がマージされたら」 by upstream maintainer/u,
+			),
+		]);
+		// The orchestrator dispatches only runnable tasks.
+		await expect(
+			run([
+				"agent",
+				"new",
+				"--workspace",
+				"w",
+				"--profile",
+				"claude",
+				"--gui",
+				"--managed",
+				"--task",
+				"2",
+			]),
+		).rejects.toThrow(
+			/task #2 is waiting in the plan on task=1, gate=1 pr-merged acme\/app#9: only a runnable task is dispatched/u,
+		);
+		void ports;
+	});
+
+	it("flags a scope conflict at registration, and plans a reported merge conflict's integration", async () => {
+		const { service } = orchestrated();
+		const run = (args: string[]) => viaSocket(service, args, coordinator);
+		await run(["task", "new", "--title", "A", "--scope", "src/x.ts"]);
+		const b = await run(["task", "new", "--title", "B", "--scope", "src/"]);
+		expect(b.message).toContain(
+			"flagged: scope_conflict: task=1 と並行しうるのに同じ範囲 (src/x.ts) を変える",
+		);
+		const made = await run([
+			"task",
+			"conflict",
+			"1",
+			"2",
+			"--scope",
+			"src/x.ts",
+		]);
+		expect(made.message).toMatch(
+			/^Made task=3 処理中 「統合: #1 と #2 のマージ衝突」 △ no_agent to integrate task=1 and task=2 \(no owner: give it an agent, agent new --task 3\)\.\nbefore: t1 t2/u,
+		);
+		expect((await run(["task", "plan"])).message).not.toContain(
+			"scope conflicts:",
+		);
+	});
+
+	it("requires a recommendation and whether yes can be undone, and refuses an overlapping question", async () => {
+		const { service } = orchestrated();
+		const run = (args: string[]) => viaSocket(service, args, coordinator);
+		await run(["task", "new", "--title", "移行"]);
+		await expect(
+			run([
+				"escalation",
+				"new",
+				"--task",
+				"1",
+				"--title",
+				"流す",
+				"--body",
+				BRIEF,
+			]),
+		).rejects.toThrow(/--recommend is required: what "yes" does/u);
+		await expect(
+			run([
+				"escalation",
+				"new",
+				"--task",
+				"1",
+				"--title",
+				"流す",
+				"--body",
+				BRIEF,
+				"--recommend",
+				"流す",
+			]),
+		).rejects.toThrow(
+			/--reversible \(with --undo <how>\) or --irreversible is required/u,
+		);
+		await run([
+			"escalation",
+			"new",
+			"--task",
+			"1",
+			"--title",
+			"流す",
+			"--body",
+			BRIEF,
+			"--recommend",
+			"流す",
+			"--irreversible",
+		]);
+		await expect(
+			run([
+				"escalation",
+				"new",
+				"--task",
+				"1",
+				"--title",
+				"いつ",
+				"--body",
+				BRIEF,
+				"--recommend",
+				"今夜",
+				"--reversible",
+			]),
+		).rejects.toThrow(/esc=1 cannot be undone and it overlaps esc=1/u);
+	});
+
 	const ORCHESTRATOR = "bbbb2222-0000";
 
 	function orchestrated() {
@@ -4329,7 +4524,7 @@ describe("the Orchestrator row from the command line", () => {
 		return world;
 	}
 
-	it("makes, edits, parks, links, binds and completes a task, and lists it", async () => {
+	it("makes, edits, parks behind a gate, links, binds and completes a task, and lists it", async () => {
 		const { service, ports } = orchestrated();
 		const made = await viaSocket(
 			service,
@@ -4338,11 +4533,13 @@ describe("the Orchestrator row from the command line", () => {
 		);
 		expect(made.data).toMatchObject({
 			id: 1,
-			status: "waiting",
+			status: "in_progress",
 			links: [],
 			memo: { text: "まず原因" },
 		});
-		expect(made.message).toContain("Made task=1 待機 「ログイン 500 の修正」");
+		expect(made.message).toContain(
+			"Made task=1 処理中 「ログイン 500 の修正」",
+		);
 		await viaSocket(
 			service,
 			[
@@ -4360,11 +4557,10 @@ describe("the Orchestrator row from the command line", () => {
 		);
 		const edited = await viaSocket(
 			service,
-			["task", "edit", "#1", "--priority", "high", "--memo", "CI を待つ"],
+			["task", "edit", "#1", "--memo", "CI を待つ"],
 			coordinator,
 		);
 		expect(edited.data).toMatchObject({
-			priority: "high",
 			links: ["https://github.com/acme/app/issues/128"],
 			linkLabels: {
 				"https://github.com/acme/app/issues/128": "ログイン 500 の Issue",
@@ -4372,31 +4568,29 @@ describe("the Orchestrator row from the command line", () => {
 			agents: [{ agentId: "aaaa1111-0000", name: "Claude 1" }],
 			memo: { text: "CI を待つ" },
 		});
-		const parked = await viaSocket(
+		await viaSocket(
 			service,
 			[
 				"task",
-				"status",
+				"gate",
+				"new",
+				"--before",
 				"1",
-				"waiting",
-				"--note",
-				"Bob の返事",
-				"--check-at",
-				"2026-11-20T09:00",
+				"--until",
+				"external:'Bob の返事'",
+				"--by",
+				"human: Bob",
 			],
 			coordinator,
 		);
-		expect(parked.data).toMatchObject({
-			status: "waiting",
-			waitNote: "Bob の返事",
-			checkAt: Date.parse("2026-11-20T09:00"),
-		});
 		const shown = await viaSocket(service, ["task", "show", "1"], coordinator);
-		expect(shown.message).toContain("waits for: Bob の返事");
+		expect(shown.message).toContain(
+			"after: gate=1 external 'Bob の返事' (by human: Bob)",
+		);
 		expect(shown.message).toContain("agents: Claude 1 (aaaa1111, ");
 		expect(
 			(await viaSocket(service, ["task", "list"], coordinator)).message,
-		).toBe("task=1 待機 「ログイン 500 の修正」 [high]");
+		).toBe("task=1 待機 「ログイン 500 の修正」");
 		await viaSocket(service, ["task", "unbind", "1", "Claude 1"], coordinator);
 		await viaSocket(
 			service,
@@ -4418,12 +4612,12 @@ describe("the Orchestrator row from the command line", () => {
 		expect(
 			(await viaSocket(service, ["task", "list", "--all"], coordinator))
 				.message,
-		).toBe("task=1 完了 「ログイン 500 の修正」 [high]");
+		).toBe("task=1 完了 「ログイン 500 の修正」");
 		expect(ports.service.task(1)?.agents).toEqual([]);
-		// 回答待ち and done are not statuses a command sets.
-		expect(parseTellArguments(["task", "status", "1", "answer"])).toMatchObject(
-			{ kind: "invalid" },
-		);
+		// No status is set by a command: it is the plan's.
+		expect(
+			parseTellArguments(["task", "status", "1", "waiting"]),
+		).toMatchObject({ kind: "invalid" });
 	});
 
 	it("asks one question per escalation, on a task, and shows and lists it", async () => {
@@ -4432,6 +4626,9 @@ describe("the Orchestrator row from the command line", () => {
 			parseTellArguments([
 				"escalation",
 				"new",
+				"--recommend",
+				"推奨どおり",
+				"--reversible",
 				"--title",
 				"x",
 				"--body",
@@ -4447,6 +4644,9 @@ describe("the Orchestrator row from the command line", () => {
 			[
 				"escalation",
 				"new",
+				"--recommend",
+				"推奨どおり",
+				"--reversible",
 				"--task",
 				"1",
 				"--title",
@@ -4468,7 +4668,7 @@ describe("the Orchestrator row from the command line", () => {
 		});
 		expect(made.message).toMatch(/回答待ち until the person answers/u);
 		expect(ports.service.statusOf(ports.service.task(1)!)).toBe("answer");
-		ports.service.answer(1, "実行してよい");
+		await ports.service.answer(1, "実行してよい");
 		const shown = await viaSocket(
 			service,
 			["escalation", "show", "1"],
@@ -4485,6 +4685,9 @@ describe("the Orchestrator row from the command line", () => {
 			[
 				"escalation",
 				"new",
+				"--recommend",
+				"推奨どおり",
+				"--reversible",
 				"--task",
 				"1",
 				"--title",
@@ -4509,15 +4712,7 @@ describe("the Orchestrator row from the command line", () => {
 			).data,
 		).toMatchObject({ escalations: [{ id: 2, state: "withdrawn" }] });
 		// The verbs of a thread are gone, each saying where its job went.
-		for (const verb of [
-			"ask",
-			"hold",
-			"wait",
-			"resume",
-			"close",
-			"rank",
-			"link",
-		])
+		for (const verb of ["ask", "hold", "wait", "resume", "close", "link"])
 			expect(parseTellArguments(["escalation", verb, "1"])).toMatchObject({
 				kind: "invalid",
 				message: expect.stringMatching(
@@ -4529,7 +4724,19 @@ describe("the Orchestrator row from the command line", () => {
 		await expect(
 			viaSocket(
 				service,
-				["escalation", "new", "--task", "1", "--title", "x", "--body", BRIEF],
+				[
+					"escalation",
+					"new",
+					"--recommend",
+					"推奨どおり",
+					"--reversible",
+					"--task",
+					"1",
+					"--title",
+					"x",
+					"--body",
+					BRIEF,
+				],
 				coordinator,
 			),
 		).rejects.toThrow(/is done/u);
@@ -4537,15 +4744,18 @@ describe("the Orchestrator row from the command line", () => {
 
 	it("refuses an escalation that does not stand on its own, saying every problem and how to fix it", async () => {
 		const { service, ports } = orchestrated();
-		ports.service.newTask({ title: "決済" });
+		// Each on a task of its own: open questions never overlap.
 		const raise = (title: string, body: string, ...more: string[]) =>
 			viaSocket(
 				service,
 				[
 					"escalation",
 					"new",
+					"--recommend",
+					"推奨どおり",
+					"--reversible",
 					"--task",
-					"1",
+					String(ports.service.newTask({ title: "決済" }).id),
 					"--title",
 					title,
 					"--body",
@@ -4633,6 +4843,9 @@ describe("the Orchestrator row from the command line", () => {
 			[
 				"escalation",
 				"new",
+				"--recommend",
+				"推奨どおり",
+				"--reversible",
 				"--task",
 				"1",
 				"--title",
@@ -4668,6 +4881,9 @@ describe("the Orchestrator row from the command line", () => {
 				[
 					"escalation",
 					"new",
+					"--recommend",
+					"推奨どおり",
+					"--reversible",
 					"--task",
 					"1",
 					"--title",
@@ -4702,18 +4918,23 @@ describe("the Orchestrator row from the command line", () => {
 				"editTask",
 				"emit",
 				"escalations",
+				"editEdges",
+				"editGate",
 				"events",
-				"expiredWhileOff",
 				"focus",
+				"integrate",
 				"linkTask",
 				"mode",
+				"newGate",
 				"newTask",
+				"passGate",
 				"pause",
 				"raise",
+				"removeGate",
 				"resume",
 				"resumeTarget",
+				"setDeadline",
 				"setMode",
-				"setTaskStatus",
 				"setTimer",
 				"standing",
 				"start",
@@ -4738,14 +4959,19 @@ describe("the Orchestrator row from the command line", () => {
 	it("wakes the orchestrator's wait --any on an answer, until it is shown", async () => {
 		const { service, ports } = orchestrated();
 		ports.service.newTask({ title: "移行" });
-		ports.service.raise({ taskId: 1, title: "決めて", markdown: "A or B?" });
+		ports.service.raise({
+			recommendation: { text: "推奨どおり", reversible: true },
+			taskId: 1,
+			title: "決めて",
+			markdown: "A or B?",
+		});
 		const quiet = await viaSocket(
 			service,
 			["agent", "wait", "--any", "--until", "idle", "--timeout", "1"],
 			coordinator,
 		);
 		expect(quiet.data).toMatchObject({ reached: false, answered: [] });
-		ports.service.answer(1, "A");
+		await ports.service.answer(1, "A");
 		const woken = await viaSocket(
 			service,
 			["agent", "wait", "--any", "--until", "idle"],
@@ -4770,8 +4996,13 @@ describe("the Orchestrator row from the command line", () => {
 	it("does not wake an agent that is not the orchestrator on these", async () => {
 		const { service, ports } = orchestrated();
 		ports.service.newTask({ title: "t" });
-		ports.service.raise({ taskId: 1, title: "t", markdown: "b" });
-		ports.service.answer(1, "a");
+		ports.service.raise({
+			recommendation: { text: "推奨どおり", reversible: true },
+			taskId: 1,
+			title: "t",
+			markdown: "b",
+		});
+		await ports.service.answer(1, "a");
 		const other = callerFromOrigin("local\tw1\taaaa1111-0000");
 		const answer = await viaSocket(
 			service,
@@ -4889,7 +5120,6 @@ describe("the Orchestrator row from the command line", () => {
 		const task = ports.service.newTask({
 			title: "設定画面のレビュー対応",
 			links: [PR],
-			status: "in_progress",
 			memo: "指摘 2 件を直させる",
 		});
 		ports.service.bindTask(task.id, [worker.id]);
@@ -4996,8 +5226,13 @@ describe("the Orchestrator row from the command line", () => {
 		ports.delivered = [];
 		await viaSocket(service, ["orchestrator", "pause"], undefined);
 		ports.service.newTask({ title: "仕事" });
-		ports.service.raise({ taskId: 1, title: "one", markdown: "x" });
-		ports.service.answer(1, "a");
+		ports.service.raise({
+			recommendation: { text: "推奨どおり", reversible: true },
+			taskId: 1,
+			title: "one",
+			markdown: "x",
+		});
+		await ports.service.answer(1, "a");
 		expect(ports.delivered.map(([, text]) => text)).toEqual(["esc=1 「a」"]);
 		ports.delivered = [];
 		ports.service.request("b");
@@ -5014,8 +5249,9 @@ describe("the Orchestrator row from the command line", () => {
 			["orchestrator", "resume"],
 			undefined,
 		);
-		// The answer set task 1 処理中 with no agent: its needs_action rides along.
-		expect(resumed.data).toMatchObject({ delivered: 3 });
+		// Tasks 1 and 2 are runnable with no agent, and unplaced: their
+		// needs_action lines ride along (two each).
+		expect(resumed.data).toMatchObject({ delivered: 6 });
 		expect(ports.delivered.map(([, text]) => text)).toEqual([
 			expect.stringMatching(
 				/\[custom\.deploy\][^]*\[custom\.build\][^]*\[needs_action\] task=1「仕事」 — no_agent/u,
@@ -5026,8 +5262,13 @@ describe("the Orchestrator row from the command line", () => {
 	it("lists recent events with what came of them, as lines or as data", async () => {
 		const { service, ports } = orchestrated();
 		ports.service.newTask({ title: "仕事" });
-		ports.service.raise({ taskId: 1, title: "決めて", markdown: "A?" });
-		ports.service.answer(1, "A");
+		ports.service.raise({
+			recommendation: { text: "推奨どおり", reversible: true },
+			taskId: 1,
+			title: "決めて",
+			markdown: "A?",
+		});
+		await ports.service.answer(1, "A");
 		ports.service.emit("custom.deploy", "staging");
 		const listed = await viaSocket(
 			service,
@@ -5119,27 +5360,6 @@ describe("the Orchestrator row from the command line", () => {
 		).toMatchObject({ command: { verb: "orchestrator-emit", text: "-" } });
 	});
 
-	it("lists a task's --check-at that came while off as expired while off", async () => {
-		const { service, ports } = orchestrated();
-		const one = ports.service.newTask({ title: "リリース後" });
-		ports.service.setTaskStatus(one.id, "waiting", {
-			note: "15:00",
-			checkAt: ports.clock.now + 60_000,
-		});
-		ports.service.events.pause();
-		ports.clock.now += 61_000;
-		ports.service.observe();
-		const listed = await viaSocket(
-			service,
-			["orchestrator", "timer", "list"],
-			undefined,
-		);
-		expect(listed.message).toMatch(
-			/Expired while off[^]*task=1 「リリース後」 {2}--check-at \S+ {2}expired while off/u,
-		);
-		expect(listed.data).toMatchObject({ expired: [{ taskId: 1 }] });
-	});
-
 	it("lists, sets and clears timers for the session", async () => {
 		const { service } = orchestrated();
 		expect(
@@ -5212,7 +5432,19 @@ describe("devhub: links from the command line", () => {
 		ports.service.newTask({ title: "t" });
 		await viaSocket(
 			service,
-			["escalation", "new", "--task", "1", "--title", "t", "--body", BRIEF],
+			[
+				"escalation",
+				"new",
+				"--recommend",
+				"推奨どおり",
+				"--reversible",
+				"--task",
+				"1",
+				"--title",
+				"t",
+				"--body",
+				BRIEF,
+			],
 			coordinator,
 		);
 		const link = async (...argv: string[]) =>
@@ -5253,6 +5485,9 @@ describe("devhub: links from the command line", () => {
 			[
 				"escalation",
 				"new",
+				"--recommend",
+				"推奨どおり",
+				"--reversible",
 				"--task",
 				"1",
 				"--title",
@@ -5277,8 +5512,13 @@ describe("devhub: links from the command line", () => {
 			[
 				"escalation",
 				"new",
+				"--recommend",
+				"推奨どおり",
+				"--reversible",
 				"--task",
 				"1",
+				"--after",
+				"esc=1",
 				"--title",
 				"follow-up",
 				"--body",
@@ -5297,6 +5537,9 @@ describe("devhub: links from the command line", () => {
 				[
 					"escalation",
 					"new",
+					"--recommend",
+					"推奨どおり",
+					"--reversible",
 					"--task",
 					"1",
 					"--title",
@@ -5321,6 +5564,9 @@ describe("devhub: links from the command line", () => {
 				[
 					"escalation",
 					"new",
+					"--recommend",
+					"推奨どおり",
+					"--reversible",
 					"--task",
 					"1",
 					"--title",
@@ -5337,6 +5583,9 @@ describe("devhub: links from the command line", () => {
 				[
 					"escalation",
 					"new",
+					"--recommend",
+					"推奨どおり",
+					"--reversible",
 					"--task",
 					"1",
 					"--title",
@@ -5546,7 +5795,7 @@ describe("a task's memo, and resuming the agent that did the work", () => {
 		const task = worked(ports, "指摘を直させてから人にレビューを頼む");
 		const board = await viaSocket(service, ["board"], self);
 		expect(board.message).toMatch(
-			/ {2}task=1 待機 「ログイン修正」\n {4}links: .*\n {4}agents: 128 login fix \(dddd4444, stopped, resumable\)\n {4}memo \(\d+\/\d+ \d\d:\d\d\): 指摘を直させてから人にレビューを頼む/u,
+			/ {2}task=1 処理中 「ログイン修正」 △ no_agent\n {4}links: .*\n {4}agents: 128 login fix \(dddd4444, stopped, resumable\)\n(?: {4}(?:plan|unplaced): .*\n)* {4}memo \(\d+\/\d+ \d\d:\d\d\): 指摘を直させてから人にレビューを頼む/u,
 		);
 		// An agent shows its task and the task's memo.
 		withAgent(ports, "aaaa1111-0000", {});
@@ -5562,7 +5811,7 @@ describe("a task's memo, and resuming the agent that did the work", () => {
 		expect(status.data).toMatchObject({
 			task: {
 				id: 1,
-				status: "waiting",
+				status: "in_progress",
 				memo: { text: "指摘を直させてから人にレビューを頼む" },
 			},
 		});

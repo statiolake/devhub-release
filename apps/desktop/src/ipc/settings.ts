@@ -177,6 +177,8 @@ export interface SettingsConfigWire {
 	 */
 	readonly terminal: {
 		readonly macOptionIsMeta: boolean | "left";
+		/** `[terminal] remote_clipboard_read`. */
+		readonly remoteClipboardRead: boolean;
 	};
 	/**
 	 * `[voice]`: whether voice input is on, and which model it reads. The
@@ -204,10 +206,16 @@ export interface SettingsConfigWire {
 		readonly events: readonly string[];
 		/** Percents at which `usage.threshold` fires (`80, 95`); empty: never. */
 		readonly usageThresholds: readonly number[];
-		/** The most often a batch goes, and so how often needs_action is said again (`5m`). */
+		/** The most often a batch goes (`5m`). */
 		readonly deliveryInterval: string;
+		/** A standing needs_action said once more after this (`6h`, `off`). */
+		readonly needsActionReminder: string;
+		/** The review (`triage`) at most this often (`24h`, `off`). */
+		readonly reviewInterval: string;
 		/** At or over this percent of a plan window, full switches to saving (`80`). */
 		readonly savingThreshold: number;
+		/** DevHub forks the orchestrator's session for each delivery (`fork_deliveries`). */
+		readonly forkDeliveries: boolean;
 		/** `[orchestrator.github]`. */
 		readonly githubProjects: readonly string[];
 		readonly githubInterval: string;

@@ -1,6 +1,6 @@
 import { describe, expect, it } from "vitest";
-import { migrateOldFiles } from "./taskMigration.js";
-import { taskStatus, tasksFromJson } from "./tasks.js";
+import { migrateOldFiles, migrateTasksV1 } from "./taskMigration.js";
+import { planOf, taskStatus, tasksFromJson, waitingIn } from "./tasks.js";
 
 const PR = "https://github.com/acme/pay/pull/1234";
 const ISSUE = "https://github.com/acme/app/issues/128";
@@ -222,7 +222,11 @@ describe("the conversion from before tasks", () => {
   const byTitle = (title: string) =>
     file.tasks.find((one) => one.title === title)!;
   const status = (title: string) =>
-    taskStatus(byTitle(title), file.escalations);
+    taskStatus(
+      byTitle(title),
+      file.escalations,
+      waitingIn(file, byTitle(title)),
+    );
 
   it("makes each escalation a task under its own number, in the matching status", () => {
     expect(file.tasks.slice(0, 5).map((one) => [one.id, one.title])).toEqual([
@@ -233,22 +237,36 @@ describe("the conversion from before tasks", () => {
       [5, "ログの保存期間"],
     ]);
     expect(
-      file.tasks.slice(0, 5).map((one) => taskStatus(one, file.escalations)),
+      file.tasks
+        .slice(0, 5)
+        .map((one) => taskStatus(one, file.escalations, waitingIn(file, one))),
     ).toEqual(["answer", "in_progress", "waiting", "in_progress", "done"]);
-    expect(byTitle("リリース日をいつにするか")).toMatchObject({
-      waitNote: "Bob から Slack で返事が来たら",
-      checkAt: 999,
-    });
+    // Status is derived, never stored.
+    for (const task of file.tasks) expect(task).not.toHaveProperty("status");
+    // Its wait is a gate before it: the time, any of, with the note.
+    const release = byTitle("リリース日をいつにするか");
+    expect(release).not.toHaveProperty("status");
+    expect(release).not.toHaveProperty("waitNote");
+    expect(file.gates).toEqual([
+      {
+        id: 1,
+        conditions: [{ kind: "time", at: 999 }],
+        by: { kind: "clock" },
+        note: "Bob から Slack で返事が来たら",
+        createdAt: expect.any(Number) as number,
+        migrated: true,
+      },
+    ]);
+    expect(file.edges).toEqual([{ from: "g1", to: `t${String(release.id)}` }]);
     expect(byTitle("ログの保存期間").done).toEqual({
       at: 120,
       note: "90 日で設定した",
     });
-    // Its rank is the task's priority.
-    expect(
-      byTitle("決済のタイムアウトを延ばす修正をマージしてよいか"),
-    ).toMatchObject({
-      priority: "high",
-      priorityNote: "2 人が止まっている",
+    // Its rank is dropped: a task has no priority.
+    const ranked = byTitle("決済のタイムアウトを延ばす修正をマージしてよいか");
+    expect(ranked).not.toHaveProperty("priority");
+    expect(ranked).not.toHaveProperty("priorityNote");
+    expect(ranked).toMatchObject({
       links: [PR],
       linkLabels: { [PR]: "タイムアウト延長の PR" },
       memo: { text: "マージされたらリリース告知", at: 35 },
@@ -292,11 +310,8 @@ describe("the conversion from before tasks", () => {
       { agentId: RESEARCH, machine: "ssh:box", sessions: ["s-r"] },
     ]);
     expect(byTitle("acme/web#7")).toMatchObject({
-      status: "in_progress",
       links: ["https://github.com/acme/web/pull/7"],
       agents: [{ agentId: "d4e5f6a7-0000", sessions: ["s-7"] }],
-      priority: "low",
-      priorityNote: "急がない",
     });
     const open = file.tasks.filter((one) => one.done === undefined);
     const bound = open.flatMap((one) =>
@@ -305,34 +320,35 @@ describe("the conversion from before tasks", () => {
     expect(new Set(bound).size).toBe(bound.length);
   });
 
-  it("lands the memos and priorities on their tasks, a memo with none on a new one", () => {
+  it("lands the memos on their tasks, one with none on a new one, and reads no priorities", () => {
     expect(byTitle("ログイン 500 の直し方").memo?.text).toBe(
       "CI が通ったらレビュー依頼",
     );
+    // Parked on nothing: runnable now.
+    expect(status("acme/ops#3")).toBe("in_progress");
     expect(byTitle("acme/ops#3")).toMatchObject({
-      status: "waiting",
       links: ["https://github.com/acme/ops/issues/3"],
       memo: { text: "まだ誰も見ていない" },
     });
-    // A priority with no task is dropped, not made a task.
+    // The priorities' file is not read: no task gets one, none is made.
     expect(file.tasks.some((one) => one.title.includes("acme/none"))).toBe(
       false,
     );
+    for (const task of file.tasks) expect(task).not.toHaveProperty("priority");
   });
 
-  it("makes the person's requests tasks: an open one 待機 with their words, a filed one done", () => {
+  it("makes the person's requests tasks: an open one with their words, a filed one done", () => {
     expect(status("ダッシュボードの数字を確認して")).toBe("done");
     expect(byTitle("ダッシュボードの数字を確認して").done?.note).toBe(
       "https://github.com/acme/app/issues/140",
     );
+    expect(status("請求書 CSV の文字化けを直す")).toBe("in_progress");
     expect(byTitle("請求書 CSV の文字化けを直す")).toMatchObject({
-      status: "waiting",
       request: {
         text: "請求書 CSV の文字化けを直す\n取引先から報告",
         sentAt: 136,
       },
       memo: { text: "Issue を起票させる" },
-      priority: "high",
     });
   });
 
@@ -358,6 +374,126 @@ describe("the conversion from before tasks", () => {
     );
     expect(partial.tasks.map((one) => one.title)).toEqual([
       "ログイン 500 の直し方",
+    ]);
+  });
+});
+
+describe("version 1 to 2: waits become the plan", () => {
+  const v1 = {
+    version: 1,
+    nextTask: 6,
+    nextEscalation: 1,
+    tasks: [
+      {
+        id: 1,
+        title: "API",
+        status: "in_progress",
+        links: ["https://github.com/acme/web/issues/9"],
+        agents: [],
+        createdAt: 1,
+        updatedAt: 1,
+      },
+      {
+        id: 2,
+        title: "UI (API の後)",
+        status: "waiting",
+        until: [{ kind: "task-done", task: 1 }],
+        links: [],
+        agents: [],
+        createdAt: 2,
+        updatedAt: 2,
+      },
+      {
+        id: 3,
+        title: "リリース",
+        status: "waiting",
+        waitNote: "#9 が閉じて checks が通ったら",
+        checkAt: 5_000,
+        until: [
+          {
+            kind: "issue-closed",
+            item: "https://github.com/acme/web/issues/9",
+          },
+          { kind: "cmd", command: "make ok", everyMs: 600_000 },
+          { kind: "task-done", task: 2 },
+        ],
+        links: [],
+        agents: [],
+        createdAt: 3,
+        updatedAt: 3,
+      },
+      {
+        id: 4,
+        title: "Bob の返事",
+        status: "waiting",
+        waitNote: "Slack で Bob から",
+        links: [],
+        agents: [],
+        createdAt: 4,
+        updatedAt: 4,
+      },
+      {
+        id: 5,
+        title: "起きた待機",
+        status: "waiting",
+        waitNote: "x",
+        until: [{ kind: "task-done", task: 1 }],
+        wakeMet: { condition: "task-done 1", at: 9 },
+        links: [],
+        agents: [],
+        createdAt: 5,
+        updatedAt: 5,
+      },
+    ],
+    escalations: [],
+  };
+  const { file, gates, edges } = migrateTasksV1(v1, 10);
+  const plan = planOf(file);
+
+  it("drops the stored status and starts every task at rev 1", () => {
+    expect(file.version).toBe(2);
+    for (const task of file.tasks) {
+      expect(task).not.toHaveProperty("status");
+      expect(task).not.toHaveProperty("until");
+      expect(task.rev).toBe(1);
+    }
+  });
+
+  it("makes each task-done: an edge, the rest one gate before the task (any of), the note an external gate", () => {
+    expect(gates).toBe(2);
+    expect(edges).toBe(4);
+    expect(file.edges).toEqual(
+      expect.arrayContaining([
+        { from: "t1", to: "t2" },
+        { from: "t2", to: "t3" },
+        { from: "g1", to: "t3" },
+        { from: "g2", to: "t4" },
+      ]),
+    );
+    expect(file.gates[0]).toMatchObject({
+      conditions: [
+        { kind: "issue-closed", item: "https://github.com/acme/web/issues/9" },
+        { kind: "cmd", command: "make ok", everyMs: 600_000 },
+        { kind: "time", at: 5_000 },
+      ],
+      // The open task that links the item drives it.
+      by: { kind: "task", task: 1 },
+      note: "#9 が閉じて checks が通ったら",
+      migrated: true,
+    });
+    expect(file.gates[1]).toMatchObject({
+      conditions: [{ kind: "external", what: "Slack で Bob から" }],
+      by: { kind: "party", name: "unknown" },
+    });
+  });
+
+  it("derives the old statuses: waits are waiting, a met wait and a 処理中 one runnable", () => {
+    expect([1, 2, 3, 4, 5].map((id) => plan.taskState(id))).toEqual([
+      "runnable",
+      "waiting",
+      "waiting",
+      "waiting",
+      "runnable",
     ]);
   });
 });

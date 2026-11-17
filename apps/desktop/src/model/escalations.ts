@@ -10,10 +10,19 @@
  * a follow-up question is a new escalation on the same task, never a
  * reopen. See `docs/orchestrator.md`, "Escalations".
  *
- * **Its state is what it holds:** `open` while it has neither an answer nor
- * a withdrawal, `answered` once the person answered, `withdrawn` once the
- * orchestrator took it back. Nothing moves on by a deadline: what the
- * person is asked waits for the person.
+ * **Its state is what it holds:** `waiting` while it is asked after other
+ * questions whose answers it depends on (`after`) and not shown yet;
+ * `open` while it has neither an answer nor a withdrawal; `answered` once
+ * the person answered; `withdrawn` once the orchestrator took it back, or
+ * DevHub did (a "yes" whose premise had moved). Nothing moves on by a
+ * deadline: what the person is asked waits for the person.
+ *
+ * **"Yes" in any order breaks nothing** (`model/escalationRules.ts`): each
+ * carries a recommendation that is safe on its own (what "yes" does,
+ * whether it can be undone, maybe an action DevHub carries out itself),
+ * the footprint it touches (tasks, scopes, branches), and the premise it
+ * was asked on (those tasks' `rev`, the branches' heads), checked again
+ * when "yes" arrives.
  *
  * Pure: no clock (every operation is handed `now`), no I/O. The store that
  * keeps them on disk, with their tasks, is `main/orchestrator/taskStore.ts`.
@@ -25,13 +34,51 @@ import {
   parseDevhubLink,
 } from "./devhubLink.js";
 
-export type EscalationState = "open" | "answered" | "withdrawn";
+export type EscalationState = "waiting" | "open" | "answered" | "withdrawn";
 
 export const ESCALATION_STATES: readonly EscalationState[] = [
+  "waiting",
   "open",
   "answered",
   "withdrawn",
 ];
+
+/**
+ * What DevHub itself carries out on "yes", beside telling the orchestrator:
+ * a deadline moved, an edge added (`task` after `after`), a task done.
+ */
+export type EscalationAction =
+  | { readonly kind: "deadline"; readonly task: number; readonly at: number }
+  | { readonly kind: "after"; readonly task: number; readonly after: string }
+  | { readonly kind: "done"; readonly task: number };
+
+/** What "yes" means: the recommendation, safe to carry out on its own. */
+export interface Recommendation {
+  /** What "yes" does, in a line or a few. */
+  readonly text: string;
+  /** The quick reply it is, when the question has options. */
+  readonly option?: string;
+  /** Whether what "yes" does can be undone; `undo` says how. */
+  readonly reversible: boolean;
+  readonly undo?: string;
+  readonly action?: EscalationAction;
+}
+
+/** What an escalation touches: two open ones never share any of it. */
+export interface EscalationFootprint {
+  readonly tasks: readonly number[];
+  readonly scopes: readonly string[];
+  readonly branches: readonly string[];
+}
+
+/** What it was asked on, checked again when "yes" arrives. */
+export interface EscalationPremise {
+  /** Each footprint task's `rev`, by id. */
+  readonly tasks: Readonly<Record<string, number>>;
+  /** Each branch's head, by name (`--branch NAME@SHA`). */
+  readonly branches: Readonly<Record<string, string>>;
+  readonly at: number;
+}
 
 /** The orchestrator's question: rich Markdown, and quick replies. */
 export interface EscalationQuestion {
@@ -48,6 +95,10 @@ export interface EscalationAnswer {
   readonly at: number;
   /** The quick reply it is, when the person picked one. */
   readonly option?: string;
+  /** "Yes": the recommendation taken, its premise found unchanged. */
+  readonly accepted?: true;
+  /** What DevHub carried out of it itself (its action), in words. */
+  readonly executed?: string;
   /**
    * Settled by the person directly, not in the window: they talked to an
    * agent of the task (`task.human_direct`), or named the question to the
@@ -80,7 +131,35 @@ export interface Escalation {
   readonly createdAt: number;
   readonly answer?: EscalationAnswer;
   /** Taken back by the orchestrator: when, and why. */
-  readonly withdrawn?: { readonly at: number; readonly note?: string };
+  readonly withdrawn?: {
+    readonly at: number;
+    readonly note?: string;
+    /** DevHub took it back: a "yes" arrived on a premise that had moved. */
+    readonly stale?: readonly string[];
+  };
+  /** What "yes" means; absent only on one kept from before recommendations. */
+  readonly recommendation?: Recommendation;
+  readonly footprint?: EscalationFootprint;
+  /** The escalations whose answers it depends on: shown once they close. */
+  readonly after?: readonly number[];
+  /** When it was shown (a `waiting` one, once its turn came). */
+  readonly activatedAt?: number;
+  readonly premise?: EscalationPremise;
+  /** Raised by DevHub itself (a deadline passed): not the orchestrator's. */
+  readonly byDevhub?: true;
+}
+
+/** The person's "yes": take the recommendation. */
+export const YES_REPLY = "はい (推奨どおり)";
+
+/** Whether the person's answer is "yes" to its recommendation. */
+export function isYes(escalation: Escalation, text: string): boolean {
+  const said = text.trim().toLowerCase();
+  if (said === YES_REPLY.toLowerCase()) return true;
+  if (/^(?:yes|y|ok|はい|うん|推奨どおり|推奨で)[。.!！]?$/u.test(said))
+    return true;
+  const option = escalation.recommendation?.option;
+  return option !== undefined && said === option.toLowerCase();
 }
 
 /** Limits, checked at every door (the CLI, the socket, the page, the file). */
@@ -91,6 +170,7 @@ export const OPTIONS_MAX = 8;
 export const LINKS_MAX = 16;
 export const LINK_LABEL_LIMIT = 120;
 export const NOTE_LIMIT = 2_000;
+export const RECOMMENDATION_LIMIT = 2_000;
 
 export class EscalationError extends Error {
   override readonly name = "EscalationError";
@@ -103,7 +183,18 @@ function refuse(message: string): never {
 export function escalationState(escalation: Escalation): EscalationState {
   if (escalation.answer !== undefined) return "answered";
   if (escalation.withdrawn !== undefined) return "withdrawn";
+  if (
+    (escalation.after ?? []).length > 0 &&
+    escalation.activatedAt === undefined
+  )
+    return "waiting";
   return "open";
+}
+
+/** Not closed: open, or waiting for its turn. */
+export function isPending(escalation: Escalation): boolean {
+  const state = escalationState(escalation);
+  return state === "open" || state === "waiting";
 }
 
 export function isOpen(escalation: Escalation): boolean {
@@ -239,15 +330,66 @@ export interface NewEscalation {
   readonly links?: readonly string[];
   /** What each link is (`--link URL=LABEL`), by the link as given. */
   readonly linkLabels?: Readonly<Record<string, string>>;
+  /** Required: what "yes" does (`model/escalationRules.ts`). */
+  readonly recommendation: Recommendation;
+  /** More tasks it is about, beside its own. */
+  readonly about?: readonly number[];
+  readonly scopes?: readonly string[];
+  /** `NAME@SHA`: a branch it rests on, and its head now. */
+  readonly branches?: readonly string[];
+  /** The escalations it depends on (`--after esc=X`). */
+  readonly after?: readonly number[];
+  readonly byDevhub?: true;
 }
 
-/** The orchestrator asks: born `open`. */
+/** A recommendation, checked: refused when it is not one. */
+export function checkRecommendation(
+  recommendation: Recommendation | undefined,
+  options: readonly string[] | undefined,
+): Recommendation {
+  if (recommendation === undefined || recommendation.text.trim() === "")
+    refuse(
+      "an escalation needs a recommendation (--recommend: what \"yes\" does), safe to carry out on its own. With no safe one the question is not ready: plan an investigation first (task new --title '調査: …' --before <task>), or split the task.",
+    );
+  const text = recommendation.text.trim();
+  if (text.length > RECOMMENDATION_LIMIT)
+    refuse(
+      `a recommendation is at most ${String(RECOMMENDATION_LIMIT)} characters.`,
+    );
+  if (
+    recommendation.option !== undefined &&
+    !(options ?? []).includes(recommendation.option)
+  )
+    refuse(
+      `--recommend-option ${JSON.stringify(recommendation.option)} is not one of the --option given.`,
+    );
+  const undo = checkNote(recommendation.undo);
+  if (!recommendation.reversible && undo !== undefined)
+    refuse(
+      "--undo says how to undo a reversible one; this one is --irreversible.",
+    );
+  return {
+    text,
+    ...(recommendation.option === undefined
+      ? {}
+      : { option: recommendation.option }),
+    reversible: recommendation.reversible,
+    ...(undo === undefined ? {} : { undo }),
+    ...(recommendation.action === undefined
+      ? {}
+      : { action: recommendation.action }),
+  };
+}
+
+/** The orchestrator asks: born `open` (`waiting` with `after`). */
 export function createEscalation(
   id: number,
   request: NewEscalation,
   now: number,
 ): Escalation {
   const options = checkOptions(request.options);
+  const recommendation = checkRecommendation(request.recommendation, options);
+  const after = [...new Set(request.after ?? [])];
   return {
     id,
     taskId: request.taskId,
@@ -259,6 +401,9 @@ export function createEscalation(
     },
     ...checkLinks(request.links ?? [], request.linkLabels),
     createdAt: now,
+    recommendation,
+    ...(after.length === 0 ? {} : { after }),
+    ...(request.byDevhub === true ? { byDevhub: true as const } : {}),
   };
 }
 
@@ -307,7 +452,8 @@ export function resolveEscalation(
   },
   now: number,
 ): Escalation {
-  if (!isOpen(escalation))
+  // A waiting one rested on what the person just talked past, too.
+  if (!isPending(escalation))
     refuse(
       `#${String(escalation.id)} is ${escalationState(escalation)} already.`,
     );
@@ -336,15 +482,20 @@ export function withdrawEscalation(
   escalation: Escalation,
   note: string | undefined,
   now: number,
+  stale?: readonly string[],
 ): Escalation {
-  if (!isOpen(escalation))
+  if (!isPending(escalation))
     refuse(
       `#${String(escalation.id)} is ${escalationState(escalation)} already.`,
     );
   const checked = checkNote(note);
   return {
     ...escalation,
-    withdrawn: { at: now, ...(checked === undefined ? {} : { note: checked }) },
+    withdrawn: {
+      at: now,
+      ...(checked === undefined ? {} : { note: checked }),
+      ...(stale === undefined || stale.length === 0 ? {} : { stale }),
+    },
   };
 }
 
@@ -430,6 +581,10 @@ export function escalationFrom(value: unknown, where: string): Escalation {
             ...(typeof answer["option"] === "string"
               ? { option: answer["option"] }
               : {}),
+            ...(answer["accepted"] === true ? { accepted: true as const } : {}),
+            ...(typeof answer["executed"] === "string"
+              ? { executed: answer["executed"] }
+              : {}),
             ...directFrom(answer["direct"]),
           },
         }),
@@ -442,8 +597,118 @@ export function escalationFrom(value: unknown, where: string): Escalation {
             withdrawn["note"] !== ""
               ? { note: withdrawn["note"] }
               : {}),
+            ...(Array.isArray(withdrawn["stale"])
+              ? {
+                  stale: withdrawn["stale"].filter(
+                    (one): one is string => typeof one === "string",
+                  ),
+                }
+              : {}),
           },
         }),
+    ...ruleFieldsFrom(value),
+  };
+}
+
+function numbers(value: unknown): number[] {
+  return Array.isArray(value)
+    ? value.filter(
+        (one): one is number =>
+          typeof one === "number" && Number.isInteger(one) && one >= 1,
+      )
+    : [];
+}
+
+function textList(value: unknown): string[] {
+  return Array.isArray(value)
+    ? value.filter((one): one is string => typeof one === "string")
+    : [];
+}
+
+function actionFrom(value: unknown): EscalationAction | undefined {
+  if (!isRecord(value) || typeof value["task"] !== "number") return undefined;
+  const task = value["task"];
+  if (value["kind"] === "deadline" && typeof value["at"] === "number")
+    return { kind: "deadline", task, at: value["at"] };
+  if (value["kind"] === "after" && typeof value["after"] === "string")
+    return { kind: "after", task, after: value["after"] };
+  if (value["kind"] === "done") return { kind: "done", task };
+  return undefined;
+}
+
+/** The recommendation, footprint, premise and order, read back. */
+function ruleFieldsFrom(
+  value: Record<string, unknown>,
+): Partial<
+  Pick<
+    Escalation,
+    | "recommendation"
+    | "footprint"
+    | "after"
+    | "activatedAt"
+    | "premise"
+    | "byDevhub"
+  >
+> {
+  const recommendation = value["recommendation"];
+  const footprint = value["footprint"];
+  const premise = value["premise"];
+  const after = numbers(value["after"]);
+  const action = isRecord(recommendation)
+    ? actionFrom(recommendation["action"])
+    : undefined;
+  return {
+    ...(isRecord(recommendation) && typeof recommendation["text"] === "string"
+      ? {
+          recommendation: {
+            text: recommendation["text"],
+            ...(typeof recommendation["option"] === "string"
+              ? { option: recommendation["option"] }
+              : {}),
+            reversible: recommendation["reversible"] === true,
+            ...(typeof recommendation["undo"] === "string"
+              ? { undo: recommendation["undo"] }
+              : {}),
+            ...(action === undefined ? {} : { action }),
+          },
+        }
+      : {}),
+    ...(isRecord(footprint)
+      ? {
+          footprint: {
+            tasks: numbers(footprint["tasks"]),
+            scopes: textList(footprint["scopes"]),
+            branches: textList(footprint["branches"]),
+          },
+        }
+      : {}),
+    ...(after.length === 0 ? {} : { after }),
+    ...(typeof value["activatedAt"] === "number"
+      ? { activatedAt: value["activatedAt"] }
+      : {}),
+    ...(isRecord(premise) &&
+    isRecord(premise["tasks"]) &&
+    isRecord(premise["branches"]) &&
+    typeof premise["at"] === "number"
+      ? {
+          premise: {
+            tasks: Object.fromEntries(
+              Object.entries(premise["tasks"]).filter(
+                (entry): entry is [string, number] =>
+                  typeof entry[1] === "number",
+              ),
+            ),
+            branches: Object.fromEntries(
+              Object.entries(premise["branches"]).filter(
+                (entry): entry is [string, string] =>
+                  typeof entry[1] === "string",
+              ),
+            ),
+            at: premise["at"],
+          },
+        }
+      : {}),
+    ...(value["byDevhub"] === true ? { byDevhub: true as const } : {}),
   };
 }
 

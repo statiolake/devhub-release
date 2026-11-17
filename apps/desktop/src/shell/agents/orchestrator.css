@@ -68,14 +68,6 @@
   font-weight: 600;
 }
 
-.orchestrator-board-counts {
-  overflow: hidden;
-  color: var(--tertiary);
-  font-size: 11px;
-  text-overflow: ellipsis;
-  white-space: nowrap;
-}
-
 .orchestrator-board-tools {
   position: relative;
   display: flex;
@@ -614,126 +606,10 @@
 
 /* ------------------------------------------------------------- lanes */
 
-.orchestrator-lanes {
-  padding: var(--space-2) 0 var(--space-4);
-  overflow-y: auto;
-  scrollbar-gutter: stable;
-}
-
-.orchestrator-lane {
-  --lane-ink: var(--secondary);
-  padding: 0 var(--space-2);
-}
-
-.orchestrator-lane + .orchestrator-lane {
-  margin-top: var(--space-3);
-}
-
-.orchestrator-lane[data-tone="ask"] {
-  --lane-ink: var(--accent);
-}
-
-.orchestrator-lane[data-tone="progress"] {
-  --lane-ink: var(--status-working);
-}
-
-.orchestrator-lane[data-tone="waiting"] {
-  --lane-ink: var(--status-idle);
-}
-
-.orchestrator-lane[data-tone="action"] {
-  --lane-ink: var(--status-waiting);
-}
-
-.orchestrator-lane[data-tone="closed"] {
-  --lane-ink: var(--tertiary);
-}
-
-.orchestrator-lane-heading {
-  display: flex;
-  height: 24px;
-  align-items: center;
-  gap: 7px;
-  margin: 0;
-  padding: 0 var(--space-2);
-  color: var(--secondary);
-  font-size: 11px;
-  font-weight: 600;
-  letter-spacing: 0.02em;
-}
-
-/* A folding lane's heading: the whole row is the button, the chevron left.
-   The chevron hangs in the margin, outside the column the lanes' dots and
-   names stand in, so a folding lane's dot is where every other lane's is. */
-.orchestrator-lane-fold {
-  position: relative;
-  display: flex;
-  height: 100%;
-  flex: 1;
-  align-items: center;
-  gap: 7px;
-  margin: 0 calc(-1 * var(--space-2)) 0 -14px;
-  padding: 0 var(--space-2) 0 14px;
-  border: 0;
-  border-radius: var(--radius-control);
-  background: transparent;
-  color: inherit;
-  font: inherit;
-  letter-spacing: inherit;
-  text-align: left;
-}
-
-.orchestrator-lane-fold:hover {
-  background: var(--wash);
-}
-
-.orchestrator-lane-chevron {
-  position: absolute;
-  top: calc(50% - 5px);
-  left: 2px;
-  width: 10px;
-  height: 10px;
-  fill: none;
-  stroke: currentColor;
-  stroke-width: 1.4;
-  stroke-linecap: round;
-  stroke-linejoin: round;
-  transform: rotate(90deg);
-  transition: transform 120ms ease;
-}
-
-.orchestrator-lane-fold[aria-expanded="false"] .orchestrator-lane-chevron {
-  transform: none;
-}
-
 @media (prefers-reduced-motion: reduce) {
   .orchestrator-lane-chevron {
     transition: none;
   }
-}
-
-.orchestrator-lane-mark {
-  width: 7px;
-  height: 7px;
-  border-radius: 50%;
-  background: var(--lane-ink);
-}
-
-.orchestrator-lane-count {
-  min-width: 16px;
-  padding: 0 5px;
-  border-radius: var(--radius-pill);
-  background: var(--wash);
-  color: var(--secondary);
-  font-size: 10.5px;
-  font-weight: 500;
-  line-height: 16px;
-  text-align: center;
-}
-
-.orchestrator-lane[data-tone="ask"] .orchestrator-lane-count:not(:empty) {
-  background: color-mix(in srgb, var(--accent) 18%, transparent);
-  color: var(--primary);
 }
 
 .orchestrator-lane-empty {
@@ -829,31 +705,10 @@
   white-space: nowrap;
 }
 
-.orchestrator-card-workspace {
-  overflow: hidden;
-  flex: 0 1 auto;
-  color: var(--tertiary);
-  font-size: 11px;
-  text-overflow: ellipsis;
-  white-space: nowrap;
-}
-
 .orchestrator-card-age {
   flex: none;
   color: var(--tertiary);
   font-size: 11px;
-}
-
-.orchestrator-lane[data-tone="ask"] .orchestrator-card-age {
-  color: var(--secondary);
-}
-
-.orchestrator-card-preview {
-  overflow: hidden;
-  color: var(--secondary);
-  font-size: 11.5px;
-  text-overflow: ellipsis;
-  white-space: nowrap;
 }
 
 .orchestrator-card-preview:empty,
@@ -1145,6 +1000,12 @@
   color: var(--accent);
 }
 
+/* "Yes": the recommendation, taken as it is (`escalationRules.ts`). */
+.orchestrator-option[data-recommended] {
+  box-shadow: inset 0 0 0 1px var(--accent);
+  color: var(--accent);
+}
+
 /* ------------------------------------------------------------- no orchestrator */
 
 .orchestrator-start {
@@ -1198,38 +1059,22 @@
   font-size: 11.5px;
 }
 
-/* The orchestrator's ranking on a card: calm marks, no tooltips. */
-.orchestrator-chip.is-priority[data-rank="high"] {
-  background: color-mix(in srgb, var(--danger) 16%, transparent);
-  color: var(--primary);
-  font-weight: 600;
-}
-
-.orchestrator-chip.is-priority[data-rank="low"] {
-  box-shadow: inset 0 0 0 1px var(--line-soft);
-  background: transparent;
-  color: var(--tertiary);
-}
-
-/* 待機: what it waits for, first and plain, and its time if it has one. */
-.orchestrator-card-trigger {
-  display: flex;
-  flex-direction: column;
-  gap: 1px;
-  color: var(--primary);
-  font-size: 12px;
-}
-
-.orchestrator-card-trigger-text {
-  overflow: hidden;
-  text-overflow: ellipsis;
-  white-space: nowrap;
-}
-
 .orchestrator-card-due {
   color: var(--secondary);
   font-size: 11px;
   font-variant-numeric: tabular-nums;
+}
+
+/* A deadline the plan says is at risk (`model/plan.ts`). */
+.orchestrator-card-due[data-risk="behind"],
+.orchestrator-card-due[data-risk="stalled"],
+.orchestrator-card-due[data-risk="scope_conflict"] {
+  color: var(--primary);
+}
+
+.orchestrator-card-due[data-risk="overdue"],
+.orchestrator-card-due[data-risk="late"] {
+  color: var(--danger);
 }
 
 /* May be stale (`staleness.ts`): quiet, the reasons beside it. */
@@ -1250,15 +1095,6 @@
 
 .orchestrator-reading-stale-note {
   color: var(--tertiary);
-}
-
-/* Why it may be stale, in a quiet line under the card. */
-.orchestrator-card-why {
-  overflow: hidden;
-  color: var(--tertiary);
-  font-size: 11px;
-  text-overflow: ellipsis;
-  white-space: nowrap;
 }
 
 /* Back on a page left open over the other (`orchestratorMemory.ts`): it is
@@ -1450,15 +1286,6 @@
   font-weight: 600;
 }
 
-/* The task's memo on its card: what is next, one quiet line. */
-.orchestrator-card-memo {
-  overflow: hidden;
-  color: var(--secondary);
-  font-size: 11.5px;
-  text-overflow: ellipsis;
-  white-space: nowrap;
-}
-
 .orchestrator-chip.is-request {
   background: color-mix(in srgb, var(--accent) 12%, transparent);
   color: var(--primary);
@@ -1466,18 +1293,6 @@
 
 .orchestrator-chip.is-link-label {
   color: var(--secondary);
-}
-
-/* Work with no task: a line, not somewhere to go. */
-.orchestrator-untasked:hover {
-  background: transparent;
-}
-
-.orchestrator-untasked .orchestrator-card-title {
-  font-family: var(--font-mono);
-  font-size: 11.5px;
-  text-autospace: no-autospace;
-  text-spacing-trim: space-all;
 }
 
 /* The task view: its wait, its memo, then the questions. */
@@ -1510,4 +1325,275 @@
 
 .orchestrator-question .orchestrator-composer {
   margin-top: var(--space-2);
+}
+
+/* DevHub's forks of the orchestrator's session (`OrchestratorForks.tsx`):
+   the background-tasks line's look, above it in the composer's footer. */
+.orchestrator-forks + .conversation-footer-row {
+  margin-top: var(--space-1);
+}
+
+.orchestrator-fork-glyph {
+  flex: none;
+  color: var(--accent);
+}
+
+.orchestrator-fork-words {
+  overflow: hidden;
+  text-align: left;
+  min-width: 0;
+  flex: 1 1 auto;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+.orchestrator-fork-summary {
+  margin: 2px 0 var(--space-1) calc(var(--space-1) + 1.4em);
+  color: var(--secondary);
+  white-space: pre-wrap;
+  overflow-wrap: anywhere;
+}
+
+.orchestrator-fork-route {
+  flex: none;
+  padding: 1px var(--space-2);
+  border: 1px solid var(--line);
+  border-radius: var(--radius-row);
+  background: none;
+  color: var(--secondary);
+  font: inherit;
+}
+
+.orchestrator-fork-route:hover {
+  color: var(--primary);
+}
+
+.orchestrator-fork-route:focus-visible,
+.orchestrator-fork-back:focus-visible {
+  outline: 2px solid var(--focus-ring);
+  outline-offset: 1px;
+}
+
+/* A fork's transcript filling the pane: its header, as a maximized
+   subagent's, with the way back. */
+.agents-main:has(> .orchestrator-fork-header) {
+  display: flex;
+  flex-direction: column;
+}
+
+.agents-main:has(> .orchestrator-fork-header) > .agent-pane {
+  height: auto;
+  min-height: 0;
+  flex: 1 1 auto;
+}
+
+.orchestrator-fork-header {
+  display: flex;
+  flex: none;
+  align-items: center;
+  padding: var(--space-1) var(--space-3);
+  border-bottom: 1px solid var(--line);
+  color: var(--secondary);
+  font-size: 0.85em;
+  gap: var(--space-2);
+}
+
+.orchestrator-fork-back {
+  display: inline-flex;
+  align-items: center;
+  padding: 2px var(--space-1);
+  border: 0;
+  border-radius: var(--radius-row);
+  background: none;
+  color: var(--secondary);
+  font: inherit;
+  gap: 0.3em;
+}
+
+.orchestrator-fork-back svg {
+  width: 1em;
+  height: 1em;
+}
+
+.orchestrator-fork-back:hover {
+  color: var(--primary);
+}
+
+.orchestrator-fork-header-label {
+  flex: none;
+  color: var(--primary);
+}
+
+/* --------------------------------------------------------------- 質問 */
+
+/* The questions page: every open question, a card each, oldest first. */
+.orchestrator-questions {
+  padding: var(--space-2) var(--space-2) var(--space-4);
+  overflow-y: auto;
+  scrollbar-gutter: stable;
+}
+
+/* What "yes" cannot take back is drawn so: the danger's hairline. */
+.orchestrator-question[data-irreversible] {
+  box-shadow: inset 2px 0 0 var(--danger);
+}
+
+.orchestrator-chip.is-irreversible {
+  background: color-mix(in srgb, var(--danger) 14%, transparent);
+  color: var(--danger);
+}
+
+/* --------------------------------------------------------------- グラフ */
+
+/* The plan's diagram (`planGraph.ts`): positioned nodes over an SVG of
+   lines; the page scrolls both ways when the plan is wider or deeper. */
+.orchestrator-graph {
+  overflow: auto;
+  scrollbar-gutter: stable;
+}
+
+.orchestrator-graph-frame {
+  position: relative;
+  margin: 0 auto;
+}
+
+.orchestrator-graph-canvas {
+  position: absolute;
+  top: 0;
+  left: 0;
+  transform-origin: 0 0;
+}
+
+.orchestrator-graph-edges {
+  position: absolute;
+  inset: 0;
+  overflow: visible;
+  pointer-events: none;
+}
+
+.orchestrator-graph-edges path {
+  fill: none;
+  stroke: var(--line-strong);
+  stroke-width: 1.25;
+}
+
+/* A node: its state is the ink of its left edge and of its state word;
+   stalled and a deadline at risk are flags after it. */
+.orchestrator-node {
+  --node-ink: var(--secondary);
+  position: absolute;
+  display: flex;
+  width: 168px;
+  height: 66px;
+  box-sizing: border-box;
+  flex-direction: column;
+  justify-content: center;
+  gap: 2px;
+  padding: 6px 10px 6px 12px;
+  border: 0;
+  border-radius: var(--radius-panel);
+  background: var(--raised);
+  box-shadow:
+    inset 3px 0 0 var(--node-ink),
+    inset 0 0 0 1px var(--line);
+  color: var(--primary);
+  font: inherit;
+  text-align: left;
+}
+
+button.orchestrator-node:hover {
+  box-shadow:
+    inset 3px 0 0 var(--node-ink),
+    inset 0 0 0 1px var(--line-strong);
+}
+
+button.orchestrator-node:focus-visible {
+  outline: 2px solid var(--accent);
+  outline-offset: 2px;
+}
+
+.orchestrator-node[data-state="escalation"] {
+  --node-ink: var(--accent);
+}
+
+.orchestrator-node[data-state="working"] {
+  --node-ink: var(--status-working);
+}
+
+.orchestrator-node[data-state="runnable"] {
+  --node-ink: var(--status-idle);
+}
+
+.orchestrator-node[data-state="waiting"] {
+  --node-ink: var(--tertiary);
+}
+
+/* A gate is not work: a pill, with no ground of its own. */
+.orchestrator-node[data-state="gate"] {
+  --node-ink: var(--status-waiting);
+  border-radius: 33px;
+  padding-left: 16px;
+  background: var(--surface);
+  box-shadow: inset 0 0 0 1px var(--status-waiting);
+}
+
+.orchestrator-node[data-stalled],
+.orchestrator-node[data-risk="late"],
+.orchestrator-node[data-risk="overdue"] {
+  box-shadow:
+    inset 3px 0 0 var(--node-ink),
+    inset 0 0 0 1.5px var(--danger);
+}
+
+.orchestrator-node[data-state="gate"][data-stalled] {
+  box-shadow: inset 0 0 0 1.5px var(--danger);
+}
+
+.orchestrator-node-head {
+  display: flex;
+  min-width: 0;
+  align-items: center;
+  gap: 6px;
+  font-size: 11px;
+}
+
+.orchestrator-node-id {
+  color: var(--secondary);
+  font-variant-numeric: tabular-nums;
+}
+
+.orchestrator-node-state {
+  color: var(--node-ink);
+  font-weight: 600;
+}
+
+.orchestrator-node-flag {
+  padding: 0 6px;
+  border-radius: var(--radius-pill);
+  background: color-mix(in srgb, var(--danger) 14%, transparent);
+  color: var(--danger);
+  font-size: 10px;
+  line-height: 15px;
+}
+
+.orchestrator-node-flag[data-tone="warning"] {
+  background: color-mix(in srgb, var(--status-working) 16%, transparent);
+  color: var(--status-working);
+}
+
+.orchestrator-node-title {
+  overflow: hidden;
+  font-size: 12px;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+.orchestrator-node-meta {
+  overflow: hidden;
+  min-height: 14px;
+  color: var(--secondary);
+  font-size: 10.5px;
+  font-variant-numeric: tabular-nums;
+  text-overflow: ellipsis;
+  white-space: nowrap;
 }

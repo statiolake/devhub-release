@@ -245,6 +245,7 @@ function toWireConfig(config: Config): SettingsConfigWire {
 		})),
 		terminal: {
 			macOptionIsMeta: config.terminal.macOptionIsMeta,
+			remoteClipboardRead: config.terminal.remoteClipboardRead,
 		},
 		voice: { enabled: config.voice.enabled, model: config.voice.model },
 		keybindings: {
@@ -263,7 +264,10 @@ function toWireConfig(config: Config): SettingsConfigWire {
 			events: config.orchestrator.events,
 			usageThresholds: config.orchestrator.usage_thresholds,
 			deliveryInterval: config.orchestrator.delivery_interval,
+			needsActionReminder: config.orchestrator.needs_action_reminder,
+			reviewInterval: config.orchestrator.review_interval,
 			savingThreshold: config.orchestrator.saving_threshold,
+			forkDeliveries: config.orchestrator.fork_deliveries,
 			githubProjects: config.orchestrator.github.projects,
 			githubInterval: config.orchestrator.github.interval,
 			timers: config.orchestrator.timers,
@@ -406,6 +410,7 @@ function fromWireConfig(wire: SettingsConfigWire): Config {
 		})),
 		terminal: {
 			macOptionIsMeta: wire.terminal.macOptionIsMeta,
+			remoteClipboardRead: wire.terminal.remoteClipboardRead,
 		},
 		voice: { enabled: wire.voice.enabled, model: wire.voice.model },
 		keybindings: {
@@ -424,7 +429,10 @@ function fromWireConfig(wire: SettingsConfigWire): Config {
 			events: wire.orchestrator.events,
 			usage_thresholds: wire.orchestrator.usageThresholds,
 			delivery_interval: wire.orchestrator.deliveryInterval,
+			needs_action_reminder: wire.orchestrator.needsActionReminder,
+			review_interval: wire.orchestrator.reviewInterval,
 			saving_threshold: wire.orchestrator.savingThreshold,
+			fork_deliveries: wire.orchestrator.forkDeliveries,
 			github: {
 				projects: wire.orchestrator.githubProjects,
 				interval: wire.orchestrator.githubInterval,

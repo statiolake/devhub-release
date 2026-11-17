@@ -1,7 +1,7 @@
 /**
  * Where the Orchestrator screen's left pane was, for the next time it is
- * shown: the tab, the task open over the board, how far it was scrolled,
- * and the answers being written.
+ * shown: the tab, the task open over the questions or the diagram, how far
+ * it was scrolled, and the answers being written.
  *
  * The left pane unmounts whenever the Orchestrator row is not selected
  * (`AgentsApp`), but this page lives for the session, so a module is enough:
@@ -19,7 +19,10 @@
 import type { OrchestratorViewWire } from "../../ipc/contract";
 import { devhub } from "./client";
 
-export type BoardTab = "board" | "terminal";
+/** The questions, the Terminal, the plan's diagram. */
+export type BoardTab = "board" | "terminal" | "graph";
+
+const TABS: readonly BoardTab[] = ["board", "terminal", "graph"];
 
 const TAB_KEY = "devhub.orchestrator.tab";
 
@@ -31,10 +34,17 @@ export interface ThreadScroll {
 
 export interface OrchestratorMemory {
   tab: BoardTab | undefined;
-  /** The lanes folded shut: 待機 and 完了 fold; 完了 starts shut. */
-  folded: { waiting: boolean; closed: boolean };
-  /** The task open over the board, and whether it was done then. */
-  task: { readonly id: number; readonly done: boolean } | undefined;
+  /**
+   * The task open over a page, whether it was done then, and the page it
+   * was opened from.
+   */
+  task:
+    | {
+        readonly id: number;
+        readonly done: boolean;
+        readonly from: "board" | "graph";
+      }
+    | undefined;
   /** Per `task:<id>`. */
   readonly scroll: Map<string, ThreadScroll>;
   /** The unsent answer, per escalation (one question each). */
@@ -44,7 +54,6 @@ export interface OrchestratorMemory {
 function fresh(): OrchestratorMemory {
   return {
     tab: undefined,
-    folded: { waiting: false, closed: true },
     task: undefined,
     scroll: new Map(),
     drafts: new Map(),
@@ -63,9 +72,8 @@ export function forgetOrchestratorMemory(): void {
 export function rememberedTab(): BoardTab {
   if (memory.tab !== undefined) return memory.tab;
   try {
-    return window.sessionStorage.getItem(TAB_KEY) === "terminal"
-      ? "terminal"
-      : "board";
+    const kept = window.sessionStorage.getItem(TAB_KEY);
+    return TABS.find((one) => one === kept) ?? "board";
   } catch {
     return "board";
   }
@@ -81,13 +89,15 @@ export function rememberTab(tab: BoardTab): void {
 }
 
 /**
- * What the left pane shows now, by id: the task open over the board, if
- * the board is the tab in front (the Terminal tab is named as the board
- * is). Read off this memory, which every move updates.
+ * What the left pane shows now, by id: the task open over the tab in front
+ * (the Terminal tab and the diagram are named as the questions are). Read
+ * off this memory, which every move updates.
  */
 export function orchestratorView(): OrchestratorViewWire {
-  if (rememberedTab() === "terminal") return { kind: "board" };
-  return memory.task === undefined
+  const tab = rememberedTab();
+  return memory.task === undefined ||
+    tab === "terminal" ||
+    memory.task.from !== tab
     ? { kind: "board" }
     : { kind: "task", id: memory.task.id };
 }

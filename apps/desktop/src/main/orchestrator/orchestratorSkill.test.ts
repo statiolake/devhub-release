@@ -248,7 +248,12 @@ describe("the /devhub-orchestrator skill", () => {
 			"回答待ち",
 			"処理中",
 			"待機",
-			"task status T waiting --note",
+			"task gate new --before",
+			"--by",
+			"task plan",
+			"--deadline",
+			"--scope",
+			"--recommend",
 			"escalation new --task",
 			"escalation withdraw",
 			"{EVENT}",
@@ -257,7 +262,8 @@ describe("the /devhub-orchestrator skill", () => {
 			"escalation_answered",
 			"needs_action",
 			"--json status",
-			"task.changed",
+			"task.runnable",
+			"escalation_withdrawn",
 			"pr=",
 			"fork",
 			"delivery_interval",
@@ -281,6 +287,41 @@ describe("the /devhub-orchestrator skill", () => {
 				word,
 				found: true,
 			});
+	});
+});
+
+describe("planning every task: a DAG, real dependencies over dates", () => {
+	it("the charter and the skill say to place every task in the plan, wait on edges and gates with a satisfier, and on a date only when it is one", () => {
+		const skill = orchestratorSkillText("devhub");
+		for (const text of [ORCHESTRATOR_CHARTER, skill]) {
+			expect(text).toContain("DAG");
+			expect(text).toMatch(/段階のある仕事はタスクに分けて辺でつなぐ/u);
+			expect(text).toContain("task gate new --before");
+			expect(text).toContain("日付はなるべく使わない");
+			expect(text).toContain("ポーリング");
+			expect(text).toMatch(/--by.*必須/u);
+			expect(text).toContain("unplaced");
+			expect(text).toContain("stalled");
+			expect(text).toContain("scope_conflict");
+			expect(text).toContain("task conflict");
+			expect(text).toContain("--integrates");
+			expect(text).toContain("--recommend");
+			expect(text).toContain("--after esc=X");
+			expect(text).toContain("その Issue をリンクしたタスク");
+			// No manual status, no --until on a task.
+			expect(text).not.toContain("task status");
+			expect(text).not.toContain("--check-at");
+			expect(text).not.toContain("task-done");
+		}
+		expect(ORCHESTRATOR_CHARTER).toContain(
+			"状態は計画から決まり、手で付けない",
+		);
+		expect(ORCHESTRATOR_CHARTER).toContain(
+			"待っている側ではなくそこを知らせる",
+		);
+		expect(ORCHESTRATOR_CHARTER).toContain(
+			"安全な推奨がないなら、その質問はまだ早い",
+		);
 	});
 });
 
@@ -329,7 +370,11 @@ describe("the /devhub-orchestrator skill's event table", () => {
 				ws: "docs",
 				breach: { clause: "no_task" },
 			},
-			{ type: "task.changed", taskId: 15, reasons: ["due"] },
+			{
+				type: "task.runnable",
+				task: { id: 16, title: "UI" },
+				via: ["task=15 完了"],
+			},
 		] as const)
 			expect(text).toContain(eventLine(event, 0));
 	});

@@ -43,7 +43,13 @@ function failureText(error: unknown): string {
 export class NeovimHost {
 	readonly #options: NeovimHostOptions;
 	readonly #pages = new Map<number, HostPort>();
-	readonly #clipboardReads = new Map<number, (text: string) => void>();
+	readonly #clipboardReads = new Map<
+		number,
+		{
+			readonly resolve: (text: string) => void;
+			readonly reject: (error: Error) => void;
+		}
+	>();
 	#nextClipboardRead = 1;
 	readonly #sessions: NeovimUiSessions<number>;
 
@@ -52,11 +58,15 @@ export class NeovimHost {
 		this.#sessions = new NeovimUiSessions<number>({
 			connect: options.connect,
 			clipboard: {
-				read: () =>
-					new Promise((resolve) => {
+				read: (socketPath) =>
+					new Promise((resolve, reject) => {
 						const rid = this.#nextClipboardRead++;
-						this.#clipboardReads.set(rid, resolve);
-						options.post({ type: "clipboard-read", rid });
+						this.#clipboardReads.set(rid, { resolve, reject });
+						options.post({
+							type: "clipboard-read",
+							rid,
+							...(socketPath === undefined ? {} : { socketPath }),
+						});
 					}),
 				write: (text) => {
 					options.post({ type: "clipboard-write", text });
@@ -107,7 +117,8 @@ export class NeovimHost {
 			case "clipboard": {
 				const read = this.#clipboardReads.get(message.rid);
 				this.#clipboardReads.delete(message.rid);
-				read?.(message.text);
+				if (message.refused === undefined) read?.resolve(message.text);
+				else read?.reject(new Error(message.refused));
 				return;
 			}
 		}

@@ -25,6 +25,7 @@ describe("what the devhub command sends", () => {
 			[
 				"activate",
 				"add-agent",
+				"clipboard",
 				"metrics",
 				"open",
 				"ping",

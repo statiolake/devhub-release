@@ -23,8 +23,13 @@ export type ToNeovimHost =
 	  }
 	/** Let go of a Workspace's UI without saying so: it is closing. */
 	| { readonly type: "detach"; readonly workspaceId: string }
-	/** The answer to `clipboard-read`. */
-	| { readonly type: "clipboard"; readonly rid: number; readonly text: string };
+	/** The answer to `clipboard-read`: the text, or why it is not given. */
+	| {
+			readonly type: "clipboard";
+			readonly rid: number;
+			readonly text: string;
+			readonly refused?: string;
+	  };
 
 export type FromNeovimHost =
 	| {
@@ -43,5 +48,10 @@ export type FromNeovimHost =
 			readonly workspaceId: string;
 			readonly name: string;
 	  }
-	| { readonly type: "clipboard-read"; readonly rid: number }
+	| {
+			readonly type: "clipboard-read";
+			readonly rid: number;
+			/** The Neovim's socket as main named it (`NeovimClipboard.read`). */
+			readonly socketPath?: string;
+	  }
 	| { readonly type: "clipboard-write"; readonly text: string };

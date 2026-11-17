@@ -21,7 +21,14 @@
  * as a subagent that ends leaves the column.
  */
 
-import { useEffect, useId, useState, type ReactNode } from "react";
+import {
+  createContext,
+  useContext,
+  useEffect,
+  useId,
+  useState,
+  type ReactNode,
+} from "react";
 import type { EntryId, RunningTask } from "../../model/conversation";
 import { useConversationActions } from "./ConversationContext";
 import { ChevronDownIcon, ChevronRightIcon, StopIcon } from "./icons";
@@ -53,6 +60,18 @@ function useNow(ticking: boolean): number {
   return now;
 }
 
+/**
+ * What else a pane's owner puts in this footer, above its own row: the
+ * Orchestrator's forks of its session (`OrchestratorForks`), its background
+ * work that is not the CLI's. Nothing, for every other Agent.
+ */
+export const ComposerFooterExtra = createContext<ReactNode>(null);
+
+/** The time now, moving once a second while `ticking`: for what counts up beside the composer. */
+export function useTickingNow(ticking: boolean): number {
+  return useNow(ticking);
+}
+
 export function backgroundSentence(count: number): string {
   return count === 1 ? "1 background task" : `${count} background tasks`;
 }
@@ -68,6 +87,7 @@ export function ComposerFooter({
   /** What stands at the right of the row: the context readout. */
   readonly readout: ReactNode;
 }) {
+  const extra = useContext(ComposerFooterExtra);
   const [open, setOpen] = useState(false);
   const list = useId();
   const sentence = backgroundSentence(tasks.length);
@@ -77,6 +97,7 @@ export function ComposerFooter({
   );
   return (
     <div className="conversation-footer">
+      {extra}
       <div className="conversation-footer-row">
         {tasks.length === 0 ? null : (
           <button

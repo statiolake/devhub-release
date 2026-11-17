@@ -1073,7 +1073,8 @@ the view is in the history. A copy reaches the system clipboard as tmux's
 `set-clipboard` would send it to a terminal: on `%paste-buffer-changed`, with
 `set-clipboard` not `off`, the buffer is written through main
 (`writeClipboard`) — so does a script's `set-buffer`, which tmux itself would
-not send. The wheel over a pane whose program does not take it runs tmux's
+not send. DevHub's server starts with `set-clipboard on`, so a program's OSC 52
+makes such a buffer too (`docs/clipboard.md`). The wheel over a pane whose program does not take it runs tmux's
 `WheelUpPane`/`WheelDownPane` (into copy mode, then the mode table's
 `scroll-up`), aimed at that pane. A drag, double- and
 triple-click are tmux's with the mouse's position ("The mouse: selection and

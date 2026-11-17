@@ -499,6 +499,10 @@ nothing that names the length. Point isolated runs at something like `~/.dhX`.
 
 ## Clipboard
 
+The whole of it — Neovim's provider, `devhub clipboard`, the `pbcopy`/`xclip`
+on a host's panes, tmux buffers, OSC 52, and reading the Mac's clipboard from
+a host — is `docs/clipboard.md`. This section is copy mode's part.
+
 Copying in tmux's copy-mode — on the host as much as on the Mac — reaches the
 Mac's clipboard through **OSC 52**, `ESC ] 52 ; c ; <base64> BEL`. It is the
 only route there is over SSH: the host has no `pbcopy`, and DevHub's pane is
@@ -543,11 +547,13 @@ says nothing about it. Piping to tmux itself works everywhere, because tmux
 bind -T copy-mode-vi y send -X copy-pipe-and-cancel "tmux load-buffer -w -"
 ```
 
-These three lines belong in the `tmux.conf` DevHub's own tmux server reads —
-the one in DevHub's config directory, beside `settings.toml`, not
-`~/.tmux.conf`, which belongs to the tmux you run yourself. DevHub does not
-write it, and sets no `set-clipboard` of its own, so until that line is there
-tmux stays on its default of `external` and copy-mode copies nothing.
+These lines belong in the `tmux.conf` DevHub's own tmux server reads — the one
+in DevHub's config directory, beside `settings.toml`, not `~/.tmux.conf`,
+which belongs to the tmux you run yourself. DevHub's server starts with `set -s
+set-clipboard on` before that config (`docs/clipboard.md`, OSC 52), so the line
+is only needed to say it again; a config that sets `external` or `off` is
+obeyed. On a host's pane `pbcopy` and `xclip` are DevHub's too, so a binding
+that pipes to either reaches the Mac.
 
 ## What DevHub does on a host, from the app's side
 

@@ -8,6 +8,7 @@
  */
 
 import { describe, expect, it } from "vitest";
+import { CLIPBOARD_NEOVIM_CMD } from "./terminalClipboardShims.js";
 import {
 	ManagedNeovims,
 	MAX_SOCKET_PATH_BYTES,
@@ -258,7 +259,7 @@ describe("the first jump into a Workspace", () => {
 		});
 		expect(result).toEqual({ started: true });
 		expect(w.log).toEqual([
-			`open ${WORKSPACE.workspaceId} /opt/homebrew/bin/nvim --headless --listen ${SOCKET} -> %1`,
+			`open ${WORKSPACE.workspaceId} /opt/homebrew/bin/nvim --cmd ${CLIPBOARD_NEOVIM_CMD} --headless --listen ${SOCKET} -> %1`,
 		]);
 		expect(w.server()?.opens()).toEqual([["/src/widget/a b.ts", 12, 4, null]]);
 		expect(neovims.paneOf(WORKSPACE.workspaceId)).toBe("%1");
@@ -386,7 +387,7 @@ describe("a jump after that Neovim has gone", () => {
 		const result = await neovims.open(WORKSPACE, { path: "/src/widget/b.ts" });
 		expect(result).toEqual({ started: true });
 		expect(w.log.filter((line) => line.startsWith("open"))).toEqual([
-			`open ${WORKSPACE.workspaceId} /opt/homebrew/bin/nvim --headless --listen ${SOCKET} -> %2`,
+			`open ${WORKSPACE.workspaceId} /opt/homebrew/bin/nvim --cmd ${CLIPBOARD_NEOVIM_CMD} --headless --listen ${SOCKET} -> %2`,
 		]);
 	});
 

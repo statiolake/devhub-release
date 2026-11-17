@@ -1,5 +1,5 @@
 import { describe, expect, it } from "vitest";
-import { eventLine, type OrchestratorEvent } from "./events.js";
+import { eventLine } from "./events.js";
 import {
 	findItem,
 	InvariantWatch,
@@ -193,54 +193,68 @@ describe("the invariant, about tasks", () => {
 			dispatch: () => undefined,
 			now: () => 0,
 		});
-		watch.observe(reading, true);
+		watch.observe(reading);
 		expect(watch.due().map((event) => eventLine(event, 0))).toEqual([
 			"[needs_action] task=7「API整理」 ws=api — idle",
 		]);
 	});
 });
 
-describe("a 待機 task's subjects", () => {
-	it("are said as task.changed when they move, not at the first look", () => {
-		const said: OrchestratorEvent[] = [];
-		const watch = new InvariantWatch({
-			dispatch: (event) => said.push(event),
-			now: () => 0,
-		});
+describe("a 待機 task: waiting in the plan", () => {
+	it("is settled: it is never the subject nudged, whatever its links do", () => {
 		const waiting = task({ status: "waiting", links: [PR] });
-		const pr = (state: "open" | "merged"): ItemFacts => ({
-			...issue(),
-			kind: "pr",
-			state,
-			item: { repo: "acme/app", number: 9, url: PR },
+		const reading = readInvariant({
+			items: [issue()],
+			agents: [agent({ status: "idle" })],
+			tasks: [waiting],
 		});
-		const read = (state: "open" | "merged", status = "idle") =>
-			readInvariant({
-				items: [pr(state)],
-				agents: [agent({ status })],
-				tasks: [waiting],
-			});
-		watch.observe(read("open"), true);
-		watch.observe(read("open"), true);
-		expect(said).toEqual([]);
-		watch.observe(read("merged"), true);
-		expect(said).toEqual([
-			{ type: "task.changed", taskId: 7, reasons: ["subjects_changed"] },
-		]);
-		// Its agent going to work moves it too.
-		watch.observe(read("merged", "working"), true);
-		expect(said).toHaveLength(2);
-		// Nothing is said with no orchestrator.
-		watch.observe(read("open"), false);
-		expect(said).toHaveLength(2);
+		expect(reading.tasks.get(7)).toBeUndefined();
 	});
 });
 
-describe("the watch's state print", () => {
-	it("changes when the subject's facts move, so saving can tell new from said again", () => {
+describe("the plan's subjects", () => {
+	it("are each a line of their own, named by node, clause and detail", () => {
 		const watch = new InvariantWatch({
 			dispatch: () => undefined,
-			now: () => 5,
+			now: () => 0,
+		});
+		watch.observe(
+			readInvariant({
+				items: [],
+				agents: [],
+				tasks: [],
+				plan: [
+					{
+						key: "t3 unplaced",
+						node: "t3",
+						title: "UI",
+						breach: { clause: "unplaced", detail: "期限がない" },
+					},
+					{
+						key: "g2 stalled",
+						node: "g2",
+						breach: { clause: "stalled", detail: "task=4 が待っている" },
+					},
+				],
+			}),
+		);
+		expect(watch.due().map((event) => eventLine(event, 0))).toEqual([
+			"[needs_action] task=3「UI」 — unplaced: 期限がない",
+			"[needs_action] gate=2 — stalled: task=4 が待っている",
+		]);
+		expect(watch.needsAction().map((one) => [one.kind, one.subject])).toEqual([
+			["plan", "plan t3 unplaced"],
+			["plan", "plan g2 stalled"],
+		]);
+	});
+});
+
+describe("the watch's edge", () => {
+	it("moves when the subject re-enters or its clause changes, not when its facts move", () => {
+		const clock = { now: 5 };
+		const watch = new InvariantWatch({
+			dispatch: () => undefined,
+			now: () => clock.now,
 		});
 		const read = (status: string, checks: "passing" | "failing") =>
 			readInvariant({
@@ -258,15 +272,21 @@ describe("the watch's state print", () => {
 				agents: [agent({ status })],
 				tasks: [task()],
 			});
-		watch.observe(read("idle", "passing"), true);
+		watch.observe(read("idle", "passing"));
 		const line = watch.due()[0]!;
-		const first = watch.print(line);
-		watch.observe(read("idle", "passing"), true);
-		expect(watch.print(line)).toBe(first);
-		watch.observe(read("idle", "failing"), true);
-		expect(watch.print(line)).not.toBe(first);
-		watch.observe(read("working", "failing"), true);
-		expect(watch.print(line)).toBeUndefined();
+		const first = watch.edge(line);
+		expect(first).toBe("5 idle");
+		watch.observe(read("idle", "passing"));
+		expect(watch.edge(line)).toBe(first);
+		// Its checks failing is status's, not an edge.
+		watch.observe(read("idle", "failing"));
+		expect(watch.edge(line)).toBe(first);
+		watch.observe(read("working", "failing"));
+		expect(watch.edge(line)).toBeUndefined();
+		// Back: since moved, a new edge.
+		clock.now = 9;
+		watch.observe(read("idle", "failing"));
+		expect(watch.edge(line)).toBe("9 idle");
 	});
 });
 

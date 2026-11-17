@@ -48,6 +48,9 @@ func TestRequestFixture(t *testing.T) {
 	add(attach)
 	add(Request{Kind: "wait-ended", WaitMarkerPath: "/tmp/devhub-wait-0a/marker"})
 	add(Request{Kind: "ping"})
+	copied := "yanked\n"
+	add(Request{Kind: "clipboard", Op: "copy", Text: &copied, Machine: "ssh:box"})
+	add(Request{Kind: "clipboard", Op: "paste"})
 	got := bytes.Join(lines, nil)
 	if os.Getenv("DEVHUB_UPDATE_FIXTURE") == "1" {
 		if err := os.WriteFile("testdata/requests.jsonl", got, 0o644); err != nil {

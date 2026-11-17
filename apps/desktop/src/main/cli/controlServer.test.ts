@@ -36,6 +36,8 @@ function everythingSaysOk(): ControlHandlers {
 		metrics: () => Promise.resolve("ok"),
 		tell: () => Promise.resolve({ message: "ok", data: {} }),
 		version: () => Promise.resolve("ok"),
+		clipboardWrite: () => Promise.resolve(),
+		clipboardRead: () => Promise.resolve("from the Mac"),
 		personStarted: () => undefined,
 	};
 }
@@ -147,8 +149,22 @@ describe("the DevHub control socket", () => {
 				calls.push("metrics");
 				return Promise.resolve('{"processes":[]}');
 			},
+			clipboardWrite: (text, machine) => {
+				calls.push(
+					`copy ${String(text.length)}${machine ? ` on=${machine}` : ""}`,
+				);
+				macClipboard = text;
+				return Promise.resolve();
+			},
+			clipboardRead: (machine) => {
+				calls.push(`paste${machine ? ` on=${machine}` : ""}`);
+				if (machine === "ssh:closed")
+					return Promise.reject(new Error("reading is off"));
+				return Promise.resolve(macClipboard);
+			},
 		});
 	});
+	let macClipboard = "";
 
 	afterEach(async () => {
 		await server?.close();
@@ -157,6 +173,47 @@ describe("the DevHub control socket", () => {
 
 	it("is readable by its owner and nobody else", () => {
 		expect(statSync(socketPath).mode & 0o777).toBe(0o600);
+	});
+
+	/**
+	 * `devhub clipboard copy|paste` from a host's pane: the text goes to the
+	 * Mac and comes back as the paste's data, 16 MiB of it at most, and a
+	 * refused paste says why. A large request is read in time linear in its
+	 * size (the chunks joined once), so it costs main no more than its copy.
+	 */
+	it("carries the clipboard both ways, 16 MiB at most", async () => {
+		const big = "x".repeat(16 * 1024 * 1024);
+		expect(
+			await ask(
+				socketPath,
+				`${JSON.stringify({ kind: "clipboard", op: "copy", text: big, machine: "ssh:box" })}\n`,
+			),
+		).toEqual({ ok: true, message: "" });
+		const pasted = await ask(
+			socketPath,
+			`${JSON.stringify({ kind: "clipboard", op: "paste", machine: "ssh:box" })}\n`,
+		);
+		expect(pasted.ok).toBe(true);
+		expect((pasted.data as { text: string }).text.length).toBe(big.length);
+		const over = await ask(
+			socketPath,
+			`${JSON.stringify({ kind: "clipboard", op: "copy", text: `${big}é` })}\n`,
+		);
+		expect(over).toEqual({
+			ok: false,
+			message: "the text is over 16 MiB, so nothing was copied",
+		});
+		expect(
+			await ask(
+				socketPath,
+				`${JSON.stringify({ kind: "clipboard", op: "paste", machine: "ssh:closed" })}\n`,
+			),
+		).toEqual({ ok: false, message: "reading is off" });
+		expect(calls).toEqual([
+			"copy 16777216 on=ssh:box",
+			"paste on=ssh:box",
+			"paste on=ssh:closed",
+		]);
 	});
 
 	/** `devhub` on its own: the one request that carries nothing with it. */

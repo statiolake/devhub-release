@@ -239,7 +239,7 @@ Then tell the person which agent took it (id, workspace, branch).
 ## Work with no Issue yet (e.g. investigating logs to write one)
 
     devhub --tell workspace open ~/src/REPO --worktree investigate-api-500s
-    devhub --tell task new --title "API 500 エラーの調査" --status in_progress     # prints its id, 12 here
+    devhub --tell task new --title "API 500 エラーの調査" --scope src/api/     # prints its id, 12 here
     devhub --tell agent new --workspace ~/src/REPO_investigate-api-500s --profile claude --gui --managed --task 12 --name "API 500s" --prompt "..."
 
 - \`--worktree\` makes the branch (from origin's default) and its worktree,

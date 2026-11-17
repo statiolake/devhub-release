@@ -13,7 +13,6 @@ import {
   fireEvent,
   render,
   screen,
-  within,
 } from "@testing-library/react";
 import { afterEach, describe, expect, it, vi } from "vitest";
 import type { AppSnapshot } from "../../ipc/appShell";
@@ -65,6 +64,7 @@ function mount(board: Partial<OrchestratorBoardWire>) {
                 id: "o",
                 label: "orchestrator",
                 root: "/o",
+                location: { kind: "local" },
                 agents: [{ id: "orch" }],
               },
             ],
@@ -112,28 +112,26 @@ describe("the header's +", () => {
 });
 
 describe("a request on the board", () => {
-  it("is a 待機 task carrying the person's words: 送信待ち until it is delivered", () => {
+  it("is a task in the plan carrying the person's words: 送信待ち until it is delivered", () => {
     mount({
-      waiting: [
+      inProgress: [
         taskWire({
           id: 4,
           title: "ログを調べる",
-          status: "waiting",
           request: { text: "ログを調べる", at: Date.now() },
         }),
         taskWire({
           id: 5,
           title: "CSV を直す",
-          status: "waiting",
           request: { text: "CSV を直す", at: Date.now(), sentAt: Date.now() },
         }),
       ],
     });
-    const lane = screen.getByRole("region", { name: "待機" });
-    expect(within(lane).getByText("依頼 · 送信待ち")).toBeInTheDocument();
-    expect(within(lane).getByText("依頼")).toBeInTheDocument();
-    expect(lane.querySelector(".orchestrator-lane-count")).toHaveTextContent(
-      "2",
+    fireEvent.click(screen.getByRole("tab", { name: "グラフ" }));
+    expect(screen.getByRole("button", { name: /ログを調べる/u })).toBeVisible();
+    fireEvent.click(screen.getByRole("button", { name: /ログを調べる/u }));
+    expect(document.querySelector(".orchestrator-reading")).toHaveTextContent(
+      "送信待ち",
     );
     // There is no lane of requests apart from the tasks.
     expect(screen.queryByRole("region", { name: "依頼" })).toBeNull();

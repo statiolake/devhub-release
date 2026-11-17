@@ -1,11 +1,11 @@
 /**
  * The one-time conversion of the orchestrator's files from before tasks
  * (`docs/orchestrator.md`, "Tasks: where they came from"): the escalations
- * (threads with lanes), the work records, the memos, the priorities and
- * the person's requests become tasks and escalations (`model/tasks.ts`).
+ * (threads with lanes), the work records, the memos and the person's
+ * requests become tasks and escalations (`model/tasks.ts`).
  *
  * - **Each escalation** becomes task #(its id), keeping its title, links,
- *   labels, agents and rank (its priority and rank note are the task's):
+ *   labels and agents (its rank is dropped):
  *   - 要回答 → 処理中 with one open escalation (#same id): its latest question;
  *   - 対応中 → 処理中; 待機中 → 待機, its trigger the wait's note and its
  *     `--at` the task's check-back time; closed → done, with the close note;
@@ -21,8 +21,9 @@
  *   item (else a new task, linked to it, titled with its ref); an agent's
  *   (`issue=pending` work) join the task it is bound to, else a new one.
  * - **The memos** land on the same task (an escalation's on its own, a
- *   request's on its task), a new one made when none fits; **the
- *   priorities** on the task they find, and are dropped otherwise.
+ *   request's on its task), a new one made when none fits.
+ * - **The priorities** (`orchestrator-priorities.json`) are not read: the
+ *   file is moved aside with the rest (`main/orchestrator/taskStore.ts`).
  *
  * An agent ends up bound to one open task at most: the newest of those it
  * was about. Done tasks keep theirs, as the work's history.
@@ -38,11 +39,31 @@ import {
   checkOptions,
 } from "./escalations.js";
 import {
-  TASKS_FILE_VERSION,
+  tasksFromJson,
   type Task,
   type TaskAgent,
   type TasksFile,
 } from "./tasks.js";
+import {
+  conditionFrom,
+  itemRef as gateItemRef,
+  type GateCondition,
+  type Satisfier,
+} from "./gateConditions.js";
+import type { Gate, NodeRef, PlanEdge } from "./plan.js";
+
+/**
+ * A task as version 1 kept it: a stored status, and a 待機 one's wait —
+ * its note, a time to look again, what woke it (`--until`, any of) and the
+ * condition met.
+ */
+export type V1Task = Omit<Task, "rev"> & {
+  readonly status: "waiting" | "in_progress";
+  readonly waitNote?: string;
+  readonly checkAt?: number;
+  readonly until?: readonly unknown[];
+  readonly wakeMet?: unknown;
+};
 
 export interface OldFiles {
   /** `escalations.json`, version 1. */
@@ -51,8 +72,6 @@ export interface OldFiles {
   readonly work?: unknown;
   /** `orchestrator-memos.json`, version 1 or 2. */
   readonly memos?: unknown;
-  /** `orchestrator-priorities.json`, version 1. */
-  readonly priorities?: unknown;
   /** `orchestrator-requests.json`, version 1. */
   readonly requests?: unknown;
 }
@@ -174,7 +193,7 @@ function workAgent(value: unknown): TaskAgent | undefined {
 
 /** The new file, from whichever of the old ones there were. */
 export function migrateOldFiles(old: OldFiles, now: number): TasksFile {
-  const tasks = new Map<number, Task>();
+  const tasks = new Map<number, V1Task>();
   const escalations: Escalation[] = [];
   const oldEscalations = isRecord(old.escalations)
     ? list(old.escalations["escalations"])
@@ -223,8 +242,6 @@ export function migrateOldFiles(old: OldFiles, now: number): TasksFile {
           : last.kind === "wait"
             ? "waiting"
             : "in_progress";
-    const priority = value["priority"];
-    const rankNote = str(value["rankNote"]);
     const linked = safeLinks(list(value["links"]), value["linkLabels"]);
     const agents = list(value["agents"])
       .filter((one): one is string => typeof one === "string" && one !== "")
@@ -241,10 +258,6 @@ export function migrateOldFiles(old: OldFiles, now: number): TasksFile {
         : {}),
       ...linked,
       agents,
-      ...(priority === "high" || priority === "low" ? { priority } : {}),
-      ...(rankNote === undefined || rankNote === ""
-        ? {}
-        : { priorityNote: rankNote.slice(0, 160) }),
       createdAt,
       updatedAt,
       ...(closed === undefined
@@ -342,8 +355,8 @@ export function migrateOldFiles(old: OldFiles, now: number): TasksFile {
     escalations.push({ id: nextEscalation++, ...one });
 
   let nextTask = Math.max(0, ...tasks.keys()) + 1;
-  const made = (task: Omit<Task, "id">): Task => {
-    const one = { id: nextTask, ...task } as Task;
+  const made = (task: Omit<V1Task, "id">): V1Task => {
+    const one = { id: nextTask, ...task } as V1Task;
     tasks.set(one.id, one);
     nextTask += 1;
     return one;
@@ -386,26 +399,26 @@ export function migrateOldFiles(old: OldFiles, now: number): TasksFile {
     requestTask.set(id, task.id);
   }
 
-  const openFirst = (all: Task[]) =>
+  const openFirst = (all: V1Task[]) =>
     all.sort(
       (a, b) =>
         Number(a.done !== undefined) - Number(b.done !== undefined) ||
         b.id - a.id,
     );
-  const taskLinking = (ref: string): Task | undefined =>
+  const taskLinking = (ref: string): V1Task | undefined =>
     openFirst(
       [...tasks.values()].filter((task) =>
         task.links.some((link) => itemRef(link) === ref),
       ),
     )[0];
-  const taskBinding = (agentId: string): Task | undefined =>
+  const taskBinding = (agentId: string): V1Task | undefined =>
     openFirst(
       [...tasks.values()].filter((task) =>
         task.agents.some((agent) => agent.agentId === agentId),
       ),
     )[0];
-  const put = (task: Task) => tasks.set(task.id, task);
-  const withAgents = (task: Task, agents: readonly TaskAgent[]): Task => ({
+  const put = (task: V1Task) => tasks.set(task.id, task);
+  const withAgents = (task: V1Task, agents: readonly TaskAgent[]): V1Task => ({
     ...task,
     agents: [
       ...task.agents.map(
@@ -474,8 +487,8 @@ export function migrateOldFiles(old: OldFiles, now: number): TasksFile {
     });
   }
 
-  // 4. Where a memo or a priority lands: the task its subject became.
-  const landing = (subject: string, create: boolean): Task | undefined => {
+  // 4. Where a memo lands: the task its subject became, else a new one.
+  const landing = (subject: string): V1Task | undefined => {
     const esc = /^esc (\d+)$/u.exec(subject);
     if (esc !== null) return tasks.get(Number(esc[1]));
     const req = /^req (\d+)$/u.exec(subject);
@@ -486,7 +499,7 @@ export function migrateOldFiles(old: OldFiles, now: number): TasksFile {
     if (subject.startsWith("item ")) {
       const ref = subject.slice(5).toLowerCase();
       const there = taskLinking(ref);
-      if (there !== undefined || !create) return there;
+      if (there !== undefined) return there;
       const match = /^([\w.-]+\/[\w.-]+)#(\d+)$/u.exec(ref);
       return made({
         title: subject.slice(5),
@@ -505,7 +518,7 @@ export function migrateOldFiles(old: OldFiles, now: number): TasksFile {
     if (subject.startsWith("agent ")) {
       const agentId = subject.slice(6);
       const there = taskBinding(agentId);
-      if (there !== undefined || !create) return there;
+      if (there !== undefined) return there;
       const agent = agentEntry(agentId, now);
       return made({
         title: agent.name,
@@ -532,30 +545,10 @@ export function migrateOldFiles(old: OldFiles, now: number): TasksFile {
       at = num(latest?.["at"]);
     }
     if (subject === undefined || !text?.trim() || at === undefined) continue;
-    const task = landing(subject, true);
+    const task = landing(subject);
     if (task === undefined || (task.memo !== undefined && task.memo.at >= at))
       continue;
     put({ ...task, memo: { text: text.trim().slice(0, 500), at } });
-  }
-
-  const book =
-    isRecord(old.priorities) && isRecord(old.priorities["priorities"])
-      ? old.priorities["priorities"]
-      : {};
-  for (const [subject, value] of Object.entries(book)) {
-    if (!isRecord(value)) continue;
-    const priority = value["priority"];
-    if (priority !== "high" && priority !== "normal" && priority !== "low")
-      continue;
-    const task = landing(subject, false);
-    if (task === undefined) continue;
-    const { priority: _p, priorityNote: _n, ...rest } = task;
-    const note = str(value["note"])?.trim();
-    put({
-      ...rest,
-      ...(priority === "normal" ? {} : { priority }),
-      ...(note ? { priorityNote: note.slice(0, 160) } : {}),
-    });
   }
 
   // 5. One open task per agent: the newest it is on.
@@ -567,17 +560,170 @@ export function migrateOldFiles(old: OldFiles, now: number): TasksFile {
     if (agents.length !== task.agents.length) put({ ...task, agents });
   }
 
-  return {
-    version: TASKS_FILE_VERSION,
-    nextTask,
-    nextEscalation,
-    ...(orchestrator === undefined
-      ? {}
-      : { orchestratorAgentId: orchestrator }),
-    tasks: [...tasks.values()].sort((a, b) => a.id - b.id),
-    // In the order they were asked: a task's past questions read in order.
-    escalations: escalations.sort(
-      (a, b) => a.question.at - b.question.at || a.id - b.id,
+  return migrateTasksV1(
+    {
+      version: 1,
+      nextTask,
+      nextEscalation,
+      ...(orchestrator === undefined
+        ? {}
+        : { orchestratorAgentId: orchestrator }),
+      tasks: [...tasks.values()].sort((a, b) => a.id - b.id),
+      // In the order they were asked: a task's past questions read in order.
+      escalations: escalations.sort(
+        (a, b) => a.question.at - b.question.at || a.id - b.id,
+      ),
+    },
+    now,
+  ).file;
+}
+
+/**
+ * Version 1 to 2 (`docs/orchestrator.md`, "The plan: from 待機"): the
+ * stored status is dropped — status is derived from the plan — and each
+ * open 待機 task's wait becomes nodes before it:
+ *
+ * - each `task-done:T` an edge `T → it` (one that would close a cycle, or
+ *   names no task, is left out);
+ * - the rest of the wait — its item and `cmd:` conditions, its time
+ *   (`--check-at`), or, with neither, its note as `external:` — one gate
+ *   before it, any of, as the wait was. Its satisfier is the clock for a
+ *   time alone; for an item, the open task that links it when there is
+ *   one, else the item's owner; otherwise `unknown`. Every such gate is
+ *   marked `migrated`, so its stalled nudge says to name the real one.
+ * - A wait already met (`wakeMet`), and a 処理中 or done task, get none:
+ *   nothing holds them now. A 待機 task with nothing to wait on becomes
+ *   runnable.
+ *
+ * Every task starts at `rev` 1; escalations are kept as they were (one
+ * from before recommendations has none: its answer goes to the
+ * orchestrator as words).
+ */
+export function migrateTasksV1(
+  value: unknown,
+  _now: number,
+): {
+  readonly file: TasksFile;
+  readonly gates: number;
+  readonly edges: number;
+} {
+  if (!isRecord(value))
+    return { file: tasksFromJson(value), gates: 0, edges: 0 };
+  const raw = list(value["tasks"]).filter(isRecord);
+  const ids = new Set(
+    raw.flatMap((one) =>
+      num(one["id"]) === undefined ? [] : [num(one["id"])!],
     ),
+  );
+  const gates: Gate[] = [];
+  const edges: PlanEdge[] = [];
+  const linking = (item: string, self: number) =>
+    raw.find(
+      (one) =>
+        num(one["id"]) !== self &&
+        !isRecord(one["done"]) &&
+        list(one["links"]).some(
+          (link) =>
+            typeof link === "string" &&
+            gateItemRef(link).toLowerCase() === gateItemRef(item).toLowerCase(),
+        ),
+    );
+  const tasks = raw.map((one) => {
+    const { status, waitNote, checkAt, until, wakeMet, ...rest } =
+      one as Record<string, unknown>;
+    const id = num(one["id"]);
+    const open = !isRecord(one["done"]);
+    if (
+      id === undefined ||
+      !open ||
+      status !== "waiting" ||
+      wakeMet !== undefined
+    )
+      return { ...rest, rev: 1 };
+    const conditions: GateCondition[] = [];
+    for (const condition of list(until)) {
+      if (isRecord(condition) && condition["kind"] === "task-done") {
+        const after = num(condition["task"]);
+        if (after === undefined || !ids.has(after) || after === id) continue;
+        const edge: PlanEdge = {
+          from: `t${String(after)}` as NodeRef,
+          to: `t${String(id)}` as NodeRef,
+        };
+        if (closesCycle(edges, edge)) continue;
+        edges.push(edge);
+        continue;
+      }
+      const read = conditionFrom(condition);
+      if (read !== undefined) conditions.push(read);
+    }
+    const at = num(checkAt);
+    if (at !== undefined) conditions.push({ kind: "time", at });
+    const note = str(waitNote)?.trim();
+    if (conditions.length === 0 && note !== undefined && note !== "")
+      conditions.push({ kind: "external", what: note.slice(0, 500) });
+    if (conditions.length === 0) return { ...rest, rev: 1 };
+    const item = conditions.find(
+      (condition): condition is GateCondition & { item: string } =>
+        "item" in condition,
+    );
+    const by: Satisfier = conditions.every(
+      (condition) => condition.kind === "time",
+    )
+      ? { kind: "clock" }
+      : item !== undefined
+        ? (() => {
+            const task = linking(item.item, id);
+            return task === undefined
+              ? {
+                  kind: "party" as const,
+                  name: `owner of ${gateItemRef(item.item)}`,
+                }
+              : { kind: "task" as const, task: num(task["id"])! };
+          })()
+        : { kind: "party", name: "unknown" };
+    const gate: Gate = {
+      id: gates.length + 1,
+      conditions: conditions.slice(0, 8),
+      by,
+      ...(note === undefined || note === ""
+        ? {}
+        : { note: note.slice(0, 500) }),
+      createdAt: num(one["updatedAt"]) ?? num(one["createdAt"]) ?? 0,
+      migrated: true,
+    };
+    gates.push(gate);
+    edges.push({
+      from: `g${String(gate.id)}` as NodeRef,
+      to: `t${String(id)}` as NodeRef,
+    });
+    return { ...rest, rev: 1 };
+  });
+  return {
+    file: tasksFromJson({
+      ...value,
+      version: 2,
+      tasks,
+      gates,
+      nextGate: gates.length + 1,
+      edges,
+    }),
+    gates: gates.length,
+    edges: edges.length,
   };
+}
+
+/** Whether `edge` closes a cycle among `edges`. */
+function closesCycle(edges: readonly PlanEdge[], edge: PlanEdge): boolean {
+  const seen = new Set<string>([edge.to]);
+  const queue: string[] = [edge.to];
+  while (queue.length > 0) {
+    const at = queue.shift()!;
+    if (at === edge.from) return true;
+    for (const one of edges)
+      if (one.from === at && !seen.has(one.to)) {
+        seen.add(one.to);
+        queue.push(one.to);
+      }
+  }
+  return false;
 }

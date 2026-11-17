@@ -56,6 +56,21 @@ func TestNvimIsTheTUIOutsideADevHubPane(t *testing.T) {
 	}
 }
 
+// The facts' --cmd goes ahead of the person's arguments, before their config,
+// and the --cmd finds the clipboard tools in DEVHUB_NVIM_SHIM: this
+// directory, whatever the pane's shell left in it.
+func TestNvimRunsTheFactsCmdFirst(t *testing.T) {
+	directory := t.TempDir()
+	fake := filepath.Join(directory, "real-nvim")
+	os.WriteFile(fake, []byte("#!/bin/sh\necho \"$* shim=$DEVHUB_NVIM_SHIM\"\n"), 0o755)
+	facts, _ := json.Marshal(NvimFacts{Nvim: fake, Tmux: "/bin/false", Cmd: []string{"lua vim.g.x = 1"}})
+	os.WriteFile(filepath.Join(directory, NvimFactsFile), facts, 0o644)
+	got := runNvim(t, directory, []string{"DEVHUB_NVIM_SHIM=/elsewhere"}, "--clean", "a.txt")
+	if got != "--cmd lua vim.g.x = 1 --clean a.txt shim="+directory+"\n" {
+		t.Fatalf("got %q", got)
+	}
+}
+
 func TestNvimSaysWhyWithDebug(t *testing.T) {
 	directory := nvimFixture(t)
 	for _, c := range []struct {

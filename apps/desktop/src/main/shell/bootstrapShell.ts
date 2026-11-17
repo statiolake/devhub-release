@@ -209,6 +209,9 @@ export async function bootstrapShell(userDataPath: string): Promise<void> {
 			controller.addAgentFromCli(profileId, args, cwd),
 		version: () => controller.versionFromCli(),
 		metrics: () => controller.metricsFromCli(),
+		clipboardWrite: (text, machine) =>
+			controller.clipboardWriteFromCli(text, machine),
+		clipboardRead: (machine) => controller.clipboardReadFromCli(machine),
 		tell: (command, origin, machine, as) =>
 			controller.tellFromCli(command, origin, machine, as),
 	});

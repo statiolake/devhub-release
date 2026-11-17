@@ -1,31 +1,25 @@
 import { describe, expect, it } from "vitest";
 import {
   CMD_DEFAULT_EVERY_MS,
-  WaitConditionError,
+  GateConditionError,
+  conditionFrom,
   conditionShort,
   conditionWords,
-  conditionsFrom,
+  isPerson,
   itemConditionMet,
-  parseWaitCondition,
-  type WaitCondition,
-} from "./waitConditions.js";
-import {
-  EMPTY_TASKS,
-  createTask,
-  setTaskStatus,
-  tasksFromJson,
-  wakeMet,
-} from "./tasks.js";
+  parseGateCondition,
+  parseSatisfier,
+  satisfierFrom,
+  satisfierWords,
+  type GateCondition,
+} from "./gateConditions.js";
 
 const time = (text: string) => Date.parse(text);
-const read = (text: string) => parseWaitCondition(text, time);
-const condition = (text: string): WaitCondition => {
-  const one = read(text);
-  if (!("condition" in one)) throw new Error("not a condition");
-  return one.condition;
-};
+const condition = (text: string): GateCondition =>
+  parseGateCondition(text, time);
+const read = condition;
 
-describe("--until: a 待機 task's wake conditions", () => {
+describe("a gate's conditions (task gate new --until)", () => {
   it("reads every item kind, by owner/repo#N or URL, as its canonical URL", () => {
     expect(condition("issue-closed:acme/web#123")).toEqual({
       kind: "issue-closed",
@@ -56,7 +50,7 @@ describe("--until: a 待機 task's wake conditions", () => {
     });
   });
 
-  it("reads a command with its interval, and a time as the wait's --check-at", () => {
+  it("reads a command with its interval, a time, and a party's word", () => {
     expect(condition("cmd:'curl -fsS https://x/health' every=15m")).toEqual({
       kind: "cmd",
       command: "curl -fsS https://x/health",
@@ -68,7 +62,12 @@ describe("--until: a 待機 task's wake conditions", () => {
       everyMs: CMD_DEFAULT_EVERY_MS,
     });
     expect(read("time:2026-11-20T09:00")).toEqual({
-      checkAt: Date.parse("2026-11-20T09:00"),
+      kind: "time",
+      at: Date.parse("2026-11-20T09:00"),
+    });
+    expect(read("external:'Bob の返事'")).toEqual({
+      kind: "external",
+      what: "Bob の返事",
     });
   });
 
@@ -77,14 +76,17 @@ describe("--until: a 待機 task's wake conditions", () => {
       try {
         read(text);
       } catch (error) {
-        expect(error).toBeInstanceOf(WaitConditionError);
+        expect(error).toBeInstanceOf(GateConditionError);
         return (error as Error).message;
       }
       throw new Error(`${text} was taken`);
     };
     expect(refused("deploy-done:x")).toMatch(
-      /not a condition\. It takes issue-closed:, issue-reopened:, pr-merged:, pr-closed:, pr-approved:, checks-passed:, checks-failed:, time:, cmd:/u,
+      /not a gate condition\. It takes issue-closed:, issue-reopened:, pr-merged:, pr-closed:, pr-approved:, checks-passed:, checks-failed:, cmd:, time:, external:/u,
     );
+    // Another task is an edge, not a condition.
+    expect(refused("task-done:7")).toMatch(/an edge of the plan: task after/u);
+    expect(refused("external:")).toMatch(/says what is waited for/u);
     expect(refused("issue-closed:")).toMatch(/needs an item/u);
     expect(refused("issue-closed:web#1")).toMatch(
       /not an Issue or a pull request/u,
@@ -114,7 +116,7 @@ describe("--until: a 待機 task's wake conditions", () => {
 
   it("is met by the item's facts as read, and never by facts not read", () => {
     const open = { state: "open" as const, review: "none", checks: "pending" };
-    const cases: [WaitCondition["kind"], object, boolean][] = [
+    const cases: [GateCondition["kind"], object, boolean][] = [
       ["issue-closed", { state: "closed" }, true],
       ["issue-closed", open, false],
       ["issue-reopened", open, true],
@@ -142,41 +144,37 @@ describe("--until: a 待機 task's wake conditions", () => {
     expect(itemConditionMet("issue-closed", undefined)).toBe(false);
   });
 
-  it("is kept with the task across a restart, with what was met; a new status clears both", () => {
-    const until = [
+  it("is read back from the file, and what does not read is left out", () => {
+    const kept = [
       condition("issue-closed:acme/web#123"),
       condition("cmd:'make check' every=5m"),
+      condition("time:2026-11-20T09:00"),
+      condition("external:'Bob'"),
     ];
-    const task = wakeMet(
-      createTask(1, { title: "待つ", waitNote: "#123 待ち", until }, 10),
-      "issue-closed acme/web#123",
-      20,
-    );
-    expect(task.until).toEqual(until);
-    const file = tasksFromJson(
-      JSON.parse(
-        JSON.stringify({ ...EMPTY_TASKS, nextTask: 2, tasks: [task] }),
-      ),
-    );
-    expect(file.tasks[0]).toMatchObject({
-      until,
-      wakeMet: { condition: "issue-closed acme/web#123", at: 20 },
-    });
-    // Met once: not again.
-    expect(wakeMet(file.tasks[0]!, "cmd …", 30).wakeMet?.at).toBe(20);
-    const moved = setTaskStatus(file.tasks[0]!, "waiting", { note: "別" }, 40);
-    expect(moved.until).toBeUndefined();
-    expect(moved.wakeMet).toBeUndefined();
-    expect(() =>
-      setTaskStatus(file.tasks[0]!, "in_progress", { until }, 40),
-    ).toThrow(/--until is what wakes a 待機 task/u);
-    // A condition that does not read is left out, not the task.
+    for (const one of kept)
+      expect(conditionFrom(JSON.parse(JSON.stringify(one)))).toEqual(one);
+    expect(conditionFrom({ kind: "nope" })).toBeUndefined();
     expect(
-      conditionsFrom([
-        { kind: "nope" },
-        { kind: "cmd", command: "x", everyMs: 1 },
-        until[0],
-      ]),
-    ).toEqual([until[0]]);
+      conditionFrom({ kind: "cmd", command: "x", everyMs: 1 }),
+    ).toBeUndefined();
+    expect(conditionFrom({ kind: "task-done", task: 7 })).toBeUndefined();
+  });
+
+  it("names who satisfies a gate: a task, an agent, a party, the clock", () => {
+    expect(parseSatisfier("task=7")).toEqual({ kind: "task", task: 7 });
+    expect(parseSatisfier("#7")).toEqual({ kind: "task", task: 7 });
+    expect(parseSatisfier("agent=1a2b3c4d")).toEqual({
+      kind: "agent",
+      agentId: "1a2b3c4d",
+    });
+    expect(parseSatisfier("clock")).toEqual({ kind: "clock" });
+    const party = parseSatisfier("human: review");
+    expect(party).toEqual({ kind: "party", name: "human: review" });
+    expect(isPerson(party)).toBe(true);
+    expect(isPerson(parseSatisfier("upstream maintainer"))).toBe(false);
+    expect(() => parseSatisfier("  ")).toThrow(/--by names who satisfies/u);
+    expect(satisfierWords({ kind: "task", task: 7 })).toBe("task=7");
+    expect(satisfierFrom(JSON.parse(JSON.stringify(party)))).toEqual(party);
+    expect(satisfierFrom({ kind: "party", name: "" })).toBeUndefined();
   });
 });
