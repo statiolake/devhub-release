@@ -21,8 +21,12 @@
  * The rule, which `docs/agent-gui.md` states for the person:
  *
  * - A link is inside one word. Whitespace, quotes, backticks, brackets and
- *   braces, `, ; | = * ?` and CJK punctuation end it, so a path with a space
- *   in it, or one quoted in a way this cannot see through, is not found.
+ *   braces, `, ; | = * ?`, CJK punctuation and full-width forms, and the
+ *   other punctuation and symbols (`’ “” … →`) end it, as they end a URL
+ *   (`model/urlText.ts`), so a path with a space in it, or one quoted in a
+ *   way this cannot see through, is not found. A file name running on into
+ *   Japanese (`src/a.tsを参照`) ends at its extension; one named in it
+ *   (`docs/設計.md`) is whole.
  * - A word with `://` in it is a URL, and nothing in it is either kind: a
  *   `#12` in a URL is the URL's.
  * - A reference is `#` and a number, with `owner/repo` before it or not, not
@@ -74,8 +78,26 @@ export interface IssueSpan extends IssueReference {
 
 export type LinkSpan = PathSpan | IssueSpan;
 
-/** Everything that ends a word, a path's included. */
-const WORD = /[^\s"'`<>()[\]{},;|=*?\u3000-\u303f\uff08\uff09\uff0c\uff1a]+/gu;
+/**
+ * Everything that ends a word, a path's included: what ends a URL too
+ * (`model/urlText.ts`) — CJK punctuation and full-width forms, and the
+ * other punctuation and symbols (`’ “” … → │`) — beside ASCII's own.
+ */
+const WORD =
+  /[^\s"'`<>()[\]{},;|=*?\u2010-\u2bff\u3000-\u303f\uff01-\uff0f\uff1a-\uff20\uff3b-\uff40\uff5b-\uff65]+/gu;
+
+/** A letter of a script a sentence runs on in with no space: Japanese, Chinese, Korean. */
+const CJK_LETTER =
+  /[\p{Script=Han}\p{Script=Hiragana}\p{Script=Katakana}\p{Script=Hangul}]/u;
+
+/**
+ * A file name that runs on into a CJK sentence (`src/a.tsを参照`,
+ * `README.mdの通り`): the name up to its extension, where the sentence
+ * starts. A path whose own name is in those scripts (`docs/設計.md`) ends in
+ * its extension, and stays whole.
+ */
+const RUN_ON =
+  /^.*?\.[A-Za-z0-9]{1,12}(?=[\p{Script=Han}\p{Script=Hiragana}\p{Script=Katakana}\p{Script=Hangul}])/u;
 
 /** `:12`, `:12:5`, `:12-20`, `#L12`, `#L12-L20`, at the start of what follows a path. */
 const POSITION =
@@ -132,7 +154,14 @@ function pathSpanOf(word: string, start: number): PathSpan | undefined {
     .filter((at) => at >= 0)
     .reduce((least, at) => Math.min(least, at), word.length);
   let path = word.slice(0, cut);
-  const rest = word.slice(cut);
+  let rest = word.slice(cut);
+  if (CJK_LETTER.test(path) && !/\.[A-Za-z0-9]{1,12}$/u.test(path)) {
+    const named = RUN_ON.exec(path)?.[0];
+    if (named !== undefined) {
+      path = named;
+      rest = "";
+    }
+  }
   const position = POSITION.exec(rest);
   const range = position === null ? undefined : rangeOf(position.groups ?? {});
   if (range === undefined) path = path.replace(/[.!]+$/u, "");

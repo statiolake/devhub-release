@@ -14,19 +14,27 @@
  *
  * **A task is a node of the plan** (`model/plan.ts`): it may come after
  * other tasks and gates (edges, kept in the file beside the tasks), carry
- * an estimate (S/M/L), a scope (the paths it changes), a deadline of its
- * own, and bring other tasks' changes together (`integrates`).
+ * an estimate (S/M/L), a scope (the paths it changes) and a deadline of
+ * its own. An integration (a merge conflict's fix) is an ordinary task
+ * between the two it reconciles.
  *
  * **Its status is derived, never set:** `done` once completed; `answer`
  * (回答待ち) while an escalation on it is open; `waiting` (待機) while a
  * predecessor in the plan is not satisfied; else `in_progress` (処理中:
  * runnable). Nothing stores it.
  *
- * **`rev`** counts the changes to what a decision about it rests on — its
+ * **`rev`** counts every change to it a plan edit can race with — its
  * title, links, estimate, scope, deadline, edges and completion (not its
- * memo, its agents or its request): an escalation's premise records it,
- * and a "yes" is not carried out on a task that moved since
- * (`model/escalationRules.ts`).
+ * memo, its agents or its request): a plan edit names the one it read
+ * (`--rev`) and is refused if it moved.
+ *
+ * **`premiseRev`** counts only the changes to its substance — its title,
+ * scope, links and completion: an escalation's premise records it, and a
+ * question is withdrawn (a "yes" not carried out) on a task whose
+ * substance moved since (`model/escalationRules.ts`). Plan bookkeeping —
+ * the deadline, the estimate, edges, gates, the run queue's order — never
+ * moves it: a question about what the task is does not change when its
+ * schedule does.
  *
  * Pure: no clock (every operation is handed `now`), no I/O.
  */
@@ -39,6 +47,7 @@ import {
   checkNote,
   checkTitle,
   escalationFrom,
+  latestAgentOf,
   finiteTime,
   isOpen,
   isRecord,
@@ -46,6 +55,7 @@ import {
   strings,
   type Escalation,
 } from "./escalations.js";
+import { conditionShort } from "./gateConditions.js";
 import {
   ESTIMATES,
   Plan,
@@ -55,6 +65,7 @@ import {
   refWords,
   edgesFrom,
   gateFrom,
+  gateRef,
   normalizeScope,
   type Deadline,
   type Estimate,
@@ -106,24 +117,55 @@ export interface TaskAgent {
   readonly seenAt?: number;
   /** Gone from the window (stopped, closed, its CLI ended) since. */
   readonly stoppedAt?: number;
+  /**
+   * When it last started or ended a turn of work (not upkeep): what
+   * `pickTaskAgent` reads as who did the work most recently.
+   */
+  readonly workedAt?: number;
 }
+
+/** A gate that was before a task, met and deleted: its record on the task. */
+export interface MetGate {
+  readonly gate: number;
+  /** Its conditions, short: 「Bob の承認」. */
+  readonly words: string;
+  /** What met it: `issue-closed acme/web#1`, `passed by the orchestrator: …`. */
+  readonly how: string;
+  readonly at: number;
+  /** Not met: deleted as empty, holding nothing (`withoutEmptyGates`). */
+  readonly emptied?: true;
+}
+
+/** A gate deleted as empty (`withoutEmptyGates`): the file's own record. */
+export interface EmptiedGate {
+  readonly gate: number;
+  readonly words: string;
+  readonly at: number;
+}
+
+/** How many emptied gates the file keeps on record. */
+export const EMPTIED_GATES_MAX = 30;
+
+/** The words an emptied gate's record says what became of it with. */
+export const EMPTIED_HOW = "空になったので削除";
+
+/** How many met gates a task keeps on record. */
+export const TASK_HISTORY_MAX = 10;
 
 export interface Task {
   /** A small number, shown as `#12` and said `task=12`; never reused. */
   readonly id: number;
   readonly title: string;
-  /** What a decision about it rests on, counted (see the module). */
+  /** Every change a plan edit can race with, counted (see the module). */
   readonly rev: number;
+  /** Its substance's changes alone, counted: what a question rests on. */
+  readonly premiseRev: number;
   /** S, M or L; absent: M (`model/plan.ts`, weights). */
   readonly estimate?: Estimate;
   /** The paths or areas it changes, normalized (`normalizeScope`). */
   readonly scope?: readonly string[];
   /** Its own deadline, with the denominators frozen when it was set. */
   readonly deadline?: Deadline;
-  /** An integration task: the tasks whose changes it brings together. */
-  readonly integrates?: readonly number[];
-  /** Who owns it, when it was made for someone (an integration's agent). */
-  readonly owner?: string;
   /** Issues, pull requests, anything: `https://` or `devhub:` links. */
   readonly links: readonly string[];
   readonly linkLabels?: Readonly<Record<string, string>>;
@@ -141,6 +183,12 @@ export interface Task {
   readonly createdAt: number;
   readonly updatedAt: number;
   readonly done?: { readonly at: number; readonly note?: string };
+  /**
+   * The gates before it that were met, newest last (at most
+   * `TASK_HISTORY_MAX`): a met gate is deleted from the plan
+   * (`withGateMet`), and this is its record.
+   */
+  readonly history?: readonly MetGate[];
 }
 
 export const MEMO_LIMIT = 500;
@@ -209,6 +257,11 @@ export function bumped(task: Task, now: number): Task {
   return { ...task, rev: task.rev + 1, updatedAt: now };
 }
 
+/** Its substance moved: a plan edit and a question's premise both count it. */
+export function substantive(task: Task, now: number): Task {
+  return { ...bumped(task, now), premiseRev: task.premiseRev + 1 };
+}
+
 // --- what can happen to one ---------------------------------------------------
 
 export interface NewTask {
@@ -219,21 +272,17 @@ export interface NewTask {
   readonly request?: string;
   readonly estimate?: Estimate;
   readonly scope?: readonly string[];
-  readonly integrates?: readonly number[];
-  readonly owner?: string;
 }
 
 export function createTask(id: number, request: NewTask, now: number): Task {
   const scope = checkScopes(request.scope ?? []);
-  const integrates = [...new Set(request.integrates ?? [])];
   return {
     id,
     title: checkTitle(request.title, "a task"),
     rev: 1,
+    premiseRev: 1,
     ...(request.estimate === undefined ? {} : { estimate: request.estimate }),
     ...(scope.length === 0 ? {} : { scope }),
-    ...(integrates.length === 0 ? {} : { integrates }),
-    ...(request.owner === undefined ? {} : { owner: request.owner }),
     ...checkLinks(request.links ?? [], request.linkLabels),
     agents: [],
     createdAt: now,
@@ -276,9 +325,11 @@ export function editTask(task: Task, edit: TaskEdit, now: number): Task {
     );
   let next: Task = task;
   let moved = false;
+  // The title and the scope are its substance; the estimate is the plan's.
+  let substance = false;
   if (edit.title !== undefined) {
     const title = checkTitle(edit.title, "a task");
-    moved ||= title !== task.title;
+    substance ||= title !== task.title;
     next = { ...next, title };
   }
   if (edit.estimate !== undefined) {
@@ -287,7 +338,7 @@ export function editTask(task: Task, edit: TaskEdit, now: number): Task {
   }
   if (edit.scope !== undefined) {
     const scope = checkScopes(edit.scope);
-    moved ||= JSON.stringify(scope) !== JSON.stringify(task.scope ?? []);
+    substance ||= JSON.stringify(scope) !== JSON.stringify(task.scope ?? []);
     const { scope: _scope, ...rest } = next;
     next = scope.length === 0 ? rest : { ...rest, scope };
   }
@@ -298,7 +349,11 @@ export function editTask(task: Task, edit: TaskEdit, now: number): Task {
         ? rest
         : { ...rest, memo: { text: checkMemo(edit.memo), at: now } };
   }
-  return moved ? bumped(next, now) : { ...next, updatedAt: now };
+  return substance
+    ? substantive(next, now)
+    : moved
+      ? bumped(next, now)
+      : { ...next, updatedAt: now };
 }
 
 /** Its own deadline set (with its frozen denominators), or taken away. */
@@ -319,7 +374,19 @@ export function linkTask(
   now: number,
 ): Task {
   if (links.length === 0) refuse("task link names at least one URL.");
-  return bumped({ ...task, ...checkLinks(links, labels, task) }, now);
+  return substantive({ ...task, ...checkLinks(links, labels, task) }, now);
+}
+
+/**
+ * DevHub links what is plainly the task's — the pull request out of one of
+ * its agents' branches, the one that closes an Issue it links — without
+ * counting it as a change a decision rests on (no `rev`): it is the same
+ * work, found, not new work.
+ */
+export function autoLinkTask(task: Task, links: readonly string[]): Task {
+  const added = links.filter((one) => !task.links.includes(one));
+  if (added.length === 0 || task.done !== undefined) return task;
+  return { ...task, ...checkLinks(added, undefined, task) };
 }
 
 export function unlinkTask(
@@ -336,7 +403,7 @@ export function unlinkTask(
     Object.entries(task.linkLabels ?? {}).filter(([link]) => !gone.has(link)),
   );
   const { linkLabels: _labels, ...rest } = task;
-  return bumped(
+  return substantive(
     {
       ...rest,
       links: kept,
@@ -371,6 +438,99 @@ export function bindAgent(
   };
 }
 
+/**
+ * Why `pickTaskAgent` chose an agent: the contact of the task's latest
+ * question; the one that worked most recently; the one bound last.
+ */
+export type TaskAgentPickReason = "contact" | "worked" | "bound";
+
+export interface TaskAgentPick {
+  readonly agent: TaskAgent;
+  readonly why: TaskAgentPickReason;
+  /** The question whose contact it is (`why` contact). */
+  readonly escalationId?: number;
+  /** The task's other agents among those it chose from, latest first. */
+  readonly others: readonly TaskAgent[];
+}
+
+/**
+ * The one agent a task names when an agent is wanted for it (`agent resume
+ * task=T`, `agent send task=T`, a stall's nudge): in this order, never by
+ * the order of the list —
+ *
+ * 1. the contact agent (`escalation new --agent`) of the task's most
+ *    recent question that names one, open or answered (a withdrawn one
+ *    is no longer asked);
+ * 2. else the one that worked most recently (`workedAt`, its last turn);
+ * 3. else the one bound most recently (the list's last: binding again
+ *    brings an entry to the end).
+ *
+ * `among` narrows the candidates (the ones open now, for a message).
+ * Undefined: no candidate.
+ */
+export function pickTaskAgent(
+  task: Task,
+  escalations: readonly Escalation[],
+  among: (agent: TaskAgent) => boolean = () => true,
+): TaskAgentPick | undefined {
+  const candidates = task.agents.filter(among);
+  if (candidates.length === 0) return undefined;
+  const others = (chosen: TaskAgent) =>
+    [...candidates].reverse().filter((one) => one !== chosen);
+  const latest = escalations
+    .filter(
+      (one) =>
+        one.taskId === task.id &&
+        one.agentId !== undefined &&
+        one.withdrawn === undefined,
+    )
+    .reduce<
+      Escalation | undefined
+    >((best, one) => (best === undefined || one.createdAt > best.createdAt || (one.createdAt === best.createdAt && one.id > best.id) ? one : best), undefined);
+  const contact = candidates.find((one) => one.agentId === latest?.agentId);
+  if (contact !== undefined && latest !== undefined)
+    return {
+      agent: contact,
+      why: "contact",
+      escalationId: latest.id,
+      others: others(contact),
+    };
+  let worked: TaskAgent | undefined;
+  for (const one of candidates)
+    if (
+      one.workedAt !== undefined &&
+      (worked === undefined || one.workedAt >= worked.workedAt!)
+    )
+      worked = one;
+  if (worked !== undefined)
+    return { agent: worked, why: "worked", others: others(worked) };
+  const bound = candidates.at(-1)!;
+  return { agent: bound, why: "bound", others: others(bound) };
+}
+
+/** Why it was chosen, as a reply says it. */
+export function pickWords(pick: TaskAgentPick): string {
+  switch (pick.why) {
+    case "contact":
+      return `直近のエスカレーション (esc=${String(pick.escalationId)}) の連絡先`;
+    case "worked":
+      return "最後に作業した";
+    case "bound":
+      return "最後に紐づけた (作業の記録がない)";
+  }
+}
+
+/** The entry of `agentId`, with a turn of its work started or ended at `now`. */
+export function markWorked(task: Task, agentId: string, now: number): Task {
+  if (!task.agents.some((one) => one.agentId === agentId)) return task;
+  return {
+    ...task,
+    agents: task.agents.map((one) =>
+      one.agentId === agentId ? { ...one, workedAt: now } : one,
+    ),
+  };
+}
+
 export function unbindAgent(task: Task, agentId: string, now: number): Task {
   if (!task.agents.some((one) => one.agentId === agentId))
     refuse(`agent ${agentId} is not bound to task #${String(task.id)}.`);
@@ -388,7 +548,7 @@ export function completeTask(
 ): Task {
   openOnly(task);
   const checked = checkNote(note);
-  return bumped(
+  return substantive(
     {
       ...task,
       done: { at: now, ...(checked === undefined ? {} : { note: checked }) },
@@ -447,6 +607,7 @@ export function observedAgent(
     sessions,
     boundAt: entry.boundAt,
     seenAt: entry.seenAt ?? now,
+    ...(entry.workedAt === undefined ? {} : { workedAt: entry.workedAt }),
   };
   const same =
     JSON.stringify({ ...entry, seenAt: 0 }) ===
@@ -473,17 +634,16 @@ export interface TasksFile {
   /** The agent assigned to the Orchestrator row, when one is. */
   readonly orchestratorAgentId?: string;
   /**
-   * When the last review (`triage`) went to the orchestrator, epoch ms:
-   * `[orchestrator] review_interval` counts from it, across launches.
+   * When the last plan review (`plan.review`) went to the orchestrator, epoch ms:
+   * `[orchestrator] state_resend` counts the next plan review from it, across launches.
    */
   readonly reviewedAt?: number;
   /**
-   * The `task.obsolete` notices told, per open task id: each a linked item's
-   * URL key and the closed state it was told in (`<key> closed`, `<key>
-   * merged`). Kept across launches so a restart does not tell one again;
-   * the item seen open again is forgotten, so its next closing is told.
+   * The run queue as the orchestrator ordered it (`task order`): task ids,
+   * first to start first. The runnable tasks with nobody on it are run in
+   * this order; one not in it goes after, oldest first (`runQueue`).
    */
-  readonly obsoleteTold?: Readonly<Record<string, readonly string[]>>;
+  readonly queue?: readonly number[];
   readonly tasks: readonly Task[];
   readonly escalations: readonly Escalation[];
   /** The plan's gates (`model/plan.ts`), numbered apart from the tasks. */
@@ -491,6 +651,8 @@ export interface TasksFile {
   readonly nextGate: number;
   /** The plan's edges: `to` after `from`. */
   readonly edges: readonly PlanEdge[];
+  /** The gates deleted as empty, newest last (`withoutEmptyGates`). */
+  readonly emptiedGates?: readonly EmptiedGate[];
 }
 
 export const EMPTY_TASKS: TasksFile = {
@@ -534,6 +696,9 @@ function agentFrom(value: unknown, where: string): TaskAgent {
     ...(typeof value["stoppedAt"] === "number"
       ? { stoppedAt: value["stoppedAt"] }
       : {}),
+    ...(typeof value["workedAt"] === "number"
+      ? { workedAt: value["workedAt"] }
+      : {}),
   } as TaskAgent;
 }
 
@@ -549,19 +714,23 @@ function taskFrom(value: unknown, index: number): Task {
   const request = value["request"];
   const done = value["done"];
   const rev = value["rev"];
+  const premiseRev = value["premiseRev"];
   const estimate = value["estimate"];
   const deadline = value["deadline"];
-  const integrates = Array.isArray(value["integrates"])
-    ? value["integrates"].filter(
-        (one): one is number =>
-          typeof one === "number" && Number.isInteger(one),
-      )
-    : [];
   const scope = strings(value["scope"], `${where}'s scope`);
   return {
     id,
     title: checkTitle(value["title"], "a task"),
     rev: typeof rev === "number" && Number.isInteger(rev) && rev >= 1 ? rev : 1,
+    // Kept before the split: its rev, so the premises recorded then hold.
+    premiseRev:
+      typeof premiseRev === "number" &&
+      Number.isInteger(premiseRev) &&
+      premiseRev >= 1
+        ? premiseRev
+        : typeof rev === "number" && Number.isInteger(rev) && rev >= 1
+          ? rev
+          : 1,
     ...((ESTIMATES as readonly unknown[]).includes(estimate)
       ? { estimate: estimate as Estimate }
       : {}),
@@ -581,8 +750,6 @@ function taskFrom(value: unknown, index: number): Task {
           },
         }
       : {}),
-    ...(integrates.length === 0 ? {} : { integrates }),
-    ...(typeof value["owner"] === "string" ? { owner: value["owner"] } : {}),
     ...checkLinks(
       strings(value["links"], `${where}'s links`),
       labelsFrom(value["linkLabels"], where),
@@ -621,7 +788,28 @@ function taskFrom(value: unknown, index: number): Task {
           },
         }
       : {}),
+    ...historyFrom(value["history"]),
   };
+}
+
+/** A task's met gates, read back; an entry that does not read is left out. */
+function historyFrom(value: unknown): { history?: MetGate[] } {
+  if (!Array.isArray(value)) return {};
+  const out: MetGate[] = [];
+  for (const one of value as unknown[]) {
+    if (!isRecord(one)) continue;
+    const gate = one["gate"];
+    const at = one["at"];
+    if (typeof gate !== "number" || typeof at !== "number") continue;
+    out.push({
+      gate,
+      words: typeof one["words"] === "string" ? one["words"] : "",
+      how: typeof one["how"] === "string" ? one["how"] : "",
+      at,
+      ...(one["emptied"] === true ? { emptied: true as const } : {}),
+    });
+  }
+  return out.length === 0 ? {} : { history: out.slice(-TASK_HISTORY_MAX) };
 }
 
 function nextNumber(value: unknown, highest: number): number {
@@ -640,9 +828,14 @@ export function tasksFromJson(value: unknown): TasksFile {
   if (!Array.isArray(value["tasks"]) || !Array.isArray(value["escalations"]))
     refuse("the tasks file has no list of tasks and escalations.");
   const tasks = value["tasks"].map(taskFrom);
-  const escalations = value["escalations"].map((one: unknown, at: number) =>
-    escalationFrom(one, `escalation ${String(at + 1)}`),
-  );
+  const agentsOf = new Map(tasks.map((one) => [one.id, one.agents]));
+  const escalations = value["escalations"].map((one: unknown, at: number) => {
+    const read = escalationFrom(one, `escalation ${String(at + 1)}`);
+    if (read.agentId !== undefined) return read;
+    // Kept from before the contact agent: the task's most recently active.
+    const agent = latestAgentOf(agentsOf.get(read.taskId) ?? []);
+    return agent === undefined ? read : { ...read, agentId: agent };
+  });
   const taskIds = new Set(tasks.map((one) => one.id));
   if (taskIds.size !== tasks.length)
     refuse("the tasks file has two tasks with one id.");
@@ -658,18 +851,12 @@ export function tasksFromJson(value: unknown): TasksFile {
   if (orchestrator !== undefined && typeof orchestrator !== "string")
     refuse("the tasks file's orchestrator is not an agent id.");
   const reviewedAt = value["reviewedAt"];
-  const told = value["obsoleteTold"];
-  const obsoleteTold = isRecord(told)
-    ? Object.fromEntries(
-        Object.entries(told).flatMap(([id, entries]) =>
-          Array.isArray(entries) &&
-          entries.every((one): one is string => typeof one === "string") &&
-          entries.length > 0
-            ? [[id, [...entries]]]
-            : [],
-        ),
+  const queue = Array.isArray(value["queue"])
+    ? value["queue"].filter(
+        (one): one is number =>
+          typeof one === "number" && Number.isInteger(one) && taskIds.has(one),
       )
-    : {};
+    : [];
   const gates = Array.isArray(value["gates"])
     ? value["gates"].flatMap((one: unknown) => {
         const gate = gateFrom(one);
@@ -687,7 +874,7 @@ export function tasksFromJson(value: unknown): TasksFile {
         : gateIds.has(Number(ref.slice(1))),
     ),
   );
-  return {
+  let file: TasksFile = {
     version: TASKS_FILE_VERSION,
     nextTask: nextNumber(value["nextTask"], Math.max(0, ...taskIds)),
     nextEscalation: nextNumber(
@@ -701,14 +888,139 @@ export function tasksFromJson(value: unknown): TasksFile {
     ...(typeof reviewedAt === "number" && Number.isFinite(reviewedAt)
       ? { reviewedAt }
       : {}),
-    // What is not a list of notices is left out: at worst told once more.
-    ...(Object.keys(obsoleteTold).length === 0 ? {} : { obsoleteTold }),
+    // What is not a task's id is left out of the order: it goes last.
+    ...(queue.length === 0 ? {} : { queue: [...new Set(queue)] }),
     tasks,
     escalations,
     gates,
     nextGate: nextNumber(value["nextGate"], Math.max(0, ...gateIds)),
     edges,
+    ...(() => {
+      const emptied = emptiedFrom(value["emptiedGates"]);
+      return emptied.length === 0 ? {} : { emptiedGates: emptied };
+    })(),
   };
+  // Kept from when a met gate stayed in the plan: deleted now, its record
+  // on the tasks after it (`withGateMet`).
+  for (const gate of gates)
+    if (gate.satisfied !== undefined)
+      file = withGateMet(
+        file,
+        gate.id,
+        gate.satisfied.how,
+        gate.satisfied.at,
+        false,
+      );
+  // Kept from before empty gates were deleted: deleted now, on load.
+  return withoutEmptyGates(file, latestMoment(file));
+}
+
+/**
+ * The latest moment the file records (a task's last change, a gate's
+ * making): when an emptied gate's record says it went, for a change that
+ * names no time of its own (the store's commit, a load).
+ */
+export function latestMoment(file: TasksFile): number {
+  return Math.max(
+    0,
+    ...file.tasks.map((one) => Math.max(one.updatedAt, one.done?.at ?? 0)),
+    ...file.gates.map((one) => one.createdAt),
+  );
+}
+
+/**
+ * The file with every **empty** gate deleted: one that holds nothing — no
+ * open task after it, and no gate after it that holds something (its tasks
+ * done, its edges out removed, an escalation releasing it, its successors
+ * gone) — or one with no condition left. Repeated until none is: a gate
+ * whose only successor was an empty gate is empty in turn. Each one goes
+ * with its edges, its record on the file (`emptiedGates`) and on the last
+ * task it held (`before`'s edges when this file has none left), with
+ * `EMPTIED_HOW`. Plan bookkeeping and nothing more: no task's `rev`
+ * moves, and nothing is said of it — it held nothing.
+ */
+export function withoutEmptyGates(
+  file: TasksFile,
+  now: number,
+  before?: TasksFile,
+): TasksFile {
+  let next = file;
+  for (;;) {
+    const open = new Set(
+      next.tasks.filter((one) => one.done === undefined).map((one) => one.id),
+    );
+    const gateIds = new Set(next.gates.map((one) => one.id));
+    const empty = next.gates.find((gate) => {
+      if (gate.conditions.length === 0) return true;
+      const ref = gateRef(gate.id);
+      return !next.edges.some(
+        (edge) =>
+          edge.from === ref &&
+          (isTaskRef(edge.to)
+            ? open.has(refId(edge.to))
+            : gateIds.has(refId(edge.to))),
+      );
+    });
+    if (empty === undefined) return next;
+    const ref = gateRef(empty.id);
+    const heldBy = (edges: readonly PlanEdge[]) =>
+      edges
+        .filter((edge) => edge.from === ref && isTaskRef(edge.to))
+        .map((edge) => refId(edge.to))
+        .filter((id) => next.tasks.some((one) => one.id === id));
+    const held = heldBy(next.edges);
+    const last = Math.max(
+      0,
+      ...(held.length > 0 ? held : heldBy(before?.edges ?? [])),
+    );
+    const words = empty.conditions.map(conditionShort).join(" / ");
+    const record: MetGate = {
+      gate: empty.id,
+      words,
+      how: EMPTIED_HOW,
+      at: now,
+      emptied: true,
+    };
+    next = {
+      ...next,
+      gates: next.gates.filter((one) => one.id !== empty.id),
+      edges: next.edges.filter((edge) => edge.from !== ref && edge.to !== ref),
+      tasks: next.tasks.map((one) =>
+        one.id === last
+          ? {
+              ...one,
+              history: [...(one.history ?? []), record].slice(
+                -TASK_HISTORY_MAX,
+              ),
+            }
+          : one,
+      ),
+      emptiedGates: [
+        ...(next.emptiedGates ?? []),
+        { gate: empty.id, words, at: now },
+      ].slice(-EMPTIED_GATES_MAX),
+    };
+  }
+}
+
+/** `emptiedGates`, read back; an entry that does not read is left out. */
+function emptiedFrom(value: unknown): EmptiedGate[] {
+  if (!Array.isArray(value)) return [];
+  return (value as unknown[])
+    .flatMap((one): EmptiedGate[] =>
+      isRecord(one) &&
+      typeof one["gate"] === "number" &&
+      typeof one["at"] === "number"
+        ? [
+            {
+              gate: one["gate"],
+              words: typeof one["words"] === "string" ? one["words"] : "",
+              at: one["at"],
+            },
+          ]
+        : [],
+    )
+    .slice(-EMPTIED_GATES_MAX);
 }
 
 /** `#12`, `12`, `T12` or `task=12`: the id it names, or undefined. */
@@ -749,6 +1061,50 @@ export function withEdges(
     next = touch({ ...next, edges: [...next.edges, edge] }, edge, now);
   }
   return next;
+}
+
+/**
+ * The file with gate `id` met and deleted (a met gate holds nothing):
+ * the gate and its edges out of the plan, each task after it given its
+ * record (`history`) and counted as moved for a plan edit (`rev`, not
+ * `premiseRev`: plan bookkeeping), so a task it alone held is a root. If
+ * the orchestrator needs to wait again, it adds a new gate.
+ */
+export function withGateMet(
+  file: TasksFile,
+  id: number,
+  how: string,
+  now: number,
+  /** False on load: a record moved, nothing changed since it was read. */
+  count = true,
+): TasksFile {
+  const gate = file.gates.find((one) => one.id === id);
+  if (gate === undefined) return file;
+  const ref = gateRef(id);
+  const after = new Set(
+    file.edges
+      .filter((edge) => edge.from === ref && isTaskRef(edge.to))
+      .map((edge) => refId(edge.to)),
+  );
+  const record: MetGate = {
+    gate: id,
+    words: gate.conditions.map(conditionShort).join(" / "),
+    how,
+    at: now,
+  };
+  return {
+    ...file,
+    gates: file.gates.filter((one) => one.id !== id),
+    edges: file.edges.filter((edge) => edge.from !== ref && edge.to !== ref),
+    tasks: file.tasks.map((one) =>
+      after.has(one.id)
+        ? {
+            ...(count ? bumped(one, now) : one),
+            history: [...(one.history ?? []), record].slice(-TASK_HISTORY_MAX),
+          }
+        : one,
+    ),
+  };
 }
 
 /** The file without edges `edges` (refused for one not there). */

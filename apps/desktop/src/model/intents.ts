@@ -360,6 +360,8 @@ export type UserIntent =
       readonly base: number;
     }
   | { readonly type: "resize_split"; readonly ratio: number }
+  /** The Orchestrator's board against its conversation, dragged to `share`. */
+  | { readonly type: "resize_orchestrator_board"; readonly share: number }
   /**
    * Where one presentation's Smart Buttons were dragged to — anchored to the
    * composer or free — or back to their default spot (`spot` absent). See

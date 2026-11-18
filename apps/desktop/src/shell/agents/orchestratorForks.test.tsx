@@ -180,3 +180,31 @@ describe("a fork's transcript in the pane", () => {
     expect(back).toHaveBeenCalledTimes(2);
   });
 });
+
+describe("取り消し", () => {
+  it("drops a waiting delivery, or a failed one held, from the keyboard as from the pointer; none on one at work or routed", () => {
+    const dropFork = vi.fn();
+    render(
+      <ForkGroup
+        forks={[
+          working,
+          queued,
+          failed,
+          { ...failed, key: "fork-9", label: "esc=9 の対応", routed: true },
+        ]}
+        openFork={vi.fn()}
+        routeFork={vi.fn()}
+        dropFork={dropFork}
+      />,
+    );
+    const buttons = screen.getAllByRole("button", { name: /^取り消し: /u });
+    expect(buttons.map((one) => one.getAttribute("aria-label"))).toEqual([
+      `取り消し: ${queued.label}`,
+      `取り消し: ${failed.label}`,
+    ]);
+    buttons[0]!.focus();
+    expect(buttons[0]).toHaveFocus();
+    fireEvent.click(buttons[0]!);
+    expect(dropFork).toHaveBeenCalledWith(queued.key);
+  });
+});

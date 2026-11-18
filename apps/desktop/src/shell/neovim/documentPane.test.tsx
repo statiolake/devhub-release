@@ -221,7 +221,8 @@ describe("a document DevHub draws over a Neovim window", () => {
   it("opens a file link in Neovim, a URL in the browser, an anchor in itself", async () => {
     const { host, lua, openExternalUrl } = fakeHost();
     draw(host);
-    fireEvent.click(screen.getByRole("link", { name: "the plan" }));
+    // A link once the file is found.
+    fireEvent.click(await screen.findByRole("link", { name: "the plan" }));
     await waitFor(() => {
       expect(lua).toHaveBeenCalledWith("_document_open", [
         3,

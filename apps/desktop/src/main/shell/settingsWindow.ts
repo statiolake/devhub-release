@@ -32,6 +32,7 @@ import {
 	type SettingsSnapshotWire,
 	type SettingsSocketPreflightWire,
 	type SettingsThemesWire,
+	type QuietLaneOptionsWire,
 } from "../../ipc/settings.js";
 import {
 	ConfigError,
@@ -78,6 +79,8 @@ interface SettingsHost {
 	changeSocket(socketName: string): Promise<void>;
 	/** The colour themes; see `themeSettings.ts`. */
 	readonly themes?: SettingsThemesHost;
+	/** The Projects' lanes, for the quiet-lane picker. */
+	quietLaneOptions?(): QuietLaneOptionsWire;
 }
 
 export interface SettingsThemesHost {
@@ -262,14 +265,15 @@ function toWireConfig(config: Config): SettingsConfigWire {
 			eventPrompt: config.orchestrator.event_prompt,
 			initPrompt: config.orchestrator.init_prompt,
 			events: config.orchestrator.events,
-			usageThresholds: config.orchestrator.usage_thresholds,
 			deliveryInterval: config.orchestrator.delivery_interval,
-			needsActionReminder: config.orchestrator.needs_action_reminder,
-			reviewInterval: config.orchestrator.review_interval,
+			stateResend: config.orchestrator.state_resend,
 			savingThreshold: config.orchestrator.saving_threshold,
+			maxRunning: config.orchestrator.max_running,
 			forkDeliveries: config.orchestrator.fork_deliveries,
+			autoOff: { ...config.orchestrator.auto_off },
 			githubProjects: config.orchestrator.github.projects,
 			githubInterval: config.orchestrator.github.interval,
+			githubQuietLanes: config.orchestrator.github.quiet_lanes,
 			timers: config.orchestrator.timers,
 		},
 		agents: {
@@ -427,15 +431,16 @@ function fromWireConfig(wire: SettingsConfigWire): Config {
 			event_prompt: wire.orchestrator.eventPrompt,
 			init_prompt: wire.orchestrator.initPrompt,
 			events: wire.orchestrator.events,
-			usage_thresholds: wire.orchestrator.usageThresholds,
 			delivery_interval: wire.orchestrator.deliveryInterval,
-			needs_action_reminder: wire.orchestrator.needsActionReminder,
-			review_interval: wire.orchestrator.reviewInterval,
+			state_resend: wire.orchestrator.stateResend,
 			saving_threshold: wire.orchestrator.savingThreshold,
+			max_running: wire.orchestrator.maxRunning,
 			fork_deliveries: wire.orchestrator.forkDeliveries,
+			auto_off: { ...wire.orchestrator.autoOff },
 			github: {
 				projects: wire.orchestrator.githubProjects,
 				interval: wire.orchestrator.githubInterval,
+				quiet_lanes: wire.orchestrator.githubQuietLanes,
 			},
 			timers: wire.orchestrator.timers,
 		},
@@ -685,6 +690,14 @@ function registerIpc(): void {
 	});
 
 	handle(SETTINGS_CHANNELS.themes, () => requireThemes().themes());
+	handle(
+		SETTINGS_CHANNELS.quietLaneOptions,
+		(): QuietLaneOptionsWire =>
+			requireHost().quietLaneOptions?.() ?? {
+				kind: "unavailable",
+				reason: "DevHub reads no Projects here.",
+			},
+	);
 	handle(SETTINGS_CHANNELS.previewThemes, () => {
 		requireThemes().preview();
 	});

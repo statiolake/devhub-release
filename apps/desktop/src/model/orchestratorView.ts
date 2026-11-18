@@ -35,9 +35,10 @@ export function sameOrchestratorView(
 ): boolean {
   switch (left.kind) {
     case "board":
-    case "graph":
     case "terminal":
       return right.kind === left.kind;
+    case "graph":
+      return right.kind === "graph" && right.popover === left.popover;
     case "task":
       return (
         right.kind === "task" &&
@@ -53,8 +54,29 @@ export function sameOrchestratorView(
  * diagram, the Terminal tab) is its own parent.
  */
 export function parentView(view: OrchestratorView): OrchestratorView {
+  if (view.kind === "graph")
+    return view.popover === undefined ? view : GRAPH_VIEW;
   if (view.kind !== "task") return view;
   return view.from === "graph" ? GRAPH_VIEW : BOARD_VIEW;
+}
+
+/**
+ * The same page, whatever is open over it: the diagram with or without a
+ * popover is one page. What an "up to the page" is Back to
+ * (`AppModel.leaveOrchestratorView`).
+ */
+export function samePage(
+  left: OrchestratorView,
+  right: OrchestratorView,
+): boolean {
+  return left.kind === "graph"
+    ? right.kind === "graph"
+    : sameOrchestratorView(left, right);
+}
+
+/** A node's popover over the diagram, as a view. */
+export function popoverView(ref: string | undefined): OrchestratorView {
+  return ref === undefined ? GRAPH_VIEW : { kind: "graph", popover: ref };
 }
 
 /** A page's word for a view, checked; anything else is nothing. */
@@ -69,7 +91,10 @@ export function orchestratorPlace(
     case "terminal":
       return TERMINAL_VIEW;
     case "graph":
-      return GRAPH_VIEW;
+      return typeof view["popover"] === "string" &&
+        /^[tg][1-9]\d{0,8}$/u.test(view["popover"])
+        ? { kind: "graph", popover: view["popover"] }
+        : GRAPH_VIEW;
     case "task":
       return typeof view["id"] === "number" &&
         Number.isSafeInteger(view["id"]) &&

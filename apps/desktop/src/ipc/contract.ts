@@ -547,7 +547,7 @@ export interface NeedsActionWire {
 	readonly key: string;
 	/** The dispatcher's subject: `task 12`, `item owner/repo#N`, `agent <id>`. */
 	readonly subject: string;
-	/** Its words, as `needs_action` says them (without the `[type]`). */
+	/** Its words, as its change line says them (without the `[type]`). */
 	readonly line: string;
 	/** The clause it fails: `no_agent`, `idle`, `no_task`. */
 	readonly clause: string;
@@ -580,6 +580,8 @@ export interface EscalationWire {
 	readonly title: string;
 	/** `waiting`: asked after others it depends on, not shown yet. */
 	readonly state: "waiting" | "open" | "answered" | "withdrawn";
+	/** The task's agent it is from and the answer is for: the one pill it shows. */
+	readonly agentId?: string;
 	/** What "yes" does (`model/escalationRules.ts`). */
 	readonly recommendation?: {
 		readonly text: string;
@@ -617,7 +619,35 @@ export interface EscalationWire {
 	readonly links: readonly string[];
 	/** What a link is, in a line (`--link URL=LABEL`), by the link. */
 	readonly linkLabels?: Readonly<Record<string, string>>;
+	/**
+	 * The gates before its task it took off when shown: asking means the
+	 * situation changed (`releaseGates` in `model/escalationRules.ts`).
+	 */
+	readonly gatesReleased?: readonly ReleasedGateWire[];
+	/**
+	 * What it was raised in, as DevHub recorded it: the event or state kinds
+	 * of the delivery (`gate.check`, `task.stalled`), or `router` /
+	 * `unknown`; their words; the fork; whether in a state's follow-up.
+	 */
+	readonly cause?: {
+		readonly kinds: readonly string[];
+		readonly words: string;
+		readonly fork?: string;
+		readonly followUp?: true;
+	};
 	readonly createdAt: number;
+}
+
+/** A gate a question took off its task. See `model/escalations.ts`. */
+export interface ReleasedGateWire {
+	readonly id: number;
+	/** 「Bob の承認」. */
+	readonly words: string;
+	/** Its conditions as `--until` takes them. */
+	readonly until: string;
+	readonly by: string;
+	/** Out of the plan; else only its edge to the task. */
+	readonly whole: boolean;
 }
 
 /** A predecessor of a task in the plan: a task or a gate. */
@@ -639,6 +669,22 @@ export interface PlanNodeWire {
 /** A task's place in the plan (`model/plan.ts`). */
 export interface TaskPlanWire {
 	readonly state: "runnable" | "waiting" | "done";
+	/**
+	 * Runnable with nobody on it: its place in the run queue (1: next), and
+	 * whether a slot is free for it now (`scheduled`: it is to start).
+	 */
+	readonly queue?: { readonly position: number; readonly scheduled: boolean };
+	/**
+	 * Where it stands in the execution order: `running` (an agent of it at
+	 * work: 実行中), `starting` (a slot is free for it and it has no agent
+	 * yet: 着手待ち), or `queued` with `order`, its place counted from the
+	 * next to start once a slot frees (実行予定 N番目). Absent: none — a
+	 * task waiting in the plan or for an answer holds no place.
+	 */
+	readonly place?:
+		| { readonly kind: "running" }
+		| { readonly kind: "starting" }
+		| { readonly kind: "queued"; readonly order: number };
 	/** Its predecessors. */
 	readonly after: readonly PlanNodeWire[];
 	/** Its successors, by ref. */
@@ -657,18 +703,24 @@ export interface TaskPlanWire {
 	readonly risk?: "overdue" | "late" | "behind" | "stalled" | "scope_conflict";
 	/** No deadline of its own or derived. */
 	readonly unplaced?: true;
-	readonly integrates?: readonly number[];
-	readonly owner?: string;
+	/** Gates before it that wait only on its own work, and so hold nothing. */
+	readonly voidGates?: readonly number[];
 }
 
 /** A gate of the plan, as `task plan` and the board carry it. */
 export interface GateWire {
 	readonly id: number;
 	readonly ref: string;
-	readonly state: "waiting" | "open" | "met";
+	/** A met gate is deleted from the plan: there is no "met" one to carry. */
+	readonly state: "waiting" | "open";
 	readonly conditions: readonly {
 		readonly words: string;
 		readonly short: string;
+		/**
+		 * The condition in full, as the popover says it: `short` and `words`
+		 * are cut for a node and a line (a long `external:` or `cmd:`).
+		 */
+		readonly full: string;
 	}[];
 	/** Who satisfies it. */
 	readonly by: string;
@@ -677,13 +729,23 @@ export interface GateWire {
 	readonly note?: string;
 	/** When it is expected to be met, once armed. */
 	readonly expectAt?: number;
-	readonly satisfied?: { readonly at: number; readonly how: string };
 	readonly after: readonly string[];
 	readonly before: readonly string[];
 	/** Past its expected time, with work waiting on it. */
 	readonly stalled?: true;
 	/** Made from a 待機 task's wait: its satisfier is a guess. */
 	readonly migrated?: true;
+	/**
+	 * A gate DevHub cannot check (an `external:` condition): how often the
+	 * review asks about it, its last "still not" (`task gate wait`) and when
+	 * its next check is due (while it is armed).
+	 */
+	readonly check?: {
+		readonly everyMs: number;
+		readonly lastAt?: number;
+		readonly lastNote?: string;
+		readonly nextAt?: number;
+	};
 }
 
 /** An agent bound to a task, as the board names it. */
@@ -711,17 +773,66 @@ export interface TaskAgentWire {
 }
 
 /** A task, as the board and `--tell` carry it. See `model/tasks.ts`. */
+export interface TaskPullWire {
+	readonly url: string;
+	/** `owner/name`. */
+	readonly repo: string;
+	readonly number: number;
+	readonly title?: string;
+	readonly state?: "open" | "draft" | "closed" | "merged";
+	readonly checks?: "passing" | "failing" | "pending";
+	readonly additions?: number;
+	readonly deletions?: number;
+}
+
+/** A task's linked Issue, as its row shows it. */
+export interface TaskIssueWire {
+	readonly url: string;
+	/** `owner/name`. */
+	readonly repo: string;
+	readonly number: number;
+	readonly title?: string;
+	readonly state?: "open" | "closed";
+	/** Why it closed, when GitHub says: completed, not planned, duplicate. */
+	readonly reason?: "completed" | "not_planned" | "duplicate";
+	readonly assignees?: readonly string[];
+	/** Its lane on each registered Project it is on (`ほぼ完了`); none: unset. */
+	readonly lanes?: readonly string[];
+}
+
 export interface TaskWire {
 	readonly id: number;
 	readonly title: string;
+	/**
+	 * What a decision about it rests on, counted (`Task.rev`): a plan edit
+	 * may name the one it read (`--rev`), and is refused if it moved.
+	 */
+	readonly rev: number;
 	/** 回答待ち (`answer`, derived from an open escalation), 処理中, 待機, done. */
 	readonly status: TaskStatusWire;
 	/** Its place in the plan: 待機 is `plan.state` waiting. */
 	readonly plan: TaskPlanWire;
 	readonly links: readonly string[];
 	readonly linkLabels?: Readonly<Record<string, string>>;
-	/** Oldest first; the last is the one `agent resume task=N` brings back. */
+	/** Oldest bound first. */
 	readonly agents: readonly TaskAgentWire[];
+	/**
+	 * The one agent `task=N` names (`agent resume task=N`, `agent send
+	 * task=N`): `pickTaskAgent` in `model/tasks.ts`.
+	 */
+	readonly pickedAgentId?: string;
+	/**
+	 * The gates before it that were met, newest last: a met gate is
+	 * deleted from the plan, and this is its record (`withGateMet`).
+	 */
+	readonly metGates?: readonly {
+		readonly gate: number;
+		readonly words: string;
+		readonly how: string;
+		readonly at: number;
+		/** Not met: deleted as empty, holding nothing. */
+		readonly emptied?: true;
+	}[];
 	/** The orchestrator's one note: what is next. */
 	readonly memo?: { readonly text: string; readonly at: number };
 	/** Made from the person's request: their words; `sentAt` once delivered. */
@@ -745,6 +856,18 @@ export interface TaskWire {
 	};
 	/** Its escalations, oldest first: the open ones, then its past Q&A. */
 	readonly escalations: readonly EscalationWire[];
+	/**
+	 * Its pull requests, each on a row of its own in the task's view (a PR
+	 * is what the person reviews most): its links that are pull requests,
+	 * with what DevHub last read of them — the title, the state, CI, the
+	 * diff's size. A fact not read yet is absent.
+	 */
+	readonly pulls?: readonly TaskPullWire[];
+	/**
+	 * Its links that are Issues, each on a row of its own above the pull
+	 * requests, with what DevHub last read of them. A fact not read is absent.
+	 */
+	readonly issues?: readonly TaskIssueWire[];
 }
 
 /**
@@ -779,7 +902,15 @@ export type OrchestratorModeWire = "full" | "saving" | "off";
  * Where `Cmd+Q O` puts the keys in a page of the Orchestrator screen: its
  * board, its conversation, or the other of the two (`toggle`).
  */
-export type OrchestratorFocusHalfWire = "board" | "conversation" | "toggle";
+/**
+ * `terminal`: the ターミナル tab, or — from it — back to the tab it was
+ * reached from (`toggle_workspace_agent` on the Orchestrator row).
+ */
+export type OrchestratorFocusHalfWire =
+	| "board"
+	| "conversation"
+	| "toggle"
+	| "terminal";
 
 /**
  * The Orchestrator screen's board: the tasks by status, the orchestrator,
@@ -810,14 +941,19 @@ export interface OrchestratorForkWire {
 	readonly failure?: string;
 	/** Failed: the orchestrator itself has its delivery now. */
 	readonly routed?: boolean;
+	/** The person dropped it (取り消し): it went nowhere. */
+	readonly dropped?: boolean;
+	/** The person's own words: dropped only when they confirm it. */
+	readonly person?: boolean;
 }
 
 export interface OrchestratorBoardWire {
 	readonly revision: number;
 	/**
 	 * DevHub's forks of the orchestrator's session (`fork_deliveries`), in
-	 * the order their deliveries came: waiting, running, and the last few
-	 * that ended. Absent: DevHub does not fork.
+	 * the order their deliveries came: waiting, running, and those that
+	 * failed and wait on the person (routed or dropped, they go; done ones
+	 * go as they end, as a background task does). Absent: DevHub does not fork.
 	 */
 	readonly forks?: readonly OrchestratorForkWire[];
 	/** The orchestrator agent, while one is assigned. */
@@ -851,10 +987,16 @@ export interface OrchestratorBoardWire {
 		readonly threshold: number;
 		readonly resetsAt?: number;
 	};
+	/**
+	 * The nightly switch (`[orchestrator.auto_off]`): `at`, the hour it
+	 * turned the mode off (while it stays off, until the person chooses);
+	 * `nextAt`, the next hour it will, while the mode is on.
+	 */
+	readonly autoOff?: { readonly at?: number; readonly nextAt?: number };
 	/** The tasks 処理中: saving's gate reads it. */
 	readonly inProgressTasks?: number;
-	/** When the last triage went to the orchestrator, and when the next is due. */
-	readonly triage?: { readonly lastAt?: number; readonly nextAt?: number };
+	/** When the last plan review (`plan.review`) went to the orchestrator, and when the next is due. */
+	readonly planReview?: { readonly lastAt?: number; readonly nextAt?: number };
 	/**
 	 * Events pending: held by the pause, or waiting for the orchestrator to
 	 * finish its turn (they then go out together, as one message).
@@ -919,7 +1061,7 @@ export interface OrchestratorBoardWire {
 	/**
 	 * The subjects that break the invariant now (`main/orchestrator/
 	 * invariant.ts`): open tasks nobody is moving, items of mine and managed
-	 * agents with no task. Each as its `needs_action` line names it.
+	 * agents with no task. Each as its change line names it.
 	 */
 	readonly needsAction: readonly NeedsActionWire[];
 	/**
@@ -942,6 +1084,28 @@ export interface OrchestratorBoardWire {
 	readonly plan: {
 		readonly gates: readonly GateWire[];
 		readonly nextAt?: number;
+		/**
+		 * The run queue (`docs/orchestrator.md`, "The run queue"): the tasks
+		 * running (an agent on each), the runnable ones waiting in order, and
+		 * the limit in this mode (`max_running`; saving and off: 2).
+		 */
+		readonly run?: {
+			/** The tasks an agent of which is at work: each holds a slot. */
+			readonly running: readonly number[];
+			/**
+			 * The runnable tasks whose agents are open but all idle, past
+			 * any unfreeze window (`task.stalled`): no slot; the header's
+			 * 停滞, so the person sees why nothing moves.
+			 */
+			readonly stalled?: readonly number[];
+			readonly queue: readonly number[];
+			readonly limit: number;
+			/**
+			 * Every open task in the plan order (`task order`): the 質問 tab's
+			 * order and the グラフ's roots, top to bottom.
+			 */
+			readonly order: readonly number[];
+		};
 	};
 }
 
@@ -1009,6 +1173,13 @@ export interface OrchestratorActionsBridge {
 	 * written**: no `devhub --tell` command reaches it.
 	 */
 	answerEscalation(id: number, markdown: string): Promise<void>;
+	/**
+	 * A task's stopped agent clicked (再開できる): brought back on its
+	 * conversation, by the path `agent resume <id>` takes, and jumped to.
+	 * The person's own act: never refused for the run queue, and it counts.
+	 * Resolves with the agent now running it.
+	 */
+	resumeAgent(agentId: string): Promise<string>;
 	/** Start the orchestrator from `[orchestrator]`, as the board's button does. */
 	startOrchestrator(): Promise<void>;
 	/** Full, saving or off (`main/orchestrator/mode.ts`): the person's choice. */
@@ -1018,6 +1189,12 @@ export interface OrchestratorActionsBridge {
 	 * rather than when its hold runs out (`forks.ts`, `FAILED_HOLD_MS`).
 	 */
 	routeOrchestratorFork(key: string): Promise<void>;
+	/**
+	 * 取り消し: drop a waiting delivery, or a failed one held — logged as
+	 * `dropped` (`person`). The person's own words are asked about first,
+	 * in a native dialog.
+	 */
+	dropOrchestratorFork(key: string): Promise<void>;
 	/** The board's +: a 待機 task from the person's words, sent to the orchestrator. */
 	sendOrchestratorRequest(text: string): Promise<void>;
 	/** `Cmd+Q +` / the palette: open the board's request composer. */
@@ -1086,6 +1263,8 @@ export type OrchestratorViewWire =
 export interface LayoutPreviewWire {
 	readonly sidebarWidth?: number | null;
 	readonly splitRatio?: number | null;
+	/** The Orchestrator board's share, while its divider is dragged. */
+	readonly boardShare?: number | null;
 	/**
 	 * The divider between the Agent and its terminal, as the terminal's share
 	 * of the seam's `extent` — whichever way it runs (`TerminalSeamWire`).
@@ -2634,9 +2813,11 @@ export const CHANNELS = {
 	getUsageLimits: "devhub:get-usage-limits",
 	getOrchestratorBoard: "devhub:get-orchestrator-board",
 	answerEscalation: "devhub:answer-escalation",
+	resumeAgent: "devhub:resume-agent",
 	startOrchestrator: "devhub:start-orchestrator",
 	setOrchestratorMode: "devhub:set-orchestrator-mode",
 	routeOrchestratorFork: "devhub:route-orchestrator-fork",
+	dropOrchestratorFork: "devhub:drop-orchestrator-fork",
 	sendOrchestratorRequest: "devhub:send-orchestrator-request",
 	openOrchestratorRequest: "devhub:open-orchestrator-request",
 	focusOrchestratorHalf: "devhub:focus-orchestrator-half",

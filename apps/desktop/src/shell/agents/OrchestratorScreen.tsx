@@ -27,17 +27,30 @@ import {
   useMemo,
   useRef,
   useState,
+  type CSSProperties,
   type KeyboardEvent as ReactKeyboardEvent,
+  type PointerEvent as ReactPointerEvent,
+  type ReactNode,
   type RefObject,
 } from "react";
 import type {
   EscalationWire,
+  GateWire,
   OrchestratorBoardWire,
   OrchestratorFocusHalfWire,
+  TaskAgentWire,
+  TaskIssueWire,
+  TaskPullWire,
   TaskWire,
 } from "../../ipc/contract";
 import type { AgentStatus, AppSnapshot } from "../../ipc/appShell";
 import { pressFocusesField } from "../conversation/fieldClick";
+import {
+  DEFAULT_BOARD_SHARE,
+  MAX_BOARD_SHARE,
+  MIN_BOARD_SHARE,
+  clampBoardShare,
+} from "../../ipc/appShell";
 import { useMessageKeys, SEND_KEY } from "../conversation/messageKeys";
 import { SendIcon } from "../conversation/icons";
 import { DictationWaveform } from "../conversation/DictationWaveform";
@@ -59,7 +72,10 @@ import { listenForLightboxes } from "../conversation/lightboxLayer";
 import { ModeControl } from "./OrchestratorDelivery";
 import { RequestButton } from "./OrchestratorRequest";
 import { GitHubPill } from "./OrchestratorGitHub";
-import { decisionOf } from "../../model/escalationBrief";
+import { decisionOf, plainInline } from "../../model/escalationBrief";
+import { popoverView } from "../../model/orchestratorView";
+import { placeWords } from "../../model/runPlace";
+import { causeWords } from "../../model/escalations";
 import {
   initialTab,
   modelView,
@@ -74,7 +90,12 @@ import { DevhubLink } from "../conversation/DevhubLink";
 import { base64Of } from "../conversation/FileEmbed";
 import { isDevhubLink } from "../../model/devhubLink";
 import { YES_REPLY } from "../../model/escalations";
-import { planGraph, type GraphNodeState } from "./planGraph";
+import {
+  NODE_WIDTH,
+  planGraph,
+  type GraphNode,
+  type GraphNodeState,
+} from "./planGraph";
 import {
   focusAgentPane,
   focusBoard,
@@ -120,21 +141,24 @@ export function preview(markdown: string): string {
     .filter((line) => !/^\s*#/u.test(line) && !/^\s*\|/u.test(line))
     .map((line) => line.replace(/^\s*(?:[-*>]|\d+\.)\s+/u, "").trim())
     .filter((line) => line.length > 0);
-  return (prose[0] ?? "").replace(/[*_`]/gu, "");
+  return plainInline(prose[0] ?? "");
 }
 
 // --- the board ----------------------------------------------------------------
 
 export { NAV_MS } from "./navStack";
 
-/** The left pane's three tabs; the questions are the default. */
+/**
+ * The left pane's three tabs. The questions are what opens by default (or
+ * the tab last shown, `rememberedTab`), wherever they stand in the strip.
+ */
 export type { BoardTab } from "./orchestratorMemory";
 
-/** The tabs, in their order on screen. */
+/** The tabs, in their order on screen: the plan, the questions, the terminal. */
 const TABS: readonly { readonly tab: BoardTab; readonly label: string }[] = [
+  { tab: "graph", label: "グラフ" },
   { tab: "board", label: "質問" },
   { tab: "terminal", label: "ターミナル" },
-  { tab: "graph", label: "グラフ" },
 ];
 
 export function OrchestratorBoard({
@@ -143,10 +167,32 @@ export function OrchestratorBoard({
   readonly snapshot: AppSnapshot;
 }) {
   const { board, reportFailure, dispatch } = useAgents();
+  // The board against the conversation: the model's share, or the drag's.
+  const [dragShare, setDragShare] = useState<number | null>(null);
+  const boardShare = dragShare ?? snapshot.boardShare ?? DEFAULT_BOARD_SHARE;
+  const previewShare = useCallback((next: number) => {
+    setDragShare(next);
+    void devhub().previewLayout({ boardShare: next });
+  }, []);
+  const commitShare = useCallback(
+    (next: number) => {
+      setDragShare(next);
+      void dispatch({ type: "resize_orchestrator_board", share: next }).finally(
+        () => {
+          setDragShare(null);
+          void devhub().previewLayout({ boardShare: null });
+        },
+      );
+    },
+    [dispatch],
+  );
   const [tab, setTab] = useState<BoardTab>(() => initialTab(snapshot));
   const section = useRef<HTMLElement>(null);
   const tabButtons = useRef<(HTMLButtonElement | null)[]>([]);
+  // The tab `toggle_workspace_agent` comes back to from the terminal.
+  const lastPage = useRef<BoardTab>(tab === "terminal" ? "graph" : tab);
   const show = useCallback((next: BoardTab) => {
+    if (next !== "terminal") lastPage.current = next;
     setTab(next);
     rememberTab(next);
     reportOrchestratorView();
@@ -196,6 +242,13 @@ export function OrchestratorBoard({
   const focusHalf = useCallback((half: OrchestratorFocusHalfWire) => {
     const board = section.current;
     if (board === null) return;
+    // Cmd+Q Cmd+J (or what it is bound to): the terminal and back.
+    if (half === "terminal") {
+      shown.current.choose(
+        shown.current.tab === "terminal" ? lastPage.current : "terminal",
+      );
+      return;
+    }
     const onBoard = board.contains(document.activeElement);
     const to = half === "toggle" ? (onBoard ? "conversation" : "board") : half;
     if (to === "conversation") {
@@ -238,6 +291,11 @@ export function OrchestratorBoard({
       ref={section}
       className="orchestrator-board"
       aria-label="Orchestrator board"
+      style={
+        {
+          "--board-share": String(boardShare),
+        } as CSSProperties
+      }
       // Focusable from script only, so `Cmd+Q O` can put the keys on the
       // board itself when nothing on it had them.
       tabIndex={-1}
@@ -308,7 +366,86 @@ export function OrchestratorBoard({
           workspaces={snapshot.workspaces}
         />
       )}
+      <BoardDivider
+        share={boardShare}
+        board={section}
+        onPreview={previewShare}
+        onCommit={commitShare}
+      />
     </section>
+  );
+}
+
+/**
+ * The seam between the board and the orchestrator's conversation: the
+ * split's divider (`SplitDivider`'s look and keys) on the board's trailing
+ * edge — the one strip the conversation's native view beside it does not
+ * cover. Dragged, the conversation follows the pointer (main lays it out
+ * from `previewLayout`); let go, the model keeps the share (state.json).
+ * ←/→ step it 2%; a double click goes back to the default.
+ */
+function BoardDivider({
+  share,
+  board,
+  onPreview,
+  onCommit,
+}: {
+  readonly share: number;
+  readonly board: RefObject<HTMLElement | null>;
+  readonly onPreview: (share: number) => void;
+  readonly onCommit: (share: number) => void;
+}) {
+  const [dragging, setDragging] = useState(false);
+  const preview = useRef(share);
+  // Against the Agents area the board and the conversation share.
+  const shareAt = (clientX: number): number | undefined => {
+    const area = board.current?.parentElement?.getBoundingClientRect();
+    if (area === undefined || area.width <= 0) return undefined;
+    return clampBoardShare((clientX - area.left) / area.width);
+  };
+  const finish = (event: ReactPointerEvent<HTMLDivElement>) => {
+    if (event.currentTarget.hasPointerCapture(event.pointerId))
+      event.currentTarget.releasePointerCapture(event.pointerId);
+    if (dragging) onCommit(preview.current);
+    setDragging(false);
+  };
+  return (
+    <div
+      className={`orchestrator-board-divider${dragging ? " is-dragging" : ""}`}
+      role="separator"
+      aria-label="Resize the board against the conversation"
+      aria-orientation="vertical"
+      aria-valuemin={Math.round(MIN_BOARD_SHARE * 100)}
+      aria-valuemax={Math.round(MAX_BOARD_SHARE * 100)}
+      aria-valuenow={Math.round(share * 100)}
+      tabIndex={0}
+      title="Drag to resize; double-click for the default"
+      onPointerDown={(event) => {
+        preview.current = share;
+        event.currentTarget.setPointerCapture(event.pointerId);
+        setDragging(true);
+      }}
+      onPointerMove={(event) => {
+        if (!dragging) return;
+        const next = shareAt(event.clientX);
+        if (next === undefined) return;
+        preview.current = next;
+        onPreview(next);
+      }}
+      onPointerUp={finish}
+      onPointerCancel={finish}
+      onDoubleClick={() => {
+        onCommit(DEFAULT_BOARD_SHARE);
+      }}
+      onKeyDown={(event) => {
+        if (event.key === "ArrowLeft" || event.key === "ArrowRight") {
+          event.preventDefault();
+          onCommit(
+            clampBoardShare(share + (event.key === "ArrowLeft" ? -0.02 : 0.02)),
+          );
+        }
+      }}
+    />
   );
 }
 
@@ -554,6 +691,36 @@ function StackPage({
   }, []);
   // The page's scroll, as each entry left it.
   useEntryState(snapshot.historyEntry, under);
+  // The diagram's popover, a place in Back and Forward: opened as a
+  // navigation; closed (Esc, a click outside, the node again, an answer
+  // sent) as Back when Back leads to the diagram, else the entry written
+  // over; Back and Forward put it as the entry had it.
+  const [pop, setPop] = useState<string | undefined>(() => {
+    const said = modelView(snapshot)?.view;
+    return page === "graph" && said?.kind === "graph"
+      ? said.popover
+      : undefined;
+  });
+  useFollowModelView(snapshot, ({ view }) => {
+    if (page === "graph" && view.kind === "graph") setPop(view.popover);
+  });
+  const openPop = useCallback(
+    (ref: string) => {
+      setPop(ref);
+      void dispatch({
+        type: "show_orchestrator_view",
+        view: popoverView(ref),
+        reason: "explicit",
+        drawn: true,
+      }).catch(() => undefined);
+    },
+    [dispatch],
+  );
+  const closePop = useCallback(() => {
+    setPop(undefined);
+    // Not drawn: Back may land on another popover, which the pane follows.
+    void dispatch({ type: "leave_orchestrator_view" }).catch(() => undefined);
+  }, [dispatch]);
   // The task on the page over, as it was when it was opened; the board's
   // own copy of it is read live. It stays through a pop, so the view
   // slides out with what it showed.
@@ -673,7 +840,33 @@ function StackPage({
             onOpen={openTask}
           />
         ) : (
-          <PlanGraphView board={board} now={now} onOpen={openTask} />
+          <>
+            {board.plan.run === undefined ? null : (
+              <p className="orchestrator-graph-run" data-run="">
+                実行中 {board.plan.run.running.length}/{board.plan.run.limit}
+                {(board.plan.run.stalled ?? []).length === 0
+                  ? ""
+                  : ` · 停滞 ${String(board.plan.run.stalled!.length)}`}
+                {board.plan.run.queue.length === 0
+                  ? ""
+                  : ` · 待ち ${String(board.plan.run.queue.length)}`}
+                {board.answer.length === 0
+                  ? ""
+                  : ` · 回答待ち ${String(board.answer.length)}`}
+              </p>
+            )}
+            <PlanGraphView
+              board={board}
+              now={now}
+              onOpen={openTask}
+              onFocusAgent={focusAgent}
+              workspaces={workspaces}
+              pop={reading ? undefined : pop}
+              onPop={openPop}
+              onClosePop={closePop}
+              entry={snapshot.historyEntry}
+            />
+          </>
         )}
       </div>
       {open === undefined ? null : (
@@ -684,6 +877,7 @@ function StackPage({
           leaving={!reading}
           base={taskBase(open, workspaces, board.start.root)}
           workspaces={workspaces}
+          backTo={page === "graph" ? "グラフ" : "質問"}
           onBack={() => {
             close();
           }}
@@ -723,13 +917,22 @@ function QuestionList({
   readonly under: RefObject<HTMLDivElement | null>;
   readonly onOpen: (task: TaskWire) => void;
 }) {
-  const questions = useMemo(
-    () =>
-      board.answer
-        .flatMap((task) => openQuestions(task).map((one) => ({ task, one })))
-        .sort((a, b) => a.one.question.at - b.one.question.at),
-    [board.answer],
-  );
+  // In the plan order (`task order`): the one to answer first on top;
+  // the oldest first among a task's own, and where no order is known.
+  const questions = useMemo(() => {
+    const order = board.plan.run?.order ?? [];
+    const rank = (id: number) => {
+      const at = order.indexOf(id);
+      return at < 0 ? order.length : at;
+    };
+    return board.answer
+      .flatMap((task) => openQuestions(task).map((one) => ({ task, one })))
+      .sort(
+        (a, b) =>
+          rank(a.task.id) - rank(b.task.id) ||
+          a.one.question.at - b.one.question.at,
+      );
+  }, [board.answer, board.plan.run]);
   // A question answered goes, the rest close up; a new one rises in.
   useGlide(under, QUESTION_PARTS, questionPartKey, questions);
   if (questions.length === 0)
@@ -802,9 +1005,6 @@ function QuestionList({
   );
 }
 
-/** The smallest the diagram is drawn to fit the pane; below it, it scrolls. */
-const MIN_GRAPH_SCALE = 0.55;
-
 const NODE_STATE_WORDS: Readonly<Record<GraphNodeState, string>> = {
   escalation: "回答待ち",
   working: "作業中",
@@ -819,38 +1019,57 @@ const NODE_STATE_WORDS: Readonly<Record<GraphNodeState, string>> = {
  * is a button that opens its task, as a question does; a gate is not a
  * place, and says who satisfies it.
  */
+/** The flags a node has room for beside its state; the rest are a count. */
+const FLAGS_SHOWN = 2;
+
+/** One beat of a node's ripple awaiting an answer (orchestrator.css). */
+const RIPPLE_MS = 2400;
+
+/**
+ * The delay that puts a node's ripple in step with the page's clock, taken
+ * once when it starts awaiting an answer (its ripple starts then), so every
+ * node awaiting one ripples together, whenever it began.
+ */
+function rippleDelay(delays: Map<string, string>, ref: string): string {
+  let delay = delays.get(ref);
+  if (delay === undefined) {
+    delay = `${String(-Math.round(performance.now() % RIPPLE_MS))}ms`;
+    delays.set(ref, delay);
+  }
+  return delay;
+}
+
 function PlanGraphView({
   board,
   now,
   onOpen,
+  onFocusAgent,
+  workspaces,
+  pop,
+  onPop,
+  onClosePop,
+  entry,
 }: {
   readonly board: OrchestratorBoardWire;
   readonly now: number;
   readonly onOpen: (task: TaskWire) => void;
+  /** A popover's agent pill: jump to it (a deliberate move). */
+  readonly onFocusAgent: (agentId: string) => void;
+  /** For a question's body: where its relative paths and pictures are. */
+  readonly workspaces: AppSnapshot["workspaces"];
+  /** The node whose popover is open over the diagram: one at a time. */
+  readonly pop: string | undefined;
+  /** Open a node's popover: a place in Back and Forward. */
+  readonly onPop: (ref: string) => void;
+  /** Its own close (Esc, a click outside, the node again): as Back. */
+  readonly onClosePop: () => void;
+  /** The history entry on screen: the popover's scroll is kept per entry. */
+  readonly entry: number | undefined;
 }) {
   const graph = useMemo(() => planGraph(board), [board]);
-  // Fitted to the pane's width, down to `MIN_GRAPH_SCALE`; wider than that,
-  // the page scrolls.
-  const frame = useRef<HTMLDivElement>(null);
-  const [room, setRoom] = useState<number | undefined>(undefined);
-  useLayoutEffect(() => {
-    const element = frame.current?.parentElement;
-    if (!element) return undefined;
-    const measure = () => {
-      setRoom(element.clientWidth);
-    };
-    measure();
-    if (typeof ResizeObserver === "undefined") return undefined;
-    const observer = new ResizeObserver(measure);
-    observer.observe(element);
-    return () => {
-      observer.disconnect();
-    };
-  }, []);
-  const scale =
-    room === undefined || room <= 0
-      ? 1
-      : Math.min(1, Math.max(MIN_GRAPH_SCALE, room / graph.width));
+  const ripples = useRef(new Map<string, string>());
+  // The node pointed at or focused: its lines in and out are drawn out.
+  const [lit, setLit] = useState<string | undefined>(undefined);
   const tasks = useMemo(
     () =>
       new Map(
@@ -861,6 +1080,13 @@ function PlanGraphView({
       ),
     [board],
   );
+  const popNode = graph.nodes.find((one) => one.ref === pop);
+  const nodesByRef = useMemo(
+    () => new Map(graph.nodes.map((one) => [one.ref, one])),
+    [graph],
+  );
+  const popTask =
+    popNode?.taskId === undefined ? undefined : tasks.get(popNode.taskId);
   if (graph.nodes.length === 0)
     return (
       <p className="orchestrator-lane-empty">
@@ -869,60 +1095,79 @@ function PlanGraphView({
     );
   return (
     <div
-      ref={frame}
-      className="orchestrator-graph-frame"
-      style={{ width: graph.width * scale, height: graph.height * scale }}
+      className="orchestrator-graph-canvas"
+      style={{ width: graph.width, height: graph.height }}
+      data-lit={lit}
     >
-      <div
-        className="orchestrator-graph-canvas"
-        style={{
-          width: graph.width,
-          height: graph.height,
-          ...(scale === 1 ? {} : { transform: `scale(${String(scale)})` }),
-        }}
+      <svg
+        className="orchestrator-graph-edges"
+        width={graph.width}
+        height={graph.height}
+        aria-hidden="true"
       >
-        <svg
-          className="orchestrator-graph-edges"
-          width={graph.width}
-          height={graph.height}
-          aria-hidden="true"
-        >
-          {graph.edges.map((edge) => (
-            <path key={`${edge.from}>${edge.to}`} d={edge.path} />
-          ))}
-        </svg>
-        {graph.nodes.map((node) => {
-          // Stalled and late are the danger's; behind and unplaced a warning.
-          const flags = [
-            ...(node.stalled ? [{ word: "停滞", tone: "danger" }] : []),
-            ...(node.risk === undefined
-              ? []
-              : [
-                  {
-                    word: RISK_WORDS[node.risk],
-                    tone: node.risk === "behind" ? "warning" : "danger",
-                  },
-                ]),
-            ...(node.unplaced ? [{ word: "未配置", tone: "warning" }] : []),
-          ];
-          const body = (
-            <>
-              <span className="orchestrator-node-head">
-                <span className="orchestrator-node-id">{node.label}</span>
-                <span className="orchestrator-node-state">
-                  {NODE_STATE_WORDS[node.state]}
-                </span>
-                {flags.map((one) => (
-                  <span
-                    key={one.word}
-                    className="orchestrator-node-flag"
-                    data-tone={one.tone}
-                  >
-                    {one.word}
-                  </span>
-                ))}
+        <defs>
+          <marker
+            id="orchestrator-graph-arrow"
+            viewBox="0 0 8 8"
+            refX="4"
+            refY="4"
+            markerWidth="7"
+            markerHeight="7"
+            orient="auto"
+          >
+            <path d="M 0 1 L 7 4 L 0 7 z" />
+          </marker>
+        </defs>
+        {graph.edges.map((edge) => (
+          <path
+            key={`${edge.from}>${edge.to}`}
+            d={edge.path}
+            markerEnd="url(#orchestrator-graph-arrow)"
+            data-lit={
+              lit === undefined
+                ? undefined
+                : lit === edge.from || lit === edge.to
+                  ? "true"
+                  : "false"
+            }
+          />
+        ))}
+      </svg>
+      {graph.nodes.map((node) => {
+        const flags = nodeFlags(node);
+        const body = (
+          <>
+            <span className="orchestrator-node-head">
+              <span className="orchestrator-node-id">{node.label}</span>
+              <span className="orchestrator-node-state">
+                {NODE_STATE_WORDS[node.state]}
               </span>
-              <span className="orchestrator-node-title">{node.title}</span>
+              {/* Two fit beside the state: the rest are a count, said
+                  whole in the node's label and tooltip. */}
+              {flags.slice(0, FLAGS_SHOWN).map((one) => (
+                <span
+                  key={one.word}
+                  className="orchestrator-node-flag"
+                  data-tone={one.tone}
+                >
+                  {one.word}
+                </span>
+              ))}
+              {flags.length > FLAGS_SHOWN ? (
+                <span
+                  className="orchestrator-node-flag"
+                  data-tone="quiet"
+                  title={flags
+                    .slice(FLAGS_SHOWN)
+                    .map((one) => one.word)
+                    .join("、")}
+                >
+                  +{flags.length - FLAGS_SHOWN}
+                </span>
+              ) : null}
+            </span>
+            <span className="orchestrator-node-title">{node.title}</span>
+            {node.check === undefined ? (
               <span className="orchestrator-node-meta">
                 {node.by === undefined ? "" : `by ${node.by}`}
                 {node.by !== undefined && node.due !== undefined ? " · " : ""}
@@ -930,48 +1175,977 @@ function PlanGraphView({
                   ? ""
                   : `${node.kind === "gate" ? "予定 " : ""}${clockText(node.due)} · ${dueWords(node.due, now)}`}
               </span>
-            </>
-          );
-          const style = { left: node.x, top: node.y };
-          const label = `${node.label} ${node.title}: ${[NODE_STATE_WORDS[node.state], ...flags.map((one) => one.word)].join("、")}`;
-          const task =
-            node.taskId === undefined ? undefined : tasks.get(node.taskId);
-          return task === undefined ? (
-            <div
-              key={node.ref}
-              className="orchestrator-node"
-              data-state={node.state}
-              data-stalled={node.stalled || undefined}
-              data-risk={node.risk}
-              style={style}
-              role="group"
-              aria-label={label}
-            >
-              {body}
-            </div>
-          ) : (
-            <button
-              key={node.ref}
-              type="button"
-              className="orchestrator-node"
-              data-task-id={task.id}
-              data-state={node.state}
-              data-stalled={node.stalled || undefined}
-              data-risk={node.risk}
-              data-unplaced={node.unplaced || undefined}
-              style={style}
-              aria-label={label}
-              onClick={() => {
-                onOpen(task);
+            ) : (
+              // DevHub cannot check it: when it was last checked, and the next.
+              <span className="orchestrator-node-meta" data-check="">
+                {checkWords(node.check, now)}
+              </span>
+            )}
+          </>
+        );
+        const style = {
+          left: node.x,
+          top: node.y,
+          ...(node.state === "escalation"
+            ? { "--ripple-delay": rippleDelay(ripples.current, node.ref) }
+            : {}),
+        } as CSSProperties;
+        if (node.state !== "escalation") ripples.current.delete(node.ref);
+        // Pointed at or focused (the keyboard too): its lines drawn out.
+        const light = {
+          onMouseEnter: () => {
+            setLit(node.ref);
+          },
+          onMouseLeave: () => {
+            setLit((now) => (now === node.ref ? undefined : now));
+          },
+          onFocus: () => {
+            setLit(node.ref);
+          },
+          onBlur: () => {
+            setLit((now) => (now === node.ref ? undefined : now));
+          },
+        };
+        const label = `${node.label} ${node.title}: ${[NODE_STATE_WORDS[node.state], ...flags.map((one) => one.word), ...(node.check === undefined ? [] : [checkWords(node.check, now)])].join("、")}`;
+        const task =
+          node.taskId === undefined ? undefined : tasks.get(node.taskId);
+        // Every node opens its popover: the node again closes it.
+        const toggle = () => {
+          if (pop === node.ref) onClosePop();
+          else onPop(node.ref);
+        };
+        return task === undefined ? (
+          <div
+            key={node.ref}
+            className="orchestrator-node"
+            data-state={node.state}
+            data-stalled={node.stalled || undefined}
+            data-risk={node.risk}
+            style={style}
+            // A gate is not a place to go: its details open over it.
+            role="button"
+            aria-haspopup="dialog"
+            aria-expanded={pop === node.ref}
+            aria-label={label}
+            title={gateTooltip(node, now)}
+            tabIndex={0}
+            data-ref={node.ref}
+            {...light}
+            onClick={toggle}
+            onKeyDown={(event) => {
+              if (event.key === "Enter" || event.key === " ") {
+                event.preventDefault();
+                toggle();
+              }
+            }}
+          >
+            {body}
+          </div>
+        ) : (
+          <button
+            key={node.ref}
+            type="button"
+            className="orchestrator-node"
+            data-task-id={task.id}
+            data-state={node.state}
+            data-stalled={node.stalled || undefined}
+            data-risk={node.risk}
+            data-unplaced={node.unplaced || undefined}
+            style={style}
+            aria-label={label}
+            data-ref={node.ref}
+            {...light}
+            aria-haspopup="dialog"
+            aria-expanded={pop === node.ref}
+            onClick={toggle}
+          >
+            {body}
+          </button>
+        );
+      })}
+      {popNode === undefined ? null : (
+        <GraphPopover
+          key={popNode.ref}
+          node={popNode}
+          canvasWidth={graph.width}
+          entry={entry}
+          onClose={(focusNode) => {
+            onClosePop();
+            if (focusNode)
+              document
+                .querySelector<HTMLElement>(`[data-ref="${popNode.ref}"]`)
+                ?.focus();
+          }}
+        >
+          {popNode.kind === "gate" ? (
+            <GateDetails
+              gate={board.plan.gates.find((one) => one.ref === popNode.ref)}
+              nodes={nodesByRef}
+              onMove={onPop}
+              now={now}
+            />
+          ) : popTask === undefined ? null : popNode.state === "escalation" &&
+            openQuestions(popTask).length > 0 ? (
+            <QuestionDetails
+              task={popTask}
+              node={popNode}
+              nodes={nodesByRef}
+              onMove={onPop}
+              now={now}
+              places={taskPlaces(
+                popTask,
+                workspaces,
+                taskBase(popTask, workspaces, board.start.root),
+              )}
+              onOpen={() => {
+                onOpen(popTask);
               }}
-            >
-              {body}
-            </button>
-          );
-        })}
+              onAnswered={onClosePop}
+              onFocusAgent={onFocusAgent}
+            />
+          ) : (
+            <TaskDetails
+              task={popTask}
+              node={popNode}
+              nodes={nodesByRef}
+              onMove={onPop}
+              now={now}
+              places={taskPlaces(
+                popTask,
+                workspaces,
+                taskBase(popTask, workspaces, board.start.root),
+              )}
+              onOpen={() => {
+                onOpen(popTask);
+              }}
+              onFocusAgent={onFocusAgent}
+            />
+          )}
+        </GraphPopover>
+      )}
+    </div>
+  );
+}
+
+/** Each popover's scroll, by history entry and node (`GraphPopover`). */
+const popoverScroll = new Map<string, number>();
+
+/**
+ * A node's flags, as its card and its popover say them: stalled and late
+ * are the danger's; behind and unplaced a warning; its run-queue place.
+ */
+function nodeFlags(
+  node: GraphNode,
+): readonly { readonly word: string; readonly tone: string }[] {
+  return [
+    ...(node.stalled ? [{ word: "停滞", tone: "danger" }] : []),
+    ...(node.risk === undefined
+      ? []
+      : [
+          {
+            word: RISK_WORDS[node.risk],
+            tone: node.risk === "behind" ? "warning" : "danger",
+          },
+        ]),
+    ...(node.unplaced ? [{ word: "未配置", tone: "warning" }] : []),
+    // A gate on its own PR or Issue holds nothing: said, so nobody waits.
+    ...(node.voidGates === undefined
+      ? []
+      : [{ word: "自分待ちのゲートは無効", tone: "warning" }]),
+    // Its place in the execution order, short (a running node's state
+    // already says 作業中).
+    ...(node.place === undefined || node.place.kind === "running"
+      ? []
+      : [{ word: placeWords(node.place, true)!, tone: "queue" }]),
+  ];
+}
+
+/**
+ * A node named in a popover (a gate's or a task's before and after): a
+ * button that moves the popover to it when it is drawn, else its name.
+ */
+function NodeLinks({
+  refs,
+  nodes,
+  onMove,
+  fallback,
+}: {
+  readonly refs: readonly string[];
+  readonly nodes: ReadonlyMap<string, GraphNode>;
+  readonly onMove: (ref: string) => void;
+  /** A name for one not drawn (done work is not). */
+  readonly fallback?: (ref: string) => string;
+}) {
+  return (
+    <ul className="orchestrator-popover-nodes">
+      {refs.map((ref) => {
+        const node = nodes.get(ref);
+        return (
+          <li key={ref}>
+            {node === undefined ? (
+              <span>
+                {fallback?.(ref) ?? ref.replace(/^g/u, "gate ")} (完了)
+              </span>
+            ) : (
+              <button
+                type="button"
+                className="orchestrator-popover-node"
+                data-move={ref}
+                onClick={() => {
+                  onMove(ref);
+                }}
+              >
+                <span className="orchestrator-card-id">{node.label}</span>{" "}
+                {node.title}
+                <span className="orchestrator-popover-sub">
+                  {" "}
+                  {NODE_STATE_WORDS[node.state]}
+                </span>
+              </button>
+            )}
+          </li>
+        );
+      })}
+    </ul>
+  );
+}
+
+/** A popover's width: wide enough to read a question's body, within the pane. */
+const POPOVER_WIDTH = 600;
+
+/**
+ * A node's details over the diagram (a gate's, or the question a node
+ * awaits): one at a time, anchored beside the node — right of it, or left
+ * when there is no room — and scrolled inside when tall. Absolutely placed,
+ * so nothing moves. Escape, a click outside or the node again closes it;
+ * focus goes into it, and back to the node on Escape.
+ */
+function GraphPopover({
+  node,
+  canvasWidth,
+  entry,
+  onClose,
+  children,
+}: {
+  readonly node: GraphNode;
+  readonly canvasWidth: number;
+  /** The history entry it is open at: its scroll is put back per entry. */
+  readonly entry: number | undefined;
+  readonly onClose: (focusNode: boolean) => void;
+  readonly children: ReactNode;
+}) {
+  const box = useRef<HTMLDivElement>(null);
+  // What scrolls in it (the question's body, else the popover itself), as
+  // the entry left it: Back and Forward put it back.
+  useLayoutEffect(() => {
+    const element = box.current;
+    if (!element || entry === undefined) return undefined;
+    const scroller =
+      element.querySelector<HTMLElement>(".orchestrator-popover-scroll") ??
+      element;
+    const key = `${String(entry)} ${node.ref}`;
+    const saved = popoverScroll.get(key);
+    if (saved !== undefined) scroller.scrollTop = saved;
+    const onScroll = () => {
+      popoverScroll.set(key, scroller.scrollTop);
+    };
+    scroller.addEventListener("scroll", onScroll, { passive: true });
+    return () => {
+      scroller.removeEventListener("scroll", onScroll);
+    };
+  }, [entry, node.ref]);
+  const right = node.x + NODE_WIDTH + 10;
+  const [place, setPlace] = useState({
+    left: right,
+    top: node.y,
+    width: POPOVER_WIDTH,
+    maxHeight: 440,
+  });
+  useLayoutEffect(() => {
+    const element = box.current;
+    const pane = element?.closest<HTMLElement>(".orchestrator-graph");
+    const canvas = element?.parentElement;
+    if (!element || !pane || !canvas) return;
+    // What the pane shows, in the diagram's own coordinates.
+    const shown = pane.getBoundingClientRect();
+    const origin = canvas.getBoundingClientRect();
+    const view = {
+      left: shown.left - origin.left + 8,
+      right: shown.right - origin.left - 8,
+      top: shown.top - origin.top + 8,
+      bottom: shown.bottom - origin.top - 8,
+    };
+    const width = Math.max(
+      Math.min(280, view.right - view.left),
+      Math.min(POPOVER_WIDTH, view.right - view.left),
+    );
+    const maxHeight = Math.max(160, view.bottom - view.top);
+    // Right of the node; else left of it; else over it, inside the view.
+    const left =
+      right + width <= view.right
+        ? right
+        : node.x - 10 - width >= view.left
+          ? node.x - 10 - width
+          : Math.max(view.left, view.right - width);
+    // Measured at the size it is about to take, so its foot stays shown.
+    element.style.width = `${width}px`;
+    element.style.maxHeight = `${maxHeight}px`;
+    const height = Math.min(element.offsetHeight, maxHeight);
+    const top = Math.max(view.top, Math.min(node.y, view.bottom - height));
+    setPlace({ left, top, width, maxHeight });
+    element.querySelector<HTMLElement>("textarea, button, [tabindex]")?.focus({
+      preventScroll: true,
+    });
+  }, [node.y, node.x, right, canvasWidth]);
+  useEffect(() => {
+    const away = (event: MouseEvent) => {
+      const target = event.target as Node | null;
+      if (target === null || box.current?.contains(target)) return;
+      // The node itself toggles it: its own click closes it.
+      if (
+        target instanceof Element &&
+        target.closest(`[data-ref="${node.ref}"]`) !== null
+      )
+        return;
+      onClose(false);
+    };
+    document.addEventListener("mousedown", away);
+    return () => {
+      document.removeEventListener("mousedown", away);
+    };
+  }, [node.ref, onClose]);
+  return (
+    <div
+      ref={box}
+      className="orchestrator-graph-popover"
+      role="dialog"
+      aria-label={`${node.label} ${node.title}`}
+      style={place}
+      onKeyDown={(event) => {
+        if (event.key === "Escape") {
+          event.preventDefault();
+          event.stopPropagation();
+          onClose(true);
+        }
+      }}
+    >
+      {children}
+    </div>
+  );
+}
+
+/** A GitHub reference in a gate's condition, as a link: `owner/repo#N`. */
+function conditionLink(words: string): string | undefined {
+  const match =
+    /^(issue-closed|issue-reopened|pr-merged|pr-closed|pr-approved|checks-passed|checks-failed) ([\w.-]+\/[\w.-]+)#(\d+)$/u.exec(
+      words,
+    );
+  if (match === null) return undefined;
+  const kind = match[1]!.startsWith("issue") ? "issues" : "pull";
+  return `https://github.com/${match[2]!}/${kind}/${match[3]!}`;
+}
+
+/**
+ * A gate in full: its note, every condition uncut (`full`: a node's label
+ * and a line cut a long `external:` or `cmd:`), who satisfies it, when,
+ * its checks, what is before it and what it holds — each a way there.
+ */
+function GateDetails({
+  gate,
+  nodes,
+  onMove,
+  now,
+}: {
+  readonly gate: GateWire | undefined;
+  readonly nodes: ReadonlyMap<string, GraphNode>;
+  readonly onMove: (ref: string) => void;
+  readonly now: number;
+}) {
+  if (gate === undefined) return null;
+  const links = gate.conditions
+    .map((one) => conditionLink(one.words))
+    .filter((one): one is string => one !== undefined);
+  return (
+    <div className="orchestrator-popover-body">
+      <h3 className="orchestrator-popover-title">
+        <span className="orchestrator-card-id">gate {gate.id}</span>
+        <span className="orchestrator-popover-heading">
+          {gate.conditions.map((one) => one.full).join(" / ")}
+        </span>
+        {gate.stalled === true ? (
+          <span className="orchestrator-node-flag" data-tone="danger">
+            停滞
+          </span>
+        ) : null}
+      </h3>
+      {gate.note === undefined ? null : (
+        <p className="orchestrator-popover-note">{gate.note}</p>
+      )}
+      <dl className="orchestrator-popover-facts">
+        <dt>待つもの</dt>
+        <dd>
+          <ul>
+            {gate.conditions.map((one) => (
+              <li key={one.words}>
+                {one.full}{" "}
+                <span className="orchestrator-popover-sub">{one.words}</span>
+              </li>
+            ))}
+          </ul>
+        </dd>
+        <dt>満たす者</dt>
+        <dd>{gate.by}</dd>
+        {gate.expectAt === undefined ? null : (
+          <>
+            <dt>予定</dt>
+            <dd>
+              {clockText(gate.expectAt)} · {dueWords(gate.expectAt, now)}
+              {gate.stalled === true ? " (過ぎた)" : ""}
+            </dd>
+          </>
+        )}
+        {gate.check === undefined ? null : (
+          <>
+            <dt>確認</dt>
+            <dd>
+              {gate.check.lastAt === undefined
+                ? "まだ一度もない"
+                : `${clockText(gate.check.lastAt)}${gate.check.lastNote === undefined ? "" : `「${gate.check.lastNote}」`}`}
+              {gate.check.nextAt === undefined
+                ? ""
+                : ` → 次 ${clockText(gate.check.nextAt)}`}
+            </dd>
+          </>
+        )}
+        {gate.after.length === 0 ? null : (
+          <>
+            <dt>前</dt>
+            <dd>
+              <NodeLinks refs={gate.after} nodes={nodes} onMove={onMove} />
+            </dd>
+          </>
+        )}
+        <dt>待っているもの</dt>
+        <dd>
+          {gate.before.length === 0 ? (
+            "なし"
+          ) : (
+            <NodeLinks refs={gate.before} nodes={nodes} onMove={onMove} />
+          )}
+        </dd>
+      </dl>
+      {links.length === 0 ? null : (
+        <div className="orchestrator-reading-refs">
+          {links.map((link) => (
+            <LinkChip key={link} link={link} label={undefined} />
+          ))}
+        </div>
+      )}
+    </div>
+  );
+}
+
+/** Where a task stands, in a word: 実行中, 次, 待ち N, or its state. */
+function taskPlaceWords(task: TaskWire, node: GraphNode): string {
+  return placeWords(task.plan.place) ?? NODE_STATE_WORDS[node.state];
+}
+
+/**
+ * A task's facts, as its popover says them in full: where it stands, its
+ * deadline, its memo, its agents (the contact first), its links — Issues
+ * and pull requests on rows of their own, the rest as chips — what is
+ * before and after it (each a way there), and its recent history.
+ */
+function TaskFacts({
+  task,
+  node,
+  nodes,
+  onMove,
+  now,
+  places,
+  onFocusAgent,
+  contact,
+}: {
+  readonly task: TaskWire;
+  readonly node: GraphNode;
+  readonly nodes: ReadonlyMap<string, GraphNode>;
+  readonly onMove: (ref: string) => void;
+  readonly now: number;
+  readonly places: ThreadPlaces;
+  readonly onFocusAgent: (agentId: string) => void;
+  /** An open question's agent: its pill first. */
+  readonly contact?: string;
+}) {
+  const due = deadlineOf(task);
+  const agents = [
+    ...task.agents.filter((one) => one.agentId === contact),
+    ...task.agents.filter((one) => one.agentId !== contact),
+  ];
+  const rows = new Set([
+    ...(task.pulls ?? []).map((one) => one.url),
+    ...(task.issues ?? []).map((one) => one.url),
+  ]);
+  const chips = task.links.filter((link) => !rows.has(link));
+  const history = (task.metGates ?? []).slice(-5);
+  const after = task.plan.after.map((one) => one.ref);
+  const name = (ref: string) => {
+    const one = task.plan.after.find((step) => step.ref === ref);
+    return one?.title === undefined
+      ? ref
+      : `${ref.replace(/^t/u, "#")} ${one.title}`;
+  };
+  return (
+    <>
+      <dl className="orchestrator-popover-facts">
+        <dt>状態</dt>
+        <dd>
+          {STATUS_LABEL[task.status]} · {taskPlaceWords(task, node)}
+          {task.plan.estimate === undefined
+            ? ""
+            : ` · 見積 ${task.plan.estimate}`}
+        </dd>
+        {due === undefined ? null : (
+          <>
+            <dt>{task.plan.deadline === undefined ? "最遅完了" : "期限"}</dt>
+            <dd>
+              {clockText(due)} · {dueWords(due, now)}
+              {task.plan.deadline !== undefined &&
+              task.plan.latestFinish !== undefined &&
+              task.plan.latestFinish.at !== task.plan.deadline.at
+                ? ` (最遅完了 ${clockText(task.plan.latestFinish.at)})`
+                : ""}
+              {task.plan.risk === undefined
+                ? ""
+                : ` · ${RISK_WORDS[task.plan.risk as keyof typeof RISK_WORDS] ?? task.plan.risk}`}
+            </dd>
+          </>
+        )}
+        {task.needsAction === undefined ? null : (
+          <>
+            <dt>要対応</dt>
+            <dd>{task.needsAction}</dd>
+          </>
+        )}
+        {after.length === 0 ? null : (
+          <>
+            <dt>前</dt>
+            <dd>
+              <NodeLinks
+                refs={after}
+                nodes={nodes}
+                onMove={onMove}
+                fallback={name}
+              />
+            </dd>
+          </>
+        )}
+        {task.plan.before.length === 0 ? null : (
+          <>
+            <dt>後</dt>
+            <dd>
+              <NodeLinks
+                refs={task.plan.before}
+                nodes={nodes}
+                onMove={onMove}
+              />
+            </dd>
+          </>
+        )}
+      </dl>
+      {task.memo === undefined ? null : (
+        <div className="orchestrator-memo" aria-label="Memo">
+          <span className="orchestrator-task-label">メモ</span>
+          <span className="orchestrator-entry-time">
+            {span(now - task.memo.at)} ago
+          </span>
+          <div className="orchestrator-memo-text">
+            <RichText
+              source={task.memo.text}
+              cwd={places.bases[0]}
+              places={places}
+            />
+          </div>
+        </div>
+      )}
+      {agents.length === 0 && chips.length === 0 ? null : (
+        <div className="orchestrator-reading-refs">
+          {agents.map((agent) => (
+            <AgentPill
+              key={agent.agentId}
+              agent={agent}
+              onFocusAgent={onFocusAgent}
+            />
+          ))}
+          {chips.map((link) => (
+            <LinkChip key={link} link={link} label={task.linkLabels?.[link]} />
+          ))}
+        </div>
+      )}
+      <ItemRows task={task} />
+      {history.length === 0 ? null : (
+        <p className="orchestrator-reading-met" aria-label="History">
+          {history.map((one) => (
+            <span key={`${String(one.gate)}-${String(one.at)}`}>
+              {metWords(one)}
+            </span>
+          ))}
+        </p>
+      )}
+    </>
+  );
+}
+
+/** A met (or emptied) gate's record, as a line of a task's history. */
+function metWords(one: NonNullable<TaskWire["metGates"]>[number]): string {
+  const at = new Date(one.at).toLocaleString(undefined, {
+    month: "numeric",
+    day: "numeric",
+    hour: "2-digit",
+    minute: "2-digit",
+  });
+  return one.emptied === true
+    ? `gate ${String(one.gate)} ${one.words} 空になったので削除 (${at})`
+    : `gate ${String(one.gate)} ${one.words} 満たされて削除 (${at}, ${one.how})`;
+}
+
+/** Any task over the diagram, in full: its facts, and 開く for its view. */
+function TaskDetails({
+  task,
+  node,
+  nodes,
+  onMove,
+  now,
+  places,
+  onOpen,
+  onFocusAgent,
+}: {
+  readonly task: TaskWire;
+  readonly node: GraphNode;
+  readonly nodes: ReadonlyMap<string, GraphNode>;
+  readonly onMove: (ref: string) => void;
+  readonly now: number;
+  readonly places: ThreadPlaces;
+  readonly onOpen: () => void;
+  readonly onFocusAgent: (agentId: string) => void;
+}) {
+  const flags = nodeFlags(node);
+  return (
+    <div className="orchestrator-popover-body">
+      <h3 className="orchestrator-popover-title">
+        <span className="orchestrator-card-id">#{task.id}</span>
+        <span className="orchestrator-popover-heading">{task.title}</span>
+      </h3>
+      <p className="orchestrator-popover-flags">
+        <span className="orchestrator-node-state">
+          {NODE_STATE_WORDS[node.state]}
+        </span>
+        {flags.map((one) => (
+          <span
+            key={one.word}
+            className="orchestrator-node-flag"
+            data-tone={one.tone}
+          >
+            {one.word}
+          </span>
+        ))}
+      </p>
+      <TaskFacts
+        task={task}
+        node={node}
+        nodes={nodes}
+        onMove={onMove}
+        now={now}
+        places={places}
+        onFocusAgent={onFocusAgent}
+      />
+      <button
+        type="button"
+        className="orchestrator-popover-open"
+        onClick={onOpen}
+      >
+        開く — 全体の表示
+      </button>
+    </div>
+  );
+}
+
+/**
+ * The question a node awaits, in full and answerable where it is: its whole
+ * body by the full view's renderer (every section, its pictures and links),
+ * the contact agent and the pull requests, scrolled inside the popover;
+ * the choices and the composer pinned under it, so it is answered after
+ * reading; 開く for the full view.
+ */
+/**
+ * The gates a question took off its task when it was asked: asking means
+ * the situation changed, so the task waits on the answer, not on them.
+ */
+function ReleasedGates({
+  escalation,
+}: {
+  readonly escalation: EscalationWire;
+}) {
+  const gates = escalation.gatesReleased ?? [];
+  if (gates.length === 0) return null;
+  return (
+    <p className="orchestrator-released">
+      このエスカレーションで外したゲート:{" "}
+      {gates.map((gate, index) => (
+        <span
+          key={gate.id}
+          title={gate.whole ? "計画から外した" : "このタスクの前から外した"}
+        >
+          {index === 0 ? "" : "、"}gate {gate.id} {gate.words}
+        </span>
+      ))}
+    </p>
+  );
+}
+
+/** What a question was raised in, as DevHub recorded it: a small line. */
+function CauseLine({ escalation }: { readonly escalation: EscalationWire }) {
+  if (escalation.cause === undefined) return null;
+  return (
+    <p
+      className="orchestrator-cause"
+      data-cause={escalation.cause.kinds.join(" ")}
+    >
+      起票のきっかけ: {causeWords(escalation.cause)}
+    </p>
+  );
+}
+
+/**
+ * A task's agent, as a pill: open, it jumps to it; stopped with a session
+ * to go on with (再開できる), it is resumed — `agent resume <id>`'s path, the
+ * person's own act, never refused for the run queue — and jumped to once
+ * back (再開中… meanwhile; a second click does nothing); a failure stays
+ * put and is reported. `onGone` is told when it navigates away (a popover
+ * closes then).
+ */
+function AgentPill({
+  agent,
+  onFocusAgent,
+  onGone,
+  children,
+}: {
+  readonly agent: TaskAgentWire;
+  readonly onFocusAgent: (agentId: string) => void;
+  readonly onGone?: () => void;
+  readonly children?: ReactNode;
+}) {
+  const { reportFailure } = useAgents();
+  const [resuming, setResuming] = useState(false);
+  const busy = useRef(false);
+  const can = agent.live || agent.resumable;
+  return (
+    <button
+      type="button"
+      className="orchestrator-chip is-agent is-link"
+      disabled={!can}
+      aria-busy={resuming || undefined}
+      data-resuming={resuming || undefined}
+      title={
+        agent.live
+          ? `Show ${agent.name} — talk to it directly`
+          : agent.resumable
+            ? `Resume ${agent.name} on its conversation, and show it`
+            : `${agent.name} is stopped, with no conversation to go on with`
+      }
+      onClick={() => {
+        if (agent.live) {
+          onFocusAgent(agent.agentId);
+          onGone?.();
+          return;
+        }
+        if (!agent.resumable || busy.current) return;
+        busy.current = true;
+        setResuming(true);
+        devhub()
+          .resumeAgent(agent.agentId)
+          .then(
+            () => {
+              // Main jumped to it once it was back.
+              onGone?.();
+            },
+            (error: unknown) => {
+              reportFailure(error);
+            },
+          )
+          .finally(() => {
+            busy.current = false;
+            setResuming(false);
+          });
+      }}
+    >
+      {agent.status === undefined ? null : (
+        <StatusMark status={agent.status as AgentStatus} unread={undefined} />
+      )}
+      {agent.name}
+      {children}
+      {agent.live ? null : (
+        <span className="orchestrator-chip-sub">
+          {resuming
+            ? "再開中…"
+            : agent.resumable
+              ? "停止 · 再開できる"
+              : "停止"}
+        </span>
+      )}
+    </button>
+  );
+}
+
+function QuestionDetails({
+  task,
+  node,
+  nodes,
+  onMove,
+  now,
+  places,
+  onOpen,
+  onAnswered,
+  onFocusAgent,
+}: {
+  readonly task: TaskWire;
+  readonly node: GraphNode;
+  readonly nodes: ReadonlyMap<string, GraphNode>;
+  readonly onMove: (ref: string) => void;
+  readonly now: number;
+  readonly places: ThreadPlaces;
+  readonly onOpen: () => void;
+  readonly onAnswered: () => void;
+  /** An agent pill: jump to it (the popover stays its entry's). */
+  readonly onFocusAgent: (agentId: string) => void;
+}) {
+  const question = openQuestions(task)[0];
+  if (question === undefined) return null;
+  const contact = task.agents.find((one) => one.agentId === question.agentId);
+  const recommendation = question.recommendation;
+  return (
+    <div className="orchestrator-popover-question">
+      <h3 className="orchestrator-popover-title">
+        質問 #{question.id} {question.title}
+        <span className="orchestrator-popover-sub">
+          {span(now - question.question.at)} ago
+        </span>
+      </h3>
+      <div
+        className="orchestrator-popover-scroll conversation-selectable conversation-typeset"
+        // The keys scroll it (its body is long), as the full view's do.
+        tabIndex={0}
+        aria-label={`質問 #${String(question.id)} の本文`}
+      >
+        {recommendation === undefined ? null : (
+          <p className="orchestrator-popover-recommend">
+            推奨: {recommendation.text}
+            {recommendation.reversible ? (
+              <span className="orchestrator-popover-sub"> · 元に戻せる</span>
+            ) : (
+              <span className="orchestrator-chip is-irreversible">
+                {" "}
+                元に戻せない
+              </span>
+            )}
+          </p>
+        )}
+        {contact === undefined && question.links.length === 0 ? null : (
+          <div className="orchestrator-reading-refs">
+            {contact === undefined ? null : (
+              <AgentPill agent={contact} onFocusAgent={onFocusAgent} />
+            )}
+            {question.links.map((link) => (
+              <LinkChip
+                key={link}
+                link={link}
+                label={question.linkLabels?.[link]}
+              />
+            ))}
+          </div>
+        )}
+        <ItemRows task={task} />
+        <ReleasedGates escalation={question} />
+        <CauseLine escalation={question} />
+        <div className="orchestrator-entry-body">
+          <QuestionBody markdown={question.question.markdown} places={places} />
+        </div>
+        {/* The task's own facts, as any task's popover has them. */}
+        <details className="orchestrator-popover-task">
+          <summary>タスク #{task.id} の詳細</summary>
+          <TaskFacts
+            task={task}
+            node={node}
+            nodes={nodes}
+            onMove={onMove}
+            now={now}
+            places={places}
+            onFocusAgent={onFocusAgent}
+            {...(question.agentId === undefined
+              ? {}
+              : { contact: question.agentId })}
+          />
+        </details>
+      </div>
+      <div className="orchestrator-popover-answer">
+        <AnswerComposer escalation={question} onAnswered={onAnswered} />
+        <button
+          type="button"
+          className="orchestrator-popover-open"
+          onClick={onOpen}
+        >
+          開く — 全体の表示
+        </button>
       </div>
     </div>
   );
+}
+
+/** A time on a node: `15:00` within the day, `11/12 15:00` beyond. */
+function shortClock(at: number, now: number): string {
+  if (Math.abs(at - now) >= 20 * 3_600_000) return clockText(at);
+  const date = new Date(at);
+  const two = (n: number) => String(n).padStart(2, "0");
+  return `${two(date.getHours())}:${two(date.getMinutes())}`;
+}
+
+/** A checked gate's meta line: `確認 10:12 → 次 10:42`. */
+export function checkWords(
+  check: NonNullable<GraphNode["check"]>,
+  now: number,
+): string {
+  const last =
+    check.lastAt === undefined
+      ? "未確認"
+      : `確認 ${shortClock(check.lastAt, now)}`;
+  const next =
+    check.nextAt === undefined
+      ? ""
+      : check.nextAt <= now
+        ? " → 次 確認待ち"
+        : ` → 次 ${shortClock(check.nextAt, now)}`;
+  return `${last}${next}`;
+}
+
+/** A gate's whole say, on hover: who, when expected, its checks. */
+function gateTooltip(node: GraphNode, now: number): string | undefined {
+  if (node.kind !== "gate") return undefined;
+  return [
+    node.title,
+    ...(node.by === undefined ? [] : [`by ${node.by}`]),
+    ...(node.due === undefined
+      ? []
+      : [`予定 ${clockText(node.due)} (${dueWords(node.due, now)})`]),
+    ...(node.check === undefined
+      ? []
+      : [
+          node.check.lastAt === undefined
+            ? "まだ確認していない"
+            : `前回の確認 ${clockText(node.check.lastAt)}${node.check.lastNote === undefined ? "" : `「${node.check.lastNote}」`}`,
+          ...(node.check.nextAt === undefined
+            ? []
+            : [`次の確認 ${clockText(node.check.nextAt)}`]),
+        ]),
+  ].join("\n");
 }
 
 /** `11/12 15:00`, in this Mac's time zone. */
@@ -1006,6 +2180,7 @@ function TaskView({
   now,
   leaving,
   onBack,
+  backTo,
   base,
   workspaces,
   onAnswered,
@@ -1017,6 +2192,8 @@ function TaskView({
   /** Going back to the board: drawn while it slides out, and not used. */
   readonly leaving: boolean;
   readonly onBack: () => void;
+  /** The tab Back returns to, by its name: 質問 or グラフ. */
+  readonly backTo: string;
   /** What its relative paths are relative to (`taskBase`). */
   readonly base: string | undefined;
   readonly workspaces: AppSnapshot["workspaces"];
@@ -1036,6 +2213,19 @@ function TaskView({
   const scroller = useRef<HTMLDivElement>(null);
   const jumps = taskWorkspaces(task, workspaces);
   const questions = openQuestions(task);
+  // An open question names the one agent it is from and the answer is for:
+  // that pill alone, so whom to talk to is not a guess among several.
+  const contact = questions.find((one) => one.agentId !== undefined)?.agentId;
+  const shownAgents =
+    contact !== undefined && task.agents.some((one) => one.agentId === contact)
+      ? task.agents.filter((one) => one.agentId === contact)
+      : task.agents;
+  // Issues and pull requests have rows of their own; the rest are chips.
+  const rows = new Set([
+    ...(task.pulls ?? []).map((one) => one.url),
+    ...(task.issues ?? []).map((one) => one.url),
+  ]);
+  const otherLinks = task.links.filter((link) => !rows.has(link));
   const scrollKey = `task:${String(task.id)}`;
   const count = task.escalations.length;
   // Coming back to the same task, it is where it was left; a new question
@@ -1091,10 +2281,10 @@ function TaskView({
           type="button"
           className="orchestrator-back"
           onClick={onBack}
-          aria-label="Back to the board"
-          title="Back to the board (⎋)"
+          aria-label={`Back to ${backTo}`}
+          title={`${backTo}に戻る (⎋)`}
         >
-          <span aria-hidden="true">←</span> ボード
+          <span aria-hidden="true">←</span> {backTo}
         </button>
         <div className="orchestrator-reading-title">
           <span className="orchestrator-card-id">#{task.id}</span>
@@ -1111,43 +2301,34 @@ function TaskView({
             {STATUS_LABEL[task.status]}
           </span>
         </div>
+        {task.metGates === undefined ? null : (
+          <p className="orchestrator-reading-met">
+            {task.metGates.slice(-3).map((one) => (
+              <span key={`${String(one.gate)}-${String(one.at)}`}>
+                {metWords(one)}
+              </span>
+            ))}
+          </p>
+        )}
         {task.status !== "done" && task.mayBeStale !== undefined ? (
           <p className="orchestrator-reading-stale">
             <span className="orchestrator-chip is-stale">古いかも</span>
             {task.mayBeStale.reasons.join("; ")}
             <span className="orchestrator-reading-stale-note">
               {" "}
-              — DevHub が見たところ。オーケストレーターには task.obsolete
-              で一度伝えます
+              — DevHub が見たところ。オーケストレーターには task.maybe_done
+              で伝えます
             </span>
           </p>
         ) : null}
-        {task.agents.length > 0 || task.links.length > 0 ? (
+        {shownAgents.length > 0 || otherLinks.length > 0 ? (
           <div className="orchestrator-reading-refs">
-            {task.agents.flatMap((agent) => [
-              <button
+            {shownAgents.flatMap((agent) => [
+              <AgentPill
                 key={agent.agentId}
-                type="button"
-                className="orchestrator-chip is-agent is-link"
-                disabled={!agent.live}
-                title={
-                  agent.live
-                    ? `Show ${agent.name} — talk to it directly`
-                    : agent.resumable
-                      ? `${agent.name} is stopped; the orchestrator can resume it (agent resume task=${String(task.id)})`
-                      : `${agent.name} is stopped`
-                }
-                onClick={() => {
-                  onFocusAgent(agent.agentId);
-                }}
+                agent={agent}
+                onFocusAgent={onFocusAgent}
               >
-                {agent.status === undefined ? null : (
-                  <StatusMark
-                    status={agent.status as AgentStatus}
-                    unread={undefined}
-                  />
-                )}
-                {agent.name}
                 {agent.model === undefined ? null : (
                   <span
                     className="orchestrator-chip-sub"
@@ -1156,12 +2337,7 @@ function TaskView({
                     {agent.model}
                   </span>
                 )}
-                {agent.live ? null : (
-                  <span className="orchestrator-chip-sub">
-                    {agent.resumable ? "停止 · 再開できる" : "停止"}
-                  </span>
-                )}
-              </button>,
+              </AgentPill>,
               ...jumps
                 .filter((jump) => jump.afterAgent === agent.agentId)
                 .map((jump) => (
@@ -1172,7 +2348,7 @@ function TaskView({
                   />
                 )),
             ])}
-            {task.links.map((link) => (
+            {otherLinks.map((link) => (
               <LinkChip
                 key={link}
                 link={link}
@@ -1181,6 +2357,7 @@ function TaskView({
             ))}
           </div>
         ) : null}
+        <ItemRows task={task} />
       </div>
       <div
         className="orchestrator-thread conversation-selectable conversation-typeset"
@@ -1275,6 +2452,8 @@ function TaskView({
                 ))}
               </div>
             )}
+            <ReleasedGates escalation={one} />
+            <CauseLine escalation={one} />
             <div className="orchestrator-entry-body">
               <QuestionBody markdown={one.question.markdown} places={places} />
             </div>
@@ -1325,6 +2504,172 @@ function QuestionBody({
 }
 
 /** A link of a task or a question: a `devhub:` chip, or a URL with its label. */
+const PULL_STATE_WORDS: Record<NonNullable<TaskPullWire["state"]>, string> = {
+  open: "Open",
+  draft: "Draft",
+  merged: "Merged",
+  closed: "Closed",
+};
+
+const CHECK_WORDS: Record<NonNullable<TaskPullWire["checks"]>, string> = {
+  passing: "CI 成功",
+  failing: "CI 失敗",
+  pending: "CI 実行中",
+};
+
+const ISSUE_REASON_WORDS: Record<
+  NonNullable<TaskIssueWire["reason"]>,
+  string
+> = {
+  completed: "完了",
+  not_planned: "見送り",
+  duplicate: "重複",
+};
+
+/**
+ * A task's Issues and pull requests, each on a row of its own: the Issues
+ * first — what the work is — then the pull requests that do it.
+ */
+function ItemRows({ task }: { readonly task: TaskWire }) {
+  const issues = task.issues ?? [];
+  const pulls = task.pulls ?? [];
+  return (
+    <>
+      {issues.length === 0 ? null : (
+        <ul className="orchestrator-pulls" aria-label="Issues">
+          {issues.map((issue) => (
+            <IssueRow key={issue.url} issue={issue} />
+          ))}
+        </ul>
+      )}
+      {pulls.length === 0 ? null : (
+        <ul className="orchestrator-pulls" aria-label="Pull requests">
+          {pulls.map((pull) => (
+            <PullRow key={pull.url} pull={pull} />
+          ))}
+        </ul>
+      )}
+    </>
+  );
+}
+
+/** A row's click, Enter and right-click menu: the item in the browser. */
+function useItemMenu(url: string) {
+  const { reportFailure } = useAgents();
+  const bridge = devhub();
+  return {
+    open: () => {
+      void bridge.openExternalUrl(url);
+    },
+    ...linkMenuHandlers(
+      () =>
+        urlMenu(url, {
+          openExternalUrl: (link) => bridge.openExternalUrl(link),
+          copyText: (text) => bridge.copyText(text),
+        }),
+      (request) => bridge.showContextMenu(request),
+      reportFailure,
+    ),
+  };
+}
+
+/**
+ * An Issue on a row of its own: repo#n, its title, its state (closed:
+ * why, when GitHub says), its assignees, its lane on the Project.
+ */
+function IssueRow({ issue }: { readonly issue: TaskIssueWire }) {
+  const menu = useItemMenu(issue.url);
+  return (
+    <li>
+      <button
+        type="button"
+        className="orchestrator-pull"
+        data-kind="issue"
+        title={issue.url}
+        onClick={menu.open}
+        onContextMenu={menu.onContextMenu}
+        onKeyDown={menu.onKeyDown}
+      >
+        <span className="orchestrator-pull-ref">
+          {issue.repo}#{issue.number}
+        </span>
+        <span className="orchestrator-pull-title">{issue.title ?? ""}</span>
+        {issue.state === undefined ? null : (
+          <span
+            className="orchestrator-pull-state"
+            data-state={issue.state}
+            data-reason={issue.reason}
+          >
+            {issue.state === "open"
+              ? "Open"
+              : `Closed${issue.reason === undefined ? "" : ` · ${ISSUE_REASON_WORDS[issue.reason]}`}`}
+          </span>
+        )}
+        {(issue.lanes ?? []).map((lane) => (
+          <span key={lane} className="orchestrator-pull-checks" data-lane="">
+            {lane}
+          </span>
+        ))}
+        {issue.assignees === undefined ? null : (
+          <span className="orchestrator-pull-size" title="Assignees">
+            {issue.assignees.map((one) => `@${one}`).join(" ")}
+          </span>
+        )}
+      </button>
+    </li>
+  );
+}
+
+/** A pull request on a row of its own: repo#n, its title, state, CI, size. */
+function PullRow({ pull }: { readonly pull: TaskPullWire }) {
+  const { reportFailure } = useAgents();
+  const bridge = devhub();
+  const menu = linkMenuHandlers(
+    () =>
+      urlMenu(pull.url, {
+        openExternalUrl: (url) => bridge.openExternalUrl(url),
+        copyText: (text) => bridge.copyText(text),
+      }),
+    (request) => bridge.showContextMenu(request),
+    reportFailure,
+  );
+  return (
+    <li>
+      <button
+        type="button"
+        className="orchestrator-pull"
+        title={pull.url}
+        onClick={() => {
+          void bridge.openExternalUrl(pull.url);
+        }}
+        onContextMenu={menu.onContextMenu}
+        onKeyDown={menu.onKeyDown}
+      >
+        <span className="orchestrator-pull-ref">
+          {pull.repo}#{pull.number}
+        </span>
+        <span className="orchestrator-pull-title">{pull.title ?? ""}</span>
+        {pull.state === undefined ? null : (
+          <span className="orchestrator-pull-state" data-state={pull.state}>
+            {PULL_STATE_WORDS[pull.state]}
+          </span>
+        )}
+        {pull.checks === undefined ? null : (
+          <span className="orchestrator-pull-checks" data-checks={pull.checks}>
+            {CHECK_WORDS[pull.checks]}
+          </span>
+        )}
+        {pull.additions === undefined || pull.deletions === undefined ? null : (
+          <span className="orchestrator-pull-size">
+            <span data-sign="+">+{pull.additions}</span>{" "}
+            <span data-sign="-">−{pull.deletions}</span>
+          </span>
+        )}
+      </button>
+    </li>
+  );
+}
+
 function LinkChip({
   link,
   label,

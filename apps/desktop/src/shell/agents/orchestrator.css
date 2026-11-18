@@ -26,19 +26,62 @@
   overflow: hidden;
   /* Main lays a GUI Orchestrator's conversation right of this, in a view of
      its own: `orchestratorBoardWidth` in `main/shell/windowLayout.ts` says
-     the same width. */
-  width: clamp(380px, 46%, 720px);
+     the same width — the board's share (`--board-share`, the model's, 72%
+     by default: ideally the person never talks to the orchestrator), at
+     least 380px, and all but 320px for the conversation's composer. */
+  position: relative;
+  width: clamp(
+    380px,
+    calc(var(--board-share, 0.72) * 100%),
+    calc(100% - 320px)
+  );
   min-width: 0;
   height: 100%;
   flex: none;
   flex-direction: column;
   box-sizing: border-box;
-  border-right: 1px solid var(--line);
   background: var(--chrome);
   color: var(--primary);
   font-size: 12px;
   font-variant-numeric: tabular-nums;
   -webkit-font-smoothing: antialiased;
+}
+
+/* The seam to the conversation: the split divider's look (a hairline that
+   turns the accent under the pointer, dragged or focused), on the board's
+   own trailing edge, where the conversation's native view does not reach. */
+.orchestrator-board-divider {
+  position: absolute;
+  z-index: 4;
+  top: 0;
+  right: 0;
+  bottom: 0;
+  width: 6px;
+  cursor: col-resize;
+}
+
+.orchestrator-board-divider::after {
+  position: absolute;
+  top: 0;
+  right: 0;
+  bottom: 0;
+  width: 1px;
+  /* The board's trailing hairline is this line (the board has no border of
+     its own on that side), so the seam is where it looks. */
+  background: var(--line);
+  content: "";
+  transition: background-color 120ms ease;
+}
+
+.orchestrator-board-divider:hover::after,
+.orchestrator-board-divider.is-dragging::after,
+.orchestrator-board-divider:focus-visible::after {
+  background: var(--accent);
+}
+
+.orchestrator-board .orchestrator-board-divider:focus-visible {
+  outline: none;
+  box-shadow: none;
 }
 
 /* ------------------------------------------------------------- header */
@@ -116,8 +159,8 @@
 }
 
 .orchestrator-mode-option:focus-visible {
-  outline: 2px solid var(--focus-ring);
-  outline-offset: 1px;
+  outline: none;
+  box-shadow: inset 0 0 0 1.5px var(--focus-ring);
 }
 
 .orchestrator-mode-dot {
@@ -165,8 +208,8 @@
 }
 
 .orchestrator-pending:focus-visible {
-  outline: 2px solid var(--accent);
-  outline-offset: 1px;
+  outline: none;
+  box-shadow: inset 0 0 0 1.5px var(--focus-ring);
 }
 
 .orchestrator-github-card.orchestrator-delivery-card {
@@ -588,8 +631,8 @@
 }
 
 .orchestrator-tab:focus-visible {
-  box-shadow: var(--focus-ring);
   outline: none;
+  box-shadow: inset 0 0 0 1.5px var(--focus-ring);
 }
 
 /* ---------------------------------------------------------- terminal */
@@ -678,8 +721,8 @@
 }
 
 .orchestrator-card:focus-visible {
-  box-shadow: var(--focus-ring);
   outline: none;
+  box-shadow: inset 0 0 0 1.5px var(--focus-ring);
 }
 
 .orchestrator-card-head {
@@ -1147,8 +1190,8 @@
 }
 
 .orchestrator-request-button:focus-visible {
-  outline: 2px solid var(--focus-ring);
-  outline-offset: 1px;
+  outline: none;
+  box-shadow: inset 0 0 0 1.5px var(--focus-ring);
 }
 
 /* The composer: the conversation's box on the GitHub card's raised ground,
@@ -1243,8 +1286,8 @@
 
 .orchestrator-request-cancel:focus-visible,
 .orchestrator-request-send:focus-visible {
-  outline: 2px solid var(--focus-ring);
-  outline-offset: 1px;
+  outline: none;
+  box-shadow: inset 0 0 0 1.5px var(--focus-ring);
 }
 
 /* ------------------------------------------------------------- tasks */
@@ -1368,10 +1411,15 @@
   color: var(--primary);
 }
 
-.orchestrator-fork-route:focus-visible,
 .orchestrator-fork-back:focus-visible {
-  outline: 2px solid var(--focus-ring);
-  outline-offset: 1px;
+  outline: none;
+  box-shadow: inset 0 0 0 1.5px var(--focus-ring);
+}
+
+/* Its own border is the edge: in the accent, no second ring. */
+.orchestrator-fork-route:focus-visible {
+  border-color: var(--focus-ring);
+  outline: none;
 }
 
 /* A fork's transcript filling the pane: its header, as a maximized
@@ -1433,11 +1481,6 @@
   scrollbar-gutter: stable;
 }
 
-/* What "yes" cannot take back is drawn so: the danger's hairline. */
-.orchestrator-question[data-irreversible] {
-  box-shadow: inset 2px 0 0 var(--danger);
-}
-
 .orchestrator-chip.is-irreversible {
   background: color-mix(in srgb, var(--danger) 14%, transparent);
   color: var(--danger);
@@ -1452,16 +1495,9 @@
   scrollbar-gutter: stable;
 }
 
-.orchestrator-graph-frame {
+.orchestrator-graph-canvas {
   position: relative;
   margin: 0 auto;
-}
-
-.orchestrator-graph-canvas {
-  position: absolute;
-  top: 0;
-  left: 0;
-  transform-origin: 0 0;
 }
 
 .orchestrator-graph-edges {
@@ -1471,45 +1507,69 @@
   pointer-events: none;
 }
 
-.orchestrator-graph-edges path {
+.orchestrator-graph-edges > path {
   fill: none;
   stroke: var(--line-strong);
   stroke-width: 1.25;
+  transition:
+    stroke var(--motion-base, 120ms),
+    opacity var(--motion-base, 120ms);
 }
 
-/* A node: its state is the ink of its left edge and of its state word;
-   stalled and a deadline at risk are flags after it. */
+.orchestrator-graph-edges marker path {
+  fill: var(--secondary);
+  stroke: none;
+}
+
+/* A node pointed at or focused: its lines in and out in the accent, the
+   rest stepped back. */
+.orchestrator-graph-edges > path[data-lit="true"] {
+  stroke: var(--accent);
+  stroke-width: 2;
+}
+
+.orchestrator-graph-edges > path[data-lit="false"] {
+  opacity: 0.35;
+}
+
+/* A node: its state is its state word, in its ink; stalled and a deadline
+   at risk are flags after it.
+
+   Its edge is one line, drawn on the node (an inset shadow), never a ring
+   standing off it. Which colour it takes, the later winning:
+   1. its own: a task's line, a gate's waiting ink;
+   2. the danger's (停滞, 間に合わない, 期限超過), 1.5px;
+   3. pointed at or focused (the keyboard too), 1.5px in the accent, with a
+      soft shadow: it is the selection, as its lines drawn out in the
+      accent are. The danger's flag still says the danger, and the edge
+      goes back to it when the pointer leaves.
+   Awaiting an answer is not the edge: it is a glow around the node and a
+   ripple going out from it (below), under any of these. */
 .orchestrator-node {
   --node-ink: var(--secondary);
+  --node-edge: var(--line);
+  --node-edge-width: 1px;
+  /* The outer glow: none, but on a node awaiting an answer. */
+  --node-glow: 0 0 0 0 transparent;
   position: absolute;
   display: flex;
-  width: 168px;
-  height: 66px;
+  width: 156px;
+  height: 60px;
   box-sizing: border-box;
   flex-direction: column;
   justify-content: center;
   gap: 2px;
-  padding: 6px 10px 6px 12px;
+  padding: 6px 10px;
   border: 0;
   border-radius: var(--radius-panel);
   background: var(--raised);
   box-shadow:
-    inset 3px 0 0 var(--node-ink),
-    inset 0 0 0 1px var(--line);
+    inset 0 0 0 var(--node-edge-width) var(--node-edge),
+    var(--node-glow);
   color: var(--primary);
   font: inherit;
   text-align: left;
-}
-
-button.orchestrator-node:hover {
-  box-shadow:
-    inset 3px 0 0 var(--node-ink),
-    inset 0 0 0 1px var(--line-strong);
-}
-
-button.orchestrator-node:focus-visible {
-  outline: 2px solid var(--accent);
-  outline-offset: 2px;
+  transition: box-shadow var(--motion-fast) var(--ease-standard);
 }
 
 .orchestrator-node[data-state="escalation"] {
@@ -1531,30 +1591,91 @@ button.orchestrator-node:focus-visible {
 /* A gate is not work: a pill, with no ground of its own. */
 .orchestrator-node[data-state="gate"] {
   --node-ink: var(--status-waiting);
-  border-radius: 33px;
+  --node-edge: var(--status-waiting);
+  border-radius: 30px;
   padding-left: 16px;
   background: var(--surface);
-  box-shadow: inset 0 0 0 1px var(--status-waiting);
 }
 
 .orchestrator-node[data-stalled],
 .orchestrator-node[data-risk="late"],
 .orchestrator-node[data-risk="overdue"] {
-  box-shadow:
-    inset 3px 0 0 var(--node-ink),
-    inset 0 0 0 1.5px var(--danger);
+  --node-edge: var(--danger);
+  --node-edge-width: 1.5px;
 }
 
-.orchestrator-node[data-state="gate"][data-stalled] {
-  box-shadow: inset 0 0 0 1.5px var(--danger);
+.orchestrator-board .orchestrator-node:hover,
+.orchestrator-board .orchestrator-node:focus-visible {
+  --node-edge: var(--focus-ring);
+  --node-edge-width: 1.5px;
+  outline: none;
+  box-shadow:
+    inset 0 0 0 var(--node-edge-width) var(--node-edge),
+    var(--node-glow),
+    0 1px 6px color-mix(in srgb, var(--focus-ring) 18%, transparent);
+}
+
+/* Awaiting the person's answer: a soft glow, and a ripple that leaves the
+   node's outline and fades as it goes out, every 2.4s — the one thing on
+   the diagram that is waiting on them. All the nodes ripple in step (the
+   phase is the page's clock, `rippleDelay` in OrchestratorScreen.tsx), one
+   calm beat rather than many. The ripple is an absolutely placed ::after
+   that only scales and fades: it moves nothing, and it ends 8px out, inside
+   the diagram's padding and the gaps between nodes, so the scroll box
+   never clips it. Under Reduce Motion it does not run; the glow stays. */
+.orchestrator-node[data-state="escalation"] {
+  /* Blur only, no spread: a soft light with no edge of its own, never a
+     second line around the node. */
+  --node-glow: 0 0 14px color-mix(in srgb, var(--accent) 30%, transparent);
+}
+
+.orchestrator-node[data-state="escalation"]::after {
+  position: absolute;
+  inset: 0;
+  border-radius: inherit;
+  box-shadow: 0 0 0 1.5px var(--accent);
+  content: "";
+  opacity: 0;
+  pointer-events: none;
+  animation: orchestrator-node-ripple 2400ms var(--ease-standard) infinite;
+  animation-delay: var(--ripple-delay, 0ms);
+}
+
+/* 8px out on every side: 156 + 16 across, 60 + 16 down. */
+@keyframes orchestrator-node-ripple {
+  0% {
+    opacity: 0.5;
+    transform: scale(1);
+  }
+
+  70%,
+  100% {
+    opacity: 0;
+    transform: scale(1.1026, 1.2667);
+  }
+}
+
+@media (prefers-reduced-motion: reduce) {
+  .orchestrator-node[data-state="escalation"]::after {
+    animation: none;
+  }
 }
 
 .orchestrator-node-head {
   display: flex;
   min-width: 0;
+  /* One line, whatever it carries: flags past the width are cut at the
+     node's edge, never wrapped into the title's room (the label says
+     them all). */
+  overflow: hidden;
   align-items: center;
   gap: 6px;
   font-size: 11px;
+  white-space: nowrap;
+}
+
+.orchestrator-node-head > * {
+  flex: none;
 }
 
 .orchestrator-node-id {
@@ -1574,6 +1695,22 @@ button.orchestrator-node:focus-visible {
   color: var(--danger);
   font-size: 10px;
   line-height: 15px;
+}
+
+.orchestrator-node-flag[data-tone="queue"],
+.orchestrator-node-flag[data-tone="quiet"] {
+  background: color-mix(in srgb, var(--secondary) 14%, transparent);
+  color: var(--secondary);
+}
+
+/* What runs, of how many, over the diagram. */
+.orchestrator-graph-run {
+  /* In line with the diagram's own padding. */
+  margin: 0;
+  padding: 8px 16px 0;
+  color: var(--secondary);
+  font-size: 11.5px;
+  font-variant-numeric: tabular-nums;
 }
 
 .orchestrator-node-flag[data-tone="warning"] {
@@ -1596,4 +1733,341 @@ button.orchestrator-node:focus-visible {
   font-variant-numeric: tabular-nums;
   text-overflow: ellipsis;
   white-space: nowrap;
+}
+
+/* A task's pull requests, a row each under its pills: what the person
+   reviews most, so the number, the title, the state, CI and the size are
+   read at a glance, not opened. */
+.orchestrator-pulls {
+  display: flex;
+  flex-direction: column;
+  gap: 2px;
+  margin: 6px 0 0;
+  padding: 0;
+  list-style: none;
+}
+
+.orchestrator-pull {
+  display: flex;
+  width: 100%;
+  min-width: 0;
+  box-sizing: border-box;
+  align-items: baseline;
+  gap: 8px;
+  padding: 3px 8px;
+  border: 0;
+  border-radius: var(--radius-row);
+  background: transparent;
+  box-shadow: inset 0 0 0 1px var(--line-soft);
+  color: var(--secondary);
+  font: inherit;
+  font-size: 11.5px;
+  text-align: left;
+}
+
+.orchestrator-pull:hover {
+  background: var(--wash);
+  color: var(--primary);
+}
+
+.orchestrator-pull-ref {
+  flex: none;
+  color: var(--primary);
+  font-variant-numeric: tabular-nums;
+  font-weight: 600;
+}
+
+.orchestrator-pull-title {
+  min-width: 0;
+  flex: 1 1 auto;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+.orchestrator-pull-state,
+.orchestrator-pull-checks,
+.orchestrator-pull-size {
+  flex: none;
+  font-size: 10.5px;
+  font-variant-numeric: tabular-nums;
+}
+
+.orchestrator-pull-state[data-state="open"] {
+  color: var(--status-idle);
+}
+
+.orchestrator-pull-state[data-state="merged"] {
+  color: var(--accent);
+}
+
+.orchestrator-pull-checks[data-lane] {
+  color: var(--secondary);
+}
+
+.orchestrator-pull-state[data-state="closed"],
+.orchestrator-pull-state[data-state="draft"] {
+  color: var(--tertiary);
+}
+
+.orchestrator-pull-checks[data-checks="failing"] {
+  color: var(--danger);
+}
+
+.orchestrator-pull-checks[data-checks="pending"] {
+  color: var(--status-working);
+}
+
+.orchestrator-pull-size [data-sign="+"] {
+  color: var(--status-idle);
+}
+
+.orchestrator-pull-size [data-sign="-"] {
+  color: var(--danger);
+}
+
+/* A node's details over the diagram (a gate's, or the question it awaits):
+   a card beside the node, absolutely placed so nothing moves, scrolled
+   inside when tall, arriving as a popover does. Its edge is one line, no
+   ring and no coloured bar. */
+.orchestrator-graph-popover {
+  position: absolute;
+  z-index: 3;
+  display: flex;
+  box-sizing: border-box;
+  flex-direction: column;
+  /* Its width and height are the pane's to give (`GraphPopover`). */
+  overflow: auto;
+  padding: 10px 12px;
+  border-radius: var(--radius-panel);
+  background: var(--raised);
+  box-shadow:
+    inset 0 0 0 1px var(--line),
+    0 10px 28px color-mix(in srgb, #000 20%, transparent);
+  color: var(--primary);
+  font-size: 12.5px;
+  animation: conversation-popover-in var(--motion-base) var(--ease-enter);
+}
+
+/* A question: the body scrolls, the answer stays under it. */
+.orchestrator-graph-popover:has(.orchestrator-popover-question) {
+  overflow: hidden;
+}
+
+.orchestrator-popover-question {
+  display: flex;
+  min-height: 0;
+  flex: 1 1 auto;
+  flex-direction: column;
+  gap: 8px;
+}
+
+.orchestrator-popover-scroll {
+  display: flex;
+  min-height: 0;
+  flex: 1 1 auto;
+  flex-direction: column;
+  gap: 8px;
+  overflow: auto;
+  padding: 6px 8px;
+  border-radius: var(--radius-control);
+  scrollbar-gutter: stable;
+}
+
+.orchestrator-popover-scroll:focus {
+  outline: none;
+}
+
+.orchestrator-popover-scroll:focus-visible {
+  outline: none;
+  box-shadow: inset 0 0 0 1.5px var(--focus-ring);
+}
+
+.orchestrator-popover-answer {
+  display: flex;
+  flex: none;
+  flex-direction: column;
+  gap: 6px;
+  padding-top: 8px;
+  border-top: 1px solid var(--line-soft);
+}
+
+.orchestrator-popover-body {
+  display: flex;
+  flex-direction: column;
+  gap: 8px;
+}
+
+.orchestrator-popover-title {
+  display: flex;
+  min-width: 0;
+  flex-wrap: wrap;
+  align-items: baseline;
+  gap: 4px 6px;
+  margin: 0;
+  font-size: 13px;
+  font-weight: 600;
+}
+
+/* Everything in a popover is shown in full: wrapped, never cut — a long
+   note, an unbroken URL — and the popover scrolls when it is tall. */
+.orchestrator-graph-popover {
+  overflow-wrap: anywhere;
+}
+
+.orchestrator-popover-heading {
+  min-width: 0;
+  flex: 1 1 12em;
+  white-space: pre-wrap;
+  overflow-wrap: anywhere;
+}
+
+.orchestrator-cause {
+  margin: 0;
+  color: var(--tertiary);
+  font-size: 11px;
+  overflow-wrap: anywhere;
+}
+
+.orchestrator-popover-note {
+  margin: 0;
+  color: var(--secondary);
+  white-space: pre-wrap;
+  overflow-wrap: anywhere;
+}
+
+.orchestrator-popover-flags {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 4px;
+  margin: 0;
+}
+
+.orchestrator-popover-nodes {
+  display: flex;
+  flex-direction: column;
+  gap: 2px;
+  margin: 0;
+  padding: 0;
+  list-style: none;
+}
+
+.orchestrator-popover-node {
+  padding: 1px 6px;
+  border: 0;
+  border-radius: var(--radius-control);
+  background: transparent;
+  box-shadow: inset 0 0 0 1px var(--line-soft);
+  color: var(--primary);
+  font: inherit;
+  text-align: start;
+  overflow-wrap: anywhere;
+}
+
+.orchestrator-popover-node:hover {
+  background: var(--wash);
+}
+
+.orchestrator-popover-task > summary {
+  color: var(--secondary);
+}
+
+.orchestrator-popover-task[open] {
+  display: flex;
+  flex-direction: column;
+  gap: 8px;
+}
+
+/* A row's title wraps in a popover: it is read there, in full. */
+.orchestrator-graph-popover .orchestrator-pull {
+  flex-wrap: wrap;
+}
+
+.orchestrator-graph-popover .orchestrator-pull-title {
+  flex-basis: 12em;
+  white-space: normal;
+  overflow-wrap: anywhere;
+}
+
+.orchestrator-popover-facts {
+  display: grid;
+  /* minmax(0, …): an unbroken word wraps rather than widening the grid. */
+  grid-template-columns: max-content minmax(0, 1fr);
+  gap: 4px 10px;
+  margin: 0;
+}
+
+.orchestrator-popover-facts dt {
+  color: var(--secondary);
+}
+
+.orchestrator-popover-facts dd {
+  margin: 0;
+  overflow-wrap: anywhere;
+}
+
+.orchestrator-popover-facts ul {
+  margin: 0;
+  padding: 0;
+  list-style: none;
+}
+
+.orchestrator-popover-sub {
+  color: var(--tertiary);
+  font-size: 11px;
+}
+
+/* The gates met before a task, deleted: their record (`metGates`). */
+.orchestrator-reading-met {
+  display: flex;
+  flex-direction: column;
+  gap: 2px;
+  margin: 0;
+  color: var(--secondary);
+  font-size: 12px;
+}
+
+/* The gates a question took off its task (`ReleasedGates`). */
+.orchestrator-released {
+  margin: 0;
+  color: var(--secondary);
+  font-size: 12px;
+}
+
+.orchestrator-popover-decision,
+.orchestrator-popover-recommend {
+  margin: 0;
+  white-space: pre-wrap;
+  overflow-wrap: anywhere;
+}
+
+.orchestrator-popover-open {
+  align-self: flex-start;
+  padding: 2px 8px;
+  border: 0;
+  border-radius: var(--radius-control);
+  background: transparent;
+  box-shadow: inset 0 0 0 1px var(--line-soft);
+  color: var(--secondary);
+  font: inherit;
+  font-size: 11.5px;
+}
+
+.orchestrator-popover-open:hover {
+  background: var(--wash);
+  color: var(--primary);
+}
+
+/* ------------------------------------------------------------- focus */
+
+/* Focus on this page is the element's own edge in the accent: one line, on
+   the element, with no gap and no second ring (the person: a coloured
+   border standing off the element read as unfinished). The global
+   `:focus-visible` ring is turned off here; a rule that styles its
+   own edge (a node, a card) says the same in its own terms. A text field
+   is left to its composer, whose own edge already says it. Last in the
+   file, so a control's own resting edge (a chip's line) does not cover it. */
+.orchestrator-board :focus-visible:not(textarea, input) {
+  outline: none;
+  box-shadow: inset 0 0 0 1.5px var(--focus-ring);
 }

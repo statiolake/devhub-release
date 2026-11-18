@@ -1207,6 +1207,45 @@ describe("Back and Forward over the Orchestrator pane", () => {
     expect(on(model)).toEqual({ context: A, view: undefined });
   });
 
+  it("keeps the diagram's popovers in Back and Forward, and closes one as Back", () => {
+    const model = orchestratorModel();
+    const graph = { kind: "graph" } as const;
+    const pop = (ref: string) => ({ kind: "graph", popover: ref }) as const;
+    model.selectContext(ORCH, "full", "explicit");
+    model.showOrchestratorView(graph, undefined, true);
+    model.showOrchestratorView(pop("t2"), "explicit", true);
+    // From one popover to another (a predecessor followed): a place each.
+    model.showOrchestratorView(pop("g1"), "explicit", true);
+    model.navigateHistory("back");
+    expect(on(model)).toEqual({ context: ORCH, view: pop("t2") });
+    model.navigateHistory("forward");
+    expect(on(model)).toEqual({ context: ORCH, view: pop("g1") });
+    // Closed (Esc, a click outside): as Back, to the popover before.
+    model.leaveOrchestratorView();
+    expect(on(model)).toEqual({ context: ORCH, view: pop("t2") });
+    model.leaveOrchestratorView();
+    expect(on(model)).toEqual({ context: ORCH, view: graph });
+    expect(model.snapshot().history.canGoForward).toBe(true);
+    // A task opened from a popover goes back up to it.
+    model.showOrchestratorView(pop("t2"), "explicit", true);
+    model.showOrchestratorView(
+      { kind: "task", id: 2, from: "graph" },
+      "explicit",
+      true,
+    );
+    model.leaveOrchestratorView(true);
+    expect(on(model)).toEqual({ context: ORCH, view: pop("t2") });
+  });
+
+  it("closes a popover it came to from elsewhere by writing the bare diagram over it", () => {
+    const model = orchestratorModel();
+    model.showOrchestratorView({ kind: "graph", popover: "t2" }, "explicit");
+    model.leaveOrchestratorView();
+    expect(on(model)).toEqual({ context: ORCH, view: { kind: "graph" } });
+    model.navigateHistory("back");
+    expect(on(model)).toEqual({ context: A, view: undefined });
+  });
+
   it("writes a tab or an escalation that left the board over the entry on screen", () => {
     const model = orchestratorModel();
     model.selectContext(ORCH, "full", "explicit");

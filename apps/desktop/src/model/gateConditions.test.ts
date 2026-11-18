@@ -114,6 +114,26 @@ describe("a gate's conditions (task gate new --until)", () => {
     );
   });
 
+  it("reads lane-left: an Issue by owner/repo#N, a pull request by its URL; said with its lane", () => {
+    expect(condition("lane-left:acme/web#123")).toEqual({
+      kind: "lane-left",
+      item: "https://github.com/acme/web/issues/123",
+    });
+    expect(condition("lane-left:https://github.com/acme/web/pull/9")).toEqual({
+      kind: "lane-left",
+      item: "https://github.com/acme/web/pull/9",
+    });
+    const parked: GateCondition = {
+      kind: "lane-left",
+      item: "https://github.com/acme/web/issues/123",
+      lane: "ほぼ完了",
+    };
+    expect(conditionShort(parked)).toBe("#123 が「ほぼ完了」から外れたら");
+    expect(conditionWords(parked)).toBe("lane-left acme/web#123 (ほぼ完了)");
+    expect(conditionFrom(JSON.parse(JSON.stringify(parked)))).toEqual(parked);
+    expect(() => condition("lane-left:")).toThrow(GateConditionError);
+  });
+
   it("is met by the item's facts as read, and never by facts not read", () => {
     const open = { state: "open" as const, review: "none", checks: "pending" };
     const cases: [GateCondition["kind"], object, boolean][] = [

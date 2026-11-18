@@ -1021,7 +1021,7 @@ complete.
    save (`persist`, `saveStateLocked`) — is 1.3–1.4%; the tmux rounds
    0.2%; git, GitHub, usage and the Orchestrator do not reach 0.1% each. A
    host of their own would move about 1.5% of a thread that is not what
-   anything waits for, with the Orchestrator's delivery, `needs_action`,
+   anything waits for, with the Orchestrator's delivery, its change edges,
    its invariants and the `devhub --tell` answers to keep identical across
    a process boundary. Not worth that until a measured load says
    otherwise.

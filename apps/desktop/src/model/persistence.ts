@@ -66,6 +66,9 @@ import {
   AppModel,
   SIDEBAR_DEFAULT_WIDTH,
   SPLIT_DEFAULT_RATIO,
+  BOARD_DEFAULT_SHARE,
+  BOARD_MAX_SHARE,
+  BOARD_MIN_SHARE,
   SPLIT_MAX_RATIO,
   SPLIT_MIN_RATIO,
 } from "./appModel.js";
@@ -599,6 +602,8 @@ export interface NavigationState {
 /** Where the divider sits when an Agent is selected. */
 export interface SplitState {
   ratio: number;
+  /** The Orchestrator board's share; absent: the default. */
+  board_share?: number;
 }
 
 /** How far the Agent panes' text is zoomed from the size the settings name. */
@@ -1262,6 +1267,15 @@ export function validateState(state: PersistedAppState): void {
   decodeNumber("sidebar.width", state.sidebar.width);
   decodeBoolean("sidebar.collapsed", state.sidebar.collapsed);
   decodeNumber("split.ratio", state.split.ratio);
+  if (state.split.board_share !== undefined) {
+    decodeNumber("split.board_share", state.split.board_share);
+    if (
+      state.split.board_share < BOARD_MIN_SHARE ||
+      state.split.board_share > BOARD_MAX_SHARE
+    ) {
+      fail("STATE_INVALID");
+    }
+  }
   decodeNumber("terminal.zoom_offset", state.terminal.zoom_offset);
   if (!isTerminalZoomOffset(state.terminal.zoom_offset)) {
     fail("STATE_INVALID");
@@ -1442,7 +1456,16 @@ export function hydrateModel(
     for (const agentRecord of record.agents) {
       const configured = profileById.get(agentRecord.profile_id);
       const profile = launchProfile(agentRecord, configured);
-      const status: AgentStatus = configured ? agentRecord.status : "waiting";
+      // A status that says it is moving is a reading from before the
+      // restart: nothing has read the Agent since, and counting it as at
+      // work would hold a run-queue slot for a process that may be gone.
+      // The first reconcile reads it again.
+      const status: AgentStatus = !configured
+        ? "waiting"
+        : agentRecord.status === "working" ||
+            agentRecord.status === "background"
+          ? "unknown"
+          : agentRecord.status;
       const runtimeHealth: RuntimeHealth = configured
         ? agentRecord.runtime_health
         : "unavailable";
@@ -1513,6 +1536,9 @@ export function hydrateModel(
     // and the order is read as a permutation request over whatever is there.
     model.restoreWorkspaceOrder(state.sidebar.order.map(parseWorkspaceId));
     model.restoreSplitRatio(state.split.ratio);
+    if (state.split.board_share !== undefined) {
+      model.setBoardShare(state.split.board_share);
+    }
     model.restoreTerminalZoom(state.terminal.zoom_offset);
     model.restoreSmartButtons(state.smart_buttons);
   });
@@ -1670,7 +1696,12 @@ export function stateFromSnapshot(
       collapsed: snapshot.sidebar.collapsed,
       order: [...snapshot.workspaceOrder],
     },
-    split: { ratio: snapshot.splitRatio },
+    split: {
+      ratio: snapshot.splitRatio,
+      ...(snapshot.boardShare === BOARD_DEFAULT_SHARE
+        ? {}
+        : { board_share: snapshot.boardShare }),
+    },
     terminal: { zoom_offset: snapshot.terminalZoomOffset },
     smart_buttons: { ...snapshot.smartButtons },
   };

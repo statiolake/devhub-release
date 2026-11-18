@@ -18,7 +18,19 @@
  *   path weights.
  * - **Something only its satisfier can say**: `external:<what>` (a reply
  *   on Slack, a review in a meeting): met when the orchestrator says so
- *   (`task gate pass`).
+ *   (`task gate pass`). DevHub cannot see it happen, so it asks: every
+ *   `GATE_CHECK_EVERY_MS` (every gate alike) the orchestrator
+ *   is asked whether it came (`gate.check`), and answers `task gate pass`
+ *   or `task gate wait --note` (`checkedGate`).
+ *
+ * - **A card in a quiet lane**: `lane-left:` an item on a registered
+ *   Project (`owner/repo#N` or its URL), met whenever it is not in one of
+ *   the person's quiet lanes (`[orchestrator.github] quiet_lanes`) as
+ *   read: it left, it never was, it is off the Project, or it closed. A
+ *   **lane gate** (`lane-left:` alone) parks a task the person parked on
+ *   the board: refused when an item is not in a quiet lane as last read,
+ *   and met on the next read when one slipped through. Its satisfier is
+ *   the person (the default `--by`); it is never asked about or stalled.
  *
  * Several on one gate are any of: the first one met satisfies it, once.
  * Another task is not a condition: it is a plain edge (`task after`).
@@ -50,6 +62,7 @@ export const GATE_KINDS = [
   "cmd",
   "time",
   "external",
+  "lane-left",
 ] as const;
 
 export type GateCondition =
@@ -72,6 +85,14 @@ export type GateCondition =
       readonly kind: "external";
       /** What is waited for, in words: only its satisfier can say it came. */
       readonly what: string;
+    }
+  | {
+      /** A lane gate's: the item is not in a quiet lane (left, or never was). */
+      readonly kind: "lane-left";
+      /** Its GitHub URL, canonical. */
+      readonly item: string;
+      /** The quiet lane it was in when the gate was made, by name (`ほぼ完了`). */
+      readonly lane?: string;
     };
 
 /** Who makes a gate true: whom its stalled nudge is about. */
@@ -96,6 +117,24 @@ export const EXTERNAL_LIMIT = 500;
 export const PARTY_LIMIT = 120;
 /** How many conditions one gate takes (any of). */
 export const GATE_CONDITIONS_MAX = 8;
+
+/**
+ * How often the orchestrator is asked whether a gate DevHub cannot check
+ * is met (`gate.check`): one cadence for every such gate, on the same
+ * wall-clock slots (:00 and :30), so the gates due fall due together. No
+ * gate sets its own: how often to ask is not the orchestrator's to choose.
+ */
+export const GATE_CHECK_EVERY_MS = 30 * 60_000;
+
+/**
+ * Whether DevHub cannot check the gate itself, and so asks the orchestrator
+ * about it periodically: one with an `external:` condition — what only its
+ * satisfier, a party outside DevHub, can say. Every other kind (an item, a
+ * command, a time) DevHub reads itself, whoever its satisfier is.
+ */
+export function checkedGate(conditions: readonly GateCondition[]): boolean {
+  return conditions.some((one) => one.kind === "external");
+}
 
 export class GateConditionError extends Error {
   override readonly name = "GateConditionError";
@@ -147,6 +186,11 @@ export function gateItemUrl(text: string, kind: GateItemKind): string {
   return `https://github.com/${url[1]!}/${url[2]!}/${url[3]!}/${url[4]!}`;
 }
 
+/** A `lane-left:` item's canonical URL: `owner/repo#N` is read as an Issue. */
+function laneItemUrl(text: string): string {
+  return gateItemUrl(text, "issue-closed");
+}
+
 /** One `--until` of `task gate new`, as given; refused, with the kinds, when it does not read. */
 export function parseGateCondition(
   text: string,
@@ -164,6 +208,11 @@ export function parseGateCondition(
     if (unquoted.length > EXTERNAL_LIMIT)
       refuse(`external: is at most ${String(EXTERNAL_LIMIT)} characters.`);
     return { kind: "external", what: unquoted };
+  }
+  if (kind === "lane-left") {
+    if (rest.trim() === "")
+      refuse("lane-left: needs an item (lane-left:owner/repo#N, or its URL).");
+    return { kind: "lane-left", item: laneItemUrl(rest) };
   }
   if (kind === "task-done")
     refuse(
@@ -251,10 +300,49 @@ function cmdWords(command: string): string {
   return one.length > 60 ? `${one.slice(0, 59)}…` : one;
 }
 
-function everyWords(ms: number): string {
+export function everyWords(ms: number): string {
   if (ms % 3_600_000 === 0) return `${String(ms / 3_600_000)}h`;
   if (ms % 60_000 === 0) return `${String(ms / 60_000)}m`;
   return `${String(Math.round(ms / 1_000))}s`;
+}
+
+/** A shell word: as is when plain, else double-quoted, else single-quoted. */
+function shellWord(text: string): string {
+  if (/^[\w@%+=:,./#-]+$/u.test(text)) return text;
+  if (!/["$`\\!]/u.test(text)) return `"${text}"`;
+  return `'${text.replaceAll("'", "'\\''")}'`;
+}
+
+/** A condition as `--until` takes it, one shell word: `issue-closed:acme/web#123`. */
+export function conditionArg(condition: GateCondition): string {
+  switch (condition.kind) {
+    case "cmd":
+      return shellWord(
+        `cmd:'${condition.command}' every=${everyWords(condition.everyMs)}`,
+      );
+    case "time":
+      return `time:${new Date(condition.at).toISOString()}`;
+    case "external":
+      return shellWord(`external:'${condition.what}'`);
+    case "lane-left":
+      return `lane-left:${itemRef(condition.item)}`;
+    default:
+      return `${condition.kind}:${itemRef(condition.item)}`;
+  }
+}
+
+/** A satisfier as `--by` takes it, one shell word. */
+export function satisfierArg(by: Satisfier): string {
+  switch (by.kind) {
+    case "task":
+      return `task=${String(by.task)}`;
+    case "agent":
+      return `agent=${by.agentId}`;
+    case "party":
+      return shellWord(by.name);
+    case "clock":
+      return "clock";
+  }
 }
 
 /** A condition as a line says it: `issue-closed acme/web#123`. */
@@ -266,6 +354,8 @@ export function conditionWords(condition: GateCondition): string {
       return `time ${new Date(condition.at).toISOString()}`;
     case "external":
       return `external '${cmdWords(condition.what)}'`;
+    case "lane-left":
+      return `lane-left ${itemRef(condition.item)}${condition.lane === undefined ? "" : ` (${condition.lane})`}`;
     default:
       return `${condition.kind} ${itemRef(condition.item)}`;
   }
@@ -281,6 +371,24 @@ const SHORT_WORDS: Record<GateItemKind, string> = {
   "checks-failed": "の checks が落ちたら",
 };
 
+/**
+ * A condition in full, uncut: what a gate's popover says. `conditionShort`
+ * and `conditionWords` cut a long command or party's word for a node's
+ * label and a line; this never does.
+ */
+export function conditionFull(condition: GateCondition): string {
+  switch (condition.kind) {
+    case "cmd":
+      return `「${condition.command}」が成功したら (every=${everyWords(condition.everyMs)})`;
+    case "external":
+      return `「${condition.what}」`;
+    case "time":
+      return `${conditionShort(condition)} (${new Date(condition.at).toISOString()})`;
+    default:
+      return `${conditionShort(condition)} (${conditionWords(condition)})`;
+  }
+}
+
 /** A condition on the board's card, short: 「#123 が閉じたら」. */
 export function conditionShort(condition: GateCondition): string {
   switch (condition.kind) {
@@ -293,6 +401,10 @@ export function conditionShort(condition: GateCondition): string {
     }
     case "external":
       return `「${cmdWords(condition.what).slice(0, 24)}」`;
+    case "lane-left": {
+      const number = /\/(\d+)$/u.exec(condition.item)?.[1] ?? "";
+      return `#${number} が${condition.lane === undefined ? "静観レーン" : `「${condition.lane}」`}から外れたら`;
+    }
     default: {
       const number = /\/(\d+)$/u.exec(condition.item)?.[1] ?? "";
       return `#${number} ${SHORT_WORDS[condition.kind]}`;
@@ -362,6 +474,17 @@ export function conditionFrom(value: unknown): GateCondition | undefined {
     const what = record["what"];
     return typeof what === "string" && what.trim() !== ""
       ? { kind, what }
+      : undefined;
+  }
+  if (kind === "lane-left") {
+    const item = record["item"];
+    const lane = record["lane"];
+    return typeof item === "string" && /^https:\/\/github\.com\//u.test(item)
+      ? {
+          kind,
+          item,
+          ...(typeof lane === "string" && lane !== "" ? { lane } : {}),
+        }
       : undefined;
   }
   const item = record["item"];

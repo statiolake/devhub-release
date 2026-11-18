@@ -85,9 +85,31 @@ never handed another file).
 ### Where it runs
 
 The first file open for a Workspace opens a **new tmux window** in that
-Workspace's `ws-` session (`new-window -d -n devhub-nvim -P -F
-'#{pane_id}' -c <root> -- env DEVHUB_NEOVIM_GUI=1 <nvim> --headless
---listen <socket>`), on the Workspace's machine. tmux keeps it alive across
+Workspace's `ws-` session (`new-window -d -b -n devhub-nvim -P -F
+'#{pane_id}' -t <session>:^ -c <root> -- env DEVHUB_NEOVIM_GUI=1 <nvim>
+--headless --listen <socket>`), on the Workspace's machine.
+
+**Always first, always one pane.** The window is made **first** in the
+session (`-b -t <session>:^`: the windows after it move up one, once), so
+its index — and prefix+number — never change; first rather than last
+because last moves with every window the person makes. Two hooks keep it so
+(`editorWindowHooksArgs`), scoped to it and to DevHub's own `ws-` session —
+never the server's globals, so the person's tmux config is untouched:
+
+- a **window** hook, `window-layout-changed` (`set-hook -w`), fires for a
+  split in it and for a pane joined or moved into it, by key or by command:
+  every pane but the editor's is broken out into a window of its own at once
+  (`break-pane`; the one the person split to is selected there), so the
+  split still happens, just not in the editor's window — and no pane is left
+  behind when Neovim exits and the window closes;
+- a **session** hook, `window-linked` in a slot of DevHub's own
+  (`window-linked[97]`, replaced rather than added each time a Neovim is
+  started), moves the editor's window back to the front when a window is
+  put before it (`new-window -b`, `move-window`, `link-window`). A new
+  window otherwise takes the next free index after it; `base-index` and
+  `renumber-windows` work as the person set them.
+
+It is a constant, not a setting: the side is first. tmux keeps it alive across
 DevHub restarts and SSH reconnects. The pane draws nothing (the Neovim is
 headless); DevHub draws it, over that pane, like any Neovim in a terminal.
 
@@ -862,8 +884,10 @@ Linux) opens it through `openExternalUrl`, whoever has the mouse. A plain
 click never opens: a click in a terminal is for the program or the
 selection, and an accidental open of a link someone printed is worse than
 a modifier. Text that is a URL without OSC 8 (`http(s)://`, `mailto:`,
-`ftp://`) is found on its line, whole across a soft wrap, without the
-sentence's trailing punctuation or an unopened `)`, and is underlined
+`ftp://`, `www.`) is found on its line, whole across a soft wrap, by the
+rule every surface finds a URL by (`model/urlText.ts`; agent-gui.md, "URLs
+in the text"): without the sentence's trailing punctuation, an unopened
+`)`, or the Japanese or full-width bracket right after it, and is underlined
 while Cmd (Ctrl) is held over it, as in Ghostty and iTerm. Only `http`,
 `https`, `mailto` and `ftp` are handed to the system; anything else (a
 `file:` link, a scheme some app registered) could open or run something

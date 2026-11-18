@@ -34,6 +34,7 @@
  */
 
 import type { TitleBarMode } from "../../model/config.js";
+import { BOARD_DEFAULT_SHARE } from "../../model/appModel.js";
 import {
 	placeTerminal,
 	placeTerminalBelow,
@@ -201,6 +202,11 @@ export interface LayoutState {
 	};
 	readonly surface: SurfaceArrangement;
 	readonly keyboard: KeyboardHalf;
+	/**
+	 * The Orchestrator board's share of the Agents area
+	 * (`BOARD_DEFAULT_SHARE`); absent: the default.
+	 */
+	readonly boardShare?: number;
 	/**
 	 * The Agent terminal drawn with the Agent `surface` shows, and the share
 	 * it takes: of the content width right of a full Agent, or of the split's
@@ -615,8 +621,29 @@ export function agentsRect(
  * `width: clamp(380px, 46%, 720px)` in `shell/agents/orchestrator.css`,
  * which this has to say the same as.
  */
-export function orchestratorBoardWidth(width: number): number {
-	return Math.round(Math.min(720, Math.max(380, width * 0.46)));
+/** The board's trailing seam, the divider's hit area (its hairline inside). */
+export const BOARD_SEAM = 6;
+
+/** The board keeps this much at least: its tabs and a column of the graph. */
+export const BOARD_MIN_WIDTH = 380;
+/** The conversation keeps this much at least: its composer stays usable. */
+export const CONVERSATION_MIN_WIDTH = 320;
+
+/**
+ * The board's width in an Agents area `width` wide, at `share` of it: the
+ * same `clamp()` as `.orchestrator-board`'s CSS — at least
+ * `BOARD_MIN_WIDTH`, at most all but `CONVERSATION_MIN_WIDTH`.
+ */
+export function orchestratorBoardWidth(
+	width: number,
+	share: number = BOARD_DEFAULT_SHARE,
+): number {
+	return Math.round(
+		Math.max(
+			BOARD_MIN_WIDTH,
+			Math.min(width * share, width - CONVERSATION_MIN_WIDTH),
+		),
+	);
 }
 
 /**
@@ -636,11 +663,16 @@ export function boardTerminalRect(
 	state: LayoutState,
 ): LayoutRect {
 	const agents = agentsRect(windowSize, state);
-	const board = Math.min(agents.width, orchestratorBoardWidth(agents.width));
+	const board = Math.min(
+		agents.width,
+		orchestratorBoardWidth(agents.width, state.boardShare),
+	);
 	return {
 		x: agents.x,
 		y: agents.y + ORCHESTRATOR_BOARD_HEADER,
-		width: Math.max(0, board - HAIRLINE),
+		// Short of the board's seam (`.orchestrator-board-divider`, 6px), so
+		// the divider can be taken on this tab too.
+		width: Math.max(0, board - BOARD_SEAM),
 		height: Math.max(0, agents.height - ORCHESTRATOR_BOARD_HEADER),
 	};
 }
@@ -665,7 +697,10 @@ export function conversationsRect(
 ): LayoutRect {
 	const agents = agentsRect(windowSize, state);
 	if (state.conversation !== "beside-board") return agents;
-	const board = Math.min(agents.width, orchestratorBoardWidth(agents.width));
+	const board = Math.min(
+		agents.width,
+		orchestratorBoardWidth(agents.width, state.boardShare),
+	);
 	return { ...agents, x: agents.x + board, width: agents.width - board };
 }
 

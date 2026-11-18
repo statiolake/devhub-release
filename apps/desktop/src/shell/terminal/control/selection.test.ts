@@ -209,6 +209,28 @@ describe("links", () => {
     ).toBe("https://x.example/y");
   });
 
+  it("ends a plain URL before Japanese and full-width brackets, across a soft wrap too", () => {
+    // Each wide character takes two cells.
+    const screen = rows(["（https://x.co", "/a/12）を参照"], 14, [0]);
+    expect(plainUrlAt(screen, { x: 4, y: 0 })).toEqual({
+      uri: "https://x.co/a/12",
+      start: { x: 2, y: 0 },
+      end: { x: 4, y: 1 },
+    });
+    expect(plainUrlAt(screen, { x: 7, y: 1 })).toBeUndefined();
+    expect(
+      plainUrlAt(rows(["https://example.com/fooを参照"], 40), { x: 3, y: 0 })
+        ?.uri,
+    ).toBe("https://example.com/foo");
+    expect(
+      plainUrlAt(rows(["see www.example.com/a."], 30), { x: 6, y: 0 })?.uri,
+    ).toBe("http://www.example.com/a");
+    // A devhub: link printed by a program is not opened from the terminal.
+    expect(
+      plainUrlAt(rows(["devhub:task/12"], 20), { x: 3, y: 0 }),
+    ).toBeUndefined();
+  });
+
   it("opens the web, mail and FTP, and nothing that could run something here", () => {
     expect(openableLink("https://example.com")).toBe(true);
     expect(openableLink("mailto:a@b.c")).toBe(true);

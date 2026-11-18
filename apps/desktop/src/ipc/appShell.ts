@@ -20,6 +20,10 @@ export const DEFAULT_SIDEBAR_WIDTH = 248 as const;
 export const MIN_SPLIT_RATIO = 0.25 as const;
 export const MAX_SPLIT_RATIO = 0.85 as const;
 export const DEFAULT_SPLIT_RATIO = 0.55 as const;
+/** The Orchestrator board's share of the Agents area (`model/appModel.ts`). */
+export const MIN_BOARD_SHARE = 0.3 as const;
+export const MAX_BOARD_SHARE = 0.85 as const;
+export const DEFAULT_BOARD_SHARE = 0.72 as const;
 
 /**
  * An Agent's control lifecycle, as the model states it.
@@ -655,8 +659,11 @@ export interface AppErrorWire {
  */
 export type OrchestratorPlaceWire =
 	| { readonly kind: "board" }
-	/** The グラフ tab: the plan drawn as a diagram. */
-	| { readonly kind: "graph" }
+	/**
+	 * The グラフ tab: the plan drawn as a diagram, with a node's popover open
+	 * over it (`popover`: its ref, `t12` or `g3`) or none.
+	 */
+	| { readonly kind: "graph"; readonly popover?: string }
 	| {
 			readonly kind: "task";
 			readonly id: number;
@@ -748,6 +755,7 @@ export type AppIntentWire =
 			readonly order: readonly string[];
 	  }
 	| { readonly ratio: number; readonly type: "resize_split" }
+	| { readonly share: number; readonly type: "resize_orchestrator_board" }
 	/**
 	 * The divider between an Agent and its terminal, dragged to `share`: left
 	 * of it beside a full Agent, or — `stacked` — above it under a split's.
@@ -933,6 +941,8 @@ export interface AppSnapshotWire {
 	readonly sidebar: SidebarWire;
 	/** Where the divider sits when the layout is a split, as a fraction. */
 	readonly splitRatio: number;
+	/** The Orchestrator board's share of the Agents area; absent: the default. */
+	readonly boardShare?: number;
 	/**
 	 * The Agent terminal drawn right of the content, by its id: the view's
 	 * Agent's, when it is open. See `model/agentTerminal.ts`.
@@ -1527,6 +1537,14 @@ export function clampSidebarWidth(width: number): number {
  * every pointer move, and a ratio that is stored, sent and compared is better
  * off with a hundred values than with a thousand indistinguishable ones.
  */
+/** A board share dragged by hand, rounded to whole percent and kept in range. */
+export function clampBoardShare(share: number): number {
+	return Math.max(
+		MIN_BOARD_SHARE,
+		Math.min(MAX_BOARD_SHARE, Math.round(share * 100) / 100),
+	);
+}
+
 export function clampSplitRatio(ratio: number): number {
 	return Math.max(
 		MIN_SPLIT_RATIO,

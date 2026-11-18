@@ -188,6 +188,9 @@ function Panes({
                 routeFork={(key) => {
                   void devhub().routeOrchestratorFork(key).catch(reportFailure);
                 }}
+                dropFork={(key) => {
+                  void devhub().dropOrchestratorFork(key).catch(reportFailure);
+                }}
               />
             ) : undefined
           }

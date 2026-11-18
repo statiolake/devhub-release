@@ -47,9 +47,93 @@ local function set_lines(doc)
   vim.bo[doc.buf].modified = false
 end
 
+-- DevHub's rule for a bare URL (model/urlText.ts), the page's, on UTF-8:
+-- it starts at http://, https://, ftp://, mailto:, devhub: or www., not run
+-- on from a letter, digit or + - . _ / @; it holds printable ASCII but
+-- < > " and a backtick, and other scripts' letters (an IRI), never CJK
+-- (ideographs, kana, hangul, CJK punctuation, full-width forms) nor other
+-- punctuation; a trailing . , : ; ! ? ' " * _ ~ or &entity; is the
+-- sentence's, and so is a ) ] } that closes no bracket the URL opened.
+local URL_STARTS = { "https://", "http://", "ftp://", "mailto:", "devhub:", "www." }
+local CJK = {
+  { 0x1100, 0x11ff }, { 0x2e80, 0x33ff }, { 0x3400, 0x4dbf }, { 0x4e00, 0x9fff },
+  { 0xa960, 0xa97f }, { 0xac00, 0xd7ff }, { 0xf900, 0xfaff }, { 0xfe30, 0xfe4f },
+  { 0xff00, 0xffef }, { 0x20000, 0x3ffff },
+}
+local CLOSES = { [")"] = "(", ["]"] = "[", ["}"] = "{" }
+
+local function url_char(ch)
+  local b = ch:byte(1)
+  if b < 0x80 then
+    return b > 0x20 and b ~= 0x7f and b ~= 0x60 and not ('<>"'):find(ch, 1, true)
+  end
+  local code = vim.fn.char2nr(ch)
+  for _, r in ipairs(CJK) do
+    if code >= r[1] and code <= r[2] then return false end
+  end
+  return vim.fn.charclass(ch) == 2
+end
+
+local function count(text, char)
+  return select(2, text:gsub("%" .. char, ""))
+end
+
+local function url_trimmed(url, least)
+  while #url > least do
+    local entity = url:match("()&%w+;$")
+    if entity then
+      url = url:sub(1, entity - 1)
+    elseif url:find([=[[%.,:;!%?'"%*_~]$]=]) then
+      url = url:sub(1, -2)
+    else
+      local last = url:sub(-1)
+      local open = CLOSES[last]
+      if open and count(url, open) < count(url, last) then
+        url = url:sub(1, -2)
+      else
+        break
+      end
+    end
+  end
+  return url
+end
+
+-- Every bare URL of a line: { col = byte, text = as written, href = opened }.
+local function urls_of(line)
+  local out, lower, at = {}, line:lower(), 1
+  while at <= #line do
+    local prefix
+    local before = at > 1 and line:sub(at - 1, at - 1) or ""
+    if not before:find("^[%w%+%-%._/@]$") then
+      for _, p in ipairs(URL_STARTS) do
+        if lower:sub(at, at + #p - 1) == p then prefix = p break end
+      end
+    end
+    if prefix then
+      local stop = at + #prefix
+      while stop <= #line do
+        local ch = line:match("^[%z\1-\127\194-\244][\128-\191]*", stop)
+        if not ch or not url_char(ch) then break end
+        stop = stop + #ch
+      end
+      local text = url_trimmed(line:sub(at, stop - 1), #prefix)
+      if text:sub(#prefix + 1):find("[%w\128-\255]") then
+        table.insert(out, { col = at, text = text, href = prefix == "www." and ("http://" .. text) or text })
+        at = at + #text
+      else
+        at = at + 1
+      end
+    else
+      at = at + 1
+    end
+  end
+  return out
+end
+M._document_urls_of = urls_of
+
 -- The links of a source line, in order: [text](href "title"), <scheme:...>,
--- and bare http(s) URLs. What the page draws as a link is the judge: a match
--- that is no link there (code) is passed over by the page.
+-- and bare URLs (urls_of). What the page draws as a link is the judge: a
+-- match that is no link there (code) is passed over by the page.
 local function links_of(line)
   local out, taken = {}, {}
   for from, href in line:gmatch("()%b[]%(%s*<?([^%s%)>]+)") do
@@ -63,8 +147,8 @@ local function links_of(line)
     table.insert(out, { col = from, href = href })
     taken[href] = true
   end
-  for from, href in line:gmatch("()(https?://[^%s%)>%]]+)") do
-    if not taken[href] then table.insert(out, { col = from, href = href }) end
+  for _, url in ipairs(urls_of(line)) do
+    if not taken[url.href] then table.insert(out, { col = url.col, href = url.href }) end
   end
   table.sort(out, function(a, b) return a.col < b.col end)
   return out
@@ -343,8 +427,14 @@ end
 
 --- Which of paths name a file here (relative ones to base, or to cwd when
 --- given): the absolute path, or vim.NIL. A request: the page waits on it.
+--- A document this Neovim does not hold (it restarted under the page) is an
+--- error, not "no such file": nothing was looked at.
 function M._document_resolve(id, cwd, paths)
   local doc = M._documents[id]
+  if not doc then
+    error("this Neovim no longer holds document " .. tostring(id)
+      .. " (it restarted?): nothing was looked for. Open the document again.", 0)
+  end
   local out = {}
   for i, path in ipairs(type(paths) == "table" and paths or {}) do
     local found = vim.NIL

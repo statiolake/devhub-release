@@ -5,6 +5,7 @@ import type {
   SettingsSaveRequestWire,
   SettingsSnapshot,
   SettingsSocketPreflightWire,
+  QuietLaneOptionsWire,
 } from "../ipc/settings";
 import type { SettingsPageBridge } from "../ipc/contract";
 import { pageBridge } from "../shell/bridge";
@@ -27,6 +28,8 @@ export interface SettingsClient {
   readonly themes?: ThemesClient;
   /** Voice input's setup; absent where there is no main to ask. */
   readonly voice?: VoiceSetupApi;
+  /** The Projects' lanes, for the quiet lanes; absent where there is no main. */
+  readonly quietLaneOptions?: () => Promise<QuietLaneOptionsWire>;
 }
 
 declare global {
@@ -75,6 +78,7 @@ export function createSettingsClient(
       preview: () => api.previewThemes(),
     },
     voice: api.voice,
+    quietLaneOptions: () => api.quietLaneOptions(),
   };
 }
 

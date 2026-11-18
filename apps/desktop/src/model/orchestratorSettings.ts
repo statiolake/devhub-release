@@ -34,16 +34,10 @@ export interface OrchestratorConfig {
   readonly init_prompt: string | undefined;
   /**
    * Which events reach the orchestrator, as patterns over their type:
-   * `task.*`, `needs_action`, `*`; a pattern starting with `!` takes
+   * `task.*`, `gate.stalled`, `*`; a pattern starting with `!` takes
    * matching types back out. `init` always goes. See `eventAllowed`.
    */
   readonly events: readonly string[];
-  /**
-   * The percents of a usage window (Claude's 5-hour, Codex's weekly, …) at
-   * which `usage.threshold` fires, as the window's use crosses each upward:
-   * once per threshold per window period. Empty: never.
-   */
-  readonly usage_thresholds: readonly number[];
   /**
    * The most often a batch of events goes to the orchestrator: `5m`. The
    * person's words (an answer, a message to a task's agent) are not
@@ -52,18 +46,12 @@ export interface OrchestratorConfig {
    */
   readonly delivery_interval: string;
   /**
-   * How long a `needs_action` subject stands as it was told before it is
-   * said once more, as a reminder (`6h`); `off`: never. Once per edge
-   * (entering, its clause changing): never every batch.
+   * How long a subject that needs action (`task.stalled`, `gate.stalled`,
+   * …: action required) stands before its line is said again (`30m`), for
+   * as long as it stands; and how often the plan review (`plan.review`)
+   * goes while a task is open. `off`: neither — each is said once.
    */
-  readonly needs_action_reminder: string;
-  /**
-   * The review (`triage`: re-check the open tasks, the ones that may be
-   * stale with why): at most this often (`24h`), counted from the last review — kept
-   * across launches — or from the orchestrator's start; `off`: never (the
-   * orchestrator's own `init` and DevHub's stale marks still stand).
-   */
-  readonly review_interval: string;
+  readonly state_resend: string;
   /**
    * The percent of a plan window (Claude's 5-hour or weekly, Codex's) at or
    * over which a full Orchestrator switches to saving by itself, and below
@@ -71,6 +59,13 @@ export interface OrchestratorConfig {
    * way goes back to full (`main/orchestrator/mode.ts`). Default 80.
    */
   readonly saving_threshold: number;
+  /**
+   * The most tasks running at once in full (`5`): a task with an agent on
+   * it, at work or stopped. The run queue's head starts as a slot frees;
+   * saving and off run at most `SAVING_MAX_RUNNING` (2) of them. A task
+   * waiting for the person's answer takes no slot.
+   */
+  readonly max_running: number;
   /**
    * Whether DevHub forks the orchestrator's session for each delivery — an
    * event batch, the person's words, an agent handed over — rather than send
@@ -80,6 +75,14 @@ export interface OrchestratorConfig {
   readonly fork_deliveries: boolean;
   /** `[orchestrator.github]`: the GitHub event source. */
   readonly github: OrchestratorGitHubConfig;
+  /**
+   * The nightly switch to off (`[orchestrator.auto_off]`): at every hour on
+   * the hour from `from` until `until` (local time), a mode that is not off
+   * goes off, the way the person switching it does — so turned back on at
+   * 21:30 it goes off again at 22:00. A guard against forgetting; it never
+   * switches anything on. On by default, 20:00–05:00.
+   */
+  readonly auto_off: OrchestratorAutoOffConfig;
   /** `[[orchestrator.timers]]`: fixed timers, each a `timer.elapsed`. */
   readonly timers: readonly OrchestratorTimerConfig[];
 }
@@ -94,7 +97,139 @@ export interface OrchestratorGitHubConfig {
   readonly projects: readonly string[];
   /** The base poll interval (`90s`, `2m`); it only ever backs off from here. */
   readonly interval: string;
+  /**
+   * The person's quiet lanes, where they park cards: a lane gate
+   * (`lane-left:`) waits while its cards are in one, and is refused or met
+   * when they are not (`quietLaneOf`). Picked by lane name in
+   * the settings; matched by the option's id when stored, so a lane renamed
+   * on GitHub still matches, else by name.
+   */
+  readonly quiet_lanes: readonly QuietLane[];
 }
+
+/** A lane of a registered Project the person keeps quiet. */
+export interface QuietLane {
+  /** The Project, as `projects` names it: `OWNER/NUMBER`. */
+  readonly project: string;
+  /** The lane's name, as the board shows it (`ほぼ完了`). */
+  readonly status: string;
+  /** Its option's id in the Status field, when known: survives a rename. */
+  readonly option?: string;
+}
+
+/**
+ * The quiet lane an item's card is in, if any: its lane on a Project the
+ * person keeps a lane of quiet, by the option's id when both have one,
+ * else by name. Undefined: not quiet.
+ */
+export function quietLaneOf(
+  projects: readonly {
+    readonly project: string;
+    readonly lane: string | null;
+    readonly laneId?: string | null;
+  }[],
+  lanes: readonly QuietLane[],
+): QuietLane | undefined {
+  for (const one of projects) {
+    if (one.lane === null) continue;
+    const found = lanes.find(
+      (lane) =>
+        lane.project.toLowerCase() === one.project.toLowerCase() &&
+        (lane.option !== undefined &&
+        one.laneId !== undefined &&
+        one.laneId !== null
+          ? lane.option === one.laneId
+          : lane.status === one.lane),
+    );
+    if (found !== undefined) return found;
+  }
+  return undefined;
+}
+
+export interface OrchestratorAutoOffConfig {
+  readonly enabled: boolean;
+  /** `HH:MM`, local: the first hour on the hour at or after it is the first switch. */
+  readonly from: string;
+  /** `HH:MM`, local, not included: the window ends here (it may wrap midnight). */
+  readonly until: string;
+}
+
+export const DEFAULT_AUTO_OFF: OrchestratorAutoOffConfig = {
+  enabled: true,
+  from: "20:00",
+  until: "05:00",
+};
+
+/** `HH:MM`'s minute of the day; undefined when it is not one. */
+export function clockMinutes(text: string): number | undefined {
+  const match = /^([01]\d|2[0-3]):([0-5]\d)$/u.exec(text.trim());
+  return match === null ? undefined : Number(match[1]) * 60 + Number(match[2]);
+}
+
+/** Whether the local minute of the day `minute` is in `[from, until)`, wrapping midnight. */
+function inWindow(minute: number, from: number, until: number): boolean {
+  return from <= until
+    ? minute >= from && minute < until
+    : minute >= from || minute < until;
+}
+
+/**
+ * The switch due by `now`: the hour on the hour it is in, when that hour
+ * and `now` are both in the window — the switch to make now if it was not
+ * made (on time, late, or at a wake inside the window after a missed hour).
+ * Undefined outside the window, before its first hour (20:30 with from =
+ * 20:30), disabled or malformed.
+ */
+export function autoOffDue(
+  config: OrchestratorAutoOffConfig,
+  now: number,
+): number | undefined {
+  const from = clockMinutes(config.from);
+  const until = clockMinutes(config.until);
+  if (!config.enabled || from === undefined || until === undefined)
+    return undefined;
+  const date = new Date(now);
+  if (!inWindow(date.getHours() * 60 + date.getMinutes(), from, until))
+    return undefined;
+  if (!inWindow(date.getHours() * 60, from, until)) return undefined;
+  date.setMinutes(0, 0, 0);
+  return date.getTime();
+}
+
+/** The next hour on the hour after `now` that is in the window. */
+export function nextAutoOffAt(
+  config: OrchestratorAutoOffConfig,
+  now: number,
+): number | undefined {
+  const from = clockMinutes(config.from);
+  const until = clockMinutes(config.until);
+  if (!config.enabled || from === undefined || until === undefined)
+    return undefined;
+  const hour = new Date(now);
+  hour.setMinutes(0, 0, 0);
+  for (let ahead = 1; ahead <= 25; ahead += 1) {
+    const at = new Date(hour.getTime());
+    at.setHours(hour.getHours() + ahead);
+    if (inWindow(at.getHours() * 60, from, until)) return at.getTime();
+  }
+  return undefined;
+}
+
+/** `auto_off`: two clock times, not the same. */
+export function autoOffProblem(
+  config: OrchestratorAutoOffConfig,
+): "auto_off.from" | "auto_off.until" | undefined {
+  const from = clockMinutes(config.from);
+  if (from === undefined) return "auto_off.from";
+  const until = clockMinutes(config.until);
+  if (until === undefined || until === from) return "auto_off.until";
+  return undefined;
+}
+
+export const ORCHESTRATOR_AUTO_OFF_RULE =
+  "orchestrator.auto_off.from and until are clock times like 20:00 and 05:00, not the same (the window may wrap midnight); at every hour on the hour in it, the Orchestrator goes off. enabled = false turns it off.";
+
+export const ORCHESTRATOR_AUTO_OFF_KEYS = ["enabled", "from", "until"] as const;
 
 export interface OrchestratorTimerConfig {
   readonly name: string;
@@ -120,10 +255,30 @@ export const DEFAULT_ORCHESTRATOR_EVENTS: readonly string[] = ["*"];
  * (`retiredEventPatterns`), as a retired key is (`config.ts`).
  */
 export const RETIRED_EVENT_TYPES: Readonly<Record<string, string>> = {
+  "task.runnable":
+    "a task freed in the plan with nobody on it is the state `task.unowned`, its first line saying what freed it",
+  "task.obsolete":
+    "a task whose linked Issues and pull requests are all closed is the state `task.maybe_done`, its first line saying which closed",
+  "usage.threshold":
+    "the orchestrator is not woken over usage any more: saving switches by itself at `saving_threshold`, and `devhub --tell usage` reads the windows",
+  "plan.unplaced":
+    "an unplaced task is refused by `task new`: it needs a deadline, or a place before a task that has one",
+  "plan.scope_conflict":
+    "an unordered overlap of scopes is refused by `task new` / `task edit --scope`: order them with an edge",
+  "escalation.stale":
+    "DevHub withdrawing a question is the event `escalation.withdrawn`; the task, nobody moving it, is `task.unowned` / `task.stalled`",
+  triage:
+    "each thing that needs action is said again, as its own line, every `state_resend` while it stands; the plan review is `plan.review`; a gate's check is `gate.check`",
+  needs_action:
+    "split into one type per thing that needs action, each said when it starts and again every `state_resend` while it stands: `task.unowned`, `task.stalled`, `gate.stalled`, `agent.untasked`, `item.unowned`, `plan.unplaced`, `plan.behind`, `plan.scope_conflict`, `escalation.stale`, `gate.check`",
+  escalation_withdrawn:
+    "DevHub withdraws a question whose premise moved before the person answers it (`escalation.stale`); an answer that came in the race is `escalation_answered`, saying what moved",
+  "task.integration":
+    "an integration is an ordinary task now (`task new … --after A --before B`), made by whoever found the conflict: there is nothing to echo",
   unsettled:
-    "renamed `needs_action`: its line names the subject and the clause it fails",
+    "split into one type per change (`task.stalled`, `item.unowned`, …): each line names the subject and what to do",
   "escalation.stalled":
-    "an agent stopped with nothing settling it is a `needs_action` subject now",
+    "an agent stopped with nothing settling it is `task.stalled` now",
   "escalation.waiting_reminder":
     "waiting is the plan's now: a task freed when what is before it is satisfied is `task.runnable`",
   "escalation.wait_due":
@@ -135,9 +290,9 @@ export const RETIRED_EVENT_TYPES: Readonly<Record<string, string>> = {
   "escalation.human_direct":
     "the person's words to an agent the orchestrator runs are `task.human_direct`",
   "github.assigned":
-    "an open Issue assigned to you with nobody on it is `needs_action`",
+    "an open Issue assigned to you with nobody on it is `item.unowned`",
   "github.unattended":
-    "an open Issue assigned to you with nobody on it is `needs_action`",
+    "an open Issue assigned to you with nobody on it is `item.unowned`",
   "github.lane_changed": "`devhub --tell status` gives an item's lane",
   "github.pr_opened": "`devhub --tell status` gives an item's pull request",
   "github.pr_ready": "`devhub --tell status` gives an item's pull request",
@@ -151,11 +306,11 @@ export const RETIRED_EVENT_TYPES: Readonly<Record<string, string>> = {
   "github.pr_merged": "`devhub --tell status` gives an item's pull request",
   "github.pr_closed": "`devhub --tell status` gives an item's pull request",
   "github.review_requested":
-    "a pull request assigned to you is an item like an Issue: one nobody settles is `needs_action`",
+    "a pull request assigned to you is an item like an Issue: one nobody settles is `item.unowned`",
   "github.reply":
-    "a pull request assigned to you is an item like an Issue: one nobody settles is `needs_action`",
+    "a pull request assigned to you is an item like an Issue: one nobody settles is `item.unowned`",
   "github.*":
-    "nothing is said by GitHub itself: an item that needs action is `needs_action`, its state is `devhub --tell status`",
+    "nothing is said by GitHub itself: an item that needs action is `item.unowned`, its state is `devhub --tell status`",
   "workspace.*": "a Workspace's state is read with `workspace status`",
   "workspace.opened": "a Workspace's state is read with `workspace status`",
   "workspace.closed": "a Workspace's state is read with `workspace status`",
@@ -164,20 +319,17 @@ export const RETIRED_EVENT_TYPES: Readonly<Record<string, string>> = {
   "workspace.branch_changed":
     "a Workspace's state is read with `workspace status`",
   "workspace.pr_linked": "a Workspace's state is read with `workspace status`",
-  "agent.*":
-    "a managed agent that stops with nothing settling it is a `needs_action` subject",
   "agent.turn_ended":
-    "a managed agent that stops with nothing settling it is a `needs_action` subject",
+    "a managed agent that stops with nothing settling it is `task.stalled` (or `agent.untasked`, with no task)",
   "agent.asked":
-    "a managed agent that stops with nothing settling it is a `needs_action` subject",
+    "a managed agent that stops with nothing settling it is `task.stalled` (or `agent.untasked`, with no task)",
   "agent.permission_requested":
-    "a managed agent that stops with nothing settling it is a `needs_action` subject",
+    "a managed agent that stops with nothing settling it is `task.stalled` (or `agent.untasked`, with no task)",
   "agent.started":
-    "a managed agent that stops with nothing settling it is a `needs_action` subject",
-  "agent.exited":
-    "an Issue left with no agent on it is a `needs_action` subject",
+    "a managed agent that stops with nothing settling it is `task.stalled` (or `agent.untasked`, with no task)",
+  "agent.exited": "a task left with no agent on it is `task.unowned`",
   "agent.failed":
-    "a managed agent that stops with nothing settling it is a `needs_action` subject",
+    "a managed agent that stops with nothing settling it is `task.stalled` (or `agent.untasked`, with no task)",
 };
 
 /** Whether an `events` pattern names a retired type (or an emptied family). */
@@ -186,21 +338,20 @@ export function retiredEventPattern(pattern: string): boolean {
   return Object.hasOwn(RETIRED_EVENT_TYPES, body);
 }
 
-/** `[orchestrator] usage_thresholds` when it is not set. */
-export const DEFAULT_USAGE_THRESHOLDS: readonly number[] = [80, 95];
-
 export const DEFAULT_GITHUB_INTERVAL = "90s";
+/** `[orchestrator] max_running` when it is not set. */
+export const DEFAULT_MAX_RUNNING = 5;
+/** The most tasks running at once in saving (and off), at most `max_running`. */
+export const SAVING_MAX_RUNNING = 2;
 /** `[orchestrator] saving_threshold` when it is not set. */
 export const DEFAULT_SAVING_THRESHOLD = 80;
 
 /** `[orchestrator] delivery_interval` when it is not set. */
 export const DEFAULT_DELIVERY_INTERVAL = "5m";
-/** `[orchestrator] needs_action_reminder` when it is not set. */
-export const DEFAULT_NEEDS_ACTION_REMINDER = "6h";
-/** `[orchestrator] review_interval` when it is not set: once a day. */
-export const DEFAULT_REVIEW_INTERVAL = "24h";
-/** The shortest `needs_action_reminder` / `review_interval` (`off` aside). */
-export const MIN_REMINDER_INTERVAL_MS = 60 * 60_000;
+/** `[orchestrator] state_resend` when it is not set: every half hour. */
+export const DEFAULT_STATE_RESEND = "30m";
+/** The shortest `state_resend` (`off` aside): each re-send is a forked turn. */
+export const MIN_STATE_RESEND_MS = 10 * 60_000;
 /** The most often a batch may go. */
 export const MIN_DELIVERY_INTERVAL_MS = 10_000;
 /** The fastest DevHub polls GitHub for events, whatever the settings say. */
@@ -221,13 +372,13 @@ export const DEFAULT_ORCHESTRATOR: OrchestratorConfig = {
   event_prompt: DEFAULT_EVENT_PROMPT,
   init_prompt: undefined,
   events: DEFAULT_ORCHESTRATOR_EVENTS,
-  usage_thresholds: DEFAULT_USAGE_THRESHOLDS,
   delivery_interval: DEFAULT_DELIVERY_INTERVAL,
-  needs_action_reminder: DEFAULT_NEEDS_ACTION_REMINDER,
-  review_interval: DEFAULT_REVIEW_INTERVAL,
+  state_resend: DEFAULT_STATE_RESEND,
   saving_threshold: DEFAULT_SAVING_THRESHOLD,
+  max_running: DEFAULT_MAX_RUNNING,
   fork_deliveries: true,
-  github: { projects: [], interval: DEFAULT_GITHUB_INTERVAL },
+  github: { projects: [], interval: DEFAULT_GITHUB_INTERVAL, quiet_lanes: [] },
+  auto_off: DEFAULT_AUTO_OFF,
   timers: [],
 };
 
@@ -238,17 +389,26 @@ export const ORCHESTRATOR_KEYS = [
   "event_prompt",
   "init_prompt",
   "events",
-  "usage_thresholds",
   "delivery_interval",
-  "needs_action_reminder",
-  "review_interval",
+  "state_resend",
   "saving_threshold",
+  "max_running",
   "fork_deliveries",
   "github",
+  "auto_off",
   "timers",
 ] as const;
 
-export const ORCHESTRATOR_GITHUB_KEYS = ["projects", "interval"] as const;
+export const ORCHESTRATOR_GITHUB_KEYS = [
+  "projects",
+  "interval",
+  "quiet_lanes",
+] as const;
+export const ORCHESTRATOR_QUIET_LANE_KEYS = [
+  "project",
+  "status",
+  "option",
+] as const;
 export const ORCHESTRATOR_TIMER_KEYS = ["name", "interval"] as const;
 
 export type OrchestratorKey = (typeof ORCHESTRATOR_KEYS)[number];
@@ -269,19 +429,21 @@ export function orchestratorProblem(
   if (config.init_prompt !== undefined && promptProblem(config.init_prompt))
     return "init_prompt";
   if (config.events.some(eventPatternProblem)) return "events";
-  if (usageThresholdsProblem(config.usage_thresholds))
-    return "usage_thresholds";
   if (intervalProblem(config.delivery_interval, MIN_DELIVERY_INTERVAL_MS))
     return "delivery_interval";
-  if (offOrIntervalProblem(config.needs_action_reminder))
-    return "needs_action_reminder";
-  if (offOrIntervalProblem(config.review_interval)) return "review_interval";
+  if (offOrIntervalProblem(config.state_resend)) return "state_resend";
   if (savingThresholdProblem(config.saving_threshold))
     return "saving_threshold";
+  if (maxRunningProblem(config.max_running)) return "max_running";
   if (config.github.projects.some((one) => projectRefProblem(one)))
     return "github.projects";
   if (intervalProblem(config.github.interval, MIN_GITHUB_INTERVAL_MS))
     return "github.interval";
+  for (const [index, lane] of config.github.quiet_lanes.entries())
+    if (projectRefProblem(lane.project) || lane.status.trim() === "")
+      return `github.quiet_lanes[${String(index)}]`;
+  const autoOff = autoOffProblem(config.auto_off);
+  if (autoOff !== undefined) return autoOff;
   const names = new Set<string>();
   for (const [index, timer] of config.timers.entries()) {
     if (!isTimerName(timer.name) || names.has(timer.name))
@@ -299,7 +461,7 @@ export function isTimerName(name: string): boolean {
 }
 
 /**
- * An event pattern: a type (`needs_action`), a family (`escalation.*`), `*`,
+ * An event pattern: a type (`task.stalled`), a family (`escalation.*`), `*`,
  * any of them after `!` to take them out again.
  */
 export function eventPatternProblem(pattern: string): boolean {
@@ -463,11 +625,9 @@ export function intervalProblem(text: string, minimumMs: number): boolean {
   return ms === undefined || ms < minimumMs || ms > 7 * 24 * 3_600_000;
 }
 
-/** `needs_action_reminder`, `review_interval`: `off`, or an hour to a week. */
+/** `state_resend`: `off`, or ten minutes to a week. */
 export function offOrIntervalProblem(text: string): boolean {
-  return (
-    text.trim() !== "off" && intervalProblem(text, MIN_REMINDER_INTERVAL_MS)
-  );
+  return text.trim() !== "off" && intervalProblem(text, MIN_STATE_RESEND_MS);
 }
 
 /** An `off`-or-interval setting in ms; undefined: off. */
@@ -493,33 +653,24 @@ export function formatInterval(ms: number): string {
 }
 
 export const ORCHESTRATOR_EVENTS_RULE =
-  "orchestrator.events lists event types (needs_action), families (escalation.*) or *, each optionally after ! to exclude it.";
+  "orchestrator.events lists event types (task.stalled), families (escalation.*) or *, each optionally after ! to exclude it.";
 
 export const ORCHESTRATOR_GITHUB_RULE = `orchestrator.github.projects lists Projects boards as OWNER/NUMBER (my-org/7); orchestrator.github.interval is like 90s or 2m, at least ${String(MIN_GITHUB_INTERVAL_MS / 1000)}s.`;
 
 export const ORCHESTRATOR_DELIVERY_RULE = `orchestrator.delivery_interval is like 5m or 90s, at least ${String(MIN_DELIVERY_INTERVAL_MS / 1000)}s: the most often a batch of events goes.`;
 
-export const ORCHESTRATOR_REMINDER_RULE =
-  "orchestrator.needs_action_reminder is off, or like 6h: at least 1h, at most 7 days.";
-
-export const ORCHESTRATOR_REVIEW_RULE =
-  "orchestrator.review_interval is off, or like 24h: at least 1h, at most 7 days.";
+export const ORCHESTRATOR_RESEND_RULE =
+  "orchestrator.state_resend is off, or like 30m: at least 10m, at most 7 days.";
 
 export const ORCHESTRATOR_TIMER_RULE = `Each [[orchestrator.timers]] has a name (letters, digits, - and _; each once) and an interval like 5m or 1h, at least ${String(MIN_TIMER_INTERVAL_MS / 1000)}s.`;
 
-/**
- * `usage_thresholds`: whole percents from 1 to 100, each once. Their order
- * does not matter; empty is allowed (no `usage.threshold` at all).
- */
-export function usageThresholdsProblem(thresholds: readonly number[]): boolean {
-  return (
-    thresholds.some((one) => !Number.isInteger(one) || one < 1 || one > 100) ||
-    new Set(thresholds).size !== thresholds.length
-  );
+/** `max_running`: a whole number from 1 to 20. */
+export function maxRunningProblem(count: number): boolean {
+  return !Number.isInteger(count) || count < 1 || count > 20;
 }
 
-export const ORCHESTRATOR_USAGE_THRESHOLDS_RULE =
-  "orchestrator.usage_thresholds lists whole percents from 1 to 100, each once (80, 95): usage.threshold fires as a usage window crosses each.";
+export const ORCHESTRATOR_MAX_RUNNING_RULE =
+  "orchestrator.max_running is a whole number from 1 to 20 (5): the most tasks running at once in full; saving and off: at most 2. A task awaiting an answer takes no slot.";
 
 /** `saving_threshold`: a whole percent from 1 to 100. */
 export function savingThresholdProblem(threshold: number): boolean {
@@ -592,28 +743,34 @@ export function orchestratorDocument(
     )
   )
     document["events"] = [...config.events];
-  if (
-    config.usage_thresholds.length !== DEFAULT_USAGE_THRESHOLDS.length ||
-    config.usage_thresholds.some(
-      (one, index) => one !== DEFAULT_USAGE_THRESHOLDS[index],
-    )
-  )
-    document["usage_thresholds"] = [...config.usage_thresholds];
   if (config.delivery_interval !== DEFAULT_DELIVERY_INTERVAL)
     document["delivery_interval"] = config.delivery_interval;
-  if (config.needs_action_reminder !== DEFAULT_NEEDS_ACTION_REMINDER)
-    document["needs_action_reminder"] = config.needs_action_reminder;
-  if (config.review_interval !== DEFAULT_REVIEW_INTERVAL)
-    document["review_interval"] = config.review_interval;
+  if (config.state_resend !== DEFAULT_STATE_RESEND)
+    document["state_resend"] = config.state_resend;
   if (config.saving_threshold !== DEFAULT_SAVING_THRESHOLD)
     document["saving_threshold"] = config.saving_threshold;
+  if (config.max_running !== DEFAULT_MAX_RUNNING)
+    document["max_running"] = config.max_running;
   if (!config.fork_deliveries) document["fork_deliveries"] = false;
   const github: Record<string, TomlValue> = {};
   if (config.github.projects.length > 0)
     github["projects"] = [...config.github.projects];
   if (config.github.interval !== DEFAULT_GITHUB_INTERVAL)
     github["interval"] = config.github.interval;
+  if (config.github.quiet_lanes.length > 0)
+    github["quiet_lanes"] = config.github.quiet_lanes.map((lane) => ({
+      project: lane.project,
+      status: lane.status,
+      ...(lane.option === undefined ? {} : { option: lane.option }),
+    }));
   if (Object.keys(github).length > 0) document["github"] = github;
+  const autoOff: Record<string, TomlValue> = {};
+  if (!config.auto_off.enabled) autoOff["enabled"] = false;
+  if (config.auto_off.from !== DEFAULT_AUTO_OFF.from)
+    autoOff["from"] = config.auto_off.from;
+  if (config.auto_off.until !== DEFAULT_AUTO_OFF.until)
+    autoOff["until"] = config.auto_off.until;
+  if (Object.keys(autoOff).length > 0) document["auto_off"] = autoOff;
   if (config.timers.length > 0)
     document["timers"] = config.timers.map((timer) => ({
       name: timer.name,

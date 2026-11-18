@@ -63,21 +63,25 @@
  * escalation to the person (`main/orchestrator/orchestratorService.ts`).
  *
  * **Root causes.** A chain of waiting is followed to its deepest
- * unsatisfied nodes — runnable tasks, open gates, and the task a gate
- * names as its satisfier — and only those are nudged, never the waiters.
- * *Stalled* is a runnable task with no agent at work and no progress for
- * `STALL_TASK_MS`, or an open gate past its expected time.
+ * unsatisfied nodes, and only those are nudged, never the waiters. A
+ * runnable task nobody is moving is the invariant's `stalled`
+ * (`main/orchestrator/invariant.ts`), at once; what the plan adds is the
+ * open gate that is *stalled*: past its expected time. A gate DevHub cannot
+ * check (`checkedGate`) is asked about when its check falls due
+ * (`checkDueAt`: `gate.check`), and again every interval until answered.
  *
  * **Scopes.** A task declares the paths or areas it changes. Two open
  * tasks that are not ordered (neither reaches the other, so they may run
  * in parallel) and whose scopes overlap are a **scope conflict** until an
- * edge orders them or an integration task (`integrates` both) is planned
- * to bring their changes together.
+ * edge orders them — directly, or through a task between them (an
+ * integration: `A → I → B`).
  *
  * Pure: no clock (every reading is handed `now`), no I/O.
  */
 
 import {
+  GATE_CHECK_EVERY_MS,
+  checkedGate,
   isPerson,
   satisfierFrom,
   conditionFrom,
@@ -109,9 +113,6 @@ export const ESTIMATE_UNITS: Readonly<Record<Estimate, number>> = {
 
 /** One unit of estimated work: two hours of an agent's. */
 export const UNIT_MS = 2 * 3_600_000;
-
-/** A runnable task with no agent at work and no progress for this long is stalled. */
-export const STALL_TASK_MS = 2 * 3_600_000;
 
 /**
  * How long an open gate is expected to take, by its kind, from when it is
@@ -156,18 +157,38 @@ export interface Gate {
   readonly satisfied?: { readonly at: number; readonly how: string };
   /** Made from a 待機 task's wait (`taskMigration.ts`): its satisfier is a guess. */
   readonly migrated?: true;
+  /** Its last "still not" (`task gate wait`): when, and what was checked. */
+  readonly checked?: { readonly at: number; readonly note: string };
+}
+
+/**
+ * Whether `gate` is a lane gate: its conditions are `lane-left:` (a card
+ * the person parked in a quiet lane, `gateConditions.ts`). Never stalled,
+ * never asked about, and not released by an escalation; its conditions
+ * are the self-held rule's one exception.
+ */
+export function isLaneGate(gate: Pick<Gate, "conditions">): boolean {
+  return gate.conditions.some((one) => one.kind === "lane-left");
 }
 
 /** A task as the plan reads it. */
+/** An Issue's or pull request's URL as a key: no case, suffix or fragment. */
+function itemKey(link: string): string | undefined {
+  const item = /^https?:\/\/[^/]+\/[^/]+\/[^/]+\/(?:pull|issues)\/\d+/iu.exec(
+    link.trim(),
+  );
+  return item === null ? undefined : item[0].toLowerCase();
+}
+
 export interface PlanTask {
   readonly id: number;
   readonly title: string;
+  /** Its Issues, pull requests and other links (a gate on them is its own). */
+  readonly links?: readonly string[];
   readonly done?: { readonly at: number };
   readonly estimate?: Estimate;
   readonly deadline?: Deadline;
   readonly scope?: readonly string[];
-  /** The tasks whose changes it brings together (an integration task). */
-  readonly integrates?: readonly number[];
   readonly createdAt: number;
 }
 
@@ -268,6 +289,19 @@ export function gateFrom(value: unknown): Gate | undefined {
       : {}),
     ...num("expectMs"),
     ...num("expectAt"),
+    // A per-gate `checkEveryMs` stored before is ignored: one cadence.
+    ...(typeof record["checked"] === "object" &&
+    record["checked"] !== null &&
+    typeof (record["checked"] as Record<string, unknown>)["at"] === "number"
+      ? {
+          checked: {
+            at: (record["checked"] as Record<string, number>)["at"]!,
+            note: String(
+              (record["checked"] as Record<string, unknown>)["note"] ?? "",
+            ),
+          },
+        }
+      : {}),
     createdAt,
     ...(typeof satisfied === "object" &&
     satisfied !== null &&
@@ -337,16 +371,6 @@ export interface PathForm {
 export type TaskPlanState = "done" | "waiting" | "runnable";
 export type GatePlanState = "met" | "waiting" | "open";
 
-/** What a live reading adds for stalls: is anyone at work, and since when nothing moved. */
-export interface TaskActivity {
-  /** An agent bound to it is at work now. */
-  readonly active: boolean;
-  /** An escalation on it is open: the person's move, not a stall. */
-  readonly answering: boolean;
-  /** The last time anything moved on it (an edit, an agent at work), epoch ms. */
-  readonly lastProgressAt: number;
-}
-
 export interface Urgency {
   readonly task: number;
   readonly deadline: Deadline;
@@ -369,8 +393,8 @@ export interface StalledRoot {
   readonly why: string;
   /** The waiting tasks it holds up, nearest first. */
   readonly blocks: readonly number[];
-  /** For a gate: who satisfies it. */
-  readonly by?: Satisfier;
+  /** Who satisfies it. */
+  readonly by: Satisfier;
 }
 
 export interface ScopeConflict {
@@ -439,7 +463,68 @@ export class Plan {
   /** A task done, a gate met. */
   satisfied(ref: NodeRef): boolean {
     if (isTaskRef(ref)) return this.#tasks.get(refId(ref))?.done !== undefined;
-    return this.#gates.get(refId(ref))?.satisfied !== undefined;
+    const gate = this.#gates.get(refId(ref));
+    // A gate only the work it holds could satisfy holds nothing (`selfHeld`).
+    return (
+      gate?.satisfied !== undefined ||
+      (gate !== undefined && this.selfHeld(gate.id) !== undefined)
+    );
+  }
+
+  /**
+   * Why gate `id` waits only on the work it holds, if it does: a condition
+   * on an item a task after it links (that task's or a later one's — its
+   * pull request, its Issue, that PR's checks), or a satisfier that is
+   * such a task. Waiting must always be on someone else: a task parked
+   * behind its own pull request is nobody's, and no state ever fires for
+   * it. Such a gate is refused when made, and one a later link turns into
+   * it holds nothing (the task is runnable, and driven as such). A
+   * `lane-left:` condition is the one exception: it names the task's own
+   * item, but what it waits on is the person moving the card off a quiet
+   * lane, not the task's work. Its satisfier is still checked: never the
+   * task or one after it.
+   */
+  selfHeld(id: number): string | undefined {
+    const known = (this.#selfHeld ??= new Map()).get(id);
+    if (known !== undefined) return known === "" ? undefined : known;
+    const why = this.#selfHeldWhy(id);
+    this.#selfHeld.set(id, why ?? "");
+    return why;
+  }
+
+  #selfHeld: Map<number, string> | undefined;
+
+  #selfHeldWhy(id: number): string | undefined {
+    const gate = this.#gates.get(id);
+    if (gate === undefined || gate.satisfied !== undefined) return undefined;
+    const ref = gateRef(id);
+    for (const after of this.succs(ref)) {
+      if (!isTaskRef(after)) continue;
+      const own = [after, ...this.descendants(after)].filter(isTaskRef);
+      const ids = new Set(own.map(refId));
+      if (gate.by.kind === "task" && ids.has(gate.by.task))
+        return gate.by.task === refId(after)
+          ? `its satisfier (--by task=${String(gate.by.task)}) is the task it holds`
+          : `its satisfier (--by task=${String(gate.by.task)}) comes after the task it holds (task=${String(refId(after))})`;
+      const linked = new Map<string, number>();
+      for (const task of own) {
+        const one = this.#tasks.get(refId(task));
+        for (const link of one?.links ?? []) {
+          const key = itemKey(link);
+          if (key !== undefined && !linked.has(key)) linked.set(key, one!.id);
+        }
+      }
+      for (const condition of gate.conditions) {
+        // The one exception: a card leaving a quiet lane is the person's
+        // move on the board, not the task's work.
+        if (!("item" in condition) || condition.kind === "lane-left") continue;
+        const key = itemKey(condition.item);
+        const owner = key === undefined ? undefined : linked.get(key);
+        if (owner !== undefined)
+          return `it waits on ${condition.item}, which task=${String(owner)} links${owner === refId(after) ? "" : ` (after task=${String(refId(after))})`}: the task's own work`;
+      }
+    }
+    return undefined;
   }
 
   /** When it was satisfied, if it is. */
@@ -481,6 +566,8 @@ export class Plan {
     const gate = this.#gates.get(id);
     const armed = this.armedAt(id);
     if (gate === undefined || armed === undefined) return undefined;
+    // A card parked for weeks is what the person meant: never stalled.
+    if (isLaneGate(gate)) return undefined;
     if (gate.expectAt !== undefined) return gate.expectAt;
     if (gate.expectMs !== undefined) return armed + gate.expectMs;
     const times = gate.conditions.flatMap((one) =>
@@ -502,6 +589,40 @@ export class Plan {
       ),
     );
     return armed + longest;
+  }
+
+  /** How often a gate DevHub cannot check is asked about; undefined: it is not. */
+  checkEvery(id: number): number | undefined {
+    const gate = this.#gates.get(id);
+    if (gate === undefined || !checkedGate(gate.conditions)) return undefined;
+    return GATE_CHECK_EVERY_MS;
+  }
+
+  /**
+   * When an open gate DevHub cannot check is next due to be asked about:
+   * **the first slot of its interval on the wall clock** (every 30
+   * minutes: :00 and :30) at least half an interval after it was armed or
+   * last answered "still not" (`task gate wait`), whichever is later — so
+   * gates with the same interval fall due together and are asked in one
+   * `gate.check`. Undefined for any other gate.
+   */
+  checkDueAt(id: number): number | undefined {
+    const every = this.checkEvery(id);
+    const armed = this.armedAt(id);
+    if (every === undefined || armed === undefined) return undefined;
+    if (this.gateState(id) !== "open") return undefined;
+    const checked = this.#gates.get(id)!.checked?.at ?? 0;
+    return Math.ceil((Math.max(armed, checked) + every / 2) / every) * every;
+  }
+
+  /** When the next open gate's check falls due after `now`, if any. */
+  nextCheckAt(now: number): number | undefined {
+    const times: number[] = [];
+    for (const gate of this.#gates.values()) {
+      const due = this.checkDueAt(gate.id);
+      if (due !== undefined && due > now) times.push(due);
+    }
+    return times.length === 0 ? undefined : Math.min(...times);
   }
 
   /** A path `from ⇝ to` along the edges, or undefined. */
@@ -658,9 +779,12 @@ export class Plan {
    * Each open node's latest finish from one deadline: the backward pass
    * along the longest path, durations stretched by the deadline's pace.
    */
-  #latestFrom(root: PlanTask): Map<NodeRef, number> {
+  #latestFrom(root: PlanTask, paced = true): Map<NodeRef, number> {
     const deadline = root.deadline!;
-    const pace = Plan.pace(deadline);
+    // Paced: the time left shared out by the estimates (the schedule the
+    // latest finishes show). Not paced: each task its own estimate — the
+    // latest a node can finish and the work after it still fit.
+    const pace = paced ? Plan.pace(deadline) : 1;
     const out = new Map<NodeRef, number>();
     const start = taskRef(root.id);
     out.set(start, deadline.at);
@@ -735,14 +859,27 @@ export class Plan {
       return undefined;
     const ref = taskRef(id);
     const { a, c, steps } = this.form(ref);
-    const w0 = deadline.weight0 > 0 ? deadline.weight0 : 1;
+    // W0 is frozen when the deadline is set, so work added since counts as
+    // risk. A time gate's wait is calendar time, not work: one placed
+    // after the deadline was set would otherwise read as work that was never
+    // in W0, and a gate an hour off made a three-day deadline "behind". So
+    // W0 takes the time gate's span as it stood when the deadline was set
+    // (C − setAt), when that is the larger.
+    const w0 = Math.max(
+      deadline.weight0 > 0 ? deadline.weight0 : 1,
+      c > -Infinity ? c - deadline.setAt : 0,
+    );
     const r0 = Math.max(1, deadline.at - deadline.setAt);
     const h = steps.length === 0 ? 0 : Math.min(...steps) / 2;
     const work = (t: number) => (Math.max(a, c - t) - h) / w0;
     const time = (t: number) => Math.max(0, deadline.at - t) / r0;
     const behindAt = (t: number) => work(t) > time(t);
     const remaining = this.remaining(ref, now);
-    const latest = this.#latestFrom(task);
+    // Late only when a time gate opens after the latest it can, the work
+    // after it at its own estimate: the paced finishes share the whole
+    // window out, so the first node's is the moment the deadline was set,
+    // and every time gate opening after that read as late.
+    const latest = this.#latestFrom(task, false);
     let infeasible: NodeRef | undefined;
     for (const [one, finish] of latest) {
       const opens = this.#opensAt(one);
@@ -784,14 +921,12 @@ export class Plan {
   // --- stalls and root causes ------------------------------------------------------
 
   /**
-   * The deepest unsatisfied nodes the waiting tasks wait on, that are
-   * stalled, each with the waiting tasks it holds up. A gate whose
-   * satisfier is an open task leads on to that task.
+   * The deepest unsatisfied gates the waiting tasks wait on, that are
+   * stalled, each with the waiting tasks it holds up. A runnable task
+   * nobody is moving is not here: the invariant says it at once
+   * (`stalled`, `invariant.ts`).
    */
-  stalledRoots(
-    now: number,
-    activity: (id: number) => TaskActivity | undefined,
-  ): StalledRoot[] {
+  stalledRoots(now: number): StalledRoot[] {
     const roots = new Map<NodeRef, Set<number>>();
     for (const task of this.#tasks.values()) {
       if (this.taskState(task.id) !== "waiting") continue;
@@ -804,84 +939,50 @@ export class Plan {
             walk(pred);
             continue;
           }
+          if (isTaskRef(pred)) continue;
           (roots.get(pred) ?? roots.set(pred, new Set()).get(pred)!).add(
             task.id,
           );
-          // An open gate is driven by its satisfier: a task, followed on.
-          if (!isTaskRef(pred)) {
-            const by = this.#gates.get(refId(pred))?.by;
-            if (by?.kind === "task" && !this.satisfied(taskRef(by.task))) {
-              const satisfier = taskRef(by.task);
-              if (this.has(satisfier) && !seen.has(satisfier)) {
-                seen.add(satisfier);
-                if (this.pending(satisfier).length > 0) walk(satisfier);
-                else
-                  (
-                    roots.get(satisfier) ??
-                    roots.set(satisfier, new Set()).get(satisfier)!
-                  ).add(task.id);
-              }
-            }
-          }
         }
       };
       walk(taskRef(task.id));
     }
     const out: StalledRoot[] = [];
     for (const [ref, waiters] of roots) {
-      const why = this.#stalledWhy(ref, now, activity);
+      const why = this.#stalledWhy(refId(ref), now);
       if (why === undefined) continue;
-      const gate = isTaskRef(ref) ? undefined : this.#gates.get(refId(ref));
       out.push({
         ref,
         why,
         blocks: [...waiters].sort((a, b) => a - b),
-        ...(gate === undefined ? {} : { by: gate.by }),
+        by: this.#gates.get(refId(ref))!.by,
       });
     }
     return out.sort((a, b) => a.ref.localeCompare(b.ref));
   }
 
-  #stalledWhy(
-    ref: NodeRef,
-    now: number,
-    activity: (id: number) => TaskActivity | undefined,
-  ): string | undefined {
-    if (isTaskRef(ref)) {
-      const live = activity(refId(ref));
-      if (live === undefined || live.active || live.answering) return undefined;
-      const idle = now - live.lastProgressAt;
-      return idle >= STALL_TASK_MS
-        ? `no agent at work, nothing moved for ${String(Math.floor(idle / 60_000))}m`
-        : undefined;
-    }
-    const id = refId(ref);
+  /** Why an open gate is stalled, if it is: past its expected time. */
+  #stalledWhy(id: number, now: number): string | undefined {
     if (this.gateState(id) !== "open") return undefined;
-    const expect = this.expectAt(id);
-    if (expect === undefined || now < expect) return undefined;
     const gate = this.#gates.get(id)!;
-    if (gate.migrated === true && gate.by.kind === "party")
-      return "past its expected time; its satisfier was not known when it was made from a wait (task gate edit --by)";
-    return `past its expected time${isPerson(gate.by) ? " (the person's)" : ""}`;
+    const why: string[] = [];
+    const expect = this.expectAt(id);
+    if (expect !== undefined && now >= expect)
+      why.push(
+        gate.migrated === true && gate.by.kind === "party"
+          ? "past its expected time; its satisfier was not known when it was made from a wait (task gate edit --by)"
+          : `past its expected time${isPerson(gate.by) ? " (the person's)" : ""}`,
+      );
+    return why.length === 0 ? undefined : why.join("; ");
   }
 
-  /** When the next node becomes stalled, if any will without anything moving. */
-  nextStallAt(
-    now: number,
-    activity: (id: number) => TaskActivity | undefined,
-  ): number | undefined {
+  /** When the next open gate becomes stalled, if any will without anything moving. */
+  nextStallAt(now: number): number | undefined {
     const times: number[] = [];
-    for (const ref of this.nodes()) {
-      if (this.satisfied(ref) || this.pending(ref).length > 0) continue;
-      if (isTaskRef(ref)) {
-        const live = activity(refId(ref));
-        if (live === undefined || live.active || live.answering) continue;
-        if (this.succs(ref).every((one) => this.satisfied(one))) continue;
-        times.push(live.lastProgressAt + STALL_TASK_MS);
-      } else {
-        const expect = this.expectAt(refId(ref));
-        if (expect !== undefined) times.push(expect);
-      }
+    for (const gate of this.#gates.values()) {
+      if (this.gateState(gate.id) !== "open") continue;
+      const expect = this.expectAt(gate.id);
+      if (expect !== undefined) times.push(expect);
     }
     const later = times.filter((t) => t > now);
     return later.length === 0 ? undefined : Math.min(...later);
@@ -900,31 +1001,19 @@ export class Plan {
 
   // --- scopes ------------------------------------------------------------------------
 
-  /**
-   * The open tasks that may run at once and change the same paths, that no
-   * integration task brings together.
-   */
+  /** The open tasks that may run at once and change the same paths. */
   scopeConflicts(): ScopeConflict[] {
     const open = [...this.#tasks.values()].filter(
       (one) => one.done === undefined && (one.scope ?? []).length > 0,
     );
-    const integrated = (a: number, b: number) =>
-      [...this.#tasks.values()].some(
-        (one) =>
-          (one.integrates ?? []).includes(a) &&
-          (one.integrates ?? []).includes(b),
-      );
     const out: ScopeConflict[] = [];
     for (let i = 0; i < open.length; i += 1)
       for (let j = i + 1; j < open.length; j += 1) {
         const a = open[i]!;
         const b = open[j]!;
-        if (a.integrates?.includes(b.id) || b.integrates?.includes(a.id))
-          continue;
         const scopes = overlappingScopes(a.scope ?? [], b.scope ?? []);
         if (scopes.length === 0) continue;
         if (!this.unordered(taskRef(a.id), taskRef(b.id))) continue;
-        if (integrated(a.id, b.id)) continue;
         out.push({
           a: Math.min(a.id, b.id),
           b: Math.max(a.id, b.id),

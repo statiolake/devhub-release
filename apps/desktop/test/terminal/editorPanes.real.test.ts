@@ -17,6 +17,7 @@ import { join } from "node:path";
 import { afterEach, describe, expect, it } from "vitest";
 import {
   editorWindowArgs,
+  editorWindowHooksArgs,
   showEditorPaneArgs,
 } from "../../src/main/terminal/tmux";
 import {
@@ -105,7 +106,7 @@ function started(
 describe.skipIf(TMUX === undefined)(
   "terminal mode's tmux commands, for real",
   () => {
-    it("opens a new window at the session's next index, running the program, and prints its pane", () => {
+    it("opens a new window first in the session, running the program, and prints its pane", () => {
       const { tmux, session } = server();
       const root = makeScratchDir("editor-window");
       directories.push(root);
@@ -115,15 +116,134 @@ describe.skipIf(TMUX === undefined)(
       expect(paneId).toMatch(/^%[0-9]+$/u);
       const row = started(tmux, paneId);
       expect(row).toMatchObject({
-        windowIndex: 1,
+        windowIndex: 0,
         windowActive: false,
         command: "sleep",
       });
       expect(row?.path).toBe(root);
-      // The window the person had is still there, untouched.
-      expect(panes(tmux).filter((pane) => pane.windowIndex === 0)).toHaveLength(
+      // The window the person had is still there, after it.
+      expect(panes(tmux).filter((pane) => pane.windowIndex === 1)).toHaveLength(
         1,
       );
+    });
+
+    /** An editor window with its hooks, as `openEditorWindow` makes it. */
+    function editor(
+      tmux: (args: readonly string[]) => string,
+      session: string,
+    ): string {
+      const paneId = tmux(
+        editorWindowArgs(session, "/", ["sleep", "600"]),
+      ).trim();
+      tmux(editorWindowHooksArgs(session, paneId));
+      return paneId;
+    }
+
+    /** Until `check` holds, for up to five seconds: a hook runs after its command. */
+    function eventually(check: () => boolean): boolean {
+      const until = Date.now() + 5_000;
+      for (;;) {
+        if (check()) return true;
+        if (Date.now() > until) return false;
+        Atomics.wait(new Int32Array(new SharedArrayBuffer(4)), 0, 0, 50);
+      }
+    }
+
+    const windowOf = (
+      tmux: (args: readonly string[]) => string,
+      paneId: string,
+    ) => panes(tmux).find((pane) => pane.paneId === paneId)?.windowIndex;
+
+    it("keeps the first place: a new window takes the next one, and one put before it moves it back to the front", () => {
+      const { tmux, session } = server();
+      const paneId = editor(tmux, session);
+      tmux(["new-window", "-d", "-t", `${session}:`, "--", "sleep", "600"]);
+      expect(windowOf(tmux, paneId)).toBe(0);
+      tmux([
+        "new-window",
+        "-d",
+        "-b",
+        "-t",
+        `${session}:^`,
+        "--",
+        "sleep",
+        "600",
+      ]);
+      expect(
+        eventually(() => {
+          const first = Math.min(
+            ...panes(tmux).map((pane) => pane.windowIndex),
+          );
+          return windowOf(tmux, paneId) === first;
+        }),
+      ).toBe(true);
+    });
+
+    it("holds one pane: a split in it, or a pane joined into it, ends up in a window of its own", () => {
+      const { tmux, session } = server();
+      const paneId = editor(tmux, session);
+      const split = tmux([
+        "split-window",
+        "-P",
+        "-F",
+        "#{pane_id}",
+        "-t",
+        paneId,
+        "--",
+        "sleep",
+        "600",
+      ]).trim();
+      expect(
+        eventually(
+          () =>
+            windowOf(tmux, split) !== undefined &&
+            windowOf(tmux, split) !== windowOf(tmux, paneId),
+        ),
+      ).toBe(true);
+      const other = tmux([
+        "new-window",
+        "-d",
+        "-P",
+        "-F",
+        "#{pane_id}",
+        "-t",
+        `${session}:`,
+        "--",
+        "sleep",
+        "600",
+      ]).trim();
+      tmux(["join-pane", "-d", "-s", other, "-t", paneId]);
+      expect(
+        eventually(() => windowOf(tmux, other) !== windowOf(tmux, paneId)),
+      ).toBe(true);
+      // The editor's window: its one pane, still first.
+      expect(
+        panes(tmux).filter(
+          (pane) => pane.windowIndex === windowOf(tmux, paneId),
+        ),
+      ).toHaveLength(1);
+      expect(windowOf(tmux, paneId)).toBe(0);
+    });
+
+    it("leaves no pane behind when the editor ends: its window goes", () => {
+      const { tmux, session } = server();
+      const paneId = editor(tmux, session);
+      tmux(["split-window", "-d", "-t", paneId, "--", "sleep", "600"]);
+      expect(
+        eventually(
+          () =>
+            panes(tmux).filter(
+              (pane) => pane.windowIndex === windowOf(tmux, paneId),
+            ).length === 1,
+        ),
+      ).toBe(true);
+      const windows = () =>
+        tmux(["list-windows", "-t", session, "-F", "#{window_name}"])
+          .trim()
+          .split("\n");
+      tmux(["kill-pane", "-t", paneId]);
+      expect(windows()).not.toContain("devhub-nvim");
+      expect(panes(tmux)).toHaveLength(2);
     });
 
     it("runs a program whose arguments look like options as the program", () => {

@@ -92,6 +92,14 @@ export interface ItemBoard {
 	readonly title?: string;
 	/** The Status field's option; null when none is set. */
 	readonly lane: string | null;
+	/** That option's id: a lane renamed keeps it (quiet lanes match by it). */
+	readonly laneId?: string;
+}
+
+/** A lane of a registered Project: its Status field's option. */
+export interface LaneOption {
+	readonly id: string;
+	readonly name: string;
 }
 
 /** One item (Issue or pull request) as read. */
@@ -103,10 +111,19 @@ export interface ReadItem {
 	readonly state: "OPEN" | "CLOSED" | "MERGED";
 	readonly draft: boolean;
 	readonly assignees: readonly string[];
+	/** An Issue closed: why (`stateReason`, lower case), when GitHub says. */
+	readonly stateReason?: "completed" | "not_planned" | "duplicate";
 	/** For an Issue: the pull requests that close it. */
 	readonly linked: readonly ItemPull[];
 	/** Every Project it is on (registered or not), with its lane on each. */
 	readonly boards: readonly ItemBoard[];
+	/**
+	 * `boards` is not all of them: GitHub did not answer its Projects (a
+	 * scope missing), cut the list short (more than `MAX_ITEM_PROJECTS`), or
+	 * gave a card on a Project the token cannot read. Its being on no
+	 * registered Project is then not known.
+	 */
+	readonly boardsPartial?: true;
 }
 
 /** A pull request's review state. */
@@ -118,6 +135,9 @@ export interface PullDetails {
 	readonly unresolved: number;
 	/** The head commit's rollup: SUCCESS, FAILURE, ERROR, PENDING, EXPECTED. */
 	readonly checks: string | null;
+	/** Its diff, in lines: two scalar fields in the same query, free. */
+	readonly additions?: number;
+	readonly deletions?: number;
 }
 
 export interface RateLimit {
@@ -141,6 +161,8 @@ export interface GitHubReading {
 	readonly linked: ReadonlyMap<string, ReadItem>;
 	/** The registered Projects looked at: their titles. */
 	readonly titles: ReadonlyMap<string, string>;
+	/** And their lanes, the Status field's options (absent: no such field). */
+	readonly lanes: ReadonlyMap<string, readonly LaneOption[]>;
 	readonly pulls: ReadonlyMap<string, PullDetails>;
 	/** GitHub's complaints that did not stop the answer (a Project it cannot read). */
 	readonly problems: readonly string[];
@@ -159,12 +181,12 @@ export const MAX_LINKED_ITEMS = 20;
 /** How many Projects an item's lanes are read on. */
 export const MAX_ITEM_PROJECTS = 20;
 
-const BOARDS = `projectItems(first:${String(MAX_ITEM_PROJECTS)}, includeArchived:false){ nodes{
-        status: fieldValueByName(name:"Status"){ ... on ProjectV2ItemFieldSingleSelectValue{ name } }
+const BOARDS = `projectItems(first:${String(MAX_ITEM_PROJECTS)}, includeArchived:false){ pageInfo{ hasNextPage } nodes{
+        status: fieldValueByName(name:"Status"){ ... on ProjectV2ItemFieldSingleSelectValue{ name optionId } }
         project{ number title owner{ ... on Organization{ login } ... on User{ login } } } } }`;
 
 const ITEM = `__typename
-    ... on Issue{ id number title url state repository{ nameWithOwner }
+    ... on Issue{ id number title url state stateReason repository{ nameWithOwner }
       assignees(first:10){ nodes{ login } }
       closedByPullRequestsReferences(first:5, includeClosedPrs:true){
         nodes{ id number title url state isDraft repository{ nameWithOwner } } }
@@ -173,7 +195,7 @@ const ITEM = `__typename
       assignees(first:10){ nodes{ login } }
       ${BOARDS} }`;
 
-const PULL_DETAILS = `id state isDraft reviewDecision
+const PULL_DETAILS = `id state isDraft reviewDecision additions deletions
   reviewThreads(first:100){ nodes{ isResolved } }
   commits(last:1){ nodes{ commit{ statusCheckRollup{ state } } } }`;
 
@@ -215,7 +237,7 @@ export function githubQuery(ask: GitHubAsk): {
 		variables[`o${at}`] = board.owner;
 		variables[`n${at}`] = board.number;
 		selections.push(
-			`p${at}: repositoryOwner(login:$o${at}){ ... on ProjectV2Owner{ projectV2(number:$n${at}){ title } } }`,
+			`p${at}: repositoryOwner(login:$o${at}){ ... on ProjectV2Owner{ projectV2(number:$n${at}){ title field(name:"Status"){ ... on ProjectV2SingleSelectField{ options{ id name } } } } } }`,
 		);
 	}
 	for (const [index, url] of (ask.linked ?? []).entries()) {
@@ -297,8 +319,27 @@ function boardsOf(node: Json): ItemBoard[] {
 				ref: `${owner}/${String(number)}`,
 				...(title === undefined ? {} : { title }),
 				lane: str(record(one["status"])?.["name"]) ?? null,
+				...(str(record(one["status"])?.["optionId"]) === undefined
+					? {}
+					: { laneId: str(record(one["status"])?.["optionId"])! }),
 			},
 		];
+	});
+}
+
+/**
+ * Whether `boardsOf` is every Project the item is on: the list answered,
+ * not cut short, and each card's Project readable.
+ */
+function boardsInFull(node: Json): boolean {
+	const items = record(node["projectItems"]);
+	if (items === undefined || !Array.isArray(items["nodes"])) return false;
+	if (record(items["pageInfo"])?.["hasNextPage"] === true) return false;
+	return (items["nodes"] as unknown[]).every((one) => {
+		const project = record(record(one)?.["project"]);
+		return (
+			login(project?.["owner"]) !== undefined && num(project?.["number"]) > 0
+		);
 	});
 }
 
@@ -335,6 +376,15 @@ export function parseItem(node: Json | undefined): ReadItem | undefined {
 			},
 		),
 		boards: boardsOf(node),
+		...(() => {
+			const reason = str(node["stateReason"])?.toLowerCase();
+			return reason === "completed" ||
+				reason === "not_planned" ||
+				reason === "duplicate"
+				? { stateReason: reason as "completed" | "not_planned" | "duplicate" }
+				: {};
+		})(),
+		...(boardsInFull(node) ? {} : { boardsPartial: true as const }),
 	};
 }
 
@@ -352,6 +402,12 @@ export function parseDetails(node: Json): PullDetails | undefined {
 			(one) => one["isResolved"] === false,
 		).length,
 		checks: str(rollup?.["state"])?.toUpperCase() ?? null,
+		...(typeof node["additions"] === "number"
+			? { additions: node["additions"] }
+			: {}),
+		...(typeof node["deletions"] === "number"
+			? { deletions: node["deletions"] }
+			: {}),
 	};
 }
 
@@ -417,11 +473,23 @@ export function parseReading(
 		);
 	const rate = record(data["rateLimit"]);
 	const titles = new Map<string, string>();
+	const lanes = new Map<string, readonly LaneOption[]>();
 	for (const [index, board] of asked.boards.entries()) {
 		const at = `p${String(index)}`;
 		const project = record(record(data[at])?.["projectV2"]);
 		if (project !== undefined) {
 			titles.set(board, str(project["title"]) ?? board);
+			const options = record(project["field"])?.["options"];
+			if (Array.isArray(options))
+				lanes.set(
+					board,
+					(options as unknown[]).flatMap((one): LaneOption[] => {
+						const option = record(one as Json);
+						const id = str(option?.["id"]);
+						const name = str(option?.["name"]);
+						return id === undefined || name === undefined ? [] : [{ id, name }];
+					}),
+				);
 			continue;
 		}
 		// Said only when GitHub did not: an owner it does not know, or a
@@ -472,6 +540,7 @@ export function parseReading(
 		...(search === undefined ? {} : { search }),
 		linked,
 		titles,
+		lanes,
 		pulls,
 		problems,
 	};
@@ -662,6 +731,8 @@ export class GitHubItemSource {
 	#askedLinked = new Set<string>();
 	#askedPulls = new Set<string>();
 	#titles = new Map<string, string>();
+	/** Each registered Project's lanes, as last looked at. */
+	#lanes = new Map<string, readonly LaneOption[]>();
 	#pulls = new Map<string, PullDetails>();
 	#problem: string | undefined;
 	/** When `#problem` was first said. */
@@ -747,6 +818,7 @@ export class GitHubItemSource {
 		this.#askedLinked = new Set();
 		this.#askedPulls = new Set();
 		this.#titles = new Map();
+		this.#lanes = new Map();
 		this.#pulls = new Map();
 		this.#offRead = new Map();
 		this.#offCursor = 0;
@@ -837,6 +909,27 @@ export class GitHubItemSource {
 	}
 
 	/**
+	 * The registered Projects with their lanes, as last looked at (the
+	 * settings' quiet-lane picker): undefined for a Project not looked at
+	 * yet, or with no Status field.
+	 */
+	lanes(): readonly {
+		readonly ref: string;
+		readonly title?: string;
+		readonly lanes?: readonly LaneOption[];
+	}[] {
+		return this.#boardRefs().map((ref) => {
+			const title = this.#titles.get(ref);
+			const lanes = this.#lanes.get(ref);
+			return {
+				ref,
+				...(title === undefined ? {} : { title }),
+				...(lanes === undefined ? {} : { lanes }),
+			};
+		});
+	}
+
+	/**
 	 * The population as last read — the open items assigned to the viewer on
 	 * a registered Project, with their lane on each and their pull request —
 	 * and the items managed agents are linked to outside it (closed,
@@ -861,7 +954,14 @@ export class GitHubItemSource {
 							? "merged"
 							: "closed",
 				assignedToMe: item.assignees.some((name) => same(name, viewer)),
+				...(item.assignees.length === 0 ? {} : { assignees: item.assignees }),
+				...(item.stateReason === undefined
+					? {}
+					: { stateReason: item.stateReason }),
 				projects,
+				...(item.boardsPartial === true
+					? { projectsPartial: true as const }
+					: {}),
 				...(pull === undefined ? {} : { pull: this.#pullFacts(pull) }),
 			};
 		});
@@ -876,7 +976,11 @@ export class GitHubItemSource {
 	#relevant():
 		| readonly {
 				readonly item: ReadItem;
-				readonly projects: readonly { project: string; lane: string | null }[];
+				readonly projects: readonly {
+					project: string;
+					lane: string | null;
+					laneId?: string;
+				}[];
 		  }[]
 		| undefined {
 		const refs = this.#boardRefs();
@@ -886,13 +990,24 @@ export class GitHubItemSource {
 		const linked = this.#linked();
 		const out = new Map<
 			string,
-			{ item: ReadItem; projects: { project: string; lane: string | null }[] }
+			{
+				item: ReadItem;
+				projects: { project: string; lane: string | null; laneId?: string }[];
+			}
 		>();
 		const add = (item: ReadItem) => {
 			if (out.has(item.id)) return;
 			const projects = item.boards.flatMap((board) => {
 				const ref = registeredRef(board, refs);
-				return ref === undefined ? [] : [{ project: ref, lane: board.lane }];
+				return ref === undefined
+					? []
+					: [
+							{
+								project: ref,
+								lane: board.lane,
+								...(board.laneId === undefined ? {} : { laneId: board.laneId }),
+							},
+						];
 			});
 			if (projects.length === 0 && !linked.has(keyOf(item))) return;
 			out.set(item.id, { item, projects });
@@ -924,6 +1039,13 @@ export class GitHubItemSource {
 			review: reviewWord(details?.reviewDecision ?? null),
 			unresolved: details?.unresolved ?? 0,
 			checks: checksWord(details?.checks ?? null),
+			...(pull.item.title === undefined ? {} : { title: pull.item.title }),
+			...(details?.additions === undefined
+				? {}
+				: { additions: details.additions }),
+			...(details?.deletions === undefined
+				? {}
+				: { deletions: details.deletions }),
 		};
 	}
 
@@ -1151,6 +1273,7 @@ export class GitHubItemSource {
 		if (extras) {
 			this.#extrasDue = false;
 			for (const [ref, title] of reading.titles) this.#titles.set(ref, title);
+			for (const [ref, lanes] of reading.lanes) this.#lanes.set(ref, lanes);
 			// The linked items read now are what is known of them; one no longer
 			// asked (linked no more, or found by the search) is let go.
 			const read = new Map<string, ReadItem>();

@@ -725,6 +725,9 @@ export class AppCoordinator {
       case "resize_split":
         this.model.setSplitRatio(intent.ratio);
         return this.transitionOutcome(beforeRevision, id);
+      case "resize_orchestrator_board":
+        this.model.setBoardShare(intent.share);
+        return this.transitionOutcome(beforeRevision, id);
       case "place_smart_buttons":
         this.model.placeSmartButtons(intent.presentation, intent.spot);
         return this.transitionOutcome(beforeRevision, id);

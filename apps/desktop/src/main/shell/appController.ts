@@ -78,6 +78,7 @@ import {
 	type CloseDiagnosticWire,
 	type NoticeRetiredWire,
 	type ReplayWire,
+	clampBoardShare,
 	sidebarOrder,
 	sidebarWorkspaces,
 } from "../../ipc/appShell.js";
@@ -91,7 +92,11 @@ import {
 	withCloseDeadline,
 } from "./cleanupDeadline.js";
 import { canonicalise, type ResolvedPath } from "../cli/canonical.js";
-import { resolvePathCandidates } from "../agent/conversation/pathLinks.js";
+import { checkLinkedFile, notThereDetail, openOnceMore } from "./fileGone.js";
+import {
+	resolveInFolders,
+	resolvePathCandidates,
+} from "../agent/conversation/pathLinks.js";
 import {
 	embedSignature,
 	readEmbedFile,
@@ -320,7 +325,12 @@ import {
 	escalationWire,
 	type LiveAgent,
 } from "../orchestrator/orchestratorService.js";
-import { forkActivity, forkArgs, forksSession } from "../orchestrator/forks.js";
+import {
+	NoRouterSession,
+	forkActivity,
+	forkArgs,
+	forksSession,
+} from "../orchestrator/forks.js";
 import {
 	ensureOrchestratorRoot,
 	expandOrchestratorRoot,
@@ -334,6 +344,7 @@ import {
 } from "../orchestrator/attachments.js";
 import { workspaceToken } from "../orchestrator/events.js";
 import { GitHubItemSource } from "../orchestrator/githubItems.js";
+import type { QuietLaneOptionsWire } from "../../ipc/settings.js";
 import {
 	ISSUE_LINK_KEY,
 	type InvariantAgent,
@@ -365,10 +376,6 @@ import {
 	usageReadingListener,
 } from "./usageLimits.js";
 import { spawnLineProcess, startUsageReaders } from "./usageReaders.js";
-import {
-	UsageThresholdWatch,
-	usageWindowOf,
-} from "../orchestrator/usageThresholds.js";
 import { isOrchestratorMode, savingNotice } from "../orchestrator/mode.js";
 import { REQUEST_LIMIT, type LiveTaskAgent } from "../../model/tasks.js";
 import { agentHostFiles } from "../agent/conversation/hostCommand.js";
@@ -1536,9 +1543,10 @@ export class AppController {
 				this.resumeAgentSessionElsewhere(agentId, session),
 			terminalSession: (agentId) => agentWiring.terminalSession(agentId),
 			resolvePaths: (agentId, cwd, paths) =>
-				resolvePathCandidates(
+				resolveInFolders(
 					runtimeById(this.agentMachine(agentId)),
 					cwd,
+					this.conversationFolders(agentId),
 					paths,
 				),
 			readEmbedFile: (agentId, path) =>
@@ -1879,6 +1887,8 @@ export class AppController {
 		const wake = (): void => {
 			for (const runtime of liveRuntimes()) runtime.resumed();
 			this.agentReconcilers.wake();
+			// A nightly switch to off whose hour passed in the sleep.
+			this.orchestrator?.wake();
 			// A Mac asleep across midnight wakes to a timer aimed at a moment
 			// that has passed, or at one in a timezone it has left. Not caught
 			// here: a failure goes to the main process's root like any other.
@@ -2252,6 +2262,14 @@ export class AppController {
 			},
 			swapOrchestratorFocus: () => {
 				this.swapOrchestratorFocus();
+			},
+			// The page knows the tab it came from (and the task open on it).
+			toggleOrchestratorTerminal: () => {
+				if (this.coordinator.model.selection.context.kind !== "orchestrator")
+					return;
+				this.keyboardInSidebar = false;
+				const half: OrchestratorFocusHalfWire = "terminal";
+				this.send(CHANNELS.focusOrchestratorHalf, half);
 			},
 			// The screen first (a deliberate move, as the row's click is),
 			// then the composer on it.
@@ -4978,6 +4996,7 @@ export class AppController {
 		const live =
 			this.sidebarWidthPreview !== undefined ||
 			this.splitRatioPreview !== undefined ||
+			this.boardSharePreview !== undefined ||
 			this.terminalSharePreview !== undefined;
 		shell.setLayoutState(
 			{
@@ -5000,6 +5019,7 @@ export class AppController {
 						? { ...surface, ratio: this.splitRatioPreview }
 						: surface,
 				keyboard,
+				boardShare: this.boardSharePreview ?? snapshot.boardShare,
 				...(terminal === undefined ? {} : { terminal }),
 				...(conversation === undefined ? {} : { conversation }),
 				...(this.agentsOverlay ? { agentsOverlay: true } : {}),
@@ -5148,6 +5168,8 @@ export class AppController {
 	 */
 	private agentsOverlay = false;
 	private splitRatioPreview: number | undefined;
+	/** The Orchestrator board's share while its divider is dragged. */
+	private boardSharePreview: number | undefined;
 	/** The divider between the Agent and its terminal, being dragged. */
 	private terminalSharePreview: number | undefined;
 	/**
@@ -5229,18 +5251,9 @@ export class AppController {
 	/** The Sidebar's usage-limits readout. See `usageLimits.ts`. */
 	private readonly usageLimits = new UsageLimits();
 
-	/** `usage.threshold`, read off the readout as it changes. */
-	private readonly usageThresholds = new UsageThresholdWatch({
-		thresholds: () => this.config.orchestrator.usage_thresholds,
-		dispatch: (event) => {
-			this.orchestrator?.events.dispatch(event);
-		},
-	});
-
-	/** The readout moved: the Sidebar, and the orchestrator's thresholds. */
+	/** The readout moved: the Sidebar, and the orchestrator's mode. */
 	private usageLimitsChanged(limits: UsageLimitsWire): void {
 		this.send(CHANNELS.usageLimitsChanged, limits);
-		this.usageThresholds.observe(limits);
 		// Full switches to saving over `saving_threshold`, and back.
 		this.orchestrator?.observeUsage(limits);
 	}
@@ -7609,9 +7622,15 @@ export class AppController {
 		const workspace = this.coordinator.model.workspaceForAgent(agentId);
 		if (!workspace) throw new Error(`no Agent ${agentId} is open`);
 		const runtime = runtimeById(machine);
-		const target = await canonicalise(runtime, path);
+		const target = await this.checkLinked(machine, path);
 		if (!target.exists) {
-			throw fileNotFound(path, `It is no longer there${runtime.where}.`);
+			throw fileNotFound(
+				path,
+				await notThereDetail(runtime, path, {
+					base: workspace.root,
+					roots: this.rootsOn(machine),
+				}),
+			);
 		}
 		if (target.isDirectory) {
 			throw fileNotFound(
@@ -7815,10 +7834,16 @@ export class AppController {
 	): Promise<void> {
 		const editors = this.neovimEditors;
 		if (!editors) throw new Error("DevHub's Neovim editor is not running yet.");
-		try {
-			await editors.open(
+		const open = () =>
+			editors.open(
 				this.neovimTarget(workspace.id),
 				neovimOpenOf(target, position, waitMarkerPath),
+			);
+		try {
+			await openOnceMore(
+				open,
+				target.path,
+				`DevHub's Neovim for ${workspace.root}`,
 			);
 		} finally {
 			// Its `devhub-nvim` window is the one the terminal shows now: the
@@ -8277,8 +8302,9 @@ export class AppController {
 				await wiring.conversations.of(agent.id)
 			).snapshot();
 			const session = transcript.session.sessionId;
+			// A launch: the CLI names its session once it is sent something.
 			if (session === undefined)
-				throw new Error("the orchestrator has no session yet");
+				throw new NoRouterSession("the orchestrator has no session yet");
 			return session;
 		}
 		return wiring.terminalSession(agent.id);
@@ -8394,7 +8420,7 @@ export class AppController {
 				session,
 			))
 		)
-			throw new Error(
+			throw new NoRouterSession(
 				`Claude has no file for the orchestrator's session ${session}`,
 			);
 		const model = this.sessionMeta.modelOf(orchestrator);
@@ -8526,9 +8552,15 @@ export class AppController {
 		if (workspace === undefined)
 			throw new Error("the workspace that holds this file is no longer open");
 		const machine = runtimeIdFor(workspace.location);
-		const target = await canonicalise(runtimeById(machine), path);
+		const target = await this.checkLinked(machine, path);
 		if (!target.exists)
-			throw fileNotFound(path, `It is not there${runtimeById(machine).where}.`);
+			throw fileNotFound(
+				path,
+				await notThereDetail(runtimeById(machine), path, {
+					base: workspace.root,
+					roots: this.rootsOn(machine),
+				}),
+			);
 		if (target.isDirectory)
 			throw fileNotFound(
 				target.path,
@@ -8592,9 +8624,14 @@ export class AppController {
 		if (typeof path !== "string" || !path.startsWith("/"))
 			throw new Error(`${JSON.stringify(path)} is not a file to open`);
 		const machine = runtimeMachine("local");
-		const target = await canonicalise(runtimeById(machine), path);
+		const target = await this.checkLinked(machine, path);
 		if (!target.exists)
-			throw fileNotFound(path, `It is not there${runtimeById(machine).where}.`);
+			throw fileNotFound(
+				path,
+				await notThereDetail(runtimeById(machine), path, {
+					roots: this.rootsOn(machine),
+				}),
+			);
 		if (target.isDirectory)
 			throw fileNotFound(
 				target.path,
@@ -8718,8 +8755,6 @@ export class AppController {
 					auto === undefined ? undefined : notice,
 				);
 			},
-			usageWindow: (cli, window) =>
-				usageWindowOf(this.usageLimits.wire(), cli, window),
 			forks: this.orchestratorForkPorts(),
 			deliver: (agentId, text) => {
 				const queued = agents()?.queueInjection(
@@ -8830,9 +8865,12 @@ export class AppController {
 				return { exit, cancel: () => cancel.cancel() };
 			},
 			// An escalation's premise: its branches' heads, read with git in
-			// the folder of its task's last agent (or not at all).
+			// the folder of the agent its task names (or not at all).
 			branchHeads: async (taskId, branches) => {
-				const agent = this.orchestrator?.task(taskId)?.agents.at(-1);
+				const agent =
+					this.orchestrator?.task(taskId) === undefined
+						? undefined
+						: this.orchestrator.pickAgent(taskId)?.agent;
 				if (agent?.folder === undefined) return {};
 				const id: RuntimeId =
 					agent.machine === "local" ||
@@ -9054,6 +9092,7 @@ export class AppController {
 					: {
 							number: pr.number,
 							url: pr.url,
+							title: pr.title,
 							state: pr.state,
 							review: pr.review ?? "none",
 							unresolved: pr.conversations.unresolved,
@@ -9195,6 +9234,35 @@ export class AppController {
 		);
 	}
 
+	/**
+	 * The registered Projects and their lanes, as the GitHub poll last looked
+	 * at them (cached by it; nothing is asked for this): what the settings'
+	 * quiet lanes are picked from, or why there is nothing to pick.
+	 */
+	quietLaneOptions(): QuietLaneOptionsWire {
+		const projects = this.githubItems.lanes();
+		if (projects.length === 0)
+			return {
+				kind: "unavailable",
+				reason:
+					"No Project is registered: add one to GitHub Projects above first.",
+			};
+		if (projects.every((one) => one.lanes === undefined))
+			return {
+				kind: "unavailable",
+				reason:
+					"The Projects' lanes have not been read: DevHub reads them while an orchestrator runs, and only Projects the token can see (a lane can still be written by name in settings.toml).",
+			};
+		return {
+			kind: "read",
+			projects: projects.map((one) => ({
+				project: one.ref,
+				...(one.title === undefined ? {} : { title: one.title }),
+				...(one.lanes === undefined ? {} : { lanes: one.lanes }),
+			})),
+		};
+	}
+
 	/** What `--tell` keeps between calls: who has read what, since when. */
 	private readonly tellMemory = new TellMemory();
 
@@ -9263,9 +9331,11 @@ export class AppController {
 				removeGate: (id) => {
 					orchestrator().removeGate(id);
 				},
-				integrate: (request) => {
+				placementProblem: (request) => orchestrator().placementProblem(request),
+				orderQueue: (ids) => orchestrator().orderQueue(ids),
+				waitGate: (id, note) => {
 					const o = orchestrator();
-					return o.taskWire(o.integrate(request));
+					return o.gateWire(o.waitGate(id, note));
 				},
 				linkTask: (id, links, labels) => {
 					const o = orchestrator();
@@ -9287,6 +9357,8 @@ export class AppController {
 					const o = orchestrator();
 					return o.taskWire(o.completeTask(id, note));
 				},
+				pickAgent: (taskId, liveOnly) =>
+					orchestrator().pickAgent(taskId, liveOnly),
 				resumeTarget: (text) => {
 					const o = orchestrator();
 					const found = o.resumeTarget(text);
@@ -9325,18 +9397,26 @@ export class AppController {
 								? {}
 								: { branches: request.branches }),
 							...(request.after === undefined ? {} : { after: request.after }),
+							...(request.agentId === undefined
+								? {}
+								: { agentId: request.agentId }),
+							...(request.raisedBy === undefined
+								? {}
+								: { raisedBy: request.raisedBy }),
 						}),
 					);
 				},
+				editEscalation: (id, change) =>
+					escalationWire(orchestrator().editEscalation(id, change)),
 				withdraw: (id, note) =>
 					escalationWire(orchestrator().withdraw(id, note)),
-				triage: () => ({
-					...(orchestrator().triagedAt === undefined
+				planReview: () => ({
+					...(orchestrator().lastReviewAt === undefined
 						? {}
-						: { lastAt: orchestrator().triagedAt! }),
-					...(orchestrator().nextTriageAt === undefined
+						: { lastAt: orchestrator().lastReviewAt! }),
+					...(orchestrator().nextReviewAt === undefined
 						? {}
-						: { nextAt: orchestrator().nextTriageAt! }),
+						: { nextAt: orchestrator().nextReviewAt! }),
 				}),
 				configuredRoot: () => this.config.orchestrator.root,
 				start: (request) => this.startOrchestrator(request),
@@ -9352,6 +9432,11 @@ export class AppController {
 				}),
 				setMode: (mode) => orchestrator().setMode(mode),
 				events: (last) => orchestrator().eventLog(last),
+				forks: () => orchestrator().forkList(),
+				dropFork: (key, words) => {
+					orchestrator().dropFork(key, words);
+				},
+				dropWaitingForks: () => orchestrator().dropWaitingForks(),
 				emit: (type, text) => orchestrator().emit(type, text),
 				timers: () => orchestrator().timers.list(),
 				setTimer: (name, interval) => orchestrator().timers.set(name, interval),
@@ -10135,6 +10220,64 @@ export class AppController {
 	 * file from this Mac opened into a window showing somebody's server, or the
 	 * reverse, and neither of them says anything is wrong.
 	 */
+	/**
+	 * Where a relative path in Agent `agentId`'s conversation is looked for
+	 * after its directory, in order: its Workspace's folder; and for the
+	 * orchestrator and its forks — whose words are about the workers' files —
+	 * each managed agent's folder on the same machine. The first that names
+	 * a file is the one linked.
+	 */
+	private conversationFolders(agentId: string): readonly string[] {
+		const model = this.coordinator.model;
+		const own = model.workspaceForAgent(parseAgentId(agentId));
+		const folders: string[] = [];
+		const add = (folder: string | undefined) => {
+			if (folder !== undefined && !folders.includes(folder))
+				folders.push(folder);
+		};
+		add(own?.root);
+		const orchestrator = this.orchestrator;
+		if (
+			orchestrator !== undefined &&
+			(agentId === orchestrator.orchestratorAgentId ||
+				orchestrator.isFork(agentId))
+		) {
+			const machine = this.agentMachine(parseAgentId(agentId));
+			for (const workspace of model.workspaces)
+				if (
+					runtimeIdFor(workspace.location) === machine &&
+					workspace.agents.some((agent) => agent.managed === true)
+				)
+					add(workspace.root);
+		}
+		return folders;
+	}
+
+	/**
+	 * A linked file, looked at on `machine`: there or not — or, when the
+	 * machine, its connection or the probe failed, said as that
+	 * (`fileUncheckable`), never as "not found".
+	 */
+	private async checkLinked(
+		machine: RuntimeId,
+		path: string,
+	): Promise<ResolvedPath> {
+		return checkLinkedFile(
+			runtimeById(machine),
+			path,
+			machine === "local"
+				? "this Mac's file system"
+				: `the connection to ${machine.replace(/^ssh:/u, "")}`,
+		);
+	}
+
+	/** The open Workspaces' folders on `machine`. */
+	private rootsOn(machine: RuntimeId): readonly string[] {
+		return this.coordinator.model.workspaces
+			.filter((workspace) => runtimeIdFor(workspace.location) === machine)
+			.map((workspace) => workspace.root);
+	}
+
 	/** Every open Workspace, as the routing rule (`route.ts`) reads one. */
 	private routableWorkspaces(): readonly RoutableWorkspace[] {
 		return this.coordinator.model.workspaces.map((workspace) => ({
@@ -11215,6 +11358,31 @@ export class AppController {
 				}
 			},
 		);
+		// A task's stopped agent clicked: `agent resume <id>`'s path, as the
+		// person's act (never refused for the run queue), then jumped to.
+		handle(CHANNELS.resumeAgent, async (_event, agentId: unknown) => {
+			try {
+				if (typeof agentId !== "string" || agentId === "")
+					throw new Error("resuming names an agent");
+				const answer = await this.tellFromCli(
+					{ verb: "agent-resume", session: agentId, byPerson: true },
+					undefined,
+				);
+				const running = (answer.data as { agentId?: unknown } | undefined)
+					?.agentId;
+				if (typeof running !== "string") throw new Error(answer.message);
+				this.arrive(
+					intentFromWire({
+						type: "select_context",
+						context: { kind: "agent", agentId: running },
+						reason: "explicit",
+					}),
+				);
+				return running;
+			} catch (error: unknown) {
+				throw namedFailure(error);
+			}
+		});
 		handle(CHANNELS.startOrchestrator, async () => {
 			try {
 				await this.startOrchestratorFromWindow();
@@ -11234,6 +11402,33 @@ export class AppController {
 			if (typeof key !== "string" || !/^fork-\d+$/u.test(key))
 				throw namedFailure(new Error("a fork is named fork-N"));
 			this.requireOrchestrator().routeFork(key);
+		});
+		handle(CHANNELS.dropOrchestratorFork, async (_event, key: unknown) => {
+			if (typeof key !== "string" || !/^fork-\d+$/u.test(key))
+				throw namedFailure(new Error("a fork is named fork-N"));
+			const orchestrator = this.requireOrchestrator();
+			const fork = orchestrator.forkList().find((one) => one.key === key);
+			let words = false;
+			if (fork?.person === true) {
+				// The person's own words go nowhere only when they say so.
+				const options: Electron.MessageBoxOptions = {
+					type: "warning",
+					message: `「${fork.label}」を取り消しますか？`,
+					detail:
+						"あなたの言葉 (回答・指示・依頼) が含まれています。取り消すとオーケストレーターには届きません。",
+					buttons: ["取り消す", "キャンセル"],
+					defaultId: 1,
+					cancelId: 1,
+					noLink: true,
+				};
+				const shell = shellWindowIfCreated();
+				const answer = await (shell
+					? electron.dialog.showMessageBox(shell.window, options)
+					: electron.dialog.showMessageBox(options));
+				if (answer.response !== 0) return;
+				words = true;
+			}
+			orchestrator.dropFork(key, words);
 		});
 		handle(CHANNELS.setOrchestratorMode, (_event, mode: unknown) => {
 			if (!isOrchestratorMode(mode))
@@ -11450,6 +11645,13 @@ export class AppController {
 			}
 			if (preview.splitRatio !== undefined) {
 				this.splitRatioPreview = preview.splitRatio ?? undefined;
+			}
+			if (preview.boardShare !== undefined) {
+				const share = preview.boardShare;
+				this.boardSharePreview =
+					share === null || typeof share !== "number" || !Number.isFinite(share)
+						? undefined
+						: clampBoardShare(share);
 			}
 			if (preview.terminalShare !== undefined) {
 				const share = preview.terminalShare;

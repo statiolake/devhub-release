@@ -250,6 +250,12 @@ export type ChordEffect =
 	 * its board (or the Terminal tab shown), or back.
 	 */
 	| { readonly kind: "orchestrator-swap-focus" }
+	/**
+	 * The Orchestrator screen's ターミナル tab, or back to the tab it came
+	 * from: `toggle_workspace_agent` there, as it switches a Workspace's
+	 * terminal and its Agent elsewhere.
+	 */
+	| { readonly kind: "orchestrator-toggle-terminal" }
 	/** The Orchestrator's mode, as the person chooses it. */
 	| {
 			readonly kind: "orchestrator-mode";
@@ -463,6 +469,13 @@ export function resolveChord(
 
 	const workspace = selectedWorkspace(snapshot);
 	const agent = selectedAgent(snapshot);
+	// On the Orchestrator row, the Workspace-and-Agent switch is the screen's
+	// terminal and its other tabs: the same binding, rebound or not.
+	if (
+		commandId === "toggle_workspace_agent" &&
+		snapshot.selection.context.kind === "orchestrator"
+	)
+		return { kind: "orchestrator-toggle-terminal" };
 	if (definition.needs === "workspace" && !workspace) return undefined;
 	if (definition.needs === "agent" && !agent) return undefined;
 	if (

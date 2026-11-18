@@ -2,29 +2,31 @@
  * The Orchestrator's mode: **full**, **saving** or **off**
  * (`docs/orchestrator.md`, "Modes: full, saving, off").
  *
- * Nothing the orchestrator is sent comes on a clock of DevHub's own: every
- * line is an edge — something happened, or a subject started needing action
- * (`events.ts`) — or a time somebody set (a timer).
+ * The orchestrator is sent **events** — one-off facts: the person's acts,
+ * `init`, a timer, `custom.*` — once each, and **states** — conditions that
+ * hold about a subject (`STATE_TYPES`) — when they start holding and again
+ * every `state_resend` while they hold (`events.ts`).
  * So the modes differ only in how bursts are coalesced and in what goes
  * while off:
  *
- * - **full** delivers a batch at most once per `delivery_interval`: the
- *   lines that came up since the last, one per subject.
- * - **saving** coalesces harder: a batch at most once per
- *   `SAVING_INTERVAL_FACTOR` × `delivery_interval`, so a flood of edges (a
- *   CI run failing on every pull request, every agent stopping at once) is
- *   one turn rather than several. Nothing is held beyond that, and no class
- *   of line is told apart: with nothing periodic left there is no nudge to
- *   throttle.
+ * - **full** delivers at most once per `delivery_interval` the lines that
+ *   came up since the last, one per subject — **each to a fork of its own**
+ *   (`events.ts`, `#send`): one event, one forked turn that knows nothing
+ *   else.
+ * - **saving** coalesces harder: at most once per
+ *   `SAVING_INTERVAL_FACTOR` × `delivery_interval`, and the lines that go
+ *   together go to **one** fork, so a flood of edges (a CI run failing on
+ *   every pull request, every agent stopping at once) is one turn rather
+ *   than several: every fork reads the router's whole context first, and
+ *   saving pays that once. Nothing is held beyond that, and no class of
+ *   line is told apart.
  * - **off** holds everything else, and GitHub is not polled but for the
  *   items the open tasks link, every `OFF_LINKED_INTERVAL` (`githubItems.ts`).
- *   Two classes go through (`goesWhileOff`): **what the person did** in the
+ *   One class goes through (`goesWhileOff`): **what the person did** in the
  *   window (`by_person`: their answers, their direct words to an agent,
  *   their requests, an agent handed over or taken back) at once, as in
- *   full — the person is right there, and acted; and **a task seen to be no
- *   longer needed** (`obsolete`: its linked Issue closed, its pull request
- *   merged or closed, seen happen) at once, alone — closing it costs
- *   nothing and leaving it open costs every later turn. The timers are off:
+ *   full — the person is right there, and acted. A state is held, and goes
+ *   once on turning on however many re-sends fell due. The timers are off:
  *   a timer (`[[orchestrator.timers]]`, `timer set`) that comes due while
  *   off is dropped, not sent when the mode turns on (`events.ts`:
  *   `offDrops`). A time gate is the plan's, not a timer: it is met when its
@@ -53,7 +55,7 @@
  */
 
 import type { UsageLimitsWire } from "../../ipc/contract.js";
-import type { OrchestratorEvent } from "./events.js";
+import type { StateType, OrchestratorEvent } from "./events.js";
 
 export type OrchestratorMode = "full" | "saving" | "off";
 
@@ -91,24 +93,31 @@ export const SAVING_INTERVAL_FACTOR = 3;
 /**
  * How a line goes (`docs/orchestrator.md`, "Modes: full, saving, off"):
  *
- * - `by_person` — caused by the person's own act in the window: their
+ * - `by_person` — an event: the person's own act in the window (their
  *   answer, their words to an agent directly, their request, an agent they
- *   handed over or took back. Sent at once, as a message of its own, in
+ *   handed over or took back). Sent at once, as a message of its own, in
  *   **every** mode — never batched, held or dropped (with no orchestrator,
  *   it waits for one: `waitsForOrchestrator`);
- * - `obsolete` — a task seen to be no longer needed (`task.obsolete`: what
- *   it links closed or merged while DevHub watched). With the next batch in
- *   full and saving, at once and alone while off. One that was closed
- *   already when DevHub first read it (`firstRead`) is `batched`: it says
- *   nothing new, and is not worth a turn of its own while off;
- * - `on_time` — an explicit timer (the person's `[[orchestrator.timers]]`,
- *   the orchestrator's `orchestrator timer set`): sent at its time, alone, like the person's
- *   words — in full and saving alike, never batched (`onTime`). Off drops
- *   it instead: the timers are off with the mode;
- * - `batched` — everything else: with the next batch, at the mode's
- *   interval; held while off.
+ * - `on_time` — an event: an explicit timer (the person's
+ *   `[[orchestrator.timers]]`, the orchestrator's `orchestrator timer
+ *   set`): sent at its time, alone, like the person's words — in full and
+ *   saving alike (`onTime`). Off drops it: the timers are off with the
+ *   mode;
+ * - `batched` — an event that is neither (`init`, `custom.*`,
+ *   `escalation.withdrawn`, `plan.review`): with the next
+ *   delivery, at the mode's interval; held while off;
+ * - `state` — a state (`STATE_TYPES`): with the next delivery when it
+ *   starts holding or its reason changes, and again every `state_resend`
+ *   while it holds; held while off, a held state's re-sends one line;
+ * - `both` — a state whose onset is told as an event (`BOTH_TYPES`): as
+ *   `state`, its first line carrying what made it hold.
  */
-export type DeliveryClass = "by_person" | "obsolete" | "on_time" | "batched";
+export type DeliveryClass =
+	| "by_person"
+	| "on_time"
+	| "batched"
+	| "state"
+	| "both";
 
 /**
  * Every kind of line the dispatcher handles, finer than the event's type
@@ -116,87 +125,63 @@ export type DeliveryClass = "by_person" | "obsolete" | "on_time" | "batched";
  */
 export type DeliveryKind =
 	| "init"
-	| "triage"
 	| "escalation_answered"
 	| "task.human_direct"
 	| "request"
 	| "agent_managed"
 	| "agent_unmanaged"
-	| "escalation_withdrawn"
-	| "needs_action"
-	| "task.runnable"
-	| "task.integration"
-	| "task.obsolete"
-	| "task.obsolete first read"
 	| "timer.elapsed timer set"
 	| "timer.elapsed settings"
-	| "usage.threshold"
-	| "custom.*";
+	| "custom.*"
+	| "escalation.withdrawn"
+	| "plan.review"
+	| StateType;
 
-/**
- * The classification, explicitly, for every kind: the doc's table is this.
- *
- * - `needs_action`: a subject that has just started breaking the invariant,
- *   whose clause changed, or — once, after `needs_action_reminder` — that
- *   still does (`events.ts`, "edges").
- * - `task.runnable`: a task waiting in the plan became runnable (its last
- *   predecessor satisfied); `task.integration`: DevHub planned the
- *   integration of a reported merge conflict.
- * - `task.obsolete`: an item an open task links closed or merged, seen
- *   happen; `task.obsolete first read`: closed already when DevHub first
- *   read it (a new link, its first reading).
- * - `escalation_answered`, `escalation_withdrawn` (their "yes" on a moved
- *   premise), `task.human_direct`, `request`, `agent_managed`,
- *   `agent_unmanaged`: the person's own acts (`by_person`).
- * - `timer.elapsed timer set`, `timer.elapsed settings`: a timer the
- *   orchestrator set itself, or one of the person's `[[orchestrator.timers]]`
- *   — on time.
- * - `init`, `triage` (the review), `usage.threshold`, `custom.*`: batched.
- */
+/** The classification, explicitly, for every kind: the doc's table is this. */
 export const DELIVERY_CLASSES: Readonly<Record<DeliveryKind, DeliveryClass>> = {
-	init: "batched",
-	triage: "batched",
 	escalation_answered: "by_person",
-	escalation_withdrawn: "by_person",
 	"task.human_direct": "by_person",
 	request: "by_person",
 	agent_managed: "by_person",
 	agent_unmanaged: "by_person",
-	"task.obsolete": "obsolete",
-	"task.obsolete first read": "batched",
-	needs_action: "batched",
-	"task.runnable": "batched",
-	"task.integration": "batched",
 	"timer.elapsed timer set": "on_time",
 	"timer.elapsed settings": "on_time",
-	"usage.threshold": "batched",
+	init: "batched",
 	"custom.*": "batched",
+	"escalation.withdrawn": "batched",
+	"plan.review": "batched",
+	"task.stalled": "state",
+	"gate.stalled": "state",
+	"gate.check": "state",
+	"agent.untasked": "state",
+	"item.unowned": "state",
+	"task.unowned": "both",
+	"task.maybe_done": "both",
 };
 
 /** A line's kind. */
 export function deliveryKindOf(event: OrchestratorEvent): DeliveryKind {
 	switch (event.type) {
-		case "init":
-		case "triage":
-		case "escalation_answered":
-		case "escalation_withdrawn":
-		case "task.runnable":
-		case "task.integration":
-		case "task.human_direct":
-		case "request":
-		case "agent_managed":
-		case "agent_unmanaged":
-		case "usage.threshold":
-		case "needs_action":
-			return event.type;
-		case "task.obsolete":
-			return event.firstRead === true
-				? "task.obsolete first read"
-				: "task.obsolete";
 		case "timer.elapsed":
 			return event.source === "session"
 				? "timer.elapsed timer set"
 				: "timer.elapsed settings";
+		case "init":
+		case "escalation_answered":
+		case "task.human_direct":
+		case "request":
+		case "agent_managed":
+		case "agent_unmanaged":
+		case "task.unowned":
+		case "task.stalled":
+		case "gate.stalled":
+		case "gate.check":
+		case "agent.untasked":
+		case "item.unowned":
+		case "task.maybe_done":
+		case "escalation.withdrawn":
+		case "plan.review":
+			return event.type;
 		default:
 			return "custom.*";
 	}
@@ -219,8 +204,8 @@ export function byPerson(event: OrchestratorEvent): boolean {
 }
 
 /**
- * What goes while off, and how: `at_once` — the person's acts and a task
- * seen to be no longer needed, each as a message of its own; `dropped` —
+ * What goes while off, and how: `at_once` — the person's acts, each as a
+ * message of its own; `dropped` —
  * the timers, which are off with the mode; `held` — everything else, until
  * the mode turns on.
  */
@@ -228,7 +213,7 @@ export function goesWhileOff(
 	event: OrchestratorEvent,
 ): "at_once" | "held" | "dropped" {
 	const kind = deliveryClassOf(event);
-	if (kind === "by_person" || kind === "obsolete") return "at_once";
+	if (kind === "by_person") return "at_once";
 	if (kind === "on_time") return "dropped";
 	return "held";
 }
@@ -283,6 +268,13 @@ export type ModeChange =
 			readonly to: OrchestratorMode;
 			/** Into saving: the window over. Back to full: absent. */
 			readonly over?: UsageOver;
+	  }
+	| {
+			/** The nightly switch (`[orchestrator.auto_off]`): to off, at `at`. */
+			readonly by: "clock";
+			readonly from: OrchestratorMode;
+			readonly to: "off";
+			readonly at: number;
 	  };
 
 export class OrchestratorModeControl {
@@ -325,6 +317,19 @@ export class OrchestratorModeControl {
 		const auto = this.observe(over);
 		if (auto !== undefined) changes.push(auto);
 		return changes;
+	}
+
+	/**
+	 * The nightly switch's hour (`at`): off, as the person choosing it, when
+	 * it is not off already. It never switches anything on.
+	 */
+	switchOff(at: number): ModeChange | undefined {
+		const from = this.#mode;
+		if (from === "off") return undefined;
+		this.#mode = "off";
+		this.#auto = undefined;
+		this.#heldFull = false;
+		return { by: "clock", from, to: "off", at };
 	}
 
 	/**

@@ -610,8 +610,6 @@ describe("devhub --tell task", () => {
 				"src/a",
 				"--scope",
 				"docs/x.md",
-				"--integrates",
-				"1,2",
 			),
 		).toEqual({
 			verb: "task-new",
@@ -623,8 +621,74 @@ describe("devhub --tell task", () => {
 			deadline: Date.parse("2026-11-20T18:00"),
 			estimate: "L",
 			scope: ["src/a", "docs/x.md"],
-			integrates: [1, 2],
 		});
+		// An integration is an ordinary task: no --integrates, no task conflict.
+		expect(refusal("task", "new", "--title", "t", "--integrates", "1,2")).toBe(
+			"--integrates is not an option here.",
+		);
+		expect(refusal("task", "conflict", "3", "4")).toMatch(
+			/^task takes: new, edit, deadline, after, before, order, plan, gate, link,/u,
+		);
+		// The run queue's order: these to the front.
+		expect(told("task", "order", "7", "3,9")).toEqual({
+			verb: "task-order",
+			ids: [7, 3, 9],
+		});
+		expect(refusal("task", "order")).toMatch(/^task order takes <task>/u);
+		// A plan edit carries the revision it read.
+		expect(told("task", "after", "1", "2", "--rev", "4")).toMatchObject({
+			rev: 4,
+		});
+		expect(
+			refusal("task", "deadline", "1", "2026-12-01", "--rev", "x"),
+		).toMatch(/--rev is the task's revision/u);
+		// A question names its contact agent; edit changes it, and only it.
+		expect(
+			told(
+				"escalation",
+				"new",
+				"--task",
+				"1",
+				"--agent",
+				"a1b2",
+				"--title",
+				"t",
+				"--body",
+				"b",
+			),
+		).toMatchObject({ verb: "escalation-new", agent: "a1b2" });
+		expect(told("escalation", "edit", "4", "--agent", "c3d4")).toEqual({
+			verb: "escalation-edit",
+			id: 4,
+			agent: "c3d4",
+		});
+		expect(refusal("escalation", "edit", "4")).toMatch(
+			/^escalation edit takes --agent <id>/u,
+		);
+		// The forks: listed, and dropped — the person's words only by key.
+		expect(told("orchestrator", "forks", "--json")).toEqual({
+			verb: "orchestrator-forks",
+			json: true,
+		});
+		expect(told("orchestrator", "forks", "drop", "fork-3")).toEqual({
+			verb: "orchestrator-forks-drop",
+			key: "fork-3",
+		});
+		expect(
+			told("orchestrator", "forks", "drop", "fork-3", "--words"),
+		).toMatchObject({ key: "fork-3", words: true });
+		expect(told("orchestrator", "forks", "drop", "--all-waiting")).toEqual({
+			verb: "orchestrator-forks-drop",
+			allWaiting: true,
+		});
+		expect(
+			refusal("orchestrator", "forks", "drop", "--all-waiting", "--words"),
+		).toMatch(/never drops the person's own words/u);
+		expect(refusal("orchestrator", "forks", "drop")).toMatch(
+			/^orchestrator forks drop takes/u,
+		);
+		// No state is acknowledged: it holds until it is settled.
+		expect(refusal("state", "ack", "task=1")).not.toBe("");
 		// No manual status: it is the plan's.
 		expect(refusal("task", "new", "--title", "t", "--status", "waiting")).toBe(
 			"--status is not an option here.",
@@ -662,15 +726,6 @@ describe("devhub --tell task", () => {
 			id: 3,
 			estimate: "S",
 			scope: [],
-		});
-		expect(
-			told("task", "conflict", "3", "4", "--scope", "src/x.ts", "--by", "w"),
-		).toEqual({
-			verb: "task-conflict",
-			a: 3,
-			b: 4,
-			scopes: ["src/x.ts"],
-			by: "w",
 		});
 		expect(told("task", "edit", "3", "--memo", "-")).toEqual({
 			verb: "task-edit",
@@ -721,6 +776,10 @@ describe("devhub --tell task", () => {
 		expect(
 			told("escalation", "list", "--state", "answered", "--task", "2"),
 		).toEqual({ verb: "escalation-list", state: "answered", task: 2 });
+		expect(told("escalation", "list", "--cause", "gate.check")).toEqual({
+			verb: "escalation-list",
+			cause: "gate.check",
+		});
 		// Gone: DevHub closes a task's questions itself on the person's words.
 		expect(refusal("escalation", "resolve", "4")).toMatch(
 			/escalation resolve is gone: .*DevHub closes the task's open questions itself/u,
@@ -779,6 +838,33 @@ describe("devhub --tell task gate", () => {
 			id: 3,
 			by: "task=4",
 		});
+		// How often a gate DevHub cannot check is asked is not the
+		// orchestrator's: --check-every is no flag of either.
+		expect(
+			refusal(
+				"task",
+				"gate",
+				"new",
+				"--before",
+				"3",
+				"--until",
+				"external:'Bob の承認'",
+				"--by",
+				"human: Bob",
+				"--check-every",
+				"1h",
+			),
+		).toMatch(/--check-every/u);
+		expect(
+			refusal("task", "gate", "edit", "g3", "--check-every", "45m"),
+		).toMatch(/--check-every/u);
+		// Checked and not met yet: what was checked is required.
+		expect(
+			told("task", "gate", "wait", "g3", "--note", "Slack: まだ返事なし"),
+		).toEqual({ verb: "task-gate-wait", id: 3, note: "Slack: まだ返事なし" });
+		expect(refusal("task", "gate", "wait", "3")).toMatch(
+			/task gate wait needs --note/u,
+		);
 		expect(told("task", "gate", "remove", "gate=3")).toEqual({
 			verb: "task-gate-remove",
 			id: 3,

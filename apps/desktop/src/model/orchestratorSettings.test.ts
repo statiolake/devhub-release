@@ -11,6 +11,8 @@ const interpretConfig = (document: Record<string, unknown>) =>
   interpretDocument({ version: CONFIG_SCHEMA_VERSION, ...document });
 import {
   DEFAULT_ORCHESTRATOR,
+  autoOffDue,
+  nextAutoOffAt,
   DEFAULT_ORCHESTRATOR_EVENTS,
   eventAllowed,
   eventPatternProblem,
@@ -21,7 +23,6 @@ import {
   parseProjectRef,
   projectUrl,
   renderEventPrompt,
-  usageThresholdsProblem,
 } from "./orchestratorSettings.js";
 
 describe("[orchestrator] settings", () => {
@@ -37,10 +38,49 @@ describe("[orchestrator] settings", () => {
     });
   });
 
+  it("reads the quiet lanes, by name or with the option's id, and writes them back as they were", () => {
+    const lanes = [
+      { project: "my-org/7", status: "ほぼ完了" },
+      { project: "my-org/7", status: "Blocked", option: "f75ad846" },
+    ];
+    const config = interpretConfig({
+      orchestrator: {
+        github: { projects: ["my-org/7"], quiet_lanes: lanes },
+      },
+    });
+    expect(config.orchestrator.github.quiet_lanes).toEqual(lanes);
+    expect(orchestratorProblem(config.orchestrator)).toBeUndefined();
+    expect(configDocument(config)["orchestrator"]).toMatchObject({
+      github: { projects: ["my-org/7"], quiet_lanes: lanes },
+    });
+    // What does not read is refused, by the key it is about.
+    expect(() =>
+      interpretConfig({
+        orchestrator: { github: { quiet_lanes: [{ project: "my-org/7" }] } },
+      }),
+    ).toThrow();
+    expect(() =>
+      interpretConfig({
+        orchestrator: {
+          github: { quiet_lanes: [{ project: "a/1", status: "x", lane: "y" }] },
+        },
+      }),
+    ).toThrow();
+    expect(
+      orchestratorProblem({
+        ...DEFAULT_ORCHESTRATOR,
+        github: {
+          ...DEFAULT_ORCHESTRATOR.github,
+          quiet_lanes: [{ project: "no-number", status: "x" }],
+        },
+      }),
+    ).toBe("github.quiet_lanes[0]");
+  });
+
   it("reads events, [orchestrator.github] and [[orchestrator.timers]]", () => {
     const config = interpretConfig({
       orchestrator: {
-        events: ["escalation.*", "!task.human_direct", "needs_action"],
+        events: ["escalation.*", "!task.human_direct", "task.stalled"],
         github: { projects: ["my-org/7"], interval: "2m" },
         timers: [{ name: "tick", interval: "5m" }],
       },
@@ -48,11 +88,12 @@ describe("[orchestrator] settings", () => {
     expect(config.orchestrator.events).toEqual([
       "escalation.*",
       "!task.human_direct",
-      "needs_action",
+      "task.stalled",
     ]);
     expect(config.orchestrator.github).toEqual({
       projects: ["my-org/7"],
       interval: "2m",
+      quiet_lanes: [],
     });
     expect(config.orchestrator.timers).toEqual([
       { name: "tick", interval: "5m" },
@@ -60,7 +101,7 @@ describe("[orchestrator] settings", () => {
     expect(orchestratorProblem(config.orchestrator)).toBeUndefined();
     // And writes them back as tables.
     expect(configDocument(config)["orchestrator"]).toMatchObject({
-      events: ["escalation.*", "!task.human_direct", "needs_action"],
+      events: ["escalation.*", "!task.human_direct", "task.stalled"],
       github: { projects: ["my-org/7"], interval: "2m" },
       timers: [{ name: "tick", interval: "5m" }],
     });
@@ -73,12 +114,14 @@ describe("[orchestrator] settings", () => {
     const with_ = (patch: Partial<typeof DEFAULT_ORCHESTRATOR>) =>
       orchestratorProblem({ ...DEFAULT_ORCHESTRATOR, ...patch });
     expect(with_({ events: ["GitHub!"] })).toBe("events");
-    expect(with_({ github: { projects: ["my-org"], interval: "90s" } })).toBe(
-      "github.projects",
-    );
-    expect(with_({ github: { projects: [], interval: "5s" } })).toBe(
-      "github.interval",
-    );
+    expect(
+      with_({
+        github: { projects: ["my-org"], interval: "90s", quiet_lanes: [] },
+      }),
+    ).toBe("github.projects");
+    expect(
+      with_({ github: { projects: [], interval: "5s", quiet_lanes: [] } }),
+    ).toBe("github.interval");
     expect(
       with_({
         timers: [
@@ -92,36 +135,58 @@ describe("[orchestrator] settings", () => {
     );
   });
 
-  it("reads usage_thresholds, defaults it to 80 and 95, and refuses what is not a percent", () => {
-    expect(interpretConfig({}).orchestrator.usage_thresholds).toEqual([80, 95]);
-    expect(eventAllowed("usage.threshold", DEFAULT_ORCHESTRATOR_EVENTS)).toBe(
-      true,
-    );
+  it("loads a retired usage_thresholds and the retired types of the events redesign, leaves them out, and says so", () => {
+    const document = {
+      orchestrator: {
+        usage_thresholds: [80, 95],
+        events: [
+          "*",
+          "!usage.threshold",
+          "task.runnable",
+          "!task.obsolete",
+          "plan.unplaced",
+          "plan.scope_conflict",
+          "!escalation.stale",
+          "task.maybe_done",
+          "escalation.withdrawn",
+        ],
+      },
+    };
+    const read = interpretConfig(document).orchestrator;
+    expect(read).not.toHaveProperty("usage_thresholds");
+    expect(read.events).toEqual([
+      "*",
+      "task.maybe_done",
+      "escalation.withdrawn",
+    ]);
+    expect(retiredKeysIn(document).map((one) => one.key)).toEqual([
+      "orchestrator.usage_thresholds",
+      'orchestrator.events "!usage.threshold"',
+      'orchestrator.events "task.runnable"',
+      'orchestrator.events "!task.obsolete"',
+      'orchestrator.events "plan.unplaced"',
+      'orchestrator.events "plan.scope_conflict"',
+      'orchestrator.events "!escalation.stale"',
+    ]);
+    expect(eventAllowed("plan.review", DEFAULT_ORCHESTRATOR_EVENTS)).toBe(true);
+  });
+
+  it("reads max_running, defaults it to 5, and refuses what is not 1 to 20", () => {
+    expect(interpretConfig({}).orchestrator.max_running).toBe(5);
     expect(
-      interpretConfig({ orchestrator: { usage_thresholds: [50, 90] } })
-        .orchestrator.usage_thresholds,
-    ).toEqual([50, 90]);
-    expect(
-      interpretConfig({ orchestrator: { usage_thresholds: [] } }).orchestrator
-        .usage_thresholds,
-    ).toEqual([]);
-    for (const bad of [[0], [101], [80.5], [80, 80]])
-      expect(() =>
-        interpretConfig({ orchestrator: { usage_thresholds: bad } }),
-      ).toThrow();
-    expect(() =>
-      interpretConfig({ orchestrator: { usage_thresholds: ["80"] } }),
-    ).toThrow();
-    expect(
-      orchestratorProblem({ ...DEFAULT_ORCHESTRATOR, usage_thresholds: [120] }),
-    ).toBe("usage_thresholds");
-    expect(usageThresholdsProblem([95, 80])).toBe(false);
+      interpretConfig({ orchestrator: { max_running: 3 } }).orchestrator
+        .max_running,
+    ).toBe(3);
+    for (const bad of [0, 21, 2.5])
+      expect(
+        orchestratorProblem({ ...DEFAULT_ORCHESTRATOR, max_running: bad }),
+      ).toBe("max_running");
     expect(
       configDocument({
         ...defaultConfig(),
-        orchestrator: { ...DEFAULT_ORCHESTRATOR, usage_thresholds: [70] },
+        orchestrator: { ...DEFAULT_ORCHESTRATOR, max_running: 4 },
       })["orchestrator"],
-    ).toMatchObject({ usage_thresholds: [70] });
+    ).toMatchObject({ max_running: 4 });
   });
 
   it("reads delivery_interval, defaults it to 5m, and refuses what is not an interval", () => {
@@ -142,33 +207,61 @@ describe("[orchestrator] settings", () => {
     ).not.toHaveProperty("delivery_interval");
   });
 
-  it("reads needs_action_reminder (6h) and review_interval (24h), each off or an hour to a week, and does not write the defaults", () => {
+  it("reads state_resend (30m), off or ten minutes to a week, and does not write the default", () => {
     const config = interpretConfig({});
-    expect(config.orchestrator.needs_action_reminder).toBe("6h");
-    expect(config.orchestrator.review_interval).toBe("24h");
+    expect(config.orchestrator.state_resend).toBe("30m");
     expect(
       configDocument(defaultConfig())["orchestrator"] ?? {},
-    ).not.toHaveProperty("review_interval");
+    ).not.toHaveProperty("state_resend");
     const read = interpretConfig({
-      orchestrator: { needs_action_reminder: "off", review_interval: "12h" },
+      orchestrator: { state_resend: "1h" },
     }).orchestrator;
-    expect(read.needs_action_reminder).toBe("off");
-    expect(read.review_interval).toBe("12h");
+    expect(read.state_resend).toBe("1h");
     expect(
       configDocument({ ...defaultConfig(), orchestrator: read })[
         "orchestrator"
       ],
-    ).toMatchObject({ needs_action_reminder: "off", review_interval: "12h" });
-    for (const key of ["needs_action_reminder", "review_interval"] as const) {
-      for (const bad of ["30m", "8d", "soon", "1"])
-        expect(
-          orchestratorProblem({ ...DEFAULT_ORCHESTRATOR, [key]: bad }),
-        ).toBe(key);
-      for (const good of ["off", "1h", "6h", "168h"])
-        expect(
-          orchestratorProblem({ ...DEFAULT_ORCHESTRATOR, [key]: good }),
-        ).toBeUndefined();
-    }
+    ).toMatchObject({ state_resend: "1h" });
+    for (const bad of ["5m", "8d", "soon", "1"])
+      expect(
+        orchestratorProblem({ ...DEFAULT_ORCHESTRATOR, state_resend: bad }),
+      ).toBe("state_resend");
+    for (const good of ["off", "10m", "30m", "6h", "168h"])
+      expect(
+        orchestratorProblem({ ...DEFAULT_ORCHESTRATOR, state_resend: good }),
+      ).toBeUndefined();
+  });
+
+  it("loads a retired review_interval, needs_action_reminder, triage, needs_action, escalation_withdrawn and task.integration, leaves them out, and says so", () => {
+    const document = {
+      orchestrator: {
+        needs_action_reminder: "6h",
+        review_interval: "30m",
+        events: [
+          "*",
+          "!needs_action",
+          "escalation_withdrawn",
+          "!task.integration",
+          "!triage",
+          "task.stalled",
+          "agent.*",
+          "gate.check",
+        ],
+      },
+    };
+    const read = interpretConfig(document).orchestrator;
+    // The family agent.* has a member again (agent.untasked): kept.
+    expect(read.events).toEqual(["*", "task.stalled", "agent.*", "gate.check"]);
+    expect(read).not.toHaveProperty("needs_action_reminder");
+    expect(read).not.toHaveProperty("review_interval");
+    expect(retiredKeysIn(document).map((one) => one.key)).toEqual([
+      "orchestrator.needs_action_reminder",
+      "orchestrator.review_interval",
+      'orchestrator.events "!needs_action"',
+      'orchestrator.events "escalation_withdrawn"',
+      'orchestrator.events "!task.integration"',
+      'orchestrator.events "!triage"',
+    ]);
   });
 
   it("loads a retired wait_reminder_interval, reminder_interval and retired event patterns, leaves them out, and says so", () => {
@@ -214,11 +307,13 @@ describe("[orchestrator] settings", () => {
   });
 
   it("filters by the last matching pattern, and always lets init through", () => {
-    const patterns = ["task.*", "!task.human_direct", "needs_action"];
+    const patterns = ["task.*", "!task.human_direct", "gate.stalled"];
     expect(eventAllowed("escalation_answered", patterns)).toBe(false);
     expect(eventAllowed("task.changed", patterns)).toBe(true);
     expect(eventAllowed("task.human_direct", patterns)).toBe(false);
-    expect(eventAllowed("needs_action", patterns)).toBe(true);
+    expect(eventAllowed("gate.stalled", patterns)).toBe(true);
+    expect(eventAllowed("task.stalled", patterns)).toBe(true);
+    expect(eventAllowed("plan.behind", patterns)).toBe(false);
     expect(eventAllowed("triage", patterns)).toBe(false);
     expect(eventAllowed("init", [])).toBe(true);
     expect(eventAllowed("custom.deploy", ["*"])).toBe(true);
@@ -324,5 +419,71 @@ describe("saving_threshold", () => {
     expect(
       orchestratorProblem({ ...DEFAULT_ORCHESTRATOR, saving_threshold: 100 }),
     ).toBeUndefined();
+  });
+});
+
+describe("auto_off: the nightly switch's window", () => {
+  const at = (hour: number, minute = 0, day = 17) =>
+    new Date(2026, 10, day, hour, minute).getTime();
+  const NIGHT = { enabled: true, from: "20:00", until: "05:00" };
+
+  it("is due at every hour on the hour from `from`, `until` not included, wrapping midnight", () => {
+    expect(autoOffDue(NIGHT, at(19, 59))).toBeUndefined();
+    expect(autoOffDue(NIGHT, at(20))).toBe(at(20));
+    expect(autoOffDue(NIGHT, at(20, 59))).toBe(at(20));
+    expect(autoOffDue(NIGHT, at(0, 10, 18))).toBe(at(0, 0, 18));
+    expect(autoOffDue(NIGHT, at(4, 59, 18))).toBe(at(4, 0, 18));
+    expect(autoOffDue(NIGHT, at(5, 0, 18))).toBeUndefined();
+    expect(nextAutoOffAt(NIGHT, at(12))).toBe(at(20));
+    expect(nextAutoOffAt(NIGHT, at(20, 30))).toBe(at(21));
+    expect(nextAutoOffAt(NIGHT, at(4, 30, 18))).toBe(at(20, 0, 18));
+  });
+
+  it("starts at the first hour on the hour inside a window that starts mid-hour, and holds one that does not wrap", () => {
+    const half = { enabled: true, from: "20:30", until: "23:00" };
+    expect(autoOffDue(half, at(20, 40))).toBeUndefined();
+    expect(nextAutoOffAt(half, at(20, 40))).toBe(at(21));
+    expect(autoOffDue(half, at(22, 59))).toBe(at(22));
+    expect(autoOffDue(half, at(23, 0))).toBeUndefined();
+    const early = { enabled: true, from: "01:00", until: "06:00" };
+    expect(autoOffDue(early, at(23))).toBeUndefined();
+    expect(autoOffDue(early, at(5, 30))).toBe(at(5));
+  });
+
+  it("is nothing when disabled, and on by default", () => {
+    expect(DEFAULT_ORCHESTRATOR.auto_off).toEqual(NIGHT);
+    const off = { ...NIGHT, enabled: false };
+    expect(autoOffDue(off, at(22))).toBeUndefined();
+    expect(nextAutoOffAt(off, at(12))).toBeUndefined();
+  });
+
+  it("reads [orchestrator.auto_off], writes only what differs, and refuses a malformed window", () => {
+    expect(
+      interpretConfig({
+        orchestrator: { auto_off: { enabled: false, until: "06:00" } },
+      }).orchestrator.auto_off,
+    ).toEqual({ enabled: false, from: "20:00", until: "06:00" });
+    expect(
+      orchestratorProblem({
+        ...DEFAULT_ORCHESTRATOR,
+        auto_off: { ...NIGHT, from: "8pm" },
+      }),
+    ).toBe("auto_off.from");
+    expect(
+      orchestratorProblem({
+        ...DEFAULT_ORCHESTRATOR,
+        auto_off: { ...NIGHT, until: "20:00" },
+      }),
+    ).toBe("auto_off.until");
+    const document = configDocument({
+      ...defaultConfig(),
+      orchestrator: {
+        ...DEFAULT_ORCHESTRATOR,
+        auto_off: { ...NIGHT, from: "21:00" },
+      },
+    });
+    expect(
+      (document["orchestrator"] as Record<string, unknown>)["auto_off"],
+    ).toEqual({ from: "21:00" });
   });
 });

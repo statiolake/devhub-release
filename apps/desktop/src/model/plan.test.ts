@@ -3,9 +3,9 @@ import {
   GATE_EXPECT_MS,
   Plan,
   PlanError,
-  STALL_TASK_MS,
   UNIT_MS,
   checkEdge,
+  gateFrom,
   normalizeScope,
   parseNodeRef,
   scopesOverlap,
@@ -13,8 +13,8 @@ import {
   type NodeRef,
   type PlanEdge,
   type PlanTask,
-  type TaskActivity,
 } from "./plan.js";
+import { GATE_CHECK_EVERY_MS } from "./gateConditions.js";
 
 const H = 3_600_000;
 
@@ -299,54 +299,83 @@ describe("urgency: remaining weight / W0 against remaining time / R0", () => {
 });
 
 describe("root causes: the deepest stalled node, never the waiters", () => {
-  const idle = (since: number): TaskActivity => ({
-    active: false,
-    answering: false,
-    lastProgressAt: since,
-  });
-
-  it("follows a chain of waiting to the runnable task nobody drives", () => {
-    // 3 waits on 2, which waits on 1; 1 is runnable with no agent.
+  it("leaves a runnable task nobody drives to the invariant: only gates are the plan's stalls", () => {
+    // 3 waits on 2, which waits on 1; 1 is runnable: `task.stalled` is the invariant's.
     const p = plan(
       [task(1), task(2), task(3)],
       [edge("t1", "t2"), edge("t2", "t3")],
     );
-    const roots = p.stalledRoots(STALL_TASK_MS + 10, () => idle(0));
-    expect(roots).toEqual([
-      expect.objectContaining({ ref: "t1", blocks: [2, 3] }),
-    ]);
-    // Not before the threshold, and not while an agent is at work on it.
-    expect(p.stalledRoots(STALL_TASK_MS - 10, () => idle(0))).toEqual([]);
-    expect(
-      p.stalledRoots(STALL_TASK_MS + 10, () => ({ ...idle(0), active: true })),
-    ).toEqual([]);
-    // Waiting on the person (an open question) is not a stall.
-    expect(
-      p.stalledRoots(STALL_TASK_MS + 10, () => ({
-        ...idle(0),
-        answering: true,
-      })),
-    ).toEqual([]);
-    expect(p.nextStallAt(0, () => idle(0))).toBe(STALL_TASK_MS);
+    expect(p.stalledRoots(100 * H)).toEqual([]);
+    expect(p.nextStallAt(0)).toBeUndefined();
   });
 
-  it("nudges an open gate past its expected time, and follows its satisfier task", () => {
-    const edges = [edge("g1", "t2")];
-    const p = plan([task(1), task(2)], edges, [gate(1)]);
+  it("nudges the deepest open gate past its expected time", () => {
+    const edges = [edge("g1", "t2"), edge("t2", "t3")];
+    const p = plan([task(1), task(2), task(3)], edges, [gate(1)]);
     const expect3d = GATE_EXPECT_MS.item;
     expect(p.expectAt(1)).toBe(expect3d);
-    expect(p.stalledRoots(expect3d - 1, () => idle(Infinity))).toEqual([]);
-    expect(p.stalledRoots(expect3d + 1, () => idle(Infinity))).toEqual([
-      expect.objectContaining({ ref: "g1", blocks: [2] }),
+    expect(p.stalledRoots(expect3d - 1)).toEqual([]);
+    expect(p.stalledRoots(expect3d + 1)).toEqual([
+      expect.objectContaining({ ref: "g1", blocks: [2, 3] }),
     ]);
-    // Satisfied by task 1, which nobody drives: task 1 is the root too.
-    const byTask = plan([task(1), task(2)], edges, [
-      gate(1, { by: { kind: "task", task: 1 } }),
-    ]);
-    const refs = byTask
-      .stalledRoots(expect3d + 1, () => idle(0))
-      .map((one) => one.ref);
-    expect(refs).toEqual(["g1", "t1"]);
+    expect(p.nextStallAt(0)).toBe(expect3d);
+  });
+
+  it("asks about a gate DevHub cannot check every interval, on the wall clock's slots, re-armed by each answer; never a stall for it", () => {
+    const external = gate(1, {
+      conditions: [{ kind: "external", what: "Bob の承認" }],
+      by: { kind: "party", name: "human: Bob" },
+      expectMs: 30 * 86_400_000,
+    });
+    const p = plan([task(1)], [edge("g1", "t1")], [external]);
+    const every = GATE_CHECK_EVERY_MS;
+    expect(every).toBe(30 * 60_000);
+    expect(p.checkEvery(1)).toBe(every);
+    // Armed at its creation (0): first due an interval on.
+    expect(p.checkDueAt(1)).toBe(every);
+    expect(p.nextCheckAt(0)).toBe(every);
+    // Unanswered, it is asked again (gate.check), never stalled for it:
+    // a stall is the expected time's alone.
+    expect(p.stalledRoots(10 * every)).toEqual([]);
+    expect(p.nextStallAt(0)).toBe(30 * 86_400_000);
+    // A "still not" at 40m re-arms it from the answer: the first slot of
+    // its interval on the wall clock at least half an interval on (55m → 60m).
+    const answered = plan(
+      [task(1)],
+      [edge("g1", "t1")],
+      [{ ...external, checked: { at: 40 * 60_000, note: "まだ" } }],
+    );
+    expect(answered.checkDueAt(1)).toBe(2 * every);
+    // Two gates armed at different minutes fall due in the same slot.
+    const two = plan(
+      [task(1)],
+      [edge("g1", "t1"), edge("g2", "t1")],
+      [
+        { ...external, createdAt: 5 * 60_000 },
+        { ...external, id: 2, createdAt: 12 * 60_000 },
+      ],
+    );
+    expect(two.checkDueAt(1)).toBe(every);
+    expect(two.checkDueAt(2)).toBe(every);
+    // One cadence: an interval a gate kept from before is not its own.
+    const hourly = plan(
+      [task(1)],
+      [edge("g1", "t1")],
+      [gateFrom({ ...external, checkEveryMs: H })!],
+    );
+    expect(hourly.gate(1)).not.toHaveProperty("checkEveryMs");
+    expect(hourly.checkDueAt(1)).toBe(every);
+    // None for a gate DevHub reads itself.
+    const mechanical = plan([task(1)], [edge("g1", "t1")], [gate(1)]);
+    expect(mechanical.checkEvery(1)).toBeUndefined();
+    expect(mechanical.checkDueAt(1)).toBeUndefined();
+    // Not armed yet (something before it is open): not asked about.
+    const later = plan(
+      [task(1), task(2)],
+      [edge("t2", "g1"), edge("g1", "t1")],
+      [external],
+    );
+    expect(later.checkDueAt(1)).toBeUndefined();
   });
 
   it("expects a gate by --expect when given, and a time gate when it opens", () => {
@@ -380,7 +409,7 @@ describe("scopes and conflicts", () => {
     expect(() => normalizeScope(" ")).toThrow(/not empty/u);
   });
 
-  it("flags two open tasks that may run at once on the same paths, until an edge or an integration task orders them", () => {
+  it("flags two open tasks that may run at once on the same paths, until an edge orders them — directly or through a task between", () => {
     const scoped = (
       id: number,
       scope: string[],
@@ -393,8 +422,13 @@ describe("scopes and conflicts", () => {
       { a: 1, b: 2, scopes: ["apps/desktop/src/main/orchestrator/events.ts"] },
     ]);
     expect(plan([a, b, c], [edge("t1", "t2")]).scopeConflicts()).toEqual([]);
-    const integration = task(4, { integrates: [1, 2] });
-    expect(plan([a, b, c, integration]).scopeConflicts()).toEqual([]);
+    // An integration: an ordinary task between the two.
+    expect(
+      plan(
+        [a, b, c, task(4)],
+        [edge("t1", "t4"), edge("t4", "t2")],
+      ).scopeConflicts(),
+    ).toEqual([]);
     expect(
       plan([
         a,
@@ -402,5 +436,83 @@ describe("scopes and conflicts", () => {
         c,
       ]).scopeConflicts(),
     ).toEqual([]);
+  });
+});
+
+describe("gates and the deadline's risk", () => {
+  const D = 24 * H;
+  const timeGate = (id: number, at: number) =>
+    gate(id, { conditions: [{ kind: "time", at }], by: { kind: "clock" } });
+
+  it("is not late for a time gate that opens in an hour, three days before the deadline — however the pace stretches the work", () => {
+    const now = 10 * H;
+    // The deadline set before the gate: W0 is the work alone (one unit).
+    const p = plan(
+      [
+        task(1, {
+          deadline: { at: now + 3 * D, setAt: now - H, weight0: UNIT_MS },
+        }),
+      ],
+      [edge("g1", "t1")],
+      [timeGate(1, now + H)],
+    );
+    const urgency = p.urgency(1, now)!;
+    expect(urgency.infeasible).toBeUndefined();
+    expect(urgency.behind).toBe(false);
+  });
+
+  it("is late for a time gate that opens after the deadline minus the work after it", () => {
+    const now = 0;
+    // One unit (2h) after the gate; it opens 1h before the deadline.
+    const p = plan(
+      [task(1, { deadline: { at: 3 * D, setAt: 0, weight0: UNIT_MS } })],
+      [edge("g1", "t1")],
+      [timeGate(1, 3 * D - H)],
+    );
+    expect(p.urgency(1, now)?.infeasible).toBe("g1");
+    // Opening exactly when the work after it must start: still in time.
+    const edge0 = plan(
+      [task(1, { deadline: { at: 3 * D, setAt: 0, weight0: UNIT_MS } })],
+      [edge("g1", "t1")],
+      [timeGate(1, 3 * D - UNIT_MS)],
+    );
+    expect(edge0.urgency(1, now)?.infeasible).toBeUndefined();
+  });
+
+  it("adds no weight for a gate on another party, whatever its expected time: not late nor behind from it alone", () => {
+    const now = 0;
+    const p = plan(
+      [task(1, { deadline: { at: 3 * D, setAt: 0, weight0: UNIT_MS } })],
+      [edge("g1", "t1")],
+      [
+        gate(1, {
+          conditions: [{ kind: "external", what: "Bob の承認" }],
+          by: { kind: "party", name: "human: Bob" },
+          expectMs: 2 * D,
+        }),
+      ],
+    );
+    const urgency = p.urgency(1, now)!;
+    expect(urgency.infeasible).toBeUndefined();
+    expect(urgency.behind).toBe(false);
+    expect(urgency.remaining).toBe(UNIT_MS);
+  });
+
+  it("counts a time gate's wait from now in the behind ratio: max(work, opens − now + work after it)", () => {
+    const now = 0;
+    const p = plan(
+      [task(1, { deadline: { at: 30 * H, setAt: 0, weight0: 10 * H } })],
+      [edge("g1", "t1")],
+      [timeGate(1, 8 * H)],
+    );
+    const urgency = p.urgency(1, now)!;
+    // W = max(2h, 8h − 0 + 2h) = 10h; half a step (1h) off: 9/10 vs 30/30.
+    expect(urgency.remaining).toBe(10 * H);
+    expect(urgency.workShare).toBeCloseTo(9 / 10);
+    expect(urgency.timeShare).toBe(1);
+    expect(urgency.behind).toBe(false);
+    // Six hours on, the gate is 2h off: W = 4h, 3/10 against 24/30.
+    expect(p.urgency(1, 6 * H)!.remaining).toBe(4 * H);
+    expect(p.urgency(1, 6 * H)!.behind).toBe(false);
   });
 });

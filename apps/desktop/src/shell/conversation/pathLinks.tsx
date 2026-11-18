@@ -31,6 +31,7 @@ import {
 import { useAgentCwd, useConversationActions } from "./ConversationContext";
 import { rangeSuffix, type PathCandidate } from "./textLinks";
 import { fileMenu, linkMenuHandlers } from "./linkMenu";
+import { fileNotFoundError } from "../failure";
 
 /** At most this many paths in one request: a long grep is several. */
 const BATCH = 500;
@@ -222,13 +223,17 @@ function useFileOf(path: string): string | null | undefined {
 export function PathLink({
   candidate,
   children,
+  resolved,
 }: {
   readonly candidate: PathCandidate;
   readonly children: ReactNode;
+  /** Already looked up (`FileHrefLink`). */
+  readonly resolved?: string;
 }) {
   const links = usePathLinks();
   const cwd = useAgentCwd();
-  const file = useFileOf(candidate.path);
+  const asked = useFileOf(candidate.path);
+  const file = resolved ?? asked;
   const { openFile, reportFailure, showContextMenu, copyText } =
     useConversationActions();
   if (typeof file !== "string") return <>{children}</>;
@@ -259,6 +264,110 @@ export function PathLink({
         event.preventDefault();
         event.stopPropagation();
         void open();
+      }}
+      onContextMenu={menu.onContextMenu}
+      onKeyDown={menu.onKeyDown}
+    >
+      {children}
+    </a>
+  );
+}
+
+/**
+ * A Markdown link whose target is a file (`[a.ts](src/a.ts#L12)`): passed
+ * through the same second gate as a path in the prose before it is drawn
+ * as a link — the file looked for relative to the Agent's directory (and
+ * main's other bases for it) — so a target that names nothing is never a
+ * link that fails when followed. Until main has answered it is its text;
+ * naming nothing, it is its text marked so, its title saying what was
+ * looked for and where. Asked again when the Agent's turn ends, as a word
+ * is.
+ */
+export function FileHrefLink({
+  candidate,
+  children,
+}: {
+  readonly candidate: PathCandidate;
+  readonly children: ReactNode;
+}) {
+  // Drawn where no conversation asks about paths: followed as it is.
+  if (useContext(PathLinksContext) === undefined)
+    return <UngatedFileLink candidate={candidate}>{children}</UngatedFileLink>;
+  return <GatedFileLink candidate={candidate}>{children}</GatedFileLink>;
+}
+
+function GatedFileLink({
+  candidate,
+  children,
+}: {
+  readonly candidate: PathCandidate;
+  readonly children: ReactNode;
+}) {
+  const cwd = useAgentCwd();
+  const file = useFileOf(candidate.path);
+  if (file === null)
+    return (
+      <span
+        className="conversation-path-missing"
+        title={`No such file: ${candidate.path}${candidate.path.startsWith("/") || cwd === undefined ? "" : ` (looked for under ${cwd})`}`}
+      >
+        {children}
+      </span>
+    );
+  if (file === undefined) return <>{children}</>;
+  return (
+    <PathLink candidate={candidate} resolved={file}>
+      {children}
+    </PathLink>
+  );
+}
+
+/**
+ * A file link outside any conversation's `PathLinks` (a preview drawn on
+ * its own): looked for when it is followed, and a target that names
+ * nothing says so then, with where it was looked for.
+ */
+function UngatedFileLink({
+  candidate,
+  children,
+}: {
+  readonly candidate: PathCandidate;
+  readonly children: ReactNode;
+}) {
+  const { resolvePaths, openFile, reportFailure, showContextMenu, copyText } =
+    useConversationActions();
+  const cwd = useAgentCwd();
+  const found = async () => {
+    const [path] = await resolvePaths(cwd, [candidate.path]);
+    if (typeof path === "string") return path;
+    reportFailure(
+      fileNotFoundError(
+        candidate.path,
+        candidate.path.startsWith("/") || cwd === undefined
+          ? "There is no such file on the Agent's machine."
+          : `There is no such file on the Agent's machine: looked for under ${cwd}.`,
+      ),
+    );
+    return undefined;
+  };
+  const open = async () => {
+    const path = await found();
+    if (path !== undefined) await openFile(path, candidate.range);
+  };
+  const menu = linkMenuHandlers(
+    () => fileMenu(found, candidate.range, { open, copyText }),
+    showContextMenu,
+    reportFailure,
+  );
+  return (
+    <a
+      href="#"
+      className="conversation-path-link"
+      title={`Open ${candidate.path}${rangeSuffix(candidate.range)} in the editor`}
+      onClick={(event) => {
+        event.preventDefault();
+        event.stopPropagation();
+        void open().catch(reportFailure);
       }}
       onContextMenu={menu.onContextMenu}
       onKeyDown={menu.onKeyDown}

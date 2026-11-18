@@ -18,7 +18,7 @@ import {
   screen,
   within,
 } from "@testing-library/react";
-import { afterEach, describe, expect, it, vi } from "vitest";
+import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import type { AppSnapshot } from "../../../ipc/appShell";
 import {
   EMPTY_BOARD,
@@ -60,6 +60,17 @@ afterEach(() => {
   vi.useRealTimers();
   forgetOrchestratorFolds();
   pushArmed = undefined;
+});
+
+/**
+ * The group starts folded; these tests were written about it open, as the
+ * person has it once they open it (remembered for the session).
+ */
+beforeEach(() => {
+  window.sessionStorage.setItem(
+    "devhub.sidebar.orchestratorFolds",
+    JSON.stringify({ group: false }),
+  );
 });
 
 const ROOT_ID = "orch-ws";
@@ -426,6 +437,23 @@ describe("the Orchestrator row's group", () => {
       "dotfiles",
       "notes",
     ]);
+  });
+
+  it("starts folded in a session that has remembered nothing, and opens when the person opens it", () => {
+    forgetOrchestratorFolds();
+    mount();
+    expect(orchestratorItem()).toHaveAttribute("aria-expanded", "false");
+    expect(within(orchestratorItem()).queryByRole("group")).toBeNull();
+    fireEvent.click(
+      orchestratorItem().querySelector<HTMLButtonElement>(
+        ".orchestrator-disclosure",
+      )!,
+    );
+    expect(orchestratorItem()).toHaveAttribute("aria-expanded", "true");
+    // Remembered: the next draw has it open.
+    cleanup();
+    mount();
+    expect(orchestratorItem()).toHaveAttribute("aria-expanded", "true");
   });
 
   it("folds as a whole, keeping the badge and showing the total, and remembers it for the session", () => {

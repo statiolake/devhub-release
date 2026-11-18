@@ -12,6 +12,7 @@ import {
 	BATCH_WINDOW_MS,
 	EVENT_TYPES,
 	EventDispatcher,
+	type StateType,
 	type OrchestratorEvent,
 } from "./events.js";
 import {
@@ -201,12 +202,12 @@ describe("the mode's transitions", () => {
 
 function needsAction(n: number): OrchestratorEvent {
 	return {
-		type: "needs_action",
+		type: "item.unowned",
 		subject: {
 			kind: "issue",
 			item: { repo: "acme/app", number: n, url: `https://x/${String(n)}` },
 		},
-		breach: { clause: "no_task" },
+		breach: { clause: "unowned" },
 	};
 }
 
@@ -226,7 +227,6 @@ function dispatcher(
 			init_prompt: undefined,
 			events: ["*"],
 			delivery_interval: "5m",
-			needs_action_reminder: "6h",
 		}),
 		deliver: (_agent, text) => sent.push(text),
 		standing: () => standing.now,
@@ -269,7 +269,9 @@ describe("saving: coalescing, nothing else", () => {
 			const run = dispatcher(mode, { now: [] });
 			run.events.dispatch({ type: "custom.a", text: "a" });
 			run.advance(BATCH_WINDOW_MS);
-			expect(run.sent).toEqual(["[custom.a] — a"]);
+			expect(run.sent).toEqual([
+				"[custom.a] — スクリプトか別のツールが送った知らせ (custom.a): a",
+			]);
 			// A burst of edges right after: one batch, at the interval's end.
 			for (const text of ["b", "c", "d"]) {
 				run.advance(MIN);
@@ -279,8 +281,8 @@ describe("saving: coalescing, nothing else", () => {
 			expect(run.sent).toHaveLength(1);
 			run.advance(BATCH_WINDOW_MS + 1);
 			expect(run.sent).toEqual([
-				"[custom.a] — a",
-				"[custom.b] — b\n[custom.c] — c\n[custom.d] — d",
+				"[custom.a] — スクリプトか別のツールが送った知らせ (custom.a): a",
+				"[custom.b] — スクリプトか別のツールが送った知らせ (custom.b): b\n[custom.c] — スクリプトか別のツールが送った知らせ (custom.c): c\n[custom.d] — スクリプトか別のツールが送った知らせ (custom.d): d",
 			]);
 		}
 	});
@@ -291,11 +293,11 @@ describe("saving: coalescing, nothing else", () => {
 		});
 		run.events.dispatch({ type: "custom.x", text: "y" });
 		run.events.dispatch({
-			type: "usage.threshold",
-			cli: "claude",
-			window: "5-hour",
-			threshold: 80,
-			usedPercent: 82,
+			type: "escalation.withdrawn",
+			task: { id: 3, title: "t" },
+			escalationId: 1,
+			title: "q",
+			reasons: ["task=3 が変わった"],
 		});
 		run.advance(BATCH_WINDOW_MS);
 		expect(run.sent).toHaveLength(1);
@@ -303,18 +305,14 @@ describe("saving: coalescing, nothing else", () => {
 		expect(run.events.held()).toEqual([]);
 	});
 
-	it("says a standing subject once in saving too, and nothing on every batch", () => {
+	it("says a standing subject once in saving too, and never again: no reminder", () => {
 		const run = dispatcher("saving");
 		run.events.flush();
-		expect(run.sent).toEqual(["[needs_action] issue=acme/app#1 — no_task"]);
-		for (let hour = 0; hour < 5; hour++) run.advance(60 * MIN);
+		expect(run.sent).toEqual([
+			"[item.unowned] issue=acme/app#1 — 誰も扱っていない",
+		]);
+		for (let hour = 0; hour < 48; hour++) run.advance(60 * MIN);
 		expect(run.sent).toHaveLength(1);
-		// Its one reminder, after 6 hours.
-		run.advance(60 * MIN);
-		expect(run.sent).toHaveLength(2);
-		expect(run.sent[1]).toContain("(再通知:");
-		run.advance(24 * 60 * MIN);
-		expect(run.sent).toHaveLength(2);
 	});
 
 	it("never holds the person's words, nor a start's init", () => {
@@ -338,7 +336,9 @@ describe("saving: coalescing, nothing else", () => {
 	it("turning on into saving sends at once what came while off", () => {
 		const run = dispatcher("off");
 		expect(run.events.setMode("saving")).toBe(1);
-		expect(run.sent).toEqual(["[needs_action] issue=acme/app#1 — no_task"]);
+		expect(run.sent).toEqual([
+			"[item.unowned] issue=acme/app#1 — 誰も扱っていない",
+		]);
 	});
 
 	it("leaving saving for full looks again at once, at full's interval", () => {
@@ -349,14 +349,19 @@ describe("saving: coalescing, nothing else", () => {
 		run.advance(5 * MIN);
 		expect(run.sent).toHaveLength(1);
 		run.events.setMode("full");
-		expect(run.sent).toEqual(["[custom.a] — a", "[custom.b] — b"]);
+		expect(run.sent).toEqual([
+			"[custom.a] — スクリプトか別のツールが送った知らせ (custom.a): a",
+			"[custom.b] — スクリプトか別のツールが送った知らせ (custom.b): b",
+		]);
 	});
 
 	it("sends a timer at its time, alone, the orchestrator's and the settings' alike: not batched, not held by the interval", () => {
 		const run = dispatcher("saving", { now: [] });
 		run.events.dispatch({ type: "custom.batch", text: "b" });
 		run.advance(BATCH_WINDOW_MS);
-		expect(run.sent).toEqual(["[custom.batch] — b"]);
+		expect(run.sent).toEqual([
+			"[custom.batch] — スクリプトか別のツールが送った知らせ (custom.batch): b",
+		]);
 		// A minute later, well inside saving's 15 minutes: at once, alone.
 		run.advance(MIN);
 		run.events.dispatch({
@@ -373,9 +378,11 @@ describe("saving: coalescing, nothing else", () => {
 			source: "settings",
 		});
 		expect(run.sent).toEqual([
-			"[custom.batch] — b",
-			"[timer.elapsed] slack",
-			"[timer.elapsed] slack-check",
+			"[custom.batch] — スクリプトか別のツールが送った知らせ (custom.batch): b",
+			expect.stringMatching(
+				/^\[timer\.elapsed\] slack — .*orchestrator timer set/u,
+			),
+			expect.stringMatching(/^\[timer\.elapsed\] slack-check — .*settings/u),
 		]);
 	});
 
@@ -400,17 +407,30 @@ describe("saving: coalescing, nothing else", () => {
 
 function agentLine(id: string): OrchestratorEvent {
 	return {
-		type: "needs_action",
+		type: "agent.untasked",
 		subject: { kind: "agent", agent: { id, name: id } },
 		ws: "web",
-		breach: { clause: "no_task" },
+		breach: { clause: "untasked" },
+	};
+}
+
+/** A plan node's change, as the service reads it. */
+function planLine(
+	type: StateType,
+	node: string,
+	clause: "stalled" | "check_due" | "maybe_done",
+): OrchestratorEvent {
+	return {
+		type,
+		subject: { kind: "plan", node, key: `${node} ${clause}` },
+		breach: { clause, detail: "…" },
 	};
 }
 
 /** One event of every kind the dispatcher handles. */
 const EVERY_KIND: Record<DeliveryKind, OrchestratorEvent> = {
 	init: { type: "init" },
-	triage: { type: "triage" },
+	"plan.review": { type: "plan.review", open: 1, changed: ["task=1 追加"] },
 	escalation_answered: {
 		type: "escalation_answered",
 		task: { id: 1, title: "t" },
@@ -437,37 +457,27 @@ const EVERY_KIND: Record<DeliveryKind, OrchestratorEvent> = {
 		ws: "web",
 		status: "idle",
 	},
-	needs_action: agentLine("a"),
-	escalation_withdrawn: {
-		type: "escalation_withdrawn",
-		task: { id: 1, title: "t" },
-		escalationId: 2,
+	"task.unowned": {
+		type: "task.unowned",
+		subject: { kind: "task", task: { id: 3, title: "t" } },
+		breach: { clause: "unowned" },
+	},
+	"task.stalled": {
+		type: "task.stalled",
+		subject: { kind: "task", task: { id: 4, title: "t" } },
+		breach: { clause: "stalled" },
+	},
+	"gate.stalled": planLine("gate.stalled", "g1", "stalled"),
+	"agent.untasked": agentLine("a"),
+	"item.unowned": needsAction(1),
+	"gate.check": planLine("gate.check", "g9", "check_due"),
+	"task.maybe_done": planLine("task.maybe_done", "t7", "maybe_done"),
+	"escalation.withdrawn": {
+		type: "escalation.withdrawn",
+		task: { id: 8, title: "t" },
+		escalationId: 3,
 		title: "q",
-		reasons: ["task=1 が変わった (rev 1 → 2)"],
-	},
-	"task.runnable": {
-		type: "task.runnable",
-		task: { id: 5, title: "UI" },
-		via: ["task=4 完了"],
-	},
-	"task.integration": {
-		type: "task.integration",
-		task: { id: 8, title: "統合" },
-		between: [{ id: 6 }, { id: 7 }],
-		scopes: [],
-	},
-	"task.obsolete": {
-		type: "task.obsolete",
-		task: { id: 7, title: "移行" },
-		reasons: [{ kind: "issue_closed", ref: "acme/app#7" }],
-		allDone: true,
-	},
-	"task.obsolete first read": {
-		type: "task.obsolete",
-		task: { id: 9, title: "古い" },
-		reasons: [{ kind: "pr_merged", ref: "acme/app#9" }],
-		allDone: true,
-		firstRead: true,
+		reasons: ["task=8 が変わった"],
 	},
 	"timer.elapsed timer set": {
 		type: "timer.elapsed",
@@ -479,13 +489,6 @@ const EVERY_KIND: Record<DeliveryKind, OrchestratorEvent> = {
 		type: "timer.elapsed",
 		name: "sweep",
 		interval: "30m",
-	},
-	"usage.threshold": {
-		type: "usage.threshold",
-		cli: "claude",
-		window: "5-hour",
-		threshold: 80,
-		usedPercent: 82,
 	},
 	"custom.*": { type: "custom.x", text: "y" },
 };
@@ -544,22 +547,22 @@ describe("every class in every mode", () => {
 		expect(table).toEqual({
 			// What the person did: at once, alone, in every mode.
 			escalation_answered: ["at_once", "at_once", "at_once"],
-			escalation_withdrawn: ["at_once", "at_once", "at_once"],
 			"task.human_direct": ["at_once", "at_once", "at_once"],
 			request: ["at_once", "at_once", "at_once"],
 			agent_managed: ["at_once", "at_once", "at_once"],
 			agent_unmanaged: ["at_once", "at_once", "at_once"],
-			// Seen to be no longer needed: with the batch; alone while off.
-			"task.obsolete": ["batch", "batch", "at_once"],
-			// Closed already when first read: nothing new, not worth a turn.
-			"task.obsolete first read": ["batch", "batch", "held"],
-			// Everything else is batched, and held while off.
+			// Everything else is batched, and held while off: the events,
+			// the states and both.
 			init: ["batch", "batch", "held"],
-			triage: ["batch", "batch", "held"],
-			needs_action: ["batch", "batch", "held"],
-			"task.runnable": ["batch", "batch", "held"],
-			"task.integration": ["batch", "batch", "held"],
-			"usage.threshold": ["batch", "batch", "held"],
+			"escalation.withdrawn": ["batch", "batch", "held"],
+			"plan.review": ["batch", "batch", "held"],
+			"task.unowned": ["batch", "batch", "held"],
+			"task.stalled": ["batch", "batch", "held"],
+			"gate.stalled": ["batch", "batch", "held"],
+			"agent.untasked": ["batch", "batch", "held"],
+			"item.unowned": ["batch", "batch", "held"],
+			"gate.check": ["batch", "batch", "held"],
+			"task.maybe_done": ["batch", "batch", "held"],
 			"custom.*": ["batch", "batch", "held"],
 			// The timers: on time; off with the mode.
 			"timer.elapsed timer set": ["at_once", "at_once", "dropped"],
@@ -568,7 +571,7 @@ describe("every class in every mode", () => {
 		for (const [kind, event] of Object.entries(EVERY_KIND))
 			expect(deliveryKindOf(event)).toBe(kind);
 		expect(goesWhileOff(EVERY_KIND.request)).toBe("at_once");
-		expect(goesWhileOff(EVERY_KIND["task.obsolete"])).toBe("at_once");
+		expect(goesWhileOff(EVERY_KIND["task.maybe_done"])).toBe("held");
 		expect(goesWhileOff(EVERY_KIND["custom.*"])).toBe("held");
 		expect(goesWhileOff(EVERY_KIND["timer.elapsed settings"])).toBe("dropped");
 		expect(byPerson(EVERY_KIND.agent_managed)).toBe(true);
@@ -580,21 +583,22 @@ describe("the delivery classes", () => {
 	it("classifies every kind of line, explicitly", () => {
 		expect(DELIVERY_CLASSES).toEqual({
 			init: "batched",
-			triage: "batched",
+			"plan.review": "batched",
 			escalation_answered: "by_person",
-			escalation_withdrawn: "by_person",
 			"task.human_direct": "by_person",
 			request: "by_person",
 			agent_managed: "by_person",
 			agent_unmanaged: "by_person",
-			"task.obsolete": "obsolete",
-			"task.obsolete first read": "batched",
-			needs_action: "batched",
-			"task.runnable": "batched",
-			"task.integration": "batched",
+			"escalation.withdrawn": "batched",
+			"task.unowned": "both",
+			"task.stalled": "state",
+			"gate.stalled": "state",
+			"agent.untasked": "state",
+			"item.unowned": "state",
+			"gate.check": "state",
+			"task.maybe_done": "both",
 			"timer.elapsed timer set": "on_time",
 			"timer.elapsed settings": "on_time",
-			"usage.threshold": "batched",
 			"custom.*": "batched",
 		});
 		// Every type DevHub emits has its kind.
@@ -603,9 +607,10 @@ describe("the delivery classes", () => {
 			expect(
 				kinds.some((kind) => kind === type || kind.startsWith(`${type} `)),
 			).toBe(true);
-		expect(deliveryClassOf(EVERY_KIND["task.runnable"])).toBe("batched");
-		expect(deliveryKindOf(EVERY_KIND.escalation_withdrawn)).toBe(
-			"escalation_withdrawn",
+		expect(deliveryClassOf(EVERY_KIND["task.unowned"])).toBe("both");
+		expect(deliveryKindOf(EVERY_KIND["gate.stalled"])).toBe("gate.stalled");
+		expect(deliveryKindOf(EVERY_KIND["escalation.withdrawn"])).toBe(
+			"escalation.withdrawn",
 		);
 	});
 });
@@ -628,19 +633,27 @@ describe("off: the timers are off, the person's answers go", () => {
 		expect(run.sent.join("\n")).not.toContain("timer.elapsed");
 		// On, the next firing goes on its time, alone.
 		run.events.dispatch(settingsTimer);
-		expect(run.sent.at(-1)).toBe("[timer.elapsed] slack");
+		expect(run.sent.at(-1)).toMatch(
+			/^\[timer\.elapsed\] slack — タイマー「slack」/u,
+		);
 	});
 
 	it("holds a task freed while off: a time gate is met whatever the mode, what it frees waits as state does", () => {
-		const run = dispatcher("off");
-		run.events.dispatch({
-			type: "task.runnable",
-			task: { id: 5 },
-			via: ["gate=1 met (time …)"],
+		const run = dispatcher("off", {
+			now: [
+				{
+					type: "task.unowned",
+					subject: { kind: "task", task: { id: 5, title: "UI" } },
+					breach: { clause: "unowned", onset: "gate=1 met (time …)" },
+				},
+			],
 		});
-		expect(run.events.held()).toEqual([
-			{ type: "task.runnable", task: { id: 5 }, via: ["gate=1 met (time …)"] },
-		]);
+		run.events.flush();
+		expect(run.sent).toEqual([]);
+		run.events.setMode("full");
+		expect(run.sent.join("\n")).toContain(
+			"[task.unowned] task=5「UI」 — gate=1 met (time …)",
+		);
 	});
 
 	it("delivers what the person did while off, as in full — a request too; the rest waits for on", () => {
@@ -785,5 +798,22 @@ describe("the service's mode", () => {
 		run.observeUsage(limits([{ window: "5-hour", used: 99 }]));
 		run.observeUsage(limits([{ window: "5-hour", used: 1 }]));
 		expect(run.mode).toBe("off");
+	});
+});
+
+describe("the nightly switch (switchOff)", () => {
+	it("turns full or saving off, forgets an automatic saving, and leaves off as it is", () => {
+		const control = new OrchestratorModeControl("full");
+		expect(control.switchOff(5)).toEqual({
+			by: "clock",
+			from: "full",
+			to: "off",
+			at: 5,
+		});
+		expect(control.mode).toBe("off");
+		expect(control.switchOff(6)).toBeUndefined();
+		const saving = new OrchestratorModeControl("saving");
+		expect(saving.switchOff(7)?.from).toBe("saving");
+		expect(saving.auto).toBeUndefined();
 	});
 });

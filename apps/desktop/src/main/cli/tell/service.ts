@@ -15,6 +15,8 @@ import {
 	type Satisfier,
 } from "../../../model/gateConditions.js";
 import type { NodeRef } from "../../../model/plan.js";
+import { placeWords } from "../../../model/runPlace.js";
+import { causeWords } from "../../../model/escalations.js";
 import type {
 	PendingRequest,
 	PromptCache,
@@ -29,6 +31,7 @@ import type {
 	EscalationWire,
 	GateWire,
 	OrchestratorBoardWire,
+	OrchestratorForkWire,
 	TaskWire,
 	WorkspaceRepositoryWire,
 } from "../../../ipc/contract.js";
@@ -70,7 +73,11 @@ import {
 	type StoredAttachment,
 } from "../../orchestrator/attachments.js";
 import type { TellAttachment } from "./command.js";
-import type { TaskAgent } from "../../../model/tasks.js";
+import {
+	pickWords,
+	type TaskAgent,
+	type TaskAgentPick,
+} from "../../../model/tasks.js";
 import { pollTimes } from "../../../model/orchestratorSettings.js";
 import { modelKindProblem } from "../../../model/agentModel.js";
 import {
@@ -667,6 +674,8 @@ export interface TellPorts {
 /** A new escalation, as `escalation new` asks for one. */
 export interface TellNewEscalation {
 	readonly taskId: number;
+	/** The agent that ran `escalation new`: what it was raised in is found from it. */
+	readonly raisedBy?: string;
 	readonly title: string;
 	readonly markdown: string;
 	readonly options: readonly string[];
@@ -697,6 +706,8 @@ export interface TellNewEscalation {
 	readonly scopes?: readonly string[];
 	readonly branches?: readonly string[];
 	readonly after?: readonly number[];
+	/** `--agent`: the contact agent, by full id. */
+	readonly agentId?: string;
 }
 
 /** A new task, as `task new` (or `issue assign`) asks for one. */
@@ -710,7 +721,6 @@ export interface TellNewTask {
 	readonly deadline?: number;
 	readonly estimate?: "S" | "M" | "L";
 	readonly scope?: readonly string[];
-	readonly integrates?: readonly number[];
 }
 
 /** A gate, as `task gate new` asks for one. */
@@ -771,15 +781,20 @@ export interface TellOrchestratorPorts {
 			readonly expectAt?: number;
 		},
 	): GateWire;
+	/** Why a task as `task new` would make it has no place in the plan. */
+	placementProblem(request: {
+		readonly id?: number;
+		readonly title?: string;
+		readonly scope?: readonly string[];
+		readonly after?: readonly NodeRef[];
+		readonly before?: readonly NodeRef[];
+		readonly deadline?: number;
+	}): string | undefined;
+	/** `task order`: these to the front of the run queue; the queue after. */
+	orderQueue(ids: readonly number[]): readonly number[];
+	/** `task gate wait`: checked, not met yet — what was checked. */
+	waitGate(id: number, note: string): GateWire;
 	removeGate(id: number): void;
-	/** A merge conflict between two tasks: the integration task planned. */
-	integrate(request: {
-		readonly a: number;
-		readonly b: number;
-		readonly scopes: readonly string[];
-		readonly owner?: string;
-		readonly note?: string;
-	}): TaskWire;
 	linkTask(
 		id: number,
 		links: readonly string[],
@@ -793,6 +808,11 @@ export interface TellOrchestratorPorts {
 	/** Every escalation, answered and withdrawn ones included. */
 	escalations(): readonly EscalationWire[];
 	raise(request: TellNewEscalation): EscalationWire;
+	/** `escalation edit ID --agent A`: its contact agent (full id). */
+	editEscalation(
+		id: number,
+		change: { readonly agentId: string },
+	): EscalationWire;
 	withdraw(id: number, note: string | undefined): EscalationWire;
 	/**
 	 * The orchestrator has been shown escalation `id` with its answer
@@ -824,10 +844,16 @@ export interface TellOrchestratorPorts {
 	};
 	/** The person chooses a mode. How many held lines went out. */
 	setMode(mode: "full" | "saving" | "off"): number;
-	/** When the last triage went, and the next is due. */
-	triage(): { readonly lastAt?: number; readonly nextAt?: number };
+	/** When the last plan review went, and the next is due. */
+	planReview(): { readonly lastAt?: number; readonly nextAt?: number };
 	/** The last `last` events, oldest first, each with what came of it. */
 	events(last: number): readonly TellEventEntry[];
+	/** The forks: waiting, running, the last few that ended. */
+	forks(): readonly OrchestratorForkWire[];
+	/** Drop a waiting delivery (or a failed one held); refused with why. */
+	dropFork(key: string, words: boolean): void;
+	/** Every waiting delivery but the person's own words: their keys. */
+	dropWaitingForks(): readonly string[];
 	/** A `custom.*` event, as any source dispatches one. */
 	emit(type: string, text: string): TellEventEntry;
 	timers(): readonly TellTimer[];
@@ -855,6 +881,11 @@ export interface TellOrchestratorPorts {
 	 * neither (a session id).
 	 */
 	resumeTarget?(text: string): TellResumeTarget | undefined;
+	/**
+	 * The agent `task=T` names (`pickTaskAgent`); `liveOnly`: among those
+	 * open now. Undefined: none.
+	 */
+	pickAgent?(taskId: number, liveOnly: boolean): TaskAgentPick | undefined;
 }
 
 export interface TellResumeTarget {
@@ -862,6 +893,8 @@ export interface TellResumeTarget {
 	readonly agent: TaskAgent;
 	/** The agent running that conversation now. */
 	readonly live?: string;
+	/** Why this one, for `task=T`, and the task's others. */
+	readonly pick?: TaskAgentPick;
 }
 
 /** An agent's standing against the invariant, as `agent status` reads it. */
@@ -1175,7 +1208,7 @@ export interface TellAgentStatus {
 	readonly profileModel: string | null;
 	/**
 	 * How it stands against the invariant: settled or not, the clause it
-	 * (or its task) fails as its `needs_action` line says it, and the open
+	 * (or its task) fails as its change line says it, and the open
 	 * task it is bound to. Null while no
 	 * orchestrator service reads it. Its whole state: `status`.
 	 */
@@ -1378,7 +1411,17 @@ export class TellService {
 			case "attachment-add":
 				return this.addAttachments(command.attachments);
 			case "escalation-list":
-				return this.listEscalations(command.state, command.task);
+				return this.listEscalations(command.state, command.task, command.cause);
+			case "escalation-edit": {
+				const one = this.escalation(command.id);
+				const edited = this.ports.orchestrator.editEscalation(command.id, {
+					agentId: this.boundAgentId(one.taskId, command.agent),
+				});
+				return {
+					message: `#${String(edited.id)} 「${edited.title}」: its contact agent is now ${edited.agentId ?? "none"}; the answer is for it.`,
+					data: edited,
+				};
+			}
 			case "escalation-withdraw": {
 				const withdrawn = this.ports.orchestrator.withdraw(
 					command.id,
@@ -1394,6 +1437,7 @@ export class TellService {
 			case "task-edit":
 				return this.editTask(command);
 			case "task-deadline": {
+				this.checkRev(command.id, command.rev);
 				const task = this.ports.orchestrator.setDeadline(
 					command.id,
 					command.at,
@@ -1407,6 +1451,7 @@ export class TellService {
 			}
 			case "task-after":
 			case "task-before": {
+				this.checkRev(command.id, command.rev);
 				const self: NodeRef = `t${String(command.id)}` as NodeRef;
 				this.ports.orchestrator.editEdges(
 					command.refs.map((ref) =>
@@ -1448,6 +1493,21 @@ export class TellService {
 				const gate = this.ports.orchestrator.passGate(command.id, command.note);
 				return { message: `Met: ${gateLine(gate)}.`, data: gate };
 			}
+			case "task-order": {
+				const queue = this.ports.orchestrator.orderQueue(command.ids);
+				const run = this.ports.orchestrator.board().plan.run;
+				return {
+					message: `Run queue: ${queue.length === 0 ? "empty" : queue.map((id) => `task=${String(id)}`).join(" → ")}${run === undefined ? "" : ` (running ${String(run.running.length)}/${String(run.limit)}: the first ${String(Math.max(0, run.limit - run.running.length))} start as slots allow)`}.`,
+					data: { queue, ...(run === undefined ? {} : { run }) },
+				};
+			}
+			case "task-gate-wait": {
+				const gate = this.ports.orchestrator.waitGate(command.id, command.note);
+				return {
+					message: `Checked, not met yet: ${gateLine(gate)}.${gate.check?.nextAt === undefined ? "" : ` Next check ${whenWords(gate.check.nextAt, this.clock.now())}.`}`,
+					data: gate,
+				};
+			}
 			case "task-gate-edit": {
 				const gate = this.ports.orchestrator.editGate(command.id, {
 					...(command.by === undefined
@@ -1469,21 +1529,6 @@ export class TellService {
 					message: `Removed gate=${String(command.id)} and its edges.`,
 					data: { id: command.id },
 				};
-			case "task-conflict": {
-				const owner =
-					command.by === undefined ? undefined : this.agent(command.by).id;
-				const task = this.ports.orchestrator.integrate({
-					a: command.a,
-					b: command.b,
-					scopes: command.scopes,
-					...(owner === undefined ? {} : { owner }),
-					...(command.note === undefined ? {} : { note: command.note }),
-				});
-				return {
-					message: `Made ${taskLine(task)} to integrate task=${String(command.a)} and task=${String(command.b)}${task.plan.owner === undefined ? " (no owner: give it an agent, agent new --task " + String(task.id) + ")" : `, owned by agent=${task.plan.owner.slice(0, 8)}`}.\n${planLines(task, this.clock.now()).join("\n")}`,
-					data: task,
-				};
-			}
 			case "task-link": {
 				const links = await this.checkedLinks(command.links, "");
 				const task = this.ports.orchestrator.linkTask(
@@ -1523,6 +1568,7 @@ export class TellService {
 				};
 			}
 			case "task-done": {
+				this.checkRev(command.id, command.rev);
 				const task = this.ports.orchestrator.completeTask(
 					command.id,
 					command.note,
@@ -1572,6 +1618,38 @@ export class TellService {
 			}
 			case "orchestrator-events":
 				return this.orchestratorEvents(command.last);
+			case "orchestrator-forks": {
+				const forks = this.ports.orchestrator.forks();
+				return {
+					message:
+						forks.length === 0
+							? "No forks: nothing waits, runs or ended lately."
+							: forks
+									.map(
+										(one) =>
+											`${one.key} ${one.state}${one.person === true ? " (the person's words)" : ""} ${one.label}${one.failure === undefined ? "" : ` — ${one.failure}${one.dropped === true ? " (dropped)" : one.routed === true ? " (the orchestrator has it)" : ""}`}`,
+									)
+									.join("\n"),
+					data: { forks },
+				};
+			}
+			case "orchestrator-forks-drop": {
+				if (command.allWaiting === true) {
+					const keys = this.ports.orchestrator.dropWaitingForks();
+					return {
+						message:
+							keys.length === 0
+								? "Nothing waiting to drop (the person's own words are dropped only by key)."
+								: `Dropped ${keys.join(", ")}: logged as dropped (person).`,
+						data: { dropped: keys },
+					};
+				}
+				this.ports.orchestrator.dropFork(command.key!, command.words === true);
+				return {
+					message: `Dropped ${command.key!}: logged as dropped (person).`,
+					data: { dropped: [command.key!] },
+				};
+			}
 			case "orchestrator-emit": {
 				const entry = this.ports.orchestrator.emit(command.type, command.text);
 				return {
@@ -1657,6 +1735,20 @@ export class TellService {
 				`there is no escalation #${String(id)}. Run 'devhub --tell escalation list'.`,
 			);
 		return found;
+	}
+
+	/**
+	 * A plan edit made on what was read (`--rev`): refused when the task
+	 * moved since — another fork, an agent or the person changed it — so
+	 * nothing is decided on a plan that is no longer there.
+	 */
+	private checkRev(id: number, rev: number | undefined): void {
+		if (rev === undefined) return;
+		const now = this.task(id).rev;
+		if (now !== rev)
+			throw new Error(
+				`task=${String(id)} moved since you read it (rev ${String(rev)} → ${String(now)}): nothing was changed. Read it again (devhub --tell task show ${String(id)} / task plan) and redo your change on what it is now, with --rev ${String(now)}.`,
+			);
 	}
 
 	private task(id: number): TaskWire {
@@ -1748,7 +1840,7 @@ export class TellService {
 				inProgress: board.inProgress,
 				waiting: board.waiting,
 				needsAction: board.needsAction,
-				triage: board.triage ?? {},
+				planReview: board.planReview ?? {},
 			},
 		};
 	}
@@ -1756,6 +1848,15 @@ export class TellService {
 	private async newTask(
 		command: Extract<TellCommand, { verb: "task-new" }>,
 	): Promise<TellAnswer> {
+		const problem = this.ports.orchestrator.placementProblem({
+			title: command.title,
+			...(command.after === undefined ? {} : { after: command.after }),
+			...(command.before === undefined ? {} : { before: command.before }),
+			...(command.deadline === undefined ? {} : { deadline: command.deadline }),
+			...(command.scope === undefined ? {} : { scope: command.scope }),
+		});
+		if (problem !== undefined)
+			throw new Error(`task new refused: ${problem}. Nothing was made.`);
 		const links = await this.checkedLinks(command.links, "");
 		const task = this.ports.orchestrator.newTask({
 			title: command.title,
@@ -1769,14 +1870,13 @@ export class TellService {
 				? {}
 				: { estimate: estimateOf(command.estimate) }),
 			...(command.scope === undefined ? {} : { scope: command.scope }),
-			...(command.integrates === undefined
-				? {}
-				: { integrates: command.integrates }),
 		});
 		const next =
 			task.plan.state === "waiting"
-				? "It waits in the plan: it is dispatched once what is before it is satisfied (task.runnable)."
-				: `Bind its agents with 'agent new --task ${String(task.id)}' / 'issue assign --task ${String(task.id)}' / 'task bind ${String(task.id)} <a>'.`;
+				? "It waits in the plan: it is dispatched once what is before it is satisfied (task.unowned says so, if its turn has come)."
+				: task.plan.queue === undefined || task.plan.queue.scheduled
+					? `Bind its agents with 'agent new --task ${String(task.id)}' / 'issue assign --task ${String(task.id)}' / 'task bind ${String(task.id)} <a>'.`
+					: `It is ${String(task.plan.queue.position)} in the run queue: it starts when a slot frees and it is at the head (task order ${String(task.id)} puts it first).`;
 		return {
 			message: [
 				`Made ${taskLine(task)}. ${next}`,
@@ -1790,6 +1890,15 @@ export class TellService {
 	private editTask(
 		command: Extract<TellCommand, { verb: "task-edit" }>,
 	): TellAnswer {
+		this.checkRev(command.id, command.rev);
+		if (command.scope !== undefined) {
+			const problem = this.ports.orchestrator.placementProblem({
+				id: command.id,
+				scope: command.scope,
+			});
+			if (problem !== undefined)
+				throw new Error(`task edit refused: ${problem}. Nothing was changed.`);
+		}
 		const task = this.ports.orchestrator.editTask(command.id, {
 			...(command.title === undefined ? {} : { title: command.title }),
 			...(command.memo === undefined ? {} : { memo: command.memo }),
@@ -1824,15 +1933,41 @@ export class TellService {
 		const tasks = this.ports.orchestrator.tasks();
 		return {
 			message: planText(tasks, board, this.clock.now(), all),
+			// `task plan --json` (docs/orchestrator.md, "The plan as data"):
+			// what a review reads and edits from — each task's rev to pass as
+			// --rev, its place, deadline and risk, the run queue, the gates
+			// with their checks, and the questions open.
 			data: {
 				tasks: tasks
 					.filter((one) => all || one.status !== "done")
 					.map((one) => ({
 						id: one.id,
 						title: one.title,
+						rev: one.rev,
 						status: one.status,
 						plan: one.plan,
+						agents: one.agents.map((agent) => ({
+							id: agent.agentId,
+							name: agent.name,
+							live: agent.live,
+							...(agent.status === undefined ? {} : { status: agent.status }),
+						})),
+						questions: one.escalations
+							.filter((esc) => esc.state === "open")
+							.map((esc) => ({
+								esc: esc.id,
+								title: esc.title,
+								...(esc.agentId === undefined ? {} : { agent: esc.agentId }),
+							})),
 					})),
+				...(board.plan.run === undefined
+					? {}
+					: {
+							run: {
+								...board.plan.run,
+								words: `実行中 ${String(board.plan.run.running.length)}/${String(board.plan.run.limit)}${(board.plan.run.stalled ?? []).length === 0 ? "" : ` · 停滞 ${String(board.plan.run.stalled!.length)}`}`,
+							},
+						}),
 				gates: board.plan.gates,
 				...(board.plan.nextAt === undefined
 					? {}
@@ -1849,7 +1984,7 @@ export class TellService {
 		// reporting them.
 		for (const one of task.escalations) this.acknowledgeEscalation(one);
 		const lines = [
-			taskLine(task),
+			`${taskLine(task)} (rev ${String(task.rev)})`,
 			...taskDetailLines(task, now),
 			...task.escalations.flatMap((one) => ["", ...escalationLines(one)]),
 		];
@@ -1930,6 +2065,12 @@ export class TellService {
 			...(command.scopes === undefined ? {} : { scopes: command.scopes }),
 			...(command.branches === undefined ? {} : { branches: command.branches }),
 			...(command.after === undefined ? {} : { after: command.after }),
+			...(command.agent === undefined
+				? {}
+				: { agentId: this.boundAgentId(task.id, command.agent) }),
+			...(this.caller?.agentId === undefined
+				? {}
+				: { raisedBy: this.caller.agentId }),
 		});
 		this.memory.markAnswerSeen(callerKey(this.caller), made.id);
 		if (made.state === "waiting")
@@ -1943,6 +2084,7 @@ export class TellService {
 				(command.review === true
 					? " A review: on 完了, task done; on 直してほしい, have it fixed and raise a new review (--review) of the result."
 					: "") +
+				releasedGateWords(made) +
 				attachedWords(attachments) +
 				warningWords(briefWarnings(brief)),
 			data: made,
@@ -2016,23 +2158,32 @@ export class TellService {
 	private listEscalations(
 		state: "waiting" | "open" | "answered" | "withdrawn" | undefined,
 		task: number | undefined,
+		cause: string | undefined,
 	): TellAnswer {
+		// By cause, every state unless one is named: which deliveries raise questions.
 		const all = this.ports.orchestrator
 			.escalations()
 			.filter(
 				(one) =>
-					(state === undefined ? one.state === "open" : one.state === state) &&
-					(task === undefined || one.taskId === task),
+					(state === undefined
+						? cause !== undefined || one.state === "open"
+						: one.state === state) &&
+					(task === undefined || one.taskId === task) &&
+					(cause === undefined ||
+						(one.cause?.kinds ?? ["unknown"]).includes(cause)),
 			);
 		const now = this.clock.now();
 		return {
 			message:
 				all.length === 0
-					? `No ${state ?? "open"} escalations.`
+					? `No ${state ?? (cause === undefined ? "open" : "")} escalations${cause === undefined ? "" : ` raised in ${cause}`}.`.replace(
+							"No  ",
+							"No ",
+						)
 					: all
 							.map(
 								(one) =>
-									`#${String(one.id)}  ${one.state}  task=${String(one.taskId)}  ${span(now - (one.answer?.at ?? one.withdrawn?.at ?? one.question.at))}  ${one.title}`,
+									`#${String(one.id)}  ${one.state}  task=${String(one.taskId)}  ${span(now - (one.answer?.at ?? one.withdrawn?.at ?? one.question.at))}  ${one.title}${one.cause === undefined ? "" : `  (起票のきっかけ: ${causeWords(one.cause)})`}`,
 							)
 							.join("\n"),
 			data: { escalations: all },
@@ -2404,6 +2555,24 @@ export class TellService {
 		const all = this.ports
 			.workspaces()
 			.flatMap((workspace) => workspace.agents);
+		// `task=T`: the one agent the task names (`pickTaskAgent`), open now.
+		const typed = /^(?:task=|#|T)(\d{1,9})$/u.exec(name.trim());
+		if (typed !== null && this.ports.orchestrator.pickAgent !== undefined) {
+			const id = Number(typed[1]);
+			const task = this.task(id);
+			const pick = this.ports.orchestrator.pickAgent(id, true);
+			const found =
+				pick === undefined
+					? undefined
+					: all.find((agent) => agent.id === pick.agent.agentId);
+			if (found === undefined)
+				throw new Error(
+					task.agents.length === 0
+						? `no agent has worked on task #${String(id)}: start one (agent new --task ${String(id)}).`
+						: `none of task #${String(id)}'s agents is open now: bring one back with 'devhub --tell agent resume task=${String(id)}'.`,
+				);
+			return found;
+		}
 		const exact = all.filter(
 			(agent) => agent.id === name || agent.name === name,
 		);
@@ -4211,9 +4380,13 @@ export class TellService {
 			return answer;
 		}
 		const token = `task=${String(target.task.id)}`;
+		const chosen = pickedWords(
+			target.pick,
+			target.live === undefined ? "を再開" : "は開いている",
+		);
 		if (target.live !== undefined)
 			return {
-				message: `${token}'s agent ${target.agent.name} (${target.live}) is open now: nothing to resume — talk to it with 'devhub --tell agent send ${target.live.slice(0, 8)} …'.`,
+				message: `${chosen}${token}'s agent ${target.agent.name} (${target.live}) is open now: nothing to resume — talk to it with 'devhub --tell agent send ${target.live.slice(0, 8)} …'.`,
 				data: {
 					agentId: target.live,
 					task: target.task.id,
@@ -4221,7 +4394,8 @@ export class TellService {
 				},
 			};
 		const waiting: string[] = [];
-		if (target.task.status !== "done") waitingProblem(target.task, waiting);
+		if (target.task.status !== "done" && command.byPerson !== true)
+			waitingProblem(target.task, waiting);
 		if (waiting.length > 0) throw new Error(`${waiting[0]!}.`);
 		const agent = target.agent;
 		const session = agent.sessions.at(-1);
@@ -4275,7 +4449,7 @@ export class TellService {
 		if (command.prompt !== undefined)
 			this.ports.queueText(data.agentId, withTaskMemo(command.prompt, task));
 		return {
-			message: `${answer.message}\nIt is ${token}'s agent ${agent.name} (was ${agent.agentId}), back on its conversation.${command.prompt === undefined ? "" : task.memo === undefined ? " It is told the prompt once it is ready." : " It is told the prompt, with the task's memo, once it is ready."}`,
+			message: `${chosen}${answer.message}\nIt is ${token}'s agent ${agent.name} (was ${agent.agentId}), back on its conversation.${command.prompt === undefined ? "" : task.memo === undefined ? " It is told the prompt once it is ready." : " It is told the prompt, with the task's memo, once it is ready."}`,
 			data: {
 				...(answer.data as object),
 				task: task.id,
@@ -5733,6 +5907,17 @@ function taskDetailLines(task: TaskWire, now: number): string[] {
 				]),
 		`agents: ${agentsLine(task)}`,
 		...planLines(task, now),
+		...(task.metGates === undefined
+			? []
+			: [
+					`gates met (deleted): ${task.metGates
+						.slice(-3)
+						.map(
+							(one) =>
+								`gate ${String(one.gate)} ${one.words} 満たされて削除 (${clockWords(one.at)}, ${one.how})`,
+						)
+						.join("; ")}`,
+				]),
 		...(task.memo === undefined ? [] : [memoLineOf(task.memo)]),
 		...(task.request === undefined
 			? []
@@ -5752,11 +5937,50 @@ function taskDetailLines(task: TaskWire, now: number): string[] {
 	];
 }
 
+/**
+ * Which of a task's agents `task=T` chose and why, and how to name another
+ * (`pickTaskAgent`), as the first lines of a reply; empty when it named one
+ * itself.
+ */
+function pickedWords(
+	pick: TaskAgentPick | undefined,
+	verb: "を再開" | "は開いている",
+): string {
+	if (pick === undefined) return "";
+	const agent = pick.agent;
+	const head = `agent=${agent.agentId.slice(0, 8)} (${agent.name}) ${verb}: ${pickWords(pick)}.`;
+	if (pick.others.length === 0) return `${head}\n`;
+	return `${head} The task's others — name one to target it: ${pick.others.map((one) => `agent=${one.agentId.slice(0, 8)} (${one.name})`).join(", ")} (agent resume <id> / agent send <id>).\n`;
+}
+
+/**
+ * The gates a question took off its task when shown, as `escalation new`
+ * says them: asking means the situation changed.
+ */
+function releasedGateWords(one: EscalationWire): string {
+	const gates = one.gatesReleased ?? [];
+	if (gates.length === 0) return "";
+	return ` Asking means the situation changed, so the gates before task=${String(one.taskId)} no longer hold it (the answer does): ${gates.map(releasedGateLine).join("; ")}. Once answered, put back only what is still needed.`;
+}
+
+/** `gate=5 「Bob の承認」 (out of the plan)`. */
+function releasedGateLine(
+	gate: NonNullable<EscalationWire["gatesReleased"]>[number],
+): string {
+	return `gate=${String(gate.id)} ${gate.words} (${gate.whole ? "out of the plan" : "its edge to the task only"})`;
+}
+
 /** An escalation, its question and its answer, as `escalation show` prints it. */
 function escalationLines(one: EscalationWire): string[] {
 	return [
 		`#${String(one.id)} ${one.title}  [${one.state}]`,
+		`起票のきっかけ: ${one.cause === undefined ? "unknown (recorded only since DevHub records it)" : causeWords(one.cause)}`,
 		...(one.links.length === 0 ? [] : [`links: ${one.links.join(" ")}`]),
+		...(one.gatesReleased === undefined
+			? []
+			: [
+					`gates released when asked: ${one.gatesReleased.map(releasedGateLine).join("; ")}`,
+				]),
 		`--- the question, ${new Date(one.question.at).toISOString()}`,
 		one.question.markdown,
 		...(one.question.options === undefined
@@ -5843,6 +6067,13 @@ function withTaskMemo(prompt: string, task: TaskWire | undefined): string {
  * plan gets no agent until what is before it is satisfied.
  */
 function waitingProblem(task: TaskWire, missing: string[]): void {
+	const queue = task.plan.queue;
+	if (task.status !== "done" && queue !== undefined && !queue.scheduled) {
+		missing.push(
+			`task #${String(task.id)} is ${String(queue.position)} in the run queue and it is not its turn: the running slots are full (devhub --tell task plan shows what runs, of how many). It starts when it is at the head and a slot frees; to start it sooner, put it first (task order ${String(task.id)}). A task holds a slot only while an agent of it is at work`,
+		);
+		return;
+	}
 	if (task.status === "done" || task.plan.state !== "waiting") return;
 	const pending = task.plan.after.filter((one) => !one.satisfied);
 	missing.push(
@@ -5915,11 +6146,6 @@ function planLines(task: TaskWire, now: number): string[] {
 					"unplaced: no deadline of its own or derived — put it before a goal (task before), or give it one (task deadline)",
 				]
 			: []),
-		...(plan.integrates === undefined
-			? []
-			: [
-					`integrates: ${plan.integrates.map((id) => `task=${String(id)}`).join(" ")}`,
-				]),
 	];
 }
 
@@ -5932,12 +6158,18 @@ function conflictWarnings(board: OrchestratorBoardWire, id: number): string[] {
 				one.clause === "scope_conflict" &&
 				one.key.includes(`t${String(id)}`),
 		)
-		.map((one) => `flagged: ${one.line.replace(/^[^—]*— /u, "")}`);
+		.map(
+			(one) => `flagged: ${one.clause}: ${one.line.replace(/^[^—]*— /u, "")}`,
+		);
 }
 
 /** `gate=3 open (#123 が閉じたら) by upstream maintainer → t7`. */
 function gateLine(gate: GateWire): string {
-	return `gate=${String(gate.id)} ${gate.state} (${gate.conditions.map((one) => one.words).join(" | ")}) by ${gate.by}${gate.before.length === 0 ? "" : ` → ${gate.before.join(" ")}`}${gate.stalled === true ? " — stalled" : ""}${gate.migrated === true ? " — satisfier unknown (made from a wait)" : ""}`;
+	const check =
+		gate.check === undefined
+			? ""
+			: ` — checked every ${String(Math.round(gate.check.everyMs / 60_000))}m${gate.check.lastAt === undefined ? ", never yet" : `, last ${new Date(gate.check.lastAt).toISOString()}`}`;
+	return `gate=${String(gate.id)} ${gate.state} (${gate.conditions.map((one) => one.words).join(" | ")}) by ${gate.by}${gate.before.length === 0 ? "" : ` → ${gate.before.join(" ")}`}${check}${gate.stalled === true ? " — stalled" : ""}${gate.migrated === true ? " — satisfier unknown (made from a wait)" : ""}`;
 }
 
 /**
@@ -5973,7 +6205,7 @@ export function planText(
 		const task = byRef.get(ref);
 		if (task !== undefined) return all || task.status !== "done";
 		const gate = gates.get(ref);
-		return gate !== undefined && (all || gate.state !== "met");
+		return gate !== undefined;
 	};
 	const nodeLine = (ref: string): string => {
 		const task = byRef.get(ref);
@@ -5992,11 +6224,11 @@ export function planText(
 						: "";
 			const risk =
 				task.plan.risk === undefined ? "" : ` ⚠ ${RISK_WORDS[task.plan.risk]}`;
-			return `${mark} task=${String(task.id)} ${STATUS_WORDS[task.status]} 「${task.title}」${task.plan.estimate === undefined ? "" : ` [${task.plan.estimate}]`}${deadline}${risk}${task.plan.unplaced === true ? " · 未配置" : ""}`;
+			return `${mark} task=${String(task.id)} ${STATUS_WORDS[task.status]} 「${task.title}」 rev ${String(task.rev)}${task.plan.estimate === undefined ? "" : ` [${task.plan.estimate}]`}${deadline}${risk}${task.plan.unplaced === true ? " · 未配置" : ""}${task.plan.place === undefined ? "" : ` · ${placeWords(task.plan.place)!}`}`;
 		}
 		const gate = gates.get(ref);
 		if (gate === undefined) return `◇ ${ref}`;
-		return `${gate.state === "met" ? "◆" : "◇"} gate=${String(gate.id)} ${gate.state} 「${gate.conditions.map((one) => one.short).join(" / ")}」 by ${gate.by}${gate.expectAt === undefined || gate.state === "met" ? "" : ` (予定 ${whenWords(gate.expectAt, now)})`}${gate.stalled === true ? " ⚠ 停滞" : ""}`;
+		return `◇ gate=${String(gate.id)} ${gate.state} 「${gate.conditions.map((one) => one.short).join(" / ")}」 by ${gate.by}${gate.expectAt === undefined ? "" : ` (予定 ${whenWords(gate.expectAt, now)})`}${gate.check === undefined ? "" : ` (確認 ${gate.check.lastAt === undefined ? "まだ" : whenWords(gate.check.lastAt, now)}${gate.check.nextAt === undefined ? "" : ` → 次 ${whenWords(gate.check.nextAt, now)}`})`}${gate.stalled === true ? " ⚠ 停滞" : ""}`;
 	};
 	const walk = (ref: string, depth: number) => {
 		const indent = "  ".repeat(depth);
@@ -6021,17 +6253,34 @@ export function planText(
 		items.length === 0
 			? []
 			: ["", head, ...items.map((one) => `  ${one.line}`)];
+	const task = (id: number) => byRef.get(`t${String(id)}`);
+	const risky = (risk: string) =>
+		open
+			.filter((one) => one.plan.risk === risk)
+			.map((one) => ({ line: `task=${String(one.id)}「${one.title}」` }));
+	const run = board.plan.run;
 	return [
+		...(run === undefined
+			? []
+			: [
+					`実行中 ${String(run.running.length)}/${String(run.limit)}${run.running.length === 0 ? "" : `: ${run.running.map((id) => `task=${String(id)}`).join(", ")}`}${(run.stalled ?? []).length === 0 ? "" : ` · 停滞 ${String(run.stalled!.length)}: ${run.stalled!.map((id) => `task=${String(id)}`).join(", ")}`} · 待ち行列: ${run.queue.length === 0 ? "なし" : run.queue.map((id) => `task=${String(id)}${task(id) === undefined ? "" : `「${task(id)!.title}」`}`).join(" → ")}`,
+					"",
+				]),
 		...(lines.length === 0
 			? ["The plan is empty: task new makes a node."]
 			: lines),
-		...section("unplaced (no deadline, own or derived):", of("unplaced")),
+		...section(
+			"unplaced (no deadline, own or derived):",
+			open
+				.filter((one) => one.status !== "done" && one.plan.unplaced === true)
+				.map((one) => ({ line: `task=${String(one.id)}「${one.title}」` })),
+		),
 		...section("deadlines at risk:", [
-			...of("behind"),
-			...of("late"),
-			...of("overdue"),
+			...risky("behind"),
+			...risky("late"),
+			...risky("overdue"),
 		]),
-		...section("scope conflicts:", of("scope_conflict")),
+		...section("scope conflicts:", risky("scope_conflict")),
 		...section("stalled (nudge these, not what waits on them):", of("stalled")),
 		...(board.plan.nextAt === undefined
 			? []

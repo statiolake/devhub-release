@@ -12,6 +12,7 @@ import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import type { ExecRequest, ExecResult } from "../../runtime/runtime.js";
 import {
 	fileSelection,
+	resolveInFolders,
 	resolvePathCandidates,
 	type PathMachine,
 } from "./pathLinks.js";
@@ -126,5 +127,36 @@ describe("fileSelection", () => {
 		expect(() => fileSelection({ kind: "line", line: 0, column: 1 })).toThrow();
 		expect(() => fileSelection({ kind: "lines", from: 5, to: 2 })).toThrow();
 		expect(() => fileSelection("12")).toThrow();
+	});
+});
+
+describe("resolveInFolders", () => {
+	let root: string;
+	beforeEach(() => {
+		root = mkdtempSync(join(tmpdir(), "devhub-path-folders-"));
+		for (const one of ["orch", "wt-a/src", "wt-b/src"])
+			mkdirSync(join(root, one), { recursive: true });
+		writeFileSync(join(root, "wt-a", "src", "a.ts"), "");
+		writeFileSync(join(root, "wt-b", "src", "a.ts"), "");
+		writeFileSync(join(root, "wt-b", "src", "b.ts"), "");
+	});
+	afterEach(() => rmSync(root, { recursive: true, force: true }));
+
+	it("looks for a relative path in each folder in turn, the first that has it winning; an absolute one once", async () => {
+		const host = machine(root);
+		const answers = await resolveInFolders(
+			host,
+			join(root, "orch"),
+			[join(root, "wt-a"), join(root, "wt-b")],
+			["src/a.ts", "src/b.ts", "src/none.ts", `${root}/wt-a/src/a.ts`],
+		);
+		expect(answers).toEqual([
+			`${root}/wt-a/src/a.ts`,
+			`${root}/wt-b/src/b.ts`,
+			null,
+			`${root}/wt-a/src/a.ts`,
+		]);
+		// The orchestrator's folder, then each worktree for what was missing.
+		expect(host.exec).toHaveBeenCalledTimes(3);
 	});
 });

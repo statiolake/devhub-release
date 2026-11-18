@@ -1,7 +1,7 @@
 /**
  * The invariant DevHub holds the orchestrator to, and the subjects that
- * break it: what `needs_action` says (`docs/orchestrator.md`, "The
- * invariant").
+ * break it: what the changes say (`STATE_TYPES`, `events.ts`;
+ * `docs/orchestrator.md`, "The invariant").
  *
  * Everything is said about **tasks** (`model/tasks.ts`). Every open task
  * is, in exactly one way, settled:
@@ -13,38 +13,47 @@
  *   not stopping; a maintenance turn is not work).
  *
  * Otherwise it **needs action** (要対応, a flag on the task, not a status):
- * `no_agent` (処理中 with no bound agent open) or `idle` (its bound agents
- * all stopped).
+ * `task.unowned` (処理中 with no bound agent open) or `task.stalled` (its
+ * bound agents all stopped: nobody is moving it).
  *
  * Work outside tasks is said so it gets one:
  *
  * - **a managed agent** (the orchestrator is never one) bound to no open
- *   task: `no_task`, whatever it is doing — the charter asks the
+ *   task: `agent.untasked`, whatever it is doing — the charter asks the
  *   orchestrator to give it a task, or stop it;
  * - **an item of the population** — an open Issue or pull request of the
  *   registered Projects (`[orchestrator.github] projects`) assigned to the
- *   viewer (`githubItems.ts`) — that no open task links: `no_task`. One an
+ *   viewer (`githubItems.ts`) — that no open task links: `item.unowned`. One an
  *   agent the person started is on (meta `issue=` naming it, an unmanaged
  *   agent) is the person's own, and left out.
  *
  * **The plan** adds its own subjects (`PlanNeed`, read by the service off
  * `model/plan.ts`): a task that is unplaced, a deadline behind or past, a
- * scope conflict, and the deepest stalled node of a chain of waiting.
+ * scope conflict, the deepest stalled gate of a chain of waiting — and a
+ * question DevHub withdrew because its premise moved.
  *
  * A line names the subject and the clause, never its state: the state is
  * `devhub --tell task show` / `status`. A subject is said on its edges
- * (`edge`: entering, its clause changing — `events.ts`), not while it
- * stands.
+ * (`edge`: entering, its clause changing — `events.ts`), never again while
+ * it stands but again every `state_resend`, whole (`events.ts`).
  */
 
+import { itemRef } from "../../model/gateConditions.js";
+import {
+	quietLaneOf,
+	type QuietLane,
+} from "../../model/orchestratorSettings.js";
 import { agentAtWork } from "../../model/domain.js";
 import type { TaskStatus } from "../../model/tasks.js";
 import {
 	breachWords,
+	stateTypeOf,
+	isState,
 	needsActionWords,
 	shortId,
 	subjectOf,
 	type Breach,
+	type StateEvent,
 	type EventAgent,
 	type EventItem,
 	type EventTask,
@@ -59,6 +68,10 @@ export interface PlanNeed {
 	readonly node: string;
 	readonly title?: string;
 	readonly breach: Breach;
+	/** Lines under it, each whole (`gate.check`: one per gate due). */
+	readonly lines?: readonly string[];
+	/** How long it stands before it is said again (absent: `state_resend`). */
+	readonly resendMs?: number;
 }
 
 /**
@@ -82,6 +95,10 @@ export interface PullFacts {
 	readonly unresolved: number;
 	/** Its head commit's checks; `none` when nothing reported. */
 	readonly checks: "passing" | "failing" | "pending" | "none";
+	readonly title?: string;
+	/** Its diff in lines, when read. */
+	readonly additions?: number;
+	readonly deletions?: number;
 }
 
 /**
@@ -98,7 +115,19 @@ export interface ItemFacts {
 	readonly projects: readonly {
 		readonly project: string;
 		readonly lane: string | null;
+		/** The lane's option id: a quiet lane matches by it when it has one. */
+		readonly laneId?: string;
 	}[];
+	/**
+	 * `projects` may not be all: GitHub did not give every Project it is on
+	 * (`ReadItem.boardsPartial`). With `projects` empty, it is then not known
+	 * to be on no registered Project.
+	 */
+	readonly projectsPartial?: true;
+	/** Its assignees' logins, as read. */
+	readonly assignees?: readonly string[];
+	/** An Issue closed: why, when GitHub says (`stateReason`). */
+	readonly stateReason?: "completed" | "not_planned" | "duplicate";
 	/**
 	 * Its pull request: a pull request item's own; an Issue's, the one that
 	 * closes it (the open one, else the latest).
@@ -134,7 +163,41 @@ export interface InvariantTask {
 	readonly agents: readonly string[];
 	/** Its open escalations, by id. */
 	readonly escalations: readonly number[];
+	/**
+	 * What was before it in the plan, all satisfied (`task=12 完了`,
+	 * `gate=3 met (…)`): what freed it, told when `task.unowned` begins.
+	 */
+	readonly freedBy?: readonly string[];
+	/**
+	 * Just unfrozen by an answer — still on its way to the agent, being
+	 * handled by a fork, or handled a moment ago (`HANDLED_SETTLE_MS`; with
+	 * no fork, `STALL_GRACE_MS` from its delivery): nobody is expected to
+	 * have moved it yet, so its idle agents are not a stall. Otherwise a
+	 * task able to move whose agents are all idle is stalled at once.
+	 */
+	readonly settling?: boolean;
+	/**
+	 * Gates before it that wait only on its own work (`Plan.selfHeld`),
+	 * which hold nothing: said on its line, so nobody waits for them.
+	 */
+	readonly voidGates?: readonly number[];
 }
+
+/**
+ * The cap on an answer's unfreeze window when DevHub cannot see its
+ * handling end (delivered with no fork: Codex, `fork_deliveries = false`):
+ * from its delivery, the task's idle agents are not a stall for this long.
+ * A task able to move whose agents are all idle is otherwise `task.stalled`
+ * at once (`OrchestratorService.#settling`).
+ */
+export const STALL_GRACE_MS = 10 * 60_000;
+
+/**
+ * After the fork that handled an answer ended: how long its idle agents
+ * are still not a stall, for the agent it told to go on to be seen
+ * starting (a message to an idle agent starts its turn within a moment).
+ */
+export const HANDLED_SETTLE_MS = 60_000;
 
 export interface InvariantInput {
 	/**
@@ -149,6 +212,102 @@ export interface InvariantInput {
 	readonly tasks: readonly InvariantTask[];
 	/** The plan's subjects (`PlanNeed`). */
 	readonly plan?: readonly PlanNeed[];
+	/**
+	 * The run queue's head, as many as there are free slots
+	 * (`OrchestratorService.runQueue`): only these are `task.unowned` — the
+	 * rest of the queue waits its turn, which is no problem. Absent: every
+	 * runnable task with nobody on it is.
+	 */
+	readonly scheduled?: ReadonlySet<number>;
+	/** The slots, for the line: how many run, of how many. */
+	readonly slots?: { readonly running: number; readonly limit: number };
+	/**
+	 * The person's quiet lanes (`[orchestrator.github] quiet_lanes`): a
+	 * task whose Project items are all in one is told to be parked behind a
+	 * lane gate (`parkedOnBoard`).
+	 */
+	readonly quietLanes?: readonly QuietLane[];
+}
+
+/** The items, by URL key, as `parkedOnBoard` looks them up. */
+export function itemsByKey(
+	items: readonly ItemFacts[] | undefined,
+): Map<string, ItemFacts> {
+	const byKey = new Map<string, ItemFacts>();
+	for (const one of items ?? [])
+		if (one.item.url !== undefined) {
+			const key = issueUrlKey(one.item.url);
+			if (!byKey.has(key)) byKey.set(key, one);
+		}
+	return byKey;
+}
+
+/**
+ * Where an item stands against the quiet lanes, as read: `quiet` (open,
+ * in one, with its name), `out` (on a registered Project but closed, or
+ * in no quiet lane: its lane, or none), `none` (read as on no registered
+ * Project), or `unknown` (not read, or its Projects not all given).
+ */
+export type LaneStanding =
+	| { readonly kind: "quiet"; readonly lane: string }
+	| { readonly kind: "out"; readonly why: string }
+	| { readonly kind: "none" }
+	| { readonly kind: "unknown" };
+
+export function laneStanding(
+	item: ItemFacts | undefined,
+	lanes: readonly QuietLane[],
+): LaneStanding {
+	if (item === undefined) return { kind: "unknown" };
+	if (item.projects.length === 0)
+		return item.projectsPartial === true
+			? { kind: "unknown" }
+			: { kind: "none" };
+	if (item.state !== "open")
+		return {
+			kind: "out",
+			why: `${item.state === "merged" ? "マージされた" : "閉じた"}`,
+		};
+	const lane = quietLaneOf(item.projects, lanes);
+	if (lane !== undefined) return { kind: "quiet", lane: lane.status };
+	const now = item.projects
+		.map((one) => one.lane)
+		.filter((one) => one !== null);
+	return {
+		kind: "out",
+		why: now.length === 0 ? "Status が未設定" : `「${now.join("」「")}」にある`,
+	};
+}
+
+/**
+ * Whether task `task` is parked by the person on the board: of the items
+ * it links, those on a registered Project decide — every one of them open
+ * and in a quiet lane, and at least one. An item read as on no registered
+ * Project (a pull request, as a rule) is passed over. One not read, or
+ * read with its Projects not all known, may be on one: no proof, so not
+ * parked. Gives those items (URLs) and their lanes; undefined when not.
+ */
+export function parkedOnBoard(
+	task: { readonly links: readonly string[] },
+	byKey: ReadonlyMap<string, ItemFacts>,
+	lanes: readonly QuietLane[],
+):
+	| { readonly items: readonly string[]; readonly lanes: readonly string[] }
+	| undefined {
+	if (lanes.length === 0) return undefined;
+	const items: string[] = [];
+	const names: string[] = [];
+	for (const link of task.links) {
+		const key = itemLinkKey(link);
+		if (key === undefined) continue;
+		const item = byKey.get(key);
+		const standing = laneStanding(item, lanes);
+		if (standing.kind === "none") continue;
+		if (standing.kind !== "quiet") return undefined;
+		items.push(item!.item.url ?? link);
+		if (!names.includes(standing.lane)) names.push(standing.lane);
+	}
+	return items.length === 0 ? undefined : { items, lanes: names };
 }
 
 /** One subject that breaks the invariant now. */
@@ -163,6 +322,9 @@ export interface NeedsActionSubject {
 	readonly ws?: string;
 	/** The clause it fails: what its line says. */
 	readonly breach: Breach;
+	/** Lines under it, each whole (`gate.check`). */
+	readonly lines?: readonly string[];
+	readonly resendMs?: number;
 	/** Its state, `key=value`: not said, and not an edge (`edge`). */
 	readonly facts: readonly string[];
 }
@@ -261,6 +423,20 @@ function inPopulation(item: ItemFacts): boolean {
 	return item.state === "open" && item.assignedToMe && item.projects.length > 0;
 }
 
+/**
+ * The hint on a parked task's line: its cards are where the person put
+ * them, so it waits behind a lane gate instead of being driven.
+ */
+export function laneHint(
+	task: string,
+	parked: {
+		readonly items: readonly string[];
+		readonly lanes: readonly string[];
+	},
+): string {
+	return `リンクしたカードがすべて静観レーン (${parked.lanes.join("、")}) にある: 人が置いたものなので、task gate new --before ${task} ${parked.items.map((url) => `--until lane-left:${/\/pull\//u.test(url) ? url : itemRef(url)}`).join(" ")} で静観ゲートを付けて待つ (カードがレーンを出たら満たされて削除され、また届く)`;
+}
+
 /** The invariant, read off one moment's state. */
 export function readInvariant(input: InvariantInput): InvariantReading {
 	const { items, agents, tasks } = input;
@@ -305,14 +481,59 @@ export function readInvariant(input: InvariantInput): InvariantReading {
 			return agent === undefined ? [] : [agent];
 		});
 		if (task.status !== "in_progress" || on.some(atWork)) continue;
-		const breach: Breach = { clause: on.length === 0 ? "no_agent" : "idle" };
-		taskBreaches.set(task.id, breach);
+		// Its agents idle, but it has only just become able to move: not yet.
+		if (on.length > 0 && task.settling === true) continue;
+		// Queued past the free slots: it waits its turn, and is no problem.
+		if (
+			on.length === 0 &&
+			input.scheduled !== undefined &&
+			!input.scheduled.has(task.id)
+		)
+			continue;
+		const id = String(task.id);
+		const breach: Breach =
+			on.length === 0
+				? {
+						clause: "unowned",
+						onset: [
+							...(task.freedBy === undefined || task.freedBy.length === 0
+								? []
+								: [
+										`前に置いたものがすべて満たされて実行できるようになった (${task.freedBy.join("、")})`,
+									]),
+							input.slots === undefined
+								? "実行できる"
+								: `実行枠が空いていて、待ち行列でこのタスクの番になった (実行中 ${String(input.slots.running)}/${String(input.slots.limit)})`,
+						].join("。"),
+						detail: `実行できるのに担当のエージェントがいない。エージェントを付けて進める (agent new --task ${id}、前のエージェントを続けるなら agent resume task=${id})。もう要らなければ task done ${id} --note "<理由>"。解決: 紐づくエージェントが作業中になるか、タスクが完了する`,
+					}
+				: {
+						clause: "stalled",
+						detail: `担当 (${on.map((agent) => `agent=${shortId(agent.id)}`).join(", ")}) が止まっていて、誰も進めていない。様子を読んで (agent read) 続きを指示する (agent send / agent resume task=${id}) か、付け替える (agent new --task ${id})。終わっていれば task done ${id} --note "<結果>"。解決: 担当のどれかが作業中になるか、タスクが完了する`,
+					};
+		// The person parked its cards on the board: say how to wait on it.
+		const parked = parkedOnBoard(task, byKey, input.quietLanes ?? []);
+		const onsetBreach: Breach =
+			parked === undefined
+				? breach
+				: {
+						...breach,
+						detail: `${breach.detail ?? ""}。${laneHint(id, parked)}`,
+					};
+		const voided =
+			task.voidGates === undefined || task.voidGates.length === 0
+				? onsetBreach
+				: {
+						...onsetBreach,
+						detail: `${breach.detail ?? ""}${breach.detail === undefined ? "" : "。"}自分の仕事待ちのゲートは無効 (${task.voidGates.map((g) => `gate=${String(g)}`).join(", ")}: 自分の PR / Issue を待っている。待たずに進める。自分の PR や Issue の変化は task.maybe_done などで届く)`,
+					};
+		taskBreaches.set(task.id, voided);
 		needsAction.push({
 			key: `task ${String(task.id)}`,
 			kind: "task",
 			task: { id: task.id, title: task.title },
 			...(on[0] === undefined ? {} : { ws: on[0].ws }),
-			breach,
+			breach: voided,
 			facts: facts(task, on),
 		});
 	}
@@ -330,7 +551,10 @@ export function readInvariant(input: InvariantInput): InvariantReading {
 		);
 		const breach: Breach | undefined =
 			population && linking.length === 0 && !own
-				? { clause: "no_task" }
+				? {
+						clause: "unowned",
+						detail: `自分に割り当てられた ${item.kind === "pr" ? "pull request" : "Issue"} を扱う開いたタスクがない。自分に割り当てられたものは、扱わずに置くと忘れられる: すぐやらないものも必ずタスクにし、いつやるかは待ち行列の順と同時実行数に任せる。タスクにして計画に置き (task new --title … --link ${item.item.url ?? issueToken(item.item)} --before <ゴール> か --deadline)、順番を付ける (task order)。合うタスクがあるなら task link する。解決: 開いたタスクがリンクするか、アイテムが閉じる`,
+					}
 				: undefined;
 		itemStandings.set(key, {
 			key,
@@ -361,7 +585,10 @@ export function readInvariant(input: InvariantInput): InvariantReading {
 			});
 			continue;
 		}
-		const breach: Breach = { clause: "no_task" };
+		const breach: Breach = {
+			clause: "untasked",
+			detail: `管理下のエージェントがどの開いたタスクにも紐づいていない。中身を読んで (agent read ${shortId(agent.id)}) 合うタスクに task bind するか、task new で作って bind する。要らなければ未 push の作業がないか聞いてから agent stop ${shortId(agent.id)}。解決: 開いたタスクに紐づくか、止まる`,
+		};
 		standings.set(agent.id, { settled: false, breach });
 		needsAction.push({
 			key: `agent ${agent.id}`,
@@ -387,6 +614,8 @@ export function readInvariant(input: InvariantInput): InvariantReading {
 				key: need.key,
 			},
 			breach: need.breach,
+			...(need.lines === undefined ? {} : { lines: need.lines }),
+			...(need.resendMs === undefined ? {} : { resendMs: need.resendMs }),
 			facts: [],
 		});
 	return {
@@ -425,9 +654,9 @@ export interface NeedsActionView {
 	/** The dispatcher's subject for it (`subjectOf`). */
 	readonly subject: string;
 	readonly kind: "task" | "issue" | "pr" | "agent" | "plan";
-	/** Its words, as its `needs_action` line has them, without the `[type]`. */
+	/** Its words, as its change line has them, without the `[type]`. */
 	readonly line: string;
-	/** The clause it fails: `idle`, `no_task`. */
+	/** The clause it fails: `unowned`, `stalled`, `behind`. */
 	readonly clause: string;
 	/** Since when it has needed action, as DevHub saw it. */
 	readonly since: number;
@@ -439,19 +668,22 @@ export interface InvariantWatchPorts {
 }
 
 /** The event a subject is said as. */
-function eventOf(subject: NeedsActionSubject): OrchestratorEvent {
+export function eventOf(subject: NeedsActionSubject): StateEvent {
+	const on: StateEvent["subject"] =
+		subject.kind === "task"
+			? { kind: "task", task: subject.task! }
+			: subject.kind === "agent"
+				? { kind: "agent", agent: subject.agent! }
+				: subject.kind === "plan"
+					? subject.plan!
+					: { kind: subject.kind, item: subject.item! };
 	return {
-		type: "needs_action",
-		subject:
-			subject.kind === "task"
-				? { kind: "task", task: subject.task! }
-				: subject.kind === "agent"
-					? { kind: "agent", agent: subject.agent! }
-					: subject.kind === "plan"
-						? subject.plan!
-						: { kind: subject.kind, item: subject.item! },
+		type: stateTypeOf(on, subject.breach),
+		subject: on,
 		...(subject.ws === undefined ? {} : { ws: subject.ws }),
 		breach: subject.breach,
+		...(subject.lines === undefined ? {} : { lines: subject.lines }),
+		...(subject.resendMs === undefined ? {} : { resendMs: subject.resendMs }),
 	};
 }
 
@@ -483,20 +715,20 @@ export class InvariantWatch {
 			if (!this.#since.has(subject.key)) this.#since.set(subject.key, now);
 	}
 
-	/** What a delivery says of the invariant: one `needs_action` per subject. */
+	/** What a delivery says of the invariant: one change per subject. */
 	due(): readonly OrchestratorEvent[] {
 		return this.#reading.needsAction.map(eventOf);
 	}
 
 	/**
-	 * A `needs_action` line's edge (`EventDelivery.edgeKey`): since when its
+	 * A change line's edge (`EventDelivery.edgeKey`): since when its
 	 * subject has needed action, and its clause. A new one is said; the same
 	 * one again is not (the facts under it — an agent's status, a pull
 	 * request's checks — are `status`'s, not a reason to say it again).
 	 * Undefined: the subject does not need action now.
 	 */
 	edge(event: OrchestratorEvent): string | undefined {
-		if (event.type !== "needs_action") return undefined;
+		if (!isState(event)) return undefined;
 		const subject = subjectOf(event);
 		const one = this.#reading.needsAction.find(
 			(candidate) => subjectOf(eventOf(candidate)) === subject,
@@ -522,7 +754,7 @@ export class InvariantWatch {
 			key: subject.key,
 			subject: subjectOf(event),
 			kind: subject.kind,
-			line: event.type === "needs_action" ? needsActionWords(event) : "",
+			line: needsActionWords(event),
 			clause: breachWords(subject.breach),
 			since: this.#since.get(subject.key) ?? this.ports.now(),
 		};

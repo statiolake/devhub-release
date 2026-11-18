@@ -154,26 +154,46 @@ describe("a path in the Agent's prose", () => {
     expect(actions.reportFailure).toHaveBeenCalledTimes(1);
   });
 
-  it("says a file link to nothing as a file not found, not as the native shell", async () => {
-    const actions = fakeActions({ resolvePaths: machineWith([]) });
+  it("draws a Markdown link to nothing as its text, marked so — never a link that fails when followed", async () => {
+    const resolvePaths = machineWith([`${CWD}/notes/here.md`]);
+    const actions = fakeActions({ resolvePaths });
     draw(
       transcriptOf([
         IN_CWD,
-        put(assistant("a1", "See [the notes](notes/gone.md).\n")),
+        put(
+          assistant(
+            "a1",
+            "See [the notes](notes/gone.md) and [these](notes/here.md#L3).\n",
+          ),
+        ),
       ]),
       actions,
     );
     await answered();
-    fireEvent.click(screen.getByText("the notes"));
+    // Asked about before it is drawn, with the prose's words.
+    expect(resolvePaths).toHaveBeenCalledWith(CWD, [
+      "notes/gone.md",
+      "notes/here.md",
+    ]);
+    const gone = screen.getByText("the notes");
+    expect(gone.tagName).toBe("SPAN");
+    expect(gone).toHaveClass("conversation-path-missing");
+    expect(gone).toHaveAttribute(
+      "title",
+      `No such file: notes/gone.md (looked for under ${CWD})`,
+    );
+    fireEvent.click(gone);
     await answered();
     expect(actions.openFile).not.toHaveBeenCalled();
-    expect(actions.reportFailure).toHaveBeenCalledWith(
-      expect.objectContaining({
-        code: "file_not_found",
-        summary: "File not found: notes/gone.md",
-        actions: [],
-      }),
-    );
+    expect(actions.reportFailure).not.toHaveBeenCalled();
+    // The one that is there is a link, at its line.
+    fireEvent.click(screen.getByRole("link", { name: "these" }));
+    await answered();
+    expect(actions.openFile).toHaveBeenCalledWith(`${CWD}/notes/here.md`, {
+      kind: "line",
+      line: 3,
+      column: 1,
+    });
   });
 
   it("is not looked for in a fenced code block, nor while it streams", async () => {

@@ -42,6 +42,7 @@
 import { Buffer } from "node:buffer";
 import type { McpSignIn } from "../../../model/conversation.js";
 import { failureText } from "../../../model/wire.js";
+import { findUrls } from "../../../model/urlText.js";
 import type { LoopbackForward, Runtime } from "../../runtime/runtime.js";
 import type { Pty } from "../../terminal/pty.js";
 
@@ -101,7 +102,6 @@ export function terminalText(printed: string): string {
 		.join("\n");
 }
 
-const URLS = /https?:\/\/[^\s"'<>`]+/gu;
 const LOOPBACK = new Set(["localhost", "127.0.0.1", "[::1]"]);
 
 /**
@@ -110,7 +110,7 @@ const LOOPBACK = new Set(["localhost", "127.0.0.1", "[::1]"]);
  * such URL decides.
  */
 export function callbackPort(text: string): number | undefined {
-	for (const [found] of text.matchAll(URLS)) {
+	for (const { text: found } of findUrls(text)) {
 		// Text that only looked like a URL, or a `redirect_uri` that is not
 		// one, names no port to forward.
 		if (!URL.canParse(found)) continue;

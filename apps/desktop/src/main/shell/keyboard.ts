@@ -219,6 +219,8 @@ export interface ChordHost {
 	 * halves, the conversation and the board (its Terminal tab when shown).
 	 */
 	swapOrchestratorFocus(): void;
+	/** The Orchestrator screen's ターミナル tab, or back to the tab before it. */
+	toggleOrchestratorTerminal(): void;
 	/** Every command, by name — `Cmd+Q :`. */
 	openCommandPalette(): void;
 }
@@ -397,6 +399,9 @@ function perform(
 			return;
 		case "orchestrator-swap-focus":
 			host.swapOrchestratorFocus();
+			return;
+		case "orchestrator-toggle-terminal":
+			host.toggleOrchestratorTerminal();
 			return;
 		case "open-command-palette":
 			host.openCommandPalette();

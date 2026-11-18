@@ -60,8 +60,12 @@ durations and curves:
 | a scroll by the wheel in a terminal or Neovim ("Scrolling")             | 120 ms (`GLIDE_MS`); a key's scroll in Neovim 90 ms (`EASE_MS`) | ease-out cubic `1 - (1 - t)³` | the content's `translateY()` only |
 | panes and Neovim windows as their layout changes (`docs/pane-motion.md`) | 167 ms (zoom 250, a key's step 83, a drag 0; a window or tab switch WinUI's slide, 300 ms) | WinUI's point to point `(0.55, 0.55, 0, 1)` (`paneMotion.ts`) | `translate()` of nested clips and content, `opacity` |
 
-Repeating motion (the activity dots, a spinner) is what something is doing
-now; it is the only motion with no end, and it stops under Reduce Motion.
+Repeating motion (the activity dots, a spinner, the ripple of a グラフ node
+awaiting the person's answer) is what something is doing now; it is the
+only motion with no end, and it stops under Reduce Motion. The ripple is
+slow (2.4 s), scales and fades an absolutely placed `::after` (nothing
+moves), and every node ripples in step; under Reduce Motion its glow
+stays, still (`docs/orchestrator.md`, "The screen").
 
 A theme change is not a motion: the new colours land in one frame
 (`applyPalette` turns transitions off while the variables change).

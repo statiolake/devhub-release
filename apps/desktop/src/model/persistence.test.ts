@@ -109,6 +109,26 @@ describe("projection", () => {
     expect(agent.displayName).toBe("Codex");
   });
 
+  it("restores an Agent saved at work as not read yet: the reading is from before the restart", () => {
+    for (const saved of ["working", "background"] as const) {
+      const model = populatedModel();
+      model.setAgentStatus(AG_A, saved);
+      const state = stateFromSnapshot(model.snapshot());
+      expect(state.workspaces[0].agents[0].status).toBe(saved);
+      const agent = hydrateModel(state, [codex], today()).snapshot()
+        .workspaces[0].agents[0];
+      expect(agent.status).toBe("unknown");
+    }
+    // A status that holds still (idle, waiting) is restored as it was.
+    const model = populatedModel();
+    model.setAgentStatus(AG_A, "idle");
+    const state = stateFromSnapshot(model.snapshot());
+    expect(
+      hydrateModel(state, [codex], today()).snapshot().workspaces[0].agents[0]
+        .status,
+    ).toBe("idle");
+  });
+
   it("round-trips why an Agent is unread", () => {
     const model = populatedModel();
     // Somewhere else, so the Agent that stops working is not being looked at.
@@ -1067,6 +1087,21 @@ describe("store", () => {
     const merged = applySnapshot(freshState(), model.snapshot());
     expect(merged.sidebar.width).toBe(321);
     expect(merged.split.ratio).toBe(0.7);
+  });
+
+  it("keeps the Orchestrator board's share once moved, and leaves the default unwritten", () => {
+    const model = populatedModel();
+    expect(stateFromSnapshot(model.snapshot()).split).not.toHaveProperty(
+      "board_share",
+    );
+    model.setBoardShare(0.6);
+    const state = stateFromSnapshot(model.snapshot());
+    expect(state.split.board_share).toBe(0.6);
+    const back = hydrateModel(state, [], today());
+    expect(back.snapshot().boardShare).toBe(0.6);
+    expect(() =>
+      validateState({ ...state, split: { ratio: 0.55, board_share: 0.95 } }),
+    ).toThrow(StateError);
   });
 });
 

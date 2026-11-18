@@ -1655,17 +1655,62 @@ export function editorWindowArgs(
 		// Not selected here: a file's open selects it once the file is in it
 		// (`showEditorPane`), so a failed start leaves the person where they were.
 		"-d",
+		// The session's first window, always (`editorWindowHooksArgs` keeps
+		// it there): its index, and prefix+number, never change.
+		"-b",
 		"-n",
 		"devhub-nvim",
 		"-P",
 		"-F",
 		"#{pane_id}",
 		"-t",
-		`${session}:`,
+		`${session}:^`,
 		"-c",
 		root,
 		"--",
 		...argv,
+	];
+}
+
+/** The slot of the `window-linked` hook DevHub keeps in a Workspace's session. */
+export const EDITOR_FIRST_HOOK = "window-linked[97]";
+
+/**
+ * The `devhub-nvim` window kept to its one pane and its first place, by
+ * hooks scoped to it and to its Workspace's own (`ws-`) session — never the
+ * server's globals, so the person's tmux config is not touched:
+ *
+ * - a window hook, `window-layout-changed` (it fires for a split, a
+ *   `join-pane` or `move-pane` into it, by key or by command): every pane
+ *   but the editor's is broken out into a window of its own at once — the
+ *   one the person made active (their split) is selected there, others go
+ *   unselected — so the split still happens, only not in the editor's
+ *   window, and the window is never left with panes once Neovim exits;
+ * - a session hook, `window-linked` in its own slot (`EDITOR_FIRST_HOOK`,
+ *   so starting a new Neovim replaces it rather than adding one): a window
+ *   linked in before it (`new-window -b`, `move-window`, `link-window`)
+ *   moves the editor's back to the front. A new window otherwise takes the
+ *   next free index after it; the person's `base-index` and
+ *   `renumber-windows` work as ever.
+ */
+export function editorWindowHooksArgs(
+	session: string,
+	paneId: string,
+): readonly string[] {
+	const breakOut = `#{P:#{?#{!=:#{pane_id},${paneId}},break-pane #{?pane_active,,-d }-s #{pane_id} ; ,}}`;
+	return [
+		"set-hook",
+		"-w",
+		"-t",
+		paneId,
+		"window-layout-changed",
+		`if -F '#{!=:#{window_panes},1}' "run -C -t ${paneId} '${breakOut}'"`,
+		";",
+		"set-hook",
+		"-t",
+		`${session}:`,
+		EDITOR_FIRST_HOOK,
+		`if -F -t ${paneId} '#{?window_start_flag,0,1}' 'move-window -b -s ${paneId} -t ${session}:^'`,
 	];
 }
 
@@ -2516,6 +2561,15 @@ export class TmuxTerminalRuntime {
 			if (!PANE_ID.test(paneId)) {
 				throw shapeFailure("new-window answered with no pane id");
 			}
+			// One pane, the first place: kept so by hooks of its own.
+			const hooks = await this.runTmux(
+				socket,
+				editorWindowHooksArgs(session, paneId),
+				this.contextHome,
+				cancel,
+				deadline,
+			);
+			if (!hooks.success) throw hooks.refusal();
 			return paneId;
 		} finally {
 			release();

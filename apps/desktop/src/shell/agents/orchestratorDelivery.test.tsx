@@ -209,4 +209,20 @@ describe("the mode control", () => {
       `Saving by itself: Claude 5-hour at 82% (80% or more). Back to full when it resets at ${clockTime(resetsAt)}.`,
     );
   });
+
+  it("says beside the control when the nightly switch turned it off, and in the card when it next will", () => {
+    const at = new Date(2026, 10, 17, 21, 0).getTime();
+    mount({ mode: "off", autoOff: { at } });
+    expect(screen.getByText(`${clockTime(at)} に自動で Off`)).toBeVisible();
+    cleanup();
+    mount({
+      mode: "full",
+      autoOff: { nextAt: at },
+      nextDelivery: { human: [], lines: 0, more: 0 },
+    });
+    expect(screen.queryByText(/に自動で Off/u)).toBeNull();
+    expect(card()).toHaveTextContent(
+      `Off by itself at ${clockTime(at)} (auto_off)`,
+    );
+  });
 });

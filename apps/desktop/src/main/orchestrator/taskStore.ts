@@ -50,14 +50,22 @@ import {
 	completeTask,
 	createTask,
 	editTask,
+	autoLinkTask,
 	linkTask,
 	observedAgent,
 	planOf,
 	setDeadline,
 	tasksFromJson,
 	unbindAgent,
+	markWorked,
+	pickTaskAgent,
+	type TaskAgent,
+	type TaskAgentPick,
 	unlinkTask,
 	withEdges,
+	withGateMet,
+	withoutEmptyGates,
+	latestMoment,
 	withoutEdges,
 	type LiveTaskAgent,
 	type NewTask,
@@ -73,6 +81,7 @@ import {
 import {
 	GATE_CONDITIONS_MAX,
 	GateConditionError,
+	checkedGate,
 	type GateCondition,
 	type Satisfier,
 } from "../../model/gateConditions.js";
@@ -90,6 +99,7 @@ import {
 	activateWaiting,
 	answerInFile,
 	raiseEscalation,
+	withdrawMoved,
 	type AnswerOutcome,
 	type BranchHeads,
 	type RaiseOptions,
@@ -154,6 +164,26 @@ const RETIRED_FILES = [
 	"orchestrator-kept.json",
 	"orchestrator-priorities.json",
 ];
+
+/**
+ * Refused: a gate in `ids` that waits only on the work it holds
+ * (`Plan.selfHeld`). Waiting is always on someone else; a task's own pull
+ * request or Issue moving is already its own rules' (task.maybe_done,
+ * auto-linking, task.stalled), so it stays runnable and is driven.
+ */
+function refuseSelfHeld(file: TasksFile, ids: readonly number[]): void {
+	const plan = planOf(file);
+	for (const id of ids) {
+		const why = plan.selfHeld(id);
+		if (why !== undefined)
+			throw new PlanError(
+				`gate=${String(id)} would wait on the work it holds: ${why}. Waiting is always on someone else — a task is not parked behind its own pull request, Issue, their checks, or a task after it. Leave the task runnable: its own PR or Issue moving is said by its own rules (task.maybe_done, task.stalled), and its agent drives it. Nothing was changed.`,
+			);
+	}
+}
+
+/** A lane gate's satisfier when none is named: the person, who moves the card. */
+export const LANE_SATISFIER: Satisfier = { kind: "party", name: "human" };
 
 export class TaskStore {
 	#file: TasksFile;
@@ -359,16 +389,31 @@ export class TaskStore {
 		this.#commit({ ...this.#file, reviewedAt: at });
 	}
 
-	/** The `task.obsolete` notices told (`TasksFile.obsoleteTold`). */
-	get obsoleteTold(): Readonly<Record<string, readonly string[]>> {
-		return this.#file.obsoleteTold ?? {};
+	/** The run queue's order as the orchestrator set it (`TasksFile.queue`). */
+	get queue(): readonly number[] {
+		return this.#file.queue ?? [];
 	}
 
-	setObsoleteTold(told: Readonly<Record<string, readonly string[]>>): void {
-		const { obsoleteTold: _old, ...rest } = this.#file;
-		this.#commit(
-			Object.keys(told).length === 0 ? rest : { ...rest, obsoleteTold: told },
+	/**
+	 * `task order T1 T2 …`: these to the front of the run queue, in this
+	 * order; the rest keep theirs after them. Refused on a task that is not
+	 * open.
+	 */
+	orderQueue(ids: readonly number[]): readonly number[] {
+		for (const id of ids) {
+			const task = this.requireTask(id);
+			if (task.done !== undefined)
+				throw new PlanError(`task #${String(id)} is done: it is in no queue.`);
+		}
+		const front = [...new Set(ids)];
+		const rest = (this.#file.queue ?? []).filter(
+			(one) =>
+				!front.includes(one) &&
+				this.#file.tasks.some((t) => t.id === one && t.done === undefined),
 		);
+		const queue = [...front, ...rest];
+		this.#commit({ ...this.#file, queue });
+		return queue;
 	}
 
 	/** Called after every change, once it is on disk. */
@@ -393,7 +438,6 @@ export class TaskStore {
 	 */
 	createTask(request: NewPlannedTask, now: number): Task {
 		const id = this.#file.nextTask;
-		for (const one of request.integrates ?? []) this.requireTask(one);
 		const made = createTask(id, request, now);
 		let file: TasksFile = {
 			...this.#file,
@@ -446,7 +490,21 @@ export class TaskStore {
 
 	/** Edges added (`to` after `from`): refused whole on a cycle. */
 	addEdges(edges: readonly PlanEdge[], now: number): void {
-		this.#commit(withEdges(this.#file, edges, now));
+		const file = withEdges(this.#file, edges, now);
+		// A gate put before a task (or a task after one) may not wait on
+		// that task's own work.
+		refuseSelfHeld(
+			file,
+			file.gates
+				.filter((one) => this.#selfHeldNow(one.id) === undefined)
+				.map((one) => one.id),
+		);
+		this.#commit(file);
+	}
+
+	/** Why gate `id` holds only its own work in the file as it is. */
+	#selfHeldNow(id: number): string | undefined {
+		return planOf(this.#file).selfHeld(id);
 	}
 
 	removeEdges(edges: readonly PlanEdge[], now: number): void {
@@ -465,10 +523,21 @@ export class TaskStore {
 
 	requireGate(id: number): Gate {
 		const found = this.gate(id);
-		if (found === undefined)
-			throw new PlanError(
-				`there is no gate=${String(id)}. Run 'devhub --tell task plan'.`,
+		if (found === undefined) {
+			const met = this.#file.tasks
+				.flatMap((task) => task.history ?? [])
+				.find((one) => one.gate === id && one.emptied !== true);
+			const emptied = (this.#file.emptiedGates ?? []).find(
+				(one) => one.gate === id,
 			);
+			throw new PlanError(
+				met !== undefined
+					? `gate=${String(id)} was met (${met.how}) and deleted: a met gate holds nothing. To wait again, add a new gate (task gate new).`
+					: emptied !== undefined
+						? `gate=${String(id)} 「${emptied.words}」 was deleted as empty: it held nothing (what it was before was done, or no longer after it). To wait again, add a new gate (task gate new).`
+						: `there is no gate=${String(id)}. Run 'devhub --tell task plan'.`,
+			);
+		}
 		return found;
 	}
 
@@ -488,8 +557,19 @@ export class TaskStore {
 				`a gate takes at most ${String(GATE_CONDITIONS_MAX)} --until (any of).`,
 			);
 		const timesOnly = conditions.every((one) => one.kind === "time");
+		const lanes = conditions.filter((one) => one.kind === "lane-left");
+		if (lanes.length > 0 && lanes.length < conditions.length)
+			throw new GateConditionError(
+				"lane-left: is a lane gate's alone: a gate waiting on cards leaving a quiet lane takes no other --until. Make the other wait a gate of its own.",
+			);
+		// A card leaves a quiet lane when the person moves it.
 		const by: Satisfier | undefined =
-			request.by ?? (timesOnly ? { kind: "clock" } : undefined);
+			request.by ??
+			(timesOnly
+				? { kind: "clock" }
+				: lanes.length > 0
+					? LANE_SATISFIER
+					: undefined);
 		if (by === undefined)
 			throw new GateConditionError(
 				"a gate names who satisfies it: --by agent=<id>, --by task=<t>, or a party outside DevHub (--by 'human: review', --by 'upstream maintainer'). Nobody driving it is what leaves work waiting for ever.",
@@ -523,28 +603,20 @@ export class TaskStore {
 			],
 			now,
 		);
+		refuseSelfHeld(file, [id]);
 		this.#commit(file);
 		return gate;
 	}
 
-	/** A gate met, once (latched): how, in words. Unchanged when met already. */
+	/**
+	 * A gate met: deleted from the plan, its record on each task after it
+	 * (`withGateMet`); a task it alone held is a root. Returned as it was
+	 * met, for the reply. Unknown (met and deleted already): refused.
+	 */
 	gateMet(id: number, how: string, now: number): Gate {
 		const gate = this.requireGate(id);
-		if (gate.satisfied !== undefined) return gate;
-		const met: Gate = { ...gate, satisfied: { at: now, how } };
-		this.#commit({
-			...this.#file,
-			gates: this.#file.gates.map((one) => (one.id === id ? met : one)),
-			// What waits on it moved: counted.
-			tasks: this.#file.tasks.map((one) =>
-				this.#file.edges.some(
-					(edge) => edge.from === gateRef(id) && edge.to === taskRef(one.id),
-				)
-					? { ...one, rev: one.rev + 1, updatedAt: now }
-					: one,
-			),
-		});
-		return met;
+		this.#commit(withGateMet(this.#file, id, how, now));
+		return { ...gate, satisfied: { at: now, how } };
 	}
 
 	/** Who satisfies it, or when it is expected, changed. */
@@ -573,6 +645,45 @@ export class TaskStore {
 						...(edit.expectAt === undefined ? {} : { expectAt: edit.expectAt }),
 					}),
 			...(edit.note === undefined ? {} : { note: edit.note }),
+		};
+		const file = {
+			...this.#file,
+			gates: this.#file.gates.map((one) => (one.id === id ? next : one)),
+		};
+		if (edit.by !== undefined) refuseSelfHeld(file, [id]);
+		this.#commit(file);
+		return next;
+	}
+
+	/**
+	 * `task gate wait`: a gate DevHub cannot check was checked and is not
+	 * met yet — what was checked, and when. Its next check is its interval
+	 * from now (`Plan.checkDueAt`). Refused on any other gate, one met, and
+	 * one not armed yet (nothing before it is satisfied: there is nothing to
+	 * check).
+	 */
+	gateChecked(id: number, note: string, now: number): Gate {
+		const gate = this.requireGate(id);
+		if (gate.satisfied !== undefined)
+			throw new GateConditionError(
+				`gate=${String(id)} is met already (${gate.satisfied.how}).`,
+			);
+		if (!checkedGate(gate.conditions))
+			throw new GateConditionError(
+				`gate=${String(id)} is read by DevHub itself (${gate.conditions.map((one) => one.kind).join(", ")}): there is nothing to answer.`,
+			);
+		if (planOf(this.#file).gateState(id) !== "open")
+			throw new GateConditionError(
+				`gate=${String(id)} is not armed yet: what is before it is not satisfied, so it is not asked about.`,
+			);
+		const text = note.trim();
+		if (text === "")
+			throw new GateConditionError(
+				'task gate wait needs --note "<what was checked>": the evidence that it is not met yet.',
+			);
+		const next: Gate = {
+			...gate,
+			checked: { at: now, note: text.slice(0, 300) },
 		};
 		this.#commit({
 			...this.#file,
@@ -606,55 +717,6 @@ export class TaskStore {
 		});
 	}
 
-	/**
-	 * A merge conflict between tasks `a` and `b`, reported: an integration
-	 * task, owned by `owner` (bound to it), that brings their changes
-	 * together. It comes after whichever of them is done (its change landed)
-	 * and before whichever is open (it cannot land until the conflict is
-	 * resolved); with both open, before both.
-	 */
-	integrate(
-		request: {
-			readonly a: number;
-			readonly b: number;
-			readonly scopes: readonly string[];
-			readonly owner?: { readonly agentId: string; readonly name: string };
-			readonly note?: string;
-		},
-		now: number,
-	): Task {
-		const a = this.requireTask(request.a);
-		const b = this.requireTask(request.b);
-		if (a.id === b.id)
-			throw new PlanError("a merge conflict is between two tasks.");
-		const scopes =
-			request.scopes.length > 0
-				? request.scopes
-				: [...new Set([...(a.scope ?? []), ...(b.scope ?? [])])];
-		const sides = [a, b];
-		const made = this.createTask(
-			{
-				title: `統合: #${String(a.id)} と #${String(b.id)} のマージ衝突`,
-				scope: scopes,
-				integrates: [a.id, b.id],
-				...(request.owner === undefined
-					? {}
-					: { owner: request.owner.agentId }),
-				...(request.note === undefined ? {} : { memo: request.note }),
-				after: sides
-					.filter((one) => one.done !== undefined)
-					.map((one) => taskRef(one.id)),
-				before: sides
-					.filter((one) => one.done === undefined)
-					.map((one) => taskRef(one.id)),
-			},
-			now,
-		);
-		return request.owner === undefined
-			? made
-			: this.bind(made.id, [request.owner], now);
-	}
-
 	link(
 		id: number,
 		links: readonly string[],
@@ -662,6 +724,13 @@ export class TaskStore {
 		now: number,
 	): Task {
 		return this.#replace(linkTask(this.requireTask(id), links, labels, now));
+	}
+
+	/** DevHub's own link (`autoLinkTask`): no rev, nothing if nothing is new. */
+	autoLink(id: number, links: readonly string[]): Task {
+		const task = this.requireTask(id);
+		const next = autoLinkTask(task, links);
+		return next === task ? task : this.#replace(next);
 	}
 
 	unlink(id: number, links: readonly string[], now: number): Task {
@@ -769,6 +838,30 @@ export class TaskStore {
 		if (changed) this.#commit({ ...this.#file, tasks });
 	}
 
+	/**
+	 * `agentId` started or ended a turn of work at `now`: its entry on each
+	 * open task it is bound to says so (`pickTaskAgent`). Nothing is written
+	 * when it is bound to none.
+	 */
+	worked(agentId: string, now: number): void {
+		let changed = false;
+		const tasks = this.#file.tasks.map((task) => {
+			if (task.done !== undefined) return task;
+			const next = markWorked(task, agentId, now);
+			if (next !== task) changed = true;
+			return next;
+		});
+		if (changed) this.#commit({ ...this.#file, tasks });
+	}
+
+	/** The agent task `id` names (`pickTaskAgent`), among those `among` allows. */
+	pickAgent(
+		id: number,
+		among?: (agent: TaskAgent) => boolean,
+	): TaskAgentPick | undefined {
+		return pickTaskAgent(this.requireTask(id), this.#file.escalations, among);
+	}
+
 	// --- escalations ---------------------------------------------------------------
 
 	/** Registered by the rules (`escalationRules.ts`): refused when it would break them. */
@@ -804,6 +897,16 @@ export class TaskStore {
 	}
 
 	/**
+	 * Every open escalation whose premise moved, withdrawn by DevHub before
+	 * the person answers (`withdrawMoved`); none: nothing is written.
+	 */
+	withdrawMoved(heads: BranchHeads, now: number): readonly Escalation[] {
+		const result = withdrawMoved(this.#file, now, heads);
+		if (result.withdrawn.length > 0) this.#commit(result.file);
+		return result.withdrawn;
+	}
+
+	/**
 	 * Settled by the person directly (`resolveEscalation`): closed as
 	 * answered, with their words to the agent. The service checks the
 	 * instruction was theirs.
@@ -826,6 +929,18 @@ export class TaskStore {
 			),
 		);
 		return answered;
+	}
+
+	/** `escalation edit --agent`: the question's contact agent, replaced. */
+	setEscalationAgent(id: number, agentId: string): Escalation {
+		const next = { ...this.requireEscalation(id), agentId };
+		this.#commit({
+			...this.#file,
+			escalations: this.#file.escalations.map((one) =>
+				one.id === id ? next : one,
+			),
+		});
+		return next;
 	}
 
 	withdraw(id: number, note: string | undefined, now: number): Escalation {
@@ -853,7 +968,12 @@ export class TaskStore {
 	}
 
 	#commit(file: TasksFile): void {
-		const next: TasksFile = { ...file, version: TASKS_FILE_VERSION };
+		// A gate that holds nothing goes the moment it does, whatever made it
+		// so (a task done, an edge removed, a question releasing it).
+		const next: TasksFile = {
+			...withoutEmptyGates(file, latestMoment(file), this.#file),
+			version: TASKS_FILE_VERSION,
+		};
 		if (this.path !== undefined)
 			this.io.write(this.path, `${JSON.stringify(next, null, 1)}\n`);
 		this.#file = next;

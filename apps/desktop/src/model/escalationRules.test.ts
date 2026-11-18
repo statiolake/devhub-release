@@ -8,6 +8,7 @@ import {
   type NewEscalation,
 } from "./escalations.js";
 import {
+  activateWaiting,
   answerInFile,
   footprintOfEscalation,
   overlapWords,
@@ -20,11 +21,13 @@ import {
   createTask,
   editTask,
   planOf,
+  setDeadline,
   tasksFromJson,
   withEdges,
+  withoutEdges,
   type TasksFile,
 } from "./tasks.js";
-import { taskRef } from "./plan.js";
+import { gateRef, taskRef, type Gate, type NodeRef } from "./plan.js";
 
 const H = 3_600_000;
 const SHA_A = "a".repeat(40);
@@ -217,6 +220,119 @@ describe("independence of open escalations", () => {
   });
 });
 
+// --- asking takes the gates off the task ------------------------------------------
+
+function gateOf(id: number, what: string, satisfied = false): Gate {
+  return {
+    id,
+    conditions: [{ kind: "external", what }],
+    by: { kind: "party", name: "human: Bob" },
+    createdAt: 0,
+    ...(satisfied ? { satisfied: { at: 1, how: "ok" } } : {}),
+  };
+}
+
+/** Tasks 1..count, gates as given, and the edges `from>to` (`t1`, `g5`). */
+function planned(
+  count: number,
+  gates: readonly Gate[],
+  edges: readonly string[],
+): TasksFile {
+  const base = fileWith(count);
+  return {
+    ...base,
+    gates,
+    nextGate: Math.max(0, ...gates.map((one) => one.id)) + 1,
+    edges: edges.map((one) => {
+      const [from, to] = one.split(">") as [NodeRef, NodeRef];
+      return { from, to };
+    }),
+  };
+}
+
+const edgeWords = (file: TasksFile) =>
+  file.edges.map((edge) => `${edge.from}>${edge.to}`).sort();
+
+describe("asking takes the gates off its task", () => {
+  it("takes a gate that held only the task out of the plan, with its edges in, and records it", () => {
+    const base = planned(2, [gateOf(5, "Bob の承認")], ["t1>g5", "g5>t2"]);
+    const { file, escalation } = raise(base, ask(2));
+    expect(file.gates).toEqual([]);
+    expect(edgeWords(file)).toEqual([]);
+    expect(escalation.gatesReleased).toEqual([
+      {
+        id: 5,
+        words: "「Bob の承認」",
+        until: `"external:'Bob の承認'"`,
+        by: `"human: Bob"`,
+        whole: true,
+      },
+    ]);
+    // Only the task's plan moved (rev), not its substance (premiseRev).
+    expect(file.tasks.map((one) => one.rev)).toEqual([1, 2]);
+    expect(file.tasks.map((one) => one.premiseRev)).toEqual([1, 1]);
+    expect(escalation.premise?.tasks).toEqual({ "2": 1 });
+    expect(premiseProblems(file, escalation, heads)).toEqual([]);
+    // It reads back.
+    const back = tasksFromJson(JSON.parse(JSON.stringify(file)));
+    expect(back.escalations[0]!.gatesReleased).toEqual(
+      escalation.gatesReleased,
+    );
+  });
+
+  it("keeps a gate that holds other work, with its other edges, taking only its edge to the task", () => {
+    const base = planned(3, [gateOf(5, "Bob の承認")], ["g5>t2", "g5>t3"]);
+    const { file, escalation } = raise(base, ask(2));
+    expect(file.gates.map((one) => one.id)).toEqual([5]);
+    expect(edgeWords(file)).toEqual(["g5>t3"]);
+    expect(escalation.gatesReleased).toMatchObject([{ id: 5, whole: false }]);
+    expect(planOf(file).taskState(3)).toBe("waiting");
+  });
+
+  it("keeps the task edges, the gates further back and the gates already met", () => {
+    const base = planned(
+      3,
+      [gateOf(4, "前の"), gateOf(5, "済み", true)],
+      ["t1>t3", "g4>t1", "g5>t3"],
+    );
+    const { file, escalation } = raise(base, ask(3));
+    expect(edgeWords(file)).toEqual(["g4>t1", "g5>t3", "t1>t3"]);
+    expect(escalation.gatesReleased).toBeUndefined();
+    expect(file.tasks.map((one) => one.rev)).toEqual([1, 1, 1]);
+  });
+
+  it("takes nothing off for DevHub's own question, nor for one waiting until it is shown", () => {
+    const base = planned(2, [gateOf(5, "Bob の承認")], ["g5>t2"]);
+    const own = raise(base, ask(2, { byDevhub: true }));
+    expect(edgeWords(own.file)).toEqual(["g5>t2"]);
+    expect(own.escalation.gatesReleased).toBeUndefined();
+
+    const first = raise(base, ask(2)).file;
+    expect(edgeWords(first)).toEqual([]);
+    const withGate: TasksFile = {
+      ...first,
+      gates: [gateOf(6, "Carol の承認")],
+      nextGate: 7,
+      edges: [{ from: gateRef(6), to: taskRef(2) }],
+    };
+    const waiting = raiseEscalation(
+      withGate,
+      ask(2, { title: "次", after: [1] }),
+      11,
+    );
+    expect(escalationState(waiting.escalation)).toBe("waiting");
+    expect(edgeWords(waiting.file)).toEqual(["g6>t2"]);
+    // Shown once the first is answered: its gates go then, premise after.
+    const answered = answerInFile(waiting.file, 1, "いいえ", 20, heads).file;
+    const shown = answered.escalations.find((one) => one.id === 2)!;
+    expect(isOpen(shown)).toBe(true);
+    expect(edgeWords(answered)).toEqual([]);
+    expect(shown.gatesReleased).toMatchObject([{ id: 6, whole: true }]);
+    expect(premiseProblems(answered, shown, heads)).toEqual([]);
+    expect(activateWaiting(answered, 30)).toEqual(answered);
+  });
+});
+
 describe('applying "yes": revalidated, idempotent', () => {
   it("carries out the recommendation's action when the premise holds", () => {
     const base = fileWith(2);
@@ -323,6 +439,13 @@ interface Case {
   readonly edits: readonly number[];
   /** Branches that moved after asking. */
   readonly moved: readonly string[];
+  /** Gates, each before the tasks listed (and after the task given). */
+  readonly gates?: readonly { before: number[]; after?: number }[];
+  /**
+   * Plan bookkeeping after asking — a deadline, an estimate, an edge taken
+   * out — on these tasks: it never moves a premise.
+   */
+  readonly bookkeeping?: readonly number[];
 }
 
 function generate(seed: number): Case {
@@ -379,7 +502,24 @@ function generate(seed: number): Case {
   }
   const edits = next() < 0.3 ? [1 + Math.floor(next() * tasks)] : [];
   const moved = next() < 0.3 ? [pick(BRANCHES)] : [];
-  return { tasks, edges, scopes, requests, edits, moved };
+  const gates: { before: number[]; after?: number }[] = [];
+  const gateCount = Math.floor(next() * 3);
+  for (let index = 0; index < gateCount; index += 1) {
+    const first = 2 + Math.floor(next() * (tasks - 1));
+    const before = [first];
+    // Shared, sometimes: it holds a later task too.
+    if (next() < 0.4 && first < tasks)
+      before.push(first + 1 + Math.floor(next() * (tasks - first)));
+    gates.push({
+      before,
+      ...(next() < 0.5 ? { after: 1 + Math.floor(next() * (first - 1)) } : {}),
+    });
+  }
+  const bookkeeping =
+    next() < 0.6
+      ? [1 + Math.floor(next() * tasks), 1 + Math.floor(next() * tasks)]
+      : [];
+  return { tasks, edges, scopes, requests, edits, moved, gates, bookkeeping };
 }
 
 function build(one: Case): { file: TasksFile; raised: number } {
@@ -389,6 +529,23 @@ function build(one: Case): { file: TasksFile; raised: number } {
     one.edges.map(([a, b]) => ({ from: taskRef(a), to: taskRef(b) })),
     1,
   );
+  (one.gates ?? []).forEach((gate, index) => {
+    const id = index + 1;
+    file = withEdges(
+      {
+        ...file,
+        nextGate: id + 1,
+        gates: [...file.gates, gateOf(id, `g${String(id)}`)],
+      },
+      [
+        ...gate.before.map((to) => ({ from: gateRef(id), to: taskRef(to) })),
+        ...(gate.after === undefined
+          ? []
+          : [{ from: taskRef(gate.after), to: gateRef(id) }]),
+      ],
+      1,
+    );
+  });
   let raised = 0;
   for (const request of one.requests) {
     try {
@@ -399,6 +556,26 @@ function build(one: Case): { file: TasksFile; raised: number } {
     } catch (error) {
       if (!(error instanceof EscalationError)) throw error;
     }
+  }
+  // The plan's bookkeeping after asking: no premise moves.
+  for (const [index, id] of (one.bookkeeping ?? []).entries()) {
+    const at = 10 + index;
+    file = {
+      ...file,
+      tasks: file.tasks.map((task) =>
+        task.id !== id
+          ? task
+          : index % 2 === 0
+            ? setDeadline(
+                task,
+                { at: (500 + index) * H, setAt: at, weight0: 1 },
+                at,
+              )
+            : editTask(task, { estimate: "L" }, at),
+      ),
+    };
+    const edge = file.edges.find((one) => one.to === taskRef(id));
+    if (edge !== undefined) file = withoutEdges(file, [edge], at);
   }
   // The orchestrator moves on after asking: those premises are stale now.
   for (const id of one.edits)
@@ -431,6 +608,7 @@ function endState(file: TasksFile): string {
           : [one.deadline.at, one.deadline.weight0],
     })),
     edges: [...file.edges].map((edge) => `${edge.from}>${edge.to}`).sort(),
+    gates: file.gates.map((one) => one.id),
   });
 }
 
@@ -507,6 +685,17 @@ function runOrder(one: Case, seed: number): { failure?: string; end: string } {
       };
     }
   }
+  // Bookkeeping alone moves no premise: nothing withdrawn as stale.
+  if (one.edits.length === 0 && one.moved.length === 0) {
+    const stale = file.escalations.find(
+      (escalation) => escalation.withdrawn?.stale !== undefined,
+    );
+    if (stale !== undefined)
+      return {
+        failure: `esc=${String(stale.id)} was withdrawn by bookkeeping alone: ${stale.withdrawn!.stale!.join("; ")}`,
+        end: "",
+      };
+  }
   const left = file.escalations.filter(isPending);
   if (left.length > 0)
     return {
@@ -557,6 +746,13 @@ function shrink(one: Case, fails: (candidate: Case) => boolean): Case {
         ...current,
         edges: current.edges.filter((__, at) => at !== index),
       })),
+      ...(current.gates ?? []).map((_, index) => ({
+        ...current,
+        gates: (current.gates ?? []).filter((__, at) => at !== index),
+      })),
+      ...((current.bookkeeping ?? []).length > 0
+        ? [{ ...current, bookkeeping: [] }]
+        : []),
       ...(current.edits.length > 0 ? [{ ...current, edits: [] }] : []),
       ...(current.moved.length > 0 ? [{ ...current, moved: [] }] : []),
     ];
@@ -576,10 +772,14 @@ describe("the invariant: yes to every open escalation, in any order, breaks noth
     let raised = 0;
     let refused = 0;
     let stale = 0;
+    let released = 0;
     for (let seed = 1; seed <= SEEDS; seed += 1) {
       const one = generate(seed);
       const built = build(one);
       raised += built.raised;
+      released += built.file.escalations.filter(
+        (escalation) => escalation.gatesReleased !== undefined,
+      ).length;
       refused += one.requests.length - built.raised;
       stale += one.edits.length + one.moved.length;
       const failure = failureOf(one, seed);
@@ -597,6 +797,8 @@ describe("the invariant: yes to every open escalation, in any order, breaks noth
     expect(raised).toBeGreaterThan(300);
     expect(refused).toBeGreaterThan(100);
     expect(stale).toBeGreaterThan(50);
+    // And questions that take gates off their tasks.
+    expect(released).toBeGreaterThan(50);
   });
 
   it("shrinks a failing case to what still fails", () => {

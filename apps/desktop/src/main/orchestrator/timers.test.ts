@@ -144,11 +144,15 @@ describe("the orchestrator's timers", () => {
 		timers.sync();
 		timers.set("thread", "2m");
 		time.advance(120_000);
-		expect([...sent].sort()).toEqual([
+		// Each says what it is: the person's, or one the orchestrator set.
+		expect([...sent].map((one) => one.split(" — ")[0]).sort()).toEqual([
 			"[timer.elapsed] slack",
 			"[timer.elapsed] slack",
 			"[timer.elapsed] thread",
 		]);
+		expect(
+			sent.find((one) => one.startsWith("[timer.elapsed] thread")),
+		).toContain("あなたが orchestrator timer set で仕掛けたもの");
 		expect(dispatcher.held()).toEqual([]);
 	});
 
@@ -192,6 +196,8 @@ describe("the orchestrator's timers", () => {
 		time.advance(29_000);
 		expect(sent).toEqual([]);
 		time.advance(1_000);
-		expect(sent).toEqual(["[timer.elapsed] slack"]);
+		expect(sent.map((one) => one.split(" — ")[0])).toEqual([
+			"[timer.elapsed] slack",
+		]);
 	});
 });

@@ -19,6 +19,7 @@ import {
 } from "react";
 import ReactMarkdown from "react-markdown";
 import remarkGfm from "remark-gfm";
+import { remarkUrls } from "../conversation/remarkUrls";
 import { markdownComponents } from "./DecorationViews";
 import {
   barRects,
@@ -136,6 +137,9 @@ function markStyle(hl: HlTable, name: string): CSSProperties {
 }
 
 /** The colour of a checked box, a bar, a line, unless a node names one. */
+/** GFM, with URLs found by DevHub's rule (`remarkUrls.ts`). */
+const REMARK_PLUGINS = [remarkGfm, remarkUrls];
+
 const ACCENT = "DiagnosticInfo";
 
 const FONT_SIZE: Record<Size, number> = { xs: 10.5, sm: 11.5, md: 13, lg: 15 };
@@ -202,7 +206,7 @@ function MarkdownView({
       {...extra}
     >
       <ReactMarkdown
-        remarkPlugins={[remarkGfm]}
+        remarkPlugins={REMARK_PLUGINS}
         skipHtml
         components={components}
       >

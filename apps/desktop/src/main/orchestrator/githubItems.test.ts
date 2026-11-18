@@ -7,6 +7,7 @@ import {
 	MAX_BACKOFF_MS,
 	MAX_LINKED_ITEMS,
 	nextDelay,
+	parseItem,
 	parseReading,
 	PROJECT_SCOPE_HINT,
 	SEARCH_QUERY,
@@ -39,7 +40,13 @@ function node(one: Node) {
 		nodes: (one.boards ?? [{ ref: "acme/7" }]).map((board) => {
 			const [owner, number] = board.ref.split("/");
 			return {
-				status: board.lane === null ? null : { name: board.lane ?? "Todo" },
+				status:
+					board.lane === null
+						? null
+						: {
+								name: board.lane ?? "Todo",
+								optionId: `opt-${board.lane ?? "Todo"}`,
+							},
 				project: {
 					number: Number(number),
 					title: `Board ${board.ref}`,
@@ -83,6 +90,8 @@ interface Details {
 	decision?: string;
 	unresolved?: number;
 	checks?: string;
+	additions?: number;
+	deletions?: number;
 }
 
 /** What GitHub holds; the fake answers each request from it. */
@@ -148,6 +157,8 @@ function answerFrom(
 				state: "OPEN",
 				isDraft: false,
 				reviewDecision: one.decision ?? null,
+				...(one.additions === undefined ? {} : { additions: one.additions }),
+				...(one.deletions === undefined ? {} : { deletions: one.deletions }),
 				reviewThreads: {
 					nodes: [
 						...Array.from({ length: one.unresolved ?? 0 }, () => ({
@@ -249,7 +260,14 @@ describe("the GitHub items", () => {
 		expect(query).toContain("projectItems(first:20");
 		expect(query).toContain('fieldValueByName(name:"Status")');
 		expect(query).toContain("p0: repositoryOwner(login:$o0)");
-		expect(query).toContain("projectV2(number:$n0){ title }");
+		// Each registered Project: its title and its lanes (the Status options).
+		expect(query).toContain(
+			'projectV2(number:$n0){ title field(name:"Status"){ ... on ProjectV2SingleSelectField{ options{ id name } } } }',
+		);
+		// An item's lane, with its option's id (a quiet lane matches by it).
+		expect(query).toContain(
+			"ProjectV2ItemFieldSingleSelectValue{ name optionId }",
+		);
 		expect(query).not.toMatch(/projectV2\(number:\$n0\)\{ title\s+items/u);
 		expect(query).toContain("l0: resource(url:$u0)");
 		expect(query).toContain("pulls: nodes(ids:$pulls)");
@@ -312,7 +330,13 @@ describe("the GitHub items", () => {
 		const run = world({
 			assigned: [{ kind: "PullRequest", id: "P9", number: 9 }],
 			details: {
-				P9: { decision: "CHANGES_REQUESTED", unresolved: 2, checks: "FAILURE" },
+				P9: {
+					decision: "CHANGES_REQUESTED",
+					unresolved: 2,
+					checks: "FAILURE",
+					additions: 120,
+					deletions: 8,
+				},
 			},
 		});
 		await run.next();
@@ -332,7 +356,13 @@ describe("the GitHub items", () => {
 			review: "changes_requested",
 			unresolved: 2,
 			checks: "failing",
+			// For the PR row: its title, and its diff's size (free with the rest).
+			title: "#9",
+			additions: 120,
+			deletions: 8,
 		});
+		// The query asks the size with the review state.
+		expect(run.asked[1]?.query).toContain("additions deletions");
 		// From then on, one request a pass: the search, carrying the details.
 		expect(run.delays.at(-1)).toBe(90_000);
 		await run.next();
@@ -732,6 +762,41 @@ function raw(
 }
 
 describe("the GitHub items, never silently unread", () => {
+	it("reads why a closed Issue closed in the same answer (stateReason)", () => {
+		expect(githubQuery({ search: { after: null } }).query).toContain(
+			"... on Issue{ id number title url state stateReason",
+		);
+		const one = node({ kind: "Issue", id: "I1", number: 1, state: "CLOSED" });
+		expect(parseItem({ ...one, stateReason: "NOT_PLANNED" })?.stateReason).toBe(
+			"not_planned",
+		);
+		expect(parseItem(one)?.stateReason).toBeUndefined();
+	});
+
+	it("tells an item on no Project from one whose Projects were not all given, in the same answer", () => {
+		const pr = node({ kind: "PullRequest", id: "P1", number: 1, boards: [] });
+		expect(githubQuery({ search: { after: null } }).query).toContain(
+			"projectItems(first:20, includeArchived:false){ pageInfo{ hasNextPage } nodes{",
+		);
+		// Answered in full, empty: on no Project.
+		expect(parseItem(pr)?.boardsPartial).toBeUndefined();
+		// Not answered (a scope missing), cut short, or a card on a Project
+		// the token cannot read: not known to be on none.
+		expect(parseItem({ ...pr, projectItems: null })?.boardsPartial).toBe(true);
+		expect(
+			parseItem({
+				...pr,
+				projectItems: { pageInfo: { hasNextPage: true }, nodes: [] },
+			})?.boardsPartial,
+		).toBe(true);
+		expect(
+			parseItem({
+				...pr,
+				projectItems: { nodes: [{ status: null, project: null }] },
+			})?.boardsPartial,
+		).toBe(true);
+	});
+
 	const scopes = {
 		type: "INSUFFICIENT_SCOPES",
 		message:
@@ -772,7 +837,17 @@ describe("the GitHub items, never silently unread", () => {
 			{
 				data: {
 					viewer: { login: ME },
-					p0: { projectV2: { title: "A" } },
+					p0: {
+						projectV2: {
+							title: "A",
+							field: {
+								options: [
+									{ id: "o1", name: "Todo" },
+									{ id: "o2", name: "ほぼ完了" },
+								],
+							},
+						},
+					},
 					p1: null,
 					l0: null,
 				},
@@ -806,6 +881,11 @@ describe("the GitHub items, never silently unread", () => {
 			"pull request details: Could not resolve to a node with the global id of 'P1'",
 		]);
 		expect(reading.titles.get("acme/7")).toBe("A");
+		expect(reading.lanes.get("acme/7")).toEqual([
+			{ id: "o1", name: "Todo" },
+			{ id: "o2", name: "ほぼ完了" },
+		]);
+		expect(reading.lanes.has("corp/2")).toBe(false);
 	});
 
 	it("says nothing is being read while suspended", () => {

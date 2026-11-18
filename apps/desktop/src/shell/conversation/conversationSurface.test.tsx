@@ -23,6 +23,7 @@ import {
 } from "@testing-library/react";
 import { afterEach, beforeAll, describe, expect, it, vi } from "vitest";
 import {
+  EMPTY_SESSION,
   applyEvent,
   entryId,
   type ConversationEvent,
@@ -198,10 +199,14 @@ describe("every entry kind", () => {
       ),
     });
     draw(
-      transcriptOf([put(assistant("a1", "See [a.ts](src/a.ts#L12)."))]),
+      transcriptOf([
+        { type: "session", session: { ...EMPTY_SESSION, cwd: "/work" } },
+        put(assistant("a1", "See [a.ts](src/a.ts#L12).")),
+      ]),
       actions,
     );
-    fireEvent.click(screen.getByRole("link", { name: "a.ts" }));
+    // A link once main has found the file.
+    fireEvent.click(await screen.findByRole("link", { name: "a.ts" }));
     await vi.waitFor(() =>
       expect(actions.openFile).toHaveBeenCalledWith("/work/src/a.ts", {
         kind: "line",

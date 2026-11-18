@@ -8,6 +8,7 @@ export function taskWire(overrides: Partial<TaskWire> = {}): TaskWire {
   return {
     id: 1,
     title: "ログイン画面の 500 エラーを直す",
+    rev: 1,
     status: "in_progress",
     plan: { state: "runnable", after: [], before: [] },
     links: [],

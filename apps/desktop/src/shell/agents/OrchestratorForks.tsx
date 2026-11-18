@@ -49,9 +49,11 @@ export function forkWords(fork: OrchestratorForkWire): string {
     case "done":
       return "完了";
     case "failed":
-      return fork.routed === true
-        ? `失敗 (オーケストレーターに渡しました): ${fork.failure ?? ""}`
-        : `失敗: ${fork.failure ?? ""}`;
+      return fork.dropped === true
+        ? `取り消し: ${fork.failure ?? ""}`
+        : fork.routed === true
+          ? `失敗 (オーケストレーターに渡しました): ${fork.failure ?? ""}`
+          : `失敗: ${fork.failure ?? ""}`;
   }
 }
 
@@ -83,12 +85,15 @@ export function ForkGroup({
   forks,
   openFork,
   routeFork,
+  dropFork,
 }: {
   readonly forks: readonly OrchestratorForkWire[];
   /** Show fork agent `agentId`'s transcript in the pane. */
   readonly openFork: (agentId: string) => void;
   /** Send failed fork `key`'s delivery to the orchestrator itself. */
   readonly routeFork: (key: string) => void;
+  /** 取り消し: drop a waiting delivery, or a failed one held. */
+  readonly dropFork?: (key: string) => void;
 }) {
   // Open while one is at work: the person sees what runs without a click.
   const [folded, setFolded] = useState(false);
@@ -142,6 +147,7 @@ export function ForkGroup({
                 now={now}
                 openFork={openFork}
                 routeFork={routeFork}
+                {...(dropFork === undefined ? {} : { dropFork })}
               />
             </li>
           ))}
@@ -156,8 +162,10 @@ function ForkLine({
   now,
   openFork,
   routeFork,
+  dropFork,
 }: {
   readonly fork: OrchestratorForkWire;
+  readonly dropFork?: (key: string) => void;
   readonly now: number;
   readonly openFork: (agentId: string) => void;
   readonly routeFork: (key: string) => void;
@@ -199,6 +207,9 @@ function ForkLine({
         {fork.state === "failed" && fork.routed !== true ? (
           <RouteButton onRoute={() => routeFork(fork.key)} />
         ) : null}
+        {fork.state === "failed" && fork.routed !== true && dropFork ? (
+          <DropButton fork={fork} onDrop={() => dropFork(fork.key)} />
+        ) : null}
       </div>
     );
   }
@@ -220,6 +231,9 @@ function ForkLine({
           {fork.state === "failed" && fork.routed !== true ? (
             <RouteButton onRoute={() => routeFork(fork.key)} />
           ) : null}
+          {fork.state === "failed" && fork.routed !== true && dropFork ? (
+            <DropButton fork={fork} onDrop={() => dropFork(fork.key)} />
+          ) : null}
         </div>
         {open ? (
           <p id={detail} className="orchestrator-fork-summary">
@@ -229,7 +243,39 @@ function ForkLine({
       </>
     );
   }
+  if (fork.state === "queued" && dropFork)
+    return (
+      <div className="conversation-background-row">
+        <span className="conversation-background-line">{words}</span>
+        <DropButton fork={fork} onDrop={() => dropFork(fork.key)} />
+      </div>
+    );
   return <span className="conversation-background-line">{words}</span>;
+}
+
+/** 取り消し: this delivery goes nowhere (the person's words asked first, by main). */
+function DropButton({
+  fork,
+  onDrop,
+}: {
+  readonly fork: OrchestratorForkWire;
+  readonly onDrop: () => void;
+}) {
+  return (
+    <button
+      type="button"
+      className="orchestrator-fork-route"
+      aria-label={`取り消し: ${fork.label}`}
+      title={
+        fork.person === true
+          ? "Drop this delivery: your own words, asked before it goes"
+          : "Drop this delivery: it goes nowhere, logged as dropped"
+      }
+      onClick={onDrop}
+    >
+      取り消し
+    </button>
+  );
 }
 
 function RouteButton({ onRoute }: { readonly onRoute: () => void }) {

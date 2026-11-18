@@ -1,5 +1,6 @@
 import { describe, expect, it } from "vitest";
 import {
+  plainInline,
   bareReferences,
   briefProblems,
   briefWarnings,
@@ -195,5 +196,31 @@ describe("an escalation's brief", () => {
       { body: review("成果物のレビュー", "\n\n![画面](out/shot.png)") },
     ])
       expect(briefWarnings({ ...bare, review: true, ...evidence })).toEqual([]);
+  });
+});
+
+describe("a line as plain text for a preview", () => {
+  it("drops emphasis marks and keeps identifiers and code as written", () => {
+    expect(plainInline("列 retry_count を追加する")).toBe(
+      "列 retry_count を追加する",
+    );
+    expect(plainInline("__init__ を直す")).toBe("__init__ を直す");
+    // A URL is kept as written: its `*` and `_` are its own.
+    expect(plainInline("**確認**: https://x.com/a_b_/*_c を見る")).toBe(
+      "確認: https://x.com/a_b_/*_c を見る",
+    );
+    expect(plainInline("*emph* と **strong**")).toBe("emph と strong");
+    expect(plainInline("`a_b` を `` x `y` ``")).toBe("a_b を x `y`");
+    expect(plainInline("_two words_ and snake_case")).toBe(
+      "two words and snake_case",
+    );
+  });
+
+  it("is what a question's decision line shows", () => {
+    expect(
+      decisionOf(
+        "## 決めてほしいこと\n本番の `invoices` に **retry_count** を足すか\n\n## 人に聞く理由\nx",
+      ),
+    ).toBe("本番の invoices に retry_count を足すか");
   });
 });

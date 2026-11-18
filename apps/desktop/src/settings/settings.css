@@ -816,3 +816,32 @@ body {
   justify-content: space-between;
   gap: var(--space-3);
 }
+
+/* The quiet lanes: a group of boxes per Project (`QuietLanesRow`). */
+.sf-quiet-lanes {
+  display: flex;
+  flex-direction: column;
+  gap: 8px;
+}
+
+.sf-quiet-project {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 4px 14px;
+  margin: 0;
+  padding: 0;
+  border: 0;
+}
+
+.sf-quiet-project > legend {
+  width: 100%;
+  margin-bottom: 2px;
+  padding: 0;
+  font-weight: 600;
+}
+
+.sf-quiet-lane {
+  display: inline-flex;
+  gap: 5px;
+  align-items: center;
+}

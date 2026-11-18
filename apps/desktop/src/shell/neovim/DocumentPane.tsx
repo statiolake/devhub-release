@@ -93,7 +93,14 @@ function useDocumentActions(
   return useMemo(() => {
     const none = () => Promise.reject(new Error("a document sends nothing"));
     const say = (error: unknown) => {
-      const message = error instanceof Error ? error.message : String(error);
+      // An AppError is said by its words, not as "[object Object]".
+      const app = error as { summary?: unknown; detail?: unknown } | null;
+      const message =
+        error instanceof Error
+          ? error.message
+          : typeof app?.summary === "string"
+            ? `${app.summary}${typeof app.detail === "string" ? ` — ${app.detail}` : ""}`
+            : String(error);
       hostRef.current.lua("_document_say", [message]);
     };
     const write = (text: string) =>

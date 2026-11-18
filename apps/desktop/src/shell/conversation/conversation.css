@@ -4396,3 +4396,12 @@ td .conversation-inline-image,
 th .conversation-inline-image {
   --picture-cap: 240px;
 }
+
+/* A Markdown link to a file that is not there (`FileHrefLink`): its text,
+   with a dotted underline whose title says what was looked for, where —
+   never a link that fails when followed. */
+.conversation-path-missing {
+  text-decoration: underline dotted;
+  text-decoration-color: var(--tertiary);
+  text-underline-offset: 2px;
+}

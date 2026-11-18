@@ -705,6 +705,25 @@ describe("the layout toggles", () => {
 		expect(run("focus_editor", snapshotOf())).toEqual(selects(SCRATCH));
 	});
 
+	it("switches the Orchestrator screen's terminal and its other tabs with the Workspace-and-Agent switch, and nothing else changes", () => {
+		expect(
+			run(
+				"toggle_workspace_agent",
+				snapshotOf({ context: { kind: "orchestrator" } }),
+			),
+		).toEqual({ kind: "orchestrator-toggle-terminal" });
+		// Elsewhere it is what it was: a Workspace to its Agent.
+		expect(
+			run(
+				"toggle_workspace_agent",
+				snapshotOf({
+					workspaces: [two],
+					context: { kind: "agent", agentId: "b1" },
+				}),
+			),
+		).toEqual(selects({ kind: "workspace", workspaceId: "two" }));
+	});
+
 	it("shows the Orchestrator row's editor as its Terminal tab", () => {
 		expect(
 			run("focus_editor", snapshotOf({ context: { kind: "orchestrator" } })),

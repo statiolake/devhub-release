@@ -76,7 +76,10 @@ Two kinds of Neovim, drawn the same way:
   `env DEVHUB_NEOVIM_GUI=1 <DevHub's nvim> --headless --listen <socket>` with the
   person's own config, cwd the Workspace's folder, in a window named
   `devhub-nvim` of the Workspace's `ws-` session, made the first time a file
-  is opened. Each open selects that window and names the socket on its pane
+  is opened — always the session's **first** window, holding **one pane**:
+  a split or a pane joined into it is broken out into a window of its own
+  at once, by hooks scoped to that window and session ([terminal
+  mode](terminal-mode.md#where-it-runs)). Each open selects that window and names the socket on its pane
   (`@devhub-nvim`), and the terminal draws the GUI over the pane; the pane
   itself draws nothing (the Neovim is headless). tmux keeps it across a
   DevHub restart and an SSH connection dropping, and the next DevHub adopts

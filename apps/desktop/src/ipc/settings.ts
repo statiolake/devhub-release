@@ -204,21 +204,31 @@ export interface SettingsConfigWire {
 		readonly initPrompt: string | undefined;
 		/** Event type patterns (`github.*`, `!agent.started`). */
 		readonly events: readonly string[];
-		/** Percents at which `usage.threshold` fires (`80, 95`); empty: never. */
-		readonly usageThresholds: readonly number[];
 		/** The most often a batch goes (`5m`). */
 		readonly deliveryInterval: string;
-		/** A standing needs_action said once more after this (`6h`, `off`). */
-		readonly needsActionReminder: string;
-		/** The review (`triage`) at most this often (`24h`, `off`). */
-		readonly reviewInterval: string;
+		/** A state said again this often while it holds, and the plan review (`30m`, `off`). */
+		readonly stateResend: string;
 		/** At or over this percent of a plan window, full switches to saving (`80`). */
 		readonly savingThreshold: number;
+		/** The most tasks running at once in full (`5`); saving and off: 2. */
+		readonly maxRunning: number;
 		/** DevHub forks the orchestrator's session for each delivery (`fork_deliveries`). */
 		readonly forkDeliveries: boolean;
+		/** `[orchestrator.auto_off]`: off at every hour on the hour in the window. */
+		readonly autoOff: {
+			readonly enabled: boolean;
+			readonly from: string;
+			readonly until: string;
+		};
 		/** `[orchestrator.github]`. */
 		readonly githubProjects: readonly string[];
 		readonly githubInterval: string;
+		/** `quiet_lanes`: the lanes the person keeps quiet. */
+		readonly githubQuietLanes: readonly {
+			readonly project: string;
+			readonly status: string;
+			readonly option?: string;
+		}[];
 		/** `[[orchestrator.timers]]`. */
 		readonly timers: readonly {
 			readonly name: string;
@@ -556,6 +566,23 @@ export interface SettingsSocketPreflightWire {
 	readonly unknownSessionCount: number;
 }
 
+/** What the quiet-lane picker offers; `unavailable` says why there is nothing. */
+export type QuietLaneOptionsWire =
+	| {
+			readonly kind: "read";
+			readonly projects: readonly {
+				/** `OWNER/NUMBER`. */
+				readonly project: string;
+				readonly title?: string;
+				/** Undefined: not looked at yet, or no Status field. */
+				readonly lanes?: readonly {
+					readonly id: string;
+					readonly name: string;
+				}[];
+			}[];
+	  }
+	| { readonly kind: "unavailable"; readonly reason: string };
+
 export interface SettingsApi {
 	getSnapshot(): Promise<SettingsSnapshot>;
 	save(request: SettingsSaveRequestWire): Promise<SettingsSnapshot>;
@@ -576,6 +603,12 @@ export interface SettingsApi {
 	close(): Promise<void>;
 	onChanged(listener: (snapshot: SettingsSnapshot) => void): () => void;
 	themes(): Promise<SettingsThemesWire>;
+	/**
+	 * The registered Projects and their lanes (the Status field's options),
+	 * as the orchestrator's GitHub poll last looked at them: what the quiet
+	 * lanes are picked from.
+	 */
+	quietLaneOptions(): Promise<QuietLaneOptionsWire>;
 	/** Theme: Preview… in the main window. */
 	previewThemes(): Promise<void>;
 	/** Voice input: turned on and off, and its models (`ipc/voice.ts`). */
@@ -595,5 +628,6 @@ export const SETTINGS_CHANNELS = {
 	close: "devhub-settings:close",
 	changed: "devhub-settings:changed",
 	themes: "devhub-settings:themes",
+	quietLaneOptions: "devhub-settings:quiet-lane-options",
 	previewThemes: "devhub-settings:preview-themes",
 } as const;

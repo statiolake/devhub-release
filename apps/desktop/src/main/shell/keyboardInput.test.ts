@@ -120,6 +120,7 @@ function host(zoomActs = true) {
 		setOrchestratorMode: record("setOrchestratorMode"),
 		showOrchestratorTerminal: record("showOrchestratorTerminal"),
 		swapOrchestratorFocus: record("swapOrchestratorFocus"),
+		toggleOrchestratorTerminal: record("toggleOrchestratorTerminal"),
 		openOrchestratorRequest: record("openOrchestratorRequest"),
 		interacted: (url) => {
 			interactions.push(url);
@@ -330,6 +331,14 @@ describe("a chord, as Electron delivers it", () => {
 		calls.length = 0;
 		type(onOrchestrator(undefined), [PREFIX, input("KeyO", "o")]);
 		expect(calls).toEqual([]);
+		// Cmd+Q Cmd+J there: the screen's terminal and back, from the
+		// terminal too (the chord is DevHub's before the terminal sees it).
+		const taken2 = type(onOrchestrator("a-1"), [
+			PREFIX,
+			input("KeyJ", "j", { meta: true }),
+		]);
+		expect(taken2).toEqual([true, true]);
+		expect(calls).toEqual(["toggleOrchestratorTerminal"]);
 	});
 
 	it("keeps the chord through the Shift that arrives before the key", () => {

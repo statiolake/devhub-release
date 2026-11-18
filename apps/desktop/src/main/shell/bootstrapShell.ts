@@ -296,6 +296,7 @@ export async function bootstrapShell(userDataPath: string): Promise<void> {
 			};
 		},
 		changeSocket: (name) => controller.changeTerminalSocket(name),
+		quietLaneOptions: () => controller.quietLaneOptions(),
 		themes: themeSettings({
 			theme: shellTheme,
 			preview: () => {

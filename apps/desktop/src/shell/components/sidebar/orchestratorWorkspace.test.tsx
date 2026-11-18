@@ -14,7 +14,7 @@ import {
   screen,
   within,
 } from "@testing-library/react";
-import { afterEach, describe, expect, it, vi } from "vitest";
+import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import type { AppSnapshot } from "../../../ipc/appShell";
 import { EMPTY_BOARD } from "../../../ipc/contract";
 import type { SidebarValue } from "../../sidebar/SidebarContext";
@@ -41,6 +41,17 @@ afterEach(() => {
   cleanup();
   vi.clearAllMocks();
   forgetOrchestratorFolds();
+});
+
+/**
+ * The group starts folded; these tests were written about it open, as the
+ * person has it once they open it (remembered for the session).
+ */
+beforeEach(() => {
+  window.sessionStorage.setItem(
+    "devhub.sidebar.orchestratorFolds",
+    JSON.stringify({ group: false }),
+  );
 });
 
 const ROOT_ID = "orchestrator-ws";

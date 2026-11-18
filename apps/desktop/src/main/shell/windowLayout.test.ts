@@ -21,6 +21,7 @@ import {
 	conversationsRect,
 	boardTerminalRect,
 	ORCHESTRATOR_BOARD_HEADER,
+	BOARD_SEAM,
 	type LayoutInput,
 	type TooltipPlacement,
 	type LayoutState,
@@ -409,10 +410,29 @@ describe("a GUI Agent's conversation, in a view of its own", () => {
 		);
 	});
 
-	it("says the board's width as its stylesheet does: 46%, never under 380 or over 720", () => {
-		expect(orchestratorBoardWidth(1000)).toBe(460);
+	it("says the board's width as its stylesheet does: its share (72% by default), never under 380, always 320 left for the conversation", () => {
+		expect(orchestratorBoardWidth(1000)).toBe(680);
+		expect(orchestratorBoardWidth(1000, 0.5)).toBe(500);
+		// The conversation keeps its 320.
+		expect(orchestratorBoardWidth(1000, 0.85)).toBe(680);
+		// The board keeps its 380, the conversation gives way.
 		expect(orchestratorBoardWidth(600)).toBe(380);
-		expect(orchestratorBoardWidth(2000)).toBe(720);
+		expect(orchestratorBoardWidth(2000, 0.3)).toBe(600);
+	});
+
+	it("follows the share the layout state carries, the conversation beside the board", () => {
+		const beside = state({
+			surface: { kind: "agent" },
+			keyboard: "agents",
+			conversation: "beside-board",
+			boardShare: 0.5,
+		});
+		const rect = conversationsRect(WINDOW, beside);
+		const agents = agentsRect(WINDOW, beside);
+		expect(rect.x - agents.x).toBe(orchestratorBoardWidth(agents.width, 0.5));
+		expect(rect.width).toBe(
+			agents.width - orchestratorBoardWidth(agents.width, 0.5),
+		);
 	});
 });
 
@@ -1280,7 +1300,8 @@ describe("the Orchestrator's Terminal tab", () => {
 			rect: {
 				x: agents.rect.x,
 				y: agents.rect.y + ORCHESTRATOR_BOARD_HEADER,
-				width: board - 1,
+				// Short of the seam, so the divider is taken on this tab too.
+				width: board - BOARD_SEAM,
 				height: agents.rect.height - ORCHESTRATOR_BOARD_HEADER,
 			},
 			visible: true,

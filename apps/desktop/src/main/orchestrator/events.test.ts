@@ -1,7 +1,10 @@
 import { describe, expect, it } from "vitest";
 import { DEFAULT_ORCHESTRATOR_EVENTS } from "../../model/orchestratorSettings.js";
 import {
+	BOTH_TYPES,
+	STATE_TYPES,
 	EventDispatcher,
+	stateTypeOf,
 	MAX_DELIVERY_LINES,
 	composeDelivery,
 	eventLine,
@@ -9,7 +12,6 @@ import {
 	humanMessages,
 	invokedSkill,
 	skillPointer,
-	merge,
 	shortId,
 	subjectOf,
 	workspaceToken,
@@ -27,18 +29,18 @@ const ISSUE = {
 
 function needsActionIssue(): OrchestratorEvent {
 	return {
-		type: "needs_action",
+		type: "item.unowned",
 		subject: { kind: "issue", item: ISSUE },
-		breach: { clause: "no_task" },
+		breach: { clause: "unowned" },
 	};
 }
 
 function needsActionTask(): OrchestratorEvent {
 	return {
-		type: "needs_action",
+		type: "task.stalled",
 		subject: { kind: "task", task: { id: 7, title: "ログイン修正" } },
 		ws: "web",
-		breach: { clause: "idle" },
+		breach: { clause: "stalled" },
 	};
 }
 
@@ -51,10 +53,11 @@ function world(
 		init_prompt?: string;
 		busy?: boolean;
 		interval?: string;
+		/** `state_resend`; absent: off. */
+		resend?: string;
 		relevant?: (event: OrchestratorEvent) => boolean;
 		standing?: () => readonly OrchestratorEvent[];
 		edgeKey?: (event: OrchestratorEvent) => string | undefined;
-		reminder?: string;
 		orchestrator?: () => string | undefined;
 		context?: () => string | undefined;
 		mode?: "full" | "saving" | "off";
@@ -73,9 +76,7 @@ function world(
 			init_prompt: options.init_prompt,
 			events: options.events ?? DEFAULT_ORCHESTRATOR_EVENTS,
 			delivery_interval: options.interval ?? "5m",
-			...(options.reminder === undefined
-				? {}
-				: { needs_action_reminder: options.reminder }),
+			...(options.resend === undefined ? {} : { state_resend: options.resend }),
 		}),
 		deliver: (_agent, text) => {
 			sent.push(text);
@@ -120,60 +121,63 @@ describe("an event's line", () => {
 	const now = Date.UTC(2026, 10, 5, 3, 0);
 	it("names a task, an item and the clause it fails, no state", () => {
 		expect(eventLine(needsActionIssue(), now)).toBe(
-			"[needs_action] issue=acme/app#123 — no_task",
+			"[item.unowned] issue=acme/app#123 — 誰も扱っていない",
 		);
 		expect(eventLine(needsActionTask(), now)).toBe(
-			"[needs_action] task=7「ログイン修正」 ws=web — idle",
+			"[task.stalled] task=7「ログイン修正」 ws=web — 誰も進めていない",
 		);
 		expect(
 			eventLine(
 				{
-					type: "needs_action",
+					type: "item.unowned",
 					subject: {
 						kind: "pr",
 						item: { ...ISSUE, number: 9, url: `${ISSUE.url}9` },
 					},
-					breach: { clause: "no_task" },
+					breach: { clause: "unowned" },
 				},
 				now,
 			),
-		).toBe("[needs_action] pr=acme/app#9 — no_task");
+		).toBe("[item.unowned] pr=acme/app#9 — 誰も扱っていない");
 	});
 
 	it("names an agent with no task by the id --tell takes", () => {
 		expect(
 			eventLine(
 				{
-					type: "needs_action",
+					type: "agent.untasked",
 					subject: { kind: "agent", agent: AGENT },
 					ws: "api",
-					breach: { clause: "no_task" },
+					breach: { clause: "untasked" },
 				},
 				now,
 			),
-		).toBe("[needs_action] agent=a1b2c3d4 (API fix) ws=api — no_task");
+		).toBe(
+			"[agent.untasked] agent=a1b2c3d4 (API fix) ws=api — どのタスクにも紐づいていない",
+		);
 	});
 
-	it("says which waiting task is runnable now and what freed it, merging two crossings into one", () => {
-		const one = {
-			type: "task.runnable",
-			task: { id: 12, title: "UI" },
-			via: ["task=7 完了"],
+	it("says a task freed into its turn as the onset of task.unowned, and leaves the onset off a re-send", () => {
+		const event = {
+			type: "task.unowned",
+			subject: { kind: "task", task: { id: 12, title: "UI" } },
+			breach: {
+				clause: "unowned",
+				detail: "実行できるのに担当のエージェントがいない。…",
+				onset:
+					"前に置いたものがすべて満たされて実行できるようになった (task=7 完了)",
+			},
 		} as const;
-		expect(eventLine(one, now)).toBe(
-			"[task.runnable] task=12「UI」 — 実行できる: task=7 完了。担当を付けて進める (agent new --task 12 / agent resume task=12)",
-		);
-		const two = { ...one, via: ["gate=3 met (issue-closed acme/web#1)"] };
-		expect(eventLine(merge(one, two), now)).toContain(
-			"実行できる: task=7 完了、gate=3 met (issue-closed acme/web#1)",
+		expect(eventLine(event, now)).toBe(
+			"[task.unowned] task=12「UI」 — 前に置いたものがすべて満たされて実行できるようになった (task=7 完了)。実行できるのに担当のエージェントがいない。…",
 		);
 	});
 
-	it("says a stale yes was withdrawn, and an integration planned", () => {
+	it("says a change by its type, its detail standing on its own: events, states and both", () => {
 		expect(
 			eventLine(
 				{
-					type: "escalation_withdrawn",
+					type: "escalation.withdrawn",
 					task: { id: 3, title: "移行" },
 					escalationId: 9,
 					title: "期限",
@@ -181,48 +185,115 @@ describe("an event's line", () => {
 				},
 				now,
 			),
-		).toBe(
-			"[escalation_withdrawn] task=3「移行」 esc=9「期限」 — 「はい」が届いたが前提が変わっていたので実行せず取り下げ: task=3 が変わった (rev 1 → 2)",
+		).toMatch(
+			/^\[escalation\.withdrawn\] task=3「移行」 esc=9「期限」 — 人に聞いていたこの質問を、人が答える前に DevHub が取り下げた: 前提が変わった \(task=3 が変わった \(rev 1 → 2\)\)。.*escalation new --task 3/u,
 		);
 		expect(
 			eventLine(
 				{
-					type: "task.integration",
-					task: { id: 5, title: "統合" },
-					between: [{ id: 1 }, { id: 2 }],
-					owner: { id: "a1b2c3d4-0000", name: "w" },
-					scopes: ["src/x.ts"],
-				},
-				now,
-			),
-		).toContain(
-			"task=1 と task=2 のマージ衝突を統合するタスクを作りました (範囲: src/x.ts)。担当 agent=a1b2c3d4 に統合の指示を送る",
-		);
-	});
-
-	it("lists the open tasks under a triage, the stale ones with why", () => {
-		expect(
-			eventLine(
-				{
-					type: "triage",
-					tasks: [
-						{ id: 3, title: "A", status: "in_progress" },
-						{
-							id: 4,
-							title: "B",
-							status: "waiting",
-							stale: ["PR acme/app#9 はマージ済み"],
-							overdue: true,
-						},
+					type: "escalation.withdrawn",
+					task: { id: 3, title: "移行" },
+					escalationId: 9,
+					title: "期限",
+					reasons: ["task=3 が変わった (rev 1 → 2)"],
+					gatesReleased: [
+						{ id: 5, words: "「Bob の承認」", until: "", by: "", whole: false },
 					],
 				},
 				now,
-			)
-				.split("\n")
-				.slice(1),
-		).toEqual([
-			"  task=3「A」 処理中",
-			"  task=4「B」 待機 — 古いかも: PR acme/app#9 はマージ済み (前回の triage から: この triage で解決する)",
+			),
+		).toMatch(
+			/この質問を出したときに task=3 の前から外したゲート: gate=5 「Bob の承認」 \(task=3 の前から外した。戻すなら task after 3 g5\)。DevHub は戻していない: 今の状態でまだ要るゲートだけ付け直す。$/u,
+		);
+		expect(
+			eventLine(
+				{
+					type: "gate.stalled",
+					subject: { kind: "plan", node: "g5", key: "g5 stalled" },
+					breach: {
+						clause: "stalled",
+						detail: "task=19 がこの gate を待っている (…)",
+					},
+				},
+				now,
+			),
+		).toBe("[gate.stalled] gate=5 — task=19 がこの gate を待っている (…)");
+		// Every state is a type of its own, from its subject and clause; two
+		// are both an event (the onset) and a state.
+		expect(STATE_TYPES).toEqual([
+			"task.unowned",
+			"task.stalled",
+			"gate.stalled",
+			"gate.check",
+			"agent.untasked",
+			"item.unowned",
+			"task.maybe_done",
+		]);
+		expect(BOTH_TYPES).toEqual(["task.unowned", "task.maybe_done"]);
+		expect(
+			stateTypeOf({ kind: "task", task: TASK }, { clause: "unowned" }),
+		).toBe("task.unowned");
+		expect(
+			stateTypeOf({ kind: "issue", item: ISSUE }, { clause: "unowned" }),
+		).toBe("item.unowned");
+		expect(
+			stateTypeOf(
+				{ kind: "plan", node: "g2", key: "g2 stalled" },
+				{ clause: "stalled" },
+			),
+		).toBe("gate.stalled");
+		expect(
+			stateTypeOf(
+				{ kind: "plan", node: "t2", key: "t2 maybe_done" },
+				{ clause: "maybe_done" },
+			),
+		).toBe("task.maybe_done");
+	});
+
+	it("says the plan review short: why it is due, and to read the plan itself rather than carry it", () => {
+		const line = eventLine(
+			{
+				type: "plan.review",
+				open: 3,
+				changed: ["task=7 完了", "人の行い 1 件"],
+			},
+			now,
+		);
+		expect(line).toMatch(
+			/^\[plan\.review\] — 計画の見直しの時期 \(開いているタスク 3 件\)。前回から: task=7 完了、人の行い 1 件。/u,
+		);
+		expect(line).toContain("devhub --tell --json task plan");
+		expect(line).toContain("task order T1 T2 …");
+		expect(line).toContain("--rev");
+		expect(line).toContain(
+			"「計画: <変えたこと>」か「計画: 変更なし — <短い理由>」と、待ち行列の順を書く",
+		);
+		// The plan is not in the line (no queue, no risks): nothing to go stale.
+		expect(line).not.toContain("待ち行列 task=");
+		expect(line).not.toContain("期限が危ない:");
+	});
+
+	it("asks every gate whose check is due in one gate.check, a line each", () => {
+		const lines = eventLine(
+			{
+				type: "gate.check",
+				subject: { kind: "plan", node: "g5", key: "gate checks" },
+				breach: {
+					clause: "check_due",
+					detail: "外のことを待つゲート 2 件は満たされていますか？ …",
+				},
+				lines: [
+					"gate=5 「Bob の承認」 by human: Bob — …",
+					"gate=6 「法務の OK」 by human: legal — …",
+				],
+				resendMs: 30 * 60_000,
+			},
+			now,
+		).split("\n");
+		expect(lines).toEqual([
+			"[gate.check] — 外のことを待つゲート 2 件は満たされていますか？ …",
+			"  gate=5 「Bob の承認」 by human: Bob — …",
+			"  gate=6 「法務の OK」 by human: legal — …",
 		]);
 	});
 
@@ -246,6 +317,32 @@ describe("the person's words", () => {
 				answers: [{ text, option: "承認する" }],
 			}),
 		).toEqual([`esc=12 選択肢「承認する」 「${text}」`]);
+		// The gates the question took off its task, with how to put each back.
+		expect(
+			humanMessages({
+				type: "escalation_answered",
+				task: TASK,
+				escalationId: 12,
+				title: "本番DB",
+				agents: [AGENT],
+				answers: [{ text: "はい" }],
+				gatesReleased: [
+					{
+						id: 5,
+						words: "「Bob の承認」",
+						until: `"external:'Bob の承認'"`,
+						by: `"human: Bob"`,
+						whole: true,
+					},
+					{ id: 6, words: "#130 が閉じたら", until: "", by: "", whole: false },
+				],
+			}),
+		).toEqual([
+			[
+				"esc=12 「はい」",
+				`この質問を出したときに task=7 の前から外したゲート: gate=5 「Bob の承認」 (計画から外した。戻すなら task gate new --before 7 --until "external:'Bob の承認'" --by "human: Bob")、gate=6 #130 が閉じたら (task=7 の前から外した。戻すなら task after 7 g6)。答えを踏まえてまだ要るゲートだけ付け直す。`,
+			].join("\n"),
+		]);
 		expect(
 			humanMessages({
 				type: "task.human_direct",
@@ -374,7 +471,7 @@ describe("the person's words", () => {
 		]);
 		await dispatcher.resume();
 		expect(sent.slice(3)).toEqual([
-			expect.stringContaining("[needs_action] issue=acme/app#123"),
+			expect.stringContaining("[item.unowned] issue=acme/app#123"),
 		]);
 	});
 });
@@ -390,7 +487,7 @@ describe("the dispatcher", () => {
 		expect(sent).toHaveLength(1);
 		advance(240_000);
 		expect(sent).toHaveLength(2);
-		expect(sent[1]).toContain("[needs_action] issue=acme/app#123");
+		expect(sent[1]).toContain("[item.unowned] issue=acme/app#123");
 	});
 
 	it("holds a batch while the orchestrator is in a foreground turn", () => {
@@ -407,13 +504,14 @@ describe("the dispatcher", () => {
 		const { dispatcher, sent, state, advance } = world({ busy: true });
 		dispatcher.dispatch({
 			...needsActionTask(),
-			breach: { clause: "no_agent" },
+			type: "task.unowned",
+			breach: { clause: "unowned" },
 		} as OrchestratorEvent);
 		dispatcher.dispatch(needsActionTask());
 		state.busy = false;
 		advance(300);
 		expect(sent).toEqual([
-			"handle: [needs_action] task=7「ログイン修正」 ws=web — idle",
+			"handle: [task.stalled] task=7「ログイン修正」 ws=web — 誰も進めていない",
 		]);
 	});
 
@@ -449,7 +547,7 @@ describe("the dispatcher", () => {
 		const { dispatcher, sent, state, advance } = world({ busy: true });
 		for (let index = 0; index < MAX_DELIVERY_LINES + 3; index += 1)
 			dispatcher.dispatch({
-				type: "needs_action",
+				type: "item.unowned",
 				subject: {
 					kind: "issue",
 					item: {
@@ -458,7 +556,7 @@ describe("the dispatcher", () => {
 						url: `${ISSUE.url}${String(index)}`,
 					},
 				},
-				breach: { clause: "no_agent" },
+				breach: { clause: "unowned" },
 			});
 		state.busy = false;
 		advance(300);
@@ -482,8 +580,72 @@ describe("the dispatcher", () => {
 	});
 });
 
-describe("the standing lines (needs_action)", () => {
-	it("says a subject once, when it enters: never again on later batches while it stands", () => {
+describe("the standing lines (the changes)", () => {
+	it("says what needs action when it enters, and again, whole, every state_resend while it stands; never once it settled", () => {
+		const standing = { now: [needsActionIssue()] };
+		const { dispatcher, sent, advance } = world({
+			resend: "30m",
+			standing: () => standing.now,
+		});
+		dispatcher.flush();
+		expect(sent).toHaveLength(1);
+		advance(30 * 60_000 - 1_000);
+		expect(sent).toHaveLength(1);
+		// Its own timer wakes it: nothing else needs to look.
+		advance(1_000);
+		expect(sent).toEqual([
+			"handle: [item.unowned] issue=acme/app#123 — 誰も扱っていない",
+			"handle: [item.unowned] issue=acme/app#123 — 誰も扱っていない",
+		]);
+		advance(30 * 60_000);
+		expect(sent).toHaveLength(3);
+		standing.now = [];
+		for (let hour = 0; hour < 4; hour++) {
+			advance(3_600_000);
+			dispatcher.flush();
+		}
+		expect(sent).toHaveLength(3);
+	});
+
+	it("re-sends a gate's check by its own interval, not state_resend", () => {
+		const check: OrchestratorEvent = {
+			type: "gate.check",
+			subject: { kind: "plan", node: "g5", key: "gate checks" },
+			breach: { clause: "check_due", detail: "…" },
+			lines: ["gate=5 …"],
+			resendMs: 60 * 60_000,
+		};
+		const { dispatcher, sent, advance } = world({
+			resend: "30m",
+			standing: () => [check],
+		});
+		dispatcher.flush();
+		advance(30 * 60_000);
+		expect(sent).toHaveLength(1);
+		advance(30 * 60_000);
+		expect(sent).toHaveLength(2);
+	});
+
+	it("held while off, many re-sends due go once a subject on turning on", () => {
+		const { dispatcher, sent, advance } = world({
+			resend: "30m",
+			mode: "off",
+			standing: () => [needsActionIssue(), needsActionTask()],
+		});
+		for (let hour = 0; hour < 5; hour++) {
+			advance(3_600_000);
+			dispatcher.flush();
+		}
+		expect(sent).toEqual([]);
+		dispatcher.setMode("full");
+		expect(sent).toHaveLength(1);
+		expect(sent[0]!.split("\n")).toEqual([
+			"handle: [item.unowned] issue=acme/app#123 — 誰も扱っていない",
+			"[task.stalled] task=7「ログイン修正」 ws=web — 誰も進めていない",
+		]);
+	});
+
+	it("with state_resend off, says a subject once, when it enters: never again while it stands", () => {
 		const standing = { now: [needsActionIssue()] };
 		const { dispatcher, sent, advance } = world({
 			interval: "5m",
@@ -492,10 +654,10 @@ describe("the standing lines (needs_action)", () => {
 		// No grace: the first look delivers.
 		dispatcher.flush();
 		expect(sent).toEqual([
-			"handle: [needs_action] issue=acme/app#123 — no_task",
+			"handle: [item.unowned] issue=acme/app#123 — 誰も扱っていない",
 		]);
-		// Standing all day as it was told: nothing more (no reminder set).
-		for (let hour = 0; hour < 8; hour++) {
+		// Standing for two days as it was told: nothing more, ever (no reminder).
+		for (let hour = 0; hour < 48; hour++) {
 			advance(3_600_000);
 			dispatcher.flush();
 		}
@@ -507,17 +669,17 @@ describe("the standing lines (needs_action)", () => {
 		expect(sent).toHaveLength(1);
 		expect(
 			dispatcher.recent(10).map((entry) => [entry.event.type, entry.fate]),
-		).toEqual([["needs_action", "delivered"]]);
+		).toEqual([["item.unowned", "delivered"]]);
 	});
 
 	it("says it again when its reason changes, and when it settles and comes back", () => {
-		const task = (clause: "idle" | "no_agent"): OrchestratorEvent => ({
-			type: "needs_action",
+		const task = (clause: "stalled" | "unowned"): OrchestratorEvent => ({
+			type: clause === "stalled" ? "task.stalled" : "task.unowned",
 			subject: { kind: "task", task: TASK },
 			ws: "web",
 			breach: { clause },
 		});
-		const standing = { now: [task("no_agent")] };
+		const standing = { now: [task("unowned")] };
 		const { dispatcher, sent, advance } = world({
 			interval: "5m",
 			standing: () => standing.now,
@@ -528,26 +690,26 @@ describe("the standing lines (needs_action)", () => {
 		};
 		dispatcher.flush();
 		expect(sent).toEqual([
-			"handle: [needs_action] task=7「ログイン修正」 ws=web — no_agent",
+			"handle: [task.unowned] task=7「ログイン修正」 ws=web — 誰も扱っていない",
 		]);
 		flushAfter(600_000);
 		expect(sent).toHaveLength(1);
 		// The reason changed: a new edge.
-		standing.now = [task("idle")];
+		standing.now = [task("stalled")];
 		flushAfter(600_000);
 		expect(sent.at(-1)).toBe(
-			"handle: [needs_action] task=7「ログイン修正」 ws=web — idle",
+			"handle: [task.stalled] task=7「ログイン修正」 ws=web — 誰も進めていない",
 		);
 		flushAfter(600_000);
 		expect(sent).toHaveLength(2);
 		// Resolved (its agent works again), then idle again: a new edge too.
 		standing.now = [];
 		flushAfter(600_000);
-		standing.now = [task("idle")];
+		standing.now = [task("stalled")];
 		flushAfter(600_000);
 		expect(sent).toHaveLength(3);
 		expect(sent.at(-1)).toBe(
-			"handle: [needs_action] task=7「ログイン修正」 ws=web — idle",
+			"handle: [task.stalled] task=7「ログイン修正」 ws=web — 誰も進めていない",
 		);
 	});
 
@@ -567,51 +729,16 @@ describe("the standing lines (needs_action)", () => {
 		expect(sent).toHaveLength(2);
 	});
 
-	it("reminds once, after needs_action_reminder of standing as it was told, and never more", () => {
-		const { dispatcher, sent, advance } = world({
-			standing: () => [needsActionIssue()],
-			reminder: "6h",
-		});
-		dispatcher.flush();
-		expect(sent).toHaveLength(1);
-		advance(6 * 3_600_000 - 1_000);
-		expect(sent).toHaveLength(1);
-		// Its own timer wakes it: nothing else needs to look.
-		advance(1_000);
-		expect(sent).toHaveLength(2);
-		expect(sent[1]).toMatch(
-			/^handle: \[needs_action\] issue=acme\/app#123 — no_task \(再通知: .* に伝えたまま変わっていません\)$/u,
-		);
-		for (let hour = 0; hour < 24; hour++) {
-			advance(3_600_000);
-			dispatcher.flush();
-		}
-		expect(sent).toHaveLength(2);
-	});
-
-	it("does not remind with needs_action_reminder off", () => {
-		const { dispatcher, sent, advance } = world({
-			standing: () => [needsActionIssue()],
-			reminder: "off",
-		});
-		dispatcher.flush();
-		for (let hour = 0; hour < 24; hour++) {
-			advance(3_600_000);
-			dispatcher.flush();
-		}
-		expect(sent).toHaveLength(1);
-	});
-
 	it("keeps an edge due until it goes: past a busy turn, and past the line cap", () => {
 		const many = Array.from(
 			{ length: MAX_DELIVERY_LINES + 3 },
 			(_, index): OrchestratorEvent => ({
-				type: "needs_action",
+				type: "item.unowned",
 				subject: {
 					kind: "issue",
 					item: { ...ISSUE, number: index + 1 },
 				},
-				breach: { clause: "no_task" },
+				breach: { clause: "unowned" },
 			}),
 		);
 		const { dispatcher, sent, state, advance } = world({
@@ -644,7 +771,7 @@ describe("the standing lines (needs_action)", () => {
 		state.busy = false;
 		dispatcher.flush();
 		expect(sent).toEqual([
-			"handle: [custom.t] — t\n[needs_action] task=7「ログイン修正」 ws=web — idle",
+			"handle: [custom.t] — スクリプトか別のツールが送った知らせ (custom.t): t\n[task.stalled] task=7「ログイン修正」 ws=web — 誰も進めていない",
 		]);
 	});
 
@@ -659,13 +786,71 @@ describe("the standing lines (needs_action)", () => {
 		expect(sent).toHaveLength(1);
 	});
 
-	it("follows the events filter", () => {
+	it("follows the events filter, each change by its own type", () => {
 		const { dispatcher, sent } = world({
-			events: ["*", "!needs_action"],
-			standing: () => [needsActionIssue()],
+			events: ["*", "!item.*"],
+			standing: () => [needsActionIssue(), needsActionTask()],
 		});
 		dispatcher.flush();
-		expect(sent).toEqual([]);
+		expect(sent).toEqual([
+			"handle: [task.stalled] task=7「ログイン修正」 ws=web — 誰も進めていない",
+		]);
+	});
+});
+
+describe("one event, one fork", () => {
+	const lines = (mode: "full" | "saving") => {
+		const forked: string[][] = [];
+		const run = world({
+			mode,
+			standing: () => [needsActionIssue(), needsActionTask()],
+			forward: (texts) => {
+				forked.push([...texts]);
+				return true;
+			},
+		});
+		run.dispatcher.dispatch({ type: "custom.deploy", text: "staging" });
+		run.advance(300);
+		return { forked, run };
+	};
+
+	it("in full, hands each line to a fork of its own: nothing reaches the router", () => {
+		const { forked, run } = lines("full");
+		expect(forked).toEqual([
+			[
+				"handle: [custom.deploy] — スクリプトか別のツールが送った知らせ (custom.deploy): staging",
+			],
+			["handle: [item.unowned] issue=acme/app#123 — 誰も扱っていない"],
+			[
+				"handle: [task.stalled] task=7「ログイン修正」 ws=web — 誰も進めていない",
+			],
+		]);
+		expect(run.sent).toEqual([]);
+	});
+
+	it("in saving, hands the lines that go together to one fork: its read of the router's context is paid once", () => {
+		const { forked } = lines("saving");
+		expect(forked).toHaveLength(1);
+		expect(forked[0]![0]!.split("\n")).toHaveLength(3);
+	});
+
+	it("sends the router what no fork takes, as one message, and logs a line a fork dropped as stale", () => {
+		const run = world({
+			standing: () => [needsActionIssue(), needsActionTask()],
+			forward: (texts) => !texts[0]!.includes("item.unowned"),
+		});
+		run.dispatcher.flush();
+		expect(run.sent).toEqual([
+			"handle: [item.unowned] issue=acme/app#123 — 誰も扱っていない",
+		]);
+		const [stalled] = run.dispatcher
+			.recent(5)
+			.filter((entry) => entry.event.type === "task.stalled");
+		run.dispatcher.droppedStale([stalled!.event]);
+		expect(run.dispatcher.recent(5).map((entry) => entry.fate)).toEqual([
+			"delivered",
+			"dropped-stale",
+		]);
 	});
 });
 
@@ -704,7 +889,7 @@ describe("the preview", () => {
 		const standing: OrchestratorEvent[] = [];
 		const { dispatcher, sent, advance } = world({
 			standing: () => standing,
-			relevant: (event) => event.type !== "task.runnable",
+			relevant: (event) => event.type !== "escalation.withdrawn",
 		});
 		dispatcher.dispatch({ type: "init" });
 		advance(300);
@@ -713,9 +898,11 @@ describe("the preview", () => {
 		standing.push(needsActionTask());
 		dispatcher.dispatch({ type: "custom.t", text: "t" });
 		dispatcher.dispatch({
-			type: "task.runnable",
+			type: "escalation.withdrawn",
 			task: { id: 4 },
-			via: ["task=1 完了"],
+			escalationId: 2,
+			title: "t",
+			reasons: ["task=4 が変わった"],
 		});
 		const log = dispatcher.recent(200).map((entry) => ({ ...entry }));
 		const held = dispatcher.held();
@@ -726,7 +913,7 @@ describe("the preview", () => {
 		expect(dispatcher.preview()).toEqual(preview);
 		expect(preview.human).toEqual([]);
 		expect(preview.batch).toBe(
-			"handle: [custom.t] — t\n[needs_action] task=7「ログイン修正」 ws=web — idle",
+			"handle: [custom.t] — スクリプトか別のツールが送った知らせ (custom.t): t\n[task.stalled] task=7「ログイン修正」 ws=web — 誰も進めていない",
 		);
 		// The interval since the init delivery holds it till then.
 		expect(preview.when).toEqual({ kind: "at", at: 1_000_300 + 300_000 });
@@ -839,35 +1026,33 @@ describe("a skill the template invokes", () => {
 		dispatcher.dispatch({ type: "init" });
 		advance(300);
 		expect(sent[0]).toMatch(/^\/make-progress \[init\]/u);
-		expect(batch("a")).toBe("/make-progress [custom.t] — a");
-		expect(batch("b")).toBe("/make-progress [custom.t] — b");
+		expect(batch("a")).toBe(
+			"/make-progress [custom.t] — スクリプトか別のツールが送った知らせ (custom.t): a",
+		);
+		expect(batch("b")).toBe(
+			"/make-progress [custom.t] — スクリプトか別のツールが送った知らせ (custom.t): b",
+		);
 		expect(dispatcher.preview().batch).toBeUndefined();
 	});
 
 	it("follows the mode it is in now, when the mode changes mid-context", () => {
 		const { dispatcher, batch } = skilled(undefined, { mode: "full" });
-		expect(batch("a")).toBe("/make-progress [custom.t] — a");
+		expect(batch("a")).toBe(
+			"/make-progress [custom.t] — スクリプトか別のツールが送った知らせ (custom.t): a",
+		);
 		// Invoked in full in this context: saving points to it.
 		dispatcher.setMode("saving");
-		expect(batch("b")).toBe(`${POINTER}\n[custom.t] — b`);
+		expect(batch("b")).toBe(
+			`${POINTER}\n[custom.t] — スクリプトか別のツールが送った知らせ (custom.t): b`,
+		);
 		dispatcher.setMode("full");
-		expect(batch("c")).toBe("/make-progress [custom.t] — c");
+		expect(batch("c")).toBe(
+			"/make-progress [custom.t] — スクリプトか別のツールが送った知らせ (custom.t): c",
+		);
 		dispatcher.setMode("saving");
-		expect(batch("d")).toBe(`${POINTER}\n[custom.t] — d`);
-	});
-
-	it("goes by saving's rule for what goes while off", () => {
-		const { dispatcher, sent, batch } = skilled();
-		expect(batch("a")).toBe("/make-progress [custom.t] — a");
-		dispatcher.setMode("off");
-		dispatcher.dispatch({
-			type: "task.obsolete",
-			task: { id: 7, title: "移行" },
-			reasons: [{ kind: "issue_closed", ref: "acme/app#7" }],
-			allDone: true,
-		});
-		expect(sent.at(-1)).toMatch(/^\(DevHub: \/make-progress /u);
-		expect(sent.at(-1)).toContain("[task.obsolete]");
+		expect(batch("d")).toBe(
+			`${POINTER}\n[custom.t] — スクリプトか別のツールが送った知らせ (custom.t): d`,
+		);
 	});
 
 	it("gives a fork the same first message: in full the skill, in saving the router's context decides", () => {
@@ -883,8 +1068,8 @@ describe("a skill the template invokes", () => {
 		full.batch("b");
 		expect(forked).toEqual([
 			expect.stringMatching(/^\/make-progress \[init\]/u),
-			"/make-progress [custom.t] — a",
-			"/make-progress [custom.t] — b",
+			"/make-progress [custom.t] — スクリプトか別のツールが送った知らせ (custom.t): a",
+			"/make-progress [custom.t] — スクリプトか別のツールが送った知らせ (custom.t): b",
 		]);
 		forked.length = 0;
 		// Saving: the fork resumes the router's context. The skill is in it
@@ -897,17 +1082,23 @@ describe("a skill the template invokes", () => {
 		saving.batch("a");
 		saving.batch("b");
 		expect(forked).toEqual([
-			"/make-progress [custom.t] — a",
-			"/make-progress [custom.t] — b",
+			"/make-progress [custom.t] — スクリプトか別のツールが送った知らせ (custom.t): a",
+			"/make-progress [custom.t] — スクリプトか別のツールが送った知らせ (custom.t): b",
 		]);
 		routed.now = true;
-		expect(saving.batch("c")).toBe("/make-progress [custom.t] — c");
+		expect(saving.batch("c")).toBe(
+			"/make-progress [custom.t] — スクリプトか別のツールが送った知らせ (custom.t): c",
+		);
 		routed.now = false;
 		saving.batch("d");
-		expect(forked.at(-1)).toBe(`${POINTER}\n[custom.t] — d`);
+		expect(forked.at(-1)).toBe(
+			`${POINTER}\n[custom.t] — スクリプトか別のツールが送った知らせ (custom.t): d`,
+		);
 		saving.context.key = "s1:1";
 		saving.batch("e");
-		expect(forked.at(-1)).toBe("/make-progress [custom.t] — e");
+		expect(forked.at(-1)).toBe(
+			"/make-progress [custom.t] — スクリプトか別のツールが送った知らせ (custom.t): e",
+		);
 	});
 
 	it("goes in full once per context in saving: at start, then a pointer with the lines", () => {
@@ -915,35 +1106,57 @@ describe("a skill the template invokes", () => {
 		dispatcher.dispatch({ type: "init" });
 		advance(300);
 		expect(sent[0]).toMatch(/^\/make-progress \[init\]/u);
-		expect(batch("a")).toBe(`${POINTER}\n[custom.t] — a`);
-		expect(batch("b")).toBe(`${POINTER}\n[custom.t] — b`);
+		expect(batch("a")).toBe(
+			`${POINTER}\n[custom.t] — スクリプトか別のツールが送った知らせ (custom.t): a`,
+		);
+		expect(batch("b")).toBe(
+			`${POINTER}\n[custom.t] — スクリプトか別のツールが送った知らせ (custom.t): b`,
+		);
 	});
 
 	it("goes in full again on the first batch after a compaction, and once only", () => {
 		const { context, batch } = skilled();
-		expect(batch("a")).toBe("/make-progress [custom.t] — a");
-		expect(batch("b")).toBe(`${POINTER}\n[custom.t] — b`);
+		expect(batch("a")).toBe(
+			"/make-progress [custom.t] — スクリプトか別のツールが送った知らせ (custom.t): a",
+		);
+		expect(batch("b")).toBe(
+			`${POINTER}\n[custom.t] — スクリプトか別のツールが送った知らせ (custom.t): b`,
+		);
 		context.key = "s1:1";
-		expect(batch("c")).toBe("/make-progress [custom.t] — c");
-		expect(batch("d")).toBe(`${POINTER}\n[custom.t] — d`);
+		expect(batch("c")).toBe(
+			"/make-progress [custom.t] — スクリプトか別のツールが送った知らせ (custom.t): c",
+		);
+		expect(batch("d")).toBe(
+			`${POINTER}\n[custom.t] — スクリプトか別のツールが送った知らせ (custom.t): d`,
+		);
 	});
 
 	it("is not used up by a /compact that runs between batches", () => {
 		// The key moves when the /compact starts (`contextKey`) and holds once
 		// its compaction is written: one full batch, the first one after it.
 		const { context, batch } = skilled();
-		expect(batch("a")).toBe("/make-progress [custom.t] — a");
+		expect(batch("a")).toBe(
+			"/make-progress [custom.t] — スクリプトか別のツールが送った知らせ (custom.t): a",
+		);
 		context.key = "s1:1"; // the /compact is running
-		expect(batch("b")).toBe("/make-progress [custom.t] — b");
+		expect(batch("b")).toBe(
+			"/make-progress [custom.t] — スクリプトか別のツールが送った知らせ (custom.t): b",
+		);
 		// written, ended: still s1:1
-		expect(batch("c")).toBe(`${POINTER}\n[custom.t] — c`);
+		expect(batch("c")).toBe(
+			`${POINTER}\n[custom.t] — スクリプトか別のツールが送った知らせ (custom.t): c`,
+		);
 	});
 
 	it("goes in full in another session, and with every init", () => {
 		const { dispatcher, sent, advance, context, batch } = skilled();
-		expect(batch("a")).toBe("/make-progress [custom.t] — a");
+		expect(batch("a")).toBe(
+			"/make-progress [custom.t] — スクリプトか別のツールが送った知らせ (custom.t): a",
+		);
 		context.key = "s2:0";
-		expect(batch("b")).toBe("/make-progress [custom.t] — b");
+		expect(batch("b")).toBe(
+			"/make-progress [custom.t] — スクリプトか別のツールが送った知らせ (custom.t): b",
+		);
 		dispatcher.dispatch({ type: "init" });
 		for (let waited = 0; waited < 62_000; waited += 2_000) advance(2_000);
 		expect(sent.at(-1)).toMatch(/^\/make-progress \[init\]/u);
@@ -956,30 +1169,46 @@ describe("a skill the template invokes", () => {
 		dispatcher.dispatch({ type: "init" });
 		advance(300);
 		expect(sent[0]).toMatch(/^\/start-orchestrating /u);
-		expect(batch("a")).toBe("/make-progress [custom.t] — a");
-		expect(batch("b")).toBe(`${POINTER}\n[custom.t] — b`);
+		expect(batch("a")).toBe(
+			"/make-progress [custom.t] — スクリプトか別のツールが送った知らせ (custom.t): a",
+		);
+		expect(batch("b")).toBe(
+			`${POINTER}\n[custom.t] — スクリプトか別のツールが送った知らせ (custom.t): b`,
+		);
 	});
 
 	it("goes in full every time where the context cannot be read", () => {
 		const { context, batch } = skilled();
 		context.key = undefined;
-		expect(batch("a")).toBe("/make-progress [custom.t] — a");
-		expect(batch("b")).toBe("/make-progress [custom.t] — b");
+		expect(batch("a")).toBe(
+			"/make-progress [custom.t] — スクリプトか別のツールが送った知らせ (custom.t): a",
+		);
+		expect(batch("b")).toBe(
+			"/make-progress [custom.t] — スクリプトか別のツールが送った知らせ (custom.t): b",
+		);
 	});
 
 	it("is a fresh start for a new dispatcher (a restart of DevHub)", () => {
 		const first = skilled();
-		expect(first.batch("a")).toBe("/make-progress [custom.t] — a");
-		expect(first.batch("b")).toBe(`${POINTER}\n[custom.t] — b`);
+		expect(first.batch("a")).toBe(
+			"/make-progress [custom.t] — スクリプトか別のツールが送った知らせ (custom.t): a",
+		);
+		expect(first.batch("b")).toBe(
+			`${POINTER}\n[custom.t] — スクリプトか別のツールが送った知らせ (custom.t): b`,
+		);
 		const again = skilled();
-		expect(again.batch("c")).toBe("/make-progress [custom.t] — c");
+		expect(again.batch("c")).toBe(
+			"/make-progress [custom.t] — スクリプトか別のツールが送った知らせ (custom.t): c",
+		);
 	});
 
 	it("is previewed as it would go", () => {
 		const { dispatcher, batch } = skilled();
 		batch("a");
 		dispatcher.dispatch({ type: "custom.t", text: "b" });
-		expect(dispatcher.preview().batch).toBe(`${POINTER}\n[custom.t] — b`);
+		expect(dispatcher.preview().batch).toBe(
+			`${POINTER}\n[custom.t] — スクリプトか別のツールが送った知らせ (custom.t): b`,
+		);
 	});
 
 	it("leaves a template that invokes nothing as it was", () => {
@@ -991,7 +1220,10 @@ describe("a skill the template invokes", () => {
 		advance(300);
 		dispatcher.dispatch({ type: "custom.t", text: "b" });
 		for (let waited = 0; waited < 62_000; waited += 2_000) advance(2_000);
-		expect(sent).toEqual(["handle: [custom.t] — a", "handle: [custom.t] — b"]);
+		expect(sent).toEqual([
+			"handle: [custom.t] — スクリプトか別のツールが送った知らせ (custom.t): a",
+			"handle: [custom.t] — スクリプトか別のツールが送った知らせ (custom.t): b",
+		]);
 	});
 });
 
@@ -1006,13 +1238,18 @@ describe("turning events on", () => {
 		advance(10_000);
 		state.busy = true;
 		expect(dispatcher.resume()).toBe(1);
-		expect(sent).toEqual([expect.any(String), "handle: [custom.a] — a"]);
+		expect(sent).toEqual([
+			expect.any(String),
+			"handle: [custom.a] — スクリプトか別のツールが送った知らせ (custom.a): a",
+		]);
 		state.busy = false;
 		dispatcher.dispatch({ type: "custom.b", text: "b" });
 		advance(299_000);
 		expect(sent).toHaveLength(2);
 		advance(1_000);
-		expect(sent.at(-1)).toBe("handle: [custom.b] — b");
+		expect(sent.at(-1)).toBe(
+			"handle: [custom.b] — スクリプトか別のツールが送った知らせ (custom.b): b",
+		);
 	});
 
 	it("sends the needs_action edges that came while off at once, not what was told before", () => {
@@ -1026,7 +1263,7 @@ describe("turning events on", () => {
 		expect(sent).toEqual([]);
 		dispatcher.resume();
 		expect(sent).toEqual([
-			"handle: [needs_action] task=7「ログイン修正」 ws=web — idle",
+			"handle: [task.stalled] task=7「ログイン修正」 ws=web — 誰も進めていない",
 		]);
 	});
 

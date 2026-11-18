@@ -56,6 +56,39 @@ export async function resolvePathCandidates(
 	return answers;
 }
 
+/**
+ * As `resolvePathCandidates`, with more than one folder a relative path may
+ * be relative to: `cwd` first, then each of `bases` in turn for the paths
+ * not found yet — the first that names a file wins. An absolute or `~/`
+ * path is asked about once.
+ */
+export async function resolveInFolders(
+	machine: PathMachine,
+	cwd: string | undefined,
+	bases: readonly string[],
+	paths: readonly string[],
+): Promise<readonly (string | null)[]> {
+	const found = [...(await resolvePathCandidates(machine, cwd, paths))];
+	for (const base of bases) {
+		if (base === cwd || !base.startsWith("/")) continue;
+		const missing = paths.flatMap((path, index) =>
+			found[index] === null && !path.startsWith("/") && !path.startsWith("~/")
+				? [index]
+				: [],
+		);
+		if (missing.length === 0) break;
+		const more = await resolvePathCandidates(
+			machine,
+			base,
+			missing.map((index) => paths[index]!),
+		);
+		missing.forEach((index, at) => {
+			found[index] = more[at] ?? null;
+		});
+	}
+	return found;
+}
+
 function absoluteOf(
 	path: string,
 	cwd: string | undefined,

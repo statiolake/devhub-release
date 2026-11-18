@@ -57,7 +57,7 @@ import type { Gate, NodeRef, PlanEdge } from "./plan.js";
  * its note, a time to look again, what woke it (`--until`, any of) and the
  * condition met.
  */
-export type V1Task = Omit<Task, "rev"> & {
+export type V1Task = Omit<Task, "rev" | "premiseRev"> & {
   readonly status: "waiting" | "in_progress";
   readonly waitNote?: string;
   readonly checkAt?: number;

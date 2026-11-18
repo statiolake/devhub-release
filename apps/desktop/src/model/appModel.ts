@@ -76,6 +76,7 @@ import {
   BOARD_VIEW,
   parentView,
   sameOrchestratorView,
+  samePage,
   type OrchestratorView,
 } from "./orchestratorView.js";
 import {
@@ -100,6 +101,17 @@ export const SIDEBAR_DEFAULT_WIDTH = 248;
 export const SPLIT_MIN_RATIO = 0.25;
 export const SPLIT_MAX_RATIO = 0.85;
 export const SPLIT_DEFAULT_RATIO = 0.55;
+
+/**
+ * The Orchestrator screen's board (グラフ, 質問, ターミナル) as a share of the
+ * Agents area, the orchestrator's conversation beside it the rest. Most of it
+ * by default: ideally the person never talks to the orchestrator. The
+ * pixel minimums that keep both usable are the layout's
+ * (`orchestratorBoardWidth`).
+ */
+export const BOARD_MIN_SHARE = 0.3;
+export const BOARD_MAX_SHARE = 0.85;
+export const BOARD_DEFAULT_SHARE = 0.72;
 
 function fail(code: DomainErrorCode): never {
   throw new DomainError(code);
@@ -308,6 +320,8 @@ export interface AppSnapshot {
   readonly workspaceOrder: readonly WorkspaceId[];
   /** Where the divider sits when the layout is a split. */
   readonly splitRatio: number;
+  /** The Orchestrator board's share of the Agents area (`BOARD_*_SHARE`). */
+  readonly boardShare: number;
   /**
    * The Agent terminal on screen, if one is: the view's Agent's, open — right
    * of a full Agent, under a split's. See `AppModel.visibleTerminal`.
@@ -563,6 +577,7 @@ export class AppModel {
    */
   private terminalFocusValue = false;
   private splitRatioValue = SPLIT_DEFAULT_RATIO;
+  private boardShareValue = BOARD_DEFAULT_SHARE;
   private terminalZoomOffsetValue = 0;
   private smartButtonsValue: SmartButtonsPlacement = {};
   private editorHost: EditorHostState = { kind: "starting" };
@@ -705,6 +720,7 @@ export class AppModel {
       },
       workspaceOrder: this.workspaceOrderValue,
       splitRatio: this.splitRatioValue,
+      boardShare: this.boardShareValue,
       visibleTerminal: this.visibleTerminal(),
       paneFocus: this.paneFocus,
       terminalZoomOffset: this.terminalZoomOffsetValue,
@@ -819,8 +835,22 @@ export class AppModel {
       view: parent,
     };
     const back = this.history.peek("back", this.placeExists, this.place());
-    if (back !== undefined && samePlace(back, up)) {
+    // The diagram with a popover is the same page: Back to it is up (a
+    // task opened from a popover goes back to the popover; a popover moved
+    // to from another goes back to that one).
+    if (
+      back !== undefined &&
+      sameSelection(back.selection, up.selection) &&
+      back.view !== undefined &&
+      samePage(back.view, parent)
+    ) {
       this.navigateHistory("back", drawn);
+      return;
+    }
+    // A popover closed with nothing to go back to: the entry on screen
+    // becomes the bare diagram, as `replaceState` does.
+    if (this.orchestratorViewValue.kind === "graph") {
+      this.showOrchestratorView(parent, undefined, drawn);
       return;
     }
     this.showOrchestratorView(parent, "explicit", drawn);
@@ -1080,6 +1110,21 @@ export class AppModel {
   /** Restoring is setting, minus the revision bump on an unchanged value. */
   restoreSplitRatio(ratio: number): boolean {
     return this.setSplitRatio(ratio);
+  }
+
+  /** The divider between the Orchestrator's board and its conversation. */
+  setBoardShare(share: number): boolean {
+    if (
+      !Number.isFinite(share) ||
+      share < BOARD_MIN_SHARE ||
+      share > BOARD_MAX_SHARE
+    ) {
+      fail(DomainErrorCode.InvalidSplitRatio);
+    }
+    if (this.boardShareValue === share) return false;
+    this.boardShareValue = share;
+    this.bumpRevision();
+    return true;
   }
 
   /**

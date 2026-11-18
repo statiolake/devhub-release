@@ -125,7 +125,7 @@ orchestrator's folder.
 ## The orchestrator's work in the Sidebar
 
 ```text
- Orchestrator        ✓ 1        (folded:  Orchestrator   ✓ 6 1)
+ Orchestrator        ✓ 1        (folded, as it starts:  Orchestrator   ✓ 6 1)
    ⌄ ● 回答待ち         1
        ✓ rounding-migration
    ⌄ ● 処理中           2
@@ -211,9 +211,12 @@ and the clause in its tooltip. Moving rows between headings only for a
 status change keeps the glide (below) for what the work is.
 
 **What a heading is.** The board's word, its colour as a dot, and how many
-items are in it. A status with nothing in it has no heading. 完了 starts
-folded, as on the board; what is folded — each lane, and the group as a
-whole — is kept for the session (`sessionStorage`; a restart starts afresh).
+items are in it. A status with nothing in it has no heading. **The group
+starts folded** (the person: closed by default), and 完了 in it, as on the
+board; what is folded — each lane, and the group as a whole — is kept for
+the session (`sessionStorage`; a restart starts afresh, folded). Nothing
+opens it but the person: a new fork, a question or a lane change shows in
+its count and badge, not by unfolding it.
 Folded, the Orchestrator row shows how many items it holds, quiet, before
 the badge; the badge (open questions) never folds. The disclosure is the row's own
 mark: under the pointer or the keyboard the orchestrator glyph turns into a
@@ -296,7 +299,6 @@ is, what it is about, who works on it and what is next.
 
 ```text
 { id, title, rev, estimate?: S|M|L, scope?: [paths], deadline?: { at, setAt, weight0, escalated? },
-  integrates?: [task ids], owner?: agentId,
   links: [urls], linkLabels?: {url: label},
   agents: [{ agentId, name, profileId, kind, presentation, machine, folder,
              branch?, sessions: [ids, newest last], startedAt, seenAt, stoppedAt? }],
@@ -334,10 +336,26 @@ by a time limit**: an open question waits for the person however long it
 takes, and a deadline passing is a question to the person, never a
 decision.
 
-**`rev`** counts the changes to what a decision about the task rests on:
-its title, links, estimate, scope, deadline, edges in or out, a gate before
-it met, and its completion — not its memo, agents or request. An
-escalation's premise records it ("Escalations: yes in any order").
+**`rev`** counts every change a plan edit can race with: its title, links,
+estimate, scope, deadline, edges in or out, a gate before it met, and its
+completion — not its memo, agents or request. A plan edit passes the one it
+read (`--rev`) and is refused if it moved.
+
+**`premiseRev`** counts only the changes to the task's **substance**: its
+title, its scope, its links (one added or taken away) and its completion.
+An escalation's premise records it ("Escalations: yes in any order"), so a
+question is withdrawn only when what it is about moved. **Plan bookkeeping
+never moves it**: the deadline (set or cleared) and the latest finish and
+risk derived from it, `task order` and the queue position, the estimate,
+the edges in or out, gates (met, released by a question, removed) — a
+question about what the task is does not change when its schedule does.
+Edges are bookkeeping, all of them: an edge says when work happens, not
+what it is; a question that rests on another task's work names it with
+`--about` (its substance is then watched too). Nor does the memo: it is
+the orchestrator's working note, rewritten as it goes, and withdrawing a
+question each time it noted progress would defeat the question. A file
+from before the split starts each task's `premiseRev` at its `rev`, so the
+premises recorded then still hold.
 
 **要対応** is not a status: it is a flag the invariant puts on a task that
 nobody moves (below), drawn as the △ on its card and its agents' rows.
@@ -423,17 +441,69 @@ task=1`. A `task new` whose `--after`/`--before` would close one is
 - There is no `task status`, no `--until` on a task, no `--check-at`, no
   `waitNote` (refused by name: "a task's status is derived from the
   plan"). What a wait waited on is a gate or an edge.
-- **The orchestrator dispatches only runnable tasks**: `agent new --task
+- **The orchestrator dispatches only scheduled tasks**: `agent new --task
 T`, `issue assign --task T` and `agent resume task=T` refuse a waiting
   T, naming what it waits on (`waitingProblem`; `requireRunnable` in the
-  service). A waiting task is settled for the invariant: it is never the
+  service), and a runnable one whose turn in the run queue has not come
+  (below). A waiting task is settled for the invariant: it is never the
   subject nudged.
-- When the last predecessor of a waiting task is satisfied, it is said
-  once: `[task.runnable] task=13「UI」 — 実行できる: task=12 完了` (batched,
-  held while off). `task.obsolete` still says when a task's linked Issue
-  closed: completing it is the orchestrator's (`task done`), and that frees
-  what waits on it. An `issue-closed:` gate is met by a done task that links
-  the Issue as well — the task and its Issue are one piece of work.
+- When the last predecessor of a waiting task is satisfied, it joins the
+  run queue; when its turn comes, `task.unowned` says so with what freed
+  it (`task=12 完了`, `gate=3 「Bob の承認」 が満たされて削除 (passed by the
+  orchestrator: …)`). An `issue-closed:` gate is met by a
+  done task that links the Issue as well — the task and its Issue are one
+  piece of work.
+
+### The run queue
+
+The open tasks have an **order** (`TasksFile.queue`): `task order T1 T2 …`
+moves the listed tasks to the front, in that order, and leaves the rest
+as they were; a new task goes last. The **run queue** is that order
+filtered to the runnable tasks with nobody on them and no question open.
+Like Linux's run queue, it shares a fixed number of slots:
+
+- **`max_running`** (default **5** in full; **2** in saving and off) is how
+  many tasks run at once. **Only work holds a slot**: a task an agent of
+  which is at work (working, or with work of its own in the background;
+  not on its way out, and not upkeep such as `/compact` or the past
+  replayed after a restart). A child agent that ended its turn is idle
+  until it is told what next — there is no gap between turns to protect —
+  so a task whose agents are all idle **holds no slot**: it is
+  `task.stalled` at once, the orchestrator's cue to read the result and
+  send the next instruction, `task done` it, or re-assign it (the one
+  exception: an answer just being handled, "Stalls"). It is in no queue
+  either: it has its agent. A task **awaiting the person's answer takes
+  none** — the answer is asynchronous I/O, and what does not need the
+  person goes on.
+- **Over the limit.** Only a **new start** is held to the limit: an agent
+  given to a task with none (`agent new --task`, `issue assign --task`,
+  `agent resume task=` of a task whose agents are all gone) needs the
+  task scheduled. Work that goes on with an agent the task already has is
+  never refused, and counts: the next instruction to an idle agent (`agent
+  send`), an answer reaching its contact agent, a gate met before a task
+  whose agent is open, an agent handed over (`agent_managed`), the
+  person's own start or message — the task had its turn, and refusing
+  would leave it stalled. So the count can go over (`実行中 7/5`, shown
+  as it is); nothing new is scheduled until it is back under. With idle
+  tasks holding no slot, that is rare.
+- **Scheduling.** As many tasks from the head of the queue as there are
+  free slots are *scheduled*; only a scheduled task is `task.unowned`
+  (the rest wait their turn, which is no problem), and only a scheduled
+  task can be given an agent: `agent new --task`, `issue assign --task`
+  and `agent resume task=` refuse another, naming its place (`待ち 3番 …`).
+  A slot freed (a task done, an agent unbound, a question asked) schedules
+  the next at once. The person's own starts are allowed — they are the
+  person's — and count toward the limit.
+- **Nothing caps the questions.** The person, answering or not, never
+  holds the work back: work that does not need them goes on.
+- **Where it shows.** `task plan` starts with `実行中 n/m · 停滞 k: … ·
+  待ち行列: …` and marks each task's place in the execution order (`· 実行中`,
+  `· 着手待ち`, `· 実行予定 N番目`: `TaskPlanWire.place`, in `--json` too); the グラフ header
+  says `実行中 n/limit · 停滞 k · 待ち · 回答待ち` — 実行中 counts the tasks at
+  work only, and 停滞 the runnable ones whose agents all sit idle (so the
+  person sees why nothing moves); a node 「着手待ち」 or 「N番目」, short; the 質問
+  tab sorts the questions by the order; the graph's roots are stacked in
+  it. `plan.review` carries the queue, to re-sort.
 
 ### Gates: every one names who satisfies it
 
@@ -442,11 +512,23 @@ devhub --tell task gate new --before 13 --until checks-passed:acme/web#130 --by 
 devhub --tell task gate new --before 15 --until "external:'Bob の Slack の返事'" --by "human: Bob" --expect 2d
 devhub --tell task gate new --before 9 --until time:2026-11-20T10:00
 devhub --tell task gate pass 4 --note "Slack で OK"
+devhub --tell task gate wait 4 --note "Slack のスレッドを確認: まだ返事なし"
 ```
 
 - A gate holds 1 to 8 conditions (`model/gateConditions.ts`), **any of**:
-  the first met satisfies it, once — it is latched, never unmet again (an
-  Issue reopened after its gate was met does not un-meet it).
+  the first met satisfies it. **A met gate is deleted from the plan at
+  once** (`withGateMet`) — a condition read true, `task gate pass`, a time
+  come: its edges go, and a task it alone held is a root, runnable, and
+  joins the run queue by its order. Nothing waits on a gate that has
+  nothing left to say (an Issue reopened after its gate was met changes
+  nothing). The record stays on each task after it (`history`, the last
+  10): `gate 5 「Bob の承認」 満たされて削除 (11/18 21:30, passed by the
+  orchestrator: …)`, shown by `task show` and the task's view, and named in
+  `task.unowned`'s onset. To wait again, the orchestrator adds a new gate.
+  A gate's check pending when it is met simply goes with it; `task gate
+  pass` on it says it was met and deleted. A file from when met gates
+  stayed has them deleted on load, their records moved the same way. It is
+  plan bookkeeping: it moves the tasks' `rev`, never a question's premise.
   - `issue-closed:` / `issue-reopened:` / `pr-merged:` / `pr-closed:` /
     `pr-approved:` / `checks-passed:` / `checks-failed:` on `owner/repo#N`
     or its URL: read off the GitHub poll, which reads every unmet gate's
@@ -459,6 +541,69 @@ devhub --tell task gate pass 4 --note "Slack で OK"
     passes whatever the mode; what it frees waits as state does.
   - `external:'<what>'`: what only its satisfier can say (a reply on
     Slack). Met when the orchestrator says so: `task gate pass G`.
+  - `lane-left:<owner/repo#N|URL>`: a card the person put in a quiet
+    lane, met whenever it is not in one as read — a **lane gate** ("Lane
+    gates" below).
+- **Waiting is always on someone else** (`Plan.selfHeld`). A gate before
+  task T may not be one only T's own work could satisfy: none of its
+  conditions may name an item T links — or a task after T links (its pull
+  request, its Issue, that PR's checks: T's agent drives those) — and its
+  `--by` may not be T or a task after T. Otherwise T would sit "waiting"
+  for ever, nobody driving it and no state firing (the person found it:
+  a task parked behind its own pull request). `task gate new`, `task
+  gate edit --by` and `task after` / `task before` refuse such a gate,
+  saying why: T stays runnable instead, and its own PR or Issue moving is
+  its own rules' (`task.maybe_done`, auto-linking, `task.stalled`). A
+  gate a later link turns into one — `task link`, or DevHub linking the
+  task's agent's PR — and one kept in the tasks file **holds nothing**:
+  T is runnable and driven as such, its graph node says
+  「自分待ちのゲートは無効」, and its `task.unowned` / `task.stalled` line
+  says which gate (`自分の仕事待ちのゲートは無効 (gate=N …)`).
+  **The one exception is `lane-left:`**: it names T's own card, but what
+  it waits on is not T's work — it is the person moving the card off the
+  quiet lane they put it in. Only that condition is exempt: a lane gate's
+  `--by` (the person, by default) may still not be T or a task after it.
+- **A gate DevHub cannot check is asked about** (`checkedGate`): one with
+  an `external:` condition — what only a party outside DevHub can say.
+  Every other kind DevHub reads itself, whoever its satisfier is (a
+  `pr-approved:` by `upstream maintainer` is read off GitHub, not asked
+  about), so a party's name alone does not make a gate asked about; its
+  word does.
+  - **One cadence for every such gate**: every **30 minutes**
+    (`GATE_CHECK_EVERY_MS`) its check is **due** (`Plan.checkDueAt`), **on
+    the wall clock's slots** — :00 and :30 — the first slot at least half
+    an interval after it was armed or last answered "still not". No gate
+    sets its own: how often the person's world is asked about is not the
+    orchestrator's to choose, so there is no `--check-every` (a flag
+    given is refused as unknown; an interval a gate kept in the tasks file
+    from before is ignored on load). So every gate due falls due in the
+    same slot. A constant, not a setting: the pure plan reads it without
+    the settings threaded through. A timer is armed for the next slot
+    (`planNextAt`); nothing polls.
+  - **`gate.check`: every gate due at once, in one event.** It is said
+    when they fall due — 「満たされていますか？」, one line each, whole:
+    `gate=5 「Bob の承認」 by human: Bob — 待っているもの: task=19。前回の確認:
+    10:12「Slack: まだ返事なし」。30分ごとに聞く。task gate pass 5 / task gate
+    wait 5 --note "…"`. It is **the one deliberate exception to one event per
+    fork**: a single look — one Slack search, one mailbox — often answers
+    several, and a fork per gate would search again for each. Grouping is
+    not by satisfier or source: everything due goes together, which with
+    the slots is usually what one search answers anyway.
+  - **The orchestrator answers** either `task gate pass G --note "…"` (met)
+    or **`task gate wait G --note "<what it checked, what it found>"`**: not
+    met yet. The wait records the check (`checked: { at, note }`), and the
+    next check is the next slot. `--note` is required: the
+    evidence is the point. It is refused on a gate DevHub reads itself, on
+    one met, and on one not armed yet.
+  - **Unanswered**, a check stays due: it is in the next `gate.check`
+    again, every 30 minutes until it
+    is answered. It is never stalled for want of an answer: a stall is
+    the expected time's (`gate.stalled`, below); a gate past its expected
+    time is asked by its `gate.stalled` line instead of `gate.check`, so
+    the two never go for one gate at one moment.
+  - The graph shows such a gate's last check and its next (`確認 10:12 →
+    次 10:42`; the note, who and when it is expected on hover); `task
+    plan` and `task show` say `checked every 30m, last …`.
 - **The satisfier** (`--by`) is required at registration — a gate with
   none is refused: _nobody driving it is what leaves work waiting for
   ever_. It is an agent (`agent=<id>`), a task (`task=7`), or a named party
@@ -467,6 +612,29 @@ devhub --tell task gate pass 4 --note "Slack で OK"
   clock's (`clock`, given by itself).
 - A gate **holds something**: `--before` at least one node (refused
   otherwise); `--after` makes it armed only once those are satisfied.
+- **An empty gate is deleted the moment it is empty** (`withoutEmptyGates`,
+  on every change to the tasks file and on load). Empty: it holds nothing
+  — no open task after it, and no gate after it that holds something
+  (its tasks done, its edges out removed with `task after` / `task before
+  --remove` or `task gate` edits, a question releasing it, its successors
+  gone) — or it has no condition left. A gate whose only successor was an
+  empty gate is empty in turn. One rule for every path: the escalation
+  release (`releaseGates`) only takes the gate→task edge off and leaves the
+  rest to it, so its `whole` is whether the gate went. It is recorded —
+  `gate 5 「…」 空になったので削除` on the last task it held (`history`,
+  marked `emptied`, so it is not read as met: no `task.unowned` onset, no
+  plan review's 「満たされた」) and on the file (`emptiedGates`, the last 30)
+  — and nothing else: no event, no state, no task's `rev` (it held
+  nothing). `task gate … G` on one says it was deleted as empty. A gate
+  voided as self-held is not empty: it keeps its edges and stays, holding
+  nothing, as said above. A stored gate whose conditions do not read is
+  left out on load, its edges with it.
+- **A question on a task takes the gates off it**: once an escalation on
+  T is shown, the unmet gates directly before T no longer hold it — their
+  edges to T go, and a gate that held nothing else goes with them. T waits
+  on the answer instead; the orchestrator puts back what is still needed
+  ("Escalations: yes in any order"). A lane gate stays: the person's
+  parking of the card on the board is not undone by a question.
 - **Armed**: a gate with all its predecessors satisfied is _open_, and its
   conditions are read; before that it is _waiting_ (a `checks-passed:`
   after the task that opens the PR is not read before the PR exists).
@@ -498,13 +666,34 @@ devhub --tell task gate pass 4 --note "Slack で OK"
   (`latestFinish`). **The time left is split between the remaining nodes
   in proportion to their estimates**, at the pace fixed when the deadline
   was set: a task twice as big gets twice the time, and the first nodes of
-  a long chain get the earliest latest finishes. A time gate's own wait is
-  absolute, so it adds nothing to the pass; a time gate whose latest
-  finish is before it opens makes the deadline infeasible (`late`). A node
-  before several deadlines takes the earliest.
+  a long chain get the earliest latest finishes. A node before several
+  deadlines takes the earliest.
+- **Gates and the risk, the rules.**
+  - **A time gate** adds its wait from now, `max(0, opensAt − now)`, to
+    the remaining time `W(t)` (as `C − t`), and nothing to the backward
+    pass. It makes the deadline **late** only when it opens after the
+    latest it can: the deadline minus the work after it **at its own
+    estimates**, not the paced schedule. (The paced latest finishes share
+    the whole window out, so the first node's is the moment the deadline
+    was set: compared against them, every time gate opening after that read
+    as late — the person saw 間に合わない on a three-day deadline behind a
+    gate an hour off.)
+  - **A gate on anything else** — an Issue, a pull request, checks, a
+    command, an outside party — adds **no weight**: waiting on somebody is
+    not work, and its expected time (`--expect`) only says when it is
+    stalled.
+  - **Behind** compares work against time (below); a time gate's span as it
+    stood when the deadline was set (`C − setAt`) counts in `W0` when it is
+    the larger, so a gate placed after the deadline does not read as work
+    that was never in it.
 - **Unplaced**: an open task with neither its own deadline nor a derived
-  one. It is nudged (`needs_action … — unplaced`): put it before a goal, or
-  give it one. Every task is to be in a plan.
+  one. `task new` refuses to make one (put it before a goal with
+  `--before`, or give it `--deadline`). One can still be unplaced, and is
+  flagged 未配置 on the graph and in `task plan` until it is placed: the
+  person's request from the board's + (a task at once, for the
+  orchestrator to place), a task kept from before the refusal, and one
+  whose placement went away (its goal done, the edge to it removed, its
+  deadline cleared). Every task is to be in a plan.
 
 ### Urgency: computed, never polled
 
@@ -530,7 +719,8 @@ devhub --tell task gate pass 4 --note "Slack で OK"
   gate), so the moment they cross is solved (`Urgency.at`) and **one
   timer** is armed for the plan's next moment — the earliest of every
   deadline's crossing and passing, a node becoming stalled, a time gate
-  opening (`planNextAt`) — together with the review's. It is armed again
+  opening, an external gate's check falling due (`planNextAt`) — together
+  with the plan review's. It is armed again
   on every projection and every change to the store, so a change to the
   graph re-arms it. (A moment beyond setTimeout's ~24 days is armed for
   again from there.)
@@ -543,30 +733,45 @@ devhub --tell task gate pass 4 --note "Slack で OK"
 
 ### Stalls: nudge the root cause, never the waiter
 
-- When a chain of waiting is stuck, DevHub follows it from each waiting
-  task through its unsatisfied predecessors to the **deepest unsatisfied
-  nodes** — runnable tasks and open gates — and, for a gate whose
-  satisfier is an open task, on into that task. Only those are nudged
-  (`needs_action … — stalled`, naming the waiters it holds up); the
-  waiters never are.
-- **Stalled** means:
-  - a runnable task with **no agent at work on it and nothing moving on it
-    for two hours** (`STALL_TASK_MS`; "moving": an edit, an agent bound to
-    it seen at work, an agent of it stopping) that holds up at least one
-    waiting task. Two hours is one unit of work: an agent that does
-    nothing for as long as a medium task takes is not about to. A task
-    with no agent and nothing waiting on it is the invariant's `no_agent`
-    already (immediately). A task with an open question is the person's
-    move, and not a stall.
-  - an open gate **past its expected time** (`expectAt`): from when it was
-    armed, `--expect` (a duration, or a datetime) when given, else by kind
-    — checks 2 hours (a CI run or two), an Issue or pull request 3 days
-    (someone's review), a command 1 day, a party's word 2 days — and a time
-    gate when it opens, plus 10 minutes' grace. Its line names the
-    satisfier and what to do (drive that task, ask that agent, chase the
-    party — for the person, an escalation "yes" can answer —, or
-    `task gate pass` if it came).
-- One timer covers stalls too: the next moment a node becomes stalled is
+- **A runnable task nobody is moving** — no agent bound to it
+  (`task.unowned`), or its agents all stopped (`task.stalled`) — is the
+  invariant's, said at once and again while it stands ("The invariant"). There is no
+  second, slower stall for a task: one concept, one line. A task with an
+  open question is the person's move, and neither.
+- **Stalled at once, but for an answer in hand.** A runnable task whose
+  agents are all idle is `task.stalled` at once: a child that ended its
+  turn waits for its next instruction, and the stall is the orchestrator's
+  cue — a gate met or the mode turned on is no different (the stall line
+  is how it hears of the idle agent). Waiting for the person's answer or
+  for the plan was never stall time. The one window is **an answer**: the
+  orchestrator's first chance comes with `escalation_answered`, so while it
+  is still held, or a fork is on the task, its idle agents are not a stall
+  (however long the fork takes), and then for `HANDLED_SETTLE_MS` (1
+  minute) — for the agent the fork told to go on to be seen starting. That
+  window is tied to the handling, not to a clock: only an answer
+  delivered with no fork (Codex, `fork_deliveries = false`), whose
+  handling DevHub cannot see end, falls back to `STALL_GRACE_MS` (10
+  minutes) from its delivery. An agent of the task at work ends the
+  window. (The person saw 停滞 the moment they answered: the hours the
+  agent sat idle waiting for them had counted.) `task.unowned` is not
+  delayed: it is the orchestrator's first notice that a task is its to
+  start.
+- **A gate** is the plan's: when a chain of waiting is stuck on one,
+  DevHub follows it from each waiting task through its unsatisfied
+  predecessors to the **deepest open gates**, and only those are nudged
+  (`gate.stalled`, naming the waiters it holds up); the waiters never are.
+  A gate is **stalled**:
+  - **past its expected time** (`expectAt`): from when it was armed,
+    `--expect` (a duration, or a datetime) when given, else by kind —
+    checks 2 hours (a CI run or two), an Issue or pull request 3 days
+    (someone's review), a command 1 day, a party's word 2 days — and a
+    time gate when it opens, plus 10 minutes' grace.
+  Its line names the satisfier and what to do (drive that task, ask that
+  agent, chase the party — for the person, an escalation "yes" can answer
+  —, check and `task gate pass` / `task gate wait`, or move `--expect`),
+  and what settles it. An external gate left unanswered is not a stall:
+  `gate.check` asks it again.
+- One timer covers stalls too: the next moment a gate becomes stalled is
   part of `planNextAt`.
 
 ### Scopes and conflicts
@@ -578,20 +783,18 @@ apps/desktop/src/main/orchestrator/ --scope docs/orchestrator.md`;
   inside it (`apps/x` and `apps/x/y.ts`, not `apps/xy`).
 - **Checked at registration**: two open tasks that are **unordered**
   (neither reaches the other, so they may run in parallel) with
-  overlapping scopes are a **scope conflict**, flagged by the command that
-  made it (`flagged: scope_conflict: …`) and nudged (`needs_action … —
-scope_conflict`) until the orchestrator either **adds an edge** or **adds
-  an integration task** (`task new --integrates A,B`: a node whose job is
-  to bring their changes together).
-- **An unexpected merge conflict**, reported by any agent or found by the
-  orchestrator (`task conflict A B [--scope …] [--by <agent>]`), becomes
-  an **integration task with an owner**, made by DevHub
-  (`TaskStore.integrate`): titled 「統合: #A と #B のマージ衝突」, integrating
-  both, after whichever side is done (its change landed) and before
-  whichever is open (it cannot land until the conflict is resolved),
-  owned by the agent named — else the open side's live agent — and bound
-  to it. The orchestrator is told (`task.integration`) to hand the work to
-  its owner. **The person never resolves merges.**
+  overlapping scopes are a **scope conflict**, **refused** by the command
+  that would make it (`task new`, `task edit --scope`): order them by an
+  edge first (`--after`), or narrow the scope.
+- **An integration is an ordinary task.** A merge conflict — reported by
+  an agent, or found by the orchestrator — is fixed by a task between the
+  two sides, owned by an agent like any other: `task new --title '統合: …'
+  --after A --before B --scope …`, then `agent new --task`. The path
+  `A → I → B` orders the two, which settles the scope conflict by the
+  ordinary edge rule; there is no `--integrates`, no `task conflict` and
+  nothing told back (whoever ran `task new` knows; if an agent did, the
+  orchestrator sees the task through `task.unowned` when its turn comes).
+  **The person never resolves merges.**
 - Only a genuine policy contradiction goes to the person, as one
   self-contained question (the charter, section 8).
 
@@ -622,7 +825,9 @@ An escalation is **one question and its answer**, on one task (`model/escalation
   links: [urls], linkLabels?: {url: label}, createdAt,
   recommendation: { text, option?, reversible, undo?, action? },
   footprint: { tasks, scopes, branches }, after?: [esc ids], activatedAt?,
-  premise: { tasks: {id: rev}, branches: {name: sha}, at }, byDevhub?,
+  premise: { tasks: {id: premiseRev}, branches: {name: sha}, at }, byDevhub?,
+  gatesReleased?: [{ id, words, until, by, whole }],
+  cause?: { kinds: [types], words, fork?, followUp? },
   answer?: { markdown, at, option?, accepted?, executed?, direct?: { agentId, sentAt, note? } },
   withdrawn?: { at, note?, stale? } }
 ```
@@ -642,7 +847,7 @@ open on one task overlap, so the second waits after the first
 ### Escalations: yes in any order
 
 **If the person answers "yes" to every open escalation, in any order,
-nothing breaks** (`model/escalationRules.ts`). Five rules hold it:
+nothing breaks** (`model/escalationRules.ts`). These rules hold it:
 
 - **The recommendation.** Every escalation carries one: `--recommend`
   (what "yes" does), and `--reversible [--undo <how>]` or `--irreversible`
@@ -673,16 +878,27 @@ esc=X`: Y is `waiting`, not shown and not answerable (a "yes" that
   - their actions must be carried out together: an edge that, with the
     pending ones', would close a cycle is refused as an incompatible
     alternative.
-- **Revalidation on apply.** An escalation records its **premise** when it
-  is shown: each footprint task's `rev`, and each `--branch` head. When
-  "yes" arrives the premise is checked again (`premiseProblems`; the
-  branches read with `git rev-parse` in the folder of the task's last
-  agent). **If it moved, nothing is carried out**: DevHub withdraws it
-  (`withdrawn.stale`: `task=7 が変わった (rev 3 → 5)`, `branch main が動いた`,
-  `branch main の先頭を読めない`) and tells the orchestrator at once
-  (`escalation_withdrawn`), which asks again on the state as it is if it
-  still needs to. An action that cannot be carried out on the state now is
-  the same.
+- **Revalidation, before the person sees it move.** An escalation records
+  its **premise** when it is shown: each footprint task's `premiseRev` (its
+  substance, above — never the plan's bookkeeping, so a `plan.review`
+  re-sort or a deadline moved does not withdraw it), and each `--branch`
+  head. **DevHub watches it while it is open** (`withdrawMoved`): a task's
+  `premiseRev` at once, on every change to the store;
+  the branches read with `git rev-parse` in the folder of the task's last
+  agent, at most once a minute (`PREMISE_READ_MS`). **Once it moves, DevHub
+  withdraws the question before the person answers it** (`withdrawn.stale`:
+  `task=7 が変わった (rev 3 → 5)`, `branch main が動いた`; a head that
+  cannot be read is not a move here): it leaves the 質問 tab, and the
+  orchestrator is told once (`escalation.withdrawn`), so it asks again on
+  the state as it is if it still needs to.
+- **An answer in the race** — the premise had moved, and DevHub had not
+  withdrawn it yet, or the window had not caught up with the withdrawal —
+  is checked again as it arrives (`premiseProblems`). **Nothing is carried
+  out**; the question is withdrawn; and the person's words go to the
+  orchestrator as an ordinary `escalation_answered`, with a note: `前提が変わっていた
+  (task=7 が変わった (rev 3 → 5)): 何も実行していない。…`. There is no
+  separate kind: the person answered, so their answer is told. An action
+  that cannot be carried out on the state now is the same.
 - **Idempotent apply.** An answer to an escalation already closed, or not
   shown yet, changes nothing and tells nothing: a duplicate or reordered
   delivery of the same answer is a no-op (`AnswerOutcome.unchanged`).
@@ -691,13 +907,56 @@ esc=X`: Y is `waiting`, not shown and not answerable (a "yes" that
   irreversible one** (force-push, delete, publish) is drawn prominently and
   **may not overlap any other pending escalation at all** — not even
   waiting after one: it stands alone.
+- **What it was raised in is recorded** (`cause`, `EscalationCause`),
+  by DevHub when `escalation new` runs — never declared by the
+  orchestrator: raised inside a fork, the delivery that fork was
+  handling (its event or state types — `kinds`, e.g. `gate.check`,
+  `task.stalled`, `plan.review`, `escalation_answered` — and each with
+  its subject: `gate.check (gate 5 「Bob の承認」)`, `task.stalled task=7`,
+  `人の言葉 (request task=4)`), the fork (`fork-12`), and whether in a
+  state's follow-up (`追跡 (… のまま)`); raised by the router itself, what
+  was last delivered to it (`ルーター: …`), else `ルーター (人との会話)`;
+  DevHub's own deadline question, `DevHub (期限が過ぎた)`; anything else,
+  `unknown` — never a guess. Shown as a small line in the question's
+  view and popover (`起票のきっかけ: gate.check (gate 5 「Bob の承認」) —
+  fork-12`), in `escalation show`, `escalation list`, and `--json`; and
+  `escalation list --cause <kind>` lists those raised in that kind of
+  delivery, in every state unless `--state` says — which triggers produce
+  questions (on tasks behind gates, say) is read, not guessed.
+- **Asking takes the gates off the task** (`releaseGates`). Raising a
+  question on task T means the situation changed: T now waits on the
+  person's answer, not on its gates — otherwise it waits twice, and
+  `gate.check` keeps asking about a gate the question has superseded. So
+  once the question is shown (at once, or a `waiting` one when its turn
+  comes), **every unmet gate directly before T stops holding it**: the
+  gate→T edge goes, and the gate itself (with its edges in) when T was all
+  it held. **Task edges stay**: real work order is not "the situation";
+  nor do **lane gates** (`lane-left:`) go: the card is still where the
+  person put it, and a question does not undo that.
+  What went is on the escalation (`gatesReleased`), shown in its view and
+  popover (`このエスカレーションで外したゲート: gate 5 「Bob の承認」`), said
+  in `escalation new`'s reply and `escalation show`, and delivered with
+  `escalation_answered` — each with the command that puts it back (`task
+after T g5`, or `task gate new --before T --until … --by …` for one
+  out of the plan), for the orchestrator to re-add only what the answer
+  leaves needed. **Nothing is restored on its own**: a question withdrawn
+  because its premise moved lists them on its `escalation.withdrawn`
+  line, for the orchestrator to decide. DevHub's own question (a deadline
+  passed) takes nothing off: the plan still stands; only its deadline is
+  asked. It is part of asking, not of answering, and plan bookkeeping: it
+  moves T's `rev`, never a `premiseRev` (a gate that goes leaves its
+  predecessors' `rev`s alone: it held nothing else), so no question's
+  premise moves, and the order of the answers is unaffected.
 
 Because the footprints of the open escalations are disjoint, and an action
 writes only inside its own footprint, the "yes" of one cannot move
 another's premise: **the end state is the same in every order**. A
 property test holds it (`escalationRules.test.ts`): 300 seeded plans with
-up to seven escalations each — some refused, some waiting, some on a
-premise moved after asking — each answered "yes" in six random orders,
+up to seven escalations each, with gates before some tasks (shared or
+not, which the questions take off) — some refused, some waiting, some on a
+premise moved after asking, some with the plan's bookkeeping done after
+asking (a deadline, an estimate, an edge taken out), which must withdraw
+nothing — each answered "yes" in six random orders,
 duplicates and early answers included, checking at every step that no two
 open ones overlap, nothing is carried out on a stale premise, the plan
 stays acyclic and the file reads back, that nothing is left pending, and
@@ -1022,51 +1281,212 @@ alone is not, since 「上記の案 A」 points inside). The orchestrator withdr
 and asks again in full, or leaves it. The question's card on 質問 shows
 the decision's first line in place of the body's first line.
 
-### The screen: 質問, ターミナル, グラフ
+### The contact agent, and the pull requests
 
-The left pane has three tabs, each a page; the orchestrator agent's own
+**One agent per question.** A task can have several agents (one wrote the
+code, one reviewed it, one was resumed); a question showed every one of
+their pills, and the person had to guess whom to talk to. So a question
+names its **contact agent**: `escalation new --agent <a>` — required when
+the task has agents, refused when the agent is not one of the task's — is
+the agent the question is from and the answer is for. The question's view
+shows that agent's pill alone, and `escalation_answered` names it
+(`agent send <a>` to pass the answer on, or `agent resume` when it has
+stopped). `escalation edit <id> --agent <b>` changes it while the
+question is open; its words are fixed once asked. DevHub's own questions
+(a deadline passed) take the task's most recently active agent, and so do
+questions kept from before the contact agent existed (read back at
+launch: the agent seen, stopped or bound last).
+
+**Why a pull request was sometimes missing.** The view showed the task's
+links, and only the orchestrator put links on a task (`task link`). An
+agent that opened a pull request said so in its report, or did not; the
+orchestrator linked it, or forgot; and an Issue's closing pull request was
+read (for `task.maybe_done`) but never shown. The fix is at the source:
+DevHub links, itself, what is plainly the task's —
+
+- the pull request out of one of its agents' branches (its Workspace's,
+  as the Sidebar reads it from the branch, not from closing keywords);
+- the pull request that closes an Issue the task links.
+
+Each once per launch (an unlink stands until the next), without a `rev`
+— it is the same work found, not new work, so no open question is
+withdrawn for it — and logged (`linked task=N to …`).
+
+**A pull request has a row of its own**, under the agent and link pills:
+`owner/repo#n`, its title, Open / Draft / Merged / Closed, CI (成功 /
+失敗 / 実行中), and the diff's size (`+120 −8`, two fields of the query
+that already reads its review state, so free). What is not read yet is
+left out, never guessed. The charter asks for the PR's full URL in
+`## 確認方法` too: the row is the board's, the body is what the person
+reads first.
+
+### The screen: グラフ, 質問, ターミナル
+
+The left pane has three tabs, each a page, in this order in the strip
+(the arrow keys cycle through them so); the orchestrator agent's own
 conversation is beside them on the right, whichever is shown
-(`shell/agents/OrchestratorScreen.tsx`):
+(`shell/agents/OrchestratorScreen.tsx`). What opens is the tab last shown
+(kept per window), else 質問 — the default is the questions, not the first
+tab:
 
-1. **質問** (the default) — **the open questions to the person, and nothing
-   else**: one card per open escalation, the oldest first, each with its
+1. **グラフ** — **the plan drawn as a diagram** (`planGraph.ts`): every
+   open task and every gate, as nodes, with a line from each to what comes
+   after it; done tasks are gone from it, and a met gate is deleted from
+   the plan.
+   - **Left to right.** The first column is the roots — what can be
+     worked on now: a runnable task, a gate being waited on — and the
+     unplaced tasks. Right of each node are the nodes that depend on it;
+     each node sits in the column of its **longest path from a root**, so a
+     join sits right of the deeper of what it waits on. A plan's depth is
+     a few columns and its breadth many roots, so the roots grow
+     **downward**, and the wheel scrolls through them.
+   - **The roots are the one ordered column** (the person: only the
+     ranking is fixed). Top to bottom: the tasks purely by their place in
+     the plan order (`task order`, every open task's — not by the run
+     queue, nor by what each is doing: a working, an answer-waiting and a
+     queued task interleave as the order has them), then every gate below
+     them, each by the highest-placed task it holds, so its line leaves
+     near that task.
+   - **The other columns are free**, laid out for the simplest lines:
+     ordered by the **barycenter** of what they hang from, seeded from the
+     roots (a sweep right, one left with the roots kept, one right again),
+     for few crossings; then placed (the priority method, column by
+     column): each item as near the median height of what it hangs from as
+     the order and the gaps allow — pushed down from there, pushed up from
+     there, and the mean of the two — so a chain is one straight line, a
+     node's children sit around it, and nothing overlaps. Lines over
+     several columns run through virtual points placed the same way. It is
+     drawn at its own size, compact (nodes 156 × 60), and a plan longer or
+     deeper than the pane scrolls — never scaled down.
+   - **Lines.** Each leaves its source's right side and enters its target's
+     left side at a point of its own, spread along the side in the order
+     of the other ends, and ends in an arrowhead, so the lines into a join
+     stay apart to the end. A line over more than one column gets a
+     virtual point in each column it passes (Sugiyama's dummy nodes),
+     ordered with the nodes, and runs through them in a gap between the
+     nodes — never through one. Pointing at a node, or focusing it (Tab
+     reaches gates as well as tasks), draws its lines in and out in the
+     accent and steps the rest back.
+   - **The header**: 実行中 n/limit · 待ち N · 回答待ち N, and each node
+     says its place in the execution order (`TaskPlanWire.place`), short:
+     「着手待ち」 (a slot is free for it and it has no agent yet), or
+     「N番目」 (queued, counted from the next to start once a slot frees);
+     a running one's state already says 作業中. A task waiting in the plan
+     or for an answer holds no slot and shows no number. The popover and
+     `task plan` say it whole: 実行中, 着手待ち, 実行予定 N番目. A node shows two flags beside its state; more are a count
+     (「+1」) whose tooltip, like the node's label, says them all — never cut
+     mid-word.
+   - **A node at a glance.** Its number and title; its state, as a word in
+     its colour (the node has no coloured edge: the word says it) —
+     回答待ち (an open question, the accent), 作業中 (an agent at work, the
+     working colour), 実行可 (runnable, nobody on it), 待機 (something
+     before it is not satisfied); its flags — 停滞 (the deepest stalled
+     node of a chain: "The plan"), 間に合わない or 期限超過 (late or
+     overdue), in the danger's colour, and these three alone also draw the
+     node's own edge in it; 遅れ気味 (behind) and 未配置 (unplaced), as warnings;
+     and its deadline or latest finish with how far off. **A gate** is a pill on no
+     ground (it is not work): its conditions, `by` its satisfier, when it
+     is expected, 停滞 past that. **A gate DevHub cannot check** (an
+     `external:` one) shows its checks instead: when it was last checked
+     and when the next is due (`確認 10:12 → 次 10:42`, `未確認 → 次 …`,
+     `→ 次 確認待ち` once due); who satisfies it, when it is expected and
+     what the last check found are on hover.
+   - **Awaiting an answer** (回答待ち): a soft glow in the accent around
+     the node — a blur with no spread, so no edge of its own and never a
+     second line around it — and a ripple that leaves its outline and fades as it goes
+     out, every 2.4 s — the one thing on the diagram waiting on the
+     person. Every such node ripples in step (the phase is the page's
+     clock), one calm beat rather than many. It only scales and fades an
+     absolutely placed `::after`, ending 8 px out — inside the diagram's
+     padding and the gaps between nodes — so nothing moves and the scroll
+     box never clips it. Under Reduce Motion it does not run; the glow
+     stays (`docs/motion.md`: a loop is what something is doing now).
+   - **One edge, no rings.** A node's edge is a single line on the node
+     itself; pointed at or focused (the keyboard's focus too), that line
+     is the accent, 1.5 px, with a very soft shadow — never a ring standing
+     off it. The precedence, the later winning: its own (a task's line, a
+     gate's waiting ink); the danger's (停滞, 間に合わない, 期限超過);
+     pointed at or focused, the accent — it is the selection, as its lines
+     are (the danger's flag still says the danger, and the edge goes back
+     when the pointer leaves). The glow and the ripple are outside the
+     edge, under any of these. The same rule is the whole Orchestrator
+     view's: tabs, cards, question cards, pull request rows and buttons
+     show focus as their own edge in the accent, with no gapped ring.
+   - **Every node opens a popover**: a click on a task node (any state —
+     実行可, 作業中, 待機, 着手待ち / N番目, 停滞, 回答待ち) or a gate, or Enter
+     on it (in the tab order like every card), opens its popover over the
+     diagram; **開く** in it opens the task's full view, whose back link
+     names where it goes: 「← 質問」 or 「← グラフ」.
+   - **Popovers are places in Back and Forward.** Opening one is a
+     navigation: the entry is the diagram with that popover
+     (`{ kind: "graph", popover: "t12" }`), so Back closes it, and from a
+     popover reached through another (a 前 / 後 link) Back returns to that
+     one; Forward opens it again. **Escape, a click outside, the node
+     again or an answer sent close it as Back does** — Back when Back
+     leads to the diagram (bare, or with the popover before), so nothing
+     just dismissed comes back on a later Back; opened from elsewhere (a
+     link), the entry is written over with the bare diagram. A task
+     opened with 開く goes back up to the popover it was opened from. Its
+     scroll is put back per entry on Back and Forward. Jumping to an agent
+     from a pill leaves it open: Back from the agent comes back to it.
+     The tabs keep their own history as before.
+   - **Popovers over the diagram**, one at a time, anchored beside the
+     node (right of it, or left when the pane shows no room; up when it
+     would run past the bottom; scrolled inside when tall), absolutely
+     placed so nothing moves, with the tokens' one-line edge — no ring, no
+     coloured bar. Escape, a click outside or the node again closes it;
+     the keys go into it, and back to the node on Escape.
+     - **A gate** (a click, Enter or Space): every condition **uncut**
+       (`GateWire.conditions[].full` — a node's label and a line cut a
+       long `external:` or `cmd:` to 24 and 60 characters, and the popover
+       used to show those cut words, with no note at all), its note, who
+       satisfies it, when it is expected and whether it is past that, for
+       an external one its last check and next, what is before it and
+       what waits on it (each a button that moves the popover there), and
+       the Issues and pull requests it names as link chips. Everything in
+       a popover wraps — a long word, an unbroken URL — and the popover
+       scrolls inside when tall; nothing is cut with an ellipsis.
+     - **A task** (any but 回答待ち): its number and title in full, its
+       state and flags, its place (実行中, 着手待ち, 実行予定 N番目) and estimate,
+       its deadline or latest finish and risk, 要対応, its memo rendered,
+       its agents as pills (the contact first; resume and jump as in its
+       view), its links — Issue rows, then pull request rows, the rest as
+       chips — what is before and after it (each a way there: the popover
+       moves), and its recent history (gates met, or deleted as empty).
+       **開く** opens the full view.
+     - **A 回答待ち node**: its question **in full** — the whole body
+       by the full view's renderer (背景, やったこと, 実行結果, 確認方法,
+       決めてほしいこと, 人に聞く理由, 推奨 …, with its pictures and code),
+       the recommendation and whether it can be undone, the contact agent,
+       the link chips and the Issue and pull request rows, and the task's
+       own facts (as a task's popover has them, folded) — scrolled inside the
+       popover (a keyboard stop of its own, where the keys go first), with
+       the choices and the answer composer pinned under it, so it is
+       answered after reading (the popover closes once the answer went);
+       **開く** opens the full view. The popover is up to 600px wide and as
+       tall as the pane shows, placed right of the node, else left of it,
+       else over it.
+2. **質問** (the default) — **the open questions to the person, and nothing
+   else**: one card per open escalation, **in the plan order** (`task
+   order`: the run queue's, the most important first; within a task, the
+   oldest first), each with its
    task's number and title, how long it has waited, the decision it asks
    (the first line of `## 決めてほしいこと`), its first picture as a
    thumbnail, its recommendation (`推奨: …`, the whole of what "yes" does in
    the tooltip), its choices count, and — for one whose "yes" cannot be
-   undone — 元に戻せない, drawn prominently (the danger's hairline down its
-   edge). With none open it says so. The work in progress is the
-   orchestrator's, and the グラフ tab shows it: there are no lanes of
+   undone — 元に戻せない, a chip in the danger's colour (no coloured edge:
+   the chip says it). With none open it says so. The work in progress is
+   the orchestrator's, and the グラフ tab shows it: there are no lanes of
    tasks.
-2. **ターミナル** — the orchestrator's folder's terminal, below.
-3. **グラフ** — **the plan drawn as a diagram** (`planGraph.ts`): every
-   open task and every gate not met, as nodes, with a line from each to
-   what comes after it; done tasks and met gates are gone from it.
-   - **Layers.** The top row is the roots — what can be worked on now: a
-     runnable task, a gate being waited on — and the unplaced tasks,
-     after them. Below each node are the nodes that depend on it; each node
-     sits at the layer of its **longest path from a root**, so a join sits
-     below the deeper of what it waits on. In a layer the nodes are ordered
-     by the **barycenter** of what they hang from (a sweep down, one up,
-     one down again), which keeps lines from crossing needlessly. A plan
-     wider than the pane is drawn smaller to fit it, down to 55%; past
-     that, and deeper than the pane, it scrolls.
-   - **A node at a glance.** Its number and title; its state, as a word and
-     the ink of its left edge — 回答待ち (an open question, the accent),
-     作業中 (an agent at work, the working colour), 実行可 (runnable,
-     nobody on it), 待機 (something before it is not satisfied); its flags
-     — 停滞 (the deepest stalled node of a chain: "The plan"), 間に合わない
-     or 期限超過 (late or overdue, in the danger's colour, with a danger
-     outline), 遅れ気味 (behind) and 未配置 (unplaced, as warnings); and its
-     deadline or latest finish with how far off. **A gate** is a pill on no
-     ground (it is not work): its conditions, `by` its satisfier, when it
-     is expected, 停滞 past that.
-   - **A task node is a button**: clicking it (or Enter on it, in the tab
-     order like every card) opens its task as a question card does. A gate
-     is not a place to go, and is not a button.
+3. **ターミナル** — the orchestrator's folder's terminal, below.
 
-**A task, opened.** Clicking a question, or a task node, opens the task in
-place over the page: its title and status, its links and agents (a click
+**A task, opened.** Clicking a question, or 開く in a node's popover, opens the task in
+place over the page: its title and status, its Issues and pull requests on
+rows of their own — **the Issues first** (what the work is), each with
+repo#n, its title, Open or Closed (· 完了, 見送り, 重複 when GitHub says why:
+`stateReason`, read in the same search), its lane on the Project (「ほぼ完了」)
+and its assignees; then the pull requests (title, state, CI, size) — click,
+Enter and the right-click menu as a link's; the other links as chips; its agents (a click
 shows that agent, to talk to it directly; beside it, a folder and its
 Workspace's name selects that Workspace), what it waits on and its deadline,
 its memo, the person's request, whether it may be stale, then **each open
@@ -1194,42 +1614,25 @@ reading of the invariant and before each review):
   when, the reasons) on its `TaskWire`; `may be stale: …` under it in
   `devhub --tell board` and `task show`. It only marks: the task is not
   changed.
-- **Said once, as one event** (`task.obsolete`): the mark and the event are
-  one thing. When an item a task links was seen open and is now closed or
-  merged, the orchestrator is told at once in every mode — off too, where
-  the linked items are still read every 20 minutes — to verify, then
-  `task done T --note` (its open questions are withdrawn with it), withdraw
-  only the question that no longer stands, or write in the memo why the
-  task is still needed. Once per item closing; `allDone` when every item it
-  links is closed now. One already closed when DevHub first read it (a
-  link to a closed item, or its first reading) is told once too,
-  `firstRead`, with the next batch (held while off: it says nothing new, so
-  it is not worth a turn of its own). What was told — task, item and the
-  closed state — is kept in `orchestrator-tasks.json` (`obsoleteTold`, next
-  to `reviewedAt`), so a restart does not tell it again, whatever the
-  orchestrator decided (a task kept open is not re-asked). An item seen
-  open again is forgotten, so a reopen and a close again is told; an entry
-  goes with its task when it is done, and with its link when unlinked. Nothing re-checks it on a clock: the mark stays on the
-  board, and the daily review lists it.
+- **Said as a state** (`task.maybe_done`, both): when every item a task
+  links is closed, the onset says which closed (`PR acme/app#130 がマージ
+  された`), and the line is re-sent every `state_resend` until the task is
+  done or gets an open link. The action is `task done T --note`, or —
+  the pull request closed but work remains — have the rest filed as an
+  Issue and `task link` it. Nothing is kept across launches: it is read off
+  the items as they are.
 - **What else is read locally, and where it goes.** An agent that stopped,
-  or a task left with none, is `needs_action` (`idle`, `no_agent`), said on
-  its edge and once more after `needs_action_reminder`; a gate whose
-  condition is met frees what waits on it, said as `task.runnable`; the
-  plan's own nudges are `needs_action` too ("The plan"). None of it waits
-  for a review.
-- **The review re-checks the rest.** The `triage` line is followed by one
-  indented line per open task — `task=12「…」 処理中 — 古いかも: PR acme/pay#12
-はマージ済み` — and asks the orchestrator to confirm each still holds,
-  and to complete it, relink it, or keep it with a reason in its memo
-  (charter section 8). One already marked when the last review went says
-  `(前回の triage から: この triage で解決する)` and is to be resolved in that
-  review.
+  or a task left with none, is `task.stalled` or `task.unowned`; a gate
+  past its time is `gate.stalled` ("The plan") — states, said when they
+  start and again every `state_resend` while they hold. A gate whose
+  condition is met frees what waits on it, said when its turn comes as
+  `task.unowned`.
 
 ## Managed agents
 
 Every agent carries one flag: **managed by the orchestrator** or not
 (`Agent.managed`, a field of its own, not a metadata pair). Only a managed
-agent is held to the invariant and said as `needs_action`; the orchestrator
+agent is held to the invariant and said as `agent.untasked`; the orchestrator
 agent itself never is. The flag is set where the agent starts:
 
 - `devhub --tell agent new` and `devhub --tell issue assign` take
@@ -1252,7 +1655,7 @@ agent itself never is. The flag is set where the agent starts:
 
 **Handing over is a takeover, not a flag.** `agent manage` is the
 orchestrator's own word and tells it nothing; a managed agent with no task
-would only show up as `no_task` on the next batch. So the window's
+would only show up as `agent.untasked` on the next batch. So the window's
 Manage with Orchestrator sends the orchestrator **`agent_managed`**, a
 message of its own, at once — the person's act, delivered like their words
 (not inside `event_prompt`, not held by saving or by a turn):
@@ -1264,12 +1667,12 @@ message of its own, at once — the person's act, delivered like their words
 — its name, Workspace and branch, its link, its status, the person's last
 message to it (`agent read`'s, cut at 200 characters) and the task it is
 bound to, if any. Off, or with no orchestrator, it is dropped: the agent is
-`no_task` on the board, and said so when the mode goes on or one starts.
+`agent.untasked` on the board, and said so when the mode goes on or one starts.
 
 **Stop Managing** sends **`agent_unmanaged`** the same way: the agent is the
 person's again — not to be sent to or resumed — and, when it is bound to a
 task, `task unbind T A` and a decision about the task (another agent,
-待機, or done). A task's bound agents count for `idle` whether or not they
+待機, or done). A task's bound agents count for `task.stalled` whether or not they
 are managed, so this one is never dropped: it goes at once in every mode,
 off included (what the person did, `by_person`); with no orchestrator it
 waits until one runs, and is dropped as stale if the agent was handed over
@@ -1321,16 +1724,19 @@ the orchestrator's.
 - **処理中**, and one of its bound agents is at work (`working` or
   `background`, not stopping; a maintenance turn is not work).
 
-Otherwise it **needs action** (要対応, the flag on the task): `no_agent` (処理中
-with no bound agent open) or `idle` (its bound agents all stopped).
+Otherwise it **needs action** (要対応, the flag on the task): `task.unowned`
+(処理中 with no bound agent open: clause `unowned`) or `task.stalled` (its
+bound agents all stopped: nobody is moving it, clause `stalled`). These
+two are the only notion of a task nobody moves; the plan has no slower
+one of its own ("Stalls").
 
 **Work outside tasks** is said so that it gets one:
 
 - **a managed agent** (the orchestrator is never one) bound to no open task:
-  `no_task`, whatever it is doing. The charter asks the orchestrator to give
+  `agent.untasked`, whatever it is doing. The charter asks the orchestrator to give
   it a task (`task new`, `task bind`), or to stop it once it has asked the
   agent about unpushed work;
-- **an item of the population** that no open task links: `no_task`. The
+- **an item of the population** that no open task links: `item.unowned`. The
   population is every open **item** of the registered Projects
   (`[orchestrator.github] projects`) assigned to the viewer — an Issue card
   or a pull request card, one thing here (another person's pull request the
@@ -1353,6 +1759,87 @@ What breaks it now is in `devhub --tell board` (`needs action (N):`,
 the screen (the △ on a task's view and its agents' rows), and each agent's standing in
 `agent status` (`invariant`: settled, or the clause it or its task fails;
 the task it is bound to).
+
+### Lane gates: the person parks a card on the board
+
+`[orchestrator.github] quiet_lanes` names lanes of the registered Projects
+where the person parks cards — work they mean to leave be for now:
+
+```toml
+[orchestrator.github]
+quiet_lanes = [{ project = "my-org/7", status = "ほぼ完了" }]
+```
+
+A parked task is not a special case: it **waits behind a gate**, as any
+waiting is, and so takes no run-queue slot and no place, is nudged by
+nothing, and is drawn as a gate on the グラフ. Nothing is exempt: a card in
+a quiet lane with no task still raises `item.unowned` (every assigned item
+gets a task), and a task whose cards are parked but has no lane gate is
+`task.unowned` / `task.stalled` as any, with a hint.
+
+- **The condition.** `lane-left:<owner/repo#N|URL>` (an Issue by
+  `owner/repo#N`, a pull request by its URL) is an ordinary, mechanical
+  gate condition: **met whenever the item is not in a quiet lane** as last
+  read — it left, it never was there, it is off every registered Project,
+  or it closed (a closed card is done with, whatever its lane). A gate with
+  one is a **lane gate**; `lane-left:` goes with no other kind on it, and
+  its `--by` is the person by default (`human`): they move the card.
+- **The orchestrator adds it**: `task gate new --before T --until
+  lane-left:acme/app#123`. DevHub never adds or re-adds one; removing it is
+  the orchestrator's plan edit like any other.
+- **No parking outside a quiet lane.** It is refused when an item it names
+  is read as **not in a quiet lane** (`…is not in a quiet lane (「In
+  Progress」にある; …). The person decides the lane, on the board`), as **on
+  no registered Project** (a pull request, as a rule: a lane gate names
+  the cards on the board), or when there are no quiet lanes at all. An
+  item **not read yet** slips through, and so does a race; either way the
+  next read meets it and the gate is deleted at once like any met gate —
+  parked, it comes off at once (「静観してもすぐ外れる」).
+- **Leaving the lane.** When the card leaves the lane, the gate is met and
+  deleted (`lane-left acme/app#123 (ほぼ完了): 「In Progress」にある`), and
+  T is a root again: its `task.unowned` onset names the gate
+  (`gate=5 #123 が「ほぼ完了」から外れたら が満たされて削除 (…)`).
+- **The hint.** The `task.unowned` and `task.stalled` lines of a task whose
+  linked items on a registered Project are all open and in a quiet lane
+  (at least one) say so, with the command: `リンクしたカードがすべて静観レーン
+  (ほぼ完了) にある: 人が置いたものなので、task gate new --before 7 --until
+  lane-left:acme/app#123 で静観ゲートを付けて待つ`. A linked item read as on no
+  registered Project (a pull request, as a rule — the person's PRs are on
+  no board) is passed over: an Issue in ほぼ完了 and its PR get the hint.
+  An item on a Project in another lane or with its Status unset, a closed
+  one, one not read yet, or one read with its Projects not all given
+  (below), and there is no hint; nor with only items on no Project.
+- **The self-held rule's one exception** ("Waiting is always on someone
+  else"): `lane-left:` names T's own card, and is allowed to.
+- **Never stalled, never asked about.** DevHub reads the lane itself, so
+  `gate.check` never asks about a lane gate, and it has no expected time:
+  a card parked in ほぼ完了 for weeks is what the person meant, not a
+  `gate.stalled`.
+- **A question does not release it.** An escalation on T takes T's gates
+  off it (`releaseGates`) but not its lane gates.
+- **Why this does not break "never decide to leave it alone".** The
+  orchestrator may not decide on its own to leave something be: that is how
+  work is forgotten. A lane gate is not its decision but the person's, made
+  explicitly and visibly on the Project board itself; the orchestrator can
+  only make it where the card is, and it comes off the moment the card
+  moves.
+- **Tasks that were 静観 before lane gates** get no gate by themselves:
+  the hint on their next line prompts the orchestrator.
+- **What DevHub reads for it.** Nothing more than before, in no more
+  requests: the one search
+  already gives each item's lane on every Project it is on (the Status
+  field's option, now with its `optionId`), and the look at each registered
+  Project each pass now also carries its Status field's options — the lanes
+  the settings offer. "On no Project" is told from "not read" by the item
+  itself: an item read at all carries its `projectItems` with each card's
+  Status in the same node, so an item missing from what was read is not
+  read, and one read with an empty list is on no Project — provided the
+  list is whole, which the same field's `pageInfo{ hasNextPage }` says
+  (no extra request). Lanes are picked by name in the settings (Orchestrator
+  → Quiet lanes, a box per lane of each Project, as last read; with nothing
+  readable the row says why); a ticked lane is stored with its option's id
+  (`option`), so a lane renamed on GitHub still matches. Written by hand, a
+  lane is named alone (`status`) and matches by name; the two round-trip.
 
 ### Work with no Issue yet
 
@@ -1430,13 +1917,13 @@ $ devhub --tell --json status task=12
   "task": { "id": 12, "title": "設定画面のレビュー対応", "status": "in_progress",
             "links": ["https://github.com/acme/app/pull/9"], "agents": [{ "agentId": "a1b2c3d4-…", … }],
             "memo": { "text": "CI が通ったらレビュー依頼", "at": … }, "escalations": [], … },
-  "needsAction": { "clause": "idle", "line": "task=12「設定画面のレビュー対応」 ws=web — idle",
+  "needsAction": { "clause": "stalled", "line": "task=12「設定画面のレビュー対応」 ws=web — 担当 (agent=a1b2c3d4) が止まっていて、誰も進めていない。…",
                    "since": … },
   "items": [{ "kind": "pr", "ref": "pr=acme/app#9", "state": "open", "assigned": true, "inPopulation": true,
               "projects": [{ "project": "acme/7", "lane": "Review" }],
               "pull": { "number": 9, "state": "open", "review": "changes_requested", "unresolved": 2, "checks": "failing" } }],
   "agents": [{ "id": "a1b2c3d4-…", "name": "PR 9 review", "ws": "web", "status": "idle", "managed": true,
-               "needsAction": "idle" }] }
+               "needsAction": "stalled" }] }
 ```
 
 An item DevHub has not read (on no registered Project, linked by no task)
@@ -1461,46 +1948,90 @@ work, with its own tools (`gh`), not by the orchestrator.
 
 ### The event types
 
-| type                   | when                                                                                                                                                                                                                                                                                                              | example                                                                                                                                                                                   |
-| ---------------------- | ----------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- | ----------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
-| `init`                 | the orchestrator has just started (or restarted)                                                                                                                                                                                                                                                                  | `[init] — オーケストレーターが起動しました。devhub --tell board で現状を確認`                                                                                                             |
-| `escalation_answered`  | the person answered an escalation ("yes" on a premise that holds: `推奨どおりに進める …` after their words, with what DevHub carried out). Sent at once, as its own message: the person's words — to a fork of the orchestrator's session, which handles it, the router getting its summary ("Forked deliveries") | `esc=12 「承認する」`: the id and the words, nothing else (the task and the question: `escalation show 12`)                                                                               |
-| `task.human_direct`    | the person wrote from its own composer to a managed agent, or one bound to an open task, and it went working. A burst is one; sent as its own message, with what to tidy up                                                                                                                                       | `task=7 agent=a1b2c3d4 に人が直接送ったメッセージ:`, what they wrote, then `整理してください (人の判断です。…):` and its lines                                                            |
-| `needs_action`         | a task, a managed agent, an item of the population or a node of the plan (unplaced, behind, scope_conflict, stalled: "The plan") starts breaking the invariant, or its clause changes: once per edge, and once more after `needs_action_reminder` (6h) of standing as told — never on every delivery              | `[needs_action] task=7「本番DB移行」 ws=web — idle`, `[needs_action] agent=ab12cd34 (API fix) ws=web — no_task`, `[needs_action] issue=acme/web#123 — no_task`                            |
-| `task.runnable`        | a task waiting in the plan is runnable: the last of its predecessors was satisfied (a task done, a gate met). Once per crossing; dropped if it is not runnable when it goes                                                                                                                                       | `[task.runnable] task=13「UI」 — 実行できる: task=12 完了。担当を付けて進める (agent new --task 13 / agent resume task=13)`                                                               |
-| `escalation_withdrawn` | the person answered "yes" on a premise that had moved: nothing was carried out, DevHub withdrew it. Sent at once, as its own message                                                                                                                                                                              | `esc=12 に人が「はい」と答えましたが、聞いたときから前提が変わっていたので実行せず DevHub が取り下げました: task=7 が変わった (rev 3 → 5)。…`                                             |
-| `task.integration`     | DevHub made an integration task for a reported merge conflict (`task conflict`), owned by an agent                                                                                                                                                                                                                | `[task.integration] task=15「統合: #12 と #13 のマージ衝突」 agent=a1b2c3d4 — task=12 と task=13 のマージ衝突を統合するタスクを作りました …`                                              |
-| `task.obsolete`        | an Issue an open task links closed, or a pull request it links merged or closed (once per item closing, also for one closed when first read, `firstRead`). Seen happen it is never held: off included, alone                                                                                                      | `[task.obsolete] task=7「ログイン修正」 — もう要らないかもしれません: Issue acme/web#123 がクローズされた (リンクしたものはすべて閉じた)。devhub --tell --json status task=7 で確かめ、…` |
-| `usage.threshold`      | a plan window's use crossed one of `usage_thresholds` upward (once per threshold per window period; dropped if the window reset first)                                                                                                                                                                            | `[usage.threshold] cli=claude window=5-hour pct=82 resets=19:20 — 5時間枠が80%を超えました`                                                                                               |
-| `triage`               | the review: re-check the open tasks (listed under it, the maybe-stale ones with why), at most once per `review_interval` (a day; `off`: never) — see "Review"                                                                                                                                                     | `[triage] — 見直し: …` and, on the lines under it, `  task=12「…」 処理中 — 古いかも: PR acme/pay#12 はマージ済み`                                                                        |
-| `request`              | the person sent a request from the board's + (it is a task already, for the orchestrator to place in the plan). Sent at once, as its own message: the person's words                                                                                                                                              | `task=3 人からの依頼 (…):` and, on the next line, what they wrote                                                                                                                         |
-| `agent_managed`        | the person handed an existing agent to the orchestrator from the window (Manage with Orchestrator, `Cmd+Q Shift+M`). Sent at once, as its own message, in every mode (off too)                                                                                                                                    | `人がエージェント agent=a1b2c3d4 (API fix, ws=web, branch=fix/login) をあなたの管理下に移しました。devhub:agent/…` and its status, last request, task, what to do                         |
-| `agent_unmanaged`      | the person took it back (Stop Managing). Sent at once, as its own message, in every mode; waits with no orchestrator                                                                                                                                                                                              | `人がエージェント agent=a1b2c3d4 (…) をあなたの管理から外しました。人が自分で進めます。…` and `task unbind` for its task                                                                  |
-| `timer.elapsed`        | a `[[orchestrator.timers]]` timer, or one `orchestrator timer set` made                                                                                                                                                                                                                                           | `[timer.elapsed] sweep`                                                                                                                                                                   |
-| `custom.*`             | `devhub --tell orchestrator emit --type custom.NAME --text …`                                                                                                                                                                                                                                                     | `[custom.deploy] — staging に deploy 完了`                                                                                                                                                |
+Three classes (`events.ts`: `STATE_TYPES`, `BOTH_TYPES`). A fork has no
+memory, so **every line stands alone, as a short paragraph**: what it is,
+why it matters, the facts, what to do with the commands to do it, and what
+settles it (`解決: …`). A re-send is the whole line again, never "as
+before".
 
-The `needs_action` codes: a task's `no_agent` or `idle` (`task=` names it
-by its number and title, `ws=` its first agent's Workspace); a managed
-agent's `no_task` (`agent=` names it by its id's first block and name); an
-item's `no_task` (`issue=` or `pr=`). Every subject is keyed on its task
-where it has one: the dispatcher coalesces, logs and drops stale lines per
-task.
+- **Events (通知)** are said once: something happened. The person's acts
+  (`escalation_answered`, `request`, `task.human_direct`,
+  `agent_managed`, `agent_unmanaged`), `init`, `timer.elapsed`,
+  `custom.*`, `escalation.withdrawn` and `plan.review`.
+- **States (状態)** are said when they start holding, and **again every
+  `[orchestrator] state_resend`** (30m; `gate.check`: every 30 minutes,
+  on the slots) **in full while they hold** — `task.stalled`,
+  `gate.stalled`, `gate.check`, `agent.untasked`, `item.unowned`. Nothing
+  silences one (there is no ack): it stops when it no longer holds. A
+  state (or a both) still holding when the fork that took it ended, with
+  nothing having moved it, gets **one follow-up in that fork** ("Forked
+  deliveries"): its holding is taken as an error to classify and act on.
+- **Both (両方)**: the onset is said with its cause, then the condition is
+  re-sent as a plain state (the cause stripped: `Breach.onset`) —
+  `task.unowned` (what freed it, and the slots) and `task.maybe_done`
+  (which item closed).
 
-**Why this set.** The person asked for lane changes and turn ends not to be
-told, and for state over diffs. Everything the invariant covers is said as
-`needs_action` (with the clause it fails; the state is `status`) or not at
-all, so `github.*`, `agent.*` and `workspace.*` are emptied families: a
-managed agent that stops is its task's `idle`, an item left with nobody is
-`no_task`, a merged pull request meets a gate (its waiter's
-`task.runnable`) or is a mark of may-be-stale. `escalation.human_direct`
-is now `task.human_direct`, and the waits' `task.changed` is gone with the
-waits: a task freed in the plan is `task.runnable`. What stays is what no
-state shows: the person's words, a task freed, the plan's use, timers and
-`custom.*`. An `[orchestrator] events` pattern that names a
-removed type (`waiting.changed`, `task.changed`, `escalation.human_direct`, `agent.*`,
-`github.*`, `workspace.*`, `unsettled`, …: `RETIRED_EVENT_TYPES`) loads, is
-left out, and is reported once as a retired setting, the way a retired key
-is.
+Saving and off treat states like any line: saving puts what comes
+together in one fork; off holds, and re-sends held through several
+intervals go once, per subject, on turning on.
+
+| type | class | what, in a sentence | example |
+| --- | --- | --- | --- |
+| `init` | event | the orchestrator has just started (or restarted): take stock | `[init] — オーケストレーターが起動しました。…` |
+| `escalation_answered` | event | the person answered: their words, for the question's contact agent; "yes" on a premise that holds is carried out, and an answer that raced DevHub's withdrawal says the premise moved and nothing was carried out; the gates the question took off its task are named, with how to put each back | `esc=12 「承認する」` |
+| `task.human_direct` | event | the person wrote to a task's agent from its own composer; its open questions are closed with their words | `task=7 agent=a1b2c3d4 に人が直接送ったメッセージ:` |
+| `request` | event | the person's request from the board's + (a task already, for the orchestrator to place) | `task=3 人からの依頼 (…):` |
+| `agent_managed` / `agent_unmanaged` | event | the person handed an agent to the orchestrator, or took it back | `人がエージェント agent=a1b2c3d4 (…) をあなたの管理下に移しました。…` |
+| `timer.elapsed` | event | a timer of the settings, or one the orchestrator set, came due | `[timer.elapsed] sweep — タイマー「sweep」(30m ごと) の時刻になった。…` |
+| `custom.*` | event | something a script sent (`orchestrator emit`) | `[custom.deploy] — staging に deploy 完了` |
+| `escalation.withdrawn` | event | DevHub withdrew a question before the person answered, because its premise moved: ask again if it still needs the person; the gates the question took off its task are named (not put back) | `[escalation.withdrawn] task=16「列追加」 esc=7「…」 — 人に聞いていたこの質問を、人が答える前に DevHub が取り下げた: …` |
+| `plan.review` | event | every 30m while a task is open and something changed since the last: the deadlines at risk and the run queue, to re-sort (`task order`) and answer 「計画: …」 with the queue's order | `[plan.review] — 計画の見直しの時期 (開いているタスク 4 件)。…` |
+| `task.stalled` | state | a runnable task whose agents all stopped: nobody is moving it | below |
+| `gate.stalled` | state | a mechanical gate past its expected time: move what satisfies it, not the waiter | `[gate.stalled] gate=4 — task=18 がこの gate を待っている (…; past its expected time)。…` |
+| `gate.check` | state | the external gates due for a check, in one event, a line each — the one deliberate exception to one event per fork, since the same search answers them; due times on wall-clock slots | `[gate.check] — 外のことを待つゲート 2 件は満たされていますか？ …` |
+| `agent.untasked` | state | a managed agent bound to no open task | below |
+| `item.unowned` | state | an Issue or pull request assigned to the person on a registered Project that no task links: it must get a task (leaving it on purpose is not an option) | below |
+| `task.unowned` | both | a scheduled task (its turn in the run queue, a slot free) with no agent; the onset says what freed it and the slots | below |
+| `task.maybe_done` | both | every item the task links is closed; the onset says which: `task done`, or file an Issue for the rest and `task link` it | `[task.maybe_done] task=7「ログイン修正」 — …: PR acme/app#130 がマージされた。…` |
+
+Samples, as DevHub writes them (from `readInvariant` and `eventLine`):
+
+```text
+[task.stalled] task=7「ログイン修正」 ws=web — 担当 (agent=a1b2c3d4) が止まっていて、誰も進めていない。様子を読んで (agent read) 続きを指示する (agent send / agent resume task=7) か、付け替える (agent new --task 7)。終わっていれば task done 7 --note "<結果>"。解決: 担当のどれかが作業中になるか、タスクが完了する
+[task.unowned] task=9「500 エラーの調査」 — 前に置いたものがすべて満たされて実行できるようになった (task=7 完了)。実行枠が空いていて、待ち行列でこのタスクの番になった (実行中 3/5)。実行できるのに担当のエージェントがいない。エージェントを付けて進める (agent new --task 9、前のエージェントを続けるなら agent resume task=9)。もう要らなければ task done 9 --note "<理由>"。解決: 紐づくエージェントが作業中になるか、タスクが完了する
+[item.unowned] issue=acme/app#200 — 自分に割り当てられた Issue を扱う開いたタスクがない。自分に割り当てられたものは、扱わずに置くと忘れられる: すぐやらないものも必ずタスクにし、いつやるかは待ち行列の順と同時実行数に任せる。タスクにして計画に置き (task new --title … --link https://github.com/acme/app/issues/200 --before <ゴール> か --deadline)、順番を付ける (task order)。合うタスクがあるなら task link する。解決: 開いたタスクがリンクするか、アイテムが閉じる
+[agent.untasked] agent=c3d4e5f6 (調査) ws=web — 管理下のエージェントがどの開いたタスクにも紐づいていない。中身を読んで (agent read c3d4e5f6) 合うタスクに task bind するか、task new で作って bind する。要らなければ未 push の作業がないか聞いてから agent stop c3d4e5f6。解決: 開いたタスクに紐づくか、止まる
+```
+
+The re-send of `task.unowned` is the same line without its first two
+sentences (the onset).
+
+**What became of the rest.** Each change below removed a line nobody
+could act on, or one that was not a state:
+
+- `task.runnable` is the onset of `task.unowned`: a freed task is said
+  when its turn comes, with what freed it.
+- `task.obsolete` is `task.maybe_done`, a state until the task is done or
+  gets an open link.
+- `plan.behind` is not an event: a deadline at risk is in `plan.review`
+  (and red on the graph), where the order is decided.
+- `plan.unplaced` and `plan.scope_conflict` are **refusals**: `task new`
+  refuses a task with no place in the plan and an unordered scope
+  overlap, `task edit --scope` an overlap. A plan cannot be in that state.
+- `escalation.stale` is `escalation.withdrawn`, an event: the withdrawal
+  happened once.
+- `usage.threshold` is gone with `usage_thresholds`: saving switches by
+  itself at `saving_threshold`, and the usage is one command away.
+- `triage`, `state ack`: gone. Nothing gathers what stands into one line,
+  and nothing silences a state.
+
+An `[orchestrator] events` pattern that names a removed type
+(`task.runnable`, `task.obsolete`, `usage.threshold`, `plan.unplaced`,
+`plan.scope_conflict`, `escalation.stale`, `triage`, `needs_action`,
+`escalation_withdrawn`, `task.integration`, `waiting.changed`,
+`github.*`, `workspace.*`, …: `RETIRED_EVENT_TYPES`) loads, is left out,
+and is reported once as a retired setting, the way a retired key
+(`usage_thresholds`, `review_interval`, `needs_action_reminder`) is.
 
 ### The person's words
 
@@ -1542,7 +2073,7 @@ A message whose text could not be read says so and where to read it
 The person's acts on an agent — `agent_managed` and `agent_unmanaged`
 ("Managed agents") — go the same way: at once, as a message of their own,
 in full and saving alike. Off is the difference: an agent handed over is
-dropped (the board says `no_task`), one taken back waits, as a request does.
+dropped (the board says `agent.untasked`), one taken back waits, as a request does.
 
 ### Forked deliveries: DevHub forks the router, per delivery
 
@@ -1554,10 +2085,12 @@ second turn to read its summary, and both queue behind whatever the router
 is doing. So DevHub forks the router's session itself, at the process
 level (`main/orchestrator/forks.ts`, `AppController.startOrchestratorFork`):
 
-- **What is forked: every delivery** — an event batch (`needs_action`,
-  `task.runnable`, `task.integration`, `task.obsolete`, `triage`,
-  `usage.threshold`, timers, `custom.*`), a time's line alone, the
-  person's words (`escalation_answered`, `escalation_withdrawn`,
+- **What is forked: every delivery** — in full **each event line alone**
+  (a state or its re-send, `escalation.withdrawn`, `plan.review`, a
+  timer, `custom.*`;
+  `gate.check` is one event for every gate due, a line each — the one
+  exception, since one look answers many), in saving the lines that go
+  together; the person's words (`escalation_answered`,
   `task.human_direct`, `request`)
   and an agent handed over or taken back (`agent_managed`,
   `agent_unmanaged`). Only `init` goes to the router itself: there is no
@@ -1577,17 +2110,69 @@ level (`main/orchestrator/forks.ts`, `AppController.startOrchestratorFork`):
   the router; end with a 1–3 line summary of what it decided and handed to
   whom, and a `ルーターへ: …` line only for what the router itself must act
   on; and the summaries of earlier forks the router has not been told.
-- **One fork per delivery, not per line.** A batch's lines are handled
-  together in one forked turn. Each fork reads the router's whole context
-  once (from the cache); a fork per line would read it once per line, and
-  the lines of one batch are seldom about the same task anyway.
-- **Concurrency**: at most `FORK_CAP` (3) run at once, the rest wait in
-  order. **One fork per subject at a time**: a delivery about a task (or an
-  agent, an item) a running fork is on waits for it, and nothing later
-  about it passes it; different tasks go in parallel; a triage is about
-  every task, so it waits for all and holds the rest behind it. A fork
-  starts only while the router is not in a turn, from a settled
-  conversation.
+- **One event, one fork** (in full). The working assumption is that the
+  orchestrator remembers nothing of earlier deliveries: each line says
+  what it is and what to do on its own, and a fork handles exactly one, so
+  nothing in its turn is about anything else (`events.ts`, `#send`). Each
+  fork reads the router's whole context first, but from the prompt cache:
+  the forks share the router's prefix, so most of a fork's input is cache
+  reads (a tenth of the price of fresh input), and what a fork adds is its
+  one line, its own turn and its summary. **Saving coalesces into one
+  fork**: the lines that go together in one delivery are one forked turn,
+  paying that cache read and the turn's fixed overhead once rather than
+  once per line — the trade saving is for, when a window is near its limit.
+  A line no fork takes (forks off, `init`, a Codex router) goes to the
+  router itself, with the rest of such lines, as one message.
+- **The queue**: at most `FORK_CAP` (3) run at once, the rest wait,
+  **first come, first served — except that the person's words go ahead**
+  of everything else waiting (their answers, their direct words, their
+  requests, an agent handed over or taken back). **One fork per subject at
+  a time**: a delivery about a task (or a gate, an agent, an item) a
+  running fork is on waits for it, and nothing later about it passes it —
+  the person's words included —; different tasks go in parallel. The plan
+  review is a subject of its own (`plan review`) and **holds nothing
+  back**: what it writes is guarded by the tasks' revisions instead —
+  `task edit`, `task deadline`, `task after`, `task before` and `task done`
+  take `--rev N`, the revision `task show` / `task plan` gave, and refuse
+  the write if the task moved since (`task=7 moved since you read it (rev
+  3 → 4): nothing was changed. Read it again … and redo your change …`). A
+  fork starts only while the router is not in a turn, from a settled
+  conversation. **A delivery that went stale while it waited is dropped**
+  before its fork starts (`ForkPorts.stale`: a state line whose subject is no
+  longer in that state, a line `relevant` would drop; the person's words
+  never are), logged as `dropped-stale` in `orchestrator events`.
+- **A state still holding when its fork's turn ended gets one follow-up**
+  (`ForkPool`'s `#followUp`, `followUpMessage`). For a delivery of a state
+  (`task.unowned`, `task.stalled`, `gate.stalled`, `gate.check`,
+  `agent.untasked`, `item.unowned`, `task.maybe_done` — the "both" ones
+  too), when the fork's turn ends DevHub reads again whether the state
+  still stands (the invariant's `due`) and whether anything moved its
+  subjects since the fork started (`fingerprint`: each task's whole record
+  — an edit, an agent bound, a memo —, the gates — a `task gate wait`
+  moves its `checked` —, an agent's task, the tasks linking an item). When
+  it still stands and nothing moved it, it sends **one** message into the
+  same fork's session, which takes another turn: the state still holding
+  is wrong, so the fork says on its first line which cause it is and acts
+  on it — **(a)** its own mistake (a wrong plan, a missed step, a misread):
+  fixed now, with what it changed; **(b)** a DevHub bug (the state
+  computed wrongly, a command misbehaving, stale data): an escalation
+  whose title starts 「DevHub の不具合:」, with the evidence (the state DevHub
+  reports against reality, the commands run and their output), a
+  recommendation (leave the task until it is fixed, or a workaround) and
+  whether it can be undone — the title is its marker (no separate kind);
+  **(c)** a person's call, a permission or an outside party: an ordinary
+  escalation with a recommendation; **(d)** a wait that is legitimate: not
+  left as it is, but put in the form that says so — a gate (`external:`,
+  `lane-left:`), `task done`, or a re-plan. **Once per delivery**, never a
+  loop: the next turn's end closes the fork, its summary carrying both
+  answers, and the state's ordinary re-send every `state_resend` goes on.
+  **None** when the state cleared, when its subjects moved meanwhile (the
+  fork acted, or the person did), for a `gate.check` answered with `task
+  gate wait --note` (its `checked` moved), and while off; in saving it is
+  sent too (the same fork, its cache warm). It runs inside the fork's slot
+  and its subject's serialization — the same fork going on. Both the
+  follow-up and the first line of its answer are noted in `orchestrator
+  events` (`[fork.follow_up] …: 答え「(a) …」`).
 - **In the Sidebar** the fork is a helper under the Orchestrator row (an
   agent in the orchestrator's folder), named for what it handles —
   「esc=12 の対応」, 「task=7 への直接の指示の対応」, 「イベント 3 件の対応」 —
@@ -1604,9 +2189,10 @@ level (`main/orchestrator/forks.ts`, `AppController.startOrchestratorFork`):
   composer's footer, above the CLI's background tasks — `⑂ 2 forks working ·
 1 failed` — open while one works, folding into the line with the labels
   (`shell/agents/OrchestratorForks.tsx`, off the board's `forks`,
-  `OrchestratorForkWire`). Each fork is a row in the order its delivery
-  came: a tool call's glyph for its state (waiting, starting, working,
-  done, failed), `⑂` and its label, what it is doing — the call it runs or
+  `OrchestratorForkWire`). It lists what waits, starts or works, and what
+  failed and waits on the person; with nothing listed the line goes. Each
+  fork is a row in the order its delivery came: a tool call's glyph for
+  its state (waiting, starting, working, failed), `⑂` and its label, what it is doing — the call it runs or
   the last line it wrote, read off its transcript at most every 2 s
   (`forkActivity`) — and how long it has run, ticking. They are pinned by
   the composer rather than put in the timeline because the router's
@@ -1616,14 +2202,39 @@ level (`main/orchestrator/forks.ts`, `AppController.startOrchestratorFork`):
   conversation, live, in the conversation renderer — **filling the pane**,
   as a maximized subagent does, under a header with the way back
   (← Orchestrator, or Escape; the header takes the keys); leaving the
-  Orchestrator row goes back to its conversation too. A done fork's row
-  opens into its summary; the last 10 that ended stay listed. A failed one
-  says why, and **オーケストレーターに渡す** sends its delivery to the router
-  now; untouched, it goes there by itself after 5 minutes
-  (`FAILED_HOLD_MS`), so nothing waits on the person. The rows are buttons,
+  Orchestrator row goes back to its conversation too. **A fork that is
+  done leaves the list** as it ends, as a CLI background task does: its
+  summary reaches the router as `[fork]`, and its session stays to resume.
+  A failed one stays, says why, and **オーケストレーターに渡す** sends its
+  delivery to the router now; untouched, it goes there by itself after 5
+  minutes (`FAILED_HOLD_MS`), so nothing waits on the person — then it
+  leaves the list. **取り消し**, on a waiting row or a failed one, drops
+  that delivery: it goes nowhere, and `orchestrator events` logs it as
+  `dropped` (reason `person`). The person's own words (an answer, direct
+  words, a request) are dropped only after a native confirmation; on the
+  command line, `devhub --tell orchestrator forks [--json]` lists the
+  forks and `orchestrator forks drop <fork-N> [--words] | --all-waiting`
+  drops (`--all-waiting` never drops the person's words). The rows are buttons,
   in the tab order with the footer's others. The Sidebar's helper row stays:
   it is how any agent is reached and stopped, and the screen shows the
   forks beside the conversation they come from.
+- **A router with no session yet.** A fork is `--resume <router's
+  session> --fork-session`, and at a launch the router has none to give:
+  the CLI names its session only once it is sent something
+  (`orchestratorSession` refuses with `NoRouterSession`, as it does when
+  the session's file is gone). So a fork refused for that is not failed:
+  its delivery goes back to its place in the queue, held, and DevHub sends
+  `init` to the router itself (`EventDispatcher.initRouter`: at once, not
+  forked, its skill invoked; while off it is held and goes first on
+  turning on). Everything that comes meanwhile — the person's words
+  included — waits in the queue. When the router's turn on it ends (seen
+  working, then idle), what waited is tried again and forks as usual; a
+  session lost later is handled the same way. Only after
+  `SESSION_INIT_TRIES` (2) inits in a row that made no session does a
+  delivery go to the router itself, as any fork that could not start.
+  Before this, each such fork failed at once and its delivery went to the
+  router's message queue, and while that queue held anything the router
+  counted as busy, so every later fork waited behind it.
 - **The summaries go back to the router, batched**: kept pending, carried
   in every later fork's first message (so no fork misses what another just
   decided), and told to the router as one message —
@@ -1695,30 +2306,30 @@ the conversation, and so would a terminal orchestrator's.
   started. After a delivery the next waits up to a minute to see it taken.
 - **Re-read before it goes** (`relevant`): a task no longer 待機 (or waiting
   anew), a window reset below its threshold — dropped as `dropped-stale`.
-- **`needs_action` is edge-triggered** (`standing`, `edgeKey`):
-  `needs_action` is never pending. Every delivery reads the invariant as it
-  stands then (`InvariantWatch.due`) and carries the line of a subject only
-  on an **edge**: it has just started needing action, or its clause changed
-  (`no_agent` → `idle`) — read off since when it has needed action and the
-  clause (`InvariantWatch.edge`), so settling and coming back between two
-  looks is an edge too. A subject standing as it was told is not said
-  again: what goes on under it (its checks failing, its agent erroring) is
-  `status`'s. After `[orchestrator] needs_action_reminder` (`6h`; `off`:
-  never) of standing unchanged it is said **once more**, `(再通知: 09:12
-に伝えたまま変わっていません)` after its code — one reminder per edge, never
-  every batch. An edge held by a turn, the interval, off or the line cap
-  stays due until it goes: every subject that enters gets at least one
-  line, and the board shows its △ flag all along, at no cost. A subject
-  that settled is forgotten, so its next breach is new. A delivery with
-  nothing to carry is not sent. `orchestrator events` logs each line as it
-  goes (`delivered`).
+- **States: on their edge, and again while they hold** (`standing`,
+  `edgeKey`): a state line is never pending. Every delivery
+  reads the invariant as it stands then (`InvariantWatch.due`) and carries
+  the line of a subject on an **edge** — it has just started needing
+  action, or its clause changed (`task.unowned` → `task.stalled`), read off
+  since when it has stood and the clause (`InvariantWatch.edge`), so
+  settling and coming back between two looks is an edge too — and **again
+  once it has stood `[orchestrator] state_resend` (30m) since it was last
+  said** (`gate.check`: 30 minutes, on the slots).
+  A timer is armed for the next re-send (`#armResend`); nothing polls. What
+  goes on under it (its checks failing, its agent erroring) is `status`'s,
+  not a new line. Held by a turn, the interval, off or the line cap, a line
+  stays due until it goes — **one per subject, however many re-sends fell
+  due meanwhile**: turning off and on does not flood. A subject that
+  settled is forgotten, so its next breach is new. `state_resend = "off"`
+  says each once. A delivery with nothing to carry is not sent.
+  `orchestrator events` logs each line as it goes (`delivered`).
 - **Paused** (the mode **off**: `orchestrator mode off` or `pause`, the board's Off): everything
   is held but the person's answers, their requests too, and GitHub is not
   polled; pausing sends nothing. The timers are off with it: a timer that
   comes due while off is dropped (`dropped`, reason
   `off`), never sent later. **Turning on delivers at once** (full or saving: `orchestrator
 mode full`, `resume`, the board's Full or Saving): the person's held requests, each alone, then what is pending and the
-  `needs_action` edges not told yet as one message — also when nothing
+  state lines due as one delivery — also when nothing
   was pending but a subject started needing action while off — whatever the interval, the
   orchestrator's turn or the pickup wait; the interval then counts from
   that delivery. GitHub polls again at once (the rate limit permitting),
@@ -1727,8 +2338,8 @@ mode full`, `resume`, the board's Full or Saving): the person's held requests, e
 - **The preview** (hover or focus the mode control, or the pending count):
   a card with exactly what the next delivery would send now — the person's
   held words, each as its own message, then the batch as `event_prompt`
-  renders it (pending lines, stale ones left out, then the `needs_action`
-  edges not told yet) — and when it goes: now, at the
+  renders it (pending lines, stale ones left out, then the
+  state lines due) — and when it goes: now, at the
   interval's end, when the orchestrator's turn ends, or not while off;
   "Nothing to send" when nothing would. Main composes it with the delivery's
   own `composeDelivery` (`EventDispatcher.preview`, on the board as
@@ -1751,30 +2362,36 @@ rebindable like every command) and `devhub --tell orchestrator mode
 full`. The Sidebar row's tooltip names the mode; the header shows `auto`
 beside it when saving came by itself, and its card says why.
 
-**Nothing is periodic.** Every line the orchestrator is sent is an edge —
-something happened, or a subject started needing action — or a time
-somebody set (a timer). The plan's own moments — a deadline falling
-behind, a stall, a time gate — are computed and armed for once, never
-polled ("The plan: urgency"). Each delivery costs a fork
-of the orchestrator's whole context ("Forked deliveries"), so a clock that
-wakes it with nothing new is the most expensive thing it can do; DevHub
-reads what changed itself, at no token cost, and wakes it only then. The
-modes are left to decide how bursts are coalesced and what goes while
-off:
+**What comes on a clock, and why.** A line the orchestrator is sent is an
+edge — something happened, or a subject started needing action — a time
+somebody set (a timer), or one of DevHub's two kept clocks: **a subject
+that still needs action is said again every `state_resend`**, because a
+line said once can be lost on an orchestrator that remembers nothing, and
+**the plan review** (`plan.review`, at the same interval while a task is
+open), because an agent does not re-plan by itself. An external gate's
+check comes on its own interval for the same reason as a re-send: DevHub
+cannot see it happen. The plan's own moments — a deadline falling behind,
+a stall, a time gate, a check due — are computed and armed for once, never
+polled ("The plan: urgency"). Each delivery costs a fork of the
+orchestrator's whole context ("Forked deliveries"), so what comes on a
+clock comes only while something stands or a task is open: with nothing
+wrong and no task open, nothing is sent. The modes are left to decide how
+bursts are coalesced and what goes while off:
 
 | mode       | what is delivered                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                               |
 | ---------- | ----------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
-| **full**   | everything, as described above: a batch at most every `delivery_interval`, carrying what came up since the last one                                                                                                                                                                                                                                                                                                                                                                                                                             |
-| **saving** | the same lines, coalesced over **3 ×** `delivery_interval` (`SAVING_INTERVAL_FACTOR`): a burst of edges is one turn. Nothing is held beyond that and nothing is dropped. What the person did goes at once, alone (`by_person`); timers and waits' times go on time, alone                                                                                                                                                                                                                                                                       |
-| **off**    | **what the person did** (`by_person`: `escalation_answered`, `task.human_direct`, `request`, `agent_managed`, `agent_unmanaged`) at once, as in full; **a task seen to be no longer needed** (`task.obsolete`) at once, alone; everything else is held. GitHub is not searched; only the items the open tasks link are read, every 20 minutes (`OFF_LINKED_INTERVAL_MS`), so `task.obsolete` can fire. Timers are off: one that comes due is dropped, not sent on turning on (a time gate is the plan's: met when it comes, what it frees held) |
+| **full**   | everything, as described above: at most every `delivery_interval`, what came up since the last delivery, each line to a fork of its own                                                                                                                                                                                                                                                                                                                                                                                                                             |
+| **saving** | the same lines, coalesced over **3 ×** `delivery_interval` (`SAVING_INTERVAL_FACTOR`), the lines that go together to **one** fork: a burst of edges, the re-sends due and the plan review are one turn. Re-sends keep their interval; each goes with whatever goes then. Nothing is held beyond that and nothing is dropped. What the person did goes at once, alone (`by_person`); timers and waits' times go on time, alone                                                                                                                                                                                                                                                                       |
+| **off**    | **what the person did** (`by_person`: `escalation_answered`, `task.human_direct`, `request`, `agent_managed`, `agent_unmanaged`) at once, as in full; everything else is held — a state held through several re-sends goes once, on turning on. GitHub is not searched; only the items the open tasks link are read, every 20 minutes (`OFF_LINKED_INTERVAL_MS`). Timers are off: one that comes due is dropped, not sent on turning on (a time gate is the plan's: met when it comes, what it frees held) |
 
-- **A batch** is the pending lines and the `needs_action` edges, the
-  message that has the orchestrator act on its agents (or itself). The
-  person's words are not batches and go at once in saving too.
+- **A batch** is the pending lines and the state lines due, the
+  delivery that has the orchestrator act on its agents (or itself): in
+  full, a fork per line; in saving, one fork. The person's words are not
+  batches and go at once in saving too.
 - **Why 3 ×.** Saving used to hold "nudges" (the nag, items with no task)
-  for an hourly triage; with `needs_action` said on its
-  edges and no triage on a clock there is no nudge left to hold, so saving
-  is only a longer coalescing window. Three times the interval still says
+  for an hourly review; with what needs action said on its own and
+  re-sent on its own interval there is no nudge left to hold, so saving
+  is only a longer coalescing window, and one fork for what it coalesces. Three times the interval still says
   what happened to the work within a quarter of an hour at the default 5m:
   an agent that stopped is picked up within that, and a flood (CI failing
   on every pull request at once, every agent stopping together) is one
@@ -1786,12 +2403,8 @@ off:
   the window; a Workspace's agents are handed over one by one, as
   `agent_managed` each). They go at once, each as a message of its own.
   Only with no orchestrator running do they wait (an answer, an agent taken
-  back) or go to the next start's board (an agent handed over: `no_task`;
+  back) or go to the next start's board (an agent handed over: `agent.untasked`;
   a request is kept on its task).
-- **A task seen to be no longer needed is one class, `obsolete`**
-  (`task.obsolete`, "May be stale"): with the next batch in full and
-  saving, at once and alone while off. Closing a finished task costs one
-  turn; leaving it open costs every later delivery.
 - **GitHub is polled at its own interval** in full and saving alike (it
   costs GitHub quota, not tokens), timers fire as set, and no line is
   dropped.
@@ -1803,68 +2416,84 @@ off:
   `orchestrator start`) turns an off one to full — starting one is asking it
   to work — and leaves full or saving as they are. The control works with no
   orchestrator running.
+- **Off by itself at night** (`[orchestrator.auto_off]`, on by default,
+  20:00–05:00 local). The person turns it off for the night and may
+  forget; so at **every hour on the hour** in the window (20:00, 21:00, …,
+  04:00), a mode that is not off goes off, by the same path as choosing
+  Off — held deliveries, dropped timers, GitHub not searched. Each hour
+  once: turned back on at 21:30, it stays on until 22:00, and goes off
+  again then. It **never switches anything on**; the morning is the
+  person's. A Mac asleep across an hour switches at the wake if the
+  window still holds (`powerMonitor`'s `resume`: the hour it wakes in, not
+  every hour it slept through). Launching, or changing the window, counts
+  the hour it is in as done: the next switch is the next hour. The mode
+  control shows 「21:00 に自動で Off」 beside it while it stays off, and
+  its card the next hour it will; `orchestrator events` lists each switch
+  as `mode.auto_off` (`noted`: a note, never delivered), and the log says
+  `auto_off: the nightly switch`. `enabled = false` turns it off; `from`
+  and `until` are `HH:MM`, `until` not included, and the window may wrap
+  midnight (`from = "01:00"`, `until = "06:00"` does not).
 
 ### The delivery classes
 
 Every kind of line the dispatcher handles, explicitly
 (`main/orchestrator/mode.ts`: `DELIVERY_CLASSES`, `deliveryClassOf`):
 
-- **On time** — an explicit timer: the person's
-  `[[orchestrator.timers]]` (what they have the orchestrator do on a clock,
-  such as reading Slack) and a timer the orchestrator set (`orchestrator timer
-set`, "re-read the thread in 30 minutes"). **Sent at its time, alone** —
-  its one line in `event_prompt` as a message of its own, like the person's
-  words: never batched, never held by the interval or the pickup wait, in
-  full and saving alike (`onTime`). These are the only clocks left, and
-  each is one somebody set on purpose. Off drops it (below).
-- **By the person** — their answers, their words to an agent directly,
-  their requests, an agent handed over or taken back: at once, as messages
-  of their own, in every mode (`by_person`).
-- **Obsolete** — a task seen to be no longer needed (`task.obsolete`):
-  with the next batch; alone at once while off.
-- **Batched** — everything else: with the next batch at the mode's
+- **By the person** (`by_person`) — their answers, their words to an
+  agent directly, their requests, an agent handed over or taken back: at
+  once, as messages of their own, in every mode.
+- **On time** (`on_time`) — an explicit timer: the person's
+  `[[orchestrator.timers]]` and a timer the orchestrator set (`orchestrator
+timer set`). Sent at its time, alone, in full and saving alike; off drops
+  it.
+- **Batched** — the other events: with the next delivery at the mode's
   interval, held while off.
+- **State** and **both** — the states (above): batched like the events,
+  and re-sent every `state_resend` while they hold; off holds them, and a
+  subject held through several re-sends goes once on turning on.
 
-| kind                               | class     | what it is                                                                                                                                 |
-| ---------------------------------- | --------- | ------------------------------------------------------------------------------------------------------------------------------------------ |
-| `escalation_answered`              | by person | the person's answer                                                                                                                        |
-| `escalation_withdrawn`             | by person | the person's "yes" on a premise that had moved: withdrawn, nothing carried out                                                             |
-| `task.human_direct`                | by person | the person wrote to a managed agent, or one bound to an open task                                                                          |
-| `request`                          | by person | the person's request from the board's +                                                                                                    |
-| `agent_managed`, `agent_unmanaged` | by person | the person handed an agent over, or took it back                                                                                           |
-| `task.obsolete`                    | obsolete  | an item an open task links, seen open, closed or merged: the task may be done                                                              |
-| `task.obsolete` `firstRead`        | batched   | an item an open task links, closed already when DevHub first read it: the may-be-stale mark, said once (kept across launches)              |
-| `init`                             | batched   | the orchestrator started                                                                                                                   |
-| `triage`                           | batched   | the review, at most once per `review_interval`                                                                                             |
-| `needs_action`                     | batched   | a subject that has just started breaking the invariant, or whose clause changed; or its one reminder after `needs_action_reminder`         |
-| `task.runnable`                    | batched   | a task waiting in the plan is runnable: its last predecessor was satisfied (said once per crossing; held while off, never dropped)         |
-| `task.integration`                 | batched   | DevHub planned the integration of a reported merge conflict, owned by an agent                                                             |
-| `timer.elapsed` from `timer set`   | on time   | a timer the orchestrator set itself (`source: "session"`): its own wake-up                                                                 |
-| `timer.elapsed` from the settings  | on time   | one of the person's `[[orchestrator.timers]]`: what they set the orchestrator to do on a clock (reading Slack, which affects other people) |
-| `usage.threshold`                  | batched   | the plan's use crossed a threshold: once per threshold per window                                                                          |
-| `custom.*`                         | batched   | what a script says: not DevHub's to judge                                                                                                  |
+| kind | class | what it is |
+| --- | --- | --- |
+| `escalation_answered` | by person | the person's answer, for the question's contact agent |
+| `task.human_direct` | by person | the person wrote to a managed agent, or one bound to an open task |
+| `request` | by person | the person's request from the board's + |
+| `agent_managed`, `agent_unmanaged` | by person | the person handed an agent over, or took it back |
+| `timer.elapsed` from `timer set` | on time | a timer the orchestrator set itself (`source: "session"`) |
+| `timer.elapsed` from the settings | on time | one of the person's `[[orchestrator.timers]]` |
+| `init` | batched | the orchestrator started |
+| `custom.*` | batched | what a script says: not DevHub's to judge |
+| `escalation.withdrawn` | batched | DevHub withdrew a question whose premise moved, before the person answered |
+| `plan.review` | batched | the plan review, every `state_resend` while a task is open and something changed — a fork of its own that holds nothing back |
+| `task.stalled` | state | a runnable task nobody moves: its agents stopped |
+| `gate.stalled` | state | a mechanical gate past its expected time |
+| `gate.check` | state | the external gates whose check is due, all in one event, a line each — again every 30 minutes while one is unanswered |
+| `agent.untasked`, `item.unowned` | state | a managed agent, or an item of the population, that no open task has |
+| `task.unowned` | both | a scheduled task with no agent: the onset says what freed it and the slots |
+| `task.maybe_done` | both | every item the task links closed: the onset says which |
 
+- **Why the states are not urgent to the minute.** None is the person's
+  act, none a timer somebody set (an on-time line goes alone even in
+  saving, and these are what costs a turn each time): a check due at 10:30
+  asked at 10:35 loses nothing. So **full** sends each at the next
+  delivery on a fork of its own (`gate.check` one fork for every gate due);
+  **saving** coalesces them, with whatever else goes then, into one fork
+  every 15 minutes at most — their intervals kept, since saving drops
+  nothing; **off** holds them: a subject held through several re-sends
+  goes once on turning on, a gate check once with every gate due, and the
+  plan review is not run while off (`nextReviewAt`) — one that came due
+  goes once on turning on. Off and on again floods nothing.
 - **Off turns the timers off.** A timer keeps its schedule while off, but
   each firing is dropped (`orchestrator events`: `dropped`, reason `off`),
-  and turning on sends nothing about the ones missed: the next firing goes
-  on its time — the settings' timers and `timer set`'s alike, which repeat.
-  A wake-up for something outside DevHub (a Slack thread at 15:00) is
-  worth little hours late, and the person turned the orchestrator off. A
-  time gate is not a timer: it is met when its time comes in every mode,
-  and the `task.runnable` it causes waits like everything else.
-- **What the person did goes while off**, as in full (`by_person`): their
-  answers and direct words, their requests, an agent handed over or taken
-  back. The person is at the window, and acted; holding it would leave the
+  and turning on sends nothing about the ones missed. A time gate is not a
+  timer: it is met when its time comes in every mode, and the
+  `task.unowned` it causes waits like everything else.
+- **What the person did goes while off**, as in full (`by_person`). The
+  person is at the window, and acted; holding it would leave the
   orchestrator a step behind them.
-- **A task seen to be no longer needed goes while off**, alone
-  (`task.obsolete`). To see one while off, the GitHub source reads only the
-  items the open tasks link (by URL, `MAX_LINKED_ITEMS` a request, the next
-  ones the time after) every **20 minutes** (`OFF_LINKED_INTERVAL_MS`):
-  within the half hour, at one request where full makes about thirteen
-  (every 90 s). No search, no Project, no pull request details; a low rate
-  limit is waited out. What it reads stands over the last search's word on
-  the same item until the next complete pass. Agents' Workspace pull
-  requests come from the Workspace watcher as always.
+- **The linked items are read while off** every **20 minutes**
+  (`OFF_LINKED_INTERVAL_MS`, `MAX_LINKED_ITEMS` a request): no search, no
+  Project, no pull request details, so `task.maybe_done` is current when
+  the mode turns on.
 
 **The automatic switch.** While the mode is **full** and any plan window of
 the usage readout — Claude's 5-hour or weekly, Codex's when it is read —
@@ -1886,52 +2515,97 @@ stays in the notice center, taken down when that saving ends.
   person's: it no longer returns to full on a reset. Turning on as full
   from off while a window is over is saving at once, with the notice — as
   it would have been, had it been full when the window crossed.
-- **Why a setting.** The other percents the orchestrator reads off the
-  readout are settings (`usage_thresholds`), so this one is too:
+- **Why a setting.** The threshold is the person's to choose:
   `saving_threshold`, a whole percent from 1 to 100, in Settings ▸ General ▸
   Orchestrator, validated with every other setting; left unset it is 80
   and not written. `100` switches only on a full window.
 
-### Review: the re-check
+### The plan review
 
-DevHub asks the orchestrator to re-check its open tasks — still true, still
-worth doing — the ones that may be stale with why, as a `triage` event (`main/orchestrator/triage.ts`)
-— **at most once per `[orchestrator] review_interval`** (default `24h`;
-`off`: never), not every half hour.
+Every **`[orchestrator] state_resend`** (default **`30m`**; `off`:
+never), **while at least one task is open**, DevHub sends a `plan.review`
+(`main/orchestrator/planReview.ts`, `#announceReview`). With no open task,
+nothing is sent: the time passes and the next is an interval on.
 
-- **Why rarely.** What makes a task need another look is read by DevHub,
-  with no tokens, and said when it happens: a linked Issue or pull request
-  closing (`task.obsolete`), an agent stopping or a task with none
-  (`needs_action` edges), a gate met (`task.runnable`), a deadline behind
-  or a node stalled (the plan's `needs_action`). The
-  review is the catch-all for what DevHub cannot see — work made moot
-  elsewhere, a plan that drifted, a Slack decision — so once a day is
-  enough, at one forked turn a day against the 16 (an 8-hour day) to 48 the
-  half-hourly triage cost. `off` is for a person who would rather look over the
-  board by hand: the marks still stand on the board, and `task.obsolete` still
-  comes.
+- **What it asks.** An agent does not re-plan on its own initiative, so
+  the review tells it to: read the plan (`task plan`), re-check the order
+  of the dependencies and the deadlines, and restructure it — `task after`
+  / `task before`, `task deadline`, `task new`, `task done`, gates —
+  wherever something will not make it in time, or the person's later words
+  mean other work should come first. It ends by saying what changed,
+  `計画: <変えたこと>`, or `計画: 変更なし — <短い理由>`.
+- **What it carries: why it is due, and nothing of the plan.** One line of
+  what moved since the last review (`前回から: task=7 完了、gate=3
+  満たされた、人の行い 1 件`; `reviewChanges`, at most six, then a count),
+  and the instruction to read the plan itself — `devhub --tell --json task
+  plan` — then tend the deadlines at risk (`behind`, `late`, `overdue`: the
+  graph's red flags, said nowhere else to the orchestrator), re-sort the
+  run queue (`task order`), restructure, and answer 「計画: <変えたこと>」
+  or 「計画: 変更なし — <理由>」 with the queue's order. The plan is pulled
+  rather than carried because a queued delivery can run minutes later (an
+  embedded plan would be stale), the fork reads it anyway for the `--rev`s
+  it edits with, and one source costs fewer tokens. The states are said by
+  their own lines — small, each with its subject's key facts — and the
+  external gates' checks by `gate.check`.
+- **The plan as data** (`devhub --tell --json task plan`): `tasks` — each
+  open task's `id`, `title`, `rev` (to pass as `--rev`), `status`, `plan`
+  (its predecessors and successors, deadline, latest finish, risk:
+  `behind` / `late` / `overdue` / `stalled`, `unplaced`, its place in the
+  run queue `queue: { position, scheduled }`), `agents` (id, name, live,
+  status) and `questions` (each open one's `esc`, title and contact
+  `agent`); `run` — `running`, `queue`, `order` (the plan order), `limit`
+  and `words` (`実行中 n/m`); `gates` — each gate's conditions, satisfier,
+  expected time, `stalled`, and for an external one its `check` (every,
+  last, note, next); `needsAction` — the plan's states that hold. `board`
+  is the screen's data (tasks by status, the mode, the forks); `task plan`
+  is what to edit from.
+- **Skipped when nothing changed.** A review that would read what the last
+  one read is not sent: no task's revision, completion or agents, no edge,
+  no gate, no risk, no order moved, and the person did nothing (an answer,
+  direct words, a request, an agent handed over) since. The log says
+  `plan review skipped`. A night waiting on the person costs nothing.
+- **It blocks nothing.** It is a fork of its own on its own subject (`plan
+  review`), run beside the others. What it writes is guarded by the tasks'
+  revisions, not a lock: it passes the `rev` it read (`--rev`), and a write
+  on a task another fork moved meanwhile is refused with what to do — read
+  it again and redo the change.
 - **When.** Counted from the last review — `reviewedAt`, kept in
   `orchestrator-tasks.json` across launches — or from the orchestrator's
-  start (its `init` has it read the board), whichever is later. An
-  orchestrator restored that was never reviewed is due at once. Never while
-  off; one that came due while off goes with the turn-on's delivery.
-  `board --json` (`triage`) says when the last went and the next is due.
-- **The re-check.** Under the `triage` line, one line per open task with
-  its status, the ones DevHub marks as maybe stale with why: the
-  orchestrator confirms each, and completes, relinks or keeps it (see "May
-  be stale"). Agents and items with no task (`board`'s needs action) are to
-  be given one.
+  start (its `init` has it read the board), or the last time one was due,
+  whichever is latest. An orchestrator restored that was never reviewed is
+  due at once. Never while off; one that came due while off goes with the
+  turn-on's delivery. `board --json` (`planReview`) says when the last went
+  and the next is due.
 
 ### What still wakes on a clock, and what it costs
 
-| clock                                                                                                           | how often                                         | tokens                                                               |
-| --------------------------------------------------------------------------------------------------------------- | ------------------------------------------------- | -------------------------------------------------------------------- |
-| `[[orchestrator.timers]]`, `timer set`                                                                          | as the person or orchestrator set it              | one fork each: explicit, kept                                        |
-| the plan's next moment (a deadline's crossing or passing, a stall, a time gate)                                 | once, at the moment computed; re-armed on change  | none of its own: what it finds is a line of the next batch           |
-| the review (`triage`)                                                                                           | at most once per `review_interval` (a day)        | one fork a day; `off`: none                                          |
-| a `needs_action` reminder                                                                                       | once per edge, after `needs_action_reminder` (6h) | one line, in a batch that goes anyway or alone                       |
-| a fork that broke, handed to the router                                                                         | once, 5 minutes after it broke (`FAILED_HOLD_MS`) | one router turn: correctness                                         |
-| the GitHub poll, `OFF_LINKED_INTERVAL_MS`, `cmd:` waits, the usage readers, the service's own look at due times | seconds to minutes                                | none: DevHub's own reads; they wake the orchestrator only on an edge |
+| clock | how often | tokens |
+| --- | --- | --- |
+| `[[orchestrator.timers]]`, `timer set` | as the person or orchestrator set it | one fork each: explicit, kept |
+| the plan's next moment (a deadline's crossing or passing, a gate past its time, a time gate, an external gate's check due) | once, at the moment computed; re-armed on change | none of its own: what it finds is a line of the next delivery |
+| a state's re-send | every `state_resend` (30m) per subject while it holds | one fork per subject per interval while something is wrong; none otherwise |
+| `gate.check` | every 30m, on the wall clock's slots (:00, :30), while a gate is due and unanswered | one fork for every gate due at once |
+| a state's follow-up | once per state delivery, when its fork's turn ended with the state still holding and nothing moved it (none while off) | at most one extra turn in that fork, its cache warm: only when something is still wrong |
+| the plan review (`plan.review`) | every `state_resend` (30m) while a task is open and something changed; none otherwise | one fork per review (at most 2 an hour in full) |
+| a fork that broke, handed to the router | once, 5 minutes after it broke (`FAILED_HOLD_MS`) | one router turn: correctness |
+| the GitHub poll, `OFF_LINKED_INTERVAL_MS`, `cmd:` waits, the usage readers, branch heads of open questions (`PREMISE_READ_MS`), the service's own look at due times | seconds to minutes | none: DevHub's own reads; they wake the orchestrator only on an edge |
+
+**In steady state** (full; a fork's input is mostly a cache read of the
+router's context, so a fork is counted as one turn):
+
+- **Nothing wrong**: **0–2 forks an hour** — the plan reviews, and only
+  when something moved since the last (work done, a task changed, the
+  person acted). A plan that sits still costs nothing; no task open,
+  nothing.
+- **One stalled task**: 2 (`task.stalled`, when it starts and again every
+  30 minutes) + the reviews (0–2) = **2–4 forks an hour**, until it is
+  moved.
+- **One external gate**: 2 (`gate.check` at :00 and :30, answered "still
+  not" each time) + the reviews (0–2) = **2–4 forks an hour**; more
+  external gates on the same interval add none — they share the check.
+- **Each further state** adds 2 an hour while it holds.
+- **Saving**: the same lines, at most one fork every 15 minutes for what
+  goes together: at most 4 an hour, however many subjects.
 
 ### Requests: the board's +
 
@@ -1972,8 +2646,27 @@ that goes on with a recorded session (`agent resume`, Reopen Closed,
 `/resume`) takes its entry's place under its new id — the same conversation
 is the same agent.
 
+**Which agent `task=T` names** (`pickTaskAgent`, `model/tasks.ts`). A task
+may have several agents; `task=T` always names the same one, by what they
+did, never by the order of the list:
+
+1. the contact agent (`--agent`) of the task's most recent question that
+   names one, open or answered (a withdrawn one no longer asks);
+2. else the one that worked most recently — each entry keeps `workedAt`,
+   when it last started or ended a turn of work (upkeep such as `/compact`
+   is not work);
+3. else the one bound most recently (binding again brings it to the end).
+
+`agent resume task=T` says which it chose and why, and names the others
+with how to target one (`agent=a1b2c3d4 (実装) を再開: 直近のエスカレーション
+(esc=3) の連絡先. The task's others — …`). The same pick is
+`agent send` / `agent read` / `agent interrupt task=T` (among the agents open
+now), the folder an escalation's branch heads are read in, a gate's
+satisfier `task=T`, DevHub's own question's contact, and the agent the
+Sidebar's tooltip names as resumable (`TaskWire.pickedAgentId`).
+
 **The verb.** `devhub --tell agent resume task=<T>|<agent> [--prompt
-TEXT|-]` brings back the task's latest bound agent — or one of a task's
+TEXT|-]` brings back the agent the task names (above) — or one of a task's
 stopped agents by its id, a 4+ prefix or its name — on its latest session,
 in its own folder on its own machine (an SSH host's included; a worktree
 that is gone is checked out again, as for a session), through the existing
@@ -2051,7 +2744,7 @@ devhub --tell task edit 12 --clear-memo
 
 - **The board** (`orchestratorService.ts`): the answers, the person's direct
   words; the plan (`model/plan.ts`: gates met off what the poll reads, a
-  time or a command, `task.runnable` on each crossing, its nudges, one
+  time or a command, the run queue, its states, one
   timer for its next moment); and the invariant, read off every projection
   and every GitHub poll (`InvariantWatch`); a delivery carries the
   subjects that started needing action since the last (above: edges).
@@ -2060,7 +2753,9 @@ devhub --tell task edit 12 --clear-memo
   `is:open assignee:@me archived:false` (100 a page; one page, as a rule),
   giving each open Issue and pull request assigned to the viewer with its
   state, assignees, for an Issue the pull requests that close it, and the
-  Projects it is on (`projectItems`) with its lane (Status) on each; an item
+  Projects it is on (`projectItems`, with `pageInfo{ hasNextPage }`, so a
+  list cut short is known) with its lane (Status: the option's
+  name and id) on each; an item
   is in the population when one of those is a registered Project. No
   Project is read in full, so a Project of thousands of cards (Done, closed)
   costs nothing more than a small one. The first page of a **pass** also
@@ -2126,16 +2821,21 @@ presentation = "gui"             # gui | tui; absent: the profile's default
 event_prompt = "/make-progress {EVENT}"   # absent: DevHub's default (below)
 # init_prompt = "/start-orchestrating {EVENT}"   # absent: event_prompt with init
 # events = ["*", "!timer.*"]       # which types reach it (default: all)
-usage_thresholds = [80, 95]      # usage.threshold at these percents of a plan window (the default); [] never
 delivery_interval = "5m"         # a batch at most this often (the default; at least 10s): what came up since the last; the person's words go at once
-needs_action_reminder = "6h"     # a needs_action subject standing as told is said once more after this (the default; 1h–7d), off: never
-review_interval = "24h"          # the review (triage) at most this often, across launches (the default; 1h–7d), off: never
+state_resend = "30m"             # a state is said again this often while it holds, and the plan review goes this often while a task is open (the default; 10m–7d), off: neither
+max_running = 5                  # tasks running at once in full (the default; 1–20); saving and off: at most 2. A task awaiting an answer takes no slot
 saving_threshold = 80            # full switches to saving at this percent of any plan window (the default; 1–100), and back after it resets
 fork_deliveries = true           # DevHub forks the orchestrator's session for each delivery (the default); false: the orchestrator forks it itself
+
+[orchestrator.auto_off]
+enabled = true                   # off by itself at every hour on the hour in the window (the default); never on by itself
+from = "20:00"                   # local; the first hour on the hour at or after it
+until = "05:00"                  # local, not included (the last switch is 04:00); may wrap midnight
 
 [orchestrator.github]
 projects = ["my-org/7"]          # Projects (v2) boards, OWNER/NUMBER: their open items assigned to me are the population; none: it is empty
 interval = "90s"                 # the base interval between passes (~1 request each; at least 30s); it only backs off
+quiet_lanes = [{ project = "my-org/7", status = "ほぼ完了" }]  # lanes where the person parks cards ("Lane gates": lane-left: gates wait on them); option = "<id>" when picked in the settings
 
 [[orchestrator.timers]]
 name = "sweep"                   # timer.elapsed carries it
@@ -2159,8 +2859,7 @@ thousand tokens each. What that buys depends on the mode:
 - **full**: every delivery invokes it, every time. Given only a pointer, the
   model forgets the skill's instructions; full is the mode that pays for
   getting them right.
-- **saving**, and whatever goes **while off** (the person's acts, a
-  `task.obsolete`): a template that starts with an invocation (`/name` or
+- **saving**, and whatever goes **while off** (the person's acts): a template that starts with an invocation (`/name` or
   `$name`, `invokedSkill`) is sent with it only on the first delivery in a
   context — after the orchestrator starts, after each compaction, after a
   move to another session — and on one carrying `init`. Every other one has
@@ -2168,7 +2867,7 @@ thousand tokens each. What that buys depends on the mode:
 
 ```text
 (DevHub: /make-progress スキルはこの文脈に展開済みなので、今回は呼び出していません。その手順どおりに次の行を処理してください。手順が文脈に見当たらなければ /make-progress の SKILL.md を読み直してください。)
-[needs_action] task=7「ログイン修正」 ws=web — idle
+[task.stalled] task=7「ログイン修正」 ws=web — 担当 (agent=a1b2c3d4) が止まっていて、誰も進めていない。…
 ```
 
 Every delivery is tracked whatever the mode, so a switch from full to
@@ -2212,19 +2911,22 @@ batch is and to hand each line to a new background subagent and return
 サブエージェント (Agent ツールの subagent_type: "fork") に渡して処理し、すぐに戻ってください。」
 then `{EVENT}`). The
 person's words never go through it. `events` is a list of patterns over the
-type — a type (`needs_action`), a family (`task.*`) or `*`, each optionally
+type — a type (`task.stalled`), a family (`task.*`, `plan.*`) or `*`, each optionally
 after `!` to take it out; the last pattern that matches decides, and `init`
 always goes. The default is `["*"]`: every kind left is a signal. A pattern
-naming a removed type (`agent.turn_ended`, `github.lane_changed`,
-`waiting.changed`, `escalation.human_direct`, `agent.*`, `github.*`,
-`workspace.*`, …:
+naming a removed type (`task.runnable`, `task.obsolete`,
+`usage.threshold`, `plan.unplaced`, `plan.scope_conflict`,
+`escalation.stale`, `triage`, `needs_action`, `escalation_withdrawn`,
+`task.integration`, `agent.turn_ended`, `github.lane_changed`,
+`waiting.changed`, `escalation.human_direct`, `github.*`, `workspace.*`, …:
 `RETIRED_EVENT_TYPES`) loads, is left out, and is said
-once as a retired setting; so are `wait_reminder_interval` and
-`reminder_interval` (`RETIRED_KEYS`: a `needs_action` subject is said on its
-edges, and once more after `needs_action_reminder`). `needs_action_reminder`
-and `review_interval` take `off` or an interval from 1h to 7 days. There is
-no triage setting to retire: the half-hourly and hourly triage were
-constants (`TRIAGE_INTERVAL_MS`, `SAVING_TRIAGE_INTERVAL_MS`), now gone.
+once as a retired setting (`agent.*` is not retired: it holds
+`agent.untasked`); so are `usage_thresholds`, `review_interval`, `needs_action_reminder`,
+`wait_reminder_interval` and `reminder_interval` (`RETIRED_KEYS`: what
+a state is said when it starts and again every `state_resend`, the
+plan review goes at that interval, and saving switches at
+`saving_threshold`). `state_resend` takes `off` or an
+interval from 10m to 7 days.
 They are in Settings ▸ General ▸ Orchestrator and validated with every other
 setting.
 
@@ -2235,17 +2937,19 @@ devhub --tell board [--json]                         # 回答待ち (the open qu
 devhub --tell [--json] status task=T|ITEM|A          # one subject's whole state: a task, an item (owner/repo#N or URL) or an agent
 devhub --tell task new --title T [--link URL[=LABEL]]... [--memo TEXT]
                        [--after NODE,...] [--before NODE,...] [--deadline DATETIME]
-                       [--estimate S|M|L] [--scope PATH]... [--integrates T,T]   # a node of the plan; 待機 while something before it is unsatisfied
-devhub --tell task edit T [--title T] [--memo -|TEXT | --clear-memo] [--estimate S|M|L] [--scope PATH]... [--no-scope]
-devhub --tell task deadline T DATETIME | --clear     # its own deadline; W0 and R0 frozen now
-devhub --tell task after T NODE,... [--remove] | task before T NODE,... [--remove]   # edges; a cycle is refused
+                       [--estimate S|M|L] [--scope PATH]...   # a node of the plan; 待機 while something before it is unsatisfied (an integration: --after A --before B)
+devhub --tell task edit T [--title T] [--memo -|TEXT | --clear-memo] [--estimate S|M|L] [--scope PATH]... [--no-scope] [--rev N]
+devhub --tell task deadline T DATETIME | --clear [--rev N]   # its own deadline; W0 and R0 frozen now
+devhub --tell task after T NODE,... [--remove] [--rev N] | task before T NODE,... [--remove] [--rev N]   # edges; a cycle is refused
+#   --rev N: the task's revision as you read it (task show / task plan); refused if it moved since: read again and redo
 devhub --tell task plan [--all]                     # the DAG as text: ▶ runnable, ⏸ waiting, ◇ gate, deadlines, risk, unplaced, conflicts, stalls
 devhub --tell task gate new --before T,... [--after NODE,...] --until COND... --by WHO [--expect DURATION|DATETIME] [--note TEXT]
-devhub --tell task gate pass G [--note TEXT] | task gate edit G [--by WHO] [--expect …] | task gate remove G
-devhub --tell task conflict T T [--scope PATH]... [--by A] [--note TEXT]   # a merge conflict: DevHub plans an owned integration task
+devhub --tell task gate pass G [--note TEXT]        # met (an external: one: checked)
+devhub --tell task gate wait G --note TEXT          # an external: gate checked and not met yet: recorded, next check the next slot
+devhub --tell task gate edit G [--by WHO] [--expect …] [--note …] | task gate remove G
 devhub --tell task link T URL[=LABEL]... | task unlink T URL...   # what it is about
 devhub --tell task bind T A... | task unbind T A    # its agents (an agent is on one open task)
-devhub --tell task done T [--note TEXT]             # completed; an open question on it is withdrawn
+devhub --tell task done T [--note TEXT] [--rev N]   # completed; an open question on it is withdrawn
 devhub --tell task show T [--json]                  # the task, its agents, memo and every question with its answer
 devhub --tell task list [--all] [--json]            # the open tasks (--all: done ones too)
 devhub --tell agent new … --managed --task T        # an agent bound to a task from the start (memo after --prompt)
@@ -2257,7 +2961,7 @@ devhub --tell --json workspace status W             # branch, Issue (state, lane
 devhub --tell escalation new --task T --title T --body -|TEXT [--link URL[=LABEL]]... [--option TEXT]... [--review]
                          [--attach FILE|att-ID[=CAPTION]]...   # one question; its task is 回答待ち until answered
 devhub --tell escalation show ID [--json]           # the question and its answer (acknowledges the answer)
-devhub --tell escalation list [--state open|answered|withdrawn] [--task T] [--json]
+devhub --tell escalation list [--state open|answered|withdrawn] [--task T] [--cause KIND] [--json]
 devhub --tell escalation withdraw ID [--note TEXT]  # the question no longer stands
 devhub --tell attachment add FILE[=CAPTION]...      # a worker hands pictures over: an id each, for --attach
 devhub --tell link agent A | workspace W | file PATH[:L[:C]] | task T | escalation ID | orchestrator | session S   # a devhub: link
@@ -2350,19 +3054,29 @@ skill says (`main/orchestrator/orchestratorCharter.ts`, in Japanese):
    says the same in one line.
 4. **The invariant** (see "The invariant"), as what the orchestrator
    maintains — every open task 回答待ち, 待機 (derived from the plan) or
-   処理中 with an agent at work — and how to answer a `needs_action`
-   subject: a subagent first reads its whole state with one `devhub --tell
+   処理中 with an agent at work — and the three classes of what is
+   delivered (events said once; states said when they start and again
+   every `state_resend` until settled, with no way to silence one; both:
+   the onset with its cause, then the state), each line saying what it is,
+   what to do and what settles it: a subagent first reads its whole state with one `devhub --tell
 --json status <subject>`, then has an agent go on (`agent send`, `agent
 resume`), changes the plan (`task after`, `task gate new`), asks the
-   person (`escalation new`), or completes it. The plan's subjects —
-   unplaced, behind / late / overdue, scope_conflict, stalled — each say
-   what to do; a stalled one is the root cause, and it is the root that is
-   moved, never the waiters. An agent or an item with no task
-   (`no_task`) is given one (`task new`, `task bind`); one not worth going on
+   person (`escalation new`), or completes it. A stalled gate
+   (`gate.stalled`) is the root cause, and it is the root that is moved,
+   never the waiters; `escalation.withdrawn` is a question DevHub
+   withdrew, to ask again if still needed; `task.maybe_done` is a task
+   whose links all closed — done, or the rest filed as an Issue and
+   linked; `gate.check` asks the external gates due, a line each,
+   each answered `task gate pass` or `task gate wait --note`. An agent or
+   an item with no task (`agent.untasked`,
+   `item.unowned`) is given one (`task new`, `task bind`); one not worth going on
    with is closed: a subagent first asks the agent about unpushed work or an
    open pull request, then `agent stop` (and `workspace close` with its
-   flags named). `task.runnable` is a waiting task freed: only a runnable
-   task is given an agent. A time is never a reason to decide.
+   flags named); an item is always given a task, never left on purpose.
+   The run queue (`task order`, `max_running`; a task awaiting an answer
+   takes no slot): only a scheduled task is given an agent, and
+   `plan.review` re-sorts the queue and answers 「計画: …」. Plan edits
+   carry `--rev`. A time is never a reason to decide.
 5. **DevHub's conventions**: a task before the work (`task new`, linked to
    its Issue or pull request), agents bound from the start (`agent new
 --task`, `issue assign --task`; `task bind` for one already running);
@@ -2370,17 +3084,19 @@ resume`), changes the plan (`task after`, `task gate new`), asks the
    filed; `--managed` (and `--meta parent=<its id>`) on every agent it
    starts, never approving a permission prompt, never writing the person's
    answer, never taking the screen (`focus` only when asked), and holding
-   back on new agents when a plan window runs high (`usage.threshold`,
-   `devhub --tell usage`).
+   back on new agents when a plan window runs high (`devhub --tell
+   usage`; saving comes by itself at `saving_threshold`).
 6. **The plan: every task in a DAG** — one task per piece of work, placed
    in the plan: edges for "after" (`--after`, `--before`, `task after`;
    staged work is tasks chained by edges), gates for what it waits on
    outside (`task gate new … --by <satisfier>`, the satisfier required;
    a date only when what is waited for is a date, never as polling), a
    deadline on each goal (`--deadline`), an estimate (`--estimate`) and a
-   scope (`--scope`) on each task, a scope conflict resolved by an edge or
-   an integration task, a merge conflict reported (`task conflict`) so
-   DevHub plans its integration; its status never set (it is the plan's),
+   scope (`--scope`) on each task, a scope conflict resolved by an edge, a
+   merge conflict fixed by an ordinary task between the two sides (`--after
+   A --before B`) owned by an agent; a gate DevHub cannot check answered at
+   each review (`task gate pass`, `task gate wait --note`); a plan review
+   every half hour, saying what changed; its status never set (it is the plan's),
    its memo kept (what is next, set
    whenever the work is set aside or handed off; it shows in board, task
    show and status, and is carried after a `--prompt`), the same work
@@ -2435,12 +3151,14 @@ resume`), changes the plan (`task after`, `task gate new`), asks the
    context, the decision in words), and a short bad and good example.
    `## 人に聞く理由` names what cannot be undone or whom it reaches, and
    `## やったこと` carries what was decided along the way.
-9. **The review and requests** (see "Review: the re-check" and
-   "Requests"): nothing periodic — what needs a look is said once, when it
-   happens; the daily review re-checks each open task, the maybe-stale ones
-   resolved, tasks given to the work that has none; saving only coalesces,
-   and what off drops; the person's request is a task to retitle, place in
-   the plan and take forward.
+9. **The plan review and requests** (see "The plan review" and
+   "Requests"): every half hour while a task is open, the plan re-checked
+   and restructured where something will not make it or the person's later
+   words put other work first — writes made with the `--rev` read, redone
+   when refused —, ending in `計画: …` or `計画: 変更なし — …`; what needs action
+   comes on its own lines, again until settled; saving only coalesces, and
+   what off drops; the person's request is a task to retitle, place in the
+   plan and take forward.
 10. **Choosing each agent's model** (see "Choosing the model"): `--model
 haiku` for mechanical, well-specified, low-risk work (lookups, reading
     and summarising logs or CI output, small renames, format or lint fixes,
@@ -2529,8 +3247,9 @@ the orchestrator agent, and no other agent, a skill for **writing** one:
   invariant as DevHub reports it, what each task status asks of the
   orchestrator (回答待ち waits for the person, 処理中 is relayed to its
   agents and completed, 待機 is the plan's: an edge or a gate with its
-  satisfier, freed as `task.runnable`), planning every task (the DAG,
-  gates with `--by`, deadlines, estimates, scopes, `task conflict`), the
+  satisfier, freed into the run queue), planning every task (the DAG,
+  gates with `--by`, deadlines, estimates, scopes, an
+  integration as an ordinary task), the
   escalation principles and
   template below, the CLI it uses, and an interview: the team's lanes,
   existing skills, review and "done", what it may decide alone beyond the charter's 7 (and where

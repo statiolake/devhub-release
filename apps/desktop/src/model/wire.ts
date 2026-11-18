@@ -43,6 +43,8 @@ import {
   SIDEBAR_MIN_WIDTH,
   SPLIT_MAX_RATIO,
   SPLIT_MIN_RATIO,
+  BOARD_MAX_SHARE,
+  BOARD_MIN_SHARE,
 } from "./appModel.js";
 import { isValidFontFamily } from "./fontFamily.js";
 import {
@@ -545,6 +547,7 @@ export function snapshotWire(
       collapsed: snapshot.sidebar.collapsed,
     },
     splitRatio: snapshot.splitRatio,
+    boardShare: snapshot.boardShare,
     ...(snapshot.visibleTerminal === undefined
       ? {}
       : { visibleTerminal: snapshot.visibleTerminal.terminalId }),
@@ -1121,6 +1124,16 @@ export function intentFromWire(wire: AppIntentWire): UserIntent {
         invalid();
       }
       return { type: "resize_split", ratio: wire.ratio };
+    case "resize_orchestrator_board":
+      if (
+        typeof wire.share !== "number" ||
+        !Number.isFinite(wire.share) ||
+        wire.share < BOARD_MIN_SHARE ||
+        wire.share > BOARD_MAX_SHARE
+      ) {
+        invalid();
+      }
+      return { type: "resize_orchestrator_board", share: wire.share };
     case "place_smart_buttons": {
       const spot = wire.spot;
       if (
@@ -1356,6 +1369,47 @@ export function intentFromWire(wire: AppIntentWire): UserIntent {
       };
   }
   return invalid();
+}
+
+/**
+ * A file a link named that DevHub could not *look at* — the machine, its
+ * connection or a probe failed — said as that and never as "not found": it
+ * may well be there. `channel` names what failed.
+ */
+export function fileUncheckable(
+  path: string,
+  channel: string,
+  reason: string,
+): NamedFailure {
+  return new NamedFailure(
+    withDetail(
+      withSummary(
+        errorWireAt("workspace_unavailable"),
+        `Could not check ${path}: ${channel} did not answer`,
+      ),
+      `${reason} — the file was not looked at, so it may well be there. Try the link again; if it fails the same way, reconnect ${channel}.`,
+    ),
+  );
+}
+
+/**
+ * A file that is there, which the editor could not open: the editor's
+ * failure, said as the editor's.
+ */
+export function fileUnopened(
+  path: string,
+  editor: string,
+  reason: string,
+): NamedFailure {
+  return new NamedFailure(
+    withDetail(
+      withSummary(
+        errorWireAt("editor_unavailable"),
+        `${path} is there, but ${editor} could not open it`,
+      ),
+      `${reason} — DevHub reconnected to it once and tried again. If it keeps failing, restart that editor (close its window in the Workspace's terminal) and follow the link again.`,
+    ),
+  );
 }
 
 /**

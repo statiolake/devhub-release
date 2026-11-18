@@ -38,6 +38,8 @@
  * (to show the decision on the card).
  */
 
+import { findUrls } from "./urlText.js";
+
 /** The decision's heading, and what else is read as it. */
 export const DECISION_HEADINGS: readonly string[] = [
   "決めてほしいこと",
@@ -124,6 +126,63 @@ const GENERIC_REASONS: readonly string[] = [
 ];
 
 /** The text with fences, inline code and math blanked, offsets kept. */
+/**
+ * One line of Markdown as plain text for a preview: emphasis marks gone,
+ * the text kept. A code span's content stays verbatim (`a_b`), and an
+ * underscore inside a word is the word's (`retry_count`, `__init__`): only
+ * `*` emphasis and an underscore run around several words (`_two words_`)
+ * are marks. The person read `retrycount` for `retry_count` before.
+ */
+export function plainInline(line: string): string {
+  const out: string[] = [];
+  let at = 0;
+  for (const match of line.matchAll(/(`+)([\s\S]*?[^`])\1(?!`)/gu)) {
+    out.push(plainProse(line.slice(at, match.index)));
+    const code = match[2]!;
+    // CommonMark: one space each side is padding, not content.
+    out.push(
+      code.length > 2 && code.startsWith(" ") && code.endsWith(" ")
+        ? code.slice(1, -1)
+        : code,
+    );
+    at = match.index + match[0].length;
+  }
+  out.push(plainProse(line.slice(at)));
+  return out.join("");
+}
+
+/** Prose without its marks; a URL in it (`urlText.ts`) is kept as written. */
+function plainProse(text: string): string {
+  let out = "";
+  let at = 0;
+  for (const url of findUrls(text)) {
+    out += unmarked(text.slice(at, url.start)) + url.text;
+    at = url.end;
+  }
+  return out + unmarked(text.slice(at));
+}
+
+function unmarked(text: string): string {
+  return text
+    .replace(/(?<=\S)\*{1,3}|\*{1,3}(?=\S)/gu, "")
+    .replace(
+      /(^|[^\p{L}\p{N}_])(_{1,3})(?=\S)([^_\n]*?\s[^_\n]*?)(?<=\S)\2(?![\p{L}\p{N}_])/gu,
+      "$1$3",
+    )
+    .replace(/~~(?=\S)([^~\n]*?)(?<=\S)~~/gu, "$1");
+}
+
+/** Fenced code and display math blanked out: the prose and its spans left. */
+function withoutBlocks(markdown: string): string {
+  const blank = (match: string) => match.replace(/[^\n]/gu, " ");
+  return markdown
+    .replace(
+      /^ {0,3}(`{3,}|~{3,})[^\n]*\n[\s\S]*?(?:^ {0,3}\1[^\n]*$|(?![\s\S]))/gmu,
+      blank,
+    )
+    .replace(/\$\$[\s\S]*?\$\$/gu, blank);
+}
+
 function withoutCode(markdown: string): string {
   const blank = (match: string) => match.replace(/[^\n]/gu, " ");
   return markdown
@@ -176,11 +235,11 @@ export function sectionText(
 export function decisionOf(markdown: string): string | undefined {
   const section = sectionText(markdown, DECISION_HEADINGS);
   if (section === undefined) return undefined;
-  const line = withoutCode(section)
+  const line = withoutBlocks(section)
     .split("\n")
     .map((one) => one.replace(/^\s*(?:[-*>]|\d+\.)\s+/u, "").trim())
     .find((one) => one.length > 0 && !one.startsWith("|"));
-  return line === undefined ? undefined : line.replace(/[*_`]/gu, "");
+  return line === undefined ? undefined : plainInline(line);
 }
 
 /**

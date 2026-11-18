@@ -115,7 +115,10 @@ describe("a link's menu", () => {
 
   it("on a Markdown link to a file: the file main finds, as a devhub:file link", async () => {
     const { actions } = drawn("[a](src/a.ts#L12)", "copy-link");
-    fireEvent.contextMenu(screen.getByText("a"), { clientX: 1, clientY: 1 });
+    fireEvent.contextMenu(await screen.findByRole("link", { name: "a" }), {
+      clientX: 1,
+      clientY: 1,
+    });
     await waitFor(() => {
       expect(actions.copyText).toHaveBeenCalledWith(
         "devhub:file/w/app/src/a.ts:12",

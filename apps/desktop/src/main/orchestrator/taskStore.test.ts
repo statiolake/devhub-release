@@ -9,6 +9,7 @@ import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { describe, expect, it } from "vitest";
 import { TASKS_FILE, TaskStore } from "./taskStore.js";
+import { gateRef, taskRef } from "../../model/plan.js";
 
 function folder(files: Record<string, unknown> = {}): string {
 	const dir = mkdtempSync(join(tmpdir(), "tasks-"));
@@ -165,5 +166,139 @@ describe("the task store on disk", () => {
 			store.createTask({ title: "C", after: ["t2"], before: ["t1"] }, 3),
 		).toThrow(/makes a cycle/u);
 		expect(store.tasks()).toHaveLength(2);
+	});
+});
+
+describe("an empty gate, deleted the moment it holds nothing", () => {
+	const wait = (store: TaskStore, before: readonly string[], what = "Bob") =>
+		store.createGate(
+			{
+				conditions: [{ kind: "external", what }],
+				by: { kind: "party", name: "human: Bob" },
+				before: before as `t${number}`[],
+			},
+			2,
+		);
+
+	it("goes when the task it held is done, its record on that task and the file", () => {
+		const store = TaskStore.inMemory();
+		const task = store.createTask({ title: "A" }, 1);
+		const gate = wait(store, [`t${String(task.id)}`]);
+		store.complete(task.id, undefined, 3);
+		expect(store.gates()).toEqual([]);
+		expect(store.file.edges).toEqual([]);
+		expect(store.task(task.id)!.history).toEqual([
+			{
+				gate: gate.id,
+				words: "「Bob」",
+				how: "空になったので削除",
+				at: 3,
+				emptied: true,
+			},
+		]);
+		expect(() => store.requireGate(gate.id)).toThrow(
+			/gate=1 「「Bob」」 was deleted as empty: it held nothing/u,
+		);
+	});
+
+	it("stays while it holds one open task, and goes with the last", () => {
+		const store = TaskStore.inMemory();
+		const a = store.createTask({ title: "A" }, 1);
+		const b = store.createTask({ title: "B" }, 1);
+		wait(store, [`t${String(a.id)}`, `t${String(b.id)}`]);
+		store.complete(a.id, undefined, 3);
+		expect(store.gates()).toHaveLength(1);
+		store.complete(b.id, undefined, 4);
+		expect(store.gates()).toEqual([]);
+	});
+
+	it("goes when its edge out is removed, recorded on the task it held", () => {
+		const store = TaskStore.inMemory();
+		const task = store.createTask({ title: "A" }, 1);
+		const gate = wait(store, [`t${String(task.id)}`]);
+		store.removeEdges([{ from: gateRef(gate.id), to: taskRef(task.id) }], 3);
+		expect(store.gates()).toEqual([]);
+		expect(store.task(task.id)!.history).toMatchObject([
+			{ gate: gate.id, emptied: true },
+		]);
+		expect(store.file.emptiedGates).toEqual([
+			{ gate: gate.id, words: "「Bob」", at: 3 },
+		]);
+	});
+
+	it("goes in turn when the only gate after it goes", () => {
+		const store = TaskStore.inMemory();
+		const task = store.createTask({ title: "A" }, 1);
+		const second = wait(store, [`t${String(task.id)}`], "後");
+		const first = store.createGate(
+			{
+				conditions: [{ kind: "external", what: "前" }],
+				by: { kind: "party", name: "human: Bob" },
+				before: [gateRef(second.id)],
+			},
+			2,
+		);
+		expect(store.gates()).toHaveLength(2);
+		store.complete(task.id, undefined, 3);
+		expect(store.gates()).toEqual([]);
+		expect(store.file.emptiedGates?.map((one) => one.gate).sort()).toEqual(
+			[first.id, second.id].sort(),
+		);
+	});
+
+	it("goes when a question takes it off the task it alone held, as one rule", () => {
+		const store = TaskStore.inMemory();
+		const task = store.createTask({ title: "A" }, 1);
+		const gate = wait(store, [`t${String(task.id)}`]);
+		const made = store.raise(
+			{
+				taskId: task.id,
+				title: "q",
+				markdown: "b",
+				recommendation: { text: "r", reversible: true },
+			},
+			3,
+		);
+		expect(made.gatesReleased).toMatchObject([{ id: gate.id, whole: true }]);
+		expect(store.gates()).toEqual([]);
+		expect(store.file.emptiedGates).toMatchObject([{ gate: gate.id }]);
+	});
+
+	it("is deleted on load when the file kept one", () => {
+		const dir = folder({
+			[TASKS_FILE]: {
+				version: 2,
+				nextTask: 2,
+				nextEscalation: 1,
+				nextGate: 2,
+				tasks: [
+					{
+						id: 1,
+						title: "A",
+						createdAt: 1,
+						updatedAt: 5,
+						done: { at: 5 },
+						agents: [],
+						links: [],
+					},
+				],
+				escalations: [],
+				gates: [
+					{
+						id: 1,
+						conditions: [{ kind: "external", what: "Bob" }],
+						by: { kind: "party", name: "human: Bob" },
+						createdAt: 2,
+					},
+				],
+				edges: [{ from: "g1", to: "t1" }],
+			},
+		});
+		const { store, refused } = TaskStore.load(dir);
+		expect(refused).toBeUndefined();
+		expect(store.gates()).toEqual([]);
+		expect(store.task(1)!.history).toMatchObject([
+			{ gate: 1, how: "空になったので削除", at: 5, emptied: true },
+		]);
 	});
 });

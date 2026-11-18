@@ -157,6 +157,45 @@ describe("linkSpans: paths", () => {
     ).toEqual(["src/a.ts", "src/b.ts", "src/c.ts", "src/d.ts", "src/e.ts"]);
   });
 
+  it("ends where the sentence starts: a corpus of boundaries", () => {
+    // [text, what the link covers, the path it names]
+    const corpus: readonly [string, string, string][] = [
+      ["src/a.tsを参照", "src/a.ts", "src/a.ts"],
+      ["README.mdの通り", "README.md", "README.md"],
+      ["docs/設計.md を見た", "docs/設計.md", "docs/設計.md"],
+      ["src/a.ts:12で落ちる", "src/a.ts:12", "src/a.ts"],
+      ["src/a.ts:12:5)。", "src/a.ts:12:5", "src/a.ts"],
+      ["src/a.ts:12:", "src/a.ts:12", "src/a.ts"],
+      ["src/a.ts:12,", "src/a.ts:12", "src/a.ts"],
+      ["`src/a.ts:12`。", "src/a.ts:12", "src/a.ts"],
+      ["src/a.ts#L12で", "src/a.ts#L12", "src/a.ts"],
+      ["（src/a.ts）", "src/a.ts", "src/a.ts"],
+      ["「src/a.ts」", "src/a.ts", "src/a.ts"],
+      ["src/a.ts。", "src/a.ts", "src/a.ts"],
+      ["src/a.ts’s", "src/a.ts", "src/a.ts"],
+      ["“src/a.ts”", "src/a.ts", "src/a.ts"],
+      ["src/a.ts…", "src/a.ts", "src/a.ts"],
+      ["./src/a.ts", "./src/a.ts", "./src/a.ts"],
+      ["../x/a.ts", "../x/a.ts", "../x/a.ts"],
+      ["~/x/a.ts", "~/x/a.ts", "~/x/a.ts"],
+    ];
+    for (const [text, covered, path] of corpus)
+      expect({
+        text,
+        found: found(text).map((one) => [one.text, one.path]),
+      }).toEqual({
+        text,
+        found: [[covered, path]],
+      });
+    // An arrow between two is two.
+    expect(found("src/a.ts→src/b.ts").map((one) => one.path)).toEqual([
+      "src/a.ts",
+      "src/b.ts",
+    ]);
+    // A Windows separator is not a path's.
+    expect(found("src\\a.ts")).toEqual([]);
+  });
+
   it("does not take a path with a space in it for one", () => {
     // A path is one word: this is two, and neither is the file.
     expect(found("/work/my notes/a.md").map((span) => span.path)).toEqual([

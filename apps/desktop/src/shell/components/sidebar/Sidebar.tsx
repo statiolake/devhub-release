@@ -2385,7 +2385,10 @@ function resumableWorkAt(
   workspaceId: string,
 ): { readonly facts: readonly { readonly text: string }[] } | undefined {
   for (const task of [...board.answer, ...board.inProgress, ...board.waiting]) {
-    const last = task.agents.at(-1);
+    // The agent `agent resume task=N` names, as main picks it.
+    const last =
+      task.agents.find((one) => one.agentId === task.pickedAgentId) ??
+      task.agents.at(-1);
     if (last?.workspaceId !== workspaceId || last.live) continue;
     const memo = task.memo?.text.replace(/\s+/gu, " ").trim();
     return {

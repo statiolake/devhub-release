@@ -22,7 +22,8 @@ const FOLDS_KEY = "devhub.sidebar.orchestratorFolds";
 
 function freshFolds(): OrchestratorFolds {
   return {
-    group: false,
+    // Folded until the person opens it (the person: 「デフォルトで閉じた状態」).
+    group: true,
     lanes: Object.fromEntries(
       LANES.map((lane) => [lane.id, lane.startsFolded]),
     ) as Record<LaneId, boolean>,
@@ -36,7 +37,7 @@ function readFolds(): OrchestratorFolds {
     if (text === null) return fresh;
     const value = JSON.parse(text) as Partial<OrchestratorFolds>;
     return {
-      group: value.group === true,
+      group: typeof value.group === "boolean" ? value.group : fresh.group,
       lanes: Object.fromEntries(
         LANES.map((lane) => [
           lane.id,
@@ -61,8 +62,8 @@ export function forgetOrchestratorFolds(): void {
 }
 
 /**
- * What is folded, kept for the session (as the board keeps its own): 完了
- * starts folded, the rest and the group open. `sessionStorage`, so a
+ * What is folded, kept for the session (as the board keeps its own): the
+ * group starts folded, and 完了 in it; the other lanes open. `sessionStorage`, so a
  * reload of the page keeps it and a restart starts afresh.
  */
 export function useOrchestratorFolds(): {

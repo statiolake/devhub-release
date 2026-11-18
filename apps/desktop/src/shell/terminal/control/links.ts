@@ -8,6 +8,7 @@
  * Pure.
  */
 
+import { findUrls } from "../../../model/urlText";
 import type { Cell, Rows } from "./selection";
 
 /** A link's cells, both ends inclusive, in reading order, and its URI. */
@@ -55,15 +56,14 @@ export function linkSpan(
   return { uri: target, start, end };
 }
 
-/** A URL in text: a scheme DevHub opens and what follows it up to a blank or a bracket. */
-const URL_PATTERN =
-  /\b(?:https?:\/\/|mailto:|ftp:\/\/)[^\s<>"'`│]*[^\s<>"'`│.,:;!?\]}]/g;
-
 /**
  * A URL written as text over the cell `at` (no OSC 8 link): the row's text
  * and the soft-wrapped rows it goes on in, matched as a whole, so a URL
- * the terminal wrapped is found whole. A `)` closes only a `(` it holds,
- * as Ghostty takes `https://en.wikipedia.org/wiki/Foo_(bar)`.
+ * the terminal wrapped is found whole. Where it ends is DevHub's one rule
+ * (`model/urlText.ts`): Japanese or a full-width bracket after it is not
+ * its, and a `)` closes only a `(` it holds, as Ghostty takes
+ * `https://en.wikipedia.org/wiki/Foo_(bar)`. Only what `openableLink`
+ * opens is found: a `devhub:` link printed by a program is text here.
  */
 export function plainUrlAt(rows: Rows, at: Cell): LinkSpan | undefined {
   let top = at.y;
@@ -80,17 +80,10 @@ export function plainUrlAt(rows: Rows, at: Cell): LinkSpan | undefined {
       for (let i = 0; i < c.length; i++) from.push({ x, y });
       text += c;
     }
-  for (const match of text.matchAll(URL_PATTERN)) {
-    let url = match[0];
-    // A closing bracket the URL does not open is the text's, not the URL's.
-    for (;;) {
-      if (url.endsWith(")") && count(url, "(") < count(url, ")"))
-        url = url.slice(0, -1);
-      else if (/[.,:;!?]$/.test(url)) url = url.slice(0, -1);
-      else break;
-    }
-    const first = from[match.index];
-    const lastAt = from[match.index + url.length - 1];
+  for (const url of findUrls(text)) {
+    if (!openableLink(url.href)) continue;
+    const first = from[url.start];
+    const lastAt = from[url.end - 1];
     if (first === undefined || lastAt === undefined) continue;
     const inside =
       (at.y > first.y || (at.y === first.y && at.x >= first.x)) &&
@@ -103,13 +96,9 @@ export function plainUrlAt(rows: Rows, at: Cell): LinkSpan | undefined {
       lastAt.x + 1 < rows.width && rows.cell(lastAt.x + 1, lastAt.y) === ""
         ? { x: lastAt.x + 1, y: lastAt.y }
         : lastAt;
-    return { uri: url, start: first, end };
+    return { uri: url.href, start: first, end };
   }
   return undefined;
-}
-
-function count(text: string, char: string): number {
-  return text.split(char).length - 1;
 }
 
 /**

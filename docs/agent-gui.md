@@ -866,8 +866,12 @@ changed hunk. Not in a fenced code block of an answer: that is code, and a
 word in it that happens to be a file is not the Agent pointing at it.
 
 **What counts as a path.** One word — whitespace, quotes, backticks,
-brackets and braces, `, ; | = * ?` and CJK punctuation end it, so a path with
-a space in it is not found. Absolute (`/work/app/src/a.ts`), in the home
+brackets and braces, `, ; | = * ?`, CJK punctuation and full-width forms, and
+the other punctuation and symbols (`’ “” … →`) end it, as they end a URL
+("URLs in the text"), so a path with a space in it is not found. A file name
+running on into Japanese ends at its extension (`src/a.tsを参照` is
+`src/a.ts`, `README.mdの通り` is `README.md`); one named in Japanese
+(`docs/設計.md`) ends in its extension and is whole. Absolute (`/work/app/src/a.ts`), in the home
 directory (`~/notes/todo.md`), or relative to the Agent's directory: a
 relative word counts when it has a `/` in it or ends in an extension
 (`README.md`). A path has no `:` in it; after the path come:
@@ -884,8 +888,14 @@ A URL is never a path, and a trailing full stop is the sentence's.
 URL — `[a.ts](src/a.ts)`, `[a.ts](/work/app/src/a.ts#L12)`,
 `[a.ts](file:///work/app/src/a.ts)` — is a file link too, with the same
 positions, and opens in the editor rather than being handed to the browser
-(which could only refuse it as an invalid URL). It is checked when it is
-clicked, and a target that names no file says so. A link with a scheme
+(which could only refuse it as an invalid URL). It goes through the same
+check as a path in the prose before it is drawn (`FileHrefLink`): a link only
+once the file is found; a target that names nothing is drawn as its text with
+a dotted underline, its title saying what was looked for and where (`No such
+file: notes/gone.md (looked for under /work/app)`) — never a link that fails
+when followed (before, it was drawn as a link at once and checked only when
+clicked, which is how a path relative to another folder, or a file since
+deleted, said "File not found"). A link with a scheme
 (`https:`, `mailto:`) still opens in the browser, and an anchor (`#usage`)
 opens nothing.
 
@@ -920,7 +930,28 @@ once DevHub has checked that it is a file on the Agent's machine — this Mac,
 or the host an SSH Workspace's Agent runs on — so _and/or_ or _e.g._ stays
 text. The check is one `/bin/sh` per batch of paths through that machine's
 runtime (`main/agent/conversation/pathLinks.ts`), and its answer is kept for
-as long as the conversation is on screen; a word that named nothing is
+as long as the conversation is on screen. A relative path is looked for under
+the conversation's directory, then its Workspace's folder, and — in the
+orchestrator's conversation and its forks', whose words are about the
+workers' files — each managed agent's folder on the same machine; the first
+that has it is the one linked (`resolveInFolders`). On the Orchestrator
+screen, a task's memo or question is looked up in its agents' folders, the
+latest first, then the orchestrator's (`taskPlaces`). A link followed to a
+file that has gone since says what was looked for, where and why
+(`main/shell/fileGone.ts`): the absolute path on which machine, the folder it
+was from, whether only the file is gone or a whole folder above it (a
+worktree or checkout removed since), and the same path under another open
+Workspace — the main checkout, another worktree — when it is there. A
+check that could not be made — the machine, its connection or the probe
+failed — is said as that (`Could not check <path>: the connection to <host>
+did not answer`), never as "not found": the file was not looked at. And an
+open the editor could not do is the editor's (`<path> is there, but DevHub's
+Neovim for <folder> could not open it`): it is tried once more first, so a
+connection to the Workspace's Neovim that went stale is found closed and the
+Neovim reached again — adopted from its socket, or started — as restarting
+the terminal side would; a Neovim that could not start says so in its
+window, once. A document drawn over Neovim whose Neovim no longer holds it
+(it restarted under the page) says that, not that its files are missing; a word that named nothing is
 checked again when the Agent's turn ends, since the turn may have made it. A
 folder is not a link.
 
@@ -990,18 +1021,105 @@ orchestrator agent's own conversation — this GUI Agent pane, the same as
 every other — and on the left three pages, as tabs (`docs/orchestrator.md`,
 "The screen"):
 
-1. **質問** — the open questions to the person, and only them, oldest first;
+1. **グラフ** — the plan as a layered diagram, left to right: what can be
+   worked on now in the first column, top to bottom in the plan order,
+   what depends on each right of it, arrowed lines between (a node pointed
+   at or focused draws out its own, and its edge turns the accent — one
+   line, no ring); a node awaiting an answer glows and ripples outward
+   (static under Reduce Motion); each node's state
+   (回答待ち, 作業中, 実行可, 待機, a gate with its satisfier — or, for one
+   DevHub cannot check, its last check and next) and flags (停滞, 遅れ気味,
+   間に合わない, 期限超過, 未配置) at a glance, with no coloured edges: the
+   state word says it. Every node opens a popover beside it — a gate in
+   full (every condition uncut, its note), a task in full (state, flags,
+   queue place or 実行中, deadline and risk, memo, agents, Issue and pull
+   request rows, what is before and after it as links that move the
+   popover, its recent history), or a 回答待ち node's question in full
+   (its whole body scrolled, the composer pinned under it, the task's
+   facts folded below), answerable there; 開く opens the full view, and
+   Back returns to the popover. **Popovers are places in Back and
+   Forward**: Back closes one, or returns to the one it was reached from;
+   Forward opens it again; Escape, a click outside or the node again
+   close it as Back does (a popover reached from elsewhere is written
+   over with the bare diagram instead); its scroll comes back with the
+   entry. Everything in a popover wraps and scrolls, never cut. Done work
+   is not drawn. Its chips work
+   as everywhere — the contact agent's pill, link chips (Issue, PR,
+   `devhub:`), the Issue rows and the pull request rows, the links in the body; click or
+   Enter, and the right-click menu. Jumping to an agent leaves the
+   popover as its entry's (Back from the agent comes back to it).
+
+   **A task's agent pill**, in a task's view and in the popover, is the
+   way to it: open, a click (or Enter) jumps to it; stopped with a
+   conversation to go on with (`停止 · 再開できる`), a click resumes it —
+   the path `agent resume <id>` takes, in its own Workspace and folder —
+   and jumps to it once it is back (`再開中…` meanwhile; a second click
+   does nothing). It is the person's own act: never refused for the run
+   queue (it counts, and may take it over the limit). A failure stays put
+   and is reported as any other. Stopped with no conversation, the pill is
+   disabled. (Before, a stopped agent's pill did nothing, and the
+   popover's was not a button.)
+2. **質問** — the open questions to the person, and only them, in the plan
+   order (`task order`);
    a click (or Enter) opens the task with the question in full and its
    composer, drawn by this conversation's renderer.
-2. **ターミナル** — the orchestrator's folder's terminal.
-3. **グラフ** — the plan as a layered diagram: what can be worked on now on
-   top, what depends on each below it, lines between; each node's state
-   (回答待ち, 作業中, 実行可, 待機, a gate with its satisfier) and flags (停滞,
-   遅れ気味, 間に合わない, 期限超過, 未配置) at a glance. A task node opens its
-   task as a question does; done work is not drawn.
+3. **ターミナル** — the orchestrator's folder's terminal.
+
+In the strip they stand グラフ, 質問, ターミナル (the arrows cycle in that
+order); what opens is the tab last shown, else 質問.
+
+**`Cmd+Q Cmd+J`** — the binding that elsewhere switches a Workspace's
+terminal and its Agent (`toggle_workspace_agent`, so a rebinding of it
+carries over) — switches here between the ターミナル tab and the tab it was
+reached from: from グラフ or 質問 it goes to ターミナル (the keys in its
+terminal); from ターミナル back to that tab, グラフ when there was none. It
+reaches DevHub from inside the terminal as it does in a Workspace's
+(the prefix is DevHub's before the terminal sees a key); nothing is
+forwarded to tmux.
+
+**The seam.** The board takes most of the width — 72% by default, since
+ideally the person never talks to the orchestrator and its conversation is
+secondary — at least 380px, and always leaves the conversation 320px for
+its composer (`orchestratorBoardWidth`, `BOARD_*_SHARE`). The hairline
+between them is a divider, as the split's is: drag it (the conversation's
+view follows the pointer through `previewLayout`), ←/→ on it to step 2%,
+a double click for the default. The share is the model's (`resize_orchestrator_board`)
+and kept in `state.json` (`split.board_share`, written only when moved),
+across launches. On the Terminal tab the terminal stops short of the
+seam's 6px, so the divider is taken there too.
 
 It follows the light and dark themes through the same design tokens as the
 conversation, and every card and task node is a button in the tab order.
+
+## URLs in the text
+
+A bare URL in Markdown (an answer, a memo, an escalation's thread, a
+document, an editor popup), in the terminal and in an MCP sign-in's output
+is found by one rule (`model/urlText.ts`), so it ends in the same place
+wherever it is drawn; the document pane's Neovim side walks its links with
+a Lua port of it. remark-gfm's own literal autolinks are replaced by it
+(`remarkUrls.ts`): they ran on through Japanese and full-width brackets.
+
+- **Start.** `http://`, `https://`, `ftp://`, `mailto:`, `devhub:` or
+  `www.` (opened as `http://www.…`), not run on from a letter, digit or
+  `+ - . _ / @`. Japanese may stand right before it: `詳細はhttps://…`. A
+  bare `devhub:` link in Markdown is drawn as its chip; the terminal opens
+  only the web, mail and FTP.
+- **What it holds.** Printable ASCII but `<`, `>`, `"` and a backtick, and
+  the letters and digits of other scripts (`…/wiki/Zürich`). Whitespace,
+  CJK punctuation and full-width forms (`、。「」（）・：！？`), ideographs,
+  kana and hangul, and other punctuation and symbols (`“”…→│`) end it:
+  `https://example.com/fooを参照` is `https://example.com/foo`, and
+  `（https://github.com/acme/app/pull/12）` is the pull request.
+- **A raw Japanese path** (`…/wiki/東京`) is cut before the Japanese: a
+  browser copies one percent-encoded, which is whole, and Japanese right
+  after a URL is almost always the sentence's. `<https://…/wiki/東京>` and
+  `[東京](https://…/wiki/東京)` are Markdown's own links and are whole.
+- **Brackets and punctuation.** A closing `)`, `]` or `}` at the end stays
+  only while it closes one the URL opened (`…/wiki/Foo_(bar)`); trailing
+  `. , : ; ! ? ' " * _ ~`, and an entity reference (`&amp;`), are the
+  sentence's, trimmed again and again, GitHub's way.
+- Markdown's links and code (inline or fenced) are not looked into.
 
 ## A link's right-click menu
 

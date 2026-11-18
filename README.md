@@ -408,10 +408,16 @@ on a question by a deadline. DevHub holds the orchestrator to one invariant
 every managed agent is bound to a task; every open item assigned to you on
 the registered Projects (an Issue or a pull request card: one thing to
 DevHub; none registered, none) is linked by a task — and says each subject
-that breaks it as a `needs_action` line — the subject and the clause it
-fails, `[needs_action] task=12「…」 ws=web — idle`, never its state, which
-`devhub --tell status <subject>` gives in one call — batched at most every
-`delivery_interval` (5m); the person's answers go at once, as typed. At
+that breaks it as a state of its own type, a short paragraph that stands
+alone — what it is, what to do and what settles it, `[task.stalled] task=12「…」 ws=web — 担当 … が止まっていて、誰も進めていない。…`
+— at most every `delivery_interval` (5m), each line to a fork of its own,
+and again every `state_resend` (30m) while it still holds. Tasks wait in a
+run queue (`task order`) for one of `max_running` slots (5; a task
+awaiting an answer takes none); every half hour while a task is open and
+something moved, a plan review has it re-check the plan and re-sort the
+queue; at night (20:00–05:00, every hour) it switches itself off; the
+person's answers
+go at once, as typed. At
 every start DevHub also gives the orchestrator its own short charter — drive
 every assigned item to closed, never do hands-on work (the worker agents
 read logs and fix), hand each delivered line to a background fork subagent

@@ -96,7 +96,37 @@ describe("the /devhub-orchestrator skill", () => {
 			"decisions.md",
 			"タスク",
 			"devhub --tell --json status",
-			"no_task",
+			"[task.unowned]",
+			"[task.stalled]",
+			"[gate.stalled]",
+			"[agent.untasked]",
+			"[item.unowned]",
+			"[task.maybe_done]",
+			"[escalation.withdrawn]",
+			"**通知 (一度だけ)**",
+			"**状態 (成り立っている間ずっと)**",
+			"**両方 (始まりを通知し、その後は状態)**",
+			"黙らせる方法はない",
+			"task order",
+			"max_running",
+			"回答待ちのタスクは枠を取らない",
+			"番が来たタスクだけ",
+			"「今は扱わない」は忘れる元なので選べない",
+			"Issue に起票させて",
+			"escalation new --task T --agent A",
+			"PR があれば必ずその URL をここに書く",
+			"auto_off",
+			"片付くまで state_resend",
+			"「解決: …」",
+			"[gate.check]",
+			"[plan.review]",
+			"--rev",
+			"人が答える前に DevHub が取り下げ",
+			"前提が変わっていた",
+			"task gate wait G --note",
+			"毎回必ずする",
+			"「計画: 変更なし — <短い理由>」",
+			"それだけで読めるように書かれている",
 			"--managed",
 			"agent new --task T",
 			"task link",
@@ -107,7 +137,7 @@ describe("the /devhub-orchestrator skill", () => {
 			"決して承認しない",
 			"回答を書かない",
 			"focus は頼まれたときだけ",
-			"usage.threshold",
+			"saving_threshold",
 			// The person reads the board, not the chat: one question each, waited for.
 			"チャットを**読まない**",
 			"1 問 1 エスカレーション",
@@ -260,10 +290,22 @@ describe("the /devhub-orchestrator skill", () => {
 			"{EVENT_JSON}",
 			"init",
 			"escalation_answered",
-			"needs_action",
+			"task.unowned",
+			"task.stalled",
+			"gate.stalled",
+			"agent.untasked",
+			"item.unowned",
+			"task.maybe_done",
+			"escalation.withdrawn",
 			"--json status",
-			"task.runnable",
-			"escalation_withdrawn",
+			"task order",
+			"max_running",
+			"auto_off",
+			"task gate wait G",
+			"state_resend",
+			"gate.check",
+			"plan.review",
+			"別の fork が処理する",
 			"pr=",
 			"fork",
 			"delivery_interval",
@@ -300,11 +342,34 @@ describe("planning every task: a DAG, real dependencies over dates", () => {
 			expect(text).toContain("日付はなるべく使わない");
 			expect(text).toContain("ポーリング");
 			expect(text).toMatch(/--by.*必須/u);
-			expect(text).toContain("unplaced");
-			expect(text).toContain("stalled");
-			expect(text).toContain("scope_conflict");
-			expect(text).toContain("task conflict");
-			expect(text).toContain("--integrates");
+			expect(text).toMatch(/作れない|断る/u);
+			expect(text).toContain("gate.stalled");
+			expect(text).toContain("--rev");
+			// A merge conflict is an ordinary task between the two.
+			expect(text).toContain("--after A --before B");
+			expect(text).not.toContain("task conflict");
+			expect(text).not.toContain("--integrates");
+			// Nothing is said twice, and no retired type is named.
+			expect(text).not.toContain("needs_action");
+			expect(text).not.toContain("escalation_withdrawn");
+			expect(text).not.toContain("task.integration");
+			for (const retired of [
+				"task.runnable",
+				"task.obsolete",
+				"plan.unplaced",
+				"plan.behind",
+				"plan.scope_conflict",
+				"escalation.stale",
+				"usage.threshold",
+				"usage_thresholds",
+				"state ack",
+				"max_open_escalations",
+			])
+				expect({ retired, found: text.includes(retired) }).toEqual({
+					retired,
+					found: false,
+				});
+			expect(text).not.toContain("再通知");
 			expect(text).toContain("--recommend");
 			expect(text).toContain("--after esc=X");
 			expect(text).toContain("その Issue をリンクしたタスク");
@@ -352,31 +417,27 @@ describe("the /devhub-orchestrator skill's event table", () => {
 
 	it("shows lines in the format DevHub writes them", () => {
 		const item = { repo: "acme/app", number: 9 };
+		// The subject as DevHub writes it; what follows is its detail.
 		for (const event of [
 			{
-				type: "needs_action",
-				subject: { kind: "pr", item },
-				breach: { clause: "no_task" },
+				type: "item.unowned",
+				subject: { kind: "issue", item: { ...item, number: 200 } },
+				breach: { clause: "unowned" },
 			},
 			{
-				type: "needs_action",
+				type: "task.stalled",
 				subject: { kind: "task", task: { id: 7, title: "ログイン修正" } },
 				ws: "login-fix",
-				breach: { clause: "idle" },
+				breach: { clause: "stalled" },
 			},
 			{
-				type: "needs_action",
+				type: "agent.untasked",
 				subject: { kind: "agent", agent: { id: "c3d4e5f6", name: "調査" } },
 				ws: "docs",
-				breach: { clause: "no_task" },
-			},
-			{
-				type: "task.runnable",
-				task: { id: 16, title: "UI" },
-				via: ["task=15 完了"],
+				breach: { clause: "untasked" },
 			},
 		] as const)
-			expect(text).toContain(eventLine(event, 0));
+			expect(text).toContain(`${eventLine(event, 0).split(" — ")[0]!} — `);
 	});
 });
 

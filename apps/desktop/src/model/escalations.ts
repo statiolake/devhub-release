@@ -21,7 +21,7 @@
  * carries a recommendation that is safe on its own (what "yes" does,
  * whether it can be undone, maybe an action DevHub carries out itself),
  * the footprint it touches (tasks, scopes, branches), and the premise it
- * was asked on (those tasks' `rev`, the branches' heads), checked again
+ * was asked on (those tasks' `premiseRev`, the branches' heads), checked again
  * when "yes" arrives.
  *
  * Pure: no clock (every operation is handed `now`), no I/O. The store that
@@ -73,7 +73,7 @@ export interface EscalationFootprint {
 
 /** What it was asked on, checked again when "yes" arrives. */
 export interface EscalationPremise {
-  /** Each footprint task's `rev`, by id. */
+  /** Each footprint task's `premiseRev` (its substance), by id. */
   readonly tasks: Readonly<Record<string, number>>;
   /** Each branch's head, by name (`--branch NAME@SHA`). */
   readonly branches: Readonly<Record<string, string>>;
@@ -108,6 +108,23 @@ export interface EscalationAnswer {
   readonly direct?: EscalationDirect;
 }
 
+/**
+ * A gate the question took off its task when it was raised (`releaseGates`
+ * in `escalationRules.ts`): asking means the situation changed, so the task
+ * waits on the answer, not on the gate.
+ */
+export interface ReleasedGate {
+  readonly id: number;
+  /** On the card: 「Bob の承認」. */
+  readonly words: string;
+  /** Its conditions as `--until` takes them, enough to put it back. */
+  readonly until: string;
+  /** Its satisfier as `--by` takes it. */
+  readonly by: string;
+  /** Out of the plan (the task was all it held); else only its edge to the task. */
+  readonly whole: boolean;
+}
+
 /** How a direct instruction settled a question (`resolveEscalation`). */
 export interface EscalationDirect {
   /** The agent the person wrote to. */
@@ -134,7 +151,10 @@ export interface Escalation {
   readonly withdrawn?: {
     readonly at: number;
     readonly note?: string;
-    /** DevHub took it back: a "yes" arrived on a premise that had moved. */
+    /**
+     * DevHub took it back: its premise moved (DevHub watches it while it is
+     * open, and withdraws it before the person answers), how.
+     */
     readonly stale?: readonly string[];
   };
   /** What "yes" means; absent only on one kept from before recommendations. */
@@ -147,6 +167,40 @@ export interface Escalation {
   readonly premise?: EscalationPremise;
   /** Raised by DevHub itself (a deadline passed): not the orchestrator's. */
   readonly byDevhub?: true;
+  /**
+   * The agent the question is from and the answer goes to: one of the
+   * task's (`escalation new --agent`). Its pill is the one the question
+   * shows. Absent: the task had no agent when it was asked.
+   */
+  readonly agentId?: string;
+  /** The gates before its task it took off when shown (`ReleasedGate`). */
+  readonly gatesReleased?: readonly ReleasedGate[];
+  /** What it was raised in (`EscalationCause`): recorded by DevHub. */
+  readonly cause?: EscalationCause;
+}
+
+/**
+ * What an escalation was raised in, recorded by DevHub when it is made
+ * (never declared by the orchestrator): the delivery the fork that raised
+ * it was handling — its event or state kinds and their subjects, and the
+ * fork — or, raised by the router itself, what was last delivered to it
+ * (else the person's conversation with it). `unknown` when it cannot be
+ * told; never a guess.
+ */
+export interface EscalationCause {
+  /** The event or state types (`gate.check`, `task.stalled`), or `router` / `unknown`. */
+  readonly kinds: readonly string[];
+  /** As a line says it: `gate.check (gate 5 「Bob の承認」)`. */
+  readonly words: string;
+  /** The fork that raised it: `fork-12`. */
+  readonly fork?: string;
+  /** Raised in the follow-up to a state still holding (`followUpMessage`). */
+  readonly followUp?: true;
+}
+
+/** `起票のきっかけ: …`, as a view and `escalation show` say it. */
+export function causeWords(cause: EscalationCause): string {
+  return `${cause.followUp === true ? "追跡 (" : ""}${cause.words}${cause.followUp === true ? " のまま)" : ""}${cause.fork === undefined ? "" : ` — ${cause.fork}`}`;
 }
 
 /** The person's "yes": take the recommendation. */
@@ -340,6 +394,10 @@ export interface NewEscalation {
   /** The escalations it depends on (`--after esc=X`). */
   readonly after?: readonly number[];
   readonly byDevhub?: true;
+  /** The contact agent (`--agent`): one of the task's. */
+  readonly agentId?: string;
+  /** What it was raised in, as DevHub found it. */
+  readonly cause?: EscalationCause;
 }
 
 /** A recommendation, checked: refused when it is not one. */
@@ -404,7 +462,29 @@ export function createEscalation(
     recommendation,
     ...(after.length === 0 ? {} : { after }),
     ...(request.byDevhub === true ? { byDevhub: true as const } : {}),
+    ...(request.agentId === undefined ? {} : { agentId: request.agentId }),
+    ...(request.cause === undefined ? {} : { cause: request.cause }),
   };
+}
+
+/**
+ * The contact agent of a question kept from before there was one: the
+ * task's most recently active agent (seen, stopped or bound last).
+ */
+export function latestAgentOf(
+  agents: readonly {
+    readonly agentId: string;
+    readonly boundAt: number;
+    readonly seenAt?: number;
+    readonly stoppedAt?: number;
+  }[],
+): string | undefined {
+  let best: { id: string; at: number } | undefined;
+  for (const one of agents) {
+    const at = Math.max(one.boundAt, one.seenAt ?? 0, one.stoppedAt ?? 0);
+    if (best === undefined || at >= best.at) best = { id: one.agentId, at };
+  }
+  return best?.id;
 }
 
 /**
@@ -648,6 +728,9 @@ function ruleFieldsFrom(
     | "activatedAt"
     | "premise"
     | "byDevhub"
+    | "agentId"
+    | "gatesReleased"
+    | "cause"
   >
 > {
   const recommendation = value["recommendation"];
@@ -709,7 +792,47 @@ function ruleFieldsFrom(
         }
       : {}),
     ...(value["byDevhub"] === true ? { byDevhub: true as const } : {}),
+    ...(typeof value["agentId"] === "string" && value["agentId"] !== ""
+      ? { agentId: value["agentId"] }
+      : {}),
+    ...releasedFrom(value["gatesReleased"]),
+    ...causeFrom(value["cause"]),
   };
+}
+
+/** `cause`, read back; one that does not read is left out. */
+function causeFrom(value: unknown): { cause?: EscalationCause } {
+  if (!isRecord(value) || typeof value["words"] !== "string") return {};
+  const kinds = textList(value["kinds"]);
+  return {
+    cause: {
+      kinds: kinds.length === 0 ? ["unknown"] : kinds,
+      words: value["words"],
+      ...(typeof value["fork"] === "string" ? { fork: value["fork"] } : {}),
+      ...(value["followUp"] === true ? { followUp: true as const } : {}),
+    },
+  };
+}
+
+/** `gatesReleased`, read back; an entry that does not read is left out. */
+function releasedFrom(value: unknown): { gatesReleased?: ReleasedGate[] } {
+  if (!Array.isArray(value)) return {};
+  const out: ReleasedGate[] = [];
+  for (const one of value as unknown[]) {
+    if (!isRecord(one)) continue;
+    const id = one["id"];
+    if (typeof id !== "number" || !Number.isInteger(id) || id < 1) continue;
+    const text = (key: string) =>
+      typeof one[key] === "string" ? (one[key] as string) : "";
+    out.push({
+      id,
+      words: text("words"),
+      until: text("until"),
+      by: text("by"),
+      whole: one["whole"] === true,
+    });
+  }
+  return out.length === 0 ? {} : { gatesReleased: out };
 }
 
 /** An answer's `direct`, read back; anything that does not read is left out. */

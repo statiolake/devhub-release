@@ -29,9 +29,11 @@
  */
 
 import { ThemePreviewRow, type ThemesClient } from "./ThemePreviewRow";
+import { QuietLanesRow } from "./QuietLanesRow";
 import { useState } from "react";
 import { runtimeUnavailableMessage } from "../ipc/settings";
 import type {
+  QuietLaneOptionsWire,
   SettingsAgentProfileWire,
   SettingsConfig,
   SettingsKeybindingsWire,
@@ -69,27 +71,29 @@ import {
   ORCHESTRATOR_EVENTS_RULE,
   ORCHESTRATOR_GITHUB_RULE,
   ORCHESTRATOR_DELIVERY_RULE,
-  ORCHESTRATOR_REMINDER_RULE,
-  ORCHESTRATOR_REVIEW_RULE,
-  DEFAULT_NEEDS_ACTION_REMINDER,
-  DEFAULT_REVIEW_INTERVAL,
+  ORCHESTRATOR_RESEND_RULE,
+  DEFAULT_STATE_RESEND,
   offOrIntervalProblem,
   DEFAULT_DELIVERY_INTERVAL,
   MIN_DELIVERY_INTERVAL_MS,
   ORCHESTRATOR_PROMPT_RULE,
   ORCHESTRATOR_ROOT_RULE,
   ORCHESTRATOR_TIMER_RULE,
-  ORCHESTRATOR_USAGE_THRESHOLDS_RULE,
   ORCHESTRATOR_SAVING_THRESHOLD_RULE,
   DEFAULT_SAVING_THRESHOLD,
   savingThresholdProblem,
+  maxRunningProblem,
+  ORCHESTRATOR_MAX_RUNNING_RULE,
+  DEFAULT_MAX_RUNNING,
+  DEFAULT_AUTO_OFF,
+  ORCHESTRATOR_AUTO_OFF_RULE,
+  autoOffProblem,
   eventPatternProblem,
   intervalProblem,
   isTimerName,
   orchestratorRootProblem,
   projectRefProblem,
   promptProblem,
-  usageThresholdsProblem,
 } from "../model/orchestratorSettings";
 import { resumeMessageProblem } from "../model/conversation";
 import { parseThemeSelection } from "../model/themes/selection";
@@ -164,9 +168,12 @@ export function GeneralSection({
   onReset,
   themes,
   voice,
+  quietLaneOptions,
 }: {
   /** Voice input's setup; absent in a harness without it. */
   readonly voice?: VoiceSetupApi;
+  /** The Projects' lanes, for the quiet lanes; absent in a harness. */
+  readonly quietLaneOptions?: () => Promise<QuietLaneOptionsWire>;
   /** The colour themes and the library; absent in a harness without them. */
   readonly themes?: ThemesClient;
   /** Absent while there is nothing to reset against yet. */
@@ -598,7 +605,7 @@ export function GeneralSection({
         </Row>
         <Row
           label="Events"
-          help="Which events reach the orchestrator, by type, comma-separated: needs_action, escalation.*, timer.*, … ; !type takes one back out. Left empty, all of them."
+          help="Which events reach the orchestrator, by type, comma-separated: task.stalled, plan.*, timer.*, … ; !type takes one back out. Left empty, all of them."
         >
           <TextField
             label="Orchestrator events"
@@ -630,33 +637,8 @@ export function GeneralSection({
           />
         </Row>
         <Row
-          label="Usage thresholds"
-          help="The usage percents of a plan window (Claude's 5-hour, 7-day, …) at which usage.threshold is sent, comma-separated: once per threshold per window, again after it resets. Left empty, never."
-        >
-          <TextField
-            label="Orchestrator usage thresholds"
-            value={config.orchestrator.usageThresholds.join(", ")}
-            placeholder="none"
-            mono
-            validate={(next) =>
-              parseThresholds(next) === undefined
-                ? ORCHESTRATOR_USAGE_THRESHOLDS_RULE
-                : undefined
-            }
-            onCommit={(next) => {
-              update({
-                ...config,
-                orchestrator: {
-                  ...config.orchestrator,
-                  usageThresholds: parseThresholds(next) ?? [],
-                },
-              });
-            }}
-          />
-        </Row>
-        <Row
           label="Delivery interval"
-          help="The most often a batch of events goes to the orchestrator, one line per subject: what came up since the last batch. A subject that still needs action is not said again on every batch. The person's answers and messages are not batched: they go at once."
+          help="The most often a batch of events goes to the orchestrator, one line per subject: what came up since the last batch. A state that still holds is said again every state re-send interval, not on every batch. The person's answers and messages are not batched: they go at once."
         >
           <TextField
             label="Orchestrator delivery interval"
@@ -685,22 +667,21 @@ export function GeneralSection({
           />
         </Row>
         <Row
-          label="Needs-action reminder"
-          help="A subject that needs action (an idle task, an agent with no task) is told to the orchestrator once, when it starts needing action or its reason changes. If it still stands as it was told after this long, it is said once more. off: never again; the board still shows it."
+          label="State re-send"
+          help="What needs the orchestrator (a task nobody is moving, a gate past its time, an agent with no task, …) is told when it starts, and again this often for as long as it still stands — each time in full, with what to do. The plan review (re-check order and deadlines) goes this often too while any task is open. Each is one forked turn. off: each is said once, and there is no plan review."
         >
           <TextField
-            label="Orchestrator needs-action reminder"
+            label="Orchestrator action re-send"
             value={
-              config.orchestrator.needsActionReminder ===
-              DEFAULT_NEEDS_ACTION_REMINDER
+              config.orchestrator.stateResend === DEFAULT_STATE_RESEND
                 ? ""
-                : config.orchestrator.needsActionReminder
+                : config.orchestrator.stateResend
             }
-            placeholder={DEFAULT_NEEDS_ACTION_REMINDER}
+            placeholder={DEFAULT_STATE_RESEND}
             mono
             validate={(next) =>
               next !== "" && offOrIntervalProblem(next)
-                ? ORCHESTRATOR_REMINDER_RULE
+                ? ORCHESTRATOR_RESEND_RULE
                 : undefined
             }
             onCommit={(next) => {
@@ -708,38 +689,7 @@ export function GeneralSection({
                 ...config,
                 orchestrator: {
                   ...config.orchestrator,
-                  needsActionReminder:
-                    next === "" ? DEFAULT_NEEDS_ACTION_REMINDER : next.trim(),
-                },
-              });
-            }}
-          />
-        </Row>
-        <Row
-          label="Review interval"
-          help="At most this often, the orchestrator is asked to review its open tasks: re-rank them and re-check the ones DevHub marks as maybe stale. Counted from the last review, across launches. off: never; DevHub still tells it at once when a task's linked Issue or pull request closes."
-        >
-          <TextField
-            label="Orchestrator review interval"
-            value={
-              config.orchestrator.reviewInterval === DEFAULT_REVIEW_INTERVAL
-                ? ""
-                : config.orchestrator.reviewInterval
-            }
-            placeholder={DEFAULT_REVIEW_INTERVAL}
-            mono
-            validate={(next) =>
-              next !== "" && offOrIntervalProblem(next)
-                ? ORCHESTRATOR_REVIEW_RULE
-                : undefined
-            }
-            onCommit={(next) => {
-              update({
-                ...config,
-                orchestrator: {
-                  ...config.orchestrator,
-                  reviewInterval:
-                    next === "" ? DEFAULT_REVIEW_INTERVAL : next.trim(),
+                  stateResend: next === "" ? DEFAULT_STATE_RESEND : next.trim(),
                 },
               });
             }}
@@ -777,6 +727,93 @@ export function GeneralSection({
             }}
           />
         </Row>
+        <Row
+          label="Running tasks"
+          help="The most tasks the orchestrator runs at once in full (a task with an agent on it, at work or stopped). The tasks it can work on now wait in its run queue, in the order it keeps (task order), and the head starts when a slot frees. Saving and off run at most 2. A task waiting for your answer takes no slot. What you start yourself always runs, and counts."
+        >
+          <TextField
+            label="Orchestrator running tasks"
+            value={
+              config.orchestrator.maxRunning === DEFAULT_MAX_RUNNING
+                ? ""
+                : String(config.orchestrator.maxRunning)
+            }
+            placeholder={String(DEFAULT_MAX_RUNNING)}
+            mono
+            validate={(next) =>
+              next !== "" && maxRunningProblem(Number(next.trim()))
+                ? ORCHESTRATOR_MAX_RUNNING_RULE
+                : undefined
+            }
+            onCommit={(next) => {
+              update({
+                ...config,
+                orchestrator: {
+                  ...config.orchestrator,
+                  maxRunning:
+                    next.trim() === ""
+                      ? DEFAULT_MAX_RUNNING
+                      : Number(next.trim()),
+                },
+              });
+            }}
+          />
+        </Row>
+        <SwitchRow
+          label="Nightly auto off"
+          help="At every hour on the hour in the night window (local time), the orchestrator goes off by itself if it is on — the same off as choosing it: deliveries are held and timers dropped. Turned back on, it stays on until the next hour. It never turns anything on: the morning is yours. A guard against leaving it running overnight; on by default, 20:00 to 05:00."
+          checked={config.orchestrator.autoOff.enabled}
+          onChange={(enabled) => {
+            update({
+              ...config,
+              orchestrator: {
+                ...config.orchestrator,
+                autoOff: { ...config.orchestrator.autoOff, enabled },
+              },
+            });
+          }}
+        />
+        {config.orchestrator.autoOff.enabled ? (
+          <Row
+            label="Night window"
+            help="From and until, like 20:00 and 05:00; the window may wrap midnight, and until is not included (the last switch is 04:00)."
+          >
+            {(["from", "until"] as const).map((end) => (
+              <TextField
+                key={end}
+                label={`Nightly auto off ${end}`}
+                value={config.orchestrator.autoOff[end]}
+                placeholder={DEFAULT_AUTO_OFF[end]}
+                mono
+                validate={(next) => {
+                  const autoOff = {
+                    ...config.orchestrator.autoOff,
+                    [end]:
+                      next.trim() === "" ? DEFAULT_AUTO_OFF[end] : next.trim(),
+                  };
+                  return autoOffProblem(autoOff) === undefined
+                    ? undefined
+                    : ORCHESTRATOR_AUTO_OFF_RULE;
+                }}
+                onCommit={(next) => {
+                  update({
+                    ...config,
+                    orchestrator: {
+                      ...config.orchestrator,
+                      autoOff: {
+                        ...config.orchestrator.autoOff,
+                        [end]:
+                          next.trim() === ""
+                            ? DEFAULT_AUTO_OFF[end]
+                            : next.trim(),
+                      },
+                    },
+                  });
+                }}
+              />
+            ))}
+          </Row>
+        ) : null}
         <SwitchRow
           label="Fork each delivery"
           help="DevHub forks the orchestrator's conversation for each delivery — an answer, a direct message, a request, a batch of events — and the fork handles it and ends with a short summary, which the orchestrator receives a few at a time. The orchestrator no longer spends a turn on each delivery just to start a fork. Off: every delivery goes to the orchestrator, which forks it itself. Claude orchestrators only; on by default."
@@ -842,6 +879,18 @@ export function GeneralSection({
             }}
           />
         </Row>
+        <QuietLanesRow
+          lanes={config.orchestrator.githubQuietLanes}
+          {...(quietLaneOptions === undefined
+            ? {}
+            : { options: quietLaneOptions })}
+          onChange={(githubQuietLanes) => {
+            update({
+              ...config,
+              orchestrator: { ...config.orchestrator, githubQuietLanes },
+            });
+          }}
+        />
         <Row
           label="Timers"
           help="Fixed timers, each sent as timer.elapsed with its name: name=interval, comma-separated (tick=5m, sweep=1h). devhub --tell orchestrator timer changes them for the session."
@@ -2598,14 +2647,6 @@ function splitList(text: string): string[] {
 
 function sameList(a: readonly string[], b: readonly string[]): boolean {
   return a.length === b.length && a.every((one, index) => one === b[index]);
-}
-
-/** `80, 95` as usage thresholds; undefined when one does not read. */
-function parseThresholds(text: string): number[] | undefined {
-  const parts = splitList(text);
-  if (parts.some((one) => !/^\d{1,3}$/u.test(one))) return undefined;
-  const thresholds = parts.map(Number);
-  return usageThresholdsProblem(thresholds) ? undefined : thresholds;
 }
 
 /** `tick=5m, sweep=1h` as timers; undefined when one does not read. */

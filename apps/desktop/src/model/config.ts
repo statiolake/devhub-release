@@ -54,8 +54,11 @@ import { DEFAULT_SCRATCH_DAILY, scratchDailyProblem } from "./scratchDay.js";
 import {
   DEFAULT_ORCHESTRATOR,
   DEFAULT_ORCHESTRATOR_EVENTS,
+  ORCHESTRATOR_AUTO_OFF_KEYS,
   ORCHESTRATOR_GITHUB_KEYS,
   ORCHESTRATOR_KEYS,
+  ORCHESTRATOR_QUIET_LANE_KEYS,
+  type QuietLane,
   ORCHESTRATOR_TIMER_KEYS,
   orchestratorDocument,
   orchestratorProblem,
@@ -1001,9 +1004,15 @@ const RETIRED_KEYS: Readonly<Record<string, string>> = {
   "appearance.terminal_theme":
     "the terminal wears the theme `appearance.theme` names; for colours of your own, write them as a `[themes.<name>]` table and name it there",
   "orchestrator.wait_reminder_interval":
-    "there is no reminder of waits any more: a task waiting in the plan comes back as `task.runnable` when what is before it is satisfied; a `needs_action` subject is said when it starts needing action, and once more after `orchestrator.needs_action_reminder`",
+    "there is no reminder of waits any more: a task waiting in the plan comes back as `task.runnable` when what is before it is satisfied; what needs action is said again every `orchestrator.state_resend` while it stands",
   "orchestrator.reminder_interval":
-    "a `needs_action` subject is said when it starts needing action or its reason changes, and once more after `orchestrator.needs_action_reminder` (6h by default, or off)",
+    "what needs action is said when it starts, and again every `orchestrator.state_resend` (30m by default, or off) while it stands",
+  "orchestrator.needs_action_reminder":
+    "what needs action is said when it starts, and again every `orchestrator.state_resend` (30m by default, or off) while it stands",
+  "orchestrator.usage_thresholds":
+    "the orchestrator is not woken over usage any more (`usage.threshold` is gone): saving switches by itself at `orchestrator.saving_threshold`, and `devhub --tell usage` reads the windows",
+  "orchestrator.review_interval":
+    "there is no review listing what stands any more: a state is said again on its own every `orchestrator.state_resend`, and the plan review (`plan.review`) goes at that interval",
   "general.workbench":
     "DevHub has no VS Code any more: every Workspace's editor is its Neovim, drawn over its terminal",
   "general.editor":
@@ -1189,20 +1198,6 @@ function optionalStringArray(
     fail("invalid_type", `${path}.${key}`);
   }
   return value as string[];
-}
-
-function optionalNumberArray(
-  table: Record<string, unknown>,
-  key: string,
-  path: string,
-  fallback: readonly number[],
-): number[] {
-  const value = table[key];
-  if (value === undefined) return [...fallback];
-  if (!Array.isArray(value) || value.some((item) => typeof item !== "number")) {
-    fail("invalid_type", `${path}.${key}`);
-  }
-  return value as number[];
 }
 
 /**
@@ -2148,6 +2143,33 @@ export function interpretConfig(document: unknown): Config {
     ORCHESTRATOR_GITHUB_KEYS,
     "orchestrator.github",
   );
+  const quietValue = orchestratorGitHub["quiet_lanes"] ?? [];
+  if (!Array.isArray(quietValue))
+    fail("invalid_type", "orchestrator.github.quiet_lanes");
+  const orchestratorQuietLanes: QuietLane[] = (quietValue as unknown[]).map(
+    (entry, index) => {
+      const path = `orchestrator.github.quiet_lanes[${String(index)}]`;
+      const lane = requireTable(entry, path);
+      checkKeys(lane, ORCHESTRATOR_QUIET_LANE_KEYS, path);
+      const option = lane["option"];
+      if (option !== undefined && typeof option !== "string")
+        fail("invalid_type", `${path}.option`);
+      return {
+        project: requiredString(lane, "project", path),
+        status: requiredString(lane, "status", path),
+        ...(option === undefined ? {} : { option }),
+      };
+    },
+  );
+  const orchestratorAutoOff = requireTable(
+    orchestratorTable["auto_off"] ?? {},
+    "orchestrator.auto_off",
+  );
+  checkKeys(
+    orchestratorAutoOff,
+    ORCHESTRATOR_AUTO_OFF_KEYS,
+    "orchestrator.auto_off",
+  );
   const orchestratorTimersValue = orchestratorTable["timers"] ?? [];
   if (!Array.isArray(orchestratorTimersValue))
     fail("invalid_type", "orchestrator.timers");
@@ -2426,35 +2448,29 @@ export function interpretConfig(document: unknown): Config {
         "orchestrator",
         DEFAULT_ORCHESTRATOR_EVENTS,
       ).filter((pattern) => !retiredEventPattern(pattern)),
-      usage_thresholds: optionalNumberArray(
-        orchestratorTable,
-        "usage_thresholds",
-        "orchestrator",
-        DEFAULT_ORCHESTRATOR.usage_thresholds,
-      ),
       delivery_interval: optionalString(
         orchestratorTable,
         "delivery_interval",
         "orchestrator",
         DEFAULT_ORCHESTRATOR.delivery_interval,
       ),
-      needs_action_reminder: optionalString(
+      state_resend: optionalString(
         orchestratorTable,
-        "needs_action_reminder",
+        "state_resend",
         "orchestrator",
-        DEFAULT_ORCHESTRATOR.needs_action_reminder,
-      ),
-      review_interval: optionalString(
-        orchestratorTable,
-        "review_interval",
-        "orchestrator",
-        DEFAULT_ORCHESTRATOR.review_interval,
+        DEFAULT_ORCHESTRATOR.state_resend,
       ),
       saving_threshold: optionalNumber(
         orchestratorTable,
         "saving_threshold",
         "orchestrator",
         DEFAULT_ORCHESTRATOR.saving_threshold,
+      ),
+      max_running: optionalNumber(
+        orchestratorTable,
+        "max_running",
+        "orchestrator",
+        DEFAULT_ORCHESTRATOR.max_running,
       ),
       fork_deliveries: optionalBoolean(
         orchestratorTable,
@@ -2474,6 +2490,27 @@ export function interpretConfig(document: unknown): Config {
           "interval",
           "orchestrator.github",
           DEFAULT_ORCHESTRATOR.github.interval,
+        ),
+        quiet_lanes: orchestratorQuietLanes,
+      },
+      auto_off: {
+        enabled: optionalBoolean(
+          orchestratorAutoOff,
+          "enabled",
+          "orchestrator.auto_off",
+          DEFAULT_ORCHESTRATOR.auto_off.enabled,
+        ),
+        from: optionalString(
+          orchestratorAutoOff,
+          "from",
+          "orchestrator.auto_off",
+          DEFAULT_ORCHESTRATOR.auto_off.from,
+        ),
+        until: optionalString(
+          orchestratorAutoOff,
+          "until",
+          "orchestrator.auto_off",
+          DEFAULT_ORCHESTRATOR.auto_off.until,
         ),
       },
       timers: orchestratorTimers,

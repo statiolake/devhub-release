@@ -18,10 +18,27 @@
  *   closed and nothing open overlaps it. Together, their actions must be
  *   acyclic. An irreversible one (force-push, delete, publish) may not
  *   overlap any other pending escalation at all.
- * - **Revalidation.** Its premise — each footprint task's `rev` when it was
- *   shown, each branch's head as given — is checked again when "yes"
- *   arrives. Moved: nothing is carried out; it is withdrawn (`stale`), the
- *   orchestrator is told and asks again if it still needs to.
+ * - **Revalidation.** Its premise — each footprint task's `premiseRev` (its
+ *   substance: title, scope, links, completion; never the plan's
+ *   bookkeeping) when it was
+ *   shown, each branch's head as given — is watched while it is open: once
+ *   it moves, DevHub withdraws it before the person answers
+ *   (`withdrawMoved`), and the orchestrator is told on its edge
+ *   (`escalation.stale`) and asks again if it still needs
+ *   to. It is checked again when an answer arrives: an answer in the race
+ *   (the premise moved, not yet seen) carries nothing out, withdraws it
+ *   (`stale`), and goes to the orchestrator as the person's answer with
+ *   what moved.
+ * - **Gates.** Asking means the situation changed: once a question on a
+ *   task is shown, the gates directly before the task stop holding it
+ *   (`releaseGates`) — it waits on the answer, not on them. The gate's
+ *   edge to the task goes, and the gate with it when the task was all it
+ *   held; task edges stay, and so do lane gates (`lane-left:`, the
+ *   person's parking of the card on the board). It is part of asking, not of answering, and
+ *   plan bookkeeping: it moves the task's `rev` (a plan edit's), never a
+ *   `premiseRev`, so no question's premise moves; a gate that goes is no
+ *   edge of anything after it, so its predecessors' `rev`s stay. DevHub's own (a deadline passed)
+ *   releases nothing: the plan still stands; only its deadline is asked.
  * - **Idempotence.** An answer to one already closed (or not shown yet)
  *   changes nothing: a duplicate or reordered delivery is a no-op.
  *
@@ -45,9 +62,17 @@ import {
   type EscalationAction,
   type EscalationFootprint,
   type NewEscalation,
+  type ReleasedGate,
 } from "./escalations.js";
 import {
+  conditionArg,
+  conditionShort,
+  satisfierArg,
+} from "./gateConditions.js";
+import {
   PlanError,
+  gateRef,
+  isLaneGate,
   isTaskRef,
   overlappingScopes,
   parseNodeRef,
@@ -55,7 +80,14 @@ import {
   refWords,
   taskRef,
 } from "./plan.js";
-import { planOf, setDeadline, withEdges, type TasksFile } from "./tasks.js";
+import {
+  bumped,
+  planOf,
+  setDeadline,
+  withEdges,
+  withoutEmptyGates,
+  type TasksFile,
+} from "./tasks.js";
 
 /** A branch's head now, by name; undefined when it cannot be read. */
 export type BranchHeads = (branch: string) => string | undefined;
@@ -247,24 +279,76 @@ export function raiseEscalation(
     }),
   );
   const waiting = after.size > 0;
+  // Shown now: its gates go first, and its premise is taken after.
+  const released =
+    waiting || made.byDevhub === true
+      ? { file, released: [] }
+      : releaseGates(file, made.taskId, now);
   const escalation: Escalation = {
     ...made,
     footprint,
     ...(after.size === 0 ? {} : { after: [...after].sort((a, b) => a - b) }),
     premise: {
-      tasks: waiting ? {} : revs(file, footprint),
+      tasks: waiting ? {} : revs(released.file, footprint),
       branches,
       at: now,
     },
+    ...(released.released.length === 0
+      ? {}
+      : { gatesReleased: released.released }),
   };
   return {
     file: {
-      ...file,
+      ...released.file,
       nextEscalation: file.nextEscalation + 1,
       escalations: [...file.escalations, escalation],
     },
     escalation,
   };
+}
+
+/**
+ * The file with the gates directly before task `taskId` no longer holding
+ * it, and them (see the module): each unmet gate's edge to the task taken
+ * out, and the gate itself — with its edges in — when the task was all it
+ * held. Only the task counts as moved (`rev`). Task edges stay.
+ */
+export function releaseGates(
+  file: TasksFile,
+  taskId: number,
+  now: number,
+): { readonly file: TasksFile; readonly released: readonly ReleasedGate[] } {
+  const to = taskRef(taskId);
+  const taken = file.edges.filter((edge) => {
+    if (edge.to !== to || isTaskRef(edge.from)) return false;
+    const gate = file.gates.find((one) => gateRef(one.id) === edge.from);
+    // A lane gate is the person's parking on the board: a question does
+    // not undo it.
+    return (
+      gate !== undefined && gate.satisfied === undefined && !isLaneGate(gate)
+    );
+  });
+  if (taken.length === 0) return { file, released: [] };
+  const cut: TasksFile = {
+    ...file,
+    edges: file.edges.filter((edge) => !taken.includes(edge)),
+    tasks: file.tasks.map((one) =>
+      one.id === taskId ? bumped(one, now) : one,
+    ),
+  };
+  // A gate the task was all it held is empty now, and goes (the one rule).
+  const next = withoutEmptyGates(cut, now, file);
+  const released = taken.map((edge): ReleasedGate => {
+    const gate = file.gates.find((one) => gateRef(one.id) === edge.from)!;
+    return {
+      id: gate.id,
+      words: gate.conditions.map(conditionShort).join(" / "),
+      until: gate.conditions.map(conditionArg).join(" "),
+      by: satisfierArg(gate.by),
+      whole: !next.gates.some((one) => one.id === gate.id),
+    };
+  });
+  return { file: next, released };
 }
 
 function revs(
@@ -274,7 +358,7 @@ function revs(
   return Object.fromEntries(
     file.tasks
       .filter((one) => footprint.tasks.includes(one.id))
-      .map((one) => [String(one.id), one.rev]),
+      .map((one) => [String(one.id), one.premiseRev]),
   );
 }
 
@@ -285,6 +369,7 @@ function revs(
  * question rested on that answer).
  */
 export function activateWaiting(file: TasksFile, now: number): TasksFile {
+  let current = file;
   const escalations = [...file.escalations];
   for (let index = 0; index < escalations.length; index += 1) {
     const one = escalations[index]!;
@@ -314,17 +399,26 @@ export function activateWaiting(file: TasksFile, now: number): TasksFile {
       )
     )
       continue;
+    // Shown now: its gates go first, and its premise is taken after.
+    const released =
+      one.byDevhub === true
+        ? { file: current, released: [] }
+        : releaseGates(current, one.taskId, now);
+    current = released.file;
     escalations[index] = {
       ...one,
       activatedAt: now,
       premise: {
-        tasks: revs(file, footprint),
+        tasks: revs(current, footprint),
         branches: one.premise?.branches ?? {},
         at: now,
       },
+      ...(released.released.length === 0
+        ? {}
+        : { gatesReleased: released.released }),
     };
   }
-  return { ...file, escalations };
+  return { ...current, escalations };
 }
 
 /** How `one`'s premise moved since it was asked; empty: it holds. */
@@ -339,9 +433,9 @@ export function premiseProblems(
   for (const [id, rev] of Object.entries(premise.tasks)) {
     const task = file.tasks.find((candidate) => String(candidate.id) === id);
     if (task === undefined) out.push(`task=${id} がなくなった`);
-    else if (task.rev !== rev)
+    else if (task.premiseRev !== rev)
       out.push(
-        `task=${id} が変わった (rev ${String(rev)} → ${String(task.rev)})`,
+        `task=${id} が変わった (rev ${String(rev)} → ${String(task.premiseRev)})`,
       );
   }
   for (const [name, head] of Object.entries(premise.branches)) {
@@ -353,6 +447,57 @@ export function premiseProblems(
       );
   }
   return out;
+}
+
+/** How a question DevHub withdrew before the person answered begins its note. */
+export const WITHDRAWN_MOVED_NOTE = "前提が変わったので DevHub が取り下げ";
+
+/** Whether DevHub withdrew `one` before the person answered (`withdrawMoved`). */
+export function withdrawnMoved(one: Escalation): boolean {
+  return one.withdrawn?.note?.startsWith(WITHDRAWN_MOVED_NOTE) === true;
+}
+
+/**
+ * Every open escalation whose premise has moved, withdrawn by DevHub
+ * before the person answers it: a task's `rev` moved, or a branch's head
+ * moved as read now. A head that cannot be read is not a move here (it is
+ * when an answer arrives). Each withdrawn one keeps how (`stale`).
+ */
+export function withdrawMoved(
+  file: TasksFile,
+  now: number,
+  heads: BranchHeads,
+): {
+  readonly file: TasksFile;
+  readonly withdrawn: readonly Escalation[];
+} {
+  const withdrawn: Escalation[] = [];
+  let escalations = file.escalations;
+  for (const one of file.escalations) {
+    if (!isOpen(one) || one.premise === undefined) continue;
+    const branches = one.premise.branches;
+    const reasons = premiseProblems(
+      file,
+      one,
+      (name) => heads(name) ?? branches[name],
+    );
+    if (reasons.length === 0) continue;
+    const next = withdrawEscalation(
+      one,
+      `${WITHDRAWN_MOVED_NOTE}: ${reasons.join("; ")}`,
+      now,
+      reasons,
+    );
+    withdrawn.push(next);
+    escalations = escalations.map((candidate) =>
+      candidate.id === one.id ? next : candidate,
+    );
+  }
+  if (withdrawn.length === 0) return { file, withdrawn };
+  return {
+    file: activateWaiting({ ...file, escalations }, now),
+    withdrawn,
+  };
 }
 
 /** What DevHub carries out of a recommendation, and its words. */
@@ -392,11 +537,17 @@ export function applyAction(
 export type AnswerOutcome =
   /** Closed already, or not shown yet: nothing changed. */
   | { readonly kind: "unchanged"; readonly state: string }
-  /** Words, not "yes": recorded, for the orchestrator to act on. */
-  | { readonly kind: "answered" }
+  /**
+   * Words, not "yes": recorded, for the orchestrator to act on — with how
+   * the premise had moved, if it had (DevHub had not withdrawn it yet).
+   */
+  | { readonly kind: "answered"; readonly moved?: readonly string[] }
   /** "Yes", the premise held: taken, DevHub's part carried out. */
   | { readonly kind: "accepted"; readonly executed?: string }
-  /** "Yes" on a premise that moved: nothing carried out, withdrawn. */
+  /**
+   * "Yes" on a premise that moved (the race: DevHub had not withdrawn it
+   * yet): nothing carried out, withdrawn.
+   */
   | { readonly kind: "stale"; readonly reasons: readonly string[] };
 
 /** The person's answer to escalation `id`, applied (see the module). */
@@ -435,10 +586,14 @@ export function answerInFile(
   const yes = one.recommendation !== undefined && isYes(one, markdown);
   if (!yes) {
     const answered = answerEscalation(one, markdown, now);
+    const moved = premiseProblems(file, one, heads);
     return {
       file: replace(file, answered),
       escalation: answered,
-      outcome: { kind: "answered" },
+      outcome: {
+        kind: "answered",
+        ...(moved.length === 0 ? {} : { moved }),
+      },
     };
   }
   let reasons = premiseProblems(file, one, heads);

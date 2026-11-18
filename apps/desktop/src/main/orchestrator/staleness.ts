@@ -8,9 +8,9 @@
  * - **a linked Issue closed**.
  *
  * It only marks: the task is not changed, and no event is sent for it. The
- * board shows a quiet chip with the reasons, and every `triage` lists the
- * open tasks with them for the orchestrator to complete, re-link or keep
- * (charter section 7).
+ * board shows a quiet chip with the reasons, and the `task.obsolete` line
+ * gives them to the orchestrator to complete, re-link or keep the task
+ * (charter section 9).
  *
  * Pure: the facts come in, the reasons go out.
  */
@@ -60,7 +60,7 @@ export function staleReasons(
 	return reasons;
 }
 
-/** A reason in a line, as the board and the triage line say it. */
+/** A reason in a line, as the board and the `task.obsolete` line say it. */
 export function staleWords(reason: StaleReason): string {
 	switch (reason.kind) {
 		case "pr_merged":

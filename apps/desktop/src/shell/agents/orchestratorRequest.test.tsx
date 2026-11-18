@@ -130,6 +130,7 @@ describe("a request on the board", () => {
     fireEvent.click(screen.getByRole("tab", { name: "グラフ" }));
     expect(screen.getByRole("button", { name: /ログを調べる/u })).toBeVisible();
     fireEvent.click(screen.getByRole("button", { name: /ログを調べる/u }));
+    fireEvent.click(screen.getByRole("button", { name: /^開く/u }));
     expect(document.querySelector(".orchestrator-reading")).toHaveTextContent(
       "送信待ち",
     );

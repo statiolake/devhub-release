@@ -31,6 +31,7 @@ import type {
   McpSignIn,
   McpState,
 } from "../../model/conversation";
+import { findUrls } from "../../model/urlText";
 import { useInitialFocus } from "../picker/initialFocus";
 
 export interface McpPanelActions {
@@ -304,9 +305,10 @@ function ServerDetail({
   );
 }
 
-const URL_PATTERN = /https?:\/\/[^\s"'<>`]+/gu;
-
-/** Text with every URL in it a link that opens in the default browser. */
+/**
+ * Text with every web URL in it (`model/urlText.ts`) a link that opens in
+ * the default browser.
+ */
 function Linked({
   text,
   open,
@@ -317,11 +319,12 @@ function Linked({
   const parts = useMemo(() => {
     const out: { readonly text: string; readonly url: boolean }[] = [];
     let at = 0;
-    for (const match of text.matchAll(URL_PATTERN)) {
-      const index = match.index;
-      if (index > at) out.push({ text: text.slice(at, index), url: false });
-      out.push({ text: match[0], url: true });
-      at = index + match[0].length;
+    for (const url of findUrls(text)) {
+      if (!/^https?:\/\//iu.test(url.text)) continue;
+      if (url.start > at)
+        out.push({ text: text.slice(at, url.start), url: false });
+      out.push({ text: url.text, url: true });
+      at = url.end;
     }
     if (at < text.length) out.push({ text: text.slice(at), url: false });
     return out;

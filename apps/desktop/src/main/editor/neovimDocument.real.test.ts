@@ -168,6 +168,20 @@ describe.skipIf(NVIM === undefined)("gui.document in a real Neovim", () => {
 			{ col: 23, href: "https://x.y" },
 			{ col: 41, href: "https://z.w" },
 		]);
+		// A bare URL ends where the page's does (model/urlText.ts).
+		expect(
+			await lua(
+				"return require('devhub_gui')._document_links_of('（https://x.co/a/12）を参照、https://x.co/fooを (https://w.org/Foo_(bar)). www.x.co/a。 devhub:task/12。 https://ja.wikipedia.org/wiki/東京 https://de.wikipedia.org/wiki/Zürich?')",
+			),
+		).toEqual([
+			{ col: 4, href: "https://x.co/a/12" },
+			{ col: 36, href: "https://x.co/foo" },
+			{ col: 57, href: "https://w.org/Foo_(bar)" },
+			{ col: 83, href: "http://www.x.co/a" },
+			{ col: 97, href: "devhub:task/12" },
+			{ col: 115, href: "https://ja.wikipedia.org/wiki/" },
+			{ col: 152, href: "https://de.wikipedia.org/wiki/Zürich" },
+		]);
 		// <Tab> moves to the first link in sight, <CR> follows it.
 		await lua("require('devhub_gui')._document_view(...)", [id, 1, 20]);
 		await ui.request("nvim_input", ["<Tab>"]);

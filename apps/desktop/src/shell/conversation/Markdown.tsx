@@ -45,22 +45,23 @@ import remarkGfm from "remark-gfm";
 import remarkMath from "remark-math";
 import "katex/dist/katex.min.css";
 import { normalizeMath } from "./mathDelimiters";
-import { fileNotFoundError } from "../failure";
 import { CodeBlock } from "./CodeBlock";
 import { FencePreview } from "./Preview";
 import { FileEmbed, InlineImage, isLocalSource } from "./FileEmbed";
 import { Picture } from "./Picture";
 import { previewKindOfFence } from "./previewKinds";
-import { useAgentCwd, useConversationActions } from "./ConversationContext";
+import { useConversationActions } from "./ConversationContext";
 import { settledLength } from "./markdownBlocks";
 import { LinkedText } from "./LinkedText";
+import { remarkUrls } from "./remarkUrls";
 import { DevhubLink } from "./DevhubLink";
 import { isDevhubLink } from "../../model/devhubLink";
 import { Table } from "./Table";
-import { linkSpans, pathOfHref, rangeSuffix } from "./textLinks";
-import { fileMenu, linkMenuHandlers, urlMenu } from "./linkMenu";
+import { linkSpans, pathOfHref } from "./textLinks";
+import { FileHrefLink } from "./pathLinks";
+import { linkMenuHandlers, urlMenu } from "./linkMenu";
 
-const REMARK_PLUGINS = [remarkGfm, remarkMath];
+const REMARK_PLUGINS = [remarkGfm, remarkUrls, remarkMath];
 
 /** The syntax tree's element, as react-markdown hands it to a component. */
 type Element = NonNullable<ExtraProps["node"]>;
@@ -89,9 +90,10 @@ function languageOf(code: Element): string | undefined {
 
 /**
  * A link the Agent gave, opened outside DevHub, never in place of the page —
- * or, when its target is a file rather than a page (`pathOfHref`), opened in
- * the editor the way a path in the prose is. A file link that main finds no
- * file for says so instead of handing the browser something that is not a URL.
+ * or, when its target is a file rather than a page (`pathOfHref`), drawn as
+ * a path in the prose is (`FileHrefLink`): a link once main has found the
+ * file, else its text, marked as naming nothing — never a link that fails
+ * when followed.
  */
 export function ExternalLink({
   href,
@@ -100,56 +102,12 @@ export function ExternalLink({
   readonly href: string | undefined;
   readonly children?: ReactNode;
 }) {
-  const {
-    openExternalUrl,
-    resolvePaths,
-    openFile,
-    reportFailure,
-    showContextMenu,
-    copyText,
-  } = useConversationActions();
-  const cwd = useAgentCwd();
+  const { openExternalUrl, reportFailure, showContextMenu, copyText } =
+    useConversationActions();
   const file = href === undefined ? undefined : pathOfHref(href);
-  if (file !== undefined) {
-    /** The file it names, or `undefined` (said) when there is none. */
-    const found = async () => {
-      const [path] = await resolvePaths(cwd, [file.path]);
-      if (typeof path === "string") return path;
-      reportFailure(
-        fileNotFoundError(
-          file.path,
-          "There is no such file on the Agent's machine.",
-        ),
-      );
-      return undefined;
-    };
-    const open = async () => {
-      const path = await found();
-      if (path !== undefined) await openFile(path, file.range);
-    };
-    const menu = linkMenuHandlers(
-      () => fileMenu(found, file.range, { open, copyText }),
-      showContextMenu,
-      reportFailure,
-    );
-    return (
-      <a
-        href="#"
-        data-href={href}
-        className="conversation-path-link"
-        title={`Open ${file.path}${rangeSuffix(file.range)} in the editor`}
-        onClick={(event) => {
-          event.preventDefault();
-          event.stopPropagation();
-          void open().catch(reportFailure);
-        }}
-        onContextMenu={menu.onContextMenu}
-        onKeyDown={menu.onKeyDown}
-      >
-        {children}
-      </a>
-    );
-  }
+  // A file: a link only once it is found, as a path in the prose is.
+  if (file !== undefined)
+    return <FileHrefLink candidate={file}>{children}</FileHrefLink>;
   const menu =
     href === undefined
       ? undefined

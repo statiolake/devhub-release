@@ -56,6 +56,26 @@ export function autoSavingWords(
   return `Saving by itself: ${cli} ${auto.window} at ${String(Math.round(auto.usedPercent))}% (${String(auto.threshold)}% or more). Back to full ${resets}.`;
 }
 
+/**
+ * The nightly switch, as the mode control says it: when it turned the mode
+ * off (the note beside the control), and when it next will (the card).
+ */
+export function autoOffWords(auto: OrchestratorBoardWire["autoOff"]): {
+  readonly note?: string;
+  readonly next?: string;
+} {
+  return {
+    ...(auto?.at === undefined
+      ? {}
+      : { note: `${clockTime(auto.at)} に自動で Off` }),
+    ...(auto?.nextAt === undefined
+      ? {}
+      : {
+          next: `Off by itself at ${clockTime(auto.nextAt)} (auto_off), and every hour after it in the night window. Turning it back on lasts until the next hour.`,
+        }),
+  };
+}
+
 type NextDelivery = NonNullable<OrchestratorBoardWire["nextDelivery"]>;
 
 /** When the next delivery goes, as the card's first line says it. */
@@ -90,6 +110,7 @@ export function ModeControl({
   const current: OrchestratorModeWire = board.mode ?? "off";
   const buttons = useRef<(HTMLButtonElement | null)[]>([]);
   const auto = autoSavingWords(board.autoSaving);
+  const night = autoOffWords(board.autoOff);
   // A radio group: one tab stop, the arrows move the choice and the focus.
   const onKeyDown = (event: KeyboardEvent<HTMLDivElement>) => {
     const step =
@@ -158,6 +179,11 @@ export function ModeControl({
           auto
         </span>
       )}
+      {night.note === undefined ? null : (
+        <span className="orchestrator-mode-auto" data-auto-off="">
+          {night.note}
+        </span>
+      )}
       {board.held > 0 ? (
         <span className="orchestrator-pending" tabIndex={0}>
           {board.held} pending
@@ -172,6 +198,9 @@ export function ModeControl({
         >
           {auto === undefined ? null : (
             <div className="orchestrator-github-line">{auto}</div>
+          )}
+          {night.next === undefined ? null : (
+            <div className="orchestrator-github-line">{night.next}</div>
           )}
           <div className="orchestrator-github-line">
             <strong>Next delivery</strong>

@@ -17,7 +17,7 @@
  * from it, a gate is met when DevHub sees its condition hold (an item's
  * state, a command's exit, a time) and a task it frees is said
  * (`task.runnable`); its nudges — unplaced, behind, a scope conflict, the
- * deepest stalled node — are `needs_action` subjects, and one timer is
+ * deepest stalled gate — are changes (`plan.*`, `gate.stalled`), and one timer is
  * armed for the next moment any of it can change by time alone (a
  * deadline's crossing, a stall, a time gate). A deadline that passes is an
  * escalation to the person. When the person writes from an agent's
@@ -32,6 +32,7 @@
  * reading here goes by the status the agent had before it (`workStatus`).
  */
 
+import { agentAtWork } from "../../model/domain.js";
 import type {
 	AgentOrchestrationWire,
 	EscalationWire,
@@ -41,6 +42,8 @@ import type {
 	PlanNodeWire,
 	TaskAgentWire,
 	TaskPlanWire,
+	TaskIssueWire,
+	TaskPullWire,
 	TaskWire,
 	UsageLimitsWire,
 } from "../../ipc/contract.js";
@@ -49,6 +52,7 @@ import {
 	isOpen,
 	isPending,
 	type Escalation,
+	type EscalationCause,
 	type NewEscalation,
 } from "../../model/escalations.js";
 import {
@@ -56,12 +60,17 @@ import {
 	taskStatus,
 	type LiveTaskAgent,
 	type Task,
+	pickTaskAgent,
+	pickWords,
 	type TaskAgent,
+	type TaskAgentPick,
 	type TaskEdit,
 	type TaskStatus,
 } from "../../model/tasks.js";
 import {
 	Plan,
+	normalizeScope,
+	type PlanTask,
 	gateRef,
 	isTaskRef,
 	refId,
@@ -70,14 +79,15 @@ import {
 	type Gate,
 	type NodeRef,
 	type PlanEdge,
-	type TaskActivity,
 } from "../../model/plan.js";
-import type { BranchHeads } from "../../model/escalationRules.js";
+import {
+	withdrawnMoved,
+	type BranchHeads,
+} from "../../model/escalationRules.js";
 import type { PlanNeed } from "./invariant.js";
 import type { NewGate, NewPlannedTask } from "./taskStore.js";
 import type { OrchestratorConfig } from "../../model/orchestratorSettings.js";
 import { workStatus } from "../../model/conversation.js";
-import { agentAtWork } from "../../model/domain.js";
 import type { TaskStore } from "./taskStore.js";
 import {
 	customTypeProblem,
@@ -88,10 +98,17 @@ import {
 	eventJson,
 	type EventLogEntry,
 	type OrchestratorEvent,
-	type TriageTask,
+	clockAt,
+	isState,
+	isHumanInput,
+	subjectOf,
 } from "./events.js";
 import {
 	InvariantWatch,
+	HANDLED_SETTLE_MS,
+	STALL_GRACE_MS,
+	itemsByKey,
+	laneStanding,
 	readInvariant,
 	type AgentStanding,
 	type InvariantAgent,
@@ -106,6 +123,11 @@ import {
 } from "./invariant.js";
 import { OrchestratorTimers } from "./timers.js";
 import {
+	autoOffDue,
+	nextAutoOffAt,
+	SAVING_MAX_RUNNING,
+} from "../../model/orchestratorSettings.js";
+import {
 	LAUNCH_MODE,
 	OrchestratorModeControl,
 	usageOver,
@@ -119,23 +141,28 @@ import {
 	type StaleItem,
 	type StaleReason,
 } from "./staleness.js";
-import { nextReviewAt, reviewIntervalMs } from "./triage.js";
-import { ForkPool, type ForkPorts, type ForkView } from "./forks.js";
+import { nextReviewAt, reviewIntervalMs } from "./planReview.js";
+import {
+	ForkPool,
+	followUpMessage,
+	forkSubjects,
+	type ForkPorts,
+	type ForkView,
+} from "./forks.js";
 import {
 	CMD_TIMEOUT_MS,
+	GateConditionError,
+	conditionFull,
 	conditionShort,
 	conditionWords,
 	itemConditionMet,
+	itemRef,
 	isPerson,
 	satisfierWords,
 	type GateCondition,
 	type GateItemFacts,
 	type Satisfier,
 } from "../../model/gateConditions.js";
-import {
-	usageThresholdRelevant,
-	type UsageWindowNow,
-} from "./usageThresholds.js";
 
 /** One agent as the service reads it off the projection. */
 export interface LiveAgent {
@@ -211,14 +238,6 @@ export interface OrchestratorServicePorts {
 	 */
 	readonly acknowledged?: (agentId: string, id: number) => void;
 	/**
-	 * A plan window as the usage readout has it now, for a pending
-	 * `usage.threshold` (`usageThresholds.ts`). Absent: not checked.
-	 */
-	readonly usageWindow?: (
-		cli: string,
-		window: string,
-	) => UsageWindowNow | undefined;
-	/**
 	 * Run a gate's `cmd:` condition once, on `machine` (`local`,
 	 * `ssh:<host>`; absent: this one) in `folder`, at most `timeoutMs`: its
 	 * exit code (null: it did not exit — timed out, killed, could not
@@ -280,6 +299,13 @@ export interface PersonMessage {
  * seconds is nothing to an orchestrator that acts on it in minutes.
  */
 export const DIRECT_QUIET_MS = 10_000;
+/**
+ * The most often the branch heads open questions rest on are read again
+ * (git, DevHub's own read): a question whose branch moved is withdrawn
+ * within this. A task's revision is seen at once.
+ */
+export const PREMISE_READ_MS = 60_000;
+
 export const DIRECT_BURST_MS = 30_000;
 
 /**
@@ -406,6 +432,7 @@ export function escalationWire(one: Escalation): EscalationWire {
 		taskId: one.taskId,
 		title: one.title,
 		state: escalationState(one),
+		...(one.agentId === undefined ? {} : { agentId: one.agentId }),
 		...(one.recommendation === undefined
 			? {}
 			: { recommendation: one.recommendation }),
@@ -415,6 +442,10 @@ export function escalationWire(one: Escalation): EscalationWire {
 		...(one.withdrawn === undefined ? {} : { withdrawn: one.withdrawn }),
 		links: one.links,
 		...(one.linkLabels === undefined ? {} : { linkLabels: one.linkLabels }),
+		...(one.gatesReleased === undefined
+			? {}
+			: { gatesReleased: one.gatesReleased }),
+		...(one.cause === undefined ? {} : { cause: one.cause }),
 		createdAt: one.createdAt,
 	};
 }
@@ -448,12 +479,14 @@ export class OrchestratorService {
 	readonly #status = new Map<string, string>();
 	#revision = 0;
 	#timer: { cancel(): void } | undefined;
-	/** The open tasks waiting in the plan at the last look (undefined: none yet). */
-	#waitingSeen: Set<number> | undefined;
-	/** When an agent of each open task was last seen at work. */
-	readonly #lastWork = new Map<number, number>();
 	/** The plan's nudges as last read (`#planNeeds`). */
 	#planNeeds: readonly PlanNeed[] = [];
+	/** The branch heads open questions rest on, as last read by git. */
+	readonly #heads = new Map<string, string>();
+	/** When they were last read (`PREMISE_READ_MS`). */
+	#headsReadAt = Number.NEGATIVE_INFINITY;
+	/** Answers to questions DevHub had just withdrawn, told already. */
+	readonly #answeredLate = new Set<number>();
 	/** The invariant's subjects and their time. */
 	readonly #invariant: InvariantWatch;
 	/** The agents the invariant was last read with. */
@@ -464,6 +497,24 @@ export class OrchestratorService {
 	#usage: UsageLimitsWire = { clis: [] };
 	/** A look at the readout when the window that made saving resets. */
 	#resetTimer: { cancel(): void } | undefined;
+	/** The items as last read (`ports.invariant`): a task's PR rows read them. */
+	#items: readonly ItemFacts[] | undefined;
+	/**
+	 * Each task an answer is being handled for, or was last (`#settling`):
+	 * when it was last seen in hand, and whether a fork handled it.
+	 */
+	readonly #relayed = new Map<number, { at: number; fork: boolean }>();
+	#settleTimer: { cancel(): void } | undefined;
+	/** `task id + URL` DevHub linked once (`#autoLinkPulls`). */
+	readonly #autoLinked = new Set<string>();
+	/** The nightly switch's next hour (`[orchestrator.auto_off]`). */
+	#autoOffTimer: { cancel(): void } | undefined;
+	/** The hour whose switch was made (or was current at launch): once each. */
+	#autoOffSlot: number | undefined;
+	/** When the nightly switch last turned it off, until the person chooses. */
+	#autoOffAt: number | undefined;
+	/** The nightly switches, for `orchestrator events` (never delivered). */
+	readonly #modeNotes: EventLogView[] = [];
 	/** The requests handed to the dispatcher this run (held or delivered). */
 	readonly #queuedRequests = new Set<number>();
 	/**
@@ -471,27 +522,26 @@ export class OrchestratorService {
 	 * board): the next review counts from it, or from the last review.
 	 */
 	#startedAt: number | undefined;
-	/** When the review was last asked for (dispatched): asked once. */
-	#reviewAskedAt: number | undefined;
 	/** The open tasks that may be stale, since when, and why. */
 	#stale = new Map<
 		number,
-		{ readonly since: number; readonly reasons: readonly StaleReason[] }
+		{
+			readonly since: number;
+			readonly reasons: readonly StaleReason[];
+			/** Every item it links is closed or merged: `task.maybe_done`. */
+			readonly allDone: boolean;
+		}
 	>();
-	/**
-	 * The items each open task links that DevHub has seen open, by URL key:
-	 * one seen closing (closed, merged) is a `task.obsolete`, once.
-	 */
-	readonly #seenOpen = new Map<number, Set<string>>();
-	/**
-	 * The closed items each open task links that its `task.obsolete` has
-	 * said, as `<URL key> <closed|merged>`: each closing is said once — one
-	 * closed when first read too (`firstRead`) — and one that opens again is
-	 * forgotten, so its next closing is said. Kept in the tasks file
-	 * (`obsoleteTold`), so a restart does not say it again; read from it on
-	 * the first look.
-	 */
-	#obsoleteTold: Map<number, Set<string>> | undefined;
+	/** Each deadline's risk as last read: the graph's flags, the review's lines. */
+	#behind = new Map<number, "behind" | "late" | "overdue">();
+	#behindWords = new Map<number, string>();
+	/** When the plan review was last asked for (dispatched): asked once. */
+	#reviewAskedAt: number | undefined;
+	/** What the plan was at the last review: unchanged, the next is skipped. */
+	/** The plan as the last review saw it (`reviewChanges`). */
+	#reviewed: ReviewedState | undefined;
+	/** The person's acts so far: one since the last review is a change. */
+	#personActs = 0;
 	/**
 	 * The gates' `cmd:` conditions running, by `gateId␀command␀every`: the
 	 * timer to its next run, and the run under way. Brought in line with the
@@ -519,6 +569,32 @@ export class OrchestratorService {
 						...forks,
 						enabled: () => this.ports.settings().fork_deliveries,
 						busy: (agentId) => this.ports.busy?.(agentId) ?? false,
+						stale: (events) => this.#staleForFork(events),
+						fingerprint: (events) => this.#forkFingerprint(events),
+						followUp: (events) => this.#forkFollowUp(events),
+						send: (forkId, text) => {
+							this.ports.deliver(forkId, text);
+						},
+						followedUp: (label, phase, words) => {
+							this.#note({
+								type: "fork.follow_up",
+								line:
+									phase === "sent"
+										? `[fork.follow_up] ${label}: 状態がまだ続いているので、同じ fork に追跡を 1 回送った`
+										: `[fork.follow_up] ${label}: 答え「${words}」`,
+								event: { type: "fork.follow_up", label, phase, words },
+							});
+						},
+						dropped: (events) => {
+							this.events.droppedStale(events);
+						},
+						// No session to fork: init goes to the router first.
+						needsSession: () => {
+							this.events.initRouter();
+						},
+						droppedByPerson: (events) => {
+							this.events.droppedByPerson(events);
+						},
 						deliver: (agentId, text) => {
 							this.ports.deliver(agentId, text);
 						},
@@ -543,6 +619,10 @@ export class OrchestratorService {
 			},
 			forward: (agentId, texts, events) =>
 				this.#forks?.offer(agentId, { texts, events }) ?? false,
+			// The router has these: what it raises now was raised in them.
+			routed: (events) => {
+				this.#routerEvents = events;
+			},
 			...(ports.busy === undefined ? {} : { busy: ports.busy }),
 			relevant: (event) => this.#relevant(event),
 			standing: () => this.#invariant.due(),
@@ -567,6 +647,10 @@ export class OrchestratorService {
 			setTimer: ports.setTimer ?? (() => ({ cancel: () => undefined })),
 		});
 		this.timers.sync();
+		// The hour it launches in counts as switched: a launch is off anyway,
+		// and turning it on at 21:30 is the person's until 22:00.
+		this.#autoOffSlot = autoOffDue(ports.settings().auto_off, this.#now());
+		this.#armAutoOff();
 		this.#invariant = new InvariantWatch({
 			dispatch: (event) => {
 				this.events.dispatch(event);
@@ -576,6 +660,8 @@ export class OrchestratorService {
 		// A task linked, bound, parked or done changes what the invariant
 		// reads: read it again, not on the next tick.
 		ports.store.onChange(() => {
+			// A task moved: a question resting on it is withdrawn at once.
+			this.#watchPremises(this.#now());
 			this.#watchInvariant();
 			// The graph moved: the plan's next moment is armed again.
 			this.#schedule(this.#now());
@@ -589,9 +675,40 @@ export class OrchestratorService {
 
 	// --- events ---------------------------------------------------------------
 
+	/** The forks: waiting, running, and the last few that ended. */
+	forkList(): readonly ForkView[] {
+		return this.#forks?.list() ?? [];
+	}
+
+	/**
+	 * The person drops a waiting delivery, or a failed one held (取り消し,
+	 * `orchestrator forks drop`). Their own words only with `words`.
+	 */
+	dropFork(key: string, words = false): void {
+		const forks = this.#forks;
+		const outcome = forks?.dropWaiting(key, { words }) ?? "unknown";
+		if (outcome === "unknown")
+			throw new Error(
+				`${key} is not a waiting delivery or a failed one held (orchestrator forks lists them).`,
+			);
+		if (outcome === "person")
+			throw new Error(
+				`${key} is the person's own words: dropped only when said so (--words).`,
+			);
+	}
+
+	/** Every waiting delivery but the person's own words: dropped. */
+	dropWaitingForks(): readonly string[] {
+		return this.#forks?.dropAllWaiting() ?? [];
+	}
+
 	/** The last `last` events, oldest first, with what came of each. */
 	eventLog(last: number): readonly EventLogView[] {
-		return this.events.recent(last).map((entry) => this.#view(entry));
+		const all = [
+			...this.events.recent(last).map((entry) => this.#view(entry)),
+			...this.#modeNotes,
+		].sort((a, b) => a.at - b.at);
+		return all.slice(Math.max(0, all.length - last));
 	}
 
 	/** `orchestrator emit`: a `custom.*` event, like any source's. */
@@ -623,29 +740,11 @@ export class OrchestratorService {
 
 	/**
 	 * Whether a pending event still needs the orchestrator, by live state,
-	 * just before it goes: a task no longer 待機, a window reset — these need
-	 * nothing any more.
+	 * just before it goes: an agent handed over and taken back while it
+	 * waited needs nothing any more.
 	 */
 	#relevant(event: OrchestratorEvent): boolean {
 		switch (event.type) {
-			case "task.runnable": {
-				const task = this.#store().task(event.task.id);
-				return (
-					task !== undefined &&
-					task.done === undefined &&
-					this.plan().taskState(task.id) === "runnable"
-				);
-			}
-			case "task.obsolete": {
-				const task = this.#store().task(event.task.id);
-				return task !== undefined && task.done === undefined;
-			}
-			case "usage.threshold":
-				return usageThresholdRelevant(
-					event,
-					this.ports.usageWindow?.(event.cli, event.window),
-					this.#now(),
-				);
 			// Handed over, or taken back, and still so (it waited while off).
 			case "agent_managed":
 			case "agent_unmanaged": {
@@ -660,6 +759,111 @@ export class OrchestratorService {
 			default:
 				return true;
 		}
+	}
+
+	/**
+	 * Whether a delivery a fork waited to take has gone stale before it
+	 * started: every line of it no longer so — a change whose subject is no
+	 * longer in that state (it settled, or its reason moved on), or a line
+	 * `relevant` would drop. The person's words never are.
+	 */
+	/**
+	 * What a fork's subjects stand as, as one string: each task's whole
+	 * record (an edit, an agent bound, a memo all move it), the gates (a
+	 * `task gate wait` moves its `checked`), an agent's task and whether it
+	 * is managed, the tasks linking an item. Equal at the start and the end
+	 * of the fork's turn: nothing moved them.
+	 */
+	#forkFingerprint(events: readonly OrchestratorEvent[]): string {
+		const store = this.#store();
+		const parts = [...forkSubjects(events)].sort().map((subject) => {
+			// A gate.check is about every gate it names: their checks.
+			if (subject === "gate checks") return [subject, store.gates()];
+			const [kind, ...rest] = subject.split(" ");
+			const id = rest.join(" ");
+			switch (kind) {
+				case "task":
+					return [subject, store.task(Number(id))];
+				case "gate":
+					return [subject, store.gate(Number(id))];
+				case "agent":
+					return [
+						subject,
+						store.taskOfAgent(id)?.id,
+						this.#invariantAgents.find((one) => one.id === id)?.managed,
+					];
+				case "item":
+					return [
+						subject,
+						store
+							.tasks()
+							.filter((one) =>
+								one.links.some((link) => itemLinkKey(link) === id),
+							)
+							.map((one) => one.id),
+					];
+				default:
+					return [subject];
+			}
+		});
+		return JSON.stringify(parts);
+	}
+
+	/**
+	 * The follow-up for a fork whose state still holds when its turn ended
+	 * (`followUpMessage`): only a state (`isState`) that still stands; none
+	 * while off. In saving too: it is the same fork, its cache warm.
+	 */
+	#forkFollowUp(events: readonly OrchestratorEvent[]): string | undefined {
+		if (this.#mode.mode === "off") return undefined;
+		const due = this.#invariant.due();
+		const holding = events.filter(
+			(event) =>
+				isState(event) &&
+				due.some(
+					(one) =>
+						one.type === event.type && subjectOf(one) === subjectOf(event),
+				),
+		);
+		if (holding.length === 0) return undefined;
+		return followUpMessage(
+			holding.map((event) => ({
+				subject: subjectOf(event),
+				state: event.type,
+			})),
+		);
+	}
+
+	/** A line of DevHub's own in `orchestrator events`, beside the events. */
+	#note(note: {
+		type: string;
+		line: string;
+		event: Record<string, unknown>;
+	}): void {
+		this.#modeNotes.push({
+			seq: 0,
+			at: this.#now(),
+			type: note.type,
+			fate: "noted",
+			line: note.line,
+			event: note.event,
+		});
+		if (this.#modeNotes.length > 20) this.#modeNotes.shift();
+	}
+
+	#staleForFork(events: readonly OrchestratorEvent[]): boolean {
+		if (events.length === 0) return false;
+		return events.every((event) => {
+			if (isHumanInput(event)) return false;
+			if (isState(event))
+				return !this.#invariant
+					.due()
+					.some(
+						(one) =>
+							one.type === event.type && subjectOf(one) === subjectOf(event),
+					);
+			return !this.#relevant(event);
+		});
 	}
 
 	/**
@@ -690,6 +894,7 @@ export class OrchestratorService {
 		).catch(() => undefined);
 		const request = message?.text?.trim();
 		const status = agent ?? live!;
+		this.#personActs += 1;
 		this.events.dispatch({
 			type: managed ? "agent_managed" : "agent_unmanaged",
 			agent: { id: agentId, name: agent?.name ?? live!.name },
@@ -726,8 +931,78 @@ export class OrchestratorService {
 	 * How many held lines went out, turning it on.
 	 */
 	setMode(mode: OrchestratorMode): number {
+		this.#autoOffAt = undefined;
 		const changes = this.#mode.choose(mode, this.#over());
-		return this.#apply(changes);
+		const delivered = this.#apply(changes);
+		// The note goes with the person's choice, whatever it changed.
+		if (changes.length === 0) this.publish();
+		return delivered;
+	}
+
+	/**
+	 * The machine woke: a nightly switch whose hour passed in its sleep is
+	 * made now, if the window still holds.
+	 */
+	wake(): void {
+		this.#checkAutoOff();
+	}
+
+	/** When the nightly switch turned it off (still off), and the next. */
+	get autoOff(): { readonly at?: number; readonly nextAt?: number } {
+		const next =
+			this.#mode.mode === "off"
+				? undefined
+				: nextAutoOffAt(this.ports.settings().auto_off, this.#now());
+		return {
+			...(this.#autoOffAt === undefined || this.#mode.mode !== "off"
+				? {}
+				: { at: this.#autoOffAt }),
+			...(next === undefined ? {} : { nextAt: next }),
+		};
+	}
+
+	/**
+	 * The nightly switch (`[orchestrator.auto_off]`): at an hour on the hour
+	 * in the window, a mode that is not off goes off, by the same path as
+	 * the person choosing off. Each hour once: turned on again after it, it
+	 * stays on until the next hour. Never on.
+	 */
+	#checkAutoOff(): void {
+		const now = this.#now();
+		const slot = autoOffDue(this.ports.settings().auto_off, now);
+		if (slot !== undefined && slot !== this.#autoOffSlot) {
+			this.#autoOffSlot = slot;
+			const change = this.#mode.switchOff(slot);
+			if (change !== undefined) {
+				this.#autoOffAt = slot;
+				const from = change.from;
+				this.#apply([change]);
+				const window = this.ports.settings().auto_off;
+				this.#modeNotes.push({
+					seq: 0,
+					at: now,
+					type: "mode.auto_off",
+					fate: "noted",
+					line: `[mode.auto_off] ${clockAt(slot, now)} に夜間の自動 Off (auto_off ${window.from}–${window.until}): ${from} → off。次に入れるのは人`,
+					event: { type: "mode.auto_off", from, at: slot },
+				});
+				if (this.#modeNotes.length > 20) this.#modeNotes.shift();
+			}
+		}
+		this.#armAutoOff();
+	}
+
+	#armAutoOff(): void {
+		this.#autoOffTimer?.cancel();
+		this.#autoOffTimer = undefined;
+		const setTimer = this.ports.setTimer;
+		const next = nextAutoOffAt(this.ports.settings().auto_off, this.#now());
+		if (setTimer === undefined || next === undefined) return;
+		// A timer late from a sleep is caught at the wake (`wake`), or here.
+		this.#autoOffTimer = setTimer(Math.max(1_000, next - this.#now()), () => {
+			this.#autoOffTimer = undefined;
+			this.#checkAutoOff();
+		});
 	}
 
 	// --- tasks ---------------------------------------------------------------------
@@ -764,6 +1039,100 @@ export class OrchestratorService {
 	}
 
 	/**
+	 * The run queue (`docs/orchestrator.md`, "The run queue"), like a
+	 * kernel's: the open tasks that can be worked on now — runnable, no open
+	 * question — split into **running** (an agent of it at work: it holds a
+	 * slot), **idle** (its agents open but none at work: a child that ended
+	 * its turn waits for its next instruction, so it holds no slot; it is
+	 * `task.stalled`, the orchestrator's cue) and **queued** (no agent open
+	 * on it), the queue in the order the orchestrator set (`task order`) and
+	 * then oldest first. At most `limit` run at once — `max_running` in
+	 * full, at most `SAVING_MAX_RUNNING` in saving and off — so the head of
+	 * the queue, as many as there are free slots, is **scheduled**: due to
+	 * start, and only a scheduled task is given a new agent. Work that goes
+	 * on with an agent the task already has (the next instruction, an
+	 * answer, a gate met) and the person's own starts are never refused, and
+	 * count: the count may go over the limit, and then nothing is scheduled
+	 * until it is back under. A task waiting for the person's answer is
+	 * blocked on I/O and takes no slot, and is in no queue.
+	 */
+	runQueue(): {
+		readonly running: readonly number[];
+		/** Runnable, its agents open but none at work: no slot. */
+		readonly idle: readonly number[];
+		readonly queue: readonly number[];
+		readonly limit: number;
+		readonly scheduled: ReadonlySet<number>;
+		/** Every open task in the plan order, waiting for an answer or not. */
+		readonly order: readonly number[];
+	} {
+		const agents = this.ports.agents();
+		const live = new Set(agents.map((one) => one.id));
+		// At work: working (or with work of its own in the background), not
+		// on its way out, and not upkeep (`/compact`, the past replayed).
+		const working = new Set(
+			agents
+				.filter(
+					(one) =>
+						agentAtWork(one.status) &&
+						!one.stopping &&
+						one.maintenance !== true,
+				)
+				.map((one) => one.id),
+		);
+		const ready = this.#store()
+			.tasks()
+			.filter((one) => one.done === undefined)
+			.filter((one) => this.statusOf(one) === "in_progress");
+		const running = ready
+			.filter((one) => one.agents.some((agent) => working.has(agent.agentId)))
+			.map((one) => one.id);
+		const idle = ready
+			.filter(
+				(one) =>
+					!running.includes(one.id) &&
+					one.agents.some((agent) => live.has(agent.agentId)),
+			)
+			.map((one) => one.id);
+		const order = this.#store().queue;
+		const rank = (id: number) => {
+			const at = order.indexOf(id);
+			return at < 0 ? order.length + id : at;
+		};
+		const queue = ready
+			.map((one) => one.id)
+			.filter((id) => !running.includes(id) && !idle.includes(id))
+			.sort((a, b) => rank(a) - rank(b) || a - b);
+		const full = this.#mode.mode === "full";
+		const max = this.ports.settings().max_running;
+		const limit = full ? max : Math.min(SAVING_MAX_RUNNING, max);
+		// Questions open to the person hold nothing back: a task awaiting an
+		// answer takes no slot, and what does not need them goes on.
+		const free = Math.max(0, limit - running.length);
+		const ids = new Set(
+			this.#store()
+				.tasks()
+				.filter((one) => one.done === undefined)
+				.map((one) => one.id),
+		);
+		return {
+			running,
+			idle,
+			queue,
+			limit,
+			scheduled: new Set(queue.slice(0, free)),
+			order: [...ids].sort((a, b) => rank(a) - rank(b) || a - b),
+		};
+	}
+
+	/** `task order T1 T2 …`: these to the front of the run queue, in order. */
+	orderQueue(ids: readonly number[]): readonly number[] {
+		this.#store().orderQueue(ids);
+		this.observe();
+		return this.runQueue().queue;
+	}
+
+	/**
 	 * The orchestrator dispatches only runnable tasks: refused, naming what
 	 * it waits for, when task `id` is waiting in the plan.
 	 */
@@ -788,6 +1157,69 @@ export class OrchestratorService {
 		return gate === undefined
 			? refWords(ref)
 			: `gate=${String(gate.id)} (${gate.conditions.map(conditionShort).join(" / ")}, by ${satisfierWords(gate.by)})`;
+	}
+
+	/**
+	 * Why a task, as `task new` would make it (or `task edit --scope` would
+	 * leave it), has no place in the plan, if it has none: no deadline of its
+	 * own nor a task after it that has one (unplaced), or a scope two tasks
+	 * that may run at once both change (an unordered overlap). The command
+	 * line refuses it with this; DevHub's own (the person's request) is
+	 * placed by the orchestrator afterwards.
+	 */
+	placementProblem(request: {
+		readonly id?: number;
+		readonly title?: string;
+		readonly scope?: readonly string[];
+		readonly after?: readonly NodeRef[];
+		readonly before?: readonly NodeRef[];
+		readonly deadline?: number;
+	}): string | undefined {
+		const file = this.#store().file;
+		const now = this.#now();
+		const id = request.id ?? file.nextTask;
+		const scope = request.scope?.map(normalizeScope);
+		const tasks: readonly PlanTask[] =
+			request.id === undefined
+				? [
+						...file.tasks,
+						{
+							id,
+							title: request.title ?? "",
+							createdAt: now,
+							...(scope === undefined || scope.length === 0 ? {} : { scope }),
+							...(request.deadline === undefined
+								? {}
+								: {
+										deadline: { at: request.deadline, setAt: now, weight0: 1 },
+									}),
+						},
+					]
+				: file.tasks.map((one): PlanTask => {
+						if (one.id !== id || scope === undefined) return one;
+						const { scope: _old, ...rest } = one;
+						return scope.length === 0 ? rest : { ...rest, scope };
+					});
+		const self = taskRef(id);
+		const plan = new Plan({
+			tasks,
+			gates: file.gates,
+			edges: [
+				...file.edges,
+				...(request.after ?? []).map((from) => ({ from, to: self })),
+				...(request.before ?? []).map((to) => ({ from: self, to })),
+			],
+		});
+		if (request.id === undefined && plan.unplaced().includes(id))
+			return `it has no place in the plan: no deadline of its own (--deadline <datetime>) and no task after it that has one (--before <task>, a goal or a task before one). Every task is placed when it is made`;
+		const conflict = plan
+			.scopeConflicts()
+			.find((one) => one.a === id || one.b === id);
+		if (conflict !== undefined) {
+			const other = conflict.a === id ? conflict.b : conflict.a;
+			return `its scope (${conflict.scopes.join(", ")}) overlaps task=${String(other)}'s, and nothing orders the two: they could run at once on the same paths. Put it after or before that task (--after ${String(other)} / --before ${String(other)}), or change the scope`;
+		}
+		return undefined;
 	}
 
 	newTask(request: NewPlannedTask): Task {
@@ -817,10 +1249,56 @@ export class OrchestratorService {
 	}
 
 	newGate(request: NewGate): Gate {
-		const gate = this.#store().createGate(request, this.#now());
+		const gate = this.#store().createGate(
+			this.#laneChecked(request),
+			this.#now(),
+		);
 		// A condition already true is met at once.
 		this.observe();
 		return this.#store().gate(gate.id) ?? gate;
+	}
+
+	/**
+	 * A lane gate's items checked against the quiet lanes as last read: one
+	 * read as on no registered Project, closed, or in no quiet lane is
+	 * refused (the person decides the lane, on the board); one not read yet
+	 * slips through, and is met on the next read if it is not in one. Each
+	 * condition names the item by the URL read (an Issue or a pull request)
+	 * and the lane it is in.
+	 */
+	#laneChecked(request: NewGate): NewGate {
+		if (!request.conditions.some((one) => one.kind === "lane-left"))
+			return request;
+		const lanes = this.ports.settings().github.quiet_lanes;
+		if (lanes.length === 0)
+			throw new GateConditionError(
+				"lane-left: waits on a card leaving a quiet lane, and there is none: [orchestrator.github] quiet_lanes is empty. The person chooses the quiet lanes (Settings → Orchestrator); a task is parked only where they put it. Nothing was changed.",
+			);
+		const byKey = itemsByKey(this.#items);
+		return {
+			...request,
+			conditions: request.conditions.map((condition) => {
+				if (condition.kind !== "lane-left") return condition;
+				const key = issueUrlKey(condition.item);
+				const pull = key.replace(/\/issues\/(\d+)$/u, "/pull/$1");
+				const item = byKey.get(key) ?? byKey.get(pull);
+				const standing = laneStanding(item, lanes);
+				const ref = itemRef(condition.item);
+				if (standing.kind === "none")
+					throw new GateConditionError(
+						`lane-left:${ref} is on no registered Project: a lane gate waits on a card the person put in a quiet lane on the board, and this one is on no board. Nothing was changed.`,
+					);
+				if (standing.kind === "out")
+					throw new GateConditionError(
+						`lane-left:${ref} is not in a quiet lane (${standing.why}; the quiet lanes: ${lanes.map((one) => `${one.project} ${one.status}`).join(", ")}). The person decides the lane, on the board: a task is parked only when its card is where they put it. Leave the task to be driven, or ask the person. Nothing was changed.`,
+					);
+				return {
+					kind: "lane-left" as const,
+					item: item?.item.url ?? condition.item,
+					...(standing.kind === "quiet" ? { lane: standing.lane } : {}),
+				};
+			}),
+		};
 	}
 
 	/** `task gate pass`: the orchestrator says the gate's condition came. */
@@ -835,65 +1313,18 @@ export class OrchestratorService {
 		return this.#store().editGate(id, edit);
 	}
 
+	/**
+	 * `task gate wait`: a gate DevHub cannot check, checked by the
+	 * orchestrator and not met yet — the check recorded with what was
+	 * checked; the next is its interval from now (`Plan.checkDueAt`).
+	 */
+	waitGate(id: number, note: string): Gate {
+		return this.#store().gateChecked(id, note, this.#now());
+	}
+
 	removeGate(id: number): void {
 		this.#stopCommands(id);
 		this.#store().removeGate(id, this.#now());
-	}
-
-	/**
-	 * A merge conflict between tasks `a` and `b`, reported: an integration
-	 * task, owned by `owner` (by full id; else the live agent of the open
-	 * one), so the person never resolves merges (`TaskStore.integrate`).
-	 */
-	integrate(request: {
-		readonly a: number;
-		readonly b: number;
-		readonly scopes: readonly string[];
-		readonly owner?: string;
-		readonly note?: string;
-	}): Task {
-		const names = new Map(this.ports.agents().map((one) => [one.id, one.name]));
-		const open = [request.b, request.a]
-			.map((id) => this.#store().requireTask(id))
-			.filter((one) => one.done === undefined);
-		const owner =
-			request.owner ??
-			open
-				.flatMap((one) => [...one.agents].reverse())
-				.find((agent) => names.has(agent.agentId))?.agentId;
-		const made = this.#store().integrate(
-			{
-				a: request.a,
-				b: request.b,
-				scopes: request.scopes,
-				...(owner === undefined
-					? {}
-					: {
-							owner: {
-								agentId: owner,
-								name: names.get(owner) ?? owner.slice(0, 8),
-							},
-						}),
-				...(request.note === undefined ? {} : { note: request.note }),
-			},
-			this.#now(),
-		);
-		const titled = (id: number) => ({
-			id,
-			title: this.#store().task(id)?.title ?? "",
-		});
-		this.events.dispatch({
-			type: "task.integration",
-			task: { id: made.id, title: made.title },
-			between: [titled(request.a), titled(request.b)],
-			...(owner === undefined
-				? {}
-				: {
-						owner: { id: owner, name: names.get(owner) ?? owner.slice(0, 8) },
-					}),
-			scopes: made.scope ?? [],
-		});
-		return made;
 	}
 
 	linkTask(
@@ -945,6 +1376,8 @@ export class OrchestratorService {
 				readonly task: Task;
 				readonly agent: TaskAgent;
 				readonly live?: string;
+				/** Why this one, for `task=T` (`pickTaskAgent`), and the others. */
+				readonly pick?: TaskAgentPick;
 		  }
 		| undefined {
 		const liveIds = new Set(this.ports.agents().map((one) => one.id));
@@ -956,12 +1389,12 @@ export class OrchestratorService {
 		const typed = /^(?:task=|#|T)(\d{1,9})$/u.exec(text.trim());
 		if (typed !== null) {
 			const task = this.#store().requireTask(Number(typed[1]));
-			const agent = task.agents.at(-1);
-			if (agent === undefined)
+			const pick = this.#store().pickAgent(task.id);
+			if (pick === undefined)
 				throw new Error(
 					`no agent has worked on task #${String(task.id)}: start one (agent new --task ${String(task.id)} / issue assign --task ${String(task.id)}).`,
 				);
-			return answer(task, agent);
+			return { ...answer(task, pick.agent), pick };
 		}
 		const id = text.trim();
 		const matches: { task: Task; agent: TaskAgent }[] = [];
@@ -979,6 +1412,18 @@ export class OrchestratorService {
 				`${JSON.stringify(id)} names more than one agent of a task: ${[...new Set(matches.map((one) => `${one.agent.agentId} (${one.agent.name})`))].join(", ")}.`,
 			);
 		return answer(matches[0]!.task, matches[0]!.agent);
+	}
+
+	/**
+	 * The agent task `taskId` names (`pickTaskAgent`); `liveOnly`: among
+	 * those open now (to send to or read). Undefined: none.
+	 */
+	pickAgent(taskId: number, liveOnly = false): TaskAgentPick | undefined {
+		const live = new Set(this.ports.agents().map((one) => one.id));
+		return this.#store().pickAgent(
+			taskId,
+			liveOnly ? (agent) => live.has(agent.agentId) : undefined,
+		);
 	}
 
 	/**
@@ -1063,14 +1508,17 @@ export class OrchestratorService {
 		let delivered = 0;
 		for (const change of changes) {
 			// A review that came due while off goes with the turn-on's delivery.
-			if (change.from === "off") this.#announceTriage(this.#now());
+			if (change.from === "off") this.#announceReview(this.#now());
+			// The slots follow the mode: the states read again before they go.
+			this.#runCache = undefined;
+			this.#watchInvariant();
 			delivered += this.events.setMode(change.to);
 			this.ports.log?.(
-				`[devhub] orchestrator mode ${change.from} → ${change.to} (${change.by === "person" ? "chosen" : change.to === "saving" ? "usage over saving_threshold" : "usage back under"})`,
+				`[devhub] orchestrator mode ${change.from} → ${change.to} (${change.by === "person" ? "chosen" : change.by === "clock" ? "auto_off: the nightly switch" : change.to === "saving" ? "usage over saving_threshold" : "usage back under"})`,
 			);
 		}
 		this.#armReset();
-		// A review due while off goes now that it is on.
+		// The plan's next moment, the review's among it, armed again.
 		if (changes.length > 0) this.#schedule(this.#now());
 		if (changes.length > 0) {
 			const last = changes.at(-1)!;
@@ -1099,20 +1547,20 @@ export class OrchestratorService {
 		);
 	}
 
-	// --- the review (triage) -------------------------------------------------------
+	// --- the plan review ------------------------------------------------------------
 
 	/** When the last review went to the orchestrator (kept across launches). */
-	get triagedAt(): number | undefined {
+	get lastReviewAt(): number | undefined {
 		return this.#store().reviewedAt;
 	}
 
 	/**
-	 * When the next review is due (`triage.ts`): `review_interval` after the
+	 * When the next review is due (`planReview.ts`): `state_resend` after the
 	 * last review, the orchestrator's start or the last ask, whichever is
 	 * latest. Undefined while off, with the review off, or with no
 	 * orchestrator.
 	 */
-	get nextTriageAt(): number | undefined {
+	get nextReviewAt(): number | undefined {
 		if (this.orchestratorAgentId === undefined) return undefined;
 		const anchors = [
 			this.#store().reviewedAt,
@@ -1122,40 +1570,71 @@ export class OrchestratorService {
 		return nextReviewAt(
 			this.#mode.mode,
 			anchors.length === 0 ? undefined : Math.max(...anchors),
-			reviewIntervalMs(this.ports.settings().review_interval),
+			reviewIntervalMs(this.ports.settings().state_resend),
 			this.#now(),
 		);
 	}
 
-	/** Its time came: ask the orchestrator to look at every open task again. */
-	#announceTriage(now: number): void {
-		const due = this.nextTriageAt;
+	/**
+	 * Its time came: while any task is open, the plan review
+	 * (`plan.review`), an event — re-check the order and the deadlines,
+	 * restructure, say what changed. No open task: nothing goes.
+	 */
+	#announceReview(now: number): void {
+		const due = this.nextReviewAt;
 		if (due === undefined || due > now) return;
 		this.#reviewAskedAt = now;
-		this.#observeStale();
-		const previous = this.#store().reviewedAt;
-		const tasks: TriageTask[] = this.#store()
+		const open = this.#store()
 			.tasks()
-			.filter((one) => one.done === undefined)
-			.map((one) => {
-				const stale = this.#stale.get(one.id);
-				return {
-					id: one.id,
-					title: one.title,
-					status: this.statusOf(one) as TriageTask["status"],
-					...(stale === undefined
-						? {}
-						: {
-								stale: stale.reasons.map(staleWords),
-								...(previous !== undefined && stale.since <= previous
-									? { overdue: true }
-									: {}),
-							}),
-				};
-			});
+			.filter((one) => one.done === undefined).length;
+		if (open === 0) return;
+		this.#watchBehind(now);
+		// Nothing moved since the last review: no task, edge, gate, risk or
+		// order changed, nobody finished, the person did nothing — a review
+		// would find what the last did (a night waiting on the person).
+		const state: ReviewedState = {
+			tasks: new Map(
+				this.#store()
+					.tasks()
+					.map((one) => [
+						one.id,
+						{
+							rev: one.rev,
+							open: one.done === undefined,
+							agents: one.agents.length,
+						},
+					]),
+			),
+			edges: JSON.stringify(this.#store().file.edges),
+			// Met gates are deleted: their records on the tasks.
+			met: new Set(
+				this.#store()
+					.tasks()
+					.flatMap((one) =>
+						(one.history ?? [])
+							.filter((met) => met.emptied !== true)
+							.map((met) => met.gate),
+					),
+			),
+			gates: this.#store().gates().length,
+			risks: new Map(this.#behindWords),
+			order: JSON.stringify(this.#store().queue),
+			person: this.#personActs,
+		};
+		const changed = reviewChanges(this.#reviewed, state);
+		if (changed !== undefined && changed.length === 0) {
+			this.ports.log?.(
+				"[devhub] orchestrator plan review skipped: nothing changed since the last one",
+			);
+			return;
+		}
+		this.#reviewed = state;
+		// What changed, in a line; the plan itself is read when the fork runs
+		// (`task plan`), so nothing in the line goes stale while it waits.
 		this.events.dispatch({
-			type: "triage",
-			...(tasks.length === 0 ? {} : { tasks }),
+			type: "plan.review",
+			open,
+			changed: changed ?? ["前回の見直しがない (起動後の最初)"],
 		});
 	}
 
@@ -1206,8 +1685,98 @@ export class OrchestratorService {
 
 	// --- escalations ---------------------------------------------------------
 
-	raise(request: NewEscalation): Escalation {
-		return this.#store().raise(request, this.#now());
+	/**
+	 * A question to the person. On a task with agents it names its contact
+	 * agent, one of them (`--agent`): the agent it is from, whose pill it
+	 * shows, and whom the answer is for. DevHub's own takes the one the task
+	 * names (`pickTaskAgent`).
+	 */
+	raise(
+		request: NewEscalation & {
+			/** The agent that ran `escalation new`: a fork, the router, another. */
+			readonly raisedBy?: string;
+		},
+	): Escalation {
+		const { raisedBy, ...asked } = request;
+		request = { ...asked, cause: this.#causeOf(raisedBy, asked.byDevhub) };
+		const agentId =
+			request.agentId ??
+			(request.byDevhub === true && this.#store().task(request.taskId)
+				? this.#store().pickAgent(request.taskId)?.agent.agentId
+				: undefined);
+		this.#checkContact(request.taskId, agentId);
+		return this.#store().raise(
+			{ ...request, ...(agentId === undefined ? {} : { agentId }) },
+			this.#now(),
+		);
+	}
+
+	/**
+	 * What an escalation raised by `raisedBy` was raised in: the delivery
+	 * the fork was handling (and whether in its follow-up); for the router,
+	 * what was last delivered to it, else its conversation with the person;
+	 * DevHub's own (a deadline); else unknown — never a guess.
+	 */
+	#causeOf(
+		raisedBy: string | undefined,
+		byDevhub: true | undefined,
+	): EscalationCause {
+		if (byDevhub === true)
+			return { kinds: ["devhub"], words: "DevHub (期限が過ぎた)" };
+		const fork =
+			raisedBy === undefined ? undefined : this.#forks?.deliveryOf(raisedBy);
+		if (fork !== undefined)
+			return {
+				...deliveryCause(fork.events, this.#store()),
+				fork: fork.key,
+				...(fork.followUp ? { followUp: true as const } : {}),
+			};
+		if (raisedBy !== undefined && raisedBy === this.orchestratorAgentId)
+			return this.#routerEvents === undefined
+				? { kinds: ["router"], words: "ルーター (人との会話)" }
+				: {
+						...deliveryCause(this.#routerEvents, this.#store()),
+						words: `ルーター: ${deliveryCause(this.#routerEvents, this.#store()).words}`,
+					};
+		return { kinds: ["unknown"], words: "unknown" };
+	}
+
+	/** What was last delivered to the router itself (not forked). */
+	#routerEvents: readonly OrchestratorEvent[] | undefined;
+
+	/** `escalation edit ID --agent A`: another of the task's agents to contact. */
+	editEscalation(id: number, change: { readonly agentId: string }): Escalation {
+		const one = this.#store().requireEscalation(id);
+		if (!isPending(one))
+			throw new Error(
+				`#${String(id)} is closed: only an open question's contact agent can change.`,
+			);
+		this.#checkContact(one.taskId, change.agentId);
+		const edited = this.#store().setEscalationAgent(id, change.agentId);
+		this.publish();
+		return edited;
+	}
+
+	#checkContact(taskId: number, agentId: string | undefined): void {
+		const agents = this.#store().task(taskId)?.agents ?? [];
+		if (agents.length === 0) {
+			if (agentId !== undefined)
+				throw new Error(
+					`task=${String(taskId)} has no agent: --agent names one of the task's (bind or start one first, or leave --agent out).`,
+				);
+			return;
+		}
+		const names = agents
+			.map((one) => `${one.agentId} (${one.name})`)
+			.join(", ");
+		if (agentId === undefined)
+			throw new Error(
+				`--agent is required: the agent this question is from and the answer is for, one of task=${String(taskId)}'s: ${names}. The one the task names (${pickWords(this.#store().pickAgent(taskId)!)}): ${this.#store().pickAgent(taskId)!.agent.agentId}.`,
+			);
+		if (!agents.some((one) => one.agentId === agentId))
+			throw new Error(
+				`${agentId} is not an agent of task=${String(taskId)}: --agent is one of ${names}.`,
+			);
 	}
 
 	withdraw(id: number, note: string | undefined): Escalation {
@@ -1230,9 +1799,12 @@ export class OrchestratorService {
 	/**
 	 * The person's answer, from the window. "Yes" is checked against its
 	 * premise — the branch heads read now — and carried out, or, the
-	 * premise moved, withdrawn and said (`escalation_withdrawn`); words are
-	 * the orchestrator's to act on. An answer to one already closed changes
-	 * nothing and tells nothing (`escalationRules.ts`).
+	 * premise moved (an answer in the race with DevHub's withdrawal),
+	 * nothing is carried out and it is withdrawn; words are the
+	 * orchestrator's to act on. Either way the orchestrator is told as
+	 * `escalation_answered`, with what moved when it had. An answer to one
+	 * already closed changes nothing and tells nothing
+	 * (`escalationRules.ts`).
 	 */
 	async answer(id: number, markdown: string): Promise<Escalation> {
 		const asked = this.#store().requireEscalation(id);
@@ -1250,23 +1822,28 @@ export class OrchestratorService {
 			this.#now(),
 			read,
 		);
-		if (outcome.kind === "unchanged") return answered;
+		// DevHub withdrew it a moment before (the window had not caught up):
+		// the person's words still go, once, with what moved.
+		const late =
+			outcome.kind === "unchanged" &&
+			withdrawnMoved(answered) &&
+			!this.#answeredLate.has(id);
+		if (outcome.kind === "unchanged" && !late) return answered;
+		if (late) this.#answeredLate.add(id);
 		const task = this.#store().task(answered.taskId);
-		if (outcome.kind === "stale") {
-			this.events.dispatch({
-				type: "escalation_withdrawn",
-				task: {
-					id: answered.taskId,
-					...(task === undefined ? {} : { title: task.title }),
-				},
-				escalationId: answered.id,
-				title: answered.title,
-				reasons: outcome.reasons,
-			});
-			this.observe();
-			return answered;
-		}
+		const moved =
+			outcome.kind === "stale"
+				? outcome.reasons
+				: outcome.kind === "answered"
+					? outcome.moved
+					: late
+						? answered.withdrawn?.stale
+						: undefined;
 		const names = new Map(this.ports.agents().map((one) => [one.id, one.name]));
+		this.#personActs += 1;
+		// Unfrozen: the orchestrator's first chance comes with this delivery
+		// (`#settling`); a fork that takes it up extends it to its end.
+		this.#relayed.set(answered.taskId, { at: this.#now(), fork: false });
 		this.events.dispatch({
 			type: "escalation_answered",
 			task: {
@@ -1275,10 +1852,18 @@ export class OrchestratorService {
 			},
 			escalationId: answered.id,
 			title: answered.title,
-			// Named as the person sees them, with the id to address them by.
+			// Named as the person sees them, with the id to address them by:
+			// the contact agent alone when it runs, else the task's that run.
 			agents: (task?.agents ?? [])
 				.filter((one) => names.has(one.agentId))
+				.filter(
+					(one) =>
+						answered.agentId === undefined ||
+						!names.has(answered.agentId) ||
+						one.agentId === answered.agentId,
+				)
 				.map((one) => ({ id: one.agentId, name: names.get(one.agentId)! })),
+			...(answered.agentId === undefined ? {} : { contact: answered.agentId }),
 			answers: [
 				{
 					text: answered.answer?.markdown ?? markdown,
@@ -1287,6 +1872,12 @@ export class OrchestratorService {
 						: { option: answered.answer.option }),
 				},
 			],
+			...(moved === undefined || moved.length === 0
+				? {}
+				: { premiseMoved: moved }),
+			...(answered.gatesReleased === undefined
+				? {}
+				: { gatesReleased: answered.gatesReleased }),
 			...(outcome.kind === "accepted" && answered.recommendation !== undefined
 				? {
 						accepted: {
@@ -1325,6 +1916,15 @@ export class OrchestratorService {
 		this.#status.clear();
 		for (const agent of agents) {
 			this.#status.set(agent.id, agent.status);
+			// A turn of work started or ended: who did the work last
+			// (`pickTaskAgent`). Upkeep is not work.
+			const previous = before.get(agent.id);
+			if (
+				previous !== undefined &&
+				(previous === "working") !== (agent.status === "working") &&
+				agent.maintenance !== true
+			)
+				this.#store().worked(agent.id, now);
 			const mark = this.#direct.get(agent.id);
 			// The person's `/compact`: upkeep they asked for, not their words.
 			if (agent.maintenance === true && mark?.armed === true)
@@ -1351,7 +1951,6 @@ export class OrchestratorService {
 			return;
 		}
 		const task = this.#store().taskOfAgent(agent.id);
-		if (task !== undefined) this.#lastWork.set(task.id, now);
 		// The orchestrator's own: bound to an open task, or managed.
 		if (!byPerson || (task === undefined && !this.#managed(agent.id))) return;
 		this.#gatherDirect(agent.id, now);
@@ -1460,6 +2059,7 @@ export class OrchestratorService {
 				: task.agents
 						.filter((one) => one.agentId !== agentId && names.has(one.agentId))
 						.map((one) => ({ id: one.agentId, name: names.get(one.agentId)! }));
+		this.#personActs += 1;
 		this.events.dispatch({
 			type: "task.human_direct",
 			...(task === undefined
@@ -1533,11 +2133,13 @@ export class OrchestratorService {
 		const agents = this.#agents();
 		this.#watchWorking(agents, now);
 		this.#forks?.observe(agents);
-		this.#announceTriage(now);
 		this.#watchDeadlines(now);
+		this.#watchPremises(now);
 		// An orchestrator restored with DevHub picks up the requests kept.
 		this.#releaseRequests();
 		this.#watchInvariant();
+		this.#watchBehind(now);
+		this.#announceReview(now);
 		this.#syncCommands();
 		this.#schedule(now);
 		// The orchestrator's status may have moved: what waits for it may go.
@@ -1568,7 +2170,7 @@ export class OrchestratorService {
 
 	/**
 	 * Events just delivered: an answer's delivery is the orchestrator's
-	 * reading of it; a request's, its being sent; a triage's, its time.
+	 * reading of it; a request's, its being sent; a plan review's, its time.
 	 */
 	#deliveredRead(events: readonly OrchestratorEvent[]): void {
 		const orchestrator = this.orchestratorAgentId;
@@ -1577,7 +2179,7 @@ export class OrchestratorService {
 				this.#store().requestSent(event.task.id, this.#now());
 				continue;
 			}
-			if (event.type === "triage") {
+			if (event.type === "plan.review") {
 				this.#store().setReviewedAt(this.#now());
 				continue;
 			}
@@ -1650,6 +2252,9 @@ export class OrchestratorService {
 	settingsChanged(): void {
 		// `saving_threshold` may have moved.
 		this.#observeMode();
+		// And the nightly window: its next hour, not the one it is in now.
+		this.#autoOffSlot = autoOffDue(this.ports.settings().auto_off, this.#now());
+		this.#armAutoOff();
 		this.observe();
 	}
 
@@ -1669,13 +2274,14 @@ export class OrchestratorService {
 				status: statuses.get(one.id) ?? one.status,
 			}));
 		const now = this.#now();
-		for (const agent of this.#invariantAgents) {
-			if (agent.stopping || !agentAtWorkStatus(agent.status)) continue;
-			const task = this.#store().taskOfAgent(agent.id);
-			if (task !== undefined) this.#lastWork.set(task.id, now);
-		}
+		const plan = this.plan();
 		this.#planNeeds = this.#readPlan(now);
+		const run = this.runQueue();
+		const settling = this.#settling(run, now);
 		const reading = readInvariant({
+			scheduled: run.scheduled,
+			slots: { running: run.running.length, limit: run.limit },
+			quietLanes: this.ports.settings().github.quiet_lanes,
 			items: source.items,
 			agents: this.#invariantAgents,
 			plan: this.#planNeeds,
@@ -1692,59 +2298,252 @@ export class OrchestratorService {
 						.escalationsOf(one.id)
 						.filter(isOpen)
 						.map((escalation) => escalation.id),
+					// What freed it: the tasks before it done, and the gates met
+					// (deleted: their record on it), the latest few.
+					freedBy: [
+						...plan
+							.preds(taskRef(one.id))
+							.filter(isTaskRef)
+							.map((ref) => `task=${String(refId(ref))} 完了`),
+						...(one.history ?? [])
+							.filter((met) => met.emptied !== true)
+							.slice(-3)
+							.map(
+								(met) =>
+									`gate=${String(met.gate)} ${met.words} が満たされて削除 (${met.how})`,
+							),
+					],
+					...(settling.has(one.id) ? { settling: true } : {}),
+					...(() => {
+						const voidGates = plan
+							.preds(taskRef(one.id))
+							.filter((ref) => !isTaskRef(ref))
+							.map(refId)
+							.filter((id) => plan.selfHeld(id) !== undefined);
+						return voidGates.length === 0 ? {} : { voidGates };
+					})(),
 				})),
 		});
 		this.#invariant.observe(reading);
+		this.#items = source.items;
+		this.#autoLinkPulls(source);
 		this.#observeStale();
-		this.#watchRunnable();
-	}
-
-	/** What a task's stall is read by (`TaskActivity`). */
-	#activity(id: number): TaskActivity | undefined {
-		const task = this.#store().task(id);
-		if (task === undefined || task.done !== undefined) return undefined;
-		const live = new Set(
-			this.#invariantAgents
-				.filter((one) => !one.stopping && agentAtWorkStatus(one.status))
-				.map((one) => one.id),
-		);
-		return {
-			active: task.agents.some((one) => live.has(one.agentId)),
-			answering: this.#store()
-				.escalationsOf(id)
-				.some((one) => isOpen(one)),
-			lastProgressAt: Math.max(
-				task.createdAt,
-				task.updatedAt,
-				this.#lastWork.get(id) ?? 0,
-				...task.agents.map((one) => one.stoppedAt ?? 0),
-			),
-		};
 	}
 
 	/**
-	 * The plan's nudges now (`model/plan.ts`): each a `needs_action`
-	 * subject of its own, said on its edge and reminded once.
+	 * The tasks just unfrozen by an answer (`InvariantTask.settling`): their
+	 * idle agents are not a stall yet, because the orchestrator has not had
+	 * its first chance to move them. A child that ended its turn waits for
+	 * its next instruction, so otherwise a runnable task whose agents are
+	 * all idle is `task.stalled` at once — that is the cue to read the
+	 * result and decide. The window is tied to the answer's handling, not
+	 * to a clock: it holds while `escalation_answered` for the task is still
+	 * held or a fork is on the task, and then for `HANDLED_SETTLE_MS` (the
+	 * agent the fork told to go on is seen to start). Delivered with no fork
+	 * (Codex, `fork_deliveries = false`), DevHub cannot see the handling
+	 * end: `STALL_GRACE_MS` from its delivery is the cap. An agent of the
+	 * task at work ends it. One timer wakes the watch when the first ends.
+	 */
+	#settling(
+		run: ReturnType<OrchestratorService["runQueue"]>,
+		now: number,
+	): ReadonlySet<number> {
+		const on = this.#mode.mode !== "off";
+		const held = this.events.held();
+		const out = new Set<number>();
+		let next: number | undefined;
+		const open = new Set<number>();
+		for (const task of this.#store().tasks()) {
+			if (task.done !== undefined) continue;
+			open.add(task.id);
+			const canMove =
+				on &&
+				this.statusOf(task) === "in_progress" &&
+				!run.running.includes(task.id);
+			if (!canMove) {
+				this.#relayed.delete(task.id);
+				continue;
+			}
+			const forked = this.#forks?.busyWith(`task ${String(task.id)}`) === true;
+			const holding = held.some(
+				(event) =>
+					event.type === "escalation_answered" && event.task.id === task.id,
+			);
+			const was = this.#relayed.get(task.id);
+			if (holding || forked) {
+				this.#relayed.set(task.id, {
+					at: now,
+					fork: forked || was?.fork === true,
+				});
+				out.add(task.id);
+				continue;
+			}
+			if (was === undefined) continue;
+			const end = was.at + (was.fork ? HANDLED_SETTLE_MS : STALL_GRACE_MS);
+			if (now >= end) {
+				this.#relayed.delete(task.id);
+				continue;
+			}
+			out.add(task.id);
+			if (next === undefined || end < next) next = end;
+		}
+		for (const id of [...this.#relayed.keys()])
+			if (!open.has(id)) this.#relayed.delete(id);
+		this.#settleTimer?.cancel();
+		this.#settleTimer = undefined;
+		const setTimer = this.ports.setTimer;
+		if (next !== undefined && setTimer !== undefined)
+			this.#settleTimer = setTimer(Math.max(1_000, next - now + 1), () => {
+				this.#settleTimer = undefined;
+				this.observe();
+			});
+		return out;
+	}
+
+	/**
+	 * Why a pull request was missing from a question: nothing put it on the
+	 * task. The orchestrator links what it is told about (`task link`), and
+	 * an agent that opened a pull request said so in its report or not at
+	 * all; the view shows the task's links only. So DevHub links, itself,
+	 * what is plainly the task's: the pull request out of the branch of one
+	 * of its agents (its Workspace's, as the Sidebar reads it), and the one
+	 * that closes an Issue it links. Once each (an unlink stands until the
+	 * next launch); no rev, so no open question is withdrawn for it.
+	 */
+	#autoLinkPulls(source: {
+		readonly items: readonly ItemFacts[] | undefined;
+		readonly agents: readonly InvariantAgent[];
+	}): void {
+		const pullOf = new Map(
+			source.agents.flatMap((one) =>
+				one.pull?.url === undefined ? [] : [[one.id, one.pull.url] as const],
+			),
+		);
+		const closing = new Map(
+			(source.items ?? []).flatMap((one) =>
+				one.kind === "issue" &&
+				one.item.url !== undefined &&
+				one.pull?.url !== undefined
+					? [[one.item.url, one.pull.url] as const]
+					: [],
+			),
+		);
+		for (const task of this.#store().tasks()) {
+			if (task.done !== undefined) continue;
+			const found = [
+				...task.agents.flatMap((agent) => {
+					const url = pullOf.get(agent.agentId);
+					return url === undefined ? [] : [url];
+				}),
+				...task.links.flatMap((link) => {
+					const url = closing.get(link);
+					return url === undefined ? [] : [url];
+				}),
+			].filter((url) => {
+				const key = `${String(task.id)} ${url}`;
+				if (task.links.includes(url) || this.#autoLinked.has(key)) return false;
+				this.#autoLinked.add(key);
+				return true;
+			});
+			if (found.length === 0) continue;
+			this.#store().autoLink(task.id, [...new Set(found)]);
+			this.ports.log?.(
+				`[devhub] orchestrator: linked task=${String(task.id)} to ${found.join(", ")} (its agents' pull request, or the one closing its Issue)`,
+			);
+		}
+	}
+
+	/**
+	 * The states the plan holds now (`model/plan.ts`), and DevHub's own:
+	 * a gate past its time (`gate.stalled`), the external gates due
+	 * (`gate.check`), a task whose links are all closed
+	 * (`task.maybe_done`).
+	 * Each line whole: what it is, why it matters, the facts, what to do,
+	 * what settles it.
 	 */
 	#readPlan(now: number): PlanNeed[] {
 		const plan = this.plan();
 		const needs: PlanNeed[] = [];
-		const titled = (id: number) => this.#store().task(id)?.title ?? "";
-		const when = (at: number) => new Date(at).toISOString().slice(0, 16);
-		for (const id of plan.unplaced())
+		const stalledRoots = plan.stalledRoots(now);
+		for (const root of stalledRoots) {
+			const blocks = root.blocks.map((id) => `task=${String(id)}`).join(",");
+			const gate = plan.gate(refId(root.ref))!;
+			const id = String(gate.id);
 			needs.push({
-				key: `t${String(id)} unplaced`,
-				node: `t${String(id)}`,
-				title: titled(id),
+				key: `${root.ref} stalled`,
+				node: root.ref,
 				breach: {
-					clause: "unplaced",
-					detail: `期限がなく、期限のあるタスクの前にもない。ゴールの前に置く (task before ${String(id)} <ゴール>) か、これがゴールなら期限を付ける (task deadline ${String(id)} <日時>)`,
+					clause: "stalled",
+					detail: `このゲート (${gate.conditions.map(conditionShort).join(" / ")}; 満たすのは ${satisfierWords(gate.by)}) が予定を過ぎても満たされていない (${root.why})。${blocks} がこれを待って止まっている: 待っている側ではなくここを動かす。${satisfierNudge(gate.by, gate.id, plan.checkEvery(gate.id) !== undefined)}。予定の見積もりが違っていたなら task gate edit ${id} --expect <期間>。解決: ゲートが満たされるか、予定が延びるか、計画から外れる (task gate remove ${id})`,
 				},
 			});
+		}
+		// The gates DevHub cannot check whose check is due, as one state: one
+		// look (a Slack search, a mailbox) often answers several. A gate past
+		// its expected time is asked by its gate.stalled line instead.
+		const stalled = new Set(stalledRoots.map((one) => one.ref));
+		const due = this.#store()
+			.gates()
+			.filter((gate) => {
+				const at = plan.checkDueAt(gate.id);
+				return at !== undefined && at <= now && !stalled.has(gateRef(gate.id));
+			});
+		if (due.length > 0) {
+			const clock = (at: number) => clockAt(at, now);
+			needs.push({
+				key: "gate checks",
+				node: gateRef(due[0]!.id),
+				breach: {
+					clause: "check_due",
+					detail: `外のこと (DevHub からは見えないもの) を待つゲート ${String(due.length)} 件の確認の時期: 満たされていますか？ 満たされたのに誰も言わないと、後ろの仕事が待ち続ける。下の各ゲートを確かめる (同じ所を探せば答えが揃うことが多いので、まとめて確かめてよい)。ゲートごとに、満たされていれば task gate pass G --note "<確かめたこと>"、まだなら task gate wait G --note "<何を確かめ、何が分かったか>"。解決: 答えたゲートはここから外れ (wait したものは次の確認時刻にまた並ぶ)、答えなかったものは次にもまた並ぶ`,
+				},
+				lines: due.map((gate) => {
+					const id = String(gate.id);
+					const waiting = plan
+						.succs(gateRef(gate.id))
+						.filter((one) => !plan.satisfied(one))
+						.map(refWords)
+						.join(", ");
+					return `gate=${id} ${gate.conditions.map(conditionShort).join(" / ")} by ${satisfierWords(gate.by)} — 待っているもの: ${waiting === "" ? "なし" : waiting}。前回の確認: ${gate.checked === undefined ? "まだ一度もない" : `${clock(gate.checked.at)}「${gate.checked.note}」`}。${String(Math.round(plan.checkEvery(gate.id)! / 60_000))}分ごとに聞く。task gate pass ${id} / task gate wait ${id} --note "…"`;
+				}),
+				resendMs: Math.min(...due.map((gate) => plan.checkEvery(gate.id)!)),
+			});
+		}
+		for (const [taskId, stale] of this.#stale) {
+			if (!stale.allDone) continue;
+			const task = this.#store().task(taskId);
+			if (task === undefined || task.done !== undefined) continue;
+			const id = String(taskId);
+			const questions = this.#store().escalationsOf(taskId).filter(isOpen);
+			needs.push({
+				key: `t${id} maybe_done`,
+				node: `t${id}`,
+				title: task.title,
+				breach: {
+					clause: "maybe_done",
+					onset: `${stale.reasons.map(staleWords).join("、")}: このタスクがリンクしたものがこれですべて閉じた`,
+					detail: `このタスクがリンクした Issue / PR はすべて閉じた (${stale.reasons.map(staleWords).join("、")}) のに、タスクは開いたまま。終わった仕事を開けたままにすると、計画と配信がそのぶん無駄に動く。task show ${id} で確かめ、終わっていれば task done ${id} --note "<結果>" (開いた質問${questions.length === 0 ? "" : ` ${questions.map((q) => `esc=${String(q.id)}`).join(" ")}`}も一緒に取り下げられる)、対象が変わったなら task link / task unlink、まだ続きの作業があるならそれを Issue に起票して (gh issue create)、このタスクに task link ${id} <Issue の URL> する: 長いタスクは追う先がないと見落とされる。解決: 完了するか、開いた Issue / PR がリンクされる`,
+				},
+			});
+		}
+		return needs;
+	}
+
+	/**
+	 * Each deadline at risk now — behind, late (a time gate makes it
+	 * impossible) or overdue — with its numbers: the graph's red flags, and
+	 * a line each in the plan review, where the re-plan acts on it. Not an
+	 * event of its own: a fraction moving a little each hour is the plan's
+	 * standing, read as a whole.
+	 */
+	#watchBehind(now: number): void {
+		const plan = this.plan();
+		const when = (at: number) => new Date(at).toISOString().slice(0, 16);
+		const seen = new Map<number, "behind" | "late" | "overdue">();
+		const words = new Map<number, string>();
 		for (const root of plan.deadlineRoots()) {
 			const urgency = plan.urgency(root.id, now);
 			if (urgency === undefined) continue;
-			const share = `残りの作業 ${String(Math.round(urgency.workShare * 100))}% に対し残り時間 ${String(Math.round(urgency.timeShare * 100))}%`;
 			const clause = urgency.overdue
 				? "overdue"
 				: urgency.infeasible !== undefined
@@ -1753,79 +2552,84 @@ export class OrchestratorService {
 						? "behind"
 						: undefined;
 			if (clause === undefined) continue;
-			needs.push({
-				key: `t${String(root.id)} deadline`,
-				node: `t${String(root.id)}`,
-				title: root.title,
-				breach: {
-					clause,
-					detail:
-						clause === "overdue"
-							? `期限 ${when(urgency.deadline.at)} を過ぎた (人への escalation を DevHub が出した)`
-							: clause === "late"
-								? `${refWords(urgency.infeasible!)} が開くのが最遅完了より後: このままでは期限 ${when(urgency.deadline.at)} に間に合わない。順序を変える・分ける、または推奨付きの escalation で期限を相談する`
-								: `期限 ${when(urgency.deadline.at)} に遅れそう (${share})。止まっている前段を進める・並行にする・分ける。それでも無理なら推奨付きの escalation で期限を相談する`,
-				},
-			});
+			seen.set(root.id, clause);
+			words.set(
+				root.id,
+				`task=${String(root.id)}「${root.title}」 ${clause}: 期限 ${when(urgency.deadline.at)}、${
+					clause === "overdue"
+						? "過ぎた (人への期限の相談を DevHub が出してある)"
+						: clause === "late"
+							? `${refWords(urgency.infeasible!)} (時刻のゲート) が開くのが最遅完了より後`
+							: `残りの作業 ${String(Math.round(urgency.workShare * 100))}%、残り時間 ${String(Math.round(urgency.timeShare * 100))}%`
+				}`,
+			);
 		}
-		for (const conflict of plan.scopeConflicts())
-			needs.push({
-				key: `t${String(conflict.a)}~t${String(conflict.b)} scope_conflict`,
-				node: `t${String(conflict.b)}`,
-				title: titled(conflict.b),
-				breach: {
-					clause: "scope_conflict",
-					detail: `task=${String(conflict.a)} と並行しうるのに同じ範囲 (${conflict.scopes.join(", ")}) を変える。順序を付ける (task after ${String(conflict.b)} ${String(conflict.a)}) か、統合タスクを置く (task new --title … --integrates ${String(conflict.a)},${String(conflict.b)})`,
+		this.#behind = seen;
+		this.#behindWords = words;
+	}
+
+	/** Each question DevHub just withdrew, said once (`escalation.withdrawn`). */
+	#saidWithdrawn(withdrawn: readonly Escalation[]): void {
+		for (const one of withdrawn)
+			this.events.dispatch({
+				type: "escalation.withdrawn",
+				task: {
+					id: one.taskId,
+					title: this.#store().task(one.taskId)?.title ?? "",
 				},
+				escalationId: one.id,
+				title: one.title,
+				reasons: one.withdrawn?.stale ?? [],
+				...(one.gatesReleased === undefined
+					? {}
+					: { gatesReleased: one.gatesReleased }),
 			});
-		for (const root of plan.stalledRoots(now, (id) => this.#activity(id))) {
-			const blocks = root.blocks.map((id) => `task=${String(id)}`).join(",");
-			const gate = isTaskRef(root.ref) ? undefined : plan.gate(refId(root.ref));
-			needs.push({
-				key: `${root.ref} stalled`,
-				node: root.ref,
-				...(isTaskRef(root.ref) ? { title: titled(refId(root.ref)) } : {}),
-				breach: {
-					clause: "stalled",
-					detail:
-						gate === undefined
-							? `${blocks} がこれを待っている (${root.why})。担当を付けて進める (agent new --task ${String(refId(root.ref))} / agent resume task=${String(refId(root.ref))})。待っている側には何もしない`
-							: `${blocks} がこの gate を待っている (${gate.conditions.map(conditionShort).join(" / ")}; by ${satisfierWords(gate.by)}; ${root.why})。${satisfierNudge(gate.by, gate.id)}`,
-				},
-			});
-		}
-		return needs;
 	}
 
 	/**
-	 * Each task that was waiting in the plan and is runnable now is said,
-	 * once per crossing (`task.runnable`), with what its predecessors are.
+	 * Every open question whose premise moved, withdrawn before the person
+	 * answers it (`withdrawMoved`): the tasks' revisions at once, the branch
+	 * heads as last read — read again, at most every `PREMISE_READ_MS`, by
+	 * git (DevHub's own read, no tokens). What it withdraws is said on its
+	 * edge (`escalation.stale`).
 	 */
-	#watchRunnable(): void {
-		const plan = this.plan();
-		const waiting = new Set(
-			this.#store()
-				.tasks()
-				.filter((one) => one.done === undefined)
-				.filter((one) => plan.taskState(one.id) === "waiting")
-				.map((one) => one.id),
+	#watchPremises(now: number): void {
+		const heads = this.#heads;
+		const withdrawn = this.#store().withdrawMoved(
+			(name) => heads.get(name),
+			now,
 		);
-		const before = this.#waitingSeen;
-		this.#waitingSeen = waiting;
-		if (before === undefined) return;
-		for (const id of before) {
-			if (waiting.has(id) || plan.taskState(id) !== "runnable") continue;
-			const task = this.#store().task(id)!;
-			this.events.dispatch({
-				type: "task.runnable",
-				task: { id, title: task.title },
-				via: plan.preds(taskRef(id)).map((ref) => {
-					if (isTaskRef(ref)) return `task=${String(refId(ref))} 完了`;
-					const gate = plan.gate(refId(ref));
-					return `gate=${String(refId(ref))} met${gate?.satisfied === undefined ? "" : ` (${gate.satisfied.how})`}`;
-				}),
-			});
+		this.#saidWithdrawn(withdrawn);
+		if (withdrawn.length > 0) this.publish();
+		const read = this.ports.branchHeads;
+		if (read === undefined || now - this.#headsReadAt < PREMISE_READ_MS) return;
+		const wanted = new Map<number, string[]>();
+		for (const one of this.#store().escalations()) {
+			if (!isOpen(one)) continue;
+			const branches = Object.keys(one.premise?.branches ?? {});
+			if (branches.length > 0)
+				wanted.set(one.taskId, [
+					...(wanted.get(one.taskId) ?? []),
+					...branches,
+				]);
 		}
+		if (wanted.size === 0) return;
+		this.#headsReadAt = now;
+		void Promise.all(
+			[...wanted].map(([taskId, branches]) =>
+				read(taskId, branches).catch(() => ({})),
+			),
+		).then((all) => {
+			for (const one of all)
+				for (const [name, head] of Object.entries(one))
+					this.#heads.set(name, head);
+			const moved = this.#store().withdrawMoved(
+				(name) => this.#heads.get(name),
+				this.#now(),
+			);
+			this.#saidWithdrawn(moved);
+			if (moved.length > 0) this.publish();
+		});
 	}
 
 	// --- may be stale ---------------------------------------------------------------
@@ -1861,108 +2665,32 @@ export class OrchestratorService {
 		const now = this.#now();
 		const next = new Map<
 			number,
-			{ readonly since: number; readonly reasons: readonly StaleReason[] }
+			{
+				readonly since: number;
+				readonly reasons: readonly StaleReason[];
+				readonly allDone: boolean;
+			}
 		>();
-		const open = new Set<number>();
 		const facts = this.#waitFacts();
-		const kept = this.#store().obsoleteTold;
-		const told = (this.#obsoleteTold ??= new Map(
-			Object.entries(kept).map(([id, entries]) => [
-				Number(id),
-				new Set(entries),
-			]),
-		));
 		for (const task of this.#store().tasks()) {
 			if (task.done !== undefined) continue;
-			open.add(task.id);
-			this.#watchObsolete(task, items);
 			const reasons = staleReasons(task.links, (key) => items.get(key));
 			if (reasons.length === 0) continue;
+			const linked = new Set(
+				task.links.flatMap((link) => {
+					const key = itemLinkKey(link);
+					return key === undefined ? [] : [key];
+				}),
+			);
 			next.set(task.id, {
 				since: this.#stale.get(task.id)?.since ?? now,
 				reasons,
+				// Every item it links read, and none open: `task.maybe_done`.
+				allDone: reasons.length === linked.size,
 			});
 		}
 		this.#stale = next;
 		this.#watchGates(facts, now);
-		for (const id of [...this.#seenOpen.keys()])
-			if (!open.has(id)) this.#seenOpen.delete(id);
-		for (const id of [...told.keys()]) if (!open.has(id)) told.delete(id);
-		const record = Object.fromEntries(
-			[...told]
-				.filter(([, entries]) => entries.size > 0)
-				.map(([id, entries]) => [String(id), [...entries].sort()]),
-		);
-		// Written only when it moved (a write re-reads the invariant).
-		if (JSON.stringify(record) !== JSON.stringify(kept))
-			this.#store().setObsoleteTold(record);
-	}
-
-	/**
-	 * `task` may no longer be needed: an item it links is closed or merged
-	 * now (`task.obsolete`, once per item closing). Seen open before, it is
-	 * said at once in every mode; closed already when first read (a new
-	 * link, its first reading; never again after a restart: `obsoleteTold`) it is said once too, as `firstRead`, with the next batch —
-	 * DevHub's may-be-stale mark becomes one event, not a line in every
-	 * triage.
-	 */
-	#watchObsolete(task: Task, items: ReadonlyMap<string, StaleItem>): void {
-		const seen = this.#seenOpen.get(task.id) ?? new Set<string>();
-		this.#seenOpen.set(task.id, seen);
-		const all = this.#obsoleteTold!;
-		const told = all.get(task.id) ?? new Set<string>();
-		all.set(task.id, told);
-		const forget = (key: string) => {
-			for (const entry of [...told])
-				if (entry.startsWith(`${key} `)) told.delete(entry);
-		};
-		let firstRead = true;
-		const closed: StaleItem[] = [];
-		let known = 0;
-		let stillOpen = 0;
-		const keys = new Set<string>();
-		for (const link of task.links) {
-			const key = itemLinkKey(link);
-			if (key === undefined || keys.has(key)) continue;
-			keys.add(key);
-			const item = items.get(key);
-			if (item === undefined) continue;
-			known += 1;
-			if (item.state === "open") {
-				stillOpen += 1;
-				seen.add(key);
-				forget(key);
-			} else if (!told.has(`${key} ${item.state}`)) {
-				forget(key);
-				told.add(`${key} ${item.state}`);
-				if (seen.delete(key)) firstRead = false;
-				closed.push(item);
-			}
-		}
-		for (const key of [...seen]) if (!keys.has(key)) seen.delete(key);
-		for (const entry of [...told])
-			if (!keys.has(entry.slice(0, entry.lastIndexOf(" ")))) told.delete(entry);
-		if (closed.length === 0) return;
-		const escalations = this.#store()
-			.escalationsOf(task.id)
-			.filter(isOpen)
-			.map((one) => ({ id: one.id, title: one.title }));
-		this.events.dispatch({
-			type: "task.obsolete",
-			task: { id: task.id, title: task.title },
-			reasons: closed.map((item) => ({
-				kind:
-					item.kind === "issue"
-						? "issue_closed"
-						: item.state === "merged"
-							? "pr_merged"
-							: "pr_closed",
-				ref: item.ref,
-			})),
-			allDone: stillOpen === 0 && known === keys.size,
-			...(firstRead ? { firstRead: true } : {}),
-			...(escalations.length === 0 ? {} : { escalations }),
-		});
 	}
 
 	/**
@@ -2001,8 +2729,28 @@ export class OrchestratorService {
 	 */
 	#watchGates(facts: ReadonlyMap<string, GateItemFacts>, now: number): void {
 		const plan = this.plan();
+		const lanes = this.ports.settings().github.quiet_lanes;
+		const byKey =
+			this.#items === undefined ? undefined : itemsByKey(this.#items);
 		for (const gate of this.#store().gates()) {
 			if (plan.gateState(gate.id) !== "open") continue;
+			// A card not in a quiet lane as read: it left, or never was.
+			const left = gate.conditions.flatMap((condition) => {
+				if (condition.kind !== "lane-left" || byKey === undefined) return [];
+				const standing = laneStanding(
+					byKey.get(issueUrlKey(condition.item)),
+					lanes,
+				);
+				return standing.kind === "out" || standing.kind === "none"
+					? [
+							`${conditionWords(condition)}: ${standing.kind === "none" ? "どの登録 Project にも載っていない" : standing.why}`,
+						]
+					: [];
+			})[0];
+			if (left !== undefined) {
+				this.#gateMet(gate.id, left);
+				continue;
+			}
 			const met = gate.conditions.find((condition) =>
 				conditionHolds(condition, facts, now, (key) =>
 					this.#store()
@@ -2102,7 +2850,10 @@ export class OrchestratorService {
 
 	/** Where a gate's satisfier works: its agent, or its task's last agent. */
 	#satisfierAgent(by: Satisfier): TaskAgent | undefined {
-		if (by.kind === "task") return this.#store().task(by.task)?.agents.at(-1);
+		if (by.kind === "task")
+			return this.#store().task(by.task) === undefined
+				? undefined
+				: this.#store().pickAgent(by.task)?.agent;
 		if (by.kind !== "agent") return undefined;
 		for (const task of [...this.#store().tasks()].reverse()) {
 			const agent = task.agents.find((one) => one.agentId === by.agentId);
@@ -2263,8 +3014,10 @@ export class OrchestratorService {
 			if (urgency?.at !== undefined) times.push(urgency.at);
 			if (root.deadline!.at > now) times.push(root.deadline!.at);
 		}
-		const stall = plan.nextStallAt(now, (id) => this.#activity(id));
+		const stall = plan.nextStallAt(now);
 		if (stall !== undefined) times.push(stall);
+		const check = plan.nextCheckAt(now);
+		if (check !== undefined) times.push(check);
 		const gate = plan.nextGateTime(now);
 		if (gate !== undefined) times.push(gate);
 		const later = times.filter((at) => at > now);
@@ -2284,7 +3037,7 @@ export class OrchestratorService {
 		const plan = this.planNextAt(now);
 		const due = [
 			...(plan === undefined ? [] : [plan]),
-			...(this.nextTriageAt === undefined ? [] : [this.nextTriageAt]),
+			...(this.nextReviewAt === undefined ? [] : [this.nextReviewAt]),
 		]
 			.map((at) => at - now)
 			.filter((ms) => ms > 0);
@@ -2304,6 +3057,7 @@ export class OrchestratorService {
 		const live = new Map(this.ports.agents().map((agent) => [agent.id, agent]));
 		const breach = this.#invariant.reading.tasks.get(task.id);
 		const stale = this.#stale.get(task.id);
+		const picked = pickTaskAgent(task, this.#store().escalations());
 		const agents: TaskAgentWire[] = task.agents.map((agent) => {
 			const now = live.get(agent.agentId);
 			const workspaceId =
@@ -2340,11 +3094,15 @@ export class OrchestratorService {
 		return {
 			id: task.id,
 			title: task.title,
+			rev: task.rev,
 			status: this.statusOf(task),
+
 			plan: this.#taskPlanWire(task),
 			links: task.links,
 			...(task.linkLabels === undefined ? {} : { linkLabels: task.linkLabels }),
 			agents,
+			...(picked === undefined ? {} : { pickedAgentId: picked.agent.agentId }),
+			...(task.history === undefined ? {} : { metGates: task.history }),
 			...(task.memo === undefined ? {} : { memo: task.memo }),
 			...(task.request === undefined ? {} : { request: task.request }),
 			createdAt: task.createdAt,
@@ -2362,7 +3120,93 @@ export class OrchestratorService {
 						},
 					}),
 			escalations: this.#store().escalationsOf(task.id).map(escalationWire),
+			...(() => {
+				const pulls = this.#pullsOf(task);
+				return pulls.length === 0 ? {} : { pulls };
+			})(),
+			...(() => {
+				const issues = this.#issuesOf(task);
+				return issues.length === 0 ? {} : { issues };
+			})(),
 		};
+	}
+
+	/** A task's links that are Issues, with what was last read of each. */
+	#issuesOf(task: Task): TaskIssueWire[] {
+		const read = itemsByKey(this.#items);
+		return task.links.flatMap((url) => {
+			const match =
+				/^https:\/\/github\.com\/([^/]+\/[^/]+)\/issues\/(\d+)/u.exec(url);
+			if (match === null) return [];
+			const item = read.get(issueUrlKey(match[0]));
+			const facts = item?.kind === "issue" ? item : undefined;
+			return [
+				{
+					url,
+					repo: match[1]!,
+					number: Number(match[2]),
+					...(facts?.item.title === undefined
+						? {}
+						: { title: facts.item.title }),
+					...(facts === undefined
+						? {}
+						: { state: facts.state === "open" ? "open" : "closed" }),
+					...(facts?.stateReason === undefined || facts.state === "open"
+						? {}
+						: { reason: facts.stateReason }),
+					...(facts?.assignees === undefined || facts.assignees.length === 0
+						? {}
+						: { assignees: facts.assignees }),
+					...(facts === undefined || facts.projects.length === 0
+						? {}
+						: {
+								lanes: facts.projects.map((one) => one.lane ?? "Status 未設定"),
+							}),
+				},
+			];
+		});
+	}
+
+	/** A task's links that are pull requests, with what was last read of each. */
+	#pullsOf(task: Task): TaskPullWire[] {
+		const facts = new Map<string, PullFacts & { readonly title?: string }>();
+		for (const one of this.#invariantAgents)
+			if (one.pull?.url !== undefined) facts.set(one.pull.url, one.pull);
+		for (const one of this.#items ?? [])
+			if (
+				one.kind === "pr" &&
+				one.item.url !== undefined &&
+				one.pull !== undefined
+			)
+				facts.set(one.item.url, {
+					...one.pull,
+					...(one.item.title === undefined ? {} : { title: one.item.title }),
+				});
+		return task.links.flatMap((url) => {
+			const match = /^https:\/\/github\.com\/([^/]+\/[^/]+)\/pull\/(\d+)/u.exec(
+				url,
+			);
+			if (match === null) return [];
+			const read = facts.get(url);
+			return [
+				{
+					url,
+					repo: match[1]!,
+					number: Number(match[2]),
+					...(read?.title === undefined ? {} : { title: read.title }),
+					...(read === undefined ? {} : { state: read.state }),
+					...(read === undefined || read.checks === "none"
+						? {}
+						: { checks: read.checks }),
+					...(read?.additions === undefined
+						? {}
+						: { additions: read.additions }),
+					...(read?.deletions === undefined
+						? {}
+						: { deletions: read.deletions }),
+				},
+			];
+		});
 	}
 
 	/** A task's place in the plan, as the board and `task show` carry it. */
@@ -2372,23 +3216,15 @@ export class OrchestratorService {
 		const now = this.#now();
 		const latest = (this.#latestCache ??= plan.latestFinish()).get(ref);
 		const risks = new Set<string>();
-		for (const need of this.#planNeeds) {
-			if (
-				need.node !== ref &&
-				!need.key.split(" ")[0]!.split("~").includes(ref)
-			)
-				continue;
-			const clause = need.breach.clause;
-			if (
-				clause === "behind" ||
-				clause === "overdue" ||
-				clause === "late" ||
-				clause === "stalled" ||
-				clause === "scope_conflict" ||
-				clause === "unplaced"
-			)
-				risks.add(clause);
-		}
+		const behind = this.#behind.get(task.id);
+		if (behind !== undefined) risks.add(behind);
+		if (plan.unplaced().includes(task.id)) risks.add("unplaced");
+		if (
+			plan
+				.scopeConflicts()
+				.some((one) => one.a === task.id || one.b === task.id)
+		)
+			risks.add("scope_conflict");
 		if (
 			task.done === undefined &&
 			latest !== undefined &&
@@ -2396,11 +3232,32 @@ export class OrchestratorService {
 			!risks.has("overdue")
 		)
 			risks.add("overdue");
+		// Nobody moving it: the invariant's (`task.stalled`).
+		if (this.#invariant.reading.tasks.get(task.id)?.clause === "stalled")
+			risks.add("stalled");
 		const risk = (
 			["overdue", "late", "behind", "stalled", "scope_conflict"] as const
 		).find((one) => risks.has(one));
+		const run = this.#runCache ?? this.runQueue();
+		const position = run.queue.indexOf(task.id);
+		const place: TaskPlanWire["place"] = run.running.includes(task.id)
+			? { kind: "running" }
+			: position < 0
+				? undefined
+				: run.scheduled.has(task.id)
+					? { kind: "starting" }
+					: { kind: "queued", order: position + 1 - run.scheduled.size };
 		return {
 			state: plan.taskState(task.id),
+			...(place === undefined ? {} : { place }),
+			...(position < 0
+				? {}
+				: {
+						queue: {
+							position: position + 1,
+							scheduled: run.scheduled.has(task.id),
+						},
+					}),
 			after: plan.preds(ref).map((one) => this.#nodeWire(plan, one)),
 			before: plan.succs(ref).map((one) => one as string),
 			...(task.estimate === undefined ? {} : { estimate: task.estimate }),
@@ -2411,8 +3268,14 @@ export class OrchestratorService {
 				: { latestFinish: { at: latest.at, from: latest.from } }),
 			...(risk === undefined ? {} : { risk }),
 			...(risks.has("unplaced") ? { unplaced: true } : {}),
-			...(task.integrates === undefined ? {} : { integrates: task.integrates }),
-			...(task.owner === undefined ? {} : { owner: task.owner }),
+			...(() => {
+				const voidGates = plan
+					.preds(ref)
+					.filter((one) => !isTaskRef(one))
+					.map(refId)
+					.filter((id) => plan.selfHeld(id) !== undefined);
+				return voidGates.length === 0 ? {} : { voidGates };
+			})(),
 		};
 	}
 
@@ -2447,36 +3310,53 @@ export class OrchestratorService {
 		return {
 			id: gate.id,
 			ref,
-			state: plan.gateState(gate.id),
+			state: plan.gateState(gate.id) === "waiting" ? "waiting" : "open",
 			conditions: gate.conditions.map((one) => ({
 				words: conditionWords(one),
 				short: conditionShort(one),
+				full: conditionFull(one),
 			})),
 			by: satisfierWords(gate.by),
 			...(isPerson(gate.by) ? { byPerson: true } : {}),
 			...(gate.note === undefined ? {} : { note: gate.note }),
 			...(expectAt === undefined ? {} : { expectAt }),
-			...(gate.satisfied === undefined ? {} : { satisfied: gate.satisfied }),
 			after: plan.preds(ref).map((one) => one as string),
 			before: plan.succs(ref).map((one) => one as string),
 			...(this.#planNeeds.some((need) => need.key === `${ref} stalled`)
 				? { stalled: true }
 				: {}),
 			...(gate.migrated === true ? { migrated: true } : {}),
+			...(() => {
+				const everyMs = plan.checkEvery(gate.id);
+				if (everyMs === undefined) return {};
+				const nextAt = plan.checkDueAt(gate.id);
+				return {
+					check: {
+						everyMs,
+						...(gate.checked === undefined
+							? {}
+							: { lastAt: gate.checked.at, lastNote: gate.checked.note }),
+						...(nextAt === undefined ? {} : { nextAt }),
+					},
+				};
+			})(),
 		};
 	}
 
 	/** Read once per board: the plan, and its latest finishes. */
 	#planCache: Plan | undefined;
+	#runCache: ReturnType<OrchestratorService["runQueue"]> | undefined;
 	#latestCache: ReturnType<Plan["latestFinish"]> | undefined;
 
 	wire(): OrchestratorBoardWire {
 		this.#planCache = this.plan();
 		this.#latestCache = undefined;
+		this.#runCache = this.runQueue();
 		try {
 			return this.#wire();
 		} finally {
 			this.#planCache = undefined;
+			this.#runCache = undefined;
 			this.#latestCache = undefined;
 		}
 	}
@@ -2532,16 +3412,19 @@ export class OrchestratorService {
 			paused: this.events.paused,
 			mode: this.#mode.mode,
 			...(this.#mode.auto === undefined ? {} : { autoSaving: this.#mode.auto }),
+			autoOff: this.autoOff,
 			inProgressTasks: inProgress.length,
 			held: this.events.held().length,
 			nextDelivery: this.#nextDelivery(),
 			github: this.ports.github?.() ?? { state: "idle" },
 			needsAction: this.#invariant.needsAction(),
-			triage: {
-				...(this.triagedAt === undefined ? {} : { lastAt: this.triagedAt }),
-				...(this.nextTriageAt === undefined
+			planReview: {
+				...(this.lastReviewAt === undefined
 					? {}
-					: { nextAt: this.nextTriageAt }),
+					: { lastAt: this.lastReviewAt }),
+				...(this.nextReviewAt === undefined
+					? {}
+					: { nextAt: this.nextReviewAt }),
 			},
 			agentStates: this.#agentStates(),
 			...(this.#forks === undefined ? {} : { forks: this.#forks.list() }),
@@ -2550,15 +3433,22 @@ export class OrchestratorService {
 			waiting: waiting.map(wire),
 			done: done.map(wire),
 			plan: {
+				run: (() => {
+					const run = this.runQueue();
+					return {
+						running: run.running,
+						// Nobody moving it (`task.stalled`): why nothing runs.
+						stalled: run.idle.filter(
+							(id) =>
+								this.#invariant.reading.tasks.get(id)?.clause === "stalled",
+						),
+						queue: run.queue,
+						limit: run.limit,
+						order: run.order,
+					};
+				})(),
 				gates: this.#store()
 					.gates()
-					.filter(
-						(gate) =>
-							gate.satisfied === undefined ||
-							this.#planCache!.succs(gateRef(gate.id)).some(
-								(one) => !this.#planCache!.satisfied(one),
-							),
-					)
 					.map((gate) => this.gateWire(gate)),
 				...(() => {
 					const next = this.planNextAt(this.#now());
@@ -2627,10 +3517,111 @@ export class OrchestratorService {
 		this.#bursts.clear();
 		this.#timer?.cancel();
 		this.#resetTimer?.cancel();
+		this.#autoOffTimer?.cancel();
+		this.#settleTimer?.cancel();
 		this.events.dispose();
 		this.#forks?.dispose();
 		this.timers.stop();
 	}
+}
+
+/** The plan as a review saw it: what the next says changed since. */
+interface ReviewedState {
+	readonly tasks: ReadonlyMap<
+		number,
+		{ readonly rev: number; readonly open: boolean; readonly agents: number }
+	>;
+	readonly edges: string;
+	readonly met: ReadonlySet<number>;
+	readonly gates: number;
+	readonly risks: ReadonlyMap<number, string>;
+	readonly order: string;
+	readonly person: number;
+}
+
+/**
+ * What moved between two reviews, a few words each (at most 6, then a
+ * count): `task=7 完了`, `task=9 追加`, `gate=3 満たされた`, `期限の危うさ
+ * task=21`, `人の行い 2 件`. Undefined: no review before this one.
+ */
+export function reviewChanges(
+	before: ReviewedState | undefined,
+	now: ReviewedState,
+): readonly string[] | undefined {
+	if (before === undefined) return undefined;
+	const out: string[] = [];
+	for (const [id, task] of now.tasks) {
+		const was = before.tasks.get(id);
+		if (was === undefined) out.push(`task=${String(id)} 追加`);
+		else if (was.open && !task.open) out.push(`task=${String(id)} 完了`);
+		else if (task.open && was.rev !== task.rev)
+			out.push(`task=${String(id)} 変更`);
+		else if (task.open && was.agents !== task.agents)
+			out.push(`task=${String(id)} の担当`);
+	}
+	for (const id of now.met)
+		if (!before.met.has(id)) out.push(`gate=${String(id)} 満たされた`);
+	if (now.gates > before.gates) out.push("ゲート追加");
+	if (now.edges !== before.edges) out.push("依存の変更");
+	const risky = [...now.risks.keys()].filter(
+		(id) => before.risks.get(id) !== now.risks.get(id),
+	);
+	if (risky.length > 0)
+		out.push(
+			`期限の危うさ ${risky.map((id) => `task=${String(id)}`).join(" ")}`,
+		);
+	if (now.order !== before.order) out.push("順番の変更");
+	if (now.person > before.person)
+		out.push(`人の行い ${String(now.person - before.person)} 件`);
+	return out.length <= 6
+		? out
+		: [...out.slice(0, 6), `ほか ${String(out.length - 6)} 件`];
+}
+
+/**
+ * A delivery as an escalation's cause: its event or state types, and each
+ * with its subject in words — `gate.check (gate 5 「Bob の承認」)`,
+ * `task.stalled task=7`, `escalation_answered esc=3`, the person's words.
+ */
+export function deliveryCause(
+	events: readonly OrchestratorEvent[],
+	store: TaskStore,
+): { readonly kinds: readonly string[]; readonly words: string } {
+	const gate = (id: number) => {
+		const one = store.gate(id);
+		return `gate ${String(id)}${one === undefined ? "" : ` ${one.conditions.map(conditionShort).join(" / ")}`}`;
+	};
+	const words = events.map((event): string => {
+		if (event.type === "gate.check") {
+			const ids = [
+				...new Set(
+					(event.lines ?? []).flatMap((line) => {
+						const id = /^gate=(\d+)/u.exec(line)?.[1];
+						return id === undefined ? [] : [Number(id)];
+					}),
+				),
+			];
+			return `gate.check (${ids.length === 0 ? "gate" : ids.map(gate).join("、")})`;
+		}
+		if (event.type === "escalation_answered")
+			return `escalation_answered esc=${String(event.escalationId)}`;
+		if (isHumanInput(event))
+			return `人の言葉 (${event.type} ${subjectOf(event).replace(" ", "=")})`;
+		if (isState(event) && event.subject.kind === "plan") {
+			const node = event.subject.node;
+			return node.startsWith("g")
+				? `${event.type} (${gate(Number(node.slice(1)))})`
+				: `${event.type} task=${node.slice(1)}`;
+		}
+		const subject = subjectOf(event);
+		return subject === event.type || subject === "plan review"
+			? event.type
+			: `${event.type} ${subject.replace(" ", "=")}`;
+	});
+	return {
+		kinds: [...new Set(events.map((event) => event.type))],
+		words: words.length === 0 ? "unknown" : words.join("、"),
+	};
 }
 
 function commandKey(
@@ -2638,11 +3629,6 @@ function commandKey(
 	condition: GateCondition & { kind: "cmd" },
 ): string {
 	return `${String(gateId)}\0${condition.command}\0${String(condition.everyMs)}`;
-}
-
-/** At work, by the one rule (`agentAtWork`). */
-function agentAtWorkStatus(status: string): boolean {
-	return agentAtWork(status);
 }
 
 /**
@@ -2657,15 +3643,22 @@ function conditionHolds(
 	doneLinking: (key: string) => Task | undefined,
 ): boolean {
 	if (condition.kind === "time") return condition.at <= now;
-	if (condition.kind === "cmd" || condition.kind === "external") return false;
+	if (
+		condition.kind === "cmd" ||
+		condition.kind === "external" ||
+		condition.kind === "lane-left"
+	)
+		return false;
 	const key = issueUrlKey(condition.item);
 	if (itemConditionMet(condition.kind, facts.get(key))) return true;
 	return condition.kind === "issue-closed" && doneLinking(key) !== undefined;
 }
 
 /** What a stalled gate's nudge asks, by who satisfies it. */
-function satisfierNudge(by: Satisfier, gate: number): string {
-	const pass = `来ていれば task gate pass ${String(gate)}`;
+function satisfierNudge(by: Satisfier, gate: number, checked: boolean): string {
+	const pass = checked
+		? `確かめて、満たされていれば task gate pass ${String(gate)}、まだなら確かめたことを添えて task gate wait ${String(gate)} --note "…"`
+		: `来ていれば task gate pass ${String(gate)}`;
 	switch (by.kind) {
 		case "task":
 			return `満たすのは task=${String(by.task)}: そちらを進める (待っている側ではなく)。${pass}`;
