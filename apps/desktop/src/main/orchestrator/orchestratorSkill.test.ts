@@ -96,32 +96,33 @@ describe("the /devhub-orchestrator skill", () => {
 			"decisions.md",
 			"タスク",
 			"devhub --tell --json status",
-			"[task.unowned]",
-			"[task.stalled]",
+			"[task.idle]",
+			"[task.idle]",
 			"[gate.stalled]",
 			"[agent.untasked]",
 			"[item.unowned]",
 			"[task.maybe_done]",
-			"[escalation.withdrawn]",
 			"**通知 (一度だけ)**",
-			"**状態 (成り立っている間ずっと)**",
+			"**状態 (始まったときに一度)**",
 			"**両方 (始まりを通知し、その後は状態)**",
-			"黙らせる方法はない",
+			"再送はない",
 			"task order",
 			"max_running",
 			"回答待ちのタスクは枠を取らない",
-			"番が来たタスクだけ",
+			"処理待ちとして DevHub が預かる",
+			"task unqueue T",
 			"「今は扱わない」は忘れる元なので選べない",
 			"Issue に起票させて",
 			"escalation new --task T --agent A",
 			"PR があれば必ずその URL をここに書く",
 			"auto_off",
-			"片付くまで state_resend",
+			"DevHub はエスカレーションを自動で閉じない",
+			"DevHub への要望:",
 			"「解決: …」",
 			"[gate.check]",
 			"[plan.review]",
 			"--rev",
-			"人が答える前に DevHub が取り下げ",
+			"DevHub は取り下げない",
 			"前提が変わっていた",
 			"task gate wait G --note",
 			"毎回必ずする",
@@ -290,8 +291,8 @@ describe("the /devhub-orchestrator skill", () => {
 			"{EVENT_JSON}",
 			"init",
 			"escalation_answered",
-			"task.unowned",
-			"task.stalled",
+			"task.idle",
+			"task.idle",
 			"gate.stalled",
 			"agent.untasked",
 			"item.unowned",
@@ -372,14 +373,20 @@ describe("planning every task: a DAG, real dependencies over dates", () => {
 			expect(text).not.toContain("再通知");
 			expect(text).toContain("--recommend");
 			expect(text).toContain("--after esc=X");
-			expect(text).toContain("その Issue をリンクしたタスク");
+			// Items are waited on by any change, never one outcome.
+			expect(text).toContain("changed:");
+			for (const gone of ["issue-closed:", "pr-merged:", "pr-approved:"])
+				expect({ gone, found: text.includes(gone) }).toEqual({
+					gone,
+					found: false,
+				});
 			// No manual status, no --until on a task.
 			expect(text).not.toContain("task status");
 			expect(text).not.toContain("--check-at");
 			expect(text).not.toContain("task-done");
 		}
 		expect(ORCHESTRATOR_CHARTER).toContain(
-			"状態は計画から決まり、手で付けない",
+			"状態は計画とキューから決まり、手で付けない",
 		);
 		expect(ORCHESTRATOR_CHARTER).toContain(
 			"待っている側ではなくそこを知らせる",
@@ -425,7 +432,7 @@ describe("the /devhub-orchestrator skill's event table", () => {
 				breach: { clause: "unowned" },
 			},
 			{
-				type: "task.stalled",
+				type: "task.idle",
 				subject: { kind: "task", task: { id: 7, title: "ログイン修正" } },
 				ws: "login-fix",
 				breach: { clause: "stalled" },

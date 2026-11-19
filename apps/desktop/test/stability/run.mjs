@@ -5,6 +5,7 @@
 //
 //   node test/stability/run.mjs [--rates 6,1] [--only picker,tree] [--keep]
 //   node test/stability/run.mjs --hold --port 9913     the prepared app, until killed
+//   node test/stability/run.mjs --zoom 150 --scale 2   the Agent panes zoomed first
 //
 // Needs an X display (run.sh starts one with xvfb-run), a built apps/desktop
 // (`pnpm --filter @devhub/desktop build`), git and network for the pinned
@@ -181,6 +182,7 @@ function parseArgs(argv) {
     else if (arg === "--hold") args.hold = true;
     else if (arg === "--neovim-delay") args.neovimDelay = Number(argv[++i]);
     else if (arg === "--scale") args.scale = Number(argv[++i]);
+    else if (arg === "--zoom") args.zoom = Number(argv[++i]);
     else if (arg === "--port") args.port = Number(argv[++i]);
     else throw new Error(`unknown argument ${arg}`);
   }
@@ -212,6 +214,7 @@ async function main() {
   try {
     const ctx = makeContext(app, paths, pages);
     await ctx.prepare();
+    if (args.zoom !== undefined) await zoomPanes(ctx, args.zoom);
     if (args.hold) {
       // For working on a scenario by hand: the app, prepared, until killed.
       console.log(
@@ -312,6 +315,45 @@ async function main() {
     JSON.stringify(results, null, 1),
   );
   process.exitCode = failed.length ? 1 : 0;
+}
+
+/** `model/terminalZoom.ts`' ladder, which `--zoom` names a step of. */
+const ZOOM_STEPS = [67, 75, 80, 90, 100, 110, 125, 150, 175, 200];
+
+/**
+ * The Agent panes at `percent` before any scenario: the zoom keys, typed
+ * where a person types them (the visible terminal page), one step at a time
+ * from 100 %, then the page's own density checked to be the screen's times
+ * the zoom — every scenario then runs on a page zoomed as a person's is.
+ */
+async function zoomPanes(ctx, percent) {
+  const to = ZOOM_STEPS.indexOf(percent);
+  if (to === -1) throw new Error(`--zoom ${percent} is not a step`);
+  const from = ZOOM_STEPS.indexOf(100);
+  const client = await ctx.page("pane");
+  const base = await client.eval("devicePixelRatio");
+  const shift = to > from;
+  const key = {
+    key: shift ? "_" : "-",
+    code: "Minus",
+    windowsVirtualKeyCode: 189,
+    nativeVirtualKeyCode: 189,
+    modifiers: 4 | (shift ? 8 : 0),
+  };
+  for (let i = 0; i < Math.abs(to - from); i++) {
+    await client.send("Input.dispatchKeyEvent", { type: "rawKeyDown", ...key });
+    await client.send("Input.dispatchKeyEvent", { type: "keyUp", ...key });
+    await sleep(300);
+  }
+  const want = (base * percent) / 100;
+  const deadline = Date.now() + 10_000;
+  while (Math.abs((await client.eval("devicePixelRatio")) - want) > 0.01) {
+    if (Date.now() > deadline)
+      throw new Error(`the pane did not reach ${percent} %`);
+    await sleep(100);
+  }
+  // The badge that says the zoom fades out before anything is recorded.
+  await sleep(1500);
 }
 
 /** The pages a step records: its own list, or the scenario's one page. */
@@ -626,6 +668,24 @@ function makeContext(app, paths, pages) {
     }
     throw new Error("no Workspace terminal on screen");
   };
+  const alphaWindow = (editor) => {
+    const line = app
+      .tmux(
+        "list-panes",
+        "-s",
+        "-t",
+        ctx.alphaSession(),
+        "-F",
+        "#{window_id} #{@devhub-nvim}",
+      )
+      .split("\n")
+      .find((one) => one.length > 0 && one.trim().includes(" ") === editor);
+    if (!line)
+      throw new Error(
+        `alpha's session has no ${editor ? "editor" : "shell"} window`,
+      );
+    return line.trim().split(" ")[0];
+  };
   const ctx = {
     app,
     paths,
@@ -746,6 +806,17 @@ function makeContext(app, paths, pages) {
       const line = out.split("\n").find((l) => l.includes(sock));
       if (!line) throw new Error("no session with the devhub-nvim window");
       return line.split(" ")[0];
+    },
+    /**
+     * The window of alpha's shell, and of its editor. The editor's window is
+     * made first in its session (docs/neovim-editor.md), so an index says
+     * neither: by id, the one with the devhub-nvim pane and the first without.
+     */
+    alphaShell() {
+      return alphaWindow(false);
+    },
+    alphaEditor() {
+      return alphaWindow(true);
     },
     /** `notches` wheel ticks of `delta` px over `selector`, `gapMs` apart (a burst, slow or fast). */
     async wheel(page, selector, notches, delta, gapMs) {

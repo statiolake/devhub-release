@@ -72,12 +72,12 @@ import {
   SPLIT_MAX_RATIO,
   SPLIT_MIN_RATIO,
 } from "./appModel.js";
-import { isTerminalZoomOffset } from "./terminalZoom.js";
 import {
-  TERMINAL_DEFAULT_SHARE,
-  isTerminalShare,
-  legacyAgentTerminal,
-} from "./agentTerminal.js";
+  TERMINAL_ZOOM_NONE,
+  isTerminalZoomPercent,
+  terminalZoomFromOffset,
+} from "./terminalZoom.js";
+import { SIDE_DEFAULT_SHARE, isSideShare } from "./sideArea.js";
 import { isSmartButtonsSpot, type SmartButtonsSpot } from "./smartButtons.js";
 import {
   decodeAgentAliases,
@@ -228,8 +228,17 @@ import { decodeSessionNames, type SessionNameRecord } from "./sessionNames.js";
  * history of what was closed, never anything open. It is read leniently — an
  * entry that does not decode is left out rather than refusing the file. See
  * `model/recentlyClosed.ts`.
+ *
+ * Version 13 makes the zoom a scale: `terminal.zoom_percent`, one of the steps
+ * in `model/terminalZoom.ts` (100 is none), in place of version 9's
+ * `zoom_offset` in pixels. A zoom that grew the font alone left every other
+ * length where it was; a scale is applied to the whole page. An older file's
+ * offset is moved to the step nearest the size it made at the default 13 px
+ * (`migrateToVersion13`) — the setting it was an offset from is not in this
+ * file. The bump is for the other direction: a version-12 DevHub would refuse
+ * a file with no `zoom_offset` in it as corrupt, or read a percent as pixels.
  */
-export const STATE_SCHEMA_VERSION = 12;
+export const STATE_SCHEMA_VERSION = 13;
 export { SIDEBAR_DEFAULT_WIDTH };
 
 const MIN_SIDEBAR_WIDTH = 200;
@@ -495,30 +504,6 @@ export interface AgentStateRecord {
   control_state: PersistedAgentControlState;
   /** An adapter's own identity for this Agent. Opaque and never interpreted. */
   provider_mapping?: string;
-  /**
-   * Its own terminal, while its session was up (`model/agentTerminal.ts`):
-   * which session it is, and whether its pane was shown. Restored as a claim
-   * the first reading of its machine confirms or drops.
-   *
-   * No version bump, for the reason `sidebar.collapsed` had none: absent is
-   * no terminal, which is what every file written before this means. An
-   * older DevHub drops the key on its next save, and the session is then
-   * swept as one nothing accounts for — a pane, not work, is what it loses.
-   */
-  terminal?: AgentTerminalRecord;
-  /** The terminal pane's share of the content width, when not the default. */
-  terminal_share?: number;
-  /**
-   * Its share of a split's right half's height, under the Agent, when not
-   * the default. Absent in every file written before the split stacked it.
-   */
-  terminal_stacked_share?: number;
-}
-
-/** See `AgentStateRecord.terminal`. */
-export interface AgentTerminalRecord {
-  terminal_id: string;
-  open: boolean;
 }
 
 /**
@@ -577,18 +562,8 @@ export interface WorkspaceStateRecord {
   managed?: boolean;
   lifecycle: WorkspaceLifecycleRecord;
   agents: AgentStateRecord[];
-  /**
-   * Read, never written: how the content area was tiled when terminals were
-   * the Workspace's rather than an Agent's (DevHub at 3de5ad4) — a tree of
-   * panes and the terminals it named.
-   *
-   * Kept opaque and never refused: at most the first terminal is carried over,
-   * to the Workspace's last (or only) Agent, by `legacyAgentTerminal`, and a
-   * layout that does not read is simply dropped. The next save writes the
-   * Agent's own `terminal` instead and leaves these out.
-   */
-  pane_layout?: unknown;
-  pane_terminals?: unknown;
+  /** Its right area is on ブラウザ (`model/sideArea.ts`); absent: ターミナル. */
+  side_tab?: "browser";
 }
 
 export interface NavigationState {
@@ -604,11 +579,19 @@ export interface SplitState {
   ratio: number;
   /** The Orchestrator board's share; absent: the default. */
   board_share?: number;
+  /**
+   * The right area beside a full Agent is shown (`model/sideArea.ts`).
+   * Absent is hidden — its default, and what every file written before it
+   * means.
+   */
+  side_shown?: boolean;
+  /** The right area's share of the content width; absent: the default. */
+  side_share?: number;
 }
 
-/** How far the Agent panes' text is zoomed from the size the settings name. */
+/** How far the Agent panes are zoomed, in percent (`model/terminalZoom.ts`). */
 export interface TerminalState {
-  zoom_offset: number;
+  zoom_percent: number;
 }
 
 /**
@@ -760,7 +743,7 @@ export function freshState(): PersistedAppState {
     navigation: {},
     sidebar: { width: SIDEBAR_DEFAULT_WIDTH, collapsed: false, order: [] },
     split: { ratio: SPLIT_DEFAULT_RATIO },
-    terminal: { zoom_offset: 0 },
+    terminal: { zoom_percent: TERMINAL_ZOOM_NONE },
     smart_buttons: {},
     window: {
       frame: {
@@ -881,32 +864,6 @@ function validateAgentShape(where: string, record: AgentStateRecord): void {
 
 function validateAgentRecord(where: string, record: AgentStateRecord): void {
   validateAgentShape(where, record);
-  if (record.terminal !== undefined) {
-    validateUuid(`${where}.terminal.terminal_id`, record.terminal.terminal_id);
-    if (typeof record.terminal.open !== "boolean") {
-      refuse(`${where}.terminal.open`, "a boolean", record.terminal.open);
-    }
-  }
-  if (
-    record.terminal_share !== undefined &&
-    !isTerminalShare(record.terminal_share)
-  ) {
-    refuse(
-      `${where}.terminal_share`,
-      "a share between 0.15 and 0.85",
-      record.terminal_share,
-    );
-  }
-  if (
-    record.terminal_stacked_share !== undefined &&
-    !isTerminalShare(record.terminal_stacked_share)
-  ) {
-    refuse(
-      `${where}.terminal_stacked_share`,
-      "a share between 0.15 and 0.85",
-      record.terminal_stacked_share,
-    );
-  }
   validateUuid(`${where}.agent_id`, record.agent_id);
   validateUuid(`${where}.workspace_id`, record.workspace_id);
   if (!isSlug(decodeString(`${where}.profile_id`, record.profile_id))) {
@@ -1267,6 +1224,12 @@ export function validateState(state: PersistedAppState): void {
   decodeNumber("sidebar.width", state.sidebar.width);
   decodeBoolean("sidebar.collapsed", state.sidebar.collapsed);
   decodeNumber("split.ratio", state.split.ratio);
+  if (
+    state.split.side_share !== undefined &&
+    !isSideShare(state.split.side_share)
+  ) {
+    fail("STATE_INVALID");
+  }
   if (state.split.board_share !== undefined) {
     decodeNumber("split.board_share", state.split.board_share);
     if (
@@ -1276,8 +1239,8 @@ export function validateState(state: PersistedAppState): void {
       fail("STATE_INVALID");
     }
   }
-  decodeNumber("terminal.zoom_offset", state.terminal.zoom_offset);
-  if (!isTerminalZoomOffset(state.terminal.zoom_offset)) {
+  decodeNumber("terminal.zoom_percent", state.terminal.zoom_percent);
+  if (!isTerminalZoomPercent(state.terminal.zoom_percent)) {
     fail("STATE_INVALID");
   }
   if (
@@ -1505,28 +1468,6 @@ export function hydrateModel(
         model.restoreLastAgent(id, parseAgentId(lastAgentId));
       });
     }
-
-    for (const agentRecord of record.agents) {
-      if (
-        agentRecord.terminal === undefined &&
-        agentRecord.terminal_share === undefined &&
-        agentRecord.terminal_stacked_share === undefined
-      ) {
-        continue;
-      }
-      const terminal = agentRecord.terminal;
-      refuseRecord(`agent ${agentRecord.agent_id}'s terminal`, () => {
-        model.restoreAgentTerminal(
-          parseAgentId(agentRecord.agent_id),
-          terminal === undefined
-            ? undefined
-            : { terminalId: terminal.terminal_id, open: terminal.open },
-          agentRecord.terminal_share,
-          agentRecord.terminal_stacked_share,
-        );
-      });
-    }
-    restoreLegacyTerminal(model, record);
   }
 
   refuseRecord("the sidebar and the split", () => {
@@ -1539,7 +1480,20 @@ export function hydrateModel(
     if (state.split.board_share !== undefined) {
       model.setBoardShare(state.split.board_share);
     }
-    model.restoreTerminalZoom(state.terminal.zoom_offset);
+    model.restoreSideArea({
+      shown: state.split.side_shown === true,
+      ...(state.split.side_share === undefined
+        ? {}
+        : { share: state.split.side_share }),
+      tabs: new Map(
+        state.workspaces.flatMap((record) =>
+          record.side_tab === "browser"
+            ? [[parseWorkspaceId(record.workspace_id), "browser" as const]]
+            : [],
+        ),
+      ),
+    });
+    model.restoreTerminalZoom(state.terminal.zoom_percent);
     model.restoreSmartButtons(state.smart_buttons);
   });
 
@@ -1651,6 +1605,9 @@ export function stateFromSnapshot(
       repository_id: workspace.repositoryId,
       last_agent_id: workspace.lastAgentId,
       ...(workspace.managed ? { managed: true } : {}),
+      ...(workspace.sideTab === "browser"
+        ? { side_tab: "browser" as const }
+        : {}),
       lifecycle: lifecycleFrom(workspace.state),
       agents: workspace.agents.map((agent) => ({
         agent_id: agent.id,
@@ -1674,20 +1631,6 @@ export function stateFromSnapshot(
         unread: agent.unread,
         runtime_health: agent.runtimeHealth,
         control_state: controlStateTo(agent.controlState),
-        ...(agent.terminal === undefined
-          ? {}
-          : {
-              terminal: {
-                terminal_id: agent.terminal.terminalId,
-                open: agent.terminal.open,
-              },
-            }),
-        ...(agent.terminalShare === TERMINAL_DEFAULT_SHARE
-          ? {}
-          : { terminal_share: agent.terminalShare }),
-        ...(agent.terminalStackedShare === TERMINAL_DEFAULT_SHARE
-          ? {}
-          : { terminal_stacked_share: agent.terminalStackedShare }),
       })),
     })),
     navigation: navigationRecord(snapshot),
@@ -1701,8 +1644,12 @@ export function stateFromSnapshot(
       ...(snapshot.boardShare === BOARD_DEFAULT_SHARE
         ? {}
         : { board_share: snapshot.boardShare }),
+      ...(snapshot.sideShown ? { side_shown: true } : {}),
+      ...(snapshot.sideShare === SIDE_DEFAULT_SHARE
+        ? {}
+        : { side_share: snapshot.sideShare }),
     },
-    terminal: { zoom_offset: snapshot.terminalZoomOffset },
+    terminal: { zoom_percent: snapshot.terminalZoomPercent },
     smart_buttons: { ...snapshot.smartButtons },
   };
   validateState(state);
@@ -2126,75 +2073,7 @@ function decodeAgentRecord(where: string, value: unknown): AgentStateRecord {
     provider_mapping: decodeOptional(object["provider_mapping"], (entry) =>
       decodeString(at("provider_mapping"), entry),
     ),
-    ...(object["terminal"] === undefined
-      ? {}
-      : { terminal: decodeAgentTerminal(at("terminal"), object["terminal"]) }),
-    ...(object["terminal_share"] === undefined
-      ? {}
-      : {
-          terminal_share: decodeNumber(
-            at("terminal_share"),
-            object["terminal_share"],
-          ),
-        }),
-    ...(object["terminal_stacked_share"] === undefined
-      ? {}
-      : {
-          terminal_stacked_share: decodeNumber(
-            at("terminal_stacked_share"),
-            object["terminal_stacked_share"],
-          ),
-        }),
   };
-}
-
-function decodeAgentTerminal(
-  where: string,
-  value: unknown,
-): AgentTerminalRecord {
-  const object = decodeObject(where, value);
-  const open = object["open"];
-  if (typeof open !== "boolean") refuse(`${where}.open`, "a boolean", open);
-  return {
-    terminal_id: decodeString(`${where}.terminal_id`, object["terminal_id"]),
-    open,
-  };
-}
-
-/**
- * A Workspace's terminal from a file written when terminals were the
- * Workspace's (`WorkspaceStateRecord.pane_layout`), given to its last Agent —
- * or its only one — when that Agent has no terminal of its own yet.
- * Everything else about the old layout is dropped, without refusing the file.
- */
-function restoreLegacyTerminal(
-  model: AppModel,
-  record: WorkspaceStateRecord,
-): void {
-  const legacy = legacyAgentTerminal(record.pane_layout, record.pane_terminals);
-  if (legacy === undefined) return;
-  const agents = record.agents.map((agent) => agent.agent_id);
-  const owner =
-    record.last_agent_id !== undefined && agents.includes(record.last_agent_id)
-      ? record.last_agent_id
-      : agents.length === 1
-        ? agents[0]
-        : undefined;
-  if (owner === undefined) return;
-  const ownerRecord = record.agents.find((agent) => agent.agent_id === owner);
-  if (ownerRecord?.terminal !== undefined) return;
-  try {
-    const agentId = parseAgentId(owner);
-    if (!model.agent(agentId)) return;
-    model.restoreAgentTerminal(
-      agentId,
-      { terminalId: legacy.terminalId, open: true },
-      ownerRecord?.terminal_share ?? legacy.share,
-    );
-  } catch {
-    // A layout from before is a convenience carried over, never a reason to
-    // refuse the file.
-  }
 }
 
 function decodeLifecycle(
@@ -2251,13 +2130,9 @@ function decodeWorkspaceRecord(
     agents: decodeArray(at("agents"), object["agents"]).map((entry, index) =>
       decodeAgentRecord(`${at("agents")}[${index}]`, entry),
     ),
-    // Opaque on purpose: see `WorkspaceStateRecord.pane_layout`.
-    ...(object["pane_layout"] === undefined
-      ? {}
-      : { pane_layout: object["pane_layout"] }),
-    ...(object["pane_terminals"] === undefined
-      ? {}
-      : { pane_terminals: object["pane_terminals"] }),
+    ...(object["side_tab"] === "browser"
+      ? { side_tab: "browser" as const }
+      : {}),
   };
 }
 
@@ -2772,6 +2647,24 @@ function decodeSmartButtons(value: unknown): SmartButtonsState {
   return state;
 }
 
+/**
+ * Version 13: the zoom's pixel offset (version 9) as the step nearest the size
+ * it made (`terminalZoomFromOffset`). An offset that is not one — not a
+ * number, or not whole — is left for the decoder to refuse as it always was.
+ */
+function migrateToVersion13(object: Record<string, unknown>): void {
+  const terminal = object["terminal"];
+  if (terminal === undefined) return;
+  const table = decodeObject("terminal", terminal);
+  if (!("zoom_offset" in table)) return;
+  const offset = table["zoom_offset"];
+  if (typeof offset !== "number") return;
+  // Version 9's own bound: the widest the 9–24 px range is apart. Outside
+  // it, left as it is, for the decoder to refuse with the rest of the file.
+  if (!Number.isInteger(offset) || Math.abs(offset) > 15) return;
+  object["terminal"] = { zoom_percent: terminalZoomFromOffset(offset) };
+}
+
 /** Decode a document. */
 function decodeState(bytes: Buffer): Decoded {
   const parsed = parseState(bytes);
@@ -2784,6 +2677,7 @@ function decodeParsed(parsed: Extract<Parsed, { kind: "document" }>): Decoded {
   if (version < 10) migrateToVersion10(object);
   if (version < 11) migrateToVersion11(object);
   const migrationNotes = version < 12 ? migrateToVersion12(object) : [];
+  if (version < 13) migrateToVersion13(object);
   const fresh = freshState();
   // A key this build reads and the file does not have is the default; a key
   // the file *does* have has to mean what this build reads it as.
@@ -2842,16 +2736,28 @@ function decodeParsed(parsed: Extract<Parsed, { kind: "document" }>): Decoded {
                 "split.ratio",
                 decodeObject("split", object["split"])["ratio"],
               ),
+              ...(decodeObject("split", object["split"])["side_shown"] === true
+                ? { side_shown: true }
+                : {}),
+              ...(decodeObject("split", object["split"])["side_share"] ===
+              undefined
+                ? {}
+                : {
+                    side_share: decodeNumber(
+                      "split.side_share",
+                      decodeObject("split", object["split"])["side_share"],
+                    ),
+                  }),
             },
-      // Absent is `0`, the setting untouched — what every file written before
-      // the zoom existed means, and what a fresh one means.
+      // Absent is `100`, the setting untouched — what every file written
+      // before the zoom existed means, and what a fresh one means.
       terminal:
         object["terminal"] === undefined
           ? fresh.terminal
           : {
-              zoom_offset: decodeNumber(
-                "terminal.zoom_offset",
-                decodeObject("terminal", object["terminal"])["zoom_offset"],
+              zoom_percent: decodeNumber(
+                "terminal.zoom_percent",
+                decodeObject("terminal", object["terminal"])["zoom_percent"],
               ),
             },
       // Absent is the default spot, for both presentations.

@@ -182,7 +182,15 @@ function WorkspaceRow({
   reorder,
   level = 1,
   underOrchestrator = false,
+  side,
 }: {
+  /**
+   * Which of a managed Workspace's agents this row lists, when it holds
+   * both kinds (`holdsOwnAgents`): under the Orchestrator row the managed
+   * ones, among the person's rows the person's own. One Workspace in two
+   * rows, not a copy: either selects it, and both show it selected.
+   */
+  readonly side?: "orchestrator" | "own" | undefined;
   /** `aria-level`: 1 at the top, 3 under one of the Orchestrator's lanes. */
   readonly level?: number;
   /**
@@ -241,8 +249,17 @@ function WorkspaceRow({
   // The orchestrator agent is drawn on its own row, above Scratch, and not
   // here as well.
   const rowAgents = workspace.agents.filter(
-    (agent) => agent.id !== snapshot.orchestratorAgentId,
+    (agent) =>
+      agent.id !== snapshot.orchestratorAgentId &&
+      (side === undefined ||
+        (agent.managed === true) === (side === "orchestrator")),
   );
+  // The row's id in the tree's walk: a Workspace drawn in both places has
+  // two rows, and the person's is `own:` so that each is a row of its own to
+  // the keyboard and the glide (`sourceOfTreeItem` reads it as the
+  // Workspace).
+  const treeItemId =
+    side === "own" ? `own:${workspace.id}` : `workspace:${workspace.id}`;
 
   // What the close button is about to do, read from the same rule main uses to
   // decide it (`closingDeletesWorktree`). A second copy of the rule here is how
@@ -266,9 +283,13 @@ function WorkspaceRow({
     underOrchestrator && rowAgents.length === 0
       ? resumableWorkAt(resumeBoard, workspace.id)
       : undefined;
+  // Done, and not closed by DevHub because something would be lost: 要整理,
+  // and why (`board.tidy`; the person closes it by hand).
+  const tidy = underOrchestrator ? resumeBoard.tidy?.[workspace.id] : undefined;
   const facts = [
     ...workspaceRowFacts(workspace, repository),
     ...(resumable === undefined ? [] : resumable.facts),
+    ...(tidy === undefined ? [] : [{ text: `要整理: ${tidy}` }]),
   ];
   const issue = repository?.issue;
   const description = describe(facts);
@@ -289,9 +310,11 @@ function WorkspaceRow({
       aria-level={level}
       aria-selected={selected}
       aria-busy={closing || undefined}
-      // A Workspace is always open. The attribute states that, and there is
-      // nothing that can change it.
+      // A Workspace is always open, under the Orchestrator row too (the
+      // person: 「ワークスペースまで畳まれるとは思わなんだ…そこはたためない
+      // 仕様でよいよ」). The attribute states that, and nothing can change it.
       aria-expanded={rowAgents.length > 0 ? true : undefined}
+      data-side={side}
     >
       <div
         className={`sidebar-row workspace-row${identity.fixed ? " is-scratch" : ""}${selected ? " is-selected" : ""}${terminals !== undefined && unreadShows(terminals.status, terminals.unread) ? " is-unread" : ""}`}
@@ -337,7 +360,7 @@ function WorkspaceRow({
             className={`sidebar-context-button${issue ? " has-issue-title" : ""}`}
             type="button"
             data-workspace-id={workspace.id}
-            data-tree-item-id={`workspace:${workspace.id}`}
+            data-tree-item-id={treeItemId}
             // `disabled` and not merely un-clickable: the Sidebar's arrow-key
             // walk selects on `[data-tree-item-id]:not([disabled])`, so this
             // is also what takes a closing row out of the keyboard's path
@@ -368,6 +391,11 @@ function WorkspaceRow({
                 marks rather than ellipsising into them — see `.row-text`. */}
             <span className="row-text">
               <span className="row-label">{workspace.label}</span>
+              {tidy === undefined ? null : (
+                <span className="row-tidy" data-tidy={tidy}>
+                  要整理
+                </span>
+              )}
               {repository?.branch === undefined || issue ? null : (
                 <span className="row-branch">
                   {repository.branch}
@@ -577,25 +605,7 @@ type AgentMenu = (
   more?: readonly RowMenuItem[],
 ) => void;
 
-/**
- * What an Agent's row says for its Workspace, when the two are one row: a
- * Workspace under the Orchestrator row with one Agent in it is drawn as that
- * Agent's row (`ManagedWorkspaceItem`).
- */
-interface MergedWorkspace {
-  /** `#128`, `PR #517`: what it is about, quiet, after the Agent's words. */
-  readonly reference: string | undefined;
-  /** The Workspace's own tooltip lines, after the Agent's. */
-  readonly tooltip: ReturnType<typeof tooltipLines>;
-  /** The Workspace's half of the row's name, for a screen reader. */
-  readonly description: string;
-  /** The Workspace's items, after the Agent's: Show Editor, Close. */
-  readonly menu: readonly RowMenuItem[];
-  /** The Workspace's editor is selected: the row is the one highlighted. */
-  readonly selected: boolean;
-}
-
-/** One Agent's row: under its Workspace, a helper, or a merged row. */
+/** One Agent's row: under its Workspace, or a helper. */
 function AgentRowItem({
   agent,
   workspace,
@@ -608,7 +618,6 @@ function AgentRowItem({
   level,
   underOrchestrator = false,
   draggable = true,
-  merged,
 }: {
   readonly agent: AgentSnapshot;
   readonly workspace: WorkspaceSnapshot;
@@ -621,7 +630,6 @@ function AgentRowItem({
   readonly level: number;
   readonly underOrchestrator?: boolean;
   readonly draggable?: boolean;
-  readonly merged?: MergedWorkspace;
 }) {
   const dispatch = useSidebarDispatch();
   const selectRow = useSelectRow();
@@ -633,8 +641,7 @@ function AgentRowItem({
     snapshot.selection.context.kind === "agent"
       ? snapshot.selection.context.agentId
       : undefined;
-  const alsoSelected = merged?.selected === true;
-  const agentSelected = selectedAgentId === agent.id || alsoSelected;
+  const agentSelected = selectedAgentId === agent.id;
   const control = agent.controlState;
   const stopFailed = control.kind === "stop-failed";
   // A stop that failed says why, in the vocabulary every other
@@ -716,7 +723,7 @@ function AgentRowItem({
       aria-selected={agentSelected}
     >
       <div
-        className={`sidebar-row agent-row${agentSelected ? " is-selected" : ""}${unreadShows(agent.status, agent.unread) ? " is-unread" : ""}${agent.managed === true && !underOrchestrator ? " is-managed" : ""}${merged === undefined ? "" : " is-merged"}`}
+        className={`sidebar-row agent-row${agentSelected ? " is-selected" : ""}${unreadShows(agent.status, agent.unread) ? " is-unread" : ""}${agent.managed === true && !underOrchestrator ? " is-managed" : ""}`}
         data-control-state={agent.controlState.kind}
         // The one fact, for the rail — where the words are off and
         // the pointer is the only way to ask which Agent this is.
@@ -735,12 +742,9 @@ function AgentRowItem({
         // exactly what a row with no height does. The row is what
         // the tooltip is about in either state, so the row is what
         // it is anchored on.
-        data-tooltip-lines={JSON.stringify([
-          ...tooltipLines(
-            agentTooltipFacts(agent, agentStates[agent.id], model),
-          ),
-          ...(merged?.tooltip ?? []),
-        ])}
+        data-tooltip-lines={JSON.stringify(
+          tooltipLines(agentTooltipFacts(agent, agentStates[agent.id], model)),
+        )}
         // The prompt cache's line is a countdown, composed when the
         // tooltip is drawn (`RowTooltip`), not when the row is.
         data-tooltip-cache={
@@ -750,14 +754,10 @@ function AgentRowItem({
         }
         onContextMenu={(event) => {
           event.preventDefault();
-          onAgentMenu(
-            agent,
-            {
-              x: event.clientX,
-              y: event.clientY,
-            },
-            merged?.menu,
-          );
+          onAgentMenu(agent, {
+            x: event.clientX,
+            y: event.clientY,
+          });
         }}
       >
         <div className="row-head">
@@ -782,7 +782,7 @@ function AgentRowItem({
             data-tree-item-id={`agent:${agent.id}`}
             tabIndex={agentSelected ? 0 : -1}
             aria-current={agentSelected ? "page" : undefined}
-            aria-label={`${agentDescription}${model === undefined ? "" : `, model ${model}`}${merged === undefined ? "" : `, ${merged.description}`}`}
+            aria-label={`${agentDescription}${model === undefined ? "" : `, model ${model}`}`}
             disabled={agent.controlState.kind === "stopping"}
             // Option-click opens the Agent beside its workbench; a
             // plain click gives it the whole content area. The same
@@ -808,11 +808,6 @@ function AgentRowItem({
                 <span className="row-model">{model}</span>
               )}
               {note ? <span className="row-note">{note}</span> : null}
-              {merged?.reference === undefined ? null : (
-                <span className="row-name row-reference">
-                  {merged.reference}
-                </span>
-              )}
             </span>
           </button>
           <AgentMarks orchestration={agentStates[agent.id]} />
@@ -1466,14 +1461,11 @@ function LaneHeading({
 }
 
 /**
- * A Workspace the orchestrator manages, in its lane.
- *
- * With one Agent it is one row — that Agent's, with what the Workspace is
- * about (`#128`, `PR #517`) quiet after its words, and the Workspace's own
- * acts (Show Editor, Close) in its right-click: a worktree the orchestrator
- * made almost always holds one Agent, and a folder row over an Agent row
- * would say the same thing twice. With none, or several, it is the
- * Workspace's own row, its Agents under it, as anywhere else in the Sidebar.
+ * A Workspace the orchestrator manages, in its lane: the Workspace's own row,
+ * its Agents under it, as anywhere else in the Sidebar — whatever number of
+ * Agents it holds. It used to be drawn as its one Agent's row when it held
+ * one; then the Workspace itself had no row, and selecting its terminal
+ * selected nothing the Sidebar showed. It does not fold: its lane does.
  */
 function ManagedWorkspaceItem({
   workspace,
@@ -1502,84 +1494,22 @@ function ManagedWorkspaceItem({
   ) => void;
   readonly reorder: Reorder;
 }) {
-  const selectRow = useSelectRow();
-  const dispatch = useSidebarDispatch();
-  const identity = rowIdentity(workspace, snapshot.scratchWorkspaceId);
-  const closing = workspace.close.kind === "running";
-  const agents = workspace.agents.filter(
-    (agent) => agent.id !== snapshot.orchestratorAgentId,
-  );
-  const only = agents.length === 1 && !closing ? agents[0] : undefined;
-  if (only === undefined)
-    return (
-      <WorkspaceRow
-        workspace={workspace}
-        identity={identity}
-        repository={repository}
-        snapshot={snapshot}
-        agentProfiles={agentProfiles}
-        agentProfilesAvailability={agentProfilesAvailability}
-        onCreateAgent={onCreateAgent}
-        onCloseWorkspace={onCloseWorkspace}
-        onAgentMenu={onAgentMenu}
-        onWorkspaceMenu={onWorkspaceMenu}
-        reorder={reorder}
-        level={3}
-        underOrchestrator
-      />
-    );
-  const facts = workspaceRowFacts(workspace, repository);
-  const context = snapshot.selection.context;
-  const deletesWorktree = closingDeletesWorktree(repository, workspace.root);
-  const issue = repository?.issue;
-  const pullRequest = repository?.pullRequest;
   return (
-    <AgentRowItem
-      agent={only}
+    <WorkspaceRow
       workspace={workspace}
-      identity={identity}
+      identity={rowIdentity(workspace, snapshot.scratchWorkspaceId)}
+      repository={repository}
       snapshot={snapshot}
       agentProfiles={agentProfiles}
-      closing={closing}
+      agentProfilesAvailability={agentProfilesAvailability}
+      onCreateAgent={onCreateAgent}
+      onCloseWorkspace={onCloseWorkspace}
       onAgentMenu={onAgentMenu}
+      onWorkspaceMenu={onWorkspaceMenu}
       reorder={reorder}
       level={3}
       underOrchestrator
-      draggable={false}
-      merged={{
-        reference:
-          issue !== undefined
-            ? `#${String(issue.number)}`
-            : pullRequest !== undefined
-              ? `PR #${String(pullRequest.number)}`
-              : undefined,
-        tooltip: tooltipLines(facts),
-        description: describe(facts),
-        selected:
-          context.kind === "workspace" && context.workspaceId === workspace.id,
-        menu: [
-          {
-            id: "show-editor",
-            label: "Show Editor",
-            separated: true,
-            run: () => {
-              selectRow(
-                { detail: 1 },
-                {
-                  type: "select_context",
-                  context: { kind: "workspace", workspaceId: workspace.id },
-                },
-              );
-            },
-          },
-          ...workspaceMenuItems(workspace, {
-            close: onCloseWorkspace,
-            deletesWorktree,
-            fixed: false,
-            dispatch,
-          }),
-        ],
-      }}
+      side="orchestrator"
     />
   );
 }
@@ -1679,7 +1609,9 @@ export function Sidebar({ snapshot }: SidebarProps) {
     folds.group ? "folded" : "open",
     ...groups.map(
       (group) =>
-        `${group.lane.id}${folds.lanes[group.lane.id] ? "-" : "+"}:${group.items.map((item) => item.key).join(",")}`,
+        `${group.lane.id}${folds.lanes[group.lane.id] ? "-" : "+"}:${group.items
+          .map((item) => item.key)
+          .join(",")}`,
     ),
   ].join("|");
   // Rows that have finished closing, still on screen for as long as it takes
@@ -2276,6 +2208,14 @@ export function Sidebar({ snapshot }: SidebarProps) {
             onAgentMenu={openAgentMenu}
             onWorkspaceMenu={openWorkspaceMenu}
             reorder={reorder}
+            // An agent of the orchestrator's in Scratch is drawn under the
+            // Orchestrator row (`orchestratorItems`): this row lists the
+            // person's.
+            side={
+              scratch.agents.some((agent) => agent.managed === true)
+                ? "own"
+                : undefined
+            }
           />
           {/* Between Scratch and the rest, as a row of the tree that is not
                 one: `role="none"` takes it out of the tree the arrows walk
@@ -2340,6 +2280,10 @@ export function Sidebar({ snapshot }: SidebarProps) {
                   onAgentMenu={openAgentMenu}
                   onWorkspaceMenu={openWorkspaceMenu}
                   reorder={reorder}
+                  // A managed Workspace here holds an agent of the person's
+                  // (`holdsOwnAgents`): this row lists those, the
+                  // Orchestrator row's the managed ones.
+                  side={entry.workspace.managed === true ? "own" : undefined}
                 />
               ),
             )

@@ -1,0 +1,17 @@
+{
+  // The browser test's own build: the modules under test, compiled as they
+  // ship, for the test that runs them in DevHub's own Electron (a real
+  // WebContentsView, a real debugger, real Playwright).
+  "extends": "../../tsconfig.main.json",
+  "compilerOptions": {
+    "outDir": "../../out/test-browser",
+    "rootDir": "../../src"
+  },
+  "include": [
+    "../../src/main/browser/workspaceBrowser.ts",
+    "../../src/main/browser/cdpEndpoint.ts",
+    "../../src/main/browser/driver.ts",
+    "../../src/main/browser/cliCommand.ts",
+    "../../src/main/browser/session.ts"
+  ]
+}

@@ -662,108 +662,10 @@
   font-size: 11px;
 }
 
-.orchestrator-cards {
-  display: flex;
-  flex-direction: column;
-  gap: 2px;
-  margin: 0;
-  padding: 0;
-  list-style: none;
-}
-
-/* One escalation: a row with a second line, like a Sidebar row with its
-   branch. Its lane is said by the lane's heading (its dot, its name), not by
-   a coloured rule at the row's leading edge: DevHub draws no side stripes
-   on rounded rows. */
-.orchestrator-card {
-  position: relative;
-  display: flex;
-  width: 100%;
-  flex-direction: column;
-  gap: 2px;
-  box-sizing: border-box;
-  padding: 6px var(--space-2);
-  border: 0;
-  border-radius: var(--radius-row);
-  background: transparent;
-  color: inherit;
-  font: inherit;
-  text-align: left;
-}
-
-.orchestrator-card:hover {
-  background: var(--wash);
-}
-
-/* The first picture kept with it, at the card's right: what to look at. */
-.orchestrator-card.has-picture {
-  padding-right: calc(var(--space-2) + 64px);
-}
-
-.orchestrator-card-picture {
-  position: absolute;
-  top: 7px;
-  right: var(--space-2);
-  overflow: hidden;
-  width: 56px;
-  height: 38px;
-  border-radius: 4px;
-  background: var(--wash);
-  box-shadow: inset 0 0 0 0.5px var(--line-strong);
-}
-
-.orchestrator-card-picture img {
-  display: block;
-  width: 100%;
-  height: 100%;
-  object-fit: cover;
-  object-position: top left;
-}
-
-.orchestrator-card:focus-visible {
-  outline: none;
-  box-shadow: inset 0 0 0 1.5px var(--focus-ring);
-}
-
-.orchestrator-card-head {
-  display: flex;
-  min-width: 0;
-  align-items: baseline;
-  gap: 6px;
-}
-
 .orchestrator-card-id {
   flex: none;
   color: var(--tertiary);
   font-size: 11px;
-}
-
-.orchestrator-card-title {
-  overflow: hidden;
-  min-width: 0;
-  flex: 1 1 auto;
-  font-size: 12.5px;
-  font-weight: 500;
-  text-overflow: ellipsis;
-  white-space: nowrap;
-}
-
-.orchestrator-card-age {
-  flex: none;
-  color: var(--tertiary);
-  font-size: 11px;
-}
-
-.orchestrator-card-preview:empty,
-.orchestrator-card-meta:empty {
-  display: none;
-}
-
-.orchestrator-card-meta {
-  display: flex;
-  flex-wrap: wrap;
-  gap: 4px;
-  margin-top: 2px;
 }
 
 .orchestrator-chip {
@@ -1102,24 +1004,6 @@
   font-size: 11.5px;
 }
 
-.orchestrator-card-due {
-  color: var(--secondary);
-  font-size: 11px;
-  font-variant-numeric: tabular-nums;
-}
-
-/* A deadline the plan says is at risk (`model/plan.ts`). */
-.orchestrator-card-due[data-risk="behind"],
-.orchestrator-card-due[data-risk="stalled"],
-.orchestrator-card-due[data-risk="scope_conflict"] {
-  color: var(--primary);
-}
-
-.orchestrator-card-due[data-risk="overdue"],
-.orchestrator-card-due[data-risk="late"] {
-  color: var(--danger);
-}
-
 /* May be stale (`staleness.ts`): quiet, the reasons beside it. */
 .orchestrator-chip.is-stale {
   background: color-mix(in srgb, var(--tertiary) 14%, transparent);
@@ -1292,35 +1176,6 @@
 
 /* ------------------------------------------------------------- tasks */
 
-/* The open question on a task's card: the card's first say, in the accent's
-   ink, so a question waiting on the person stands out from the work. */
-.orchestrator-card-question {
-  display: flex;
-  min-width: 0;
-  align-items: baseline;
-  gap: 6px;
-  margin-top: 2px;
-  padding: 4px 6px;
-  border-radius: 6px;
-  background: color-mix(in srgb, var(--accent) 10%, transparent);
-  color: var(--primary);
-  font-size: 12.5px;
-}
-
-.orchestrator-card-question-mark {
-  flex: none;
-  color: var(--accent);
-  font-weight: 700;
-}
-
-.orchestrator-card-question-text {
-  min-width: 0;
-  flex: 1;
-  overflow: hidden;
-  text-overflow: ellipsis;
-  white-space: nowrap;
-}
-
 /* 要対応: a task nobody is moving, or work with no task. The Sidebar's mark. */
 .orchestrator-needs-mark {
   flex: none;
@@ -1474,13 +1329,6 @@
 
 /* --------------------------------------------------------------- 質問 */
 
-/* The questions page: every open question, a card each, oldest first. */
-.orchestrator-questions {
-  padding: var(--space-2) var(--space-2) var(--space-4);
-  overflow-y: auto;
-  scrollbar-gutter: stable;
-}
-
 .orchestrator-chip.is-irreversible {
   background: color-mix(in srgb, var(--danger) 14%, transparent);
   color: var(--danger);
@@ -1493,6 +1341,16 @@
 .orchestrator-graph {
   overflow: auto;
   scrollbar-gutter: stable;
+}
+
+/* While a node's popover is open the diagram behind it holds still (the
+   person: 「ポップアップがある限り本体はスクロールしないでよさそう」): no wheel,
+   no trackpad's momentum, no Page Down or Space from inside the popover
+   moves it. `hidden` keeps the scroll position, and the gutter is kept
+   (`scrollbar-gutter: stable`, above), so nothing moves as it opens or
+   closes; closing it gives the diagram its scrolling back where it was. */
+.orchestrator-graph:has(.orchestrator-graph-popover) {
+  overflow: hidden;
 }
 
 .orchestrator-graph-canvas {
@@ -1538,7 +1396,7 @@
    Its edge is one line, drawn on the node (an inset shadow), never a ring
    standing off it. Which colour it takes, the later winning:
    1. its own: a task's line, a gate's waiting ink;
-   2. the danger's (停滞, 間に合わない, 期限超過), 1.5px;
+   2. the danger's (予定超過, 間に合わない, 期限超過), 1.5px;
    3. pointed at or focused (the keyboard too), 1.5px in the accent, with a
       soft shadow: it is the selection, as its lines drawn out in the
       accent are. The danger's flag still says the danger, and the edge
@@ -1572,16 +1430,23 @@
   transition: box-shadow var(--motion-fast) var(--ease-standard);
 }
 
-.orchestrator-node[data-state="escalation"] {
+.orchestrator-node[data-state="answer"] {
   --node-ink: var(--accent);
 }
 
-.orchestrator-node[data-state="working"] {
+.orchestrator-node[data-state="processing"],
+.orchestrator-node[data-state="checking"] {
   --node-ink: var(--status-working);
 }
 
-.orchestrator-node[data-state="runnable"] {
-  --node-ink: var(--status-idle);
+.orchestrator-node[data-state="queued"],
+.orchestrator-node[data-state="pending"] {
+  --node-ink: var(--status-waiting);
+}
+
+/* 放置: nobody moves it, and nothing is queued for it yet. */
+.orchestrator-node[data-state="idle"] {
+  --node-ink: var(--danger);
 }
 
 .orchestrator-node[data-state="waiting"] {
@@ -1623,13 +1488,13 @@
    that only scales and fades: it moves nothing, and it ends 8px out, inside
    the diagram's padding and the gaps between nodes, so the scroll box
    never clips it. Under Reduce Motion it does not run; the glow stays. */
-.orchestrator-node[data-state="escalation"] {
+.orchestrator-node[data-state="answer"] {
   /* Blur only, no spread: a soft light with no edge of its own, never a
      second line around the node. */
   --node-glow: 0 0 14px color-mix(in srgb, var(--accent) 30%, transparent);
 }
 
-.orchestrator-node[data-state="escalation"]::after {
+.orchestrator-node[data-state="answer"]::after {
   position: absolute;
   inset: 0;
   border-radius: inherit;
@@ -1656,7 +1521,7 @@
 }
 
 @media (prefers-reduced-motion: reduce) {
-  .orchestrator-node[data-state="escalation"]::after {
+  .orchestrator-node[data-state="answer"]::after {
     animation: none;
   }
 }
@@ -1713,6 +1578,18 @@
   font-variant-numeric: tabular-nums;
 }
 
+/* The header's 回答待ち n: the keys to the first node awaiting an answer. */
+.orchestrator-graph-asking {
+  padding: 0;
+  border: 0;
+  background: transparent;
+  color: var(--accent);
+  font: inherit;
+  text-decoration: underline;
+  text-decoration-color: color-mix(in srgb, var(--accent) 40%, transparent);
+  text-underline-offset: 2px;
+}
+
 .orchestrator-node-flag[data-tone="warning"] {
   background: color-mix(in srgb, var(--status-working) 16%, transparent);
   color: var(--status-working);
@@ -1747,13 +1624,20 @@
   list-style: none;
 }
 
+/* A row on two lines, so a popover's width holds it: the kind's mark, the
+   ref and the title (one line, an ellipsis, the whole title its tooltip);
+   then, under them from where the ref starts, the facts on one
+   dot-separated line that wraps between facts, never inside one (the
+   person: 「詳細が右ですごい短く折り返してる」). */
 .orchestrator-pull {
-  display: flex;
+  display: grid;
   width: 100%;
   min-width: 0;
   box-sizing: border-box;
+  grid-template-columns: auto auto minmax(0, 1fr);
   align-items: baseline;
-  gap: 8px;
+  column-gap: 6px;
+  row-gap: 1px;
   padding: 3px 8px;
   border: 0;
   border-radius: var(--radius-row);
@@ -1762,6 +1646,7 @@
   color: var(--secondary);
   font: inherit;
   font-size: 11.5px;
+  overflow-wrap: normal;
   text-align: left;
 }
 
@@ -1770,27 +1655,77 @@
   color: var(--primary);
 }
 
+/* GitHub's mark for the kind and its state, in GitHub's colour for it: an
+   inline mark before the ref, not a bar. Unread, it is the secondary ink. */
+.orchestrator-pull-icon {
+  width: 14px;
+  height: 14px;
+  align-self: center;
+  color: var(--secondary);
+}
+
+.orchestrator-pull:is([data-tone="issueOpen"], [data-tone="pullRequest"])
+  .orchestrator-pull-icon {
+  color: var(--status-idle);
+}
+
+.orchestrator-pull:is(
+    [data-tone="issueClosed"],
+    [data-tone="pullRequestMerged"]
+  )
+  .orchestrator-pull-icon {
+  color: var(--status-done);
+}
+
+.orchestrator-pull[data-tone="pullRequestClosed"] .orchestrator-pull-icon {
+  color: var(--danger);
+}
+
+.orchestrator-pull:is(
+    [data-tone="issueNotPlanned"],
+    [data-tone="pullRequestDraft"]
+  )
+  .orchestrator-pull-icon {
+  color: var(--tertiary);
+}
+
 .orchestrator-pull-ref {
-  flex: none;
   color: var(--primary);
   font-variant-numeric: tabular-nums;
   font-weight: 600;
+  white-space: nowrap;
 }
 
 .orchestrator-pull-title {
   min-width: 0;
-  flex: 1 1 auto;
   overflow: hidden;
   text-overflow: ellipsis;
   white-space: nowrap;
 }
 
-.orchestrator-pull-state,
-.orchestrator-pull-checks,
-.orchestrator-pull-size {
-  flex: none;
+.orchestrator-pull-meta {
+  display: flex;
+  min-width: 0;
+  flex-wrap: wrap;
+  grid-column: 2 / -1;
   font-size: 10.5px;
   font-variant-numeric: tabular-nums;
+}
+
+/* A fact is whole: it moves to the next line, it does not break. One wider
+   than the row (a long lane) ends in an ellipsis instead. */
+.orchestrator-pull-meta > * {
+  min-width: 0;
+  max-width: 100%;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+.orchestrator-pull-meta > :not(:first-child)::before {
+  padding: 0 0.4em;
+  color: var(--tertiary);
+  content: "·";
 }
 
 .orchestrator-pull-state[data-state="open"] {
@@ -1798,7 +1733,7 @@
 }
 
 .orchestrator-pull-state[data-state="merged"] {
-  color: var(--accent);
+  color: var(--status-done);
 }
 
 .orchestrator-pull-checks[data-lane] {
@@ -1852,6 +1787,14 @@
 /* A question: the body scrolls, the answer stays under it. */
 .orchestrator-graph-popover:has(.orchestrator-popover-question) {
   overflow: hidden;
+}
+
+/* What scrolls in a popover — its body, a question's text, the answer box,
+   a long condition or command — stops at its own ends: a wheel that reaches
+   the bottom does not go on to scroll anything behind it. */
+.orchestrator-graph-popover,
+.orchestrator-graph-popover * {
+  overscroll-behavior: contain;
 }
 
 .orchestrator-popover-question {
@@ -1976,17 +1919,6 @@
   display: flex;
   flex-direction: column;
   gap: 8px;
-}
-
-/* A row's title wraps in a popover: it is read there, in full. */
-.orchestrator-graph-popover .orchestrator-pull {
-  flex-wrap: wrap;
-}
-
-.orchestrator-graph-popover .orchestrator-pull-title {
-  flex-basis: 12em;
-  white-space: normal;
-  overflow-wrap: anywhere;
 }
 
 .orchestrator-popover-facts {

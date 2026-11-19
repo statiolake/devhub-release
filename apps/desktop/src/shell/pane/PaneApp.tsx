@@ -43,11 +43,6 @@ import {
   useRaiseFailure,
 } from "../model/pageModel";
 import { TerminalSurface } from "../terminal/TerminalSurface";
-import type {
-  AgentTerminalWire,
-  AgentWire,
-  AppSnapshot,
-} from "../../ipc/appShell";
 import {
   paneTerminalSurfaceKey,
   workspaceOfTerminalPage,
@@ -88,16 +83,10 @@ export function PaneApp({ terminalId }: { readonly terminalId: string }) {
     workspaceId === undefined
       ? undefined
       : state.snapshot.workspaces.find((one) => one.id === workspaceId);
-  const found =
-    workspaceId === undefined
-      ? findTerminal(state.snapshot, terminalId)
-      : undefined;
-  // The pane outlives its terminal by at most one projection: main takes the
-  // view away once the terminal is gone from the model.
-  if (!found && !workspace) return null;
-  const name = found
-    ? `${found.agent.displayName}'s terminal`
-    : `${workspace?.label ?? "Workspace"} terminal`;
+  // The pane outlives its Workspace by at most one projection: main takes
+  // the view away once the Workspace is gone from the model.
+  if (!workspace) return null;
+  const name = `${workspace.label} terminal`;
   return (
     <div className="app-shell pane-page">
       <div className="pane-body">
@@ -123,20 +112,4 @@ export function PaneApp({ terminalId }: { readonly terminalId: string }) {
       </div>
     </div>
   );
-}
-
-function findTerminal(
-  snapshot: AppSnapshot,
-  terminalId: string,
-):
-  | { readonly agent: AgentWire; readonly terminal: AgentTerminalWire }
-  | undefined {
-  for (const workspace of snapshot.workspaces) {
-    for (const agent of workspace.agents) {
-      if (agent.terminal?.id === terminalId) {
-        return { agent, terminal: agent.terminal };
-      }
-    }
-  }
-  return undefined;
 }

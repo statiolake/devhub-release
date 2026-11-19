@@ -12,6 +12,7 @@
  * and leaves the other two thousand where they are.
  */
 
+import { WorkflowCard } from "./WorkflowCard";
 import {
   createContext,
   memo,
@@ -673,7 +674,9 @@ const ToolView = memo(function ToolView({
         <ToolBody entry={entry} />
       </details>
       <ReadableView entry={entry} planShown={planShown} />
-      {entry.background?.summary ? (
+      {entry.workflow !== undefined ? (
+        <WorkflowCard run={entry.workflow} />
+      ) : entry.background?.summary ? (
         // How a background task the call started ended, in the CLI's one
         // line; how it stands is the call's own mark.
         <div
@@ -833,6 +836,16 @@ function NoticeView({ entry }: { readonly entry: NoticeEntry }) {
       role={entry.level === "error" ? "alert" : undefined}
     >
       <div className="conversation-notice-text">{entry.text}</div>
+      {entry.folded !== undefined && entry.folded.length > 0 ? (
+        <details className="conversation-notice-folded">
+          <summary>The refused partial answer (hidden)</summary>
+          <div className="conversation-notice-folded-entries">
+            {entry.folded.map((each) => (
+              <EntryView key={each.id} entry={each} depth={1} />
+            ))}
+          </div>
+        </details>
+      ) : null}
       {entry.raw !== undefined ? (
         <details className="conversation-notice-raw">
           <summary>Event as received</summary>

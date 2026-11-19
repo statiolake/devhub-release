@@ -130,9 +130,11 @@ describe("the registry itself", () => {
     expect(commandFor(bindings, "P")).toBe("previous_workspace");
   });
 
-  it("puts the Agent's terminal on V, and leaves S and the Sidebar to the palette", () => {
+  it("puts the right area on V and its other tab on Cmd+V, and leaves S and the Sidebar to the palette", () => {
     const bindings = defaultBindings();
-    expect(commandFor(bindings, "v")).toBe("toggle_terminal");
+    expect(commandFor(bindings, "v")).toBe("toggle_side_area");
+    expect(commandFor(bindings, "Cmd+v")).toBe("switch_side_tab");
+    expect(commandFor(bindings, "Cmd+t")).toBe("browser_take_over");
     // `S` is unbound: the terminal split below went with the pane tree, and
     // `focus_sidebar` stays palette only.
     expect(commandFor(bindings, "s")).toBeUndefined();
@@ -149,6 +151,7 @@ describe("the registry itself", () => {
       "orchestrator_full",
       "orchestrator_saving",
       "orchestrator_off",
+      "toggle_browser_agents",
     ]);
     expect(keysForCommand(bindings, "focus_sidebar")).toEqual([]);
   });

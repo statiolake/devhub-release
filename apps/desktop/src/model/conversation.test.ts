@@ -1715,3 +1715,21 @@ describe("what the Agent is doing, from a plan a call set", () => {
     expect(conversationActivity(transcript)).toBe("Fixing the bug");
   });
 });
+
+describe("entries the CLI took back", () => {
+  it("leave the conversation with everything under them and any request about them", () => {
+    const transcript = fold(
+      READY,
+      RUNNING,
+      user("u1", "go"),
+      assistant("a1", [{ kind: "text", markdown: "refused" }], false),
+      tool("t1", { spawns: undefined }),
+      assistant("a2", [{ kind: "text", markdown: "inside" }], false, "t1"),
+      { type: "request-opened", request: permission("r1", "t1") },
+      { type: "retracted", entries: [entryId("a1"), entryId("t1")] },
+      assistant("a3", [{ kind: "text", markdown: "answer" }], false),
+    );
+    expect(transcript.entries.map((each) => each.id)).toEqual(["u1", "a3"]);
+    expect(transcript.requests).toEqual([]);
+  });
+});

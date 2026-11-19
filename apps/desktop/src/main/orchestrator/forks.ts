@@ -74,6 +74,22 @@ export function forkArgs(session: string): readonly string[] {
 	return ["--resume", session, "--fork-session"];
 }
 
+/**
+ * A delivery's extra arguments: a fork resumes `session` as a new one
+ * (`forkArgs`); a scratch session (no `session`) is a new conversation and
+ * resumes nothing. `--effort` when `[orchestrator.delivery_models]` gave one
+ * (the model goes as the agent's own `model`).
+ */
+export function deliveryArgs(
+	session: string | undefined,
+	effort: string | undefined,
+): readonly string[] {
+	return [
+		...(effort === undefined ? [] : ["--effort", effort]),
+		...(session === undefined ? [] : forkArgs(session)),
+	];
+}
+
 /** Whether `args` fork a session (and so never resume the original in place). */
 export function forksSession(args: readonly string[]): boolean {
 	const at = args.lastIndexOf("--resume");
@@ -213,6 +229,17 @@ function overlaps(a: ReadonlySet<string>, b: ReadonlySet<string>): boolean {
 }
 
 /**
+ * The standing block every handler's first message carries, short: look at
+ * every open escalation (DevHub never closes one: withdraw what is moot,
+ * apply what was just learned to the others), and a DevHub feature the
+ * work needs goes to the person, never into DevHub itself.
+ */
+export const STANDING_BLOCK = [
+	"— 毎回: 開いているエスカレーションを (自分のものに限らず) 確認する。前提がなくなったものは escalation withdraw、いま分かったことで決まる・変わるものがあれば対応する (DevHub は質問を自動では閉じない)。",
+	"— DevHub に足りない機能が要るときは、タイトルが「DevHub への要望:」で始まるエスカレーションで人に伝える。DevHub 自体を変更しようとしない。",
+].join("\n");
+
+/**
  * The fork's first message: the delivery as the router would have read it
  * (the person's words first, exactly as typed), then DevHub's note — it is
  * the fork, it handles this delivery itself, and how to end — and the
@@ -237,7 +264,37 @@ export function forkMessage(
 					"メインのオーケストレーターにまだ届いていない、ほかの fork の要約 (同じタスクの続きなら踏まえる):",
 					...pending,
 				];
-	return [delivery.texts.join("\n\n"), "", ...note, ...earlier].join("\n");
+	return [
+		delivery.texts.join("\n\n"),
+		"",
+		...note,
+		STANDING_BLOCK,
+		...earlier,
+	].join("\n");
+}
+
+/**
+ * A scratch session's first message (`delivery = "scratch"`): the delivery,
+ * then DevHub's note — it is a fresh session with no transcript, its memory
+ * is the decision log, it acts on whatever its delivery affects, never
+ * answers the person's questions for them, and ends with its decisions.
+ */
+export function scratchMessage(
+	delivery: ForkDelivery,
+	orchestratorId: string,
+): string {
+	return [
+		delivery.texts.join("\n\n"),
+		"",
+		"— DevHub より: これは上のメッセージを処理するために DevHub が新しく起動したオーケストレーターのセッション (scratch) です。メインのオーケストレーター (ルーター) の会話は引き継いでいません。あなたの記憶は決定ログです。",
+		"1. **まず過去の決定を検索する**: devhub --tell decisions search <語> [--task T] [--kind escalation.*] を、関係するタスク・エスカレーション・Issue の語で、必要なだけ。今の状態は devhub --tell task show T / escalation show N / task plan で読む。",
+		"2. 上のメッセージを憲章どおり、あなた自身が処理する (サブエージェントに渡さない)。担当の件だけでなく、分かったことから影響を受けるものにも手を打つ: ほかのタスクの更新や計画の組み直し、答えから決まるほかのタスクの次の一手、答えが分かって要らなくなったオーケストレーター自身の質問の取り下げ (escalation withdraw)。",
+		"3. **人のエスカレーションに人の代わりに答えない**: はい/いいえは人だけが決める。ここでいう「答える」は、あなた自身の決定と行動、要らなくなった自分の質問を閉じることだけ。",
+		"4. ほかのセッションが同時に同じタスクを扱っていても遠慮しない。計画の編集には --rev を付け、古ければ断られるので、読み直してやり直す。前提の変わったエスカレーションも DevHub が断る。",
+		`5. エージェントを始めるときの --meta parent= はメインのオーケストレーター ${orchestratorId}。実作業はせず、devhub --tell で振り分け・記録・タスクの更新だけをする。`,
+		STANDING_BLOCK,
+		'6. 最後のメッセージは「何を決め、なぜそうしたか、誰に何を渡したか」の 1〜3 行の要約だけにする (DevHub がそのまま決定ログに残し、ルーターにも届ける)。ほかに残したい決定は devhub --tell decisions add [--task T] "<決定と理由>"。メインのオーケストレーター自身が知って動く必要があることだけ、最後に「ルーターへ: …」の 1 行で書く。',
+	].join("\n");
 }
 
 /** A fork's last message as one summary line: `[fork] esc=12: …`. */
@@ -286,6 +343,14 @@ export interface ForkPorts {
 	 * never.
 	 */
 	readonly stale?: (events: readonly OrchestratorEvent[]) => boolean;
+	/**
+	 * Whether a delivery about these subjects is held in the queue now: a
+	 * task of it is 処理中 (an agent of it at work, `model/taskState.ts`).
+	 * Deliveries about a task wait until its agents stop working, so 処理中
+	 * and 確認中 never overlap. Nothing bypasses it, the person's words to
+	 * the orchestrator included. Absent: never held.
+	 */
+	readonly holds?: (subjects: ReadonlySet<string>) => boolean;
 	/** A waiting delivery was dropped as stale. */
 	readonly dropped?: (events: readonly OrchestratorEvent[]) => void;
 	/**
@@ -298,7 +363,41 @@ export interface ForkPorts {
 		readonly orchestratorId: string;
 		readonly label: string;
 		readonly text: string;
+		/** A fresh session, not a fork of the router's (`delivery = "scratch"`). */
+		readonly scratch?: boolean;
+		/** `[orchestrator.delivery_models]`: the model, else the orchestrator's. */
+		readonly model?: string;
+		readonly effort?: string;
 	}) => Promise<string>;
+	/**
+	 * `[orchestrator] delivery = "scratch"`: each delivery a fresh session
+	 * (`scratchMessage`), with no one-at-a-time per subject. Absent: forks.
+	 */
+	readonly scratch?: () => boolean;
+	/** The model a delivery of these events is handled on; undefined: the orchestrator's. */
+	readonly modelFor?: (
+		events: readonly OrchestratorEvent[],
+	) => { readonly model: string; readonly effort?: string } | undefined;
+	/** A fork (or scratch session) started: said in `orchestrator events`. */
+	readonly started?: (view: ForkView) => void;
+	/** A delivery's summary, once taken: kept in the decision log. */
+	readonly summarized?: (
+		events: readonly OrchestratorEvent[],
+		summary: string,
+		scratch: boolean,
+		handler: {
+			readonly key: string;
+			readonly label: string;
+			readonly agentId: string;
+			readonly startedAt: number;
+			readonly model?: string;
+		},
+	) => void;
+	/**
+	 * Whether summaries go to the router (`[orchestrator] review = "on"`:
+	 * no — the reviewer is sent review items instead). Absent: they do.
+	 */
+	readonly routeSummaries?: () => boolean;
 	/**
 	 * The router has no session to fork from (`NoRouterSession` from
 	 * `start`): DevHub has it make one — `init`, delivered to the router
@@ -394,6 +493,10 @@ interface Waiting {
 	readonly queuedAt: number;
 	/** The person's words (or act): ahead of the rest in the queue. */
 	readonly person: boolean;
+	/** A fresh session, not a fork (`delivery = "scratch"`). */
+	readonly scratch: boolean;
+	/** `[orchestrator.delivery_models]`'s choice; undefined: the orchestrator's. */
+	readonly model?: { readonly model: string; readonly effort?: string };
 }
 
 interface Running extends Waiting {
@@ -453,6 +556,10 @@ export interface ForkView {
 	readonly dropped?: boolean;
 	/** The person's own words: dropped only when they say so. */
 	readonly person?: boolean;
+	/** A fresh session, not a fork. */
+	readonly scratch?: boolean;
+	/** The model it runs on, when one was chosen for its kinds. */
+	readonly model?: string;
 }
 
 function tasksOf(subjects: ReadonlySet<string>): readonly number[] {
@@ -545,7 +652,10 @@ export class ForkPool {
 		const { key, label } = forkSubject(delivery.events);
 		this.#seq += 1;
 		const person = delivery.events.some(isHumanInput);
+		const model = this.ports.modelFor?.(delivery.events);
 		const waiting: Waiting = {
+			scratch: this.ports.scratch?.() === true,
+			...(model === undefined ? {} : { model }),
 			key: `fork-${String(this.#seq)}`,
 			delivery,
 			orchestratorId,
@@ -585,10 +695,15 @@ export class ForkPool {
 		for (let at = 0; at < this.#queue.length; ) {
 			if (this.#running.length >= FORK_CAP) return;
 			const next = this.#queue[at]!;
+			// A scratch session forks nothing and holds nothing back: it runs
+			// beside any other, on the same subject too — a stale plan edit
+			// is refused by its `--rev`, and it reads again.
 			if (
-				blocked.some((subjects) => overlaps(subjects, next.subjects)) ||
-				this.#sessionless.has(next.orchestratorId) ||
-				this.ports.busy(next.orchestratorId)
+				this.ports.holds?.(next.subjects) === true ||
+				(!next.scratch &&
+					(blocked.some((subjects) => overlaps(subjects, next.subjects)) ||
+						this.#sessionless.has(next.orchestratorId) ||
+						this.ports.busy(next.orchestratorId)))
 			) {
 				// Held: nothing after it about the same subject may pass it.
 				blocked.push(next.subjects);
@@ -622,20 +737,32 @@ export class ForkPool {
 			followUp: undefined,
 		};
 		this.#running.push(running);
-		const text = forkMessage(
-			waiting.delivery,
-			waiting.orchestratorId,
-			this.#pending,
-		);
+		const text = waiting.scratch
+			? scratchMessage(waiting.delivery, waiting.orchestratorId)
+			: forkMessage(waiting.delivery, waiting.orchestratorId, this.#pending);
 		this.ports
 			.start({
 				orchestratorId: waiting.orchestratorId,
 				label: waiting.label,
 				text,
+				...(waiting.scratch ? { scratch: true } : {}),
+				...(waiting.model === undefined
+					? {}
+					: {
+							model: waiting.model.model,
+							...(waiting.model.effort === undefined
+								? {}
+								: { effort: waiting.model.effort }),
+						}),
 			})
 			.then(
 				(id) => {
 					running.id = id;
+					this.ports.started?.({
+						...baseView(running),
+						agentId: id,
+						state: "working",
+					});
 					// A session there: the next missing one starts counting again.
 					this.#initTries.delete(waiting.orchestratorId);
 					this.ports.log?.(
@@ -681,6 +808,8 @@ export class ForkPool {
 			label: running.label,
 			queuedAt: running.queuedAt,
 			person: running.person,
+			scratch: running.scratch,
+			...(running.model === undefined ? {} : { model: running.model }),
 		});
 		// Back in its place: the person's words first, then as they came.
 		this.#queue.sort(
@@ -744,6 +873,20 @@ export class ForkPool {
 					events: running.delivery.events,
 					followUp: running.followUp !== undefined,
 				};
+	}
+
+	/**
+	 * The deliveries a handler is on now (`running`) and those waiting, in
+	 * the order they start: what a task's 確認中 / 確認待ち N are read from.
+	 */
+	deliveries(): {
+		readonly running: readonly (readonly OrchestratorEvent[])[];
+		readonly waiting: readonly (readonly OrchestratorEvent[])[];
+	} {
+		return {
+			running: this.#running.map((one) => one.delivery.events),
+			waiting: this.#queue.map((one) => one.delivery.events),
+		};
 	}
 
 	/** Whether a delivery about `subject` (`task 7`) waits or runs in a fork. */
@@ -860,6 +1003,25 @@ export class ForkPool {
 					endedAt: this.#now(),
 					outcome: { kind: "done", summary: line },
 				});
+				this.ports.summarized?.(
+					running.delivery.events,
+					line,
+					running.scratch,
+					{
+						key: running.key,
+						label: running.label,
+						agentId: id,
+						startedAt: running.startedAt,
+						...(running.model === undefined
+							? {}
+							: { model: running.model.model }),
+					},
+				);
+				if (this.ports.routeSummaries?.() === false) {
+					this.pump();
+					this.ports.changed?.();
+					return;
+				}
 				this.#pending.push(line);
 				this.#pendingFor = running.orchestratorId;
 				if (needsRouter(line) || this.#pending.length >= SUMMARY_BATCH)
@@ -972,6 +1134,35 @@ export class ForkPool {
 		}
 	}
 
+	/**
+	 * The reviewer's `orchestrator forks stop`: a running fork (or scratch
+	 * session) closed now, its delivery gone nowhere (what it did stands
+	 * until reverted). Whether one was running.
+	 */
+	stop(key: string): boolean {
+		const running = this.#running.find((one) => one.key === key);
+		if (running === undefined) return false;
+		this.#drop(running);
+		if (running.id !== undefined) this.ports.close(running.id);
+		this.#remember({
+			...running,
+			endedAt: this.#now(),
+			outcome: {
+				kind: "failed",
+				reason: "stopped by the reviewer",
+				routed: true,
+				hold: undefined,
+				dropped: true,
+			},
+		});
+		this.ports.log?.(
+			`[devhub] orchestrator fork ${key} stopped by the reviewer`,
+		);
+		this.pump();
+		this.ports.changed?.();
+		return true;
+	}
+
 	#drop(running: Running): void {
 		const at = this.#running.indexOf(running);
 		if (at >= 0) this.#running.splice(at, 1);
@@ -1012,6 +1203,8 @@ function baseView(one: Waiting): {
 	readonly tasks: readonly number[];
 	readonly queuedAt: number;
 	readonly person?: true;
+	readonly scratch?: true;
+	readonly model?: string;
 } {
 	return {
 		key: one.key,
@@ -1019,6 +1212,8 @@ function baseView(one: Waiting): {
 		tasks: tasksOf(one.subjects),
 		queuedAt: one.queuedAt,
 		...(one.person ? { person: true } : {}),
+		...(one.scratch ? { scratch: true } : {}),
+		...(one.model === undefined ? {} : { model: one.model.model }),
 	};
 }
 
@@ -1076,4 +1271,16 @@ export function followUpMessage(
 
 function words(failure: unknown): string {
 	return failure instanceof Error ? failure.message : String(failure);
+}
+
+/** The tasks a delivery of these events is about (`forkSubjects`). */
+export function eventTasks(
+	events: readonly OrchestratorEvent[],
+): readonly number[] {
+	return tasksOf(forkSubjects(events));
+}
+
+/** The tasks a delivery's subjects name (`task N`). */
+export function subjectTasks(subjects: ReadonlySet<string>): readonly number[] {
+	return tasksOf(subjects);
 }

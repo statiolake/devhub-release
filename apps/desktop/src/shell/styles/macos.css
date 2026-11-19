@@ -334,6 +334,10 @@
 .mac-path {
   display: flex;
   min-width: 0;
+  /* A path is drawn as its characters: no space between a Japanese folder
+     name and the Latin around it (`tokens.css`). */
+  text-autospace: no-autospace;
+  text-spacing-trim: space-all;
 }
 
 .mac-path-head,
@@ -802,6 +806,9 @@
 }
 
 .picker-results {
+  /* A list over other things stops at its ends: the rest of a wheel
+     gesture does not scroll what is behind it. */
+  overscroll-behavior: contain;
   flex: 1;
   padding: var(--space-2);
   gap: 1px;
@@ -1023,6 +1030,9 @@
 }
 
 .picker-list {
+  /* A list over other things stops at its ends: the rest of a wheel
+     gesture does not scroll what is behind it. */
+  overscroll-behavior: contain;
   display: flex;
   flex-direction: column;
   flex: 1;
@@ -1035,6 +1045,9 @@
 }
 
 .picker-aside {
+  /* A list over other things stops at its ends: the rest of a wheel
+     gesture does not scroll what is behind it. */
+  overscroll-behavior: contain;
   flex: 1;
   min-width: 0;
   overflow-y: auto;

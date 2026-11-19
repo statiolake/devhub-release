@@ -18,9 +18,9 @@
     "typecheck:tsc": "tsc -p tsconfig.main.json --noEmit && tsc -p tsconfig.preload.json --noEmit && tsc -p tsconfig.shell.json --noEmit && tsc -p tsconfig.test.json --noEmit",
     "lint": "eslint .",
     "test": "pnpm run build:devhub-cli && pnpm run build:binaries && vitest run && pnpm run test:pty",
-    "test:pty": "test/terminal/run-under-electron.sh",
-    "fmt": "prettier --write src scripts test/stability index.html toasts.html picker.html sidebar.html agents.html pane.html tooltip.html settings.html task-manager.html package.json vite.config.ts eslint.config.js",
-    "fmt:check": "prettier --check src scripts test/stability index.html toasts.html picker.html sidebar.html agents.html pane.html tooltip.html settings.html task-manager.html package.json vite.config.ts eslint.config.js",
+    "test:pty": "test/terminal/run-under-electron.sh && test/browser/run-under-electron.sh",
+    "fmt": "prettier --write src scripts test/stability index.html toasts.html picker.html sidebar.html agents.html pane.html tooltip.html side.html settings.html task-manager.html package.json vite.config.ts eslint.config.js",
+    "fmt:check": "prettier --check src scripts test/stability index.html toasts.html picker.html sidebar.html agents.html pane.html tooltip.html side.html settings.html task-manager.html package.json vite.config.ts eslint.config.js",
     "build:preload": "node scripts/build-preloads.mjs"
   },
   "dependencies": {
@@ -57,6 +57,7 @@
     "eslint-plugin-react-hooks": "5.2.0",
     "globals": "16.3.0",
     "jsdom": "26.1.0",
+    "playwright-core": "1.56.1",
     "prettier": "3.6.2",
     "toml-eslint-parser": "1.0.3",
     "typescript": "5.9.2",

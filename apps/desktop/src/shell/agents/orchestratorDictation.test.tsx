@@ -180,9 +180,11 @@ function open(voice: VoiceApi | undefined): HTMLTextAreaElement {
       />
     </AgentsValueProvider>,
   );
+  // Its node's popover, then the full page.
   fireEvent.click(
     screen.getByRole("button", { name: /本番マイグレーション/u }),
   );
+  fireEvent.click(screen.getByRole("button", { name: /^開く/u }));
   return answer();
 }
 

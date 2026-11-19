@@ -1,0 +1,141 @@
+/**
+ * For the layout tests (`lineHeight.test.ts`, `autospace.test.ts`): a page of
+ * the real stylesheets and samples, laid out by DevHub's own Electron
+ * (`layoutProbe.mjs`), each sample's variants measured.
+ *
+ * The layout needs a display: on Linux without one it runs under `xvfb-run`
+ * when there is one; `layoutCommand` is undefined when it cannot run at all,
+ * and the tests that need it are skipped.
+ */
+import { execFile, execFileSync, spawnSync } from "node:child_process";
+import { mkdirSync, writeFileSync } from "node:fs";
+import { join } from "node:path";
+import { fileURLToPath, pathToFileURL } from "node:url";
+import { promisify } from "node:util";
+
+export const SRC = fileURLToPath(new URL("../..", import.meta.url));
+const APP = join(SRC, "..");
+const REPO = join(APP, "..", "..");
+/** Where a layout test's pages and captures go. */
+export const LAYOUT_DIR = join(REPO, ".spike", "layout");
+
+/** Electron, and how to start it with a display, or undefined: no layout. */
+function electronCommand(): readonly string[] | undefined {
+  let electron: string;
+  try {
+    electron = execFileSync(join(APP, "scripts/electron-path.sh"), {
+      encoding: "utf8",
+      stdio: ["ignore", "pipe", "ignore"],
+    }).trim();
+  } catch {
+    return undefined;
+  }
+  const args = [electron, "--no-sandbox"];
+  if (process.platform !== "linux" || process.env["DISPLAY"]) return args;
+  const xvfb = spawnSync("sh", ["-c", "command -v xvfb-run"], {
+    encoding: "utf8",
+  });
+  return xvfb.status === 0 ? [xvfb.stdout.trim(), "-a", ...args] : undefined;
+}
+
+export const layoutCommand = electronCommand();
+
+export interface Measured {
+  readonly height: number;
+  readonly width: number;
+  readonly scrollWidth: number;
+  readonly clipped: boolean;
+  /** The measured element's line height, in px (0: `normal`). */
+  readonly lineHeight: number;
+  readonly parentWidth: number;
+  /** Each child's box, and how many words it holds. */
+  readonly parts: readonly {
+    readonly top: number;
+    readonly height: number;
+    readonly width: number;
+    readonly words: number;
+  }[];
+}
+
+export interface MeasuredSample {
+  readonly name: string;
+  readonly variants: Readonly<Record<string, Measured>>;
+}
+
+/**
+ * Lays out `samples` — each a name and its variants, each variant's HTML
+ * holding one `[data-measure]` element — in `sheets` (paths under `src/`) at
+ * device scale `scale`, and measures each variant.
+ */
+export async function layOut(
+  name: string,
+  sheets: readonly string[],
+  samples: readonly {
+    readonly name: string;
+    readonly variants: Readonly<Record<string, string>>;
+  }[],
+  scale: string,
+  /** Capture each `[data-shot=NAME]` to `<shots>-NAME.png`. */
+  shots?: string,
+): Promise<{
+  readonly samples?: readonly MeasuredSample[];
+  readonly log: string;
+}> {
+  const dir = LAYOUT_DIR;
+  mkdirSync(dir, { recursive: true });
+  const page = join(dir, `${name}-${scale}.html`);
+  writeFileSync(
+    page,
+    `<!doctype html><html lang="ja"><head><meta charset="utf-8">${sheets
+      .map(
+        (sheet) =>
+          `<link rel="stylesheet" href="${pathToFileURL(join(SRC, sheet)).href}">`,
+      )
+      .join("")}</head><body style="width:600px">${samples
+      .map(
+        (sample) =>
+          `<section data-sample="${sample.name}">${Object.entries(
+            sample.variants,
+          )
+            .map(
+              ([variant, html]) =>
+                `<div data-variant="${variant}">${html}</div>`,
+            )
+            .join("")}</section>`,
+      )
+      .join("")}</body></html>`,
+  );
+  const [program, ...args] = layoutCommand!;
+  // Not spawnSync: a blocked worker misses vitest's own heartbeat.
+  const probe = () =>
+    promisify(execFile)(
+      program!,
+      [...args, join(SRC, "shell/styles/layoutProbe.mjs"), page, scale],
+      {
+        encoding: "utf8",
+        timeout: 60_000,
+        env:
+          shots === undefined
+            ? process.env
+            : { ...process.env, LAYOUT_SHOT: shots },
+      },
+    ).catch((error: { stdout?: string; stderr?: string }) => ({
+      stdout: error.stdout ?? "",
+      stderr: error.stderr ?? String(error),
+    }));
+  // Once more when it came back with nothing: layout tests run side by
+  // side, and `xvfb-run -a` can lose the race for a display number.
+  let run = await probe();
+  if (!run.stdout.includes("LAYOUT ")) run = await probe();
+  const line = run.stdout.split("\n").find((one) => one.startsWith("LAYOUT "));
+  return {
+    ...(line === undefined
+      ? {}
+      : {
+          samples: JSON.parse(
+            line.slice("LAYOUT ".length),
+          ) as readonly MeasuredSample[],
+        }),
+    log: run.stderr,
+  };
+}

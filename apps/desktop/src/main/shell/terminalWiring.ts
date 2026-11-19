@@ -16,13 +16,11 @@
 
 import {
 	agentTarget,
-	paneTerminalTarget,
 	socketName,
 	workspaceTarget,
 	type TerminalTarget,
 } from "../terminal/ports.js";
 import { isShellCommand } from "../terminal/paneActivity.js";
-import { PANE_TERMINAL_SURFACE_PREFIX } from "../../ipc/terminal.js";
 import type { TmuxTerminalRuntime } from "../terminal/tmux.js";
 import {
 	registerTerminalService,
@@ -115,23 +113,6 @@ export function createSurfaceResolver(
 			return agentTarget(
 				machineOf(workspace),
 				agent,
-				workspace.id,
-				workspace.root,
-			);
-		}
-		if (surfaceKey.startsWith(PANE_TERMINAL_SURFACE_PREFIX)) {
-			// An Agent's terminal is the model's, by id, like an Agent: the
-			// Workspace its Agent is in — and so the machine and the root its
-			// session carries — is the model's answer, not the key's.
-			const id = surfaceKey.slice(PANE_TERMINAL_SURFACE_PREFIX.length);
-			const terminal = model().agentTerminalById(id);
-			if (!terminal) return undefined;
-			const workspace = model().workspaceForAgent(terminal.agentId);
-			if (!workspace) return undefined;
-			refuseIfClosing(workspace);
-			return paneTerminalTarget(
-				machineOf(workspace),
-				terminal.terminalId,
 				workspace.id,
 				workspace.root,
 			);

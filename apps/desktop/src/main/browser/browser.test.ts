@@ -1,0 +1,727 @@
+/**
+ * DevHub's browser, the parts that are rules rather than Chromium: what an
+ * Agent may send a page (both roads hold to it), what the log keeps of what
+ * it typed, who has the browser and what switching it off does, the CLI's
+ * vocabulary (Playwright MCP's, verb by verb), the snapshot's format, the
+ * WebSocket the CDP endpoint speaks, and the address the person types.
+ *
+ * What needs a real page — the three attacks on DevHub's own UI, a hidden
+ * tab driven, Playwright over the endpoint — is `test/browser`.
+ */
+
+import { mkdtempSync, readFileSync, writeFileSync } from "node:fs";
+import { tmpdir } from "node:os";
+import { join } from "node:path";
+import { describe, expect, it, vi } from "vitest";
+vi.mock("../electron.js", () => ({ electron: {} }));
+import { AuditLog, KEEP_DAYS, typedLength } from "./audit.js";
+import { BrowserHost, personUrl } from "./browserHost.js";
+import { browserReadsStdin, parseBrowserWords } from "./cliCommand.js";
+import { BrowserControl, NotTheAgentsTurn, OFF_MESSAGE } from "./control.js";
+import { DebuggerMux, GateClosed, refuseOnParameters } from "./debuggerMux.js";
+import {
+	PLAYWRIGHT_TOOL,
+	formatSnapshot,
+	parseKey,
+	refNode,
+	type AxNode,
+} from "./driver.js";
+import { agentNavigable, pageMethodAllowed, PolicyRefusal } from "./policy.js";
+import { chromiumUserAgent, pageNavigable, uniquePath } from "./session.js";
+import { acceptKey, decodeFrame, encodeFrame } from "./websocket.js";
+
+describe("what an Agent may send a page", () => {
+	it("refuses everything that reaches past the page: the three attacks measured on DevHub's own UI", () => {
+		// Listing DevHub's windows, attaching to one (and so evaluating in it),
+		// and quitting DevHub: each worked through a page's own debugger.
+		for (const method of [
+			"Target.getTargets",
+			"Target.attachToTarget",
+			"Target.createTarget",
+			"Target.setDiscoverTargets",
+			"Target.exposeDevToolsProtocol",
+			"Browser.close",
+			"Browser.crash",
+			"Browser.getWindowForTarget",
+			"Storage.getCookies",
+			"SystemInfo.getProcessInfo",
+			"Tethering.bind",
+			"Page.close",
+			"Page.crash",
+			"Nonsense",
+			"",
+		]) {
+			expect(pageMethodAllowed(method), method).toBe(false);
+		}
+	});
+
+	it("allows what acts inside the page, and the auto-attach that follows its own frames", () => {
+		for (const method of [
+			"Runtime.evaluate",
+			"DOM.getContentQuads",
+			"Input.dispatchMouseEvent",
+			"Accessibility.getFullAXTree",
+			"Page.navigate",
+			"Page.captureScreenshot",
+			"Network.enable",
+			"Emulation.setFocusEmulationEnabled",
+			"Target.setAutoAttach",
+			"Target.getTargetInfo",
+		]) {
+			expect(pageMethodAllowed(method), method).toBe(true);
+		}
+	});
+
+	it("holds a navigation to the web", () => {
+		expect(
+			refuseOnParameters("Page.navigate", { url: "https://example.com" }),
+		).toBeUndefined();
+		for (const url of [
+			"devhub:workspace",
+			"file:///etc/passwd",
+			"javascript:alert(1)",
+			"devhub-app://shell/index.html",
+			"chrome://settings",
+		]) {
+			expect(refuseOnParameters("Page.navigate", { url }), url).toMatch(
+				/http\(s\)/,
+			);
+			expect(agentNavigable(url), url).toBe(false);
+		}
+		expect(agentNavigable("about:blank")).toBe(true);
+	});
+
+	it("refuses through the one client every road uses, before Chromium hears of it", async () => {
+		const sent: string[] = [];
+		const mux = new DebuggerMux({
+			debugger: {
+				attach: () => undefined,
+				detach: () => undefined,
+				isAttached: () => true,
+				sendCommand: async (method: string) => {
+					sent.push(method);
+					return {};
+				},
+				on: () => undefined,
+			},
+			isDestroyed: () => false,
+		});
+		const client = mux.open(() => undefined);
+		await expect(
+			client.send("Target.attachToTarget", { targetId: "x" }),
+		).rejects.toBeInstanceOf(PolicyRefusal);
+		await expect(client.send("Browser.close")).rejects.toBeInstanceOf(
+			PolicyRefusal,
+		);
+		await client.send("Runtime.evaluate", { expression: "1" });
+		expect(sent).toEqual(["Runtime.evaluate"]);
+		// Switched off: a client in the middle of a sequence stops at its next command.
+		let off = false;
+		const gated = mux.open(() => undefined, {
+			gate: () => (off ? OFF_MESSAGE : undefined),
+		});
+		await gated.send("Runtime.evaluate", { expression: "1" });
+		off = true;
+		await expect(
+			gated.send("Runtime.evaluate", { expression: "2" }),
+		).rejects.toBeInstanceOf(GateClosed);
+		expect(sent).toEqual(["Runtime.evaluate", "Runtime.evaluate"]);
+	});
+
+	it("tells a client that enables Runtime late the contexts the first one heard, and keeps Runtime on for the others", async () => {
+		let raise: (method: string, params: Record<string, unknown>) => void = () =>
+			undefined;
+		const sent: string[] = [];
+		const mux = new DebuggerMux({
+			debugger: {
+				attach: () => undefined,
+				detach: () => undefined,
+				isAttached: () => true,
+				sendCommand: async (method: string) => {
+					sent.push(method);
+					if (method === "Runtime.enable" && sent.length === 1) {
+						raise("Runtime.executionContextCreated", { context: { id: 1 } });
+						raise("Runtime.executionContextCreated", { context: { id: 2 } });
+						raise("Runtime.executionContextDestroyed", {
+							executionContextId: 2,
+						});
+					}
+					return {};
+				},
+				on: (event: string, listener: unknown) => {
+					if (event === "message") {
+						raise = (method, params) =>
+							(
+								listener as (
+									e: unknown,
+									m: string,
+									p: Record<string, unknown>,
+									s: string,
+								) => void
+							)(undefined, method, params, "");
+					}
+				},
+			},
+			isDestroyed: () => false,
+		});
+		const first: unknown[] = [];
+		const cli = mux.open((method, params) => first.push([method, params]));
+		await cli.send("Runtime.enable");
+		const later: unknown[] = [];
+		const playwright = mux.open((method, params) =>
+			later.push([method, params]),
+		);
+		await playwright.send("Runtime.enable");
+		expect(later).toEqual([
+			["Runtime.executionContextCreated", { context: { id: 1 } }],
+		]);
+		expect(first).toHaveLength(3);
+		await playwright.send("Runtime.disable");
+		expect(sent).toEqual(["Runtime.enable", "Runtime.enable"]);
+	});
+});
+
+describe("the audit log", () => {
+	it("keeps how long typed text was, never the text", () => {
+		expect(typedLength("Input.insertText", { text: "hunter2" })).toBe(7);
+		expect(
+			typedLength("Runtime.evaluate", { expression: "x" }),
+		).toBeUndefined();
+		const path = join(
+			mkdtempSync(join(tmpdir(), "audit-")),
+			"browser-audit.jsonl",
+		);
+		const log = new AuditLog(path);
+		log.record({
+			agentId: "a",
+			road: "cli",
+			action: "type",
+			target: "Password",
+			textLength: 7,
+			outcome: "ok",
+		});
+		log.record({
+			agentId: "a",
+			road: "cdp",
+			action: "Input.insertText",
+			textLength: 7,
+			outcome: "ok",
+		});
+		log.flush();
+		const written = readFileSync(path, "utf8");
+		expect(written).not.toContain("hunter2");
+		expect(
+			written
+				.trim()
+				.split("\n")
+				.map((line) => JSON.parse(line) as { textLength: number })
+				.map((one) => one.textLength),
+		).toEqual([7, 7]);
+	});
+
+	it("folds a burst of reads into one line, and drops lines older than it keeps", () => {
+		let now = 1_000_000;
+		const path = join(mkdtempSync(join(tmpdir(), "audit-")), "log.jsonl");
+		writeFileSync(
+			path,
+			`${JSON.stringify({ at: now - (KEEP_DAYS + 1) * 86_400_000, agentId: "old" })}\n${JSON.stringify({ at: now - 1, agentId: "new" })}\n`,
+		);
+		const log = new AuditLog(path, () => now);
+		expect(readFileSync(path, "utf8")).not.toContain('"old"');
+		for (let index = 0; index < 5; index += 1) {
+			now += 100;
+			log.record({
+				agentId: "a",
+				road: "cdp",
+				action: "Runtime.evaluate",
+				outcome: "ok",
+			});
+		}
+		log.record({
+			agentId: "a",
+			road: "cdp",
+			action: "Input.dispatchMouseEvent",
+			outcome: "ok",
+		});
+		const lines = log.lines("a");
+		expect(lines.map((one) => [one.action, one.count])).toEqual([
+			["reads", 5],
+			["Input.dispatchMouseEvent", undefined],
+		]);
+	});
+});
+
+describe("who has the browser", () => {
+	const control = (on = true) => new BrowserControl(() => undefined, { on });
+
+	it("is off for Agents until the person switches it on", async () => {
+		const off = control(false);
+		expect(off.state().off).toBe(true);
+		await expect(off.act("click", async () => "done")).rejects.toThrow(
+			OFF_MESSAGE,
+		);
+		await expect(
+			off.held("Runtime.evaluate", async () => "done"),
+		).rejects.toThrow(OFF_MESSAGE);
+		expect(() => off.ask("2FA")).toThrow(NotTheAgentsTurn);
+		off.switchOn();
+		await expect(off.act("click", async () => "done")).resolves.toBe("done");
+	});
+
+	it("is the person's at their first input while an Agent drives, and refuses the CLI until handed back", async () => {
+		const browser = control();
+		expect(browser.personInput()).toBe(false);
+		let release!: () => void;
+		const running = browser.act(
+			"click",
+			() => new Promise<void>((done) => (release = done)),
+		);
+		expect(browser.state().driving).toBe(true);
+		expect(browser.personInput()).toBe(true);
+		release();
+		await running;
+		expect(browser.state().holder).toBe("person");
+		await expect(browser.act("type", async () => undefined)).rejects.toThrow(
+			/took over/,
+		);
+		browser.handBack();
+		await expect(browser.act("type", async () => "ok")).resolves.toBe("ok");
+	});
+
+	it("holds a CDP command while the person has it, and runs it when they hand back", async () => {
+		const browser = control();
+		browser.takeOver();
+		let ran = false;
+		const held = browser.held("Input.dispatchMouseEvent", async () => {
+			ran = true;
+		});
+		await Promise.resolve();
+		expect(ran).toBe(false);
+		browser.handBack();
+		await held;
+		expect(ran).toBe(true);
+	});
+
+	it("answers an ask with the hand-back, the person's words, or the switch going off", async () => {
+		const browser = control();
+		const handed = browser.ask("Enter the code");
+		expect(browser.state()).toMatchObject({
+			holder: "person",
+			ask: { text: "Enter the code" },
+		});
+		browser.handBack();
+		await expect(handed).resolves.toEqual({ kind: "handed-back" });
+		const declined = browser.ask("Solve the captcha");
+		browser.decline("it keeps failing");
+		await expect(declined).resolves.toEqual({
+			kind: "declined",
+			words: "it keeps failing",
+		});
+		const cut = browser.ask("Enter the code");
+		browser.switchOff();
+		await expect(cut).resolves.toEqual({ kind: "switched-off" });
+		expect(browser.state()).toMatchObject({ off: true, holder: "agent" });
+	});
+
+	it("refuses a held command when switched off, rather than running it later", async () => {
+		const browser = control();
+		browser.takeOver();
+		const held = browser.held("Page.navigate", async () => "ran");
+		browser.switchOff();
+		await expect(held).rejects.toThrow(OFF_MESSAGE);
+	});
+});
+
+describe("the CLI: Playwright MCP's tools, as verbs", () => {
+	it("maps each verb to the tool it is", () => {
+		expect(PLAYWRIGHT_TOOL).toMatchObject({
+			navigate: "browser_navigate",
+			snapshot: "browser_snapshot",
+			click: "browser_click",
+			type: "browser_type",
+			"press-key": "browser_press_key",
+			"wait-for": "browser_wait_for",
+			tabs: "browser_tabs",
+			"take-screenshot": "browser_take_screenshot",
+			evaluate: "browser_evaluate",
+		});
+	});
+
+	it("reads each verb's arguments as the tool names them", () => {
+		expect(parseBrowserWords(["navigate", "https://example.com"])).toEqual({
+			verb: "navigate",
+			url: "https://example.com",
+		});
+		expect(
+			parseBrowserWords([
+				"click",
+				"--ref",
+				"e6",
+				"--element",
+				"Sign in",
+				"--double",
+				"--button",
+				"right",
+				"--modifiers",
+				"Shift,Alt",
+				"--tab",
+				"1",
+			]),
+		).toEqual({
+			verb: "click",
+			ref: "e6",
+			element: "Sign in",
+			double: true,
+			button: "right",
+			modifiers: ["Shift", "Alt"],
+			tab: 1,
+		});
+		expect(
+			parseBrowserWords(
+				["type", "--ref", "e5", "--text", "-", "--submit"],
+				"s3cret",
+			),
+		).toEqual({
+			verb: "type",
+			ref: "e5",
+			text: "s3cret",
+			submit: true,
+			slowly: false,
+		});
+		expect(
+			parseBrowserWords([
+				"select-option",
+				"--ref",
+				"e7",
+				"--value",
+				"a",
+				"--value",
+				"b",
+			]),
+		).toMatchObject({ values: ["a", "b"] });
+		expect(
+			parseBrowserWords(["wait-for", "--text", "Welcome", "--time", "1.5"]),
+		).toEqual({
+			verb: "wait-for",
+			text: "Welcome",
+			time: 1.5,
+			handedBack: false,
+		});
+		expect(
+			parseBrowserWords(["tabs", "new", "https://x.test", "--incognito"]),
+		).toEqual({
+			verb: "tabs",
+			action: "new",
+			url: "https://x.test",
+			incognito: true,
+			background: false,
+		});
+		expect(parseBrowserWords(["tabs", "select", "2"])).toMatchObject({
+			action: "select",
+			index: 2,
+		});
+		expect(parseBrowserWords(["tabs"])).toMatchObject({ action: "list" });
+		expect(
+			parseBrowserWords(["take-screenshot", "--full-page", "--type", "jpeg"]),
+		).toEqual({ verb: "take-screenshot", type: "jpeg", fullPage: true });
+		expect(
+			parseBrowserWords([
+				"fill-form",
+				"--fields",
+				JSON.stringify([
+					{ name: "Email", type: "textbox", ref: "e4", value: "a@b.c" },
+				]),
+			]),
+		).toMatchObject({
+			fields: [{ name: "Email", type: "textbox", ref: "e4", value: "a@b.c" }],
+		});
+		expect(
+			parseBrowserWords(["handle-dialog", "--accept", "--prompt-text", "yes"]),
+		).toEqual({ verb: "handle-dialog", accept: true, promptText: "yes" });
+		expect(parseBrowserWords(["ask", "Enter", "the", "code"])).toEqual({
+			verb: "ask",
+			text: "Enter the code",
+		});
+		// A script: by stdin, or by its file's text read where the command ran.
+		expect(parseBrowserWords(["run", "-"], "return 1;")).toEqual({
+			verb: "run",
+			filename: "stdin",
+			source: "return 1;",
+			timeoutMs: 60_000,
+		});
+		expect(
+			parseBrowserWords(["run", "/w/a.js", "--timeout", "5000"], undefined, {
+				"/w/a.js": "return 2;",
+			}),
+		).toEqual({
+			verb: "run",
+			filename: "/w/a.js",
+			source: "return 2;",
+			timeoutMs: 5000,
+		});
+		expect(browserReadsStdin(["run", "-"])).toBe(true);
+		expect(browserReadsStdin(["run", "a.js"])).toBe(false);
+	});
+
+	it("refuses what is not a verb or an argument of one", () => {
+		for (const words of [
+			["bogus"],
+			[],
+			["click"],
+			["click", "--ref", "button1"],
+			["click", "--ref", "e1", "--button", "back"],
+			["type", "--ref", "e1"],
+			["wait-for"],
+			["tabs", "open"],
+			["tabs", "select"],
+			["handle-dialog"],
+			["fill-form", "--fields", "not json"],
+			["navigate"],
+			["snapshot", "extra"],
+			["run"],
+			["run", "a.js", "b.js"],
+			["run", "a.js", "--timeout", "soon"],
+			["run", "a.js", "--timeout", "0"],
+			["run", "a.js", "--timeout", "600001"],
+		]) {
+			expect(() => parseBrowserWords(words), JSON.stringify(words)).toThrow();
+		}
+	});
+
+	it("reads stdin only where a - stands for text", () => {
+		expect(browserReadsStdin(["type", "--ref", "e1", "--text", "-"])).toBe(
+			true,
+		);
+		expect(browserReadsStdin(["evaluate", "--function", "-"])).toBe(true);
+		expect(browserReadsStdin(["ask", "-"])).toBe(true);
+		expect(browserReadsStdin(["navigate", "-"])).toBe(false);
+		expect(browserReadsStdin(["type", "--ref", "e1", "--text", "a-b"])).toBe(
+			false,
+		);
+	});
+
+	it("names keys as Playwright does", () => {
+		expect(parseKey("Enter")).toMatchObject({
+			key: { key: "Enter" },
+			modifiers: 0,
+		});
+		expect(parseKey("Control+a")).toMatchObject({
+			key: { key: "a", code: "KeyA" },
+			modifiers: 2,
+		});
+		expect(parseKey("Shift+ArrowLeft")).toMatchObject({
+			key: { key: "ArrowLeft" },
+			modifiers: 8,
+		});
+		expect(() => parseKey("Hyper+a")).toThrow(/modifier/);
+		expect(() => parseKey("Enterr")).toThrow(/not a key/);
+	});
+
+	it("takes refs as Chromium's own node ids, the same in every snapshot", () => {
+		expect(refNode("e123")).toBe(123);
+		expect(() => refNode("123")).toThrow(/e123/);
+	});
+});
+
+describe("the snapshot", () => {
+	const node = (
+		nodeId: string,
+		role: string,
+		name: string,
+		childIds: string[] = [],
+		extra: Partial<AxNode> = {},
+	): AxNode => ({
+		nodeId,
+		role: { value: role },
+		name: { value: name },
+		childIds,
+		...extra,
+	});
+
+	it("is Playwright's aria snapshot, a ref on each element", () => {
+		const nodes: AxNode[] = [
+			node("1", "RootWebArea", "Sign in", ["2", "3", "6"]),
+			node("2", "heading", "Sign in", ["2t"], {
+				backendDOMNodeId: 12,
+				properties: [{ name: "level", value: { value: 1 } }],
+			}),
+			node("2t", "StaticText", "Sign in"),
+			node("3", "generic", "", ["4", "5"], { backendDOMNodeId: 13 }),
+			node("4", "textbox", "User", [], {
+				backendDOMNodeId: 14,
+				value: { value: "alice" },
+			}),
+			node("5", "button", "Sign in", ["5t"], {
+				backendDOMNodeId: 15,
+				properties: [{ name: "disabled", value: { value: true } }],
+			}),
+			node("5t", "StaticText", "Sign in"),
+			node("6", "link", "Help", [], { backendDOMNodeId: 16 }),
+		];
+		expect(formatSnapshot(nodes, new Map([[16, "/help"]]))).toBe(
+			[
+				'- heading "Sign in" [level=1] [ref=e12]',
+				"- generic [ref=e13]:",
+				'  - textbox "User" [ref=e14]: "alice"',
+				'  - button "Sign in" [disabled] [ref=e15]',
+				'- link "Help" [ref=e16]:',
+				"  - /url: /help",
+			].join("\n"),
+		);
+	});
+
+	it("leaves out what is ignored and structure with nothing of its own", () => {
+		const nodes: AxNode[] = [
+			node("1", "RootWebArea", "", ["2", "3"]),
+			node("2", "generic", "", ["4"]),
+			node("3", "none", "", [], { ignored: true }),
+			node("4", "StaticText", "Welcome alice"),
+		];
+		expect(formatSnapshot(nodes)).toBe('- text: "Welcome alice"');
+	});
+});
+
+describe("the WebSocket the CDP endpoint speaks", () => {
+	it("answers the handshake as RFC 6455 says", () => {
+		expect(acceptKey("dGhlIHNhbXBsZSBub25jZQ==")).toBe(
+			"s3pPLMBiTxaQ9kYGzzhZRbK+xOo=",
+		);
+	});
+
+	it("reads a masked client frame of any length, and waits for the rest of one", () => {
+		for (const length of [5, 300, 70_000]) {
+			const payload = Buffer.from("x".repeat(length));
+			const mask = Buffer.from([1, 2, 3, 4]);
+			const masked = Buffer.from(
+				payload.map((byte, index) => byte ^ mask[index % 4]!),
+			);
+			const header =
+				length < 126
+					? Buffer.from([0x81, 0x80 | length])
+					: length < 65_536
+						? Buffer.concat([
+								Buffer.from([0x81, 0x80 | 126]),
+								Buffer.from([length >> 8, length & 255]),
+							])
+						: (() => {
+								const big = Buffer.alloc(10);
+								big[0] = 0x81;
+								big[1] = 0x80 | 127;
+								big.writeBigUInt64BE(BigInt(length), 2);
+								return big;
+							})();
+			const frame = Buffer.concat([header, mask, masked]);
+			expect(decodeFrame(frame.subarray(0, frame.length - 1))).toBeUndefined();
+			const decoded = decodeFrame(frame);
+			expect(decoded).toMatchObject({
+				fin: true,
+				opcode: 1,
+				size: frame.length,
+			});
+			expect((decoded as { payload: Buffer }).payload.equals(payload)).toBe(
+				true,
+			);
+		}
+	});
+
+	it("writes server frames unmasked, with the length in the form it needs", () => {
+		expect(encodeFrame(1, Buffer.from("hi"))).toEqual(
+			Buffer.from([0x81, 2, 104, 105]),
+		);
+		expect(encodeFrame(1, Buffer.alloc(300)).subarray(0, 4)).toEqual(
+			Buffer.from([0x81, 126, 1, 44]),
+		);
+		expect(encodeFrame(1, Buffer.alloc(70_000))[1]).toBe(127);
+	});
+});
+
+describe("the profile and the address", () => {
+	it("goes to the web, asks before leaving for another app, and never follows devhub:", () => {
+		expect(pageNavigable("https://example.com")).toBe("go");
+		expect(pageNavigable("about:blank")).toBe("go");
+		expect(pageNavigable("mailto:a@b.c")).toBe("external");
+		expect(pageNavigable("zoommtg://join")).toBe("external");
+		expect(pageNavigable("devhub:workspace/x")).toBe("never");
+		expect(pageNavigable("file:///etc")).toBe("never");
+		expect(pageNavigable("javascript:alert(1)")).toBe("never");
+	});
+
+	it("reads what the person typed as an address, with no search engine to send words to", () => {
+		expect(personUrl("example.com/a")).toBe("https://example.com/a");
+		expect(personUrl("localhost:3000")).toBe("http://localhost:3000");
+		expect(personUrl("https://x.test")).toBe("https://x.test");
+		expect(personUrl("how to sign in")).toBeUndefined();
+		expect(personUrl("  ")).toBeUndefined();
+	});
+
+	it("says Chromium, not Electron, and never overwrites a download", () => {
+		expect(
+			chromiumUserAgent(
+				"Mozilla/5.0 (Macintosh) Chrome/150.0 Electron/43.7.7 Safari/537.36",
+			),
+		).toBe("Mozilla/5.0 (Macintosh) Chrome/150.0 Safari/537.36");
+		const directory = mkdtempSync(join(tmpdir(), "dl-"));
+		writeFileSync(join(directory, "report.pdf"), "");
+		expect(uniquePath(directory, "report.pdf")).toBe(
+			join(directory, "report (2).pdf"),
+		);
+		expect(uniquePath(directory, "../../escape.txt")).toBe(
+			join(directory, "escape.txt"),
+		);
+	});
+});
+
+describe("the switch for Agents, with no tab open", () => {
+	it("says on to the right area at once, though the Workspace has no browser yet", async () => {
+		const userData = mkdtempSync(join(tmpdir(), "devhub-browser-host-"));
+		const told: unknown[] = [];
+		const page = {
+			isDestroyed: () => false,
+			send: (channel: string, wire: unknown) => told.push([channel, wire]),
+		};
+		const host = new BrowserHost({
+			userData,
+			shell: () => ({
+				window: {} as Electron.BrowserWindow,
+				sideContents: (id: string) =>
+					id === "w1" ? (page as unknown as Electron.WebContents) : undefined,
+				sideWorkspaces: () => ["w1"],
+				sideOf: () => "w1",
+				browserPageFocused: () => undefined,
+			}),
+			sideTab: () => "terminal",
+			showSide: () => undefined,
+			keysTo: () => undefined,
+			chromeMeasured: () => undefined,
+			workspaceExists: () => true,
+			agentName: () => "claude 1",
+			workspaceOfAgent: () => "w1",
+		});
+		expect(host.side("w1").browser).toMatchObject({
+			agentsOn: false,
+			tabs: [],
+		});
+		await host.act("w1", { kind: "agents-on", on: true });
+		expect(host.agentsOn()).toBe(true);
+		expect(told).toEqual([
+			[
+				"devhub:side:changed",
+				expect.objectContaining({
+					workspaceId: "w1",
+					browser: expect.objectContaining({ agentsOn: true, tabs: [] }),
+				}),
+			],
+		]);
+		// Kept for the next launch, and off again the same way.
+		expect(
+			JSON.parse(readFileSync(join(userData, "browser.json"), "utf8")),
+		).toMatchObject({ agentsOn: true });
+		await host.act("w1", { kind: "agents-on", on: false });
+		expect(told.at(-1)).toEqual([
+			"devhub:side:changed",
+			expect.objectContaining({
+				browser: expect.objectContaining({ agentsOn: false }),
+			}),
+		]);
+	});
+});

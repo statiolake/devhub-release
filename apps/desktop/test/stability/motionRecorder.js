@@ -64,6 +64,8 @@
           ? entry.canvas.parentElement
           : undefined;
         const ghost = port?.querySelector(".nvim-scroll-ghost");
+        // The page past Neovim's grid (page.ts): rows not drawn yet, ghosted.
+        const page = port?.querySelector(".nvim-scroll-page");
         grids.push({
           grid,
           win: place.win,
@@ -75,6 +77,7 @@
           topline: w.viewport?.topline,
           off: view ? half(view.off) : 0,
           ghost: ghost && shown(ghost) ? box(ghost) : undefined,
+          page: page && shown(page) ? box(page) : undefined,
           canvas: b,
           port: port && shown(port) ? box(port) : undefined,
         });

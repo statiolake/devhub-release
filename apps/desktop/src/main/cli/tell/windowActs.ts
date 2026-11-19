@@ -55,20 +55,15 @@ export async function stopAsTheRowDoes(
 	const busy = !interruptsNothing(agent);
 	if (agent.controlState.kind === "stop-failed") {
 		await dispatch({ type: "retry_stop_agent", agentId: agent.id });
-		return { busy, movedTerminal: false, retried: true };
+		return { busy, retried: true };
 	}
 	const outcome = await dispatch({ type: "stop_agent", agentId: agent.id });
-	if (outcome.kind !== "confirmation_required")
-		return { busy, movedTerminal: false, retried: false };
-	// The sheet's first choice for an open terminal keeps what runs in it.
-	const terminal =
-		outcome.purpose.kind === "agent_stop" && outcome.purpose.terminal;
+	if (outcome.kind !== "confirmation_required") return { busy, retried: false };
 	await dispatch({
 		type: "confirm_stop_agent",
 		confirmationId: outcome.confirmationId,
-		...(terminal ? { moveTerminal: true } : {}),
 	});
-	return { busy, movedTerminal: terminal, retried: false };
+	return { busy, retried: false };
 }
 
 /** Restart Session, which the row menu offers a running Agent only. */

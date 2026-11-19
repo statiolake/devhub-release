@@ -1529,21 +1529,79 @@ describe("the order a person put the rows in, across a restart", () => {
     const store = new JsonStateStore(path);
     const load = await store.loadState();
     expect(load.state.schema_version).toBe(STATE_SCHEMA_VERSION);
-    expect(load.state.terminal.zoom_offset).toBe(0);
-    expect(hydrateModel(load.state, [], today()).terminalZoomOffset).toBe(0);
+    expect(load.state.terminal.zoom_percent).toBe(100);
+    expect(hydrateModel(load.state, [], today()).terminalZoomPercent).toBe(100);
 
     const model = hydrateModel(load.state, [], today());
-    model.zoomTerminal(13, "in");
-    model.zoomTerminal(13, "in");
+    model.zoomTerminal("in");
+    model.zoomTerminal("in");
     await store.saveState(applySnapshot(load.state, model.snapshot()));
 
+    // Across a restart, as the zoom always was.
     const again = await new JsonStateStore(path).loadState();
-    expect(again.state.terminal.zoom_offset).toBe(2);
-    expect(hydrateModel(again.state, [], today()).terminalZoomOffset).toBe(2);
+    expect(again.state.terminal.zoom_percent).toBe(125);
+    expect(hydrateModel(again.state, [], today()).terminalZoomPercent).toBe(
+      125,
+    );
     removeScratchDir(directory);
   });
 
-  it("refuses a zoom no size could be named by", async () => {
+  /**
+   * Version 12 kept the zoom as pixels from the size; version 13 as a
+   * scale. The offset becomes the step nearest the size it made at 13 px.
+   */
+  it("moves a version-12 pixel offset to the nearest scale", async () => {
+    for (const [offset, percent] of [
+      [0, 100],
+      [2, 110],
+      [3, 125],
+      [7, 150],
+      [-3, 75],
+      [11, 175],
+    ] as const) {
+      const state = freshState();
+      const directory = makeScratchDir("state");
+      const path = join(directory, "state.json");
+      const document = JSON.parse(JSON.stringify(state)) as Record<
+        string,
+        unknown
+      >;
+      document["schema_version"] = 12;
+      document["terminal"] = { zoom_offset: offset };
+      await writeFile(path, JSON.stringify(document), { mode: 0o600 });
+      const load = await new JsonStateStore(path).loadState();
+      expect(load.state.terminal.zoom_percent).toBe(percent);
+      expect(load.metadata.origin).toBe("primary");
+      removeScratchDir(directory);
+    }
+  });
+
+  it("refuses a zoom that is not one of the steps", async () => {
+    for (const terminal of [
+      { zoom_percent: 400 },
+      { zoom_percent: 133 },
+      { zoom_offset: 2 },
+    ]) {
+      const state = freshState();
+      const directory = makeScratchDir("state");
+      const path = join(directory, "state.json");
+      const document = JSON.parse(JSON.stringify(state)) as Record<
+        string,
+        unknown
+      >;
+      document["terminal"] = terminal;
+      await writeFile(path, JSON.stringify(document), { mode: 0o600 });
+
+      const load = await new JsonStateStore(path).loadState();
+      // Quarantined and started fresh, which is what an unreadable file
+      // means here: the number said nothing this build can act on.
+      expect(load.state.terminal.zoom_percent).toBe(100);
+      expect(load.metadata.origin).not.toBe("primary");
+      removeScratchDir(directory);
+    }
+  });
+
+  it("refuses a version-12 offset no size could be named by", async () => {
     const state = freshState();
     const directory = makeScratchDir("state");
     const path = join(directory, "state.json");
@@ -1551,13 +1609,11 @@ describe("the order a person put the rows in, across a restart", () => {
       string,
       unknown
     >;
+    document["schema_version"] = 12;
     document["terminal"] = { zoom_offset: 400 };
     await writeFile(path, JSON.stringify(document), { mode: 0o600 });
-
     const load = await new JsonStateStore(path).loadState();
-    // Quarantined and started fresh, which is what an unreadable file means
-    // here: the number said nothing this build can act on.
-    expect(load.state.terminal.zoom_offset).toBe(0);
+    expect(load.state.terminal.zoom_percent).toBe(100);
     expect(load.metadata.origin).not.toBe("primary");
     removeScratchDir(directory);
   });

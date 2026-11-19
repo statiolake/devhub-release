@@ -101,7 +101,7 @@ Two kinds of Neovim, drawn the same way:
     stderr, which the keeper writes beside its socket
     (`neovimStderrPath`). Enter closes that window; the next start does too.
   - A Neovim that ends while the open is at it (`:q` typed as `devhub
-    <file>` came, a crash, its window killed) says so by its connection
+<file>` came, a crash, its window killed) says so by its connection
     closing; the open starts a new one and goes there. The old one's
     cleanup runs in the opens' queue and never unlinks the socket of the
     Neovim started after it.
@@ -118,6 +118,7 @@ Two kinds of Neovim, drawn the same way:
     (`TERMINAL_CHANNELS.revived`): a surface left "not connected" (an SSH
     drop, a session that ended twice quickly) draws the Neovim the open
     went to, as its Retry would.
+
 - **A `nvim` run in a pane**, by DevHub's shim (Neovim in a terminal):
   DevHub's Neovim, with the person's config, as that pane's foreground
   program.
@@ -427,7 +428,35 @@ one layer model and pane motion.
   - The cell is measured on whole device pixels (crisp at
     `devicePixelRatio` 2; the text of a run is spread to the cell with
     `letterSpacing`), and measured again when the window moves to a screen of
-    another density.
+    another density — or when the zoom changes, which is the same event.
+  - **Zoom is a scale of the whole page.** `Cmd+Shift+-` / `Cmd+-` step the
+    Agent panes through 67, 75, 80, 90, 100, 110, 125, 150, 175 and 200 %,
+    `Cmd+Shift+0` (and `Cmd+0` when no Neovim has the keys) back to 100 %
+    (`model/terminalZoom.ts`, `window-and-pages.md`, "Two keys that are not
+    chords"). The terminal page is zoomed as a page (`webFrame.setZoomFactor`
+    from its bridge), so a Neovim at 150 % is the Neovim at 100 % made
+    bigger: the font is the same CSS size, the cell is the same
+    `cellMetrics` on 1.5 times the device pixels (`devicePixelRatio` 3 on a
+    Retina screen) — measured and rounded once, where it is drawn — and
+    every other length (`linespace`, the floats' padding, line and corner,
+    badges, pills, keys and buttons, the tab strip, the cursor, underlines
+    and box drawing) is the unzoomed one scaled with it. Neovim is resized
+    to the cells the pane now holds (`ui_try_resize`), as on any resize.
+    - Why: the zoom used to add whole pixels to `terminal_font_size` and
+      nothing else. The grid's own row kept to the font (JetBrains Mono at
+      line height 1, `devicePixelRatio` 2: 1.31, 1.29, 1.30 and 1.29 times
+      the size at 13, 14, 20 and 24 px), but every length worked out apart
+      from the cell stayed where it was while the text inside it grew: a
+      badge's 18 px line held 12 px of label at 100 % (1.5×) and 19 px at
+      what was 150 % (0.95× — the line shorter than the text), a button's
+      20 px held 13 px and then 20 px (1.0×), a float's 4 px padding was
+      0.31 of the size at 13 px and 0.17 at 24, its 1 px line 0.077 and
+      0.042, and a `linespace` of 2 made rows 1.46 times the size at 13 px
+      and 1.38 at 24. That was the cramped look. As a page zoom the row
+      over the size is 1.54 to 1.58 at line height 1.2 at every step
+      from 100 to 200 % (each within a device pixel of the line box times
+      the line height, `zoomMetrics.test.ts`), and everything else is in
+      the same proportion as at 100 % by construction.
   - A float with `winblend` shows what is under it only through its blank
     cells, as Neovim's compositor does; under its text the ground is its
     own background blended into the editor's.
@@ -630,7 +659,10 @@ one layer model and pane motion.
   (`docs/motion.md`, "Landing"): once its input ends, or while a flick's
   momentum dies away, the row past where it will stop is picked the way
   it goes, Neovim is asked for exactly that row (the settling request,
-  sent early) and the display eases onto it from its own speed. The row
+  sent early) and the display eases onto it from its own speed, never
+  slower at first than later (`docs/motion.md`, "Fastest first, and
+  taken on at speed": every glide, ease and landing is fastest in its
+  first frame, and one taken on mid-way leaves at its speed or faster). The row
   is one Neovim can rest on: every answer says, besides how far the view
   went, the rows near it it can rest on (`SCROLL_LUA`'s `rests`: a line's
   start — not a wrapped line's other rows, a closed fold one row — each
@@ -650,6 +682,43 @@ one layer model and pane motion.
   put, a click lands on the line under the pointer. Not for floats or the
   message grid, and with reduced motion only the wheel's own
   movement.
+- **The page past the window** (`page.ts`). The person: 「ネイティブページ
+  みたいに長いページがあってそれをスクロールする、その感覚」 — and a flick's
+  or a notch's first frames still waited for Neovim's round trip (wheel,
+  scroll request, Neovim's redraw, paint: 0 px for 100 ms at 100 ms of
+  latency, then 290 px at once). Now each window keeps a page: two
+  windows of rows above and below its view (`PAGE_LUA`, fetched when
+  there is none, when Neovim's view has gone a window from where it was
+  taken, and 250 ms after the editor last redrew, its text perhaps
+  changed), each a screen row as Neovim lays it out —
+  `nvim_win_text_height` says how many rows a line takes (wrapped, a
+  closed fold one, filler and virtual rows blank, a view inside a line by
+  `skipcol`), the text cut at the window's width by display cells, tabs
+  expanded, the line number in the gutter. The display may move onto the
+  page as far as it reaches (`ScrollView.page`, `coverage`), so the input
+  moves the text the first frame it is drawn, at any latency; Neovim is
+  led there behind it exactly as before and its rows replace the page's
+  as they come. The page is drawn once (a canvas under the ghost and the
+  grid's canvas, moved by the same transform) in the window's colours,
+  faint and blurred (`.nvim-scroll-page`) — no highlights: a placeholder,
+  not a copy — and past what was fetched (a flick faster than the page is
+  fetched again, a slow link) as neutral bars a window further, never
+  past the buffer's ends. A row of it is a screen row Neovim counted, so
+  the real row comes exactly where it was: nothing shifts, only its ink
+  sharpens. Rows are counted first (they are what fixes the positions);
+  text that Neovim lays out otherwise (`linebreak`, `showbreak`, conceal,
+  inline virtual text) only reads differently for those frames, never
+  moves a row. Past the page the display waits at its edge as it waited
+  at the grid's. The guarantees stay: landing on a row Neovim can rest on,
+  the cursor as Neovim's wheel would leave it, Neovim owning every key.
+  Why not a taller grid (a window Neovim thinks is screens tall, clipped
+  by DevHub), which would have every highlight right: the window would no
+  longer be the one the person sees — `scrolloff`, `H`/`M`/`L`, `<C-d>`'s
+  half window, `winline()`, the statusline's row, every plugin reading
+  `winheight()` — and the grids around it would have to be cut apart.
+  The page costs one request of about 10 ms of Neovim's time when the
+  view has moved a window, and a canvas up to seven windows tall while a window
+  scrolls.
 - Lines a `dd`, `p` or `o` moves slide into place in 60 ms (the
   person's pick of three mocks, round 6: 0, 60, 100 ms): what was
   deleted closes up, what was put in opens a gap, so the eye sees where
@@ -693,9 +762,18 @@ one layer model and pane motion.
   The painter draws the preedit as it draws the grid (a canvas: the grid's
   font, baseline and cell), each character on the cells it will take once
   committed — a wide one on two (`preeditLayout`, East Asian Wide and
-  Fullwidth) — so committing moves nothing. The textarea (a pixel wide, one
-  unwrapped line, its caret at its left edge) sits after the preedit's last
-  cell, so the candidate window opens under the end of the preedit.
+  Fullwidth) — so committing moves nothing. The textarea is the preedit's
+  twin (`imeTextarea.ts`): on its first cell, a row high, one unwrapped
+  line in the grid's font, spaced so each character's rect is its cell's —
+  macOS opens the candidate window at the rect Chromium gives it for the
+  composition (`firstRectForCharacterRange`), so the candidates open under
+  the clause being converted. (It was a pixel wide after the preedit, its
+  text scrolled; a clause's rect was the textarea's font's, not the
+  cells'.) After an IME's own commit — an unconfirmed conversion committed
+  by the next key, the next composition starting in the same task, before
+  Neovim has drawn it — the anchor is predicted past the committed text
+  (`imeAnchor`, in Insert and Replace mode and the command line) until the
+  cursor moves or half a second passes.
   Paste (Cmd+V, the menu) goes to `nvim_paste`: the textarea's `paste`
   event, its text never inserted into the textarea nor sent as keys
   (`nvim_input`). Up to 64 Ki characters it is one call (phase -1); a longer
@@ -854,8 +932,7 @@ when it does not — and after 600 ms with no answer the guess is taken back.
   tab line), the hand over a terminal link, resize arrows over a border,
   and whatever Lua names over a `gui.overlay`'s cells (below).
 
-What still waits for Neovim: a wheel's first tick from rest (there is no
-row beyond the window to show until Neovim draws it), a band that shrinks
+What still waits for Neovim: a band that shrinks
 (Neovim's wider one stays until it answers), a double or triple click's
 word or line, the statusline and the
 current window's look after a focus click, and anything a plugin does on a
@@ -892,7 +969,7 @@ hover. It only carries them (`overlay.ts`):
   Neovim drops a move to the cell of its last mouse event whatever the
   modifiers (`check_multiclick` in `os/input.c`), so at that cell the move
   is fed as the key itself (`nvim_feedkeys(vim.keycode("<MouseMove>"),
-  "mt")`), at the mouse position Neovim already has.
+"mt")`), at the mouse position Neovim already has.
 - **`gui.overlay`** (the injected `devhub_gui`; devhub.nvim's facade):
   `{ id, win, spans = { { row, col0, col1 } }, hl, pointer, held }` draws a
   highlight (a group's name or `nvim_get_hl`'s attributes) over a window's
@@ -1095,6 +1172,7 @@ the prompt and the band, `main/editor/neovimMessages.ts` is the Lua).
   An `input()` prompt stays the command line's. The stability suite's
   `prompt` scenario checks the sheet and the bar come and go in one change
   and that the box never shows a prompt's raw text.
+
 - **Long output** — what a command was asked to print (`list_cmd`: `:ls`,
   `:map`, `:set all`; `:!cmd`'s output; a typed command's output of three
   lines or more; `:messages` and `g<`) opens in the pager: a Neovim buffer
@@ -1445,7 +1523,7 @@ local list = gui.view{ buf = lbuf, win = lwin, keys = { { '↩', 'open' } },    
   [snacks-ui.devhub](https://github.com/statiolake/snacks-ui.devhub),
   outside devhub.nvim (`native-picker.md`).
 - **A frame round an editable window** (`gui.frame{ win, body, title,
-  status, keys, actions }`) — the framed view's frame round a window you
+status, keys, actions }`) — the framed view's frame round a window you
   write in instead of a list: a composer's frontend, whoever's composer it
   is. The **body** stays Neovim's cells, edited as any window (its modes,
   motions, undo, maps); the page draws the header on the frame float's rows
@@ -1496,7 +1574,7 @@ local list = gui.view{ buf = lbuf, win = lwin, keys = { { '↩', 'open' } },    
   by its index alone (`popup_select`, a few bytes; the page swaps the index
   into the tree it has, `withSelected`), so a selection that moves sends no
   tree; `update` stays for a tree that changed. `ui.stack{ pane = 'name',
-  max_height = px }` is a pane: it scrolls inside past its height, starts
+max_height = px }` is a pane: it scrolls inside past its height, starts
   again at its top when its content changes, has a hairline at its top
   edge (its content scrolls under it) and is not there at all while empty;
   `handle:pane('name', children)` replaces its content alone
@@ -1590,7 +1668,7 @@ doc:update(text, base?); doc:scroll_to(line); doc:view(); doc:close(); doc:is_op
 ```
 
 - **The window is Neovim's.** It is an ordinary split (`nvim_open_win{
-  split }`, beside the current window, which keeps the keys unless `enter`)
+split }`, beside the current window, which keeps the keys unless `enter`)
   on a scratch buffer (`filetype=devhub_document`) that holds the text line
   for line, so `/` and `:42` work in it; `:close`, `<C-w>` moves and
   layouts move it. The Lua is `main/editor/neovimDocument.ts`
@@ -1606,10 +1684,10 @@ doc:update(text, base?); doc:scroll_to(line); doc:view(); doc:close(); doc:is_op
   scroll (`document_scroll`); `doc:scroll_to(line)` asks for a line at the
   top; the wheel scrolls it on the page. Every scroll moves as a window's
   smooth scroll does (`shell/neovim/documentMotion.ts`, with
-  `smoothScroll.ts`'s `EASE_MS`, `GLIDE_MS` and ease): a key's or a
-  followed line eases from where the drawing is shown (a new one mid-way
-  turns without a jump; one further than a screen slides its last screen
-  in), the wheel is pixel for pixel with a tick a line at least
+  `smoothScroll.ts`'s `EASE_MS`, `GLIDE_MS` and `landing.ts`'s `glideOn`):
+  a key's or a followed line eases from where the drawing is shown (a new
+  one mid-way turns without a jump and at its speed or faster; one further
+  than a screen slides its last screen in), the wheel is pixel for pixel with a tick a line at least
   (`wheelLines.ts`'s rule), Reduce Motion places it at once. Each frame the
   page says back which source lines are in sight (`_document_view`), and
   the window's view follows; with it goes who moved it: the person (a key
@@ -1751,18 +1829,18 @@ end, { events = { 'BufAdd' } })          -- nil: the rules; false: an empty foot
 
 **DevHub's default footer** (Neovim's default `statusline`):
 
-| Choice | Meaning |
-| --- | --- |
-| In the status line row, one row tall | The row Neovim keeps for the window's footer: nothing moves, and nothing of the command line's rows is drawn over it |
-| Its ground `StatusLine` / `StatusLineNC` | What the colorscheme says a footer's ground is |
-| The UI face, a step under the editor's size | Words about the buffer, not its content (as decorations) |
-| Left: a dim path, the name, `●` when modified, a lock when read-only | Where the file is and what state it is in; the name is the main thing (`Normal`'s ink, bold), the rest `Comment`'s |
-| Right: diagnostics; for the current window `Ln, Col`, the filetype and the branch | Where the cursor is is the current window's; other windows show their name, `●` and diagnostics only |
-| One hairline under it (`WinSeparator`) | A window and its status line are one region; regions meet at one line, which a boundary beside it meets at a T |
-| No line between the text and it | One region: the face and size tell them apart |
-| No mode (unless `noshowmode` or `cmdheight=0`, then at the current one's left) | The command line rows show it already |
-| The branch from `.git/HEAD` (a worktree's too), no git run, none for help | Cheap; DevHub knows no plugin (no `b:gitsigns_head`) |
-| No file-type icons | devicons is a plugin; DevHub's icons are its Nerd Symbols' |
+| Choice                                                                            | Meaning                                                                                                              |
+| --------------------------------------------------------------------------------- | -------------------------------------------------------------------------------------------------------------------- |
+| In the status line row, one row tall                                              | The row Neovim keeps for the window's footer: nothing moves, and nothing of the command line's rows is drawn over it |
+| Its ground `StatusLine` / `StatusLineNC`                                          | What the colorscheme says a footer's ground is                                                                       |
+| The UI face, a step under the editor's size                                       | Words about the buffer, not its content (as decorations)                                                             |
+| Left: a dim path, the name, `●` when modified, a lock when read-only              | Where the file is and what state it is in; the name is the main thing (`Normal`'s ink, bold), the rest `Comment`'s   |
+| Right: diagnostics; for the current window `Ln, Col`, the filetype and the branch | Where the cursor is is the current window's; other windows show their name, `●` and diagnostics only                 |
+| One hairline under it (`WinSeparator`)                                            | A window and its status line are one region; regions meet at one line, which a boundary beside it meets at a T       |
+| No line between the text and it                                                   | One region: the face and size tell them apart                                                                        |
+| No mode (unless `noshowmode` or `cmdheight=0`, then at the current one's left)    | The command line rows show it already                                                                                |
+| The branch from `.git/HEAD` (a worktree's too), no git run, none for help         | Cheap; DevHub knows no plugin (no `b:gitsigns_head`)                                                                 |
+| No file-type icons                                                                | devicons is a plugin; DevHub's icons are its Nerd Symbols'                                                           |
 
 **A click** on a footer is Neovim's, on grid 1's cell under it (a drag of
 the row resizes, a `%@` region of a cells footer runs), unless a node of
@@ -1900,7 +1978,7 @@ its new grid before the pane moves, and the move waits for it
 an overlay that goes lets its UI go (`TerminalNeovimsOptions.gone`,
 `NeovimEditors.letGoOf`), and so does a page that goes (its terminal closed).
 A UI left behind held the Neovim at its last size, which no pane growing
-could undo. 
+could undo.
 
 Nothing is polled (`docs/terminal-mode.md`): the terminal's page draws each pane at the rectangle tmux's
 layout gives it, and the Neovim in a pane is that pane's content

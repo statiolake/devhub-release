@@ -1,0 +1,82 @@
+{
+	"runId": "wf_108ca042-4f1",
+	"taskId": "w57qcsg2t",
+	"workflowName": "greet",
+	"summary": "Draft a haiku about red and blue in parallel, then pick the better one",
+	"status": "completed",
+	"durationMs": 7112,
+	"totalTokens": 84620,
+	"agentCount": 3,
+	"workflowProgress": [
+		{
+			"type": "workflow_phase",
+			"index": 1,
+			"title": "Draft"
+		},
+		{
+			"type": "workflow_phase",
+			"index": 2,
+			"title": "Pick"
+		},
+		{
+			"type": "workflow_agent",
+			"index": 1,
+			"label": "haiku:red",
+			"phaseIndex": 1,
+			"phaseTitle": "Draft",
+			"agentId": "a582345def74f529f",
+			"model": "claude-haiku-5-5",
+			"state": "done",
+			"startedAt": 1795086162413,
+			"queuedAt": 1795086162407,
+			"attempt": 1,
+			"promptPreview": "Write one short haiku about the colour red. Return only the haiku.",
+			"promptFramed": true,
+			"lastProgressAt": 1795086164791,
+			"tokens": 28168,
+			"toolCalls": 0,
+			"durationMs": 2378,
+			"resultPreview": "Red lantern glows,\nrust-warm whispers in the dusk,\na rose's first breath"
+		},
+		{
+			"type": "workflow_agent",
+			"index": 2,
+			"label": "haiku:blue",
+			"phaseIndex": 1,
+			"phaseTitle": "Draft",
+			"agentId": "a811ade451c0416e4",
+			"model": "claude-haiku-5-5",
+			"state": "done",
+			"startedAt": 1795086162413,
+			"queuedAt": 1795086162407,
+			"attempt": 1,
+			"promptPreview": "Write one short haiku about the colour blue. Return only the haiku.",
+			"promptFramed": true,
+			"lastProgressAt": 1795086165726,
+			"tokens": 28172,
+			"toolCalls": 0,
+			"durationMs": 1431,
+			"resultPreview": "Ocean hush at dawn,\na sky wrapped around the cold,\nblue leans into sleep."
+		},
+		{
+			"type": "workflow_agent",
+			"index": 3,
+			"label": "pick",
+			"phaseIndex": 2,
+			"phaseTitle": "Pick",
+			"agentId": "ad02634a9c5b98290",
+			"model": "claude-haiku-5-5",
+			"state": "done",
+			"startedAt": 1795086165730,
+			"queuedAt": 1795086165727,
+			"attempt": 1,
+			"promptPreview": "Two haiku:\n\nA (red):\nRed lantern glows,\nrust-warm whispers in the dusk,\na rose's first breath\n\nB (blue):\nOcean hush at dawn,\na sky wrapped around the cold,\nblue leans into sleep.\n\nPick the better one. Reply with the letter and the haiku, then one sentence why.",
+			"promptFramed": true,
+			"lastProgressAt": 1795086169511,
+			"tokens": 28280,
+			"toolCalls": 0,
+			"durationMs": 3780,
+			"resultPreview": "B\n\nOcean hush at dawn,\na sky wrapped around the cold,\nblue leans into sleep.\n\nB is the better haiku because it keeps a clean 5-7-5 form and builds a quiet image that ends in sleep, while A drifts in syllable count and its last two lines feel less earned."
+		}
+	]
+}

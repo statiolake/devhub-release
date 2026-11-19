@@ -9,10 +9,10 @@
  * the board's Terminal tab.
  */
 
-import { useEffect, useMemo, useState } from "react";
+import { useEffect, useMemo, useRef, useState } from "react";
 import type { ImageRef } from "../../model/conversation";
 import type { EscalationAttachment } from "../../model/escalationAttachments";
-import { ImageView } from "../conversation/EntryParts";
+import { ImageLightbox, ImageView, imageUrl } from "../conversation/EntryParts";
 import { base64Of } from "../conversation/FileEmbed";
 import { Markdown } from "../conversation/Markdown";
 import {
@@ -180,11 +180,17 @@ export function RichText({
   readonly attachments?: readonly EscalationAttachment[];
 }) {
   const { reportFailure } = useAgents();
-  const actions = useThreadActions(places, reportFailure);
-  const links = useMemo(
-    () => new PathLinks(actions.resolvePaths, actions.reportFailure),
-    [actions],
-  );
+  const actions = useThreadActions(useSamePlaces(places), reportFailure);
+  // What the links named is kept across a change of places: the new reader
+  // starts from the old one's answers and checks them again in place.
+  const previous = useRef<PathLinks | undefined>(undefined);
+  const links = useMemo(() => {
+    const next = new PathLinks(actions.resolvePaths, actions.reportFailure);
+    return previous.current === undefined ? next : next.adopt(previous.current);
+  }, [actions]);
+  useEffect(() => {
+    previous.current = links;
+  }, [links]);
   return (
     <ConversationActionsProvider value={actions}>
       <PathLinksProvider value={links}>
@@ -200,6 +206,25 @@ export function RichText({
 const NO_ATTACHMENTS: readonly EscalationAttachment[] = [];
 
 /**
+ * `places` as long as it says the same: the board's every update builds it
+ * again (`taskPlaces`), and a new object here made new actions and a new
+ * path reader, which asked about every path again from nothing — each link
+ * in an open popover drawn as plain text until main answered, then as a
+ * link: the flicker on every update (the person: 「オーケストレーター側で
+ * 更新があるたびにポップアップのリンクがちらつく」).
+ */
+function useSamePlaces(places: ThreadPlaces): ThreadPlaces {
+  const kept = useRef(places);
+  const key = JSON.stringify(places);
+  const keptKey = useRef(key);
+  if (keptKey.current !== key) {
+    kept.current = places;
+    keptKey.current = key;
+  }
+  return kept.current;
+}
+
+/**
  * The pictures, read on this Mac from the escalation's folder, in a row of
  * thumbnails: the conversation's own (`ImageView`), each under its caption.
  * One still being read keeps its tile; one that is gone is named.
@@ -212,6 +237,8 @@ function Attachments({
   const [read, setRead] = useState<ReadonlyMap<string, ImageRef | null>>(
     () => new Map(),
   );
+  // The one open in the lightbox, by path: ←/→ step through those read.
+  const [open, setOpen] = useState<string | undefined>(undefined);
   useEffect(() => {
     let gone = false;
     const bridge = devhub();
@@ -266,8 +293,39 @@ function Attachments({
               Image not shown here: {one.name}
             </div>
           );
-        return <ImageView key={one.path} image={image} caption={one.caption} />;
+        return (
+          <ImageView
+            key={one.path}
+            image={image}
+            caption={one.caption}
+            onOpen={() => setOpen(one.path)}
+          />
+        );
       })}
+      {open === undefined
+        ? null
+        : (() => {
+            const shown = attachments.flatMap((one) => {
+              const image = read.get(one.path);
+              const src =
+                image === undefined || image === null
+                  ? undefined
+                  : imageUrl(image);
+              return src === undefined
+                ? []
+                : [{ path: one.path, src, alt: one.caption ?? one.name }];
+            });
+            return (
+              <ImageLightbox
+                images={shown}
+                start={Math.max(
+                  0,
+                  shown.findIndex((one) => one.path === open),
+                )}
+                onClose={() => setOpen(undefined)}
+              />
+            );
+          })()}
     </div>
   );
 }

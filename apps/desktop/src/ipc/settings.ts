@@ -198,22 +198,34 @@ export interface SettingsConfigWire {
 	/** `[orchestrator]`: see `model/orchestratorSettings.ts`. */
 	readonly orchestrator: {
 		readonly root: string | undefined;
-		readonly profile: string | undefined;
-		readonly presentation: "gui" | "tui" | undefined;
+		/** `model`: the orchestrator's own session's `--model`. */
+		readonly model: string | undefined;
+		/** `effort`: its `--effort`. */
+		readonly effort: string | undefined;
+		/** `env`: every orchestrator session's environment. */
+		readonly env: Readonly<Record<string, string>>;
+		/** `agent_profile`: the profile of agents its side starts. */
+		readonly agentProfile: string | undefined;
 		readonly eventPrompt: string;
 		readonly initPrompt: string | undefined;
 		/** Event type patterns (`github.*`, `!agent.started`). */
 		readonly events: readonly string[];
 		/** The most often a batch goes (`5m`). */
 		readonly deliveryInterval: string;
-		/** A state said again this often while it holds, and the plan review (`30m`, `off`). */
-		readonly stateResend: string;
 		/** At or over this percent of a plan window, full switches to saving (`80`). */
 		readonly savingThreshold: number;
 		/** The most tasks running at once in full (`5`); saving and off: 2. */
 		readonly maxRunning: number;
 		/** DevHub forks the orchestrator's session for each delivery (`fork_deliveries`). */
 		readonly forkDeliveries: boolean;
+		/** `delivery`: fork the router's session, or a fresh one per delivery. */
+		readonly delivery: "fork" | "scratch";
+		/** `review`: the main session reviews scratch handlers' decisions. */
+		readonly review: "on" | "off";
+		/** `[orchestrator.delivery_models]`, kept as it is (edited in the TOML). */
+		readonly deliveryModels: Readonly<
+			Record<string, { readonly model: string; readonly effort?: string }>
+		>;
 		/** `[orchestrator.auto_off]`: off at every hour on the hour in the window. */
 		readonly autoOff: {
 			readonly enabled: boolean;
@@ -427,6 +439,9 @@ export type SettingsDiagnosticCodeWire =
 	| "invalid_project_directory"
 	| "invalid_resume_message"
 	| "invalid_orchestrator"
+	| "retired_orchestrator_profile"
+	| "retired_orchestrator_presentation"
+	| "invalid_orchestrator_agent_profile"
 	| "ambiguous_date_token"
 	| "invalid_exclusion"
 	| "invalid_command"

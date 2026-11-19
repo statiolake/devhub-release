@@ -24,6 +24,7 @@
 #   typecheck   pnpm run typecheck (the desktop's main included)   checks
 #   vitest      @devhub/desktop vitest                             test-desktop
 #   pty         @devhub/desktop test:pty (node-pty under Electron) test-desktop
+#               and DevHub's browser under Electron (test/browser).
 #               Both run their real-Neovim and real-tmux tests on the
 #               bundled Neovim and tmux (out/nvim and out/tmux, `build:binaries`),
 #               never the machine's own.
@@ -94,6 +95,7 @@ TEST_WRITABLE=(
 	apps/desktop/node_modules/.vite
 	apps/desktop/node_modules/.vite-temp
 	apps/desktop/out/test-terminal
+	apps/desktop/out/test-browser
 )
 
 prepare_test_user() {
@@ -314,7 +316,8 @@ stage_vitest() {
 stage_pty() {
 	prepare_test_user || return 1
 	(cd apps/desktop && pnpm run build:binaries) || return 1
-	(cd apps/desktop && as_test_user test/terminal/run-under-electron.sh)
+	(cd apps/desktop && as_test_user test/terminal/run-under-electron.sh) || return 1
+	(cd apps/desktop && as_test_user test/browser/run-under-electron.sh)
 }
 
 stage_scripts() {

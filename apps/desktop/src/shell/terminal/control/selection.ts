@@ -27,6 +27,64 @@ export interface Selection {
   /** Where the pointer is. */
   readonly head: Cell;
   readonly unit: Unit;
+  /**
+   * Its cells' `y` are lines of the pane's copy-mode history (0 its
+   * oldest), not rows of the picture: it stays on its text as the mode
+   * scrolls (`inHistory`, `HistoryLines`). Absent, rows of the live screen.
+   */
+  readonly lines?: boolean;
+}
+
+/**
+ * A selection on the live screen, put on the lines of the copy-mode
+ * history the screen is: the screen's row `y` is line `top + y`, `top`
+ * the foot of the history when the mode began (`pictureTop`). The pane
+ * going into copy mode keeps it on its text, as the mode scrolls it away.
+ */
+export function inHistory(selection: Selection, top: number): Selection {
+  if (selection.lines === true) return selection;
+  return {
+    ...selection,
+    anchor: { x: selection.anchor.x, y: selection.anchor.y + top },
+    head: { x: selection.head.x, y: selection.head.y + top },
+    lines: true,
+  };
+}
+
+/**
+ * The lines of a pane's copy-mode history the page has drawn, while a
+ * selection is kept on them: the picture shows only the pane's height of
+ * them, and a selection's text and its words' and lines' ends are read
+ * from here, wherever the view is. A line the page never drew (one jumped
+ * over with `g`) reads as blanks.
+ */
+export class HistoryLines {
+  readonly #lines = new Map<number, { cells: string[]; wrapped: boolean }>();
+  #width = 0;
+
+  /** The picture's rows, `top` the history line of its first. */
+  take(rows: Rows, top: number): void {
+    this.#width = rows.width;
+    for (let y = 0; y < rows.height; y++) {
+      const cells: string[] = [];
+      for (let x = 0; x < rows.width; x++) cells.push(rows.cell(x, y));
+      this.#lines.set(top + y, { cells, wrapped: rows.wrapped(y) });
+    }
+  }
+
+  /** The lines as `Rows`, `height` of them (the history and the screen). */
+  rows(height: number): Rows {
+    return {
+      width: this.#width,
+      height,
+      cell: (x, y) => this.#lines.get(y)?.cells[x] ?? " ",
+      wrapped: (y) => this.#lines.get(y)?.wrapped ?? false,
+    };
+  }
+
+  clear(): void {
+    this.#lines.clear();
+  }
 }
 
 /** The rows a selection is over: a pane's grid as the page draws it. */

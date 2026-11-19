@@ -33,25 +33,18 @@
  * Pure: the board in, positions out.
  */
 
+import type { TaskStateKind } from "../../model/taskState";
 import type {
   GateWire,
   OrchestratorBoardWire,
   TaskPlanWire,
-  TaskWire,
 } from "../../ipc/contract";
 
-/** What a node is, at a glance. */
-export type GraphNodeState =
-  /** An open question to the person (回答待ち). */
-  | "escalation"
-  /** An agent bound to it is at work. */
-  | "working"
-  /** Something before it is not satisfied. */
-  | "waiting"
-  /** Nothing before it, nobody on it. */
-  | "runnable"
-  /** A gate, being waited on or waiting itself. */
-  | "gate";
+/**
+ * What a node is, at a glance: a task's state (`model/taskState.ts`, by
+ * the one function), or a gate.
+ */
+export type GraphNodeState = Exclude<TaskStateKind, "done"> | "gate";
 
 export interface GraphNode {
   /** `t12`, `g3`. */
@@ -74,9 +67,11 @@ export interface GraphNode {
     readonly nextAt?: number;
   };
   readonly stalled: boolean;
+  /** Runnable with no agent, and said so (`task.idle`). */
+  readonly unowned?: true;
   /** Runnable with nobody on it: its place in the run queue (1: next). */
   readonly queue?: { readonly position: number; readonly scheduled: boolean };
-  /** Its place in the execution order (`TaskPlanWire.place`). */
+  /** A task's state (`TaskPlanWire.place`), its number with it. */
   readonly place?: TaskPlanWire["place"];
   /** Its deadline at risk. */
   readonly risk?: "behind" | "late" | "overdue";
@@ -116,15 +111,6 @@ const GAP_X = 48;
 const DUMMY_HEIGHT = 10;
 const PAD = 16;
 
-const AT_WORK = new Set(["working", "background"]);
-
-function taskState(task: TaskWire): GraphNodeState {
-  if (task.status === "answer") return "escalation";
-  if (task.agents.some((one) => one.live && AT_WORK.has(one.status ?? "")))
-    return "working";
-  return task.plan.state === "waiting" ? "waiting" : "runnable";
-}
-
 interface Draft {
   readonly ref: string;
   readonly node: Omit<GraphNode, "layer" | "order" | "x" | "y">;
@@ -153,8 +139,9 @@ export function planGraph(
         taskId: task.id,
         label: `#${String(task.id)}`,
         title: task.title,
-        state: taskState(task),
-        stalled: risk === "stalled",
+        // Its state, by the one function (`taskStateOf`), as main read it.
+        state: task.plan.place.kind === "done" ? "idle" : task.plan.place.kind,
+        stalled: false,
         ...(risk === "behind" || risk === "late" || risk === "overdue"
           ? { risk }
           : {}),
@@ -164,7 +151,7 @@ export function planGraph(
           : { voidGates: task.plan.voidGates }),
         ...(due === undefined ? {} : { due }),
         ...(task.plan.queue === undefined ? {} : { queue: task.plan.queue }),
-        ...(task.plan.place === undefined ? {} : { place: task.plan.place }),
+        place: task.plan.place,
       },
       preds: task.plan.after.map((one) => one.ref),
     });

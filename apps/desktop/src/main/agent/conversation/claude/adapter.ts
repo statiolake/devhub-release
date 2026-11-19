@@ -37,11 +37,13 @@
  * the person.
  */
 
+import { foldWorkflow, isWorkflowEvent } from "./workflow.js";
 import {
 	answerTo,
 	TranscriptFold,
 	rewindTargets,
 	entryId,
+	parentOf,
 	requestId,
 	sameRunningTasks,
 	type AskedQuestion,
@@ -103,6 +105,7 @@ import {
 	ASK_USER_QUESTION,
 	NO_TOOL_RESULT,
 	ORIGIN_KEY,
+	RETRACTED_UUID_PREFIX,
 	decodeInitialize,
 	decodeMcpStatus,
 	decodeReceived,
@@ -403,6 +406,9 @@ const CLAUDE_SIGN_IN =
 const RATE_LIMITED = "rate_limit";
 
 const DENIED_WITHOUT_WORDS = "The person denied this in DevHub.";
+/** A declined AskUserQuestion's message when the person gave no reason. */
+const DECLINED_WITHOUT_WORDS =
+	"The person declined to answer these questions in DevHub.";
 
 /**
  * The first CLI whose print mode resumes a session cut after a message
@@ -553,6 +559,33 @@ export class ClaudeAdapter implements ProtocolAdapter {
 	private models: InitializeFacts["models"] | undefined;
 	/** The model the top level last wrote with: whose context window the usage is measured against. */
 	private mainModel: string | undefined;
+	/**
+	 * A model was picked here (`set_model`) since the CLI last named the
+	 * session's model (`system/init`): the turn under way may still answer
+	 * on the old one, so its messages do not move the model shown.
+	 */
+	private modelPicked = false;
+	/**
+	 * The entries each assistant line drew, by the first
+	 * `RETRACTED_UUID_PREFIX` characters of its uuid: what a retraction
+	 * (`retracted_message_uuids`) names.
+	 */
+	private drawnBy = new Map<string, EntryId[]>();
+	/** Entries the CLI took back: nothing more is drawn on them, or under them. */
+	private retracted = new Set<EntryId>();
+	/** Messages the CLI took back, by id: a line of one draws nothing more. */
+	private retractedMessages = new Set<string>();
+	/** Which message the context's size was last taken from (`mainModel`'s). */
+	private contextFrom: string | undefined;
+	/** The context's size before each message that set it, to go back to if the message is taken back. */
+	private contextBefore = new Map<
+		string,
+		{
+			readonly tokens: number | undefined;
+			readonly model: string | undefined;
+			readonly from: string | undefined;
+		}
+	>();
 	private announced: readonly string[] = [];
 	/**
 	 * The session's MCP servers as the CLI last reported them (`system/init`,
@@ -898,8 +931,93 @@ export class ClaudeAdapter implements ProtocolAdapter {
 	}
 
 	private emit(event: ConversationEvent): void {
+		if (this.retracted.size > 0 && this.onRetracted(event)) return;
 		this.fold.apply(event);
 		this.events.push(event);
+	}
+
+	/** Whether `event` would draw on, or under, an entry the CLI took back. */
+	private onRetracted(event: ConversationEvent): boolean {
+		switch (event.type) {
+			case "entry": {
+				const { id } = event.entry;
+				if (this.retracted.has(id)) return true;
+				const parent = parentOf(event.entry);
+				if (parent === null || !this.retracted.has(parent)) return false;
+				this.retracted.add(id);
+				return true;
+			}
+			case "text-delta":
+				return this.retracted.has(event.entry);
+			case "request-opened":
+				return (
+					event.request.entry !== undefined &&
+					this.retracted.has(event.request.entry)
+				);
+			default:
+				return false;
+		}
+	}
+
+	/**
+	 * Take back what the CLI retracted: the entries the lines with these
+	 * uuids drew, and everything under them, out of the conversation, kept
+	 * folded in the notice that says why. Returns what was taken back, in
+	 * transcript order.
+	 */
+	private retract(uuids: readonly string[]): readonly TranscriptEntry[] {
+		const named = new Set(
+			uuids.flatMap(
+				(uuid) => this.drawnBy.get(uuid.slice(0, RETRACTED_UUID_PREFIX)) ?? [],
+			),
+		);
+		if (named.size === 0) return [];
+		const gone: TranscriptEntry[] = [];
+		for (const entry of this.current.entries) {
+			const parent = parentOf(entry);
+			if (named.has(entry.id) || (parent !== null && named.has(parent))) {
+				named.add(entry.id);
+				gone.push(entry);
+			}
+		}
+		if (gone.length === 0) return [];
+		this.emit({ type: "retracted", entries: gone.map((entry) => entry.id) });
+		for (const entry of gone) this.retracted.add(entry.id);
+		// The messages taken back are not the conversation's size either.
+		const messages = new Set(
+			[...this.messages.values()].flatMap((message) =>
+				[...message.slots.values()].some(
+					(slot) =>
+						(slot.kind === "text" ||
+							slot.kind === "thinking" ||
+							slot.kind === "tool") &&
+						named.has(slot.entry),
+				)
+					? [message.id]
+					: [],
+			),
+		);
+		for (const id of messages) {
+			this.retractedMessages.add(id);
+			for (const [parent, streaming] of this.streaming)
+				if (streaming.id === id) this.streaming.delete(parent);
+		}
+		let restored = false;
+		let tokens: number | undefined;
+		while (this.contextFrom !== undefined && messages.has(this.contextFrom)) {
+			const before = this.contextBefore.get(this.contextFrom);
+			this.contextFrom = before?.from;
+			this.mainModel = before?.model;
+			tokens = before?.tokens;
+			restored = true;
+		}
+		if (restored) {
+			this.emit({
+				type: "usage",
+				usage: { ...(this.current.usage ?? NO_USAGE), contextTokens: tokens },
+			});
+		}
+		return gone;
 	}
 
 	private controlRequest(request: JsonObject): string {
@@ -1113,6 +1231,21 @@ export class ClaudeAdapter implements ProtocolAdapter {
 					: {}),
 			},
 		};
+	}
+
+	/**
+	 * Show `model` as the session's, unless it is the model shown already:
+	 * the same model named another way (an alias, its `[1m]` context window,
+	 * a dated id) keeps the choice it reads as.
+	 */
+	private showModel(model: string): void {
+		const { current, choices } = this.current.session.model;
+		const shown =
+			choices.find((choice) => choice.id === current)?.resolved ?? current;
+		if (shown !== undefined && sameModel(shown, model)) return;
+		this.setSession(
+			this.modelSettings(model, this.current.session.effort.current),
+		);
 	}
 
 	/** The CLI is up: a conversation that was connecting, or waiting for a CLI started again, is ready. */
@@ -1467,6 +1600,7 @@ export class ClaudeAdapter implements ProtocolAdapter {
 		text: string,
 		raw: JsonValue | undefined,
 		parent: EntryId | null = null,
+		folded: readonly TranscriptEntry[] = [],
 	): void {
 		this.notices += 1;
 		this.emit({
@@ -1478,6 +1612,7 @@ export class ClaudeAdapter implements ProtocolAdapter {
 				level,
 				text,
 				raw,
+				...(folded.length === 0 ? {} : { folded }),
 			},
 		});
 	}
@@ -1615,6 +1750,7 @@ export class ClaudeAdapter implements ProtocolAdapter {
 				});
 			case "init":
 				this.announced = line.slashCommands;
+				this.modelPicked = false;
 				this.setSession({
 					agentVersion: line.version,
 					canRewind: resumesAtAMessage(line.version),
@@ -1665,6 +1801,23 @@ export class ClaudeAdapter implements ProtocolAdapter {
 				return this.takeResult(line);
 			case "api_retry":
 				return this.notice("warning", retrySentence(line), line.raw);
+			case "model_switch": {
+				// The session's model is the fallback from here: for the rest of
+				// the session, or for this turn (the next `system/init` names the
+				// primary again). A subagent's switch leaves it as it was. In a
+				// session's past, the messages after it say which model answered.
+				if (line.scope !== "local" && !line.past)
+					this.showModel(line.fallbackModel);
+				// What the refused model had written goes, folded into the notice.
+				const folded = this.retract(line.retracted);
+				return this.notice(
+					"warning",
+					switchSentence(line),
+					line.raw,
+					null,
+					folded,
+				);
+			}
 			case "compact_boundary":
 				this.setCompacting(false);
 				this.compactions += 1;
@@ -1803,6 +1956,7 @@ export class ClaudeAdapter implements ProtocolAdapter {
 				// Done: how the servers stand now is asked again.
 				return this.askMcpStatus();
 			case "set_model":
+				this.modelPicked = true;
 				return this.setSession(
 					this.modelSettings(
 						request.model as string,
@@ -1991,9 +2145,22 @@ export class ClaudeAdapter implements ProtocolAdapter {
 		line: Extract<ClaudeLine, { type: "assistant" }>,
 		when: "live" | "history",
 	): void {
+		// A message the CLI took back draws nothing more.
+		if (this.retractedMessages.has(line.messageId)) return;
 		const parent = this.parentOf(line.parent);
 		this.placed(line.uuid, parent);
-		if (parent === null && when === "live") this.turn("running");
+		if (parent === null && when === "live") {
+			this.turn("running");
+			// The CLI can move the turn to another model as it runs (a refusal,
+			// an overloaded model): what answered is the model now, even when
+			// no notice of the switch came first.
+			if (
+				line.model !== undefined &&
+				line.model !== SYNTHETIC_MODEL &&
+				!this.modelPicked
+			)
+				this.showModel(line.model);
+		}
 		if (
 			parent === null &&
 			when === "history" &&
@@ -2028,6 +2195,14 @@ export class ClaudeAdapter implements ProtocolAdapter {
 		if (parent === null && line.contextTokens !== undefined) {
 			// The conversation's size is its latest top-level message's: a
 			// subagent's messages are its own context, not this one's.
+			if (this.contextFrom !== line.messageId) {
+				this.contextBefore.set(line.messageId, {
+					tokens: this.current.usage?.contextTokens,
+					model: this.mainModel,
+					from: this.contextFrom,
+				});
+				this.contextFrom = line.messageId;
+			}
 			this.mainModel = line.model;
 			this.emit({
 				type: "usage",
@@ -2048,6 +2223,7 @@ export class ClaudeAdapter implements ProtocolAdapter {
 					this.callTimes.set(toolEntryId(block.id), line.timestamp);
 			}
 		}
+		const first = message.finals;
 		line.content.forEach((block, position) => {
 			const index = message.finals;
 			message.finals += 1;
@@ -2062,6 +2238,21 @@ export class ClaudeAdapter implements ProtocolAdapter {
 				`assistant.message.content[${position}]`,
 			);
 		});
+		if (line.uuid !== undefined) {
+			const drawn: EntryId[] = [];
+			for (let index = first; index < message.finals; index += 1) {
+				const slot = message.slots.get(index);
+				if (
+					slot !== undefined &&
+					(slot.kind === "text" ||
+						slot.kind === "thinking" ||
+						slot.kind === "tool")
+				)
+					drawn.push(slot.entry);
+			}
+			const key = line.uuid.slice(0, RETRACTED_UUID_PREFIX);
+			this.drawnBy.set(key, [...(this.drawnBy.get(key) ?? []), ...drawn]);
+		}
 		// The CLI that made the calls of a message read back from a session
 		// file has ended: none of its subagents runs now.
 		if (when === "history") {
@@ -2499,6 +2690,8 @@ export class ClaudeAdapter implements ProtocolAdapter {
 		when: "live" | "history",
 	): void {
 		const id = toolEntryId(block.toolUseId);
+		// The CLI took the call back: its result is not the conversation's.
+		if (this.retracted.has(id)) return;
 		// A result for a call DevHub never saw made — the call was in a
 		// stream it did not follow (a subagent's, a background task's), or
 		// the session lost it: drawn on a call of its own, so the result is
@@ -2827,6 +3020,22 @@ export class ClaudeAdapter implements ProtocolAdapter {
 		}
 		if (line.taskId !== undefined) this.bindTask(line.taskId, tool.id);
 		this.noteForeground(line, tool.id);
+		// A workflow's phases and agents, as each event leaves them, beside
+		// the background state below.
+		const workflow =
+			tool.workflow !== undefined || isWorkflowEvent(line.raw)
+				? foldWorkflow(tool.workflow, line.subtype, line.raw, Date.now())
+				: undefined;
+		if (workflow !== undefined) {
+			const background =
+				state === "running"
+					? { state, summary: undefined }
+					: { state, summary: line.text };
+			return this.emit({
+				type: "entry",
+				entry: { ...tool, workflow, background },
+			});
+		}
 		if (tool.spawns !== undefined) {
 			if (state === tool.spawns.state) return;
 			return this.emit({
@@ -2999,7 +3208,21 @@ function answerResponse(
 		);
 	}
 	if (answer.choiceId === DENY.id) {
-		return { behavior: "deny", message: answer.text ?? DENIED_WITHOUT_WORDS };
+		// The CLI makes the deny's `message` the text of an `is_error`
+		// tool_result, and the API refuses that with a 400 ("content cannot be
+		// empty if `is_error` is true") on every later request of the session.
+		// A decline sent without words (the text form submitted empty) must
+		// therefore still say something.
+		const words = answer.text?.trim() ?? "";
+		return {
+			behavior: "deny",
+			message:
+				words !== ""
+					? words
+					: permission.asksQuestions
+						? DECLINED_WITHOUT_WORDS
+						: DENIED_WITHOUT_WORDS,
+		};
 	}
 	if (answer.choiceId === ALLOW_ONCE.id) {
 		return { behavior: "allow", updatedInput: permission.input };
@@ -3259,6 +3482,62 @@ function suggestionLabel(suggestion: JsonObject): string {
 		return `Always allow access to ${suggestion.directories.join(", ")}`;
 	}
 	return `Apply the suggested permission (${typeof type === "string" ? type : "unnamed"})`;
+}
+
+/** A model id without what picks its context window (`[1m]`) or its snapshot's date. */
+function baseModel(model: string): string {
+	const plain = model.endsWith(LONG_CONTEXT)
+		? model.slice(0, -LONG_CONTEXT.length)
+		: model;
+	return plain.replace(/-\d{8}$/u, "");
+}
+
+function sameModel(a: string, b: string): boolean {
+	return baseModel(a) === baseModel(b);
+}
+
+/** Why a model failed, by `model_fallback`'s trigger. */
+const FAILURES: Readonly<Record<string, string>> = {
+	overloaded: "was overloaded",
+	server_error: "kept failing with server errors",
+	model_not_found: "is not available",
+	permission_denied: "is not available to this account",
+	model_blocked: "is turned off for now",
+	last_resort: "failed",
+};
+
+/** Why a consent gate moved off a model, by `model_consent_fallback`'s choice. */
+const DECLINES: Readonly<Record<string, string>> = {
+	cancelled: "its prompt was dismissed",
+	switch_default: "you chose to switch the default model",
+	consent: "the usage it needs could not be enabled",
+};
+
+/** A model switch, said as which model the conversation went from and to, why, and for how long. */
+function switchSentence(
+	line: Extract<ClaudeLine, { type: "model_switch" }>,
+): string {
+	const { originalModel: from, fallbackModel: to, why } = line;
+	switch (line.reason) {
+		case "refusal": {
+			const category = why === undefined ? "" : `, category ${why}`;
+			return line.scope === "local"
+				? `A subagent's answer came from ${to}: ${from} refused it (safety classifier${category}). The session model is unchanged.`
+				: `Switched from ${from} to ${to}: ${from} refused the answer (safety classifier${category}). The session continues on ${to}.`;
+		}
+		case "failure": {
+			const failed =
+				why === undefined ? "failed" : (FAILURES[why] ?? `failed (${why})`);
+			return `Switched from ${from} to ${to} for this turn: ${from} ${failed}. The next turn tries ${from} again.`;
+		}
+		case "consent": {
+			const declined =
+				why === undefined
+					? "its consent prompt was declined"
+					: (DECLINES[why] ?? `its consent prompt ended in ${why}`);
+			return `Switched from ${from} to ${to}: ${declined}. The session continues on ${to}.`;
+		}
+	}
 }
 
 function retrySentence(

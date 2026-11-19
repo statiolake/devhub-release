@@ -1,22 +1,50 @@
 import type { EscalationWire, TaskWire } from "../../ipc/contract";
 
+/** A task's overrides, its plan in part: what is left out is derived. */
+export type TaskOverrides = Omit<Partial<TaskWire>, "plan"> & {
+  readonly plan?: Partial<TaskWire["plan"]>;
+};
+
 /**
- * A task as the board carries it, for tests: 処理中, no links, no agents,
- * no questions, unless `overrides` say otherwise.
+ * A task as the board carries it, for tests: runnable, no links, no
+ * agents, no questions, unless `overrides` say otherwise. Its state
+ * (`plan.place`), unless given, is what its status and agents make it:
+ * 回答待ち, 待機, 処理中 with an agent at work, else 放置.
  */
-export function taskWire(overrides: Partial<TaskWire> = {}): TaskWire {
+export function taskWire(overrides: TaskOverrides = {}): TaskWire {
+  const status = overrides.status ?? "in_progress";
+  const atWork = (overrides.agents ?? []).some(
+    (one) =>
+      one.live && (one.status === "working" || one.status === "background"),
+  );
+  const place: TaskWire["plan"]["place"] =
+    status === "done"
+      ? { kind: "done" }
+      : atWork
+        ? { kind: "processing" }
+        : status === "answer"
+          ? { kind: "answer" }
+          : status === "waiting" || overrides.plan?.state === "waiting"
+            ? { kind: "waiting" }
+            : { kind: "idle" };
   return {
     id: 1,
     title: "ログイン画面の 500 エラーを直す",
     rev: 1,
-    status: "in_progress",
-    plan: { state: "runnable", after: [], before: [] },
     links: [],
     agents: [],
     createdAt: 0,
     updatedAt: 0,
     escalations: [],
     ...overrides,
+    status,
+    plan: {
+      state: "runnable",
+      place,
+      after: [],
+      before: [],
+      ...overrides.plan,
+    },
   };
 }
 
@@ -45,7 +73,7 @@ export function questionWire(
 /** A task 回答待ち on one open question. */
 export function askingTask(
   id: number,
-  overrides: Partial<TaskWire> = {},
+  overrides: TaskOverrides = {},
 ): TaskWire {
   return taskWire({
     id,

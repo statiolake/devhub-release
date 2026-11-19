@@ -174,6 +174,37 @@ export type ClaudeLine =
 			readonly compacting: boolean | undefined;
 			readonly compactFailure: string | undefined;
 	  }
+	/**
+	 * The CLI moved the conversation off the model it was on, and onto
+	 * `fallbackModel`: `model_refusal_fallback` (the model refused, and the
+	 * answer was retried on the fallback), `model_fallback` (the model failed:
+	 * overloaded, unavailable, …) or `model_consent_fallback` (a consent gate
+	 * declined the model). `scope` is how long the switch lasts: `session`
+	 * (the session model is swapped), `turn` (the primary is tried again on
+	 * the next turn) or `local` (only a subagent's or side question's answer
+	 * came from the fallback; the session model is unchanged).
+	 */
+	| {
+			readonly type: "model_switch";
+			readonly reason: "refusal" | "failure" | "consent";
+			readonly scope: "session" | "turn" | "local";
+			/** Why, in the CLI's word: a refusal's category, a failure's trigger, a consent prompt's answer. */
+			readonly why: string | undefined;
+			readonly originalModel: string;
+			readonly fallbackModel: string;
+			/**
+			 * The messages the switch took back, by their uuids
+			 * (`retracted_message_uuids`): the refused partial answer, which
+			 * the host removes from the conversation. A multi-block message's
+			 * blocks carry uuids derived from its own, alike in their first
+			 * `RETRACTED_UUID_PREFIX` characters, which is what the CLI
+			 * matches by too.
+			 */
+			readonly retracted: readonly string[];
+			/** Read back from a session file: the switch happened in the session's past. */
+			readonly past: boolean;
+			readonly raw: JsonObject;
+	  }
 	/** Something the CLI says to the person in so many words: a recap, a warning, a refusal. */
 	| {
 			readonly type: "said";
@@ -646,6 +677,32 @@ export function decodeReceived(
 		case "tool_progress":
 		case "prompt_suggestion":
 			return { type: "unused" };
+		// Signed out mid-session: what the CLI says of it.
+		case "auth_status": {
+			const error = softString(raw.error);
+			return error === undefined || error === ""
+				? { type: "unused" }
+				: { type: "said", level: "error", text: error };
+		}
+		// Known, and not drawn (claude 2.1.328):
+		// - keep_alive: a heartbeat every receiver must ignore;
+		// - command_lifecycle: a queued message's states, which DevHub's own
+		//   queue (the replayed echo) already follows;
+		// - tool_use_summary: a model-written line over calls the transcript
+		//   draws one by one;
+		// - transcript_mirror: for a SessionStore host, not exposed to SDK
+		//   consumers;
+		// - autocompact_state, active_goal: levels for a cloud worker's
+		//   indicators, which DevHub does not draw;
+		// - session_notice: coordination notices of sealed helper sessions.
+		case "keep_alive":
+		case "command_lifecycle":
+		case "tool_use_summary":
+		case "transcript_mirror":
+		case "autocompact_state":
+		case "active_goal":
+		case "session_notice":
+			return { type: "unused" };
 		default:
 			return { type: "unknown", key: type, raw };
 	}
@@ -666,8 +723,10 @@ function decodeHistory(raw: JsonObject, f: Fields): ClaudeLine {
 		case "user":
 			return { type: "history", message: decodeUser(record, f) };
 		// A system event the session file kept, in the shape stream-json prints it.
-		case "system":
-			return decodeSystem(record, f);
+		case "system": {
+			const line = decodeSystem(record, f);
+			return line.type === "model_switch" ? { ...line, past: true } : line;
+		}
 		case "attachment":
 			return decodeAttachment(
 				f.object(record.attachment, "devhub_history.record.attachment"),
@@ -970,6 +1029,13 @@ export function decodeMcpStatus(
 	return decodeMcpServers(body.mcpServers, `${at}.mcpServers`, f);
 }
 
+/**
+ * How much of a uuid names its message among those a retraction lists: a
+ * multi-block message's blocks are sent under uuids derived from the
+ * message's own, alike this far (the CLI's own match).
+ */
+export const RETRACTED_UUID_PREFIX = 24;
+
 function decodeSystem(raw: JsonObject, f: Fields): ClaudeLine {
 	const subtype = f.string(raw.subtype, "system.subtype");
 	const at = `system/${subtype}`;
@@ -1095,11 +1161,67 @@ function decodeSystem(raw: JsonObject, f: Fields): ClaudeLine {
 				level: noticeLevel(raw.level, `${at}.level`, f),
 				text: f.string(raw.content, `${at}.content`),
 			};
+		// A model switch. Every field is snake_case on the wire, as the CLI's
+		// stream-json writes it (`original_model`, `fallback_model`, …).
+		case "model_refusal_fallback":
+			return {
+				type: "model_switch",
+				reason: "refusal",
+				// Absent from older CLIs, which swapped the session model.
+				scope: raw.scope === "local" ? "local" : "session",
+				why:
+					raw.api_refusal_category === null
+						? undefined
+						: f.optionalString(
+								raw.api_refusal_category,
+								`${at}.api_refusal_category`,
+							),
+				originalModel: f.string(raw.original_model, `${at}.original_model`),
+				fallbackModel: f.string(raw.fallback_model, `${at}.fallback_model`),
+				retracted: (raw.retracted_message_uuids === undefined
+					? []
+					: f.array(
+							raw.retracted_message_uuids,
+							`${at}.retracted_message_uuids`,
+						)
+				).map((each, index) =>
+					f.string(each, `${at}.retracted_message_uuids[${index}]`),
+				),
+				past: false,
+				raw,
+			};
+		case "model_fallback":
+			return {
+				type: "model_switch",
+				reason: "failure",
+				scope: "turn",
+				why: f.optionalString(raw.trigger, `${at}.trigger`),
+				originalModel: f.string(raw.original_model, `${at}.original_model`),
+				fallbackModel: f.string(raw.fallback_model, `${at}.fallback_model`),
+				retracted: [],
+				past: false,
+				raw,
+			};
+		case "model_consent_fallback":
+			return {
+				type: "model_switch",
+				reason: "consent",
+				scope: "session",
+				why: f.optionalString(raw.choice, `${at}.choice`),
+				originalModel: f.string(raw.original_model, `${at}.original_model`),
+				fallbackModel: f.string(raw.fallback_model, `${at}.fallback_model`),
+				retracted: [],
+				past: false,
+				raw,
+			};
 		case "model_refusal_no_fallback": {
-			const why = f.optionalString(
-				raw.apiRefusalExplanation,
-				`${at}.apiRefusalExplanation`,
-			);
+			const why =
+				raw.api_refusal_explanation === null
+					? undefined
+					: f.optionalString(
+							raw.api_refusal_explanation,
+							`${at}.api_refusal_explanation`,
+						);
 			return {
 				type: "said",
 				level: "error",
@@ -1195,7 +1317,165 @@ function decodeSystem(raw: JsonObject, f: Fields): ClaudeLine {
 		case "hook_response":
 			return { type: "unused" };
 		default:
-			return { type: "reported", subtype, raw };
+			return decodeOtherSystem(subtype, raw);
+	}
+}
+
+/**
+ * The system events of claude 2.1.328's stream-json beyond the ones the
+ * conversation is built from, read leniently: each is said in a line, or is
+ * known and deliberately not drawn (why, by group, below). One still unknown
+ * is `reported`, said once per kind, so a newer CLI degrades to a quiet line.
+ */
+function decodeOtherSystem(subtype: string, raw: JsonObject): ClaudeLine {
+	const said = (level: "info" | "warning" | "error", text: string) =>
+		({ type: "said", level, text }) as const;
+	switch (subtype) {
+		// The CLI's own words to the person, as its REPL shows them.
+		case "notification": {
+			const text = softString(raw.text);
+			return text === undefined || text === ""
+				? { type: "unused" }
+				: said(
+						raw.priority === "high" || raw.priority === "immediate"
+							? "warning"
+							: "info",
+						text,
+					);
+		}
+		// What a local command printed, the newer spelling of local_command.
+		case "local_command_output": {
+			const content = softString(raw.content);
+			return content === undefined
+				? { type: "unused" }
+				: { type: "local_command", blocks: textBlock(content) };
+		}
+		case "scheduled_task_fire":
+		case "permission_retry": {
+			const content = softString(raw.content);
+			return content === undefined || content === ""
+				? { type: "unused" }
+				: said("info", content);
+		}
+		case "memory_saved": {
+			const paths = Array.isArray(raw.written_paths)
+				? raw.written_paths.length
+				: 0;
+			const verb = softString(raw.verb) ?? "Saved";
+			return said(
+				"info",
+				`${verb} ${paths} ${paths === 1 ? "memory" : "memories"}`,
+			);
+		}
+		case "agents_killed":
+			return said("info", "Background agents were stopped.");
+		case "instruction_size_warning": {
+			const total =
+				typeof raw.total_chars === "number" ? raw.total_chars : undefined;
+			const limit =
+				typeof raw.total_limit_chars === "number"
+					? raw.total_limit_chars
+					: undefined;
+			return said(
+				"warning",
+				total === undefined || limit === undefined
+					? "The instruction files (CLAUDE.md and the rest) are over the recommended size."
+					: `The instruction files (CLAUDE.md and the rest) total ${total.toLocaleString("en-US")} characters, over the recommended ${limit.toLocaleString("en-US")}.`,
+			);
+		}
+		case "session_writes_lost":
+			return said(
+				"error",
+				`Claude could not save this session (${softString(raw.error_code) ?? "disk full"}): a resume may miss its last lines.`,
+			);
+		case "mirror_error":
+			return said(
+				"warning",
+				`Claude could not mirror the session transcript: ${softString(raw.error) ?? "unknown error"}`,
+			);
+		case "file_attachments_missing":
+			return said(
+				"warning",
+				"Some files attached to a message did not reach Claude.",
+			);
+		case "late_allow_not_run":
+			return said(
+				"info",
+				`An answer came too late for its call, which did not run (${softString(raw.reason) ?? "not run"}).`,
+			);
+		case "plugin_install":
+			return raw.status === "failed"
+				? said(
+						"warning",
+						`A plugin failed to install${softString(raw.name) === undefined ? "" : ` from ${softString(raw.name)}`}: ${softString(raw.error) ?? "unknown error"}`,
+					)
+				: { type: "unused" };
+		// Known, and not drawn, each for its reason:
+		// - api_error: the snapshot of a failed request behind api_retry's
+		//   banner, which api_retry already draws; a request that finally
+		//   fails ends the turn with an assistant error and a result.
+		// - task_summary, post_turn_summary, task_list_statuses,
+		//   session_state_changed: summaries and levels for a session list
+		//   or a task panel; DevHub's own fold of the stream says the same.
+		// - session_title_changed, session_metadata, cloud_session_delta,
+		//   cloud_session_status, code_change_published, dev_intent,
+		//   feedback_draft_queued, upgrade_relay_marker, worker_shutting_down,
+		//   turn_handoff_available, inherited_asks_settled, peer_message_hold,
+		//   bridge_state, voice_call_talk: claude.ai cloud sessions, Remote
+		//   Control and peer messaging, which a GUI Agent is not.
+		// - ui_*, placed, start_folder, rewind_stand_in, checkpoint_done,
+		//   turn_starting, turn_began_before_init, tool_host_result: the
+		//   CLI's own UI protocol for hosts that draw its panes.
+		// - turn_preempted: sent only to a host that declared
+		//   rapidFollowupPreempt on initialize, which DevHub does not.
+		// - per_turn_effort_changed, control_request_progress,
+		//   permission_check_status, shell_cwd, file_snapshot,
+		//   files_persisted, commands_changed, elicitation_complete,
+		//   memory_recall, thinking: internal bookkeeping, or what DevHub
+		//   already learns from the stream itself (the call's row, the card
+		//   closing on the control_cancel_request, init's commands).
+		case "api_error":
+		case "task_summary":
+		case "post_turn_summary":
+		case "task_list_statuses":
+		case "session_state_changed":
+		case "session_title_changed":
+		case "session_metadata":
+		case "cloud_session_delta":
+		case "cloud_session_status":
+		case "code_change_published":
+		case "dev_intent":
+		case "feedback_draft_queued":
+		case "upgrade_relay_marker":
+		case "worker_shutting_down":
+		case "turn_handoff_available":
+		case "inherited_asks_settled":
+		case "peer_message_hold":
+		case "bridge_state":
+		case "voice_call_talk":
+		case "placed":
+		case "start_folder":
+		case "rewind_stand_in":
+		case "checkpoint_done":
+		case "turn_starting":
+		case "turn_began_before_init":
+		case "tool_host_result":
+		case "turn_preempted":
+		case "per_turn_effort_changed":
+		case "control_request_progress":
+		case "permission_check_status":
+		case "shell_cwd":
+		case "file_snapshot":
+		case "files_persisted":
+		case "commands_changed":
+		case "elicitation_complete":
+		case "memory_recall":
+		case "thinking":
+			return { type: "unused" };
+		default:
+			return subtype.startsWith("ui_")
+				? { type: "unused" }
+				: { type: "reported", subtype, raw };
 	}
 }
 

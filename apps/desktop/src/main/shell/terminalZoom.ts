@@ -1,5 +1,5 @@
 /**
- * Cmd+- and Cmd+Shift+-, answered for the Agent panes.
+ * Cmd+-, Cmd+Shift+-, Cmd+Shift+0 and Cmd+0, answered for the Agent panes.
  *
  * The same shape of answer as `editingCommands.ts`, for the same reason and in
  * the same place: a key that has to mean one thing over one surface and
@@ -39,12 +39,18 @@
  * | `Cmd+Shift+-` | one step larger |
  * | `Cmd+-` | one step smaller |
  * | `Cmd+Shift+0` | forget the zoom |
+ * | `Cmd+0` | forget the zoom, unless a Neovim has the keys |
  *
- * Plain `Cmd+0` is deliberately not bound. It is the conventional spelling of
- * a reset and it is *also* what a person types by accident reaching for
- * Cmd+Shift+0's neighbours over a terminal, and an unbound key over a terminal
- * is a key the terminal gets — which is the honest answer for a chord DevHub
- * has not claimed.
+ * Plain `Cmd+0` is the conventional spelling of a reset, and it was left
+ * unbound because an unbound key over a terminal is a key the terminal gets.
+ * Looked at key by key, the terminal never gets it: a tmux pane sends nothing
+ * for a chord with Command in it (`controlKeys.ts`, `tmuxKey`), and neither
+ * does a conversation's composer. The one surface that does is a Neovim drawn
+ * over a pane, which is typed `<D-0>` — a key a Neovim config may map. So
+ * `Cmd+0` is a reset everywhere these keys mean anything **except** while a
+ * Neovim has the keyboard, where it is left to Neovim; `Cmd+Shift+0` is the
+ * reset that works over a Neovim too. (`Cmd+-` and `Cmd+Shift+-` are taken
+ * over a Neovim as they always were: they are the zoom's own keys.)
  */
 
 import type { KeyStroke } from "./chords.js";
@@ -67,19 +73,22 @@ const TERMINAL_PAGES = [
  * What this keystroke means to the Agent panes, or nothing.
  *
  * Nothing for every key on every other surface, and for every chord that is
- * not one of the three. Modifiers are matched exactly, as they are for the
+ * not one of the four. Modifiers are matched exactly, as they are for the
  * editing keys: Cmd+Ctrl+- is not a zoom, and an unclaimed chord has to reach
  * the terminal rather than be swallowed on the way.
  */
 export function terminalZoomFor(
 	surfaceUrl: string,
 	stroke: KeyStroke,
+	neovimHasKeys = false,
 ): TerminalZoomDirection | undefined {
 	if (!TERMINAL_PAGES.some((page) => surfaceUrl.startsWith(page))) {
 		return undefined;
 	}
 	if (!stroke.command || stroke.option || stroke.control) return undefined;
 	if (stroke.code === "Minus") return stroke.shift ? "in" : "out";
-	if (stroke.code === "Digit0" && stroke.shift) return "reset";
+	if (stroke.code === "Digit0" && (stroke.shift || !neovimHasKeys)) {
+		return "reset";
+	}
 	return undefined;
 }

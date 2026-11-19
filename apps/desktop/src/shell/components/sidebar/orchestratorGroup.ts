@@ -12,7 +12,12 @@ import {
   type LaneId,
 } from "./orchestratorLanes";
 
-/** What is folded: each lane, and the Orchestrator row's whole group. */
+/**
+ * What is folded: the Orchestrator row's whole group, and each lane. Both
+ * start folded; what the person opened or folded is kept. A Workspace in a
+ * lane does not fold (the person: 「オーケストレーターの下、ワークスペース
+ * まで畳まれるとは思わなんだ…そこはたためない仕様でよいよ」).
+ */
 export interface OrchestratorFolds {
   readonly group: boolean;
   readonly lanes: Readonly<Record<LaneId, boolean>>;
@@ -24,9 +29,12 @@ function freshFolds(): OrchestratorFolds {
   return {
     // Folded until the person opens it (the person: 「デフォルトで閉じた状態」).
     group: true,
-    lanes: Object.fromEntries(
-      LANES.map((lane) => [lane.id, lane.startsFolded]),
-    ) as Record<LaneId, boolean>,
+    // Every lane too, not only 完了: recursively folded (the person:
+    // 「既定で閉じて（トップだけでなく recursive に）」).
+    lanes: Object.fromEntries(LANES.map((lane) => [lane.id, true])) as Record<
+      LaneId,
+      boolean
+    >,
   };
 }
 
@@ -63,8 +71,9 @@ export function forgetOrchestratorFolds(): void {
 
 /**
  * What is folded, kept for the session (as the board keeps its own): the
- * group starts folded, and 完了 in it; the other lanes open. `sessionStorage`, so a
- * reload of the page keeps it and a restart starts afresh.
+ * group and every lane in it start folded.
+ * `sessionStorage`, so a reload of the page keeps it and a restart starts
+ * afresh.
  */
 export function useOrchestratorFolds(): {
   readonly folds: OrchestratorFolds;

@@ -104,16 +104,22 @@ export interface ChordHost {
 	/** The next pane on screen, the terminal included (`Cmd+Q O`). */
 	cyclePaneFocus(): void;
 	/**
-	 * Show or hide an Agent's own terminal on the right (`Cmd+Q V`), starting
-	 * its tmux session the first time.
+	 * Show or hide the right area beside an Agent (`Cmd+Q V`): its
+	 * Workspace's terminal and browser, starting the terminal the first time.
 	 */
 	toggleTerminal(agentId: string): void;
+	/** The right area's other tab, ブラウザ or ターミナル (`Cmd+Q Cmd+V`). */
+	switchSideTab(agentId: string): void;
+	/** A full Agent's Workspace's terminal and back (`Cmd+Q Cmd+J`). */
+	toggleSideTerminal(agentId: string): void;
+	/** Take over a Workspace's browser from its Agent, or hand it back (`Cmd+Q Cmd+T`). */
+	browserTakeOver(workspaceId: string): void;
+	/** Agents' access to the browser, on or off. */
+	toggleBrowserAgents(): void;
 	/** `Cmd+Q V` with no Agent in the Workspace: say why nothing opened. */
 	terminalNeedsAgent(workspaceId: string): void;
 	/** `Cmd+Q V` on the workbench alone: say the terminal is the Agent's. */
 	terminalNeedsAgentView(workspaceId: string): void;
-	/** Close one terminal pane, and its session with it. */
-	closeTerminal(terminalId: string): void;
 	/** Put the keyboard on the Sidebar's selected row — the way into the tree. */
 	focusSidebar(): void;
 	/** Show the Sidebar as its icon rail, or give it its width back. */
@@ -295,14 +301,23 @@ function perform(
 		case "toggle-terminal":
 			host.toggleTerminal(effect.agentId);
 			return;
+		case "switch-side-tab":
+			host.switchSideTab(effect.agentId);
+			return;
+		case "side-terminal":
+			host.toggleSideTerminal(effect.agentId);
+			return;
+		case "browser-take-over":
+			host.browserTakeOver(effect.workspaceId);
+			return;
+		case "toggle-browser-agents":
+			host.toggleBrowserAgents();
+			return;
 		case "terminal-needs-agent":
 			host.terminalNeedsAgent(effect.workspaceId);
 			return;
 		case "terminal-needs-agent-view":
 			host.terminalNeedsAgentView(effect.workspaceId);
-			return;
-		case "close-terminal":
-			host.closeTerminal(effect.terminalId);
 			return;
 		case "focus-sidebar":
 			host.focusSidebar();
@@ -474,7 +489,7 @@ export function handleInput(
 		// The Agent panes' zoom is the same shape of answer — a key that means
 		// something on one of DevHub's own pages and nothing anywhere else —
 		// and it is asked first because it is the narrower claim: one page,
-		// three chords, none of which the editing keys spell.
+		// four chords, none of which the editing keys spell.
 		// Back and Forward, on DevHub's own pages only: over a workbench the
 		// brackets are VS Code's, and so is its own Back and Forward.
 		const direction = historyDirectionFor(url, stroke);
@@ -491,7 +506,11 @@ export function handleInput(
 			(process.platform === "darwin" || altArrowDirection(stroke) === undefined)
 		)
 			host.interacted(url);
-		const zoom = terminalZoomFor(url, stroke);
+		const zoom = terminalZoomFor(
+			url,
+			stroke,
+			host.neovimHasKeys?.(url) ?? false,
+		);
 		if (zoom !== undefined && host.terminalZoom(zoom)) {
 			take();
 			return;

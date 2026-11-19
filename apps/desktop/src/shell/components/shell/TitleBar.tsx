@@ -46,6 +46,14 @@
  * VS Code's, on VS Code's keys and the mouse's side buttons over the editor.
  * Each is disabled when there is nowhere it would go, which the model answers
  * with the same rule the move itself obeys, skipped places and all.
+ *
+ * At the trailing end is the right area's button, the Sidebar's mirrored:
+ * it shows and hides the area beside a full Agent — its Workspace's
+ * terminal and browser (`model/sideArea.ts`) — and dispatches what
+ * `Cmd+Q V` does. It is there whatever is selected, so the bar does not
+ * reflow; it is disabled where there is no area to show (the workbench, a
+ * split, the Orchestrator row, whose right half is the orchestrator's
+ * conversation), and says so in its tooltip.
  */
 
 import { useShellPage } from "../../ShellPageContext";
@@ -58,6 +66,10 @@ export interface TitleBarProps {
   readonly canGoBack: boolean;
   /** Whether Forward would go anywhere. */
   readonly canGoForward: boolean;
+  /** Whether the right area is shown — what its button reports. */
+  readonly sideShown: boolean;
+  /** Whether a full Agent is selected, beside which the right area is drawn. */
+  readonly sideAvailable: boolean;
   readonly onDispatch: (intent: AppIntent) => void;
 }
 
@@ -80,6 +92,21 @@ function SidebarMark() {
     >
       <rect x="2" y="3" width="12" height="10" rx="2" />
       <path d="M6.5 3v10" />
+    </svg>
+  );
+}
+
+/** The right area's mark: the sidebar mark, mirrored. */
+function SideAreaMark() {
+  return (
+    <svg
+      className="sidebar-glyph"
+      viewBox="0 0 16 16"
+      aria-hidden="true"
+      focusable="false"
+    >
+      <rect x="2" y="3" width="12" height="10" rx="2" />
+      <path d="M9.5 3v10" />
     </svg>
   );
 }
@@ -120,6 +147,8 @@ export function TitleBar({
   sidebarCollapsed,
   canGoBack,
   canGoForward,
+  sideShown,
+  sideAvailable,
   onDispatch,
 }: TitleBarProps) {
   const { windowTitle } = useShellPage();
@@ -173,6 +202,25 @@ export function TitleBar({
         Inert to the pointer, so the band under it stays a drag handle.
       */}
       <div className="title-bar-name">{windowTitle}</div>
+      <div className="title-bar-trailing">
+        <button
+          type="button"
+          className="title-bar-button"
+          aria-label="Toggle Right Area"
+          aria-pressed={sideAvailable && sideShown}
+          disabled={!sideAvailable}
+          title={
+            sideAvailable
+              ? "Toggle Right Area: terminal and browser (Cmd+Q V)"
+              : "The right area (terminal and browser) is beside an Agent"
+          }
+          onClick={() => {
+            onDispatch({ type: "side_area_shown", shown: !sideShown });
+          }}
+        >
+          <SideAreaMark />
+        </button>
+      </div>
     </header>
   );
 }

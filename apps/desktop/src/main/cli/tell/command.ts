@@ -19,6 +19,11 @@
  */
 
 import {
+	BROWSER_USAGE,
+	BrowserUsage,
+	parseBrowserWords,
+} from "../../browser/cliCommand.js";
+import {
 	GateConditionError,
 	duration,
 	parseGateCondition,
@@ -326,24 +331,29 @@ export type TellCommand =
 			readonly model?: string;
 	  }
 	| {
-			/** The asking Agent's own terminal, opened or shown. */
+			/** The asking Agent's Workspace's terminal, shown in the right area. */
 			readonly verb: "terminal-open";
-			/** Typed into its shell when this starts it (not when it was running). */
-			readonly command?: string;
 			/** Put the person's keyboard in it. Default: leave it where it is. */
 			readonly focus: boolean;
 	  }
 	| { readonly verb: "terminal-status" }
-	| { readonly verb: "terminal-close" }
-	/** The panes of your Workspace's editor terminals, to `bring` by id. */
-	| { readonly verb: "terminal-panes" }
+	/**
+	 * The workspace's browser (`docs/browser.md`): the words after `browser`,
+	 * parsed by `main/browser/cliCommand.ts` (checked here, so a bad one is a
+	 * usage error), what a `-` in them read from stdin, and where the command
+	 * ran (its relative paths).
+	 */
 	| {
-			/** Move one of those panes into your terminal, still running. */
-			readonly verb: "terminal-bring";
-			/** tmux's pane id: `%7`. */
-			readonly pane: string;
-			readonly focus: boolean;
+			readonly verb: "browser";
+			readonly words: readonly string[];
+			readonly stdin?: string;
+			readonly cwd?: string;
+			/** `run <file>`: the script's bytes, base64, by its path, read where the command ran. */
+			readonly files?: Readonly<Record<string, string>>;
 	  }
+	| { readonly verb: "terminal-close" }
+	/** The panes of your Workspace's terminal. */
+	| { readonly verb: "terminal-panes" }
 	| { readonly verb: "commands" }
 	/**
 	 * Each CLI's plan limits, as the Sidebar has them: never a read of its
@@ -527,6 +537,45 @@ export type TellCommand =
 			readonly ids: readonly number[];
 	  }
 	| {
+			/** `decisions search <words>`: the decision log, newest first. */
+			readonly verb: "decisions-search";
+			readonly words: readonly string[];
+			readonly task?: number;
+			/** `--since 3d` (ago, ms) or a date (`at`, ms since the epoch). */
+			readonly since?: { readonly agoMs: number } | { readonly at: number };
+			readonly kind?: string;
+			readonly limit?: number;
+	  }
+	| { readonly verb: "decisions-show"; readonly id: number }
+	| {
+			/** `decisions revert <id>`: a handler's changes undone where they can be. */
+			readonly verb: "decisions-revert";
+			readonly id: number;
+	  }
+	| {
+			/** `decisions ng "<why>" [--of <id>] [--task T]`: the reviewer's correction. */
+			readonly verb: "decisions-ng";
+			readonly text: string;
+			readonly of?: number;
+			readonly task?: number;
+	  }
+	| {
+			/** `orchestrator forks stop <fork-N>`: a running handler stopped. */
+			readonly verb: "orchestrator-forks-stop";
+			readonly key: string;
+	  }
+	| {
+			/** `decisions add "<decision and why>" [--task T]`. */
+			readonly verb: "decisions-add";
+			readonly text: string;
+			readonly task?: number;
+	  }
+	| {
+			/** `task unqueue T`: the start held for T's slot, dropped. */
+			readonly verb: "task-unqueue";
+			readonly id: number;
+	  }
+	| {
 			/** Checked, and not met yet: what was checked. */
 			readonly verb: "task-gate-wait";
 			readonly id: number;
@@ -578,7 +627,6 @@ export type TellCommand =
 			readonly verb: "orchestrator-start";
 			/** Required: the folder it runs in (the window reads orchestrator.root). */
 			readonly root?: string;
-			readonly profile?: string;
 			readonly presentation?: "gui" | "tui";
 			/** Sent in place of the init event's message. */
 			readonly prompt?: string;
@@ -738,7 +786,15 @@ agents
                                    it under the orchestrator's management
                                    (its state is the orchestrator's to keep
                                    settled); --unmanaged leaves it out, as
-                                   the window's New Agent does. --task binds
+                                   the window's New Agent does — from the
+                                   person's own terminal only: asked from
+                                   the orchestrator's side (it, a fork, a
+                                   managed agent) the agent is managed and
+                                   --unmanaged is refused, and it is GUI
+                                   only: --tui, or a profile with no GUI, is
+                                   refused there (and for issue assign and
+                                   DevHub's queued starts; agent resume goes
+                                   on in the GUI). --task binds
                                    it to that task from the start, and
                                    --prompt carries the task's memo after it.
                                    --model runs it on that model in place of
@@ -898,27 +954,20 @@ issues
                                    reason, unless --offline: then the copy on
                                    this machine is used, and the answer says so
 
-terminal (your own: one per agent, beside your pane; hidden with the editor alone)
-  terminal open [--command <cmd>] [--focus]
-                                   open your terminal, or show it if it is
-                                   already open (the same one every time: a
-                                   tmux session of its own, in your workspace,
-                                   on its machine); prints the tmux handle.
-                                   --command is typed into it only when this
-                                   starts it
-  terminal status                  your terminal: open/visible/focused, and the
-                                   tmux handle with every pane in it (the
-                                   person may have split it), each with where
-                                   it is (top-left, bottom-right, ...)
-  terminal close                   close it, and its session
-  terminal panes                   the panes of your workspace's editor
-                                   terminals: id, window, what runs in front
+${BROWSER_USAGE}
+
+terminal (your workspace's: the editor's tmux session, shown in the right area
+          beside your pane, on its ターミナル tab; one per workspace, shared)
+  terminal open [--focus]          show it beside you (the right area, on
+                                   ターミナル); prints the tmux handle
+  terminal status                  your workspace's terminal: visible/focused,
+                                   and the tmux handle with every pane in it,
+                                   each with where it is (top-left, ...)
+  terminal close                   hide the right area (the terminal runs on:
+                                   it is the editor's and the person's)
+  terminal panes                   its panes: id, window, what runs in front
                                    (its command line, e.g. ssh host), cwd,
                                    title
-  terminal bring <pane> [--focus]  move one of them (by id, %N) into your
-                                   terminal, still running: it opens your
-                                   terminal with it, or adds it as a split.
-                                   An editor terminal left with no pane ends
 
 app
   usage                            each CLI's plan limits, as the Sidebar
@@ -1046,24 +1095,43 @@ orchestrator (the Orchestrator row: tasks, escalations, events)
                                    once (5; saving and off: 2), a task
                                    waiting for the person's answer taking no
                                    slot. agent new / issue assign / agent
-                                   resume refuse a task not at the head
-                                   while the slots are full
-  task plan [--all]                the plan as text: 実行中 n/m and the run
-                                   queue, each tree of the DAG, runnable
-                                   (▶), waiting (⏸), gates (◇) with who
-                                   satisfies them, deadlines and their
-                                   risk, unplaced tasks and stalled roots
-                                   (--all: done ones too). --json (before
-                                   the subcommand): tasks with rev, place,
-                                   deadline, risk, queue, agents and open
-                                   questions; run; gates with checks
+                                   resume --task on a task beyond the free
+                                   slots is not refused: the start is held
+                                   (queued: 処理待ち) and DevHub carries it
+                                   out, as asked, when a slot frees and it
+                                   is the task's turn; the task is
+                                   処理待ち from then on. One per task: a
+                                   new start replaces it
+  task unqueue <t>                 drop the start held for <t>'s slot
+  task plan [--all]                the plan as text: 処理中 n/m · 処理待ち k
+                                   · 確認待ち j · 放置 x and the run queue,
+                                   each tree of the DAG with each task's
+                                   state (処理中, 確認中, 回答待ち, 処理待ち
+                                   N, 確認待ち N, 待機, 放置), gates (◇)
+                                   with who satisfies them, deadlines and
+                                   their risk, unplaced tasks and stalled
+                                   gates (--all: done ones too). --json
+                                   (before the subcommand): tasks with rev,
+                                   place (the state), deadline, risk,
+                                   queue, agents and open questions; run
+                                   (running, queued, pending, idle); gates
+                                   with checks
   task gate new --before <t>,... [--after <node>,...] --until <cond>...
                 --by <who> [--expect <duration|datetime>] [--note <text>]
                                    a gate: what the work after it waits for,
-                                   any of: issue-closed:, issue-reopened:,
-                                   pr-merged:, pr-closed:, pr-approved:,
+                                   any of: changed:<owner/repo#N|URL> (any
+                                   change to the Issue or pull request:
+                                   its state, a comment, a review of any
+                                   kind, a thread, a label, an assignee,
+                                   a push, its lane — what changed is said
+                                   when it is met; the one-outcome kinds,
+                                   issue-closed: … pr-approved:, are gone);
                                    checks-passed:, checks-failed:
-                                   <owner/repo#N|URL>; cmd:'<shell>'
+                                   <owner/repo#N|URL> (a pull request's
+                                   CI). An item already closed or merged
+                                   meets the gate at once (a gate never
+                                   watches a closed item), and so does
+                                   one closing while it waits; cmd:'<shell>'
                                    [every=10m]; time:<datetime>;
                                    external:'<what>' (only its satisfier
                                    can say); lane-left:<owner/repo#N|URL>
@@ -1071,6 +1139,11 @@ orchestrator (the Orchestrator row: tasks, escalations, events)
                                    refused when it is not in one, met when
                                    it leaves; alone on its gate, --by the
                                    person by default, never stalled).
+                                   An Issue or pull request assigned to
+                                   you (or its checks) is refused: you
+                                   move it, so waiting on it deadlocks;
+                                   one not assigned to you is a fair wait,
+                                   linked to the task or not.
                                    --by is required (a time
                                    alone is the clock's): agent=<a>,
                                    task=<t>, or a party ('human: review',
@@ -1169,22 +1242,44 @@ orchestrator (the Orchestrator row: tasks, escalations, events)
                                    for 'agent wait --any')
   escalation list [--state waiting|open|answered|withdrawn] [--task <t>]
                 [--cause <kind>]   --cause: raised in that kind of delivery
-                                   (gate.check, task.stalled, plan.review,
+                                   (gate.check, task.idle, plan.review,
                                    router, unknown …), every state unless
                                    --state; each shows 起票のきっかけ
+  decisions search <words> [--task <t>] [--since 3d|2026-11-12]
+                [--kind escalation.*] [--last <n>]
+                                   the orchestrator's decision log, newest
+                                   first: the person's words, questions and
+                                   answers, plan changes, done notes, each
+                                   delivery's summary
+  decisions show <id>              one decision, whole
+  decisions revert <id>            the reviewer's: undo a handler's changes
+                                   (an action, or every action of the
+                                   handler a summary names) where they can
+                                   be — order, deadline, gate made, agent
+                                   started, escalation raised; the rest are
+                                   listed
+  decisions ng "<why>" [--of <id>] [--task <t>]
+                                   the reviewer's correction, kept for the
+                                   handlers to find
+  decisions add "<decision and why>" [--task <t>]
+                                   keep a decision of your own in the log
   escalation edit <id> --agent <a>
                                    another of the task's agents to contact:
                                    the answer is for it (the words are fixed
                                    once asked)
+  orchestrator forks stop <fork-N> the reviewer's: stop a running handler
   escalation withdraw <id> [--note <why>]
                                    the question no longer stands: take it
                                    back (the person answers in DevHub only:
                                    no command writes an answer)
-  orchestrator start --root <path> --profile <p> --gui|--tui [--prompt <text>|-]
-                                   (all but [] required) open <path> as a
-                                   workspace, start the orchestrator agent in
-                                   it unfocused, and send it the init event
-                                   (or --prompt). Refused while one runs
+  orchestrator start --root <path> [--gui] [--prompt <text>|-]
+                                   open <path> as a workspace, start the
+                                   orchestrator agent in it unfocused, and
+                                   send it the init event (or --prompt). It
+                                   always runs Claude Code as a GUI agent on
+                                   [orchestrator] model, effort and env;
+                                   --profile and --tui are refused. Refused
+                                   while one runs
   orchestrator status              its agent, state, task counts, whether
                                    its events are paused, and each GitHub
                                    board's items and assigned to me
@@ -1612,6 +1707,16 @@ function parseVerb(args: readonly string[]): TellCommand {
 		}
 		case "terminal":
 			return parseTerminal(sub, rest);
+		case "browser": {
+			const words = args.slice(1);
+			try {
+				parseBrowserWords(words, "");
+			} catch (failure) {
+				if (failure instanceof BrowserUsage) throw new Refusal(failure.message);
+				throw failure;
+			}
+			return { verb: "browser", words };
+		}
 		case "commands":
 			positionals(readFlags(args.slice(1), NO_FLAGS), []);
 			return { verb: "commands" };
@@ -1691,6 +1796,8 @@ function parseVerb(args: readonly string[]): TellCommand {
 		}
 		case "escalation":
 			return parseEscalation(sub, rest);
+		case "decisions":
+			return parseDecisions(sub, rest);
 		case "attachment": {
 			if (sub !== "add")
 				throw new Refusal("attachment takes: add <file>[=<caption>]...");
@@ -1891,6 +1998,107 @@ function escalationId(text: string | undefined): number {
 }
 
 /** `#12`, `12`, `T12` or `task=12`. */
+/** `decisions search|show|add`: the orchestrator's decision log. */
+function parseDecisions(
+	sub: string | undefined,
+	rest: readonly string[],
+): TellCommand {
+	switch (sub) {
+		case "search": {
+			const flags = readFlags(rest, {
+				values: ["--task", "--since", "--kind", "--last"],
+				switches: [],
+			});
+			const sinceText = one(flags, "--since");
+			let since: { agoMs: number } | { at: number } | undefined;
+			if (sinceText !== undefined) {
+				const ago = /^(\d+(?:\.\d+)?)(m|h|d)$/u.exec(sinceText);
+				const at = /^\d{4}-\d{2}-\d{2}/u.test(sinceText)
+					? Date.parse(sinceText)
+					: Number.NaN;
+				if (ago !== null)
+					since = {
+						agoMs:
+							Number(ago[1]) *
+							{ m: 60_000, h: 3_600_000, d: 86_400_000 }[ago[2] as "m"],
+					};
+				else if (!Number.isNaN(at)) since = { at };
+				else
+					throw new Refusal(
+						`--since takes a duration (90m, 12h, 3d) or a date (2026-11-12); not ${sinceText}.`,
+					);
+			}
+			const task = one(flags, "--task");
+			const last = one(flags, "--last");
+			const limit = last === undefined ? undefined : Number(last);
+			if (limit !== undefined && !(Number.isInteger(limit) && limit > 0))
+				throw new Refusal(`--last takes a count; not ${last ?? ""}.`);
+			return {
+				verb: "decisions-search",
+				words: flags.positional,
+				...(task === undefined ? {} : { task: taskId(task) }),
+				...(since === undefined ? {} : { since }),
+				...defined({ kind: one(flags, "--kind") }),
+				...(limit === undefined ? {} : { limit }),
+			};
+		}
+		case "show": {
+			const [id] = positionals(readFlags(rest, NO_FLAGS), ["<id>"]);
+			return { verb: "decisions-show", id: decisionId(id) };
+		}
+		case "revert": {
+			const [id] = positionals(readFlags(rest, NO_FLAGS), ["<id>"]);
+			return { verb: "decisions-revert", id: decisionId(id) };
+		}
+		case "ng": {
+			const flags = readFlags(rest, {
+				values: ["--of", "--task"],
+				switches: [],
+			});
+			const text = flags.positional.join(" ").trim();
+			if (text === "")
+				throw new Refusal(
+					'missing <why>: decisions ng "<how it departs from what the person wants>" [--of <id>] [--task T].',
+				);
+			const of = one(flags, "--of");
+			const task = one(flags, "--task");
+			return {
+				verb: "decisions-ng",
+				text,
+				...(of === undefined ? {} : { of: decisionId(of) }),
+				...(task === undefined ? {} : { task: taskId(task) }),
+			};
+		}
+		case "add": {
+			const flags = readFlags(rest, { values: ["--task"], switches: [] });
+			const text = flags.positional.join(" ").trim();
+			if (text === "")
+				throw new Refusal(
+					'missing <text>: decisions add "<what was decided, and why>" [--task T].',
+				);
+			const task = one(flags, "--task");
+			return {
+				verb: "decisions-add",
+				text,
+				...(task === undefined ? {} : { task: taskId(task) }),
+			};
+		}
+		default:
+			throw new Refusal(
+				'decisions takes: search <words> [--task T] [--since 3d|2026-11-12] [--kind escalation.*] [--last N], show <id>, add "<decision and why>" [--task T], revert <id>, ng "<why>" [--of <id>] [--task T].',
+			);
+	}
+}
+
+function decisionId(text: string | undefined): number {
+	const number = Number((text ?? "").replace(/^#/u, ""));
+	if (!(Number.isInteger(number) && number > 0))
+		throw new Refusal(
+			`${JSON.stringify(text ?? "")} is not a decision id (like 12 or #12).`,
+		);
+	return number;
+}
+
 function taskId(text: string | undefined): number {
 	const match = /^(?:#|t|T|task=)?(\d{1,9})$/u.exec((text ?? "").trim());
 	const id = match === null ? 0 : Number(match[1]);
@@ -2264,6 +2472,14 @@ function parseTask(
 				);
 			return { verb: "task-order", ids };
 		}
+		case "unqueue": {
+			const [id] = readFlags(rest, NO_FLAGS).positional;
+			if (id === undefined)
+				throw new Refusal(
+					"task unqueue takes <task>: the start held for its slot is dropped.",
+				);
+			return { verb: "task-unqueue", id: taskId(id) };
+		}
 		case "status":
 			throw new Refusal(
 				"task status is gone: a task's status is derived from the plan. It waits when something before it is not done (task after T <task>) or a gate before it is not met (task gate new --before T …); otherwise it is runnable.",
@@ -2360,7 +2576,7 @@ function parseGate(
 			const until = gateConditions(flags);
 			if (until.length === 0)
 				throw new Refusal(
-					"task gate new needs --until <condition> (issue-closed:, pr-merged:, pr-approved:, checks-passed:, cmd:, time:, external:, lane-left:).",
+					"task gate new needs --until <condition> (changed:, checks-passed:, checks-failed:, cmd:, time:, external:, lane-left:).",
 				);
 			if (before.length === 0)
 				throw new Refusal(
@@ -2439,11 +2655,14 @@ function parseOrchestrator(
 				switches: ["--gui", "--tui"],
 			});
 			positionals(flags, []);
+			if (flags.values.has("--profile"))
+				throw new Refusal(
+					"orchestrator start --profile is gone: the orchestrator always runs Claude Code. Its model, effort and environment are [orchestrator] model, effort and env in the settings.",
+				);
 			return {
 				verb: "orchestrator-start",
 				...defined({
 					root: one(flags, "--root"),
-					profile: one(flags, "--profile"),
 					presentation: presentation(flags),
 					prompt: one(flags, "--prompt"),
 				}),
@@ -2471,6 +2690,11 @@ function parseOrchestrator(
 			return { verb: "orchestrator-mode", mode };
 		}
 		case "forks": {
+			if (rest[0] === "stop") {
+				const flags = readFlags(rest.slice(1), NO_FLAGS);
+				const [key] = positionals(flags, ["<fork-N>"]);
+				return { verb: "orchestrator-forks-stop", key: key! };
+			}
 			if (rest[0] === "drop") {
 				const flags = readFlags(rest.slice(1), {
 					values: [],
@@ -2860,16 +3084,9 @@ function parseTerminal(
 ): TellCommand {
 	switch (sub) {
 		case "open": {
-			const flags = readFlags(rest, {
-				values: ["--command"],
-				switches: ["--focus"],
-			});
+			const flags = readFlags(rest, { values: [], switches: ["--focus"] });
 			positionals(flags, []);
-			return {
-				verb: "terminal-open",
-				focus: flags.switches.has("--focus"),
-				...defined({ command: one(flags, "--command") }),
-			};
+			return { verb: "terminal-open", focus: flags.switches.has("--focus") };
 		}
 		case "status":
 		case "show":
@@ -2881,22 +3098,9 @@ function parseTerminal(
 		case "panes":
 			positionals(readFlags(rest, NO_FLAGS), []);
 			return { verb: "terminal-panes" };
-		case "bring": {
-			const flags = readFlags(rest, { values: [], switches: ["--focus"] });
-			const [pane] = positionals(flags, ["<pane>"]);
-			if (!/^%\d+$/u.test(pane!))
-				throw new Refusal(
-					"bring takes a tmux pane id, like %7: see 'devhub --tell terminal panes'.",
-				);
-			return {
-				verb: "terminal-bring",
-				pane: pane!,
-				focus: flags.switches.has("--focus"),
-			};
-		}
 		default:
 			throw new Refusal(
-				"terminal takes: open, status (or show), close, panes, bring. It is always your own terminal, shown with your pane.",
+				"terminal takes: open, status (or show), close, panes. It is your workspace's terminal, in the right area beside your pane.",
 			);
 	}
 }

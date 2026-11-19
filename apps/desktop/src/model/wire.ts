@@ -47,17 +47,16 @@ import {
   BOARD_MIN_SHARE,
 } from "./appModel.js";
 import { isValidFontFamily } from "./fontFamily.js";
-import {
-  TERMINAL_DEFAULT_SHARE,
-  agentTerminalSessionName,
-  isTerminalShare,
-} from "./agentTerminal.js";
+import { SIDE_DEFAULT_SHARE, isSideShare } from "./sideArea.js";
 import { copySpot, isSmartButtonsSpot } from "./smartButtons.js";
 import { orchestratorPlace } from "./orchestratorView.js";
 import { groupKeyFor, orderWorkspaces } from "./workspaceOrder.js";
 import {
   MAX_TERMINAL_FONT_SIZE,
   MIN_TERMINAL_FONT_SIZE,
+  TERMINAL_ZOOM_NONE,
+  isTerminalZoomPercent,
+  terminalZoomFactor,
 } from "./terminalZoom.js";
 import {
   confirmationId as parseConfirmationId,
@@ -179,6 +178,7 @@ export function appearanceWire(
   sequence: number,
   terminal: TerminalPaletteWire | undefined,
   macOptionIsMeta: MacOptionIsMeta = DEFAULT_MAC_OPTION_IS_META,
+  zoomPercent: number = TERMINAL_ZOOM_NONE,
 ): AppAppearanceWire {
   const wire: AppAppearanceWire = {
     sequence,
@@ -188,6 +188,7 @@ export function appearanceWire(
     terminalFontFamily: config.terminalFontFamily,
     terminalFontSize: config.terminalFontSize,
     terminalLineHeight: config.terminalLineHeight,
+    terminalZoom: terminalZoomFactor(zoomPercent),
     terminalFontThicken: config.terminalFontThicken,
     terminalScrollSensitivity: config.terminalScrollSensitivity,
     terminalMargin: config.terminalMargin,
@@ -211,6 +212,7 @@ function validateAppearanceWire(wire: AppAppearanceWire): void {
     !Number.isFinite(wire.terminalLineHeight) ||
     wire.terminalLineHeight < 1 ||
     wire.terminalLineHeight > 2 ||
+    !isTerminalZoomPercent(Math.round(wire.terminalZoom * 100)) ||
     typeof wire.terminalFontThicken !== "boolean" ||
     !Number.isFinite(wire.terminalScrollSensitivity) ||
     wire.terminalScrollSensitivity < 0.1 ||
@@ -389,21 +391,6 @@ function agentWire(agent: AgentSnapshot): AgentWire {
     injection: agent.injection,
     automaticActions: agent.automaticActions,
     ...(agent.failure === undefined ? {} : { failure: agent.failure }),
-    ...(agent.terminal === undefined
-      ? {}
-      : {
-          terminal: {
-            id: agent.terminal.terminalId,
-            session: agentTerminalSessionName(agent.terminal.terminalId),
-            open: agent.terminal.open,
-          },
-        }),
-    ...(agent.terminalShare === TERMINAL_DEFAULT_SHARE
-      ? {}
-      : { terminalShare: agent.terminalShare }),
-    ...(agent.terminalStackedShare === TERMINAL_DEFAULT_SHARE
-      ? {}
-      : { terminalStackedShare: agent.terminalStackedShare }),
   };
 }
 
@@ -512,6 +499,7 @@ export function snapshotWire(
       ? {}
       : { lastAgentId: workspace.lastAgentId }),
     ...(workspace.managed ? { managed: true as const } : {}),
+    ...(workspace.sideTab === "browser" ? { sideTab: "browser" as const } : {}),
     ...(workspace.terminals.status === "idle" &&
     workspace.terminals.unread === undefined
       ? {}
@@ -548,12 +536,14 @@ export function snapshotWire(
     },
     splitRatio: snapshot.splitRatio,
     boardShare: snapshot.boardShare,
-    ...(snapshot.visibleTerminal === undefined
+    ...(snapshot.sideShown ? { sideShown: true as const } : {}),
+    ...(snapshot.sideShare === SIDE_DEFAULT_SHARE
       ? {}
-      : { visibleTerminal: snapshot.visibleTerminal.terminalId }),
-    ...(snapshot.paneFocus === undefined
+      : { sideShare: snapshot.sideShare }),
+    ...(snapshot.visibleSide === undefined
       ? {}
-      : { paneFocus: snapshot.paneFocus }),
+      : { visibleSide: snapshot.visibleSide }),
+    ...(snapshot.sideFocus ? { sideFocus: true as const } : {}),
     smartButtons: snapshot.smartButtons,
     history: {
       canGoBack: snapshot.history.canGoBack,
@@ -637,7 +627,6 @@ function confirmationPurposeWire(
       return {
         kind: "agent_stop",
         agentId: purpose.agentId,
-        terminal: purpose.terminal,
       };
     case "agent_continue":
       return {
@@ -1150,17 +1139,12 @@ export function intentFromWire(wire: AppIntentWire): UserIntent {
         ...(spot === undefined ? {} : { spot: copySpot(spot) }),
       };
     }
-    case "resize_agent_terminal":
-      if (!isTerminalShare(wire.share)) invalid();
-      if (wire.stacked !== undefined && typeof wire.stacked !== "boolean") {
-        invalid();
-      }
-      return {
-        type: "resize_agent_terminal",
-        agentId: tryParse(() => parseAgentId(wire.agentId)),
-        share: wire.share,
-        ...(wire.stacked === true ? { stacked: true } : {}),
-      };
+    case "resize_side_area":
+      if (!isSideShare(wire.share)) invalid();
+      return { type: "resize_side_area", share: wire.share };
+    case "side_area_shown":
+      if (typeof wire.shown !== "boolean") invalid();
+      return { type: "side_area_shown", shown: wire.shown, focus: false };
     case "resize_sidebar":
       if (
         !Number.isInteger(wire.width) ||
@@ -1331,7 +1315,6 @@ export function intentFromWire(wire: AppIntentWire): UserIntent {
         confirmationId: tryParse(() =>
           parseConfirmationId(wire.confirmationId),
         ),
-        moveTerminal: wire.moveTerminal === true,
       };
     case "confirm_continue_agent":
       return {

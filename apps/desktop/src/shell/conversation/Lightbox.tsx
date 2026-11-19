@@ -47,7 +47,10 @@ export function Lightbox({
   const dialog = useRef<HTMLDivElement>(null);
   // Its view goes over any view laid over this page while it is open
   // (`lightboxLayer.ts`).
-  useEffect(() => lightboxOpened(), []);
+  // Closed by a Back or a Forward while open, too (`closeTopLightbox`).
+  const close = useRef(onClose);
+  close.current = onClose;
+  useEffect(() => lightboxOpened(() => close.current()), []);
   useEffect(() => {
     const before = document.activeElement;
     dialog.current?.focus();
@@ -98,7 +101,12 @@ export function Lightbox({
   );
 }
 
-/** A picture, fitted to the window; a click shows it at its own size, and back. */
+/**
+ * A picture filling the window — enlarged past its own size when the window
+ * is the larger (the person: 「拡大画像、100%以上になってもいいので画面全体
+ * に」) — and a click shows it at its own pixels, scrolled to pan, and back.
+ * Its size is the one given, else its own once it has loaded.
+ */
 export function LightboxPicture({
   src,
   alt,
@@ -111,6 +119,11 @@ export function LightboxPicture({
   readonly height?: number;
 }) {
   const [actual, setActual] = useState(false);
+  const [natural, setNatural] = useState<
+    { readonly width: number; readonly height: number } | undefined
+  >(undefined);
+  const size =
+    width !== undefined && height !== undefined ? { width, height } : natural;
   return (
     <div
       className="conversation-lightbox-stage"
@@ -121,15 +134,23 @@ export function LightboxPicture({
         alt={alt}
         width={width}
         height={height}
-        // A picture of a known size is drawn to fill the window, however
-        // small it is on its own; at its own size it is that size.
+        // Fitted: as large as the window lets it be, its own shape kept;
+        // at its own size, that size.
         style={
-          !actual && width !== undefined && height !== undefined
+          !actual && size !== undefined && size.height > 0
             ? {
-                width: `min(calc(100vw - 64px), calc((100vh - 64px) * ${width / height}))`,
+                width: `min(calc(100vw - 64px), calc((100vh - 64px) * ${size.width / size.height}))`,
               }
             : undefined
         }
+        onLoad={(event) => {
+          const image = event.currentTarget;
+          if (image.naturalWidth > 0 && image.naturalHeight > 0)
+            setNatural({
+              width: image.naturalWidth,
+              height: image.naturalHeight,
+            });
+        }}
         draggable={false}
         title={actual ? "Fit to window" : "Actual size"}
         onClick={() => setActual((shown) => !shown)}

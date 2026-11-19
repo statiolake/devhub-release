@@ -4,17 +4,12 @@
  * `docs/orchestrator.md`, "The invariant").
  *
  * Everything is said about **tasks** (`model/tasks.ts`). Every open task
- * is, in exactly one way, settled:
- *
- * - 回答待ち: an escalation on it is open — waiting for the person;
- * - 待機: waiting in the plan — a predecessor is not satisfied yet (derived:
- *   it is never the waiter that is nudged, but what it waits on, below);
- * - 処理中 and one of its bound agents at work (`working` or `background`,
- *   not stopping; a maintenance turn is not work).
- *
- * Otherwise it **needs action** (要対応, a flag on the task, not a status):
- * `task.unowned` (処理中 with no bound agent open) or `task.stalled` (its
- * bound agents all stopped: nobody is moving it).
+ * is in exactly one state, decided by one function (`taskStateOf`,
+ * `model/taskState.ts`): 処理中, 確認中, 回答待ち, 処理待ち, 確認待ち,
+ * 待機 or 放置. **放置 needs action**: entering it is said as `task.idle`
+ * (its line: no agent or agents stopped, the slots, what freed it), whose
+ * delivery makes the task 確認待ち. Its own line does not count toward
+ * the queues here, or the line would silence itself.
  *
  * Work outside tasks is said so it gets one:
  *
@@ -44,6 +39,7 @@ import {
 	type QuietLane,
 } from "../../model/orchestratorSettings.js";
 import { agentAtWork } from "../../model/domain.js";
+import { taskStateOf } from "../../model/taskState.js";
 import type { TaskStatus } from "../../model/tasks.js";
 import {
 	breachWords,
@@ -126,6 +122,8 @@ export interface ItemFacts {
 	readonly projectsPartial?: true;
 	/** Its assignees' logins, as read. */
 	readonly assignees?: readonly string[];
+	/** GitHub's `updatedAt`, as read: what a `changed:` gate compares. */
+	readonly updatedAt?: string;
 	/** An Issue closed: why, when GitHub says (`stateReason`). */
 	readonly stateReason?: "completed" | "not_planned" | "duplicate";
 	/**
@@ -165,39 +163,30 @@ export interface InvariantTask {
 	readonly escalations: readonly number[];
 	/**
 	 * What was before it in the plan, all satisfied (`task=12 完了`,
-	 * `gate=3 met (…)`): what freed it, told when `task.unowned` begins.
+	 * `gate=3 met (…)`): what freed it, told when `task.idle` begins.
 	 */
 	readonly freedBy?: readonly string[];
 	/**
-	 * Just unfrozen by an answer — still on its way to the agent, being
-	 * handled by a fork, or handled a moment ago (`HANDLED_SETTLE_MS`; with
-	 * no fork, `STALL_GRACE_MS` from its delivery): nobody is expected to
-	 * have moved it yet, so its idle agents are not a stall. Otherwise a
-	 * task able to move whose agents are all idle is stalled at once.
+	 * Its place in the agent start queue (`Task.queuedStart`), when a start
+	 * of it is queued: 処理待ち (`taskStateOf`).
 	 */
-	readonly settling?: boolean;
+	readonly startOrder?: number;
+	/**
+	 * A handler (fork or scratch) is on a delivery about it now, other than
+	 * its own `task.idle` line: 確認中.
+	 */
+	readonly handling?: boolean;
+	/**
+	 * Its first delivery's place in the event queue, other than its own
+	 * `task.idle` line: 確認待ち.
+	 */
+	readonly eventOrder?: number;
 	/**
 	 * Gates before it that wait only on its own work (`Plan.selfHeld`),
 	 * which hold nothing: said on its line, so nobody waits for them.
 	 */
 	readonly voidGates?: readonly number[];
 }
-
-/**
- * The cap on an answer's unfreeze window when DevHub cannot see its
- * handling end (delivered with no fork: Codex, `fork_deliveries = false`):
- * from its delivery, the task's idle agents are not a stall for this long.
- * A task able to move whose agents are all idle is otherwise `task.stalled`
- * at once (`OrchestratorService.#settling`).
- */
-export const STALL_GRACE_MS = 10 * 60_000;
-
-/**
- * After the fork that handled an answer ended: how long its idle agents
- * are still not a stall, for the agent it told to go on to be seen
- * starting (a message to an idle agent starts its turn within a moment).
- */
-export const HANDLED_SETTLE_MS = 60_000;
 
 export interface InvariantInput {
 	/**
@@ -214,9 +203,9 @@ export interface InvariantInput {
 	readonly plan?: readonly PlanNeed[];
 	/**
 	 * The run queue's head, as many as there are free slots
-	 * (`OrchestratorService.runQueue`): only these are `task.unowned` — the
-	 * rest of the queue waits its turn, which is no problem. Absent: every
-	 * runnable task with nobody on it is.
+	 * (`OrchestratorService.runQueue`): what the `task.idle` line says —
+	 * its turn has come, or the slots are full and a start should be held
+	 * for it. Every runnable task with nobody on it is said either way.
 	 */
 	readonly scheduled?: ReadonlySet<number>;
 	/** The slots, for the line: how many run, of how many. */
@@ -480,37 +469,54 @@ export function readInvariant(input: InvariantInput): InvariantReading {
 			const agent = agentById.get(id);
 			return agent === undefined ? [] : [agent];
 		});
-		if (task.status !== "in_progress" || on.some(atWork)) continue;
-		// Its agents idle, but it has only just become able to move: not yet.
-		if (on.length > 0 && task.settling === true) continue;
-		// Queued past the free slots: it waits its turn, and is no problem.
-		if (
+		// The one function decides (`taskStateOf`): the task needs action
+		// when it is 放置 — nothing but its own `task.idle` line on it.
+		const state = taskStateOf({
+			done: false,
+			atWork: on.some(atWork),
+			handling: task.handling === true,
+			answer: task.status === "answer",
+			...(task.startOrder === undefined ? {} : { startOrder: task.startOrder }),
+			...(task.eventOrder === undefined ? {} : { eventOrder: task.eventOrder }),
+			waiting: task.status === "waiting",
+		});
+		if (state.kind !== "idle") continue;
+		// Past the free slots it is said too: nobody moves a task by its
+		// waiting its turn. Queueing a start for it (`agent new --task`:
+		// 処理待ち) is what takes it out of 放置.
+		const pastSlots =
 			on.length === 0 &&
 			input.scheduled !== undefined &&
-			!input.scheduled.has(task.id)
-		)
-			continue;
+			!input.scheduled.has(task.id);
 		const id = String(task.id);
-		const breach: Breach =
-			on.length === 0
-				? {
-						clause: "unowned",
-						onset: [
-							...(task.freedBy === undefined || task.freedBy.length === 0
-								? []
-								: [
-										`前に置いたものがすべて満たされて実行できるようになった (${task.freedBy.join("、")})`,
-									]),
-							input.slots === undefined
-								? "実行できる"
-								: `実行枠が空いていて、待ち行列でこのタスクの番になった (実行中 ${String(input.slots.running)}/${String(input.slots.limit)})`,
-						].join("。"),
-						detail: `実行できるのに担当のエージェントがいない。エージェントを付けて進める (agent new --task ${id}、前のエージェントを続けるなら agent resume task=${id})。もう要らなければ task done ${id} --note "<理由>"。解決: 紐づくエージェントが作業中になるか、タスクが完了する`,
-					}
-				: {
-						clause: "stalled",
-						detail: `担当 (${on.map((agent) => `agent=${shortId(agent.id)}`).join(", ")}) が止まっていて、誰も進めていない。様子を読んで (agent read) 続きを指示する (agent send / agent resume task=${id}) か、付け替える (agent new --task ${id})。終わっていれば task done ${id} --note "<結果>"。解決: 担当のどれかが作業中になるか、タスクが完了する`,
-					};
+		const slots =
+			input.slots === undefined
+				? undefined
+				: `実行中 ${String(input.slots.running)}/${String(input.slots.limit)}`;
+		const breach: Breach = {
+			clause: "idle",
+			onset: [
+				...(task.freedBy === undefined || task.freedBy.length === 0
+					? []
+					: [
+							`前に置いたものがすべて満たされて実行できるようになった (${task.freedBy.join("、")})`,
+						]),
+				on.length === 0
+					? "担当のエージェントがいない"
+					: `担当 (${on.map((agent) => `agent=${shortId(agent.id)}:${agent.stopping ? "stopping" : agent.status}`).join(", ")}) が止まった`,
+				slots === undefined
+					? "実行できる"
+					: on.length > 0
+						? `実行枠 ${slots}`
+						: pastSlots
+							? `実行できるが実行枠は埋まっている (${slots})。順番を待つだけでは誰も動かさない: agent new --task ${id} で起動を預ければ、枠が空き次第 DevHub が起動する (処理待ち)`
+							: `実行枠が空いていて、待ち行列でこのタスクの番になった (${slots})`,
+			].join("。"),
+			detail:
+				on.length === 0
+					? `放置: 実行できるのに担当のエージェントがいない。エージェントを付けて進める (agent new --task ${id}、前のエージェントを続けるなら agent resume task=${id})。もう要らなければ task done ${id} --note "<理由>"。解決: 紐づくエージェントが作業中になるか、起動を預けるか、タスクが完了する`
+					: `放置: 担当 (${on.map((agent) => `agent=${shortId(agent.id)}`).join(", ")}) が止まっていて、誰も進めていない。様子を読んで (agent read) 続きを指示する (agent send / agent resume task=${id}) か、付け替える (agent new --task ${id})。終わっていれば task done ${id} --note "<結果>"。解決: 担当のどれかが作業中になるか、タスクが完了する`,
+		};
 		// The person parked its cards on the board: say how to wait on it.
 		const parked = parkedOnBoard(task, byKey, input.quietLanes ?? []);
 		const onsetBreach: Breach =
@@ -525,7 +531,7 @@ export function readInvariant(input: InvariantInput): InvariantReading {
 				? onsetBreach
 				: {
 						...onsetBreach,
-						detail: `${breach.detail ?? ""}${breach.detail === undefined ? "" : "。"}自分の仕事待ちのゲートは無効 (${task.voidGates.map((g) => `gate=${String(g)}`).join(", ")}: 自分の PR / Issue を待っている。待たずに進める。自分の PR や Issue の変化は task.maybe_done などで届く)`,
+						detail: `${breach.detail ?? ""}${breach.detail === undefined ? "" : "。"}自分にアサインされたものを待つゲートは無効 (${task.voidGates.map((g) => `gate=${String(g)}`).join(", ")}: 自分にアサインされた Issue / PR を待っている。それを動かすのは自分なので待たずに進める。その変化は task.maybe_done などで届く)`,
 					};
 		taskBreaches.set(task.id, voided);
 		needsAction.push({
@@ -690,6 +696,11 @@ export function eventOf(subject: NeedsActionSubject): StateEvent {
 export class InvariantWatch {
 	/** Since when each subject has needed action (for `status` and the board). */
 	readonly #since = new Map<string, number>();
+	/**
+	 * The subjects re-queued at once after a fruitless handler pass, this
+	 * episode (`retry`): once each, until the subject stops needing action.
+	 */
+	readonly #retried = new Set<string>();
 	#reading: InvariantReading = {
 		needsAction: [],
 		agents: new Map(),
@@ -710,7 +721,11 @@ export class InvariantWatch {
 		this.#reading = reading;
 		const keys = new Set(reading.needsAction.map((one) => one.key));
 		for (const key of [...this.#since.keys()])
-			if (!keys.has(key)) this.#since.delete(key);
+			if (!keys.has(key)) {
+				this.#since.delete(key);
+				// A real change of state ends the episode: the retry is back.
+				this.#retried.delete(key);
+			}
 		for (const subject of reading.needsAction)
 			if (!this.#since.has(subject.key)) this.#since.set(subject.key, now);
 	}
@@ -734,7 +749,25 @@ export class InvariantWatch {
 			(candidate) => subjectOf(eventOf(candidate)) === subject,
 		);
 		if (one === undefined) return undefined;
-		return `${String(this.#since.get(one.key) ?? 0)} ${breachWords(one.breach)}`;
+		return `${String(this.#since.get(one.key) ?? 0)} ${breachWords(one.breach)}${this.#retried.has(one.key) ? " retry" : ""}`;
+	}
+
+	/**
+	 * A handler's pass on `event`'s subject ended with it still standing and
+	 * nothing moved: its edge moves once, so its line is queued again at
+	 * once for a fresh handler. Once per episode — the subject leaving the
+	 * state resets it — so a second fruitless pass waits for
+	 * `state_resend`, and nothing loops. True when it was re-queued.
+	 */
+	retry(event: OrchestratorEvent): boolean {
+		if (!isState(event)) return false;
+		const subject = subjectOf(event);
+		const one = this.#reading.needsAction.find(
+			(candidate) => subjectOf(eventOf(candidate)) === subject,
+		);
+		if (one === undefined || this.#retried.has(one.key)) return false;
+		this.#retried.add(one.key);
+		return true;
 	}
 
 	/** How an agent stands, as of the last reading. */

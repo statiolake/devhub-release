@@ -110,6 +110,30 @@ describe("devhub --tell's words, as the app reads them", () => {
 		).toEqual({ verb: "agent-send", agent: "a", text: "hi" });
 	});
 
+	it("asks for the script 'browser run' names, read where it was typed, then carries its bytes", () => {
+		const argv = ["browser", "run", "--timeout", "9000", "flows/sign-in.js"];
+		expect(tellFromWords(argv, "/srv/app", "/home/d", undefined)).toEqual({
+			kind: "needs-files",
+			paths: ["/srv/app/flows/sign-in.js"],
+		});
+		expect(
+			tellFromWords(argv, "/srv/app", "/home/d", undefined, {
+				"/srv/app/flows/sign-in.js": "cmV0dXJu",
+			}),
+		).toMatchObject({
+			kind: "tell",
+			command: {
+				verb: "browser",
+				words: ["run", "--timeout", "9000", "/srv/app/flows/sign-in.js"],
+				files: { "/srv/app/flows/sign-in.js": "cmV0dXJu" },
+			},
+		});
+		// From stdin: no file to ask for.
+		expect(
+			tellFromWords(["browser", "run", "-"], "/srv", "/home/d", "return 1;"),
+		).toMatchObject({ kind: "tell", command: { stdin: "return 1;" } });
+	});
+
 	it("asks for the files --attach names, made absolute where it was typed, then carries their bytes", () => {
 		const argv = [
 			"escalation",

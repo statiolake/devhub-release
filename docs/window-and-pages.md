@@ -19,7 +19,7 @@ arrangement to a list of children — each with a rectangle, a visibility and a
 position in the list. **The list's order is the z-order**, lowest first:
 
     the window's own page → the Sidebar → every editor area (the one on
-    screen last among them) → the Agents → every terminal pane → the notices
+    screen last among them) → the Agents → every right area (its page, its terminal, its browser's tab) → the notices
     → the questions → the tooltip
 
 The tooltip is on top of everything, the questions included. Not because it
@@ -95,7 +95,7 @@ says so, because the next page is the one that will not know.
 
 ## The pages, and what each of them may say
 
-Ten entries, ten preloads, ten bridges. There is no `?window=` role and
+Eleven entries, eleven preloads, eleven bridges. There is no `?window=` role and
 no runtime question about which page this is: **which page this is, is which
 file main loaded.** (An Agent terminal's page is loaded once per terminal;
 the fragment, `pane.html#<id>`, names which terminal — an instance, not a
@@ -107,7 +107,8 @@ role.)
 | the Sidebar           | `sidebar.html`       | the leading column: workspaces and their agents, the rail, the row menu, the drag-reorder, the resize handle               | the projection, the appearance, the agent profiles, the repository status, its own rectangle, `menuCommand`, `openModal`, `closeWorkspace`, `openExternalUrl`, `previewLayout`, `focusSurface`, `showContextMenu`, `showTooltip`, `hideTooltip`, `releaseTooltip`                              |
 | the Agents            | `agents.html`        | every running terminal Agent's pane, all mounted, the selected one not hidden, and the Orchestrator's board                | the projection, the appearance, the repository status, the agent actions, the terminal transport, the conversation transport (`conversation`), `openModal`, `openExternalUrl`, `writeClipboard`                                                                                                |
 | the Conversations     | `conversations.html` | every running GUI Agent's conversation, the same way, in the Agents' rectangle (right of the board for a GUI Orchestrator) | as the Agents (the same preload)                                                                                                                                                                                                                                                               |
-| a terminal            | `pane.html`          | an Agent's own terminal, on the right; or a Workspace's, as its editor area (`editor = "neovim"`): a terminal surface, and every Neovim DevHub draws in one of its panes | the projection, the appearance, the terminal transport, `neovim` (attach, calls, GUI windows: [neovim-editor.md](neovim-editor.md)), the Neovims over its panes and their keys, `openExternalUrl`, `writeClipboard` |
+| a terminal            | `pane.html`          | a Workspace's terminal, as its editor area or in the right area beside an Agent (`editor = "neovim"`): a terminal surface, and every Neovim DevHub draws in one of its panes | the projection, the appearance, the terminal transport, `neovim` (attach, calls, GUI windows: [neovim-editor.md](neovim-editor.md)), the Neovims over its panes and their keys, `openExternalUrl`, `writeClipboard` |
+| a right area          | `side.html`          | a Workspace's right area: the tab strip (ターミナル, ブラウザ), its browser's tabs and toolbar, what the browser says, the empty states ([browser.md](browser.md)) | what it draws (`getSide`, `onSide`), `act` (every thing the person does in it), `reportChromeHeight`, `onFocusAddress` |
 | the notices           | `toasts.html`        | what the application has to say, over whatever is on screen, and the notice center                                         | `nativeError`, `appCondition`, `actionStarted`, `menuCommand`, `noticeSettings`, `reportListening`, `reportNoticeRetired`, `reportToastsSize`, `retryApp`, `openSettings`, `focusSurface`                                                                                                      |
 | the tooltip           | `tooltip.html`       | one box with a row's facts in it, over whatever is on screen; its GitHub pages are links                                   | `tooltipText` in; `tooltipSize`, `tooltipPointer`, `openExternalUrl` (GitHub pages only) and `writeClipboard` (a row's paths) out. **Nothing else** — in particular not the anchor or the side, which are the owner's.                                                                         |
 | the questions         | `picker.html`        | every sheet DevHub stops on, over every view                                                                               | `modalsChanged` **(only here)**, the projection, the appearance (for the monospace family alone), the agent profiles and actions, a folder's earlier Agent sessions and their previews, every way of opening a Workspace, the two ends of a reviewed message, the worktree close, `closeModal` |
@@ -642,117 +643,72 @@ drawn there; two of them are now plain "focus that view" calls in main, and
 `dismiss_alert` (with `show_notifications`) is delivered to the page that has
 the notices.
 
-## An Agent's terminal, with its Agent
+## The right area: the Workspace's terminal and browser, beside an Agent
 
-Every Agent has **one terminal of its own** (`model/agentTerminal.ts`): a tmux
-session (`tm-<agent id>`, marker context `terminal`) on the Workspace's machine
-— the same server, socket and config as every other DevHub session — started
-in the Workspace's folder, which is the Agent's worktree when the Workspace is
-one. DevHub draws it as one pane beside its Agent — right of a full Agent,
-under the Agent of a split — and never tiles terminals: it is a whole tmux, so a person who wants a second
-shell splits inside it with tmux's own keys.
+Beside a full Agent there is one more pane, **the right area**
+(`model/sideArea.ts`): two tabs, drawn like the Orchestrator screen's —
+**ターミナル**, the Workspace's terminal, and **ブラウザ**, the Workspace's
+browser ([browser.md](browser.md)).
 
-**Whose terminal is on screen.** The terminal and its Agent are a set: a
-terminal is on screen only while its Agent is. The view's Agent's: the
-selected Agent (full or beside its editor), or — with a Workspace's row
-selected beside an Agent — the Agent that Workspace pairs with
-(`pairedAgentId`, the one `Cmd+Q Cmd+J` goes to). The editor alone shows no
-Agent, so it shows no terminal: the paired Agent's keeps running hidden, its
-`open` untouched, and is back when that Agent is. Switching Agents shows each
-one's own terminal, if it has one open; the one left behind keeps running,
-detached and hidden, and its view (with its scrollback) stays. A Workspace
-with no Agents has no terminal.
+**The terminal is the Workspace's one terminal**: its `ws-` tmux session,
+the editor's, with every Neovim drawn over its panes — the same page the
+Workspace's row shows full, laid in the right area instead
+(`LayoutState.side.terminalKey`). Every Agent of the Workspace shows the
+same one, and a file an Agent opens is in its editor, beside the Agent.
+Agents used to have a terminal each (`tm-<agent id>`); those sessions are
+swept as strays, and nothing reads the old state keys.
 
-**`Cmd+Q V`** (`toggle_terminal`) starts the view's Agent's terminal the
-first time, with the keyboard in it, and after that hides and shows the pane
-without touching the session. On a Workspace with no Agent it says so (a
-`terminal_needs_agent` notice) rather than doing nothing; on the editor
-alone it says to switch to the Agent (`Cmd+Q Cmd+J`) or split (`Cmd+Q Z`)
-(`terminal_needs_agent_view`) and changes nothing. `Cmd+Q S` and the
-bare arrows after the prefix are unbound (they were the pane tree's split
-below and directional focus); `focus_sidebar` stays palette only.
+**Shown or hidden is one switch**, as the Sidebar's is: hidden until the
+person shows it, kept in the state file (`split.side_shown`, with its width
+`split.side_share`). The title bar's trailing button — the Sidebar's,
+mirrored — and `Cmd+Q V` (`toggle_side_area`) show and hide it; it shows
+itself when something is put in it for the person (a file opened from an
+Agent, an Agent asking the person in the browser). It makes nothing: the
+terminal and the browser are what they were.
 
-**What the model keeps** (`AppModel`): per Agent, the terminal while its
-session is up — its id and whether it is `open` — and, apart from it, two
-shares: of the content width beside a full Agent, and of the split's right
-half's height under its Agent, kept apart so sizing one never moves the
-other, and so a terminal closed and opened again comes back at its size. All
-are persisted on the Agent's record (`terminal`, `terminal_share`,
-`terminal_stacked_share`; no schema bump — absent is no terminal and the
-default share). A file written by 3de5ad4, which kept a tree of panes per
-Workspace (`pane_layout`, `pane_terminals`), is read without refusal: the
-first terminal it names goes to the Workspace's last Agent (or its only one),
-shown, at the width it had if it sat right of the content; the rest are
-dropped and their sessions swept.
+**Where.** Right of a full Agent, taking its share of the content width
+(`terminalPlacement`, `placeSide`); never with the workbench alone, never in
+a split (its left half is already the terminal), never on the Orchestrator
+row (its right half is the orchestrator's conversation) — the button is
+disabled there, and `Cmd+Q V` says so (`terminal_needs_agent_view`). The
+divider between the Agent and the area is the seam no view covers, drawn on
+the window's own page from `terminalSeam`; dragging it previews
+(`previewLayout({ terminalShare })`) and commits `resize_side_area`.
 
-**Layout.** `windowLayout.ts` places the terminal where its Agent is
-(`terminalPlacement`, over `terminalExtent`). With a full Agent it takes its
-share of the content area on the right and the Agent gets what is left
-(`contentRect`). In a split the editor keeps the whole left half, exactly as
-without a terminal, and the right half is a column: the Agent on top, the
-terminal at the bottom taking its share of the height (`placeTerminalBelow`,
-`terminalStacked`). With the editor alone there is no terminal. One child
-per Agent terminal (`terminal`) is stacked above the Agents and below every
-layer — the one on screen at its rectangle, every other hidden. The divider
-between Agent and terminal is the strip no view covers, drawn on the window's
-own page from `terminalSeam` on the editor area main pushes (upright, or
-level when `stacked`), exactly as the editor/Agent seam is; dragging it
-previews (`previewLayout({ terminalShare })`) and commits
-`resize_agent_terminal` (with `stacked: true` for the split's).
+**Its views.** The area's own page (`side.html#<workspace id>`) is laid over
+the whole slot and draws the strip and, on ブラウザ, the browser's tabs and
+toolbar; above it the terminal page under the strip, or the browser's tab in
+front under the chrome the page measured (`belowChrome`). One page per
+Workspace whose area has been shown, kept like a terminal's view.
 
-**The keyboard.** `LayoutState.keyboard` can name the terminal;
-`keyboardChild` gives it the keys only while it is drawn. The model keeps
-whether the terminal has the keyboard (`AppModel.paneFocus`): a chord moves
-it, a click into a view reports it (`ShellWindow.onContentFocused`), and any
-selection takes it back to the content. `Cmd+Q O` walks the panes on screen —
-Agent → terminal with a full Agent, editor → Agent → terminal in a split,
-nothing to walk with the editor alone — and wraps. On the Orchestrator row
-it goes between the screen's two halves, the orchestrator's conversation
-and its board (or the board's Terminal tab while that is shown); see
-`docs/orchestrator.md`. `Cmd+Q X` with the terminal in front closes it
-(and its session).
+**Its tab is per Workspace** (`side_tab` on the Workspace's record).
+`Cmd+Q Cmd+V` (`switch_side_tab`) goes between the two, showing the area
+if it is hidden; the strip's arrows do the same inside it. `Cmd+Q Cmd+J`
+(`toggle_workspace_agent`) on a full Agent goes into its terminal and back,
+showing the area if it is hidden — as the same chord does on the
+Orchestrator screen between ターミナル and グラフ.
 
-**Ending.** A terminal's pane goes when its session does: the shell exited, or
-the session was killed. The terminal-activity round that already lists every
-pane on the machine once a second says which `tm-` sessions are there
-(`parsePaneActivity`'s `terminals`), and a terminal it did not see goes —
-unless the model learned of it after the round began. The same round closes a
-`tm-` session whose Agent has gone (stopped, or ended by itself). Closing a
-Workspace closes its Agents' terminals with it, and a busy one (not at its
-shell's prompt) is counted in the close sheet's processes. The startup sweep
-accounts for a `tm-` session by its Agent's terminal.
+**The keyboard.** `LayoutState.keyboard` can name the area's part
+(`{ side, part }`: its terminal, its browser's page, or its own chrome while
+the address is typed); `keyboardChild` gives it the keys only while it is
+drawn. The model keeps whether the area has the keyboard
+(`AppModel.sideFocus`): a chord moves it, a click into a view reports it
+(`ShellWindow.onContentFocused`), and any selection takes it back to the
+content. `Cmd+Q O` walks the content and the area. `Cmd+Q X` with the area
+in front hides it.
 
-**Stopping an Agent with its terminal open** always asks (even an idle one):
-_Move the terminal to the editor_ or _Stop, and close the terminal_. Moving
-`move-window`s every window of the `tm-` session into the Workspace's own
-`ws-` session — the one every editor DevHub terminal tab attaches to, made
-first if it is not there, so a discarded or closed editor finds them when it
-next attaches — with every process running on; the emptied `tm-` session
-ends, then the Agent stops (`confirm_stop_agent` with `moveTerminal`, the
-`stop_agent` effect's `moveTerminal`). A move that fails stops nothing.
-
-**For an Agent** (`devhub --tell terminal …`): always the asker's own
-terminal, named by its pane's `DEVHUB_ORIGIN`, never by a flag. `terminal open
-[--command C] [--focus]` starts it or shows it (idempotent; `--command` is
-typed only when this call starts it) and prints the handle — the tmux
-executable, the server's socket, the session and the active pane (`%N`) — so
-the Agent drives it with plain `tmux -S <socket> send-keys -t %N -l …` and
-reads it with `capture-pane -p`. `terminal status` (or `show`) says whether it
-is open, visible (open, and its Agent on screen — never with the editor
-alone) and focused and lists every tmux pane in the session with
-where it is in its window (`top-left`, `bottom-right`, … from
-`#{pane_left}`/`#{pane_top}`), so "the bottom-right pane" of a terminal the
-person split is a lookup. `terminal close` closes it. `terminal panes` lists
-the panes of the asker's Workspace's editor terminals (its `ws-` session:
-session, window, `%N`, command, the foreground command line from `ps` — `ssh
-prod` —, cwd, title, active), and `terminal bring %N [--focus]` `join-pane`s
-one into the asker's terminal, still running: into a fresh terminal in place
-of its new shell, or as a split of the open one. Only that Workspace's `ws-`
-panes can be brought (never an `ag-` or another Agent's `tm-` pane); a
-window it leaves empty closes, and with its last window the `ws-` session —
-whose tmux clients exit 0, so the editor's tab just closes, and the next tab
-opened makes the session again. The bundled `/devhub` skill says when and
-how.
+**For an Agent** (`devhub --tell terminal …`): always the asker's
+Workspace's terminal, named by its pane's `DEVHUB_ORIGIN`. `terminal open
+[--focus]` shows the right area on ターミナル and prints the handle — the
+tmux executable, the server's socket, the session and the active pane
+(`%N`) — so the Agent drives it with plain `tmux -S <socket> send-keys -t
+%N -l …` and reads it with `capture-pane -p`. `terminal status` (or `show`)
+says whether it is open, visible and focused and lists every pane with where
+it is in its window (`top-left`, `bottom-right`, … ), so "the bottom-right
+pane" is a lookup; `terminal panes` adds what runs in front of each.
+`terminal close` hides the area: the terminal is the Workspace's, and is
+never closed for an Agent. The browser's verbs are in
+[browser.md](browser.md). The bundled `/devhub` skill says when and how.
 
 ## Every command, by name: `Cmd+Q :`
 
@@ -788,10 +744,11 @@ row's index as its response (`PickerView.choose`), and main then runs the
 command through `runCommand` in `keyboard.ts` — the same path a completed chord
 takes — so the palette and the keys cannot disagree about what a command does.
 
-## Two keys that are not chords
+## Four keys that are not chords
 
-`Cmd+-`, `Cmd+Shift+-` and `Cmd+Shift+0` zoom the Agent panes' text: one pixel
-smaller, one pixel larger, and back to the size the settings name. They are
+`Cmd+-`, `Cmd+Shift+-` and `Cmd+Shift+0` (and `Cmd+0`, below) zoom the Agent
+panes: one step smaller, one step larger, and back to the size the settings
+name. They are
 answered in the same place chords are and for the same reason — main is in
 front of every surface — but they are not chords, so they are not in the chord
 table and not in the Chord Help sheet, which lists what `Cmd+Q` leads to.
@@ -815,25 +772,45 @@ and the character does: Shift and the key printed `-` is `_` on a US keyboard
 and `=` on a JIS one. What the person means is the key they are looking at, so
 the key is what is matched.
 
-Plain `Cmd+0` is deliberately unbound, and an unbound chord over a terminal is
-one the terminal gets.
+Plain `Cmd+0` is a reset too, except while a Neovim has the keys. It was
+left unbound because an unbound chord over a terminal is one the terminal
+gets — but a tmux pane sends nothing for a chord with Command in it
+(`controlKeys.ts`) and neither does a composer, so it took nothing from them.
+The one surface that is typed it is a Neovim drawn over a pane, as `<D-0>`,
+which a config may map; there it is left to Neovim (`neovimHasKeys`), and
+`Cmd+Shift+0` is the reset that works over a Neovim as well.
 
-**The size is one number, and it lives in main.** The zoom is an _offset_ in
-whole pixels from `[appearance] terminal_font_size`, kept in DevHub's own state
-file (`terminal.zoom_offset`, schema version 9) because `settings.toml` is the
-person's file and DevHub does not write it. Editing the setting therefore moves
-the zoomed text with it, and reset is `offset = 0` — there is no copy of the
-base anywhere to go stale. `model/terminalZoom.ts` holds the arithmetic and the
-range, which is the range a terminal font size already had everywhere else
-(9–24): a zoom that could leave it would be a second opinion about what sizes
-exist, arriving at the pages as a projection the wire has to refuse.
+**The zoom is a scale, and it lives in main.** It is a percentage on a
+ladder — 67, 75, 80, 90, 100, 110, 125, 150, 175, 200 — kept in DevHub's own
+state file (`terminal.zoom_percent`, schema version 13; version 9's
+`zoom_offset` in pixels is moved to the nearest step) because `settings.toml`
+is the person's file and DevHub does not write it. Editing the setting
+therefore moves the zoomed size with it, and reset is `100` — there is no copy
+of the base anywhere to go stale. The ends of the ladder are the clamp: at the
+default 13 px it reaches 8.7 to 26 px, the 9–24 px the offset allowed and a
+little more each way. `model/terminalZoom.ts` holds the ladder.
 
-No page changed for any of this. The offset is added to the setting in
-`AppController.appearance()` and the pages are told the sum, on the
-`terminalFontSize` they already draw — so zooming is the same event as editing
-the setting, down to the re-fit and the tmux resize the changed geometry
-causes, and there is one zoom for the terminal surface rather than one per
-Agent because there is one appearance.
+**Applied as each page's own zoom.** The pages that draw the Agent panes —
+every terminal page (an Agent's terminal and each Workspace's Neovim editor)
+and the conversations — are zoomed as pages: their bridge asks main for the
+factor as it starts (`getPageZoom`) and follows it (`pageZoomChanged`) with
+`webFrame.setZoomFactor`. Not main's `webContents.setZoomFactor`: that is
+Chromium's zoom per origin, every DevHub page is one origin, and measured, it
+zoomed the Sidebar along with the pane. A page zoom is uniform scaling for
+free — the font stays its CSS size and every length is the unzoomed one, laid
+out on `zoom` times the device pixels — where growing the font alone (what the
+zoom used to do) grew the text inside rows, paddings, badges and frames that
+kept their pixel sizes, which is what made a zoomed Neovim look cramped
+(`neovim-editor.md`). The canvases follow because they already drew at
+`devicePixelRatio`, which is the screen's times the zoom; the terminal and the
+Neovim grids measure their cell again when it moves, as on a move to a denser
+screen, and refit, so tmux and Neovim (`ui_try_resize`) are told the cells the
+view now holds. The view keeps its window size; what crosses between the page
+and main in its own coordinates is scaled at the boundary (a context menu's
+point, the size a settle waits for). The Agents page, the Sidebar and every
+other page stay at 100 %. A badge says the new percentage for a moment
+(`shell/zoomIndicator.ts`). The appearance projection carries the factor as
+`terminalZoom` beside the unzoomed `terminalFontSize`.
 
 ## The window's title
 

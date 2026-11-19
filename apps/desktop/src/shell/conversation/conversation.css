@@ -49,24 +49,9 @@
   line-height: 1.6;
 }
 
-/* Japanese typeset the usual way, in the transcript and in every field the
-   person types into (they inherit it: `tokens.css`). `text-autospace:
-   normal` puts a small space between CJK and Latin letters or digits; it is
-   Chromium's own initial `no-autospace` that this turns on. `trim-start`
-   is `normal` — the space collapsed where two full-width punctuation marks
-   meet — with an opening bracket set flush at the start of every line, the
-   first included: prose here has no indent, so a 「 that opened a paragraph
-   half an em in would read as a misaligned edge. Only the rendering
-   changes; no space is in the text, so a copy carries none. Monospace opts
-   out wherever it is set (`--font-mono`). `.conversation-typeset` is the same
-   typesetting for this renderer drawn outside a conversation: the
-   Orchestrator's task view (an escalation, the memo, the request, the quick
-   replies and the answer box) and a file of its folder. */
-.conversation-surface,
-.conversation-typeset {
-  text-autospace: normal;
-  text-spacing-trim: trim-start;
-}
+/* Japanese is typeset the usual way here as everywhere: the root sets it
+   (`text-autospace`, `text-spacing-trim` in `tokens.css`), and monospace,
+   the fields typed into and paths opt out. */
 
 .conversation-surface[hidden] {
   display: none;
@@ -922,6 +907,16 @@
   text-decoration-color: var(--accent);
 }
 
+/* A path or a URL is drawn as its characters, with no space between a
+   Japanese folder name and the Latin around it: a space there would read as
+   one in the path (`tokens.css`, the root's text spacing). */
+.conversation-path-link,
+.conversation-path-missing,
+.conversation-request-url {
+  text-autospace: no-autospace;
+  text-spacing-trim: space-all;
+}
+
 /*
  * A `devhub:` link (`DevhubLink.tsx`): a place inside DevHub, drawn as a
  * compact chip — a glyph and the place's live name, on a hairline pill — so
@@ -1365,6 +1360,9 @@ span.conversation-picture-box > img {
   position: fixed;
   z-index: 1000;
   inset: 0;
+  /* Nothing behind it scrolls while it is open: a wheel or a key at the
+     picture's edge stops there. */
+  overscroll-behavior: contain;
   display: flex;
   align-items: center;
   justify-content: center;
@@ -1394,6 +1392,7 @@ span.conversation-picture-box > img {
   max-width: calc(100vw - 64px);
   max-height: calc(100vh - 64px);
   overflow: auto;
+  overscroll-behavior: contain;
   border-radius: var(--radius-panel);
   background: var(--surface);
   box-shadow: var(--elevation-3);
@@ -1409,6 +1408,21 @@ span.conversation-picture-box > img {
   box-sizing: border-box;
   object-fit: contain;
   cursor: zoom-in;
+}
+
+/* Where it is among the pictures it steps through (←/→): quiet, under it. */
+.conversation-lightbox-count {
+  position: fixed;
+  bottom: var(--space-3);
+  left: 50%;
+  padding: 2px var(--space-2);
+  border-radius: var(--radius-pill);
+  background: var(--material-float);
+  box-shadow: var(--elevation-2);
+  color: var(--secondary);
+  font-size: 0.85em;
+  font-variant-numeric: tabular-nums;
+  transform: translateX(-50%);
 }
 
 /* At its own size: as large as it is, scrolled to pan. */
@@ -1773,7 +1787,7 @@ span.conversation-picture-box > img {
 
 /* Thumbnails in a row: on the person's message, and on the call of a tool
    that gave images back (a screenshot), unfolded, since the picture is often
-   the result. Each opens to itself at full width. */
+   the result. Each stays its size, and opens in the lightbox. */
 .conversation-images {
   display: flex;
   flex-wrap: wrap;
@@ -1785,14 +1799,22 @@ span.conversation-picture-box > img {
   margin-left: 1.45em;
 }
 
-.conversation-image > summary {
-  display: block;
-  cursor: zoom-in;
-  list-style: none;
+.conversation-image {
+  margin: 0;
 }
 
-.conversation-image > summary::-webkit-details-marker {
-  display: none;
+.conversation-image-open {
+  display: block;
+  padding: 0;
+  border: 0;
+  border-radius: var(--radius-control);
+  background: none;
+  cursor: zoom-in;
+}
+
+.conversation-image-open:focus-visible {
+  outline: none;
+  box-shadow: 0 0 0 2px var(--focus-ring);
 }
 
 /* A thumbnail is a tile of one size whatever the picture: its room is
@@ -1800,7 +1822,7 @@ span.conversation-picture-box > img {
    until then, and an <img> of no size grew into place a frame later and
    pushed everything after it down), and the picture is drawn in it at its
    own size or smaller, never enlarged. */
-.conversation-image > summary > img {
+.conversation-image-open > img {
   display: block;
   width: 12em;
   height: 8em;
@@ -1809,10 +1831,6 @@ span.conversation-picture-box > img {
   border-radius: var(--radius-control);
   background: var(--sunken);
   object-fit: scale-down;
-}
-
-.conversation-image[open] > summary {
-  cursor: zoom-out;
 }
 
 /* A thumbnail's caption: under it, at its width, one or two lines. */
@@ -1828,10 +1846,6 @@ span.conversation-picture-box > img {
   -webkit-line-clamp: 2;
 }
 
-.conversation-image[open] .conversation-image-caption {
-  width: auto;
-}
-
 /* A thumbnail whose bytes are still being read: its tile, empty, so the
    row does not move when it arrives. */
 .conversation-image-pending {
@@ -1842,21 +1856,6 @@ span.conversation-picture-box > img {
   border: 1px solid var(--line-soft);
   border-radius: var(--radius-control);
   background: var(--sunken);
-}
-
-.conversation-image[open] > summary > img {
-  display: none;
-}
-
-.conversation-image-whole {
-  display: block;
-  max-width: 100%;
-  border: 1px solid var(--line-soft);
-  border-radius: var(--radius-control);
-}
-
-.conversation-image[open] {
-  flex-basis: 100%;
 }
 
 /* Images attached to the next message, over the field, each with a Remove
@@ -1874,7 +1873,7 @@ span.conversation-picture-box > img {
   position: relative;
 }
 
-.conversation-attachment .conversation-image > summary > img {
+.conversation-attachment .conversation-image-open > img {
   width: 6em;
   height: 4em;
 }
@@ -2087,6 +2086,156 @@ span.conversation-picture-box > img {
   color: var(--primary);
 }
 
+/* A workflow is a card under its call, as a subagent is: its name and how
+   far it has got on top, a meter of its agents, then a fold per phase with
+   a row per agent. Its state is in its marks and words, never in an edge. */
+.conversation-workflow {
+  display: flex;
+  flex-direction: column;
+  padding: var(--space-2) var(--space-3);
+  border: 1px solid var(--line-soft);
+  border-radius: var(--radius-panel);
+  margin: var(--space-1) 0 var(--space-2);
+  background: var(--raised);
+  gap: var(--space-2);
+}
+
+.conversation-workflow-head,
+.conversation-workflow-phase-summary,
+.conversation-workflow-agent-summary {
+  display: flex;
+  align-items: baseline;
+  min-width: 0;
+  gap: var(--space-2);
+}
+
+.conversation-workflow-name,
+.conversation-workflow-phase-title {
+  font-weight: 600;
+}
+
+.conversation-workflow-facts {
+  margin: 0 0 0 auto;
+  color: var(--tertiary);
+  font-size: 0.85em;
+  font-variant-numeric: tabular-nums;
+  white-space: nowrap;
+}
+
+.conversation-workflow-description,
+.conversation-workflow-summary {
+  margin: 0;
+  color: var(--secondary);
+}
+
+.conversation-workflow-meter {
+  display: flex;
+  overflow: hidden;
+  height: 4px;
+  border-radius: var(--radius-pill);
+  background: var(--wash);
+}
+
+.conversation-workflow-meter-done {
+  background: var(--status-idle);
+}
+
+.conversation-workflow-meter-failed {
+  background: var(--status-error);
+}
+
+.conversation-workflow-meter-running {
+  background: color-mix(in srgb, var(--status-working) 45%, transparent);
+}
+
+.conversation-workflow-phase-summary,
+.conversation-workflow-agent-summary {
+  padding: var(--space-1) var(--space-2);
+  border-radius: var(--radius-row);
+  list-style: none;
+}
+
+.conversation-workflow-phase-summary::-webkit-details-marker,
+.conversation-workflow-agent-summary::-webkit-details-marker {
+  display: none;
+}
+
+.conversation-workflow-phase-summary:hover,
+.conversation-workflow-agent-summary:hover {
+  background: var(--wash);
+}
+
+.conversation-workflow-phase-summary:focus-visible,
+.conversation-workflow-agent-summary:focus-visible {
+  outline: 2px solid var(--focus-ring);
+  outline-offset: -2px;
+}
+
+.conversation-workflow-agents {
+  padding: 0;
+  margin: 0 0 0 var(--space-4);
+  list-style: none;
+}
+
+.conversation-workflow-agent-label {
+  flex: none;
+}
+
+.conversation-workflow-agent-activity {
+  overflow: hidden;
+  min-width: 0;
+  color: var(--secondary);
+  font-size: 0.9em;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+.conversation-workflow-agent[data-state="failed"]
+  .conversation-workflow-agent-activity {
+  color: var(--danger);
+}
+
+.conversation-workflow-agent-time {
+  margin-left: auto;
+  color: var(--tertiary);
+  font-size: 0.85em;
+  font-variant-numeric: tabular-nums;
+}
+
+.conversation-workflow-agent-body {
+  display: flex;
+  flex-direction: column;
+  padding: var(--space-1) var(--space-2) var(--space-2) var(--space-5);
+  gap: var(--space-1);
+}
+
+.conversation-workflow-agent-prompt {
+  margin: 0;
+  color: var(--secondary);
+}
+
+.conversation-workflow-agent-result {
+  overflow: auto;
+  max-height: 12em;
+  padding: var(--space-2);
+  border-radius: var(--radius-control);
+  margin: 0;
+  background: var(--sunken);
+  font-family: var(--font-mono);
+  text-autospace: no-autospace;
+  text-spacing-trim: space-all;
+  font-size: 0.85em;
+  white-space: pre-wrap;
+}
+
+.conversation-workflow-agent-result[data-error] {
+  color: var(--danger);
+}
+
+.conversation-workflow-agent-body > .conversation-workflow-facts {
+  margin-left: 0;
+}
+
 /* A subagent is a card of its own: its name, model and state on top, its
    work inside. */
 .conversation-subagent {
@@ -2293,6 +2442,24 @@ span.conversation-picture-box > img {
   white-space: pre-wrap;
 }
 
+/* The refused partial answer a model switch took back: out of the flow,
+   drawn as it stood behind its fold, quieter than the answer that replaced
+   it. */
+.conversation-notice-folded > summary {
+  color: var(--tertiary);
+  font-size: 0.9em;
+}
+
+.conversation-notice-folded > summary:hover {
+  color: var(--secondary);
+}
+
+.conversation-notice-folded-entries {
+  padding-left: var(--space-3);
+  margin-top: var(--space-1);
+  opacity: 0.8;
+}
+
 /* What the CLI reports beside the conversation — a push it made, an event
    DevHub has no words for, a retry — is one quiet line, whatever it reports:
    the faintest ink, smaller than a tool row, no box, close to what comes
@@ -2464,6 +2631,7 @@ span.conversation-picture-box > img {
   margin: var(--space-1) 0;
   color: var(--secondary);
   font-size: 0.9em;
+  overflow-wrap: anywhere;
 }
 
 /* What makes the call riskier than its target says (outside the sandbox). */
@@ -2471,36 +2639,69 @@ span.conversation-picture-box > img {
   color: var(--danger);
 }
 
-.conversation-request .conversation-json,
-.conversation-request-command {
+/* What the call acts on — the command, the input, the diff — in a band of
+   its own that scrolls inside, both ways, past a height the whole card fits
+   in: a 300-line script or a line of 5,000 characters used to make the card
+   as tall as it is, and the answers went with it, below the window. The
+   band is at most 40% of the view, as the composer's field is; in a short
+   window, at most what the view has left once the composer (about 170px)
+   and the rest of the card (about 150px: its caption, heading, answers and
+   padding) are drawn — the words give way, never the answers — and never
+   under three lines. What it holds wraps, as tool input does everywhere in
+   the transcript (a long URL or base64 token breaks anywhere,
+   `overflow-wrap: anywhere` above): a command is read, not scrolled along.
+   It takes the keyboard, so the arrow and page keys scroll it. */
+.conversation-request-scroll {
+  max-height: max(3lh, min(40vh, 100vh - 320px));
+  overflow: auto;
+  /* Scrolled to its end, a wheel stops there: the transcript behind it does
+     not take the rest of the gesture. */
+  overscroll-behavior: contain;
   border-radius: var(--radius-control);
   margin-top: var(--space-2);
   background: var(--sunken);
 }
 
-.conversation-request .conversation-diff {
-  overflow: hidden;
-  border-radius: var(--radius-control);
-  margin-top: var(--space-2);
-  background: var(--sunken);
+.conversation-request-scroll:focus-visible {
+  outline: 2px solid var(--focus-ring);
+  outline-offset: 1px;
 }
 
+.conversation-request-scroll > :is(pre, .conversation-diff) {
+  overflow: visible;
+  margin: 0;
+  background: none;
+}
+
+/* The answers: under what the request asks, and never out of the card. A
+   row of them wraps, and one too long for the row — an "Always allow" rule
+   that carries a long command — takes a line of its own as wide as the card
+   and wraps its words, where `flex: none` had kept it as wide as its text
+   and pushed it out past the card's leading edge. */
 .conversation-request-choices {
   display: flex;
   flex-wrap: wrap;
   align-items: baseline;
   justify-content: flex-end;
-  margin-top: var(--space-2);
+  margin-top: var(--space-1);
   font-size: 0.85em;
-  gap: var(--space-2);
+  gap: var(--space-1);
   line-height: 1.4;
 }
 
+/* The answers' room is their own, not the space between them: a half of the
+   old 8px gap and margin went into each side's padding (3px 12px became
+   5px 14px), so a button is 4px taller and wider to press and the row takes
+   the same room. The gap left is 4px: the 2px focus ring, 1px out, still
+   clears the next button. */
 .conversation-request-choice {
   display: inline-flex;
-  flex: none;
+  min-width: 0;
+  max-width: 100%;
+  flex: 0 1 auto;
   align-items: center;
-  padding: 3px var(--space-3);
+  padding: calc(3px + var(--space-1) / 2)
+    calc(var(--space-3) + var(--space-1) / 2);
   border: 0;
   border-radius: var(--radius-control);
   background: var(--raised);
@@ -2545,7 +2746,14 @@ span.conversation-picture-box > img {
   outline-offset: 1px;
 }
 
+.conversation-request-label {
+  min-width: 0;
+  overflow-wrap: anywhere;
+  text-align: start;
+}
+
 .conversation-request-key {
+  flex: none;
   opacity: 0.6;
   font-family: var(--font-mono);
   text-autospace: no-autospace;
@@ -3881,6 +4089,10 @@ button.conversation-background-line:hover {
   overflow-wrap: break-word;
   pointer-events: none;
   white-space: pre-wrap;
+  /* Set as the field is (a field has no text spacing: `tokens.css`), so the
+     tint stays under the name it marks. */
+  text-autospace: no-autospace;
+  text-spacing-trim: space-all;
 }
 
 .conversation-composer-backdrop .conversation-skill {
@@ -4335,6 +4547,9 @@ button.conversation-setting-face:focus-visible {
 }
 
 .conversation-completion-detail {
+  /* A list over other things stops at its ends: the rest of a wheel
+     gesture does not scroll what is behind it. */
+  overscroll-behavior: contain;
   flex: none;
   overflow-y: auto;
   max-height: 6lh;

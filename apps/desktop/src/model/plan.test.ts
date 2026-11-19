@@ -26,7 +26,7 @@ function gate(id: number, patch: Partial<Gate> = {}): Gate {
   return {
     id,
     conditions: [
-      { kind: "issue-closed", item: "https://github.com/acme/web/issues/1" },
+      { kind: "changed", item: "https://github.com/acme/web/issues/1" },
     ],
     by: { kind: "party", name: "upstream maintainer" },
     createdAt: 0,
@@ -118,7 +118,7 @@ describe("waiting is derived", () => {
     expect(armed.armedAt(1)).toBe(50);
     expect(armed.taskState(2)).toBe("waiting");
     const met = plan([task(1, { done: { at: 50 } }), task(2)], edges, [
-      gate(1, { satisfied: { at: 60, how: "issue-closed" } }),
+      gate(1, { satisfied: { at: 60, how: "changed" } }),
     ]);
     expect(met.gateState(1)).toBe("met");
     expect(met.taskState(2)).toBe("runnable");
@@ -300,7 +300,7 @@ describe("urgency: remaining weight / W0 against remaining time / R0", () => {
 
 describe("root causes: the deepest stalled node, never the waiters", () => {
   it("leaves a runnable task nobody drives to the invariant: only gates are the plan's stalls", () => {
-    // 3 waits on 2, which waits on 1; 1 is runnable: `task.stalled` is the invariant's.
+    // 3 waits on 2, which waits on 1; 1 is runnable: `task.idle` is the invariant's.
     const p = plan(
       [task(1), task(2), task(3)],
       [edge("t1", "t2"), edge("t2", "t3")],
@@ -403,6 +403,16 @@ describe("scopes and conflicts", () => {
       scopesOverlap("apps/desktop/src", "apps/desktop/src/model/plan.ts"),
     ).toBe(true);
     expect(scopesOverlap("apps/desktop/src", "apps/desktop/srcx")).toBe(false);
+    // A site in DevHub's browser: the same site, or every site.
+    expect(scopesOverlap("browser:github.com", "browser:github.com")).toBe(
+      true,
+    );
+    expect(scopesOverlap("browser:github.com", "browser:")).toBe(true);
+    expect(scopesOverlap("browser", "browser:acme.test")).toBe(true);
+    expect(scopesOverlap("browser:github.com", "browser:acme.test")).toBe(
+      false,
+    );
+    expect(scopesOverlap("browser:github.com", "apps/desktop")).toBe(false);
     expect(scopesOverlap("docs/orchestrator.md", "docs/orchestrator.md")).toBe(
       true,
     );

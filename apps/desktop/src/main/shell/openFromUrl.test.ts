@@ -69,7 +69,8 @@ describe("links from outside DevHub", () => {
 			},
 			{
 				type: "show_orchestrator_view",
-				view: { kind: "task", id: 3 },
+				// A task: its node's popover over the diagram.
+				view: { kind: "graph", popover: "t3" },
 				reason: "explicit",
 			},
 		]);

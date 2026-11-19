@@ -23,6 +23,7 @@ const PAGES = [
   "pane",
   "toasts",
   "tooltip",
+  "side",
   "picker",
   "settings",
   "taskManager",

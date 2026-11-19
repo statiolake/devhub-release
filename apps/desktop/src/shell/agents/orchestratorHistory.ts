@@ -1,7 +1,7 @@
 /**
  * The Orchestrator pane in Back and Forward: the hooks that keep its stack —
- * the questions or the plan's diagram with a task over either, and the
- * Terminal tab beside them — and the
+ * the plan's diagram with a popover or a task's page over it, and the
+ * Terminal tab beside it — and the
  * window's history the same thing.
  *
  * The model holds the history (`model/navigationHistory.ts`); an entry on
@@ -55,18 +55,9 @@ export function modelView(
   return snapshot?.orchestratorView;
 }
 
-/** The tab a view is on: a task, the page it was opened from. */
+/** The tab a view is on: a task's page and a popover are the diagram's. */
 export function tabOfView(view: OrchestratorPlaceWire): BoardTab {
-  switch (view.kind) {
-    case "terminal":
-      return "terminal";
-    case "graph":
-      return "graph";
-    case "task":
-      return view.from === "graph" ? "graph" : "board";
-    case "board":
-      return "board";
-  }
+  return view.kind === "terminal" ? "terminal" : "graph";
 }
 
 /** The tab the screen opens on: the model's view's, else the one remembered. */
@@ -78,21 +69,14 @@ export function initialTab(snapshot: AppSnapshot | undefined): BoardTab {
 /** What the pane shows on `tab`, read off its memory. */
 export function paneViewOn(tab: BoardTab): OrchestratorPlaceWire {
   if (tab === "terminal") return { kind: "terminal" };
-  const page: OrchestratorPlaceWire =
-    tab === "graph" ? { kind: "graph" } : { kind: "board" };
-  return memory.task === undefined || memory.task.from !== tab
-    ? page
-    : taskView(memory.task.id, tab);
+  return memory.task === undefined
+    ? { kind: "graph" }
+    : taskView(memory.task.id);
 }
 
-/** A task as a view, opened from `from`. */
-export function taskView(
-  id: number,
-  from: "board" | "graph",
-): OrchestratorPlaceWire {
-  return from === "graph"
-    ? { kind: "task", id, from: "graph" }
-    : { kind: "task", id };
+/** A task's full page, as a view. */
+export function taskView(id: number): OrchestratorPlaceWire {
+  return { kind: "task", id };
 }
 
 /**
@@ -211,7 +195,7 @@ export function forgetEntryStates(): void {
 }
 
 /**
- * A page's scroll (the questions, the diagram), per history entry.
+ * The diagram's scroll, per history entry.
  *
  * Written while the entry is on screen, under its id; read back when an
  * entry that has some comes on screen again — Back, Forward, the pane

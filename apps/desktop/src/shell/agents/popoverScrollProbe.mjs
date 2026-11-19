@@ -1,0 +1,90 @@
+// Run by `popoverScroll.test.ts` as an Electron main script: loads the page
+// the test wrote (the real stylesheets; the Orchestrator's diagram pane,
+// scrolled, and a node's popover with more in it than it shows), drives it
+// with real wheel and key events, and prints what moved as one JSON line.
+//
+//   electron popoverScrollProbe.mjs <page.html>
+import process from "node:process";
+import { setTimeout as sleep } from "node:timers/promises";
+import { app, BrowserWindow } from "electron";
+
+const [page] = process.argv.slice(-1);
+app.whenReady().then(async () => {
+  const win = new BrowserWindow({ width: 640, height: 480, show: true });
+  const run = (code) => win.webContents.executeJavaScript(code);
+  const state = () =>
+    run(`(() => {
+      const pane = document.querySelector(".orchestrator-graph");
+      const canvas = document.querySelector(".orchestrator-graph-canvas");
+      const popover = document.querySelector(".orchestrator-graph-popover");
+      const rect = canvas.getBoundingClientRect();
+      return {
+        pane: pane.scrollTop,
+        popover: popover === null ? null : popover.scrollTop,
+        popoverEnd: popover === null ? null : popover.scrollHeight - popover.clientHeight,
+        canvas: [rect.left, rect.top, rect.width, rect.height],
+        paneWidth: pane.clientWidth,
+      };
+    })()`);
+  const wheel = async ([x, y]) => {
+    win.webContents.sendInputEvent({ type: "mouseMove", x, y });
+    for (let step = 0; step < 6; step += 1) {
+      win.webContents.sendInputEvent({
+        type: "mouseWheel",
+        x,
+        y,
+        deltaX: 0,
+        deltaY: -120,
+        canScroll: true,
+      });
+      await sleep(30);
+    }
+    await sleep(600);
+  };
+  const point = (selector, dx, dy) =>
+    run(`(() => {
+      const r = document.querySelector(${JSON.stringify(selector)}).getBoundingClientRect();
+      return [Math.round(r.left + ${dx}), Math.round(r.top + ${dy})];
+    })()`);
+  try {
+    await win.loadFile(page);
+    await sleep(300);
+    const result = {};
+    result.closed = await state();
+    // Open: the popover arrives over the diagram the pane has scrolled.
+    await run(`document.querySelector(".orchestrator-graph-canvas").append(
+      document.querySelector("template").content.cloneNode(true)); true`);
+    await sleep(300);
+    result.opened = await state();
+    // At the popover's own bottom, a wheel over it.
+    await run(
+      `(() => { const p = document.querySelector(".orchestrator-graph-popover"); p.scrollTop = p.scrollHeight; p.focus(); return true; })()`,
+    );
+    await sleep(100);
+    await wheel(await point(".orchestrator-graph-popover", 40, 40));
+    result.wheelAtPopoverBottom = await state();
+    // A wheel over the diagram, outside the popover.
+    await wheel(await point(".orchestrator-graph", 460, 60));
+    result.wheelOutside = await state();
+    // Page Down and Space with the keyboard in the popover.
+    for (const keyCode of ["PageDown", "Space", "End"]) {
+      win.webContents.sendInputEvent({ type: "keyDown", keyCode });
+      win.webContents.sendInputEvent({ type: "keyUp", keyCode });
+    }
+    await sleep(600);
+    result.keys = await state();
+    // Closed: the diagram scrolls again, from where it was.
+    await run(
+      `document.querySelector(".orchestrator-graph-popover").remove(); true`,
+    );
+    await sleep(300);
+    result.reclosed = await state();
+    await wheel(await point(".orchestrator-graph", 460, 60));
+    result.wheelAfterClose = await state();
+    process.stdout.write(`SCROLL ${JSON.stringify(result)}\n`);
+    app.exit(0);
+  } catch (error) {
+    process.stderr.write(`${String(error)}\n`);
+    app.exit(1);
+  }
+});

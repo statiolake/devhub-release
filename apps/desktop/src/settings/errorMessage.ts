@@ -34,7 +34,6 @@ import {
   ORCHESTRATOR_PROMPT_RULE,
   ORCHESTRATOR_ROOT_RULE,
   ORCHESTRATOR_TIMER_RULE,
-  ORCHESTRATOR_RESEND_RULE,
   ORCHESTRATOR_MAX_RUNNING_RULE,
   ORCHESTRATOR_AUTO_OFF_RULE,
   ORCHESTRATOR_SAVING_THRESHOLD_RULE,
@@ -89,7 +88,13 @@ export function ruleMessage(code: SettingsDiagnosticCodeWire): string {
     case "invalid_resume_message":
       return RESUME_MESSAGE_RULE;
     case "invalid_orchestrator":
-      return `${ORCHESTRATOR_ROOT_RULE} orchestrator.presentation is gui or tui, and orchestrator.profile a profile's id. ${ORCHESTRATOR_PROMPT_RULE} ${ORCHESTRATOR_EVENTS_RULE} ${ORCHESTRATOR_DELIVERY_RULE} ${ORCHESTRATOR_RESEND_RULE} ${ORCHESTRATOR_SAVING_THRESHOLD_RULE} ${ORCHESTRATOR_MAX_RUNNING_RULE} ${ORCHESTRATOR_AUTO_OFF_RULE} ${ORCHESTRATOR_GITHUB_RULE} ${ORCHESTRATOR_TIMER_RULE}`;
+      return `${ORCHESTRATOR_ROOT_RULE} orchestrator.effort one of low, medium, high, xhigh, max, and orchestrator.agent_profile a profile's id. ${ORCHESTRATOR_PROMPT_RULE} ${ORCHESTRATOR_EVENTS_RULE} ${ORCHESTRATOR_DELIVERY_RULE} ${ORCHESTRATOR_SAVING_THRESHOLD_RULE} ${ORCHESTRATOR_MAX_RUNNING_RULE} ${ORCHESTRATOR_AUTO_OFF_RULE} ${ORCHESTRATOR_GITHUB_RULE} ${ORCHESTRATOR_TIMER_RULE}`;
+    case "retired_orchestrator_profile":
+      return "orchestrator.profile is gone: the orchestrator always runs Claude Code. Set orchestrator.model and orchestrator.effort for its own session, and orchestrator.env for its environment (orchestrator.agent_profile is still the profile of the agents it starts).";
+    case "retired_orchestrator_presentation":
+      return "orchestrator.presentation is gone: the orchestrator always runs as a GUI agent, as everything its side starts does.";
+    case "invalid_orchestrator_agent_profile":
+      return "orchestrator.agent_profile names a profile shown as a terminal: the orchestrator's side starts GUI agents only, so it must be a Claude or Codex profile shown as a GUI (its presentation, or [agents] default_presentation).";
     case "ambiguous_date_token":
       return DATE_TOKEN_RULE;
     case "invalid_exclusion":

@@ -196,9 +196,9 @@ describe("a picture's menu", () => {
       </ConversationActionsProvider>,
     );
     const thumbnail = document.querySelector<HTMLElement>(
-      ".conversation-image > summary",
+      ".conversation-image-open",
     )!;
-    expect(thumbnail).toHaveTextContent("staging");
+    expect(thumbnail).toHaveAccessibleName("Open staging");
     fireEvent.contextMenu(thumbnail, { clientX: 2, clientY: 3 });
     expect(
       await screen.findByRole("dialog", { name: "staging" }),

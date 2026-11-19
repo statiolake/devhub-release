@@ -71,9 +71,6 @@ import {
   ORCHESTRATOR_EVENTS_RULE,
   ORCHESTRATOR_GITHUB_RULE,
   ORCHESTRATOR_DELIVERY_RULE,
-  ORCHESTRATOR_RESEND_RULE,
-  DEFAULT_STATE_RESEND,
-  offOrIntervalProblem,
   DEFAULT_DELIVERY_INTERVAL,
   MIN_DELIVERY_INTERVAL_MS,
   ORCHESTRATOR_PROMPT_RULE,
@@ -94,6 +91,7 @@ import {
   orchestratorRootProblem,
   projectRefProblem,
   promptProblem,
+  DELIVERY_EFFORTS,
 } from "../model/orchestratorSettings";
 import { resumeMessageProblem } from "../model/conversation";
 import { parseThemeSelection } from "../model/themes/selection";
@@ -517,44 +515,72 @@ export function GeneralSection({
           />
         </Row>
         <Row
-          label="Profile"
-          help="The agent profile the Orchestrator row starts. devhub --tell orchestrator start always names its own."
+          label="Model"
+          help="The model of the orchestrator's own session (the router, the reviewer). It always runs Claude Code. Left empty, Claude's default. Handlers of a kind [orchestrator.delivery_models] does not list run on it too. Its environment is [orchestrator.env], edited in the TOML."
         >
-          <Popup
-            label="Orchestrator profile"
-            value={config.orchestrator.profile ?? ""}
-            options={[
-              ["", "The window's default"],
-              ...config.agentProfiles.map(
-                (profile) => [profile.id, profile.displayName] as const,
-              ),
-            ]}
-            onChange={(next) => {
+          <TextField
+            label="Orchestrator model"
+            value={config.orchestrator.model ?? ""}
+            placeholder="Claude's default"
+            mono
+            onCommit={(next) => {
               update({
                 ...config,
                 orchestrator: {
                   ...config.orchestrator,
-                  profile: next === "" ? undefined : next,
+                  model: next.trim() === "" ? undefined : next.trim(),
                 },
               });
             }}
           />
         </Row>
-        <Row label="Shown as" help="A GUI conversation, or a terminal.">
+        <Row
+          label="Effort"
+          help="The --effort of the orchestrator's own session."
+        >
           <Popup
-            label="Orchestrator presentation"
-            value={config.orchestrator.presentation ?? ""}
+            label="Orchestrator effort"
+            value={config.orchestrator.effort ?? ""}
             options={[
-              ["", "The profile's default"],
-              ["gui", "GUI"],
-              ["tui", "Terminal"],
+              ["", "Claude's default"],
+              ...DELIVERY_EFFORTS.map((one) => [one, one] as const),
             ]}
             onChange={(next) => {
               update({
                 ...config,
                 orchestrator: {
                   ...config.orchestrator,
-                  presentation: next === "" ? undefined : next,
+                  effort: next === "" ? undefined : next,
+                },
+              });
+            }}
+          />
+        </Row>
+        <Row
+          label="Agents' profile"
+          help="The profile of every agent the orchestrator's side starts without --profile (its forks, managed agents, queued starts): one shown as a GUI, since that side starts GUI agents only. Your own starts never use it."
+        >
+          <Popup
+            label="Orchestrator agents' profile"
+            value={config.orchestrator.agentProfile ?? ""}
+            options={[
+              ["", "None: each start names its own"],
+              ...config.agentProfiles
+                .filter(
+                  (profile) =>
+                    (profile.presentation ??
+                      (profile.kind === "claude" || profile.kind === "codex"
+                        ? config.agents.defaultPresentation
+                        : "tui")) === "gui",
+                )
+                .map((profile) => [profile.id, profile.displayName] as const),
+            ]}
+            onChange={(next) => {
+              update({
+                ...config,
+                orchestrator: {
+                  ...config.orchestrator,
+                  agentProfile: next === "" ? undefined : next,
                 },
               });
             }}
@@ -605,7 +631,7 @@ export function GeneralSection({
         </Row>
         <Row
           label="Events"
-          help="Which events reach the orchestrator, by type, comma-separated: task.stalled, plan.*, timer.*, … ; !type takes one back out. Left empty, all of them."
+          help="Which events reach the orchestrator, by type, comma-separated: task.idle, plan.*, timer.*, … ; !type takes one back out. Left empty, all of them."
         >
           <TextField
             label="Orchestrator events"
@@ -638,7 +664,7 @@ export function GeneralSection({
         </Row>
         <Row
           label="Delivery interval"
-          help="The most often a batch of events goes to the orchestrator, one line per subject: what came up since the last batch. A state that still holds is said again every state re-send interval, not on every batch. The person's answers and messages are not batched: they go at once."
+          help="Saving only: a batch of events goes at most every three times this, one line per subject. In full every delivery goes at once, with no interval. A state that still holds is said again every state re-send interval. The person's answers and messages always go at once."
         >
           <TextField
             label="Orchestrator delivery interval"
@@ -661,35 +687,6 @@ export function GeneralSection({
                   ...config.orchestrator,
                   deliveryInterval:
                     next === "" ? DEFAULT_DELIVERY_INTERVAL : next,
-                },
-              });
-            }}
-          />
-        </Row>
-        <Row
-          label="State re-send"
-          help="What needs the orchestrator (a task nobody is moving, a gate past its time, an agent with no task, …) is told when it starts, and again this often for as long as it still stands — each time in full, with what to do. The plan review (re-check order and deadlines) goes this often too while any task is open. Each is one forked turn. off: each is said once, and there is no plan review."
-        >
-          <TextField
-            label="Orchestrator action re-send"
-            value={
-              config.orchestrator.stateResend === DEFAULT_STATE_RESEND
-                ? ""
-                : config.orchestrator.stateResend
-            }
-            placeholder={DEFAULT_STATE_RESEND}
-            mono
-            validate={(next) =>
-              next !== "" && offOrIntervalProblem(next)
-                ? ORCHESTRATOR_RESEND_RULE
-                : undefined
-            }
-            onCommit={(next) => {
-              update({
-                ...config,
-                orchestrator: {
-                  ...config.orchestrator,
-                  stateResend: next === "" ? DEFAULT_STATE_RESEND : next.trim(),
                 },
               });
             }}
@@ -822,6 +819,42 @@ export function GeneralSection({
             update({
               ...config,
               orchestrator: { ...config.orchestrator, forkDeliveries },
+            });
+          }}
+        />
+        <Row
+          label="Delivery"
+          help="How a forked delivery is handled. Fork: a fork of the orchestrator's conversation, which reads the router's cache. Scratch: a new, independent session per delivery — the charter, the skill and the delivery — that first searches the decision log, acts on whatever else it affects, and runs in parallel with others on the same task. Per-kind models: [orchestrator.delivery_models] in config.toml."
+        >
+          <Popup
+            label="Orchestrator delivery"
+            value={config.orchestrator.delivery}
+            options={[
+              ["fork", "Fork the orchestrator"],
+              ["scratch", "A fresh session each time"],
+            ]}
+            onChange={(next) => {
+              update({
+                ...config,
+                orchestrator: {
+                  ...config.orchestrator,
+                  delivery: next === "scratch" ? "scratch" : "fork",
+                },
+              });
+            }}
+          />
+        </Row>
+        <SwitchRow
+          label="Review handlers"
+          help="With scratch delivery: the main orchestrator session handles no event, and reviews each handler's decisions against what you want — OK, or NG and a correction (stop, revert, redirect). It never answers your questions for you."
+          checked={config.orchestrator.review === "on"}
+          onChange={(on) => {
+            update({
+              ...config,
+              orchestrator: {
+                ...config.orchestrator,
+                review: on ? "on" : "off",
+              },
             });
           }}
         />

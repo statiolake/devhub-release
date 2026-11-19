@@ -29,6 +29,7 @@ const PAGES = [
 	"pane",
 	"toasts",
 	"tooltip",
+	"side",
 	"picker",
 	"settings",
 	"taskManager",
@@ -165,6 +166,7 @@ describe("the pages, and what each of them may say", () => {
 			pane: "pane/main.tsx",
 			toasts: "toasts/main.tsx",
 			tooltip: "tooltip/main.tsx",
+			side: "side/main.tsx",
 			picker: "picker/main.tsx",
 		} as const;
 		const bridges = {
@@ -173,6 +175,7 @@ describe("the pages, and what each of them may say", () => {
 			pane: "pane/client.tsx",
 			toasts: "toasts/client.tsx",
 			tooltip: "tooltip/client.tsx",
+			side: "side/client",
 			picker: "picker/client.tsx",
 		} as const;
 

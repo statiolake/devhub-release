@@ -1,0 +1,424 @@
+# The browser: the right area's ブラウザ, signed in once, driven by Agents
+
+DevHub's Agents need a browser that is signed in where the person is signed
+in: a staging console behind SSO, a dashboard, a GitHub page that needs a
+session. DevHub has one of its own, built in rather than driving the
+person's Chrome:
+
+- the person signs in inside DevHub's browser **once**, and the session is
+  kept in DevHub's own profile;
+- Agents drive that same browser and so see the same sessions — when the
+  person has switched Agents' access on;
+- the person watches what an Agent does as it does it, and can **take over**
+  (a sign-in, 2FA, a captcha) and **hand back**.
+
+The principles it keeps: DevHub never knows an individual plugin or MCP and
+runs only what it carries; the person's input comes first, and nothing is
+mouse-only; no compatibility shims; every decision has a stated meaning.
+
+## The decisions, in one table
+
+| Question | Decision | Why |
+| --- | --- | --- |
+| Where it lives | The **right area** beside a full Agent, on its **ブラウザ** tab beside **ターミナル** | One place for what is beside an Agent: its Workspace's terminal and its Workspace's browser, as the Orchestrator screen has グラフ and ターミナル |
+| Whose | **One browser per Workspace**, shared by its Agents, as its terminal is | The Agents of a Workspace work on one thing; the person looks at one browser beside any of them |
+| Profile | **One** persistent partition, `persist:devhub-browser`, per DevHub profile | "Sign in once" is the requirement; a Workspace is a transient worktree |
+| Incognito | A tab can be **incognito**: an in-memory profile of its own, shared by its popups, gone when it closes | Testing a sign-in flow from scratch, without the person's sessions |
+| Agents' access | **Off by default**, one switch per DevHub profile (at the right end of the right area's tab row, beside ターミナル and ブラウザ, whatever tab is selected and with no browser tab open; and the palette's) | Nothing drives the person's signed-in browser until they say so |
+| Off | Stops Agents at once and **touches no tab**: pages, sessions, incognito tabs stay as they are; the person goes on using them | Off is an emergency brake for Agents, not a shutdown |
+| How Agents drive it | **`devhub --tell browser <verb>`**: Playwright MCP's tools by name and argument, and **a CDP endpoint** for Playwright itself on this Mac | An Agent that knows Playwright MCP knows the verbs; one that wants Playwright has it |
+| Scripting | **`devhub --tell browser run <script.js\|->`**: a subset of Playwright's `page`/`locator` API, run in DevHub in a worker of its own with no Node in reach, through the same gateway | A flow of many steps in one command, here and from a host, in an API Agents already know |
+| Waiting | **None of its own**: a verb does what it says when it is called; `wait-for` is the explicit wait | The person's words: implicit waits make an action not do what was asked |
+| Stability | **The connection**: one debugger attachment per tab, kept; a hidden tab, a hidden ブラウザ tab and an unselected Workspace are driven the same | That is what being inside Electron buys |
+| CDP exposure | **Never** `remote-debugging-port`; a browser-level endpoint DevHub synthesises over each tab's debugger, through an allowlist | A page's own debugger reaches DevHub's UI and quits the app (below) |
+| Remote Agents | The CLI over the control socket already forwarded; CDP refused | A TCP port on a shared host is anyone's on it |
+| Who acts | **The person's input wins**: any key or press in the page while an Agent drives is a take-over | There is no lock to find and break |
+
+## Where it lives: the right area
+
+The right area is beside a full Agent (`model/sideArea.ts`): one pane right
+of the Agent, with a tab strip drawn like the Orchestrator screen's —
+**ターミナル**, the Workspace's terminal (the editor's `ws-` session, the
+same page the Workspace's row shows), and **ブラウザ**, the Workspace's
+browser. Its rules:
+
+- **Hidden until the person shows it**, and one switch for the window, as the
+  Sidebar's is: the title bar's button at the trailing end (the Sidebar's
+  mirrored) and `Cmd+Q V`. Kept in the state file (`split.side_shown`). It
+  shows what is there and makes nothing.
+- **Its tab is per Workspace** (`side_tab`), and `Cmd+Q Cmd+V` goes between
+  the two, showing the area if it is hidden.
+- **`Cmd+Q Cmd+J` on a full Agent goes into its terminal and back**, showing
+  the area if it was hidden — the way the same chord goes between the
+  Orchestrator screen's ターミナル and グラフ. From a Workspace's row it goes to
+  the Agent, as before; in a split it swaps the halves, as before.
+- **Not drawn with the workbench alone** (it is the terminal), **in a split**
+  (its left half is the terminal already), or **on the Orchestrator row**
+  (its right half is the orchestrator's conversation): the button is
+  disabled there, and says why.
+- **It shows itself when something is put in it for the person**: a file an
+  Agent opens (`devhub <file>`, a link) shows ターミナル with the keys in the
+  editor, and an Agent asking the person (`browser ask`) shows ブラウザ. An
+  Agent merely driving does not: the person's layout is theirs, and the
+  strip's ブラウザ tab carries a dot while one drives.
+- **Its width** is one number, the divider's (`split.side_share`).
+- **Back and Forward**: the area is part of the Agent's place, not a place of
+  its own. Its tab is the Workspace's state, as the Orchestrator's tab is the
+  pane's, and is not an entry.
+
+The views: the area's own page (`side.html#<workspace id>`, one per
+Workspace shown once) covers the slot and draws the strip, the browser's tab
+row and toolbar, and the empty states; over it main lays the terminal page
+under the strip, or the browser's tab in front under the chrome the page
+measured (`windowLayout.ts`, `belowChrome`).
+
+The keyboard: `LayoutState.keyboard` names the area's part — its terminal,
+its browser's page, or its own chrome (the address being typed). `Cmd+Q O`
+walks the content and the area. `Cmd+Q X` with the keys in the area hides it
+(the terminal is the Workspace's; a browser tab closes with `Cmd+W`).
+
+## The browser
+
+**Tabs.** A row of tabs under the strip: each its title; an incognito tab
+with its mask and a darker ground; the Agent acting on one named on it while
+it acts. New tab (`Cmd+T`) and new incognito tab (`Cmd+Shift+N`) at its
+end; `Ctrl+Tab` / `Ctrl+Shift+Tab` walk them, `Cmd+W` closes the one in
+front, a middle click closes one. A popup — `window.open`, a
+`target=_blank` link — opens as a tab beside its opener, through
+`createWindow`, so it is the very web contents Chromium made for it and
+keeps `window.opener` (an OAuth popup posts back to it; measured).
+
+**The toolbar.** Back, Forward, Reload (Stop while loading), the address
+(`Cmd+L`; a host is read as `https://`, there is no search engine to send
+words to), and the switch for Agents' access. While an Agent drives, the
+toolbar takes the accent and names it, with **Take over** (`Cmd+Q Cmd+T`);
+while the person has it, the waiting colour, with **Hand back**, and under
+the toolbar what the Agent asked. Nothing is drawn round the page itself.
+
+**Keys over the page**, as in any browser: `Cmd+[` / `Cmd+]` (`Alt+←/→` off
+the Mac) are the page's own Back and Forward; DevHub's history stays on
+`Cmd+Q H` / `Cmd+Q L` and the title bar's arrows. `Cmd+C/X/V/A/Z` edit (the
+menu registers none). The chord prefix is DevHub's before the page sees it,
+so no page can bind `Cmd+Q`.
+
+**The profile** (`main/browser/session.ts`):
+
+- **Permissions**: camera, microphone, geolocation, MIDI, clipboard read,
+  screen capture are asked of the person under the toolbar (Block / Allow on
+  this site / Allow once), what they say for good kept per site in
+  `<profile>/browser.json`. An Agent cannot answer one. Notifications are
+  refused always (attention is the Dock), fullscreen too.
+- **Storage access is granted without asking** (`storage-access` and
+  `top-level-storage-access`: the Storage Access API, `requestStorageAccess()`).
+  What it lets is an embedded site — a sign-in or SSO frame — use its own
+  cookies, in the person's own profile; sign-in flows need it, and a prompt
+  every time asked the person nothing they could weigh. The same in an
+  incognito tab's profile, and for a page an Agent drives: nothing is asked,
+  so nothing waits for the person.
+- **Downloads** go to the Downloads folder, never over a file; an Agent
+  learns of them from its log and the toolbar's strip.
+- **Other schemes** (`mailto:`, `zoommtg:`): asked of the person, refused
+  while an Agent drives. `devhub:`, `file:`, `javascript:` are never followed
+  from a page. A certificate error is refused, with no "proceed anyway".
+- **The user agent** is Chromium's, without `Electron/…`.
+
+**Incognito** is per tab: `devhub-incognito-N`, a partition with no
+`persist:`, shared with the popups the tab opens. Its cookies, storage and
+cache are cleared when its last tab closes. An Agent opens one with
+`browser tabs new <url> --incognito` (when Agents' access is on).
+
+## On and off
+
+One switch per DevHub profile, **off by default**, kept in
+`<profile>/browser.json`: the "Agents" switch at the right end of the right
+area's tab row — there whichever of ターミナル and ブラウザ is selected, and
+with no browser tab open — and the palette's
+**Switch Agents' access to the browser on or off**. The person can always
+browse by hand; off is about Agents only.
+
+Switching off **stops Agents at once**:
+
+- a CLI verb in flight is refused at its next CDP command (every Agent
+  command passes the gate, `debuggerMux.ts`), and a new one is refused with
+  "the person has DevHub's browser switched off for agents";
+- every CDP connection is closed, and a command held for the person is
+  refused;
+- an `ask` is answered ("switched off").
+
+**Nothing else changes.** Tabs, pages, their sessions and incognito tabs
+stay exactly as they are — nothing is closed, reloaded or navigated, and a
+page that is loading or running goes on. The person closes tabs by hand.
+Switched on again, Agents find the same tabs, and refs into pages that did
+not change are still good.
+
+## How Agents drive it: the CLI
+
+`devhub --tell browser <verb>` from Bash, on the asking Agent's Workspace's
+browser. The verbs are **Playwright MCP's tools**, with `browser_` dropped,
+`_` as `-`, and the arguments as flags of the same names:
+
+| Playwright MCP | DevHub | Notes |
+| --- | --- | --- |
+| `browser_navigate {url}` | `browser navigate <url>` | http(s) and about:blank only |
+| `browser_navigate_back` | `browser navigate-back` | also `navigate-forward`, `reload` |
+| `browser_snapshot` | `browser snapshot` | the same YAML, `[ref=eN]` |
+| `browser_click {element, ref, doubleClick, button, modifiers}` | `browser click --ref e6 [--element …] [--double] [--button right] [--modifiers Shift,Alt]` | |
+| `browser_type {element, ref, text, submit, slowly}` | `browser type --ref e5 --text <t\|-> [--submit] [--slowly]` | replaces the value (Playwright's `fill`); `--slowly` presses key by key |
+| `browser_press_key {key}` | `browser press-key Enter` | Playwright's names: `a`, `Control+a` |
+| `browser_hover {element, ref}` | `browser hover --ref e6` | |
+| `browser_drag {startRef, endRef, …}` | `browser drag --start-ref e1 --end-ref e2` | |
+| `browser_select_option {ref, values}` | `browser select-option --ref e7 --value a [--value b]` | |
+| `browser_fill_form {fields}` | `browser fill-form --fields <json\|->` | textbox, checkbox, radio, combobox, slider |
+| `browser_wait_for {time, text, textGone}` | `browser wait-for [--time S] [--text T] [--text-gone T]` | the only waiting; also `--handed-back` |
+| `browser_tabs {action, index}` | `browser tabs [list \| new [url] [--incognito] [--background] \| select N \| close N]` | |
+| `browser_take_screenshot {type, filename, ref, fullPage}` | `browser take-screenshot [--type jpeg] [--filename F] [--ref e6] [--full-page]` | written on this Mac; on a host, `--json` carries the bytes |
+| `browser_evaluate {function, ref}` | `browser evaluate --function <js\|-> [--ref e6]` | runs in the page |
+| `browser_console_messages` | `browser console-messages` | since the tab's last navigation |
+| `browser_network_requests` | `browser network-requests` | the same |
+| `browser_handle_dialog {accept, promptText}` | `browser handle-dialog --accept\|--dismiss [--prompt-text T]` | |
+| `browser_file_upload {paths}` | `browser file-upload --ref e9 --path F` | by the file input's ref; this Mac only |
+| `browser_resize` | refused | the pane's size is the person's |
+| `browser_close` | `browser close` | closes the Agent's current tab |
+| — | `browser ask <text\|->` | hand the browser to the person and wait |
+| — | `browser status`, `browser log`, `browser cdp-endpoint` | |
+
+Every verb takes `--tab N` (by index, from 0). **The Agent's current tab**
+is the default: the one it opened or selected last — not the one the person
+has in front, so the person moving between tabs never redirects an Agent.
+
+**The answer** is Playwright MCP's: `### Result`, then `### Page state` with
+the URL, the title and the snapshot — taken the moment the verb was
+dispatched — and a `### Modal state` while a dialog is open.
+
+**No waiting of its own.** A verb does exactly what it says when it is
+called. A click is a press and release at the element's centre now (scrolled
+into view first, as pressing it needs); a type replaces the value now; a
+navigate starts the navigation and answers. Playwright MCP waits inside some
+tools — for actionability before a click or a type, for a navigation and the
+network to settle after — and DevHub does not: where an Agent needs the page
+to have changed, it calls `wait-for`:
+
+    devhub --tell browser click --ref e6 --element "Sign in"
+    devhub --tell browser wait-for --text "Two-step verification"
+    devhub --tell browser snapshot
+
+**Refs are stable**: `e<backendNodeId>`, Chromium's own id for the DOM node,
+the same in every snapshot while the node is in the page. A ref whose node
+has gone is refused with "take a new snapshot", never resolved to whatever is
+there now.
+
+**Errors are said**: a ref not in the page, an element with no box, a key
+that is not one, a dialog in the way, the browser off or taken over — each
+is the verb's refusal, exit 1.
+
+## How Agents drive it: a script
+
+    devhub --tell browser run sign-in.js [--timeout <ms>]
+    devhub --tell browser run - < sign-in.js
+
+A script is a flow of many steps in one command, written against
+**Playwright's API** — the subset below — and run in DevHub. `page` (the
+Agent's current tab), `browser`, `context` and `console` are **globals**,
+and the script may `await` at the top; what it `return`s comes back as
+`### Result` (JSON), with what it logged under `### Console`. A script that
+throws exits 1 with the error, the stack's frames in the script (by its
+file name and line) and what it logged. Globals rather than an ESM default
+export: a script is a list of steps, as one types them into Playwright's
+REPL, and there is nothing to import.
+
+The file is read **where the command runs** — on a host, the host's file,
+sent with the request as `--attach` sends a file — so a remote Agent runs
+scripts as a local one does. `--timeout` (default 60 000 ms, at most ten
+minutes) ends the run wherever it is.
+
+    // sign-in.js
+    await page.goto("https://console.example.test/login");
+    await page.getByLabel("Email").fill("me@example.test");
+    await page.getByLabel("Password").fill(secret);   // logged as its length only
+    await page.getByRole("button", { name: "Continue" }).click();
+    await page.waitForURL("**/dashboard");
+    await page.getByRole("heading", { level: 1 }).waitFor();
+    return { title: await page.title(), user: await page.locator(".who").textContent() };
+
+    // A popup: waited for explicitly, as in Playwright.
+    const [popup] = await Promise.all([
+      page.waitForEvent("popup"),
+      page.getByRole("button", { name: "Sign in with Acme" }).click(),
+    ]);
+    await popup.waitForLoadState();
+
+    // From scratch, in a profile of its own:
+    const fresh = await browser.newTab({ incognito: true });
+    await fresh.goto("https://console.example.test/");
+
+**What there is.** Anything else is not undefined but an error that says so:
+`page.keyboard is not supported in DevHub's browser`.
+
+| Object | Members | DevHub's notes |
+| --- | --- | --- |
+| `page` | `goto(url, { waitUntil, timeout })`, `reload()` | resolve at `waitUntil`: `load` (the default), `domcontentloaded` or `commit`; return `null`, not a Response |
+| | `locator(css)`, `getByRole(role, { name, exact, level, checked, disabled, includeHidden })`, `getByText(text, { exact })`, `getByLabel(text, { exact })` | `locator` takes CSS only (no `text=`, `>>`, XPath); text matches as Playwright's do: substring, case-insensitive, whitespace-normalised, or `exact`, or a RegExp |
+| | `waitForURL(glob \| RegExp, { timeout })`, `waitForLoadState('load' \| 'domcontentloaded')`, `waitForTimeout(ms)`, `waitForEvent('popup' \| 'close')` | the waits; `networkidle` is not offered |
+| | `evaluate(fn \| expression, arg)` | runs in the page, `arg` as JSON |
+| | `screenshot({ path, fullPage, type })` | returns the image as **base64** (no Buffer here); `path` writes on this Mac only |
+| | `url()`, `title()`, `content()`, `ariaSnapshot()` | `ariaSnapshot` is the CLI's snapshot, with its refs |
+| | `on('popup' \| 'close', fn)`, `once`, `off`, `bringToFront()`, `close()`, `context()`, `isClosed()` | |
+| `locator` | `click({ button, clickCount, modifiers })`, `dblclick()`, `hover()`, `fill(v)`, `clear()`, `press(key)`, `type(t)` / `pressSequentially(t)`, `check()`, `uncheck()`, `setChecked(b)`, `selectOption(v \| [v] \| { label })` | act on the one element matched **now**; none or more than one is the error (Playwright's strictness) |
+| | `textContent()`, `innerText()`, `inputValue()`, `getAttribute(n)`, `isVisible()`, `isChecked()`, `count()` | reads, now |
+| | `locator()`, `getByRole()`, `getByText()`, `getByLabel()`, `nth(i)`, `first()`, `last()` | narrowing |
+| | `waitFor({ state: 'visible' \| 'hidden' \| 'attached' \| 'detached', timeout })` | the wait for an element |
+| `browser` | `tabs()`, `newTab({ url, incognito })`, `contexts()` | the Workspace's tabs, as pages |
+| `context` | `pages()`, `newPage()`, `cookies(urls?)` | the kept profile's cookies |
+
+**No implicit waits**, as on the CLI. Playwright waits before an action for
+its element to be attached, visible, stable, enabled and to receive events;
+here an action finds its element now — `no element matches getByRole(…) now`
+when it is not there yet, `strict mode violation … resolved to 3 elements`
+when it is not one — and presses it where it is. Where the page is still
+getting there, the script says so: `await locator.waitFor()`,
+`page.waitForURL()`, `waitForLoadState()`. `goto` and `reload` waiting for
+their `waitUntil` is their own contract, said in the call, and `commit` asks
+for none.
+
+**The same gateway.** Each call goes the CLI's way: through the tab's one
+debugger attachment and its allowlist (`page.goto` to `file:` is refused, as
+`navigate` is), and nothing else — a script has no CDP of its own, so it
+cannot name a target, a context or the browser. Off refuses the whole run;
+**switching off stops a run at once**, mid-statement; a **take-over pauses**
+it at its next action, which runs when the person hands back (the run's
+timeout still counts). The audit log has **one entry for the run** (`cli`,
+`run`, the file) and **one per action** (`script`, `locator.fill`, …), typed
+text by its length only.
+
+**No Node.** A script runs in a `vm` context in a worker thread of its own:
+JavaScript's own objects and the API, nothing else — no `require`, `import()`,
+`process`, `Buffer`, timers, `fetch`. Every object it can reach was made in
+its context, so `constructor.constructor` climbs to the context's
+`Function`, which has no Node to give either. The worker is the run's edge:
+a loop that never yields stops it, never DevHub, and the timeout or the
+switch ends it by terminating the worker.
+
+## How Agents drive it: the CDP endpoint
+
+For an Agent on this Mac that wants Playwright itself:
+
+    devhub --tell --json browser cdp-endpoint   # ws://127.0.0.1:<port>/devtools/browser/<token>
+
+and `chromium.connectOverCDP(url)`, or Playwright MCP's `--cdp-endpoint`.
+Playwright then brings its own semantics (its waits are the Agent's choice).
+The endpoint shows the Agent's Workspace's tabs only.
+
+`connectOverCDP` wants a **browser-level** endpoint: `Browser.getVersion`,
+`Target.setAutoAttach {flatten}`, `Target.getTargetInfo`,
+`Browser.setDownloadBehavior`, then a `Target.attachedToTarget` per page and
+commands by `sessionId`; `newPage()` is `Target.createTarget`, `cookies()`
+is `Storage.getCookies`. Electron's `webContents.debugger` is a page
+session, and `remote-debugging-port` would name every web contents in the
+process, DevHub's own pages included. So DevHub **synthesises** the browser
+target (`cdpEndpoint.ts`): it answers the browser-level methods itself,
+knowing only the Workspace's tabs, and sends every page-session command to
+that tab's debugger, child sessions (OOPIFs, workers) included. Two details
+matter: a tab's target id is Chromium's own (Playwright keys the main frame
+by it), and a popup is announced with its `openerId`.
+
+**Why every command is filtered, on both roads.** Measured on this
+Electron, through a browser pane's own `webContents.debugger`, unfiltered:
+
+- `Target.getTargets` lists DevHub's UI window;
+- `Target.attachToTarget` on it succeeds, and `Runtime.evaluate` in that
+  session rewrote DevHub's UI;
+- `Browser.close` quit DevHub.
+
+So one allowlist (`policy.ts`), applied in the one place both roads pass
+(`DebuggerMux`): whole domains that act inside the page (`Page`, `Runtime`,
+`DOM`, `Input`, `Network`, `Emulation`, `Accessibility`, …), and from
+`Target` only `setAutoAttach`, `getTargetInfo` and `detachFromTarget`.
+`Browser.*`, `Storage.*`, `SystemInfo.*` and every other `Target.*` are
+refused; so are `Page.close`, `Page.crash` and a `Page.navigate` that is not
+http(s). The tests hold the three attacks refused through both roads
+(`test/browser`).
+
+**One attachment per tab, shared.** Chromium refuses a second `attach` on a
+web contents (measured), and one attachment's commands run concurrently. So
+each tab's debugger is attached once and kept, and the CLI's driver and
+every CDP connection are clients of it, each hearing every event. One
+command answers by who asked first: Chromium reports a page's execution
+contexts when `Runtime.enable` turns Runtime on, and says nothing to an
+attachment already on. Playwright connecting after the CLI's driver would
+never learn the page's main world and wait for it for ever (measured: its
+`page.evaluate` hung). So the shared attachment keeps the contexts it has
+heard of and tells them to each client that enables Runtime later, after
+that client's earlier commands have answered, as Chromium would; and it
+never forwards `Runtime.disable`, which would take Runtime from the others.
+
+**The connection is the stable part.** The attachment is kept for the tab's
+life and re-made on the next command if Chromium lets go; nothing depends on
+the window's focus (`Emulation.setFocusEmulationEnabled` is the client's to
+send) or on the tab being on screen: views are made with
+`backgroundThrottling: false`, so a tab that is not in front, a ブラウザ tab
+that is not shown and a Workspace that is not selected are driven the same
+(timers, `requestAnimationFrame`, screenshots — `test/browser`).
+
+## Security
+
+- **Only the Workspace's tabs.** The site's views have no preload, run
+  sandboxed and isolated, and have no DevHub channel. Nothing either road
+  forwards names a target, a context or the browser.
+- **Localhost, a token, no page.** The endpoint listens on `127.0.0.1`, on a
+  port the system chooses, at `/devtools/browser/<token>`: 128 bits per
+  Agent, revoked when the Agent goes or Agents' access is switched off. An
+  upgrade with an `Origin` header is refused (every browser sends one;
+  Playwright sends none), as is a `Host` that is not this address; there is
+  no `/json` discovery. The trust boundary is the user account, as for the
+  control socket.
+- **Remote Agents** use the CLI, over the control socket DevHub already
+  forwards; `cdp-endpoint` is refused on a host. Files (screenshots,
+  uploads) are this Mac's; on a host a screenshot comes back in `--json`.
+- **The audit log**, `<profile>/browser-audit.jsonl`: every Agent action on
+  both roads — time, Agent, road, tab, URL, verb or method, what it acted on,
+  outcome. **Typed text is logged by its length only.** A burst of reads is
+  one line. Kept 30 days. `browser log` prints the Agent's own.
+- **Visible driving**: the toolbar and the strip say an Agent drives, and
+  which tab, while it does and two seconds after.
+- **The kill switch** is the off switch: it stops every Agent at once — a
+  script mid-statement — and leaves the person's tabs alone.
+- **Scripts** (`browser run`) have no road of their own to Chromium: each
+  call is one the CLI could make, through the same allowlist, and the script
+  runs with no Node in reach, in a worker DevHub can end at any moment.
+
+## Take-over and hand-back
+
+**The person's input comes first.** There is no lock:
+
+- **Take over** is any key or press of the person's in the page while an
+  Agent drives, `Cmd+Q Cmd+T`, or the toolbar's button. A key reaches
+  `before-input-event` only when it is the person's (Chromium never raises
+  it for one sent through the debugger, measured); a press is the person's
+  unless one of the Agent's `Input.*` commands is in flight.
+- From then until **hand back** (`Cmd+Q Cmd+T`, the button), the CLI refuses
+  the Agent's verbs ("the person has the browser", `wait-for --handed-back`
+  waits) and the CDP endpoint **holds** its commands — Playwright reads a hold
+  as a slow step, not a failure — and runs them in order after.
+- **An Agent asks** with `browser ask "Enter the code from your
+  authenticator"`: the browser is the person's at once, the right area shows
+  ブラウザ with the question under the toolbar, and the verb answers when they
+  hand back (exit 0) or press **Can't do it…** with their words (exit 1).
+- **Two Agents** of one Workspace share the browser but each has its current
+  tab; they contend only for a site's session (one signing out breaks the
+  other). That is declared in the plan as a scope, `browser:<site>`
+  (`docs/orchestrator.md`, "Scopes and conflicts").
+
+## Out of scope
+
+Importing Chrome's cookies; extensions; a password manager or autofill;
+DevTools on a site; a person-only browser with no Workspace; downloads and
+uploads for host Agents; "proceed anyway" past a certificate error.
+
+## What to verify on a Mac
+
+- Driving a tab that is not on screen, with the window in the background and
+  the display asleep: `backgroundThrottling: false` keeps a hidden view's
+  page running on Linux under Xvfb (`test/browser`); macOS occludes windows
+  of its own.
+- The traffic lights and the title bar's trailing button in both chromes.
+- Permission prompts for camera and microphone (macOS asks the app first).

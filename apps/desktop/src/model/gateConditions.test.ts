@@ -2,6 +2,8 @@ import { describe, expect, it } from "vitest";
 import {
   CMD_DEFAULT_EVERY_MS,
   GateConditionError,
+  changeWords,
+  conditionUrls,
   conditionFrom,
   conditionShort,
   conditionWords,
@@ -20,34 +22,80 @@ const condition = (text: string): GateCondition =>
 const read = condition;
 
 describe("a gate's conditions (task gate new --until)", () => {
-  it("reads every item kind, by owner/repo#N or URL, as its canonical URL", () => {
-    expect(condition("issue-closed:acme/web#123")).toEqual({
-      kind: "issue-closed",
+  it("reads changed: and the checks, by owner/repo#N or URL, as its canonical URL", () => {
+    expect(condition("changed:acme/web#123")).toEqual({
+      kind: "changed",
       item: "https://github.com/acme/web/issues/123",
     });
     expect(
-      condition("issue-reopened:https://github.com/acme/web/issues/9#x"),
-    ).toEqual({
-      kind: "issue-reopened",
-      item: "https://github.com/acme/web/issues/9",
-    });
-    for (const kind of [
-      "pr-merged",
-      "pr-closed",
-      "pr-approved",
-      "checks-passed",
-      "checks-failed",
-    ])
+      condition("changed:https://github.com/acme/web/pull/7/files"),
+    ).toEqual({ kind: "changed", item: "https://github.com/acme/web/pull/7" });
+    for (const kind of ["checks-passed", "checks-failed"])
       expect(condition(`${kind}:acme/web#7`)).toEqual({
         kind,
         item: "https://github.com/acme/web/pull/7",
       });
+  });
+
+  it("refuses the old one-outcome kinds, and reads them back from the file as changed:", () => {
+    for (const kind of [
+      "issue-closed",
+      "issue-reopened",
+      "pr-merged",
+      "pr-closed",
+      "pr-approved",
+    ]) {
+      expect(() => condition(`${kind}:acme/web#7`)).toThrow(
+        new RegExp(
+          `${kind}: is gone\\. An Issue or a pull request is waited on by changed:<item>`,
+          "u",
+        ),
+      );
+      expect(
+        conditionFrom({ kind, item: "https://github.com/acme/web/pull/7" }),
+      ).toEqual({
+        kind: "changed",
+        item: "https://github.com/acme/web/pull/7",
+      });
+    }
+  });
+
+  it("says what changed between two readings, and nothing when nothing did", () => {
+    const before = {
+      state: "open",
+      updatedAt: "2026-11-18T10:00:00Z",
+      review: "review_required",
+      unresolved: 0,
+      checks: "pending",
+      assignees: ["me"],
+      lanes: ["acme/7: In Progress"],
+    };
+    const pr = "https://github.com/acme/web/pull/9";
+    expect(changeWords(pr, before, before)).toBeUndefined();
     expect(
-      condition("pr-merged:https://github.com/acme/web/pull/7/files"),
-    ).toEqual({
-      kind: "pr-merged",
-      item: "https://github.com/acme/web/pull/7",
-    });
+      changeWords(pr, before, {
+        ...before,
+        review: "changes_requested",
+        unresolved: 2,
+      }),
+    ).toBe("PR #9: レビュー レビュー待ち→変更要求、未解決 0→2");
+    expect(changeWords(pr, before, { ...before, state: "merged" })).toBe(
+      "PR #9: 状態 open→merged",
+    );
+    expect(
+      changeWords(pr, before, { ...before, lanes: ["acme/7: Done"] }),
+    ).toBe("PR #9: レーン acme/7: In Progress→acme/7: Done");
+    expect(
+      changeWords(pr, before, { ...before, assignees: ["me", "bob"] }),
+    ).toBe("PR #9: アサイン me→me,bob");
+    expect(
+      changeWords("https://github.com/acme/web/issues/3", before, {
+        ...before,
+        updatedAt: "2026-11-18T11:00:00Z",
+      }),
+    ).toBe("Issue #3: 更新あり (コメント・コミット・ラベルなど)");
+    const kept = { kind: "changed" as const, item: pr, since: before };
+    expect(conditionFrom(JSON.parse(JSON.stringify(kept)))).toEqual(kept);
   });
 
   it("reads a command with its interval, a time, and a party's word", () => {
@@ -82,29 +130,27 @@ describe("a gate's conditions (task gate new --until)", () => {
       throw new Error(`${text} was taken`);
     };
     expect(refused("deploy-done:x")).toMatch(
-      /not a gate condition\. It takes issue-closed:, issue-reopened:, pr-merged:, pr-closed:, pr-approved:, checks-passed:, checks-failed:, cmd:, time:, external:/u,
+      /not a gate condition\. It takes changed:, checks-passed:, checks-failed:, cmd:, time:, external:, lane-left:/u,
     );
     // Another task is an edge, not a condition.
     expect(refused("task-done:7")).toMatch(/an edge of the plan: task after/u);
     expect(refused("external:")).toMatch(/says what is waited for/u);
-    expect(refused("issue-closed:")).toMatch(/needs an item/u);
-    expect(refused("issue-closed:web#1")).toMatch(
-      /not an Issue or a pull request/u,
-    );
-    expect(refused("pr-merged:https://github.com/acme/web/issues/3")).toMatch(
-      /is an Issue, not a pull request/u,
-    );
+    expect(refused("changed:")).toMatch(/needs an item/u);
+    expect(refused("changed:web#1")).toMatch(/not an Issue or a pull request/u);
+    expect(
+      refused("checks-passed:https://github.com/acme/web/issues/3"),
+    ).toMatch(/is an Issue, not a pull request/u);
     expect(refused("cmd:true every=30s")).toMatch(/at least 1m/u);
     expect(refused("cmd:true every=soon")).toMatch(/not a duration/u);
     expect(refused("cmd:''")).toMatch(/needs a command/u);
   });
 
   it("says each the way a line and the card do", () => {
-    expect(conditionWords(condition("issue-closed:acme/web#123"))).toBe(
-      "issue-closed acme/web#123",
+    expect(conditionWords(condition("changed:acme/web#123"))).toBe(
+      "changed acme/web#123",
     );
-    expect(conditionShort(condition("issue-closed:acme/web#123"))).toBe(
-      "#123 が閉じたら",
+    expect(conditionShort(condition("changed:acme/web#123"))).toBe(
+      "#123 が変わったら",
     );
     expect(conditionShort(condition("checks-passed:acme/web#7"))).toBe(
       "#7 の checks が通ったら",
@@ -137,17 +183,8 @@ describe("a gate's conditions (task gate new --until)", () => {
   it("is met by the item's facts as read, and never by facts not read", () => {
     const open = { state: "open" as const, review: "none", checks: "pending" };
     const cases: [GateCondition["kind"], object, boolean][] = [
-      ["issue-closed", { state: "closed" }, true],
-      ["issue-closed", open, false],
-      ["issue-reopened", open, true],
-      ["issue-reopened", { state: "closed" }, false],
-      ["pr-merged", { state: "merged" }, true],
-      ["pr-merged", { state: "closed" }, false],
-      ["pr-closed", { state: "closed" }, true],
-      ["pr-closed", { state: "merged" }, false],
-      ["pr-approved", { ...open, review: "approved" }, true],
-      ["pr-approved", open, false],
       ["checks-passed", { ...open, checks: "passing" }, true],
+      ["checks-passed", open, false],
       ["checks-failed", { ...open, checks: "failing" }, true],
       ["checks-failed", { ...open, checks: "pending" }, false],
     ];
@@ -161,12 +198,12 @@ describe("a gate's conditions (task gate new --until)", () => {
         facts,
         met,
       });
-    expect(itemConditionMet("issue-closed", undefined)).toBe(false);
+    expect(itemConditionMet("checks-passed", undefined)).toBe(false);
   });
 
   it("is read back from the file, and what does not read is left out", () => {
     const kept = [
-      condition("issue-closed:acme/web#123"),
+      condition("changed:acme/web#123"),
       condition("cmd:'make check' every=5m"),
       condition("time:2026-11-20T09:00"),
       condition("external:'Bob'"),
@@ -196,5 +233,24 @@ describe("a gate's conditions (task gate new --until)", () => {
     expect(satisfierWords({ kind: "task", task: 7 })).toBe("task=7");
     expect(satisfierFrom(JSON.parse(JSON.stringify(party)))).toEqual(party);
     expect(satisfierFrom({ kind: "party", name: "" })).toBeUndefined();
+  });
+
+  it("says where each target opens, and nothing for a command or a time", () => {
+    expect(conditionUrls(condition("changed:acme/web#9"))).toEqual([
+      "https://github.com/acme/web/issues/9",
+    ]);
+    expect(conditionUrls(condition("lane-left:acme/web#9"))).toEqual([
+      "https://github.com/acme/web/issues/9",
+    ]);
+    expect(conditionUrls(condition("checks-failed:acme/web#9"))).toEqual([
+      "https://github.com/acme/web/pull/9/checks",
+    ]);
+    expect(
+      conditionUrls(
+        condition("external:'Bob の返事 https://slack.com/archives/C1/p2'"),
+      ),
+    ).toEqual(["https://slack.com/archives/C1/p2"]);
+    expect(conditionUrls(condition("cmd:'make check'"))).toEqual([]);
+    expect(conditionUrls(condition("time:2026-11-20T09:00"))).toEqual([]);
   });
 });

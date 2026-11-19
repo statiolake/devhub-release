@@ -57,8 +57,9 @@ import {
   type SmartButtonsSpot,
 } from "./smartButtons.js";
 import {
-  isTerminalZoomOffset,
-  nextTerminalZoomOffset,
+  TERMINAL_ZOOM_NONE,
+  isTerminalZoomPercent,
+  nextTerminalZoomPercent,
   type TerminalZoomDirection,
 } from "./terminalZoom.js";
 import { ORCHESTRATOR_NAME, SCRATCH_NAME } from "../ipc/windowTitles.js";
@@ -73,17 +74,17 @@ import {
   type NavigationDirection,
 } from "./navigationHistory.js";
 import {
-  BOARD_VIEW,
+  GRAPH_VIEW,
   parentView,
   sameOrchestratorView,
   samePage,
   type OrchestratorView,
 } from "./orchestratorView.js";
 import {
-  TERMINAL_DEFAULT_SHARE,
-  clampTerminalShare,
-  type AgentTerminal,
-} from "./agentTerminal.js";
+  SIDE_DEFAULT_SHARE,
+  clampSideShare,
+  type SideTab,
+} from "./sideArea.js";
 
 export const APP_SNAPSHOT_SCHEMA_VERSION = 1;
 export const SIDEBAR_MIN_WIDTH = 200;
@@ -134,7 +135,7 @@ export interface NavigationSelection {
 }
 
 /** One place the keyboard can be in the content area. See `focusStops`. */
-type FocusStop = "content" | "editor" | "agent" | "terminal";
+type FocusStop = "content" | "editor" | "agent" | "side";
 
 export function sameSelection(
   left: NavigationSelection,
@@ -225,21 +226,13 @@ export interface AgentSnapshot {
   readonly automaticActions: readonly string[];
   /** The refusal this Agent's pane is still showing, or nothing. */
   readonly failure: AgentFailure | undefined;
-  /**
-   * Its own terminal, while its session is up — shown or hidden. See
-   * `model/agentTerminal.ts`.
-   */
-  readonly terminal: AgentTerminal<AgentId> | undefined;
-  /** The terminal pane's share of the content area's width, when shown. */
-  readonly terminalShare: number;
-  /** Its share of the split's right half's height, when shown under it. */
-  readonly terminalStackedShare: number;
 }
 
 /** Which pane has the keyboard, when it is not the selection's own. */
 export type PaneFocusTarget =
   | { readonly kind: "content" }
-  | { readonly kind: "terminal"; readonly terminalId: string };
+  /** The right area on screen, whichever tab it is on. */
+  | { readonly kind: "side"; readonly workspaceId: WorkspaceId };
 
 export interface WorkspaceSnapshot {
   readonly id: WorkspaceId;
@@ -263,6 +256,8 @@ export interface WorkspaceSnapshot {
   readonly terminals: TerminalActivity;
   /** Whether the orchestrator manages it. See `Workspace.managed`. */
   readonly managed: boolean;
+  /** Its right area's tab (`model/sideArea.ts`). */
+  readonly sideTab: SideTab;
 }
 
 /**
@@ -322,22 +317,25 @@ export interface AppSnapshot {
   readonly splitRatio: number;
   /** The Orchestrator board's share of the Agents area (`BOARD_*_SHARE`). */
   readonly boardShare: number;
+  /** The right area: shown or hidden (`model/sideArea.ts`). */
+  readonly sideShown: boolean;
+  /** Its share of the content width beside a full Agent. */
+  readonly sideShare: number;
   /**
-   * The Agent terminal on screen, if one is: the view's Agent's, open — right
-   * of a full Agent, under a split's. See `AppModel.visibleTerminal`.
+   * The right area on screen, if one is: its Workspace, and its tab
+   * (`AppModel.visibleSide`).
    */
-  readonly visibleTerminal: AgentTerminal<AgentId> | undefined;
+  readonly visibleSide:
+    | { readonly workspaceId: WorkspaceId; readonly tab: SideTab }
+    | undefined;
+  /** Whether the keyboard is in that right area. */
+  readonly sideFocus: boolean;
   /**
-   * The terminal pane's id when it has the keyboard rather than the
-   * selection's own pane. Always `visibleTerminal`'s.
+   * How far the Agent panes are zoomed, in percent of the size the settings
+   * name: one of `TERMINAL_ZOOM_STEPS`, `100` the setting itself. See
+   * `model/terminalZoom.ts` for why it is a scale and not a size.
    */
-  readonly paneFocus: string | undefined;
-  /**
-   * How far the Agent panes' text has been zoomed from the size the settings
-   * name, in whole pixels. `0` is the setting itself. See
-   * `model/terminalZoom.ts` for why it is an offset and not a size.
-   */
-  readonly terminalZoomOffset: number;
+  readonly terminalZoomPercent: number;
   /**
    * Where each presentation's Smart Buttons were dragged to, if anywhere. See
    * `model/smartButtons.ts`.
@@ -553,32 +551,23 @@ export class AppModel {
    */
   private orchestratorRootValue: string | undefined;
   /**
-   * Each Agent's own terminal, while its session is up. See
-   * `model/agentTerminal.ts`.
+   * The right area beside a full Agent (`model/sideArea.ts`): shown or
+   * hidden, one switch for the window as the Sidebar's is — hidden until
+   * the person shows it — its width, and each Workspace's tab.
    */
-  private readonly agentTerminalsValue = new Map<
-    AgentId,
-    AgentTerminal<AgentId>
-  >();
+  private sideShownValue = false;
+  private sideShareValue = SIDE_DEFAULT_SHARE;
+  private readonly sideTabsValue = new Map<WorkspaceId, SideTab>();
   /**
-   * How wide each Agent's terminal pane is drawn, when it is not the
-   * default. Kept apart from the terminal itself so that a terminal closed
-   * and opened again comes back at the width it was dragged to.
+   * The keyboard is in the right area on screen (the Workspace's terminal,
+   * or its browser). Any selection takes it back to the selection's own
+   * pane (`selectContext`), because choosing something is choosing to be in
+   * it.
    */
-  private readonly terminalShares = new Map<AgentId, number>();
-  private readonly terminalStackedShares = new Map<AgentId, number>();
-  /**
-   * The keyboard is in the terminal pane on screen.
-   *
-   * The selection is still the whole of *what* is shown; this only says the
-   * keyboard is in the terminal beside it rather than in the selection's own
-   * pane. Any selection takes it back to that pane (`selectContext`), because
-   * choosing something is choosing to be in it.
-   */
-  private terminalFocusValue = false;
+  private sideFocusValue = false;
   private splitRatioValue = SPLIT_DEFAULT_RATIO;
   private boardShareValue = BOARD_DEFAULT_SHARE;
-  private terminalZoomOffsetValue = 0;
+  private terminalZoomPercentValue = TERMINAL_ZOOM_NONE;
   private smartButtonsValue: SmartButtonsPlacement = {};
   private editorHost: EditorHostState = { kind: "starting" };
   private revision = 0;
@@ -601,7 +590,7 @@ export class AppModel {
    * put it. Kept while the row is not selected: coming back to the row comes
    * back to it, as the pane's own memory does.
    */
-  private orchestratorViewValue: OrchestratorView = BOARD_VIEW;
+  private orchestratorViewValue: OrchestratorView = GRAPH_VIEW;
   private orchestratorViewSeq = 0;
   private orchestratorViewArrived: "back" | "forward" | "open" = "open";
   /** Whether a view still names something (an escalation still on the board). */
@@ -721,9 +710,11 @@ export class AppModel {
       workspaceOrder: this.workspaceOrderValue,
       splitRatio: this.splitRatioValue,
       boardShare: this.boardShareValue,
-      visibleTerminal: this.visibleTerminal(),
-      paneFocus: this.paneFocus,
-      terminalZoomOffset: this.terminalZoomOffsetValue,
+      sideShown: this.sideShownValue,
+      sideShare: this.sideShareValue,
+      visibleSide: this.visibleSide(),
+      sideFocus: this.sideFocus,
+      terminalZoomPercent: this.terminalZoomPercentValue,
       smartButtons: this.smartButtonsValue,
       editorHost: this.editorHost,
       history: {
@@ -1157,41 +1148,37 @@ export class AppModel {
     }
   }
 
-  get terminalZoomOffset(): number {
-    return this.terminalZoomOffsetValue;
+  get terminalZoomPercent(): number {
+    return this.terminalZoomPercentValue;
   }
 
   /**
    * Zoom the Agent panes one step, or forget the zoom.
    *
-   * `base` is the size `settings.toml` names, which this model does not own
-   * and is told at the gesture: a step means "one pixel from where the text is
-   * now", and where it is now is the base plus the offset. Passing it in is
-   * what keeps the arithmetic — and the range — in one place
-   * (`model/terminalZoom.ts`) while the answer is kept here, where the rest of
-   * what a restart has to put back is kept.
+   * A scale needs no base: a step is the next percentage on the ladder,
+   * whatever the setting names (`model/terminalZoom.ts`).
    */
-  zoomTerminal(base: number, direction: TerminalZoomDirection): boolean {
-    return this.setTerminalZoomOffset(
-      nextTerminalZoomOffset(base, this.terminalZoomOffsetValue, direction),
+  zoomTerminal(direction: TerminalZoomDirection): boolean {
+    return this.setTerminalZoomPercent(
+      nextTerminalZoomPercent(this.terminalZoomPercentValue, direction),
     );
   }
 
-  private setTerminalZoomOffset(offset: number): boolean {
-    if (!isTerminalZoomOffset(offset)) {
+  private setTerminalZoomPercent(percent: number): boolean {
+    if (!isTerminalZoomPercent(percent)) {
       fail(DomainErrorCode.InvalidTerminalZoom);
     }
-    if (this.terminalZoomOffsetValue === offset) {
+    if (this.terminalZoomPercentValue === percent) {
       return false;
     }
-    this.terminalZoomOffsetValue = offset;
+    this.terminalZoomPercentValue = percent;
     this.bumpRevision();
     return true;
   }
 
   /** Restoring is setting, minus the revision bump on an unchanged value. */
-  restoreTerminalZoom(offset: number): boolean {
-    return this.setTerminalZoomOffset(offset);
+  restoreTerminalZoom(percent: number): boolean {
+    return this.setTerminalZoomPercent(percent);
   }
 
   registerRepository(repository: Repository): void {
@@ -1730,8 +1717,8 @@ export class AppModel {
     const moved = !sameSelection(this.selectionValue, next);
     this.selectionValue = next;
     // Choosing something puts the keyboard in it, out of any terminal pane.
-    const leftTerminal = this.terminalFocusValue;
-    this.terminalFocusValue = false;
+    const leftTerminal = this.sideFocusValue;
+    this.sideFocusValue = false;
     // Selecting an Agent is reading it, because selecting it is what makes it
     // the thing being looked at — asked of the new selection, and answered by
     // the same predicate the window's focus is answered by, so a selection
@@ -1848,7 +1835,7 @@ export class AppModel {
     this.selectContext({ kind: "agent", agentId: agent }, "beside");
   }
 
-  //#region the Agents' terminals
+  //#region the right area: the Workspace's terminal and browser
 
   /** The Workspace the selection is in, whether its row or one of its Agents. */
   selectedWorkspaceId(): WorkspaceId | undefined {
@@ -1859,165 +1846,131 @@ export class AppModel {
   }
 
   /**
-   * The Agent whose terminal the view shows, and whose terminal `Cmd+Q V`
-   * opens: the Agent on screen. The selected Agent, or — with the Workspace's
-   * row selected beside an Agent — the Agent the Workspace pairs with
-   * (`pairedAgentIn`, the same one `Cmd+Q Cmd+J` goes to). Nothing for the
-   * workbench alone: a terminal is only on screen with its Agent, so there
-   * the paired Agent's runs on hidden, its `open` kept for when it is back.
+   * The Agent the view shows, whose Workspace's right area is drawn beside
+   * it: the selected Agent, shown full. Nothing for the workbench, a split
+   * (its left half is already the Workspace's terminal) or the
+   * Orchestrator row (`model/sideArea.ts`).
    */
   terminalAgentId(): AgentId | undefined {
     const context = this.selectionValue.context;
-    if (context.kind === "agent") {
-      return this.agent(context.agentId) ? context.agentId : undefined;
-    }
-    if (context.kind === "orchestrator") return undefined;
-    if (this.selectionValue.presentation !== "beside") return undefined;
-    return this.pairedAgentIn(context.workspaceId);
+    if (context.kind !== "agent") return undefined;
+    if (this.selectionValue.presentation === "beside") return undefined;
+    return this.agent(context.agentId) ? context.agentId : undefined;
   }
 
-  /** An Agent's own terminal, while its session is up. */
-  agentTerminal(agentId: AgentId): AgentTerminal<AgentId> | undefined {
-    return this.agentTerminalsValue.get(agentId);
-  }
-
-  /** Every Agent terminal there is, shown or hidden. */
-  agentTerminals(): readonly AgentTerminal<AgentId>[] {
-    return [...this.agentTerminalsValue.values()];
-  }
-
-  /** The Agent terminal a session id names, whichever Agent's it is. */
-  agentTerminalById(terminalId: string): AgentTerminal<AgentId> | undefined {
-    for (const terminal of this.agentTerminalsValue.values()) {
-      if (terminal.terminalId === terminalId) return terminal;
-    }
-    return undefined;
-  }
-
-  /** How much of the content area's width an Agent's terminal pane takes. */
-  terminalShare(agentId: AgentId): number {
-    return this.terminalShares.get(agentId) ?? TERMINAL_DEFAULT_SHARE;
-  }
-
-  /**
-   * How much of the split's right half's height it takes, under its Agent —
-   * kept apart from the width, so that sizing one never moves the other.
-   */
-  terminalStackedShare(agentId: AgentId): number {
-    return this.terminalStackedShares.get(agentId) ?? TERMINAL_DEFAULT_SHARE;
-  }
-
-  /** The terminal on screen with its Agent: the view's Agent's, if open. */
-  visibleTerminal(): AgentTerminal<AgentId> | undefined {
+  /** The Workspace whose right area the view shows beside its Agent. */
+  sideWorkspaceId(): WorkspaceId | undefined {
     const agentId = this.terminalAgentId();
-    if (agentId === undefined) return undefined;
-    const terminal = this.agentTerminalsValue.get(agentId);
-    return terminal?.open === true ? terminal : undefined;
+    return agentId === undefined ? undefined : this.agent(agentId)?.workspaceId;
   }
 
-  /** The terminal pane's id, when it has the keyboard. */
-  get paneFocus(): string | undefined {
-    if (!this.terminalFocusValue) return undefined;
-    return this.visibleTerminal()?.terminalId;
+  /** Whether the right area is shown: one switch, like the Sidebar's. */
+  get sideShown(): boolean {
+    return this.sideShownValue;
   }
 
-  private terminalOnScreen(agentId: AgentId): boolean {
-    return this.terminalAgentId() === agentId;
+  /** Which tab a Workspace's right area is on. */
+  sideTab(workspaceId: WorkspaceId): SideTab {
+    return this.sideTabsValue.get(workspaceId) ?? "terminal";
+  }
+
+  /** How much of the content area's width the right area takes. */
+  get sideShare(): number {
+    return this.sideShareValue;
+  }
+
+  /** The right area on screen, if one is: the view's Workspace's, shown. */
+  visibleSide():
+    | { readonly workspaceId: WorkspaceId; readonly tab: SideTab }
+    | undefined {
+    if (!this.sideShownValue) return undefined;
+    const workspaceId = this.sideWorkspaceId();
+    if (workspaceId === undefined) return undefined;
+    return { workspaceId, tab: this.sideTab(workspaceId) };
+  }
+
+  /** The Workspace whose browser is on screen: the right area on its ブラウザ tab. */
+  visibleBrowser(): WorkspaceId | undefined {
+    const side = this.visibleSide();
+    return side?.tab === "browser" ? side.workspaceId : undefined;
+  }
+
+  /** Whether the keyboard is in the right area on screen, whichever tab. */
+  get sideFocus(): boolean {
+    return this.sideFocusValue && this.visibleSide() !== undefined;
   }
 
   /**
-   * An Agent's terminal session is up: it is that Agent's terminal now,
-   * shown. When it is the view's Agent and `focus` is set, the keyboard goes
-   * into it, as it does into anything a person just opened.
+   * Show or hide the right area — the title bar's button, `Cmd+Q V` — or
+   * turn a Workspace's area to `tab` (showing it). `focus` puts the
+   * keyboard in it when it is on screen; hiding the one with the keyboard
+   * gives the keyboard back to the content. Answers whether anything
+   * changed.
    */
-  agentTerminalOpened(
-    agentId: AgentId,
-    terminalId: string,
-    options: { readonly focus?: boolean; readonly openedAt?: number } = {},
-  ): void {
-    if (!this.agent(agentId)) fail(DomainErrorCode.InvalidId);
-    this.agentTerminalsValue.set(agentId, {
-      agentId,
-      terminalId,
-      open: true,
-      openedAt: options.openedAt ?? Date.now(),
-    });
-    if (options.focus === true && this.terminalOnScreen(agentId)) {
-      this.terminalFocusValue = true;
+  showSideArea(
+    shown: boolean,
+    options: {
+      readonly workspaceId?: WorkspaceId;
+      readonly tab?: SideTab;
+      readonly focus?: boolean;
+    } = {},
+  ): boolean {
+    let changed = false;
+    if (options.workspaceId !== undefined && options.tab !== undefined) {
+      if (!this.workspaceList.some((one) => one.id === options.workspaceId)) {
+        fail(DomainErrorCode.InvalidId);
+      }
+      if (this.sideTab(options.workspaceId) !== options.tab) {
+        this.sideTabsValue.set(options.workspaceId, options.tab);
+        changed = true;
+      }
     }
-    this.bumpRevision();
+    if (this.sideShownValue !== shown) {
+      this.sideShownValue = shown;
+      changed = true;
+    }
+    const focus =
+      shown && options.focus === true && this.visibleSide() !== undefined;
+    if (focus && !this.sideFocusValue) {
+      this.sideFocusValue = true;
+      changed = true;
+    }
+    if (!shown && this.sideFocusValue) {
+      this.sideFocusValue = false;
+      changed = true;
+    }
+    if (changed) this.bumpRevision();
+    return changed;
   }
 
-  /**
-   * Show or hide an Agent's terminal pane; its session runs on either way.
-   * Hiding the one with the keyboard gives the keyboard back to the content.
-   * Answers whether anything changed.
-   */
-  showAgentTerminal(
-    agentId: AgentId,
-    open: boolean,
-    options: { readonly focus?: boolean } = {},
-  ): boolean {
-    const terminal = this.agentTerminalsValue.get(agentId);
-    if (!terminal) return false;
-    const onScreen = this.terminalOnScreen(agentId);
-    const focus = open && options.focus === true && onScreen;
-    const unfocus = !open && onScreen && this.terminalFocusValue;
-    if (terminal.open === open && !focus && !unfocus) return false;
-    this.agentTerminalsValue.set(agentId, { ...terminal, open });
-    if (focus) this.terminalFocusValue = true;
-    if (unfocus) this.terminalFocusValue = false;
-    this.bumpRevision();
-    return true;
-  }
-
-  /**
-   * An Agent's terminal is gone — closed, its shell exited, or its Agent
-   * went. Returns whether it had one.
-   */
-  agentTerminalClosed(agentId: AgentId): boolean {
-    if (!this.agentTerminalsValue.has(agentId)) return false;
-    if (this.terminalOnScreen(agentId)) this.terminalFocusValue = false;
-    this.agentTerminalsValue.delete(agentId);
+  /** The divider between the Agent and the right area, moved. */
+  resizeSideArea(share: number): boolean {
+    const next = clampSideShare(share);
+    if (this.sideShareValue === next) return false;
+    this.sideShareValue = next;
     this.bumpRevision();
     return true;
   }
 
   /**
-   * The divider between an Agent and its terminal, moved: the one right of a
-   * full Agent, or — `stacked` — the one under a split's.
-   */
-  resizeAgentTerminal(
-    agentId: AgentId,
-    share: number,
-    stacked = false,
-  ): boolean {
-    if (!this.agent(agentId)) fail(DomainErrorCode.InvalidId);
-    const next = clampTerminalShare(share);
-    const shares = stacked ? this.terminalStackedShares : this.terminalShares;
-    if ((shares.get(agentId) ?? TERMINAL_DEFAULT_SHARE) === next) return false;
-    if (next === TERMINAL_DEFAULT_SHARE) shares.delete(agentId);
-    else shares.set(agentId, next);
-    this.bumpRevision();
-    return true;
-  }
-
-  /**
-   * Put the keyboard in one pane of what is on screen: the Agent's terminal,
-   * or back in the selection's own pane. Clicking into a pane arrives
-   * here too, so the model always knows which pane `Cmd+Q X` and `Cmd+Q O`
+   * Put the keyboard in one pane of what is on screen: the right area, or
+   * back in the selection's own pane. Clicking into a pane arrives here
+   * too, so the model always knows which pane `Cmd+Q X` and `Cmd+Q O`
    * start from.
    */
   focusPane(target: PaneFocusTarget): boolean {
     if (target.kind === "content") {
-      if (!this.terminalFocusValue) return false;
-      this.terminalFocusValue = false;
+      if (!this.sideFocusValue) return false;
+      this.sideFocusValue = false;
       this.bumpRevision();
       return true;
     }
-    if (this.visibleTerminal()?.terminalId !== target.terminalId) return false;
-    if (this.terminalFocusValue) return false;
-    this.terminalFocusValue = true;
+    const side = this.visibleSide();
+    if (side === undefined || side.workspaceId !== target.workspaceId) {
+      return false;
+    }
+    if (this.sideFocusValue) return false;
+    this.sideFocusValue = true;
     this.bumpRevision();
     return true;
   }
@@ -2025,7 +1978,7 @@ export class AppModel {
   /**
    * Every pane on screen that can hold the keyboard, left to right: the
    * selection's own pane is one stop, or two — the editor and the Agent —
-   * when it is the two side by side; then the terminal, when one is shown.
+   * when it is the two side by side; then the right area, when shown.
    */
   private focusStops(): readonly FocusStop[] {
     if (this.selectedWorkspaceId() === undefined) return [];
@@ -2033,13 +1986,13 @@ export class AppModel {
       this.resolveLayout(this.selectionValue).kind === "split"
         ? ["editor", "agent"]
         : ["content"];
-    if (this.visibleTerminal() !== undefined) stops.push("terminal");
+    if (this.visibleSide() !== undefined) stops.push("side");
     return stops;
   }
 
   /** Where the keyboard is, as one of `focusStops`. */
   private currentStop(): FocusStop {
-    if (this.paneFocus !== undefined) return "terminal";
+    if (this.sideFocus) return "side";
     if (this.resolveLayout(this.selectionValue).kind !== "split") {
       return "content";
     }
@@ -2047,38 +2000,23 @@ export class AppModel {
   }
 
   private arriveAt(stop: FocusStop): void {
-    const terminal = this.visibleTerminal();
-    if (stop === "terminal") {
-      if (terminal)
-        this.focusPane({ kind: "terminal", terminalId: terminal.terminalId });
+    if (stop === "side") {
+      const side = this.visibleSide();
+      if (side !== undefined) {
+        this.focusPane({ kind: "side", workspaceId: side.workspaceId });
+      }
       return;
     }
     if (stop === "content") {
       this.focusPane({ kind: "content" });
       return;
     }
-    const current = this.currentStop();
-    // The two halves of the split are the selection; moving between them is
-    // `swapSplitFocus`'s own move. Arriving from the terminal, the half asked
-    // for may already be the selection's, and only the keyboard moves.
-    if (current === "terminal") {
-      const inFront =
-        this.selectionValue.context.kind === "agent" ? "agent" : "editor";
-      if (inFront === stop) {
-        this.focusPane({ kind: "content" });
-        return;
-      }
-    }
     this.swapSplitFocus();
   }
 
   /**
    * `Cmd+Q O`: the next pane on screen, wrapping — the content (or the two
-   * halves of a split) and the Agent's terminal: Agent → terminal full,
-   * editor → Agent → terminal in a split, nothing more for the workbench
-   * alone, which shows no terminal. With one pane there is
-   * nowhere to go; with the workbench and an Agent side by side and no
-   * terminal, it is exactly the swap it always was.
+   * halves of a split) and the right area beside a full Agent.
    */
   cyclePaneFocus(direction: 1 | -1 = 1): boolean {
     const stops = this.focusStops();
@@ -2094,72 +2032,27 @@ export class AppModel {
     return true;
   }
 
-  /**
-   * One machine's reading of which terminal sessions are still running.
-   *
-   * Every Agent terminal of `workspaces` whose session is not in `alive` has
-   * ended — its shell exited, or somebody killed its session — and its pane
-   * goes. Except one the model learned of after `since`, the moment the
-   * reading began: its session may not have existed yet when tmux was asked,
-   * so the reading says nothing about it. Returns whether any went.
-   */
-  observePaneTerminals(
-    workspaces: readonly WorkspaceId[],
-    alive: ReadonlySet<string>,
-    since: number,
-  ): boolean {
-    const on = new Set(workspaces);
-    let changed = false;
-    for (const [agentId, terminal] of [...this.agentTerminalsValue]) {
-      const workspace = this.agent(agentId)?.workspaceId;
-      if (workspace === undefined || !on.has(workspace)) continue;
-      if (alive.has(terminal.terminalId) || terminal.openedAt >= since)
-        continue;
-      if (this.agentTerminalClosed(agentId)) changed = true;
+  /** Put the right area back from the state file. */
+  restoreSideArea(restored: {
+    readonly shown?: boolean;
+    readonly share?: number;
+    readonly tabs?: ReadonlyMap<WorkspaceId, SideTab>;
+  }): void {
+    if (restored.shown !== undefined) this.sideShownValue = restored.shown;
+    if (restored.share !== undefined) {
+      this.sideShareValue = clampSideShare(restored.share);
     }
-    return changed;
-  }
-
-  /**
-   * Put an Agent's terminal back from the state file. Restored, not opened:
-   * the first reading of its machine says whether its session survived.
-   */
-  restoreAgentTerminal(
-    agentId: AgentId,
-    terminal:
-      | { readonly terminalId: string; readonly open: boolean }
-      | undefined,
-    share: number | undefined,
-    stackedShare?: number,
-  ): void {
-    if (!this.agent(agentId)) fail(DomainErrorCode.InvalidId);
-    if (terminal !== undefined) {
-      this.agentTerminalsValue.set(agentId, {
-        agentId,
-        terminalId: terminal.terminalId,
-        open: terminal.open,
-        openedAt: 0,
-      });
-    }
-    if (share !== undefined && share !== TERMINAL_DEFAULT_SHARE) {
-      this.terminalShares.set(agentId, clampTerminalShare(share));
-    }
-    if (stackedShare !== undefined && stackedShare !== TERMINAL_DEFAULT_SHARE) {
-      this.terminalStackedShares.set(agentId, clampTerminalShare(stackedShare));
+    for (const [workspaceId, tab] of restored.tabs ?? []) {
+      if (this.workspaceList.some((one) => one.id === workspaceId)) {
+        this.sideTabsValue.set(workspaceId, tab);
+      }
     }
   }
 
-  /** An Agent went: so does what the model kept about its terminal. */
-  private forgetAgentTerminal(agentId: AgentId): void {
-    if (
-      this.agentTerminalsValue.has(agentId) &&
-      this.terminalOnScreen(agentId)
-    ) {
-      this.terminalFocusValue = false;
-    }
-    this.agentTerminalsValue.delete(agentId);
-    this.terminalShares.delete(agentId);
-    this.terminalStackedShares.delete(agentId);
+  /** A Workspace went: so does its right area's tab. */
+  private forgetSideArea(workspaceId: WorkspaceId): void {
+    if (this.sideWorkspaceId() === workspaceId) this.sideFocusValue = false;
+    this.sideTabsValue.delete(workspaceId);
   }
 
   //#endregion
@@ -2231,7 +2124,6 @@ export class AppModel {
     const position = this.findAgentPosition(id);
     const workspace = this.workspaceList[position.workspaceIndex];
     const before = tabOrder([workspace]);
-    this.forgetAgentTerminal(id);
     workspace.removeAgent(id);
     this.repairSelection(before);
     this.bumpRevision();
@@ -2345,6 +2237,7 @@ export class AppModel {
       fail(DomainErrorCode.WorkspaceHasLiveAgents);
     }
     const before = this.tabs(drawn);
+    this.forgetSideArea(id);
     this.workspaceList.splice(index, 1);
     this.repairSelection(before);
     this.bumpRevision();
@@ -2575,6 +2468,7 @@ export class AppModel {
       lastAgentId: this.lastAgentIn(workspace.id),
       terminals: workspace.terminals.activity,
       managed: workspace.managed,
+      sideTab: this.sideTab(workspace.id),
       agents: workspace.agents.map((agent) => ({
         id: agent.id,
         workspaceId: agent.workspaceId,
@@ -2601,9 +2495,6 @@ export class AppModel {
         injection: agent.injection,
         automaticActions: agent.automaticActions,
         failure: agent.failure,
-        terminal: this.agentTerminalsValue.get(agent.id),
-        terminalShare: this.terminalShare(agent.id),
-        terminalStackedShare: this.terminalStackedShare(agent.id),
       })),
     }));
   }

@@ -1092,7 +1092,7 @@ describe("arranging the rows", () => {
 describe("Back and Forward over the Orchestrator pane", () => {
   const A = { kind: "workspace", workspaceId: WS_A } as const;
   const ORCH = { kind: "orchestrator" } as const;
-  const BOARD = { kind: "board" } as const;
+  const GRAPH = { kind: "graph" } as const;
   const esc = (id: number) => ({ kind: "task", id }) as const;
 
   function on(model: AppModel) {
@@ -1116,7 +1116,7 @@ describe("Back and Forward over the Orchestrator pane", () => {
     model.selectContext(ORCH, "full", "explicit");
     model.showOrchestratorView(esc(1), "explicit", true);
     expect(model.navigateHistory("back")).toBe(true);
-    expect(on(model)).toEqual({ context: ORCH, view: BOARD });
+    expect(on(model)).toEqual({ context: ORCH, view: GRAPH });
     expect(model.navigateHistory("back")).toBe(true);
     expect(on(model)).toEqual({ context: A, view: undefined });
     expect(model.navigateHistory("forward")).toBe(true);
@@ -1148,7 +1148,7 @@ describe("Back and Forward over the Orchestrator pane", () => {
     expect(model.snapshot().orchestratorView.seq).toBe(seq);
     model.navigateHistory("back");
     expect(model.snapshot().orchestratorView).toEqual({
-      view: BOARD,
+      view: GRAPH,
       seq: seq + 1,
       arrived: "back",
     });
@@ -1168,7 +1168,7 @@ describe("Back and Forward over the Orchestrator pane", () => {
     model.showOrchestratorView(esc(2), "explicit", true);
     expect(model.snapshot().history.canGoForward).toBe(false);
     model.navigateHistory("back");
-    expect(on(model)).toEqual({ context: ORCH, view: BOARD });
+    expect(on(model)).toEqual({ context: ORCH, view: GRAPH });
   });
 
   it("does not record the escalation on screen twice", () => {
@@ -1179,7 +1179,7 @@ describe("Back and Forward over the Orchestrator pane", () => {
     model.noteInteraction();
     model.selectContext(ORCH, "full", "explicit");
     model.navigateHistory("back");
-    expect(on(model)).toEqual({ context: ORCH, view: BOARD });
+    expect(on(model)).toEqual({ context: ORCH, view: GRAPH });
   });
 
   it("closes as Back when Back leads to the board it was opened from", () => {
@@ -1187,7 +1187,7 @@ describe("Back and Forward over the Orchestrator pane", () => {
     model.selectContext(ORCH, "full", "explicit");
     model.showOrchestratorView(esc(1), "explicit", true);
     model.leaveOrchestratorView(true);
-    expect(on(model)).toEqual({ context: ORCH, view: BOARD });
+    expect(on(model)).toEqual({ context: ORCH, view: GRAPH });
     // It was Back: Forward opens it again, and Back goes on to A.
     expect(model.snapshot().history.canGoForward).toBe(true);
     model.navigateHistory("back");
@@ -1199,7 +1199,7 @@ describe("Back and Forward over the Orchestrator pane", () => {
     // A link in A's conversation.
     model.showOrchestratorView(esc(1), "explicit");
     model.leaveOrchestratorView(true);
-    expect(on(model)).toEqual({ context: ORCH, view: BOARD });
+    expect(on(model)).toEqual({ context: ORCH, view: GRAPH });
     expect(model.snapshot().history.canGoForward).toBe(false);
     model.navigateHistory("back");
     expect(on(model)).toEqual({ context: ORCH, view: esc(1) });
@@ -1228,11 +1228,7 @@ describe("Back and Forward over the Orchestrator pane", () => {
     expect(model.snapshot().history.canGoForward).toBe(true);
     // A task opened from a popover goes back up to it.
     model.showOrchestratorView(pop("t2"), "explicit", true);
-    model.showOrchestratorView(
-      { kind: "task", id: 2, from: "graph" },
-      "explicit",
-      true,
-    );
+    model.showOrchestratorView({ kind: "task", id: 2 }, "explicit", true);
     model.leaveOrchestratorView(true);
     expect(on(model)).toEqual({ context: ORCH, view: pop("t2") });
   });
@@ -1251,13 +1247,13 @@ describe("Back and Forward over the Orchestrator pane", () => {
     model.selectContext(ORCH, "full", "explicit");
     model.showOrchestratorView(esc(1), "explicit", true);
     // The escalation was deleted while it was read.
-    model.showOrchestratorView(BOARD, undefined, true);
+    model.showOrchestratorView(GRAPH, undefined, true);
     model.showOrchestratorView({ kind: "terminal" }, undefined, true);
     expect(model.snapshot().history.canGoForward).toBe(false);
     // The escalation's entry is the Terminal tab now; the board it was
     // opened from is still behind it.
     model.navigateHistory("back");
-    expect(on(model)).toEqual({ context: ORCH, view: BOARD });
+    expect(on(model)).toEqual({ context: ORCH, view: GRAPH });
     model.navigateHistory("back");
     expect(on(model)).toEqual({ context: A, view: undefined });
     model.navigateHistory("forward");
@@ -1276,7 +1272,7 @@ describe("Back and Forward over the Orchestrator pane", () => {
     model.selectContext(A, "full", "explicit");
     gone.add(1);
     model.navigateHistory("back");
-    expect(on(model)).toEqual({ context: ORCH, view: BOARD });
+    expect(on(model)).toEqual({ context: ORCH, view: GRAPH });
     gone.clear();
     gone.add(7);
     expect(model.snapshot().history.canGoForward).toBe(true);

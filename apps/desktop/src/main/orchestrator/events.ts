@@ -42,7 +42,7 @@
  *    nothing to carry is not sent.
  *
  * **Action required: said when it starts, and again while it stands**
- * (`STATE_TYPES`: `task.unowned`, `task.stalled`, `gate.check`, …). None is
+ * (`STATE_TYPES`: `task.idle`, `gate.check`, …). None is
  * ever pending: what stands is read off the invariant at each delivery
  * (`standing`), and a subject's line goes when it **enters** the state (it
  * was not so at the last look), when its **reason changes** (`edgeKey`:
@@ -220,7 +220,7 @@ export type OrchestratorEvent =
 	/**
 	 * DevHub withdrew a question before the person answered it: its premise
 	 * moved (`withdrawMoved`). Said once; the task, open with nobody moving
-	 * it, is `task.unowned` / `task.stalled` from then on.
+	 * it, is `task.idle` from then on.
 	 */
 	| {
 			readonly type: "escalation.withdrawn";
@@ -359,9 +359,10 @@ export interface HumanDirectEvent {
  * matters, the subject's facts, what to do (the CLI) and what settles it.
  * The states and the both, one concept each:
  *
- * - `task.unowned` (both) — a runnable task with no agent bound to it;
- *   its onset says what freed it;
- * - `task.stalled` — a runnable task whose agents all stopped;
+ * - `task.idle` (both) — a task entered 放置 (`model/taskState.ts`):
+ *   nothing works on it, nothing is queued or handled for it, it waits
+ *   for nothing; its onset says whether it has no agent or its agents
+ *   stopped, the slots, and what freed it;
  * - `gate.stalled` — an open gate work waits on, past its expected time;
  * - `gate.check` — the gates DevHub cannot check (`external:`) whose check
  *   is due, all in one line (one look answers many), each answered with
@@ -372,17 +373,16 @@ export interface HumanDirectEvent {
  * - `task.maybe_done` (both) — an open task whose linked Issues and pull
  *   requests are all closed or merged; its onset says which closed.
  *
- * "An open task nobody is moving" is `task.unowned` or `task.stalled`: a
- * task with an open question is the person's to move, and neither; one
- * whose question DevHub withdrew is either again, after
+ * "An open task nobody is moving" is `task.idle`, one kind: a
+ * task with an open question is the person's to move (回答待ち); one
+ * whose question DevHub withdrew is 放置 again, after
  * `escalation.withdrawn` said why. No state is silenced: one that holds is
  * settled by what its line says (a task kept on after its pull request
  * merged gets an Issue for what remains; an item gets a task, and the run
  * queue's order decides when it runs).
  */
 export const STATE_TYPES = [
-	"task.unowned",
-	"task.stalled",
+	"task.idle",
 	"gate.stalled",
 	"gate.check",
 	"agent.untasked",
@@ -394,7 +394,7 @@ export type StateType = (typeof STATE_TYPES)[number];
 
 /** The states whose onset is told as an event too (both). */
 export const BOTH_TYPES: readonly StateType[] = [
-	"task.unowned",
+	"task.idle",
 	"task.maybe_done",
 ];
 
@@ -426,6 +426,7 @@ export function isState(event: OrchestratorEvent): event is StateEvent {
 
 /** Why a subject holds a state. */
 export type NeedsActionClause =
+	| "idle"
 	| "unowned"
 	| "stalled"
 	| "untasked"
@@ -438,14 +439,14 @@ export function stateTypeOf(
 	breach: Breach,
 ): StateType {
 	switch (breach.clause) {
+		case "idle":
+			return "task.idle";
 		case "unowned":
-			return subject.kind === "task" ? "task.unowned" : "item.unowned";
+			return "item.unowned";
 		case "untasked":
 			return "agent.untasked";
 		case "stalled":
-			return subject.kind === "plan" && subject.node.startsWith("g")
-				? "gate.stalled"
-				: "task.stalled";
+			return "gate.stalled";
 		case "check_due":
 			return "gate.check";
 		case "maybe_done":
@@ -474,6 +475,7 @@ export function breachWords(breach: Breach): string {
 
 /** What a clause means, when its subject says no more. */
 const CLAUSE_WORDS: Record<NeedsActionClause, string> = {
+	idle: "誰も進めていない",
 	unowned: "誰も扱っていない",
 	stalled: "誰も進めていない",
 	untasked: "どのタスクにも紐づいていない",
@@ -723,6 +725,11 @@ interface LineParts {
  * line says them, with how to put each back if it is still wanted: they
  * are never put back by DevHub. Empty when it took none.
  */
+/** A gate's targets' URLs, after its words: ` https://…`. */
+function urlsWords(urls: readonly string[] | undefined): string {
+	return urls === undefined || urls.length === 0 ? "" : ` ${urls.join(" ")}`;
+}
+
 export function releasedWords(
 	taskId: number,
 	gates: readonly ReleasedGate[] | undefined,
@@ -733,8 +740,8 @@ export function releasedWords(
 	const each = gates
 		.map((one) =>
 			one.whole
-				? `gate=${String(one.id)} ${one.words} (計画から外した。戻すなら task gate new --before ${id} --until ${one.until} --by ${one.by})`
-				: `gate=${String(one.id)} ${one.words} (task=${id} の前から外した。戻すなら task after ${id} g${String(one.id)})`,
+				? `gate=${String(one.id)} ${one.words}${urlsWords(one.urls)} (計画から外した。戻すなら task gate new --before ${id} --until ${one.until} --by ${one.by})`
+				: `gate=${String(one.id)} ${one.words}${urlsWords(one.urls)} (task=${id} の前から外した。戻すなら task after ${id} g${String(one.id)})`,
 		)
 		.join("、");
 	return `この質問を出したときに task=${id} の前から外したゲート: ${each}。${why === "answered" ? "答えを踏まえてまだ要るゲートだけ付け直す" : "DevHub は戻していない: 今の状態でまだ要るゲートだけ付け直す"}。`;
@@ -766,8 +773,7 @@ function linePartsOf(event: OrchestratorEvent, _now: number): LineParts {
 				],
 				summary: "人がエージェントと直接やりとりしました",
 			};
-		case "task.unowned":
-		case "task.stalled":
+		case "task.idle":
 		case "gate.stalled":
 		case "gate.check":
 		case "agent.untasked":
@@ -781,7 +787,7 @@ function linePartsOf(event: OrchestratorEvent, _now: number): LineParts {
 					taskToken(event.task),
 					`esc=${String(event.escalationId)}${title(event.title)}`,
 				],
-				summary: `人に聞いていたこの質問を、人が答える前に DevHub が取り下げた: 前提が変わった (${event.reasons.join("; ")})。人はもうこの質問を見ないので、要る判断なら誰も決めないまま残る。今の状態 (task show ${id}) で、まだ人に決めてもらう必要があれば推奨付きで聞き直す (escalation new --task ${id} …)。要らなければタスクを進める (担当がいなければ task.unowned / task.stalled としてまた届く)。${releasedWords(event.task.id, event.gatesReleased, "withdrawn")}`,
+				summary: `人に聞いていたこの質問を、人が答える前に DevHub が取り下げた: 前提が変わった (${event.reasons.join("; ")})。人はもうこの質問を見ないので、要る判断なら誰も決めないまま残る。今の状態 (task show ${id}) で、まだ人に決めてもらう必要があれば推奨付きで聞き直す (escalation new --task ${id} …)。要らなければタスクを進める (担当がいなければ task.idle としてまた届く)。${releasedWords(event.task.id, event.gatesReleased, "withdrawn")}`,
 			};
 		}
 		case "plan.review":
@@ -1013,8 +1019,7 @@ export function subjectOf(event: OrchestratorEvent): string {
 			return `withdrawn ${String(event.escalationId)}`;
 		case "plan.review":
 			return "plan review";
-		case "task.unowned":
-		case "task.stalled":
+		case "task.idle":
 		case "gate.stalled":
 		case "gate.check":
 		case "agent.untasked":
@@ -1103,7 +1108,6 @@ export interface EventDelivery {
 		 * `30m`, or `off` (absent: `off`): how long an action-required
 		 * subject stands before its line is said again.
 		 */
-		readonly state_resend?: string;
 	};
 	/** Queue `text` for `agentId` as the person's message (held mid-turn). */
 	readonly deliver: (agentId: string, text: string) => void;
@@ -1221,6 +1225,22 @@ export class EventDispatcher {
 		];
 	}
 
+	/**
+	 * The event queue's part here, in the order it goes: the held events
+	 * (`held`), then each standing line that is due and not yet said — a
+	 * task that entered 放置 is 確認待ち from that instant.
+	 */
+	queued(): readonly OrchestratorEvent[] {
+		const held = this.held();
+		const subjects = new Set(held.map(subjectOf));
+		return [
+			...held,
+			...this.#due(this.#standing(), this.#now()).filter(
+				(event) => !subjects.has(subjectOf(event)),
+			),
+		];
+	}
+
 	/** The last `last` events, oldest first, whatever came of them. */
 	recent(last: number): readonly EventLogEntry[] {
 		return this.#log.slice(Math.max(0, this.#log.length - last));
@@ -1302,7 +1322,9 @@ export class EventDispatcher {
 			return entry;
 		}
 		this.delivery.changed?.();
-		this.#schedule(BATCH_WINDOW_MS);
+		// Full: at once, no batch window. Saving: gathered into one batch.
+		if (this.#mode === "full") this.#flush(false);
+		else this.#schedule(BATCH_WINDOW_MS);
 		return entry;
 	}
 
@@ -1445,7 +1467,7 @@ export class EventDispatcher {
 		}
 	}
 
-	/** `delivery_interval`, made longer in saving. */
+	/** `delivery_interval`, made longer in saving (full has none: `#hold`). */
 	#intervalMs(): number {
 		const base = parseInterval(this.delivery.settings().delivery_interval) ?? 0;
 		return this.#mode === "saving" ? base * SAVING_INTERVAL_FACTOR : base;
@@ -1460,11 +1482,10 @@ export class EventDispatcher {
 
 	/** How long `event` stands before it is said again; undefined: never. */
 	#resendMs(event: StateEvent): number | undefined {
-		if (event.resendMs !== undefined) return event.resendMs;
-		const text = this.delivery.settings().state_resend;
-		if (text === undefined || text.trim() === "off") return undefined;
-		const ms = parseInterval(text);
-		return ms === undefined || ms <= 0 ? undefined : ms;
+		// No re-sends (they cost tokens): a state is said once, on its
+		// onset. Only a line that carries its own cadence (`gate.check`: the
+		// checks due on the clock's slots) is said again.
+		return event.resendMs;
 	}
 
 	/**
@@ -1630,7 +1651,9 @@ export class EventDispatcher {
 		this.delivery.changed?.();
 		// Edges past the line cap are still due: they go with the next batch.
 		if (this.#due(all, now).length > 0)
-			this.#retry(Math.max(1_000, this.#intervalMs()));
+			this.#retry(
+				this.#mode === "full" ? 0 : Math.max(1_000, this.#intervalMs()),
+			);
 		else this.#armResend(all, now);
 		return standing.length;
 	}
@@ -1794,7 +1817,12 @@ export class EventDispatcher {
 		| { readonly kind: "wait" | "pickup"; readonly ms: number }
 		| { readonly kind: "busy" }
 		| undefined {
-		// At most one batch per `delivery_interval`.
+		// Full: every delivery goes the moment it is queued — no interval,
+		// no wait for the router to be seen taking the last one, no wait
+		// for its turn. The handlers' cap, one at a time per subject and the
+		// hold while a task is 処理中 are the only limits (`ForkPool.pump`).
+		if (this.#mode === "full") return undefined;
+		// Saving: at most one batch per `delivery_interval` (× the factor).
 		if (this.#lastBatchAt !== undefined) {
 			const wait = this.#lastBatchAt + this.#intervalMs() - now;
 			if (wait > 0) return { kind: "wait", ms: wait };

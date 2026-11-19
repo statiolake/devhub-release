@@ -22,7 +22,6 @@ import {
 	type ForkDelivery,
 	type ForkPorts,
 } from "./forks.js";
-import { HANDLED_SETTLE_MS } from "./invariant.js";
 import { TaskStore } from "./taskStore.js";
 import { taskRef } from "../../model/plan.js";
 import { OrchestratorService, type LiveAgent } from "./orchestratorService.js";
@@ -48,7 +47,7 @@ function answered(id: number, task: number, text: string): OrchestratorEvent {
 
 function needs(task: number): OrchestratorEvent {
 	return {
-		type: "task.stalled",
+		type: "task.idle",
 		subject: { kind: "task", task: { id: task, title: `t${String(task)}` } },
 		breach: { clause: "stalled" },
 	};
@@ -189,7 +188,7 @@ describe("the words", () => {
 			key: "esc=12",
 			label: "esc=12 の対応",
 		});
-		expect(forkSubject([needs(3)]).label).toBe("task=3 [task.stalled] の対応");
+		expect(forkSubject([needs(3)]).label).toBe("task=3 [task.idle] の対応");
 		expect(forkSubject([needs(3), needs(4)]).label).toBe("イベント 2 件の対応");
 	});
 
@@ -304,11 +303,11 @@ describe("the pool", () => {
 		await tick();
 		expect(run.started.map((one) => one.label)).toEqual([
 			"esc=1 の対応",
-			"task=8 [task.stalled] の対応",
+			"task=8 [task.idle] の対応",
 		]);
 		await run.finish("fork-1", "ok");
 		expect(run.started.map((one) => one.label).at(-1)).toBe(
-			"task=7 [task.stalled] の対応",
+			"task=7 [task.idle] の対応",
 		);
 	});
 
@@ -331,7 +330,7 @@ describe("the pool", () => {
 		// Then the rest, in the order they came.
 		await run.finish("fork-3", "ok");
 		expect(run.started.map((one) => one.label).at(-1)).toBe(
-			"task=10 [task.stalled] の対応",
+			"task=10 [task.idle] の対応",
 		);
 	});
 
@@ -341,7 +340,7 @@ describe("the pool", () => {
 			stale: (events) =>
 				events.every(
 					(one) =>
-						one.type === "task.stalled" &&
+						one.type === "task.idle" &&
 						gone.has(one.subject.kind === "task" ? one.subject.task.id : 0),
 				),
 		});
@@ -526,7 +525,7 @@ describe("the service with forks", () => {
 			forkDeliveries?: boolean;
 			/** A launch: off, the router restored with no session yet. */
 			launch?: boolean;
-			/** The invariant held over the task agents (`task.stalled`). */
+			/** The invariant held over the task agents (`task.idle`). */
 			invariant?: boolean;
 		} = {},
 	) {
@@ -651,7 +650,7 @@ describe("the service with forks", () => {
 		]);
 	});
 
-	it("keeps an answered task's idle agents from being a stall while its fork handles the answer, and a moment after", async () => {
+	it("shows an answered task 確認中 while its fork handles the answer, and 放置 (said) the instant the fork ends with nothing moving", async () => {
 		const run = world({ invariant: true });
 		run.service.assign(ORCH);
 		run.service.observe();
@@ -673,8 +672,8 @@ describe("the service with forks", () => {
 			agentId: WORKER,
 		});
 		const stalled = () =>
-			run.service.taskWire(run.service.task(task.id)!).needsAction ===
-			"stalled";
+			run.service.taskWire(run.service.task(task.id)!).needsAction === "idle";
+		const state = () => run.service.taskStates().get(task.id)?.kind;
 		await run.service.answer(one.id, "承認する");
 		await tick();
 		expect(run.started).toHaveLength(1);
@@ -685,16 +684,50 @@ describe("the service with forks", () => {
 		run.clock.now += 30 * 60_000;
 		run.service.observe();
 		expect(stalled()).toBe(false);
-		// It ended; the agent it told has not started: a moment yet.
+		expect(state()).toBe("checking");
+		// It ended and nothing moves the task: 放置, said at once — no grace.
 		run.agents[fork] = { ...run.agents[fork]!, status: "idle" };
 		run.service.observe();
 		await tick();
-		run.clock.now += HANDLED_SETTLE_MS - 1_000;
-		run.service.observe();
-		expect(stalled()).toBe(false);
-		run.clock.now += 2_000;
 		run.service.observe();
 		expect(stalled()).toBe(true);
+	});
+
+	it("holds deliveries about a task 処理中 in the event queue while its agent works, and go to a handler once it stops", async () => {
+		const run = world({ invariant: true });
+		run.service.assign(ORCH);
+		run.service.observe();
+		run.agents.push({
+			id: WORKER,
+			name: "worker",
+			workspaceId: "w",
+			workspaceLabel: "w",
+			status: "working",
+			stopping: false,
+		});
+		const task = run.service.newTask({ title: "移行" });
+		run.service.bindTask(task.id, [WORKER]);
+		run.service.observe();
+		const one = run.service.raise({
+			recommendation: { text: "承認する", reversible: true },
+			taskId: task.id,
+			title: "本番DB",
+			markdown: BODY,
+			agentId: WORKER,
+		});
+		await run.service.answer(one.id, "承認する");
+		await tick();
+		run.service.observe();
+		// Held: its agent works, so no handler starts, and it shows 処理中.
+		expect(run.started).toHaveLength(0);
+		expect(run.service.taskStates().get(task.id)?.kind).toBe("processing");
+		const at = run.agents.findIndex((agent) => agent.id === WORKER);
+		run.agents[at] = { ...run.agents[at]!, status: "idle" };
+		run.service.observe();
+		await tick();
+		// Released: the handler is on it now (確認中).
+		expect(run.started).toHaveLength(1);
+		expect(run.service.taskStates().get(task.id)?.kind).toBe("checking");
 	});
 
 	it("with fork_deliveries off, sends the answer to the orchestrator as before", async () => {
@@ -715,7 +748,7 @@ describe("the service with forks", () => {
 		expect(run.sent).toEqual([`esc=${String(one.id)} 「承認する」`]);
 	});
 	describe("a state still holding when its fork's turn ended", () => {
-		/** A task nobody is on: task.unowned, forked. */
+		/** A task nobody is on: task.idle, forked. */
 		async function unowned() {
 			const run = world({ invariant: true });
 			run.service.assign(ORCH);
@@ -726,52 +759,78 @@ describe("the service with forks", () => {
 			run.service.events.flush();
 			await tick();
 			expect(run.started.map((one) => one.label)).toEqual([
-				`task=${String(task.id)} [task.unowned] の対応`,
+				`task=${String(task.id)} [task.idle] の対応`,
 			]);
 			return { run, task };
 		}
 		const followUps = (run: ReturnType<typeof world>, id = "fork-1") =>
 			run.to.filter(([agent, text]) => agent === id && text.includes("追跡"));
 
-		it("gets exactly one follow-up into the same fork, its answer's first line logged", async () => {
+		const labels = (run: ReturnType<typeof world>) =>
+			run.started.map((one) => one.label);
+		// No clock moves: full sends the retry the moment it is queued.
+		const settleAll = async (run: ReturnType<typeof world>) => {
+			await tick();
+			run.service.observe();
+			run.service.events.flush();
+			await tick();
+		};
+
+		it("re-queues task.idle exactly once, at once, for a fresh handler, with no follow-up in the spent one", async () => {
 			const { run, task } = await unowned();
 			await run.turn("fork-1");
-			expect(followUps(run)).toHaveLength(1);
-			const [, text] = followUps(run)[0]!;
-			expect(text).toContain(
-				`task ${String(task.id)} は task.unowned のまま、あなたの処理が終わりました。この状態が続いているのは誤りです。`,
-			);
-			expect(text).toContain("「DevHub の不具合:」で始まるエスカレーション");
-			expect(text).toContain("(d) 正当に待つもの");
-			// The fork is still on it: its subject held, its row open.
-			expect(run.service.isFork("fork-1")).toBe(true);
-			// What it raises now was raised in the follow-up.
-			expect(
-				run.service.raise({
-					recommendation: { text: "承認する", reversible: true },
-					taskId: task.id,
-					title: "DevHub の不具合: 状態が違う",
-					markdown: BODY,
-					raisedBy: "fork-1",
-				}).cause,
-			).toEqual({
-				kinds: ["task.unowned"],
-				words: `task.unowned task=${String(task.id)}`,
-				fork: "fork-1",
-				followUp: true,
-			});
-			await run.turn("fork-1");
-			// Once: its next turn ends it, with no second follow-up.
-			expect(followUps(run)).toHaveLength(1);
+			await settleAll(run);
+			expect(followUps(run)).toHaveLength(0);
 			expect(run.service.isFork("fork-1")).toBe(false);
-			const notes = run.service
-				.eventLog(50)
-				.filter((one) => one.type === "fork.follow_up")
-				.map((one) => one.line);
-			expect(notes).toEqual([
-				expect.stringContaining("同じ fork に追跡を 1 回送った"),
-				`[fork.follow_up] task=${String(task.id)} [task.unowned] の対応: 答え「task の担当に渡した」`,
-			]);
+			const label = `task=${String(task.id)} [task.idle] の対応`;
+			expect(labels(run)).toEqual([label, label]);
+		});
+
+		it("waits for state_resend after a second fruitless pass, and never loops", async () => {
+			const { run, task } = await unowned();
+			await run.turn("fork-1");
+			await settleAll(run);
+			for (let pass = 0; pass < 5; pass++) {
+				await run.turn("fork-2");
+				await settleAll(run);
+			}
+			expect(labels(run)).toHaveLength(2);
+			// Said, handled twice, nothing queued: 放置 until state_resend.
+			expect(run.service.taskStates().get(task.id)).toEqual({ kind: "idle" });
+			// Nothing says it again on a clock.
+			run.clock.now += 31 * 60_000;
+			await settleAll(run);
+			expect(
+				labels(run).filter((one) => one.includes("task.idle")),
+			).toHaveLength(2);
+		});
+
+		it("gets its one immediate retry back after a real change of state", async () => {
+			const { run, task } = await unowned();
+			await run.turn("fork-1");
+			await settleAll(run);
+			await run.turn("fork-2");
+			await settleAll(run);
+			expect(labels(run)).toHaveLength(2);
+			// An agent takes it up and stops: a new episode, said at once.
+			run.agents.push({
+				id: WORKER,
+				name: "worker",
+				workspaceId: "w",
+				workspaceLabel: "w",
+				status: "working",
+				stopping: false,
+			});
+			run.service.bindTask(task.id, [WORKER]);
+			await settleAll(run);
+			const at = run.agents.findIndex((one) => one.id === WORKER);
+			run.agents[at] = { ...run.agents[at]!, status: "idle" };
+			await settleAll(run);
+			expect(labels(run)).toHaveLength(3);
+			// And its fruitless pass is retried once more.
+			await run.turn("fork-3");
+			await settleAll(run);
+			expect(labels(run)).toHaveLength(4);
 		});
 
 		it("gets none once the state cleared", async () => {
@@ -843,8 +902,8 @@ describe("the service with forks", () => {
 			run.service.events.flush();
 			await tick();
 			expect(ask(run, task.id, "fork-1").cause).toEqual({
-				kinds: ["task.unowned"],
-				words: `task.unowned task=${String(task.id)}`,
+				kinds: ["task.idle"],
+				words: `task.idle task=${String(task.id)}`,
 				fork: "fork-1",
 			});
 		});

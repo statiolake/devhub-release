@@ -137,3 +137,29 @@ describe("a document's scroll in motion", () => {
     ]);
   });
 });
+
+describe("a document's wheel curve", () => {
+  it("moves a notch most in its first frame, and a notch mid-glide never slows it", () => {
+    const m = newMotion(0);
+    wheelBy(m, 120, 0, LINE, MAX);
+    const shown: number[] = [0];
+    for (let t = 16; t <= 400; t += 16) {
+      // The next notch 40 ms on, mid-glide, between two frames.
+      if (t === 48) wheelBy(m, 120, 40, LINE, MAX);
+      frame(m, t);
+      shown.push(m.top);
+    }
+    const steps = shown.slice(1).map((s, i) => s - shown[i]!);
+    // The first frame is a third of the notch.
+    expect(steps[0]! / 120).toBeGreaterThanOrEqual(0.3);
+    expect(steps[0]! / 120).toBeLessThanOrEqual(0.4);
+    // The frames the notch comes in move more than the one before it:
+    // taken on at speed, not started again from rest.
+    expect(steps[2]!).toBeGreaterThanOrEqual(steps[1]!);
+    expect(steps[3]!).toBeGreaterThanOrEqual(steps[2]!);
+    // From there it only slows, onto both notches.
+    for (let i = 4; i < steps.length; i += 1)
+      expect(steps[i]!).toBeLessThanOrEqual(steps[i - 1]! + 1e-9);
+    expect(m.top).toBe(240);
+  });
+});

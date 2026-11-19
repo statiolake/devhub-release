@@ -55,8 +55,19 @@ describe("the Agent panes' zoom keys", () => {
 		expect(terminalZoomFor(AGENTS, SHIFT_ZERO)).toBe("reset");
 	});
 
-	it("leaves plain Cmd+0 to the terminal", () => {
-		expect(terminalZoomFor(AGENTS, stroke("Digit0", "0"))).toBeUndefined();
+	/**
+	 * A tmux pane and a composer send nothing for a Command chord, so plain
+	 * Cmd+0 takes nothing from them; a Neovim is typed `<D-0>`, which its
+	 * config may map, so over a Neovim it is left to Neovim.
+	 */
+	it("forgets the zoom on plain Cmd+0 too, unless a Neovim has the keys", () => {
+		const zero = stroke("Digit0", "0");
+		const pane = `${SHELL_ORIGIN}/pane.html#ws%3A1`;
+		expect(terminalZoomFor(AGENTS, zero)).toBe("reset");
+		expect(terminalZoomFor(pane, zero)).toBe("reset");
+		expect(terminalZoomFor(pane, zero, true)).toBeUndefined();
+		// Cmd+Shift+0 is the reset that works over a Neovim as well.
+		expect(terminalZoomFor(pane, SHIFT_ZERO, true)).toBe("reset");
 	});
 
 	/**
@@ -76,6 +87,7 @@ describe("the Agent panes' zoom keys", () => {
 			expect(terminalZoomFor(url, US_SHIFT_MINUS)).toBeUndefined();
 			expect(terminalZoomFor(url, US_MINUS)).toBeUndefined();
 			expect(terminalZoomFor(url, SHIFT_ZERO)).toBeUndefined();
+			expect(terminalZoomFor(url, stroke("Digit0", "0"))).toBeUndefined();
 		}
 	});
 
@@ -91,7 +103,7 @@ describe("the Agent panes' zoom keys", () => {
 		).toBeUndefined();
 	});
 
-	it("means nothing for a key that is not one of the two", () => {
+	it("means nothing for a key that is not one of the four", () => {
 		expect(terminalZoomFor(AGENTS, stroke("Equal", "="))).toBeUndefined();
 		expect(terminalZoomFor(AGENTS, stroke("Digit1", "1"))).toBeUndefined();
 	});

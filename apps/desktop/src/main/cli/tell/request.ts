@@ -14,6 +14,7 @@
  * request names.
  */
 
+import { browserReadsStdin } from "../../browser/cliCommand.js";
 import { posix } from "node:path";
 import { expandPath } from "../resolve.js";
 import {
@@ -66,6 +67,7 @@ export function tellFromWords(
 		command = withStdinText(command, stdin);
 	}
 	command = expandTellPaths(command, cwd, home);
+	if (command.verb === "browser") command = { ...command, cwd };
 	const wanted = attachedPaths(command);
 	if (wanted.length > 0) {
 		const missing = wanted.filter((path) => files?.[path] === undefined);
@@ -90,8 +92,29 @@ function attachmentsOf(command: TellCommand): readonly TellAttachment[] {
 	}
 }
 
+/** `browser run <file>`: the script, read where the command ran (a host's own file there). */
+function browserScriptPath(command: TellCommand): string | undefined {
+	if (command.verb !== "browser") return undefined;
+	const at = scriptWordAt(command.words);
+	const path = at === undefined ? undefined : command.words[at];
+	return path === undefined || path === "-" ? undefined : path;
+}
+
+/** Where in `run`'s words the script is: the one word that is not `--timeout` or its value. */
+function scriptWordAt(words: readonly string[]): number | undefined {
+	if (words[0] !== "run") return undefined;
+	for (let at = 1; at < words.length; at += 1) {
+		const word = words[at]!;
+		if (word === "--timeout") at += 1;
+		else if (!word.startsWith("--")) return at;
+	}
+	return undefined;
+}
+
 /** The files the command attaches, by absolute path, each once. */
 function attachedPaths(command: TellCommand): readonly string[] {
+	const script = browserScriptPath(command);
+	if (script !== undefined) return [script];
 	return [
 		...new Set(
 			attachmentsOf(command).flatMap((one) =>
@@ -118,6 +141,12 @@ function withAttachedFiles(
 			return { ...command, attachments: filled(command.attachments)! };
 		case "attachment-add":
 			return { ...command, attachments: filled(command.attachments)! };
+		case "browser": {
+			const script = browserScriptPath(command);
+			return script === undefined
+				? command
+				: { ...command, files: { [script]: files[script]! } };
+		}
 		default:
 			return command;
 	}
@@ -152,6 +181,13 @@ function expandTellPaths(
 			return command.root === undefined
 				? command
 				: { ...command, root: expandPath(command.root, cwd, home) };
+		case "browser": {
+			const at = scriptWordAt(command.words);
+			if (at === undefined || command.words[at] === "-") return command;
+			const words = [...command.words];
+			words[at] = posix.normalize(expandPath(words[at]!, cwd, home));
+			return { ...command, words };
+		}
 		case "link":
 			return command.kind === "file" && command.target !== undefined
 				? { ...command, target: expandPath(command.target, cwd, home) }
@@ -240,6 +276,9 @@ export function withStdinText(
 				: command;
 		case "escalation-new":
 			return command.body === STDIN_TEXT ? { ...command, body: text } : command;
+		case "browser":
+			// Exactly as piped: the text an Agent types, or the function it runs.
+			return browserReadsStdin(command.words) ? { ...command, stdin } : command;
 		default:
 			return command;
 	}
@@ -259,6 +298,8 @@ function readsStdin(command: TellCommand): boolean {
 			return command.prompt === STDIN_TEXT;
 		case "escalation-new":
 			return command.body === STDIN_TEXT;
+		case "browser":
+			return browserReadsStdin(command.words);
 		default:
 			return false;
 	}

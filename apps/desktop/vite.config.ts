@@ -46,6 +46,7 @@ export default defineConfig({
         ),
         pane: fileURLToPath(new URL("./pane.html", import.meta.url)),
         tooltip: fileURLToPath(new URL("./tooltip.html", import.meta.url)),
+        side: fileURLToPath(new URL("./side.html", import.meta.url)),
         settings: fileURLToPath(new URL("./settings.html", import.meta.url)),
         "task-manager": fileURLToPath(
           new URL("./task-manager.html", import.meta.url),

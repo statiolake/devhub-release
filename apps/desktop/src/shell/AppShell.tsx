@@ -149,6 +149,11 @@ function Workbench() {
         sidebarCollapsed={state.snapshot.sidebar.collapsed}
         canGoBack={state.snapshot.history?.canGoBack ?? false}
         canGoForward={state.snapshot.history?.canGoForward ?? false}
+        sideShown={state.snapshot.sideShown === true}
+        sideAvailable={
+          state.snapshot.selection.context.kind === "agent" &&
+          state.snapshot.selection.presentation !== "beside"
+        }
         onDispatch={onDispatch}
       />
       {/* And the same band in the other chrome, where there is no bar to be

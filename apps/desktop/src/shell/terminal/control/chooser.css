@@ -77,6 +77,9 @@
 }
 
 .control-chooser .picker-results {
+  /* A list over other things stops at its ends: the rest of a wheel
+     gesture does not scroll what is behind it. */
+  overscroll-behavior: contain;
   overflow-y: auto;
   margin: 0;
 }
@@ -128,5 +131,5 @@
   place-items: center;
   pointer-events: none;
   color: var(--numbers-ink);
-  font: 600 48px var(--font-ui, system-ui, sans-serif);
+  font: 600 48px / var(--line-height-ui) var(--font-ui, system-ui, sans-serif);
 }

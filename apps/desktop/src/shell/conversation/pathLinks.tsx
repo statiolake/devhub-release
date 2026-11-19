@@ -63,6 +63,19 @@ export class PathLinks {
     private readonly reportFailure: (error: unknown) => void,
   ) {}
 
+  /**
+   * Start from what `previous` knew, and ask about all of it again — where
+   * it is looked for has changed (an Orchestrator task's folders: another
+   * agent bound, a Workspace opened). Each word keeps its look while it is
+   * asked about, and changes only if the answer does: a link is never drawn
+   * as plain text for the time a check takes.
+   */
+  adopt(previous: PathLinks): this {
+    for (const [key, file] of previous.#known) this.#known.set(key, file);
+    for (const [key, asked] of previous.#asked) this.#ask(key, ...asked);
+    return this;
+  }
+
   /** The file `path` names, `null` for none, `undefined` until main has said. */
   file(cwd: string | undefined, path: string): string | null | undefined {
     return this.#known.get(keyOf(cwd, path));

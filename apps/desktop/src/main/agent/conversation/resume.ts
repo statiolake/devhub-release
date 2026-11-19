@@ -1347,7 +1347,120 @@ export async function claudeHistory(
 			),
 		];
 	}
-	return claudeHistoryLines(session, text);
+	return [
+		...claudeHistoryLines(session, text),
+		...(await workflowEnds(runtime, `${directory}/${session}`, text)),
+	];
+}
+
+/** The largest workflow record DevHub reads back. */
+const MAX_WORKFLOW_BYTES = 4 * 1024 * 1024;
+
+/**
+ * How each workflow the session ran ended, as the `task_notification` the
+ * live CLI printed for it: the session file keeps only the Workflow call's
+ * launch (`toolUseResult` {status: "async_launched", taskType:
+ * "local_workflow", runId, taskId}), and claude 2.1.328 keeps the run's
+ * final phases and agents in `<session>/workflows/<runId>.json`. A run whose
+ * record is gone or unreadable is left as its call drew it.
+ */
+export async function workflowEnds(
+	runtime: Pick<Runtime, "readTextFile">,
+	sessionDirectory: string,
+	text: string,
+): Promise<readonly string[]> {
+	const launches = workflowLaunches(text);
+	const lines: string[] = [];
+	for (const launch of launches) {
+		let record: Record<string, unknown>;
+		try {
+			const read = await runtime.readTextFile(
+				`${sessionDirectory}/workflows/${launch.runId}.json`,
+				MAX_WORKFLOW_BYTES,
+			);
+			const parsed: unknown = JSON.parse(read);
+			if (typeof parsed !== "object" || parsed === null) continue;
+			record = parsed as Record<string, unknown>;
+		} catch {
+			continue;
+		}
+		const status = record["status"];
+		if (status !== "completed" && status !== "failed" && status !== "killed")
+			continue;
+		lines.push(
+			JSON.stringify({
+				type: "system",
+				subtype: "task_notification",
+				task_id: launch.taskId,
+				tool_use_id: launch.toolUseId,
+				task_type: "local_workflow",
+				workflow_name: record["workflowName"],
+				description: record["summary"],
+				status: status === "killed" ? "stopped" : status,
+				summary:
+					typeof record["summary"] === "string"
+						? `Dynamic workflow "${record["summary"]}" ${status}`
+						: undefined,
+				usage: {
+					total_tokens: record["totalTokens"],
+					duration_ms: record["durationMs"],
+				},
+				workflow_progress: Array.isArray(record["workflowProgress"])
+					? record["workflowProgress"]
+					: undefined,
+			}),
+		);
+	}
+	return lines;
+}
+
+/** The workflows a session file's Workflow calls launched. */
+export function workflowLaunches(text: string): readonly {
+	readonly runId: string;
+	readonly taskId: string;
+	readonly toolUseId: string;
+}[] {
+	const found = new Map<
+		string,
+		{ runId: string; taskId: string; toolUseId: string }
+	>();
+	for (const line of text.split("\n")) {
+		if (!line.includes("local_workflow")) continue;
+		let record: Record<string, unknown>;
+		try {
+			record = JSON.parse(line) as Record<string, unknown>;
+		} catch {
+			continue;
+		}
+		const result = record["toolUseResult"] as
+			| Record<string, unknown>
+			| undefined;
+		if (
+			typeof result !== "object" ||
+			result === null ||
+			result["taskType"] !== "local_workflow" ||
+			typeof result["runId"] !== "string" ||
+			typeof result["taskId"] !== "string" ||
+			!/^[\w.-]+$/u.test(result["runId"])
+		)
+			continue;
+		const content = (
+			record["message"] as Record<string, unknown> | undefined
+		)?.["content"];
+		const block = Array.isArray(content)
+			? (content as Record<string, unknown>[]).find(
+					(each) => each?.["type"] === "tool_result",
+				)
+			: undefined;
+		const toolUseId = block?.["tool_use_id"];
+		if (typeof toolUseId !== "string") continue;
+		found.set(result["runId"], {
+			runId: result["runId"],
+			taskId: result["taskId"],
+			toolUseId,
+		});
+	}
+	return [...found.values()];
 }
 
 /**
@@ -1523,7 +1636,32 @@ function historyWarning(content: string): string {
  * A session file's system record, in the shape stream-json prints the same
  * event: the compaction's metadata under the name and keys the wire uses.
  */
+/**
+ * The system events a session file keeps in the CLI's own field names
+ * (`originalModel`), which stream-json prints snake_case (`original_model`).
+ */
+const SNAKE_CASED = new Set([
+	"model_refusal_fallback",
+	"model_fallback",
+	"model_consent_fallback",
+	"model_refusal_no_fallback",
+]);
+
+function snakeCased(record: Record<string, unknown>): Record<string, unknown> {
+	return Object.fromEntries(
+		Object.entries(record).map(([key, value]) => [
+			key.replace(/[A-Z]/gu, (letter) => `_${letter.toLowerCase()}`),
+			value,
+		]),
+	);
+}
+
 function systemEvent(record: Record<string, unknown>): Record<string, unknown> {
+	if (
+		typeof record["subtype"] === "string" &&
+		SNAKE_CASED.has(record["subtype"])
+	)
+		return snakeCased(record);
 	const { compactMetadata, ...rest } = record;
 	if (compactMetadata === undefined || compactMetadata === null) return rest;
 	const metadata = compactMetadata as Record<string, unknown>;

@@ -41,6 +41,7 @@ import {
 } from "./domain.js";
 import type { AppErrorWire } from "../ipc/appShell.js";
 import type { AppSnapshot, PaneFocusTarget } from "./appModel.js";
+import type { SideTab } from "./sideArea.js";
 import type { OrchestratorView } from "./orchestratorView.js";
 import type { SmartButtonsSpot } from "./smartButtons.js";
 import type { TerminalZoomDirection } from "./terminalZoom.js";
@@ -350,14 +351,12 @@ export type UserIntent =
    *
    * Raised only in main, by the key router: these keys are answered in front
    * of every surface (`main/shell/terminalZoom.ts`) and there is no page that
-   * can ask for this, which is why it is not on the wire. `base` is the size
-   * `settings.toml` names — the model is told it rather than reading it,
-   * because settings are not the model's.
+   * can ask for this, which is why it is not on the wire. The zoom is a
+   * scale, so the size `settings.toml` names is not needed to take a step.
    */
   | {
       readonly type: "terminal_zoom";
       readonly direction: TerminalZoomDirection;
-      readonly base: number;
     }
   | { readonly type: "resize_split"; readonly ratio: number }
   /** The Orchestrator's board against its conversation, dragged to `share`. */
@@ -541,8 +540,6 @@ export type UserIntent =
   | {
       readonly type: "confirm_stop_agent";
       readonly confirmationId: ConfirmationId;
-      /** Move its terminal to the Workspace's editor terminal, not close it. */
-      readonly moveTerminal?: boolean;
     }
   | { readonly type: "retry_stop_agent"; readonly agentId: AgentId }
   /**
@@ -615,52 +612,22 @@ export type UserIntent =
       readonly workspaces: readonly WorkspaceTerminalObservation[];
     }
   /**
-   * An Agent's terminal session is up; it is shown (`model/agentTerminal.ts`).
-   *
-   * Raised in main once the session exists — the id names a session main
-   * made or found, so it is a result and not something a page can ask for. A
-   * page asks with `Cmd+Q V` or the CLI, both of which come to main first.
+   * The right area shown or hidden (`model/sideArea.ts`) — one switch, as
+   * the Sidebar's — and a Workspace's area turned to `tab`.
    */
   | {
-      readonly type: "agent_terminal_opened";
-      readonly agentId: AgentId;
-      readonly terminalId: string;
+      readonly type: "side_area_shown";
+      readonly shown: boolean;
+      readonly workspaceId?: WorkspaceId;
+      readonly tab?: SideTab;
       readonly focus: boolean;
     }
-  /** An Agent's terminal pane shown or hidden; its session runs on. */
-  | {
-      readonly type: "agent_terminal_shown";
-      readonly agentId: AgentId;
-      readonly open: boolean;
-      readonly focus: boolean;
-    }
-  /** An Agent's terminal is gone: it was closed, and its session with it. */
-  | { readonly type: "agent_terminal_closed"; readonly agentId: AgentId }
-  /**
-   * The divider between an Agent and its terminal, dragged to `share`: left
-   * of it beside a full Agent, or — `stacked` — above it under a split's.
-   */
-  | {
-      readonly type: "resize_agent_terminal";
-      readonly agentId: AgentId;
-      readonly share: number;
-      readonly stacked?: boolean;
-    }
+  /** The divider between a full Agent and the right area, dragged to `share`. */
+  | { readonly type: "resize_side_area"; readonly share: number }
   /** The keyboard into one pane on screen — a click into it, or a chord. */
   | { readonly type: "focus_pane"; readonly target: PaneFocusTarget }
   /** `Cmd+Q O`: the next pane on screen. */
   | { readonly type: "cycle_pane_focus"; readonly direction: 1 | -1 }
-  /**
-   * One machine's reading of which Agent terminals still have a session.
-   * Every Workspace on that machine is in `workspaces`; `since` is when the
-   * reading began, in main's clock (see `AppModel.observePaneTerminals`).
-   */
-  | {
-      readonly type: "pane_terminals_observed";
-      readonly workspaces: readonly WorkspaceId[];
-      readonly alive: readonly string[];
-      readonly since: number;
-    }
   | { readonly type: "window_closed" }
   | { readonly type: "quit" };
 
@@ -909,8 +876,6 @@ export type ConfirmationOutcomePurpose =
   | {
       readonly kind: "agent_stop";
       readonly agentId: AgentId;
-      /** It has a terminal open: the sheet offers to move it to the editor. */
-      readonly terminal: boolean;
     }
   | {
       readonly kind: "agent_continue";

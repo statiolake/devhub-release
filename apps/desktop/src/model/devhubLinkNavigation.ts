@@ -98,7 +98,15 @@ export async function navigateLink(
     case "orchestrator":
       await select({ kind: "orchestrator" });
       return;
+    // A task: its node's popover over the diagram (a done one, not drawn,
+    // its full page). A question: its task's full page, to answer it.
     case "task":
+      await ports.dispatch({
+        type: "show_orchestrator_view",
+        view: { kind: "graph", popover: `t${String(target.task.id)}` },
+        reason: "explicit",
+      });
+      return;
     case "escalation":
       await ports.dispatch({
         type: "show_orchestrator_view",

@@ -150,12 +150,11 @@ export const DELIVERY_CLASSES: Readonly<Record<DeliveryKind, DeliveryClass>> = {
 	"custom.*": "batched",
 	"escalation.withdrawn": "batched",
 	"plan.review": "batched",
-	"task.stalled": "state",
 	"gate.stalled": "state",
 	"gate.check": "state",
 	"agent.untasked": "state",
 	"item.unowned": "state",
-	"task.unowned": "both",
+	"task.idle": "both",
 	"task.maybe_done": "both",
 };
 
@@ -172,8 +171,7 @@ export function deliveryKindOf(event: OrchestratorEvent): DeliveryKind {
 		case "request":
 		case "agent_managed":
 		case "agent_unmanaged":
-		case "task.unowned":
-		case "task.stalled":
+		case "task.idle":
 		case "gate.stalled":
 		case "gate.check":
 		case "agent.untasked":

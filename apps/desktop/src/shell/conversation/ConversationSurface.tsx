@@ -449,8 +449,9 @@ export function ConversationSurface({
     [subagents.all, maximize, reveal],
   );
 
-  // One size for the whole page, a step from the terminal's, zoom included,
-  // so Cmd+- on the Agents page scales a GUI Agent as it does a TUI one.
+  // One size for the whole page, a step from the terminal's. The zoom is not
+  // in it: Cmd+- scales this whole page as it scales a TUI Agent's
+  // (`model/terminalZoom.ts`), so the composer and the gaps grow with it.
   const fontSize = conversationFontSize(
     appearance?.terminalFontSize ?? DEFAULT_FONT_SIZE,
   );

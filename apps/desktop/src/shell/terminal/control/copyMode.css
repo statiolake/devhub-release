@@ -30,6 +30,8 @@
   background: var(--copy-badge-ground);
   color: var(--copy-badge-ink);
   font: 11px/18px var(--font-mono);
+  text-autospace: no-autospace;
+  text-spacing-trim: space-all;
   pointer-events: none;
   white-space: pre;
 }

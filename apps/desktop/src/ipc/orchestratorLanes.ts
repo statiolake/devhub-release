@@ -24,7 +24,11 @@
  *    `background`, `waiting` on a prompt, `unknown` while it is read);
  * 3. 待機 — one is 待機, or one of its Agents needs action with no task
  *    (stopped, bound to nothing: the △ says so);
- * 4. 完了 — nothing about it is open: its tasks are done, or it has none.
+ * 4. done (`closed`) — nothing about it is open: its tasks are done, or it
+ *    has none. Not a lane of its own (the person: 「完了タスクは消して」):
+ *    DevHub closes such a Workspace when nothing would be lost
+ *    (`main/orchestrator/autoClose.ts`); until then, or when it is not safe,
+ *    it is drawn in 待機 with 要整理 and the reason (`board.tidy`).
  *
  * Needing action (要対応) is not a place: it is the △ on the row
  * (`agentStates.needsAction`), wherever the row stands.
@@ -46,35 +50,24 @@ export interface LaneSpec {
 	readonly title: string;
 	/** What it means, for the tooltip. */
 	readonly hint: string;
-	/** Folded when the session starts: 完了, as on the board. */
-	readonly startsFolded: boolean;
 }
 
-/** In the board's order. */
+/** In the board's order: the lanes drawn (done is drawn in 待機). */
 export const LANES: readonly LaneSpec[] = [
 	{
 		id: "ask",
 		title: "回答待ち",
 		hint: "Its task has a question waiting for your answer.",
-		startsFolded: false,
 	},
 	{
 		id: "progress",
 		title: "処理中",
 		hint: "Its task is in progress, or an agent is at work.",
-		startsFolded: false,
 	},
 	{
 		id: "waiting",
 		title: "待機",
 		hint: "Its task is parked by the orchestrator, or it has no task yet.",
-		startsFolded: false,
-	},
-	{
-		id: "closed",
-		title: "完了",
-		hint: "Nothing open: its tasks are done, or it has none left.",
-		startsFolded: true,
 	},
 ];
 
@@ -155,7 +148,14 @@ export function orchestratorItems(
 	>,
 	board: LaneBoard,
 ): readonly OrchestratorItem[] {
-	const { orchestrator, managed } = sidebarWorkspaces(snapshot);
+	const sides = sidebarWorkspaces(snapshot);
+	const { orchestrator } = sides;
+	// Every agent the orchestrator runs is under its row: Scratch never is
+	// managed, but an agent of the orchestrator's in it is drawn here, in
+	// Scratch's item, and Scratch's own row keeps the person's.
+	const managed = sides.scratch.agents.some((agent) => agent.managed === true)
+		? [...sides.managed, sides.scratch]
+		: sides.managed;
 	const helpers: OrchestratorItem[] =
 		orchestrator === undefined
 			? []
@@ -172,9 +172,13 @@ export function orchestratorItems(
 		kind: "workspace",
 		key: `workspace:${workspace.id}`,
 		workspace,
+		// Its managed agents: an agent of the person's own in it is drawn
+		// among the person's rows (`holdsOwnAgents`), and is not the
+		// orchestrator's work.
 		lane: laneOf(
 			workspace.agents.filter(
-				(agent) => agent.id !== snapshot.orchestratorAgentId,
+				(agent) =>
+					agent.id !== snapshot.orchestratorAgentId && agent.managed === true,
 			),
 			workspace.id,
 			board,
@@ -198,6 +202,11 @@ export function groupByLane<T>(
 ): readonly LaneGroup<T>[] {
 	return LANES.map((lane) => ({
 		lane,
-		items: items.filter((item) => laneOfItem(item) === lane.id),
+		items: items.filter((item) => shownLane(laneOfItem(item)) === lane.id),
 	})).filter((group) => group.items.length > 0);
+}
+
+/** The lane an item is drawn in: done (`closed`) is drawn in 待機, 要整理. */
+export function shownLane(lane: LaneId): LaneId {
+	return lane === "closed" ? "waiting" : lane;
 }

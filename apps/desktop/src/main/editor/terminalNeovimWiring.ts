@@ -9,11 +9,7 @@ import { mkdir } from "node:fs/promises";
 import { NeovimClient } from "./neovimRpc.js";
 import { PUBLISH_THEME_LUA } from "./managedNeovim.js";
 import { forwardedSocketPath } from "./neovimMachines.js";
-import {
-	parseSocketReading,
-	TerminalNeovims,
-	type OverlayTerminal,
-} from "./terminalNeovims.js";
+import { parseSocketReading, TerminalNeovims } from "./terminalNeovims.js";
 import type { TmuxTerminalRuntime } from "../terminal/tmux.js";
 import type { Runtime, RuntimeId } from "../runtime/runtime.js";
 import type { ShellWindow } from "../shell/shellWindow.js";
@@ -21,7 +17,6 @@ import {
 	themeEnvironment,
 	type PublishedTheme,
 } from "../../model/publishedTheme.js";
-import type { AgentTerminal } from "../../model/agentTerminal.js";
 
 export interface TerminalNeovimWiringOptions {
 	readonly tmuxOf: (machine: RuntimeId) => Promise<TmuxTerminalRuntime>;
@@ -139,17 +134,4 @@ export function wireTerminalNeovims(
 	});
 	options.shell()?.setTerminalNeovimHooks(neovims);
 	return neovims;
-}
-
-/** The Agent terminals there are, on their machines, for `setTerminals`. */
-export function overlayTerminals<Terminal extends AgentTerminal>(
-	terminals: readonly Terminal[],
-	machineOf: (terminal: Terminal) => RuntimeId | undefined,
-): OverlayTerminal[] {
-	return terminals.flatMap((terminal) => {
-		const machine = machineOf(terminal);
-		return machine === undefined
-			? []
-			: [{ terminalId: terminal.terminalId, machine }];
-	});
 }

@@ -409,7 +409,7 @@ every managed agent is bound to a task; every open item assigned to you on
 the registered Projects (an Issue or a pull request card: one thing to
 DevHub; none registered, none) is linked by a task — and says each subject
 that breaks it as a state of its own type, a short paragraph that stands
-alone — what it is, what to do and what settles it, `[task.stalled] task=12「…」 ws=web — 担当 … が止まっていて、誰も進めていない。…`
+alone — what it is, what to do and what settles it, `[task.idle] task=12「…」 ws=web — 担当 … が止まった。… 放置: … 誰も進めていない。…`
 — at most every `delivery_interval` (5m), each line to a fork of its own,
 and again every `state_resend` (30m) while it still holds. Tasks wait in a
 run queue (`task order`) for one of `max_running` slots (5; a task

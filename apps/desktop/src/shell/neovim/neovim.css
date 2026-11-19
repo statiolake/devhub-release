@@ -208,6 +208,13 @@
   will-change: transform;
 }
 
+/* The page past Neovim's grid (page.ts): rows Neovim has not drawn yet,
+   under the ghost and the canvas, ghosted until Neovim's own replace them
+   in place. */
+.nvim-scroll-port > .nvim-scroll-page {
+  filter: blur(0.6px);
+}
+
 /*
  * Floats: one shadow per panel of them (`floats.ts`: floats edge to edge
  * are one panel, a float alone is one too), under the union of their
@@ -344,10 +351,12 @@
   pointer-events: none;
 }
 
-/* Where the IME's candidate window opens; nothing of it is seen. */
+/* Where the IME's candidate window opens; nothing of it is seen. The
+   preedit's twin, on its cells (`imeTextarea.ts`). */
 .nvim-input {
   position: absolute;
   z-index: -1;
+  pointer-events: none;
   width: 1px;
   padding: 0;
   border: 0;
@@ -569,6 +578,8 @@
   display: block;
   margin-top: 4px;
   font-family: var(--nvim-grid-font);
+  text-autospace: no-autospace;
+  text-spacing-trim: space-all;
   font-size: 12px;
   white-space: pre-wrap;
   overflow-wrap: anywhere;
@@ -638,6 +649,8 @@
 
 .nvim-prompt-bar-question code {
   font-family: var(--nvim-grid-font);
+  text-autospace: no-autospace;
+  text-spacing-trim: space-all;
   color: var(--accent);
 }
 
@@ -1199,6 +1212,8 @@
 /* Code in the grid's face (the guifont), as in the buffer. */
 .nvim-popup .nvc-markdown code {
   font-family: var(--nvim-grid-font);
+  text-autospace: no-autospace;
+  text-spacing-trim: space-all;
 }
 
 .nvim-popup .nvim-rich-code {

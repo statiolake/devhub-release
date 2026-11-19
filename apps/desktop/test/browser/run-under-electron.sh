@@ -1,0 +1,27 @@
+#!/usr/bin/env bash
+# DevHub's browser, end to end, in DevHub's own Electron (not as Node: it
+# needs WebContentsViews, their debugger and a display): the attacks on
+# DevHub's own UI refused through both roads, a hidden tab driven, the
+# on/off switch, take-over, incognito, and Playwright over the CDP endpoint.
+# Under xvfb-run on Linux when there is no display.
+set -euo pipefail
+
+TEST_DIR="$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)"
+APP_DIR="$(cd "$TEST_DIR/../.." && pwd)"
+
+ELECTRON="$("$APP_DIR/scripts/electron-path.sh")"
+if [ ! -x "$ELECTRON" ]; then
+	echo "no Electron at $ELECTRON — run 'pnpm install'" >&2
+	exit 1
+fi
+
+"$APP_DIR/node_modules/.bin/tsgo" -p "$TEST_DIR/tsconfig.json"
+
+args=()
+# Chromium refuses to run as root with its sandbox on.
+[ "$(id -u)" = 0 ] && args+=(--no-sandbox)
+run=("$ELECTRON" "${args[@]}" "$TEST_DIR/browser-under-electron.mjs")
+if [ "$(uname -s)" = Linux ] && [ -z "${DISPLAY:-}" ]; then
+	run=(xvfb-run -a -s "-screen 0 1280x1024x24" "${run[@]}")
+fi
+"${run[@]}"

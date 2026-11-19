@@ -13,7 +13,11 @@
  * Pure: `controlClient.ts` asks and sends.
  */
 
-import type { CopySpan } from "../../../ipc/terminalControl.js";
+import {
+	copySelectionSpans,
+	type CopySelection,
+	type CopySpan,
+} from "../../../ipc/terminalControl.js";
 
 const FIELD = "\u001f";
 
@@ -47,12 +51,8 @@ export interface CopyState {
 	/** The mode's history size: its absolute line `hsize + y` is row `y`. */
 	readonly history: number;
 	readonly cursor: { readonly x: number; readonly y: number };
-	readonly selection?: {
-		readonly start: { readonly x: number; readonly y: number };
-		readonly end: { readonly x: number; readonly y: number };
-		readonly rectangle: boolean;
-		readonly line: boolean;
-	};
+	/** On the history's lines: `selection_start_y` is `hsize + cy - oy`. */
+	readonly selection?: CopySelection;
 	/** The search's string, while a search is shown. */
 	readonly search?: string;
 	readonly width: number;
@@ -116,38 +116,18 @@ export function copyCapture(state: CopyState, target: string): string[] {
 }
 
 /**
- * The selection as spans of the rows shown, as tmux's
- * `screen_check_selection` takes it: inclusive at both ends, whole rows
- * between; a rectangle the same columns on every row; a line selection
- * whole lines.
+ * The selection as spans of the rows the state shows
+ * (`copySelectionSpans`, the view's top line `history - scroll`).
  */
 export function selectionSpans(state: CopyState): CopySpan[] {
 	const sel = state.selection;
 	if (sel === undefined) return [];
-	const top = state.history - state.scroll;
-	let [a, b] = [sel.start, sel.end];
-	if (b.y < a.y || (b.y === a.y && b.x < a.x)) [a, b] = [b, a];
-	const spans: CopySpan[] = [];
-	const last = state.width - 1;
-	for (let abs = a.y; abs <= b.y; abs++) {
-		const y = abs - top;
-		if (y < 0 || y >= state.height) continue;
-		let x0: number;
-		let x1: number;
-		if (sel.line) {
-			x0 = 0;
-			x1 = last;
-		} else if (sel.rectangle) {
-			x0 = Math.min(sel.start.x, sel.end.x);
-			x1 = Math.max(sel.start.x, sel.end.x);
-		} else {
-			x0 = abs === a.y ? a.x : 0;
-			x1 = abs === b.y ? b.x : last;
-		}
-		if (x1 >= x0)
-			spans.push({ y, x0: Math.max(0, x0), x1: Math.min(last, x1) });
-	}
-	return spans;
+	return copySelectionSpans(
+		sel,
+		state.history - state.scroll,
+		state.height,
+		state.width,
+	);
 }
 
 /** Where the search's string is on the rows shown, as plain text. */

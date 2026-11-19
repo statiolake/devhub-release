@@ -172,7 +172,10 @@ import {
 	type WorktreeDisposition,
 } from "../../model/intents.js";
 import { closingDeletesWorktree } from "../../model/worktrees.js";
-import { zoomedTerminalFontSize } from "../../model/terminalZoom.js";
+import { orchestratorItems } from "../../ipc/orchestratorLanes.js";
+import { DecisionLog } from "../orchestrator/decisions.js";
+import { AutoCloser, type DoneWorkspace } from "../orchestrator/autoClose.js";
+import { terminalZoomFactor } from "../../model/terminalZoom.js";
 import {
 	agentSubject,
 	portRefusal,
@@ -221,15 +224,17 @@ import {
 	type ContentFocus,
 	type ShellWindow,
 } from "./shellWindow.js";
-import type { KeyboardHalf, SurfaceArrangement } from "./windowLayout.js";
+import {
+	SIDE_STRIP_HEIGHT,
+	type KeyboardHalf,
+	type SurfaceArrangement,
+} from "./windowLayout.js";
 import {
 	BoardTerminalKeys,
 	orchestratorFocusMove,
 } from "./boardTerminalKeys.js";
-import {
-	agentTerminalSessionName,
-	clampTerminalShare,
-} from "../../model/agentTerminal.js";
+import { clampSideShare, type SideTab } from "../../model/sideArea.js";
+import { BrowserHost } from "../browser/browserHost.js";
 import type { MarkedPane } from "../terminal/tmux.js";
 import {
 	chromeAudience,
@@ -328,7 +333,7 @@ import {
 import {
 	NoRouterSession,
 	forkActivity,
-	forkArgs,
+	deliveryArgs,
 	forksSession,
 } from "../orchestrator/forks.js";
 import {
@@ -482,6 +487,7 @@ import {
 	fetchBranchFrom,
 	fetchOriginFirst,
 	findBranch,
+	runGit,
 	prepareIssueCheckout,
 	remoteForRepository,
 	listBranches,
@@ -510,7 +516,14 @@ import {
 	renderAgentAction,
 	smartButtonValues,
 } from "../../model/agentActions.js";
-import type { ConfiguredAgentAction } from "../../model/config.js";
+import type {
+	ConfiguredAgentAction,
+	ConfiguredAgentProfile,
+} from "../../model/config.js";
+import {
+	ORCHESTRATOR_LAUNCH_ID,
+	orchestratorLaunchProfile,
+} from "../../model/orchestratorSettings.js";
 import { MAX_CLIPBOARD_BYTES } from "../cli/protocol.js";
 import { AutomaticActions } from "../../model/automaticActions.js";
 import type { RunningSettings } from "./runningSettings.js";
@@ -600,10 +613,7 @@ import {
 	terminalIdOfPaneUrl,
 	type TerminalNeovims,
 } from "../editor/terminalNeovims.js";
-import {
-	overlayTerminals,
-	wireTerminalNeovims,
-} from "../editor/terminalNeovimWiring.js";
+import { wireTerminalNeovims } from "../editor/terminalNeovimWiring.js";
 import { neovimOpenOf } from "../editor/neovimOpen.js";
 import {
 	TERMINAL_CHANNELS,
@@ -1119,6 +1129,44 @@ export class AppController {
 		shellWindow().onContentFocused((pane) => {
 			this.paneFocused(pane);
 		});
+		// The Workspaces' browsers (`docs/browser.md`): their pages are laid
+		// into the right area by the window; what they say is the right
+		// area's page's.
+		this.browsers = new BrowserHost({
+			userData: dirname(stateStore.path),
+			shell: () => shellWindowIfCreated(),
+			sideTab: (workspaceId) =>
+				this.coordinator.model.sideTab(parseWorkspaceId(workspaceId)),
+			showSide: (workspaceId, tab, focus) => {
+				this.showSideArea(parseWorkspaceId(workspaceId), tab, { focus });
+			},
+			keysTo: (workspaceId, part) => {
+				const model = this.coordinator.model;
+				this.sideChromeKeys = part === "chrome";
+				if (!model.sideFocus) {
+					this.dispatchOwn({
+						type: "focus_pane",
+						target: {
+							kind: "side",
+							workspaceId: parseWorkspaceId(workspaceId),
+						},
+					});
+				}
+				this.placeKeyboardOnSurface();
+			},
+			chromeMeasured: (workspaceId, height) => {
+				this.sideChromeMeasured(workspaceId, height);
+			},
+			workspaceExists: (workspaceId) =>
+				this.coordinator.model.workspace(parseWorkspaceId(workspaceId)) !==
+				undefined,
+			agentName: (agentId) =>
+				this.coordinator.model.agent(parseAgentId(agentId))?.displayName ??
+				agentId,
+			workspaceOfAgent: (agentId) =>
+				this.coordinator.model.workspaceForAgent(parseAgentId(agentId))?.id,
+		});
+		shellWindow().setBrowserPages(this.browsers.pages());
 		// The Sidebar's page started over, so whatever it was floating is
 		// gone with it; the view goes back to its column.
 		shellWindow().onSidebarRestarted(() => {
@@ -1168,9 +1216,7 @@ export class AppController {
 			restore: (agentId, meta, managed) => {
 				this.restoreSessionMeta(parseAgentId(agentId), meta, managed);
 			},
-			profileArgs: (profileId) =>
-				this.config.agentProfiles.find((profile) => profile.id === profileId)
-					?.args,
+			profileArgs: (profileId) => this.configuredProfile(profileId)?.args,
 		});
 		if (sessionMeta.refused !== undefined) {
 			this.noteStartupFailure(
@@ -1637,13 +1683,9 @@ export class AppController {
 				for (const agent of this.coordinator.launchingAgents()) {
 					agents.add(agent);
 				}
-				// A terminal is accounted for by its Agent, and one being opened
-				// has its session before the model knows of it.
-				const terminals = new Set<string>(this.launchingTerminals);
-				for (const terminal of this.coordinator.model.agentTerminals()) {
-					terminals.add(terminal.terminalId);
-				}
-				return { workspaces, agents, terminals };
+				// No `tm-` session is anyone's now (`model/sideArea.ts`): the
+				// sweep takes every one.
+				return { workspaces, agents, terminals: new Set<string>() };
 			},
 			workspaceMachines: () => this.workspaceMachines(),
 			remembered: () => this.state.session_machines,
@@ -2065,17 +2107,26 @@ export class AppController {
 			cyclePaneFocus: () => {
 				this.arrive({ type: "cycle_pane_focus", direction: 1 });
 			},
-			toggleTerminal: (agentId) => {
-				void this.toggleAgentTerminal(parseAgentId(agentId)).catch(report);
+			toggleTerminal: () => {
+				this.toggleSideArea({ focus: true });
+			},
+			switchSideTab: (agentId) => {
+				this.switchSideTab(parseAgentId(agentId));
+			},
+			toggleSideTerminal: (agentId) => {
+				this.toggleSideTerminal(parseAgentId(agentId));
+			},
+			browserTakeOver: (workspaceId) => {
+				this.browsers?.toggleTakeOver(workspaceId);
+			},
+			toggleBrowserAgents: () => {
+				this.browsers?.setAgentsOn(!this.browsers.agentsOn());
 			},
 			terminalNeedsAgent: () => {
 				this.publishError(errorWireAt("terminal_needs_agent"));
 			},
 			terminalNeedsAgentView: () => {
 				this.publishError(errorWireAt("terminal_needs_agent_view"));
-			},
-			closeTerminal: (terminalId) => {
-				void this.closePaneTerminal(terminalId).catch(report);
 			},
 			togglePlace: (place) => {
 				// A selection change like any other, to a place only the model
@@ -2156,15 +2207,22 @@ export class AppController {
 				// surface, and being in front of a modal and acting anyway is
 				// the one thing that would make it a modal in name only.
 				if (shellWindow().picker.openModals().length > 0) return false;
-				const config = this.config;
-				this.dispatchOwn({
-					type: "terminal_zoom",
-					direction,
-					base: config.appearance.terminalFontSize,
-				});
-				// The size lives on the appearance projection, which the model's
-				// own revision does not carry: the panes learn the new size the
-				// same way they learn an edited setting.
+				this.dispatchOwn({ type: "terminal_zoom", direction });
+				// Each page that draws the Agent panes zooms itself
+				// (`webFrame.setZoomFactor`, in its bridge): main's
+				// `webContents.setZoomFactor` is Chromium's zoom per origin,
+				// and every DevHub page is one origin — measured, zooming a
+				// terminal page that way zoomed the Sidebar with it.
+				// Said after every key, an end of the ladder included, so the
+				// page's indicator answers a key that had nowhere to go.
+				const factor = terminalZoomFactor(
+					this.coordinator.model.terminalZoomPercent,
+				);
+				for (const contents of shellWindow().zoomedPages()) {
+					contents.send(CHANNELS.pageZoomChanged, factor);
+				}
+				// The appearance projection carries the zoom too
+				// (`terminalZoom`), which the model's own revision does not.
 				this.publishAppearance();
 				return true;
 			},
@@ -2321,6 +2379,7 @@ export class AppController {
 	 */
 	private navigateHistory(direction: NavigationDirection): boolean {
 		if (shellWindow().picker.openModals().length > 0) return false;
+		if (this.closeLightboxInstead()) return true;
 		this.arrive({ type: "navigate_history", direction });
 		return true;
 	}
@@ -2426,225 +2485,102 @@ export class AppController {
 		this.arrive({ type: "swap_split_focus" });
 	}
 
-	//#region the Agents' terminals
+	//#region the right area: the Workspace's terminal and browser
+
+	/** The Workspace an Agent is in, or a refusal that says the Agent is gone. */
+	private workspaceOfAgent(agentId: AgentId): WorkspaceId {
+		const workspace = this.coordinator.model.workspaceForAgent(agentId);
+		if (!workspace) throw new Error(`there is no Agent ${agentId}`);
+		return workspace.id;
+	}
 
 	/**
-	 * `Cmd+Q V`: show or hide an Agent's own terminal on the right, starting it
-	 * the first time (`model/agentTerminal.ts`). Hiding leaves its session
-	 * running; the keyboard, if it was in it, goes back to the content.
+	 * `Cmd+Q V` and the title bar's button: show or hide the right area
+	 * beside a full Agent — its Workspace's terminal and browser, on the
+	 * tab it was left on (`model/sideArea.ts`). Nothing is made by it: the
+	 * terminal is the Workspace's own, and the browser's tabs are what they
+	 * were. From the keyboard the keys go into it as it shows, and back to
+	 * the content as it hides.
 	 */
-	async toggleAgentTerminal(agentId: AgentId): Promise<void> {
+	toggleSideArea(options: { readonly focus: boolean }): void {
 		const model = this.coordinator.model;
-		const terminal = model.agentTerminal(agentId);
-		if (terminal?.open === true && model.terminalAgentId() === agentId) {
-			const focused = model.paneFocus !== undefined;
-			this.dispatchOwn({
-				type: "agent_terminal_shown",
-				agentId,
-				open: false,
-				focus: false,
-			});
-			if (focused) this.placeKeyboardOnSurface();
+		const shown = !model.sideShown;
+		const focused = model.sideFocus;
+		this.sideChromeKeys = false;
+		this.dispatchOwn({
+			type: "side_area_shown",
+			shown,
+			focus: shown && options.focus,
+		});
+		if ((shown && options.focus) || focused) this.placeKeyboardOnSurface();
+	}
+
+	/**
+	 * `Cmd+Q Cmd+V`: the right area's other tab — ブラウザ from ターミナル and
+	 * back — with the area shown and the keyboard in it. From a hidden area
+	 * it opens on ブラウザ, the tab the chord is named for.
+	 */
+	switchSideTab(agentId: AgentId): void {
+		const model = this.coordinator.model;
+		const workspaceId = this.workspaceOfAgent(agentId);
+		const tab: SideTab =
+			!model.sideShown || model.sideTab(workspaceId) === "terminal"
+				? "browser"
+				: "terminal";
+		this.showSideArea(workspaceId, tab, { focus: true });
+	}
+
+	/**
+	 * `Cmd+Q Cmd+J` on a full Agent: its Workspace's terminal and back. The
+	 * keys go into the right area's ターミナル, showing the area if it was
+	 * hidden; from there they come back to the Agent — the way the same
+	 * chord goes between the Orchestrator screen's ターミナル and グラフ.
+	 */
+	toggleSideTerminal(agentId: AgentId): void {
+		const model = this.coordinator.model;
+		const workspaceId = this.workspaceOfAgent(agentId);
+		const side = model.visibleSide();
+		if (
+			model.sideFocus &&
+			side?.workspaceId === workspaceId &&
+			side.tab === "terminal"
+		) {
+			this.sideChromeKeys = false;
+			this.dispatchOwn({ type: "focus_pane", target: { kind: "content" } });
+			this.placeKeyboardOnSurface();
 			return;
 		}
-		await this.openAgentTerminal(agentId, { focus: true });
+		this.showSideArea(workspaceId, "terminal", { focus: true });
 	}
 
 	/**
-	 * Open an Agent's own terminal, or show the one it has: `Cmd+Q V`, and
-	 * `devhub --tell terminal open`. Idempotent — an Agent has one terminal,
-	 * and asking again shows the same one.
-	 *
-	 * The terminal is a tmux session of its own on the Workspace's machine —
-	 * the same server, socket and config as the Workspace's own terminals —
-	 * named `tm-<agent id>` and started in the Workspace's folder (the Agent's
-	 * worktree, when the Workspace is one). Whether a session is there is
-	 * tmux's answer, read first: a terminal the model remembers whose shell
-	 * has exited is started again, and a session that outlived what the model
-	 * remembered is taken back rather than shadowed. Only once the session
-	 * exists is the model told, so a pane is never drawn for a session that
-	 * failed to start.
-	 *
-	 * `command` is typed into the shell, not run instead of it — and only into
-	 * a terminal this call started: typing into one that is already running
-	 * something would be typing into whatever that is.
+	 * Show the right area on `tab` for a Workspace: the strip's click, the
+	 * chords, a file opened in the editor, an Agent asking the person in the
+	 * browser, `devhub --tell terminal open`.
 	 */
-	async openAgentTerminal(
-		agentId: AgentId,
-		options: { readonly command?: string; readonly focus: boolean },
-	): Promise<{ readonly terminalId: string; readonly created: boolean }> {
-		const wiring = this.terminalsWiring;
-		if (!wiring) throw new Error("the terminal runtime is not running");
-		const model = this.coordinator.model;
-		const workspace = model.workspaceForAgent(agentId);
-		if (!workspace) throw new Error(`there is no Agent ${agentId}`);
-		const machine = runtimeIdFor(workspace.location);
-		const runtime = await wiring.runtimes.for(runtimeById(machine));
-		if (!runtime.adapterAvailable) {
-			throw new Error(
-				runtime.unavailableReason ?? `there is no tmux on ${machine}`,
-			);
-		}
-		const live = await runtime.paneTerminals();
-		const alive = (terminalId: string): boolean =>
-			live.some(
-				(pane) =>
-					pane.terminalId === terminalId && pane.workspaceId === workspace.id,
-			);
-		const reveal = (terminalId: string, known: boolean) => {
-			this.dispatchOwn(
-				known
-					? {
-							type: "agent_terminal_shown",
-							agentId,
-							open: true,
-							focus: options.focus,
-						}
-					: {
-							type: "agent_terminal_opened",
-							agentId,
-							terminalId,
-							focus: options.focus,
-						},
-			);
-			if (options.focus) this.placeKeyboardOnSurface();
-			return { terminalId, created: false };
-		};
-		const existing = model.agentTerminal(agentId);
-		if (existing && alive(existing.terminalId)) {
-			return reveal(existing.terminalId, true);
-		}
-		const terminalId: string = agentId;
-		if (alive(terminalId)) return reveal(terminalId, false);
-		if (!workspace.canCreateAgent) {
-			throw new Error(
-				`${workspace.root} is closing or unavailable, so there is no folder to open a terminal in.`,
-			);
-		}
-		const target = {
-			machine,
-			terminalId,
-			workspaceId: workspace.id,
-			root: workspace.root,
-		};
-		this.launchingTerminals.add(terminalId);
-		try {
-			await runtime.launchTerminal(target);
-			if (options.command !== undefined && options.command.length > 0) {
-				await runtime.typeIntoTerminal(target, options.command);
-			}
-			try {
-				this.coordinator.dispatchUser({
-					intentId: parseIntentId(randomUUID()),
-					operationId: this.freshOperationId(),
-					intent: {
-						type: "agent_terminal_opened",
-						agentId,
-						terminalId,
-						focus: options.focus,
-					},
-				});
-			} catch (error) {
-				await runtime.closeTerminal(target).catch(() => undefined);
-				throw error;
-			} finally {
-				this.drain();
-			}
-			if (options.focus) this.placeKeyboardOnSurface();
-			return { terminalId, created: true };
-		} finally {
-			this.launchingTerminals.delete(terminalId);
-		}
-	}
-
-	/**
-	 * Close an Agent's terminal: its clients, its session, then its pane.
-	 * Answers whether it had one.
-	 *
-	 * The session goes first, so the pane is never gone while the shell is
-	 * still running unseen; a session already gone (the shell exited) is the
-	 * same as one closed here.
-	 */
-	async closeAgentTerminal(agentId: AgentId): Promise<boolean> {
-		const wiring = this.terminalsWiring;
-		const model = this.coordinator.model;
-		const terminal = model.agentTerminal(agentId);
-		if (!terminal) return false;
-		const workspace = model.workspaceForAgent(agentId);
-		if (wiring && workspace) {
-			await wiring.service.surfaces.closePaneTerminal({
-				machine: runtimeIdFor(workspace.location),
-				terminalId: terminal.terminalId,
-				workspaceId: workspace.id,
-				root: workspace.root,
-			});
-		}
-		const focused = model.paneFocus === terminal.terminalId;
-		this.dispatchOwn({ type: "agent_terminal_closed", agentId });
-		// The keyboard was in the pane that went; it goes back to the content
-		// rather than staying on a view that is gone.
-		if (focused) this.placeKeyboardOnSurface();
-		return true;
-	}
-
-	/** An Agent's terminal's target, with the tmux of its Workspace's machine. */
-	private async terminalOf(agentId: AgentId, terminalId?: string) {
-		const wiring = this.terminalsWiring;
-		if (!wiring) throw new Error("the terminal runtime is not running");
-		const model = this.coordinator.model;
-		const workspace = model.workspaceForAgent(agentId);
-		if (!workspace) throw new Error(`there is no Agent ${agentId}`);
-		const machine = runtimeIdFor(workspace.location);
-		return {
-			runtime: await wiring.runtimes.for(runtimeById(machine)),
-			workspaceId: workspace.id,
-			target: {
-				machine,
-				terminalId:
-					terminalId ?? model.agentTerminal(agentId)?.terminalId ?? agentId,
-				workspaceId: workspace.id,
-				root: workspace.root,
-			},
-		};
-	}
-
-	/**
-	 * `devhub --tell terminal bring`: one pane of the Workspace's editor
-	 * terminal into the Agent's, its process running on — the terminal
-	 * opened with it in place of the fresh shell, or the pane added as a
-	 * split of the one open.
-	 */
-	private async bringPane(
-		agentId: AgentId,
-		paneId: string,
-		focus: boolean,
-	): Promise<{ readonly created: boolean }> {
-		const { created, terminalId } = await this.openAgentTerminal(agentId, {
-			focus,
+	showSideArea(
+		workspaceId: WorkspaceId,
+		tab: SideTab,
+		options: { readonly focus: boolean },
+	): void {
+		this.sideChromeKeys = false;
+		this.dispatchOwn({
+			type: "side_area_shown",
+			shown: true,
+			workspaceId,
+			tab,
+			focus: options.focus,
 		});
-		const { runtime, target } = await this.terminalOf(agentId, terminalId);
-		await runtime.joinIntoTerminal(target, paneId, created);
-		return { created };
+		if (options.focus) this.placeKeyboardOnSurface();
 	}
 
 	/**
-	 * The stop sheet's "Move the terminal to the editor": the terminal's
-	 * windows go to the Workspace's editor terminal (`ws-` session, which
-	 * the editor attaches to whenever it is up), still running, and the
-	 * Agent's pane closes on its emptied session.
+	 * The keyboard is in the right area's own page rather than in what its
+	 * tab shows: the browser's address being typed, or the strip's empty
+	 * state. Set by a click into that page or `Cmd+L`, cleared by anything
+	 * that puts the keys in the tab's content.
 	 */
-	private async moveAgentTerminalToEditor(agentId: AgentId): Promise<void> {
-		if (!this.coordinator.model.agentTerminal(agentId)) return;
-		const { runtime, target } = await this.terminalOf(agentId);
-		await runtime.moveTerminalToWorkspace(target);
-		await this.closeAgentTerminal(agentId);
-	}
-
-	/** `Cmd+Q X` in the terminal: by the terminal's id. */
-	private async closePaneTerminal(terminalId: string): Promise<void> {
-		const terminal = this.coordinator.model.agentTerminalById(terminalId);
-		if (terminal) await this.closeAgentTerminal(terminal.agentId);
-	}
+	private sideChromeKeys = false;
 
 	/**
 	 * One of the content area's views took the keyboard by itself — a click.
@@ -2660,16 +2596,42 @@ export class AppController {
 		const model = this.coordinator.model;
 		// A click into the Terminal tab, or out of it into the board or the
 		// orchestrator's pane: where the keys stay while the tab is shown.
-		if (this.boardTerminalKeys.focused(pane.kind)) this.publishLayoutState();
-		if (pane.kind === "terminal") {
-			if (model.paneFocus === pane.terminalId) return;
-			this.dispatchOwn({
-				type: "focus_pane",
-				target: { kind: "terminal", terminalId: pane.terminalId },
-			});
+		if (pane.kind !== "side" && this.boardTerminalKeys.focused(pane.kind))
+			this.publishLayoutState();
+		// A click into the Workspace's terminal where it is the right area's
+		// ターミナル (a full Agent is on screen, so no other editor page is).
+		const side = model.visibleSide();
+		if (pane.kind === "editor" && side?.tab === "terminal") {
+			const chrome = this.sideChromeKeys;
+			this.sideChromeKeys = false;
+			if (!model.sideFocus) {
+				this.dispatchOwn({
+					type: "focus_pane",
+					target: { kind: "side", workspaceId: side.workspaceId },
+				});
+			}
+			if (chrome) this.publishLayoutState();
 			return;
 		}
-		if (model.paneFocus === undefined) return;
+		if (pane.kind === "side") {
+			// A click into the right area's own page (its strip, the browser's
+			// toolbar) or into the browser's page: the keys stay where the
+			// click put them.
+			const chrome = pane.part === "chrome";
+			const changed = this.sideChromeKeys !== chrome;
+			this.sideChromeKeys = chrome;
+			if (side === undefined || side.workspaceId !== pane.workspaceId) return;
+			if (!model.sideFocus) {
+				this.dispatchOwn({
+					type: "focus_pane",
+					target: { kind: "side", workspaceId: side.workspaceId },
+				});
+			}
+			if (changed) this.publishLayoutState();
+			return;
+		}
+		this.sideChromeKeys = false;
+		if (!model.sideFocus) return;
 		this.dispatchOwn({ type: "focus_pane", target: { kind: "content" } });
 		const selection = model.selection;
 		if (selection.presentation !== "beside") return;
@@ -3976,11 +3938,7 @@ export class AppController {
 	): Promise<AgentId> {
 		const resumable = resumableSession(agent);
 		if (resumable.kind === "none") throw new ReopenRefused(resumable.why);
-		if (
-			!this.config.agentProfiles.some(
-				(profile) => profile.id === agent.profile_id,
-			)
-		) {
+		if (this.configuredProfile(agent.profile_id) === undefined) {
 			throw new ReopenRefused(
 				`“${agent.display_name}” was started from the profile “${agent.profile_id}”, which is no longer in DevHub's settings.`,
 			);
@@ -4088,15 +4046,7 @@ export class AppController {
 				return [];
 			}
 		});
-		overlays.setTerminals(
-			[
-				...overlayTerminals(this.coordinator.model.agentTerminals(), (one) =>
-					this.machineOfAgent(one.agentId),
-				),
-				...workspaces,
-			],
-			new Set(onScreen),
-		);
+		overlays.setTerminals([...workspaces], new Set(onScreen));
 	}
 
 	/** The machine one Agent runs on: its Workspace's. */
@@ -4178,9 +4128,6 @@ export class AppController {
 		if (wiring === undefined) return;
 		let runtime: Awaited<ReturnType<typeof wiring.runtimes.for>>;
 		let reading: Awaited<ReturnType<typeof runtime.terminalPanes>>;
-		// When the reading began: a pane terminal the model learned of after
-		// this cannot have been seen by it (`AppModel.observePaneTerminals`).
-		const since = Date.now();
 		try {
 			runtime = await wiring.runtimes.for(runtimeById(machine));
 			if (!runtime.adapterAvailable) return;
@@ -4219,41 +4166,15 @@ export class AppController {
 				workspaces: terminalObservations(verdicts, workspaces),
 			},
 		});
-		// The same reading says which Agent terminals still have a session: a
-		// shell that exited took its session with it, and its pane goes.
+		this.drain();
+		// A `tm-` session is an Agent's own terminal from before the right
+		// area showed its Workspace's terminal instead (`model/sideArea.ts`):
+		// nothing owns one any more, and one still running on a Workspace
+		// open here is closed. A closed Workspace's go with its close.
 		const model = this.coordinator.model;
 		const here = new Set<string>(workspaces);
-		if (
-			model
-				.agentTerminals()
-				.some((terminal) =>
-					here.has(model.workspaceForAgent(terminal.agentId)?.id ?? ""),
-				)
-		) {
-			this.coordinator.dispatchUser({
-				intentId: parseIntentId(randomUUID()),
-				operationId: this.freshOperationId(),
-				intent: {
-					type: "pane_terminals_observed",
-					workspaces,
-					alive: reading.terminals.map((terminal) => terminal.terminalId),
-					since,
-				},
-			});
-		}
-		this.drain();
-		// And which ones nothing owns any more: an Agent that was stopped or
-		// ended takes its terminal with it. Only on a Workspace still open here
-		// (a closed one's go with its close), and never one being opened.
-		const owned = new Set(
-			model.agentTerminals().map((terminal) => terminal.terminalId),
-		);
 		for (const stray of reading.terminals) {
-			if (
-				owned.has(stray.terminalId) ||
-				this.launchingTerminals.has(stray.terminalId) ||
-				!here.has(stray.workspaceId)
-			) {
+			if (!here.has(stray.workspaceId)) {
 				continue;
 			}
 			const workspace = model.workspace(parseWorkspaceId(stray.workspaceId));
@@ -4344,13 +4265,6 @@ export class AppController {
 							id: agent.id,
 							label: agent.displayName,
 							detail: `${agent.profileKind} · ${agent.presentation === "gui" ? "GUI" : "terminal"}`,
-							...(agent.terminal === undefined
-								? {}
-								: {
-										terminalSession: agentTerminalSessionName(
-											agent.terminal.id,
-										),
-									}),
 						})),
 					};
 				}),
@@ -4633,33 +4547,33 @@ export class AppController {
 			});
 	}
 
+	/** The page zoom `contents` is drawn at (`CHANNELS.getPageZoom`). */
+	private pageZoomOf(contents: Electron.WebContents): number {
+		if (shellWindowIfCreated()?.isZoomedPage(contents) !== true) return 1;
+		return terminalZoomFactor(this.coordinator.model.terminalZoomPercent);
+	}
+
 	/**
-	 * What the window looks like — with the Agent panes' zoom already in it.
+	 * What the window looks like, and the Agent panes' zoom beside it.
 	 *
-	 * The zoom is an offset from the size `settings.toml` names and the pages
-	 * are told the sum, not the two halves. That is the whole of why no page
-	 * changed for this: a pane already draws `terminalFontSize` and already
-	 * re-fits and re-sizes its tmux pane when it moves, so zooming is the same
-	 * event as editing the setting. A page given both numbers would be a second
-	 * place the sum is worked out, and the first one to disagree would be
-	 * whichever page forgot to add them.
+	 * The size is the setting's, untouched, and the zoom a scale of the
+	 * whole page (`terminalZoom`) that the terminal pages and the
+	 * conversations apply to themselves. A zoom that changed the font size
+	 * alone left every other length on those pages — a row's leading, a
+	 * float's padding, a badge's line, a border — where it was, so a zoomed
+	 * Neovim looked cramped rather than bigger (`model/terminalZoom.ts`).
 	 */
 	appearance(): AppAppearance {
 		const config = this.config;
 		this.appearanceSequence += 1;
 		return appearanceWire(
-			{
-				...config.appearance,
-				terminalFontSize: zoomedTerminalFontSize(
-					config.appearance.terminalFontSize,
-					this.coordinator.model.terminalZoomOffset,
-				),
-			},
+			config.appearance,
 			this.appearanceSequence,
 			// The colour theme's terminal colours. A controller built
 			// without a theme (in a test) has DevHub's own.
 			shellThemeIfInstalled()?.terminalPalette(),
 			config.terminal.macOptionIsMeta,
+			this.coordinator.model.terminalZoomPercent,
 		);
 	}
 
@@ -4675,6 +4589,31 @@ export class AppController {
 	}
 
 	/** Push one projection to every page that draws from the model. */
+	/** The pages with a lightbox open on them (`CHANNELS.lightboxOpen`). */
+	private readonly lightboxPages = new Map<
+		number,
+		{ isDestroyed(): boolean; send(channel: string): void }
+	>();
+
+	/**
+	 * Close the lightbox open on a page, if one is, in place of a Back or a
+	 * Forward: the person pressing Back over a picture opened large means
+	 * the picture, not the popover or the page under it (「戻るとポップアップ
+	 * も消えて分かりづらい」). Whether there was one.
+	 */
+	private closeLightboxInstead(): boolean {
+		let closed = false;
+		for (const [id, contents] of this.lightboxPages) {
+			if (contents.isDestroyed()) {
+				this.lightboxPages.delete(id);
+				continue;
+			}
+			contents.send(CHANNELS.closeLightbox);
+			closed = true;
+		}
+		return closed;
+	}
+
 	private send(channel: string, payload: unknown): void {
 		for (const contents of projectionAudience(shellWindow())) {
 			contents.send(channel, payload);
@@ -4882,6 +4821,20 @@ export class AppController {
 		// time the tab is shown and kept the same way.
 		const boardTerminalKey = this.boardTerminalKey(snapshot);
 		if (boardTerminalKey !== undefined) this.neovimShown.add(boardTerminalKey);
+		// The right area's ターミナル beside a full Agent: its Workspace's
+		// editor area, the same page, laid in the area under its strip
+		// (`model/sideArea.ts`), made the first time it is shown and kept.
+		const visibleSide =
+			snapshot.readiness === "ready" && layout.kind === "agent"
+				? this.coordinator.model.visibleSide()
+				: undefined;
+		const sideWorkspace =
+			visibleSide === undefined
+				? undefined
+				: this.coordinator.model.workspace(visibleSide.workspaceId);
+		const sideTerminalKey =
+			visibleSide?.tab === "terminal" ? sideWorkspace?.key : undefined;
+		if (sideTerminalKey !== undefined) this.neovimShown.add(sideTerminalKey);
 		const neovimPages = this.coordinator.model.workspaces.flatMap(
 			(workspace) =>
 				this.neovimShown.has(workspace.key)
@@ -4903,32 +4856,37 @@ export class AppController {
 									ratio: snapshot.splitRatio,
 								}
 							: { kind: "editor", editorKey };
-		// Both panes of a split are drawn; which of them holds the keyboard is
-		// which half is selected. An Agent selected `beside` is the Agent half
-		// in front, and the workspace selected `beside` is the editor half.
-		// The view's Agent's terminal, when it is open, with the divider being
-		// dragged where the pointer is: it is laid out with its Agent — right
-		// of a full one, under a split's — and never with the workbench alone,
-		// which shows no Agent (`model/agentTerminal.ts`). Each way keeps its
-		// own share.
+		// The right area beside a full Agent, with the divider being dragged
+		// where the pointer is (`model/sideArea.ts`).
 		const model = this.coordinator.model;
-		const visible = model.visibleTerminal();
-		const terminal =
-			visible === undefined ||
-			(surface.kind !== "agent" && surface.kind !== "split")
+		const side =
+			visibleSide === undefined
 				? undefined
 				: {
-						terminalId: visible.terminalId,
-						share:
-							this.terminalSharePreview ??
-							(surface.kind === "split"
-								? model.terminalStackedShare(visible.agentId)
-								: model.terminalShare(visible.agentId)),
+						workspaceId: visibleSide.workspaceId,
+						share: this.terminalSharePreview ?? model.sideShare,
+						tab: visibleSide.tab,
+						...(sideTerminalKey === undefined
+							? {}
+							: { terminalKey: sideTerminalKey }),
+						chromeHeight:
+							this.sideChromeHeight.get(visibleSide.workspaceId) ??
+							SIDE_STRIP_HEIGHT,
 					};
-		// Every Agent terminal there is has a view, shown or hidden, so coming
-		// back to its Agent finds its scrollback where it was.
-		shell.syncTerminalViews(
-			model.agentTerminals().map((one) => one.terminalId),
+		// Every right area shown once has its page, kept like a terminal's
+		// view, so coming back finds its strip and toolbar where they were.
+		if (visibleSide !== undefined) this.sideShown.add(visibleSide.workspaceId);
+		for (const id of [...this.sideShown]) {
+			if (model.workspace(parseWorkspaceId(id)) === undefined) {
+				this.sideShown.delete(id);
+			}
+		}
+		shell.syncSideViews([...this.sideShown]);
+		// Each right area's page says its tab as the model has it.
+		for (const id of this.sideShown) this.browsers?.publish(id);
+		this.browsers?.prune(
+			new Set(model.workspaces.map((one) => one.id)),
+			this.modelAgentIds(),
 		);
 		const shownEditorKey =
 			surface.kind === "none"
@@ -4945,10 +4903,12 @@ export class AppController {
 			shell,
 			neovimPages.map((page) => page.workspaceId),
 			[
-				...(terminal === undefined ? [] : [terminal.terminalId]),
 				...(editorWorkspace === undefined
 					? []
 					: [workspaceTerminalPageId(editorWorkspace)]),
+				...(sideTerminalKey === undefined || sideWorkspace === undefined
+					? []
+					: [workspaceTerminalPageId(sideWorkspace.id)]),
 			],
 		);
 		// A GUI Agent on screen is drawn by the Conversations view, the rest
@@ -4973,7 +4933,6 @@ export class AppController {
 			: layout.kind === "orchestrator"
 				? ("beside-board" as const)
 				: ("whole" as const);
-		const paneFocus = model.paneFocus;
 		// On the Terminal tab the keys are the terminal's from the moment it
 		// is chosen until the person clicks into the board or the
 		// orchestrator's pane (`paneFocused`).
@@ -4982,8 +4941,15 @@ export class AppController {
 		this.boardTerminalKeys.shown(onBoardTerminal);
 		const keyboard: KeyboardHalf = this.keyboardInSidebar
 			? "sidebar"
-			: paneFocus !== undefined
-				? { terminal: paneFocus }
+			: side !== undefined && model.sideFocus
+				? {
+						side: side.workspaceId,
+						part: this.sideChromeKeys
+							? "chrome"
+							: side.tab === "browser"
+								? "page"
+								: "terminal",
+					}
 				: surface.kind === "editor" ||
 					  (surface.kind === "split" &&
 							snapshot.selection.context.kind !== "agent") ||
@@ -5020,7 +4986,7 @@ export class AppController {
 						: surface,
 				keyboard,
 				boardShare: this.boardSharePreview ?? snapshot.boardShare,
-				...(terminal === undefined ? {} : { terminal }),
+				...(side === undefined ? {} : { side }),
 				...(conversation === undefined ? {} : { conversation }),
 				...(this.agentsOverlay ? { agentsOverlay: true } : {}),
 				...(onBoardTerminal ? { boardTerminal: boardTerminalKey } : {}),
@@ -5032,6 +4998,28 @@ export class AppController {
 
 	/** Whether the keys are the Terminal tab's while it is on screen. */
 	private readonly boardTerminalKeys = new BoardTerminalKeys();
+
+	/**
+	 * The Workspaces' browsers (`main/browser/`), once their host is up:
+	 * what `Cmd+Q Cmd+T` and the on/off switch act on.
+	 */
+	private browsers: BrowserHost | undefined;
+
+	/** The Workspaces whose right area has been shown: each has its page. */
+	private readonly sideShown = new Set<string>();
+	/**
+	 * How tall each right area's own chrome is over its browser's page, as
+	 * the page measured it (the strip, the toolbar, what it says under it).
+	 */
+	private readonly sideChromeHeight = new Map<string, number>();
+
+	/** A right area's page measured its chrome: lay the browser's page under it. */
+	sideChromeMeasured(workspaceId: string, height: number): void {
+		const rounded = Math.max(SIDE_STRIP_HEIGHT, Math.round(height));
+		if (this.sideChromeHeight.get(workspaceId) === rounded) return;
+		this.sideChromeHeight.set(workspaceId, rounded);
+		this.publishLayoutState();
+	}
 
 	/**
 	 * The Workspace whose editor area the Orchestrator's Terminal tab shows,
@@ -5170,13 +5158,8 @@ export class AppController {
 	private splitRatioPreview: number | undefined;
 	/** The Orchestrator board's share while its divider is dragged. */
 	private boardSharePreview: number | undefined;
-	/** The divider between the Agent and its terminal, being dragged. */
+	/** The divider between the Agent and the right area, being dragged. */
 	private terminalSharePreview: number | undefined;
-	/**
-	 * Terminals whose session is being made and that the model has not been
-	 * told of yet — what the sweep must not reap in the meantime.
-	 */
-	private readonly launchingTerminals = new Set<string>();
 
 	/**
 	 * Every page learns the appearance again: a setting changed, or the
@@ -5847,7 +5830,6 @@ export class AppController {
 					effect.token,
 					effect.agentId,
 					effect.kind,
-					effect.kind === "stop_agent" && effect.moveTerminal === true,
 					effect.kind === "stop_agent" && effect.replaced !== true,
 				);
 				return;
@@ -6314,9 +6296,7 @@ export class AppController {
 				readonly detail: string;
 		  }
 	> {
-		const configured = this.config.agentProfiles.find(
-			(profile) => profile.id === profileId,
-		);
+		const configured = this.configuredProfile(profileId);
 		if (!configured) {
 			return {
 				kind: "failed",
@@ -6489,7 +6469,6 @@ export class AppController {
 		token: OperationToken,
 		agentId: ReturnType<typeof parseAgentId>,
 		kind: "stop_agent" | "terminate_agent",
-		moveTerminal: boolean,
 		/** A person closing it, to be reopened (`model/recentlyClosed.ts`). */
 		closing: boolean,
 	): Promise<void> {
@@ -6506,24 +6485,6 @@ export class AppController {
 		// What reopening it needs, read while its CLI is still there to say
 		// which session it is in.
 		const closed = closing ? await this.closedAgentEntry(agentId) : undefined;
-		if (moveTerminal) {
-			try {
-				await this.moveAgentTerminalToEditor(agentId);
-			} catch (error: unknown) {
-				// Not stopped: stopping would end what the person chose to keep.
-				this.accept({
-					type: "agent_stop_completed",
-					token,
-					agentId,
-					result: {
-						kind: "failed",
-						code: "tmux_command_failed",
-						detail: `DevHub could not move the terminal to the editor, so the Agent was not stopped: ${failureText(error)}`,
-					},
-				});
-				return;
-			}
-		}
 		const result =
 			kind === "stop_agent"
 				? await adapter.stop(agentId)
@@ -7772,14 +7733,12 @@ export class AppController {
 			root,
 			runtimeMachine(destination.workspace.machine),
 		);
-		// An Agent's pane gets the split, and the split is made the way a person
-		// makes one: the Agent is selected `beside`, which is what pairs it with
-		// the Workspace, and then the editor half is what is in front — because
-		// the editor is what this open is handing the person to type in. Two
-		// ordinary selections, and no second notion of "arrangement" for the
-		// layout to be reconciled with; see `model/appModel.ts`.
+		// An Agent's open lands beside the Agent: its Workspace's terminal —
+		// where the editor runs — is the right area's ターミナル, shown if it
+		// was hidden, with the keys in the editor (`model/sideArea.ts`). The
+		// Agent stays selected, full; nothing is moved to the left of it.
 		// The orchestrator agent's own pane is the Orchestrator screen's: its
-		// opens go to the Terminal tab beside it, not to a split.
+		// opens go to the Terminal tab beside it.
 		const besideAgent =
 			destination.reason === "origin-agent" &&
 			!this.isOrchestratorAgent(destination.agentId)
@@ -7797,25 +7756,26 @@ export class AppController {
 			await this.dispatchAwaiting({
 				type: "select_context",
 				context: { kind: "agent", agentId: besideAgent.id },
-				presentation: "beside",
+				presentation: "full",
+				...(reason === undefined ? {} : { reason }),
 			});
-		}
-		if (onBoard) await this.showOrchestratorTerminal(reason);
+			this.showSideArea(workspace.id, "terminal", { focus: true });
+		} else if (onBoard) await this.showOrchestratorTerminal(reason);
 		else
 			await this.dispatchAwaiting({
 				type: "select_context",
 				context: { kind: "workspace", workspaceId: workspace.id },
-				presentation: besideAgent ? "beside" : "full",
+				presentation: "full",
 				...(reason === undefined ? {} : { reason }),
 			});
 		await this.openInEditor(workspace, target, position, waitMarkerPath);
 		this.rememberWaitReturn(waitMarkerPath, before);
 		this.bringToFront();
-		// Named rather than left implicit: a split the person did not ask for by
-		// hand is a rearrangement of their window, and the terminal that caused
-		// it is the one place they will see why it happened.
+		// Named rather than left implicit: the right area shown for it is a
+		// change to the person's window, and the terminal that caused it is
+		// the one place they will see why it happened.
 		const beside = besideAgent
-			? `, beside the Agent ${besideAgent.displayName}`
+			? `, in the editor beside the Agent ${besideAgent.displayName}`
 			: onBoard
 				? ", in the Orchestrator's Terminal tab"
 				: "";
@@ -8185,6 +8145,112 @@ export class AppController {
 
 	/** The board, the escalations and the events, once user data is known. */
 	private orchestrator: OrchestratorService | undefined;
+	/** The board last published: what the done Workspaces are read off. */
+	private lastBoard:
+		| import("../../ipc/contract.js").OrchestratorBoardWire
+		| undefined;
+	/**
+	 * The orchestrator's done Workspaces closed when safe, else marked 要整理
+	 * (`autoClose.ts`): there is no 完了 lane.
+	 */
+	private readonly autoCloser = new AutoCloser({
+		done: () => this.doneWorkspaces(),
+		close: async (workspace) => {
+			const model = this.coordinator.model.workspaces.find(
+				(one) => one.id === workspace.id,
+			);
+			const repository = this.lastRepositoryStatus.workspaces.find(
+				(entry) => entry.workspaceId === workspace.id,
+			);
+			const worktree =
+				model !== undefined && closingDeletesWorktree(repository, model.root);
+			// What goes with the worktree, said in the log: the agents'
+			// leftovers, uncommitted and untracked.
+			const discarded =
+				worktree && model !== undefined
+					? await this.gitCommand(runtimeFor(model.location))
+							.then((git) =>
+								runGit(git, ["status", "--porcelain"], { cwd: model.root }),
+							)
+							.then((out) =>
+								out
+									.split("\n")
+									.filter((line) => line.trim().length > 0)
+									.map((line) => line.slice(3)),
+							)
+							.catch(() => [])
+					: [];
+			const closed = await this.closeWorkspaceFromCli(workspace.id, {
+				worktree: worktree ? "remove" : undefined,
+				agents: undefined,
+				terminals: "close",
+				discardUnsaved: true,
+			});
+			return closed.kind === "closed"
+				? { discarded }
+				: { problem: closed.questions.map((one) => one.why).join("; ") };
+		},
+		release: (workspace) => {
+			void this.dispatchAwaiting({
+				type: "set_workspace_managed",
+				workspaceId: this.workspaceIdOf(workspace.id),
+				managed: false,
+			}).catch(() => undefined);
+		},
+		reasons: (reasons) => this.orchestrator?.setTidy(reasons),
+		note: (line, event) =>
+			this.orchestrator?.noteLine(String(event["type"]), line, event),
+		setTimer: (ms, run) => {
+			const timer = setTimeout(run, ms);
+			return { cancel: () => clearTimeout(timer) };
+		},
+	});
+
+	/** The managed Workspaces nothing about is open (`laneOf`'s `closed`). */
+	private doneWorkspaces(): readonly DoneWorkspace[] {
+		const board = this.lastBoard;
+		if (board === undefined) return [];
+		const snapshot = this.snapshot();
+		return orchestratorItems(snapshot, board).flatMap((item) => {
+			if (item.kind !== "workspace" || item.lane !== "closed") return [];
+			const workspace = item.workspace;
+			if (workspace.id === snapshot.scratchWorkspaceId) return [];
+			const agents = workspace.agents.filter(
+				(agent) => agent.id !== snapshot.orchestratorAgentId,
+			);
+			const managed = agents.filter((agent) => agent.managed === true);
+			const repository = this.lastRepositoryStatus.workspaces.find(
+				(entry) => entry.workspaceId === workspace.id,
+			);
+			return [
+				{
+					id: workspace.id,
+					label: workspace.label,
+					personAgents: agents.length - managed.length,
+					managedAgents: managed.length,
+					busy: agents.some(
+						(agent) =>
+							agent.status === "working" ||
+							agent.status === "background" ||
+							agent.status === "waiting" ||
+							agent.controlState.kind !== "running",
+					),
+					...(closingDeletesWorktree(repository, workspace.root)
+						? {
+								worktree: {
+									...(repository?.branch === undefined
+										? {}
+										: { branch: repository.branch }),
+									...(repository?.ahead === undefined
+										? {}
+										: { ahead: repository.ahead }),
+								},
+							}
+						: {}),
+				},
+			];
+		});
+	}
 	private orchestratorSyncing = false;
 	/**
 	 * While `startOrchestrator` makes its agent: the workspace, and the agents
@@ -8403,6 +8469,10 @@ export class AppController {
 		readonly orchestratorId: string;
 		readonly label: string;
 		readonly text: string;
+		/** A fresh session in its folder, on its profile: not a fork. */
+		readonly scratch?: boolean;
+		readonly model?: string;
+		readonly effort?: string;
 	}): Promise<string> {
 		const orchestrator = this.cliAgent(request.orchestratorId);
 		const workspace = this.coordinator.model.workspaceForAgent(orchestrator.id);
@@ -8411,8 +8481,15 @@ export class AppController {
 		const profileId = orchestrator.profile.id;
 		if (profileId === undefined)
 			throw new Error("the orchestrator was not started from a profile");
-		const session = await this.orchestratorSession(orchestrator.id);
+		// A scratch session is a new conversation: the charter and the skill
+		// come with the profile (`isOrchestratorFork` while it starts), and
+		// nothing of the router's. A fork resumes the router's session.
+		const session =
+			request.scratch === true
+				? undefined
+				: await this.orchestratorSession(orchestrator.id);
 		if (
+			session !== undefined &&
 			!(await claudeSessionPresent(
 				localRuntime(),
 				orchestrator.profile,
@@ -8423,9 +8500,17 @@ export class AppController {
 			throw new NoRouterSession(
 				`Claude has no file for the orchestrator's session ${session}`,
 			);
-		const model = this.sessionMeta.modelOf(orchestrator);
-		const args = forkArgs(session);
-		if (!forksSession(args))
+		// `[orchestrator.delivery_models]`, else `[orchestrator] model` /
+		// `effort` (the router's own), else the model the router runs on.
+		const model =
+			request.model ??
+			this.config.orchestrator.model ??
+			this.sessionMeta.modelOf(orchestrator);
+		const args = deliveryArgs(
+			session,
+			request.effort ?? this.config.orchestrator.effort,
+		);
+		if (session !== undefined && !forksSession(args))
 			throw new Error(
 				"the fork's arguments would resume the orchestrator's own session",
 			);
@@ -8448,7 +8533,8 @@ export class AppController {
 				.find((agent) => !before.has(agent.id))?.id;
 			if (forkId !== undefined) {
 				this.orchestratorForkIds.add(forkId);
-				this.orchestratorForkSources.set(forkId, session);
+				if (session !== undefined)
+					this.orchestratorForkSources.set(forkId, session);
 			}
 		} finally {
 			this.orchestratorForkStarting = undefined;
@@ -8735,6 +8821,7 @@ export class AppController {
 		if (migrated !== undefined) console.log(`[devhub] ${migrated}`);
 		this.orchestrator = new OrchestratorService({
 			store,
+			decisions: DecisionLog.at(join(userDataPath, "devhub")),
 			workspaceAt: (machine, folder) =>
 				this.tellWorkspaces().find(
 					(one) =>
@@ -8788,6 +8875,9 @@ export class AppController {
 			}),
 			publish: (board) => {
 				this.send(CHANNELS.orchestratorBoardChanged, board);
+				// What is done may have moved: closed when safe, else 要整理.
+				this.lastBoard = board;
+				this.autoCloser.observe();
 				// The escalation being read may have been retitled.
 				this.refreshWindowTitle();
 				// An escalation gone from it may be all Back had left to go to.
@@ -8833,6 +8923,16 @@ export class AppController {
 				return { cancel: () => clearTimeout(timer) };
 			},
 			log: (line) => console.log(line),
+			// A start held for a slot, carried out by the command's own path
+			// (`TellService.runQueued`), as its caller asked it.
+			startQueued: async (_task, start) => {
+				const service = new TellService(
+					this.tellPorts(),
+					undefined,
+					this.tellMemory,
+				);
+				return (await service.runQueued(start)).message;
+			},
 			// `task.human_direct`: the person's last message, its `since=`
 			// and its words.
 			personMessage: async (agentId) => {
@@ -8922,6 +9022,39 @@ export class AppController {
 		});
 		this.orchestrator.observeUsage(this.usageLimits.wire());
 		this.syncOrchestrator();
+		this.adoptTaskAgents(store);
+	}
+
+	/**
+	 * Agents bound to an open task that are not managed, as kept from before
+	 * an agent started from the orchestrator's side was always the
+	 * orchestrator's (`--unmanaged` was accepted there): a task's agent is
+	 * the orchestrator's work, so it is put under management once, on
+	 * launch, and drawn under the Orchestrator row. Nothing else records who
+	 * started an agent; one the person started and the orchestrator never
+	 * bound to a task stays theirs.
+	 */
+	private adoptTaskAgents(store: TaskStore): void {
+		const bound = new Set(
+			store
+				.tasks()
+				.filter((task) => task.done === undefined)
+				.flatMap((task) => task.agents.map((agent) => agent.agentId)),
+		);
+		const orchestrator = this.orchestrator?.orchestratorAgentId;
+		for (const workspace of this.coordinator.model.workspaces)
+			for (const agent of workspace.agents) {
+				if (agent.managed || agent.id === orchestrator || !bound.has(agent.id))
+					continue;
+				console.log(
+					`[devhub] ${agent.displayName} (${agent.id}) is bound to an open task but was not managed: put under the orchestrator's management`,
+				);
+				void this.dispatchAwaiting({
+					type: "set_agent_managed",
+					agentId: agent.id,
+					managed: true,
+				}).catch(() => undefined);
+			}
 	}
 
 	private requireOrchestrator(): OrchestratorService {
@@ -9125,16 +9258,26 @@ export class AppController {
 		this.followGitHub();
 	}
 
+	/**
+	 * A profile by id, as a launch reads it: one of the settings', or the
+	 * orchestrator's own (`ORCHESTRATOR_LAUNCH_ID`), made from `[orchestrator]
+	 * model`, `effort` and `env` (`orchestratorLaunchProfile`).
+	 */
+	private configuredProfile(
+		profileId: string,
+	): ConfiguredAgentProfile | undefined {
+		if (profileId === ORCHESTRATOR_LAUNCH_ID)
+			return orchestratorLaunchProfile(
+				this.config.orchestrator,
+				this.config.agentProfiles,
+			);
+		return this.config.agentProfiles.find(
+			(profile) => profile.id === profileId,
+		);
+	}
+
 	/** Why the window's Start cannot start one now; undefined when it can. */
 	private orchestratorStartProblem(): string | undefined {
-		const settings = this.config.orchestrator;
-		const profiles = this.agentProfiles().profiles;
-		if (profiles.length === 0) return "There is no agent profile to start.";
-		if (
-			settings.profile !== undefined &&
-			!profiles.some((profile) => profile.id === settings.profile)
-		)
-			return `orchestrator.profile names '${settings.profile}', which is not an agent profile.`;
 		return undefined;
 	}
 
@@ -9143,13 +9286,8 @@ export class AppController {
 		const problem = this.orchestratorStartProblem();
 		if (problem !== undefined) throw new Error(problem);
 		const settings = this.config.orchestrator;
-		const profiles = this.agentProfiles().profiles;
-		const profile =
-			profiles.find((one) => one.id === settings.profile) ?? profiles[0]!;
 		await this.startOrchestrator({
 			root: settings.root,
-			profile: profile.id,
-			presentation: settings.presentation ?? profile.presentation,
 			prompt: undefined,
 			// The window's Start makes the folder (the default ~/orchestrator
 			// included); a command line's --root has to exist already.
@@ -9165,8 +9303,6 @@ export class AppController {
 	 */
 	private async startOrchestrator(request: {
 		readonly root: string;
-		readonly profile: string;
-		readonly presentation: "gui" | "tui";
 		readonly prompt: string | undefined;
 		readonly createRoot?: boolean;
 	}): Promise<string> {
@@ -9194,10 +9330,11 @@ export class AppController {
 				workspaceId,
 				before: this.modelAgentIds(),
 			};
+			// Always Claude Code, on `[orchestrator] model` / `effort` / `env`.
 			const agentId = await ports.createAgent(
 				workspaceId,
-				request.profile,
-				request.presentation,
+				ORCHESTRATOR_LAUNCH_ID,
+				"gui",
 			);
 			await ports.setAgentMeta(agentId, "role", "orchestrator");
 			// Starting one is asking it to work: off (as at launch) turns on,
@@ -9333,6 +9470,8 @@ export class AppController {
 				},
 				placementProblem: (request) => orchestrator().placementProblem(request),
 				orderQueue: (ids) => orchestrator().orderQueue(ids),
+				queueStart: (task, start) => orchestrator().queueStart(task, start),
+				unqueueStart: (task) => orchestrator().unqueueStart(task),
 				waitGate: (id, note) => {
 					const o = orchestrator();
 					return o.gateWire(o.waitGate(id, note));
@@ -9353,6 +9492,9 @@ export class AppController {
 					const o = orchestrator();
 					return o.taskWire(o.unbindTask(id, agentId));
 				},
+				beginStart: (task) => orchestrator().beginStart(task),
+				decisions: () => orchestrator().decisions,
+				stopFork: (key) => orchestrator().stopFork(key),
 				completeTask: (id, note) => {
 					const o = orchestrator();
 					return o.taskWire(o.completeTask(id, note));
@@ -9562,6 +9704,7 @@ export class AppController {
 					agentId: parseAgentId(agentId),
 				});
 			},
+			orchestratorAgentProfile: () => this.config.orchestrator.agent_profile,
 			setAgentManaged: async (agentId, managed) => {
 				await this.dispatchAwaiting({
 					type: "set_agent_managed",
@@ -9718,84 +9861,82 @@ export class AppController {
 				const id = parseAgentId(agentId);
 				const workspace = model.workspaceForAgent(id);
 				if (!workspace) throw new Error(`there is no agent ${agentId}`);
-				const terminal = model.agentTerminal(id);
-				if (!terminal) {
+				// The live half — every tmux pane of the Workspace's terminal,
+				// where each is, what it is running, and the handle — is
+				// tmux's, on the Workspace's machine.
+				const wiring = this.terminalsWiring;
+				if (!wiring) {
 					return { agentId, workspaceId: workspace.id, session: undefined };
 				}
-				// The live half — every tmux pane in it, where each is, what it
-				// is running, and the handle — is tmux's, on the Workspace's
-				// machine. A machine that cannot be asked still has the rest.
-				let tmux:
-					| {
-							tmux: string;
-							socket: string;
-							panes: ReturnType<typeof tellTerminalPane>[];
-					  }
-					| undefined;
-				const wiring = this.terminalsWiring;
-				if (wiring) {
-					try {
-						const runtime = await wiring.runtimes.for(
-							runtimeById(runtimeIdFor(workspace.location)),
-						);
-						if (runtime.adapterAvailable) {
-							const panes = (await runtime.paneTerminals()).filter(
-								(pane) =>
-									pane.terminalId === terminal.terminalId &&
-									pane.workspaceId === workspace.id,
-							);
-							const socket = panes[0]?.socketPath;
-							if (socket !== undefined) {
-								tmux = {
-									tmux: runtime.tmuxPath(),
-									socket,
-									panes: panes.map(tellTerminalPane),
-								};
-							}
-						}
-					} catch {
-						tmux = undefined;
-					}
+				const runtime = await wiring.runtimes.for(
+					runtimeById(runtimeIdFor(workspace.location)),
+				);
+				const panes = runtime.adapterAvailable
+					? (await runtime.workspacePanes()).filter(
+							(pane) => pane.workspaceId === workspace.id,
+						)
+					: [];
+				const first = panes[0];
+				if (first === undefined) {
+					return { agentId, workspaceId: workspace.id, session: undefined };
 				}
-				const visible = model.visibleTerminal()?.agentId === id;
+				const side = model.visibleSide();
+				const visible =
+					side?.workspaceId === workspace.id && side.tab === "terminal";
 				return {
 					agentId,
 					workspaceId: workspace.id,
 					session: {
-						id: terminal.terminalId,
-						name: agentTerminalSessionName(terminal.terminalId),
-						open: terminal.open,
+						id: workspace.id,
+						name: first.sessionName,
+						open: model.sideShown && model.sideTab(workspace.id) === "terminal",
 						visible,
-						focused: visible && model.paneFocus === terminal.terminalId,
-						tmux,
+						focused: visible && model.sideFocus,
+						tmux:
+							first.socketPath === undefined
+								? undefined
+								: {
+										tmux: runtime.tmuxPath(),
+										socket: first.socketPath,
+										panes: panes.map(tellTerminalPane),
+									},
 					},
 				};
 			},
 			openAgentTerminal: async (agentId, request) => {
-				const opened = await this.openAgentTerminal(parseAgentId(agentId), {
-					focus: request.focus,
-					...(request.command === undefined
-						? {}
-						: { command: request.command }),
-				});
-				return { created: opened.created };
+				const workspaceId = this.workspaceOfAgent(parseAgentId(agentId));
+				this.showSideArea(workspaceId, "terminal", { focus: request.focus });
 			},
-			closeAgentTerminal: (agentId) =>
-				this.closeAgentTerminal(parseAgentId(agentId)),
+			closeAgentTerminal: async () => {
+				if (!this.coordinator.model.sideShown) return false;
+				this.toggleSideArea({ focus: false });
+				return true;
+			},
+			browser: {
+				run: (agentId, command, caller) => {
+					const browsers = this.browsers;
+					if (browsers === undefined)
+						throw new Error("DevHub's browser is not running yet.");
+					return browsers.run(agentId, command, caller);
+				},
+			},
 			editorPanes: async (agentId) => {
-				const { runtime, workspaceId } = await this.terminalOf(
-					parseAgentId(agentId),
+				const workspace = this.coordinator.model.workspace(
+					this.workspaceOfAgent(parseAgentId(agentId)),
+				);
+				const wiring = this.terminalsWiring;
+				if (!workspace || !wiring) return [];
+				const runtime = await wiring.runtimes.for(
+					runtimeById(runtimeIdFor(workspace.location)),
 				);
 				return (await runtime.workspacePanes())
-					.filter((pane) => pane.workspaceId === workspaceId)
+					.filter((pane) => pane.workspaceId === workspace.id)
 					.map((pane) => ({
 						...tellTerminalPane(pane),
 						session: pane.sessionName,
 						argv: pane.argv,
 					}));
 			},
-			bringPane: (agentId, pane, focus) =>
-				this.bringPane(parseAgentId(agentId), pane, focus),
 			// The row's Stop Agent and the menu's Restart Session, with the
 			// sheet's question taken as answered: see `tell/windowActs.ts`.
 			stopAgent: (agentId) =>
@@ -9917,9 +10058,7 @@ export class AppController {
 			pathKind: (path, machine) =>
 				runtimeFor(workspaceLocation(tellPlace(path, machine))).stat(path),
 			setSessionMeta: (profileId, session, key, value) => {
-				const kind = this.config.agentProfiles.find(
-					(candidate) => candidate.id === profileId,
-				)?.kind;
+				const kind = this.configuredProfile(profileId)?.kind;
 				if (kind === undefined)
 					throw new Error(`there is no agent profile called '${profileId}'.`);
 				return this.sessionMeta.set(
@@ -10029,9 +10168,7 @@ export class AppController {
 		profileId: string,
 		model: string | undefined,
 	): { readonly model?: string; readonly profileModel?: string } {
-		const configured = this.config.agentProfiles.find(
-			(profile) => profile.id === profileId,
-		);
+		const configured = this.configuredProfile(profileId);
 		const own =
 			configured?.kind === "claude" ? modelOf(configured.args) : undefined;
 		return {
@@ -10877,6 +11014,7 @@ export class AppController {
 	private registerIpc(): void {
 		const handle = electron.ipcMain.handle.bind(electron.ipcMain);
 		const receive = electron.ipcMain.on.bind(electron.ipcMain);
+		this.browsers?.install(handle as never, receive as never);
 
 		// The Neovim editor's page: attach, then calls in order, unanswered.
 		handle(NEOVIM_CHANNELS.attach, (event, request: NeovimAttachRequest) => {
@@ -10958,6 +11096,15 @@ export class AppController {
 		handle(CHANNELS.getWindowTitle, () => shellWindow().window.getTitle());
 		handle(CHANNELS.getAgentProfiles, () => this.agentProfiles());
 		handle(CHANNELS.dispatch, (event, intent: AppIntentWire) => {
+			// Back or Forward with a lightbox open closes the lightbox, and
+			// nothing under it moves (`closeLightboxInstead`).
+			if (intent.type === "navigate_history" && this.closeLightboxInstead())
+				return outcomeWire(
+					{ kind: "noop", snapshot: this.coordinator.snapshot() },
+					this.coordinator.readiness,
+					this.repositoryOf,
+					this.homeOf,
+				);
 			this.personStartedAction();
 			// An answer to a question — Go to's row, above all — is a move the
 			// person made from the keyboard, and it lands where a chord's does:
@@ -11633,6 +11780,10 @@ export class AppController {
 		// while it lasts: the pointer is in the page, and the model only learns
 		// where the person stopped. Everything else about the layout is
 		// computed here — see `publishLayoutState`.
+		handle(CHANNELS.lightboxOpen, (event, open: boolean) => {
+			if (open) this.lightboxPages.set(event.sender.id, event.sender);
+			else this.lightboxPages.delete(event.sender.id);
+		});
 		handle(CHANNELS.previewLayout, (_event, preview: LayoutPreviewWire) => {
 			if (preview.sidebarWidth !== undefined) {
 				this.sidebarWidthPreview = preview.sidebarWidth ?? undefined;
@@ -11658,7 +11809,7 @@ export class AppController {
 				this.terminalSharePreview =
 					share === null || typeof share !== "number" || !Number.isFinite(share)
 						? undefined
-						: clampTerminalShare(share);
+						: clampSideShare(share);
 			}
 			this.publishLayoutState();
 		});
@@ -11712,6 +11863,9 @@ export class AppController {
 		receive(CHANNELS.layoutSettled, (_event, token: unknown) => {
 			if (typeof token === "number") shellWindow().layoutSettled(token);
 		});
+		// The zoom a page is drawn at, asked by its bridge as it starts: the
+		// Agent panes' for the pages that draw them, `1` for the rest.
+		handle(CHANNELS.getPageZoom, (event) => this.pageZoomOf(event.sender));
 		// The Sidebar asking for a tooltip over the window, about one of its
 		// own rows. It composes the sentence and knows where the pointer is
 		// resting; main owns where anything in the window goes. The anchor
@@ -11732,6 +11886,7 @@ export class AppController {
 					window.window,
 					request,
 					window.contextMenuOrigin(event.sender),
+					this.pageZoomOf(event.sender),
 				);
 			},
 		);

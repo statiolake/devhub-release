@@ -79,35 +79,22 @@ describe("agent stop, the row's way", () => {
 		const { sent, dispatch } = coordinator(undefined);
 		expect(await stopAsTheRowDoes(agent(), dispatch)).toEqual({
 			busy: false,
-			movedTerminal: false,
 			retried: false,
 		});
 		expect(sent).toEqual([{ type: "stop_agent", agentId: ID }]);
 	});
 
-	it("gives the confirmation the window would ask the person for, keeping the terminal", async () => {
+	it("gives the confirmation the window would ask the person for", async () => {
 		const { sent, dispatch } = coordinator(
-			asked({ kind: "agent_stop", agentId: ID, terminal: true }),
+			asked({ kind: "agent_stop", agentId: ID }),
 		);
 		expect(
 			await stopAsTheRowDoes(agent({ status: "working" }), dispatch),
-		).toEqual({ busy: true, movedTerminal: true, retried: false });
+		).toEqual({ busy: true, retried: false });
 		expect(sent).toEqual([
 			{ type: "stop_agent", agentId: ID },
-			{
-				type: "confirm_stop_agent",
-				confirmationId: CONFIRM,
-				moveTerminal: true,
-			},
+			{ type: "confirm_stop_agent", confirmationId: CONFIRM },
 		]);
-		const noTerminal = coordinator(
-			asked({ kind: "agent_stop", agentId: ID, terminal: false }),
-		);
-		await stopAsTheRowDoes(agent({ status: "waiting" }), noTerminal.dispatch);
-		expect(noTerminal.sent[1]).toEqual({
-			type: "confirm_stop_agent",
-			confirmationId: CONFIRM,
-		});
 	});
 
 	it("is the row's Retry Stop after a Stop that failed, and refused while one runs", async () => {

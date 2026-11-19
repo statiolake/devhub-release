@@ -33,6 +33,9 @@
 }
 
 .control-menu {
+  /* A list over other things stops at its ends: the rest of a wheel
+     gesture does not scroll what is behind it. */
+  overscroll-behavior: contain;
   position: absolute;
   /* Over a popup, under the prompt (`stacking.ts`). */
   z-index: var(--control-z-menu);
@@ -103,6 +106,8 @@
 .control-menu-key {
   color: var(--menu-key);
   font: 11px / var(--menu-row) var(--font-mono);
+  text-autospace: no-autospace;
+  text-spacing-trim: space-all;
 }
 
 .control-menu-rule {

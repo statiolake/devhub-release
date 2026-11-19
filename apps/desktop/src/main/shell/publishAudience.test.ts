@@ -150,6 +150,13 @@ describe("the palette", () => {
 		expect(projectionAudience(pages())).not.toContain(TOOLTIP);
 	});
 
+	it("reaches the right areas' pages, which are dark in a dark window too", () => {
+		const SIDE = "side page";
+		expect(
+			chromeAudience({ ...pages(), sidePageContents: () => [SIDE] }),
+		).toContain(SIDE);
+	});
+
 	it("says nothing to a window that is gone", () => {
 		expect(chromeAudience(pages({ gone: true }))).toEqual([]);
 	});

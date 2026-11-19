@@ -21,10 +21,12 @@
 import { StrictMode } from "react";
 import { createRoot } from "react-dom/client";
 import { installMonoFont, installPalette } from "../appearance";
+import { installZoomIndicator } from "../zoomIndicator";
 import { installRootFailureHandler } from "../failure";
 import { PageBoundary } from "../PageBoundary";
 import { installSelectionGuard } from "../selection";
 import { installHistoryButtons } from "../historyButtons";
+import { reportLightboxes } from "../conversation/lightboxLayer";
 import { devhub } from "./client";
 import { WINDOW_TITLES } from "../../ipc/windowTitles";
 import { ConversationsApp } from "./AgentsApp";
@@ -49,8 +51,13 @@ installSelectionGuard(document);
 installHistoryButtons(document, (direction) => {
   void devhub().dispatch({ type: "navigate_history", direction });
 });
+// A lightbox open on this page is closed by Back and Forward, not walked
+// under (`lightboxLayer.ts`): main is told while one is open.
+reportLightboxes(devhub());
 installPalette(document);
 installMonoFont(document);
+// The Agent panes' zoom, said for a moment when it changes.
+installZoomIndicator(document);
 
 document.title = WINDOW_TITLES.agents;
 

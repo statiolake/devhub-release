@@ -19,7 +19,32 @@ body {
   background: var(--canvas);
   color: var(--primary);
   font-size: 12px;
+  /* The UI's line height, as `tokens.css` has it (this window does not load
+     it): the same line whatever script is on it. */
+  --line-height-ui: calc(15.5 / 13);
+  line-height: var(--line-height-ui);
+  /* Japanese set as `tokens.css` sets it: the space between CJK and Latin,
+     full-width punctuation trimmed; fields, monospace and paths opt out. */
+  text-autospace: normal;
+  text-spacing-trim: trim-start;
   -webkit-font-smoothing: antialiased;
+}
+
+:where(button, input, select, textarea, optgroup) {
+  line-height: inherit;
+}
+
+button,
+select {
+  text-autospace: inherit;
+  text-spacing-trim: inherit;
+}
+
+input,
+textarea,
+[contenteditable]:not([contenteditable="false"]) {
+  text-autospace: no-autospace;
+  text-spacing-trim: space-all;
 }
 
 .tm-window {

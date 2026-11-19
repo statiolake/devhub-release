@@ -65,10 +65,13 @@ export function contextMenuTemplate(
 export function contextMenuPoint(
 	at: ContextMenuRequestWire["at"],
 	origin: SidebarAreaWire,
+	zoom = 1,
 ): { readonly x: number; readonly y: number } {
+	// A zoomed page's own coordinates are its CSS pixels, `zoom` window
+	// pixels each (the Agent panes' zoom, `model/terminalZoom.ts`).
 	return {
-		x: Math.round(origin.x + at.x),
-		y: Math.round(origin.y + at.y),
+		x: Math.round(origin.x + at.x * zoom),
+		y: Math.round(origin.y + at.y * zoom),
 	};
 }
 
@@ -84,6 +87,7 @@ export function popupContextMenu(
 	window: Electron.BaseWindow,
 	request: ContextMenuRequestWire,
 	origin: SidebarAreaWire,
+	zoom = 1,
 ): Promise<string | undefined> {
 	return new Promise((resolve) => {
 		let settled = false;
@@ -97,7 +101,7 @@ export function popupContextMenu(
 		);
 		menu.popup({
 			window,
-			...contextMenuPoint(request.at, origin),
+			...contextMenuPoint(request.at, origin, zoom),
 			callback: () => {
 				setTimeout(() => {
 					settle(undefined);

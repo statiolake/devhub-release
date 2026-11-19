@@ -31,6 +31,13 @@ import {
 } from "../../src/main/editor/terminalNeovimShim";
 import type { PopupPty } from "../../src/main/ptyHost/control/popup";
 import { printfEscaped } from "../../src/main/ptyHost/control/tmuxCommand";
+import {
+  applyControl,
+  gridOf,
+  newControlView,
+  type ControlView,
+} from "../../src/shell/terminal/control/paneGrids";
+import { copySelectionSpans } from "../../src/ipc/terminalControl";
 
 const WASM = fileURLToPath(
   new URL("../../vendor/libghostty-vt/ghostty-vt.wasm", import.meta.url),
@@ -614,14 +621,19 @@ describe.skipIf(TMUX === undefined)("a tmux control client", () => {
     // The mode's state is posted at once, the rows it shows in the next frame.
     client.receive({ kind: "keys", keys: ["3", "0", "k", "V"] });
     await until("the selection, drawn", () =>
-      view.copy?.selection.length === 1 &&
+      view.copy?.selection !== undefined &&
+      view.copy.selection.start.y === view.copy.selection.end.y &&
       view.copy.scroll > 0 &&
       view.framesSinceCopy > 0
         ? true
         : undefined,
     );
     // The rows shown are the mode's: the line the cursor is on is in them.
-    const row = view.copy?.selection[0]?.y ?? -1;
+    const copied = view.copy;
+    const row =
+      copied?.selection === undefined
+        ? -1
+        : copied.selection.start.y - (copied.history - copied.scroll);
     const text = view.screens.get(pane)?.[row];
     expect(Number(text)).toBeGreaterThan(0);
     client.receive({ kind: "keys", keys: ["Enter"] });
@@ -833,6 +845,180 @@ describe.skipIf(TMUX === undefined)("a tmux control client", () => {
     client.stop();
     await until("the end", () => view.ended);
   }, 20000);
+
+  /**
+   * Copy mode's selection stays on its text as the mode scrolls, whatever
+   * the page has painted: the page here is the pane page's own view
+   * (`paneGrids.ts`), and it holds its acks, as a busy page does, so the
+   * states come while the frames of their views wait (four in flight, then
+   * none until `ACK_STALL_MS`). After every message, each row the page
+   * shows that is a line of the mode's history has exactly the cells
+   * tmux's selection has on that line drawn selected.
+   */
+  it("keeps copy mode's selection on its text while it scrolls, the frames held", async () => {
+    const socket = `devhub-copy-scroll-${String(process.pid)}`;
+    sockets.push(socket);
+    tmux(socket, "new-session", "-d", "-s", "c", "-x", "40", "-y", "12", "sh");
+    tmux(socket, "send-keys", "-t", "c", "PS1='$ '; clear; seq 1 300", "Enter");
+    const view: ControlView = newControlView({
+      foreground: 0xffffff,
+      background: 0,
+    });
+    let layout: Extract<ControlToPage, { kind: "layout" }> | undefined;
+    let copy: Extract<ControlToPage, { kind: "copy-mode" }> | undefined;
+    let ended: string | undefined;
+    let hold = false;
+    const held: number[] = [];
+    /** The mode's history, line by line (its frozen copy), once in it. */
+    const lineOf = new Map<string, number>();
+    const failures: string[] = [];
+    let checked = 0;
+    /** States checked against a picture of another view than theirs. */
+    let againstOlder = 0;
+    const check = () => {
+      const pane = layout?.panes[0]?.pane;
+      if (pane === undefined || copy === undefined || lineOf.size === 0) return;
+      const grid = view.state.grids.get(gridOf(pane));
+      const top = view.copyTops.get(pane);
+      if (grid === undefined || top === undefined) return;
+      if (top !== copy.history - copy.scroll) againstOlder += 1;
+      checked += 1;
+      for (let y = 0; y < grid.height; y++) {
+        const cells = grid.chars.slice(y * grid.width, (y + 1) * grid.width);
+        const line = lineOf.get(cells.join("").trimEnd());
+        if (line === undefined) continue;
+        const want = new Set<number>();
+        if (copy.selection !== undefined)
+          for (const span of copySelectionSpans(
+            copy.selection,
+            line,
+            1,
+            grid.width,
+          ))
+            for (let x = span.x0; x <= span.x1; x++) want.add(x);
+        const drawn = new Set<number>();
+        for (let x = 0; x < grid.width; x++)
+          if (
+            view.state.hl.get(grid.hls[y * grid.width + x])?.background ===
+            view.selection
+          )
+            drawn.add(x);
+        const a = [...want].sort((p, q) => p - q).join(",");
+        const b = [...drawn].sort((p, q) => p - q).join(",");
+        if (a !== b)
+          failures.push(
+            `row ${String(y)} (${cells.join("").trimEnd()}): drawn [${b}], tmux's [${a}] (picture ${String(top)}, state ${String(copy.history - copy.scroll)})`,
+          );
+      }
+    };
+    const post = (message: ControlToPage) => {
+      applyControl(view, message);
+      if (message.kind === "layout") layout = message;
+      else if (message.kind === "copy-mode") copy = message;
+      else if (message.kind === "copy-mode-closed") copy = undefined;
+      else if (message.kind === "ended") ended = message.reason;
+      else if (message.kind === "pane") {
+        const seq = message.seq;
+        if (hold) held.push(seq);
+        else queueMicrotask(() => client.receive({ kind: "ack", seq }));
+      }
+      check();
+    };
+    const client = new ControlClient({
+      process: controlProcess(socket, "c"),
+      vt: lib,
+      cols: 40,
+      rows: 12,
+      post,
+      ended: () => undefined,
+    });
+    const pane = await until("the pane", () => layout?.panes[0]?.pane);
+    await until("the bindings", () => layout?.prefixes.includes("C-q"));
+    await until("the output", () => {
+      const grid = view.state.grids.get(gridOf(pane));
+      return grid?.chars.slice(0, 40).join("").trim() !== "" &&
+        grid?.chars.join("").includes("300")
+        ? true
+        : undefined;
+    });
+    client.receive({ kind: "keys", keys: ["C-q", "["] });
+    await until("copy mode", () => copy);
+    // The mode's frozen copy, whole: line `n` of it is history line `n`.
+    tmux(socket, "capture-pane", "-M", "-p", "-t", "c", "-S", "-", "-E", "-")
+      .split("\n")
+      .forEach((text, n) => {
+        const t = text.trimEnd();
+        // Only lines that say which they are: the numbers, once each.
+        if (/^\d+$/.test(t)) lineOf.set(t, n);
+      });
+    const settle = () => new Promise((resolve) => setTimeout(resolve, 120));
+    const keys = async (...k: string[]) => {
+      client.receive({ kind: "keys", keys: k });
+      await settle();
+    };
+    // Up 20, a line selection, two lines more: three lines selected.
+    await keys("2", "0", "k", "V", "k", "k");
+    await until("the selection", () =>
+      copy?.selection !== undefined &&
+      Math.abs(copy.selection.start.y - copy.selection.end.y) === 2
+        ? true
+        : undefined,
+    );
+    // (a) The frames held from here: C-y, C-e, C-u, C-d, and the wheel.
+    hold = true;
+    for (const k of ["C-y", "C-y", "C-y", "C-e", "C-u", "C-y", "C-d", "C-e"])
+      await keys(k);
+    const wheel = async (key: string) => {
+      client.receive({ kind: "mouse", key, pane, x: 3, y: 3 });
+      await settle();
+    };
+    for (const key of ["WheelUpPane", "WheelUpPane", "WheelDownPane"])
+      await wheel(key);
+    // (d) Output while the mode is open: the history grows under it.
+    const tty = tmux(socket, "display", "-p", "-t", "c", "#{pane_tty}").trim();
+    writeFileSync(tty, "1001\n1002\n1003\n");
+    await settle();
+    await keys("C-y", "C-e");
+    // (c) A drag of tmux's from a cell, held past the top: a line every
+    // 50 ms, the selection growing with the view.
+    client.receive({
+      kind: "mouse",
+      key: "MouseDrag1Pane",
+      pane,
+      x: 4,
+      y: 6,
+      from: { x: 4, y: 6 },
+    });
+    await settle();
+    for (let i = 0; i < 8; i += 1) {
+      client.receive({
+        kind: "mouse",
+        key: "MouseDrag1Pane",
+        pane,
+        x: 4,
+        y: 0,
+        edge: "up",
+      });
+      await new Promise((resolve) => setTimeout(resolve, 50));
+    }
+    await settle();
+    // The page catches up: every frame acknowledged, the last view drawn.
+    hold = false;
+    for (const seq of held.splice(0)) client.receive({ kind: "ack", seq });
+    await until("the last view", () =>
+      copy !== undefined &&
+      view.copyTops.get(pane) === copy.history - copy.scroll
+        ? true
+        : undefined,
+    );
+    check();
+    expect(failures).toEqual([]);
+    expect(checked).toBeGreaterThan(10);
+    // The case it is about: states drawn before their view's picture.
+    expect(againstOlder).toBeGreaterThan(0);
+    client.stop();
+    await until("the end", () => ended);
+  }, 30000);
 
   it("says a new window is current only with its place among the windows", async () => {
     const socket = `devhub-neww-${String(process.pid)}`;

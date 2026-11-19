@@ -93,6 +93,15 @@ describe("text in motion", () => {
     expect(
       checkMotion([gap], { monotonic: false, rest: false }).map((v) => v.rule),
     ).toEqual(["uncovered"]);
+    // The page past Neovim's grid covers the band (page.ts).
+    const paged = sample(
+      grid(-20, {
+        canvas: [4, -100, 800, 600],
+        ghost: [4, 560, 800, 600],
+        page: [4, -900, 800, 2400],
+      }),
+    );
+    expect(checkMotion([paged], { monotonic: false, rest: false })).toEqual([]);
   });
 
   it("lets a streamed answer grow, but not push what came before it", () => {

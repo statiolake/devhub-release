@@ -24,6 +24,7 @@ import { installRootFailureHandler } from "../failure";
 import { PageBoundary } from "../PageBoundary";
 import { installSelectionGuard } from "../selection";
 import { installHistoryButtons, installHistoryKeys } from "../historyButtons";
+import { reportLightboxes } from "../conversation/lightboxLayer";
 import { devhub } from "./client";
 import { WINDOW_TITLES } from "../../ipc/windowTitles";
 import { AgentsApp } from "./AgentsApp";
@@ -48,6 +49,9 @@ installSelectionGuard(document);
 installHistoryButtons(document, (direction) => {
   void devhub().dispatch({ type: "navigate_history", direction });
 });
+// A lightbox open on this page is closed by Back and Forward, not walked
+// under (`lightboxLayer.ts`): main is told while one is open.
+reportLightboxes(devhub());
 // And `Alt+Left`/`Alt+Right` off the Mac, outside the terminals.
 installHistoryKeys(document, (direction) => {
   void devhub().dispatch({ type: "navigate_history", direction });

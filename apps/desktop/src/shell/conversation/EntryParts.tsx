@@ -16,7 +16,6 @@ import { Lightbox, LightboxPicture } from "./Lightbox";
 import { imageMenu, linkMenuHandlers } from "./linkMenu";
 import { pngOf } from "./RasterPreview";
 import { LinkedText } from "./LinkedText";
-import { Picture } from "./Picture";
 import { PathLink } from "./pathLinks";
 
 export function JsonView({ value }: { readonly value: JsonValue }) {
@@ -184,23 +183,27 @@ export function imageUrl(image: ImageRef): string | undefined {
 }
 
 /**
- * An image in the conversation, at a size that keeps the transcript
- * readable; opening it shows it whole. One the page cannot read is named
- * where it would be, never left out.
- *
- * Its thumbnail is the `<summary>`: a press or Return/Space opens it in
- * place, and a right-click — or Shift+F10 on it focused — has Open (large,
- * in the lightbox), Copy Image and Save Image… (`linkMenu.ts`); ⌘C on it
- * focused copies the image. A caption, when it has one, is under the
- * thumbnail.
+ * A picture where an answer, a message or a question shows one: a
+ * thumbnail at its one size, always (the person: 「拡大した画像を縮小でき
+ * ない、というかインラインで拡大せずポップアップで拡大表示でよい」). A click
+ * on it, or Return with it focused, opens it in a lightbox over the page —
+ * filling the window, past its own size if the window is larger; a click
+ * there shows its own pixels, scrolled to pan, and back — and Esc, the
+ * close button, a click outside, Back or Forward closes it, the focus back
+ * on the thumbnail. Its right-click
+ * offers Open, Copy Image and Save Image. Given `onOpen`, the row it is in
+ * opens it (`ImageStrip`: ←/→ step between the row's pictures).
  */
 export function ImageView({
   image,
   caption,
+  onOpen,
 }: {
   readonly image: ImageRef;
   /** What it shows, in words: an escalation attachment's `=CAPTION`. */
   readonly caption?: string;
+  /** Opens it in its row's lightbox; absent, its own. */
+  readonly onOpen?: () => void;
 }) {
   const url = imageUrl(image);
   const {
@@ -209,7 +212,7 @@ export function ImageView({
     saveSlideImages,
     reportFailure,
   } = useConversationActions();
-  const [enlarged, setEnlarged] = useState(false);
+  const [open, setOpen] = useState(false);
   if (url === undefined) {
     return (
       <div className="conversation-image-missing" title={image.label}>
@@ -217,10 +220,12 @@ export function ImageView({
       </div>
     );
   }
+  const alt = caption ?? image.label;
+  const show = onOpen ?? (() => setOpen(true));
   const menu = linkMenuHandlers(
     () =>
       imageMenu({
-        open: () => setEnlarged(true),
+        open: show,
         copyImage: async () => writeClipboardImage(await pngOf(url)),
         saveImage: async () =>
           saveSlideImages({
@@ -232,39 +237,76 @@ export function ImageView({
     reportFailure,
   );
   return (
-    <details className="conversation-image">
-      <summary
-        title={caption ?? image.label}
+    <figure className="conversation-image">
+      <button
+        type="button"
+        className="conversation-image-open"
+        title={alt}
+        aria-label={`Open ${alt}`}
+        onClick={show}
         onContextMenu={menu.onContextMenu}
         onKeyDown={menu.onKeyDown}
       >
-        <img src={url} alt={caption ?? image.label} />
-        {caption === undefined ? null : (
-          <span className="conversation-image-caption">{caption}</span>
-        )}
-      </summary>
-      <Picture
-        className="conversation-image-whole"
-        src={url}
-        alt={caption ?? image.label}
-        boxed={false}
-      />
-      {enlarged ? (
-        <Lightbox
-          label={caption ?? image.label}
-          onClose={() => setEnlarged(false)}
-        >
-          <LightboxPicture src={url} alt={caption ?? image.label} />
-        </Lightbox>
+        <img src={url} alt="" />
+      </button>
+      {caption === undefined ? null : (
+        <figcaption className="conversation-image-caption">
+          {caption}
+        </figcaption>
+      )}
+      {open ? (
+        <ImageLightbox
+          images={[{ src: url, alt }]}
+          start={0}
+          onClose={() => setOpen(false)}
+        />
       ) : null}
-    </details>
+    </figure>
   );
 }
 
 /**
- * Images in a row of thumbnails, each opening to itself whole: what a
- * message was sent with, what a tool gave back, and an escalation's
- * `--attach` pictures (`EscalationAttachments`), each under its caption.
+ * Pictures opened large, one at a time: ←/→ step between them (the row
+ * they are in), with where it is said (`2 / 3`).
+ */
+export function ImageLightbox({
+  images,
+  start,
+  onClose,
+}: {
+  readonly images: readonly { readonly src: string; readonly alt: string }[];
+  readonly start: number;
+  readonly onClose: () => void;
+}) {
+  const [at, setAt] = useState(start);
+  const shown = images[at] ?? images[0]!;
+  return (
+    <Lightbox
+      label={shown.alt}
+      onClose={onClose}
+      onKeyDown={(event) => {
+        if (images.length < 2) return;
+        if (event.key !== "ArrowRight" && event.key !== "ArrowLeft") return;
+        event.preventDefault();
+        const step = event.key === "ArrowRight" ? 1 : -1;
+        setAt((now) => (now + step + images.length) % images.length);
+      }}
+    >
+      <LightboxPicture key={at} src={shown.src} alt={shown.alt} />
+      {images.length < 2 ? null : (
+        <span className="conversation-lightbox-count" aria-live="polite">
+          {at + 1} / {images.length}
+        </span>
+      )}
+    </Lightbox>
+  );
+}
+
+/**
+ * Images in a row of thumbnails, each opening in a lightbox where ←/→ step
+ * through the row: what a message was sent with, what a tool gave back, and
+ * an escalation's `--attach` pictures (`EscalationAttachments`), each under
+ * its caption.
  */
 export function ImageStrip({
   images,
@@ -277,7 +319,14 @@ export function ImageStrip({
   /** The row's accessible name, when it is a section of its own. */
   readonly label?: string;
 }) {
+  const [open, setOpen] = useState<number | undefined>(undefined);
   if (images.length === 0) return null;
+  const shown = images.flatMap((image, index) => {
+    const src = imageUrl(image);
+    return src === undefined
+      ? []
+      : [{ index, src, alt: captions?.[index] ?? image.label }];
+  });
   return (
     <div
       className="conversation-images"
@@ -285,8 +334,23 @@ export function ImageStrip({
       aria-label={label}
     >
       {images.map((image, index) => (
-        <ImageView key={index} image={image} caption={captions?.[index]} />
+        <ImageView
+          key={index}
+          image={image}
+          caption={captions?.[index]}
+          onOpen={() => setOpen(index)}
+        />
       ))}
+      {open === undefined ? null : (
+        <ImageLightbox
+          images={shown}
+          start={Math.max(
+            0,
+            shown.findIndex((one) => one.index === open),
+          )}
+          onClose={() => setOpen(undefined)}
+        />
+      )}
     </div>
   );
 }

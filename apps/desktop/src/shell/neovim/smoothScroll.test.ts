@@ -15,6 +15,7 @@ import {
   shifted,
   step,
   wheeled,
+  paged,
 } from "./smoothScroll";
 
 const CH = 20;
@@ -348,6 +349,12 @@ function glide(
     rests?: boolean;
     /** The line the view starts at. */
     from?: number;
+    /**
+     * Rows of page past Neovim's grid each way (`page.ts`), fetched as
+     * soon as Neovim's view moves, `pageRtt` after it (none: no page).
+     */
+    page?: number;
+    pageRtt?: number;
   } = {},
 ) {
   const { heights = [], last = 100_000, rtt = 30 } = options;
@@ -380,6 +387,12 @@ function glide(
   let inputEnd = 0;
   // Exact requests Neovim could not land on as asked (a wrapped line's row).
   let misses = 0;
+  // Neovim's view each frame, as the page was fetched at: at rest before
+  // the gesture, it was fetched already.
+  const pageAt: number[] = Array.from(
+    { length: Math.ceil((options.pageRtt ?? 0) / 16) + 1 },
+    () => start,
+  );
   for (let now = 0; now < 4000; now += 16) {
     while (queue.length > 0 && queue[0]![1] <= now) {
       const [dy, at] = queue.shift()!;
@@ -396,6 +409,21 @@ function glide(
       shown += answer.rows;
       answer = undefined;
     }
+    if (options.page !== undefined) {
+      // The page as fetched `pageRtt` ago at Neovim's view then, counted
+      // from its view now; never past the buffer's ends.
+      const lag = Math.max(0, Math.floor((options.pageRtt ?? 0) / 16));
+      const at =
+        pageAt.length > lag ? pageAt[pageAt.length - 1 - lag]! : undefined;
+      const seenTop = start + shown;
+      if (at === undefined) paged(view, 0, 0);
+      else {
+        const below = Math.min(at + options.page, last - ROWS) - seenTop;
+        const above = seenTop - Math.max(0, at - options.page);
+        paged(view, above * CH, below * CH);
+      }
+    }
+    pageAt.push(start + shown);
     const request = step(view, now, CH, ROWS, 2);
     if (request) {
       const rows = scroll(request.rows, request.exact, request.toward ?? 0);
@@ -489,8 +517,10 @@ describe("a gesture's landing", () => {
     replied(view, 1, 10);
     shifted(view, 8, CH, TEXT, 10);
     shown += 8;
+    // Notches, not fine events: no coast takes the landing on to where
+    // Neovim was led.
     for (at = 16; at <= 96; at += 16) {
-      wheeled(view, 20, at, CH);
+      wheeled(view, 60, at, CH);
       const ask = frame(at);
       if (ask) {
         replied(view, 1, at + 4);
@@ -834,5 +864,178 @@ describe("a Mac's late momentum", () => {
       [4, 240],
     ]);
     expect(seen.at(-1)!.at).toBe(3 * CH);
+  });
+});
+
+/** Steps (px a frame) from the first frame that moves to the last. */
+function moves(seen: readonly { at: number }[]): number[] {
+  const steps = seen.slice(1).map((s, i) => s.at - seen[i]!.at);
+  const first = steps.findIndex((d) => d !== 0);
+  let last = steps.length;
+  while (last > 0 && steps[last - 1] === 0) last -= 1;
+  return first < 0 ? [] : steps.slice(first, last);
+}
+
+describe("the wheel's curve", () => {
+  // The person: "最初よりも中間のほうが移動量が多くて、典型的な詰まった感じ".
+  // Measured before (16 ms frames, 20 px rows, Neovim answering in 30 ms):
+  // a notch was the ease-out cubic, but notches in quick succession stalled
+  // and surged (Linux, 60 ms apart: 42 30.5 4.5 15.5 90 27; a Mac's 4 px,
+  // 70 ms apart: 3.5 1 1.5 15.5), and a landing from rest was an ease in
+  // and out over up to 600 ms (a Mac swipe's momentum: 3 3 3.5 4 … 9 9 …).
+
+  it("moves a notch most in its first frame, a third of the way, and lands on its line", () => {
+    for (const [dy, rtt] of [
+      [4, 8],
+      [4, 30],
+      [120, 8],
+      [120, 30],
+    ] as const) {
+      const { seen } = glide([[dy, 0]], { rtt });
+      const steps = moves(seen);
+      const total = steps.reduce((a, b) => a + b, 0);
+      for (const s of steps.slice(1))
+        expect(s, `${dy} px, ${rtt} ms`).toBeLessThanOrEqual(steps[0]!);
+      expect(steps[0]! / total).toBeGreaterThanOrEqual(0.3);
+      expect(steps[0]! / total).toBeLessThanOrEqual(0.4);
+      // About 120 ms: eight frames at most.
+      expect(steps.length).toBeLessThanOrEqual(8);
+      expect(seen.at(-1)!.at % CH).toBe(0);
+    }
+  });
+
+  it("takes on a notch that comes mid-glide without a stall: no frame stands between them", () => {
+    for (const rtt of [8, 30])
+      for (const [dy, gap] of [
+        [4, 70],
+        [120, 60],
+        [120, 30],
+      ] as const) {
+        const events = [0, 1, 2, 3].map((i) => [dy, i * gap] as const);
+        const { seen, top } = glide(events, { rtt });
+        const steps = moves(seen);
+        const what = `${dy} px every ${gap} ms, ${rtt} ms`;
+        // Until the last notch's own glide: every frame moves a pixel and more.
+        const until = Math.ceil((3 * gap) / 16) + 1;
+        for (const s of steps.slice(0, until))
+          expect(s, what).toBeGreaterThanOrEqual(1);
+        // Each notch's step is at least the one before it: taken on, not
+        // started again from rest.
+        expect(monotonic(seen, 1), what).toBe(true);
+        expect(seen.at(-1)!.at % CH, what).toBe(0);
+        expect(top * CH, what).toBe(seen.at(-1)!.at);
+      }
+  });
+
+  it("follows a trackpad's pixels as they come, no ease on them", () => {
+    // A swipe of 6 px events every frame: once its first tick has glided,
+    // each frame moves by that frame's event, exactly.
+    const events = Array.from({ length: 30 }, (_, i) => [6, i * 16] as const);
+    const { seen } = glide(events, { rtt: 8 });
+    const steps = seen.slice(1).map((s, i) => s.at - seen[i]!.at);
+    const after = steps.slice(Math.ceil(GLIDE_MS / 16) + 2, 29);
+    expect(after.length).toBeGreaterThan(10);
+    for (const s of after) expect(s).toBe(6);
+  });
+
+  it("lands a Mac's momentum after a pause at its own speed, slowing from there", () => {
+    const { seen } = glide(macSwipe(100, 0.92, 7), { rtt: 30 });
+    const steps = moves(seen);
+    // From the momentum's first frame on, it only slows (by a pixel and a
+    // half at most: the momentum's events come unevenly).
+    const resume = steps.findIndex((s, i) => i > 4 && s > 2 * steps[i - 1]!);
+    expect(resume).toBeGreaterThan(0);
+    for (let i = resume + 1; i < steps.length; i += 1)
+      expect(steps[i]!).toBeLessThanOrEqual(steps[i - 1]! + 1.5);
+  });
+
+  it("eases a tmux pane's scrolls one into the next, never slower at each", () => {
+    // Copy mode's shifts (`setShiftedGrids`), three rows every 48 ms.
+    const view = newScrollView();
+    const offs: number[] = [];
+    for (let now = 0; now <= 400; now += 16) {
+      if (now % 48 === 0 && now <= 144)
+        shifted(view, 3, CH, TEXT, now, GLIDE_MS);
+      step(view, now, CH, ROWS, 2);
+      offs.push(view.off);
+    }
+    // The content's place: each shift is 60 px more scrolled.
+    const place = offs.map(
+      (o, i) => o + 60 * Math.min(4, Math.floor(i / 3) + 1),
+    );
+    const steps = place.slice(1).map((p, i) => p - place[i]!);
+    // Every frame moves until the last shift has glided; each shift's
+    // frame at least as much as the one before it.
+    for (const s of steps.slice(0, 12)) expect(s).toBeGreaterThan(1);
+    for (const i of [2, 5, 8])
+      expect(steps[i]!).toBeGreaterThanOrEqual(steps[i - 1]!);
+    expect(Math.abs(offs.at(-1)!)).toBe(0);
+  });
+});
+
+describe("the page past Neovim's grid", () => {
+  // The person: 「ネイティブページみたいに長いページがあってそれをスクロールする」
+  // — the display moves the frame the input comes, whatever Neovim's
+  // latency; rows it has not drawn are the page's, replaced in place.
+  // The first frame drawn after the input (16 ms frames, the input at 0).
+  const firstMove = (seen: readonly { t: number; at: number }[]) =>
+    seen.find((s) => s.at !== seen[0]!.at)?.t ?? Infinity;
+
+  it("moves a notch, a flick and a swipe in their first frame at any latency", () => {
+    for (const rtt of [0, 30, 100, 200]) {
+      for (const events of [
+        [[120, 0]] as [number, number][],
+        [[4, 0]] as [number, number][],
+        flick(37),
+      ]) {
+        const { seen } = glide(events, { rtt, page: 2 * ROWS });
+        expect(firstMove(seen), `${rtt} ms`).toBeLessThanOrEqual(16);
+        const without = glide(events, { rtt }).seen;
+        if (rtt >= 100) expect(firstMove(without)).toBeGreaterThanOrEqual(rtt);
+      }
+    }
+  });
+
+  it("is moved through without a stall or a jump when Neovim's rows come", () => {
+    for (const rtt of [0, 30, 100, 200]) {
+      const { seen, top, rest } = glide(flick(37), { rtt, page: 2 * ROWS });
+      const end = seen.at(-1)!.at;
+      expect(rest).toBeLessThan(Infinity);
+      expect(monotonic(seen, 1)).toBe(true);
+      // No frame moves more than the flick's own fastest (a row shifted
+      // in at a reconciliation would), and none stands before the end.
+      const steps = moves(seen);
+      for (const d of steps) expect(d, `${rtt} ms`).toBeLessThanOrEqual(40);
+      expect(steps.slice(0, 10).every((d) => d > 0)).toBe(true);
+      // Landed on a row, Neovim there.
+      expect(end % CH).toBe(0);
+      expect(top * CH).toBe(end);
+    }
+  });
+
+  it("a flick past the page waits at its edge, then goes on: no row shifts", () => {
+    // The page a few rows only, fetched late (a slow link): the display
+    // runs onto it at once, stops where it ends, never back.
+    const { seen, top, rest } = glide(flick(60, 0.97), {
+      rtt: 200,
+      page: 10,
+      pageRtt: 200,
+    });
+    expect(rest).toBeLessThan(Infinity);
+    expect(monotonic(seen, 1)).toBe(true);
+    expect(firstMove(seen)).toBeLessThanOrEqual(16);
+    expect(seen.at(-1)!.at % CH).toBe(0);
+    expect(top * CH).toBe(seen.at(-1)!.at);
+  });
+
+  it("lands at the buffer's end where it ends, no further and no bounce", () => {
+    const { seen, top } = glide(flick(37), {
+      rtt: 200,
+      page: 2 * ROWS,
+      last: ROWS + 30,
+    });
+    expect(monotonic(seen, 1)).toBe(true);
+    expect(seen.at(-1)!.at).toBe(top * CH);
+    expect(top).toBeLessThanOrEqual(30);
   });
 });

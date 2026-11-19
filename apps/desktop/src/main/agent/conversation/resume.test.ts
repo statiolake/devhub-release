@@ -49,7 +49,10 @@ import {
 	placeSessions,
 	type RepositoryWorktrees,
 	type SessionProfile,
+	workflowEnds,
 } from "./resume.js";
+import { readFileSync } from "node:fs";
+import { ClaudeAdapter } from "./claude/adapter.js";
 import { SessionNotResumable } from "./failures.js";
 
 const FIXTURE = join(
@@ -315,6 +318,110 @@ describe("a Claude session read back as history", () => {
 		expect(() => claudeHistoryLines(SESSION, "{}\nnot json\n")).toThrow(
 			/not a JSON object/,
 		);
+	});
+});
+
+describe("a resumed session's workflows", () => {
+	const LAUNCH = JSON.stringify({
+		type: "user",
+		isSidechain: false,
+		message: {
+			role: "user",
+			content: [
+				{
+					tool_use_id: "toolu_01RKB39xUL6X9SrfrG4eqyvo",
+					type: "tool_result",
+					content: "Workflow launched in background. Task ID: w57qcsg2t",
+				},
+			],
+		},
+		toolUseResult: {
+			status: "async_launched",
+			taskId: "w57qcsg2t",
+			taskType: "local_workflow",
+			workflowName: "greet",
+			runId: "wf_108ca042-4f1",
+		},
+	});
+	const RECORD = readFileSync(
+		join(
+			dirname(fileURLToPath(import.meta.url)),
+			"fixtures",
+			"claude-workflow-record.capture.json",
+		),
+		"utf8",
+	);
+
+	it("end as the CLI recorded them, phases and agents and all", async () => {
+		const read: string[] = [];
+		const lines = await workflowEnds(
+			{
+				readTextFile: async (path: string) => {
+					read.push(path);
+					return RECORD;
+				},
+			},
+			"/p/session",
+			`${LAUNCH}\n`,
+		);
+		expect(read).toEqual(["/p/session/workflows/wf_108ca042-4f1.json"]);
+		const adapter = new ClaudeAdapter("boot");
+		adapter.received(
+			JSON.stringify({
+				type: "devhub_history",
+				record: {
+					type: "assistant",
+					message: {
+						id: "m",
+						role: "assistant",
+						content: [
+							{
+								type: "tool_use",
+								id: "toolu_01RKB39xUL6X9SrfrG4eqyvo",
+								name: "Workflow",
+								input: {},
+							},
+						],
+					},
+				},
+			}),
+		);
+		for (const line of lines) adapter.received(line);
+		const call = adapter.transcript.entries.find(
+			(each) => each.id === "tool:toolu_01RKB39xUL6X9SrfrG4eqyvo",
+		);
+		expect(call).toMatchObject({
+			workflow: {
+				name: "greet",
+				state: "completed",
+				tokens: 84620,
+				phases: [
+					{ index: 1, title: "Draft" },
+					{ index: 2, title: "Pick" },
+				],
+			},
+		});
+		expect(
+			call?.kind === "tool"
+				? call.workflow?.agents.map((each) => each.state)
+				: [],
+		).toEqual(["done", "done", "done"]);
+	});
+
+	it("are left as their calls drew them when the record is gone", async () => {
+		const lines = await workflowEnds(
+			{
+				readTextFile: async () => {
+					throw new RuntimeFileError(
+						"/p/session/workflows/wf_108ca042-4f1.json",
+						"ENOENT",
+					);
+				},
+			},
+			"/p/session",
+			`${LAUNCH}\n`,
+		);
+		expect(lines).toEqual([]);
 	});
 });
 

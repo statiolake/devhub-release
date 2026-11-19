@@ -133,7 +133,11 @@ export async function runPointer(ctx, rate) {
   const atOnce = 34 * rate;
 
   // The world: the sample in two windows, nvim-tree expanded beside them
-  // (a native list of hundreds of rows), and a shell pane beside Neovim.
+  // (a native list of hundreds of rows), and, in a tmux window of its own,
+  // two shell panes side by side. Not beside Neovim: the editor's window is
+  // only ever one pane, and a split of it is broken out into a window of its
+  // own (docs/neovim-editor.md), so the terminal's cases select that window
+  // and go back to the editor's after.
   const sample = `${ctx.paths.root}/pointer-sample.txt`;
   (await import("node:fs")).writeFileSync(sample, `${sampleText()}\n`);
   ctx.nvimSend("<C-\\><C-n><Esc>");
@@ -152,21 +156,38 @@ return 1`);
     .split("\n")
     .find((l) => l.trim().split(" ")[1])
     ?.split(" ")[0];
-  const shellPane = ctx.app
+  const session = ctx.alphaSession();
+  const shellWindow = ctx.app
     .tmux(
-      "split-window",
+      "new-window",
+      "-d",
       "-P",
       "-F",
-      "#{pane_id}",
-      "-h",
-      "-d",
-      "-l",
-      "36",
+      "#{window_id}",
       "-t",
-      nvimPane,
-      `sh -c 'i=0; while [ $i -lt 200 ]; do i=$((i+1)); echo "line $i lorem ipsum dolor sit"; done; exec cat'`,
+      `${session}:`,
+      "sh -c 'exec sleep 100000'",
     )
     .trim();
+  ctx.app.tmux(
+    "split-window",
+    "-h",
+    "-d",
+    "-l",
+    "36",
+    "-t",
+    shellWindow,
+    `sh -c 'i=0; while [ $i -lt 200 ]; do i=$((i+1)); echo "line $i lorem ipsum dolor sit"; done; exec cat'`,
+  );
+  // The terminal's window on screen, or the editor's back.
+  const showShell = async () => {
+    ctx.app.tmux("select-window", "-t", shellWindow);
+    await sleep(400 * rate);
+  };
+  const showEditor = async () => {
+    ctx.app.tmux("select-window", "-t", nvimPane);
+    await sleep(400 * rate);
+  };
   await sleep(1500);
   await ctx.settle("pane");
   await client.send("Emulation.setCPUThrottlingRate", { rate });
@@ -197,7 +218,7 @@ return vim.json.encode(out)`);
       .tmux(
         "list-panes",
         "-t",
-        nvimPane,
+        shellWindow,
         "-F",
         "#{pane_id} #{pane_left} #{pane_top} #{pane_current_command}",
       )
@@ -366,6 +387,7 @@ return vim.json.encode(out)`);
       };
     });
     await run("drag pane boundary", "at-once", async (i) => {
+      await showShell();
       const s = shell();
       const col = s.x - 1;
       const a = px(s.y + 20, col);
@@ -384,9 +406,11 @@ return vim.json.encode(out)`);
       );
       await mouse("mouseReleased", b.x, b.y);
       await sleep(600 * rate);
+      await showEditor();
       return r;
     });
     await run("drag terminal select", "at-once", async (i) => {
+      await showShell();
       const s = shell();
       const a = px(s.y + 5 + i * 3, s.x + 2);
       const b = px(s.y + 7 + i * 3, s.x + 10);
@@ -402,6 +426,7 @@ return vim.json.encode(out)`);
         () => mouse("mouseMoved", b.x, b.y, { buttons: 1 }),
       );
       await mouse("mouseReleased", b.x, b.y);
+      await showEditor();
       return r;
     });
     await run("drag Visual band", "at-once", async (i) => {
@@ -480,6 +505,8 @@ return vim.json.encode(out)`);
       const got = {};
       for (const key of Object.keys(want)) {
         const p = at[key];
+        // The terminal's pane is in a window of its own.
+        if (key === "terminal") await showShell();
         for (let k = 0; k < 6; k++) {
           await mouse("mouseMoved", p.x, p.y);
           await sleep(150 * rate);
@@ -488,6 +515,7 @@ return vim.json.encode(out)`);
           );
           if (got[key] === want[key]) break;
         }
+        if (key === "terminal") await showEditor();
       }
       const wrong = Object.keys(want).filter((k) => want[k] !== got[k]);
       return {
@@ -522,7 +550,7 @@ return vim.json.encode(out)`);
     await client.send("Emulation.setCPUThrottlingRate", { rate: 1 });
     ctx.nvimSend("<C-\\><C-n><Esc>");
     try {
-      ctx.app.tmux("kill-pane", "-t", shellPane);
+      ctx.app.tmux("kill-window", "-t", shellWindow);
     } catch {
       // gone already
     }

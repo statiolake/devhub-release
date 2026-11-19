@@ -97,7 +97,9 @@ export function checkMotion(samples, spec = {}) {
       tracks.set(key, list);
       if (spec.covered !== false && g.port) {
         const [, py, , ph] = g.port;
-        const spans = [g.canvas, g.ghost]
+        // The page (page.ts) covers what Neovim has not drawn yet: its
+        // rows are where Neovim's will be, replaced in place.
+        const spans = [g.canvas, g.ghost, g.page]
           .filter(Boolean)
           .map(([, y, , h]) => [Math.max(y, py), Math.min(y + h, py + ph)]);
         spans.sort((a, b) => a[0] - b[0]);
@@ -115,7 +117,7 @@ export function checkMotion(samples, spec = {}) {
           say(
             "uncovered",
             key,
-            `${key}: rows ${gap[0]}..${gap[1]} of its port are covered by neither its canvas nor its ghost in frame ${i}`,
+            `${key}: rows ${gap[0]}..${gap[1]} of its port are covered by neither its canvas, its ghost nor its page in frame ${i}`,
             [i],
           );
         }

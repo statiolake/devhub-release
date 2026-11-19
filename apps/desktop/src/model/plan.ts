@@ -196,6 +196,12 @@ export interface PlanInput {
   readonly tasks: readonly PlanTask[];
   readonly gates: readonly Gate[];
   readonly edges: readonly PlanEdge[];
+  /**
+   * Whether the Issue or pull request at `key` (an item URL, lower case, as
+   * `itemKey` makes it) is assigned to the person, as GitHub was last read;
+   * undefined: not read. Absent: nothing is known.
+   */
+  readonly assignedToMe?: (key: string) => boolean | undefined;
 }
 
 export class PlanError extends Error {
@@ -338,8 +344,28 @@ export function normalizeScope(text: string): string {
   return trimmed;
 }
 
-/** Two scopes overlap when one is the other or lies inside it. */
+/**
+ * Two scopes overlap when one is the other or lies inside it.
+ *
+ * `browser:<site>` is the one scope that is not a path: the task changes
+ * DevHub's browser's state for that site — signs in or out, switches
+ * account, changes the site's settings (`docs/browser.md`). It overlaps the
+ * same site, and `browser:` alone (every site) overlaps every one. Reading
+ * a site needs no scope.
+ */
 export function scopesOverlap(a: string, b: string): boolean {
+  const site = (scope: string) =>
+    scope === "browser" || scope === "browser:"
+      ? ""
+      : scope.startsWith("browser:")
+        ? scope.slice("browser:".length).toLowerCase()
+        : undefined;
+  const left = site(a);
+  const right = site(b);
+  if (left !== undefined || right !== undefined) {
+    if (left === undefined || right === undefined) return false;
+    return left === "" || right === "" || left === right;
+  }
   return a === b || a.startsWith(`${b}/`) || b.startsWith(`${a}/`);
 }
 
@@ -472,17 +498,19 @@ export class Plan {
   }
 
   /**
-   * Why gate `id` waits only on the work it holds, if it does: a condition
-   * on an item a task after it links (that task's or a later one's — its
-   * pull request, its Issue, that PR's checks), or a satisfier that is
-   * such a task. Waiting must always be on someone else: a task parked
-   * behind its own pull request is nobody's, and no state ever fires for
-   * it. Such a gate is refused when made, and one a later link turns into
-   * it holds nothing (the task is runnable, and driven as such). A
-   * `lane-left:` condition is the one exception: it names the task's own
-   * item, but what it waits on is the person moving the card off a quiet
-   * lane, not the task's work. Its satisfier is still checked: never the
-   * task or one after it.
+   * Why gate `id` would deadlock, if it would: a condition on an Issue or
+   * pull request assigned to the person (or that pull request's checks,
+   * which follow it) — they move it themselves, so waiting on it waits
+   * forever — or a satisfier that is the task it holds or one after it.
+   * Whether a task links the item does not matter (the person: 「pr や
+   * issue の変化を待つゲート、issue のアサインが自分にないときは許容しよう。
+   * 自分にあるアサインされたのを待つのだけはデッドロックだから禁止」):
+   * someone else's Issue or pull request is a legitimate wait. An item not
+   * read yet is accepted, and the gate holds nothing from the read that
+   * finds it assigned (the task is runnable, and driven as such) — and
+   * holds again if it is unassigned. A `lane-left:` condition keeps its own
+   * rules: it waits on the person moving a card. Its satisfier is still
+   * checked.
    */
   selfHeld(id: number): string | undefined {
     const known = (this.#selfHeld ??= new Map()).get(id);
@@ -506,23 +534,13 @@ export class Plan {
         return gate.by.task === refId(after)
           ? `its satisfier (--by task=${String(gate.by.task)}) is the task it holds`
           : `its satisfier (--by task=${String(gate.by.task)}) comes after the task it holds (task=${String(refId(after))})`;
-      const linked = new Map<string, number>();
-      for (const task of own) {
-        const one = this.#tasks.get(refId(task));
-        for (const link of one?.links ?? []) {
-          const key = itemKey(link);
-          if (key !== undefined && !linked.has(key)) linked.set(key, one!.id);
-        }
-      }
-      for (const condition of gate.conditions) {
-        // The one exception: a card leaving a quiet lane is the person's
-        // move on the board, not the task's work.
-        if (!("item" in condition) || condition.kind === "lane-left") continue;
-        const key = itemKey(condition.item);
-        const owner = key === undefined ? undefined : linked.get(key);
-        if (owner !== undefined)
-          return `it waits on ${condition.item}, which task=${String(owner)} links${owner === refId(after) ? "" : ` (after task=${String(refId(after))})`}: the task's own work`;
-      }
+    }
+    for (const condition of gate.conditions) {
+      // A card leaving a quiet lane keeps its own rules.
+      if (!("item" in condition) || condition.kind === "lane-left") continue;
+      const key = itemKey(condition.item);
+      if (key !== undefined && this.input.assignedToMe?.(key) === true)
+        return `it waits on ${condition.item}, which is assigned to you: you move it yourself, so waiting on it is a deadlock`;
     }
     return undefined;
   }

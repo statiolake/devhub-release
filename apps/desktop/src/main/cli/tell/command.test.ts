@@ -361,18 +361,19 @@ describe("devhub --tell's arguments", () => {
 });
 
 describe("devhub --tell terminal", () => {
-	it("opens your own terminal, with a command and the keyboard if asked", () => {
+	it("shows your workspace's terminal, with the keyboard if asked", () => {
 		expect(told("terminal", "open")).toEqual({
 			verb: "terminal-open",
 			focus: false,
 		});
-		expect(
-			told("terminal", "open", "--command", "npm run dev", "--focus"),
-		).toEqual({
+		expect(told("terminal", "open", "--focus")).toEqual({
 			verb: "terminal-open",
-			command: "npm run dev",
 			focus: true,
 		});
+		// It is the editor's terminal, running already: nothing is typed into it.
+		expect(
+			refusal("terminal", "open", "--command", "npm run dev"),
+		).toBeDefined();
 	});
 
 	it("has no positions, names or folders any more: it is always yours", () => {
@@ -381,7 +382,7 @@ describe("devhub --tell terminal", () => {
 		}
 		expect(refusal("terminal", "open", "--below")).toBeDefined();
 		expect(refusal("terminal", "resolve", "right")).toMatch(
-			/open, status \(or show\), close, panes, bring/,
+			/open, status \(or show\), close, panes\. It is your workspace's terminal/,
 		);
 		expect(refusal("terminal", "list")).toMatch(/open, status/);
 		expect(refusal("terminal", "close", "Tests")).toBeDefined();
@@ -393,24 +394,15 @@ describe("devhub --tell terminal", () => {
 		expect(told("terminal", "close")).toEqual({ verb: "terminal-close" });
 	});
 
-	it("lists the editor's panes and brings one by its tmux id", () => {
+	it("lists its panes, and brings none: it is the editor's own", () => {
 		expect(told("terminal", "panes")).toEqual({ verb: "terminal-panes" });
-		expect(told("terminal", "bring", "%7")).toEqual({
-			verb: "terminal-bring",
-			pane: "%7",
-			focus: false,
-		});
-		expect(told("terminal", "bring", "%7", "--focus")).toMatchObject({
-			focus: true,
-		});
-		expect(refusal("terminal", "bring")).toMatch(/<pane>/);
-		expect(refusal("terminal", "bring", "ws-1:0.1")).toMatch(/%7/);
+		expect(refusal("terminal", "bring", "%7")).toBeDefined();
 	});
 
 	it("is in the help", () => {
-		expect(TELL_USAGE).toContain("terminal open [--command <cmd>] [--focus]");
+		expect(TELL_USAGE).toContain("terminal open [--focus]");
 		expect(TELL_USAGE).toContain("terminal status");
-		expect(TELL_USAGE).toContain("terminal bring <pane> [--focus]");
+		expect(TELL_USAGE).not.toContain("terminal bring");
 		expect(TELL_USAGE).not.toContain("terminal resolve");
 		expect(TELL_USAGE).not.toContain("--split");
 	});
@@ -799,7 +791,7 @@ describe("devhub --tell task gate", () => {
 				"--after",
 				"2",
 				"--until",
-				"issue-closed:acme/web#123",
+				"changed:acme/web#123",
 				"--until",
 				"cmd:'curl -fsS https://x/health' every=10m",
 				"--until",
@@ -815,7 +807,7 @@ describe("devhub --tell task gate", () => {
 			after: ["t2"],
 			until: [
 				{
-					kind: "issue-closed",
+					kind: "changed",
 					item: "https://github.com/acme/web/issues/123",
 				},
 				{
@@ -874,10 +866,8 @@ describe("devhub --tell task gate", () => {
 	it("refuses an unknown kind with the list, a bad item, a short interval, a gate that holds nothing", () => {
 		const gate = (...rest: string[]) =>
 			refusal("task", "gate", "new", "--before", "3", ...rest);
-		expect(gate("--until", "deployed:x")).toMatch(
-			/It takes issue-closed:, .*cmd:/u,
-		);
-		expect(gate("--until", "issue-closed:#12")).toMatch(
+		expect(gate("--until", "deployed:x")).toMatch(/It takes changed:, .*cmd:/u);
+		expect(gate("--until", "changed:#12")).toMatch(
 			/not an Issue or a pull request/u,
 		);
 		expect(gate("--until", "cmd:true every=10s")).toMatch(/at least 1m/u);
@@ -885,7 +875,7 @@ describe("devhub --tell task gate", () => {
 		expect(gate("--until", "task-done:7")).toMatch(/an edge of the plan/u);
 		expect(gate()).toMatch(/needs --until/u);
 		expect(
-			refusal("task", "gate", "new", "--until", "issue-closed:acme/web#1"),
+			refusal("task", "gate", "new", "--until", "changed:acme/web#1"),
 		).toMatch(/needs --before/u);
 	});
 });

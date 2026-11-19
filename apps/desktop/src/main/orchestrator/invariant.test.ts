@@ -81,7 +81,7 @@ describe("the invariant, about tasks", () => {
 			).toEqual([]);
 	});
 
-	it("flags a 処理中 task nobody moves: stalled with its agents stopped, unowned with none open", () => {
+	it("flags a task in 放置 as one kind, idle — its agents stopped or none open", () => {
 		expect(
 			clauses(
 				readInvariant({
@@ -90,10 +90,10 @@ describe("the invariant, about tasks", () => {
 					tasks: [task()],
 				}),
 			),
-		).toEqual([["task 7", "stalled"]]);
+		).toEqual([["task 7", "idle"]]);
 		expect(
 			clauses(readInvariant({ items: [issue()], agents: [], tasks: [task()] })),
-		).toEqual([["task 7", "unowned"]]);
+		).toEqual([["task 7", "idle"]]);
 		// A stopping agent is not at work.
 		expect(
 			clauses(
@@ -103,7 +103,7 @@ describe("the invariant, about tasks", () => {
 					tasks: [task({ links: [] })],
 				}),
 			),
-		).toEqual([["task 7", "stalled"]]);
+		).toEqual([["task 7", "idle"]]);
 	});
 
 	it("asks for a task for a managed agent on none, whatever it does, and leaves the person's agents alone", () => {
@@ -163,7 +163,7 @@ describe("the invariant, about tasks", () => {
 			tasks: [task()],
 		});
 		expect(reading.known).toBe(false);
-		expect(clauses(reading)).toEqual([["task 7", "stalled"]]);
+		expect(clauses(reading)).toEqual([["task 7", "idle"]]);
 	});
 
 	it("reads each agent's task and its standing", () => {
@@ -175,13 +175,13 @@ describe("the invariant, about tasks", () => {
 		expect(reading.agents.get(AGENT)).toMatchObject({
 			settled: false,
 			task: 7,
-			taskBreach: { clause: "stalled" },
+			taskBreach: { clause: "idle" },
 		});
 		expect(reading.agents.get("zz-9")).toMatchObject({
 			settled: false,
 			breach: { clause: "untasked" },
 		});
-		expect(reading.tasks.get(7)).toMatchObject({ clause: "stalled" });
+		expect(reading.tasks.get(7)).toMatchObject({ clause: "idle" });
 		expect(findItem(reading, "acme/app#123")?.tasks).toEqual([7]);
 		expect(findItem(reading, URL)?.inPopulation).toBe(true);
 	});
@@ -198,7 +198,7 @@ describe("the invariant, about tasks", () => {
 		});
 		watch.observe(reading);
 		expect(watch.due().map((event) => eventLine(event, 0))).toEqual([
-			'[task.stalled] task=7「API整理」 ws=api — 担当 (agent=a1b2c3d4) が止まっていて、誰も進めていない。様子を読んで (agent read) 続きを指示する (agent send / agent resume task=7) か、付け替える (agent new --task 7)。終わっていれば task done 7 --note "<結果>"。解決: 担当のどれかが作業中になるか、タスクが完了する',
+			'[task.idle] task=7「API整理」 ws=api — 担当 (agent=a1b2c3d4:idle) が止まった。実行できる。放置: 担当 (agent=a1b2c3d4) が止まっていて、誰も進めていない。様子を読んで (agent read) 続きを指示する (agent send / agent resume task=7) か、付け替える (agent new --task 7)。終わっていれば task done 7 --note "<結果>"。解決: 担当のどれかが作業中になるか、タスクが完了する',
 		]);
 	});
 });
@@ -282,7 +282,7 @@ describe("the watch's edge", () => {
 		watch.observe(read("idle", "passing"));
 		const line = watch.due()[0]!;
 		const first = watch.edge(line);
-		expect(first).toBe("5 stalled");
+		expect(first).toBe("5 idle");
 		watch.observe(read("idle", "passing"));
 		expect(watch.edge(line)).toBe(first);
 		// Its checks failing is status's, not an edge.
@@ -293,7 +293,7 @@ describe("the watch's edge", () => {
 		// Back: since moved, a new edge.
 		clock.now = 9;
 		watch.observe(read("idle", "failing"));
-		expect(watch.edge(line)).toBe("9 stalled");
+		expect(watch.edge(line)).toBe("9 idle");
 	});
 });
 
@@ -389,7 +389,7 @@ describe("the person's quiet lanes", () => {
 			expect(parked([pr()], [PR])).toBe(undefined);
 		});
 
-		it("gets the hint on its task.stalled and task.unowned lines: gate it with lane-left", () => {
+		it("gets the hint on its task.idle and task.idle lines: gate it with lane-left", () => {
 			const read = (agents: InvariantAgent[]) =>
 				readInvariant({
 					items: [quietIssue, pr()],

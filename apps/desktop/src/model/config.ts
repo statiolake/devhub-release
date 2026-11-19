@@ -59,6 +59,7 @@ import {
   ORCHESTRATOR_KEYS,
   ORCHESTRATOR_QUIET_LANE_KEYS,
   type QuietLane,
+  type DeliveryModel,
   ORCHESTRATOR_TIMER_KEYS,
   orchestratorDocument,
   orchestratorProblem,
@@ -890,6 +891,9 @@ export type ValidationCode =
   | "invalid_project_directory"
   | "invalid_resume_message"
   | "invalid_orchestrator"
+  | "retired_orchestrator_profile"
+  | "retired_orchestrator_presentation"
+  | "invalid_orchestrator_agent_profile"
   | "ambiguous_date_token"
   | "invalid_exclusion"
   | "invalid_command"
@@ -993,6 +997,8 @@ function isPlainObject(value: unknown): value is Record<string, unknown> {
  * A `*` segment stands for any one key: an action's own id, for instance.
  */
 const RETIRED_KEYS: Readonly<Record<string, string>> = {
+  "orchestrator.state_resend":
+    "nothing is said again on a clock any more (re-sends cost tokens): a state is said once, on its onset, and one nobody acts on is retried once and then raised to you as an escalation; the plan review goes every 30 minutes",
   "agent_actions.issue.*.start":
     "an Issue action always sends its wording as the new Agent's first message; `confirm_before_send` decides whether the window shows it for review first",
   "appearance.color_scheme":
@@ -1610,6 +1616,26 @@ export function validateConfig(config: Config): void {
     fail("invalid_resume_message", "agents.resume_after_limit_message");
   }
   validateAgentProfiles(config.agentProfiles);
+  // Named, it must be one of them: reported here, not at the first start.
+  const agentProfile = config.orchestrator.agent_profile;
+  if (
+    agentProfile !== undefined &&
+    !config.agentProfiles.some((profile) => profile.id === agentProfile)
+  ) {
+    fail("invalid_orchestrator", "orchestrator.agent_profile");
+  }
+  // The orchestrator's side starts GUI agents only: its profile is one.
+  const named = config.agentProfiles.find((one) => one.id === agentProfile);
+  if (
+    named !== undefined &&
+    profilePresentation(named, config.agents) !== "gui"
+  )
+    fail("invalid_orchestrator_agent_profile", "orchestrator.agent_profile");
+  for (const [key, value] of Object.entries(config.orchestrator.env)) {
+    if (!isEnvironmentName(key))
+      fail("invalid_environment_key", "orchestrator.env");
+    if (value.includes("\0")) fail("invalid_string", "orchestrator.env");
+  }
   validateAgentActions(config.agentActions);
 }
 
@@ -2127,6 +2153,13 @@ export function interpretConfig(document: unknown): Config {
     table["orchestrator"] ?? {},
     "orchestrator",
   );
+  // `[orchestrator] profile` is gone: the orchestrator always runs Claude
+  // Code, on `model`, `effort` and `env` of its own. Refused by name.
+  if (orchestratorTable["profile"] !== undefined)
+    fail("retired_orchestrator_profile", "orchestrator.profile");
+  // It is always a GUI agent: the orchestrator's side starts nothing else.
+  if (orchestratorTable["presentation"] !== undefined)
+    fail("retired_orchestrator_presentation", "orchestrator.presentation");
   checkKeys(orchestratorTable, ORCHESTRATOR_KEYS, "orchestrator");
   const orchestratorText = (key: string): string | undefined => {
     const value = orchestratorTable[key];
@@ -2161,6 +2194,27 @@ export function interpretConfig(document: unknown): Config {
       };
     },
   );
+  const orchestratorDeliveryModels: Record<string, DeliveryModel> = {};
+  const deliveryModelsTable = requireTable(
+    orchestratorTable["delivery_models"] ?? {},
+    "orchestrator.delivery_models",
+  );
+  for (const [kind, value] of Object.entries(deliveryModelsTable)) {
+    const path = `orchestrator.delivery_models.${JSON.stringify(kind)}`;
+    if (typeof value === "string") {
+      orchestratorDeliveryModels[kind] = { model: value };
+      continue;
+    }
+    const entry = requireTable(value, path);
+    checkKeys(entry, ["model", "effort"], path);
+    const effort = entry["effort"];
+    if (effort !== undefined && typeof effort !== "string")
+      fail("invalid_type", `${path}.effort`);
+    orchestratorDeliveryModels[kind] = {
+      model: requiredString(entry, "model", path),
+      ...(effort === undefined ? {} : { effort }),
+    };
+  }
   const orchestratorAutoOff = requireTable(
     orchestratorTable["auto_off"] ?? {},
     "orchestrator.auto_off",
@@ -2433,11 +2487,22 @@ export function interpretConfig(document: unknown): Config {
     projects: { directory: projectDirectory },
     orchestrator: {
       root: orchestratorText("root") ?? DEFAULT_ORCHESTRATOR.root,
-      profile: orchestratorText("profile"),
-      presentation: orchestratorText("presentation") as
-        | "gui"
-        | "tui"
-        | undefined,
+      model: orchestratorText("model"),
+      effort: orchestratorText("effort"),
+      env: (() => {
+        const table = requireTable(
+          orchestratorTable["env"] ?? {},
+          "orchestrator.env",
+        );
+        const env: Record<string, string> = {};
+        for (const [key, value] of Object.entries(table)) {
+          if (typeof value !== "string")
+            fail("invalid_type", `orchestrator.env.${key}`);
+          env[key] = value;
+        }
+        return env;
+      })(),
+      agent_profile: orchestratorText("agent_profile"),
       event_prompt:
         orchestratorText("event_prompt") ?? DEFAULT_ORCHESTRATOR.event_prompt,
       init_prompt: orchestratorText("init_prompt"),
@@ -2453,12 +2518,6 @@ export function interpretConfig(document: unknown): Config {
         "delivery_interval",
         "orchestrator",
         DEFAULT_ORCHESTRATOR.delivery_interval,
-      ),
-      state_resend: optionalString(
-        orchestratorTable,
-        "state_resend",
-        "orchestrator",
-        DEFAULT_ORCHESTRATOR.state_resend,
       ),
       saving_threshold: optionalNumber(
         orchestratorTable,
@@ -2478,6 +2537,19 @@ export function interpretConfig(document: unknown): Config {
         "orchestrator",
         DEFAULT_ORCHESTRATOR.fork_deliveries,
       ),
+      delivery: optionalString(
+        orchestratorTable,
+        "delivery",
+        "orchestrator",
+        DEFAULT_ORCHESTRATOR.delivery,
+      ) as "fork" | "scratch",
+      review: optionalString(
+        orchestratorTable,
+        "review",
+        "orchestrator",
+        DEFAULT_ORCHESTRATOR.review,
+      ) as "on" | "off",
+      delivery_models: orchestratorDeliveryModels,
       github: {
         projects: optionalStringArray(
           orchestratorGitHub,

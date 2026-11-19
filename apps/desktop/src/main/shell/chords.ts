@@ -152,6 +152,10 @@ export type ChordEffect =
 	 * time, in its Workspace's folder.
 	 */
 	| { readonly kind: "toggle-terminal"; readonly agentId: string }
+	| { readonly kind: "switch-side-tab"; readonly agentId: string }
+	| { readonly kind: "side-terminal"; readonly agentId: string }
+	| { readonly kind: "browser-take-over"; readonly workspaceId: string }
+	| { readonly kind: "toggle-browser-agents" }
 	/** `Cmd+Q V` where there is no Agent to own a terminal: said, not done. */
 	| { readonly kind: "terminal-needs-agent"; readonly workspaceId: string }
 	/**
@@ -161,7 +165,6 @@ export type ChordEffect =
 	 */
 	| { readonly kind: "terminal-needs-agent-view"; readonly workspaceId: string }
 	/** Close the terminal pane with the keyboard, and its session with it. */
-	| { readonly kind: "close-terminal"; readonly terminalId: string }
 	/**
 	 * Put the keyboard on the Sidebar's selected row.
 	 *
@@ -377,12 +380,6 @@ export function copyLinkOf(snapshot: AppSnapshotWire): string | undefined {
 	}
 }
 
-/** The terminal pane with the keyboard, when it is the one on screen. */
-function focusedTerminal(snapshot: AppSnapshotWire): string | undefined {
-	const id = snapshot.paneFocus;
-	return id !== undefined && id === snapshot.visibleTerminal ? id : undefined;
-}
-
 /** The Agent the selection is on, or nothing when it is on a row. */
 function selectedAgent(snapshot: AppSnapshotWire): AgentWire | undefined {
 	const context = snapshot.selection.context;
@@ -531,10 +528,15 @@ export function resolveChord(
 		case "close_selection": {
 			// The small thing if you are standing on one, the big thing if you are
 			// not. `close_workspace` is the same second half, under its own key.
-			// The terminal with the keyboard is the smallest thing there is.
-			const terminal = focusedTerminal(snapshot);
-			if (terminal !== undefined) {
-				return { kind: "close-terminal", terminalId: terminal };
+			// The right area with the keyboard is the smallest thing there is,
+			// and closing it is hiding it: its terminal is the Workspace's and
+			// its browser's tabs close with `Cmd+W` in the browser.
+			if (
+				snapshot.sideFocus === true &&
+				snapshot.visibleSide !== undefined &&
+				agent
+			) {
+				return { kind: "toggle-terminal", agentId: agent.id };
 			}
 			return agent
 				? { kind: "close-agent", agentId: agent.id }
@@ -689,27 +691,37 @@ export function resolveChord(
 			// side — and the terminal on the right. With only the split, this
 			// is the swap it always was.
 			const beside = snapshot.selection.presentation === "beside";
-			if (snapshot.visibleTerminal === undefined) {
+			if (snapshot.visibleSide === undefined) {
 				return beside ? { kind: "swap-split-focus" } : undefined;
 			}
 			return { kind: "cycle-pane-focus" };
 		}
 
-		case "toggle_terminal": {
-			// The view's Agent: the selected one, or — on a Workspace's row
-			// beside an Agent — the one the Workspace pairs with, which is
-			// where `Cmd+Q Cmd+J` goes. No Agent, no terminal; the workbench
-			// alone shows no Agent, so no terminal either. Both are said
-			// rather than doing nothing.
+		case "toggle_browser_agents":
+			return { kind: "toggle-browser-agents" };
+
+		case "browser_take_over":
 			if (!workspace) return undefined;
-			const owner = agent?.id ?? pairedAgentId(workspace);
-			if (owner === undefined) {
-				return { kind: "terminal-needs-agent", workspaceId: workspace.id };
+			return { kind: "browser-take-over", workspaceId: workspace.id };
+
+		case "switch_side_tab":
+		case "toggle_side_area": {
+			// The right area is beside a full Agent (`model/sideArea.ts`).
+			// No Agent, no area; the workbench and a split show the
+			// Workspace's terminal already. Both are said rather than doing
+			// nothing.
+			if (!workspace) return undefined;
+			if (!agent) {
+				return pairedAgentId(workspace) === undefined
+					? { kind: "terminal-needs-agent", workspaceId: workspace.id }
+					: { kind: "terminal-needs-agent-view", workspaceId: workspace.id };
 			}
-			if (!agent && snapshot.selection.presentation !== "beside") {
+			if (snapshot.selection.presentation === "beside") {
 				return { kind: "terminal-needs-agent-view", workspaceId: workspace.id };
 			}
-			return { kind: "toggle-terminal", agentId: owner };
+			return commandId === "switch_side_tab"
+				? { kind: "switch-side-tab", agentId: agent.id }
+				: { kind: "toggle-terminal", agentId: agent.id };
 		}
 
 		case "toggle_scratch":
@@ -765,12 +777,10 @@ export function resolveChord(
 			if (snapshot.selection.presentation === "beside") {
 				return { kind: "swap-split-focus" };
 			}
-			if (agent) {
-				return {
-					kind: "select-context",
-					context: { kind: "workspace", workspaceId: workspace.id },
-				};
-			}
+			// A full Agent: its Workspace's terminal is the right area's
+			// ターミナル beside it, and the chord goes there and back, showing
+			// the area if it was hidden (`model/sideArea.ts`).
+			if (agent) return { kind: "side-terminal", agentId: agent.id };
 			// Back to the Agent you were last in, or the first one if you have
 			// not been in any. A workspace with Agents always has an "other
 			// half"; refusing to open it until one had been opened by hand made

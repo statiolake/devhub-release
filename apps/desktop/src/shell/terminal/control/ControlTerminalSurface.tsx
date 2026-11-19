@@ -15,6 +15,7 @@ import {
   GridPainter,
   PART_Z,
   cssColor,
+  fontOf,
   mixColors,
   rgbOfCss,
   type FontSpec,
@@ -23,14 +24,9 @@ import { terminalCellFont } from "../../neovim/cellFont";
 import { emptyChanges, type GridBox } from "../../neovim/redraw";
 import { GLIDE_MS } from "../../neovim/smoothScroll";
 import { inkPlace, inkSpan, shiftedRows } from "../../neovim/cursorInk";
-import {
-  IDLE,
-  imeStep,
-  preeditLayout,
-  type ImeEvent,
-  type ImeState,
-} from "../../neovim/ime";
+import { type ImeEvent } from "../../neovim/ime";
 import { layoutMapSource } from "../../surfaces/baseKeys";
+import { TerminalPreedit } from "./preedit";
 import {
   activePalette,
   terminalSurfaceStyle,
@@ -64,6 +60,8 @@ import {
   MOUSE_KEYS,
   extendTo,
   gridRows,
+  HistoryLines,
+  inHistory,
   routeMouse,
   selectedText,
   selectionSpans,
@@ -93,6 +91,7 @@ import {
   newControlView,
   paneAt,
   paneBoxes,
+  pictureTop,
   setMarks,
   type ControlView,
 } from "./paneGrids";
@@ -474,6 +473,8 @@ export function ControlTerminalSurface({
     /** DevHub's selection in a pane (`selection.ts`), and its text and copy mode when made. */
     let selection: Selection | undefined;
     let selected = { text: "", copy: false };
+    /** The copy-mode lines drawn while a selection is kept on them. */
+    const historyLines = new HistoryLines();
     /** The link under the pointer, underlined. */
     let hover: { pane: number; span: LinkSpan } | undefined;
     // Set where the mouse is handled, below.
@@ -676,6 +677,31 @@ export function ControlTerminalSurface({
     };
 
     const cell = () => painter.cell();
+    // An IME's preedit and the textarea: at the cursor the pane will have
+    // once the commits before it are echoed (`preedit.ts`).
+    const preeditInput = new TerminalPreedit({
+      input,
+      canvas: preedit,
+      cell,
+      paint: (canvas, layout) => {
+        painter.paintPreedit(
+          canvas,
+          layout,
+          view.state.defaults.foreground,
+          view.state.defaults.background,
+        );
+      },
+      send: (text) => {
+        sendText(text);
+      },
+      font: () => fontOf(painter.fontSpec()),
+      now: () => performance.now(),
+      later: (run, ms) => {
+        window.setTimeout(() => {
+          if (!disposed) run();
+        }, ms);
+      },
+    });
     const measure = () => {
       const rect = host.getBoundingClientRect();
       const { width, height } = cell();
@@ -1049,8 +1075,17 @@ export function ControlTerminalSurface({
           inkCanvas.style.display = span ? "" : "none";
         }
         followInk();
-        input.style.left = cursor.style.left;
-        input.style.top = cursor.style.top;
+        // The textarea, and a preedit, on it: or past the commits it has
+        // not drawn yet (`preedit.ts`).
+        preeditInput.cursorSeen({
+          pane: pane.pane,
+          x: at.x,
+          y: at.y,
+          originX: pane.x,
+          originY: pane.y,
+          cols: popup !== undefined ? popup.width - 2 * inset : pane.width,
+          rows: popup !== undefined ? popup.height - 2 * inset : pane.height,
+        });
       }
       // While its pane moves the cursor is in the pane's content, which
       // carries it; at rest it is over the panes, as ever.
@@ -1081,7 +1116,7 @@ export function ControlTerminalSurface({
         requestTick();
       }
       if (!unpaintedNeovims.painted(startsHere, placeNeovims)) placeNeovims();
-      if (ime.preedit !== "") placePreedit();
+      if (preeditInput.ime.preedit !== "") preeditInput.place();
       // What covers the panes is said when it changes: it has the keys.
       const coveredNow = covered();
       if (merged.layout || coveredNow !== wasCovered) report();
@@ -1887,6 +1922,7 @@ export function ControlTerminalSurface({
       // A key for the program puts DevHub's selection away.
       clearSelectionHook();
       markTyped();
+      preeditInput.keySent();
       send({ kind: "keys", keys: [key] });
     };
     const onKeyUp = (event: KeyboardEvent) => {
@@ -1903,37 +1939,13 @@ export function ControlTerminalSurface({
     // Text the keydown did not take: an IME's commit, a dead key's
     // character. While an IME composes, its preedit is drawn at the cursor,
     // cell by cell as the pane will hold it, and nothing reaches the pane;
-    // the commit is sent once (`neovim/ime.ts`, the Neovim editor's rule).
-    let ime: ImeState = IDLE;
-    let preeditAt = { left: "", top: "" };
-    const placePreedit = () => {
-      const text = ime.preedit;
-      preedit.hidden = text === "";
-      if (text === "") return;
-      // Where the textarea is put for the cursor; it then moves past the
-      // preedit, so the IME's candidates open after it.
-      if (!input.dataset.preedit) {
-        preeditAt = { left: input.style.left, top: input.style.top };
-        input.dataset.preedit = "true";
-      }
-      const layout = preeditLayout(text);
-      painter.paintPreedit(
-        preedit,
-        layout,
-        view.state.defaults.foreground,
-        view.state.defaults.background,
-      );
-      preedit.style.left = preeditAt.left;
-      preedit.style.top = preeditAt.top;
-      input.style.left = `${String(
-        parseFloat(preeditAt.left || "0") + layout.cells * cell().width,
-      )}px`;
-    };
+    // the commit is sent once (`neovim/ime.ts`, the Neovim editor's rule);
+    // where it is drawn is `preeditInput`'s, above.
     const onIme = (event: ImeEvent) => {
       if (event.type !== "input" && event.type !== "compositionupdate")
         pageKeyTrace.add(
           "page",
-          `terminal ${event.type}${ime.composing ? " (was composing)" : ""}`,
+          `terminal ${event.type}${preeditInput.ime.composing ? " (was composing)" : ""}`,
         );
       if (event.type !== "reset" && terminalKeys.drops(event.type)) {
         // A Meta key's composition: nothing of it is drawn or sent, and the
@@ -1946,16 +1958,7 @@ export function ControlTerminalSurface({
         return;
       }
       if (event.type === "reset") terminalKeys.reset();
-      const step = imeStep(ime, event);
-      ime = step.state;
-      if (step.commit !== undefined) sendText(step.commit);
-      if (step.clear) input.value = "";
-      if (ime.preedit === "" && input.dataset.preedit) {
-        delete input.dataset.preedit;
-        input.style.left = preeditAt.left;
-        input.style.top = preeditAt.top;
-      }
-      placePreedit();
+      preeditInput.event(event);
     };
     const onCompositionStart = () => onIme({ type: "compositionstart" });
     const onCompositionUpdate = (event: CompositionEvent) =>
@@ -2179,25 +2182,66 @@ export function ControlTerminalSurface({
         ? undefined
         : gridRows(grid, view.wrapped.get(gridOf(pane)));
     };
-    const textOf = (s: Selection): string => {
+    /**
+     * The rows a selection's cells are on: the picture's, or, for one kept
+     * on the copy-mode history's lines, those lines as the page drew them.
+     */
+    const selectionRows = (s: Selection): Rows | undefined => {
+      if (s.lines !== true) return rowsOf(s.pane);
       const rows = rowsOf(s.pane);
+      const history = view.copy.get(s.pane)?.history;
+      return rows === undefined || history === undefined
+        ? undefined
+        : historyLines.rows(history + rows.height);
+    };
+    /** The picture's rows taken into `historyLines`, for a selection kept on them. */
+    const keepLines = (pane: number) => {
+      const rows = rowsOf(pane);
+      const top = pictureTop(view, pane);
+      if (rows !== undefined && top !== undefined) historyLines.take(rows, top);
+    };
+    /**
+     * A cell of the picture as a selection's: in copy mode a line of its
+     * history, so that the selection stays on its text as the view scrolls.
+     */
+    const selectionCell = (pane: number, at: { x: number; y: number }) => {
+      const top = view.copy.has(pane) ? pictureTop(view, pane) : undefined;
+      return top === undefined
+        ? { cell: at, lines: false }
+        : { cell: { x: at.x, y: at.y + top }, lines: true };
+    };
+    const textOf = (s: Selection): string => {
+      const rows = selectionRows(s);
       return rows === undefined ? "" : selectedText(s, rows);
     };
     const drawMarks = (pane: number) => {
       const rows = rowsOf(pane);
+      const own = selection?.pane === pane ? selection : undefined;
+      const ownRows = own === undefined ? undefined : selectionRows(own);
       const spans =
-        selection?.pane === pane && rows !== undefined
-          ? selectionSpans(selection, rows)
+        own !== undefined && ownRows !== undefined
+          ? selectionSpans(own, ownRows)
           : [];
       const underline =
         hover?.pane === pane && rows !== undefined
           ? spanRows(hover.span, rows.width)
           : [];
-      schedule(setMarks(view, pane, { selection: spans, underline }));
+      schedule(
+        setMarks(view, pane, {
+          selection: spans,
+          underline,
+          ...(own?.lines === true ? { lines: true } : {}),
+        }),
+      );
     };
     const select = (next: Selection | undefined) => {
       const before = selection;
       selection = next;
+      if (next?.lines !== true) historyLines.clear();
+      else if (before?.lines !== true || before.pane !== next.pane) {
+        historyLines.clear();
+        keepLines(next.pane);
+      }
       if (before !== undefined && before.pane !== next?.pane)
         drawMarks(before.pane);
       if (next !== undefined) {
@@ -2273,6 +2317,30 @@ export function ControlTerminalSurface({
      * looked up again.
      */
     const marksAfter = (message: ControlToPage) => {
+      const current = selection;
+      const inCopy =
+        current === undefined ? false : view.copy.has(current.pane);
+      if (current !== undefined && inCopy && current.lines !== true) {
+        // The pane went into copy mode (the wheel, a drag past its top, a
+        // key): the selection is on the live screen's rows, which are the
+        // foot of the mode's history; it is put on those lines and stays
+        // on its text as the mode scrolls, as tmux's own selection would.
+        const top = pictureTop(view, current.pane);
+        if (top !== undefined) {
+          const text = selected.text;
+          historyLines.clear();
+          keepLines(current.pane);
+          selection = inHistory(current, top);
+          selected = { text, copy: true };
+          drawMarks(current.pane);
+        }
+      } else if (
+        current?.lines === true &&
+        message.kind === "pane" &&
+        message.pane === current.pane
+      )
+        // The mode's new picture: its lines are the selection's text too.
+        keepLines(current.pane);
       if (selection !== undefined && leftDrag?.route !== "devhub") {
         const box = view.panes.find((p) => p.pane === selection?.pane);
         const grid = view.state.grids.get(gridOf(selection.pane));
@@ -2281,7 +2349,8 @@ export function ControlTerminalSurface({
           grid === undefined ||
           grid.width !== box.width ||
           view.copy.has(selection.pane) !== selected.copy ||
-          (message.kind === "pane" &&
+          (selection.lines !== true &&
+            message.kind === "pane" &&
             message.pane === selection.pane &&
             textOf(selection) !== selected.text);
         if (gone) select(undefined);
@@ -2401,8 +2470,16 @@ export function ControlTerminalSurface({
             copyMode: view.copy.has(drag.pane),
             tmux: view.mouseBindings,
           });
-        if (drag.route === "devhub" && selection?.pane !== drag.pane)
-          select({ pane: drag.pane, anchor: from, head: from, unit: "cell" });
+        if (drag.route === "devhub" && selection?.pane !== drag.pane) {
+          const start = selectionCell(drag.pane, from);
+          select({
+            pane: drag.pane,
+            anchor: start.cell,
+            head: start.cell,
+            unit: "cell",
+            ...(start.lines ? { lines: true } : {}),
+          });
+        }
       }
       const edge = at.y < 0 ? "up" : at.y >= box.height ? "down" : undefined;
       if (drag.edge !== undefined && edge === undefined) {
@@ -2458,13 +2535,14 @@ export function ControlTerminalSurface({
           }
           const rows = rowsOf(drag.pane);
           if (rows === undefined) return;
-          select({
-            ...current,
-            head: {
-              x: Math.max(0, Math.min(rows.width - 1, at.x)),
-              y: Math.max(0, Math.min(rows.height - 1, at.y)),
-            },
+          const head = selectionCell(drag.pane, {
+            x: Math.max(0, Math.min(rows.width - 1, at.x)),
+            y: Math.max(0, Math.min(rows.height - 1, at.y)),
           });
+          // A selection the pane's going into copy mode put on its lines
+          // goes on on them; the pointer's row is the picture's.
+          if (head.lines !== (current.lines === true)) return;
+          select({ ...current, head: head.cell });
           return;
         }
         case "neovim":
@@ -2585,7 +2663,9 @@ export function ControlTerminalSurface({
         selection?.pane === pane
       ) {
         // Shift-click extends the selection there is.
-        select(extendTo(selection, at));
+        const to = selectionCell(pane, at);
+        if (to.lines === (selection.lines === true))
+          select(extendTo(selection, to.cell));
         route = "devhub";
       } else if (route === "tmux") {
         select(undefined);
@@ -2599,11 +2679,13 @@ export function ControlTerminalSurface({
       } else if (gesture === "down") {
         select(undefined);
       } else {
+        const start = selectionCell(pane, at);
         select({
           pane,
-          anchor: at,
-          head: at,
+          anchor: start.cell,
+          head: start.cell,
           unit: gesture === "double" ? "word" : "line",
+          ...(start.lines ? { lines: true } : {}),
         });
       }
       leftDrag = {
@@ -2807,8 +2889,42 @@ export function ControlTerminalSurface({
     });
     host.addEventListener("contextmenu", noContextMenu);
 
+    /**
+     * A density that moved — another screen, or the Agent panes' zoom, which
+     * is this page's own zoom and so its device pixel ratio
+     * (`model/terminalZoom.ts`): the cell measured again on the new device
+     * pixels, every pane drawn again in it. Asked before every fit as well
+     * as on the change, so a fit never counts cells of the old density.
+     */
+    const syncDensity = () => {
+      if (!painter.syncDevicePixelRatio()) return;
+      schedule({
+        ...emptyChanges(),
+        grids: new Set(view.state.grids.keys()),
+        layout: true,
+        cursor: true,
+      });
+    };
+    let stopDensity = () => {};
+    const watchDensity = () => {
+      const query = matchMedia(
+        `(resolution: ${String(window.devicePixelRatio || 1)}dppx)`,
+      );
+      const changed = () => {
+        if (disposed) return;
+        syncDensity();
+        refit();
+        watchDensity();
+      };
+      query.addEventListener("change", changed, { once: true });
+      stopDensity = () => {
+        query.removeEventListener("change", changed);
+      };
+    };
+
     const refit = () => {
       if (live.current.hidden) return;
+      syncDensity();
       report();
       const next = measure();
       if (next.cols === size.cols && next.rows === size.rows) return;
@@ -2827,6 +2943,7 @@ export function ControlTerminalSurface({
     };
     const observer = new ResizeObserver(refit);
     observer.observe(host);
+    watchDensity();
 
     controllerRef.current = {
       retry() {
@@ -2896,6 +3013,7 @@ export function ControlTerminalSurface({
       offRevived();
       serial += 1;
       observer.disconnect();
+      stopDensity();
       if (gate !== undefined) clearTimeout(gate.timer);
       unpaintedNeovims.resume();
       if (noticeTimer !== undefined) clearTimeout(noticeTimer);

@@ -33,8 +33,10 @@
  *   task is shown, the gates directly before the task stop holding it
  *   (`releaseGates`) — it waits on the answer, not on them. The gate's
  *   edge to the task goes, and the gate with it when the task was all it
- *   held; task edges stay, and so do lane gates (`lane-left:`, the
- *   person's parking of the card on the board). It is part of asking, not of answering, and
+ *   held; task edges stay. A lane gate (`lane-left:`) goes as any gate
+ *   does (the person: 「せいかんゲートをのこしつづける特別扱いやめよう、
+ *   これもつけられたらつけ、外れるときは外れよう」): the orchestrator puts
+ *   it back when its cards are still parked. It is part of asking, not of answering, and
  *   plan bookkeeping: it moves the task's `rev` (a plan edit's), never a
  *   `premiseRev`, so no question's premise moves; a gate that goes is no
  *   edge of anything after it, so its predecessors' `rev`s stay. DevHub's own (a deadline passed)
@@ -66,13 +68,13 @@ import {
 } from "./escalations.js";
 import {
   conditionArg,
+  conditionUrls,
   conditionShort,
   satisfierArg,
 } from "./gateConditions.js";
 import {
   PlanError,
   gateRef,
-  isLaneGate,
   isTaskRef,
   overlappingScopes,
   parseNodeRef,
@@ -322,11 +324,7 @@ export function releaseGates(
   const taken = file.edges.filter((edge) => {
     if (edge.to !== to || isTaskRef(edge.from)) return false;
     const gate = file.gates.find((one) => gateRef(one.id) === edge.from);
-    // A lane gate is the person's parking on the board: a question does
-    // not undo it.
-    return (
-      gate !== undefined && gate.satisfied === undefined && !isLaneGate(gate)
-    );
+    return gate !== undefined && gate.satisfied === undefined;
   });
   if (taken.length === 0) return { file, released: [] };
   const cut: TasksFile = {
@@ -344,6 +342,10 @@ export function releaseGates(
       id: gate.id,
       words: gate.conditions.map(conditionShort).join(" / "),
       until: gate.conditions.map(conditionArg).join(" "),
+      ...(() => {
+        const urls = gate.conditions.flatMap(conditionUrls);
+        return urls.length === 0 ? {} : { urls };
+      })(),
       by: satisfierArg(gate.by),
       whole: !next.gates.some((one) => one.id === gate.id),
     };

@@ -12,18 +12,15 @@ import { taskRef } from "../../model/plan.js";
 import { DEFAULT_ORCHESTRATOR } from "../../model/orchestratorSettings.js";
 import { TaskStore } from "./taskStore.js";
 import { OrchestratorService } from "./orchestratorService.js";
-import { nextReviewAt, reviewIntervalMs } from "./planReview.js";
+import { nextReviewAt, PLAN_REVIEW_EVERY_MS } from "./planReview.js";
 import { forkSubjects } from "./forks.js";
 
 const MINUTE = 60_000;
 const HOUR = 60 * MINUTE;
 
 describe("the plan review's schedule", () => {
-	it("is every state_resend, now when never anchored, never while off or with it off", () => {
-		expect(reviewIntervalMs(DEFAULT_ORCHESTRATOR.state_resend)).toBe(
-			30 * MINUTE,
-		);
-		expect(reviewIntervalMs("off")).toBeUndefined();
+	it("is every 30 minutes, now when never anchored, never while off", () => {
+		expect(PLAN_REVIEW_EVERY_MS).toBe(30 * MINUTE);
 		expect(nextReviewAt("full", 1000, 30 * MINUTE, 5000)).toBe(
 			1000 + 30 * MINUTE,
 		);
@@ -163,13 +160,6 @@ describe("the plan review's schedule", () => {
 		expect(reviews()).toHaveLength(1);
 		later(10 * MINUTE);
 		expect(reviews()).toHaveLength(1);
-	});
-
-	it("asks for none with state_resend off", () => {
-		const { later, reviews, run } = service("full", { review: "off" });
-		expect(run.nextReviewAt).toBeUndefined();
-		for (let day = 0; day < 3; day++) later(24 * HOUR);
-		expect(reviews()).toHaveLength(0);
 	});
 
 	it("asks for none while off, and one that came due goes when it turns on", () => {

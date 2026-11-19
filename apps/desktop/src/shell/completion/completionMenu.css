@@ -18,6 +18,9 @@
  * `--completion-extra-sel`, `--completion-muted`.
  */
 .completion-menu {
+  /* A list over other things stops at its ends: the rest of a wheel
+     gesture does not scroll what is behind it. */
+  overscroll-behavior: contain;
   --completion-inset: var(--float-band-inset);
 
   position: absolute;

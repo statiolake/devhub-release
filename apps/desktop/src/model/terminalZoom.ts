@@ -1,39 +1,54 @@
 /**
- * How big the Agent panes' text is, as one number the person can change.
+ * How big the Agent panes are drawn, as one number the person can change.
  *
  * The size itself is a setting (`[appearance] terminal_font_size`), and
  * `settings.toml` is the person's own file: DevHub reads it and never writes
- * it. So the zoom is not a second way to spell that setting. It is an
- * **offset** in whole pixels from whatever the setting says, kept in DevHub's
- * own state file, and the size the terminals are actually drawn at is the sum:
+ * it. So the zoom is not a second way to spell that setting. It is a **scale**
+ * of everything those pages draw — glyphs, the row and the cell, paddings,
+ * borders, Neovim's floats and frames, the cursor and the underlines — kept in
+ * DevHub's own state file, as a percentage:
  *
- *     effective = clamp(setting + offset)
+ *     effective = layout at `terminal_font_size` × percent / 100
  *
- * Two things fall out of that, and both are the reason it is an offset rather
- * than a size. Editing `terminal_font_size` moves the zoomed size with it,
- * because the person changed what "normal" means and not what "two steps up
- * from normal" means. And reset is `offset = 0` — there is nothing to remember
- * about where the base was, because the base was never copied anywhere.
+ * It is applied as the page's own zoom (`webFrame.setZoomFactor`, see
+ * `docs/window-and-pages.md`, "Four keys that are not chords"), so a zoomed
+ * page is the unzoomed page made bigger, and nothing inside it is a length
+ * worked out at another size: the cell is measured once, at the page's
+ * device pixels (the screen's density times the zoom), and rounded once
+ * there. A zoom that grew the font alone grew the text inside rows, badges
+ * and frames that kept their pixel sizes, which is what made a zoomed Neovim
+ * look cramped.
  *
- * The bounds are the ones the setting already has. A terminal font size is
- * between 9 and 24 everywhere in DevHub — `model/config.ts` refuses a
- * `settings.toml` outside it and `model/wire.ts` refuses a projection outside
- * it — and a zoom that could leave that range would be a second opinion about
- * what sizes exist, reaching the pages as a projection the wire has to refuse.
- * One range, stated here, read by all three.
+ * Two things fall out of keeping a scale rather than a size. Editing
+ * `terminal_font_size` moves the zoomed size with it, because the person
+ * changed what "normal" means and not what "a step up from normal" means. And
+ * reset is `100` — there is nothing to remember about where the base was,
+ * because the base was never copied anywhere.
  *
- * The offset has a bound of its own, and it is not a second rule: it is the
- * widest the two ends of that one range are apart. An offset further out than
- * that cannot describe any size, so it is not a zoom at all.
+ * # The steps
+ *
+ * The browser's own ladder, from 67 % to 200 %: each step is one the eye
+ * reads as a step (about a tenth at the small end, a quarter at the large),
+ * and the percentages are the ones a page zoom already says. At the default
+ * 13 px that is 8.7 px to 26 px of text — the 9–24 px the offset allowed,
+ * and a little more each way. The ends are the clamp: there is no step
+ * outside them, so no zoomed size outside 0.67× to 2× of whatever the
+ * setting names (itself 9–24), which keeps every page drawable and every
+ * pane at least a few cells wide.
  */
 
-/** The smallest the Agent panes' text may be drawn. */
+/** The terminal font size a setting may name (`model/config.ts`, `wire.ts`). */
 export const MIN_TERMINAL_FONT_SIZE = 9;
 /** The largest. */
 export const MAX_TERMINAL_FONT_SIZE = 24;
-/** The furthest an offset can be from the base and still name a size. */
-export const MAX_TERMINAL_ZOOM_OFFSET =
-  MAX_TERMINAL_FONT_SIZE - MIN_TERMINAL_FONT_SIZE;
+
+/** Every zoom there is, in percent, smallest first. */
+export const TERMINAL_ZOOM_STEPS: readonly number[] = [
+  67, 75, 80, 90, 100, 110, 125, 150, 175, 200,
+];
+
+/** No zoom: the pages at the size the settings name. */
+export const TERMINAL_ZOOM_NONE = 100;
 
 /**
  * What the person asked for.
@@ -43,46 +58,53 @@ export const MAX_TERMINAL_ZOOM_OFFSET =
  */
 export type TerminalZoomDirection = "in" | "out" | "reset";
 
-/** Whether a number is an offset at all: whole, finite, and in range. */
-export function isTerminalZoomOffset(value: number): boolean {
-  return Number.isInteger(value) && Math.abs(value) <= MAX_TERMINAL_ZOOM_OFFSET;
+/** Whether a number is a zoom at all: one of the steps. */
+export function isTerminalZoomPercent(value: number): boolean {
+  return TERMINAL_ZOOM_STEPS.includes(value);
+}
+
+/** The page zoom factor a percentage is (`webFrame.setZoomFactor`). */
+export function terminalZoomFactor(percent: number): number {
+  return isTerminalZoomPercent(percent) ? percent / 100 : 1;
 }
 
 /**
- * The size the panes are drawn at, for a base and an offset.
+ * The zoom one step from here.
  *
- * Clamped rather than refused: the base comes from a file the person edits and
- * the offset from a gesture they made against a different base, so a sum
- * outside the range is an ordinary state of affairs and not a mistake anybody
- * made. What it must never be is a size nothing can draw.
+ * At an end it stays there, and the first step the other way comes straight
+ * back, because the step is an index into the ladder and the ladder ends.
  */
-export function zoomedTerminalFontSize(base: number, offset: number): number {
-  return clampFontSize(Math.round(base) + offset);
-}
-
-function clampFontSize(size: number): number {
-  return Math.min(
-    MAX_TERMINAL_FONT_SIZE,
-    Math.max(MIN_TERMINAL_FONT_SIZE, size),
-  );
-}
-
-/**
- * The offset one step from here, in whole pixels.
- *
- * Worked out from the *size* rather than from the offset, so that a zoom that
- * has run into an end of the range comes straight back on the first step in
- * the other direction. Stepping the offset instead would let it wander out
- * past the end — press zoom-in ten times at the ceiling and the first ten
- * zoom-outs would do nothing, which reads as a broken key.
- */
-export function nextTerminalZoomOffset(
-  base: number,
-  offset: number,
+export function nextTerminalZoomPercent(
+  percent: number,
   direction: TerminalZoomDirection,
 ): number {
-  if (direction === "reset") return 0;
-  const step = direction === "in" ? 1 : -1;
-  const from = zoomedTerminalFontSize(base, offset);
-  return clampFontSize(from + step) - Math.round(base);
+  if (direction === "reset") return TERMINAL_ZOOM_NONE;
+  const at = TERMINAL_ZOOM_STEPS.indexOf(percent);
+  const from = at === -1 ? TERMINAL_ZOOM_STEPS.indexOf(TERMINAL_ZOOM_NONE) : at;
+  const to = Math.min(
+    TERMINAL_ZOOM_STEPS.length - 1,
+    Math.max(0, from + (direction === "in" ? 1 : -1)),
+  );
+  return TERMINAL_ZOOM_STEPS[to] ?? TERMINAL_ZOOM_NONE;
+}
+
+/**
+ * The step nearest a scale: what a state file of version 9, which kept the
+ * zoom as a pixel offset from the size, is moved to. The base it was an
+ * offset from is not in the state file, so the default 13 px stands in.
+ */
+export function nearestTerminalZoomPercent(scale: number): number {
+  let best = TERMINAL_ZOOM_NONE;
+  for (const step of TERMINAL_ZOOM_STEPS) {
+    if (Math.abs(step / 100 - scale) < Math.abs(best / 100 - scale)) {
+      best = step;
+    }
+  }
+  return best;
+}
+
+/** A version-9 offset in whole pixels, as the step it comes to. */
+export function terminalZoomFromOffset(offset: number): number {
+  const base = 13;
+  return nearestTerminalZoomPercent((base + offset) / base);
 }

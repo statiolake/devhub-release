@@ -53,6 +53,47 @@
     -apple-system, BlinkMacSystemFont, "SF Pro Text", "SF Pro Display",
     sans-serif;
   font-size: 13px;
+  /* The height of a line of UI text, whatever script is on it.
+   *
+   * It was `normal`, and `normal` is the line the fonts *used* on it ask
+   * for: a glyph the system font has no shape for comes from a fallback
+   * (kana and kanji and 「」 from Hiragino or Noto CJK, an emoji from the
+   * colour emoji font), whose ascent is taller, so a line with Japanese or
+   * an emoji on it was a pixel or two taller than the same line in Latin —
+   * and where a box clipped to one line, its descenders were cut off (the
+   * person: 「日本語が混ざろうが行の高さは変わらないようにしてね」). A
+   * number is the same line for every font on it: the line box no longer
+   * looks at the fallback's metrics, only the glyphs do.
+   *
+   * 15.5 / 13: the system font's own `normal` at the UI's 13px, as the
+   * engine lays it on a Retina display (it snaps `normal` to device pixels:
+   * 15.5px, for SF Pro and Inter alike), so a 13px Latin line is exactly as
+   * tall as it was. No one number is `normal` at every size — the snapping
+   * makes it 1.18 to 1.24 of the size — so a line at another size moves by
+   * less than a quarter of a pixel. Unitless, so each element's own size
+   * scales it. Set on the root and inherited by everything, form controls
+   * included (below); only what has a reason sets its own (the
+   * transcript's paragraphs, menus with a fixed row). The Settings and Task
+   * Manager windows, which do not load this file, carry the same value
+   * (`settings.css`, `taskManager.css`; `lineHeight.test.ts` holds them to
+   * it). */
+  --line-height-ui: calc(15.5 / 13);
+  line-height: var(--line-height-ui);
+  /* Japanese set the usual way, everywhere (the person: 「すべての css で…
+   * 日本語と英語の隙間を入れる設定入れて」). `text-autospace: normal` puts a
+   * small space (about 1/8em) between CJK and Latin letters or digits —
+   * Chromium's own initial is `no-autospace`. `trim-start` is `normal` (the
+   * space collapsed where two full-width punctuation marks meet) with an
+   * opening bracket set flush at the start of every line, the first
+   * included: DevHub's text has no indent, so a 「 that opened a line half an
+   * em in would read as a misaligned edge. Only the rendering changes; no
+   * space is in the text, so a copy carries none. Inherited by everything;
+   * what is set on a cell grid or must keep its characters where they are
+   * opts out with `no-autospace` and `space-all`: every monospace rule
+   * (`--font-mono`, `--nvim-grid-font`), the fields a person types into, and
+   * paths and URLs (`autospace.test.ts` holds the list). */
+  text-autospace: normal;
+  text-spacing-trim: trim-start;
   font-synthesis: none;
   text-rendering: optimizeLegibility;
   -webkit-font-smoothing: antialiased;
@@ -778,6 +819,13 @@ body {
   user-select: none;
 }
 
+/* A form control's own stylesheet gives it `font: -webkit-small-control`,
+   whose line-height is `normal`: the UI's line height is inherited instead
+   (`--line-height-ui`, above). */
+:where(button, input, select, textarea, optgroup) {
+  line-height: inherit;
+}
+
 :root {
   cursor: default;
 }
@@ -827,6 +875,16 @@ select {
   color: inherit;
   text-autospace: inherit;
   text-spacing-trim: inherit;
+}
+
+/* Except in a field the person types into: there the spacing would move the
+   caret off where the characters are, and an IME's composition would jump
+   as it turned into Japanese. What is typed is set as typed. */
+input,
+textarea,
+[contenteditable]:not([contenteditable="false"]) {
+  text-autospace: no-autospace;
+  text-spacing-trim: space-all;
 }
 
 /* The browser sets these in its own `monospace`, which is not the terminal's

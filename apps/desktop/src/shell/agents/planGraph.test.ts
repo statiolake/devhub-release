@@ -1,7 +1,7 @@
 import { describe, expect, it } from "vitest";
 import { EMPTY_BOARD, type GateWire, type TaskWire } from "../../ipc/contract";
 import { NODE_HEIGHT, NODE_WIDTH, crossings, planGraph } from "./planGraph";
-import { askingTask, taskWire } from "./taskFixture";
+import { askingTask, taskWire, type TaskOverrides } from "./taskFixture";
 
 const after = (ref: string, satisfied = false) => ({
   ref,
@@ -14,7 +14,7 @@ const after = (ref: string, satisfied = false) => ({
 function task(
   id: number,
   preds: string[] = [],
-  patch: Partial<TaskWire> = {},
+  patch: TaskOverrides = {},
 ): TaskWire {
   return taskWire({
     id,
@@ -41,9 +41,9 @@ function gate(
     state: preds.length === 0 ? "open" : "waiting",
     conditions: [
       {
-        words: "issue-closed acme/web#1",
-        short: "#1 が閉じたら",
-        full: "#1 が閉じたら (issue-closed acme/web#1)",
+        words: "changed acme/web#1",
+        short: "#1 が変わったら",
+        full: "#1 が変わったら (changed acme/web#1)",
       },
     ],
     by: "upstream maintainer",
@@ -152,7 +152,7 @@ describe("the plan's diagram", () => {
           ],
         }),
         task(7, [], {
-          plan: { state: "runnable", after: [], before: [], risk: "stalled" },
+          plan: { state: "runnable", after: [], before: [] },
         }),
         task(8, [], {
           plan: { state: "runnable", after: [], before: [], unplaced: true },
@@ -171,9 +171,9 @@ describe("the plan's diagram", () => {
       plan: { gates: [gate(2, [], { stalled: true })] },
     });
     const node = (ref: string) => drawn.nodes.find((one) => one.ref === ref)!;
-    expect(node("t5").state).toBe("escalation");
-    expect(node("t6").state).toBe("working");
-    expect(node("t7")).toMatchObject({ state: "runnable", stalled: true });
+    expect(node("t5").state).toBe("answer");
+    expect(node("t6").state).toBe("processing");
+    expect(node("t7")).toMatchObject({ state: "idle", stalled: false });
     expect(node("t9")).toMatchObject({
       state: "waiting",
       risk: "late",

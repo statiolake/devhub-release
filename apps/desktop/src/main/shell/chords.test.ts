@@ -431,7 +431,7 @@ describe("the tab cycle", () => {
 });
 
 describe("the two halves of a workspace", () => {
-	it("goes from an Agent back to its workspace", () => {
+	it("goes from a full Agent to its workspace's terminal, in the right area beside it", () => {
 		expect(
 			run(
 				"toggle_workspace_agent",
@@ -440,7 +440,7 @@ describe("the two halves of a workspace", () => {
 					context: { kind: "agent", agentId: "b2" },
 				}),
 			),
-		).toEqual(selects({ kind: "workspace", workspaceId: "two" }));
+		).toEqual({ kind: "side-terminal", agentId: "b2" });
 	});
 
 	it("goes from the workspace back to the Agent it was last in", () => {
@@ -712,7 +712,7 @@ describe("the layout toggles", () => {
 				snapshotOf({ context: { kind: "orchestrator" } }),
 			),
 		).toEqual({ kind: "orchestrator-toggle-terminal" });
-		// Elsewhere it is what it was: a Workspace to its Agent.
+		// Elsewhere it is an Agent's terminal beside it.
 		expect(
 			run(
 				"toggle_workspace_agent",
@@ -721,7 +721,7 @@ describe("the layout toggles", () => {
 					context: { kind: "agent", agentId: "b1" },
 				}),
 			),
-		).toEqual(selects({ kind: "workspace", workspaceId: "two" }));
+		).toEqual({ kind: "side-terminal", agentId: "b1" });
 	});
 
 	it("shows the Orchestrator row's editor as its Terminal tab", () => {
@@ -1003,7 +1003,9 @@ describe("the default table", () => {
 		// `S` was `focus_sidebar`'s; it is unbound now (the Sidebar is reached
 		// from the palette), and `V` is the Agent's terminal.
 		expect(press("s", "KeyS")).toBeUndefined();
-		expect(press("v", "KeyV")).toBe("toggle_terminal");
+		expect(press("v", "KeyV")).toBe("toggle_side_area");
+		expect(press("v", "KeyV", { command: true })).toBe("switch_side_tab");
+		expect(press("t", "KeyT", { command: true })).toBe("browser_take_over");
 		expect(press("S", "KeyS", { shift: true })).toBeUndefined();
 		// The bare arrows after the prefix mean nothing; Alt+arrows move rows.
 		expect(press("ArrowLeft", "ArrowLeft")).toBeUndefined();
@@ -1288,9 +1290,8 @@ describe("moving the row that is selected", () => {
 	});
 });
 
-describe("the Agent's terminal", () => {
-	const T1 = "11111111-1111-4111-8111-111111111111";
-	const withTerminal = (
+describe("the right area beside an Agent", () => {
+	const withSide = (
 		focused: boolean,
 		presentation: SurfacePresentationWire = "full",
 	): AppSnapshotWire => ({
@@ -1299,49 +1300,46 @@ describe("the Agent's terminal", () => {
 			context: { kind: "agent", agentId: "a1" },
 			presentation,
 		}),
-		visibleTerminal: T1,
-		...(focused ? { paneFocus: T1 } : {}),
+		sideShown: true,
+		visibleSide: { workspaceId: "one", tab: "terminal" },
+		...(focused ? { sideFocus: true as const } : {}),
 	});
 
-	it("toggles the selected Agent's terminal", () => {
+	it("shows and hides the right area beside the selected Agent, and switches its tab", () => {
 		const snapshot = snapshotOf({
 			workspaces: [one],
 			context: { kind: "agent", agentId: "a1" },
 		});
-		expect(run("toggle_terminal", snapshot)).toEqual({
+		expect(run("toggle_side_area", snapshot)).toEqual({
 			kind: "toggle-terminal",
+			agentId: "a1",
+		});
+		expect(run("switch_side_tab", snapshot)).toEqual({
+			kind: "switch-side-tab",
 			agentId: "a1",
 		});
 	});
 
-	it("on a Workspace's row beside an Agent, toggles the Agent it pairs with", () => {
-		const onRow = snapshotOf({
-			workspaces: [two],
-			context: { kind: "workspace", workspaceId: "two" },
-			presentation: "beside",
-		});
-		expect(run("toggle_terminal", onRow)).toEqual({
-			kind: "toggle-terminal",
-			agentId: "b1",
-		});
-		const remembered = snapshotOf({
-			workspaces: [{ ...two, lastAgentId: "b2" }],
-			context: { kind: "workspace", workspaceId: "two" },
-			presentation: "beside",
-		});
-		expect(run("toggle_terminal", remembered)).toEqual({
-			kind: "toggle-terminal",
-			agentId: "b2",
-		});
-	});
-
-	it("on the workbench alone, says the terminal is shown with its Agent", () => {
+	it("on the workbench or a split, says the right area is beside a full Agent", () => {
+		for (const presentation of ["full", "beside"] as const) {
+			expect(
+				run(
+					"toggle_side_area",
+					snapshotOf({
+						workspaces: [two],
+						context: { kind: "workspace", workspaceId: "two" },
+						presentation,
+					}),
+				),
+			).toEqual({ kind: "terminal-needs-agent-view", workspaceId: "two" });
+		}
 		expect(
 			run(
-				"toggle_terminal",
+				"toggle_side_area",
 				snapshotOf({
 					workspaces: [two],
-					context: { kind: "workspace", workspaceId: "two" },
+					context: { kind: "agent", agentId: "b1" },
+					presentation: "beside",
 				}),
 			),
 		).toEqual({ kind: "terminal-needs-agent-view", workspaceId: "two" });
@@ -1350,44 +1348,49 @@ describe("the Agent's terminal", () => {
 	it("says so on a Workspace with no Agent, rather than doing nothing", () => {
 		expect(
 			run(
-				"toggle_terminal",
+				"toggle_side_area",
 				snapshotOf({
 					workspaces: [empty],
 					context: { kind: "workspace", workspaceId: "empty" },
 				}),
 			),
 		).toEqual({ kind: "terminal-needs-agent", workspaceId: "empty" });
-		expect(run("toggle_terminal", snapshotOf())).toEqual({
+		expect(run("toggle_side_area", snapshotOf())).toEqual({
 			kind: "terminal-needs-agent",
 			workspaceId: SCRATCH_ID,
 		});
 	});
 
-	it("cycles to the terminal once one is shown, and swaps a bare split as before", () => {
-		expect(run("swap_split_focus", withTerminal(false))).toEqual({
+	it("cycles to the right area once it is shown", () => {
+		expect(run("swap_split_focus", withSide(false))).toEqual({
 			kind: "cycle-pane-focus",
 		});
-		expect(
-			run(
-				"swap_split_focus",
-				snapshotOf({
-					workspaces: [one],
-					context: { kind: "agent", agentId: "a1" },
-					presentation: "beside",
-				}),
-			),
-		).toEqual({ kind: "swap-split-focus" });
 		expect(run("swap_split_focus", snapshotOf())).toBeUndefined();
 	});
 
-	it("closes the focused terminal with X, and the Agent otherwise", () => {
-		expect(run("close_selection", withTerminal(true))).toEqual({
-			kind: "close-terminal",
-			terminalId: T1,
+	it("hides the right area with X when it has the keys, and closes the Agent otherwise", () => {
+		expect(run("close_selection", withSide(true))).toEqual({
+			kind: "toggle-terminal",
+			agentId: "a1",
 		});
-		expect(run("close_selection", withTerminal(false))).toEqual({
+		expect(run("close_selection", withSide(false))).toEqual({
 			kind: "close-agent",
 			agentId: "a1",
+		});
+	});
+
+	it("takes over the browser, and switches Agents' access from the palette", () => {
+		expect(
+			run(
+				"browser_take_over",
+				snapshotOf({
+					workspaces: [one],
+					context: { kind: "agent", agentId: "a1" },
+				}),
+			),
+		).toEqual({ kind: "browser-take-over", workspaceId: "one" });
+		expect(run("toggle_browser_agents", snapshotOf())).toEqual({
+			kind: "toggle-browser-agents",
 		});
 	});
 

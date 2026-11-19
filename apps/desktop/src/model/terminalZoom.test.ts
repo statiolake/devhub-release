@@ -2,102 +2,82 @@
  * The zoom's arithmetic, which is the whole of what it decides.
  *
  * Everything else about the feature is plumbing: which key, which page, which
- * file. What size the text ends up is decided here and nowhere else, so the
- * range, the steps and the reset are asserted against the one function each.
+ * file. Which scale the pages end up at is decided here and nowhere else, so
+ * the ladder, the ends and the reset are asserted against the one function
+ * each.
  */
 
 import { describe, expect, it } from "vitest";
 import {
   MAX_TERMINAL_FONT_SIZE,
   MIN_TERMINAL_FONT_SIZE,
-  isTerminalZoomOffset,
-  nextTerminalZoomOffset,
-  zoomedTerminalFontSize,
+  TERMINAL_ZOOM_NONE,
+  TERMINAL_ZOOM_STEPS,
+  isTerminalZoomPercent,
+  nearestTerminalZoomPercent,
+  nextTerminalZoomPercent,
+  terminalZoomFactor,
+  terminalZoomFromOffset,
 } from "./terminalZoom.js";
 
-const BASE = 13;
-
-/** Zoom from the base, one direction, n times. */
-function after(
-  base: number,
-  direction: "in" | "out" | "reset",
-  times: number,
-): number {
-  let offset = 0;
+/** Zoom from none, one direction, n times. */
+function after(direction: "in" | "out" | "reset", times: number): number {
+  let percent = TERMINAL_ZOOM_NONE;
   for (let i = 0; i < times; i += 1) {
-    offset = nextTerminalZoomOffset(base, offset, direction);
+    percent = nextTerminalZoomPercent(percent, direction);
   }
-  return offset;
+  return percent;
 }
 
 describe("the Agent panes' zoom", () => {
-  it("steps one pixel at a time, in both directions", () => {
-    expect(zoomedTerminalFontSize(BASE, after(BASE, "in", 3))).toBe(16);
-    expect(zoomedTerminalFontSize(BASE, after(BASE, "out", 2))).toBe(11);
+  it("steps along the ladder, in both directions", () => {
+    expect(after("in", 1)).toBe(110);
+    expect(after("in", 3)).toBe(150);
+    expect(after("out", 1)).toBe(90);
+    expect(after("out", 2)).toBe(80);
   });
 
-  it("stops at the ends of the range the setting has", () => {
-    expect(zoomedTerminalFontSize(BASE, after(BASE, "in", 100))).toBe(
-      MAX_TERMINAL_FONT_SIZE,
-    );
-    expect(zoomedTerminalFontSize(BASE, after(BASE, "out", 100))).toBe(
-      MIN_TERMINAL_FONT_SIZE,
-    );
+  it("stops at the ends of the ladder", () => {
+    expect(after("in", 100)).toBe(200);
+    expect(after("out", 100)).toBe(67);
   });
 
-  /**
-   * The reason the step is worked out from the size and not from the offset.
-   *
-   * An offset that went on growing past the ceiling would spend the first ten
-   * zoom-outs going nowhere, which reads as a key that stopped working.
-   */
+  /** An end is an index that stops, so the way back is one key away. */
   it("comes straight back from an end on the first step the other way", () => {
-    const ceiling = after(BASE, "in", 100);
-    const back = nextTerminalZoomOffset(BASE, ceiling, "out");
-    expect(zoomedTerminalFontSize(BASE, back)).toBe(MAX_TERMINAL_FONT_SIZE - 1);
+    expect(nextTerminalZoomPercent(after("in", 100), "out")).toBe(175);
+    expect(nextTerminalZoomPercent(after("out", 100), "in")).toBe(75);
   });
 
-  it("resets to the size the settings name, whatever the base is", () => {
-    expect(nextTerminalZoomOffset(BASE, after(BASE, "in", 4), "reset")).toBe(0);
-    expect(zoomedTerminalFontSize(20, 0)).toBe(20);
+  it("resets to no zoom from anywhere", () => {
+    for (const step of TERMINAL_ZOOM_STEPS) {
+      expect(nextTerminalZoomPercent(step, "reset")).toBe(TERMINAL_ZOOM_NONE);
+    }
+  });
+
+  it("is a page zoom factor, and only for a step", () => {
+    expect(terminalZoomFactor(150)).toBe(1.5);
+    expect(terminalZoomFactor(100)).toBe(1);
+    expect(terminalZoomFactor(133)).toBe(1);
+    expect(isTerminalZoomPercent(100)).toBe(true);
+    expect(isTerminalZoomPercent(133)).toBe(false);
+    expect(isTerminalZoomPercent(Number.NaN)).toBe(false);
   });
 
   /**
-   * The zoom is relative, so a setting that moves takes the zoomed text with
-   * it: two steps up is two steps up from whatever the person now calls
-   * normal.
+   * The ladder is the clamp, and it reaches past the 9–24 px the pixel
+   * offset allowed at the default 13 px.
    */
-  it("is measured from the setting, not from a size it copied", () => {
-    const offset = after(11, "in", 2);
-    expect(zoomedTerminalFontSize(11, offset)).toBe(13);
-    expect(zoomedTerminalFontSize(18, offset)).toBe(20);
+  it("reaches at least the sizes the pixel offset could", () => {
+    const smallest = (13 * (TERMINAL_ZOOM_STEPS[0] ?? 0)) / 100;
+    const largest = (13 * (TERMINAL_ZOOM_STEPS.at(-1) ?? 0)) / 100;
+    expect(smallest).toBeLessThanOrEqual(MIN_TERMINAL_FONT_SIZE);
+    expect(largest).toBeGreaterThanOrEqual(MAX_TERMINAL_FONT_SIZE);
   });
 
-  it("knows an offset that cannot name any size", () => {
-    expect(isTerminalZoomOffset(0)).toBe(true);
-    expect(isTerminalZoomOffset(-15)).toBe(true);
-    expect(isTerminalZoomOffset(16)).toBe(false);
-    expect(isTerminalZoomOffset(1.5)).toBe(false);
-    expect(isTerminalZoomOffset(Number.NaN)).toBe(false);
-  });
-
-  /** Every step this can produce is a size the appearance projection allows. */
-  it("never leaves the range the projection is validated against", () => {
-    for (
-      let base = MIN_TERMINAL_FONT_SIZE;
-      base <= MAX_TERMINAL_FONT_SIZE;
-      base += 1
-    ) {
-      for (const direction of ["in", "out"] as const) {
-        for (let times = 0; times <= 40; times += 1) {
-          const size = zoomedTerminalFontSize(
-            base,
-            after(base, direction, times),
-          );
-          expect(size).toBeGreaterThanOrEqual(MIN_TERMINAL_FONT_SIZE);
-          expect(size).toBeLessThanOrEqual(MAX_TERMINAL_FONT_SIZE);
-        }
-      }
-    }
+  it("moves a version-9 offset to the nearest step", () => {
+    expect(terminalZoomFromOffset(0)).toBe(100);
+    expect(terminalZoomFromOffset(7)).toBe(150);
+    expect(terminalZoomFromOffset(-4)).toBe(67);
+    expect(nearestTerminalZoomPercent(9)).toBe(200);
   });
 });

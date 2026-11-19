@@ -44,6 +44,12 @@ const api: AgentsBridge = {
 	...agentActionsBridge(),
 	...orchestratorBoardBridge(),
 	previewLayout,
+	lightboxOpen: (open: boolean) =>
+		ipcRenderer.invoke(CHANNELS.lightboxOpen, open) as Promise<void>,
+	onCloseLightbox: (listener) =>
+		on<void>(CHANNELS.closeLightbox, () => {
+			listener();
+		}),
 	answerEscalation: (id: number, markdown: string) =>
 		ipcRenderer.invoke(
 			CHANNELS.answerEscalation,

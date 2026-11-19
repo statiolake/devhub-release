@@ -81,6 +81,8 @@ function mount(
         sidebarCollapsed={collapsed}
         canGoBack={history.back}
         canGoForward={history.forward}
+        sideShown={false}
+        sideAvailable={true}
         onDispatch={onDispatch}
       />
     </ShellPageProvider>,

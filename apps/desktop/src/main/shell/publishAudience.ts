@@ -58,6 +58,12 @@ export interface Pages<Contents> {
 	 * of one) is a window with none.
 	 */
 	paneTerminalContents?(): readonly Contents[];
+	/**
+	 * Every right area's page (`side.html`), one per Workspace whose area
+	 * has been shown. Optional, so a window with none — and a test fake of
+	 * one — is a window with none.
+	 */
+	sidePageContents?(): readonly Contents[];
 }
 
 function panesOf<Contents>(pages: Pages<Contents>): readonly Contents[] {
@@ -98,6 +104,7 @@ export function chromeAudience<Contents>(
 		pages.toasts.contents(),
 		pages.tooltip.contents(),
 		...panesOf(pages),
+		...(pages.sidePageContents?.() ?? []),
 	].filter((contents): contents is Contents => contents !== undefined);
 }
 

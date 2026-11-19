@@ -24,9 +24,18 @@
  * included: refusing is the safe answer, not a dangerous one, so it is not
  * drawn in the danger colour.
  *
- * From the keyboard, as in the CLIs' own dialogs: with the card focused, 1–9
- * press its answers in order, Return the primary one, and Esc goes back to
- * the composer. What is typed
+ * What the call acts on — a command, a path, its input, a diff — can be
+ * thousands of lines or one line of thousands of characters. It is drawn in
+ * a band of its own (`RequestScroll`) that is at most 40% of the view and
+ * scrolls, and the answers are under it, never pushed out of the card by it
+ * (docs/agent-gui.md, "A permission"). An answer's label can carry the whole
+ * command too ("Always allow Bash(<the command>)"): it is shown with its
+ * middle left out (`shownLabel`), and whole in its tooltip.
+ *
+ * From the keyboard, as in the CLIs' own dialogs: with the card or its
+ * scrolling band focused, 1–9 press its answers in order, Return the primary
+ * one, and Esc goes back to the composer; the band scrolls under the arrow
+ * and page keys. What is typed
  * into it is written under the composer's keys (`messageKeys.ts`): Return is a
  * new line and ⌘Return answers.
  */
@@ -55,6 +64,68 @@ import { ExternalLink, Markdown } from "./Markdown";
 import { SEND_KEY, useMessageKeys, type MessageKeys } from "./messageKeys";
 import { knownToolRequest } from "./toolRequest";
 
+/**
+ * What a request acts on, in a band that scrolls rather than grow past 40%
+ * of the view: the answers under it stay in the card whatever it holds. It
+ * takes the keyboard (Tab), so the arrow and page keys scroll it; 1–9 and
+ * Return still answer from it.
+ */
+function RequestScroll({
+  label,
+  children,
+}: {
+  readonly label: string;
+  readonly children: ReactNode;
+}) {
+  return (
+    <div
+      className="conversation-request-scroll"
+      role="region"
+      aria-label={label}
+      tabIndex={0}
+      data-request-scroll=""
+    >
+      {children}
+    </div>
+  );
+}
+
+/** How many characters of a long answer's label are shown before and after what is left out. */
+const LABEL_HEAD = 48;
+const LABEL_TAIL = 24;
+
+/**
+ * An answer's label as its button shows it: on one line, and when it is long
+ * — Claude's "Always allow Bash(…)" carries the whole command when no prefix
+ * of it would do — its start and its end, with the middle left out. The end
+ * is kept because it is what says how far the rule reaches (`:*)` or not).
+ * `undefined` when the label is shown as it is.
+ */
+export function shownLabel(label: string): string | undefined {
+  const flat = label.replace(/\s+/gu, " ").trim();
+  const characters = [...flat];
+  if (characters.length <= LABEL_HEAD + LABEL_TAIL + 3) {
+    return flat === label ? undefined : flat;
+  }
+  return `${characters.slice(0, LABEL_HEAD).join("").trimEnd()} … ${characters
+    .slice(-LABEL_TAIL)
+    .join("")
+    .trimStart()}`;
+}
+
+/** An answer's words in its button, and the whole label as its tooltip when they are shortened. */
+function ChoiceLabel({ label }: { readonly label: string }) {
+  const shown = shownLabel(label);
+  return (
+    <span
+      className="conversation-request-label"
+      title={shown === undefined ? undefined : label}
+    >
+      {shown ?? label}
+    </span>
+  );
+}
+
 function Subject({ request }: { readonly request: PendingRequest }) {
   const { subject } = request;
   switch (subject.kind) {
@@ -65,16 +136,20 @@ function Subject({ request }: { readonly request: PendingRequest }) {
           {known === undefined ? (
             <>
               <div className="conversation-request-title">{subject.title}</div>
-              <JsonView value={subject.input} />
+              <RequestScroll label="Input">
+                <JsonView value={subject.input} />
+              </RequestScroll>
             </>
           ) : (
             <>
               <div className="conversation-request-heading">
                 {known.heading}
               </div>
-              <pre className="conversation-request-command">
-                <code>{known.target}</code>
-              </pre>
+              <RequestScroll label={known.heading}>
+                <pre className="conversation-request-command">
+                  <code>{known.target}</code>
+                </pre>
+              </RequestScroll>
               {known.notes.map((note) => (
                 <div
                   key={note.text}
@@ -95,9 +170,11 @@ function Subject({ request }: { readonly request: PendingRequest }) {
     case "command":
       return (
         <>
-          <pre className="conversation-request-command">
-            <code>{subject.command}</code>
-          </pre>
+          <RequestScroll label="Command">
+            <pre className="conversation-request-command">
+              <code>{subject.command}</code>
+            </pre>
+          </RequestScroll>
           <div className="conversation-request-cwd">in {subject.cwd}</div>
           {subject.reason ? (
             <p className="conversation-request-reason">{subject.reason}</p>
@@ -105,7 +182,11 @@ function Subject({ request }: { readonly request: PendingRequest }) {
         </>
       );
     case "file-change":
-      return <DiffView files={subject.files} />;
+      return (
+        <RequestScroll label="Changes">
+          <DiffView files={subject.files} />
+        </RequestScroll>
+      );
     case "question":
       // The questions are the form below; the card has no other subject.
       return null;
@@ -160,7 +241,7 @@ function Choices({
         }}
       >
         <textarea
-          aria-label={writing.label}
+          aria-label={shownLabel(writing.label) ?? writing.label}
           value={text}
           autoFocus
           onChange={(event) => setText(event.target.value)}
@@ -183,7 +264,9 @@ function Choices({
             title={`${writing.label} (${SEND_KEY})`}
             disabled={busy}
           >
-            {writing.label}
+            <span className="conversation-request-label">
+              {shownLabel(writing.label) ?? writing.label}
+            </span>
           </button>
         </div>
       </form>
@@ -205,7 +288,7 @@ function Choices({
           disabled={busy}
         >
           <ChoiceKey index={0} />
-          {submit.label}
+          <span className="conversation-request-label">{submit.label}</span>
         </button>
       )}
       {choices.map((choice, at) => {
@@ -229,8 +312,9 @@ function Choices({
             }}
           >
             <ChoiceKey index={index} />
-            {choice.label}
-            {choice.takesText ? "…" : null}
+            <ChoiceLabel
+              label={choice.takesText ? `${choice.label}…` : choice.label}
+            />
           </button>
         );
       })}
@@ -895,13 +979,15 @@ export function RequestCard({ request }: { readonly request: PendingRequest }) {
         const target = event.target as HTMLElement;
         if (
           event.key === "Enter" &&
-          target === event.currentTarget &&
+          (target === event.currentTarget ||
+            target.hasAttribute("data-request-scroll")) &&
           !event.metaKey &&
           !event.ctrlKey &&
           !event.altKey &&
           !event.shiftKey
         ) {
-          // Return on the card is its primary answer, the one drawn filled.
+          // Return on the card, or on the band that scrolls what it acts on,
+          // is its primary answer, the one drawn filled.
           const primary =
             event.currentTarget.querySelector<HTMLButtonElement>(
               "[data-primary]",

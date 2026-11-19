@@ -189,6 +189,58 @@ export interface Task {
    * (`withGateMet`), and this is its record.
    */
   readonly history?: readonly MetGate[];
+  /**
+   * A start the orchestrator asked for while every running slot was taken
+   * (`agent new --task`, `issue assign --task`, `agent resume task=`):
+   * DevHub carries it out itself when a slot frees and it is the task's
+   * turn (`OrchestratorService`, the run queue). One per task; a new one
+   * replaces it, `task unqueue` and `task done` drop it.
+   */
+  readonly queuedStart?: QueuedStart;
+}
+
+/** A start held for a slot: the command as asked, whole. */
+export interface QueuedStart {
+  readonly at: number;
+  readonly verb: "agent-new" | "issue-assign" | "agent-resume";
+  /** The `devhub --tell` command, parsed, every flag in it. */
+  readonly command: Readonly<Record<string, unknown>>;
+  /** Who asked (`TellCaller`): the command runs as theirs. */
+  readonly caller?: Readonly<Record<string, unknown>>;
+  /** For the board: its profile, and the start of its prompt. */
+  readonly profile?: string;
+  readonly prompt?: string;
+}
+
+const QUEUED_VERBS = ["agent-new", "issue-assign", "agent-resume"] as const;
+
+/** A queued start read back; undefined when it does not read. */
+function queuedStartFrom(value: unknown): { queuedStart?: QueuedStart } {
+  if (!isRecord(value)) return {};
+  const verb = value["verb"];
+  const command = value["command"];
+  const at = value["at"];
+  if (
+    !(QUEUED_VERBS as readonly unknown[]).includes(verb) ||
+    !isRecord(command) ||
+    command["verb"] !== verb ||
+    typeof at !== "number"
+  )
+    return {};
+  return {
+    queuedStart: {
+      at,
+      verb: verb as QueuedStart["verb"],
+      command,
+      ...(isRecord(value["caller"]) ? { caller: value["caller"] } : {}),
+      ...(typeof value["profile"] === "string"
+        ? { profile: value["profile"] }
+        : {}),
+      ...(typeof value["prompt"] === "string"
+        ? { prompt: value["prompt"] }
+        : {}),
+    },
+  };
 }
 
 export const MEMO_LIMIT = 500;
@@ -548,9 +600,11 @@ export function completeTask(
 ): Task {
   openOnly(task);
   const checked = checkNote(note);
+  // A start held for it is dropped with it: a done task starts nothing.
+  const { queuedStart: _dropped, ...rest } = task;
   return substantive(
     {
-      ...task,
+      ...rest,
       done: { at: now, ...(checked === undefined ? {} : { note: checked }) },
     },
     now,
@@ -789,6 +843,7 @@ function taskFrom(value: unknown, index: number): Task {
         }
       : {}),
     ...historyFrom(value["history"]),
+    ...(isRecord(done) ? {} : queuedStartFrom(value["queuedStart"])),
   };
 }
 
@@ -1034,8 +1089,16 @@ export function parseTaskId(text: string): number | undefined {
 // --- the plan, on the file ------------------------------------------------------
 
 /** The plan the file holds (`model/plan.ts`). */
-export function planOf(file: TasksFile): Plan {
-  return new Plan({ tasks: file.tasks, gates: file.gates, edges: file.edges });
+export function planOf(
+  file: TasksFile,
+  assignedToMe?: (key: string) => boolean | undefined,
+): Plan {
+  return new Plan({
+    tasks: file.tasks,
+    gates: file.gates,
+    edges: file.edges,
+    ...(assignedToMe === undefined ? {} : { assignedToMe }),
+  });
 }
 
 /** Whether open task `task` is waiting in the file's plan. */

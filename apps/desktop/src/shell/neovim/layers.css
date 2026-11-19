@@ -208,6 +208,8 @@
 .nvim-view-plain {
   display: block;
   font-family: var(--nvim-grid-font);
+  text-autospace: no-autospace;
+  text-spacing-trim: space-all;
   white-space: pre;
   overflow: hidden;
   text-overflow: ellipsis;
@@ -559,6 +561,8 @@
 .nvc-kbd,
 .nvc-icon {
   font-family: var(--nvim-grid-font);
+  text-autospace: no-autospace;
+  text-spacing-trim: space-all;
 }
 
 /* A line through the row (`ui.line`): in a footer at the height of the

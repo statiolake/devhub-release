@@ -161,8 +161,6 @@ export type Effect =
       readonly kind: "stop_agent";
       readonly token: OperationToken;
       readonly agentId: AgentId;
-      /** Hand its terminal to the Workspace's editor terminal first. */
-      readonly moveTerminal?: true;
       /**
        * The Agent a continue replaced: its session goes on in the new one, so
        * this is not a close anybody would want to reopen
@@ -285,8 +283,7 @@ interface CachedDispatch {
  * one rule, `interruptsNothing`.
  */
 type AgentAct =
-  /** `terminal`: it has one open, which the question offers to keep. */
-  | { readonly kind: "stop"; readonly terminal: boolean }
+  | { readonly kind: "stop" }
   | {
       readonly kind: "continue";
       readonly presentation: AgentPresentation;
@@ -313,7 +310,7 @@ function confirmationOf(
 ): ConfirmationOutcomePurpose {
   switch (act.kind) {
     case "stop":
-      return { kind: "agent_stop", agentId, terminal: act.terminal };
+      return { kind: "agent_stop", agentId };
     case "continue":
       return {
         kind: "agent_continue",
@@ -744,7 +741,7 @@ export class AppCoordinator {
         this.model.toggleSidebar();
         return this.transitionOutcome(beforeRevision, id);
       case "terminal_zoom":
-        this.model.zoomTerminal(intent.base, intent.direction);
+        this.model.zoomTerminal(intent.direction);
         return this.transitionOutcome(beforeRevision, id);
       case "open_folder":
         if (intent.focus === "none") this.unfocused.add(id);
@@ -829,21 +826,9 @@ export class AppCoordinator {
         );
         return this.transitionOutcome(beforeRevision, id);
       case "stop_agent":
-        return this.askAbout(
-          intent.agentId,
-          {
-            kind: "stop",
-            terminal: this.model.agentTerminal(intent.agentId) !== undefined,
-          },
-          id,
-        );
+        return this.askAbout(intent.agentId, { kind: "stop" }, id);
       case "confirm_stop_agent":
-        return this.confirmAgentAct(
-          intent.confirmationId,
-          "stop",
-          id,
-          intent.moveTerminal === true,
-        );
+        return this.confirmAgentAct(intent.confirmationId, "stop", id);
       case "retry_stop_agent":
         return this.retryStop(intent.agentId, id);
       case "restart_agent":
@@ -885,38 +870,23 @@ export class AppCoordinator {
         this.emit({ kind: "snapshot", snapshot });
         return { kind: "updated", snapshot };
       }
-      case "agent_terminal_opened":
-        this.model.agentTerminalOpened(intent.agentId, intent.terminalId, {
+      case "side_area_shown":
+        this.model.showSideArea(intent.shown, {
+          ...(intent.workspaceId === undefined
+            ? {}
+            : { workspaceId: intent.workspaceId }),
+          ...(intent.tab === undefined ? {} : { tab: intent.tab }),
           focus: intent.focus,
         });
         return this.transitionOutcome(beforeRevision, id);
-      case "agent_terminal_shown":
-        this.model.showAgentTerminal(intent.agentId, intent.open, {
-          focus: intent.focus,
-        });
-        return this.transitionOutcome(beforeRevision, id);
-      case "agent_terminal_closed":
-        this.model.agentTerminalClosed(intent.agentId);
-        return this.transitionOutcome(beforeRevision, id);
-      case "resize_agent_terminal":
-        this.model.resizeAgentTerminal(
-          intent.agentId,
-          intent.share,
-          intent.stacked === true,
-        );
+      case "resize_side_area":
+        this.model.resizeSideArea(intent.share);
         return this.transitionOutcome(beforeRevision, id);
       case "focus_pane":
         this.model.focusPane(intent.target);
         return this.transitionOutcome(beforeRevision, id);
       case "cycle_pane_focus":
         this.model.cyclePaneFocus(intent.direction);
-        return this.transitionOutcome(beforeRevision, id);
-      case "pane_terminals_observed":
-        this.model.observePaneTerminals(
-          intent.workspaces,
-          new Set(intent.alive),
-          intent.since,
-        );
         return this.transitionOutcome(beforeRevision, id);
       case "window_closed":
         return this.detach("window_closed");
@@ -1158,7 +1128,7 @@ export class AppCoordinator {
     if (replaced === undefined) return undefined;
     this.stopAfterPersist.delete(id);
     if (!this.model.agent(replaced)) return undefined;
-    return this.startAgentStop(replaced, id, false, true);
+    return this.startAgentStop(replaced, id, true);
   }
 
   /**
@@ -1230,8 +1200,7 @@ export class AppCoordinator {
     if (!found || !this.model.workspaceForAgent(agent)) {
       throw domainRefusal(DomainErrorCode.UnknownAgent);
     }
-    // An open terminal is asked about too: whether to keep it in the editor.
-    if (interruptsNothing(found) && !(act.kind === "stop" && act.terminal)) {
+    if (interruptsNothing(found)) {
       return this.doAgentAct(agent, act, id);
     }
     const token = this.startOperation(
@@ -1253,7 +1222,6 @@ export class AppCoordinator {
     confirmation: ConfirmationId,
     act: AgentAct["kind"],
     id: OperationId,
-    moveTerminal = false,
   ): IntentOutcome {
     const index = this.confirmations.findIndex(
       (pending) =>
@@ -1268,18 +1236,17 @@ export class AppCoordinator {
     if (state.kind !== "agent") {
       throw namedFailureAt("invalid_intent");
     }
-    return this.doAgentAct(state.agentId, state.act, id, moveTerminal);
+    return this.doAgentAct(state.agentId, state.act, id);
   }
 
   private doAgentAct(
     agent: AgentId,
     act: AgentAct,
     id: OperationId,
-    moveTerminal = false,
   ): IntentOutcome {
     switch (act.kind) {
       case "stop":
-        return this.startAgentStop(agent, id, moveTerminal && act.terminal);
+        return this.startAgentStop(agent, id);
       case "continue":
         return this.beginContinue(agent, act.presentation, act.session, id);
       case "restart":
@@ -1328,7 +1295,6 @@ export class AppCoordinator {
   private startAgentStop(
     agent: AgentId,
     id: OperationId,
-    moveTerminal: boolean,
     replaced = false,
   ): IntentOutcome {
     this.model.requestAgentStop(agent);
@@ -1341,7 +1307,6 @@ export class AppCoordinator {
       kind: "stop_agent",
       token,
       agentId: agent,
-      ...(moveTerminal ? { moveTerminal: true } : {}),
       ...(replaced ? { replaced: true } : {}),
     });
     this.emit({ kind: "snapshot", snapshot: this.snapshot() });

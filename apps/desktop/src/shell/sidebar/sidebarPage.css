@@ -394,10 +394,9 @@
 }
 
 /* The items: a column further in than the heading's chevron, so their marks
-   stand under the heading's dot. A helper or a Workspace drawn as its one
-   Agent is an Agent's row with no connector — the heading above it is what
-   it is under — and a Workspace with several keeps its Agents' connector,
-   moved in with it. */
+   stand under the heading's dot. A helper is an Agent's row with no
+   connector — the heading above it is what it is under — and a Workspace
+   keeps its Agents' connector, moved in with it. */
 .orchestrator-lane-items .sidebar-row .row-glyph {
   margin-left: calc(2 * var(--sidebar-agent-indent));
 }
@@ -468,11 +467,6 @@
    in `shell.css`). */
 .sidebar[data-collapsed="true"] .orchestrator-lane-items .row-glyph {
   margin-left: 0;
-}
-
-/* What a Workspace drawn as its one Agent is about: `#128`, `PR #517`. */
-.row-reference {
-  font-variant-numeric: tabular-nums;
 }
 
 @media (prefers-reduced-motion: reduce) {

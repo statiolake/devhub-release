@@ -69,6 +69,7 @@ import {
 	withoutEdges,
 	type LiveTaskAgent,
 	type NewTask,
+	type QueuedStart,
 	type Task,
 	type TaskEdit,
 	type TasksFile,
@@ -83,6 +84,7 @@ import {
 	GateConditionError,
 	checkedGate,
 	type GateCondition,
+	type ItemChange,
 	type Satisfier,
 } from "../../model/gateConditions.js";
 import {
@@ -169,15 +171,19 @@ const RETIRED_FILES = [
  * Refused: a gate in `ids` that waits only on the work it holds
  * (`Plan.selfHeld`). Waiting is always on someone else; a task's own pull
  * request or Issue moving is already its own rules' (task.maybe_done,
- * auto-linking, task.stalled), so it stays runnable and is driven.
+ * auto-linking, task.idle), so it stays runnable and is driven.
  */
-function refuseSelfHeld(file: TasksFile, ids: readonly number[]): void {
-	const plan = planOf(file);
+function refuseSelfHeld(
+	file: TasksFile,
+	ids: readonly number[],
+	assignedToMe?: (key: string) => boolean | undefined,
+): void {
+	const plan = planOf(file, assignedToMe);
 	for (const id of ids) {
 		const why = plan.selfHeld(id);
 		if (why !== undefined)
 			throw new PlanError(
-				`gate=${String(id)} would wait on the work it holds: ${why}. Waiting is always on someone else — a task is not parked behind its own pull request, Issue, their checks, or a task after it. Leave the task runnable: its own PR or Issue moving is said by its own rules (task.maybe_done, task.stalled), and its agent drives it. Nothing was changed.`,
+				`gate=${String(id)} would deadlock: ${why}. A gate waits on someone else: an Issue or pull request not assigned to you (or its checks) is a fair wait, one assigned to you is not, nor is the task it holds or one after it as its satisfier. Leave the task runnable: what is yours to move is said by the task's own rules (task.maybe_done, task.idle), and its agent drives it. Nothing was changed.`,
 			);
 	}
 }
@@ -187,6 +193,13 @@ export const LANE_SATISFIER: Satisfier = { kind: "party", name: "human" };
 
 export class TaskStore {
 	#file: TasksFile;
+	/** Which items are assigned to the person, as GitHub was last read. */
+	#assignedToMe: ((key: string) => boolean | undefined) | undefined;
+
+	/** Where the self-held rule reads assignment from (`Plan.selfHeld`). */
+	setAssignment(assignedToMe: (key: string) => boolean | undefined): void {
+		this.#assignedToMe = assignedToMe;
+	}
 	readonly #listeners = new Set<() => void>();
 
 	private constructor(
@@ -479,6 +492,23 @@ export class TaskStore {
 	}
 
 	/** DevHub raised escalation `escalation` for task `id`'s deadline passing. */
+	/**
+	 * The start held for task `id` while the slots are full: set (replacing
+	 * one held before), or dropped. Not a change of its substance: no rev.
+	 */
+	setQueuedStart(id: number, start: QueuedStart | undefined): void {
+		const task = this.requireTask(id);
+		if (start === undefined) {
+			if (task.queuedStart === undefined) return;
+			const { queuedStart: _dropped, ...rest } = task;
+			this.#replace(rest);
+			return;
+		}
+		if (task.done !== undefined)
+			throw new PlanError(`task #${String(id)} is done: it starts nothing.`);
+		this.#replace({ ...task, queuedStart: start });
+	}
+
 	markDeadlineEscalated(id: number, escalation: number): void {
 		const task = this.task(id);
 		if (task?.deadline === undefined) return;
@@ -498,13 +528,14 @@ export class TaskStore {
 			file.gates
 				.filter((one) => this.#selfHeldNow(one.id) === undefined)
 				.map((one) => one.id),
+			this.#assignedToMe,
 		);
 		this.#commit(file);
 	}
 
 	/** Why gate `id` holds only its own work in the file as it is. */
 	#selfHeldNow(id: number): string | undefined {
-		return planOf(this.#file).selfHeld(id);
+		return planOf(this.#file, this.#assignedToMe).selfHeld(id);
 	}
 
 	removeEdges(edges: readonly PlanEdge[], now: number): void {
@@ -550,7 +581,7 @@ export class TaskStore {
 		const conditions = request.conditions;
 		if (conditions.length === 0)
 			throw new GateConditionError(
-				"a gate needs what it waits for: --until <condition> (issue-closed:, pr-merged:, checks-passed:, cmd:, time:, external:).",
+				"a gate needs what it waits for: --until <condition> (changed:, checks-passed:, cmd:, time:, external:).",
 			);
 		if (conditions.length > GATE_CONDITIONS_MAX)
 			throw new GateConditionError(
@@ -603,7 +634,7 @@ export class TaskStore {
 			],
 			now,
 		);
-		refuseSelfHeld(file, [id]);
+		refuseSelfHeld(file, [id], this.#assignedToMe);
 		this.#commit(file);
 		return gate;
 	}
@@ -613,6 +644,24 @@ export class TaskStore {
 	 * (`withGateMet`); a task it alone held is a root. Returned as it was
 	 * met, for the reply. Unknown (met and deleted already): refused.
 	 */
+	/**
+	 * A `changed:` condition's reading to compare against (`since`), taken
+	 * when its gate is armed. Not a change of the plan: nothing moves.
+	 */
+	setChangedSince(id: number, item: string, since: ItemChange): void {
+		const gate = this.#file.gates.find((one) => one.id === id);
+		if (gate === undefined) return;
+		const conditions = gate.conditions.map((one) =>
+			one.kind === "changed" && one.item === item ? { ...one, since } : one,
+		);
+		this.#commit({
+			...this.#file,
+			gates: this.#file.gates.map((one) =>
+				one.id === id ? { ...one, conditions } : one,
+			),
+		});
+	}
+
 	gateMet(id: number, how: string, now: number): Gate {
 		const gate = this.requireGate(id);
 		this.#commit(withGateMet(this.#file, id, how, now));
@@ -650,7 +699,7 @@ export class TaskStore {
 			...this.#file,
 			gates: this.#file.gates.map((one) => (one.id === id ? next : one)),
 		};
-		if (edit.by !== undefined) refuseSelfHeld(file, [id]);
+		if (edit.by !== undefined) refuseSelfHeld(file, [id], this.#assignedToMe);
 		this.#commit(file);
 		return next;
 	}

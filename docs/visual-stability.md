@@ -17,7 +17,14 @@ systematic.
     apps/desktop/test/stability/run.sh                    every scenario, 6x and 1x
     apps/desktop/test/stability/run.sh --only picker,tree --rates 6
     apps/desktop/test/stability/run.sh --hold --port 9913 the prepared app, to work by hand
+    apps/desktop/test/stability/run.sh --scale 2 --zoom 150   the Agent panes zoomed first
     scripts/test-local.sh stability                       as a stage (builds first)
+
+`--zoom <percent>` (a step of `model/terminalZoom.ts`) types the zoom keys
+into the visible terminal page after the profile is prepared and waits for
+its `devicePixelRatio` to be the screen's times the zoom, so every scenario
+runs on a page zoomed as a person's is (`window-and-pages.md`, "Four keys
+that are not chords").
 
 ## How it runs
 

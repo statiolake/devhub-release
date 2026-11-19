@@ -44,13 +44,14 @@ afterEach(() => {
 });
 
 /**
- * The group starts folded; these tests were written about it open, as the
- * person has it once they open it (remembered for the session).
+ * The group and its lanes start folded; these tests were written about the
+ * group and 処理中 open, as the person has them once they open them
+ * (remembered for the session).
  */
 beforeEach(() => {
   window.sessionStorage.setItem(
     "devhub.sidebar.orchestratorFolds",
-    JSON.stringify({ group: false }),
+    JSON.stringify({ group: false, lanes: { progress: false } }),
   );
 });
 
@@ -171,16 +172,17 @@ describe("the Orchestrator row's Workspace", () => {
     const group = within(row).getByRole("group", {
       name: "The orchestrator's work",
     });
-    // The working helper is 対応中; the idle one, with nothing open on it, is
-    // 完了, which starts folded: its heading and count, not its row.
+    // The working helper is 対応中 (opened here); the idle one, with nothing
+    // open on it, is done — drawn in 待機, there being no 完了 lane —
+    // folded as every lane starts: its heading and count, not its row.
     const headings = [
       ...group.querySelectorAll<HTMLElement>("[role=treeitem][aria-level='2']"),
     ];
     expect(headings.map((one) => one.dataset["lane"])).toEqual([
       "progress",
-      "closed",
+      // Done is drawn in 待機: there is no 完了 lane.
+      "waiting",
     ]);
-    expect(headings[1]).toHaveAttribute("aria-expanded", "false");
     const children = [
       ...group.querySelectorAll<HTMLElement>("[role=treeitem][aria-level='3']"),
     ];
@@ -192,7 +194,7 @@ describe("the Orchestrator row's Workspace", () => {
     expect(
       within(group).getByRole("button", { name: /^researcher/u }),
     ).toBeVisible();
-    fireEvent.click(within(group).getByRole("button", { name: "完了, 1" }));
+    fireEvent.click(within(group).getByRole("button", { name: "待機, 1" }));
     expect(
       within(group).getByRole("button", { name: /^reviewer/u }),
     ).toBeVisible();

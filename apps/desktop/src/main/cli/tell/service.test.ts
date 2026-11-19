@@ -1,5 +1,6 @@
 import { readFileSync } from "node:fs";
 import { describe, expect, it } from "vitest";
+import { DecisionLog } from "../../orchestrator/decisions.js";
 import { COMMANDS } from "../../../model/commands.js";
 import { parseControlRequest } from "../protocol.js";
 import { parseTellArguments } from "./command.js";
@@ -239,7 +240,9 @@ class FakePorts implements TellPorts {
 	github: OrchestratorBoardWire["github"] = { state: "idle" };
 	/** What the invariant reads: the items GitHub gave, undefined until read. */
 	items: ItemFacts[] | undefined = undefined;
+	readonly decisionLog = DecisionLog.inMemory();
 	readonly service = new OrchestratorService({
+		decisions: this.decisionLog,
 		invariant: () => ({
 			items: this.items,
 			agents: this.spaces.flatMap((space) =>
@@ -312,6 +315,8 @@ class FakePorts implements TellPorts {
 		},
 		placementProblem: (request) => this.service.placementProblem(request),
 		orderQueue: (ids) => this.service.orderQueue(ids),
+		queueStart: (task, start) => this.service.queueStart(task, start),
+		unqueueStart: (task) => this.service.unqueueStart(task),
 		waitGate: (id, note) =>
 			this.service.gateWire(this.service.waitGate(id, note)),
 		linkTask: (id, links, labels) =>
@@ -322,6 +327,9 @@ class FakePorts implements TellPorts {
 			this.service.taskWire(this.service.bindTask(id, agentIds)),
 		unbindTask: (id, agentId) =>
 			this.service.taskWire(this.service.unbindTask(id, agentId)),
+		beginStart: (task) => this.service.beginStart(task),
+		decisions: () => this.service.decisions,
+		stopFork: (key) => this.service.stopFork(key),
 		completeTask: (id, note) =>
 			this.service.taskWire(this.service.completeTask(id, note)),
 		pickAgent: (taskId, liveOnly) => this.service.pickAgent(taskId, liveOnly),
@@ -345,7 +353,7 @@ class FakePorts implements TellPorts {
 		planReview: () => ({}),
 		configuredRoot: () => "/Users/me/orchestrator",
 		start: (request) => {
-			this.calls.push(`orchestrator-start ${request.root} ${request.profile}`);
+			this.calls.push(`orchestrator-start ${request.root}`);
 			this.service.assign("bbbb2222-0000", request.prompt);
 			return Promise.resolve("bbbb2222-0000");
 		},
@@ -462,6 +470,11 @@ class FakePorts implements TellPorts {
 	resetAgentName(agentId: string) {
 		this.calls.push(`reset-name ${agentId}`);
 		return Promise.resolve();
+	}
+	/** `[orchestrator] agent_profile`. */
+	agentProfileSetting: string | undefined = undefined;
+	orchestratorAgentProfile() {
+		return this.agentProfileSetting;
 	}
 	setAgentManaged(agentId: string, managed: boolean) {
 		this.calls.push(`managed ${agentId} ${String(managed)}`);
@@ -607,13 +620,18 @@ class FakePorts implements TellPorts {
 		request: Parameters<TellPorts["openAgentTerminal"]>[1],
 	) {
 		this.calls.push(`open-terminal ${agentId} ${JSON.stringify(request)}`);
-		if (this.terminals.has(agentId)) return Promise.resolve({ created: false });
-		this.terminals.set(agentId, [pane("%7", 0, 0, 160, 48)]);
-		return Promise.resolve({ created: true });
+		if (!this.terminals.has(agentId))
+			this.terminals.set(agentId, [pane("%7", 0, 0, 160, 48)]);
+		this.shown = true;
+		return Promise.resolve();
 	}
+	/** The right area is shown. */
+	shown = false;
 	closeAgentTerminal(agentId: string) {
 		this.calls.push(`close-terminal ${agentId}`);
-		return Promise.resolve(this.terminals.delete(agentId));
+		const was = this.shown;
+		this.shown = false;
+		return Promise.resolve(was);
 	}
 	/** The editor's terminal panes, by Workspace: only ever ws- sessions. */
 	editor: TellEditorPane[] = [];
@@ -621,20 +639,8 @@ class FakePorts implements TellPorts {
 		this.calls.push(`editor-panes ${agentId}`);
 		return Promise.resolve(this.editor);
 	}
-	bringPane(agentId: string, paneId: string, focus: boolean) {
-		this.calls.push(`bring ${agentId} ${paneId} ${String(focus)}`);
-		const moved = this.editor.find((one) => one.pane === paneId)!;
-		this.editor = this.editor.filter((one) => one !== moved);
-		const panes = this.terminals.get(agentId);
-		this.terminals.set(agentId, [...(panes ?? []), moved]);
-		return Promise.resolve({ created: panes === undefined });
-	}
 	/** What Stop answers, or the refusal it throws (the window's own words). */
-	stopped: TellStopped | Error = {
-		busy: false,
-		movedTerminal: false,
-		retried: false,
-	};
+	stopped: TellStopped | Error = { busy: false, retried: false };
 	stopAgent(agentId: string) {
 		this.calls.push(`stop ${agentId}`);
 		return this.stopped instanceof Error
@@ -1001,6 +1007,47 @@ describe("devhub --tell, in the app", () => {
 		]);
 	});
 
+	it("makes every agent the orchestrator's side starts the orchestrator's, and the person's own theirs", async () => {
+		const { service, ports } = setup();
+		// A managed agent (the orchestrator's side) asking.
+		await ports.setAgentManaged("bbbb2222-0000", true);
+		const side = callerFromOrigin("local\tscratch\tbbbb2222-0000");
+		const start = (managed: boolean, caller: typeof side | null = side) =>
+			service.run(
+				{
+					verb: "agent-new",
+					workspace: "w1",
+					profile: "claude",
+					presentation: "gui",
+					managed,
+				},
+				caller ?? undefined,
+			);
+		await expect(start(false)).rejects.toThrow(
+			/only the person hands one back to themselves \(Stop Managing in the window\) — use --managed/u,
+		);
+		ports.calls.length = 0;
+		await start(true);
+		expect(ports.calls).toContain("managed new-agent true");
+		// Nor does it hand one back by itself.
+		await expect(
+			service.run(
+				{ verb: "agent-manage", agent: "aaaa", managed: false },
+				side,
+			),
+		).rejects.toThrow(/agent unmanage from the orchestrator's side/u);
+		await expect(
+			service.run(
+				{ verb: "workspace-manage", workspace: "w1", managed: false },
+				side,
+			),
+		).rejects.toThrow(/workspace unmanage from the orchestrator's side/u);
+		// The person's own terminal: theirs, as asked.
+		ports.calls.length = 0;
+		await start(false, null);
+		expect(ports.calls.filter((one) => one.startsWith("managed"))).toEqual([]);
+	});
+
 	it("puts a workspace under the orchestrator's management and takes it out, never Scratch", async () => {
 		const { service, ports } = setup();
 		const managed = await service.run(
@@ -1362,24 +1409,24 @@ describe("an answer from option numbers", () => {
 	});
 });
 
-describe("the asking agent's own terminal", () => {
+describe("the asking agent's workspace's terminal", () => {
 	/** The w1 Agent, asking from its own pane. */
 	const fromAgent = callerFromOrigin("local\tw1\taaaa1111-0000");
 	const AGENT = "aaaa1111-0000";
 
-	it("opens it, and hands back the same tmux handle every time", async () => {
+	it("shows it beside the agent, and hands back the same tmux handle every time", async () => {
 		const { ports, service } = setup();
 		const first = await service.run(
-			{ verb: "terminal-open", focus: false, command: "npm test" },
+			{ verb: "terminal-open", focus: false },
 			fromAgent,
 		);
 		const again = await service.run(
-			{ verb: "terminal-open", focus: true, command: "npm test" },
+			{ verb: "terminal-open", focus: true },
 			fromAgent,
 		);
 		expect(ports.calls).toEqual([
-			`open-terminal ${AGENT} ${JSON.stringify({ command: "npm test", focus: false })}`,
-			`open-terminal ${AGENT} ${JSON.stringify({ command: "npm test", focus: true })}`,
+			`open-terminal ${AGENT} ${JSON.stringify({ focus: false })}`,
+			`open-terminal ${AGENT} ${JSON.stringify({ focus: true })}`,
 		]);
 		const handle = {
 			exists: true,
@@ -1398,19 +1445,20 @@ describe("the asking agent's own terminal", () => {
 				],
 			},
 		};
-		expect(first.data).toMatchObject({ created: true, terminal: handle });
-		expect(again.data).toMatchObject({ created: false, terminal: handle });
+		expect(first.data).toMatchObject({ terminal: handle });
+		expect(again.data).toMatchObject({ terminal: handle });
+		expect(first.message).toMatch(
+			/^Showing your workspace's terminal beside you/,
+		);
 		expect(first.message).toContain("send-keys");
 		expect(first.message).toContain("capture-pane -p");
-		// Asked again, the command was not typed into a running terminal.
-		expect(again.message).toMatch(/--command was not typed/);
 	});
 
 	it("reports its status, with every tmux pane and where it is", async () => {
 		const { ports, service } = setup();
 		const none = await service.run({ verb: "terminal-status" }, fromAgent);
 		expect(none.data).toMatchObject({ terminal: { exists: false, panes: [] } });
-		expect(none.message).toMatch(/no terminal open/);
+		expect(none.message).toMatch(/has no session yet/);
 		// The person split it: left half, and the right half in two.
 		ports.terminals.set(AGENT, [
 			pane("%1", 0, 0, 80, 48, false),
@@ -1434,13 +1482,14 @@ describe("the asking agent's own terminal", () => {
 		expect(split.message).toContain("list-panes -s -t");
 	});
 
-	it("closes it, and says so when there was none", async () => {
+	it("hides the right area, never closing the terminal, and says so when it was hidden", async () => {
 		const { ports, service } = setup();
-		ports.terminals.set(AGENT, [pane("%7", 0, 0, 160, 48)]);
-		const closed = await service.run({ verb: "terminal-close" }, fromAgent);
-		expect(closed.data).toEqual({ closed: true, session: `tm-${AGENT}` });
+		ports.shown = true;
+		const hidden = await service.run({ verb: "terminal-close" }, fromAgent);
+		expect(hidden.data).toEqual({ hidden: true });
+		expect(hidden.message).toMatch(/runs on/);
 		const again = await service.run({ verb: "terminal-close" }, fromAgent);
-		expect(again.data).toMatchObject({ closed: false });
+		expect(again.data).toEqual({ hidden: false });
 		expect(ports.calls).toEqual([
 			`close-terminal ${AGENT}`,
 			`close-terminal ${AGENT}`,
@@ -1465,7 +1514,7 @@ describe("the asking agent's own terminal", () => {
 	});
 });
 
-describe("bringing an editor terminal's pane to the agent's terminal", () => {
+describe("the panes of the agent's workspace's terminal", () => {
 	const fromAgent = callerFromOrigin("local\tw1\taaaa1111-0000");
 	const AGENT = "aaaa1111-0000";
 
@@ -1486,50 +1535,6 @@ describe("bringing an editor terminal's pane to the agent's terminal", () => {
 			`editor-panes ${AGENT}`,
 			`editor-panes ${AGENT}`,
 		]);
-	});
-
-	it("opens the terminal with it, or adds it to the open one", async () => {
-		const { ports, service } = setup();
-		ports.editor = [
-			editorPane("%2", "@1", "ssh prod"),
-			editorPane("%3", "@1", undefined),
-			editorPane("%4", "@2", undefined),
-		];
-		const first = await service.run(
-			{ verb: "terminal-bring", pane: "%2", focus: false },
-			fromAgent,
-		);
-		expect(first.data).toMatchObject({ created: true, pane: "%2" });
-		expect(first.message).toMatch(/Brought %2 \(ssh prod\) into your new/);
-		expect(first.message).not.toMatch(/window closed/);
-		const second = await service.run(
-			{ verb: "terminal-bring", pane: "%4", focus: true },
-			fromAgent,
-		);
-		expect(second.data).toMatchObject({ created: false });
-		expect(second.message).toMatch(/as a split/);
-		// %4 was its window's only pane: that editor window is gone.
-		expect(second.message).toMatch(/only pane of its editor terminal window/);
-		expect(ports.calls).toContain(`bring ${AGENT} %2 false`);
-		expect(ports.calls).toContain(`bring ${AGENT} %4 true`);
-	});
-
-	it("refuses a pane that is not the editor's, and from outside an agent", async () => {
-		const { ports, service } = setup();
-		ports.editor = [editorPane("%2", "@1", undefined)];
-		await expect(
-			service.run(
-				{ verb: "terminal-bring", pane: "%9", focus: false },
-				fromAgent,
-			),
-		).rejects.toThrow(/not a pane of your workspace's editor terminals/);
-		await expect(
-			service.run(
-				{ verb: "terminal-bring", pane: "%2", focus: false },
-				callerFromOrigin("local\tw1\tnone"),
-			),
-		).rejects.toThrow(/an agent's/);
-		expect(ports.calls.filter((call) => call.startsWith("bring"))).toEqual([]);
 	});
 });
 
@@ -1634,7 +1639,7 @@ const self = callerFromOrigin("local\tw1\taaaa1111-0000");
 describe("agent stop and agent restart", () => {
 	it("stop the agent the window's way, and say what happened", async () => {
 		const { service, ports } = setup();
-		ports.stopped = { busy: true, movedTerminal: true, retried: false };
+		ports.stopped = { busy: true, retried: false };
 		const answer = await viaSocket(
 			service,
 			["agent", "stop", "Claude 1"],
@@ -1642,16 +1647,15 @@ describe("agent stop and agent restart", () => {
 		);
 		expect(ports.calls).toEqual(["stop aaaa1111-0000"]);
 		expect(answer.message).toBe(
-			"Stopped Claude 1 (aaaa1111-0000); it was working, and what it was doing stopped with it; its terminal went to the workspace's editor terminal, still running.",
+			"Stopped Claude 1 (aaaa1111-0000); it was working, and what it was doing stopped with it.",
 		);
 		expect(answer.data).toEqual({
 			agentId: "aaaa1111-0000",
 			stopped: true,
 			busy: true,
-			movedTerminal: true,
 			retried: false,
 		});
-		ports.stopped = { busy: false, movedTerminal: false, retried: true };
+		ports.stopped = { busy: false, retried: true };
 		expect(
 			(await viaSocket(service, ["agent", "stop", "aaaa"], undefined)).message,
 		).toBe(
@@ -4031,7 +4035,6 @@ describe("callers DevHub did not start", () => {
 			["terminal", "status"],
 			["terminal", "close"],
 			["terminal", "panes"],
-			["terminal", "bring", "%7"],
 		]) {
 			await expect(viaSocket(service, line, desktop)).rejects.toThrow(
 				"terminal commands work only from inside a DevHub agent",
@@ -4396,7 +4399,7 @@ describe("the Orchestrator row from the command line", () => {
 				"--before",
 				"2",
 				"--until",
-				"pr-merged:acme/app#9",
+				"changed:acme/app#9",
 			]),
 		).rejects.toThrow(/a gate names who satisfies it/u);
 		const gate = await run([
@@ -4406,12 +4409,12 @@ describe("the Orchestrator row from the command line", () => {
 			"--before",
 			"2",
 			"--until",
-			"pr-merged:acme/app#9",
+			"changed:acme/app#9",
 			"--by",
 			"upstream maintainer",
 		]);
 		expect(gate.message).toBe(
-			"Made gate=1 open (pr-merged acme/app#9) by upstream maintainer → t2.",
+			"Made gate=1 open (changed acme/app#9) by upstream maintainer → t2.",
 		);
 		// A cycle is refused when the edge is registered.
 		await expect(run(["task", "after", "1", "2"])).rejects.toThrow(
@@ -4419,23 +4422,23 @@ describe("the Orchestrator row from the command line", () => {
 		);
 		const shown = (await run(["task", "show", "2"])).message;
 		expect(shown).toContain(
-			"plan: waiting on task=1, gate=1 pr-merged acme/app#9",
+			"plan: waiting on task=1, gate=1 changed acme/app#9",
 		);
 		expect(shown).toContain("deadline: ");
 		const first = (await run(["task", "show", "1"])).message;
 		expect(first).toContain("latest finish: ");
 		const plan = (await run(["task", "plan"])).message;
 		// The run queue first: what runs, of how many, and what waits.
-		expect(plan.split("\n")[0]).toBe(
-			"実行中 0/5 · 待ち行列: task=1「API を先に」",
+		expect(plan.split("\n")[0]).toMatch(
+			/^処理中 0\/5 · 処理待ち 0 · 確認待ち \d+ · 放置 \d+.* · 待ち行列: task=1「API を先に」$/u,
 		);
 		expect(plan.split("\n").slice(2, 5)).toEqual([
 			expect.stringMatching(/^⏸ task=2 待機 「UI を後で」 rev \d+ ⏰ /u),
 			expect.stringMatching(
-				/^ {2}▶ task=1 処理中 「API を先に」 rev \d+ \[L\] ⏰ .* · 着手待ち$/u,
+				/^ {2}▶ task=1 (?:放置|確認待ち \d+) 「API を先に」 rev \d+ \[L\] ⏰ /u,
 			),
 			expect.stringMatching(
-				/^ {2}◇ gate=1 open 「#9 がマージされたら」 by upstream maintainer/u,
+				/^ {2}◇ gate=1 open 「#9 が変わったら」 https:\/\/github\.com\/acme\/app\/issues\/9 by upstream maintainer/u,
 			),
 		]);
 		// The orchestrator dispatches only runnable tasks.
@@ -4453,15 +4456,15 @@ describe("the Orchestrator row from the command line", () => {
 				"2",
 			]),
 		).rejects.toThrow(
-			/task #2 is waiting in the plan on task=1, gate=1 pr-merged acme\/app#9: only a runnable task is dispatched/u,
+			/task #2 is waiting in the plan on task=1, gate=1 changed acme\/app#9: only a runnable task is dispatched/u,
 		);
 		// Passed: deleted, its record on the task after it.
 		await run(["task", "gate", "pass", "1", "--note", "マージされた"]);
 		const after = (await run(["task", "show", "2"])).message;
 		expect(after).toContain("plan: waiting on task=1");
-		expect(after).not.toContain("gate=1 pr-merged");
+		expect(after).not.toContain("gate=1 changed");
 		expect(after).toMatch(
-			/gates met \(deleted\): gate 1 「?#9 がマージされたら」? 満たされて削除 \(\d+\/\d+ \d\d:\d\d, passed by the orchestrator: マージされた\)/u,
+			/gates met \(deleted\): gate 1 「?#9 が変わったら」? 満たされて削除 \(\d+\/\d+ \d\d:\d\d, passed by the orchestrator: マージされた\)/u,
 		);
 		void ports;
 	});
@@ -4472,7 +4475,9 @@ describe("the Orchestrator row from the command line", () => {
 		await run(["task", "new", "--title", "A"]);
 		await run(["task", "new", "--title", "B"]);
 		const shown = await run(["task", "show", "1"]);
-		expect(shown.message).toMatch(/^task=1 処理中 「A」.* \(rev 2\)$/mu);
+		expect(shown.message).toMatch(
+			/^task=1 (?:放置|確認待ち \d+) 「A」.* \(rev 2\)$/mu,
+		);
 		// Read at rev 2 (made with its deadline); something else moves it before the edit lands.
 		await run(["task", "edit", "1", "--estimate", "L"]);
 		await expect(
@@ -4543,7 +4548,7 @@ describe("the Orchestrator row from the command line", () => {
 		);
 	});
 
-	it("refuses a gate before a task on that task's own pull request, pointing to its own rules instead", async () => {
+	it("accepts a gate before a task on the task's own pull request while it is not read as assigned to you", async () => {
 		const { service } = orchestrated();
 		const run = (args: string[]) => viaSocket(service, args, coordinator);
 		await run([
@@ -4554,32 +4559,32 @@ describe("the Orchestrator row from the command line", () => {
 			"--link",
 			"https://github.com/acme/app/pull/42",
 		]);
-		await expect(
-			run([
-				"task",
-				"gate",
-				"new",
-				"--before",
-				"1",
-				"--until",
-				"pr-merged:acme/app#42",
-				"--by",
-				"human: review",
-			]),
-		).rejects.toThrow(
-			/gate=1 would wait on the work it holds: it waits on https:\/\/github\.com\/acme\/app\/pull\/42, which task=1 links: the task's own work\. Waiting is always on someone else.*task\.maybe_done, task\.stalled.*Nothing was changed\./u,
-		);
+		// Linked to the task, but not known to be yours to move: someone
+		// else's pull request is a fair wait (one assigned to you is refused:
+		// the orchestrator's own tests).
+		const made = await run([
+			"task",
+			"gate",
+			"new",
+			"--before",
+			"1",
+			"--until",
+			"changed:acme/app#42",
+			"--by",
+			"human: review",
+		]);
+		expect(made.message).toContain("Made gate=1");
 	});
 
-	it("puts the listed tasks first in the run queue (task order), and refuses an agent for one whose turn has not come", async () => {
+	it("puts the listed tasks first in the run queue (task order), and holds a start for one whose turn has not come", async () => {
 		const { service } = orchestrated();
 		const run = (args: string[]) => viaSocket(service, args, coordinator);
 		for (const title of ["A", "B", "C"])
 			await run(["task", "new", "--title", title]);
 		const ordered = await run(["task", "order", "3", "1"]);
 		expect(ordered.message).toContain("Run queue: task=3 → task=1 → task=2");
-		expect((await run(["task", "plan"])).message.split("\n")[0]).toBe(
-			"実行中 0/5 · 待ち行列: task=3「C」 → task=1「A」 → task=2「B」",
+		expect((await run(["task", "plan"])).message.split("\n")[0]).toMatch(
+			/^処理中 0\/5 · .* · 待ち行列: task=3「C」 → task=1「A」 → task=2「B」$/u,
 		);
 		// As data, what a review edits from: each rev, the queue, the slots.
 		const data = (await run(["task", "plan"])).data as {
@@ -4594,7 +4599,9 @@ describe("the Orchestrator row from the command line", () => {
 		expect(data.run).toMatchObject({
 			order: [3, 1, 2],
 			limit: 5,
-			words: "実行中 0/5",
+			words: expect.stringMatching(
+				/^処理中 0\/5 · 処理待ち 0 · 確認待ち \d+ · 放置 \d+$/u,
+			),
 		});
 		expect(data.tasks.map((one) => [one.id, typeof one.rev])).toEqual([
 			[1, "number"],
@@ -4603,23 +4610,43 @@ describe("the Orchestrator row from the command line", () => {
 		]);
 		expect(data.tasks[2]!.plan.queue).toEqual({ position: 1, scheduled: true });
 		expect(data.tasks[0]!.questions).toEqual([]);
-		// Saving runs 2: the third in the queue waits its turn.
+		// Saving runs 2: the third in the queue waits its turn. Its start is
+		// not refused: it is held, whole, and DevHub starts it later.
 		await run(["orchestrator", "mode", "saving"]);
-		await expect(
-			run([
-				"agent",
-				"new",
-				"--workspace",
-				"w",
-				"--profile",
-				"claude",
-				"--gui",
-				"--managed",
-				"--task",
-				"2",
-			]),
-		).rejects.toThrow(
-			/task #2 is 3 in the run queue and it is not its turn: the running slots are full.*task order 2/u,
+		const args = [
+			"agent",
+			"new",
+			"--workspace",
+			"w1",
+			"--profile",
+			"claude",
+			"--gui",
+			"--managed",
+			"--task",
+			"2",
+			"--prompt",
+			"B をやる",
+		];
+		const queued = await run(args);
+		expect(queued.message).toMatch(
+			/^queued: task=2 will start when a slot frees \(処理待ち 1, 処理中 0\/2\)\. 実行枠が空き次第 DevHub が起動します/u,
+		);
+		expect(queued.message).toContain("devhub --tell task unqueue 2");
+		expect(queued.data).toMatchObject({ queued: true, task: 2 });
+		const shown = (await run(["task", "show", "2"])).message;
+		expect(shown).toContain("処理待ち: agent-new (claude)「B をやる」");
+		expect((await run(["task", "plan"])).message.split("\n")[0]).toMatch(
+			/^処理中 0\/2 · 処理待ち 1 · .*\(処理待ち task=2[;)]/u,
+		);
+		// Asked again: it replaces the one held.
+		expect((await run(args)).message).toContain(
+			"It replaces the start queued for it before.",
+		);
+		expect((await run(["task", "unqueue", "2"])).message).toContain(
+			"is dropped",
+		);
+		expect((await run(["task", "unqueue", "2"])).message).toContain(
+			"nothing to drop",
 		);
 	});
 
@@ -4707,8 +4734,8 @@ describe("the Orchestrator row from the command line", () => {
 			links: [],
 			memo: { text: "まず原因" },
 		});
-		expect(made.message).toContain(
-			"Made task=1 処理中 「ログイン 500 の修正」",
+		expect(made.message).toMatch(
+			/Made task=1 (?:放置|確認待ち \d+) 「ログイン 500 の修正」/u,
 		);
 		await viaSocket(
 			service,
@@ -4760,7 +4787,7 @@ describe("the Orchestrator row from the command line", () => {
 		expect(shown.message).toContain("agents: Claude 1 (aaaa1111, ");
 		expect(
 			(await viaSocket(service, ["task", "list"], coordinator)).message,
-		).toBe("task=1 待機 「ログイン 500 の修正」");
+		).toBe("task=1 処理中 「ログイン 500 の修正」");
 		await viaSocket(service, ["task", "unbind", "1", "Claude 1"], coordinator);
 		await viaSocket(
 			service,
@@ -5106,10 +5133,12 @@ describe("the Orchestrator row from the command line", () => {
 		expect(Object.keys(ports.orchestrator).sort()).toEqual(
 			[
 				"acknowledge",
+				"beginStart",
 				"bindTask",
 				"board",
 				"clearTimer",
 				"completeTask",
+				"decisions",
 				"configuredRoot",
 				"editTask",
 				"emit",
@@ -5134,6 +5163,7 @@ describe("the Orchestrator row from the command line", () => {
 				"setTimer",
 				"standing",
 				"start",
+				"stopFork",
 				"status",
 				"tasks",
 				"timers",
@@ -5142,6 +5172,8 @@ describe("the Orchestrator row from the command line", () => {
 				"unlinkTask",
 				"placementProblem",
 				"orderQueue",
+				"queueStart",
+				"unqueueStart",
 				"editEscalation",
 				"forks",
 				"dropFork",
@@ -5227,44 +5259,32 @@ describe("the Orchestrator row from the command line", () => {
 	it("starts one with every choice named, and only one", async () => {
 		const { service, ports } = setup();
 		await expect(
+			viaSocket(service, ["orchestrator", "start"], coordinator),
+		).rejects.toThrow(/--root <path> is required.*\/Users\/me\/orchestrator/u);
+		expect(ports.calls).toEqual([]);
+		// Its profile is gone: it always runs Claude Code, on [orchestrator] model.
+		await expect(async () =>
 			viaSocket(
 				service,
-				["orchestrator", "start", "--profile", "claude"],
+				["orchestrator", "start", "--root", "/srv/o", "--profile", "claude"],
 				coordinator,
 			),
 		).rejects.toThrow(
-			/--root <path> is required.*\/Users\/me\/orchestrator[\s\S]*--gui or --tui/u,
+			/--profile is gone.*\[orchestrator\] model, effort and env/u,
 		);
-		expect(ports.calls).toEqual([]);
 		await viaSocket(
 			service,
-			[
-				"orchestrator",
-				"start",
-				"--root",
-				"/srv/o",
-				"--profile",
-				"claude",
-				"--gui",
-			],
+			["orchestrator", "start", "--root", "/srv/o", "--gui"],
 			undefined,
 		);
-		expect(ports.calls).toEqual(["orchestrator-start /srv/o claude"]);
+		expect(ports.calls).toEqual(["orchestrator-start /srv/o"]);
 		expect(ports.delivered[0]?.[1]).toBe(
 			'DevHub からの通知です (対象ごとに 1 行)。各行をそれぞれバックグラウンドの fork サブエージェント (Agent ツールの subagent_type: "fork") に渡して処理し、すぐに戻ってください。\n[init] — オーケストレーターが起動しました。devhub --tell board で現状を確認',
 		);
 		await expect(
 			viaSocket(
 				service,
-				[
-					"orchestrator",
-					"start",
-					"--root",
-					"/srv/o",
-					"--profile",
-					"claude",
-					"--gui",
-				],
+				["orchestrator", "start", "--root", "/srv/o", "--gui"],
 				undefined,
 			),
 		).rejects.toThrow(/already running/u);
@@ -5346,9 +5366,9 @@ describe("the Orchestrator row from the command line", () => {
 		expect(byTask.data).toMatchObject({
 			subject: "task",
 			task: { id: task.id, memo: { text: "指摘 2 件を直させる" } },
-			needsAction: { clause: "stalled" },
+			needsAction: { clause: "idle" },
 			items: [{ ref: "pr=acme/app#9", pullRequest: { checks: "failing" } }],
-			agents: [{ id: worker.id, status: "idle", needsAction: "stalled" }],
+			agents: [{ id: worker.id, status: "idle", needsAction: "idle" }],
 		});
 		expect(byTask.message).toContain("memo (");
 		const byAgent = await viaSocket(
@@ -5361,10 +5381,10 @@ describe("the Orchestrator row from the command line", () => {
 			agent: { id: worker.id },
 			task: { id: task.id, title: "設定画面のレビュー対応" },
 			workspace: { issue: null },
-			needsAction: { clause: "stalled" },
+			needsAction: { clause: "idle" },
 		});
 		expect(byAgent.message).toContain(
-			`task: task=${String(task.id)} 処理中 「設定画面のレビュー対応」`,
+			`task: task=${String(task.id)}「設定画面のレビュー対応」`,
 		);
 		await expect(
 			viaSocket(service, ["status", "acme/app#404"], undefined),
@@ -5456,11 +5476,11 @@ describe("the Orchestrator row from the command line", () => {
 			undefined,
 		);
 		// Tasks 1 and 2 are runnable with no agent: their states ride along
-		// (task.unowned each).
+		// (task.idle each).
 		expect(resumed.data).toMatchObject({ delivered: 4 });
 		expect(ports.delivered.map(([, text]) => text)).toEqual([
 			expect.stringMatching(
-				/\[custom\.deploy\][^]*\[custom\.build\][^]*\[task\.unowned\] task=1「仕事」 — 実行枠が空いていて、待ち行列でこのタスクの番になった \(実行中 0\/5\)。実行できるのに担当のエージェントがいない/u,
+				/\[custom\.deploy\][^]*\[custom\.build\][^]*\[task\.idle\] task=1「仕事」 — 担当のエージェントがいない。実行枠が空いていて、待ち行列でこのタスクの番になった \(実行中 0\/5\)。放置: 実行できるのに担当のエージェントがいない/u,
 			),
 		]);
 	});
@@ -5478,14 +5498,22 @@ describe("the Orchestrator row from the command line", () => {
 		ports.service.emit("custom.deploy", "staging");
 		const listed = await viaSocket(
 			service,
-			["orchestrator", "events", "--last", "2"],
+			["orchestrator", "events", "--last", "5"],
 			coordinator,
 		);
 		expect(listed.message).toMatch(
 			/delivered +\[escalation_answered\] task=1「仕事」 esc=1「決めて」/u,
 		);
 		expect(listed.message).toMatch(/\[custom\.deploy\] — .*: staging/u);
-		expect(listed.message).not.toContain("[init]");
+		expect(
+			(
+				await viaSocket(
+					service,
+					["orchestrator", "events", "--last", "1"],
+					coordinator,
+				)
+			).message,
+		).not.toContain("[init]");
 		const parsed = parseTellArguments(["orchestrator", "events", "--json"]);
 		expect(parsed).toMatchObject({
 			kind: "tell",
@@ -5495,12 +5523,19 @@ describe("the Orchestrator row from the command line", () => {
 		const data = (
 			await viaSocket(service, ["orchestrator", "events"], coordinator)
 		).data as { events: { type: string; fate: string; event: unknown }[] };
-		expect(data.events.map((one) => [one.type, one.fate])).toEqual([
+		// Full sends each at once: nothing waits for a batch.
+		expect(
+			data.events
+				.filter((one) => one.type !== "task.idle")
+				.map((one) => [one.type, one.fate]),
+		).toEqual([
 			["init", "delivered"],
 			["escalation_answered", "delivered"],
-			["custom.deploy", "pending"],
+			["custom.deploy", "delivered"],
 		]);
-		expect(data.events[1]?.event).toMatchObject({
+		expect(
+			data.events.find((one) => one.type === "escalation_answered")?.event,
+		).toMatchObject({
 			type: "escalation_answered",
 			escalationId: 1,
 		});
@@ -6003,7 +6038,7 @@ describe("a task's memo, and resuming the agent that did the work", () => {
 		const task = worked(ports, "指摘を直させてから人にレビューを頼む");
 		const board = await viaSocket(service, ["board"], self);
 		expect(board.message).toMatch(
-			/ {2}task=1 処理中 「ログイン修正」 △ unowned\n {4}links: .*\n {4}agents: 128 login fix \(dddd4444, stopped, resumable\)\n(?: {4}(?:plan|unplaced): .*\n)* {4}memo \(\d+\/\d+ \d\d:\d\d\): 指摘を直させてから人にレビューを頼む/u,
+			/ {2}task=1 (?:放置|確認待ち \d+) 「ログイン修正」 △ idle\n {4}links: .*\n {4}agents: 128 login fix \(dddd4444, stopped, resumable\)\n(?: {4}(?:plan|unplaced): .*\n)* {4}memo \(\d+\/\d+ \d\d:\d\d\): 指摘を直させてから人にレビューを頼む/u,
 		);
 		// An agent shows its task and the task's memo.
 		withAgent(ports, "aaaa1111-0000", {});
@@ -6054,6 +6089,42 @@ describe("a task's memo, and resuming the agent that did the work", () => {
 		// The resumed agent is bound to the task again.
 		expect(ports.service.task(1)!.agents.map((one) => one.agentId)).toContain(
 			"resumed-agent",
+		);
+	});
+
+	it("holds the orchestrator's resume of a task beyond the free slots, and never the person's own", async () => {
+		const { service, ports } = setup();
+		worked(ports, "指摘 2 件を直させる");
+		ports.paths.set("/src/app_128", "directory");
+		ports.pastIn.set("here /src/app_128 claude", [
+			{ ...PAST.claude![0]!, cwd: "/src/app_128" },
+		]);
+		ports.service.newTask({ title: "先" });
+		ports.service.newTask({ title: "その次" });
+		ports.service.orderQueue([2, 3]);
+		ports.service.setMode("saving");
+		const held = await viaSocket(
+			service,
+			["agent", "resume", "task=1", "--prompt", "指摘に対応して"],
+			self,
+		);
+		expect(held.message).toMatch(
+			/^queued: task=1 will start when a slot frees/u,
+		);
+		expect(ports.calls).not.toContain(
+			"resume-in local:/src/app_128 claude c1aa-0001",
+		);
+		expect(ports.service.task(1)!.queuedStart).toMatchObject({
+			verb: "agent-resume",
+			command: { session: "task=1", prompt: "指摘に対応して" },
+		});
+		// The person's own start goes past the limit, as before.
+		await service.run(
+			{ verb: "agent-resume", session: "task=1", byPerson: true },
+			undefined,
+		);
+		expect(ports.calls).toContain(
+			"resume-in local:/src/app_128 claude c1aa-0001",
 		);
 	});
 
@@ -6316,5 +6387,590 @@ describe("a task's memo, and resuming the agent that did the work", () => {
 			"\nmodel     haiku, chosen over the profile's opus (--model)",
 		);
 		expect(status.data).toMatchObject({ model: "haiku", profileModel: "opus" });
+	});
+});
+
+describe("a start with a task is never untasked, not for an instant", () => {
+	/**
+	 * The app as it is: the agent is in its workspace from its creation, and
+	 * every step of a start (made managed, named, tagged) is a save that the
+	 * orchestrator may read the invariant on — a poll, a timer, a store
+	 * change landing in between.
+	 */
+	class LivePorts extends FakePorts {
+		/** Born under management (a managed workspace, a restored session). */
+		bornManaged = false;
+		readonly fired: string[] = [];
+		constructor() {
+			super();
+			// Every reading, as it is taken: an agent that needs action for
+			// having no task, even once, is an onset.
+			const observe = this.service.observe.bind(this.service);
+			this.service.observe = () => {
+				observe();
+				for (const one of this.service.needsAction())
+					if (one.kind === "agent" && !this.fired.includes(one.key))
+						this.fired.push(one.key);
+			};
+		}
+		#appear(id: string, managed: boolean) {
+			this.spaces = this.spaces.map((space) =>
+				space.id === "w1"
+					? {
+							...space,
+							agents: [
+								...space.agents.filter((one) => one.id !== id),
+								agent({ id, name: id, status: "working", managed }),
+							],
+						}
+					: space,
+			);
+			this.service.observe();
+		}
+		override async createAgent(
+			workspaceId: string,
+			profileId: string,
+			presentation?: string,
+			model?: string,
+		) {
+			const id = await super.createAgent(
+				workspaceId,
+				profileId,
+				presentation,
+				model,
+			);
+			this.#appear(id, this.bornManaged);
+			return id;
+		}
+		override async assignIssue(request: IssueAssignRequest) {
+			const assigned = await super.assignIssue(request);
+			if (assigned.agentId !== undefined)
+				this.#appear(assigned.agentId, request.managed === true);
+			return assigned;
+		}
+		override async resumeSessionIn(
+			folder: string,
+			machine: string,
+			profileId: string,
+			session: TellPastSession,
+			model?: string,
+		) {
+			const id = await super.resumeSessionIn(
+				folder,
+				machine,
+				profileId,
+				session,
+				model,
+			);
+			// Its session was managed: the window restores that at once.
+			this.#appear(id, true);
+			return id;
+		}
+		override async setAgentManaged(agentId: string, managed: boolean) {
+			await super.setAgentManaged(agentId, managed);
+			this.service.observe();
+		}
+		override async renameAgent(agentId: string, name: string) {
+			await super.renameAgent(agentId, name);
+			this.service.observe();
+		}
+		override async setAgentMeta(
+			agentId: string,
+			key: string,
+			value: string | undefined,
+		) {
+			await super.setAgentMeta(agentId, key, value);
+			this.service.observe();
+		}
+	}
+
+	function world() {
+		const ports = new LivePorts();
+		ports.conversations.get("aaaa1111-0000")!.pending = [];
+		ports.service.assign("bbbb2222-0000");
+		const service = new TellService(ports, {
+			now: () => 0,
+			sleep: () => Promise.resolve(),
+		});
+		const task = ports.service.newTask({ title: "ログイン修正" });
+		return { ports, service, task };
+	}
+
+	it("(the detector sees a managed agent with no task)", async () => {
+		const { ports } = world();
+		await ports.setAgentManaged("aaaa1111-0000", true);
+		expect(ports.fired).toEqual(["agent aaaa1111-0000"]);
+	});
+
+	const bound = (ports: LivePorts, task: number) =>
+		ports.service.task(task)!.agents.map((one) => one.agentId);
+
+	it("agent new --task, from the orchestrator's side, named and tagged", async () => {
+		const { ports, service, task } = world();
+		await viaSocket(
+			service,
+			[
+				"agent",
+				"new",
+				"--workspace",
+				"w1",
+				"--profile",
+				"claude",
+				"--gui",
+				"--managed",
+				"--name",
+				"login",
+				"--meta",
+				"k=v",
+				"--task",
+				String(task.id),
+			],
+			coordinator,
+		);
+		expect(bound(ports, task.id)).toEqual(["new-agent"]);
+		expect(ports.fired).toEqual([]);
+	});
+
+	it("agent new --task, born under management", async () => {
+		const { ports, service, task } = world();
+		ports.bornManaged = true;
+		await viaSocket(
+			service,
+			[
+				"agent",
+				"new",
+				"--workspace",
+				"w1",
+				"--profile",
+				"claude",
+				"--gui",
+				"--managed",
+				"--name",
+				"login",
+				"--task",
+				String(task.id),
+			],
+			coordinator,
+		);
+		expect(bound(ports, task.id)).toEqual(["new-agent"]);
+		expect(ports.fired).toEqual([]);
+	});
+
+	it("the person's own agent new --task --managed", async () => {
+		const { ports, service, task } = world();
+		await service.run(
+			{
+				verb: "agent-new",
+				workspace: "w1",
+				profile: "claude",
+				presentation: "gui",
+				managed: true,
+				name: "login",
+				task: task.id,
+			},
+			undefined,
+		);
+		expect(bound(ports, task.id)).toEqual(["new-agent"]);
+		expect(ports.fired).toEqual([]);
+	});
+
+	it("issue assign --task", async () => {
+		const { ports, service, task } = world();
+		await service.run(
+			{
+				verb: "issue-assign",
+				url: "https://github.com/o/r/issues/123",
+				repo: "/src/r",
+				branch: "123-fix",
+				place: "worktree",
+				editorOnly: false,
+				profile: "claude",
+				presentation: "gui",
+				action: "issue_assignment",
+				managed: true,
+				meta: [{ key: "k", value: "v" }],
+				task: task.id,
+			},
+			coordinator,
+		);
+		expect(bound(ports, task.id)).toEqual(["issue-agent"]);
+		expect(ports.fired).toEqual([]);
+	});
+
+	it("agent resume task=T", async () => {
+		const { ports, service, task } = world();
+		const was = {
+			agentId: "dddd4444-0000",
+			name: "128 login fix",
+			named: true,
+			profileId: "claude",
+			kind: "claude",
+			presentation: "gui" as const,
+			machine: "local",
+			folder: "/src/app_128",
+			branch: "128-fix",
+			session: "c1aa-0001",
+		};
+		ports.service.bindTask(task.id, [was.agentId]);
+		ports.service.observeWork([was]);
+		ports.service.observeWork([]);
+		ports.paths.set("/src/app_128", "directory");
+		ports.pastIn.set("here /src/app_128 claude", [
+			{ ...PAST.claude![0]!, cwd: "/src/app_128" },
+		]);
+		await viaSocket(
+			service,
+			["agent", "resume", `task=${String(task.id)}`],
+			coordinator,
+		);
+		expect(bound(ports, task.id)).toContain("resumed-agent");
+		expect(ports.fired).toEqual([]);
+	});
+
+	it("a queued start, carried out by DevHub, binds the agent it launched", async () => {
+		const { ports, service, task } = world();
+		await service.runQueued({
+			at: 0,
+			verb: "agent-new",
+			command: {
+				verb: "agent-new",
+				workspace: "w1",
+				profile: "claude",
+				presentation: "gui",
+				managed: true,
+				name: "login",
+				task: task.id,
+			},
+			caller: { ...coordinator },
+		});
+		expect(bound(ports, task.id)).toEqual(["new-agent"]);
+		expect(ports.fired).toEqual([]);
+	});
+});
+
+describe("[orchestrator] agent_profile", () => {
+	function world(setting: string | undefined) {
+		const ports = new FakePorts();
+		ports.conversations.get("aaaa1111-0000")!.pending = [];
+		ports.service.assign("bbbb2222-0000");
+		ports.agentProfileSetting = setting;
+		const service = new TellService(ports, {
+			now: () => 0,
+			sleep: () => Promise.resolve(),
+		});
+		return { ports, service };
+	}
+	const start = (profile?: string) => [
+		"agent",
+		"new",
+		"--workspace",
+		"w1",
+		"--gui",
+		"--managed",
+		...(profile === undefined ? [] : ["--profile", profile]),
+	];
+
+	it("is the profile of a start from the orchestrator's side that names none", async () => {
+		const { ports, service } = world("codex");
+		await viaSocket(service, start(), coordinator);
+		expect(ports.calls).toContain("create w1 codex gui");
+	});
+
+	it("gives way to an explicit --profile", async () => {
+		const { ports, service } = world("codex");
+		await viaSocket(service, start("claude"), coordinator);
+		expect(ports.calls).toContain("create w1 claude gui");
+	});
+
+	it("is never the person's: their start still names its profile", async () => {
+		const { ports, service } = world("codex");
+		await expect(
+			service.run(
+				{
+					verb: "agent-new",
+					workspace: "w1",
+					presentation: "gui",
+					managed: true,
+				},
+				undefined,
+			),
+		).rejects.toThrow(/--profile is required/u);
+		expect(ports.calls).toEqual([]);
+	});
+
+	it("absent, a start from the orchestrator's side names its profile, as before", async () => {
+		const { service } = world(undefined);
+		await expect(viaSocket(service, start(), coordinator)).rejects.toThrow(
+			/--profile is required/u,
+		);
+	});
+});
+
+describe("the orchestrator's side starts GUI agents only", () => {
+	function world() {
+		const ports = new FakePorts();
+		ports.conversations.get("aaaa1111-0000")!.pending = [];
+		ports.service.assign("bbbb2222-0000");
+		const service = new TellService(ports, {
+			now: () => 0,
+			sleep: () => Promise.resolve(),
+		});
+		return { ports, service };
+	}
+	const start = (...more: string[]) => [
+		"agent",
+		"new",
+		"--workspace",
+		"w1",
+		"--managed",
+		...more,
+	];
+
+	it("refuses --tui from the orchestrator", async () => {
+		const { ports, service } = world();
+		await expect(
+			viaSocket(service, start("--profile", "claude", "--tui"), coordinator),
+		).rejects.toThrow(/starts GUI agents only: --tui is refused/u);
+		expect(ports.calls).toEqual([]);
+	});
+
+	it("refuses an issue assign with --tui from the orchestrator", async () => {
+		const { ports, service } = world();
+		await expect(viaSocket(service, FULL_ASSIGN, coordinator)).rejects.toThrow(
+			/starts GUI agents only: --tui is refused/u,
+		);
+		expect(ports.calls).toEqual([]);
+	});
+
+	it("refuses a queued start DevHub carries out as a terminal", async () => {
+		const { ports, service } = world();
+		await expect(
+			service.runQueued({
+				at: 0,
+				verb: "agent-new",
+				command: {
+					verb: "agent-new",
+					workspace: "w1",
+					profile: "claude",
+					presentation: "tui",
+					managed: true,
+				},
+			}),
+		).rejects.toThrow(/starts GUI agents only: --tui is refused/u);
+		expect(ports.calls).toEqual([]);
+	});
+
+	it("refuses a profile with no GUI, even with --gui", async () => {
+		const { ports, service } = world();
+		await expect(
+			viaSocket(service, start("--profile", "cursor", "--gui"), coordinator),
+		).rejects.toThrow(/starts GUI agents only: cursor runs a cursor CLI/u);
+		expect(ports.calls).toEqual([]);
+	});
+
+	it("refuses --tui from a managed agent too", async () => {
+		const { ports, service } = world();
+		await ports.setAgentManaged("aaaa1111-0000", true);
+		ports.calls.length = 0;
+		await expect(
+			viaSocket(service, start("--profile", "claude", "--tui"), self),
+		).rejects.toThrow(/starts GUI agents only/u);
+	});
+
+	it("accepts a GUI start", async () => {
+		const { ports, service } = world();
+		await viaSocket(
+			service,
+			start("--profile", "claude", "--gui"),
+			coordinator,
+		);
+		expect(ports.calls).toContain("create w1 claude gui");
+	});
+
+	it("leaves the person's own starts as they were: a terminal is theirs to start", async () => {
+		const { ports, service } = world();
+		await service.run(
+			{
+				verb: "agent-new",
+				workspace: "w1",
+				profile: "claude",
+				presentation: "tui",
+				managed: false,
+			},
+			undefined,
+		);
+		expect(ports.calls).toContain("create w1 claude tui");
+	});
+
+	it("refuses the orchestrator itself as a terminal", async () => {
+		const { service } = world();
+		await expect(
+			viaSocket(
+				service,
+				["orchestrator", "start", "--root", "/srv/o", "--tui"],
+				undefined,
+			),
+		).rejects.toThrow(/GUI agent only: --tui is refused/u);
+	});
+});
+
+describe("decisions search / show / add", () => {
+	it("keeps a session's decision, and finds it by words and task", async () => {
+		const { service, ports } = setup();
+		ports.service.newTask({ title: "API" });
+		const added = await viaSocket(
+			service,
+			["decisions", "add", "--task", "1", "API は v2 に揃える (v1 は来月廃止)"],
+			coordinator,
+		);
+		expect(added.message).toMatch(/^Kept as decision #\d+\.$/u);
+		const found = await viaSocket(
+			service,
+			["decisions", "search", "v2", "--task", "1"],
+			coordinator,
+		);
+		expect(found.message).toMatch(
+			/^#\d+ \d+\/\d+ \d\d:\d\d \[decision\] task=1 API は v2 に揃える/u,
+		);
+		const none = await viaSocket(
+			service,
+			["decisions", "search", "v2", "--task", "1", "--kind", "plan.*"],
+			coordinator,
+		);
+		expect(none.message).toMatch(/^No decision matches/u);
+		const id = (added.data as { id: number }).id;
+		const shown = await viaSocket(
+			service,
+			["decisions", "show", String(id)],
+			coordinator,
+		);
+		expect(shown.message).toContain("(v1 は来月廃止)");
+	});
+});
+
+describe("the reviewer's tools: a handler's actions kept, reverted, corrected", () => {
+	const handler = callerFromOrigin("local\tw1\thandler-0000");
+	function world() {
+		const { service, ports } = setup();
+		ports.conversations.get("aaaa1111-0000")!.pending = [];
+		ports.service.assign("bbbb2222-0000");
+		(ports as { orchestrator: TellPorts["orchestrator"] }).orchestrator = {
+			...ports.orchestrator,
+			isFork: (id: string) => id === "handler-0000",
+		};
+		ports.service.newTask({ title: "A" });
+		ports.service.newTask({ title: "B" });
+		return { service, ports };
+	}
+
+	it("keeps each change a handler makes, and reverts what can be undone, listing the rest", async () => {
+		const { service, ports } = world();
+		const by = (args: string[]) => viaSocket(service, args, handler);
+		await by(["task", "order", "2", "1"]);
+		await by(["task", "deadline", "1", "2026-12-01"]);
+		const gate = await by([
+			"task",
+			"gate",
+			"new",
+			"--before",
+			"2",
+			"--until",
+			"changed:acme/app#9",
+			"--by",
+			"upstream maintainer",
+		]);
+		await by([
+			"agent",
+			"new",
+			"--workspace",
+			"w1",
+			"--profile",
+			"claude",
+			"--gui",
+			"--managed",
+			"--task",
+			"1",
+		]);
+		const esc = await by([
+			"escalation",
+			"new",
+			"--task",
+			"2",
+			"--title",
+			"流す",
+			"--body",
+			BRIEF,
+			"--recommend",
+			"流す",
+			"--reversible",
+			"--undo",
+			"戻す",
+		]);
+		await by(["task", "edit", "1", "--title", "A2"]);
+		const actions = ports.decisionLog.search({ kind: "action", limit: 50 });
+		expect(actions).toHaveLength(6);
+		expect(actions.every((one) => one.by === "handler-0000")).toBe(true);
+		// The reviewer reverts the run, named by its summary.
+		const summary = ports.decisionLog.append(
+			{
+				kind: "delivery.summary",
+				by: "handler-0000",
+				text: "[fork] x: 決めた",
+			},
+			0,
+		);
+		const reverted = await viaSocket(
+			service,
+			["decisions", "revert", String(summary.id)],
+			coordinator,
+		);
+		expect(ports.service.runQueue().queue.slice(0, 2)).not.toEqual([2, 1]);
+		expect(ports.service.task(1)!.deadline).toBeUndefined();
+		expect(
+			ports.service
+				.gates()
+				.some((one) => one.id === (gate.data as { id: number }).id),
+		).toBe(false);
+		expect(ports.calls).toContain("stop new-agent");
+		expect(
+			ports.service
+				.escalations()
+				.find((one) => one.id === (esc.data as { id: number }).id)?.withdrawn,
+		).toBeDefined();
+		expect(reverted.data).toMatchObject({
+			irreversible: expect.arrayContaining([expect.stringContaining("A2")]),
+		});
+		expect(reverted.message).toMatch(
+			/Not undone \(by hand, or it stands\): .*A2/u,
+		);
+		// Done once: a second revert says so.
+		await expect(
+			viaSocket(
+				service,
+				["decisions", "revert", String(summary.id)],
+				coordinator,
+			),
+		).rejects.toThrow(/reverted already/u);
+	});
+
+	it("keeps the reviewer's NG where handlers search, and refuses to answer the person's escalation", async () => {
+		const { service, ports } = world();
+		await viaSocket(
+			service,
+			["decisions", "ng", "--task", "1", "人は API を先にと言っていた"],
+			coordinator,
+		);
+		const found = ports.decisionLog.search({ words: ["API"], task: 1 });
+		expect(found[0]).toMatchObject({ kind: "review.ng" });
+		expect(() =>
+			viaSocket(service, ["escalation", "answer", "1", "はい"], coordinator),
+		).toThrow(/answered by the person/u);
+		await expect(
+			viaSocket(
+				service,
+				["orchestrator", "forks", "stop", "fork-9"],
+				coordinator,
+			),
+		).rejects.toThrow(/is not running/u);
 	});
 });

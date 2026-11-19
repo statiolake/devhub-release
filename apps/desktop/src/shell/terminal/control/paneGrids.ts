@@ -21,6 +21,7 @@ import type {
   VtStyle,
   WindowInfo,
 } from "../../../ipc/terminalControl";
+import { copySelectionSpans } from "../../../ipc/terminalControl";
 import { mixColors } from "../../neovim/painter";
 import { borders as traceBorders, type BorderLine } from "../../neovim/chrome";
 import {
@@ -129,16 +130,17 @@ export interface ControlView {
    */
   readonly copyClosing: Set<number>;
   /**
+   * The line of its copy mode's history at the top of the picture a pane's
+   * grid shows, while that is the mode's (its frames' `copyTop`): what the
+   * mode's selection, and DevHub's kept on its text, are drawn by. Absent
+   * while the grid shows the live screen.
+   */
+  readonly copyTops: Map<number, number>;
+  /**
    * What DevHub draws over a pane's cells of its own: its selection
    * (`selection.ts`) and the link under the pointer, underlined (`links.ts`).
    */
-  readonly marks: Map<
-    number,
-    {
-      readonly selection: readonly CopySpan[];
-      readonly underline: readonly CopySpan[];
-    }
-  >;
+  readonly marks: Map<number, Marks>;
   /** Each grid's cells' OSC 8 link ids (`VtRow.links`), row-major; 0 none. */
   readonly linkIds: Map<number, Uint32Array>;
   /** Each grid's link ids' URIs, as its frames last named them. */
@@ -154,6 +156,18 @@ export interface ControlView {
   readonly modes: Map<number, PaneModes>;
   /** Each pane's own style ids, as highlights of the one table. */
   readonly hlIds: Map<string, number>;
+}
+
+/** DevHub's own marks on a pane (`setMarks`). */
+export interface Marks {
+  readonly selection: readonly CopySpan[];
+  readonly underline: readonly CopySpan[];
+  /**
+   * The selection's spans are on lines of the pane's copy-mode history
+   * (`y` a line, 0 its oldest), not rows of the picture: they are drawn
+   * where the picture the grid shows has those lines (`pictureTop`).
+   */
+  readonly lines?: boolean;
 }
 
 export function newControlView(fallback: {
@@ -181,6 +195,7 @@ export function newControlView(fallback: {
     copy: new Map(),
     copyShift: new Map(),
     copyClosing: new Set(),
+    copyTops: new Map(),
     overrides: new Map(),
     marks: new Map(),
     linkIds: new Map(),
@@ -346,6 +361,8 @@ export function applyControl(
     case "pane": {
       const { pane, frame } = message;
       applyFrame(view, String(pane), gridOf(pane), frame, changes);
+      if (message.copyTop === undefined) view.copyTops.delete(pane);
+      else view.copyTops.set(pane, message.copyTop);
       const shift = view.copyShift.get(pane);
       if (shift !== undefined && frame.full) {
         view.copyShift.delete(pane);
@@ -450,11 +467,11 @@ export function applyControl(
       // Entering, the pane was at the foot of its history: the mode may be
       // read only after the wheel that entered it has scrolled it too.
       const rows = copyScrolled(before ?? { ...copy, scroll: 0 }, copy);
-      if (rows !== 0) {
-        // Drawn with the new view's picture, which comes next.
+      // The new view's picture comes next, and slides in with it.
+      if (rows !== 0)
         view.copyShift.set(pane, (view.copyShift.get(pane) ?? 0) + rows);
-        return changes;
-      }
+      // Drawn now on the picture there is, on the lines it is on there
+      // (`drawCopy`), and again on the new one when it comes.
       drawCopy(view, pane);
       changes.grids.add(gridOf(pane));
       changes.cursor = true;
@@ -536,10 +553,7 @@ function over(
 export function setMarks(
   view: ControlView,
   pane: number,
-  marks: {
-    readonly selection: readonly CopySpan[];
-    readonly underline: readonly CopySpan[];
-  },
+  marks: Marks,
 ): RedrawChanges {
   const changes = emptyChanges();
   const before = view.marks.get(pane);
@@ -554,9 +568,30 @@ export function setMarks(
 }
 
 /**
+ * The line of a pane's copy-mode history at the top of the picture its
+ * grid shows: the mode's picture's (`copyTops`), or, before the mode's
+ * first picture is in, the live screen's, which is the foot of the
+ * history (`scroll` 0). Undefined out of copy mode.
+ */
+export function pictureTop(
+  view: ControlView,
+  pane: number,
+): number | undefined {
+  return view.copyTops.get(pane) ?? view.copy.get(pane)?.history;
+}
+
+/**
  * Copy mode's selection and search matches over a pane's rows, in the
  * selection colour (Neovim's Visual) and half of it; then DevHub's own
  * selection in that colour, and the hovered link underlined (`marks`).
+ *
+ * The picture the grid shows may not be the view the newest state was
+ * read with: the state comes at once, its frame after it, held while the
+ * page has not acknowledged the last ones. So the selection, which is on
+ * the history's lines, is drawn where the picture shown has those lines
+ * (`pictureTop`), and the matches, rows of the state's view, moved to
+ * where its lines are on it — never on rows of a picture they were not
+ * read with. DevHub's selection on lines (`marks.lines`) the same.
  */
 function drawCopy(view: ControlView, pane: number): void {
   const id = gridOf(pane);
@@ -565,6 +600,27 @@ function drawCopy(view: ControlView, pane: number): void {
   const grid = view.state.grids.get(id);
   undraw(view, id);
   if ((copy === undefined && marks === undefined) || grid === undefined) return;
+  const top = pictureTop(view, pane);
+  /** Spans moved `by` rows; none when there is no picture to put them on. */
+  const moved = (
+    spans: readonly CopySpan[],
+    by: number | undefined,
+  ): readonly CopySpan[] =>
+    by === undefined
+      ? []
+      : by === 0
+        ? spans
+        : spans.map((s) => ({ ...s, y: s.y + by }));
+  const copyBy =
+    copy === undefined || top === undefined
+      ? undefined
+      : copy.history - copy.scroll - top;
+  const copySelection =
+    copy?.selection === undefined || top === undefined
+      ? []
+      : copySelectionSpans(copy.selection, top, grid.height, grid.width);
+  const marksBy =
+    marks?.lines === true ? (top === undefined ? undefined : -top) : 0;
   let overrides = view.overrides.get(id);
   if (overrides === undefined) {
     overrides = new Map();
@@ -584,9 +640,11 @@ function drawCopy(view: ControlView, pane: number): void {
         fn(y * grid.width + x);
     }
   };
-  each(copy?.matches ?? [], (cell) => grounds.set(cell, match));
-  each(copy?.selection ?? [], (cell) => grounds.set(cell, view.selection));
-  each(marks?.selection ?? [], (cell) => grounds.set(cell, view.selection));
+  each(moved(copy?.matches ?? [], copyBy), (cell) => grounds.set(cell, match));
+  each(copySelection, (cell) => grounds.set(cell, view.selection));
+  each(moved(marks?.selection ?? [], marksBy), (cell) =>
+    grounds.set(cell, view.selection),
+  );
   each(marks?.underline ?? [], (cell) => underlined.add(cell));
   for (const cell of new Set([...grounds.keys(), ...underlined])) {
     const own = overrides.get(cell) ?? grid.hls[cell];

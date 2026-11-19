@@ -533,7 +533,7 @@ return 1`);
       wheel: r.int(0, 6),
     }),
     run: async (ctx, p) => {
-      const target = `${ctx.alphaSession()}:0`;
+      const target = ctx.alphaShell();
       ctx.app.tmux("select-window", "-t", target);
       ctx.app.tmux("copy-mode", "-q", "-t", target);
       if (p.scrolledBack) {
@@ -547,7 +547,7 @@ return 1`);
           .catch(() => {});
       await writing;
       ctx.app.tmux("copy-mode", "-q", "-t", target);
-      ctx.app.tmux("select-window", "-t", `${ctx.alphaSession()}:1`);
+      ctx.app.tmux("select-window", "-t", ctx.alphaEditor());
     },
   },
   {

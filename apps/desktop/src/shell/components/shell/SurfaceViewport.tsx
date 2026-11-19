@@ -34,17 +34,17 @@ import { devhub } from "../../client";
 import { closeDiagnosticLabel, closeFailureLabel } from "./diagnosticLabel";
 import { Failure, Waiting } from "./SurfaceState";
 import {
-  TERMINAL_MAX_SHARE,
-  TERMINAL_MIN_SHARE,
-  clampTerminalShare,
-} from "../../../model/agentTerminal";
+  SIDE_MAX_SHARE as TERMINAL_MAX_SHARE,
+  SIDE_MIN_SHARE as TERMINAL_MIN_SHARE,
+  clampSideShare as clampTerminalShare,
+} from "../../../model/sideArea";
 import type {
   TerminalSeamWire,
   WorkbenchAreaWire,
 } from "../../../ipc/contract";
 
 /**
- * The divider left of the Agent's terminal (`model/agentTerminal.ts`).
+ * The divider left of the right area (`model/sideArea.ts`).
  *
  * The same kind of element as the workbench/Agent seam, for the same reason:
  * it is the strip no native view covers, so it is the one place a pointer
@@ -358,31 +358,18 @@ export function SurfaceViewport({ snapshot }: SurfaceViewportProps) {
 
   // The terminal's divider: the pointer moves it, and the model learns where
   // it stopped — the same split of labour as the seam above. The share is
-  // the Agent's whose terminal it is, the width beside a full Agent or the
-  // height under a split's, each kept apart.
+  // the right area's width beside a full Agent (`model/sideArea.ts`).
   const terminalSeam = area?.terminalSeam;
-  const terminalAgent =
-    terminalSeam === undefined
-      ? undefined
-      : snapshot.workspaces
-          .flatMap((one) => one.agents)
-          .find((one) => one.terminal?.id === terminalSeam.terminalId)?.id;
   const previewTerminal = useCallback((next: number) => {
     void devhub().previewLayout({ terminalShare: next });
   }, []);
   const commitTerminal = useCallback(
     (next: number) => {
-      if (terminalAgent === undefined) return;
-      void dispatch({
-        type: "resize_agent_terminal",
-        agentId: terminalAgent,
-        share: next,
-        ...(terminalSeam?.stacked === true ? { stacked: true } : {}),
-      }).finally(() => {
+      void dispatch({ type: "resize_side_area", share: next }).finally(() => {
         void devhub().previewLayout({ terminalShare: null });
       });
     },
-    [dispatch, terminalAgent, terminalSeam?.stacked],
+    [dispatch],
   );
 
   const unavailableActions =

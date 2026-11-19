@@ -11,6 +11,7 @@
  * are unchanged, so the App Shell components are the same components.
  */
 
+import type { TaskState } from "../model/taskState.js";
 import type { DevhubNeovimApi } from "./neovim.js";
 import type { ShellPalette } from "./palette.js";
 import type { DevhubTerminalApi } from "./terminal.js";
@@ -626,7 +627,7 @@ export interface EscalationWire {
 	readonly gatesReleased?: readonly ReleasedGateWire[];
 	/**
 	 * What it was raised in, as DevHub recorded it: the event or state kinds
-	 * of the delivery (`gate.check`, `task.stalled`), or `router` /
+	 * of the delivery (`gate.check`, `task.idle`), or `router` /
 	 * `unknown`; their words; the fork; whether in a state's follow-up.
 	 */
 	readonly cause?: {
@@ -648,6 +649,8 @@ export interface ReleasedGateWire {
 	readonly by: string;
 	/** Out of the plan; else only its edge to the task. */
 	readonly whole: boolean;
+	/** Where its targets open (`conditionUrls`). */
+	readonly urls?: readonly string[];
 }
 
 /** A predecessor of a task in the plan: a task or a gate. */
@@ -664,6 +667,8 @@ export interface PlanNodeWire {
 	readonly title?: string;
 	/** A gate's satisfier. */
 	readonly by?: string;
+	/** A gate's targets that open (`GateWire` conditions' `urls`). */
+	readonly urls?: readonly string[];
 }
 
 /** A task's place in the plan (`model/plan.ts`). */
@@ -675,16 +680,11 @@ export interface TaskPlanWire {
 	 */
 	readonly queue?: { readonly position: number; readonly scheduled: boolean };
 	/**
-	 * Where it stands in the execution order: `running` (an agent of it at
-	 * work: 実行中), `starting` (a slot is free for it and it has no agent
-	 * yet: 着手待ち), or `queued` with `order`, its place counted from the
-	 * next to start once a slot frees (実行予定 N番目). Absent: none — a
-	 * task waiting in the plan or for an answer holds no place.
+	 * Its state, by the one function (`taskStateOf`, `model/taskState.ts`):
+	 * 処理中, 確認中, 回答待ち, 処理待ち N, 確認待ち N, 待機, 放置 (完了 for a
+	 * done task, not drawn). What every view says.
 	 */
-	readonly place?:
-		| { readonly kind: "running" }
-		| { readonly kind: "starting" }
-		| { readonly kind: "queued"; readonly order: number };
+	readonly place: TaskState;
 	/** Its predecessors. */
 	readonly after: readonly PlanNodeWire[];
 	/** Its successors, by ref. */
@@ -700,7 +700,7 @@ export interface TaskPlanWire {
 	/** The earliest of its own deadline and those derived from after it. */
 	readonly latestFinish?: { readonly at: number; readonly from: number };
 	/** The worst of what the plan says of it now. */
-	readonly risk?: "overdue" | "late" | "behind" | "stalled" | "scope_conflict";
+	readonly risk?: "overdue" | "late" | "behind" | "scope_conflict";
 	/** No deadline of its own or derived. */
 	readonly unplaced?: true;
 	/** Gates before it that wait only on its own work, and so hold nothing. */
@@ -721,6 +721,8 @@ export interface GateWire {
 		 * are cut for a node and a line (a long `external:` or `cmd:`).
 		 */
 		readonly full: string;
+		/** Where its target opens: an Issue, a pull request, its checks, a URL in it. */
+		readonly urls?: readonly string[];
 	}[];
 	/** Who satisfies it. */
 	readonly by: string;
@@ -746,6 +748,21 @@ export interface GateWire {
 		readonly lastNote?: string;
 		readonly nextAt?: number;
 	};
+	/**
+	 * A lane gate's items, each as last read against the quiet lanes as they
+	 * are now: what holds it, at a glance (`task plan`, the popover) — a gate
+	 * held by a lane the person did not mean to make quiet is found here.
+	 */
+	readonly lanes?: readonly {
+		/** `owner/repo#N`. */
+		readonly item: string;
+		/** Its lanes as last read (`acme/7: ほぼ完了`); undefined: not read. */
+		readonly read?: string;
+		/** That lane is one of `quiet_lanes` now. */
+		readonly quiet: boolean;
+		/** Why the gate holds on it, or why it will be met. */
+		readonly why: string;
+	}[];
 }
 
 /** An agent bound to a task, as the board names it. */
@@ -835,6 +852,16 @@ export interface TaskWire {
 	}[];
 	/** The orchestrator's one note: what is next. */
 	readonly memo?: { readonly text: string; readonly at: number };
+	/**
+	 * A start held for a slot (`Task.queuedStart`): DevHub starts it when a
+	 * slot frees and it is its turn. Its profile, and its prompt's start.
+	 */
+	readonly queuedStart?: {
+		readonly at: number;
+		readonly verb: "agent-new" | "issue-assign" | "agent-resume";
+		readonly profile?: string;
+		readonly prompt?: string;
+	};
 	/** Made from the person's request: their words; `sentAt` once delivered. */
 	readonly request?: {
 		readonly text: string;
@@ -945,10 +972,24 @@ export interface OrchestratorForkWire {
 	readonly dropped?: boolean;
 	/** The person's own words: dropped only when they confirm it. */
 	readonly person?: boolean;
+	/** A fresh session (`delivery = "scratch"`), not a fork of the router. */
+	readonly scratch?: boolean;
+	/** The model it runs on, when `[orchestrator.delivery_models]` chose one. */
+	readonly model?: string;
 }
 
 export interface OrchestratorBoardWire {
 	readonly revision: number;
+	/**
+	 * Managed Workspaces whose work is done that DevHub does not close by
+	 * itself (`main/orchestrator/autoClose.ts`), by id: why (「未 push の
+	 * コミット 2 件」). Their row says 要整理; the person closes them.
+	 */
+	readonly tidy?: Readonly<Record<string, string>>;
+	/** `[orchestrator] delivery`: `scratch` when set so; absent: fork. */
+	readonly delivery?: "scratch";
+	/** `[orchestrator] review = "on"` with scratch: the router is the reviewer. */
+	readonly review?: "on";
 	/**
 	 * DevHub's forks of the orchestrator's session (`fork_deliveries`), in
 	 * the order their deliveries came: waiting, running, and those that
@@ -964,8 +1005,8 @@ export interface OrchestratorBoardWire {
 	 */
 	readonly start: {
 		readonly root?: string;
-		readonly profile?: string;
-		readonly presentation?: "gui" | "tui";
+		/** `[orchestrator] model`: the orchestrator runs Claude Code on it. */
+		readonly model?: string;
 		readonly problem?: string;
 	};
 	/** Events are held, not delivered, until resumed: `mode` is off. */
@@ -1090,16 +1131,16 @@ export interface OrchestratorBoardWire {
 		 * the limit in this mode (`max_running`; saving and off: 2).
 		 */
 		readonly run?: {
-			/** The tasks an agent of which is at work: each holds a slot. */
+			/** The tasks 処理中 (`TaskPlanWire.place`): each holds a slot. */
 			readonly running: readonly number[];
-			/**
-			 * The runnable tasks whose agents are open but all idle, past
-			 * any unfreeze window (`task.stalled`): no slot; the header's
-			 * 停滞, so the person sees why nothing moves.
-			 */
-			readonly stalled?: readonly number[];
 			readonly queue: readonly number[];
 			readonly limit: number;
+			/** The tasks 処理待ち: a start queued, counted apart from the slots. */
+			readonly queued?: readonly number[];
+			/** The tasks 確認待ち: a delivery about each waits in the event queue. */
+			readonly pending?: readonly number[];
+			/** The tasks 放置. */
+			readonly idle?: readonly number[];
 			/**
 			 * Every open task in the plan order (`task order`): the 質問 tab's
 			 * order and the グラフ's roots, top to bottom.
@@ -1299,9 +1340,9 @@ export interface TerminalSeamWire {
 	readonly y: number;
 	readonly width: number;
 	readonly height: number;
-	/** The terminal on the other side of it. */
-	readonly terminalId: string;
-	/** The terminal's share of `extent` now: its width, or its height. */
+	/** The Workspace whose right area is on the other side of it. */
+	readonly workspaceId: string;
+	/** The right area's share of `extent` now: its width, or its height. */
 	readonly share: number;
 	/** Under the Agent — a split's right half — rather than right of it. */
 	readonly stacked: boolean;
@@ -2189,6 +2230,14 @@ export interface AgentsBridge
 	 * this view above the conversation beside the board while it is open.
 	 */
 	previewLayout(preview: LayoutPreviewWire): Promise<void>;
+	/**
+	 * Whether a lightbox is open on this page: while one is, Back and
+	 * Forward close it (`onCloseLightbox`) rather than walk the history under
+	 * it (the person: 「戻るとポップアップも消えて分かりづらい」).
+	 */
+	lightboxOpen(open: boolean): Promise<void>;
+	/** Main asks for the top lightbox to close: a Back or a Forward came. */
+	onCloseLightbox(listener: () => void): () => void;
 	openExternalUrl(url: string): Promise<void>;
 	/**
 	 * Put text on the Mac's clipboard.
@@ -2780,6 +2829,115 @@ export interface TaskManagerPageBridge extends PageBridge {
  * page reaches all of them — which page may spell which is decided by the
  * preload it was loaded with, and stated by the bridge interfaces above.
  */
+/**
+ * One tab of a Workspace's browser, as its right area's strip draws it
+ * (`docs/browser.md`).
+ */
+export interface BrowserTabWire {
+	readonly id: number;
+	readonly title: string;
+	readonly url: string;
+	readonly loading: boolean;
+	/** Its session is not kept: an in-memory profile, gone when it closes. */
+	readonly incognito: boolean;
+	/** The Agent acting on it now, by name: the strip says so on the tab. */
+	readonly actor?: string;
+}
+
+/** A Workspace's browser, as its right area's toolbar draws it. */
+export interface BrowserChromeWire {
+	/** Agents may use the browser: the switch in the right area's tab row (default off). */
+	readonly agentsOn: boolean;
+	/** Who has it: an Agent, or the person (they took over, or were asked). */
+	readonly holder: "agent" | "person";
+	/** An Agent is acting now, or did under two seconds ago. */
+	readonly driving: boolean;
+	/** Which Agent, by name, when one is driving or asked. */
+	readonly actor?: string;
+	/** What it did last, in its words. */
+	readonly lastAction?: string;
+	/** What an Agent asked the person, while it waits for the hand-back. */
+	readonly ask?: string;
+	/** CDP connections open to this browser. */
+	readonly connections: number;
+	readonly tabs: readonly BrowserTabWire[];
+	readonly activeTab?: number;
+	/** The tab in front: its address, title and history. */
+	readonly url: string;
+	readonly title: string;
+	readonly loading: boolean;
+	readonly canGoBack: boolean;
+	readonly canGoForward: boolean;
+	/** A question a page asked, for the person only. */
+	readonly prompt?:
+		| {
+				readonly id: number;
+				readonly kind: "permission";
+				readonly origin: string;
+				readonly permission: string;
+		  }
+		| { readonly id: number; readonly kind: "external"; readonly url: string };
+	readonly downloads: readonly {
+		readonly id: number;
+		readonly name: string;
+		readonly state: "progressing" | "completed" | "cancelled" | "interrupted";
+		readonly received: number;
+		readonly total: number;
+	}[];
+}
+
+/** What a Workspace's right area draws (`model/sideArea.ts`). */
+export interface SideWire {
+	readonly workspaceId: string;
+	readonly tab: "terminal" | "browser";
+	/** Whether its terminal's session is up: the ターミナル tab's empty state when not. */
+	readonly terminal: boolean;
+	readonly browser: BrowserChromeWire;
+}
+
+/** Something the person did in a right area's page. */
+export type SideAction =
+	| { readonly kind: "show-tab"; readonly tab: "terminal" | "browser" }
+	| { readonly kind: "start-terminal" }
+	| { readonly kind: "navigate"; readonly url: string }
+	| { readonly kind: "back" }
+	| { readonly kind: "forward" }
+	| { readonly kind: "reload" }
+	| { readonly kind: "stop" }
+	| { readonly kind: "select-tab"; readonly id: number }
+	| { readonly kind: "close-tab"; readonly id: number }
+	| { readonly kind: "new-tab"; readonly incognito: boolean }
+	| { readonly kind: "move-tab"; readonly id: number; readonly index: number }
+	| { readonly kind: "agents-on"; readonly on: boolean }
+	| { readonly kind: "take-over" }
+	| { readonly kind: "hand-back" }
+	| { readonly kind: "decline"; readonly words: string }
+	| {
+			readonly kind: "answer-prompt";
+			readonly id: number;
+			readonly allow: boolean;
+			readonly remember: boolean;
+	  }
+	| { readonly kind: "show-download"; readonly id: number }
+	| { readonly kind: "focus-page" };
+
+/**
+ * A right area's page (`side.html#<workspace id>`): the tab strip
+ * (ターミナル, ブラウザ), the browser's toolbar and its tabs, what the
+ * browser says (an Agent driving, an Agent asking, a site asking), and the
+ * terminal's empty state. Everything it draws is main's; everything it does
+ * is an `act`.
+ */
+export interface SideBridge extends PageBridge {
+	getSide(): Promise<SideWire>;
+	onSide(listener: (side: SideWire) => void): () => void;
+	act(action: SideAction): Promise<void>;
+	/** How tall the chrome is over the browser's page, as drawn. */
+	reportChromeHeight(height: number): void;
+	/** `Cmd+L` from the page: put the keys in the address. */
+	onFocusAddress(listener: () => void): () => void;
+}
+
 export const CHANNELS = {
 	getSnapshot: "devhub:get-snapshot",
 	getAppearance: "devhub:get-appearance",
@@ -2858,6 +3016,10 @@ export const CHANNELS = {
 	saveSlidesPdf: "devhub:save-slides-pdf",
 	saveSlideImages: "devhub:save-slide-images",
 	previewLayout: "devhub:preview-layout",
+	/** A page says a lightbox is open on it, or none is (`reportLightboxes`). */
+	lightboxOpen: "devhub:lightbox-open",
+	/** Main asks a page to close its top lightbox: a Back or a Forward. */
+	closeLightbox: "devhub:close-lightbox",
 	focusSurface: "devhub:focus-surface",
 
 	snapshotChanged: "devhub:snapshot-changed",
@@ -2910,6 +3072,16 @@ export const CHANNELS = {
 	releaseTooltip: "devhub:release-tooltip",
 	/** The `tooltip` page saying whether the pointer is in the box. */
 	tooltipPointer: "devhub:tooltip-pointer",
+	/** A right area's page asks what it draws (`SideBridge.getSide`). */
+	getSide: "devhub:side:get",
+	/** What a right area's page draws, pushed whenever it moves. */
+	sideChanged: "devhub:side:changed",
+	/** Something the person did in a right area's page (`SideAction`). */
+	sideAct: "devhub:side:act",
+	/** How tall a right area's chrome came out over its browser's page. */
+	sideChromeHeight: "devhub:side:chrome-height",
+	/** `Cmd+L`: put the keys in the browser's address. */
+	sideFocusAddress: "devhub:side:focus-address",
 	/** The sentence the `tooltip` page is to draw, or nothing to draw none. */
 	tooltipText: "devhub:tooltip-text",
 	/** The `tooltip` page saying how big the box it drew came out. */
@@ -2922,6 +3094,15 @@ export const CHANNELS = {
 	settleLayout: "devhub:settle-layout",
 	/** A page saying it has drawn at the size `settleLayout` named. */
 	layoutSettled: "devhub:layout-settled",
+	/**
+	 * The page zoom main says this page is drawn at (`webFrame.setZoomFactor`):
+	 * the Agent panes' zoom for a terminal page or the conversations, `1` for
+	 * every other page. Asked once by every page's bridge as it starts, and
+	 * pushed on `pageZoomChanged` to the pages it moves; answered from the
+	 * bridge itself, so no page can forget it (`model/terminalZoom.ts`).
+	 */
+	getPageZoom: "devhub:get-page-zoom",
+	pageZoomChanged: "devhub:page-zoom-changed",
 	/** "Try Again" on a notice, on its way to the page that owns the boot. */
 	retryApp: "devhub:retry-app",
 	/** A page telling main that a notice has left the screen, and why. */

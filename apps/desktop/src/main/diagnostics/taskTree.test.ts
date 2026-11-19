@@ -21,9 +21,17 @@ import {
  * DevHub runs them now, so they are left out of every reading here.
  */
 const WORKBENCH_PIDS = new Set([120, 121, 122, 123, 124, 125]);
+/**
+ * An Agent's own terminal's shell (220), from when an Agent had one: the
+ * right area shows its Workspace's terminal now, so it is left out too.
+ */
+const AGENT_TERMINAL_PIDS = new Set([220]);
 const withoutWorkbench = <T extends { readonly pid: number }>(
 	rows: readonly T[],
-): T[] => rows.filter((row) => !WORKBENCH_PIDS.has(row.pid));
+): T[] =>
+	rows.filter(
+		(row) => !WORKBENCH_PIDS.has(row.pid) && !AGENT_TERMINAL_PIDS.has(row.pid),
+	);
 
 const processes = withoutWorkbench(
 	parseProcessTable(
@@ -56,7 +64,6 @@ const input: TaskTreeInput = {
 					id: "a1",
 					label: "Fix the build",
 					detail: "claude · terminal",
-					terminalSession: "tm-t1",
 				},
 			],
 		},
@@ -80,14 +87,6 @@ const input: TaskTreeInput = {
 				sessionName: "ag-a1",
 				paneId: "%2",
 				pid: 210,
-			},
-			{
-				context: "terminal",
-				workspaceId: "w1",
-				agentId: undefined,
-				sessionName: "tm-t1",
-				paneId: "%3",
-				pid: 220,
 			},
 			{
 				context: "global",
@@ -137,7 +136,6 @@ describe("attributing processes", () => {
 					"Fix the build": [
 						{ "claude[210]": ["mcp[211]"] },
 						"tmux client[150]",
-						{ Terminal: ["zsh[220]"] },
 					],
 				},
 			],
@@ -212,10 +210,9 @@ describe("adding it up", () => {
 			4000 + // terminal
 			520000 +
 			80000 +
-			4000 +
-			6000; // Agent
+			4000; // Agent
 		expect(workspace.memoryBytes).toBe(kib * KIB);
-		expect(workspace.processCount).toBe(7);
+		expect(workspace.processCount).toBe(6);
 	});
 
 	it("counts every process DevHub has exactly once", () => {

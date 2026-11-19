@@ -20,28 +20,91 @@
 type Listener = (open: boolean) => void;
 
 let listener: Listener | undefined;
-let open = 0;
+/** Every lightbox open on this page, each with its close, newest last. */
+const closers: (() => void)[] = [];
+/** Told whenever one opens or the last closes: main, by the page's start. */
+const watchers = new Set<Listener>();
+
+function told(now: boolean): void {
+  listener?.(now);
+  for (const one of watchers) one(now);
+}
 
 /** Listen for lightboxes on this page; returns the way to stop. */
 export function listenForLightboxes(next: Listener): () => void {
   listener = next;
-  if (open > 0) next(true);
+  if (closers.length > 0) next(true);
   return () => {
     if (listener !== next) return;
     listener = undefined;
-    if (open > 0) next(false);
+    if (closers.length > 0) next(false);
   };
 }
 
-/** A lightbox opened; returns the way to say it closed. */
-export function lightboxOpened(): () => void {
-  open += 1;
-  if (open === 1) listener?.(true);
+/**
+ * Watch whether a lightbox is open on this page, beside the board's own
+ * listener: how the page tells main (`reportLightboxes`), so Back and
+ * Forward close it rather than walk the history under it.
+ */
+export function watchLightboxes(next: Listener): () => void {
+  watchers.add(next);
+  if (closers.length > 0) next(true);
+  return () => {
+    watchers.delete(next);
+  };
+}
+
+/** A lightbox opened, closed by `close`; returns the way to say it closed. */
+export function lightboxOpened(
+  close: () => void = () => undefined,
+): () => void {
+  closers.push(close);
+  if (closers.length === 1) told(true);
   let closed = false;
   return () => {
     if (closed) return;
     closed = true;
-    open -= 1;
-    if (open === 0) listener?.(false);
+    const at = closers.indexOf(close);
+    if (at >= 0) closers.splice(at, 1);
+    if (closers.length === 0) told(false);
+  };
+}
+
+/** Whether a lightbox is open on this page. */
+export function lightboxOpen(): boolean {
+  return closers.length > 0;
+}
+
+/**
+ * Close the lightbox on top (the newest), as its own Esc would: what Back
+ * and Forward do while one is open (the person: 「戻るとポップアップも消え
+ * て分かりづらい」) — the lightbox goes, and nothing under it moves.
+ * Whether there was one.
+ */
+export function closeTopLightbox(): boolean {
+  const close = closers.at(-1);
+  if (close === undefined) return false;
+  close();
+  return true;
+}
+
+/**
+ * Tell main whether a lightbox is open on this page, and close the top one
+ * when main asks (a Back or a Forward while it is open). Installed once,
+ * where a page that draws lightboxes starts.
+ */
+export function reportLightboxes(bridge: {
+  readonly lightboxOpen: (open: boolean) => Promise<void>;
+  readonly onCloseLightbox: (listener: () => void) => () => void;
+}): () => void {
+  const stopWatching = watchLightboxes((open) => {
+    void bridge.lightboxOpen(open).catch(() => undefined);
+  });
+  const stopListening = bridge.onCloseLightbox(() => {
+    closeTopLightbox();
+  });
+  return () => {
+    stopWatching();
+    stopListening();
   };
 }

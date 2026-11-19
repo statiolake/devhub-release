@@ -47,18 +47,18 @@ What the person asked for:
 The tokens in `apps/desktop/src/shell/styles/tokens.css` are the only
 durations and curves:
 
-| what                                                                | duration                                        | easing            | moves                                                                 |
-| ------------------------------------------------------------------- | ----------------------------------------------- | ----------------- | --------------------------------------------------------------------- |
-| hover, press, focus edge                                            | `--motion-fast` 120 ms                          | `--ease-standard` | colour, `scale()` on press                                            |
-| something arriving (an entry, a card, a notice, a line)             | `--motion-base` 180 ms / `--motion-slow` 240 ms | `--ease-enter`    | rises `--motion-rise` (6px), grows from `--motion-scale-in`, fades in |
-| a popover                                                           | `--motion-base`                                 | `--ease-enter`    | from `--motion-scale-popover`, half a rise                            |
-| a small control popping in (Stop, the way back to the end, a check) | `--motion-slower` 320 ms                        | `--ease-pop`      | from `--motion-scale-pop`                                             |
-| something leaving                                                   | `--motion-exit` 140 ms                          | `--ease-exit`     | fades, half a rise, in place                                          |
-| a change of place (FLIP glide)                                      | 240 ms (`GLIDE_MS`)                             | `--ease-standard` | `translate()` only                                                    |
-| a transcript following an entry that arrived (`followGlide.ts`)     | 167 ms (`FOLLOW_GLIDE_MS`)                      | WinUI's point to point `(0.55, 0.55, 0, 1)` | the transcript's `translateY()` only                  |
-| a disclosure opening or closing                                     | `--motion-slow`                                 | `--ease-standard` | its own block size                                                    |
-| a scroll by the wheel in a terminal or Neovim ("Scrolling")             | 120 ms (`GLIDE_MS`); a key's scroll in Neovim 90 ms (`EASE_MS`) | ease-out cubic `1 - (1 - t)³` | the content's `translateY()` only |
-| panes and Neovim windows as their layout changes (`docs/pane-motion.md`) | 167 ms (zoom 250, a key's step 83, a drag 0; a window or tab switch WinUI's slide, 300 ms) | WinUI's point to point `(0.55, 0.55, 0, 1)` (`paneMotion.ts`) | `translate()` of nested clips and content, `opacity` |
+| what                                                                     | duration                                                                                   | easing                                                        | moves                                                                 |
+| ------------------------------------------------------------------------ | ------------------------------------------------------------------------------------------ | ------------------------------------------------------------- | --------------------------------------------------------------------- |
+| hover, press, focus edge                                                 | `--motion-fast` 120 ms                                                                     | `--ease-standard`                                             | colour, `scale()` on press                                            |
+| something arriving (an entry, a card, a notice, a line)                  | `--motion-base` 180 ms / `--motion-slow` 240 ms                                            | `--ease-enter`                                                | rises `--motion-rise` (6px), grows from `--motion-scale-in`, fades in |
+| a popover                                                                | `--motion-base`                                                                            | `--ease-enter`                                                | from `--motion-scale-popover`, half a rise                            |
+| a small control popping in (Stop, the way back to the end, a check)      | `--motion-slower` 320 ms                                                                   | `--ease-pop`                                                  | from `--motion-scale-pop`                                             |
+| something leaving                                                        | `--motion-exit` 140 ms                                                                     | `--ease-exit`                                                 | fades, half a rise, in place                                          |
+| a change of place (FLIP glide)                                           | 240 ms (`GLIDE_MS`)                                                                        | `--ease-standard`                                             | `translate()` only                                                    |
+| a transcript following an entry that arrived (`followGlide.ts`)          | 167 ms (`FOLLOW_GLIDE_MS`)                                                                 | WinUI's point to point `(0.55, 0.55, 0, 1)`                   | the transcript's `translateY()` only                                  |
+| a disclosure opening or closing                                          | `--motion-slow`                                                                            | `--ease-standard`                                             | its own block size                                                    |
+| a scroll by the wheel in a terminal or Neovim ("Scrolling")              | 120 ms (`GLIDE_MS`); a key's scroll in Neovim 90 ms (`EASE_MS`)                            | ease-out cubic `1 - (1 - t)³` (`glideOn`), taken on at speed  | the content's `translateY()` only                                     |
+| panes and Neovim windows as their layout changes (`docs/pane-motion.md`) | 167 ms (zoom 250, a key's step 83, a drag 0; a window or tab switch WinUI's slide, 300 ms) | WinUI's point to point `(0.55, 0.55, 0, 1)` (`paneMotion.ts`) | `translate()` of nested clips and content, `opacity`                  |
 
 Repeating motion (the activity dots, a spinner, the ripple of a グラフ node
 awaiting the person's answer) is what something is doing now; it is the
@@ -98,14 +98,70 @@ Neovim's windows alike:
 
 **Timings.** A tick's line, and every scroll of a tmux pane's copy mode,
 glide in **120 ms on an ease-out cubic** (`GLIDE_MS`). That is VS Code's
-smooth wheel scroll (125 ms), on the curve a scroll decelerates by: it is
-half way in 25 ms and 90% in 65 ms, so a tick answers in the frame it
-lands in and settles with no visible stop; anything slower reads as the
-content lagging the hand. Ticks in quick succession each start from where
-the content is drawn, so a turned wheel is one continuous motion. A key's
-scroll in Neovim (`<C-d>`, `zz`, a search) eases in 90 ms (`EASE_MS`),
-as before. A trackpad is followed pixel for pixel, never animated: the
-content is under the finger, and momentum is the trackpad's own.
+smooth wheel scroll (125 ms), on the curve a scroll decelerates by: it
+leaves at three times its mean speed, so its first 16 ms frame covers
+36% of the way, half in 25 ms and 90% in 65 ms; a tick answers in the
+frame it lands in and settles with no visible stop; anything slower
+reads as the content lagging the hand. A key's scroll in Neovim
+(`<C-d>`, `zz`, a search) eases in 90 ms (`EASE_MS`) on the same curve. A
+trackpad is followed pixel for pixel, never animated: the content is
+under the finger, and momentum is the trackpad's own.
+
+**Fastest first, and taken on at speed.** The person: 「最初よりも中間のほう
+が移動量が多くて、典型的な詰まった感じがする」 — a scroll moved more in its
+middle than at its start. A single notch was already the ease-out above;
+what eased in was everything that came on top of a motion. Measured in the
+model (`smoothScroll.test.ts`'s Neovim, 16 ms frames, 20 px rows, Neovim
+answering in 30 ms), px a frame:
+
+| input                                  | before                                                                    | after                                                    |
+| -------------------------------------- | ------------------------------------------------------------------------- | -------------------------------------------------------- |
+| a notch (4 px, a Mac; 120 px, Linux)   | 7 5 3.5 2.5 1.5 · 42 30.5 21.5 14 7.5                                     | the same                                                 |
+| Linux notches 60 ms apart              | 42 30.5 **4.5** 15.5 **90** 27 5.5 9.5 **91**                             | 42 30.5 21.5 14 46 34 23.5 15 46.5 …                     |
+| a Mac's notches 70 ms apart            | 7 5 3.5 **1 1.5** 15.5 3 0.5 1 14                                         | 7 5 3.5 2.5 1.5 7 5.5 3.5 2.5 7.5 …                      |
+| a Mac swipe, its momentum after 100 ms | … 60.5 0 17 15 12 10 8.5 7 7 6.5 6.5 7 7.5 8 (an ease in and out, 600 ms) | … 41 11 0.5 11.5 10.5 9 8.5 7 6.5 … 8.5 … (its own rate) |
+
+The stall and surge was the glide's end jumping mid-curve when Neovim's
+rows came: its curve had run on towards the edge of what was drawn, and
+then had the rest to cover in what was left of it. The ease in was a
+landing setting off from rest (or from the edge of what was drawn) on a
+Hermite curve with no starting slope. Now one curve does all of it
+(`shell/landing.ts`'s `glideOn`): the ease-out cubic, and whenever its end
+changes — the next notch, Neovim's rows coming, a swipe's pixels, the
+next tmux scroll — it is taken on from where the content was drawn last
+frame, at the speed it had there or faster (faster than its ease-out
+would leave, it is shortened to leave at its own speed). Velocity never
+drops at a retarget, so notches in quick succession are one motion that
+speeds up with each, and the frame a scroll lands in already moves. A
+swipe's pixels during a tick's glide are folded into the same end; a
+notch that comes on (an event of 50 px and more, `FINE_PX`) gets its own
+120 ms. A landing (`land`) never leaves slower than 1.5 times its mean
+speed: from rest it sets off at once and only slows. Neovim is never led
+so far ahead that the display would be a window behind its new view (it
+would jump there).
+
+**Never waiting for the first frame.** Easing alone could not make a
+scroll feel like a native page's: until Neovim answered there was nothing
+past its grid to move onto, so a notch's or a flick's first frames stood
+for the round trip, and over SSH the motion stood and then jumped. Each
+window now keeps a page of rows past its view (`docs/neovim-editor.md`,
+"The page past the window"); the display moves onto it at once, Neovim
+following behind. Measured in the model (`smoothScroll.test.ts`, 16 ms
+frames, 20 px rows), px a frame:
+
+| input, latency            | before                                             | after                           |
+| ------------------------- | -------------------------------------------------- | ------------------------------- |
+| a Linux notch, 0 ms       | 42 30.5 21.5 14 7.5 3.5 1                          | the same                        |
+| a Linux notch, 100 ms     | 0 0 0 0 0 0 42 30.5 21.5 …                         | 42 30.5 21.5 14 7.5 3.5 1       |
+| a hard wheel spin, 0 ms   | 7 5 12 33 35.5 51 54 54 37 24 …                    | the same                        |
+| a hard wheel spin, 100 ms | 0 0 0 0 0 0 7 5 3.5 2.5 1.5 0.5 0 14.5 14.5 …      | 7 5 12 33 35.5 51 54 54 37 24 … |
+| a trackpad flick, 0 ms    | 14 35 37 38 37 34 29 20 …                          | 25 30.5 34 36 36 33.5 29 20 …   |
+| a trackpad flick, 100 ms  | 0 0 0 0 0 0 14 10 7.5 4.5 2.5 1 0.5 **290** 10.5 … | 25 30.5 34 36 36 33.5 29 20 …   |
+
+With the page the first frame moves at 0, 30, 100 and 200 ms alike. A
+landing whose display has come to rest on its row while Neovim's answer
+is still on its way lets the last of a momentum go instead of moving on
+from rest (a stop, then a second move, at 100 ms and more).
 
 **Landing.** A gesture that moved by its pixels ends on a whole row in its
 own deceleration, never with a correction after it (the person: after a
@@ -142,12 +198,17 @@ page's `WheelEvent` has none. So the stream itself tells it:
   gesture that moved by its pixels is that gesture still: never a tick,
   never a new gesture. Into a landing under way it goes as momentum —
   the landing goes further on, from the speed it has; after the display
-  landed or stood, a landing takes it on from where and how fast the
-  display is, on the curve, not at the momentum's own speed at once.
+  landed or stood, a landing takes it on from where the display is, at
+  the momentum's own rate (or the display's, if faster) and only slowing
+  from there — the OS's motion as it comes, not eased in again (it used
+  to set off from rest, the ease in the person felt).
 - Fine events (under 50 px each, smoothed: a trackpad, a Mac's wheel;
   not a Linux notch's 120) stopping at speed are a finger lifted: the
   landing coasts on about 40 ms at the wheel's speed (`COAST_MS`, a third
   of the window at most), so it is still moving when the momentum comes.
+  It sets off once a frame and a half (24 ms) passes without one, not the
+  full 40 ms: the display following the finger had caught up with it and
+  stood for two frames, then set off again.
 - How much momentum is still to come is read from its rate over the
   last 64 ms and how fast that has been dying, short of it rather than
   past (a mean lags): what comes after takes it further, never back.

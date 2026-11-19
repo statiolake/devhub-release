@@ -81,7 +81,7 @@
   flex: none;
   padding: 0 10px 0 16px;
   color: var(--prompt-hint);
-  font: 11px var(--font-ui, system-ui, sans-serif);
+  font: 11px / var(--line-height-ui) var(--font-ui, system-ui, sans-serif);
   align-self: center;
 }
 
@@ -96,5 +96,7 @@
   border: 1px solid var(--prompt-rule);
   border-bottom-width: 2px;
   border-radius: 3px;
-  font: 10px var(--font-mono);
+  font: 10px / var(--line-height-ui) var(--font-mono);
+  text-autospace: no-autospace;
+  text-spacing-trim: space-all;
 }

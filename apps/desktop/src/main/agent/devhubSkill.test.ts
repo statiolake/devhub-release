@@ -75,15 +75,16 @@ describe("the /devhub skill", () => {
 		expect(text).toContain("**A subagent is not a DevHub agent.**");
 	});
 
-	it("says how to open, drive and close the agent's own terminal, and find a pane the person split", () => {
+	it("says how to show and drive the workspace's terminal, and find a pane the person split", () => {
 		const text = devhubSkillText(skill.cli);
 		expect(text).toContain("## Your terminal");
-		expect(text).toContain("terminal open [--command CMD] [--focus]");
+		expect(text).toContain("terminal open [--focus]");
+		expect(text).not.toContain("terminal bring");
 		expect(text).toContain("terminal status");
 		expect(text).toContain("terminal close");
 		expect(text).toContain('send-keys -t "$P" -l --');
 		expect(text).toContain("capture-pane -p");
-		// "The terminal on the right" is the agent's own, whoever opened it.
+		// "The terminal on the right" is the workspace's, in the right area.
 		expect(text).toContain("右のターミナル");
 		expect(text).toContain("Cmd+Q V");
 		// A pane the person split inside it is found by position.
@@ -100,6 +101,20 @@ describe("the /devhub skill", () => {
 		// The template literal kept its own quoting: no stray backslash.
 		expect(text).not.toContain("\\`");
 		expect(codexDevhubInstructions(skill)).toContain("terminal");
+	});
+
+	it("says how to use the browser: Playwright MCP's verbs, no waiting of its own, off until switched on", () => {
+		const text = devhubSkillText(skill.cli);
+		expect(text).toContain("## The browser");
+		expect(text).toContain("devhub --tell browser snapshot");
+		expect(text).toContain("**Nothing waits by itself.**");
+		expect(text).toContain("off for agents until the person switches it on");
+		expect(text).toContain("browser ask");
+		expect(text).toContain("--incognito");
+		expect(text).toContain("cdp-endpoint");
+		expect(text).toContain("devhub --tell browser run sign-in.js");
+		expect(text).toContain("**No implicit waits here either:**");
+		expect(text).toContain("not supported in DevHub's\nbrowser");
 	});
 
 	it("points Codex at the same file", () => {

@@ -1,0 +1,261 @@
+/**
+ * One page's `webContents.debugger`, shared by everyone who drives it.
+ *
+ * Chromium allows one debugger client per web contents — a second
+ * `attach` is refused ("Debugger is already attached to the target"), measured
+ * on this Electron — while the commands of one attachment run concurrently
+ * and answer each their own promise. So DevHub attaches once, and the CLI's
+ * driver and every CDP connection are clients of this one attachment: each
+ * sends through it and hears every event it raises.
+ *
+ * Every command an Agent names passes `pageMethodAllowed` here, the one
+ * place both roads go through, so neither can reach past its page
+ * (`policy.ts`). A navigation is held to the web as well: `Page.navigate`
+ * and a new tab's URL must be `http(s)` or `about:blank`.
+ *
+ * `Runtime.enable` is the one command whose answer depends on who asked
+ * first: Chromium reports the page's execution contexts to the attachment
+ * when it is enabled, and an attachment already enabled hears nothing new.
+ * A client that enables it later — Playwright connecting after the CLI's
+ * driver — would never learn the page's main world, and wait for it for
+ * ever. So the mux keeps the contexts it has heard of and tells them to
+ * each later client that enables Runtime; and it never forwards
+ * `Runtime.disable`, which would take Runtime from the others too.
+ */
+
+import { agentNavigable, pageMethodAllowed, PolicyRefusal } from "./policy.js";
+
+export type DebuggerEventListener = (
+	method: string,
+	params: Record<string, unknown>,
+	sessionId: string | undefined,
+) => void;
+
+/** What the mux needs of a web contents: its debugger, and whether it is gone. */
+export interface DebuggerTarget {
+	readonly debugger: {
+		attach(protocolVersion?: string): void;
+		detach(): void;
+		isAttached(): boolean;
+		sendCommand(
+			method: string,
+			params?: unknown,
+			sessionId?: string,
+		): Promise<unknown>;
+		on(
+			event: "message",
+			listener: (
+				event: unknown,
+				method: string,
+				params: Record<string, unknown>,
+				sessionId: string,
+			) => void,
+		): unknown;
+		on(
+			event: "detach",
+			listener: (event: unknown, reason: string) => void,
+		): unknown;
+	};
+	isDestroyed(): boolean;
+}
+
+/** The browser is switched off for Agents: said to the Agent as is. */
+export class GateClosed extends Error {}
+
+export interface MuxClient {
+	/** Send one command, held to the policy. Rejects with `PolicyRefusal` for one it refuses. */
+	send(
+		method: string,
+		params?: Readonly<Record<string, unknown>>,
+		sessionId?: string,
+	): Promise<unknown>;
+	/** Stop hearing this page. The attachment ends with the last client. */
+	close(): void;
+}
+
+/** Whether a command is one that refuses on its parameters rather than its name. */
+export function refuseOnParameters(
+	method: string,
+	params: Readonly<Record<string, unknown>>,
+): string | undefined {
+	if (method === "Page.navigate") {
+		const url = params["url"];
+		if (typeof url !== "string" || !agentNavigable(url)) {
+			return `Page.navigate to ${String(url)} is not offered: an Agent goes to http(s) pages and about:blank only.`;
+		}
+	}
+	return undefined;
+}
+
+export class DebuggerMux {
+	private readonly target: DebuggerTarget;
+	private readonly listeners = new Set<DebuggerEventListener>();
+	private wired = false;
+	/** Input commands an Agent has sent that have not answered yet. */
+	private inputInFlight = 0;
+	/** When the last Agent input answered, for the grace after it. */
+	private lastInputAt = 0;
+	/** Per session (`""` the page's own), whether Runtime is enabled on the attachment. */
+	private readonly runtimeEnabled = new Set<string>();
+	/** Per session, the execution contexts Chromium has reported and not destroyed. */
+	private readonly contexts = new Map<
+		string,
+		Map<unknown, Record<string, unknown>>
+	>();
+
+	constructor(target: DebuggerTarget) {
+		this.target = target;
+	}
+
+	/**
+	 * Whether input the page receives now is an Agent's: one of its
+	 * `Input.*` commands is in flight, or answered under 150 ms ago.
+	 * Chromium raises `input-event` for those as for the person's own, so
+	 * this is how the person's press is told from the Agent's
+	 * (`BrowserControl.personInput`).
+	 */
+	agentInputActive(now = Date.now()): boolean {
+		return this.inputInFlight > 0 || now - this.lastInputAt < 150;
+	}
+
+	/**
+	 * A client: hears every event, and sends through the policy. `gate`
+	 * answers why an Agent may not act now (the browser is switched off for
+	 * Agents), checked before every command — so a sequence of commands in
+	 * flight stops at the next one when the person switches it off.
+	 */
+	open(
+		listener: DebuggerEventListener,
+		options: { readonly gate?: () => string | undefined } = {},
+	): MuxClient {
+		this.ensureAttached();
+		this.listeners.add(listener);
+		let open = true;
+		return {
+			send: async (method, params = {}, sessionId) => {
+				if (!open) throw new Error("this connection to the page is closed");
+				const shut = options.gate?.();
+				if (shut !== undefined) throw new GateClosed(shut);
+				if (!pageMethodAllowed(method)) throw new PolicyRefusal(method);
+				const refused = refuseOnParameters(method, params);
+				if (refused !== undefined) throw new Error(refused);
+				if (this.target.isDestroyed()) throw new Error("the tab is closed");
+				this.ensureAttached();
+				const key = sessionId ?? "";
+				if (method === "Runtime.disable") return {};
+				if (method === "Runtime.enable" && this.runtimeEnabled.has(key)) {
+					// Told once what this client sent before has answered, as
+					// Chromium would: Playwright files a context under its
+					// frame, and learns its frames from `Page.getFrameTree`,
+					// sent just before.
+					await this.target.debugger.sendCommand(method, params, sessionId);
+					for (const context of this.contexts.get(key)?.values() ?? []) {
+						listener("Runtime.executionContextCreated", { context }, sessionId);
+					}
+					return {};
+				}
+				const input = method.startsWith("Input.");
+				if (input) this.inputInFlight += 1;
+				try {
+					const answer = await this.target.debugger.sendCommand(
+						method,
+						params,
+						sessionId,
+					);
+					if (method === "Runtime.enable") this.runtimeEnabled.add(key);
+					return answer;
+				} finally {
+					if (input) {
+						this.inputInFlight -= 1;
+						this.lastInputAt = Date.now();
+					}
+				}
+			},
+			close: () => {
+				if (!open) return;
+				open = false;
+				this.listeners.delete(listener);
+			},
+		};
+	}
+
+	/**
+	 * DevHub's own question to the page, outside every Agent's road: what
+	 * the tab's id is. Not gated, and only ever a read.
+	 */
+	async internal(
+		method: "Target.getTargetInfo",
+		params: Readonly<Record<string, unknown>> = {},
+	): Promise<unknown> {
+		this.ensureAttached();
+		return this.target.debugger.sendCommand(method, params);
+	}
+
+	/** End every client: the tab closed. */
+	dispose(): void {
+		this.listeners.clear();
+		this.detach();
+	}
+
+	private ensureAttached(): void {
+		if (this.target.isDestroyed()) return;
+		if (!this.target.debugger.isAttached()) this.target.debugger.attach("1.3");
+		if (this.wired) return;
+		this.wired = true;
+		this.target.debugger.on("message", (_event, method, params, sessionId) => {
+			this.track(method, params, sessionId);
+			for (const listener of [...this.listeners]) {
+				listener(
+					method,
+					params,
+					sessionId.length === 0 ? undefined : sessionId,
+				);
+			}
+		});
+		this.target.debugger.on("detach", () => {
+			// Chromium let go (the page crashed, or DevTools took it): the
+			// next command attaches again, with Runtime to enable afresh.
+			this.runtimeEnabled.clear();
+			this.contexts.clear();
+		});
+	}
+
+	/** Keep the execution contexts, for a client that enables Runtime later. */
+	private track(
+		method: string,
+		params: Record<string, unknown>,
+		sessionId: string,
+	): void {
+		if (method === "Runtime.executionContextCreated") {
+			const context = params["context"] as Record<string, unknown> | undefined;
+			if (context === undefined) return;
+			let known = this.contexts.get(sessionId);
+			if (known === undefined) {
+				known = new Map();
+				this.contexts.set(sessionId, known);
+			}
+			known.set(context["id"], context);
+		} else if (method === "Runtime.executionContextDestroyed") {
+			this.contexts.get(sessionId)?.delete(params["executionContextId"]);
+		} else if (method === "Runtime.executionContextsCleared") {
+			this.contexts.delete(sessionId);
+		} else if (method === "Target.detachedFromTarget") {
+			const child = params["sessionId"];
+			if (typeof child === "string") {
+				this.contexts.delete(child);
+				this.runtimeEnabled.delete(child);
+			}
+		}
+	}
+
+	private detach(): void {
+		if (this.target.isDestroyed()) return;
+		if (this.target.debugger.isAttached()) {
+			try {
+				this.target.debugger.detach();
+			} catch {
+				// Already gone with its page.
+			}
+		}
+	}
+}

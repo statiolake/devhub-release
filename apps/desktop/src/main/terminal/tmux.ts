@@ -93,7 +93,6 @@ import {
 import { requiredTerminalSet, workspaceTarget } from "./ports.js";
 import type { PaneSample } from "./paneActivity.js";
 import { failureText } from "../../model/wire.js";
-import { agentTerminalSessionName } from "../../model/agentTerminal.js";
 import {
 	NVIM_OVERLAY_OPTION,
 	NVIM_SOCKET_OPTION,
@@ -599,7 +598,12 @@ export function agentSessionName(agentId: string): string {
 }
 
 /** An Agent terminal's session is named by its id, like an Agent's. */
-export const terminalSessionName = agentTerminalSessionName;
+/**
+ * An Agent's own terminal's session from before the right area showed the
+ * Workspace's terminal (`tm-<id>`): read only to sweep, never made.
+ */
+export const terminalSessionName = (terminalId: string): string =>
+	`tm-${terminalId}`;
 
 /**
  * A pane's foreground command, as DevHub reads it: `nvim` while DevHub's

@@ -175,7 +175,14 @@ function ForkLine({
   const words = (
     <>
       <StatusMark state={MARK[fork.state]} />
-      <span className="conversation-background-title">⑂ {fork.label}</span>
+      <span className="conversation-background-title">
+        {fork.scratch === true ? "◇" : "⑂"} {fork.label}
+      </span>
+      {fork.model === undefined ? null : (
+        <span className="conversation-background-kind orchestrator-fork-model">
+          {fork.model}
+        </span>
+      )}
       <span className="conversation-background-kind orchestrator-fork-words">
         {forkWords(fork)}
       </span>

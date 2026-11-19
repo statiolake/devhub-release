@@ -143,7 +143,29 @@ export function shellWindowOptions(
 export type ContentFocus =
 	| { readonly kind: "editor" }
 	| { readonly kind: "agents" }
-	| { readonly kind: "terminal"; readonly terminalId: string };
+	/** The right area's own page, or its browser's page, by Workspace. */
+	| {
+			readonly kind: "side";
+			readonly workspaceId: string;
+			readonly part: "chrome" | "page";
+	  };
+
+/**
+ * What the window needs of the Workspaces' browsers (`main/browser/`): to
+ * lay a browser's tab in front into the window, and its contents for the
+ * keyboard. The browser's views are its own; the window only places them.
+ */
+export interface BrowserPagesPort {
+	place(
+		workspaceId: string,
+		window: Electron.BrowserWindow,
+		rect: Electron.Rectangle,
+		visible: boolean,
+	): void;
+	contents(workspaceId: string): Electron.WebContents | undefined;
+	/** A right area's page went: its browser's tab leaves the window too. */
+	unplace(workspaceId: string, window: Electron.BrowserWindow): void;
+}
 
 /**
  * The longest the pages nothing on screen needs at launch wait for the ones
@@ -255,11 +277,12 @@ export class ShellWindow {
 	 */
 	private contentFocused: (pane: ContentFocus) => void = () => undefined;
 	/**
-	 * One view per Agent terminal, by terminal id — every Agent's, shown or
-	 * hidden, so that coming back to an Agent finds its terminal where it was,
-	 * with its scrollback. Made and ended by `syncTerminalViews`.
+	 * One right-area page per Workspace whose area has been shown
+	 * (`side.html#<workspace id>`): its tab strip, its browser's toolbar and
+	 * what the browser says. Made and ended by `syncSideViews`.
 	 */
-	private readonly terminalViews = new Map<string, ChromeView>();
+	private readonly sideViews = new Map<string, ChromeView>();
+	private browserPages: BrowserPagesPort | undefined;
 	/**
 	 * The Orchestrator's board, not its GUI Agent's conversation beside it,
 	 * is what took the keyboard last: the two are one half of the content
@@ -282,6 +305,7 @@ export class ShellWindow {
 	/** Where the pages are served from, for the terminal panes made later. */
 	private readonly pageBase: string;
 	private readonly panePreload: string;
+	private readonly sidePreload: string;
 
 	/**
 	 * The App Shell page's URL, held until `openPage` runs it.
@@ -329,6 +353,7 @@ export class ShellWindow {
 		const pageBase = pageUrl.slice(0, pageUrl.lastIndexOf("/"));
 		this.pageBase = pageBase;
 		this.panePreload = preloadFor("pane");
+		this.sidePreload = preloadFor("side");
 
 		// DevHub names this window, and only DevHub. Electron hands a page's
 		// `document.title` to its window by default, which would let the
@@ -519,11 +544,7 @@ export class ShellWindow {
 		const first: {
 			openPage(): void;
 			contents(): Electron.WebContents | undefined;
-		}[] = [
-			this.sidebar,
-			...this.terminalViews.values(),
-			...this.editorTerminals.values(),
-		];
+		}[] = [this.sidebar, ...this.editorTerminals.values()];
 		const later: { openPage(): void }[] = [
 			this.toasts,
 			this.tooltip,
@@ -539,7 +560,7 @@ export class ShellWindow {
 			opened = true;
 			for (const view of later) view.openPage();
 		};
-		if (this.terminalViews.size + this.editorTerminals.size > 0) {
+		if (this.editorTerminals.size > 0) {
 			// A terminal on screen: they wait for it to be drawn, its attach
 			// being the busiest part of a launch (tmux, the pty host).
 			afterFirstTerminal(openLater, LATER_PAGES_MS);
@@ -594,35 +615,6 @@ export class ShellWindow {
 	}
 
 	//#region the terminal panes
-
-	/**
-	 * Make a view for every terminal pane there is, and end the ones whose
-	 * terminal has gone.
-	 *
-	 * Called with the model's whole list on every projection. A view is made
-	 * the first time its terminal appears and kept until it disappears — for
-	 * whichever Agent — so a terminal is attached once and its scrollback
-	 * survives switching away and back, the way the Agents' pool does.
-	 */
-	syncTerminalViews(terminalIds: readonly string[]): void {
-		if (this.window.isDestroyed()) return;
-		const wanted = new Set(terminalIds);
-		let changed = false;
-		for (const [id, view] of [...this.terminalViews]) {
-			if (wanted.has(id)) continue;
-			this.terminalViews.delete(id);
-			view.dispose(this.window);
-			changed = true;
-		}
-		for (const id of terminalIds) {
-			if (this.terminalViews.has(id)) continue;
-			const view = this.terminalPage(id, { kind: "terminal", terminalId: id });
-			this.terminalViews.set(id, view);
-			if (this.pageOpened) view.openPage();
-			changed = true;
-		}
-		if (changed) this.layout();
-	}
 
 	/**
 	 * A terminal page (`pane.html#<id>`): an Agent's terminal, or a
@@ -686,6 +678,78 @@ export class ShellWindow {
 			if (target !== undefined) typeInto(target);
 		});
 		return view;
+	}
+
+	/**
+	 * Make the right-area page for every Workspace that has one, and end the
+	 * ones whose Workspace has gone. Kept like a terminal's view, so coming
+	 * back to a Workspace finds its strip and its toolbar where they were.
+	 */
+	syncSideViews(workspaceIds: readonly string[]): void {
+		if (this.window.isDestroyed()) return;
+		const wanted = new Set(workspaceIds);
+		let changed = false;
+		for (const [id, view] of [...this.sideViews]) {
+			if (wanted.has(id)) continue;
+			this.sideViews.delete(id);
+			this.browserPages?.unplace(id, this.window);
+			view.dispose(this.window);
+			changed = true;
+		}
+		for (const id of workspaceIds) {
+			if (this.sideViews.has(id)) continue;
+			const view = new ChromeView(
+				this.sidePreload,
+				`${this.pageBase}/side.html#${encodeURIComponent(id)}`,
+			);
+			view.adopt(this.window);
+			const contents = view.contents();
+			supervisePage(contents, `side:${id}`, isQuitting);
+			contents?.on("focus", () => {
+				this.picker.reclaimFrom(contents);
+				this.contentFocused({ kind: "side", workspaceId: id, part: "chrome" });
+			});
+			this.sideViews.set(id, view);
+			if (this.pageOpened) view.openPage();
+			changed = true;
+		}
+		if (changed) this.layout();
+	}
+
+	/** The right-area page of one Workspace, for the audiences that tell it things. */
+	/** The Workspaces whose right area has a page. */
+	sideWorkspaces(): readonly string[] {
+		return [...this.sideViews.keys()];
+	}
+
+	/** Every right area's page, for the palette (`chromeAudience`). */
+	sidePageContents(): readonly Electron.WebContents[] {
+		return [...this.sideViews.values()]
+			.map((view) => view.contents())
+			.filter((one): one is Electron.WebContents => one !== undefined);
+	}
+
+	sideContents(workspaceId: string): Electron.WebContents | undefined {
+		return this.sideViews.get(workspaceId)?.contents();
+	}
+
+	/** Which Workspace's right-area page this is, if it is one. */
+	sideOf(contents: Electron.WebContents): string | undefined {
+		for (const [id, view] of this.sideViews) {
+			if (view.contents() === contents) return id;
+		}
+		return undefined;
+	}
+
+	/** Who places the browsers' pages: the browser host, once it is up. */
+	setBrowserPages(port: BrowserPagesPort): void {
+		this.browserPages = port;
+		this.layout();
+	}
+
+	/** The browser page of a Workspace took the keyboard by a click. */
+	browserPageFocused(workspaceId: string): void {
+		this.contentFocused({ kind: "side", workspaceId, part: "page" });
 	}
 
 	/**
@@ -784,12 +848,10 @@ export class ShellWindow {
 
 	private overlayKeyboardAnswer = "";
 
-	/** A terminal's page, an Agent's or a Workspace's (`ws:<id>`). */
+	/** A Workspace's terminal page (`ws:<id>`). */
 	private terminalPageContents(
 		terminalId: string,
 	): Electron.WebContents | undefined {
-		const agent = this.terminalViews.get(terminalId);
-		if (agent !== undefined) return agent.contents();
 		for (const [key, id] of this.editorTerminalIds) {
 			if (id === terminalId) return this.editorTerminals.get(key)?.contents();
 		}
@@ -799,11 +861,9 @@ export class ShellWindow {
 	private keyboardOverlayNow(): string | undefined {
 		const child = keyboardChild(this.layoutInput());
 		const terminalId =
-			child.kind === "terminal"
-				? child.terminalId
-				: child.kind === "neovim"
-					? this.editorTerminalIds.get(child.editorKey)
-					: undefined;
+			child.kind === "neovim"
+				? this.editorTerminalIds.get(child.editorKey)
+				: undefined;
 		return terminalId === undefined
 			? undefined
 			: this.terminalNeovims.keyboardOverlay(terminalId);
@@ -812,10 +872,7 @@ export class ShellWindow {
 	/** Every terminal pane's page, for the audiences that tell pages things. */
 	paneTerminalContents(): readonly Electron.WebContents[] {
 		const all: Electron.WebContents[] = [];
-		for (const view of [
-			...this.terminalViews.values(),
-			...this.editorTerminals.values(),
-		]) {
+		for (const view of [...this.editorTerminals.values()]) {
 			const contents = view.contents();
 			if (contents) all.push(contents);
 		}
@@ -1062,16 +1119,20 @@ export class ShellWindow {
 						: this.conversations;
 				return view.contents() ?? this.window.webContents;
 			}
-			// A Neovim over the terminal's active pane is in the terminal's
-			// page: which of the page's has the keys is the page's to say.
-			case "terminal":
-				return (
-					this.terminalViews.get(identity.terminalId)?.contents() ??
-					this.window.webContents
-				);
 			case "neovim":
 				return (
 					this.editorTerminals.get(identity.editorKey)?.contents() ??
+					this.window.webContents
+				);
+			case "side":
+				return (
+					this.sideViews.get(identity.workspaceId)?.contents() ??
+					this.window.webContents
+				);
+			case "browserPage":
+				return (
+					this.browserPages?.contents(identity.workspaceId) ??
+					this.sideViews.get(identity.workspaceId)?.contents() ??
 					this.window.webContents
 				);
 			case "toasts":
@@ -1208,8 +1269,8 @@ export class ShellWindow {
 		for (const view of [
 			this.conversations,
 			this.agents,
-			...this.terminalViews.values(),
 			...this.editorTerminals.values(),
+			...this.sideViews.values(),
 		]) {
 			const contents = view.contents();
 			if (contents !== undefined && sender === contents) {
@@ -1218,6 +1279,26 @@ export class ShellWindow {
 			}
 		}
 		return this.sidebarArea();
+	}
+
+	/**
+	 * The pages the Agent panes' zoom is applied to: every terminal page — an
+	 * Agent's terminal and each Workspace's Neovim editor — and the GUI
+	 * Agents' conversations. Not the Agents page, the Sidebar or anything
+	 * else in the window: the zoom is the Agent panes' text, not DevHub's.
+	 */
+	zoomedPages(): readonly Electron.WebContents[] {
+		const pages: Electron.WebContents[] = [];
+		for (const view of [this.conversations, ...this.editorTerminals.values()]) {
+			const contents = view.contents();
+			if (contents !== undefined) pages.push(contents);
+		}
+		return pages;
+	}
+
+	/** Whether the Agent panes' zoom applies to this page (`zoomedPages`). */
+	isZoomedPage(contents: Electron.WebContents): boolean {
+		return this.zoomedPages().includes(contents);
 	}
 
 	/**
@@ -1233,17 +1314,17 @@ export class ShellWindow {
 		const size = this.windowSize();
 		const seam = terminalSeam(size, this.state);
 		const extent = terminalExtent(size, this.state);
-		const terminal = this.state.terminal;
+		const side = this.state.side;
 		return {
 			...workbenchRect(size, this.state),
 			contentWidth: surfaceRect(size, this.state).width,
-			...(seam === undefined || extent === undefined || terminal === undefined
+			...(seam === undefined || extent === undefined || side === undefined
 				? {}
 				: {
 						terminalSeam: {
 							...seam,
-							terminalId: terminal.terminalId,
-							share: terminal.share,
+							workspaceId: side.workspaceId,
+							share: side.share,
 							stacked: terminalStacked(this.state),
 							extent,
 						},
@@ -1279,8 +1360,8 @@ export class ShellWindow {
 			toasts: this.toasts.contentSize(),
 			picker: this.picker.isAsking(),
 			tooltip: this.tooltip.placement(),
-			terminals: [...this.terminalViews.keys()],
 			neovims: [...this.editorTerminals.keys()],
+			sides: [...this.sideViews.keys()],
 		};
 	}
 
@@ -1291,10 +1372,10 @@ export class ShellWindow {
 				return this.agents;
 			case "conversations":
 				return this.conversations;
-			case "terminal":
-				return this.terminalViews.get(identity.terminalId);
 			case "neovim":
 				return this.editorTerminals.get(identity.editorKey);
+			case "side":
+				return this.sideViews.get(identity.workspaceId);
 			default:
 				return undefined;
 		}
@@ -1423,16 +1504,25 @@ export class ShellWindow {
 				this.conversations.place(this.window, child.rect, false);
 				continue;
 			}
-			if (child.identity.kind === "terminal" && !child.visible) {
-				this.terminalViews
-					.get(child.identity.terminalId)
-					?.place(this.window, child.rect, false);
-				continue;
-			}
 			if (child.identity.kind === "neovim" && !child.visible) {
 				this.editorTerminals
 					.get(child.identity.editorKey)
 					?.place(this.window, child.rect, false);
+				continue;
+			}
+			if (child.identity.kind === "side" && !child.visible) {
+				this.sideViews
+					.get(child.identity.workspaceId)
+					?.place(this.window, child.rect, false);
+				continue;
+			}
+			if (child.identity.kind === "browserPage" && !child.visible) {
+				this.browserPages?.place(
+					child.identity.workspaceId,
+					this.window,
+					child.rect,
+					false,
+				);
 				continue;
 			}
 		}
@@ -1456,17 +1546,26 @@ export class ShellWindow {
 				case "conversations":
 					this.conversations.place(this.window, child.rect, child.visible);
 					break;
-				case "terminal":
-					if (!child.visible) break;
-					this.terminalViews
-						.get(child.identity.terminalId)
-						?.place(this.window, child.rect, true);
-					break;
 				case "neovim":
 					if (!child.visible) break;
 					this.editorTerminals
 						.get(child.identity.editorKey)
 						?.place(this.window, child.rect, true);
+					break;
+				case "side":
+					if (!child.visible) break;
+					this.sideViews
+						.get(child.identity.workspaceId)
+						?.place(this.window, child.rect, true);
+					break;
+				case "browserPage":
+					if (!child.visible) break;
+					this.browserPages?.place(
+						child.identity.workspaceId,
+						this.window,
+						child.rect,
+						true,
+					);
 					break;
 				case "toasts":
 					this.toasts.place(child.rect, child.visible);

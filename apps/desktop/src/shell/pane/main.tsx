@@ -14,6 +14,7 @@ import { startupMark } from "../startupMarks";
 import { StrictMode } from "react";
 import { createRoot } from "react-dom/client";
 import { installMonoFont, installPalette } from "../appearance";
+import { installZoomIndicator } from "../zoomIndicator";
 import { installRootFailureHandler } from "../failure";
 import { PageBoundary } from "../PageBoundary";
 import { installSelectionGuard } from "../selection";
@@ -40,6 +41,8 @@ installHistoryButtons(document, (direction) => {
 });
 installPalette(document);
 installMonoFont(document);
+// The Agent panes' zoom, said for a moment when it changes.
+installZoomIndicator(document);
 
 document.title = WINDOW_TITLES.pane;
 

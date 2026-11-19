@@ -36,6 +36,7 @@
 
 import {
   aheadOf,
+  glideOn,
   land,
   landingAt,
   moved,
@@ -43,6 +44,9 @@ import {
   type Landing,
 } from "../landing";
 import { TICK_GAP_MS } from "./wheelLines";
+
+/** A tick's glide gives up on its line this long after the tick, whatever Neovim does. */
+const GLIDE_LIMIT_MS = 1000;
 
 /** How long the display takes to ease onto Neovim's `topline`. */
 export const EASE_MS = 90;
@@ -98,6 +102,9 @@ export const RESUME_MS = 250;
 const FINE_PX = 50;
 export const COAST_MS = 40;
 
+/** Fine events at speed this long apart (a frame and a half) have stopped: a lift. */
+const LIFT_GAP_MS = 24;
+
 /** How long the wheel's rate is read over (ms). */
 const RATE_MS = 64;
 
@@ -137,14 +144,31 @@ export interface ScrollView {
   /** The last wheel event: its time and direction. */
   wheelAt: number;
   dir: number;
-  /** The ease onto `topline`: from where, since when, how long. */
-  ease: { from: number; start: number } | undefined;
+  /**
+   * The ease onto `topline` (to 0, `glideOn`), and how long one takes: a
+   * scroll that comes while one is on takes it on at its speed or faster.
+   */
+  ease: Landing | undefined;
   easeMs: number;
   /**
-   * A tick's glide to the line it asked for: from where the display was,
-   * since when; it ends on wherever `want` is then.
+   * A tick's glide to the line it asked for (`glideOn`): its curve, onto
+   * as much of `want` as is drawn, taken on from where and how fast it is
+   * whenever that changes (the next notch, Neovim's rows coming, a swipe's
+   * pixels); the display's speed when it began, before the curve has any;
+   * when the tick came; when it ends — `GLIDE_MS` from the first frame its
+   * line can move (undefined: not moved yet), a swipe's pixels meanwhile
+   * folded into the same end. It ends on `want`.
    */
-  glide: { readonly from: number; start: number } | undefined;
+  glide:
+    | {
+        curve: Landing;
+        vel: number;
+        since: number;
+        end: number | undefined;
+        /** Pixels came after the tick: Neovim is led ahead of them as of a swipe. */
+        fed: boolean;
+      }
+    | undefined;
   /** Pixels a tick moved ahead of the wheel, which its next pixels pay. */
   credit: number;
   /** The settling line request has been made for this rest. */
@@ -207,6 +231,21 @@ export interface ScrollView {
    * request went is not taken for that one's.
    */
   seq: number;
+  /**
+   * How far past Neovim's grid the page reaches (`page.ts`), in pixels each
+   * way from its top edge and its bottom edge: rows the display can move
+   * onto before Neovim has drawn them (fetched rows, ghosted, then bars).
+   * Zero: nothing past the grid but the ghost.
+   */
+  page: { above: number; below: number };
+}
+
+/**
+ * The page past a window's grid (`ScrollView.page`), in pixels: set each
+ * frame by the painter from the page it holds.
+ */
+export function paged(view: ScrollView, above: number, below: number): void {
+  view.page = { above: Math.max(0, above), below: Math.max(0, below) };
 }
 
 export function newScrollView(): ScrollView {
@@ -237,6 +276,7 @@ export function newScrollView(): ScrollView {
     rate: 0,
     recent: [],
     rates: [],
+    page: { above: 0, below: 0 },
     calm: false,
     vel: 0,
     seen: undefined,
@@ -260,8 +300,13 @@ export function isActive(view: ScrollView): boolean {
 
 /** The display positions the canvas and the ghost cover together. */
 export function coverage(view: ScrollView): { lo: number; hi: number } {
+  // The canvas covers the display at 0, the page as far past it as it
+  // reaches, the ghost at its own place (next to them, or `shifted` jumps).
   const g = view.ghost ?? 0;
-  return { lo: Math.min(0, g), hi: Math.max(0, g) };
+  return {
+    lo: Math.min(g, -view.page.above),
+    hi: Math.max(g, view.page.below),
+  };
 }
 
 /**
@@ -277,15 +322,23 @@ export function shifted(
   rowHeight: number,
   textHeight: number,
   now: number,
+  easeMs?: number,
 ): void {
   const d = rows * rowHeight;
   // The wheel's (or a settling request's) own doing, or Neovim's alone:
   // a key's scroll is not taken back, the display eases onto it.
   const led = view.pending !== 0 || now - view.wheelAt < WHEEL_IDLE_MS;
+  // An ease under way is taken on from the frame before, where it was drawn
+  // and how fast it went: the next one leaves at least as fast, and this
+  // frame already moves (from the frame it lands in, a scroll on top of
+  // one gliding stood a frame).
+  const then = Math.min(now, Math.max(now - FRAME_MS, view.seen?.at ?? now));
+  const easing = view.ease ? landingAt(view.ease, then).vel : view.vel;
+  const under = view.ease !== undefined;
   view.ghost = view.off - d;
   view.off -= d;
   view.want -= d;
-  if (view.glide) view.glide = { ...view.glide, from: view.glide.from - d };
+  if (view.glide) view.glide.curve = moved(view.glide.curve, -d);
   view.reach = { lo: view.reach.lo - d, hi: view.reach.hi - d };
   if (view.seen) view.seen = { ...view.seen, off: view.seen.off - d };
   if (view.rests && led) {
@@ -307,19 +360,36 @@ export function shifted(
   }
   if (!led) {
     // Started a frame ago: the first frame drawn already shows the move,
-    // so a key's scroll is seen as soon as it would be without easing.
+    // so a key's scroll is seen as soon as it would be without easing —
+    // unless the caller glides it in `easeMs` from the frame it lands in
+    // (a tmux pane's scroll, `GridPainter.setShiftedGrids`).
     view.settled = true;
-    view.ease = { from: view.off, start: now - FRAME_MS };
-    view.easeMs = EASE_MS;
+    view.easeMs = easeMs ?? EASE_MS;
+    const start = under ? then : easeMs === undefined ? now - FRAME_MS : now;
+    view.ease = glideOn(view.off, easing, 0, start, view.easeMs);
   } else if (view.ease) {
-    view.ease = { from: view.off, start: now };
+    if (easeMs !== undefined) view.easeMs = easeMs;
+    view.ease = glideOn(view.off, easing, 0, then, view.easeMs);
   }
   if (view.pending !== 0 && Math.sign(rows) === view.pending) {
     view.rtt = 0.7 * view.rtt + 0.3 * Math.min(200, now - view.pendingAt);
     view.pending = 0;
   }
   view.stuck = 0;
-  if (Math.abs(view.off) >= textHeight) {
+  // The page moves with Neovim's grid: what it reaches past is the rows it
+  // holds, now counted from the new top (the painter sets it again).
+  // No page (none fetched, or past it): nothing.
+  if (view.page.above > 0 || view.page.below > 0)
+    view.page = {
+      above: Math.max(0, view.page.above + d),
+      below: Math.max(0, view.page.below - d),
+    };
+  // A jump: the display a window or more from Neovim's view, past what the
+  // page reaches (the ghost would not meet the canvas and the page).
+  if (
+    view.off >= textHeight + view.page.below ||
+    view.off <= -(textHeight + view.page.above)
+  ) {
     view.off = 0;
     view.want = 0;
     view.ghost = undefined;
@@ -404,6 +474,13 @@ export function wheeled(
     if (same && !tick) owe(view);
     else view.want = view.off;
   }
+  if (view.glide && !tick) {
+    view.glide.fed = true;
+    // A notch (a Linux notch's 120 px, not fine) in quick succession glides
+    // its own `GLIDE_MS`, as a tick's line does: not folded into the end
+    // of the one under way, which it would reach all at once.
+    if (Math.abs(dy) >= FINE_PX) view.glide.end = undefined;
+  }
   let move = dy;
   if (!tick && view.credit > 0) {
     const paid = Math.min(view.credit, Math.abs(move));
@@ -432,8 +509,17 @@ export function wheeled(
     (landed || dt >= LAND_GAP_MS)
   ) {
     view.want += move;
+    // From the frame before, where the display is, onto the row the
+    // momentum takes it to: this frame already moves, at the momentum's
+    // own rate if the display is slower — its events are the OS's motion,
+    // taken as they come, not eased in again.
     view.land = {
-      curve: land(view.off, view.vel, view.off, now),
+      curve: land(
+        view.off,
+        view.dir * Math.max(view.dir * view.vel, view.rate),
+        landingRow(view, rowHeight, true),
+        Math.min(now, Math.max(now - FRAME_MS, view.seen?.at ?? now)),
+      ),
       momentum: true,
       asking: false,
     };
@@ -453,7 +539,25 @@ export function wheeled(
       view.dir > 0 ? Math.max(near, line + 1) : Math.min(near, line - 1);
     view.credit = Math.max(0, view.dir * (n * rowHeight - to));
     move = n * rowHeight - view.want;
-    view.glide = glide ? { from: view.off, start: now } : undefined;
+    // Taken on where one is under way (`advance` takes its curve on to the
+    // new line, at its speed or faster), else from the display's speed.
+    view.glide = glide
+      ? view.glide
+        ? { ...view.glide, since: now, end: undefined, fed: false }
+        : {
+            curve: {
+              from: view.off,
+              to: view.off,
+              start: now,
+              ms: 0,
+              slope: 0,
+            },
+            vel: view.vel,
+            since: now,
+            end: undefined,
+            fed: false,
+          }
+      : undefined;
   }
   view.want += move;
   view.ease = undefined;
@@ -592,11 +696,6 @@ export interface ScrollRequest {
   readonly toward?: number;
 }
 
-/** The ease every scroll here lands with (ease-out cubic): `documentMotion.ts` too. */
-export function easeOut(t: number): number {
-  return 1 - (1 - t) ** 3;
-}
-
 /**
  * One frame: where the display is now, and what to ask Neovim. The display
  * is snapped to device pixels (`dpr`), so text stays crisp.
@@ -668,6 +767,16 @@ function landsNow(view: ScrollView, now: number): boolean | undefined {
   )
     return undefined;
   if (now - view.wheelAt >= LAND_GAP_MS) return false;
+  // Fine events at speed that miss a frame and a half: a finger lifted
+  // (`COAST_MS`). The display goes on from its speed now instead of standing
+  // the rest of `LAND_GAP_MS` and setting off again; events that still
+  // come go into the landing as its momentum.
+  if (
+    view.size < FINE_PX &&
+    view.speed > LAND_SPEED &&
+    now - view.wheelAt >= LIFT_GAP_MS
+  )
+    return false;
   if (view.rate < LAND_SPEED && view.peak.speed >= 3 * LAND_SPEED) return true;
   return undefined;
 }
@@ -689,7 +798,10 @@ function landFrame(
     landing.asked = 0;
     if (landing.curve.to !== 0) landing.curve = retarget(landing.curve, 0, now);
   }
-  if (landing.momentum) {
+  // Once the display has come to rest on its row (Neovim's answer still
+  // to come on a slow link), the last of a momentum is let go: moving on
+  // from rest would be a stop and a second move.
+  if (landing.momentum && !landingAt(landing.curve, now).done) {
     // The momentum went on further than was thought: it lands further on
     // (asked for once the request out, if one is, is answered).
     const to = landingRow(view, rowHeight, true);
@@ -758,20 +870,29 @@ function advance(
   const { lo, hi } = coverage(view);
   // Still catching up with a flick that went past what Neovim has drawn.
   const behind = view.stuck !== view.dir && (view.want < lo || view.want > hi);
-  if (view.glide && now - view.glide.start >= GLIDE_MS) view.glide = undefined;
+  if (view.glide) {
+    // Over once it is on `want`, drawn and nothing awaited — or, whatever
+    // Neovim does, long after its tick.
+    const { end } = view.glide;
+    const over =
+      end !== undefined &&
+      now >= end &&
+      view.want >= lo &&
+      view.want <= hi &&
+      view.pending === 0;
+    if (over || now - view.glide.since > GLIDE_LIMIT_MS) view.glide = undefined;
+  }
   const momentum = landsNow(view, now);
   if (momentum !== undefined) {
     view.settled = true;
     // Fine events stopping at speed: a finger lifted, its momentum to
     // come (`COAST_MS`).
     // At the wheel's speed (the display's, a frame taking in what came,
-    // is uneven), a third of the window at most.
+    // is uneven, and a glide that caught up with the finger has slowed),
+    // a third of the window at most.
     const coast =
-      !momentum && view.size < FINE_PX && view.dir * view.vel > LAND_SPEED
-        ? Math.min(
-            Math.min(view.speed, Math.abs(view.vel)) * COAST_MS,
-            (textRows * rowHeight) / 3,
-          )
+      !momentum && view.size < FINE_PX && view.speed > LAND_SPEED
+        ? Math.min(view.speed * COAST_MS, (textRows * rowHeight) / 3)
         : 0;
     // From the frame before, where the display is: this frame already
     // moves on, at the speed it had.
@@ -792,18 +913,26 @@ function advance(
     (now - view.wheelAt < WHEEL_IDLE_MS || behind || view.glide)
   ) {
     const to = Math.min(hi, Math.max(lo, view.want));
-    // A glide starts with the first frame that can move: until Neovim has
-    // drawn the rows it goes to, it has not begun (not jumped into later).
-    if (view.glide && to === view.glide.from && view.pending !== 0)
-      view.glide.start = now;
     // A tick glides to its line; a swipe's pixels are followed as they come.
-    // Never outside what the canvas and the ghost cover: a glide that began
-    // before Neovim scrolled (its start moved with the scroll) would pass
-    // through rows neither has, and show the window's background there.
-    const glided = view.glide
-      ? view.glide.from +
-        (to - view.glide.from) * easeOut((now - view.glide.start) / GLIDE_MS)
-      : to;
+    // The glide goes as far as is drawn: whenever that changes (the next
+    // notch, Neovim's rows coming), it is taken on from where the display
+    // was last frame and how fast it went, at that speed or faster
+    // (`glideOn`) — never a curve started again from rest, nor one whose
+    // end jumped mid-way (the stall and surge of notches in succession).
+    // Never outside what the canvas and the ghost cover.
+    const g = view.glide;
+    if (g && g.curve.to !== to) {
+      const then = Math.min(
+        now,
+        Math.max(now - FRAME_MS, view.seen?.at ?? now),
+      );
+      const vel = g.curve.ms > 0 ? landingAt(g.curve, then).vel : g.vel;
+      // The tick's line moves from this frame: `GLIDE_MS` from here.
+      if (g.end === undefined && to !== view.off) g.end = then + GLIDE_MS;
+      const ms = g.end === undefined ? GLIDE_MS : g.end - then;
+      g.curve = glideOn(view.off, vel, to, then, Math.max(FRAME_MS, ms));
+    }
+    const glided = g ? landingAt(g.curve, now).pos : to;
     const off = snap(Math.min(hi, Math.max(lo, glided)));
     // Never back while the wheel goes on: a landing's request answered
     // after the wheel took over (Neovim brought back behind the display)
@@ -824,10 +953,15 @@ function advance(
     // A tick's glide goes to a line it knows: Neovim is asked for that
     // line and no further, or it would be led past the window and the
     // display would jump to it.
-    const lead = view.glide
-      ? 0
-      : Math.max(rowHeight, view.speed * (view.rtt + FRAME_MS) * 2);
-    const most = Math.max(1, textRows - 2);
+    const lead =
+      view.glide && !view.glide.fed
+        ? 0
+        : Math.max(rowHeight, view.speed * (view.rtt + FRAME_MS) * 2);
+    // Nor so far that the display would be a window or more behind
+    // Neovim's new view (it would jump there, `shifted`): a fast run of
+    // notches is asked for as the display goes.
+    const room = Math.floor(textRows - 2 + (view.dir * view.off) / rowHeight);
+    const most = Math.max(1, Math.min(textRows - 2, room));
     if (view.dir > 0 && view.want > -lead) {
       const lines = Math.ceil((view.want + lead) / rowHeight);
       return ask(view, Math.min(most, Math.max(1, lines)), now);
@@ -853,9 +987,9 @@ function advance(
     view.ease = undefined;
     return undefined;
   }
-  view.ease ??= { from: view.off, start: now };
-  const t = Math.min(1, (now - view.ease.start) / view.easeMs);
-  view.off = t >= 1 ? 0 : snap(view.ease.from * (1 - easeOut(t)));
+  view.ease ??= glideOn(view.off, view.vel, 0, now, view.easeMs);
+  const eased = landingAt(view.ease, now);
+  view.off = eased.done ? 0 : snap(eased.pos);
   if (view.off === 0) {
     view.ghost = undefined;
     view.ease = undefined;

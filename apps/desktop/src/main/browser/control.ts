@@ -1,0 +1,293 @@
+/**
+ * Who has an Agent's browser: the Agent, or the person (`docs/browser.md`,
+ * "Take-over and hand-back").
+ *
+ * The rule is the person's input first. There is no lock for the person to
+ * break: a key or a press of theirs in the page while the Agent drives is a
+ * take-over, as is `Cmd+Q Cmd+T` or the pane's button. From then until they hand
+ * back, the CLI refuses the Agent's verbs and the CDP endpoint holds its
+ * commands. An Agent that needs the person (`browser ask`) hands the browser
+ * over itself and waits for the hand-back.
+ *
+ * Switched off is apart from both: Agents' access to DevHub's browser is
+ * off (the default, and the person's switch in the right area's tab row and the palette),
+ * so no Agent may act at all — a command in flight stops at its next step,
+ * a held CDP command is refused, an `ask` is answered. Nothing else changes:
+ * the tabs, their pages and their sessions stay exactly as they are, and the
+ * person goes on using them (`docs/browser.md`, "On and off").
+ */
+
+/** How long after an Agent's last action the pane still says it is driving. */
+export const DRIVING_LINGER_MS = 2_000;
+
+export type BrowserHolder = "agent" | "person";
+
+export interface BrowserAsk {
+	readonly text: string;
+	readonly since: number;
+}
+
+/** The state the pane draws, and `browser status` says. */
+export interface BrowserControlState {
+	readonly holder: BrowserHolder;
+	/** An Agent waiting for the person, with what it asked. */
+	readonly ask?: BrowserAsk;
+	/** Agents' access is switched off. */
+	readonly off: boolean;
+	/** An Agent action in flight, or answered under `DRIVING_LINGER_MS` ago. */
+	readonly driving: boolean;
+	/** What the Agent did last, in its words: `clicked button "Sign in"`. */
+	readonly lastAction?: string;
+	/** CDP connections open for this Agent. */
+	readonly connections: number;
+}
+
+/** How an `ask` ended. */
+export type AskAnswer =
+	| { readonly kind: "handed-back" }
+	| { readonly kind: "declined"; readonly words: string }
+	| { readonly kind: "switched-off" };
+
+/** The Agent may not act now, and why: said to it as is. */
+export class NotTheAgentsTurn extends Error {}
+
+/** What an Agent is told while the browser is off for Agents. */
+export const OFF_MESSAGE =
+	"the person has DevHub's browser switched off for agents: it accepts nothing from an agent until they switch it on (the Agents switch at the right end of the right area's tab row, or 'Switch Agents' access to the browser' in the command palette).";
+
+export class BrowserControl {
+	private holder: BrowserHolder = "agent";
+	private askValue: BrowserAsk | undefined;
+	private askAnswer: ((answer: AskAnswer) => void) | undefined;
+	private offValue = true;
+	private inFlight = 0;
+	private lastActionAt = 0;
+	private lastActionValue: string | undefined;
+	private connectionsValue = 0;
+	private waiters: Array<() => void> = [];
+	private lingerTimer: ReturnType<typeof setTimeout> | undefined;
+	private readonly changed: () => void;
+	private readonly now: () => number;
+	private readonly offListeners = new Set<() => void>();
+
+	constructor(
+		changed: () => void,
+		options: { readonly on?: boolean; readonly now?: () => number } = {},
+	) {
+		this.changed = changed;
+		this.now = options.now ?? Date.now;
+		this.offValue = options.on !== true;
+	}
+
+	state(): BrowserControlState {
+		return {
+			holder: this.holder,
+			...(this.askValue === undefined ? {} : { ask: this.askValue }),
+			off: this.offValue,
+			driving: this.driving(),
+			...(this.lastActionValue === undefined
+				? {}
+				: { lastAction: this.lastActionValue }),
+			connections: this.connectionsValue,
+		};
+	}
+
+	private driving(): boolean {
+		if (this.offValue || this.holder === "person") return false;
+		return (
+			this.inFlight > 0 || this.now() - this.lastActionAt < DRIVING_LINGER_MS
+		);
+	}
+
+	/**
+	 * Why an Agent may not act now, or nothing when it may. Said to it as the
+	 * CLI's refusal.
+	 */
+	refusal(): string | undefined {
+		if (this.offValue) return OFF_MESSAGE;
+		if (this.holder === "person")
+			return this.askValue === undefined
+				? "the person has the browser: they took over. 'devhub --tell browser wait --handed-back' waits until they hand it back."
+				: "the person has the browser: you asked them. 'devhub --tell browser wait --handed-back' waits until they hand it back.";
+		return undefined;
+	}
+
+	/**
+	 * Run one Agent action. Refused (`NotTheAgentsTurn`) while the person has
+	 * the browser or it is switched off for Agents — the CLI's road.
+	 */
+	async act<T>(label: string, action: () => Promise<T>): Promise<T> {
+		const refusal = this.refusal();
+		if (refusal !== undefined) throw new NotTheAgentsTurn(refusal);
+		return this.running(label, action);
+	}
+
+	/**
+	 * Run one Agent command, held until the Agent may act — the CDP road.
+	 * Rejects only when switched off for Agents.
+	 */
+	async held<T>(label: string, action: () => Promise<T>): Promise<T> {
+		while (this.holder === "person" && !this.offValue) {
+			await new Promise<void>((resolve) => this.waiters.push(resolve));
+		}
+		if (this.offValue) throw new NotTheAgentsTurn(OFF_MESSAGE);
+		return this.running(label, action);
+	}
+
+	private async running<T>(
+		label: string,
+		action: () => Promise<T>,
+	): Promise<T> {
+		this.inFlight += 1;
+		this.lastActionValue = label;
+		if (this.inFlight === 1) this.changed();
+		try {
+			return await action();
+		} finally {
+			this.inFlight -= 1;
+			this.lastActionAt = this.now();
+			this.scheduleLinger();
+		}
+	}
+
+	private scheduleLinger(): void {
+		if (this.lingerTimer !== undefined) clearTimeout(this.lingerTimer);
+		this.lingerTimer = setTimeout(() => {
+			this.lingerTimer = undefined;
+			this.changed();
+		}, DRIVING_LINGER_MS + 20);
+		this.lingerTimer.unref?.();
+	}
+
+	/**
+	 * The person pressed or typed in the page. A take-over when the Agent is
+	 * driving; nothing otherwise. Answers whether it took over.
+	 */
+	personInput(): boolean {
+		if (!this.driving()) return false;
+		this.takeOver();
+		return true;
+	}
+
+	/** `Cmd+Q Cmd+T` or the button, with the Agent holding the browser. */
+	takeOver(): void {
+		if (this.holder === "person") return;
+		this.holder = "person";
+		this.changed();
+	}
+
+	/**
+	 * `Cmd+Q Cmd+T` or the button with the person holding it: the Agent has it
+	 * again; an `ask` is answered, and held CDP commands go on in order.
+	 */
+	handBack(): void {
+		if (this.holder === "agent") return;
+		this.holder = "agent";
+		this.answer({ kind: "handed-back" });
+		this.release();
+		this.changed();
+	}
+
+	/** `Cmd+Q Cmd+T`: take over, or hand back. */
+	toggle(): BrowserHolder {
+		if (this.holder === "agent") this.takeOver();
+		else this.handBack();
+		return this.holder;
+	}
+
+	/** "Can't do it…": the ask is answered with the person's words, and the Agent has it again. */
+	decline(words: string): void {
+		if (this.askValue === undefined) return;
+		this.holder = "agent";
+		this.answer({ kind: "declined", words });
+		this.release();
+		this.changed();
+	}
+
+	/**
+	 * `browser ask`: the browser is the person's at once, and this answers
+	 * when they hand back or decline. One ask at a time per browser: a second
+	 * is refused rather than queued, since the first is on screen.
+	 */
+	ask(text: string): Promise<AskAnswer> {
+		if (this.offValue) throw new NotTheAgentsTurn(OFF_MESSAGE);
+		if (this.askValue !== undefined)
+			throw new NotTheAgentsTurn(
+				"you are already waiting for the person in this browser.",
+			);
+		this.askValue = { text, since: this.now() };
+		this.holder = "person";
+		this.changed();
+		return new Promise((resolve) => {
+			this.askAnswer = resolve;
+		});
+	}
+
+	/** The asking command went away (interrupted): its question goes too. */
+	withdrawAsk(): void {
+		if (this.askValue === undefined) return;
+		this.askValue = undefined;
+		this.askAnswer = undefined;
+		this.changed();
+	}
+
+	/**
+	 * Switch Agents' access off: refused from now on, and whatever waits on
+	 * the person (an `ask`, held CDP commands) is answered at once. The
+	 * pages are not touched.
+	 */
+	switchOff(): void {
+		if (this.offValue) return;
+		this.offValue = true;
+		this.answer({ kind: "switched-off" });
+		this.holder = "agent";
+		this.release();
+		for (const listener of [...this.offListeners]) listener();
+		this.changed();
+	}
+
+	/** Hear the browser switched off for Agents: a script running stops at once. */
+	onSwitchedOff(listener: () => void): () => void {
+		this.offListeners.add(listener);
+		return () => this.offListeners.delete(listener);
+	}
+
+	switchOn(): void {
+		if (!this.offValue) return;
+		this.offValue = false;
+		this.changed();
+	}
+
+	isOff(): boolean {
+		return this.offValue;
+	}
+
+	connectionOpened(): void {
+		this.connectionsValue += 1;
+		this.changed();
+	}
+
+	connectionClosed(): void {
+		this.connectionsValue = Math.max(0, this.connectionsValue - 1);
+		this.changed();
+	}
+
+	/** Resolves once the Agent has the browser again (`browser wait --handed-back`). */
+	handedBack(): Promise<void> {
+		if (this.holder === "agent") return Promise.resolve();
+		return new Promise((resolve) => this.waiters.push(resolve));
+	}
+
+	private answer(answer: AskAnswer): void {
+		const resolve = this.askAnswer;
+		this.askValue = undefined;
+		this.askAnswer = undefined;
+		resolve?.(answer);
+	}
+
+	private release(): void {
+		const waiters = this.waiters;
+		this.waiters = [];
+		for (const waiter of waiters) waiter();
+	}
+}

@@ -54,6 +54,7 @@ import { cmdlineLayout, cmdlineLead, wrappedRows } from "./cmdline";
 import type { Decor } from "./decor";
 import { cmdlinePlace, type CmdlinePlace } from "./place";
 import { SCROLL_LUA, heard, replied, type ScrollRequest } from "./smoothScroll";
+import { PAGE_LUA, PAGE_SCREENS, pageAnswer, pageStale } from "./page";
 import { wheelLog } from "./wheelLog";
 import { rideAnchor, rideArea, rideStyle, type BufposAnchor } from "./riders";
 import { PaintHold } from "./paintHold";
@@ -67,6 +68,7 @@ import {
   type ImeEvent,
   type ImeState,
 } from "./ime";
+import { placeImeTextarea, PREDICTION_TTL_MS } from "./imeTextarea";
 import { pastePhases } from "./paste";
 import {
   WheelAccumulator,
@@ -181,6 +183,9 @@ export const SASH_Z = 99;
 
 let editorSerial = 0;
 
+/** How long after the last redraw every window's page is fetched again (`askPages`). */
+const PAGE_IDLE_MS = 250;
+
 export class NeovimEditor {
   /** This editor's stages as `performance` marks (`startupMarks.ts`). */
   private readonly stage = (() => {
@@ -226,6 +231,15 @@ export class NeovimEditor {
   private readonly preedit: HTMLCanvasElement;
   readonly input: HTMLTextAreaElement;
   private ime: ImeState = IDLE;
+  /** Past commits Neovim has not drawn yet (`imeAnchor`). */
+  private imeAhead:
+    | {
+        readonly from: { readonly x: number; readonly y: number };
+        readonly x: number;
+        readonly y: number;
+        readonly since: number;
+      }
+    | undefined;
   private readonly optionKeys = new OptionKeys();
   private readonly wheel = new WheelAccumulator();
   private settings: EditorSettings;
@@ -332,6 +346,10 @@ export class NeovimEditor {
   private blink: Animation | undefined;
   /** The frame that moves windows scrolling in pixels (`smoothScroll.ts`). */
   private scrollTick = 0;
+  /** Windows' pages asked for and not answered yet, by grid (`askPages`). */
+  private readonly pagesAsked = new Set<number>();
+  /** Fetches every window's page again once the editor is idle (its text may have changed). */
+  private pageTimer: number | undefined;
   /** Where the last wheel event was, for a request Neovim's wheel answers. */
   private wheelAt: MouseTarget | undefined;
   private blinkKey = "";
@@ -1023,6 +1041,7 @@ export class NeovimEditor {
     window.clearTimeout(this.themeTimer);
     if (this.frame !== 0) cancelAnimationFrame(this.frame);
     if (this.scrollTick !== 0) cancelAnimationFrame(this.scrollTick);
+    window.clearTimeout(this.pageTimer);
     this.windowMotion.dispose();
     clearTimeout(this.caretTimer);
     clearTimeout(this.sashTimer);
@@ -1133,6 +1152,12 @@ export class NeovimEditor {
     this.askFloatAnchors();
     this.placeCursor(changes.scrolled.has(this.state.cursor.grid));
     this.scrollFrame();
+    this.askPages(false);
+    window.clearTimeout(this.pageTimer);
+    this.pageTimer = window.setTimeout(() => {
+      this.pageTimer = undefined;
+      if (!this.painter.scrolling) this.askPages(true);
+    }, PAGE_IDLE_MS);
     for (const listener of this.listeners) listener();
   }
 
@@ -1157,6 +1182,43 @@ export class NeovimEditor {
         this.scrollTick = 0;
         this.scrollFrame();
       });
+    }
+  }
+
+  /**
+   * Keep each window's page (`page.ts`) around its view: asked for when
+   * there is none or Neovim's view has gone half its reach from it, and
+   * (`all`) once the editor is idle, its text perhaps changed. One request
+   * a window at a time; an answer taken at another view than the window
+   * has now is dropped (asked again as the view settles).
+   */
+  private askPages(all: boolean): void {
+    const ask = this.port.request?.bind(this.port);
+    if (!ask || this.disposed) return;
+    for (const box of this.boxes) {
+      if (box.float || box.grid === 1 || box.win === undefined) continue;
+      const grid = box.grid;
+      const window = this.state.windows.get(grid);
+      if (window?.placement.kind !== "window" || !window.viewport) continue;
+      if (this.pagesAsked.has(grid)) continue;
+      const scrolled = window.scrolledRows ?? 0;
+      if (!all && !pageStale(this.painter.pageOf(grid), scrolled, box.height))
+        continue;
+      this.pagesAsked.add(grid);
+      const done = () => {
+        this.pagesAsked.delete(grid);
+      };
+      ask("nvim_exec_lua", [
+        PAGE_LUA,
+        [box.win, Math.ceil(PAGE_SCREENS * box.height)],
+      ]).then((raw) => {
+        done();
+        const answer = pageAnswer(raw);
+        if (answer && !this.disposed) {
+          this.painter.setPage(this.state, grid, answer);
+          if (this.painter.scrolling) this.scrollFrame();
+        }
+      }, done);
     }
   }
 
@@ -2072,11 +2134,16 @@ export class NeovimEditor {
     // carried by the cursor (`cursorInk.ts`).
     this.paintInk(colors);
     // The IME's candidate window opens at the textarea: keep it on the
-    // cursor — the command line's, while the bar is up.
-    const ime = this.cmdlineCaret() ?? at;
-    this.input.style.left = `${String(ime.x)}px`;
-    this.input.style.top = `${String(ime.y)}px`;
-    this.input.style.height = `${String(cell.height)}px`;
+    // cursor — the command line's, while the bar is up — as the preedit's
+    // twin, its characters on the preedit's cells (`imeTextarea.ts`).
+    const ime = this.imeAnchor() ?? at;
+    placeImeTextarea(this.input, {
+      left: ime.x,
+      top: ime.y,
+      cell,
+      text: this.ime.preedit,
+      font: this.gridLayer.style.font,
+    });
     this.placePreedit();
   }
 
@@ -2301,15 +2368,57 @@ export class NeovimEditor {
     };
   }
 
+  /**
+   * Where the IME's preedit and textarea go: the cursor — the command
+   * line's while the bar is up — or, after a commit Neovim has not drawn
+   * yet, past it. A Japanese IME commits by itself on the next key and the
+   * next composition starts in the same task, before Neovim's redraw: the
+   * new preedit, and the candidates macOS opens at the textarea, would be
+   * over the committed text. The prediction goes as soon as the cursor
+   * moves (Neovim drew the commit, or did something else with it) or after
+   * `PREDICTION_TTL_MS`.
+   */
+  private imeAnchor(): { x: number; y: number } | undefined {
+    const real = this.cmdlineCaret() ?? this.cursorBox();
+    const ahead = this.imeAhead;
+    if (
+      ahead !== undefined &&
+      (real === undefined ||
+        real.x !== ahead.from.x ||
+        real.y !== ahead.from.y ||
+        performance.now() - ahead.since >= PREDICTION_TTL_MS)
+    )
+      this.imeAhead = undefined;
+    return this.imeAhead ?? real;
+  }
+
+  /** A commit sent: in a mode that inserts it, the anchor moves past it. */
+  private imeCommitted(text: string): void {
+    const inserting =
+      this.state.cmdline.length > 0 ||
+      /^(insert|replace)/.test(this.state.mode.name);
+    const base = inserting ? this.imeAnchor() : undefined;
+    const from = this.imeAhead?.from ?? this.cmdlineCaret() ?? this.cursorBox();
+    if (base === undefined || from === undefined) return;
+    this.imeAhead = {
+      from,
+      x: base.x + preeditLayout(text).cells * this.painter.cell().width,
+      y: base.y,
+      since: performance.now(),
+    };
+    setTimeout(() => {
+      if (!this.disposed) this.placeCursor();
+    }, PREDICTION_TTL_MS);
+  }
+
   private placePreedit(): void {
     const bar = this.cmdlineCaret();
-    const at = bar ?? this.cursorBox();
+    const at = this.imeAnchor();
     const text = this.ime.preedit;
     this.host.classList.toggle("nvim-composing", text.length > 0);
     this.preedit.style.display =
       text.length === 0 || at === undefined ? "none" : "";
     if (text.length === 0 || at === undefined) return;
-    const cell = this.painter.cell();
     // Cell by cell, as the grid will hold it once committed.
     const layout = preeditLayout(text);
     // In the command line's box, in its colours and over it.
@@ -2329,10 +2438,6 @@ export class NeovimEditor {
     );
     this.preedit.style.left = `${String(at.x)}px`;
     this.preedit.style.top = `${String(at.y)}px`;
-    // The textarea's caret — where the IME opens its candidates — after the
-    // preedit's last cell. The textarea is a pixel wide and scrolls its text
-    // to keep the caret in view, so its caret is at its own left edge.
-    this.input.style.left = `${String(at.x + layout.cells * cell.width)}px`;
   }
 
   private resize(): void {
@@ -2375,6 +2480,7 @@ export class NeovimEditor {
         this.port.call("nvim_paste", [step.commit, true, -1]);
       } else {
         this.send(escapeInputText(step.commit));
+        this.imeCommitted(step.commit);
       }
     }
     if (step.clear) this.input.value = "";

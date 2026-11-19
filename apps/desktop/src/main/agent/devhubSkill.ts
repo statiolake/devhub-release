@@ -366,41 +366,36 @@ When you are a worker and a screenshot (or another picture) shows what the perso
 
 ## Your terminal
 
-You have one terminal of your own: a tmux session on your workspace's machine,
-in your workspace's folder, drawn with your pane in DevHub's window: on its
-right when your pane fills the view, under it when your pane is beside the
-editor. It is only on screen while your pane is — with the editor alone it is
-hidden. It is yours alone and the same one every time — it stays when the
-person switches to another agent or to the editor (hidden, still running) and
-goes when you are closed.
+Your workspace has one terminal: the tmux session its editor runs in, on your
+workspace's machine, in its folder. DevHub draws it in the right area beside
+your pane, on that area's ターミナル tab, when the person shows the area (the
+title bar's button, Cmd+Q V; Cmd+Q Cmd+J goes into it and back). It is the
+same terminal for every agent of the workspace, and the person's too — a file
+you open with \`devhub <file>\` opens in its editor, beside you.
 **"The terminal on the right", "右のターミナル", "the terminal", "your
-terminal", "隣の" all mean this one** — including when the person opened it
-themselves with Cmd+Q V.
+terminal", "隣の" all mean this one.**
 
 When the person asks you to "prepare a terminal" / "open a terminal" (to run a
 server, tests, a REPL...), use it rather than running a long-lived process in
 your own shell:
 
-    devhub --tell --json terminal open [--command CMD] [--focus]
-    devhub --tell --json terminal status      # the same answer, without opening it
+    devhub --tell --json terminal open [--focus]   # show it beside you
+    devhub --tell --json terminal status           # the same answer, without showing it
 
-\`open\` starts it, or shows it if it is already running (idempotent: the same
-handle every time). \`--command\` is typed into its shell only when this call
-starts it — into a running terminal, use \`send-keys\` yourself. It does not
-take the person's keyboard unless you pass \`--focus\`. The answer
+It does not take the person's keyboard unless you pass \`--focus\`. The answer
 (\`terminal\` in JSON) says whether it \`exists\`, is \`open\` / \`visible\` /
-\`focused\` (\`visible\` is \`open\` and your pane on screen), and gives the
-handle:
+\`focused\`, and gives the handle:
 
     "tmux": { "tmux": "/path/to/tmux", "socket": "/private/tmp/tmux-501/devhub",
-              "session": "tm-<id>", "target": "%7", "fullTarget": "tm-<id>:0.0",
+              "session": "ws-<id>", "target": "%7", "fullTarget": "ws-<id>:0.0",
               "prefix": ["/path/to/tmux", "-S", "/private/tmp/tmux-501/devhub"] },
     "panes": [ { "target": "%7", "where": "whole", "left": 0, "top": 0,
                  "width": 160, "height": 48, "command": "zsh", "active": true, ... } ]
 
-\`target\` is the active pane (the one the person sees typed into). Tell the
-person which session it is (\`tm-...\`); the pane itself shows no title, so
-that name is how they find it (\`terminal show\`).
+\`target\` is the active pane (the one the person sees typed into). It is
+shared: run a long job in a window of your own (\`new-window\`) rather than in
+a pane the person is using, and never type into the editor's \`devhub-nvim\`
+window.
 
 Drive it with plain tmux, always through the handle's own \`prefix\` (that
 tmux and \`-S\` socket — not your default tmux) and \`-t <target>\`:
@@ -416,42 +411,107 @@ tmux and \`-S\` socket — not your default tmux) and \`-t <target>\`:
   between reads), stop when the prompt is back or the output you need is
   there, and give up after a sensible timeout. Do not spam keys or poll in a
   tight loop; never type into a pane that is waiting for a password.
-- Do not kill the session or send \`exit\` unless asked; close it with
-  \`devhub --tell terminal close\` when the person is done with it.
+- Do not kill the session or send \`exit\`: it is the workspace's.
+  \`devhub --tell terminal close\` hides the right area; the terminal runs on.
 
-**When the person split it.** It is a whole tmux session, so the person may
-have split it (or opened windows) with tmux's own keys, and then say "the
-bottom-right pane", "右下のペーン", "the left one", "上の". Do not guess and do
-not type into the active pane by default: list the panes and pick by position.
-\`terminal status\` lists them in \`panes\`, each with \`where\` (\`top-left\`,
-\`top-right\`, \`bottom-right\`, \`left\`, \`bottom\`, \`middle\`, \`whole\`...),
-its cells (\`left\`, \`top\`, \`width\`, \`height\`), \`windowIndex\`, \`active\`
-and \`command\`. The same straight from tmux:
+**When the person split it.** The person may have split it (or opened windows)
+with tmux's own keys, and then say "the bottom-right pane", "右下のペーン", "the
+left one", "上の". Do not guess and do not type into the active pane by
+default: list the panes and pick by position. \`terminal status\` lists them
+in \`panes\`, each with \`where\` (\`top-left\`, \`top-right\`,
+\`bottom-right\`, \`left\`, \`bottom\`, \`middle\`, \`whole\`...), its cells
+(\`left\`, \`top\`, \`width\`, \`height\`), \`windowIndex\`, \`active\` and
+\`command\`; \`terminal panes\` gives what runs in front of each (\`argv\`, e.g.
+\`ssh prod\`). The same straight from tmux:
 
-    "$T" -S "$S" list-panes -s -t tm-<id> -F '#{pane_id} #{window_index} #{window_active} #{pane_left},#{pane_top} #{pane_width}x#{pane_height} #{pane_active} #{pane_current_command}'
+    "$T" -S "$S" list-panes -s -t ws-<id> -F '#{pane_id} #{window_index} #{window_active} #{pane_left},#{pane_top} #{pane_width}x#{pane_height} #{pane_active} #{pane_current_command}'
 
 Pick by \`#{pane_left}\`,\`#{pane_top}\` within the window on screen
 (\`window_active\` 1): "right" is the largest \`pane_left\`, "bottom" the
 largest \`pane_top\`, "右下" both. Then use that pane's id (\`%N\`) as \`-t\`.
 When two panes fit what the person said, ask which one instead of picking.
 
-**Bringing the editor's terminal here.** The person may have been working in
-the editor's own terminal (a DevHub terminal tab, the "main session" /
-"メインセッション") and ask you to take it over: "bring the ssh terminal to the
-right", 「メインセッションの ssh してる端末を右に持ってきて」. Move that pane
-into your terminal; its process (the ssh, the server, ...) keeps running:
+## The browser
 
-    devhub --tell --json terminal panes           # your workspace's editor terminals' panes
-    devhub --tell --json terminal bring %7 [--focus]
+Your workspace has a browser too: DevHub's own, on the right area's ブラウザ
+tab, signed in wherever the person signed in (one profile for all of
+DevHub). Use it — not curl, not a headless browser of your own — for pages
+behind the person's sign-in (staging consoles, dashboards, GitHub pages that
+need a session). **It is off for agents until the person switches it on** (the
+"Agents" switch at the right end of the right area's tab row): while off,
+every command is refused with a message saying so — tell the person, do not
+retry. They can take it over at
+any moment (any key or click of theirs), and then your commands are refused
+until they hand it back.
 
-\`panes\` gives each pane's \`pane\` (\`%N\`), \`session\`, \`windowIndex\` /
-\`windowName\`, \`command\`, \`argv\` (what runs in front, e.g. \`ssh prod\`),
-\`cwd\`, \`title\` and \`active\`. Pick by what the person said (the command or
-host, the folder, the title); when more than one fits, ask which. \`bring\`
-opens your terminal with that pane in it, or adds it as a split when your
-terminal is already open, and answers your terminal's handle; drive the pane
-by its id as above. A tab left with no pane closes in the editor. Only your
-workspace's editor terminals can be brought — never an agent's pane.
+The commands are Playwright MCP's tools, as \`devhub --tell browser <verb>\`,
+with the same arguments and the same snapshot (\`[ref=eN]\` on each element):
+
+    devhub --tell browser navigate https://console.example.test/billing
+    devhub --tell browser snapshot
+    devhub --tell browser click --ref e6 --element "Sign in"
+    devhub --tell browser type --ref e5 --text - --submit   # the text on stdin
+    devhub --tell browser wait-for --text "Plans"
+    devhub --tell browser tabs                # and: tabs new URL --incognito, tabs select N, tabs close N
+    devhub --tell browser take-screenshot [--full-page] [--filename shot.png]
+
+**Nothing waits by itself.** Each verb does exactly what it says when you run
+it and answers with the page as it is at that moment — a click right after a
+navigation may find the old page. Wait explicitly with \`wait-for\` (\`--text\`,
+\`--text-gone\`, \`--time\`) before reading what a step changed. Refs are the
+element's own and stay the same across snapshots while it is in the page; a
+ref whose element went is refused with "take a new snapshot".
+
+**When you need the person** — a 2FA code, a captcha, a sign-in only they can
+do:
+
+    devhub --tell browser ask "Enter the 6-digit code from your authenticator, then hand back"
+
+It shows them the question in the browser and waits until they hand it back
+(exit 0) or say they cannot (exit 1, with their words). Never type a password
+you were not given.
+
+An incognito tab (\`tabs new URL --incognito\`) keeps nothing: use one to test
+a sign-in flow from scratch. Every verb takes \`--tab N\`; your own current
+tab is the default, not the one the person has in front. \`devhub --tell help\`
+lists every verb. From a host, the same verbs work over the same socket.
+
+On this Mac you can also drive it with Playwright itself, through an endpoint
+of your own (also refused while the browser is off for agents):
+
+    devhub --tell --json browser cdp-endpoint     # ws://127.0.0.1:…/devtools/browser/…
+
+and \`chromium.connectOverCDP(url)\` (or Playwright MCP's \`--cdp-endpoint\`).
+Playwright then waits as Playwright does; the endpoint offers only this
+workspace's tabs.
+
+**A whole flow in one go:** a script against Playwright's API, run in DevHub —
+here and from a host alike (the file is read where you run the command):
+
+    devhub --tell browser run sign-in.js          # or: browser run - < sign-in.js; --timeout <ms> (default 60000)
+
+    // sign-in.js — page, browser, context are globals; await at the top
+    await page.goto("https://console.example.test/login");
+    await page.getByLabel("Email").fill("me@example.test");
+    await page.getByRole("button", { name: "Continue" }).click();
+    await page.waitForURL("**/dashboard");          // waits are yours to write
+    console.log(await page.title());
+    return await page.locator("h1").textContent();  // comes back as the result
+
+It is a subset of Playwright's \`page\`/\`locator\` (goto, locator, getByRole,
+getByText, getByLabel, click, fill, press, type, check, selectOption,
+textContent, getAttribute, isVisible, count, nth, first, waitFor, waitForURL,
+waitForLoadState, waitForTimeout, evaluate, screenshot, title, url, content,
+ariaSnapshot, \`page.on('popup')\`, \`browser.tabs()\`, \`browser.newTab({ incognito })\`,
+\`context.cookies()\`); anything else throws "not supported in DevHub's
+browser". **No implicit waits here either:** an action finds its element now
+or fails ("no element matches … now") — \`await locator.waitFor()\` first
+where the page is still getting there. Only \`goto\` waits, for its
+\`waitUntil\` (\`load\` unless you say \`domcontentloaded\` or \`commit\`). No
+Node in a script (no require, fs, fetch, timers). A failure exits non-zero
+with the error, its line and what was logged. Off, a take-over and the person's
+switch apply as to every command: a take-over pauses the script at its next
+action, switching off stops it at once.
 
 ## Other
 

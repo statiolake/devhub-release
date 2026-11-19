@@ -63,13 +63,17 @@ afterEach(() => {
 });
 
 /**
- * The group starts folded; these tests were written about it open, as the
- * person has it once they open it (remembered for the session).
+ * The group and everything in it start folded; these tests were written
+ * about the group and its lanes open but 完了 (its Workspaces still folded),
+ * as the person has it once they open them (remembered for the session).
  */
 beforeEach(() => {
   window.sessionStorage.setItem(
     "devhub.sidebar.orchestratorFolds",
-    JSON.stringify({ group: false }),
+    JSON.stringify({
+      group: false,
+      lanes: { ask: false, progress: false, waiting: false },
+    }),
   );
 });
 
@@ -126,13 +130,21 @@ function snapshot(
   const managed = options.empty
     ? []
     : [
-        workspace("rounding", [agent("r1", "rounding")], true),
+        workspace(
+          "rounding",
+          [agent("r1", "rounding", "idle", { managed: true })],
+          true,
+        ),
         workspace(
           "investigate",
           [agent("i1", "investigate", "working", { managed: true })],
           true,
         ),
-        workspace("invoice", [agent("v1", "invoice")], true),
+        workspace(
+          "invoice",
+          [agent("v1", "invoice", "idle", { managed: true })],
+          true,
+        ),
         workspace(
           "review",
           [agent("p1", "review", "working", { managed: true })],
@@ -155,9 +167,7 @@ function snapshot(
     orchestratorWorkspaceId: ROOT_ID,
     workspaces: [
       scratchWorkspace({
-        agents: [
-          agent("s1", SCRATCH_ID, "working", { managed: true }),
-        ] as never,
+        agents: [agent("s1", SCRATCH_ID, "working")] as never,
       }),
       workspace(ROOT_ID, [
         agent("orch", ROOT_ID, "working"),
@@ -201,11 +211,18 @@ function board(
   };
 }
 
+let dispatched = vi.fn().mockResolvedValue(undefined);
+let closed = vi.fn();
+beforeEach(() => {
+  dispatched = vi.fn().mockResolvedValue(undefined);
+  closed = vi.fn();
+});
+
 function contextValue(value: OrchestratorBoardWire): SidebarValue {
   return {
-    dispatch: vi.fn().mockResolvedValue(undefined),
+    dispatch: dispatched,
     openExternalUrl: vi.fn(),
-    closeWorkspace: vi.fn(),
+    closeWorkspace: closed,
     reportFailure: vi.fn(),
     retry: vi.fn(),
     agentProfiles: { sequence: 1, availability: "available", profiles: [] },
@@ -337,24 +354,29 @@ describe("which lane an item is in", () => {
 });
 
 describe("the Orchestrator row's group", () => {
-  it("draws the tasks' statuses in the board's order, 完了 folded, the person's Workspaces where they were", () => {
+  it("draws the tasks' statuses in the board's order, with no 完了 lane, the person's Workspaces where they were", () => {
     mount();
     expect(lanes()).toEqual([
-      { lane: "ask", open: true, count: "1", items: ["agent:r1"] },
+      { lane: "ask", open: true, count: "1", items: ["workspace:rounding"] },
       {
         lane: "progress",
         open: true,
         count: "2",
-        items: ["agent:i1", "agent:p1"],
+        items: ["workspace:investigate", "workspace:review"],
       },
+      // Done is not a lane (the person: 「完了タスクは消して」): DevHub
+      // closes it when safe, and until then it waits in 待機.
       {
         lane: "waiting",
         open: true,
-        count: "2",
-        items: ["agent:research", "agent:v1"],
+        count: "3",
+        items: ["agent:research", "workspace:invoice", "workspace:finished"],
       },
-      { lane: "closed", open: false, count: "1", items: [] },
     ]);
+    expect(button("lane:closed")).toBeNull();
+    expect(
+      screen.queryByRole("button", { name: "完了をすべて閉じる" }),
+    ).toBeNull();
     // Needing action is the row's △, not a place.
     expect(
       button("agent:research")!
@@ -367,55 +389,177 @@ describe("the Orchestrator row's group", () => {
       "dotfiles",
       "notes",
     ]);
-    // A managed agent in Scratch, a row of its own, keeps its wash there;
-    // under the Orchestrator row the place says it.
-    expect(button("agent:s1")!.closest(".agent-row")).toHaveClass("is-managed");
+    // Under the Orchestrator row the place says "managed": no wash.
     expect(button("agent:i1")!.closest(".agent-row")).not.toHaveClass(
       "is-managed",
     );
   });
 
-  it("draws a Workspace with one Agent as that Agent's row, and one with none as its own", () => {
-    mount();
-    fireEvent.click(button("lane:closed")!);
-    expect(lanes().at(-1)).toEqual({
-      lane: "closed",
-      open: true,
-      count: "1",
-      items: ["workspace:finished"],
-    });
-    // Its one Agent's row is also the Workspace's: the editor is a right-click away.
-    expect(button("workspace:investigate")).toBeNull();
-  });
-
-  it("keeps a managed Workspace under it when the person starts an Agent there", () => {
+  it("draws an agent of the orchestrator's in Scratch under the Orchestrator row, and Scratch's own row with the person's only", () => {
     const value = snapshot();
-    const mixed = {
+    mount({
       ...value,
       workspaces: value.workspaces.map((one) =>
-        one.id === "review"
-          ? { ...one, agents: [...one.agents, agent("mine", "review")] }
+        one.id === SCRATCH_ID
+          ? {
+              ...one,
+              agents: [
+                agent("s1", SCRATCH_ID, "working"),
+                agent("s2", SCRATCH_ID, "working", { managed: true }),
+              ],
+            }
           : one,
       ),
-    } as unknown as AppSnapshot;
-    mount(mixed);
+    } as unknown as AppSnapshot);
+    const progress = lanes().find((one) => one.lane === "progress")!;
+    expect(progress.items).toContain(`workspace:${SCRATCH_ID}`);
+    const managedRow = button(`workspace:${SCRATCH_ID}`)!.closest(
+      "[role=treeitem]",
+    )!;
+    expect(managedRow).toContainElement(button("agent:s2"));
+    const ownRow = button(`own:${SCRATCH_ID}`)!.closest("[role=treeitem]")!;
+    expect(ownRow).toHaveAttribute("aria-level", "1");
+    expect(ownRow).toContainElement(button("agent:s1"));
+    expect(ownRow).not.toContainElement(button("agent:s2"));
+  });
+
+  it("draws every Workspace as its own row, one Agent in it or none, always open: it does not fold", () => {
+    mount();
+    expect(lanes().at(-1)!.items).toContain("workspace:finished");
+    // One Agent: still the Workspace's row, so selecting its terminal
+    // selects a row the Sidebar shows. Open, with no fold of its own.
+    const row = () =>
+      button("workspace:investigate")!.closest<HTMLElement>("[role=treeitem]")!;
+    expect(row()).toHaveAttribute("aria-level", "3");
+    expect(row()).toHaveAttribute("aria-expanded", "true");
+    expect(row().querySelector(".sidebar-chevron")).toBeNull();
+    expect(button("agent:i1")!.closest("[role=treeitem]")).toHaveAttribute(
+      "aria-level",
+      "4",
+    );
+    // A Workspace with none has nothing under it.
+    expect(
+      button("workspace:finished")!.closest("[role=treeitem]"),
+    ).not.toHaveAttribute("aria-expanded");
+  });
+
+  it("keeps the person's own Workspaces open, with no fold", () => {
+    mount();
+    const dotfiles = [
+      ...document.querySelectorAll<HTMLElement>("[role=treeitem]"),
+    ].find(
+      (one) =>
+        one.querySelector(":scope > .sidebar-row .row-label")?.textContent ===
+        "dotfiles",
+    )!;
+    expect(dotfiles).toHaveAttribute("aria-expanded", "true");
+    expect(dotfiles.querySelector(".sidebar-chevron")).toBeNull();
+    expect(button("agent:d1")).not.toBeNull();
+  });
+
+  it("draws a Workspace holding managed and the person's own agents in both places, each with its own", () => {
+    const value = snapshot();
+    const mixed = (context?: AppSnapshot["selection"]["context"]) =>
+      ({
+        ...value,
+        ...(context === undefined
+          ? {}
+          : { selection: { ...value.selection, context } }),
+        workspaces: value.workspaces.map((one) =>
+          one.id === "review"
+            ? { ...one, agents: [...one.agents, agent("mine", "review")] }
+            : one,
+        ),
+      }) as unknown as AppSnapshot;
+    mount(mixed());
+    // Among the person's rows, where a Workspace of theirs stands (the
+    // model's order), and still under the Orchestrator row in its lane.
     expect(topLabels()).toEqual([
       "Orchestrator",
       "Scratch",
+      "review",
       "dotfiles",
       "notes",
     ]);
-    // Two Agents: the Workspace's row, its Agents under it.
-    const row =
+    const agentsOf = (row: HTMLElement) =>
+      [
+        ...row.querySelectorAll<HTMLElement>(
+          ":scope > [role=group] [data-tree-item-id]",
+        ),
+      ].map((one) => one.dataset["treeItemId"]);
+    const managedRow = () =>
       button("workspace:review")!.closest<HTMLElement>("[role=treeitem]")!;
-    expect(row).toHaveAttribute("aria-level", "3");
+    const ownRow = () =>
+      button("own:review")!.closest<HTMLElement>("[role=treeitem]")!;
+    expect(managedRow()).toHaveAttribute("aria-level", "3");
+    expect(agentsOf(managedRow())).toEqual(["agent:p1"]);
+    expect(ownRow()).toHaveAttribute("aria-level", "1");
+    expect(agentsOf(ownRow())).toEqual(["agent:mine"]);
+    expect(lanes().find((one) => one.lane === "progress")!.items).toEqual([
+      "workspace:investigate",
+      "workspace:review",
+    ]);
+    // One Workspace: either row selects it.
+    fireEvent.click(button("own:review")!);
+    expect(dispatched).toHaveBeenCalledWith(
+      expect.objectContaining({
+        type: "select_context",
+        context: { kind: "workspace", workspaceId: "review" },
+      }),
+    );
+    // Selected, both rows show it.
+    cleanup();
+    mount(mixed({ kind: "workspace", workspaceId: "review" }));
+    for (const one of [managedRow(), ownRow()]) {
+      expect(one).toHaveAttribute("aria-selected", "true");
+      expect(one.querySelector(":scope > .workspace-row")).toHaveClass(
+        "is-selected",
+      );
+    }
+    // An agent selected is highlighted on its own row, in its own place.
+    cleanup();
+    mount(mixed({ kind: "agent", agentId: "mine" }));
+    expect(button("agent:mine")).toHaveAttribute("aria-current", "page");
+    expect(ownRow()).toContainElement(button("agent:mine"));
+    expect(managedRow()).not.toContainElement(button("agent:mine"));
+    // ↑/↓ visit both rows.
+    const walked: string[] = [];
+    button("orchestrator")!.focus();
+    for (let step = 0; step < 30; step += 1) {
+      walked.push(focused()!);
+      fireEvent.keyDown(document.activeElement!, { key: "ArrowDown" });
+    }
+    expect(walked).toEqual(
+      expect.arrayContaining(["workspace:review", "own:review", "agent:mine"]),
+    );
+  });
+
+  it("draws a managed Workspace with only managed agents under the Orchestrator row only, and the person's only among theirs", () => {
+    mount();
+    expect(button("workspace:review")).not.toBeNull();
+    expect(button("own:review")).toBeNull();
+    expect(button("own:dotfiles")).toBeNull();
     expect(
-      [...row.querySelectorAll<HTMLElement>("[aria-level='4']")].map((one) =>
-        one
-          .querySelector("[data-tree-item-id]")
-          ?.getAttribute("data-tree-item-id"),
+      button("workspace:dotfiles")!.closest("[role=treeitem]"),
+    ).toHaveAttribute("aria-level", "1");
+  });
+
+  it("draws a managed Workspace left with only the person's agents in both places, none under the Orchestrator row", () => {
+    const value = snapshot();
+    mount({
+      ...value,
+      workspaces: value.workspaces.map((one) =>
+        one.id === "review"
+          ? { ...one, agents: [agent("mine", "review")] }
+          : one,
       ),
-    ).toEqual(["agent:p1", "agent:mine"]);
+    } as unknown as AppSnapshot);
+    // No managed agent in it and no task open: done, drawn in 待機.
+    const managedRow =
+      button("workspace:review")!.closest<HTMLElement>("[role=treeitem]")!;
+    expect(managedRow).not.toHaveAttribute("aria-expanded");
+    expect(managedRow.querySelector("[role=group]")).toBeNull();
+    expect(button("own:review")).not.toBeNull();
   });
 
   it("with nothing under it is today's one row: no disclosure, no count, not expandable", () => {
@@ -450,6 +594,18 @@ describe("the Orchestrator row's group", () => {
       )!,
     );
     expect(orchestratorItem()).toHaveAttribute("aria-expanded", "true");
+    // Opened one level: every lane in it is still folded, and opening one
+    // shows its Workspaces, open.
+    expect(lanes().map((one) => [one.lane, one.open, one.items])).toEqual([
+      ["ask", false, []],
+      ["progress", false, []],
+      ["waiting", false, []],
+    ]);
+    fireEvent.click(button("lane:progress")!);
+    expect(
+      button("workspace:investigate")!.closest("[role=treeitem]"),
+    ).toHaveAttribute("aria-expanded", "true");
+    expect(button("agent:i1")).not.toBeNull();
     // Remembered: the next draw has it open.
     cleanup();
     mount();
@@ -486,7 +642,6 @@ describe("the Orchestrator row's group", () => {
       ["ask", false],
       ["progress", true],
       ["waiting", true],
-      ["closed", false],
     ]);
   });
 
@@ -531,7 +686,13 @@ describe("the keyboard in the group", () => {
     press("ArrowRight");
     expect(focused()).toBe("lane:ask");
     press("ArrowRight");
+    expect(focused()).toBe("workspace:rounding");
+    // A Workspace is always open: → enters it, ← goes back to it, and ← on
+    // it goes to its lane — nothing folds it.
+    press("ArrowRight");
     expect(focused()).toBe("agent:r1");
+    press("ArrowLeft");
+    expect(focused()).toBe("workspace:rounding");
     press("ArrowLeft");
     expect(focused()).toBe("lane:ask");
     press("ArrowLeft");
@@ -546,16 +707,19 @@ describe("the keyboard in the group", () => {
       "true",
     );
     // A folded lane: → opens it, and only then enters it.
-    // r1, 処理中, i1, p1, 待機, research, v1, then 完了's heading.
-    for (let step = 0; step < 8; step += 1) press("ArrowDown");
-    expect(focused()).toBe("lane:closed");
-    press("ArrowRight");
-    expect(focused()).toBe("lane:closed");
-    press("ArrowRight");
+    // Down through the open lanes, their Workspaces and agents, to the last
+    // row: a done Workspace, in 待機 (there is no 完了 lane).
+    for (
+      let step = 0;
+      step < 30 && focused() !== "workspace:finished";
+      step += 1
+    )
+      press("ArrowDown");
     expect(focused()).toBe("workspace:finished");
-    // ← from a lane's heading goes to the Orchestrator row, and ← there folds
-    // the whole group.
     press("ArrowLeft");
+    expect(focused()).toBe("lane:waiting");
+    // ← from a lane's heading goes to the Orchestrator row, and ← there folds
+    // the whole group (an open lane folds first).
     press("ArrowLeft");
     press("ArrowLeft");
     expect(focused()).toBe("orchestrator");
@@ -568,16 +732,19 @@ describe("the keyboard in the group", () => {
 
   it("keeps the keyboard on a row whose lane changed, and on the heading of a lane folded under it", () => {
     const view = mount();
-    button("agent:i1")!.focus();
-    expect(focused()).toBe("agent:i1");
+    button("workspace:investigate")!.focus();
+    expect(focused()).toBe("workspace:investigate");
     // i1's work now waits for the person: its row moves to 要回答.
     view.update(
       snapshot(),
       board({ agentStates: { ...STATES, ...bound(["i1", 5, "answer"]) } }),
     );
-    expect(lanes()[0]!.items).toEqual(["agent:r1", "agent:i1"]);
-    expect(focused()).toBe("agent:i1");
-    expect(button("agent:i1")).toHaveAttribute("tabindex", "0");
+    expect(lanes()[0]!.items).toEqual([
+      "workspace:rounding",
+      "workspace:investigate",
+    ]);
+    expect(focused()).toBe("workspace:investigate");
+    expect(button("workspace:investigate")).toHaveAttribute("tabindex", "0");
     // Folding its lane with the mouse hands the keyboard to the heading.
     fireEvent.click(button("lane:ask")!);
     expect(focused()).toBe("lane:ask");
@@ -595,11 +762,14 @@ describe("a lane change under the pointer", () => {
     );
     // p1 is still drawn where it was; its row is live.
     expect(lanes().find((one) => one.lane === "progress")!.items).toEqual([
-      "agent:i1",
-      "agent:p1",
+      "workspace:investigate",
+      "workspace:review",
     ]);
     fireEvent.pointerLeave(group);
-    expect(lanes()[0]!.items).toEqual(["agent:r1", "agent:p1"]);
+    expect(lanes()[0]!.items).toEqual([
+      "workspace:rounding",
+      "workspace:review",
+    ]);
   });
 
   it("lands after the pointer has rested, and never while a button is held", () => {
@@ -614,16 +784,19 @@ describe("a lane change under the pointer", () => {
     act(() => {
       vi.advanceTimersByTime(POINTER_IDLE_MS * 2);
     });
-    expect(lanes()[0]!.items).toEqual(["agent:r1"]);
+    expect(lanes()[0]!.items).toEqual(["workspace:rounding"]);
     fireEvent.pointerUp(group);
     act(() => {
       vi.advanceTimersByTime(POINTER_IDLE_MS - 1);
     });
-    expect(lanes()[0]!.items).toEqual(["agent:r1"]);
+    expect(lanes()[0]!.items).toEqual(["workspace:rounding"]);
     act(() => {
       vi.advanceTimersByTime(1);
     });
-    expect(lanes()[0]!.items).toEqual(["agent:r1", "agent:p1"]);
+    expect(lanes()[0]!.items).toEqual([
+      "workspace:rounding",
+      "workspace:review",
+    ]);
   });
 
   it("holds back a new item too, and never one that has gone", () => {
@@ -636,15 +809,19 @@ describe("a lane change under the pointer", () => {
         ...value,
         workspaces: [
           ...value.workspaces.filter((one) => one.id !== "rounding"),
-          workspace("arrived", [agent("n1", "arrived", "working")], true),
+          workspace(
+            "arrived",
+            [agent("n1", "arrived", "working", { managed: true })],
+            true,
+          ),
         ],
       } as unknown as AppSnapshot,
       board(),
     );
-    expect(button("agent:r1")).toBeNull();
-    expect(button("agent:n1")).toBeNull();
+    expect(button("workspace:rounding")).toBeNull();
+    expect(button("workspace:arrived")).toBeNull();
     fireEvent.pointerLeave(group);
-    expect(button("agent:n1")).not.toBeNull();
+    expect(button("workspace:arrived")).not.toBeNull();
   });
 });
 
@@ -666,17 +843,20 @@ describe("a lane change once the board is read", () => {
     act(() => {
       vi.advanceTimersByTime(SETTLE_MS * 2);
     });
-    expect(lanes()[0]!.items).toEqual(["agent:r1"]);
+    expect(lanes()[0]!.items).toEqual(["workspace:rounding"]);
     // A change that stands lands after the settle time, not before.
     view.update(snapshot(), asked);
     act(() => {
       vi.advanceTimersByTime(SETTLE_MS - 1);
     });
-    expect(lanes()[0]!.items).toEqual(["agent:r1"]);
+    expect(lanes()[0]!.items).toEqual(["workspace:rounding"]);
     act(() => {
       vi.advanceTimersByTime(1);
     });
-    expect(lanes()[0]!.items).toEqual(["agent:r1", "agent:i1"]);
+    expect(lanes()[0]!.items).toEqual([
+      "workspace:rounding",
+      "workspace:investigate",
+    ]);
   });
 });
 
@@ -705,7 +885,7 @@ const railed = (value: AppSnapshot): AppSnapshot =>
  */
 describe("the rail and the expanded Sidebar", () => {
   const FOLDS_KEY = "devhub.sidebar.orchestratorFolds";
-  const LANE_IDS = ["ask", "progress", "waiting", "closed"] as const;
+  const LANE_IDS = ["ask", "progress", "waiting"] as const;
 
   /** Every row's box, from the tree down: what a row's y is made of. */
   const rowBoxes = () =>
@@ -870,5 +1050,53 @@ describe("the rail and the expanded Sidebar", () => {
     expect(growth?.[1]).not.toMatch(
       /translateY|translate\(|scale\(|top|margin/,
     );
+  });
+});
+
+describe("closing the orchestrator's Workspaces", () => {
+  it("closes a done Workspace from its row under the Orchestrator and the person's side of a mixed one, and marks one DevHub keeps 要整理 with why", () => {
+    const value = snapshot();
+    mount({
+      ...value,
+      workspaces: [
+        ...value.workspaces.map((one) =>
+          one.id === "review"
+            ? { ...one, agents: [...one.agents, agent("mine", "review")] }
+            : one,
+        ),
+        workspace("gone-too", [], true),
+      ],
+    } as unknown as AppSnapshot);
+    const finished = button("workspace:finished")!.closest("[role=treeitem]")!;
+    fireEvent.click(
+      within(finished as HTMLElement).getByRole("button", {
+        name: "Close finished",
+      }),
+    );
+    expect(closed).toHaveBeenLastCalledWith("finished");
+    const own = button("own:review")!.closest("[role=treeitem]")!;
+    fireEvent.click(
+      within(own as HTMLElement).getByRole("button", { name: "Close review" }),
+    );
+    expect(closed).toHaveBeenLastCalledWith("review");
+    expect(
+      screen.queryByRole("button", { name: "完了をすべて閉じる" }),
+    ).toBeNull();
+  });
+
+  it("marks a done Workspace DevHub keeps 要整理, the reason in its tooltip", () => {
+    mount(snapshot(), board({ tidy: { finished: "人のエージェントあり" } }));
+    const row =
+      button("workspace:finished")!.closest<HTMLElement>(".workspace-row")!;
+    expect(row.querySelector(".row-tidy")).toHaveTextContent("要整理");
+    expect(row.dataset["tooltipLines"]).toContain(
+      "要整理: 人のエージェントあり",
+    );
+    // Only under the Orchestrator row.
+    expect(
+      button("workspace:invoice")!
+        .closest(".workspace-row")!
+        .querySelector(".row-tidy"),
+    ).toBeNull();
   });
 });

@@ -4,12 +4,19 @@
  * after it waits for, said so DevHub can see it happen
  * (`docs/orchestrator.md`, "The plan").
  *
- * - **An item's state**: `issue-closed:`, `issue-reopened:`, `pr-merged:`,
- *   `pr-closed:` (closed unmerged), `pr-approved:` (review decision
- *   APPROVED), `checks-passed:` / `checks-failed:` (the pull request's head
- *   checks settled one way) — each of an Issue or a pull request, as
- *   `owner/repo#N` or its URL. Read off the GitHub poll, which reads the
- *   item by URL as it reads a task's links (`taskItemLinks`).
+ * - **An item changed**: `changed:` an Issue or a pull request
+ *   (`owner/repo#N` or its URL), met by any change DevHub reads to it after
+ *   the gate is armed — its state (closed, reopened, merged), a comment, a
+ *   review of any kind, a review thread opened or resolved, a label or an
+ *   assignee, commits pushed, its lane on a Project (`ItemChange`, compared
+ *   as read). One kind and not one per outcome (the person: 「全部 issue
+ *   changed と pr changed にする…無限に待つ可能性があるので」): a gate on
+ *   one outcome (`pr-approved`) waited for ever when another came (changes
+ *   requested). What changed is said when it is met, and the orchestrator
+ *   decides whether to wait again. Read off the GitHub poll, which reads
+ *   the item by URL as it reads a task's links (`taskItemLinks`).
+ * - **A pull request's checks**: `checks-passed:` / `checks-failed:` (its
+ *   head checks settled one way): CI, not the item's conversation.
  * - **A command**: `cmd:<shell> [every=10m]`, run on the machine of the
  *   gate's satisfier (or this one) every `every` (at least
  *   `CMD_MIN_EVERY_MS`), met when it exits 0.
@@ -43,21 +50,28 @@
  * Pure: parsing, words and the reading of facts.
  */
 
-/** The item conditions. */
-export const GATE_ITEM_KINDS = [
+import { findUrls } from "./urlText.js";
+
+/** A pull request's checks, settled one way. */
+export const GATE_ITEM_KINDS = ["checks-passed", "checks-failed"] as const;
+
+export type GateItemKind = (typeof GATE_ITEM_KINDS)[number];
+
+/**
+ * The item kinds there were, one per outcome: a stored gate with one is
+ * read as `changed:` (`conditionFrom`), and `--until` refuses them.
+ */
+const OLD_ITEM_KINDS = [
   "issue-closed",
   "issue-reopened",
   "pr-merged",
   "pr-closed",
   "pr-approved",
-  "checks-passed",
-  "checks-failed",
 ] as const;
-
-export type GateItemKind = (typeof GATE_ITEM_KINDS)[number];
 
 /** Every kind a gate takes, as a refusal lists them. */
 export const GATE_KINDS = [
+  "changed",
   ...GATE_ITEM_KINDS,
   "cmd",
   "time",
@@ -65,10 +79,33 @@ export const GATE_KINDS = [
   "lane-left",
 ] as const;
 
+/**
+ * What of an item a `changed:` condition compares, as read: everything
+ * DevHub reads of it. `updatedAt` is GitHub's: a comment, a review, a
+ * thread, a label, an assignee or a push moves it; the rest say what moved.
+ */
+export interface ItemChange {
+  readonly state: string;
+  readonly updatedAt?: string;
+  readonly review?: string;
+  readonly unresolved?: number;
+  readonly checks?: string;
+  readonly assignees: readonly string[];
+  /** `owner/7: In Progress`, each Project it is on. */
+  readonly lanes: readonly string[];
+}
+
 export type GateCondition =
   | {
-      readonly kind: GateItemKind;
+      readonly kind: "changed";
       /** Its GitHub URL, canonical (`https://github.com/o/r/issues/N`). */
+      readonly item: string;
+      /** The item as read when the gate was armed: what a change is from. */
+      readonly since?: ItemChange;
+    }
+  | {
+      readonly kind: GateItemKind;
+      /** Its GitHub URL, canonical (`https://github.com/o/r/pull/N`). */
       readonly item: string;
     }
   | {
@@ -155,10 +192,7 @@ export function duration(text: string): number | undefined {
   return n * unit;
 }
 
-const PULL_KINDS: ReadonlySet<GateItemKind> = new Set([
-  "pr-merged",
-  "pr-closed",
-  "pr-approved",
+const PULL_KINDS: ReadonlySet<string> = new Set([
   "checks-passed",
   "checks-failed",
 ]);
@@ -168,7 +202,10 @@ const PULL_KINDS: ReadonlySet<GateItemKind> = new Set([
  * pull request URL — as its canonical URL: an Issue's `issues/N`, a pull
  * request's `pull/N` (by the kind, for `owner/repo#N`).
  */
-export function gateItemUrl(text: string, kind: GateItemKind): string {
+export function gateItemUrl(
+  text: string,
+  kind: GateItemKind | "changed" | "lane-left",
+): string {
   const trimmed = text.trim();
   const short = /^([\w.-]+)\/([\w.-]+)#(\d+)$/u.exec(trimmed);
   if (short !== null)
@@ -188,7 +225,7 @@ export function gateItemUrl(text: string, kind: GateItemKind): string {
 
 /** A `lane-left:` item's canonical URL: `owner/repo#N` is read as an Issue. */
 function laneItemUrl(text: string): string {
-  return gateItemUrl(text, "issue-closed");
+  return gateItemUrl(text, "lane-left");
 }
 
 /** One `--until` of `task gate new`, as given; refused, with the kinds, when it does not read. */
@@ -214,6 +251,15 @@ export function parseGateCondition(
       refuse("lane-left: needs an item (lane-left:owner/repo#N, or its URL).");
     return { kind: "lane-left", item: laneItemUrl(rest) };
   }
+  if (kind === "changed") {
+    if (rest.trim() === "")
+      refuse("changed: needs an item (changed:owner/repo#N, or its URL).");
+    return { kind: "changed", item: gateItemUrl(rest, "changed") };
+  }
+  if ((OLD_ITEM_KINDS as readonly string[]).includes(kind))
+    refuse(
+      `--until ${JSON.stringify(text)}: ${kind}: is gone. An Issue or a pull request is waited on by changed:<item>, met by any change to it — closed, merged, a review of any kind, a comment, a thread, a push, a label, its lane — and what changed is said when it is met: then decide whether to wait again. One outcome alone (approved, merged) could be waited for for ever.`,
+    );
   if (kind === "task-done")
     refuse(
       `${JSON.stringify(text)}: another task is not a gate's condition but an edge of the plan: task after <this task> <that task>.`,
@@ -243,7 +289,7 @@ export function parseGateCondition(
     };
   }
   refuse(
-    `--until ${JSON.stringify(text)}: not a gate condition. It takes ${GATE_KINDS.map((one) => `${one}:`).join(", ")} (e.g. issue-closed:acme/web#123, cmd:'curl -fsS https://…' every=10m, time:2026-11-20T09:00, external:'Bob の返事').`,
+    `--until ${JSON.stringify(text)}: not a gate condition. It takes ${GATE_KINDS.map((one) => `${one}:`).join(", ")} (e.g. changed:acme/web#123, cmd:'curl -fsS https://…' every=10m, time:2026-11-20T09:00, external:'Bob の返事').`,
   );
 }
 
@@ -361,12 +407,8 @@ export function conditionWords(condition: GateCondition): string {
   }
 }
 
-const SHORT_WORDS: Record<GateItemKind, string> = {
-  "issue-closed": "が閉じたら",
-  "issue-reopened": "が開き直したら",
-  "pr-merged": "がマージされたら",
-  "pr-closed": "がマージされずに閉じたら",
-  "pr-approved": "が承認されたら",
+const SHORT_WORDS: Record<GateItemKind | "changed", string> = {
+  changed: "が変わったら",
   "checks-passed": "の checks が通ったら",
   "checks-failed": "の checks が落ちたら",
 };
@@ -427,20 +469,31 @@ export function itemConditionMet(
 ): boolean {
   if (facts === undefined) return false;
   switch (kind) {
-    case "issue-closed":
-      return facts.state !== "open";
-    case "issue-reopened":
-      return facts.state === "open";
-    case "pr-merged":
-      return facts.state === "merged";
-    case "pr-closed":
-      return facts.state === "closed";
-    case "pr-approved":
-      return facts.review === "approved";
     case "checks-passed":
       return facts.checks === "passing";
     case "checks-failed":
       return facts.checks === "failing";
+  }
+}
+
+/**
+ * Where a condition's target can be opened (the person: 「待つものの対象と
+ * か url にできるのはして」): an Issue or a pull request (`changed:`,
+ * `lane-left:`), a pull request's checks page (`checks-*:`), any URL in what
+ * an `external:` waits for. None for a command or a time.
+ */
+export function conditionUrls(condition: GateCondition): readonly string[] {
+  switch (condition.kind) {
+    case "changed":
+    case "lane-left":
+      return [condition.item];
+    case "checks-passed":
+    case "checks-failed":
+      return [`${condition.item}/checks`];
+    case "external":
+      return findUrls(condition.what).map((one) => one.href);
+    default:
+      return [];
   }
 }
 
@@ -488,11 +541,95 @@ export function conditionFrom(value: unknown): GateCondition | undefined {
       : undefined;
   }
   const item = record["item"];
-  return (GATE_ITEM_KINDS as readonly unknown[]).includes(kind) &&
-    typeof item === "string" &&
-    /^https:\/\/github\.com\//u.test(item)
+  if (typeof item !== "string" || !/^https:\/\/github\.com\//u.test(item))
+    return undefined;
+  // One kind per outcome, from before `changed:`: read as `changed:`, its
+  // change counted from the first reading of the item once it is armed.
+  if (
+    kind === "changed" ||
+    (OLD_ITEM_KINDS as readonly unknown[]).includes(kind)
+  ) {
+    const since = kind === "changed" ? changeFrom(record["since"]) : undefined;
+    return { kind: "changed", item, ...(since === undefined ? {} : { since }) };
+  }
+  return (GATE_ITEM_KINDS as readonly unknown[]).includes(kind)
     ? { kind: kind as GateItemKind, item }
     : undefined;
+}
+
+function changeFrom(value: unknown): ItemChange | undefined {
+  if (typeof value !== "object" || value === null) return undefined;
+  const record = value as Record<string, unknown>;
+  const strings = (one: unknown) =>
+    Array.isArray(one) ? one.filter((each) => typeof each === "string") : [];
+  if (typeof record["state"] !== "string") return undefined;
+  return {
+    state: record["state"],
+    ...(typeof record["updatedAt"] === "string"
+      ? { updatedAt: record["updatedAt"] }
+      : {}),
+    ...(typeof record["review"] === "string"
+      ? { review: record["review"] }
+      : {}),
+    ...(typeof record["unresolved"] === "number"
+      ? { unresolved: record["unresolved"] }
+      : {}),
+    ...(typeof record["checks"] === "string"
+      ? { checks: record["checks"] }
+      : {}),
+    assignees: strings(record["assignees"]),
+    lanes: strings(record["lanes"]),
+  };
+}
+
+const REVIEW_WORDS: Record<string, string> = {
+  approved: "承認",
+  changes_requested: "変更要求",
+  review_required: "レビュー待ち",
+  none: "なし",
+};
+
+/**
+ * What changed between two readings of an item, in words — 「PR #9: レビュー
+ * 承認→変更要求、未解決 0→2」 — or undefined when nothing did. A change only
+ * GitHub's `updatedAt` saw (a comment, a push, a label) is 「更新あり
+ * (コメント・コミット・ラベルなど)」: DevHub does not read the comment, the
+ * agent does (`gh`).
+ */
+export function changeWords(
+  item: string,
+  before: ItemChange,
+  now: ItemChange,
+): string | undefined {
+  const parts: string[] = [];
+  const from = (a: unknown, b: unknown) => `${String(a)}→${String(b)}`;
+  if (before.state !== now.state)
+    parts.push(`状態 ${from(before.state, now.state)}`);
+  if ((before.review ?? "none") !== (now.review ?? "none"))
+    parts.push(
+      `レビュー ${from(REVIEW_WORDS[before.review ?? "none"] ?? before.review, REVIEW_WORDS[now.review ?? "none"] ?? now.review)}`,
+    );
+  if ((before.unresolved ?? 0) !== (now.unresolved ?? 0))
+    parts.push(`未解決 ${from(before.unresolved ?? 0, now.unresolved ?? 0)}`);
+  if ((before.checks ?? "none") !== (now.checks ?? "none"))
+    parts.push(`checks ${from(before.checks ?? "none", now.checks ?? "none")}`);
+  if (before.lanes.join(", ") !== now.lanes.join(", "))
+    parts.push(
+      `レーン ${from(before.lanes.join(", ") || "なし", now.lanes.join(", ") || "なし")}`,
+    );
+  if (
+    [...before.assignees].sort().join(",") !==
+    [...now.assignees].sort().join(",")
+  )
+    parts.push(
+      `アサイン ${from(before.assignees.join(",") || "なし", now.assignees.join(",") || "なし")}`,
+    );
+  if (parts.length === 0 && before.updatedAt !== now.updatedAt)
+    parts.push("更新あり (コメント・コミット・ラベルなど)");
+  if (parts.length === 0) return undefined;
+  const kind = /\/pull\//u.test(item) ? "PR" : "Issue";
+  const number = /\/(\d+)$/u.exec(item)?.[1] ?? "";
+  return `${kind} #${number}: ${parts.join("、")}`;
 }
 
 /** A satisfier read back; undefined when it does not read. */

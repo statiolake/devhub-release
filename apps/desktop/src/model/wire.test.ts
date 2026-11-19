@@ -755,28 +755,27 @@ describe("an Agent's terminal, across the wire", () => {
     return model;
   }
 
-  it("projects the Agent's terminal, its session, and which one is on screen", async () => {
+  it("projects the right area: shown, its share, its Workspace's tab, and what is on screen", async () => {
     const model = await withAgent();
-    model.agentTerminalOpened(AG, AG, { focus: true });
-    model.resizeAgentTerminal(AG, 0.3);
+    const workspaceId = model.agent(AG)!.workspaceId;
+    model.showSideArea(true, { workspaceId, tab: "browser", focus: true });
+    model.resizeSideArea(0.3);
     const wire = snapshotWire(
       model.snapshot(),
       "ready",
       () => undefined,
       () => undefined,
     );
-    expect(wire.visibleTerminal).toBe(AG);
-    expect(wire.paneFocus).toBe(AG);
-    const agent = wire.workspaces
-      .flatMap((one) => one.agents)
-      .find((one) => one.id === AG);
-    expect(agent).toMatchObject({
-      terminal: { id: AG, session: `tm-${AG}`, open: true },
-      terminalShare: 0.3,
-    });
+    expect(wire.sideShown).toBe(true);
+    expect(wire.sideShare).toBe(0.3);
+    expect(wire.visibleSide).toEqual({ workspaceId, tab: "browser" });
+    expect(wire.sideFocus).toBe(true);
+    expect(wire.workspaces.find((one) => one.id === workspaceId)?.sideTab).toBe(
+      "browser",
+    );
   });
 
-  it("says nothing about an Agent with no terminal", async () => {
+  it("says nothing of a right area that is hidden, at its default, on its terminal", async () => {
     const model = await withAgent();
     const wire = snapshotWire(
       model.snapshot(),
@@ -784,13 +783,13 @@ describe("an Agent's terminal, across the wire", () => {
       () => undefined,
       () => undefined,
     );
-    const agent = wire.workspaces
-      .flatMap((one) => one.agents)
-      .find((one) => one.id === AG);
-    expect(agent?.terminal).toBeUndefined();
-    expect(agent?.terminalShare).toBeUndefined();
-    expect(wire.visibleTerminal).toBeUndefined();
-    expect(wire.paneFocus).toBeUndefined();
+    expect(wire.sideShown).toBeUndefined();
+    expect(wire.sideShare).toBeUndefined();
+    expect(wire.visibleSide).toBeUndefined();
+    expect(wire.sideFocus).toBeUndefined();
+    expect(wire.workspaces.every((one) => one.sideTab === undefined)).toBe(
+      true,
+    );
   });
 
   it("takes an Agent's metadata and its way back to DevHub's label, and refuses a pair it could not keep", () => {
@@ -843,49 +842,23 @@ describe("an Agent's terminal, across the wire", () => {
     expect(() => manage("yes")).toThrow(InvalidIntent);
   });
 
-  it("takes the divider's resize, and refuses a share it could not be", () => {
+  it("takes the right area's divider and its button, and refuses what they could not be", () => {
     const resize = (share: unknown) =>
-      intentFromWire({
-        type: "resize_agent_terminal",
-        agentId: AG,
-        share,
-      } as AppIntentWire);
-    expect(resize(0.3)).toEqual({
-      type: "resize_agent_terminal",
-      agentId: AG,
-      share: 0.3,
-    });
+      intentFromWire({ type: "resize_side_area", share } as AppIntentWire);
+    expect(resize(0.3)).toEqual({ type: "resize_side_area", share: 0.3 });
     expect(() => resize(0.95)).toThrow(InvalidIntent);
     expect(() => resize("0.5")).toThrow(InvalidIntent);
-    expect(() =>
+    const shown = (value: unknown) =>
       intentFromWire({
-        type: "resize_agent_terminal",
-        agentId: "nope",
-        share: 0.3,
-      } as AppIntentWire),
-    ).toThrow(InvalidIntent);
-  });
-
-  it("takes the split's level divider as its own, and refuses a flag that is not one", () => {
-    const resize = (stacked: unknown) =>
-      intentFromWire({
-        type: "resize_agent_terminal",
-        agentId: AG,
-        share: 0.3,
-        stacked,
+        type: "side_area_shown",
+        shown: value,
       } as AppIntentWire);
-    expect(resize(true)).toEqual({
-      type: "resize_agent_terminal",
-      agentId: AG,
-      share: 0.3,
-      stacked: true,
+    expect(shown(true)).toEqual({
+      type: "side_area_shown",
+      shown: true,
+      focus: false,
     });
-    expect(resize(false)).toEqual({
-      type: "resize_agent_terminal",
-      agentId: AG,
-      share: 0.3,
-    });
-    expect(() => resize("yes")).toThrow(InvalidIntent);
+    expect(() => shown("yes")).toThrow(InvalidIntent);
   });
 });
 

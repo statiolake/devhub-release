@@ -3,12 +3,11 @@
  * and Forward.
  *
  * The Orchestrator row is one selection, but the pane on it is a small stack
- * of its own — the questions or the plan's diagram with a task pushed over
- * either, or the Terminal tab beside them — and opening a task is going
- * somewhere, the
- * way following a link is. So a history entry on the Orchestrator row is the
- * selection *and* this view (`AppModel`), and Back from a task is the page
- * it was opened from.
+ * of its own — the plan's diagram, a node's popover over it, a task's full
+ * page pushed over it, or the Terminal tab beside them — and opening one is
+ * going somewhere, the way following a link is. So a history entry on the
+ * Orchestrator row is the selection *and* this view (`AppModel`), and Back
+ * from a task's page is the diagram (and its popover) it was opened from.
  *
  * Only identity is here: which task, or the Terminal tab. How the place
  * looked —
@@ -23,8 +22,6 @@ import type { OrchestratorPlaceWire } from "../ipc/appShell.js";
 
 export type OrchestratorView = OrchestratorPlaceWire;
 
-export const BOARD_VIEW: OrchestratorView = { kind: "board" };
-
 export const TERMINAL_VIEW: OrchestratorView = { kind: "terminal" };
 
 export const GRAPH_VIEW: OrchestratorView = { kind: "graph" };
@@ -34,30 +31,24 @@ export function sameOrchestratorView(
   right: OrchestratorView,
 ): boolean {
   switch (left.kind) {
-    case "board":
     case "terminal":
       return right.kind === left.kind;
     case "graph":
       return right.kind === "graph" && right.popover === left.popover;
     case "task":
-      return (
-        right.kind === "task" &&
-        right.id === left.id &&
-        right.from === left.from
-      );
+      return right.kind === "task" && right.id === left.id;
   }
 }
 
 /**
- * The page under a view pushed over one: the questions under a task, or the
- * diagram under one opened from it. A page under (the questions, the
- * diagram, the Terminal tab) is its own parent.
+ * The page under a view pushed over one: the diagram under a task's page
+ * and under a popover. A page under (the diagram, the Terminal tab) is its
+ * own parent.
  */
 export function parentView(view: OrchestratorView): OrchestratorView {
   if (view.kind === "graph")
     return view.popover === undefined ? view : GRAPH_VIEW;
-  if (view.kind !== "task") return view;
-  return view.from === "graph" ? GRAPH_VIEW : BOARD_VIEW;
+  return view.kind === "task" ? GRAPH_VIEW : view;
 }
 
 /**
@@ -86,8 +77,6 @@ export function orchestratorPlace(
   if (typeof value !== "object" || value === null) return undefined;
   const view = value as Record<string, unknown>;
   switch (view["kind"]) {
-    case "board":
-      return BOARD_VIEW;
     case "terminal":
       return TERMINAL_VIEW;
     case "graph":
@@ -99,11 +88,7 @@ export function orchestratorPlace(
       return typeof view["id"] === "number" &&
         Number.isSafeInteger(view["id"]) &&
         view["id"] > 0
-        ? {
-            kind: "task",
-            id: view["id"],
-            ...(view["from"] === "graph" ? { from: "graph" as const } : {}),
-          }
+        ? { kind: "task", id: view["id"] }
         : undefined;
     default:
       return undefined;

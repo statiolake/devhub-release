@@ -279,7 +279,9 @@ export function sourceOfTreeItem(
     treeItemId.slice(0, treeItemId.indexOf(":")),
     treeItemId.slice(treeItemId.indexOf(":") + 1),
   ];
-  if (kind === "workspace") return { kind: "workspace", id };
+  // `own:` is a managed Workspace's row among the person's (`WorkspaceRow`'s
+  // `side`): the same Workspace.
+  if (kind === "workspace" || kind === "own") return { kind: "workspace", id };
   if (kind !== "agent") return undefined;
   const owner = snapshot.workspaces.find((workspace) =>
     workspace.agents.some((agent) => agent.id === id),

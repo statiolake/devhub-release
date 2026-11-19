@@ -35,6 +35,8 @@ import {
 	type ConversationCommand,
 } from "../protocolAdapter.js";
 import { claudeHistoryLines } from "../resume.js";
+import { entryView } from "../../../cli/tell/service.js";
+import { forkActivity } from "../../../orchestrator/forks.js";
 import { ClaudeAdapter } from "./adapter.js";
 
 const FIXTURES = join(
@@ -1022,6 +1024,31 @@ describe("permission requests", () => {
 		expect(JSON.parse(line!).response.response.message).toMatch(/denied/);
 	});
 
+	it("never deny with an empty message, which the API refuses for the rest of the session", () => {
+		// claude 2.1.328 turns the deny's `message` into an `is_error`
+		// tool_result's content; an empty one fails every later request with
+		// 400 "tool_result: content cannot be empty if `is_error` is true".
+		for (const text of ["", "   "]) {
+			const adapter = askingForBash();
+			const [line] = adapter.encode({
+				kind: "answer",
+				request: requestId("perm"),
+				answer: { kind: "choice", choiceId: "deny", text },
+			});
+			expect(JSON.parse(line!)).toEqual({
+				type: "control_response",
+				response: {
+					subtype: "success",
+					request_id: "perm",
+					response: {
+						behavior: "deny",
+						message: "The person denied this in DevHub.",
+					},
+				},
+			});
+		}
+	});
+
 	it("close when the CLI cancels them", () => {
 		const adapter = askingForBash();
 		adapter.received(
@@ -1722,6 +1749,52 @@ describe("what DevHub does not know", () => {
 				text: 'claude 2.1.0 reported "weather"',
 				raw,
 			},
+		]);
+	});
+
+	it("knows claude 2.1.328's other events: says some, and passes the rest over quietly", () => {
+		const adapter = inTurn();
+		const system = (subtype: string, rest: object = {}) =>
+			adapter.received(
+				json({ type: "system", subtype, session_id: "s", uuid: "u", ...rest }),
+			);
+		system("notification", {
+			key: "k",
+			text: "Update available",
+			priority: "low",
+		});
+		system("memory_saved", { written_paths: ["/a", "/b"] });
+		system("agents_killed");
+		system("session_writes_lost", {
+			error_code: "ENOSPC",
+			lost: ["transcript"],
+		});
+		for (const quiet of [
+			"api_error",
+			"task_summary",
+			"post_turn_summary",
+			"session_state_changed",
+			"session_title_changed",
+			"task_list_statuses",
+			"turn_preempted",
+			"commands_changed",
+			"ui_toast",
+			"ui_some_future_pane",
+		])
+			system(quiet);
+		for (const type of ["keep_alive", "command_lifecycle", "tool_use_summary"])
+			adapter.received(json({ type, session_id: "s" }));
+		const notices = adapter.transcript.entries.flatMap((each) =>
+			each.kind === "notice" ? [[each.level, each.text]] : [],
+		);
+		expect(notices).toEqual([
+			["info", "Update available"],
+			["info", "Saved 2 memories"],
+			["info", "Background agents were stopped."],
+			[
+				"error",
+				"Claude could not save this session (ENOSPC): a resume may miss its last lines.",
+			],
 		]);
 	});
 
@@ -4513,7 +4586,7 @@ describe("the CLI's other system events", () => {
 			system("model_refusal_no_fallback", {
 				content: "The model declined to answer.",
 				level: "error",
-				apiRefusalExplanation: "policy",
+				api_refusal_explanation: "policy",
 			}),
 			system("stop_hook_summary", {
 				hookCount: 1,
@@ -4533,6 +4606,430 @@ describe("the CLI's other system events", () => {
 			["error", "The model declined to answer. (policy)"],
 			["warning", "A stop hook failed: lint failed"],
 		]);
+	});
+
+	describe("a model switch", () => {
+		const PRIMARY = "claude-opus-5-5";
+		const FALLBACK = "claude-opus-4-8";
+
+		function onPrimary(): ClaudeAdapter {
+			const adapter = new ClaudeAdapter("boot");
+			adapter.received(init({ model: PRIMARY }));
+			perform(adapter, {
+				kind: "send",
+				text: "go",
+				images: [],
+				origin: "person",
+			});
+			adapter.received(echo("go", "u-go"));
+			return adapter;
+		}
+
+		function nextTurn(adapter: ClaudeAdapter, model: string): void {
+			adapter.received(result());
+			perform(adapter, {
+				kind: "send",
+				text: "again",
+				images: [],
+				origin: "person",
+			});
+			adapter.received(init({ model }));
+			adapter.received(echo("again", "u-again"));
+		}
+
+		const shown = (adapter: ClaudeAdapter) =>
+			adapter.transcript.session.model.current;
+
+		it("after a refusal shows the fallback at once, says why, and stays on it for the session", () => {
+			const adapter = onPrimary();
+			adapter.received(
+				assistantLine("msg_refused", [{ type: "text", text: "I" }], null, {
+					message: {
+						id: "msg_refused",
+						role: "assistant",
+						model: PRIMARY,
+						content: [{ type: "text", text: "I" }],
+					},
+				}),
+			);
+			expect(shown(adapter)).toBe(PRIMARY);
+			adapter.received(
+				system("model_refusal_fallback", {
+					uuid: "u-fallback",
+					trigger: "refusal",
+					direction: "retry",
+					scope: "session",
+					original_model: PRIMARY,
+					fallback_model: FALLBACK,
+					request_id: "req_1",
+					api_refusal_category: "cyber",
+					api_refusal_explanation: null,
+					refused_user_message_uuid: "u-go",
+					content: "Opus 5.5 declined. Switched to Opus 4.8.",
+				}),
+			);
+			expect(shown(adapter)).toBe(FALLBACK);
+			expect(adapter.transcript.state).toMatchObject({ turn: "running" });
+			expect(notices(adapter)).toEqual([
+				[
+					"warning",
+					`Switched from ${PRIMARY} to ${FALLBACK}: ${PRIMARY} refused the answer (safety classifier, category cyber). The session continues on ${FALLBACK}.`,
+				],
+			]);
+			nextTurn(adapter, FALLBACK);
+			expect(shown(adapter)).toBe(FALLBACK);
+		});
+
+		it("after a subagent's refusal leaves the session's model as it was", () => {
+			const adapter = onPrimary();
+			adapter.received(
+				system("model_refusal_fallback", {
+					trigger: "refusal",
+					direction: "retry",
+					scope: "local",
+					original_model: PRIMARY,
+					fallback_model: FALLBACK,
+					request_id: null,
+					api_refusal_category: null,
+					content: "This response was generated by Opus 4.8 instead.",
+				}),
+			);
+			expect(shown(adapter)).toBe(PRIMARY);
+			expect(notices(adapter)).toEqual([
+				[
+					"warning",
+					`A subagent's answer came from ${FALLBACK}: ${PRIMARY} refused it (safety classifier). The session model is unchanged.`,
+				],
+			]);
+		});
+
+		it("for an overloaded model lasts the turn: the next turn shows the model the CLI names", () => {
+			const adapter = onPrimary();
+			adapter.received(
+				system("model_fallback", {
+					trigger: "overloaded",
+					original_model: PRIMARY,
+					fallback_model: FALLBACK,
+					content: "Opus 5.5 is overloaded. Switched to Opus 4.8.",
+				}),
+			);
+			expect(shown(adapter)).toBe(FALLBACK);
+			expect(notices(adapter)).toEqual([
+				[
+					"warning",
+					`Switched from ${PRIMARY} to ${FALLBACK} for this turn: ${PRIMARY} was overloaded. The next turn tries ${PRIMARY} again.`,
+				],
+			]);
+			nextTurn(adapter, PRIMARY);
+			expect(shown(adapter)).toBe(PRIMARY);
+		});
+
+		it("by a consent gate shows the fallback for the session", () => {
+			const adapter = onPrimary();
+			adapter.received(
+				system("model_consent_fallback", {
+					choice: "cancelled",
+					original_model: PRIMARY,
+					fallback_model: FALLBACK,
+					persisted_as_default: false,
+					content: "Switched to Opus 4.8.",
+				}),
+			);
+			expect(shown(adapter)).toBe(FALLBACK);
+			expect(notices(adapter)).toEqual([
+				[
+					"warning",
+					`Switched from ${PRIMARY} to ${FALLBACK}: its prompt was dismissed. The session continues on ${FALLBACK}.`,
+				],
+			]);
+		});
+
+		it("with no notice is shown from the model a top-level message answered with", () => {
+			const adapter = onPrimary();
+			const said = (id: string, model: string, parent: string | null = null) =>
+				adapter.received(
+					assistantLine(id, [], parent, {
+						message: {
+							id,
+							role: "assistant",
+							model,
+							content: [{ type: "text", text: "hi" }],
+						},
+					}),
+				);
+			// The same model under another name moves nothing.
+			said("msg_a", `${PRIMARY}-20261001`);
+			expect(shown(adapter)).toBe(PRIMARY);
+			// A subagent's model and the CLI's own messages are not the session's.
+			said("msg_b", "claude-haiku-4-5", "toolu_agent");
+			said("msg_c", "<synthetic>");
+			expect(shown(adapter)).toBe(PRIMARY);
+			said("msg_d", FALLBACK);
+			expect(shown(adapter)).toBe(FALLBACK);
+			expect(notices(adapter)).toEqual([]);
+		});
+
+		// The refused partial: a text block and a call, under uuids of one
+		// message (derived per block, alike in their first 24 characters).
+		const REFUSED_TEXT = "11111111-2222-4333-8444-000000000001";
+		const REFUSED_CALL = "11111111-2222-4333-8444-000000000002";
+		const refusedLines = (): string[] => [
+			assistantLine("msg_refused", [], null, {
+				uuid: REFUSED_TEXT,
+				message: {
+					id: "msg_refused",
+					role: "assistant",
+					model: PRIMARY,
+					content: [{ type: "text", text: "Here is the exploit" }],
+					usage: { input_tokens: 10, output_tokens: 90_000 },
+				},
+			}),
+			assistantLine("msg_refused", [], null, {
+				uuid: REFUSED_CALL,
+				message: {
+					id: "msg_refused",
+					role: "assistant",
+					model: PRIMARY,
+					content: [toolUse("toolu_refused", "Bash", { command: "nmap" })],
+					usage: { input_tokens: 10, output_tokens: 90_000 },
+				},
+			}),
+		];
+		const retraction = (): string =>
+			system("model_refusal_fallback", {
+				trigger: "refusal",
+				direction: "retry",
+				scope: "session",
+				original_model: PRIMARY,
+				fallback_model: FALLBACK,
+				request_id: "req_1",
+				api_refusal_category: "cyber",
+				retracted_message_uuids: [REFUSED_TEXT, REFUSED_CALL],
+				refused_user_message_uuid: "u-go",
+				content: "Switched to Opus 4.8.",
+			});
+		const answerLine = (): string =>
+			assistantLine("msg_answer", [], null, {
+				uuid: "99999999-2222-4333-8444-000000000001",
+				message: {
+					id: "msg_answer",
+					role: "assistant",
+					model: FALLBACK,
+					content: [{ type: "text", text: "I can't help with that." }],
+					usage: { input_tokens: 10, output_tokens: 5 },
+				},
+			});
+		const ids = (adapter: ClaudeAdapter) =>
+			adapter.transcript.entries.map((each) => each.id);
+
+		function retracted(): { adapter: ClaudeAdapter; lines: string[] } {
+			const adapter = onPrimary();
+			const before = adapter.received(
+				assistantLine("msg_before", [], null, {
+					uuid: "00000000-aaaa-4333-8444-000000000001",
+					message: {
+						id: "msg_before",
+						role: "assistant",
+						model: PRIMARY,
+						content: [{ type: "text", text: "Looking." }],
+						usage: { input_tokens: 10, output_tokens: 20 },
+					},
+				}),
+			);
+			void before;
+			const lines = [...refusedLines(), retraction(), answerLine()];
+			for (const line of lines) adapter.received(line);
+			return { adapter, lines };
+		}
+
+		it("takes the refused partial answer out of the conversation, folded into the notice", () => {
+			const adapter = onPrimary();
+			for (const line of refusedLines()) adapter.received(line);
+			expect(ids(adapter)).toContain("tool:toolu_refused");
+			expect(adapter.transcript.usage?.contextTokens).toBe(90_010);
+			adapter.received(retraction());
+			expect(ids(adapter)).not.toContain("assistant:msg_refused:0");
+			expect(ids(adapter)).not.toContain("tool:toolu_refused");
+			const notice = adapter.transcript.entries.find(
+				(each): each is NoticeEntry => each.kind === "notice",
+			);
+			expect(notice?.folded?.map((each) => each.id)).toEqual([
+				"assistant:msg_refused:0",
+				"tool:toolu_refused",
+			]);
+			// The refused message's size is not the conversation's.
+			expect(adapter.transcript.usage?.contextTokens).toBeUndefined();
+			// What the CLI says of the call afterwards is not drawn either.
+			adapter.received(toolResult("toolu_refused", "tombstoned"));
+			expect(ids(adapter)).not.toContain("tool:toolu_refused");
+			expect(skippedLines(adapter)).toEqual([]);
+			adapter.received(answerLine());
+			expect(adapter.transcript.usage?.contextTokens).toBe(15);
+			const last = adapter.transcript.entries.findLast(
+				(each) => each.kind === "assistant",
+			);
+			expect(last).toMatchObject({
+				blocks: [{ kind: "text", markdown: "I can't help with that." }],
+			});
+		});
+
+		it("goes back to the size the conversation had before the refused message", () => {
+			const { adapter } = retracted();
+			expect(adapter.transcript.usage?.contextTokens).toBe(15);
+			const fresh = onPrimary();
+			fresh.received(
+				assistantLine("msg_before", [], null, {
+					message: {
+						id: "msg_before",
+						role: "assistant",
+						model: PRIMARY,
+						content: [{ type: "text", text: "Looking." }],
+						usage: { input_tokens: 10, output_tokens: 20 },
+					},
+				}),
+			);
+			for (const line of refusedLines()) fresh.received(line);
+			fresh.received(retraction());
+			expect(fresh.transcript.usage?.contextTokens).toBe(30);
+		});
+
+		it("reads the same when the journal is replayed", () => {
+			const { adapter: live, lines } = retracted();
+			const replayed = onPrimary();
+			replayed.received(
+				assistantLine("msg_before", [], null, {
+					uuid: "00000000-aaaa-4333-8444-000000000001",
+					message: {
+						id: "msg_before",
+						role: "assistant",
+						model: PRIMARY,
+						content: [{ type: "text", text: "Looking." }],
+						usage: { input_tokens: 10, output_tokens: 20 },
+					},
+				}),
+			);
+			for (const line of lines) replayed.received(line);
+			expect(replayed.transcript).toEqual(live.transcript);
+			expect(ids(replayed)).not.toContain("tool:toolu_refused");
+		});
+
+		it("is left out of what `agent read` and a fork's summary read", () => {
+			const { adapter } = retracted();
+			const texts = adapter.transcript.entries.flatMap((each) =>
+				each.kind === "assistant"
+					? each.blocks.flatMap((block) =>
+							block.kind === "text" ? [block.markdown] : [],
+						)
+					: [],
+			);
+			expect(texts).toEqual(["Looking.", "I can't help with that."]);
+			// `agent read`'s lines: the notice, never the refused words.
+			const read = adapter.transcript.entries
+				.map((each) => entryView(each, true, "a1")?.text)
+				.filter((line) => line !== undefined)
+				.join("\n");
+			expect(read).toContain("I can't help with that.");
+			expect(read).toContain(`Switched from ${PRIMARY} to ${FALLBACK}`);
+			expect(read).not.toContain("exploit");
+			expect(read).not.toContain("nmap");
+			expect(forkActivity(adapter.transcript.entries)).toBe(
+				"I can't help with that.",
+			);
+		});
+
+		it("takes it out of a resumed session too, from the session file's own record", () => {
+			const record = (fields: Record<string, unknown>) =>
+				json({
+					isSidechain: false,
+					sessionId: SESSION,
+					timestamp: "2026-11-18T10:00:00.000Z",
+					...fields,
+				});
+			const file = [
+				record({
+					type: "user",
+					uuid: "u1",
+					parentUuid: null,
+					message: { role: "user", content: "scan it" },
+				}),
+				record({
+					type: "assistant",
+					uuid: REFUSED_TEXT,
+					parentUuid: "u1",
+					message: {
+						id: "msg_refused",
+						role: "assistant",
+						model: PRIMARY,
+						content: [{ type: "text", text: "Here is the exploit" }],
+					},
+				}),
+				record({
+					type: "system",
+					subtype: "model_refusal_fallback",
+					uuid: "s1",
+					parentUuid: REFUSED_TEXT,
+					trigger: "refusal",
+					direction: "retry",
+					scope: "session",
+					content: "Switched to Opus 4.8.",
+					level: "warning",
+					originalModel: PRIMARY,
+					fallbackModel: FALLBACK,
+					requestId: "req_1",
+					apiRefusalCategory: "cyber",
+					retractedMessageUuids: [REFUSED_TEXT],
+				}),
+				record({
+					type: "assistant",
+					uuid: "a2",
+					parentUuid: "s1",
+					message: {
+						id: "msg_answer",
+						role: "assistant",
+						model: FALLBACK,
+						content: [{ type: "text", text: "I can't help with that." }],
+					},
+				}),
+			].join("\n");
+			const adapter = new ClaudeAdapter("boot");
+			for (const line of claudeHistoryLines(SESSION, file))
+				adapter.received(line);
+			expect(ids(adapter)).not.toContain("assistant:msg_refused:0");
+			const notice = adapter.transcript.entries.find(
+				(each): each is NoticeEntry => each.kind === "notice",
+			);
+			expect(notice?.text).toContain(`Switched from ${PRIMARY} to ${FALLBACK}`);
+			expect(notice?.folded?.map((each) => each.id)).toEqual([
+				"assistant:msg_refused:0",
+			]);
+			expect(adapter.transcript.session.model.current).toBe(FALLBACK);
+		});
+
+		it("does not undo a model picked here while the turn still answers on the old one", () => {
+			const adapter = onPrimary();
+			const [line] = configure(adapter, "model", "claude-sonnet-5");
+			adapter.received(
+				json({
+					type: "control_response",
+					response: {
+						subtype: "success",
+						request_id: JSON.parse(line!).request_id as string,
+					},
+				}),
+			);
+			expect(shown(adapter)).toBe("claude-sonnet-5");
+			adapter.received(
+				assistantLine("msg_old", [], null, {
+					message: {
+						id: "msg_old",
+						role: "assistant",
+						model: PRIMARY,
+						content: [{ type: "text", text: "still here" }],
+					},
+				}),
+			);
+			expect(shown(adapter)).toBe("claude-sonnet-5");
+		});
 	});
 
 	it("draw a change the CLI made to the repository as a quiet line saying what it did, on which branch", () => {
@@ -5555,6 +6052,87 @@ describe("moving what the turn waits on to the background", () => {
 	});
 });
 
+describe("a Workflow call", () => {
+	function running(): ClaudeAdapter {
+		const adapter = inTurn();
+		adapter.received(
+			assistantLine("m", [
+				toolUse("toolu_01RKB39xUL6X9SrfrG4eqyvo", "Workflow", {
+					script: "export const meta = { name: 'greet' }",
+				}),
+			]),
+		);
+		return adapter;
+	}
+	const WORKFLOW = "tool:toolu_01RKB39xUL6X9SrfrG4eqyvo";
+	const lines = fixture("claude-workflow-run.capture.ndjson");
+
+	it("follows the run's phases and agents as the CLI reports them", () => {
+		const adapter = running();
+		play(adapter, lines.slice(0, 2));
+		const live = (entry(adapter, WORKFLOW) as ToolEntry).workflow!;
+		expect(live).toMatchObject({
+			name: "greet",
+			description:
+				"Draft a haiku about red and blue in parallel, then pick the better one",
+			state: "running",
+			phases: [
+				{ index: 1, title: "Draft" },
+				{ index: 2, title: "Pick" },
+			],
+		});
+		expect(live.agents.map((each) => [each.label, each.state])).toEqual([
+			["haiku:red", "running"],
+			["haiku:blue", "queued"],
+		]);
+		expect((entry(adapter, WORKFLOW) as ToolEntry).background?.state).toBe(
+			"running",
+		);
+	});
+
+	it("keeps the last rows through a progress tick that carries none, and ends with the final rows", () => {
+		const adapter = running();
+		play(adapter, lines);
+		const done = (entry(adapter, WORKFLOW) as ToolEntry).workflow!;
+		expect(done.state).toBe("completed");
+		expect(done.summary).toBe(
+			'Dynamic workflow "Draft a haiku about red and blue in parallel, then pick the better one" completed',
+		);
+		expect(done.tokens).toBe(84620);
+		expect(
+			done.agents.map((each) => [each.label, each.phase, each.state]),
+		).toEqual([
+			["haiku:red", 1, "done"],
+			["haiku:blue", 1, "done"],
+			["pick", 2, "done"],
+		]);
+		expect(done.agents[0]!.result).toMatch(/^Red lantern glows/);
+	});
+
+	it("reads a row it does not know as no row, and goes on", () => {
+		const adapter = running();
+		adapter.received(
+			json({
+				type: "system",
+				subtype: "task_progress",
+				task_id: "w",
+				tool_use_id: "toolu_01RKB39xUL6X9SrfrG4eqyvo",
+				workflow_progress: [
+					{ type: "workflow_hologram", index: 1 },
+					{ type: "workflow_agent", label: "no index" },
+					{ type: "workflow_agent", index: 3, state: "error", error: "boom" },
+				],
+				session_id: "s",
+			}),
+		);
+		const run = (entry(adapter, WORKFLOW) as ToolEntry).workflow!;
+		expect(run.agents).toMatchObject([
+			{ index: 3, label: "Agent 3", state: "failed", error: "boom" },
+		]);
+		expect(skippedLines(adapter)).toEqual([]);
+	});
+});
+
 describe("the person's answer to AskUserQuestion", () => {
 	const QUESTIONS = [
 		{
@@ -5741,6 +6319,51 @@ describe("the person's answer to AskUserQuestion", () => {
 		);
 		expect(entry(adapter, "answer:toolu_q")).toMatchObject({
 			answers: [{ chosen: ["Search", "Export"], written: undefined }],
+		});
+	});
+
+	/** The CLI's own SDK schema of a permission answer's deny (claude 2.1.328): `{behavior: "deny", message: string, interrupt?, toolUseID?, decisionClassification?}`. */
+	function declined(text: string | undefined): unknown {
+		const adapter = inTurn();
+		adapter.received(
+			assistantLine("m", [
+				toolUse("toolu_q", "AskUserQuestion", { questions: QUESTIONS }),
+			]),
+		);
+		adapter.received(
+			canUseTool("q", {
+				tool_name: "AskUserQuestion",
+				input: { questions: QUESTIONS },
+				tool_use_id: "toolu_q",
+			}),
+		);
+		const [line] = adapter.encode({
+			kind: "answer",
+			request: requestId("q"),
+			answer: { kind: "choice", choiceId: "deny", text },
+		});
+		return JSON.parse(line!);
+	}
+
+	it("is declined with a message that is never empty, whatever the person wrote", () => {
+		for (const text of [undefined, "", "  \n"]) {
+			expect(declined(text)).toEqual({
+				type: "control_response",
+				response: {
+					subtype: "success",
+					request_id: "q",
+					response: {
+						behavior: "deny",
+						message: "The person declined to answer these questions in DevHub.",
+					},
+				},
+			});
+		}
+	});
+
+	it("is declined with the person's own words when they gave some", () => {
+		expect(declined(" not now ")).toMatchObject({
+			response: { response: { behavior: "deny", message: "not now" } },
 		});
 	});
 

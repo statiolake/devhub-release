@@ -308,6 +308,57 @@ export interface ToolEntry {
    * mode's classifier), not by the person: who refused it and why.
    */
   readonly denial: Denial | undefined;
+  /**
+   * Set on a call that runs a workflow (Claude's Workflow tool): its phases
+   * and agents as the CLI last reported them, live and after a resume.
+   */
+  readonly workflow?: WorkflowRun | undefined;
+}
+
+/** A multi-agent workflow a call started, as its CLI reports it. */
+export interface WorkflowRun {
+  /** The script's own name (`meta.name`). */
+  readonly name: string | undefined;
+  /** What it is for, in its own words. */
+  readonly description: string | undefined;
+  readonly state: "running" | "completed" | "failed" | "stopped";
+  /** In the script's order; an agent's `phase` is one of their indexes. */
+  readonly phases: readonly WorkflowPhase[];
+  readonly agents: readonly WorkflowAgent[];
+  /** The CLI's line about how it ended, or its error. */
+  readonly summary: string | undefined;
+  readonly tokens: number | undefined;
+  /** Wall time so far, or in all once it ended. */
+  readonly durationMs: number | undefined;
+  /** When it started, in ms since the epoch, by the CLI's clock. */
+  readonly startedAt: number | undefined;
+}
+
+export interface WorkflowPhase {
+  readonly index: number;
+  readonly title: string;
+}
+
+export interface WorkflowAgent {
+  readonly index: number;
+  readonly label: string;
+  readonly phase: number | undefined;
+  /** `queued`: waiting for a slot; `skipped`: the script passed it over. */
+  readonly state: "queued" | "running" | "done" | "failed" | "skipped";
+  readonly agentId: string | undefined;
+  readonly model: string | undefined;
+  readonly tokens: number | undefined;
+  readonly toolCalls: number | undefined;
+  readonly durationMs: number | undefined;
+  readonly startedAt: number | undefined;
+  readonly lastProgressAt: number | undefined;
+  /** What it last did: its last tool's summary, else the tool's name. */
+  readonly activity: string | undefined;
+  /** The start of what it was asked. */
+  readonly prompt: string | undefined;
+  /** The start of what it returned. */
+  readonly result: string | undefined;
+  readonly error: string | undefined;
 }
 
 export interface Denial {
@@ -407,6 +458,12 @@ export interface NoticeEntry {
   readonly text: string;
   /** The event as the CLI printed it, when the notice is about an event. */
   readonly raw: JsonValue | undefined;
+  /**
+   * What the CLI took back from the conversation and this notice keeps
+   * folded away, as it stood (`retracted`): a refused partial answer that
+   * a fallback model answered again. Drawn only when the person opens it.
+   */
+  readonly folded?: readonly TranscriptEntry[];
 }
 
 /**
@@ -1105,6 +1162,12 @@ export type ConversationEvent =
    */
   | { readonly type: "rewound"; readonly from: EntryId }
   /**
+   * The CLI took these entries back (a refused partial answer it answered
+   * again on another model): they, and any entry under them, are no longer
+   * part of the conversation. A notice keeps them folded (`folded`).
+   */
+  | { readonly type: "retracted"; readonly entries: readonly EntryId[] }
+  /**
    * The Agent went on with another session of its CLI (`/resume`): every
    * entry, and the usage, belonged to the one it left. What the other session
    * holds follows as entries.
@@ -1336,6 +1399,29 @@ export class TranscriptFold {
           foregroundTasks: [],
         };
         return;
+      case "retracted": {
+        const gone = new Set(event.entries);
+        // An entry under a call that goes, goes with it.
+        for (const entry of this.#entries) {
+          const parent = parentOf(entry);
+          if (parent !== null && gone.has(parent)) gone.add(entry.id);
+        }
+        this.#entries = this.#entries.filter((entry) => !gone.has(entry.id));
+        this.#owned = true;
+        this.#index = undefined;
+        this.#transcript = {
+          ...transcript,
+          entries: this.#entries,
+          requests: transcript.requests.filter(
+            (request) =>
+              request.entry === undefined || !gone.has(request.entry),
+          ),
+          foregroundTasks: transcript.foregroundTasks.filter(
+            (task) => !gone.has(task.call),
+          ),
+        };
+        return;
+      }
       case "session-switched": {
         const open = transcript.requests[0];
         if (open !== undefined) {
@@ -1582,7 +1668,7 @@ function unknownEvent(event: never): never {
   );
 }
 
-function parentOf(entry: TranscriptEntry): EntryId | null {
+export function parentOf(entry: TranscriptEntry): EntryId | null {
   return entry.kind === "turn-end" ? null : entry.parent;
 }
 

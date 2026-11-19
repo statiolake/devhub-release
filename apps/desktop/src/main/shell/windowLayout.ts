@@ -36,10 +36,11 @@
 import type { TitleBarMode } from "../../model/config.js";
 import { BOARD_DEFAULT_SHARE } from "../../model/appModel.js";
 import {
-	placeTerminal,
-	placeTerminalBelow,
-	type TerminalPlacement,
-} from "../../model/agentTerminal.js";
+	placeSide,
+	placeSideBelow,
+	type SidePlacement,
+	type SideTab,
+} from "../../model/sideArea.js";
 
 /**
  * `--titlebar-height`: the band the traffic lights sit in, either chrome.
@@ -183,7 +184,16 @@ export type KeyboardHalf =
 	| "agents"
 	| "sidebar"
 	/** The Agent's terminal, beside it (`model/agentTerminal.ts`). */
-	| { readonly terminal: string };
+	/**
+	 * The right area beside the Agent (`model/sideArea.ts`), by its
+	 * Workspace: its terminal, its browser's page, or its own chrome — the
+	 * tab strip and the browser's toolbar, while the address is typed, or
+	 * the strip's empty state.
+	 */
+	| {
+			readonly side: string;
+			readonly part: "terminal" | "page" | "chrome";
+	  };
 
 /** Everything about the arrangement that is not the window's own size. */
 export interface LayoutState {
@@ -208,13 +218,22 @@ export interface LayoutState {
 	 */
 	readonly boardShare?: number;
 	/**
-	 * The Agent terminal drawn with the Agent `surface` shows, and the share
-	 * it takes: of the content width right of a full Agent, or of the split's
-	 * right half's height under its Agent. Absent is no terminal; the
-	 * editor alone shows no Agent and so never one. See
-	 * `model/agentTerminal.ts`.
+	 * The right area drawn beside the full Agent `surface` shows: its
+	 * Workspace, the share of the content width it takes, which tab is in
+	 * front, the Workspace's terminal page on the ターミナル tab (by editor
+	 * key: the same page the Workspace's row shows full) and how tall the
+	 * area's own chrome is over its content — the tab strip, and on the
+	 * ブラウザ tab the toolbar and what the pane says under it, as the page
+	 * measured. Absent is no right area: hidden, or no full Agent on screen.
+	 * See `model/sideArea.ts`.
 	 */
-	readonly terminal?: { readonly terminalId: string; readonly share: number };
+	readonly side?: {
+		readonly workspaceId: string;
+		readonly share: number;
+		readonly tab: SideTab;
+		readonly terminalKey?: string;
+		readonly chromeHeight: number;
+	};
 	/**
 	 * The Agent on screen is a GUI Agent, whose conversation the
 	 * Conversations view draws rather than the Agents view: over the Agents'
@@ -258,12 +277,6 @@ export interface LayoutInput {
 	/** The tooltip that is up, if one is. See `TooltipPlacement`. */
 	readonly tooltip: TooltipPlacement | undefined;
 	/**
-	 * Every Agent terminal that has a view, by id, whichever Agent it is.
-	 * Optional so that every caller from before terminal panes still reads;
-	 * absent is none.
-	 */
-	readonly terminals?: readonly string[];
-	/**
 	 * The Neovim editor: every Workspace's terminal page (its editor area)
 	 * that has a view, by its Workspace's editor key, drawn in the editor's
 	 * rectangle — the whole content area, or a split's left half. See
@@ -271,6 +284,11 @@ export interface LayoutInput {
 	 * still reads; absent is none.
 	 */
 	readonly neovims?: readonly string[];
+	/**
+	 * Every Workspace whose right area has views, by Workspace id: its
+	 * chrome page, and its browser's tab in front. Absent is none.
+	 */
+	readonly sides?: readonly string[];
 }
 
 /**
@@ -301,12 +319,18 @@ export type ChildIdentity =
 	/** The GUI Agents' conversations, laid where the Agents view is. */
 	| { readonly kind: "conversations" }
 	/** An Agent's terminal, with its Agent — see `model/agentTerminal.ts`. */
-	| { readonly kind: "terminal"; readonly terminalId: string }
 	/**
 	 * The Neovim editor's area for a Workspace: its terminal page, the
 	 * Neovims over its panes placed with it (`docs/neovim-editor.md`).
 	 */
 	| { readonly kind: "neovim"; readonly editorKey: string }
+	/**
+	 * A Workspace's right area's own page (`side.html`): the tab strip, the
+	 * browser's toolbar and what it says, the terminal's empty state.
+	 */
+	| { readonly kind: "side"; readonly workspaceId: string }
+	/** The tab in front in a Workspace's browser: somebody else's page. */
+	| { readonly kind: "browserPage"; readonly workspaceId: string }
 	| { readonly kind: "toasts" }
 	| { readonly kind: "picker" }
 	| { readonly kind: "tooltip" };
@@ -535,12 +559,12 @@ function within(
 export function terminalPlacement(
 	windowSize: LayoutSize,
 	state: LayoutState,
-): TerminalPlacement | undefined {
+): SidePlacement | undefined {
 	const extent = terminalExtent(windowSize, state);
-	if (extent === undefined || state.terminal === undefined) return undefined;
-	return (terminalStacked(state) ? placeTerminalBelow : placeTerminal)(
+	if (extent === undefined || state.side === undefined) return undefined;
+	return (terminalStacked(state) ? placeSideBelow : placeSide)(
 		extent,
-		state.terminal.share,
+		state.side.share,
 		SPLIT_DIVIDER,
 	);
 }
@@ -554,9 +578,8 @@ export function terminalExtent(
 	windowSize: LayoutSize,
 	state: LayoutState,
 ): LayoutRect | undefined {
-	if (state.terminal === undefined) return undefined;
+	if (state.side === undefined) return undefined;
 	if (state.surface.kind === "agent") return surfaceRect(windowSize, state);
-	if (state.surface.kind === "split") return splitAgentHalf(windowSize, state);
 	return undefined;
 }
 
@@ -900,14 +923,30 @@ export function keyboardChild(input: LayoutInput): ChildIdentity {
 	if (input.state.keyboard === "sidebar") return { kind: "sidebar" };
 	const keyboard = input.state.keyboard;
 	if (typeof keyboard === "object") {
-		// Only a terminal that is on screen: one whose view exists, in the
-		// tiling that is drawn. Anything else falls to what the selection
-		// would have had, rather than to a view nobody can see.
+		// Only a right area that is on screen, in the tiling that is drawn,
+		// and only the part of it that is there: a terminal whose view
+		// exists, the browser's page on its tab. Anything else falls to the
+		// area's own page, or to what the selection would have had.
+		const side = input.state.side;
 		const placed =
-			(input.terminals ?? []).includes(keyboard.terminal) &&
-			input.state.terminal?.terminalId === keyboard.terminal &&
+			side !== undefined &&
+			side.workspaceId === keyboard.side &&
+			(input.sides ?? []).includes(keyboard.side) &&
 			terminalPlacement(input.windowSize, input.state) !== undefined;
-		if (placed) return { kind: "terminal", terminalId: keyboard.terminal };
+		if (placed) {
+			if (
+				keyboard.part === "terminal" &&
+				side.tab === "terminal" &&
+				side.terminalKey !== undefined &&
+				(input.neovims ?? []).includes(side.terminalKey)
+			) {
+				return { kind: "neovim", editorKey: side.terminalKey };
+			}
+			if (keyboard.part === "page" && side.tab === "browser") {
+				return { kind: "browserPage", workspaceId: keyboard.side };
+			}
+			return { kind: "side", workspaceId: keyboard.side };
+		}
 		const editor = editorChild(input);
 		if (editor !== undefined && input.state.surface.kind !== "agent") {
 			return editor;
@@ -1055,8 +1094,21 @@ export function windowLayout(input: LayoutInput): readonly LayoutChild[] {
 	// and reflows visibly when it catches up.
 	const onScreenNeovimKey = onScreenNeovim(input);
 	const boardKey = onBoard(input);
+	const placement = terminalPlacement(windowSize, state);
+	const side = state.side;
+	// The Workspace's terminal on the right area's ターミナル tab: its
+	// editor page, laid under the strip, above the area's own page (below).
+	const sideTerminalKey =
+		placement !== undefined &&
+		side?.tab === "terminal" &&
+		side.terminalKey !== undefined &&
+		(input.neovims ?? []).includes(side.terminalKey)
+			? side.terminalKey
+			: undefined;
 	for (const editorKey of input.neovims ?? []) {
-		if (editorKey === onScreenNeovimKey) continue;
+		if (editorKey === onScreenNeovimKey || editorKey === sideTerminalKey) {
+			continue;
+		}
 		children.push({
 			identity: { kind: "neovim", editorKey },
 			rect: editorRect,
@@ -1107,20 +1159,43 @@ export function windowLayout(input: LayoutInput): readonly LayoutChild[] {
 	// the editor and the Agent, never over them, so where it sits among
 	// those two in the stack is never seen; above both and below every layer
 	// is the one place that is right whatever they are.
-	const placement = terminalPlacement(windowSize, state);
-	for (const terminalId of input.terminals ?? []) {
-		const shown =
-			placement !== undefined && state.terminal?.terminalId === terminalId;
+	const strip = Math.min(placement?.terminal.height ?? 0, SIDE_STRIP_HEIGHT);
+	// Every right area that has views: its own page over the whole slot,
+	// and above it what its tab shows — the terminal under the strip, or
+	// the browser's page under the strip and the toolbar. The one on screen
+	// shown, every other hidden at the content area's size, so coming back
+	// is a move rather than a reflow.
+	for (const workspaceId of input.sides ?? []) {
+		const shown = placement !== undefined && side?.workspaceId === workspaceId;
 		children.push({
-			identity: { kind: "terminal", terminalId },
+			identity: { kind: "side", workspaceId },
 			rect: shown ? placement.terminal : surfaceRect(windowSize, state),
 			visible: shown,
 		});
 	}
-	// The floating Sidebar is over the content — every editor area, the
-	// Agents and the terminals — because that is what
-	// floating means, and under every layer, because a notice, a question and
-	// a tooltip are above everything that is the window's own.
+	if (sideTerminalKey !== undefined && placement !== undefined) {
+		children.push({
+			identity: { kind: "neovim", editorKey: sideTerminalKey },
+			rect: belowChrome(placement.terminal, strip),
+			visible: true,
+		});
+	}
+	for (const workspaceId of input.sides ?? []) {
+		const shown =
+			placement !== undefined &&
+			side?.workspaceId === workspaceId &&
+			side.tab === "browser";
+		children.push({
+			identity: { kind: "browserPage", workspaceId },
+			rect: shown
+				? belowChrome(
+						placement.terminal,
+						Math.max(strip, Math.round(side.chromeHeight)),
+					)
+				: surfaceRect(windowSize, state),
+			visible: shown,
+		});
+	}
 	if (overlay) children.push(sidebar);
 	// The Agents view holding a picture opened large: over everything that is
 	// the window's own, the floating Sidebar included, and under the layers.
@@ -1162,6 +1237,30 @@ export function windowLayout(input: LayoutInput): readonly LayoutChild[] {
 		),
 	);
 	return children;
+}
+
+/**
+ * The right area's tab strip (ターミナル, ブラウザ): `.side-strip` in
+ * `shell/side/side.css`, as tall as the Orchestrator board's
+ * (`ORCHESTRATOR_BOARD_HEADER`), which it is drawn like.
+ */
+export const SIDE_STRIP_HEIGHT = 38;
+
+/**
+ * What a right area's terminal or browser page is laid into: the slot under
+ * the area's own chrome, the full width.
+ */
+export function belowChrome(
+	slot: LayoutRect,
+	chromeHeight: number,
+): LayoutRect {
+	const top = Math.min(slot.height, Math.max(0, chromeHeight));
+	return {
+		x: slot.x,
+		y: slot.y + top,
+		width: slot.width,
+		height: Math.max(0, slot.height - top),
+	};
 }
 
 /**

@@ -583,14 +583,14 @@ const MOTION = [
     ],
     setup: async (ctx) => {
       // The Workspace's shell window, with a stream long enough to scroll.
-      ctx.app.tmux("select-window", "-t", `${ctx.alphaSession()}:0`);
+      ctx.app.tmux("select-window", "-t", ctx.alphaShell());
       await ctx.settle("pane", 600);
     },
     steps: [
       {
         name: "stream-while-scrolled-back",
         prep: async (ctx) => {
-          const target = `${ctx.alphaSession()}:0`;
+          const target = ctx.alphaShell();
           // Out of any mode a run before left it in.
           ctx.app.tmux("copy-mode", "-q", "-t", target);
           ctx.app.tmux("send-keys", "-t", target, "clear; seq 1 400", "Enter");
@@ -603,13 +603,7 @@ const MOTION = [
           // Output written to the pane's terminal, as a program in it
           // would (run-shell's output is a view of its own, over the pane).
           const tty = ctx.app
-            .tmux(
-              "display",
-              "-p",
-              "-t",
-              `${ctx.alphaSession()}:0`,
-              "#{pane_tty}",
-            )
+            .tmux("display", "-p", "-t", ctx.alphaShell(), "#{pane_tty}")
             .trim();
           const fd = openSync(tty, "w");
           try {
@@ -628,22 +622,15 @@ const MOTION = [
       },
       {
         name: "jump-to-bottom",
-        act: (ctx) =>
-          ctx.app.tmux("send-keys", "-t", `${ctx.alphaSession()}:0`, "q"),
+        act: (ctx) => ctx.app.tmux("send-keys", "-t", ctx.alphaShell(), "q"),
         regions: [{ name: "terminal", selector: ".terminal-surface" }],
         spec: {},
       },
     ],
     teardown: async (ctx) => {
-      ctx.app.tmux("copy-mode", "-q", "-t", `${ctx.alphaSession()}:0`);
-      ctx.app.tmux(
-        "send-keys",
-        "-t",
-        `${ctx.alphaSession()}:0`,
-        "clear",
-        "Enter",
-      );
-      ctx.app.tmux("select-window", "-t", `${ctx.alphaSession()}:1`);
+      ctx.app.tmux("copy-mode", "-q", "-t", ctx.alphaShell());
+      ctx.app.tmux("send-keys", "-t", ctx.alphaShell(), "clear", "Enter");
+      ctx.app.tmux("select-window", "-t", ctx.alphaEditor());
       await ctx.settle("pane", 600);
     },
   },

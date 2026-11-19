@@ -14,6 +14,10 @@
  *   more (a mouse's notch), from where the drawing is shown; the pixels
  *   after a tick pay its line back before the drawing moves on, and while
  *   a glide is on a swipe's few pixels move where it ends, not where it is.
+ * - Every move is the ease-out cubic (`glideOn`), fastest in its first
+ *   frame; one taken on mid-way (the next notch, a swipe's pixels moving
+ *   its end) leaves from where it is at its speed or faster, never from
+ *   rest.
  * - Reduce Motion: everything is placed at once.
  *
  * Each move says who made it (`cause`): the page (a key in its window, the
@@ -22,7 +26,7 @@
  * side chases the other's frames.
  */
 
-import { easeOutLanding, landingAt } from "../landing";
+import { glideOn, landingAt, reglide, type Landing } from "../landing";
 import { EASE_MS, GLIDE_MS } from "./smoothScroll";
 import { TICK_GAP_MS } from "./wheelLines";
 
@@ -38,14 +42,13 @@ export interface DocumentMotion {
   top: number;
   /** Where it is going. */
   to: number;
-  /** The move in flight: from where, since when, how long; a glide's end is `to`. */
+  /**
+   * The move in flight: its curve (onto `to`), whether it is the wheel's
+   * glide, and when it ends — a swipe's pixels meanwhile are folded into
+   * the same end.
+   */
   anim:
-    | {
-        readonly from: number;
-        readonly start: number;
-        readonly ms: number;
-        readonly glide: boolean;
-      }
+    | { curve: Landing; readonly glide: boolean; readonly end: number }
     | undefined;
   cause: MotionCause;
   /** The last wheel event: its time and direction. */
@@ -67,6 +70,9 @@ export function newMotion(top = 0): DocumentMotion {
   };
 }
 
+/** A frame, at 60 Hz: the shortest a glide taken on is given. */
+const FRAME_MS = 16;
+
 function clamp(y: number, max: number): number {
   return Math.min(Math.max(0, max), Math.max(0, y));
 }
@@ -75,10 +81,12 @@ function clamp(y: number, max: number): number {
 export function shownAt(m: DocumentMotion, now: number): number {
   const a = m.anim;
   if (!a) return m.to;
-  if (a.ms <= 0) return m.to;
-  // On the editor's curves (`../landing.ts`): a glide's end is wherever
-  // `to` is now.
-  return landingAt(easeOutLanding(a.from, m.to, a.start, a.ms), now).pos;
+  return landingAt(a.curve, now).pos;
+}
+
+/** How fast the drawing moves at `now` (px/ms). */
+function speedAt(m: DocumentMotion, now: number): number {
+  return m.anim ? landingAt(m.anim.curve, now).vel : 0;
 }
 
 /** Whether it is still moving. */
@@ -100,6 +108,7 @@ export function easeTo(
   animate = true,
 ): void {
   const from = shownAt(m, now);
+  const vel = speedAt(m, now);
   m.to = clamp(to, max);
   m.cause = cause;
   m.credit = 0;
@@ -114,7 +123,11 @@ export function easeTo(
       ? m.to - Math.sign(d) * viewport
       : from;
   m.top = start;
-  m.anim = { from: start, start: now, ms: EASE_MS, glide: false };
+  m.anim = {
+    curve: glideOn(start, start === from ? vel : 0, m.to, now, EASE_MS),
+    glide: false,
+    end: now + EASE_MS,
+  };
 }
 
 /**
@@ -147,6 +160,7 @@ export function wheelBy(
     m.credit -= dir * pay;
   }
   const from = shownAt(m, now);
+  const vel = speedAt(m, now);
   const base = m.anim ? m.to : from;
   m.to = clamp(base + px, max);
   m.cause = "page";
@@ -160,10 +174,23 @@ export function wheelBy(
   // a jump. A swipe's few pixels while a glide is on move where it ends.
   if (tick || Math.abs(px) >= line || (m.anim && !m.anim.glide)) {
     m.top = from;
-    m.anim = { from, start: now, ms: GLIDE_MS, glide: true };
+    m.anim = {
+      curve: glideOn(from, vel, m.to, now, GLIDE_MS),
+      glide: true,
+      end: now + GLIDE_MS,
+    };
     return;
   }
-  if (m.anim) return;
+  if (m.anim) {
+    // Its end moved: taken on from where and how fast it is.
+    m.anim.curve = reglide(
+      m.anim.curve,
+      m.to,
+      now,
+      Math.max(FRAME_MS, m.anim.end - now),
+    );
+    return;
+  }
   // Within a swipe: under the finger.
   m.top = m.to;
 }
@@ -172,7 +199,7 @@ export function wheelBy(
 export function frame(m: DocumentMotion, now: number): boolean {
   m.top = shownAt(m, now);
   const a = m.anim;
-  if (a && (a.ms <= 0 || now - a.start >= a.ms)) m.anim = undefined;
+  if (a && landingAt(a.curve, now).done) m.anim = undefined;
   return m.anim !== undefined;
 }
 
@@ -192,4 +219,11 @@ export function movedTo(m: DocumentMotion, top: number): void {
 export function bounded(m: DocumentMotion, max: number): void {
   m.to = clamp(m.to, max);
   m.top = clamp(m.top, max);
+  const a = m.anim;
+  // Its end moved in: the same curve's shape onto the new end.
+  if (a && a.curve.to !== m.to) {
+    const { from, to, slope } = a.curve;
+    const k = to !== from ? (m.to - from) / (to - from) : 0;
+    a.curve = { ...a.curve, to: m.to, slope: slope * k };
+  }
 }

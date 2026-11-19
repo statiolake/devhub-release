@@ -23,9 +23,91 @@ import {
   parseProjectRef,
   projectUrl,
   renderEventPrompt,
+  orchestratorLaunchProfile,
+  ORCHESTRATOR_LAUNCH_ID,
 } from "./orchestratorSettings.js";
 
 describe("[orchestrator] settings", () => {
+  it("reads agent_profile, writes it back, and refuses one no profile has, or one shown as a terminal", () => {
+    const profiles = defaultConfig().agentProfiles.map((one) => one.id);
+    const gui = { default_presentation: "gui" };
+    const read = interpretConfig({
+      agents: gui,
+      orchestrator: { agent_profile: profiles[0] },
+    }).orchestrator;
+    expect(read.agent_profile).toBe(profiles[0]);
+    // The orchestrator's side starts GUI agents only.
+    expect(() =>
+      interpretConfig({
+        agents: { default_presentation: "tui" },
+        orchestrator: { agent_profile: "claude" },
+      }),
+    ).toThrow(/invalid_orchestrator_agent_profile/u);
+    expect(() =>
+      interpretConfig({
+        agents: gui,
+        orchestrator: { agent_profile: "cursor" },
+      }),
+    ).toThrow(/invalid_orchestrator_agent_profile/u);
+    expect(() =>
+      interpretConfig({ orchestrator: { presentation: "tui" } }),
+    ).toThrow(/retired_orchestrator_presentation/u);
+    expect(interpretConfig({}).orchestrator.agent_profile).toBeUndefined();
+    expect(() =>
+      interpretConfig({ orchestrator: { agent_profile: "nope-profile" } }),
+    ).toThrow(/orchestrator\.agent_profile/u);
+  });
+
+  it("refuses [orchestrator] profile on load, naming the keys that replaced it", () => {
+    expect(() =>
+      interpretConfig({ orchestrator: { profile: "claude" } }),
+    ).toThrow(/retired_orchestrator_profile at orchestrator\.profile/u);
+  });
+
+  it("reads model, effort and env for the orchestrator's own sessions, writes them back, and refuses a bad effort or env key", () => {
+    const read = interpretConfig({
+      orchestrator: {
+        model: "opus",
+        effort: "high",
+        env: { CLAUDE_CODE_AUTO_COMPACT_WINDOW: "256000" },
+      },
+    });
+    expect(read.orchestrator).toMatchObject({
+      model: "opus",
+      effort: "high",
+      env: { CLAUDE_CODE_AUTO_COMPACT_WINDOW: "256000" },
+    });
+    expect(configDocument(read)["orchestrator"]).toMatchObject({
+      model: "opus",
+      effort: "high",
+      env: { CLAUDE_CODE_AUTO_COMPACT_WINDOW: "256000" },
+    });
+    expect(() => interpretConfig({ orchestrator: { effort: "huge" } })).toThrow(
+      /orchestrator\.effort/u,
+    );
+    expect(() =>
+      interpretConfig({ orchestrator: { env: { "1BAD": "x" } } }),
+    ).toThrow(/orchestrator\.env/u);
+    // It always runs Claude Code, from the person's Claude command, in the GUI.
+    expect(
+      orchestratorLaunchProfile(read.orchestrator, [
+        { kind: "codex", command: "codex" },
+        { kind: "claude", command: "/opt/bin/claude" },
+      ]),
+    ).toEqual({
+      id: ORCHESTRATOR_LAUNCH_ID,
+      display_name: "Orchestrator",
+      kind: "claude",
+      command: "/opt/bin/claude",
+      args: ["--model", "opus", "--effort", "high"],
+      env: { CLAUDE_CODE_AUTO_COMPACT_WINDOW: "256000" },
+      presentation: "gui",
+    });
+    expect(orchestratorLaunchProfile(DEFAULT_ORCHESTRATOR, []).args).toEqual(
+      [],
+    );
+  });
+
   it("defaults root to ~/orchestrator, and does not write the default back", () => {
     expect(DEFAULT_ORCHESTRATOR.root).toBe("~/orchestrator");
     expect(interpretConfig({}).orchestrator.root).toBe("~/orchestrator");
@@ -80,7 +162,7 @@ describe("[orchestrator] settings", () => {
   it("reads events, [orchestrator.github] and [[orchestrator.timers]]", () => {
     const config = interpretConfig({
       orchestrator: {
-        events: ["escalation.*", "!task.human_direct", "task.stalled"],
+        events: ["escalation.*", "!task.human_direct", "task.idle"],
         github: { projects: ["my-org/7"], interval: "2m" },
         timers: [{ name: "tick", interval: "5m" }],
       },
@@ -88,7 +170,7 @@ describe("[orchestrator] settings", () => {
     expect(config.orchestrator.events).toEqual([
       "escalation.*",
       "!task.human_direct",
-      "task.stalled",
+      "task.idle",
     ]);
     expect(config.orchestrator.github).toEqual({
       projects: ["my-org/7"],
@@ -101,7 +183,7 @@ describe("[orchestrator] settings", () => {
     expect(orchestratorProblem(config.orchestrator)).toBeUndefined();
     // And writes them back as tables.
     expect(configDocument(config)["orchestrator"]).toMatchObject({
-      events: ["escalation.*", "!task.human_direct", "task.stalled"],
+      events: ["escalation.*", "!task.human_direct", "task.idle"],
       github: { projects: ["my-org/7"], interval: "2m" },
       timers: [{ name: "tick", interval: "5m" }],
     });
@@ -207,29 +289,12 @@ describe("[orchestrator] settings", () => {
     ).not.toHaveProperty("delivery_interval");
   });
 
-  it("reads state_resend (30m), off or ten minutes to a week, and does not write the default", () => {
-    const config = interpretConfig({});
-    expect(config.orchestrator.state_resend).toBe("30m");
-    expect(
-      configDocument(defaultConfig())["orchestrator"] ?? {},
-    ).not.toHaveProperty("state_resend");
-    const read = interpretConfig({
-      orchestrator: { state_resend: "1h" },
-    }).orchestrator;
-    expect(read.state_resend).toBe("1h");
-    expect(
-      configDocument({ ...defaultConfig(), orchestrator: read })[
-        "orchestrator"
-      ],
-    ).toMatchObject({ state_resend: "1h" });
-    for (const bad of ["5m", "8d", "soon", "1"])
-      expect(
-        orchestratorProblem({ ...DEFAULT_ORCHESTRATOR, state_resend: bad }),
-      ).toBe("state_resend");
-    for (const good of ["off", "10m", "30m", "6h", "168h"])
-      expect(
-        orchestratorProblem({ ...DEFAULT_ORCHESTRATOR, state_resend: good }),
-      ).toBeUndefined();
+  it("loads a retired state_resend, leaves it out, and says so: nothing is re-sent on a clock", () => {
+    const document = { orchestrator: { state_resend: "1h" } };
+    expect(() => interpretConfig(document)).not.toThrow();
+    expect(retiredKeysIn(document).map((one) => one.key)).toContain(
+      "orchestrator.state_resend",
+    );
   });
 
   it("loads a retired review_interval, needs_action_reminder, triage, needs_action, escalation_withdrawn and task.integration, leaves them out, and says so", () => {
@@ -243,7 +308,7 @@ describe("[orchestrator] settings", () => {
           "escalation_withdrawn",
           "!task.integration",
           "!triage",
-          "task.stalled",
+          "task.idle",
           "agent.*",
           "gate.check",
         ],
@@ -251,7 +316,7 @@ describe("[orchestrator] settings", () => {
     };
     const read = interpretConfig(document).orchestrator;
     // The family agent.* has a member again (agent.untasked): kept.
-    expect(read.events).toEqual(["*", "task.stalled", "agent.*", "gate.check"]);
+    expect(read.events).toEqual(["*", "task.idle", "agent.*", "gate.check"]);
     expect(read).not.toHaveProperty("needs_action_reminder");
     expect(read).not.toHaveProperty("review_interval");
     expect(retiredKeysIn(document).map((one) => one.key)).toEqual([
@@ -312,7 +377,7 @@ describe("[orchestrator] settings", () => {
     expect(eventAllowed("task.changed", patterns)).toBe(true);
     expect(eventAllowed("task.human_direct", patterns)).toBe(false);
     expect(eventAllowed("gate.stalled", patterns)).toBe(true);
-    expect(eventAllowed("task.stalled", patterns)).toBe(true);
+    expect(eventAllowed("task.idle", patterns)).toBe(true);
     expect(eventAllowed("plan.behind", patterns)).toBe(false);
     expect(eventAllowed("triage", patterns)).toBe(false);
     expect(eventAllowed("init", [])).toBe(true);

@@ -98,7 +98,6 @@ import {
 	scaledWheel,
 	matchSpans,
 	plainLine,
-	selectionSpans,
 	type CopyState,
 } from "./copyMode.js";
 import {
@@ -2725,7 +2724,9 @@ export class ControlClient {
 					badge: state.badge,
 					scroll: state.scroll,
 					history: state.history,
-					selection: selectionSpans(state),
+					...(state.selection === undefined
+						? {}
+						: { selection: state.selection }),
 					matches: matchSpans(capture.lines.map(plainLine), state.search),
 				});
 				this.#schedule();
@@ -3080,7 +3081,11 @@ export class ControlClient {
 			const pane = this.#panes.get(box.pane);
 			if (pane === undefined || pane.syncing || !(pane.dirty || pane.all))
 				continue;
-			const frame = (pane.copy?.vt ?? pane.vt).read(pane.all);
+			// A copy mode not read yet has no picture: the live one stays
+			// until its first is in.
+			const copy = pane.copy;
+			if (copy !== undefined && copy.state === undefined) continue;
+			const frame = (copy?.vt ?? pane.vt).read(pane.all);
 			pane.dirty = false;
 			pane.all = false;
 			const cursor = JSON.stringify(frame.cursor);
@@ -3097,6 +3102,9 @@ export class ControlClient {
 				pane: pane.id,
 				frame,
 				modes: modesOf(pane.vt),
+				...(copy?.state === undefined
+					? {}
+					: { copyTop: copy.state.history - copy.state.scroll }),
 			});
 		}
 	}

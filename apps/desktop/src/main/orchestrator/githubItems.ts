@@ -111,6 +111,11 @@ export interface ReadItem {
 	readonly state: "OPEN" | "CLOSED" | "MERGED";
 	readonly draft: boolean;
 	readonly assignees: readonly string[];
+	/**
+	 * GitHub's `updatedAt`: moved by a comment, a review, a thread, a label,
+	 * an assignee, a push (a `changed:` gate reads it).
+	 */
+	readonly updatedAt?: string;
 	/** An Issue closed: why (`stateReason`, lower case), when GitHub says. */
 	readonly stateReason?: "completed" | "not_planned" | "duplicate";
 	/** For an Issue: the pull requests that close it. */
@@ -186,12 +191,12 @@ const BOARDS = `projectItems(first:${String(MAX_ITEM_PROJECTS)}, includeArchived
         project{ number title owner{ ... on Organization{ login } ... on User{ login } } } } }`;
 
 const ITEM = `__typename
-    ... on Issue{ id number title url state stateReason repository{ nameWithOwner }
+    ... on Issue{ id number title url state stateReason updatedAt repository{ nameWithOwner }
       assignees(first:10){ nodes{ login } }
       closedByPullRequestsReferences(first:5, includeClosedPrs:true){
         nodes{ id number title url state isDraft repository{ nameWithOwner } } }
       ${BOARDS} }
-    ... on PullRequest{ id number title url state isDraft repository{ nameWithOwner }
+    ... on PullRequest{ id number title url state isDraft updatedAt repository{ nameWithOwner }
       assignees(first:10){ nodes{ login } }
       ${BOARDS} }`;
 
@@ -376,6 +381,9 @@ export function parseItem(node: Json | undefined): ReadItem | undefined {
 			},
 		),
 		boards: boardsOf(node),
+		...(str(node["updatedAt"]) === undefined
+			? {}
+			: { updatedAt: str(node["updatedAt"])! }),
 		...(() => {
 			const reason = str(node["stateReason"])?.toLowerCase();
 			return reason === "completed" ||
@@ -955,6 +963,7 @@ export class GitHubItemSource {
 							: "closed",
 				assignedToMe: item.assignees.some((name) => same(name, viewer)),
 				...(item.assignees.length === 0 ? {} : { assignees: item.assignees }),
+				...(item.updatedAt === undefined ? {} : { updatedAt: item.updatedAt }),
 				...(item.stateReason === undefined
 					? {}
 					: { stateReason: item.stateReason }),

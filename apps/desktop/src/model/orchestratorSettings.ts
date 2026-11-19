@@ -21,10 +21,29 @@ export interface OrchestratorConfig {
    * `~/orchestrator`; the window's Start makes the folder when it is missing.
    */
   readonly root: string;
-  /** The agent profile the window starts it with; absent: the window's default. */
-  readonly profile: string | undefined;
-  /** GUI or terminal, for the window; absent: the profile's own default. */
-  readonly presentation: "gui" | "tui" | undefined;
+  /**
+   * The model of the orchestrator's own session (the router, the reviewer):
+   * its one `--model`. Absent: Claude's default. The orchestrator always
+   * runs Claude Code; there is no profile of its own. It is also what a
+   * handler of a kind `[orchestrator.delivery_models]` does not list runs on.
+   */
+  readonly model: string | undefined;
+  /** Its `--effort` (`DELIVERY_EFFORTS`); absent: Claude's default. */
+  readonly effort: string | undefined;
+  /**
+   * The environment of every orchestrator session (the router, forks and
+   * scratch handlers): `CLAUDE_CODE_AUTO_COMPACT_WINDOW = "256000"`, say.
+   * Over DevHub's own launch environment.
+   */
+  readonly env: Readonly<Record<string, string>>;
+  /**
+   * The agent profile of every agent started from the orchestrator's side
+   * (the orchestrator, its forks, managed agents, DevHub's queued starts)
+   * that names no `--profile` (`claude-managed`: a 256k auto-compact
+   * window). Absent: such a start names its profile, as before. The
+   * person's own starts never use it; `agent resume` keeps the agent's.
+   */
+  readonly agent_profile: string | undefined;
   /** What the orchestrator is sent for each event; `{EVENT}` is the event. */
   readonly event_prompt: string;
   /**
@@ -46,13 +65,6 @@ export interface OrchestratorConfig {
    */
   readonly delivery_interval: string;
   /**
-   * How long a subject that needs action (`task.stalled`, `gate.stalled`,
-   * …: action required) stands before its line is said again (`30m`), for
-   * as long as it stands; and how often the plan review (`plan.review`)
-   * goes while a task is open. `off`: neither — each is said once.
-   */
-  readonly state_resend: string;
-  /**
    * The percent of a plan window (Claude's 5-hour or weekly, Codex's) at or
    * over which a full Orchestrator switches to saving by itself, and below
    * which (every window under again, after a reset) a saving it entered that
@@ -73,6 +85,30 @@ export interface OrchestratorConfig {
    * (`main/orchestrator/forks.ts`). Default on.
    */
   readonly fork_deliveries: boolean;
+  /**
+   * How a delivery is handled when DevHub hands it off
+   * (`main/orchestrator/forks.ts`): `fork` (the default) forks the
+   * router's session, its whole conversation; `scratch` starts a new,
+   * independent session per delivery — the charter, the skill and the
+   * delivery only — whose memory is the decision log
+   * (`main/orchestrator/decisions.ts`), with no per-subject serialisation.
+   */
+  readonly delivery: "fork" | "scratch";
+  /**
+   * `on` (with `delivery = "scratch"`): the main session is the reviewer —
+   * it handles no event, and is sent each handler run's decisions to judge
+   * against the person's intent (`main/orchestrator/reviews.ts`). With
+   * `fork` it does nothing (a fork's decisions are the router's own
+   * context already). Default `off`.
+   */
+  readonly review: "on" | "off";
+  /**
+   * `[orchestrator.delivery_models]`: the model (and effort) a delivery of
+   * a kind is handled on, by kind (`gate.check`, `gate.*`); a kind not
+   * listed is on the orchestrator's own. A batch of kinds takes the most
+   * capable (`modelRank`).
+   */
+  readonly delivery_models: Readonly<Record<string, DeliveryModel>>;
   /** `[orchestrator.github]`: the GitHub event source. */
   readonly github: OrchestratorGitHubConfig;
   /**
@@ -85,6 +121,96 @@ export interface OrchestratorConfig {
   readonly auto_off: OrchestratorAutoOffConfig;
   /** `[[orchestrator.timers]]`: fixed timers, each a `timer.elapsed`. */
   readonly timers: readonly OrchestratorTimerConfig[];
+}
+
+export interface DeliveryModel {
+  readonly model: string;
+  readonly effort?: string;
+}
+
+/** The efforts a Claude session takes (`--effort`). */
+export const DELIVERY_EFFORTS = [
+  "low",
+  "medium",
+  "high",
+  "xhigh",
+  "max",
+] as const;
+
+/**
+ * Every kind a delivery can be of, as `[orchestrator.delivery_models]` keys
+ * them: `main/orchestrator/events.ts`'s `EVENT_TYPES` (a test keeps the two
+ * the same; settings cannot reach `main`).
+ */
+export const DELIVERY_KINDS = [
+  "init",
+  "escalation_answered",
+  "task.human_direct",
+  "request",
+  "agent_managed",
+  "agent_unmanaged",
+  "timer.elapsed",
+  "custom.*",
+  "escalation.withdrawn",
+  "plan.review",
+  "task.idle",
+  "gate.stalled",
+  "gate.check",
+  "agent.untasked",
+  "item.unowned",
+  "task.maybe_done",
+] as const;
+
+/** Whether `pattern` (`gate.check`, `gate.*`, `*`) matches `kind`. */
+export function deliveryKindMatches(pattern: string, kind: string): boolean {
+  if (pattern === "*") return true;
+  if (pattern.endsWith(".*")) return kind.startsWith(pattern.slice(0, -1));
+  return pattern === kind;
+}
+
+/** A `[orchestrator.delivery_models]` key that names no kind there is. */
+export function deliveryKindProblem(pattern: string): boolean {
+  return !DELIVERY_KINDS.some(
+    (kind) =>
+      deliveryKindMatches(pattern, kind) ||
+      (kind.endsWith(".*") && deliveryKindMatches(kind, pattern)),
+  );
+}
+
+/**
+ * How capable a model is, for a batch of kinds: by a fixed order, opus >
+ * sonnet > haiku, read off its name (`claude-opus-…`, `opus`); a name with
+ * none of them ranks below haiku.
+ */
+export function modelRank(model: string): number {
+  const name = model.toLowerCase();
+  if (name.includes("opus")) return 3;
+  if (name.includes("sonnet")) return 2;
+  if (name.includes("haiku")) return 1;
+  return 0;
+}
+
+/**
+ * The model a delivery of these kinds is handled on: of the kinds listed,
+ * the most capable (the first of equals, in the settings' order); undefined:
+ * none is listed — the orchestrator's own.
+ */
+export function deliveryModelFor(
+  models: Readonly<Record<string, DeliveryModel>>,
+  kinds: readonly string[],
+): DeliveryModel | undefined {
+  let best: DeliveryModel | undefined;
+  for (const kind of kinds) {
+    const found = Object.entries(models).find(([pattern]) =>
+      deliveryKindMatches(pattern, kind),
+    )?.[1];
+    if (
+      found !== undefined &&
+      (best === undefined || modelRank(found.model) > modelRank(best.model))
+    )
+      best = found;
+  }
+  return best;
 }
 
 export interface OrchestratorGitHubConfig {
@@ -255,8 +381,12 @@ export const DEFAULT_ORCHESTRATOR_EVENTS: readonly string[] = ["*"];
  * (`retiredEventPatterns`), as a retired key is (`config.ts`).
  */
 export const RETIRED_EVENT_TYPES: Readonly<Record<string, string>> = {
+  "task.unowned":
+    "a task nobody moves is one state, 放置, said as `task.idle` when it enters it (its line says whether it has no agent or its agents stopped)",
+  "task.stalled":
+    "a task nobody moves is one state, 放置, said as `task.idle` when it enters it (its line says whether it has no agent or its agents stopped)",
   "task.runnable":
-    "a task freed in the plan with nobody on it is the state `task.unowned`, its first line saying what freed it",
+    "a task freed in the plan with nobody on it is the state `task.idle`, its first line saying what freed it",
   "task.obsolete":
     "a task whose linked Issues and pull requests are all closed is the state `task.maybe_done`, its first line saying which closed",
   "usage.threshold":
@@ -266,19 +396,19 @@ export const RETIRED_EVENT_TYPES: Readonly<Record<string, string>> = {
   "plan.scope_conflict":
     "an unordered overlap of scopes is refused by `task new` / `task edit --scope`: order them with an edge",
   "escalation.stale":
-    "DevHub withdrawing a question is the event `escalation.withdrawn`; the task, nobody moving it, is `task.unowned` / `task.stalled`",
+    "DevHub withdrawing a question is the event `escalation.withdrawn`; the task, nobody moving it, is `task.idle`",
   triage:
     "each thing that needs action is said again, as its own line, every `state_resend` while it stands; the plan review is `plan.review`; a gate's check is `gate.check`",
   needs_action:
-    "split into one type per thing that needs action, each said when it starts and again every `state_resend` while it stands: `task.unowned`, `task.stalled`, `gate.stalled`, `agent.untasked`, `item.unowned`, `plan.unplaced`, `plan.behind`, `plan.scope_conflict`, `escalation.stale`, `gate.check`",
+    "split into one type per thing that needs action, each said when it starts and again every `state_resend` while it stands: `task.idle`, `gate.stalled`, `agent.untasked`, `item.unowned`, `plan.unplaced`, `plan.behind`, `plan.scope_conflict`, `escalation.stale`, `gate.check`",
   escalation_withdrawn:
     "DevHub withdraws a question whose premise moved before the person answers it (`escalation.stale`); an answer that came in the race is `escalation_answered`, saying what moved",
   "task.integration":
     "an integration is an ordinary task now (`task new … --after A --before B`), made by whoever found the conflict: there is nothing to echo",
   unsettled:
-    "split into one type per change (`task.stalled`, `item.unowned`, …): each line names the subject and what to do",
+    "split into one type per change (`task.idle`, `item.unowned`, …): each line names the subject and what to do",
   "escalation.stalled":
-    "an agent stopped with nothing settling it is `task.stalled` now",
+    "an agent stopped with nothing settling it is `task.idle` now",
   "escalation.waiting_reminder":
     "waiting is the plan's now: a task freed when what is before it is satisfied is `task.runnable`",
   "escalation.wait_due":
@@ -320,16 +450,16 @@ export const RETIRED_EVENT_TYPES: Readonly<Record<string, string>> = {
     "a Workspace's state is read with `workspace status`",
   "workspace.pr_linked": "a Workspace's state is read with `workspace status`",
   "agent.turn_ended":
-    "a managed agent that stops with nothing settling it is `task.stalled` (or `agent.untasked`, with no task)",
+    "a managed agent that stops with nothing settling it is `task.idle` (or `agent.untasked`, with no task)",
   "agent.asked":
-    "a managed agent that stops with nothing settling it is `task.stalled` (or `agent.untasked`, with no task)",
+    "a managed agent that stops with nothing settling it is `task.idle` (or `agent.untasked`, with no task)",
   "agent.permission_requested":
-    "a managed agent that stops with nothing settling it is `task.stalled` (or `agent.untasked`, with no task)",
+    "a managed agent that stops with nothing settling it is `task.idle` (or `agent.untasked`, with no task)",
   "agent.started":
-    "a managed agent that stops with nothing settling it is `task.stalled` (or `agent.untasked`, with no task)",
-  "agent.exited": "a task left with no agent on it is `task.unowned`",
+    "a managed agent that stops with nothing settling it is `task.idle` (or `agent.untasked`, with no task)",
+  "agent.exited": "a task left with no agent on it is `task.idle`",
   "agent.failed":
-    "a managed agent that stops with nothing settling it is `task.stalled` (or `agent.untasked`, with no task)",
+    "a managed agent that stops with nothing settling it is `task.idle` (or `agent.untasked`, with no task)",
 };
 
 /** Whether an `events` pattern names a retired type (or an emptied family). */
@@ -348,10 +478,6 @@ export const DEFAULT_SAVING_THRESHOLD = 80;
 
 /** `[orchestrator] delivery_interval` when it is not set. */
 export const DEFAULT_DELIVERY_INTERVAL = "5m";
-/** `[orchestrator] state_resend` when it is not set: every half hour. */
-export const DEFAULT_STATE_RESEND = "30m";
-/** The shortest `state_resend` (`off` aside): each re-send is a forked turn. */
-export const MIN_STATE_RESEND_MS = 10 * 60_000;
 /** The most often a batch may go. */
 export const MIN_DELIVERY_INTERVAL_MS = 10_000;
 /** The fastest DevHub polls GitHub for events, whatever the settings say. */
@@ -365,18 +491,64 @@ export const DEFAULT_EVENT_PROMPT =
 /** Where the orchestrator runs when `[orchestrator] root` is not set. */
 export const DEFAULT_ORCHESTRATOR_ROOT = "~/orchestrator";
 
+/**
+ * The id the orchestrator's sessions launch under: not a profile of the
+ * settings (`[orchestrator] profile` is gone) but the one DevHub makes from
+ * `[orchestrator] model`, `effort` and `env` (`orchestratorLaunchProfile`).
+ */
+export const ORCHESTRATOR_LAUNCH_ID = "devhub-orchestrator";
+
+/**
+ * What the orchestrator's sessions run: Claude Code — the command of the
+ * first Claude profile (where the person's Claude is), else `claude` —
+ * with `--model` / `--effort` from `[orchestrator]` and its `env`, in
+ * DevHub's conversation view. Nothing else of a profile is needed.
+ */
+export function orchestratorLaunchProfile(
+  config: Pick<OrchestratorConfig, "model" | "effort" | "env">,
+  profiles: readonly {
+    readonly kind: string;
+    readonly command: string;
+  }[],
+): {
+  readonly id: string;
+  readonly display_name: string;
+  readonly kind: "claude";
+  readonly command: string;
+  readonly args: readonly string[];
+  readonly env: Readonly<Record<string, string>>;
+  readonly presentation: "gui";
+} {
+  return {
+    id: ORCHESTRATOR_LAUNCH_ID,
+    display_name: "Orchestrator",
+    kind: "claude",
+    command: profiles.find((one) => one.kind === "claude")?.command ?? "claude",
+    args: [
+      ...(config.model === undefined ? [] : ["--model", config.model]),
+      ...(config.effort === undefined ? [] : ["--effort", config.effort]),
+    ],
+    env: { ...config.env },
+    presentation: "gui",
+  };
+}
+
 export const DEFAULT_ORCHESTRATOR: OrchestratorConfig = {
   root: DEFAULT_ORCHESTRATOR_ROOT,
-  profile: undefined,
-  presentation: undefined,
+  model: undefined,
+  effort: undefined,
+  env: {},
+  agent_profile: undefined,
   event_prompt: DEFAULT_EVENT_PROMPT,
   init_prompt: undefined,
   events: DEFAULT_ORCHESTRATOR_EVENTS,
   delivery_interval: DEFAULT_DELIVERY_INTERVAL,
-  state_resend: DEFAULT_STATE_RESEND,
   saving_threshold: DEFAULT_SAVING_THRESHOLD,
   max_running: DEFAULT_MAX_RUNNING,
   fork_deliveries: true,
+  delivery: "fork",
+  review: "off",
+  delivery_models: {},
   github: { projects: [], interval: DEFAULT_GITHUB_INTERVAL, quiet_lanes: [] },
   auto_off: DEFAULT_AUTO_OFF,
   timers: [],
@@ -384,16 +556,20 @@ export const DEFAULT_ORCHESTRATOR: OrchestratorConfig = {
 
 export const ORCHESTRATOR_KEYS = [
   "root",
-  "profile",
-  "presentation",
+  "model",
+  "effort",
+  "env",
+  "agent_profile",
   "event_prompt",
   "init_prompt",
   "events",
   "delivery_interval",
-  "state_resend",
   "saving_threshold",
   "max_running",
   "fork_deliveries",
+  "delivery",
+  "review",
+  "delivery_models",
   "github",
   "auto_off",
   "timers",
@@ -418,23 +594,34 @@ export function orchestratorProblem(
   config: OrchestratorConfig,
 ): string | undefined {
   if (orchestratorRootProblem(config.root)) return "root";
-  if (config.profile !== undefined && !isSlug(config.profile)) return "profile";
+  if (config.model !== undefined && config.model.trim() === "") return "model";
   if (
-    config.presentation !== undefined &&
-    config.presentation !== "gui" &&
-    config.presentation !== "tui"
+    config.effort !== undefined &&
+    !(DELIVERY_EFFORTS as readonly string[]).includes(config.effort)
   )
-    return "presentation";
+    return "effort";
+  if (config.agent_profile !== undefined && !isSlug(config.agent_profile))
+    return "agent_profile";
   if (promptProblem(config.event_prompt)) return "event_prompt";
   if (config.init_prompt !== undefined && promptProblem(config.init_prompt))
     return "init_prompt";
   if (config.events.some(eventPatternProblem)) return "events";
   if (intervalProblem(config.delivery_interval, MIN_DELIVERY_INTERVAL_MS))
     return "delivery_interval";
-  if (offOrIntervalProblem(config.state_resend)) return "state_resend";
   if (savingThresholdProblem(config.saving_threshold))
     return "saving_threshold";
   if (maxRunningProblem(config.max_running)) return "max_running";
+  if (config.delivery !== "fork" && config.delivery !== "scratch")
+    return "delivery";
+  if (config.review !== "on" && config.review !== "off") return "review";
+  for (const [kind, one] of Object.entries(config.delivery_models))
+    if (
+      deliveryKindProblem(kind) ||
+      one.model.trim() === "" ||
+      (one.effort !== undefined &&
+        !(DELIVERY_EFFORTS as readonly string[]).includes(one.effort))
+    )
+      return `delivery_models.${JSON.stringify(kind)}`;
   if (config.github.projects.some((one) => projectRefProblem(one)))
     return "github.projects";
   if (intervalProblem(config.github.interval, MIN_GITHUB_INTERVAL_MS))
@@ -461,7 +648,7 @@ export function isTimerName(name: string): boolean {
 }
 
 /**
- * An event pattern: a type (`task.stalled`), a family (`escalation.*`), `*`,
+ * An event pattern: a type (`task.idle`), a family (`escalation.*`), `*`,
  * any of them after `!` to take them out again.
  */
 export function eventPatternProblem(pattern: string): boolean {
@@ -625,16 +812,6 @@ export function intervalProblem(text: string, minimumMs: number): boolean {
   return ms === undefined || ms < minimumMs || ms > 7 * 24 * 3_600_000;
 }
 
-/** `state_resend`: `off`, or ten minutes to a week. */
-export function offOrIntervalProblem(text: string): boolean {
-  return text.trim() !== "off" && intervalProblem(text, MIN_STATE_RESEND_MS);
-}
-
-/** An `off`-or-interval setting in ms; undefined: off. */
-export function offOrInterval(text: string): number | undefined {
-  return text.trim() === "off" ? undefined : parseInterval(text);
-}
-
 /** `90s`, `5m`, `1h30m`: an interval as a person writes one. */
 export function formatInterval(ms: number): string {
   if (ms % 1000 !== 0) return `${String(ms)}ms`;
@@ -653,14 +830,11 @@ export function formatInterval(ms: number): string {
 }
 
 export const ORCHESTRATOR_EVENTS_RULE =
-  "orchestrator.events lists event types (task.stalled), families (escalation.*) or *, each optionally after ! to exclude it.";
+  "orchestrator.events lists event types (task.idle), families (escalation.*) or *, each optionally after ! to exclude it.";
 
 export const ORCHESTRATOR_GITHUB_RULE = `orchestrator.github.projects lists Projects boards as OWNER/NUMBER (my-org/7); orchestrator.github.interval is like 90s or 2m, at least ${String(MIN_GITHUB_INTERVAL_MS / 1000)}s.`;
 
 export const ORCHESTRATOR_DELIVERY_RULE = `orchestrator.delivery_interval is like 5m or 90s, at least ${String(MIN_DELIVERY_INTERVAL_MS / 1000)}s: the most often a batch of events goes.`;
-
-export const ORCHESTRATOR_RESEND_RULE =
-  "orchestrator.state_resend is off, or like 30m: at least 10m, at most 7 days.";
 
 export const ORCHESTRATOR_TIMER_RULE = `Each [[orchestrator.timers]] has a name (letters, digits, - and _; each once) and an interval like 5m or 1h, at least ${String(MIN_TIMER_INTERVAL_MS / 1000)}s.`;
 
@@ -728,14 +902,16 @@ export function orchestratorDocument(
   const document: Record<string, TomlValue> = {};
   if (config.root !== DEFAULT_ORCHESTRATOR_ROOT) document["root"] = config.root;
   for (const key of [
-    "profile",
-    "presentation",
+    "model",
+    "effort",
+    "agent_profile",
     "event_prompt",
     "init_prompt",
   ] as const) {
     const value = config[key];
     if (value !== undefined) document[key] = value;
   }
+  if (Object.keys(config.env).length > 0) document["env"] = { ...config.env };
   if (
     config.events.length !== DEFAULT_ORCHESTRATOR_EVENTS.length ||
     config.events.some(
@@ -745,13 +921,22 @@ export function orchestratorDocument(
     document["events"] = [...config.events];
   if (config.delivery_interval !== DEFAULT_DELIVERY_INTERVAL)
     document["delivery_interval"] = config.delivery_interval;
-  if (config.state_resend !== DEFAULT_STATE_RESEND)
-    document["state_resend"] = config.state_resend;
   if (config.saving_threshold !== DEFAULT_SAVING_THRESHOLD)
     document["saving_threshold"] = config.saving_threshold;
   if (config.max_running !== DEFAULT_MAX_RUNNING)
     document["max_running"] = config.max_running;
   if (!config.fork_deliveries) document["fork_deliveries"] = false;
+  if (config.delivery !== "fork") document["delivery"] = config.delivery;
+  if (config.review !== "off") document["review"] = config.review;
+  if (Object.keys(config.delivery_models).length > 0)
+    document["delivery_models"] = Object.fromEntries(
+      Object.entries(config.delivery_models).map(([kind, one]) => [
+        kind,
+        one.effort === undefined
+          ? one.model
+          : { model: one.model, effort: one.effort },
+      ]),
+    );
   const github: Record<string, TomlValue> = {};
   if (config.github.projects.length > 0)
     github["projects"] = [...config.github.projects];

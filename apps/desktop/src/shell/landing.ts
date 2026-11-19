@@ -9,12 +9,16 @@
  * curve only slows down, never speeds up (from 1.5) and never passes its
  * target (up to 3, where it is the ease-out cubic). A motion going faster
  * than that for its distance is let go to 3 times (it slows at once, as its
- * input stopped); one going slower takes the longest allowed and speeds up
- * a little first, as it must to get there.
+ * input stopped); one going slower — from rest, or a momentum taken on
+ * after the display stood — takes the longest allowed and leaves at 1.5
+ * times its mean speed at once: never slower. A curve that set off slower
+ * than it goes later is the ease-in-out the person felt as sticking
+ * ("最初よりも中間のほうが移動量が多くて、典型的な詰まった感じ"): every
+ * curve here is fastest in its first frame.
  *
  * A target that changes mid-way (`retarget`) starts a new curve from where
- * the old one is and at its velocity: position and velocity stay
- * continuous, however often it changes.
+ * the old one is and at its velocity, or faster: position is continuous,
+ * and velocity never drops at a retarget, however often it changes.
  *
  * Pure and framework-free: pixel scrolling of Neovim's windows
  * (`neovim/smoothScroll.ts`) lands on a row with it, and a `gui.document`'s
@@ -68,9 +72,47 @@ export function land(
   const v = Math.max(0, velocity * dir);
   const minMs = options.minMs ?? LAND_MIN_MS;
   const maxMs = Math.max(minMs, (options.maxMs ?? landMaxMs)(d));
-  const ms = v > 0 ? Math.min(maxMs, Math.max(minMs, (SLOPE * d) / v)) : maxMs;
-  const slope = Math.min(3 * d, v * ms);
+  const ms = Math.min(maxMs, Math.max(minMs, (SLOPE * d) / v));
+  const slope = Math.min(3 * d, Math.max(1.5 * d, v * ms));
   return { from, to, start: now, ms, slope: dir * slope };
+}
+
+/**
+ * A wheel's glide (a tick's line, a tmux pane's scroll, a key's ease) from
+ * `from`, moving at `velocity` (px/ms, signed), onto `to` in `ms`: the
+ * ease-out cubic `1 - (1 - t)³`, which leaves at three times its mean speed
+ * — over `GLIDE_MS` (120 ms) its first 16 ms frame covers 36% of the way,
+ * half in 25 ms, 90% in 65 — and only slows from there. A glide taken on
+ * mid-way (a notch while the last one glides, the rows Neovim drew coming)
+ * starts from where it is and at least as fast as it goes: faster than its
+ * ease-out would leave, it is shortened so it leaves at its own speed
+ * (`3·d / v`), never longer than `ms`. Velocity never drops at a retarget,
+ * so notches in quick succession are one motion that speeds up with each,
+ * never a stop and a new start.
+ */
+export function glideOn(
+  from: number,
+  velocity: number,
+  to: number,
+  now: number,
+  ms: number,
+): Landing {
+  const d = to - from;
+  if (d === 0 || ms <= 0) return { from, to, start: now, ms: 0, slope: 0 };
+  const v = Math.max(0, velocity * Math.sign(d));
+  const span = v * ms > 3 * Math.abs(d) ? (3 * Math.abs(d)) / v : ms;
+  return { from, to, start: now, ms: span, slope: 3 * d };
+}
+
+/** The same glide onto `to` instead, from where and how fast it is at `now` (`glideOn`). */
+export function reglide(
+  l: Landing,
+  to: number,
+  now: number,
+  ms: number,
+): Landing {
+  const { pos, vel } = landingAt(l, now);
+  return glideOn(pos, vel, to, now, ms);
 }
 
 /**

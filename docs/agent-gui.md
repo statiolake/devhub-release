@@ -386,7 +386,12 @@ limits are the Sidebar's (below).
 
 **Type follows the terminal.** The transcript's text is a step larger than
 `[appearance] terminal_font_size` (15 px at the default 13) and zooms with the
-terminal. Everything fixed-width — code blocks and inline code, diffs, a
+terminal: the zoom (`Cmd+Shift+-`, `Cmd+-`, `Cmd+Shift+0` or `Cmd+0`;
+67–200 %, `model/terminalZoom.ts`) is the conversations page's own page zoom,
+so the transcript, its gaps and measure, the composer and the cards are all
+scaled together rather than the text growing inside them. A badge at the top
+of the page says the new percentage for a moment (`zoomIndicator.ts`).
+Everything fixed-width — code blocks and inline code, diffs, a
 command and its output, a tool's input and output — is set in
 `[appearance] terminal_font_family`, the same family an Agent's terminal draws
 with (Settings > General > Agent panes > Font), followed by the system's
@@ -545,10 +550,16 @@ checkbox behind each row is there for the keyboard). The rows run the card's
 width, so their right edge is the one the answers under them end at, and each
 row's ring is centred on its label's first line (from that line's own
 height, not the ring's). _Submit_, and a permission's _Allow once_ /
-_Always allow …_ / _Deny…_, are the small buttons of an inline confirmation
-such as Rewind's, at the trailing end, and exactly one of them is filled: the
-first, the answer that goes ahead as asked, which 1 and Return on the
-focused card press. The rest are outlined, a refusal too — refusing is the
+_Always allow …_ / _Deny…_, are buttons at the trailing end, and exactly one
+of them is filled: the first, the answer that goes ahead as asked, which 1
+and Return on the focused card press. Their room is in their padding, not
+between them: 5px × 14px of padding (`calc` of the spacing tokens), 4px
+between two buttons and 4px above the row. They were 3px × 12px with 8px
+between and above, the same footprint with a smaller target; the rest of
+the transcript's inline confirmations (Rewind's, a background task's Stop)
+keep their quieter, smaller buttons, since they sit in a line of text rather
+than in a card. A row wraps, and an answer too long for it takes a line of
+its own no wider than the card, its words wrapping. The rest are outlined, a refusal too — refusing is the
 safe answer, so it is not drawn in the danger colour. The digits 1–9 press
 the answers in order.
 
@@ -564,6 +575,28 @@ is drawn only for a tool DevHub does not know, or an input with a key it
 does not know, so nothing a call carries is ever left off the card. The call's
 row above the card stays as it is; an AskUserQuestion's row is called
 _Question_, not by the tool's internal name.
+
+**A long command never pushes the answers away.** What a request acts on —
+the monospace block, an unknown tool's JSON (a plan to approve included),
+Codex's command or file diff — is in a band of its own that scrolls inside,
+both ways, past a cap: 40% of the view, as the composer's field is, and in a
+short window no more than what is left once the composer and the rest of the
+card are drawn (`100vh - 320px`), never under three lines. A 300-line script,
+a 5,000-character line or a 2,000-character token has the answers right under
+its band, so the whole card fits in the pane: the words give way, never the
+answers. What the band holds wraps, as tool input does everywhere in the
+transcript, and a token with nowhere to break breaks anywhere
+(`overflow-wrap: anywhere`): a command is read, not scrolled along. The band
+takes the keyboard (Tab), so the arrow and page keys scroll it, and 1–9 and
+Return still answer from it. Claude's _Always allow Bash(…)_ can carry the
+whole command when no prefix of it would do; its button shows the rule's
+first 48 and last 24 characters on one line with the middle left out — the
+end says how far the rule reaches (`:*)` or not) — and the whole rule as its
+tooltip. Before, that button was as wide as its text and ran out past the
+card's leading edge, and the block was as tall as the command, with the
+answers below the window. Measured in Electron at deviceScaleFactor 2 (900 ×
+720, 900 × 340 and 380 × 720): every button inside the card and the pane's
+view, the band at 288px (72px in the short window) scrolling 300 lines.
 
 The answer is said **once**, as your message (below). The answered call has
 no readable view; its fold keeps **what it asked** for reference
@@ -652,6 +685,43 @@ choice of its own, and its efforts are those of the choice the name
 resolves to without `[1m]`, which picks the context window, not the model.
 A model the list names in no form is still shown and offered by its own
 name, and the effort says plainly that its levels are not known here.
+
+**When the CLI switches models mid-turn**, the model shown follows at once,
+not at the next prompt. Claude Code says so in a system event, which DevHub
+draws as a warning naming both models, why and for how long:
+
+- `model_refusal_fallback`: the model refused and the answer was retried on
+  the fallback (_Switched from claude-opus-5-5 to claude-opus-4-8:
+  claude-opus-5-5 refused the answer (safety classifier, category cyber).
+  The session continues on claude-opus-4-8._). With `scope: "session"` (or
+  none, from older CLIs) the session stays on the fallback, and the next
+  `system/init` names it; with `scope: "local"` only a subagent's or side
+  question's answer came from it, and the model shown does not move.
+  What the refused model had already written (`retracted_message_uuids`:
+  its messages' uuids, matched as the CLI does on their first 24
+  characters) leaves the conversation, calls and anything under them
+  included, and is folded into the notice behind _The refused partial
+  answer (hidden)_, drawn as it stood. Nothing reads it any more: not the
+  context readout (the size goes back to what it was before the refused
+  message), not `agent read`, not a fork's summary or activity. A replayed
+  journal reads the same, and so does a resumed session: its file keeps the
+  switch as a system record (`retractedMessageUuids`, camelCase there,
+  read as stream-json spells it) after the messages it takes back.
+- `model_fallback`: the model failed (`trigger`: `overloaded`,
+  `server_error`, `model_not_found`, `permission_denied`, `model_blocked`,
+  `last_resort`) and the turn went on on the configured fallback. It lasts
+  that turn: the next turn's `system/init` names the primary again, and the
+  model shown follows it.
+- `model_consent_fallback`: a consent gate moved the session off the model
+  it asked for, for the rest of the session.
+
+As a backstop, a live top-level message the API says another model wrote
+(its `model`, not `<synthetic>`, and not the same model under another name:
+an alias, `[1m]`, a dated id) moves the model shown to it, notice or none.
+A model picked here mid-turn is not undone by the turn's later messages on
+the old one; the next `system/init` settles it. Token usage and cost were
+already per message (each transcript message's own `model`), so a switched
+turn's tokens count against the model that wrote them.
 
 **Context.** Under the message box, a quiet line says how full the context
 window is, _Context 45% · 90k of 200k_, with a thin meter that turns orange
@@ -768,7 +838,9 @@ notification no drawn call started is a notice. Its work is drawn in one place a
   out by a rule, never as an event DevHub does not know: `away_summary` is an
   information notice (_While you were away: …_); `informational` a notice at
   its own level; `model_refusal_no_fallback` an error notice with the API's
-  reason; `local_command` the command it ran and what it printed, as a
+  reason (`api_refusal_explanation`); `model_refusal_fallback`,
+  `model_fallback` and `model_consent_fallback` a warning, and the model
+  shown changes (see "When the CLI switches models mid-turn"); `local_command` the command it ran and what it printed, as a
   command line (above); `stop_hook_summary` a warning only when a hook
   failed; `vcs_state_changed` (a command of the CLI's committed, pushed,
   merged or rebased) an information notice saying what was done on which
@@ -956,9 +1028,11 @@ checked again when the Agent's turn ends, since the turn may have made it. A
 folder is not a link.
 
 **Which editor.** The Workspace on the Agent's machine whose folder contains
-the file; if no open Workspace does, the Agent's own Workspace, with the
-editor shown beside the Agent (`routeAgentOpen` in
-`main/cli/route.ts`). It is the same open `devhub <file>` makes — the one
+the file; if no open Workspace does, the Agent's own Workspace. From an
+Agent it opens beside the Agent: the right area shows its Workspace's
+terminal on ターミナル, with the keys in the editor, and the Agent stays
+selected (`routeAgentOpen` in `main/cli/route.ts`; `docs/browser.md`, "Where
+it lives"). Nothing is split to the Agent's left any more. It is the same open `devhub <file>` makes — the one
 `vscode:openFiles` message, remote files as `vscode-remote:` — weighed the
 other way round: a terminal's `devhub` opens in the window it was typed in,
 a link opens where the file's folder already is.
@@ -1027,8 +1101,9 @@ every other — and on the left three pages, as tabs (`docs/orchestrator.md`,
    at or focused draws out its own, and its edge turns the accent — one
    line, no ring); a node awaiting an answer glows and ripples outward
    (static under Reduce Motion); each node's state
-   (回答待ち, 作業中, 実行可, 待機, a gate with its satisfier — or, for one
-   DevHub cannot check, its last check and next) and flags (停滞, 遅れ気味,
+   (処理中, 確認中, 回答待ち, 処理待ち N, 確認待ち N, 待機, 放置 —
+   `docs/orchestrator.md`, "Task states" —, a gate with its satisfier — or, for one
+   DevHub cannot check, its last check and next) and flags (予定超過, 遅れ気味,
    間に合わない, 期限超過, 未配置) at a glance, with no coloured edges: the
    state word says it. Every node opens a popover beside it — a gate in
    full (every condition uncut, its note), a task in full (state, flags,
@@ -1059,20 +1134,21 @@ every other — and on the left three pages, as tabs (`docs/orchestrator.md`,
    and is reported as any other. Stopped with no conversation, the pill is
    disabled. (Before, a stopped agent's pill did nothing, and the
    popover's was not a button.)
-2. **質問** — the open questions to the person, and only them, in the plan
-   order (`task order`);
-   a click (or Enter) opens the task with the question in full and its
-   composer, drawn by this conversation's renderer.
-3. **ターミナル** — the orchestrator's folder's terminal.
+2. **ターミナル** — the orchestrator's folder's terminal.
 
-In the strip they stand グラフ, 質問, ターミナル (the arrows cycle in that
-order); what opens is the tab last shown, else 質問.
+In the strip they stand グラフ, ターミナル (the arrows cycle between them);
+what opens is the tab last shown, else グラフ. There is no questions tab:
+a question is answered in its node's popover, or on its task's full page
+(開く in the popover, or a `devhub:escalation` link), which is a page over
+the diagram — its back link 「← グラフ」 returns to the diagram and the
+popover it came from. The diagram's header says 回答待ち n; a click on it
+puts the keys on the first node awaiting an answer.
 
 **`Cmd+Q Cmd+J`** — the binding that elsewhere switches a Workspace's
 terminal and its Agent (`toggle_workspace_agent`, so a rebinding of it
 carries over) — switches here between the ターミナル tab and the tab it was
-reached from: from グラフ or 質問 it goes to ターミナル (the keys in its
-terminal); from ターミナル back to that tab, グラフ when there was none. It
+reached from: from グラフ it goes to ターミナル (the keys in its terminal);
+from ターミナル back to グラフ. It
 reaches DevHub from inside the terminal as it does in a Workspace's
 (the prefix is DevHub's before the terminal sees a key); nothing is
 forwarded to tmux.
@@ -1090,6 +1166,20 @@ seam's 6px, so the divider is taken there too.
 
 It follows the light and dark themes through the same design tokens as the
 conversation, and every card and task node is a button in the tab order.
+
+**In the Sidebar**, under the Orchestrator row, the group and each lane
+start folded and open only when the person opens them, each fold kept for
+the session; a Workspace in a lane does not fold — it is always open. A managed Workspace is always its
+own row, even with one agent in it, so the Workspace its terminal belongs to
+stays a row to see and select. A managed Workspace holding agents of the
+person's own is drawn in both places, each row with its own agents, both
+shown selected while the Workspace is (`docs/orchestrator.md`, "The
+orchestrator's work in the Sidebar"). The lanes are 回答待ち, 処理中 and
+待機: there is no 完了 lane. A managed Workspace whose work is done is
+closed by DevHub a minute later, its worktree and the agents' leftovers in
+it removed and its branch kept, logged in `orchestrator events`; one it
+keeps (an agent at work, the person's own agents in it) stays in 待機 with
+**要整理** and the reason in its tooltip.
 
 ## URLs in the text
 
@@ -1202,6 +1292,26 @@ the viewer was. Esc, _Close_ or a click outside the content closes it, and
 the focus goes back where it was. It arrives the way a popover does (a fade
 and a small scale on the motion tokens), and without motion under reduced
 motion.
+
+**A picture's thumbnail** — what a message was sent with, what a tool gave
+back, an escalation's attachments, in the conversation, an escalation's full
+page or a question's popover — stays its size, always (the person: 「拡大した
+画像を縮小できない、というかインラインで拡大せずポップアップで拡大表示でよい」):
+a click on it, or Return, opens it in the same lightbox, **filling the
+window** — enlarged past its own size when the window is the larger (「拡大
+画像、100%以上になってもいいので画面全体に」); a click shows its own pixels,
+scrolled to pan, and back. Pictures in one row — a message's, an
+escalation's — are stepped through with ←/→, `2 / 3` under them. Nothing
+behind it scrolls while it is open (`overscroll-behavior: contain`). Esc,
+_Close_ or the backdrop closes it, the focus back on the thumbnail — and so
+do **Back and Forward** (the key, the mouse's side buttons, the title bar's
+arrows): with a lightbox open they close it and nothing else moves — the
+popover or the page under it stays (「戻るとポップアップも消えて分かりづ
+らい」). It is not a place in the history, so Forward never brings one back.
+Any page that draws a lightbox tells main while one is open
+(`reportLightboxes`, `CHANNELS.lightboxOpen`), and main sends the close in
+place of the move (`closeLightboxInstead`). Its right-click is Open, Copy
+Image, Save Image….
 
 ### Embedding a file: `![alt](path)`
 
@@ -1523,6 +1633,29 @@ How each CLI takes turns back:
 The host writes a line of DevHub's own, `devhub_rewind`, into the journal
 between the old CLI's output and the new one's. A DevHub that restarts reads
 the journal the same way and gets the same shortened transcript.
+
+## A workflow's card
+
+A Workflow call (Claude's multi-agent orchestration) draws a card under its
+row (`shell/conversation/WorkflowCard.tsx`): the script's name and errand,
+a facts line (its state once it has ended, agents finished of all, time
+taken, tokens), a meter of its agents (done, failed, running), then a fold
+per phase with its mark and counts (_2 running · 1 done · 1 failed_), open
+while the phase has agents at work or failed. Each agent is a row: its mark,
+label, what it last did (its last tool's summary) or its error's first line,
+and how long it has run; unfolded, what it was asked and the start of what
+it returned. The CLI's line about how the run ended closes the card. No
+coloured edge carries the state: the marks and words do.
+
+The adapter folds it from the task events (`claude/workflow.ts`): claude
+2.1.328 sends the run's whole list of phase and agent rows in each
+`task_progress` and the final list in `task_notification`
+(`workflow_progress`), and DevHub replaces its rows with each list as the
+CLI's own hosts do. A resumed session's file keeps only the call's launch;
+`resume.ts` reads the run's end from `<session>/workflows/<runId>.json` and
+replays it as that `task_notification`. An agent's own transcript
+(`<session>/subagents/workflows/<runId>/agent-<id>.jsonl`) is not opened
+from its row yet.
 
 ## Messaging a subagent
 
@@ -1973,8 +2106,8 @@ is reconnected from the [MCP panel](#mcp-servers-mcp) without a restart.)
   its first turn, a Claude too old to keep its record, a pane with no CLI left
   in it) is not restarted: the restart is refused with that reason, and
   nothing is killed — it never starts a new conversation in its place. The
-  Agent's own terminal (`tm-<id>`, the pane beside it) is a separate session
-  and is untouched.
+  Workspace's terminal in the right area beside it is the Workspace's, and is
+  untouched.
 - When the Agent is not idle it asks first, on the same sheet and by the same
   rule as Stop and Continue (`interruptsNothing`); an idle Agent, and one
   whose CLI stopped itself, is restarted at once.
@@ -2429,6 +2562,15 @@ One transcription runs at a time. See `shell/conversation/dictation.ts`,
     information line, _claude 2.1.0 reported "…"_ or _codex … reported `…`_.
     The CLI is telling DevHub something about itself; the conversation's
     content does not arrive this way, so nothing of it is missing.
+    Every system subtype and line type claude 2.1.328's schema names is
+    known (`decodeOtherSystem` in `claude/decode.ts`): a few are said in a
+    line of their own (a `notification`, saved memories, stopped background
+    agents, an oversized CLAUDE.md, lost session writes, a failed plugin
+    install, `auth_status` errors), `local_command_output` is drawn as a
+    local command's output, and the rest — cloud-session, Remote Control and
+    pane-protocol events, levels a session list reads, heartbeats — are
+    passed over, each group with its reason in a comment. `ui_*` is passed
+    over by its prefix. Only a subtype newer than that falls to this line.
   - An event that may _be_ the conversation — a Claude line of a type,
     stream event, delta or content block DevHub has never heard of, a Codex
     item of a type the protocol does not name — is a warning, _… DevHub

@@ -72,8 +72,6 @@ export interface TaskAgent {
 	readonly label: string;
 	/** What it is: `claude · terminal`. */
 	readonly detail: string;
-	/** Its own terminal's tmux session (`tm-<id>`), while it has one. */
-	readonly terminalSession?: string;
 }
 
 export interface TaskWorkspace {
@@ -321,28 +319,12 @@ export function buildTaskTree(input: TaskTreeInput): TaskTree {
 		for (const agent of workspace.agents) {
 			const own = (pane: (typeof tmux.panes)[number]) =>
 				pane.agentId === agent.id && pane.context === "agent";
-			const itsTerminal = (pane: (typeof tmux.panes)[number]) =>
-				pane.context === "terminal" &&
-				pane.sessionName === agent.terminalSession;
 			const agentChildren = [
 				...paneRows(panePids(own)),
 				...clientRows(clientsOf(sessionsOf(own))),
 			];
 			agentChildren.push(...journalStreamRows(agentChildren));
-			const terminalRows = [
-				...paneRows(panePids(itsTerminal)),
-				...clientRows(clientsOf(sessionsOf(itsTerminal))),
-			];
-			if (terminalRows.length > 0) {
-				agentChildren.push(
-					group(
-						`agent-terminal:${agent.id}`,
-						"group",
-						"Terminal",
-						terminalRows,
-					),
-				);
-			}
+
 			children.push(
 				group(`agent:${agent.id}`, "agent", agent.label, agentChildren, {
 					detail: agent.detail,

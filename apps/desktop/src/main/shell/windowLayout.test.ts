@@ -4,7 +4,8 @@ import {
 	contentRect,
 	terminalExtent,
 	terminalSeam,
-	terminalStacked,
+	SIDE_STRIP_HEIGHT,
+	belowChrome,
 	agentsRect,
 	orchestratorBoardWidth,
 	chromeVariables,
@@ -238,6 +239,8 @@ describe("the child list", () => {
 				agents: 4,
 				conversations: 4,
 				terminal: 5,
+				side: 5,
+				browserPage: 5,
 				toasts: 6,
 				picker: 7,
 				tooltip: 8,
@@ -751,119 +754,130 @@ describe("the title bar and the traffic lights", () => {
 	});
 });
 
-describe("the Agent's terminal, with its Agent", () => {
-	const T1 = "11111111-1111-4111-8111-111111111111";
-	const T2 = "22222222-2222-4222-8222-222222222222";
-	const right = { terminalId: T1, share: 0.4 } as const;
-	const split = state({
-		surface: { kind: "split", editorKey: "/a", ratio: 0.5 },
-		terminal: right,
-	});
-	const terminalChild = (layoutState: LayoutState, id = T1) =>
-		windowLayout(input({ state: layoutState, terminals: [T1, T2] })).find(
-			(child) =>
-				child.identity.kind === "terminal" && child.identity.terminalId === id,
+describe("the right area beside a full Agent", () => {
+	const W = "11111111-1111-4111-8111-111111111111";
+	const onTerminal = {
+		workspaceId: W,
+		share: 0.4,
+		tab: "terminal",
+		terminalKey: "/a",
+		chromeHeight: SIDE_STRIP_HEIGHT,
+	} as const;
+	const onBrowser = {
+		workspaceId: W,
+		share: 0.4,
+		tab: "browser",
+		chromeHeight: 110,
+	} as const;
+	const full = state({ surface: { kind: "agent" }, side: onTerminal });
+	const child = (
+		layoutState: LayoutState,
+		kind: "side" | "browserPage" | "neovim",
+	) =>
+		windowLayout(input({ state: layoutState, sides: [W] })).find(
+			(one) =>
+				one.identity.kind === kind &&
+				(kind !== "neovim" ||
+					(one.identity as { editorKey: string }).editorKey === "/a"),
 		);
 
-	it("lays a full Agent inside the content, and the terminal right of it", () => {
-		const full = state({ surface: { kind: "agent" }, terminal: right });
+	it("lays a full Agent inside the content, and the area right of it", () => {
 		const area = surfaceRect(WINDOW, full);
-		// Less one seam, the terminal taking 40% of what is left.
-		const terminalWidth = Math.round((area.width - 6) * 0.4);
-		const contentWidth = area.width - 6 - terminalWidth;
+		// Less one seam, the area taking 40% of what is left.
+		const sideWidth = Math.round((area.width - 6) * 0.4);
+		const contentWidth = area.width - 6 - sideWidth;
 		expect(agentsRect(WINDOW, full)).toEqual({ ...area, width: contentWidth });
-		expect(terminalStacked(full)).toBe(false);
 		expect(terminalExtent(WINDOW, full)).toEqual(area);
 		expect(terminalSeam(WINDOW, full)).toEqual({
 			...area,
 			x: area.x + contentWidth,
 			width: 6,
 		});
-		expect(terminalChild(full)).toMatchObject({
-			visible: true,
-			rect: {
-				x: area.x + contentWidth + 6,
-				y: area.y,
-				width: terminalWidth,
-				height: area.height,
-			},
-		});
-		// Another Agent's terminal is sized and hidden, its session running.
-		expect(terminalChild(full, T2)?.visible).toBe(false);
-	});
-
-	it("in a split, keeps the editor the whole left half and puts the terminal under the Agent", () => {
-		const area = surfaceRect(WINDOW, split);
-		const editor = workbenchRect(WINDOW, split);
-		const agents = agentsRect(WINDOW, split);
-		// The editor half is what it is without a terminal: full height, the
-		// split's own share of the whole width.
-		expect(editor).toEqual(
-			workbenchRect(WINDOW, { ...split, terminal: undefined }),
-		);
-		expect(editor.height).toBe(area.height);
-		const half = {
-			...area,
-			x: editor.x + editor.width + 6,
-			width: area.x + area.width - (editor.x + editor.width + 6),
+		const slot = {
+			x: area.x + contentWidth + 6,
+			y: area.y,
+			width: sideWidth,
+			height: area.height,
 		};
-		expect(terminalStacked(split)).toBe(true);
-		expect(terminalExtent(WINDOW, split)).toEqual(half);
-		// Less one level seam, the terminal taking 40% of the half's height.
-		const terminalHeight = Math.round((area.height - 6) * 0.4);
-		const agentHeight = area.height - 6 - terminalHeight;
-		expect(agents).toEqual({ ...half, height: agentHeight });
-		expect(terminalSeam(WINDOW, split)).toEqual({
-			...half,
-			y: area.y + agentHeight,
-			height: 6,
-		});
-		expect(terminalChild(split)).toMatchObject({
+		expect(child(full, "side")).toMatchObject({ visible: true, rect: slot });
+		// The Workspace's terminal is its editor page, under the strip.
+		expect(child(full, "neovim")).toMatchObject({
 			visible: true,
-			rect: { ...half, y: area.y + agentHeight + 6, height: terminalHeight },
+			rect: belowChrome(slot, SIDE_STRIP_HEIGHT),
 		});
+		expect(child(full, "browserPage")?.visible).toBe(false);
 	});
 
-	it("is never drawn with the editor alone", () => {
-		const editorOnly = state({ terminal: right });
-		expect(terminalSeam(WINDOW, editorOnly)).toBeUndefined();
-		expect(terminalExtent(WINDOW, editorOnly)).toBeUndefined();
-		expect(workbenchRect(WINDOW, editorOnly)).toEqual(
-			surfaceRect(WINDOW, editorOnly),
-		);
-		expect(terminalChild(editorOnly)?.visible).toBe(false);
+	it("on ブラウザ, lays the browser's page under the chrome the page measured", () => {
+		const browsing = state({ surface: { kind: "agent" }, side: onBrowser });
+		const slot = child(browsing, "side")!.rect;
+		expect(child(browsing, "browserPage")).toMatchObject({
+			visible: true,
+			rect: { ...slot, y: slot.y + 110, height: slot.height - 110 },
+		});
+		// The editor page is not there: it is hidden like any other.
+		expect(child(browsing, "neovim")?.visible).toBe(false);
 	});
 
-	it("is the whole area for the content when no terminal is shown", () => {
+	it("is never drawn with the editor alone, or in a split", () => {
+		for (const surface of [
+			{ kind: "editor", editorKey: "/a" },
+			{ kind: "split", editorKey: "/a", ratio: 0.5 },
+		] as const) {
+			const without = state({ surface, side: onTerminal });
+			expect(terminalSeam(WINDOW, without)).toBeUndefined();
+			expect(terminalExtent(WINDOW, without)).toBeUndefined();
+			expect(child(without, "side")?.visible).toBe(false);
+		}
+	});
+
+	it("is the whole area for the content when hidden", () => {
 		expect(terminalSeam(WINDOW, state())).toBeUndefined();
 		expect(contentRect(WINDOW, state())).toEqual(surfaceRect(WINDOW, state()));
 	});
 
-	it("gives the keyboard to the terminal on screen, and to the content otherwise", () => {
-		const withTerminal = { ...split, keyboard: { terminal: T1 } } as const;
-		expect(
-			keyboardChild(input({ state: withTerminal, terminals: [T1] })),
-		).toEqual({ kind: "terminal", terminalId: T1 });
-		// Not drawn — its view does not exist yet — so the editor keeps it.
-		expect(keyboardChild(input({ state: withTerminal }))).toEqual({
-			kind: "neovim",
-			editorKey: "/a",
+	it("gives the keyboard to the part of the area that has it", () => {
+		const keys = (
+			part: "terminal" | "page" | "chrome",
+			side = onTerminal as LayoutState["side"],
+		) =>
+			keyboardChild(
+				input({
+					state: state({
+						surface: { kind: "agent" },
+						side,
+						keyboard: { side: W, part },
+					}),
+					sides: [W],
+				}),
+			);
+		expect(keys("terminal")).toEqual({ kind: "neovim", editorKey: "/a" });
+		expect(keys("chrome")).toEqual({ kind: "side", workspaceId: W });
+		expect(keys("page", onBrowser)).toEqual({
+			kind: "browserPage",
+			workspaceId: W,
 		});
-		// Nothing in the content area at all: the terminal is not drawn.
+		// The page part on ターミナル is the strip's.
+		expect(keys("page")).toEqual({ kind: "side", workspaceId: W });
+		// Its views not made yet: the Agent keeps it.
 		expect(
 			keyboardChild(
 				input({
-					state: { ...withTerminal, surface: { kind: "none" } },
-					terminals: [T1],
+					state: state({
+						surface: { kind: "agent" },
+						side: onTerminal,
+						keyboard: { side: W, part: "terminal" },
+					}),
 				}),
 			),
-		).toEqual({ kind: "shell" });
+		).toEqual({ kind: "agents" });
 	});
 
-	it("stacks the terminal over the content's views and under every layer", () => {
-		const order = kinds(windowLayout(input({ state: split, terminals: [T1] })));
-		expect(order.indexOf("terminal")).toBeGreaterThan(order.indexOf("agents"));
-		expect(order.indexOf("terminal")).toBeLessThan(order.indexOf("toasts"));
+	it("stacks the area over the content's views and under every layer", () => {
+		const order = kinds(windowLayout(input({ state: full, sides: [W] })));
+		expect(order.indexOf("side")).toBeGreaterThan(order.indexOf("agents"));
+		expect(order.lastIndexOf("neovim")).toBeGreaterThan(order.indexOf("side"));
+		expect(order.indexOf("browserPage")).toBeLessThan(order.indexOf("toasts"));
 	});
 });
 
@@ -947,10 +961,13 @@ describe("the editor area's Neovim page", () => {
 		).toEqual({ kind: "agents" });
 	});
 
-	it("falls back to the editor area from an Agent terminal that is not on screen", () => {
+	it("falls back to the editor area from a right area that is not on screen", () => {
 		expect(
 			keyboardChild(
-				showing({ surface: splitTerminal, keyboard: { terminal: "t1" } }),
+				showing({
+					surface: splitTerminal,
+					keyboard: { side: "w1", part: "terminal" },
+				}),
 			),
 		).toEqual({
 			kind: "neovim",
@@ -1011,15 +1028,26 @@ describe("the floating Sidebar", () => {
 		const children = windowLayout(
 			input({
 				state: floating({
-					surface: { kind: "split", editorKey: "/a", ratio: 0.5 },
-					terminal: { terminalId: "t", share: 0.3 },
+					surface: { kind: "agent" },
+					side: {
+						workspaceId: "w",
+						share: 0.3,
+						tab: "browser",
+						chromeHeight: 80,
+					},
 				}),
-				terminals: ["t"],
+				sides: ["w"],
 			}),
 		);
 		const order = kinds(children);
 		const sidebar = order.indexOf("sidebar");
-		for (const content of ["neovim", "agents", "conversations", "terminal"]) {
+		for (const content of [
+			"neovim",
+			"agents",
+			"conversations",
+			"side",
+			"browserPage",
+		]) {
 			expect(order.lastIndexOf(content as never)).toBeLessThan(sidebar);
 		}
 		for (const layer of ["toasts", "picker", "tooltip"]) {
@@ -1210,7 +1238,12 @@ describe("which moves would show a stale picture", () => {
 			{ surface: { kind: "split", editorKey: "/a", ratio: 0.5 } },
 			{
 				surface: { kind: "agent" },
-				terminal: { terminalId: "t", share: 0.4 },
+				side: {
+					workspaceId: "w",
+					share: 0.4,
+					tab: "terminal",
+					chromeHeight: 38,
+				},
 			},
 		];
 		for (const arrangement of arrangements) {

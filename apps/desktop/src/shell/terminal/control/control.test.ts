@@ -323,7 +323,6 @@ describe("a pane's copy mode scrolling", () => {
       badge: "",
       scroll,
       history,
-      selection: [],
       matches: [],
     }) as const;
   const frame = (full: boolean) =>
@@ -361,7 +360,6 @@ describe("a pane's copy mode scrolling", () => {
     // Entering: from the foot of the history, the wheel's line already in.
     let changes = applyControl(view, copy(4));
     expect(changes.scrolled.size).toBe(0);
-    expect(changes.grids.size).toBe(0);
     expect(applyControl(view, frame(false)).scrolled.size).toBe(0);
     changes = applyControl(view, frame(true));
     expect([...changes.scrolled]).toEqual([[gridOf(1), -4]]);

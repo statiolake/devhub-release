@@ -123,6 +123,8 @@ export interface ReleasedGate {
   readonly by: string;
   /** Out of the plan (the task was all it held); else only its edge to the task. */
   readonly whole: boolean;
+  /** Where its targets open (`conditionUrls`). */
+  readonly urls?: readonly string[];
 }
 
 /** How a direct instruction settled a question (`resolveEscalation`). */
@@ -188,7 +190,7 @@ export interface Escalation {
  * told; never a guess.
  */
 export interface EscalationCause {
-  /** The event or state types (`gate.check`, `task.stalled`), or `router` / `unknown`. */
+  /** The event or state types (`gate.check`, `task.idle`), or `router` / `unknown`. */
   readonly kinds: readonly string[];
   /** As a line says it: `gate.check (gate 5 「Bob の承認」)`. */
   readonly words: string;
@@ -830,6 +832,13 @@ function releasedFrom(value: unknown): { gatesReleased?: ReleasedGate[] } {
       until: text("until"),
       by: text("by"),
       whole: one["whole"] === true,
+      ...(Array.isArray(one["urls"])
+        ? {
+            urls: (one["urls"] as unknown[]).filter(
+              (url): url is string => typeof url === "string",
+            ),
+          }
+        : {}),
     });
   }
   return out.length === 0 ? {} : { gatesReleased: out };

@@ -171,6 +171,9 @@
 
 /* The keys' and the IME's textarea: at the cursor, so a composition's
    candidates open there, and invisible. */
+/* The IME's textarea: the preedit's twin, on its cells, so the candidates
+   open at the clause drawn (`neovim/imeTextarea.ts` sets its place, font
+   and spacing). On one line, never wrapped or scrolled. */
 .control-input {
   position: absolute;
   width: 1px;
@@ -178,6 +181,9 @@
   padding: 0;
   border: 0;
   margin: 0;
+  overflow: hidden;
+  white-space: pre;
+  pointer-events: none;
   opacity: 0;
   resize: none;
   outline: none;

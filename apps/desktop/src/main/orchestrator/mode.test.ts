@@ -260,12 +260,13 @@ function dispatcher(
 const MIN = 60_000;
 
 describe("saving: coalescing, nothing else", () => {
-	it("gathers a burst over SAVING_INTERVAL_FACTOR times full's interval", () => {
+	it("gathers a burst over SAVING_INTERVAL_FACTOR times delivery_interval; full sends each at once", () => {
 		expect(SAVING_INTERVAL_FACTOR).toBe(3);
-		for (const [mode, gap] of [
-			["full", 5],
-			["saving", 15],
-		] as const) {
+		const full = dispatcher("full", { now: [] });
+		for (const text of ["a", "b", "c"])
+			full.events.dispatch({ type: `custom.${text}`, text });
+		expect(full.sent).toHaveLength(3);
+		for (const [mode, gap] of [["saving", 15]] as const) {
 			const run = dispatcher(mode, { now: [] });
 			run.events.dispatch({ type: "custom.a", text: "a" });
 			run.advance(BATCH_WINDOW_MS);
@@ -457,15 +458,10 @@ const EVERY_KIND: Record<DeliveryKind, OrchestratorEvent> = {
 		ws: "web",
 		status: "idle",
 	},
-	"task.unowned": {
-		type: "task.unowned",
+	"task.idle": {
+		type: "task.idle",
 		subject: { kind: "task", task: { id: 3, title: "t" } },
-		breach: { clause: "unowned" },
-	},
-	"task.stalled": {
-		type: "task.stalled",
-		subject: { kind: "task", task: { id: 4, title: "t" } },
-		breach: { clause: "stalled" },
+		breach: { clause: "idle" },
 	},
 	"gate.stalled": planLine("gate.stalled", "g1", "stalled"),
 	"agent.untasked": agentLine("a"),
@@ -551,19 +547,18 @@ describe("every class in every mode", () => {
 			request: ["at_once", "at_once", "at_once"],
 			agent_managed: ["at_once", "at_once", "at_once"],
 			agent_unmanaged: ["at_once", "at_once", "at_once"],
-			// Everything else is batched, and held while off: the events,
-			// the states and both.
-			init: ["batch", "batch", "held"],
-			"escalation.withdrawn": ["batch", "batch", "held"],
-			"plan.review": ["batch", "batch", "held"],
-			"task.unowned": ["batch", "batch", "held"],
-			"task.stalled": ["batch", "batch", "held"],
-			"gate.stalled": ["batch", "batch", "held"],
-			"agent.untasked": ["batch", "batch", "held"],
-			"item.unowned": ["batch", "batch", "held"],
-			"gate.check": ["batch", "batch", "held"],
-			"task.maybe_done": ["batch", "batch", "held"],
-			"custom.*": ["batch", "batch", "held"],
+			// Everything else goes at once in full, is batched in saving, and
+			// is held while off: the events, the states and both.
+			init: ["at_once", "batch", "held"],
+			"escalation.withdrawn": ["at_once", "batch", "held"],
+			"plan.review": ["at_once", "batch", "held"],
+			"task.idle": ["at_once", "batch", "held"],
+			"gate.stalled": ["at_once", "batch", "held"],
+			"agent.untasked": ["at_once", "batch", "held"],
+			"item.unowned": ["at_once", "batch", "held"],
+			"gate.check": ["at_once", "batch", "held"],
+			"task.maybe_done": ["at_once", "batch", "held"],
+			"custom.*": ["at_once", "batch", "held"],
 			// The timers: on time; off with the mode.
 			"timer.elapsed timer set": ["at_once", "at_once", "dropped"],
 			"timer.elapsed settings": ["at_once", "at_once", "dropped"],
@@ -590,8 +585,7 @@ describe("the delivery classes", () => {
 			agent_managed: "by_person",
 			agent_unmanaged: "by_person",
 			"escalation.withdrawn": "batched",
-			"task.unowned": "both",
-			"task.stalled": "state",
+			"task.idle": "both",
 			"gate.stalled": "state",
 			"agent.untasked": "state",
 			"item.unowned": "state",
@@ -607,7 +601,7 @@ describe("the delivery classes", () => {
 			expect(
 				kinds.some((kind) => kind === type || kind.startsWith(`${type} `)),
 			).toBe(true);
-		expect(deliveryClassOf(EVERY_KIND["task.unowned"])).toBe("both");
+		expect(deliveryClassOf(EVERY_KIND["task.idle"])).toBe("both");
 		expect(deliveryKindOf(EVERY_KIND["gate.stalled"])).toBe("gate.stalled");
 		expect(deliveryKindOf(EVERY_KIND["escalation.withdrawn"])).toBe(
 			"escalation.withdrawn",
@@ -642,7 +636,7 @@ describe("off: the timers are off, the person's answers go", () => {
 		const run = dispatcher("off", {
 			now: [
 				{
-					type: "task.unowned",
+					type: "task.idle",
 					subject: { kind: "task", task: { id: 5, title: "UI" } },
 					breach: { clause: "unowned", onset: "gate=1 met (time …)" },
 				},
@@ -652,7 +646,7 @@ describe("off: the timers are off, the person's answers go", () => {
 		expect(run.sent).toEqual([]);
 		run.events.setMode("full");
 		expect(run.sent.join("\n")).toContain(
-			"[task.unowned] task=5「UI」 — gate=1 met (time …)",
+			"[task.idle] task=5「UI」 — gate=1 met (time …)",
 		);
 	});
 

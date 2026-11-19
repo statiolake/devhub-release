@@ -1,6 +1,6 @@
 /**
  * The plan review (`docs/orchestrator.md`, "The plan review"): every
- * `[orchestrator] state_resend` (default 30 minutes) while a task is open,
+ * `PLAN_REVIEW_EVERY_MS` (30 minutes) while a task is open,
  * DevHub tells the orchestrator to re-check its plan — the order and the
  * deadlines, restructured where something will not make it or the
  * person's later words put other work first — and to say what changed or
@@ -15,13 +15,9 @@
  */
 
 import type { OrchestratorMode } from "./mode.js";
-import { offOrInterval } from "../../model/orchestratorSettings.js";
 
-/** `state_resend` in ms; undefined: off (or not an interval). */
-export function reviewIntervalMs(setting: string): number | undefined {
-	const ms = offOrInterval(setting);
-	return ms === undefined || ms <= 0 ? undefined : ms;
-}
+/** How often the plan review goes while a task is open: every half hour. */
+export const PLAN_REVIEW_EVERY_MS = 30 * 60_000;
 
 /**
  * When the next review is due: `anchor` (the last review, or the

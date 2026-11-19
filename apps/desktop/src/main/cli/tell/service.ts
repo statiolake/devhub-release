@@ -9,13 +9,16 @@
  * person, and as data for `--json`.
  */
 
+import type { QueuedStart } from "../../../model/tasks.js";
+import { parseBrowserWords } from "../../browser/cliCommand.js";
+import type { BrowserCommand } from "../../browser/driver.js";
 import {
 	parseSatisfier,
 	type GateCondition,
 	type Satisfier,
 } from "../../../model/gateConditions.js";
 import type { NodeRef } from "../../../model/plan.js";
-import { placeWords } from "../../../model/runPlace.js";
+import { taskStateWords } from "../../../model/taskState.js";
 import { causeWords } from "../../../model/escalations.js";
 import type {
 	PendingRequest,
@@ -79,6 +82,11 @@ import {
 	type TaskAgentPick,
 } from "../../../model/tasks.js";
 import { pollTimes } from "../../../model/orchestratorSettings.js";
+import {
+	type DecisionEffect,
+	type DecisionLog,
+	decisionLine,
+} from "../../orchestrator/decisions.js";
 import { modelKindProblem } from "../../../model/agentModel.js";
 import {
 	TELL_USAGE,
@@ -443,8 +451,6 @@ export type TellPastSession = PastSession;
 export interface TellStopped {
 	/** It was not idle: the window would have asked, and its turn stopped with it. */
 	readonly busy: boolean;
-	/** It had a terminal, which went to the Workspace's editor (the sheet's first choice). */
-	readonly movedTerminal: boolean;
 	/** Its earlier Stop had failed: this was the row's Retry Stop. */
 	readonly retried: boolean;
 }
@@ -509,6 +515,11 @@ export interface TellPorts {
 	 */
 	setAgentManaged(agentId: string, managed: boolean): Promise<void>;
 	/**
+	 * `[orchestrator] agent_profile`: the profile of agents started from the
+	 * orchestrator's side without `--profile`; undefined: none set.
+	 */
+	orchestratorAgentProfile?(): string | undefined;
+	/**
 	 * Put a workspace under the orchestrator's management, or take it out
 	 * (and its agents with it: `AppModel.setWorkspaceManaged`).
 	 */
@@ -570,30 +581,25 @@ export interface TellPorts {
 	 * transcripts — SSH hosts' included, read now.
 	 */
 	tokens?(query: TokenQueryWire): Promise<TokenReportWire>;
-	/** An Agent's own terminal, read live. */
+	/** The asking Agent's Workspace's terminal (the right area's ターミナル), read live. */
 	agentTerminal(agentId: string): Promise<TellTerminal>;
-	/**
-	 * Open an Agent's terminal, or show the one it has (idempotent). Answers
-	 * whether this call started its session; `command` is typed only then.
-	 */
+	/** Show the right area beside the Agent on its ターミナル tab; the keys go there on `focus`. */
 	openAgentTerminal(
 		agentId: string,
-		request: { readonly command: string | undefined; readonly focus: boolean },
-	): Promise<{ readonly created: boolean }>;
-	/** Close an Agent's terminal and its session; whether it had one. */
+		request: { readonly focus: boolean },
+	): Promise<void>;
+	/** Hide the right area; whether it was shown. The terminal is not closed. */
 	closeAgentTerminal(agentId: string): Promise<boolean>;
-	/** The panes of an Agent's Workspace's editor terminals, read live. */
+	/** The panes of an Agent's Workspace's terminal, read live. */
 	editorPanes(agentId: string): Promise<readonly TellEditorPane[]>;
-	/**
-	 * Move one of them (by tmux id) into the Agent's terminal, still running:
-	 * the terminal opened with it in place of the fresh shell, or the pane
-	 * added as a split of the open one. Shows it; the keyboard only on `focus`.
-	 */
-	bringPane(
-		agentId: string,
-		pane: string,
-		focus: boolean,
-	): Promise<{ readonly created: boolean }>;
+	/** The Workspaces' browsers (`main/browser/`); absent where none runs. */
+	readonly browser?: {
+		run(
+			agentId: string,
+			command: BrowserCommand,
+			caller: { readonly local: boolean; readonly cwd: string },
+		): Promise<TellAnswer>;
+	};
 	/**
 	 * Stop Agent, as its row does (`stop_agent`, or `retry_stop_agent` after a
 	 * failed one), with the confirmation the window would draw taken as given:
@@ -792,6 +798,10 @@ export interface TellOrchestratorPorts {
 	}): string | undefined;
 	/** `task order`: these to the front of the run queue; the queue after. */
 	orderQueue(ids: readonly number[]): readonly number[];
+	/** A start held for a slot (`agent new --task` &c. with the slots full). */
+	queueStart(task: number, start: QueuedStart): { readonly replaced: boolean };
+	/** `task unqueue T`: whether a start was held. */
+	unqueueStart(task: number): boolean;
 	/** `task gate wait`: checked, not met yet — what was checked. */
 	waitGate(id: number, note: string): GateWire;
 	removeGate(id: number): void;
@@ -804,6 +814,14 @@ export interface TellOrchestratorPorts {
 	/** Bound (by full id): each leaves the other open task it was on. */
 	bindTask(id: number, agentIds: readonly string[]): TaskWire;
 	unbindTask(id: number, agentId: string): TaskWire;
+	/**
+	 * A start of an agent for `task` begins (`OrchestratorService.beginStart`):
+	 * the agent it makes is read as the task's until the returned function
+	 * ends it, so it is never untasked between its creation and its bind.
+	 */
+	beginStart?(task: number | undefined): () => void;
+	/** The decision log (`orchestrator/decisions.ts`); undefined: none kept. */
+	decisions?(): DecisionLog | undefined;
 	completeTask(id: number, note: string | undefined): TaskWire;
 	/** Every escalation, answered and withdrawn ones included. */
 	escalations(): readonly EscalationWire[];
@@ -823,8 +841,6 @@ export interface TellOrchestratorPorts {
 	configuredRoot(): string | undefined;
 	start(request: {
 		readonly root: string;
-		readonly profile: string;
-		readonly presentation: "gui" | "tui";
 		readonly prompt: string | undefined;
 	}): Promise<string>;
 	/** Mode off. */
@@ -852,6 +868,8 @@ export interface TellOrchestratorPorts {
 	forks(): readonly OrchestratorForkWire[];
 	/** Drop a waiting delivery (or a failed one held); refused with why. */
 	dropFork(key: string, words: boolean): void;
+	/** `orchestrator forks stop`: a running handler stopped; whether one was. */
+	stopFork?(key: string): boolean;
 	/** Every waiting delivery but the person's own words: their keys. */
 	dropWaitingForks(): readonly string[];
 	/** A `custom.*` event, as any source dispatches one. */
@@ -1292,6 +1310,140 @@ export class TellService {
 		caller: TellCaller | undefined,
 	): Promise<TellAnswer> {
 		this.caller = caller;
+		// A handler's (a fork's, a scratch session's) changes are kept in the
+		// decision log with how to undo them, for the reviewer
+		// (`[orchestrator] review`, `decisions revert`).
+		const handler =
+			caller?.agentId !== undefined && this.callerIsFork()
+				? caller.agentId
+				: undefined;
+		const before = handler === undefined ? undefined : this.beforeOf(command);
+		try {
+			const answer = await this.execute(command, caller);
+			if (handler !== undefined)
+				this.recordAction(handler, command, answer, before);
+			return answer;
+		} catch (error) {
+			if (
+				handler !== undefined &&
+				error instanceof Error &&
+				/moved since you read it/u.test(error.message)
+			)
+				this.ports.orchestrator.decisions?.()?.append(
+					{
+						kind: "action.refused",
+						by: handler,
+						text: `refused (stale --rev): ${error.message.split("\n")[0] ?? ""}`,
+					},
+					this.clock.now(),
+				);
+			throw error;
+		}
+	}
+
+	/** What a handler's command is about to change, read before it runs. */
+	private beforeOf(
+		command: TellCommand,
+	): { order?: readonly number[]; deadline?: number } | undefined {
+		if (command.verb === "task-order")
+			return { order: this.ports.orchestrator.board().plan.run?.order ?? [] };
+		if (command.verb === "task-deadline") {
+			const at = this.ports.orchestrator
+				.tasks()
+				.find((one) => one.id === command.id)?.plan.deadline?.at;
+			return at === undefined ? {} : { deadline: at };
+		}
+		return undefined;
+	}
+
+	/** A handler's change, in the decision log with how to undo it. */
+	private recordAction(
+		by: string,
+		command: TellCommand,
+		answer: TellAnswer,
+		before: { order?: readonly number[]; deadline?: number } | undefined,
+	): void {
+		const log = this.ports.orchestrator.decisions?.();
+		if (log === undefined) return;
+		const data = (answer.data ?? {}) as {
+			id?: number;
+			agentId?: string;
+			task?: number | null;
+			queued?: boolean;
+		};
+		let effect: DecisionEffect | undefined;
+		let task: number | undefined;
+		switch (command.verb) {
+			case "task-order":
+				effect = { kind: "order", before: before?.order ?? [] };
+				break;
+			case "task-deadline":
+				task = command.id;
+				effect = {
+					kind: "deadline",
+					task: command.id,
+					...(before?.deadline === undefined
+						? {}
+						: { before: before.deadline }),
+				};
+				break;
+			case "task-gate-new":
+				if (data.id !== undefined) effect = { kind: "gate", gate: data.id };
+				break;
+			case "agent-new":
+			case "issue-assign":
+				task = data.task ?? undefined;
+				effect =
+					data.agentId === undefined
+						? data.queued === true
+							? {
+									kind: "irreversible",
+									what: "a start queued (task unqueue undoes it)",
+								}
+							: undefined
+						: { kind: "agent", agent: data.agentId };
+				break;
+			case "escalation-new":
+				if (data.id !== undefined)
+					effect = { kind: "escalation", escalation: data.id };
+				break;
+			case "task-gate-remove":
+			case "task-gate-pass":
+			case "task-done":
+			case "task-new":
+			case "task-edit":
+			case "task-after":
+			case "task-before":
+			case "task-bind":
+			case "task-unbind":
+			case "escalation-withdraw":
+			case "agent-stop":
+			case "agent-send":
+				effect = {
+					kind: "irreversible",
+					what: answer.message.split("\n")[0] ?? command.verb,
+				};
+				break;
+			default:
+				return;
+		}
+		if (effect === undefined) return;
+		log.append(
+			{
+				kind: "action",
+				by,
+				...(task === undefined ? {} : { task }),
+				text: `${command.verb}: ${answer.message.split("\n")[0] ?? ""}`,
+				effects: [effect],
+			},
+			this.clock.now(),
+		);
+	}
+
+	private async execute(
+		command: TellCommand,
+		caller: TellCaller | undefined,
+	): Promise<TellAnswer> {
 		this.observe();
 		switch (command.verb) {
 			case "help":
@@ -1380,6 +1532,8 @@ export class TellService {
 			case "notify":
 				this.ports.notify(command.text);
 				return { message: "Shown in DevHub.", data: { ok: true } };
+			case "browser":
+				return this.browser(command);
 			case "terminal-open":
 				return this.openTerminal(command);
 			case "terminal-status":
@@ -1388,8 +1542,6 @@ export class TellService {
 				return this.closeTerminal();
 			case "terminal-panes":
 				return this.editorPanes();
-			case "terminal-bring":
-				return this.bring(command.pane, command.focus);
 			case "usage": {
 				const now = this.clock.now();
 				const report = this.ports.usage();
@@ -1473,6 +1625,85 @@ export class TellService {
 			}
 			case "task-plan":
 				return this.planAnswer(command.all === true);
+			case "decisions-search": {
+				const log = this.decisionLog();
+				const now = this.clock.now();
+				const since =
+					command.since === undefined
+						? undefined
+						: "at" in command.since
+							? command.since.at
+							: now - command.since.agoMs;
+				const found = log.search({
+					words: command.words,
+					...(command.task === undefined ? {} : { task: command.task }),
+					...(since === undefined ? {} : { since }),
+					...(command.kind === undefined ? {} : { kind: command.kind }),
+					...(command.limit === undefined ? {} : { limit: command.limit }),
+				});
+				return {
+					message:
+						found.length === 0
+							? "No decision matches. Try fewer or other words, or drop a filter."
+							: found.map((one) => decisionLine(one, clockWords)).join("\n"),
+					data: { decisions: found },
+				};
+			}
+			case "decisions-show": {
+				const one = this.decisionLog().show(command.id);
+				if (one === undefined)
+					throw new Error(`there is no decision #${String(command.id)}.`);
+				return {
+					message: `${decisionLine(one, clockWords)}\n\n${one.text}`,
+					data: one,
+				};
+			}
+			case "decisions-revert":
+				return this.revertDecision(command.id);
+			case "decisions-ng": {
+				const log = this.decisionLog();
+				if (command.of !== undefined && log.show(command.of) === undefined)
+					throw new Error(`there is no decision #${String(command.of)}.`);
+				if (command.task !== undefined) this.task(command.task);
+				const one = log.append(
+					{
+						kind: "review.ng",
+						...(command.task === undefined ? {} : { task: command.task }),
+						...(command.of === undefined ? {} : { of: command.of }),
+						text: `レビュー NG (人の意図と違う): ${command.text}`,
+					},
+					this.clock.now(),
+				);
+				return {
+					message: `Kept as decision #${String(one.id)}: handlers find it when they search.`,
+					data: one,
+				};
+			}
+			case "decisions-add": {
+				if (command.task !== undefined) this.task(command.task);
+				const one = this.decisionLog().append(
+					{
+						kind: "decision",
+						...(command.task === undefined ? {} : { task: command.task }),
+						text: command.text,
+					},
+					this.clock.now(),
+				);
+				return {
+					message: `Kept as decision #${String(one.id)}.`,
+					data: one,
+				};
+			}
+			case "task-unqueue": {
+				const task = this.task(command.id);
+				const had = this.ports.orchestrator.unqueueStart(task.id);
+				return {
+					message: had
+						? `The start held for task=${String(task.id)}'s slot is dropped: nothing starts it now (agent new / issue assign / agent resume --task ${String(task.id)} to start it).`
+						: `task=${String(task.id)} has no start held for a slot: nothing to drop.`,
+					data: { task: task.id, dropped: had },
+				};
+			}
 			case "task-gate-new": {
 				const gate = this.ports.orchestrator.newGate({
 					conditions: command.until,
@@ -1487,6 +1718,17 @@ export class TellService {
 						? {}
 						: { expectAt: command.expectAt }),
 				});
+				// Made on an item already closed: met at once, and nothing is
+				// waited for (a gate never watches a closed item).
+				const met = this.ports.orchestrator
+					.tasks()
+					.flatMap((task) => task.metGates ?? [])
+					.find((one) => one.gate === gate.id && one.emptied !== true);
+				if (met !== undefined)
+					return {
+						message: `Made ${gateLine(gate)} — and met it at once: ${met.how}. Nothing is waited for: the task after it is free to be driven.`,
+						data: { ...gate, met: met.how },
+					};
 				return { message: `Made ${gateLine(gate)}.`, data: gate };
 			}
 			case "task-gate-pass": {
@@ -1597,9 +1839,16 @@ export class TellService {
 			case "orchestrator-mode": {
 				if (command.mode === undefined) {
 					const now = this.ports.orchestrator.mode();
+					const board = this.ports.orchestrator.board();
+					const delivery = board.delivery ?? "fork";
 					return {
-						message: modeLine(now.mode, now.auto),
-						data: { mode: now.mode, auto: now.auto ?? null },
+						message: `${modeLine(now.mode, now.auto)}\ndelivery: ${delivery === "scratch" ? "scratch — each delivery a fresh session that searches the decision log" : "fork — each delivery a fork of the orchestrator's conversation"}${board.review === "on" ? "\nreview: on — the orchestrator reviews each handler's decisions against the person's intent" : ""}`,
+						data: {
+							mode: now.mode,
+							auto: now.auto ?? null,
+							delivery,
+							review: board.review ?? "off",
+						},
 					};
 				}
 				const delivered = this.ports.orchestrator.setMode(command.mode);
@@ -1627,10 +1876,22 @@ export class TellService {
 							: forks
 									.map(
 										(one) =>
-											`${one.key} ${one.state}${one.person === true ? " (the person's words)" : ""} ${one.label}${one.failure === undefined ? "" : ` — ${one.failure}${one.dropped === true ? " (dropped)" : one.routed === true ? " (the orchestrator has it)" : ""}`}`,
+											`${one.key} ${one.state}${one.person === true ? " (the person's words)" : ""}${one.scratch === true ? " (scratch)" : ""}${one.model === undefined ? "" : ` (model ${one.model})`} ${one.label}${one.failure === undefined ? "" : ` — ${one.failure}${one.dropped === true ? " (dropped)" : one.routed === true ? " (the orchestrator has it)" : ""}`}`,
 									)
 									.join("\n"),
 					data: { forks },
+				};
+			}
+			case "orchestrator-forks-stop": {
+				const stopped =
+					this.ports.orchestrator.stopFork?.(command.key) === true;
+				if (!stopped)
+					throw new Error(
+						`${command.key} is not running (orchestrator forks lists what runs; one waiting is dropped with forks drop).`,
+					);
+				return {
+					message: `Stopped ${command.key}: what it did stands until reverted (decisions search --kind action, decisions revert <id>).`,
+					data: { stopped: command.key },
 				};
 			}
 			case "orchestrator-forks-drop": {
@@ -1873,7 +2134,7 @@ export class TellService {
 		});
 		const next =
 			task.plan.state === "waiting"
-				? "It waits in the plan: it is dispatched once what is before it is satisfied (task.unowned says so, if its turn has come)."
+				? "It waits in the plan: it is dispatched once what is before it is satisfied (task.idle says so, if its turn has come)."
 				: task.plan.queue === undefined || task.plan.queue.scheduled
 					? `Bind its agents with 'agent new --task ${String(task.id)}' / 'issue assign --task ${String(task.id)}' / 'task bind ${String(task.id)} <a>'.`
 					: `It is ${String(task.plan.queue.position)} in the run queue: it starts when a slot frees and it is at the head (task order ${String(task.id)} puts it first).`;
@@ -1965,7 +2226,7 @@ export class TellService {
 					: {
 							run: {
 								...board.plan.run,
-								words: `実行中 ${String(board.plan.run.running.length)}/${String(board.plan.run.limit)}${(board.plan.run.stalled ?? []).length === 0 ? "" : ` · 停滞 ${String(board.plan.run.stalled!.length)}`}`,
+								words: runWords(board.plan.run),
 							},
 						}),
 				gates: board.plan.gates,
@@ -2200,8 +2461,11 @@ export class TellService {
 				`--root <path> is required: the folder the orchestrator runs in${configured === undefined ? "" : ` (orchestrator.root is ${configured})`}`,
 			);
 		}
-		const profile = this.requiredProfile(command.profile, missing);
-		this.requiredMode(profile, command.presentation, missing);
+		// The orchestrator is the orchestrator's side: GUI only.
+		if (command.presentation === "tui")
+			missing.push(
+				"the orchestrator runs as a GUI agent only: --tui is refused (DevHub forks, reads and waits on GUI agents). Leave it out, or give --gui",
+			);
 		const running = this.ports.orchestrator.board().orchestratorAgentId;
 		if (running !== undefined)
 			missing.push(
@@ -2210,13 +2474,11 @@ export class TellService {
 		refuseMissing(missing);
 		const agentId = await this.ports.orchestrator.start({
 			root: command.root!,
-			profile: profile!.id,
-			presentation: command.presentation!,
 			prompt: command.prompt,
 		});
 		return {
-			message: `The orchestrator ${agentId} (${profile!.id}, ${command.presentation!.toUpperCase()}) is starting in ${command.root!}; it is sent ${command.prompt === undefined ? "the init event" : "--prompt"} once it is ready. 'devhub --tell focus orchestrator' shows it.`,
-			data: { agentId, root: command.root, profile: profile!.id },
+			message: `The orchestrator ${agentId} (Claude Code, GUI) is starting in ${command.root!}; it is sent ${command.prompt === undefined ? "the init event" : "--prompt"} once it is ready. 'devhub --tell focus orchestrator' shows it.`,
+			data: { agentId, root: command.root },
 		};
 	}
 
@@ -2340,33 +2602,57 @@ export class TellService {
 		);
 	}
 
+	/**
+	 * `devhub --tell browser …`: on the asking Agent's Workspace's browser.
+	 * Always an Agent's, as the terminal is; from a host, the same verbs over
+	 * the same socket — the files they write and read are this Mac's, and the
+	 * answer says when a verb cannot reach them.
+	 */
+	private async browser(
+		command: Extract<TellCommand, { verb: "browser" }>,
+	): Promise<TellAnswer> {
+		const agent = this.callerAgent();
+		const browser = this.ports.browser;
+		if (browser === undefined)
+			throw new Error("DevHub's browser is not running in this DevHub.");
+		const parsed = parseBrowserWords(
+			command.words,
+			command.stdin,
+			command.files === undefined
+				? undefined
+				: Object.fromEntries(
+						Object.entries(command.files).map(([path, base64]) => [
+							path,
+							Buffer.from(base64, "base64").toString("utf8"),
+						]),
+					),
+		);
+		const local = (this.caller?.machine ?? "local") === "local";
+		return browser.run(agent.id, parsed, {
+			local,
+			cwd: command.cwd ?? "/",
+		});
+	}
+
 	private async openTerminal(
 		command: Extract<TellCommand, { verb: "terminal-open" }>,
 	): Promise<TellAnswer> {
 		const agent = this.callerAgent();
-		const { created } = await this.ports.openAgentTerminal(agent.id, {
-			command: command.command,
-			focus: command.focus,
-		});
+		await this.ports.openAgentTerminal(agent.id, { focus: command.focus });
 		const terminal = await this.ports.agentTerminal(agent.id);
-		if (terminal.session === undefined)
-			throw new Error(
-				"the terminal opened and was gone again at once: its shell exited. Check --command.",
-			);
 		const described = describeTerminal(terminal);
-		const notTyped =
-			!created && command.command !== undefined
-				? [
-						"It was already running, so --command was not typed into it: send it with send-keys (below) if you still want it.",
-					]
-				: [];
+		if (terminal.session === undefined)
+			return {
+				message:
+					"Showing your workspace's terminal beside you; its session is starting ('devhub --tell terminal status' in a moment gives its panes).",
+				data: { terminal: described },
+			};
 		return {
 			message: [
-				`${created ? "Opened" : "Showing"} your terminal: ${terminalLine(described)}.`,
-				...notTyped,
+				`Showing your workspace's terminal beside you: ${terminalLine(described)}.`,
 				...driveHints(described),
 			].join("\n"),
-			data: { terminal: described, created },
+			data: { terminal: described },
 		};
 	}
 
@@ -2377,7 +2663,7 @@ export class TellService {
 		if (terminal.session === undefined)
 			return {
 				message:
-					"You have no terminal open. 'devhub --tell terminal open' opens one, beside your pane.",
+					"Your workspace's terminal has no session yet: 'devhub --tell terminal open' shows it beside you, and starts it.",
 				data: { terminal: described },
 			};
 		return {
@@ -2392,13 +2678,12 @@ export class TellService {
 
 	private async closeTerminal(): Promise<TellAnswer> {
 		const agent = this.callerAgent();
-		const before = await this.ports.agentTerminal(agent.id);
-		const closed = await this.ports.closeAgentTerminal(agent.id);
+		const hidden = await this.ports.closeAgentTerminal(agent.id);
 		return {
-			message: closed
-				? `Closed your terminal (${before.session?.name ?? "its session"}).`
-				: "You had no terminal open.",
-			data: { closed, session: before.session?.name },
+			message: hidden
+				? "Hid the right area beside you. Your workspace's terminal runs on (it is the editor's, and the person's): it is not closed."
+				: "The right area beside you was already hidden.",
+			data: { hidden },
 		};
 	}
 
@@ -2410,38 +2695,10 @@ export class TellService {
 				panes.length === 0
 					? "Your workspace's editor has no DevHub terminal open."
 					: [
-							"Your workspace's editor terminals ('devhub --tell terminal bring <pane>' moves one into your terminal):",
+							"Your workspace's terminal (beside you in the right area, and the editor's):",
 							...panes.map(editorPaneLine),
 						].join("\n"),
 			data: { panes },
-		};
-	}
-
-	private async bring(paneId: string, focus: boolean): Promise<TellAnswer> {
-		const agent = this.callerAgent();
-		const panes = await this.ports.editorPanes(agent.id);
-		const pane = panes.find((one) => one.pane === paneId);
-		if (pane === undefined)
-			throw new Error(
-				`${paneId} is not a pane of your workspace's editor terminals (see 'devhub --tell terminal panes'). Agents' own panes and terminals are never moved.`,
-			);
-		const { created } = await this.ports.bringPane(agent.id, paneId, focus);
-		const described = describeTerminal(
-			await this.ports.agentTerminal(agent.id),
-		);
-		const left = panes.filter((one) => one.window === pane.window).length === 1;
-		return {
-			message: [
-				`Brought ${paneId} (${pane.argv ?? pane.command}) ${created ? "into your new terminal" : "into your terminal, as a split"}: ${terminalLine(described)}.`,
-				...(left
-					? [
-							"It was the only pane of its editor terminal window, so that window closed (and the editor's tab with it, if it was the last).",
-						]
-					: []),
-				...paneLines(described),
-				...driveHints(described),
-			].join("\n"),
-			data: { terminal: described, created, pane: paneId },
 		};
 	}
 
@@ -2659,6 +2916,10 @@ export class TellService {
 		if (workspace.scratch || workspace.orchestrator === true)
 			throw new Error(
 				`${workspace.scratch ? "Scratch" : "the orchestrator's own workspace"} is a row of its own, never under the orchestrator's management.`,
+			);
+		if (!managed && this.callerIsOrchestratorSide())
+			throw new Error(
+				`workspace unmanage from the orchestrator's side: ${UNMANAGED_IS_THE_PERSONS}. Nothing was changed.`,
 			);
 		await this.ports.setWorkspaceManaged(workspace.id, managed);
 		return {
@@ -2989,6 +3250,10 @@ export class TellService {
 	/** `agent manage` / `agent unmanage`. Never the orchestrator itself. */
 	private async manage(name: string, managed: boolean): Promise<TellAnswer> {
 		const agent = this.agent(name);
+		if (!managed && this.callerIsOrchestratorSide())
+			throw new Error(
+				`agent unmanage from the orchestrator's side: ${UNMANAGED_IS_THE_PERSONS}. Nothing was changed.`,
+			);
 		if (
 			managed &&
 			agent.id === this.ports.orchestrator.board().orchestratorAgentId
@@ -3025,6 +3290,8 @@ export class TellService {
 			missing.push(
 				"--managed or --unmanaged is required: --managed puts the agent under the orchestrator's management (it is held to the invariant and its state is reported), --unmanaged leaves it the person's",
 			);
+		else if (managed === false && this.callerIsOrchestratorSide())
+			missing.push(UNMANAGED_IS_THE_PERSONS);
 	}
 
 	/** Every `--meta` pair onto a new agent, in order. */
@@ -3034,6 +3301,177 @@ export class TellService {
 	): Promise<void> {
 		for (const pair of meta)
 			await this.ports.setAgentMeta(agentId, pair.key, pair.value);
+	}
+
+	/** Carrying out a start held for a slot: it is not held again. */
+	#fromQueue = false;
+
+	/**
+	 * A start held for a slot (`queued`), carried out now its turn has come:
+	 * the same command, with the caller it was asked by.
+	 */
+	runQueued(start: QueuedStart): Promise<TellAnswer> {
+		this.#fromQueue = true;
+		return this.run(
+			start.command as unknown as TellCommand,
+			start.caller as TellCaller | undefined,
+		);
+	}
+
+	/**
+	 * Run a start of an agent for `task` (none: one whose task is found once
+	 * the agent is there) inside `OrchestratorService.beginStart`: the agent
+	 * it makes is never read untasked before the start binds it.
+	 */
+	private async starting<T>(
+		task: number | undefined,
+		start: () => Promise<T>,
+	): Promise<T> {
+		const end = this.ports.orchestrator.beginStart?.(task);
+		try {
+			return await start();
+		} finally {
+			end?.();
+		}
+	}
+
+	/**
+	 * `decisions revert <id>`: an action's changes undone where they can be,
+	 * or — for a record of a handler that is not one (its summary) — every
+	 * action of that handler not reverted yet. Kept as `review.revert`.
+	 */
+	private async revertDecision(id: number): Promise<TellAnswer> {
+		const log = this.decisionLog();
+		const one = log.show(id);
+		if (one === undefined)
+			throw new Error(`there is no decision #${String(id)}.`);
+		const targets =
+			one.effects !== undefined
+				? [one]
+				: one.by === undefined
+					? []
+					: log.byHandler(one.by).filter((each) => each.effects !== undefined);
+		const open = targets.filter((each) => !log.reverted(each.id));
+		if (open.length === 0)
+			throw new Error(
+				one.effects === undefined && one.by === undefined
+					? `#${String(id)} records no change to undo (only a handler's actions are reverted).`
+					: `#${String(id)} is reverted already.`,
+			);
+		const undone: string[] = [];
+		const kept: string[] = [];
+		const o = this.ports.orchestrator;
+		for (const each of open) {
+			for (const effect of each.effects ?? [])
+				try {
+					switch (effect.kind) {
+						case "order":
+							o.orderQueue(effect.before);
+							undone.push(`the run queue's order put back`);
+							break;
+						case "deadline":
+							o.setDeadline(effect.task, effect.before);
+							undone.push(`task=${String(effect.task)}'s deadline put back`);
+							break;
+						case "gate":
+							o.removeGate(effect.gate);
+							undone.push(`gate=${String(effect.gate)} removed`);
+							break;
+						case "agent":
+							await this.ports.stopAgent(effect.agent);
+							undone.push(`agent ${effect.agent.slice(0, 8)} stopped`);
+							break;
+						case "escalation":
+							o.withdraw(effect.escalation, "レビューで取り消し");
+							undone.push(`esc=${String(effect.escalation)} withdrawn`);
+							break;
+						case "irreversible":
+							kept.push(effect.what);
+							break;
+					}
+				} catch (error) {
+					kept.push(
+						`${effect.kind}: ${error instanceof Error ? error.message : String(error)}`,
+					);
+				}
+			log.append(
+				{
+					kind: "review.revert",
+					of: each.id,
+					...(each.task === undefined ? {} : { task: each.task }),
+					text: `レビューで取り消し #${String(each.id)}: ${each.text}`,
+				},
+				this.clock.now(),
+			);
+		}
+		return {
+			message: [
+				`Reverted ${open.map((each) => `#${String(each.id)}`).join(", ")}.`,
+				...(undone.length === 0 ? [] : [`Undone: ${undone.join("; ")}.`]),
+				...(kept.length === 0
+					? []
+					: [`Not undone (by hand, or it stands): ${kept.join("; ")}.`]),
+			].join("\n"),
+			data: {
+				reverted: open.map((each) => each.id),
+				undone,
+				irreversible: kept,
+			},
+		};
+	}
+
+	/** The decision log, or why there is none. */
+	private decisionLog(): DecisionLog {
+		const log = this.ports.orchestrator.decisions?.();
+		if (log === undefined)
+			throw new Error("DevHub keeps no decision log here.");
+		return log;
+	}
+
+	/** Whether a start of `task` is held for a slot rather than made now. */
+	private held(task: TaskWire | undefined): boolean {
+		return task !== undefined && !this.#fromQueue && slotsFull(task);
+	}
+
+	/**
+	 * Every slot is taken: the start is held, whole, and DevHub carries it
+	 * out when a slot frees and it is the task's turn. The task is in
+	 * progress from now on. Not a refusal: there is nothing to do but wait.
+	 */
+	private queued(
+		task: TaskWire,
+		command: Extract<
+			TellCommand,
+			{ verb: "agent-new" | "issue-assign" | "agent-resume" }
+		>,
+		profile: string | undefined,
+		prompt: string | undefined,
+	): TellAnswer {
+		const { replaced } = this.ports.orchestrator.queueStart(task.id, {
+			at: this.clock.now(),
+			verb: command.verb,
+			command: { ...command } as Record<string, unknown>,
+			...(this.caller === undefined
+				? {}
+				: { caller: { ...this.caller } as Record<string, unknown> }),
+			...(profile === undefined ? {} : { profile }),
+			...(prompt === undefined
+				? {}
+				: { prompt: prompt.replace(/\s+/gu, " ").trim().slice(0, 120) }),
+		});
+		const board = this.ports.orchestrator.board();
+		const run = board.plan.run;
+		const waitingFor = (run?.queued ?? []).indexOf(task.id) + 1;
+		const id = String(task.id);
+		return {
+			message: `queued: task=${id} will start when a slot frees (処理待ち ${String(Math.max(1, waitingFor))}${run === undefined ? "" : `, 処理中 ${String(run.running.length)}/${String(run.limit)}`}). 実行枠が空き次第 DevHub が起動します (あなたの対応は不要)。task=${id} is 処理待ち from now on.${replaced ? " It replaces the start queued for it before." : ""} To drop it: devhub --tell task unqueue ${id}.`,
+			data: {
+				queued: true,
+				task: task.id,
+				replaced,
+				...(waitingFor === 0 ? {} : { position: waitingFor }),
+			},
+		};
 	}
 
 	private async newAgent(
@@ -3049,7 +3487,10 @@ export class TellService {
 			missing.push(
 				`--workspace is required: ${this.workspaceChoices()} (see devhub --tell workspaces)`,
 			);
-		const profile = this.requiredProfile(command.profile, missing);
+		const profile = this.requiredProfile(
+			this.startProfile(command.profile),
+			missing,
+		);
 		this.requiredMode(profile, command.presentation, missing);
 		this.requiredManaged(command.managed, missing);
 		this.modelFits(profile, command.model, missing);
@@ -3062,21 +3503,32 @@ export class TellService {
 		if (task !== undefined) waitingProblem(task, missing);
 		refuseMissing(missing);
 		const workspace = this.workspace(command.workspace!);
-		const agentId = await this.ports.createAgent(
-			workspace.id,
-			profile!.id,
-			command.presentation,
-			command.model,
-		);
-		if (command.name !== undefined)
-			await this.ports.renameAgent(agentId, command.name);
-		if (command.managed === true)
-			await this.ports.setAgentManaged(agentId, true);
-		await this.tag(agentId, command.meta);
-		const bound =
-			task === undefined
-				? undefined
-				: this.ports.orchestrator.bindTask(task.id, [agentId]);
+		if (this.held(task))
+			return this.queued(task!, command, profile!.id, command.prompt);
+		// Bound as part of its start: from its creation to its bind it is the
+		// task's (`beginStart`), and it is bound before anything else is done
+		// to it — never a managed agent with no task, not for one reading.
+		const { agentId, bound } = await this.starting(task?.id, async () => {
+			const agentId = await this.ports.createAgent(
+				workspace.id,
+				profile!.id,
+				command.presentation,
+				command.model,
+			);
+			const bound =
+				task === undefined
+					? undefined
+					: this.ports.orchestrator.bindTask(task.id, [agentId]);
+			if (command.name !== undefined)
+				await this.ports.renameAgent(agentId, command.name);
+			// Started from the orchestrator's side, it is the orchestrator's,
+			// whatever it was asked (a held start carried out by DevHub
+			// included).
+			if (command.managed === true || this.callerIsOrchestratorSide())
+				await this.ports.setAgentManaged(agentId, true);
+			await this.tag(agentId, command.meta);
+			return { agentId, bound };
+		});
 		// A new agent for a task is given its memo with its prompt.
 		if (command.prompt !== undefined)
 			this.ports.queueText(agentId, withTaskMemo(command.prompt, bound));
@@ -3126,7 +3578,10 @@ export class TellService {
 					`${extra.join(", ")} ${extra.length === 1 ? "is" : "are"} about the agent, and --editor-only starts none`,
 				);
 		} else {
-			profile = this.requiredProfile(command.profile, missing);
+			profile = this.requiredProfile(
+				this.startProfile(command.profile),
+				missing,
+			);
 			this.requiredMode(profile, command.presentation, missing);
 			this.requiredManaged(command.managed, missing);
 			this.modelFits(profile, command.model, missing);
@@ -3157,39 +3612,45 @@ export class TellService {
 			);
 		if (given !== undefined) waitingProblem(given, missing);
 		refuseMissing(missing);
-		const assigned = await this.ports.assignIssue({
-			url: command.url,
-			repo: command.repo!,
-			branch: command.branch,
-			place: command.place,
-			profile: profile?.id,
-			action,
-			editorOnly: command.editorOnly,
-			presentation: command.presentation,
-			...(command.name === undefined ? {} : { name: command.name.trim() }),
-			offline: command.offline === true,
-			...(this.callerIsOrchestratorSide() ? { managed: true as const } : {}),
-			...(command.model === undefined ? {} : { model: command.model }),
+		if (this.held(given))
+			return this.queued(given!, command, profile?.id, command.prompt);
+		// Under management: asked for, or started from the orchestrator's side.
+		const managed = command.managed === true || this.callerIsOrchestratorSide();
+		// Bound as part of its start (`starting`), before it is made managed
+		// or tagged: the one given, else (for managed work) the open task
+		// linking the item, else a new one linked to it.
+		const { assigned, task } = await this.starting(given?.id, async () => {
+			const assigned = await this.ports.assignIssue({
+				url: command.url,
+				repo: command.repo!,
+				branch: command.branch,
+				place: command.place,
+				profile: profile?.id,
+				action,
+				editorOnly: command.editorOnly,
+				presentation: command.presentation,
+				...(command.name === undefined ? {} : { name: command.name.trim() }),
+				offline: command.offline === true,
+				...(this.callerIsOrchestratorSide() ? { managed: true as const } : {}),
+				...(command.model === undefined ? {} : { model: command.model }),
+			});
+			const task =
+				assigned.agentId === undefined || (given === undefined && !managed)
+					? undefined
+					: this.ports.orchestrator.bindTask(
+							(
+								given ??
+								this.taskLinking(command.url) ??
+								this.taskFor(command.url)
+							).id,
+							[assigned.agentId],
+						);
+			if (assigned.agentId !== undefined && managed)
+				await this.ports.setAgentManaged(assigned.agentId, true);
+			if (assigned.agentId !== undefined)
+				await this.tag(assigned.agentId, command.meta);
+			return { assigned, task };
 		});
-		if (assigned.agentId !== undefined && command.managed === true)
-			await this.ports.setAgentManaged(assigned.agentId, true);
-		if (assigned.agentId !== undefined)
-			await this.tag(assigned.agentId, command.meta);
-		// The task it works on: the one given, else (for the orchestrator's
-		// managed work) the open one linking the item, else a new one linked
-		// to it.
-		const task =
-			assigned.agentId === undefined ||
-			(given === undefined && command.managed !== true)
-				? undefined
-				: this.ports.orchestrator.bindTask(
-						(
-							given ??
-							this.taskLinking(command.url) ??
-							this.taskFor(command.url)
-						).id,
-						[assigned.agentId],
-					);
 		if (command.prompt !== undefined && assigned.agentId !== undefined)
 			this.ports.queueText(
 				assigned.agentId,
@@ -3247,6 +3708,18 @@ export class TellService {
 	}
 
 	/** `--profile`, which must be given and be one of `profiles`; else a line in `missing`. */
+	/**
+	 * The profile a start uses: `--profile` when given; else, for one from
+	 * the orchestrator's side (the orchestrator, its forks, a managed agent)
+	 * or one DevHub carries out from the run queue, `[orchestrator]
+	 * agent_profile` when set. The person's own starts never take it.
+	 */
+	private startProfile(given: string | undefined): string | undefined {
+		if (given !== undefined) return given;
+		if (!this.#fromQueue && !this.callerIsOrchestratorSide()) return undefined;
+		return this.ports.orchestratorAgentProfile?.();
+	}
+
 	private requiredProfile(
 		id: string | undefined,
 		missing: string[],
@@ -3267,12 +3740,35 @@ export class TellService {
 		return profile;
 	}
 
-	/** `--gui` or `--tui`, which must be given and be one the profile has. */
+	/**
+	 * The orchestrator's side (the orchestrator, its handlers, a managed
+	 * agent) or DevHub carrying out a queued start: a start from there is
+	 * GUI only (`requiredMode`).
+	 */
+	private startsFromOrchestratorSide(): boolean {
+		return this.#fromQueue || this.callerIsOrchestratorSide();
+	}
+
+	/**
+	 * `--gui` or `--tui`, which must be given and be one the profile has.
+	 * From the orchestrator's side only `--gui`: DevHub reads, waits on and
+	 * forks GUI agents only, so a terminal one would be work nobody sees.
+	 */
 	private requiredMode(
 		profile: TellProfile | undefined,
 		mode: "gui" | "tui" | undefined,
 		missing: string[],
 	): void {
+		if (this.startsFromOrchestratorSide()) {
+			if (mode === "tui")
+				missing.push(
+					"the orchestrator's side starts GUI agents only: --tui is refused here. Use --gui (a profile that has a GUI: Claude or Codex). Your own starts, outside the orchestrator, may still be terminals",
+				);
+			else if (profile !== undefined && !profile.presentations.includes("gui"))
+				missing.push(
+					`the orchestrator's side starts GUI agents only: ${profile.id} runs a ${profile.kind} CLI, which has no GUI. Name a profile that has one (devhub --tell profiles)`,
+				);
+		}
 		const offered = profile?.presentations ?? ["gui", "tui"];
 		const flags = offered.map((one) => `--${one}`).join(", ");
 		if (mode === undefined) {
@@ -3870,9 +4366,6 @@ export class TellService {
 				stopped.busy
 					? `; it was ${agent.status}, and what it was doing stopped with it`
 					: "",
-				stopped.movedTerminal
-					? "; its terminal went to the workspace's editor terminal, still running"
-					: "",
 				".",
 			].join(""),
 			data: { agentId: agent.id, stopped: true, ...stopped },
@@ -4133,6 +4626,8 @@ export class TellService {
 		where: SessionsWhere,
 		profile: string,
 		session: TellPastSession,
+		/** Its task's bind, done first thing once the agent is there. */
+		bind?: (agentId: string) => void,
 	): Promise<TellAnswer> {
 		// Two profiles of one kind both list the session (the listing shows it
 		// once, under the first): which one goes on with it is the caller's.
@@ -4149,6 +4644,16 @@ export class TellService {
 					`--profile is required: session ${session.id} is a ${kind ?? "?"} session, and ${same.join(", ")} all run ${kind ?? "it"} (see devhub --tell profiles)`,
 				);
 		}
+		// From the orchestrator's side it goes on as a GUI agent, whatever it
+		// was (the CLI resumes every session in the GUI); a profile with no
+		// GUI is refused.
+		if (this.startsFromOrchestratorSide()) {
+			const one = this.ports.profiles().find((each) => each.id === profile);
+			if (one !== undefined && !one.presentations.includes("gui"))
+				throw new Error(
+					`the orchestrator's side starts GUI agents only: ${one.id} runs a ${one.kind} CLI, which has no GUI.`,
+				);
+		}
 		// Its model: the one asked for, else the one it ran on (main reads
 		// that from the session's record), else the profile's.
 		if (command.model !== undefined) {
@@ -4163,14 +4668,16 @@ export class TellService {
 			session,
 			command.model,
 		);
+		bind?.(agentId);
 		const model = command.model ?? session.model;
 		// The name and the pairs it had go on with it, as the window gives
 		// them back; --name is the caller's own.
 		const name = command.name ?? session.agentName;
 		if (name !== undefined) await this.ports.renameAgent(agentId, name);
 		const meta = session.meta ?? {};
-		// So does being under the orchestrator's management.
-		if (session.managed === true)
+		// So does being under the orchestrator's management; and resumed
+		// from the orchestrator's side, it is the orchestrator's.
+		if (session.managed === true || this.callerIsOrchestratorSide())
 			await this.ports.setAgentManaged(agentId, true);
 		await this.tag(
 			agentId,
@@ -4397,6 +4904,15 @@ export class TellService {
 		if (target.task.status !== "done" && command.byPerson !== true)
 			waitingProblem(target.task, waiting);
 		if (waiting.length > 0) throw new Error(`${waiting[0]!}.`);
+		// The person's own resume is never held: it may take the run queue
+		// over its limit.
+		if (command.byPerson !== true && this.held(target.task))
+			return this.queued(
+				target.task,
+				command,
+				target.agent.profileId,
+				command.prompt,
+			);
 		const agent = target.agent;
 		const session = agent.sessions.at(-1);
 		if (
@@ -4425,27 +4941,36 @@ export class TellService {
 			);
 		// The model it ran on, when its session's record has none: the task's.
 		const model = command.model ?? listed.session.model ?? agent.model;
-		const answer = await this.resumeFound(
-			{
-				...command,
-				session,
-				profile: agent.profileId,
-				...(model === undefined ? {} : { model }),
+		// The same conversation is the same agent: it takes the old entry's
+		// place on its task, bound as part of its start (`starting`) before it
+		// is named, made managed or tagged. A done task stays done: the work
+		// goes on under the open task it is bound to.
+		const open = target.task.status !== "done";
+		let task = target.task;
+		const answer = await this.starting(
+			open ? target.task.id : undefined,
+			async () => {
+				const answer = await this.resumeFound(
+					{
+						...command,
+						session,
+						profile: agent.profileId!,
+						...(model === undefined ? {} : { model }),
+					},
+					where,
+					agent.profileId!,
+					listed.session,
+					(agentId) => {
+						if (open) task = o.bindTask(target.task.id, [agentId]);
+					},
+				);
+				const data = answer.data as { agentId: string };
+				if (command.name === undefined && agent.named === true)
+					await this.ports.renameAgent(data.agentId, agent.name);
+				return answer;
 			},
-			where,
-			agent.profileId,
-			listed.session,
 		);
 		const data = answer.data as { agentId: string };
-		if (command.name === undefined && agent.named === true)
-			await this.ports.renameAgent(data.agentId, agent.name);
-		// The same conversation is the same agent: it takes the old entry's
-		// place on its task (`TaskStore.observe`, by its session). A done task
-		// stays done: the work goes on under the open task it is bound to.
-		const task =
-			target.task.status === "done"
-				? target.task
-				: o.bindTask(target.task.id, [data.agentId]);
 		if (command.prompt !== undefined)
 			this.ports.queueText(data.agentId, withTaskMemo(command.prompt, task));
 		return {
@@ -5042,7 +5567,7 @@ function statusLines(state: TellAgentStatus, now: number): string[] {
 		...(state.task === null
 			? []
 			: [
-					`task      task=${String(state.task.id)} ${STATUS_WORDS[state.task.status as TaskWire["status"]] ?? state.task.status} 「${state.task.title}」`,
+					`task      task=${String(state.task.id)}「${state.task.title}」`,
 					...(state.task.memo === null
 						? []
 						: [
@@ -5765,7 +6290,7 @@ function subjectText(
 	const agentLine = (agent: (typeof found & { subject: "agent" })["agent"]) =>
 		`${agent.name} (${agent.id}) ws=${agent.ws} ${agent.status}${agent.managed ? ", managed" : ""}${agent.needsAction === undefined ? "" : `, needs action: ${agent.needsAction}`}`;
 	const taskRef = (task: { id: number; title: string; status: string }) =>
-		`task=${String(task.id)} ${STATUS_WORDS[task.status as TaskWire["status"]] ?? task.status} 「${task.title}」`;
+		`task=${String(task.id)}「${task.title}」`;
 	switch (found.subject) {
 		case "task":
 			return [
@@ -5855,18 +6380,11 @@ function invariantOf(
 	};
 }
 
-const STATUS_WORDS: Readonly<Record<TaskWire["status"], string>> = {
-	answer: "回答待ち",
-	in_progress: "処理中",
-	waiting: "待機",
-	done: "完了",
-};
-
-/** `task=12 処理中 「…」 △ idle`: a task on one line. */
+/** `task=12 放置 「…」 △ idle`: a task on one line, its state by the one function. */
 function taskLine(task: TaskWire): string {
 	return [
 		`task=${String(task.id)}`,
-		STATUS_WORDS[task.status],
+		taskStateWords(task.plan.place),
 		`「${task.title}」`,
 		...(task.needsAction === undefined ? [] : [`△ ${task.needsAction}`]),
 	].join(" ");
@@ -6067,18 +6585,30 @@ function withTaskMemo(prompt: string, task: TaskWire | undefined): string {
  * plan gets no agent until what is before it is satisfied.
  */
 function waitingProblem(task: TaskWire, missing: string[]): void {
-	const queue = task.plan.queue;
-	if (task.status !== "done" && queue !== undefined && !queue.scheduled) {
-		missing.push(
-			`task #${String(task.id)} is ${String(queue.position)} in the run queue and it is not its turn: the running slots are full (devhub --tell task plan shows what runs, of how many). It starts when it is at the head and a slot frees; to start it sooner, put it first (task order ${String(task.id)}). A task holds a slot only while an agent of it is at work`,
-		);
-		return;
-	}
 	if (task.status === "done" || task.plan.state !== "waiting") return;
 	const pending = task.plan.after.filter((one) => !one.satisfied);
 	missing.push(
 		`task #${String(task.id)} is waiting in the plan on ${pending.map((one) => one.words).join(", ")}: only a runnable task is dispatched. Drive what it waits on (task plan), or change the plan (task after ${String(task.id)} <node> --remove)`,
 	);
+}
+
+/**
+ * Why the orchestrator's side does not hand an agent to the person: an
+ * agent it starts, resumes or manages is the orchestrator's, shown under the
+ * Orchestrator row; one the person started is theirs, and the person takes
+ * one back (Stop Managing). The person: 「オーケストレーターで動かしてる
+ * エージェントはサイドバーの下には出ない想定」.
+ */
+const UNMANAGED_IS_THE_PERSONS =
+	"an agent the orchestrator's side starts or keeps is the orchestrator's (shown under the Orchestrator row), and only the person hands one back to themselves (Stop Managing in the window) — use --managed";
+
+/**
+ * Whether a start of `task` waits for a slot: runnable, and behind the free
+ * slots in the run queue. Such a start is held, not refused (`queued`).
+ */
+function slotsFull(task: TaskWire): boolean {
+	const queue = task.plan.queue;
+	return task.status !== "done" && queue !== undefined && !queue.scheduled;
 }
 
 /** `--estimate`: S, M or L. */
@@ -6102,13 +6632,24 @@ function whenWords(at: number, now: number): string {
 	return `${clockWords(at)} (${ms >= 0 ? `あと ${far}` : `${far}前`})`;
 }
 
+/** The header: 「処理中 n/m · 処理待ち k · 確認待ち j · 放置 x」. */
+export function runWords(
+	run: NonNullable<OrchestratorBoardWire["plan"]["run"]>,
+): string {
+	return [
+		`処理中 ${String(run.running.length)}/${String(run.limit)}`,
+		`処理待ち ${String((run.queued ?? []).length)}`,
+		`確認待ち ${String((run.pending ?? []).length)}`,
+		`放置 ${String((run.idle ?? []).length)}`,
+	].join(" · ");
+}
+
 const RISK_WORDS: Readonly<
 	Record<NonNullable<TaskWire["plan"]["risk"]>, string>
 > = {
 	overdue: "期限超過",
 	late: "間に合わない",
 	behind: "遅れ気味",
-	stalled: "停滞",
 	scope_conflict: "範囲衝突",
 };
 
@@ -6120,13 +6661,18 @@ function planLines(task: TaskWire, now: number): string[] {
 		...(plan.after.length === 0
 			? []
 			: [
-					`after: ${plan.after.map((one) => `${one.words}${one.kind === "task" && one.title !== undefined ? `「${one.title}」` : ""}${one.by === undefined ? "" : ` (by ${one.by})`}${one.satisfied ? " [satisfied]" : ""}`).join("; ")}`,
+					`after: ${plan.after.map((one) => `${one.words}${one.kind === "task" && one.title !== undefined ? `「${one.title}」` : ""}${one.urls === undefined ? "" : ` ${one.urls.join(" ")}`}${one.by === undefined ? "" : ` (by ${one.by})`}${one.satisfied ? " [satisfied]" : ""}`).join("; ")}`,
 				]),
 		...(plan.before.length === 0 ? [] : [`before: ${plan.before.join(" ")}`]),
 		...(task.status === "done"
 			? []
 			: [
 					`plan: ${plan.state === "waiting" ? `waiting on ${pending.map((one) => one.words).join(", ")}` : plan.state}${plan.estimate === undefined ? "" : `, estimate ${plan.estimate}`}${plan.scope === undefined ? "" : `, scope ${plan.scope.join(" ")}`}`,
+				]),
+		...(task.queuedStart === undefined
+			? []
+			: [
+					`処理待ち: ${task.queuedStart.verb}${task.queuedStart.profile === undefined ? "" : ` (${task.queuedStart.profile})`}${task.queuedStart.prompt === undefined ? "" : `「${task.queuedStart.prompt}」`} — 実行枠が空き次第 DevHub が起動します (drop it: task unqueue ${String(task.id)})`,
 				]),
 		...(plan.deadline === undefined
 			? []
@@ -6224,11 +6770,12 @@ export function planText(
 						: "";
 			const risk =
 				task.plan.risk === undefined ? "" : ` ⚠ ${RISK_WORDS[task.plan.risk]}`;
-			return `${mark} task=${String(task.id)} ${STATUS_WORDS[task.status]} 「${task.title}」 rev ${String(task.rev)}${task.plan.estimate === undefined ? "" : ` [${task.plan.estimate}]`}${deadline}${risk}${task.plan.unplaced === true ? " · 未配置" : ""}${task.plan.place === undefined ? "" : ` · ${placeWords(task.plan.place)!}`}`;
+			return `${mark} task=${String(task.id)} ${taskStateWords(task.plan.place)} 「${task.title}」 rev ${String(task.rev)}${task.plan.estimate === undefined ? "" : ` [${task.plan.estimate}]`}${deadline}${risk}${task.plan.unplaced === true ? " · 未配置" : ""}`;
 		}
 		const gate = gates.get(ref);
 		if (gate === undefined) return `◇ ${ref}`;
-		return `◇ gate=${String(gate.id)} ${gate.state} 「${gate.conditions.map((one) => one.short).join(" / ")}」 by ${gate.by}${gate.expectAt === undefined ? "" : ` (予定 ${whenWords(gate.expectAt, now)})`}${gate.check === undefined ? "" : ` (確認 ${gate.check.lastAt === undefined ? "まだ" : whenWords(gate.check.lastAt, now)}${gate.check.nextAt === undefined ? "" : ` → 次 ${whenWords(gate.check.nextAt, now)}`})`}${gate.stalled === true ? " ⚠ 停滞" : ""}`;
+		const urls = gate.conditions.flatMap((one) => one.urls ?? []);
+		return `◇ gate=${String(gate.id)} ${gate.state} 「${gate.conditions.map((one) => one.short).join(" / ")}」${urls.length === 0 ? "" : ` ${urls.join(" ")}`} by ${gate.by}${gate.expectAt === undefined ? "" : ` (予定 ${whenWords(gate.expectAt, now)})`}${gate.check === undefined ? "" : ` (確認 ${gate.check.lastAt === undefined ? "まだ" : whenWords(gate.check.lastAt, now)}${gate.check.nextAt === undefined ? "" : ` → 次 ${whenWords(gate.check.nextAt, now)}`})`}${gate.stalled === true ? " ⚠ 予定超過" : ""}${(gate.lanes ?? []).map((one) => ` [${one.item}: ${one.read ?? "未読"} — ${one.why}]`).join("")}`;
 	};
 	const walk = (ref: string, depth: number) => {
 		const indent = "  ".repeat(depth);
@@ -6263,7 +6810,23 @@ export function planText(
 		...(run === undefined
 			? []
 			: [
-					`実行中 ${String(run.running.length)}/${String(run.limit)}${run.running.length === 0 ? "" : `: ${run.running.map((id) => `task=${String(id)}`).join(", ")}`}${(run.stalled ?? []).length === 0 ? "" : ` · 停滞 ${String(run.stalled!.length)}: ${run.stalled!.map((id) => `task=${String(id)}`).join(", ")}`} · 待ち行列: ${run.queue.length === 0 ? "なし" : run.queue.map((id) => `task=${String(id)}${task(id) === undefined ? "" : `「${task(id)!.title}」`}`).join(" → ")}`,
+					`${runWords(run)}${(() => {
+						const lists = (
+							[
+								["処理中", run.running],
+								["処理待ち", run.queued],
+								["確認待ち", run.pending],
+								["放置", run.idle],
+							] as const
+						).flatMap(([word, ids]) =>
+							ids === undefined || ids.length === 0
+								? []
+								: [
+										`${word} ${ids.map((id) => `task=${String(id)}`).join(", ")}`,
+									],
+						);
+						return lists.length === 0 ? "" : ` (${lists.join("; ")})`;
+					})()} · 待ち行列: ${run.queue.length === 0 ? "なし" : run.queue.map((id) => `task=${String(id)}${task(id) === undefined ? "" : `「${task(id)!.title}」`}`).join(" → ")}`,
 					"",
 				]),
 		...(lines.length === 0
@@ -6281,7 +6844,10 @@ export function planText(
 			...risky("overdue"),
 		]),
 		...section("scope conflicts:", risky("scope_conflict")),
-		...section("stalled (nudge these, not what waits on them):", of("stalled")),
+		...section(
+			"stalled gates (nudge these, not what waits on them):",
+			of("stalled"),
+		),
 		...(board.plan.nextAt === undefined
 			? []
 			: ["", `next look: ${whenWords(board.plan.nextAt, now)}`]),

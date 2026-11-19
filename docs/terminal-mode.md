@@ -200,7 +200,11 @@ the jump is refused — not a pane that flashes and closes.
 The rule that picks _which Workspace_ is `routeOpen` (`routeAgentOpen` for a
 link from an Agent); the file goes to that Workspace's `devhub-nvim` window,
 shown in its terminal (`AppController.openInEditor`; Scratch is selected
-first). `devhub <folder>` only selects the Workspace. Scratch is a Workspace
+first). That terminal is the Workspace's one terminal, and it is also what
+the right area beside a full Agent shows on its ターミナル tab: the same page,
+laid there instead of the editor area (`model/sideArea.ts`,
+[browser.md](browser.md)). So an Agent's open never rearranges the window
+to put the editor on the Agent's left: the right area shows it, beside. `devhub <folder>` only selects the Workspace. Scratch is a Workspace
 like any other.
 
 | Entrance                                  | Where it opens                                  |
@@ -209,7 +213,7 @@ like any other.
 | `devhub -g <file>:<line>:<col>`           | caret at the position                           |
 | `devhub --wait <file>`                    | `filesToWait`                                   |
 | `devhub <folder>`                         | the Workspace selected                          |
-| Conversation file link                    | split beside the Agent, the editor in front     |
+| A file opened from an Agent (a link, `devhub <file>` in its pane) | the right area beside the Agent, on ターミナル, the keys in the editor |
 | Finder Open With / Dock drop / `open -a`  | via `openFromCli`, as above                     |
 | `devhub` on an SSH host, an SSH Workspace | that Workspace's Neovim, on its host            |
 
@@ -412,6 +416,18 @@ are the pane's rows (see `neovim-editor.md` for a `guifont` or `linespace`
 of the person's). An edited setting or a zoom reaches the panes at once:
 they are drawn again in the new cell and tmux is told their new size.
 
+The zoom (`Cmd+Shift+-`, `Cmd+-`, `Cmd+Shift+0`, and `Cmd+0` where no
+Neovim has the keys; 67–200 %, `model/terminalZoom.ts`) is not a font size.
+It is the terminal page's own page zoom (`webFrame.setZoomFactor`, applied
+by the page's bridge from what main says), so everything the page draws is
+scaled together: the font stays `terminal_font_size` in CSS pixels and the
+cell is measured on the zoomed device pixels (`devicePixelRatio` × zoom),
+rounded once there, as it is when the window moves to a denser screen —
+which is also how the surface learns of it (`syncDensity`: a `resolution`
+query, and asked again before every fit). The pane's view keeps its window
+size, so it holds fewer cells at a larger zoom, and tmux is told the new
+size as on any resize. The Agents page and the Sidebar are not zoomed.
+
 `[appearance] terminal_font_thicken = true` (Settings > Agent panes, "Thicken
 text"; off by default) draws the panes' and every Neovim's glyphs bolder, as
 Ghostty's `font-thicken` does with CoreText's font smoothing: each run of text
@@ -531,7 +547,28 @@ its name for the pages that mount one).
   active pane as bytes, once per commit; while an IME composes, its preedit
   is drawn at the cursor, underlined, each character on the cells it will
   take (`neovim/ime.ts` and the painter's `paintPreedit`, as in the Neovim
-  editor), and the IME's candidates open after it. A paste is a terminal's: "Paste", below.
+  editor), and the IME's candidates open after it. The cursor it is drawn
+  at is the one the pane will have once the commits before it are echoed
+  (`preedit.ts`): a Japanese IME left unconverted commits by itself on the
+  next key (`compositionend`, then `compositionstart` in the same tick),
+  long before the program's echo comes back through tmux, and the new
+  preedit used to sit over the committed text, where it began, for the
+  whole composition. Each commit now moves the anchor on by the cells its
+  text takes (a wide character two, wrapping at the pane's edge); a frame
+  whose cursor reaches a predicted end confirms it, one still between the
+  commit's start and its end is the echo on its way (the preedit never goes
+  back), one anywhere else is the program's and is taken, and a prediction
+  nothing confirms is dropped after half a second, as it is when a key
+  (Backspace, Return) goes to the pane. While composing, the preedit and
+  the textarea follow every move of the cursor, and every composition event
+  places them synchronously, in its own handler, before Chromium reports
+  the textarea's bounds. The textarea is the preedit's twin
+  (`neovim/imeTextarea.ts`, as in the Neovim editor): on the anchor, one
+  unwrapped line in the grid's font spaced onto the preedit's cells, its
+  caret at offset 0 between compositions, so the candidate window opens
+  at the clause converted. It used to be a pixel wide after the preedit
+  and, without `white-space: pre`, wrapped its text a character a line:
+  the rects macOS asked for were rows below the preedit. A paste is a terminal's: "Paste", below.
   Keys typed while a client is being attached are held for it.
 - **Mouse.** A click selects its pane; a pane whose program asked for SGR
   mouse reports gets presses, releases, drags (1002/1003) and the wheel.
@@ -860,9 +897,20 @@ character is taken whole at either edge, and a word or line goes on across
 a soft wrap (the frames say which rows wrap, `VtRow.wrapped`). Its text is
 each wide character once, wrapped rows joined, other rows ending in a
 newline with trailing blanks dropped. It goes when a key is typed for the
-program, a click elsewhere, the pane going in or out of copy mode or
-changing size, or the program rewriting its text (a row redrawn with the
-same text keeps it). Nothing of it reaches the program or tmux. The page
+program, a click elsewhere, the pane leaving copy mode or changing size, or
+the program rewriting its text (a row redrawn with the same text keeps it).
+The pane going into copy mode keeps it, on its text: a drag over a shell
+and then the wheel, which enters copy mode and scrolls, used to leave it at
+its screen rows over whatever scrolled under them, and now it is put on the
+lines of the mode's history the live screen is (row `y` is line
+`history + y`, the screen being the foot of the history when the mode
+begins; `inHistory`), drawn wherever the picture shown has those lines
+(`Marks.lines`, `pictureTop`) and moving with them as tmux's selection
+does. One made in copy mode (Shift-drag, or with copy mode's mouse
+unbound) is on the history's lines from the start. Its text is read from
+the lines the page drew while it was kept (`HistoryLines`), so a line that
+was never shown (jumped over with `g`) copies as blank. Nothing of it
+reaches the program or tmux. The page
 has the screen, not the history: a drag past the top of a shell's pane
 (not on the alternate screen) puts the pane in copy mode and goes on as
 tmux's drag from where it began, scrolling back as it is held there.
@@ -1089,7 +1137,26 @@ block. Why tmux's lines and not the engine's scrollback: the engine keeps
 2000 lines and tmux `history-limit` (100 000 in the person's tmux.conf), and
 copy mode's view is tmux's (its frozen copy, its line under the cursor), so
 reading the shown rows from tmux is exact at any depth for one capture per
-move. The selection is drawn as `screen_check_selection` takes it
+move. The selection is on the history's lines, as tmux keeps it
+(`selection_start_y` is `hsize + cy - oy`, the view's top row line
+`history - scroll`), and is sent so (`CopySelection`), not as rows of the
+view it was read with: a state is posted at once and its view's frame
+after it, held while the page has not acknowledged the last four, so the
+page can be showing an older picture when a state comes — and a selection
+painted on that picture by the newest state's rows was drawn as many rows
+off as the view had moved since, which a scroll in copy mode (the wheel,
+`C-y`/`C-e`/`C-u`/`C-d`, a drag held past an edge) showed as the selection
+jumping off its text until the frame caught up. Each copy-mode frame now
+says which view it is (`copyTop`, the history line at its top), and the
+selection is drawn on the lines it is on wherever the picture shown has
+them (`copySelectionSpans`, `pictureTop`; the search's matches moved the
+same way), before the new picture comes as after. Output arriving while
+the mode is open does not move it: tmux's copy is frozen, and its history
+and scroll are its own. A copy mode not read yet sends no frame, so a
+blank engine never stands in for the live screen. Checked against a real
+tmux with the page's acks held (`controlClient.real.test.ts`, "keeps copy
+mode's selection on its text"), and frame by frame in
+`copySelection.test.ts`. The selection is drawn as `screen_check_selection` takes it
 (inclusive, whole rows between, a rectangle, whole lines) in the theme's
 selection colour, Neovim's Visual; a search's matches in half of it; tmux's
 `[n/m]` is a small badge at the pane's top right and a thin bar shows where

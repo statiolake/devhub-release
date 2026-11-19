@@ -53,7 +53,10 @@
  * | `Cmd+Q Shift+O`             | `toggle_orchestrator`     |
  * | `Cmd+Q +`                   | `orchestrator_request`    |
  * | `Cmd+Q O`                   | `swap_split_focus` (the Orchestrator's halves too) |
- * | `Cmd+Q V`                   | `toggle_terminal`         |
+ * | `Cmd+Q V`                   | `toggle_side_area`        |
+ * | `Cmd+Q Cmd+V`               | `switch_side_tab`         |
+ * | `Cmd+Q Cmd+T`               | `browser_take_over`       |
+ * | (palette only)              | `toggle_browser_agents`   |
  * | `Cmd+Q E`                   | `focus_editor`            |
  * | (palette only)              | `focus_sidebar`           |
  * | `Cmd+Q B`                   | `toggle_sidebar`          |
@@ -440,7 +443,10 @@ export type CommandId =
   | "open_issue_picker"
   | "send_agent_action"
   | "swap_split_focus"
-  | "toggle_terminal"
+  | "toggle_side_area"
+  | "switch_side_tab"
+  | "browser_take_over"
+  | "toggle_browser_agents"
   | "refresh_repositories"
   | "dismiss_alert"
   | "show_notifications"
@@ -673,13 +679,43 @@ export const COMMANDS: readonly CommandDefinition[] = [
     defaultKeys: ["o"],
   },
   {
-    // Vim's `:vsplit`, read as where the pane goes: the Agent's own terminal,
-    // beside it. See `model/agentTerminal.ts`.
-    id: "toggle_terminal",
-    label: "Show or hide the Agent's terminal",
+    // Vim's `:vsplit`, read as where the pane goes: the right area beside
+    // the Agent, its Workspace's terminal and browser. See
+    // `model/sideArea.ts`.
+    id: "toggle_side_area",
+    label: "Show or hide the right area (terminal and browser)",
     needs: "workspace",
     category: "Terminal",
     defaultKeys: ["v"],
+  },
+  {
+    // The right area's other tab, ブラウザ and ターミナル in turn: `V` with
+    // Command, as `Cmd+J` is `J`'s other half. Unshifted `w` stays unbound
+    // (a workspace is not closed by missing Shift).
+    id: "switch_side_tab",
+    label: "Switch the right area between its browser and its terminal",
+    needs: "workspace",
+    category: "Terminal",
+    defaultKeys: ["Cmd+v"],
+  },
+  {
+    // Take the browser from an Agent, or hand it back (docs/browser.md).
+    // With Command: `T` (Shift) is Reopen Closed, and `t` stays unbound.
+    id: "browser_take_over",
+    label: "Take over the browser from the Agent, or hand it back",
+    needs: "workspace",
+    category: "Terminal",
+    defaultKeys: ["Cmd+t"],
+  },
+  {
+    // The on/off switch for every Agent's access to DevHub's browser: off
+    // stops them at once and leaves every tab as it is. Palette only, and
+    // the switch at the right end of the right area's tab row.
+    id: "toggle_browser_agents",
+    label: "Switch Agents' access to the browser on or off",
+    needs: "nothing",
+    category: "DevHub",
+    defaultKeys: [],
   },
   {
     id: "focus_editor",
@@ -1002,6 +1038,7 @@ export const PALETTE_ONLY_COMMANDS: ReadonlySet<CommandId> = new Set([
   "orchestrator_full",
   "orchestrator_saving",
   "orchestrator_off",
+  "toggle_browser_agents",
 ]);
 
 const BY_ID = new Map<string, CommandDefinition>(

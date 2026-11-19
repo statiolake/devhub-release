@@ -18,7 +18,7 @@
  * own, which is why this module is shared as source and never as a chunk.
  */
 
-import { ipcRenderer } from "electron";
+import { ipcRenderer, webFrame } from "electron";
 import {
 	CHANNELS,
 	LAYOUT_SETTLE_TIMEOUT_MS,
@@ -145,9 +145,12 @@ function answerSettleLayout(): void {
 			else settled(2);
 		};
 		const sized = () => {
+			// In window pixels: a zoomed page's viewport is its CSS pixels,
+			// `zoom` window pixels each, rounded (`followPageZoom`).
+			const zoom = webFrame.getZoomFactor();
 			if (
-				window.innerWidth === ask.width &&
-				window.innerHeight === ask.height
+				Math.abs(window.innerWidth * zoom - ask.width) <= zoom / 2 + 0.01 &&
+				Math.abs(window.innerHeight * zoom - ask.height) <= zoom / 2 + 0.01
 			) {
 				drawn();
 			} else if (performance.now() - started < 1000) {
@@ -158,8 +161,32 @@ function answerSettleLayout(): void {
 	});
 }
 
+/**
+ * The page zoom main says this page is drawn at (`CHANNELS.getPageZoom`):
+ * the Agent panes' zoom on a terminal page or the conversations, `1` on every
+ * other. Applied with `webFrame`, which zooms this page alone — main's
+ * `webContents.setZoomFactor` is Chromium's zoom per origin and would zoom
+ * every DevHub page with it — and asked again on every load, since a reload
+ * does not keep it. Not a member of any bridge: nothing in a page asks or
+ * answers it, so the whole page is scaled (glyphs, cells, paddings, borders,
+ * canvases at the zoomed device pixel ratio) and nothing in it is a length
+ * worked out at another size (`model/terminalZoom.ts`).
+ */
+function followPageZoom(): void {
+	onCurrent<number>(
+		CHANNELS.getPageZoom,
+		CHANNELS.pageZoomChanged,
+		(factor) => {
+			if (!Number.isFinite(factor) || factor <= 0) return;
+			if (Math.abs(webFrame.getZoomFactor() - factor) < 1e-6) return;
+			webFrame.setZoomFactor(factor);
+		},
+	);
+}
+
 export function pageBridge(): PageBridge {
 	answerSettleLayout();
+	followPageZoom();
 	return {
 		// One way, and it has to be: see `raiseFailure` in `ipc/contract.ts`.
 		raiseFailure: (error: AppError) => {

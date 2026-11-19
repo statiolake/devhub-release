@@ -175,6 +175,57 @@ export interface CopySpan {
 }
 
 /**
+ * Copy mode's selection as tmux keeps it (`selection_start_*`,
+ * `selection_end_*`): its ends' `y` are lines of the mode's history (0 its
+ * oldest; the view's top row is line `history - scroll`), so it is on its
+ * text whatever view it is drawn on.
+ */
+export interface CopySelection {
+	readonly start: { readonly x: number; readonly y: number };
+	readonly end: { readonly x: number; readonly y: number };
+	readonly rectangle: boolean;
+	/** A line selection: whole lines. */
+	readonly line: boolean;
+}
+
+/**
+ * The selection as spans of the rows of a picture `width` by `height`
+ * whose top row is history line `top`, as tmux's `screen_check_selection`
+ * takes it: inclusive at both ends, whole rows between; a rectangle the
+ * same columns on every row; a line selection whole lines.
+ */
+export function copySelectionSpans(
+	sel: CopySelection,
+	top: number,
+	height: number,
+	width: number,
+): CopySpan[] {
+	let [a, b] = [sel.start, sel.end];
+	if (b.y < a.y || (b.y === a.y && b.x < a.x)) [a, b] = [b, a];
+	const spans: CopySpan[] = [];
+	const last = width - 1;
+	for (let line = Math.max(a.y, top); line <= b.y; line++) {
+		const y = line - top;
+		if (y >= height) break;
+		let x0: number;
+		let x1: number;
+		if (sel.line) {
+			x0 = 0;
+			x1 = last;
+		} else if (sel.rectangle) {
+			x0 = Math.min(sel.start.x, sel.end.x);
+			x1 = Math.max(sel.start.x, sel.end.x);
+		} else {
+			x0 = line === a.y ? a.x : 0;
+			x1 = line === b.y ? b.x : last;
+		}
+		if (x1 >= x0)
+			spans.push({ y, x0: Math.max(0, x0), x1: Math.min(last, x1) });
+	}
+	return spans;
+}
+
+/**
  * The rows of a chooser's frame above its tree and the chosen item's pane:
  * the quick pick's header band (what is asked), one row tall as every
  * floating surface's title band is, and its search field (the filter), two
@@ -253,6 +304,14 @@ export type ControlToPage =
 			readonly pane: number;
 			readonly frame: VtFrame;
 			readonly modes: PaneModes;
+			/**
+			 * The frame is a copy mode's picture: the line of the mode's history
+			 * (`copy-mode`'s `history - scroll` when it was read) its top row
+			 * shows. Absent, it is the pane's live screen. What copy mode's
+			 * selection and a selection kept on its text are drawn by: the
+			 * picture the grid shows, not the newest state.
+			 */
+			readonly copyTop?: number;
 	  }
 	/**
 	 * A `display-popup` DevHub runs (`ptyHost/control/popup.ts`): where it
@@ -376,7 +435,13 @@ export type ControlToPage =
 			/** Lines back from the bottom, of `history`. */
 			readonly scroll: number;
 			readonly history: number;
-			readonly selection: readonly CopySpan[];
+			/**
+			 * tmux's selection, on the history's lines: drawn on whichever of
+			 * the mode's pictures the grid shows (`copyTop`), not only the one
+			 * this state goes with, which may not have come yet.
+			 */
+			readonly selection?: CopySelection;
+			/** The search's matches, as rows of this state's view. */
 			readonly matches: readonly CopySpan[];
 	  }
 	| { readonly kind: "copy-mode-closed"; readonly pane: number }

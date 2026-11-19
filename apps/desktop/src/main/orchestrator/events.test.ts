@@ -37,10 +37,10 @@ function needsActionIssue(): OrchestratorEvent {
 
 function needsActionTask(): OrchestratorEvent {
 	return {
-		type: "task.stalled",
+		type: "task.idle",
 		subject: { kind: "task", task: { id: 7, title: "ログイン修正" } },
 		ws: "web",
-		breach: { clause: "stalled" },
+		breach: { clause: "idle" },
 	};
 }
 
@@ -124,7 +124,7 @@ describe("an event's line", () => {
 			"[item.unowned] issue=acme/app#123 — 誰も扱っていない",
 		);
 		expect(eventLine(needsActionTask(), now)).toBe(
-			"[task.stalled] task=7「ログイン修正」 ws=web — 誰も進めていない",
+			"[task.idle] task=7「ログイン修正」 ws=web — 誰も進めていない",
 		);
 		expect(
 			eventLine(
@@ -157,19 +157,19 @@ describe("an event's line", () => {
 		);
 	});
 
-	it("says a task freed into its turn as the onset of task.unowned, and leaves the onset off a re-send", () => {
+	it("says a task freed into its turn as the onset of task.idle, and leaves the onset off a re-send", () => {
 		const event = {
-			type: "task.unowned",
+			type: "task.idle",
 			subject: { kind: "task", task: { id: 12, title: "UI" } },
 			breach: {
-				clause: "unowned",
+				clause: "idle",
 				detail: "実行できるのに担当のエージェントがいない。…",
 				onset:
 					"前に置いたものがすべて満たされて実行できるようになった (task=7 完了)",
 			},
 		} as const;
 		expect(eventLine(event, now)).toBe(
-			"[task.unowned] task=12「UI」 — 前に置いたものがすべて満たされて実行できるようになった (task=7 完了)。実行できるのに担当のエージェントがいない。…",
+			"[task.idle] task=12「UI」 — 前に置いたものがすべて満たされて実行できるようになった (task=7 完了)。実行できるのに担当のエージェントがいない。…",
 		);
 	});
 
@@ -221,18 +221,17 @@ describe("an event's line", () => {
 		// Every state is a type of its own, from its subject and clause; two
 		// are both an event (the onset) and a state.
 		expect(STATE_TYPES).toEqual([
-			"task.unowned",
-			"task.stalled",
+			"task.idle",
 			"gate.stalled",
 			"gate.check",
 			"agent.untasked",
 			"item.unowned",
 			"task.maybe_done",
 		]);
-		expect(BOTH_TYPES).toEqual(["task.unowned", "task.maybe_done"]);
-		expect(
-			stateTypeOf({ kind: "task", task: TASK }, { clause: "unowned" }),
-		).toBe("task.unowned");
+		expect(BOTH_TYPES).toEqual(["task.idle", "task.maybe_done"]);
+		expect(stateTypeOf({ kind: "task", task: TASK }, { clause: "idle" })).toBe(
+			"task.idle",
+		);
 		expect(
 			stateTypeOf({ kind: "issue", item: ISSUE }, { clause: "unowned" }),
 		).toBe("item.unowned");
@@ -430,7 +429,10 @@ describe("the person's words", () => {
 	});
 
 	it("are sent at once, whatever is pending or busy, and never in the template", () => {
-		const { dispatcher, sent, delivered, state } = world({ busy: true });
+		const { dispatcher, sent, delivered, state } = world({
+			mode: "saving",
+			busy: true,
+		});
 		dispatcher.dispatch(needsActionIssue());
 		state.busy = true;
 		dispatcher.dispatch({
@@ -476,22 +478,51 @@ describe("the person's words", () => {
 	});
 });
 
+describe("full: every delivery goes the moment it is queued", () => {
+	it("sends at once, with no batch window, no interval and no wait after the last delivery", () => {
+		const { dispatcher, sent } = world({ interval: "5m", busy: true });
+		dispatcher.dispatch({ type: "custom.a", text: "a" });
+		expect(sent).toHaveLength(1);
+		// Right after another delivery, the router still busy: at once.
+		dispatcher.dispatch({ type: "custom.b", text: "b" });
+		dispatcher.dispatch(needsActionIssue());
+		expect(sent).toHaveLength(3);
+	});
+
+	it("sends a state that comes due at the next look, with no 60 s gap", () => {
+		const standing = { now: [] as OrchestratorEvent[] };
+		const { dispatcher, sent } = world({ standing: () => standing.now });
+		dispatcher.dispatch({ type: "custom.a", text: "a" });
+		expect(sent).toHaveLength(1);
+		standing.now = [needsActionTask()];
+		dispatcher.flush();
+		expect(sent).toHaveLength(2);
+		expect(sent[1]).toContain("[task.idle] task=7");
+	});
+});
+
 describe("the dispatcher", () => {
-	it("delivers a batch at most once per delivery_interval", () => {
-		const { dispatcher, sent, advance } = world({ interval: "5m" });
+	it("delivers a batch at most once per delivery_interval (× the factor) in saving", () => {
+		const { dispatcher, sent, advance } = world({
+			mode: "saving",
+			interval: "5m",
+		});
 		dispatcher.dispatch({ type: "init" });
 		advance(300);
 		expect(sent).toHaveLength(1);
 		dispatcher.dispatch(needsActionIssue());
 		advance(60_000);
 		expect(sent).toHaveLength(1);
-		advance(240_000);
+		advance(840_000);
 		expect(sent).toHaveLength(2);
 		expect(sent[1]).toContain("[item.unowned] issue=acme/app#123");
 	});
 
-	it("holds a batch while the orchestrator is in a foreground turn", () => {
-		const { dispatcher, sent, state, advance } = world({ busy: true });
+	it("holds a batch while the orchestrator is in a foreground turn, in saving", () => {
+		const { dispatcher, sent, state, advance } = world({
+			mode: "saving",
+			busy: true,
+		});
 		dispatcher.dispatch(needsActionIssue());
 		advance(300);
 		expect(sent).toEqual([]);
@@ -501,17 +532,20 @@ describe("the dispatcher", () => {
 	});
 
 	it("keeps one line per subject: the latest says how it stands", () => {
-		const { dispatcher, sent, state, advance } = world({ busy: true });
+		const { dispatcher, sent, state, advance } = world({
+			mode: "saving",
+			busy: true,
+		});
 		dispatcher.dispatch({
 			...needsActionTask(),
-			type: "task.unowned",
+			type: "task.idle",
 			breach: { clause: "unowned" },
 		} as OrchestratorEvent);
 		dispatcher.dispatch(needsActionTask());
 		state.busy = false;
 		advance(300);
 		expect(sent).toEqual([
-			"handle: [task.stalled] task=7「ログイン修正」 ws=web — 誰も進めていない",
+			"handle: [task.idle] task=7「ログイン修正」 ws=web — 誰も進めていない",
 		]);
 	});
 
@@ -544,7 +578,10 @@ describe("the dispatcher", () => {
 	});
 
 	it("caps a backlog at one line per subject and counts the rest", () => {
-		const { dispatcher, sent, state, advance } = world({ busy: true });
+		const { dispatcher, sent, state, advance } = world({
+			mode: "saving",
+			busy: true,
+		});
 		for (let index = 0; index < MAX_DELIVERY_LINES + 3; index += 1)
 			dispatcher.dispatch({
 				type: "item.unowned",
@@ -581,30 +618,20 @@ describe("the dispatcher", () => {
 });
 
 describe("the standing lines (the changes)", () => {
-	it("says what needs action when it enters, and again, whole, every state_resend while it stands; never once it settled", () => {
+	it("says what needs action once, on its onset, and never again on a clock", () => {
 		const standing = { now: [needsActionIssue()] };
 		const { dispatcher, sent, advance } = world({
-			resend: "30m",
 			standing: () => standing.now,
 		});
 		dispatcher.flush();
-		expect(sent).toHaveLength(1);
-		advance(30 * 60_000 - 1_000);
-		expect(sent).toHaveLength(1);
-		// Its own timer wakes it: nothing else needs to look.
-		advance(1_000);
 		expect(sent).toEqual([
 			"handle: [item.unowned] issue=acme/app#123 — 誰も扱っていない",
-			"handle: [item.unowned] issue=acme/app#123 — 誰も扱っていない",
 		]);
-		advance(30 * 60_000);
-		expect(sent).toHaveLength(3);
-		standing.now = [];
-		for (let hour = 0; hour < 4; hour++) {
+		for (let hour = 0; hour < 6; hour++) {
 			advance(3_600_000);
 			dispatcher.flush();
 		}
-		expect(sent).toHaveLength(3);
+		expect(sent).toHaveLength(1);
 	});
 
 	it("re-sends a gate's check by its own interval, not state_resend", () => {
@@ -641,7 +668,7 @@ describe("the standing lines (the changes)", () => {
 		expect(sent).toHaveLength(1);
 		expect(sent[0]!.split("\n")).toEqual([
 			"handle: [item.unowned] issue=acme/app#123 — 誰も扱っていない",
-			"[task.stalled] task=7「ログイン修正」 ws=web — 誰も進めていない",
+			"[task.idle] task=7「ログイン修正」 ws=web — 誰も進めていない",
 		]);
 	});
 
@@ -674,7 +701,7 @@ describe("the standing lines (the changes)", () => {
 
 	it("says it again when its reason changes, and when it settles and comes back", () => {
 		const task = (clause: "stalled" | "unowned"): OrchestratorEvent => ({
-			type: clause === "stalled" ? "task.stalled" : "task.unowned",
+			type: clause === "stalled" ? "task.idle" : "task.idle",
 			subject: { kind: "task", task: TASK },
 			ws: "web",
 			breach: { clause },
@@ -690,7 +717,7 @@ describe("the standing lines (the changes)", () => {
 		};
 		dispatcher.flush();
 		expect(sent).toEqual([
-			"handle: [task.unowned] task=7「ログイン修正」 ws=web — 誰も扱っていない",
+			"handle: [task.idle] task=7「ログイン修正」 ws=web — 誰も扱っていない",
 		]);
 		flushAfter(600_000);
 		expect(sent).toHaveLength(1);
@@ -698,7 +725,7 @@ describe("the standing lines (the changes)", () => {
 		standing.now = [task("stalled")];
 		flushAfter(600_000);
 		expect(sent.at(-1)).toBe(
-			"handle: [task.stalled] task=7「ログイン修正」 ws=web — 誰も進めていない",
+			"handle: [task.idle] task=7「ログイン修正」 ws=web — 誰も進めていない",
 		);
 		flushAfter(600_000);
 		expect(sent).toHaveLength(2);
@@ -709,7 +736,7 @@ describe("the standing lines (the changes)", () => {
 		flushAfter(600_000);
 		expect(sent).toHaveLength(3);
 		expect(sent.at(-1)).toBe(
-			"handle: [task.stalled] task=7「ログイン修正」 ws=web — 誰も進めていない",
+			"handle: [task.idle] task=7「ログイン修正」 ws=web — 誰も進めていない",
 		);
 	});
 
@@ -742,6 +769,7 @@ describe("the standing lines (the changes)", () => {
 			}),
 		);
 		const { dispatcher, sent, state, advance } = world({
+			mode: "saving",
 			busy: true,
 			standing: () => many,
 		});
@@ -753,7 +781,7 @@ describe("the standing lines (the changes)", () => {
 		expect(sent).toHaveLength(1);
 		expect(sent[0]!.split("\n")).toHaveLength(MAX_DELIVERY_LINES + 1);
 		// The three cut go with the next batch, by its own timer.
-		for (let waited = 0; waited < 6 * 60_000; waited += 2_000) advance(2_000);
+		for (let waited = 0; waited < 16 * 60_000; waited += 2_000) advance(2_000);
 		expect(sent).toHaveLength(2);
 		expect(sent[1]!.split("\n")).toHaveLength(3);
 		advance(3_600_000);
@@ -762,6 +790,7 @@ describe("the standing lines (the changes)", () => {
 
 	it("goes with what is pending, as one message, and waits for a busy orchestrator", () => {
 		const { dispatcher, sent, state, advance } = world({
+			mode: "saving",
 			busy: true,
 			standing: () => [needsActionTask()],
 		});
@@ -771,7 +800,7 @@ describe("the standing lines (the changes)", () => {
 		state.busy = false;
 		dispatcher.flush();
 		expect(sent).toEqual([
-			"handle: [custom.t] — スクリプトか別のツールが送った知らせ (custom.t): t\n[task.stalled] task=7「ログイン修正」 ws=web — 誰も進めていない",
+			"handle: [custom.t] — スクリプトか別のツールが送った知らせ (custom.t): t\n[task.idle] task=7「ログイン修正」 ws=web — 誰も進めていない",
 		]);
 	});
 
@@ -793,7 +822,7 @@ describe("the standing lines (the changes)", () => {
 		});
 		dispatcher.flush();
 		expect(sent).toEqual([
-			"handle: [task.stalled] task=7「ログイン修正」 ws=web — 誰も進めていない",
+			"handle: [task.idle] task=7「ログイン修正」 ws=web — 誰も進めていない",
 		]);
 	});
 });
@@ -821,9 +850,7 @@ describe("one event, one fork", () => {
 				"handle: [custom.deploy] — スクリプトか別のツールが送った知らせ (custom.deploy): staging",
 			],
 			["handle: [item.unowned] issue=acme/app#123 — 誰も扱っていない"],
-			[
-				"handle: [task.stalled] task=7「ログイン修正」 ws=web — 誰も進めていない",
-			],
+			["handle: [task.idle] task=7「ログイン修正」 ws=web — 誰も進めていない"],
 		]);
 		expect(run.sent).toEqual([]);
 	});
@@ -845,7 +872,7 @@ describe("one event, one fork", () => {
 		]);
 		const [stalled] = run.dispatcher
 			.recent(5)
-			.filter((entry) => entry.event.type === "task.stalled");
+			.filter((entry) => entry.event.type === "task.idle");
 		run.dispatcher.droppedStale([stalled!.event]);
 		expect(run.dispatcher.recent(5).map((entry) => entry.fate)).toEqual([
 			"delivered",
@@ -888,6 +915,7 @@ describe("the preview", () => {
 	it("is exactly what the next delivery sends, and changes nothing", () => {
 		const standing: OrchestratorEvent[] = [];
 		const { dispatcher, sent, advance } = world({
+			mode: "saving",
 			standing: () => standing,
 			relevant: (event) => event.type !== "escalation.withdrawn",
 		});
@@ -913,11 +941,11 @@ describe("the preview", () => {
 		expect(dispatcher.preview()).toEqual(preview);
 		expect(preview.human).toEqual([]);
 		expect(preview.batch).toBe(
-			"handle: [custom.t] — スクリプトか別のツールが送った知らせ (custom.t): t\n[task.stalled] task=7「ログイン修正」 ws=web — 誰も進めていない",
+			"handle: [custom.t] — スクリプトか別のツールが送った知らせ (custom.t): t\n[task.idle] task=7「ログイン修正」 ws=web — 誰も進めていない",
 		);
 		// The interval since the init delivery holds it till then.
-		expect(preview.when).toEqual({ kind: "at", at: 1_000_300 + 300_000 });
-		advance(300_000);
+		expect(preview.when).toEqual({ kind: "at", at: 1_000_300 + 900_000 });
+		advance(900_000);
 		expect(sent).toEqual([preview.batch]);
 		// Told: the standing line is not on the next one.
 		expect(dispatcher.preview().batch).toBeUndefined();
@@ -1229,7 +1257,10 @@ describe("a skill the template invokes", () => {
 
 describe("turning events on", () => {
 	it("delivers at once, past the interval and a busy orchestrator, and the interval counts from there", () => {
-		const { dispatcher, sent, state, advance } = world({ interval: "5m" });
+		const { dispatcher, sent, state, advance } = world({
+			mode: "saving",
+			interval: "5m",
+		});
 		dispatcher.dispatch({ type: "init" });
 		advance(300);
 		expect(sent).toHaveLength(1);
@@ -1242,9 +1273,11 @@ describe("turning events on", () => {
 			expect.any(String),
 			"handle: [custom.a] — スクリプトか別のツールが送った知らせ (custom.a): a",
 		]);
+		// Back to saving (resume turns full), where the interval holds.
+		dispatcher.setMode("saving");
 		state.busy = false;
 		dispatcher.dispatch({ type: "custom.b", text: "b" });
-		advance(299_000);
+		advance(899_000);
 		expect(sent).toHaveLength(2);
 		advance(1_000);
 		expect(sent.at(-1)).toBe(
@@ -1263,12 +1296,13 @@ describe("turning events on", () => {
 		expect(sent).toEqual([]);
 		dispatcher.resume();
 		expect(sent).toEqual([
-			"handle: [task.stalled] task=7「ログイン修正」 ws=web — 誰も進めていない",
+			"handle: [task.idle] task=7「ログイン修正」 ws=web — 誰も進めていない",
 		]);
 	});
 
 	it("off sends nothing", () => {
 		const { dispatcher, sent } = world({
+			mode: "saving",
 			standing: () => [needsActionIssue()],
 		});
 		dispatcher.dispatch({ type: "custom.a", text: "a" });

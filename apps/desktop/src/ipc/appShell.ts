@@ -223,29 +223,8 @@ export interface AgentWire {
 	 */
 	readonly automaticActions: readonly string[];
 	readonly workspaceId: string;
-	/**
-	 * Its own terminal, while its session is up — drawn right of the content
-	 * when it is the view's Agent and `open`. See `model/agentTerminal.ts`.
-	 */
-	readonly terminal?: AgentTerminalWire;
-	/** The terminal pane's share of the content width, when not the default. */
-	readonly terminalShare?: number;
-	/**
-	 * Its share of a split's right half's height, under the Agent, when not
-	 * the default.
-	 */
-	readonly terminalStackedShare?: number;
 }
 
-/** One Agent's own terminal. */
-export interface AgentTerminalWire {
-	/** What its session is named by (`tm-<id>`): the Agent's id, as a rule. */
-	readonly id: string;
-	/** Its tmux session, which is what an Agent or a person drives it by. */
-	readonly session: string;
-	/** Shown when its Agent is the view's; hidden is still running. */
-	readonly open: boolean;
-}
 /**
  * No colour scheme here: the shell chrome takes its colours from the colour
  * theme DevHub wears, so "light or dark" is already answered by the theme the
@@ -270,8 +249,16 @@ export interface AppAppearanceWire {
 	 */
 	readonly titleBar: AppTitleBarWire;
 	readonly terminalFontFamily: string;
+	/** `[appearance] terminal_font_size`, unzoomed: the zoom is `terminalZoom`. */
 	readonly terminalFontSize: number;
 	readonly terminalLineHeight: number;
+	/**
+	 * The Agent panes' zoom, as a page zoom factor (`1.5` is 150 %): DevHub's
+	 * own state, never the settings file's (`model/terminalZoom.ts`). The
+	 * terminal pages and the conversations apply it to themselves
+	 * (`webFrame.setZoomFactor`); every other page ignores it.
+	 */
+	readonly terminalZoom: number;
 	/** `[appearance] terminal_font_thicken`. See `AppearanceConfig`. */
 	readonly terminalFontThicken: boolean;
 	/** A multiplier on wheel and trackpad scrolling. See `AppearanceConfig`. */
@@ -652,24 +639,19 @@ export interface AppErrorWire {
 }
 /**
  * What the Orchestrator screen's left pane shows, as a place in Back and
- * Forward: the open questions (`board`), the plan's diagram (`graph`), a
- * task read over either (`from` says which), or the Terminal tab.
- * Part of a history entry whenever the
- * Orchestrator row is selected (`model/orchestratorView.ts`).
+ * Forward: the plan's diagram (`graph`, with a node's popover or none), a
+ * task's full page pushed over it (`task`), or the Terminal tab. Part of a
+ * history entry whenever the Orchestrator row is selected
+ * (`model/orchestratorView.ts`).
  */
 export type OrchestratorPlaceWire =
-	| { readonly kind: "board" }
 	/**
 	 * The グラフ tab: the plan drawn as a diagram, with a node's popover open
 	 * over it (`popover`: its ref, `t12` or `g3`) or none.
 	 */
 	| { readonly kind: "graph"; readonly popover?: string }
-	| {
-			readonly kind: "task";
-			readonly id: number;
-			/** Opened from the diagram: the page under it; absent: the questions. */
-			readonly from?: "graph";
-	  }
+	/** A task's full page, over the diagram (開く, a `devhub:` link). */
+	| { readonly kind: "task"; readonly id: number }
 	/** The Terminal tab: the Orchestrator row's Workspace's terminal. */
 	| { readonly kind: "terminal" };
 
@@ -757,15 +739,13 @@ export type AppIntentWire =
 	| { readonly ratio: number; readonly type: "resize_split" }
 	| { readonly share: number; readonly type: "resize_orchestrator_board" }
 	/**
-	 * The divider between an Agent and its terminal, dragged to `share`: left
-	 * of it beside a full Agent, or — `stacked` — above it under a split's.
+	 * The divider between an Agent and the right area, dragged to `share`:
+	 * left of it beside a full Agent, or — `stacked` — above it under a
+	 * split's.
 	 */
-	| {
-			readonly type: "resize_agent_terminal";
-			readonly agentId: string;
-			readonly share: number;
-			readonly stacked?: boolean;
-	  }
+	| { readonly type: "resize_side_area"; readonly share: number }
+	/** The title bar's right-area button: show or hide it. */
+	| { readonly type: "side_area_shown"; readonly shown: boolean }
 	/**
 	 * Where one presentation's Smart Buttons were dragged to: anchored to an
 	 * edge of the composer (or corner), or free in whole pixels from the
@@ -853,8 +833,6 @@ export type AppIntentWire =
 	| {
 			readonly confirmationId: string;
 			readonly type: "confirm_stop_agent";
-			/** Move its terminal to the Workspace's editor terminal, not close it. */
-			readonly moveTerminal?: boolean;
 	  }
 	| {
 			readonly confirmationId: string;
@@ -943,16 +921,20 @@ export interface AppSnapshotWire {
 	readonly splitRatio: number;
 	/** The Orchestrator board's share of the Agents area; absent: the default. */
 	readonly boardShare?: number;
+	/** The right area is shown (`model/sideArea.ts`): the title bar's button. */
+	readonly sideShown?: true;
+	/** Its share of the content width, when not the default. */
+	readonly sideShare?: number;
 	/**
-	 * The Agent terminal drawn right of the content, by its id: the view's
-	 * Agent's, when it is open. See `model/agentTerminal.ts`.
+	 * The right area on screen, beside the view's Agent: its Workspace, and
+	 * which tab is in front (`model/sideArea.ts`).
 	 */
-	readonly visibleTerminal?: string;
-	/**
-	 * The terminal pane's id when it has the keyboard rather than the
-	 * selection's own pane. Always `visibleTerminal`.
-	 */
-	readonly paneFocus?: string;
+	readonly visibleSide?: {
+		readonly workspaceId: string;
+		readonly tab: "terminal" | "browser";
+	};
+	/** The keyboard is in that right area. */
+	readonly sideFocus?: true;
 	/**
 	 * Where each presentation's Smart Buttons were dragged to; a presentation
 	 * that is absent has them in their default spot.
@@ -1097,8 +1079,6 @@ export type ConfirmationPurposeWire =
 	| {
 			readonly agentId: string;
 			readonly kind: "agent_stop";
-			/** It has a terminal open: the sheet offers to move it to the editor. */
-			readonly terminal: boolean;
 	  }
 	/**
 	 * Carrying this Agent on in `presentation`, which stops it once the new
@@ -1304,6 +1284,8 @@ export interface WorkspaceWire {
 	 * row, in its lane, and it takes no digit. Absent is not.
 	 */
 	readonly managed?: true;
+	/** Its right area is on ブラウザ (`model/sideArea.ts`); absent: ターミナル. */
+	readonly sideTab?: "browser";
 	/**
 	 * What the Workspace's own terminals are doing, in an Agent's terms:
 	 * `working` while a command runs in any of its tmux panes, and `unread`
@@ -1390,7 +1372,13 @@ export function workspaceById(
  * Workspaces is a broken snapshot, and it throws.
  */
 export function sidebarWorkspaces<
-	W extends { readonly id: string; readonly managed?: boolean | undefined },
+	W extends {
+		readonly id: string;
+		readonly managed?: boolean | undefined;
+		readonly agents?:
+			| readonly { readonly managed?: boolean | undefined }[]
+			| undefined;
+	},
 >(snapshot: {
 	readonly workspaces: readonly W[];
 	readonly scratchWorkspaceId: string;
@@ -1402,10 +1390,15 @@ export function sidebarWorkspaces<
 	/**
 	 * The Workspaces the orchestrator manages (`managed`), in the
 	 * order they arrive in: drawn under the Orchestrator row, in their lanes
-	 * (`orchestratorLanes.ts`), never among `rows`.
+	 * (`orchestratorLanes.ts`), with their managed agents.
 	 */
 	readonly managed: readonly W[];
-	/** The person's: the rows below Scratch, and what the digits count. */
+	/**
+	 * The person's: the rows below Scratch, and what the digits count. A
+	 * managed Workspace holding an agent of the person's own is among them
+	 * too, with those agents (`holdsOwnAgents`): one Workspace drawn in both
+	 * places, each with its own agents.
+	 */
 	readonly rows: readonly W[];
 } {
 	const scratch = snapshot.workspaces.find(
@@ -1431,8 +1424,27 @@ export function sidebarWorkspaces<
 		scratch,
 		orchestrator,
 		managed: rest.filter((workspace) => workspace.managed === true),
-		rows: rest.filter((workspace) => workspace.managed !== true),
+		rows: rest.filter(
+			(workspace) => workspace.managed !== true || holdsOwnAgents(workspace),
+		),
 	};
+}
+
+/**
+ * A managed Workspace with an agent of the person's own in it (one not
+ * managed): drawn under the Orchestrator row with its managed agents, and
+ * among the person's rows with theirs.
+ */
+export function holdsOwnAgents(workspace: {
+	readonly managed?: boolean | undefined;
+	readonly agents?:
+		| readonly { readonly managed?: boolean | undefined }[]
+		| undefined;
+}): boolean {
+	return (
+		workspace.managed === true &&
+		(workspace.agents ?? []).some((agent) => agent.managed !== true)
+	);
 }
 
 /**
@@ -1447,11 +1459,15 @@ export function sidebarOrder<W>(parts: {
 	readonly managed: readonly W[];
 	readonly rows: readonly W[];
 }): readonly W[] {
+	// A Workspace drawn in both places (`holdsOwnAgents`) is one Workspace,
+	// walked once: where it first stands, under the Orchestrator row.
 	return [
-		...(parts.orchestrator === undefined ? [] : [parts.orchestrator]),
-		...parts.managed,
-		parts.scratch,
-		...parts.rows,
+		...new Set([
+			...(parts.orchestrator === undefined ? [] : [parts.orchestrator]),
+			...parts.managed,
+			parts.scratch,
+			...parts.rows,
+		]),
 	];
 }
 /**

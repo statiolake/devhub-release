@@ -421,7 +421,7 @@ async function openByConversationLink(ctx) {
   const link = ".conversation-markdown .devhub-link:not(.is-missing)";
   // The terminal's page has drawn many frames of this client first, as one
   // in use has: a count kept past it is ahead of a new client's frames.
-  const shell = `${ctx.alphaSession()}:0`;
+  const shell = ctx.alphaShell();
   ctx.app.tmux("select-window", "-t", shell);
   ctx.app.tmux(
     "send-keys",
@@ -1357,7 +1357,7 @@ export const SCENARIOS = [
       await ctx.settle("agents");
     },
     teardown: async (ctx) => {
-      await ctx.realClick("agents", "[role=tab]", "ボード");
+      await ctx.realClick("agents", "[role=tab]", "グラフ");
       await new Promise((resolve) => setTimeout(resolve, 600));
       await ctx.realClick("sidebar", ".sidebar-row", "alpha");
       await ctx.settle("sidebar");
